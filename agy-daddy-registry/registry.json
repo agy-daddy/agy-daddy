@@ -1,139 +1,139 @@
 {
   "schemaVersion": 1,
   "organization": "agy-daddy",
-  "updatedAt": "2026-11-28T10:16:00Z",
+  "updatedAt": "2026-11-29T04:30:18Z",
   "plugins": [
     {
       "id": "agy-daddy.proxy",
       "shortName": "proxy",
       "layer": 1,
       "trustLevel": "T0",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "npmPackage": "@agy-daddy/plugin-proxy",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-proxy",
       "localRepo": "agy-daddy-plugin-proxy",
-      "manifestSha512": "sha512-G8tVe3uuN1emyf01ByTJksX7QIGpfDWet3ZYWPDfMuaOC+BZO7jMWKQIc98n/xoaPLrEFcrIuwGPuzIHw8SyhQ=="
+      "manifestSha512": "sha512-MBaglNXrzwyPUj36TwTK4gcwqRrf4nn8cp8Jrj5eoQ5Wl5EMnL05qSt8hEQ/8U4OMI+cMZayWWQNmGNG3QVtGQ=="
     },
     {
       "id": "agy-daddy.zh-cn",
       "shortName": "zh-cn",
       "layer": 1,
       "trustLevel": "T0",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "npmPackage": "@agy-daddy/plugin-zh-cn",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-zh-cn",
       "localRepo": "agy-daddy-plugin-zh-cn",
-      "manifestSha512": "sha512-V6mKd44CaH3O08BqsgxDi0suDtO20fWdg3aLFM26FvmX+cecRrSYMlTvZlT1AU/yTxLmnq/Z3mZGBAGqG5T0Zw=="
+      "manifestSha512": "sha512-JvR7inekNqLWQoy+tPJG+zHvCxAisXzOM/1hnsanZqEptJVVLTZhxGcve32CCkiuqXg6+0IExXSRfcQkdyE/qQ=="
     },
     {
       "id": "agy-daddy.cli",
       "shortName": "cli",
       "layer": 1,
       "trustLevel": "T0",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "npmPackage": "@agy-daddy/plugin-cli",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-cli",
       "localRepo": "agy-daddy-plugin-cli",
-      "manifestSha512": "sha512-OupvvxB6SVIuit8odxAn3GphEZ4Zke9vcOOl0ya33HjNZnupDghfQ4UfU6sDyb2Ss+QJgssaQDyDn9Ubp/8QMg=="
+      "manifestSha512": "sha512-imGzB6xHLBJfZI5SbndxA26vHnGjDu6aOgLB78LXA+6TW7dCQ1tKZdo+XfI9SX4K/CU+TJRBtJTvNzdUgXG0fQ=="
     },
     {
       "id": "agy-daddy.context",
       "shortName": "context",
       "layer": 2,
       "trustLevel": "T0",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "npmPackage": "@agy-daddy/plugin-context",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-context",
       "localRepo": "agy-daddy-plugin-context",
-      "manifestSha512": "sha512-rSUizSLo1No+8zRxy1iwKcM4LhcRnstH7lXXnF/cBkK0D865ITs6xl+HtiVHeis6AkQyTv37LPU+pUEAIAfKBg=="
+      "manifestSha512": "sha512-kdNcRe7Ttzg3l/8bRO3lES+Hgi9bX0FWIa7rViBt2yZXtBO58jersIMfyZBXT3DXp6UHKWlSOWP2UQpCD6+SSg=="
     },
     {
       "id": "agy-daddy.usage",
       "shortName": "usage",
       "layer": 2,
       "trustLevel": "T0",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "npmPackage": "@agy-daddy/plugin-usage",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-usage",
       "localRepo": "agy-daddy-plugin-usage",
-      "manifestSha512": "sha512-nn0ZEeBSULQCpQUL7ki09woSt+IcjqkHpr7gHatJmI3wo5A8yP60emTGdegh9iKwA3hm7WHp/wnqhuwLe8mKFg=="
+      "manifestSha512": "sha512-0W9xksm2j3SwlSTq86ipL3SHocyCSSvKmrzcY6aTIFYHQm4HulEdY6hUCOi82x1SVtplHzQupD56EOkDOYx5ng=="
     },
     {
       "id": "agy-daddy.chat-nav",
       "shortName": "chat-nav",
       "layer": 2,
       "trustLevel": "T0",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "npmPackage": "@agy-daddy/plugin-chat-nav",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-chat-nav",
       "localRepo": "agy-daddy-plugin-chat-nav",
-      "manifestSha512": "sha512-vqbzG4KOQFqLGwc2e6bGaImdyGbblOHdPZ31v7pMYbTfuH6BrHSkdn8L771g2IRcGlc/HNzjlI1BeITNco3Ysw=="
+      "manifestSha512": "sha512-AScm8YETz9YP/zb3sRzDlR51NVTI2sIQsUWdfVHX2KZXTwd7ZcoRkReGQG9geKRGfiYcrbCkSO4zXIbFrejF0A=="
     },
     {
       "id": "agy-daddy.quota",
       "shortName": "quota",
       "layer": 3,
       "trustLevel": "T0",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "npmPackage": "@agy-daddy/plugin-quota",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-quota",
       "localRepo": "agy-daddy-plugin-quota",
-      "manifestSha512": "sha512-KF2x1Ob4KycLpUV/CUfGB5UgktdhbuIHCb1SLXixrsCjJ2AMo5agTXBB9pKA+AIaVkr/yiZVPd7WPPa/eSxijg=="
+      "manifestSha512": "sha512-8U6TAPr/gr7QMsXK83nUoqEeUd1Uj2O7BgJt1+GHqlu2doMT5+atffw4wfA/lSdieinAZURRreHANsjHSMNi9w=="
     },
     {
       "id": "agy-daddy.composer",
       "shortName": "composer",
       "layer": 3,
       "trustLevel": "T0",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "npmPackage": "@agy-daddy/plugin-composer",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-composer",
       "localRepo": "agy-daddy-plugin-composer",
-      "manifestSha512": "sha512-p5qUzKzfur2WrA9HhdQSHOVBl+ULgslJQziAbN+doy515yra25STAUcZNxh6sI+Vdu6T1VUXXkkkt+vc2xtVrg=="
+      "manifestSha512": "sha512-X4NyEgv8EtRHSLFx4M7R+1Y70ns644eqB0Kh7oYG0U3ov4f5hMaQzUXFXkcAvCxdsufG87UvjC9VvlYCUpu0LQ=="
     },
     {
       "id": "agy-daddy.remote",
       "shortName": "remote",
       "layer": 4,
       "trustLevel": "T0",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "npmPackage": "@agy-daddy/plugin-remote",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-remote",
       "localRepo": "agy-daddy-plugin-remote",
-      "manifestSha512": "sha512-dP3vHYJGp8xTf1CKRs2F7gaNycHK5UqJJhLzusG5Q5nIqf9Tts1GoOr0+47MKZZs3LCBnjmSebAmBqheVwkTHQ=="
+      "manifestSha512": "sha512-NRUAJkUWeH6l9M2jwsYoVkOZQ5Z7BFCierI0vF10czYpnFJwfK3J19WzVrpPhC6UmVXVqTzrKMaWFndmH8hN/Q=="
     },
     {
       "id": "agy-daddy.web",
       "shortName": "web",
       "layer": 4,
       "trustLevel": "T0",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "npmPackage": "@agy-daddy/plugin-web",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-web",
       "localRepo": "agy-daddy-plugin-web",
-      "manifestSha512": "sha512-1k0DybFE+zwHYeWqJ6kooIUYxzHBYTU7H0bSCc1cQ6Ezn4nRV7VYWeXodQTBGFfgEjzEp1P4GF8eh2oFlHdw/Q=="
+      "manifestSha512": "sha512-cVe6V2HaJgaA+RxnhQSnpDbGjZdZ0HO0ZsrG9E3sEc1nfFuf/Ov8/9Qxfo4ErzYooD6FQw/KH0SBvFrCma/7jA=="
     },
     {
       "id": "agy-daddy.theme",
       "shortName": "theme",
       "layer": 3,
       "trustLevel": "T0",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "npmPackage": "@agy-daddy/plugin-theme",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-theme",
       "localRepo": "agy-daddy-plugin-theme",
-      "manifestSha512": "sha512-bPCgh8vZ/Bnno67RPdmfCLvdwgdiQB/2OvSg8sy9AqE8HkhnUUKYI8dPoEQ3hBTTO/rh3P6dZySuvUc1ZXfMLA=="
+      "manifestSha512": "sha512-7EVwLdNABy59iq0LkWQn5VO5F7UutCsm9lykhEbqeFTWK3d+l+mBvXkMse2ZIk1Kqc05BQNIKXvSVSbXE966rQ=="
     },
     {
       "id": "hubo1989.design",
@@ -179,36 +179,36 @@
       "shortName": "pet",
       "layer": 4,
       "trustLevel": "T0",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "npmPackage": "@agy-daddy/plugin-pet",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-pet",
       "localRepo": "agy-daddy-plugin-pet",
-      "manifestSha512": "sha512-7OTGy6flNhHg1DEr4rdDNUkNkeueO35Ifl3li47tUCdt5mIWCG2faM60mkT2mXOonZt9duHfvVnDEaGohDG6xQ=="
+      "manifestSha512": "sha512-NNr91VB4ZBG6oNYASb5vW+308WoG254+Mo+PapIFp4u2ncsR1ore5gRIImnwwYFzAVJUCQI/JSwiQLs1z83qTA=="
     },
     {
       "id": "agy-daddy.sidebar",
       "shortName": "sidebar",
       "layer": 2,
       "trustLevel": "T0",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "npmPackage": "@agy-daddy/plugin-sidebar",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-sidebar",
       "localRepo": "agy-daddy-plugin-sidebar",
-      "manifestSha512": "sha512-8THftyj5OE3Eyv9gzooKooM+4CMlBR9yXY3gBfoW99G+mEKAIPcLHgpWIw18WXdwsKWXrXSLagsN4026vHg+Dg=="
+      "manifestSha512": "sha512-urAC6XG3LJQAL6GYXXjt8rrQR1YeMy6mrJ7gDpkB56j1B5tnsW5qwKT2ZNo9hLcJAAek15ZCyuoLeipd73dCUQ=="
     },
     {
       "id": "agy-daddy.viewer",
       "shortName": "viewer",
       "layer": 2,
       "trustLevel": "T0",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "npmPackage": "@agy-daddy/plugin-viewer",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-viewer",
       "localRepo": "agy-daddy-plugin-viewer",
-      "manifestSha512": "sha512-PbUNX0X4Wu1WvVixhre+Fa0gp0vo/lPEFZ189vkNaf1CHXpILH0381df4Ksp0XxV3eY15AyxOqRMqKsT9Wmb3Q=="
+      "manifestSha512": "sha512-nzTKZEW3NYKVS7VeTsVdqWN3xsoDa9ZekNBpvV32JhjPJLjUyu+M9wJCS21oUN2JYfYtsSISDNProZkNZPQnqA=="
     }
   ]
 }

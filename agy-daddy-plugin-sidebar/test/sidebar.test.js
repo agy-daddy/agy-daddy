@@ -115,6 +115,7 @@ test('mount & view toggle: Shadow DOM isolated mount, Enhanced <-> Native non-de
     await waitFor(() => aside.getAttribute('data-agy-sidebar-mode') === 'enhanced');
     assert.equal(aside.getAttribute('data-agy-sidebar-mode'), 'enhanced');
     assert.equal(enhancedRoot.hidden, false);
+    await waitFor(() => harness.bus.getState('state:sidebar.health@1')?.value?.viewMode === 'enhanced');
 
     // Native rows remain untouched in Light DOM
     const nativeRows = doc.querySelectorAll('[data-testid="conversation-row-sidebar"]');
@@ -134,6 +135,7 @@ test('mount & view toggle: Shadow DOM isolated mount, Enhanced <-> Native non-de
     await waitFor(() => aside.getAttribute('data-agy-sidebar-mode') === null);
     assert.equal(enhancedRoot.hidden, true);
     assert.equal(harness.getPluginSettings('agy-daddy.sidebar').viewMode, 'native');
+    await waitFor(() => harness.bus.getState('state:sidebar.health@1')?.value?.viewMode === 'native');
 
     // Toggle back to Enhanced via plugin settings update (settings.update / ctx.settings.onChange)
     const enhSettingsRes = await harness.updatePluginSettings('agy-daddy.sidebar', { viewMode: 'enhanced' });

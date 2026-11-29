@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "agy-daddy.viewer",
   "publisher": "agy-daddy",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "license": "MIT",
   "displayName": {
     "zh-CN": "全能文件检视台",
@@ -19,14 +19,24 @@
   "main": "./src/node.js",
   "renderer": "./src/renderer.js",
   "world": "isolated",
-  "activationEvents": ["onStartup"],
+  "activationEvents": [
+    "onStartup"
+  ],
   "requires": {
-    "anchors": ["fileViewer.header"]
+    "anchors": [
+      "fileViewer.header"
+    ]
   },
   "provides": {
     "services": {
-      "viewer-node": { "version": "1.0.0", "realm": "node" },
-      "viewer": { "version": "1.0.0", "realm": "page-isolated" }
+      "viewer-node": {
+        "version": "1.0.0",
+        "realm": "node"
+      },
+      "viewer": {
+        "version": "1.0.0",
+        "realm": "page-isolated"
+      }
     },
     "events": [
       "viewer:viewer-mode-changed@1",
@@ -38,7 +48,10 @@
     "surfaces": []
   },
   "consumes": {
-    "context": { "version": "^1.0.0", "optional": true }
+    "context": {
+      "version": "^1.0.0",
+      "optional": true
+    }
   },
   "permissions": [
     "dom:read",
@@ -51,7 +64,9 @@
     "process:spawn"
   ],
   "contributes": {
-    "settings": { "schema": "./settings.schema.json" },
+    "settings": {
+      "schema": "./settings.schema.json"
+    },
     "commands": [
       {
         "id": "viewer.toggleOmniViewer",

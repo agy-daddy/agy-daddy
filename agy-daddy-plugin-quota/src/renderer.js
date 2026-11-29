@@ -8,7 +8,87 @@ const {
   evaluateCapsuleColorRules
 } = require('./quota-engine');
 
+const MIN_POLL_INTERVAL_MS = 30000;
+const DEFAULT_POLL_INTERVAL_MS = 60000;
+const MAX_POLL_INTERVAL_MS = 300000;
+const IDLE_TIMEOUT_MS = 180000;
+const STATE_KEY_SNAPSHOT = 'state:quota.snapshot@1';
+const ACTIVITY_THROTTLE_MS = 1000;
+const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'mousedown', 'wheel', 'touchstart', 'focus'];
+
 let disposers = [];
+
+function normalizePollIntervalMs(val) {
+  if (val === undefined || val === null || val === '') return DEFAULT_POLL_INTERVAL_MS;
+  const num = Number(val);
+  if (!Number.isFinite(num) || num <= 0) return DEFAULT_POLL_INTERVAL_MS;
+  return Math.min(MAX_POLL_INTERVAL_MS, Math.max(MIN_POLL_INTERVAL_MS, Math.round(num)));
+}
+
+function getPassiveFreshWindowMs(pollIntervalMs) {
+  return Math.max(25000, Math.floor(normalizePollIntervalMs(pollIntervalMs) * 0.9));
+}
+
+function isDocumentHidden(docRef) {
+  if (!docRef) return false;
+  if (docRef.visibilityState === 'hidden') return true;
+  if (docRef.visibilityState === 'visible') return false;
+  return Boolean(docRef.hidden);
+}
+
+function unwrapStateSnapshot(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const snap = 'value' in raw ? raw.value : raw;
+  return snap && typeof snap === 'object' ? snap : null;
+}
+
+function isValidQuotaSnapshot(snap) {
+  return Boolean(
+    snap &&
+    typeof snap === 'object' &&
+    snap.ok === true &&
+    Array.isArray(snap.pools) &&
+    Number.isFinite(Number(snap.updatedAt))
+  );
+}
+
+function isSnapshotBackoffActive(snap, nowMs) {
+  return Boolean(snap?.backoff?.active && Number(snap.backoff.backoffUntilMs) > nowMs);
+}
+
+function isSnapshotFresh(snap, nowMs, pollIntervalMs) {
+  if (!isValidQuotaSnapshot(snap) || snap.backoff?.active) return false;
+  const ageMs = nowMs - Number(snap.updatedAt);
+  return ageMs >= 0 && ageMs < getPassiveFreshWindowMs(pollIntervalMs);
+}
+
+function isSameSnapshotState(a, b) {
+  if (!a || !b) return false;
+  return (
+    Number(a.updatedAt) === Number(b.updatedAt) &&
+    Boolean(a.backoff?.active) === Boolean(b.backoff?.active) &&
+    Number(a.backoff?.backoffUntilMs || 0) === Number(b.backoff?.backoffUntilMs || 0) &&
+    Number(a.backoff?.triggeredAt || 0) === Number(b.backoff?.triggeredAt || 0) &&
+    Number(a.backoff?.statusCode || 0) === Number(b.backoff?.statusCode || 0) &&
+    (a.ultraSubTier || null) === (b.ultraSubTier || null)
+  );
+}
+
+function isOlderSnapshot(candidate, current) {
+  if (!current) return false;
+  const candTs = Math.max(Number(candidate.updatedAt || 0), Number(candidate.backoff?.triggeredAt || 0));
+  const curTs = Math.max(Number(current.updatedAt || 0), Number(current.backoff?.triggeredAt || 0));
+  return candTs < curTs;
+}
+
+function formatBackoffChipText(backoff, nowMs) {
+  const statusCode = Number(backoff?.statusCode || 429);
+  const untilMs = Number(backoff?.backoffUntilMs);
+  const hasUntil = Number.isFinite(untilMs) && untilMs > 0;
+  const rawRemainMs = hasUntil ? untilMs - nowMs : Number(backoff?.retryAfterMs || 0);
+  const mins = Math.max(1, Math.ceil(Math.max(0, rawRemainMs) / 60000));
+  return `请求退避中 (HTTP ${statusCode} · 约 ${mins} 分钟后恢复)`;
+}
 
 function normalizeQuotaSettings(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
@@ -21,7 +101,7 @@ function normalizeQuotaSettings(raw = {}) {
     ? src.capsuleColorRules.map((v) => String(v))
     : [...DEFAULT_CAPSULE_COLOR_RULES];
   return {
-    pollIntervalMs: Number(src.pollIntervalMs) >= 5000 ? Number(src.pollIntervalMs) : 60000,
+    pollIntervalMs: normalizePollIntervalMs(src.pollIntervalMs),
     topbarCountdownMode,
     quotaDisplayMode: src.quotaDisplayMode === 'used' ? 'used' : 'remaining',
     capsuleColorRules
@@ -96,8 +176,13 @@ function buildEl(docRef, tag, cls, text) {
   return el;
 }
 
-async function mount(ctx) {
+async function mount(ctx, options = {}) {
   dispose();
+
+  const nowFn = typeof options.now === 'function' ? options.now : () => Date.now();
+  const idleTimeoutMs = Number(options.idleTimeoutMs) > 0 ? Number(options.idleTimeoutMs) : IDLE_TIMEOUT_MS;
+  const docRef = options.document || globalThis.document || null;
+  const winRef = options.window || docRef?.defaultView || globalThis.window || null;
 
   let settings = normalizeQuotaSettings(typeof ctx.settings?.get === 'function' ? ctx.settings.get() : {});
   let latestSnapshot = null;
@@ -105,6 +190,54 @@ async function mount(ctx) {
   let panelNode = null;
   let popover = null;
   let stopPoll = null;
+  let pollIntervalActiveMs = 0;
+  let backoffResumeTimer = null;
+  let scheduledBackoffUntilMs = 0;
+  let backoffUntilMs = 0;
+  let lastActivityAt = nowFn();
+  let lastActivityThrottleAt = lastActivityAt;
+  let isIdle = false;
+  let isPopoverOpen = false;
+  let isDisposed = false;
+  let activeRefreshPromise = null;
+
+  function stopPollLoop() {
+    if (typeof stopPoll === 'function') {
+      try { stopPoll(); } catch {}
+      stopPoll = null;
+    }
+    pollIntervalActiveMs = 0;
+  }
+
+  function clearBackoffResumeTimer() {
+    if (backoffResumeTimer) {
+      try { clearTimeout(backoffResumeTimer); } catch {}
+      backoffResumeTimer = null;
+    }
+    scheduledBackoffUntilMs = 0;
+  }
+
+  disposers.push(() => {
+    isDisposed = true;
+    stopPollLoop();
+    clearBackoffResumeTimer();
+  });
+
+  function isAssistantBusy() {
+    try {
+      return typeof ctx.hostDom?.isAssistantBusy === 'function' && Boolean(ctx.hostDom.isAssistantBusy());
+    } catch {
+      return false;
+    }
+  }
+
+  function isUserIdle(nowMs = nowFn()) {
+    return !isPopoverOpen && !isAssistantBusy() && (nowMs - lastActivityAt >= idleTimeoutMs);
+  }
+
+  function isInBackoff(nowMs = nowFn()) {
+    return backoffUntilMs > nowMs;
+  }
 
   function formatSummaryChipText(remainingFrac, fallbackRemainText, fallbackUsedText) {
     const isUsed = settings.quotaDisplayMode === 'used';
@@ -120,13 +253,16 @@ async function mount(ctx) {
     if (!panelNode) return;
     const isUsedMode = settings.quotaDisplayMode === 'used';
     const modeLabel = isUsedMode ? '已用' : '剩余';
-    const docRef = panelNode.ownerDocument || globalThis.document;
-    if (!docRef?.createElement) {
+    const panelDoc = panelNode.ownerDocument || docRef || globalThis.document;
+    if (!panelDoc?.createElement) {
       if (!latestSnapshot || !latestSnapshot.pools?.length) {
-        panelNode.textContent = '暂无配额数据。';
+        panelNode.textContent = latestSnapshot?.backoff?.active
+          ? `${formatBackoffChipText(latestSnapshot.backoff, nowFn())}\n暂无配额数据。`
+          : '暂无配额数据。';
         return;
       }
       const lines = [];
+      if (latestSnapshot.backoff?.active) lines.push(formatBackoffChipText(latestSnapshot.backoff, nowFn()));
       if (latestSnapshot.ultraSubTier) lines.push(`订阅倍率: Ultra ${latestSnapshot.ultraSubTier} (${latestSnapshot.quotaMultiplier}x)`);
       const ovText = formatSummaryChipText(latestSnapshot.tightestFraction, latestSnapshot.tightestPercentText, latestSnapshot.highestUsedPercentText);
       if (ovText && ovText !== '--') lines.push(`短板总览: ${ovText}`);
@@ -143,50 +279,59 @@ async function mount(ctx) {
     panelNode.textContent = '';
 
     // 宿主已统一包壳（标题 + ⚙ + ✕），内容区仅渲染状态操作栏与配额池卡片
-    const toolbar = buildEl(docRef, 'div', 'ag-bar-meta');
-    const chipsWrap = buildEl(docRef, 'div', 'ag-channels-row');
+    const toolbar = buildEl(panelDoc, 'div', 'ag-bar-meta');
+    const chipsWrap = buildEl(panelDoc, 'div', 'ag-channels-row');
     const overviewChipText = formatSummaryChipText(
       latestSnapshot?.tightestFraction,
       latestSnapshot?.tightestPercentText,
       latestSnapshot?.highestUsedPercentText
     );
     if (latestSnapshot && overviewChipText && overviewChipText !== '--') {
-      const chip = buildEl(docRef, 'span', 'ag-chip', `短板总览: ${overviewChipText}`);
+      const chip = buildEl(panelDoc, 'span', 'ag-chip', `短板总览: ${overviewChipText}`);
       const tone = fractionTone(latestSnapshot.tightestFraction);
       if (tone !== 'ok') chip.setAttribute('data-tone', tone);
       chipsWrap.appendChild(chip);
     }
     if (latestSnapshot?.ultraSubTier) {
-      const tierChip = buildEl(docRef, 'span', 'ag-chip', `Ultra ${latestSnapshot.ultraSubTier} (${latestSnapshot.quotaMultiplier}x)`);
+      const tierChip = buildEl(panelDoc, 'span', 'ag-chip', `Ultra ${latestSnapshot.ultraSubTier} (${latestSnapshot.quotaMultiplier}x)`);
       tierChip.setAttribute('data-tone', 'muted');
       chipsWrap.appendChild(tierChip);
     }
+    if (latestSnapshot?.backoff?.active) {
+      const backoffChip = buildEl(panelDoc, 'span', 'ag-chip', formatBackoffChipText(latestSnapshot.backoff, nowFn()));
+      backoffChip.setAttribute('data-tone', 'warn');
+      chipsWrap.appendChild(backoffChip);
+    }
     toolbar.appendChild(chipsWrap);
 
-    const refreshBtn = buildEl(docRef, 'button', 'ag-btn ag-btn-primary');
+    const refreshBtn = buildEl(panelDoc, 'button', 'ag-btn ag-btn-primary');
     refreshBtn.type = 'button';
-    const refreshIcon = buildEl(docRef, 'span', 'ag-svg-icon');
+    const refreshIcon = buildEl(panelDoc, 'span', 'ag-svg-icon');
     refreshIcon.setAttribute('aria-hidden', 'true');
     refreshIcon.innerHTML = '<svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
     refreshBtn.appendChild(refreshIcon);
-    refreshBtn.appendChild(buildEl(docRef, 'span', '', '刷新'));
-    refreshBtn.addEventListener('click', () => { void refresh(true); });
+    refreshBtn.appendChild(buildEl(panelDoc, 'span', '', '刷新'));
+    refreshBtn.addEventListener('click', () => {
+      lastActivityAt = nowFn();
+      isIdle = false;
+      void refresh(true);
+    });
     toolbar.appendChild(refreshBtn);
     panelNode.appendChild(toolbar);
 
     if (!latestSnapshot || !latestSnapshot.pools?.length) {
-      const empty = buildEl(docRef, 'div', 'settings-card-box');
-      empty.appendChild(buildEl(docRef, 'div', 'ag-muted', '暂无配额数据。'));
+      const empty = buildEl(panelDoc, 'div', 'settings-card-box');
+      empty.appendChild(buildEl(panelDoc, 'div', 'ag-muted', '暂无配额数据。'));
       panelNode.appendChild(empty);
       return;
     }
 
     for (const p of latestSnapshot.pools) {
-      const card = buildEl(docRef, 'div', 'settings-card-box');
-      const cardHead = buildEl(docRef, 'div', 'ag-card-title');
-      cardHead.appendChild(buildEl(docRef, 'span', '', p.title));
+      const card = buildEl(panelDoc, 'div', 'settings-card-box');
+      const cardHead = buildEl(panelDoc, 'div', 'ag-card-title');
+      cardHead.appendChild(buildEl(panelDoc, 'span', '', p.title));
       const poolChipText = formatSummaryChipText(p.tightestFraction, p.tightestPercentText, p.highestUsedPercentText);
-      const poolChip = buildEl(docRef, 'span', 'ag-chip', poolChipText);
+      const poolChip = buildEl(panelDoc, 'span', 'ag-chip', poolChipText);
       const poolTone = fractionTone(p.tightestFraction);
       if (poolTone !== 'ok') poolChip.setAttribute('data-tone', poolTone);
       cardHead.appendChild(poolChip);
@@ -207,14 +352,14 @@ async function mount(ctx) {
         const displayFrac = isUsedMode ? (1 - remFrac) : remFrac;
         const pctNum = Math.max(0, Math.min(100, Math.round(displayFrac * 100)));
         const statText = formatPoolStatText(b, settings.quotaDisplayMode);
-        const barRow = buildEl(docRef, 'div', 'ag-bar-row');
-        const meta = buildEl(docRef, 'div', 'ag-bar-meta');
-        meta.appendChild(buildEl(docRef, 'span', '', `${r.prefix} ${statText}`));
-        meta.appendChild(buildEl(docRef, 'span', 'ag-muted', b.countdownText ? `重置 ${b.countdownText}` : (b.resetTimeText || '')));
+        const barRow = buildEl(panelDoc, 'div', 'ag-bar-row');
+        const meta = buildEl(panelDoc, 'div', 'ag-bar-meta');
+        meta.appendChild(buildEl(panelDoc, 'span', '', `${r.prefix} ${statText}`));
+        meta.appendChild(buildEl(panelDoc, 'span', 'ag-muted', b.countdownText ? `重置 ${b.countdownText}` : (b.resetTimeText || '')));
         barRow.appendChild(meta);
 
-        const track = buildEl(docRef, 'div', 'ag-progress-track');
-        const fill = buildEl(docRef, 'div', 'ag-progress-fill');
+        const track = buildEl(panelDoc, 'div', 'ag-progress-track');
+        const fill = buildEl(panelDoc, 'div', 'ag-progress-fill');
         const bTone = fractionTone(b.remainingFraction);
         if (bTone !== 'ok') fill.setAttribute('data-tone', bTone);
         fill.style?.setProperty?.('width', `${pctNum}%`);
@@ -240,9 +385,13 @@ async function mount(ctx) {
     const unitTone = ruleMatch.matched ? ruleMatch.tone : '';
     const iconSvg = buildQuotaDotSvg(minFrac, accentColor);
     const baseTitle = settings.quotaDisplayMode === 'used' ? '额度监控 · 已使用' : '额度监控 · 剩余';
-    const title = ruleMatch.matched
+    let title = ruleMatch.matched
       ? `${baseTitle} · 命中规则: ${ruleMatch.rule.summary}`
       : baseTitle;
+    if (latestSnapshot?.backoff?.active) {
+      const statusCode = Number(latestSnapshot.backoff.statusCode || 429);
+      title = `${title} · 退避中 (HTTP ${statusCode})`;
+    }
 
     if (typeof ctx.topbar?.updateUnit === 'function') {
       try {
@@ -258,14 +407,15 @@ async function mount(ctx) {
     }
 
     if (!unitNode) return;
+    unitNode.setAttribute?.('title', title);
     const tone = unitTone || 'ok';
-    const docRef = unitNode.ownerDocument || globalThis.document;
-    if (docRef?.createElement) {
+    const unitDoc = unitNode.ownerDocument || docRef || globalThis.document;
+    if (unitDoc?.createElement) {
       unitNode.textContent = '';
-      const dot = buildEl(docRef, 'span', 'ag-unit-dot');
+      const dot = buildEl(unitDoc, 'span', 'ag-unit-dot');
       dot.setAttribute('data-level', tone);
       if (accentColor) dot.style?.setProperty?.('background', accentColor);
-      const lbl = buildEl(docRef, 'span', 'ag-unit-label', text);
+      const lbl = buildEl(unitDoc, 'span', 'ag-unit-label', text);
       unitNode.appendChild(dot);
       unitNode.appendChild(lbl);
     } else {
@@ -287,29 +437,200 @@ async function mount(ctx) {
     }
   }
 
-  async function refresh(force = false) {
-    try {
-      const snap = await ctx.bridge.post(force ? '/refresh' : '/snapshot', {});
-      if (snap) {
-        latestSnapshot = snap;
-        await renderUnit();
-        renderPanel();
-        try { await ctx.state.set('state:quota.snapshot@1', snap); } catch {}
+  function scheduleBackoffResume(untilMs) {
+    if (isDisposed) return;
+    if (backoffResumeTimer && scheduledBackoffUntilMs === untilMs) return;
+    clearBackoffResumeTimer();
+    const scheduledAt = nowFn();
+    const delayMs = Math.max(1, Math.min(2147483647, untilMs - scheduledAt));
+    scheduledBackoffUntilMs = untilMs;
+    backoffResumeTimer = setTimeout(() => {
+      backoffResumeTimer = null;
+      scheduledBackoffUntilMs = 0;
+      if (isDisposed) return;
+      const curNow = nowFn();
+      if (curNow < backoffUntilMs && curNow > scheduledAt) {
+        scheduleBackoffResume(backoffUntilMs);
+        return;
       }
-      return snap;
-    } catch {
-      return null;
+      backoffUntilMs = 0;
+      if (isDocumentHidden(docRef)) {
+        stopPollLoop();
+        return;
+      }
+      if (isUserIdle(curNow)) {
+        isIdle = true;
+        stopPollLoop();
+        return;
+      }
+      void refresh(false).then(() => {
+        if (!isDisposed) syncPollSchedule();
+      });
+    }, delayMs);
+  }
+
+  function syncBackoffState(snap) {
+    const nowMs = nowFn();
+    if (isSnapshotBackoffActive(snap, nowMs)) {
+      const untilMs = Number(snap.backoff.backoffUntilMs);
+      backoffUntilMs = untilMs;
+      stopPollLoop();
+      scheduleBackoffResume(untilMs);
+      return true;
+    }
+    backoffUntilMs = 0;
+    clearBackoffResumeTimer();
+    return false;
+  }
+
+  function onPollTick() {
+    if (isDisposed) return;
+    const nowMs = nowFn();
+    if (isDocumentHidden(docRef)) {
+      stopPollLoop();
+      return;
+    }
+    if (isUserIdle(nowMs)) {
+      isIdle = true;
+      stopPollLoop();
+      return;
+    }
+    if (isInBackoff(nowMs)) {
+      stopPollLoop();
+      return;
+    }
+    void refresh(false);
+  }
+
+  function syncPollSchedule() {
+    if (isDisposed) {
+      stopPollLoop();
+      return;
+    }
+    const nowMs = nowFn();
+    if (isDocumentHidden(docRef) || isIdle || isUserIdle(nowMs) || isInBackoff(nowMs)) {
+      if (!isDocumentHidden(docRef) && !isInBackoff(nowMs) && isUserIdle(nowMs)) {
+        isIdle = true;
+      }
+      stopPollLoop();
+      return;
+    }
+    if (typeof stopPoll === 'function' && pollIntervalActiveMs === settings.pollIntervalMs) {
+      return;
+    }
+    stopPollLoop();
+    pollIntervalActiveMs = settings.pollIntervalMs;
+    stopPoll = ctx.schedule.every(settings.pollIntervalMs, onPollTick);
+  }
+
+  function resumeIfEligible() {
+    if (isDisposed) return;
+    const nowMs = nowFn();
+    if (isDocumentHidden(docRef)) {
+      stopPollLoop();
+      return;
+    }
+    if (isInBackoff(nowMs)) {
+      stopPollLoop();
+      return;
+    }
+    if (isUserIdle(nowMs)) {
+      isIdle = true;
+      stopPollLoop();
+      return;
+    }
+    if (!latestSnapshot || !isSnapshotFresh(latestSnapshot, nowMs, settings.pollIntervalMs)) {
+      void refresh(false);
+    }
+    syncPollSchedule();
+  }
+
+  function onVisibilityChange() {
+    if (isDisposed) return;
+    if (isDocumentHidden(docRef)) {
+      stopPollLoop();
+      return;
+    }
+    const nowMs = nowFn();
+    lastActivityAt = nowMs;
+    lastActivityThrottleAt = nowMs;
+    isIdle = false;
+    resumeIfEligible();
+  }
+
+  function onUserActivity() {
+    if (isDisposed) return;
+    const nowMs = nowFn();
+    const wasIdle = isIdle || isUserIdle(nowMs);
+    lastActivityAt = nowMs;
+    if (wasIdle) {
+      lastActivityThrottleAt = nowMs;
+      isIdle = false;
+      resumeIfEligible();
+      return;
+    }
+    if (nowMs - lastActivityThrottleAt < ACTIVITY_THROTTLE_MS) {
+      return;
+    }
+    lastActivityThrottleAt = nowMs;
+    if (!stopPoll && !isDocumentHidden(docRef) && !isInBackoff(nowMs)) {
+      resumeIfEligible();
     }
   }
 
-  function startPollLoop() {
-    if (typeof stopPoll === 'function') {
-      try { stopPoll(); } catch {}
-      stopPoll = null;
+  function onWindowFocus() {
+    if (isDisposed || isDocumentHidden(docRef)) return;
+    const nowMs = nowFn();
+    const shouldResume = isIdle || isUserIdle(nowMs) || !stopPoll;
+    lastActivityAt = nowMs;
+    lastActivityThrottleAt = nowMs;
+    isIdle = false;
+    if (shouldResume) {
+      resumeIfEligible();
     }
-    stopPoll = ctx.schedule.every(settings.pollIntervalMs, () => {
-      void refresh(false);
-    });
+  }
+
+  function onWindowBlur() {
+    if (isDisposed) return;
+    if (isDocumentHidden(docRef)) {
+      stopPollLoop();
+    }
+  }
+
+  async function refresh(force = false) {
+    if (isDisposed) return null;
+    if (!force && isInBackoff(nowFn())) {
+      return latestSnapshot;
+    }
+    if (!force && activeRefreshPromise) {
+      return activeRefreshPromise;
+    }
+    const run = (async () => {
+      try {
+        const snap = await ctx.bridge.post(force ? '/refresh' : '/snapshot', {});
+        if (isDisposed) return null;
+        if (snap) {
+          latestSnapshot = snap;
+          syncBackoffState(snap);
+          await renderUnit();
+          if (isDisposed) return snap;
+          renderPanel();
+          syncPollSchedule();
+          try { await ctx.state?.set?.(STATE_KEY_SNAPSHOT, snap); } catch {}
+        }
+        return snap;
+      } catch {
+        return null;
+      } finally {
+        if (activeRefreshPromise === run) {
+          activeRefreshPromise = null;
+        }
+      }
+    })();
+    if (!force) {
+      activeRefreshPromise = run;
+    }
+    return run;
   }
 
   popover = ctx.topbar.registerPopover({
@@ -322,12 +643,21 @@ async function mount(ctx) {
       renderPanel();
     },
     onToggle(open) {
-      if (open) {
+      isPopoverOpen = Boolean(open);
+      lastActivityAt = nowFn();
+      lastActivityThrottleAt = lastActivityAt;
+      isIdle = false;
+      if (isPopoverOpen) {
         renderPanel();
-        void refresh(false);
+        const curNow = nowFn();
+        if (!isInBackoff(curNow) && (!latestSnapshot || !isSnapshotFresh(latestSnapshot, curNow, settings.pollIntervalMs))) {
+          void refresh(false);
+        }
+        syncPollSchedule();
       }
     }
   });
+  disposers.push(() => popover?.dispose());
 
   const stopUnit = ctx.topbar.registerUnit({
     id: 'quota',
@@ -341,28 +671,90 @@ async function mount(ctx) {
       popover?.toggle();
     }
   });
+  disposers.push(stopUnit);
 
   const stopSettingsSub = typeof ctx.settings?.onChange === 'function'
     ? ctx.settings.onChange((nextValues) => {
+        if (isDisposed) return;
         const prevPoll = settings.pollIntervalMs;
         settings = normalizeQuotaSettings(nextValues);
         void renderUnit();
         renderPanel();
         if (settings.pollIntervalMs !== prevPoll) {
-          startPollLoop();
+          syncPollSchedule();
         }
       })
     : () => {};
+  disposers.push(stopSettingsSub);
 
-  await refresh(false);
-  startPollLoop();
+  const stopStateSub = typeof ctx.state?.subscribe === 'function'
+    ? ctx.state.subscribe(STATE_KEY_SNAPSHOT, (rawVal) => {
+        if (isDisposed) return;
+        const snap = unwrapStateSnapshot(rawVal);
+        if (!isValidQuotaSnapshot(snap)) return;
+        if (isSameSnapshotState(latestSnapshot, snap)) return;
+        if (isOlderSnapshot(snap, latestSnapshot)) return;
+        latestSnapshot = snap;
+        syncBackoffState(snap);
+        void renderUnit();
+        renderPanel();
+        syncPollSchedule();
+      })
+    : () => {};
+  if (typeof stopStateSub === 'function') {
+    disposers.push(stopStateSub);
+  }
 
-  disposers.push(
-    () => { if (typeof stopPoll === 'function') stopPoll(); stopPoll = null; },
-    stopSettingsSub,
-    stopUnit,
-    () => popover?.dispose()
-  );
+  if (docRef && typeof docRef.addEventListener === 'function') {
+    docRef.addEventListener('visibilitychange', onVisibilityChange);
+    disposers.push(() => docRef.removeEventListener?.('visibilitychange', onVisibilityChange));
+    for (const evName of ACTIVITY_EVENTS) {
+      const listenerOpts = (evName === 'pointerdown' || evName === 'mousedown' || evName === 'wheel' || evName === 'touchstart')
+        ? { passive: true }
+        : undefined;
+      docRef.addEventListener(evName, onUserActivity, listenerOpts);
+      disposers.push(() => docRef.removeEventListener?.(evName, onUserActivity));
+    }
+  }
+
+  if (winRef && winRef !== docRef && typeof winRef.addEventListener === 'function') {
+    winRef.addEventListener('focus', onWindowFocus);
+    winRef.addEventListener('blur', onWindowBlur);
+    disposers.push(
+      () => winRef.removeEventListener?.('focus', onWindowFocus),
+      () => winRef.removeEventListener?.('blur', onWindowBlur)
+    );
+  }
+
+  const rawState = typeof ctx.state?.get === 'function'
+    ? await Promise.resolve(ctx.state.get(STATE_KEY_SNAPSHOT)).catch(() => null)
+    : null;
+  if (isDisposed) return;
+
+  const initialSnap = unwrapStateSnapshot(rawState);
+  if (isValidQuotaSnapshot(initialSnap)) {
+    latestSnapshot = initialSnap;
+    syncBackoffState(initialSnap);
+    await renderUnit();
+    if (isDisposed) return;
+    renderPanel();
+  }
+
+  const curNow = nowFn();
+  const needsInitialFetch =
+    !isInBackoff(curNow) &&
+    !isDocumentHidden(docRef) &&
+    (!latestSnapshot || !isSnapshotFresh(latestSnapshot, curNow, settings.pollIntervalMs));
+
+  if (needsInitialFetch) {
+    await refresh(false);
+  } else if (!latestSnapshot) {
+    await renderUnit();
+    renderPanel();
+  }
+  if (isDisposed) return;
+
+  syncPollSchedule();
 }
 
 function dispose() {
@@ -373,6 +765,10 @@ function dispose() {
 }
 
 module.exports = {
+  MIN_POLL_INTERVAL_MS,
+  DEFAULT_POLL_INTERVAL_MS,
+  MAX_POLL_INTERVAL_MS,
+  IDLE_TIMEOUT_MS,
   normalizeQuotaSettings,
   formatQuotaBadgeText,
   mount,

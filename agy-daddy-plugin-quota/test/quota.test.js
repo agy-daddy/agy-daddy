@@ -12,6 +12,17 @@ const HOST_ROOT = process.env.AGY_DADDY_HOST_DIR
 
 const { createMockHostHarness } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
 const {
+  MIN_POLL_INTERVAL_MS,
+  DEFAULT_POLL_INTERVAL_MS,
+  MAX_POLL_INTERVAL_MS,
+  normalizeQuotaSettings: normalizeNodeQuotaSettings,
+  classifyRpcBackoffError,
+  getPassiveFreshWindowMs,
+  activate,
+  deactivate
+} = require('../src/node');
+const rendererModule = require('../src/renderer');
+const {
   parseQuotaFraction,
   computeUsedFraction,
   formatQuotaDisplayPercent,
@@ -248,11 +259,18 @@ test('插件契约：主题门禁、isolated 隔离世界、统一 Popover 包�
     });
     assert.equal(quotaBtn.getAttribute('data-custom-color'), null);
 
-    // 验证托管配置实时生效：off / 5h / weekly / both 四态倒计时切换
-    await harness.updatePluginSettings('agy-daddy.quota', {
-      topbarCountdownMode: 'off',
+    // 低于 30000ms 下限的 pollIntervalMs 应被 Schema 校验拒绝
+    const rejectedPollRes = await harness.updatePluginSettings('agy-daddy.quota', {
       pollIntervalMs: 15000
     });
+    assert.equal(rejectedPollRes.ok, false);
+
+    // 验证托管配置实时生效：off / 5h / weekly / both 四态倒计时切换
+    const validPollRes = await harness.updatePluginSettings('agy-daddy.quota', {
+      topbarCountdownMode: 'off',
+      pollIntervalMs: 45000
+    });
+    assert.equal(validPollRes.ok, true);
     assert.doesNotMatch(quotaBtn.textContent, /\(/);
 
     await harness.updatePluginSettings('agy-daddy.quota', {
@@ -394,5 +412,401 @@ test('插件契约：主题门禁、isolated 隔离世界、统一 Popover 包�
     harness.assertCleanDispose('agy-daddy.quota');
   } finally {
     await harness.cleanup();
+  }
+});
+
+function makeQuotaSummary(remainingFraction = 0.72, nowMs = 1_700_000_000_000) {
+  return {
+    groups: [
+      {
+        groupId: 'shared_gemini_main',
+        displayName: 'Gemini Pool',
+        buckets: [
+          { window: '5h', remainingFraction, resetTime: new Date(nowMs + 3600_000).toISOString() },
+          { window: 'weekly', remainingFraction: 0.85, resetTime: new Date(nowMs + 3 * 86400_000).toISOString() }
+        ]
+      },
+      {
+        groupId: 'shared_3p_pool',
+        displayName: 'Claude Pool',
+        buckets: [
+          { window: '5h', remainingFraction: 0.90, resetTime: new Date(nowMs + 7200_000).toISOString() },
+          { window: 'weekly', remainingFraction: 0.45, resetTime: new Date(nowMs + 2 * 86400_000).toISOString() }
+        ]
+      }
+    ]
+  };
+}
+
+function createNodeHostMock({
+  settings = {},
+  initialState = null,
+  initialStorage = null,
+  onRpc = async () => ({}),
+  onServiceCall = async () => ({ ok: false })
+} = {}) {
+  let savedSettings = { ...settings };
+  let stateValue = initialState;
+  let storageSnapshot = initialStorage;
+  let providedQuotaSvc = null;
+  const stateListeners = new Set();
+  const settingsListeners = new Set();
+  const rpcCalls = [];
+  const stateWrites = [];
+  const storageWrites = [];
+
+  const host = {
+    settings: {
+      get: () => ({ ...savedSettings }),
+      onChange: (fn) => {
+        settingsListeners.add(fn);
+        return () => settingsListeners.delete(fn);
+      }
+    },
+    state: {
+      get: async () => stateValue,
+      set: async (_key, val) => {
+        stateValue = val;
+        stateWrites.push(val);
+      },
+      subscribe: (_key, fn) => {
+        stateListeners.add(fn);
+        return () => stateListeners.delete(fn);
+      }
+    },
+    storage: {
+      readJson: async (_file, fallback = null) => (storageSnapshot !== null ? storageSnapshot : fallback),
+      writeJson: async (_file, data) => {
+        storageSnapshot = { data };
+        storageWrites.push(data);
+      }
+    },
+    rpc: {
+      call: async (method, body, opts) => {
+        rpcCalls.push({ method, body, opts });
+        return await onRpc(method, body, opts);
+      }
+    },
+    services: {
+      provide: (_name, methods) => {
+        providedQuotaSvc = methods;
+        return () => { providedQuotaSvc = null; };
+      },
+      call: async (...args) => await onServiceCall(...args)
+    },
+    bridge: {
+      registerRoute: async () => () => {}
+    }
+  };
+
+  return {
+    host,
+    rpcCalls,
+    stateWrites,
+    storageWrites,
+    getQuotaService: () => providedQuotaSvc,
+    emitState: (val) => {
+      stateValue = val;
+      for (const fn of stateListeners) fn(val);
+    },
+    emitSettings: (next) => {
+      savedSettings = { ...next };
+      for (const fn of settingsListeners) fn(savedSettings);
+    },
+    getListenerCounts: () => ({
+      state: stateListeners.size,
+      settings: settingsListeners.size
+    })
+  };
+}
+
+test('node.js 与 renderer.js normalizeQuotaSettings 最小轮询间隔限制 >= 30000ms（默认 60000ms）', () => {
+  assert.equal(MIN_POLL_INTERVAL_MS, 30000);
+  assert.equal(DEFAULT_POLL_INTERVAL_MS, 60000);
+  assert.equal(MAX_POLL_INTERVAL_MS, 300000);
+  assert.equal(rendererModule.MIN_POLL_INTERVAL_MS, 30000);
+  assert.equal(rendererModule.DEFAULT_POLL_INTERVAL_MS, 60000);
+  assert.equal(rendererModule.MAX_POLL_INTERVAL_MS, 300000);
+
+  const cases = [
+    [undefined, 60000],
+    [null, 60000],
+    ['', 60000],
+    [false, 60000],
+    ['abc', 60000],
+    [0, 60000],
+    [-500, 60000],
+    [5000, 30000],
+    [15000, 30000],
+    [29999, 30000],
+    [30000, 30000],
+    [45000, 45000],
+    [60000, 60000],
+    [450000, 300000]
+  ];
+
+  for (const [input, expected] of cases) {
+    assert.equal(
+      normalizeNodeQuotaSettings({ pollIntervalMs: input }).pollIntervalMs,
+      expected,
+      `node normalizeQuotaSettings(${String(input)})`
+    );
+    assert.equal(
+      rendererModule.normalizeQuotaSettings({ pollIntervalMs: input }).pollIntervalMs,
+      expected,
+      `renderer normalizeQuotaSettings(${String(input)})`
+    );
+  }
+
+  assert.equal(getPassiveFreshWindowMs(60000), 54000);
+  assert.equal(getPassiveFreshWindowMs(30000), 27000);
+  assert.equal(getPassiveFreshWindowMs(15000), 27000);
+  assert.equal(getPassiveFreshWindowMs(undefined), 54000);
+});
+
+test('node.js 冷启动被动水合、新鲜度缓存零 RPC、并发单飞与 RetrieveUserQuotaSummary 单接口优先', async () => {
+  const baseNow = 1_700_000_000_000;
+
+  // 1. 从 host.state 被动水合（含 { value } 解包），冷启动及新鲜期零 RPC
+  const hydratedFromState = buildModelQuotaSnapshot({
+    nowMs: baseNow - 20_000,
+    quotaSummaryRes: makeQuotaSummary(0.75, baseNow - 20_000)
+  });
+  const envState = createNodeHostMock({
+    initialState: { value: hydratedFromState, version: 1 },
+    onRpc: async () => makeQuotaSummary(0.66, baseNow)
+  });
+
+  try {
+    await activate(envState.host, { nowMs: baseNow });
+    assert.equal(envState.rpcCalls.length, 0);
+
+    const svc = envState.getQuotaService();
+    const s1 = await svc.getSnapshot({ nowMs: baseNow });
+    assert.equal(s1.gemini.percentText, '75%');
+    assert.equal(envState.rpcCalls.length, 0);
+
+    const mob1 = await svc.getMobileSnapshot({ nowMs: baseNow + 10_000 });
+    assert.equal(mob1.gemini.fiveHour.remainingPercent, 75);
+    assert.equal(envState.rpcCalls.length, 0);
+
+    // 超过新鲜窗口 (54000ms) 后触发主动 RPC，且仅调 RetrieveUserQuotaSummary（不调 GetUserStatus）
+    const s2 = await svc.getSnapshot({ nowMs: baseNow + 35_000 });
+    assert.equal(s2.gemini.percentText, '66%');
+    assert.deepEqual(envState.rpcCalls.map((c) => c.method), ['RetrieveUserQuotaSummary']);
+  } finally {
+    await deactivate();
+  }
+
+  // 2. host.state 为空时从 latest-snapshot.json 被动水合，并发单飞合并 RPC，groups 为空时回退 GetUserStatus
+  const hydratedFromDisk = buildModelQuotaSnapshot({
+    nowMs: baseNow - 10_000,
+    quotaSummaryRes: makeQuotaSummary(0.81, baseNow - 10_000)
+  });
+  let resolveSlowRpc;
+  const envDisk = createNodeHostMock({
+    initialStorage: { data: hydratedFromDisk },
+    onRpc: async (method) => {
+      if (method === 'RetrieveUserQuotaSummary') {
+        return await new Promise((resolve) => {
+          resolveSlowRpc = resolve;
+        });
+      }
+      if (method === 'GetUserStatus') {
+        return {
+          userStatus: {
+            cascadeModelConfigData: {
+              clientModelConfigs: [
+                {
+                  modelOrAlias: { model: 'MODEL_PLACEHOLDER_M18' },
+                  quotaInfo: { remainingFraction: 0.55, resetTime: new Date(baseNow + 3600_000).toISOString() }
+                }
+              ]
+            }
+          }
+        };
+      }
+      return {};
+    }
+  });
+
+  try {
+    await activate(envDisk.host, { nowMs: baseNow });
+    assert.equal(envDisk.rpcCalls.length, 0);
+
+    const svc = envDisk.getQuotaService();
+    const sDisk = await svc.getSnapshot({ nowMs: baseNow });
+    assert.equal(sDisk.gemini.percentText, '81%');
+    assert.equal(envDisk.rpcCalls.length, 0);
+
+    // 并发单飞：同时发起 getSnapshot(force) / refresh / getMobileSnapshot(force) 只发 1 次 RetrieveUserQuotaSummary
+    const p1 = svc.getSnapshot({ force: true, nowMs: baseNow + 1000 });
+    const p2 = svc.refresh({ nowMs: baseNow + 1000 });
+    const p3 = svc.getMobileSnapshot({ force: true, nowMs: baseNow + 1000 });
+    assert.equal(envDisk.rpcCalls.length, 1);
+    assert.equal(envDisk.rpcCalls[0].method, 'RetrieveUserQuotaSummary');
+
+    // 返回空 groups 触发回退 GetUserStatus
+    resolveSlowRpc({ groups: [] });
+    const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+    assert.equal(r1.gemini.percentText, '55%');
+    assert.equal(r2.gemini.percentText, '55%');
+    assert.equal(r3.gemini.remainingPercent, 55);
+    assert.deepEqual(
+      envDisk.rpcCalls.map((c) => c.method),
+      ['RetrieveUserQuotaSummary', 'GetUserStatus']
+    );
+
+    // 收到更新的被动 state 广播后，缓存命中零 RPC
+    const pushed = buildModelQuotaSnapshot({
+      nowMs: baseNow + 5_000,
+      quotaSummaryRes: makeQuotaSummary(0.64, baseNow + 5_000)
+    });
+    envDisk.emitState({ value: pushed, version: 2 });
+    const sPassive = await svc.getSnapshot({ nowMs: baseNow + 6_000 });
+    assert.equal(sPassive.gemini.percentText, '64%');
+    assert.equal(envDisk.rpcCalls.length, 2);
+  } finally {
+    await deactivate();
+  }
+});
+
+test('node.js 403/429 立即止损（不调 GetUserStatus）、指数退避、退避窗口零 RPC 与到期恢复', async () => {
+  // 1. classifyRpcBackoffError 识别 403 / 429 与 Retry-After
+  assert.equal(classifyRpcBackoffError(null), null);
+  assert.equal(classifyRpcBackoffError(new Error('HTTP 500: internal')), null);
+
+  const err429 = classifyRpcBackoffError({ statusCode: 429, retryAfter: '180', message: 'HTTP 429: Too Many Requests' });
+  assert.deepEqual(err429, {
+    statusCode: 429,
+    reason: 'RATE_LIMITED',
+    retryAfterMs: 180000,
+    message: 'HTTP 429: Too Many Requests'
+  });
+
+  const err403 = classifyRpcBackoffError(new Error('RPC failed with status: 403 retry-after: 600'));
+  assert.equal(err403.statusCode, 403);
+  assert.equal(err403.reason, 'FORBIDDEN');
+  assert.equal(err403.retryAfterMs, 600000);
+
+  const baseNow = 1_700_000_000_000;
+  let rpcMode = 'ok';
+  let rpcErrFactory = null;
+  const env = createNodeHostMock({
+    settings: { pollIntervalMs: 60000 },
+    onRpc: async (method) => {
+      if (method === 'RetrieveUserQuotaSummary') {
+        if (rpcMode === 'throw') throw rpcErrFactory();
+        return makeQuotaSummary(0.68, baseNow);
+      }
+      throw new Error(`Unexpected fallback RPC call: ${method}`);
+    }
+  });
+
+  try {
+    await activate(env.host, { nowMs: baseNow });
+    const svc = env.getQuotaService();
+
+    // 先拿一次正常快照，后续退避应保留最近有效池数据
+    const initial = await svc.getSnapshot({ nowMs: baseNow });
+    assert.equal(initial.gemini.percentText, '68%');
+    assert.equal(initial.backoff, null);
+    assert.equal(env.rpcCalls.length, 1);
+
+    // 首次遇到 429：立即短路，不调 GetUserStatus，退避 120000ms (2m)
+    rpcMode = 'throw';
+    rpcErrFactory = () => Object.assign(new Error('HTTP 429: rate limited'), { statusCode: 429 });
+    const b1 = await svc.refresh({ nowMs: baseNow + 1000 });
+    assert.equal(env.rpcCalls.length, 2);
+    assert.deepEqual(env.rpcCalls.map((c) => c.method), ['RetrieveUserQuotaSummary', 'RetrieveUserQuotaSummary']);
+    assert.equal(b1.gemini.percentText, '68%');
+    assert.equal(b1.backoff.active, true);
+    assert.equal(b1.backoff.statusCode, 429);
+    assert.equal(b1.backoff.consecutiveHits, 1);
+    assert.equal(b1.backoff.backoffUntilMs, baseNow + 1000 + 120000);
+
+    // 退避窗口内 getSnapshot / refresh / getMobileSnapshot 全部零 RPC
+    const during1 = await svc.getSnapshot({ nowMs: baseNow + 60_000 });
+    const during2 = await svc.refresh({ nowMs: baseNow + 60_000 });
+    const during3 = await svc.getMobileSnapshot({ nowMs: baseNow + 60_000 });
+    assert.equal(during1.backoff.active, true);
+    assert.equal(during2.backoff.statusCode, 429);
+    assert.equal(during3.backoff.active, true);
+    assert.equal(env.rpcCalls.length, 2);
+
+    // 到期后第 2 次 429 -> 240000ms (4m)
+    const t2 = baseNow + 1000 + 120000;
+    const b2 = await svc.getSnapshot({ nowMs: t2 });
+    assert.equal(env.rpcCalls.length, 3);
+    assert.equal(b2.backoff.consecutiveHits, 2);
+    assert.equal(b2.backoff.backoffUntilMs, t2 + 240000);
+
+    // 到期后第 3 次 429 -> 480000ms (8m)
+    const t3 = t2 + 240000;
+    const b3 = await svc.refresh({ nowMs: t3 });
+    assert.equal(env.rpcCalls.length, 4);
+    assert.equal(b3.backoff.consecutiveHits, 3);
+    assert.equal(b3.backoff.backoffUntilMs, t3 + 480000);
+
+    // 到期后第 4 次 429 -> 封顶 900000ms (15m)
+    const t4 = t3 + 480000;
+    const b4 = await svc.refresh({ nowMs: t4 });
+    assert.equal(env.rpcCalls.length, 5);
+    assert.equal(b4.backoff.consecutiveHits, 4);
+    assert.equal(b4.backoff.backoffUntilMs, t4 + 900000);
+
+    // 到期后恢复 HTTP 200 -> 清除 backoff
+    rpcMode = 'ok';
+    const tRecover = t4 + 900000;
+    const recovered = await svc.getSnapshot({ nowMs: tRecover });
+    assert.equal(env.rpcCalls.length, 6);
+    assert.equal(recovered.backoff, null);
+    assert.equal(recovered.gemini.percentText, '68%');
+
+    // 恢复后再次遇 403 且带 Retry-After -> consecutiveHits 从 1 重新起算，403 基准 300000ms，Retry-After 更大时取 Retry-After
+    rpcMode = 'throw';
+    rpcErrFactory = () => Object.assign(new Error('HTTP 403: forbidden'), { statusCode: 403, retryAfter: 450 });
+    const b403 = await svc.refresh({ nowMs: tRecover + 1000 });
+    assert.equal(env.rpcCalls.length, 7);
+    assert.equal(b403.backoff.statusCode, 403);
+    assert.equal(b403.backoff.consecutiveHits, 1);
+    assert.equal(b403.backoff.backoffUntilMs, tRecover + 1000 + 450000);
+  } finally {
+    await deactivate();
+  }
+
+  // 2. 冷启动从 storage 恢复未过期退避状态，窗口内零 RPC
+  const persistedBackoff = buildModelQuotaSnapshot({
+    nowMs: baseNow - 5_000,
+    quotaSummaryRes: makeQuotaSummary(0.50, baseNow - 5_000)
+  });
+  persistedBackoff.backoff = {
+    active: true,
+    statusCode: 403,
+    reason: 'FORBIDDEN',
+    consecutiveHits: 1,
+    triggeredAt: baseNow - 5_000,
+    backoffUntilMs: baseNow + 295_000,
+    retryAfterMs: 295_000,
+    message: 'HTTP 403'
+  };
+  const envHydratedBackoff = createNodeHostMock({
+    initialStorage: { data: persistedBackoff },
+    onRpc: async () => makeQuotaSummary(0.61, baseNow)
+  });
+  try {
+    await activate(envHydratedBackoff.host, { nowMs: baseNow });
+    const svc = envHydratedBackoff.getQuotaService();
+    const blocked = await svc.getSnapshot({ nowMs: baseNow + 10_000 });
+    assert.equal(blocked.backoff.active, true);
+    assert.equal(blocked.backoff.statusCode, 403);
+    assert.equal(envHydratedBackoff.rpcCalls.length, 0);
+
+    const afterExpiry = await svc.getSnapshot({ nowMs: baseNow + 300_000 });
+    assert.equal(afterExpiry.backoff, null);
+    assert.equal(afterExpiry.gemini.percentText, '61%');
+    assert.equal(envHydratedBackoff.rpcCalls.length, 1);
+  } finally {
+    await deactivate();
   }
 });

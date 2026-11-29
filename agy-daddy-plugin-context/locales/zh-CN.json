@@ -6,5 +6,8 @@
   "alert.warn240k": "建议压缩上下文（>240K 缓存效率下降风险）",
   "alert.cliff328k": "高风险断崖区（>=328K 易丢缓存）",
   "alert.cacheDrop": "检测到上下文缓存失效",
-  "alert.compressed": "已触发自动压缩"
+  "alert.compressed": "已触发自动压缩",
+  "cost.label": "参考费用",
+  "cost.unavailable": "未启用「用量」插件，已隐藏参考费用",
+  "cost.unpriced": "当前模型暂无公开单价"
 }

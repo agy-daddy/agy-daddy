@@ -6,5 +6,8 @@
   "alert.warn240k": "Consider compacting (>240K cache degradation risk)",
   "alert.cliff328k": "High cliff zone (>=328K cache miss risk)",
   "alert.cacheDrop": "Context cache drop detected",
-  "alert.compressed": "Auto-compaction detected"
+  "alert.compressed": "Auto-compaction detected",
+  "cost.label": "Reference cost",
+  "cost.unavailable": "Enable Usage plugin to view session reference cost",
+  "cost.unpriced": "Pricing unavailable for current model"
 }

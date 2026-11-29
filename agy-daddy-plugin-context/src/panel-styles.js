@@ -259,6 +259,44 @@ const CONTEXT_PANEL_CSS = `
   color: var(--ag-text-secondary);
 }
 
+.ag-ctx-cost-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  margin-top: 2px;
+  border-top: 1px dashed var(--ag-border-subcard);
+}
+
+.ag-ctx-cost-label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--ag-text-secondary);
+  min-width: 0;
+}
+
+.ag-ctx-cost-note {
+  font-size: 10.5px;
+  color: var(--ag-text-muted);
+}
+
+.ag-ctx-cost-val {
+  font-size: 13.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  color: var(--ag-text-primary);
+  white-space: nowrap;
+}
+
+.ag-ctx-cost-val[data-muted="true"] {
+  color: var(--ag-text-muted);
+  font-weight: 500;
+}
+
 .ag-ctx-help-list {
   margin: 6px 0 0;
   padding-left: 14px;

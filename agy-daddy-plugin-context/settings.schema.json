@@ -22,6 +22,14 @@
       "description": { "zh-CN": "在胶囊中实时显示流式估算速率 (~tok/s) 及完成后的精确速率", "en": "Show live estimated streaming rate (~tok/s) and final exact rate in the capsule" }
     },
     {
+      "key": "showCost",
+      "type": "boolean",
+      "default": true,
+      "group": { "zh-CN": "显示位置与采样", "en": "Display & Sampling" },
+      "label": { "zh-CN": "显示会话参考成本", "en": "Show session reference cost" },
+      "description": { "zh-CN": "在胶囊与详情面板中展示当前会话预估 API 参考费用（需启用用量插件；未启用时自动隐藏）", "en": "Display estimated API reference cost for the current session in the capsule and panel (requires Usage plugin; auto-hidden when unavailable)" }
+    },
+    {
       "key": "pollIntervalMs",
       "type": "number",
       "min": 1000,

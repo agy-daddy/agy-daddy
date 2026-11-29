@@ -2,6 +2,7 @@
 
 const {
   formatTokensShort,
+  formatReferenceCost,
   formatThresholdLabel,
   resolveThresholdTokens,
   getRingAccentToken
@@ -61,6 +62,7 @@ function normalizeContextSettings(raw = {}) {
   const showSpeed = src.showSpeed !== undefined
     ? src.showSpeed !== false
     : src.showSpeedInTopbar !== false;
+  const showCost = src.showCost !== false;
   const VALID_COMPACT_POLICIES = new Set(['remind', 'idle_prompt', 'cliff_auto', 'idle_and_cliff']);
   const compactPolicy = VALID_COMPACT_POLICIES.has(src.compactPolicy)
     ? src.compactPolicy
@@ -70,6 +72,7 @@ function normalizeContextSettings(raw = {}) {
   return {
     displayLocation,
     showSpeed,
+    showCost,
     pollIntervalMs: Number(src.pollIntervalMs) >= 1000 ? Number(src.pollIntervalMs) : 3000,
     warnThreshold,
     cliffThreshold,
@@ -79,13 +82,19 @@ function normalizeContextSettings(raw = {}) {
   };
 }
 
-function formatTopbarRingLabel(snapshot, showSpeed = true, liveSpeed = null) {
+function formatTopbarRingLabel(snapshot, showSpeed = true, liveSpeed = null, showCost = true) {
   if (!snapshot || !snapshot.hasSession || snapshot.used === null) {
     return '--';
   }
   const ratio = `${formatTokensShort(snapshot.used)}/${formatTokensShort(snapshot.budget)}`;
   const sessionTotal = snapshot.sessionUsage?.totalTokens ?? snapshot.used;
   const parts = [ratio, formatTokensShort(sessionTotal)];
+  if (showCost && snapshot.showCost !== false) {
+    const costInfo = formatReferenceCost(snapshot.referenceCost);
+    if (costInfo && costInfo.hasCost) {
+      parts.push(costInfo.compactText);
+    }
+  }
   if (showSpeed) {
     if (liveSpeed?.active) {
       parts.push(liveSpeed.tps ? `~${formatSpeedCompact(liveSpeed.tps)}` : '…');
@@ -136,7 +145,7 @@ function formatAttachmentMeta(attachments) {
   return high > 0 ? `附件 ${count} 项 · 约 ${formatTokensShort(high)}` : `附件 ${count} 项`;
 }
 
-function renderPanelHtml(snapshot, onRescan, liveSpeed = null) {
+function renderPanelHtml(snapshot, onRescan, liveSpeed = null, opts = {}) {
   if (!snapshot || !snapshot.hasSession) {
     return '暂无活跃 Antigravity 会话，点击刷新以采样。';
   }
@@ -151,10 +160,20 @@ function renderPanelHtml(snapshot, onRescan, liveSpeed = null) {
     `模型: ${snapshot.model || 'Unknown'}${statusStr}`,
     `上下文窗口: ${formatTokensShort(snapshot.used)} / ${formatTokensShort(snapshot.budget)} (${snapshot.percent ?? '--'}%) · 剩余 ${snapshot.remainPercent ?? '--'}%`,
     `单轮缓存: 命中 ${snapshot.cacheHitRate ?? 0}% (${formatTokensShort(snapshot.cachedTokens)} / ${formatTokensShort(snapshot.inputTokens)})`,
-    `本对话累计: ${formatTokensShort(sessionTotal)} · 输出 ${formatTokensShort(su.outputTokens ?? snapshot.outputTokens)} · 缓存读 ${formatTokensShort(su.cachedTokens ?? snapshot.cachedTokens)} · ${su.callsCount || 0} 次`,
+    `本对话累计: ${formatTokensShort(sessionTotal)} · 输出 ${formatTokensShort(su.outputTokens ?? snapshot.outputTokens)} · 缓存读 ${formatTokensShort(su.cachedTokens ?? snapshot.cachedTokens)} · ${su.callsCount || 0} 次`
+  ];
+  if (opts?.showCost !== false && snapshot.showCost !== false) {
+    const costInfo = formatReferenceCost(snapshot.referenceCost);
+    if (costInfo && costInfo.hasCost) {
+      lines.push(`参考费用: ${costInfo.displayText} (${costInfo.currency})`);
+    } else if (costInfo && costInfo.unpriced) {
+      lines.push('参考费用: -- (当前模型暂无公开单价)');
+    }
+  }
+  lines.push(
     `生成速度: ${speedText} · 纯吐字 ${snapshot.speed?.streamingTps ?? '--'} tok/s · TTFT ${liveSpeed?.active ? (liveSpeed.ttft ?? '--') : (snapshot.speed?.ttft ?? '--')}s`,
     formatAttachmentMeta(snapshot.attachments)
-  ];
+  );
   const groups = buildSortedGroups(snapshot.groups);
   if (groups.length) {
     lines.push(`上下文构成: ${groups.map((d) => `${d.label} ${formatTokensShort(d.val)}`).join(' · ')}`);
@@ -290,8 +309,10 @@ async function mount(ctx) {
       attachments: { items: [], totals: { count: 0, chars: 0, bytes: 0, low: 0, high: 0 } },
       alerts: [],
       referenceCost: null,
+      usageServiceAvailable: null,
       displayLocation: settings.displayLocation,
       showSpeed: settings.showSpeed,
+      showCost: settings.showCost,
       compactPolicy: settings.compactPolicy,
       warnThreshold: settings.warnThreshold,
       cliffThreshold: settings.cliffThreshold,
@@ -523,7 +544,7 @@ async function mount(ctx) {
     if (!panelNode) return;
     const docRef = panelNode.ownerDocument || globalThis.document;
     if (!docRef?.createElement) {
-      panelNode.textContent = renderPanelHtml(snap, null, liveSpeed);
+      panelNode.textContent = renderPanelHtml(snap, null, liveSpeed, { showCost: settings.showCost });
       return;
     }
 
@@ -658,6 +679,45 @@ async function mount(ctx) {
     sessSub.appendChild(buildEl(docRef, 'span', '', `思考 ${formatTokensShort(su.thinkingTokens || 0)} · 回答 ${formatTokensShort(su.responseTokens ?? su.outputTokens ?? 0)}`));
     sessSub.appendChild(buildEl(docRef, 'span', '', '独立于顶栏用量'));
     sessSec.appendChild(sessSub);
+
+    if (settings.showCost && snap.showCost !== false) {
+      const costInfo = formatReferenceCost(snap.referenceCost);
+      if (costInfo && costInfo.hasCost) {
+        const costRow = buildEl(docRef, 'div', 'ag-ctx-cost-row');
+        costRow.setAttribute('data-ctx-cost', '1');
+        const labelWrap = buildEl(docRef, 'span', 'ag-ctx-cost-label');
+        labelWrap.appendChild(buildEl(docRef, 'span', '', '参考费用'));
+        const noteText = costInfo.partial
+          ? `API 折算 · 含 ${costInfo.unpricedCount} 次未知模型`
+          : `API 折算 · ${costInfo.currency}`;
+        labelWrap.appendChild(buildEl(docRef, 'span', 'ag-ctx-cost-note', noteText));
+        costRow.appendChild(labelWrap);
+        costRow.appendChild(buildEl(docRef, 'span', 'ag-ctx-cost-val', costInfo.displayText));
+        sessSec.appendChild(costRow);
+
+        if (costInfo.modelBreakdown.length > 1) {
+          const bdLine = buildEl(docRef, 'div', 'ag-ctx-subline');
+          bdLine.appendChild(buildEl(docRef, 'span', '', costInfo.modelBreakdown.map((m) => `${m.model} ${m.text}`).join(' · ')));
+          sessSec.appendChild(bdLine);
+        }
+      } else if (costInfo && costInfo.unpriced) {
+        const costRow = buildEl(docRef, 'div', 'ag-ctx-cost-row');
+        costRow.setAttribute('data-ctx-cost', 'unpriced');
+        const labelWrap = buildEl(docRef, 'span', 'ag-ctx-cost-label');
+        labelWrap.appendChild(buildEl(docRef, 'span', '', '参考费用'));
+        labelWrap.appendChild(buildEl(docRef, 'span', 'ag-ctx-cost-note', '当前模型暂无公开单价'));
+        costRow.appendChild(labelWrap);
+        const valEl = buildEl(docRef, 'span', 'ag-ctx-cost-val', '--');
+        valEl.setAttribute('data-muted', 'true');
+        costRow.appendChild(valEl);
+        sessSec.appendChild(costRow);
+      } else if (snap.usageServiceAvailable === false) {
+        const hintLine = buildEl(docRef, 'div', 'ag-ctx-subline');
+        hintLine.setAttribute('data-ctx-cost', 'unavailable');
+        hintLine.appendChild(buildEl(docRef, 'span', '', '未启用「用量」插件，已隐藏参考费用'));
+        sessSec.appendChild(hintLine);
+      }
+    }
     panelNode.appendChild(sessSec);
 
     // 4. 生成速度
@@ -741,6 +801,7 @@ async function mount(ctx) {
     for (const tip of [
       '上下文窗口：单次请求的记忆容量（外环=占用、内环=缓存命中），刻度线为预警/断崖阈值，建议超 240K 时执行 /compact。',
       '本对话累计：仅汇总当前对话全轮次模型消耗，与顶栏「用量」的跨会话历史总账相互独立。',
+      '参考费用：联动「用量」插件按当前币种与模型 API 公开费率估算本对话花费（未启用用量插件或关闭开关时自动隐藏）。',
       '生成速度：总速率含首字等待 (TTFT)，纯吐字仅计流式输出阶段；生成中带 ~ 为实时估算，完成后切回实测值。'
     ]) {
       helpList.appendChild(buildEl(docRef, 'li', '', tip));
@@ -757,13 +818,14 @@ async function mount(ctx) {
       isCliff328k: snap?.cacheCliffRisk === 'critical',
       isWarn240k: snap?.cacheCliffRisk === 'warn'
     });
-    const labelText = formatTopbarRingLabel(snap, settings.showSpeed, liveSpeed);
+    const labelText = formatTopbarRingLabel(snap, settings.showSpeed, liveSpeed, settings.showCost);
     const svgHtml = buildTopbarRingSvg(snap?.percent || 0, color);
     const segments = buildCapsuleSegments(snap, {
       showSpeed: settings.showSpeed,
+      showCost: settings.showCost,
       liveSpeed
     });
-    const tooltip = buildCapsuleTooltip(snap, { liveSpeed });
+    const tooltip = buildCapsuleTooltip(snap, { showCost: settings.showCost, liveSpeed });
     const tone = (snap?.cacheCliffRisk === 'critical' || snap?.cacheDropDetected)
       ? 'danger'
       : (snap?.cacheCliffRisk === 'warn' ? 'warn' : '');
@@ -838,6 +900,7 @@ async function mount(ctx) {
     anchors: ctx.anchors,
     enabled: settings.displayLocation === 'composer',
     showSpeed: settings.showSpeed,
+    showCost: settings.showCost,
     onClick(btnEl) {
       const anchorRect = extractAnchorRect(btnEl);
       popoverHandle?.toggle(undefined, { anchorRect, placement: 'top' });
@@ -857,8 +920,8 @@ async function mount(ctx) {
           order: 10,
           label: '--',
           iconSvg: buildTopbarRingSvg(0),
-          segments: buildCapsuleSegments(latestSnapshot, { showSpeed: settings.showSpeed, liveSpeed: latestLiveSpeed }),
-          title: buildCapsuleTooltip(latestSnapshot, { liveSpeed: latestLiveSpeed }),
+          segments: buildCapsuleSegments(latestSnapshot, { showSpeed: settings.showSpeed, showCost: settings.showCost, liveSpeed: latestLiveSpeed }),
+          title: buildCapsuleTooltip(latestSnapshot, { showCost: settings.showCost, liveSpeed: latestLiveSpeed }),
           render(node) {
             unitNode = node;
           },
@@ -878,6 +941,7 @@ async function mount(ctx) {
       pulseController.setEnabled(true);
       pulseController.update(latestSnapshot, {
         showSpeed: settings.showSpeed,
+        showCost: settings.showCost,
         liveSpeed: latestLiveSpeed,
         showQuickCompact
       });
@@ -890,6 +954,7 @@ async function mount(ctx) {
     } else {
       pulseController.update(latestSnapshot, {
         showSpeed: settings.showSpeed,
+        showCost: settings.showCost,
         liveSpeed: latestLiveSpeed,
         showQuickCompact
       });
@@ -1039,6 +1104,7 @@ async function mount(ctx) {
     ? ctx.settings.onChange((nextValues, changedKeys) => {
         const prevPoll = settings.pollIntervalMs;
         const prevLocation = settings.displayLocation;
+        const prevShowCost = settings.showCost;
         settings = normalizeContextSettings(nextValues);
         const keys = Array.isArray(changedKeys) ? changedKeys : [];
         if (settings.displayLocation !== prevLocation || keys.includes('displayLocation') || keys.includes('showPulseCapsule')) {
@@ -1051,14 +1117,22 @@ async function mount(ctx) {
           const used = Number(latestSnapshot.used || 0);
           latestSnapshot = {
             ...latestSnapshot,
+            showCost: settings.showCost,
             warnThreshold: settings.warnThreshold,
             cliffThreshold: settings.cliffThreshold,
             warnThresholdTokens: warnTokens,
             cliffThresholdTokens: cliffTokens,
             cacheCliffRisk: used >= cliffTokens ? 'critical' : (used >= warnTokens ? 'warn' : 'none')
           };
-          if (keys.length === 0 || keys.includes('warnThreshold') || keys.includes('cliffThreshold') || keys.includes('warnThresholdTokens') || keys.includes('cliffThresholdTokens')) {
-            void refresh(false);
+          if (
+            keys.length === 0
+            || keys.includes('warnThreshold')
+            || keys.includes('cliffThreshold')
+            || keys.includes('warnThresholdTokens')
+            || keys.includes('cliffThresholdTokens')
+            || (settings.showCost && !prevShowCost)
+          ) {
+            void refresh(settings.showCost && !prevShowCost);
           }
           evaluateCompactState(latestSnapshot);
         }
@@ -1067,6 +1141,20 @@ async function mount(ctx) {
           startPollLoop();
         }
       })
+    : () => {};
+
+  let lastUiUsageKey = '';
+  const stopUsageStateSub = typeof ctx.state?.subscribe === 'function'
+    ? await Promise.resolve(ctx.state.subscribe('state:usage.summary@1', (rawVal) => {
+        const val = (rawVal && typeof rawVal === 'object' && 'value' in rawVal) ? rawVal.value : rawVal;
+        if (!val || typeof val !== 'object') return;
+        const nextKey = `${val.currency || ''}:${val.exchangeRate || ''}:${val.currencySymbol || ''}`;
+        if (nextKey === lastUiUsageKey && latestSnapshot?.referenceCost) return;
+        lastUiUsageKey = nextKey;
+        if (settings.showCost && latestSnapshot?.hasSession) {
+          void refresh(false);
+        }
+      }))
     : () => {};
 
   const stopUiSvc = ctx.services.provide('context-ui', {
@@ -1110,6 +1198,7 @@ async function mount(ctx) {
       trackedTimers.clear();
     },
     stopSettingsSub,
+    stopUsageStateSub,
     stopUiSvc,
     () => { if (typeof stopUnit === 'function') stopUnit(); stopUnit = null; unitNode = null; },
     () => popoverHandle?.dispose(),

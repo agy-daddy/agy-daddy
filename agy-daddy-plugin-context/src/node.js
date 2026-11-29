@@ -10,6 +10,7 @@ const {
   analyzeTrajectorySteps,
   extractStepTimestampsFromTrajectory,
   parseGeneratorCall,
+  collectSessionGeneratorCalls,
   summarizeSessionGeneratorCalls,
   resolveThresholdTokens,
   formatThresholdLabel,
@@ -120,11 +121,14 @@ function buildAlerts(snapshot, settings = {}) {
 
 async function activate(host) {
   activeHost = host;
+  let deactivated = false;
   const availableModels = new Map();
   const seenCallIds = new Set();
   const recentCalls = [];
   const contextCacheBySession = new Map();
   let latestSnapshot = null;
+  let lastSessionCalls = [];
+  let lastUsageCurrencyKey = '';
 
   function loadSettings() {
     const saved = (typeof host.settings?.get === 'function' ? host.settings.get() : null) || {};
@@ -137,6 +141,7 @@ async function activate(host) {
     const showSpeed = saved.showSpeed !== undefined
       ? saved.showSpeed !== false
       : saved.showSpeedInTopbar !== false;
+    const showCost = saved.showCost !== false;
     const VALID_COMPACT_POLICIES = new Set(['remind', 'idle_prompt', 'cliff_auto', 'idle_and_cliff']);
     const compactPolicy = VALID_COMPACT_POLICIES.has(saved.compactPolicy)
       ? saved.compactPolicy
@@ -146,6 +151,7 @@ async function activate(host) {
     return {
       displayLocation,
       showSpeed,
+      showCost,
       pollIntervalMs: Number(saved.pollIntervalMs) >= 1000 ? Number(saved.pollIntervalMs) : 3000,
       warnThreshold,
       cliffThreshold,
@@ -154,7 +160,16 @@ async function activate(host) {
     };
   }
 
-  function buildEmptySnapshot(settings = loadSettings()) {
+  async function checkUsageServiceAvailable() {
+    try {
+      if (typeof host.services?.has === 'function') {
+        return Boolean(await Promise.resolve(host.services.has('usage')));
+      }
+    } catch {}
+    return false;
+  }
+
+  function buildEmptySnapshot(settings = loadSettings(), usageAvailable = null) {
     return {
       ok: true,
       hasSession: false,
@@ -171,8 +186,10 @@ async function activate(host) {
       attachments: { items: [], totals: { count: 0, chars: 0, bytes: 0, low: 0, high: 0 } },
       alerts: [],
       referenceCost: null,
+      usageServiceAvailable: usageAvailable,
       displayLocation: settings.displayLocation,
       showSpeed: settings.showSpeed,
+      showCost: settings.showCost,
       compactPolicy: settings.compactPolicy,
       warnThreshold: settings.warnThreshold,
       cliffThreshold: settings.cliffThreshold,
@@ -187,6 +204,7 @@ async function activate(host) {
         ...(latestSnapshot || buildEmptySnapshot(settings)),
         displayLocation: settings.displayLocation,
         showSpeed: settings.showSpeed,
+        showCost: settings.showCost,
         compactPolicy: settings.compactPolicy,
         warnThreshold: settings.warnThreshold,
         cliffThreshold: settings.cliffThreshold,
@@ -201,10 +219,13 @@ async function activate(host) {
     const cacheCliffRisk = used >= cliffTokens
       ? 'critical'
       : (used >= warnTokens ? 'warn' : 'none');
+    const prevShowCost = latestSnapshot.showCost !== false;
     latestSnapshot = {
       ...latestSnapshot,
       displayLocation: settings.displayLocation,
       showSpeed: settings.showSpeed,
+      showCost: settings.showCost,
+      referenceCost: settings.showCost ? latestSnapshot.referenceCost : null,
       compactPolicy: settings.compactPolicy,
       warnThreshold: settings.warnThreshold,
       cliffThreshold: settings.cliffThreshold,
@@ -216,6 +237,9 @@ async function activate(host) {
     };
     host.storage.writeJson('latest-snapshot.json', latestSnapshot);
     host.state?.set?.('state:context.snapshot@1', latestSnapshot);
+    if (!prevShowCost && settings.showCost && !deactivated) {
+      void scanCascade({ cascadeId: latestSnapshot.cascadeId, force: true }).catch(() => {});
+    }
   }
 
   function recordNewGeneratorCalls(rows, cascadeId, parseOptions = {}) {
@@ -271,7 +295,9 @@ async function activate(host) {
     }
 
     if (!cascadeId) {
-      const emptySnap = buildEmptySnapshot(settings);
+      lastSessionCalls = [];
+      const usageAvailable = await checkUsageServiceAvailable();
+      const emptySnap = buildEmptySnapshot(settings, usageAvailable);
       latestSnapshot = emptySnap;
       host.storage.writeJson('latest-snapshot.json', emptySnap);
       host.state?.set?.('state:context.snapshot@1', emptySnap);
@@ -330,6 +356,12 @@ async function activate(host) {
       stepTimestamps,
       fallbackTimestampMs
     });
+    const sessionCalls = collectSessionGeneratorCalls(gmRows, {
+      cascadeId,
+      source: 'desktop',
+      stepTimestamps,
+      fallbackTimestampMs
+    });
     const sessionUsage = summarizeSessionGeneratorCalls(gmRows, { cascadeId });
 
     const stepAnalysis = analyzeTrajectorySteps(steps, {
@@ -356,17 +388,27 @@ async function activate(host) {
       contextCacheBySession.set(cascadeId, metaSummary);
     }
 
-    // 软消费可选 usage 服务获取本会话参考费用（usage 未安装时安全返回 null）
+    // 软消费可选 usage 服务获取本会话参考费用（usage 未安装或开关关闭时安全返回 null）
     let referenceCost = null;
+    let usageServiceAvailable = false;
     const callsForSession = recentCalls.filter((c) => c.cascadeId === cascadeId);
-    const costInput = callsForSession.length ? callsForSession : newCalls;
-    if (costInput.length > 0) {
+    const costInput = sessionCalls.length ? sessionCalls : (callsForSession.length ? callsForSession : newCalls);
+    lastSessionCalls = costInput;
+    if (settings.showCost && costInput.length > 0) {
       try {
-        const usageRes = await host.services.call('usage', 'estimateCallsCost', [costInput], { optional: true });
-        if (usageRes?.ok && usageRes.value) {
-          referenceCost = usageRes.value;
+        const usageRes = await host.services.call('usage', 'estimateCallsCost', [costInput], { optional: true, timeoutMs: 2000 });
+        if (usageRes?.ok) {
+          usageServiceAvailable = true;
+          if (usageRes.value) {
+            referenceCost = usageRes.value;
+            if (referenceCost.currency) {
+              lastUsageCurrencyKey = `${referenceCost.currency}:${referenceCost.exchangeRate || ''}:${referenceCost.currencySymbol || ''}`;
+            }
+          }
         }
       } catch {}
+    } else {
+      usageServiceAvailable = await checkUsageServiceAvailable();
     }
 
     const snapshot = {
@@ -406,9 +448,11 @@ async function activate(host) {
       compressionDrop: stepAnalysis.compressionDrop,
       attachments: attachmentAudit,
       referenceCost,
+      usageServiceAvailable,
       alerts: [],
       displayLocation: settings.displayLocation,
       showSpeed: settings.showSpeed,
+      showCost: settings.showCost,
       compactPolicy: settings.compactPolicy,
       updatedAt: Date.now()
     };
@@ -481,7 +525,9 @@ async function activate(host) {
         sessionUsage: snap.sessionUsage || summarizeSessionGeneratorCalls([]),
         alerts: snap.alerts || [],
         attachmentSummary: snap.attachments?.totals || { count: 0, high: 0 },
-        referenceCost: snap.referenceCost || null,
+        referenceCost: settings.showCost ? (snap.referenceCost || null) : null,
+        usageServiceAvailable: snap.usageServiceAvailable ?? null,
+        showCost: settings.showCost,
         updatedAt: snap.updatedAt
       };
     },
@@ -493,6 +539,7 @@ async function activate(host) {
         ...payload,
         displayLocation: payload.displayLocation ?? settings.displayLocation,
         showSpeed: payload.showSpeed ?? settings.showSpeed,
+        showCost: payload.showCost ?? settings.showCost,
         compactPolicy: payload.compactPolicy ?? settings.compactPolicy,
         updatedAt: Date.now()
       };
@@ -530,11 +577,60 @@ async function activate(host) {
         syncSnapshotFromSettings();
       })
     : () => {};
+  const stopUsageStateSub = typeof host.state?.subscribe === 'function'
+    ? await Promise.resolve(host.state.subscribe('state:usage.summary@1', (rawVal) => {
+        if (deactivated) return;
+        const val = (rawVal && typeof rawVal === 'object' && 'value' in rawVal) ? rawVal.value : rawVal;
+        if (!val || typeof val !== 'object') return;
+        const settings = loadSettings();
+        const curKey = `${val.currency || ''}:${val.exchangeRate || ''}:${val.currencySymbol || ''}`;
+        const currencyChanged = Boolean(val.currency) && curKey !== lastUsageCurrencyKey;
+        if (val.currency) lastUsageCurrencyKey = curKey;
+
+        if (!settings.showCost || !latestSnapshot?.hasSession) return;
+        if (latestSnapshot.referenceCost && currencyChanged && Number.isFinite(Number(latestSnapshot.referenceCost.totalUsd))) {
+          const rate = Number(val.exchangeRate) > 0 ? Number(val.exchangeRate) : (val.currency === 'CNY' ? 7.25 : 1);
+          const symbol = val.currencySymbol || (val.currency === 'CNY' ? '¥' : '$');
+          const nextCost = {
+            ...latestSnapshot.referenceCost,
+            currency: val.currency,
+            exchangeRate: rate,
+            currencySymbol: symbol,
+            totalDisplayCost: Number((Number(latestSnapshot.referenceCost.totalUsd) * rate).toFixed(4))
+          };
+          latestSnapshot = {
+            ...latestSnapshot,
+            referenceCost: nextCost,
+            usageServiceAvailable: true,
+            updatedAt: Date.now()
+          };
+          host.storage.writeJson('latest-snapshot.json', latestSnapshot);
+          host.state?.set?.('state:context.snapshot@1', latestSnapshot);
+          return;
+        }
+        if (!latestSnapshot.referenceCost && lastSessionCalls.length > 0) {
+          void host.services.call('usage', 'estimateCallsCost', [lastSessionCalls], { optional: true, timeoutMs: 2000 })
+            .then((res) => {
+              if (deactivated || !res?.ok || !res.value || !latestSnapshot?.hasSession) return;
+              latestSnapshot = {
+                ...latestSnapshot,
+                referenceCost: res.value,
+                usageServiceAvailable: true,
+                updatedAt: Date.now()
+              };
+              host.storage.writeJson('latest-snapshot.json', latestSnapshot);
+              host.state?.set?.('state:context.snapshot@1', latestSnapshot);
+            })
+            .catch(() => {});
+        }
+      }))
+    : () => {};
   const stopRescanCmd = typeof host.commands?.register === 'function'
     ? await host.commands.register('context.rescan', async (opts = {}) => serviceMethods.rescan(opts || {}))
     : () => {};
 
   disposers.push(
+    () => { deactivated = true; },
     stopSvc,
     stopSnapRoute,
     stopRescanRoute,
@@ -542,6 +638,7 @@ async function activate(host) {
     stopIngestRoute,
     stopLiveRoute,
     stopSettingsSub,
+    stopUsageStateSub,
     stopRescanCmd
   );
 }

@@ -999,6 +999,8 @@ export const en: I18nMessages = {
   'updates.anchorsVersionLabel': 'Anchors v{version}',
   'updates.lastChecked': 'Last checked: {time}',
   'updates.neverChecked': 'Not checked yet',
+  'updates.latestPublished': 'Latest published: {time}',
+  'updates.latestPublishedUnknown': 'Latest published: Unavailable',
   'updates.modeWrapper': 'Wrapper',
   'updates.modeNpmGlobal': 'npm Global',
   'updates.modeGit': 'Git Source',

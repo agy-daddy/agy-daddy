@@ -556,6 +556,8 @@ export const es: Partial<I18nMessages> = {
   'updates.anchorsVersionLabel': 'Anclas v{version}',
   'updates.lastChecked': 'Última comprobación: {time}',
   'updates.neverChecked': 'Aún no comprobado',
+  'updates.latestPublished': 'Última publicación: {time}',
+  'updates.latestPublishedUnknown': 'Última publicación: No disponible',
   'updates.modeWrapper': 'Wrapper',
   'updates.modeNpmGlobal': 'npm Global',
   'updates.modeGit': 'Origen Git',

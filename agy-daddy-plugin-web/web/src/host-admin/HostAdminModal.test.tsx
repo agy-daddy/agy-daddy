@@ -143,6 +143,7 @@ describe('HostAdminModal auto-update UI', () => {
               kind: 'host',
               currentVersion: '1.1.1',
               latestVersion: '1.2.0',
+              latestPublishedAt: '2026-11-28T06:15:00.000Z',
               status: 'available',
               hasRollback: true,
               wrapperUpdateRecommended: true,
@@ -246,6 +247,8 @@ describe('HostAdminModal auto-update UI', () => {
     expect(screen.getByTestId('host-updates-panel')).toHaveTextContent('Host v1.1.1');
     expect(screen.getByTestId('host-updates-panel')).toHaveTextContent('Wrapper');
     expect(screen.getByTestId('host-updates-panel')).toHaveTextContent('3 update(s) available');
+    expect(screen.getByTestId('host-updates-panel')).toHaveTextContent('Last checked: 2026-11-28T08:30:00.000Z');
+    expect(screen.getByTestId('updates-latest-published')).toHaveTextContent('Latest published: 2026-11-28T06:15:00.000Z');
     expect(screen.getByTestId('plugin-update-badge-agy-daddy.quota')).toHaveTextContent(
       'v1.1.1 → v1.2.0',
     );
@@ -558,6 +561,7 @@ describe('HostAdminModal auto-update UI', () => {
     );
 
     await waitFor(() => expect(screen.getByTestId('updates-check-btn')).toBeInTheDocument());
+    expect(screen.getByTestId('updates-latest-published')).toHaveTextContent('Latest published: Unavailable');
 
     await user.click(screen.getByTestId('updates-check-btn'));
     await waitFor(() => expect(checkCalls).toBe(1));

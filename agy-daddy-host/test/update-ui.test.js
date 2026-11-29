@@ -147,6 +147,7 @@ test('desktop update UI loads status, enforces immediate loading state, and hand
           installMode: 'wrapper',
           currentVersion: '1.1.1',
           latestVersion: '1.2.0',
+          latestPublishedAt: '2026-11-28T06:15:00.000Z',
           status: 'available',
           hasRollback: true,
           wrapperUpdateRecommended: true,
@@ -203,25 +204,48 @@ test('desktop update UI loads status, enforces immediate loading state, and hand
 
     const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
     assert.equal(shadow.querySelector('#agy-update-dot').hidden, false);
-    assert.ok(shadow.querySelector('#agy-host-update-entry-card'));
+    const entryCard = shadow.querySelector('#agy-host-update-entry-card');
+    assert.ok(entryCard);
     assert.equal(shadow.querySelector('#agy-host-update-card'), null);
+    assert.match(entryCard.textContent, /自动更新/);
+    assert.doesNotMatch(entryCard.textContent, /底座与自动更新/);
+    assert.match(entryCard.textContent, /上次检查: 2026-11-28T08:30:00\.000Z/);
+    assert.match(entryCard.textContent, /最新版本发布时间: 2026-11-28T06:15:00\.000Z/);
     assert.match(shadow.querySelector('#agy-host-update-available-chip').textContent, /v1\.2\.0/);
     assert.equal(shadow.querySelector('[data-plugin-update-chip="agy-daddy.quota"]').textContent, 'v1.1.1 → v1.2.0');
     assert.equal(shadow.querySelector('[data-plugin-pinned-badge="community.pinned"]').textContent, '已锁定');
 
-    // Enter secondary page for host & auto-update configuration
+    // Entry card must be positioned between installed plugins and diagnostics sections
+    const settingsBody = shadow.querySelector('#agy-settings-body');
+    const bodyChildren = Array.from(settingsBody.children);
+    const installedCard = shadow.querySelector('#agy-manage-settings-card');
+    const diagCard = shadow.querySelector('#agy-diagnostics-summary-card');
+    const installedIdx = bodyChildren.findIndex((el) => el === installedCard || el.contains(installedCard));
+    const entryIdx = bodyChildren.indexOf(entryCard);
+    const diagIdx = bodyChildren.findIndex((el) => el === diagCard || el.contains(diagCard));
+    assert.ok(installedIdx >= 0 && entryIdx > installedIdx && diagIdx > entryIdx, `Expected installed(${installedIdx}) < entry(${entryIdx}) < diag(${diagIdx})`);
+
+    // Enter secondary page for auto-update configuration
     shadow.querySelector('#agy-host-update-entry-btn').click();
     assert.ok(shadow.querySelector('#agy-host-update-detail-header'));
+    assert.match(shadow.querySelector('#agy-host-update-detail-header').textContent, /自动更新/);
+    assert.doesNotMatch(shadow.querySelector('#agy-host-update-detail-header').textContent, /底座与自动更新/);
     assert.ok(shadow.querySelector('#agy-host-update-back-btn'));
     assert.ok(shadow.querySelector('#agy-host-update-card'));
     assert.equal(shadow.querySelector('#agy-host-install-mode-chip').textContent, '包装器');
     assert.match(shadow.querySelector('#agy-host-update-available-chip').textContent, /v1\.2\.0/);
+    assert.match(shadow.querySelector('#agy-host-update-summary-desc').textContent, /上次检查: 2026-11-28T08:30:00\.000Z/);
+    assert.match(shadow.querySelector('#agy-host-update-summary-desc').textContent, /最新版本发布时间: 2026-11-28T06:15:00\.000Z/);
     assert.ok(shadow.querySelector('#agy-wrapper-update-notice'));
-    assert.ok(shadow.querySelector('#agy-update-history-list'));
+    const historyList = shadow.querySelector('#agy-update-history-list');
+    assert.ok(historyList);
+    assert.match(historyList.textContent, /成功/);
+    assert.doesNotMatch(historyList.textContent, /\bsucceeded\b/);
 
-    // Immediate loading state & anti-double-submit on check updates
+    // Immediate loading state & anti-double-submit on check updates (host-only targets)
     const checkBtn = shadow.querySelector('#agy-check-updates-btn');
     checkBtn.click();
+    assert.match(shadow.querySelector('#agy-manage-toast').textContent, /正在检查底座更新/);
     const checkBtnWhileBusy = shadow.querySelector('#agy-check-updates-btn');
     assert.equal(checkBtnWhileBusy.disabled, true);
     assert.match(checkBtnWhileBusy.textContent, /检查中/);
@@ -229,7 +253,9 @@ test('desktop update UI loads status, enforces immediate loading state, and hand
 
     // Second click while busy should not issue a second request
     checkBtnWhileBusy.click();
-    assert.equal(calls.filter((c) => c.path === '/host/updates/check').length, 1);
+    const checkCalls = calls.filter((c) => c.path === '/host/updates/check');
+    assert.equal(checkCalls.length, 1);
+    assert.deepEqual(checkCalls[0].body.targets, ['host', 'registry']);
 
     checkDeferred.resolve({
       ok: true,
@@ -466,6 +492,91 @@ test('desktop update UI handles permission/major confirmation, rollback loading,
     // 3. Bus state:host.updates@1 clears dot when availableCount reaches 0
     runtime.setStickyState('state:host.updates@1', { availableCount: 0, hostAvailable: false });
     assert.equal(shadow.querySelector('#agy-update-dot').hidden, true);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test('desktop host update check ignores plugin updates in toast and renders time fallbacks when null', async () => {
+  const doc = createMockDocument();
+  const checkDeferred = createDeferred();
+
+  const { calls, fetchFn } = createMockBridge({
+    '/host/plugins': () => ({
+      ok: true,
+      updatesSummary: { availableCount: 1, pluginAvailableCount: 1, hostAvailable: false },
+      plugins: [],
+      catalog: []
+    }),
+    '/host/updates/status': () => ({
+      ok: true,
+      hostVersion: '1.1.3',
+      anchorsVersion: '1.1.3',
+      installMode: 'npm-global',
+      settings: {
+        updateChannel: 'stable',
+        autoUpdateMode: 'notify',
+        updateCheckInterval: '6h',
+        updateSourcePreference: 'auto',
+        npmRegistryUrl: ''
+      },
+      scheduler: { enabled: true, runningCheck: false, applyingUpdate: false, lastCheckedAt: null, nextCheckAt: null },
+      summary: { availableCount: 1, pluginAvailableCount: 1, hostAvailable: false, registryAvailable: false },
+      targets: {
+        host: { targetId: 'host', kind: 'host', currentVersion: '1.1.3', latestVersion: '1.1.3', latestPublishedAt: null, status: 'up_to_date' },
+        registry: { targetId: 'registry', kind: 'registry', currentVersion: '1.1.3', latestVersion: '1.1.3', latestPublishedAt: null, status: 'up_to_date' },
+        'agy-daddy.quota': { targetId: 'agy-daddy.quota', kind: 'plugin', currentVersion: '1.1.1', latestVersion: '1.2.0', status: 'available' }
+      }
+    }),
+    '/host/updates/check': async () => checkDeferred.promise
+  });
+
+  const runtime = createHostRuntime({
+    document: doc,
+    fetch: fetchFn,
+    bridgePort: 39113,
+    hostToken: 'tok-3',
+    anchorsRegistry: buildTestAnchors(),
+    hostSettings: { injectNativeSettings: false }
+  });
+
+  try {
+    await runtime.openSettings({ tab: 'plugins' });
+    await flushAsync();
+    const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
+    const entryCard = shadow.querySelector('#agy-host-update-entry-card');
+    assert.match(entryCard.textContent, /上次检查: 尚未检查/);
+    assert.match(entryCard.textContent, /最新版本发布时间: 暂无/);
+
+    shadow.querySelector('#agy-host-update-entry-btn').click();
+    const summaryDesc = shadow.querySelector('#agy-host-update-summary-desc');
+    assert.match(summaryDesc.textContent, /尚未执行远端检查/);
+    assert.match(summaryDesc.textContent, /最新版本发布时间: 暂无/);
+
+    shadow.querySelector('#agy-check-updates-btn').click();
+    assert.match(shadow.querySelector('#agy-manage-toast').textContent, /正在检查底座更新/);
+    const checkCalls = calls.filter((c) => c.path === '/host/updates/check');
+    assert.equal(checkCalls.length, 1);
+    assert.deepEqual(checkCalls[0].body.targets, ['host', 'registry']);
+
+    checkDeferred.resolve({
+      ok: true,
+      checkedNow: true,
+      debounced: false,
+      hostVersion: '1.1.3',
+      scheduler: { lastCheckedAt: '2026-11-29T10:00:00.000Z' },
+      summary: { availableCount: 1, pluginAvailableCount: 1, hostAvailable: false, registryAvailable: false },
+      targets: {
+        host: { targetId: 'host', currentVersion: '1.1.3', latestVersion: '1.1.3', latestPublishedAt: '2026-11-29T09:00:00.000Z', status: 'up_to_date' },
+        registry: { targetId: 'registry', currentVersion: '1.1.3', latestVersion: '1.1.3', status: 'up_to_date' },
+        'agy-daddy.quota': { targetId: 'agy-daddy.quota', currentVersion: '1.1.1', latestVersion: '1.2.0', status: 'available' }
+      },
+      errors: []
+    });
+    await flushAsync();
+    assert.match(shadow.querySelector('#agy-manage-toast').textContent, /检查完成：底座已是最新版本/);
+    assert.match(shadow.querySelector('#agy-host-update-summary-desc').textContent, /上次检查: 2026-11-29T10:00:00\.000Z/);
+    assert.match(shadow.querySelector('#agy-host-update-summary-desc').textContent, /最新版本发布时间: 2026-11-29T09:00:00\.000Z/);
   } finally {
     await runtime.dispose();
   }

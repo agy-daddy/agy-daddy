@@ -560,6 +560,8 @@ export const ko: Partial<I18nMessages> = {
   'updates.anchorsVersionLabel': '앵커 v{version}',
   'updates.lastChecked': '최근 확인: {time}',
   'updates.neverChecked': '아직 확인 안 됨',
+  'updates.latestPublished': '최신 게시 시간: {time}',
+  'updates.latestPublishedUnknown': '최신 게시 시간: 알 수 없음',
   'updates.modeWrapper': '래퍼',
   'updates.modeNpmGlobal': 'npm 전역',
   'updates.modeGit': 'Git 소스',

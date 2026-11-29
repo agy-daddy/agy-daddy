@@ -556,6 +556,8 @@ export const ru: Partial<I18nMessages> = {
   'updates.anchorsVersionLabel': 'Якоря v{version}',
   'updates.lastChecked': 'Последняя проверка: {time}',
   'updates.neverChecked': 'Ещё не проверялось',
+  'updates.latestPublished': 'Опубликовано: {time}',
+  'updates.latestPublishedUnknown': 'Опубликовано: Нет данных',
   'updates.modeWrapper': 'Лаунчер',
   'updates.modeNpmGlobal': 'npm Global',
   'updates.modeGit': 'Git-исходники',

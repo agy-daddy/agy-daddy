@@ -434,6 +434,9 @@ test('Clicking Safe Mode pill opens independent 760x560 Shadow DOM modal and ren
     assert.match(faultCard.textContent, />5s 告警/);
     assert.match(faultCard.textContent, /7\.4s/);
     assert.match(faultCard.textContent, /2\.34\.0 -> 2\.35\.1/);
+    const upgradeEventsEl = shadow.querySelector('#agy-safe-mode-upgrade-events');
+    assert.match(upgradeEventsEl.textContent, /成功/);
+    assert.doesNotMatch(upgradeEventsEl.textContent, /\bsucceeded\b/);
 
     const anchorsTable = shadow.querySelector('#agy-safe-mode-anchors-table');
     const anchorRows = anchorsTable.querySelectorAll('tr[data-anchor-name]');

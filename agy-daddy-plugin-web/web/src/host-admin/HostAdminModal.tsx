@@ -1170,11 +1170,21 @@ export function HostAdminModal({
                           : t('updates.upToDate')}
                       </span>
                       <span>
-                        {updatesStatus.scheduler?.lastCheckedAt
+                        {updatesStatus.scheduler?.lastCheckedAt || updatesStatus.lastCheckedAt
                           ? t('updates.lastChecked', {
-                              time: updatesStatus.scheduler.lastCheckedAt,
+                              time:
+                                updatesStatus.scheduler?.lastCheckedAt ||
+                                updatesStatus.lastCheckedAt ||
+                                '',
                             })
                           : t('updates.neverChecked')}
+                      </span>
+                      <span data-testid="updates-latest-published">
+                        {updatesStatus.targets?.host?.latestPublishedAt
+                          ? t('updates.latestPublished', {
+                              time: updatesStatus.targets.host.latestPublishedAt,
+                            })
+                          : t('updates.latestPublishedUnknown')}
                       </span>
                     </div>
                     <div className={styles.pluginActions}>

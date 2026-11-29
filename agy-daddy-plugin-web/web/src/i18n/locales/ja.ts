@@ -599,6 +599,8 @@ export const ja: Partial<I18nMessages> = {
   'updates.anchorsVersionLabel': 'アンカー v{version}',
   'updates.lastChecked': '最終確認: {time}',
   'updates.neverChecked': '未確認',
+  'updates.latestPublished': '最新公開日時: {time}',
+  'updates.latestPublishedUnknown': '最新公開日時: 不明',
   'updates.modeWrapper': 'ラッパー',
   'updates.modeNpmGlobal': 'npm グローバル',
   'updates.modeGit': 'Git ソース',

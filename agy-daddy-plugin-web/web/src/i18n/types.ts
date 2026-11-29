@@ -1001,6 +1001,8 @@ export interface I18nMessages {
   'updates.anchorsVersionLabel': string;
   'updates.lastChecked': string;
   'updates.neverChecked': string;
+  'updates.latestPublished': string;
+  'updates.latestPublishedUnknown': string;
   'updates.modeWrapper': string;
   'updates.modeNpmGlobal': string;
   'updates.modeGit': string;

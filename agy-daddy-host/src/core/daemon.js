@@ -51,6 +51,7 @@ const {
 } = require('./proxy-fallback');
 const { HostHealth } = require('./health-snapshot');
 const { MarketplaceStatsService } = require('./marketplace-stats');
+const { MarketplaceSourceService } = require('./marketplace-sources');
 const { TrayManager } = require('./tray-manager');
 const { OverlayManager } = require('./overlay-manager');
 const {
@@ -108,6 +109,13 @@ const HOST_CONTROL_ROUTE_ALLOWLIST = Object.freeze([
   '/host/host-settings',
   '/host/commands/run',
   '/host/marketplace/stats',
+  '/host/marketplace/sources',
+  '/host/marketplace/sources/save',
+  '/host/marketplace/sources/remove',
+  '/host/marketplace/sources/toggle',
+  '/host/marketplace/sources/reorder',
+  '/host/marketplace/sources/test',
+  '/host/marketplace/refresh',
   '/host/diagnostics/export',
   '/host/tray/menu',
   '/host/tray/invoke',
@@ -431,6 +439,16 @@ class AgyDaddyDaemon extends EventEmitter {
       githubToken: options.githubToken,
       allowNetworkInTest: options.allowNetworkInTest
     });
+    this.marketplaceSources = options.marketplaceSources || new MarketplaceSourceService({
+      stateDir: this.stateDir,
+      hostRoot: HOST_ROOT,
+      workspaceRoot: options.workspaceRoot,
+      registryPath: options.registryPath,
+      fetch: options.marketplaceFetch || options.fetch,
+      gitRunner: options.gitRunner,
+      allowNetworkInTest: options.allowNetworkInTest,
+      ttlMs: options.marketplaceTtlMs
+    });
     this.injector = options.injector || new CdpInjector({
       bridgePort: () => this.bridge.port,
       hostToken: () => this.bridge.hostToken,
@@ -550,9 +568,14 @@ class AgyDaddyDaemon extends EventEmitter {
   }
 
   getDiagnosticHealth() {
+    let sourceTokens = [];
+    try {
+      sourceTokens = this.marketplaceSources?.getAllSecretTokens?.() || [];
+    } catch {}
     const extraSecrets = [
       this.bridge.hostToken,
       ...(this.bridge.pluginTokens?.values() || []),
+      ...sourceTokens,
       ...(this.options.extraSecrets || [])
     ];
     return sanitizeHostHealth(this.getHostHealth(), {
@@ -1496,85 +1519,8 @@ class AgyDaddyDaemon extends EventEmitter {
     return map;
   }
 
-  listPluginCatalog(installedIds = new Set(), registryById = null) {
-    const items = [];
-    const seenIds = new Set(installedIds);
-    const regMap = registryById || this.buildRegistryMap();
-    const hostRoot = path.resolve(__dirname, '..', '..');
-    const workspaceRoot = this.options.workspaceRoot
-      ? path.resolve(this.options.workspaceRoot)
-      : path.resolve(hostRoot, '..');
-
-    if (fs.existsSync(workspaceRoot)) {
-      let dirs = [];
-      try {
-        dirs = fs.readdirSync(workspaceRoot, { withFileTypes: true })
-          .filter((d) => d.isDirectory() && d.name.startsWith('agy-daddy-plugin-') && d.name !== 'agy-daddy-plugin-template');
-      } catch {}
-      for (const d of dirs) {
-        const pluginDir = path.join(workspaceRoot, d.name);
-        try {
-          const manifest = readManifestFromDir(pluginDir);
-          if (seenIds.has(manifest.id)) continue;
-          seenIds.add(manifest.id);
-          const regEntry = regMap.get(manifest.id);
-          items.push({
-            id: manifest.id,
-            publisher: manifest.publisher || regEntry?.publisher || '',
-            displayName: this.pickLocaleText(manifest.displayName, manifest.id),
-            description: this.pickLocaleText(manifest.description, ''),
-            version: manifest.version,
-            category: manifest.category || regEntry?.category || '',
-            tags: Array.isArray(manifest.tags)
-              ? manifest.tags
-              : (Array.isArray(regEntry?.tags) ? regEntry.tags : []),
-            icon: manifest.icon || regEntry?.icon || '',
-            screenshots: Array.isArray(manifest.screenshots)
-              ? manifest.screenshots
-              : (Array.isArray(regEntry?.screenshots) ? regEntry.screenshots : []),
-            engines: manifest.engines || regEntry?.engines || null,
-            trustLevel: manifest.id.startsWith('agy-daddy.') ? 'T0' : 'T1',
-            hasNative: Boolean(manifest.contributes?.native),
-            permissions: Array.isArray(manifest.permissions) ? manifest.permissions : [],
-            recommendedSpec: `local:${pluginDir}`,
-            repo: regEntry?.repo || '',
-            npmPackage: regEntry?.npmPackage || '',
-            subpath: regEntry?.subpath || '',
-            shortName: regEntry?.shortName || ''
-          });
-        } catch {}
-      }
-    }
-
-    try {
-      const reg = loadRegistry(this.options);
-      for (const entry of Array.isArray(reg?.plugins) ? reg.plugins : []) {
-        if (!entry?.id || seenIds.has(entry.id)) continue;
-        seenIds.add(entry.id);
-        items.push({
-          id: entry.id,
-          publisher: entry.publisher || '',
-          displayName: entry.name || entry.id,
-          description: entry.description || '',
-          version: entry.version || '1.0.0',
-          category: entry.category || '',
-          tags: Array.isArray(entry.tags) ? entry.tags : [],
-          icon: entry.icon || '',
-          screenshots: Array.isArray(entry.screenshots) ? entry.screenshots : [],
-          engines: entry.engines || null,
-          trustLevel: entry.trustLevel || 'T0',
-          hasNative: Boolean(entry.hasNative),
-          permissions: Array.isArray(entry.permissions) ? entry.permissions : [],
-          recommendedSpec: entry.shortName || entry.repo || entry.id,
-          repo: entry.repo || '',
-          npmPackage: entry.npmPackage || '',
-          subpath: entry.subpath || '',
-          shortName: entry.shortName || ''
-        });
-      }
-    } catch {}
-
-    return items;
+  listPluginCatalog(installedIds = new Set()) {
+    return this.marketplaceSources.getCatalogSnapshot({ installedIds }).catalog;
   }
 
   async resolveCustomizationOptions(body = {}) {
@@ -1694,6 +1640,13 @@ class AgyDaddyDaemon extends EventEmitter {
         permissions: Array.isArray(rec.grantedPermissions) ? rec.grantedPermissions : (manifest?.permissions || []),
         sourceKind: rec.sourceKind || 'local',
         sourceSpec: rec.sourceSpec || '',
+        marketplaceSourceId: rec.marketplaceSourceId || null,
+        marketplaceSourceType: rec.marketplaceSourceType || null,
+        npmRegistryUrl: rec.npmRegistryUrl || null,
+        privateSource: Boolean(
+          rec.marketplaceSourceType === 'git' ||
+          (rec.npmRegistryUrl && String(rec.npmRegistryUrl).replace(/\/+$/, '').toLowerCase() !== 'https://registry.npmjs.org')
+        ),
         repo: regEntry?.repo || '',
         npmPackage: regEntry?.npmPackage || '',
         subpath: regEntry?.subpath || '',
@@ -1762,8 +1715,14 @@ class AgyDaddyDaemon extends EventEmitter {
     }
 
     const items = Array.from(byId.values()).sort((a, b) => a.id.localeCompare(b.id));
-    const catalog = this.listPluginCatalog(new Set(byId.keys()), registryById);
-    const marketStats = this.marketplaceStats.getCachedStatsForPlugins([...items, ...catalog]);
+    const installedRecordsById = new Map(installedList.filter((r) => r?.id).map((r) => [r.id, r]));
+    const snapshot = this.marketplaceSources.getCatalogSnapshot({
+      installedIds: new Set(byId.keys()),
+      installedRecordsById
+    });
+    const catalog = snapshot.catalog;
+    const allSourceEntries = Object.values(snapshot.marketplace?.entriesBySource || {}).flat();
+    const marketStats = this.marketplaceStats.getCachedStatsForPlugins([...items, ...catalog, ...allSourceEntries]);
     let cachedUpdates = null;
     try {
       cachedUpdates = getCachedUpdateStatus({
@@ -1781,10 +1740,14 @@ class AgyDaddyDaemon extends EventEmitter {
     for (const cat of catalog) {
       cat.marketStats = marketStats[cat.id] || null;
     }
+    for (const entry of allSourceEntries) {
+      entry.marketStats = marketStats[entry.id] || null;
+    }
     return {
       ok: true,
       plugins: items,
       catalog,
+      marketplace: snapshot.marketplace,
       marketStats,
       updatesSummary: cachedUpdates?.summary || {
         availableCount: 0,
@@ -1974,11 +1937,86 @@ class AgyDaddyDaemon extends EventEmitter {
     });
     this.bridge.registerHostRoute('/host/marketplace/stats', async (body) => {
       const payload = this.buildPluginManagePayload();
-      const allEntries = [...(payload.plugins || []), ...(payload.catalog || [])];
+      const sourceEntries = Object.values(payload.marketplace?.entriesBySource || {}).flat();
+      const allEntries = [...(payload.plugins || []), ...(payload.catalog || []), ...sourceEntries];
       const stats = await this.marketplaceStats.fetchStatsForPlugins(allEntries, {
         forceRefresh: Boolean(body?.forceRefresh)
       });
       return { ok: true, stats, fetchedAt: Date.now() };
+    });
+    const handleMarketplaceError = (err) => ({
+      ok: false,
+      errorCode: err?.code || 'SOURCE_NETWORK_ERROR',
+      error: err?.message || String(err),
+      ...(err?.fieldErrors ? { fieldErrors: err.fieldErrors } : {}),
+      ...(err?.existingSourceId ? { existingSourceId: err.existingSourceId, existingName: err.existingName } : {})
+    });
+    this.bridge.registerHostRoute('/host/marketplace/sources', async () => {
+      return { ok: true, sources: this.marketplaceSources.listSources() };
+    });
+    this.bridge.registerHostRoute('/host/marketplace/sources/save', async (body) => {
+      try {
+        const res = await this.marketplaceSources.saveSource(body || {}, { syncNow: body?.syncNow !== false });
+        const payload = this.buildPluginManagePayload();
+        return { ...payload, ...res, ok: true };
+      } catch (err) {
+        return handleMarketplaceError(err);
+      }
+    });
+    this.bridge.registerHostRoute('/host/marketplace/sources/remove', async (body) => {
+      try {
+        const res = this.marketplaceSources.removeSource(body?.sourceId);
+        const payload = this.buildPluginManagePayload();
+        return { ...payload, ...res, ok: true };
+      } catch (err) {
+        return handleMarketplaceError(err);
+      }
+    });
+    this.bridge.registerHostRoute('/host/marketplace/sources/toggle', async (body) => {
+      try {
+        const res = await this.marketplaceSources.toggleSource(body?.sourceId, body?.enabled !== false, {
+          syncIfStale: body?.syncIfStale !== false
+        });
+        const payload = this.buildPluginManagePayload();
+        return { ...payload, ...res, ok: true };
+      } catch (err) {
+        return handleMarketplaceError(err);
+      }
+    });
+    this.bridge.registerHostRoute('/host/marketplace/sources/reorder', async (body) => {
+      try {
+        const res = this.marketplaceSources.reorderSource(body || {});
+        const payload = this.buildPluginManagePayload();
+        return { ...payload, ...res, ok: true };
+      } catch (err) {
+        return handleMarketplaceError(err);
+      }
+    });
+    this.bridge.registerHostRoute('/host/marketplace/sources/test', async (body) => {
+      const startMs = Date.now();
+      try {
+        return await this.marketplaceSources.testSourceConnection(body || {});
+      } catch (err) {
+        return {
+          ok: false,
+          errorCode: err?.code || 'SOURCE_NETWORK_ERROR',
+          error: err?.message || String(err),
+          latencyMs: Date.now() - startMs,
+          fieldErrors: err?.fieldErrors || {}
+        };
+      }
+    });
+    this.bridge.registerHostRoute('/host/marketplace/refresh', async (body) => {
+      try {
+        const res = await this.marketplaceSources.refreshCatalog({
+          sourceId: body?.sourceId || null,
+          forceRefresh: body?.forceRefresh !== false
+        });
+        const payload = this.buildPluginManagePayload();
+        return { ...payload, ...res, ok: true };
+      } catch (err) {
+        return handleMarketplaceError(err);
+      }
     });
     this.bridge.registerHostRoute('/host/plugins/toggle', async (body) => {
       const pluginId = String(body?.pluginId || '').trim();
@@ -2139,14 +2177,16 @@ class AgyDaddyDaemon extends EventEmitter {
       };
     });
     this.bridge.registerHostRoute('/host/plugins/install', async (body) => {
-      const spec = String(body?.spec || '').trim();
-      if (!spec) throw new Error('spec is required');
+      let spec = String(body?.spec || '').trim();
+      const sourceId = body?.sourceId ? String(body.sourceId).trim() : '';
+      if (!spec && !sourceId) throw new Error('spec is required');
       const hostSettings = this.getHostSettings();
       const installOpts = {
         ...this.options,
         copy: Boolean(body?.copy),
         grantedPermissions: Array.isArray(body?.grantedPermissions) ? body.grantedPermissions : [],
-        defaultNativeEnabled: hostSettings.autoSyncNativeOnInstall !== false
+        defaultNativeEnabled: hostSettings.autoSyncNativeOnInstall !== false,
+        confirmCrossSourceReplace: Boolean(body?.confirmCrossSourceReplace)
       };
       if (body?.nativeConfig && typeof body.nativeConfig === 'object') {
         installOpts.nativeConfig = body.nativeConfig;
@@ -2155,17 +2195,67 @@ class AgyDaddyDaemon extends EventEmitter {
         installOpts.syncNative = body.syncNative;
       }
       if (body?.trustLevel) installOpts.trustLevel = String(body.trustLevel);
+
+      if (sourceId) {
+        try {
+          const srcCtx = this.marketplaceSources.resolveInstallContext(sourceId, spec);
+          spec = srcCtx.spec;
+          installOpts.marketplaceSourceId = srcCtx.marketplaceSourceId;
+          installOpts.marketplaceSourceType = srcCtx.marketplaceSourceType;
+          installOpts.toSourceName = srcCtx.source?.name || sourceId;
+          if (srcCtx.trustLevel) installOpts.trustLevel = srcCtx.trustLevel;
+          if (srcCtx.npmRegistryUrl) installOpts.npmRegistryUrl = srcCtx.npmRegistryUrl;
+          if (srcCtx.npmAuthToken) installOpts.npmAuthToken = srcCtx.npmAuthToken;
+          if (srcCtx.gitRef) installOpts.gitRef = srcCtx.gitRef;
+          if (srcCtx.gitMirrorUrl) installOpts.gitMirrorUrl = srcCtx.gitMirrorUrl;
+          if (srcCtx.gitEnv) installOpts.gitEnv = srcCtx.gitEnv;
+          if (srcCtx.subpath) installOpts.subpath = srcCtx.subpath;
+        } catch (err) {
+          return {
+            ok: false,
+            errorCode: err?.code || 'SOURCE_NOT_FOUND',
+            error: err?.message || String(err)
+          };
+        }
+      } else if (hostSettings.npmRegistryUrl) {
+        installOpts.npmRegistryUrl = hostSettings.npmRegistryUrl;
+      }
+
+      if (!spec) throw new Error('spec is required');
+
       let res;
       try {
         res = await installPlugin(spec, installOpts);
       } catch (err) {
+        if (err?.code === 'CROSS_SOURCE_REPLACE_CONFIRM') {
+          const conflict = { ...(err.conflict || {}) };
+          if (conflict.fromSourceId) {
+            const fromSrc = this.marketplaceSources.getSource(conflict.fromSourceId);
+            if (fromSrc?.name) conflict.fromSourceName = fromSrc.name;
+          }
+          return {
+            ok: false,
+            errorCode: 'CROSS_SOURCE_REPLACE_CONFIRM',
+            needsCrossSourceConfirm: true,
+            error: err.message,
+            conflict
+          };
+        }
         if (err?.code === 'PERMISSION_CONFIRMATION_REQUIRED') {
           return {
             ok: false,
+            errorCode: 'PERMISSION_CONFIRMATION_REQUIRED',
             needsPermissionConfirm: true,
             error: err.message,
             spec,
             trustPolicy: err.trustPolicy
+          };
+        }
+        if (err?.code === 'SOURCE_RESERVED_ID_CONFLICT' || err?.code === 'SOURCE_UNSAFE_INPUT') {
+          return {
+            ok: false,
+            errorCode: err.code,
+            error: err.message
           };
         }
         throw err;

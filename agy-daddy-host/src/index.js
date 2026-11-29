@@ -19,6 +19,7 @@ module.exports = {
   updaterHelper: require('./core/updater-helper'),
   customizations: require('./core/customizations'),
   marketplaceStats: require('./core/marketplace-stats'),
+  marketplaceSources: require('./core/marketplace-sources'),
   doctor: require('./core/doctor'),
   daemon: require('./core/daemon'),
   lifecycle: require('./core/lifecycle'),

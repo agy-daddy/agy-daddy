@@ -13,6 +13,7 @@ const { listInstalledPlugins, readManifestFromDir } = require('./installer');
 const { HostHealth } = require('./health-snapshot');
 const { detectHostInstallMode, readUpdateState, getCachedUpdateStatus } = require('./update-checker');
 const { readUpdateHistory } = require('./updater');
+const { MarketplaceSourceService } = require('./marketplace-sources');
 
 function sanitizeString(raw, homeDir, extraSecrets = []) {
   let s = String(raw);
@@ -101,6 +102,14 @@ async function runDoctor(options = {}) {
   const runtime = resolveRuntime(options);
   const anchors = loadAnchorsRegistry({ stateDir, anchorsPath: options.anchorsPath });
   const installedPlugins = listInstalledPlugins(options);
+  let sourceSecrets = [];
+  try {
+    sourceSecrets = new MarketplaceSourceService({ ...options, stateDir }).getAllSecretTokens();
+  } catch {}
+  const sanitizeOpts = {
+    ...options,
+    extraSecrets: [...(Array.isArray(options.extraSecrets) ? options.extraSecrets : []), ...sourceSecrets]
+  };
 
   const daemonLockPath = path.join(stateDir, 'daemon.lock');
   let daemonLock = null;
@@ -127,7 +136,7 @@ async function runDoctor(options = {}) {
     });
     const health = new HostHealth({ ...options, stateDir, getPlugins: () => plugins });
     health.observe(hostProc, discovery);
-    hostHealth = sanitizeHostHealth(health.snapshot(), options);
+    hostHealth = sanitizeHostHealth(health.snapshot(), sanitizeOpts);
   }
 
   return {
@@ -197,10 +206,19 @@ async function runDoctor(options = {}) {
 }
 
 async function exportDiagnosticBundle(outputPath, options = {}) {
-  const rawReport = await runDoctor(options);
+  const stateDir = getStateDir(options);
+  let sourceSecrets = [];
+  try {
+    sourceSecrets = new MarketplaceSourceService({ ...options, stateDir }).getAllSecretTokens();
+  } catch {}
+  const sanitizeOpts = {
+    ...options,
+    extraSecrets: [...(Array.isArray(options.extraSecrets) ? options.extraSecrets : []), ...sourceSecrets]
+  };
+  const rawReport = await runDoctor(sanitizeOpts);
   const sanitized = {
-    ...sanitizeDiagnosticData(rawReport, options),
-    hostHealth: sanitizeHostHealth(rawReport.hostHealth, options)
+    ...sanitizeDiagnosticData(rawReport, sanitizeOpts),
+    hostHealth: sanitizeHostHealth(rawReport.hostHealth, sanitizeOpts)
   };
   const writeRes = safeWriteJsonSync(outputPath, sanitized);
   return { ...writeRes, path: writeRes.path || path.resolve(outputPath), bundle: sanitized, report: sanitized };

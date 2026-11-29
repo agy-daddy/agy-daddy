@@ -77,6 +77,25 @@ function resolvePluginRemoteSources(entry = {}) {
   if (!entry || typeof entry !== 'object') {
     return { githubRepo: null, npmPackage: null, subpath: null, shortName: null, eligible: false };
   }
+  const sourceType = typeof entry.sourceType === 'string' ? entry.sourceType.trim().toLowerCase() : '';
+  const marketplaceSourceType = typeof entry.marketplaceSourceType === 'string'
+    ? entry.marketplaceSourceType.trim().toLowerCase()
+    : '';
+  const effectiveSourceType = sourceType || marketplaceSourceType || '';
+  const npmRegistryRaw = typeof entry.npmRegistryUrl === 'string' ? entry.npmRegistryUrl.trim().replace(/\/+$/, '').toLowerCase() : '';
+  const isCustomNpmRegistry = Boolean(npmRegistryRaw && npmRegistryRaw !== 'https://registry.npmjs.org');
+  if (effectiveSourceType === 'git' || isCustomNpmRegistry || entry.privateSource === true) {
+    return {
+      githubRepo: null,
+      npmPackage: null,
+      subpath: null,
+      shortName: null,
+      eligible: false,
+      privateSource: true,
+      sourceType: effectiveSourceType || null
+    };
+  }
+
   const sourceKind = typeof entry.sourceKind === 'string' ? entry.sourceKind.trim().toLowerCase() : '';
   const sourceSpec = typeof entry.sourceSpec === 'string' ? entry.sourceSpec.trim() : '';
   const recommendedSpec = typeof entry.recommendedSpec === 'string' ? entry.recommendedSpec.trim() : '';
@@ -253,6 +272,7 @@ class MarketplaceStatsService {
     if (!src.eligible) {
       return {
         eligible: false,
+        ...(src.privateSource ? { privateSource: true, sourceType: src.sourceType || null } : {}),
         githubRepo: null,
         npmPackage: null,
         githubStars: null,

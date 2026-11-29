@@ -41,9 +41,11 @@ const { createLauncherController, readLauncherLock } = require('./core/launcher'
 const { auditUpstreamsAndBaselines } = require('./core/upstreams');
 const { checkUpdates } = require('./core/update-checker');
 const { applyUpdates, rollbackUpdate, setPluginPinned } = require('./core/updater');
+const { MarketplaceSourceService } = require('./core/marketplace-sources');
 
 const BOOLEAN_FLAGS = new Set([
-  'json', 'dry-run', 'force', 'yes', 'y', 'help', 'copy', 'once', 'skip-inject', 'skip-cdp', 'reset-token', 'no-open', 'no-auto-relaunch', 'replace', 'rollback-rules', 'no-native', 'tray', 'launch-app', 'dock-icon', 'no-takeover', 'official', 'check', 'rollback', 'allow-major', 'all', 'off'
+  'json', 'dry-run', 'force', 'yes', 'y', 'help', 'copy', 'once', 'skip-inject', 'skip-cdp', 'reset-token', 'no-open', 'no-auto-relaunch', 'replace', 'rollback-rules', 'no-native', 'tray', 'launch-app', 'dock-icon', 'no-takeover', 'official', 'check', 'rollback', 'allow-major', 'all', 'off',
+  'test', 'disabled', 'clear-token', 'token-stdin', 'up', 'down', 'refresh'
 ]);
 
 function openBrowserUrl(url) {
@@ -143,6 +145,72 @@ function stopRunningDaemon(stateDir = getStateDir()) {
 function readCliHostSettings() {
   const raw = safeReadJsonSync(getHostSettingsPath(), null, { quarantineCorrupt: false }).data;
   return normalizeHostSettings(raw || {}, DEFAULT_HOST_SETTINGS);
+}
+
+function readTokenFromCliFlags(flags) {
+  if (typeof flags.token === 'string') return flags.token;
+  if (typeof flags['token-env'] === 'string' && flags['token-env'].trim()) {
+    const envName = flags['token-env'].trim();
+    const val = process.env[envName];
+    if (!val) {
+      throw new Error(`环境变量 ${envName} 为空或未设置`);
+    }
+    return val;
+  }
+  if (flags['token-stdin']) {
+    return fs.readFileSync(0, 'utf8').trim();
+  }
+  return undefined;
+}
+
+function buildSourcePayloadFromFlags(flags, existingSource = null) {
+  const type = typeof flags.type === 'string' ? flags.type.trim().toLowerCase() : existingSource?.type;
+  const config = {};
+  if (type === 'github') {
+    if (flags.repo !== undefined) config.repo = flags.repo;
+    if (flags.ref !== undefined) config.ref = flags.ref;
+    if (flags.subpath !== undefined) config.subpath = flags.subpath;
+    if (flags.mirror !== undefined) config.mirrorUrl = flags.mirror;
+  } else if (type === 'npm') {
+    if (flags.registry !== undefined) config.registryUrl = flags.registry;
+    if (flags.packages !== undefined) {
+      config.discoverMode = 'packages';
+      config.packages = flags.packages;
+    } else if (flags.scope !== undefined || flags.keyword !== undefined) {
+      config.discoverMode = 'search';
+    }
+    if (flags.mode !== undefined) config.discoverMode = flags.mode;
+    if (flags.scope !== undefined) config.scope = flags.scope;
+    if (flags.keyword !== undefined) config.keyword = flags.keyword;
+    if (flags.tag !== undefined) config.distTag = flags.tag;
+  } else if (type === 'git') {
+    if (flags.repo !== undefined) config.repoUrl = flags.repo;
+    if (flags.ref !== undefined) config.ref = flags.ref;
+    if (flags.subpath !== undefined) config.subpath = flags.subpath;
+    if (flags.auth !== undefined) config.authType = flags.auth;
+    if (flags.username !== undefined) config.username = flags.username;
+  }
+
+  const token = readTokenFromCliFlags(flags);
+  const payload = {
+    ...(existingSource ? { id: existingSource.id } : {}),
+    ...(type ? { type } : {}),
+    ...(typeof flags.name === 'string' ? { name: flags.name } : {}),
+    ...(flags.disabled ? { enabled: false } : (flags.enabled !== undefined ? { enabled: parseBoolFlagValue(flags.enabled) } : {})),
+    config,
+    ...(token !== undefined ? { token } : {}),
+    ...(flags['clear-token'] ? { clearToken: true } : {})
+  };
+  return payload;
+}
+
+function formatSourceCliError(err) {
+  return {
+    ok: false,
+    errorCode: err?.code || 'SOURCE_NETWORK_ERROR',
+    error: err?.message || String(err),
+    ...(err?.fieldErrors ? { fieldErrors: err.fieldErrors } : {})
+  };
 }
 
 async function runCliApplyWithConfirm(request, cliOpts, flags) {
@@ -582,11 +650,12 @@ async function main(argv = process.argv.slice(2)) {
       return;
     }
     if (sub === 'install') {
-      const registryUrl = typeof flags.registry === 'string' ? flags.registry : undefined;
+      const hostSettings = readCliHostSettings();
+      let registryUrl = typeof flags.registry === 'string' ? flags.registry : undefined;
       if (flags.official || target === '--official' || target === 'official') {
         const res = await installOfficialPlugins({
           tag: typeof flags.tag === 'string' ? flags.tag : undefined,
-          npmRegistryUrl: registryUrl,
+          npmRegistryUrl: registryUrl || hostSettings.npmRegistryUrl || undefined,
           copy: Boolean(flags.copy),
           defaultNativeEnabled: flags['no-native'] ? false : undefined
         });
@@ -594,14 +663,83 @@ async function main(argv = process.argv.slice(2)) {
         if (!res.ok) process.exitCode = 1;
         return;
       }
-      if (!target) throw new Error('Usage: agy-daddy plugin install <name|github:...|npm:...|local:...> | --official');
-      const res = await installPlugin(target, {
+      if (!target) throw new Error('Usage: agy-daddy plugin install <name|github:...|npm:...|local:...> [--source <sourceId>] | --official');
+
+      let installTarget = target;
+      const installOpts = {
         trustLevel: flags.trust,
         grantedPermissions,
-        npmRegistryUrl: registryUrl,
+        npmRegistryUrl: registryUrl || hostSettings.npmRegistryUrl || undefined,
         copy: Boolean(flags.copy),
-        defaultNativeEnabled: flags['no-native'] ? false : undefined
-      });
+        defaultNativeEnabled: flags['no-native'] ? false : undefined,
+        confirmCrossSourceReplace: Boolean(flags.yes || flags.y || flags.force)
+      };
+
+      const sourceId = typeof flags.source === 'string' ? flags.source.trim() : '';
+      if (sourceId) {
+        const svc = new MarketplaceSourceService();
+        let srcCtx;
+        try {
+          srcCtx = svc.resolveInstallContext(sourceId, target);
+        } catch (err) {
+          if (err?.code === 'SOURCE_TARGET_NOT_FOUND') {
+            await svc.refreshCatalog({ sourceId, forceRefresh: true }).catch(() => {});
+            srcCtx = svc.resolveInstallContext(sourceId, target);
+          } else {
+            throw err;
+          }
+        }
+        installTarget = srcCtx.spec;
+        installOpts.marketplaceSourceId = srcCtx.marketplaceSourceId;
+        installOpts.marketplaceSourceType = srcCtx.marketplaceSourceType;
+        installOpts.toSourceName = srcCtx.source?.name || sourceId;
+        if (srcCtx.trustLevel) installOpts.trustLevel = srcCtx.trustLevel;
+        if (srcCtx.npmRegistryUrl) installOpts.npmRegistryUrl = srcCtx.npmRegistryUrl;
+        if (srcCtx.npmAuthToken) installOpts.npmAuthToken = srcCtx.npmAuthToken;
+        if (srcCtx.gitRef) installOpts.gitRef = srcCtx.gitRef;
+        if (srcCtx.gitMirrorUrl) installOpts.gitMirrorUrl = srcCtx.gitMirrorUrl;
+        if (srcCtx.gitEnv) installOpts.gitEnv = srcCtx.gitEnv;
+        if (srcCtx.subpath) installOpts.subpath = srcCtx.subpath;
+      }
+
+      let res;
+      try {
+        res = await installPlugin(installTarget, installOpts);
+      } catch (err) {
+        if (err?.code === 'CROSS_SOURCE_REPLACE_CONFIRM') {
+          if (process.stdin.isTTY && process.stdout.isTTY && !flags.json) {
+            const agreed = await promptConfirm(`${err.message} [y/N] `);
+            if (agreed) {
+              res = await installPlugin(installTarget, { ...installOpts, confirmCrossSourceReplace: true });
+            } else {
+              console.log(JSON.stringify({ ok: false, cancelled: true, errorCode: err.code, conflict: err.conflict }, null, 2));
+              process.exitCode = 1;
+              return;
+            }
+          } else {
+            console.log(JSON.stringify({
+              ok: false,
+              errorCode: 'CROSS_SOURCE_REPLACE_CONFIRM',
+              needsCrossSourceConfirm: true,
+              error: err.message,
+              conflict: err.conflict
+            }, null, 2));
+            process.exitCode = 1;
+            return;
+          }
+        } else if (err?.code === 'SOURCE_RESERVED_ID_CONFLICT' || err?.code === 'SOURCE_UNSAFE_INPUT' || err?.code === 'PERMISSION_CONFIRMATION_REQUIRED') {
+          console.log(JSON.stringify({
+            ok: false,
+            errorCode: err.code,
+            error: err.message,
+            ...(err.trustPolicy ? { trustPolicy: err.trustPolicy } : {})
+          }, null, 2));
+          process.exitCode = 1;
+          return;
+        } else {
+          throw err;
+        }
+      }
       console.log(JSON.stringify(res, null, 2));
       return;
     }
@@ -745,6 +883,205 @@ async function main(argv = process.argv.slice(2)) {
       return;
     }
     throw new Error(`Unknown plugin subcommand: ${sub}`);
+  }
+
+  if (cmd === 'marketplace') {
+    const svc = new MarketplaceSourceService();
+    const sub = (positional[1] || 'list').toLowerCase();
+
+    if (sub === 'source') {
+      const action = (positional[2] || 'list').toLowerCase();
+      const targetId = positional[3];
+
+      if (action === 'list') {
+        const sources = svc.listSources();
+        if (flags.json) {
+          console.log(JSON.stringify({ ok: true, sources }, null, 2));
+        } else {
+          for (const s of sources) {
+            const st = s.enabled ? (s.syncState?.status === 'error' ? '异常' : '启用') : '停用';
+            console.log(`[#${s.priority}] ${s.id} (${s.type}) ${s.name} — ${st} · ${s.targetSummary} · ${s.syncState?.pluginCount || 0} 个插件${s.hasToken ? ' [已配置凭据]' : ''}`);
+          }
+        }
+        return;
+      }
+
+      if (action === 'add') {
+        try {
+          const payload = buildSourcePayloadFromFlags(flags);
+          if (flags.test) {
+            await svc.testSourceConnection(payload);
+          }
+          const res = await svc.saveSource(payload, { syncNow: true });
+          console.log(JSON.stringify(res, null, 2));
+        } catch (err) {
+          console.log(JSON.stringify(formatSourceCliError(err), null, 2));
+          process.exitCode = 1;
+        }
+        return;
+      }
+
+      if (action === 'update') {
+        if (!targetId) throw new Error('Usage: agy-daddy marketplace source update <sourceId> [options]');
+        try {
+          const existing = svc.getSource(targetId);
+          if (!existing) {
+            const err = new Error(`未找到指定的插件来源（${targetId}）`);
+            err.code = 'SOURCE_NOT_FOUND';
+            throw err;
+          }
+          const payload = buildSourcePayloadFromFlags(flags, existing);
+          if (flags.test) {
+            await svc.testSourceConnection({ ...payload, sourceId: existing.id });
+          }
+          const res = await svc.saveSource(payload, { syncNow: true });
+          console.log(JSON.stringify(res, null, 2));
+        } catch (err) {
+          console.log(JSON.stringify(formatSourceCliError(err), null, 2));
+          process.exitCode = 1;
+        }
+        return;
+      }
+
+      if (action === 'remove') {
+        if (!targetId) throw new Error('Usage: agy-daddy marketplace source remove <sourceId> [--yes]');
+        try {
+          const existing = svc.getSource(targetId);
+          if (targetId === 'official' || existing?.builtIn) {
+            const res = svc.removeSource(targetId);
+            console.log(JSON.stringify(res, null, 2));
+            return;
+          }
+          if (!existing) {
+            svc.removeSource(targetId);
+            return;
+          }
+          const confirmed = Boolean(flags.yes || flags.y || flags.force);
+          if (!confirmed) {
+            if (process.stdin.isTTY && process.stdout.isTTY && !flags.json) {
+              const agreed = await promptConfirm(`确认删除插件来源「${existing.name}」(${targetId})? [y/N] `);
+              if (!agreed) {
+                console.log(JSON.stringify({ ok: false, cancelled: true, sourceId: targetId }, null, 2));
+                process.exitCode = 1;
+                return;
+              }
+            } else {
+              console.log(JSON.stringify({
+                ok: false,
+                errorCode: 'CONFIRMATION_REQUIRED',
+                error: '删除自定义来源需要确认，请附加 --yes 参数重试',
+                sourceId: targetId
+              }, null, 2));
+              process.exitCode = 1;
+              return;
+            }
+          }
+          const res = svc.removeSource(targetId);
+          console.log(JSON.stringify(res, null, 2));
+        } catch (err) {
+          console.log(JSON.stringify(formatSourceCliError(err), null, 2));
+          process.exitCode = 1;
+        }
+        return;
+      }
+
+      if (action === 'enable' || action === 'disable') {
+        if (!targetId) throw new Error(`Usage: agy-daddy marketplace source ${action} <sourceId>`);
+        try {
+          const res = await svc.toggleSource(targetId, action === 'enable', { syncIfStale: true });
+          console.log(JSON.stringify(res, null, 2));
+        } catch (err) {
+          console.log(JSON.stringify(formatSourceCliError(err), null, 2));
+          process.exitCode = 1;
+        }
+        return;
+      }
+
+      if (action === 'priority') {
+        if (!targetId) throw new Error('Usage: agy-daddy marketplace source priority <sourceId> (--up | --down | --order <n>)');
+        try {
+          const direction = flags.up ? 'up' : (flags.down ? 'down' : undefined);
+          const order = flags.order !== undefined ? Number(flags.order) : undefined;
+          const res = svc.reorderSource({ sourceId: targetId, direction, order });
+          console.log(JSON.stringify(res, null, 2));
+        } catch (err) {
+          console.log(JSON.stringify(formatSourceCliError(err), null, 2));
+          process.exitCode = 1;
+        }
+        return;
+      }
+
+      if (action === 'test') {
+        const startMs = Date.now();
+        try {
+          const payload = targetId
+            ? { sourceId: targetId }
+            : buildSourcePayloadFromFlags(flags);
+          const res = await svc.testSourceConnection(payload);
+          console.log(JSON.stringify(res, null, 2));
+        } catch (err) {
+          console.log(JSON.stringify({
+            ...formatSourceCliError(err),
+            latencyMs: Date.now() - startMs
+          }, null, 2));
+          process.exitCode = 1;
+        }
+        return;
+      }
+
+      throw new Error(`Unknown marketplace source subcommand: ${action}`);
+    }
+
+    if (sub === 'refresh') {
+      try {
+        const sourceId = typeof flags.source === 'string' ? flags.source.trim() : null;
+        const res = await svc.refreshCatalog({ sourceId, forceRefresh: true });
+        console.log(JSON.stringify(res, null, 2));
+      } catch (err) {
+        console.log(JSON.stringify(formatSourceCliError(err), null, 2));
+        process.exitCode = 1;
+      }
+      return;
+    }
+
+    if (sub === 'list') {
+      try {
+        const sourceId = typeof flags.source === 'string' ? flags.source.trim() : null;
+        if (sourceId && !svc.getSource(sourceId)) {
+          const err = new Error(`未找到指定的插件来源（${sourceId}）`);
+          err.code = 'SOURCE_NOT_FOUND';
+          throw err;
+        }
+        let refreshResult = null;
+        if (flags.refresh) {
+          refreshResult = await svc.refreshCatalog({ sourceId, forceRefresh: true });
+        }
+        const installedList = listInstalledPlugins();
+        const installedIds = new Set(installedList.map((p) => p.id));
+        const installedRecordsById = new Map(installedList.map((p) => [p.id, p]));
+        const snap = svc.getCatalogSnapshot({ installedIds, installedRecordsById });
+        const entries = sourceId ? (snap.marketplace.entriesBySource[sourceId] || []) : snap.catalog;
+        if (flags.json) {
+          console.log(JSON.stringify({
+            ok: true,
+            sourceId: sourceId || 'all',
+            plugins: entries,
+            sources: snap.marketplace.sources,
+            partialErrors: refreshResult?.partialErrors || snap.marketplace.partialErrors
+          }, null, 2));
+        } else {
+          for (const p of entries) {
+            console.log(`${p.id}@${p.version} [${p.sourceName || p.sourceId}] (${p.trustLevel}) — ${p.displayName}`);
+          }
+        }
+      } catch (err) {
+        console.log(JSON.stringify(formatSourceCliError(err), null, 2));
+        process.exitCode = 1;
+      }
+      return;
+    }
+
+    throw new Error(`Unknown marketplace subcommand: ${sub}`);
   }
 
   if (cmd === 'live') {
@@ -1029,6 +1366,9 @@ async function main(argv = process.argv.slice(2)) {
   agy-daddy run <commandId>                           执行已安装插件贡献命令
   agy-daddy plugin list|install|check|update|pin|link|enable|disable|rollback|native|uninstall|audit
   agy-daddy plugin install --official [--tag latest|next] [--registry <url>]
+  agy-daddy plugin install <specOrId> [--source <sourceId>] [--registry <url>] [--yes] [--json]
+  agy-daddy marketplace source list|add|update|remove|enable|disable|priority|test [--json]
+  agy-daddy marketplace list|refresh [--source <sourceId>] [--refresh] [--json]
   agy-daddy daemon start|stop|status                  管理 agy-daddyd 单实例守护进程
   agy-daddy dev test-all|link-all|clone-all|capture-fixture|smoke`);
 }

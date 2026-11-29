@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
-const { getStateDir, getPluginsDir, assertSafePluginId } = require('./paths');
+const { getStateDir, getPluginsDir, assertSafePluginId, redactUrl } = require('./paths');
 const { safeReadJsonSync, safeWriteJsonSync, withFileLockSync } = require('./storage');
 const { validateManifest, evaluateTrustPolicy } = require('../contracts/manifest-validator');
 const { satisfies, compareSemver, parseSemver } = require('../contracts/semver');
@@ -269,9 +269,16 @@ function moveDirSync(src, dst) {
   }
 }
 
-function defaultGitRunner(args, cwd) {
+function defaultGitRunner(args, cwd, env) {
+  const baseEnv = env || process.env;
   return execFileSync('git', args, {
     cwd,
+    env: {
+      ...baseEnv,
+      GIT_TERMINAL_PROMPT: '0',
+      GCM_INTERACTIVE: 'never',
+      GIT_SSH_COMMAND: baseEnv.GIT_SSH_COMMAND || 'ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10'
+    },
     encoding: 'utf8',
     timeout: 30000,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -300,8 +307,17 @@ async function fetchNpmTarballToDir(parsed, stagingDir, options = {}) {
   const registryBase = String(
     options.npmRegistryUrl || process.env.AGY_DADDY_NPM_REGISTRY || 'https://registry.npmjs.org'
   ).replace(/\/+$/, '');
+  let registryOrigin = '';
+  try { registryOrigin = new URL(registryBase).origin; } catch {}
+  const authToken = typeof options.npmAuthToken === 'string' && options.npmAuthToken ? options.npmAuthToken : '';
   const metaUrl = `${registryBase}/${encodeNpmPackagePath(parsed.packageName)}`;
-  const metaResp = await fetchImpl(metaUrl, { headers: { Accept: 'application/json' } });
+  const metaHeaders = { Accept: 'application/json' };
+  try {
+    if (authToken && registryOrigin && new URL(metaUrl).origin === registryOrigin) {
+      metaHeaders.Authorization = `Bearer ${authToken}`;
+    }
+  } catch {}
+  const metaResp = await fetchImpl(metaUrl, { headers: metaHeaders });
   if (!metaResp.ok) {
     throw new Error(`Failed to fetch npm metadata (${metaResp.status}): ${metaUrl}`);
   }
@@ -328,7 +344,13 @@ async function fetchNpmTarballToDir(parsed, stagingDir, options = {}) {
   if (!tarballUrl) {
     throw new Error(`Missing tarball URL for ${parsed.packageName}@${targetVer}`);
   }
-  const tarResp = await fetchImpl(tarballUrl);
+  const tarHeaders = {};
+  try {
+    if (authToken && registryOrigin && new URL(tarballUrl).origin === registryOrigin) {
+      tarHeaders.Authorization = `Bearer ${authToken}`;
+    }
+  } catch {}
+  const tarResp = await fetchImpl(tarballUrl, Object.keys(tarHeaders).length ? { headers: tarHeaders } : undefined);
   if (!tarResp.ok) {
     throw new Error(`Failed to download tarball (${tarResp.status}): ${tarballUrl}`);
   }
@@ -374,6 +396,9 @@ async function installPlugin(spec, options = {}) {
   let npmMeta = null;
   let gitSourceDir = stagingDir;
   let manifest;
+  const effectiveRef = parsed.ref || options.gitRef || null;
+  const effectiveSubpath = parsed.subpath || options.subpath || null;
+  const effectiveMirrorUrl = typeof options.gitMirrorUrl === 'string' ? options.gitMirrorUrl.trim().replace(/\/+$/, '') : '';
 
   try {
     if (parsed.kind === 'local') {
@@ -383,29 +408,67 @@ async function installPlugin(spec, options = {}) {
       manifest = readManifestFromDir(parsed.path);
     } else if (parsed.kind === 'git') {
       const gitRun = options.gitRunner || defaultGitRunner;
-      const cloneArgs = ['clone', '--depth', '1'];
-      if (parsed.ref) cloneArgs.push('--branch', parsed.ref);
-      cloneArgs.push(parsed.url, stagingDir);
+      let cloneUrl = parsed.url;
+      let fallbackCloneUrl = null;
+      if (effectiveMirrorUrl && /^https?:\/\/(?:www\.)?github\.com\//i.test(parsed.url)) {
+        cloneUrl = `${effectiveMirrorUrl}/${parsed.url}`;
+        try {
+          if (new URL(effectiveMirrorUrl).pathname === '/') {
+            const slug = parsed.url.replace(/^https?:\/\/(?:www\.)?github\.com\//i, '').replace(/\/+$/, '');
+            fallbackCloneUrl = `${effectiveMirrorUrl}/${slug}`;
+          }
+        } catch {}
+      }
+      const isShaRef = Boolean(effectiveRef && /^[0-9a-f]{7,40}$/i.test(effectiveRef));
+      const doClone = (targetUrl) => {
+        const cloneArgs = ['clone', '--depth', '1'];
+        if (effectiveRef && !isShaRef) cloneArgs.push('--branch', effectiveRef);
+        cloneArgs.push('--', targetUrl, stagingDir);
+        try {
+          gitRun(cloneArgs, undefined, options.gitEnv);
+        } catch (cloneErr) {
+          if (isShaRef) {
+            try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch {}
+            fs.mkdirSync(stagingDir, { recursive: true });
+            gitRun(['init'], stagingDir, options.gitEnv);
+            gitRun(['remote', 'add', 'origin', '--', targetUrl], stagingDir, options.gitEnv);
+            gitRun(['fetch', '--depth', '1', 'origin', '--', effectiveRef], stagingDir, options.gitEnv);
+            gitRun(['checkout', 'FETCH_HEAD'], stagingDir, options.gitEnv);
+          } else if (effectiveRef && parsed.registryEntry) {
+            try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch {}
+            gitRun(['clone', '--depth', '1', '--', targetUrl, stagingDir], undefined, options.gitEnv);
+          } else {
+            throw cloneErr;
+          }
+        }
+      };
       try {
-        gitRun(cloneArgs);
-      } catch (cloneErr) {
-        if (parsed.ref && parsed.registryEntry) {
+        doClone(cloneUrl);
+      } catch (err) {
+        if (fallbackCloneUrl) {
           try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch {}
-          gitRun(['clone', '--depth', '1', parsed.url, stagingDir]);
+          doClone(fallbackCloneUrl);
         } else {
-          throw cloneErr;
+          throw err;
         }
       }
-      commitSha = gitRun(['rev-parse', 'HEAD'], stagingDir);
-      if (parsed.subpath) {
-        const safeSubpath = assertSafeSubpath(parsed.subpath);
+      commitSha = gitRun(['rev-parse', 'HEAD'], stagingDir, options.gitEnv);
+      if (effectiveSubpath) {
+        const safeSubpath = assertSafeSubpath(effectiveSubpath);
         const resolvedSubdir = path.resolve(stagingDir, safeSubpath);
         const rel = path.relative(stagingDir, resolvedSubdir);
         if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
-          throw new Error(`Invalid plugin subpath: ${parsed.subpath}`);
+          throw new Error(`Invalid plugin subpath: ${effectiveSubpath}`);
         }
         if (!fs.existsSync(resolvedSubdir) || !fs.statSync(resolvedSubdir).isDirectory()) {
           throw new Error(`Plugin subpath does not exist in repository: ${safeSubpath}`);
+        }
+        const realStage = fs.realpathSync(stagingDir);
+        const realSub = fs.realpathSync(resolvedSubdir);
+        if (realSub !== realStage && !realSub.startsWith(realStage + path.sep)) {
+          const escErr = new Error(`Unsafe symlink escape in subpath: ${effectiveSubpath}`);
+          escErr.code = 'SOURCE_UNSAFE_INPUT';
+          throw escErr;
         }
         gitSourceDir = resolvedSubdir;
       }
@@ -416,7 +479,66 @@ async function installPlugin(spec, options = {}) {
     }
 
     const pluginId = assertSafePluginId(manifest.id);
-    const trustPolicy = evaluateTrustPolicy(manifest, parsed.trustLevel, options.grantedPermissions || []);
+    const isNonOfficialMarketplace = Boolean(options.marketplaceSourceId && options.marketplaceSourceId !== 'official');
+    const isUntrustedRemote = parsed.kind !== 'local' && !parsed.registryEntry && parsed.trustLevel === 'T2';
+    if (isNonOfficialMarketplace || isUntrustedRemote) {
+      const reg = options.registry || loadRegistry(options);
+      const t0Ids = new Set(
+        (Array.isArray(reg?.plugins) ? reg.plugins : [])
+          .filter((p) => p?.trustLevel === 'T0')
+          .map((p) => p.id)
+      );
+      if (pluginId.startsWith('agy-daddy.') || t0Ids.has(pluginId)) {
+        const err = new Error(`来源包含官方保留插件 ID（${pluginId}），已按安全策略拦截`);
+        err.code = 'SOURCE_RESERVED_ID_CONFLICT';
+        err.pluginId = pluginId;
+        throw err;
+      }
+    }
+
+    const index = readInstalledIndex(options);
+    const prevRecord = index.plugins[pluginId] || null;
+    const effectivePrevSourceId = prevRecord
+      ? (prevRecord.marketplaceSourceId || (
+          (String(prevRecord.sourceSpec || '').startsWith('registry:') ||
+           String(prevRecord.sourceSpec || '').startsWith('bundled:') ||
+           pluginId.startsWith('agy-daddy.'))
+            ? 'official'
+            : null
+        ))
+      : null;
+    if (
+      prevRecord &&
+      options.marketplaceSourceId &&
+      effectivePrevSourceId &&
+      effectivePrevSourceId !== options.marketplaceSourceId &&
+      options.confirmCrossSourceReplace !== true
+    ) {
+      const displayName = (typeof manifest.displayName === 'string'
+        ? manifest.displayName
+        : manifest.displayName?.['zh-CN'] || manifest.displayName?.en) || pluginId;
+      const fromSourceName = options.fromSourceName || prevRecord.marketplaceSourceName || effectivePrevSourceId;
+      const toSourceName = options.toSourceName || options.marketplaceSourceId;
+      const err = new Error(
+        `插件「${displayName} (${pluginId})」已从「${fromSourceName}」(v${prevRecord.version || '0.0.0'}) 安装，确认从「${toSourceName}」(v${manifest.version}) 覆盖安装并切换后续更新来源吗？`
+      );
+      err.code = 'CROSS_SOURCE_REPLACE_CONFIRM';
+      err.conflict = {
+        pluginId,
+        displayName,
+        fromSourceId: effectivePrevSourceId,
+        fromSourceName,
+        fromVersion: prevRecord.version || '0.0.0',
+        toSourceId: options.marketplaceSourceId,
+        toSourceName,
+        toVersion: manifest.version,
+        spec: redactUrl(parsed.spec) || parsed.spec
+      };
+      throw err;
+    }
+
+    const effectiveTrustLevel = isNonOfficialMarketplace ? 'T2' : parsed.trustLevel;
+    const trustPolicy = evaluateTrustPolicy(manifest, effectiveTrustLevel, options.grantedPermissions || []);
     if (!trustPolicy.allowed) {
       const err = new Error(
         `Trust policy blocked permissions for ${pluginId} (${trustPolicy.trustLevel}): ${trustPolicy.denied.join(', ')}`
@@ -429,8 +551,6 @@ async function installPlugin(spec, options = {}) {
     const targetDir = path.join(pluginsDir, pluginId);
     const rollbackRoot = path.join(pluginsDir, '.rollback');
     const rollbackDir = path.join(rollbackRoot, `${pluginId}.prev`);
-    const index = readInstalledIndex(options);
-    const prevRecord = index.plugins[pluginId] || null;
     const backedUpPrev = backupForRollback(targetDir, rollbackDir, prevRecord);
 
     let targetLstatExists = false;
@@ -447,7 +567,7 @@ async function installPlugin(spec, options = {}) {
       fs.symlinkSync(parsed.path, targetDir, symlinkType);
     } else if (parsed.kind === 'local') {
       copyDirSync(parsed.path, targetDir);
-    } else if (parsed.kind === 'git' && parsed.subpath) {
+    } else if (parsed.kind === 'git' && effectiveSubpath) {
       copyDirSync(gitSourceDir, targetDir);
     } else {
       moveDirSync(stagingDir, targetDir);
@@ -470,6 +590,10 @@ async function installPlugin(spec, options = {}) {
       }
     }
 
+    const safeSourceSpec = parsed.spec.startsWith('git:http')
+      ? `git:${redactUrl(parsed.spec.slice(4))}`
+      : (parsed.spec.startsWith('http://') || parsed.spec.startsWith('https://') ? redactUrl(parsed.spec) : parsed.spec);
+
     const record = {
       id: pluginId,
       version: manifest.version,
@@ -481,8 +605,13 @@ async function installPlugin(spec, options = {}) {
       grantedPermissions: trustPolicy.granted,
       nativeConfig: initialNativeConfig,
       sourceKind: parsed.kind,
-      sourceSpec: parsed.spec,
-      subpath: parsed.subpath || null,
+      sourceSpec: safeSourceSpec,
+      subpath: effectiveSubpath || null,
+      marketplaceSourceId: options.marketplaceSourceId || null,
+      marketplaceSourceType: options.marketplaceSourceType || null,
+      npmRegistryUrl: parsed.kind === 'npm' ? (options.npmRegistryUrl || null) : null,
+      gitRef: parsed.kind === 'git' ? (effectiveRef || null) : null,
+      gitMirrorUrl: parsed.kind === 'git' ? effectiveMirrorUrl : '',
       installPath: targetDir,
       commitSha: commitSha || null,
       npmIntegrity: npmMeta?.integrity || null,

@@ -5,7 +5,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { HOST_API_VERSION, isHighRiskPermission } = require('../contracts/constants');
 const { parseSemver, compareSemver, satisfies } = require('../contracts/semver');
-const { getStateDir, getPluginsDir, isTestMode } = require('./paths');
+const { getStateDir, getPluginsDir, isTestMode, redactUrl, isLoopbackOrLocalUrl } = require('./paths');
 const { safeReadJsonSync, safeWriteJsonSync, withFileLockSync } = require('./storage');
 const { loadAnchorsRegistry } = require('./anchors');
 const {
@@ -16,6 +16,7 @@ const {
   encodeNpmPackagePath
 } = require('./installer');
 const { parseGitHubRepoSlug } = require('./marketplace-stats');
+const { MarketplaceSourceService } = require('./marketplace-sources');
 
 const HOST_ROOT = path.resolve(__dirname, '..', '..');
 const UPDATE_STATE_FILENAME = 'update-state.json';
@@ -40,39 +41,6 @@ function makeUpdateError(code, message, extra = {}) {
   err.code = code;
   Object.assign(err, extra);
   return err;
-}
-
-function redactUrl(rawUrl) {
-  if (!rawUrl || typeof rawUrl !== 'string') return '';
-  try {
-    const u = new URL(rawUrl);
-    if (u.username || u.password) {
-      u.username = u.username ? '***' : '';
-      u.password = '';
-    }
-    for (const key of ['token', 't', 'access_token', 'auth', 'key']) {
-      if (u.searchParams.has(key)) {
-        u.searchParams.set(key, '<REDACTED>');
-      }
-    }
-    return u.toString();
-  } catch {
-    return String(rawUrl).replace(/\b(https?:\/\/)[^\s/@]+@/gi, '$1***@');
-  }
-}
-
-function isLoopbackOrLocalUrl(rawUrl) {
-  if (!rawUrl || typeof rawUrl !== 'string') return false;
-  if (rawUrl.startsWith('file://') || rawUrl.startsWith('/') || /^[A-Za-z]:[\\/]/.test(rawUrl)) {
-    return true;
-  }
-  try {
-    const u = new URL(rawUrl);
-    const h = u.hostname.toLowerCase();
-    return h === '127.0.0.1' || h === 'localhost' || h === '::1' || h === '[::1]';
-  } catch {
-    return false;
-  }
 }
 
 function normalizeNpmRegistryUrl(raw) {
@@ -187,9 +155,16 @@ function writeUpdateState(state, options = {}) {
   return withFileLockSync(filePath, () => safeWriteJsonSync(filePath, normalized));
 }
 
-function defaultGitRunner(args, cwd) {
+function defaultGitRunner(args, cwd, env) {
+  const baseEnv = env || process.env;
   return execFileSync('git', args, {
     cwd,
+    env: {
+      ...baseEnv,
+      GIT_TERMINAL_PROMPT: '0',
+      GCM_INTERACTIVE: 'never',
+      GIT_SSH_COMMAND: baseEnv.GIT_SSH_COMMAND || 'ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10'
+    },
     encoding: 'utf8',
     timeout: 12000,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -632,12 +607,19 @@ function selectNpmCandidateVersion(meta, channel = 'stable', versionRange = '*')
   };
 }
 
-async function fetchNpmPackageMeta(packageName, npmRegistryUrl, ctx) {
-  const metaUrl = `${npmRegistryUrl.replace(/\/+$/, '')}/${encodeNpmPackagePath(packageName)}`;
+async function fetchNpmPackageMeta(packageName, npmRegistryUrl, ctx, authToken = '') {
+  const cleanRegistry = npmRegistryUrl.replace(/\/+$/, '');
+  const metaUrl = `${cleanRegistry}/${encodeNpmPackagePath(packageName)}`;
   const nowFn = typeof ctx.now === 'function' ? ctx.now : Date.now;
-  const res = await fetchJsonWithRetry(metaUrl, {
-    headers: { Accept: 'application/json' }
-  }, ctx);
+  const headers = { Accept: 'application/json' };
+  if (authToken) {
+    try {
+      if (new URL(metaUrl).origin === new URL(cleanRegistry).origin) {
+        headers.Authorization = `Bearer ${authToken}`;
+      }
+    } catch {}
+  }
+  const res = await fetchJsonWithRetry(metaUrl, { headers }, ctx);
   if (!res.notModified && res.data) {
     ctx.httpCache[metaUrl] = {
       etag: res.etag,
@@ -964,7 +946,9 @@ function getCachedUpdateStatus(options = {}) {
       let autoSafeEligible = Boolean(cachedPlugin.autoSafeEligible);
       const cmp = cachedPlugin.latestVersion ? compareSemverSafe(cachedPlugin.latestVersion, localVer) : null;
       const commitChanged = Boolean(cachedPlugin.latestCommit && rec.commitSha && cachedPlugin.latestCommit !== rec.commitSha);
-      if (rec.sourceKind === 'local' && !String(rec.sourceSpec || '').startsWith('bundled:')) {
+      if (status === 'source_disabled' || status === 'source_missing') {
+        autoSafeEligible = false;
+      } else if (rec.sourceKind === 'local' && !String(rec.sourceSpec || '').startsWith('bundled:')) {
         status = 'local_exempt';
         autoSafeEligible = false;
       } else if (rec.pinned) {
@@ -1335,9 +1319,9 @@ async function checkRegistryTarget({ hostInfo, channel, sourcePref, npmRegistryU
   };
 }
 
-async function checkPluginTarget({ rec, regEntry, channel, sourcePref, npmRegistryUrl, prevTarget, pluginsDir, options, ctx }) {
+async function checkPluginTarget({ rec, regEntry, channel, sourcePref, npmRegistryUrl, prevTarget, pluginsDir, options, ctx, marketplaceSources }) {
   const localVer = rec.version || '0.0.0';
-  const trustLevel = rec.trustLevel || regEntry?.trustLevel || 'T2';
+  let trustLevel = rec.trustLevel || regEntry?.trustLevel || 'T2';
   const rollbackDir = path.join(pluginsDir, '.rollback', `${rec.id}.prev`);
   const hasRollback = fs.existsSync(rollbackDir);
   const sourceSpec = String(rec.sourceSpec || '');
@@ -1360,6 +1344,7 @@ async function checkPluginTarget({ rec, regEntry, channel, sourcePref, npmRegist
     pinned: Boolean(rec.pinned),
     sourceKind: rec.sourceKind || 'local',
     sourceSpec,
+    marketplaceSourceId: rec.marketplaceSourceId || null,
     currentVersion: localVer,
     latestVersion: localVer,
     latestPublishedAt: null,
@@ -1380,11 +1365,38 @@ async function checkPluginTarget({ rec, regEntry, channel, sourcePref, npmRegist
     integrity: null
   };
 
+  let boundCtx = null;
+  if (rec.marketplaceSourceId && marketplaceSources) {
+    boundCtx = marketplaceSources.resolveUpdateContextForRecord(rec);
+    if (boundCtx.status === 'source_missing') {
+      return {
+        ...baseTarget,
+        status: 'source_missing',
+        blockReason: 'SOURCE_MISSING',
+        errorMessage: boundCtx.errorMessage,
+        autoSafeEligible: false
+      };
+    }
+    if (boundCtx.status === 'source_disabled') {
+      return {
+        ...baseTarget,
+        status: 'source_disabled',
+        blockReason: 'SOURCE_DISABLED',
+        errorMessage: boundCtx.errorMessage,
+        autoSafeEligible: false
+      };
+    }
+    if (boundCtx.forceT2) {
+      trustLevel = 'T2';
+      baseTarget.trustLevel = 'T2';
+    }
+  }
+
   if (isBundled) {
     return baseTarget;
   }
 
-  if (isLocal) {
+  if (isLocal && !boundCtx) {
     let referenceLatestVersion = null;
     let latestPublishedAt = null;
     if (regEntry?.npmPackage) {
@@ -1411,8 +1423,13 @@ async function checkPluginTarget({ rec, regEntry, channel, sourcePref, npmRegist
   let versionRange = '*';
   let githubRepo = null;
   let gitUrl = null;
-  let gitRef = null;
+  let gitRef = rec.gitRef || null;
   let subpath = rec.subpath || regEntry?.subpath || null;
+  let effectiveNpmRegistry = rec.npmRegistryUrl || npmRegistryUrl;
+  let npmAuthToken = '';
+  let gitMirrorUrl = rec.gitMirrorUrl || '';
+  let gitToken = '';
+  let gitEnv = undefined;
 
   try {
     const parsed = parsePluginSource(sourceSpec || regEntry?.npmPackage || regEntry?.repo || rec.id, options);
@@ -1421,7 +1438,7 @@ async function checkPluginTarget({ rec, regEntry, channel, sourcePref, npmRegist
       versionRange = parsed.versionRange || '*';
     } else if (parsed.kind === 'git') {
       gitUrl = parsed.url;
-      gitRef = parsed.ref || null;
+      gitRef = parsed.ref || gitRef;
       subpath = parsed.subpath || subpath;
       githubRepo = parseGitHubRepoSlug(parsed.url) || parseGitHubRepoSlug(sourceSpec);
     }
@@ -1436,14 +1453,39 @@ async function checkPluginTarget({ rec, regEntry, channel, sourcePref, npmRegist
   if (!npmPackage && regEntry?.npmPackage) npmPackage = regEntry.npmPackage;
   if (!githubRepo && regEntry?.repo) githubRepo = parseGitHubRepoSlug(regEntry.repo);
 
-  if (trustLevel === 'T0' && sourcePref === 'npm' && npmPackage) {
+  if (boundCtx && boundCtx.status === 'ok') {
+    if (boundCtx.source.type === 'npm') {
+      effectiveSourceKind = 'npm';
+      effectiveNpmRegistry = boundCtx.npmRegistryUrl || effectiveNpmRegistry;
+      npmAuthToken = boundCtx.npmAuthToken || '';
+      if (boundCtx.distTag) versionRange = boundCtx.distTag;
+    } else if (boundCtx.source.type === 'github') {
+      effectiveSourceKind = 'git';
+      githubRepo = boundCtx.source.config?.repo || githubRepo;
+      gitUrl = githubRepo ? `https://github.com/${githubRepo}.git` : gitUrl;
+      gitRef = boundCtx.gitRef || gitRef;
+      gitMirrorUrl = boundCtx.gitMirrorUrl || '';
+      gitToken = boundCtx.gitToken || '';
+      gitEnv = boundCtx.gitEnv;
+      subpath = boundCtx.subpath || subpath;
+    } else if (boundCtx.source.type === 'git') {
+      effectiveSourceKind = 'git';
+      githubRepo = null;
+      gitUrl = boundCtx.source.config?.repoUrl || gitUrl;
+      gitRef = boundCtx.gitRef || gitRef;
+      gitEnv = boundCtx.gitEnv;
+      subpath = boundCtx.subpath || subpath;
+    }
+  }
+
+  if (!boundCtx && trustLevel === 'T0' && sourcePref === 'npm' && npmPackage) {
     effectiveSourceKind = 'npm';
-  } else if (trustLevel === 'T0' && sourcePref === 'github' && (githubRepo || gitUrl)) {
+  } else if (!boundCtx && trustLevel === 'T0' && sourcePref === 'github' && (githubRepo || gitUrl)) {
     effectiveSourceKind = 'git';
   }
 
   if (effectiveSourceKind === 'npm' && npmPackage) {
-    const { metaUrl, meta } = await fetchNpmPackageMeta(npmPackage, npmRegistryUrl, ctx);
+    const { metaUrl, meta } = await fetchNpmPackageMeta(npmPackage, effectiveNpmRegistry, ctx, npmAuthToken);
     const sel = selectNpmCandidateVersion(meta, channel, versionRange);
     const latestVer = sel.candidateVer || localVer;
     const cmp = compareSemverSafe(latestVer, localVer);
@@ -1484,6 +1526,7 @@ async function checkPluginTarget({ rec, regEntry, channel, sourcePref, npmRegist
       ...baseTarget,
       sourceKind: 'npm',
       sourceUrl: redactUrl(metaUrl),
+      npmRegistryUrl: redactUrl(effectiveNpmRegistry),
       npmPackage,
       latestVersion: latestVer,
       latestPublishedAt: sel.publishedAt,
@@ -1505,106 +1548,119 @@ async function checkPluginTarget({ rec, regEntry, channel, sourcePref, npmRegist
   const effectivePinned = Boolean(rec.pinned || pinnedByRefTag);
 
   if (githubRepo) {
-    const gh = await fetchGitHubRepoCheck(githubRepo, channel, options, ctx);
-    const expectedScope = regEntry?.shortName ? `plugin-${regEntry.shortName}` : null;
-    const matched = findMatchingReleaseForPackage(gh.releases, expectedScope, githubRepo);
+    const ghOpts = gitToken ? { ...options, githubToken: gitToken } : options;
+    let ghApiRes = null;
+    let ghApiErr = null;
+    try {
+      const gh = await fetchGitHubRepoCheck(githubRepo, channel, ghOpts, ctx);
+      const expectedScope = regEntry?.shortName ? `plugin-${regEntry.shortName}` : null;
+      const matched = findMatchingReleaseForPackage(gh.releases, expectedScope, githubRepo);
 
-    let latestVer = localVer;
-    let latestCommit = null;
-    let latestPublishedAt = null;
-    let releaseNotesUrl = null;
-    let manifestSha512 = null;
-    let candidateTag = null;
+      let latestVer = localVer;
+      let latestCommit = null;
+      let latestPublishedAt = null;
+      let releaseNotesUrl = null;
+      let manifestSha512 = null;
+      let candidateTag = null;
 
-    if (matched) {
-      latestVer = matched.version;
-      latestPublishedAt = normalizePublishedAt(matched.release.published_at || matched.release.created_at);
-      candidateTag = matched.release.tag_name;
-      releaseNotesUrl = matched.release.html_url || null;
-      const relManifest = await fetchReleaseManifestIfPresent(matched.release, options, ctx).catch(() => null);
-      if (relManifest && (regEntry?.npmPackage || subpath)) {
-        const entry = matchPackageInReleaseManifest(relManifest, regEntry?.npmPackage, subpath);
-        if (entry?.version) latestVer = entry.version;
-        if (entry?.manifestSha512) manifestSha512 = entry.manifestSha512;
-      }
-    } else if (gh.tags.length > 0) {
-      const tagEntries = gh.tags
-        .map((t) => ({
-          name: t.name,
-          ver: (expectedScope && extractSemverFromTag(t.name, expectedScope)) || extractSemverFromTag(t.name, null),
-          sha: t.commitSha
-        }))
-        .filter((x) => Boolean(x.ver))
-        .sort((a, b) => compareSemver(b.ver, a.ver));
-      if (tagEntries[0]) {
-        latestVer = tagEntries[0].ver;
-        candidateTag = tagEntries[0].name;
-        latestCommit = tagEntries[0].sha;
-      }
-    }
-
-    // Fallback to branch HEAD commit if no releases/SemVer tags
-    const cmpPre = compareSemverSafe(latestVer, localVer);
-    if (!matched && (cmpPre === null || cmpPre === 0)) {
-      const branchRef = gitRef || 'HEAD';
-      const commitUrl = `https://api.github.com/repos/${githubRepo}/commits/${encodeURIComponent(branchRef)}`;
-      try {
-        const cRes = await fetchJsonWithRetry(commitUrl, { headers: getGithubHeaders(options) }, ctx);
-        if (cRes.data?.sha) {
-          latestCommit = String(cRes.data.sha);
-          latestPublishedAt = normalizePublishedAt(
-            cRes.data?.commit?.committer?.date || cRes.data?.commit?.author?.date
-          );
+      if (matched) {
+        latestVer = matched.version;
+        latestPublishedAt = normalizePublishedAt(matched.release.published_at || matched.release.created_at);
+        candidateTag = matched.release.tag_name;
+        releaseNotesUrl = matched.release.html_url || null;
+        const relManifest = await fetchReleaseManifestIfPresent(matched.release, ghOpts, ctx).catch(() => null);
+        if (relManifest && (regEntry?.npmPackage || subpath)) {
+          const entry = matchPackageInReleaseManifest(relManifest, regEntry?.npmPackage, subpath);
+          if (entry?.version) latestVer = entry.version;
+          if (entry?.manifestSha512) manifestSha512 = entry.manifestSha512;
         }
-      } catch (err) {
-        if (err.statusCode !== 404) throw err;
+      } else if (gh.tags.length > 0) {
+        const tagEntries = gh.tags
+          .map((t) => ({
+            name: t.name,
+            ver: (expectedScope && extractSemverFromTag(t.name, expectedScope)) || extractSemverFromTag(t.name, null),
+            sha: t.commitSha
+          }))
+          .filter((x) => Boolean(x.ver))
+          .sort((a, b) => compareSemver(b.ver, a.ver));
+        if (tagEntries[0]) {
+          latestVer = tagEntries[0].ver;
+          candidateTag = tagEntries[0].name;
+          latestCommit = tagEntries[0].sha;
+        }
       }
+
+      // Fallback to branch HEAD commit if no releases/SemVer tags
+      const cmpPre = compareSemverSafe(latestVer, localVer);
+      if (!matched && (cmpPre === null || cmpPre === 0)) {
+        const branchRef = gitRef || 'HEAD';
+        const commitUrl = `https://api.github.com/repos/${githubRepo}/commits/${encodeURIComponent(branchRef)}`;
+        try {
+          const cRes = await fetchJsonWithRetry(commitUrl, { headers: getGithubHeaders(ghOpts) }, ctx);
+          if (cRes.data?.sha) {
+            latestCommit = String(cRes.data.sha);
+            latestPublishedAt = normalizePublishedAt(
+              cRes.data?.commit?.committer?.date || cRes.data?.commit?.author?.date
+            );
+          }
+        } catch (err) {
+          if (err.statusCode !== 404) throw err;
+        }
+      }
+
+      const cmp = compareSemverSafe(latestVer, localVer);
+      const semverHigher = cmp !== null && cmp > 0;
+      const commitChanged = Boolean(latestCommit && rec.commitSha && latestCommit !== rec.commitSha);
+      const hasUpdate = semverHigher || commitChanged;
+
+      let status = hasUpdate ? 'available' : 'up_to_date';
+      let blockReason = null;
+      if (hasUpdate && effectivePinned) {
+        status = 'blocked';
+        blockReason = 'PLUGIN_PINNED';
+      }
+      const major = semverHigher && isMajorBump(localVer, latestVer);
+      const autoSafeEligible = Boolean(
+        status === 'available' &&
+        trustLevel === 'T0' &&
+        !effectivePinned &&
+        !major &&
+        !usesLaunchArgs &&
+        latestVer !== baseTarget.lastFailedVersion
+      );
+
+      ghApiRes = {
+        ...baseTarget,
+        sourceKind: 'git',
+        sourceUrl: `https://github.com/${githubRepo}`,
+        pinned: effectivePinned,
+        latestVersion: latestVer,
+        latestPublishedAt,
+        latestCommit,
+        candidateRef: candidateTag || gitRef || null,
+        manifestSha512,
+        releaseNotesUrl,
+        status,
+        blockReason,
+        autoSafeEligible
+      };
+    } catch (err) {
+      ghApiErr = err;
     }
 
-    const cmp = compareSemverSafe(latestVer, localVer);
-    const semverHigher = cmp !== null && cmp > 0;
-    const commitChanged = Boolean(latestCommit && rec.commitSha && latestCommit !== rec.commitSha);
-    const hasUpdate = semverHigher || commitChanged;
-
-    let status = hasUpdate ? 'available' : 'up_to_date';
-    let blockReason = null;
-    if (hasUpdate && effectivePinned) {
-      status = 'blocked';
-      blockReason = 'PLUGIN_PINNED';
-    }
-    const major = semverHigher && isMajorBump(localVer, latestVer);
-    const autoSafeEligible = Boolean(
-      status === 'available' &&
-      trustLevel === 'T0' &&
-      !effectivePinned &&
-      !major &&
-      !usesLaunchArgs &&
-      latestVer !== baseTarget.lastFailedVersion
-    );
-
-    return {
-      ...baseTarget,
-      sourceKind: 'git',
-      sourceUrl: `https://github.com/${githubRepo}`,
-      pinned: effectivePinned,
-      latestVersion: latestVer,
-      latestPublishedAt,
-      latestCommit,
-      candidateRef: candidateTag || gitRef || null,
-      manifestSha512,
-      releaseNotesUrl,
-      status,
-      blockReason,
-      autoSafeEligible
-    };
+    if (ghApiRes) return ghApiRes;
+    if (!gitMirrorUrl) throw ghApiErr;
+    // Mirror fallback via git ls-remote
+    const cleanMirror = gitMirrorUrl.replace(/\/+$/, '');
+    gitUrl = `${cleanMirror}/https://github.com/${githubRepo}.git`;
   }
 
-  // Generic git URL via git ls-remote
+  // Generic git URL (or mirrored GitHub fallback) via git ls-remote
   if (gitUrl) {
     const gitRun = options.gitRunner || defaultGitRunner;
     const canNetworkGit = Boolean(options.gitRunner) || options.allowNetworkInTest === true || !isTestMode() || isLoopbackOrLocalUrl(gitUrl);
     if (canNetworkGit) {
-      const lsOut = gitRun(['ls-remote', gitUrl, gitRef || 'HEAD', 'refs/tags/*'], undefined);
+      const lsOut = gitRun(['ls-remote', '--', gitUrl, gitRef || 'HEAD', 'refs/tags/*'], undefined, gitEnv);
       const lines = String(lsOut || '').split(/\r?\n/).filter(Boolean);
       const tagVersions = [];
       let headSha = null;
@@ -1686,6 +1742,7 @@ async function checkUpdates(options = {}) {
   const reg = loadRegistry(options);
   const regById = new Map((Array.isArray(reg?.plugins) ? reg.plugins : []).map((p) => [p.id, p]));
   const targetIds = resolveRequestedTargetIds(options.targets, installedList);
+  const marketplaceSources = options.marketplaceSources || new MarketplaceSourceService({ ...options, stateDir });
 
   const ctx = {
     fetch: options.fetch,
@@ -1734,7 +1791,8 @@ async function checkUpdates(options = {}) {
           prevTarget: prevState.targets?.[tid],
           pluginsDir,
           options,
-          ctx
+          ctx,
+          marketplaceSources
         });
       }
     } catch (err) {

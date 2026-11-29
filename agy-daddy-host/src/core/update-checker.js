@@ -131,6 +131,15 @@ function isMajorBump(fromVer, toVer) {
   return pb.major > pa.major;
 }
 
+function normalizePublishedAt(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const ms = Date.parse(trimmed);
+  if (!Number.isFinite(ms)) return null;
+  return new Date(ms).toISOString();
+}
+
 function getUpdateStatePath(options = {}) {
   return path.join(getStateDir(options), UPDATE_STATE_FILENAME);
 }
@@ -553,10 +562,19 @@ function compactNpmMetaForCache(meta) {
       agyDaddy: vObj.agyDaddy || null
     };
   }
+  const rawTime = meta.time && typeof meta.time === 'object' ? meta.time : null;
+  const compactTime = {};
+  if (rawTime) {
+    for (const ver of keepVersions) {
+      const ts = normalizePublishedAt(rawTime[ver]);
+      if (ts) compactTime[ver] = ts;
+    }
+  }
   return {
     name: meta.name || null,
     'dist-tags': distTags,
-    versions: compactVersions
+    versions: compactVersions,
+    time: compactTime
   };
 }
 
@@ -600,11 +618,15 @@ function selectNpmCandidateVersion(meta, channel = 'stable', versionRange = '*')
   }
 
   const verObj = candidateVer ? versions[candidateVer] : null;
+  const publishedAt = candidateVer && meta?.time && typeof meta.time === 'object'
+    ? normalizePublishedAt(meta.time[candidateVer])
+    : null;
   return {
     candidateVer,
     channelVer,
     majorUpdateAvailable,
     verObj,
+    publishedAt,
     tarballUrl: verObj?.dist?.tarball || null,
     integrity: verObj?.dist?.integrity || null
   };
@@ -656,6 +678,8 @@ async function fetchGitHubRepoCheck(repoSlug, channel, options, ctx) {
         tag_name: r.tag_name,
         draft: Boolean(r.draft),
         prerelease: Boolean(r.prerelease),
+        published_at: r.published_at || null,
+        created_at: r.created_at || null,
         html_url: r.html_url || null,
         tarball_url: r.tarball_url || null,
         assets: Array.isArray(r.assets)
@@ -868,6 +892,7 @@ function getCachedUpdateStatus(options = {}) {
       writable: hostInfo.writable,
       dirtyWorktree: hostInfo.dirtyWorktree,
       currentVersion: hostInfo.hostVersion,
+      latestPublishedAt: normalizePublishedAt(cachedHost.latestPublishedAt),
       hasRollback: hostInfo.hasHostRollback,
       status: upToDate && !cachedHost.commitsBehind
         ? 'up_to_date'
@@ -884,6 +909,7 @@ function getCachedUpdateStatus(options = {}) {
       sourceKind: hostInfo.installMode === 'git' ? 'git' : 'npm',
       currentVersion: hostInfo.hostVersion,
       latestVersion: hostInfo.hostVersion,
+      latestPublishedAt: null,
       status: 'up_to_date',
       blockReason: null,
       autoSafeEligible: false,
@@ -906,6 +932,7 @@ function getCachedUpdateStatus(options = {}) {
       targetId: 'registry',
       kind: 'registry',
       currentVersion: hostInfo.anchorsVersion,
+      latestPublishedAt: normalizePublishedAt(cachedReg.latestPublishedAt),
       hasRollback: hostInfo.hasRegistryRollback,
       status: upToDate ? 'up_to_date' : cachedReg.status,
       ...(upToDate ? { blockReason: null, autoSafeEligible: false } : {})
@@ -917,6 +944,7 @@ function getCachedUpdateStatus(options = {}) {
       sourceKind: 'npm',
       currentVersion: hostInfo.anchorsVersion,
       latestVersion: hostInfo.anchorsVersion,
+      latestPublishedAt: null,
       status: 'up_to_date',
       autoSafeEligible: false,
       hasRollback: hostInfo.hasRegistryRollback,
@@ -958,6 +986,7 @@ function getCachedUpdateStatus(options = {}) {
         sourceSpec: rec.sourceSpec || cachedPlugin.sourceSpec || '',
         currentVersion: localVer,
         currentCommit: rec.commitSha || null,
+        latestPublishedAt: normalizePublishedAt(cachedPlugin.latestPublishedAt),
         hasRollback,
         status,
         blockReason,
@@ -973,6 +1002,7 @@ function getCachedUpdateStatus(options = {}) {
         sourceSpec: rec.sourceSpec || '',
         currentVersion: localVer,
         latestVersion: localVer,
+        latestPublishedAt: null,
         majorUpdateAvailable: null,
         currentCommit: rec.commitSha || null,
         latestCommit: null,
@@ -1039,6 +1069,7 @@ async function checkHostTarget({ hostInfo, channel, sourcePref, npmRegistryUrl, 
     sourceKind: sourcePref === 'github' ? 'github' : (hostInfo.installMode === 'git' && sourcePref === 'auto' ? 'git' : 'npm'),
     currentVersion: hostInfo.hostVersion,
     latestVersion: hostInfo.hostVersion,
+    latestPublishedAt: null,
     status: 'up_to_date',
     blockReason: null,
     autoSafeEligible: false,
@@ -1060,6 +1091,7 @@ async function checkHostTarget({ hostInfo, channel, sourcePref, npmRegistryUrl, 
     const hostRoot = hostInfo.hostRoot;
     let commitsBehind = 0;
     let latestVer = hostInfo.hostVersion;
+    let latestPublishedAt = null;
     try {
       const remoteUrl = gitRun(['remote', 'get-url', 'origin'], hostRoot);
       const canNetworkGit = Boolean(options.gitRunner) || options.allowNetworkInTest === true || !isTestMode() || isLoopbackOrLocalUrl(remoteUrl);
@@ -1070,6 +1102,11 @@ async function checkHostTarget({ hostInfo, channel, sourcePref, npmRegistryUrl, 
         const behindRaw = gitRun(['rev-list', '--count', 'HEAD..@{u}'], hostRoot);
         commitsBehind = Math.max(0, Number(behindRaw) || 0);
       } catch {}
+      try {
+        const refToInspect = commitsBehind > 0 ? '@{u}' : 'HEAD';
+        const commitDateRaw = gitRun(['log', '-1', '--format=%cI', refToInspect], hostRoot);
+        latestPublishedAt = normalizePublishedAt(commitDateRaw);
+      } catch {}
     } catch {}
 
     const hasUpdate = commitsBehind > 0;
@@ -1078,6 +1115,7 @@ async function checkHostTarget({ hostInfo, channel, sourcePref, npmRegistryUrl, 
         ...baseTarget,
         sourceKind: 'git',
         latestVersion: latestVer,
+        latestPublishedAt,
         commitsBehind,
         status: 'blocked',
         blockReason: 'DIRTY_WORKTREE',
@@ -1088,6 +1126,7 @@ async function checkHostTarget({ hostInfo, channel, sourcePref, npmRegistryUrl, 
       ...baseTarget,
       sourceKind: 'git',
       latestVersion: latestVer,
+      latestPublishedAt,
       commitsBehind,
       status: hasUpdate ? 'available' : 'up_to_date',
       requiresDaemonRestart: hasUpdate,
@@ -1127,6 +1166,7 @@ async function checkHostTarget({ hostInfo, channel, sourcePref, npmRegistryUrl, 
       sourceKind: 'npm',
       sourceUrl: redactUrl(metaUrl),
       latestVersion: latestVer,
+      latestPublishedAt: sel.publishedAt,
       tarballUrl: sel.tarballUrl,
       integrity: sel.integrity,
       releaseNotesUrl: hasUpdate ? `https://github.com/${DEFAULT_GITHUB_REPO}/releases/tag/v${latestVer}` : null,
@@ -1141,6 +1181,7 @@ async function checkHostTarget({ hostInfo, channel, sourcePref, npmRegistryUrl, 
   const gh = await fetchGitHubRepoCheck(DEFAULT_GITHUB_REPO, channel, options, ctx);
   const matched = findMatchingReleaseForPackage(gh.releases, 'host', DEFAULT_GITHUB_REPO);
   let latestVer = hostInfo.hostVersion;
+  let latestPublishedAt = null;
   let releaseNotesUrl = null;
   let tarballUrl = null;
   let integrity = null;
@@ -1151,6 +1192,7 @@ async function checkHostTarget({ hostInfo, channel, sourcePref, npmRegistryUrl, 
 
   if (matched) {
     latestVer = matched.version;
+    latestPublishedAt = normalizePublishedAt(matched.release.published_at || matched.release.created_at);
     releaseNotesUrl = matched.release.html_url || null;
     const checksumAsset = (matched.release.assets || []).find((a) => a.name === 'agy-daddy-wrappers-sha256sums.txt');
     if (checksumAsset) wrappersChecksumsUrl = checksumAsset.browser_download_url;
@@ -1203,6 +1245,7 @@ async function checkHostTarget({ hostInfo, channel, sourcePref, npmRegistryUrl, 
     sourceKind: 'github',
     sourceUrl: `https://github.com/${DEFAULT_GITHUB_REPO}`,
     latestVersion: latestVer,
+    latestPublishedAt,
     tarballUrl,
     integrity,
     archiveSubpath,
@@ -1224,6 +1267,7 @@ async function checkRegistryTarget({ hostInfo, channel, sourcePref, npmRegistryU
     sourceKind: sourcePref === 'github' ? 'github' : 'npm',
     currentVersion: hostInfo.anchorsVersion,
     latestVersion: hostInfo.anchorsVersion,
+    latestPublishedAt: null,
     status: 'up_to_date',
     blockReason: null,
     autoSafeEligible: false,
@@ -1243,6 +1287,7 @@ async function checkRegistryTarget({ hostInfo, channel, sourcePref, npmRegistryU
       sourceKind: 'npm',
       sourceUrl: redactUrl(metaUrl),
       latestVersion: latestVer,
+      latestPublishedAt: sel.publishedAt,
       tarballUrl: sel.tarballUrl,
       integrity: sel.integrity,
       status: hasUpdate ? 'available' : 'up_to_date',
@@ -1253,10 +1298,12 @@ async function checkRegistryTarget({ hostInfo, channel, sourcePref, npmRegistryU
   const gh = await fetchGitHubRepoCheck(DEFAULT_GITHUB_REPO, channel, options, ctx);
   const matched = findMatchingReleaseForPackage(gh.releases, 'registry', DEFAULT_GITHUB_REPO);
   let latestVer = hostInfo.anchorsVersion;
+  let latestPublishedAt = null;
   let tarballUrl = null;
   let integrity = null;
   let archiveSubpath = null;
   if (matched) {
+    latestPublishedAt = normalizePublishedAt(matched.release.published_at || matched.release.created_at);
     const relManifest = await fetchReleaseManifestIfPresent(matched.release, options, ctx).catch(() => null);
     const resolved = await resolveReleasePackageSource({
       matched,
@@ -1279,6 +1326,7 @@ async function checkRegistryTarget({ hostInfo, channel, sourcePref, npmRegistryU
     sourceKind: 'github',
     sourceUrl: `https://github.com/${DEFAULT_GITHUB_REPO}`,
     latestVersion: latestVer,
+    latestPublishedAt,
     tarballUrl,
     integrity,
     archiveSubpath,
@@ -1314,6 +1362,7 @@ async function checkPluginTarget({ rec, regEntry, channel, sourcePref, npmRegist
     sourceSpec,
     currentVersion: localVer,
     latestVersion: localVer,
+    latestPublishedAt: null,
     majorUpdateAvailable: null,
     currentCommit: rec.commitSha || null,
     latestCommit: null,
@@ -1337,16 +1386,19 @@ async function checkPluginTarget({ rec, regEntry, channel, sourcePref, npmRegist
 
   if (isLocal) {
     let referenceLatestVersion = null;
+    let latestPublishedAt = null;
     if (regEntry?.npmPackage) {
       try {
         const { meta } = await fetchNpmPackageMeta(regEntry.npmPackage, npmRegistryUrl, ctx);
         const sel = selectNpmCandidateVersion(meta, channel, '*');
         referenceLatestVersion = sel.candidateVer || null;
+        latestPublishedAt = sel.publishedAt || null;
       } catch {}
     }
     return {
       ...baseTarget,
       latestVersion: referenceLatestVersion || localVer,
+      latestPublishedAt,
       referenceLatestVersion,
       status: 'local_exempt',
       blockReason: 'LOCAL_SOURCE_EXEMPT',
@@ -1434,6 +1486,7 @@ async function checkPluginTarget({ rec, regEntry, channel, sourcePref, npmRegist
       sourceUrl: redactUrl(metaUrl),
       npmPackage,
       latestVersion: latestVer,
+      latestPublishedAt: sel.publishedAt,
       majorUpdateAvailable: sel.majorUpdateAvailable,
       tarballUrl: sel.tarballUrl,
       integrity: sel.integrity,
@@ -1458,12 +1511,14 @@ async function checkPluginTarget({ rec, regEntry, channel, sourcePref, npmRegist
 
     let latestVer = localVer;
     let latestCommit = null;
+    let latestPublishedAt = null;
     let releaseNotesUrl = null;
     let manifestSha512 = null;
     let candidateTag = null;
 
     if (matched) {
       latestVer = matched.version;
+      latestPublishedAt = normalizePublishedAt(matched.release.published_at || matched.release.created_at);
       candidateTag = matched.release.tag_name;
       releaseNotesUrl = matched.release.html_url || null;
       const relManifest = await fetchReleaseManifestIfPresent(matched.release, options, ctx).catch(() => null);
@@ -1497,6 +1552,9 @@ async function checkPluginTarget({ rec, regEntry, channel, sourcePref, npmRegist
         const cRes = await fetchJsonWithRetry(commitUrl, { headers: getGithubHeaders(options) }, ctx);
         if (cRes.data?.sha) {
           latestCommit = String(cRes.data.sha);
+          latestPublishedAt = normalizePublishedAt(
+            cRes.data?.commit?.committer?.date || cRes.data?.commit?.author?.date
+          );
         }
       } catch (err) {
         if (err.statusCode !== 404) throw err;
@@ -1530,6 +1588,7 @@ async function checkPluginTarget({ rec, regEntry, channel, sourcePref, npmRegist
       sourceUrl: `https://github.com/${githubRepo}`,
       pinned: effectivePinned,
       latestVersion: latestVer,
+      latestPublishedAt,
       latestCommit,
       candidateRef: candidateTag || gitRef || null,
       manifestSha512,
@@ -1733,13 +1792,16 @@ module.exports = {
   extractSemverFromTag,
   compareSemverSafe,
   isMajorBump,
+  normalizePublishedAt,
   getUpdateStatePath,
   readUpdateState,
   writeUpdateState,
   detectHostInstallMode,
   fetchJsonWithRetry,
   fetchBufferWithRetry,
+  compactNpmMetaForCache,
   selectNpmCandidateVersion,
+  fetchGitHubRepoCheck,
   buildUpdateSummary,
   normalizeHostUpdateSettingsView,
   getCachedUpdateStatus,

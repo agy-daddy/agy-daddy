@@ -19,6 +19,7 @@ const {
 const {
   extractSemverFromTag,
   detectHostInstallMode,
+  compactNpmMetaForCache,
   checkUpdates,
   getCachedUpdateStatus,
   readUpdateState
@@ -672,4 +673,231 @@ test('AC-05: 瞬态退避重试、403/429 限流零重试与冷却、@agy-daddy/
   assert.equal(last.errorMessage.includes('topsecret_jwt'), false);
   assert.equal(last.errorMessage.includes('ghp_1234567890abcdef'), false);
   assert.equal(last.errorMessage.includes('npm_9876543210'), false);
+});
+
+test('latestPublishedAt: npm meta.time、GitHub Release published_at/created_at、git 模式与缓存视图', async (t) => {
+  const root = makeTempDir(t);
+  const stateDir = path.join(root, 'state');
+  const pluginsDir = path.join(root, 'plugins');
+  const wrapperHost = path.join(root, 'wrapper-host');
+  fs.mkdirSync(wrapperHost, { recursive: true });
+  fs.writeFileSync(path.join(wrapperHost, 'package.json'), JSON.stringify({ name: '@agy-daddy/host', version: '1.1.0' }));
+  fs.writeFileSync(path.join(wrapperHost, '.install-meta.json'), JSON.stringify({ installMode: 'wrapper', wrapperVersion: '1.0.0' }));
+
+  // 1. compactNpmMetaForCache keeps time for dist-tags and candidate versions, drops invalid/unkept entries
+  const compacted = compactNpmMetaForCache({
+    name: '@agy-daddy/host',
+    'dist-tags': { latest: '1.2.0', next: '1.3.0-rc.1' },
+    versions: {
+      '1.2.0': { dist: { tarball: 'https://example.test/1.2.0.tgz' } },
+      '1.3.0-rc.1': { dist: { tarball: 'https://example.test/1.3.0-rc.1.tgz' } }
+    },
+    time: {
+      created: '2026-01-01T00:00:00Z',
+      modified: '2026-11-29T00:00:00Z',
+      '1.2.0': '2026-11-20T08:30:00Z',
+      '1.3.0-rc.1': '2026-11-28T15:45:00+08:00',
+      '0.0.1-ancient': '2020-01-01T00:00:00Z',
+      '1.1.0': 'invalid-date'
+    }
+  });
+  assert.deepEqual(compacted.time, {
+    '1.2.0': '2026-11-20T08:30:00.000Z',
+    '1.3.0-rc.1': '2026-11-28T07:45:00.000Z'
+  });
+
+  // 2. Cold cache exposes latestPublishedAt: null
+  const coldStatus = getCachedUpdateStatus({ stateDir, pluginsDir, hostRoot: wrapperHost });
+  assert.equal(coldStatus.targets.host.latestPublishedAt, null);
+  assert.equal(coldStatus.targets.registry.latestPublishedAt, null);
+
+  // 3. npm check extracts latestPublishedAt across host, registry, plugin (including ETag 304 cache hit)
+  const pManV1 = {
+    schemaVersion: 1, id: 'third.pubtime', publisher: 'third', version: '1.0.0',
+    displayName: 'PubTime', engines: { agyDaddy: '^1.0.0' }, world: 'isolated', main: './index.js', permissions: []
+  };
+  const tgzV1 = makePluginTgz(pManV1);
+  let npmHostHits = 0;
+  const jsonMockResp = (payload, extraHeaders = []) => ({
+    ok: true,
+    status: 200,
+    headers: new Map(extraHeaders),
+    json: async () => payload,
+    arrayBuffer: async () => Buffer.from(JSON.stringify(payload))
+  });
+  const npmFetch = async (url, init = {}) => {
+    if (url.endsWith('/@agy-daddy%2Fhost')) {
+      npmHostHits++;
+      if (init.headers?.['If-None-Match'] === '"h-etag"') {
+        return { ok: false, status: 304, headers: new Map(), arrayBuffer: async () => Buffer.alloc(0) };
+      }
+      return jsonMockResp({
+        name: '@agy-daddy/host',
+        'dist-tags': { latest: '1.2.0', next: '1.3.0-rc.1' },
+        versions: {
+          '1.2.0': { dist: { tarball: 'https://mock.npm/host-1.2.0.tgz' } },
+          '1.3.0-rc.1': { dist: { tarball: 'https://mock.npm/host-1.3.0-rc.1.tgz' } }
+        },
+        time: {
+          '1.2.0': '2026-11-20T08:30:00Z',
+          '1.3.0-rc.1': '2026-11-28T07:45:00.000Z'
+        }
+      }, [['etag', '"h-etag"']]);
+    }
+    if (url.endsWith('/@agy-daddy%2Fregistry')) {
+      return jsonMockResp({
+        name: '@agy-daddy/registry',
+        'dist-tags': { latest: '1.2.0' },
+        versions: { '1.2.0': { dist: { tarball: 'https://mock.npm/reg-1.2.0.tgz' } } }
+      });
+    }
+    if (url.endsWith('/@third%2Fpubtime')) {
+      return jsonMockResp({
+        name: '@third/pubtime',
+        'dist-tags': { latest: '1.1.0' },
+        versions: {
+          '1.0.0': { dist: { tarball: 'https://mock.npm/p-1.0.0.tgz', integrity: sha512Integrity(tgzV1) } },
+          '1.1.0': { dist: { tarball: 'https://mock.npm/p-1.1.0.tgz' } }
+        },
+        time: {
+          '1.0.0': '2026-10-01T00:00:00Z',
+          '1.1.0': '2026-11-25T12:00:00Z'
+        }
+      });
+    }
+    if (url === 'https://mock.npm/p-1.0.0.tgz') {
+      return { ok: true, status: 200, headers: new Map(), arrayBuffer: async () => tgzV1 };
+    }
+    return { ok: false, status: 404, headers: new Map(), arrayBuffer: async () => Buffer.alloc(0) };
+  };
+
+  await installPlugin('npm:@third/pubtime@1.0.0', {
+    stateDir, pluginsDir, npmRegistryUrl: 'https://mock.npm', fetch: npmFetch, trustLevel: 'T2'
+  });
+
+  const npmStable = await checkUpdates({
+    stateDir, pluginsDir, hostRoot: wrapperHost,
+    npmRegistryUrl: 'https://mock.npm', channel: 'stable', sourcePreference: 'npm',
+    fetch: npmFetch, forceRefresh: true
+  });
+  assert.equal(npmStable.targets.host.latestPublishedAt, '2026-11-20T08:30:00.000Z');
+  assert.equal(npmStable.targets.registry.latestPublishedAt, null);
+  assert.equal(npmStable.targets['third.pubtime'].latestPublishedAt, '2026-11-25T12:00:00.000Z');
+
+  const cachedAfterNpm = getCachedUpdateStatus({ stateDir, pluginsDir, hostRoot: wrapperHost });
+  assert.equal(cachedAfterNpm.targets.host.latestPublishedAt, '2026-11-20T08:30:00.000Z');
+  assert.equal(cachedAfterNpm.targets.registry.latestPublishedAt, null);
+  assert.equal(cachedAfterNpm.targets['third.pubtime'].latestPublishedAt, '2026-11-25T12:00:00.000Z');
+
+  // ETag 304 on next channel still resolves next version's publishedAt from cached time map
+  const npmNext = await checkUpdates({
+    stateDir, pluginsDir, hostRoot: wrapperHost,
+    npmRegistryUrl: 'https://mock.npm', channel: 'next', sourcePreference: 'npm',
+    fetch: npmFetch, forceRefresh: true, ignoreDebounce: true
+  });
+  assert.equal(npmHostHits, 2);
+  assert.equal(npmNext.targets.host.latestVersion, '1.3.0-rc.1');
+  assert.equal(npmNext.targets.host.latestPublishedAt, '2026-11-28T07:45:00.000Z');
+
+  // 4. GitHub Release extracts published_at and falls back to created_at (including ETag 304 cache hit)
+  let useCreatedFallback = false;
+  const ghFetch = async (url, init = {}) => {
+    if (url.includes('/repos/agy-daddy/agy-daddy/releases')) {
+      if (!useCreatedFallback && init.headers?.['If-None-Match'] === '"gh-rel-etag"') {
+        return { ok: false, status: 304, headers: new Map(), arrayBuffer: async () => Buffer.alloc(0) };
+      }
+      const rel = useCreatedFallback
+        ? {
+            tag_name: 'v1.4.0',
+            draft: false,
+            prerelease: false,
+            created_at: '2026-11-27T09:15:00Z',
+            html_url: 'https://github.com/agy-daddy/agy-daddy/releases/tag/v1.4.0',
+            tarball_url: 'https://mock.gh/v1.4.0.tar.gz',
+            assets: []
+          }
+        : {
+            tag_name: 'v1.3.0',
+            draft: false,
+            prerelease: false,
+            published_at: '2026-11-26T18:00:00Z',
+            created_at: '2026-11-26T17:00:00Z',
+            html_url: 'https://github.com/agy-daddy/agy-daddy/releases/tag/v1.3.0',
+            tarball_url: 'https://mock.gh/v1.3.0.tar.gz',
+            assets: []
+          };
+      return {
+        ok: true,
+        status: 200,
+        headers: new Map(useCreatedFallback ? [] : [['etag', '"gh-rel-etag"']]),
+        arrayBuffer: async () => Buffer.from(JSON.stringify([rel]))
+      };
+    }
+    return { ok: false, status: 404, headers: new Map(), arrayBuffer: async () => Buffer.alloc(0) };
+  };
+
+  const ghPub = await checkUpdates({
+    stateDir, pluginsDir, hostRoot: wrapperHost,
+    targets: ['host', 'registry'], sourcePreference: 'github',
+    fetch: ghFetch, forceRefresh: true, ignoreDebounce: true
+  });
+  assert.equal(ghPub.targets.host.latestPublishedAt, '2026-11-26T18:00:00.000Z');
+  assert.equal(ghPub.targets.registry.latestPublishedAt, '2026-11-26T18:00:00.000Z');
+
+  // 304 cache hit retains published_at from compact release cache
+  const ghCached = await checkUpdates({
+    stateDir, pluginsDir, hostRoot: wrapperHost,
+    targets: ['host'], sourcePreference: 'github',
+    fetch: ghFetch, forceRefresh: true, ignoreDebounce: true
+  });
+  assert.equal(ghCached.targets.host.latestPublishedAt, '2026-11-26T18:00:00.000Z');
+
+  // created_at fallback when published_at is absent
+  useCreatedFallback = true;
+  const ghCreated = await checkUpdates({
+    stateDir, pluginsDir, hostRoot: wrapperHost,
+    targets: ['host'], sourcePreference: 'github',
+    fetch: ghFetch, forceRefresh: true, ignoreDebounce: true
+  });
+  assert.equal(ghCreated.targets.host.latestPublishedAt, '2026-11-27T09:15:00.000Z');
+
+  // 5. Git host check extracts latestPublishedAt from git log or falls back to null
+  const gitHostDir = path.join(root, 'git-host');
+  fs.mkdirSync(path.join(gitHostDir, '.git'), { recursive: true });
+  fs.writeFileSync(path.join(gitHostDir, 'package.json'), JSON.stringify({ name: '@agy-daddy/host', version: '1.1.0' }));
+
+  const gitResWithDate = await checkUpdates({
+    stateDir, pluginsDir, hostRoot: gitHostDir,
+    targets: ['host'], installMode: 'git', sourcePreference: 'auto',
+    forceRefresh: true, ignoreDebounce: true,
+    gitRunner: (args) => {
+      if (args[0] === 'status') return '';
+      if (args[0] === 'rev-parse') return 'abc123';
+      if (args[0] === 'remote') return 'https://github.com/agy-daddy/agy-daddy.git';
+      if (args[0] === 'fetch') return '';
+      if (args[0] === 'rev-list') return '2';
+      if (args[0] === 'log') return '2026-11-29T10:20:30+08:00';
+      return '';
+    }
+  });
+  assert.equal(gitResWithDate.targets.host.status, 'available');
+  assert.equal(gitResWithDate.targets.host.commitsBehind, 2);
+  assert.equal(gitResWithDate.targets.host.latestPublishedAt, '2026-11-29T02:20:30.000Z');
+
+  const gitResNoDate = await checkUpdates({
+    stateDir, pluginsDir, hostRoot: gitHostDir,
+    targets: ['host'], installMode: 'git', sourcePreference: 'auto',
+    forceRefresh: true, ignoreDebounce: true,
+    gitRunner: (args) => {
+      if (args[0] === 'status') return '';
+      if (args[0] === 'rev-parse') return 'abc123';
+      if (args[0] === 'remote') return 'https://github.com/agy-daddy/agy-daddy.git';
+      if (args[0] === 'fetch') return '';
+      if (args[0] === 'rev-list') return '0';
+      if (args[0] === 'log') throw new Error('no commits');
+      return '';
+    }
+  });
+  assert.equal(gitResNoDate.targets.host.status, 'up_to_date');
+  assert.equal(gitResNoDate.targets.host.latestPublishedAt, null);
 });

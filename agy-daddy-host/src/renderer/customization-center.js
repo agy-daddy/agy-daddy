@@ -1229,6 +1229,15 @@
           ver.textContent = `v${entry.version || '1.0.0'}`;
           tLine.appendChild(title);
           tLine.appendChild(ver);
+          if (entry.sourceType || entry.sourceName) {
+            const srcChip = doc.createElement('span');
+            srcChip.className = 'ag-chip ag-market-source-chip';
+            srcChip.setAttribute('data-source-type', entry.sourceType || 'official');
+            const labelMap = { official: '官方', github: 'GitHub', npm: 'npm', git: 'Git' };
+            srcChip.textContent = labelMap[entry.sourceType] || entry.sourceName || entry.sourceType;
+            if (entry.sourceName) srcChip.setAttribute('title', entry.sourceName);
+            tLine.appendChild(srcChip);
+          }
           const desc = doc.createElement('span');
           desc.className = 'ag-sv-row-desc';
           desc.textContent = entry.description || entry.recommendedSpec || entry.id;

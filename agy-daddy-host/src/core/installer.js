@@ -99,6 +99,36 @@ function parseGitRefAndSubpath(fragment) {
   };
 }
 
+function parseGitHubTreeUrl(rawUrl) {
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  const host = parsedUrl.hostname.toLowerCase();
+  if (host !== 'github.com' && host !== 'www.github.com') {
+    return null;
+  }
+  const segments = parsedUrl.pathname.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+  if (segments.length < 4 || segments[2] !== 'tree') {
+    return null;
+  }
+  const owner = decodeURIComponent(segments[0]);
+  const repo = decodeURIComponent(segments[1]).replace(/\.git$/, '');
+  if (!owner || !repo) {
+    return null;
+  }
+  const ref = decodeURIComponent(segments[3]) || null;
+  const rawSubpath = segments.slice(4).map((seg) => decodeURIComponent(seg)).join('/');
+  const subpath = rawSubpath ? assertSafeSubpath(rawSubpath) : null;
+  return {
+    url: `https://github.com/${owner}/${repo}.git`,
+    ref,
+    subpath
+  };
+}
+
 function parsePluginSource(spec, options = {}) {
   const raw = String(spec || '').trim();
   if (!raw) throw new Error('Plugin source spec cannot be empty');
@@ -151,9 +181,13 @@ function parsePluginSource(spec, options = {}) {
   if (raw.startsWith('https://') || raw.startsWith('http://') || raw.startsWith('git+')) {
     const clean = raw.replace(/^git\+/, '');
     const hashIdx = clean.indexOf('#');
-    const url = hashIdx >= 0 ? clean.slice(0, hashIdx) : clean;
+    const rawUrl = hashIdx >= 0 ? clean.slice(0, hashIdx) : clean;
     const fragment = hashIdx >= 0 ? clean.slice(hashIdx + 1) : '';
-    const { ref, subpath } = parseGitRefAndSubpath(fragment);
+    const treeInfo = parseGitHubTreeUrl(rawUrl);
+    const { ref: fragRef, subpath: fragSubpath } = parseGitRefAndSubpath(fragment);
+    const url = treeInfo ? treeInfo.url : rawUrl;
+    const ref = fragRef || treeInfo?.ref || null;
+    const subpath = fragSubpath || treeInfo?.subpath || null;
     return { kind: 'git', url, ref, subpath, trustLevel: options.trustLevel || 'T2', spec: raw };
   }
 

@@ -143,6 +143,7 @@ describe('HostAdminModal auto-update UI', () => {
               kind: 'host',
               currentVersion: '1.1.1',
               latestVersion: '1.2.0',
+              latestPublishedAt: '2026-11-28T06:15:00.000Z',
               status: 'available',
               hasRollback: true,
               wrapperUpdateRecommended: true,
@@ -246,18 +247,24 @@ describe('HostAdminModal auto-update UI', () => {
     expect(screen.getByTestId('host-updates-panel')).toHaveTextContent('Host v1.1.1');
     expect(screen.getByTestId('host-updates-panel')).toHaveTextContent('Wrapper');
     expect(screen.getByTestId('host-updates-panel')).toHaveTextContent('3 update(s) available');
+    expect(screen.getByTestId('host-updates-panel')).toHaveTextContent('Last checked: 2026-11-28T08:30:00.000Z');
+    expect(screen.getByTestId('updates-latest-published')).toHaveTextContent('Latest published: 2026-11-28T06:15:00.000Z');
     expect(screen.getByTestId('plugin-update-badge-agy-daddy.quota')).toHaveTextContent(
       'v1.1.1 → v1.2.0',
     );
     expect(screen.getByTestId('plugin-pinned-badge-third.sample')).toHaveTextContent('Pinned');
 
-    // Immediate loading feedback & anti-double-click on Check Updates
+    // Immediate loading feedback & anti-double-click on Host Check Updates (host + registry only, never plugins)
     const checkBtn = screen.getByTestId('updates-check-btn');
     await user.click(checkBtn);
     expect(checkBtn).toBeDisabled();
     expect(checkBtn).toHaveTextContent('Checking…');
+    expect(screen.getByTestId('plugins-check-updates-btn')).toBeDisabled();
+    expect(screen.getByTestId('plugins-check-updates-btn')).toHaveTextContent('Check Updates');
     await user.click(checkBtn);
-    expect(fetchMock.mock.calls.filter(([u]) => u === '/api/v1/host/updates/check')).toHaveLength(1);
+    const checkCalls = fetchMock.mock.calls.filter(([u]) => u === '/api/v1/host/updates/check');
+    expect(checkCalls).toHaveLength(1);
+    expect(JSON.parse(String(checkCalls[0]?.[1]?.body)).targets).toEqual(['host', 'registry']);
 
     checkDeferred.resolve(
       jsonResponse({
@@ -269,6 +276,12 @@ describe('HostAdminModal auto-update UI', () => {
     );
     await waitFor(() => expect(screen.getByTestId('updates-check-btn')).not.toBeDisabled());
     expect(screen.getByText('Found 3 available update(s)')).toBeInTheDocument();
+
+    // Plugin-only Check Updates button in sidebar sends targets: 'plugins' and isolates plugin status
+    await user.click(screen.getByTestId('plugins-check-updates-btn'));
+    const pluginCheckCalls = fetchMock.mock.calls.filter(([u]) => u === '/api/v1/host/updates/check');
+    expect(pluginCheckCalls).toHaveLength(2);
+    expect(JSON.parse(String(pluginCheckCalls[1]?.[1]?.body)).targets).toBe('plugins');
 
     // Update settings write to /api/v1/host/update-settings (not /api/v1/host/settings)
     await user.selectOptions(screen.getByTestId('updates-channel-select'), 'next');
@@ -558,6 +571,7 @@ describe('HostAdminModal auto-update UI', () => {
     );
 
     await waitFor(() => expect(screen.getByTestId('updates-check-btn')).toBeInTheDocument());
+    expect(screen.getByTestId('updates-latest-published')).toHaveTextContent('Latest published: Unavailable');
 
     await user.click(screen.getByTestId('updates-check-btn'));
     await waitFor(() => expect(checkCalls).toBe(1));

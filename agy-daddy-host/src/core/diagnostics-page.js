@@ -419,7 +419,7 @@ function renderDiagnosticsPageHtml(options = {}) {
           { className: 'mono', text: ev.at || '—' },
           { className: 'mono', text: (ev.fromVersion || '?') + ' → ' + (ev.toVersion || '?') },
           { className: 'mono', text: ev.pid ?? '—' },
-          el('span', { className: 'badge ' + (ev.outcome === 'succeeded' ? 'ok' : (ev.outcome === 'attempting' || ev.outcome === 'deferred' ? 'warn' : 'err')), text: ev.outcome || '—' }),
+          el('span', { className: 'badge ' + (ev.outcome === 'succeeded' ? 'ok' : (ev.outcome === 'attempting' || ev.outcome === 'deferred' ? 'warn' : 'err')), text: ({ succeeded: '成功', failed: '失败', blocked: '已阻断', rolled_back: '已回滚', attempting: '尝试中', deferred: '已延后' }[ev.outcome] || ev.outcome || '—') }),
           { className: 'mono', text: ev.reason || '—' }
         ]),
         '暂无版本升级事件'

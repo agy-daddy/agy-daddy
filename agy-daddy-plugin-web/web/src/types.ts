@@ -1109,6 +1109,7 @@ export interface HostUpdateTargetInfo {
   sourceSpec?: string;
   currentVersion?: string | null;
   latestVersion?: string | null;
+  latestPublishedAt?: string | null;
   majorUpdateAvailable?: string | null;
   currentCommit?: string | null;
   latestCommit?: string | null;
@@ -1184,6 +1185,7 @@ export interface HostUpdatesStatusResponse {
   writable?: boolean;
   dirtyWorktree?: boolean;
   settings?: Partial<HostUpdateSettings>;
+  lastCheckedAt?: string | null;
   scheduler?: HostUpdateSchedulerState;
   summary?: HostUpdatesSummary;
   targets?: Record<string, HostUpdateTargetInfo>;

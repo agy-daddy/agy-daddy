@@ -51,6 +51,25 @@
     NO_ROLLBACK_SNAPSHOT: '未找到可用的历史备份快照，无法执行回滚。'
   };
 
+  const UPDATE_OUTCOME_LABELS = Object.freeze({
+    succeeded: '成功',
+    failed: '失败',
+    blocked: '已阻断',
+    rolled_back: '已回滚',
+    dry_run: '演练',
+    up_to_date: '已是最新',
+    available: '有可用更新',
+    attempting: '尝试中',
+    deferred: '已延后',
+    done: '已完成'
+  });
+
+  function formatUpdateOutcomeLabel(outcome, fallback = '已完成') {
+    const key = typeof outcome === 'string' ? outcome.trim() : '';
+    if (!key) return fallback;
+    return UPDATE_OUTCOME_LABELS[key] || key;
+  }
+
   function normalizeNpmRegistryUrlInput(raw) {
     const trimmed = typeof raw === 'string' ? raw.trim() : '';
     if (!trimmed) return '';
@@ -5044,7 +5063,18 @@
 
     function checkUpdatesFromUi(targets = 'all', busyId = '__check_updates__') {
       if (!hasBridgeAvailable()) return;
-      void runManageAction(busyId, '正在检查底座与插件更新...', async () => {
+      const targetList = Array.isArray(targets) ? targets : [targets];
+      const isHostOnlyCheck = targetList.length > 0 && targetList.every((t) => t === 'host' || t === 'registry');
+      const isPluginsOnlyCheck = targets === 'plugins'
+        || (Array.isArray(targets) && targetList.length > 0 && targetList.every((t) => t !== 'host' && t !== 'registry' && t !== 'all'));
+      const pendingText = isHostOnlyCheck
+        ? '正在检查底座更新...'
+        : (isPluginsOnlyCheck ? '正在检查插件更新...' : '正在检查底座与插件更新...');
+      const upToDateText = isHostOnlyCheck
+        ? '检查完成：底座已是最新版本'
+        : (isPluginsOnlyCheck ? '检查完成：所选插件均为最新版本' : '检查完成：底座与所有插件均为最新版本');
+
+      void runManageAction(busyId, pendingText, async () => {
         const res = await hostBridgePost('/host/updates/check', {
           targets,
           channel: state.hostSettings.updateChannel || 'stable',
@@ -5055,7 +5085,13 @@
         });
         applyUpdateStatusPayload(res);
         const errs = Array.isArray(res?.errors) ? res.errors : [];
-        const availCount = Number(res?.summary?.availableCount || 0);
+        const hasTargetsMap = isPlainObject(res?.targets);
+        const availCount = isHostOnlyCheck && hasTargetsMap
+          ? ['host', 'registry'].filter((id) => {
+              const t = res.targets[id];
+              return t && (t.status === 'available' || t.status === 'blocked');
+            }).length
+          : Number(res?.summary?.availableCount || 0);
         if (errs.length > 0 && availCount === 0) {
           const first = errs[0];
           state.manageToast = {
@@ -5080,7 +5116,7 @@
               : `检查完成：发现 ${availCount} 项可用更新`
           };
         } else {
-          state.manageToast = { tone: 'info', spinning: false, text: '检查完成：底座与所有插件均为最新版本' };
+          state.manageToast = { tone: 'info', spinning: false, text: upToDateText };
         }
       }, 'check');
     }
@@ -6798,7 +6834,8 @@
         : (installMode === 'npm-global' ? 'npm 全局' : (installMode === 'git' ? 'Git 源码' : ''));
       const hostVersion = status?.hostVersion || hostTarget?.currentVersion || state.updateInfo?.currentVersion || HOST_VERSION;
       const anchorsVersion = status?.anchorsVersion || registryTarget?.currentVersion || '';
-      const lastCheckedAt = status?.scheduler?.lastCheckedAt || '';
+      const lastCheckedAt = status?.scheduler?.lastCheckedAt || status?.lastCheckedAt || '';
+      const latestPublishedAt = hostTarget?.latestPublishedAt || '';
 
       return {
         status,
@@ -6809,7 +6846,8 @@
         installModeLabel,
         hostVersion,
         anchorsVersion,
-        lastCheckedAt
+        lastCheckedAt,
+        latestPublishedAt
       };
     }
 
@@ -6833,7 +6871,7 @@
 
     function renderHostUpdateEntry(body, queryLower) {
       if (queryLower) {
-        const hay = '底座与自动更新 底座 自动更新 检查更新 更新通道 镜像 npm host update'.toLowerCase();
+        const hay = '自动更新 底座 检查更新 更新通道 镜像 npm host update'.toLowerCase();
         if (!hay.includes(queryLower)) return;
       }
       const vm = getHostUpdateViewModel();
@@ -6860,7 +6898,7 @@
 
       const titleSpan = doc.createElement('span');
       titleSpan.className = 'ag-sv-row-title';
-      titleSpan.textContent = '底座与自动更新';
+      titleSpan.textContent = '自动更新';
       titleRow.appendChild(titleSpan);
 
       const verChip = doc.createElement('span');
@@ -6875,7 +6913,8 @@
       const desc = doc.createElement('span');
       desc.className = 'ag-sv-row-desc';
       const parts = [`策略: ${modeLabel}`, `通道: ${channelLabel}`];
-      if (vm.lastCheckedAt) parts.push(`上次检查: ${vm.lastCheckedAt}`);
+      parts.push(vm.lastCheckedAt ? `上次检查: ${vm.lastCheckedAt}` : '上次检查: 尚未检查');
+      parts.push(vm.latestPublishedAt ? `最新版本发布时间: ${vm.latestPublishedAt}` : '最新版本发布时间: 暂无');
       desc.textContent = parts.join(' · ');
       info.appendChild(desc);
       row.appendChild(info);
@@ -6919,7 +6958,8 @@
         installModeLabel,
         hostVersion,
         anchorsVersion,
-        lastCheckedAt
+        lastCheckedAt,
+        latestPublishedAt
       } = vm;
 
       const isChecking = state.manageBusyId === '__check_updates__' && state.manageBusyAction === 'check';
@@ -6954,10 +6994,10 @@
       identity.className = 'ag-sv-detail-identity';
       const titleEl = doc.createElement('h1');
       titleEl.className = 'ag-sv-detail-title';
-      titleEl.textContent = '底座与自动更新';
+      titleEl.textContent = '自动更新';
       const descEl = doc.createElement('div');
       descEl.className = 'ag-plugin-meta';
-      descEl.textContent = '管理 Agy-Daddy 底座、DOM 锚点与插件的检查通道、自动更新策略与版本升级。';
+      descEl.textContent = '管理 Agy-Daddy 底座与 DOM 锚点的检查通道、自动更新策略与版本升级。';
       identity.appendChild(titleEl);
       identity.appendChild(descEl);
       headRow.appendChild(identity);
@@ -7005,7 +7045,7 @@
         chkLbl.textContent = isChecking ? '检查中...' : '检查更新';
         checkBtn.appendChild(chkLbl);
         checkBtn.addEventListener('click', () => {
-          checkUpdatesFromUi('all', '__check_updates__');
+          checkUpdatesFromUi(['host', 'registry'], '__check_updates__');
         });
         headerActions.appendChild(checkBtn);
       }
@@ -7053,6 +7093,7 @@
         descParts.push(`锚点可更新至 v${registryTarget.latestVersion}`);
       }
       descParts.push(lastCheckedAt ? `上次检查: ${lastCheckedAt}` : '尚未执行远端检查');
+      descParts.push(latestPublishedAt ? `最新版本发布时间: ${latestPublishedAt}` : '最新版本发布时间: 暂无');
       statusDesc.textContent = descParts.join(' · ');
       statusInfo.appendChild(statusDesc);
       statusRow.appendChild(statusInfo);
@@ -7378,7 +7419,8 @@
             ? 'danger'
             : (h.outcome === 'blocked' ? 'warn' : 'muted');
           right.setAttribute('data-tone', tone);
-          right.textContent = h.errorCode ? `${h.outcome} (${h.errorCode})` : (h.outcome || 'done');
+          const outcomeText = formatUpdateOutcomeLabel(h.outcome, '已完成');
+          right.textContent = h.errorCode ? `${outcomeText} (${h.errorCode})` : outcomeText;
           hRow.appendChild(left);
           hRow.appendChild(right);
           histWrap.appendChild(hRow);
@@ -7394,9 +7436,6 @@
       const hasBridge = hasBridgeAvailable();
       const queryLower = state.settingsSearchQuery.trim().toLowerCase();
       const triggerInstall = createInstallTrigger();
-
-      // 0. 底座与自动更新紧凑入口（点击进入二级页面配置）
-      renderHostUpdateEntry(body, queryLower);
 
       // 1. 顶部常驻紧凑安装栏
       renderInstallBar(body, hasBridge, triggerInstall);
@@ -7806,6 +7845,9 @@
       }
       installedSection.appendChild(card);
       body.appendChild(installedSection);
+
+      // 3.5 自动更新紧凑入口（位于已安装插件与运行与诊断之间）
+      renderHostUpdateEntry(body, queryLower);
 
       // 4. 运行与诊断（摘要 + 可折叠明细）
       renderDiagnosticsSection(body);
@@ -13097,7 +13139,7 @@
           const outChip = doc.createElement('span');
           outChip.className = 'ag-chip';
           outChip.setAttribute('data-tone', ev.outcome === 'succeeded' ? 'accent' : (ev.outcome === 'failed' || ev.outcome === 'blocked' ? 'danger' : 'warn'));
-          outChip.textContent = ev.outcome;
+          outChip.textContent = formatUpdateOutcomeLabel(ev.outcome, '—');
           head.appendChild(verSpan);
           head.appendChild(outChip);
           const detail = doc.createElement('span');

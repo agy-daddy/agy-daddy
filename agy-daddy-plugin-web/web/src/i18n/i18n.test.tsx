@@ -395,6 +395,8 @@ describe('I18nProvider & formatSessionTitle', () => {
       'updates.anchorsVersionLabel',
       'updates.lastChecked',
       'updates.neverChecked',
+      'updates.latestPublished',
+      'updates.latestPublishedUnknown',
       'updates.modeWrapper',
       'updates.modeNpmGlobal',
       'updates.modeGit',
@@ -437,6 +439,8 @@ describe('I18nProvider & formatSessionTitle', () => {
       'updates.pinUpdated',
       'updates.checkDoneAvailable',
       'updates.checkDoneUpToDate',
+      'updates.checkDoneHostUpToDate',
+      'updates.checkDonePluginsUpToDate',
       'updates.checkDebounced',
       'updates.handoffNotice',
       'updates.deferredReloadNotice',
@@ -481,6 +485,7 @@ describe('I18nProvider & formatSessionTitle', () => {
       }
     }
     expect(createTranslator('zh-CN')('dock.tab.sideChat')).toBe('旁路对话');
+    expect(createTranslator('zh-CN')('updates.sectionTitle')).toBe('自动更新');
     expect(createTranslator('zh-TW')('dock.tab.sideChat')).toBe('旁路對話');
     expect(createTranslator('ja')('dock.tab.sideChat')).toBe('サイドチャット');
     expect(createTranslator('ko')('dock.tab.sideChat')).toBe('사이드 대화');

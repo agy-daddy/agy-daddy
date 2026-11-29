@@ -13,6 +13,16 @@ const { AgyDaddyDaemon } = require('../src/core/daemon');
 const { createMockDocument } = require('../sdk/mock-harness');
 const { buildHostRenderer } = require('../scripts/build-renderer');
 
+async function waitFor(predicate, timeoutMs = 2000, intervalMs = 15) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const val = predicate();
+    if (val) return val;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  return predicate();
+}
+
 function createSeededWindow(doc, width = 1280, height = 800) {
   const winListeners = new Map();
   return {
@@ -538,9 +548,14 @@ test('Live 15-anchor probe reports via POST /host/health/runtime-report to daemo
         throw err;
       }
     });
-    await new Promise((r) => setTimeout(r, 60));
 
-    snapshot = daemon.getHostHealth();
+    snapshot = (await waitFor(() => {
+      const cur = daemon.getHostHealth();
+      const topbarItem = cur?.injection?.anchors?.items?.find((i) => i.name === 'topbar.rightCluster');
+      return topbarItem?.status === 'missing' && cur?.plugins?.[0]?.rendererMounted === false && cur?.fault?.active
+        ? cur
+        : null;
+    })) || daemon.getHostHealth();
     assert.equal(snapshot.injection.anchors.items.find((i) => i.name === 'topbar.rightCluster').status, 'missing');
     assert.equal(snapshot.plugins[0].rendererMounted, false);
     assert.equal(snapshot.plugins[0].lastError, 'live mount crash');

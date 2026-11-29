@@ -146,6 +146,14 @@
     return null;
   }
 
+  function getMarketplaceSourcesUi() {
+    if (root && root.__AGYMarketplaceSourcesUI) return root.__AGYMarketplaceSourcesUI;
+    if (typeof require === 'function') {
+      try { return require('./marketplace-sources-ui'); } catch {}
+    }
+    return null;
+  }
+
   function isPlainObject(val) {
     return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
   }
@@ -663,6 +671,19 @@
       selectedPluginId: null,
       focusPluginDiagnostics: null,
       marketplaceOpen: false,
+      marketplaceSourcesOpen: false,
+      marketplaceReturnView: 'plugins',
+      marketplaceFilterSourceId: 'all',
+      marketplaceSources: [],
+      marketplaceEntriesBySource: new Map(),
+      marketplacePartialErrors: [],
+      marketplaceSourcesLoading: false,
+      marketplaceSyncingAll: false,
+      marketplaceSilentSyncInFlight: false,
+      marketplaceRowBusy: new Map(),
+      marketplaceConfirmDeleteId: null,
+      marketplaceSourceModal: null,
+      managePendingCrossSource: null,
       hostUpdateOpen: false,
       diagnosticsExpanded: false,
       settingsSearchQuery: '',
@@ -4179,6 +4200,29 @@
       if (isPlainObject(data?.updatesSummary)) {
         syncUpdateSummaryState(data.updatesSummary, state.updatesStatus?.targets?.host || null);
       }
+      if (isPlainObject(data?.marketplace)) {
+        if (Array.isArray(data.marketplace.sources)) {
+          state.marketplaceSources = data.marketplace.sources;
+        }
+        if (isPlainObject(data.marketplace.entriesBySource)) {
+          const bySource = new Map();
+          for (const [srcId, arr] of Object.entries(data.marketplace.entriesBySource)) {
+            if (Array.isArray(arr)) bySource.set(srcId, arr);
+          }
+          state.marketplaceEntriesBySource = bySource;
+        }
+        if (Array.isArray(data.marketplace.partialErrors)) {
+          state.marketplacePartialErrors = data.marketplace.partialErrors;
+        }
+        if (state.marketplaceFilterSourceId && state.marketplaceFilterSourceId !== 'all') {
+          const activeExists = state.marketplaceSources.some(
+            (s) => s.id === state.marketplaceFilterSourceId && s.enabled !== false
+          );
+          if (state.marketplaceSources.length > 0 && !activeExists) {
+            state.marketplaceFilterSourceId = 'all';
+          }
+        }
+      }
       renderPluginAlertCapsule();
       renderUnits();
     }
@@ -4820,6 +4864,7 @@
       state.activeSettingsTab = 'plugins';
       state.selectedPluginId = null;
       state.marketplaceOpen = false;
+      state.marketplaceSourcesOpen = false;
       state.hostUpdateOpen = false;
       state.diagnosticsExpanded = true;
       ensureDomShell();
@@ -5006,6 +5051,9 @@
         applyManagePayload(res);
         void fetchMarketplaceStats(Boolean(opts?.forceRefreshStats));
         void fetchUpdateStatus();
+        if (res?.marketplace?.cacheStale === true && !state.marketplaceSilentSyncInFlight && !state.marketplaceSyncingAll) {
+          void silentSyncStaleMarketplace();
+        }
       } catch (err) {
         state.manageError = err?.message || String(err);
       } finally {
@@ -5272,6 +5320,502 @@
       }
     }
 
+    function closeMarketplaceSourceModal(rerenderSettings = false) {
+      state.marketplaceSourceModal = null;
+      for (const rootContainer of [shadow, nativeState.mountShadow]) {
+        if (!rootContainer) continue;
+        const stale = rootContainer.querySelector?.('#agy-marketplace-source-modal-backdrop');
+        if (stale?.remove) stale.remove();
+      }
+      if (rerenderSettings && state.settingsMode !== 'closed') {
+        renderSettingsBody();
+      }
+    }
+
+    function createEmptySourceModalDraft(type = 'github') {
+      if (type === 'npm') {
+        return {
+          registryUrl: 'https://registry.npmjs.org',
+          discoverMode: 'packages',
+          packages: '',
+          scope: '',
+          keyword: '',
+          distTag: 'latest'
+        };
+      }
+      if (type === 'git') {
+        return {
+          repoUrl: '',
+          ref: '',
+          subpath: '',
+          authType: 'none',
+          username: ''
+        };
+      }
+      return {
+        repo: '',
+        ref: '',
+        subpath: '',
+        mirrorUrl: ''
+      };
+    }
+
+    function openMarketplaceSourceModal(mode = 'create', source = null) {
+      const srcType = mode === 'edit' && source?.type ? source.type : 'github';
+      const baseCfg = createEmptySourceModalDraft(srcType);
+      const rawCfg = isPlainObject(source?.config) ? source.config : {};
+      const config = { ...baseCfg, ...rawCfg };
+      if (srcType === 'npm' && Array.isArray(config.packages)) {
+        config.packages = config.packages.join('\n');
+      }
+      state.marketplaceSourceModal = {
+        mode: mode === 'edit' ? 'edit' : 'create',
+        sourceId: mode === 'edit' && source?.id ? source.id : '',
+        type: srcType,
+        name: mode === 'edit' && source?.name ? source.name : '',
+        enabled: mode === 'edit' ? source?.enabled !== false : true,
+        config,
+        token: '',
+        clearToken: false,
+        hasToken: Boolean(mode === 'edit' && source?.hasToken),
+        fieldErrors: {},
+        formError: '',
+        testing: false,
+        saving: false,
+        testResult: null
+      };
+      renderMarketplaceSourceModalView();
+    }
+
+    function buildSourceDraftPayload(modal) {
+      const msui = getMarketplaceSourcesUi();
+      const validated = msui
+        ? msui.validateSourceDraftLocally(modal.type, modal, modal.mode === 'edit', modal.hasToken)
+        : { ok: true, fieldErrors: {}, normalizedConfig: { ...modal.config }, name: String(modal.name || '').trim() };
+      return {
+        validated,
+        payload: {
+          ...(modal.mode === 'edit' && modal.sourceId ? { id: modal.sourceId, sourceId: modal.sourceId } : {}),
+          type: modal.type,
+          name: validated.name,
+          enabled: modal.enabled !== false,
+          config: validated.normalizedConfig,
+          token: String(modal.token || ''),
+          clearToken: Boolean(modal.clearToken)
+        }
+      };
+    }
+
+    async function testDraftMarketplaceSourceFromUi() {
+      const modal = state.marketplaceSourceModal;
+      if (!modal || modal.testing || modal.saving || !hasBridgeAvailable()) return;
+      const { validated, payload } = buildSourceDraftPayload(modal);
+      modal.fieldErrors = { ...validated.fieldErrors };
+      modal.formError = '';
+      if (!validated.ok) {
+        modal.testResult = null;
+        renderMarketplaceSourceModalView();
+        return;
+      }
+      modal.testing = true;
+      modal.testResult = null;
+      renderMarketplaceSourceModalView();
+      try {
+        const res = await hostBridgePost('/host/marketplace/sources/test', payload);
+        if (state.disposed || !state.marketplaceSourceModal) return;
+        modal.testing = false;
+        if (res?.fieldErrors && isPlainObject(res.fieldErrors)) {
+          modal.fieldErrors = { ...res.fieldErrors };
+        }
+        modal.testResult = res || { ok: false, error: '连接测试失败' };
+        renderMarketplaceSourceModalView();
+      } catch (err) {
+        if (state.disposed || !state.marketplaceSourceModal) return;
+        modal.testing = false;
+        modal.testResult = { ok: false, error: err?.message || String(err) };
+        renderMarketplaceSourceModalView();
+      }
+    }
+
+    async function saveDraftMarketplaceSourceFromUi() {
+      const modal = state.marketplaceSourceModal;
+      const msui = getMarketplaceSourcesUi();
+      if (!modal || modal.testing || modal.saving || !hasBridgeAvailable()) return;
+      const { validated, payload } = buildSourceDraftPayload(modal);
+      modal.fieldErrors = { ...validated.fieldErrors };
+      modal.formError = '';
+      if (!validated.ok) {
+        renderMarketplaceSourceModalView();
+        return;
+      }
+      modal.saving = true;
+      renderMarketplaceSourceModalView();
+      try {
+        const res = await hostBridgePost('/host/marketplace/sources/save', { ...payload, syncNow: true });
+        if (state.disposed || !state.marketplaceSourceModal) return;
+        if (!res || res.ok === false) {
+          modal.saving = false;
+          if (res?.fieldErrors && isPlainObject(res.fieldErrors)) {
+            modal.fieldErrors = { ...res.fieldErrors };
+          }
+          modal.formError = msui
+            ? msui.formatMarketplaceSourceError(res, '保存来源配置失败')
+            : (res?.error || '保存来源配置失败');
+          renderMarketplaceSourceModalView();
+          return;
+        }
+        closeMarketplaceSourceModal(false);
+        applyManagePayload(res);
+        if (Array.isArray(res?.sources)) {
+          state.marketplaceSources = res.sources;
+        }
+        const savedName = res?.source?.name || payload.name || payload.type;
+        if (res?.syncOk === false) {
+          const syncErrText = msui
+            ? msui.formatMarketplaceSourceError(res.syncError, '同步失败')
+            : (res.syncError?.errorMessage || '同步失败');
+          state.manageToast = {
+            tone: 'warn',
+            spinning: false,
+            text: `已保存来源「${savedName}」，但同步目录失败：${syncErrText}`
+          };
+        } else {
+          state.manageToast = {
+            tone: 'info',
+            spinning: false,
+            text: `已保存并同步来源「${savedName}」`
+          };
+        }
+        if (state.settingsMode !== 'closed') {
+          renderSettingsBody();
+        }
+      } catch (err) {
+        if (state.disposed || !state.marketplaceSourceModal) return;
+        modal.saving = false;
+        modal.formError = err?.message || String(err);
+        renderMarketplaceSourceModalView();
+      }
+    }
+
+    function renderMarketplaceSourceModalView() {
+      const msui = getMarketplaceSourcesUi();
+      const container = getActiveModalContainerShadow();
+      if (!msui || !container) return;
+      msui.renderMarketplaceSourceModal({
+        doc,
+        container,
+        modalState: state.marketplaceSourceModal,
+        hasBridge: hasBridgeAvailable(),
+        handlers: {
+          onClose: () => closeMarketplaceSourceModal(false),
+          onSwitchType(nextType) {
+            const modal = state.marketplaceSourceModal;
+            if (!modal || modal.mode === 'edit' || modal.testing || modal.saving) return;
+            modal.type = nextType;
+            modal.config = createEmptySourceModalDraft(nextType);
+            modal.token = '';
+            modal.clearToken = false;
+            modal.fieldErrors = {};
+            modal.formError = '';
+            modal.testResult = null;
+            renderMarketplaceSourceModalView();
+          },
+          onUpdateConfig(patch, rerender = false) {
+            const modal = state.marketplaceSourceModal;
+            if (!modal || !isPlainObject(patch)) return;
+            Object.assign(modal.config, patch);
+            if (rerender) renderMarketplaceSourceModalView();
+          },
+          onApplyNpmPreset(url) {
+            const modal = state.marketplaceSourceModal;
+            if (!modal || modal.type !== 'npm' || modal.testing || modal.saving) return;
+            modal.config.registryUrl = url;
+            delete modal.fieldErrors.registryUrl;
+            renderMarketplaceSourceModalView();
+          },
+          onToggleClearToken() {
+            const modal = state.marketplaceSourceModal;
+            if (!modal || modal.testing || modal.saving) return;
+            modal.clearToken = !modal.clearToken;
+            if (modal.clearToken) modal.token = '';
+            delete modal.fieldErrors.token;
+            renderMarketplaceSourceModalView();
+          },
+          onValidateField(fieldKey) {
+            const modal = state.marketplaceSourceModal;
+            if (!modal || !msui) return;
+            const res = msui.validateSourceDraftLocally(modal.type, modal, modal.mode === 'edit', modal.hasToken);
+            if (res.fieldErrors[fieldKey]) {
+              modal.fieldErrors[fieldKey] = res.fieldErrors[fieldKey];
+            } else {
+              delete modal.fieldErrors[fieldKey];
+            }
+            renderMarketplaceSourceModalView();
+          },
+          onTestDraft: () => { void testDraftMarketplaceSourceFromUi(); },
+          onSave: () => { void saveDraftMarketplaceSourceFromUi(); }
+        }
+      });
+    }
+
+    async function openMarketplaceSourcesView(returnView = 'plugins') {
+      state.marketplaceReturnView = returnView;
+      state.marketplaceSourcesOpen = true;
+      state.marketplaceOpen = false;
+      state.hostUpdateOpen = false;
+      state.selectedPluginId = null;
+      state.marketplaceConfirmDeleteId = null;
+      if (!hasBridgeAvailable()) {
+        renderSettingsBody();
+        return;
+      }
+      state.marketplaceSourcesLoading = true;
+      renderSettingsBody();
+      try {
+        const res = await hostBridgePost('/host/marketplace/sources', {});
+        if (state.disposed) return;
+        if (Array.isArray(res?.sources)) {
+          state.marketplaceSources = res.sources;
+        }
+      } catch (err) {
+        if (state.disposed) return;
+        state.manageToast = {
+          tone: 'error',
+          spinning: false,
+          text: `加载插件来源失败：${err?.message || String(err)}`
+        };
+      } finally {
+        if (!state.disposed) {
+          state.marketplaceSourcesLoading = false;
+          if (state.settingsMode !== 'closed') {
+            renderSettingsBody();
+          }
+        }
+      }
+    }
+
+    async function silentSyncStaleMarketplace() {
+      if (!hasBridgeAvailable() || state.disposed || state.marketplaceSilentSyncInFlight || state.marketplaceSyncingAll) return;
+      state.marketplaceSilentSyncInFlight = true;
+      try {
+        const res = await hostBridgePost('/host/marketplace/refresh', { forceRefresh: false });
+        if (state.disposed) return;
+        if (res && (Array.isArray(res.catalog) || Array.isArray(res.plugins) || isPlainObject(res.marketplace))) {
+          applyManagePayload(res);
+          if (state.settingsMode !== 'closed' && state.activeSettingsTab === 'plugins') {
+            renderSettingsBody();
+          }
+        }
+      } catch {
+        // 后台静默增量同步失败不打断首屏
+      } finally {
+        state.marketplaceSilentSyncInFlight = false;
+      }
+    }
+
+    async function refreshMarketplaceCatalogFromUi(sourceId = null) {
+      if (!hasBridgeAvailable() || state.disposed || state.marketplaceSyncingAll) return;
+      state.marketplaceSyncingAll = true;
+      state.manageToast = {
+        tone: 'info',
+        spinning: true,
+        text: sourceId ? '正在同步指定来源目录...' : '正在刷新插件市场来源目录...'
+      };
+      renderSettingsBody();
+      try {
+        const payload = sourceId ? { sourceId, forceRefresh: true } : { forceRefresh: true };
+        const res = await hostBridgePost('/host/marketplace/refresh', payload);
+        if (state.disposed) return;
+        const hasStructuredPayload = Boolean(
+          res && (Array.isArray(res.catalog) || Array.isArray(res.plugins) || isPlainObject(res.marketplace))
+        );
+        if (hasStructuredPayload) {
+          applyManagePayload(res);
+          if (Array.isArray(res.sources)) {
+            state.marketplaceSources = res.sources;
+          }
+          void fetchMarketplaceStats(true);
+        } else {
+          // 兼容尚未实现 /host/marketplace/refresh 完整返回体的桩或旧后端
+          await fetchManagePlugins({ forceRefreshStats: true });
+        }
+        if (res?.ok === false) {
+          const msui = getMarketplaceSourcesUi();
+          state.manageToast = {
+            tone: 'error',
+            spinning: false,
+            text: msui ? msui.formatMarketplaceSourceError(res, '刷新目录失败') : (res.error || '刷新目录失败')
+          };
+        } else if (Array.isArray(res?.partialErrors) && res.partialErrors.length > 0) {
+          const first = res.partialErrors[0];
+          state.manageToast = {
+            tone: 'warn',
+            spinning: false,
+            text: `部分来源同步失败（${res.partialErrors.length} 个）：${first.sourceName || first.sourceId} - ${first.errorMessage || '同步异常'}`
+          };
+        } else {
+          state.manageToast = {
+            tone: 'info',
+            spinning: false,
+            text: '插件市场目录已同步至最新'
+          };
+        }
+      } catch (err) {
+        if (state.disposed) return;
+        state.manageToast = {
+          tone: 'error',
+          spinning: false,
+          text: `刷新目录失败：${err?.message || String(err)}`
+        };
+      } finally {
+        if (!state.disposed) {
+          state.marketplaceSyncingAll = false;
+          if (state.settingsMode !== 'closed') {
+            renderSettingsBody();
+          }
+        }
+      }
+    }
+
+    async function runSourceRowAction(sourceId, actionType, pendingText, fn) {
+      if (!sourceId || state.marketplaceRowBusy.has(sourceId) || state.disposed) return;
+      state.marketplaceRowBusy.set(sourceId, actionType);
+      state.manageToast = { tone: 'info', spinning: true, text: pendingText };
+      renderSettingsBody();
+      try {
+        await fn();
+      } catch (err) {
+        if (state.disposed) return;
+        state.manageToast = {
+          tone: 'error',
+          spinning: false,
+          text: `操作失败：${err?.message || String(err)}`
+        };
+      } finally {
+        if (!state.disposed) {
+          state.marketplaceRowBusy.delete(sourceId);
+          if (state.settingsMode !== 'closed') {
+            renderSettingsBody();
+          }
+        }
+      }
+    }
+
+    function toggleMarketplaceSourceFromUi(src, enabled) {
+      if (!src?.id || !hasBridgeAvailable()) return;
+      const label = src.name || src.id;
+      void runSourceRowAction(src.id, 'toggle', `正在${enabled ? '启用' : '停用'}来源「${label}」...`, async () => {
+        const res = await hostBridgePost('/host/marketplace/sources/toggle', { sourceId: src.id, enabled: Boolean(enabled) });
+        if (state.disposed) return;
+        const msui = getMarketplaceSourcesUi();
+        if (!res || res.ok === false) {
+          state.manageToast = {
+            tone: 'error',
+            spinning: false,
+            text: msui ? msui.formatMarketplaceSourceError(res, '切换来源状态失败') : (res?.error || '切换来源状态失败')
+          };
+          return;
+        }
+        applyManagePayload(res);
+        if (Array.isArray(res.sources)) state.marketplaceSources = res.sources;
+        state.manageToast = {
+          tone: 'info',
+          spinning: false,
+          text: enabled ? `已启用来源「${label}」` : `已停用来源「${label}」（已安装插件不受影响）`
+        };
+      });
+    }
+
+    function reorderMarketplaceSourceFromUi(src, direction) {
+      if (!src?.id || !hasBridgeAvailable()) return;
+      const label = src.name || src.id;
+      void runSourceRowAction(src.id, 'reorder', `正在调整「${label}」优先级...`, async () => {
+        const res = await hostBridgePost('/host/marketplace/sources/reorder', { sourceId: src.id, direction });
+        if (state.disposed) return;
+        const msui = getMarketplaceSourcesUi();
+        if (!res || res.ok === false) {
+          state.manageToast = {
+            tone: 'error',
+            spinning: false,
+            text: msui ? msui.formatMarketplaceSourceError(res, '调整优先级失败') : (res?.error || '调整优先级失败')
+          };
+          return;
+        }
+        applyManagePayload(res);
+        if (Array.isArray(res.sources)) state.marketplaceSources = res.sources;
+        state.manageToast = { tone: 'info', spinning: false, text: `已更新「${label}」优先级排序` };
+      });
+    }
+
+    function testSavedMarketplaceSourceFromUi(src) {
+      if (!src?.id || !hasBridgeAvailable()) return;
+      const label = src.name || src.id;
+      void runSourceRowAction(src.id, 'test', `正在测试连接「${label}」...`, async () => {
+        const res = await hostBridgePost('/host/marketplace/sources/test', { sourceId: src.id });
+        if (state.disposed) return;
+        const msui = getMarketplaceSourcesUi();
+        if (res && res.ok !== false) {
+          const latency = res.latencyMs !== undefined ? `（${res.latencyMs}ms）` : '';
+          state.manageToast = {
+            tone: 'info',
+            spinning: false,
+            text: `连接「${label}」成功${latency}：发现 ${Number(res.pluginCount || 0)} 个插件`
+          };
+        } else {
+          state.manageToast = {
+            tone: 'error',
+            spinning: false,
+            text: msui ? msui.formatMarketplaceSourceError(res, `连接「${label}」失败`) : (res?.error || '连接测试失败')
+          };
+        }
+      });
+    }
+
+    function removeMarketplaceSourceFromUi(src) {
+      if (!src?.id || !hasBridgeAvailable()) return;
+      const label = src.name || src.id;
+      if (src.builtIn) {
+        state.manageToast = {
+          tone: 'warn',
+          spinning: false,
+          text: '系统内置官方源不可删除，如需隐藏其未安装插件可将其设为停用'
+        };
+        renderSettingsBody();
+        return;
+      }
+      if (state.marketplaceConfirmDeleteId !== src.id) {
+        state.marketplaceConfirmDeleteId = src.id;
+        state.manageToast = {
+          tone: 'warn',
+          spinning: false,
+          text: `再次点击「确认删除?」将移除来源「${label}」（已安装插件将继续正常运行）`
+        };
+        renderSettingsBody();
+        return;
+      }
+      state.marketplaceConfirmDeleteId = null;
+      void runSourceRowAction(src.id, 'delete', `正在删除来源「${label}」...`, async () => {
+        const res = await hostBridgePost('/host/marketplace/sources/remove', { sourceId: src.id });
+        if (state.disposed) return;
+        const msui = getMarketplaceSourcesUi();
+        if (!res || res.ok === false) {
+          state.manageToast = {
+            tone: 'error',
+            spinning: false,
+            text: msui ? msui.formatMarketplaceSourceError(res, '删除来源失败') : (res?.error || '删除来源失败')
+          };
+          return;
+        }
+        applyManagePayload(res);
+        if (Array.isArray(res.sources)) state.marketplaceSources = res.sources;
+        state.manageToast = {
+          tone: 'info',
+          spinning: false,
+          text: `已删除来源「${label}」`
+        };
+      });
+    }
+
     function applyCustomizationsPayload(rawPayload) {
       const cc = getCustomizationCenter();
       if (!cc) return;
@@ -5527,8 +6071,36 @@
           onInstallMarket(entry) {
             const modal = state.customizations.installModal;
             const scope = modal?.scope || 'global';
-            const source = entry.recommendedSpec || entry.id;
+            const source = entry.installSpec || entry.recommendedSpec || entry.id;
+            const isRemoteCustom = Boolean(
+              (entry.sourceId && entry.sourceId !== 'official') ||
+              (entry.sourceType && entry.sourceType !== 'official' && !String(source).startsWith('local:'))
+            );
+            if (scope === 'workspace' && isRemoteCustom) {
+              closeCustomInstallModal(false);
+              state.manageToast = {
+                tone: 'warn',
+                spinning: false,
+                text: '自定义来源插件仅支持安装到「全局 Global」，请切换作用域为「全局 Global」或前往「通用 → 插件市场」安装'
+              };
+              renderSettingsBody();
+              return;
+            }
             closeCustomInstallModal(false);
+            if (scope === 'global' && entry.sourceId) {
+              const triggerInstall = createInstallTrigger();
+              triggerInstall(source, {
+                busyId: entry.id,
+                trustLevel: entry.trustLevel,
+                copy: true,
+                sourceId: entry.sourceId,
+                redirectOnConfirm: true,
+                onSuccess: () => {
+                  void fetchCustomizations();
+                }
+              });
+              return;
+            }
             void runCustomizationAction(entry.id, `正在从市场安装 ${entry.displayName || entry.id}...`, async () => {
               const res = await hostBridgePost('/host/customizations/install', {
                 source,
@@ -5918,6 +6490,7 @@
           if (seg.id === 'plugins') {
             state.selectedPluginId = null;
             state.marketplaceOpen = false;
+            state.marketplaceSourcesOpen = false;
             state.hostUpdateOpen = false;
           }
           state.manageConfirmUninstallId = null;
@@ -6016,7 +6589,8 @@
       }
       const inPluginDetail = state.activeSettingsTab === 'plugins' && Boolean(state.selectedPluginId);
       const inHostUpdateDetail = state.activeSettingsTab === 'plugins' && Boolean(state.hostUpdateOpen);
-      const inDetail = inPluginDetail || inHostUpdateDetail || (state.activeSettingsTab === 'plugins' && Boolean(state.marketplaceOpen));
+      const inSourcesDetail = state.activeSettingsTab === 'plugins' && Boolean(state.marketplaceSourcesOpen);
+      const inDetail = inPluginDetail || inHostUpdateDetail || inSourcesDetail || (state.activeSettingsTab === 'plugins' && Boolean(state.marketplaceOpen));
       const isNativeRoot = rootEl?.id === 'agy-native-settings-root' || state.settingsMode !== 'modal';
       const topbarEl = rootEl.querySelector ? rootEl.querySelector('#agy-settings-topbar') : null;
       if (topbarEl) {
@@ -6028,7 +6602,7 @@
       }
       const searchWrapEl = rootEl.querySelector ? rootEl.querySelector('#agy-settings-search-wrap') : null;
       if (searchWrapEl) {
-        setHidden(searchWrapEl, inPluginDetail || inHostUpdateDetail);
+        setHidden(searchWrapEl, inPluginDetail || inHostUpdateDetail || inSourcesDetail);
       }
       const heroEl = rootEl.querySelector ? rootEl.querySelector('#agy-settings-hero') : null;
       if (heroEl) {
@@ -6286,7 +6860,9 @@
         triggerInstall(pInfo.spec, {
           trustLevel: pInfo.trustLevel,
           grantedPermissions: confirmPerms,
-          copy: pInfo.copy
+          copy: pInfo.copy,
+          ...(pInfo.sourceId ? { sourceId: pInfo.sourceId } : {}),
+          ...(pInfo.confirmCrossSourceReplace ? { confirmCrossSourceReplace: true } : {})
         });
       });
       const cancelPermBtn = doc.createElement('button');
@@ -6303,6 +6879,34 @@
       permActions.appendChild(cancelPermBtn);
       permBox.appendChild(permActions);
       containerEl.appendChild(permBox);
+    }
+
+    function renderCrossSourceConfirmBox(containerEl, triggerInstall) {
+      if (!state.managePendingCrossSource) return;
+      const msui = getMarketplaceSourcesUi();
+      if (!msui) return;
+      msui.renderCrossSourceConfirmBox({
+        doc,
+        containerEl,
+        pending: state.managePendingCrossSource,
+        busy: Boolean(state.manageBusyId),
+        onConfirm(pending) {
+          state.managePendingCrossSource = null;
+          triggerInstall(pending.spec, {
+            busyId: pending.conflict?.pluginId || '__install__',
+            trustLevel: pending.trustLevel,
+            copy: pending.copy,
+            sourceId: pending.sourceId || pending.conflict?.toSourceId,
+            grantedPermissions: pending.grantedPermissions || [],
+            confirmCrossSourceReplace: true
+          });
+        },
+        onCancel() {
+          state.managePendingCrossSource = null;
+          state.manageToast = null;
+          renderSettingsBody();
+        }
+      });
     }
 
     function renderInstallBar(body, hasBridge, triggerInstall) {
@@ -6371,7 +6975,51 @@
       body.appendChild(section);
     }
 
-    function getMarketplaceEntries(installedItems) {
+    function getMarketplaceEntries(installedItems, filterSourceId = 'all') {
+      const installedById = new Map();
+      for (const p of installedItems || []) {
+        if (p?.id && !installedById.has(p.id)) {
+          installedById.set(p.id, p);
+        }
+      }
+
+      if (filterSourceId && filterSourceId !== 'all' && state.marketplaceEntriesBySource.has(filterSourceId)) {
+        const srcMeta = state.marketplaceSources.find((s) => s.id === filterSourceId);
+        const list = state.marketplaceEntriesBySource.get(filterSourceId) || [];
+        return list.filter((cat) => Boolean(cat?.id)).map((cat) => {
+          const inst = installedById.get(cat.id);
+          const isInstalled = Boolean(cat.installed !== undefined ? cat.installed : inst);
+          const installedFromSourceId = cat.installedFromSourceId || inst?.marketplaceSourceId || null;
+          return {
+            id: cat.id,
+            shortName: cat.shortName || '',
+            displayName: pickLocaleText(cat.displayName, cat.id),
+            description: pickLocaleText(cat.description, cat.installSpec || cat.recommendedSpec || cat.id),
+            version: cat.version || '1.0.0',
+            category: cat.category || '',
+            tags: Array.isArray(cat.tags) ? cat.tags : [],
+            permissions: Array.isArray(cat.permissions) ? cat.permissions : [],
+            trustLevel: cat.trustLevel || (cat.id.startsWith('agy-daddy.') ? 'T0' : 'T2'),
+            recommendedSpec: cat.recommendedSpec || cat.installSpec || '',
+            installSpec: cat.installSpec || cat.recommendedSpec || '',
+            repo: cat.repo || '',
+            npmPackage: cat.npmPackage || '',
+            sourceKind: cat.sourceKind || '',
+            sourceSpec: cat.sourceSpec || '',
+            sourceId: cat.sourceId || filterSourceId,
+            sourceName: cat.sourceName || srcMeta?.name || '',
+            sourceType: cat.sourceType || srcMeta?.type || '',
+            privateSource: Boolean(cat.privateSource),
+            shadowedCount: Number(cat.shadowedCount || 0),
+            shadowedSources: Array.isArray(cat.shadowedSources) ? cat.shadowedSources : [],
+            installedFromSourceId,
+            installedFromSourceName: cat.installedFromSourceName || null,
+            marketStats: state.marketStats.get(cat.id) || (isPlainObject(cat.marketStats) ? cat.marketStats : null),
+            installed: isInstalled
+          };
+        });
+      }
+
       const seen = new Set();
       const entries = [];
       for (const cat of state.manageCatalog || []) {
@@ -6381,17 +7029,26 @@
           id: cat.id,
           shortName: cat.shortName || '',
           displayName: pickLocaleText(cat.displayName, cat.id),
-          description: pickLocaleText(cat.description, cat.recommendedSpec || cat.id),
+          description: pickLocaleText(cat.description, cat.installSpec || cat.recommendedSpec || cat.id),
           version: cat.version || '1.0.0',
           category: cat.category || '',
           tags: Array.isArray(cat.tags) ? cat.tags : [],
           permissions: Array.isArray(cat.permissions) ? cat.permissions : [],
           trustLevel: cat.trustLevel || (cat.id.startsWith('agy-daddy.') ? 'T0' : 'T1'),
-          recommendedSpec: cat.recommendedSpec,
+          recommendedSpec: cat.recommendedSpec || cat.installSpec || '',
+          installSpec: cat.installSpec || cat.recommendedSpec || '',
           repo: cat.repo || '',
           npmPackage: cat.npmPackage || '',
           sourceKind: cat.sourceKind || '',
           sourceSpec: cat.sourceSpec || '',
+          sourceId: cat.sourceId || '',
+          sourceName: cat.sourceName || '',
+          sourceType: cat.sourceType || '',
+          privateSource: Boolean(cat.privateSource),
+          shadowedCount: Number(cat.shadowedCount || 0),
+          shadowedSources: Array.isArray(cat.shadowedSources) ? cat.shadowedSources : [],
+          installedFromSourceId: cat.installedFromSourceId || null,
+          installedFromSourceName: cat.installedFromSourceName || null,
           marketStats: state.marketStats.get(cat.id) || (isPlainObject(cat.marketStats) ? cat.marketStats : null),
           installed: false
         });
@@ -6399,6 +7056,8 @@
       for (const p of installedItems || []) {
         if (!p?.id || seen.has(p.id)) continue;
         seen.add(p.id);
+        const inferredType = p.marketplaceSourceType
+          || (p.id.startsWith('agy-daddy.') || p.sourceKind === 'bundled' ? 'official' : '');
         entries.push({
           id: p.id,
           shortName: p.shortName || '',
@@ -6410,10 +7069,19 @@
           permissions: Array.isArray(p.permissions) ? p.permissions : [],
           trustLevel: p.trustLevel || (p.id.startsWith('agy-daddy.') ? 'T0' : 'T1'),
           recommendedSpec: '',
+          installSpec: '',
           repo: p.repo || '',
           npmPackage: p.npmPackage || '',
           sourceKind: p.sourceKind || '',
           sourceSpec: p.sourceSpec || '',
+          sourceId: p.marketplaceSourceId || (inferredType === 'official' ? 'official' : ''),
+          sourceName: p.marketplaceSourceName || '',
+          sourceType: inferredType,
+          privateSource: Boolean(p.privateSource),
+          shadowedCount: 0,
+          shadowedSources: [],
+          installedFromSourceId: p.marketplaceSourceId || null,
+          installedFromSourceName: null,
           marketStats: state.marketStats.get(p.id) || (isPlainObject(p.marketStats) ? p.marketStats : null),
           installed: true
         });
@@ -6422,6 +7090,7 @@
     }
 
     function renderMarketplaceCard(entry, hasBridge, triggerInstall) {
+      const msui = getMarketplaceSourcesUi();
       const card = doc.createElement('div');
       card.className = 'ag-market-card';
       card.setAttribute(entry.installed ? 'data-market-installed-id' : 'data-catalog-id', entry.id);
@@ -6434,18 +7103,43 @@
       const title = doc.createElement('span');
       title.className = 'ag-market-card-title';
       title.textContent = entry.displayName || entry.id;
+      titleRow.appendChild(title);
+
+      const badgeWrap = doc.createElement('div');
+      badgeWrap.className = 'ag-plugin-actions';
+      if (entry.sourceType || entry.sourceName) {
+        const srcChip = doc.createElement('span');
+        srcChip.className = 'ag-chip ag-market-source-chip';
+        srcChip.setAttribute('data-source-type', entry.sourceType || 'official');
+        srcChip.textContent = entry.sourceType
+          ? (msui ? msui.getSourceTypeLabel(entry.sourceType) : entry.sourceType)
+          : entry.sourceName;
+        if (entry.sourceName) {
+          srcChip.setAttribute('title', `来源：${entry.sourceName}`);
+        }
+        badgeWrap.appendChild(srcChip);
+      }
+
       const badge = doc.createElement('span');
       badge.className = 'agy-trust-badge';
       badge.setAttribute('data-trust', entry.trustLevel || 'T0');
       badge.textContent = entry.trustLevel === 'T1' ? 'T1 社区' : (entry.trustLevel === 'T0' ? 'T0 官方' : 'T2');
-      titleRow.appendChild(title);
-      titleRow.appendChild(badge);
+      badgeWrap.appendChild(badge);
+      titleRow.appendChild(badgeWrap);
       head.appendChild(titleRow);
 
       const desc = doc.createElement('div');
       desc.className = 'ag-market-card-desc';
       desc.textContent = entry.description || entry.id;
       head.appendChild(desc);
+
+      if (state.marketplaceFilterSourceId === 'all' && Number(entry.shadowedCount) > 0) {
+        const conflictHint = doc.createElement('div');
+        conflictHint.className = 'ag-market-conflict-hint';
+        const primaryName = entry.sourceName || (msui ? msui.getSourceTypeLabel(entry.sourceType) : entry.sourceType) || '高优先级来源';
+        conflictHint.textContent = `来源：${primaryName}（另有 ${entry.shadowedCount} 个来源包含同名插件）`;
+        head.appendChild(conflictHint);
+      }
       card.appendChild(head);
 
       const stats = entry.marketStats || null;
@@ -6462,13 +7156,29 @@
         isNpmSpec(entry.recommendedSpec)
       );
       const hasAnyNumericStats = typeof stats?.githubStars === 'number' || typeof stats?.downloads === 'number';
-      const isLocalOnly = stats?.eligible === false || (!hasGitHub && !hasNpm && !hasAnyNumericStats);
+      const isPrivateRemote = Boolean(
+        stats?.privateSource ||
+        entry.privateSource ||
+        (stats?.eligible === false && (entry.sourceType === 'npm' || entry.sourceType === 'git' || entry.sourceType === 'github'))
+      );
+      const isLocalOnly = !isPrivateRemote && (stats?.eligible === false || (!hasGitHub && !hasNpm && !hasAnyNumericStats));
 
       const statsRow = doc.createElement('div');
       statsRow.className = 'ag-market-card-stats';
       statsRow.setAttribute('data-market-stats', entry.id);
 
-      if (isLocalOnly) {
+      if (isPrivateRemote) {
+        const privSpan = doc.createElement('span');
+        privSpan.className = 'ag-market-stat ag-market-stat-local';
+        privSpan.setAttribute('data-market-stat', 'private-source');
+        privSpan.setAttribute('title', '私有或自定义来源不向公网统计接口发送包信息');
+        privSpan.textContent = entry.sourceType === 'npm'
+          ? 'npm · 私有源'
+          : (entry.sourceType === 'git'
+              ? 'Git · 自定义'
+              : (entry.sourceType === 'github' ? 'GitHub · 自定义' : '私有来源'));
+        statsRow.appendChild(privSpan);
+      } else if (isLocalOnly) {
         const localSpan = doc.createElement('span');
         localSpan.className = 'ag-market-stat ag-market-stat-local';
         localSpan.setAttribute('data-market-stat', 'local');
@@ -6516,7 +7226,14 @@
       idSpan.textContent = `v${entry.version || '1.0.0'}`;
       foot.appendChild(idSpan);
 
-      if (entry.installed) {
+      const isCrossSourceCandidate = Boolean(
+        entry.installed &&
+        entry.sourceId &&
+        entry.installedFromSourceId &&
+        entry.installedFromSourceId !== entry.sourceId
+      );
+
+      if (entry.installed && !isCrossSourceCandidate) {
         const openBtn = doc.createElement('button');
         openBtn.type = 'button';
         openBtn.className = 'ag-btn';
@@ -6524,6 +7241,7 @@
         openBtn.textContent = '已安装';
         openBtn.addEventListener('click', () => {
           state.marketplaceOpen = false;
+          state.marketplaceSourcesOpen = false;
           state.hostUpdateOpen = false;
           state.selectedPluginId = entry.id;
           state.manageConfirmUninstallId = null;
@@ -6537,17 +7255,24 @@
         addBtn.className = 'ag-btn ag-btn-primary';
         addBtn.setAttribute('data-catalog-install', entry.id);
         addBtn.disabled = Boolean(state.manageBusyId) || !hasBridge;
-        if (state.manageBusyId !== entry.id) {
+        if (state.manageBusyId === entry.id) {
+          const sp = doc.createElement('span');
+          sp.className = 'ag-spinner';
+          addBtn.appendChild(sp);
+        } else {
           addBtn.appendChild(createIconEl('plus'));
         }
         const addLbl = doc.createElement('span');
-        addLbl.textContent = state.manageBusyId === entry.id ? '安装中...' : '安装';
+        addLbl.textContent = state.manageBusyId === entry.id
+          ? '安装中...'
+          : (isCrossSourceCandidate ? '覆盖安装' : '安装');
         addBtn.appendChild(addLbl);
         addBtn.addEventListener('click', () => {
-          triggerInstall(entry.recommendedSpec, {
+          triggerInstall(entry.installSpec || entry.recommendedSpec, {
             busyId: entry.id,
             trustLevel: entry.trustLevel,
-            copy: state.manageCopyMode
+            copy: state.manageCopyMode,
+            ...(entry.sourceId ? { sourceId: entry.sourceId } : {})
           });
         });
         foot.appendChild(addBtn);
@@ -6571,8 +7296,30 @@
             spec,
             copy: extraOpts.copy !== undefined ? extraOpts.copy : state.manageCopyMode,
             trustLevel: extraOpts.trustLevel,
-            grantedPermissions: extraOpts.grantedPermissions || []
+            grantedPermissions: extraOpts.grantedPermissions || [],
+            ...(extraOpts.sourceId ? { sourceId: extraOpts.sourceId } : {}),
+            ...(extraOpts.confirmCrossSourceReplace ? { confirmCrossSourceReplace: true } : {})
           });
+          if (res?.needsCrossSourceConfirm || res?.errorCode === 'CROSS_SOURCE_REPLACE_CONFIRM') {
+            state.managePendingCrossSource = {
+              conflict: isPlainObject(res.conflict) ? res.conflict : {},
+              spec: res.conflict?.spec || spec,
+              sourceId: extraOpts.sourceId || res.conflict?.toSourceId || '',
+              trustLevel: extraOpts.trustLevel,
+              copy: extraOpts.copy !== undefined ? extraOpts.copy : state.manageCopyMode,
+              grantedPermissions: extraOpts.grantedPermissions || []
+            };
+            if (extraOpts.redirectOnConfirm) {
+              state.activeSettingsTab = 'plugins';
+              state.marketplaceOpen = true;
+            }
+            state.manageToast = {
+              tone: 'warn',
+              spinning: false,
+              text: res.error || '插件已从其他来源安装，请确认是否覆盖安装'
+            };
+            return;
+          }
           if (res?.needsPermissionConfirm) {
             const confirmPerms = Array.from(new Set([
               ...(res.trustPolicy?.denied || []),
@@ -6585,14 +7332,33 @@
               confirmPerms,
               granted: res.trustPolicy?.granted || [],
               warnings: res.trustPolicy?.warnings || [],
-              copy: extraOpts.copy !== undefined ? extraOpts.copy : state.manageCopyMode
+              copy: extraOpts.copy !== undefined ? extraOpts.copy : state.manageCopyMode,
+              sourceId: extraOpts.sourceId || '',
+              confirmCrossSourceReplace: Boolean(extraOpts.confirmCrossSourceReplace)
             };
+            if (extraOpts.redirectOnConfirm) {
+              state.activeSettingsTab = 'plugins';
+              state.marketplaceOpen = true;
+            }
             state.manageToast = { tone: 'warn', spinning: false, text: `安装 ${spec} 需要确认授权以下权限` };
             return;
           }
+          if (res?.ok === false) {
+            const msui = getMarketplaceSourcesUi();
+            state.manageToast = {
+              tone: 'error',
+              spinning: false,
+              text: msui ? msui.formatMarketplaceSourceError(res, `安装 ${spec} 失败`) : (res.error || `安装 ${spec} 失败`)
+            };
+            return;
+          }
+          state.managePendingCrossSource = null;
           state.managePendingPerm = null;
           state.manageInstallSpec = '';
           applyManagePayload(res);
+          if (typeof extraOpts.onSuccess === 'function') {
+            extraOpts.onSuccess(res);
+          }
           if (res?.hostRestartRequired || res?.hostRestartNotice?.required) {
             state.manageToast = {
               tone: 'warn',
@@ -6606,16 +7372,51 @@
       };
     }
 
+    function renderMarketplaceSourcesDetailView(body) {
+      const msui = getMarketplaceSourcesUi();
+      if (!msui) return;
+      msui.renderMarketplaceSourcesView({
+        doc,
+        body,
+        sources: state.marketplaceSources,
+        loading: state.marketplaceSourcesLoading,
+        syncingAll: state.marketplaceSyncingAll,
+        rowBusyMap: state.marketplaceRowBusy,
+        confirmDeleteId: state.marketplaceConfirmDeleteId,
+        returnView: state.marketplaceReturnView,
+        hasBridge: hasBridgeAvailable(),
+        handlers: {
+          onBack() {
+            state.marketplaceSourcesOpen = false;
+            state.marketplaceConfirmDeleteId = null;
+            if (state.marketplaceReturnView === 'marketplace') {
+              state.marketplaceOpen = true;
+            }
+            renderSettingsBody();
+          },
+          onSyncAll: () => { void refreshMarketplaceCatalogFromUi(null); },
+          onOpenAddModal: () => openMarketplaceSourceModal('create', null),
+          onOpenEditModal: (src) => openMarketplaceSourceModal('edit', src),
+          onToggle: (src, enabled) => toggleMarketplaceSourceFromUi(src, enabled),
+          onReorder: (src, direction) => reorderMarketplaceSourceFromUi(src, direction),
+          onTestSaved: (src) => testSavedMarketplaceSourceFromUi(src),
+          onDelete: (src) => removeMarketplaceSourceFromUi(src)
+        }
+      });
+    }
+
     function renderMarketplaceView(body) {
       const hasBridge = hasBridgeAvailable();
       const queryLower = state.settingsSearchQuery.trim().toLowerCase();
       const triggerInstall = createInstallTrigger();
       const allItems = getCombinedPlugins();
-      const marketEntries = getMarketplaceEntries(allItems);
+      const marketEntries = getMarketplaceEntries(allItems, state.marketplaceFilterSourceId);
       const filtered = queryLower
         ? marketEntries.filter((e) => matchesMarketplaceEntryQuery(e, queryLower))
         : marketEntries;
       const uninstalledCount = marketEntries.filter((e) => !e.installed).length;
+      const allSourcesDisabled = state.marketplaceSources.length > 0
+        && state.marketplaceSources.every((s) => s.enabled === false);
 
       const crumb = doc.createElement('div');
       crumb.className = 'ag-sv-breadcrumb';
@@ -6652,21 +7453,110 @@
       identity.appendChild(descEl);
       headRow.appendChild(identity);
 
+      const marketActions = doc.createElement('div');
+      marketActions.className = 'ag-plugin-actions';
+
+      const sourcesBtn = doc.createElement('button');
+      sourcesBtn.type = 'button';
+      sourcesBtn.id = 'agy-marketplace-sources-btn';
+      sourcesBtn.className = 'ag-btn';
+      sourcesBtn.disabled = Boolean(state.marketplaceSyncingAll);
+      sourcesBtn.appendChild(createIconEl('settings'));
+      const srcLbl = doc.createElement('span');
+      srcLbl.textContent = '来源设置';
+      sourcesBtn.appendChild(srcLbl);
+      sourcesBtn.addEventListener('click', () => {
+        void openMarketplaceSourcesView('marketplace');
+      });
+      marketActions.appendChild(sourcesBtn);
+
       if (hasBridge) {
         const refreshBtn = doc.createElement('button');
         refreshBtn.type = 'button';
         refreshBtn.id = 'agy-marketplace-refresh-btn';
         refreshBtn.className = 'ag-btn';
-        refreshBtn.disabled = Boolean(state.manageLoading || state.manageBusyId);
-        refreshBtn.appendChild(createIconEl('refresh'));
+        const isRefreshing = Boolean(state.marketplaceSyncingAll || state.manageLoading);
+        refreshBtn.disabled = Boolean(isRefreshing || state.manageBusyId);
+        if (state.marketplaceSyncingAll) {
+          const sp = doc.createElement('span');
+          sp.className = 'ag-spinner';
+          refreshBtn.appendChild(sp);
+        } else {
+          refreshBtn.appendChild(createIconEl('refresh'));
+        }
         const rLbl = doc.createElement('span');
-        rLbl.textContent = '刷新目录';
+        rLbl.textContent = state.marketplaceSyncingAll ? '刷新中...' : '刷新目录';
         refreshBtn.appendChild(rLbl);
-        refreshBtn.addEventListener('click', () => { void fetchManagePlugins({ forceRefreshStats: true }); });
-        headRow.appendChild(refreshBtn);
+        refreshBtn.addEventListener('click', () => {
+          void refreshMarketplaceCatalogFromUi(
+            state.marketplaceFilterSourceId && state.marketplaceFilterSourceId !== 'all'
+              ? state.marketplaceFilterSourceId
+              : null
+          );
+        });
+        marketActions.appendChild(refreshBtn);
       }
+      headRow.appendChild(marketActions);
       heroWrap.appendChild(headRow);
       body.appendChild(heroWrap);
+
+      // 来源筛选栏
+      const enabledSources = state.marketplaceSources.filter((s) => s.enabled !== false);
+      if (enabledSources.length > 0) {
+        const filterBar = doc.createElement('div');
+        filterBar.id = 'agy-marketplace-source-filter-bar';
+        filterBar.className = 'ag-source-filter-bar';
+        const seg = doc.createElement('div');
+        seg.className = 'ag-segmented';
+        const pills = [{ id: 'all', label: '全部来源' }, ...enabledSources.map((s) => ({
+          id: s.id,
+          label: s.name || (s.id === 'official' ? '官方源' : s.id)
+        }))];
+        for (const p of pills) {
+          const pillBtn = doc.createElement('button');
+          pillBtn.type = 'button';
+          const active = state.marketplaceFilterSourceId === p.id;
+          pillBtn.className = active ? 'switch-pill-btn active' : 'switch-pill-btn';
+          pillBtn.setAttribute('data-source-filter', p.id);
+          pillBtn.setAttribute('data-active', active ? 'true' : 'false');
+          pillBtn.textContent = p.label;
+          pillBtn.addEventListener('click', () => {
+            state.marketplaceFilterSourceId = p.id;
+            renderSettingsBody();
+          });
+          seg.appendChild(pillBtn);
+        }
+        filterBar.appendChild(seg);
+        body.appendChild(filterBar);
+      }
+
+      // 部分来源同步失败降级横幅
+      if (Array.isArray(state.marketplacePartialErrors) && state.marketplacePartialErrors.length > 0) {
+        const errBanner = doc.createElement('div');
+        errBanner.id = 'agy-marketplace-partial-error-banner';
+        errBanner.className = 'ag-update-banner';
+        errBanner.setAttribute('data-tone', 'warn');
+        const info = doc.createElement('div');
+        info.className = 'ag-sv-row-info';
+        const summaryText = state.marketplacePartialErrors
+          .map((e) => `${e.sourceName || e.sourceId}（${e.errorMessage || '同步异常'}）`)
+          .join('；');
+        info.textContent = `部分来源同步失败（当前展示缓存数据）：${summaryText}`;
+        errBanner.appendChild(info);
+        if (hasBridge) {
+          const retryBtn = doc.createElement('button');
+          retryBtn.type = 'button';
+          retryBtn.id = 'agy-marketplace-partial-retry-btn';
+          retryBtn.className = 'ag-btn';
+          retryBtn.disabled = Boolean(state.marketplaceSyncingAll);
+          retryBtn.textContent = '重试';
+          retryBtn.addEventListener('click', () => { void refreshMarketplaceCatalogFromUi(null); });
+          errBanner.appendChild(retryBtn);
+        }
+        body.appendChild(errBanner);
+      }
+
+      renderCrossSourceConfirmBox(body, triggerInstall);
       renderPermissionConfirmBox(body, triggerInstall);
 
       if (filtered.length === 0) {
@@ -6674,8 +7564,23 @@
         emptyCard.className = 'settings-card-box';
         const empty = doc.createElement('div');
         empty.className = 'ag-sv-empty';
-        empty.textContent = queryLower ? `未找到匹配「${state.settingsSearchQuery}」的市场插件` : '暂无可展示的市场插件';
-        emptyCard.appendChild(empty);
+        if (allSourcesDisabled && !queryLower) {
+          empty.textContent = '当前未启用任何插件来源';
+          emptyCard.appendChild(empty);
+          const actWrap = doc.createElement('div');
+          actWrap.className = 'ag-source-empty-actions';
+          const manageBtn = doc.createElement('button');
+          manageBtn.type = 'button';
+          manageBtn.id = 'agy-marketplace-empty-manage-sources-btn';
+          manageBtn.className = 'ag-btn ag-btn-primary';
+          manageBtn.textContent = '管理来源设置';
+          manageBtn.addEventListener('click', () => { void openMarketplaceSourcesView('marketplace'); });
+          actWrap.appendChild(manageBtn);
+          emptyCard.appendChild(actWrap);
+        } else {
+          empty.textContent = queryLower ? `未找到匹配「${state.settingsSearchQuery}」的市场插件` : '暂无可展示的市场插件';
+          emptyCard.appendChild(empty);
+        }
         body.appendChild(emptyCard);
         return;
       }
@@ -7345,9 +8250,19 @@
       registryTitle.textContent = '自定义 npm 镜像地址';
       const registryDesc = doc.createElement('span');
       registryDesc.className = 'ag-sv-row-desc';
-      registryDesc.textContent = '留空使用官方 registry.npmjs.org，需以 http:// 或 https:// 开头';
+      registryDesc.textContent = '留空使用官方 registry.npmjs.org，需以 http:// 或 https:// 开头；第三方插件市场来源请前往「来源设置」管理';
+      const jumpSourcesBtn = doc.createElement('button');
+      jumpSourcesBtn.type = 'button';
+      jumpSourcesBtn.id = 'agy-jump-marketplace-sources-btn';
+      jumpSourcesBtn.className = 'ag-btn ag-host-update-sources-link';
+      jumpSourcesBtn.textContent = '管理插件市场来源设置';
+      jumpSourcesBtn.addEventListener('click', () => {
+        state.hostUpdateOpen = false;
+        void openMarketplaceSourcesView('plugins');
+      });
       registryInfo.appendChild(registryTitle);
       registryInfo.appendChild(registryDesc);
+      registryInfo.appendChild(jumpSourcesBtn);
 
       const registryCtrl = doc.createElement('div');
       registryCtrl.className = 'ag-update-registry-row';
@@ -7440,13 +8355,31 @@
       // 1. 顶部常驻紧凑安装栏
       renderInstallBar(body, hasBridge, triggerInstall);
 
-      // 2. 插件市场预览（默认展示 3 张卡片 + 更多按钮）
+      // 2. 插件市场预览（默认展示 3 张卡片 + 来源设置 + 更多按钮）
       const allItems = getCombinedPlugins();
       const marketEntries = getMarketplaceEntries(allItems);
       const filteredMarket = queryLower
         ? marketEntries.filter((e) => matchesMarketplaceEntryQuery(e, queryLower))
         : marketEntries;
-      if (filteredMarket.length > 0) {
+      const allSourcesDisabled = state.marketplaceSources.length > 0
+        && state.marketplaceSources.every((s) => s.enabled === false);
+      if (filteredMarket.length > 0 || (allSourcesDisabled && !queryLower)) {
+        const previewActions = doc.createElement('div');
+        previewActions.className = 'ag-plugin-actions';
+
+        const sourcesEntryBtn = doc.createElement('button');
+        sourcesEntryBtn.type = 'button';
+        sourcesEntryBtn.id = 'agy-marketplace-sources-entry-btn';
+        sourcesEntryBtn.className = 'ag-btn';
+        sourcesEntryBtn.appendChild(createIconEl('settings'));
+        const srcEntryLbl = doc.createElement('span');
+        srcEntryLbl.textContent = '来源设置';
+        sourcesEntryBtn.appendChild(srcEntryLbl);
+        sourcesEntryBtn.addEventListener('click', () => {
+          void openMarketplaceSourcesView('plugins');
+        });
+        previewActions.appendChild(sourcesEntryBtn);
+
         const moreBtn = doc.createElement('button');
         moreBtn.type = 'button';
         moreBtn.id = 'agy-marketplace-more-btn';
@@ -7459,20 +8392,44 @@
           state.marketplaceOpen = true;
           renderSettingsBody();
         });
+        previewActions.appendChild(moreBtn);
 
         const uninstalledCount = marketEntries.filter((e) => !e.installed).length;
         const marketSection = createSectionBlock(
           '插件市场',
-          uninstalledCount > 0 ? `${uninstalledCount} 个可一键安装的新插件` : '官方与社区扩展目录',
-          moreBtn
+          allSourcesDisabled
+            ? '当前未启用任何插件来源'
+            : (uninstalledCount > 0 ? `${uninstalledCount} 个可一键安装的新插件` : '官方与社区扩展目录'),
+          previewActions
         );
         marketSection.id = 'agy-plugin-marketplace-preview';
-        const grid = doc.createElement('div');
-        grid.className = 'ag-market-grid';
-        for (const entry of filteredMarket.slice(0, 3)) {
-          grid.appendChild(renderMarketplaceCard(entry, hasBridge, triggerInstall));
+        renderCrossSourceConfirmBox(marketSection, triggerInstall);
+        if (filteredMarket.length === 0) {
+          const emptyCard = doc.createElement('div');
+          emptyCard.className = 'settings-card-box';
+          const empty = doc.createElement('div');
+          empty.className = 'ag-sv-empty';
+          empty.textContent = '当前未启用任何插件来源';
+          emptyCard.appendChild(empty);
+          const actWrap = doc.createElement('div');
+          actWrap.className = 'ag-source-empty-actions';
+          const manageBtn = doc.createElement('button');
+          manageBtn.type = 'button';
+          manageBtn.id = 'agy-marketplace-empty-manage-sources-btn';
+          manageBtn.className = 'ag-btn ag-btn-primary';
+          manageBtn.textContent = '管理来源设置';
+          manageBtn.addEventListener('click', () => { void openMarketplaceSourcesView('plugins'); });
+          actWrap.appendChild(manageBtn);
+          emptyCard.appendChild(actWrap);
+          marketSection.appendChild(emptyCard);
+        } else {
+          const grid = doc.createElement('div');
+          grid.className = 'ag-market-grid';
+          for (const entry of filteredMarket.slice(0, 3)) {
+            grid.appendChild(renderMarketplaceCard(entry, hasBridge, triggerInstall));
+          }
+          marketSection.appendChild(grid);
         }
-        marketSection.appendChild(grid);
         body.appendChild(marketSection);
       }
 
@@ -12854,6 +13811,7 @@
             inspBtn.addEventListener('click', () => {
               state.activeSettingsTab = 'plugins';
               state.marketplaceOpen = false;
+              state.marketplaceSourcesOpen = false;
               state.hostUpdateOpen = false;
               state.selectedPluginId = id;
               state.focusPluginDiagnostics = id;
@@ -13438,6 +14396,10 @@
         renderPluginDetailView(body, state.selectedPluginId);
         return;
       }
+      if (state.marketplaceSourcesOpen) {
+        renderMarketplaceSourcesDetailView(body);
+        return;
+      }
       if (state.marketplaceOpen) {
         renderMarketplaceView(body);
         return;
@@ -13480,6 +14442,7 @@
     function closeSettings() {
       closeFieldModal(false);
       closeCustomInstallModal(false);
+      closeMarketplaceSourceModal(false);
       resetDragReorderState();
       state.pendingFlipReorder = null;
       state.recordingShortcutKey = null;
@@ -13519,15 +14482,23 @@
       if (rawTab === 'diagnostics' || rawTab === 'health') {
         state.diagnosticsExpanded = true;
         state.marketplaceOpen = false;
+        state.marketplaceSourcesOpen = false;
         state.hostUpdateOpen = false;
       } else if (rawTab === 'marketplace') {
         state.marketplaceOpen = true;
+        state.marketplaceSourcesOpen = false;
+        state.hostUpdateOpen = false;
+      } else if (rawTab === 'marketplace-sources' || rawTab === 'sources') {
+        state.marketplaceSourcesOpen = true;
+        state.marketplaceOpen = false;
         state.hostUpdateOpen = false;
       } else if (rawTab === 'updates' || rawTab === 'update') {
         state.hostUpdateOpen = true;
         state.marketplaceOpen = false;
+        state.marketplaceSourcesOpen = false;
       } else if (explicitTab) {
         state.marketplaceOpen = false;
+        state.marketplaceSourcesOpen = false;
         state.hostUpdateOpen = false;
       }
       if (opts && opts.pluginId !== undefined) {
@@ -13536,6 +14507,7 @@
           state.selectedPluginId = String(opts.pluginId);
           state.focusPluginDiagnostics = opts.focusDiagnostics ? String(opts.pluginId) : null;
           state.marketplaceOpen = false;
+          state.marketplaceSourcesOpen = false;
           state.hostUpdateOpen = false;
         } else if (!opts.pluginId) {
           state.selectedPluginId = null;
@@ -14654,6 +15626,16 @@
         e.preventDefault?.();
         e.stopPropagation?.();
         e.stopImmediatePropagation?.();
+        return;
+      }
+      if (state.marketplaceSourceModal) {
+        lastHandledEscEvent = e;
+        if (!state.marketplaceSourceModal.saving && !state.marketplaceSourceModal.testing) {
+          closeMarketplaceSourceModal(false);
+        }
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        e.stopImmediatePropagation?.();
       }
     };
 
@@ -14670,6 +15652,12 @@
         }
         if (state.customizations.installModal) {
           closeCustomInstallModal(false);
+          return;
+        }
+        if (state.marketplaceSourceModal) {
+          if (!state.marketplaceSourceModal.saving && !state.marketplaceSourceModal.testing) {
+            closeMarketplaceSourceModal(false);
+          }
           return;
         }
         if (state.openComboboxKey) {
@@ -14992,6 +15980,7 @@
         }
         closeFieldModal(false);
         closeCustomInstallModal(false);
+        closeMarketplaceSourceModal(false);
         state.recordingShortcutKey = null;
         if (lightDomStyleEl?.remove) lightDomStyleEl.remove();
         lightDomStyleEl = null;

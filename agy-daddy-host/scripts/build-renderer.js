@@ -23,6 +23,9 @@ function buildHostRenderer() {
   const customCenterSrc = fs.existsSync(path.join(srcDir, 'customization-center.js'))
     ? fs.readFileSync(path.join(srcDir, 'customization-center.js'), 'utf8').trim()
     : '';
+  const marketplaceSourcesSrc = fs.existsSync(path.join(srcDir, 'marketplace-sources-ui.js'))
+    ? fs.readFileSync(path.join(srcDir, 'marketplace-sources-ui.js'), 'utf8').trim()
+    : '';
   const runtime = fs.readFileSync(path.join(srcDir, 'host-runtime.js'), 'utf8').trim();
 
   const header = [
@@ -33,7 +36,7 @@ function buildHostRenderer() {
     `const __AGY_LIGHTDOM_CSS__ = ${JSON.stringify(lightDomCss)};`,
     ''
   ].join('\n');
-  const bundle = [header, themeSrc, customCenterSrc, runtime].filter(Boolean).join('\n\n') + '\n';
+  const bundle = [header, themeSrc, customCenterSrc, marketplaceSourcesSrc, runtime].filter(Boolean).join('\n\n') + '\n';
 
   // 构建前严格语法编译验证
   new vm.Script(bundle, { filename: 'host-renderer.js' });

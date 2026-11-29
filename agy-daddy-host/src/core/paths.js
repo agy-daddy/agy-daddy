@@ -58,11 +58,61 @@ function getHostSettingsPath(options = {}) {
   return path.join(getStateDir(options), 'host-settings.json');
 }
 
+function getMarketplaceSourcesPath(options = {}) {
+  return path.join(getStateDir(options), 'marketplace-sources.json');
+}
+
+function getMarketplaceSecretsPath(options = {}) {
+  return path.join(getStateDir(options), 'marketplace-source-secrets.json');
+}
+
+function getMarketplaceCatalogCachePath(options = {}) {
+  return path.join(getStateDir(options), 'marketplace-catalog-cache.json');
+}
+
+function redactUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  try {
+    const u = new URL(rawUrl);
+    if (u.username || u.password) {
+      u.username = u.username ? '***' : '';
+      u.password = '';
+    }
+    for (const key of ['token', 't', 'access_token', 'auth', 'key']) {
+      if (u.searchParams.has(key)) {
+        u.searchParams.set(key, '<REDACTED>');
+      }
+    }
+    return u.toString();
+  } catch {
+    return String(rawUrl).replace(/\b(https?:\/\/)[^\s/@]+@/gi, '$1***@');
+  }
+}
+
+function isLoopbackOrLocalUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  if (rawUrl.startsWith('file://') || rawUrl.startsWith('/') || /^[A-Za-z]:[\\/]/.test(rawUrl)) {
+    return true;
+  }
+  try {
+    const u = new URL(rawUrl);
+    const h = u.hostname.toLowerCase();
+    return h === '127.0.0.1' || h === 'localhost' || h === '::1' || h === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
 module.exports = {
   isTestMode,
   assertSafePluginId,
   getStateDir,
   getPluginsDir,
   getPluginDataDir,
-  getHostSettingsPath
+  getHostSettingsPath,
+  getMarketplaceSourcesPath,
+  getMarketplaceSecretsPath,
+  getMarketplaceCatalogCachePath,
+  redactUrl,
+  isLoopbackOrLocalUrl
 };

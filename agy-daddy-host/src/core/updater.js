@@ -42,6 +42,7 @@ const {
   getCachedUpdateStatus,
   checkUpdates
 } = require('./update-checker');
+const { MarketplaceSourceService } = require('./marketplace-sources');
 
 const UPDATE_LOCK_FILENAME = 'update.lock';
 const MAX_LOCK_AGE_MS = 10 * 60 * 1000;
@@ -454,7 +455,7 @@ async function applyRegistryUpdate({ targetInfo, runId, trigger, channel, option
   }
 }
 
-async function stagePluginCandidate({ rec, targetInfo, regEntry, pluginsDir, options, checkCtx }) {
+async function stagePluginCandidate({ rec, targetInfo, regEntry, pluginsDir, options, checkCtx, boundCtx }) {
   const stagingRoot = path.join(pluginsDir, '.staging');
   fs.mkdirSync(stagingRoot, { recursive: true });
   const stagingDir = path.join(stagingRoot, `upd-${rec.id}-${process.pid}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`);
@@ -468,7 +469,19 @@ async function stagePluginCandidate({ rec, targetInfo, regEntry, pluginsDir, opt
       if (!targetInfo.tarballUrl) {
         throw makeUpdateError('UPDATE_NETWORK_ERROR', `Missing npm tarball URL for ${rec.id}`);
       }
-      const tgzBuf = await fetchBufferWithRetry(targetInfo.tarballUrl, {}, checkCtx);
+      const tarHeaders = {};
+      if (boundCtx?.npmAuthToken && boundCtx?.npmRegistryUrl) {
+        try {
+          if (new URL(targetInfo.tarballUrl).origin === new URL(boundCtx.npmRegistryUrl).origin) {
+            tarHeaders.Authorization = `Bearer ${boundCtx.npmAuthToken}`;
+          }
+        } catch {}
+      }
+      const tgzBuf = await fetchBufferWithRetry(
+        targetInfo.tarballUrl,
+        Object.keys(tarHeaders).length ? { headers: tarHeaders } : {},
+        checkCtx
+      );
       verifyBufferSha512(tgzBuf, targetInfo.integrity, `${rec.id}@${targetInfo.latestVersion}`);
       npmIntegrity = targetInfo.integrity || null;
       safeExtractTarGz(tgzBuf, stagingDir);
@@ -482,21 +495,40 @@ async function stagePluginCandidate({ rec, targetInfo, regEntry, pluginsDir, opt
       } else if (String(cloneUrl || '').startsWith('git:')) {
         cloneUrl = cloneUrl.slice('git:'.length).split('#')[0];
       }
+      const mirrorUrl = boundCtx?.gitMirrorUrl || rec.gitMirrorUrl || '';
+      if (mirrorUrl && /^https?:\/\/(?:www\.)?github\.com\//i.test(cloneUrl)) {
+        const normalizedBase = cloneUrl.endsWith('.git') ? cloneUrl : `${cloneUrl.replace(/\/+$/, '')}.git`;
+        cloneUrl = `${mirrorUrl.replace(/\/+$/, '')}/${normalizedBase}`;
+      }
       if (!options.gitRunner && isTestMode() && !isLoopbackOrLocalUrl(cloneUrl) && options.allowNetworkInTest !== true) {
         throw makeUpdateError('UPDATE_NETWORK_ERROR', `Test mode blocked git clone from ${redactUrl(cloneUrl)}`);
       }
+      const isShaRef = Boolean(targetInfo.candidateRef && /^[0-9a-f]{7,40}$/i.test(targetInfo.candidateRef));
       const cloneArgs = ['clone', '--depth', '1'];
-      if (targetInfo.candidateRef) {
+      if (targetInfo.candidateRef && !isShaRef) {
         cloneArgs.push('--branch', targetInfo.candidateRef);
       }
-      cloneArgs.push(cloneUrl, stagingDir);
-      gitRun(cloneArgs);
+      cloneArgs.push('--', cloneUrl, stagingDir);
       try {
-        commitSha = gitRun(['rev-parse', 'HEAD'], stagingDir) || targetInfo.latestCommit || null;
+        gitRun(cloneArgs, undefined, boundCtx?.gitEnv);
+      } catch (cloneErr) {
+        if (isShaRef) {
+          try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch {}
+          fs.mkdirSync(stagingDir, { recursive: true });
+          gitRun(['init'], stagingDir, boundCtx?.gitEnv);
+          gitRun(['remote', 'add', 'origin', '--', cloneUrl], stagingDir, boundCtx?.gitEnv);
+          gitRun(['fetch', '--depth', '1', 'origin', '--', targetInfo.candidateRef], stagingDir, boundCtx?.gitEnv);
+          gitRun(['checkout', 'FETCH_HEAD'], stagingDir, boundCtx?.gitEnv);
+        } else {
+          throw cloneErr;
+        }
+      }
+      try {
+        commitSha = gitRun(['rev-parse', 'HEAD'], stagingDir, boundCtx?.gitEnv) || targetInfo.latestCommit || null;
       } catch {
         commitSha = targetInfo.latestCommit || null;
       }
-      const subpath = rec.subpath || regEntry?.subpath || null;
+      const subpath = boundCtx?.subpath || rec.subpath || regEntry?.subpath || null;
       if (subpath) {
         let safeSubpath;
         try {
@@ -512,6 +544,11 @@ async function stagePluginCandidate({ rec, targetInfo, regEntry, pluginsDir, opt
         if (!fs.existsSync(resolvedSubdir) || !fs.statSync(resolvedSubdir).isDirectory()) {
           throw makeUpdateError('MANIFEST_INVALID', `Subpath missing in repository: ${safeSubpath}`);
         }
+        const realStage = fs.realpathSync(stagingDir);
+        const realSub = fs.realpathSync(resolvedSubdir);
+        if (realSub !== realStage && !realSub.startsWith(realStage + path.sep)) {
+          throw makeUpdateError('UNSAFE_PATH_TRAVERSAL', `Unsafe symlink escape in subpath: ${subpath}`);
+        }
         sourceDir = resolvedSubdir;
       }
     }
@@ -524,6 +561,13 @@ async function stagePluginCandidate({ rec, targetInfo, regEntry, pluginsDir, opt
     }
     if (manifest.id !== rec.id) {
       throw makeUpdateError('MANIFEST_INVALID', `Manifest id mismatch: expected ${rec.id}, got ${manifest.id}`);
+    }
+    if (rec.marketplaceSourceId && rec.marketplaceSourceId !== 'official') {
+      const reg = loadRegistry(options);
+      const t0Ids = new Set((Array.isArray(reg?.plugins) ? reg.plugins : []).filter((p) => p?.trustLevel === 'T0').map((p) => p.id));
+      if (manifest.id.startsWith('agy-daddy.') || t0Ids.has(manifest.id)) {
+        throw makeUpdateError('SOURCE_RESERVED_ID_CONFLICT', `Reserved plugin id blocked: ${manifest.id}`);
+      }
     }
     if (manifest.world !== 'isolated') {
       throw makeUpdateError('MANIFEST_INVALID', `Plugin ${rec.id} must declare world="isolated"`);
@@ -653,14 +697,18 @@ async function applyPluginUpdate({
   runId,
   trigger,
   channel,
-  daemon
+  daemon,
+  marketplaceSources
 }) {
   const startMs = Date.now();
   const pluginsDir = getPluginsDir(options);
   const grantedPrev = Array.isArray(rec.grantedPermissions) ? rec.grantedPermissions : [];
-  const trustLevel = rec.trustLevel || regEntry?.trustLevel || 'T2';
+  const boundCtx = rec.marketplaceSourceId && marketplaceSources
+    ? marketplaceSources.resolveUpdateContextForRecord(rec)
+    : null;
+  const trustLevel = boundCtx?.forceT2 ? 'T2' : (rec.trustLevel || regEntry?.trustLevel || 'T2');
 
-  const staged = await stagePluginCandidate({ rec, targetInfo, regEntry, pluginsDir, options, checkCtx });
+  const staged = await stagePluginCandidate({ rec, targetInfo, regEntry, pluginsDir, options, checkCtx, boundCtx });
   try {
     const manifest = staged.manifest;
     const manifestPerms = Array.isArray(manifest.permissions) ? manifest.permissions : [];
@@ -754,7 +802,18 @@ async function applyPluginUpdate({
       grantedPermissions: trustPolicy.granted,
       sourceKind: targetInfo.sourceKind || prevRecord.sourceKind,
       sourceSpec: prevRecord.sourceSpec,
-      subpath: prevRecord.subpath || null,
+      subpath: boundCtx?.subpath || prevRecord.subpath || null,
+      marketplaceSourceId: prevRecord.marketplaceSourceId || null,
+      marketplaceSourceType: prevRecord.marketplaceSourceType || null,
+      npmRegistryUrl: (targetInfo.sourceKind || prevRecord.sourceKind) === 'npm'
+        ? (boundCtx?.npmRegistryUrl || prevRecord.npmRegistryUrl || null)
+        : null,
+      gitRef: (targetInfo.sourceKind || prevRecord.sourceKind) !== 'npm'
+        ? (boundCtx?.gitRef || prevRecord.gitRef || null)
+        : null,
+      gitMirrorUrl: (targetInfo.sourceKind || prevRecord.sourceKind) !== 'npm'
+        ? (boundCtx?.gitMirrorUrl || prevRecord.gitMirrorUrl || '')
+        : '',
       installPath: targetDir,
       commitSha: staged.commitSha || prevRecord.commitSha || null,
       npmIntegrity: staged.npmIntegrity || prevRecord.npmIntegrity || null,
@@ -1177,11 +1236,13 @@ async function applyUpdates(request = {}, options = {}) {
     const channel = request.channel || hostSettings.updateChannel;
     const sourcePreference = request.sourcePreference || hostSettings.updateSourcePreference;
     const npmRegistryUrl = resolveEffectiveNpmRegistry({ npmRegistryUrl: request.npmRegistryUrl || options.npmRegistryUrl }, hostSettings);
+    const marketplaceSources = options.marketplaceSources || new MarketplaceSourceService({ ...options, stateDir });
 
     const checkResult = request.checkResult || options.checkResult || await checkUpdates({
       ...options,
       stateDir,
       hostSettings,
+      marketplaceSources,
       targets: rawTargets,
       channel,
       sourcePreference,
@@ -1370,6 +1431,18 @@ async function applyUpdates(request = {}, options = {}) {
         });
         continue;
       }
+      if (tInfo.status === 'source_disabled' || tInfo.status === 'source_missing') {
+        results.push({
+          targetId: rec.id,
+          kind: 'plugin',
+          outcome: 'skipped',
+          errorCode: tInfo.blockReason || (tInfo.status === 'source_disabled' ? 'SOURCE_DISABLED' : 'SOURCE_MISSING'),
+          errorMessage: tInfo.errorMessage,
+          fromVersion: rec.version,
+          toVersion: rec.version
+        });
+        continue;
+      }
       if (rec.pinned && !request.ignorePin) {
         results.push({
           targetId: rec.id,
@@ -1414,7 +1487,8 @@ async function applyUpdates(request = {}, options = {}) {
           runId,
           trigger,
           channel,
-          daemon
+          daemon,
+          marketplaceSources
         });
         if (pRes.needsPermissionConfirm) {
           permissionConfirmations.push(pRes.confirmation);

@@ -600,6 +600,8 @@ export const it: Partial<I18nMessages> = {
   'updates.pinUpdated': 'Blocco versione aggiornato per {id}',
   'updates.checkDoneAvailable': '{count} aggiornamento/i trovato/i',
   'updates.checkDoneUpToDate': 'Host e tutti i plugin sono aggiornati',
+  'updates.checkDoneHostUpToDate': 'L’host è aggiornato',
+  'updates.checkDonePluginsUpToDate': 'Tutti i plugin sono aggiornati',
   'updates.checkDebounced': 'Controllato di recente (10s): {count} aggiornamento/i',
   'updates.handoffNotice': 'Updater host avviato per v{version}; riavvio del demone…',
   'updates.deferredReloadNotice': 'Aggiornamento applicato; ricaricamento agy-daddy.web…',

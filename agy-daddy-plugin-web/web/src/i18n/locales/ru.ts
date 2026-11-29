@@ -600,6 +600,8 @@ export const ru: Partial<I18nMessages> = {
   'updates.pinUpdated': 'Закрепление версии обновлено для {id}',
   'updates.checkDoneAvailable': 'Найдено обновлений: {count}',
   'updates.checkDoneUpToDate': 'Хост и все плагины актуальны',
+  'updates.checkDoneHostUpToDate': 'Хост актуален',
+  'updates.checkDonePluginsUpToDate': 'Все плагины актуальны',
   'updates.checkDebounced': 'Недавно проверено (10с): доступно {count}',
   'updates.handoffNotice': 'Запущено обновление хоста до v{version}; перезапуск демона…',
   'updates.deferredReloadNotice': 'Обновление применено; перезагрузка agy-daddy.web…',

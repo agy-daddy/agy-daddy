@@ -600,6 +600,8 @@ export const fr: Partial<I18nMessages> = {
   'updates.pinUpdated': 'Épinglage mis à jour pour {id}',
   'updates.checkDoneAvailable': '{count} mise(s) à jour trouvée(s)',
   'updates.checkDoneUpToDate': 'L’hôte et tous les plugins sont à jour',
+  'updates.checkDoneHostUpToDate': 'L’hôte est à jour',
+  'updates.checkDonePluginsUpToDate': 'Tous les plugins sont à jour',
   'updates.checkDebounced': 'Vérifié récemment (10s) : {count} mise(s) à jour',
   'updates.handoffNotice': 'Mise à jour hôte lancée pour v{version} ; redémarrage du démon…',
   'updates.deferredReloadNotice': 'Mise à jour appliquée ; rechargement d’agy-daddy.web…',

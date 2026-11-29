@@ -604,6 +604,8 @@ export const ko: Partial<I18nMessages> = {
   'updates.pinUpdated': '{id}의 버전 고정이 업데이트되었습니다',
   'updates.checkDoneAvailable': '{count}개의 업데이트를 찾았습니다',
   'updates.checkDoneUpToDate': '호스트와 모든 플러그인이 최신 상태입니다',
+  'updates.checkDoneHostUpToDate': '호스트가 최신 상태입니다',
+  'updates.checkDonePluginsUpToDate': '모든 플러그인이 최신 상태입니다',
   'updates.checkDebounced': '최근 확인됨 (10초 디바운스): {count}개 업데이트 가능',
   'updates.handoffNotice': 'v{version} 호스트 업데이터가 시작되어 데몬을 재시작합니다…',
   'updates.deferredReloadNotice': '업데이트 적용됨; agy-daddy.web을 다시 로드하는 중…',

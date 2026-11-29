@@ -1043,6 +1043,8 @@ export const en: I18nMessages = {
   'updates.pinUpdated': 'Updated version pin for {id}',
   'updates.checkDoneAvailable': 'Found {count} available update(s)',
   'updates.checkDoneUpToDate': 'Host and all plugins are up to date',
+  'updates.checkDoneHostUpToDate': 'Host is up to date',
+  'updates.checkDonePluginsUpToDate': 'All plugins are up to date',
   'updates.checkDebounced': 'Recently checked (10s debounce): {count} update(s) available',
   'updates.handoffNotice': 'Host updater started for v{version}; daemon is restarting…',
   'updates.deferredReloadNotice': 'Update applied; agy-daddy.web is reloading…',

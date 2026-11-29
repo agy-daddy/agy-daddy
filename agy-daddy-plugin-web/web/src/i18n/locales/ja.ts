@@ -643,6 +643,8 @@ export const ja: Partial<I18nMessages> = {
   'updates.pinUpdated': '{id} のバージョン固定を更新しました',
   'updates.checkDoneAvailable': '{count} 件の更新が見つかりました',
   'updates.checkDoneUpToDate': 'ホストとすべてのプラグインは最新です',
+  'updates.checkDoneHostUpToDate': 'ホストは最新です',
+  'updates.checkDonePluginsUpToDate': 'すべてのプラグインは最新です',
   'updates.checkDebounced': '直前に確認済み (10秒デバウンス): {count} 件の更新',
   'updates.handoffNotice': 'v{version} へのホスト更新を開始しました。デーモンを再起動しています…',
   'updates.deferredReloadNotice': '更新を適用しました。agy-daddy.web を再読み込み中…',

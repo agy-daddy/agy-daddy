@@ -1045,6 +1045,8 @@ export interface I18nMessages {
   'updates.pinUpdated': string;
   'updates.checkDoneAvailable': string;
   'updates.checkDoneUpToDate': string;
+  'updates.checkDoneHostUpToDate': string;
+  'updates.checkDonePluginsUpToDate': string;
   'updates.checkDebounced': string;
   'updates.handoffNotice': string;
   'updates.deferredReloadNotice': string;

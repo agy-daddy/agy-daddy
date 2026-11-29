@@ -439,6 +439,8 @@ describe('I18nProvider & formatSessionTitle', () => {
       'updates.pinUpdated',
       'updates.checkDoneAvailable',
       'updates.checkDoneUpToDate',
+      'updates.checkDoneHostUpToDate',
+      'updates.checkDonePluginsUpToDate',
       'updates.checkDebounced',
       'updates.handoffNotice',
       'updates.deferredReloadNotice',

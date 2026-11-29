@@ -1035,6 +1035,8 @@ export const zhCN: I18nMessages = {
   'updates.pinUpdated': '已更新 {id} 的版本锁定状态',
   'updates.checkDoneAvailable': '发现 {count} 项可用更新',
   'updates.checkDoneUpToDate': '底座与所有插件均为最新版本',
+  'updates.checkDoneHostUpToDate': '底座已是最新版本',
+  'updates.checkDonePluginsUpToDate': '所有插件均为最新版本',
   'updates.checkDebounced': '10 秒内已检查（防抖缓存）：{count} 项可用更新',
   'updates.handoffNotice': '已移交独立更新器升级底座至 v{version}，后台服务重启中…',
   'updates.deferredReloadNotice': '更新已完成，agy-daddy.web 正在平滑重载…',

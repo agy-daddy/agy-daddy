@@ -600,6 +600,8 @@ export const pt: Partial<I18nMessages> = {
   'updates.pinUpdated': 'Fixação de versão atualizada para {id}',
   'updates.checkDoneAvailable': '{count} atualização(ões) encontrada(s)',
   'updates.checkDoneUpToDate': 'O host e todos os plugins estão atualizados',
+  'updates.checkDoneHostUpToDate': 'O host está atualizado',
+  'updates.checkDonePluginsUpToDate': 'Todos os plugins estão atualizados',
   'updates.checkDebounced': 'Verificado recentemente (10s): {count} atualização(ões)',
   'updates.handoffNotice': 'Atualizador do host iniciado para v{version}; reiniciando daemon…',
   'updates.deferredReloadNotice': 'Atualização aplicada; recarregando agy-daddy.web…',

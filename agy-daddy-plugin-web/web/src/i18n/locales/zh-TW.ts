@@ -942,6 +942,8 @@ export const zhTW: Partial<I18nMessages> = {
   'updates.pinUpdated': '已更新 {id} 的版本鎖定狀態',
   'updates.checkDoneAvailable': '發現 {count} 項可用更新',
   'updates.checkDoneUpToDate': '底座與所有外掛皆為最新版本',
+  'updates.checkDoneHostUpToDate': '底座已是最新版本',
+  'updates.checkDonePluginsUpToDate': '所有外掛皆為最新版本',
   'updates.checkDebounced': '10 秒內已檢查（防抖快取）：{count} 項可用更新',
   'updates.handoffNotice': '已移交獨立更新器升級底座至 v{version}，後台服務重啟中…',
   'updates.deferredReloadNotice': '更新已完成，agy-daddy.web 正在平滑重載…',

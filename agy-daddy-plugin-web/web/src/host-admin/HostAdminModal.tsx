@@ -240,7 +240,8 @@ export function HostAdminModal({
   const [cmdHistory, setCmdHistory] = useState<CommandHistoryEntry[]>([]);
 
   const [updatesStatus, setUpdatesStatus] = useState<HostUpdatesStatusResponse | null>(null);
-  const [updatesChecking, setUpdatesChecking] = useState(false);
+  const [updatesCheckingTarget, setUpdatesCheckingTarget] = useState<'host' | 'plugins' | 'all' | null>(null);
+  const updatesChecking = updatesCheckingTarget !== null;
   const [updatesApplyingTarget, setUpdatesApplyingTarget] = useState<string | null>(null);
   const [updatesRollingBackTarget, setUpdatesRollingBackTarget] = useState<string | null>(null);
   const [updatesPinningId, setUpdatesPinningId] = useState<string | null>(null);
@@ -412,19 +413,32 @@ export function HostAdminModal({
     [updatesStatus],
   );
 
-  const handleCheckUpdates = async () => {
+  const handleCheckUpdates = async (targets: string | string[] = ['host', 'registry']) => {
     if (isPermLocked) {
       setPluginsError(t('updates.l2RequiredHint', { tier: effectiveTier || 'L1' }));
       return;
     }
     if (updatesChecking || isUpdateBusy) return;
-    setUpdatesChecking(true);
+    const targetList = Array.isArray(targets) ? targets : [targets];
+    const isHostOnlyCheck =
+      targetList.length > 0 && targetList.every((item) => item === 'host' || item === 'registry');
+    const isPluginsOnlyCheck =
+      targets === 'plugins' ||
+      (Array.isArray(targets) &&
+        targetList.length > 0 &&
+        targetList.every((item) => item !== 'host' && item !== 'registry' && item !== 'all'));
+    const scope: 'host' | 'plugins' | 'all' = isHostOnlyCheck
+      ? 'host'
+      : isPluginsOnlyCheck
+        ? 'plugins'
+        : 'all';
+    setUpdatesCheckingTarget(scope);
     setPluginsError(null);
     setPluginNotice(null);
     try {
       const settings = updatesStatus?.settings;
       const res = await checkHostUpdates({
-        targets: 'all',
+        targets,
         channel: settings?.updateChannel || 'stable',
         sourcePreference: settings?.updateSourcePreference || 'auto',
         npmRegistryUrl: settings?.npmRegistryUrl || '',
@@ -434,11 +448,34 @@ export function HostAdminModal({
         setUpdatesStatus(res);
         setNpmRegistryDraft(res.settings?.npmRegistryUrl ?? settings?.npmRegistryUrl ?? '');
       }
-      const avail = Number(res?.summary?.availableCount || 0);
+      const targetMap = res?.targets || {};
+      const hasHostOrRegTargets = Boolean(targetMap.host || targetMap.registry);
+      const pluginTargetEntries = Object.entries(targetMap).filter(
+        ([id]) => id !== 'host' && id !== 'registry',
+      );
+      const avail =
+        isHostOnlyCheck && hasHostOrRegTargets
+          ? ['host', 'registry'].filter((id) => {
+              const info = targetMap[id];
+              return info && (info.status === 'available' || info.status === 'blocked');
+            }).length
+          : isPluginsOnlyCheck && pluginTargetEntries.length > 0
+            ? pluginTargetEntries.filter(
+                ([, info]) => info && (info.status === 'available' || info.status === 'blocked'),
+              ).length
+            : Number(
+                isPluginsOnlyCheck
+                  ? res?.summary?.pluginAvailableCount ?? res?.summary?.availableCount ?? 0
+                  : res?.summary?.availableCount || 0,
+              );
       if (res?.debounced) {
         setPluginNotice(t('updates.checkDebounced', { count: avail }));
       } else if (avail > 0) {
         setPluginNotice(t('updates.checkDoneAvailable', { count: avail }));
+      } else if (isHostOnlyCheck) {
+        setPluginNotice(t('updates.checkDoneHostUpToDate'));
+      } else if (isPluginsOnlyCheck) {
+        setPluginNotice(t('updates.checkDonePluginsUpToDate'));
       } else {
         setPluginNotice(t('updates.checkDoneUpToDate'));
       }
@@ -446,7 +483,7 @@ export function HostAdminModal({
     } catch (err) {
       setPluginsError(err instanceof Error ? err.message : t('updates.applyFailed', { error: 'CHECK_FAILED' }));
     } finally {
-      setUpdatesChecking(false);
+      setUpdatesCheckingTarget(null);
     }
   };
 
@@ -1255,12 +1292,14 @@ export function HostAdminModal({
                         className={styles.btn}
                         disabled={isUpdateBusy || isPermLocked}
                         data-testid="updates-check-btn"
-                        onClick={() => void handleCheckUpdates()}
+                        onClick={() => void handleCheckUpdates(['host', 'registry'])}
                       >
-                        {updatesChecking && (
+                        {updatesCheckingTarget === 'host' && (
                           <span className={styles.spinner} aria-hidden="true" />
                         )}
-                        {updatesChecking ? t('updates.checkingBtn') : t('updates.checkBtn')}
+                        {updatesCheckingTarget === 'host'
+                          ? t('updates.checkingBtn')
+                          : t('updates.checkBtn')}
                       </button>
                     </div>
                   </div>
@@ -1424,14 +1463,30 @@ export function HostAdminModal({
                           active: marketStats?.active ?? plugins.filter((p) => p.active).length,
                         })}
                       </span>
-                      <button
-                        type="button"
-                        className={styles.btn}
-                        disabled={pluginsLoading}
-                        onClick={() => void loadPlugins()}
-                      >
-                        {pluginsLoading ? t('common.refreshing') : t('common.refresh')}
-                      </button>
+                      <div className={styles.pluginActions}>
+                        <button
+                          type="button"
+                          className={styles.btn}
+                          disabled={pluginsLoading || isUpdateBusy || isPermLocked}
+                          data-testid="plugins-check-updates-btn"
+                          onClick={() => void handleCheckUpdates('plugins')}
+                        >
+                          {updatesCheckingTarget === 'plugins' && (
+                            <span className={styles.spinner} aria-hidden="true" />
+                          )}
+                          {updatesCheckingTarget === 'plugins'
+                            ? t('updates.checkingBtn')
+                            : t('updates.checkBtn')}
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.btn}
+                          disabled={pluginsLoading}
+                          onClick={() => void loadPlugins()}
+                        >
+                          {pluginsLoading ? t('common.refreshing') : t('common.refresh')}
+                        </button>
+                      </div>
                     </div>
                     <input
                       type="search"

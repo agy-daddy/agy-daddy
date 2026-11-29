@@ -358,3 +358,34 @@ test('注册表 ref 克隆优先命中指定 tag，远端尚无 tag 时自动回
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('parsePluginSource 支持解析 GitHub /tree/<ref>/<subpath> 浏览器地址', () => {
+  const withSubpath = parsePluginSource('https://github.com/agy-daddy/agy-daddy/tree/main/agy-daddy-plugin-zh-cn');
+  assert.equal(withSubpath.kind, 'git');
+  assert.equal(withSubpath.url, 'https://github.com/agy-daddy/agy-daddy.git');
+  assert.equal(withSubpath.ref, 'main');
+  assert.equal(withSubpath.subpath, 'agy-daddy-plugin-zh-cn');
+
+  const withTrailingSlash = parsePluginSource('https://github.com/agy-daddy/agy-daddy/tree/v1.2.0/plugins/nested-dir/');
+  assert.equal(withTrailingSlash.kind, 'git');
+  assert.equal(withTrailingSlash.url, 'https://github.com/agy-daddy/agy-daddy.git');
+  assert.equal(withTrailingSlash.ref, 'v1.2.0');
+  assert.equal(withTrailingSlash.subpath, 'plugins/nested-dir');
+
+  const branchOnly = parsePluginSource('https://github.com/agy-daddy/agy-daddy/tree/develop');
+  assert.equal(branchOnly.kind, 'git');
+  assert.equal(branchOnly.url, 'https://github.com/agy-daddy/agy-daddy.git');
+  assert.equal(branchOnly.ref, 'develop');
+  assert.equal(branchOnly.subpath, null);
+
+  const plainRepo = parsePluginSource('https://github.com/agy-daddy/agy-daddy');
+  assert.equal(plainRepo.kind, 'git');
+  assert.equal(plainRepo.url, 'https://github.com/agy-daddy/agy-daddy');
+  assert.equal(plainRepo.ref, null);
+  assert.equal(plainRepo.subpath, null);
+
+  assert.throws(
+    () => parsePluginSource('https://github.com/agy-daddy/agy-daddy/tree/main/..%2Fescape'),
+    /Invalid plugin subpath/
+  );
+});

@@ -120,10 +120,13 @@ test('mount & view toggle: Shadow DOM isolated mount, Enhanced <-> Native non-de
     const nativeRows = doc.querySelectorAll('[data-testid="conversation-row-sidebar"]');
     assert.equal(nativeRows.length, 1);
 
-    // Topbar unit registered inside host shadow DOM
+    // Topbar unit must not be registered (entry converged to sidebar + plugin settings)
     const hostShadow = doc.getElementById('agy-daddy-host')?.shadowRoot;
-    const toggleUnitEl = await waitFor(() => hostShadow?.querySelector('[data-unit-id="sidebar-toggle"]'));
-    assert.ok(toggleUnitEl, 'Topbar unit sidebar-toggle must be registered');
+    assert.equal(
+      hostShadow?.querySelector('[data-unit-id="sidebar-toggle"]') || null,
+      null,
+      'Topbar unit sidebar-toggle must not be registered'
+    );
 
     // Toggle to Native view via command
     const toggleRes = await harness.executeCommand('sidebar.toggle-view');
@@ -132,12 +135,33 @@ test('mount & view toggle: Shadow DOM isolated mount, Enhanced <-> Native non-de
     assert.equal(enhancedRoot.hidden, true);
     assert.equal(harness.getPluginSettings('agy-daddy.sidebar').viewMode, 'native');
 
-    // Toggle back to Enhanced via UI button inside shadowRoot
+    // Toggle back to Enhanced via plugin settings update (settings.update / ctx.settings.onChange)
+    const enhSettingsRes = await harness.updatePluginSettings('agy-daddy.sidebar', { viewMode: 'enhanced' });
+    assert.equal(enhSettingsRes.ok, true);
+    await waitFor(() => aside.getAttribute('data-agy-sidebar-mode') === 'enhanced');
+    assert.equal(enhancedRoot.hidden, false);
+    await waitFor(() => harness.bus.getState('state:sidebar.health@1')?.value?.viewMode === 'enhanced');
+    assert.equal(harness.bus.getState('state:sidebar.health@1')?.value?.viewMode, 'enhanced');
+
+    // Toggle to Native via plugin settings update, then back to Enhanced via UI button inside shadowRoot
+    const natSettingsRes = await harness.updatePluginSettings('agy-daddy.sidebar', { viewMode: 'native' });
+    assert.equal(natSettingsRes.ok, true);
+    await waitFor(() => aside.getAttribute('data-agy-sidebar-mode') === null);
+    assert.equal(enhancedRoot.hidden, true);
+    await waitFor(() => harness.bus.getState('state:sidebar.health@1')?.value?.viewMode === 'native');
+    assert.equal(harness.bus.getState('state:sidebar.health@1')?.value?.viewMode, 'native');
+
     const enhBtn = enhancedRoot.shadowRoot.querySelector('button[data-mode="enhanced"]');
     assert.ok(enhBtn);
     enhBtn.click();
     await waitFor(() => aside.getAttribute('data-agy-sidebar-mode') === 'enhanced');
     assert.equal(enhancedRoot.hidden, false);
+    await waitFor(() => harness.bus.getState('state:sidebar.health@1')?.value?.viewMode === 'enhanced');
+    assert.equal(harness.bus.getState('state:sidebar.health@1')?.value?.viewMode, 'enhanced');
+    assert.equal(
+      enhancedRoot.shadowRoot.querySelector('button[data-mode="enhanced"]')?.getAttribute('data-active'),
+      'true'
+    );
 
     await harness.unloadPlugin('agy-daddy.sidebar');
     harness.assertCleanDispose('agy-daddy.sidebar');
@@ -444,7 +468,7 @@ test('coexistence: chat-nav ⌘1~⌘9 shortcuts & Meta badges coexist with sideb
   }
 });
 
-test('silent fallback: missing sidebar.root degrades silently after timeout and updates HostHealth & topbar', async () => {
+test('silent fallback: missing sidebar.root degrades silently after timeout and updates HostHealth without topbar unit', async () => {
   const doc = createMockDocument([]); // No sidebar.root and no conversationRows
   const harness = createMockHostHarness({ document: doc });
   const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
@@ -466,9 +490,11 @@ test('silent fallback: missing sidebar.root degrades silently after timeout and 
     assert.equal(doc.querySelector('#agy-sidebar-enhanced-root'), null);
 
     const hostShadow = doc.getElementById('agy-daddy-host')?.shadowRoot;
-    const topbarUnit = await waitFor(() => hostShadow?.querySelector('[data-unit-id="sidebar-toggle"]'));
-    assert.ok(topbarUnit, 'Topbar unit must exist in degraded mode');
-    assert.equal(topbarUnit.getAttribute('data-tone'), 'warn');
+    assert.equal(
+      hostShadow?.querySelector('[data-unit-id="sidebar-toggle"]') || null,
+      null,
+      'Topbar unit sidebar-toggle must not be registered in degraded mode'
+    );
 
     await harness.unloadPlugin('agy-daddy.sidebar');
     harness.assertCleanDispose('agy-daddy.sidebar');

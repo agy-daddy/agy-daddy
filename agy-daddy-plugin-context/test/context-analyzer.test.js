@@ -21,12 +21,14 @@ const {
   analyzeTrajectorySteps,
   extractCallId,
   parseGeneratorCall,
+  collectSessionGeneratorCalls,
   summarizeSessionGeneratorCalls,
+  formatReferenceCost,
   getRingAccentToken
 } = require('../src/context-analyzer');
 const { auditAttachments } = require('../src/attachment-audit');
 const { estimateTextTokens, createStreamSpeedTracker } = require('../src/stream-speed-tracker');
-const { normalizeContextSettings, formatStatusBadge } = require('../src/renderer');
+const { normalizeContextSettings, formatStatusBadge, formatTopbarRingLabel, renderPanelHtml } = require('../src/renderer');
 const { formatSpeedCompact, buildCapsuleSegments, buildCapsuleTooltip } = require('../src/pulse-capsule');
 
 test('measure 与模型上下文窗口上限识别', () => {
@@ -288,6 +290,7 @@ test('normalizeContextSettings 默认放输入框下方并兼容旧版配置迁�
   assert.deepEqual(normalizeContextSettings({}), {
     displayLocation: 'composer',
     showSpeed: true,
+    showCost: true,
     pollIntervalMs: 3000,
     warnThreshold: '240K',
     cliffThreshold: '328K',
@@ -297,6 +300,7 @@ test('normalizeContextSettings 默认放输入框下方并兼容旧版配置迁�
   });
   assert.equal(normalizeContextSettings({ showPulseCapsule: false }).displayLocation, 'topbar');
   assert.equal(normalizeContextSettings({ showSpeedInTopbar: false }).showSpeed, false);
+  assert.equal(normalizeContextSettings({ showCost: false }).showCost, false);
   assert.equal(normalizeContextSettings({ displayLocation: 'composer', showPulseCapsule: false }).displayLocation, 'composer');
   assert.equal(normalizeContextSettings({ warnThresholdTokens: 180000 }).warnThreshold, '180000');
   assert.equal(normalizeContextSettings({ compactPolicy: 'idle_and_cliff' }).compactPolicy, 'idle_and_cliff');
@@ -415,4 +419,75 @@ test('parseGeneratorCall 优先使用 stepTimestamps 与 fallbackTimestampMs，�
   );
   assert.equal(fallbackCall.dateIsProvisional, true);
   assert.equal(fallbackCall.timestamp, Date.parse('2026-11-20T04:00:00Z'));
+});
+
+test('formatReferenceCost 与 collectSessionGeneratorCalls 正确格式化 USD/CNY/未知模型并去重调用', () => {
+  assert.equal(formatReferenceCost(null), null);
+
+  const usdCost = formatReferenceCost({
+    callsCount: 2,
+    pricedCount: 2,
+    unpricedCount: 0,
+    totalUsd: 0.05,
+    currency: 'USD',
+    currencySymbol: '$',
+    totalDisplayCost: 0.05,
+    byModel: {
+      'gemini-4-hydrogen': { calls: 1, tokens: 5000, costUSD: 0.01, isPriced: true },
+      'claude-opus-5-5': { calls: 1, tokens: 10000, costUSD: 0.04, isPriced: true }
+    }
+  });
+  assert.equal(usdCost.hasCost, true);
+  assert.equal(usdCost.compactText, '$0.05');
+  assert.equal(usdCost.modelBreakdown[0].model, 'claude-opus-5-5');
+  assert.equal(usdCost.modelBreakdown[0].text, '$0.04');
+
+  const cnyCost = formatReferenceCost({
+    callsCount: 1,
+    pricedCount: 1,
+    totalUsd: 0.04827,
+    currency: 'CNY',
+    exchangeRate: 7.25,
+    currencySymbol: '¥',
+    totalDisplayCost: 0.35
+  });
+  assert.equal(cnyCost.compactText, '¥0.35');
+
+  const tinyCost = formatReferenceCost({ callsCount: 1, pricedCount: 1, totalUsd: 0.0042 });
+  assert.equal(tinyCost.compactText, '$0.0042');
+
+  const unpriced = formatReferenceCost({ callsCount: 1, pricedCount: 0, unpricedCount: 1, totalUsd: 0 });
+  assert.equal(unpriced.hasCost, false);
+  assert.equal(unpriced.unpriced, true);
+  assert.equal(unpriced.compactText, '--');
+
+  const snapWithCost = {
+    hasSession: true,
+    used: 20400,
+    budget: 1000000,
+    percent: 2.0,
+    cacheHitRate: 80,
+    cacheCliffRisk: 'none',
+    speed: { tps: 150 },
+    sessionUsage: { totalTokens: 30600, callsCount: 2, outputTokens: 600 },
+    referenceCost: { callsCount: 2, pricedCount: 2, totalUsd: 0.05, currency: 'USD', currencySymbol: '$', totalDisplayCost: 0.05 }
+  };
+  const segsWithCost = buildCapsuleSegments(snapWithCost, { showSpeed: true, showCost: true });
+  assert.equal(segsWithCost.map((s) => s.kind).join(','), 'window,session,cost,speed');
+  assert.equal(segsWithCost[2].text, '$0.05');
+  assert.match(formatTopbarRingLabel(snapWithCost, true, null, true), /\$0\.05/);
+  assert.match(buildCapsuleTooltip(snapWithCost, { showCost: true }), /当前会话参考费用: \$0\.05/);
+  assert.match(renderPanelHtml(snapWithCost, null, null, { showCost: true }), /参考费用: \$0\.05/);
+
+  const segsHiddenCost = buildCapsuleSegments(snapWithCost, { showSpeed: true, showCost: false });
+  assert.equal(segsHiddenCost.some((s) => s.kind === 'cost'), false);
+  assert.doesNotMatch(formatTopbarRingLabel(snapWithCost, true, null, false), /\$0\.05/);
+
+  const deduped = collectSessionGeneratorCalls([
+    { stepIndices: [0], chatModel: { model: 'claude-opus-5-5', usage: { responseId: 'r-dup', inputTokens: 100, outputTokens: 0 } } },
+    { stepIndices: [0], chatModel: { model: 'claude-opus-5-5', usage: { responseId: 'r-dup', inputTokens: 100, outputTokens: 50 } } },
+    { stepIndices: [1], chatModel: { model: 'MODEL_M50_IMAGE', usage: { responseId: 'r-img', inputTokens: 999, outputTokens: 10 } } }
+  ], { cascadeId: 'sess-dedup' });
+  assert.equal(deduped.length, 1);
+  assert.equal(deduped[0].outputTokens, 50);
 });

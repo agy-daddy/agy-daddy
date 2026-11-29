@@ -1,8 +1,9 @@
 'use strict';
 
-const { formatTokensShort, getRingAccentToken } = require('./context-analyzer');
+const { formatTokensShort, formatReferenceCost, getRingAccentToken } = require('./context-analyzer');
 
 const SESSION_STACK_ICON_SVG = '<svg width="11.5" height="11.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5 2.5 5.5 8 8.5l5.5-3L8 2.5Z"/><path d="M2.5 8.5 8 11.5l5.5-3"/><path d="M2.5 11.5 8 14.5l5.5-3"/></svg>';
+const COST_COIN_ICON_SVG = '<svg width="11.5" height="11.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M8 4.6v6.8"/><path d="M10.1 6.1c0-.9-.95-1.4-2.1-1.4s-2.1.5-2.1 1.4c0 1.8 4.2.9 4.2 2.8 0 .95-.95 1.5-2.1 1.5s-2.1-.55-2.1-1.5"/></svg>';
 const SPEED_BOLT_ICON_SVG = '<svg width="11.5" height="11.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.2 1.8 3.6 9h4.1l-.9 5.2L12.4 7H8.3l.9-5.2Z"/></svg>';
 const ALERT_TRIANGLE_ICON_SVG = '<svg width="11.5" height="11.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.3 14 13H2L8 2.3Z"/><path d="M8 6.4v3.2"/><circle cx="8" cy="11.4" r="0.55" fill="currentColor" stroke="none"/></svg>';
 const COMPACT_ICON_SVG = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v4.5M5.5 4.2 8 6.7l2.5-2.5"/><path d="M8 14V9.5M5.5 11.8 8 9.3l2.5 2.5"/><path d="M2.5 8h11"/></svg>';
@@ -190,6 +191,17 @@ function buildCapsuleSegments(snap, opts = {}) {
     }
   ];
 
+  if (opts.showCost !== false && snap.showCost !== false) {
+    const costInfo = formatReferenceCost(snap.referenceCost);
+    if (costInfo && costInfo.hasCost) {
+      segments.push({
+        kind: 'cost',
+        iconSvg: COST_COIN_ICON_SVG,
+        text: costInfo.compactText
+      });
+    }
+  }
+
   if (opts.showSpeed !== false) {
     const live = opts.liveSpeed;
     if (live && live.active) {
@@ -244,6 +256,15 @@ function buildCapsuleTooltip(snap, opts = {}) {
     `当前对话累计: ${formatTokensShort(sessionTotal)} (${su.callsCount || 0} 次调用 · 输出 ${formatTokensShort(su.outputTokens ?? snap.outputTokens ?? 0)})`,
     speedLine
   ];
+  if (opts.showCost !== false && snap.showCost !== false) {
+    const costInfo = formatReferenceCost(snap.referenceCost);
+    if (costInfo && costInfo.hasCost) {
+      const partialNote = costInfo.partial ? ` · 含 ${costInfo.unpricedCount} 次未知模型` : '';
+      lines.push(`当前会话参考费用: ${costInfo.displayText} (${costInfo.currency} API 费率折算${partialNote})`);
+    } else if (costInfo && costInfo.unpriced) {
+      lines.push('当前会话参考费用: -- (当前模型暂无公开单价)');
+    }
+  }
   if (Array.isArray(snap.alerts) && snap.alerts.length) {
     lines.push(`风险提示: ${snap.alerts.map((a) => a.message).join('；')}`);
   }
@@ -264,7 +285,12 @@ function createPulseCapsuleController(options = {}) {
   const onCompactClick = typeof options.onCompactClick === 'function' ? options.onCompactClick : () => {};
   const mountedEntries = new Set(); // { wrap, btn, compactBtn }
   let lastSnapshot = null;
-  let lastState = { showSpeed: options.showSpeed !== false, liveSpeed: null, showQuickCompact: false };
+  let lastState = {
+    showSpeed: options.showSpeed !== false,
+    showCost: options.showCost !== false,
+    liveSpeed: null,
+    showQuickCompact: false
+  };
   let enabled = options.enabled !== false;
 
   function applyStyleAndContent(entry, snap, stateOpts = lastState) {
@@ -427,6 +453,7 @@ function createPulseCapsuleController(options = {}) {
       if (stateOpts && typeof stateOpts === 'object') {
         lastState = {
           showSpeed: stateOpts.showSpeed !== undefined ? stateOpts.showSpeed !== false : lastState.showSpeed,
+          showCost: stateOpts.showCost !== undefined ? stateOpts.showCost !== false : lastState.showCost,
           liveSpeed: stateOpts.liveSpeed !== undefined ? stateOpts.liveSpeed : lastState.liveSpeed,
           showQuickCompact: stateOpts.showQuickCompact !== undefined ? Boolean(stateOpts.showQuickCompact) : lastState.showQuickCompact
         };
@@ -471,6 +498,7 @@ function createPulseCapsuleController(options = {}) {
 
 module.exports = {
   SESSION_STACK_ICON_SVG,
+  COST_COIN_ICON_SVG,
   SPEED_BOLT_ICON_SVG,
   ALERT_TRIANGLE_ICON_SVG,
   COMPACT_ICON_SVG,

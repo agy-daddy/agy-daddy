@@ -998,6 +998,106 @@ function summarizeSessionGeneratorCalls(gmRows, options = {}) {
   };
 }
 
+function collectSessionGeneratorCalls(gmRows, options = {}) {
+  const rows = Array.isArray(gmRows) ? gmRows : [];
+  const cascadeId = options.cascadeId || null;
+  const source = options.source || 'desktop';
+  const deduped = [];
+  const byCallId = new Map();
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row || typeof row !== 'object') continue;
+    const cm = row.chatModel || {};
+    const modelRaw = String(cm.model || cm.modelOrAlias?.model || cm.responseModel || cm.modelDisplayName || row.model || row.modelId || '').trim();
+    if (isShadowOrImageModel(modelRaw)) continue;
+
+    const parsed = parseGeneratorCall(row, cascadeId, source, i, options);
+    if (!parsed || parsed.totalTokens <= 0) continue;
+
+    if (byCallId.has(parsed.callId)) {
+      deduped[byCallId.get(parsed.callId)] = parsed;
+    } else {
+      byCallId.set(parsed.callId, deduped.length);
+      deduped.push(parsed);
+    }
+  }
+  return deduped;
+}
+
+function formatCurrencyValue(amount, symbol = '$') {
+  const safe = Math.max(0, Number(amount) || 0);
+  if (safe === 0) return `${symbol}0.00`;
+  if (safe >= 0.01) return `${symbol}${safe.toFixed(2)}`;
+  if (safe < 0.0001) return `<${symbol}0.0001`;
+  return `${symbol}${safe.toFixed(4).replace(/0+$/, '')}`;
+}
+
+function formatReferenceCost(referenceCost) {
+  if (!referenceCost || typeof referenceCost !== 'object') return null;
+
+  const callsCount = Math.max(0, Number(referenceCost.callsCount || 0) || 0);
+  const hasPricedCount = referenceCost.pricedCount !== undefined && referenceCost.pricedCount !== null;
+  const pricedCount = hasPricedCount ? Math.max(0, Number(referenceCost.pricedCount) || 0) : null;
+  const unpricedCount = Math.max(0, Number(referenceCost.unpricedCount || 0) || 0);
+
+  const rawCurrency = String(referenceCost.currency || 'USD').trim().toUpperCase();
+  const currency = rawCurrency || 'USD';
+  const symbol = referenceCost.currencySymbol || (currency === 'CNY' ? '¥' : '$');
+  const rate = Number(referenceCost.exchangeRate) > 0
+    ? Number(referenceCost.exchangeRate)
+    : (currency === 'CNY' ? 7.25 : 1);
+
+  const hasDisplay = referenceCost.totalDisplayCost !== undefined
+    && referenceCost.totalDisplayCost !== null
+    && Number.isFinite(Number(referenceCost.totalDisplayCost));
+  const hasUsd = referenceCost.totalUsd !== undefined
+    && referenceCost.totalUsd !== null
+    && Number.isFinite(Number(referenceCost.totalUsd));
+
+  const amount = hasDisplay
+    ? Math.max(0, Number(referenceCost.totalDisplayCost))
+    : (hasUsd ? Math.max(0, Number(referenceCost.totalUsd) * rate) : null);
+
+  const unpriced = pricedCount === 0 && (amount === null || amount === 0);
+  if (amount === null && !unpriced) return null;
+
+  const modelBreakdown = [];
+  if (referenceCost.byModel && typeof referenceCost.byModel === 'object') {
+    for (const [model, stat] of Object.entries(referenceCost.byModel)) {
+      if (!stat || !stat.isPriced || !Number.isFinite(Number(stat.costUSD))) continue;
+      const modelUsd = Math.max(0, Number(stat.costUSD));
+      const modelAmt = modelUsd * rate;
+      modelBreakdown.push({
+        model,
+        calls: Number(stat.calls || 0) || 0,
+        tokens: Number(stat.tokens || 0) || 0,
+        costUsd: modelUsd,
+        amount: modelAmt,
+        text: formatCurrencyValue(modelAmt, symbol)
+      });
+    }
+    modelBreakdown.sort((a, b) => b.costUsd - a.costUsd);
+  }
+
+  const formatted = unpriced ? '--' : formatCurrencyValue(amount, symbol);
+  return {
+    hasCost: !unpriced,
+    unpriced,
+    partial: !unpriced && unpricedCount > 0,
+    amount: unpriced ? null : amount,
+    currency,
+    symbol,
+    exchangeRate: rate,
+    compactText: formatted,
+    displayText: formatted,
+    callsCount,
+    pricedCount,
+    unpricedCount,
+    modelBreakdown
+  };
+}
+
 function getRingAccentToken(usagePercent, cacheAlert = {}) {
   if (cacheAlert.isCacheDrop || Number(usagePercent) >= 80) {
     return 'var(--ag-ring-danger, #ef4444)';
@@ -1018,6 +1118,8 @@ module.exports = {
   parseTimestampMs,
   parseDurationSec,
   formatTokensShort,
+  formatCurrencyValue,
+  formatReferenceCost,
   parseThresholdSpec,
   resolveThresholdTokens,
   formatThresholdLabel,
@@ -1031,6 +1133,7 @@ module.exports = {
   extractStepTimestampsFromTrajectory,
   extractCallId,
   parseGeneratorCall,
+  collectSessionGeneratorCalls,
   summarizeSessionGeneratorCalls,
   getRingAccentToken
 };

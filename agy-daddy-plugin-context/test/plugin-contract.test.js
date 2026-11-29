@@ -839,3 +839,161 @@ test('回归：全新会话未发起消息时不读取历史缓存上下文占�
     await harness.cleanup();
   }
 });
+
+test('端到端联动：消费 usage 服务展示当前会话参考费用，支持 USD/CNY 币种切换、顶栏/底部胶囊、showCost 开关与优雅降级', async () => {
+  const { createMockDocument } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
+  const doc = createMockDocument();
+  let currentCurrency = 'USD';
+
+  const harness = createMockHostHarness({
+    document: doc,
+    onRpc(method) {
+      if (method === 'GetAvailableModels') {
+        return {
+          models: {
+            'claude-opus-5-5': { model: 'claude-opus-5-5', displayName: 'Claude Opus 5.5', maxTokens: 1000000 }
+          }
+        };
+      }
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'cost-sess-1': { lastModifiedTime: '2026-11-29T08:00:00Z', annotations: { title: '费用测试会话' } }
+          }
+        };
+      }
+      if (method === 'GetCascadeTrajectoryGeneratorMetadata') {
+        return {
+          generatorMetadata: [
+            {
+              stepIndices: [0],
+              createdAt: '2026-11-29T08:00:00Z',
+              chatModel: {
+                model: 'claude-opus-5-5',
+                modelDisplayName: 'Claude Opus 5.5',
+                timeToFirstToken: '0.5s',
+                streamingDuration: '1.0s',
+                usage: { responseId: 'cost-call-1', inputTokens: 10000, cacheReadTokens: 20000, outputTokens: 300 },
+                chatStartMetadata: { contextWindowMetadata: { maxContextTokens: 1000000 } }
+              }
+            }
+          ]
+        };
+      }
+      if (method === 'GetCascadeTrajectory') {
+        return {
+          steps: [
+            { userInput: { userResponse: '计算成本' } },
+            { plannerResponse: { response: '完成' } }
+          ]
+        };
+      }
+      return {};
+    }
+  });
+
+  try {
+    const msgList = doc.createElement('div');
+    msgList.setAttribute('data-testid', 'turn-cards-container');
+    const uMsg = doc.createElement('div');
+    uMsg.setAttribute('data-testid', 'user-message');
+    uMsg.textContent = '计算成本';
+    msgList.appendChild(uMsg);
+    doc.body.appendChild(msgList);
+
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+
+    // 1. 无 usage 服务时：优雅降级，胶囊不展示费用，面板隐藏费用金额（无 $）且给出友好提示
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+    const shadowRoot = doc.getElementById('agy-daddy-host').shadowRoot;
+    const pulseBtn = doc.querySelector('[data-agy-context-capsule="1"]');
+    assert.ok(pulseBtn);
+    assert.equal(pulseBtn.querySelector('[data-kind="cost"]'), null);
+
+    pulseBtn.click();
+    await new Promise((r) => setTimeout(r, 30));
+    const panelEl = shadowRoot.querySelector('#agy-context-panel');
+    assert.ok(panelEl);
+    assert.equal(panelEl.textContent.includes('$'), false);
+    assert.ok(panelEl.querySelector('[data-ctx-cost="unavailable"]'));
+
+    // 2. 启用 usage 服务后：联动展示当前会话费用 ($0.05)
+    harness.bus.provideService('agy-daddy.usage', 'usage', {
+      estimateCallsCost(calls) {
+        const rate = currentCurrency === 'CNY' ? 7.25 : 1;
+        const symbol = currentCurrency === 'CNY' ? '¥' : '$';
+        const totalUsd = 0.05;
+        return {
+          callsCount: calls.length,
+          pricedCount: calls.length,
+          unpricedCount: 0,
+          totalUsd,
+          currency: currentCurrency,
+          exchangeRate: rate,
+          currencySymbol: symbol,
+          totalDisplayCost: Number((totalUsd * rate).toFixed(4)),
+          byModel: {
+            'claude-opus-5-5': { calls: calls.length, tokens: 30300, costUSD: totalUsd, isPriced: true }
+          }
+        };
+      }
+    }, { realm: 'node' });
+
+    const ctxSvc = harness.bus.getServiceProxy('context');
+    await ctxSvc.rescan({ cascadeId: 'cost-sess-1' });
+    let contextUi = null;
+    await harness.rendererHost.mountPlugin('test.cost.observer', {
+      mount(ctx) {
+        contextUi = ctx.services.get('context-ui');
+      }
+    });
+    await contextUi.rescan();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const costSeg = pulseBtn.querySelector('[data-kind="cost"]');
+    assert.ok(costSeg, 'Expected cost segment in composer capsule');
+    assert.equal(costSeg.textContent, '$0.05');
+    assert.match(panelEl.querySelector('[data-ctx-cost="1"]')?.textContent || '', /参考费用.*\$0\.05/);
+
+    // 3. usage 切换币种为 CNY 后通过 state:usage.summary@1 同步刷新为 ¥0.36
+    currentCurrency = 'CNY';
+    harness.bus.setState('agy-daddy.usage', 'state:usage.summary@1', {
+      currency: 'CNY',
+      exchangeRate: 7.25,
+      currencySymbol: '¥'
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const snapAfterCny = await ctxSvc.getSnapshot({ cascadeId: 'cost-sess-1' });
+    assert.equal(snapAfterCny.referenceCost.currency, 'CNY');
+    assert.equal(snapAfterCny.referenceCost.currencySymbol, '¥');
+    await contextUi.rescan();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(pulseBtn.querySelector('[data-kind="cost"]')?.textContent, '¥0.36');
+    assert.match(panelEl.querySelector('[data-ctx-cost="1"]')?.textContent || '', /¥0\.36/);
+
+    // 4. 切至顶栏模式时同步显示费用分段
+    await harness.updatePluginSettings('agy-daddy.context', { displayLocation: 'topbar' });
+    await new Promise((r) => setTimeout(r, 20));
+    const ringBtn = shadowRoot.querySelector('#agy-topbar-slots').children.find((c) => c.id === 'agy-unit-agy-daddy.context-ring');
+    assert.ok(ringBtn);
+    assert.match(ringBtn.textContent, /¥0\.36/);
+
+    // 5. 关闭 showCost 开关后胶囊与面板均立即隐藏费用；重新开启后恢复
+    await harness.updatePluginSettings('agy-daddy.context', { showCost: false });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.doesNotMatch(ringBtn.textContent, /¥0\.36/);
+    assert.equal(panelEl.querySelector('[data-ctx-cost]'), null);
+
+    await harness.updatePluginSettings('agy-daddy.context', { displayLocation: 'composer', showCost: true });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(doc.querySelector('[data-agy-context-capsule="1"] [data-kind="cost"]')?.textContent, '¥0.36');
+    assert.match(panelEl.querySelector('[data-ctx-cost="1"]')?.textContent || '', /¥0\.36/);
+
+    await harness.rendererHost.disposePlugin('test.cost.observer');
+    await harness.unloadPlugin('agy-daddy.context');
+    harness.assertCleanDispose('agy-daddy.context');
+  } finally {
+    await harness.cleanup();
+  }
+});

@@ -75,6 +75,56 @@ function resolveFileViewerBody(headerEl) {
   return null;
 }
 
+function hasClassToken(el, token) {
+  if (!el) return false;
+  if (el.classList?.contains?.(token)) return true;
+  const raw = typeof el.className === 'string'
+    ? el.className
+    : (typeof el.getAttribute === 'function' ? String(el.getAttribute('class') || '') : '');
+  if (!raw) return false;
+  return raw.split(/\s+/).includes(token);
+}
+
+function hasExplicitFileViewerAriaLabel(el) {
+  const ariaLabel = String(el?.getAttribute?.('aria-label') || '').trim();
+  return /^file viewer header$/i.test(ariaLabel) || ariaLabel === '文件查看器标题栏';
+}
+
+function isElementVisiblyActive(el, doc) {
+  if (!el || el.isConnected === false) return false;
+  const win = doc?.defaultView;
+  let cur = el;
+  while (cur) {
+    if (cur.hidden === true) return false;
+    const hiddenAttr = cur.getAttribute?.('hidden');
+    if (hiddenAttr !== null && hiddenAttr !== undefined) return false;
+    if (String(cur.getAttribute?.('aria-hidden') || '').toLowerCase() === 'true') return false;
+    if (getInlineDisplay(cur) === 'none') return false;
+    const inlineVis = String(cur.style?.getPropertyValue?.('visibility') || cur.style?.visibility || '').toLowerCase();
+    if (inlineVis === 'hidden') return false;
+    if (win && typeof win.getComputedStyle === 'function' && cur.nodeType === 1) {
+      try {
+        const cs = win.getComputedStyle(cur);
+        if (cs?.display === 'none' || cs?.visibility === 'hidden') return false;
+      } catch {}
+    }
+    cur = cur.parentElement || null;
+  }
+  return true;
+}
+
+function isValidFileViewerHeader(headerEl, doc) {
+  if (!isElementVisiblyActive(headerEl, doc)) return false;
+  if (hasClassToken(headerEl, 'group/file-row') && !hasExplicitFileViewerAriaLabel(headerEl)) {
+    return false;
+  }
+  const bodyEl = resolveFileViewerBody(headerEl);
+  if (bodyEl && hasClassToken(bodyEl, 'group/file-row')) {
+    return false;
+  }
+  return true;
+}
+
 function isChatNavInlineEditorOpen(headerEl) {
   const parent = headerEl?.parentElement;
   if (!parent) return false;
@@ -83,7 +133,8 @@ function isChatNavInlineEditorOpen(headerEl) {
 
 function hasNativeTruncatedHint(bodyEl) {
   if (!bodyEl) return false;
-  const text = String(bodyEl.textContent || '');
+  const text = String(bodyEl.textContent || '').trim();
+  if (!text || text.length > 512) return false;
   return /(?:truncated|too large|文件过大|已截断|无法预览)/i.test(text);
 }
 
@@ -101,6 +152,7 @@ function hasUsableNativePreview(bodyEl, category) {
 function shouldAutoTakeover({ inspectRes, bodyEl, settings, manualOverride }) {
   if (!settings?.enabled) return false;
   if (!inspectRes?.authorized || !inspectRes?.exists) return false;
+  if (!bodyEl) return false;
   if (manualOverride === 'native') return false;
 
   const category = inspectRes.category || 'other';
@@ -276,7 +328,28 @@ function createTakeoverController({
     }));
   }
 
-  async function enterMode(headerEl, mode, { userInitiated = false } = {}) {
+  function resetActiveState({ clearOverrides = false } = {}) {
+    activeFilePath = '';
+    activeRawPath = '';
+    activeInspect = null;
+    activeMode = 'native';
+    if (clearOverrides) {
+      manualOverrides.clear();
+    }
+    headerCapsule.dispose();
+    cleanupActiveStage();
+  }
+
+  async function enterMode(headerEl, mode, { userInitiated = false, expectedSeq = null } = {}) {
+    const targetSeq = expectedSeq !== null ? expectedSeq : (userInitiated ? ++syncSeq : syncSeq);
+    const isStale = () => (
+      disposed
+      || targetSeq !== syncSeq
+      || activeHeaderEl !== headerEl
+      || !isValidFileViewerHeader(headerEl, doc)
+    );
+    if (isStale()) return;
+
     const settings = getSettings();
     const { rawPath, hintText } = extractFilePathFromHeader(headerEl);
 
@@ -314,6 +387,7 @@ function createTakeoverController({
       try {
         inspectRes = await ctx.bridge.post('/file/inspect', { rawPath, hintText });
       } catch (err) {
+        if (isStale()) return;
         if (userInitiated) {
           activeMode = mode;
           renderStageError(headerEl, {
@@ -326,7 +400,7 @@ function createTakeoverController({
       }
     }
 
-    if (disposed) return;
+    if (isStale()) return;
 
     if (!inspectRes?.authorized) {
       if (userInitiated) {
@@ -367,6 +441,10 @@ function createTakeoverController({
           }
         }
       });
+      if (isStale()) {
+        cleanupActiveStage();
+        return;
+      }
       if (userInitiated) {
         ctx?.events?.emit?.(EVENT_VIEWER_MODE_CHANGED, { mode: 'diff', filePath: activeFilePath }).catch?.(() => {});
       }
@@ -390,6 +468,7 @@ function createTakeoverController({
           clientOrigin: getClientOrigin()
         });
       } catch (err) {
+        if (isStale()) return;
         activeMode = 'omni';
         renderStageError(headerEl, {
           title: t('error.loadFailed', { message: err?.message || 'GATEWAY_ERROR' }),
@@ -399,7 +478,12 @@ function createTakeoverController({
         return;
       }
 
-      if (disposed) return;
+      if (isStale()) {
+        if (ticketRes?.ok && ticketRes.ticketId) {
+          ctx?.bridge?.post?.('/gateway/revoke', { ticketId: ticketRes.ticketId }).catch(() => {});
+        }
+        return;
+      }
       if (!ticketRes?.ok) {
         activeMode = 'omni';
         renderStageError(headerEl, {
@@ -437,6 +521,11 @@ function createTakeoverController({
       else if (category === 'svg') await viewers.mountSvgViewer(commonArgs);
       else if (category === 'font') await viewers.mountFontViewer(commonArgs);
 
+      if (isStale()) {
+        cleanupActiveStage();
+        return;
+      }
+
       if (userInitiated) {
         ctx?.events?.emit?.(EVENT_VIEWER_MODE_CHANGED, { mode: 'omni', filePath: activeFilePath, category }).catch?.(() => {});
       }
@@ -444,7 +533,7 @@ function createTakeoverController({
   }
 
   async function handleUserModeAction(action) {
-    if (disposed || !activeHeaderEl) return;
+    if (disposed || !activeHeaderEl || !isValidFileViewerHeader(activeHeaderEl, doc)) return;
     const key = activeFilePath || extractFilePathFromHeader(activeHeaderEl).rawPath;
     if (key) {
       manualOverrides.set(key, action);
@@ -470,21 +559,15 @@ function createTakeoverController({
     if (disposed) return;
     const seq = ++syncSeq;
     activeHeaderEl = headerEl || null;
-    if (!headerEl) {
-      activeFilePath = '';
-      activeRawPath = '';
-      activeInspect = null;
-      activeMode = 'native';
-      headerCapsule.dispose();
-      cleanupActiveStage();
+    if (!headerEl || !isValidFileViewerHeader(headerEl, doc)) {
+      activeHeaderEl = null;
+      resetActiveState({ clearOverrides: true });
       return;
     }
 
     const settings = getSettings();
     if (!settings.enabled) {
-      activeMode = 'native';
-      headerCapsule.dispose();
-      cleanupActiveStage();
+      resetActiveState({ clearOverrides: true });
       return;
     }
 
@@ -499,18 +582,19 @@ function createTakeoverController({
 
     const { rawPath, hintText } = extractFilePathFromHeader(headerEl);
     if (!rawPath) {
-      activeFilePath = '';
-      activeRawPath = '';
-      activeInspect = null;
-      activeMode = 'native';
-      headerCapsule.dispose();
-      cleanupActiveStage();
+      resetActiveState({ clearOverrides: true });
       return;
     }
 
     const fileChanged = rawPath !== activeRawPath && rawPath !== activeFilePath;
     if (fileChanged) {
       activeMode = 'native';
+      activeInspect = null;
+      activeRawPath = '';
+      activeFilePath = '';
+      for (const [k, v] of manualOverrides.entries()) {
+        if (v !== 'native') manualOverrides.delete(k);
+      }
       cleanupActiveStage();
     }
 
@@ -520,7 +604,7 @@ function createTakeoverController({
     } catch {
       inspectRes = null;
     }
-    if (disposed || seq !== syncSeq) return;
+    if (disposed || seq !== syncSeq || activeHeaderEl !== headerEl || !isValidFileViewerHeader(headerEl, doc)) return;
 
     if (!inspectRes?.authorized || !inspectRes?.exists) {
       activeRawPath = rawPath;
@@ -554,7 +638,7 @@ function createTakeoverController({
 
     if (override === 'omni' || override === 'diff') {
       if (activeMode !== override || !stageHostEl || !stageHostEl.parentElement) {
-        await enterMode(headerEl, override, { userInitiated: false });
+        await enterMode(headerEl, override, { userInitiated: false, expectedSeq: seq });
       } else {
         updateCapsule(headerEl);
       }
@@ -563,7 +647,7 @@ function createTakeoverController({
 
     if (shouldAutoTakeover({ inspectRes, bodyEl, settings, manualOverride: override })) {
       if (activeMode !== 'omni' || !stageHostEl || !stageHostEl.parentElement) {
-        await enterMode(headerEl, 'omni', { userInitiated: false });
+        await enterMode(headerEl, 'omni', { userInitiated: false, expectedSeq: seq });
       } else {
         updateCapsule(headerEl);
       }
@@ -607,7 +691,7 @@ function createTakeoverController({
     try {
       headerObserver.observe(headerEl, {
         attributes: true,
-        attributeFilter: ['data-file-path', 'data-uri', 'data-path', 'title'],
+        attributeFilter: ['data-file-path', 'data-uri', 'data-path', 'title', 'hidden', 'aria-hidden', 'style', 'class'],
         childList: true,
         subtree: true
       });
@@ -619,7 +703,11 @@ function createTakeoverController({
         void syncWithHeader(headerEl);
       });
       try {
-        parentObserver.observe(headerEl.parentElement, { childList: true });
+        parentObserver.observe(headerEl.parentElement, {
+          attributes: true,
+          attributeFilter: ['hidden', 'aria-hidden', 'style', 'class'],
+          childList: true
+        });
       } catch {}
     }
   }
@@ -701,6 +789,8 @@ module.exports = {
   STAGE_HOST_ID,
   extractFilePathFromHeader,
   resolveFileViewerBody,
+  isElementVisiblyActive,
+  isValidFileViewerHeader,
   shouldAutoTakeover,
   createTakeoverController
 };

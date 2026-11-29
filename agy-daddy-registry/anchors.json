@@ -149,8 +149,7 @@
           "range": ">=2.0.0",
           "selectors": [
             "[aria-label=\"File Viewer header\"]",
-            "[aria-label=\"文件查看器标题栏\"]",
-            ".group\\/file-row"
+            "[aria-label=\"文件查看器标题栏\"]"
           ]
         }
       ]

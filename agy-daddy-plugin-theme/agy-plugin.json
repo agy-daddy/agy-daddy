@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "agy-daddy.theme",
   "publisher": "agy-daddy",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "license": "MIT",
   "displayName": {
     "zh-CN": "视觉主题与光学定制",
@@ -19,7 +19,9 @@
   "main": "./src/node.js",
   "renderer": "./src/renderer.js",
   "world": "isolated",
-  "activationEvents": ["onStartup"],
+  "activationEvents": [
+    "onStartup"
+  ],
   "requires": {
     "anchors": [
       "topbar.rightCluster",
@@ -29,32 +31,64 @@
   },
   "provides": {
     "services": {
-      "theme": { "version": "1.0.0", "realm": "node" }
+      "theme": {
+        "version": "1.0.0",
+        "realm": "node"
+      }
     },
-    "states": ["state:theme.config@1"],
+    "states": [
+      "state:theme.config@1"
+    ],
     "surfaces": []
   },
-  "permissions": ["dom:read", "dom:write"],
+  "permissions": [
+    "dom:read",
+    "dom:write"
+  ],
   "contributes": {
-    "topbar.units": [{ "id": "theme-studio", "order": 85 }],
-    "topbar.popovers": [{ "id": "theme-popover", "anchorId": "theme-studio" }],
-    "settings": { "schema": "./settings.schema.json" },
+    "topbar.units": [
+      {
+        "id": "theme-studio",
+        "order": 85
+      }
+    ],
+    "topbar.popovers": [
+      {
+        "id": "theme-popover",
+        "anchorId": "theme-studio"
+      }
+    ],
+    "settings": {
+      "schema": "./settings.schema.json"
+    },
     "commands": [
       {
         "id": "theme.toggle-enabled",
-        "title": { "zh-CN": "启用 / 关闭视觉主题增强", "en": "Toggle Visual Theme Enhancement" }
+        "title": {
+          "zh-CN": "启用 / 关闭视觉主题增强",
+          "en": "Toggle Visual Theme Enhancement"
+        }
       },
       {
         "id": "theme.set-preset",
-        "title": { "zh-CN": "切换光学配色预设", "en": "Switch Optical Theme Preset" }
+        "title": {
+          "zh-CN": "切换光学配色预设",
+          "en": "Switch Optical Theme Preset"
+        }
       },
       {
         "id": "theme.toggle-power-save",
-        "title": { "zh-CN": "切换静默省电模式", "en": "Toggle Quiet Power-Save Mode" }
+        "title": {
+          "zh-CN": "切换静默省电模式",
+          "en": "Toggle Quiet Power-Save Mode"
+        }
       },
       {
         "id": "theme.reset-native",
-        "title": { "zh-CN": "重置为宿主原生外观", "en": "Reset to Host Native Appearance" }
+        "title": {
+          "zh-CN": "重置为宿主原生外观",
+          "en": "Reset to Host Native Appearance"
+        }
       }
     ],
     "locales": "./locales"

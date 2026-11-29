@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "agy-daddy.web",
   "publisher": "agy-daddy",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "license": "MIT",
   "displayName": {
     "zh-CN": "PC Web 工作台",
@@ -14,18 +14,37 @@
   },
   "main": "./src/node.js",
   "world": "isolated",
-  "activationEvents": ["onStartup"],
+  "activationEvents": [
+    "onStartup"
+  ],
   "provides": {
     "services": {
-      "web-harness": { "version": "1.0.0", "realm": "node" }
+      "web-harness": {
+        "version": "1.0.0",
+        "realm": "node"
+      }
     },
-    "states": ["state:web.status@1"]
+    "states": [
+      "state:web.status@1"
+    ]
   },
   "consumes": {
-    "context": { "version": "^1.0.0", "optional": true },
-    "usage": { "version": "^1.0.0", "optional": true },
-    "quota": { "version": "^1.0.0", "optional": true },
-    "pet": { "version": "^1.0.0", "optional": true }
+    "context": {
+      "version": "^1.0.0",
+      "optional": true
+    },
+    "usage": {
+      "version": "^1.0.0",
+      "optional": true
+    },
+    "quota": {
+      "version": "^1.0.0",
+      "optional": true
+    },
+    "pet": {
+      "version": "^1.0.0",
+      "optional": true
+    }
   },
   "permissions": [
     "rpc:read",
@@ -36,7 +55,9 @@
     "host:control"
   ],
   "contributes": {
-    "settings": { "schema": "./settings.schema.json" },
+    "settings": {
+      "schema": "./settings.schema.json"
+    },
     "commands": [
       {
         "id": "agy-daddy.web.status",

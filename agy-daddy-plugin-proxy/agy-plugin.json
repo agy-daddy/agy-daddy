@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "agy-daddy.proxy",
   "publisher": "agy-daddy",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "license": "MIT",
   "displayName": {
     "zh-CN": "免重启网络代理网关",
@@ -18,13 +18,22 @@
   },
   "main": "./src/node.js",
   "world": "isolated",
-  "activationEvents": ["onStartup"],
+  "activationEvents": [
+    "onStartup"
+  ],
   "provides": {
     "services": {
-      "proxy": { "version": "1.0.0", "realm": "node" }
+      "proxy": {
+        "version": "1.0.0",
+        "realm": "node"
+      }
     },
-    "events": ["proxy:config-changed@1"],
-    "states": ["state:proxy.status@1"]
+    "events": [
+      "proxy:config-changed@1"
+    ],
+    "states": [
+      "state:proxy.status@1"
+    ]
   },
   "permissions": [
     "bridge:route",
@@ -33,10 +42,24 @@
     "host:launch-args"
   ],
   "contributes": {
-    "settings": { "schema": "./settings.schema.json" },
+    "settings": {
+      "schema": "./settings.schema.json"
+    },
     "commands": [
-      { "id": "proxy.switch-mode", "title": { "zh-CN": "切换代理模式", "en": "Switch proxy mode" } },
-      { "id": "proxy.probe", "title": { "zh-CN": "探测代理连通性", "en": "Probe proxy connectivity" } }
+      {
+        "id": "proxy.switch-mode",
+        "title": {
+          "zh-CN": "切换代理模式",
+          "en": "Switch proxy mode"
+        }
+      },
+      {
+        "id": "proxy.probe",
+        "title": {
+          "zh-CN": "探测代理连通性",
+          "en": "Probe proxy connectivity"
+        }
+      }
     ],
     "locales": "./locales"
   }

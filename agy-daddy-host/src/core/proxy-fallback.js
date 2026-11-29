@@ -161,22 +161,47 @@ class DirectProxyFallbackServer {
 
   handleConnect(req, clientSocket, head) {
     this.stats.totalConnects++;
+    let settled = false;
+    let tunnelSocket = null;
+    let timer = null;
+
+    const cleanupOnClientFault = (err) => {
+      if (!settled) {
+        settled = true;
+        if (timer) clearTimeout(timer);
+        if (err) {
+          this.stats.errorCount++;
+          this.stats.lastError = err.message || String(err);
+        }
+      }
+      if (tunnelSocket && !tunnelSocket.destroyed) tunnelSocket.destroy();
+      if (clientSocket && !clientSocket.destroyed) clientSocket.destroy();
+    };
+
+    clientSocket.on('error', cleanupOnClientFault);
+    clientSocket.once('close', () => cleanupOnClientFault(null));
+
     const parsedTarget = parseAuthority(req.url, 443);
     if (!parsedTarget) {
-      clientSocket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+      settled = true;
+      if (!clientSocket.destroyed) clientSocket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
       return;
     }
     if ((parsedTarget.host === '127.0.0.1' || parsedTarget.host === 'localhost') && parsedTarget.port === this.port) {
-      clientSocket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+      settled = true;
+      if (!clientSocket.destroyed) clientSocket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+      return;
+    }
+    if (clientSocket.destroyed) {
+      settled = true;
       return;
     }
 
     this.stats.directCount++;
-    let settled = false;
-    const tunnelSocket = net.connect({ host: parsedTarget.host, port: parsedTarget.port });
+    tunnelSocket = net.connect({ host: parsedTarget.host, port: parsedTarget.port });
     this.trackSocket(tunnelSocket);
 
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       if (settled) return;
       settled = true;
       this.stats.errorCount++;
@@ -189,7 +214,10 @@ class DirectProxyFallbackServer {
 
     tunnelSocket.once('connect', () => {
       clearTimeout(timer);
-      if (settled) return;
+      if (settled) {
+        if (!tunnelSocket.destroyed) tunnelSocket.destroy();
+        return;
+      }
       settled = true;
       if (clientSocket.destroyed) {
         tunnelSocket.destroy();
@@ -199,25 +227,27 @@ class DirectProxyFallbackServer {
       if (head && head.length > 0) {
         tunnelSocket.write(head);
       }
-      const tearDown = () => {
-        if (!clientSocket.destroyed) clientSocket.destroy();
-        if (!tunnelSocket.destroyed) tunnelSocket.destroy();
-      };
-      clientSocket.on('error', tearDown);
-      tunnelSocket.on('error', tearDown);
       tunnelSocket.pipe(clientSocket);
       clientSocket.pipe(tunnelSocket);
     });
 
-    tunnelSocket.once('error', (err) => {
-      clearTimeout(timer);
-      if (settled) return;
-      settled = true;
-      this.stats.errorCount++;
-      this.stats.lastError = err.message;
-      if (!clientSocket.destroyed) {
-        clientSocket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+    tunnelSocket.on('error', (err) => {
+      if (timer) clearTimeout(timer);
+      if (!settled) {
+        settled = true;
+        this.stats.errorCount++;
+        this.stats.lastError = err?.message || String(err);
+        if (!clientSocket.destroyed) {
+          try {
+            clientSocket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+          } catch {
+            clientSocket.destroy();
+          }
+        }
+      } else if (clientSocket && !clientSocket.destroyed) {
+        clientSocket.destroy();
       }
+      if (!tunnelSocket.destroyed) tunnelSocket.destroy();
     });
   }
 
@@ -226,6 +256,20 @@ class DirectProxyFallbackServer {
     const listenPort = Number.isInteger(Number(port)) ? Number(port) : this.requestedPort;
     const srv = http.createServer((req, res) => this.handleHttpRequest(req, res));
     srv.on('connection', (sock) => this.trackSocket(sock));
+    srv.on('clientError', (err, socket) => {
+      this.stats.errorCount++;
+      this.stats.lastError = err?.message || String(err);
+      if (!socket || socket.destroyed) return;
+      if (err?.code === 'ECONNRESET' || !socket.writable) {
+        socket.destroy();
+        return;
+      }
+      try {
+        socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+      } catch {
+        socket.destroy();
+      }
+    });
     srv.on('connect', (req, sock, head) => {
       this.handleConnect(req, sock, head);
     });

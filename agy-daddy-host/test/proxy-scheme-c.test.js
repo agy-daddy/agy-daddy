@@ -429,3 +429,56 @@ test('Antigravity 退出与守护进程重启恢复：Watchdog 退出清理兜�
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('DirectProxyFallbackServer: handleConnect 握手前 ECONNRESET 与 http clientError 安全处理不崩溃', async () => {
+  const { EventEmitter } = require('node:events');
+  const slowSrv = net.createServer(() => {});
+  await new Promise((r) => slowSrv.listen(0, '127.0.0.1', r));
+  const slowPort = slowSrv.address().port;
+
+  const fallback = new DirectProxyFallbackServer({ host: '127.0.0.1', port: 0, timeoutMs: 2000 });
+  try {
+    const st = await fallback.start(0);
+
+    // 1. handleConnect 握手完成前 clientSocket 触发 ECONNRESET，不应抛出未捕获异常
+    class StubClientSocket extends EventEmitter {
+      constructor() {
+        super();
+        this.destroyed = false;
+        this.writable = true;
+      }
+      write() {}
+      end() { this.destroyed = true; }
+      pipe() {}
+      destroy() {
+        if (!this.destroyed) {
+          this.destroyed = true;
+          this.emit('close');
+        }
+      }
+    }
+    const stubSocket = new StubClientSocket();
+    fallback.handleConnect({ url: `127.0.0.1:${slowPort}` }, stubSocket, Buffer.alloc(0));
+    stubSocket.emit('error', Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }));
+    assert.equal(stubSocket.destroyed, true);
+    assert.equal(fallback.getStats().errorCount, 1);
+    assert.match(fallback.getStats().lastError, /ECONNRESET/);
+
+    // 2. 真实 HTTP server 收到畸形请求触发 clientError，安全返回 400 并记录错误而不崩溃
+    const rawResp = await new Promise((resolve, reject) => {
+      const sock = net.connect(st.port, '127.0.0.1', () => {
+        sock.write('BAD\x00REQUEST\r\n\r\n');
+      });
+      let out = '';
+      sock.on('data', (c) => { out += c.toString('utf8'); });
+      sock.on('end', () => resolve(out));
+      sock.on('close', () => resolve(out));
+      sock.on('error', reject);
+    });
+    assert.match(rawResp, /400 Bad Request/);
+    assert.ok(fallback.getStats().errorCount >= 2);
+  } finally {
+    await fallback.stop();
+    await new Promise((r) => slowSrv.close(r));
+  }
+});

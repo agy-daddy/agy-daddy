@@ -476,3 +476,95 @@ test('CLI live: 后台已运行时幂等返回状态，--replace 可停止旧实
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('liveWatchdog: warnBareHost 触发系统通知回调（每个 PID 仅一次）且测试模式默认不弹真实通知', async () => {
+  const { daemon } = makeStubDaemon();
+  const notifications = [];
+  const warns = [];
+
+  let currentHost = { running: true, pid: 7001, version: '2.36.0', hasDebugSwitch: false, elapsedSec: 120 };
+  const watchdog = createLiveWatchdog(daemon, {
+    platform: 'darwin',
+    env: {},
+    log: () => {},
+    warn: (m) => warns.push(m),
+    inspectHostProcess: () => currentHost,
+    resolveCdpTarget: async () => ({ port: null, targets: [] }),
+    sendNotification: (payload) => {
+      notifications.push(payload);
+      return { ok: true };
+    }
+  });
+
+  // 1. 同一 PID 多次 tick 仅触发 1 次通知
+  watchdog.init();
+  await watchdog.tick();
+  await watchdog.tick();
+  await watchdog.tick();
+  assert.equal(warns.length, 1);
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].pid, 7001);
+  assert.equal(notifications[0].key, 'bare-host:7001');
+  assert.match(notifications[0].subtitle, /2\.36\.0/);
+  assert.match(notifications[0].message, /⌘Q/);
+  assert.match(notifications[0].message, /agy-daddy restart/);
+
+  // 2. 更换为另一个被阻止自动重启的裸进程 PID 7002，应再次触发 1 次通知
+  currentHost = { running: false, pid: null, hasDebugSwitch: false, elapsedSec: null };
+  await watchdog.tick();
+  const wdNoAuto = createLiveWatchdog(daemon, {
+    platform: 'darwin',
+    env: {},
+    autoRelaunch: false,
+    log: () => {},
+    warn: () => {},
+    inspectHostProcess: () => ({ running: true, pid: 7002, hasDebugSwitch: false, elapsedSec: 2 }),
+    resolveCdpTarget: async () => ({ port: null, targets: [] }),
+    sendNotification: (payload) => {
+      notifications.push(payload);
+      return { ok: true };
+    }
+  });
+  await wdNoAuto.tick();
+  await wdNoAuto.tick();
+  assert.equal(notifications.length, 2);
+  assert.equal(notifications[1].pid, 7002);
+
+  // 3. 测试模式下无自定义 notifier 且未开启 notifyInTest 时，不调用 osascript
+  const spawnCalls = [];
+  const wdTestDefault = createLiveWatchdog(daemon, {
+    platform: 'darwin',
+    env: {},
+    log: () => {},
+    warn: () => {},
+    spawnFn: (bin, args) => {
+      spawnCalls.push({ bin, args });
+      return { unref() {} };
+    },
+    inspectHostProcess: () => ({ running: true, pid: 7003, hasDebugSwitch: false, elapsedSec: 120 }),
+    resolveCdpTarget: async () => ({ port: null, targets: [] })
+  });
+  wdTestDefault.init();
+  await wdTestDefault.tick();
+  assert.equal(spawnCalls.length, 0);
+
+  // 4. 开启 notifyInTest 时，调用 defaultSendSystemNotification (osascript argv)
+  const wdNotifyInTest = createLiveWatchdog(daemon, {
+    platform: 'darwin',
+    env: {},
+    log: () => {},
+    warn: () => {},
+    notifyInTest: true,
+    spawnFn: (bin, args) => {
+      spawnCalls.push({ bin, args });
+      return { unref() {} };
+    },
+    inspectHostProcess: () => ({ running: true, pid: 7004, hasDebugSwitch: false, elapsedSec: 120 }),
+    resolveCdpTarget: async () => ({ port: null, targets: [] })
+  });
+  wdNotifyInTest.init();
+  await wdNotifyInTest.tick();
+  assert.equal(spawnCalls.length, 1);
+  assert.equal(spawnCalls[0].bin, 'osascript');
+  assert.ok(spawnCalls[0].args.some((a) => String(a).includes('⌘Q')));
+});

@@ -739,3 +739,45 @@ test('hideTrayIcon：通过外观设置动态隐藏与恢复通知栏图标（�
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('createLauncherController: 将通知回调透传给 watchdog，warnBareHost 首次命中无 CDP 宿主触发通知', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-launcher-bare-notify-'));
+  const notifications = [];
+  const controller = createLauncherController({
+    stateDir: root,
+    platform: 'darwin',
+    env: {},
+    silent: true,
+    plugins: [],
+    trayBackend: new MemoryTrayBackend(),
+    skipInject: true,
+    enableWatchdogInTest: true,
+    inspectHostProcess: () => ({
+      running: true,
+      pid: 9101,
+      version: '2.36.0',
+      hasDebugSwitch: false,
+      elapsedSec: 120
+    }),
+    resolveCdpTarget: async () => ({ port: null, targets: [] }),
+    sendNotification: (payload) => {
+      notifications.push(payload);
+      return { ok: true };
+    },
+    watchdogOptions: {
+      intervalMs: 60000
+    }
+  });
+
+  try {
+    await controller.start();
+    assert.equal(notifications.length, 1);
+    assert.equal(notifications[0].pid, 9101);
+    assert.match(notifications[0].subtitle, /2\.36\.0/);
+    assert.match(notifications[0].message, /⌘Q/);
+    assert.match(notifications[0].message, /agy-daddy restart/);
+  } finally {
+    await controller.stop().catch(() => {});
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

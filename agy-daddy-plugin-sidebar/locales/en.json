@@ -1,8 +1,4 @@
 {
-  "topbar.enhanced": "Sidebar:Enhanced",
-  "topbar.native": "Sidebar:Native",
-  "topbar.degraded": "Native(Fallback)",
-  "topbar.title": "Toggle Enhanced / Native Sidebar View",
   "mode.enhanced": "Enhanced",
   "mode.native": "Native",
   "search.placeholder": "Search groups, projects, worktrees or sessions...",

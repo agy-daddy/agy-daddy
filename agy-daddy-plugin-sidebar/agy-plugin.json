@@ -44,7 +44,6 @@
     "process:spawn"
   ],
   "contributes": {
-    "topbar.units": [{ "id": "sidebar-toggle", "order": 18 }],
     "settings": { "schema": "./settings.schema.json" },
     "commands": [
       { "id": "sidebar.toggle-view", "title": { "zh-CN": "切换增强/原生侧边栏视图", "en": "Toggle Enhanced / Native Sidebar View" } },

@@ -1,8 +1,4 @@
 {
-  "topbar.enhanced": "侧栏:增强",
-  "topbar.native": "侧栏:原生",
-  "topbar.degraded": "原生(降级)",
-  "topbar.title": "一键切换增强/原生侧边栏视图",
   "mode.enhanced": "增强",
   "mode.native": "原生",
   "search.placeholder": "搜索分组、项目、Worktree 或会话...",

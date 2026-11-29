@@ -7,7 +7,6 @@ const enUS = require('../locales/en.json');
 const DEFAULT_ANCHOR_TIMEOUT_MS = 3000;
 const HOVER_EXPAND_MS = 600;
 const HEALTH_STATE_KEY = 'state:sidebar.health@1';
-const TOPBAR_UNIT_ID = 'sidebar-toggle';
 
 let activeInstance = null;
 
@@ -129,6 +128,7 @@ async function mount(ctx) {
   let toastBanner = null; // { tone, text }
   let showShortcutBadges = false;
   let activeSessionId = ctx?.hostDom?.getSessionId?.() || null;
+  let lastDomSessionId = activeSessionId;
 
   let isDragging = false;
   let dragState = null; // { targetType, id, containerId, zone, groupId }
@@ -142,21 +142,51 @@ async function mount(ctx) {
   let lastBootstrapAt = 0;
   let lastBootstrapFingerprint = '';
   let lastReportedHealthKey = '';
-  let lastTopbarKey = '';
+  let lastAutoExpandedSessionKey = '';
 
   // Map<nodeKey, { collapsed: boolean, baseRevision: number }>
   const optimisticCollapse = new Map();
-  // Temporary expansion during search or 600ms drag hover (never written to disk)
+  // Temporary expansion during search, active-worktree focus, or 600ms drag hover (never written to disk)
   const transientExpandedIds = new Set();
+  const autoExpandedKeys = new Set();
 
   const disposers = [];
+
+  function syncAutoExpandActiveWorktree({ force = false } = {}) {
+    if (!settings.autoExpandActiveWorktree || !activeSessionId) {
+      for (const k of autoExpandedKeys) {
+        transientExpandedIds.delete(k);
+      }
+      autoExpandedKeys.clear();
+      lastAutoExpandedSessionKey = '';
+      return;
+    }
+    const activeSes = orgState.sessions.find((s) => s.cascadeId === activeSessionId);
+    if (!activeSes) return;
+    const targetKey = `${activeSes.cascadeId}:${activeSes.projectId || ''}:${activeSes.worktreeId || ''}`;
+    if (!force && targetKey === lastAutoExpandedSessionKey) return;
+    for (const k of autoExpandedKeys) {
+      transientExpandedIds.delete(k);
+    }
+    autoExpandedKeys.clear();
+    if (activeSes.projectId) {
+      const pKey = `project:${activeSes.projectId}`;
+      transientExpandedIds.add(pKey);
+      autoExpandedKeys.add(pKey);
+    }
+    if (activeSes.worktreeId) {
+      const wKey = `worktree:${activeSes.worktreeId}`;
+      transientExpandedIds.add(wKey);
+      autoExpandedKeys.add(wKey);
+    }
+    lastAutoExpandedSessionKey = targetKey;
+  }
 
   function setHealth(status, reason = null) {
     healthStatus = status;
     healthReason = reason;
     const healthKey = `${status}:${reason || ''}:${settings.viewMode}`;
     if (healthKey === lastReportedHealthKey) {
-      syncTopbarUnit();
       return;
     }
     lastReportedHealthKey = healthKey;
@@ -175,29 +205,6 @@ async function mount(ctx) {
         void Promise.resolve(ctx?.bridge?.post?.('/health', payload)).catch(() => {});
       } catch {}
     }
-    syncTopbarUnit();
-  }
-
-  function syncTopbarUnit() {
-    if (!ctx?.topbar?.updateUnit) return;
-    const degraded = healthStatus === 'degraded';
-    const isEnhanced = settings.viewMode === 'enhanced' && !degraded;
-    const label = degraded
-      ? t('topbar.degraded')
-      : (isEnhanced ? t('topbar.enhanced') : t('topbar.native'));
-    const tone = degraded ? 'warn' : (isEnhanced ? 'accent' : null);
-    const badge = degraded ? t('mode.native') : (isEnhanced ? t('mode.enhanced') : t('mode.native'));
-    const topbarKey = `${label}:${tone || ''}:${badge}`;
-    if (topbarKey === lastTopbarKey) return;
-    lastTopbarKey = topbarKey;
-    try {
-      void Promise.resolve(ctx.topbar.updateUnit(TOPBAR_UNIT_ID, {
-        label,
-        tone,
-        badge,
-        title: t('topbar.title')
-      })).catch(() => {});
-    } catch {}
   }
 
   function applyVisibilityMode() {
@@ -216,13 +223,15 @@ async function mount(ctx) {
         hostContainerEl.style.setProperty('display', showEnhanced ? 'flex' : 'none');
       }
     }
-    syncTopbarUnit();
   }
 
   async function setViewMode(nextMode) {
     const cleanMode = nextMode === 'native' ? 'native' : 'enhanced';
     settings.viewMode = cleanMode;
     applyVisibilityMode();
+    if (healthStatus !== 'probing') {
+      setHealth(healthStatus, healthReason);
+    }
     try {
       await ctx?.settings?.update?.({ viewMode: cleanMode });
     } catch {}
@@ -307,7 +316,15 @@ async function mount(ctx) {
       setHealth('ok', null);
       applyVisibilityMode();
     }
-    if (hasRenderedOnce && !recoveredFromBridge && nextFingerprint === lastBootstrapFingerprint) {
+    const domSid = ctx?.hostDom?.getSessionId?.();
+    let activeChanged = false;
+    if (domSid && domSid !== lastDomSessionId) {
+      lastDomSessionId = domSid;
+      activeSessionId = domSid;
+      activeChanged = true;
+    }
+    syncAutoExpandActiveWorktree();
+    if (hasRenderedOnce && !recoveredFromBridge && !activeChanged && nextFingerprint === lastBootstrapFingerprint) {
       return;
     }
     lastBootstrapFingerprint = nextFingerprint;
@@ -342,11 +359,11 @@ async function mount(ctx) {
   }
 
   async function toggleCollapse(nodeType, id) {
-    const curCollapsed = getPersistedCollapsed(nodeType, id);
-    const nextCollapsed = !curCollapsed;
+    const nextCollapsed = isNodeExpanded(nodeType, id);
     const key = `${nodeType}:${id}`;
     if (nextCollapsed) {
       transientExpandedIds.delete(key);
+      autoExpandedKeys.delete(key);
     }
     optimisticCollapse.set(key, {
       collapsed: nextCollapsed,
@@ -570,6 +587,7 @@ async function mount(ctx) {
 
   async function activateSessionRow(session) {
     activeSessionId = session.cascadeId;
+    syncAutoExpandActiveWorktree();
     const rows = getNativeSidebarRows();
     const matchedRow = findMatchingNativeRow(rows, session);
 
@@ -1783,18 +1801,6 @@ async function mount(ctx) {
     disposers.push(ctx.styles.inject(HOST_TOGGLE_CSS, { scope: 'document', id: 'sidebar-mode-toggle' }));
   }
 
-  // Register topbar unit so user always has a toggle back from Native mode
-  if (ctx?.topbar?.registerUnit) {
-    disposers.push(ctx.topbar.registerUnit({
-      id: TOPBAR_UNIT_ID,
-      order: 18,
-      label: settings.viewMode === 'enhanced' ? t('topbar.enhanced') : t('topbar.native'),
-      badge: settings.viewMode === 'enhanced' ? t('mode.enhanced') : t('mode.native'),
-      title: t('topbar.title'),
-      onClick: () => { void toggleViewMode(); }
-    }));
-  }
-
   // Observe sidebar.root and conversationRows fallback
   if (ctx?.anchors?.observe) {
     disposers.push(ctx.anchors.observe('sidebar.root', (el) => {
@@ -1838,16 +1844,24 @@ async function mount(ctx) {
   if (ctx?.settings?.onChange) {
     disposers.push(ctx.settings.onChange((nextVals) => {
       if (isPlainObject(nextVals)) {
+        let autoExpandChanged = false;
         if (nextVals.viewMode === 'enhanced' || nextVals.viewMode === 'native') {
           settings.viewMode = nextVals.viewMode;
         }
         if (typeof nextVals.autoExpandActiveWorktree === 'boolean') {
+          autoExpandChanged = settings.autoExpandActiveWorktree !== nextVals.autoExpandActiveWorktree;
           settings.autoExpandActiveWorktree = nextVals.autoExpandActiveWorktree;
         }
         if (typeof nextVals.showWorktreePathHint === 'boolean') {
           settings.showWorktreePathHint = nextVals.showWorktreePathHint;
         }
+        if (autoExpandChanged || settings.autoExpandActiveWorktree) {
+          syncAutoExpandActiveWorktree({ force: autoExpandChanged && settings.autoExpandActiveWorktree });
+        }
         applyVisibilityMode();
+        if (healthStatus !== 'probing') {
+          setHealth(healthStatus, healthReason);
+        }
         render();
       }
     }));
@@ -1858,6 +1872,9 @@ async function mount(ctx) {
       if (payload?.viewMode === 'enhanced' || payload?.viewMode === 'native') {
         settings.viewMode = payload.viewMode;
         applyVisibilityMode();
+        if (healthStatus !== 'probing') {
+          setHealth(healthStatus, healthReason);
+        }
         render();
       }
     }));

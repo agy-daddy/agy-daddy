@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "example.hello",
   "publisher": "example",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "license": "MIT",
   "displayName": {
     "zh-CN": "Hello 示例插件",
@@ -19,25 +19,54 @@
   "main": "./src/node.js",
   "renderer": "./src/renderer.js",
   "world": "isolated",
-  "activationEvents": ["onStartup"],
+  "activationEvents": [
+    "onStartup"
+  ],
   "requires": {
-    "anchors": ["topbar.rightCluster"]
+    "anchors": [
+      "topbar.rightCluster"
+    ]
   },
   "provides": {
     "services": {
-      "hello": { "version": "1.0.0", "realm": "node" }
+      "hello": {
+        "version": "1.0.0",
+        "realm": "node"
+      }
     },
-    "states": ["state:hello.greeting@1"],
+    "states": [
+      "state:hello.greeting@1"
+    ],
     "surfaces": []
   },
-  "permissions": ["dom:write"],
+  "permissions": [
+    "dom:write"
+  ],
   "contributes": {
-    "topbar.units": [{ "id": "hello-badge", "order": 90 }],
-    "topbar.popovers": [{ "id": "hello-popover", "anchorId": "hello-badge" }],
-    "commands": [
-      { "id": "hello.greet", "title": { "zh-CN": "发送示例问候", "en": "Run Sample Greeting" } }
+    "topbar.units": [
+      {
+        "id": "hello-badge",
+        "order": 90
+      }
     ],
-    "settings": { "schema": "./settings.schema.json" },
+    "topbar.popovers": [
+      {
+        "id": "hello-popover",
+        "anchorId": "hello-badge"
+      }
+    ],
+    "commands": [
+      {
+        "id": "hello.greet",
+        "title": {
+          "zh-CN": "发送示例问候",
+          "en": "Run Sample Greeting"
+        }
+      }
+    ],
+    "settings": {
+      "schema": "./settings.schema.json"
+    },
     "locales": "./locales"
   }
 }

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "agy-daddy.cli",
   "publisher": "agy-daddy",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "license": "MIT",
   "displayName": {
     "zh-CN": "CLI 终端启动器",
@@ -19,17 +19,27 @@
   "main": "./src/node.js",
   "renderer": "./src/renderer.js",
   "world": "isolated",
-  "activationEvents": ["onStartup"],
+  "activationEvents": [
+    "onStartup"
+  ],
   "requires": {
-    "anchors": ["topbar.rightCluster"]
+    "anchors": [
+      "topbar.rightCluster"
+    ]
   },
   "provides": {
     "services": {
-      "cli": { "version": "1.0.0", "realm": "node" }
+      "cli": {
+        "version": "1.0.0",
+        "realm": "node"
+      }
     }
   },
   "consumes": {
-    "proxy": { "version": "^1.0.0", "optional": true }
+    "proxy": {
+      "version": "^1.0.0",
+      "optional": true
+    }
   },
   "permissions": [
     "dom:write",
@@ -39,10 +49,23 @@
     "rpc:read"
   ],
   "contributes": {
-    "topbar.units": [{ "id": "cli", "order": 40 }],
-    "settings": { "schema": "./settings.schema.json" },
+    "topbar.units": [
+      {
+        "id": "cli",
+        "order": 40
+      }
+    ],
+    "settings": {
+      "schema": "./settings.schema.json"
+    },
     "commands": [
-      { "id": "cli.launch", "title": { "zh-CN": "在新终端启动 CLI", "en": "Launch CLI in terminal" } }
+      {
+        "id": "cli.launch",
+        "title": {
+          "zh-CN": "在新终端启动 CLI",
+          "en": "Launch CLI in terminal"
+        }
+      }
     ],
     "locales": "./locales"
   }

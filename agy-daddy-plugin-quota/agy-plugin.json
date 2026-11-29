@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "agy-daddy.quota",
   "publisher": "agy-daddy",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "license": "MIT",
   "displayName": {
     "zh-CN": "额度监控",
@@ -19,18 +19,30 @@
   "main": "./src/node.js",
   "renderer": "./src/renderer.js",
   "world": "isolated",
-  "activationEvents": ["onStartup"],
+  "activationEvents": [
+    "onStartup"
+  ],
   "requires": {
-    "anchors": ["topbar.rightCluster"]
+    "anchors": [
+      "topbar.rightCluster"
+    ]
   },
   "provides": {
     "services": {
-      "quota": { "version": "1.0.0", "realm": "node" }
+      "quota": {
+        "version": "1.0.0",
+        "realm": "node"
+      }
     },
-    "states": ["state:quota.snapshot@1"]
+    "states": [
+      "state:quota.snapshot@1"
+    ]
   },
   "consumes": {
-    "subscription": { "version": "^1.0.0", "optional": true }
+    "subscription": {
+      "version": "^1.0.0",
+      "optional": true
+    }
   },
   "permissions": [
     "dom:write",
@@ -39,10 +51,27 @@
     "native:install"
   ],
   "contributes": {
-    "topbar.units": [{ "id": "quota", "order": 30 }],
-    "topbar.popovers": [{ "id": "quota-panel", "anchorId": "quota" }],
-    "settings": { "schema": "./settings.schema.json" },
-    "remote.panels": [{ "id": "quota", "service": "quota" }],
+    "topbar.units": [
+      {
+        "id": "quota",
+        "order": 30
+      }
+    ],
+    "topbar.popovers": [
+      {
+        "id": "quota-panel",
+        "anchorId": "quota"
+      }
+    ],
+    "settings": {
+      "schema": "./settings.schema.json"
+    },
+    "remote.panels": [
+      {
+        "id": "quota",
+        "service": "quota"
+      }
+    ],
     "native": {
       "mcp": "./native/mcp.json"
     },

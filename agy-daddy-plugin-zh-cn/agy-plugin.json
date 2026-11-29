@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "agy-daddy.zh-cn",
   "publisher": "agy-daddy",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "license": "MIT",
   "displayName": {
     "zh-CN": "客户端多语言",
@@ -35,15 +35,24 @@
   "main": "./src/node.js",
   "renderer": "./src/renderer.js",
   "world": "isolated",
-  "activationEvents": ["onStartup"],
+  "activationEvents": [
+    "onStartup"
+  ],
   "requires": {
-    "anchors": ["sidebar.conversationRows"]
+    "anchors": [
+      "sidebar.conversationRows"
+    ]
   },
   "provides": {
     "services": {
-      "zh-cn": { "version": "1.0.0", "realm": "node" }
+      "zh-cn": {
+        "version": "1.0.0",
+        "realm": "node"
+      }
     },
-    "states": ["state:zh-cn.lang@1"]
+    "states": [
+      "state:zh-cn.lang@1"
+    ]
   },
   "permissions": [
     "dom:read",
@@ -54,7 +63,9 @@
     "net:outbound:*"
   ],
   "contributes": {
-    "settings": { "schema": "./settings.schema.json" },
+    "settings": {
+      "schema": "./settings.schema.json"
+    },
     "commands": [
       {
         "id": "zh-cn.toggle-lang",

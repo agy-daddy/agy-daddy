@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "agy-daddy.context",
   "publisher": "agy-daddy",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "license": "MIT",
   "displayName": {
     "zh-CN": "上下文与实时速度",
@@ -19,20 +19,40 @@
   "main": "./src/node.js",
   "renderer": "./src/renderer.js",
   "world": "isolated",
-  "activationEvents": ["onStartup"],
+  "activationEvents": [
+    "onStartup"
+  ],
   "requires": {
-    "anchors": ["topbar.rightCluster", "composer.root"]
+    "anchors": [
+      "topbar.rightCluster",
+      "composer.root"
+    ]
   },
   "provides": {
     "services": {
-      "context": { "version": "1.0.0", "realm": "node" },
-      "context-ui": { "version": "1.0.0", "realm": "page-isolated" }
+      "context": {
+        "version": "1.0.0",
+        "realm": "node"
+      },
+      "context-ui": {
+        "version": "1.0.0",
+        "realm": "page-isolated"
+      }
     },
-    "events": ["telemetry:generator-calls@1", "context:auto-compact-triggered@1"],
-    "states": ["state:context.snapshot@1", "state:context.live@1"]
+    "events": [
+      "telemetry:generator-calls@1",
+      "context:auto-compact-triggered@1"
+    ],
+    "states": [
+      "state:context.snapshot@1",
+      "state:context.live@1"
+    ]
   },
   "consumes": {
-    "usage": { "version": "^1.0.0", "optional": true }
+    "usage": {
+      "version": "^1.0.0",
+      "optional": true
+    }
   },
   "permissions": [
     "dom:read",
@@ -43,16 +63,41 @@
     "native:install"
   ],
   "contributes": {
-    "topbar.units": [{ "id": "ring", "order": 10 }],
-    "topbar.popovers": [{ "id": "context-panel", "anchorId": "ring" }],
-    "settings": { "schema": "./settings.schema.json" },
-    "remote.panels": [{ "id": "context", "service": "context" }],
+    "topbar.units": [
+      {
+        "id": "ring",
+        "order": 10
+      }
+    ],
+    "topbar.popovers": [
+      {
+        "id": "context-panel",
+        "anchorId": "ring"
+      }
+    ],
+    "settings": {
+      "schema": "./settings.schema.json"
+    },
+    "remote.panels": [
+      {
+        "id": "context",
+        "service": "context"
+      }
+    ],
     "commands": [
-      { "id": "context.rescan", "title": { "zh-CN": "重新扫描会话", "en": "Rescan session" } }
+      {
+        "id": "context.rescan",
+        "title": {
+          "zh-CN": "重新扫描会话",
+          "en": "Rescan session"
+        }
+      }
     ],
     "native": {
       "mcp": "./native/mcp.json",
-      "skills": ["./native/skills"]
+      "skills": [
+        "./native/skills"
+      ]
     },
     "locales": "./locales"
   }

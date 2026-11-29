@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "agy-daddy.usage",
   "publisher": "agy-daddy",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "license": "MIT",
   "displayName": {
     "zh-CN": "用量胶囊与面板",
@@ -19,19 +19,34 @@
   "main": "./src/node.js",
   "renderer": "./src/renderer.js",
   "world": "isolated",
-  "activationEvents": ["onStartup"],
+  "activationEvents": [
+    "onStartup"
+  ],
   "requires": {
-    "anchors": ["topbar.rightCluster"]
+    "anchors": [
+      "topbar.rightCluster"
+    ]
   },
   "provides": {
     "services": {
-      "usage": { "version": "1.0.0", "realm": "node" },
-      "subscription": { "version": "1.0.0", "realm": "node" }
+      "usage": {
+        "version": "1.0.0",
+        "realm": "node"
+      },
+      "subscription": {
+        "version": "1.0.0",
+        "realm": "node"
+      }
     },
-    "states": ["state:usage.summary@1"]
+    "states": [
+      "state:usage.summary@1"
+    ]
   },
   "consumes": {
-    "context": { "version": "^1.0.0", "optional": true }
+    "context": {
+      "version": "^1.0.0",
+      "optional": true
+    }
   },
   "permissions": [
     "dom:write",
@@ -41,10 +56,27 @@
     "native:install"
   ],
   "contributes": {
-    "topbar.units": [{ "id": "tokens", "order": 20 }],
-    "topbar.popovers": [{ "id": "usage-panel", "anchorId": "tokens" }],
-    "settings": { "schema": "./settings.schema.json" },
-    "remote.panels": [{ "id": "usage", "service": "usage" }],
+    "topbar.units": [
+      {
+        "id": "tokens",
+        "order": 20
+      }
+    ],
+    "topbar.popovers": [
+      {
+        "id": "usage-panel",
+        "anchorId": "tokens"
+      }
+    ],
+    "settings": {
+      "schema": "./settings.schema.json"
+    },
+    "remote.panels": [
+      {
+        "id": "usage",
+        "service": "usage"
+      }
+    ],
     "native": {
       "mcp": "./native/mcp.json"
     },

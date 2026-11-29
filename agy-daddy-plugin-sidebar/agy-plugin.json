@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "agy-daddy.sidebar",
   "publisher": "agy-daddy",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "license": "MIT",
   "displayName": {
     "zh-CN": "侧边栏与多工作区增强",
@@ -19,20 +19,38 @@
   "main": "./src/node.js",
   "renderer": "./src/renderer.js",
   "world": "isolated",
-  "activationEvents": ["onStartup"],
+  "activationEvents": [
+    "onStartup"
+  ],
   "requires": {
-    "anchors": ["sidebar.root"]
+    "anchors": [
+      "sidebar.root"
+    ]
   },
   "provides": {
     "services": {
-      "sidebar": { "version": "1.0.0", "realm": "page-isolated" },
-      "sidebar-node": { "version": "1.0.0", "realm": "node" }
+      "sidebar": {
+        "version": "1.0.0",
+        "realm": "page-isolated"
+      },
+      "sidebar-node": {
+        "version": "1.0.0",
+        "realm": "node"
+      }
     },
-    "events": ["sidebar:view-mode-changed@1"],
-    "states": ["state:sidebar.health@1", "state:sidebar.visible-sessions@1"]
+    "events": [
+      "sidebar:view-mode-changed@1"
+    ],
+    "states": [
+      "state:sidebar.health@1",
+      "state:sidebar.visible-sessions@1"
+    ]
   },
   "consumes": {
-    "web-harness": { "version": "^1.0.0", "optional": true }
+    "web-harness": {
+      "version": "^1.0.0",
+      "optional": true
+    }
   },
   "permissions": [
     "dom:read",
@@ -44,12 +62,37 @@
     "process:spawn"
   ],
   "contributes": {
-    "topbar.units": [{ "id": "sidebar-toggle", "order": 18 }],
-    "settings": { "schema": "./settings.schema.json" },
+    "topbar.units": [
+      {
+        "id": "sidebar-toggle",
+        "order": 18
+      }
+    ],
+    "settings": {
+      "schema": "./settings.schema.json"
+    },
     "commands": [
-      { "id": "sidebar.toggle-view", "title": { "zh-CN": "切换增强/原生侧边栏视图", "en": "Toggle Enhanced / Native Sidebar View" } },
-      { "id": "sidebar.refresh-worktrees", "title": { "zh-CN": "刷新 Git Worktree 列表", "en": "Refresh Git Worktrees" } },
-      { "id": "sidebar.create-group", "title": { "zh-CN": "新建侧边栏项目分组", "en": "Create Sidebar Project Group" } }
+      {
+        "id": "sidebar.toggle-view",
+        "title": {
+          "zh-CN": "切换增强/原生侧边栏视图",
+          "en": "Toggle Enhanced / Native Sidebar View"
+        }
+      },
+      {
+        "id": "sidebar.refresh-worktrees",
+        "title": {
+          "zh-CN": "刷新 Git Worktree 列表",
+          "en": "Refresh Git Worktrees"
+        }
+      },
+      {
+        "id": "sidebar.create-group",
+        "title": {
+          "zh-CN": "新建侧边栏项目分组",
+          "en": "Create Sidebar Project Group"
+        }
+      }
     ],
     "locales": "./locales"
   }

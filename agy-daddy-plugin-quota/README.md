@@ -1,22 +1,29 @@
 # @agy-daddy/plugin-quota
 
-Agy-Daddy 官方 Layer 3 额度监测插件：Gemini / Claude-3P / Argon / Carbon 配额共享池监控与 5 小时/周重置倒计时。
+> **⚠️ 风险提示与免责声明**  
+> **非官方插件，依赖本地未公开接口与运行时注入，可能随客户端更新失效或受服务条款政策变化影响。** 本插件仅供个人本地状态监测使用，请勿用于高频探测或滥用场景。
+
+Agy-Daddy Layer 3 额度监测插件：Gemini / Claude-3P / Argon / Carbon 配额共享池监控与 5 小时/周重置倒计时。
 
 - **npm 包名**：`@agy-daddy/plugin-quota`
 - **Layer 层级**：Layer 3（配额与模型状态监控层）
-- **信任等级**：官方 `T0`（声明 `dom:write`、`rpc:read`、`bridge:route`、`native:install` 权限）
+- **信任等级**：社区扩展（声明 `dom:write`、`rpc:read`、`bridge:route`、`native:install` 权限）
 - **适用场景**：多模型配额实时剩余比例监测、用尽告警与倒计时提醒。
 
 ---
 
-## 核心功能与安全默认值
+## 核心功能与安全防护策略
 
+- **非官方与未公开接口声明**：严格依赖本地客户端未公开 RPC 接口与运行时注入，具备完善的降级保护机制。
 - **共享池配额精准监测**：严格遵循 Protobuf `codeium_quota_info` 与 `quota_summary_bucket` 缺省语义，绝不将未知或空字段误判为配额耗尽。
 - **顶栏倒计时与变色规则**：顶栏展示剩余比例，支持 5 小时滑动窗口与每周重置倒计时双模式，并支持自定义阶梯颜色预警规则。
 - **弱依赖与独立运行**：软消费可选 `subscription.getUltraSubTier()` 补充套餐级别，在独立安装未安装 usage 插件时亦可无报错健壮运行。
-- **安全默认值**：
-  - `pollIntervalMs: 60000`：默认 60 秒轮询，避免频繁请求造成系统负担；
-  - 默认告警阶梯：剩余 <= 15% 红色警告，剩余 <= 35% 橙色警告。
+- **安全防护与频控策略**：
+  - **优先被动采集**：优先读取本地已有状态快照与官方前端同步数据，避免高频构造带 CSRF 凭据的主动探测请求；
+  - **收紧轮询下限**：`pollIntervalMs` 默认 `60000ms`（60 秒），强制最小下限提升至 `>= 30000ms`（30 秒），防止配置过低间隔对本地或远端造成压力；
+  - **窗口隐藏与空闲暂停**：在客户端窗口隐藏（`document.visibilityState === 'hidden'`）或用户空闲时自动暂停轮询，切回活跃窗口时再按需恢复；
+  - **403/429 立即退避**：当底层接口返回 `HTTP 403` 或 `HTTP 429` 响应时，立即停止重试并进入退避熔断保护，防止持续请求导致更严厉的限制。
+  - **默认告警阶梯**：剩余 <= 15% 红色警告，剩余 <= 35% 橙色警告。
 
 ---
 
@@ -43,7 +50,7 @@ agy-daddy plugin install npm:@agy-daddy/plugin-quota
 
 | Key | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `pollIntervalMs` | `number` | `60000` | 配额自动刷新间隔：后台定期轮询最新配额状态的时间周期（毫秒，10000-600000） |
+| `pollIntervalMs` | `number` | `60000` | 配额自动刷新间隔：后台定期拉取/轮询最新配额状态的时间周期（毫秒，支持范围 30000–300000，强制最小下限 >= 30000ms，窗口隐藏/空闲时自动暂停） |
 | `topbarCountdownMode` | `enum` | `"both"` | 顶栏附带最近重置倒计时：可选 `both`（同时显示 5h 与周重置）、`fiveHours`（仅 5 小时）、`weekly`（仅每周重置）、`none`（隐藏倒计时） |
 | `quotaDisplayMode` | `enum` | `"remaining"` | 额度显示方式：`remaining`（显示剩余百分比）或 `used`（显示已消耗百分比） |
 | `capsuleColorRules` | `list` | `["any:remaining<=15:#ef4444","any:remaining<=35:#f59e0b"]` | 胶囊颜色规则：配置当配额比例触碰指定阈值时的色彩表现规则（如任意模型剩余不足 15% 标红） |

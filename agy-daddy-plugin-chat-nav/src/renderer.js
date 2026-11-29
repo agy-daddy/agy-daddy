@@ -1589,8 +1589,21 @@ async function mount(ctx, options = {}) {
     return true;
   }
 
+  function isGroupFileRowWithoutViewerLabel(headerEl) {
+    if (!headerEl) return false;
+    const rawClass = typeof headerEl.className === 'string'
+      ? headerEl.className
+      : String(headerEl.getAttribute?.('class') || '');
+    const hasFileRowClass = Boolean(headerEl.classList?.contains?.('group/file-row'))
+      || rawClass.split(/\s+/).includes('group/file-row');
+    if (!hasFileRowClass) return false;
+    const ariaLabel = String(headerEl.getAttribute?.('aria-label') || '').trim();
+    return !(/^file viewer header$/i.test(ariaLabel) || ariaLabel === '文件查看器标题栏');
+  }
+
   function attachFileEditorControl(headerEl) {
     if (!settings.enableInlineFileEditor || !headerEl || !doc?.createElement) return;
+    if (isGroupFileRowWithoutViewerLabel(headerEl)) return;
     if (headerEl.querySelector?.('#agy-file-editor-controls')) return;
     editorControlEl = doc.createElement('button');
     editorControlEl.type = 'button';

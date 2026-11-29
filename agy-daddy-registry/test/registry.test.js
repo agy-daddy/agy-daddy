@@ -18,6 +18,9 @@ test('registry: Antigravity 2.32/2.33 x 15 锚点兼容矩阵与 anchors.json �
   for (const row of res.matrix) {
     assert.equal(row.anchorsMatched, 15);
   }
+  const anchorsReg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'anchors.json'), 'utf8'));
+  const fileViewerSelectors = anchorsReg.anchors['fileViewer.header']?.versions?.[0]?.selectors || [];
+  assert.equal(fileViewerSelectors.includes('.group\\/file-row'), false, 'fileViewer.header must not match .group/file-row list items');
 });
 
 test('registry: 15 插件完整性 SHA-512（含 agy-daddy.theme、hubo1989.design、agy-daddy.pet、agy-daddy.sidebar 与 agy-daddy.viewer）与 Antigravity 2.32/2.33 x 15 锚点兼容矩阵', () => {

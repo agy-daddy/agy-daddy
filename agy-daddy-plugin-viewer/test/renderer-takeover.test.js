@@ -20,7 +20,11 @@ const {
 
 const { VIEWER_HEADER_STYLES, VIEWER_STAGE_STYLES, VIEWER_DRAWER_STYLES } = require('../src/styles');
 const { createTranslator } = require('../src/i18n');
-const { shouldAutoTakeover } = require('../src/ui/takeover-controller');
+const {
+  shouldAutoTakeover,
+  isElementVisiblyActive,
+  isValidFileViewerHeader
+} = require('../src/ui/takeover-controller');
 const { mountMediaViewer, downsampleAudioBuffer } = require('../src/ui/media-viewer');
 const { mountCsvViewer } = require('../src/ui/csv-viewer');
 const { mountSvgViewer } = require('../src/ui/svg-viewer');
@@ -643,6 +647,147 @@ test('CSV Viewer empty-state regression: zero-hit search and zero-data-row CSV r
     } finally {
       globalThis.fetch = origFetch;
     }
+
+    await harness.unloadPlugin('agy-daddy.viewer');
+    harness.assertCleanDispose('agy-daddy.viewer');
+  } finally {
+    await harness.cleanup();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('session-switch & false-positive anchor regression: does not auto-open CSV on .group/file-row, hidden header, or residual override state', async () => {
+  const tmpDir = realPath(fs.mkdtempSync(path.join(os.tmpdir(), 'agy-viewer-session-guard-')));
+  const smallCsv = path.join(tmpDir, 'acceptance.csv');
+  const largeCsv = path.join(tmpDir, 'large-acceptance.csv');
+  fs.writeFileSync(smallCsv, 'id,status\n1,ok\n', 'utf8');
+  const largeRows = ['id,status'];
+  for (let i = 1; i <= 2100; i++) largeRows.push(`${i},ok`);
+  fs.writeFileSync(largeCsv, largeRows.join('\n'), 'utf8');
+
+  // 1. shouldAutoTakeover rejects missing bodyEl and full-length previews that happen to contain "truncated"
+  assert.equal(shouldAutoTakeover({
+    inspectRes: { authorized: true, exists: true, category: 'font', size: 1024 },
+    bodyEl: null,
+    settings: { enabled: true, officialFirstDeferral: true, enableFontViewer: true, fontAutoTakeover: true },
+    manualOverride: null
+  }), false);
+  assert.equal(shouldAutoTakeover({
+    inspectRes: { authorized: true, exists: true, category: 'csv', size: 1024, estimatedLines: 10 },
+    bodyEl: { textContent: `${'a,b\n'.repeat(140)}1,truncated\n` },
+    settings: { enabled: true, officialFirstDeferral: true, enableCsvViewer: true, csvThresholdMB: 1, csvThresholdLines: 2000 },
+    manualOverride: null
+  }), false);
+
+  // 2. .group/file-row list item must never match fileViewer.header or trigger CSV takeover on session open
+  const doc = createMockDocument([]);
+  doc.documentElement.setAttribute('lang', 'zh-CN');
+
+  const fileList = createMockElement('div', doc);
+  const fileRow = createMockElement('div', doc);
+  fileRow.className = 'flex items-center group/file-row';
+  fileRow.setAttribute('data-file-path', largeCsv);
+  const nextRow = createMockElement('div', doc);
+  nextRow.className = 'flex items-center group/file-row';
+  nextRow.textContent = 'other.md';
+  fileList.appendChild(fileRow);
+  fileList.appendChild(nextRow);
+  doc.body.appendChild(fileList);
+
+  assert.equal(isValidFileViewerHeader(fileRow, doc), false);
+
+  // Even when a stale custom anchors registry still contains .group/file-row, controller must reject it
+  const staleAnchorsRegistry = {
+    schemaVersion: 1,
+    anchors: {
+      'fileViewer.header': {
+        versions: [{
+          range: '>=2.0.0',
+          selectors: ['[aria-label="File Viewer header"]', '[aria-label="文件查看器标题栏"]', '.group\\/file-row']
+        }]
+      }
+    }
+  };
+
+  const harness = createMockHostHarness({
+    document: doc,
+    anchorsRegistry: staleAnchorsRegistry,
+    fetch: createChromiumLikeFetch('https://127.0.0.1:51410'),
+    onRpc: async (method) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            c1: { workspaces: [{ workspaceFolderAbsoluteUri: url.pathToFileURL(tmpDir).href }] }
+          }
+        };
+      }
+      return { ok: true };
+    }
+  });
+
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR, { trustLevel: 'T0' });
+
+    let viewerSvc = null;
+    await harness.rendererHost.mountPlugin('test.viewer.guard', {
+      mount(ctx) {
+        viewerSvc = ctx.services.get('viewer');
+      }
+    });
+
+    await viewerSvc.inspectCurrent();
+    let state = await viewerSvc.getState();
+    assert.equal(state.hasHeader, false);
+    assert.equal(state.activeMode, 'native');
+    assert.equal(doc.getElementById('agy-viewer-stage-host'), null);
+    assert.equal(fileRow.querySelector('#agy-viewer-header-host'), null);
+
+    // 3. Real hidden File Viewer header must not auto-open; hiding an active viewer clears residual 'omni' override
+    const panel = createMockElement('div', doc);
+    const header = createMockElement('div', doc);
+    header.setAttribute('aria-label', '文件查看器标题栏');
+    header.setAttribute('data-file-path', smallCsv);
+    const body = createMockElement('div', doc);
+    body.setAttribute('data-testid', 'native-file-body');
+    body.textContent = 'id,status\n1,ok\n';
+    panel.appendChild(header);
+    panel.appendChild(body);
+    panel.style.setProperty('display', 'none');
+    doc.body.appendChild(panel);
+
+    assert.equal(isElementVisiblyActive(header, doc), false);
+    await viewerSvc.inspectCurrent();
+    state = await viewerSvc.getState();
+    assert.equal(state.hasHeader, false);
+    assert.equal(doc.getElementById('agy-viewer-stage-host'), null);
+
+    // User opens the File Viewer explicitly and manually switches to Omni for small acceptance.csv
+    panel.style.setProperty('display', 'flex');
+    await viewerSvc.inspectCurrent();
+    state = await viewerSvc.getState();
+    assert.equal(state.hasHeader, true);
+    assert.equal(state.activeMode, 'native');
+
+    await viewerSvc.switchToOmni();
+    await waitFor(async () => (await viewerSvc.getState()).activeMode === 'omni');
+    assert.ok(doc.getElementById('agy-viewer-stage-host'));
+
+    // Switching sessions hides the panel -> viewer cleans up stage and clears residual manual 'omni' override
+    panel.style.setProperty('display', 'none');
+    await viewerSvc.inspectCurrent();
+    state = await viewerSvc.getState();
+    assert.equal(state.activeMode, 'native');
+    assert.equal(doc.getElementById('agy-viewer-stage-host'), null);
+
+    // When panel later becomes visible again on small acceptance.csv, it must stay native (no residual auto-open)
+    panel.style.setProperty('display', 'flex');
+    await viewerSvc.inspectCurrent();
+    state = await viewerSvc.getState();
+    assert.equal(state.activeMode, 'native');
+    assert.equal(state.override, null);
+    assert.equal(doc.getElementById('agy-viewer-stage-host'), null);
 
     await harness.unloadPlugin('agy-daddy.viewer');
     harness.assertCleanDispose('agy-daddy.viewer');

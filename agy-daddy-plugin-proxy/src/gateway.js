@@ -497,9 +497,20 @@ class LocalProxyGateway {
 
   async handleConnect(req, clientSocket, head) {
     this.stats.totalConnects++;
+    let tunnelSocket = null;
+    const tearDown = () => {
+      if (clientSocket && !clientSocket.destroyed) clientSocket.destroy();
+      if (tunnelSocket && !tunnelSocket.destroyed) tunnelSocket.destroy();
+    };
+    clientSocket.on('error', tearDown);
+
     const parsedTarget = parseAuthority(req.url, 443);
     if (!parsedTarget) {
-      clientSocket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+      if (!clientSocket.destroyed && clientSocket.writable) {
+        clientSocket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+      } else {
+        tearDown();
+      }
       return;
     }
 
@@ -509,7 +520,11 @@ class LocalProxyGateway {
     } catch (err) {
       this.stats.errorCount++;
       this.stats.lastError = err.message;
-      clientSocket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+      if (!clientSocket.destroyed && clientSocket.writable) {
+        clientSocket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+      } else {
+        tearDown();
+      }
       return;
     }
 
@@ -517,21 +532,27 @@ class LocalProxyGateway {
     if (route.type === 'direct') this.stats.directCount++;
     else this.stats.upstreamCount++;
 
-    let tunnelSocket;
+    if (clientSocket.destroyed) {
+      return;
+    }
+
     try {
       tunnelSocket = await this.openTunnelSocket(parsedTarget, route);
       this.trackSocket(tunnelSocket);
+      tunnelSocket.on('error', tearDown);
     } catch (err) {
       this.stats.errorCount++;
       this.stats.lastError = err.message;
-      if (!clientSocket.destroyed) {
+      if (!clientSocket.destroyed && clientSocket.writable) {
         clientSocket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+      } else {
+        tearDown();
       }
       return;
     }
 
-    if (clientSocket.destroyed) {
-      tunnelSocket.destroy();
+    if (clientSocket.destroyed || !clientSocket.writable) {
+      tearDown();
       return;
     }
 
@@ -540,12 +561,6 @@ class LocalProxyGateway {
       tunnelSocket.write(head);
     }
 
-    const tearDown = () => {
-      if (!clientSocket.destroyed) clientSocket.destroy();
-      if (!tunnelSocket.destroyed) tunnelSocket.destroy();
-    };
-    clientSocket.on('error', tearDown);
-    tunnelSocket.on('error', tearDown);
     tunnelSocket.pipe(clientSocket);
     clientSocket.pipe(tunnelSocket);
   }
@@ -555,6 +570,18 @@ class LocalProxyGateway {
     const listenPort = Number.isInteger(Number(port)) ? Number(port) : DEFAULT_GATEWAY_PORT;
     const srv = http.createServer((req, res) => this.handleHttpRequest(req, res));
     srv.on('connection', (sock) => this.trackSocket(sock));
+    srv.on('clientError', (err, socket) => {
+      if (!socket || socket.destroyed) return;
+      if (err?.code === 'ECONNRESET' || err?.code === 'EPIPE' || !socket.writable) {
+        try { socket.destroy(); } catch {}
+        return;
+      }
+      try {
+        socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+      } catch {
+        try { socket.destroy(); } catch {}
+      }
+    });
     srv.on('connect', (req, sock, head) => {
       void this.handleConnect(req, sock, head);
     });

@@ -953,3 +953,71 @@ test('buildIsolatedWorldPluginScript: 跨世界生命周期事件清理旧实例
     clear2();
   }
 });
+
+test('CdpClient: 连接后 ws error 持久化监听不崩溃，且 Runtime.enable 超时支持安全重试', async () => {
+  const { EventEmitter } = require('node:events');
+  const { CdpClient } = require('../src/core/cdp');
+
+  // 1. 连接建立后 ws 触发 error 事件（无外部 client.on('error') 监听时也不应未捕获崩溃）
+  let activeWs = null;
+  class MockErrorAfterOpenWs extends EventEmitter {
+    constructor() {
+      super();
+      activeWs = this;
+      this.closedCount = 0;
+      setImmediate(() => this.emit('open'));
+    }
+    addEventListener(type, fn) { this.on(type, fn); }
+    removeEventListener(type, fn) { this.off(type, fn); }
+    send(raw) {
+      const msg = JSON.parse(raw);
+      if (msg.method === 'Runtime.enable' || msg.method === 'Page.enable') {
+        setImmediate(() => this.emit('message', { data: JSON.stringify({ id: msg.id, result: {} }) }));
+      }
+      // 故意不回复 Runtime.evaluate 以验证 error 时能立即 reject pending
+    }
+    close() {
+      this.closedCount++;
+      this.emit('close');
+    }
+  }
+
+  const client = new CdpClient('ws://127.0.0.1:1/devtools/page/1', { WebSocket: MockErrorAfterOpenWs, timeoutMs: 2000 });
+  let clientCloseEvents = 0;
+  client.on('close', () => { clientCloseEvents++; });
+  await client.connect();
+  await client.enable();
+
+  const pendingEval = client.evaluate('1 + 1');
+  activeWs.emit('error', Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }));
+  await assert.rejects(pendingEval, /ECONNRESET/);
+  assert.equal(client.lastError, 'read ECONNRESET');
+  assert.equal(clientCloseEvents, 1);
+  assert.equal(activeWs.closedCount, 1);
+
+  // 2. Runtime.enable 首次超时时安全重试并在第 2 次成功
+  let runtimeEnableAttempts = 0;
+  class MockRetryEnableWs extends EventEmitter {
+    constructor() {
+      super();
+      setImmediate(() => this.emit('open'));
+    }
+    addEventListener(type, fn) { this.on(type, fn); }
+    removeEventListener(type, fn) { this.off(type, fn); }
+    send(raw) {
+      const msg = JSON.parse(raw);
+      if (msg.method === 'Runtime.enable') {
+        runtimeEnableAttempts++;
+        if (runtimeEnableAttempts === 1) return; // 首次丢包模拟启动重负载超时
+      }
+      setImmediate(() => this.emit('message', { data: JSON.stringify({ id: msg.id, result: {} }) }));
+    }
+    close() { this.emit('close'); }
+  }
+
+  const retryClient = new CdpClient('ws://127.0.0.1:1/devtools/page/2', { WebSocket: MockRetryEnableWs, timeoutMs: 40 });
+  await retryClient.connect();
+  await retryClient.enable({ retryDelayMs: 10 });
+  assert.equal(runtimeEnableAttempts, 2);
+  retryClient.close();
+});

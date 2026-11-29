@@ -7,7 +7,7 @@ const { getStateDir, isTestMode } = require('./paths');
 const { safeReadJsonSync, safeWriteJsonSync } = require('./storage');
 const { AgyDaddyDaemon, isPidAlive } = require('./daemon');
 const { TrayManager } = require('./tray-manager');
-const { createLiveWatchdog } = require('./live-watchdog');
+const { createLiveWatchdog, defaultSendSystemNotification } = require('./live-watchdog');
 const { FAULT_CHANGED, UPGRADE_TAKEOVER_FAILED } = require('./health-snapshot');
 const { registerStandaloneDiagnostics } = require('./diagnostics-page');
 const { inspectAntigravityHostProcess, resolveActiveCdpTarget } = require('./cdp');
@@ -40,33 +40,6 @@ function defaultOpenBrowserUrl(url) {
   }
 }
 
-function defaultSendSystemNotification(payload = {}, options = {}) {
-  const platform = options.platform || process.platform;
-  const spawnFn = options.spawnFn || spawn;
-  if (platform !== 'darwin') {
-    return { ok: false, skipped: true, reason: 'UNSUPPORTED_PLATFORM' };
-  }
-  const title = String(payload.title || 'Agy-Daddy Launcher');
-  const subtitle = String(payload.subtitle || '');
-  const message = String(payload.message || '');
-  try {
-    const child = spawnFn('osascript', [
-      '-e', 'on run argv',
-      '-e', 'display notification (item 1 of argv) with title (item 2 of argv) subtitle (item 3 of argv)',
-      '-e', 'end run',
-      message,
-      title,
-      subtitle
-    ], {
-      detached: true,
-      stdio: 'ignore'
-    });
-    if (typeof child?.unref === 'function') child.unref();
-    return { ok: true, via: 'osascript' };
-  } catch (err) {
-    return { ok: false, error: err?.message || String(err) };
-  }
-}
 
 function createLauncherController(options = {}) {
   const platform = options.platform || process.platform;
@@ -280,6 +253,11 @@ function createLauncherController(options = {}) {
       appPath,
       platform,
       env,
+      ...(typeof options.inspectHostProcess === 'function' ? { inspectHostProcess: options.inspectHostProcess } : {}),
+      ...(typeof options.resolveCdpTarget === 'function' ? { resolveCdpTarget: options.resolveCdpTarget } : {}),
+      ...(hasCustomNotifier ? { sendNotification: sendNotificationFn } : {}),
+      ...(options.spawnFn ? { spawnFn: options.spawnFn } : {}),
+      ...(options.notifyInTest ? { notifyInTest: true } : {}),
       ...(options.watchdogOptions || {})
     };
     if (typeof options.createWatchdog === 'function') {
@@ -407,7 +385,7 @@ function createLauncherController(options = {}) {
         if (!options.skipInject) {
           inject = await daemon.injectActiveTargets().catch((err) => ({ ok: false, error: err?.message || String(err) }));
         }
-        if (!isTestMode() && !options.disableWatchdog) {
+        if ((!isTestMode() || options.enableWatchdogInTest) && !options.disableWatchdog) {
           watchdog = buildWatchdog(daemon);
           watchdog.start();
         }
@@ -529,7 +507,7 @@ function createLauncherController(options = {}) {
       initialLaunch = await launchAntigravityEnhanced();
     }
 
-    if (!isTestMode() && !options.disableWatchdog) {
+    if ((!isTestMode() || options.enableWatchdogInTest) && !options.disableWatchdog) {
       watchdog = buildWatchdog(daemon);
       watchdog.start();
       if ((inject.targetsInjected || 0) === 0 && !options.launchAppOnStart) {
@@ -576,5 +554,6 @@ function createLauncherController(options = {}) {
 
 module.exports = {
   readLauncherLock,
+  defaultSendSystemNotification,
   createLauncherController
 };

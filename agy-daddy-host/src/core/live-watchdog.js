@@ -1,5 +1,7 @@
 'use strict';
 
+const { spawn } = require('child_process');
+const { isTestMode } = require('./paths');
 const { resolveActiveCdpTarget, inspectAntigravityHostProcess } = require('./cdp');
 const { isNewerVersion } = require('./health-snapshot');
 const {
@@ -11,6 +13,34 @@ const {
 const DEFAULT_INTERVAL_MS = 2000;
 const DEFAULT_FRESH_THRESHOLD_SEC = 25;
 const ERROR_LOG_THROTTLE_MS = 30000;
+
+function defaultSendSystemNotification(payload = {}, options = {}) {
+  const platform = options.platform || process.platform;
+  const spawnFn = options.spawnFn || spawn;
+  if (platform !== 'darwin') {
+    return { ok: false, skipped: true, reason: 'UNSUPPORTED_PLATFORM' };
+  }
+  const title = String(payload.title || 'Agy-Daddy Launcher');
+  const subtitle = String(payload.subtitle || '');
+  const message = String(payload.message || '');
+  try {
+    const child = spawnFn('osascript', [
+      '-e', 'on run argv',
+      '-e', 'display notification (item 1 of argv) with title (item 2 of argv) subtitle (item 3 of argv)',
+      '-e', 'end run',
+      message,
+      title,
+      subtitle
+    ], {
+      detached: true,
+      stdio: 'ignore'
+    });
+    if (typeof child?.unref === 'function') child.unref();
+    return { ok: true, via: 'osascript' };
+  } catch (err) {
+    return { ok: false, error: err?.message || String(err) };
+  }
+}
 
 function createLiveWatchdog(daemon, options = {}) {
   const intervalMs = Math.max(50, Number(options.intervalMs) || DEFAULT_INTERVAL_MS);
@@ -29,6 +59,9 @@ function createLiveWatchdog(daemon, options = {}) {
   const resolveCdpTarget = options.resolveCdpTarget || resolveActiveCdpTarget;
   const inspectHostProcess = options.inspectHostProcess || inspectAntigravityHostProcess;
   const relaunchFn = options.relaunchFn || relaunchAntigravityWithCdp;
+  const hasCustomNotifier = typeof (options.sendNotification || options.notifyFn) === 'function';
+  const sendNotificationFn = options.sendNotification || options.notifyFn ||
+    ((payload) => defaultSendSystemNotification(payload, { platform, spawnFn: options.spawnFn }));
   const now = options.now || (() => Date.now());
   const health = daemon?.health;
   const inspect = () => inspectHostProcess({ platform, env, appPath }) ||
@@ -154,23 +187,49 @@ function createLiveWatchdog(daemon, options = {}) {
     return { injectedCount, pluginsInjected, errors };
   }
 
+  function notifyBareHost(hostProc, detail) {
+    if (isTestMode() && !hasCustomNotifier && !options.notifyInTest) {
+      return { ok: true, skippedInTest: true };
+    }
+    const insideSession = detectInsideAntigravitySession(env);
+    const message = platform === 'darwin' && !insideSession && autoRelaunchEnabled
+      ? `检测到 Antigravity (PID ${hostProc.pid}) 未开启 CDP 调试端口，请按 ⌘Q 退出重开或在外部终端运行 agy-daddy restart。`
+      : detail;
+    const payload = {
+      pid: hostProc.pid,
+      version: hostProc.version ? String(hostProc.version) : null,
+      key: `bare-host:${hostProc.pid}`,
+      title: 'Agy-Daddy 无法加载插件底座',
+      subtitle: hostProc.version ? `Antigravity ${hostProc.version} (PID ${hostProc.pid})` : `Antigravity (PID ${hostProc.pid})`,
+      message
+    };
+    try {
+      const res = sendNotificationFn(payload);
+      if (res && typeof res.catch === 'function') {
+        res.catch(() => {});
+      }
+      return res;
+    } catch {
+      return { ok: false };
+    }
+  }
+
   function warnBareHost(hostProc) {
     if (!hostProc?.pid || warnedBarePids.has(hostProc.pid)) return;
     warnedBarePids.add(hostProc.pid);
 
+    let detail;
     if (detectInsideAntigravitySession(env)) {
-      warn(`⚠️ 检测到 Antigravity (PID ${hostProc.pid}) 未开启 CDP 调试端口；当前在 Antigravity 内部会话中，已阻止自动重启宿主，请在外部终端运行 agy-daddy restart。`);
-      return;
+      detail = `检测到 Antigravity (PID ${hostProc.pid}) 未开启 CDP 调试端口；当前在 Antigravity 内部会话中，已阻止自动重启宿主，请在外部终端运行 agy-daddy restart。`;
+    } else if (!autoRelaunchEnabled) {
+      detail = `检测到 Antigravity (PID ${hostProc.pid}) 未开启 CDP 调试端口（已禁用自动重启），请运行 agy-daddy restart 或以 --remote-debugging-port=0 启动。`;
+    } else if (platform !== 'darwin') {
+      detail = `检测到运行中的 Antigravity (PID ${hostProc.pid}) 未开启 CDP 调试端口（启动时已存在，为保护现场未自动重启）；关闭并重开 Antigravity 将自动补参注入，或在外部终端运行 agy-daddy restart。`;
+    } else {
+      detail = `检测到运行中的 Antigravity (PID ${hostProc.pid}) 未开启 CDP 调试端口（启动时已存在，为保护现场未自动重启）；按 ⌘Q 退出并重开 Antigravity 将自动补参注入，或在外部终端运行 agy-daddy restart。`;
     }
-    if (!autoRelaunchEnabled) {
-      warn(`⚠️ 检测到 Antigravity (PID ${hostProc.pid}) 未开启 CDP 调试端口（已禁用自动重启），请运行 agy-daddy restart 或以 --remote-debugging-port=0 启动。`);
-      return;
-    }
-    if (platform !== 'darwin') {
-      warn(`⚠️ 检测到运行中的 Antigravity (PID ${hostProc.pid}) 未开启 CDP 调试端口（启动时已存在，为保护现场未自动重启）；关闭并重开 Antigravity 将自动补参注入，或在外部终端运行 agy-daddy restart。`);
-      return;
-    }
-    warn(`⚠️ 检测到运行中的 Antigravity (PID ${hostProc.pid}) 未开启 CDP 调试端口（启动时已存在，为保护现场未自动重启）；按 ⌘Q 退出并重开 Antigravity 将自动补参注入，或在外部终端运行 agy-daddy restart。`);
+    warn(`⚠️ ${detail}`);
+    notifyBareHost(hostProc, detail);
   }
 
   async function tick() {
@@ -392,5 +451,6 @@ module.exports = {
   DEFAULT_INTERVAL_MS,
   DEFAULT_FRESH_THRESHOLD_SEC,
   ERROR_LOG_THROTTLE_MS,
+  defaultSendSystemNotification,
   createLiveWatchdog
 };

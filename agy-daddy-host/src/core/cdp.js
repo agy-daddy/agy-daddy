@@ -323,6 +323,7 @@ class CdpClient extends EventEmitter {
     this.seq = 0;
     this.pending = new Map();
     this.executionContexts = new Map();
+    this.lastError = null;
   }
 
   async connect() {
@@ -332,9 +333,53 @@ class CdpClient extends EventEmitter {
     }
     const ws = new this.WebSocketCtor(this.wsUrl);
     this.ws = ws;
+    let closeEmitted = false;
+
+    const rejectPending = (err) => {
+      for (const [, entry] of this.pending) {
+        clearTimeout(entry.timer);
+        entry.reject(err);
+      }
+      this.pending.clear();
+    };
+
+    const emitCloseOnce = (err) => {
+      rejectPending(err || new Error('CDP connection closed'));
+      if (closeEmitted) return;
+      closeEmitted = true;
+      this.emit('close');
+    };
+
+    const onSocketError = (err) => {
+      const error = err?.error instanceof Error
+        ? err.error
+        : (err instanceof Error ? err : new Error(err?.message || 'CDP WebSocket error'));
+      this.lastError = error.message;
+      rejectPending(error);
+      if (this.listenerCount('error') > 0) {
+        this.emit('error', error);
+      }
+      if (this.ws === ws) {
+        this.ws = null;
+      }
+      try { ws.close(); } catch {}
+      emitCloseOnce(error);
+    };
+
     await new Promise((resolve, reject) => {
-      const onOpen = () => { cleanup(); resolve(); };
-      const onErr = (err) => { cleanup(); reject(err?.error || new Error('CDP WebSocket connection failed')); };
+      const onOpen = () => {
+        ws.addEventListener('error', onSocketError);
+        cleanup();
+        resolve();
+      };
+      const onErr = (err) => {
+        cleanup();
+        if (this.ws === ws) {
+          this.ws = null;
+        }
+        try { ws.close(); } catch {}
+        reject(err?.error || new Error('CDP WebSocket connection failed'));
+      };
       const cleanup = () => {
         ws.removeEventListener('open', onOpen);
         ws.removeEventListener('error', onErr);
@@ -378,30 +423,65 @@ class CdpClient extends EventEmitter {
     });
 
     ws.addEventListener('close', () => {
-      for (const [, entry] of this.pending) {
-        clearTimeout(entry.timer);
-        entry.reject(new Error('CDP connection closed'));
+      if (this.ws === ws) {
+        this.ws = null;
       }
-      this.pending.clear();
-      this.emit('close');
+      emitCloseOnce(new Error('CDP connection closed'));
     });
   }
 
-  send(method, params = {}) {
+  send(method, params = {}, callOptions = {}) {
     if (!this.ws) return Promise.reject(new Error('CDP client not connected'));
+    const timeoutMs = Number(callOptions?.timeoutMs) > 0 ? Number(callOptions.timeoutMs) : this.timeoutMs;
     const id = ++this.seq;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`CDP ${method} timeout`));
-      }, this.timeoutMs);
+      }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
-      this.ws.send(JSON.stringify({ id, method, params }));
+      try {
+        this.ws.send(JSON.stringify({ id, method, params }));
+      } catch (err) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
     });
   }
 
-  async enable() {
-    await this.send('Runtime.enable', {});
+  async enable(options = {}) {
+    const maxAttempts = Number.isInteger(options.retries) && options.retries >= 0
+      ? options.retries + 1
+      : 2;
+    const defaultEnableTimeoutMs = this.timeoutMs >= 5000
+      ? Math.max(this.timeoutMs * 2, 12000)
+      : this.timeoutMs;
+    const enableTimeoutMs = Number(options.timeoutMs) > 0
+      ? Number(options.timeoutMs)
+      : defaultEnableTimeoutMs;
+    const retryDelayMs = Number(options.retryDelayMs) >= 0
+      ? Number(options.retryDelayMs)
+      : (this.timeoutMs >= 5000 ? 250 : 20);
+
+    let lastErr = null;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        await this.send('Runtime.enable', {}, { timeoutMs: enableTimeoutMs });
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+        const isTimeout = /timeout/i.test(err?.message || '');
+        const canRetry = attempt < maxAttempts && isTimeout && Boolean(this.ws);
+        if (!canRetry) throw err;
+        if (retryDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+        }
+        if (!this.ws) throw err;
+      }
+    }
+    if (lastErr) throw lastErr;
     try { await this.send('Page.enable', {}); } catch {}
   }
 

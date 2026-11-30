@@ -413,7 +413,8 @@ test('groups, non-empty delete confirm, collapse persistence, 600ms hover expand
     freshWtSessionRow.click();
     const guidanceEl = await waitFor(() => sr2.querySelector('[data-banner="cross-workspace"]'));
     assert.ok(guidanceEl, 'Cross-workspace guidance bar must appear honestly');
-    assert.match(guidanceEl.textContent, new RegExp(linkedWt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    const normalizedLinkedWt = linkedWt.replace(/\\/g, '/');
+    assert.match(guidanceEl.textContent.replace(/\\/g, '/'), new RegExp(normalizedLinkedWt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
     // /workspace/open-window simulated cleanly in test mode, blocks forbidden root
     const openOk = await callBridge2('/workspace/open-window', { path: linkedWt });

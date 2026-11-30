@@ -708,7 +708,7 @@ test('matchWorktreeByLongestPrefix uses canonicalKey without realpathSync and pr
     assert.equal(workspaceOrg.isForbiddenSystemRoot('/etc/passwd'), true);
     assert.equal(workspaceOrg.isForbiddenSystemRoot('/tmp/nonexistent-wt-check/sub'), false);
     const canonNonexistent = workspaceOrg.canonicalizePath('/tmp/nonexistent-wt-check/sub');
-    assert.ok(canonNonexistent.endsWith('/tmp/nonexistent-wt-check/sub'));
+    assert.ok(canonNonexistent.replace(/\\/g, '/').endsWith('/tmp/nonexistent-wt-check/sub'));
   } finally {
     fs.realpathSync = origRealpath;
     if (typeof origNative === 'function') {

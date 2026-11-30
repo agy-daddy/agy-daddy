@@ -10,7 +10,8 @@ const {
   normalizeBrandTitleMode,
   parseCustomRules,
   translateText,
-  isEnglishLabelPreserved
+  isEnglishLabelPreserved,
+  isProtectedPathOrCode
 } = require('./dictionary');
 const {
   THINKING_TRANSLATION_MODES,
@@ -248,6 +249,9 @@ async function activate(host, options = {}) {
       }
 
       if (targetLang !== 'en') {
+        if (isProtectedPathOrCode(raw)) {
+          return { ok: true, text: raw, source: 'protected', lang: targetLang };
+        }
         const parsedCustomRules = parseCustomRules(customRulesRaw);
         const rawLower = raw.toLowerCase();
         if (isEnglishLabelPreserved(raw, {

@@ -251,6 +251,11 @@ function isTranslatableConversationTitleText(text) {
   if (t.length < 2 || t.length > 200) return false;
   if (!/[A-Za-z]/.test(t)) return false;
   if (isBrandTitleText(t) || isProtectedPathOrCode(t)) return false;
+  if (/(?:file|https?|wss?):\/\//i.test(t)) return false;
+  if (!/\s/.test(t)) {
+    if (/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/.test(t)) return false;
+    if (/^[a-z0-9]+(?:[-_.][a-z0-9]+)+$/i.test(t)) return false;
+  }
   if (/^(?:~?\d+(?:\.\d+)?\s*(?:[smhdw]|ms|sec|min|hr|hrs|days?|hours?|minutes?|seconds?|files?|\/s)\s*)+(?:\s*ago)?$/i.test(t)) {
     return false;
   }

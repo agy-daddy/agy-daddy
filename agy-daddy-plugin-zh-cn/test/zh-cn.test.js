@@ -24,6 +24,7 @@ const {
   getDictionaryStats,
   isModelOptionLabel,
   isEnglishLabelPreserved,
+  isProtectedPathOrCode,
   parseCustomRules,
   translateText
 } = require('../src/dictionary');
@@ -778,6 +779,10 @@ test('回归：englishLabels=true 时模型/权限/Orchestrator/编辑器文本�
     assert.equal(isModelOptionLabel(nonModel), false, `expected non-model phrase: ${nonModel}`);
   }
 
+  for (const protectedRef of ['agy-daddy#100', 'agy-daddy/agy-daddy#101', '…/agy-daddy', '.../src/app.js']) {
+    assert.equal(isProtectedPathOrCode(protectedRef), true, `expected protected ref/path: ${protectedRef}`);
+  }
+
   const fetchCalls = [];
   const mockFetch = async (url) => {
     fetchCalls.push(String(url));
@@ -804,7 +809,9 @@ test('回归：englishLabels=true 时模型/权限/Orchestrator/编辑器文本�
     store.writeJson('zh-translation-cache.json', {
       'zh::Turbo': '涡轮',
       'zh::Orchestrator': '协调者',
-      'zh::Gemini 4 Neon High': '双子座 4 霓虹高'
+      'zh::Gemini 4 Neon High': '双子座 4 霓虹高',
+      'zh::agy-daddy#100': '大脑爸爸#100',
+      'zh::…/agy-daddy': '…/大脑爸爸'
     });
     store.writeJson('custom-conversation-titles.json', {
       'conv-main-1': '我的会话'
@@ -871,7 +878,19 @@ test('回归：englishLabels=true 时模型/权限/Orchestrator/编辑器文本�
     sidebarRow.setAttribute('data-cascade-id', 'conv-sb-1');
     const sidebarTitle = createMockElement('span', harness.mockDoc);
     sidebarTitle.textContent = 'Refactor sidebar sync';
+    const sidebarProjectSlug = createMockElement('span', harness.mockDoc);
+    sidebarProjectSlug.textContent = 'agy-daddy';
+    const sidebarTruncatedPath = createMockElement('span', harness.mockDoc);
+    sidebarTruncatedPath.textContent = '…/agy-daddy';
+    const sidebarPrRef = createMockElement('span', harness.mockDoc);
+    sidebarPrRef.textContent = 'agy-daddy#100';
+    const sidebarFileSlug = createMockElement('span', harness.mockDoc);
+    sidebarFileSlug.textContent = 'package.json';
     sidebarRow.appendChild(sidebarTitle);
+    sidebarRow.appendChild(sidebarProjectSlug);
+    sidebarRow.appendChild(sidebarTruncatedPath);
+    sidebarRow.appendChild(sidebarPrRef);
+    sidebarRow.appendChild(sidebarFileSlug);
     sidebarAside.appendChild(sidebarRow);
     harness.mockDoc.body.appendChild(sidebarAside);
 
@@ -898,6 +917,10 @@ test('回归：englishLabels=true 时模型/权限/Orchestrator/编辑器文本�
     assert.equal(imeSpan.textContent, 'jia');
     assert.equal(realTitle.textContent, '我的会话');
     assert.equal(lexicalEditor.getAttribute('aria-placeholder'), '尽管提问');
+    assert.equal(sidebarProjectSlug.textContent, 'agy-daddy');
+    assert.equal(sidebarTruncatedPath.textContent, '…/agy-daddy');
+    assert.equal(sidebarPrRef.textContent, 'agy-daddy#100');
+    assert.equal(sidebarFileSlug.textContent, 'package.json');
 
     const queriedStrings = fetchCalls.map((u) => {
       const m = u.match(/[?&]q=([^&]+)/);
@@ -917,6 +940,12 @@ test('回归：englishLabels=true 时模型/权限/Orchestrator/编辑器文本�
       assert.equal(titleRes.ok, true);
       assert.equal(titleRes.title, kept);
       assert.equal(titleRes.source, 'english-label');
+    }
+    for (const protectedText of ['agy-daddy#100', '…/agy-daddy']) {
+      const snip = await zhSvc.translateSnippet(protectedText);
+      assert.equal(snip.ok, true);
+      assert.equal(snip.text, protectedText);
+      assert.equal(snip.source, 'protected');
     }
     assert.equal(fetchCalls.length, 1);
 

@@ -703,7 +703,8 @@ function isProtectedPathOrCode(text, exactMap = EXACT_DICTIONARY) {
   const trimmed = String(text || '').trim();
   if (!trimmed) return true;
   if (/^(?:https?|wss?|file|mailto|data):\/\//i.test(trimmed)) return true;
-  if (/^(?:\/|~\/|\.\.?\/)[A-Za-z0-9._/@-]+$/.test(trimmed)) return true;
+  if (/^(?:\/|~\/|\.\.?\/|…\/|\.\.\.\/)[A-Za-z0-9._/@-]+$/.test(trimmed)) return true;
+  if (/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)?#\d+$/.test(trimmed)) return true;
   if (/^[A-Za-z]:\\/.test(trimmed)) return true;
   if (/^(?:git|npm|pnpm|yarn|node|python3?|bash|zsh|curl|cd|ls)\s+\S+/.test(trimmed) && !exactMap.has(trimmed)) {
     return true;

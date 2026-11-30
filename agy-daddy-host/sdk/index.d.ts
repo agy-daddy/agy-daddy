@@ -220,6 +220,9 @@ export interface OverlayBubbleSpec {
   badge?: string;
   accentHex?: string;
   dismissible?: boolean;
+  important?: boolean;
+  index?: number;
+  total?: number;
 }
 
 export interface OverlayRuntimeState {
@@ -239,7 +242,7 @@ export interface OverlayRuntimeState {
 }
 
 export interface OverlayInteractionEvent {
-  type: 'pet-click' | 'pet-double-click' | 'bubble-click' | 'bubble-dismiss' | 'menu-click' | 'position-changed';
+  type: 'pet-click' | 'pet-double-click' | 'bubble-click' | 'bubble-dismiss' | 'bubble-prev' | 'bubble-next' | 'menu-click' | 'position-changed';
   windowId: string;
   bubbleId?: string;
   itemId?: string;

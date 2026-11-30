@@ -1043,6 +1043,16 @@ export interface I18nMessages {
   'updates.registryPlaceholder': string;
   'updates.saveRegistryBtn': string;
   'updates.invalidRegistryUrl': string;
+  'updates.githubTokenPlaceholder': string;
+  'updates.githubTokenConfiguredPlaceholder': string;
+  'updates.saveGithubTokenBtn': string;
+  'updates.clearGithubTokenBtn': string;
+  'updates.githubTokenConfigured': string;
+  'updates.githubTokenEnvConfigured': string;
+  'updates.githubTokenUnset': string;
+  'updates.invalidGithubToken': string;
+  'updates.fallbackNoticeSuffix': string;
+  'updates.getGithubTokenLink': string;
   'updates.settingsSaved': string;
   'updates.pinnedBadge': string;
   'updates.pinBtn': string;

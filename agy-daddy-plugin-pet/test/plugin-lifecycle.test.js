@@ -10,6 +10,7 @@ const HOST_ROOT = process.env.AGY_DADDY_HOST_DIR
   : path.resolve(PLUGIN_ROOT, '..', 'agy-daddy-host');
 
 const { createMockHostHarness } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
+const { normalizeSettings, displayModeToFlags, flagsToDisplayMode } = require(path.join(PLUGIN_ROOT, 'src', 'node'));
 
 test('agy-daddy.pet 插件完整生命周期：桌面置顶懒启停、PC-Web 状态同步、气泡联动与零泄漏 dispose', async () => {
   const harness = createMockHostHarness({
@@ -89,11 +90,14 @@ test('agy-daddy.pet 插件完整生命周期：桌面置顶懒启停、PC-Web �
     const snapWebOnly = await petSvc.getSnapshot();
     assert.equal(snapWebOnly.state.desktopVisible, false);
     assert.equal(snapWebOnly.state.webVisible, true);
+    assert.equal(snapWebOnly.state.displayMode, 'web-only');
 
     // 重新开启桌面置顶 + 点击气泡聚焦会话
     await harness.updatePluginSettings('agy-daddy.pet', { desktopVisible: true });
     await new Promise((r) => setTimeout(r, 40));
     assert.equal(harness.overlayManager.listPluginWindows('agy-daddy.pet').length, 1);
+    const snapBoth = await petSvc.getSnapshot();
+    assert.equal(snapBoth.state.displayMode, 'both');
 
     await petSvc.handleInteraction({ action: 'bubble-click', bubbleId: 'cid-bg:1:approval', cascadeId: 'cid-bg' });
     assert.equal(focusEvents.length, 1);
@@ -202,6 +206,61 @@ test('agy-daddy.pet 多通知队列翻页、重要标识与忽略顺位联动', 
     assert.equal(snap.state.attention.totalCount, 1);
     assert.equal(snap.state.attention.activeIndex, 0);
     assert.equal(snap.state.attention.activeBubble?.id, 'cid-reply:1:reply');
+
+    await harness.unloadPlugin('agy-daddy.pet');
+    harness.assertCleanDispose('agy-daddy.pet');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('agy-daddy.pet displayMode 仅桌面/仅Web/双端配置双向同步', async () => {
+  assert.deepEqual(displayModeToFlags('desktop-only'), { desktopVisible: true, webVisible: false });
+  assert.deepEqual(displayModeToFlags('web-only'), { desktopVisible: false, webVisible: true });
+  assert.deepEqual(displayModeToFlags('none'), { desktopVisible: false, webVisible: false });
+  assert.deepEqual(displayModeToFlags('both'), { desktopVisible: true, webVisible: true });
+  assert.equal(flagsToDisplayMode(true, false), 'desktop-only');
+  assert.equal(flagsToDisplayMode(false, true), 'web-only');
+
+  assert.equal(normalizeSettings({ displayMode: 'desktop-only' }).webVisible, false);
+  assert.equal(normalizeSettings({ displayMode: 'desktop-only' }).desktopVisible, true);
+  assert.equal(normalizeSettings({ displayMode: 'web-only', desktopVisible: true, webVisible: true }).desktopVisible, false);
+  assert.equal(normalizeSettings({ desktopVisible: false, webVisible: true }).displayMode, 'web-only');
+
+  const harness = createMockHostHarness({});
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    const petSvc = harness.bus.getServiceProxy('pet');
+
+    // 切换为仅桌面显示：保留桌面浮窗，关闭 webVisible
+    await harness.updatePluginSettings('agy-daddy.pet', { displayMode: 'desktop-only' });
+    await new Promise((r) => setTimeout(r, 40));
+    let snap = await petSvc.getSnapshot();
+    assert.equal(snap.state.displayMode, 'desktop-only');
+    assert.equal(snap.state.desktopVisible, true);
+    assert.equal(snap.state.webVisible, false);
+    assert.equal(harness.overlayManager.listPluginWindows('agy-daddy.pet').length, 1);
+
+    // 切换为仅 Web 显示：销毁桌面浮窗，开启 webVisible
+    await harness.updatePluginSettings('agy-daddy.pet', { displayMode: 'web-only' });
+    await new Promise((r) => setTimeout(r, 40));
+    snap = await petSvc.getSnapshot();
+    assert.equal(snap.state.displayMode, 'web-only');
+    assert.equal(snap.state.desktopVisible, false);
+    assert.equal(snap.state.webVisible, true);
+    assert.equal(harness.overlayManager.listPluginWindows('agy-daddy.pet').length, 0);
+
+    // 切回双端显示：恢复桌面浮窗与 webVisible
+    await harness.updatePluginSettings('agy-daddy.pet', { displayMode: 'both' });
+    await new Promise((r) => setTimeout(r, 40));
+    snap = await petSvc.getSnapshot();
+    assert.equal(snap.state.displayMode, 'both');
+    assert.equal(snap.state.desktopVisible, true);
+    assert.equal(snap.state.webVisible, true);
+    assert.equal(harness.overlayManager.listPluginWindows('agy-daddy.pet').length, 1);
 
     await harness.unloadPlugin('agy-daddy.pet');
     harness.assertCleanDispose('agy-daddy.pet');

@@ -11,6 +11,17 @@ const WINDOWS_DRIVE_RE = /^[A-Za-z]:[\\/]/;
 const DEFAULT_FS_TIMEOUT_MS = 2500;
 const MOUNT_PROBE_TIMEOUT_MS = 1500;
 const MAX_ENTRIES = 500;
+const NON_FALLBACK_FS_CODES = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ENAMETOOLONG', 'ELOOP']);
+const FORBIDDEN_PREFIX_CACHE_TTL_MS = 60_000;
+let forbiddenPrefixCache = { key: '', prefixes: null, expiresAt: 0 };
+
+function isTestMode() {
+  return (
+    process.env.AGY_DADDY_TEST_MODE === '1'
+    || process.env.NODE_ENV === 'test'
+    || Boolean(process.env.NODE_TEST_CONTEXT)
+  );
+}
 
 function expandTilde(input) {
   if (input === '~') return os.homedir();
@@ -22,9 +33,17 @@ function expandTilde(input) {
 
 function safeRealpathSync(targetPath) {
   try {
-    return typeof fs.realpathSync.native === 'function'
-      ? fs.realpathSync.native(targetPath)
-      : fs.realpathSync(targetPath);
+    const stat = fs.lstatSync(targetPath, { throwIfNoEntry: false });
+    if (!stat) return null;
+    if (typeof fs.realpathSync.native === 'function') {
+      try {
+        return fs.realpathSync.native(targetPath);
+      } catch (err) {
+        if (NON_FALLBACK_FS_CODES.has(err?.code)) return null;
+        return fs.realpathSync(targetPath);
+      }
+    }
+    return fs.realpathSync(targetPath);
   } catch {
     return null;
   }
@@ -83,6 +102,18 @@ function isSameOrInside(targetPath, baseDir, caseInsensitive = IS_CASE_INSENSITI
 
 function getForbiddenPrefixes() {
   const home = os.homedir();
+  const cacheKey = `${home}|${process.env.SystemRoot || ''}|${process.env.WINDIR || ''}`;
+  const useCache = !isTestMode();
+  const nowMs = useCache ? Date.now() : 0;
+  if (
+    useCache
+    && forbiddenPrefixCache.prefixes
+    && forbiddenPrefixCache.key === cacheKey
+    && forbiddenPrefixCache.expiresAt > nowMs
+  ) {
+    return forbiddenPrefixCache.prefixes;
+  }
+
   const candidates = [
     '/System',
     '/etc',
@@ -111,6 +142,13 @@ function getForbiddenPrefixes() {
       seen.add(real);
       out.push(real);
     }
+  }
+  if (useCache) {
+    forbiddenPrefixCache = {
+      key: cacheKey,
+      prefixes: out,
+      expiresAt: nowMs + FORBIDDEN_PREFIX_CACHE_TTL_MS
+    };
   }
   return out;
 }
@@ -155,13 +193,14 @@ function findDeepestExistingAncestor(targetPath) {
   let current = targetPath;
   while (true) {
     try {
-      fs.lstatSync(current);
-      return current;
+      const stat = fs.lstatSync(current, { throwIfNoEntry: false });
+      if (stat) return current;
     } catch {
-      const parent = path.dirname(current);
-      if (parent === current) return current;
-      current = parent;
+      // Non-ENOENT error: continue walking upward
     }
+    const parent = path.dirname(current);
+    if (parent === current) return current;
+    current = parent;
   }
 }
 

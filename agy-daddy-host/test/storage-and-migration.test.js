@@ -105,7 +105,8 @@ test('彻底移除历史迁移包袱且 host-settings.json 归一化与持久化
       autoUpdateMode: 'notify',
       updateCheckInterval: '6h',
       updateSourcePreference: 'auto',
-      npmRegistryUrl: ''
+      npmRegistryUrl: '',
+      githubToken: ''
     });
 
     const toggledOff = normalizeHostSettings(

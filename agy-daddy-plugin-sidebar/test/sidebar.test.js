@@ -153,17 +153,25 @@ test('mount & view toggle: Shadow DOM isolated mount, Enhanced <-> Native non-de
     await waitFor(() => harness.bus.getState('state:sidebar.health@1')?.value?.viewMode === 'native');
     assert.equal(harness.bus.getState('state:sidebar.health@1')?.value?.viewMode, 'native');
 
-    const enhBtn = enhancedRoot.shadowRoot.querySelector('button[data-mode="enhanced"]');
-    assert.ok(enhBtn);
-    enhBtn.click();
+    // Top-left view switcher pill & buttons must be completely removed
+    const sr = enhancedRoot.shadowRoot;
+    assert.equal(sr.querySelector('.agy-sb-mode-pill'), null, 'Top-left mode pill must be removed');
+    assert.equal(sr.querySelector('button[data-mode="enhanced"]'), null, 'Enhanced mode button must be removed');
+    assert.equal(sr.querySelector('button[data-mode="native"]'), null, 'Native mode button must be removed');
+    assert.equal(
+      hostShadow?.querySelector('[data-unit-id="sidebar-toggle"]') || null,
+      null,
+      'Topbar unit sidebar-toggle must stay removed'
+    );
+
+    // Toggle back to Enhanced via command
+    const toggleBackRes = await harness.executeCommand('sidebar.toggle-view', ['enhanced']);
+    assert.equal(toggleBackRes.viewMode, 'enhanced');
+    assert.equal(harness.getPluginSettings('agy-daddy.sidebar').viewMode, 'enhanced');
     await waitFor(() => aside.getAttribute('data-agy-sidebar-mode') === 'enhanced');
     assert.equal(enhancedRoot.hidden, false);
     await waitFor(() => harness.bus.getState('state:sidebar.health@1')?.value?.viewMode === 'enhanced');
     assert.equal(harness.bus.getState('state:sidebar.health@1')?.value?.viewMode, 'enhanced');
-    assert.equal(
-      enhancedRoot.shadowRoot.querySelector('button[data-mode="enhanced"]')?.getAttribute('data-active'),
-      'true'
-    );
 
     await harness.unloadPlugin('agy-daddy.sidebar');
     harness.assertCleanDispose('agy-daddy.sidebar');
@@ -218,6 +226,7 @@ test('groups, non-empty delete confirm, collapse persistence, 600ms hover expand
     ]);
 
     let startCascadeCalls = [];
+    let sendMessageCalls = [];
     harness = createMockHostHarness({
       document: doc,
       onRpc: (method, body) => {
@@ -227,6 +236,10 @@ test('groups, non-empty delete confirm, collapse persistence, 600ms hover expand
         if (method === 'StartCascade') {
           startCascadeCalls.push(body);
           return { cascadeId: `ses-created-${startCascadeCalls.length}` };
+        }
+        if (method === 'SendUserCascadeMessage') {
+          sendMessageCalls.push(body);
+          return { ok: true };
         }
         return { ok: true };
       }
@@ -249,14 +262,28 @@ test('groups, non-empty delete confirm, collapse persistence, 600ms hover expand
     const wtRows = multiProjWrap.querySelectorAll('[data-node-type="worktree"]');
     assert.equal(wtRows.length, 2, 'Multi-worktree repo must render 2 worktree subgroups');
 
-    // Click '+' on linked worktree -> StartCascade receives exact workspaceUris
+    // Click '+' on linked worktree -> initializes draft state ONLY (0 StartCascade calls until first message sent)
     const linkedWtRow = Array.from(wtRows).find((r) => String(r.textContent).includes('feat/alpha'));
     assert.ok(linkedWtRow);
     const newWtSessionBtn = linkedWtRow.querySelector('button[data-action="new-worktree-session"]');
     assert.ok(newWtSessionBtn);
     newWtSessionBtn.click();
-    await waitFor(() => startCascadeCalls.length === 1);
+    const draftRow = await waitFor(() => sr.querySelector('[data-node-type="session"][data-draft="true"]'));
+    assert.ok(draftRow, 'Clicking + must render a draft session row under the target worktree');
+    assert.equal(startCascadeCalls.length, 0, 'Must NOT call StartCascade before first message is sent');
+
+    // Send first message via composer -> creates & persists session ID with exact workspaceUris
+    const editorEl = doc.querySelector('[data-lexical-editor="true"]');
+    const sendBtnEl = doc.querySelector('[data-testid="input-send-button"]');
+    assert.ok(editorEl && sendBtnEl);
+    editorEl.textContent = 'First message in worktree';
+    sendBtnEl.click();
+
+    await waitFor(() => startCascadeCalls.length === 1 && sendMessageCalls.length === 1);
     assert.deepEqual(startCascadeCalls[0].workspaceUris, [url.pathToFileURL(linkedWt).href]);
+    assert.equal(sendMessageCalls[0].cascadeId, 'ses-created-1');
+    assert.equal(sendMessageCalls[0].items?.[0]?.text, 'First message in worktree');
+    await waitFor(() => sr.querySelector('[data-draft="true"]') === null);
 
     // Create group G1 & G2, move multiProj into G1, collapse G1
     const g1Res = await harness.bridge.invokeHostRoute('/host/commands/run', {
@@ -386,7 +413,8 @@ test('groups, non-empty delete confirm, collapse persistence, 600ms hover expand
     freshWtSessionRow.click();
     const guidanceEl = await waitFor(() => sr2.querySelector('[data-banner="cross-workspace"]'));
     assert.ok(guidanceEl, 'Cross-workspace guidance bar must appear honestly');
-    assert.match(guidanceEl.textContent, new RegExp(linkedWt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    const normalizedLinkedWt = linkedWt.replace(/\\/g, '/');
+    assert.match(guidanceEl.textContent.replace(/\\/g, '/'), new RegExp(normalizedLinkedWt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
     // /workspace/open-window simulated cleanly in test mode, blocks forbidden root
     const openOk = await callBridge2('/workspace/open-window', { path: linkedWt });
@@ -557,6 +585,90 @@ test('visual hygiene & top inset: dynamic titlebar overlap clearance and native 
   }
 });
 
+test('i18n: locale bundles have 1:1 key parity and live-switch via state:host.locale@1 without losing search input', async () => {
+  const zh = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'locales', 'zh-CN.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'locales', 'en.json'), 'utf8'));
+  const zhKeys = Object.keys(zh).sort();
+  const enKeys = Object.keys(en).sort();
+  assert.deepEqual(zhKeys, enKeys, 'zh-CN.json and en.json must share exact key parity');
+  for (const k of zhKeys) {
+    assert.equal(typeof zh[k], 'string');
+    assert.ok(zh[k].trim().length > 0, `zh-CN key ${k} must be non-empty`);
+    assert.equal(typeof en[k], 'string');
+    assert.ok(en[k].trim().length > 0, `en key ${k} must be non-empty`);
+  }
+
+  const { doc, aside } = seedSidebarDocument([
+    { cascadeId: 'ses-i18n-1', title: 'Locale Check' }
+  ]);
+  const harness = createMockHostHarness({
+    document: doc,
+    onRpc: (method) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'ses-i18n-1': {
+              summary: 'Locale Check',
+              status: 'CASCADE_RUN_STATUS_IDLE',
+              lastModifiedTime: '2026-11-28T10:00:00Z'
+            }
+          }
+        };
+      }
+      return { ok: true };
+    }
+  });
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const enhancedRoot = await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'));
+    const sr = enhancedRoot.shadowRoot;
+    const headerTitle = sr.querySelector('[data-role="header-title"]');
+    const newGroupBtn = sr.querySelector('button[data-action="new-group"]');
+    const searchInput = sr.querySelector('input.agy-sb-search');
+    assert.equal(headerTitle.textContent, zh['header.title']);
+    assert.equal(newGroupBtn.textContent, zh['action.newGroup']);
+    assert.equal(searchInput.placeholder, zh['search.placeholder']);
+
+    // Switch host locale to English dynamically
+    await harness.rendererHost.mountPlugin('test.locale.emitter.en', {
+      mount(ctx) {
+        ctx.state.set('state:host.locale@1', { lang: 'en', bcp47: 'en', locale: 'en' });
+      }
+    });
+    await waitFor(() => headerTitle.textContent === en['header.title']);
+    assert.equal(newGroupBtn.textContent, en['action.newGroup']);
+    assert.equal(searchInput.placeholder, en['search.placeholder']);
+    assert.equal(searchInput.getAttribute('aria-label'), en['aria.search']);
+    // Persistent header preserves exact search input instance across locale re-render
+    assert.equal(sr.querySelector('input.agy-sb-search'), searchInput);
+
+    const hostShadow = doc.getElementById('agy-daddy-host')?.shadowRoot;
+    assert.equal(hostShadow?.querySelector('[data-unit-id="sidebar-toggle"]') || null, null);
+    await harness.rendererHost.disposePlugin('test.locale.emitter.en');
+
+    // Switch back to zh-CN
+    await harness.rendererHost.mountPlugin('test.locale.emitter.zh', {
+      mount(ctx) {
+        ctx.state.set('state:host.locale@1', { lang: 'zh-CN', bcp47: 'zh-CN', locale: 'zh-CN' });
+      }
+    });
+    await waitFor(() => headerTitle.textContent === zh['header.title']);
+    assert.equal(newGroupBtn.textContent, zh['action.newGroup']);
+    assert.equal(searchInput.placeholder, zh['search.placeholder']);
+    await harness.rendererHost.disposePlugin('test.locale.emitter.zh');
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    await harness.cleanup();
+  }
+});
+
 test('sidebar toggle collapse/reopen preserves Shadow DOM nodes, avoids degraded flash, and skips redundant bootstrap', async () => {
   const { doc, aside } = seedSidebarDocument([
     { cascadeId: 'ses-toggle-1', title: 'Toggle Perf Session' }
@@ -609,7 +721,6 @@ test('sidebar toggle collapse/reopen preserves Shadow DOM nodes, avoids degraded
     doc.body.appendChild(aside2);
 
     await waitFor(() => aside2.querySelector('#agy-sidebar-enhanced-root') === enhancedRoot && enhancedRoot.hidden === false);
-    // Give any queued microtasks/timers a chance to run
     await new Promise((r) => setTimeout(r, 80));
 
     assert.equal(
@@ -625,6 +736,299 @@ test('sidebar toggle collapse/reopen preserves Shadow DOM nodes, avoids degraded
 
     await harness.unloadPlugin('agy-daddy.sidebar');
     harness.assertCleanDispose('agy-daddy.sidebar');
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    await harness.cleanup();
+  }
+});
+
+test('multi-workspace: autoExpandActiveWorktree, normalizePathForCompare, current-window badge & search filtering', async () => {
+  const { normalizePathForCompare } = require('../src/renderer');
+  assert.equal(normalizePathForCompare('file:///Users/dev/my%20repo/'), '/Users/dev/my repo');
+  assert.equal(normalizePathForCompare('file:///C:/Work/Proj/'), 'C:/Work/Proj');
+  assert.equal(normalizePathForCompare('C:\\Work\\Proj\\'), 'C:/Work/Proj');
+
+  const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-mw-'));
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  let harness = null;
+
+  try {
+    const { mainRepo, linkedWt } = initGitRepoWithWorktree(tempRepos);
+    const sessionsObj = {
+      'ses-main': {
+        summary: 'Main Workspace Chat',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        lastModifiedTime: '2026-11-28T10:00:00Z',
+        workspaces: [{ workspaceFolderAbsoluteUri: url.pathToFileURL(mainRepo).href }]
+      },
+      'ses-wt': {
+        summary: 'Feature Worktree Chat',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        lastModifiedTime: '2026-11-28T11:00:00Z',
+        workspaces: [{ workspaceFolderAbsoluteUri: url.pathToFileURL(linkedWt).href }]
+      }
+    };
+
+    const { doc, aside } = seedSidebarDocument([
+      { cascadeId: 'ses-main', title: 'Main Workspace Chat' },
+      { cascadeId: 'ses-wt', title: 'Feature Worktree Chat' }
+    ]);
+
+    harness = createMockHostHarness({
+      document: doc,
+      onRpc: (method) => {
+        if (method === 'GetAllCascadeTrajectories') return { trajectorySummaries: sessionsObj };
+        return { ok: true };
+      }
+    });
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const enhancedRoot = await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'));
+    const sr = enhancedRoot.shadowRoot;
+    const token = harness.bridge.getPluginToken('agy-daddy.sidebar');
+    const callBridge = async (subPath, payload) => {
+      const resp = await fetch(`http://127.0.0.1:${harness.bridge.port}/plugins/agy-daddy.sidebar${subPath}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-AGY-Plugin-Token': token },
+        body: JSON.stringify(payload)
+      });
+      return resp.json();
+    };
+
+    const boot = await callBridge('/bootstrap', {
+      refreshWorktrees: true,
+      hostWindowWorkspace: url.pathToFileURL(linkedWt).href
+    });
+    const multiP = boot.projects.find((p) => p.isMultiWorktree);
+    assert.ok(multiP);
+    const featWt = multiP.worktrees.find((w) => !w.isMain);
+    assert.ok(featWt);
+
+    // Create a group, assign multiP to it, then collapse group, project, and featWt on disk
+    const grpRes = await callBridge('/org/group', { action: 'upsert', name: 'Platform Group' });
+    assert.equal(grpRes.ok, true);
+    const grpId = grpRes.group.id;
+    await callBridge('/org/group', { action: 'assign', projectId: multiP.id, groupId: grpId });
+    await callBridge('/org/collapse', { nodeType: 'worktree', id: featWt.worktreeId, collapsed: true });
+    await callBridge('/org/collapse', { nodeType: 'project', id: multiP.id, collapsed: true });
+    await callBridge('/org/collapse', { nodeType: 'group', id: grpId, collapsed: true });
+
+    let sidebarSvc = null;
+    await harness.rendererHost.mountPlugin('test.sidebar.caller', {
+      mount(ctx) {
+        sidebarSvc = {
+          refresh: (opts) => ctx.services.call('sidebar', 'refresh', [opts]),
+          clickSession: (id) => ctx.services.call('sidebar', 'clickSession', [id])
+        };
+      }
+    });
+    await sidebarSvc.refresh({ hostWindowWorkspace: url.pathToFileURL(linkedWt).href });
+    await waitFor(() => sr.querySelector(`[data-node-type="group"][data-group-id="${grpId}"]`));
+
+    // Collapsed on disk -> featWt session hidden before activation
+    assert.equal(sr.querySelector('[data-node-type="session"][data-session-id="ses-wt"]'), null);
+
+    // Activating ses-wt auto-expands group -> project -> featWt without overwriting persisted collapse state
+    const clickRes = await sidebarSvc.clickSession('ses-wt');
+    await harness.rendererHost.disposePlugin('test.sidebar.caller');
+    assert.equal(clickRes.ok, true);
+    assert.equal(clickRes.mode, 'native-click', 'file:// URI vs POSIX path for identical worktree must NOT trigger cross-workspace guidance');
+    assert.equal(sr.querySelector('[data-banner="cross-workspace"]'), null);
+    const expandedSesRow = await waitFor(() => sr.querySelector('[data-node-type="session"][data-session-id="ses-wt"]'));
+    assert.ok(expandedSesRow, 'autoExpandActiveWorktree must temporarily reveal active session');
+    assert.equal(expandedSesRow.getAttribute('data-depth'), '3', 'Grouped worktree session must be at depth 3');
+
+    // Verify persisted collapsed flags remain true on disk
+    const bootAfterAutoExpand = await callBridge('/bootstrap', {});
+    assert.equal(bootAfterAutoExpand.groups.find((g) => g.id === grpId).collapsed, true);
+    assert.equal(bootAfterAutoExpand.collapsedNodes.projects[multiP.id], true);
+    assert.equal(bootAfterAutoExpand.collapsedNodes.worktrees[featWt.worktreeId], true);
+
+    // Current-window badge appears on matching linked worktree row & open-worktree-window exists in menu
+    const featWtRow = sr.querySelector(`[data-node-type="worktree"][data-worktree-id="${featWt.worktreeId}"]`);
+    assert.ok(featWtRow);
+    assert.equal(featWtRow.getAttribute('data-active'), 'true');
+    assert.ok(featWtRow.querySelector('[data-badge="current-window"]'));
+    featWtRow.querySelector('button[data-action="worktree-menu"]').click();
+    assert.ok(sr.querySelector('button[data-action="open-worktree-window"]'));
+
+    // Search input stays mounted as the exact same DOM instance across filtering & shows empty state on no match
+    const searchInput = sr.querySelector('input.agy-sb-search');
+    searchInput.value = 'Platform Group';
+    searchInput.dispatchEvent({ type: 'input', target: searchInput });
+    assert.equal(sr.querySelector('input.agy-sb-search'), searchInput);
+    assert.ok(sr.querySelector(`[data-node-type="group"][data-group-id="${grpId}"]`));
+
+    searchInput.value = 'non-existent-workspace-xyz';
+    searchInput.dispatchEvent({ type: 'input', target: searchInput });
+    assert.equal(sr.querySelector('input.agy-sb-search'), searchInput);
+    assert.ok(sr.querySelector('[data-empty="search"]'));
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRepos, { recursive: true, force: true });
+  }
+});
+
+test('styles & indentation: official tokens, zero view switcher CSS, zero forbidden hex & 4-level indentation hierarchy', async () => {
+  const { SHADOW_CSS } = require('../src/styles');
+  assert.equal(/\.agy-sb-mode-(?:pill|btn)/.test(SHADOW_CSS), false, 'Mode pill CSS must be removed');
+  assert.equal(/color:\s*var\(--sidebar-(?:muted|secondary)/.test(SHADOW_CSS), false, 'Surface background tokens must not be used as text color');
+  for (const hex of ['#10b981', '#34d399', '#059669', '#38bdf8', '#7dd3fc', '#0369a1', '#0c4a6e', '#fb923c', '#c2410c']) {
+    assert.equal(SHADOW_CSS.toLowerCase().includes(hex), false, `Forbidden Gate 4 hex present: ${hex}`);
+  }
+  assert.match(SHADOW_CSS, /\.agy-sb-indent-0\s*\{\s*padding-left:\s*8px;/);
+  assert.match(SHADOW_CSS, /\.agy-sb-indent-1\s*\{\s*padding-left:\s*20px;/);
+  assert.match(SHADOW_CSS, /\.agy-sb-indent-2\s*\{\s*padding-left:\s*32px;/);
+  assert.match(SHADOW_CSS, /\.agy-sb-indent-3\s*\{\s*padding-left:\s*44px;/);
+
+  const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-indent-'));
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  let harness = null;
+
+  try {
+    const { mainRepo, linkedWt } = initGitRepoWithWorktree(tempRepos);
+    const ungroupedRepo = path.join(tempRepos, 'ungrouped-proj');
+    fs.mkdirSync(ungroupedRepo, { recursive: true });
+    const ungroupedReal = realPath(ungroupedRepo);
+
+    const sessionsObj = {
+      'ses-wt': {
+        summary: 'Grouped WT Session',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        lastModifiedTime: '2026-11-28T11:00:00Z',
+        workspaces: [{ workspaceFolderAbsoluteUri: url.pathToFileURL(linkedWt).href }]
+      },
+      'ses-ungrouped': {
+        summary: 'Ungrouped Flat Session',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        lastModifiedTime: '2026-11-28T10:00:00Z',
+        workspaces: [{ workspaceFolderAbsoluteUri: url.pathToFileURL(ungroupedReal).href }]
+      }
+    };
+
+    const { doc, aside } = seedSidebarDocument([]);
+    harness = createMockHostHarness({
+      document: doc,
+      onRpc: (method) => (method === 'GetAllCascadeTrajectories' ? { trajectorySummaries: sessionsObj } : { ok: true })
+    });
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const enhancedRoot = await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'));
+    const sr = enhancedRoot.shadowRoot;
+    const token = harness.bridge.getPluginToken('agy-daddy.sidebar');
+    const callBridge = async (subPath, payload) => {
+      const resp = await fetch(`http://127.0.0.1:${harness.bridge.port}/plugins/agy-daddy.sidebar${subPath}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-AGY-Plugin-Token': token },
+        body: JSON.stringify(payload)
+      });
+      return resp.json();
+    };
+
+    const boot = await callBridge('/bootstrap', { refreshWorktrees: true });
+    const multiP = boot.projects.find((p) => p.isMultiWorktree);
+    const singleP = boot.projects.find((p) => !p.isMultiWorktree);
+    const grp = await callBridge('/org/group', { action: 'upsert', name: 'Indent Group' });
+    await callBridge('/org/group', { action: 'assign', projectId: multiP.id, groupId: grp.group.id });
+    sr.querySelector('button[data-action="refresh-worktrees"]').click();
+
+    const grpRow = await waitFor(() => sr.querySelector(`[data-node-type="group"][data-group-id="${grp.group.id}"]`));
+    const groupedProjRow = sr.querySelector(`[data-node-type="project"][data-project-id="${multiP.id}"]`);
+    const ungroupedProjRow = sr.querySelector(`[data-node-type="project"][data-project-id="${singleP.id}"]`);
+    const groupedWtRow = sr.querySelector(`[data-multi-worktree="true"] [data-node-type="worktree"]`);
+    const groupedSesRow = sr.querySelector('[data-node-type="session"][data-session-id="ses-wt"]');
+    const ungroupedSesRow = sr.querySelector('[data-node-type="session"][data-session-id="ses-ungrouped"]');
+
+    assert.match(grpRow.className, /\bagy-sb-indent-0\b/);
+    assert.match(groupedProjRow.className, /\bagy-sb-indent-1\b/);
+    assert.match(groupedWtRow.className, /\bagy-sb-indent-2\b/);
+    assert.match(groupedSesRow.className, /\bagy-sb-indent-3\b/);
+    assert.match(ungroupedProjRow.className, /\bagy-sb-indent-0\b/);
+    assert.match(ungroupedSesRow.className, /\bagy-sb-indent-1\b/);
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRepos, { recursive: true, force: true });
+  }
+});
+
+test('footer & fade-out: bottom fade mask exists, settings entry triggers native trigger or fallback, and switches locale', async () => {
+  const { SHADOW_CSS } = require('../src/styles');
+  assert.match(SHADOW_CSS, /\.agy-sb-bottom-fade\s*\{[\s\S]*pointer-events:\s*none;[\s\S]*linear-gradient\(/);
+  assert.match(SHADOW_CSS, /\.agy-sb-body\s*\{[\s\S]*padding:\s*6px 8px 28px;/);
+
+  const { doc, aside } = seedSidebarDocument([
+    { cascadeId: 'ses-footer-1', title: 'Footer Check' }
+  ]);
+  const nativeSettingsBtn = createMockElement('button', doc);
+  nativeSettingsBtn.setAttribute('data-testid', 'settings-button');
+  let nativeSettingsClicks = 0;
+  nativeSettingsBtn.addEventListener('click', () => { nativeSettingsClicks += 1; });
+  doc.body.appendChild(nativeSettingsBtn);
+
+  const harness = createMockHostHarness({
+    document: doc,
+    onRpc: (method) => (method === 'GetAllCascadeTrajectories'
+      ? {
+          trajectorySummaries: {
+            'ses-footer-1': {
+              summary: 'Footer Check',
+              status: 'CASCADE_RUN_STATUS_IDLE',
+              lastModifiedTime: '2026-11-30T03:00:00Z'
+            }
+          }
+        }
+      : { ok: true })
+  });
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const enhancedRoot = await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'));
+    const sr = enhancedRoot.shadowRoot;
+    await waitFor(() => sr.querySelector('.agy-sb-scroll-wrap .agy-sb-bottom-fade'));
+
+    const footer = sr.querySelector('.agy-sb-footer');
+    assert.ok(footer, 'Footer must be mounted');
+    const openSettingsBtn = footer.querySelector('button[data-action="open-settings"]');
+    const sidebarSettingsBtn = footer.querySelector('button[data-action="open-sidebar-settings"]');
+    assert.ok(openSettingsBtn && sidebarSettingsBtn);
+    assert.equal(openSettingsBtn.textContent.trim(), '设置');
+
+    // Click main settings button -> triggers native [data-testid="settings-button"]
+    openSettingsBtn.click();
+    assert.equal(nativeSettingsClicks, 1);
+
+    // Locale switch updates footer button text
+    await harness.rendererHost.mountPlugin('test.footer.locale', {
+      mount(ctx) {
+        ctx.state.set('state:host.locale@1', { lang: 'en', bcp47: 'en', locale: 'en' });
+      }
+    });
+    await waitFor(() => openSettingsBtn.textContent.trim() === 'Settings');
+    assert.equal(sidebarSettingsBtn.getAttribute('title'), 'Sidebar settings');
+    await harness.rendererHost.disposePlugin('test.footer.locale');
+
+    // Remove native trigger -> fallback opens host settings modal cleanly
+    nativeSettingsBtn.remove();
+    openSettingsBtn.click();
+    const hostShadow = doc.getElementById('agy-daddy-host')?.shadowRoot;
+    const settingsModal = await waitFor(() => hostShadow?.querySelector('[data-settings-tab], .ag-modal, [role="dialog"]'));
+    assert.ok(settingsModal, 'Fallback settings modal must open when native settings trigger is missing');
   } finally {
     if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
     else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
@@ -733,5 +1137,511 @@ test('session click: matches native rows with metadata text, nested links, and f
     else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
     await harness.cleanup();
     fs.rmSync(wsDir, { recursive: true, force: true });
+  }
+});
+
+test('session time & blue unread dot: tracks running->idle completion time, renders #3b82f6 dot, and marks read on click', async () => {
+  const { SHADOW_CSS } = require('../src/styles');
+  const { formatRelativeTime } = require('../src/renderer');
+  assert.match(SHADOW_CSS, /\.agy-sb-unread-dot\s*\{[\s\S]*#3b82f6/);
+
+  const baseNow = Date.parse('2026-11-30T04:00:00Z');
+  assert.equal(formatRelativeTime('2026-11-30T03:59:40Z', 'zh-CN', baseNow), '刚刚');
+  assert.equal(formatRelativeTime('2026-11-30T03:59:40Z', 'en', baseNow), 'now');
+  assert.equal(formatRelativeTime('2026-11-30T03:55:00Z', 'zh-CN', baseNow), '5分钟前');
+  assert.equal(formatRelativeTime('2026-11-30T03:55:00Z', 'en', baseNow), '5m');
+  assert.equal(formatRelativeTime('2026-11-30T01:00:00Z', 'zh-CN', baseNow), '3小时前');
+  assert.equal(formatRelativeTime('2026-11-30T01:00:00Z', 'en', baseNow), '3h');
+  assert.equal(formatRelativeTime('2026-11-28T04:00:00Z', 'zh-CN', baseNow), '2天前');
+  assert.equal(formatRelativeTime('2026-11-28T04:00:00Z', 'en', baseNow), '2d');
+
+  let currentStatus = 'CASCADE_RUN_STATUS_RUNNING';
+  let currentCompleted = null;
+  let currentSteps = 4;
+  const { doc, aside } = seedSidebarDocument([
+    { cascadeId: 'ses-unread-1', title: 'Async Reply Chat' }
+  ]);
+  const harness = createMockHostHarness({
+    document: doc,
+    onRpc: (method) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'ses-unread-1': {
+              summary: 'Async Reply Chat',
+              status: currentStatus,
+              stepCount: currentSteps,
+              lastModifiedTime: '2026-11-30T03:50:00Z',
+              ...(currentCompleted ? { lastCompletedTime: currentCompleted } : {})
+            }
+          }
+        };
+      }
+      return { ok: true };
+    }
+  });
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const enhancedRoot = await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'));
+    const sr = enhancedRoot.shadowRoot;
+    await waitFor(() => sr.querySelector('[data-node-type="session"][data-session-id="ses-unread-1"] .agy-sb-dot'));
+    assert.equal(sr.querySelector('[data-unread="true"]'), null, 'Running session must not show unread dot yet');
+
+    // Transition running -> idle with a recent completion timestamp
+    currentStatus = 'CASCADE_RUN_STATUS_IDLE';
+    currentSteps = 5;
+    currentCompleted = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+    sr.querySelector('button[data-action="refresh-worktrees"]').click();
+
+    const unreadDot = await waitFor(() => sr.querySelector('[data-session-id="ses-unread-1"] [data-unread="true"].agy-sb-unread-dot'));
+    assert.ok(unreadDot, 'Completed session with new reply must show blue unread dot');
+    const timeEl = sr.querySelector('[data-session-id="ses-unread-1"] [data-role="session-time"]');
+    assert.ok(timeEl && timeEl.textContent.trim().length > 0, 'Session row must render last completion relative time');
+
+    // Clicking the unread session row clears the blue dot and persists read state across refresh
+    const sesRow = sr.querySelector('[data-node-type="session"][data-session-id="ses-unread-1"]');
+    sesRow.click();
+    await waitFor(() => sr.querySelector('[data-session-id="ses-unread-1"] [data-unread="true"]') === null);
+    await new Promise((r) => setTimeout(r, 40));
+    sr.querySelector('button[data-action="refresh-worktrees"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(sr.querySelector('[data-session-id="ses-unread-1"] [data-unread="true"]'), null, 'Unread dot must stay cleared after refresh');
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    await harness.cleanup();
+  }
+});
+
+test('autoSortByLatestReply: sorts groups, projects, and sessions descending by latest reply when enabled', async () => {
+  const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-sort-'));
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  let harness = null;
+
+  try {
+    const pOldDir = realPath(fs.mkdtempSync(path.join(tempRepos, 'proj-old-')));
+    const pNewDir = realPath(fs.mkdtempSync(path.join(tempRepos, 'proj-new-')));
+    const sessionsObj = {
+      'ses-old-1': {
+        summary: 'Old Chat 1',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        lastCompletedTime: '2026-11-30T01:00:00Z',
+        lastModifiedTime: '2026-11-30T01:00:00Z',
+        workspaces: [{ workspaceFolderAbsoluteUri: url.pathToFileURL(pOldDir).href }]
+      },
+      'ses-new-1': {
+        summary: 'New Chat 1',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        lastCompletedTime: '2026-11-30T03:00:00Z',
+        lastModifiedTime: '2026-11-30T03:00:00Z',
+        workspaces: [{ workspaceFolderAbsoluteUri: url.pathToFileURL(pNewDir).href }]
+      },
+      'ses-new-2': {
+        summary: 'New Chat 2 (Latest)',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        lastCompletedTime: '2026-11-30T03:30:00Z',
+        lastModifiedTime: '2026-11-30T03:30:00Z',
+        workspaces: [{ workspaceFolderAbsoluteUri: url.pathToFileURL(pNewDir).href }]
+      }
+    };
+
+    const { doc, aside } = seedSidebarDocument([]);
+    harness = createMockHostHarness({
+      document: doc,
+      onRpc: (method) => (method === 'GetAllCascadeTrajectories' ? { trajectorySummaries: sessionsObj } : { ok: true })
+    });
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const enhancedRoot = await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'));
+    const sr = enhancedRoot.shadowRoot;
+    const token = harness.bridge.getPluginToken('agy-daddy.sidebar');
+    const callBridge = async (subPath, payload) => {
+      const resp = await fetch(`http://127.0.0.1:${harness.bridge.port}/plugins/agy-daddy.sidebar${subPath}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-AGY-Plugin-Token': token },
+        body: JSON.stringify(payload)
+      });
+      return resp.json();
+    };
+
+    const boot = await callBridge('/bootstrap', {});
+    const projOld = boot.projects.find((p) => p.rootPath === pOldDir);
+    const projNew = boot.projects.find((p) => p.rootPath === pNewDir);
+    const gOld = (await callBridge('/org/group', { action: 'upsert', name: 'Older Group' })).group;
+    const gNew = (await callBridge('/org/group', { action: 'upsert', name: 'Newer Group' })).group;
+
+    // Assign projects to separate groups and set explicit manual order putting Older Group & ses-new-1 first
+    await callBridge('/org/group', { action: 'assign', projectId: projOld.id, groupId: gOld.id });
+    await callBridge('/org/group', { action: 'assign', projectId: projNew.id, groupId: gNew.id });
+    await callBridge('/org/reorder', {
+      targetType: 'group',
+      containerId: '__groups__',
+      zone: 'normal',
+      orderedIds: [gOld.id, gNew.id]
+    });
+    await callBridge('/org/reorder', {
+      targetType: 'session',
+      containerId: projNew.id,
+      zone: 'normal',
+      orderedIds: ['ses-new-1', 'ses-new-2']
+    });
+
+    sr.querySelector('button[data-action="refresh-worktrees"]').click();
+    await waitFor(() => sr.querySelectorAll('[data-node-type="group"]').length === 2);
+
+    // Manual order before enabling autoSortByLatestReply
+    const manualGroupIds = Array.from(sr.querySelectorAll('[data-node-type="group"]')).map((el) => el.getAttribute('data-group-id'));
+    assert.deepEqual(manualGroupIds, [gOld.id, gNew.id]);
+    const manualSesIds = Array.from(sr.querySelectorAll(`[data-node-type="session"][data-container-id="${projNew.id}"]`)).map((el) => el.getAttribute('data-session-id'));
+    assert.deepEqual(manualSesIds, ['ses-new-1', 'ses-new-2']);
+
+    // Enable autoSortByLatestReply -> Newer Group and latest session move to top automatically
+    await harness.updatePluginSettings('agy-daddy.sidebar', { autoSortByLatestReply: true });
+    await waitFor(() => {
+      const ids = Array.from(sr.querySelectorAll('[data-node-type="group"]')).map((el) => el.getAttribute('data-group-id'));
+      return ids[0] === gNew.id;
+    });
+    const autoGroupIds = Array.from(sr.querySelectorAll('[data-node-type="group"]')).map((el) => el.getAttribute('data-group-id'));
+    assert.deepEqual(autoGroupIds, [gNew.id, gOld.id]);
+    const autoSesIds = Array.from(sr.querySelectorAll(`[data-node-type="session"][data-container-id="${projNew.id}"]`)).map((el) => el.getAttribute('data-session-id'));
+    assert.deepEqual(autoSesIds, ['ses-new-2', 'ses-new-1']);
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRepos, { recursive: true, force: true });
+  }
+});
+
+test('pinned sessions & pinned projects: quick-pin buttons promote items to top pinned sections without duplicate project nodes', async () => {
+  const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-pin-'));
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  let harness = null;
+
+  try {
+    const projDir = realPath(fs.mkdtempSync(path.join(tempRepos, 'pin-proj-')));
+    const sessionsObj = {
+      'ses-pin-1': {
+        summary: 'Pin Me Chat',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        lastModifiedTime: '2026-11-30T02:00:00Z',
+        workspaces: [{ workspaceFolderAbsoluteUri: url.pathToFileURL(projDir).href }]
+      }
+    };
+    const { doc, aside } = seedSidebarDocument([]);
+    harness = createMockHostHarness({
+      document: doc,
+      onRpc: (method) => (method === 'GetAllCascadeTrajectories' ? { trajectorySummaries: sessionsObj } : { ok: true })
+    });
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const enhancedRoot = await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'));
+    const sr = enhancedRoot.shadowRoot;
+    const sesRow = await waitFor(() => sr.querySelector('[data-node-type="session"][data-session-id="ses-pin-1"]'));
+    const projRow = sr.querySelector('[data-node-type="project"]');
+    const projId = projRow.getAttribute('data-project-id');
+
+    // Pin session via quick-pin action button
+    sesRow.querySelector('button[data-action="toggle-pin-session"]').click();
+    const pinnedSesSec = await waitFor(() => sr.querySelector('[data-section="pinned-sessions"]'));
+    assert.ok(pinnedSesSec.querySelector('[data-session-id="ses-pin-1"][data-pinned="true"] [data-badge="pinned"]'));
+
+    // Pin project via quick-pin action button -> moves to [data-section="pinned-projects"] at depth 0 without duplication
+    sr.querySelector(`[data-node-type="project"][data-project-id="${projId}"] button[data-action="toggle-pin-project"]`).click();
+    const pinnedProjSec = await waitFor(() => sr.querySelector('[data-section="pinned-projects"]'));
+    const pinnedProjRow = pinnedProjSec.querySelector(`[data-node-type="project"][data-project-id="${projId}"][data-pinned="true"]`);
+    assert.ok(pinnedProjRow);
+    assert.equal(pinnedProjRow.getAttribute('data-depth'), '0');
+    assert.ok(pinnedProjRow.querySelector('[data-badge="pinned"]'));
+    assert.equal(sr.querySelectorAll(`[data-node-type="project"][data-project-id="${projId}"]`).length, 1, 'Pinned project must not render twice');
+
+    // Unpin project -> returns cleanly out of pinned-projects section
+    pinnedProjRow.querySelector('button[data-action="toggle-pin-project"]').click();
+    await waitFor(() => sr.querySelector('[data-section="pinned-projects"]') === null);
+    assert.ok(sr.querySelector(`[data-node-type="project"][data-project-id="${projId}"][data-pinned="false"]`));
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRepos, { recursive: true, force: true });
+  }
+});
+
+test('custom icons, project ... menu (copy, config, reveal in finder, delete), and alignment tokens', async () => {
+  const { SHADOW_CSS } = require('../src/styles');
+  assert.match(SHADOW_CSS, /\.agy-sb-row\s*\{[\s\S]*line-height:\s*1\.45;/);
+  assert.match(SHADOW_CSS, /\.agy-sb-label\s*\{[\s\S]*line-height:\s*1\.45;/);
+  assert.match(SHADOW_CSS, /\.agy-sb-footer-btn\s*\{[\s\S]*line-height:\s*1\.45;/);
+
+  const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-menu-'));
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  let harness = null;
+
+  try {
+    const projDir = realPath(fs.mkdtempSync(path.join(tempRepos, 'alpha-proj-')));
+    fs.writeFileSync(path.join(projDir, 'keep.txt'), 'keep me', 'utf8');
+    const sessionsObj = {
+      'ses-menu-1': {
+        summary: 'Menu Test Chat',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        lastModifiedTime: '2026-11-30T05:00:00Z',
+        workspaces: [{ workspaceFolderAbsoluteUri: url.pathToFileURL(projDir).href }]
+      }
+    };
+    const { doc, aside } = seedSidebarDocument([]);
+    harness = createMockHostHarness({
+      document: doc,
+      onRpc: (method) => (method === 'GetAllCascadeTrajectories' ? { trajectorySummaries: sessionsObj } : { ok: true })
+    });
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const enhancedRoot = await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'));
+    const sr = enhancedRoot.shadowRoot;
+    const projRow = await waitFor(() => sr.querySelector('[data-node-type="project"]'));
+    const projId = projRow.getAttribute('data-project-id');
+    assert.ok(projRow.querySelector('.agy-sb-node-icon[data-entity-icon="default"]'), 'Default project icon must render');
+
+    const token = harness.bridge.getPluginToken('agy-daddy.sidebar');
+    const callBridge = async (subPath, payload) => {
+      const resp = await fetch(`http://127.0.0.1:${harness.bridge.port}/plugins/agy-daddy.sidebar${subPath}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-AGY-Plugin-Token': token },
+        body: JSON.stringify(payload)
+      });
+      return resp.json();
+    };
+
+    // Create a group and customize its icon via the group '...' menu -> icon-picker
+    const gRes = await callBridge('/org/group', { action: 'upsert', name: 'Design Systems' });
+    assert.equal(gRes.ok, true);
+    const grpId = gRes.group.id;
+    sr.querySelector('button[data-action="refresh-worktrees"]').click();
+    const grpRow = await waitFor(() => sr.querySelector(`[data-node-type="group"][data-group-id="${grpId}"]`));
+    assert.ok(grpRow.querySelector('.agy-sb-node-icon[data-entity-icon="default"]'));
+
+    grpRow.querySelector('button[data-action="group-menu"]').click();
+    sr.querySelector('button[data-action="customize-group-icon"]').click();
+    const grpIconDlg = await waitFor(() => sr.querySelector('[data-dialog="icon-picker"]'));
+    grpIconDlg.querySelector('button[data-action="group-icon-preset-layers"]').click();
+    await waitFor(() => sr.querySelector(`[data-node-type="group"][data-group-id="${grpId}"] [data-entity-icon="preset:layers"]`));
+
+    // Verify invalid icon is rejected cleanly by backend
+    const badIconRes = await callBridge('/org/project', { action: 'update', id: projId, icon: '<script>' });
+    assert.equal(badIconRes.ok, false);
+    assert.equal(badIconRes.error, 'INVALID_ICON');
+
+    // Open project '...' menu and verify all 4 official items exist
+    sr.querySelector(`[data-node-type="project"][data-project-id="${projId}"] button[data-action="project-menu"]`).click();
+    const menuItems = Array.from(sr.querySelectorAll('.agy-sb-project-wrap .agy-sb-menu-item')).map((el) => el.textContent.trim());
+    assert.ok(menuItems.includes('复制项目名称'));
+    assert.ok(menuItems.includes('项目配置'));
+    assert.ok(menuItems.includes('在访达中显示'));
+    assert.ok(menuItems.includes('删除项目'));
+
+    // 1. Copy project name
+    sr.querySelector('button[data-action="copy-project-name"]').click();
+    const copyToast = await waitFor(() => sr.querySelector('[data-banner="toast"]'));
+    assert.match(copyToast.textContent, /已复制项目名称/);
+
+    // 2. Project config: rename, assign emoji icon, assign to Design Systems group
+    sr.querySelector(`[data-node-type="project"][data-project-id="${projId}"] button[data-action="project-menu"]`).click();
+    sr.querySelector('button[data-action="project-config"]').click();
+    const cfgDlg = await waitFor(() => sr.querySelector('[data-dialog="project-config"]'));
+    const nameInput = cfgDlg.querySelector('input[data-field="project-name"]');
+    const grpSelect = cfgDlg.querySelector('select[data-field="project-group"]');
+    nameInput.value = 'Renamed Alpha';
+    grpSelect.value = grpId;
+    cfgDlg.querySelector('button[data-action="config-icon-emoji"][data-emoji="🚀"]').click();
+    const cfgDlgAfterEmoji = sr.querySelector('[data-dialog="project-config"]');
+    cfgDlgAfterEmoji.querySelector('input[data-field="project-name"]').value = 'Renamed Alpha';
+    cfgDlgAfterEmoji.querySelector('select[data-field="project-group"]').value = grpId;
+    cfgDlgAfterEmoji.querySelector('button[data-action="save-project-config"]').click();
+
+    await waitFor(() => {
+      const updated = sr.querySelector(`[data-node-type="project"][data-project-id="${projId}"]`);
+      return updated && updated.textContent.includes('Renamed Alpha') && updated.querySelector('[data-entity-icon="🚀"]');
+    });
+
+    // Reload plugin -> verify group icon & project config (name, icon, groupId) persisted on disk
+    await harness.unloadPlugin('agy-daddy.sidebar');
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+    const sr2 = (await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'))).shadowRoot;
+    const persistedGrp = await waitFor(() => sr2.querySelector(`[data-node-type="group"][data-group-id="${grpId}"]`));
+    assert.ok(persistedGrp.querySelector('[data-entity-icon="preset:layers"]'));
+    const persistedProj = sr2.querySelector(`.agy-sb-group-wrap[data-group-id="${grpId}"] [data-node-type="project"][data-project-id="${projId}"]`);
+    assert.ok(persistedProj && persistedProj.textContent.includes('Renamed Alpha'));
+    assert.ok(persistedProj.querySelector('[data-entity-icon="🚀"]'));
+
+    // 3. Reveal in Finder route: succeeds for authorized workspace, rejects /etc
+    const token2 = harness.bridge.getPluginToken('agy-daddy.sidebar');
+    const callBridge2 = async (subPath, payload) => {
+      const resp = await fetch(`http://127.0.0.1:${harness.bridge.port}/plugins/agy-daddy.sidebar${subPath}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-AGY-Plugin-Token': token2 },
+        body: JSON.stringify(payload)
+      });
+      return resp.json();
+    };
+    const revealOk = await callBridge2('/workspace/reveal', { path: projDir });
+    assert.equal(revealOk.ok, true);
+    assert.equal(revealOk.revealed, true);
+    const revealForbidden = await callBridge2('/workspace/reveal', { path: '/etc' });
+    assert.equal(revealForbidden.ok, false);
+    assert.equal(revealForbidden.error, 'FORBIDDEN_SYSTEM_ROOT');
+
+    // Click '在访达中显示' in menu
+    persistedProj.querySelector('button[data-action="project-menu"]').click();
+    sr2.querySelector('button[data-action="reveal-in-finder"]').click();
+    await new Promise((r) => setTimeout(r, 30));
+
+    // 4. Delete project from sidebar -> removes record cleanly without deleting files on disk, stays deleted after reload
+    persistedProj.querySelector('button[data-action="project-menu"]').click();
+    sr2.querySelector('button[data-action="delete-project"]').click();
+    const delDlg = await waitFor(() => sr2.querySelector('[data-dialog="delete-project"]'));
+    delDlg.querySelector('button[data-action="confirm-delete-project"]').click();
+    await waitFor(() => sr2.querySelector(`[data-node-type="project"][data-project-id="${projId}"]`) === null);
+    assert.equal(fs.existsSync(path.join(projDir, 'keep.txt')), true, 'Local disk files must NOT be deleted');
+
+    const bootAfterDelete = await callBridge2('/bootstrap', {});
+    assert.equal(bootAfterDelete.projects.some((p) => p.id === projId), false, 'Deleted project must stay suppressed');
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRepos, { recursive: true, force: true });
+  }
+});
+
+test('worktree Git branch pill & draft-first new conversation lifecycle', async () => {
+  const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-draft-'));
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  let harness = null;
+
+  try {
+    const { mainRepo, linkedWt } = initGitRepoWithWorktree(tempRepos);
+    const sessionsObj = {
+      'ses-existing': {
+        summary: 'Existing Main Chat',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        lastModifiedTime: '2026-11-30T04:00:00Z',
+        workspaces: [{ workspaceFolderAbsoluteUri: url.pathToFileURL(mainRepo).href }]
+      }
+    };
+
+    const { doc, aside } = seedSidebarDocument([
+      { cascadeId: 'ses-existing', title: 'Existing Main Chat' }
+    ]);
+    let startCascadeCalls = [];
+    let sendMessageCalls = [];
+    let failFirstSend = false;
+    harness = createMockHostHarness({
+      document: doc,
+      onRpc: (method, body) => {
+        if (method === 'GetAllCascadeTrajectories') return { trajectorySummaries: sessionsObj };
+        if (method === 'StartCascade') {
+          startCascadeCalls.push(body);
+          return { cascadeId: `ses-draft-commit-${startCascadeCalls.length}` };
+        }
+        if (method === 'SendUserCascadeMessage') {
+          if (failFirstSend) {
+            failFirstSend = false;
+            throw new Error('simulated send failure');
+          }
+          sendMessageCalls.push(body);
+          sessionsObj[body.cascadeId] = {
+            summary: body.items?.[0]?.text || 'New Chat',
+            status: 'CASCADE_RUN_STATUS_IDLE',
+            lastModifiedTime: new Date().toISOString(),
+            workspaces: [{ workspaceFolderAbsoluteUri: url.pathToFileURL(linkedWt).href }]
+          };
+          return { ok: true };
+        }
+        return { ok: true };
+      }
+    });
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const enhancedRoot = await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'));
+    const sr = enhancedRoot.shadowRoot;
+
+    // Worktree rows explicitly render Git branch badge [data-role="worktree-branch"]
+    const wtRows = await waitFor(() => {
+      const list = sr.querySelectorAll('[data-node-type="worktree"]');
+      return list.length === 2 ? list : null;
+    });
+    const branches = Array.from(wtRows).map((r) => r.querySelector('[data-role="worktree-branch"]')?.getAttribute('data-branch'));
+    assert.ok(branches.includes('main'), 'Main worktree must explicitly show main branch');
+    assert.ok(branches.includes('feat/alpha'), 'Linked worktree must explicitly show feat/alpha branch');
+
+    // 1. Clicking '+' on project enters draft state with 0 StartCascade calls; dismiss clears it
+    const projAddBtn = sr.querySelector('[data-node-type="project"] button[data-action="new-project-session"]');
+    projAddBtn.click();
+    const draft1 = await waitFor(() => sr.querySelector('[data-node-type="session"][data-draft="true"]'));
+    assert.ok(draft1);
+    assert.equal(startCascadeCalls.length, 0);
+    draft1.querySelector('button[data-action="dismiss-draft"]').click();
+    await waitFor(() => sr.querySelector('[data-draft="true"]') === null);
+    assert.equal(startCascadeCalls.length, 0);
+
+    // 2. Empty Enter or empty Send click does NOT trigger StartCascade
+    const linkedWtRow = Array.from(wtRows).find((r) => r.getAttribute('data-worktree-branch') === 'feat/alpha');
+    linkedWtRow.querySelector('button[data-action="new-worktree-session"]').click();
+    await waitFor(() => sr.querySelector('[data-draft="true"]'));
+    const editorEl = doc.querySelector('[data-lexical-editor="true"]');
+    const sendBtnEl = doc.querySelector('[data-testid="input-send-button"]');
+    editorEl.textContent = '   ';
+    sendBtnEl.click();
+    editorEl.dispatchEvent({ type: 'keydown', key: 'Enter', preventDefault() {}, stopPropagation() {} });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(startCascadeCalls.length, 0, 'Empty message must never create a cascade');
+
+    // 3. Switching to an existing session discards active draft without StartCascade
+    sr.querySelector('[data-node-type="session"][data-session-id="ses-existing"]').click();
+    await waitFor(() => sr.querySelector('[data-draft="true"]') === null);
+    assert.equal(startCascadeCalls.length, 0);
+
+    // 4. Simulated SendUserCascadeMessage failure preserves draft state cleanly and shows error toast
+    linkedWtRow.querySelector('button[data-action="new-worktree-session"]').click();
+    await waitFor(() => sr.querySelector('[data-draft="true"]'));
+    failFirstSend = true;
+    editorEl.textContent = 'Implement sidebar draft commit';
+    editorEl.dispatchEvent({ type: 'keydown', key: 'Enter', target: editorEl, preventDefault() {}, stopPropagation() {} });
+    const failToast = await waitFor(() => sr.querySelector('[data-banner="toast"][data-tone="error"]'));
+    assert.ok(failToast, 'Failed initial message send must display error toast');
+    const preservedDraft = sr.querySelector('[data-node-type="session"][data-draft="true"][data-draft-status="draft"]');
+    assert.ok(preservedDraft, 'Draft row must recover back to draft status on commit failure');
+
+    // 5. Retry commit with first message -> creates & sends once and transitions into persisted session
+    editorEl.textContent = 'Implement sidebar draft commit';
+    editorEl.dispatchEvent({ type: 'keydown', key: 'Enter', target: editorEl, preventDefault() {}, stopPropagation() {} });
+
+    await waitFor(() => startCascadeCalls.length === 2 && sendMessageCalls.length === 1);
+    assert.deepEqual(startCascadeCalls[1].workspaceUris, [url.pathToFileURL(linkedWt).href]);
+    assert.equal(sendMessageCalls[0].items?.[0]?.text, 'Implement sidebar draft commit');
+    await waitFor(() => sr.querySelector('[data-node-type="session"][data-session-id="ses-draft-commit-2"]'));
+    assert.equal(sr.querySelector('[data-draft="true"]'), null, 'Draft row must transition into persisted session row');
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRepos, { recursive: true, force: true });
   }
 });

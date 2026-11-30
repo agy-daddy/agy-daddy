@@ -694,4 +694,59 @@ describe('TopbarCapsules & HostAdminModal (Modules 2 & 5)', () => {
       });
     }
   });
+
+  it('hides fields whose visibleWhen condition is not met and omits them from saved patch', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn().mockResolvedValue({ ok: true });
+
+    const condSchema: SettingsSchema = {
+      version: 1,
+      fields: [
+        {
+          key: 'displayMode',
+          type: 'enum',
+          default: 'both',
+          label: { en: 'Display mode' },
+          options: [
+            { value: 'both', label: { en: 'Desktop & Web' } },
+            { value: 'desktop-only', label: { en: 'Desktop only' } },
+            { value: 'web-only', label: { en: 'Web only' } },
+          ],
+        },
+        {
+          key: 'legacyToggle',
+          type: 'boolean',
+          default: true,
+          label: { en: 'Legacy Toggle' },
+          visibleWhen: { key: 'displayMode', equals: '__legacy__' },
+        },
+        {
+          key: 'webHint',
+          type: 'string',
+          default: 'ok',
+          label: { en: 'Web Hint' },
+          visibleWhen: { key: 'displayMode', in: ['both', 'web-only'] },
+        },
+      ],
+    };
+
+    render(
+      <SchemaSettingsForm
+        pluginId="agy-daddy.pet"
+        schema={condSchema}
+        values={{ displayMode: 'both', legacyToggle: true, webHint: 'hello' }}
+        onSave={onSave}
+      />,
+    );
+
+    expect(screen.queryByLabelText(/Legacy Toggle/i)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Web Hint/i)).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText(/Display mode/i), 'desktop-only');
+    expect(screen.queryByLabelText(/Web Hint/i)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Save Settings/i }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0][0]).toEqual({ displayMode: 'desktop-only' });
+  });
 });

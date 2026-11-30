@@ -29,6 +29,8 @@ export interface ComposerProps {
   onCancel?: () => void;
   isRunning?: boolean;
   disabled?: boolean;
+  sendDisabled?: boolean;
+  focusNonce?: number;
   sending?: boolean;
   canceling?: boolean;
   placeholder?: string;
@@ -295,6 +297,8 @@ export function Composer({
   onCancel,
   isRunning = false,
   disabled = false,
+  sendDisabled = false,
+  focusNonce = 0,
   sending = false,
   canceling = false,
   placeholder,
@@ -412,7 +416,7 @@ export function Composer({
   }, [text]);
 
   const trimmed = text.trim();
-  const canSend = trimmed.length > 0 && !disabled && !sending;
+  const canSend = trimmed.length > 0 && !disabled && !sendDisabled && !sending;
 
   const handleTextChange = (nextVal: string) => {
     textRef.current = nextVal;
@@ -430,6 +434,19 @@ export function Composer({
     handleTextChange(externalDraftPatch.text);
     textareaRef.current?.focus();
   }, [externalDraftPatch]);
+
+  useEffect(() => {
+    if (!focusNonce || focusNonce <= 0 || disabled) return;
+    const focusTextarea = () => {
+      textareaRef.current?.focus();
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      const rafId = requestAnimationFrame(focusTextarea);
+      return () => cancelAnimationFrame(rafId);
+    }
+    focusTextarea();
+    return undefined;
+  }, [focusNonce, disabled]);
 
   useLayoutEffect(() => {
     const el = quickPillsRef.current;
@@ -711,7 +728,14 @@ export function Composer({
         </div>
       )}
 
-      <div className={styles.inner}>
+      <div
+        className={styles.inner}
+        onClick={(ev) => {
+          if (!disabled && ev.target === ev.currentTarget) {
+            textareaRef.current?.focus();
+          }
+        }}
+      >
         <textarea
           ref={textareaRef}
           className={styles.textarea}

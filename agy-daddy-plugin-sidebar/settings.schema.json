@@ -9,8 +9,8 @@
       "type": "enum",
       "default": "enhanced",
       "options": [
-        { "value": "enhanced", "label": "增强视图 (Enhanced)" },
-        { "value": "native", "label": "原生视图 (Native)" }
+        { "value": "enhanced", "label": { "zh-CN": "增强视图", "en": "Enhanced View" } },
+        { "value": "native", "label": { "zh-CN": "原生视图", "en": "Native View" } }
       ],
       "group": { "zh-CN": "视图模式", "en": "View Mode" },
       "label": { "zh-CN": "侧边栏显示模式", "en": "Sidebar view mode" },
@@ -39,6 +39,17 @@
       "description": {
         "zh-CN": "在多 Worktree 子组标题旁展示相对区分路径提示",
         "en": "Display relative path hints alongside multi-worktree subgroup headers"
+      }
+    },
+    {
+      "key": "autoSortByLatestReply",
+      "type": "boolean",
+      "default": false,
+      "group": { "zh-CN": "排序与展示", "en": "Sorting & Display" },
+      "label": { "zh-CN": "按最新回复自动排序", "en": "Auto-sort by latest reply" },
+      "description": {
+        "zh-CN": "开启后，自动按最新回复时间倒序排列分组、项目、Worktree 与会话（置顶项仍优先显示）",
+        "en": "Automatically sort groups, projects, worktrees, and sessions by latest reply timestamp (pinned items remain on top)"
       }
     }
   ]

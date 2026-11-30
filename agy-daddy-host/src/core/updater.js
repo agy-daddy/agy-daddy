@@ -1238,10 +1238,12 @@ async function applyUpdates(request = {}, options = {}) {
     const npmRegistryUrl = resolveEffectiveNpmRegistry({ npmRegistryUrl: request.npmRegistryUrl || options.npmRegistryUrl }, hostSettings);
     const marketplaceSources = options.marketplaceSources || new MarketplaceSourceService({ ...options, stateDir });
 
+    const effectiveGithubToken = options.githubToken || daemon?.resolveEffectiveGithubToken?.() || '';
     const checkResult = request.checkResult || options.checkResult || await checkUpdates({
       ...options,
       stateDir,
       hostSettings,
+      githubToken: effectiveGithubToken,
       marketplaceSources,
       targets: rawTargets,
       channel,
@@ -1804,6 +1806,7 @@ class UpdateScheduler {
       return { ok: true, skipped: true, reason: 'CHECK_IN_PROGRESS' };
     }
     const stateDir = this.daemon?.stateDir || getStateDir(this.options);
+    const effectiveGithubToken = this.daemon?.resolveEffectiveGithubToken?.() || this.options.githubToken;
     this.runningCheck = true;
     let checkRes;
     try {
@@ -1811,6 +1814,7 @@ class UpdateScheduler {
         ...this.options,
         stateDir,
         hostSettings: hs,
+        githubToken: effectiveGithubToken,
         forceRefresh: true,
         ignoreDebounce: true,
         trigger
@@ -1847,6 +1851,7 @@ class UpdateScheduler {
               ...this.options,
               stateDir,
               hostSettings: hs,
+              githubToken: effectiveGithubToken,
               daemon: this.daemon
             });
           }
@@ -1859,6 +1864,7 @@ class UpdateScheduler {
               ...this.options,
               stateDir,
               hostSettings: hs,
+              githubToken: effectiveGithubToken,
               daemon: this.daemon
             });
           }

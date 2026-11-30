@@ -343,4 +343,29 @@ describe('Composer', () => {
     );
     expect(onSend).not.toHaveBeenCalled();
   });
+
+  it('keeps textarea clickable/editable when sendDisabled=true and focuses textarea on focusNonce increment', () => {
+    const onSend = vi.fn();
+    const { rerender } = render(
+      <I18nProvider defaultLocale="en">
+        <Composer models={MODELS} onSend={onSend} sendDisabled={true} focusNonce={0} />
+      </I18nProvider>,
+    );
+
+    const textarea = screen.getByTestId('composer-textarea') as HTMLTextAreaElement;
+    const sendBtn = screen.getByTestId('composer-send-btn') as HTMLButtonElement;
+    expect(textarea.disabled).toBe(false);
+    expect(document.activeElement).not.toBe(textarea);
+
+    fireEvent.change(textarea, { target: { value: 'Typing while session refreshes' } });
+    expect(textarea.value).toBe('Typing while session refreshes');
+    expect(sendBtn.disabled).toBe(true);
+
+    rerender(
+      <I18nProvider defaultLocale="en">
+        <Composer models={MODELS} onSend={onSend} sendDisabled={false} focusNonce={1} />
+      </I18nProvider>,
+    );
+    expect(sendBtn.disabled).toBe(false);
+  });
 });

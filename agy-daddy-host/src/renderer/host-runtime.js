@@ -25,7 +25,9 @@
     autoUpdateMode: 'notify',
     updateCheckInterval: '6h',
     updateSourcePreference: 'auto',
-    npmRegistryUrl: ''
+    npmRegistryUrl: '',
+    githubTokenConfigured: false,
+    githubTokenSource: 'none'
   };
 
   const VALID_UPDATE_CHANNELS = new Set(['stable', 'next']);
@@ -657,7 +659,11 @@
         autoUpdateMode: resolvedAutoUpdateMode,
         updateCheckInterval: resolvedUpdateCheckInterval,
         updateSourcePreference: resolvedUpdateSourcePreference,
-        npmRegistryUrl: resolvedNpmRegistryUrl
+        npmRegistryUrl: resolvedNpmRegistryUrl,
+        githubTokenConfigured: Boolean(incomingHostSettings.githubTokenConfigured),
+        githubTokenSource: ['settings', 'env', 'none'].includes(incomingHostSettings.githubTokenSource)
+          ? incomingHostSettings.githubTokenSource
+          : (incomingHostSettings.githubTokenConfigured ? 'settings' : 'none')
       },
       locale: mergedOpts.locale || 'zh-CN',
       antigravityVersion: mergedOpts.antigravityVersion || '2.33.0',
@@ -708,6 +714,7 @@
       manageInstallSpec: '',
       manageCopyMode: false,
       npmRegistryDraft: null,
+      githubTokenDraft: '',
       managePendingPerm: null,
       managePendingUpdateConfirm: null,
       manageConfirmUninstallId: null,
@@ -1399,6 +1406,16 @@
       if (patch.npmRegistryUrl !== undefined && isValidHttpUrlOrEmpty(patch.npmRegistryUrl)) {
         state.hostSettings.npmRegistryUrl = normalizeNpmRegistryUrlInput(patch.npmRegistryUrl);
       }
+      if (typeof patch.githubToken === 'string') {
+        const hasTok = Boolean(patch.githubToken.trim());
+        if (hasTok) {
+          state.hostSettings.githubTokenConfigured = true;
+          state.hostSettings.githubTokenSource = 'settings';
+        } else if (state.hostSettings.githubTokenSource === 'settings') {
+          state.hostSettings.githubTokenConfigured = false;
+          state.hostSettings.githubTokenSource = 'none';
+        }
+      }
 
       if (!hasBridgeAvailable()) {
         return { ok: true, localOnly: true, values: getHostSettingsSnapshot() };
@@ -1408,6 +1425,14 @@
           action: 'save',
           values: patch
         });
+        if (isPlainObject(res?.values)) {
+          if (res.values.githubTokenConfigured !== undefined) {
+            state.hostSettings.githubTokenConfigured = Boolean(res.values.githubTokenConfigured);
+          }
+          if (typeof res.values.githubTokenSource === 'string') {
+            state.hostSettings.githubTokenSource = res.values.githubTokenSource;
+          }
+        }
         return res;
       } catch (err) {
         return { ok: false, error: err?.message || String(err) };
@@ -1430,7 +1455,9 @@
         autoUpdateMode: state.hostSettings.autoUpdateMode || DEFAULT_HOST_SETTINGS.autoUpdateMode,
         updateCheckInterval: state.hostSettings.updateCheckInterval || DEFAULT_HOST_SETTINGS.updateCheckInterval,
         updateSourcePreference: state.hostSettings.updateSourcePreference || DEFAULT_HOST_SETTINGS.updateSourcePreference,
-        npmRegistryUrl: state.hostSettings.npmRegistryUrl || ''
+        npmRegistryUrl: state.hostSettings.npmRegistryUrl || '',
+        githubTokenConfigured: Boolean(state.hostSettings.githubTokenConfigured),
+        githubTokenSource: state.hostSettings.githubTokenSource || 'none'
       };
     }
 
@@ -4152,6 +4179,18 @@
       const hasShape = Boolean(data.targets || data.hostVersion || data.summary || data.scheduler);
       if (!hasShape) return false;
       state.updatesStatus = { ...data };
+      if (isPlainObject(data.targets) && Array.isArray(state.managePlugins) && state.managePlugins.length > 0) {
+        state.managePlugins = state.managePlugins.map((p) => {
+          if (!p || !p.id) return p;
+          const nextTarget = data.targets[p.id];
+          if (!isPlainObject(nextTarget)) return p;
+          return {
+            ...p,
+            pinned: nextTarget.pinned !== undefined ? Boolean(nextTarget.pinned) : p.pinned,
+            updateInfo: { ...nextTarget }
+          };
+        });
+      }
       if (isPlainObject(data.settings)) {
         const s = data.settings;
         if (VALID_UPDATE_CHANNELS.has(s.updateChannel)) state.hostSettings.updateChannel = s.updateChannel;
@@ -4160,6 +4199,12 @@
         if (VALID_UPDATE_SOURCES.has(s.updateSourcePreference)) state.hostSettings.updateSourcePreference = s.updateSourcePreference;
         if (s.npmRegistryUrl !== undefined && isValidHttpUrlOrEmpty(s.npmRegistryUrl)) {
           state.hostSettings.npmRegistryUrl = normalizeNpmRegistryUrlInput(s.npmRegistryUrl);
+        }
+        if (s.githubTokenConfigured !== undefined) {
+          state.hostSettings.githubTokenConfigured = Boolean(s.githubTokenConfigured);
+        }
+        if (['settings', 'env', 'none'].includes(s.githubTokenSource)) {
+          state.hostSettings.githubTokenSource = s.githubTokenSource;
         }
       }
       syncUpdateSummaryState(data.summary || null, data.targets?.host || null);
@@ -4179,6 +4224,19 @@
       }
       if (Array.isArray(data?.plugins)) {
         state.managePlugins = data.plugins;
+        if (isPlainObject(state.updatesStatus)) {
+          const nextTargets = isPlainObject(state.updatesStatus.targets) ? { ...state.updatesStatus.targets } : {};
+          for (const p of data.plugins) {
+            if (p?.id && isPlainObject(p.updateInfo)) {
+              nextTargets[p.id] = { ...p.updateInfo };
+            }
+          }
+          state.updatesStatus = {
+            ...state.updatesStatus,
+            targets: nextTargets,
+            ...(isPlainObject(data?.updatesSummary) ? { summary: { ...data.updatesSummary } } : {})
+          };
+        }
         for (const p of data.plugins) {
           if (isPlainObject(p?.marketStats) && p.id) {
             state.marketStats.set(p.id, { ...p.marketStats });
@@ -5088,9 +5146,10 @@
     }
 
     function getPluginUpdateInfo(plugin) {
-      if (isPlainObject(plugin?.updateInfo)) return plugin.updateInfo;
       const t = state.updatesStatus?.targets?.[plugin?.id];
-      return isPlainObject(t) ? t : null;
+      if (isPlainObject(t)) return t;
+      if (isPlainObject(plugin?.updateInfo)) return plugin.updateInfo;
+      return null;
     }
 
     function formatUpdateTargetTransition(info) {
@@ -5109,18 +5168,36 @@
       return Boolean(addedPerms.length > 0 || info.majorUpdateAvailable || info.status === 'blocked');
     }
 
+    function isPluginBulkUpdatable(plugin, info) {
+      if (!isPlainObject(info)) return false;
+      const isPinned = Boolean(plugin?.pinned || info.pinned || info.blockReason === 'PLUGIN_PINNED');
+      if (isPinned) return false;
+      if (info.status === 'available') return true;
+      if (info.status === 'blocked') {
+        if (info.blockReason === 'HOST_API_INCOMPATIBLE') return false;
+        return true;
+      }
+      return false;
+    }
+
     function checkUpdatesFromUi(targets = 'all', busyId = '__check_updates__') {
       if (!hasBridgeAvailable()) return;
       const targetList = Array.isArray(targets) ? targets : [targets];
       const isHostOnlyCheck = targetList.length > 0 && targetList.every((t) => t === 'host' || t === 'registry');
-      const isPluginsOnlyCheck = targets === 'plugins'
+      const isAllPluginsCheck = targets === 'plugins';
+      const isSinglePluginCheck = Array.isArray(targets)
+        && targetList.length === 1
+        && !['all', 'plugins', 'host', 'registry'].includes(targetList[0]);
+      const isPluginsOnlyCheck = isAllPluginsCheck
         || (Array.isArray(targets) && targetList.length > 0 && targetList.every((t) => t !== 'host' && t !== 'registry' && t !== 'all'));
       const pendingText = isHostOnlyCheck
         ? '正在检查底座更新...'
         : (isPluginsOnlyCheck ? '正在检查插件更新...' : '正在检查底座与插件更新...');
       const upToDateText = isHostOnlyCheck
         ? '检查完成：底座已是最新版本'
-        : (isPluginsOnlyCheck ? '检查完成：所选插件均为最新版本' : '检查完成：底座与所有插件均为最新版本');
+        : (isAllPluginsCheck
+            ? '检查完成：所有插件均为最新版本'
+            : (isSinglePluginCheck ? '检查完成：当前插件已是最新版本' : (isPluginsOnlyCheck ? '检查完成：所选插件均为最新版本' : '检查完成：底座与所有插件均为最新版本')));
 
       void runManageAction(busyId, pendingText, async () => {
         const res = await hostBridgePost('/host/updates/check', {
@@ -5133,14 +5210,62 @@
         });
         applyUpdateStatusPayload(res);
         const errs = Array.isArray(res?.errors) ? res.errors : [];
+        const fallbacks = Array.isArray(res?.fallbacks) ? res.fallbacks : [];
+        const fallbackSuffix = fallbacks.length > 0
+          ? (fallbacks.some((f) => f?.reason === 'UPDATE_RATE_LIMITED')
+              ? '（GitHub 限流，已自动降级检查）'
+              : '（GitHub 不可用，已自动降级检查）')
+          : '';
         const hasTargetsMap = isPlainObject(res?.targets);
-        const availCount = isHostOnlyCheck && hasTargetsMap
-          ? ['host', 'registry'].filter((id) => {
-              const t = res.targets[id];
-              return t && (t.status === 'available' || t.status === 'blocked');
-            }).length
-          : Number(res?.summary?.availableCount || 0);
-        if (errs.length > 0 && availCount === 0) {
+        const pluginById = new Map();
+        for (const p of getCombinedPlugins()) {
+          if (p?.id) pluginById.set(p.id, p);
+        }
+
+        let availCount = 0;
+        let blockedSkippedCount = 0;
+        let singleTargetInfo = null;
+        if (isHostOnlyCheck && hasTargetsMap) {
+          availCount = ['host', 'registry'].filter((id) => {
+            const t = res.targets[id];
+            return t && (t.status === 'available' || t.status === 'blocked');
+          }).length;
+        } else if (isAllPluginsCheck) {
+          if (hasTargetsMap) {
+            for (const [id, t] of Object.entries(res.targets)) {
+              if (!t || id === 'host' || id === 'registry') continue;
+              if (t.kind && t.kind !== 'plugin') continue;
+              const pObj = pluginById.get(id);
+              if (isPluginBulkUpdatable(pObj, t)) {
+                availCount++;
+              } else if (t.status === 'blocked') {
+                blockedSkippedCount++;
+              }
+            }
+          } else {
+            availCount = Number(res?.summary?.pluginAvailableCount ?? res?.summary?.availableCount ?? 0);
+          }
+        } else if (isSinglePluginCheck && hasTargetsMap) {
+          singleTargetInfo = res.targets[targetList[0]] || null;
+          if (singleTargetInfo && (singleTargetInfo.status === 'available' || singleTargetInfo.status === 'blocked')) {
+            availCount = 1;
+          }
+        } else if (isPluginsOnlyCheck && hasTargetsMap) {
+          for (const id of targetList) {
+            const t = res.targets[id];
+            if (!t) continue;
+            const pObj = pluginById.get(id);
+            if (isPluginBulkUpdatable(pObj, t)) {
+              availCount++;
+            } else if (t.status === 'blocked') {
+              blockedSkippedCount++;
+            }
+          }
+        } else {
+          availCount = Number(res?.summary?.availableCount || 0);
+        }
+
+        if (errs.length > 0 && availCount === 0 && blockedSkippedCount === 0) {
           const first = errs[0];
           state.manageToast = {
             tone: 'warn',
@@ -5148,23 +5273,55 @@
             text: `更新检查部分失败：${formatUpdateErrorText(first?.errorCode || first?.code, first?.errorMessage || first?.message)}`
           };
         } else if (res?.debounced) {
+          const debouncedText = isAllPluginsCheck
+            ? (availCount > 0
+                ? `10 秒内已检查（防抖缓存）：当前有 ${availCount} 个插件可更新`
+                : '10 秒内已检查（防抖缓存）：所有插件均为最新版本')
+            : (availCount > 0
+                ? `10 秒内已检查（防抖缓存）：当前有 ${availCount} 项可用更新`
+                : '10 秒内已检查（防抖缓存）：当前均为最新版本');
           state.manageToast = {
             tone: 'info',
             spinning: false,
-            text: availCount > 0
-              ? `10 秒内已检查（防抖缓存）：当前有 ${availCount} 项可用更新`
-              : '10 秒内已检查（防抖缓存）：当前均为最新版本'
+            text: debouncedText
           };
+        } else if (isSinglePluginCheck && singleTargetInfo && (singleTargetInfo.status === 'available' || singleTargetInfo.status === 'blocked')) {
+          const transition = formatUpdateTargetTransition(singleTargetInfo);
+          state.manageToast = {
+            tone: singleTargetInfo.status === 'blocked' ? 'warn' : 'info',
+            spinning: false,
+            text: (singleTargetInfo.status === 'blocked'
+              ? `检查完成：发现新版本 ${transition}（${formatUpdateErrorText(singleTargetInfo.blockReason || singleTargetInfo.errorCode, singleTargetInfo.errorMessage || '')}）`
+              : `检查完成：发现可用更新 ${transition}`) + fallbackSuffix
+          };
+        } else if (isAllPluginsCheck) {
+          if (availCount > 0) {
+            state.manageToast = {
+              tone: 'info',
+              spinning: false,
+              text: (errs.length > 0
+                ? `检查完成：发现 ${availCount} 个插件可更新（另有 ${errs.length} 项检查异常）`
+                : `检查完成：发现 ${availCount} 个插件可更新${blockedSkippedCount > 0 ? `（另有 ${blockedSkippedCount} 个已锁定或受阻）` : ''}`) + fallbackSuffix
+            };
+          } else if (blockedSkippedCount > 0) {
+            state.manageToast = {
+              tone: 'warn',
+              spinning: false,
+              text: `检查完成：发现 ${blockedSkippedCount} 个插件有新版本（已锁定或受阻）${fallbackSuffix}`
+            };
+          } else {
+            state.manageToast = { tone: 'info', spinning: false, text: `${upToDateText}${fallbackSuffix}` };
+          }
         } else if (availCount > 0) {
           state.manageToast = {
             tone: 'info',
             spinning: false,
-            text: errs.length > 0
+            text: (errs.length > 0
               ? `发现 ${availCount} 项可用更新（另有 ${errs.length} 项检查异常）`
-              : `检查完成：发现 ${availCount} 项可用更新`
+              : `检查完成：发现 ${availCount} 项可用更新`) + fallbackSuffix
           };
         } else {
-          state.manageToast = { tone: 'info', spinning: false, text: upToDateText };
+          state.manageToast = { tone: 'info', spinning: false, text: `${upToDateText}${fallbackSuffix}` };
         }
       }, 'check');
     }
@@ -7718,16 +7875,25 @@
       const registryTarget = isPlainObject(targets.registry) ? targets.registry : null;
       const summary = status?.summary || state.updatesSummary || {};
 
+      const pluginById = new Map();
+      for (const p of getCombinedPlugins()) {
+        if (p?.id) pluginById.set(p.id, p);
+      }
       const availableTargetIds = [];
       for (const [tid, tVal] of Object.entries(targets)) {
-        if (tVal && (tVal.status === 'available' || tVal.status === 'blocked')) {
+        if (!tVal) continue;
+        if (tid === 'host' || tid === 'registry') {
+          if (tVal.status === 'available' || tVal.status === 'blocked') {
+            availableTargetIds.push(tid);
+          }
+        } else if (isPluginBulkUpdatable(pluginById.get(tid), tVal)) {
           availableTargetIds.push(tid);
         }
       }
       if (availableTargetIds.length === 0) {
-        for (const p of getCombinedPlugins()) {
+        for (const p of pluginById.values()) {
           const u = getPluginUpdateInfo(p);
-          if (u && (u.status === 'available' || u.status === 'blocked')) {
+          if (isPluginBulkUpdatable(p, u)) {
             availableTargetIds.push(p.id);
           }
         }
@@ -7776,7 +7942,7 @@
 
     function renderHostUpdateEntry(body, queryLower) {
       if (queryLower) {
-        const hay = '自动更新 底座 检查更新 更新通道 镜像 npm host update'.toLowerCase();
+        const hay = '自动更新 底座 检查更新 更新通道 镜像 npm host update github token 限流'.toLowerCase();
         if (!hay.includes(queryLower)) return;
       }
       const vm = getHostUpdateViewModel();
@@ -8214,7 +8380,7 @@
       sourceTitle.textContent = '更新源偏好';
       const sourceDesc = doc.createElement('span');
       sourceDesc.className = 'ag-sv-row-desc';
-      sourceDesc.textContent = '同时支持 npm 与 GitHub 的组件可指定优先检查源';
+      sourceDesc.textContent = '同时支持 npm 与 GitHub 的组件可指定优先检查源；优先 GitHub 遇限流或网络异常时会自动降级至 npm / Git';
       sourceInfo.appendChild(sourceTitle);
       sourceInfo.appendChild(sourceDesc);
       const sourceSel = doc.createElement('select');
@@ -8309,6 +8475,113 @@
       registryRow.appendChild(registryInfo);
       registryRow.appendChild(registryCtrl);
       card.appendChild(registryRow);
+
+      // GitHub 访问令牌 (GITHUB_TOKEN)
+      const tokenRow = doc.createElement('div');
+      tokenRow.className = 'settings-pref-row';
+      const tokenInfo = doc.createElement('div');
+      tokenInfo.className = 'ag-sv-row-info';
+      const tokenTitleRow = doc.createElement('div');
+      tokenTitleRow.className = 'ag-plugin-info';
+      const tokenTitle = doc.createElement('span');
+      tokenTitle.className = 'ag-sv-row-title';
+      tokenTitle.textContent = 'GitHub 访问令牌 (GITHUB_TOKEN)';
+      const tokenSource = state.hostSettings.githubTokenSource || (state.hostSettings.githubTokenConfigured ? 'settings' : 'none');
+      const tokenConfigured = Boolean(state.hostSettings.githubTokenConfigured || tokenSource === 'settings' || tokenSource === 'env');
+      const tokenChip = doc.createElement('span');
+      tokenChip.id = 'agy-github-token-status-chip';
+      tokenChip.className = 'ag-chip';
+      tokenChip.setAttribute('data-tone', tokenConfigured ? 'ok' : 'muted');
+      tokenChip.textContent = tokenSource === 'settings'
+        ? '已配置（本地设置）'
+        : (tokenSource === 'env' ? '已通过环境变量配置' : '未配置（匿名 60 次/小时）');
+      const getTokenLink = doc.createElement('a');
+      getTokenLink.id = 'agy-github-token-get-link';
+      getTokenLink.className = 'ag-update-link';
+      getTokenLink.href = 'https://github.com/settings/personal-access-tokens/new';
+      getTokenLink.target = '_blank';
+      getTokenLink.rel = 'noopener noreferrer';
+      getTokenLink.textContent = '获取令牌';
+      tokenTitleRow.appendChild(tokenTitle);
+      tokenTitleRow.appendChild(tokenChip);
+      tokenTitleRow.appendChild(getTokenLink);
+      const tokenDesc = doc.createElement('span');
+      tokenDesc.className = 'ag-sv-row-desc';
+      tokenDesc.textContent = '填写只读 Personal Access Token（公开仓库无需勾选额外权限）可将限额提升至 5000 次/小时；仅写保存，不会明文回显。';
+      tokenInfo.appendChild(tokenTitleRow);
+      tokenInfo.appendChild(tokenDesc);
+
+      const tokenCtrl = doc.createElement('div');
+      tokenCtrl.className = 'ag-update-registry-row';
+      const tokenInput = doc.createElement('input');
+      tokenInput.type = 'password';
+      tokenInput.autocomplete = 'off';
+      tokenInput.id = 'agy-github-token-input';
+      tokenInput.className = 'settings-input';
+      tokenInput.placeholder = tokenConfigured ? '已保存令牌（输入新令牌可覆盖）' : 'ghp_... 或 github_pat_...';
+      tokenInput.setAttribute('aria-label', 'GitHub 访问令牌');
+      tokenInput.value = state.githubTokenDraft || '';
+      tokenInput.addEventListener('input', () => {
+        state.githubTokenDraft = tokenInput.value;
+      });
+      const saveGithubToken = async () => {
+        const trimmed = String(tokenInput.value || '').trim();
+        if (!trimmed || /\s/.test(trimmed)) {
+          state.manageToast = { tone: 'warn', spinning: false, text: '请输入有效的 GitHub Token（不能包含空格）' };
+          renderSettingsBody();
+          return;
+        }
+        const saveRes = await persistHostSettings({ githubToken: trimmed });
+        if (saveRes?.ok === false) {
+          state.manageToast = { tone: 'error', spinning: false, text: `保存 GitHub Token 失败：${saveRes.error || '未知错误'}` };
+          if (state.settingsMode !== 'closed') renderSettingsBody();
+          return;
+        }
+        state.githubTokenDraft = '';
+        state.manageToast = {
+          tone: 'info',
+          spinning: false,
+          text: '已保存 GitHub Token（已清除历史限流冷却）'
+        };
+        if (state.settingsMode !== 'closed') renderSettingsBody();
+      };
+      tokenInput.addEventListener('keydown', (e) => {
+        if (e?.key === 'Enter') void saveGithubToken();
+      });
+      const saveTokenBtn = doc.createElement('button');
+      saveTokenBtn.type = 'button';
+      saveTokenBtn.id = 'agy-github-token-save-btn';
+      saveTokenBtn.className = 'ag-btn';
+      saveTokenBtn.textContent = '保存';
+      saveTokenBtn.addEventListener('click', () => { void saveGithubToken(); });
+      tokenCtrl.appendChild(tokenInput);
+      tokenCtrl.appendChild(saveTokenBtn);
+      if (tokenSource === 'settings') {
+        const clearTokenBtn = doc.createElement('button');
+        clearTokenBtn.type = 'button';
+        clearTokenBtn.id = 'agy-github-token-clear-btn';
+        clearTokenBtn.className = 'ag-btn';
+        clearTokenBtn.textContent = '清除';
+        clearTokenBtn.addEventListener('click', async () => {
+          const clrRes = await persistHostSettings({ githubToken: '' });
+          if (clrRes?.ok === false) {
+            state.manageToast = { tone: 'error', spinning: false, text: `清除 GitHub Token 失败：${clrRes.error || '未知错误'}` };
+            if (state.settingsMode !== 'closed') renderSettingsBody();
+            return;
+          }
+          state.githubTokenDraft = '';
+          state.manageToast = {
+            tone: 'info',
+            spinning: false,
+            text: '已清除本地保存的 GitHub Token'
+          };
+          if (state.settingsMode !== 'closed') renderSettingsBody();
+        });
+        tokenCtrl.appendChild(clearTokenBtn);
+      }
+      tokenRow.appendChild(tokenInfo);
+      tokenRow.appendChild(tokenCtrl);
+      card.appendChild(tokenRow);
 
       if (state.managePendingUpdateConfirm && !state.selectedPluginId) {
         renderUpdateConfirmBox(card);
@@ -8443,9 +8716,10 @@
       const enabledCount = allItems.filter((p) => p.enabled !== false).length;
       const unusableList = allItems.filter((p) => Boolean(getPluginDiagnosticIssue(p)));
       const activatableList = unusableList.filter((p) => !getPluginDiagnosticIssue(p)?.isMissingPath);
-      const updatablePlugins = allItems.filter((p) => {
+      const updatablePlugins = allItems.filter((p) => isPluginBulkUpdatable(p, getPluginUpdateInfo(p)));
+      const blockedOnlyPlugins = allItems.filter((p) => {
         const u = getPluginUpdateInfo(p);
-        return u && (u.status === 'available' || u.status === 'blocked');
+        return u && u.status === 'blocked' && !isPluginBulkUpdatable(p, u);
       });
       const isCheckingList = state.manageBusyId === '__check_plugins__' && state.manageBusyAction === 'check';
       const isApplyingList = state.manageBusyId === '__apply_plugins_all__' && state.manageBusyAction === 'update';
@@ -8523,13 +8797,37 @@
         queryLower ? '匹配插件' : '已安装插件',
         queryLower
           ? `找到 ${filtered.length} / ${allItems.length} 个匹配项`
-          : `共 ${allItems.length} 个插件，${enabledCount} 个已启用${unusableList.length > 0 ? `，${unusableList.length} 个异常/未激活` : ''}。点击条目查看详细配置。`,
+          : `共 ${allItems.length} 个插件，${enabledCount} 个已启用${updatablePlugins.length > 0 ? `，${updatablePlugins.length} 个可更新` : ''}${blockedOnlyPlugins.length > 0 ? `，${blockedOnlyPlugins.length} 个已锁定/受阻` : ''}${unusableList.length > 0 ? `，${unusableList.length} 个异常/未激活` : ''}。点击条目查看详细配置。`,
         listHeaderActions
       );
 
       const card = doc.createElement('div');
       card.className = 'settings-card-box';
       card.id = 'agy-manage-settings-card';
+
+      if (updatablePlugins.length > 0 && !queryLower) {
+        const updBanner = doc.createElement('div');
+        updBanner.id = 'agy-plugins-update-summary-banner';
+        updBanner.className = 'ag-update-banner';
+        updBanner.setAttribute('data-tone', 'warn');
+        const updBannerInfo = doc.createElement('div');
+        updBannerInfo.className = 'ag-sv-row-info';
+        const updBannerTitle = doc.createElement('span');
+        updBannerTitle.className = 'ag-sv-row-title';
+        updBannerTitle.textContent = `发现 ${updatablePlugins.length} 个插件可更新`;
+        const previewNames = updatablePlugins
+          .slice(0, 3)
+          .map((p) => p.displayName || p.id)
+          .join('、')
+          + (updatablePlugins.length > 3 ? ` 等 ${updatablePlugins.length} 个` : '');
+        const updBannerDesc = doc.createElement('span');
+        updBannerDesc.className = 'ag-sv-row-desc';
+        updBannerDesc.textContent = `可更新插件：${previewNames}（可点击上方「全部更新」一键升级，或逐项更新）`;
+        updBannerInfo.appendChild(updBannerTitle);
+        updBannerInfo.appendChild(updBannerDesc);
+        updBanner.appendChild(updBannerInfo);
+        card.appendChild(updBanner);
+      }
 
       if (filtered.length === 0) {
         const empty = doc.createElement('div');
@@ -8742,7 +9040,7 @@
         }
 
         if (hasBridge && pUpd && (pUpd.status === 'available' || pUpd.status === 'blocked')) {
-          const needReview = needsUpdateReview(pUpd);
+          const needReview = needsUpdateReview(pUpd) || !isPluginBulkUpdatable(p, pUpd);
           const isUpdatingPlugin = state.manageBusyId === p.id && state.manageBusyAction === 'update';
           const updBtn = doc.createElement('button');
           updBtn.type = 'button';

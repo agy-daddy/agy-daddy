@@ -2307,10 +2307,12 @@ class WebServer {
         }
         const result = await proxy.setHostUpdateSettings(patch);
         if (result?.ok !== false) {
+          const safePatch = { ...patch };
+          delete safePatch.githubToken;
           this.broadcast('state.patch', {
             key: 'state:host.updates@1',
             value: {
-              settings: result?.values || patch,
+              settings: result?.values || safePatch,
               updatedAt: Date.now()
             }
           });

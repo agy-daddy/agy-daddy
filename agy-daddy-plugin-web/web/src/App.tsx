@@ -461,6 +461,7 @@ export function App() {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState<boolean>(true);
   const [creatingSession, setCreatingSession] = useState<boolean>(false);
+  const [composerFocusNonce, setComposerFocusNonce] = useState<number>(0);
   const [includeInternal, setIncludeInternal] = useState<boolean>(false);
   const [hiddenInternalCount, setHiddenInternalCount] = useState<number>(0);
   const [projects, setProjects] = useState<ProjectItem[]>([]);
@@ -1904,7 +1905,9 @@ export function App() {
         activeSessionIdRef.current = created.cascadeId;
         setActiveSessionId(created.cascadeId);
         syncSessionUrl(created.cascadeId);
-        await Promise.all([refreshSessions(), refreshProjects()]);
+        setCreatingSession(false);
+        setComposerFocusNonce((n) => n + 1);
+        void Promise.all([refreshSessions(), refreshProjects()]);
       } catch (err) {
         setBannerError(formatErrorMessage(err, t('errors.createSessionFailed'), t));
       } finally {
@@ -3146,7 +3149,8 @@ export function App() {
                 onSend={handleSendMessage}
                 onCancel={() => void handleCancelSession()}
                 isRunning={isRunning}
-                disabled={creatingSession}
+                sendDisabled={creatingSession}
+                focusNonce={composerFocusNonce}
                 sending={sending}
                 canceling={canceling}
                 composerState={composerState}

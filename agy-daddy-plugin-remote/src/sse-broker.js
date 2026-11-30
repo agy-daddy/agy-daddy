@@ -268,7 +268,7 @@ function createSseBroker(options = {}) {
         stopDeltaTimer();
         currentDeltaTimerMs = desiredMs;
         deltaTimer = setInterval(() => {
-          void pollDeltasOnce();
+          void pollDeltasOnce({ fromTimer: true });
         }, desiredMs);
         if (typeof deltaTimer.unref === 'function') deltaTimer.unref();
       }
@@ -283,7 +283,7 @@ function createSseBroker(options = {}) {
     if (shouldPollMeta) {
       if (!metaTimer) {
         metaTimer = setInterval(() => {
-          void pollMetaOnce();
+          void pollMetaOnce({ fromTimer: true });
         }, metaMs);
         if (typeof metaTimer.unref === 'function') metaTimer.unref();
       }
@@ -491,10 +491,12 @@ function createSseBroker(options = {}) {
     }
   }
 
-  async function pollDeltasOnce() {
+  async function pollDeltasOnce({ fromTimer = false } = {}) {
     if (disposed) return;
     if (deltaInFlight) {
-      deltaPending = true;
+      if (!fromTimer) {
+        deltaPending = true;
+      }
       return;
     }
     deltaInFlight = true;
@@ -507,15 +509,20 @@ function createSseBroker(options = {}) {
       updateTimers();
       if (deltaPending && !disposed) {
         deltaPending = false;
-        void pollDeltasOnce();
+        const t = setTimeout(() => {
+          void pollDeltasOnce();
+        }, 0);
+        t.unref?.();
       }
     }
   }
 
-  async function pollMetaOnce() {
+  async function pollMetaOnce({ fromTimer = false } = {}) {
     if (disposed) return;
     if (metaInFlight) {
-      metaPending = true;
+      if (!fromTimer) {
+        metaPending = true;
+      }
       return;
     }
     metaInFlight = true;
@@ -528,7 +535,10 @@ function createSseBroker(options = {}) {
       updateTimers();
       if (metaPending && !disposed) {
         metaPending = false;
-        void pollMetaOnce();
+        const t = setTimeout(() => {
+          void pollMetaOnce();
+        }, 0);
+        t.unref?.();
       }
     }
   }

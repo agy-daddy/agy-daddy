@@ -862,3 +862,70 @@ test('sse-broker: slow channel keeps polling sessions/telemetry while the delta 
     broker.dispose();
   }
 });
+
+test('sse-broker: slow polls do not tight-loop on overlapping timer ticks while triggerPoll still schedules follow-up', async () => {
+  let metaInflightCount = 0;
+  let metaCallCount = 0;
+  let releaseFirstPoll = null;
+
+  const broker = createSseBroker({
+    heartbeatIntervalMs: 0,
+    pollIntervalMs: 60000,
+    metaPollIntervalMs: 60,
+    listSessions: async () => {
+      metaCallCount += 1;
+      metaInflightCount += 1;
+      if (metaCallCount === 1) {
+        await new Promise((resolve) => {
+          releaseFirstPoll = resolve;
+        });
+      }
+      metaInflightCount -= 1;
+      return [{ cascadeId: 's-1', status: 'IDLE' }];
+    }
+  });
+
+  attachFakeStream(broker, 's-1');
+  try {
+    assert.equal(await waitUntil(() => metaCallCount === 1, 1000), true);
+    // Wait past one 60ms interval tick (at ~120ms) while still before the next tick (~180ms)
+    await new Promise((resolve) => setTimeout(resolve, 75));
+    assert.equal(metaInflightCount, 1);
+
+    // Release first poll WITHOUT triggerPoll: must NOT queue a zero-delay follow-up
+    const countBeforeRelease = metaCallCount;
+    releaseFirstPoll();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(metaCallCount, countBeforeRelease, 'overlapping timer ticks must not queue zero-delay follow-up');
+
+    // Now test explicit triggerPoll() while a slow poll is in flight
+    let broker2Calls = 0;
+    let releaseSecondPoll = null;
+    const broker2 = createSseBroker({
+      heartbeatIntervalMs: 0,
+      pollIntervalMs: 60000,
+      metaPollIntervalMs: 60000,
+      listSessions: async () => {
+        broker2Calls += 1;
+        if (broker2Calls === 1) {
+          await new Promise((resolve) => {
+            releaseSecondPoll = resolve;
+          });
+        }
+        return [{ cascadeId: 's-1', status: 'IDLE' }];
+      }
+    });
+    try {
+      broker2.triggerPoll('s-1');
+      assert.equal(await waitUntil(() => broker2Calls === 1 && typeof releaseSecondPoll === 'function', 1000), true);
+      // Explicit triggerPoll while in flight must schedule exactly one follow-up
+      broker2.triggerPoll('s-1');
+      releaseSecondPoll();
+      assert.equal(await waitUntil(() => broker2Calls === 2, 1000), true);
+    } finally {
+      broker2.dispose();
+    }
+  } finally {
+    broker.dispose();
+  }
+});

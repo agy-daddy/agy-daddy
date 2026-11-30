@@ -82,12 +82,17 @@ function expandTilde(input) {
   return input;
 }
 
+const NON_FALLBACK_FS_CODES = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ENAMETOOLONG', 'ELOOP']);
+
 function safeRealpath(targetPath) {
   try {
+    const stat = fs.lstatSync(targetPath, { throwIfNoEntry: false });
+    if (!stat) return null;
     if (typeof fs.realpathSync.native === 'function') {
       try {
         return fs.realpathSync.native(targetPath);
-      } catch {
+      } catch (err) {
+        if (NON_FALLBACK_FS_CODES.has(err?.code)) return null;
         return fs.realpathSync(targetPath);
       }
     }

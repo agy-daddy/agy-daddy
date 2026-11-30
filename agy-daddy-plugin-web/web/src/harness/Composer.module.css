@@ -280,6 +280,11 @@
   outline: none;
 }
 
+.textarea:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .textarea::placeholder {
   color: var(--text-muted);
 }

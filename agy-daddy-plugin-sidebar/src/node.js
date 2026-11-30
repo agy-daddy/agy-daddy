@@ -157,6 +157,15 @@ function findAntigravityExecutable(env = process.env, platform = process.platfor
   return env.AGY_DADDY_ANTIGRAVITY_BIN || 'antigravity';
 }
 
+function toTimestampMs(val) {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string' && val.trim()) {
+    const ms = Date.parse(val.trim());
+    if (Number.isFinite(ms)) return ms;
+  }
+  return 0;
+}
+
 function normalizeSessionSummary(cascadeId, raw) {
   const item = isPlainObject(raw) ? raw : {};
   const workspaces = Array.isArray(item.workspaces) ? item.workspaces : [];
@@ -168,6 +177,18 @@ function normalizeSessionSummary(cascadeId, raw) {
   const notFullyIdle = Boolean(item.notFullyIdle);
   const isRunning = Boolean(item.isRunning || RUNNING_STATUS_RE.test(status) || notFullyIdle);
   const needsAttention = Boolean(item.needsAttention || ATTENTION_STATUS_RE.test(status));
+  const rawCompleted = item.lastCompletedTime
+    || item.last_completed_time
+    || item.metadata?.lastCompletedTime
+    || item.metadata?.last_completed_time
+    || null;
+  const lastCompletedTime = (typeof rawCompleted === 'string' && rawCompleted.trim())
+    ? rawCompleted.trim()
+    : null;
+  const lastModifiedTime = item.lastModifiedTime
+    || item.last_modified_time
+    || item.createdTime
+    || null;
 
   return {
     cascadeId: String(cascadeId || item.cascadeId || item.id || '').trim(),
@@ -179,7 +200,9 @@ function normalizeSessionSummary(cascadeId, raw) {
     needsAttention,
     stepCount: Number.isFinite(Number(item.stepCount)) ? Number(item.stepCount) : 0,
     createdTime: item.createdTime || null,
-    lastModifiedTime: item.lastModifiedTime || item.createdTime || null,
+    lastModifiedTime,
+    lastCompletedTime,
+    hasExplicitUnread: Boolean(item.unread || item.hasUnread),
     workspaceUri: workspaceUri || null,
     workspaces,
     repoName: item.repoName || firstWs?.repository?.computedName || null,
@@ -203,6 +226,34 @@ async function activate(host) {
   let latestSessions = [];
   let cachedHostWindowWorkspace = null;
   const disposers = [];
+  const ACTIVITY_STORAGE_KEY = 'sidebar.sessionActivity@1';
+  const sessionCompletionMap = new Map();
+  const sessionReadMap = new Map();
+  const bootstrappedAtMs = Date.now();
+
+  try {
+    const savedActivity = await Promise.resolve(host?.storage?.get?.(ACTIVITY_STORAGE_KEY));
+    if (isPlainObject(savedActivity?.completion)) {
+      for (const [cid, entry] of Object.entries(savedActivity.completion)) {
+        if (isPlainObject(entry)) sessionCompletionMap.set(cid, { ...entry });
+      }
+    }
+    if (isPlainObject(savedActivity?.read)) {
+      for (const [cid, entry] of Object.entries(savedActivity.read)) {
+        if (isPlainObject(entry)) sessionReadMap.set(cid, { ...entry });
+      }
+    }
+  } catch {}
+
+  function persistActivityState() {
+    if (typeof host?.storage?.set !== 'function') return;
+    try {
+      void Promise.resolve(host.storage.set(ACTIVITY_STORAGE_KEY, {
+        completion: Object.fromEntries(sessionCompletionMap),
+        read: Object.fromEntries(sessionReadMap)
+      })).catch(() => {});
+    } catch {}
+  }
 
   function emitOrgState(summary) {
     if (typeof host?.state?.set === 'function') {
@@ -248,9 +299,69 @@ async function activate(host) {
     try {
       const resp = await host.rpc.call('GetAllCascadeTrajectories', {});
       const summaries = isPlainObject(resp?.trajectorySummaries) ? resp.trajectorySummaries : {};
+      let activityDirty = false;
       const sessions = Object.entries(summaries)
         .map(([cid, item]) => normalizeSessionSummary(cid, item))
-        .filter((s) => Boolean(s.cascadeId));
+        .filter((s) => Boolean(s.cascadeId))
+        .map((s) => {
+          const prev = sessionCompletionMap.get(s.cascadeId) || null;
+          let justFinished = false;
+          let nextEntry = prev;
+
+          if (prev?.wasRunning && !s.isRunning) {
+            const completedAt = s.lastCompletedTime || s.lastModifiedTime || new Date().toISOString();
+            nextEntry = {
+              lastCompletedAt: completedAt,
+              lastCompletedStepCount: s.stepCount,
+              wasRunning: false
+            };
+            sessionCompletionMap.set(s.cascadeId, nextEntry);
+            activityDirty = true;
+            justFinished = true;
+          } else if (s.isRunning) {
+            if (!prev || !prev.wasRunning) {
+              nextEntry = {
+                lastCompletedAt: prev?.lastCompletedAt || s.lastCompletedTime || null,
+                lastCompletedStepCount: prev?.lastCompletedStepCount ?? s.stepCount,
+                wasRunning: true
+              };
+              sessionCompletionMap.set(s.cascadeId, nextEntry);
+              activityDirty = true;
+            }
+          } else if (s.lastCompletedTime && toTimestampMs(s.lastCompletedTime) > toTimestampMs(prev?.lastCompletedAt)) {
+            nextEntry = {
+              lastCompletedAt: s.lastCompletedTime,
+              lastCompletedStepCount: Math.max(prev?.lastCompletedStepCount || 0, s.stepCount),
+              wasRunning: false
+            };
+            sessionCompletionMap.set(s.cascadeId, nextEntry);
+            activityDirty = true;
+          }
+
+          const lastCompletedTime = nextEntry?.lastCompletedAt || s.lastCompletedTime || null;
+          const effectiveCompletedMs = Math.max(toTimestampMs(lastCompletedTime), toTimestampMs(s.lastModifiedTime));
+          const readEntry = sessionReadMap.get(s.cascadeId);
+          let unread = false;
+          if (!s.isRunning) {
+            if (readEntry) {
+              const readMs = toTimestampMs(readEntry.lastReadAt);
+              unread = (effectiveCompletedMs > readMs + 500) || (s.stepCount > (readEntry.lastReadStepCount || 0));
+            } else {
+              unread = Boolean(
+                s.hasExplicitUnread
+                || justFinished
+                || (s.stepCount > 0 && effectiveCompletedMs > bootstrappedAtMs + 500)
+              );
+            }
+          }
+
+          return {
+            ...s,
+            lastCompletedTime,
+            unread
+          };
+        });
+      if (activityDirty) persistActivityState();
       latestSessions = sessions;
       return { rpcAvailable: true, sessions };
     } catch {
@@ -444,9 +555,23 @@ async function activate(host) {
     }
 
     const cleanTitle = typeof body.title === 'string' ? body.title.trim() : '';
+    const initialMessage = typeof body.initialMessage === 'string' ? body.initialMessage.trim() : '';
+    if (body.requireInitialMessage === true && !initialMessage) {
+      return { ok: false, statusCode: 400, error: 'EMPTY_INITIAL_MESSAGE' };
+    }
+    const hostLocaleRaw = host?.state?.get?.('state:host.locale@1');
+    const hostLocaleVal = hostLocaleRaw?.value && typeof hostLocaleRaw.value === 'object'
+      ? hostLocaleRaw.value
+      : hostLocaleRaw;
+    const sessionLocale = String(
+      hostLocaleVal?.bcp47
+      || hostLocaleVal?.locale
+      || hostLocaleVal?.lang
+      || DEFAULT_METADATA.locale
+    ).trim() || DEFAULT_METADATA.locale;
     const rpcParams = {
       source: 'CORTEX_TRAJECTORY_SOURCE_CASCADE_CLIENT',
-      metadata: { ...DEFAULT_METADATA },
+      metadata: { ...DEFAULT_METADATA, locale: sessionLocale },
       ...(target.workspaceUri ? { workspaceUris: [target.workspaceUri] } : {})
     };
     const resp = await host.rpc.call('StartCascade', rpcParams);
@@ -463,10 +588,31 @@ async function activate(host) {
       });
     }
 
+    let sentInitialMessage = false;
+    if (initialMessage && body.sendInitialMessage !== false) {
+      try {
+        await host.rpc.call('SendUserCascadeMessage', {
+          cascadeId: resp.cascadeId,
+          items: [{ text: initialMessage }],
+          metadata: { ...DEFAULT_METADATA, locale: sessionLocale }
+        });
+        sentInitialMessage = true;
+      } catch (err) {
+        return {
+          ok: false,
+          statusCode: 502,
+          error: 'SEND_INITIAL_MESSAGE_FAILED',
+          cascadeId: resp.cascadeId,
+          message: err?.message || String(err)
+        };
+      }
+    }
+
     return {
       ok: true,
       cascadeId: resp.cascadeId,
-      title: cleanTitle,
+      title: cleanTitle || (initialMessage ? initialMessage.slice(0, 60) : ''),
+      sentInitialMessage,
       workspaceUri: target.workspaceUri || '',
       worktreeId: target.worktreeId || null,
       worktreePath: target.workspacePath || '',
@@ -662,10 +808,60 @@ async function activate(host) {
     return { ok: true, opened: true, path: canon };
   }
 
+  async function handleRevealInFinder(body = {}) {
+    const rawTarget = String(body.path || body.rootPath || body.worktreePath || '').trim();
+    if (!rawTarget) {
+      return { ok: false, statusCode: 400, error: 'INVALID_WORKSPACE_PATH' };
+    }
+    if (workspaceOrg.isForbiddenSystemRoot(rawTarget)) {
+      return { ok: false, statusCode: 403, error: 'FORBIDDEN_SYSTEM_ROOT' };
+    }
+    const canon = workspaceOrg.canonicalizePath(rawTarget) || workspaceOrg.normalizeLocalPath(rawTarget);
+    if (!canon || workspaceOrg.isForbiddenSystemRoot(canon)) {
+      return { ok: false, statusCode: 403, error: 'FORBIDDEN_SYSTEM_ROOT' };
+    }
+    if (!fs.existsSync(canon)) {
+      return { ok: false, statusCode: 404, error: 'WORKTREE_PATH_MISSING' };
+    }
+    const allowedRoots = collectAllowedRoots(sessionOrgCore.loadPersistedOrg(), latestSessions);
+    const isAuthorized = allowedRoots.some((r) => workspaceOrg.isSameOrInside(canon, r));
+    if (!isAuthorized) {
+      return { ok: false, statusCode: 403, error: 'PATH_OUTSIDE_WORKSPACE' };
+    }
+
+    if (isTestMode()) {
+      return { ok: true, revealed: true, path: canon, simulated: true };
+    }
+
+    if (process.platform === 'darwin') {
+      const child = spawn('open', ['-R', canon], {
+        detached: true,
+        stdio: 'ignore'
+      });
+      child.unref();
+    } else if (process.platform === 'win32') {
+      const child = spawn('explorer.exe', [`/select,${canon}`], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true
+      });
+      child.unref();
+    } else {
+      const targetDir = fs.statSync(canon).isDirectory() ? canon : path.dirname(canon);
+      const child = spawn('xdg-open', [targetDir], {
+        detached: true,
+        stdio: 'ignore'
+      });
+      child.unref();
+    }
+    return { ok: true, revealed: true, path: canon };
+  }
+
   // Register §6.2 Bridge routes
   if (host?.bridge?.registerRoute) {
     disposers.push(host.bridge.registerRoute('/bootstrap', (body) => buildBootstrapPayload(body)));
     disposers.push(host.bridge.registerRoute('/org/group', (body) => sessionOrgCore.mutateGroup(body)));
+    disposers.push(host.bridge.registerRoute('/org/project', (body) => sessionOrgCore.mutateProject(body)));
     disposers.push(host.bridge.registerRoute('/org/collapse', (body) => sessionOrgCore.setNodeCollapsed(body)));
     disposers.push(host.bridge.registerRoute('/org/pin', (body) => sessionOrgCore.togglePin(body)));
     disposers.push(host.bridge.registerRoute('/org/reorder', (body) => {
@@ -678,9 +874,31 @@ async function activate(host) {
     disposers.push(host.bridge.registerRoute('/session/create', (body) => handleSessionCreate(body)));
     disposers.push(host.bridge.registerRoute('/session/archive', (body) => sessionOrgCore.archiveSession(body?.cascadeId, body)));
     disposers.push(host.bridge.registerRoute('/session/delete', (body) => handleSessionDelete(body)));
+    disposers.push(host.bridge.registerRoute('/session/mark-read', (body) => {
+      const cascadeId = String(body?.cascadeId || '').trim();
+      if (!cascadeId) {
+        return { ok: false, statusCode: 400, error: 'INVALID_CASCADE_ID' };
+      }
+      const matched = latestSessions.find((s) => s.cascadeId === cascadeId) || null;
+      const readMs = Math.max(
+        Date.now(),
+        toTimestampMs(body?.readAt),
+        toTimestampMs(matched?.lastCompletedTime),
+        toTimestampMs(matched?.lastModifiedTime)
+      );
+      const stepCount = Math.max(Number(body?.stepCount) || 0, matched?.stepCount || 0);
+      sessionReadMap.set(cascadeId, {
+        lastReadAt: new Date(readMs).toISOString(),
+        lastReadStepCount: stepCount
+      });
+      if (matched) matched.unread = false;
+      persistActivityState();
+      return { ok: true, cascadeId };
+    }));
     disposers.push(host.bridge.registerRoute('/worktree/list', (body) => handleWorktreeList(body)));
     disposers.push(host.bridge.registerRoute('/worktree/mutate', (body) => handleWorktreeMutate(body)));
     disposers.push(host.bridge.registerRoute('/workspace/open-window', (body) => handleOpenWindow(body)));
+    disposers.push(host.bridge.registerRoute('/workspace/reveal', (body) => handleRevealInFinder(body)));
     disposers.push(host.bridge.registerRoute('/health', (body) => {
       if (isPlainObject(body) && typeof host?.state?.set === 'function') {
         host.state.set('state:sidebar.health@1', body);

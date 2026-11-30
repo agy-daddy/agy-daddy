@@ -1370,4 +1370,54 @@ describe('App optimistic send flow', () => {
       }
     }
   });
+
+  it('keeps composer textarea enabled and focused immediately after createSession resolves even while refreshSessions/refreshProjects are still pending', async () => {
+    mocks.createSession.mockResolvedValue({
+      ok: true,
+      cascadeId: 'sess-new-1',
+    });
+
+    renderApp();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('composer-textarea')).toBeInTheDocument();
+    });
+
+    // Make subsequent refreshSessions & refreshProjects hang (unresolved promises)
+    let resolveListSessions!: (v: unknown) => void;
+    let resolveListProjects!: (v: unknown) => void;
+    mocks.listSessions.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveListSessions = resolve;
+        }),
+    );
+    mocks.listProjects.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveListProjects = resolve;
+        }),
+    );
+
+    const newSessionBtns = screen.getAllByRole('button', { name: /New Standalone Session/i });
+    fireEvent.click(newSessionBtns[0]);
+
+    await waitFor(() => {
+      expect(mocks.createSession).toHaveBeenCalledTimes(1);
+    });
+
+    const textarea = screen.getByTestId('composer-textarea') as HTMLTextAreaElement;
+    await waitFor(() => {
+      expect(textarea.disabled).toBe(false);
+      expect(document.activeElement).toBe(textarea);
+    });
+
+    fireEvent.change(textarea, { target: { value: 'Hello new session' } });
+    expect(textarea.value).toBe('Hello new session');
+    expect((screen.getByTestId('composer-send-btn') as HTMLButtonElement).disabled).toBe(false);
+
+    // Cleanly settle pending mocks
+    resolveListSessions?.({ ok: true, sessions: [{ cascadeId: 'sess-new-1', status: 'CASCADE_RUN_STATUS_IDLE' }] });
+    resolveListProjects?.({ ok: true, projects: [], groups: [], defaultSessionPath: '/workspace/demo' });
+  });
 });

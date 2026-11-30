@@ -664,3 +664,55 @@ test('HUB-346: GET /api/v1/sessions remaps historical sibling, nested-subdir & m
     cleanupDir(tmp);
   }
 });
+
+test('matchWorktreeByLongestPrefix uses canonicalKey without realpathSync and preserves tie-breaking', () => {
+  const workspaceOrg = resolveWorkspaceOrg(null);
+  const tmpPrefix = workspaceOrg.canonicalKey(workspaceOrg.canonicalizePath('/tmp'));
+  const worktreeList = [
+    { worktreeId: 'wt_b', canonicalKey: `${tmpPrefix}/repo-b`, path: '/tmp/repo-b' },
+    { worktreeId: 'wt_a', canonicalKey: `${tmpPrefix}/repo-a`, path: '/tmp/repo-a' },
+    { worktreeId: 'wt_sub', canonicalKey: `${tmpPrefix}/repo-a/.worktrees/inner`, path: '/tmp/repo-a/.worktrees/inner' },
+    { worktreeId: 'wt_same_1', canonicalKey: `${tmpPrefix}/tie-b`, path: '/tmp/tie-b' },
+    { worktreeId: 'wt_same_2', canonicalKey: `${tmpPrefix}/tie-a`, path: '/tmp/tie-a' }
+  ];
+
+  const origNative = fs.realpathSync.native;
+  const origRealpath = fs.realpathSync;
+  let worktreeRealpathCalls = 0;
+  fs.realpathSync = function wrappedRealpath(p, ...args) {
+    if (String(p).includes('repo-') || String(p).includes('tie-')) {
+      worktreeRealpathCalls += 1;
+    }
+    return origRealpath.call(this, p, ...args);
+  };
+  if (typeof origNative === 'function') {
+    fs.realpathSync.native = function wrappedNative(p, ...args) {
+      if (String(p).includes('repo-') || String(p).includes('tie-')) {
+        worktreeRealpathCalls += 1;
+      }
+      return origNative.call(this, p, ...args);
+    };
+  }
+  try {
+    const matchedSub = workspaceOrg.matchWorktreeByLongestPrefix('/tmp/repo-a/.worktrees/inner/src', worktreeList);
+    assert.equal(matchedSub?.worktreeId, 'wt_sub');
+    const matchedRoot = workspaceOrg.matchWorktreeByLongestPrefix('/tmp/repo-a/src', worktreeList);
+    assert.equal(matchedRoot?.worktreeId, 'wt_a');
+    assert.equal(worktreeRealpathCalls, 0);
+
+    // Same-length tie-breaking: lexicographically smaller key wins
+    const tieWinner = workspaceOrg.matchWorktreeByLongestPrefix('/tmp/tie-a/file', worktreeList);
+    assert.equal(tieWinner?.worktreeId, 'wt_same_2');
+
+    // Forbidden roots & nonexistent paths remain consistent
+    assert.equal(workspaceOrg.isForbiddenSystemRoot('/etc/passwd'), true);
+    assert.equal(workspaceOrg.isForbiddenSystemRoot('/tmp/nonexistent-wt-check/sub'), false);
+    const canonNonexistent = workspaceOrg.canonicalizePath('/tmp/nonexistent-wt-check/sub');
+    assert.ok(canonNonexistent.endsWith('/tmp/nonexistent-wt-check/sub'));
+  } finally {
+    fs.realpathSync = origRealpath;
+    if (typeof origNative === 'function') {
+      fs.realpathSync.native = origNative;
+    }
+  }
+});

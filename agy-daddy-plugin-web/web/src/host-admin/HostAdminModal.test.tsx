@@ -586,4 +586,272 @@ describe('HostAdminModal auto-update UI', () => {
       ).toBeInTheDocument(),
     );
   });
+
+  it('prefers fresh updatesStatus targets over stale plugin.updateInfo and skips pinned targets on update-all', async () => {
+    const user = userEvent.setup();
+    const appliedPayloads: Array<{ targets?: string[] }> = [];
+    let checked = false;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/v1/host/plugins')) {
+        return jsonResponse({
+          ok: true,
+          scope: 'web',
+          hiddenDesktopCount: 0,
+          allPluginsCount: 2,
+          plugins: [
+            {
+              id: 'agy-daddy.zh-cn',
+              displayName: 'Chinese Locale',
+              version: '1.1.4',
+              trustLevel: 'T0',
+              enabled: true,
+              active: true,
+              pinned: false,
+              permissions: [],
+              sourceKind: 'npm',
+              webRelevant: true,
+              updateInfo: {
+                targetId: 'agy-daddy.zh-cn',
+                kind: 'plugin',
+                currentVersion: '1.1.4',
+                latestVersion: '1.1.4',
+                status: 'up_to_date',
+              },
+            },
+            {
+              id: 'community.pinned',
+              displayName: 'Pinned Plugin',
+              version: '1.0.0',
+              trustLevel: 'T1',
+              enabled: true,
+              active: true,
+              pinned: true,
+              permissions: [],
+              sourceKind: 'github',
+              webRelevant: true,
+              updateInfo: {
+                targetId: 'community.pinned',
+                kind: 'plugin',
+                currentVersion: '1.0.0',
+                latestVersion: '1.0.0',
+                status: 'up_to_date',
+              },
+            },
+          ],
+          catalog: [],
+        });
+      }
+      if (url === '/api/v1/host/updates') {
+        return jsonResponse({
+          ok: true,
+          hostVersion: '1.1.4',
+          anchorsVersion: '1.1.4',
+          installMode: 'wrapper',
+          settings: {
+            updateChannel: 'stable',
+            autoUpdateMode: 'notify',
+            updateCheckInterval: '6h',
+            updateSourcePreference: 'auto',
+            npmRegistryUrl: '',
+          },
+          summary: checked
+            ? { availableCount: 1, pluginAvailableCount: 1, hostAvailable: false, blockedCount: 1 }
+            : { availableCount: 0, pluginAvailableCount: 0, hostAvailable: false, blockedCount: 0 },
+          targets: checked
+            ? {
+                host: { targetId: 'host', kind: 'host', currentVersion: '1.1.4', latestVersion: '1.1.4', status: 'up_to_date' },
+                'agy-daddy.zh-cn': {
+                  targetId: 'agy-daddy.zh-cn',
+                  kind: 'plugin',
+                  currentVersion: '1.1.4',
+                  latestVersion: '1.1.6',
+                  status: 'available',
+                },
+                'community.pinned': {
+                  targetId: 'community.pinned',
+                  kind: 'plugin',
+                  currentVersion: '1.0.0',
+                  latestVersion: '1.2.0',
+                  status: 'blocked',
+                  blockReason: 'PLUGIN_PINNED',
+                  pinned: true,
+                },
+              }
+            : {
+                host: { targetId: 'host', kind: 'host', currentVersion: '1.1.4', latestVersion: '1.1.4', status: 'up_to_date' },
+              },
+        });
+      }
+      if (url === '/api/v1/host/updates/check') {
+        checked = true;
+        return jsonResponse({
+          ok: true,
+          checkedNow: true,
+          hostVersion: '1.1.4',
+          anchorsVersion: '1.1.4',
+          summary: { availableCount: 1, pluginAvailableCount: 1, hostAvailable: false, blockedCount: 1 },
+          targets: {
+            host: { targetId: 'host', kind: 'host', currentVersion: '1.1.4', latestVersion: '1.1.4', status: 'up_to_date' },
+            'agy-daddy.zh-cn': {
+              targetId: 'agy-daddy.zh-cn',
+              kind: 'plugin',
+              currentVersion: '1.1.4',
+              latestVersion: '1.1.6',
+              status: 'available',
+            },
+            'community.pinned': {
+              targetId: 'community.pinned',
+              kind: 'plugin',
+              currentVersion: '1.0.0',
+              latestVersion: '1.2.0',
+              status: 'blocked',
+              blockReason: 'PLUGIN_PINNED',
+              pinned: true,
+            },
+          },
+        });
+      }
+      if (url === '/api/v1/host/updates/apply') {
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        appliedPayloads.push(body);
+        return jsonResponse({
+          ok: true,
+          results: [{ targetId: 'agy-daddy.zh-cn', outcome: 'succeeded', fromVersion: '1.1.4', toVersion: '1.1.6' }],
+        });
+      }
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    render(
+      <I18nProvider defaultLocale="en">
+        <ThemeProvider>
+          <HostAdminModal open initialTab="plugins" onClose={() => {}} />
+        </ThemeProvider>
+      </I18nProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('updates-check-btn')).toBeInTheDocument());
+    expect(screen.queryByTestId('plugin-update-agy-daddy.zh-cn')).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId('updates-check-btn'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('plugin-update-badge-agy-daddy.zh-cn')).toHaveTextContent(
+        'v1.1.4 → v1.1.6',
+      ),
+    );
+    expect(screen.getByTestId('plugin-update-agy-daddy.zh-cn')).toBeInTheDocument();
+    expect(screen.getByTestId('updates-apply-all-btn')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('updates-apply-all-btn'));
+    await waitFor(() => expect(appliedPayloads).toHaveLength(1));
+    expect(appliedPayloads[0].targets).toEqual(['agy-daddy.zh-cn']);
+  });
+
+  it('saves/clears write-only githubToken and surfaces fallback notice suffix on rate-limited check', async () => {
+    const user = userEvent.setup();
+    const savedPatches: Array<Record<string, unknown>> = [];
+    let hasSettingsToken = false;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/v1/host/plugins')) {
+        return jsonResponse({ ok: true, scope: 'web', hiddenDesktopCount: 0, allPluginsCount: 0, plugins: [], catalog: [] });
+      }
+      if (url === '/api/v1/host/updates') {
+        return jsonResponse({
+          ok: true,
+          hostVersion: '1.1.4',
+          anchorsVersion: '1.1.4',
+          installMode: 'wrapper',
+          settings: {
+            updateChannel: 'stable',
+            autoUpdateMode: 'notify',
+            updateCheckInterval: '6h',
+            updateSourcePreference: 'github',
+            npmRegistryUrl: '',
+            githubTokenConfigured: hasSettingsToken,
+            githubTokenSource: hasSettingsToken ? 'settings' : 'none',
+          },
+          summary: { availableCount: 0, pluginAvailableCount: 0, hostAvailable: false, blockedCount: 0 },
+          targets: {
+            host: { targetId: 'host', kind: 'host', currentVersion: '1.1.4', latestVersion: '1.1.4', status: 'up_to_date' },
+          },
+        });
+      }
+      if (url === '/api/v1/host/update-settings') {
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        const patch = (body.patch || body.values || body) as Record<string, unknown>;
+        savedPatches.push(patch);
+        hasSettingsToken = Boolean(typeof patch.githubToken === 'string' && patch.githubToken.trim());
+        return jsonResponse({
+          ok: true,
+          values: {
+            updateChannel: 'stable',
+            autoUpdateMode: 'notify',
+            updateCheckInterval: '6h',
+            updateSourcePreference: 'github',
+            npmRegistryUrl: '',
+            githubTokenConfigured: hasSettingsToken,
+            githubTokenSource: hasSettingsToken ? 'settings' : 'none',
+          },
+        });
+      }
+      if (url === '/api/v1/host/updates/check') {
+        return jsonResponse({
+          ok: true,
+          checkedNow: true,
+          hostVersion: '1.1.4',
+          summary: { availableCount: 1, pluginAvailableCount: 0, hostAvailable: true, blockedCount: 0 },
+          targets: {
+            host: { targetId: 'host', kind: 'host', currentVersion: '1.1.4', latestVersion: '1.1.5', status: 'available' },
+          },
+          fallbacks: [
+            { targetId: 'host', from: 'github', to: 'npm', reason: 'UPDATE_RATE_LIMITED' },
+          ],
+        });
+      }
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+
+    render(
+      <I18nProvider defaultLocale="en">
+        <ThemeProvider>
+          <HostAdminModal open initialTab="plugins" onClose={() => {}} />
+        </ThemeProvider>
+      </I18nProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('updates-github-token-status')).toBeInTheDocument());
+    expect(screen.getByTestId('updates-github-token-status')).toHaveTextContent('Not set');
+    const getTokenLink = screen.getByTestId('updates-github-token-get-link');
+    expect(getTokenLink).toHaveAttribute('href', 'https://github.com/settings/personal-access-tokens/new');
+    expect(getTokenLink).toHaveAttribute('target', '_blank');
+
+    const tokenInput = screen.getByTestId('updates-github-token-input') as HTMLInputElement;
+    await user.type(tokenInput, 'ghp_secret_web_token_123');
+    await user.click(screen.getByTestId('updates-github-token-save-btn'));
+
+    await waitFor(() => expect(savedPatches).toHaveLength(1));
+    expect(savedPatches[0].githubToken).toBe('ghp_secret_web_token_123');
+    await waitFor(() =>
+      expect(screen.getByTestId('updates-github-token-status')).toHaveTextContent('Configured (settings)'),
+    );
+    expect(tokenInput.value).toBe('');
+    expect(document.body.innerHTML).not.toContain('ghp_secret_web_token_123');
+
+    await user.click(screen.getByTestId('updates-github-token-clear-btn'));
+    await waitFor(() => expect(savedPatches).toHaveLength(2));
+    expect(savedPatches[1].githubToken).toBe('');
+    await waitFor(() =>
+      expect(screen.getByTestId('updates-github-token-status')).toHaveTextContent('Not set'),
+    );
+
+    await user.click(screen.getByTestId('updates-check-btn'));
+    await waitFor(() =>
+      expect(screen.getByText(/GitHub fallback active/)).toBeInTheDocument(),
+    );
+  });
 });

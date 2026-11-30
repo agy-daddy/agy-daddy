@@ -1149,6 +1149,9 @@ export interface HostUpdateSettings {
   updateCheckInterval: HostUpdateCheckInterval | string;
   updateSourcePreference: HostUpdateSourcePreference | string;
   npmRegistryUrl: string;
+  githubTokenConfigured?: boolean;
+  githubTokenSource?: 'settings' | 'env' | 'none' | string;
+  githubToken?: string;
 }
 
 export interface HostUpdateSchedulerState {
@@ -1208,6 +1211,13 @@ export interface HostUpdatesCheckResponse extends HostUpdatesStatusResponse {
     errorCode?: string;
     code?: string;
     errorMessage?: string;
+    message?: string;
+  }>;
+  fallbacks?: Array<{
+    targetId: string;
+    from: string;
+    to: string;
+    reason: string;
     message?: string;
   }>;
 }
@@ -1382,6 +1392,12 @@ export interface SettingsSchemaField {
   writeOnly?: boolean;
   secret?: boolean;
   options?: Array<SettingsEnumOption | string>;
+  visibleWhen?: {
+    key: string;
+    equals?: unknown;
+    notEquals?: unknown;
+    in?: unknown[];
+  };
 }
 
 export interface SettingsSchemaAction {
@@ -1888,6 +1904,7 @@ export interface PetAttentionItem {
 
 export interface PetBusState {
   enabled: boolean;
+  displayMode?: 'both' | 'desktop-only' | 'web-only' | 'none';
   desktopVisible: boolean;
   webVisible: boolean;
   themeId: string;

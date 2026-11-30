@@ -247,6 +247,7 @@ export function HostAdminModal({
   const [updatesPinningId, setUpdatesPinningId] = useState<string | null>(null);
   const [updatesSavingSettings, setUpdatesSavingSettings] = useState(false);
   const [npmRegistryDraft, setNpmRegistryDraft] = useState('');
+  const [githubTokenDraft, setGithubTokenDraft] = useState('');
   const [pendingUpdateConfirm, setPendingUpdateConfirm] = useState<{
     request: HostUpdatesApplyRequest;
     response: HostUpdatesApplyResponse;
@@ -407,8 +408,7 @@ export function HostAdminModal({
 
   const resolveUpdateInfo = useCallback(
     (plugin: HostPluginItem): HostUpdateTargetInfo | null => {
-      if (plugin.updateInfo) return plugin.updateInfo;
-      return updatesStatus?.targets?.[plugin.id] ?? null;
+      return updatesStatus?.targets?.[plugin.id] ?? plugin.updateInfo ?? null;
     },
     [updatesStatus],
   );
@@ -468,16 +468,20 @@ export function HostAdminModal({
                   ? res?.summary?.pluginAvailableCount ?? res?.summary?.availableCount ?? 0
                   : res?.summary?.availableCount || 0,
               );
+      const fallbackSuffix =
+        Array.isArray(res?.fallbacks) && res.fallbacks.length > 0
+          ? t('updates.fallbackNoticeSuffix')
+          : '';
       if (res?.debounced) {
         setPluginNotice(t('updates.checkDebounced', { count: avail }));
       } else if (avail > 0) {
-        setPluginNotice(t('updates.checkDoneAvailable', { count: avail }));
+        setPluginNotice(`${t('updates.checkDoneAvailable', { count: avail })}${fallbackSuffix}`);
       } else if (isHostOnlyCheck) {
-        setPluginNotice(t('updates.checkDoneHostUpToDate'));
+        setPluginNotice(`${t('updates.checkDoneHostUpToDate')}${fallbackSuffix}`);
       } else if (isPluginsOnlyCheck) {
-        setPluginNotice(t('updates.checkDonePluginsUpToDate'));
+        setPluginNotice(`${t('updates.checkDonePluginsUpToDate')}${fallbackSuffix}`);
       } else {
-        setPluginNotice(t('updates.checkDoneUpToDate'));
+        setPluginNotice(`${t('updates.checkDoneUpToDate')}${fallbackSuffix}`);
       }
       await loadPlugins();
     } catch (err) {
@@ -629,23 +633,44 @@ export function HostAdminModal({
       }
       patch = { ...patch, npmRegistryUrl: trimmed };
     }
+    if (patch.githubToken !== undefined) {
+      const trimmedTok = patch.githubToken.trim();
+      if (/\s/.test(trimmedTok)) {
+        setPluginsError(t('updates.invalidGithubToken'));
+        return;
+      }
+      patch = { ...patch, githubToken: trimmedTok };
+    }
     setUpdatesSavingSettings(true);
     setPluginsError(null);
     setPluginNotice(null);
     try {
       const res = await saveHostUpdateSettings(patch);
+      const safePatch = { ...patch };
+      delete safePatch.githubToken;
+      const tokenStatePatch: Partial<HostUpdateSettings> =
+        patch.githubToken !== undefined
+          ? {
+              githubTokenConfigured: Boolean(patch.githubToken),
+              githubTokenSource: patch.githubToken ? 'settings' : 'none',
+            }
+          : {};
       setUpdatesStatus((prev) => ({
         ok: true,
         hostVersion: prev?.hostVersion || '1.0.0',
         ...(prev || {}),
         settings: {
           ...(prev?.settings || {}),
+          ...safePatch,
+          ...tokenStatePatch,
           ...(res?.values || {}),
-          ...patch,
         },
       }));
       if (patch.npmRegistryUrl !== undefined) {
         setNpmRegistryDraft(patch.npmRegistryUrl);
+      }
+      if (patch.githubToken !== undefined) {
+        setGithubTokenDraft('');
       }
       setPluginNotice(t('updates.settingsSaved'));
     } catch (err) {
@@ -1270,7 +1295,14 @@ export function HostAdminModal({
                           data-testid="updates-apply-all-btn"
                           onClick={() => {
                             const targetIds = Object.entries(updatesStatus.targets || {})
-                              .filter(([, tv]) => tv.status === 'available' || tv.status === 'blocked')
+                              .filter(
+                                ([, tv]) =>
+                                  !tv.pinned &&
+                                  (tv.status === 'available' ||
+                                    (tv.status === 'blocked' &&
+                                      tv.blockReason !== 'PLUGIN_PINNED' &&
+                                      tv.blockReason !== 'HOST_API_INCOMPATIBLE')),
+                              )
                               .map(([id]) => id);
                             void handleApplyUpdates(targetIds.length > 0 ? targetIds : ['all'], {
                               busyKey: '__all__',
@@ -1427,6 +1459,74 @@ export function HostAdminModal({
                       >
                         {t('updates.saveRegistryBtn')}
                       </button>
+                    </div>
+
+                    <div className={styles.updateRegistryWrap}>
+                      <span
+                        className={`${styles.badge} ${
+                          updatesStatus.settings?.githubTokenConfigured ? styles.badgeActive : ''
+                        }`.trim()}
+                        data-testid="updates-github-token-status"
+                      >
+                        {updatesStatus.settings?.githubTokenSource === 'settings'
+                          ? t('updates.githubTokenConfigured')
+                          : updatesStatus.settings?.githubTokenSource === 'env'
+                            ? t('updates.githubTokenEnvConfigured')
+                            : t('updates.githubTokenUnset')}
+                      </span>
+                      <a
+                        className={styles.releaseLink}
+                        href="https://github.com/settings/personal-access-tokens/new"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="updates-github-token-get-link"
+                      >
+                        {t('updates.getGithubTokenLink')}
+                      </a>
+                      <input
+                        type="password"
+                        autoComplete="off"
+                        className={styles.updateRegistryInput}
+                        aria-label={t('updates.githubTokenPlaceholder')}
+                        placeholder={
+                          updatesStatus.settings?.githubTokenConfigured
+                            ? t('updates.githubTokenConfiguredPlaceholder')
+                            : t('updates.githubTokenPlaceholder')
+                        }
+                        data-testid="updates-github-token-input"
+                        disabled={updatesSavingSettings || isPermLocked}
+                        value={githubTokenDraft}
+                        onChange={(e) => setGithubTokenDraft(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className={styles.btn}
+                        disabled={updatesSavingSettings || isPermLocked || !githubTokenDraft.trim()}
+                        data-testid="updates-github-token-save-btn"
+                        onClick={() => {
+                          const trimmed = githubTokenDraft.trim();
+                          if (!trimmed || /\s/.test(trimmed)) {
+                            setPluginsError(t('updates.invalidGithubToken'));
+                            return;
+                          }
+                          void handleSaveUpdateSettingsPatch({ githubToken: trimmed });
+                        }}
+                      >
+                        {t('updates.saveGithubTokenBtn')}
+                      </button>
+                      {updatesStatus.settings?.githubTokenSource === 'settings' && (
+                        <button
+                          type="button"
+                          className={styles.btn}
+                          disabled={updatesSavingSettings || isPermLocked}
+                          data-testid="updates-github-token-clear-btn"
+                          onClick={() =>
+                            void handleSaveUpdateSettingsPatch({ githubToken: '' })
+                          }
+                        >
+                          {t('updates.clearGithubTokenBtn')}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

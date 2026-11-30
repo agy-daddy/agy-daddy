@@ -10,9 +10,24 @@
       "description": { "zh-CN": "总开关：关闭后同时隐藏桌面透明置顶窗与 PC-Web 网页端宠物", "en": "Master switch for both native desktop overlay and PC-Web pet" }
     },
     {
+      "key": "displayMode",
+      "type": "enum",
+      "default": "both",
+      "options": [
+        { "value": "both", "label": { "zh-CN": "桌面与 Web 同时显示", "en": "Desktop & Web" } },
+        { "value": "desktop-only", "label": { "zh-CN": "仅桌面显示", "en": "Desktop only" } },
+        { "value": "web-only", "label": { "zh-CN": "仅 Web 显示", "en": "Web only" } },
+        { "value": "none", "label": { "zh-CN": "双端均隐藏", "en": "Hidden on both" } }
+      ],
+      "group": { "zh-CN": "显示与载体", "en": "Display & Surfaces" },
+      "label": { "zh-CN": "显示载体", "en": "Display mode" },
+      "description": { "zh-CN": "选择伴侣宠物的展示端：桌面与 Web 同时显示、仅桌面置顶显示、仅 PC-Web 页面内显示，或双端均隐藏", "en": "Choose where the companion pet renders: both desktop and PC-Web, desktop overlay only, PC-Web only, or hidden on both" }
+    },
+    {
       "key": "desktopVisible",
       "type": "boolean",
       "default": true,
+      "visibleWhen": { "key": "displayMode", "equals": "__legacy__" },
       "group": { "zh-CN": "显示与载体", "en": "Display & Surfaces" },
       "label": { "zh-CN": "在系统桌面置顶显示", "en": "Show Always-on-Top on desktop" },
       "description": { "zh-CN": "开启后使用原生轻量透明窗口在桌面最上层悬浮游走；关闭时立即释放子进程", "en": "Render a native lightweight transparent topmost window on desktop; exits immediately when off" }
@@ -21,6 +36,7 @@
       "key": "webVisible",
       "type": "boolean",
       "default": true,
+      "visibleWhen": { "key": "displayMode", "equals": "__legacy__" },
       "group": { "zh-CN": "显示与载体", "en": "Display & Surfaces" },
       "label": { "zh-CN": "在 PC-Web 页面内显示", "en": "Show inside PC-Web" },
       "description": { "zh-CN": "在 PC-Web 工作台页面内同步悬浮展示并响应审核/回复气泡", "en": "Display the shared Canvas companion pet inside the PC-Web workbench" }

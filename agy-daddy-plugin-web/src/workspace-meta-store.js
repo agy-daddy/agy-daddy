@@ -38,6 +38,9 @@ const RUNNING_STATUS_RE = /RUNNING|GENERATING/i;
 const INTERNAL_TEMP_PREFIX_PATTERN = '(?:magpie-agy-bridge-|agy-model-probe-|agy-probe-|antigravity-probe-|route-score-|omb-claude-background-)';
 const TEMP_BRIDGE_RE = new RegExp(`(?:^|/)(?:(?:private/)?var/folders/[^/]+/[^/]+/T/|(?:private/)?tmp/)${INTERNAL_TEMP_PREFIX_PATTERN}|(?:^|/)${INTERNAL_TEMP_PREFIX_PATTERN}`, 'i');
 const MAC_VAR_FOLDERS_TMP_RE = /(?:^|\/)(?:private\/)?var\/folders\/[^/]+\/[^/]+\/T(?:\/|$)/i;
+const NON_FALLBACK_FS_CODES = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ENAMETOOLONG', 'ELOOP']);
+const FORBIDDEN_PREFIX_CACHE_TTL_MS = 60_000;
+let forbiddenPrefixCache = { home: '', prefixes: null, expiresAt: 0 };
 
 function isTestMode() {
   return (
@@ -61,10 +64,13 @@ function expandTilde(input) {
 
 function safeRealpath(targetPath) {
   try {
+    const stat = fs.lstatSync(targetPath, { throwIfNoEntry: false });
+    if (!stat) return null;
     if (typeof fs.realpathSync.native === 'function') {
       try {
         return fs.realpathSync.native(targetPath);
-      } catch {
+      } catch (err) {
+        if (NON_FALLBACK_FS_CODES.has(err?.code)) return null;
         return fs.realpathSync(targetPath);
       }
     }
@@ -78,13 +84,14 @@ function findDeepestExistingAncestor(targetPath) {
   let current = targetPath;
   while (true) {
     try {
-      fs.lstatSync(current);
-      return current;
+      const stat = fs.lstatSync(current, { throwIfNoEntry: false });
+      if (stat) return current;
     } catch {
-      const parent = path.dirname(current);
-      if (parent === current) return current;
-      current = parent;
+      // Non-ENOENT error: continue walking upward
     }
+    const parent = path.dirname(current);
+    if (parent === current) return current;
+    current = parent;
   }
 }
 
@@ -173,6 +180,17 @@ function isSameOrInside(targetPath, baseDir, caseInsensitive) {
 
 function getForbiddenPrefixes() {
   const home = os.homedir();
+  const useCache = !isTestMode();
+  const nowMs = useCache ? Date.now() : 0;
+  if (
+    useCache
+    && forbiddenPrefixCache.prefixes
+    && forbiddenPrefixCache.home === home
+    && forbiddenPrefixCache.expiresAt > nowMs
+  ) {
+    return forbiddenPrefixCache.prefixes;
+  }
+
   const candidates = [
     '/System',
     '/etc',
@@ -199,6 +217,13 @@ function getForbiddenPrefixes() {
       seen.add(real);
       out.push(real);
     }
+  }
+  if (useCache) {
+    forbiddenPrefixCache = {
+      home,
+      prefixes: out,
+      expiresAt: nowMs + FORBIDDEN_PREFIX_CACHE_TTL_MS
+    };
   }
   return out;
 }
@@ -997,7 +1022,21 @@ function createWorkspaceMetaStore({
     return { list, byId, byPathKey };
   }
 
-  function resolveSessionAssignment(session, lookup, implicitByKey = null, appSyncedLookup = null) {
+  function findByKeys(keys, lookup) {
+    for (const key of keys) {
+      const hit = lookup.byPathKey.get(key);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  function resolveSessionAssignment(
+    session,
+    lookup,
+    implicitByKey = null,
+    appSyncedLookup = null,
+    defaultKeysOverride = null
+  ) {
     const activeOrg = lookup.org || orgBridge.loadPersistedOrg();
     const overrides = activeOrg.sessionProjectOverrides || {};
     const cascadeId = session?.cascadeId;
@@ -1022,20 +1061,22 @@ function createWorkspaceMetaStore({
       return { projectId: null, projectName: null, implicitProject: null };
     }
 
-    const regMatch = findRegisteredByRoot(normWs, lookup);
+    const keys = getPathLookupKeys(normWs);
+    const regMatch = findByKeys(keys, lookup);
     if (regMatch) {
       return { projectId: regMatch.id, projectName: regMatch.name, implicitProject: null };
     }
 
     if (appSyncedLookup) {
-      const appMatch = findRegisteredByRoot(normWs, appSyncedLookup);
+      const appMatch = findByKeys(keys, appSyncedLookup);
       if (appMatch) {
         return { projectId: appMatch.id, projectName: appMatch.name, implicitProject: null };
       }
     }
 
-    const keys = getPathLookupKeys(normWs);
-    const defaultKeys = getPathLookupKeys(getDefaultSessionPath(activeOrg));
+    const defaultKeys = Array.isArray(defaultKeysOverride)
+      ? defaultKeysOverride
+      : getPathLookupKeys(getDefaultSessionPath(activeOrg));
     if (keys.some((k) => defaultKeys.includes(k))) {
       return { projectId: null, projectName: null, implicitProject: null };
     }
@@ -1123,10 +1164,11 @@ function createWorkspaceMetaStore({
     const sessions = rawSessions.length > 0
       ? enrichSessionsWithMeta(rawSessions, { includeInternal: false }).sessions
       : [];
+    const defaultKeys = getPathLookupKeys(getDefaultSessionPath(org));
     for (const session of sessions) {
       if (!session || typeof session !== 'object') continue;
       const beforeSize = implicitByKey.size;
-      const resolved = resolveSessionAssignment(session, lookup, implicitByKey, appSyncedLookup);
+      const resolved = resolveSessionAssignment(session, lookup, implicitByKey, appSyncedLookup, defaultKeys);
       if (resolved.implicitProject && implicitByKey.size > beforeSize) {
         if (!implicitList.some((p) => p.id === resolved.implicitProject.id)) {
           implicitList.push(resolved.implicitProject);
@@ -1958,6 +2000,7 @@ function createWorkspaceMetaStore({
     const pinnedSet = new Set(activeOrg.pins?.sessions || []);
     const archivedMap = activeOrg.archivedSessions || {};
     const deletedMap = activeOrg.deletedSessions || {};
+    const defaultKeys = getPathLookupKeys(getDefaultSessionPath(activeOrg));
     let completionChanged = false;
     let hiddenInternalCount = 0;
 
@@ -2125,7 +2168,13 @@ function createWorkspaceMetaStore({
         explicitNullOverrideIds.add(cid);
       }
       const beforeImplicitSize = implicitByKey.size;
-      const resolved = resolveSessionAssignment(sessionForAssignment, lookup, implicitByKey, appSyncedLookup);
+      const resolved = resolveSessionAssignment(
+        sessionForAssignment,
+        lookup,
+        implicitByKey,
+        appSyncedLookup,
+        defaultKeys
+      );
       if (resolved.implicitProject && implicitByKey.size > beforeImplicitSize) {
         if (!implicitProjects.some((p) => p.id === resolved.implicitProject.id)) {
           implicitProjects.push(resolved.implicitProject);

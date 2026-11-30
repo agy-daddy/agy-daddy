@@ -37,11 +37,45 @@ function buildOrderedAttentionQueue(pendingApprovals = [], errors = [], unreadRe
   return queue;
 }
 
+const VALID_DISPLAY_MODES = ['both', 'desktop-only', 'web-only', 'none'];
+
+function displayModeToFlags(mode) {
+  if (mode === 'desktop-only') return { desktopVisible: true, webVisible: false };
+  if (mode === 'web-only') return { desktopVisible: false, webVisible: true };
+  if (mode === 'none') return { desktopVisible: false, webVisible: false };
+  return { desktopVisible: true, webVisible: true };
+}
+
+function flagsToDisplayMode(desktopVisible, webVisible) {
+  if (desktopVisible && webVisible) return 'both';
+  if (desktopVisible && !webVisible) return 'desktop-only';
+  if (!desktopVisible && webVisible) return 'web-only';
+  return 'none';
+}
 function normalizeSettings(raw = {}) {
+  const hasExplicitMode = VALID_DISPLAY_MODES.includes(raw.displayMode);
+  let desktopVisible;
+  let webVisible;
+  if (hasExplicitMode && raw.desktopVisible === undefined && raw.webVisible === undefined) {
+    ({ desktopVisible, webVisible } = displayModeToFlags(raw.displayMode));
+  } else if (
+    hasExplicitMode &&
+    raw.displayMode !== 'both' &&
+    raw.desktopVisible === true &&
+    raw.webVisible === true
+  ) {
+    ({ desktopVisible, webVisible } = displayModeToFlags(raw.displayMode));
+  } else {
+    desktopVisible = raw.desktopVisible !== false;
+    webVisible = raw.webVisible !== false;
+  }
+  const displayMode = flagsToDisplayMode(desktopVisible, webVisible);
+
   return {
     enabled: raw.enabled !== false,
-    desktopVisible: raw.desktopVisible !== false,
-    webVisible: raw.webVisible !== false,
+    displayMode,
+    desktopVisible,
+    webVisible,
     themeId: String(raw.themeId || 'daddy-orb').trim() || 'daddy-orb',
     petScale: Math.min(2.0, Math.max(0.6, Number(raw.petScale || 1.0))),
     roamMode: ['none', 'bottom-edge', 'screen-edges', 'free-workarea'].includes(raw.roamMode)
@@ -65,6 +99,8 @@ async function activate(host) {
   const lastErrorBySession = new Map();
 
   let overlayHandle = null;
+  let trayHandle = null;
+  let syncingDisplayMode = false;
   let overlaySupported = { supported: false, backend: 'none' };
   let liveContextState = null;
   let contextSnapshotState = null;
@@ -271,6 +307,7 @@ async function activate(host) {
     return {
       state: {
         enabled: settings.enabled,
+        displayMode: settings.displayMode,
         desktopVisible: settings.desktopVisible,
         webVisible: settings.webVisible,
         themeId: theme.id,
@@ -310,6 +347,10 @@ async function activate(host) {
     if (force || signature !== lastBroadcastJson) {
       lastBroadcastJson = signature;
       host.state?.set?.('state:pet.state@1', petState);
+    }
+
+    if (trayHandle && typeof trayHandle.update === 'function') {
+      try { await trayHandle.update({ checked: Boolean(petState.desktopVisible) }); } catch {}
     }
 
     const wantDesktop = Boolean(petState.enabled && petState.desktopVisible && overlaySupported.supported);
@@ -467,7 +508,11 @@ async function activate(host) {
       return { ok: true };
     }
     if (action === 'menu-click' && payload.itemId === 'hide-desktop') {
-      await host.settings?.update?.({ desktopVisible: false });
+      const cur = normalizeSettings(host.settings?.get?.() || {});
+      await host.settings?.update?.({
+        desktopVisible: false,
+        displayMode: flagsToDisplayMode(false, cur.webVisible)
+      });
       return { ok: true };
     }
     return { ok: true };
@@ -619,6 +664,35 @@ async function activate(host) {
       void syncOutputs(false);
     }),
     host.settings.onChange(async (nextValues, changedKeys) => {
+      if (!syncingDisplayMode && Array.isArray(changedKeys) && nextValues && typeof nextValues === 'object') {
+        if (changedKeys.includes('displayMode')) {
+          const targetFlags = displayModeToFlags(nextValues.displayMode);
+          if (
+            nextValues.desktopVisible !== targetFlags.desktopVisible ||
+            nextValues.webVisible !== targetFlags.webVisible
+          ) {
+            syncingDisplayMode = true;
+            try {
+              await host.settings.update(targetFlags);
+            } finally {
+              syncingDisplayMode = false;
+            }
+          }
+        } else if (changedKeys.includes('desktopVisible') || changedKeys.includes('webVisible')) {
+          const targetMode = flagsToDisplayMode(
+            nextValues.desktopVisible !== false,
+            nextValues.webVisible !== false
+          );
+          if (nextValues.displayMode !== targetMode) {
+            syncingDisplayMode = true;
+            try {
+              await host.settings.update({ displayMode: targetMode });
+            } finally {
+              syncingDisplayMode = false;
+            }
+          }
+        }
+      }
       if (Array.isArray(changedKeys) && changedKeys.includes('themeId')) {
         const theme = resolveTheme(nextValues.themeId);
         if (overlayHandle) {
@@ -630,11 +704,19 @@ async function activate(host) {
     }),
     await host.commands.register('pet.toggleDesktop', async () => {
       const cur = normalizeSettings(host.settings?.get?.() || {});
-      return await host.settings.update({ desktopVisible: !cur.desktopVisible });
+      const nextDesktop = !cur.desktopVisible;
+      return await host.settings.update({
+        desktopVisible: nextDesktop,
+        displayMode: flagsToDisplayMode(nextDesktop, cur.webVisible)
+      });
     }),
     await host.commands.register('pet.toggleWeb', async () => {
       const cur = normalizeSettings(host.settings?.get?.() || {});
-      return await host.settings.update({ webVisible: !cur.webVisible });
+      const nextWeb = !cur.webVisible;
+      return await host.settings.update({
+        webVisible: nextWeb,
+        displayMode: flagsToDisplayMode(cur.desktopVisible, nextWeb)
+      });
     }),
     await host.commands.register('pet.listThemes', async () => listAllThemes().map((t) => ({
       value: t.id,
@@ -651,7 +733,7 @@ async function activate(host) {
   );
 
   try {
-    const trayHandle = await host.tray?.registerMenuItem?.({
+    trayHandle = await host.tray?.registerMenuItem?.({
       id: 'pet-toggle',
       label: '桌面伴侣宠物',
       type: 'checkbox',
@@ -660,11 +742,28 @@ async function activate(host) {
       onClick: async (tCtx) => {
         const cur = normalizeSettings(host.settings?.get?.() || {});
         const next = !cur.desktopVisible;
-        await host.settings.update({ desktopVisible: next });
+        await host.settings.update({
+          desktopVisible: next,
+          displayMode: flagsToDisplayMode(next, cur.webVisible)
+        });
         await tCtx.update({ checked: next });
       }
     });
     if (trayHandle) disposers.push(() => trayHandle.dispose());
+  } catch {}
+
+  try {
+    const rawInit = host.settings?.get?.() || {};
+    const derivedInitMode = flagsToDisplayMode(rawInit.desktopVisible !== false, rawInit.webVisible !== false);
+    if (rawInit.displayMode !== derivedInitMode) {
+      if (rawInit.displayMode === 'both') {
+        syncingDisplayMode = true;
+        try { await host.settings?.update?.({ displayMode: derivedInitMode }); } finally { syncingDisplayMode = false; }
+      } else if (VALID_DISPLAY_MODES.includes(rawInit.displayMode)) {
+        syncingDisplayMode = true;
+        try { await host.settings?.update?.(displayModeToFlags(rawInit.displayMode)); } finally { syncingDisplayMode = false; }
+      }
+    }
   } catch {}
 
   pollTimer = setInterval(() => { void pollTrajectories(); }, 2000);
@@ -697,5 +796,7 @@ async function deactivate() {
 module.exports = {
   activate,
   deactivate,
-  normalizeSettings
+  normalizeSettings,
+  displayModeToFlags,
+  flagsToDisplayMode
 };

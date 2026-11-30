@@ -1101,6 +1101,7 @@ function buildSeededCursor(events) {
 
 function createStandaloneRpcAdapter(rpc) {
   const cursors = new Map();
+  let inflightTrajectoriesPromise = null;
 
   function ensureRpc() {
     if (!rpc || typeof rpc.call !== 'function') {
@@ -1114,7 +1115,14 @@ function createStandaloneRpcAdapter(rpc) {
   return {
     async listSessions({ limit = DEFAULT_SESSION_LIMIT } = {}) {
       ensureRpc();
-      const resp = await rpc.call('GetAllCascadeTrajectories', {});
+      if (!inflightTrajectoriesPromise) {
+        inflightTrajectoriesPromise = Promise.resolve()
+          .then(() => rpc.call('GetAllCascadeTrajectories', {}))
+          .finally(() => {
+            inflightTrajectoriesPromise = null;
+          });
+      }
+      const resp = await inflightTrajectoriesPromise;
       const summaries = isPlainObject(resp?.trajectorySummaries) ? resp.trajectorySummaries : {};
       const sessions = Object.entries(summaries)
         .map(([id, item]) => normalizeSummary(id, item))
@@ -1996,7 +2004,7 @@ async function activate(host) {
     for (const s of sessions) {
       for (const rawUri of [s?.workspaceUri, s?.gitRootUri]) {
         const p = normalizeRootUriToPath(rawUri);
-        if (p && !isTempBridgeWorkspace(p) && isExistingDirectory(p)) {
+        if (p && !discoveredSessionRoots.has(p) && !isTempBridgeWorkspace(p) && isExistingDirectory(p)) {
           discoveredSessionRoots.add(p);
         }
       }
@@ -2014,15 +2022,16 @@ async function activate(host) {
       const res = await callHarness('listSessions', [{ limit: Math.max(requestedLimit, DEFAULT_SESSION_LIMIT), includeSubagents }]);
       const sessions = Array.isArray(res?.sessions) ? res.sessions : [];
       recordDiscoveredRootsFromSessions(sessions);
+      const allowedRoots = getEffectiveAllowedRoots();
       if (worktreeDiscovery) {
-        await worktreeDiscovery.warmRoots(getEffectiveAllowedRoots(), {
+        await worktreeDiscovery.warmRoots(allowedRoots, {
           refresh: refreshWorktrees,
           softTimeoutMs: refreshWorktrees ? 1200 : 120
         }).catch(() => {});
       }
       const enriched = sessionOrgStore.enrichSessionsAndOrg({
         rpcSessions: sessions,
-        allowedRoots: getEffectiveAllowedRoots(),
+        allowedRoots,
         includeSubagents,
         includeArchived,
         limit: requestedLimit
@@ -2047,15 +2056,16 @@ async function activate(host) {
         defaultSessionPath: enriched.defaultSessionPath
       };
     } catch {
+      const allowedRoots = getEffectiveAllowedRoots();
       if (worktreeDiscovery) {
-        await worktreeDiscovery.warmRoots(getEffectiveAllowedRoots(), {
+        await worktreeDiscovery.warmRoots(allowedRoots, {
           refresh: refreshWorktrees,
           softTimeoutMs: refreshWorktrees ? 1200 : 120
         }).catch(() => {});
       }
       const enriched = sessionOrgStore.enrichSessionsAndOrg({
         rpcSessions: [],
-        allowedRoots: getEffectiveAllowedRoots(),
+        allowedRoots,
         includeSubagents,
         includeArchived,
         limit: requestedLimit

@@ -12,6 +12,13 @@ const WINDOWS_DRIVE_RE = /^[A-Za-z]:[\\/]/;
 const INTERNAL_TEMP_PREFIX_PATTERN = '(?:magpie-agy-bridge-|agy-model-probe-|agy-probe-|antigravity-probe-|route-score-|omb-claude-background-)';
 const TEMP_BRIDGE_RE = new RegExp(`(?:^|/)(?:(?:private/)?var/folders/[^/]+/[^/]+/T/|(?:private/)?tmp/)${INTERNAL_TEMP_PREFIX_PATTERN}|(?:^|/)${INTERNAL_TEMP_PREFIX_PATTERN}`, 'i');
 const MAC_VAR_FOLDERS_TMP_RE = /(?:^|\/)(?:private\/)?var\/folders\/[^/]+\/[^/]+\/T(?:\/|$)/i;
+const NON_FALLBACK_FS_CODES = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ENAMETOOLONG', 'ELOOP']);
+const CANONICAL_CACHE_TTL_MS = 2000;
+const CANONICAL_CACHE_MAX_SIZE = 2048;
+const FORBIDDEN_PREFIX_CACHE_TTL_MS = 60_000;
+
+const canonicalPathCache = new Map();
+let forbiddenPrefixCache = { home: '', prefixes: null, expiresAt: 0 };
 
 function isTestMode() {
   return (
@@ -41,7 +48,10 @@ function resolveRealPath(targetPath) {
   if (typeof fs.realpathSync.native === 'function') {
     try {
       return fs.realpathSync.native(targetPath);
-    } catch {
+    } catch (err) {
+      if (NON_FALLBACK_FS_CODES.has(err?.code)) {
+        throw err;
+      }
       return fs.realpathSync(targetPath);
     }
   }
@@ -50,6 +60,8 @@ function resolveRealPath(targetPath) {
 
 function safeRealpath(targetPath) {
   try {
+    const stat = fs.lstatSync(targetPath, { throwIfNoEntry: false });
+    if (!stat) return null;
     return resolveRealPath(targetPath);
   } catch {
     return null;
@@ -60,13 +72,14 @@ function findDeepestExistingAncestor(targetPath) {
   let current = targetPath;
   while (true) {
     try {
-      fs.lstatSync(current);
-      return current;
+      const stat = fs.lstatSync(current, { throwIfNoEntry: false });
+      if (stat) return current;
     } catch {
-      const parent = path.dirname(current);
-      if (parent === current) return current;
-      current = parent;
+      // Non-ENOENT error (e.g. ENOTDIR/EACCES): continue walking upward
     }
+    const parent = path.dirname(current);
+    if (parent === current) return current;
+    current = parent;
   }
 }
 
@@ -146,13 +159,35 @@ function canonicalizePath(rawUriOrPath) {
   if (WINDOWS_DRIVE_RE.test(norm) && process.platform !== 'win32') {
     return norm;
   }
-  const direct = safeRealpath(norm);
-  if (direct) return direct;
-  const ancestor = findDeepestExistingAncestor(norm);
-  const realAncestor = safeRealpath(ancestor);
-  if (!realAncestor) return norm;
-  const rel = path.relative(ancestor, norm);
-  return rel ? path.join(realAncestor, rel) : realAncestor;
+
+  const useCache = !isTestMode();
+  const nowMs = useCache ? Date.now() : 0;
+  if (useCache) {
+    const cached = canonicalPathCache.get(norm);
+    if (cached && cached.expiresAt > nowMs) {
+      return cached.value;
+    }
+  }
+
+  let resolved = safeRealpath(norm);
+  if (!resolved) {
+    const ancestor = findDeepestExistingAncestor(norm);
+    const realAncestor = safeRealpath(ancestor);
+    if (!realAncestor) {
+      resolved = norm;
+    } else {
+      const rel = path.relative(ancestor, norm);
+      resolved = rel ? path.join(realAncestor, rel) : realAncestor;
+    }
+  }
+
+  if (useCache) {
+    if (canonicalPathCache.size >= CANONICAL_CACHE_MAX_SIZE) {
+      canonicalPathCache.clear();
+    }
+    canonicalPathCache.set(norm, { value: resolved, expiresAt: nowMs + CANONICAL_CACHE_TTL_MS });
+  }
+  return resolved;
 }
 
 function canonicalKey(p) {
@@ -189,6 +224,17 @@ function isSameOrInside(targetPath, baseDir, caseInsensitive = IS_CASE_INSENSITI
 
 function getForbiddenPrefixes() {
   const home = os.homedir();
+  const useCache = !isTestMode();
+  const nowMs = useCache ? Date.now() : 0;
+  if (
+    useCache
+    && forbiddenPrefixCache.prefixes
+    && forbiddenPrefixCache.home === home
+    && forbiddenPrefixCache.expiresAt > nowMs
+  ) {
+    return forbiddenPrefixCache.prefixes;
+  }
+
   const candidates = [
     '/System',
     '/etc',
@@ -215,6 +261,13 @@ function getForbiddenPrefixes() {
       seen.add(real);
       out.push(real);
     }
+  }
+  if (useCache) {
+    forbiddenPrefixCache = {
+      home,
+      prefixes: out,
+      expiresAt: nowMs + FORBIDDEN_PREFIX_CACHE_TTL_MS
+    };
   }
   return out;
 }
@@ -322,29 +375,37 @@ function matchWorktreeByLongestPrefix(rawPath, knownWorktrees = []) {
     return null;
   }
 
-  const candidates = [];
+  let bestWt = null;
+  let bestKey = '';
   for (const wt of knownWorktrees) {
     if (!wt) continue;
-    const rawWtPath = typeof wt === 'string' ? wt : (wt.path || wt.rootPath || wt.uri || '');
-    const wtCanon = wt.canonicalPath || canonicalizePath(rawWtPath) || normalizeLocalPath(rawWtPath);
-    const wtKey = wt.canonicalKey || canonicalKey(wtCanon);
-    if (!wtKey) continue;
-    candidates.push({ wt, wtKey });
-  }
-
-  candidates.sort((a, b) => {
-    if (b.wtKey.length !== a.wtKey.length) {
-      return b.wtKey.length - a.wtKey.length;
+    let wtKey = '';
+    if (typeof wt === 'object' && typeof wt.canonicalKey === 'string' && wt.canonicalKey) {
+      wtKey = wt.canonicalKey;
+    } else {
+      const rawWtPath = typeof wt === 'string' ? wt : (wt.path || wt.rootPath || wt.uri || '');
+      const wtCanon = (typeof wt === 'object' && wt.canonicalPath)
+        || canonicalizePath(rawWtPath)
+        || normalizeLocalPath(rawWtPath);
+      wtKey = canonicalKey(wtCanon);
     }
-    return a.wtKey.localeCompare(b.wtKey);
-  });
+    if (!wtKey) continue;
 
-  for (const { wt, wtKey } of candidates) {
-    if (sKey === wtKey) return wt;
-    const prefix = wtKey.endsWith('/') ? wtKey : `${wtKey}/`;
-    if (sKey.startsWith(prefix)) return wt;
+    if (sKey !== wtKey) {
+      const prefix = wtKey.endsWith('/') ? wtKey : `${wtKey}/`;
+      if (!sKey.startsWith(prefix)) continue;
+    }
+
+    if (
+      !bestWt
+      || wtKey.length > bestKey.length
+      || (wtKey.length === bestKey.length && wtKey.localeCompare(bestKey) < 0)
+    ) {
+      bestWt = wt;
+      bestKey = wtKey;
+    }
   }
-  return null;
+  return bestWt;
 }
 
 module.exports = {

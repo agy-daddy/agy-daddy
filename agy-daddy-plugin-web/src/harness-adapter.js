@@ -12,6 +12,15 @@ const DEFAULT_DETAIL_TIMEOUT_MS = 10000;
 const DEFAULT_POLL_TIMEOUT_MS = 6000;
 const DEFAULT_DETAIL_CACHE_TTL_MS = 1500;
 const DEFAULT_DETAIL_CACHE_MAX_ENTRIES = 32;
+const DEFAULT_SESSIONS_CACHE_TTL_MS = 500;
+
+function isTestModeEnv() {
+  return (
+    process.env.AGY_DADDY_TEST_MODE === '1'
+    || process.env.NODE_ENV === 'test'
+    || Boolean(process.env.NODE_TEST_CONTEXT)
+  );
+}
 
 const STEP_STATUS_MAP = Object.freeze({
   CORTEX_STEP_STATUS_DONE: 'done',
@@ -1452,6 +1461,8 @@ function createHarnessAdapter({
   const createdCascadeIds = new Set();
   const detailCache = new Map(); // cascadeId -> { fetchedAt, detail, rawSteps }
   const inflightDetails = new Map(); // cascadeId -> Promise
+  let inflightSessionsPromise = null;
+  let sessionsListCache = null; // { fetchedAt, sessions }
   const modelCatalogCache = {
     variantMap: new Map(),
     idToFamily: new Map(),
@@ -1491,6 +1502,10 @@ function createHarnessAdapter({
       return;
     }
     detailCache.delete(String(cascadeId).trim());
+  }
+
+  function invalidateSessionsCache() {
+    sessionsListCache = null;
   }
 
   function seedCursorFromEvents(cascadeId, events) {
@@ -1623,15 +1638,35 @@ function createHarnessAdapter({
 
   return {
     async listSessions({ limit = 50 } = {}) {
-      const resp = await rpc.call('GetAllCascadeTrajectories', {});
-      const summaries = isPlainObject(resp?.trajectorySummaries) ? resp.trajectorySummaries : {};
-      const sessions = Object.entries(summaries)
-        .map(([cascadeId, item]) => normalizeSessionSummary(cascadeId, item))
-        .sort((a, b) => {
-          const tb = Date.parse(b.lastModifiedTime || '') || 0;
-          const ta = Date.parse(a.lastModifiedTime || '') || 0;
-          return tb - ta;
-        });
+      const useCache = !isTestModeEnv();
+      const nowMs = Date.now();
+      let sessions = null;
+      if (useCache && sessionsListCache && (nowMs - sessionsListCache.fetchedAt) < DEFAULT_SESSIONS_CACHE_TTL_MS) {
+        sessions = sessionsListCache.sessions;
+      } else {
+        if (!inflightSessionsPromise) {
+          inflightSessionsPromise = Promise.resolve()
+            .then(async () => {
+              const resp = await rpc.call('GetAllCascadeTrajectories', {});
+              const summaries = isPlainObject(resp?.trajectorySummaries) ? resp.trajectorySummaries : {};
+              const normalized = Object.entries(summaries)
+                .map(([cascadeId, item]) => normalizeSessionSummary(cascadeId, item))
+                .sort((a, b) => {
+                  const tb = Date.parse(b.lastModifiedTime || '') || 0;
+                  const ta = Date.parse(a.lastModifiedTime || '') || 0;
+                  return tb - ta;
+                });
+              if (useCache) {
+                sessionsListCache = { fetchedAt: Date.now(), sessions: normalized };
+              }
+              return normalized;
+            })
+            .finally(() => {
+              inflightSessionsPromise = null;
+            });
+        }
+        sessions = await inflightSessionsPromise;
+      }
 
       const parsedLimit = Number(limit);
       const bounded = Number.isFinite(parsedLimit) && parsedLimit > 0
@@ -1903,6 +1938,7 @@ function createHarnessAdapter({
         throw createAdapterError('StartCascade did not return cascadeId', 502, 'RPC_INVALID_RESPONSE');
       }
       createdCascadeIds.add(resp.cascadeId);
+      invalidateSessionsCache();
       return {
         ok: true,
         cascadeId: resp.cascadeId,
@@ -1914,6 +1950,7 @@ function createHarnessAdapter({
     async sendMessage(cascadeId, { text, modelId, thinkingLevel, mode, attachments, images } = {}) {
       const id = assertCascadeId(cascadeId);
       invalidateDetailCache(id);
+      invalidateSessionsCache();
       const hasText = typeof text === 'string' && text.trim().length > 0;
       const normalizedImages = normalizeImageAttachments(images);
       if (!hasText && normalizedImages.length === 0) {
@@ -2020,6 +2057,7 @@ function createHarnessAdapter({
     async cancelSession(cascadeId) {
       const id = assertCascadeId(cascadeId);
       invalidateDetailCache(id);
+      invalidateSessionsCache();
       await rpc.call('CancelCascadeInvocation', { cascadeId: id });
       return { ok: true, cascadeId: id };
     },
@@ -2030,6 +2068,7 @@ function createHarnessAdapter({
       sessionCursors.delete(id);
       createdCascadeIds.delete(id);
       invalidateDetailCache(id);
+      invalidateSessionsCache();
       return { ok: true, cascadeId: id, hostCleaned: true };
     },
 

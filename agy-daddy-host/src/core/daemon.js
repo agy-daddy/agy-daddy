@@ -71,6 +71,7 @@ const {
   VALID_CHECK_INTERVALS,
   VALID_SOURCE_PREFERENCES,
   normalizeNpmRegistryUrl,
+  clearRateLimitHost,
   getCachedUpdateStatus,
   checkUpdates
 } = require('./update-checker');
@@ -206,7 +207,8 @@ const DEFAULT_HOST_SETTINGS = Object.freeze({
   autoUpdateMode: 'notify',
   updateCheckInterval: '6h',
   updateSourcePreference: 'auto',
-  npmRegistryUrl: ''
+  npmRegistryUrl: '',
+  githubToken: ''
 });
 
 const VALID_THEME_MODES = new Set(['auto', 'light', 'dark']);
@@ -324,6 +326,11 @@ function normalizeHostSettings(patch = {}, base = DEFAULT_HOST_SETTINGS) {
     npmRegistryUrl = normalizeNpmRegistryUrl(srcBase.npmRegistryUrl);
   }
 
+  let githubToken = typeof srcBase.githubToken === 'string' ? srcBase.githubToken.trim() : '';
+  if (srcPatch.githubToken !== undefined) {
+    githubToken = typeof srcPatch.githubToken === 'string' ? srcPatch.githubToken.trim() : '';
+  }
+
   return {
     themeMode,
     heatPreset,
@@ -339,7 +346,20 @@ function normalizeHostSettings(patch = {}, base = DEFAULT_HOST_SETTINGS) {
     autoUpdateMode,
     updateCheckInterval,
     updateSourcePreference,
-    npmRegistryUrl
+    npmRegistryUrl,
+    githubToken
+  };
+}
+
+function sanitizeHostSettings(raw = {}) {
+  const normalized = normalizeHostSettings(raw, DEFAULT_HOST_SETTINGS);
+  const rawToken = typeof normalized.githubToken === 'string' ? normalized.githubToken.trim() : '';
+  const envToken = String(process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim();
+  const { githubToken: _omit, ...publicSettings } = normalized;
+  return {
+    ...publicSettings,
+    githubTokenConfigured: Boolean(rawToken || envToken),
+    githubTokenSource: rawToken ? 'settings' : (envToken ? 'env' : 'none')
   };
 }
 
@@ -436,7 +456,7 @@ class AgyDaddyDaemon extends EventEmitter {
       fetch: options.statsFetch || options.fetch,
       ttlMs: options.marketStatsTtlMs,
       timeoutMs: options.marketStatsTimeoutMs,
-      githubToken: options.githubToken,
+      githubToken: options.githubToken || this.getRawHostSettings().githubToken || undefined,
       allowNetworkInTest: options.allowNetworkInTest
     });
     this.marketplaceSources = options.marketplaceSources || new MarketplaceSourceService({
@@ -604,10 +624,24 @@ class AgyDaddyDaemon extends EventEmitter {
     return { ok: false, via: 'none', openedCount: 0, reason: 'NO_ACTIVE_TARGET' };
   }
 
-  getHostSettings() {
+  getRawHostSettings() {
     const filePath = getHostSettingsPath({ stateDir: this.stateDir });
     const res = safeReadJsonSync(filePath, null, { quarantineCorrupt: true });
     return normalizeHostSettings(res.data || {}, DEFAULT_HOST_SETTINGS);
+  }
+
+  getHostSettings() {
+    return sanitizeHostSettings(this.getRawHostSettings());
+  }
+
+  resolveEffectiveGithubToken() {
+    return String(
+      this.options.githubToken ||
+      this.getRawHostSettings().githubToken ||
+      process.env.GITHUB_TOKEN ||
+      process.env.GH_TOKEN ||
+      ''
+    ).trim();
   }
 
   async syncTrayVisibility(hostSettings = null) {
@@ -626,21 +660,31 @@ class AgyDaddyDaemon extends EventEmitter {
 
   saveHostSettings(patch = {}, opts = {}) {
     const filePath = getHostSettingsPath({ stateDir: this.stateDir });
-    const current = this.getHostSettings();
-    const next = normalizeHostSettings(patch, current);
-    const wr = withFileLockSync(filePath, () => safeWriteJsonSync(filePath, next));
+    const currentRaw = this.getRawHostSettings();
+    const nextRaw = normalizeHostSettings(patch, currentRaw);
+    const wr = withFileLockSync(filePath, () => safeWriteJsonSync(filePath, nextRaw));
     if (!wr.ok) {
-      return { ok: false, error: wr.error || 'Failed to save host settings', values: current };
+      return { ok: false, error: wr.error || 'Failed to save host settings', values: sanitizeHostSettings(currentRaw) };
     }
+    if (nextRaw.githubToken) {
+      try { fs.chmodSync(filePath, 0o600); } catch {}
+    }
+    const sanitizedNext = sanitizeHostSettings(nextRaw);
     if (!opts.skipTraySync) {
-      void this.syncTrayVisibility(next).catch(() => {});
+      void this.syncTrayVisibility(sanitizedNext).catch(() => {});
     }
-    const changedKeys = computeChangedKeys(current, next);
-    if (changedKeys.some((k) => ['updateChannel', 'autoUpdateMode', 'updateCheckInterval', 'updateSourcePreference', 'npmRegistryUrl'].includes(k))) {
+    const changedKeys = computeChangedKeys(currentRaw, nextRaw);
+    if (changedKeys.includes('githubToken')) {
+      try { clearRateLimitHost('api.github.com', { stateDir: this.stateDir }); } catch {}
+      if (this.marketplaceStats) {
+        this.marketplaceStats.githubToken = this.resolveEffectiveGithubToken() || null;
+      }
+    }
+    if (changedKeys.some((k) => ['updateChannel', 'autoUpdateMode', 'updateCheckInterval', 'updateSourcePreference', 'npmRegistryUrl', 'githubToken'].includes(k))) {
       this.updateScheduler?.reschedule?.();
       this.publishUpdatesState();
     }
-    return { ok: true, values: next };
+    return { ok: true, values: sanitizedNext };
   }
 
   getUpdatesStatus() {
@@ -2441,6 +2485,7 @@ class AgyDaddyDaemon extends EventEmitter {
         ...this.options,
         stateDir: this.stateDir,
         hostSettings: this.getHostSettings(),
+        githubToken: this.resolveEffectiveGithubToken(),
         targets: body?.targets !== undefined ? body.targets : 'all',
         channel: body?.channel,
         sourcePreference: body?.sourcePreference,
@@ -2455,7 +2500,8 @@ class AgyDaddyDaemon extends EventEmitter {
         ok: res.ok,
         checkedNow: Boolean(res.checkedNow),
         debounced: Boolean(res.debounced),
-        errors: Array.isArray(res.errors) ? res.errors : []
+        errors: Array.isArray(res.errors) ? res.errors : [],
+        fallbacks: Array.isArray(res.fallbacks) ? res.fallbacks : []
       };
     });
     this.bridge.registerHostRoute('/host/updates/apply', async (body) => {
@@ -2476,6 +2522,7 @@ class AgyDaddyDaemon extends EventEmitter {
           ...this.options,
           stateDir: this.stateDir,
           hostSettings: this.getHostSettings(),
+          githubToken: this.resolveEffectiveGithubToken(),
           daemon: this
         }
       );

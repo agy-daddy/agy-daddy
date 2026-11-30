@@ -221,6 +221,7 @@ function createEmptyPersistedOrg() {
     worktreeTombstones: {},
     archivedSessions: {},
     deletedSessions: {},
+    deletedProjects: {},
     migrations: {
       workspaceMetaV1At: null
     }
@@ -397,6 +398,20 @@ function sanitizePersistedOrg(raw) {
       base.deletedSessions[cleanCid] = {
         deletedAt: typeof entry.deletedAt === 'string' && entry.deletedAt.trim() ? entry.deletedAt.trim() : nowIso,
         mode: entry.mode === 'host_deleted' ? 'host_deleted' : 'local_tombstone'
+      };
+    }
+  }
+
+  if (isPlainObject(raw.deletedProjects)) {
+    for (const [key, entry] of Object.entries(raw.deletedProjects)) {
+      const cleanKey = String(key || '').trim();
+      if (!cleanKey || !isPlainObject(entry)) continue;
+      const cleanId = typeof entry.id === 'string' && entry.id.trim() ? entry.id.trim() : cleanKey;
+      const cleanRoot = normalizeLocalPath(entry.rootPath || entry.path || '');
+      base.deletedProjects[cleanKey] = {
+        id: cleanId,
+        rootPath: cleanRoot || '',
+        deletedAt: typeof entry.deletedAt === 'string' && entry.deletedAt.trim() ? entry.deletedAt.trim() : nowIso
       };
     }
   }
@@ -810,14 +825,16 @@ function aggregateWorktreeProjects({
       mergedIdToPrimaryId.set(mid, primary.id);
     }
 
-    // Inherit groupId / pinned if primary lacked them while a merged worktree project had them
+    // Inherit groupId / pinned / icon if primary lacked them while a merged worktree project had them
     let groupId = primary.groupId || null;
     let pinned = Boolean(primary.pinned);
+    let icon = primary.icon || null;
     let totalSessions = 0;
     let latestMod = primary.lastModifiedTime || null;
     for (const mp of bucket.memberProjects) {
       if (!groupId && mp.groupId) groupId = mp.groupId;
       if (!pinned && mp.pinned) pinned = true;
+      if (!icon && mp.icon) icon = mp.icon;
       totalSessions += Number(mp.sessionCount || 0);
       if (mp.lastModifiedTime && (!latestMod || Date.parse(mp.lastModifiedTime) > Date.parse(latestMod))) {
         latestMod = mp.lastModifiedTime;
@@ -849,6 +866,7 @@ function aggregateWorktreeProjects({
       ...primary,
       groupId,
       pinned,
+      ...(icon ? { icon } : {}),
       sessionCount: totalSessions,
       ...(latestMod ? { lastModifiedTime: latestMod } : {}),
       collapsed: Boolean(collapsedProjects[primary.id]),
@@ -1096,6 +1114,21 @@ function createSessionOrgCore(options = {}) {
       updatedAt: nowIso
     };
     org.projects.push(entry);
+    if (isPlainObject(org.deletedProjects)) {
+      const pathKeys = new Set(getPathLookupKeys(normPath));
+      for (const [dk, dv] of Object.entries(org.deletedProjects)) {
+        const dId = dv?.id || dk;
+        const dKeys = dv?.rootPath ? getPathLookupKeys(dv.rootPath) : [];
+        if (
+          dk === entry.id
+          || dId === entry.id
+          || aliases.includes(dId)
+          || dKeys.some((k) => pathKeys.has(k))
+        ) {
+          delete org.deletedProjects[dk];
+        }
+      }
+    }
 
     for (const alias of aliases) {
       remapProjectIdReferences(org, alias, entry.id);
@@ -1623,6 +1656,183 @@ function createSessionOrgCore(options = {}) {
           group: nextGroup,
           groups: saved.groups,
           pins: saved.pins,
+          revision: saved.revision
+        })
+      };
+    });
+  }
+
+  function mutateProject(body = {}) {
+    if (!isPlainObject(body)) {
+      return { ok: false, statusCode: 400, error: 'INVALID_PROJECT_BODY' };
+    }
+    const action = String(body.action || 'update').trim().toLowerCase();
+
+    if (action === 'delete') {
+      const cleanId = typeof body.id === 'string' ? body.id.trim() : '';
+      const rawRoot = typeof body.rootPath === 'string' ? body.rootPath.trim() : '';
+      const rawUri = typeof body.workspaceUri === 'string' ? body.workspaceUri.trim() : '';
+      if (!cleanId && !rawRoot && !rawUri) {
+        return { ok: false, statusCode: 400, error: 'MISSING_PROJECT_ID' };
+      }
+
+      return mutateOrgAtomically((org) => {
+        const existing = findPersistedProject(org, {
+          id: cleanId,
+          rootPath: rawRoot,
+          workspaceUri: rawUri
+        });
+        const normPath = normalizeLocalPath(rawRoot || rawUri || existing?.rootPath || '');
+        const targetId = existing?.id || cleanId || (normPath ? deriveWorkspaceProjectId(normPath) : '');
+        if (!targetId && !normPath) {
+          return { abort: true, result: { ok: false, statusCode: 404, error: 'PROJECT_NOT_FOUND' } };
+        }
+        const removeIds = new Set([
+          cleanId,
+          targetId,
+          ...(Array.isArray(existing?.aliases) ? existing.aliases : []),
+          ...(normPath ? computeKnownAliasesForPath(normPath) : [])
+        ].filter(Boolean));
+
+        org.projects = org.projects.filter((p) => !removeIds.has(p.id));
+        org.pins.projects = org.pins.projects.filter((pid) => !removeIds.has(pid));
+        for (const rid of removeIds) {
+          delete org.pinTimestamps.projects[rid];
+          delete org.projectGroupMap[rid];
+          delete org.sessionOrder[rid];
+          delete org.collapsedNodes.projects[rid];
+        }
+        for (const g of org.groups) {
+          g.projectIds = g.projectIds.filter((pid) => !removeIds.has(pid));
+        }
+        for (const ord of Object.values(org.projectOrder)) {
+          if (!isPlainObject(ord)) continue;
+          ord.pinned = (ord.pinned || []).filter((pid) => !removeIds.has(pid));
+          ord.normal = (ord.normal || []).filter((pid) => !removeIds.has(pid));
+        }
+        for (const [cid, pid] of Object.entries(org.sessionProjectOverrides)) {
+          if (removeIds.has(pid)) {
+            delete org.sessionProjectOverrides[cid];
+          }
+        }
+        if (!isPlainObject(org.deletedProjects)) org.deletedProjects = {};
+        const tombstoneKey = (normPath ? canonicalKey(normPath) : '') || targetId;
+        org.deletedProjects[tombstoneKey] = {
+          id: targetId,
+          rootPath: normPath || '',
+          deletedAt: new Date().toISOString()
+        };
+
+        return {
+          buildResult: (saved) => ({
+            ok: true,
+            action: 'delete',
+            id: targetId,
+            deleted: true,
+            revision: saved.revision
+          })
+        };
+      });
+    }
+
+    if (action !== 'update') {
+      return { ok: false, statusCode: 400, error: 'INVALID_PROJECT_ACTION' };
+    }
+
+    const cleanId = typeof body.id === 'string' ? body.id.trim() : '';
+    const rawRoot = typeof body.rootPath === 'string' ? body.rootPath.trim() : '';
+    const rawUri = typeof body.workspaceUri === 'string' ? body.workspaceUri.trim() : '';
+    if (!cleanId && !rawRoot && !rawUri) {
+      return { ok: false, statusCode: 400, error: 'MISSING_PROJECT_ID' };
+    }
+
+    let hasName = false;
+    let nextName = '';
+    if (Object.prototype.hasOwnProperty.call(body, 'name')) {
+      hasName = true;
+      nextName = typeof body.name === 'string' ? body.name.trim() : '';
+      if (!nextName || nextName.length > 128) {
+        return { ok: false, statusCode: 400, error: 'INVALID_PROJECT_NAME' };
+      }
+    }
+
+    let hasIcon = false;
+    let nextIcon = null;
+    if (Object.prototype.hasOwnProperty.call(body, 'icon')) {
+      const iconCheck = sanitizeEntityIcon(body.icon);
+      if (!iconCheck.ok) {
+        return { ok: false, statusCode: 400, error: iconCheck.error };
+      }
+      hasIcon = true;
+      nextIcon = iconCheck.value;
+    }
+
+    const hasGroup = Object.prototype.hasOwnProperty.call(body, 'groupId');
+    const requestedGroupId = hasGroup
+      ? (body.groupId && String(body.groupId).trim() && String(body.groupId).trim() !== '__ungrouped__'
+        ? String(body.groupId).trim()
+        : null)
+      : undefined;
+
+    return mutateOrgAtomically((org) => {
+      if (hasGroup && requestedGroupId && !org.groups.some((g) => g.id === requestedGroupId)) {
+        return { abort: true, result: { ok: false, statusCode: 404, error: 'GROUP_NOT_FOUND' } };
+      }
+
+      let targetProj = findPersistedProject(org, {
+        id: cleanId,
+        rootPath: rawRoot,
+        workspaceUri: rawUri
+      });
+      if (!targetProj && (rawRoot || rawUri)) {
+        targetProj = materializeProjectInOrg(org, {
+          id: cleanId,
+          rootPath: rawRoot,
+          workspaceUri: rawUri,
+          ...(hasName ? { name: nextName } : {})
+        });
+      }
+      if (!targetProj) {
+        return { abort: true, result: { ok: false, statusCode: 404, error: 'PROJECT_NOT_FOUND' } };
+      }
+
+      if (hasName) {
+        targetProj.name = nextName;
+      }
+      if (hasIcon) {
+        if (nextIcon) targetProj.icon = nextIcon;
+        else delete targetProj.icon;
+      }
+      if (hasGroup) {
+        const prevGid = org.projectGroupMap[targetProj.id] || '__ungrouped__';
+        targetProj.groupId = requestedGroupId;
+        if (requestedGroupId) org.projectGroupMap[targetProj.id] = requestedGroupId;
+        else delete org.projectGroupMap[targetProj.id];
+        for (const g of org.groups) {
+          g.projectIds = g.projectIds.filter((pid) => pid !== targetProj.id);
+          if (requestedGroupId && g.id === requestedGroupId) g.projectIds.push(targetProj.id);
+        }
+        const nextGidKey = requestedGroupId || '__ungrouped__';
+        if (prevGid !== nextGidKey) {
+          const isPinned = org.pins.projects.includes(targetProj.id);
+          if (org.projectOrder[prevGid]) {
+            org.projectOrder[prevGid].pinned = removeFromOrderArray(org.projectOrder[prevGid].pinned, targetProj.id);
+            org.projectOrder[prevGid].normal = removeFromOrderArray(org.projectOrder[prevGid].normal, targetProj.id);
+          }
+          if (org.projectOrder[nextGidKey]) {
+            if (isPinned) org.projectOrder[nextGidKey].pinned.push(targetProj.id);
+            else org.projectOrder[nextGidKey].normal.unshift(targetProj.id);
+          }
+        }
+      }
+      targetProj.updatedAt = new Date().toISOString();
+
+      return {
+        buildResult: (saved) => ({
+          ok: true,
+          action: 'update',
+          project: { ...targetProj },
+          projects: saved.projects,
           revision: saved.revision
         })
       };
@@ -2219,6 +2429,33 @@ function createSessionOrgCore(options = {}) {
     const pinnedGroups = new Set(persisted.pins.groups);
     const archivedMap = persisted.archivedSessions || {};
     const deletedMap = persisted.deletedSessions || {};
+    const deletedProjectsMap = persisted.deletedProjects || {};
+    const deletedProjectKeys = new Set();
+    for (const [dk, dv] of Object.entries(deletedProjectsMap)) {
+      if (dk) deletedProjectKeys.add(dk);
+      if (dv?.id) deletedProjectKeys.add(dv.id);
+      if (dv?.rootPath) {
+        for (const pk of getPathLookupKeys(dv.rootPath)) {
+          deletedProjectKeys.add(pk);
+        }
+        const derivedId = deriveWorkspaceProjectId(dv.rootPath);
+        if (derivedId) deletedProjectKeys.add(derivedId);
+      }
+    }
+    const isDeletedProjectMatch = ({ id = '', rootPath = '', uri = '' } = {}) => {
+      if (deletedProjectKeys.size === 0) return false;
+      const cleanId = typeof id === 'string' ? id.trim() : '';
+      if (cleanId && deletedProjectKeys.has(cleanId)) return true;
+      const norm = normalizeUriToPath(rootPath || uri);
+      if (norm) {
+        for (const pk of getPathLookupKeys(norm)) {
+          if (deletedProjectKeys.has(pk)) return true;
+        }
+        const derived = deriveWorkspaceProjectId(norm);
+        if (derived && deletedProjectKeys.has(derived)) return true;
+      }
+      return false;
+    };
     const overridesMap = persisted.sessionProjectOverrides || {};
     const bindingsMap = persisted.sessionWorktreeBindings || {};
 
@@ -2279,6 +2516,9 @@ function createSessionOrgCore(options = {}) {
       }
       const normPath = normalizeUriToPath(fsPath || uri);
       const normUri = uri && String(uri).startsWith('file://') ? String(uri).trim() : (normPath ? pathToFileUri(normPath) : null);
+      if (isDeletedProjectMatch({ id, rootPath: normPath, uri: normUri })) {
+        return null;
+      }
 
       if (normPath) {
         for (const k of getPathLookupKeys(normPath)) {
@@ -2393,6 +2633,9 @@ function createSessionOrgCore(options = {}) {
       const primaryWsUri = rawWsUri || pickPrimaryWorkspaceUri(rpcUris) || pickPrimaryWorkspaceUri(dbUris) || binding?.workspaceUri || null;
       const normWsPath = normalizeUriToPath(primaryWsUri);
       const dbProjectId = String(dbRow?.project_id || '').trim();
+      if (!pinnedSessions.has(cid) && isDeletedProjectMatch({ id: dbProjectId, rootPath: normWsPath, uri: primaryWsUri })) {
+        continue;
+      }
       const dbGroupId = String(dbRow?.group_id || '').trim();
       if (dbGroupId) hostGroupIds.add(dbGroupId);
 
@@ -2669,6 +2912,7 @@ function createSessionOrgCore(options = {}) {
     enrichSessionsAndOrg,
     togglePin,
     mutateGroup,
+    mutateProject,
     setNodeCollapsed,
     bindSessionWorkspace,
     syncWorktreeTopology,

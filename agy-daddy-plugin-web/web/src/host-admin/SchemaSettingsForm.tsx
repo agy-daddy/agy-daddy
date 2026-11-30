@@ -90,6 +90,16 @@ function normalizeEnumOption(opt: SettingsEnumOption | string, locale: string): 
   };
 }
 
+function isFieldVisible(field: SettingsSchemaField, values: Record<string, unknown>): boolean {
+  const vw = field.visibleWhen;
+  if (!vw || typeof vw !== 'object' || typeof vw.key !== 'string') return true;
+  const actual = values[vw.key];
+  if (Array.isArray(vw.in)) return vw.in.includes(actual);
+  if (Object.prototype.hasOwnProperty.call(vw, 'equals')) return actual === vw.equals;
+  if (Object.prototype.hasOwnProperty.call(vw, 'notEquals')) return actual !== vw.notEquals;
+  return true;
+}
+
 function buildInitialDrafts(
   schema: SettingsSchema,
   values: Record<string, unknown>,
@@ -229,6 +239,7 @@ export function SchemaSettingsForm({
     const errors: Record<string, string> = {};
 
     for (const field of schema.fields || []) {
+      if (!isFieldVisible(field, draft)) continue;
       if (isSecretField(field, secretState)) {
         const nextSecret = secretDrafts[field.key] ?? '';
         if (dirtySecrets[field.key] && nextSecret.length > 0) {
@@ -565,7 +576,7 @@ export function SchemaSettingsForm({
     );
   };
 
-  const fieldsList = schema.fields || [];
+  const fieldsList = (schema.fields || []).filter((f) => isFieldVisible(f, draft));
   const hasGroups = fieldsList.some((f) => Boolean(localizeText(f.group, locale)));
   const groupedBuckets = hasGroups
     ? Array.from(

@@ -8,13 +8,57 @@ const https = require('https');
 const { RPC_READ_ALLOWLIST, RPC_WRITE_ALLOWLIST } = require('../contracts/constants');
 const { resolveActiveCdpTarget, CdpClient } = require('./cdp');
 
+let sharedHttpAgent = null;
+let sharedHttpsAgent = null;
+
+function getRpcHttpAgent() {
+  if (!sharedHttpAgent) {
+    sharedHttpAgent = new http.Agent({
+      keepAlive: true,
+      maxSockets: 16,
+      keepAliveMsecs: 15000
+    });
+    sharedHttpAgent.on('free', (socket) => {
+      if (typeof socket?.unref === 'function') socket.unref();
+    });
+  }
+  return sharedHttpAgent;
+}
+
+function getRpcHttpsAgent() {
+  if (!sharedHttpsAgent) {
+    sharedHttpsAgent = new https.Agent({
+      keepAlive: true,
+      maxSockets: 16,
+      keepAliveMsecs: 15000,
+      rejectUnauthorized: false
+    });
+    sharedHttpsAgent.on('free', (socket) => {
+      if (typeof socket?.unref === 'function') socket.unref();
+    });
+  }
+  return sharedHttpsAgent;
+}
+
+function destroyRpcAgents() {
+  if (sharedHttpAgent) {
+    try { sharedHttpAgent.destroy(); } catch {}
+    sharedHttpAgent = null;
+  }
+  if (sharedHttpsAgent) {
+    try { sharedHttpsAgent.destroy(); } catch {}
+    sharedHttpsAgent = null;
+  }
+}
+
 function loopbackRequest(url, body, token, timeoutMs = 20000) {
   const limit = Math.max(1000, Math.min(60000, Number(timeoutMs) || 20000));
   return new Promise((resolve, reject) => {
-    const mod = url.startsWith('https:') ? https : http;
+    const isHttps = url.startsWith('https:');
+    const mod = isHttps ? https : http;
     const req = mod.request(url, {
       rejectUnauthorized: false,
-      agent: false,
+      agent: isHttps ? getRpcHttpsAgent() : getRpcHttpAgent(),
       method: body ? 'POST' : 'GET',
       headers: body
         ? {
@@ -24,15 +68,21 @@ function loopbackRequest(url, body, token, timeoutMs = 20000) {
           }
         : {}
     }, (response) => {
-      let text = '';
-      response.on('data', (chunk) => { text += chunk; });
+      const chunks = [];
+      response.on('data', (chunk) => {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      });
       response.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
         if (response.statusCode === 200) {
           resolve(text);
         } else {
           reject(new Error(`HTTP ${response.statusCode}: ${text.slice(0, 200)}`));
         }
       });
+    });
+    req.on('socket', (socket) => {
+      if (typeof socket?.ref === 'function') socket.ref();
     });
     req.setTimeout(limit, () => req.destroy(new Error('Local API timeout')));
     req.on('error', reject);
@@ -141,13 +191,37 @@ async function resolveHostCredentials(options = {}) {
 
 function createRpcTransport(options = {}) {
   const reqFn = options.request || loopbackRequest;
+  const resolveCredsFn = options.resolveCredentials || resolveHostCredentials;
   let cached = null;
+  let inflightCredsPromise = null;
+  let cacheGen = 0;
 
-  async function ensureCreds(forceRefresh = false) {
-    if (!cached || forceRefresh) {
-      cached = await resolveHostCredentials(options);
+  async function ensureCreds(forceRefresh = false, staleCreds = null) {
+    if (!forceRefresh && cached) {
+      return cached;
     }
-    return cached;
+    if (forceRefresh && staleCreds && cached && cached !== staleCreds) {
+      return cached;
+    }
+    if (inflightCredsPromise) {
+      return inflightCredsPromise;
+    }
+    const gen = cacheGen;
+    const promise = Promise.resolve()
+      .then(() => resolveCredsFn(options))
+      .then((nextCreds) => {
+        if (gen === cacheGen) {
+          cached = nextCreds;
+        }
+        return nextCreds;
+      })
+      .finally(() => {
+        if (inflightCredsPromise === promise) {
+          inflightCredsPromise = null;
+        }
+      });
+    inflightCredsPromise = promise;
+    return promise;
   }
 
   return {
@@ -171,7 +245,7 @@ function createRpcTransport(options = {}) {
         const isConnOrAuthErr = /HTTP 401|HTTP 403|ECONNREFUSED|ECONNRESET|EPIPE|socket hang up/i.test(msg);
         const isTimeoutErr = opts?.retryOnTimeout !== false && /timeout/i.test(msg);
         if (isConnOrAuthErr || isTimeoutErr) {
-          creds = await ensureCreds(true);
+          creds = await ensureCreds(true, creds);
           const text = await reqFn(
             `${creds.origin}/exa.language_server_pb.LanguageServerService/${method}`,
             body,
@@ -185,6 +259,14 @@ function createRpcTransport(options = {}) {
     },
     resetCache() {
       cached = null;
+      cacheGen += 1;
+      inflightCredsPromise = null;
+    },
+    destroy() {
+      cached = null;
+      cacheGen += 1;
+      inflightCredsPromise = null;
+      destroyRpcAgents();
     }
   };
 }
@@ -225,5 +307,6 @@ module.exports = {
   discoverFromHubDaemonFiles,
   resolveHostCredentials,
   createRpcTransport,
-  createScopedRpcClient
+  createScopedRpcClient,
+  destroyRpcAgents
 };

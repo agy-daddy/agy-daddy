@@ -321,6 +321,7 @@ class DynamicBridgeServer {
     if (req.method === 'OPTIONS') {
       res.setHeader('Access-Control-Allow-Methods', 'POST');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type,X-AGY-Plugin-Token,X-AGY-Host-Token');
+      res.setHeader('Access-Control-Max-Age', '86400');
       res.writeHead(204);
       res.end();
       return;

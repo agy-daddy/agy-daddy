@@ -31,9 +31,24 @@ function safeWriteJsonSync(targetPath, data, options = {}) {
   let serialized;
   try {
     const indent = options.indent !== undefined ? options.indent : 2;
-    serialized = JSON.stringify(data, null, indent) + '\n';
+    const rawJson = JSON.stringify(data, null, indent);
+    if (rawJson === undefined) {
+      throw new Error('JSON 序列化结果为空');
+    }
+    serialized = rawJson + '\n';
   } catch (err) {
     return { ok: false, phase: 'serialize', error: err?.message || 'JSON 序列化失败', path: resolved };
+  }
+
+  const skipVerify = options.skipVerify === true;
+  if (skipVerify && typeof options.validate === 'function') {
+    try {
+      if (!options.validate(data)) {
+        throw new Error('临时文件内容未通过业务校验规则');
+      }
+    } catch (err) {
+      return { ok: false, phase: 'pre_verify', ...(err?.code ? { code: err.code } : {}), error: err?.message || '临时文件校验失败', path: resolved };
+    }
   }
 
   const baseName = path.basename(resolved);
@@ -47,14 +62,16 @@ function safeWriteJsonSync(targetPath, data, options = {}) {
     return { ok: false, phase: 'write_temp', ...(err?.code ? { code: err.code } : {}), error: err?.message || '写入临时文件失败', path: resolved };
   }
 
-  try {
-    const parsed = JSON.parse(fsImpl.readFileSync(tmpPath, 'utf8'));
-    if (typeof options.validate === 'function' && !options.validate(parsed)) {
-      throw new Error('临时文件内容未通过业务校验规则');
+  if (!skipVerify) {
+    try {
+      const parsed = JSON.parse(fsImpl.readFileSync(tmpPath, 'utf8'));
+      if (typeof options.validate === 'function' && !options.validate(parsed)) {
+        throw new Error('临时文件内容未通过业务校验规则');
+      }
+    } catch (err) {
+      try { if (fsImpl.existsSync(tmpPath)) fsImpl.unlinkSync(tmpPath); } catch {}
+      return { ok: false, phase: 'pre_verify', ...(err?.code ? { code: err.code } : {}), error: err?.message || '临时文件校验失败', path: resolved };
     }
-  } catch (err) {
-    try { if (fsImpl.existsSync(tmpPath)) fsImpl.unlinkSync(tmpPath); } catch {}
-    return { ok: false, phase: 'pre_verify', ...(err?.code ? { code: err.code } : {}), error: err?.message || '临时文件校验失败', path: resolved };
   }
 
   try {
@@ -64,13 +81,84 @@ function safeWriteJsonSync(targetPath, data, options = {}) {
     return { ok: false, phase: 'rename', ...(renameErr?.code ? { code: renameErr.code } : {}), error: renameErr?.message || '重命名替换目标文件失败', path: resolved };
   }
 
-  try {
-    const finalParsed = JSON.parse(fsImpl.readFileSync(resolved, 'utf8'));
-    if (typeof options.validate === 'function' && !options.validate(finalParsed)) {
-      throw new Error('目标文件写后校验未通过业务规则');
+  if (!skipVerify) {
+    try {
+      const finalParsed = JSON.parse(fsImpl.readFileSync(resolved, 'utf8'));
+      if (typeof options.validate === 'function' && !options.validate(finalParsed)) {
+        throw new Error('目标文件写后校验未通过业务规则');
+      }
+    } catch (postErr) {
+      return { ok: false, phase: 'post_verify', ...(postErr?.code ? { code: postErr.code } : {}), error: postErr?.message || '替换后读回校验失败', path: resolved };
     }
-  } catch (postErr) {
-    return { ok: false, phase: 'post_verify', ...(postErr?.code ? { code: postErr.code } : {}), error: postErr?.message || '替换后读回校验失败', path: resolved };
+  }
+
+  return { ok: true, path: resolved, bytesWritten: Buffer.byteLength(serialized, 'utf8') };
+}
+
+async function safeWriteJsonAsync(targetPath, data, options = {}) {
+  const fsp = options.fsPromises || options.fs?.promises || fs.promises;
+  if (!targetPath || typeof targetPath !== 'string') {
+    return { ok: false, phase: 'argument', error: '目标文件路径无效', path: targetPath };
+  }
+
+  const resolved = path.resolve(targetPath);
+  const dir = path.dirname(resolved);
+
+  try {
+    await fsp.mkdir(dir, { recursive: true });
+  } catch (err) {
+    return { ok: false, phase: 'mkdir', ...(err?.code ? { code: err.code } : {}), error: err?.message || '创建父目录失败', path: resolved };
+  }
+
+  try {
+    const st = await fsp.stat(resolved);
+    if (st.isDirectory()) {
+      return { ok: false, phase: 'validate_target', code: 'EISDIR', error: '目标路径是一个目录', path: resolved };
+    }
+  } catch (err) {
+    if (err && err.code !== 'ENOENT') {
+      return { ok: false, phase: 'stat', ...(err?.code ? { code: err.code } : {}), error: err?.message || '检查目标路径失败', path: resolved };
+    }
+  }
+
+  let serialized;
+  try {
+    const indent = options.indent !== undefined ? options.indent : 2;
+    const rawJson = JSON.stringify(data, null, indent);
+    if (rawJson === undefined) {
+      throw new Error('JSON 序列化结果为空');
+    }
+    serialized = rawJson + '\n';
+  } catch (err) {
+    return { ok: false, phase: 'serialize', error: err?.message || 'JSON 序列化失败', path: resolved };
+  }
+
+  if (typeof options.validate === 'function') {
+    try {
+      if (!options.validate(data)) {
+        throw new Error('临时文件内容未通过业务校验规则');
+      }
+    } catch (err) {
+      return { ok: false, phase: 'pre_verify', ...(err?.code ? { code: err.code } : {}), error: err?.message || '临时文件校验失败', path: resolved };
+    }
+  }
+
+  const baseName = path.basename(resolved);
+  const rand = crypto.randomBytes(4).toString('hex');
+  const tmpPath = path.join(dir, `.${baseName}.${process.pid}.${Date.now()}.${rand}.tmp`);
+
+  try {
+    await fsp.writeFile(tmpPath, serialized, 'utf8');
+  } catch (err) {
+    try { await fsp.unlink(tmpPath); } catch {}
+    return { ok: false, phase: 'write_temp', ...(err?.code ? { code: err.code } : {}), error: err?.message || '写入临时文件失败', path: resolved };
+  }
+
+  try {
+    await fsp.rename(tmpPath, resolved);
+  } catch (renameErr) {
+    try { await fsp.unlink(tmpPath); } catch {}
+    return { ok: false, phase: 'rename', ...(renameErr?.code ? { code: renameErr.code } : {}), error: renameErr?.message || '重命名替换目标文件失败', path: resolved };
   }
 
   return { ok: true, path: resolved, bytesWritten: Buffer.byteLength(serialized, 'utf8') };
@@ -268,6 +356,20 @@ function clearDirEntriesSync(dirPath) {
   }
 }
 
+const asyncWriteQueues = new Map(); // resolvedPath -> tail Promise
+
+function enqueueAsyncFileWrite(resolvedPath, fn) {
+  const prev = asyncWriteQueues.get(resolvedPath) || Promise.resolve();
+  const run = prev.catch(() => {}).then(() => fn());
+  const tail = run.finally(() => {
+    if (asyncWriteQueues.get(resolvedPath) === tail) {
+      asyncWriteQueues.delete(resolvedPath);
+    }
+  });
+  asyncWriteQueues.set(resolvedPath, tail);
+  return run;
+}
+
 class PluginDataStore {
   constructor(pluginId, options = {}) {
     this.pluginId = pluginId;
@@ -299,6 +401,11 @@ class PluginDataStore {
     this.ensureDir();
     const target = this.resolveFile(relName);
     return withFileLockSync(target, () => safeWriteJsonSync(target, data, options));
+  }
+
+  async writeJsonAsync(relName, data, options = {}) {
+    const target = this.resolveFile(relName);
+    return enqueueAsyncFileWrite(target, () => safeWriteJsonAsync(target, data, options));
   }
 
   getDataVersion() {
@@ -367,6 +474,7 @@ module.exports = {
   readHostRelaunch,
   writeHostRelaunch,
   safeWriteJsonSync,
+  safeWriteJsonAsync,
   safeReadJsonSync,
   withFileLockSync,
   PluginDataStore

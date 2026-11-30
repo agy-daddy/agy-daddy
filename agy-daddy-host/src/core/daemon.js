@@ -37,7 +37,7 @@ const {
 } = require('../contracts/manifest-validator');
 const { createScopedNetFetch } = require('./plugin-worker');
 const { runDoctor, exportDiagnosticBundle, sanitizeHostHealth } = require('./doctor');
-const { inspectAntigravityHostProcess } = require('./cdp');
+const { inspectAntigravityHostProcess, destroyCdpAgents } = require('./cdp');
 const {
   isolateResidentEnv,
   findAntigravityApp,
@@ -1197,19 +1197,22 @@ class AgyDaddyDaemon extends EventEmitter {
             this.bus.provideService(pluginId, payload.name, methodMap, { realm: 'node', version: payload.version });
             reply(true);
           } else if (action === 'callService') {
-            const res = await this.bus.callService(payload.name, payload.method, payload.args || [], payload.opts || {});
+            const res = await this.bus.callService(payload.name, payload.method, payload.args || [], {
+              ...(payload.opts || {}),
+              trustedClone: true
+            });
             reply(res);
           } else if (action === 'hasService') {
             reply(this.bus.hasService(payload.name));
           } else if (action === 'emitEvent') {
-            reply(this.bus.emitEvent(pluginId, payload.topic, payload.payload));
+            reply(this.bus.emitEvent(pluginId, payload.topic, payload.payload, { trustedClone: true }));
           } else if (action === 'subscribeEvent') {
             this.bus.onEvent(pluginId, payload.topic, (evPayload, meta) => {
               if (worker.connected) worker.send({ type: 'event-deliver', topic: payload.topic, payload: evPayload, meta });
             });
             reply(true);
           } else if (action === 'setState') {
-            reply(this.bus.setState(pluginId, payload.key, payload.value));
+            reply(this.bus.setState(pluginId, payload.key, payload.value, { trustedClone: true }));
           } else if (action === 'getState') {
             reply(this.bus.getState(payload.key));
           } else if (action === 'subscribeState') {
@@ -2593,7 +2596,7 @@ class AgyDaddyDaemon extends EventEmitter {
     });
     this.bridge.registerHostRoute('/host/bus/call', async (body) => {
       const { service, method, args = [], optional = true } = body || {};
-      return await this.bus.callService(service, method, args, { optional, callerRealm: 'page-main' });
+      return await this.bus.callService(service, method, args, { optional, callerRealm: 'page-main', trustedClone: true });
     });
     this.bridge.registerHostRoute('/host/host-settings', async (body) => {
       const action = String(body?.action || 'get').toLowerCase();
@@ -3324,6 +3327,8 @@ class AgyDaddyDaemon extends EventEmitter {
     }
     try { await this.overlayManager.dispose(); } catch {}
     await this.bridge.stop();
+    try { this.rpcTransport?.destroy?.(); } catch {}
+    try { destroyCdpAgents(); } catch {}
     for (const w of Array.from(this._liveWorkers)) {
       w._intentionalStop = true;
       try { w.kill('SIGKILL'); } catch {}

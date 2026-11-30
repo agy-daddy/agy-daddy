@@ -1878,8 +1878,12 @@ export interface PetAttentionItem {
   cascadeId: string;
   sessionTitle: string;
   stepIndex?: number;
+  interactionType?: string;
+  requiresAction?: boolean;
+  priority?: 'high' | 'normal';
   summary: string;
-  timestamp: number;
+  timestamp?: number;
+  createdAt?: number;
 }
 
 export interface PetBusState {
@@ -1902,7 +1906,10 @@ export interface PetBusState {
   attention: {
     pendingApprovals: PetAttentionItem[];
     unreadReplies: PetAttentionItem[];
+    errors?: PetAttentionItem[];
     activeBubble: PetAttentionItem | null;
+    activeIndex?: number;
+    totalCount?: number;
   };
   orgCatalog?: {
     projects: Array<{ id: string; name: string }>;

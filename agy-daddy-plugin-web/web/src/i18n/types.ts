@@ -917,6 +917,11 @@ export interface I18nMessages {
   'pet.ariaOverlay': string;
   'pet.clickToFocus': string;
   'pet.dismissBubble': string;
+  'pet.ignoreAction': string;
+  'pet.importantTag': string;
+  'pet.askQuestionBadge': string;
+  'pet.prevNotice': string;
+  'pet.nextNotice': string;
   'pet.openSettings': string;
   'pet.importTheme': string;
   'pet.hideWebPet': string;

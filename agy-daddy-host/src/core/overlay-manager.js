@@ -325,15 +325,24 @@ function sanitizeRuntimeState(patch = {}, prevState = {}) {
   let bubble = null;
   if (isPlainObject(merged.bubble) && merged.bubble.title) {
     const kind = ['approval', 'reply', 'error', 'info'].includes(merged.bubble.kind) ? merged.bubble.kind : 'info';
+    const total = merged.bubble.total !== undefined
+      ? Math.round(clampNumber(merged.bubble.total, 1, 1000, 1))
+      : undefined;
+    const index = merged.bubble.index !== undefined
+      ? Math.round(clampNumber(merged.bubble.index, 0, Math.max(0, (total ?? 1) - 1), 0))
+      : undefined;
     bubble = {
       id: String(merged.bubble.id || 'bubble'),
       kind,
       title: truncateText(merged.bubble.title, 48),
-      ...(merged.bubble.subtitle ? { subtitle: truncateText(merged.bubble.subtitle, 80) } : {}),
+      ...(merged.bubble.subtitle ? { subtitle: truncateText(merged.bubble.subtitle, 140) } : {}),
       ...(merged.bubble.badge ? { badge: truncateText(merged.bubble.badge, 24) } : {}),
       ...(typeof merged.bubble.accentHex === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(merged.bubble.accentHex.trim())
         ? { accentHex: merged.bubble.accentHex.trim() }
         : {}),
+      important: Boolean(merged.bubble.important || kind === 'approval'),
+      ...(index !== undefined ? { index } : {}),
+      ...(total !== undefined ? { total } : {}),
       dismissible: merged.bubble.dismissible !== false
     };
   }

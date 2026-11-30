@@ -167,4 +167,127 @@ describe('WebPetOverlay', () => {
     );
     expect(screen.queryByTestId('web-pet-overlay')).not.toBeInTheDocument();
   });
+
+  it('cycles through multiple notifications with prev/next without triggering session focus', () => {
+    const onSelectSession = vi.fn();
+    const data = buildPetData({
+      attention: {
+        pendingApprovals: [
+          {
+            id: 'sess-1:4:approval',
+            kind: 'approval',
+            cascadeId: 'sess-1',
+            sessionTitle: 'Alpha Session',
+            interactionType: 'askQuestion',
+            requiresAction: true,
+            priority: 'high',
+            summary: 'Please confirm deployment target',
+            timestamp: Date.now(),
+          },
+        ],
+        unreadReplies: [
+          {
+            id: 'sess-2:8:reply',
+            kind: 'reply',
+            cascadeId: 'sess-2',
+            sessionTitle: 'Beta Session',
+            requiresAction: false,
+            priority: 'normal',
+            summary: 'Build completed successfully.',
+            timestamp: Date.now(),
+          },
+        ],
+        activeBubble: null,
+      },
+    });
+
+    render(
+      <I18nProvider defaultLocale="en">
+        <WebPetOverlay
+          petData={data}
+          onSelectSession={onSelectSession}
+          onOpenSettings={vi.fn()}
+          onRefreshPet={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByTestId('web-pet-bubble-count')).toHaveTextContent('1 / 2');
+    expect(screen.getByTestId('web-pet-bubble')).toHaveTextContent('Alpha Session');
+    expect(screen.getByTestId('web-pet-bubble-important')).toHaveTextContent('Important');
+
+    fireEvent.click(screen.getByTestId('web-pet-bubble-next'));
+    expect(onSelectSession).not.toHaveBeenCalled();
+    expect(screen.getByTestId('web-pet-bubble-count')).toHaveTextContent('2 / 2');
+    expect(screen.getByTestId('web-pet-bubble')).toHaveTextContent('Beta Session');
+    expect(screen.queryByTestId('web-pet-bubble-important')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('web-pet-bubble-prev'));
+    expect(onSelectSession).not.toHaveBeenCalled();
+    expect(screen.getByTestId('web-pet-bubble-count')).toHaveTextContent('1 / 2');
+    expect(screen.getByTestId('web-pet-bubble')).toHaveTextContent('Alpha Session');
+  });
+
+  it('dismisses current notification, advances to next item, and allows clicking card container to open session', () => {
+    const onSelectSession = vi.fn();
+    const data = buildPetData({
+      attention: {
+        pendingApprovals: [
+          {
+            id: 'sess-1:4:approval',
+            kind: 'approval',
+            cascadeId: 'sess-1',
+            sessionTitle: 'Alpha Session',
+            requiresAction: true,
+            priority: 'high',
+            summary: 'Run command npm test',
+            timestamp: Date.now(),
+          },
+        ],
+        unreadReplies: [
+          {
+            id: 'sess-2:8:reply',
+            kind: 'reply',
+            cascadeId: 'sess-2',
+            sessionTitle: 'Beta Session',
+            requiresAction: false,
+            priority: 'normal',
+            summary: 'Reply ready',
+            timestamp: Date.now(),
+          },
+        ],
+        activeBubble: null,
+      },
+    });
+
+    render(
+      <I18nProvider defaultLocale="en">
+        <WebPetOverlay
+          petData={data}
+          onSelectSession={onSelectSession}
+          onOpenSettings={vi.fn()}
+          onRefreshPet={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId('web-pet-bubble-dismiss'));
+    expect(onSelectSession).not.toHaveBeenCalled();
+    expect(apiClient.interactPet).toHaveBeenCalledWith({
+      action: 'bubble-dismiss',
+      bubbleId: 'sess-1:4:approval',
+      cascadeId: 'sess-1',
+    });
+    expect(screen.getByTestId('web-pet-bubble')).toHaveTextContent('Beta Session');
+    expect(screen.queryByTestId('web-pet-bubble-pager')).not.toBeInTheDocument();
+
+    // Clicking the whole card container navigates to the conversation
+    fireEvent.click(screen.getByTestId('web-pet-bubble'));
+    expect(onSelectSession).toHaveBeenCalledWith('sess-2');
+    expect(apiClient.interactPet).toHaveBeenCalledWith({
+      action: 'bubble-click',
+      bubbleId: 'sess-2:8:reply',
+      cascadeId: 'sess-2',
+    });
+  });
 });

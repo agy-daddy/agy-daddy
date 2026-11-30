@@ -107,3 +107,105 @@ test('agy-daddy.pet 插件完整生命周期：桌面置顶懒启停、PC-Web �
     await harness.cleanup();
   }
 });
+
+test('agy-daddy.pet 多通知队列翻页、重要标识与忽略顺位联动', async () => {
+  const harness = createMockHostHarness({
+    onRpc(method, body) {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'cid-bg': {
+              status: 'CASCADE_RUN_STATUS_IDLE',
+              stepCount: 2,
+              workspaces: [{ workspaceFolderAbsoluteUri: 'file:///work/alpha' }],
+              annotations: { title: '审批会话' }
+            },
+            'cid-reply': {
+              status: 'CASCADE_RUN_STATUS_IDLE',
+              stepCount: 2,
+              workspaces: [{ workspaceFolderAbsoluteUri: 'file:///work/beta' }],
+              annotations: { title: '回复会话' }
+            }
+          }
+        };
+      }
+      if (method === 'GetCascadeTrajectorySteps' && body?.cascadeId === 'cid-bg') {
+        return {
+          steps: [
+            { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE' },
+            {
+              type: 'CORTEX_STEP_TYPE_RUN_COMMAND',
+              status: 'CORTEX_STEP_STATUS_PENDING',
+              requestedInteraction: { runCommand: { commandLine: 'npm test' } }
+            }
+          ]
+        };
+      }
+      if (method === 'GetCascadeTrajectorySteps' && body?.cascadeId === 'cid-reply') {
+        return {
+          steps: [
+            { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE' },
+            {
+              type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+              status: 'CORTEX_STEP_STATUS_DONE',
+              plannerResponse: { response: '已完成重构与测试验证。' }
+            }
+          ]
+        };
+      }
+      return {};
+    }
+  });
+
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    const petSvc = harness.bus.getServiceProxy('pet');
+    // 等待 pollTrajectories (2s) 与 pollTailSteps (500ms) 拉取两路会话步骤
+    const deadline = Date.now() + 4500;
+    let snap = await petSvc.getSnapshot();
+    while ((snap.state.attention.totalCount || 0) < 2 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 150));
+      snap = await petSvc.getSnapshot();
+    }
+
+    assert.equal(snap.state.attention.totalCount, 2);
+    assert.equal(snap.state.attention.activeIndex, 0);
+    assert.equal(snap.state.attention.activeBubble?.id, 'cid-bg:1:approval');
+    assert.equal(snap.state.attention.activeBubble?.priority, 'high');
+
+    let overlayState = Array.from(harness.overlayManager.backend.states.values())[0];
+    assert.equal(overlayState?.bubble?.important, true);
+    assert.equal(overlayState?.bubble?.index, 0);
+    assert.equal(overlayState?.bubble?.total, 2);
+
+    // 下一条
+    await petSvc.handleInteraction({ action: 'bubble-next', bubbleId: 'cid-bg:1:approval' });
+    snap = await petSvc.getSnapshot();
+    assert.equal(snap.state.attention.activeIndex, 1);
+    assert.equal(snap.state.attention.activeBubble?.id, 'cid-reply:1:reply');
+    overlayState = Array.from(harness.overlayManager.backend.states.values())[0];
+    assert.equal(overlayState?.bubble?.important, false);
+    assert.equal(overlayState?.bubble?.index, 1);
+
+    // 上一条
+    await petSvc.handleInteraction({ action: 'bubble-prev', bubbleId: 'cid-reply:1:reply' });
+    snap = await petSvc.getSnapshot();
+    assert.equal(snap.state.attention.activeIndex, 0);
+    assert.equal(snap.state.attention.activeBubble?.id, 'cid-bg:1:approval');
+
+    // 忽略当前条目后自动顺位到下一条
+    await petSvc.handleInteraction({ action: 'bubble-dismiss', bubbleId: 'cid-bg:1:approval' });
+    snap = await petSvc.getSnapshot();
+    assert.equal(snap.state.attention.totalCount, 1);
+    assert.equal(snap.state.attention.activeIndex, 0);
+    assert.equal(snap.state.attention.activeBubble?.id, 'cid-reply:1:reply');
+
+    await harness.unloadPlugin('agy-daddy.pet');
+    harness.assertCleanDispose('agy-daddy.pet');
+  } finally {
+    await harness.cleanup();
+  }
+});

@@ -94,6 +94,8 @@ test('classifyStepAttention 精确识别待审核项、AskQuestion、错误与�
   }, 4, { cascadeId: 'c1', sessionTitle: 'Demo' });
   assert.equal(approval?.kind, 'approval');
   assert.equal(approval?.interactionType, 'runCommand');
+  assert.equal(approval?.requiresAction, true);
+  assert.equal(approval?.priority, 'high');
   assert.match(approval?.summary || '', /npm publish/);
 
   const ask = classifyStepAttention({
@@ -104,6 +106,8 @@ test('classifyStepAttention 精确识别待审核项、AskQuestion、错误与�
   }, 5, { cascadeId: 'c1', sessionTitle: 'Demo' });
   assert.equal(ask?.kind, 'approval');
   assert.equal(ask?.interactionType, 'askQuestion');
+  assert.equal(ask?.requiresAction, true);
+  assert.equal(ask?.priority, 'high');
 
   const reply = classifyStepAttention({
     type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
@@ -111,8 +115,20 @@ test('classifyStepAttention 精确识别待审核项、AskQuestion、错误与�
     plannerResponse: { response: '## 完成\n已更新 **desktop pet** 组件' }
   }, 6, { cascadeId: 'c1', sessionTitle: 'Demo' });
   assert.equal(reply?.kind, 'reply');
+  assert.equal(reply?.requiresAction, false);
+  assert.equal(reply?.priority, 'normal');
   assert.equal(reply?.summary.includes('**'), false);
   assert.match(reply?.summary || '', /完成/);
+
+  const errItem = classifyStepAttention({
+    type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE',
+    status: 'CORTEX_STEP_STATUS_ERROR',
+    errorMessage: { message: '网络请求超时' }
+  }, 7, { cascadeId: 'c1', sessionTitle: 'Demo' });
+  assert.equal(errItem?.kind, 'error');
+  assert.equal(errItem?.requiresAction, false);
+  assert.equal(errItem?.priority, 'normal');
+  assert.match(errItem?.summary || '', /网络请求超时/);
 });
 
 test('TPS 速率映射曲线与 EMA 平滑器符合 6 档状态规范', () => {

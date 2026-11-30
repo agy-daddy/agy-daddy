@@ -131,6 +131,56 @@ def draw_svg_path(cr, d_str):
                 last_cmd = ""
 
 
+def point_in_rect(x, y, rect):
+    if not rect:
+        return False
+    rx, ry, rw, rh = rect
+    return rx <= x <= rx + rw and ry <= y <= ry + rh
+
+
+def truncate_text_to_width(cr, text, max_w):
+    s = str(text or "").strip()
+    if not s:
+        return ""
+    if cr.text_extents(s).width <= max_w:
+        return s
+    out = ""
+    for ch in s:
+        if cr.text_extents(out + ch + "…").width > max_w:
+            return (out + "…") if out else "…"
+        out += ch
+    return out
+
+
+def wrap_two_lines(cr, text, max_w):
+    s = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not s or max_w <= 8:
+        return []
+    lines = []
+    cur = ""
+    idx = 0
+    while idx < len(s):
+        ch = s[idx]
+        if cr.text_extents(cur + ch).width <= max_w:
+            cur += ch
+            idx += 1
+        else:
+            if len(lines) == 0:
+                lines.append(cur or ch)
+                cur = "" if cur else ""
+                if not cur and lines[-1] == ch:
+                    idx += 1
+            else:
+                trimmed = cur
+                while trimmed and cr.text_extents(trimmed + "…").width > max_w:
+                    trimmed = trimmed[:-1]
+                lines.append(trimmed + "…")
+                return lines[:2]
+    if cur:
+        lines.append(cur)
+    return lines[:2]
+
+
 class OverlayWindowItem:
     def __init__(self, window_id, bounds, visible):
         self.window_id = window_id
@@ -138,6 +188,9 @@ class OverlayWindowItem:
         self.state = {}
         self.hit_rect = (30, 30, 140, 120)
         self.bubble_rect = None
+        self.dismiss_rect = None
+        self.prev_rect = None
+        self.next_rect = None
         self.win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
         screen = self.win.get_screen()
         visual = screen.get_rgba_visual() if screen else None
@@ -169,10 +222,19 @@ class OverlayWindowItem:
         self.win.input_shape_combine_region(region)
 
     def on_button_press(self, _w, event):
-        if self.bubble_rect:
-            bx, by, bw, bh = self.bubble_rect
-            if bx <= event.x <= bx + bw and by <= event.y <= by + bh:
-                bid = (self.state.get("bubble") or {}).get("id", "")
+        bubble = self.state.get("bubble")
+        if bubble:
+            bid = bubble.get("id", "")
+            if point_in_rect(event.x, event.y, self.dismiss_rect):
+                emit_event({"type": "interaction", "windowId": self.window_id, "eventType": "bubble-dismiss", "bubbleId": bid})
+                return True
+            if point_in_rect(event.x, event.y, self.prev_rect):
+                emit_event({"type": "interaction", "windowId": self.window_id, "eventType": "bubble-prev", "bubbleId": bid})
+                return True
+            if point_in_rect(event.x, event.y, self.next_rect):
+                emit_event({"type": "interaction", "windowId": self.window_id, "eventType": "bubble-next", "bubbleId": bid})
+                return True
+            if point_in_rect(event.x, event.y, self.bubble_rect):
                 emit_event({"type": "interaction", "windowId": self.window_id, "eventType": "bubble-click", "bubbleId": bid})
                 return True
         if event.button == 1:
@@ -193,7 +255,10 @@ class OverlayWindowItem:
         vb_w = max(1.0, float(vb.get("width", 160)))
         vb_h = max(1.0, float(vb.get("height", 160)))
         bubble = self.state.get("bubble")
-        bubble_h = 52.0 if bubble else 0.0
+        bubble_total = max(1, int((bubble or {}).get("total") or 1))
+        has_pager = bool(bubble and bubble_total > 1)
+        card_h = 88.0 if has_pager else 70.0
+        bubble_h = (card_h + 8.0) if bubble else 0.0
         avail_w = float(alloc.width)
         avail_h = max(48.0, float(alloc.height) - bubble_h)
         scale = min(avail_w / vb_w, avail_h / vb_h)
@@ -236,18 +301,112 @@ class OverlayWindowItem:
         cr.restore()
 
         if bubble:
-            bx, by, bw, bh = 8, 4, max(80, int(avail_w - 16)), 44
+            total = max(1, int(bubble.get("total") or 1))
+            idx = min(max(0, int(bubble.get("index") or 0)), total - 1)
+            show_pager = total > 1
+            is_important = bool(bubble.get("important")) or bubble.get("kind") == "approval"
+            bx, by, bw, bh = 6, 4, max(120, int(avail_w - 12)), int(card_h)
             self.bubble_rect = (bx, by, bw, bh)
-            cr.set_source_rgba(0.08, 0.09, 0.13, 0.92)
+
+            cr.set_source_rgba(0.08, 0.09, 0.13, 0.94)
             cr.rectangle(bx, by, bw, bh)
             cr.fill()
+            if is_important:
+                cr.set_source_rgba(0.94, 0.27, 0.27, 1.0)
+                cr.rectangle(bx, by, 3, bh)
+                cr.fill()
+                cr.set_source_rgba(0.92, 0.70, 0.03, 0.9)
+            elif bubble.get("kind") == "error":
+                cr.set_source_rgba(0.94, 0.27, 0.27, 0.9)
+            else:
+                cr.set_source_rgba(0.65, 0.55, 0.98, 0.75)
+            cr.set_line_width(1.25)
+            cr.rectangle(bx, by, bw, bh)
+            cr.stroke()
+
+            tag_x = bx + 10
+            if is_important:
+                cr.set_source_rgba(0.94, 0.27, 0.27, 1.0)
+                cr.rectangle(tag_x, by + 5, 30, 15)
+                cr.fill()
+                cr.set_source_rgba(1, 1, 1, 1)
+                cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+                cr.set_font_size(9)
+                cr.move_to(tag_x + 5, by + 16)
+                cr.show_text("重要")
+                tag_x += 34
+
+            badge = str(bubble.get("badge") or "").strip()
+            if badge:
+                cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+                cr.set_font_size(9)
+                max_badge_w = max(20, (bx + bw - 46) - tag_x)
+                b_txt = truncate_text_to_width(cr, badge, max_badge_w)
+                if bubble.get("kind") == "approval":
+                    cr.set_source_rgba(0.98, 0.80, 0.08, 1.0)
+                elif bubble.get("kind") == "error":
+                    cr.set_source_rgba(0.97, 0.44, 0.44, 1.0)
+                else:
+                    cr.set_source_rgba(0.77, 0.71, 0.99, 1.0)
+                cr.move_to(tag_x, by + 16)
+                cr.show_text(b_txt)
+
+            if bubble.get("dismissible", True) is not False:
+                dx, dy, dw, dh = bx + bw - 42, by + 5, 34, 16
+                self.dismiss_rect = (dx - 2, dy - 2, dw + 4, dh + 4)
+                cr.set_source_rgba(1, 1, 1, 0.1)
+                cr.rectangle(dx, dy, dw, dh)
+                cr.fill()
+                cr.set_source_rgba(0.88, 0.88, 0.91, 1.0)
+                cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+                cr.set_font_size(9)
+                cr.move_to(dx + 7, dy + 11.5)
+                cr.show_text("忽略")
+            else:
+                self.dismiss_rect = None
+
             cr.set_source_rgba(1, 1, 1, 1)
             cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
             cr.set_font_size(11)
-            cr.move_to(bx + 10, by + 18)
-            cr.show_text(str(bubble.get("title", ""))[:48])
+            cr.move_to(bx + 10, by + 33)
+            cr.show_text(truncate_text_to_width(cr, bubble.get("title", ""), bw - 20))
+
+            cr.set_source_rgba(0.82, 0.82, 0.85, 1)
+            cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+            cr.set_font_size(10)
+            sub_lines = wrap_two_lines(cr, bubble.get("subtitle", ""), bw - 20)
+            for li, line_txt in enumerate(sub_lines):
+                cr.move_to(bx + 10, by + 48 + li * 13)
+                cr.show_text(line_txt)
+
+            if show_pager:
+                py = by + bh - 19
+                px = bx + bw - 82
+                nx = bx + bw - 26
+                self.prev_rect = (px - 2, py - 2, 22, 19)
+                self.next_rect = (nx - 2, py - 2, 22, 19)
+                cr.set_source_rgba(1, 1, 1, 0.1)
+                cr.rectangle(px, py, 18, 15)
+                cr.rectangle(nx, py, 18, 15)
+                cr.fill()
+                cr.set_source_rgba(0.9, 0.9, 0.94, 1)
+                cr.set_font_size(10)
+                cr.move_to(px + 6, py + 11)
+                cr.show_text("‹")
+                cr.move_to(nx + 6, py + 11)
+                cr.show_text("›")
+                cr.set_source_rgba(0.72, 0.72, 0.76, 1)
+                cr.set_font_size(9.5)
+                cr.move_to(bx + bw - 56, py + 11)
+                cr.show_text(f"{idx + 1}/{total}")
+            else:
+                self.prev_rect = None
+                self.next_rect = None
         else:
             self.bubble_rect = None
+            self.dismiss_rect = None
+            self.prev_rect = None
+            self.next_rect = None
         self.update_input_shape()
         return False
 

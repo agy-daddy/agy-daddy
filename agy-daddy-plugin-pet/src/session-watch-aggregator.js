@@ -11,7 +11,7 @@ const CONFIRM_INTERACTION_FIELDS = [
   'sendCommandInput'
 ];
 
-function stripMarkdownToPlain(text, maxLen = 68) {
+function stripMarkdownToPlain(text, maxLen = 120) {
   const s = String(text || '')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`([^`]+)`/g, '$1')
@@ -145,9 +145,11 @@ function classifyStepAttention(step, stepIndex, sessionMeta = {}) {
         groupId: sessionMeta.groupId || null,
         stepIndex,
         interactionType: matchedField,
+        requiresAction: true,
+        priority: 'high',
         summary: stripMarkdownToPlain(
           req.runCommand?.commandLine || req.approvalInteraction?.summary || `等待人工审核 (${matchedField})`,
-          76
+          120
         ) || `等待人工审核 (${matchedField})`,
         createdAt: Date.now()
       };
@@ -165,13 +167,15 @@ function classifyStepAttention(step, stepIndex, sessionMeta = {}) {
       groupId: sessionMeta.groupId || null,
       stepIndex,
       interactionType: 'askQuestion',
-      summary: stripMarkdownToPlain(step.askQuestion?.question || '等待回答确认问题', 76) || '等待回答确认问题',
+      requiresAction: true,
+      priority: 'high',
+      summary: stripMarkdownToPlain(step.askQuestion?.question || '等待回答确认问题', 120) || '等待回答确认问题',
       createdAt: Date.now()
     };
   }
 
   if (type === 'CORTEX_STEP_TYPE_ERROR_MESSAGE' || status.includes('ERROR')) {
-    const errText = stripMarkdownToPlain(step.errorMessage?.message || step.error || '会话执行异常', 76);
+    const errText = stripMarkdownToPlain(step.errorMessage?.message || step.error || '会话执行异常', 120);
     if (errText) {
       return {
         id: `${cascadeId}:${stepIndex}:error`,
@@ -182,6 +186,8 @@ function classifyStepAttention(step, stepIndex, sessionMeta = {}) {
         projectName: sessionMeta.projectName || null,
         groupId: sessionMeta.groupId || null,
         stepIndex,
+        requiresAction: false,
+        priority: 'normal',
         summary: errText,
         createdAt: Date.now()
       };
@@ -190,7 +196,7 @@ function classifyStepAttention(step, stepIndex, sessionMeta = {}) {
 
   if (type === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE' && status.includes('DONE')) {
     const rawResp = step.plannerResponse?.modifiedResponse || step.plannerResponse?.response || '';
-    const summary = stripMarkdownToPlain(rawResp, 68);
+    const summary = stripMarkdownToPlain(rawResp, 120);
     if (summary) {
       return {
         id: `${cascadeId}:${stepIndex}:reply`,
@@ -201,6 +207,8 @@ function classifyStepAttention(step, stepIndex, sessionMeta = {}) {
         projectName: sessionMeta.projectName || null,
         groupId: sessionMeta.groupId || null,
         stepIndex,
+        requiresAction: false,
+        priority: 'normal',
         summary,
         createdAt: Date.now()
       };

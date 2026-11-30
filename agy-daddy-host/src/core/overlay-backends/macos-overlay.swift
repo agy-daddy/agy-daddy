@@ -107,6 +107,9 @@ struct OverlayBubbleSpec: Decodable {
   let badge: String?
   let accentHex: String?
   let dismissible: Bool?
+  let important: Bool?
+  let index: Int?
+  let total: Int?
 }
 
 struct OverlayContextMenuItem: Decodable {
@@ -336,6 +339,8 @@ final class OverlayCanvasView: NSView {
   var currentPetHitRect: NSRect = .zero
   var currentBubbleRect: NSRect = .zero
   var currentDismissRect: NSRect = .zero
+  var currentPrevRect: NSRect = .zero
+  var currentNextRect: NSRect = .zero
 
   init(windowId: String, frame: NSRect) {
     self.windowId = windowId
@@ -365,7 +370,7 @@ final class OverlayCanvasView: NSView {
 
   func shouldPauseRoam() -> Bool {
     if isHovered || dragStartedInPet { return true }
-    if state?.bubble?.kind == "approval" || state?.animState == "approval" { return true }
+    if state?.bubble != nil || state?.animState == "approval" { return true }
     return false
   }
 
@@ -397,13 +402,23 @@ final class OverlayCanvasView: NSView {
     let pt = convert(event.locationInWindow, from: nil)
     didDrag = false
     dragStartedInPet = false
-    if !currentDismissRect.isEmpty && currentDismissRect.contains(pt), let bid = state?.bubble?.id {
-      emitInteraction?("bubble-dismiss", ["bubbleId": bid])
-      return
-    }
-    if !currentBubbleRect.isEmpty && currentBubbleRect.contains(pt), let bid = state?.bubble?.id {
-      emitInteraction?("bubble-click", ["bubbleId": bid])
-      return
+    if let bid = state?.bubble?.id {
+      if !currentDismissRect.isEmpty && currentDismissRect.contains(pt) {
+        emitInteraction?("bubble-dismiss", ["bubbleId": bid])
+        return
+      }
+      if !currentPrevRect.isEmpty && currentPrevRect.contains(pt) {
+        emitInteraction?("bubble-prev", ["bubbleId": bid])
+        return
+      }
+      if !currentNextRect.isEmpty && currentNextRect.contains(pt) {
+        emitInteraction?("bubble-next", ["bubbleId": bid])
+        return
+      }
+      if !currentBubbleRect.isEmpty && currentBubbleRect.contains(pt) {
+        emitInteraction?("bubble-click", ["bubbleId": bid])
+        return
+      }
     }
     if currentPetHitRect.contains(pt) {
       dragStartedInPet = true
@@ -482,7 +497,10 @@ final class OverlayCanvasView: NSView {
     let speedFactor = max(0.25, min(4.0, state?.speedFactor ?? 1.0))
     let petScale = max(0.6, min(2.0, state?.scale ?? 1.0))
 
-    let bubbleHeight: CGFloat = (state?.bubble != nil) ? 54 : 0
+    let bubbleTotal = max(1, state?.bubble?.total ?? 1)
+    let hasPager = (state?.bubble != nil) && bubbleTotal > 1
+    let bubbleCardH: CGFloat = hasPager ? 88 : 70
+    let bubbleHeight: CGFloat = (state?.bubble != nil) ? (bubbleCardH + 6) : 0
     let petArea = NSRect(x: 0, y: bubbleHeight, width: bounds.width, height: max(48, bounds.height - bubbleHeight))
 
     if let scene = scene {
@@ -610,38 +628,188 @@ final class OverlayCanvasView: NSView {
 
     // Draw Bubble if present
     if let bubble = state?.bubble {
-      let bRect = NSRect(x: 8, y: 4, width: bounds.width - 16, height: 46)
+      let total = max(1, bubble.total ?? 1)
+      let idx = min(max(0, bubble.index ?? 0), total - 1)
+      let showPager = total > 1
+      let isImportant = (bubble.important == true) || (bubble.kind == "approval")
+      let cardH: CGFloat = showPager ? 88 : 70
+      let bRect = NSRect(x: 6, y: 4, width: max(120, bounds.width - 12), height: cardH)
       currentBubbleRect = bRect
+
       let bgPath = NSBezierPath(roundedRect: bRect, xRadius: 10, yRadius: 10)
-      NSColor(srgbRed: 0.08, green: 0.09, blue: 0.13, alpha: 0.92).setFill()
+      ctx.saveGState()
+      bgPath.addClip()
+      NSColor(srgbRed: 0.08, green: 0.09, blue: 0.13, alpha: 0.94).setFill()
       bgPath.fill()
+      if isImportant {
+        NSColor(srgbRed: 0.94, green: 0.27, blue: 0.27, alpha: 1.0).setFill()
+        NSRect(x: bRect.minX, y: bRect.minY, width: 3, height: bRect.height).fill()
+      }
+      ctx.restoreGState()
+
       let accent = nsColorFromHex(bubble.accentHex, fallback: NSColor(srgbRed: 0.65, green: 0.55, blue: 0.98, alpha: 1.0))
-      accent.withAlphaComponent(0.75).setStroke()
+      let borderColor: NSColor
+      if isImportant {
+        borderColor = NSColor(srgbRed: 0.92, green: 0.70, blue: 0.03, alpha: 0.9)
+      } else if bubble.kind == "error" {
+        borderColor = NSColor(srgbRed: 0.94, green: 0.27, blue: 0.27, alpha: 0.9)
+      } else {
+        borderColor = accent.withAlphaComponent(0.75)
+      }
+      borderColor.setStroke()
       bgPath.lineWidth = 1.25
       bgPath.stroke()
 
-      let titleAttrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
-        .foregroundColor: NSColor.white
-      ]
-      let subAttrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 10, weight: .regular),
-        .foregroundColor: NSColor(white: 0.82, alpha: 1.0)
-      ]
-      (bubble.title as NSString).draw(in: NSRect(x: bRect.minX + 10, y: bRect.minY + 6, width: bRect.width - 30, height: 16), withAttributes: titleAttrs)
-      if let sub = bubble.subtitle {
-        (sub as NSString).draw(in: NSRect(x: bRect.minX + 10, y: bRect.minY + 23, width: bRect.width - 20, height: 15), withAttributes: subAttrs)
+      // Header tags & ignore button
+      var tagX = bRect.minX + 10
+      let headerY = bRect.minY + 6
+      let maxTagX = (bubble.dismissible != false) ? (bRect.maxX - 48) : (bRect.maxX - 10)
+
+      if isImportant {
+        let impRect = NSRect(x: tagX, y: headerY, width: 30, height: 15)
+        let impPath = NSBezierPath(roundedRect: impRect, xRadius: 7.5, yRadius: 7.5)
+        NSColor(srgbRed: 0.94, green: 0.27, blue: 0.27, alpha: 1.0).setFill()
+        impPath.fill()
+        let impStyle = NSMutableParagraphStyle()
+        impStyle.alignment = .center
+        let impAttrs: [NSAttributedString.Key: Any] = [
+          .font: NSFont.systemFont(ofSize: 9, weight: .bold),
+          .foregroundColor: NSColor.white,
+          .paragraphStyle: impStyle
+        ]
+        ("重要" as NSString).draw(in: NSRect(x: impRect.minX, y: impRect.minY + 1.5, width: impRect.width, height: 12), withAttributes: impAttrs)
+        tagX += 34
       }
+
+      if let badge = bubble.badge, !badge.isEmpty, tagX + 26 < maxTagX {
+        let badgeFont = NSFont.systemFont(ofSize: 9, weight: .semibold)
+        let measuredW = ceil((badge as NSString).size(withAttributes: [.font: badgeFont]).width) + 10
+        let badgeW = min(maxTagX - tagX, max(28, measuredW))
+        let badgeRect = NSRect(x: tagX, y: headerY, width: badgeW, height: 15)
+        let badgePath = NSBezierPath(roundedRect: badgeRect, xRadius: 7.5, yRadius: 7.5)
+        let badgeBg: NSColor
+        let badgeFg: NSColor
+        if bubble.kind == "approval" {
+          badgeBg = NSColor(srgbRed: 0.92, green: 0.70, blue: 0.03, alpha: 0.20)
+          badgeFg = NSColor(srgbRed: 0.98, green: 0.80, blue: 0.08, alpha: 1.0)
+        } else if bubble.kind == "error" {
+          badgeBg = NSColor(srgbRed: 0.94, green: 0.27, blue: 0.27, alpha: 0.20)
+          badgeFg = NSColor(srgbRed: 0.97, green: 0.44, blue: 0.44, alpha: 1.0)
+        } else {
+          badgeBg = accent.withAlphaComponent(0.20)
+          badgeFg = accent
+        }
+        badgeBg.setFill()
+        badgePath.fill()
+        let bStyle = NSMutableParagraphStyle()
+        bStyle.alignment = .center
+        bStyle.lineBreakMode = .byTruncatingTail
+        (badge as NSString).draw(
+          in: NSRect(x: badgeRect.minX + 3, y: badgeRect.minY + 1.5, width: badgeRect.width - 6, height: 12),
+          withAttributes: [.font: badgeFont, .foregroundColor: badgeFg, .paragraphStyle: bStyle]
+        )
+      }
+
       if bubble.dismissible != false {
-        let dRect = NSRect(x: bRect.maxX - 20, y: bRect.minY + 5, width: 15, height: 15)
-        currentDismissRect = dRect
-        ("×" as NSString).draw(in: dRect, withAttributes: titleAttrs)
+        let dRect = NSRect(x: bRect.maxX - 42, y: bRect.minY + 5, width: 34, height: 16)
+        currentDismissRect = dRect.insetBy(dx: -2, dy: -2)
+        let dPath = NSBezierPath(roundedRect: dRect, xRadius: 4, yRadius: 4)
+        NSColor(white: 1.0, alpha: 0.08).setFill()
+        dPath.fill()
+        NSColor(white: 1.0, alpha: 0.22).setStroke()
+        dPath.lineWidth = 0.8
+        dPath.stroke()
+        let dStyle = NSMutableParagraphStyle()
+        dStyle.alignment = .center
+        ("忽略" as NSString).draw(
+          in: NSRect(x: dRect.minX, y: dRect.minY + 2, width: dRect.width, height: 12),
+          withAttributes: [
+            .font: NSFont.systemFont(ofSize: 9, weight: .medium),
+            .foregroundColor: NSColor(white: 0.84, alpha: 1.0),
+            .paragraphStyle: dStyle
+          ]
+        )
       } else {
         currentDismissRect = .zero
+      }
+
+      // Single-line truncated title
+      let titleStyle = NSMutableParagraphStyle()
+      titleStyle.lineBreakMode = .byTruncatingTail
+      let titleAttrs: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+        .foregroundColor: NSColor.white,
+        .paragraphStyle: titleStyle
+      ]
+      (bubble.title as NSString).draw(
+        in: NSRect(x: bRect.minX + 10, y: bRect.minY + 24, width: bRect.width - 20, height: 14),
+        withAttributes: titleAttrs
+      )
+
+      // 2-line clamped subtitle with ellipsis
+      if let sub = bubble.subtitle, !sub.isEmpty {
+        let subStyle = NSMutableParagraphStyle()
+        subStyle.lineBreakMode = .byWordWrapping
+        subStyle.minimumLineHeight = 13
+        subStyle.maximumLineHeight = 13
+        let subAttrs: [NSAttributedString.Key: Any] = [
+          .font: NSFont.systemFont(ofSize: 10, weight: .regular),
+          .foregroundColor: NSColor(white: 0.82, alpha: 1.0),
+          .paragraphStyle: subStyle
+        ]
+        let subRect = NSRect(x: bRect.minX + 10, y: bRect.minY + 39, width: bRect.width - 20, height: 27)
+        (sub as NSString).draw(with: subRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: subAttrs)
+      }
+
+      // Footer pager
+      if showPager {
+        let divY = bRect.maxY - 21
+        NSColor(white: 1.0, alpha: 0.12).setStroke()
+        let divPath = NSBezierPath()
+        divPath.move(to: NSPoint(x: bRect.minX + 8, y: divY))
+        divPath.line(to: NSPoint(x: bRect.maxX - 8, y: divY))
+        divPath.lineWidth = 0.8
+        divPath.stroke()
+
+        let pagerY = bRect.maxY - 19
+        let prevRect = NSRect(x: bRect.maxX - 82, y: pagerY, width: 18, height: 15)
+        let countRect = NSRect(x: bRect.maxX - 62, y: pagerY + 1, width: 34, height: 14)
+        let nextRect = NSRect(x: bRect.maxX - 26, y: pagerY, width: 18, height: 15)
+        currentPrevRect = prevRect.insetBy(dx: -2, dy: -2)
+        currentNextRect = nextRect.insetBy(dx: -2, dy: -2)
+
+        let btnStyle = NSMutableParagraphStyle()
+        btnStyle.alignment = .center
+        let btnAttrs: [NSAttributedString.Key: Any] = [
+          .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+          .foregroundColor: NSColor(white: 0.88, alpha: 1.0),
+          .paragraphStyle: btnStyle
+        ]
+        for (rect, label) in [(prevRect, "‹"), (nextRect, "›")] {
+          let p = NSBezierPath(roundedRect: rect, xRadius: 3.5, yRadius: 3.5)
+          NSColor(white: 1.0, alpha: 0.08).setFill()
+          p.fill()
+          NSColor(white: 1.0, alpha: 0.18).setStroke()
+          p.lineWidth = 0.7
+          p.stroke()
+          (label as NSString).draw(in: NSRect(x: rect.minX, y: rect.minY + 0.5, width: rect.width, height: 13), withAttributes: btnAttrs)
+        }
+
+        let countAttrs: [NSAttributedString.Key: Any] = [
+          .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium),
+          .foregroundColor: NSColor(white: 0.72, alpha: 1.0),
+          .paragraphStyle: btnStyle
+        ]
+        ("\(idx + 1)/\(total)" as NSString).draw(in: countRect, withAttributes: countAttrs)
+      } else {
+        currentPrevRect = .zero
+        currentNextRect = .zero
       }
     } else {
       currentBubbleRect = .zero
       currentDismissRect = .zero
+      currentPrevRect = .zero
+      currentNextRect = .zero
     }
   }
 }

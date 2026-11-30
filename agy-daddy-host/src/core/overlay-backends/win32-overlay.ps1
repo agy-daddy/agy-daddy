@@ -81,6 +81,9 @@ function New-OverlayWindow($windowId, $bounds, $visible) {
     state = $null
     hitRect = [System.Windows.Rect]::new(40, 40, 140, 120)
     bubbleRect = [System.Windows.Rect]::Empty
+    dismissRect = [System.Windows.Rect]::Empty
+    prevRect = [System.Windows.Rect]::Empty
+    nextRect = [System.Windows.Rect]::Empty
     roamDir = 1.0
     isHovered = $false
   }
@@ -110,9 +113,24 @@ function New-OverlayWindow($windowId, $bounds, $visible) {
   $win.Add_MouseLeftButtonDown({
     param($s, $e)
     $pt = $e.GetPosition($canvas)
-    if ((-not $stateObj.bubbleRect.IsEmpty) -and $stateObj.bubbleRect.Contains($pt) -and $stateObj.state.bubble) {
-      Emit-Event @{ type = "interaction"; windowId = $windowId; eventType = "bubble-click"; bubbleId = [string]$stateObj.state.bubble.id }
-      return
+    if ($stateObj.state -and $stateObj.state.bubble) {
+      $bid = [string]$stateObj.state.bubble.id
+      if ((-not $stateObj.dismissRect.IsEmpty) -and $stateObj.dismissRect.Contains($pt)) {
+        Emit-Event @{ type = "interaction"; windowId = $windowId; eventType = "bubble-dismiss"; bubbleId = $bid }
+        return
+      }
+      if ((-not $stateObj.prevRect.IsEmpty) -and $stateObj.prevRect.Contains($pt)) {
+        Emit-Event @{ type = "interaction"; windowId = $windowId; eventType = "bubble-prev"; bubbleId = $bid }
+        return
+      }
+      if ((-not $stateObj.nextRect.IsEmpty) -and $stateObj.nextRect.Contains($pt)) {
+        Emit-Event @{ type = "interaction"; windowId = $windowId; eventType = "bubble-next"; bubbleId = $bid }
+        return
+      }
+      if ((-not $stateObj.bubbleRect.IsEmpty) -and $stateObj.bubbleRect.Contains($pt)) {
+        Emit-Event @{ type = "interaction"; windowId = $windowId; eventType = "bubble-click"; bubbleId = $bid }
+        return
+      }
     }
     try {
       $win.DragMove()
@@ -137,7 +155,14 @@ function Render-OverlayEntry($entry) {
 
   $vbW = [Math]::Max(1.0, [double]$scene.viewBox.width)
   $vbH = [Math]::Max(1.0, [double]$scene.viewBox.height)
-  $bubbleH = if ($entry.state -and $entry.state.bubble) { 52.0 } else { 0.0 }
+  $hasBubble = ($null -ne $entry.state) -and ($null -ne $entry.state.bubble)
+  $bTotal = 1
+  if ($hasBubble -and $null -ne $entry.state.bubble.total) {
+    $bTotal = [Math]::Max(1, [int]$entry.state.bubble.total)
+  }
+  $hasPager = $hasBubble -and ($bTotal -gt 1)
+  $cardH = if ($hasPager) { 90.0 } else { 72.0 }
+  $bubbleH = if ($hasBubble) { $cardH + 8.0 } else { 0.0 }
   $availW = [double]$entry.window.Width
   $availH = [Math]::Max(48.0, [double]$entry.window.Height - $bubbleH)
   $scale = [Math]::Min($availW / $vbW, $availH / $vbH)
@@ -183,24 +208,211 @@ function Render-OverlayEntry($entry) {
   }
   [void]$canvas.Children.Add($group)
 
-  if ($entry.state -and $entry.state.bubble) {
+  if ($hasBubble) {
+    $b = $entry.state.bubble
+    $bIdx = 0
+    if ($null -ne $b.index) {
+      $bIdx = [Math]::Min([Math]::Max(0, [int]$b.index), $bTotal - 1)
+    }
+    $isImportant = [bool]($b.important -or ($b.kind -eq "approval"))
+    $bx = 6.0
+    $by = 4.0
+    $bw = [Math]::Max(120.0, $availW - 12.0)
+
     $bBorder = New-Object System.Windows.Controls.Border
-    $bBorder.Width = [Math]::Max(80.0, $availW - 16.0)
-    $bBorder.Height = 44.0
+    $bBorder.Width = $bw
+    $bBorder.Height = $cardH
     $bBorder.CornerRadius = [System.Windows.CornerRadius]::new(10)
-    $bBorder.Background = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(235, 20, 22, 32))
-    $bBorder.Padding = [System.Windows.Thickness]::new(8, 5, 8, 5)
-    $tb = New-Object System.Windows.Controls.TextBlock
-    $tb.Text = [string]$entry.state.bubble.title
-    $tb.Foreground = [System.Windows.Media.Brushes]::White
-    $tb.FontSize = 11
-    $bBorder.Child = $tb
-    [System.Windows.Controls.Canvas]::SetLeft($bBorder, 8)
-    [System.Windows.Controls.Canvas]::SetTop($bBorder, 4)
+    $bBorder.Background = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(240, 20, 22, 32))
+    if ($isImportant) {
+      $bBorder.BorderBrush = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(230, 234, 179, 8))
+      $bBorder.BorderThickness = [System.Windows.Thickness]::new(3, 1, 1, 1)
+    } elseif ($b.kind -eq "error") {
+      $bBorder.BorderBrush = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(230, 239, 68, 68))
+      $bBorder.BorderThickness = [System.Windows.Thickness]::new(1)
+    } else {
+      $bBorder.BorderBrush = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(180, 167, 139, 250))
+      $bBorder.BorderThickness = [System.Windows.Thickness]::new(1)
+    }
+
+    $bCanvas = New-Object System.Windows.Controls.Canvas
+    $bCanvas.Width = $bw
+    $bCanvas.Height = $cardH
+
+    $tagX = 10.0
+    if ($isImportant) {
+      $impPill = New-Object System.Windows.Controls.Border
+      $impPill.Width = 30.0
+      $impPill.Height = 15.0
+      $impPill.CornerRadius = [System.Windows.CornerRadius]::new(7.5)
+      $impPill.Background = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(255, 239, 68, 68))
+      $impTb = New-Object System.Windows.Controls.TextBlock
+      $impTb.Text = "重要"
+      $impTb.Foreground = [System.Windows.Media.Brushes]::White
+      $impTb.FontSize = 9
+      $impTb.FontWeight = [System.Windows.FontWeights]::Bold
+      $impTb.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
+      $impTb.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+      $impPill.Child = $impTb
+      [System.Windows.Controls.Canvas]::SetLeft($impPill, $tagX)
+      [System.Windows.Controls.Canvas]::SetTop($impPill, 5)
+      [void]$bCanvas.Children.Add($impPill)
+      $tagX += 34.0
+    }
+
+    if ($b.badge) {
+      $badgePill = New-Object System.Windows.Controls.Border
+      $badgePill.Height = 15.0
+      $badgePill.MaxWidth = [Math]::Max(24.0, $bw - $tagX - 46.0)
+      $badgePill.CornerRadius = [System.Windows.CornerRadius]::new(7.5)
+      $badgePill.Padding = [System.Windows.Thickness]::new(5, 0, 5, 0)
+      if ($b.kind -eq "approval") {
+        $badgePill.Background = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(50, 234, 179, 8))
+        $badgeFg = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(255, 250, 204, 21))
+      } elseif ($b.kind -eq "error") {
+        $badgePill.Background = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(50, 239, 68, 68))
+        $badgeFg = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(255, 248, 113, 113))
+      } else {
+        $badgePill.Background = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(50, 167, 139, 250))
+        $badgeFg = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(255, 196, 181, 253))
+      }
+      $badgeTb = New-Object System.Windows.Controls.TextBlock
+      $badgeTb.Text = [string]$b.badge
+      $badgeTb.Foreground = $badgeFg
+      $badgeTb.FontSize = 9
+      $badgeTb.FontWeight = [System.Windows.FontWeights]::SemiBold
+      $badgeTb.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
+      $badgeTb.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+      $badgePill.Child = $badgeTb
+      [System.Windows.Controls.Canvas]::SetLeft($badgePill, $tagX)
+      [System.Windows.Controls.Canvas]::SetTop($badgePill, 5)
+      [void]$bCanvas.Children.Add($badgePill)
+    }
+
+    if ($b.dismissible -ne $false) {
+      $dX = $bw - 42.0
+      $dY = 5.0
+      $dW = 34.0
+      $dH = 16.0
+      $dBtn = New-Object System.Windows.Controls.Border
+      $dBtn.Width = $dW
+      $dBtn.Height = $dH
+      $dBtn.CornerRadius = [System.Windows.CornerRadius]::new(4)
+      $dBtn.Background = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(24, 255, 255, 255))
+      $dBtn.BorderBrush = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(55, 255, 255, 255))
+      $dBtn.BorderThickness = [System.Windows.Thickness]::new(0.8)
+      $dTb = New-Object System.Windows.Controls.TextBlock
+      $dTb.Text = "忽略"
+      $dTb.Foreground = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(220, 228, 228, 231))
+      $dTb.FontSize = 9
+      $dTb.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
+      $dTb.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+      $dBtn.Child = $dTb
+      [System.Windows.Controls.Canvas]::SetLeft($dBtn, $dX)
+      [System.Windows.Controls.Canvas]::SetTop($dBtn, $dY)
+      [void]$bCanvas.Children.Add($dBtn)
+      $entry.dismissRect = [System.Windows.Rect]::new($bx + $dX - 2, $by + $dY - 2, $dW + 4, $dH + 4)
+    } else {
+      $entry.dismissRect = [System.Windows.Rect]::Empty
+    }
+
+    $titleTb = New-Object System.Windows.Controls.TextBlock
+    $titleTb.Text = [string]$b.title
+    $titleTb.Foreground = [System.Windows.Media.Brushes]::White
+    $titleTb.FontSize = 11
+    $titleTb.FontWeight = [System.Windows.FontWeights]::SemiBold
+    $titleTb.Width = $bw - 20.0
+    $titleTb.TextWrapping = [System.Windows.TextWrapping]::NoWrap
+    $titleTb.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
+    [System.Windows.Controls.Canvas]::SetLeft($titleTb, 10)
+    [System.Windows.Controls.Canvas]::SetTop($titleTb, 23)
+    [void]$bCanvas.Children.Add($titleTb)
+
+    if ($b.subtitle) {
+      $subTb = New-Object System.Windows.Controls.TextBlock
+      $subTb.Text = [string]$b.subtitle
+      $subTb.Foreground = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(220, 212, 212, 216))
+      $subTb.FontSize = 10
+      $subTb.LineHeight = 13
+      $subTb.Width = $bw - 20.0
+      $subTb.MaxHeight = 26
+      $subTb.TextWrapping = [System.Windows.TextWrapping]::Wrap
+      $subTb.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
+      [System.Windows.Controls.Canvas]::SetLeft($subTb, 10)
+      [System.Windows.Controls.Canvas]::SetTop($subTb, 39)
+      [void]$bCanvas.Children.Add($subTb)
+    }
+
+    if ($hasPager) {
+      $pagerY = $cardH - 20.0
+      $prevX = $bw - 82.0
+      $nextX = $bw - 26.0
+      $btnW = 18.0
+      $btnH = 15.0
+
+      $prevBtn = New-Object System.Windows.Controls.Border
+      $prevBtn.Width = $btnW
+      $prevBtn.Height = $btnH
+      $prevBtn.CornerRadius = [System.Windows.CornerRadius]::new(3.5)
+      $prevBtn.Background = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(24, 255, 255, 255))
+      $prevBtn.BorderBrush = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(48, 255, 255, 255))
+      $prevBtn.BorderThickness = [System.Windows.Thickness]::new(0.8)
+      $prevTb = New-Object System.Windows.Controls.TextBlock
+      $prevTb.Text = [char]0x2039
+      $prevTb.Foreground = [System.Windows.Media.Brushes]::White
+      $prevTb.FontSize = 11
+      $prevTb.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
+      $prevTb.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+      $prevBtn.Child = $prevTb
+      [System.Windows.Controls.Canvas]::SetLeft($prevBtn, $prevX)
+      [System.Windows.Controls.Canvas]::SetTop($prevBtn, $pagerY)
+      [void]$bCanvas.Children.Add($prevBtn)
+
+      $countTb = New-Object System.Windows.Controls.TextBlock
+      $countTb.Text = "$($bIdx + 1)/$bTotal"
+      $countTb.Foreground = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(200, 180, 180, 188))
+      $countTb.FontSize = 9.5
+      $countTb.Width = 34.0
+      $countTb.TextAlignment = [System.Windows.TextAlignment]::Center
+      [System.Windows.Controls.Canvas]::SetLeft($countTb, $bw - 62.0)
+      [System.Windows.Controls.Canvas]::SetTop($countTb, $pagerY + 1)
+      [void]$bCanvas.Children.Add($countTb)
+
+      $nextBtn = New-Object System.Windows.Controls.Border
+      $nextBtn.Width = $btnW
+      $nextBtn.Height = $btnH
+      $nextBtn.CornerRadius = [System.Windows.CornerRadius]::new(3.5)
+      $nextBtn.Background = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(24, 255, 255, 255))
+      $nextBtn.BorderBrush = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(48, 255, 255, 255))
+      $nextBtn.BorderThickness = [System.Windows.Thickness]::new(0.8)
+      $nextTb = New-Object System.Windows.Controls.TextBlock
+      $nextTb.Text = [char]0x203A
+      $nextTb.Foreground = [System.Windows.Brushes]::White
+      $nextTb.FontSize = 11
+      $nextTb.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
+      $nextTb.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+      $nextBtn.Child = $nextTb
+      [System.Windows.Controls.Canvas]::SetLeft($nextBtn, $nextX)
+      [System.Windows.Controls.Canvas]::SetTop($nextBtn, $pagerY)
+      [void]$bCanvas.Children.Add($nextBtn)
+
+      $entry.prevRect = [System.Windows.Rect]::new($bx + $prevX - 2, $by + $pagerY - 2, $btnW + 4, $btnH + 4)
+      $entry.nextRect = [System.Windows.Rect]::new($bx + $nextX - 2, $by + $pagerY - 2, $btnW + 4, $btnH + 4)
+    } else {
+      $entry.prevRect = [System.Windows.Rect]::Empty
+      $entry.nextRect = [System.Windows.Rect]::Empty
+    }
+
+    $bBorder.Child = $bCanvas
+    [System.Windows.Controls.Canvas]::SetLeft($bBorder, $bx)
+    [System.Windows.Controls.Canvas]::SetTop($bBorder, $by)
     [void]$canvas.Children.Add($bBorder)
-    $entry.bubbleRect = [System.Windows.Rect]::new(8, 4, $bBorder.Width, 44.0)
+    $entry.bubbleRect = [System.Windows.Rect]::new($bx, $by, $bw, $cardH)
   } else {
     $entry.bubbleRect = [System.Windows.Rect]::Empty
+    $entry.dismissRect = [System.Windows.Rect]::Empty
+    $entry.prevRect = [System.Windows.Rect]::Empty
+    $entry.nextRect = [System.Windows.Rect]::Empty
   }
 }
 

@@ -5,6 +5,8 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { createPetCanvasStage, type PetCanvasStageInstance } from '../../../../agy-daddy-plugin-pet/src/shared/pet-canvas-stage.js';
@@ -66,6 +68,7 @@ export function WebPetOverlay({
   const [hovered, setHovered] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [dismissedBubbleIds, setDismissedBubbleIds] = useState<string[]>([]);
+  const [selectedBubbleId, setSelectedBubbleId] = useState<string | null>(null);
   const [importNotice, setImportNotice] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -150,7 +153,37 @@ export function WebPetOverlay({
     });
   }, [flipX, petState]);
 
-  const hasPendingApproval = Boolean(petState?.attention?.pendingApprovals?.length);
+  const notifications: PetAttentionItem[] = useMemo(() => {
+    const attn = petState?.attention;
+    if (!attn) return [];
+    const raw: PetAttentionItem[] = [
+      ...(attn.pendingApprovals ?? []),
+      ...(attn.errors ?? []),
+      ...(attn.unreadReplies ?? []),
+      ...(attn.activeBubble ? [attn.activeBubble] : []),
+    ];
+    const seen = new Set<string>();
+    const dismissed = new Set(dismissedBubbleIds);
+    const list: PetAttentionItem[] = [];
+    for (const item of raw) {
+      if (!item?.id || seen.has(item.id) || dismissed.has(item.id)) continue;
+      seen.add(item.id);
+      list.push(item);
+    }
+    return list;
+  }, [dismissedBubbleIds, petState?.attention]);
+
+  const activeIndex = useMemo(() => {
+    if (notifications.length === 0) return -1;
+    if (selectedBubbleId) {
+      const idx = notifications.findIndex((item) => item.id === selectedBubbleId);
+      if (idx >= 0) return idx;
+    }
+    return 0;
+  }, [notifications, selectedBubbleId]);
+
+  const activeBubble: PetAttentionItem | null = activeIndex >= 0 ? notifications[activeIndex] : null;
+
   const canRoam = Boolean(
     isVisible &&
       petState &&
@@ -159,7 +192,7 @@ export function WebPetOverlay({
       !hovered &&
       !dragPos &&
       !menuOpen &&
-      !hasPendingApproval,
+      !activeBubble,
   );
 
   useEffect(() => {
@@ -191,13 +224,6 @@ export function WebPetOverlay({
     raf = window.requestAnimationFrame(step);
     return () => window.cancelAnimationFrame(raf);
   }, [canRoam, petState, viewport.w]);
-
-  const activeBubble: PetAttentionItem | null = useMemo(() => {
-    const candidate = petState?.attention?.activeBubble ?? null;
-    if (!candidate) return null;
-    if (dismissedBubbleIds.includes(candidate.id)) return null;
-    return candidate;
-  }, [dismissedBubbleIds, petState?.attention?.activeBubble]);
 
   const handlePointerDown = useCallback(
     (ev: ReactPointerEvent<HTMLDivElement>) => {
@@ -253,8 +279,30 @@ export function WebPetOverlay({
     [stagePx, viewport.h, viewport.w],
   );
 
+  const handlePrevBubble = useCallback(
+    (ev: ReactMouseEvent<HTMLButtonElement>) => {
+      ev.stopPropagation();
+      if (notifications.length <= 1 || activeIndex < 0) return;
+      const prevIdx = (activeIndex - 1 + notifications.length) % notifications.length;
+      setSelectedBubbleId(notifications[prevIdx].id);
+    },
+    [activeIndex, notifications],
+  );
+
+  const handleNextBubble = useCallback(
+    (ev: ReactMouseEvent<HTMLButtonElement>) => {
+      ev.stopPropagation();
+      if (notifications.length <= 1 || activeIndex < 0) return;
+      const nextIdx = (activeIndex + 1) % notifications.length;
+      setSelectedBubbleId(notifications[nextIdx].id);
+    },
+    [activeIndex, notifications],
+  );
+
   const handleBubbleFocus = useCallback(
     (bubble: PetAttentionItem) => {
+      const remaining = notifications.filter((item) => item.id !== bubble.id);
+      setSelectedBubbleId(remaining[0]?.id ?? null);
       setDismissedBubbleIds((prev) => (prev.includes(bubble.id) ? prev : [...prev, bubble.id]));
       onSelectSession(bubble.cascadeId);
       void apiClient.interactPet?.({
@@ -263,17 +311,49 @@ export function WebPetOverlay({
         cascadeId: bubble.cascadeId,
       }).catch(() => {});
     },
-    [onSelectSession],
+    [notifications, onSelectSession],
   );
 
-  const handleBubbleDismiss = useCallback((bubble: PetAttentionItem) => {
-    setDismissedBubbleIds((prev) => (prev.includes(bubble.id) ? prev : [...prev, bubble.id]));
-    void apiClient.interactPet?.({
-      action: 'bubble-dismiss',
-      bubbleId: bubble.id,
-      cascadeId: bubble.cascadeId,
-    }).catch(() => {});
-  }, []);
+  const handleBubbleDismiss = useCallback(
+    (ev: ReactMouseEvent<HTMLButtonElement>, bubble: PetAttentionItem) => {
+      ev.stopPropagation();
+      const curIdx = notifications.findIndex((item) => item.id === bubble.id);
+      const remaining = notifications.filter((item) => item.id !== bubble.id);
+      if (remaining.length > 0) {
+        const nextIdx = curIdx >= 0 ? Math.min(curIdx, remaining.length - 1) : 0;
+        setSelectedBubbleId(remaining[nextIdx].id);
+      } else {
+        setSelectedBubbleId(null);
+      }
+      setDismissedBubbleIds((prev) => (prev.includes(bubble.id) ? prev : [...prev, bubble.id]));
+      void apiClient.interactPet?.({
+        action: 'bubble-dismiss',
+        bubbleId: bubble.id,
+        cascadeId: bubble.cascadeId,
+      }).catch(() => {});
+    },
+    [notifications],
+  );
+
+  const handleBubbleKeyDown = useCallback(
+    (ev: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (!activeBubble) return;
+      if ((ev.target as HTMLElement)?.closest('button')) return;
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        handleBubbleFocus(activeBubble);
+      } else if (ev.key === 'ArrowLeft' && notifications.length > 1) {
+        ev.preventDefault();
+        const prevIdx = (activeIndex - 1 + notifications.length) % notifications.length;
+        setSelectedBubbleId(notifications[prevIdx].id);
+      } else if (ev.key === 'ArrowRight' && notifications.length > 1) {
+        ev.preventDefault();
+        const nextIdx = (activeIndex + 1) % notifications.length;
+        setSelectedBubbleId(notifications[nextIdx].id);
+      }
+    },
+    [activeBubble, activeIndex, handleBubbleFocus, notifications],
+  );
 
   const handleHideWebPet = useCallback(() => {
     setMenuOpen(false);
@@ -311,9 +391,18 @@ export function WebPetOverlay({
 
   if (!isVisible || !petState) return null;
 
+  const isImportant = Boolean(
+    activeBubble &&
+      (activeBubble.priority === 'high' ||
+        activeBubble.requiresAction ||
+        activeBubble.kind === 'approval'),
+  );
+
   const badgeLabel =
     activeBubble?.kind === 'approval'
-      ? t('pet.approvalBadge')
+      ? activeBubble.interactionType === 'askQuestion'
+        ? t('pet.askQuestionBadge')
+        : t('pet.approvalBadge')
       : activeBubble?.kind === 'error'
         ? t('pet.errorBadge')
         : t('pet.replyBadge');
@@ -336,46 +425,92 @@ export function WebPetOverlay({
         {activeBubble && (
           <div
             className={`${styles.bubbleCard} ${
-              activeBubble.kind === 'approval'
-                ? styles.bubbleCardApproval
+              isImportant
+                ? styles.bubbleCardImportant
                 : activeBubble.kind === 'error'
                   ? styles.bubbleCardError
                   : ''
             }`}
             data-testid="web-pet-bubble"
-            role="status"
+            role="button"
+            tabIndex={0}
+            aria-label={`${activeBubble.sessionTitle || activeBubble.cascadeId}: ${activeBubble.summary}`}
+            onClick={() => handleBubbleFocus(activeBubble)}
+            onKeyDown={handleBubbleKeyDown}
           >
             <div className={styles.bubbleHeader}>
-              <span
-                className={`${styles.bubbleBadge} ${
-                  activeBubble.kind === 'approval'
-                    ? styles.bubbleBadgeApproval
-                    : activeBubble.kind === 'error'
-                      ? styles.bubbleBadgeError
-                      : ''
-                }`}
-              >
-                {badgeLabel}
-              </span>
+              <div className={styles.bubbleBadges}>
+                {isImportant && (
+                  <span
+                    className={styles.importantTag}
+                    data-testid="web-pet-bubble-important"
+                  >
+                    <span className={styles.importantDot} aria-hidden="true" />
+                    {t('pet.importantTag')}
+                  </span>
+                )}
+                <span
+                  className={`${styles.bubbleBadge} ${
+                    activeBubble.kind === 'approval'
+                      ? styles.bubbleBadgeApproval
+                      : activeBubble.kind === 'error'
+                        ? styles.bubbleBadgeError
+                        : ''
+                  }`}
+                >
+                  {badgeLabel}
+                </span>
+              </div>
               <button
                 type="button"
-                className={styles.bubbleClose}
+                className={styles.bubbleIgnoreBtn}
                 aria-label={t('pet.dismissBubble')}
                 data-testid="web-pet-bubble-dismiss"
-                onClick={() => handleBubbleDismiss(activeBubble)}
+                onPointerDown={(ev) => ev.stopPropagation()}
+                onClick={(ev) => handleBubbleDismiss(ev, activeBubble)}
               >
-                x
+                {t('pet.ignoreAction')}
               </button>
             </div>
-            <button
-              type="button"
-              className={styles.bubbleFocusBtn}
-              data-testid="web-pet-bubble-focus"
-              onClick={() => handleBubbleFocus(activeBubble)}
-            >
-              <span className={styles.bubbleTitle}>{activeBubble.sessionTitle || activeBubble.cascadeId}</span>
-              <span className={styles.bubbleSummary}>{activeBubble.summary}</span>
-            </button>
+            <div className={styles.bubbleBody} data-testid="web-pet-bubble-focus">
+              <span className={styles.bubbleTitle}>
+                {activeBubble.sessionTitle || activeBubble.cascadeId}
+              </span>
+              <span className={styles.bubbleSummary} title={activeBubble.summary}>
+                {activeBubble.summary}
+              </span>
+            </div>
+            {notifications.length > 1 && (
+              <div
+                className={styles.bubbleFooter}
+                onPointerDown={(ev) => ev.stopPropagation()}
+                onClick={(ev) => ev.stopPropagation()}
+              >
+                <div className={styles.bubblePager} data-testid="web-pet-bubble-pager">
+                  <button
+                    type="button"
+                    className={styles.pagerBtn}
+                    aria-label={t('pet.prevNotice')}
+                    data-testid="web-pet-bubble-prev"
+                    onClick={handlePrevBubble}
+                  >
+                    ‹
+                  </button>
+                  <span className={styles.pagerCount} data-testid="web-pet-bubble-count">
+                    {activeIndex + 1} / {notifications.length}
+                  </span>
+                  <button
+                    type="button"
+                    className={styles.pagerBtn}
+                    aria-label={t('pet.nextNotice')}
+                    data-testid="web-pet-bubble-next"
+                    onClick={handleNextBubble}
+                  >
+                    ›
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 

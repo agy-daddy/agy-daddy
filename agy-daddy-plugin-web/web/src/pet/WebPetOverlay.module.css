@@ -18,8 +18,8 @@
 
 .bubbleCard {
   pointer-events: auto;
-  max-width: 248px;
-  min-width: 156px;
+  width: 248px;
+  max-width: min(264px, calc(100vw - 32px));
   margin-bottom: 6px;
   padding: 8px 10px;
   border-radius: var(--radius-md);
@@ -29,12 +29,30 @@
   color: var(--text-primary);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   backdrop-filter: blur(10px);
+  cursor: pointer;
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast),
+    transform var(--transition-fast);
 }
 
-.bubbleCardApproval {
+.bubbleCard:hover {
+  border-color: var(--accent-border-hover);
+  background: var(--bg-panel);
+}
+
+.bubbleCard:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-md), var(--shadow-accent);
+}
+
+.bubbleCardImportant {
   border-color: var(--status-warning);
+  box-shadow:
+    inset 3px 0 0 var(--status-danger),
+    var(--shadow-md);
 }
 
 .bubbleCardError {
@@ -48,13 +66,51 @@
   gap: 6px;
 }
 
+.bubbleBadges {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.importantTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--status-danger);
+  color: #ffffff;
+  letter-spacing: 0.02em;
+}
+
+.importantDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #ffffff;
+  animation: petImportantPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes petImportantPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.8); }
+}
+
 .bubbleBadge {
   font-size: 10px;
   font-weight: 600;
-  padding: 1px 6px;
+  line-height: 1.2;
+  padding: 2px 6px;
   border-radius: var(--radius-pill);
   background: var(--accent-soft);
   color: var(--accent);
+  white-space: nowrap;
 }
 
 .bubbleBadgeApproval {
@@ -67,37 +123,39 @@
   color: var(--status-danger);
 }
 
-.bubbleClose {
-  border: none;
+.bubbleIgnoreBtn {
+  flex-shrink: 0;
+  border: 1px solid var(--border-subtle);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
-  font-size: 12px;
-  line-height: 1;
-  padding: 2px 4px;
+  font-size: 10px;
+  line-height: 1.2;
+  padding: 2px 7px;
   border-radius: var(--radius-xs);
+  transition:
+    color var(--transition-fast),
+    background var(--transition-fast),
+    border-color var(--transition-fast);
 }
 
-.bubbleClose:hover {
+.bubbleIgnoreBtn:hover {
   color: var(--text-primary);
   background: var(--bg-hover);
+  border-color: var(--border-default);
 }
 
-.bubbleFocusBtn {
-  border: none;
-  background: transparent;
-  color: inherit;
-  padding: 0;
-  text-align: left;
-  cursor: pointer;
+.bubbleBody {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .bubbleTitle {
   font-size: var(--text-xs);
   font-weight: 600;
+  line-height: 1.35;
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -106,11 +164,62 @@
 
 .bubbleSummary {
   font-size: var(--text-xs);
+  line-height: 1.45;
+  max-height: calc(1.45em * 2);
   color: var(--text-secondary);
   display: -webkit-box;
   -webkit-line-clamp: 2;
+  line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  text-overflow: ellipsis;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.bubbleFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.bubblePager {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pagerBtn {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  padding: 0;
+}
+
+.pagerBtn:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+  border-color: var(--border-default);
+}
+
+.pagerCount {
+  min-width: 34px;
+  text-align: center;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .petStageWrap {

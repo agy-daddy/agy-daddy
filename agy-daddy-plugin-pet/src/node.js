@@ -26,6 +26,17 @@ function getCustomThemesDir(host) {
   return path.join(stateDir, 'plugin-data', host.pluginId, 'custom-themes');
 }
 
+function buildOrderedAttentionQueue(pendingApprovals = [], errors = [], unreadReplies = []) {
+  const seen = new Set();
+  const queue = [];
+  for (const item of [...pendingApprovals, ...errors, ...unreadReplies]) {
+    if (!item || !item.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    queue.push(item);
+  }
+  return queue;
+}
+
 function normalizeSettings(raw = {}) {
   return {
     enabled: raw.enabled !== false,
@@ -69,6 +80,7 @@ async function activate(host) {
   let trajectorySummaries = {};
   let lastActiveAt = Date.now();
   let lastBroadcastJson = '';
+  let selectedDesktopBubbleId = null;
   let pollTimer = null;
   let tailTimer = null;
 
@@ -81,7 +93,7 @@ async function activate(host) {
     : { xRatio: 0.88, yRatio: 0.82 };
   let desktopBounds = savedPersisted.desktopBounds && typeof savedPersisted.desktopBounds === 'object'
     ? savedPersisted.desktopBounds
-    : { width: 220, height: 200, anchor: 'bottom-right' };
+    : { width: 248, height: 232, anchor: 'bottom-right' };
 
   function persistUiPrefs() {
     try {
@@ -222,7 +234,8 @@ async function activate(host) {
     }
     const idleMs = Math.max(0, Date.now() - lastActiveAt);
     const hasApproval = pendingApprovals.length > 0;
-    const activeError = Array.from(lastErrorBySession.values())[0] || null;
+    const errors = Array.from(lastErrorBySession.values());
+    const activeError = errors[0] || null;
     const motionRaw = mapTpsToMotion({
       tps: activeTps,
       busy: activeBusy,
@@ -232,7 +245,21 @@ async function activate(host) {
     });
     const speedFactor = smoother.push(motionRaw.rawSpeedFactor);
 
-    const activeBubble = pendingApprovals[0] || unreadReplies[0] || activeError || null;
+    const queue = buildOrderedAttentionQueue(pendingApprovals, errors, unreadReplies);
+    let activeIndex = -1;
+    if (queue.length === 0) {
+      selectedDesktopBubbleId = null;
+    } else if (selectedDesktopBubbleId) {
+      activeIndex = queue.findIndex((item) => item.id === selectedDesktopBubbleId);
+      if (activeIndex < 0) {
+        activeIndex = 0;
+        selectedDesktopBubbleId = queue[0].id;
+      }
+    } else {
+      activeIndex = 0;
+      selectedDesktopBubbleId = queue[0].id;
+    }
+    const activeBubble = activeIndex >= 0 ? queue[activeIndex] : null;
     const theme = resolveTheme(settings.themeId);
     const projects = Array.isArray(sessionOrgState?.projects)
       ? sessionOrgState.projects.map((p) => ({ id: p.id, name: p.name }))
@@ -262,7 +289,10 @@ async function activate(host) {
         attention: {
           pendingApprovals,
           unreadReplies,
-          activeBubble
+          errors,
+          activeBubble,
+          activeIndex: activeIndex >= 0 ? activeIndex : 0,
+          totalCount: queue.length
         },
         orgCatalog: { projects, groups },
         updatedAt: Date.now()
@@ -315,6 +345,17 @@ async function activate(host) {
 
     if (overlayHandle) {
       const bubble = petState.attention.activeBubble;
+      const isImportant = Boolean(
+        bubble &&
+        (bubble.priority === 'high' || bubble.requiresAction || bubble.kind === 'approval')
+      );
+      const badge = bubble
+        ? bubble.kind === 'approval'
+          ? (bubble.interactionType === 'askQuestion' ? '需要回复' : '需要审批')
+          : bubble.kind === 'error'
+            ? '异常'
+            : '新回复'
+        : undefined;
       await overlayHandle.updateState({
         animState: petState.motion.animState,
         speedFactor: petState.motion.speedFactor,
@@ -331,6 +372,10 @@ async function activate(host) {
               kind: bubble.kind,
               title: bubble.sessionTitle ? `[${bubble.sessionTitle}]` : '会话动态',
               subtitle: bubble.summary,
+              badge,
+              important: isImportant,
+              index: petState.attention.activeIndex,
+              total: petState.attention.totalCount,
               accentHex: theme.accentHex,
               dismissible: true
             }
@@ -359,9 +404,43 @@ async function activate(host) {
       persistUiPrefs();
       return await syncOutputs(true);
     }
+    if (action === 'bubble-prev' || action === 'bubble-next') {
+      const { state: curState } = buildPetState();
+      const attn = curState.attention;
+      const queue = buildOrderedAttentionQueue(
+        attn.pendingApprovals,
+        attn.errors,
+        attn.unreadReplies
+      );
+      if (queue.length > 1) {
+        const refId = String(payload.bubbleId || selectedDesktopBubbleId || '');
+        const foundIdx = refId ? queue.findIndex((item) => item.id === refId) : -1;
+        const curIdx = foundIdx >= 0 ? foundIdx : 0;
+        const delta = action === 'bubble-prev' ? -1 : 1;
+        const nextIdx = (curIdx + delta + queue.length) % queue.length;
+        selectedDesktopBubbleId = queue[nextIdx].id;
+        await syncOutputs(true);
+      }
+      return { ok: true };
+    }
     if (action === 'ack-bubble' || action === 'bubble-dismiss' || action === 'bubble-click') {
       const bid = String(payload.bubbleId || '');
       if (bid) {
+        const { state: curState } = buildPetState();
+        const attn = curState.attention;
+        const queue = buildOrderedAttentionQueue(
+          attn.pendingApprovals,
+          attn.errors,
+          attn.unreadReplies
+        );
+        const curIdx = queue.findIndex((item) => item.id === bid);
+        const remaining = queue.filter((item) => item.id !== bid);
+        if (remaining.length > 0) {
+          const nextIdx = curIdx >= 0 ? Math.min(curIdx, remaining.length - 1) : 0;
+          selectedDesktopBubbleId = remaining[nextIdx].id;
+        } else {
+          selectedDesktopBubbleId = null;
+        }
         ackedBubbleIds.add(bid);
         const parts = bid.split(':');
         if (parts.length >= 3) {
@@ -370,7 +449,9 @@ async function activate(host) {
           if (Number.isFinite(stepIdx)) {
             lastAckedStepBySession.set(cid, Math.max(lastAckedStepBySession.get(cid) || 0, stepIdx));
           }
-          lastErrorBySession.delete(cid);
+          if (parts[2] === 'error' || lastErrorBySession.get(cid)?.id === bid) {
+            lastErrorBySession.delete(cid);
+          }
         }
       }
       if (action === 'bubble-click' && payload.cascadeId) {

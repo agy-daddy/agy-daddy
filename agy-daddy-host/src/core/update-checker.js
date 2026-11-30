@@ -1425,7 +1425,8 @@ async function checkPluginTarget({ rec, regEntry, channel, sourcePref, npmRegist
   let gitUrl = null;
   let gitRef = rec.gitRef || null;
   let subpath = rec.subpath || regEntry?.subpath || null;
-  let effectiveNpmRegistry = rec.npmRegistryUrl || npmRegistryUrl;
+  const explicitNpmRegistry = normalizeNpmRegistryUrl(options?.npmRegistryUrl);
+  let effectiveNpmRegistry = explicitNpmRegistry || rec.npmRegistryUrl || npmRegistryUrl;
   let npmAuthToken = '';
   let gitMirrorUrl = rec.gitMirrorUrl || '';
   let gitToken = '';

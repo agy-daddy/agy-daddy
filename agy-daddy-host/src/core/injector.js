@@ -9,6 +9,24 @@ const { loadAnchorsRegistry, loadHealthAnchorsRegistry, buildResolvedAnchorsMap 
 
 const DEFAULT_HOST_BUNDLE_PATH = path.resolve(__dirname, '..', '..', 'dist', 'host-renderer.js');
 const HOST_PKG_VERSION = require('../../package.json').version;
+const hostBundleSourceCache = new Map(); // absPath -> { mtimeMs, size, source }
+const pluginRendererBundleCache = new Map(); // `${entryAbs}\0${rootAbs}` -> { deps: [{ fileAbs, mtimeMs, size }], source }
+
+function isBundleCacheFresh(entry) {
+  if (!entry || !Array.isArray(entry.deps) || entry.deps.length === 0) return false;
+  for (const dep of entry.deps) {
+    let st;
+    try {
+      st = fs.statSync(dep.fileAbs);
+    } catch {
+      return false;
+    }
+    if (st.mtimeMs !== dep.mtimeMs || st.size !== dep.size) {
+      return false;
+    }
+  }
+  return true;
+}
 
 function buildHostBootstrapScript(bundleSource, bootOptions = {}) {
   const serialized = JSON.stringify(bootOptions);
@@ -35,16 +53,35 @@ function resolveLocalModuleFile(fromFile, reqSpec, pluginRoot) {
 function bundlePluginRendererSource(rendererPath, pluginRoot = path.dirname(path.dirname(rendererPath))) {
   const entryAbs = path.resolve(rendererPath);
   const rootAbs = path.resolve(pluginRoot);
+  const cacheKey = `${entryAbs}\0${rootAbs}`;
+  const cached = pluginRendererBundleCache.get(cacheKey);
+  if (cached && isBundleCacheFresh(cached)) {
+    return cached.source;
+  }
+
+  const entryStat = fs.statSync(entryAbs);
   const entrySrc = fs.readFileSync(entryAbs, 'utf8');
   if (!/require\(\s*['"]\.\.?\/[^'"]+['"]\s*\)/.test(entrySrc)) {
+    if (pluginRendererBundleCache.size >= 200) pluginRendererBundleCache.clear();
+    pluginRendererBundleCache.set(cacheKey, {
+      deps: [{ fileAbs: entryAbs, mtimeMs: entryStat.mtimeMs, size: entryStat.size }],
+      source: entrySrc
+    });
     return entrySrc;
   }
 
   const modules = new Map();
+  const deps = [];
+  const visitedFiles = new Set();
   const visit = (fileAbs) => {
     const relKey = './' + path.relative(rootAbs, fileAbs).replace(/\\/g, '/');
     if (modules.has(relKey)) return;
-    const raw = fs.readFileSync(fileAbs, 'utf8');
+    if (!visitedFiles.has(fileAbs)) {
+      visitedFiles.add(fileAbs);
+      const st = fileAbs === entryAbs ? entryStat : fs.statSync(fileAbs);
+      deps.push({ fileAbs, mtimeMs: st.mtimeMs, size: st.size });
+    }
+    const raw = fileAbs === entryAbs ? entrySrc : fs.readFileSync(fileAbs, 'utf8');
     if (fileAbs.endsWith('.json')) {
       modules.set(relKey, { isJson: true, code: raw, map: {} });
       return;
@@ -80,7 +117,7 @@ function bundlePluginRendererSource(rendererPath, pluginRoot = path.dirname(path
     }
   }
 
-  return `(function(){
+  const bundled = `(function(){
   var __mods = { ${factories.join(',\n')} };
   var __cache = {};
   function __req(id) {
@@ -98,6 +135,9 @@ function bundlePluginRendererSource(rendererPath, pluginRoot = path.dirname(path
   }
   module.exports = __req(${JSON.stringify(entryKey)});
 })();`;
+  if (pluginRendererBundleCache.size >= 200) pluginRendererBundleCache.clear();
+  pluginRendererBundleCache.set(cacheKey, { deps, source: bundled });
+  return bundled;
 }
 
 function buildMainWorldPluginScript(pluginId, rendererSource, options = {}) {
@@ -226,27 +266,99 @@ function queryAnchorAll(anchorName) {
   return [];
 }
 
+var anchorSubs = new Set();
+var sharedAnchorObserver = null;
+var anchorFlushRafPending = false;
+var anchorFlushThrottleTimer = null;
+var lastAnchorFlushAt = 0;
+var ANCHOR_OBSERVER_THROTTLE_MS = 100;
+
+function flushAnchorSubs() {
+  anchorFlushRafPending = false;
+  if (disposed || anchorSubs.size === 0) return;
+  lastAnchorFlushAt = Date.now();
+  anchorSubs.forEach(function(sub) {
+    if (sub.disposed || disposed) return;
+    var nextHit = queryAnchor(sub.anchorName);
+    if (nextHit !== sub.lastHit) {
+      sub.lastHit = nextHit;
+      if (typeof sub.fn === 'function') {
+        try { sub.fn(nextHit); } catch {}
+      }
+    }
+  });
+}
+
+function scheduleAnchorFlush() {
+  if (disposed || anchorSubs.size === 0) return;
+  if (anchorFlushRafPending || anchorFlushThrottleTimer !== null) return;
+  var triggerRaf = function() {
+    if (disposed || anchorSubs.size === 0 || anchorFlushRafPending) return;
+    anchorFlushRafPending = true;
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(flushAnchorSubs);
+    } else {
+      var timerRec = { kind: 'timeout', id: null };
+      timerRec.id = setTimeout(function() {
+        localTimers.delete(timerRec);
+        flushAnchorSubs();
+      }, 16);
+      localTimers.add(timerRec);
+    }
+  };
+  var elapsed = Date.now() - lastAnchorFlushAt;
+  if (elapsed >= ANCHOR_OBSERVER_THROTTLE_MS) {
+    triggerRaf();
+  } else {
+    var waitMs = Math.max(16, ANCHOR_OBSERVER_THROTTLE_MS - elapsed);
+    var throttleRec = { kind: 'timeout', id: null };
+    throttleRec.id = setTimeout(function() {
+      anchorFlushThrottleTimer = null;
+      localTimers.delete(throttleRec);
+      triggerRaf();
+    }, waitMs);
+    anchorFlushThrottleTimer = throttleRec;
+    localTimers.add(throttleRec);
+  }
+}
+
+function ensureSharedAnchorObserver() {
+  if (sharedAnchorObserver || typeof MutationObserver !== 'function' || !doc || !doc.documentElement) return;
+  sharedAnchorObserver = new MutationObserver(function() {
+    scheduleAnchorFlush();
+  });
+  try { sharedAnchorObserver.observe(doc.documentElement, { childList: true, subtree: true }); } catch {}
+  localObservers.add(sharedAnchorObserver);
+}
+
+function teardownSharedAnchorObserver() {
+  if (anchorFlushThrottleTimer !== null) {
+    clearTimeout(anchorFlushThrottleTimer.id);
+    localTimers.delete(anchorFlushThrottleTimer);
+    anchorFlushThrottleTimer = null;
+  }
+  anchorFlushRafPending = false;
+  if (sharedAnchorObserver) {
+    try { sharedAnchorObserver.disconnect(); } catch {}
+    localObservers.delete(sharedAnchorObserver);
+    sharedAnchorObserver = null;
+  }
+}
+
 function observeAnchor(anchorName, fn) {
   var lastHit = queryAnchor(anchorName);
   if (lastHit && typeof fn === 'function') {
     try { fn(lastHit); } catch {}
   }
-  var observer = null;
-  if (typeof MutationObserver === 'function' && doc && doc.documentElement) {
-    observer = new MutationObserver(function() {
-      var nextHit = queryAnchor(anchorName);
-      if (nextHit !== lastHit) {
-        lastHit = nextHit;
-        try { fn(nextHit); } catch {}
-      }
-    });
-    try { observer.observe(doc.documentElement, { childList: true, subtree: true }); } catch {}
-    localObservers.add(observer);
-  }
+  var sub = { anchorName: anchorName, fn: fn, lastHit: lastHit, disposed: false };
+  anchorSubs.add(sub);
+  ensureSharedAnchorObserver();
   return function() {
-    if (observer) {
-      try { observer.disconnect(); } catch {}
-      localObservers.delete(observer);
+    if (sub.disposed) return;
+    sub.disposed = true;
+    anchorSubs.delete(sub);
+    if (anchorSubs.size === 0) {
+      teardownSharedAnchorObserver();
     }
   };
 }
@@ -470,6 +582,9 @@ var hostDom = {
   getSidebarRows: function() {
     return queryAnchorAll('sidebar.conversationRows');
   },
+  navigatePath: function(targetPath) {
+    return sendToMain({ action: 'hostDom.navigatePath', path: String(targetPath || '') });
+  },
   isAssistantBusy: function() {
     var cancelBtn = doc && typeof doc.querySelector === 'function'
       ? doc.querySelector('.surface-composer [data-testid="input-cancel-button"], [data-testid="input-cancel-button"]')
@@ -492,7 +607,8 @@ var hostDom = {
 
     var seq = ++sendTextSeq;
     var trimmed = raw.trim();
-    var slashMatch = trimmed.match(/^\\/([a-zA-Z0-9][a-zA-Z0-9_-]*)$/);
+    var slashMatch = trimmed.match(/^\\/([a-zA-Z0-9][a-zA-Z0-9_.:-]*)(?:\\s+([\\s\\S]*))?$/);
+    var restText = slashMatch ? String(slashMatch[2] || '').trim() : '';
     var insertStr = slashMatch ? ('/' + slashMatch[1]) : raw;
 
     function readNormalizedEditorText(ed) {
@@ -551,33 +667,114 @@ var hostDom = {
       return false;
     }
 
+    function isOptionVisible(opt) {
+      var cur = opt;
+      while (cur && cur !== doc.body && cur !== doc.documentElement) {
+        if (cur.hidden === true) return false;
+        if (cur.getAttribute && cur.getAttribute('aria-hidden') === 'true') return false;
+        if (cur.getAttribute && cur.getAttribute('hidden') !== null && cur.getAttribute('hidden') !== undefined) return false;
+        if (cur.style && (cur.style.display === 'none' || cur.style.visibility === 'hidden')) return false;
+        cur = cur.parentElement || cur.parentNode || null;
+      }
+      if (opt.closest && opt.closest('#agy-daddy-host, #agy-native-settings-mount, #agy-quick-capsule-bar, [data-agy-surface], [hidden], [aria-hidden="true"]')) {
+        return false;
+      }
+      return true;
+    }
+
+    function extractNonSvgText(el) {
+      if (!el) return '';
+      var chNodes = Array.prototype.slice.call(el.childNodes || []);
+      var elKids = Array.prototype.slice.call(el.children || []);
+      var hasSvgChild = elKids.some(function(ch) {
+        return String((ch && (ch.tagName || ch.nodeName)) || '').toUpperCase() === 'SVG';
+      });
+      if (!hasSvgChild && elKids.length === 0) {
+        return String(el.textContent || '');
+      }
+      if (chNodes.length > 0) {
+        var out = '';
+        for (var i = 0; i < chNodes.length; i++) {
+          var ch = chNodes[i];
+          if (!ch) continue;
+          if (ch.nodeType === 3) {
+            out += String(ch.nodeValue || '');
+          } else {
+            var tag = String(ch.tagName || ch.nodeName || '').toUpperCase();
+            if (tag === 'SVG') continue;
+            out += extractNonSvgText(ch);
+          }
+        }
+        if (out) return out;
+      }
+      return String(el.textContent || '');
+    }
+
     function findSlashOption(cmdName) {
-      var lower = String(cmdName || '').trim().toLowerCase();
+      var lower = String(cmdName || '').trim().replace(/^\\/+/, '').toLowerCase();
       if (!lower || typeof doc.querySelectorAll !== 'function') return null;
       var withSlash = '/' + lower;
       var escaped = lower.replace(/[.*+?^$\{}()|[\\]\\\\]/g, '\\\\$&');
-      var boundaryRe = new RegExp('^\\\\/?' + escaped + '(?:$|\\\\s|[\\\\u4e00-\\\\u9fff])', 'i');
+      var prefixRe = new RegExp('^(\\\\/?' + escaped + ')', 'i');
+      var matchesExact = function(rawVal) {
+        var norm = String(rawVal || '').trim().toLowerCase();
+        return norm === lower || norm === withSlash;
+      };
+      var matchesBoundaryPrefix = function(rawText) {
+        var full = String(rawText || '').replace(/\\s+/g, ' ').trim();
+        if (!full) return false;
+        var m = full.match(prefixRe);
+        if (!m) return false;
+        var matchedSlice = m[1].replace(/^\\//, '');
+        var nextCh = full.slice(m[0].length, m[0].length + 1);
+        if (!nextCh) return true;
+        if (/[\\s:\\-—·(（\\/\\u4e00-\\u9fff]/.test(nextCh)) return true;
+        if (/[A-Z]/.test(nextCh) && /[a-z]/.test(matchedSlice)) return true;
+        return false;
+      };
+
       var opts = Array.prototype.slice.call(doc.querySelectorAll('[role="listbox"] [role="option"], [role="menu"] [role="menuitem"], [role="option"]') || []).filter(function(opt) {
-        if (!opt) return false;
-        if (opt.hidden === true || (opt.getAttribute && opt.getAttribute('aria-hidden') === 'true')) return false;
-        if (opt.closest && opt.closest('#agy-daddy-host, [data-agy-surface]')) return false;
-        return true;
+        return Boolean(opt && isOptionVisible(opt));
       });
+
+      var attrs = ['data-command', 'data-slash-command', 'data-value', 'data-agy-orig-text'];
       for (var i = 0; i < opts.length; i++) {
         var opt = opts[i];
-        var cmdAttr = String((opt.getAttribute && (opt.getAttribute('data-command') || opt.getAttribute('data-slash-command') || opt.getAttribute('data-value'))) || '').trim().toLowerCase();
-        if (cmdAttr && (cmdAttr === lower || cmdAttr === withSlash)) return opt;
-        var leaves = Array.prototype.slice.call((opt.querySelectorAll && opt.querySelectorAll('span, div, code, strong, p')) || []);
-        for (var j = 0; j < leaves.length; j++) {
-          var leaf = leaves[j];
-          if (leaf.children && leaf.children.length > 0) continue;
-          var txt = String(leaf.textContent || '').trim().toLowerCase();
-          if (txt === lower || txt === withSlash) return opt;
+        var nodes = [opt].concat(Array.prototype.slice.call((opt.querySelectorAll && opt.querySelectorAll('*')) || []));
+        for (var j = 0; j < nodes.length; j++) {
+          var node = nodes[j];
+          if (!node || typeof node.getAttribute !== 'function') continue;
+          for (var a = 0; a < attrs.length; a++) {
+            if (matchesExact(node.getAttribute(attrs[a]))) return opt;
+          }
         }
       }
+
+      for (var p = 0; p < opts.length; p++) {
+        var pOpt = opts[p];
+        var candidates = [pOpt].concat(Array.prototype.slice.call((pOpt.querySelectorAll && pOpt.querySelectorAll('span, div, code, strong, p, button, li, a')) || []));
+        for (var c = 0; c < candidates.length; c++) {
+          var el = candidates[c];
+          var elKids = Array.prototype.slice.call(el.children || []);
+          var nonSvgKids = elKids.filter(function(ch) {
+            return String((ch && (ch.tagName || ch.nodeName)) || '').toUpperCase() !== 'SVG';
+          });
+          if (nonSvgKids.length === 0) {
+            if (matchesExact(extractNonSvgText(el))) return pOpt;
+          } else if (nonSvgKids.length <= 2 && nonSvgKids.every(function(ch) { return !ch.children || ch.children.length === 0; })) {
+            if (extractNonSvgText(el).trim().toLowerCase() === withSlash) return pOpt;
+          }
+        }
+      }
+
       for (var k = 0; k < opts.length; k++) {
-        var full = String(opts[k].textContent || '').replace(/\\s+/g, ' ').trim();
-        if (boundaryRe.test(full)) return opts[k];
+        var kOpt = opts[k];
+        if (matchesBoundaryPrefix(kOpt.textContent)) return kOpt;
+        var origNodes = Array.prototype.slice.call((kOpt.querySelectorAll && kOpt.querySelectorAll('[data-agy-orig-text]')) || []);
+        for (var o = 0; o < origNodes.length; o++) {
+          if (matchesBoundaryPrefix(origNodes[o].getAttribute && origNodes[o].getAttribute('data-agy-orig-text'))) return kOpt;
+        }
+        if (matchesBoundaryPrefix(kOpt.getAttribute && kOpt.getAttribute('data-agy-orig-text'))) return kOpt;
       }
       return null;
     }
@@ -623,14 +820,34 @@ var hostDom = {
             } catch {}
             target.click && target.click();
             trackTimeout(function() {
+              if (restText) {
+                try {
+                  editor.focus && editor.focus();
+                  var sel = typeof globalThis.getSelection === 'function' ? globalThis.getSelection() : null;
+                  if (sel && typeof doc.createRange === 'function') {
+                    var r = doc.createRange();
+                    r.selectNodeContents(editor);
+                    r.collapse(false);
+                    sel.removeAllRanges();
+                    sel.addRange(r);
+                  }
+                  var curText = readNormalizedEditorText(editor);
+                  var prefix = (curText && !/[ \\t]$/.test(curText)) ? ' ' : '';
+                  insertTextSafely(editor, prefix + restText);
+                } catch {}
+              }
               clickSendIfReady();
             }, 40);
             return;
           }
-          if (attempt++ < 6) {
+          if (attempt++ < 18) {
             trackTimeout(pollSlash, 35);
-          } else {
-            clickSendIfReady();
+          } else if (restText) {
+            try {
+              var curText2 = readNormalizedEditorText(editor);
+              var prefix2 = (curText2 && !/[ \\t]$/.test(curText2)) ? ' ' : '';
+              insertTextSafely(editor, prefix2 + restText);
+            } catch {}
           }
         };
         pollSlash();
@@ -710,7 +927,8 @@ var ctx = {
           title: typeof def.title === 'string' ? def.title : undefined,
           badge: def.badge !== undefined ? def.badge : null,
           tone: def.tone || null,
-          accentColor: def.accentColor || null
+          accentColor: def.accentColor || null,
+          effect: typeof def.effect === 'string' ? def.effect : null
         }
       }).then(function(res) {
         if (!disposed && typeof def.render === 'function' && res && res.slotSelector) {
@@ -745,6 +963,7 @@ var ctx = {
       if (p.badge !== undefined) cleanPatch.badge = p.badge;
       if (p.tone !== undefined) cleanPatch.tone = p.tone;
       if (p.accentColor !== undefined) cleanPatch.accentColor = p.accentColor;
+      if (p.effect !== undefined) cleanPatch.effect = p.effect;
       if (p.order !== undefined) cleanPatch.order = p.order;
       return sendToMain({
         action: 'topbar.updateUnit',
@@ -931,17 +1150,47 @@ var ctx = {
     }
   },
   schedule: {
-    every: function(ms, fn) {
+    every: function(ms, fn, opts) {
       var intervalMs = Math.max(50, Number(ms) || 1000);
-      var id = setInterval(function() {
-        if (disposed) return;
-        if (doc && doc.hidden && intervalMs < 2000) return;
+      var runInBackground = Boolean(opts && opts.runInBackground === true);
+      var skippedWhileHidden = false;
+      var active = true;
+      var invoke = function() {
+        if (!active || disposed) return;
         try { fn(); } catch {}
+      };
+      var id = setInterval(function() {
+        if (!active || disposed) return;
+        if (!runInBackground && doc && doc.hidden === true) {
+          skippedWhileHidden = true;
+          return;
+        }
+        skippedWhileHidden = false;
+        invoke();
       }, intervalMs);
-      var rec = { kind: 'interval', id: id };
+      var onVisibilityChange = function() {
+        if (!active || disposed) return;
+        if (skippedWhileHidden && (!doc || doc.hidden !== true)) {
+          skippedWhileHidden = false;
+          invoke();
+        }
+      };
+      if (!runInBackground && doc && typeof doc.addEventListener === 'function') {
+        doc.addEventListener('visibilitychange', onVisibilityChange);
+      }
+      var cleanup = function() {
+        if (!active) return;
+        active = false;
+        skippedWhileHidden = false;
+        clearInterval(id);
+        if (!runInBackground && doc && typeof doc.removeEventListener === 'function') {
+          try { doc.removeEventListener('visibilitychange', onVisibilityChange); } catch {}
+        }
+      };
+      var rec = { kind: 'interval', id: id, cleanup: cleanup };
       localTimers.add(rec);
       return function() {
-        clearInterval(id);
+        cleanup();
         localTimers.delete(rec);
       };
     },
@@ -1148,9 +1397,16 @@ globalThis.__agyIsolatedDispose = async function() {
     } catch {}
   });
   providedSurfaces.clear();
+  anchorSubs.clear();
+  teardownSharedAnchorObserver();
   localTimers.forEach(function(t) {
-    if (t.kind === 'interval') clearInterval(t.id);
-    else clearTimeout(t.id);
+    if (typeof t.cleanup === 'function') {
+      try { t.cleanup(); } catch {}
+    } else if (t.kind === 'interval') {
+      clearInterval(t.id);
+    } else {
+      clearTimeout(t.id);
+    }
   });
   localTimers.clear();
   localObservers.forEach(function(obs) {
@@ -1258,21 +1514,32 @@ class CdpInjector extends EventEmitter {
     return buildResolvedAnchorsMap(raw, this.antigravityVersion);
   }
 
-  async refreshHealthProbes(targets = []) {
+  async refreshHealthProbes(targets = [], options = {}) {
     if (targets.length === 0) return;
-    const registry = buildResolvedAnchorsMap(this.healthAnchors, this.antigravityVersion);
-    const anchorSelectors = Object.fromEntries(Object.entries(registry.anchors).map(([name, def]) => [
-      name, def.versions[0].selectors
-    ]));
+    const force = options?.force === true;
+    let anchorSelectorsJson = null;
+    const getAnchorSelectorsJson = () => {
+      if (anchorSelectorsJson === null) {
+        const registry = buildResolvedAnchorsMap(this.healthAnchors, this.antigravityVersion);
+        const anchorSelectors = Object.fromEntries(Object.entries(registry.anchors).map(([name, def]) => [
+          name, def.versions[0].selectors
+        ]));
+        anchorSelectorsJson = JSON.stringify(anchorSelectors);
+      }
+      return anchorSelectorsJson;
+    };
     const probes = targets.map(async (target) => {
       const session = this.sessions.get(target.id || target.webSocketDebuggerUrl);
       if (!session?.readyForNavEvents || session.closed || session.reinjectInFlight ||
           session.target.webSocketDebuggerUrl !== target.webSocketDebuggerUrl) return;
+      if (!force && session.runtimeHealthReport && (Date.now() - session.runtimeHealthReport.at <= 15000)) {
+        return;
+      }
       const reportId = session.xworldNonce;
       const result = await session.client.evaluate(`(() => {
         const host = globalThis.__AGYDaddyHost;
         if (!host || !document.body) return null;
-        const items = Object.entries(${JSON.stringify(anchorSelectors)}).map(([name, selectors]) => {
+        const items = Object.entries(${getAnchorSelectorsJson()}).map(([name, selectors]) => {
           const matchedSelector = selectors.find((selector) => {
             try {
               return Array.from(document.querySelectorAll(selector)).some((el) =>
@@ -1292,10 +1559,26 @@ class CdpInjector extends EventEmitter {
   }
 
   readHostBundleSource() {
-    if (!fs.existsSync(this.hostBundlePath)) {
+    const absPath = path.resolve(this.hostBundlePath);
+    let stat;
+    try {
+      stat = fs.statSync(absPath);
+    } catch {
+      hostBundleSourceCache.delete(absPath);
       throw new Error(`Missing host renderer bundle at ${this.hostBundlePath}; run npm run build:renderer first`);
     }
-    return fs.readFileSync(this.hostBundlePath, 'utf8');
+    const cached = hostBundleSourceCache.get(absPath);
+    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+      return cached.source;
+    }
+    const source = fs.readFileSync(absPath, 'utf8');
+    if (hostBundleSourceCache.size >= 32) hostBundleSourceCache.clear();
+    hostBundleSourceCache.set(absPath, {
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      source
+    });
+    return source;
   }
 
   async injectHostShell(session, extraBootOptions = {}) {

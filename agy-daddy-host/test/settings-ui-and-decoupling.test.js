@@ -3882,21 +3882,22 @@ test('插件详情页与插件市场返回栏作为 .ag-sv-body 直接子节点�
   try {
     await host.mountPlugin('demo.sticky', { mount() {} });
 
-    // 1. 插件详情页：.ag-sv-breadcrumb 直接挂载在 #agy-settings-body 下，位于 #agy-plugin-detail-header 之外
+    // 1. 插件详情页：.ag-sv-breadcrumb 挂载在吸顶槽 #agy-settings-sticky-inner 下，位于 #agy-settings-body 之外
     await host.openSettings({ tab: 'plugins', pluginId: 'demo.sticky' });
     const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
     const bodyEl = shadow.querySelector('#agy-settings-body');
+    const stickyInner = shadow.querySelector('#agy-settings-sticky-inner');
     const detailHeader = shadow.querySelector('#agy-plugin-detail-header');
     const detailBackBtn = shadow.querySelector('#agy-detail-back-btn');
     const detailCrumb = detailBackBtn?.parentElement;
-    assert.ok(bodyEl && detailHeader && detailBackBtn && detailCrumb);
+    assert.ok(bodyEl && stickyInner && detailHeader && detailBackBtn && detailCrumb);
     assert.equal(detailCrumb.className, 'ag-sv-breadcrumb');
-    assert.equal(detailCrumb.parentElement, bodyEl);
-    assert.notEqual(detailCrumb.parentElement, detailHeader);
-    assert.equal(bodyEl.children[0], detailCrumb);
-    assert.equal(bodyEl.children[1], detailHeader);
+    assert.equal(detailCrumb.parentElement?.id, 'agy-settings-sticky-inner');
+    assert.notEqual(detailCrumb.parentElement?.id, 'agy-settings-body');
+    assert.notEqual(detailCrumb.parentElement?.id, 'agy-plugin-detail-header');
+    assert.equal(bodyEl.children[0]?.id, 'agy-plugin-detail-header');
 
-    // 2. 插件市场页：点击返回插件列表后，进入市场页时 .ag-sv-breadcrumb 同样直接挂载在 #agy-settings-body 下
+    // 2. 插件市场页：点击返回插件列表后，进入市场页时 .ag-sv-breadcrumb 同样挂载在 #agy-settings-sticky-inner 下
     detailBackBtn.click();
     const marketBtn = shadow.querySelector('#agy-open-marketplace-btn');
     if (marketBtn) {
@@ -3906,17 +3907,17 @@ test('插件详情页与插件市场返回栏作为 .ag-sv-body 直接子节点�
       const marketCrumb = marketBackBtn?.parentElement;
       assert.ok(marketHeader && marketBackBtn && marketCrumb);
       assert.equal(marketCrumb.className, 'ag-sv-breadcrumb');
-      assert.equal(marketCrumb.parentElement, bodyEl);
-      assert.notEqual(marketCrumb.parentElement, marketHeader);
+      assert.equal(marketCrumb.parentElement?.id, 'agy-settings-sticky-inner');
+      assert.notEqual(marketCrumb.parentElement?.id, 'agy-marketplace-header');
     }
 
-    // 3. 样式表包含 position: sticky; top: 0; 与不透明背景
+    // 3. 样式表包含固定不滚动吸顶头部 .ag-sv-sticky-header（flex-shrink: 0; z-index: 20; 不透明背景）
     const stylesCss = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'styles.css'), 'utf8');
-    const breadcrumbMatch = stylesCss.match(/\.ag-sv-breadcrumb\s*\{[^}]*\}/);
-    assert.ok(breadcrumbMatch, 'missing .ag-sv-breadcrumb rule in styles.css');
-    assert.match(breadcrumbMatch[0], /position:\s*sticky\b/);
-    assert.match(breadcrumbMatch[0], /top:\s*0\b/);
-    assert.match(breadcrumbMatch[0], /background:\s*var\(--ag-bg-panel\)/);
+    const stickyHeaderMatch = stylesCss.match(/\.ag-sv-sticky-header\s*\{[^}]*\}/);
+    assert.ok(stickyHeaderMatch, 'missing .ag-sv-sticky-header rule in styles.css');
+    assert.match(stickyHeaderMatch[0], /flex-shrink:\s*0\b/);
+    assert.match(stickyHeaderMatch[0], /z-index:\s*20\b/);
+    assert.match(stickyHeaderMatch[0], /background:\s*var\(--ag-bg-panel\)/);
   } finally {
     await host.dispose();
   }

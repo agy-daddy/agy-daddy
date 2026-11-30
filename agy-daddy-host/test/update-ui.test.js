@@ -166,6 +166,13 @@ test('desktop update UI loads status, enforces immediate loading state, and hand
       },
       recentHistory: [
         {
+          targetId: 'host',
+          fromVersion: '1.1.0',
+          toVersion: '1.1.1',
+          outcome: 'succeeded',
+          errorCode: null
+        },
+        {
           targetId: 'agy-daddy.quota',
           fromVersion: '1.1.0',
           toVersion: '1.1.1',
@@ -239,6 +246,8 @@ test('desktop update UI loads status, enforces immediate loading state, and hand
     assert.ok(shadow.querySelector('#agy-wrapper-update-notice'));
     const historyList = shadow.querySelector('#agy-update-history-list');
     assert.ok(historyList);
+    assert.match(historyList.textContent, /host/);
+    assert.doesNotMatch(historyList.textContent, /agy-daddy\.quota/);
     assert.match(historyList.textContent, /成功/);
     assert.doesNotMatch(historyList.textContent, /\bsucceeded\b/);
 
@@ -255,7 +264,7 @@ test('desktop update UI loads status, enforces immediate loading state, and hand
     checkBtnWhileBusy.click();
     const checkCalls = calls.filter((c) => c.path === '/host/updates/check');
     assert.equal(checkCalls.length, 1);
-    assert.deepEqual(checkCalls[0].body.targets, ['host', 'registry']);
+    assert.deepEqual(checkCalls[0].body.targets, ['host']);
 
     checkDeferred.resolve({
       ok: true,
@@ -557,7 +566,7 @@ test('desktop host update check ignores plugin updates in toast and renders time
     assert.match(shadow.querySelector('#agy-manage-toast').textContent, /正在检查底座更新/);
     const checkCalls = calls.filter((c) => c.path === '/host/updates/check');
     assert.equal(checkCalls.length, 1);
-    assert.deepEqual(checkCalls[0].body.targets, ['host', 'registry']);
+    assert.deepEqual(checkCalls[0].body.targets, ['host']);
 
     checkDeferred.resolve({
       ok: true,

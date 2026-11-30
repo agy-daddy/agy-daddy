@@ -332,6 +332,7 @@
     const {
       doc,
       body,
+      breadcrumbContainer = null,
       sources = [],
       loading = false,
       syncingAll = false,
@@ -358,7 +359,11 @@
     backBtn.appendChild(backLbl);
     backBtn.addEventListener('click', () => handlers.onBack?.());
     crumb.appendChild(backBtn);
-    view.appendChild(crumb);
+    if (breadcrumbContainer && typeof breadcrumbContainer.appendChild === 'function') {
+      breadcrumbContainer.appendChild(crumb);
+    } else {
+      view.appendChild(crumb);
+    }
 
     const heroWrap = doc.createElement('div');
     heroWrap.className = 'ag-sv-detail-hero';

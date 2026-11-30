@@ -248,6 +248,13 @@ function validateSettingsSchema(schema) {
       if (field.optionsCommand !== undefined && (typeof field.optionsCommand !== 'string' || !/^[a-zA-Z0-9_.:-]+$/.test(field.optionsCommand))) {
         errors.push(`invalid optionsCommand for ${field.key}: ${String(field.optionsCommand)}`);
       }
+      if (field.control !== undefined) {
+        if (field.control !== 'select' && field.control !== 'switch') {
+          errors.push(`control for enum field ${field.key} must be 'select' or 'switch'`);
+        } else if (field.control === 'switch' && (hasOptionsCmd || !Array.isArray(field.options) || field.options.length !== 2)) {
+          errors.push(`enum field ${field.key} with control="switch" must declare exactly 2 static options`);
+        }
+      }
     }
     if (field.type === 'string') {
       if (field.options !== undefined) {

@@ -338,6 +338,7 @@ export interface AgyRendererContext {
     getComposer(): HTMLElement | null;
     getScrollViewport(): HTMLElement | null;
     getSidebarRows(): HTMLElement[];
+    navigatePath?(path: string): { ok: boolean; path?: string; error?: string } | Promise<{ ok: boolean; path?: string; error?: string }>;
     isAssistantBusy(): boolean;
     sendText(text: string): boolean;
   };
@@ -366,6 +367,7 @@ export interface AgyRendererContext {
       badge?: string;
       tone?: string;
       accentColor?: string;
+      effect?: string | null;
       render?: (node: HTMLElement) => void;
       onClick?: () => void;
     }): () => void;
@@ -383,6 +385,7 @@ export interface AgyRendererContext {
       badge?: string;
       tone?: string;
       accentColor?: string;
+      effect?: string | null;
       order?: number;
       render?: (node: HTMLElement) => void;
       onClick?: () => void;

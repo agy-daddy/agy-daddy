@@ -75,9 +75,13 @@ test('validateReleaseConsistency passes on current monorepo packages and catches
   const packages = listPublishablePackages(ROOT_DIR);
   assert.equal(packages.length, 17);
 
-  const okRes = validateReleaseConsistency({ rootDir: ROOT_DIR, packages, expectedVersion: packages[0].version });
+  const okRes = validateReleaseConsistency({ rootDir: ROOT_DIR, packages });
   assert.equal(okRes.ok, true);
   assert.equal(okRes.checked.length, 17);
+
+  const exactRes = validateReleaseConsistency({ rootDir: ROOT_DIR, packages: [packages[0]], expectedVersion: packages[0].version });
+  assert.equal(exactRes.ok, true);
+  assert.equal(exactRes.checked.length, 1);
 
   const driftRes = validateReleaseConsistency({ rootDir: ROOT_DIR, packages, expectedVersion: '9.9.9' });
   assert.equal(driftRes.ok, false);

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "organization": "agy-daddy",
-  "updatedAt": "2026-11-30T02:04:17Z",
+  "updatedAt": "2026-11-30T02:38:07Z",
   "plugins": [
     {
       "id": "agy-daddy.proxy",
@@ -20,12 +20,12 @@
       "shortName": "zh-cn",
       "layer": 1,
       "trustLevel": "T0",
-      "version": "1.1.5",
+      "version": "1.1.6",
       "npmPackage": "@agy-daddy/plugin-zh-cn",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-zh-cn",
       "localRepo": "agy-daddy-plugin-zh-cn",
-      "manifestSha512": "sha512-sRmxEsvJb0cF2iNFQZo6qy+7hLvD5o5ZXX8QpskDDZXOUYJGZFk9Tq0Q1yi0cO/hiTAV+1+Vyu/hKbPRDCtWYA=="
+      "manifestSha512": "sha512-jRqTzCJ33c4bfuji8n0YCmnIZXqBJysNikyBAcId97XtSDu7rRnJjyrL4Rmrm1nWSmAYvLbh1FuQyNKkpU7grQ=="
     },
     {
       "id": "agy-daddy.cli",

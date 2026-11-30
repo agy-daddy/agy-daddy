@@ -11,6 +11,7 @@ const HOST_ROOT = process.env.AGY_DADDY_HOST_DIR
   : path.resolve(PLUGIN_ROOT, '..', 'agy-daddy-host');
 
 const { createMockHostHarness, createMockElement } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
+const { PluginDataStore } = require(path.join(HOST_ROOT, 'src', 'core', 'storage'));
 const {
   DEFAULT_LANG,
   SUPPORTED_LANGUAGES,
@@ -21,6 +22,8 @@ const {
   getLanguageMeta,
   getLanguageDictionary,
   getDictionaryStats,
+  isModelOptionLabel,
+  isEnglishLabelPreserved,
   parseCustomRules,
   translateText
 } = require('../src/dictionary');
@@ -736,6 +739,188 @@ test('HUB-299 回归：品牌标题多层级、模型与权限选项上下文、
 
     await harness.unloadPlugin('agy-daddy.zh-cn');
     assert.equal(dynTitle.textContent, 'Fix sidebar translation sync');
+    harness.assertCleanDispose('agy-daddy.zh-cn');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('回归：englishLabels=true 时模型/权限/Orchestrator/编辑器文本不得透传远程翻译或被自定义会话标题误伤', async () => {
+  for (const label of [
+    'Gemini 4 Neon High',
+    'Gemini 4 Neon (High)',
+    'Gemini 4 Neon',
+    'Gemini 4 Hydrogen',
+    'Gemini 4 Carbon',
+    'GPT-OSS 120B (Medium)',
+    'GPT-4o',
+    'o3-mini',
+    'Orchestrator',
+    'Orchestrator (Carbon)',
+    'Orchestrator Gemini 4 Neon High',
+    'Orchestrator · Gemini 4 Neon (High)'
+  ]) {
+    assert.equal(isModelOptionLabel(label), true, `expected model label: ${label}`);
+    assert.equal(isEnglishLabelPreserved(label, { englishLabels: true }), true, `expected preserved: ${label}`);
+  }
+
+  for (const label of ['Turbo', 'Always Deny', 'Always Require Approval', 'Always Run']) {
+    assert.equal(isEnglishLabelPreserved(label, { englishLabels: true }), true, `expected preset preserved: ${label}`);
+  }
+
+  for (const nonModel of [
+    'Gemini Models',
+    'Gemini Live',
+    'Claude and GPT models',
+    'Orchestrator Settings',
+    'Orchestrator Model'
+  ]) {
+    assert.equal(isModelOptionLabel(nonModel), false, `expected non-model phrase: ${nonModel}`);
+  }
+
+  const fetchCalls = [];
+  const mockFetch = async (url) => {
+    fetchCalls.push(String(url));
+    const m = String(url).match(/[?&]q=([^&]+)/);
+    const q = m ? decodeURIComponent(m[1]) : '';
+    return {
+      ok: true,
+      status: 200,
+      json: async () => [[[`[译] ${q}`, q]]]
+    };
+  };
+
+  const harness = createMockHostHarness({
+    seedAnchors: [{ tag: 'div', attr: 'data-testid', val: 'conversation-row-sidebar' }],
+    fetch: mockFetch
+  });
+
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port, hostToken: harness.bridge.hostToken });
+
+    // 预置被污染的远程翻译缓存与自定义会话标题，验证重启/挂载后仍被拦截且仅作用于真实标题
+    const store = new PluginDataStore('agy-daddy.zh-cn', { stateDir: harness.stateDir });
+    store.writeJson('zh-translation-cache.json', {
+      'zh::Turbo': '涡轮',
+      'zh::Orchestrator': '协调者',
+      'zh::Gemini 4 Neon High': '双子座 4 霓虹高'
+    });
+    store.writeJson('custom-conversation-titles.json', {
+      'conv-main-1': '我的会话'
+    });
+
+    const convPane = createMockElement('div', harness.mockDoc);
+    convPane.setAttribute('data-conversation-id', 'conv-main-1');
+
+    const realTitle = createMockElement('span', harness.mockDoc);
+    realTitle.setAttribute('data-testid', 'conversation-title');
+    realTitle.textContent = 'Fix model translation leak';
+    convPane.appendChild(realTitle);
+
+    const composer = createMockElement('div', harness.mockDoc);
+    composer.className = 'surface-composer';
+
+    const lexicalEditor = createMockElement('div', harness.mockDoc);
+    lexicalEditor.setAttribute('data-lexical-editor', 'true');
+    lexicalEditor.setAttribute('contenteditable', 'true');
+    lexicalEditor.setAttribute('aria-placeholder', 'Ask anything');
+    const imeSpan = createMockElement('span', harness.mockDoc);
+    imeSpan.textContent = 'jia';
+    lexicalEditor.appendChild(imeSpan);
+    composer.appendChild(lexicalEditor);
+
+    const modelBtn = createMockElement('button', harness.mockDoc);
+    modelBtn.setAttribute('aria-label', 'Select model, current: Gemini 4 Neon (High)');
+    const orchSpan = createMockElement('span', harness.mockDoc);
+    orchSpan.textContent = 'Orchestrator';
+    const modelNameSpan = createMockElement('span', harness.mockDoc);
+    modelNameSpan.textContent = 'Gemini 4 Neon High';
+    const highSpan = createMockElement('span', harness.mockDoc);
+    highSpan.textContent = 'High';
+    modelBtn.appendChild(orchSpan);
+    modelBtn.appendChild(modelNameSpan);
+    modelBtn.appendChild(highSpan);
+    composer.appendChild(modelBtn);
+
+    const permBtn = createMockElement('button', harness.mockDoc);
+    permBtn.setAttribute('aria-label', 'Agent permissions preset selector, current: Turbo');
+    const turboSpan = createMockElement('span', harness.mockDoc);
+    turboSpan.textContent = 'Turbo';
+    permBtn.appendChild(turboSpan);
+    composer.appendChild(permBtn);
+
+    convPane.appendChild(composer);
+    harness.mockDoc.body.appendChild(convPane);
+
+    // 非侧边栏容器带 data-cascade-id 但内部不是会话标题
+    const nonSidebarCascade = createMockElement('div', harness.mockDoc);
+    nonSidebarCascade.setAttribute('data-cascade-id', 'conv-main-2');
+    const hydrogenBtn = createMockElement('button', harness.mockDoc);
+    const hydrogenSpan = createMockElement('span', harness.mockDoc);
+    hydrogenSpan.textContent = 'Gemini 4 Hydrogen';
+    hydrogenBtn.appendChild(hydrogenSpan);
+    nonSidebarCascade.appendChild(hydrogenBtn);
+    harness.mockDoc.body.appendChild(nonSidebarCascade);
+
+    // 侧边栏会话列表行（真实会话标题仍应远程翻译）
+    const sidebarAside = createMockElement('aside', harness.mockDoc);
+    sidebarAside.setAttribute('data-testid', 'sidebar-panel');
+    const sidebarRow = createMockElement('div', harness.mockDoc);
+    sidebarRow.setAttribute('data-testid', 'conversation-row-sidebar');
+    sidebarRow.setAttribute('data-cascade-id', 'conv-sb-1');
+    const sidebarTitle = createMockElement('span', harness.mockDoc);
+    sidebarTitle.textContent = 'Refactor sidebar sync';
+    sidebarRow.appendChild(sidebarTitle);
+    sidebarAside.appendChild(sidebarRow);
+    harness.mockDoc.body.appendChild(sidebarAside);
+
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    await harness.updatePluginSettings('agy-daddy.zh-cn', {
+      englishLabels: true,
+      translateConversationTitles: true,
+      enableRemoteThinkingTranslation: true
+    });
+
+    assert.ok(await waitUntil(() => sidebarTitle.textContent === '[译] Refactor sidebar sync'));
+    assert.ok(await waitUntil(() => realTitle.textContent === '我的会话'));
+
+    // 触发第二轮 syncDom（此时 modelBtn/permBtn 的 aria-label 已被翻译）
+    await harness.updatePluginSettings('agy-daddy.zh-cn', { brandTitle: 'translated' });
+    await new Promise((r) => setTimeout(r, 40));
+
+    assert.equal(orchSpan.textContent, 'Orchestrator');
+    assert.equal(modelNameSpan.textContent, 'Gemini 4 Neon High');
+    assert.equal(highSpan.textContent, 'High');
+    assert.equal(turboSpan.textContent, 'Turbo');
+    assert.equal(hydrogenSpan.textContent, 'Gemini 4 Hydrogen');
+    assert.equal(imeSpan.textContent, 'jia');
+    assert.equal(realTitle.textContent, '我的会话');
+    assert.equal(lexicalEditor.getAttribute('aria-placeholder'), '尽管提问');
+
+    const queriedStrings = fetchCalls.map((u) => {
+      const m = u.match(/[?&]q=([^&]+)/);
+      return m ? decodeURIComponent(m[1]) : u;
+    });
+    assert.deepEqual(queriedStrings, ['Refactor sidebar sync']);
+
+    // Node service 在命中预置污染缓存时仍必须保留英文且不触发远程翻译
+    const zhSvc = harness.bus.getServiceProxy('zh-cn');
+    for (const kept of ['Turbo', 'Orchestrator', 'Gemini 4 Neon High']) {
+      const snip = await zhSvc.translateSnippet(kept);
+      assert.equal(snip.ok, true);
+      assert.equal(snip.text, kept);
+      assert.equal(snip.source, 'english-label');
+
+      const titleRes = await zhSvc.translateConversationTitle('conv-x', kept);
+      assert.equal(titleRes.ok, true);
+      assert.equal(titleRes.title, kept);
+      assert.equal(titleRes.source, 'english-label');
+    }
+    assert.equal(fetchCalls.length, 1);
+
+    await harness.unloadPlugin('agy-daddy.zh-cn');
     harness.assertCleanDispose('agy-daddy.zh-cn');
   } finally {
     await harness.cleanup();

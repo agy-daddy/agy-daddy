@@ -174,8 +174,12 @@ const ENGLISH_LABELS_PRESET = new Set([
   'Read Only',
   'Read-Only',
   'Always Allow',
+  'Always Deny',
   'Always Ask',
-  'Sandboxed'
+  'Always Require Approval',
+  'Always Run',
+  'Sandboxed',
+  'Orchestrator'
 ].map((s) => s.toLowerCase()));
 
 // 通用词（如 Default / High / Medium / Low）仅在模型或权限选项上下文中保留英文，避免误伤对话宽度/对比度等常规设置
@@ -183,17 +187,42 @@ const ENGLISH_CONTEXT_LABELS_PRESET = new Set([
   'Default',
   'High',
   'Medium',
-  'Low'
+  'Low',
+  'XHigh',
+  'Minimal',
+  'Max',
+  'Thinking',
+  'Custom',
+  'Off'
 ].map((s) => s.toLowerCase()));
 
-const MODEL_OPTION_LABEL_RE = /^(?:Gemini|Claude|GPT|o[134])(?:\s+[\w.-]+)*(?:\s*\([^)]+\))?$/i;
-const NON_MODEL_PHRASES = new Set(['gemini models', 'gemini live']);
+const MODEL_OPTION_LABEL_RE = /^(?:(?:Orchestrator|Coordinator)(?:\s*[·:–—-]\s*|\s+))?(?:Gemini|Claude|GPT|o[134])(?:[\s.-]+[\w.+-]+)*(?:\s*\([^)]+\))?$|^Orchestrator(?:\s*\([^)]+\))?$/i;
+const NON_MODEL_PHRASES = new Set([
+  'gemini models',
+  'gemini live',
+  'claude and gpt models',
+  'claude models',
+  'gpt models',
+  'orchestrator settings',
+  'orchestrator model'
+]);
 
 function isModelOptionLabel(text) {
   const trimmed = String(text || '').trim();
   if (!trimmed || trimmed.length > 64) return false;
   if (NON_MODEL_PHRASES.has(trimmed.toLowerCase())) return false;
   return MODEL_OPTION_LABEL_RE.test(trimmed);
+}
+
+function isEnglishLabelPreserved(raw, options = {}) {
+  if (!options || !options.englishLabels) return false;
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  if (ENGLISH_LABELS_PRESET.has(lower)) return true;
+  if (options.inOptionContext && ENGLISH_CONTEXT_LABELS_PRESET.has(lower)) return true;
+  if (isModelOptionLabel(trimmed)) return true;
+  return false;
 }
 
 const BRAND_TITLE_MODES = Object.freeze({
@@ -674,7 +703,8 @@ function isProtectedPathOrCode(text, exactMap = EXACT_DICTIONARY) {
   const trimmed = String(text || '').trim();
   if (!trimmed) return true;
   if (/^(?:https?|wss?|file|mailto|data):\/\//i.test(trimmed)) return true;
-  if (/^(?:\/|~\/|\.\.?\/)[A-Za-z0-9._/@-]+$/.test(trimmed)) return true;
+  if (/^(?:\/|~\/|\.\.?\/|…\/|\.\.\.\/)[A-Za-z0-9._/@-]+$/.test(trimmed)) return true;
+  if (/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)?#\d+$/.test(trimmed)) return true;
   if (/^[A-Za-z]:\\/.test(trimmed)) return true;
   if (/^(?:git|npm|pnpm|yarn|node|python3?|bash|zsh|curl|cd|ls)\s+\S+/.test(trimmed) && !exactMap.has(trimmed)) {
     return true;
@@ -772,16 +802,8 @@ function translateText(raw, options = {}) {
   }
 
   // 3. 选项名保留英文开关（通用词仅在模型/权限选项上下文生效，不误伤常规设置项如 Default）
-  if (translated === null && options.englishLabels) {
-    if (ENGLISH_LABELS_PRESET.has(lower)) {
-      return input;
-    }
-    if (options.inOptionContext && ENGLISH_CONTEXT_LABELS_PRESET.has(lower)) {
-      return input;
-    }
-    if (isModelOptionLabel(trimmed)) {
-      return input;
-    }
+  if (translated === null && isEnglishLabelPreserved(trimmed, options)) {
+    return input;
   }
 
   // 3.5 斜杠命令上下文优先按小写命令名匹配（避免 "Plan" 误翻为计费术语 "套餐方案"）
@@ -851,6 +873,7 @@ module.exports = {
   getDictionaryStats,
   isProtectedPathOrCode,
   isModelOptionLabel,
+  isEnglishLabelPreserved,
   normalizeBrandTitleMode,
   translateBrandTitle,
   parseCustomRules,

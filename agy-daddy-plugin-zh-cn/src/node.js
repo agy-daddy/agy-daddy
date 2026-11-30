@@ -9,7 +9,9 @@ const {
   getDictionaryStats,
   normalizeBrandTitleMode,
   parseCustomRules,
-  translateText
+  translateText,
+  isEnglishLabelPreserved,
+  isProtectedPathOrCode
 } = require('./dictionary');
 const {
   THINKING_TRANSLATION_MODES,
@@ -247,11 +249,26 @@ async function activate(host, options = {}) {
       }
 
       if (targetLang !== 'en') {
+        if (isProtectedPathOrCode(raw)) {
+          return { ok: true, text: raw, source: 'protected', lang: targetLang };
+        }
+        const parsedCustomRules = parseCustomRules(customRulesRaw);
+        const rawLower = raw.toLowerCase();
+        if (isEnglishLabelPreserved(raw, {
+          englishLabels: config.englishLabels,
+          inOptionContext: Boolean(options.inOptionContext)
+        })) {
+          return { ok: true, text: raw, source: 'english-label', lang: targetLang };
+        }
+        if (parsedCustomRules.has(rawLower) && !parsedCustomRules.get(rawLower)) {
+          return { ok: true, text: raw, source: 'custom-rule', lang: targetLang };
+        }
         const dictResult = translateText(raw, {
           lang: targetLang,
           englishLabels: config.englishLabels,
           brandTitle: config.brandTitle,
-          customRules: parseCustomRules(customRulesRaw)
+          inOptionContext: Boolean(options.inOptionContext),
+          customRules: parsedCustomRules
         });
         if (dictResult !== raw) {
           return { ok: true, text: dictResult, source: 'dictionary', lang: targetLang };

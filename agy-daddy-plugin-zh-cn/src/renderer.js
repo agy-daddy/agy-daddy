@@ -8,7 +8,9 @@ const {
   normalizeBrandTitleMode,
   isProtectedPathOrCode,
   parseCustomRules,
-  translateText
+  translateText,
+  isEnglishLabelPreserved,
+  isModelOptionLabel
 } = require('./dictionary');
 const {
   THINKING_TRANSLATION_MODES,
@@ -40,12 +42,23 @@ function isProtectedContainer(el) {
   return false;
 }
 
+function isEditableElement(el) {
+  if (!el || typeof el.getAttribute !== 'function') return false;
+  const ce = el.getAttribute('contenteditable');
+  if (ce !== null && ce !== undefined) {
+    const norm = String(ce).trim().toLowerCase();
+    if (norm === '' || norm === 'true' || norm === 'plaintext-only') return true;
+  }
+  if (el.getAttribute('data-lexical-editor') === 'true') return true;
+  return false;
+}
+
 function isProtectedDomNode(el) {
   let cur = el;
   while (cur) {
     if (cur.id === 'agy-daddy-host' || cur.id === 'agy-native-settings-mount') return true;
     const tag = String(cur.tagName || cur.nodeName || '').toUpperCase();
-    if (tag === 'CODE' || tag === 'PRE' || tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SCRIPT' || tag === 'STYLE') {
+    if (tag === 'CODE' || tag === 'PRE' || tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SCRIPT' || tag === 'STYLE' || isEditableElement(cur)) {
       return true;
     }
     if (typeof cur.getAttribute === 'function' && (cur.getAttribute('data-uri') || cur.getAttribute('data-agy-no-translate') === '1')) {
@@ -85,17 +98,68 @@ function isThinkingNode(el, sourceText = '') {
   return false;
 }
 
+const NON_TITLE_AREA_TESTIDS = new Set([
+  'agent-input-box',
+  'autoscroll-viewport',
+  'turn-cards-container',
+  'agent-response',
+  'user-message',
+  'settings-dialog'
+]);
+
+const NON_TITLE_AREA_ROLES = new Set(['dialog', 'menu', 'listbox', 'textbox']);
+
+function isNonTitleConversationArea(el) {
+  if (!el) return false;
+  if (isEditableElement(el)) return true;
+  if (typeof el.getAttribute === 'function') {
+    const testId = String(el.getAttribute('data-testid') || '').toLowerCase();
+    if (NON_TITLE_AREA_TESTIDS.has(testId)) return true;
+    const role = String(el.getAttribute('role') || '').toLowerCase();
+    if (NON_TITLE_AREA_ROLES.has(role)) return true;
+  }
+  const cls = String(el.className || '');
+  if (/\b(?:surface-composer|agy-composer-footer)\b/.test(cls)) return true;
+  return false;
+}
+
+function isInsideSidebarList(el) {
+  let cur = el;
+  while (cur) {
+    const tag = String(cur.tagName || cur.nodeName || '').toUpperCase();
+    if (tag === 'ASIDE' || tag === 'NAV') return true;
+    if (typeof cur.getAttribute === 'function') {
+      const testId = String(cur.getAttribute('data-testid') || '').toLowerCase();
+      if (
+        testId === 'sidebar-panel' ||
+        testId === 'conversation-list' ||
+        testId === 'conversation-row-sidebar' ||
+        testId === 'conversation-list-row'
+      ) {
+        return true;
+      }
+      const role = String(cur.getAttribute('role') || '').toLowerCase();
+      if (role === 'navigation' || role === 'list' || role === 'listitem') return true;
+    }
+    cur = cur.parentElement || cur.parentNode || null;
+  }
+  return false;
+}
+
 function isConversationTitleNode(el) {
   let cur = el;
   while (cur) {
+    if (isNonTitleConversationArea(cur)) return false;
     if (typeof cur.getAttribute === 'function') {
-      if (cur.getAttribute('data-cascade-id') || cur.getAttribute('data-conversation-id')) return true;
       const testId = cur.getAttribute('data-testid');
       if (
         testId === 'conversation-list-row' ||
         testId === 'conversation-row-sidebar' ||
         testId === 'conversation-title'
       ) {
+        return true;
+      }
+      if ((cur.getAttribute('data-cascade-id') || cur.getAttribute('data-conversation-id')) && isInsideSidebarList(cur)) {
         return true;
       }
     }
@@ -124,17 +188,21 @@ function isSingleBrandTextNode(tn, ownerEl) {
   return true;
 }
 
-function isModelOrPermissionContext(el) {
+function isModelOrPermissionContext(el, origAttrs = null) {
   let cur = el;
   let depth = 0;
   while (cur && depth < 8) {
     if (typeof cur.getAttribute === 'function') {
       const testId = String(cur.getAttribute('data-testid') || '').toLowerCase();
       const id = String(cur.id || '').toLowerCase();
-      const ariaLabel = String(cur.getAttribute('aria-label') || '').toLowerCase();
-      const combined = `${testId} ${id} ${ariaLabel} ${String(cur.className || '').toLowerCase()}`;
+      const attrMap = origAttrs ? origAttrs.get(cur) : null;
+      const rawAria = attrMap?.get('aria-label')?.orig || cur.getAttribute('aria-label') || '';
+      const rawTitle = attrMap?.get('title')?.orig || cur.getAttribute('title') || '';
+      const ariaLabel = String(rawAria).toLowerCase();
+      const titleAttr = String(rawTitle).toLowerCase();
+      const combined = `${testId} ${id} ${ariaLabel} ${titleAttr} ${String(cur.className || '').toLowerCase()}`;
       if (
-        /(?:model[-_ ]?(?:selector|option|picker|list|dropdown)|permission|execution[-_ ]?policy|review[-_ ]?policy|preset[-_ ]?selector|mode[-_ ]?option|mode[-_ ]?selector)/.test(combined)
+        /(?:select[-_ ]?model|choose[-_ ]?model|orchestrator|model[-_ ]?(?:selector|option|picker|list|dropdown|menu|button|trigger)|permission|execution[-_ ]?policy|review[-_ ]?policy|preset[-_ ]?selector|mode[-_ ]?(?:option|selector|picker))/.test(combined)
       ) {
         return true;
       }
@@ -183,7 +251,12 @@ function isTranslatableConversationTitleText(text) {
   if (t.length < 2 || t.length > 200) return false;
   if (!/[A-Za-z]/.test(t)) return false;
   if (isBrandTitleText(t) || isProtectedPathOrCode(t)) return false;
-  if (/^\d+(?:\.\d+)?\s*(?:s|m|h|d|w|ms|sec|min|hr|hrs|days?|hours?|minutes?|seconds?|files?)(?:\s+ago)?$/i.test(t)) {
+  if (/(?:file|https?|wss?):\/\//i.test(t)) return false;
+  if (!/\s/.test(t)) {
+    if (/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/.test(t)) return false;
+    if (/^[a-z0-9]+(?:[-_.][a-z0-9]+)+$/i.test(t)) return false;
+  }
+  if (/^(?:~?\d+(?:\.\d+)?\s*(?:[smhdw]|ms|sec|min|hr|hrs|days?|hours?|minutes?|seconds?|files?|\/s)\s*)+(?:\s*ago)?$/i.test(t)) {
     return false;
   }
   if (/^(?:just\s+now|today|yesterday|\d{1,2}:\d{2}(?:\s*[ap]m)?)$/i.test(t)) {
@@ -286,6 +359,13 @@ function createDomTranslator(options = {}) {
     const textNodes = [];
     const leafEls = [];
     const allEls = [];
+    let p = root ? (root.parentElement || root.parentNode || null) : null;
+    while (p) {
+      if (isEditableElement(p)) {
+        return { textNodes, leafEls, allEls };
+      }
+      p = p.parentElement || p.parentNode || null;
+    }
     const stack = [root];
     while (stack.length > 0) {
       const node = stack.pop();
@@ -297,7 +377,7 @@ function createDomTranslator(options = {}) {
       }
       const tag = String(node.tagName || node.nodeName || '').toUpperCase();
       allEls.push(node);
-      if (tag === 'INPUT' || tag === 'TEXTAREA') {
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || isEditableElement(node)) {
         continue;
       }
       const kids = Array.from(node.childNodes || node.children || []);
@@ -379,11 +459,17 @@ function createDomTranslator(options = {}) {
         }
         continue;
       }
+      const inOptionContext = isModelOrPermissionContext(ownerEl, origAttrs);
+      const trimmedLower = sourceText.trim().toLowerCase();
+      const keepEnglish = isEnglishLabelPreserved(sourceText, {
+        englishLabels: opts.englishLabels,
+        inOptionContext
+      }) || (customRules.has(trimmedLower) && !customRules.get(trimmedLower));
       const nextText = translateText(sourceText, {
         lang,
         englishLabels: opts.englishLabels,
         brandTitle: brandMode,
-        inOptionContext: isModelOrPermissionContext(ownerEl),
+        inOptionContext,
         slashCommandContext: isSlashCommandContext(ownerEl),
         customRules
       });
@@ -394,6 +480,8 @@ function createDomTranslator(options = {}) {
       } else if (
         allowTitles &&
         lang !== 'en' &&
+        !inOptionContext &&
+        !keepEnglish &&
         isConversationTitleNode(ownerEl) &&
         isTranslatableConversationTitleText(sourceText)
       ) {
@@ -438,8 +526,9 @@ function createDomTranslator(options = {}) {
       if (isEnBrandHideOnly) continue;
 
       // 用户手动重命名过的会话标题强制保留
+      const isTitleEl = isConversationTitleNode(el);
       const cid = getCascadeIdFromRow(el);
-      if (cid && customTitles[cid]) {
+      if (isTitleEl && cid && customTitles[cid]) {
         if (cur !== customTitles[cid]) {
           origLeafEls.set(el, { orig: sourceText, translated: customTitles[cid] });
           rewrittenEls.add(el);
@@ -449,7 +538,7 @@ function createDomTranslator(options = {}) {
         continue;
       }
 
-      if ((!allowThinking && isThinkingNode(el, sourceText)) || (!allowTitles && isConversationTitleNode(el))) {
+      if ((!allowThinking && isThinkingNode(el, sourceText)) || (!allowTitles && isTitleEl)) {
         if (rec && cur !== rec.orig) {
           el.textContent = rec.orig;
           origLeafEls.delete(el);
@@ -457,11 +546,17 @@ function createDomTranslator(options = {}) {
         continue;
       }
 
+      const inOptionContext = isModelOrPermissionContext(el, origAttrs);
+      const trimmedLower = sourceText.trim().toLowerCase();
+      const keepEnglish = isEnglishLabelPreserved(sourceText, {
+        englishLabels: opts.englishLabels,
+        inOptionContext
+      }) || (customRules.has(trimmedLower) && !customRules.get(trimmedLower));
       const nextText = translateText(sourceText, {
         lang,
         englishLabels: opts.englishLabels,
         brandTitle: brandMode,
-        inOptionContext: isModelOrPermissionContext(el),
+        inOptionContext,
         slashCommandContext: isSlashCommandContext(el),
         customRules
       });
@@ -473,7 +568,9 @@ function createDomTranslator(options = {}) {
       } else if (
         allowTitles &&
         lang !== 'en' &&
-        isConversationTitleNode(el) &&
+        !inOptionContext &&
+        !keepEnglish &&
+        isTitleEl &&
         isTranslatableConversationTitleText(sourceText)
       ) {
         const trimmedSrc = sourceText.trim();
@@ -522,7 +619,7 @@ function createDomTranslator(options = {}) {
             lang,
             englishLabels: opts.englishLabels,
             brandTitle: brandMode === BRAND_TITLE_MODES.HIDDEN ? BRAND_TITLE_MODES.ENGLISH : brandMode,
-            inOptionContext: isModelOrPermissionContext(el),
+            inOptionContext: isModelOrPermissionContext(el, origAttrs),
             slashCommandContext: isSlashCommandContext(el),
             customRules
           });

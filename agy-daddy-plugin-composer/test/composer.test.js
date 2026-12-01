@@ -2501,9 +2501,18 @@ test('回归：zh-cn 原文标记协同、SVG/无空格边界匹配、缺失菜�
       ]
     });
 
+    const waitUntil = async (pred, timeoutMs = 1000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (pred()) return true;
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      return Boolean(pred());
+    };
+
     // A. zh-cn 翻译菜单下 /compact 命中 data-agy-orig-text，不误点隐藏项/设置项，且 autoSend=true 发送 1 次
     doc.getElementById('agy-qcap-compact').click();
-    await new Promise((r) => setTimeout(r, 120));
+    await waitUntil(() => menuClicks.length >= 1 && sentActions.length >= 1);
     assert.deepEqual(menuClicks, ['real-compact']);
     assert.deepEqual(sentActions, ['[pill:compact]']);
 
@@ -2511,7 +2520,8 @@ test('回归：zh-cn 原文标记协同、SVG/无空格边界匹配、缺失菜�
     sentActions.length = 0;
     menuClicks.length = 0;
     doc.getElementById('agy-qcap-compact_no_send').click();
-    await new Promise((r) => setTimeout(r, 120));
+    await waitUntil(() => menuClicks.length >= 1 && editorBuffer === '[pill:compact]');
+    await new Promise((r) => setTimeout(r, 100));
     assert.deepEqual(menuClicks, ['real-compact']);
     assert.deepEqual(sentActions, []);
     assert.equal(editorBuffer, '[pill:compact]');
@@ -2519,13 +2529,13 @@ test('回归：zh-cn 原文标记协同、SVG/无空格边界匹配、缺失菜�
     // C. 带 <svg> 子节点的 /swarm 精确命中
     menuClicks.length = 0;
     doc.getElementById('agy-qcap-swarm').click();
-    await new Promise((r) => setTimeout(r, 120));
+    await waitUntil(() => menuClicks.length >= 1);
     assert.deepEqual(menuClicks, ['svg-swarm']);
 
     // D. 无空格拼接 "reviewReview changes" 命中且带参数回填
     menuClicks.length = 0;
     doc.getElementById('agy-qcap-rev_unspaced').click();
-    await new Promise((r) => setTimeout(r, 120));
+    await waitUntil(() => menuClicks.length >= 1 && editorBuffer === '[pill:review] 检查边界');
     assert.deepEqual(menuClicks, ['unspaced-review']);
     assert.equal(editorBuffer, '[pill:review] 检查边界');
 
@@ -2545,7 +2555,7 @@ test('回归：zh-cn 原文标记协同、SVG/无空格边界匹配、缺失菜�
     const cmdRes = await harness.executeCommand('composer.compact');
     assert.equal(cmdRes.ok, true);
     testCtx.events.emit('composer:command@1', { command: 'compact', text: '/compact' });
-    await new Promise((r) => setTimeout(r, 140));
+    await waitUntil(() => menuClicks.length >= 1 && sentActions.length >= 1);
     assert.deepEqual(menuClicks, ['real-compact']);
     assert.deepEqual(sentActions, ['[pill:compact]']);
 

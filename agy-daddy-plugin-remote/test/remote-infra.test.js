@@ -866,16 +866,18 @@ test('sse-broker: slow channel keeps polling sessions/telemetry while the delta 
 test('sse-broker: slow polls do not tight-loop on overlapping timer ticks while triggerPoll still schedules follow-up', async () => {
   let metaInflightCount = 0;
   let metaCallCount = 0;
+  let firstPollStartedAt = 0;
   let releaseFirstPoll = null;
 
   const broker = createSseBroker({
     heartbeatIntervalMs: 0,
     pollIntervalMs: 60000,
-    metaPollIntervalMs: 60,
+    metaPollIntervalMs: 250,
     listSessions: async () => {
       metaCallCount += 1;
       metaInflightCount += 1;
       if (metaCallCount === 1) {
+        firstPollStartedAt = Date.now();
         await new Promise((resolve) => {
           releaseFirstPoll = resolve;
         });
@@ -887,15 +889,16 @@ test('sse-broker: slow polls do not tight-loop on overlapping timer ticks while 
 
   attachFakeStream(broker, 's-1');
   try {
-    assert.equal(await waitUntil(() => metaCallCount === 1, 1000), true);
-    // Wait past one 60ms interval tick (at ~120ms) while still before the next tick (~180ms)
-    await new Promise((resolve) => setTimeout(resolve, 75));
+    assert.equal(await waitUntil(() => metaCallCount === 1 && firstPollStartedAt > 0, 1000), true);
+    // Wait past the first 250ms overlapping interval tick while staying well before the second (~500ms) tick
+    const waitPastFirstTickMs = Math.max(20, 290 - (Date.now() - firstPollStartedAt));
+    await new Promise((resolve) => setTimeout(resolve, waitPastFirstTickMs));
     assert.equal(metaInflightCount, 1);
 
     // Release first poll WITHOUT triggerPoll: must NOT queue a zero-delay follow-up
     const countBeforeRelease = metaCallCount;
     releaseFirstPoll();
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setTimeout(resolve, 40));
     assert.equal(metaCallCount, countBeforeRelease, 'overlapping timer ticks must not queue zero-delay follow-up');
 
     // Now test explicit triggerPoll() while a slow poll is in flight

@@ -1133,4 +1133,37 @@ test('Regression: Git/GitHub 旧 tag 或旧 Release 不误判更新，annotated 
   }, { stateDir, pluginsDir, hostRoot: wrapperHost, registryPath });
   assert.equal(goodSriRes.ok, true);
   assert.equal(readInstalledIndex({ stateDir }).plugins['third.designfix'].version, '0.3.0');
+
+  // 7. Windows CRLF checkout tolerance: CRLF manifest still matches LF-computed manifestSha512
+  const manV031 = { ...baseManifest, version: '0.3.1' };
+  const lfBufV031 = Buffer.from(JSON.stringify(manV031, null, 2), 'utf8');
+  const crlfBufV031 = Buffer.from(lfBufV031.toString('utf8').replace(/\n/g, '\r\n'), 'utf8');
+  const sriLfV031 = sha512Integrity(lfBufV031);
+  fs.writeFileSync(path.join(repoDir, 'agy-plugin.json'), crlfBufV031);
+  fs.writeFileSync(path.join(repoDir, 'index.js'), 'module.exports = { v: "0.3.1" };');
+  execFileSync('git', ['add', '.'], { cwd: repoDir });
+  execFileSync('git', ['commit', '-m', 'release 0.3.1'], { cwd: repoDir });
+  execFileSync('git', ['tag', '-a', 'v0.3.1', '-m', 'v0.3.1'], { cwd: repoDir });
+
+  fs.writeFileSync(registryPath, JSON.stringify({
+    schemaVersion: 1,
+    plugins: [{
+      id: 'third.designfix',
+      version: '0.3.1',
+      trustLevel: 'T1',
+      manifestSha512: sriLfV031
+    }]
+  }));
+
+  const chkV031 = await checkUpdates({
+    stateDir, pluginsDir, hostRoot: wrapperHost, registryPath,
+    targets: ['third.designfix'], forceRefresh: true, ignoreDebounce: true
+  });
+  chkV031.targets['third.designfix'].manifestSha512 = sriLfV031;
+  const crlfRes = await applyUpdates({
+    targets: ['third.designfix'],
+    checkResult: chkV031
+  }, { stateDir, pluginsDir, hostRoot: wrapperHost, registryPath });
+  assert.equal(crlfRes.ok, true);
+  assert.equal(readInstalledIndex({ stateDir }).plugins['third.designfix'].version, '0.3.1');
 });

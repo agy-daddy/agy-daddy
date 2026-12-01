@@ -264,25 +264,32 @@ function verifyBufferSha512(buf, expectedIntegrity, label) {
   }
 }
 
+function hashMatchesSha512(buf, expected) {
+  if (expected.startsWith('sha512-')) {
+    const actualB64 = crypto.createHash('sha512').update(buf).digest('base64');
+    return actualB64 === expected.slice('sha512-'.length);
+  }
+  if (/^[0-9a-f]{128}$/i.test(expected)) {
+    const actualHex = crypto.createHash('sha512').update(buf).digest('hex');
+    return actualHex.toLowerCase() === expected.toLowerCase();
+  }
+  return null;
+}
+
 function verifyManifestSha512(rawBuf, expectedHash, errorMessage) {
   if (!expectedHash) return;
   const expected = String(expectedHash).trim();
   if (!expected) return;
-  if (expected.startsWith('sha512-')) {
-    const actualB64 = crypto.createHash('sha512').update(rawBuf).digest('base64');
-    if (actualB64 !== expected.slice('sha512-'.length)) {
-      throw makeUpdateError('UPDATE_INTEGRITY_MISMATCH', errorMessage);
-    }
-    return;
+  const exact = hashMatchesSha512(rawBuf, expected);
+  if (exact === null) {
+    throw makeUpdateError('UPDATE_INTEGRITY_MISMATCH', `${errorMessage} (invalid SHA-512 format)`);
   }
-  if (/^[0-9a-f]{128}$/i.test(expected)) {
-    const actualHex = crypto.createHash('sha512').update(rawBuf).digest('hex');
-    if (actualHex.toLowerCase() !== expected.toLowerCase()) {
-      throw makeUpdateError('UPDATE_INTEGRITY_MISMATCH', errorMessage);
-    }
-    return;
+  if (exact) return;
+  if (rawBuf.includes('\r\n')) {
+    const normalized = Buffer.from(rawBuf.toString('utf8').replace(/\r\n/g, '\n'), 'utf8');
+    if (hashMatchesSha512(normalized, expected)) return;
   }
-  throw makeUpdateError('UPDATE_INTEGRITY_MISMATCH', `${errorMessage} (invalid SHA-512 format)`);
+  throw makeUpdateError('UPDATE_INTEGRITY_MISMATCH', errorMessage);
 }
 
 function verifyRegistryManifestHash(pluginDir, manifest, regEntry) {
@@ -527,7 +534,7 @@ async function stagePluginCandidate({ rec, targetInfo, regEntry, pluginsDir, opt
       if (targetInfo.candidateRef && !isShaRef) {
         cloneArgs.push('--branch', targetInfo.candidateRef);
       }
-      cloneArgs.push('--', cloneUrl, stagingDir);
+      cloneArgs.push('-c', 'core.autocrlf=false', '--', cloneUrl, stagingDir);
       try {
         gitRun(cloneArgs, undefined, boundCtx?.gitEnv);
       } catch (cloneErr) {
@@ -535,6 +542,7 @@ async function stagePluginCandidate({ rec, targetInfo, regEntry, pluginsDir, opt
           try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch {}
           fs.mkdirSync(stagingDir, { recursive: true });
           gitRun(['init'], stagingDir, boundCtx?.gitEnv);
+          gitRun(['config', 'core.autocrlf', 'false'], stagingDir, boundCtx?.gitEnv);
           gitRun(['remote', 'add', 'origin', '--', cloneUrl], stagingDir, boundCtx?.gitEnv);
           gitRun(['fetch', '--depth', '1', 'origin', '--', targetInfo.candidateRef], stagingDir, boundCtx?.gitEnv);
           gitRun(['checkout', 'FETCH_HEAD'], stagingDir, boundCtx?.gitEnv);

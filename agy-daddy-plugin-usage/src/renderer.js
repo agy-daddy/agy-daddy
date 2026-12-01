@@ -224,9 +224,9 @@ async function mount(ctx) {
     }
   }
 
-  function formatRoiLine(periods, currency, rate) {
+  function formatRoiParts(periods, currency, rate) {
     const periodRoi = periods?.roiByPeriod?.[activePeriod] || periods?.roi;
-    if (!periodRoi) return '';
+    if (!periodRoi) return null;
     const sym = periodRoi.subscriptionCurrencySymbol || '$';
     const nativeAmt = Number(periodRoi.monthlyNative ?? periodRoi.actualPaidNative ?? 0);
     const nativeText = periodRoi.billingCycle === 'free'
@@ -239,15 +239,16 @@ async function mount(ctx) {
     const savedUsd = Number(periodRoi.effectiveSavedUsd || 0);
     const diffLabel = savedUsd >= 0 ? '净省' : '差额';
     const diffVal = formatCurrencyAmount(Math.abs(savedUsd), currency, rate, 2);
-    const convertedNote = periodRoi.subscriptionCurrency !== currency
-      ? ` · 实付${nativeText}≈${paidStr}`
-      : ` · 实付${nativeText}`;
-    return `回本(${getPeriodCompactLabel(activePeriod, activeLocale, false)}): API ${estStr} - 成本 ${paidStr} = ${diffLabel} ${diffVal}${convertedNote}`;
+    const mainText = `回本(${getPeriodCompactLabel(activePeriod, activeLocale, false)}): API ${estStr} - 成本 ${paidStr} = ${diffLabel} ${diffVal}`;
+    const noteText = periodRoi.subscriptionCurrency !== currency
+      ? `实付${nativeText}≈${paidStr}`
+      : `实付${nativeText}`;
+    return { mainText, noteText };
   }
 
   function renderCycleMetaBar(docRef, cw) {
     const metaBar = buildEl(docRef, 'div', 'ag-bar-meta');
-    const chip = buildEl(docRef, 'span', 'ag-chip');
+    const chip = buildEl(docRef, 'span', 'ag-chip ag-usage-wrap-chip');
     if (cw && !cw.isFallback) {
       chip.setAttribute('data-tone', 'muted');
       chip.setAttribute('data-usage-cycle-meta', 'range');
@@ -319,7 +320,7 @@ async function mount(ctx) {
     panelNode.textContent = '';
 
     // 宿主已统一包壳（标题 + ⚙ + ✕），内容区仅渲染档位/币种/区域/来源操作栏与业务卡片
-    const toolbar = buildEl(docRef, 'div', 'ag-bar-meta');
+    const toolbar = buildEl(docRef, 'div', 'ag-bar-meta ag-usage-toolbar');
     const chipsWrap = buildEl(docRef, 'div', 'ag-channels-row');
     chipsWrap.appendChild(buildEl(docRef, 'span', 'ag-chip', resolveTierLabel()));
     const currChip = buildEl(docRef, 'span', 'ag-chip', currency);
@@ -404,8 +405,7 @@ async function mount(ctx) {
     if (periods.today || periods.currentCycle || periods.month || periods.year || periods.roi) {
       const sumCard = buildEl(docRef, 'div', 'settings-card-box');
       sumCard.appendChild(buildEl(docRef, 'div', 'ag-card-title', '分期统计'));
-      const pGrid = buildEl(docRef, 'div', 'ag-panel-mini-grid');
-      pGrid.style?.setProperty?.('grid-template-columns', 'repeat(4, minmax(0, 1fr))');
+      const pGrid = buildEl(docRef, 'div', 'ag-panel-mini-grid ag-usage-period-grid');
       for (const item of [
         { label: t(activeLocale, 'period.today', '今日'), data: periods.today },
         { label: t(activeLocale, 'period.currentCycleShort', '本周期'), data: periods.currentCycle },
@@ -419,9 +419,14 @@ async function mount(ctx) {
         pGrid.appendChild(cell);
       }
       sumCard.appendChild(pGrid);
-      const roiTxt = formatRoiLine(periods, currency, rate);
-      if (roiTxt) {
-        sumCard.appendChild(buildEl(docRef, 'div', 'ag-chip', roiTxt));
+      const roiParts = formatRoiParts(periods, currency, rate);
+      if (roiParts) {
+        const roiBox = buildEl(docRef, 'div', 'ag-chip ag-usage-roi-banner');
+        roiBox.appendChild(buildEl(docRef, 'span', 'ag-usage-roi-main', roiParts.mainText));
+        if (roiParts.noteText) {
+          roiBox.appendChild(buildEl(docRef, 'span', 'ag-usage-roi-note', roiParts.noteText));
+        }
+        sumCard.appendChild(roiBox);
       }
       panelNode.appendChild(sumCard);
     }
@@ -461,9 +466,12 @@ async function mount(ctx) {
       for (const [mName, mStat] of topRows) {
         const pct = Math.max(0, Math.min(100, Math.round(((mStat?.tokens || 0) / totalTok) * 100)));
         const row = buildEl(docRef, 'div', 'ag-bar-row');
-        const meta = buildEl(docRef, 'div', 'ag-bar-meta');
-        meta.appendChild(buildEl(docRef, 'span', '', formatModelDisplayName(mName)));
-        meta.appendChild(buildEl(docRef, 'span', 'ag-muted', `${formatTokensCompact(mStat?.tokens || 0)} · ${formatModelCostText(mStat)}`));
+        const meta = buildEl(docRef, 'div', 'ag-bar-meta ag-usage-model-meta');
+        const displayName = formatModelDisplayName(mName);
+        const nameEl = buildEl(docRef, 'span', 'ag-usage-model-name', displayName);
+        nameEl.title = displayName;
+        meta.appendChild(nameEl);
+        meta.appendChild(buildEl(docRef, 'span', 'ag-muted ag-usage-model-stat', `${formatTokensCompact(mStat?.tokens || 0)} · ${formatModelCostText(mStat)}`));
         row.appendChild(meta);
         const track = buildEl(docRef, 'div', 'ag-progress-track');
         const fill = buildEl(docRef, 'div', 'ag-progress-fill');

@@ -370,11 +370,15 @@ test('插件契约：主题门禁、isolated 世界、IDE/CLI 历史回填与开
     });
     assert.equal(deadSetPlan.status, 404);
 
-    // 验证 .ag-heatmap-box 样式已通过 ctx.styles.inject 注入到 shadow
+    // 验证 .ag-heatmap-box 及防溢出样式已通过 ctx.styles.inject 注入到 shadow
     const shadowRoot = harness.mockDoc.getElementById('agy-daddy-host').shadowRoot;
     const injectedShadowStyle = shadowRoot.querySelector('style[data-agy-style="agy-daddy.usage"][data-agy-style-id="usage-heatmap-styles"]');
     assert.ok(injectedShadowStyle, 'Expected usage-heatmap-styles injected into shadowRoot');
     assert.match(injectedShadowStyle.textContent, /\.ag-heatmap-box/);
+    assert.match(injectedShadowStyle.textContent, /\.ag-usage-roi-banner/);
+    assert.match(injectedShadowStyle.textContent, /\.ag-usage-wrap-chip/);
+    assert.match(injectedShadowStyle.textContent, /\.ag-usage-period-grid/);
+    assert.match(injectedShadowStyle.textContent, /white-space:\s*normal/);
 
     const usageSvc = harness.bus.getServiceProxy('usage');
     const subSvc = harness.bus.getServiceProxy('subscription');
@@ -473,6 +477,19 @@ test('插件契约：主题门禁、isolated 世界、IDE/CLI 历史回填与开
     assert.match(usagePanel.textContent, /2026-03-24 起/);
     assert.match(usagePanel.textContent, /₺2949\.99\/月/);
     assert.match(usagePanel.getAttribute('data-heatmap-svg') || '', /<svg[^>]*data-weeks="52"/);
+    const roiBanner = usagePanel.querySelector('.ag-usage-roi-banner');
+    assert.ok(roiBanner, 'Expected .ag-usage-roi-banner');
+    const roiMain = roiBanner.querySelector('.ag-usage-roi-main');
+    const roiNote = roiBanner.querySelector('.ag-usage-roi-note');
+    assert.ok(roiMain && roiNote, 'Expected .ag-usage-roi-main and .ag-usage-roi-note');
+    assert.match(roiMain.textContent, /^回本\(累计\): API ¥.+ - 成本 ¥.+ = (净省|差额) ¥/);
+    assert.match(roiNote.textContent, /^实付₺2949\.99\/月≈¥/);
+    const modelMeta = usagePanel.querySelector('.ag-usage-model-meta');
+    assert.ok(modelMeta, 'Expected .ag-usage-model-meta');
+    const modelName = modelMeta.querySelector('.ag-usage-model-name');
+    const modelStat = modelMeta.querySelector('.ag-usage-model-stat');
+    assert.ok(modelName && modelStat, 'Expected .ag-usage-model-name and .ag-usage-model-stat');
+    assert.equal(modelName.title, modelName.textContent);
 
     // 切回 auto 后自动识别 Ultra 20X 并随宿主语言切换更新本地化 auto 词
     await harness.updatePluginSettings('agy-daddy.usage', { ultraSubTier: 'auto' });
@@ -1344,11 +1361,14 @@ test('currentCycle 跨插件 L1-L3b 联动、MCP readUsageSummary 与前端面�
 
     const fallbackChip = usagePanel.querySelector('[data-usage-cycle-meta="fallback"]');
     assert.ok(fallbackChip);
+    assert.ok(String(fallbackChip.className || '').split(/\s+/).includes('ag-usage-wrap-chip'), 'Expected .ag-usage-wrap-chip on fallback chip');
     assert.equal(fallbackChip.getAttribute('data-tone'), 'warn');
     assert.match(fallbackChip.textContent, /暂未获取实时配额重置时间/);
 
     const miniGrid = usagePanel.querySelector('.ag-panel-mini-grid');
     assert.ok(miniGrid);
+    assert.ok(String(miniGrid.className || '').split(/\s+/).includes('ag-usage-period-grid'), 'Expected .ag-usage-period-grid on miniGrid');
+    assert.equal(miniGrid.style?.getPropertyValue?.('grid-template-columns') || '', '');
     assert.equal(miniGrid.children.length, 4);
     assert.match(miniGrid.textContent, /今日/);
     assert.match(miniGrid.textContent, /本周期/);
@@ -1371,6 +1391,7 @@ test('currentCycle 跨插件 L1-L3b 联动、MCP readUsageSummary 与前端面�
     assert.equal(usageBtn.textContent, '本周期 G:1M · 其他:500k');
     const rangeChipWeekly = usagePanel.querySelector('[data-usage-cycle-meta="range"]');
     assert.ok(rangeChipWeekly);
+    assert.ok(String(rangeChipWeekly.className || '').split(/\s+/).includes('ag-usage-wrap-chip'), 'Expected .ag-usage-wrap-chip on range chip');
     assert.equal(rangeChipWeekly.getAttribute('data-tone'), 'muted');
     assert.match(rangeChipWeekly.textContent, /周配额周期/);
 

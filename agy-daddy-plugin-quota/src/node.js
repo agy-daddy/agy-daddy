@@ -4,7 +4,10 @@ const { buildModelQuotaSnapshot, DEFAULT_CAPSULE_COLOR_RULES } = require('./quot
 
 const MIN_POLL_INTERVAL_MS = 30000;
 const DEFAULT_POLL_INTERVAL_MS = 60000;
-const MAX_POLL_INTERVAL_MS = 300000;
+const MAX_POLL_INTERVAL_MS = 3600000;
+const MIN_POLL_JITTER_PERCENT = 0;
+const DEFAULT_POLL_JITTER_PERCENT = 20;
+const MAX_POLL_JITTER_PERCENT = 50;
 
 const BASE_429_BACKOFF_MS = 120000;
 const BASE_403_BACKOFF_MS = 300000;
@@ -25,6 +28,15 @@ function normalizePollIntervalMs(val) {
   return Math.min(MAX_POLL_INTERVAL_MS, Math.max(MIN_POLL_INTERVAL_MS, Math.round(num)));
 }
 
+function normalizePollJitterPercent(val) {
+  if (val === undefined || val === null || val === '' || typeof val === 'boolean') {
+    return DEFAULT_POLL_JITTER_PERCENT;
+  }
+  const num = Number(val);
+  if (!Number.isFinite(num)) return DEFAULT_POLL_JITTER_PERCENT;
+  return Math.min(MAX_POLL_JITTER_PERCENT, Math.max(MIN_POLL_JITTER_PERCENT, Math.round(num)));
+}
+
 function normalizeQuotaSettings(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const validModes = ['off', '5h', 'weekly', 'both'];
@@ -37,15 +49,18 @@ function normalizeQuotaSettings(raw = {}) {
     : [...DEFAULT_CAPSULE_COLOR_RULES];
   return {
     pollIntervalMs: normalizePollIntervalMs(src.pollIntervalMs),
+    pollJitterPercent: normalizePollJitterPercent(src.pollJitterPercent),
     topbarCountdownMode,
     quotaDisplayMode: src.quotaDisplayMode === 'used' ? 'used' : 'remaining',
     capsuleColorRules
   };
 }
 
-function getPassiveFreshWindowMs(pollIntervalMs) {
+function getPassiveFreshWindowMs(pollIntervalMs, pollJitterPercent = 0) {
   const interval = normalizePollIntervalMs(pollIntervalMs);
-  return Math.max(25000, Math.floor(interval * 0.9));
+  const jitterPct = pollJitterPercent === undefined ? 0 : normalizePollJitterPercent(pollJitterPercent);
+  const minExpectedDelay = Math.max(MIN_POLL_INTERVAL_MS, Math.floor(interval * (1 - jitterPct / 100)));
+  return Math.max(25000, Math.floor(minExpectedDelay * 0.9));
 }
 
 function classifyRpcBackoffError(err) {
@@ -373,7 +388,7 @@ async function activate(host, options = {}) {
           }
         }
 
-        const cacheWindowMs = getPassiveFreshWindowMs(currentSettings.pollIntervalMs);
+        const cacheWindowMs = getPassiveFreshWindowMs(currentSettings.pollIntervalMs, currentSettings.pollJitterPercent);
         if (
           isValidQuotaSnapshot(latestSnapshot) &&
           !latestSnapshot.backoff?.active &&
@@ -463,6 +478,10 @@ module.exports = {
   MIN_POLL_INTERVAL_MS,
   DEFAULT_POLL_INTERVAL_MS,
   MAX_POLL_INTERVAL_MS,
+  MIN_POLL_JITTER_PERCENT,
+  DEFAULT_POLL_JITTER_PERCENT,
+  MAX_POLL_JITTER_PERCENT,
+  normalizePollJitterPercent,
   normalizeQuotaSettings,
   classifyRpcBackoffError,
   getPassiveFreshWindowMs,

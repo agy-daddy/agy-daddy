@@ -233,13 +233,17 @@ function createMountEnv({
   };
 }
 
-test('constants and normalizeQuotaSettings enforce [30000, 300000] bounds and 60000 default', () => {
+test('constants, normalizeQuotaSettings, and computeNextPollDelayMs enforce interval [30000, 3600000] & jitter [0, 50]', () => {
   assert.equal(renderer.MIN_POLL_INTERVAL_MS, 30000);
   assert.equal(renderer.DEFAULT_POLL_INTERVAL_MS, 60000);
-  assert.equal(renderer.MAX_POLL_INTERVAL_MS, 300000);
+  assert.equal(renderer.MAX_POLL_INTERVAL_MS, 3600000);
+  assert.equal(renderer.MIN_POLL_JITTER_PERCENT, 0);
+  assert.equal(renderer.DEFAULT_POLL_JITTER_PERCENT, 20);
+  assert.equal(renderer.MAX_POLL_JITTER_PERCENT, 50);
   assert.equal(renderer.IDLE_TIMEOUT_MS, 180000);
 
   assert.equal(renderer.normalizeQuotaSettings().pollIntervalMs, 60000);
+  assert.equal(renderer.normalizeQuotaSettings().pollJitterPercent, 20);
   assert.equal(renderer.normalizeQuotaSettings({ pollIntervalMs: null }).pollIntervalMs, 60000);
   assert.equal(renderer.normalizeQuotaSettings({ pollIntervalMs: '' }).pollIntervalMs, 60000);
   assert.equal(renderer.normalizeQuotaSettings({ pollIntervalMs: 'bad' }).pollIntervalMs, 60000);
@@ -248,7 +252,15 @@ test('constants and normalizeQuotaSettings enforce [30000, 300000] bounds and 60
   assert.equal(renderer.normalizeQuotaSettings({ pollIntervalMs: 5000 }).pollIntervalMs, 30000);
   assert.equal(renderer.normalizeQuotaSettings({ pollIntervalMs: 15000 }).pollIntervalMs, 30000);
   assert.equal(renderer.normalizeQuotaSettings({ pollIntervalMs: 45000 }).pollIntervalMs, 45000);
-  assert.equal(renderer.normalizeQuotaSettings({ pollIntervalMs: 999999 }).pollIntervalMs, 300000);
+  assert.equal(renderer.normalizeQuotaSettings({ pollIntervalMs: 999999 }).pollIntervalMs, 999999);
+  assert.equal(renderer.normalizeQuotaSettings({ pollIntervalMs: 9999999 }).pollIntervalMs, 3600000);
+
+  assert.equal(renderer.computeNextPollDelayMs(60000, 0, () => 0), 60000);
+  assert.equal(renderer.computeNextPollDelayMs(60000, 20, () => 0), 48000);
+  assert.equal(renderer.computeNextPollDelayMs(60000, 20, () => 0.5), 60000);
+  assert.equal(renderer.computeNextPollDelayMs(60000, 20, () => 1), 72000);
+  assert.equal(renderer.computeNextPollDelayMs(30000, 20, () => 0), 30000);
+  assert.equal(renderer.computeNextPollDelayMs(3600000, 20, () => 1), 3600000);
 });
 
 test('passive ctx.state hit skips initial bridge RPC and ignores stale/looped state updates', async () => {
@@ -256,6 +268,7 @@ test('passive ctx.state hit skips initial bridge RPC and ignores stale/looped st
   const freshSnap = createSnapshot(baseNow - 20_000); // within 0.9 * 60000 = 54000ms
   const env = createMountEnv({
     nowMs: baseNow,
+    settings: { pollJitterPercent: 0 },
     initialState: { value: freshSnap, version: 1 }
   });
 
@@ -297,7 +310,7 @@ test('hidden window pauses polling immediately and resumes on visibilitychange',
   const baseNow = 1_700_000_000_000;
   const env = createMountEnv({
     nowMs: baseNow,
-    settings: { pollIntervalMs: 30000 }
+    settings: { pollIntervalMs: 30000, pollJitterPercent: 0 }
   });
 
   try {
@@ -311,7 +324,7 @@ test('hidden window pauses polling immediately and resumes on visibilitychange',
     assert.equal(env.getActivePolls().length, 0);
 
     // Settings change while hidden must NOT restart polling
-    env.emitSettings({ pollIntervalMs: 45000 });
+    env.emitSettings({ pollIntervalMs: 45000, pollJitterPercent: 0 });
     assert.equal(env.getActivePolls().length, 0);
 
     // Advance beyond fresh window (0.9 * 45000 = 40500ms) and restore visibility
@@ -474,6 +487,81 @@ test('dispose cleans up all timers, listeners, and subscriptions with zero leaks
   env.advanceNow(100);
   await new Promise((r) => setTimeout(r, 80));
   assert.equal(env.bridgeCalls.length, 1);
+});
+
+test('random jitter reschedules a fresh randomized delay on every poll tick and reacts to settings updates', async () => {
+  const baseNow = 1_700_000_000_000;
+  const seq = [0, 1, 0.5, 0.25];
+  let idx = 0;
+  const mockRandom = () => seq[idx++ % seq.length];
+
+  const env = createMountEnv({
+    nowMs: baseNow,
+    settings: { pollIntervalMs: 60000, pollJitterPercent: 20 }
+  });
+
+  try {
+    await renderer.mount(env.ctx, {
+      now: env.getNow,
+      random: mockRandom,
+      document: env.doc,
+      window: env.win
+    });
+
+    // First scheduled timer: r=0 -> 60000 * 0.8 = 48000ms
+    assert.equal(env.getActivePolls().length, 1);
+    assert.equal(env.getActivePolls()[0].ms, 48000);
+
+    // Trigger tick 1 -> cancels old timer and schedules fresh delay with r=1 -> 72000ms
+    env.advanceNow(48000);
+    env.triggerLatestPollTick();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(env.bridgeCalls.length, 2);
+    assert.equal(env.getActivePolls().length, 1);
+    assert.equal(env.getActivePolls()[0].ms, 72000);
+
+    // Trigger tick 2 -> r=0.5 -> 60000ms
+    env.advanceNow(72000);
+    env.triggerLatestPollTick();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(env.bridgeCalls.length, 3);
+    assert.equal(env.getActivePolls().length, 1);
+    assert.equal(env.getActivePolls()[0].ms, 60000);
+
+    // Update settings: 120000ms + ±40% jitter (r=0.25 -> 120000 * (1 - 0.2) = 96000ms)
+    env.emitSettings({ pollIntervalMs: 120000, pollJitterPercent: 40 });
+    assert.equal(env.getActivePolls().length, 1);
+    assert.equal(env.getActivePolls()[0].ms, 96000);
+
+    // Disable jitter (0%) -> fixed 120000ms
+    env.emitSettings({ pollIntervalMs: 120000, pollJitterPercent: 0 });
+    assert.equal(env.getActivePolls().length, 1);
+    assert.equal(env.getActivePolls()[0].ms, 120000);
+  } finally {
+    renderer.dispose();
+  }
+});
+
+test('popover 模型设置 button invokes hostDom.openNativeSettings("models")', async () => {
+  const baseNow = 1_700_000_000_000;
+  const openCalls = [];
+  const env = createMountEnv({ nowMs: baseNow });
+  env.ctx.hostDom.openNativeSettings = async (section) => {
+    openCalls.push(section);
+    return { ok: true, opened: true, section, matchedNav: true };
+  };
+
+  try {
+    await renderer.mount(env.ctx, { now: env.getNow, document: env.doc, window: env.win });
+    const actionsWrap = env.panelNode.children[0].children[1];
+    const modelsBtn = actionsWrap.children.find((c) => c.getAttribute('data-quota-open-models') === 'true');
+    assert.ok(modelsBtn, 'expected 模型设置 button in popover toolbar');
+    modelsBtn.click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(openCalls, ['models']);
+  } finally {
+    renderer.dispose();
+  }
 });
 
 test('renderer.js passes theme gate with no forbidden hardcoded colors', () => {

@@ -5,13 +5,25 @@
       "key": "pollIntervalMs",
       "type": "number",
       "min": 30000,
-      "max": 300000,
+      "max": 3600000,
       "default": 60000,
       "group": { "zh-CN": "显示与刷新", "en": "Display & Refresh" },
       "unit": { "zh-CN": "毫秒", "en": "ms" },
       "placeholder": "60000",
       "label": { "zh-CN": "配额自动刷新间隔", "en": "Quota refresh interval" },
-      "description": { "zh-CN": "后台拉取本地 Antigravity 配额快照的时间间隔 (30s–300s，窗口隐藏或空闲时自动暂停)", "en": "Polling cadence for refreshing local Antigravity quota snapshots (30s–300s; auto-paused when hidden or idle)" }
+      "description": { "zh-CN": "后台拉取本地 Antigravity 配额快照的基础时间间隔（30,000–3,600,000 ms，即 30 秒至 60 分钟；窗口隐藏或空闲时自动暂停）", "en": "Base polling cadence for refreshing local Antigravity quota snapshots (30,000–3,600,000 ms, i.e. 30s–60m; auto-paused when hidden or idle)" }
+    },
+    {
+      "key": "pollJitterPercent",
+      "type": "number",
+      "min": 0,
+      "max": 50,
+      "default": 20,
+      "group": { "zh-CN": "显示与刷新", "en": "Display & Refresh" },
+      "unit": { "zh-CN": "%", "en": "%" },
+      "placeholder": "20",
+      "label": { "zh-CN": "轮询随机偏移量 (±%)", "en": "Polling random jitter (±%)" },
+      "description": { "zh-CN": "每次自动刷新在基础间隔上叠加 ±0%–±50% 随机偏移（默认 ±20%），打散固定周期探测特征；设为 0 则关闭随机偏移", "en": "Adds a random ±0%–±50% offset to each polling interval (default ±20%) to avoid fixed-cadence probes; set 0 to disable" }
     },
     {
       "key": "topbarCountdownMode",

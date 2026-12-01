@@ -147,13 +147,16 @@ export const WorktreeSubgroupItem = React.memo(function WorktreeSubgroupItem({
   const hasRunning = runningCount > 0;
   const displayCount = Math.max(sessions.length, worktree.sessionCount ?? 0);
 
+  const localizedSubpath =
+    worktree.displaySubpath === 'Main' ? t('worktree.mainTag') : worktree.displaySubpath;
+
   const primaryLabel = isBare
     ? t('worktree.bareTag')
     : worktree.detached
       ? t('worktree.detachedAt', {
           sha: worktree.headShort || (worktree.head ? worktree.head.slice(0, 7) : 'HEAD'),
         })
-      : worktree.branch || worktree.displayLabel || worktree.displaySubpath;
+      : worktree.branch || worktree.displayLabel || localizedSubpath;
 
   const removeDisabledReason = worktree.locked
     ? t('worktree.lockedRemoveHint')
@@ -240,7 +243,7 @@ export const WorktreeSubgroupItem = React.memo(function WorktreeSubgroupItem({
                 </span>
               )}
             </span>
-            <span className={styles.worktreeSubpath}>{worktree.displaySubpath}</span>
+            <span className={styles.worktreeSubpath}>{localizedSubpath}</span>
           </span>
           <span className={styles.worktreeMeta}>
             {runningCount > 0 && (

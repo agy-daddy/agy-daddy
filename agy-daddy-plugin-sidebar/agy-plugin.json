@@ -2,14 +2,14 @@
   "schemaVersion": 1,
   "id": "agy-daddy.sidebar",
   "publisher": "agy-daddy",
-  "version": "1.1.8",
+  "version": "1.2.0",
   "license": "MIT",
   "displayName": {
     "zh-CN": "侧边栏与多工作区增强",
     "en": "Sidebar & Worktree Organizer"
   },
   "description": {
-    "zh-CN": "零侵入左侧边栏增强：项目分组、拖拽排序、Git 多 Worktree 子组聚合与会话沙盒强绑定",
+    "zh-CN": "零侵入左侧边栏增强：项目分组、拖拽排序、Git 多工作树子组聚合与会话沙盒强绑定",
     "en": "Zero-patch sidebar organizer with project groups, drag-and-drop sorting, Git multi-worktree subgroups, and session workspace sandboxing"
   },
   "engines": {
@@ -76,7 +76,7 @@
       {
         "id": "sidebar.refresh-worktrees",
         "title": {
-          "zh-CN": "刷新 Git Worktree 列表",
+          "zh-CN": "刷新 Git 工作树列表",
           "en": "Refresh Git Worktrees"
         }
       },
@@ -90,7 +90,7 @@
       {
         "id": "sidebar.validate-worktree-path",
         "title": {
-          "zh-CN": "校验新建 Worktree 路径配置",
+          "zh-CN": "校验新建工作树路径配置",
           "en": "Validate Worktree Base Path"
         }
       }

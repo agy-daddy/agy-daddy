@@ -3,20 +3,26 @@
 let disposers = [];
 
 const REMOTE_PANEL_CSS = [
+  '.ag-remote-top-card { display: flex; flex-direction: column; gap: 8px; }',
   '.ag-remote-top-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }',
   '.ag-remote-channel-meta { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }',
   '.ag-remote-mode-switch { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 999px; background: var(--ag-bg-segmented); flex-shrink: 0; }',
   '.ag-remote-mode-btn { height: 24px; padding: 0 10px; border-radius: 999px; border: none; background: transparent; color: var(--ag-text-secondary); font-family: inherit; font-size: 11.5px; font-weight: 500; line-height: 1; cursor: pointer; transition: background-color 150ms var(--ag-ease-out), color 150ms var(--ag-ease-out), box-shadow 150ms var(--ag-ease-out); }',
   '.ag-remote-mode-btn:hover { color: var(--ag-text-primary); }',
   '.ag-remote-mode-btn[data-active="true"] { background: var(--ag-bg-segmented-active); color: var(--ag-text-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16); }',
-  '.ag-remote-pair-stack { display: flex; flex-direction: column; gap: 10px; }',
-  '.ag-qr-box { display: flex; align-items: center; justify-content: center; width: fit-content; margin: 0 auto; padding: 10px; border-radius: 10px; background: #ffffff; border: 1px solid var(--ag-border-card); }',
-  '.ag-qr-box svg { display: block; width: 152px; height: 152px; border-radius: 4px; }',
+  '.ag-remote-pair-stack { display: flex; flex-direction: column; gap: 8px; }',
+  '.ag-remote-channel-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 3px; border-radius: 10px; background: var(--ag-bg-segmented); }',
+  '.ag-remote-channel-btn { height: 24px; padding: 0 9px; border-radius: 999px; border: none; background: transparent; color: var(--ag-text-secondary); font-family: inherit; font-size: 11px; font-weight: 500; line-height: 1; cursor: pointer; white-space: nowrap; transition: background-color 150ms var(--ag-ease-out), color 150ms var(--ag-ease-out), box-shadow 150ms var(--ag-ease-out); }',
+  '.ag-remote-channel-btn:hover { color: var(--ag-text-primary); }',
+  '.ag-remote-channel-btn[data-active="true"] { background: var(--ag-bg-segmented-active); color: var(--ag-text-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16); }',
+  '.ag-remote-channel-btn:focus-visible { outline: 2px solid var(--ag-focus-ring); outline-offset: 1px; }',
+  '.ag-qr-box { display: flex; align-items: center; justify-content: center; width: fit-content; margin: 0 auto; padding: 8px; border-radius: 10px; background: #ffffff; border: 1px solid var(--ag-border-card); }',
+  '.ag-qr-box svg { display: block; width: 136px; height: 136px; border-radius: 4px; }',
   '.ag-remote-pcweb-stack { display: flex; flex-direction: column; gap: 8px; }',
   '.ag-remote-pcweb-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }',
   '.ag-remote-pcweb-title { font-size: 12px; font-weight: 600; color: var(--ag-text-primary); }',
-  '.ag-remote-pcweb-actions { display: flex; align-items: center; gap: 6px; }',
-  '.ag-remote-pcweb-actions .ag-btn { flex: 1 1 0; }',
+  '.ag-remote-actions, .ag-remote-pcweb-actions { display: flex; align-items: center; gap: 6px; }',
+  '.ag-remote-actions .ag-btn, .ag-remote-pcweb-actions .ag-btn { flex: 1 1 0; }',
   '.ag-remote-pcweb-hint { font-size: 11.5px; line-height: 1.45; color: var(--ag-text-muted); }'
 ].join('\n');
 
@@ -46,6 +52,86 @@ function resolvePrimaryChannelKey(status, pairing) {
 function formatPrimaryChannelLabel(status, pairing) {
   const key = resolvePrimaryChannelKey(status, pairing);
   return CHANNEL_LABELS[key] || '本地';
+}
+
+function collectAvailableChannels(urlMap) {
+  if (!urlMap || typeof urlMap !== 'object') return [];
+  return CHANNEL_PRIORITY.filter((key) => typeof urlMap[key] === 'string' && urlMap[key].trim().length > 0);
+}
+
+function resolveSelectedChannel(preferred, availableKeys = [], fallbackKey = 'offline') {
+  if (preferred && availableKeys.includes(preferred)) return preferred;
+  if (fallbackKey && availableKeys.includes(fallbackKey)) return fallbackKey;
+  if (availableKeys.length > 0) return availableKeys[0];
+  return fallbackKey || 'offline';
+}
+
+function formatChannelOptionLabel(channelKey, availableKeys = []) {
+  if (channelKey === 'bonjour') {
+    return availableKeys.includes('lan') ? 'Bonjour' : '局域网';
+  }
+  if (channelKey === 'lan') {
+    return availableKeys.includes('bonjour') ? '局域网 IP' : '局域网';
+  }
+  return CHANNEL_LABELS[channelKey] || '本地';
+}
+
+function formatCleanChannelPreview(rawUrl) {
+  const str = String(rawUrl || '').trim();
+  if (!str) return '';
+  try {
+    const u = new URL(str);
+    const pathname = u.pathname === '/' ? '' : u.pathname;
+    return `${u.origin}${pathname}`;
+  } catch {
+    return str.split('?')[0];
+  }
+}
+
+function channelKeysSignature(urlMap) {
+  return collectAvailableChannels(urlMap).join(',');
+}
+
+function enabledChannelsSignature(channels) {
+  if (!channels || typeof channels !== 'object') return '';
+  return CHANNEL_PRIORITY.filter((key) => Boolean(channels[key])).join(',');
+}
+
+function buildChannelSwitchEl(docRef, opts) {
+  const {
+    availableKeys,
+    activeKey,
+    urlMap,
+    switchAttr,
+    extraSwitchAttr,
+    optionAttr,
+    extraOptionAttr,
+    ariaLabel,
+    onSelect
+  } = opts;
+  const wrap = buildEl(docRef, 'div', 'ag-remote-channel-switch');
+  wrap.setAttribute('role', 'radiogroup');
+  wrap.setAttribute('aria-label', ariaLabel);
+  wrap.setAttribute(switchAttr, 'true');
+  if (extraSwitchAttr) wrap.setAttribute(extraSwitchAttr, 'true');
+  for (const chKey of availableKeys) {
+    const isActive = chKey === activeKey;
+    const btn = buildEl(
+      docRef,
+      'button',
+      'ag-remote-channel-btn',
+      formatChannelOptionLabel(chKey, availableKeys)
+    );
+    btn.type = 'button';
+    btn.setAttribute('role', 'radio');
+    btn.setAttribute(optionAttr, chKey);
+    if (extraOptionAttr) btn.setAttribute(extraOptionAttr, chKey);
+    btn.setAttribute('data-active', isActive ? 'true' : 'false');
+    btn.setAttribute('aria-checked', isActive ? 'true' : 'false');
+    btn.addEventListener('click', () => onSelect(chKey));
+    wrap.appendChild(btn);
+  }
+  return wrap;
 }
 
 function formatChannelSummary(status) {
@@ -125,8 +211,8 @@ async function mount(ctx) {
   let panelNode = null;
   let popover = null;
   let copyHintTimer = null;
-  let pcWebCopyHintTimer = null;
-  let pcWebOpenHintTimer = null;
+  let entryOpenHintTimer = null;
+  let selectedChannel = '';
   let refreshSeq = 0;
   let syncingPcWeb = false;
 
@@ -172,37 +258,71 @@ async function mount(ctx) {
     const isWritable = permLevel !== 'L0' || Boolean(latestStatus?.allowRemoteWrite);
     const statusPcWeb = latestStatus?.pcWeb || null;
     const pairingPcWeb = latestPairing?.pcWeb || null;
+    const hasStatusPcWebUrls = Boolean(statusPcWeb?.urls && typeof statusPcWeb.urls === 'object' && Object.keys(statusPcWeb.urls).length > 0);
     const isPairingPcWebFresh = Boolean(
       pairingPcWeb &&
       (!statusPcWeb || (
         Boolean(pairingPcWeb.running) === Boolean(statusPcWeb.running) &&
         String(pairingPcWeb.primaryChannel || '') === String(statusPcWeb.primaryChannel || '') &&
-        String(pairingPcWeb.url || '') === String(statusPcWeb.url || '')
+        String(pairingPcWeb.url || '') === String(statusPcWeb.url || '') &&
+        (!hasStatusPcWebUrls || channelKeysSignature(pairingPcWeb.urls) === channelKeysSignature(statusPcWeb.urls))
       ))
     );
     const pcWeb = isPairingPcWebFresh ? pairingPcWeb : (statusPcWeb || pairingPcWeb);
     const pcWebRunning = Boolean(pcWeb?.running);
-    const pcWebUrl = pcWebRunning ? String(pcWeb.pairingUrl || pcWeb.url || '') : '';
-    const pcWebChannel = pcWeb?.primaryChannel && Object.prototype.hasOwnProperty.call(CHANNEL_LABELS, pcWeb.primaryChannel)
+    const pcWebFallbackUrl = pcWebRunning ? String(pcWeb.pairingUrl || pcWeb.url || '') : '';
+    const pcWebPrimaryChannel = pcWeb?.primaryChannel && Object.prototype.hasOwnProperty.call(CHANNEL_LABELS, pcWeb.primaryChannel)
       ? pcWeb.primaryChannel
-      : (pcWebRunning && pcWebUrl ? 'loopback' : 'offline');
-    const pcWebChannelLabel = CHANNEL_LABELS[pcWebChannel] || '本地';
+      : (pcWebRunning && pcWebFallbackUrl ? 'loopback' : 'offline');
+
+    // 统一入口可用通道与当前选中通道（桌面端自动跳转 PC Web，手机端自动展示移动 PWA）
+    const fallbackEntryUrl = (latestStatus?.primaryUrl && latestPairing?.primaryUrl && latestStatus.primaryUrl !== latestPairing.primaryUrl)
+      ? latestStatus.primaryUrl
+      : (latestPairing?.primaryUrl || latestStatus?.primaryUrl || latestStatus?.url || '');
+    const entryUrlMap = {};
+    if (latestPairing?.urls && typeof latestPairing.urls === 'object') {
+      for (const chKey of CHANNEL_PRIORITY) {
+        if (typeof latestPairing.urls[chKey] === 'string' && latestPairing.urls[chKey].trim()) {
+          entryUrlMap[chKey] = latestPairing.urls[chKey].trim();
+        }
+      }
+    }
+    if (primaryKey !== 'offline' && fallbackEntryUrl && (!entryUrlMap[primaryKey] || latestStatus?.primaryUrl !== latestPairing?.primaryUrl)) {
+      entryUrlMap[primaryKey] = fallbackEntryUrl;
+    }
+    const availableChannels = collectAvailableChannels(entryUrlMap);
+    if (selectedChannel && !availableChannels.includes(selectedChannel)) {
+      selectedChannel = '';
+    }
+    const activeChannel = resolveSelectedChannel(selectedChannel, availableChannels, primaryKey);
+    const activeEntryUrl = entryUrlMap[activeChannel] || fallbackEntryUrl;
+    const activeQrSvg = latestPairing?.qrSvgs?.[activeChannel]
+      || (activeChannel === primaryKey ? (latestPairing?.qrSvg || '') : '');
+
+    const activeChannelDisplayLabel = activeChannel && activeChannel !== 'offline'
+      ? formatChannelOptionLabel(activeChannel, availableChannels)
+      : primaryLabel;
+    const hasExplicitPcWebChannels = Boolean(
+      pcWeb?.channels && typeof pcWeb.channels === 'object' && Object.keys(pcWeb.channels).length > 0
+    );
+    const activeNonLoopbackChannel = activeChannel && activeChannel !== 'loopback' && activeChannel !== 'offline'
+      ? activeChannel
+      : '';
+    const pcWebSupportsActiveChannel = !activeNonLoopbackChannel
+      ? pcWebRunning
+      : (hasExplicitPcWebChannels
+        ? pcWeb.channels[activeNonLoopbackChannel] === true
+        : Boolean(pcWeb?.urls?.[activeNonLoopbackChannel] || pcWeb?.authUrls?.[activeNonLoopbackChannel]));
     const needsChannelSync = Boolean(
       pcWebRunning &&
-      pcWebUrl &&
-      primaryKey !== 'loopback' &&
-      primaryKey !== 'offline' &&
-      pcWebChannel === 'loopback'
+      activeNonLoopbackChannel &&
+      !pcWebSupportsActiveChannel
     );
 
     function formatPcWebCloudflareHint(cfState) {
       if (!cfState || typeof cfState !== 'object') return '';
-      if (cfState.mode === 'shared_ready') {
-        const modeLabel = cfState.tunnelMode === 'named' ? 'Named 固定域名' : 'Quick 临时隧道';
-        return `共用远程访问隧道（${modeLabel}）`;
-      }
       if (cfState.mode === 'web_disabled') {
-        return '远程 Cloudflare 隧道已在线；如需公网访问 PC Web，请开启「Cloudflare Tunnel 通道」开关。';
+        return '远程 Cloudflare 隧道已在线；如需桌面端公网访问 PC Web，请同步远程通道或开启 PC Web 的 Cloudflare 开关。';
       }
       if (cfState.mode === 'remote_pending') {
         return 'Cloudflare 隧道连接中...';
@@ -224,23 +344,22 @@ async function mount(ctx) {
       panelNode.textContent = [
         `通道: ${primaryLabel}`,
         `权限: ${PERMISSION_BADGE_LABELS[permLevel] || permLevel}`,
-        `地址: ${(latestStatus.primaryUrl && latestPairing?.primaryUrl && latestStatus.primaryUrl !== latestPairing.primaryUrl) ? latestStatus.primaryUrl : (latestPairing?.primaryUrl || latestStatus.primaryUrl || latestStatus.url || '(无)')}`,
-        `PC Web: ${pcWebRunning && pcWebUrl ? pcWebUrl : '未启动'}`
+        `PC Web: ${pcWebRunning ? '就绪' : '未启动'}`
       ].join('\n');
       return;
     }
 
     panelNode.textContent = '';
 
-    // 顶部优先通道展示、L0/L1/L2 权限徽章与只读/可写左右切换开关
-    const topCard = buildEl(docRef, 'div', 'settings-card-box');
+    // 顶部优先通道展示、L0/L1/L2 权限徽章、只读/可写开关与统一通道切换
+    const topCard = buildEl(docRef, 'div', 'settings-card-box ag-remote-top-card');
     const topRow = buildEl(docRef, 'div', 'ag-remote-top-row');
 
     const channelMeta = buildEl(docRef, 'div', 'ag-remote-channel-meta');
     channelMeta.appendChild(buildEl(docRef, 'span', 'ag-muted', '当前通道'));
-    const channelChip = buildEl(docRef, 'span', 'ag-chip', primaryLabel);
-    channelChip.setAttribute('data-remote-primary-channel', primaryKey);
-    if (primaryKey === 'offline') channelChip.setAttribute('data-tone', 'muted');
+    const channelChip = buildEl(docRef, 'span', 'ag-chip', activeChannelDisplayLabel);
+    channelChip.setAttribute('data-remote-primary-channel', activeChannel || primaryKey);
+    if ((activeChannel || primaryKey) === 'offline') channelChip.setAttribute('data-tone', 'muted');
     channelMeta.appendChild(channelChip);
     const permChip = buildEl(docRef, 'span', 'ag-chip', PERMISSION_BADGE_LABELS[permLevel] || permLevel);
     permChip.setAttribute('data-remote-permission-badge', permLevel);
@@ -273,6 +392,22 @@ async function mount(ctx) {
     modeSwitch.appendChild(writeBtn);
     topRow.appendChild(modeSwitch);
     topCard.appendChild(topRow);
+    if (availableChannels.length > 1) {
+      topCard.appendChild(buildChannelSwitchEl(docRef, {
+        availableKeys: availableChannels,
+        activeKey: activeChannel,
+        urlMap: entryUrlMap,
+        switchAttr: 'data-remote-channel-switch',
+        extraSwitchAttr: 'data-remote-mobile-channel-switch',
+        optionAttr: 'data-remote-channel-option',
+        extraOptionAttr: 'data-remote-mobile-channel-option',
+        ariaLabel: '统一入口通道切换',
+        onSelect(chKey) {
+          selectedChannel = chKey;
+          renderPanel();
+        }
+      }));
+    }
     panelNode.appendChild(topCard);
 
     if (!latestStatus) {
@@ -282,184 +417,162 @@ async function mount(ctx) {
       return;
     }
 
-    // 二维码与链接复制卡片
-    const pairCard = buildEl(docRef, 'div', 'settings-card-box ag-remote-pair-stack');
-    const qrSvg = latestPairing?.qrSvg || '';
-    if (qrSvg) {
+    // 统一访问入口卡片（隐藏链接明文，根据访问设备 UA 自动区分 PC Web 与手机端）
+    const entryCard = buildEl(docRef, 'div', 'settings-card-box ag-remote-pair-stack');
+    entryCard.setAttribute('data-remote-entry-card', 'true');
+    entryCard.setAttribute('data-remote-mobile-card', 'true');
+
+    const entryHead = buildEl(docRef, 'div', 'ag-remote-pcweb-head');
+    const entryTitleWrap = buildEl(docRef, 'div', 'ag-remote-channel-meta');
+    entryTitleWrap.appendChild(buildEl(docRef, 'span', 'ag-remote-pcweb-title', '统一访问入口'));
+    if (activeChannel && activeChannel !== 'offline') {
+      const entryChChip = buildEl(
+        docRef,
+        'span',
+        'ag-chip',
+        formatChannelOptionLabel(activeChannel, availableChannels)
+      );
+      entryChChip.setAttribute('data-remote-entry-channel', activeChannel);
+      entryChChip.setAttribute('data-remote-mobile-channel', activeChannel);
+      entryTitleWrap.appendChild(entryChChip);
+    }
+    entryHead.appendChild(entryTitleWrap);
+
+    const pcWebStatusChip = buildEl(docRef, 'span', 'ag-chip', pcWebRunning ? 'PC + 手机' : '仅手机端');
+    pcWebStatusChip.setAttribute('data-remote-pcweb-status', pcWebRunning ? 'running' : 'offline');
+    if (!pcWebRunning) {
+      pcWebStatusChip.setAttribute('data-tone', 'muted');
+    }
+    entryHead.appendChild(pcWebStatusChip);
+    entryCard.appendChild(entryHead);
+
+    if (activeQrSvg) {
       const qrBox = buildEl(docRef, 'div', 'ag-qr-box');
-      qrBox.innerHTML = qrSvg;
-      pairCard.appendChild(qrBox);
+      qrBox.setAttribute('data-remote-entry-qr', 'true');
+      qrBox.setAttribute('data-remote-mobile-qr', 'true');
+      qrBox.innerHTML = activeQrSvg;
+      entryCard.appendChild(qrBox);
     }
 
-    const urlStr = (latestStatus.primaryUrl && latestPairing?.primaryUrl && latestStatus.primaryUrl !== latestPairing.primaryUrl)
-      ? latestStatus.primaryUrl
-      : (latestPairing?.primaryUrl || latestStatus.primaryUrl || latestStatus.url || '');
-    const urlRow = buildEl(docRef, 'div', 'ag-url-row');
-    const urlInput = buildEl(docRef, 'input', 'settings-input');
-    urlInput.type = 'text';
-    urlInput.value = urlStr;
-    urlInput.setAttribute('readonly', 'true');
-    urlInput.setAttribute('data-remote-url-input', 'true');
+    const entryHintText = pcWebRunning
+      ? '扫码或打开同一入口，桌面端自动展示 PC Web，手机端自动展示移动端。'
+      : 'PC Web 工作台未启动，当前入口仅展示手机端；启动后将自动按设备区分展示。';
+    const entryHintEl = buildEl(docRef, 'div', 'ag-remote-pcweb-hint', entryHintText);
+    entryHintEl.setAttribute('data-remote-entry-hint', 'true');
+    if (!pcWebRunning) {
+      entryHintEl.setAttribute('data-remote-pcweb-hint', 'true');
+    }
+    entryCard.appendChild(entryHintEl);
 
-    const copyBtn = buildEl(docRef, 'button', 'ag-btn ag-btn-primary', '复制链接');
+    const entryActions = buildEl(docRef, 'div', 'ag-remote-actions');
+
+    const openEntryBtn = buildEl(docRef, 'button', 'ag-btn ag-btn-primary', '浏览器打开');
+    openEntryBtn.type = 'button';
+    openEntryBtn.setAttribute('data-remote-entry-open', 'true');
+    openEntryBtn.setAttribute('data-remote-mobile-open', 'true');
+    if (!activeEntryUrl) openEntryBtn.disabled = true;
+    openEntryBtn.addEventListener('click', () => {
+      const targetUrl = activeEntryUrl;
+      if (!targetUrl) return;
+      const payload = activeChannel && activeChannel !== 'offline'
+        ? { channel: activeChannel }
+        : {};
+      void ctx.bridge.post('/open-remote', payload)
+        .then((res) => {
+          if (!res?.ok) {
+            globalThis.open?.(targetUrl, '_blank', 'noopener,noreferrer');
+          }
+          openEntryBtn.textContent = '已打开';
+          clearTimeout(entryOpenHintTimer);
+          entryOpenHintTimer = setTimeout(() => { openEntryBtn.textContent = '浏览器打开'; }, 1500);
+        })
+        .catch(() => {
+          try { globalThis.open?.(targetUrl, '_blank', 'noopener,noreferrer'); } catch {}
+          openEntryBtn.textContent = '已打开';
+          clearTimeout(entryOpenHintTimer);
+          entryOpenHintTimer = setTimeout(() => { openEntryBtn.textContent = '浏览器打开'; }, 1500);
+        });
+    });
+
+    const copyBtn = buildEl(docRef, 'button', 'ag-btn', '复制链接');
     copyBtn.type = 'button';
     copyBtn.setAttribute('data-remote-copy-url', 'true');
+    copyBtn.setAttribute('data-remote-entry-copy', 'true');
+    if (!activeEntryUrl) copyBtn.disabled = true;
     copyBtn.addEventListener('click', () => {
       const nav = globalThis.navigator || docRef?.defaultView?.navigator;
-      try { nav?.clipboard?.writeText?.(urlInput.value || urlStr); } catch {}
+      try { nav?.clipboard?.writeText?.(activeEntryUrl); } catch {}
       copyBtn.textContent = '已复制';
       clearTimeout(copyHintTimer);
       copyHintTimer = setTimeout(() => { copyBtn.textContent = '复制链接'; }, 1500);
     });
 
-    urlRow.appendChild(urlInput);
-    urlRow.appendChild(copyBtn);
-    pairCard.appendChild(urlRow);
-    panelNode.appendChild(pairCard);
+    entryActions.appendChild(openEntryBtn);
+    entryActions.appendChild(copyBtn);
 
-    // PC Web 工作台卡片
-    const pcWebCard = buildEl(docRef, 'div', 'settings-card-box ag-remote-pcweb-stack');
-    pcWebCard.setAttribute('data-remote-pcweb-card', 'true');
-
-    const pcWebHead = buildEl(docRef, 'div', 'ag-remote-pcweb-head');
-    const pcWebTitleWrap = buildEl(docRef, 'div', 'ag-remote-channel-meta');
-    pcWebTitleWrap.appendChild(buildEl(docRef, 'span', 'ag-remote-pcweb-title', 'PC Web 工作台'));
-    if (pcWebRunning && pcWebUrl) {
-      const pcWebChChip = buildEl(docRef, 'span', 'ag-chip', pcWebChannelLabel);
-      pcWebChChip.setAttribute('data-remote-pcweb-channel', pcWebChannel);
-      pcWebTitleWrap.appendChild(pcWebChChip);
-    }
-    pcWebHead.appendChild(pcWebTitleWrap);
-    const pcWebStatusChip = buildEl(docRef, 'span', 'ag-chip', pcWebRunning && pcWebUrl ? '运行中' : '未启动');
-    if (pcWebRunning && pcWebUrl) {
-      pcWebStatusChip.setAttribute('data-remote-pcweb-status', 'running');
-    } else {
-      pcWebStatusChip.setAttribute('data-remote-pcweb-status', 'offline');
-      pcWebStatusChip.setAttribute('data-tone', 'muted');
-    }
-    pcWebHead.appendChild(pcWebStatusChip);
-    pcWebCard.appendChild(pcWebHead);
-
-    if (pcWebRunning && pcWebUrl) {
-      const pcWebUrlRow = buildEl(docRef, 'div', 'ag-url-row');
-      const pcWebUrlInput = buildEl(docRef, 'input', 'settings-input');
-      pcWebUrlInput.type = 'text';
-      pcWebUrlInput.value = pcWebUrl;
-      pcWebUrlInput.setAttribute('readonly', 'true');
-      pcWebUrlInput.setAttribute('data-remote-pcweb-url-input', 'true');
-      pcWebUrlRow.appendChild(pcWebUrlInput);
-      pcWebCard.appendChild(pcWebUrlRow);
-
-      const pcWebActions = buildEl(docRef, 'div', 'ag-remote-pcweb-actions');
-
-      const openPcWebBtn = buildEl(docRef, 'button', 'ag-btn ag-btn-primary', '浏览器打开');
-      openPcWebBtn.type = 'button';
-      openPcWebBtn.setAttribute('data-remote-pcweb-open', 'true');
-      openPcWebBtn.addEventListener('click', () => {
-        const targetUrl = pcWebUrlInput.value || pcWebUrl;
-        void ctx.bridge.post('/open-pc-web', {})
+    if (needsChannelSync) {
+      const syncChannelsBtn = buildEl(
+        docRef,
+        'button',
+        'ag-btn',
+        syncingPcWeb ? '同步中...' : '同步远程通道'
+      );
+      syncChannelsBtn.type = 'button';
+      syncChannelsBtn.disabled = syncingPcWeb;
+      syncChannelsBtn.setAttribute('data-remote-pcweb-sync', 'true');
+      syncChannelsBtn.addEventListener('click', () => {
+        if (syncingPcWeb) return;
+        syncingPcWeb = true;
+        syncChannelsBtn.disabled = true;
+        syncChannelsBtn.textContent = '同步中...';
+        void ctx.bridge.post('/sync-pc-web-channels', {})
           .then((res) => {
-            if (!res?.ok) {
-              globalThis.open?.(targetUrl, '_blank', 'noopener,noreferrer');
+            syncingPcWeb = false;
+            if (res?.ok) {
+              selectedChannel = '';
+              if (res.status) latestStatus = res.status;
+              if (res.pairing) latestPairing = res.pairing;
+              renderUnit();
+              renderPanel();
+              if (!res.pairing) {
+                return refreshStatus(true);
+              }
+              return null;
             }
-            openPcWebBtn.textContent = '已打开';
-            clearTimeout(pcWebOpenHintTimer);
-            pcWebOpenHintTimer = setTimeout(() => { openPcWebBtn.textContent = '浏览器打开'; }, 1500);
+            syncChannelsBtn.disabled = false;
+            syncChannelsBtn.textContent = '同步远程通道';
+            return refreshStatus(true);
           })
           .catch(() => {
-            try { globalThis.open?.(targetUrl, '_blank', 'noopener,noreferrer'); } catch {}
-            openPcWebBtn.textContent = '已打开';
-            clearTimeout(pcWebOpenHintTimer);
-            pcWebOpenHintTimer = setTimeout(() => { openPcWebBtn.textContent = '浏览器打开'; }, 1500);
+            syncingPcWeb = false;
+            syncChannelsBtn.disabled = false;
+            syncChannelsBtn.textContent = '同步远程通道';
           });
       });
+      entryActions.appendChild(syncChannelsBtn);
+    }
 
-      const copyPcWebBtn = buildEl(docRef, 'button', 'ag-btn', '复制链接');
-      copyPcWebBtn.type = 'button';
-      copyPcWebBtn.setAttribute('data-remote-pcweb-copy', 'true');
-      copyPcWebBtn.addEventListener('click', () => {
-        const nav = globalThis.navigator || docRef?.defaultView?.navigator;
-        try { nav?.clipboard?.writeText?.(pcWebUrlInput.value || pcWebUrl); } catch {}
-        copyPcWebBtn.textContent = '已复制';
-        clearTimeout(pcWebCopyHintTimer);
-        pcWebCopyHintTimer = setTimeout(() => { copyPcWebBtn.textContent = '复制链接'; }, 1500);
-      });
+    entryCard.appendChild(entryActions);
 
-      pcWebActions.appendChild(openPcWebBtn);
-      pcWebActions.appendChild(copyPcWebBtn);
-
-      if (needsChannelSync) {
-        const syncChannelsBtn = buildEl(
-          docRef,
-          'button',
-          'ag-btn',
-          syncingPcWeb ? '同步中...' : '同步远程通道'
-        );
-        syncChannelsBtn.type = 'button';
-        syncChannelsBtn.disabled = syncingPcWeb;
-        syncChannelsBtn.setAttribute('data-remote-pcweb-sync', 'true');
-        syncChannelsBtn.addEventListener('click', () => {
-          if (syncingPcWeb) return;
-          syncingPcWeb = true;
-          syncChannelsBtn.disabled = true;
-          syncChannelsBtn.textContent = '同步中...';
-          void ctx.bridge.post('/sync-pc-web-channels', {})
-            .then((res) => {
-              syncingPcWeb = false;
-              if (res?.ok) {
-                if (res.status) latestStatus = res.status;
-                if (res.pairing) latestPairing = res.pairing;
-                renderUnit();
-                renderPanel();
-                if (!res.pairing) {
-                  return refreshStatus(true);
-                }
-                return null;
-              }
-              syncChannelsBtn.disabled = false;
-              syncChannelsBtn.textContent = '同步远程通道';
-              return refreshStatus(true);
-            })
-            .catch(() => {
-              syncingPcWeb = false;
-              syncChannelsBtn.disabled = false;
-              syncChannelsBtn.textContent = '同步远程通道';
-            });
-        });
-        pcWebActions.appendChild(syncChannelsBtn);
-      }
-
-      pcWebCard.appendChild(pcWebActions);
-
-      if (needsChannelSync) {
-        const syncHintEl = buildEl(
-          docRef,
-          'div',
-          'ag-remote-pcweb-hint',
-          `当前远程访问已启用「${primaryLabel}」，但 PC Web 工作台仍使用本地回环链接。点击「同步远程通道」即可同步通道并生成非回环链接。`
-        );
-        syncHintEl.setAttribute('data-remote-pcweb-sync-hint', 'true');
-        pcWebCard.appendChild(syncHintEl);
-      }
-
-      const cfHintText = formatPcWebCloudflareHint(pcWeb?.cloudflareState);
-      if (cfHintText) {
-        const cfHintEl = buildEl(docRef, 'div', 'ag-remote-pcweb-hint', cfHintText);
-        cfHintEl.setAttribute('data-remote-pcweb-hint', 'true');
-        pcWebCard.appendChild(cfHintEl);
-      }
-    } else {
-      const hintEl = buildEl(
+    if (needsChannelSync) {
+      const syncHintEl = buildEl(
         docRef,
         'div',
         'ag-remote-pcweb-hint',
-        'PC Web 工作台尚未启动。启用并运行「PC Web 工作台 (agy-daddy.web)」插件后，将自动显示本机访问链接。'
+        `当前通道「${activeChannelDisplayLabel}」尚未同步到 PC Web，点击「同步远程通道」后桌面端即可通过统一入口访问 PC Web。`
       );
-      hintEl.setAttribute('data-remote-pcweb-hint', 'true');
-      pcWebCard.appendChild(hintEl);
+      syncHintEl.setAttribute('data-remote-pcweb-sync-hint', 'true');
+      entryCard.appendChild(syncHintEl);
     }
 
-    panelNode.appendChild(pcWebCard);
+    const cfHintText = pcWebRunning ? formatPcWebCloudflareHint(pcWeb?.cloudflareState) : '';
+    if (cfHintText && !needsChannelSync) {
+      const cfHintEl = buildEl(docRef, 'div', 'ag-remote-pcweb-hint', cfHintText);
+      cfHintEl.setAttribute('data-remote-pcweb-hint', 'true');
+      entryCard.appendChild(cfHintEl);
+    }
+
+    panelNode.appendChild(entryCard);
   }
 
   function formatUnitText() {
@@ -512,9 +625,11 @@ async function mount(ctx) {
     const nextPcWeb = st.pcWeb || null;
     const pcWebChanged = Boolean(prevPcWeb?.running) !== Boolean(nextPcWeb?.running)
       || String(prevPcWeb?.primaryChannel || '') !== String(nextPcWeb?.primaryChannel || '')
-      || String(prevPcWeb?.url || '') !== String(nextPcWeb?.url || '');
+      || String(prevPcWeb?.url || '') !== String(nextPcWeb?.url || '')
+      || channelKeysSignature(prevPcWeb?.urls) !== channelKeysSignature(nextPcWeb?.urls);
     const primaryChanged = nextPrimaryUrl !== prevPrimaryUrl
-      || String(latestStatus?.primaryChannel || '') !== String(st.primaryChannel || '');
+      || String(latestStatus?.primaryChannel || '') !== String(st.primaryChannel || '')
+      || enabledChannelsSignature(latestStatus?.channels) !== enabledChannelsSignature(st.channels);
     latestStatus = st;
     if (primaryChanged && latestPairing && latestPairing.primaryUrl !== nextPrimaryUrl) {
       latestPairing = {
@@ -549,8 +664,7 @@ async function mount(ctx) {
     stopStateSub,
     stopWebStateSub,
     () => { clearTimeout(copyHintTimer); copyHintTimer = null; },
-    () => { clearTimeout(pcWebCopyHintTimer); pcWebCopyHintTimer = null; },
-    () => { clearTimeout(pcWebOpenHintTimer); pcWebOpenHintTimer = null; },
+    () => { clearTimeout(entryOpenHintTimer); entryOpenHintTimer = null; },
     () => { panelNode = null; },
     () => popover?.dispose?.()
   );

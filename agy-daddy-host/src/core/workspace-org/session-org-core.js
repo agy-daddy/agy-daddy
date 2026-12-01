@@ -37,6 +37,9 @@ const DEFAULT_SESSION_LIMIT = 50;
 const MAX_SESSION_LIMIT = 500;
 const DB_CACHE_TTL_MS = 2000;
 const RUNNING_STATUS_RE = /RUNNING|GENERATING/i;
+const SIDE_CHANNEL_TRAJECTORY_TYPE_RE = /SIDE_QUESTION|SIDE_CHANNEL|SIDE_CHAT/i;
+const INTERNAL_SOURCE_RE = /SUBAGENT|INTERNAL|SWARM|SIDE_QUESTION|SIDE_CHANNEL|SIDE_CHAT/i;
+const SIDE_CHANNEL_TAG_RE = /^(?:side[-_]?chat|side[-_]?question|side[-_]?channel|internal|subagent)$/i;
 const LOCK_STALE_MS = 2000;
 const LOCK_RETRY_WAIT_MS = 15;
 const LOCK_TIMEOUT_MS = 500;
@@ -659,9 +662,21 @@ function pickPrimaryWorkspaceUri(uris) {
   return real || list[0] || null;
 }
 
+const NATIVE_PROJECT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isNativeProjectUuid(id) {
+  return NATIVE_PROJECT_UUID_RE.test(String(id || '').trim());
+}
+
 function isGenericDbProjectId(id) {
   const s = String(id || '').trim().toLowerCase();
-  return !s || s === 'default' || s === 'unknown' || s === 'none' || s === 'null';
+  return !s
+    || s === 'default'
+    || s === 'default-cli-project'
+    || s === 'outside-of-project'
+    || s === 'unknown'
+    || s === 'none'
+    || s === 'null';
 }
 
 function extractWorkspaceDisplayName(uriOrPath) {
@@ -673,9 +688,11 @@ function extractWorkspaceDisplayName(uriOrPath) {
 
 const CONVERSATION_DB_CACHE_MAX = 16;
 const conversationDbCache = new Map(); // dbPath -> { dbMtimeMs, dbSize, walMtimeMs, walSize, rows }
+const conversationParentsCache = new Map(); // dbPath -> { dbMtimeMs, dbSize, walMtimeMs, walSize, byId }
 
 function clearConversationSummariesDbCache() {
   conversationDbCache.clear();
+  conversationParentsCache.clear();
 }
 
 function getSqliteFileSignature(dbPath) {
@@ -714,7 +731,16 @@ function readConversationSummariesDb(dbPath, options = {}) {
     return cached.rows;
   }
 
-  const sql = `
+  const sqlWithUserInput = `
+    SELECT conversation_id, title, preview, step_count, last_modified_time,
+           workspace_uris, status, source, project_id, agent_name,
+           parent_conversation_id, nesting_depth, group_id,
+           last_user_input_step_index, last_user_input_time
+    FROM conversation_summaries
+    ORDER BY last_modified_time DESC
+    LIMIT 2000
+  `;
+  const sqlLegacy = `
     SELECT conversation_id, title, preview, step_count, last_modified_time,
            workspace_uris, status, source, project_id, agent_name,
            parent_conversation_id, nesting_depth, group_id
@@ -730,7 +756,12 @@ function readConversationSummariesDb(dbPath, options = {}) {
     let db = null;
     try {
       db = new DbCtor(dbPath, { readOnly: true });
-      const queried = db.prepare(sql).all();
+      let queried;
+      try {
+        queried = db.prepare(sqlWithUserInput).all();
+      } catch {
+        queried = db.prepare(sqlLegacy).all();
+      }
       rows = Array.isArray(queried) ? queried : [];
     } catch {
       // Fallback to sqlite3 CLI
@@ -740,11 +771,20 @@ function readConversationSummariesDb(dbPath, options = {}) {
   }
   if (rows === null) {
     try {
-      const out = execFn('sqlite3', ['-readonly', '-json', dbPath, sql], {
-        encoding: 'utf8',
-        timeout: 3000,
-        maxBuffer: 8 * 1024 * 1024
-      });
+      let out;
+      try {
+        out = execFn('sqlite3', ['-readonly', '-json', dbPath, sqlWithUserInput], {
+          encoding: 'utf8',
+          timeout: 3000,
+          maxBuffer: 8 * 1024 * 1024
+        });
+      } catch {
+        out = execFn('sqlite3', ['-readonly', '-json', dbPath, sqlLegacy], {
+          encoding: 'utf8',
+          timeout: 3000,
+          maxBuffer: 8 * 1024 * 1024
+        });
+      }
       const parsed = JSON.parse(out || '[]');
       rows = Array.isArray(parsed) ? parsed : [];
     } catch {
@@ -760,6 +800,75 @@ function readConversationSummariesDb(dbPath, options = {}) {
   return rows;
 }
 
+function readConversationParentsDb(dbPath, options = {}) {
+  if (!dbPath) return new Map();
+  const sig = getSqliteFileSignature(dbPath);
+  if (!sig) {
+    conversationParentsCache.delete(dbPath);
+    return new Map();
+  }
+
+  const cached = conversationParentsCache.get(dbPath);
+  if (
+    !options.bypassCache &&
+    cached &&
+    cached.dbMtimeMs === sig.dbMtimeMs &&
+    cached.dbSize === sig.dbSize &&
+    cached.walMtimeMs === sig.walMtimeMs &&
+    cached.walSize === sig.walSize
+  ) {
+    return cached.byId;
+  }
+
+  const sql = `
+    SELECT conversation_id, parent_id
+    FROM conversation_parents
+  `;
+  const DbCtor = options.DatabaseSync !== undefined ? options.DatabaseSync : DatabaseSync;
+  const execFn = options.execFileSync || execFileSync;
+
+  let rows = null;
+  if (DbCtor) {
+    let db = null;
+    try {
+      db = new DbCtor(dbPath, { readOnly: true });
+      const queried = db.prepare(sql).all();
+      rows = Array.isArray(queried) ? queried : [];
+    } catch {
+      // Table may not exist in older DBs or test fixtures; fall back cleanly
+    } finally {
+      try { db?.close(); } catch {}
+    }
+  }
+  if (rows === null && !DbCtor) {
+    try {
+      const out = execFn('sqlite3', ['-readonly', '-json', dbPath, sql], {
+        encoding: 'utf8',
+        timeout: 3000,
+        maxBuffer: 4 * 1024 * 1024
+      });
+      const parsed = JSON.parse(out || '[]');
+      rows = Array.isArray(parsed) ? parsed : [];
+    } catch {
+      rows = [];
+    }
+  }
+
+  const byId = new Map();
+  for (const row of (Array.isArray(rows) ? rows : [])) {
+    const cid = String(row?.conversation_id || '').trim();
+    const pid = String(row?.parent_id || '').trim();
+    if (cid && pid) byId.set(cid, pid);
+  }
+
+  if (conversationParentsCache.size >= CONVERSATION_DB_CACHE_MAX && !conversationParentsCache.has(dbPath)) {
+    const oldestKey = conversationParentsCache.keys().next().value;
+    if (oldestKey !== undefined) conversationParentsCache.delete(oldestKey);
+  }
+  conversationParentsCache.set(dbPath, { ...sig, byId });
+  return byId;
+}
+
 /**
  * Aggregates flat project entries belonging to the same Git repository into one parent
  * project node with deterministic Worktree subgroups, while keeping single-workspace
@@ -769,7 +878,8 @@ function aggregateWorktreeProjects({
   projects = [],
   sessions = [],
   persistedOrg = null,
-  worktreeDiscovery = null
+  worktreeDiscovery = null,
+  includeSubagents = false
 } = {}) {
   const org = persistedOrg || createEmptyPersistedOrg();
   const collapsedProjects = org.collapsedNodes?.projects || {};
@@ -860,25 +970,46 @@ function aggregateWorktreeProjects({
 
   // Map sessions to worktrees first (using longest-prefix) to count sessions & check tombstones
   const sessionWtMatch = new Map();
-  const wtRuntimeStats = new Map(); // worktreeId -> { sessionCount, runningCount, needsAttentionCount }
+  const wtRuntimeStats = new Map(); // worktreeId -> { sessionCount, runningCount, needsAttentionCount, latestModifiedMs, latestModifiedTime }
   for (const s of (Array.isArray(sessions) ? sessions : [])) {
     if (!s || typeof s !== 'object') continue;
+    if (s.isSideQuestion || s.isInternalGhost) continue;
+    if (!includeSubagents && s.isSubagent) continue;
     const cid = String(s.cascadeId || s.id || '').trim();
     const binding = cid ? org.sessionWorktreeBindings?.[cid] : null;
-    const rawWs = s.workspacePath || s.workspaceUri || binding?.workspacePath || binding?.workspaceUri || '';
-    const matchedWt = rawWs ? matchWorktreeByLongestPrefix(rawWs, allKnownWorktrees) : null;
+    const candidateWsList = [
+      s.workspacePath,
+      s.workspaceUri,
+      ...(Array.isArray(s.workspaces) ? s.workspaces.map((w) => w?.workspaceFolderAbsoluteUri || w?.workspaceUri || '') : []),
+      binding?.workspacePath,
+      binding?.workspaceUri
+    ].filter(Boolean);
+    let matchedWt = null;
+    for (const candidateWs of candidateWsList) {
+      matchedWt = matchWorktreeByLongestPrefix(candidateWs, allKnownWorktrees);
+      if (matchedWt) break;
+    }
     if (!matchedWt) continue;
     if (cid) sessionWtMatch.set(cid, matchedWt);
-    const archived = Boolean(s.archived || (cid && org.archivedSessions?.[cid]));
+    const archived = Boolean(s.archived || s.nativeArchived || (cid && org.archivedSessions?.[cid]));
     if (archived) continue;
     let stat = wtRuntimeStats.get(matchedWt.worktreeId);
     if (!stat) {
-      stat = { sessionCount: 0, runningCount: 0, needsAttentionCount: 0 };
+      stat = { sessionCount: 0, runningCount: 0, needsAttentionCount: 0, latestModifiedMs: 0, latestModifiedTime: null };
       wtRuntimeStats.set(matchedWt.worktreeId, stat);
     }
     stat.sessionCount += 1;
     const stStr = String(s.status || '');
-    if (s.isRunning || RUNNING_STATUS_RE.test(stStr) || s.notFullyIdle) {
+    const isRunning = Boolean(s.isRunning || RUNNING_STATUS_RE.test(stStr) || s.notFullyIdle);
+    const modTime = isRunning
+      ? (s.lastCompletedTime || s.lastCompletedAt || s.createdTime || null)
+      : (s.lastCompletedTime || s.lastCompletedAt || s.lastModifiedTime || s.createdTime || null);
+    const modMs = modTime ? Date.parse(modTime) : NaN;
+    if (Number.isFinite(modMs) && modMs > stat.latestModifiedMs) {
+      stat.latestModifiedMs = modMs;
+      stat.latestModifiedTime = modTime;
+    }
+    if (isRunning) {
       stat.runningCount += 1;
     }
     if (s.needsAttention || /PENDING|WAITING|ERROR/i.test(stStr)) {
@@ -887,6 +1018,7 @@ function aggregateWorktreeProjects({
   }
 
   const aggregatedProjects = [];
+  const repoKeyToPrimaryProject = new Map();
 
   for (const bucket of groupsByRepoKey.values()) {
     const mainKey = canonicalKey(bucket.repoRootPath);
@@ -895,21 +1027,38 @@ function aggregateWorktreeProjects({
       return pk === mainKey;
     }) || bucket.memberProjects[0];
 
+    const primaryIsMain = canonicalKey(canonicalizePath(primary.rootPath || primary.path || '') || '') === mainKey;
+    const hasCustomPersistedName = (org.projects || []).some((pp) => pp.id === primary.id && Boolean(pp.name));
+    const unifiedName = (!primaryIsMain && !hasCustomPersistedName && bucket.repoRootPath)
+      ? (extractWorkspaceDisplayName(bucket.repoRootPath) || primary.name)
+      : primary.name;
+
     const mergedIds = bucket.memberProjects.map((p) => p.id).filter(Boolean);
     for (const mid of mergedIds) {
       mergedIdToPrimaryId.set(mid, primary.id);
     }
 
-    // Inherit groupId / pinned / icon / archived if primary lacked them while a merged worktree project had them
+    // Inherit groupId / pinned / icon / archived / nativeProjectId across merged worktree projects
     let groupId = primary.groupId || null;
     let pinned = Boolean(primary.pinned);
     let icon = primary.icon || null;
     let archived = Boolean(primary.archived);
     let archivedAt = primary.archivedAt || null;
     let previousGroupId = primary.previousGroupId || null;
+    let nativeProjectId = primary.nativeProjectId || (isNativeProjectUuid(primary.id) ? primary.id : null);
     let totalSessions = 0;
     let latestMod = primary.lastModifiedTime || null;
+    const wtNativeIdByPathKey = new Map();
     for (const mp of bucket.memberProjects) {
+      const mpNativeId = mp.nativeProjectId || (isNativeProjectUuid(mp.id) ? mp.id : null);
+      if (mpNativeId) {
+        if (!nativeProjectId) nativeProjectId = mpNativeId;
+        const mpCanon = canonicalizePath(mp.rootPath || mp.path || '') || normalizeLocalPath(mp.rootPath || mp.path || '');
+        const mpKey = canonicalKey(mpCanon);
+        if (mpKey && !wtNativeIdByPathKey.has(mpKey)) {
+          wtNativeIdByPathKey.set(mpKey, mpNativeId);
+        }
+      }
       if (!groupId && mp.groupId) groupId = mp.groupId;
       if (!pinned && mp.pinned) pinned = true;
       if (!icon && mp.icon) icon = mp.icon;
@@ -939,38 +1088,52 @@ function aggregateWorktreeProjects({
     const isMultiWorktree = nonBareOrExtra.length >= 2 || (bucket.snap.worktrees.length === 1 && bucket.snap.worktrees[0].bare === true);
 
     const enrichedWts = sortWorktreeSubgroups(combinedRawWts, wtRuntimeStats).map((wt) => {
-      const st = wtRuntimeStats.get(wt.worktreeId) || { sessionCount: 0, runningCount: 0, needsAttentionCount: 0 };
+      const st = wtRuntimeStats.get(wt.worktreeId) || { sessionCount: 0, runningCount: 0, needsAttentionCount: 0, latestModifiedTime: null };
+      const wtNativeId = wtNativeIdByPathKey.get(wt.canonicalKey) || (wt.isMain ? nativeProjectId : null) || null;
       return {
         ...wt,
         collapsed: Boolean(collapsedWorktrees[wt.worktreeId]),
         sessionCount: st.sessionCount,
         runningCount: st.runningCount,
-        needsAttentionCount: st.needsAttentionCount
+        needsAttentionCount: st.needsAttentionCount,
+        ...(st.latestModifiedTime ? { latestSessionTime: st.latestModifiedTime } : {}),
+        ...(wtNativeId ? { nativeProjectId: wtNativeId } : {})
       };
     });
 
-    aggregatedProjects.push({
+    const aggProj = {
       ...primary,
+      name: unifiedName,
+      rootPath: bucket.repoRootPath || primary.rootPath,
+      path: bucket.repoRootPath || primary.path,
+      uri: (bucket.repoRootPath ? pathToFileUri(bucket.repoRootPath) : primary.uri) || primary.uri,
       groupId,
       pinned,
       archived,
       ...(archived ? { archivedAt, previousGroupId } : {}),
       ...(icon ? { icon } : {}),
+      ...(nativeProjectId ? { nativeProjectId } : {}),
       sessionCount: totalSessions,
       ...(latestMod ? { lastModifiedTime: latestMod } : {}),
       collapsed: Boolean(collapsedProjects[primary.id]),
       repoRootPath: bucket.repoRootPath,
+      isGitRepo: true,
       isMultiWorktree,
       worktrees: isMultiWorktree ? enrichedWts : [],
       ...(mergedIds.length > 1 ? { mergedProjectIds: mergedIds } : {})
-    });
+    };
+    aggregatedProjects.push(aggProj);
+    repoKeyToPrimaryProject.set(bucket.repoKey, aggProj);
   }
 
   for (const proj of ungroupedByProj) {
+    const nativeProjectId = proj.nativeProjectId || (isNativeProjectUuid(proj.id) ? proj.id : null);
     aggregatedProjects.push({
       ...proj,
+      ...(nativeProjectId ? { nativeProjectId } : {}),
       collapsed: Boolean(collapsedProjects[proj.id]),
       repoRootPath: proj.rootPath || proj.path || null,
+      isGitRepo: false,
       isMultiWorktree: false,
       worktrees: []
     });
@@ -980,7 +1143,8 @@ function aggregateWorktreeProjects({
     projects: aggregatedProjects,
     allKnownWorktrees,
     sessionWtMatch,
-    mergedIdToPrimaryId
+    mergedIdToPrimaryId,
+    repoKeyToPrimaryProject
   };
 }
 
@@ -2688,6 +2852,10 @@ function createSessionOrgCore(options = {}) {
       }
       const s = sessionById.get(cid);
       if (!s) continue;
+      if (s.fromConversationService === true && s.nativeArchived === false) {
+        toUnarchive.push(cid);
+        continue;
+      }
       const arch = archivedEntries[cid];
       const status = String(s.status || '');
       const isRunningNow = Boolean(s.isRunning || RUNNING_STATUS_RE.test(status) || s.notFullyIdle);
@@ -2735,6 +2903,8 @@ function createSessionOrgCore(options = {}) {
     });
   }
 
+  let dbParentsCache = { loadedAt: 0, byId: new Map() };
+
   function loadDbRows(forceRefresh = false) {
     if (!dbPath) return [];
     const now = Date.now();
@@ -2744,6 +2914,17 @@ function createSessionOrgCore(options = {}) {
     const rows = readConversationSummariesDb(dbPath, { bypassCache: forceRefresh });
     dbCache = { loadedAt: now, rows };
     return rows;
+  }
+
+  function loadDbParents(forceRefresh = false) {
+    if (!dbPath) return new Map();
+    const now = Date.now();
+    if (!forceRefresh && now - dbParentsCache.loadedAt < DB_CACHE_TTL_MS) {
+      return dbParentsCache.byId;
+    }
+    const byId = readConversationParentsDb(dbPath, { bypassCache: forceRefresh });
+    dbParentsCache = { loadedAt: now, byId };
+    return byId;
   }
 
   function enrichSessionsAndOrg({
@@ -2756,6 +2937,7 @@ function createSessionOrgCore(options = {}) {
     const reconciled = reconcileSessionsLifecycle(rpcSessions);
     const persisted = reconciled.org || loadPersistedOrg();
     const dbRows = loadDbRows();
+    const dbParentsById = loadDbParents();
     const roots = Array.isArray(allowedRoots) ? allowedRoots : getAllowedRoots();
 
     const dbById = new Map();
@@ -2867,6 +3049,8 @@ function createSessionOrgCore(options = {}) {
         return null;
       }
 
+      const candidateNativeId = isNativeProjectUuid(id) ? String(id).trim() : null;
+
       if (normPath) {
         for (const k of getPathLookupKeys(normPath)) {
           const pathHit = projectByPathKey.get(k);
@@ -2874,6 +3058,12 @@ function createSessionOrgCore(options = {}) {
             if (!pathHit.uri && normUri) pathHit.uri = normUri;
             if (!pathHit.branchName && branchName) pathHit.branchName = branchName;
             if (!pathHit.groupId && groupId) pathHit.groupId = groupId;
+            if (candidateNativeId && !pathHit.nativeProjectId) {
+              pathHit.nativeProjectId = candidateNativeId;
+              if (!projectIdByAlias.has(candidateNativeId)) {
+                projectIdByAlias.set(candidateNativeId, pathHit.id);
+              }
+            }
             if (lastModifiedTime && (!pathHit.lastModifiedTime || Date.parse(lastModifiedTime) > Date.parse(pathHit.lastModifiedTime))) {
               pathHit.lastModifiedTime = lastModifiedTime;
             }
@@ -2891,6 +3081,7 @@ function createSessionOrgCore(options = {}) {
         if (!hit.uri && normUri) hit.uri = normUri;
         if (!hit.branchName && branchName) hit.branchName = branchName;
         if (!hit.groupId && groupId) hit.groupId = groupId;
+        if (candidateNativeId && !hit.nativeProjectId) hit.nativeProjectId = candidateNativeId;
         if (lastModifiedTime && (!hit.lastModifiedTime || Date.parse(lastModifiedTime) > Date.parse(hit.lastModifiedTime))) {
           hit.lastModifiedTime = lastModifiedTime;
         }
@@ -2913,6 +3104,7 @@ function createSessionOrgCore(options = {}) {
 
       const entry = {
         id: resolvedId,
+        ...(candidateNativeId ? { nativeProjectId: candidateNativeId } : (isNativeProjectUuid(resolvedId) ? { nativeProjectId: resolvedId } : {})),
         name: String(name || extractWorkspaceDisplayName(normPath || normUri) || resolvedId),
         uri: normUri,
         path: normPath || null,
@@ -2936,11 +3128,18 @@ function createSessionOrgCore(options = {}) {
 
     const hostGroupIds = new Set();
     for (const row of dbRows) {
+      const dbSource = String(row?.source || '').trim();
+      const dbAgent = String(row?.agent_name || '').trim();
+      const dbParent = String(row?.parent_conversation_id || '').trim();
+      const dbDepth = Number(row?.nesting_depth) || 0;
+      const dbProjectId = String(row?.project_id || '').trim();
+      if (dbSource === 'CORTEX_TRAJECTORY_SOURCE_CLI' || dbAgent || dbParent || dbDepth > 0) {
+        continue;
+      }
       const dbGroup = String(row?.group_id || '').trim();
       if (dbGroup) hostGroupIds.add(dbGroup);
       const uris = parseWorkspaceUrisField(row?.workspace_uris);
       const primaryUri = pickPrimaryWorkspaceUri(uris);
-      const dbProjectId = String(row?.project_id || '').trim();
       if (primaryUri && !isTempBridgeWorkspace(primaryUri)) {
         registerProject({
           id: dbProjectId,
@@ -2985,12 +3184,70 @@ function createSessionOrgCore(options = {}) {
       const rawWsUri = s.workspaceUri && !isTempBridgeWorkspace(s.workspaceUri) ? s.workspaceUri : null;
       const primaryWsUri = rawWsUri || pickPrimaryWorkspaceUri(rpcUris) || pickPrimaryWorkspaceUri(dbUris) || binding?.workspaceUri || null;
       const normWsPath = normalizeUriToPath(primaryWsUri);
-      const dbProjectId = String(dbRow?.project_id || '').trim();
+      const dbProjectId = String(s.nativeProjectId || dbRow?.project_id || '').trim();
       if (!pinnedSessions.has(cid) && isDeletedProjectMatch({ id: dbProjectId, rootPath: normWsPath, uri: primaryWsUri })) {
         continue;
       }
-      const dbGroupId = String(dbRow?.group_id || '').trim();
+      const dbGroupId = String(s.nativeGroupId || dbRow?.group_id || '').trim();
       if (dbGroupId) hostGroupIds.add(dbGroupId);
+
+      const rootConversationId = String(
+        s.rootConversationId || dbRow?.root_conversation_id || ''
+      ).trim() || null;
+      const parentConversationId = String(
+        dbRow?.parent_conversation_id
+        || s.parentConversationId
+        || dbParentsById.get(cid)
+        || (rootConversationId && rootConversationId !== cid ? rootConversationId : '')
+        || ''
+      ).trim() || null;
+      const nestingDepth = Number.isFinite(Number(dbRow?.nesting_depth))
+        ? Number(dbRow.nesting_depth)
+        : (Number.isFinite(Number(s.nestingDepth)) ? Number(s.nestingDepth) : (parentConversationId ? 1 : 0));
+      const agentName = String(dbRow?.agent_name || s.agentName || '').trim() || null;
+      const trajectoryType = String(s.trajectoryType || '').trim() || null;
+      const sessionSource = String(s.source || dbRow?.source || '').trim() || null;
+      const sessionTags = Array.isArray(s.tags)
+        ? s.tags.map((tag) => String(tag || '').trim()).filter(Boolean)
+        : [];
+      const hasSideChannelTag = sessionTags.some((tag) => SIDE_CHANNEL_TAG_RE.test(tag));
+      const isSideQuestion = Boolean(
+        s.isSideQuestion
+        || (trajectoryType && SIDE_CHANNEL_TRAJECTORY_TYPE_RE.test(trajectoryType))
+        || hasSideChannelTag
+      );
+      const dbLastUserInputIdx = dbRow && dbRow.last_user_input_step_index !== undefined && dbRow.last_user_input_step_index !== null
+        ? Number(dbRow.last_user_input_step_index)
+        : null;
+      const effectiveStepCount = Number.isFinite(Number(s.stepCount))
+        ? Number(s.stepCount)
+        : (dbRow && Number.isFinite(Number(dbRow.step_count)) ? Number(dbRow.step_count) : 0);
+      const hasDisplayTitle = Boolean(
+        String(s.title || '').trim()
+        || String(s.summary || '').trim()
+        || String(dbRow?.title || '').trim()
+        || String(dbRow?.preview || '').trim()
+      );
+      const isRunningSession = Boolean(s.isRunning || RUNNING_STATUS_RE.test(String(s.status || '')) || s.notFullyIdle);
+      const isInternalGhost = Boolean(
+        !isRunningSession
+        && !pinnedSessions.has(cid)
+        && !s.nativePinned
+        && !s.recentlyCreated
+        && dbLastUserInputIdx !== null
+        && Number.isFinite(dbLastUserInputIdx)
+        && dbLastUserInputIdx < 0
+        && effectiveStepCount <= 0
+        && !hasDisplayTitle
+      );
+      const isSubagent = Boolean(
+        s.isSubagent
+        || isSideQuestion
+        || parentConversationId
+        || nestingDepth > 0
+        || agentName
+        || (sessionSource && INTERNAL_SOURCE_RE.test(sessionSource))
+      );
 
       let proj = null;
       if (Object.prototype.hasOwnProperty.call(overridesMap, cid)) {
@@ -2999,27 +3256,27 @@ function createSessionOrgCore(options = {}) {
           const mappedPid = projectIdByAlias.get(overridePid) || overridePid;
           proj = projectsById.get(mappedPid) || null;
         }
-      } else if ((primaryWsUri && !isTempBridgeWorkspace(primaryWsUri)) || !isGenericDbProjectId(dbProjectId)) {
+      } else if (!isSideQuestion && !isInternalGhost && ((primaryWsUri && !isTempBridgeWorkspace(primaryWsUri)) || !isGenericDbProjectId(dbProjectId))) {
+        const isRunningForProj = Boolean(s.isRunning || RUNNING_STATUS_RE.test(String(s.status || '')) || s.notFullyIdle);
+        const projCompletedTime = isRunningForProj
+          ? (s.lastCompletedTime || s.lastCompletedAt || s.createdTime || null)
+          : (s.lastCompletedTime || s.lastCompletedAt || s.lastModifiedTime || s.createdTime || dbRow?.last_modified_time || null);
         proj = registerProject({
           id: dbProjectId,
           uri: primaryWsUri,
           name: s.repoName || extractWorkspaceDisplayName(primaryWsUri),
           branchName: s.branchName || null,
-          lastModifiedTime: s.lastModifiedTime || s.createdTime || dbRow?.last_modified_time || null,
+          lastModifiedTime: projCompletedTime,
           groupId: dbGroupId || null
         });
       }
 
       const projectId = proj?.id || (Object.prototype.hasOwnProperty.call(overridesMap, cid) ? overridesMap[cid] : (!isGenericDbProjectId(dbProjectId) ? dbProjectId : null));
       const projectName = proj?.name || (projectId === null ? null : (s.repoName || extractWorkspaceDisplayName(primaryWsUri) || null));
-      const parentConversationId = String(dbRow?.parent_conversation_id || s.parentConversationId || '').trim() || null;
-      const nestingDepth = Number.isFinite(Number(dbRow?.nesting_depth))
-        ? Number(dbRow.nesting_depth)
-        : (Number.isFinite(Number(s.nestingDepth)) ? Number(s.nestingDepth) : 0);
-      const agentName = String(dbRow?.agent_name || s.agentName || '').trim() || null;
-      const isSubagent = Boolean(s.isSubagent || parentConversationId || nestingDepth > 0);
       const archEntry = archivedMap[cid] || null;
-      const archived = Boolean(archEntry);
+      const archived = s.fromConversationService === true
+        ? Boolean(s.nativeArchived)
+        : Boolean(archEntry || s.nativeArchived);
 
       const groupId = groupBySession.get(cid)
         || (projectId ? groupByProject.get(projectId) : null)
@@ -3027,27 +3284,33 @@ function createSessionOrgCore(options = {}) {
         || (dbGroupId || null)
         || (proj?.groupId || null);
 
-      const pinned = pinnedSessions.has(cid);
+      const pinned = Boolean(pinnedSessions.has(cid) || s.nativePinned);
       const pinnedAt = pinned ? (persisted.pinTimestamps?.sessions?.[cid] || null) : null;
+      const lastUserInputTime = s.lastUserInputTime || dbRow?.last_user_input_time || null;
       const enriched = {
         ...s,
         cascadeId: cid,
         workspaceUri: primaryWsUri,
+        nativeProjectId: isNativeProjectUuid(dbProjectId) ? dbProjectId : (proj?.nativeProjectId || null),
         groupId: groupId || null,
         projectId: projectId || null,
         projectName,
         pinned,
         pinnedAt,
         archived,
-        ...(archived ? { archivedAt: archEntry.archivedAt } : {}),
+        ...(archived ? { archivedAt: archEntry?.archivedAt || s.lastModifiedTime || s.createdTime || null } : {}),
+        ...(lastUserInputTime ? { lastUserInputTime } : {}),
         parentConversationId,
         nestingDepth,
         agentName,
+        trajectoryType,
+        isSideQuestion,
+        isInternalGhost,
         isSubagent
       };
       enrichedAll.push(enriched);
 
-      if (proj && !archived && (!isSubagent || includeSubagents)) {
+      if (proj && !archived && !isSideQuestion && !isInternalGhost && (!isSubagent || includeSubagents)) {
         proj.sessionCount += 1;
       }
     }
@@ -3057,7 +3320,8 @@ function createSessionOrgCore(options = {}) {
       projects: Array.from(projectsById.values()),
       sessions: enrichedAll,
       persistedOrg: persisted,
-      worktreeDiscovery
+      worktreeDiscovery,
+      includeSubagents
     });
 
     const knownWts = agg.allKnownWorktrees || [];
@@ -3071,13 +3335,31 @@ function createSessionOrgCore(options = {}) {
         }
       }
       const binding = bindingsMap[es.cascadeId] || null;
-      const rawWs = es.workspacePath || es.workspaceUri || binding?.workspacePath || binding?.workspaceUri || '';
-      const matchedWt = rawWs ? matchWorktreeByLongestPrefix(rawWs, knownWts) : null;
+      const rawWsCandidates = [
+        es.workspacePath,
+        es.workspaceUri,
+        ...(Array.isArray(es.workspaces) ? es.workspaces.map((w) => w?.workspaceFolderAbsoluteUri || w?.workspaceUri || '') : []),
+        binding?.workspacePath,
+        binding?.workspaceUri
+      ].filter(Boolean);
+      let matchedWt = null;
+      for (const cand of rawWsCandidates) {
+        matchedWt = matchWorktreeByLongestPrefix(cand, knownWts);
+        if (matchedWt) break;
+      }
       if (matchedWt) {
         es.worktreeId = matchedWt.worktreeId;
         es.worktreePath = matchedWt.path;
         es.worktreeBranch = matchedWt.branch || matchedWt.displayLabel;
         es.worktreeStatus = matchedWt.status;
+        if (matchedWt.repoKey && agg.repoKeyToPrimaryProject?.has(matchedWt.repoKey)) {
+          const unifiedProj = agg.repoKeyToPrimaryProject.get(matchedWt.repoKey);
+          if (unifiedProj && !Object.prototype.hasOwnProperty.call(overridesMap, es.cascadeId)) {
+            es.projectId = unifiedProj.id;
+            es.projectName = unifiedProj.name;
+            if (!es.groupId && unifiedProj.groupId) es.groupId = unifiedProj.groupId;
+          }
+        }
       } else if (binding?.worktreeId) {
         es.worktreeId = binding.worktreeId;
         es.worktreePath = binding.workspacePath || null;
@@ -3085,6 +3367,7 @@ function createSessionOrgCore(options = {}) {
     }
 
     const visibleSessions = enrichedAll.filter((s) => {
+      if (s.isSideQuestion || s.isInternalGhost) return false;
       if (!includeSubagents && s.isSubagent) return false;
       if (!includeArchived && s.archived) return false;
       return true;
@@ -3093,6 +3376,14 @@ function createSessionOrgCore(options = {}) {
     const pinnedGlobalOrder = Array.isArray(persisted.sessionOrder?.__pinned__) ? persisted.sessionOrder.__pinned__ : [];
     const pinnedGlobalIdx = new Map(pinnedGlobalOrder.map((id, idx) => [id, idx]));
 
+    const getSessionCompletedSortMs = (s) => {
+      const completedMs = Date.parse(s.lastCompletedTime || s.lastCompletedAt || '') || 0;
+      if (completedMs > 0) return completedMs;
+      const running = Boolean(s.isRunning || RUNNING_STATUS_RE.test(String(s.status || '')) || s.notFullyIdle);
+      if (running) return Date.parse(s.createdTime || '') || 0;
+      return Date.parse(s.lastModifiedTime || s.createdTime || '') || 0;
+    };
+
     visibleSessions.sort((a, b) => {
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
       if (a.pinned && b.pinned) {
@@ -3100,8 +3391,8 @@ function createSessionOrgCore(options = {}) {
           return pinnedGlobalIdx.get(a.cascadeId) - pinnedGlobalIdx.get(b.cascadeId);
         }
       }
-      const tb = Date.parse(b.lastModifiedTime || b.createdTime || '') || 0;
-      const ta = Date.parse(a.lastModifiedTime || a.createdTime || '') || 0;
+      const tb = getSessionCompletedSortMs(b);
+      const ta = getSessionCompletedSortMs(a);
       return tb - ta;
     });
 
@@ -3196,6 +3487,17 @@ function createSessionOrgCore(options = {}) {
       return a.name.localeCompare(b.name);
     });
 
+    const archivedIdsUnion = new Set(Object.keys(archivedMap));
+    for (const es of enrichedAll) {
+      if (es.isSideQuestion || es.isInternalGhost) continue;
+      if (!includeSubagents && es.isSubagent) continue;
+      if (es.archived) {
+        archivedIdsUnion.add(es.cascadeId);
+      } else if (es.fromConversationService === true) {
+        archivedIdsUnion.delete(es.cascadeId);
+      }
+    }
+
     return {
       version: 2,
       revision: persisted.revision,
@@ -3217,7 +3519,7 @@ function createSessionOrgCore(options = {}) {
       projectOrder: persisted.projectOrder,
       sessionOrder: persisted.sessionOrder,
       worktreeTombstones: persisted.worktreeTombstones || {},
-      archivedCount: Object.keys(archivedMap).length,
+      archivedCount: archivedIdsUnion.size,
       archivedProjects: archivedProjectsMap,
       archivedProjectCount: Object.keys(archivedProjectsMap).length,
       ...(includeArchived ? { archivedSessions: archivedMap } : {}),
@@ -3255,6 +3557,50 @@ function createSessionOrgCore(options = {}) {
     return buildOrgSnapshot(org, opts);
   }
 
+  function getKnownDbWorkspaceRoots() {
+    const rows = loadDbRows();
+    const out = [];
+    const seen = new Set();
+    for (const row of rows) {
+      const dbSource = String(row?.source || '').trim();
+      const dbAgent = String(row?.agent_name || '').trim();
+      if (dbSource === 'CORTEX_TRAJECTORY_SOURCE_CLI' || dbAgent) continue;
+      const uris = parseWorkspaceUrisField(row?.workspace_uris);
+      for (const uri of uris) {
+        if (!uri || isTempBridgeWorkspace(uri)) continue;
+        const norm = normalizeUriToPath(uri);
+        if (!norm || isForbiddenSystemRoot(norm)) continue;
+        const key = canonicalKey(norm);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        out.push(norm);
+      }
+    }
+    return out;
+  }
+
+  function resolveNativeProjectId({ projectId = '', workspacePath = '' } = {}) {
+    const cleanPid = String(projectId || '').trim();
+    if (isNativeProjectUuid(cleanPid)) return cleanPid;
+    const normTarget = normalizeUriToPath(workspacePath);
+    const targetKeys = normTarget ? new Set(getPathLookupKeys(normTarget)) : null;
+    const rows = loadDbRows();
+    for (const row of rows) {
+      const dbPid = String(row?.project_id || '').trim();
+      if (!isNativeProjectUuid(dbPid)) continue;
+      if (targetKeys) {
+        const uris = parseWorkspaceUrisField(row?.workspace_uris);
+        for (const u of uris) {
+          const np = normalizeUriToPath(u);
+          if (np && getPathLookupKeys(np).some((k) => targetKeys.has(k))) {
+            return dbPid;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
   return {
     orgPath,
     loadPersistedOrg,
@@ -3267,6 +3613,8 @@ function createSessionOrgCore(options = {}) {
     getOrg,
     buildOrgSnapshot,
     enrichSessionsAndOrg,
+    getKnownDbWorkspaceRoots,
+    resolveNativeProjectId,
     togglePin,
     mutateGroup,
     mutateProject,
@@ -3289,6 +3637,7 @@ module.exports = {
   aggregateWorktreeProjects,
   sanitizeEntityIcon,
   readConversationSummariesDb,
+  readConversationParentsDb,
   clearConversationSummariesDbCache,
   createSessionOrgCore
 };

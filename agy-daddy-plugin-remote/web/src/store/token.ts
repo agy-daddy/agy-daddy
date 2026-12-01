@@ -33,6 +33,21 @@ export function getDeviceHint(): string {
   }
 }
 
+export function syncManifestLinkWithToken(token: string): void {
+  try {
+    if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return;
+    const link = document.querySelector('link[rel="manifest"]');
+    if (!link) return;
+    const clean = String(token || '').trim();
+    const nextHref = clean
+      ? `/manifest.webmanifest?t=${encodeURIComponent(clean)}`
+      : '/manifest.webmanifest';
+    if (link.getAttribute('href') !== nextHref) {
+      link.setAttribute('href', nextHref);
+    }
+  } catch {}
+}
+
 export function saveToken(token: string): void {
   const clean = token.trim();
   if (!clean) return;
@@ -42,6 +57,7 @@ export function saveToken(token: string): void {
   try {
     window.localStorage?.setItem(TOKEN_KEY, clean);
   } catch {}
+  syncManifestLinkWithToken(clean);
 }
 
 export function loadSavedToken(): string {
@@ -76,6 +92,7 @@ export function clearSavedToken(): void {
   try {
     window.localStorage?.removeItem(TOKEN_KEY);
   } catch {}
+  syncManifestLinkWithToken('');
 }
 
 export function scrubSwitchTicketFromUrl(): void {
@@ -133,9 +150,15 @@ export function extractTokenAndScrubUrl(): InitialUrlState {
       window.history?.replaceState?.(null, '', nextUrl);
     } else {
       token = loadSavedToken();
+      if (token) {
+        syncManifestLinkWithToken(token);
+      }
     }
   } catch {
     token = loadSavedToken();
+    if (token) {
+      syncManifestLinkWithToken(token);
+    }
   }
 
   return { token, sessionId, enteredFromLanding, switchTicket };

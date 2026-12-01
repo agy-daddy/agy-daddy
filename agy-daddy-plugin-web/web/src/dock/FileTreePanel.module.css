@@ -324,3 +324,94 @@
   color: var(--text-muted);
   max-width: 280px;
 }
+
+.treeRowWrap {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.treeRowWrap:hover .treeRowActions,
+.treeRowWrap:focus-within .treeRowActions {
+  opacity: 1;
+}
+
+.treeRowActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 6px;
+  opacity: 0;
+  transition: opacity var(--transition-fast);
+  flex-shrink: 0;
+}
+
+.treeIconBtn,
+.treeIconBtnDanger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-family: var(--font-mono);
+  cursor: pointer;
+}
+
+.treeIconBtn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.treeIconBtnDanger:hover {
+  background: var(--status-danger-soft);
+  color: var(--status-danger);
+}
+
+.inlineMutateBar,
+.inlineDeleteBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.inlineMutateInput {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.inlineDeleteText {
+  flex: 1 1 auto;
+  font-size: var(--text-xs);
+  color: var(--status-danger);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deleteConfirmBtn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--status-danger);
+  background: var(--status-danger-soft);
+  color: var(--status-danger);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}

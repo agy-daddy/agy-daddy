@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useI18n, type TranslateFn } from '../i18n';
 import type { TopbarPanelSlot } from '../types';
 import styles from './TopbarPopover.module.css';
@@ -356,13 +357,19 @@ function UsagePopoverBody({
   t: TranslateFn;
 }) {
   const periods = asRecord(data.periods);
-  const currencySymbol =
-    typeof data.currencySymbol === 'string' && data.currencySymbol
-      ? data.currencySymbol
-      : data.currency === 'CNY'
-        ? '¥'
-        : '$';
-  const exchangeRate = asNumber(data.exchangeRate) ?? 1;
+  const defaultCurrency = data.currency === 'CNY' ? 'CNY' : 'USD';
+  const [currencyOverride, setCurrencyOverride] = useState<'USD' | 'CNY' | null>(null);
+  const activeCurrency = currencyOverride ?? defaultCurrency;
+  const currencySymbol = activeCurrency === 'CNY' ? '¥' : '$';
+  const baseExchangeRate = asNumber(data.exchangeRate) ?? (defaultCurrency === 'CNY' ? 7.2 : 1);
+  const cnyRate = baseExchangeRate > 1 ? baseExchangeRate : 7.2;
+  const displayMultiplier =
+    activeCurrency === defaultCurrency
+      ? 1
+      : activeCurrency === 'CNY'
+        ? cnyRate
+        : 1 / cnyRate;
+  const exchangeRate = baseExchangeRate;
 
   const resolveBucket = (
     periodKeys: string[],
@@ -490,15 +497,73 @@ function UsagePopoverBody({
   const recentDaily = dailyRows.slice(-14);
   const maxDailyVal = recentDaily.reduce((m, d) => Math.max(m, d.value), 0) || 1;
 
+  // 52-week heatmap extraction
+  const rawHeatmap = asRecord(data.heatmap);
+  const heatmapDays: Array<{ date: string; level: number; tokens: number; costUsd: number; calls: number }> = [];
+  if (rawHeatmap && Array.isArray(rawHeatmap.days)) {
+    for (const d of rawHeatmap.days) {
+      const rec = asRecord(d);
+      if (!rec) continue;
+      const lvl = Math.max(0, Math.min(4, Math.round(asNumber(rec.level ?? rec.intensity) ?? 0)));
+      heatmapDays.push({
+        date: String(rec.date || rec.day || ''),
+        level: lvl,
+        tokens: asNumber(rec.tokens ?? rec.totalTokens) ?? 0,
+        costUsd: asNumber(rec.costUsd ?? rec.totalUsd ?? rec.cost) ?? 0,
+        calls: asNumber(rec.calls ?? rec.callsCount) ?? 0,
+      });
+    }
+  }
+  const heatmapActiveDays = heatmapDays.filter((d) => d.tokens > 0 || d.calls > 0 || d.level > 0).length;
+  const heatmapTotalTokens = heatmapDays.reduce((acc, d) => acc + d.tokens, 0);
+
+  // Ultra / Pro ROI computation
+  const planObj = asRecord(data.plan);
+  const ultraSubTier = String(data.ultraSubTier || planObj?.ultraSubTier || planObj?.tier || '').toLowerCase();
+  const planMonthlyUsd =
+    asNumber(planObj?.monthlyPriceUsd ?? planObj?.monthlyPrice) ??
+    (ultraSubTier.includes('ultra') ? 250 : ultraSubTier === 'pro' ? 20 : 20);
+  const planDisplayName = ultraSubTier.includes('ultra')
+    ? `Ultra (${ultraSubTier})`
+    : ultraSubTier === 'pro'
+      ? 'Pro'
+      : 'Pro';
+  const cycleBucket = asRecord(periods?.cycle);
+  const roiBaseCostRaw =
+    asNumber(cycleBucket?.totalDisplayCost ?? cycleBucket?.totalUsd) ?? days30Stats.cost;
+  const roiValueDisplay = roiBaseCostRaw !== null ? roiBaseCostRaw * displayMultiplier : null;
+  const planPriceDisplay = activeCurrency === 'CNY' ? planMonthlyUsd * cnyRate : planMonthlyUsd;
+  const roiRatio =
+    roiValueDisplay !== null && planPriceDisplay > 0 ? roiValueDisplay / planPriceDisplay : null;
+
   return (
     <>
       <div className={styles.section}>
+        <div className={styles.sectionHead}>
+          <span className={styles.sectionTitle}>{t('popover.usageTitle')}</span>
+          <div className={styles.inlineToggleGroup} data-testid="usage-currency-toggle">
+            <button
+              type="button"
+              className={`${styles.inlineToggleBtn} ${activeCurrency === 'USD' ? styles.inlineToggleBtnActive : ''}`}
+              onClick={() => setCurrencyOverride('USD')}
+            >
+              USD
+            </button>
+            <button
+              type="button"
+              className={`${styles.inlineToggleBtn} ${activeCurrency === 'CNY' ? styles.inlineToggleBtnActive : ''}`}
+              onClick={() => setCurrencyOverride('CNY')}
+            >
+              CNY
+            </button>
+          </div>
+        </div>
         <div className={styles.periodGrid}>
           {periodCards.map((card) => (
             <div key={card.key} className={styles.periodCard} data-testid={`usage-card-${card.key}`}>
               <span className={styles.periodLabel}>{card.label}</span>
               <span className={styles.periodCost}>
-                {card.cost !== null ? formatCost(card.cost, currencySymbol) : '--'}
+                {card.cost !== null ? formatCost(card.cost * displayMultiplier, currencySymbol) : '--'}
               </span>
               <span className={styles.periodTokens}>
                 {formatCompactTokens(card.tokens)} {t('popover.tokens')}
@@ -507,6 +572,78 @@ function UsagePopoverBody({
           ))}
         </div>
       </div>
+
+      {roiValueDisplay !== null && roiRatio !== null && (
+        <div className={styles.section}>
+          <div className={styles.roiBanner} data-testid="usage-roi-banner">
+            <div className={styles.roiHead}>
+              <span className={styles.sectionTitle}>{t('popover.roiTitle')}</span>
+              <span className={styles.roiBadge}>
+                {t('popover.roiMultiple', { ratio: roiRatio.toFixed(1) })}
+              </span>
+            </div>
+            <div className={styles.roiNote}>
+              {t('popover.roiSavings', {
+                value: formatCost(roiValueDisplay, currencySymbol),
+                plan: planDisplayName,
+                price: formatCost(planPriceDisplay, currencySymbol),
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {heatmapDays.length > 0 && (
+        <div className={styles.section}>
+          <div className={styles.sectionHead}>
+            <span className={styles.sectionTitle}>{t('popover.heatmapTitle')}</span>
+            <span className={styles.barStat}>
+              {t('popover.heatmapSummary', {
+                days: heatmapActiveDays,
+                tokens: formatCompactTokens(heatmapTotalTokens),
+              })}
+            </span>
+          </div>
+          <div className={styles.heatmapBox} data-testid="usage-heatmap-52w">
+            <svg
+              className={styles.heatmapSvg}
+              viewBox={`0 0 ${Math.ceil(heatmapDays.length / 7) * 8} ${7 * 8}`}
+              role="img"
+              aria-label={t('popover.heatmapTitle')}
+            >
+              {heatmapDays.map((day, idx) => {
+                const col = Math.floor(idx / 7);
+                const row = idx % 7;
+                const fill =
+                  day.level === 0
+                    ? 'var(--bg-surface)'
+                    : day.level === 1
+                      ? 'rgba(59, 130, 246, 0.25)'
+                      : day.level === 2
+                        ? 'rgba(59, 130, 246, 0.48)'
+                        : day.level === 3
+                          ? 'rgba(59, 130, 246, 0.72)'
+                          : 'var(--accent)';
+                return (
+                  <rect
+                    key={`${day.date}-${idx}`}
+                    x={col * 8}
+                    y={row * 8}
+                    width={6}
+                    height={6}
+                    rx={1.5}
+                    fill={fill}
+                  >
+                    <title>
+                      {`${day.date}: ${formatCompactTokens(day.tokens)} tok · ${formatCost(day.costUsd * (activeCurrency === 'CNY' ? cnyRate : 1), currencySymbol)}`}
+                    </title>
+                  </rect>
+                );
+              })}
+            </svg>
+          </div>
+        </div>
+      )}
 
       {modelRows.length > 0 && (
         <div className={styles.section}>
@@ -578,13 +715,18 @@ interface NormalizedPool {
 
 function QuotaPopoverBody({
   data,
+  settings,
   available,
   t,
 }: {
   data: Record<string, unknown>;
+  settings?: Record<string, unknown>;
   available: boolean;
   t: TranslateFn;
 }) {
+  const defaultMode: 'remaining' | 'used' = settings?.quotaDisplayMode === 'used' ? 'used' : 'remaining';
+  const [displayModeOverride, setDisplayModeOverride] = useState<'remaining' | 'used' | null>(null);
+  const displayMode = displayModeOverride ?? defaultMode;
   const tierRaw =
     typeof data.planTier === 'string' && data.planTier
       ? data.planTier
@@ -709,6 +851,22 @@ function QuotaPopoverBody({
       <div className={styles.section}>
         <div className={styles.sectionHead}>
           <span className={styles.sectionTitle}>{t('popover.pools')}</span>
+          <div className={styles.inlineToggleGroup} data-testid="quota-display-mode-toggle">
+            <button
+              type="button"
+              className={`${styles.inlineToggleBtn} ${displayMode === 'remaining' ? styles.inlineToggleBtnActive : ''}`}
+              onClick={() => setDisplayModeOverride('remaining')}
+            >
+              {t('popover.quotaModeRemaining')}
+            </button>
+            <button
+              type="button"
+              className={`${styles.inlineToggleBtn} ${displayMode === 'used' ? styles.inlineToggleBtnActive : ''}`}
+              onClick={() => setDisplayModeOverride('used')}
+            >
+              {t('popover.quotaModeUsed')}
+            </button>
+          </div>
         </div>
         {normalizedPools.length === 0 ? (
           <div className={styles.emptyState}>{t('popover.noData')}</div>
@@ -720,10 +878,15 @@ function QuotaPopoverBody({
               </div>
               {pool.bars.map((bar) => {
                 const tone = getSemaphoreTone(bar.remainingFraction);
-                const fillPct =
+                const rawRemPct =
                   bar.remainingFraction !== null
                     ? Math.max(0, Math.min(100, Math.round(bar.remainingFraction * 100)))
                     : 0;
+                const fillPct = displayMode === 'used' ? 100 - rawRemPct : rawRemPct;
+                const shownPercentText =
+                  bar.remainingFraction !== null
+                    ? `${fillPct}%`
+                    : bar.percentText;
                 const fillToneClass =
                   tone === 'danger'
                     ? styles.fillDanger
@@ -740,7 +903,8 @@ function QuotaPopoverBody({
                   <div key={bar.id} className={styles.barRow}>
                     <div className={styles.barMeta}>
                       <span className={styles.barName}>
-                        {bar.label}: <strong className={textToneClass}>{bar.percentText}</strong>
+                        {bar.label} ({displayMode === 'used' ? t('popover.used') : t('popover.remaining')}):{' '}
+                        <strong className={textToneClass}>{shownPercentText}</strong>
                       </span>
                       {bar.resetDisplay && <span className={styles.barStat}>{bar.resetDisplay}</span>}
                     </div>
@@ -840,7 +1004,12 @@ export function TopbarPopover({
           <UsagePopoverBody data={data} available={safeSlot.available} t={t} />
         )}
         {kind === 'quota' && (
-          <QuotaPopoverBody data={data} available={safeSlot.available} t={t} />
+          <QuotaPopoverBody
+            data={data}
+            settings={asRecord(safeSlot.settings) || undefined}
+            available={safeSlot.available}
+            t={t}
+          />
         )}
       </div>
     </div>

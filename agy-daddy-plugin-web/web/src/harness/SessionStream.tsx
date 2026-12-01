@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
-import type { SessionEvent, UserEventPayload } from '../types';
+import type { AnswerQuestionItem, SessionEvent, UserEventPayload } from '../types';
 import {
   findMatchingEventSeqs,
   serializeEventsToHtml,
@@ -25,6 +25,16 @@ export interface SessionStreamProps {
   onRetry?: () => void;
   onInspectFile?: (filePath: string) => void;
   onReviewDiff?: (filePath?: string) => void;
+  onApproveStep?: (
+    seq: number,
+    decision: 'allow' | 'deny',
+    payload?: Record<string, unknown>,
+  ) => Promise<void> | void;
+  onAnswerQuestion?: (
+    seq: number,
+    answers: AnswerQuestionItem[],
+    payload?: { cancelled?: boolean },
+  ) => Promise<void> | void;
   scrollContainerRef?: React.RefObject<HTMLDivElement | null>;
   thinkingExpandOverride?: boolean | null;
   searchQuery?: string;
@@ -69,6 +79,8 @@ export const SessionStream = React.memo(function SessionStream({
   onRetry,
   onInspectFile,
   onReviewDiff,
+  onApproveStep,
+  onAnswerQuestion,
   scrollContainerRef,
   thinkingExpandOverride = null,
   searchQuery,
@@ -213,6 +225,49 @@ export const SessionStream = React.memo(function SessionStream({
       });
     }
   }, [activeSearchMatchSeq, seqToGroupId]);
+
+  useEffect(() => {
+    if (!onApproveStep) return;
+    const pendingGroups: string[] = [];
+    const pendingByGroup: Record<string, number[]> = {};
+    for (const entry of timelineEntries) {
+      if (entry.type !== 'tool_group') continue;
+      const pendingSeqs = entry.events.filter((ev) => ev.status === 'pending').map((ev) => ev.seq);
+      if (pendingSeqs.length > 0) {
+        pendingGroups.push(entry.id);
+        pendingByGroup[entry.id] = pendingSeqs;
+      }
+    }
+    if (pendingGroups.length > 0) {
+      setExpandedGroupIds((prev) => {
+        const next = new Set(prev);
+        let changed = false;
+        for (const gid of pendingGroups) {
+          if (!next.has(gid)) {
+            next.add(gid);
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+      setExpandedSeqsByGroup((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const [gid, seqs] of Object.entries(pendingByGroup)) {
+          const cur = next[gid] || new Set<number>();
+          const merged = new Set(cur);
+          for (const s of seqs) {
+            if (!merged.has(s)) {
+              merged.add(s);
+              changed = true;
+            }
+          }
+          if (changed) next[gid] = merged;
+        }
+        return changed ? next : prev;
+      });
+    }
+  }, [timelineEntries, onApproveStep]);
 
   const handleToggleGroup = useCallback((groupId: string) => {
     setExpandedGroupIds((prev) => {
@@ -480,6 +535,8 @@ export const SessionStream = React.memo(function SessionStream({
                       onToggleItem={handleToggleItem}
                       onInspectFile={onInspectFile}
                       onReviewDiff={onReviewDiff}
+                      onApproveStep={onApproveStep}
+                      onAnswerQuestion={onAnswerQuestion}
                     />
                   ) : (
                     <SessionEventCard
@@ -497,6 +554,8 @@ export const SessionStream = React.memo(function SessionStream({
                       searchCaseSensitive={searchCaseSensitive}
                       onInspectFile={onInspectFile}
                       onReviewDiff={onReviewDiff}
+                      onApproveStep={onApproveStep}
+                      onAnswerQuestion={onAnswerQuestion}
                     />
                   )}
                 </div>

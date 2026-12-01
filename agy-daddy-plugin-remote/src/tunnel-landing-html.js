@@ -30,7 +30,6 @@ function renderChannelRowHtml(entry) {
   const key = escapeHtml(entry.key || 'loopback');
   const label = escapeHtml(entry.label || key);
   const subtitle = escapeHtml(entry.subtitle || '');
-  const displayHost = escapeHtml(entry.displayHost || '');
   const enterUrl = escapeHtml(entry.enterUrl || '/');
   return `<a class="channel-row" data-channel-entry="${key}" href="${enterUrl}">
       <div class="channel-icon">${getChannelIconSvg(entry.key)}</div>
@@ -41,7 +40,6 @@ function renderChannelRowHtml(entry) {
           ${entry.isCurrent ? '<span class="chip">当前入口</span>' : ''}
         </div>
         ${subtitle ? `<div class="channel-sub">${subtitle}</div>` : ''}
-        ${displayHost ? `<div class="channel-host">${displayHost}</div>` : ''}
       </div>
       <div class="channel-side">
         <span class="chip rtt-chip" data-channel-rtt="${key}">测速中...</span>
@@ -100,11 +98,18 @@ function generateTunnelLandingHtml(options = {}) {
   const currentChannel = String(options.currentChannel || 'cloudflare').trim().toLowerCase();
   const channelCopy = getChannelLandingCopy(currentChannel, tunnelMode);
   const currentHost = escapeHtml(options.currentHost || '');
+  const manifestToken = authenticated && typeof options.manifestToken === 'string' && options.manifestToken.trim()
+    ? options.manifestToken.trim()
+    : '';
+  const manifestHref = manifestToken
+    ? `/manifest.webmanifest?t=${encodeURIComponent(manifestToken)}`
+    : '/manifest.webmanifest';
   const entries = authenticated && Array.isArray(options.entries) ? options.entries : [];
 
   const preferredEntry = entries.find((e) => e.key === currentChannel) || entries.find((e) => e.key === 'cloudflare') || entries[0] || null;
   const defaultCtaHref = escapeHtml(preferredEntry?.enterUrl || '/?enter=1');
-  const serializedEntries = JSON.stringify(entries).replace(/</g, '\\u003c');
+  const sanitizedEntries = entries.map(({ displayHost: _hiddenHost, ...rest }) => rest);
+  const serializedEntries = JSON.stringify(sanitizedEntries).replace(/</g, '\\u003c');
   const rowsMarkup = entries.map(renderChannelRowHtml).join('\n');
 
   return `<!doctype html>
@@ -115,7 +120,7 @@ function generateTunnelLandingHtml(options = {}) {
   <meta name="theme-color" content="#101010" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="manifest" href="${escapeHtml(manifestHref)}" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
@@ -479,7 +484,6 @@ function generateTunnelLandingHtml(options = {}) {
       <div class="hero-pills">
         <span class="chip" id="agy-landing-write-pill"${writeEnabled ? ' data-tone="warn"' : ''}>${writeEnabled ? '可写模式' : '只读模式'}</span>
         <span class="chip" id="agy-landing-mode-pill">${escapeHtml(channelCopy.modeBadge)}</span>
-        ${currentHost ? `<span class="chip">${currentHost}</span>` : ''}
       </div>
     </section>
 
@@ -512,11 +516,24 @@ function generateTunnelLandingHtml(options = {}) {
       var SERVER_AUTHENTICATED = ${JSON.stringify(authenticated)};
       var TOKEN_KEY = 'agy_remote_token';
 
+      function syncManifestLink(token) {
+        try {
+          var link = document.querySelector('link[rel="manifest"]');
+          if (!link) return;
+          var clean = String(token || '').trim();
+          var nextHref = clean ? ('/manifest.webmanifest?t=' + encodeURIComponent(clean)) : '/manifest.webmanifest';
+          if (link.getAttribute('href') !== nextHref) {
+            link.setAttribute('href', nextHref);
+          }
+        } catch {}
+      }
+
       function saveDeviceToken(token) {
         var clean = String(token || '').trim();
         if (!clean) return;
         try { localStorage.setItem(TOKEN_KEY, clean); } catch {}
         try { sessionStorage.setItem(TOKEN_KEY, clean); } catch {}
+        syncManifestLink(clean);
       }
 
       function loadDeviceToken() {
@@ -658,12 +675,6 @@ function generateTunnelLandingHtml(options = {}) {
             sub.className = 'channel-sub';
             sub.textContent = entry.subtitle;
             main.appendChild(sub);
-          }
-          if (entry.displayHost) {
-            var host = document.createElement('div');
-            host.className = 'channel-host';
-            host.textContent = entry.displayHost;
-            main.appendChild(host);
           }
           a.appendChild(main);
 

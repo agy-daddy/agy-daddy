@@ -215,6 +215,18 @@
       "subpath": "agy-daddy-plugin-viewer",
       "npmPackage": "@agy-daddy/plugin-viewer",
       "description": "本地 127.0.0.1 HTTP 206 流式检视台（超大音视频逐帧波形、大体积 CSV 虚拟表格、SVG 无损缩放、字体样张）与只读 Git 安全行内 Diff"
+    },
+    {
+      "shortName": "customizations",
+      "id": "agy-daddy.customizations",
+      "name": "自定义项增强中心",
+      "layer": 2,
+      "trustLevel": "T0",
+      "defaultEnabled": true,
+      "repo": "https://github.com/agy-daddy/agy-daddy.git",
+      "subpath": "agy-daddy-plugin-customizations",
+      "npmPackage": "@agy-daddy/plugin-customizations",
+      "description": "原地替换原生自定义项页面或独立完整功能页：统一管理全局与工作区 .agents/ 下的 Skills、Rules、Hooks、MCP 与插件，20K Token 预算监控与 MCP 策略改写回滚"
     }
   ]
 }

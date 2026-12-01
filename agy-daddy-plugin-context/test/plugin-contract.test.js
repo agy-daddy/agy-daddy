@@ -418,6 +418,15 @@ test('插件契约：极简 icon+数字 互斥胶囊、就近向上弹窗、详�
 
     const mobileSnap = await ctxSvc.getMobileSnapshot({ cascadeId: '11111111-2222-3333-4444-555555555555' });
     assert.equal(mobileSnap.used, 20400);
+
+    // isolated: true 查询新会话时返回空快照且不覆盖桌面端全局 latestSnapshot 与 state:context.snapshot@1
+    const isolatedNew = await ctxSvc.getSnapshot({ isNewChat: true, isolated: true });
+    assert.equal(isolatedNew.hasSession, false);
+    assert.equal(isolatedNew.cascadeId, null);
+    assert.equal(isolatedNew.used, null);
+    const desktopSnapAfter = await ctxSvc.getSnapshot({});
+    assert.equal(desktopSnapAfter.cascadeId, '11111111-2222-3333-4444-555555555555');
+    assert.equal(desktopSnapAfter.used, 20400);
     assert.equal(mobileSnap.budget, 1000000);
     assert.equal(mobileSnap.sessionUsage.totalTokens, 30600);
     assert.equal(mobileSnap.speed.tps, 200);

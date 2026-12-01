@@ -20,7 +20,7 @@ import styles from './TopbarCapsules.module.css';
 
 export type ConnectionStatus = 'connected' | 'connecting' | 'reconnecting' | 'disconnected' | 'error';
 
-export type HostAdminTab = 'plugins' | 'appearance' | 'commands' | 'doctor';
+export type HostAdminTab = 'plugins' | 'customizations' | 'appearance' | 'commands' | 'doctor';
 
 export interface TopbarCapsulesProps {
   panels?: TopbarPanels | null;
@@ -79,6 +79,7 @@ interface FormattedCapsule {
   valueText: string;
   available: boolean;
   tone: CapsuleTone;
+  accentColor?: string;
   title: string;
   slot: TopbarPanelSlot;
 }
@@ -100,14 +101,15 @@ function formatCompactNumber(num: number): string {
 
 function formatContextCapsule(slot: TopbarPanelSlot | undefined, t: TranslateFn): FormattedCapsule {
   const safeSlot: TopbarPanelSlot = slot || { available: false };
+  const label = t('topbar.capsuleContext');
   if (!safeSlot.available) {
     return {
       key: 'context',
-      label: 'Context',
+      label,
       valueText: 'N/A',
       available: false,
       tone: 'muted',
-      title: t('topbar.unavailable', { panel: 'Context' }),
+      title: t('topbar.unavailable', { panel: label }),
       slot: safeSlot,
     };
   }
@@ -144,25 +146,26 @@ function formatContextCapsule(slot: TopbarPanelSlot | undefined, t: TranslateFn)
       : '';
   return {
     key: 'context',
-    label: 'Context',
+    label,
     valueText,
     available: true,
     tone,
-    title: `Context (${t('topbar.sourcePrefix', { source: safeSlot.source || 'host' })})${modelStr}`,
+    title: `${label} (${t('topbar.sourcePrefix', { source: safeSlot.source || 'host' })})${modelStr}`,
     slot: safeSlot,
   };
 }
 
 function formatUsageCapsule(slot: TopbarPanelSlot | undefined, t: TranslateFn): FormattedCapsule {
   const safeSlot: TopbarPanelSlot = slot || { available: false };
+  const label = t('topbar.capsuleUsage');
   if (!safeSlot.available) {
     return {
       key: 'usage',
-      label: 'Usage',
+      label,
       valueText: 'N/A',
       available: false,
       tone: 'muted',
-      title: t('topbar.unavailable', { panel: 'Usage' }),
+      title: t('topbar.unavailable', { panel: label }),
       slot: safeSlot,
     };
   }
@@ -193,30 +196,173 @@ function formatUsageCapsule(slot: TopbarPanelSlot | undefined, t: TranslateFn): 
 
   return {
     key: 'usage',
-    label: 'Usage',
+    label,
     valueText,
     available: true,
     tone: 'neutral',
-    title: `Usage (${t('topbar.sourcePrefix', { source: safeSlot.source || 'host' })})`,
+    title: `${label} (${t('topbar.sourcePrefix', { source: safeSlot.source || 'host' })})`,
     slot: safeSlot,
   };
 }
 
+const QUOTA_COLOR_ALIAS: Record<string, string> = {
+  red: '#ef4444',
+  danger: '#ef4444',
+  amber: '#f59e0b',
+  orange: '#f59e0b',
+  warn: '#f59e0b',
+  yellow: '#eab308',
+  green: '#22c55e',
+  ok: '#22c55e',
+  blue: '#3b82f6',
+  purple: '#8b5cf6',
+  violet: '#8b5cf6',
+  pink: '#ec4899',
+  rose: '#ec4899',
+  gray: '#71717a',
+  grey: '#71717a',
+  neutral: '#71717a',
+};
+
+function resolveQuotaRuleColor(raw: string): string {
+  const s = raw.trim().toLowerCase();
+  if (!s) return '';
+  if (QUOTA_COLOR_ALIAS[s]) return QUOTA_COLOR_ALIAS[s];
+  if (/^#[0-9a-f]{6}$/i.test(s)) return s;
+  const m3 = s.match(/^#([0-9a-f]{3})$/i);
+  if (m3) {
+    const c = m3[1];
+    return `#${c[0]}${c[0]}${c[1]}${c[1]}${c[2]}${c[2]}`;
+  }
+  return '';
+}
+
+function evaluateQuotaCapsuleColor(
+  data: Record<string, unknown>,
+  rawRules: unknown,
+): { matched: boolean; color: string; tone?: CapsuleTone } {
+  const rules = Array.isArray(rawRules)
+    ? rawRules.map((r) => String(r))
+    : ['any:remaining<=15:#ef4444', 'any:remaining<=35:#f59e0b'];
+
+  type BucketItem = { pool: 'gemini' | 'claude' | 'other'; window: '5h' | 'weekly' | 'other'; rem: number };
+  const items: BucketItem[] = [];
+  const pushBucket = (pool: BucketItem['pool'], window: BucketItem['window'], obj: unknown) => {
+    if (!obj || typeof obj !== 'object') return;
+    const rec = obj as Record<string, unknown>;
+    const rem = asFiniteNumber(rec.remainingFraction ?? rec.fraction);
+    if (rem !== null) {
+      items.push({ pool, window, rem: Math.max(0, Math.min(1, rem)) });
+    }
+  };
+
+  if (Array.isArray(data.pools)) {
+    for (const rawPool of data.pools) {
+      if (!rawPool || typeof rawPool !== 'object') continue;
+      const p = rawPool as Record<string, unknown>;
+      const idStr = `${String(p.id || '')} ${String(p.title || '')} ${String(p.name || '')}`.toLowerCase();
+      const pool: BucketItem['pool'] = idStr.includes('gemini')
+        ? 'gemini'
+        : idStr.includes('claude') || idStr.includes('3p')
+          ? 'claude'
+          : 'other';
+      pushBucket(pool, '5h', p.fiveHourBucket);
+      pushBucket(pool, 'weekly', p.weeklyBucket);
+      if (!p.fiveHourBucket && !p.weeklyBucket) {
+        pushBucket(pool, 'other', p);
+      }
+    }
+  }
+  if (items.length === 0) {
+    pushBucket('gemini', 'other', data.gemini);
+    pushBucket('claude', 'other', data.claude);
+  }
+
+  for (const rawRule of rules) {
+    const m = rawRule.trim().match(/^([a-z0-9_]+):(remaining|used)(<=|<|>=|>)(\d+(?:\.\d+)?):(.+)$/i);
+    if (!m) continue;
+    const target = m[1].toLowerCase();
+    const metric = m[2].toLowerCase();
+    const op = m[3];
+    const threshold = Number(m[4]);
+    const color = resolveQuotaRuleColor(m[5]);
+    if (!Number.isFinite(threshold) || !color) continue;
+
+    const matching = items.filter((it) => {
+      if (target === 'any') return true;
+      if (target === 'any_5h') return it.window === '5h';
+      if (target === 'any_weekly') return it.window === 'weekly';
+      if (target === 'gemini') return it.pool === 'gemini';
+      if (target === 'gemini_5h') return it.pool === 'gemini' && it.window === '5h';
+      if (target === 'gemini_weekly') return it.pool === 'gemini' && it.window === 'weekly';
+      if (target === 'claude') return it.pool === 'claude';
+      if (target === 'claude_5h') return it.pool === 'claude' && it.window === '5h';
+      if (target === 'claude_weekly') return it.pool === 'claude' && it.window === 'weekly';
+      return false;
+    });
+
+    for (const it of matching) {
+      const valPct = metric === 'used' ? (1 - it.rem) * 100 : it.rem * 100;
+      const eps = 1e-6;
+      const hit =
+        (op === '<=' && valPct <= threshold + eps) ||
+        (op === '<' && valPct < threshold - eps) ||
+        (op === '>=' && valPct >= threshold - eps) ||
+        (op === '>' && valPct > threshold + eps);
+      if (hit) {
+        const tone: CapsuleTone | undefined =
+          color === '#ef4444' ? 'danger' : color === '#f59e0b' ? 'warning' : undefined;
+        return { matched: true, color, tone };
+      }
+    }
+  }
+  return { matched: false, color: '' };
+}
+
+function formatQuotaPct(
+  bucket: Record<string, unknown> | null,
+  displayMode: 'remaining' | 'used',
+): string | null {
+  if (!bucket) return null;
+  const f = asFiniteNumber(bucket.remainingFraction ?? bucket.fraction);
+  if (f !== null) {
+    const clamped = Math.max(0, Math.min(1, f));
+    const pct = displayMode === 'used' ? Math.round((1 - clamped) * 100) : Math.round(clamped * 100);
+    return `${pct}%`;
+  }
+  if (displayMode === 'used' && typeof bucket.usedPercentText === 'string' && bucket.usedPercentText) {
+    return bucket.usedPercentText;
+  }
+  if (typeof bucket.percentText === 'string' && bucket.percentText) {
+    return bucket.percentText;
+  }
+  return null;
+}
+
 function formatQuotaCapsule(slot: TopbarPanelSlot | undefined, t: TranslateFn): FormattedCapsule {
   const safeSlot: TopbarPanelSlot = slot || { available: false };
+  const label = t('topbar.capsuleQuota');
   if (!safeSlot.available) {
     return {
       key: 'quota',
-      label: 'Quota',
+      label,
       valueText: 'N/A',
       available: false,
       tone: 'muted',
-      title: t('topbar.unavailable', { panel: 'Quota' }),
+      title: t('topbar.unavailable', { panel: label }),
       slot: safeSlot,
     };
   }
 
   const data = (safeSlot.data && typeof safeSlot.data === 'object' ? safeSlot.data : {}) as Record<string, unknown>;
+  const settings =
+    safeSlot.settings && typeof safeSlot.settings === 'object'
+      ? (safeSlot.settings as unknown as Record<string, unknown>)
+      : {};
+  const displayMode: 'remaining' | 'used' = settings.quotaDisplayMode === 'used' ? 'used' : 'remaining';
+  const countdownMode =
+    typeof settings.topbarCountdownMode === 'string' ? settings.topbarCountdownMode : 'off';
+
   const gemini = data.gemini && typeof data.gemini === 'object' ? (data.gemini as Record<string, unknown>) : null;
   const claude = data.claude && typeof data.claude === 'object' ? (data.claude as Record<string, unknown>) : null;
 
@@ -226,18 +372,8 @@ function formatQuotaCapsule(slot: TopbarPanelSlot | undefined, t: TranslateFn): 
   if (gemini || claude) {
     const gf = asFiniteNumber(gemini?.remainingFraction ?? gemini?.fraction);
     const cf = asFiniteNumber(claude?.remainingFraction ?? claude?.fraction);
-    const gText =
-      typeof gemini?.percentText === 'string' && gemini.percentText
-        ? gemini.percentText
-        : gf !== null
-          ? `${Math.round(gf * 100)}%`
-          : null;
-    const cText =
-      typeof claude?.percentText === 'string' && claude.percentText
-        ? claude.percentText
-        : cf !== null
-          ? `${Math.round(cf * 100)}%`
-          : null;
+    const gText = formatQuotaPct(gemini, displayMode);
+    const cText = formatQuotaPct(claude, displayMode);
     const parts: string[] = [];
     if (gText) parts.push(`G ${gText}`);
     if (cText) parts.push(`C ${cText}`);
@@ -250,24 +386,57 @@ function formatQuotaCapsule(slot: TopbarPanelSlot | undefined, t: TranslateFn): 
   } else {
     const pct = asFiniteNumber(data.percent ?? data.pct);
     if (pct !== null) {
-      valueText = `${Math.round(pct)}%`;
+      const shown = displayMode === 'used' ? Math.max(0, Math.min(100, 100 - Math.round(pct))) : Math.round(pct);
+      valueText = `${shown}%`;
       minFraction = pct / 100;
     }
   }
 
+  if (countdownMode !== 'off' && Array.isArray(data.pools)) {
+    let fiveHText = '';
+    let weekText = '';
+    for (const rawPool of data.pools) {
+      if (!rawPool || typeof rawPool !== 'object') continue;
+      const p = rawPool as Record<string, unknown>;
+      const fh = p.fiveHourBucket as Record<string, unknown> | undefined;
+      const wk = p.weeklyBucket as Record<string, unknown> | undefined;
+      if (!fiveHText && typeof fh?.countdownText === 'string' && fh.countdownText) {
+        fiveHText = fh.countdownText;
+      }
+      if (!weekText && typeof wk?.countdownText === 'string' && wk.countdownText) {
+        weekText = wk.countdownText;
+      }
+    }
+    const cdParts: string[] = [];
+    if ((countdownMode === '5h' || countdownMode === 'both') && fiveHText) cdParts.push(`5H:${fiveHText}`);
+    if ((countdownMode === 'weekly' || countdownMode === 'both') && weekText) cdParts.push(`W:${weekText}`);
+    if (cdParts.length > 0) {
+      valueText = `${valueText} (${cdParts.join(' · ')})`;
+    }
+  }
+
+  const ruleEval = evaluateQuotaCapsuleColor(data, settings.capsuleColorRules);
   let tone: CapsuleTone = 'neutral';
-  if (minFraction !== null) {
+  let accentColor: string | undefined;
+  if (ruleEval.matched) {
+    if (ruleEval.tone) {
+      tone = ruleEval.tone;
+    } else {
+      accentColor = ruleEval.color;
+    }
+  } else if (minFraction !== null) {
     if (minFraction <= 0.1) tone = 'danger';
     else if (minFraction <= 0.25) tone = 'warning';
   }
 
   return {
     key: 'quota',
-    label: 'Quota',
+    label,
     valueText,
     available: true,
     tone,
-    title: `Quota (${t('topbar.sourcePrefix', { source: safeSlot.source || 'host' })})`,
+    ...(accentColor ? { accentColor } : {}),
+    title: `${label} (${t('topbar.sourcePrefix', { source: safeSlot.source || 'host' })})`,
     slot: safeSlot,
   };
 }
@@ -574,6 +743,7 @@ export function TopbarCapsules({
               aria-expanded={isActive}
               title={cap.title}
               className={`${styles.capsule} ${toneClass} ${styles.capsuleInteractive} ${isActive ? styles.capsuleActive : ''}`.trim()}
+              style={cap.accentColor ? { borderColor: cap.accentColor, color: cap.accentColor } : undefined}
               onClick={() => handleCapsuleToggle(cap)}
             >
               <span className={styles.capsuleLabel}>{cap.label}</span>

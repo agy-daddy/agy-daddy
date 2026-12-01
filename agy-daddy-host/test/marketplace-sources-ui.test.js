@@ -423,7 +423,7 @@ test('来源设置管理页：加载态 spinner、新增/预设/测试连接/保
   }
 });
 
-test('全屏市场：来源筛选、同 ID 冲突提示、部分失败降级横幅、隐私统计隔离、跨源覆盖 + 权限确认与自定义项弹窗 (AC-7 ~ AC-13)', async () => {
+test('全屏市场：来源筛选、同 ID 冲突提示、部分失败降级横幅、隐私统计隔离与跨源覆盖 + 权限确认 (AC-7 ~ AC-13)', async () => {
   const doc = createMockDocument();
   const refreshDeferred = createDeferred();
 
@@ -574,14 +574,7 @@ test('全屏市场：来源筛选、同 ID 冲突提示、部分失败降级横�
         plugin: { id: 'third.demo', version: '1.2.0' },
         ...payload
       };
-    },
-    '/host/customizations': () => ({
-      ok: true,
-      workspacePath: '/tmp/ws',
-      workspaceName: 'ws',
-      items: [],
-      budgets: { customizations: { limit: 20000, used: 0 }, rules: { limit: 20000, used: 0 } }
-    })
+    }
   });
 
   const host = createHostRuntime({
@@ -655,33 +648,6 @@ test('全屏市场：来源筛选、同 ID 冲突提示、部分失败降级横�
     jumpBtn.click();
     await flushAsync();
     assert.ok(shadow.querySelector('#agy-marketplace-sources-view'));
-
-    // 6. 自定义项「从市场安装」：workspace 作用域拦截远程自定义源，global 作用域透传 sourceId 走 /host/plugins/install
-    await host.openCustomizations();
-    await flushAsync();
-    shadow.querySelector('#agy-custom-open-install-btn').click();
-    shadow.querySelector('[data-install-tab="market"]').click();
-
-    const marketRow = shadow.querySelector('[data-custom-market-item="shared.plugin"]');
-    assert.ok(marketRow);
-    assert.ok(marketRow.querySelector('.ag-market-source-chip'));
-
-    // 切到 workspace 作用域点击自定义源安装 -> 温和提示并阻止请求 /host/customizations/install
-    shadow.querySelector('[data-install-scope="workspace"]').click();
-    shadow.querySelector('[data-custom-market-install="shared.plugin"]').click();
-    assert.equal(calls.some((c) => c.path === '/host/customizations/install'), false);
-    assert.match(shadow.querySelector('#agy-manage-toast').textContent, /全局 Global/);
-
-    // 切回 global 作用域点击安装 -> 透传 sourceId 走 /host/plugins/install
-    shadow.querySelector('#agy-custom-open-install-btn').click();
-    shadow.querySelector('[data-install-tab="market"]').click();
-    shadow.querySelector('[data-install-scope="global"]').click();
-    const prevInstallCalls = calls.filter((c) => c.path === '/host/plugins/install').length;
-    shadow.querySelector('[data-custom-market-install="shared.plugin"]').click();
-    await flushAsync();
-    const nextInstallCalls = calls.filter((c) => c.path === '/host/plugins/install');
-    assert.equal(nextInstallCalls.length, prevInstallCalls + 1);
-    assert.equal(nextInstallCalls[nextInstallCalls.length - 1].body.sourceId, 'src_a');
   } finally {
     await host.dispose();
   }

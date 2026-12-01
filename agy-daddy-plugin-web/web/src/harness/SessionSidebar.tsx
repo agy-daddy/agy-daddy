@@ -40,6 +40,7 @@ import {
   resolveSessionWorktree,
   toClientCompareKey,
 } from './worktreeUtils';
+import modalStyles from '../App.module.css';
 import styles from './SessionSidebar.module.css';
 
 export interface SessionSidebarProps {
@@ -76,6 +77,7 @@ export interface SessionSidebarProps {
   archivedSessions?: SessionSummary[];
   loadingArchived?: boolean;
   viewMode?: 'active' | 'archived';
+  autoSortByLatestReply?: boolean;
   onViewModeChange?: (mode: 'active' | 'archived') => void;
   onPinSession?: (cascadeId: string, pinned: boolean) => Promise<void> | void;
   onPinProject?: (project: ProjectItem, pinned: boolean) => Promise<void> | void;
@@ -106,6 +108,7 @@ export interface SessionSidebarProps {
     patch: {
       name?: string;
       groupId?: string | null;
+      archived?: boolean;
       icon?: string | null;
       workspaceUri?: string;
       rootPath?: string;
@@ -154,6 +157,15 @@ function isSessionRunning(session: SessionSummary): boolean {
   return normalized.includes('RUNNING') || normalized.includes('GENERATING');
 }
 
+function getSessionLatestCompletedMs(session: SessionSummary): number {
+  const completedMs = parseTimestamp(session.lastCompletedTime || session.lastCompletedAt);
+  if (completedMs > 0) return completedMs;
+  if (isSessionRunning(session)) {
+    return parseTimestamp(session.createdTime);
+  }
+  return parseTimestamp(session.lastModifiedTime) || parseTimestamp(session.createdTime);
+}
+
 function EditGlyph({ size = 11 }: { size?: number }) {
   return (
     <svg
@@ -180,15 +192,41 @@ function PinGlyph({ size = 12 }: { size?: number }) {
   );
 }
 
-function DragDotsGlyph() {
+function CopyGlyph() {
   return (
-    <svg width="10" height="12" viewBox="0 0 10 14" fill="currentColor" aria-hidden="true">
-      <circle cx="2.5" cy="2.5" r="1.1" />
-      <circle cx="7.5" cy="2.5" r="1.1" />
-      <circle cx="2.5" cy="7" r="1.1" />
-      <circle cx="7.5" cy="7" r="1.1" />
-      <circle cx="2.5" cy="11.5" r="1.1" />
-      <circle cx="7.5" cy="11.5" r="1.1" />
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="5.5" y="5.5" width="8" height="8" rx="1.4" />
+      <path d="M10.5 5.5V3.9A1.4 1.4 0 0 0 9.1 2.5H3.9A1.4 1.4 0 0 0 2.5 3.9v5.2a1.4 1.4 0 0 0 1.4 1.4h1.6" />
+    </svg>
+  );
+}
+
+function ArchiveBoxGlyph() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="2" y="2.5" width="12" height="3" rx="0.8" />
+      <path d="M3 5.5v7a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-7" />
+      <path d="M6.25 8.5h3.5" />
     </svg>
   );
 }
@@ -395,23 +433,6 @@ function ChevronGlyph({ expanded }: { expanded: boolean }) {
   );
 }
 
-function RunningFourDot({ cascadeId, label }: { cascadeId: string; label: string }) {
-  return (
-    <span
-      className={styles.runningGrid}
-      data-testid={`session-running-${cascadeId}`}
-      role="status"
-      aria-label={label}
-      title={label}
-    >
-      <span className={`${styles.runningDot} ${styles.runningDot1}`} />
-      <span className={`${styles.runningDot} ${styles.runningDot2}`} />
-      <span className={`${styles.runningDot} ${styles.runningDot3}`} />
-      <span className={`${styles.runningDot} ${styles.runningDot4}`} />
-    </span>
-  );
-}
-
 interface SessionSidebarRowProps {
   session: SessionSummary;
   isActive: boolean;
@@ -539,7 +560,7 @@ const SessionSidebarRow = React.memo(function SessionSidebarRow({
   return (
     <div
       role="listitem"
-      className={`${styles.item} ${isActive ? styles.itemActive : ''} ${isMenuOpen ? styles.itemMenuOpen : ''} ${isDragSource ? styles.dragSourcePlaceholder : ''} ${isKeyboardReordering ? styles.keyboardReordering : ''}`}
+      className={`${styles.item} ${isActive ? styles.itemActive : ''} ${running ? styles.itemRunning : ''} ${isMenuOpen ? styles.itemMenuOpen : ''} ${isDragSource ? styles.dragSourcePlaceholder : ''} ${isKeyboardReordering ? styles.keyboardReordering : ''}`}
       onClick={() => onSelectSession(session.cascadeId)}
       onContextMenu={(e) => {
         if (!hasMoreMenu) return;
@@ -550,7 +571,15 @@ const SessionSidebarRow = React.memo(function SessionSidebarRow({
       onPointerDown={(e) => {
         if (canDragReorder) onPointerDragStart?.(e, dragMeta, false);
       }}
+      onKeyDown={(e) => {
+        if (!canDragReorder) return;
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('input, select, textarea, [data-no-drag="1"]')) return;
+        onHandleKeyDown?.(e, dragMeta);
+      }}
       data-active={isActive ? 'true' : 'false'}
+      data-running={running ? 'true' : 'false'}
+      aria-busy={running ? 'true' : undefined}
       data-session-id={session.cascadeId}
       data-pinned={isPinned ? 'true' : 'false'}
       data-dnd-item="1"
@@ -559,26 +588,18 @@ const SessionSidebarRow = React.memo(function SessionSidebarRow({
       data-dnd-container={containerId}
       data-dnd-zone={zone}
     >
+      {running && (
+        <span
+          className={styles.runningRing}
+          data-testid={`session-running-${session.cascadeId}`}
+          aria-hidden="true"
+        />
+      )}
       <div className={styles.itemLine1}>
-        {canDragReorder && (
-          <button
-            type="button"
-            className={styles.dragHandleBtn}
-            data-drag-handle="1"
-            data-testid={`drag-handle-session-${session.cascadeId}`}
-            aria-label={t('sidebarOrg.dragHandleAria')}
-            title={t('sidebarOrg.dragHandleAria')}
-            onClick={(e) => e.stopPropagation()}
-            onPointerDown={(e) => onPointerDragStart?.(e, dragMeta, true)}
-            onKeyDown={(e) => onHandleKeyDown?.(e, dragMeta)}
-          >
-            <DragDotsGlyph />
-          </button>
-        )}
-
         <button
           type="button"
           className={styles.itemTitleBtn}
+          data-drag-surface="1"
           aria-current={isActive ? 'true' : undefined}
           onClick={(e) => {
             e.stopPropagation();
@@ -600,21 +621,15 @@ const SessionSidebarRow = React.memo(function SessionSidebarRow({
                 <PinGlyph />
               </span>
             )}
-            {running ? (
-              <RunningFourDot cascadeId={session.cascadeId} label={t('sidebar.runningAria')} />
-            ) : (
-              <>
-                {unread && (
-                  <span
-                    className={styles.unreadDot}
-                    data-testid={`session-unread-${session.cascadeId}`}
-                    aria-label={t('sidebar.unreadBadge')}
-                    title={t('sidebar.unreadBadge')}
-                  />
-                )}
-                {timeLabel && <span className={styles.timeLabel}>{timeLabel}</span>}
-              </>
+            {unread && (
+              <span
+                className={styles.unreadDot}
+                data-testid={`session-unread-${session.cascadeId}`}
+                aria-label={t('sidebar.unreadBadge')}
+                title={t('sidebar.unreadBadge')}
+              />
             )}
+            {timeLabel && <span className={styles.timeLabel}>{timeLabel}</span>}
           </div>
 
           {hasActions && (
@@ -774,6 +789,23 @@ const SessionSidebarRow = React.memo(function SessionSidebarRow({
           )}
 
           <div className={styles.popoverActionRow}>
+            {onPinSession && (
+              <button
+                type="button"
+                className={styles.popoverMiniBtn}
+                data-testid={`menu-pin-session-${session.cascadeId}`}
+                disabled={!canMutateOrg}
+                title={isL0 ? t('sidebarOrg.l0ReadOnlyHint') : undefined}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!canMutateOrg) return;
+                  onToggleMenu(session.cascadeId);
+                  void onPinSession(session.cascadeId, !isPinned);
+                }}
+              >
+                {isPinned ? t('sidebar.unpinSession') : t('sidebar.pinSession')}
+              </button>
+            )}
             {unread && onMarkSessionRead && (
               <button
                 type="button"
@@ -887,6 +919,7 @@ interface ProjectTreeItemProps {
     patch: {
       name?: string;
       groupId?: string | null;
+      archived?: boolean;
       icon?: string | null;
       workspaceUri?: string;
       rootPath?: string;
@@ -970,13 +1003,17 @@ const ProjectTreeItem = React.memo(function ProjectTreeItem({
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState(project.name);
   const [showIconPicker, setShowIconPicker] = useState(false);
+  const [copiedProjectName, setCopiedProjectName] = useState(false);
+  const [copiedProjectPath, setCopiedProjectPath] = useState(false);
   const syncedFromApp = isSyncedAppProject(project);
   const isPinned = project.pinned === true;
+  const isArchived = project.archived === true;
   const isMultiWorktree = Boolean(project.isMultiWorktree && worktrees.length > 0);
   const defaultWorktree = isMultiWorktree ? pickDefaultWorktreeForProject(project) : null;
   const canCreateDefaultSession =
     !creating &&
     !isL0 &&
+    !isArchived &&
     (!isMultiWorktree ||
       Boolean(
         defaultWorktree &&
@@ -985,20 +1022,58 @@ const ProjectTreeItem = React.memo(function ProjectTreeItem({
           !defaultWorktree.prunable &&
           defaultWorktree.status !== 'missing',
       ));
-  const canMoveInMenu = Boolean(onUpdateProject) && (groups.length > 0 || Boolean(project.groupId));
+  const canMoveInMenu = Boolean(onUpdateProject) && !isArchived && (groups.length > 0 || Boolean(project.groupId));
   const canRename = (!project.implicit || syncedFromApp) && Boolean(onUpdateProject);
   const canEditIcon = Boolean(onUpdateProject);
+  const canArchiveProject = Boolean(onUpdateProject);
   const workspaceUri = toWorkspaceUri(project.rootPath);
   const hasPrunableWorktrees = worktrees.some((w) => w.prunable || w.status === 'missing');
-  const hasCoreSection = canRename || canEditIcon || Boolean(onPinProject);
+  const hasCoreSection = true;
   const hasWorktreeSection = Boolean(
-    (onRefreshWorktrees && project.rootPath) ||
-      (onRequestCreateWorktree && project.rootPath) ||
-      (hasPrunableWorktrees && onPruneWorktrees),
+    !isArchived &&
+      ((onRefreshWorktrees && project.rootPath) ||
+        (onRequestCreateWorktree && project.rootPath) ||
+        (hasPrunableWorktrees && onPruneWorktrees)),
   );
   const hasMoveSection = canMoveInMenu;
-  const hasReorderSection = Boolean(onReorderAction && canDragReorder && zoneTotal > 1);
+  const hasReorderSection = Boolean(!isArchived && onReorderAction && canDragReorder && zoneTotal > 1);
   const hasDangerSection = Boolean(!project.implicit && onDeleteProject);
+
+  const handleCopyProjectName = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(project.name);
+      }
+      setCopiedProjectName(true);
+      window.setTimeout(() => setCopiedProjectName(false), 1500);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  const handleCopyProjectPath = async () => {
+    if (!project.rootPath) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(project.rootPath);
+      }
+      setCopiedProjectPath(true);
+      window.setTimeout(() => setCopiedProjectPath(false), 1500);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  const handleToggleArchiveProject = () => {
+    if (!canMutateOrg || !onUpdateProject) return;
+    void onUpdateProject(project.id, {
+      archived: !isArchived,
+      ...(project.implicit || syncedFromApp || project.rootPath
+        ? { workspaceUri, rootPath: project.rootPath }
+        : {}),
+    });
+    onToggleMenu(project.id);
+  };
 
   useEffect(() => {
     if (!isMenuOpen) {
@@ -1110,28 +1185,20 @@ const ProjectTreeItem = React.memo(function ProjectTreeItem({
             onToggleMenu(project.id);
           }}
           onPointerDown={(e) => {
-            if (canDragReorder) onPointerDragStart?.(e, dragMeta, false);
+            if (canDragReorder && !isArchived) onPointerDragStart?.(e, dragMeta, false);
+          }}
+          onKeyDown={(e) => {
+            if (!canDragReorder || isArchived) return;
+            const target = e.target as HTMLElement | null;
+            if (target?.closest('input, select, textarea, [data-no-drag="1"]')) return;
+            onHandleKeyDown?.(e, dragMeta);
           }}
         >
-          {canDragReorder && (
-            <button
-              type="button"
-              className={styles.dragHandleBtn}
-              data-drag-handle="1"
-              data-testid={`drag-handle-project-${project.id}`}
-              aria-label={t('sidebarOrg.dragHandleAria')}
-              title={t('sidebarOrg.dragHandleAria')}
-              onClick={(e) => e.stopPropagation()}
-              onPointerDown={(e) => onPointerDragStart?.(e, dragMeta, true)}
-              onKeyDown={(e) => onHandleKeyDown?.(e, dragMeta)}
-            >
-              <DragDotsGlyph />
-            </button>
-          )}
           <button
             type="button"
             className={styles.projectMainBtn}
             data-testid={`toggle-project-${project.id}`}
+            data-drag-surface="1"
             aria-expanded={isExpanded}
             title={project.rootPath || project.name}
             onClick={(e) => {
@@ -1198,7 +1265,7 @@ const ProjectTreeItem = React.memo(function ProjectTreeItem({
             onClick={(e) => e.stopPropagation()}
             data-no-drag="1"
           >
-            {onPinProject && (
+            {onPinProject && !isArchived && (
               <button
                 type="button"
                 className={`${styles.projectActionBtn} ${isPinned ? styles.pinBtnActive : ''}`}
@@ -1224,36 +1291,38 @@ const ProjectTreeItem = React.memo(function ProjectTreeItem({
                 <PinGlyph />
               </button>
             )}
-            <button
-              type="button"
-              className={styles.projectActionBtn}
-              data-testid={`project-new-session-${project.id}`}
-              title={
-                isL0
-                  ? t('sidebarOrg.l0ReadOnlyHint')
-                  : t('sidebar.newSessionInProject')
-              }
-              aria-label={t('sidebar.newSessionInProject')}
-              disabled={!canCreateDefaultSession}
-              onClick={(e) => {
-                e.stopPropagation();
-                if (!canCreateDefaultSession) return;
-                if (defaultWorktree) {
-                  onCreateSession({
-                    projectId: project.id,
-                    workspaceUri: defaultWorktree.uri,
-                    worktreePath: defaultWorktree.path,
-                  });
-                } else {
-                  onCreateSession({
-                    projectId: project.id,
-                    workspaceUri,
-                  });
+            {!isArchived && (
+              <button
+                type="button"
+                className={styles.projectActionBtn}
+                data-testid={`project-new-session-${project.id}`}
+                title={
+                  isL0
+                    ? t('sidebarOrg.l0ReadOnlyHint')
+                    : t('sidebar.newSessionInProject')
                 }
-              }}
-            >
-              <PlusGlyph size={12} />
-            </button>
+                aria-label={t('sidebar.newSessionInProject')}
+                disabled={!canCreateDefaultSession}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!canCreateDefaultSession) return;
+                  if (defaultWorktree) {
+                    onCreateSession({
+                      projectId: project.id,
+                      workspaceUri: defaultWorktree.uri,
+                      worktreePath: defaultWorktree.path,
+                    });
+                  } else {
+                    onCreateSession({
+                      projectId: project.id,
+                      workspaceUri,
+                    });
+                  }
+                }}
+              >
+                <PlusGlyph size={12} />
+              </button>
+            )}
             <button
               type="button"
               className={`${styles.projectActionBtn} ${isMenuOpen ? styles.rowActionBtnActive : ''}`}
@@ -1284,6 +1353,54 @@ const ProjectTreeItem = React.memo(function ProjectTreeItem({
         >
           {hasCoreSection && (
             <div className={styles.projectMenuSection}>
+              <button
+                type="button"
+                role="menuitem"
+                className={styles.projectMenuItem}
+                data-testid={`copy-project-name-${project.id}`}
+                onClick={() => void handleCopyProjectName()}
+              >
+                <span className={styles.projectMenuItemIcon}>
+                  <CopyGlyph />
+                </span>
+                <span className={styles.projectMenuItemLabel}>
+                  {copiedProjectName ? t('sidebar.copiedProjectName') : t('sidebar.copyProjectName')}
+                </span>
+              </button>
+              {project.rootPath && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={styles.projectMenuItem}
+                  data-testid={`copy-project-path-${project.id}`}
+                  onClick={() => void handleCopyProjectPath()}
+                >
+                  <span className={styles.projectMenuItemIcon}>
+                    <CopyGlyph />
+                  </span>
+                  <span className={styles.projectMenuItemLabel}>
+                    {copiedProjectPath ? t('sidebar.copiedProjectPath') : t('sidebar.copyProjectPath')}
+                  </span>
+                </button>
+              )}
+              {canArchiveProject && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={styles.projectMenuItem}
+                  data-testid={`archive-project-${project.id}`}
+                  disabled={!canMutateOrg}
+                  title={isL0 ? t('sidebarOrg.l0ReadOnlyHint') : undefined}
+                  onClick={handleToggleArchiveProject}
+                >
+                  <span className={styles.projectMenuItemIcon}>
+                    <ArchiveBoxGlyph />
+                  </span>
+                  <span className={styles.projectMenuItemLabel}>
+                    {isArchived ? t('sidebar.unarchiveProject') : t('sidebar.archiveProject')}
+                  </span>
+                </button>
+              )}
               {canRename && (
                 <button
                   type="button"
@@ -1655,6 +1772,7 @@ export const SessionSidebar = React.memo(function SessionSidebar({
   archivedSessions = [],
   loadingArchived = false,
   viewMode: controlledViewMode,
+  autoSortByLatestReply = false,
   onViewModeChange,
   onPinSession,
   onPinProject,
@@ -1691,6 +1809,7 @@ export const SessionSidebar = React.memo(function SessionSidebar({
   const [localCollapseFallback, setLocalCollapseFallback] = useState<Record<string, boolean>>({});
   const [transientExpandedIds, setTransientExpandedIds] = useState<Set<string>>(() => new Set());
   const [quietProjectsExpanded, setQuietProjectsExpanded] = useState(false);
+  const [archivedProjectsExpanded, setArchivedProjectsExpanded] = useState(false);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [groupNameDraft, setGroupNameDraft] = useState('');
   const [openActionSessionId, setOpenActionSessionId] = useState<string | null>(null);
@@ -1842,6 +1961,15 @@ export const SessionSidebar = React.memo(function SessionSidebar({
     }
   };
 
+  const activeProjects = useMemo(
+    () => projects.filter((p) => p.archived !== true),
+    [projects],
+  );
+  const archivedProjects = useMemo(
+    () => projects.filter((p) => p.archived === true),
+    [projects],
+  );
+
   const projectById = useMemo(() => {
     const map = new Map<string, ProjectItem>();
     for (const proj of projects) {
@@ -1849,25 +1977,6 @@ export const SessionSidebar = React.memo(function SessionSidebar({
     }
     return map;
   }, [projects]);
-
-  const { pinnedGroups, normalGroups, sortedGroups } = useMemo(() => {
-    const { pinned, normal } = partitionAndOrderItems({
-      items: projectGroups,
-      isPinned: (g) => g.pinned === true,
-      getId: (g) => g.id,
-      order: groupOrder,
-      defaultPinnedCompare: (a, b) =>
-        parseTimestamp(b.pinnedAt) - parseTimestamp(a.pinnedAt) ||
-        a.sortOrder - b.sortOrder ||
-        a.name.localeCompare(b.name),
-      defaultNormalCompare: (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name),
-    });
-    return {
-      pinnedGroups: pinned,
-      normalGroups: normal,
-      sortedGroups: [...pinned, ...normal],
-    };
-  }, [projectGroups, groupOrder]);
 
   const activeSessions = useMemo(
     () => sessions.filter((s) => s.archived !== true),
@@ -1906,16 +2015,65 @@ export const SessionSidebar = React.memo(function SessionSidebar({
       const running = isSessionRunning(s);
       if (running) cur.runningCount += 1;
       else if (s.unread === true) cur.unreadCount += 1;
-      const ts = Math.max(
-        parseTimestamp(s.lastCompletedTime),
-        parseTimestamp(s.lastModifiedTime),
-        parseTimestamp(s.createdTime),
-      );
+      const ts = getSessionLatestCompletedMs(s);
       if (ts > cur.latestActivityMs) cur.latestActivityMs = ts;
       map.set(s.projectId, cur);
     }
     return map;
   }, [activeSessions, activeSessionId]);
+
+  const getProjectLatestMs = useCallback(
+    (p: ProjectItem): number => {
+      const activity = projectActivityById.get(p.id);
+      if (activity && activity.loadedCount > 0) {
+        return activity.latestActivityMs;
+      }
+      return Math.max(parseTimestamp(p.lastModifiedTime), parseTimestamp(p.updatedAt));
+    },
+    [projectActivityById],
+  );
+
+  const groupLatestMsMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of activeProjects) {
+      if (!p.groupId) continue;
+      const pms = getProjectLatestMs(p);
+      if (pms > (map.get(p.groupId) ?? 0)) {
+        map.set(p.groupId, pms);
+      }
+    }
+    return map;
+  }, [activeProjects, getProjectLatestMs]);
+
+  const { pinnedGroups, normalGroups, sortedGroups } = useMemo(() => {
+    const sortByReplyIfEnabled = (list: ProjectGroup[]) => {
+      if (!autoSortByLatestReply) return list;
+      const idxMap = new Map(list.map((g, i) => [g.id, i]));
+      return [...list].sort((a, b) => {
+        const diff = (groupLatestMsMap.get(b.id) ?? 0) - (groupLatestMsMap.get(a.id) ?? 0);
+        if (diff !== 0) return diff;
+        return (idxMap.get(a.id) ?? 0) - (idxMap.get(b.id) ?? 0);
+      });
+    };
+    const { pinned, normal } = partitionAndOrderItems({
+      items: projectGroups,
+      isPinned: (g) => g.pinned === true,
+      getId: (g) => g.id,
+      order: groupOrder,
+      defaultPinnedCompare: (a, b) =>
+        parseTimestamp(b.pinnedAt) - parseTimestamp(a.pinnedAt) ||
+        a.sortOrder - b.sortOrder ||
+        a.name.localeCompare(b.name),
+      defaultNormalCompare: (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name),
+    });
+    const orderedPinned = sortByReplyIfEnabled(pinned);
+    const orderedNormal = sortByReplyIfEnabled(normal);
+    return {
+      pinnedGroups: orderedPinned,
+      normalGroups: orderedNormal,
+      sortedGroups: [...orderedPinned, ...orderedNormal],
+    };
+  }, [autoSortByLatestReply, groupLatestMsMap, groupOrder, projectGroups]);
 
   const compareProjectsSmart = useMemo(() => {
     return (a: ProjectItem, b: ProjectItem): number => {
@@ -1959,10 +2117,19 @@ export const SessionSidebar = React.memo(function SessionSidebar({
   }, [projectActivityById]);
 
   const { projectsByGroup, ungroupedPartitioned } = useMemo(() => {
+    const sortProjectsIfAuto = (list: ProjectItem[]) => {
+      if (!autoSortByLatestReply) return list;
+      const idxMap = new Map(list.map((p, i) => [p.id, i]));
+      return [...list].sort((a, b) => {
+        const diff = getProjectLatestMs(b) - getProjectLatestMs(a);
+        if (diff !== 0) return diff;
+        return (idxMap.get(a.id) ?? 0) - (idxMap.get(b.id) ?? 0);
+      });
+    };
     const groupIds = new Set(sortedGroups.map((g) => g.id));
     const groupedRaw = new Map<string, ProjectItem[]>();
     const ungroupedRaw: ProjectItem[] = [];
-    for (const proj of projects) {
+    for (const proj of activeProjects) {
       if (proj.groupId && groupIds.has(proj.groupId)) {
         const list = groupedRaw.get(proj.groupId) ?? [];
         list.push(proj);
@@ -1975,21 +2142,22 @@ export const SessionSidebar = React.memo(function SessionSidebar({
     const grouped = new Map<string, { pinned: ProjectItem[]; normal: ProjectItem[] }>();
     for (const gid of groupIds) {
       const list = groupedRaw.get(gid) ?? [];
-      grouped.set(
-        gid,
-        partitionAndOrderItems({
-          items: list,
-          isPinned: (p) => p.pinned === true,
-          getId: (p) => p.id,
-          order: projectOrder?.[gid],
-          defaultPinnedCompare: (a, b) =>
-            parseTimestamp(b.pinnedAt) - parseTimestamp(a.pinnedAt) || compareProjectsSmart(a, b),
-          defaultNormalCompare: compareProjectsSmart,
-        }),
-      );
+      const part = partitionAndOrderItems({
+        items: list,
+        isPinned: (p) => p.pinned === true,
+        getId: (p) => p.id,
+        order: projectOrder?.[gid],
+        defaultPinnedCompare: (a, b) =>
+          parseTimestamp(b.pinnedAt) - parseTimestamp(a.pinnedAt) || compareProjectsSmart(a, b),
+        defaultNormalCompare: compareProjectsSmart,
+      });
+      grouped.set(gid, {
+        pinned: sortProjectsIfAuto(part.pinned),
+        normal: sortProjectsIfAuto(part.normal),
+      });
     }
 
-    const ungrouped = partitionAndOrderItems({
+    const ungroupedRawPart = partitionAndOrderItems({
       items: ungroupedRaw,
       isPinned: (p) => p.pinned === true,
       getId: (p) => p.id,
@@ -1998,14 +2166,16 @@ export const SessionSidebar = React.memo(function SessionSidebar({
         parseTimestamp(b.pinnedAt) - parseTimestamp(a.pinnedAt) || compareProjectsSmart(a, b),
       defaultNormalCompare: compareProjectsSmart,
     });
+    const ungrouped = {
+      pinned: sortProjectsIfAuto(ungroupedRawPart.pinned),
+      normal: sortProjectsIfAuto(ungroupedRawPart.normal),
+    };
 
     return { projectsByGroup: grouped, ungroupedPartitioned: ungrouped };
-  }, [projects, sortedGroups, projectOrder, compareProjectsSmart]);
+  }, [activeProjects, autoSortByLatestReply, compareProjectsSmart, getProjectLatestMs, projectOrder, sortedGroups]);
 
   const compareSessionsTimeDesc = useCallback((a: SessionSummary, b: SessionSummary) => {
-    const tb = parseTimestamp(b.lastModifiedTime) || parseTimestamp(b.createdTime);
-    const ta = parseTimestamp(a.lastModifiedTime) || parseTimestamp(a.createdTime);
-    return tb - ta;
+    return getSessionLatestCompletedMs(b) - getSessionLatestCompletedMs(a);
   }, []);
 
   const compareSessionsPinnedDefault = useCallback(
@@ -2124,10 +2294,22 @@ export const SessionSidebar = React.memo(function SessionSidebar({
       }
     }
 
-    const pinned = sortPinnedQuickSessions(
-      rawPinned,
-      sessionOrder?.__pinned__,
-      compareSessionsPinnedDefault,
+    const sortSessionsIfAuto = (list: SessionSummary[]) => {
+      if (!autoSortByLatestReply) return list;
+      const idxMap = new Map(list.map((s, i) => [s.cascadeId, i]));
+      return [...list].sort((a, b) => {
+        const diff = compareSessionsTimeDesc(a, b);
+        if (diff !== 0) return diff;
+        return (idxMap.get(a.cascadeId) ?? 0) - (idxMap.get(b.cascadeId) ?? 0);
+      });
+    };
+
+    const pinned = sortSessionsIfAuto(
+      sortPinnedQuickSessions(
+        rawPinned,
+        sessionOrder?.__pinned__,
+        compareSessionsPinnedDefault,
+      ),
     );
 
     const byProject = new Map<string, SessionSummary[]>();
@@ -2139,14 +2321,16 @@ export const SessionSidebar = React.memo(function SessionSidebar({
       const containerOrder = sessionOrder?.[pid] as ZoneOrder | undefined;
       byProject.set(
         pid,
-        partitionAndOrderItems({
-          items: list,
-          isPinned: () => false,
-          getId: (s) => s.cascadeId,
-          order: containerOrder,
-          defaultPinnedCompare: compareSessionsPinnedDefault,
-          defaultNormalCompare: compareSessionsTimeDesc,
-        }).normal,
+        sortSessionsIfAuto(
+          partitionAndOrderItems({
+            items: list,
+            isPinned: () => false,
+            getId: (s) => s.cascadeId,
+            order: containerOrder,
+            defaultPinnedCompare: compareSessionsPinnedDefault,
+            defaultNormalCompare: compareSessionsTimeDesc,
+          }).normal,
+        ),
       );
 
       if (proj?.isMultiWorktree && Array.isArray(proj.worktrees) && proj.worktrees.length > 0) {
@@ -2167,14 +2351,16 @@ export const SessionSidebar = React.memo(function SessionSidebar({
           const wtOrder =
             (sessionOrder?.[wt.worktreeId] as ZoneOrder | undefined) ??
             (wt.isMain ? (sessionOrder?.[pid] as ZoneOrder | undefined) : undefined);
-          const ordered = partitionAndOrderItems({
-            items: wtList,
-            isPinned: () => false,
-            getId: (s) => s.cascadeId,
-            order: wtOrder,
-            defaultPinnedCompare: compareSessionsPinnedDefault,
-            defaultNormalCompare: compareSessionsTimeDesc,
-          }).normal;
+          const ordered = sortSessionsIfAuto(
+            partitionAndOrderItems({
+              items: wtList,
+              isPinned: () => false,
+              getId: (s) => s.cascadeId,
+              order: wtOrder,
+              defaultPinnedCompare: compareSessionsPinnedDefault,
+              defaultNormalCompare: compareSessionsTimeDesc,
+            }).normal,
+          );
           orderedPerWt.set(wt.worktreeId, ordered);
           byContainer.set(wt.worktreeId, ordered);
         }
@@ -2184,14 +2370,16 @@ export const SessionSidebar = React.memo(function SessionSidebar({
       }
     }
 
-    const standalone = partitionAndOrderItems({
-      items: standaloneRaw,
-      isPinned: () => false,
-      getId: (s) => s.cascadeId,
-      order: sessionOrder?.__standalone__,
-      defaultPinnedCompare: compareSessionsPinnedDefault,
-      defaultNormalCompare: compareSessionsTimeDesc,
-    }).normal;
+    const standalone = sortSessionsIfAuto(
+      partitionAndOrderItems({
+        items: standaloneRaw,
+        isPinned: () => false,
+        getId: (s) => s.cascadeId,
+        order: sessionOrder?.__standalone__,
+        defaultPinnedCompare: compareSessionsPinnedDefault,
+        defaultNormalCompare: compareSessionsTimeDesc,
+      }).normal,
+    );
 
     return {
       pinnedSessions: pinned,
@@ -2201,6 +2389,7 @@ export const SessionSidebar = React.memo(function SessionSidebar({
       standaloneRegularSessions: standalone,
     };
   }, [
+    autoSortByLatestReply,
     filteredActiveSessions,
     projectById,
     sessionOrder,
@@ -2375,22 +2564,6 @@ export const SessionSidebar = React.memo(function SessionSidebar({
       return t('sidebarOrg.keyboardReorderCancelled', info);
     },
   });
-
-  // Temporarily reveal active session's project & worktree without overwriting persisted collapse state
-  useEffect(() => {
-    if (!activeSessionId) return;
-    const active = activeSessions.find((s) => s.cascadeId === activeSessionId);
-    if (!active?.projectId) return;
-    const keysToExpand = [`project:${active.projectId}`];
-    const proj = projectById.get(active.projectId);
-    if (proj?.isMultiWorktree && Array.isArray(proj.worktrees)) {
-      const matchedWt = resolveSessionWorktree(active, proj.worktrees);
-      if (matchedWt) {
-        keysToExpand.push(`worktree:${matchedWt.worktreeId}`);
-      }
-    }
-    setTransientExpanded(keysToExpand, true);
-  }, [activeSessionId, activeSessions, projectById, setTransientExpanded]);
 
   const toggleNodeCollapsed = useCallback(
     (nodeType: 'group' | 'project' | 'worktree', id: string, currentServerCollapsed: boolean) => {
@@ -2686,7 +2859,7 @@ export const SessionSidebar = React.memo(function SessionSidebar({
     const projHeaderMatched =
       Boolean(q) &&
       (proj.name.toLowerCase().includes(q) || (proj.rootPath || '').toLowerCase().includes(q));
-    const visibleWorktrees =
+    const rawVisibleWorktrees =
       isSearching || statusFilter !== 'all'
         ? projWorktrees.filter((wt) => {
             const wtSessCount = (wtMap.get(wt.worktreeId) ?? []).length;
@@ -2701,6 +2874,25 @@ export const SessionSidebar = React.memo(function SessionSidebar({
             );
           })
         : projWorktrees;
+
+    const visibleWorktrees = (() => {
+      if (!autoSortByLatestReply || rawVisibleWorktrees.length <= 1) return rawVisibleWorktrees;
+      const idxMap = new Map(rawVisibleWorktrees.map((w, i) => [w.worktreeId, i]));
+      const wtLatestMs = new Map<string, number>();
+      for (const w of rawVisibleWorktrees) {
+        let maxMs = 0;
+        for (const s of wtMap.get(w.worktreeId) ?? []) {
+          const ms = getSessionLatestCompletedMs(s);
+          if (ms > maxMs) maxMs = ms;
+        }
+        wtLatestMs.set(w.worktreeId, maxMs);
+      }
+      return [...rawVisibleWorktrees].sort((a, b) => {
+        const diff = (wtLatestMs.get(b.worktreeId) ?? 0) - (wtLatestMs.get(a.worktreeId) ?? 0);
+        if (diff !== 0) return diff;
+        return (idxMap.get(a.worktreeId) ?? 0) - (idxMap.get(b.worktreeId) ?? 0);
+      });
+    })();
 
     const activeWorktreeForProject = (() => {
       if (projWorktrees.length === 0) return null;
@@ -2927,6 +3119,12 @@ export const SessionSidebar = React.memo(function SessionSidebar({
               drag.startPointerCandidate(e, dragMeta, false);
             }
           }}
+          onKeyDown={(e) => {
+            if (!canDragReorder || editingGroupId === group.id) return;
+            const target = e.target as HTMLElement | null;
+            if (target?.closest('input, select, textarea, [data-no-drag="1"]')) return;
+            drag.handleHandleKeyDown(e, dragMeta);
+          }}
         >
           {editingGroupId === group.id ? (
             <form
@@ -2966,25 +3164,11 @@ export const SessionSidebar = React.memo(function SessionSidebar({
             </form>
           ) : (
             <>
-              {canDragReorder && (
-                <button
-                  type="button"
-                  className={styles.dragHandleBtn}
-                  data-drag-handle="1"
-                  data-testid={`drag-handle-group-${group.id}`}
-                  aria-label={t('sidebarOrg.dragHandleAria')}
-                  title={t('sidebarOrg.dragHandleAria')}
-                  onClick={(e) => e.stopPropagation()}
-                  onPointerDown={(e) => drag.startPointerCandidate(e, dragMeta, true)}
-                  onKeyDown={(e) => drag.handleHandleKeyDown(e, dragMeta)}
-                >
-                  <DragDotsGlyph />
-                </button>
-              )}
               <button
                 type="button"
                 className={styles.groupToggleBtn}
                 data-testid={`toggle-group-${group.id}`}
+                data-drag-surface="1"
                 aria-expanded={!effectiveCollapsed}
                 aria-label={
                   effectiveCollapsed ? t('sidebar.expandGroup') : t('sidebar.collapseGroup')
@@ -3281,7 +3465,7 @@ export const SessionSidebar = React.memo(function SessionSidebar({
             title={t('sidebar.projectCount')}
             aria-label={t('sidebar.projectCount')}
           >
-            {projects.length}
+            {activeProjects.length}
           </span>
           <span
             className={`${styles.count} ${styles.countMuted}`}
@@ -3509,150 +3693,21 @@ export const SessionSidebar = React.memo(function SessionSidebar({
               )}
             </label>
           )}
-        </div>
-      )}
 
-      {showNewProjectForm && onCreateProject && !onOpenNewProjectModal && (
-        <form
-          className={styles.inlineForm}
-          onSubmit={(ev) => void handleCreateProjectSubmit(ev)}
-          data-testid="new-project-form"
-        >
-          <input
-            type="text"
-            className={styles.formInput}
-            placeholder={t('sidebar.projectNamePlaceholder')}
-            aria-label={t('sidebar.projectNamePlaceholder')}
-            value={projectName}
-            onChange={(ev) => setProjectName(ev.target.value)}
-            data-testid="new-project-name"
-          />
-          <input
-            type="text"
-            className={styles.formInput}
-            placeholder={defaultSessionPath || t('sidebar.projectPathPlaceholder')}
-            aria-label={t('sidebar.projectPathPlaceholder')}
-            title={defaultSessionPath ? `${t('sidebar.defaultPathLabel')}: ${defaultSessionPath}` : undefined}
-            value={projectPath}
-            onChange={(ev) => {
-              const nextPath = ev.target.value;
-              setProjectPath(nextPath);
-              if (!projectName.trim()) {
-                const derived = extractWorkspaceName(nextPath);
-                if (derived) setProjectName(derived);
-              }
-            }}
-            data-testid="new-project-path"
-          />
-          <select
-            className={styles.formSelect}
-            aria-label={t('sidebar.projectsSection')}
-            value={projectGroupId}
-            onChange={(ev) => setProjectGroupId(ev.target.value)}
-            data-testid="new-project-group"
-          >
-            <option value="">{t('sidebar.ungroupedProjects')}</option>
-            {sortedGroups.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name}
-              </option>
-            ))}
-          </select>
-          <label className={styles.checkboxLabel}>
-            <input
-              type="checkbox"
-              checked={projectCreateDir}
-              onChange={(ev) => setProjectCreateDir(ev.target.checked)}
-              data-testid="new-project-createdir"
-            />
-            <span>{t('sidebar.createDirLabel')}</span>
-          </label>
-          <div className={styles.formActions}>
-            <button
-              type="button"
-              className={styles.formCancelBtn}
-              onClick={() => setShowNewProjectForm(false)}
-            >
-              {t('common.cancel')}
-            </button>
-            <button
-              type="submit"
-              className={styles.formSubmitBtn}
-              disabled={
-                submittingProject ||
-                !projectName.trim() ||
-                !(projectPath || defaultSessionPath || '').trim()
-              }
-              data-testid="create-project-submit"
-            >
-              {t('sidebar.create')}
-            </button>
-          </div>
-        </form>
-      )}
-
-      {showNewGroupForm && onCreateGroup && (
-        <form
-          className={styles.inlineForm}
-          onSubmit={(ev) => void handleCreateGroupSubmit(ev)}
-          data-testid="new-group-form"
-        >
-          <div className={styles.newGroupInputRow}>
-            <button
-              type="button"
-              className={styles.newGroupIconTrigger}
-              aria-label={t('sidebar.groupIconAria')}
-              title={t('sidebar.groupIconAria')}
-              aria-expanded={showNewGroupIconPicker}
-              data-testid="new-group-icon-btn"
-              onClick={() => setShowNewGroupIconPicker((prev) => !prev)}
-            >
-              <EntityIcon icon={newGroupIcon || 'preset:layers'} kind="group" size={13} />
-            </button>
-            <input
-              type="text"
-              className={styles.formInput}
-              placeholder={t('sidebar.groupNamePlaceholder')}
-              aria-label={t('sidebar.groupNamePlaceholder')}
-              value={groupName}
-              onChange={(ev) => setGroupName(ev.target.value)}
-              data-testid="new-group-name"
-            />
-          </div>
-          {showNewGroupIconPicker && (
-            <EntityIconPicker
-              value={newGroupIcon}
-              disabled={submittingGroup}
-              t={t}
-              testIdPrefix="new-group-icon"
-              onSelect={(icon) => {
-                setNewGroupIcon(icon);
-                setShowNewGroupIconPicker(false);
-              }}
-              onClose={() => setShowNewGroupIconPicker(false)}
-            />
+          {onRefreshWorktrees && (
+            <div className={styles.filterDrawerActionRow}>
+              <button
+                type="button"
+                className={styles.filterPill}
+                data-testid="sidebar-refresh-worktrees-btn"
+                onClick={() => void onRefreshWorktrees()}
+              >
+                <RefreshGlyph />
+                <span>{t('worktree.refresh')}</span>
+              </button>
+            </div>
           )}
-          <div className={styles.formActions}>
-            <button
-              type="button"
-              className={styles.formCancelBtn}
-              onClick={() => {
-                setShowNewGroupForm(false);
-                setShowNewGroupIconPicker(false);
-              }}
-            >
-              {t('common.cancel')}
-            </button>
-            <button
-              type="submit"
-              className={styles.formSubmitBtn}
-              disabled={submittingGroup || !groupName.trim()}
-              data-testid="create-group-submit"
-            >
-              {t('sidebar.create')}
-            </button>
-          </div>
-        </form>
+        </div>
       )}
 
       {drag.dropTarget?.kind === 'slot' && drag.dropTarget.crossZoneBlocked && (
@@ -3894,6 +3949,45 @@ export const SessionSidebar = React.memo(function SessionSidebar({
                 )
               ))}
 
+            {effectiveFilter !== '__none__' && archivedProjects.length > 0 && (() => {
+              const visibleArchivedProjects = archivedProjects.filter(shouldRenderProject);
+              if (visibleArchivedProjects.length === 0) return null;
+              const isArchivedListExpanded = isSearching ? true : archivedProjectsExpanded;
+              return (
+                <div
+                  className={styles.archivedProjectsSection}
+                  data-testid="archived-projects-section"
+                >
+                  <button
+                    type="button"
+                    className={styles.archivedProjectsToggle}
+                    aria-expanded={isArchivedListExpanded}
+                    data-testid="archived-projects-toggle"
+                    onClick={() => setArchivedProjectsExpanded((prev) => !prev)}
+                  >
+                    <ChevronGlyph expanded={isArchivedListExpanded} />
+                    <ArchiveBoxGlyph />
+                    <span>
+                      {t('sidebar.archivedProjects', { count: visibleArchivedProjects.length })}
+                    </span>
+                  </button>
+                  {isArchivedListExpanded && (
+                    <div className={styles.archivedProjectsList}>
+                      {visibleArchivedProjects.map((p, idx) =>
+                        renderProjectNode(
+                          p,
+                          '__archived_projects__',
+                          'normal',
+                          idx,
+                          visibleArchivedProjects.length,
+                        ),
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {isSearching && archivedSearchMatchesCount > 0 && (
               <button
                 type="button"
@@ -3933,6 +4027,205 @@ export const SessionSidebar = React.memo(function SessionSidebar({
       <div className={styles.srOnly} role="status" aria-live="polite" data-testid="dnd-aria-live">
         {drag.liveAnnouncement}
       </div>
+
+      {showNewProjectForm && onCreateProject && !onOpenNewProjectModal && (
+        <div
+          className={modalStyles.modalBackdrop}
+          onClick={(ev) => {
+            if (ev.target === ev.currentTarget && !submittingProject) {
+              setShowNewProjectForm(false);
+            }
+          }}
+        >
+          <div
+            className={modalStyles.confirmDialog}
+            role="dialog"
+            aria-modal="true"
+            data-testid="new-project-fallback-modal"
+            onKeyDown={(ev) => {
+              ev.stopPropagation();
+              if (ev.key === 'Escape' && !ev.nativeEvent.isComposing && !submittingProject) {
+                ev.preventDefault();
+                setShowNewProjectForm(false);
+              }
+            }}
+            onKeyUp={(ev) => ev.stopPropagation()}
+          >
+            <h3 className={modalStyles.confirmTitle}>{t('sidebar.newProject')}</h3>
+            <form
+              className={styles.worktreeModalForm}
+              onSubmit={(ev) => void handleCreateProjectSubmit(ev)}
+              data-testid="new-project-form"
+            >
+              <input
+                type="text"
+                className={styles.formInput}
+                placeholder={t('sidebar.projectNamePlaceholder')}
+                aria-label={t('sidebar.projectNamePlaceholder')}
+                value={projectName}
+                autoFocus
+                onChange={(ev) => setProjectName(ev.target.value)}
+                data-testid="new-project-name"
+              />
+              <input
+                type="text"
+                className={styles.formInput}
+                placeholder={defaultSessionPath || t('sidebar.projectPathPlaceholder')}
+                aria-label={t('sidebar.projectPathPlaceholder')}
+                title={defaultSessionPath ? `${t('sidebar.defaultPathLabel')}: ${defaultSessionPath}` : undefined}
+                value={projectPath}
+                onChange={(ev) => {
+                  const nextPath = ev.target.value;
+                  setProjectPath(nextPath);
+                  if (!projectName.trim()) {
+                    const derived = extractWorkspaceName(nextPath);
+                    if (derived) setProjectName(derived);
+                  }
+                }}
+                data-testid="new-project-path"
+              />
+              <select
+                className={styles.formSelect}
+                aria-label={t('sidebar.projectsSection')}
+                value={projectGroupId}
+                onChange={(ev) => setProjectGroupId(ev.target.value)}
+                data-testid="new-project-group"
+              >
+                <option value="">{t('sidebar.ungroupedProjects')}</option>
+                {sortedGroups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+              <label className={styles.checkboxLabel}>
+                <input
+                  type="checkbox"
+                  checked={projectCreateDir}
+                  onChange={(ev) => setProjectCreateDir(ev.target.checked)}
+                  data-testid="new-project-createdir"
+                />
+                <span>{t('sidebar.createDirLabel')}</span>
+              </label>
+              <div className={modalStyles.confirmFooter}>
+                <button
+                  type="button"
+                  className={modalStyles.confirmCancelBtn}
+                  disabled={submittingProject}
+                  onClick={() => setShowNewProjectForm(false)}
+                >
+                  {t('common.cancel')}
+                </button>
+                <button
+                  type="submit"
+                  className={styles.formSubmitBtn}
+                  disabled={
+                    submittingProject ||
+                    !projectName.trim() ||
+                    !(projectPath || defaultSessionPath || '').trim()
+                  }
+                  data-testid="create-project-submit"
+                >
+                  {t('sidebar.create')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showNewGroupForm && onCreateGroup && (
+        <div
+          className={modalStyles.modalBackdrop}
+          onClick={(ev) => {
+            if (ev.target === ev.currentTarget && !submittingGroup) {
+              setShowNewGroupForm(false);
+              setShowNewGroupIconPicker(false);
+            }
+          }}
+        >
+          <div
+            className={modalStyles.confirmDialog}
+            role="dialog"
+            aria-modal="true"
+            data-testid="new-group-modal"
+            onKeyDown={(ev) => {
+              ev.stopPropagation();
+              if (ev.key === 'Escape' && !ev.nativeEvent.isComposing && !submittingGroup) {
+                ev.preventDefault();
+                setShowNewGroupForm(false);
+                setShowNewGroupIconPicker(false);
+              }
+            }}
+            onKeyUp={(ev) => ev.stopPropagation()}
+          >
+            <h3 className={modalStyles.confirmTitle}>{t('sidebar.newGroupTooltip')}</h3>
+            <form
+              className={styles.worktreeModalForm}
+              onSubmit={(ev) => void handleCreateGroupSubmit(ev)}
+              data-testid="new-group-form"
+            >
+              <div className={styles.newGroupInputRow}>
+                <button
+                  type="button"
+                  className={styles.newGroupIconTrigger}
+                  aria-label={t('sidebar.groupIconAria')}
+                  title={t('sidebar.groupIconAria')}
+                  aria-expanded={showNewGroupIconPicker}
+                  data-testid="new-group-icon-btn"
+                  onClick={() => setShowNewGroupIconPicker((prev) => !prev)}
+                >
+                  <EntityIcon icon={newGroupIcon || 'preset:layers'} kind="group" size={13} />
+                </button>
+                <input
+                  type="text"
+                  className={styles.formInput}
+                  placeholder={t('sidebar.groupNamePlaceholder')}
+                  aria-label={t('sidebar.groupNamePlaceholder')}
+                  value={groupName}
+                  autoFocus
+                  onChange={(ev) => setGroupName(ev.target.value)}
+                  data-testid="new-group-name"
+                />
+              </div>
+              {showNewGroupIconPicker && (
+                <EntityIconPicker
+                  value={newGroupIcon}
+                  disabled={submittingGroup}
+                  t={t}
+                  testIdPrefix="new-group-icon"
+                  onSelect={(icon) => {
+                    setNewGroupIcon(icon);
+                    setShowNewGroupIconPicker(false);
+                  }}
+                  onClose={() => setShowNewGroupIconPicker(false)}
+                />
+              )}
+              <div className={modalStyles.confirmFooter}>
+                <button
+                  type="button"
+                  className={modalStyles.confirmCancelBtn}
+                  disabled={submittingGroup}
+                  onClick={() => {
+                    setShowNewGroupForm(false);
+                    setShowNewGroupIconPicker(false);
+                  }}
+                >
+                  {t('common.cancel')}
+                </button>
+                <button
+                  type="submit"
+                  className={styles.formSubmitBtn}
+                  disabled={submittingGroup || !groupName.trim()}
+                  data-testid="create-group-submit"
+                >
+                  {t('sidebar.create')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {deleteGroupConfirm && onDeleteGroup && (
         <DeleteGroupConfirmModal

@@ -17,7 +17,6 @@ module.exports = {
   updateChecker: require('./core/update-checker'),
   updater: require('./core/updater'),
   updaterHelper: require('./core/updater-helper'),
-  customizations: require('./core/customizations'),
   marketplaceStats: require('./core/marketplace-stats'),
   marketplaceSources: require('./core/marketplace-sources'),
   doctor: require('./core/doctor'),

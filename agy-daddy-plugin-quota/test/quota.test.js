@@ -259,18 +259,33 @@ test('插件契约：主题门禁、isolated 隔离世界、统一 Popover 包�
     });
     assert.equal(quotaBtn.getAttribute('data-custom-color'), null);
 
-    // 低于 30000ms 下限的 pollIntervalMs 应被 Schema 校验拒绝
+    // 低于 30000ms 下限或超过 3600000ms 上限的 pollIntervalMs、超界 pollJitterPercent 应被 Schema 校验拒绝
     const rejectedPollRes = await harness.updatePluginSettings('agy-daddy.quota', {
       pollIntervalMs: 15000
     });
     assert.equal(rejectedPollRes.ok, false);
+    const rejectedHighPollRes = await harness.updatePluginSettings('agy-daddy.quota', {
+      pollIntervalMs: 4000000
+    });
+    assert.equal(rejectedHighPollRes.ok, false);
+    const rejectedJitterHighRes = await harness.updatePluginSettings('agy-daddy.quota', {
+      pollJitterPercent: 60
+    });
+    assert.equal(rejectedJitterHighRes.ok, false);
+    const rejectedJitterNegRes = await harness.updatePluginSettings('agy-daddy.quota', {
+      pollJitterPercent: -5
+    });
+    assert.equal(rejectedJitterNegRes.ok, false);
 
-    // 验证托管配置实时生效：off / 5h / weekly / both 四态倒计时切换
+    // 验证托管配置实时生效：开放高频/低频间隔（30s–60m）+ 随机偏移量 + off / 5h / weekly / both 四态倒计时切换
     const validPollRes = await harness.updatePluginSettings('agy-daddy.quota', {
       topbarCountdownMode: 'off',
-      pollIntervalMs: 45000
+      pollIntervalMs: 300000,
+      pollJitterPercent: 35
     });
     assert.equal(validPollRes.ok, true);
+    assert.equal(harness.getPluginSettings('agy-daddy.quota').pollIntervalMs, 300000);
+    assert.equal(harness.getPluginSettings('agy-daddy.quota').pollJitterPercent, 35);
     assert.doesNotMatch(quotaBtn.textContent, /\(/);
 
     await harness.updatePluginSettings('agy-daddy.quota', {
@@ -520,13 +535,16 @@ function createNodeHostMock({
   };
 }
 
-test('node.js 与 renderer.js normalizeQuotaSettings 最小轮询间隔限制 >= 30000ms（默认 60000ms）', () => {
+test('node.js 与 renderer.js normalizeQuotaSettings 轮询间隔 (30s–60m) 与随机偏移量 (0%–50%，默认 20%) 边界', () => {
   assert.equal(MIN_POLL_INTERVAL_MS, 30000);
   assert.equal(DEFAULT_POLL_INTERVAL_MS, 60000);
-  assert.equal(MAX_POLL_INTERVAL_MS, 300000);
+  assert.equal(MAX_POLL_INTERVAL_MS, 3600000);
   assert.equal(rendererModule.MIN_POLL_INTERVAL_MS, 30000);
   assert.equal(rendererModule.DEFAULT_POLL_INTERVAL_MS, 60000);
-  assert.equal(rendererModule.MAX_POLL_INTERVAL_MS, 300000);
+  assert.equal(rendererModule.MAX_POLL_INTERVAL_MS, 3600000);
+  assert.equal(rendererModule.MIN_POLL_JITTER_PERCENT, 0);
+  assert.equal(rendererModule.DEFAULT_POLL_JITTER_PERCENT, 20);
+  assert.equal(rendererModule.MAX_POLL_JITTER_PERCENT, 50);
 
   const cases = [
     [undefined, 60000],
@@ -542,7 +560,9 @@ test('node.js 与 renderer.js normalizeQuotaSettings 最小轮询间隔限制 >=
     [30000, 30000],
     [45000, 45000],
     [60000, 60000],
-    [450000, 300000]
+    [600000, 600000],
+    [3600000, 3600000],
+    [9999999, 3600000]
   ];
 
   for (const [input, expected] of cases) {
@@ -558,8 +578,28 @@ test('node.js 与 renderer.js normalizeQuotaSettings 最小轮询间隔限制 >=
     );
   }
 
+  const jitterCases = [
+    [undefined, 20],
+    [null, 20],
+    ['', 20],
+    [false, 20],
+    ['bad', 20],
+    [0, 0],
+    [-10, 0],
+    [15, 15],
+    [25.4, 25],
+    [50, 50],
+    [80, 50]
+  ];
+  for (const [input, expected] of jitterCases) {
+    assert.equal(normalizeNodeQuotaSettings({ pollJitterPercent: input }).pollJitterPercent, expected);
+    assert.equal(rendererModule.normalizeQuotaSettings({ pollJitterPercent: input }).pollJitterPercent, expected);
+  }
+
   assert.equal(getPassiveFreshWindowMs(60000), 54000);
-  assert.equal(getPassiveFreshWindowMs(30000), 27000);
+  assert.equal(getPassiveFreshWindowMs(60000, 0), 54000);
+  assert.equal(getPassiveFreshWindowMs(60000, 20), 43200);
+  assert.equal(getPassiveFreshWindowMs(30000, 20), 27000);
   assert.equal(getPassiveFreshWindowMs(15000), 27000);
   assert.equal(getPassiveFreshWindowMs(undefined), 54000);
 });

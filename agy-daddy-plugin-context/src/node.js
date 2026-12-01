@@ -480,6 +480,7 @@ async function activate(host) {
 
   async function scanCascade(options = {}) {
     const settings = loadSettings();
+    const isolated = options.isolated === true;
     let cascadeId = options.cascadeId || null;
 
     if (availableModels.size === 0) {
@@ -511,12 +512,14 @@ async function activate(host) {
     }
 
     if (!cascadeId) {
-      lastSessionCalls = [];
       const usageAvailable = await checkUsageServiceAvailable();
       const emptySnap = buildEmptySnapshot(settings, usageAvailable);
-      latestSnapshot = emptySnap;
-      await persistSnapshotIfChanged(emptySnap);
-      host.state?.set?.('state:context.snapshot@1', emptySnap);
+      if (!isolated) {
+        lastSessionCalls = [];
+        latestSnapshot = emptySnap;
+        await persistSnapshotIfChanged(emptySnap);
+        host.state?.set?.('state:context.snapshot@1', emptySnap);
+      }
       return emptySnap;
     }
 
@@ -607,7 +610,9 @@ async function activate(host) {
     const tailFp = computeTailFingerprint(gmRows, steps, settings, title, cascadeId, lastUsageCurrencyKey);
 
     if (!options.force && cache.snapshot && tailFp === cache.lastTailFp) {
-      latestSnapshot = cache.snapshot;
+      if (!isolated) {
+        latestSnapshot = cache.snapshot;
+      }
       if (options.knownRevision !== undefined && options.knownRevision !== null && Number(options.knownRevision) === cache.revision) {
         return { ok: true, unchanged: true, revision: cache.revision };
       }
@@ -681,7 +686,9 @@ async function activate(host) {
     let usageServiceAvailable = false;
     const callsForSession = recentCalls.filter((c) => c.cascadeId === cascadeId);
     const costInput = sessionCalls.length ? sessionCalls : (callsForSession.length ? callsForSession : newCalls);
-    lastSessionCalls = costInput;
+    if (!isolated) {
+      lastSessionCalls = costInput;
+    }
     if (settings.showCost && costInput.length > 0) {
       try {
         const usageRes = await host.services.call('usage', 'estimateCallsCost', [costInput], { optional: true, timeoutMs: 2000 });
@@ -750,9 +757,11 @@ async function activate(host) {
 
     cache.lastTailFp = computeTailFingerprint(gmRows, steps, settings, title, cascadeId, lastUsageCurrencyKey);
     cache.snapshot = snapshot;
-    latestSnapshot = snapshot;
-    await persistSnapshotIfChanged(snapshot);
-    host.state.set('state:context.snapshot@1', snapshot);
+    if (!isolated) {
+      latestSnapshot = snapshot;
+      await persistSnapshotIfChanged(snapshot);
+      host.state.set('state:context.snapshot@1', snapshot);
+    }
     return snapshot;
   }
 
@@ -762,6 +771,16 @@ async function activate(host) {
     },
     async getSnapshot(opts = {}) {
       if (opts.isNewChat && !opts.cascadeId) {
+        return await scanCascade(opts);
+      }
+      if (opts.isolated === true && opts.cascadeId) {
+        const cached = sessionCache.get(opts.cascadeId);
+        if (!opts.force && cached?.snapshot && Date.now() - cached.snapshot.updatedAt < 1000) {
+          if (opts.knownRevision !== undefined && opts.knownRevision !== null && Number(opts.knownRevision) === cached.snapshot.revision) {
+            return { ok: true, unchanged: true, revision: cached.snapshot.revision };
+          }
+          return cached.snapshot;
+        }
         return await scanCascade(opts);
       }
       if (!opts.force && latestSnapshot && (!opts.cascadeId || opts.cascadeId === latestSnapshot.cascadeId) && Date.now() - latestSnapshot.updatedAt < 1000) {

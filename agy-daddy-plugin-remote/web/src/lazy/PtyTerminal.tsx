@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useI18n } from '../i18n';
-import { api, getLastL2ConfirmToken } from '../store/api';
+import {
+  api,
+  clearSessionConfirmToken,
+  ensureCloudflareWriteAuthorized,
+  getApiBaseOrigin,
+  getLastL2ConfirmToken,
+  getPinSessionToken
+} from '../store/api';
 import type { PermissionLevel, PtySessionInfo } from '../types';
 import styles from './lazy.module.css';
 
@@ -10,6 +17,7 @@ interface PtyTerminalProps {
   worktreeBranch?: string | null;
   sessionId: string;
   permissionLevel: PermissionLevel;
+  channel?: string;
   token: string;
   onShowToast?: (msg: string) => void;
 }
@@ -35,10 +43,27 @@ const VIRTUAL_KEYS: Array<{ label: string; data: string }> = [
 const HIBERNATE_IDLE_MS = 60_000;
 
 function normalizeComparableCwd(raw: string | null | undefined): string {
-  return String(raw || '')
-    .trim()
-    .replace(/\\/g, '/')
-    .replace(/\/+$/, '');
+  let text = String(raw || '').trim();
+  if (/^file:\/\//i.test(text)) {
+    text = text.replace(/^file:\/\//i, '');
+    try {
+      text = decodeURIComponent(text);
+    } catch {}
+  }
+  return text.replace(/\\/g, '/').replace(/\/+$/, '');
+}
+
+function buildPtyWsBaseUrl(): string {
+  const apiOrigin = getApiBaseOrigin();
+  if (apiOrigin) {
+    try {
+      const parsed = new URL(apiOrigin);
+      const proto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+      return `${proto}//${parsed.host}`;
+    } catch {}
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}`;
 }
 
 export function deriveClientWorktreeKey(rootPath: string): string {
@@ -61,6 +86,7 @@ export default function PtyTerminal({
   worktreeId,
   worktreeBranch,
   permissionLevel,
+  channel,
   token,
   onShowToast
 }: PtyTerminalProps) {
@@ -74,12 +100,21 @@ export default function PtyTerminal({
   const [tabsByNs, setTabsByNs] = useState<Record<string, PtyTab[]>>({});
   const [activeTabByNs, setActiveTabByNs] = useState<Record<string, string>>({});
   const [connState, setConnState] = useState<'connecting' | 'open' | 'closed'>('closed');
+  const [readyNsKey, setReadyNsKey] = useState<string>('');
+  const [serverChannel, setServerChannel] = useState<string>(channel || '');
+  const [confirmRequired, setConfirmRequired] = useState<boolean>(channel === 'cloudflare');
+  const [runtimeUnavailable, setRuntimeUnavailable] = useState<string>('');
+  const [authNeeded, setAuthNeeded] = useState<boolean>(false);
+  const [reconnectNonce, setReconnectNonce] = useState<number>(0);
 
   const hostRef = useRef<HTMLDivElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const termRef = useRef<{ write: (data: string) => void; dispose: () => void } | null>(null);
+  const authRetryDoneRef = useRef<boolean>(false);
 
   const isL2 = permissionLevel === 'L2';
+  const effectiveChannel = serverChannel || channel || '';
+  const needsCfConfirm = confirmRequired || effectiveChannel === 'cloudflare';
 
   const tabs = useMemo(() => {
     const existing = tabsByNs[nsKey];
@@ -104,10 +139,26 @@ export default function PtyTerminal({
   useEffect(() => {
     if (!isL2 || !normRoot) return;
     let canceled = false;
+    setRuntimeUnavailable('');
+    setAuthNeeded(false);
+    authRetryDoneRef.current = false;
     api
       .listPtySessions(normRoot)
       .then((res) => {
         if (canceled) return;
+        if (typeof res.channel === 'string' && res.channel) {
+          setServerChannel(res.channel);
+        }
+        if (typeof res.confirmRequired === 'boolean') {
+          setConfirmRequired(res.confirmRequired);
+        } else if (res.channel === 'cloudflare') {
+          setConfirmRequired(true);
+        }
+        if (res.runtimeAvailable === false) {
+          setRuntimeUnavailable(res.unavailableReason || 'PYTHON_PTY_MISSING');
+        } else {
+          setRuntimeUnavailable('');
+        }
         const list = Array.isArray(res.sessions) ? res.sessions : [];
         const matched = list.filter((s: PtySessionInfo) => {
           if (worktreeId && s.worktreeId) {
@@ -144,8 +195,13 @@ export default function PtyTerminal({
           );
           setActiveTabByNs((prev) => (prev[nsKey] ? prev : { ...prev, [nsKey]: defaultId }));
         }
+        setReadyNsKey(nsKey);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!canceled) {
+          setReadyNsKey(nsKey);
+        }
+      });
     return () => {
       canceled = true;
     };
@@ -175,114 +231,170 @@ export default function PtyTerminal({
 
   useEffect(() => {
     if (!isL2 || !normRoot || !activeTabId || !hostRef.current) return;
+    if (readyNsKey !== nsKey || runtimeUnavailable) return;
     let disposed = false;
     let ro: ResizeObserver | null = null;
+    let rafId: number | null = null;
 
     const mountTerm = async () => {
-      const [{ Terminal }, { FitAddon }] = await Promise.all([
-        import('@xterm/xterm'),
-        import('@xterm/addon-fit'),
-        import('@xterm/xterm/css/xterm.css')
-      ]);
-      if (disposed || !hostRef.current) return;
-
-      hostRef.current.innerHTML = '';
-      const computedStyle = getComputedStyle(document.documentElement);
-      const termBg = computedStyle.getPropertyValue('--ag-terminal-bg').trim() || undefined;
-      const termFg = computedStyle.getPropertyValue('--ag-terminal-fg').trim() || undefined;
-      const term = new Terminal({
-        fontSize: 12,
-        cursorBlink: true,
-        theme: {
-          background: termBg,
-          foreground: termFg
+      try {
+        let confirmTok = getLastL2ConfirmToken();
+        if (needsCfConfirm && !confirmTok) {
+          confirmTok = await ensureCloudflareWriteAuthorized();
+          if (disposed) return;
+          if (!confirmTok) {
+            setAuthNeeded(true);
+            setConnState('closed');
+            return;
+          }
         }
-      });
-      const fit = new FitAddon();
-      term.loadAddon(fit);
-      term.open(hostRef.current);
-      fit.fit();
-      termRef.current = term;
+        setAuthNeeded(false);
 
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const params = new URLSearchParams({
-        t: token,
-        cols: String(term.cols || 80),
-        rows: String(term.rows || 24),
-        cwd: normRoot,
-        sessionId: activeTabId
-      });
-      const confirmTok = getLastL2ConfirmToken();
-      if (confirmTok) params.set('confirm', confirmTok);
+        const [{ Terminal }, { FitAddon }] = await Promise.all([
+          import('@xterm/xterm'),
+          import('@xterm/addon-fit'),
+          import('@xterm/xterm/css/xterm.css')
+        ]);
+        if (disposed || !hostRef.current) return;
 
-      setConnState('connecting');
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws/pty?${params.toString()}`);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        if (disposed) return;
-        setConnState('open');
-        ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
-      };
-
-      ws.onmessage = (ev) => {
-        if (typeof ev.data === 'string') {
-          term.write(ev.data);
-        } else if (ev.data instanceof Blob) {
-          ev.data.text().then((txt) => term.write(txt)).catch(() => {});
-        }
-      };
-
-      ws.onclose = (ev) => {
-        if (disposed) return;
-        setConnState('closed');
-        if (ev?.reason && ev.reason.includes('PTY_CWD_MISMATCH')) {
-          const freshId = `pty-${nsKey}-${Date.now().toString(36)}`;
-          onShowToast?.(t('pty.cwdMismatchRetry'));
-          setTabsByNs((prev) => ({
-            ...prev,
-            [nsKey]: (prev[nsKey] || tabs).map((tab) =>
-              tab.id === activeTabId ? { ...tab, id: freshId, lastActiveAt: Date.now() } : tab
-            )
-          }));
-          setActiveTabByNs((prev) => ({ ...prev, [nsKey]: freshId }));
-        }
-      };
-      ws.onerror = () => {
-        if (!disposed) onShowToast?.(t('pty.wsError'));
-      };
-
-      term.onData((data) => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(data);
-        }
-      });
-
-      const handleResize = () => {
+        hostRef.current.innerHTML = '';
+        const computedStyle = getComputedStyle(document.documentElement);
+        const termBg = computedStyle.getPropertyValue('--ag-terminal-bg').trim() || undefined;
+        const termFg = computedStyle.getPropertyValue('--ag-terminal-fg').trim() || undefined;
+        const term = new Terminal({
+          fontSize: 12,
+          cursorBlink: true,
+          theme: {
+            background: termBg,
+            foreground: termFg
+          }
+        });
+        const fit = new FitAddon();
+        term.loadAddon(fit);
+        term.open(hostRef.current);
         try {
           fit.fit();
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
-          }
         } catch {}
-      };
-      if (typeof ResizeObserver !== 'undefined' && hostRef.current) {
-        ro = new ResizeObserver(handleResize);
-        ro.observe(hostRef.current);
+        termRef.current = term;
+
+        const safeCols = Math.max(20, Math.min(500, term.cols || 80));
+        const safeRows = Math.max(8, Math.min(200, term.rows || 24));
+
+        const params = new URLSearchParams({
+          t: token,
+          cols: String(safeCols),
+          rows: String(safeRows),
+          cwd: normRoot,
+          sessionId: activeTabId
+        });
+        if (confirmTok) params.set('confirm', confirmTok);
+        const pinSession = getPinSessionToken();
+        if (pinSession) params.set('pin_session', pinSession);
+
+        setConnState('connecting');
+        const wsBase = buildPtyWsBaseUrl();
+        const ws = new WebSocket(`${wsBase}/ws/pty?${params.toString()}`);
+        wsRef.current = ws;
+        let everOpened = false;
+
+        ws.onopen = () => {
+          if (disposed) return;
+          everOpened = true;
+          authRetryDoneRef.current = false;
+          setConnState('open');
+          try {
+            fit.fit();
+          } catch {}
+          const cols = Math.max(20, Math.min(500, term.cols || safeCols));
+          const rows = Math.max(8, Math.min(200, term.rows || safeRows));
+          ws.send(JSON.stringify({ type: 'resize', cols, rows }));
+        };
+
+        ws.onmessage = (ev) => {
+          if (typeof ev.data === 'string') {
+            term.write(ev.data);
+          } else if (ev.data instanceof Blob) {
+            ev.data.text().then((txt) => term.write(txt)).catch(() => {});
+          }
+        };
+
+        ws.onclose = (ev) => {
+          if (disposed) return;
+          setConnState('closed');
+          if (ev?.reason && ev.reason.includes('PTY_CWD_MISMATCH')) {
+            const freshId = `pty-${nsKey}-${Date.now().toString(36)}`;
+            onShowToast?.(t('pty.cwdMismatchRetry'));
+            setTabsByNs((prev) => ({
+              ...prev,
+              [nsKey]: (prev[nsKey] || tabs).map((tab) =>
+                tab.id === activeTabId ? { ...tab, id: freshId, lastActiveAt: Date.now() } : tab
+              )
+            }));
+            setActiveTabByNs((prev) => ({ ...prev, [nsKey]: freshId }));
+            return;
+          }
+          // If WS failed before opening on Cloudflare with a stale cached confirm token, clear and re-authorize once
+          if (!everOpened && needsCfConfirm && confirmTok && !authRetryDoneRef.current) {
+            authRetryDoneRef.current = true;
+            clearSessionConfirmToken();
+            setReconnectNonce((n) => n + 1);
+          }
+        };
+        ws.onerror = () => {
+          if (!disposed) {
+            // Suppress transient toast if we are about to auto-retry stale Cloudflare session confirm token
+            if (!everOpened && needsCfConfirm && confirmTok && !authRetryDoneRef.current) {
+              return;
+            }
+            onShowToast?.(t('pty.wsError'));
+          }
+        };
+
+        term.onData((data) => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(data);
+          }
+        });
+
+        const handleResize = () => {
+          try {
+            fit.fit();
+            if (ws.readyState === WebSocket.OPEN) {
+              const cols = Math.max(20, Math.min(500, term.cols || safeCols));
+              const rows = Math.max(8, Math.min(200, term.rows || safeRows));
+              ws.send(JSON.stringify({ type: 'resize', cols, rows }));
+            }
+          } catch {}
+        };
+        if (typeof requestAnimationFrame === 'function') {
+          rafId = requestAnimationFrame(handleResize);
+        }
+        if (typeof ResizeObserver !== 'undefined' && hostRef.current) {
+          ro = new ResizeObserver(handleResize);
+          ro.observe(hostRef.current);
+        }
+      } catch {
+        if (!disposed) {
+          setConnState('closed');
+          onShowToast?.(t('pty.wsError'));
+        }
       }
     };
 
-    mountTerm();
+    void mountTerm();
 
     return () => {
       disposed = true;
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
       ro?.disconnect();
       wsRef.current?.close();
       wsRef.current = null;
       termRef.current?.dispose();
       termRef.current = null;
     };
-  }, [isL2, activeTabId, normRoot, nsKey, token]);
+  }, [isL2, activeTabId, normRoot, nsKey, readyNsKey, runtimeUnavailable, needsCfConfirm, token, reconnectNonce]);
 
   if (!normRoot) {
     return <div className="ag-empty">{t('lazy.noWorkspace')}</div>;
@@ -335,13 +447,30 @@ export default function PtyTerminal({
         <span className={styles.ptySandboxText}>
           {t('pty.sandboxLabel', { label: sandboxDisplay })}
         </span>
-        <span className="ag-chip" style={{ flexShrink: 0 }}>
-          {connState === 'open'
-            ? t('pty.connected')
-            : connState === 'connecting'
-              ? t('pty.connecting')
-              : t('pty.disconnected')}
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          {connState === 'closed' && !runtimeUnavailable && (
+            <button
+              type="button"
+              className="ag-pill-btn"
+              style={{ minHeight: 28, padding: '0 8px', fontSize: 11 }}
+              data-testid="pty-reconnect-btn"
+              onClick={() => {
+                setAuthNeeded(false);
+                authRetryDoneRef.current = false;
+                setReconnectNonce((n) => n + 1);
+              }}
+            >
+              {t('topbar.reconnect')}
+            </button>
+          )}
+          <span className="ag-chip" style={{ flexShrink: 0 }}>
+            {connState === 'open'
+              ? t('pty.connected')
+              : connState === 'connecting'
+                ? t('pty.connecting')
+                : t('pty.disconnected')}
+          </span>
+        </div>
       </div>
 
       <div className={styles.termTabs} data-hscroll="1">
@@ -368,7 +497,30 @@ export default function PtyTerminal({
         </button>
       </div>
 
-      <div ref={hostRef} className={styles.termHost} data-hscroll="1" />
+      {runtimeUnavailable ? (
+        <div className="ag-empty" data-testid="pty-runtime-unavailable">
+          {runtimeUnavailable}
+        </div>
+      ) : authNeeded ? (
+        <div className="ag-empty" data-testid="pty-auth-needed">
+          <div>{t('store.l2ConfirmHint')}</div>
+          <button
+            type="button"
+            className="ag-pill-btn ag-pill-btn-primary"
+            style={{ marginTop: 10, minHeight: 40 }}
+            data-testid="pty-authorize-btn"
+            onClick={() => {
+              setAuthNeeded(false);
+              authRetryDoneRef.current = false;
+              setReconnectNonce((n) => n + 1);
+            }}
+          >
+            {t('common.confirm')}
+          </button>
+        </div>
+      ) : (
+        <div ref={hostRef} className={styles.termHost} data-hscroll="1" />
+      )}
 
       <div className={styles.vkeyBar} data-hscroll="1" data-testid="pty-virtual-keys">
         {VIRTUAL_KEYS.map((k) => (

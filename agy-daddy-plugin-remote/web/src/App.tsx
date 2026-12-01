@@ -5,7 +5,6 @@ import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
 import { ChangeReviewStrip } from './chat/ChangeReviewStrip';
 import { ChatNavDock } from './chat/ChatNavDock';
 import { Composer } from './chat/Composer';
-import { ModelPickerSheet } from './chat/ModelPickerSheet';
 import { PendingFloatingCard } from './chat/PendingFloatingCard';
 import { VirtualChatList } from './chat/VirtualChatList';
 import { LeftDrawer } from './drawers/LeftDrawer';
@@ -13,10 +12,6 @@ import { RightDrawer } from './drawers/RightDrawer';
 import { createTranslator, I18nProvider, useI18n } from './i18n';
 import { SwipeDrawerShell } from './layout/SwipeDrawerShell';
 import { TopBar } from './layout/TopBar';
-import { BackgroundTasksSheet } from './sheets/BackgroundTasksSheet';
-import { ChannelSwitcherSheet } from './sheets/ChannelSwitcherSheet';
-import { CustomMenuSheet } from './sheets/CustomMenuSheet';
-import { TelemetrySheet } from './sheets/TelemetrySheet';
 import {
   formatCompactModelBadge,
   remoteStore,
@@ -213,6 +208,7 @@ const ConnectedRightDrawer = memo(function ConnectedRightDrawer() {
     projects: st.projects,
     rightWorkspaceOverride: st.rightWorkspaceOverride,
     bootstrapWorkspaces: st.bootstrap?.workspaces,
+    channel: st.bootstrap?.channel,
     permissionLevel: st.permissionLevel,
     token: st.token,
     inspectTargetFile: st.inspectTargetFile
@@ -239,6 +235,7 @@ const ConnectedRightDrawer = memo(function ConnectedRightDrawer() {
       isOverrideRoot={activeCtx.isOverride}
       sessionId={s.activeSessionId}
       permissionLevel={s.permissionLevel}
+      channel={s.channel}
       token={s.token}
       inspectTargetFile={s.inspectTargetFile}
       onSelectTab={(tab) => remoteStore.setRightTab(tab)}
@@ -627,25 +624,79 @@ const ConnectedSheets = memo(function ConnectedSheets() {
     pushBusy: st.pushBusy
   }));
   const [NewProjectComp, setNewProjectComp] = useState<LazyNewProjectSheet | null>(null);
+  const [ModelPickerComp, setModelPickerComp] = useState<ComponentType<Record<string, unknown>> | null>(null);
+  const [TelemetryComp, setTelemetryComp] = useState<ComponentType<Record<string, unknown>> | null>(null);
+  const [ChannelsComp, setChannelsComp] = useState<ComponentType<Record<string, unknown>> | null>(null);
+  const [MenuComp, setMenuComp] = useState<ComponentType<Record<string, unknown>> | null>(null);
+  const [TasksComp, setTasksComp] = useState<ComponentType<Record<string, unknown>> | null>(null);
 
   useEffect(() => {
-    if (s.activeSheet !== 'newProject' || NewProjectComp) return;
     let canceled = false;
-    void import('./lazy/NewProjectSheet')
-      .then((mod) => {
-        if (!canceled && mod?.default) {
-          setNewProjectComp(() => mod.default as unknown as LazyNewProjectSheet);
-        }
-      })
-      .catch((err) => {
-        if (!canceled) {
-          remoteStore.showToast((err as Error).message);
-        }
-      });
+    if (s.activeSheet === 'newProject' && !NewProjectComp) {
+      void import('./lazy/NewProjectSheet')
+        .then((mod) => {
+          if (!canceled && mod?.default) {
+            setNewProjectComp(() => mod.default as unknown as LazyNewProjectSheet);
+          }
+        })
+        .catch((err) => {
+          if (!canceled) remoteStore.showToast((err as Error).message);
+        });
+    } else if (s.activeSheet === 'modelPicker' && !ModelPickerComp) {
+      void import('./chat/ModelPickerSheet')
+        .then((mod) => {
+          if (!canceled && mod?.ModelPickerSheet) {
+            setModelPickerComp(() => mod.ModelPickerSheet as unknown as ComponentType<Record<string, unknown>>);
+          }
+        })
+        .catch((err) => {
+          if (!canceled) remoteStore.showToast((err as Error).message);
+        });
+    } else if (s.activeSheet === 'telemetry' && !TelemetryComp) {
+      void import('./sheets/TelemetrySheet')
+        .then((mod) => {
+          if (!canceled && mod?.TelemetrySheet) {
+            setTelemetryComp(() => mod.TelemetrySheet as unknown as ComponentType<Record<string, unknown>>);
+          }
+        })
+        .catch((err) => {
+          if (!canceled) remoteStore.showToast((err as Error).message);
+        });
+    } else if (s.activeSheet === 'channels' && !ChannelsComp) {
+      void import('./sheets/ChannelSwitcherSheet')
+        .then((mod) => {
+          if (!canceled && mod?.ChannelSwitcherSheet) {
+            setChannelsComp(() => mod.ChannelSwitcherSheet as unknown as ComponentType<Record<string, unknown>>);
+          }
+        })
+        .catch((err) => {
+          if (!canceled) remoteStore.showToast((err as Error).message);
+        });
+    } else if (s.activeSheet === 'menu' && !MenuComp) {
+      void import('./sheets/CustomMenuSheet')
+        .then((mod) => {
+          if (!canceled && mod?.CustomMenuSheet) {
+            setMenuComp(() => mod.CustomMenuSheet as unknown as ComponentType<Record<string, unknown>>);
+          }
+        })
+        .catch((err) => {
+          if (!canceled) remoteStore.showToast((err as Error).message);
+        });
+    } else if (s.activeSheet === 'tasks' && !TasksComp) {
+      void import('./sheets/BackgroundTasksSheet')
+        .then((mod) => {
+          if (!canceled && mod?.BackgroundTasksSheet) {
+            setTasksComp(() => mod.BackgroundTasksSheet as unknown as ComponentType<Record<string, unknown>>);
+          }
+        })
+        .catch((err) => {
+          if (!canceled) remoteStore.showToast((err as Error).message);
+        });
+    }
     return () => {
       canceled = true;
     };
-  }, [s.activeSheet, NewProjectComp]);
+  }, [s.activeSheet, NewProjectComp, ModelPickerComp, TelemetryComp, ChannelsComp, MenuComp, TasksComp]);
 
   const catalogModels = useMemo(
     () => (s.models.length > 0 ? s.models : s.bootstrapModels || []),
@@ -696,7 +747,7 @@ const ConnectedSheets = memo(function ConnectedSheets() {
         modelBadge.tag === '标准'
           ? t('model.standard')
           : modelBadge.tag || modelBadge.name;
-      return `${t('model.orchestratorShort')} · ${sub}`;
+      return `${t('model.orchestratorShort')} ${sub}`;
     }
     if (modelBadge.name === '选择模型') {
       return t('model.selectTitle');
@@ -728,90 +779,100 @@ const ConnectedSheets = memo(function ConnectedSheets() {
 
   return (
     <>
-      <ModelPickerSheet
-        open={s.activeSheet === 'modelPicker'}
-        models={catalogModels}
-        modelGroups={s.modelGroups}
-        backendModelGroups={s.bootstrapModelGroups}
-        modelTree={s.bootstrapModelTree}
-        selectedModelId={s.selectedModelId}
-        orchestratorThinking={s.orchestratorThinking}
-        activeOrchestratorMaster={s.activeOrchestratorMaster}
-        disabled={s.permissionLevel === 'L0'}
-        onSelectModel={(id) => {
-          remoteStore.setModelId(id);
-          remoteStore.setActiveSheet(null);
-        }}
-        onSelectOrchestrator={(id, master, tier) => {
-          remoteStore.setOrchestratorModel(id, master, tier);
-          remoteStore.setActiveSheet(null);
-        }}
-        onClose={closeSheet}
-      />
+      {ModelPickerComp && s.activeSheet === 'modelPicker' && (
+        <ModelPickerComp
+          open={true}
+          models={catalogModels}
+          modelGroups={s.modelGroups}
+          backendModelGroups={s.bootstrapModelGroups}
+          modelTree={s.bootstrapModelTree}
+          selectedModelId={s.selectedModelId}
+          orchestratorThinking={s.orchestratorThinking}
+          activeOrchestratorMaster={s.activeOrchestratorMaster}
+          disabled={s.permissionLevel === 'L0'}
+          onSelectModel={(id: string) => {
+            remoteStore.setModelId(id);
+            remoteStore.setActiveSheet(null);
+          }}
+          onSelectOrchestrator={(id: string, master: never, tier: never) => {
+            remoteStore.setOrchestratorModel(id, master, tier);
+            remoteStore.setActiveSheet(null);
+          }}
+          onClose={closeSheet}
+        />
+      )}
 
-      <TelemetrySheet
-        open={s.activeSheet === 'telemetry'}
-        activeTab={s.telemetryTab}
-        telemetry={s.telemetry}
-        modelName={localizedModelFull}
-        permissionLevel={s.permissionLevel}
-        hasActiveSession={Boolean(s.activeSessionId)}
-        onSelectTab={(tab) => remoteStore.setTelemetryTab(tab)}
-        onRunCompact={() => remoteStore.compactActiveSession()}
-        onClose={closeSheet}
-      />
+      {TelemetryComp && s.activeSheet === 'telemetry' && (
+        <TelemetryComp
+          open={true}
+          activeTab={s.telemetryTab}
+          telemetry={s.telemetry}
+          modelName={localizedModelFull}
+          permissionLevel={s.permissionLevel}
+          hasActiveSession={Boolean(s.activeSessionId)}
+          onSelectTab={(tab: never) => remoteStore.setTelemetryTab(tab)}
+          onRunCompact={() => remoteStore.compactActiveSession()}
+          onClose={closeSheet}
+        />
+      )}
 
-      <ChannelSwitcherSheet
-        open={s.activeSheet === 'channels'}
-        onSwitchInPage={(entry) => remoteStore.switchApiChannelInPage(entry)}
-        onSwitchWithTicket={(entry) => remoteStore.switchChannelWithTicket(entry)}
-        onClose={closeSheet}
-      />
+      {ChannelsComp && s.activeSheet === 'channels' && (
+        <ChannelsComp
+          open={true}
+          onSwitchInPage={(entry: never) => remoteStore.switchApiChannelInPage(entry)}
+          onSwitchWithTicket={(entry: never) => remoteStore.switchChannelWithTicket(entry)}
+          onClose={closeSheet}
+        />
+      )}
 
-      <CustomMenuSheet
-        open={s.activeSheet === 'menu'}
-        channel={s.channel}
-        permissionLevel={s.permissionLevel}
-        runningTasksCount={s.runningTasksCount}
-        appearance={s.appearance}
-        colorTheme={s.colorTheme}
-        drawerSpeed={s.drawerSpeed}
-        soundAlert={s.soundAlert}
-        vibrateAlert={s.vibrateAlert}
-        enablePushNotifications={s.enablePushNotifications}
-        enableAppBadge={s.enableAppBadge}
-        pushSubscribed={s.pushSubscribed}
-        pushBusy={s.pushBusy}
-        onSetAppearance={(next) => remoteStore.setAppearance(next)}
-        onSetColorTheme={(next) => remoteStore.setColorTheme(next)}
-        onSetDrawerSpeed={(next) => remoteStore.setDrawerSpeed(next)}
-        onSetLocale={(next) => {
-          void remoteStore.setLocale(next);
-        }}
-        onToggleSound={() => remoteStore.toggleSoundAlert()}
-        onToggleVibrate={() => remoteStore.toggleVibrateAlert()}
-        onTogglePush={() => {
-          void remoteStore.togglePushSubscription();
-        }}
-        onTestPush={() => {
-          void remoteStore.sendTestPush();
-        }}
-        onOpenChannels={() => remoteStore.setActiveSheet('channels')}
-        onOpenTasks={() => remoteStore.setActiveSheet('tasks')}
-        onShowToast={(msg) => remoteStore.showToast(msg)}
-        onClose={closeSheet}
-      />
+      {MenuComp && s.activeSheet === 'menu' && (
+        <MenuComp
+          open={true}
+          channel={s.channel}
+          permissionLevel={s.permissionLevel}
+          runningTasksCount={s.runningTasksCount}
+          appearance={s.appearance}
+          colorTheme={s.colorTheme}
+          drawerSpeed={s.drawerSpeed}
+          soundAlert={s.soundAlert}
+          vibrateAlert={s.vibrateAlert}
+          enablePushNotifications={s.enablePushNotifications}
+          enableAppBadge={s.enableAppBadge}
+          pushSubscribed={s.pushSubscribed}
+          pushBusy={s.pushBusy}
+          onSetAppearance={(next: never) => remoteStore.setAppearance(next)}
+          onSetColorTheme={(next: never) => remoteStore.setColorTheme(next)}
+          onSetDrawerSpeed={(next: never) => remoteStore.setDrawerSpeed(next)}
+          onSetLocale={(next: never) => {
+            void remoteStore.setLocale(next);
+          }}
+          onToggleSound={() => remoteStore.toggleSoundAlert()}
+          onToggleVibrate={() => remoteStore.toggleVibrateAlert()}
+          onTogglePush={() => {
+            void remoteStore.togglePushSubscription();
+          }}
+          onTestPush={() => {
+            void remoteStore.sendTestPush();
+          }}
+          onOpenChannels={() => remoteStore.setActiveSheet('channels')}
+          onOpenTasks={() => remoteStore.setActiveSheet('tasks')}
+          onShowToast={(msg: string) => remoteStore.showToast(msg)}
+          onClose={closeSheet}
+        />
+      )}
 
-      <BackgroundTasksSheet
-        open={s.activeSheet === 'tasks'}
-        activeSessionId={s.activeSessionId || null}
-        activeSessionTitle={activeSessionSummary?.title || null}
-        activeProjectPath={activeProjectPath}
-        activeProjectName={activeProject?.name || activeSessionSummary?.projectName || null}
-        onRunningCountChange={(count) => remoteStore.setRunningTasksCount(count)}
-        onShowToast={(msg) => remoteStore.showToast(msg)}
-        onClose={closeSheet}
-      />
+      {TasksComp && s.activeSheet === 'tasks' && (
+        <TasksComp
+          open={true}
+          activeSessionId={s.activeSessionId || null}
+          activeSessionTitle={activeSessionSummary?.title || null}
+          activeProjectPath={activeProjectPath}
+          activeProjectName={activeProject?.name || activeSessionSummary?.projectName || null}
+          onRunningCountChange={(count: number) => remoteStore.setRunningTasksCount(count)}
+          onShowToast={(msg: string) => remoteStore.showToast(msg)}
+          onClose={closeSheet}
+        />
+      )}
 
       {NewProjectComp && s.activeSheet === 'newProject' && (
         <NewProjectComp
@@ -842,7 +903,13 @@ function AppInner() {
   const s = useRemoteSelector((st) => ({
     token: st.token,
     authError: st.authError,
+    pinRequired: st.pinRequired,
+    pinVerified: st.pinVerified,
+    pinError: st.pinError,
+    pinBusy: st.pinBusy,
     ready: st.ready,
+    bootStatus: st.bootStatus,
+    bootError: st.bootError,
     online: st.online,
     leftOpen: st.leftOpen,
     rightOpen: st.rightOpen,
@@ -853,6 +920,7 @@ function AppInner() {
     hasSessions: st.sessions.length > 0
   }));
   const [manualToken, setManualToken] = useState('');
+  const [pinInput, setPinInput] = useState('');
 
   useEffect(() => {
     remoteStore.init();
@@ -891,6 +959,71 @@ function AppInner() {
     );
   }
 
+  if (s.pinRequired && !s.pinVerified) {
+    return (
+      <div className="ag-shell">
+        <form
+          className={styles.authCard}
+          data-testid="pin-gate-card"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void remoteStore.verifyPin(pinInput).then((ok) => {
+              if (ok) setPinInput('');
+            });
+          }}
+        >
+          <strong style={{ fontSize: 16 }}>{t('pin.title')}</strong>
+          <div style={{ fontSize: 12.5, color: 'var(--ag-secondary)' }}>
+            {t('pin.prompt')}
+          </div>
+          <input
+            type="password"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            className="ag-input"
+            data-testid="pin-input"
+            placeholder={t('pin.placeholder')}
+            value={pinInput}
+            disabled={s.pinBusy}
+            onInput={(e) => setPinInput((e.target as HTMLInputElement).value)}
+          />
+          {s.pinError && (
+            <div
+              role="alert"
+              data-testid="pin-error"
+              style={{ fontSize: 12.5, color: 'var(--ag-danger)' }}
+            >
+              {s.pinError}
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              type="submit"
+              className="ag-pill-btn ag-pill-btn-primary"
+              style={{ flex: 1, minHeight: 44 }}
+              disabled={s.pinBusy || !pinInput.trim()}
+              data-testid="pin-submit-btn"
+            >
+              {s.pinBusy ? t('pin.unlocking') : t('pin.unlock')}
+            </button>
+            <button
+              type="button"
+              className="ag-pill-btn"
+              style={{ minHeight: 44 }}
+              data-testid="pin-switch-token-btn"
+              onClick={() => {
+                setPinInput('');
+                remoteStore.logoutToken();
+              }}
+            >
+              {t('pin.switchToken')}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
   return (
     <SwipeDrawerShell
       leftOpen={s.leftOpen}
@@ -912,14 +1045,60 @@ function AppInner() {
 
       <main className={styles.main}>
         <ConnectedChangeStrip />
-        {s.ready && !s.hasActiveSession && !s.hasSessions && (
+        {!s.ready && s.bootStatus === 'loading' && !s.hasSessions && (
+          <div className={styles.bootSkeletonWrap} role="status" aria-live="polite" data-testid="remote-boot-loading">
+            <div className={styles.bootStatusRow}>
+              <span className={styles.bootSpinner} aria-hidden="true" />
+              <span>{t('app.bootLoading')}</span>
+            </div>
+            <div className={styles.bootSkeletonCard}>
+              <div className={styles.bootSkeletonLine} style={{ width: '42%' }} />
+              <div className={styles.bootSkeletonLine} style={{ width: '88%' }} />
+              <div className={styles.bootSkeletonLine} style={{ width: '68%' }} />
+            </div>
+            <div className={styles.bootSkeletonCard}>
+              <div className={styles.bootSkeletonLine} style={{ width: '54%' }} />
+              <div className={styles.bootSkeletonLine} style={{ width: '82%' }} />
+            </div>
+          </div>
+        )}
+        {s.ready && (s.bootStatus === 'error' || s.bootStatus === 'timeout') && !s.hasSessions && !s.hasActiveSession && (
+          <div className={styles.bootErrorCard} role="alert" data-testid="remote-boot-error">
+            <strong style={{ fontSize: 15 }}>
+              {s.bootStatus === 'timeout' ? t('app.bootTimeout') : t('app.bootFailed')}
+            </strong>
+            {s.bootError && s.bootStatus !== 'timeout' && (
+              <div style={{ fontSize: 12.5, color: 'var(--ag-secondary)' }}>{s.bootError}</div>
+            )}
+            <div className={styles.bootErrorActions}>
+              <button
+                type="button"
+                className="ag-pill-btn ag-pill-btn-primary"
+                style={{ minHeight: 40 }}
+                data-testid="remote-boot-retry"
+                onClick={() => void remoteStore.retryConnect()}
+              >
+                {t('app.retryLoad')}
+              </button>
+              <button
+                type="button"
+                className="ag-pill-btn"
+                style={{ minHeight: 40 }}
+                onClick={() => remoteStore.logoutToken()}
+              >
+                {t('app.connect')}
+              </button>
+            </div>
+          </div>
+        )}
+        {s.ready && s.bootStatus === 'ready' && !s.hasActiveSession && !s.hasSessions && (
           <div className={styles.emptySessionBanner} data-testid="empty-sessions-cta">
             <span>{t('left.emptyChatState')}</span>
             <button
               type="button"
               className="ag-pill-btn ag-pill-btn-primary"
               style={{ minHeight: 44 }}
-              onClick={() => void remoteStore.createNewSession()}
+              onClick={() => remoteStore.setLeftOpen(true)}
             >
               {t('left.emptyChatNewBtn')}
             </button>

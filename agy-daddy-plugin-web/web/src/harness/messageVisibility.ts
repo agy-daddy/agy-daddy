@@ -6,6 +6,7 @@ export type VisibilityReason =
   | 'internal_message_envelope'
   | 'plan_review_envelope'
   | 'browser_host_facts'
+  | 'hook_system_message'
   | 'empty_system_event';
 
 export interface VisibilityDecision {
@@ -17,6 +18,10 @@ const SWARM_ENVELOPE_RE = /\[swarm\]/i;
 const INTERNAL_MESSAGE_ENVELOPE_RE = /^\[Message\]\s+timestamp=.*?\bsender=/im;
 const PLAN_REVIEW_ENVELOPE_RE = /\[plan review(?:\s+due)?\]/i;
 const BROWSER_HOST_FACTS_RE = /BROWSER_HOST_FACTS/;
+const HOOK_EVENT_TYPE_RE =
+  /(?:^|[_-])hook(?:[_-]|$)|context[_-]?injection|memory[_-]?injection|session[_-]?start|system[_-]?notification|ephemeral|telemetry/i;
+const HOOK_SYSTEM_CONTENT_RE =
+  /The following system message was injected by a\b[^\n]*\bhook:|<\/?SYSTEM_MESSAGE\b/i;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -86,6 +91,13 @@ export function evaluateEventVisibility(event: SessionEvent): VisibilityDecision
   }
 
   if (event.kind === 'system') {
+    const eventType = typeof payload.eventType === 'string' ? payload.eventType.trim() : '';
+    if (eventType && HOOK_EVENT_TYPE_RE.test(eventType)) {
+      return { visibility: 'hidden_by_default', reason: 'hook_system_message' };
+    }
+    if (segments.some((seg) => HOOK_SYSTEM_CONTENT_RE.test(seg))) {
+      return { visibility: 'hidden_by_default', reason: 'hook_system_message' };
+    }
     const hasText = segments.some((seg) => seg.trim().length > 0);
     const hasContentBlocks = contentBlockTexts.some((seg) => seg.trim().length > 0);
     if (!hasText && !hasContentBlocks) {

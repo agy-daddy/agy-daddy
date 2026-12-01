@@ -8,6 +8,9 @@ import {
   getHostUpdates,
   getPluginSettings,
   pinHostPlugin,
+  reloadAllHostPlugins,
+  reloadHostPlugin,
+  restartHostDaemon,
   rollbackHostUpdate,
   runHostCommand,
   runHostPluginAction,
@@ -40,6 +43,7 @@ import type {
   SettingsSchema,
   SettingsSchemaAction,
 } from '../types';
+import { CustomizationsPanel } from './CustomizationsPanel';
 import { SchemaSettingsForm, localizeText } from './SchemaSettingsForm';
 import type { HostAdminTab } from './TopbarCapsules';
 import { WebAccessPanel } from './WebAccessPanel';
@@ -599,6 +603,78 @@ export function HostAdminModal({
     }
   };
 
+  const [restartingTarget, setRestartingTarget] = useState<string | null>(null);
+
+  const waitForWebReconnect = useCallback(async (targetLabel: string) => {
+    setPluginNotice(t('admin.restartingTokenPreserved', { target: targetLabel }));
+    await new Promise((r) => setTimeout(r, 800));
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      try {
+        const h = await apiClient.getHealth();
+        if (h?.ok) {
+          setPluginNotice(t('admin.restartReconnected', { target: targetLabel }));
+          await loadPlugins();
+          onPluginsChanged?.();
+          return;
+        }
+      } catch {
+        // Still restarting
+      }
+      await new Promise((r) => setTimeout(r, 700));
+    }
+  }, [loadPlugins, onPluginsChanged, t]);
+
+  const handleReloadPlugin = async (pluginId: string) => {
+    if (isPermLocked || restartingTarget) return;
+    setRestartingTarget(pluginId);
+    setPluginsError(null);
+    setPluginNotice(null);
+    try {
+      const res = await reloadHostPlugin(pluginId, { resetCircuit: true });
+      if (res?.scheduled || res?.selfReload || pluginId === 'agy-daddy.web') {
+        await waitForWebReconnect(pluginId);
+      } else {
+        setPluginNotice(t('admin.pluginReloaded', { id: pluginId }));
+        await loadPlugins();
+        onPluginsChanged?.();
+      }
+    } catch (err) {
+      setPluginsError(err instanceof Error ? err.message : t('admin.actionFailed', { action: 'reload' }));
+    } finally {
+      setRestartingTarget(null);
+    }
+  };
+
+  const handleReloadAllPlugins = async () => {
+    if (isPermLocked || restartingTarget) return;
+    setRestartingTarget('all');
+    setPluginsError(null);
+    setPluginNotice(null);
+    try {
+      await reloadAllHostPlugins({ rebuildRenderer: true, resetCircuit: true });
+      await waitForWebReconnect(t('admin.reloadAllPlugins'));
+    } catch (err) {
+      setPluginsError(err instanceof Error ? err.message : t('admin.actionFailed', { action: 'reload-all' }));
+    } finally {
+      setRestartingTarget(null);
+    }
+  };
+
+  const handleRestartHost = async () => {
+    if (isPermLocked || restartingTarget) return;
+    setRestartingTarget('host');
+    setPluginsError(null);
+    setPluginNotice(null);
+    try {
+      await restartHostDaemon({ rebuildRenderer: true, reason: 'web-ui' });
+      await waitForWebReconnect('Host');
+    } catch (err) {
+      setPluginsError(err instanceof Error ? err.message : t('admin.actionFailed', { action: 'restart' }));
+    } finally {
+      setRestartingTarget(null);
+    }
+  };
+
   const handleTogglePin = async (pluginId: string, nextPinned: boolean) => {
     if (isPermLocked) {
       setPluginsError(t('updates.l2RequiredHint', { tier: effectiveTier || 'L1' }));
@@ -931,6 +1007,16 @@ export function HostAdminModal({
               <button
                 type="button"
                 role="tab"
+                aria-selected={currentTab === 'customizations'}
+                className={`${styles.tabBtn} ${currentTab === 'customizations' ? styles.tabBtnActive : ''}`.trim()}
+                onClick={() => setTab('customizations')}
+                data-testid="admin-tab-customizations"
+              >
+                {t('admin.tab.customizations')}
+              </button>
+              <button
+                type="button"
+                role="tab"
                 aria-selected={currentTab === 'appearance'}
                 className={`${styles.tabBtn} ${currentTab === 'appearance' ? styles.tabBtnActive : ''}`.trim()}
                 onClick={() => setTab('appearance')}
@@ -970,6 +1056,10 @@ export function HostAdminModal({
         </div>
 
         <div className={styles.body}>
+          {currentTab === 'customizations' && (
+            <CustomizationsPanel writable={!isPermLocked} />
+          )}
+
           {currentTab === 'plugins' && (
             <>
               {isPermLocked && (
@@ -1567,6 +1657,24 @@ export function HostAdminModal({
                         <button
                           type="button"
                           className={styles.btn}
+                          disabled={pluginsLoading || isUpdateBusy || isPermLocked || Boolean(restartingTarget)}
+                          data-testid="host-reload-all-btn"
+                          onClick={() => void handleReloadAllPlugins()}
+                        >
+                          {restartingTarget === 'all' ? t('admin.reloadingPlugin') : t('admin.reloadAllPlugins')}
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.btn}
+                          disabled={pluginsLoading || isUpdateBusy || isPermLocked || Boolean(restartingTarget)}
+                          data-testid="host-restart-btn"
+                          onClick={() => void handleRestartHost()}
+                        >
+                          {restartingTarget === 'host' ? t('admin.reloadingPlugin') : t('admin.restartHost')}
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.btn}
                           disabled={pluginsLoading || isUpdateBusy || isPermLocked}
                           data-testid="plugins-check-updates-btn"
                           onClick={() => void handleCheckUpdates('plugins')}
@@ -1719,6 +1827,18 @@ export function HostAdminModal({
                                   {p.pinned ? t('updates.unpinBtn') : t('updates.pinBtn')}
                                 </button>
                               )}
+
+                              <button
+                                type="button"
+                                className={styles.btn}
+                                disabled={isBusy || isUpdateBusy || isPermLocked || Boolean(restartingTarget)}
+                                data-testid={`plugin-reload-btn-${p.id}`}
+                                onClick={() => void handleReloadPlugin(p.id)}
+                              >
+                                {restartingTarget === p.id
+                                  ? t('admin.reloadingPlugin')
+                                  : t('admin.reloadPlugin')}
+                              </button>
 
                               <button
                                 type="button"

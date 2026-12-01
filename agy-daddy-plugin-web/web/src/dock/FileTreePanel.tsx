@@ -12,6 +12,7 @@ export interface FileTreePanelProps {
   onAuthorizeRoot?: (root: string) => Promise<void> | void;
   focusedFile?: { path: string; nonce: number } | null;
   onSelectionChange?: (selection: SideChatSelectionContext | null) => void;
+  onOpenTerminal?: (cwd: string) => void;
 }
 
 function mergeNodeChildren(nodes: FsNode[], targetPath: string, children: FsNode[]): FsNode[] {
@@ -46,6 +47,7 @@ export function FileTreePanel({
   onAuthorizeRoot,
   focusedFile,
   onSelectionChange,
+  onOpenTerminal,
 }: FileTreePanelProps) {
   const { t } = useI18n();
   const [treeEntries, setTreeEntries] = useState<FsNode[]>([]);
@@ -68,6 +70,12 @@ export function FileTreePanel({
 
   const [saving, setSaving] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [createMode, setCreateMode] = useState<'file' | 'folder' | null>(null);
+  const [createPathInput, setCreatePathInput] = useState('');
+  const [renameTarget, setRenameTarget] = useState<string | null>(null);
+  const [renameInput, setRenameInput] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<{ path: string; isDir: boolean } | null>(null);
+  const [fsMutating, setFsMutating] = useState(false);
 
   const treeAbortRef = useRef<AbortController | null>(null);
   const fileAbortRef = useRef<AbortController | null>(null);
@@ -268,6 +276,72 @@ export function FileTreePanel({
     }
   };
 
+  const handleCreateSubmit = async () => {
+    const cleanPath = createPathInput.trim().replace(/^\/+/, '');
+    if (!root || !cleanPath || !createMode || fsMutating) return;
+    setFsMutating(true);
+    setTreeError(null);
+    try {
+      if (createMode === 'folder') {
+        await apiClient.mkdirFs({ root, path: cleanPath });
+      } else {
+        await apiClient.writeFsFile({ root, path: cleanPath, content: '' });
+      }
+      setCreateMode(null);
+      setCreatePathInput('');
+      await loadTree();
+      if (createMode === 'file') {
+        void loadFile(cleanPath);
+      }
+    } catch (err) {
+      setTreeError(formatDockError(err, t('dockErr.requestFailed'), t));
+    } finally {
+      setFsMutating(false);
+    }
+  };
+
+  const handleRenameSubmit = async () => {
+    const nextPath = renameInput.trim().replace(/^\/+/, '');
+    if (!root || !renameTarget || !nextPath || nextPath === renameTarget || fsMutating) return;
+    setFsMutating(true);
+    setTreeError(null);
+    try {
+      await apiClient.renameFsPath({ root, fromPath: renameTarget, toPath: nextPath });
+      if (selectedPath === renameTarget) {
+        setSelectedPath(nextPath);
+      }
+      setRenameTarget(null);
+      setRenameInput('');
+      await loadTree();
+    } catch (err) {
+      setTreeError(formatDockError(err, t('dockErr.requestFailed'), t));
+    } finally {
+      setFsMutating(false);
+    }
+  };
+
+  const handleDeleteConfirm = async () => {
+    if (!root || !deleteTarget || fsMutating) return;
+    setFsMutating(true);
+    setTreeError(null);
+    try {
+      await apiClient.deleteFsPath({
+        root,
+        path: deleteTarget.path,
+        recursive: deleteTarget.isDir,
+      });
+      if (selectedPath === deleteTarget.path || selectedPath?.startsWith(`${deleteTarget.path}/`)) {
+        setSelectedPath(null);
+      }
+      setDeleteTarget(null);
+      await loadTree();
+    } catch (err) {
+      setTreeError(formatDockError(err, t('dockErr.requestFailed'), t));
+    } finally {
+      setFsMutating(false);
+    }
+  };
+
   const renderTreeNodes = (nodes: FsNode[], depth = 0): React.ReactNode =>
     nodes.map((node) => {
       const isDir = node.type === 'directory';
@@ -277,25 +351,70 @@ export function FileTreePanel({
 
       return (
         <div key={node.path} className={styles.treeNodeGroup}>
-          <button
-            type="button"
-            className={`${styles.treeRow} ${isSelected ? styles.treeRowActive : ''}`}
-            style={{ paddingLeft: `${10 + depth * 14}px` }}
-            onClick={() => (isDir ? void handleToggleDir(node) : void loadFile(node.path))}
-            title={node.path}
-            data-testid={`fs-node-${node.path}`}
-          >
-            <span className={styles.treeChevron} aria-hidden="true">
-              {isDir ? (isDirLoading ? '⋯' : isExpanded ? '▾' : '▸') : ''}
-            </span>
-            <span className={`${styles.treeIcon} ${isDir ? styles.treeIconDir : styles.treeIconFile}`}>
-              {isDir ? '📁' : '📄'}
-            </span>
-            <span className={styles.treeName}>{node.name}</span>
-            {!isDir && node.size !== undefined && (
-              <span className={styles.treeMeta}>{formatBytes(node.size)}</span>
-            )}
-          </button>
+          <div className={`${styles.treeRowWrap} ${isSelected ? styles.treeRowActive : ''}`}>
+            <button
+              type="button"
+              className={styles.treeRow}
+              style={{ paddingLeft: `${10 + depth * 14}px` }}
+              onClick={() => (isDir ? void handleToggleDir(node) : void loadFile(node.path))}
+              title={node.path}
+              data-testid={`fs-node-${node.path}`}
+            >
+              <span className={styles.treeChevron} aria-hidden="true">
+                {isDir ? (isDirLoading ? '⋯' : isExpanded ? '▾' : '▸') : ''}
+              </span>
+              <span className={`${styles.treeIcon} ${isDir ? styles.treeIconDir : styles.treeIconFile}`}>
+                {isDir ? '📁' : '📄'}
+              </span>
+              <span className={styles.treeName}>{node.name}</span>
+              {!isDir && node.size !== undefined && (
+                <span className={styles.treeMeta}>{formatBytes(node.size)}</span>
+              )}
+            </button>
+            <div className={styles.treeRowActions}>
+              {isDir && onOpenTerminal && (
+                <button
+                  type="button"
+                  className={styles.treeIconBtn}
+                  onClick={() => onOpenTerminal(`${root.replace(/\/+$/, '')}/${node.path}`)}
+                  title={t('files.openInWebTerminal')}
+                  aria-label={t('files.openInWebTerminal')}
+                  data-testid={`fs-open-term-${node.path}`}
+                >
+                  &gt;_
+                </button>
+              )}
+              <button
+                type="button"
+                className={styles.treeIconBtn}
+                onClick={() => {
+                  setRenameTarget(node.path);
+                  setRenameInput(node.path);
+                  setDeleteTarget(null);
+                  setCreateMode(null);
+                }}
+                title={t('files.rename')}
+                aria-label={t('files.rename')}
+                data-testid={`fs-rename-${node.path}`}
+              >
+                ✎
+              </button>
+              <button
+                type="button"
+                className={styles.treeIconBtnDanger}
+                onClick={() => {
+                  setDeleteTarget({ path: node.path, isDir });
+                  setRenameTarget(null);
+                  setCreateMode(null);
+                }}
+                title={t('files.delete')}
+                aria-label={t('files.delete')}
+                data-testid={`fs-delete-${node.path}`}
+              >
+                ×
+              </button>
+            </div>
+          </div>
 
           {isDir && isExpanded && (
             <div className={styles.treeChildren}>
@@ -345,6 +464,45 @@ export function FileTreePanel({
             <button
               type="button"
               className={styles.actionBtn}
+              onClick={() => {
+                setCreateMode('file');
+                setCreatePathInput('');
+                setRenameTarget(null);
+                setDeleteTarget(null);
+              }}
+              disabled={fsMutating}
+              data-testid="fs-new-file-btn"
+            >
+              {t('files.newFile')}
+            </button>
+            <button
+              type="button"
+              className={styles.actionBtn}
+              onClick={() => {
+                setCreateMode('folder');
+                setCreatePathInput('');
+                setRenameTarget(null);
+                setDeleteTarget(null);
+              }}
+              disabled={fsMutating}
+              data-testid="fs-new-folder-btn"
+            >
+              {t('files.newFolder')}
+            </button>
+            {onOpenTerminal && (
+              <button
+                type="button"
+                className={styles.actionBtn}
+                onClick={() => onOpenTerminal(root)}
+                title={t('files.openInWebTerminal')}
+                data-testid="fs-open-root-terminal-btn"
+              >
+                &gt;_
+              </button>
+            )}
+            <button
+              type="button"
+              className={styles.actionBtn}
               onClick={() => void loadTree()}
               disabled={treeLoading}
               title={t('files.refreshTree')}
@@ -354,6 +512,106 @@ export function FileTreePanel({
             </button>
           </div>
         </div>
+
+        {createMode && (
+          <div className={styles.inlineMutateBar} data-testid="fs-create-bar">
+            <input
+              type="text"
+              className={styles.inlineMutateInput}
+              value={createPathInput}
+              onChange={(ev) => setCreatePathInput(ev.target.value)}
+              onKeyDown={(ev) => {
+                if (ev.key === 'Enter') {
+                  ev.preventDefault();
+                  void handleCreateSubmit();
+                } else if (ev.key === 'Escape') {
+                  setCreateMode(null);
+                }
+              }}
+              placeholder={t('files.newPathPlaceholder')}
+              autoFocus
+              data-testid="fs-create-input"
+            />
+            <button
+              type="button"
+              className={styles.saveBtn}
+              onClick={() => void handleCreateSubmit()}
+              disabled={fsMutating || !createPathInput.trim()}
+              data-testid="fs-create-submit"
+            >
+              {t('files.createBtn')}
+            </button>
+            <button
+              type="button"
+              className={styles.actionBtn}
+              onClick={() => setCreateMode(null)}
+            >
+              {t('common.cancel')}
+            </button>
+          </div>
+        )}
+
+        {renameTarget && (
+          <div className={styles.inlineMutateBar} data-testid="fs-rename-bar">
+            <input
+              type="text"
+              className={styles.inlineMutateInput}
+              value={renameInput}
+              onChange={(ev) => setRenameInput(ev.target.value)}
+              onKeyDown={(ev) => {
+                if (ev.key === 'Enter') {
+                  ev.preventDefault();
+                  void handleRenameSubmit();
+                } else if (ev.key === 'Escape') {
+                  setRenameTarget(null);
+                }
+              }}
+              placeholder={t('files.renamePlaceholder')}
+              autoFocus
+              data-testid="fs-rename-input"
+            />
+            <button
+              type="button"
+              className={styles.saveBtn}
+              onClick={() => void handleRenameSubmit()}
+              disabled={fsMutating || !renameInput.trim() || renameInput.trim() === renameTarget}
+              data-testid="fs-rename-submit"
+            >
+              {t('files.rename')}
+            </button>
+            <button
+              type="button"
+              className={styles.actionBtn}
+              onClick={() => setRenameTarget(null)}
+            >
+              {t('common.cancel')}
+            </button>
+          </div>
+        )}
+
+        {deleteTarget && (
+          <div className={styles.inlineDeleteBar} data-testid="fs-delete-bar">
+            <span className={styles.inlineDeleteText}>
+              {t('files.deleteConfirm', { path: deleteTarget.path })}
+            </span>
+            <button
+              type="button"
+              className={styles.deleteConfirmBtn}
+              onClick={() => void handleDeleteConfirm()}
+              disabled={fsMutating}
+              data-testid="fs-delete-confirm"
+            >
+              {t('files.delete')}
+            </button>
+            <button
+              type="button"
+              className={styles.actionBtn}
+              onClick={() => setDeleteTarget(null)}
+            >
+              {t('common.cancel')}
+            </button>
+          </div>
+        )}
 
         {!treeCollapsed && (
           <div className={styles.treeBody} data-testid="fs-tree-list">

@@ -1,5 +1,7 @@
 import type {
   AccessChannel,
+  AnswerQuestionRequest,
+  AnswerQuestionResponse,
   ApproveStepRequest,
   ApproveStepResponse,
   ArchiveSessionRequest,
@@ -21,6 +23,10 @@ import type {
   CreateSessionResponse,
   CreateTerminalSessionRequest,
   CreateTerminalSessionResponse,
+  CustomizationContentResponse,
+  CustomizationMcpBackupsResponse,
+  CustomizationMcpConfigResponse,
+  CustomizationScanResponse,
   DefaultSessionPathResponse,
   DeleteEntityResponse,
   DeleteSessionResponse,
@@ -70,9 +76,11 @@ import type {
   ProjectGroupMutationResponse,
   ProjectMutationResponse,
   ProjectsResponse,
+  QueueListResponse,
   RemotePreflightResponse,
   RemoteProvisionJob,
   RemoteStatusResponse,
+  RemoveQueueResponse,
   RunCommandRequest,
   RunCommandResponse,
   SendMessageRequest,
@@ -91,12 +99,14 @@ import type {
   SseHeartbeatPayload,
   SseHostEventPayload,
   SseOrgUpdatedPayload,
+  SseQueueUpdatePayload,
   SseResyncPayload,
   SseStatePatchPayload,
   SseTaskUpdatedPayload,
   SseWorktreeUpdatedPayload,
   StartRemoteJobRequest,
   StartRemoteJobResponse,
+  SteerQueueResponse,
   StopBackgroundTaskResponse,
   SwitchTicketResponse,
   TerminalCloseResponse,
@@ -145,11 +155,16 @@ export class ApiError extends Error {
 
 const CSRF_METHODS = new Set(['POST', 'PUT', 'DELETE', 'PATCH']);
 const CONFIRM_REFRESH_THRESHOLD_MS = 45_000;
+const SESSION_CONFIRM_FALLBACK_TTL_MS = 12 * 60 * 60 * 1000;
+const SESSION_CONFIRM_EXPIRY_SKEW_MS = 15_000;
 
 export interface WriteConfirmChallenge {
   action: string;
   channel: string;
   confirmToken: string;
+  sessionConfirmToken?: string;
+  sessionConfirmExpiresAt?: number;
+  confirmScope?: 'session' | 'action';
   confirmHint?: string;
   method: string;
   path: string;
@@ -158,21 +173,188 @@ export interface WriteConfirmChallenge {
 export type ConfirmWriteHandler = (challenge: WriteConfirmChallenge) => Promise<boolean>;
 
 let confirmWriteHandler: ConfirmWriteHandler | null = null;
+let cachedSessionConfirm: { key: string; token: string; expiresAt: number } | null = null;
+let pendingSessionConfirmPromise: Promise<string | null> | null = null;
+
+function getSessionConfirmStorageKey(): string {
+  const prefix = getAppBasePrefix() || '/';
+  return `agy_web_cf_write_session_confirm:${prefix}`;
+}
+
+export function getSessionConfirmToken(): string {
+  const key = getSessionConfirmStorageKey();
+  const now = Date.now();
+  if (
+    cachedSessionConfirm &&
+    cachedSessionConfirm.key === key &&
+    cachedSessionConfirm.token &&
+    cachedSessionConfirm.expiresAt > now + SESSION_CONFIRM_EXPIRY_SKEW_MS
+  ) {
+    return cachedSessionConfirm.token;
+  }
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      const raw = window.sessionStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { token?: unknown; expiresAt?: unknown };
+        const token = typeof parsed?.token === 'string' ? parsed.token.trim() : '';
+        const expiresAt = typeof parsed?.expiresAt === 'number' ? parsed.expiresAt : 0;
+        if (token && expiresAt > now + SESSION_CONFIRM_EXPIRY_SKEW_MS) {
+          cachedSessionConfirm = { key, token, expiresAt };
+          return token;
+        }
+        window.sessionStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Ignore restricted sessionStorage contexts
+  }
+  if (cachedSessionConfirm && cachedSessionConfirm.key === key) {
+    cachedSessionConfirm = null;
+  }
+  return '';
+}
+
+function saveSessionConfirmToken(token: string, expiresAt?: number): void {
+  const clean = String(token || '').trim();
+  if (!clean) return;
+  const key = getSessionConfirmStorageKey();
+  const resolvedExp =
+    typeof expiresAt === 'number' && Number.isFinite(expiresAt) && expiresAt > Date.now()
+      ? expiresAt
+      : Date.now() + SESSION_CONFIRM_FALLBACK_TTL_MS;
+  cachedSessionConfirm = { key, token: clean, expiresAt: resolvedExp };
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.setItem(key, JSON.stringify({ token: clean, expiresAt: resolvedExp }));
+    }
+  } catch {
+    // Ignore restricted sessionStorage contexts
+  }
+}
+
+export function clearSessionConfirmToken(): void {
+  const key = getSessionConfirmStorageKey();
+  cachedSessionConfirm = null;
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore restricted sessionStorage contexts
+  }
+}
 
 export function setConfirmWriteHandler(handler: ConfirmWriteHandler | null): void {
   confirmWriteHandler = handler;
+  if (!handler) {
+    pendingSessionConfirmPromise = null;
+  }
+}
+
+async function resolveSessionOrActionConfirm(
+  challenge: WriteConfirmChallenge,
+  challengedAt: number,
+  signal?: AbortSignal,
+): Promise<{ approved: boolean; tokenToUse: string }> {
+  if (!confirmWriteHandler) {
+    return { approved: false, tokenToUse: '' };
+  }
+  const hasSessionToken = Boolean(challenge.sessionConfirmToken);
+  if (hasSessionToken && pendingSessionConfirmPromise) {
+    const sharedToken = await pendingSessionConfirmPromise;
+    if (sharedToken) {
+      return { approved: true, tokenToUse: sharedToken };
+    }
+    return { approved: false, tokenToUse: '' };
+  }
+
+  const runPrompt = async (): Promise<{ approved: boolean; tokenToUse: string }> => {
+    const approved = await confirmWriteHandler!(challenge);
+    if (!approved) {
+      return { approved: false, tokenToUse: '' };
+    }
+
+    if (challenge.sessionConfirmToken) {
+      let sessionTok = challenge.sessionConfirmToken;
+      let sessionExp = challenge.sessionConfirmExpiresAt;
+      if (Date.now() - challengedAt > CONFIRM_REFRESH_THRESHOLD_MS) {
+        try {
+          const refreshed = await apiRequest<{
+            ok: boolean;
+            confirmToken?: string;
+            sessionConfirmToken?: string;
+            expiresAt?: number;
+          }>('/api/v1/confirm', {
+            method: 'POST',
+            body: { scope: 'session' },
+            signal,
+            interactiveConfirm: false,
+          });
+          const nextTok = refreshed?.sessionConfirmToken || refreshed?.confirmToken;
+          if (typeof nextTok === 'string' && nextTok) {
+            sessionTok = nextTok;
+            sessionExp = refreshed?.expiresAt ?? sessionExp;
+          }
+        } catch {
+          // Fall back to originally issued session token
+        }
+      }
+      saveSessionConfirmToken(sessionTok, sessionExp);
+      return { approved: true, tokenToUse: sessionTok };
+    }
+
+    let tokenToUse = challenge.confirmToken;
+    if (Date.now() - challengedAt > CONFIRM_REFRESH_THRESHOLD_MS && challenge.action) {
+      try {
+        const refreshed = await apiRequest<{ ok: boolean; confirmToken?: string }>(
+          '/api/v1/confirm',
+          {
+            method: 'POST',
+            body: { action: challenge.action },
+            signal,
+            interactiveConfirm: false,
+          },
+        );
+        if (typeof refreshed?.confirmToken === 'string' && refreshed.confirmToken) {
+          tokenToUse = refreshed.confirmToken;
+        }
+      } catch {
+        // Fall back to original token if minting refresh fails
+      }
+    }
+    return { approved: true, tokenToUse };
+  };
+
+  if (hasSessionToken) {
+    const p = runPrompt().then((res) => (res.approved ? res.tokenToUse : null));
+    pendingSessionConfirmPromise = p;
+    try {
+      const tok = await p;
+      return tok ? { approved: true, tokenToUse: tok } : { approved: false, tokenToUse: '' };
+    } finally {
+      if (pendingSessionConfirmPromise === p) {
+        pendingSessionConfirmPromise = null;
+      }
+    }
+  }
+
+  return runPrompt();
 }
 
 export interface ApiRequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
   body?: unknown;
   signal?: AbortSignal;
+  timeoutMs?: number;
   headers?: Record<string, string>;
   interactiveConfirm?: boolean;
   confirmToken?: string;
   onConfirmTokenRenewed?: (token: string) => void;
   _isConfirmRetry?: boolean;
 }
+
+const DEFAULT_API_TIMEOUT_MS = 15_000;
 
 export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
   const method = (options.method || 'GET').toUpperCase();
@@ -181,8 +363,19 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     ...(options.headers || {}),
   };
 
+  let usedCachedSessionConfirm = false;
   if (options.confirmToken && !headers['X-Agy-Confirm']) {
     headers['X-Agy-Confirm'] = options.confirmToken;
+  } else if (
+    CSRF_METHODS.has(method) &&
+    !headers['X-Agy-Confirm'] &&
+    options.interactiveConfirm !== false
+  ) {
+    const sessionConfirm = getSessionConfirmToken();
+    if (sessionConfirm) {
+      headers['X-Agy-Confirm'] = sessionConfirm;
+      usedCachedSessionConfirm = true;
+    }
   }
 
   if (CSRF_METHODS.has(method)) {
@@ -198,13 +391,49 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     body = '{}';
   }
 
-  const response = await fetch(resolveApiUrl(path), {
-    method,
-    credentials: 'same-origin',
-    headers,
-    body,
-    signal: options.signal,
-  });
+  const timeoutMs =
+    typeof options.timeoutMs === 'number'
+      ? options.timeoutMs
+      : DEFAULT_API_TIMEOUT_MS;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let timedOut = false;
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+  const callerSignal = options.signal;
+  const onCallerAbort = () => {
+    controller?.abort();
+  };
+  if (callerSignal && controller) {
+    if (callerSignal.aborted) {
+      controller.abort();
+    } else {
+      callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+    }
+  }
+  if (controller && timeoutMs > 0) {
+    timerId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(resolveApiUrl(path), {
+      method,
+      credentials: 'same-origin',
+      headers,
+      body,
+      signal: controller ? controller.signal : options.signal,
+    });
+  } catch (err) {
+    if (timedOut) {
+      throw new ApiError('Request timed out', 408, 'REQUEST_TIMEOUT');
+    }
+    throw err;
+  } finally {
+    if (timerId !== null) clearTimeout(timerId);
+    if (callerSignal) callerSignal.removeEventListener('abort', onCallerAbort);
+  }
 
   const text = await response.text();
   let parsed: unknown = null;
@@ -218,13 +447,17 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
 
   const dataObj = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
 
-  // Writes on the Cloudflare channel are challenged with an action-bound
-  // confirm token and require explicit user confirmation before retrying.
+  // Writes on the Cloudflare channel are challenged once per browser session
+  // (or per action for legacy servers) and require explicit user confirmation before retrying.
   const confirmToken =
     response.status === 403 && dataObj?.error === 'CONFIRMATION_REQUIRED'
       ? dataObj.confirmToken
       : null;
-  const canPromptConfirm = !options._isConfirmRetry && (!options.headers?.['X-Agy-Confirm']);
+  if (confirmToken && usedCachedSessionConfirm) {
+    clearSessionConfirmToken();
+  }
+  const hasExplicitCallerConfirm = Boolean(options.headers?.['X-Agy-Confirm']);
+  const canPromptConfirm = !options._isConfirmRetry && !hasExplicitCallerConfirm;
   if (
     typeof confirmToken === 'string' &&
     confirmToken &&
@@ -237,36 +470,33 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
       typeof dataObj?.action === 'string' && dataObj.action
         ? dataObj.action
         : `${method} ${path.split('?')[0]}`;
+    const sessionConfirmToken =
+      typeof dataObj?.sessionConfirmToken === 'string' && dataObj.sessionConfirmToken
+        ? dataObj.sessionConfirmToken
+        : undefined;
+    const sessionConfirmExpiresAt =
+      typeof dataObj?.sessionConfirmExpiresAt === 'number' &&
+      Number.isFinite(dataObj.sessionConfirmExpiresAt)
+        ? dataObj.sessionConfirmExpiresAt
+        : undefined;
     const challenge: WriteConfirmChallenge = {
       action,
       channel: typeof dataObj?.channel === 'string' && dataObj.channel ? dataObj.channel : 'cloudflare',
       confirmToken,
+      sessionConfirmToken,
+      sessionConfirmExpiresAt,
+      confirmScope: sessionConfirmToken ? 'session' : 'action',
       confirmHint: typeof dataObj?.confirmHint === 'string' ? dataObj.confirmHint : undefined,
       method,
       path,
     };
-    const approved = await confirmWriteHandler(challenge);
-    if (!approved) {
+    const { approved, tokenToUse } = await resolveSessionOrActionConfirm(
+      challenge,
+      challengedAt,
+      options.signal,
+    );
+    if (!approved || !tokenToUse) {
       throw new ApiError('CONFIRMATION_CANCELLED', 403, 'CONFIRMATION_CANCELLED', parsed);
-    }
-
-    let tokenToUse = confirmToken;
-    if (Date.now() - challengedAt > CONFIRM_REFRESH_THRESHOLD_MS && action) {
-      try {
-        const refreshed = await apiRequest<{ ok: boolean; confirmToken?: string }>(
-          '/api/v1/confirm',
-          {
-            method: 'POST',
-            body: { action },
-            signal: options.signal,
-          },
-        );
-        if (typeof refreshed?.confirmToken === 'string' && refreshed.confirmToken) {
-          tokenToUse = refreshed.confirmToken;
-        }
-      } catch {
-        // Fall back to original token if minting refresh fails
-      }
     }
 
     options.onConfirmTokenRenewed?.(tokenToUse);
@@ -654,6 +884,36 @@ export function sendMessage(sessionId: string, req: SendMessageRequest): Promise
   });
 }
 
+export function listSessionQueue(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<QueueListResponse> {
+  return apiRequest<QueueListResponse>(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/queue`,
+    { signal },
+  );
+}
+
+export function removeQueuedMessage(
+  sessionId: string,
+  queueId: string,
+): Promise<RemoveQueueResponse> {
+  return apiRequest<RemoveQueueResponse>(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(queueId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export function steerQueuedMessage(
+  sessionId: string,
+  queueId: string,
+): Promise<SteerQueueResponse> {
+  return apiRequest<SteerQueueResponse>(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(queueId)}/steer`,
+    { method: 'POST', body: {} },
+  );
+}
+
 export function cancelSession(sessionId: string): Promise<CancelSessionResponse> {
   return apiRequest<CancelSessionResponse>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/cancel`, {
     method: 'POST',
@@ -668,6 +928,20 @@ export function approveStep(
 ): Promise<ApproveStepResponse> {
   return apiRequest<ApproveStepResponse>(
     `/api/v1/sessions/${encodeURIComponent(sessionId)}/steps/${stepIdx}/approve`,
+    {
+      method: 'POST',
+      body: req,
+    },
+  );
+}
+
+export function answerQuestion(
+  sessionId: string,
+  stepIdx: number,
+  req: AnswerQuestionRequest,
+): Promise<AnswerQuestionResponse> {
+  return apiRequest<AnswerQuestionResponse>(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/steps/${stepIdx}/answer`,
     {
       method: 'POST',
       body: req,
@@ -702,6 +976,35 @@ export function readFsFile(
 export function writeFsFile(req: FsWriteRequest): Promise<FsWriteResponse> {
   return apiRequest<FsWriteResponse>('/api/v1/fs/write', {
     method: 'PUT',
+    body: req,
+  });
+}
+
+export function mkdirFs(req: { root: string; path: string }): Promise<{ ok: boolean; path: string }> {
+  return apiRequest<{ ok: boolean; path: string }>('/api/v1/fs/mkdir', {
+    method: 'POST',
+    body: req,
+  });
+}
+
+export function renameFsPath(req: {
+  root: string;
+  fromPath: string;
+  toPath: string;
+}): Promise<{ ok: boolean; fromPath: string; toPath: string }> {
+  return apiRequest<{ ok: boolean; fromPath: string; toPath: string }>('/api/v1/fs/rename', {
+    method: 'POST',
+    body: req,
+  });
+}
+
+export function deleteFsPath(req: {
+  root: string;
+  path: string;
+  recursive?: boolean;
+}): Promise<{ ok: boolean; path: string; type?: string }> {
+  return apiRequest<{ ok: boolean; path: string; type?: string }>('/api/v1/fs/delete', {
+    method: 'DELETE',
     body: req,
   });
 }
@@ -834,6 +1137,48 @@ export function runHostPluginAction(
   );
 }
 
+export interface HostRestartResponse {
+  ok: boolean;
+  scheduled?: boolean;
+  selfReload?: boolean;
+  tokenPreserved?: boolean;
+  pluginId?: string;
+  mode?: string;
+  pid?: number;
+  error?: string;
+}
+
+export function reloadHostPlugin(
+  pluginId: string,
+  body: { resetCircuit?: boolean } = {},
+): Promise<HostRestartResponse> {
+  return apiRequest<HostRestartResponse>(
+    `/api/v1/host/plugins/${encodeURIComponent(pluginId)}/reload`,
+    {
+      method: 'POST',
+      body,
+    },
+  );
+}
+
+export function reloadAllHostPlugins(
+  body: { rebuildRenderer?: boolean; resetCircuit?: boolean } = {},
+): Promise<HostRestartResponse> {
+  return apiRequest<HostRestartResponse>('/api/v1/host/reload-all', {
+    method: 'POST',
+    body,
+  });
+}
+
+export function restartHostDaemon(
+  body: { rebuildRenderer?: boolean; reason?: string } = {},
+): Promise<HostRestartResponse> {
+  return apiRequest<HostRestartResponse>('/api/v1/host/restart', {
+    method: 'POST',
+    body,
+  });
+}
+
 export function getHostSettings(signal?: AbortSignal): Promise<HostSettingsResponse> {
   return apiRequest<HostSettingsResponse>('/api/v1/host/settings', { signal });
 }
@@ -963,8 +1308,25 @@ export function saveHostUpdateSettings(
   });
 }
 
-export function getTopbar(signal?: AbortSignal): Promise<TopbarResponse> {
-  return apiRequest<TopbarResponse>('/api/v1/topbar', { signal });
+export interface GetTopbarParams {
+  cascadeId?: string | null;
+  isNewChat?: boolean;
+}
+
+export function getTopbar(
+  paramsOrSignal?: GetTopbarParams | AbortSignal,
+  signal?: AbortSignal,
+): Promise<TopbarResponse> {
+  const isSignal = isAbortSignalLike(paramsOrSignal);
+  const resolvedSignal = isSignal ? paramsOrSignal : signal;
+  const params = isSignal ? undefined : paramsOrSignal;
+  const cascadeId =
+    typeof params?.cascadeId === 'string' && params.cascadeId.trim()
+      ? params.cascadeId.trim()
+      : undefined;
+  const isNewChat = !cascadeId && params?.isNewChat === true ? '1' : undefined;
+  const qs = buildQuery({ cascadeId, isNewChat });
+  return apiRequest<TopbarResponse>(`/api/v1/topbar${qs}`, { signal: resolvedSignal });
 }
 
 export function getRemoteStatus(signal?: AbortSignal): Promise<RemoteStatusResponse> {
@@ -1063,6 +1425,7 @@ export async function copyTextWithFallback(text: string): Promise<boolean> {
 
 export interface SessionStreamHandlers {
   onDelta?: (payload: SseDeltaPayload, lastEventId?: string) => void;
+  onQueueUpdate?: (payload: SseQueueUpdatePayload, lastEventId?: string) => void;
   onStatePatch?: (payload: SseStatePatchPayload, lastEventId?: string) => void;
   onHostEvent?: (payload: SseHostEventPayload, lastEventId?: string) => void;
   onOrgUpdated?: (payload: SseOrgUpdatedPayload, lastEventId?: string) => void;
@@ -1102,6 +1465,11 @@ export function subscribeSessionStream(
   es.addEventListener('session.delta', (ev) => {
     const payload = parseSseJson<SseDeltaPayload>(ev);
     if (payload) handlers.onDelta?.(payload, (ev as MessageEvent).lastEventId);
+  });
+
+  es.addEventListener('queue.update', (ev) => {
+    const payload = parseSseJson<SseQueueUpdatePayload>(ev);
+    if (payload) handlers.onQueueUpdate?.(payload, (ev as MessageEvent).lastEventId);
   });
 
   es.addEventListener('state.patch', (ev) => {
@@ -1294,6 +1662,14 @@ export async function streamSideChatCompletion(
     'X-Agy-Csrf': '1',
     ...extraHeaders,
   };
+  let usedCachedSessionConfirm = false;
+  if (!headers['X-Agy-Confirm']) {
+    const sessionConfirm = getSessionConfirmToken();
+    if (sessionConfirm) {
+      headers['X-Agy-Confirm'] = sessionConfirm;
+      usedCachedSessionConfirm = true;
+    }
+  }
 
   const response = await fetch(resolveApiUrl(path), {
     method: 'POST',
@@ -1317,27 +1693,47 @@ export async function streamSideChatCompletion(
       response.status === 403 && parsed?.error === 'CONFIRMATION_REQUIRED'
         ? parsed.confirmToken
         : null;
+    if (confirmToken && usedCachedSessionConfirm) {
+      clearSessionConfirmToken();
+    }
     if (
       typeof confirmToken === 'string' &&
       confirmToken &&
-      !headers['X-Agy-Confirm'] &&
+      !extraHeaders['X-Agy-Confirm'] &&
       confirmWriteHandler
     ) {
+      const challengedAt = Date.now();
+      const sessionConfirmToken =
+        typeof parsed?.sessionConfirmToken === 'string' && parsed.sessionConfirmToken
+          ? parsed.sessionConfirmToken
+          : undefined;
+      const sessionConfirmExpiresAt =
+        typeof parsed?.sessionConfirmExpiresAt === 'number' &&
+        Number.isFinite(parsed.sessionConfirmExpiresAt)
+          ? parsed.sessionConfirmExpiresAt
+          : undefined;
       const challenge: WriteConfirmChallenge = {
         action: typeof parsed?.action === 'string' && parsed.action ? parsed.action : `POST ${path}`,
         channel: typeof parsed?.channel === 'string' && parsed.channel ? parsed.channel : 'cloudflare',
         confirmToken,
+        sessionConfirmToken,
+        sessionConfirmExpiresAt,
+        confirmScope: sessionConfirmToken ? 'session' : 'action',
         confirmHint: typeof parsed?.confirmHint === 'string' ? parsed.confirmHint : undefined,
         method: 'POST',
         path,
       };
-      const approved = await confirmWriteHandler(challenge);
-      if (!approved) {
+      const { approved, tokenToUse } = await resolveSessionOrActionConfirm(
+        challenge,
+        challengedAt,
+        handlers.signal,
+      );
+      if (!approved || !tokenToUse) {
         throw new ApiError('CONFIRMATION_CANCELLED', 403, 'CONFIRMATION_CANCELLED', parsed);
       }
       return streamSideChatCompletion(req, handlers, {
         ...extraHeaders,
-        'X-Agy-Confirm': confirmToken,
+        'X-Agy-Confirm': tokenToUse,
       });
     }
 
@@ -1489,6 +1885,81 @@ export function deletePetTheme(themeId: string): Promise<{ ok: boolean; error?: 
   );
 }
 
+export function scanCustomizations(
+  workspaceRoot?: string,
+  signal?: AbortSignal,
+): Promise<CustomizationScanResponse> {
+  return apiRequest<CustomizationScanResponse>(
+    `/api/v1/customizations/scan${buildQuery({ workspaceRoot })}`,
+    { signal },
+  );
+}
+
+export function toggleCustomization(body: Record<string, unknown>): Promise<CustomizationScanResponse> {
+  return apiRequest<CustomizationScanResponse>('/api/v1/customizations/toggle', {
+    method: 'POST',
+    body,
+  });
+}
+
+export function installCustomization(body: Record<string, unknown>): Promise<CustomizationScanResponse> {
+  return apiRequest<CustomizationScanResponse>('/api/v1/customizations/install', {
+    method: 'POST',
+    body,
+  });
+}
+
+export function uninstallCustomization(body: Record<string, unknown>): Promise<CustomizationScanResponse> {
+  return apiRequest<CustomizationScanResponse>('/api/v1/customizations/uninstall', {
+    method: 'POST',
+    body,
+  });
+}
+
+export function migrateCustomization(body: Record<string, unknown>): Promise<CustomizationScanResponse> {
+  return apiRequest<CustomizationScanResponse>('/api/v1/customizations/migrate', {
+    method: 'POST',
+    body,
+  });
+}
+
+export function readCustomizationContent(body: Record<string, unknown>): Promise<CustomizationContentResponse> {
+  return apiRequest<CustomizationContentResponse>('/api/v1/customizations/read-content', {
+    method: 'POST',
+    body,
+  });
+}
+
+export function readMcpConfig(params?: {
+  serverName?: string;
+  configPath?: string;
+}): Promise<CustomizationMcpConfigResponse> {
+  return apiRequest<CustomizationMcpConfigResponse>(
+    `/api/v1/customizations/mcp/read${buildQuery({
+      serverName: params?.serverName,
+      configPath: params?.configPath,
+    })}`,
+  );
+}
+
+export function saveMcpConfig(body: Record<string, unknown>): Promise<CustomizationMcpConfigResponse> {
+  return apiRequest<CustomizationMcpConfigResponse>('/api/v1/customizations/mcp/save', {
+    method: 'POST',
+    body,
+  });
+}
+
+export function listMcpBackups(): Promise<CustomizationMcpBackupsResponse> {
+  return apiRequest<CustomizationMcpBackupsResponse>('/api/v1/customizations/mcp/backups');
+}
+
+export function rollbackMcpConfig(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return apiRequest<Record<string, unknown>>('/api/v1/customizations/mcp/rollback', {
+    method: 'POST',
+    body,
+  });
+}
+
 export const apiClient = {
   getHealth,
   listSessions,
@@ -1521,12 +1992,19 @@ export const apiClient = {
   authorizeWorkspaceRoot,
   getSessionDetail,
   sendMessage,
+  listSessionQueue,
+  removeQueuedMessage,
+  steerQueuedMessage,
   cancelSession,
   approveStep,
+  answerQuestion,
   listModels,
   getFsTree,
   readFsFile,
   writeFsFile,
+  mkdirFs,
+  renameFsPath,
+  deleteFsPath,
   getGitDiff,
   getGitWorktrees,
   gitStage,
@@ -1542,6 +2020,9 @@ export const apiClient = {
   setHostLocale,
   getHostPlugins,
   runHostPluginAction,
+  reloadHostPlugin,
+  reloadAllHostPlugins,
+  restartHostDaemon,
   getHostSettings,
   saveHostSettings,
   getPluginSettings,
@@ -1582,5 +2063,17 @@ export const apiClient = {
   interactPet,
   importPetTheme,
   deletePetTheme,
+  scanCustomizations,
+  toggleCustomization,
+  installCustomization,
+  uninstallCustomization,
+  migrateCustomization,
+  readCustomizationContent,
+  readMcpConfig,
+  saveMcpConfig,
+  listMcpBackups,
+  rollbackMcpConfig,
+  getSessionConfirmToken,
+  clearSessionConfirmToken,
   setConfirmWriteHandler,
 };

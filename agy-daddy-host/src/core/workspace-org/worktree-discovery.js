@@ -470,10 +470,13 @@ function createWorktreeDiscoveryService({
       const prevDigest = existing ? JSON.stringify(existing.worktrees) : '';
       storeSnapshot(key, snap);
       const nextDigest = JSON.stringify(worktrees);
-      if (existing && prevDigest !== nextDigest) {
+      const shouldEmit = existing
+        ? prevDigest !== nextDigest
+        : worktrees.length > 0;
+      if (shouldEmit) {
         emitter.emit('worktree.updated', {
           repoRootPath: repoRoot,
-          action: 'refresh',
+          action: existing ? 'refresh' : 'discover',
           isMultiWorktree: worktrees.length >= 2 || (worktrees.length === 1 && worktrees[0].bare),
           worktrees: worktrees.map((w) => ({ ...w })),
           updatedAt: new Date().toISOString()

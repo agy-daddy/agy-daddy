@@ -10,6 +10,7 @@ const {
   normalizeStepToSessionEvent,
   normalizeSessionSummary,
   STEP_TYPE_MAPPERS,
+  readAppSendPreferences,
   createHarnessAdapter
 } = require('../src/harness-adapter');
 
@@ -1363,4 +1364,88 @@ test('P1-5: approveStep() and answerQuestion() prefer GetCascadeTrajectorySteps 
   assert.equal(fbApprove.trajectoryId, 'traj-web-fb');
   assert.equal(fbApprove.interactionType, 'runCommand');
   assert.equal(rpcFallback.calls.filter((c) => c.method === 'GetCascadeTrajectory').length, 1);
+});
+
+test('answerQuestion resolves real trajectoryId when GetCascadeTrajectorySteps omits it and maps requestedInteraction options', async () => {
+  const interactions = [];
+  const rpc = createMockRpc({
+    GetCascadeTrajectorySteps: () => ({
+      steps: [
+        {
+          stepIndex: 4,
+          type: 'CORTEX_STEP_TYPE_ASK_QUESTION',
+          status: 'CORTEX_STEP_STATUS_RUNNING',
+          requestedInteraction: {
+            interaction: {
+              askQuestion: {
+                questions: [
+                  {
+                    question: 'Deploy target?',
+                    options: [
+                      { id: 'opt_staging', label: 'Staging' },
+                      { id: 'opt_prod', label: 'Production' }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }),
+    GetCascadeTrajectory: () => ({
+      trajectory: {
+        trajectoryId: 'real-traj-uuid-999',
+        steps: []
+      }
+    }),
+    HandleCascadeUserInteraction: (params) => {
+      interactions.push(params);
+      return {};
+    }
+  });
+
+  const adapter = createHarnessAdapter({ rpc });
+  const res = await adapter.answerQuestion('cid-ask-1', 4, [
+    { index: 0, selectedOptionIds: ['Production'] }
+  ]);
+  assert.equal(res.ok, true);
+  assert.equal(res.trajectoryId, 'real-traj-uuid-999');
+  assert.equal(interactions.length, 1);
+  assert.equal(interactions[0].interaction.trajectoryId, 'real-traj-uuid-999');
+  assert.deepEqual(interactions[0].interaction.askQuestion.responses[0].selectedOptionIds, ['opt_prod']);
+});
+
+test('readAppSendPreferences parses queuedMessageDeliveryStrategy from app config and sendMessage forwards deliveryStrategy', async () => {
+  const os = require('node:os');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-app-pref-'));
+  const cfgPath = path.join(tmpDir, 'config.json');
+  try {
+    fs.writeFileSync(cfgPath, JSON.stringify({
+      userSettings: { queuedMessageDeliveryStrategy: 'MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE' }
+    }));
+    const queuePref = readAppSendPreferences({ configPath: cfgPath, force: true });
+    assert.equal(queuePref.dispatchMode, 'queue');
+
+    fs.writeFileSync(cfgPath, JSON.stringify({
+      userSettings: { queuedMessageDeliveryStrategy: 'MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION' }
+    }));
+    const steerPref = readAppSendPreferences({ configPath: cfgPath, force: true });
+    assert.equal(steerPref.dispatchMode, 'steer');
+
+    const sent = [];
+    const rpc = createMockRpc({
+      SendUserCascadeMessage: (params) => {
+        sent.push(params);
+        return {};
+      }
+    });
+    const adapter = createHarnessAdapter({ rpc });
+    await adapter.sendMessage('cid-dispatch', { text: 'steer now', dispatchMode: 'steer' });
+    await adapter.sendMessage('cid-dispatch', { text: 'queue later', dispatchMode: 'queue' });
+    assert.equal(sent[0].deliveryStrategy, 'MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION');
+    assert.equal(sent[1].deliveryStrategy, 'MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

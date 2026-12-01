@@ -4,8 +4,11 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const {
   DEFAULT_CHANNELS,
+  SESSION_CONFIRM_ACTION,
+  SESSION_CONFIRM_TTL_MS,
   classifyRequestChannel,
   isChannelAllowed,
   isLanIp,
@@ -25,6 +28,24 @@ const workspaceOrg = resolveWorkspaceOrg(null);
 const MAX_ACTION_BODY_BYTES = 15 * 1024 * 1024;
 const PING_GIF_BUFFER = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 const FORBIDDEN_SECRET_KEYS = new Set(['pairingUrl', 'pairingToken', 'pcWeb']);
+const MOBILE_UA_RE = /\b(?:iPhone|iPod|Android|Mobile|Mobi|Phone|Windows Phone|IEMobile|BlackBerry|BB10|Opera Mini|Opera Mobi|HarmonyOS|OpenHarmony|Symbian|webOS)\b/i;
+const DESKTOP_UA_RE = /\b(?:Macintosh|Mac OS X|Windows NT|Windows|Win64|WOW64|X11|CrOS|Linux|Electron)\b/i;
+
+function detectClientPlatform(req) {
+  const headers = req?.headers || {};
+  const chMobile = String(headers['sec-ch-ua-mobile'] || '').trim();
+  if (chMobile === '?1') return 'mobile';
+  const ua = String(headers['user-agent'] || '').trim();
+  if (!ua) {
+    return chMobile === '?0' ? 'desktop' : 'unknown';
+  }
+  if (MOBILE_UA_RE.test(ua)) return 'mobile';
+  if (chMobile === '?0') return 'desktop';
+  if (DESKTOP_UA_RE.test(ua) || /\b(?:Mozilla\/5\.0|Chrome\/|Safari\/|Firefox\/|Edg\/)\b/i.test(ua)) {
+    return 'desktop';
+  }
+  return 'unknown';
+}
 
 const SECURITY_HEADERS = Object.freeze({
   'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss: http: https: http://127.0.0.1:* http://localhost:*; worker-src 'self'; frame-ancestors 'none'",
@@ -119,16 +140,63 @@ function normalizeTreeEntries(entries) {
   });
 }
 
+const COMPRESSIBLE_STATIC_EXTS = new Set([
+  '.html', '.js', '.mjs', '.css', '.json', '.webmanifest', '.svg', '.txt', '.map'
+]);
+const GZIP_MIN_BYTES = 512;
+const JSON_GZIP_MIN_BYTES = 1024;
+const GZIP_CACHE_MAX = 64;
+const staticGzipCache = new Map();
+
+function acceptsGzip(req) {
+  const enc = String(req?.headers?.['accept-encoding'] || '');
+  return /\bgzip\b/i.test(enc);
+}
+
+function mergeVaryHeader(existing, token) {
+  if (!existing) return token;
+  const parts = String(existing).split(',').map((s) => s.trim()).filter(Boolean);
+  if (parts.some((p) => p.toLowerCase() === token.toLowerCase())) return parts.join(', ');
+  parts.push(token);
+  return parts.join(', ');
+}
+
+function getCachedGzip(cacheKey, buf) {
+  if (cacheKey && staticGzipCache.has(cacheKey)) {
+    return staticGzipCache.get(cacheKey);
+  }
+  const gz = zlib.gzipSync(buf, { level: 6 });
+  if (cacheKey) {
+    if (staticGzipCache.size >= GZIP_CACHE_MAX) {
+      const oldest = staticGzipCache.keys().next().value;
+      if (oldest !== undefined) staticGzipCache.delete(oldest);
+    }
+    staticGzipCache.set(cacheKey, gz);
+  }
+  return gz;
+}
+
 function sendJson(res, statusCode, payload, extraHeaders = null) {
   if (res.writableEnded) return;
   const sanitized = stripPairingSecrets(payload);
-  const body = JSON.stringify(sanitized);
-  res.writeHead(statusCode, {
+  const rawBuf = Buffer.from(JSON.stringify(sanitized), 'utf8');
+  const headers = {
     'Content-Type': 'application/json; charset=utf-8',
     ...SECURITY_HEADERS,
     ...(extraHeaders || {})
-  });
-  res.end(body);
+  };
+  if (rawBuf.byteLength >= JSON_GZIP_MIN_BYTES && acceptsGzip(res.req)) {
+    const gz = zlib.gzipSync(rawBuf, { level: 6 });
+    headers['Content-Encoding'] = 'gzip';
+    headers['Content-Length'] = String(gz.byteLength);
+    headers.Vary = mergeVaryHeader(headers.Vary, 'Accept-Encoding');
+    res.writeHead(statusCode, headers);
+    res.end(gz);
+    return;
+  }
+  headers['Content-Length'] = String(rawBuf.byteLength);
+  res.writeHead(statusCode, headers);
+  res.end(rawBuf);
 }
 
 function sendResult(res, result, defaultOkStatus = 200) {
@@ -244,6 +312,9 @@ class MobileRemoteServer {
     this.mobileWorkspace = options.mobileWorkspace || null;
     this.workspaceBrowser = options.workspaceBrowser || null;
     this.remoteProvisioner = options.remoteProvisioner || null;
+    this.getPinConfig = typeof options.getPinConfig === 'function'
+      ? options.getPinConfig
+      : () => ({ enabled: false, pinSalt: '', pinHash: '', pinEpoch: 0 });
     this.onPtyUpgrade = typeof options.onPtyUpgrade === 'function' ? options.onPtyUpgrade : null;
 
     this.server = null;
@@ -253,6 +324,8 @@ class MobileRemoteServer {
     this.devices = new Map();
     this.switchTickets = new Map();
     this.redeemRateLimits = new Map();
+    this.pinSessions = new Map();
+    this.pinRateLimits = new Map();
   }
 
   recordClientVisit(req, channel) {
@@ -279,6 +352,11 @@ class MobileRemoteServer {
   clearTrackedDevices() {
     this.devices.clear();
     this.clients.clear();
+    this.clearPinSessions();
+  }
+
+  clearPinSessions() {
+    this.pinSessions.clear();
   }
 
   async start() {
@@ -302,6 +380,7 @@ class MobileRemoteServer {
 
     this.server.on('upgrade', (req, socket, head) => {
       this.sockets.add(socket);
+      socket.on('error', () => {});
       socket.on('close', () => this.sockets.delete(socket));
       this._handleUpgrade(req, socket, head);
     });
@@ -339,11 +418,61 @@ class MobileRemoteServer {
     return normalizePermissionLevel(this.getPermissionLevel(), this.isWriteEnabled());
   }
 
-  _authenticate(req, res, urlObj) {
+  _extractPinSession(req, urlObj) {
+    const headerVal = req.headers?.['x-agy-pin-session'];
+    if (typeof headerVal === 'string' && headerVal.trim()) return headerVal.trim();
+    return String(urlObj?.searchParams?.get('pin_session') || '').trim();
+  }
+
+  _getCurrentPinConfig() {
+    const raw = this.getPinConfig?.() || {};
+    const enabled = Boolean(raw.enabled && raw.pinHash && raw.pinSalt);
+    return {
+      enabled,
+      pinSalt: String(raw.pinSalt || ''),
+      pinHash: String(raw.pinHash || ''),
+      pinEpoch: Number(raw.pinEpoch || 0)
+    };
+  }
+
+  _isPinRequired() {
+    return this._getCurrentPinConfig().enabled;
+  }
+
+  _isPinSessionValid(pinSessionToken, now = Date.now()) {
+    const cfg = this._getCurrentPinConfig();
+    if (!cfg.enabled) return true;
+    const tok = String(pinSessionToken || '').trim();
+    if (!tok) return false;
+    const entry = this.pinSessions.get(tok);
+    if (!entry) return false;
+    const idleTtlMs = 24 * 60 * 60 * 1000;
+    if (entry.pinEpoch !== cfg.pinEpoch || now - entry.lastUsedAt > idleTtlMs) {
+      this.pinSessions.delete(tok);
+      return false;
+    }
+    entry.lastUsedAt = now;
+    return true;
+  }
+
+  _authenticateTokenOnly(req, res, urlObj) {
     const provided = extractRequestToken(req, urlObj);
     if (!safeTokenEqual(provided, this.getToken())) {
       sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED' });
       return null;
+    }
+    return provided;
+  }
+
+  _authenticate(req, res, urlObj) {
+    const provided = this._authenticateTokenOnly(req, res, urlObj);
+    if (!provided) return null;
+    if (this._isPinRequired()) {
+      const pinSession = this._extractPinSession(req, urlObj);
+      if (!this._isPinSessionValid(pinSession)) {
+        sendJson(res, 401, { ok: false, error: 'PIN_REQUIRED', pinRequired: true });
+        return null;
+      }
     }
     return provided;
   }
@@ -366,17 +495,24 @@ class MobileRemoteServer {
     if (channel !== 'cloudflare') return true;
     const provided = String(req.headers?.['x-agy-confirm'] || '').trim();
     const secret = String(this.getConfirmSecret() || '');
-    if (provided && verifyConfirmToken(provided, secret, { action })) {
+    if (provided && verifyConfirmToken(provided, secret, { action, allowSession: true })) {
       return true;
     }
     const confirmToken = createConfirmToken(secret, { action });
+    const sessionConfirmToken = createConfirmToken(secret, {
+      scope: 'session',
+      ttlMs: SESSION_CONFIRM_TTL_MS
+    });
     sendJson(res, 403, {
       ok: false,
       error: 'CONFIRMATION_REQUIRED',
       channel,
       action,
-      confirmHint: '公网 Cloudflare 通道执行高危写操作需要二次确认',
-      confirmToken
+      confirmScope: 'session',
+      confirmHint: '当前通过 Cloudflare Tunnel 公网通道访问，授权本次浏览器会话后，会话内写操作将不再重复弹窗',
+      confirmToken,
+      sessionConfirmToken,
+      sessionConfirmExpiresAt: Date.now() + SESSION_CONFIRM_TTL_MS
     });
     return false;
   }
@@ -411,6 +547,12 @@ class MobileRemoteServer {
       return;
     }
 
+    if (this._isPinRequired() && !this._isPinSessionValid(this._extractPinSession(req, urlObj))) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
     const perm = this._resolvePermission();
     if (!isPermissionAtLeast(perm, 'L2')) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
@@ -423,7 +565,7 @@ class MobileRemoteServer {
         req.headers?.['x-agy-confirm'] || urlObj.searchParams.get('confirm') || ''
       ).trim();
       const secret = String(this.getConfirmSecret() || '');
-      if (!confirmHeader || !verifyConfirmToken(confirmHeader, secret, { action: '/ws/pty' })) {
+      if (!confirmHeader || !verifyConfirmToken(confirmHeader, secret, { action: '/ws/pty', allowSession: true })) {
         socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
         socket.destroy();
         return;
@@ -443,20 +585,33 @@ class MobileRemoteServer {
     socket.destroy();
   }
 
-  _handlePcWebProxy(req, res, method, urlObj, channel) {
-    if (channel !== 'cloudflare' || this.getChannels()?.cloudflare !== true) {
-      sendJson(res, 403, { ok: false, error: 'CHANNEL_DISABLED', channel });
-      return;
+  _isPcWebChannelAllowed(target, channel) {
+    if (!isChannelAllowed(channel, this.getChannels())) {
+      return { ok: false, status: 403, error: 'CHANNEL_DISABLED', channel };
     }
-
-    const target = this.getPcWebProxyTarget();
     const targetRunning = Boolean(target && (target.proxyRunning ?? target.running) && target.port);
     if (!targetRunning) {
-      sendJson(res, 503, { ok: false, error: 'PC_WEB_UNAVAILABLE' });
-      return;
+      return { ok: false, status: 503, error: 'PC_WEB_UNAVAILABLE', channel };
     }
-    if (target.channels?.cloudflare !== true) {
-      sendJson(res, 403, { ok: false, error: 'CHANNEL_DISABLED', channel: 'cloudflare' });
+    const targetChannels = target.channels && typeof target.channels === 'object' ? target.channels : null;
+    const allowedOnTarget = targetChannels
+      ? (channel === 'loopback' ? targetChannels.loopback !== false : targetChannels[channel] === true)
+      : channel === 'loopback';
+    if (!allowedOnTarget) {
+      return { ok: false, status: 403, error: 'CHANNEL_DISABLED', channel };
+    }
+    return { ok: true };
+  }
+
+  _handlePcWebProxy(req, res, method, urlObj, channel) {
+    const target = this.getPcWebProxyTarget();
+    const access = this._isPcWebChannelAllowed(target, channel);
+    if (!access.ok) {
+      sendJson(res, access.status, {
+        ok: false,
+        error: access.error,
+        ...(access.status === 403 ? { channel } : {})
+      });
       return;
     }
 
@@ -479,7 +634,7 @@ class MobileRemoteServer {
       forwardHeaders[key] = val;
     }
     forwardHeaders['x-agy-proxy-source'] = 'agy-daddy-remote';
-    forwardHeaders['x-agy-proxy-channel'] = 'cloudflare';
+    forwardHeaders['x-agy-proxy-channel'] = channel;
     forwardHeaders['x-agy-proxy-prefix'] = '/pc';
     forwardHeaders['x-agy-proxy-secret'] = String(this.getProxySecret() || '');
 
@@ -538,7 +693,7 @@ class MobileRemoteServer {
     }
   }
 
-  _tryServeStatic(res, method, pathname) {
+  _tryServeStatic(res, method, pathname, opts = {}) {
     if (!this.staticDir) return false;
     let realStaticDir;
     try {
@@ -567,24 +722,85 @@ class MobileRemoteServer {
     const ext = path.extname(realFile).toLowerCase();
     const contentType = STATIC_MIME_TYPES[ext] || 'application/octet-stream';
     const isImmutableAsset = rawRel.startsWith('assets/');
+    const authToken = typeof opts?.authToken === 'string' && opts.authToken ? opts.authToken : '';
     const headers = {
       ...SECURITY_HEADERS,
       'Content-Type': contentType,
-      'Cache-Control': isImmutableAsset ? 'public, max-age=31536000, immutable' : 'no-store'
+      'Cache-Control': authToken
+        ? 'private, no-store'
+        : (isImmutableAsset ? 'public, max-age=31536000, immutable' : 'no-store')
     };
 
     if (rawRel === 'index.html') {
-      const html = injectLegacyCompatHtml(fs.readFileSync(realFile, 'utf8'));
+      let html = injectLegacyCompatHtml(fs.readFileSync(realFile, 'utf8'));
+      if (authToken) {
+        const tokenizedManifestHref = `/manifest.webmanifest?t=${encodeURIComponent(authToken)}`;
+        html = html.replace(
+          /<link\s+rel="manifest"\s+href="\/manifest\.webmanifest"/,
+          `<link rel="manifest" href="${tokenizedManifestHref}"`
+        );
+      }
+      if (opts?.varyUa) {
+        headers.Vary = mergeVaryHeader(headers.Vary, 'User-Agent, Sec-CH-UA-Mobile');
+      }
+      const htmlBuf = Buffer.from(html, 'utf8');
+      if (htmlBuf.byteLength >= GZIP_MIN_BYTES && acceptsGzip(res.req)) {
+        const gz = !authToken
+          ? getCachedGzip(`html:${realFile}:${stat.mtimeMs}:${stat.size}`, htmlBuf)
+          : zlib.gzipSync(htmlBuf, { level: 6 });
+        headers['Content-Encoding'] = 'gzip';
+        headers['Content-Length'] = String(gz.byteLength);
+        headers.Vary = mergeVaryHeader(headers.Vary, 'Accept-Encoding');
+        res.writeHead(200, headers);
+        res.end(method === 'HEAD' ? undefined : gz);
+        return true;
+      }
+      headers['Content-Length'] = String(htmlBuf.byteLength);
       res.writeHead(200, headers);
       if (method === 'HEAD') {
         res.end();
       } else {
-        res.end(html);
+        res.end(htmlBuf);
       }
       return true;
     }
 
+    if (rawRel === 'manifest.webmanifest' && authToken) {
+      try {
+        const manifest = JSON.parse(fs.readFileSync(realFile, 'utf8'));
+        manifest.start_url = `/?t=${encodeURIComponent(authToken)}&enter=1`;
+        const body = Buffer.from(JSON.stringify(manifest, null, 2), 'utf8');
+        res.writeHead(200, {
+          ...headers,
+          'Content-Length': String(body.byteLength)
+        });
+        if (method === 'HEAD') {
+          res.end();
+        } else {
+          res.end(body);
+        }
+        return true;
+      } catch {
+        // Fall through to static file serving on JSON parse error
+      }
+    }
+
     const buf = fs.readFileSync(realFile);
+    if (COMPRESSIBLE_STATIC_EXTS.has(ext) && buf.byteLength >= GZIP_MIN_BYTES && acceptsGzip(res.req)) {
+      const gz = getCachedGzip(`file:${realFile}:${stat.mtimeMs}:${stat.size}`, buf);
+      res.writeHead(200, {
+        ...headers,
+        'Content-Encoding': 'gzip',
+        'Content-Length': String(gz.byteLength),
+        Vary: mergeVaryHeader(headers.Vary, 'Accept-Encoding')
+      });
+      if (method === 'HEAD') {
+        res.end();
+      } else {
+        res.end(gz);
+      }
+      return true;
+    }
     res.writeHead(200, {
       ...headers,
       'Content-Length': String(buf.byteLength)
@@ -664,7 +880,7 @@ class MobileRemoteServer {
       'Access-Control-Allow-Origin': origin,
       Vary: 'Origin',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-AG-Client-Id, X-AG-Device-Hint, X-Agy-Confirm, X-Agy-Token, Last-Event-ID',
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-AG-Client-Id, X-AG-Device-Hint, X-Agy-Confirm, X-Agy-Token, X-Agy-Pin-Session, Last-Event-ID',
       'Access-Control-Max-Age': '600'
     };
     for (const [k, v] of Object.entries(headers)) {
@@ -695,6 +911,63 @@ class MobileRemoteServer {
     }
     prev.count += 1;
     return true;
+  }
+
+  _getClientIp(req) {
+    return String(req?.socket?.remoteAddress || req?.remoteAddress || 'unknown').replace(/^::ffff:/, '');
+  }
+
+  _getPinLockStatus(req, now = Date.now()) {
+    const ip = this._getClientIp(req);
+    const prev = this.pinRateLimits.get(ip);
+    if (!prev) return { locked: false, lockedUntilMs: null, retryAfterSec: 0, remainingAttempts: 5 };
+    if (prev.lockedUntil && now < prev.lockedUntil) {
+      const retryAfterSec = Math.max(1, Math.ceil((prev.lockedUntil - now) / 1000));
+      return { locked: true, lockedUntilMs: prev.lockedUntil, retryAfterSec, remainingAttempts: 0 };
+    }
+    if (now >= prev.resetAt) {
+      this.pinRateLimits.delete(ip);
+      return { locked: false, lockedUntilMs: null, retryAfterSec: 0, remainingAttempts: 5 };
+    }
+    return {
+      locked: false,
+      lockedUntilMs: null,
+      retryAfterSec: 0,
+      remainingAttempts: Math.max(0, 5 - prev.count)
+    };
+  }
+
+  _recordPinFailure(req, now = Date.now()) {
+    const ip = this._getClientIp(req);
+    const windowMs = 60 * 1000;
+    const maxAttempts = 5;
+    const prev = this.pinRateLimits.get(ip);
+    if (!prev || now >= prev.resetAt) {
+      const entry = { count: 1, resetAt: now + windowMs, lockedUntil: 0 };
+      this.pinRateLimits.set(ip, entry);
+      return { remainingAttempts: maxAttempts - 1, lockedUntilMs: null };
+    }
+    prev.count += 1;
+    if (prev.count >= maxAttempts) {
+      prev.lockedUntil = now + windowMs;
+      prev.resetAt = prev.lockedUntil;
+      return { remainingAttempts: 0, lockedUntilMs: prev.lockedUntil };
+    }
+    return { remainingAttempts: Math.max(0, maxAttempts - prev.count), lockedUntilMs: null };
+  }
+
+  _verifyPinCandidate(candidate, cfg) {
+    const clean = typeof candidate === 'string' ? candidate.trim() : '';
+    if (!clean || !cfg.pinSalt || !cfg.pinHash) return false;
+    try {
+      const actualHex = crypto.scryptSync(clean, Buffer.from(cfg.pinSalt, 'hex'), 32).toString('hex');
+      const a = Buffer.from(actualHex, 'hex');
+      const b = Buffer.from(cfg.pinHash, 'hex');
+      if (a.length === 0 || a.length !== b.length) return false;
+      return crypto.timingSafeEqual(a, b);
+    } catch {
+      return false;
+    }
   }
 
   async _handleRedeemSwitchTicket(req, res) {
@@ -758,6 +1031,44 @@ class MobileRemoteServer {
         urlObj.searchParams.get('enter') === '1' ||
         urlObj.searchParams.get('direct') === '1' ||
         Boolean(urlObj.searchParams.get('switch_ticket'));
+      const stayLanding =
+        pathname === '/entry' ||
+        urlObj.searchParams.get('landing') === '1' ||
+        urlObj.searchParams.get('stay') === '1' ||
+        urlObj.searchParams.get('channels') === '1';
+      const viewParam = String(urlObj.searchParams.get('view') || urlObj.searchParams.get('client') || '').trim().toLowerCase();
+
+      if ((pathname === '/' || pathname === '/index.html') && !stayLanding) {
+        const platform = viewParam === 'pc'
+          ? 'desktop'
+          : (viewParam === 'mobile' ? 'mobile' : detectClientPlatform(req));
+        const shouldDispatchPc = viewParam === 'pc' || (platform === 'desktop' && !enterConsole);
+        if (shouldDispatchPc) {
+          const target = this.getPcWebProxyTarget();
+          const pcAccess = this._isPcWebChannelAllowed(target, channel);
+          if (pcAccess.ok) {
+            const nextParams = new URLSearchParams();
+            const provided = extractRequestToken(req, urlObj);
+            if (provided && safeTokenEqual(provided, this.getToken())) {
+              nextParams.set('token', provided);
+            }
+            const sessionId = String(urlObj.searchParams.get('session') || '').trim();
+            if (sessionId) {
+              nextParams.set('session', sessionId);
+            }
+            const qs = nextParams.toString();
+            res.writeHead(302, {
+              Location: qs ? `/pc/?${qs}` : '/pc/',
+              Vary: 'User-Agent, Sec-CH-UA-Mobile',
+              ...SECURITY_HEADERS,
+              'Cache-Control': 'private, no-store'
+            });
+            res.end();
+            return;
+          }
+        }
+      }
+
       const shouldShowLanding =
         (pathname === '/entry' && channelsCfg?.cloudflare === true) ||
         ((pathname === '/' || pathname === '/index.html') && channel === 'cloudflare' && channelsCfg?.cloudflare === true && !enterConsole);
@@ -771,6 +1082,7 @@ class MobileRemoteServer {
         const currentHost = String(req.headers?.host || '').trim();
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
+          Vary: 'User-Agent, Sec-CH-UA-Mobile',
           ...LANDING_SECURITY_HEADERS
         });
         if (method === 'HEAD') {
@@ -780,6 +1092,7 @@ class MobileRemoteServer {
         res.end(generateTunnelLandingHtml({
           version: '2.0.0',
           authenticated,
+          manifestToken: authenticated ? provided : '',
           writeEnabled: Boolean(bundle.writeEnabled ?? this.isWriteEnabled()),
           tunnelMode: bundle.tunnelMode === 'named' ? 'named' : 'quick',
           currentChannel: channel,
@@ -794,12 +1107,15 @@ class MobileRemoteServer {
         return;
       }
 
-      if (this._tryServeStatic(res, method, '/index.html')) {
+      const consoleProvided = extractRequestToken(req, urlObj);
+      const consoleAuthToken = safeTokenEqual(consoleProvided, this.getToken()) ? consoleProvided : '';
+      if (this._tryServeStatic(res, method, '/index.html', { authToken: consoleAuthToken, varyUa: true })) {
         return;
       }
 
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
+        Vary: 'User-Agent, Sec-CH-UA-Mobile',
         ...SECURITY_HEADERS
       });
       if (method === 'HEAD') {
@@ -812,7 +1128,14 @@ class MobileRemoteServer {
 
     // Serve static Vite assets, sw.js, manifest.webmanifest, icon.svg
     if ((method === 'GET' || method === 'HEAD') && !pathname.startsWith('/api/') && !pathname.startsWith('/ws/')) {
-      if (this._tryServeStatic(res, method, pathname)) {
+      const staticOpts = {};
+      if (pathname === '/manifest.webmanifest') {
+        const provided = extractRequestToken(req, urlObj);
+        if (safeTokenEqual(provided, this.getToken())) {
+          staticOpts.authToken = provided;
+        }
+      }
+      if (this._tryServeStatic(res, method, pathname, staticOpts)) {
         return;
       }
     }
@@ -913,6 +1236,73 @@ class MobileRemoteServer {
       return;
     }
 
+    if (method === 'GET' && pathname === '/api/v1/auth/pin-status') {
+      if (!this._authenticateTokenOnly(req, res, urlObj)) return;
+      const lock = this._getPinLockStatus(req);
+      const pinRequired = this._isPinRequired();
+      const pinVerified = pinRequired
+        ? this._isPinSessionValid(this._extractPinSession(req, urlObj))
+        : true;
+      sendJson(res, 200, {
+        ok: true,
+        pinRequired,
+        pinVerified,
+        lockedUntilMs: lock.lockedUntilMs
+      });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/v1/auth/verify-pin') {
+      if (!this._authenticateTokenOnly(req, res, urlObj)) return;
+      const now = Date.now();
+      const lock = this._getPinLockStatus(req, now);
+      if (lock.locked) {
+        sendJson(res, 429, {
+          ok: false,
+          error: 'PIN_RATE_LIMITED',
+          retryAfterSec: lock.retryAfterSec,
+          lockedUntilMs: lock.lockedUntilMs
+        });
+        return;
+      }
+      const cfg = this._getCurrentPinConfig();
+      if (!cfg.enabled) {
+        sendJson(res, 200, {
+          ok: true,
+          pinRequired: false,
+          pinVerified: true,
+          pinSessionToken: ''
+        });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const pin = typeof body?.pin === 'string' ? body.pin : '';
+      if (!this._verifyPinCandidate(pin, cfg)) {
+        const fail = this._recordPinFailure(req, now);
+        sendJson(res, 401, {
+          ok: false,
+          error: 'INVALID_PIN',
+          remainingAttempts: fail.remainingAttempts,
+          lockedUntilMs: fail.lockedUntilMs
+        });
+        return;
+      }
+      this.pinRateLimits.delete(this._getClientIp(req));
+      const pinSessionToken = crypto.randomBytes(32).toString('hex');
+      this.pinSessions.set(pinSessionToken, {
+        pinEpoch: cfg.pinEpoch,
+        createdAt: now,
+        lastUsedAt: now
+      });
+      sendJson(res, 200, {
+        ok: true,
+        pinRequired: true,
+        pinVerified: true,
+        pinSessionToken
+      });
+      return;
+    }
+
     if (!this._authenticate(req, res, urlObj)) return;
     const { clientId } = this.recordClientVisit(req, channel);
     const permissionLevel = this._resolvePermission();
@@ -985,7 +1375,25 @@ class MobileRemoteServer {
     if (method === 'POST' && pathname === '/api/v1/confirm') {
       if (!this._requirePermission(res, 'L1')) return;
       const body = await readJsonBody(req);
+      const scope = String(body.scope || '').trim().toLowerCase();
       const action = String(body.action || '').trim();
+      const secret = String(this.getConfirmSecret() || '');
+      if (scope === 'session' || action === SESSION_CONFIRM_ACTION) {
+        const sessionToken = createConfirmToken(secret, {
+          scope: 'session',
+          ttlMs: SESSION_CONFIRM_TTL_MS
+        });
+        sendJson(res, 200, {
+          ok: true,
+          scope: 'session',
+          action: SESSION_CONFIRM_ACTION,
+          confirmToken: sessionToken,
+          sessionConfirmToken: sessionToken,
+          expiresInMs: SESSION_CONFIRM_TTL_MS,
+          expiresAt: Date.now() + SESSION_CONFIRM_TTL_MS
+        });
+        return;
+      }
       if (!action) {
         sendJson(res, 400, { ok: false, error: 'MISSING_ACTION' });
         return;
@@ -993,7 +1401,7 @@ class MobileRemoteServer {
       sendJson(res, 200, {
         ok: true,
         action,
-        confirmToken: createConfirmToken(String(this.getConfirmSecret() || ''), { action }),
+        confirmToken: createConfirmToken(secret, { action }),
         expiresInMs: 60_000
       });
       return;
@@ -1772,12 +2180,22 @@ class MobileRemoteServer {
         sendJson(res, 503, { ok: false, error: 'PTY_UNAVAILABLE' });
         return;
       }
+      const runtime = typeof this.ptyManager.checkRuntime === 'function'
+        ? await this.ptyManager.checkRuntime()
+        : { available: true, reason: null };
       const cwdFilter = urlObj.searchParams.get('cwd') || '';
       const list = this.ptyManager.listSessions(cwdFilter ? { cwd: cwdFilter } : {}).map((s) => ({
         ...s,
         id: s.sessionId || s.id
       }));
-      sendJson(res, 200, { ok: true, sessions: list });
+      sendJson(res, 200, {
+        ok: true,
+        channel,
+        confirmRequired: channel === 'cloudflare',
+        runtimeAvailable: runtime.available !== false,
+        ...(runtime.reason ? { unavailableReason: runtime.reason } : {}),
+        sessions: list
+      });
       return;
     }
 
@@ -1987,6 +2405,7 @@ class MobileRemoteServer {
 module.exports = {
   PING_GIF_BUFFER,
   SECURITY_HEADERS,
+  detectClientPlatform,
   stripPairingSecrets,
   MobileRemoteServer,
   buildMobileHtml: generatePwaHtml

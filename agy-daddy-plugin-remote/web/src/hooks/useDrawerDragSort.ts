@@ -757,8 +757,6 @@ export function useDrawerDragSort({
     (clientX: number, clientY: number, item: DragItemMeta) => {
       if (optsRef.current.disabled) return;
       clearTimers(pendingRef.current);
-      setDocumentDragging(true);
-      optsRef.current.onDraggingChange?.(true);
       pendingRef.current = {
         item,
         isHandle: true,
@@ -795,7 +793,8 @@ export function useDrawerDragSort({
         actionTimer: null
       };
 
-      if (enableDrag && !optsRef.current.disabled) {
+      const canDragRow = enableDrag && !optsRef.current.disabled;
+      if (canDragRow) {
         pending.armTimer = window.setTimeout(() => {
           const cur = pendingRef.current;
           if (!cur || cur !== pending) return;
@@ -813,7 +812,7 @@ export function useDrawerDragSort({
         }, 350);
       }
 
-      if (optsRef.current.onLongPressActionSheet) {
+      if (!canDragRow && optsRef.current.onLongPressActionSheet) {
         pending.actionTimer = window.setTimeout(() => {
           const cur = pendingRef.current;
           if (!cur || cur !== pending || cur.active || cur.movedSinceArm) return;

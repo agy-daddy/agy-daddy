@@ -64,7 +64,8 @@ function loopbackRequest(url, body, token, timeoutMs = 20000) {
         ? {
             'Content-Type': 'application/json',
             'Connect-Protocol-Version': '1',
-            'x-codeium-csrf-token': token
+            'x-codeium-csrf-token': token,
+            'x-antigravity-csrf-token': token
           }
         : {}
     }, (response) => {
@@ -231,10 +232,13 @@ function createRpcTransport(options = {}) {
     },
     async call(method, body = {}, opts = {}) {
       const callTimeoutMs = opts?.timeoutMs ? Math.max(1000, Math.min(60000, Number(opts.timeoutMs))) : 20000;
+      const servicePath = String(method || '').includes('/')
+        ? String(method).replace(/^\/+/, '')
+        : `exa.language_server_pb.LanguageServerService/${method}`;
       let creds = await ensureCreds(false);
       try {
         const text = await reqFn(
-          `${creds.origin}/exa.language_server_pb.LanguageServerService/${method}`,
+          `${creds.origin}/${servicePath}`,
           body,
           creds.csrfToken,
           callTimeoutMs
@@ -247,7 +251,7 @@ function createRpcTransport(options = {}) {
         if (isConnOrAuthErr || isTimeoutErr) {
           creds = await ensureCreds(true, creds);
           const text = await reqFn(
-            `${creds.origin}/exa.language_server_pb.LanguageServerService/${method}`,
+            `${creds.origin}/${servicePath}`,
             body,
             creds.csrfToken,
             callTimeoutMs

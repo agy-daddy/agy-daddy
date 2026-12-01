@@ -1,3 +1,11 @@
+export type DispatchMode = 'queue' | 'steer';
+
+export interface AppSendDefaults {
+  dispatchMode: DispatchMode;
+  deliveryStrategy?: string;
+  source?: string;
+}
+
 export interface HealthInfo {
   ok: boolean;
   rpcConnected: boolean;
@@ -6,6 +14,8 @@ export interface HealthInfo {
   allowedRoots?: string[];
   configuredAllowedRoots?: string[];
   defaultSessionPath?: string;
+  defaultDispatchMode?: DispatchMode;
+  appSendDefaults?: AppSendDefaults;
 }
 
 export type SessionRunStatus =
@@ -92,6 +102,7 @@ export interface SessionSummary {
   nestingDepth?: number;
   unread?: boolean;
   lastCompletedTime?: string | null;
+  lastCompletedAt?: string | null;
   lastReadAt?: string | null;
   isRunning?: boolean;
   archived?: boolean;
@@ -216,6 +227,8 @@ export interface ProjectsResponse {
   sessionOrder?: SessionOrderMap;
   worktreeTombstones?: Record<string, WorktreeTombstoneDto>;
   archivedCount?: number;
+  archivedProjects?: Record<string, { archivedAt: string; previousGroupId?: string | null }>;
+  archivedProjectCount?: number;
   defaultSessionPath: string;
 }
 
@@ -744,16 +757,76 @@ export interface SessionDetailResponse {
   events: SessionEvent[];
 }
 
+export interface ComposerAttachment {
+  id: string;
+  kind: 'image' | 'file';
+  name: string;
+  mimeType: string;
+  size: number;
+  dataUrl?: string;
+  textContent?: string;
+}
+
+export interface SendMessageImageAttachment {
+  mimeType: string;
+  dataUrl?: string;
+  inlineData?: string;
+  name?: string;
+}
+
+export interface QueuedMessage {
+  id: string;
+  queueId?: string;
+  sessionId: string;
+  cascadeId?: string;
+  text: string;
+  modelId?: string;
+  thinkingLevel?: string | null;
+  mode?: string;
+  dispatchMode?: DispatchMode;
+  status: 'queued' | 'sending' | 'failed';
+  createdAt: number;
+  error?: string;
+  attachments?: Array<string | { text: string; name?: string }>;
+  images?: SendMessageImageAttachment[];
+}
+
 export interface SendMessageRequest {
   text: string;
   modelId?: string;
   thinkingLevel?: string | null;
-  attachments?: Array<string | { text: string }>;
+  dispatchMode?: DispatchMode;
+  attachments?: Array<string | { text: string; name?: string }>;
+  images?: SendMessageImageAttachment[];
 }
 
 export interface SendMessageResponse {
   ok: boolean;
   cascadeId: string;
+  queued?: boolean;
+  queueId?: string;
+  item?: QueuedMessage;
+  queue?: QueuedMessage[];
+}
+
+export interface QueueListResponse {
+  ok: boolean;
+  cascadeId: string;
+  queue: QueuedMessage[];
+}
+
+export interface RemoveQueueResponse {
+  ok: boolean;
+  cascadeId: string;
+  removed?: QueuedMessage;
+  queue: QueuedMessage[];
+}
+
+export interface SteerQueueResponse {
+  ok: boolean;
+  cascadeId: string;
+  steered?: QueuedMessage;
+  queue: QueuedMessage[];
 }
 
 export interface CancelSessionResponse {
@@ -762,13 +835,42 @@ export interface CancelSessionResponse {
 }
 
 export interface ApproveStepRequest {
-  decision: 'accept' | 'reject';
+  decision: 'allow' | 'deny' | 'accept' | 'reject';
   payload?: Record<string, unknown>;
 }
 
 export interface ApproveStepResponse {
   ok: boolean;
   supported: boolean;
+  cascadeId?: string;
+  stepIndex?: number;
+  decision?: string;
+  error?: string;
+}
+
+export interface AnswerQuestionItem {
+  index: number;
+  question?: string;
+  isMultiSelect?: boolean;
+  selectedOptionIds?: string[];
+  writeInResponse?: string;
+  skipped?: boolean;
+}
+
+export interface AnswerQuestionRequest {
+  answers: AnswerQuestionItem[];
+  payload?: {
+    cancelled?: boolean;
+    responses?: unknown[];
+    [key: string]: unknown;
+  };
+}
+
+export interface AnswerQuestionResponse {
+  ok: boolean;
+  supported?: boolean;
+  cascadeId?: string;
+  stepIndex?: number;
   error?: string;
 }
 
@@ -779,6 +881,16 @@ export interface SseDeltaPayload {
   stepOffset?: number;
   events: SessionEvent[];
   hasChanges?: boolean;
+}
+
+export interface SseQueueUpdatePayload {
+  cascadeId: string;
+  sessionId?: string;
+  action: 'enqueued' | 'removed' | 'steered' | 'dispatching' | 'dispatched' | 'failed';
+  item?: QueuedMessage;
+  remaining?: number;
+  queue: QueuedMessage[];
+  error?: string;
 }
 
 export interface SseStatePatchPayload {
@@ -1534,6 +1646,7 @@ export interface ComposerQuickPrompt {
 export interface ComposerSettings {
   quickPromptsEnabled?: boolean;
   quickPromptBarVisible?: boolean;
+  arrowUpRecallLastSent?: boolean;
   autoCompactEnabled?: boolean;
   autoCompactThreshold?: number;
   highRiskGuardEnabled?: boolean;
@@ -1974,4 +2087,73 @@ export interface PetInteractRequest {
   jsonText?: string;
   svgText?: string;
   archiveBase64?: string;
+}
+
+export interface CustomizationItem {
+  id: string;
+  name: string;
+  kind: 'skill' | 'rule' | 'workflow' | 'mcp' | 'hook' | 'plugin' | string;
+  rawType?: string;
+  scope: 'global' | 'workspace' | string;
+  enabled: boolean;
+  description?: string;
+  path?: string;
+  source?: string;
+  tokens?: number;
+  isSymlink?: boolean;
+  mcp?: {
+    serverName?: string;
+    pluginName?: string;
+    configPath?: string;
+    policy?: string;
+    toolCount?: number;
+  };
+  [key: string]: unknown;
+}
+
+export interface CustomizationBudget {
+  limit: number;
+  used: number;
+  warnThreshold?: number;
+  excludedCount?: number;
+}
+
+export interface CustomizationScanResponse {
+  ok?: boolean;
+  scannedAt?: string;
+  workspacePath?: string;
+  workspaceName?: string;
+  items: CustomizationItem[];
+  budgets?: {
+    customizations?: CustomizationBudget;
+    rules?: CustomizationBudget;
+  };
+  error?: string;
+}
+
+export interface CustomizationContentResponse {
+  ok: boolean;
+  content?: string;
+  path?: string;
+  error?: string;
+}
+
+export interface CustomizationMcpConfigResponse {
+  ok: boolean;
+  configPath?: string;
+  rawJson?: string;
+  config?: Record<string, unknown>;
+  error?: string;
+}
+
+export interface CustomizationMcpBackupsResponse {
+  ok: boolean;
+  backups: Array<{
+    id?: string;
+    name?: string;
+    path?: string;
+    createdAt?: string;
+    size?: number;
+  }>;
+  error?: string;
 }

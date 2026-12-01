@@ -417,7 +417,7 @@ describe('Regression suite (P01-P07)', () => {
       />
     );
 
-    fireEvent.click(screen.getByText('/ 快捷词'));
+    fireEvent.input(screen.getByTestId('composer-textarea'), { target: { value: '/' } });
     const pop = screen.getByTestId('presets-popover');
     expect(pop).toHaveTextContent('检查边界条件');
     expect(pop).toHaveTextContent('代码审查');
@@ -510,7 +510,8 @@ describe('Regression suite (P01-P07)', () => {
     const sendBtn = screen.getByTestId('composer-send-btn');
     expect(sendBtn).toBeInTheDocument();
     expect(sendBtn).toBeDisabled();
-    expect(sendBtn.textContent).toBe('入队');
+    expect(sendBtn.getAttribute('aria-label')).toBe('入队');
+    expect(sendBtn.querySelector('svg')).toBeTruthy();
   });
 });
 
@@ -1483,6 +1484,171 @@ describe('T6 performance: selector isolation, batched delta setState, and O(K) t
       neon: 'xhigh',
       'opus5.5': 'medium'
     });
+    store.destroy();
+  });
+
+  it('shows boot skeleton while loading, reuses bootstrap.sessions without redundant listSessions, and recovers from timeout via retry', async () => {
+    window.history.replaceState(null, '', '/?t=tok-boot-1');
+    vi.stubGlobal('EventSource', MockEventSource as unknown as typeof EventSource);
+
+    let failBootstrap = true;
+    let listSessionsCalls = 0;
+    let resolvePendingBoot: ((val: unknown) => void) | null = null;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/v1/bootstrap')) {
+          if (failBootstrap) {
+            return await new Promise((resolve) => {
+              resolvePendingBoot = resolve;
+            });
+          }
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                ok: true,
+                channel: 'loopback',
+                permissionLevel: 'L1',
+                writeEnabled: true,
+                models: [],
+                workspaces: [],
+                sessions: [
+                  {
+                    cascadeId: 's-fast-1',
+                    title: 'Fast Boot Session',
+                    summary: 'Fast Boot Session',
+                    status: 'CASCADE_RUN_STATUS_IDLE',
+                    stepCount: 1,
+                    lastModifiedTime: '2026-12-01T10:00:00Z',
+                    workspaceUri: null,
+                    branchName: null
+                  }
+                ]
+              })
+          };
+        }
+        if (url.includes('/api/v1/sessions/s-fast-1')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                ok: true,
+                session: { cascadeId: 's-fast-1', title: 'Fast Boot Session', status: 'CASCADE_RUN_STATUS_IDLE' },
+                events: []
+              })
+          };
+        }
+        if (url.includes('/api/v1/sessions')) {
+          listSessionsCalls += 1;
+          return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, sessions: [] }) };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+      })
+    );
+
+    render(<App />);
+    expect(await screen.findByTestId('remote-boot-loading')).toBeInTheDocument();
+
+    // Trigger failure -> error state + retry button appear
+    const settleBoot = resolvePendingBoot as ((val: unknown) => void) | null;
+    settleBoot?.({
+      ok: false,
+      status: 504,
+      text: async () => JSON.stringify({ ok: false, error: 'GATEWAY_TIMEOUT', message: 'Gateway timeout' })
+    });
+    expect(await screen.findByTestId('remote-boot-error')).toBeInTheDocument();
+
+    // Retry succeeds with bootstrap.sessions -> skips redundant /api/v1/sessions call
+    failBootstrap = false;
+    fireEvent.click(screen.getByTestId('remote-boot-retry'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('remote-boot-error')).toBeNull();
+      expect(remoteStore.getState().activeSessionId).toBe('s-fast-1');
+    });
+    expect(listSessionsCalls).toBe(0);
+    remoteStore.logoutToken();
+    remoteStore.destroy();
+  });
+
+  it('hydrates defaultDispatchMode from bootstrap app settings and respects setDispatchMode on sendMessage', async () => {
+    window.history.replaceState(null, '', '/?t=tok-dispatch-sync');
+    vi.stubGlobal('EventSource', MockEventSource as unknown as typeof EventSource);
+    const sentBodies: Array<Record<string, unknown>> = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/api/v1/bootstrap')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                ok: true,
+                channel: 'loopback',
+                permissionLevel: 'L1',
+                writeEnabled: true,
+                defaultDispatchMode: 'steer',
+                models: [{ id: 'm1', label: 'Model 1' }],
+                workspaces: [],
+                sessions: [
+                  {
+                    cascadeId: 's-disp',
+                    title: 'Dispatch Session',
+                    summary: 'Dispatch Session',
+                    status: 'CASCADE_RUN_STATUS_IDLE',
+                    stepCount: 0,
+                    lastModifiedTime: '2026-12-01T10:00:00Z',
+                    workspaceUri: null,
+                    branchName: null
+                  }
+                ]
+              })
+          };
+        }
+        if (url.includes('/api/v1/sessions/s-disp/messages') && init?.method === 'POST') {
+          sentBodies.push(JSON.parse(String(init.body || '{}')));
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ ok: true, cascadeId: 's-disp', queued: false })
+          };
+        }
+        if (url.includes('/api/v1/sessions/s-disp')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                ok: true,
+                session: { cascadeId: 's-disp', title: 'Dispatch Session', status: 'CASCADE_RUN_STATUS_IDLE' },
+                events: []
+              })
+          };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+      })
+    );
+
+    const store = new RemoteStoreController();
+    await store.init();
+    expect(store.getState().dispatchMode).toBe('steer');
+
+    store.setComposerText('send immediate by app default');
+    await store.sendMessage();
+    expect(sentBodies[0]?.dispatchMode).toBe('steer');
+
+    store.setDispatchMode('queue');
+    store.setComposerText('send via queue mode');
+    await store.sendMessage();
+    expect(sentBodies[1]?.dispatchMode).toBe('queue');
+
     store.destroy();
   });
 });

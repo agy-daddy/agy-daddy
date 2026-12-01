@@ -44,6 +44,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Never intercept or cache tokenized manifest requests so Add-to-Home-Screen gets fresh start_url
+  if (url.pathname === '/manifest.webmanifest' && (url.searchParams.has('t') || url.searchParams.has('token'))) {
+    return;
+  }
+
   // CacheFirst for hashed Vite assets & static shell icons
   if (url.pathname.startsWith('/assets/') || STATIC_PUBLIC_PATHS.has(url.pathname)) {
     event.respondWith(
@@ -72,7 +77,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          if (res && res.ok && (isConsoleNav || !hasUrlToken)) {
+          if (res && res.ok && !hasUrlToken) {
             const copy = res.clone();
             caches.open(SHELL_CACHE).then((c) => c.put(cacheKey, copy)).catch(() => {});
           }

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n';
 import type { ComposerStateResponse, ModelCatalogTree, ModelItem } from '../types';
 import { Composer } from './Composer';
@@ -107,7 +107,11 @@ const COMPOSER_STATE: ComposerStateResponse = {
 };
 
 describe('Composer', () => {
-  it('renders all quick prompts in top bar alongside ghost bar and pulses compact when context is high', () => {
+  beforeEach(() => {
+    window.sessionStorage.clear();
+  });
+
+  it('renders ghost bar on a separate row above quick prompts bar and pulses compact when context is high', () => {
     const onSend = vi.fn();
     render(
       <I18nProvider defaultLocale="zh-CN">
@@ -121,15 +125,43 @@ describe('Composer', () => {
       </I18nProvider>,
     );
 
+    const form = screen.getByTestId('composer-form');
     const topBar = screen.getByTestId('composer-quick-bar');
+    const ghostBar = screen.getByTestId('composer-ghost-bar');
     expect(screen.getByTestId('quick-prompt-compact')).toBeInTheDocument();
     expect(screen.getByTestId('quick-prompt-boost')).toBeInTheDocument();
     expect(screen.queryByTestId('quick-prompt-more-btn')).not.toBeInTheDocument();
-    expect(topBar.contains(screen.getByTestId('composer-ghost-bar'))).toBe(true);
+    expect(topBar.contains(ghostBar)).toBe(false);
+    const formChildren = Array.from(form.children);
+    expect(formChildren.indexOf(ghostBar)).toBeGreaterThanOrEqual(0);
+    expect(formChildren.indexOf(topBar)).toBe(formChildren.indexOf(ghostBar) + 1);
 
     fireEvent.click(screen.getByTestId('quick-prompt-plan'));
     const textarea = screen.getByTestId('composer-textarea') as HTMLTextAreaElement;
     expect(textarea.value).toBe('/plan ');
+  });
+
+  it('renders ghost bar independently when quick prompts bar is hidden', () => {
+    const onSend = vi.fn();
+    render(
+      <I18nProvider defaultLocale="zh-CN">
+        <Composer
+          models={MODELS}
+          modelTree={TREE}
+          onSend={onSend}
+          composerState={{
+            ...COMPOSER_STATE,
+            settings: {
+              ...COMPOSER_STATE.settings,
+              showQuickBar: false,
+            },
+          }}
+        />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByTestId('composer-ghost-bar')).toBeInTheDocument();
+    expect(screen.queryByTestId('composer-quick-bar')).not.toBeInTheDocument();
   });
 
   it('supports ghost suggestions with Tab and ArrowRight accept and cycle button', () => {
@@ -367,5 +399,217 @@ describe('Composer', () => {
       </I18nProvider>,
     );
     expect(sendBtn.disabled).toBe(false);
+  });
+
+  it('isolates per-session drafts across switches and restores each session draft cleanly', async () => {
+    let rejectSend!: (err: Error) => void;
+    const onSend = vi.fn(
+      () =>
+        new Promise<void>((_, reject) => {
+          rejectSend = reject;
+        }),
+    );
+
+    const { rerender } = render(
+      <I18nProvider defaultLocale="en">
+        <Composer models={MODELS} onSend={onSend} sessionKey="ses-1" />
+      </I18nProvider>,
+    );
+
+    const textarea = screen.getByTestId('composer-textarea') as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: 'Sent in session 1' } });
+    fireEvent.click(screen.getByTestId('composer-send-btn'));
+    expect(textarea.value).toBe('');
+
+    // Switch to another session before old send rejects — old text must NOT leak into ses-2
+    rerender(
+      <I18nProvider defaultLocale="en">
+        <Composer models={MODELS} onSend={onSend} sessionKey="ses-2" />
+      </I18nProvider>,
+    );
+
+    rejectSend(new Error('502'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(textarea.value).toBe('');
+
+    // Type unsent drafts in ses-2 and ses-3; switching isolates and restores each session's own draft
+    fireEvent.change(textarea, { target: { value: 'Draft for ses-2' } });
+    rerender(
+      <I18nProvider defaultLocale="en">
+        <Composer models={MODELS} onSend={onSend} sessionKey="ses-3" />
+      </I18nProvider>,
+    );
+    expect(textarea.value).toBe('');
+    fireEvent.change(textarea, { target: { value: 'Draft for ses-3' } });
+
+    // Switch back to ses-2 -> restores ses-2 draft
+    rerender(
+      <I18nProvider defaultLocale="en">
+        <Composer models={MODELS} onSend={onSend} sessionKey="ses-2" />
+      </I18nProvider>,
+    );
+    expect(textarea.value).toBe('Draft for ses-2');
+
+    // Switch back to ses-1 -> restores rejected message into ses-1's own bucket
+    rerender(
+      <I18nProvider defaultLocale="en">
+        <Composer models={MODELS} onSend={onSend} sessionKey="ses-1" />
+      </I18nProvider>,
+    );
+    expect(textarea.value).toBe('Sent in session 1');
+
+    // Switch to New Chat (null) -> empty independent draft bucket
+    rerender(
+      <I18nProvider defaultLocale="en">
+        <Composer models={MODELS} onSend={onSend} sessionKey={null} />
+      </I18nProvider>,
+    );
+    expect(textarea.value).toBe('');
+  });
+
+  it('renders dispatch mode toggle and switches between queue and steer modes', () => {
+    const onSend = vi.fn();
+    const onDispatchModeChange = vi.fn();
+    const { rerender } = render(
+      <I18nProvider defaultLocale="en">
+        <Composer
+          models={MODELS}
+          onSend={onSend}
+          isRunning={true}
+          dispatchMode="queue"
+          onDispatchModeChange={onDispatchModeChange}
+        />
+      </I18nProvider>,
+    );
+
+    const queueBtn = screen.getByTestId('composer-dispatch-queue');
+    const steerBtn = screen.getByTestId('composer-dispatch-steer');
+    expect(queueBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(steerBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('composer-send-btn')).toHaveAttribute('aria-label', 'Add to queue');
+
+    fireEvent.click(steerBtn);
+    expect(onDispatchModeChange).toHaveBeenCalledWith('steer');
+
+    rerender(
+      <I18nProvider defaultLocale="en">
+        <Composer
+          models={MODELS}
+          onSend={onSend}
+          isRunning={true}
+          dispatchMode="steer"
+          onDispatchModeChange={onDispatchModeChange}
+        />
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId('composer-send-btn')).toHaveAttribute('aria-label', 'Send');
+  });
+
+  it('aligns ArrowUp/ArrowDown with app composer: ArrowUp recalls last sent message, ArrowDown cycles ghost suggestions', async () => {
+    let shouldFail = false;
+    const onSend = vi.fn(async () => {
+      if (shouldFail) throw new Error('send failed');
+    });
+
+    const { rerender } = render(
+      <I18nProvider defaultLocale="en">
+        <Composer
+          models={MODELS}
+          onSend={onSend}
+          composerState={COMPOSER_STATE}
+          sessionKey="ses-recall-1"
+        />
+      </I18nProvider>,
+    );
+
+    const textarea = screen.getByTestId('composer-textarea') as HTMLTextAreaElement;
+
+    // 1. No sent history yet: ArrowUp does not fill or cycle ghost suggestions
+    expect(screen.getByTestId('composer-ghost-text')).toHaveTextContent('Run tests and summarize');
+    fireEvent.keyDown(textarea, { key: 'ArrowUp' });
+    expect(textarea.value).toBe('');
+    expect(screen.getByTestId('composer-ghost-text')).toHaveTextContent('Run tests and summarize');
+
+    // ArrowDown still cycles ghost suggestions
+    fireEvent.keyDown(textarea, { key: 'ArrowDown' });
+    expect(screen.getByTestId('composer-ghost-text')).toHaveTextContent('Check git diff');
+
+    // 2. Failed send must NOT be recorded into recall history
+    shouldFail = true;
+    fireEvent.change(textarea, { target: { value: 'Failed draft' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    await waitFor(() => {
+      expect(textarea.value).toBe('Failed draft');
+    });
+    fireEvent.change(textarea, { target: { value: '' } });
+    fireEvent.keyDown(textarea, { key: 'ArrowUp' });
+    expect(textarea.value).toBe('');
+
+    // 3. Successful send -> ArrowUp recalls it and places caret at the end
+    shouldFail = false;
+    fireEvent.change(textarea, { target: { value: 'First sent message\nsecond line' } });
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    await waitFor(() => {
+      expect(onSend).toHaveBeenLastCalledWith('First sent message\nsecond line', MODELS[0].id);
+    });
+    expect(textarea.value).toBe('');
+
+    fireEvent.keyDown(textarea, { key: 'ArrowUp' });
+    expect(textarea.value).toBe('First sent message\nsecond line');
+    expect(textarea.selectionStart).toBe('First sent message\nsecond line'.length);
+    expect(textarea.selectionEnd).toBe('First sent message\nsecond line'.length);
+
+    // 4. Non-empty textarea: ArrowUp does not overwrite current draft
+    fireEvent.change(textarea, { target: { value: 'Editing new text' } });
+    fireEvent.keyDown(textarea, { key: 'ArrowUp' });
+    expect(textarea.value).toBe('Editing new text');
+
+    // 5. Modifier keys and IME composition do not trigger recall
+    fireEvent.change(textarea, { target: { value: '' } });
+    fireEvent.keyDown(textarea, { key: 'ArrowUp', shiftKey: true });
+    expect(textarea.value).toBe('');
+
+    fireEvent.compositionStart(textarea);
+    fireEvent.keyDown(textarea, { key: 'ArrowUp' });
+    expect(textarea.value).toBe('');
+    fireEvent.compositionEnd(textarea);
+
+    // 6. Disabling arrowUpRecallLastSent falls back ArrowUp to cycling ghost suggestions
+    rerender(
+      <I18nProvider defaultLocale="en">
+        <Composer
+          models={MODELS}
+          onSend={onSend}
+          composerState={{
+            ...COMPOSER_STATE,
+            settings: { ...COMPOSER_STATE.settings, arrowUpRecallLastSent: false },
+          }}
+          sessionKey="ses-recall-1"
+        />
+      </I18nProvider>,
+    );
+    const ghostBeforeFallbackUp = screen.getByTestId('composer-ghost-text').textContent;
+    fireEvent.keyDown(textarea, { key: 'ArrowUp' });
+    expect(textarea.value).toBe('');
+    expect(screen.getByTestId('composer-ghost-text').textContent).not.toBe(ghostBeforeFallbackUp);
+
+    // 7. Re-enabling + switching to a session with server history (lastSentMessage) recalls that session's last message
+    rerender(
+      <I18nProvider defaultLocale="en">
+        <Composer
+          models={MODELS}
+          onSend={onSend}
+          composerState={{
+            ...COMPOSER_STATE,
+            settings: { ...COMPOSER_STATE.settings, arrowUpRecallLastSent: true },
+          }}
+          sessionKey="ses-recall-2"
+          lastSentMessage="Recovered from reloaded session"
+        />
+      </I18nProvider>,
+    );
+    fireEvent.keyDown(textarea, { key: 'ArrowUp' });
+    expect(textarea.value).toBe('Recovered from reloaded session');
+    expect(textarea.selectionStart).toBe('Recovered from reloaded session'.length);
   });
 });

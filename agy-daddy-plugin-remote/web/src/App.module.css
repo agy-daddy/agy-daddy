@@ -98,7 +98,7 @@
 
 .toast {
   position: fixed;
-  top: calc(env(safe-area-inset-top, 0px) + 84px);
+  top: calc(env(safe-area-inset-top, 0px) + 92px);
   left: 50%;
   transform: translateX(-50%);
   padding: 7px 14px;
@@ -154,6 +154,87 @@
   flex-wrap: wrap;
   font-size: 13px;
   color: var(--ag-secondary);
+}
+
+.bootSkeletonWrap {
+  padding: 18px 14px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: agFade 180ms var(--ag-ease-out);
+}
+
+.bootStatusRow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ag-secondary);
+}
+
+.bootSpinner {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid var(--ag-border);
+  border-top-color: var(--ag-primary);
+  animation: agSpin 0.75s linear infinite;
+  flex-shrink: 0;
+}
+
+.bootSkeletonCard {
+  padding: 14px;
+  border-radius: var(--ag-r-md);
+  border: 1px solid var(--ag-border-sub);
+  background: var(--ag-card);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.bootSkeletonLine {
+  height: 11px;
+  border-radius: 6px;
+  background: var(--ag-border-sub);
+  animation: agPulse 1.4s ease-in-out infinite;
+}
+
+.bootErrorCard {
+  margin: 18px 14px 8px;
+  padding: 18px 16px;
+  border-radius: var(--ag-r-lg);
+  border: 1px solid var(--ag-border);
+  background: var(--ag-card);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: center;
+  animation: agFade 180ms var(--ag-ease-out);
+}
+
+.bootErrorActions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+@keyframes agSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes agPulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.95;
+  }
 }
 
 @supports (corner-shape: superellipse(1.25)) {

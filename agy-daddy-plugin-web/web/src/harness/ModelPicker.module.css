@@ -35,20 +35,33 @@
 }
 
 .triggerText {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
 }
 
+.triggerOrchPrefix {
+  color: var(--text-primary);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
 .triggerPrimary {
   color: var(--text-primary);
   font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .triggerSecondary {
   color: var(--text-muted);
   font-weight: 400;
+  flex-shrink: 0;
 }
 
 .triggerCaret {

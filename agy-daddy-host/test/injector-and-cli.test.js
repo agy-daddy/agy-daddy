@@ -450,6 +450,7 @@ test('CdpInjector 全员 Isolated World 端到端（真实 dist/host-renderer.js
 
           const sessionId = ctx.hostDom.getSessionId();
           const hasComposer = Boolean(ctx.hostDom.getComposer());
+          const openNativeRes = await ctx.hostDom.openNativeSettings('models', { waitMs: 30 });
 
           globalThis.__ISO_INSPECT__ = () => ({
             surfaceMounts,
@@ -471,6 +472,7 @@ test('CdpInjector 全员 Isolated World 端到端（真实 dist/host-renderer.js
               initCfg,
               sessionId,
               hasComposer,
+              openNativeRes,
               hasAppConfig: typeof __APP_CONFIG__ !== 'undefined',
               hasHostGlobal: typeof __AGYDaddyHost !== 'undefined'
             }]
@@ -529,6 +531,9 @@ test('CdpInjector 全员 Isolated World 端到端（真实 dist/host-renderer.js
     assert.deepEqual(report1.last.initCfg, { tag: 'init' });
     assert.equal(report1.last.sessionId, '11111111-2222-3333-4444-555555555555');
     assert.equal(report1.last.hasComposer, true);
+    assert.equal(report1.last.openNativeRes?.ok, false);
+    assert.equal(report1.last.openNativeRes?.section, 'models');
+    assert.equal(report1.last.openNativeRes?.error, 'NATIVE_SETTINGS_NOT_FOUND');
     assert.equal(report1.last.hasAppConfig, false);
     assert.equal(report1.last.hasHostGlobal, false);
 

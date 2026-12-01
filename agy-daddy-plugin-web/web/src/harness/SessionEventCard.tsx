@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { humanizeEnum, useI18n, type I18nKey } from '../i18n';
 import type {
+  AnswerQuestionItem,
   AskQuestionPayload,
   CheckpointPayload,
   CodeActionPayload,
@@ -33,6 +34,98 @@ export interface SessionEventCardProps {
   searchCaseSensitive?: boolean;
   onInspectFile?: (filePath: string) => void;
   onReviewDiff?: (filePath?: string) => void;
+  onApproveStep?: (
+    seq: number,
+    decision: 'allow' | 'deny',
+    payload?: Record<string, unknown>,
+  ) => Promise<void> | void;
+  onAnswerQuestion?: (
+    seq: number,
+    answers: AnswerQuestionItem[],
+    payload?: { cancelled?: boolean },
+  ) => Promise<void> | void;
+}
+
+interface NormalizedQuestionOption {
+  id: string;
+  label: string;
+}
+
+interface NormalizedQuestionEntry {
+  index: number;
+  header?: string;
+  question: string;
+  isMultiSelect: boolean;
+  options: NormalizedQuestionOption[];
+}
+
+function pickNonEmptyString(...candidates: unknown[]): string | null {
+  for (const c of candidates) {
+    if (typeof c === 'string' && c.trim().length > 0) {
+      return c;
+    }
+  }
+  return null;
+}
+
+function extractAskQuestionList(p: AskQuestionPayload): unknown[] {
+  const rawObj = p as Record<string, unknown>;
+  const reqInt =
+    rawObj.requestedInteraction && typeof rawObj.requestedInteraction === 'object'
+      ? (rawObj.requestedInteraction as Record<string, unknown>)
+      : null;
+  const nestedInt =
+    reqInt?.interaction && typeof reqInt.interaction === 'object'
+      ? (reqInt.interaction as Record<string, unknown>)
+      : null;
+  const askFromNested =
+    nestedInt?.askQuestion && typeof nestedInt.askQuestion === 'object'
+      ? (nestedInt.askQuestion as Record<string, unknown>)
+      : null;
+  const askFromReq =
+    reqInt?.askQuestion && typeof reqInt.askQuestion === 'object'
+      ? (reqInt.askQuestion as Record<string, unknown>)
+      : null;
+  if (Array.isArray(askFromNested?.questions) && askFromNested.questions.length > 0) {
+    return askFromNested.questions;
+  }
+  if (Array.isArray(askFromReq?.questions) && askFromReq.questions.length > 0) {
+    return askFromReq.questions;
+  }
+  return Array.isArray(p.questions) ? p.questions : [];
+}
+
+function normalizeQuestionEntries(rawQuestions: unknown[]): NormalizedQuestionEntry[] {
+  return rawQuestions.map((q, idx) => {
+    if (typeof q === 'string') {
+      return { index: idx, question: q, isMultiSelect: false, options: [] };
+    }
+    if (q && typeof q === 'object') {
+      const obj = q as Record<string, unknown>;
+      const header = typeof obj.header === 'string' && obj.header.trim() ? obj.header.trim() : undefined;
+      const text =
+        pickNonEmptyString(obj.question, obj.prompt, obj.text) ||
+        formatJson(obj);
+      const isMultiSelect = Boolean(obj.isMultiSelect ?? obj.is_multi_select ?? obj.multiSelect);
+      const rawOptions = Array.isArray(obj.options) ? obj.options : [];
+      const options: NormalizedQuestionOption[] = rawOptions.map((opt, optIdx) => {
+        if (typeof opt === 'string') {
+          return { id: opt, label: opt };
+        }
+        if (opt && typeof opt === 'object') {
+          const o = opt as Record<string, unknown>;
+          const label =
+            pickNonEmptyString(o.label, o.text, o.id, o.value) || `Option ${optIdx + 1}`;
+          const id =
+            pickNonEmptyString(o.id, o.value, o.label, o.text) || String(optIdx);
+          return { id, label };
+        }
+        return { id: String(optIdx), label: String(opt) };
+      });
+      return { index: idx, header, question: text, isMultiSelect, options };
+    }
+    return { index: idx, question: String(q), isMultiSelect: false, options: [] };
+  });
 }
 
 function escapeRegExp(str: string): string {
@@ -227,6 +320,8 @@ export const SessionEventCard = React.memo(function SessionEventCard({
   searchCaseSensitive = false,
   onInspectFile,
   onReviewDiff,
+  onApproveStep,
+  onAnswerQuestion,
 }: SessionEventCardProps) {
   const { t } = useI18n();
   const [thinkingOpen, setThinkingOpen] = useState<boolean>(() =>
@@ -234,7 +329,12 @@ export const SessionEventCard = React.memo(function SessionEventCard({
       ? thinkingExpandOverride
       : defaultThinkingExpanded,
   );
+  const [systemExpanded, setSystemExpanded] = useState<boolean>(false);
   const [copiedMsg, setCopiedMsg] = useState(false);
+  const [interactionSubmitting, setInteractionSubmitting] = useState(false);
+  const [interactionError, setInteractionError] = useState<string | null>(null);
+  const [selectedOptionsByQ, setSelectedOptionsByQ] = useState<Record<number, string[]>>({});
+  const [writeInByQ, setWriteInByQ] = useState<Record<number, string>>({});
 
   useEffect(() => {
     if (thinkingExpandOverride !== null && thinkingExpandOverride !== undefined) {
@@ -251,13 +351,17 @@ export const SessionEventCard = React.memo(function SessionEventCard({
   const hl = (val: string) => highlightText(val, highlightRegex, markClassName);
 
   useEffect(() => {
-    if (searchMatchState !== 'active' || !highlightRegex || event.kind !== 'thinking_and_text') {
+    if (searchMatchState !== 'active' || !highlightRegex) {
       return;
     }
-    const p = event.payload as PlannerResponsePayload;
-    const thinking = typeof p.thinking === 'string' ? p.thinking : '';
-    if (thinking && new RegExp(highlightRegex.source, highlightRegex.flags).test(thinking)) {
-      setThinkingOpen(true);
+    if (event.kind === 'thinking_and_text') {
+      const p = event.payload as PlannerResponsePayload;
+      const thinking = typeof p.thinking === 'string' ? p.thinking : '';
+      if (thinking && new RegExp(highlightRegex.source, highlightRegex.flags).test(thinking)) {
+        setThinkingOpen(true);
+      }
+    } else if (event.kind === 'system') {
+      setSystemExpanded(true);
     }
   }, [searchMatchState, highlightRegex, event.kind, event.payload]);
 
@@ -646,12 +750,146 @@ export const SessionEventCard = React.memo(function SessionEventCard({
 
       case 'ask_question': {
         const p = event.payload as AskQuestionPayload;
-        const questions = Array.isArray(p.questions) ? p.questions : [];
+        const questions = extractAskQuestionList(p);
         const completed = Array.isArray(p.completedInteractions) ? p.completedInteractions : [];
+        const normalizedQuestions = normalizeQuestionEntries(questions);
+        const canAnswerInteractive =
+          (isPending || (event.status === 'running' && completed.length === 0)) &&
+          Boolean(onAnswerQuestion) &&
+          normalizedQuestions.length > 0;
+
+        const toggleOption = (qIdx: number, optId: string, multi: boolean) => {
+          setInteractionError(null);
+          setSelectedOptionsByQ((prev) => {
+            const cur = prev[qIdx] || [];
+            if (multi) {
+              const exists = cur.includes(optId);
+              return {
+                ...prev,
+                [qIdx]: exists ? cur.filter((id) => id !== optId) : [...cur, optId],
+              };
+            }
+            return { ...prev, [qIdx]: cur[0] === optId ? [] : [optId] };
+          });
+        };
+
+        const handleSubmitAnswers = async (cancelled = false) => {
+          if (!onAnswerQuestion || interactionSubmitting) return;
+          if (!cancelled) {
+            const hasAny = normalizedQuestions.some((q) => {
+              const sel = selectedOptionsByQ[q.index] || [];
+              const custom = (writeInByQ[q.index] || '').trim();
+              return sel.length > 0 || custom.length > 0;
+            });
+            if (!hasAny) {
+              setInteractionError(t('question.emptySelection'));
+              return;
+            }
+          }
+          const answers: AnswerQuestionItem[] = normalizedQuestions.map((q) => ({
+            index: q.index,
+            question: q.question,
+            isMultiSelect: q.isMultiSelect,
+            selectedOptionIds: cancelled ? [] : selectedOptionsByQ[q.index] || [],
+            writeInResponse: cancelled ? '' : (writeInByQ[q.index] || '').trim(),
+            skipped: cancelled,
+          }));
+          setInteractionSubmitting(true);
+          setInteractionError(null);
+          try {
+            await onAnswerQuestion(event.seq, answers, { cancelled });
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            setInteractionError(t('question.failed', { error: msg }));
+          } finally {
+            setInteractionSubmitting(false);
+          }
+        };
+
         return (
           <>
-            {questions.length > 0 && (
-              <div className={styles.subList}>{questions.map(renderQuestionItem)}</div>
+            {canAnswerInteractive ? (
+              <div className={styles.questionForm} data-testid="ask-question-form">
+                {normalizedQuestions.map((q) => {
+                  const selectedIds = selectedOptionsByQ[q.index] || [];
+                  const writeIn = writeInByQ[q.index] || '';
+                  return (
+                    <div key={q.index} className={styles.subItem}>
+                      {q.header && <div className={styles.subItemTitle}>{q.header}</div>}
+                      <div className={styles.prose}>{q.question}</div>
+                      {q.options.length > 0 && (
+                        <>
+                          <div className={styles.questionHint}>
+                            {q.isMultiSelect ? t('question.multiHint') : t('question.singleHint')}
+                          </div>
+                          <div className={styles.questionOptionGrid}>
+                            {q.options.map((opt) => {
+                              const active = selectedIds.includes(opt.id);
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  className={`${styles.questionOptionBtn} ${active ? styles.questionOptionBtnActive : ''}`}
+                                  onClick={() => toggleOption(q.index, opt.id, q.isMultiSelect)}
+                                  disabled={interactionSubmitting}
+                                  aria-pressed={active}
+                                  data-testid={`ask-question-opt-${q.index}-${opt.id}`}
+                                >
+                                  <span className={styles.questionOptionCheck} aria-hidden="true">
+                                    {active ? (q.isMultiSelect ? '☑' : '●') : (q.isMultiSelect ? '☐' : '○')}
+                                  </span>
+                                  <span>{opt.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </>
+                      )}
+                      <input
+                        type="text"
+                        className={styles.questionWriteIn}
+                        value={writeIn}
+                        onChange={(ev) => {
+                          setInteractionError(null);
+                          setWriteInByQ((prev) => ({ ...prev, [q.index]: ev.target.value }));
+                        }}
+                        placeholder={t('question.writeInPlaceholder')}
+                        disabled={interactionSubmitting}
+                        data-testid={`ask-question-writein-${q.index}`}
+                      />
+                    </div>
+                  );
+                })}
+                {interactionError && (
+                  <div className={styles.interactionError} role="alert" data-testid="ask-question-error">
+                    {interactionError}
+                  </div>
+                )}
+                <div className={styles.interactionActions}>
+                  <button
+                    type="button"
+                    className={styles.approvePrimaryBtn}
+                    onClick={() => void handleSubmitAnswers(false)}
+                    disabled={interactionSubmitting}
+                    data-testid="ask-question-submit-btn"
+                  >
+                    {interactionSubmitting ? t('question.submitting') : t('question.submit')}
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.approveSecondaryBtn}
+                    onClick={() => void handleSubmitAnswers(true)}
+                    disabled={interactionSubmitting}
+                    data-testid="ask-question-cancel-btn"
+                  >
+                    {t('question.cancel')}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              questions.length > 0 && (
+                <div className={styles.subList}>{questions.map(renderQuestionItem)}</div>
+              )
             )}
             {completed.length > 0 && (
               <div>
@@ -739,18 +977,53 @@ export const SessionEventCard = React.memo(function SessionEventCard({
 
       case 'system': {
         const p = event.payload as SystemMessagePayload;
+        const msgText = typeof p.message === 'string' ? p.message : '';
+        const hasRenderInfo = p.renderInfo !== null && p.renderInfo !== undefined;
+        const isHookType =
+          typeof p.eventType === 'string' && /(?:^|[_-])hook(?:[_-]|$)/i.test(p.eventType);
+        const shouldCollapseByDefault =
+          isHookType || hasRenderInfo || msgText.includes('\n') || msgText.length > 140;
+        if (!shouldCollapseByDefault) {
+          return (
+            <>
+              {p.eventType && (
+                <div className={styles.metaRow}>
+                  <span className={styles.chip}>{p.eventType}</span>
+                </div>
+              )}
+              {msgText && <div className={styles.prose}>{hl(msgText)}</div>}
+            </>
+          );
+        }
+        const firstLine = msgText.split(/\r?\n/).find((ln) => ln.trim())?.trim() || '';
+        const preview = firstLine.length > 90 ? `${firstLine.slice(0, 90)}…` : firstLine;
         return (
-          <>
-            {p.eventType && (
-              <div className={styles.metaRow}>
-                <span className={styles.chip}>{p.eventType}</span>
+          <div className={styles.thinkingBox} data-testid="system-message-collapsible">
+            <button
+              type="button"
+              className={styles.thinkingToggle}
+              aria-expanded={systemExpanded}
+              onClick={() => setSystemExpanded((prev) => !prev)}
+              data-testid="system-message-toggle"
+            >
+              <span className={styles.thinkingChevron}>{systemExpanded ? '▾' : '▸'}</span>
+              {p.eventType && <span className={styles.chip}>{p.eventType}</span>}
+              {!systemExpanded && preview && (
+                <span className={styles.thinkingDur}>{hl(preview)}</span>
+              )}
+              <span className={styles.thinkingActionHint}>
+                {systemExpanded ? t('stream.thinkingHide') : t('stream.thinkingShow')}
+              </span>
+            </button>
+            {systemExpanded && (
+              <div className={styles.thinkingContent} data-testid="system-message-content">
+                {msgText && <div className={styles.prose}>{hl(msgText)}</div>}
+                {hasRenderInfo && (
+                  <pre className={styles.codeBlock}>{hl(formatJson(p.renderInfo))}</pre>
+                )}
               </div>
             )}
-            {p.message && <div className={styles.prose}>{hl(p.message)}</div>}
-            {p.renderInfo !== null && p.renderInfo !== undefined && (
-              <pre className={styles.codeBlock}>{hl(formatJson(p.renderInfo))}</pre>
-            )}
-          </>
+          </div>
         );
       }
 
@@ -815,7 +1088,86 @@ export const SessionEventCard = React.memo(function SessionEventCard({
         {renderStatusNode(event.kind !== 'error')}
       </header>
 
-      {isPending && (
+      {isPending && event.kind !== 'ask_question' && onApproveStep ? (
+        <div
+          className={styles.pendingNotice}
+          role="region"
+          aria-label={t('event.status.pending')}
+          data-testid="pending-approval-bar"
+        >
+          <div className={styles.pendingBarHead}>
+            <span className={styles.pendingNoticeTitle}>{t('event.status.pending')}</span>
+            <span className={styles.pendingBarHint}>{t('approval.hint')}</span>
+          </div>
+          {interactionError && (
+            <div className={styles.interactionError} role="alert" data-testid="approval-step-error">
+              {interactionError}
+            </div>
+          )}
+          <div className={styles.interactionActions}>
+            <button
+              type="button"
+              className={styles.approvePrimaryBtn}
+              disabled={interactionSubmitting}
+              data-testid="approve-step-allow-btn"
+              onClick={async () => {
+                setInteractionSubmitting(true);
+                setInteractionError(null);
+                try {
+                  await onApproveStep(event.seq, 'allow');
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : String(err);
+                  setInteractionError(t('approval.failed', { error: msg }));
+                } finally {
+                  setInteractionSubmitting(false);
+                }
+              }}
+            >
+              {interactionSubmitting ? t('approval.submitting') : t('approval.allow')}
+            </button>
+            <button
+              type="button"
+              className={styles.approveSecondaryBtn}
+              disabled={interactionSubmitting}
+              data-testid="approve-step-allow-always-btn"
+              onClick={async () => {
+                setInteractionSubmitting(true);
+                setInteractionError(null);
+                try {
+                  await onApproveStep(event.seq, 'allow', { scope: 'PERMISSION_SCOPE_SESSION' });
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : String(err);
+                  setInteractionError(t('approval.failed', { error: msg }));
+                } finally {
+                  setInteractionSubmitting(false);
+                }
+              }}
+            >
+              {t('approval.allowAlways')}
+            </button>
+            <button
+              type="button"
+              className={styles.approveDangerBtn}
+              disabled={interactionSubmitting}
+              data-testid="approve-step-deny-btn"
+              onClick={async () => {
+                setInteractionSubmitting(true);
+                setInteractionError(null);
+                try {
+                  await onApproveStep(event.seq, 'deny');
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : String(err);
+                  setInteractionError(t('approval.failed', { error: msg }));
+                } finally {
+                  setInteractionSubmitting(false);
+                }
+              }}
+            >
+              {t('approval.deny')}
+            </button>
+          </div>
+        </div>
+      ) : isPending && !(event.kind === 'ask_question' && onAnswerQuestion) ? (
         <div
           className={styles.pendingNotice}
           role="status"
@@ -824,7 +1176,7 @@ export const SessionEventCard = React.memo(function SessionEventCard({
           <span className={styles.pendingNoticeTitle}>{t('event.status.pending')}</span>
           <span>{t('stream.pendingReadOnly')}</span>
         </div>
-      )}
+      ) : null}
 
       <div className={styles.body}>{renderBody()}</div>
     </article>

@@ -324,6 +324,7 @@ describe('HUB-338 Stage 4C PWA Collapse Sync, Worktree Subgroups & PTY Isolation
     const onCreateSession = vi.fn(async () => {});
     const onMutateWorktree = vi.fn(async () => true);
     const onSetLeft = vi.fn();
+    const onClose = vi.fn();
 
     const wtMain = makeWorktree({
       worktreeId: 'wt_main',
@@ -389,7 +390,8 @@ describe('HUB-338 Stage 4C PWA Collapse Sync, Worktree Subgroups & PTY Isolation
                   sessions: [sWt],
                   activeSessionId: 's-wt',
                   onCreateSession,
-                  onMutateWorktree
+                  onMutateWorktree,
+                  onClose
                 })}
               />
             }
@@ -412,18 +414,19 @@ describe('HUB-338 Stage 4C PWA Collapse Sync, Worktree Subgroups & PTY Isolation
     expect(screen.getByText('Locked')).toBeTruthy();
     expect(screen.getByText('Missing')).toBeTruthy();
     expect(screen.getByTestId('wt-missing-hint-wt_miss')).toBeTruthy();
-    expect((screen.getByTestId('wt-new-session-wt_miss') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByTestId('wt-new-session-wt_miss')).toBeNull();
+    expect(screen.queryByTestId('wt-new-session-wt_det')).toBeNull();
 
-    // Clicking '+' on detached worktree locks new session to wt_det
-    fireEvent.click(screen.getByTestId('wt-new-session-wt_det'));
-    expect(screen.getByTestId('new-session-wt-chip')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('confirm-create-session-btn'));
+    // Clicking '+' on project directly creates session on default main worktree without confirmation step
+    fireEvent.click(screen.getByTestId('project-new-session-p-multi'));
+    expect(screen.queryByTestId('confirm-create-session-btn')).toBeNull();
     await waitFor(() =>
-      expect(onCreateSession).toHaveBeenCalledWith(undefined, 'file:///ws/repo-det', {
-        worktreePath: '/ws/repo-det',
+      expect(onCreateSession).toHaveBeenCalledWith(undefined, 'file:///ws/repo', {
+        worktreePath: '/ws/repo',
         projectId: 'p-multi'
       })
     );
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
 
     // Locked worktree disables Remove Worktree in ActionSheet
     fireEvent.click(screen.getByTestId('wt-more-wt_det'));
@@ -709,12 +712,12 @@ describe('HUB-338 Stage 4C PWA Collapse Sync, Worktree Subgroups & PTY Isolation
     const cssPath = candidates.find((p) => fsMod!.existsSync(p));
     expect(cssPath).toBeTruthy();
     const leftDrawerCss = fsMod!.readFileSync(cssPath!, 'utf8');
-    const groupPillBlock = leftDrawerCss.match(/\.groupPill\s*\{([^}]*)\}/)?.[1] ?? '';
-    expect(groupPillBlock).toMatch(/\bmin-width:\s*44px\s*;/);
-    expect(groupPillBlock).toMatch(/\bmin-height:\s*44px\s*;/);
-    expect(groupPillBlock).toMatch(/\bjustify-content:\s*center\s*;/);
+    const filterOptionBlock = leftDrawerCss.match(/\.filterOption\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(filterOptionBlock).toMatch(/\bmin-width:\s*44px\s*;/);
+    expect(filterOptionBlock).toMatch(/\bmin-height:\s*44px\s*;/);
+    expect(filterOptionBlock).toMatch(/\bjustify-content:\s*center\s*;/);
 
-    const { container } = render(
+    render(
       <I18nProvider locale="en">
         <ThemeProvider>
           <LeftDrawer {...makeLeftDrawerProps()} />
@@ -722,12 +725,14 @@ describe('HUB-338 Stage 4C PWA Collapse Sync, Worktree Subgroups & PTY Isolation
       </I18nProvider>
     );
 
-    const groupBar = container.querySelector('[role="group"][aria-label="Filter by host group"]');
+    fireEvent.click(screen.getByTestId('left-filter-more-btn'));
+    const filterMenu = screen.getByTestId('left-filter-menu');
+    const groupBar = filterMenu.querySelector('[role="group"][aria-label="Filter by host group"]');
     expect(groupBar).toBeTruthy();
     const pills = Array.from(groupBar?.querySelectorAll('button') ?? []);
     expect(pills.length).toBeGreaterThanOrEqual(2);
     for (const pill of pills) {
-      expect(pill.classList.contains(leftDrawerStyles.groupPill)).toBe(true);
+      expect(pill.classList.contains(leftDrawerStyles.filterOption)).toBe(true);
     }
   });
 });

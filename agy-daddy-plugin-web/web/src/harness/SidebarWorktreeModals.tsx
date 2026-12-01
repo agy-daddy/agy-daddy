@@ -215,11 +215,12 @@ export function RemoveWorktreeConfirmModal({
 }: RemoveWorktreeConfirmModalProps) {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const branchText =
-    worktree.branch ||
-    (worktree.detached
-      ? t('worktree.detachedAt', { sha: worktree.headShort || worktree.head.slice(0, 7) || 'HEAD' })
-      : worktree.displayLabel);
+  const branchText = worktree.bare
+    ? t('worktree.bareTag')
+    : worktree.branch ||
+      (worktree.detached
+        ? t('worktree.detachedAt', { sha: worktree.headShort || worktree.head.slice(0, 7) || 'HEAD' })
+        : worktree.displayLabel);
 
   const handleConfirm = async () => {
     if (submitting) return;

@@ -80,13 +80,25 @@ describe('Token persistence, URL scrubbing, and reload reconnect', () => {
   });
 
   it('extractTokenAndScrubUrl falls back to cached token when URL has no token', () => {
-    saveToken('tok_cached_123');
-    window.history.replaceState(null, '', '/?enter=1&session=s1');
-    const state = extractTokenAndScrubUrl();
-    expect(state.token).toBe('tok_cached_123');
-    expect(state.enteredFromLanding).toBe(true);
-    expect(state.sessionId).toBe('s1');
-    expect(window.location.search).toBe('?enter=1&session=s1');
+    const manifestLink = document.createElement('link');
+    manifestLink.setAttribute('rel', 'manifest');
+    manifestLink.setAttribute('href', '/manifest.webmanifest');
+    document.head.appendChild(manifestLink);
+    try {
+      saveToken('tok_cached_123');
+      expect(manifestLink.getAttribute('href')).toBe('/manifest.webmanifest?t=tok_cached_123');
+      window.history.replaceState(null, '', '/?enter=1&session=s1');
+      const state = extractTokenAndScrubUrl();
+      expect(state.token).toBe('tok_cached_123');
+      expect(state.enteredFromLanding).toBe(true);
+      expect(state.sessionId).toBe('s1');
+      expect(window.location.search).toBe('?enter=1&session=s1');
+      expect(manifestLink.getAttribute('href')).toBe('/manifest.webmanifest?t=tok_cached_123');
+      clearSavedToken();
+      expect(manifestLink.getAttribute('href')).toBe('/manifest.webmanifest');
+    } finally {
+      manifestLink.remove();
+    }
   });
 
   it('RemoteStoreController.init auto-connects with cached token, preserves token on transient network error, and surfaces authError on 401', async () => {

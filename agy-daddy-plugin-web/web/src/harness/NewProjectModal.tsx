@@ -300,6 +300,8 @@ export function NewProjectModal({
   const [localCreateDir, setLocalCreateDir] = useState(false);
   const [submittingLocal, setSubmittingLocal] = useState(false);
   const pathDebounceRef = useRef<number | null>(null);
+  const localNameInputRef = useRef<HTMLInputElement | null>(null);
+  const ghRepoInputRef = useRef<HTMLInputElement | null>(null);
 
   // Preflight state
   const [preflight, setPreflight] = useState<RemotePreflightResponse | null>(null);
@@ -356,7 +358,7 @@ export function NewProjectModal({
   useEffect(() => {
     if (!open) return undefined;
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape' && activeJob?.status !== 'running') {
+      if (ev.key === 'Escape' && !ev.isComposing && activeJob?.status !== 'running') {
         ev.stopPropagation();
         onClose();
       }
@@ -364,6 +366,15 @@ export function NewProjectModal({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, activeJob?.status, onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (activeTab === 'local') {
+      localNameInputRef.current?.focus();
+    } else if (activeTab === 'github') {
+      ghRepoInputRef.current?.focus();
+    }
+  }, [open, activeTab]);
 
   const loadPreflight = useCallback(async (provider: 'all' | 'github' | 'gdrive') => {
     if (!canAdminWorkspace || typeof apiClient.getRemotePreflight !== 'function') return;
@@ -690,6 +701,14 @@ export function NewProjectModal({
         aria-modal="true"
         aria-labelledby={titleId}
         data-testid="new-project-modal"
+        onKeyDown={(ev) => {
+          ev.stopPropagation();
+          if (ev.key === 'Escape' && !ev.nativeEvent.isComposing && !isRunningJob) {
+            ev.preventDefault();
+            onClose();
+          }
+        }}
+        onKeyUp={(ev) => ev.stopPropagation()}
       >
         <div className={styles.header}>
           <h3 id={titleId} className={styles.title}>
@@ -805,10 +824,12 @@ export function NewProjectModal({
                 <label className={styles.field}>
                   <span className={styles.fieldLabel}>{t('newProject.nameLabel')}</span>
                   <input
+                    ref={localNameInputRef}
                     type="text"
                     className={styles.input}
                     placeholder={t('newProject.namePlaceholder')}
                     value={localName}
+                    autoFocus
                     disabled={!canAdminWorkspace || submittingLocal}
                     data-testid="local-project-name-input"
                     onChange={(e) => {
@@ -951,10 +972,12 @@ export function NewProjectModal({
                     <label className={styles.field}>
                       <span className={styles.fieldLabel}>{t('newProject.ghRepoSpecLabel')}</span>
                       <input
+                        ref={ghRepoInputRef}
                         type="text"
                         className={styles.input}
                         placeholder={t('newProject.ghRepoSpecPlaceholder')}
                         value={ghRepoSpec}
+                        autoFocus
                         disabled={isRunningJob}
                         data-testid="gh-repo-spec-input"
                         onChange={(e) => {

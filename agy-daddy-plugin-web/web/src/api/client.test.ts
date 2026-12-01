@@ -18,6 +18,8 @@ import {
   reorderOrg,
   resolveApiUrl,
   sendTerminalInput,
+  clearSessionConfirmToken,
+  getSessionConfirmToken,
   setConfirmWriteHandler,
   startRemoteProjectJob,
   stopBackgroundTask,
@@ -31,10 +33,12 @@ describe('apiRequest Cloudflare write confirmation gate', () => {
   beforeEach(() => {
     fetchMock.mockReset();
     vi.stubGlobal('fetch', fetchMock);
+    clearSessionConfirmToken();
     setConfirmWriteHandler(null);
   });
 
   afterEach(() => {
+    clearSessionConfirmToken();
     setConfirmWriteHandler(null);
     vi.unstubAllGlobals();
   });
@@ -397,5 +401,43 @@ describe('apiRequest Cloudflare write confirmation gate', () => {
       '/api/v1/tasks?sessionId=sess-1&project=%2Fwork%2Frepo',
       expect.any(Object),
     );
+  });
+
+  it('prompts only once per browser session when server issues sessionConfirmToken and reuses it across distinct write routes', async () => {
+    const expiresAt = Date.now() + 60 * 60 * 1000;
+    const handler = vi.fn().mockResolvedValue(true);
+    setConfirmWriteHandler(handler);
+
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ok: false,
+            error: 'CONFIRMATION_REQUIRED',
+            channel: 'cloudflare',
+            action: 'POST /api/v1/sessions',
+            confirmToken: 'tok-action-1',
+            sessionConfirmToken: 'tok-session-browser',
+            sessionConfirmExpiresAt: expiresAt,
+          }),
+          { status: 403 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true, cascadeId: 'c-1' }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), { status: 200 }),
+      );
+
+    await apiRequest('/api/v1/sessions', { method: 'POST', body: { title: 'first' } });
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(getSessionConfirmToken()).toBe('tok-session-browser');
+
+    await apiRequest('/api/v1/sessions/c-1/archive', { method: 'POST', body: { archived: true } });
+    expect(handler).toHaveBeenCalledTimes(1);
+
+    const thirdCallHeaders = (fetchMock.mock.calls[2]?.[1] as RequestInit)?.headers as Record<string, string>;
+    expect(thirdCallHeaders['X-Agy-Confirm']).toBe('tok-session-browser');
   });
 });

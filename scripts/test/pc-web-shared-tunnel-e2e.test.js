@@ -153,10 +153,40 @@ test('E2E: remote + web shared Cloudflare tunnel (/pc proxy), unified token rota
     assert.match(pcSetCookie, /Secure/);
     const pcCookie = pcSetCookie.split(';')[0];
 
-    // 4. Mobile PWA at / still serves landing page while /pc/ serves built PC Web HTML + relative assets
-    const mobileRoot = await httpRequest(`${remoteBase}/?t=${sharedToken}`, { headers: cfHeaders });
+    // 4. Unified entry UA-based routing on Cloudflare & Loopback: Desktop UA -> /pc/, Mobile UA -> Mobile PWA/landing
+    const desktopUa = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36';
+    const iphoneUa = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Version/17.4 Mobile/15E148 Safari/604.1';
+
+    const desktopCfEntry = await httpRequest(`${remoteBase}/?t=${sharedToken}&session=sess-e2e`, {
+      headers: { ...cfHeaders, 'User-Agent': desktopUa }
+    });
+    assert.equal(desktopCfEntry.status, 302);
+    assert.equal(desktopCfEntry.headers.location, `/pc/?token=${sharedToken}&session=sess-e2e`);
+
+    const desktopLocalEntry = await httpRequest(`${remoteBase}/?t=${sharedToken}`, {
+      headers: { 'User-Agent': desktopUa }
+    });
+    assert.equal(desktopLocalEntry.status, 302);
+    assert.equal(desktopLocalEntry.headers.location, `/pc/?token=${sharedToken}`);
+
+    const desktopLocalLogin = await httpRequest(`${remoteBase}${desktopLocalEntry.headers.location}`, {
+      headers: { 'User-Agent': desktopUa }
+    });
+    assert.equal(desktopLocalLogin.status, 302);
+    assert.equal(desktopLocalLogin.headers.location, '/pc/');
+    const desktopLocalCookie = String(desktopLocalLogin.headers['set-cookie'] || '').split(';')[0];
+    const desktopLocalStatus = await httpRequest(`${remoteBase}/pc/api/v1/web/status`, {
+      headers: { Cookie: desktopLocalCookie, 'User-Agent': desktopUa }
+    });
+    assert.equal(desktopLocalStatus.status, 200);
+    assert.equal(desktopLocalStatus.json.channel, 'loopback');
+
+    const mobileRoot = await httpRequest(`${remoteBase}/?t=${sharedToken}`, {
+      headers: { ...cfHeaders, 'User-Agent': iphoneUa }
+    });
     assert.equal(mobileRoot.status, 200);
     assert.match(mobileRoot.text, /id="agy-tunnel-landing"/);
+    assert.equal(mobileRoot.text.includes(quickHost), false);
 
     const pcHtml = await httpRequest(`${remoteBase}/pc/`, { headers: { ...cfHeaders, Cookie: pcCookie } });
     assert.equal(pcHtml.status, 200);

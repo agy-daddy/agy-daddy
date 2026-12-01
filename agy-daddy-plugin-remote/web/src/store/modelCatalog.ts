@@ -1320,16 +1320,6 @@ export function resolveUnifiedModelName(
   return catalog[0]?.label || '';
 }
 
-function shortenFamilyName(family: string): string {
-  const clean = family.trim();
-  if (!clean) return '';
-  const claudeMatch = clean.match(/^Claude\s+(.+)$/i);
-  if (claudeMatch) return claudeMatch[1].trim();
-  const geminiMatch = clean.match(/^Gemini\s+(.+)$/i);
-  if (geminiMatch) return geminiMatch[1].trim();
-  return clean;
-}
-
 /**
  * Formats any model ID / ModelOption / unified label into a consistent compact badge
  * for TopBar and Composer triggers.
@@ -1378,12 +1368,12 @@ export function formatCompactModelBadge(
     }
 
     const tierMeta = finalTier ? getTierMeta(finalTier) : null;
-    const tag = tierMeta ? `${masterName} · ${tierMeta.shortTag}` : masterName;
+    const tag = tierMeta ? `${masterName} ${tierMeta.shortTag}` : masterName;
     return {
       name: '编排模型',
       shortName: '编排',
       tag,
-      full: `编排 · ${tag}`,
+      full: `编排 ${tag}`,
       isOrchestrator: true,
       thinkingLevel: finalTier,
       orchestratorVariant: masterName
@@ -1410,13 +1400,13 @@ export function formatCompactModelBadge(
         : '';
     const fallbackVariant = (resolved.orchestratorVariant || '标准').trim();
     const tag = rawMaster
-      ? (tierMeta ? `${rawMaster} · ${tierMeta.shortTag}` : rawMaster)
+      ? (tierMeta ? `${rawMaster} ${tierMeta.shortTag}` : rawMaster)
       : (tierMeta ? tierMeta.label : fallbackVariant);
     return {
       name: '编排模型',
       shortName: '编排',
       tag,
-      full: `编排 · ${tag}`,
+      full: `编排 ${tag}`,
       isOrchestrator: true,
       thinkingLevel: resolved.thinkingLevel,
       orchestratorVariant: resolved.orchestratorVariant || rawMaster || fallbackVariant
@@ -1426,8 +1416,8 @@ export function formatCompactModelBadge(
   const tierMeta = resolved.thinkingLevel ? getTierMeta(resolved.thinkingLevel, resolved.thinkingLabel) : null;
   const tag = tierMeta ? tierMeta.label : '';
   const name = resolved.family || resolved.label;
-  const shortName = shortenFamilyName(name);
-  const full = tag ? `${name} · ${tag}` : name;
+  const shortName = name;
+  const full = tag ? `${name} (${tag})` : name;
 
   return {
     name,

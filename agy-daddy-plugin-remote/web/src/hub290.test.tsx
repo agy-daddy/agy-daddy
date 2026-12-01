@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LeftDrawer } from './drawers/LeftDrawer';
+import leftDrawerStyles from './drawers/LeftDrawer.module.css';
 import {
   buildOrderedIdsAfterDrop,
   partitionAndOrderItems,
@@ -410,7 +411,8 @@ describe('HUB-290 S4-2 Drawer Org, Drag-Sort, Archive/Delete & NewProject', () =
       const sections = Array.from(container.querySelectorAll('section[data-group-id]'));
       expect(sections.map((el) => el.getAttribute('data-group-id'))).toEqual(['g-pin', 'g-norm']);
 
-      // Long-press unselected normal group pill for 450ms -> opens ActionSheet directly without selecting filter
+      // Long-press unselected normal group pill inside More filter menu -> opens ActionSheet directly without selecting filter
+      fireEvent.click(screen.getByTestId('left-filter-more-btn'));
       const pill = screen.getByTestId('group-pill-g-norm');
       fireEvent.touchStart(pill, makeTouchInit(50, 50));
       await vi.advanceTimersByTimeAsync(460);
@@ -579,15 +581,26 @@ describe('HUB-290 S4-2 Drawer Org, Drag-Sort, Archive/Delete & NewProject', () =
       expect(document.documentElement.dataset.agyDragging).toBeUndefined();
       fireEvent(window, new TouchEvent('touchend', makeTouchInit(100, 132)));
 
-      // 2) Hold 350ms with <8px displacement -> arms drag + vibrates
+      // 2) Hold 350ms with <8px displacement -> arms drag + vibrates + applies pickup bounce & shadow lift
       fireEvent.touchStart(projHeader, makeTouchInit(100, 120));
       await vi.advanceTimersByTimeAsync(360);
       expect(document.documentElement.dataset.agyDragging).toBe('1');
       expect(vibSpy).toHaveBeenCalledWith(15);
+      expect(pinnedProjEl.getAttribute('data-drag-armed')).toBe('1');
+      expect(pinnedProjEl.classList.contains(leftDrawerStyles.rowArmed)).toBe(true);
 
-      // 3) Activate drag (dist >= 6px) and verify SwipeDrawerShell ignores horizontal swipe while dragging
+      // Holding past 450ms or receiving touch contextmenu must NOT pop up ActionSheet or cancel drag
+      await vi.advanceTimersByTimeAsync(200);
+      fireEvent.contextMenu(projHeader);
+      expect(screen.queryByTestId('left-action-sheet')).toBeNull();
+      expect(pinnedProjEl.getAttribute('data-drag-armed')).toBe('1');
+
+      // 3) Activate drag (dist >= 6px) -> shows ghost pill, transitions source row, and blocks SwipeDrawerShell
       fireEvent(window, new TouchEvent('touchmove', makeTouchInit(100, 128)));
       await vi.advanceTimersByTimeAsync(20);
+      expect(pinnedProjEl.getAttribute('data-drag-armed')).toBeNull();
+      expect(pinnedProjEl.classList.contains(leftDrawerStyles.rowDraggingGhostSource)).toBe(true);
+      expect(container.querySelector(`.${leftDrawerStyles.dragGhostPill}`)).toBeTruthy();
       const shell = container.firstElementChild as HTMLElement;
       fireEvent.touchStart(shell, makeTouchInit(250, 120));
       fireEvent.touchMove(shell, makeTouchInit(50, 120));
@@ -612,6 +625,42 @@ describe('HUB-290 S4-2 Drawer Org, Drag-Sort, Archive/Delete & NewProject', () =
       fireEvent.touchEnd(shell, makeTouchInit(50, 120));
       expect(onSetLeft).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(150);
+    });
+
+    it('renders create-group/project header, single project new-session button, no grip handles, filter menu, and direct row pointer drag', async () => {
+      const props = baseProps();
+      const { container } = render(
+        <I18nProvider locale="en">
+          <ThemeProvider>
+            <LeftDrawer {...props} />
+          </ThemeProvider>
+        </I18nProvider>
+      );
+
+      // Header has Create Group & Create Project, no top New Session, and zero grip icons
+      expect(screen.getByTestId('left-new-group-btn')).toBeTruthy();
+      expect(screen.getByTestId('left-new-project-btn')).toBeTruthy();
+      expect(screen.queryByTestId('left-new-session-btn')).toBeNull();
+      expect(container.querySelectorAll('[data-drag-handle="1"]')).toHaveLength(0);
+
+      // Direct project '+' click creates session without intermediate confirmation sheet and closes drawer
+      fireEvent.click(screen.getByTestId('project-new-session-p1'));
+      expect(screen.queryByTestId('confirm-create-session-btn')).toBeNull();
+      await waitFor(() =>
+        expect(props.onCreateSession).toHaveBeenCalledWith(undefined, 'file:///ws/p1', { projectId: 'p1' })
+      );
+      expect(props.onClose).toHaveBeenCalled();
+
+      // Search right-side More filter menu preserves status & group filtering + reset
+      expect(screen.queryAllByTestId('session-more-s1').length).toBeGreaterThan(0);
+      fireEvent.click(screen.getByTestId('left-filter-more-btn'));
+      expect(screen.getByTestId('left-filter-menu')).toBeTruthy();
+      fireEvent.click(screen.getByTestId('filter-status-running'));
+      expect(screen.queryAllByTestId('session-more-s1')).toHaveLength(0);
+      fireEvent.click(screen.getByTestId('left-filter-more-btn'));
+      fireEvent.click(screen.getByTestId('left-filter-reset-btn'));
+      expect(screen.queryAllByTestId('session-more-s1').length).toBeGreaterThan(0);
+      expect(screen.getByTestId('left-filter-more-btn').getAttribute('data-open')).not.toBe('1');
     });
   });
 
@@ -849,6 +898,7 @@ describe('HUB-290 S4-2 Drawer Org, Drag-Sort, Archive/Delete & NewProject', () =
       // Existing icons rendered on group header, group filter pill, and project card
       expect(screen.getByTestId('group-icon-g1').querySelector('[data-entity-icon="preset:layers"]')).toBeTruthy();
       expect(screen.getByTestId('project-icon-p1')).toHaveTextContent('🚀');
+      fireEvent.click(screen.getByTestId('left-filter-more-btn'));
       expect(screen.getByTestId('group-pill-g1').querySelector('[data-entity-icon="preset:layers"]')).toBeTruthy();
 
       // Open project action sheet -> Set icon -> select preset

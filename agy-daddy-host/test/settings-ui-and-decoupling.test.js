@@ -3922,3 +3922,105 @@ test('插件详情页与插件市场返回栏作为 .ag-sv-body 直接子节点�
     await host.dispose();
   }
 });
+
+test('hostDom.openNativeSettings 打开原生设置并直达「模型配置 / Models」页面（含中英文与退出 Agy-Daddy 视图）', async () => {
+  const { loadAnchorsRegistry, buildResolvedAnchorsMap } = require('../src/core/anchors');
+  const resolvedAnchors = buildResolvedAnchorsMap(loadAnchorsRegistry(), '2.34.0');
+  const doc = createMockDocument();
+
+  let modalMounted = false;
+  let modelsClicked = 0;
+
+  const openBtn = createMockElement('button', doc);
+  openBtn.setAttribute('data-testid', 'settings-button');
+  openBtn.textContent = '设置';
+  doc.body.appendChild(openBtn);
+
+  const modalWrap = createMockElement('div', doc);
+  modalWrap.className = 'relative w-full h-full flex flex-col overflow-hidden';
+
+  const splitRow = createMockElement('div', doc);
+  splitRow.className = 'flex-1 min-h-0 w-full relative flex';
+
+  const sidebar = createMockElement('div', doc);
+  sidebar.setAttribute('data-testid', 'settings-sidebar');
+  const scrollList = createMockElement('div', doc);
+  scrollList.className = 'flex-1 flex flex-col gap-1 py-3 overflow-y-auto';
+
+  const generalBtn = createMockElement('button', doc);
+  generalBtn.setAttribute('data-testid', 'settings-nav-item-General');
+  generalBtn.textContent = 'General';
+  scrollList.appendChild(generalBtn);
+
+  const modelsBtn = createMockElement('button', doc);
+  modelsBtn.setAttribute('data-testid', 'settings-nav-item-Models');
+  modelsBtn.textContent = '模型配置';
+  modelsBtn.addEventListener('click', () => { modelsClicked += 1; });
+  scrollList.appendChild(modelsBtn);
+  sidebar.appendChild(scrollList);
+
+  const content = createMockElement('div', doc);
+  content.className = 'flex-1 overflow-auto';
+  content.textContent = 'Native Settings Content';
+
+  splitRow.appendChild(sidebar);
+  splitRow.appendChild(content);
+  modalWrap.appendChild(splitRow);
+
+  openBtn.addEventListener('click', () => {
+    if (!modalMounted) {
+      modalMounted = true;
+      doc.body.appendChild(modalWrap);
+    }
+  });
+
+  const host = createHostRuntime({
+    document: doc,
+    window: { location: { href: 'https://127.0.0.1:51410/' } },
+    anchorsRegistry: resolvedAnchors
+  });
+
+  try {
+    let pluginHostDom = null;
+    await host.mountPlugin('demo.shortcut', {
+      mount(ctx) {
+        pluginHostDom = ctx.hostDom;
+      }
+    });
+    assert.ok(pluginHostDom && typeof pluginHostDom.openNativeSettings === 'function');
+
+    // 1. 原生设置未打开 -> 点击 settings-button 并在出现后自动点击 Models 导航项
+    const res1 = await pluginHostDom.openNativeSettings('models');
+    assert.equal(res1.ok, true);
+    assert.equal(res1.opened, true);
+    assert.equal(res1.section, 'models');
+    assert.equal(res1.matchedNav, true);
+    assert.equal(modalMounted, true);
+    assert.equal(modelsClicked, 1);
+
+    // 2. 先切入 Agy-Daddy 原生设置标签，再调用 openNativeSettings('models') 应切回原生视图并点中 Models
+    await host.openSettings({ tab: 'plugins' });
+    assert.equal(content.style.display, 'none');
+    const res2 = await pluginHostDom.openNativeSettings('models');
+    assert.equal(res2.ok, true);
+    assert.equal(res2.matchedNav, true);
+    assert.equal(modelsClicked, 2);
+    assert.notEqual(content.style.display, 'none');
+
+    // 3. 移除 data-testid，模拟多语言（俄语/繁中/日文/data-agy-orig-text）场景仍可准确匹配
+    modelsBtn.removeAttribute('data-testid');
+    for (const label of ['Модели', '模型組態', 'モデルと使用量', 'Modèles']) {
+      modelsBtn.textContent = label;
+      const r = await pluginHostDom.openNativeSettings('models');
+      assert.equal(r.ok, true, `Failed for ${label}`);
+      assert.equal(r.matchedNav, true, `Failed nav match for ${label}`);
+    }
+    modelsBtn.textContent = '任意译文';
+    modelsBtn.setAttribute('data-agy-orig-text', 'Models');
+    const resOrig = await pluginHostDom.openNativeSettings('models');
+    assert.equal(resOrig.ok, true);
+    assert.equal(resOrig.matchedNav, true);
+  } finally {
+    await host.dispose();
+  }
+});

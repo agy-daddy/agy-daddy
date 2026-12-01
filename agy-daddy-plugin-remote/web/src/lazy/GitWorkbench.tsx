@@ -143,13 +143,13 @@ export default function GitWorkbench({
       <div className={styles.scroll}>
         <div style={{ marginBottom: 12 }}>
           <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ag-muted)', marginBottom: 6 }}>
-            Worktrees ({worktrees.length})
+            {t('git.worktreesTitle', { count: worktrees.length })}
           </div>
           <div className={styles.list}>
             {worktrees.map((wt) => (
               <div key={wt.path} className={styles.itemBtn}>
                 <span className={styles.mono}>
-                  {wt.branch || wt.head || 'detached'} · {wt.path}
+                  {wt.branch || wt.head || t('git.detached')} · {wt.path}
                 </span>
                 {wt.isCurrent && <span className="ag-chip">{t('git.current')}</span>}
               </div>

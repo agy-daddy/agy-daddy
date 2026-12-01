@@ -9,6 +9,9 @@
   align-items: flex-end;
   justify-content: center;
   opacity: var(--sheet-backdrop-progress, 1);
+}
+
+.backdrop[data-entering="1"] {
   animation: bsFadeIn var(--ag-drawer-duration, 200ms) var(--ag-ease-out);
 }
 
@@ -38,6 +41,9 @@
   transform: translate3d(0, var(--sheet-drag-y, 0px), 0);
   transition: transform var(--ag-drawer-duration, 200ms) var(--ag-ease-drawer);
   will-change: transform;
+}
+
+.sheet[data-entering="1"] {
   animation: bsSlideUp var(--ag-drawer-duration, 200ms) var(--ag-ease-drawer);
 }
 

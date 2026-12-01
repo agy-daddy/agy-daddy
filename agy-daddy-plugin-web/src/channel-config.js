@@ -30,6 +30,9 @@ const EXTERNAL_BIND_CHANNEL_KEYS = Object.freeze(['lan', 'tailscale', 'bonjour']
 const PERMISSION_LEVELS = Object.freeze(['L0', 'L1', 'L2']);
 const PERMISSION_RANK = Object.freeze({ L0: 0, L1: 1, L2: 2 });
 const DEFAULT_CONFIRM_TTL_MS = 60 * 1000;
+const SESSION_CONFIRM_ACTION = 'CLOUDFLARE_WRITE_SESSION';
+const SESSION_CONFIRM_TTL_MS = 12 * 60 * 60 * 1000;
+const MAX_SESSION_CONFIRM_TTL_MS = 24 * 60 * 60 * 1000;
 
 const BIND_HOST_MODES = Object.freeze(['auto', 'loopback', 'lan']);
 const LOOPBACK_BIND_HOST = '127.0.0.1';
@@ -125,17 +128,17 @@ function isTrustedProxyRequest(req, cfg = {}) {
     .trim()
     .toLowerCase();
   const fromLoopback = !remoteIp || isLoopbackHostname(remoteIp);
-  if (!fromLoopback) return { trusted: false, hasProxyHeader: false, prefix: '' };
+  if (!fromLoopback) return { trusted: false, hasProxyHeader: false, prefix: '', channel: 'external' };
 
   const hasProxyHeader = Object.keys(headers).some((k) => k.toLowerCase().startsWith('x-agy-proxy-'));
-  if (!hasProxyHeader) return { trusted: false, hasProxyHeader: false, prefix: '' };
+  if (!hasProxyHeader) return { trusted: false, hasProxyHeader: false, prefix: '', channel: 'external' };
 
   const proxySecret = String(cfg.proxySecret || '');
   const providedSecret = String(headers['x-agy-proxy-secret'] || '');
   const proxyChannel = String(headers['x-agy-proxy-channel'] || '').trim().toLowerCase();
-  const trusted = Boolean(proxySecret) && safeTokenEqual(providedSecret, proxySecret) && proxyChannel === 'cloudflare';
+  const trusted = Boolean(proxySecret) && safeTokenEqual(providedSecret, proxySecret) && CHANNEL_KEYS.includes(proxyChannel);
   const prefix = trusted && headers['x-agy-proxy-prefix'] === '/pc' ? '/pc' : '';
-  return { trusted, hasProxyHeader: true, prefix };
+  return { trusted, hasProxyHeader: true, prefix, channel: trusted ? proxyChannel : 'external' };
 }
 
 function classifyRequestChannel(req, cfg = {}) {
@@ -157,7 +160,7 @@ function classifyRequestChannel(req, cfg = {}) {
   if (fromLoopback) {
     const proxyCheck = isTrustedProxyRequest(req, cfg);
     if (proxyCheck.hasProxyHeader) {
-      return proxyCheck.trusted ? 'cloudflare' : 'external';
+      return proxyCheck.trusted ? proxyCheck.channel : 'external';
     }
     if (
       headers['cf-ray'] ||
@@ -432,19 +435,25 @@ function safeTokenEqual(provided, expected) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-function createConfirmToken(secret, { action = '', ttlMs = DEFAULT_CONFIRM_TTL_MS, now = Date.now() } = {}) {
+function createConfirmToken(secret, { action = '', ttlMs, scope = 'action', now = Date.now() } = {}) {
   const key = String(secret || '');
   if (!key) throw new Error('CONFIRM_SECRET_REQUIRED');
-  const parsedTtl = Number.isFinite(Number(ttlMs)) ? Math.floor(Number(ttlMs)) : DEFAULT_CONFIRM_TTL_MS;
-  const boundedTtl = Math.max(1000, Math.min(5 * 60 * 1000, parsedTtl));
+  const isSessionScope = scope === 'session' || String(action || '') === SESSION_CONFIRM_ACTION;
+  const fallbackTtl = isSessionScope ? SESSION_CONFIRM_TTL_MS : DEFAULT_CONFIRM_TTL_MS;
+  const maxTtl = isSessionScope ? MAX_SESSION_CONFIRM_TTL_MS : 5 * 60 * 1000;
+  const parsedTtl = Number.isFinite(Number(ttlMs)) ? Math.floor(Number(ttlMs)) : fallbackTtl;
+  const boundedTtl = Math.max(1000, Math.min(maxTtl, parsedTtl));
   const exp = Math.floor(Number(now)) + boundedTtl;
   const nonce = crypto.randomBytes(8).toString('hex');
-  const payloadB64 = Buffer.from(JSON.stringify({ exp, nonce, act: String(action || '') }), 'utf8').toString('base64url');
+  const payloadObj = isSessionScope
+    ? { exp, nonce, act: SESSION_CONFIRM_ACTION, scope: 'session' }
+    : { exp, nonce, act: String(action || '') };
+  const payloadB64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
   const sig = crypto.createHmac('sha256', key).update(payloadB64).digest('base64url');
   return `${payloadB64}.${sig}`;
 }
 
-function verifyConfirmToken(token, secret, { action = '', now = Date.now() } = {}) {
+function verifyConfirmToken(token, secret, { action = '', allowSession = false, now = Date.now() } = {}) {
   if (typeof token !== 'string' || typeof secret !== 'string' || !token || !secret) return false;
   const parts = token.trim().split('.');
   if (parts.length !== 2 || !parts[0] || !parts[1]) return false;
@@ -459,6 +468,13 @@ function verifyConfirmToken(token, secret, { action = '', now = Date.now() } = {
   }
   if (!payload || typeof payload !== 'object' || !Number.isFinite(Number(payload.exp))) return false;
   if (Number(now) > Number(payload.exp)) return false;
+  if (
+    allowSession === true &&
+    payload.scope === 'session' &&
+    String(payload.act || '') === SESSION_CONFIRM_ACTION
+  ) {
+    return true;
+  }
   if (action && String(payload.act || '') !== String(action)) return false;
   return true;
 }
@@ -482,6 +498,8 @@ module.exports = {
   PERMISSION_LEVELS,
   PERMISSION_RANK,
   DEFAULT_CONFIRM_TTL_MS,
+  SESSION_CONFIRM_ACTION,
+  SESSION_CONFIRM_TTL_MS,
   BIND_HOST_MODES,
   LOOPBACK_BIND_HOST,
   WILDCARD_BIND_HOST,

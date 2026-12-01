@@ -192,7 +192,9 @@ test('插件契约：isolated 世界、统一 Popover 包壳与自带样式、�
     assert.ok(bodyEl.querySelector('[data-remote-write-switch="true"]'));
     assert.ok(bodyEl.querySelector('.ag-qr-box'));
     assert.match(bodyEl.querySelector('.ag-qr-box').innerHTML, /<svg/);
-    assert.ok(bodyEl.querySelector('[data-remote-url-input="true"]'));
+    assert.equal(bodyEl.querySelector('[data-remote-url-input="true"]'), null, 'URL input should be hidden in popover');
+    assert.ok(bodyEl.querySelector('[data-remote-entry-card="true"]'));
+    assert.ok(bodyEl.querySelector('[data-remote-entry-open="true"]'));
     assert.ok(bodyEl.querySelector('[data-remote-copy-url="true"]'));
     assert.equal(bodyEl.querySelector('[data-remote-channel]'), null, 'Channel toggles should live in settings, not popover');
     assert.equal(bodyEl.querySelector('[data-remote-rotate-token]'), null, 'Rotate token action should live in settings, not popover');
@@ -310,7 +312,7 @@ test('插件契约：isolated 世界、统一 Popover 包壳与自带样式、�
     assert.ok(cfPair.primaryUrl.startsWith('https://ag.example.com/?t='));
     assert.ok(await waitUntil(() => shadow.querySelector('[data-unit-id="remote"]')?.textContent.trim() === 'Cloudflare'));
     assert.ok(await waitUntil(() => bodyEl.querySelector('[data-remote-primary-channel]')?.textContent === 'Cloudflare'));
-    assert.ok(await waitUntil(() => String(bodyEl.querySelector('[data-remote-url-input="true"]')?.value || '').startsWith('https://ag.example.com/?t=')));
+    assert.equal(bodyEl.querySelector('[data-remote-url-input="true"]'), null);
 
     // 声明式命令执行：remote.rotate-token、remote.status 与 remote.kick-devices
     const rotatedCmd = await harness.executeCommand('remote.rotate-token');
@@ -510,10 +512,11 @@ test('PC Web 工作台入口卡片：未启动提示、上线同步、安全边�
     const panelEl = shadow.querySelector('[data-agy-popover="agy-daddy.remote:remote-panel"]');
     const bodyEl = panelEl.querySelector('[data-agy-slot="popover:agy-daddy.remote:remote-panel"]');
 
-    // 1. Offline state (no web-harness service)
-    assert.ok(bodyEl.querySelector('[data-remote-pcweb-card="true"]'));
+    // 1. Offline state (no web-harness service) — unified entry card shows offline PC Web status without separate PC Web card
+    assert.ok(bodyEl.querySelector('[data-remote-entry-card="true"]'));
+    assert.equal(bodyEl.querySelector('[data-remote-pcweb-card="true"]'), null);
     assert.equal(bodyEl.querySelector('[data-remote-pcweb-status]')?.getAttribute('data-remote-pcweb-status'), 'offline');
-    assert.equal(bodyEl.querySelector('[data-remote-pcweb-status]')?.textContent, '未启动');
+    assert.equal(bodyEl.querySelector('[data-remote-pcweb-status]')?.textContent, '仅手机端');
     assert.ok(bodyEl.querySelector('[data-remote-pcweb-hint="true"]'));
     assert.equal(bodyEl.querySelector('[data-remote-pcweb-open="true"]'), null);
 
@@ -556,10 +559,11 @@ test('PC Web 工作台入口卡片：未启动提示、上线同步、安全边�
     unitBtn.click();
 
     assert.ok(await waitUntil(() => bodyEl.querySelector('[data-remote-pcweb-status]')?.getAttribute('data-remote-pcweb-status') === 'running'));
-    assert.equal(bodyEl.querySelector('[data-remote-pcweb-status]')?.textContent, '运行中');
-    assert.equal(bodyEl.querySelector('[data-remote-pcweb-url-input="true"]')?.value, 'http://127.0.0.1:18766/?token=pcweb_secret_tok');
-    assert.ok(bodyEl.querySelector('[data-remote-pcweb-open="true"]'));
-    assert.ok(bodyEl.querySelector('[data-remote-pcweb-copy="true"]'));
+    assert.equal(bodyEl.querySelector('[data-remote-pcweb-status]')?.textContent, 'PC + 手机');
+    assert.equal(bodyEl.querySelector('[data-remote-pcweb-url-input="true"]'), null);
+    assert.equal(bodyEl.querySelector('[data-remote-url-input="true"]'), null);
+    assert.ok(bodyEl.querySelector('[data-remote-entry-open="true"]'));
+    assert.ok(bodyEl.querySelector('[data-remote-copy-url="true"]'));
 
     const remoteSvc = harness.bus.getServiceProxy('remote');
     const pcStatusRes = await remoteSvc.getPcWebStatus();

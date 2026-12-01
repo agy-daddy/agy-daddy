@@ -101,6 +101,40 @@ test('声明式设置 schema（含可选 actions）与值校验', () => {
   };
   assert.equal(validateSettingsSchema(schema).ok, true);
 
+  const sliderPreviewSchema = {
+    version: 1,
+    fields: [
+      {
+        key: 'fontSize',
+        type: 'number',
+        control: 'slider',
+        min: 11,
+        max: 18,
+        step: 1,
+        default: 13,
+        preview: {
+          kind: 'typography-list',
+          title: { 'zh-CN': '预览', en: 'Preview' },
+          items: [
+            { role: 'group', label: 'Group', meta: '2' },
+            { role: 'session', label: 'Session', active: true }
+          ]
+        }
+      }
+    ]
+  };
+  assert.equal(validateSettingsSchema(sliderPreviewSchema).ok, true);
+
+  const badSliderPreview = validateSettingsSchema({
+    fields: [
+      { key: 's1', type: 'number', control: 'slider', default: 13 },
+      { key: 's2', type: 'number', control: 'invalid-ctrl', default: 13 },
+      { key: 's3', type: 'number', step: 0, preview: { kind: 'unknown', items: [] } }
+    ]
+  });
+  assert.equal(badSliderPreview.ok, false);
+  assert.ok(badSliderPreview.errors.length >= 4);
+
   const badActions = validateSettingsSchema({
     fields: [],
     actions: [

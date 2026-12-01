@@ -29,11 +29,12 @@ const WEB_RELEVANT_PLUGIN_POLICY = Object.freeze({
     fields: Object.freeze([
       'showQuickBar',
       'ghostSuggest',
+      'arrowUpRecallLastSent',
       'autoCompact',
       'autoCompactThresholdTokens',
       'quickPrompts'
     ]),
-    reason: 'Web composer quick prompt bar and compact threshold'
+    reason: 'Web composer quick prompt bar, arrow-up recall and compact threshold'
   }),
   'agy-daddy.zh-cn': Object.freeze({
     mode: 'fields',
@@ -55,6 +56,10 @@ const WEB_RELEVANT_PLUGIN_POLICY = Object.freeze({
   'agy-daddy.pet': Object.freeze({
     mode: 'all',
     reason: 'Desktop & PC-Web companion pet, themes, and session watch filters'
+  }),
+  'agy-daddy.customizations': Object.freeze({
+    mode: 'all',
+    reason: 'Skills, Rules, Workflows, MCP and Hooks management in Web Admin'
   })
 });
 
@@ -1043,22 +1048,146 @@ function createHostProxy({ host, commands } = {}) {
     };
   }
 
-  async function fetchTopbarPanel(name) {
+  async function enrichQuotaSlot(slot) {
+    let settings = {};
+    try {
+      const res = await getPluginSettings('agy-daddy.quota', { scope: 'all' });
+      if (isPlainObject(res?.values)) {
+        settings = res.values;
+      }
+    } catch {
+      // Soft-degrade when quota plugin settings are unavailable
+    }
+    const validModes = ['off', '5h', 'weekly', 'both'];
+    let topbarCountdownMode = validModes.includes(settings.topbarCountdownMode)
+      ? settings.topbarCountdownMode
+      : null;
+    if (!topbarCountdownMode) {
+      topbarCountdownMode = settings.showCountdownInTopbar === false ? 'off' : 'both';
+    }
+    const quotaDisplayMode = settings.quotaDisplayMode === 'used' ? 'used' : 'remaining';
+    const capsuleColorRules = Array.isArray(settings.capsuleColorRules)
+      ? settings.capsuleColorRules.map((v) => String(v))
+      : ['any:remaining<=15:#ef4444', 'any:remaining<=35:#f59e0b'];
+    return {
+      ...slot,
+      settings: {
+        ...(isPlainObject(slot.settings) ? slot.settings : {}),
+        quotaDisplayMode,
+        topbarCountdownMode,
+        capsuleColorRules
+      }
+    };
+  }
+
+  async function enrichUsageSlot(slot) {
+    const baseData = isPlainObject(slot?.data) ? { ...slot.data } : {};
+    if (!baseData.heatmap && host?.services && typeof host.services.call === 'function') {
+      try {
+        const hmRes = await host.services.call('usage', 'getHeatmap', [], { optional: true });
+        const hmVal = hmRes && hmRes.ok === true && 'value' in hmRes
+          ? hmRes.value
+          : (isPlainObject(hmRes) && hmRes.unavailable !== true ? hmRes : null);
+        if (isPlainObject(hmVal) && Array.isArray(hmVal.days)) {
+          baseData.heatmap = hmVal;
+        }
+      } catch {
+        // Soft-degrade when heatmap is unavailable
+      }
+    }
+    let settings = {};
+    try {
+      const res = await getPluginSettings('agy-daddy.usage', { scope: 'all' });
+      if (isPlainObject(res?.values)) {
+        settings = res.values;
+      }
+    } catch {
+      // Soft-degrade
+    }
+    return {
+      ...slot,
+      data: baseData,
+      settings: {
+        ...(isPlainObject(slot.settings) ? slot.settings : {}),
+        ...(isPlainObject(settings) ? settings : {})
+      }
+    };
+  }
+
+  async function enrichTopbarSlot(name, slot) {
+    if (name === 'context') return await enrichContextSlot(slot);
+    if (name === 'quota') return await enrichQuotaSlot(slot);
+    if (name === 'usage') return await enrichUsageSlot(slot);
+    return slot;
+  }
+
+  function buildScopedEmptyContextData(baseData, cascadeId = null) {
+    const src = isPlainObject(baseData) ? baseData : {};
+    return {
+      ok: true,
+      hasSession: Boolean(cascadeId),
+      cascadeId: cascadeId || null,
+      status: 'idle',
+      used: null,
+      budget: null,
+      percent: null,
+      remainPercent: null,
+      cacheHitRate: null,
+      speed: null,
+      cacheCliffRisk: 'none',
+      cacheDropDetected: false,
+      stepsCount: 0,
+      alerts: [],
+      displayLocation: src.displayLocation,
+      showSpeed: src.showSpeed,
+      showCost: src.showCost,
+      compactPolicy: src.compactPolicy
+    };
+  }
+
+  async function fetchTopbarPanel(name, options = {}) {
     if (name === 'context' && typeof host?.services?.has === 'function' && host.services.has('context') === false) {
       return { available: false };
     }
+    const targetCascadeId =
+      name === 'context' && typeof options?.cascadeId === 'string' && options.cascadeId.trim()
+        ? options.cascadeId.trim()
+        : '';
+    const isNewChat = name === 'context' && options?.isNewChat === true && !targetCascadeId;
+    const callArgs =
+      name === 'context' && (targetCascadeId || isNewChat)
+        ? [{ ...(targetCascadeId ? { cascadeId: targetCascadeId } : { isNewChat: true }), isolated: true }]
+        : [];
     const serviceMethods = name === 'usage' ? ['getSummary', 'getSnapshot'] : ['getSnapshot'];
     if (host?.services && typeof host.services.call === 'function') {
       for (const methodName of serviceMethods) {
         try {
-          const res = await host.services.call(name, methodName, [], { optional: true });
+          const res = await host.services.call(name, methodName, callArgs, { optional: true });
           if (res && res.ok === true && res.value !== null && res.value !== undefined) {
-            const slot = { available: true, source: 'service', data: res.value };
-            return name === 'context' ? await enrichContextSlot(slot) : slot;
+            let val = res.value;
+            if (name === 'context' && isPlainObject(val)) {
+              const valCid = typeof val.cascadeId === 'string' && val.cascadeId.trim() ? val.cascadeId.trim() : '';
+              if (isNewChat && (valCid || val.hasSession === true)) {
+                val = buildScopedEmptyContextData(val, null);
+              } else if (targetCascadeId && valCid !== targetCascadeId) {
+                val = buildScopedEmptyContextData(val, targetCascadeId);
+              }
+            }
+            const slot = { available: true, source: 'service', data: val };
+            return await enrichTopbarSlot(name, slot);
           }
           if (res && typeof res === 'object' && !('ok' in res) && res.unavailable !== true) {
-            const slot = { available: true, source: 'service', data: res };
-            return name === 'context' ? await enrichContextSlot(slot) : slot;
+            let val = res;
+            if (name === 'context' && isPlainObject(val)) {
+              const valCid = typeof val.cascadeId === 'string' && val.cascadeId.trim() ? val.cascadeId.trim() : '';
+              if (isNewChat && (valCid || val.hasSession === true)) {
+                val = buildScopedEmptyContextData(val, null);
+              } else if (targetCascadeId && valCid !== targetCascadeId) {
+                val = buildScopedEmptyContextData(val, targetCascadeId);
+              }
+            }
+            const slot = { available: true, source: 'service', data: val };
+            return await enrichTopbarSlot(name, slot);
           }
         } catch {
           // Try next candidate method or fall back to bus state snapshots.
@@ -1072,10 +1201,18 @@ function createHostProxy({ host, commands } = {}) {
         : [`state:${name}.snapshot@1`, `state:${name}.status@1`];
       for (const key of candidateKeys) {
         try {
-          const val = unwrapStateEntry(host.state.get(key));
+          let val = unwrapStateEntry(host.state.get(key));
           if (val !== null) {
+            if (name === 'context' && isPlainObject(val)) {
+              const valCid = typeof val.cascadeId === 'string' && val.cascadeId.trim() ? val.cascadeId.trim() : '';
+              if (isNewChat && (valCid || val.hasSession === true)) {
+                val = buildScopedEmptyContextData(val, null);
+              } else if (targetCascadeId && valCid !== targetCascadeId) {
+                val = buildScopedEmptyContextData(val, targetCascadeId);
+              }
+            }
             const slot = { available: true, source: 'state', data: val };
-            return name === 'context' ? await enrichContextSlot(slot) : slot;
+            return await enrichTopbarSlot(name, slot);
           }
         } catch {
           // Ignore individual state lookup errors so other panels still render.
@@ -1086,9 +1223,9 @@ function createHostProxy({ host, commands } = {}) {
     return { available: false };
   }
 
-  async function getTopbar() {
+  async function getTopbar(options = {}) {
     const entries = await Promise.all(
-      TOPBAR_PANELS.map(async (name) => [name, await fetchTopbarPanel(name)])
+      TOPBAR_PANELS.map(async (name) => [name, await fetchTopbarPanel(name, options)])
     );
     return {
       ok: true,
@@ -1205,6 +1342,7 @@ function createHostProxy({ host, commands } = {}) {
 const DEFAULT_COMPOSER_SETTINGS = Object.freeze({
   showQuickBar: true,
   ghostSuggest: true,
+  arrowUpRecallLastSent: true,
   autoAccept: false,
   autoCompact: false,
   autoCompactThresholdTokens: 240000
@@ -1806,9 +1944,81 @@ function localExportMarkdown(events = [], opts = {}) {
     return res?.value ?? res;
   }
 
+  async function callCustomizations(method, body = {}) {
+    if (!host?.services || typeof host.services.call !== 'function') {
+      return { ok: false, statusCode: 503, error: 'CUSTOMIZATIONS_SERVICE_UNAVAILABLE' };
+    }
+    if (typeof host.services.has === 'function' && host.services.has('customizations-node') === false) {
+      return { ok: false, statusCode: 404, error: 'CUSTOMIZATIONS_PLUGIN_NOT_ACTIVE' };
+    }
+    try {
+      const res = await host.services.call('customizations-node', method, [body || {}], { optional: true });
+      if (res && res.unavailable === true) {
+        return { ok: false, statusCode: 404, error: 'CUSTOMIZATIONS_PLUGIN_NOT_ACTIVE' };
+      }
+      if (res && res.ok === true && 'value' in res) {
+        return isPlainObject(res.value) ? { ok: true, ...res.value } : { ok: true, value: res.value };
+      }
+      if (isPlainObject(res)) {
+        return res;
+      }
+      return { ok: false, statusCode: 502, error: 'CUSTOMIZATIONS_INVALID_RESPONSE' };
+    } catch (err) {
+      return {
+        ok: false,
+        statusCode: 500,
+        error: err?.message || String(err)
+      };
+    }
+  }
+
+  async function reloadPlugin(pluginId, opts = {}) {
+    const cleanId = String(pluginId || '').trim();
+    if (!cleanId) {
+      throw createHttpError(400, 'PLUGIN_ID_REQUIRED');
+    }
+    const res = await invokeControl('/host/reload', {
+      pluginId: cleanId,
+      resetCircuit: Boolean(opts?.resetCircuit)
+    });
+    return {
+      ok: res?.ok !== false,
+      ...res,
+      pluginId: cleanId,
+      tokenPreserved: true
+    };
+  }
+
+  async function reloadAllPlugins(opts = {}) {
+    const res = await invokeControl('/host/reload-all', {
+      rebuildRenderer: opts?.rebuildRenderer !== false,
+      resetCircuit: Boolean(opts?.resetCircuit)
+    });
+    return {
+      ok: res?.ok !== false,
+      ...res,
+      tokenPreserved: true
+    };
+  }
+
+  async function restartHost(opts = {}) {
+    const res = await invokeControl('/host/daemon/restart', {
+      rebuildRenderer: opts?.rebuildRenderer !== false,
+      reason: opts?.reason ? String(opts.reason) : 'web-ui'
+    });
+    return {
+      ok: res?.ok !== false,
+      ...res,
+      tokenPreserved: true
+    };
+  }
+
   return {
     getPlugins,
     pluginAction,
+    reloadPlugin,
+    reloadAllPlugins,
+    restartHost,
     getHostSettings,
     setHostSettings,
     getPluginSettings,
@@ -1832,7 +2042,20 @@ function localExportMarkdown(events = [], opts = {}) {
     getArtifactPreviewers,
     renderPluginArtifactPreview,
     getPetState,
-    interactPet
+    interactPet,
+    customizationsScan: (body) => callCustomizations('scan', body),
+    customizationsToggle: (body) => callCustomizations('toggle', body),
+    customizationsBatchToggle: (body) => callCustomizations('batchToggle', body),
+    customizationsInstall: (body) => callCustomizations('install', body),
+    customizationsUninstall: (body) => callCustomizations('uninstall', body),
+    customizationsMigrate: (body) => callCustomizations('migrate', body),
+    customizationsReadContent: (body) => callCustomizations('readContent', body),
+    customizationsMcpPolicy: (body) => callCustomizations('applyMcpPolicy', body),
+    customizationsMcpRead: (body) => callCustomizations('mcpRead', body),
+    customizationsMcpSave: (body) => callCustomizations('mcpSave', body),
+    customizationsMcpBackups: (body) => callCustomizations('listMcpBackups', body),
+    customizationsMcpRollback: (body) => callCustomizations('rollbackMcpConfig', body),
+    customizationsMarketCatalog: (body) => callCustomizations('marketCatalog', body)
   };
 }
 

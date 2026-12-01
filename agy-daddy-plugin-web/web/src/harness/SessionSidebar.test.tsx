@@ -138,9 +138,12 @@ describe('SessionSidebar', () => {
     expect(runningRow).not.toHaveTextContent('12 steps');
     expect(screen.queryByTestId('assign-project-s-running')).not.toBeInTheDocument();
 
+    expect(runningRow).toHaveAttribute('data-running', 'true');
+    expect(runningRow).toHaveAttribute('aria-busy', 'true');
     expect(within(runningRow).getByTestId('session-running-s-running')).toBeInTheDocument();
     expect(within(runningRow).queryByTestId('session-unread-s-running')).not.toBeInTheDocument();
 
+    expect(unreadRow).toHaveAttribute('data-running', 'false');
     expect(within(unreadRow).getByTestId('session-unread-s-unread')).toBeInTheDocument();
     expect(within(unreadRow).queryByTestId('session-running-s-unread')).not.toBeInTheDocument();
     expect(unreadRow).toHaveAttribute('data-active', 'true');
@@ -860,14 +863,16 @@ describe('SessionSidebar v2 org: pinning, archive, permissions, keyboard/menu re
       />,
     );
 
-    const handle = screen.getByTestId('drag-handle-group-g-1');
-    fireEvent.keyDown(handle, { key: ' ' });
+    // Drag handle buttons must be removed; keyboard reorder works directly on the group row
+    expect(document.querySelectorAll('[data-drag-handle="1"]')).toHaveLength(0);
+    const groupToggle = screen.getByTestId('toggle-group-g-1');
+    fireEvent.keyDown(groupToggle, { key: ' ' });
     expect(screen.getByTestId('dnd-aria-live')).toHaveTextContent('Reordering Group One, position 1 of 2');
 
-    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    fireEvent.keyDown(groupToggle, { key: 'ArrowDown' });
     expect(screen.getByTestId('dnd-aria-live')).toHaveTextContent('Moved Group One to position 2 of 2');
 
-    fireEvent.keyDown(handle, { key: ' ' });
+    fireEvent.keyDown(groupToggle, { key: ' ' });
     expect(onReorderOrg).toHaveBeenCalledWith({
       targetType: 'group',
       containerId: '__groups__',
@@ -1379,5 +1384,278 @@ describe('SessionSidebar v2 org: pinning, archive, permissions, keyboard/menu re
       branch: 'feat/new-wt',
       createBranch: true,
     });
+  });
+
+  it('aligns Web sidebar with desktop: removes drag handles, supports archived projects section, copy project name/path, session menu pin, autoSortByLatestReply, and refresh worktrees', () => {
+    const onUpdateProject = vi.fn();
+    const onPinSession = vi.fn();
+    const onRefreshWorktrees = vi.fn();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const projects: ProjectItem[] = [
+      { id: 'p-old', name: 'Old Project', rootPath: '/ws/old', groupId: null, archived: false },
+      { id: 'p-new', name: 'New Project', rootPath: '/ws/new', groupId: null, archived: false },
+      { id: 'p-arch', name: 'Archived Project', rootPath: '/ws/arch', groupId: null, archived: true },
+    ];
+    const sessions: SessionSummary[] = [
+      makeSession({
+        cascadeId: 's-old',
+        title: 'Old Chat',
+        projectId: 'p-old',
+        lastModifiedTime: '2026-11-29T01:00:00Z',
+      }),
+      makeSession({
+        cascadeId: 's-new',
+        title: 'New Chat',
+        projectId: 'p-new',
+        lastModifiedTime: '2026-12-01T10:00:00Z',
+      }),
+    ];
+
+    render(
+      <SessionSidebar
+        sessions={sessions}
+        projects={projects}
+        projectGroups={[]}
+        autoSortByLatestReply={true}
+        onSelectSession={vi.fn()}
+        onCreateSession={vi.fn()}
+        onUpdateProject={onUpdateProject}
+        onPinSession={onPinSession}
+        onRefreshWorktrees={onRefreshWorktrees}
+        onReorderOrg={vi.fn()}
+      />,
+    );
+
+    // 1. Zero drag handle icons rendered anywhere; rows expose direct drag surface
+    expect(document.querySelectorAll('[data-drag-handle="1"]')).toHaveLength(0);
+    expect(screen.getByTestId('toggle-project-p-new')).toHaveAttribute('data-drag-surface', '1');
+
+    // 2. Active project count excludes archived projects & autoSortByLatestReply orders newest project first
+    expect(screen.getByTestId('sidebar-project-count')).toHaveTextContent('2');
+    const activeOrder = Array.from(document.querySelectorAll('[data-dnd-type="project"]')).map((el) =>
+      el.getAttribute('data-dnd-id'),
+    );
+    expect(activeOrder).toEqual(['p-new', 'p-old']);
+
+    // 3. Project ··· menu includes Copy Project Name, Copy Path, and Archive Project
+    fireEvent.click(screen.getByTestId('project-actions-p-new'));
+    fireEvent.click(screen.getByTestId('copy-project-name-p-new'));
+    expect(writeText).toHaveBeenCalledWith('New Project');
+    fireEvent.click(screen.getByTestId('copy-project-path-p-new'));
+    expect(writeText).toHaveBeenCalledWith('/ws/new');
+    fireEvent.click(screen.getByTestId('archive-project-p-new'));
+    expect(onUpdateProject).toHaveBeenCalledWith(
+      'p-new',
+      expect.objectContaining({ archived: true, rootPath: '/ws/new' }),
+    );
+
+    // 4. Collapsible Archived Projects section at bottom expands and allows Restore Project
+    expect(screen.getByTestId('archived-projects-section')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('archived-projects-toggle'));
+    expect(screen.getByTestId('project-item-p-arch')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('project-actions-p-arch'));
+    fireEvent.click(screen.getByTestId('archive-project-p-arch'));
+    expect(onUpdateProject).toHaveBeenCalledWith(
+      'p-arch',
+      expect.objectContaining({ archived: false, rootPath: '/ws/arch' }),
+    );
+
+    // 5. Session ··· menu includes Pin Session action
+    fireEvent.click(screen.getByTestId('session-actions-s-new'));
+    fireEvent.click(screen.getByTestId('menu-pin-session-s-new'));
+    expect(onPinSession).toHaveBeenCalledWith('s-new', true);
+
+    // 6. Filter drawer includes Refresh Worktrees button
+    fireEvent.click(screen.getByTestId('sidebar-filter-toggle'));
+    fireEvent.click(screen.getByTestId('sidebar-refresh-worktrees-btn'));
+    expect(onRefreshWorktrees).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens New Group in an isolated modal dialog supporting auto-focus, Enter submit, and Escape close', async () => {
+    const onCreateGroup = vi.fn().mockResolvedValue(undefined);
+    const parentKeyDown = vi.fn();
+    render(
+      <div onKeyDown={parentKeyDown}>
+        <SessionSidebar
+          sessions={[]}
+          projects={[]}
+          projectGroups={[]}
+          onSelectSession={vi.fn()}
+          onCreateSession={vi.fn()}
+          onCreateGroup={onCreateGroup}
+        />
+      </div>,
+    );
+
+    fireEvent.click(screen.getByTestId('open-new-group-btn'));
+    const dialog = screen.getByTestId('new-group-modal');
+    expect(dialog).toHaveAttribute('role', 'dialog');
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    const nameInput = screen.getByTestId('new-group-name');
+    expect(document.activeElement).toBe(nameInput);
+
+    // Keydowns inside modal do not bubble to global/parent shortcut listeners
+    fireEvent.change(nameInput, { target: { value: 'Core Services' } });
+    fireEvent.keyDown(nameInput, { key: 'v', metaKey: true });
+    expect(parentKeyDown).not.toHaveBeenCalled();
+    expect(nameInput).toHaveValue('Core Services');
+
+    // Escape closes modal without creating group
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.queryByTestId('new-group-modal')).not.toBeInTheDocument();
+    expect(onCreateGroup).not.toHaveBeenCalled();
+
+    // Re-open and submit via form submit (Enter)
+    fireEvent.click(screen.getByTestId('open-new-group-btn'));
+    fireEvent.change(screen.getByTestId('new-group-name'), { target: { value: 'Core Services' } });
+    fireEvent.submit(screen.getByTestId('new-group-form'));
+    await waitFor(() => {
+      expect(onCreateGroup).toHaveBeenCalledWith('Core Services');
+    });
+  });
+
+  it('keeps active session project collapsed after projects and sessions refresh', () => {
+    const onToggleNodeCollapsed = vi.fn();
+    const proj: ProjectItem = {
+      id: 'proj-active-collapse',
+      name: 'ActiveRepo',
+      rootPath: '/ws/active-repo',
+      groupId: null,
+      sessionCount: 1,
+      collapsed: false,
+    };
+    const sess = makeSession({
+      cascadeId: 's-active-1',
+      title: 'Current Active Session',
+      projectId: 'proj-active-collapse',
+    });
+
+    const { rerender } = render(
+      <SessionSidebar
+        sessions={[sess]}
+        projects={[proj]}
+        projectGroups={[]}
+        activeSessionId="s-active-1"
+        orgRevision={10}
+        collapsedNodes={{ projects: {}, worktrees: {} }}
+        onSelectSession={vi.fn()}
+        onCreateSession={vi.fn()}
+        onToggleNodeCollapsed={onToggleNodeCollapsed}
+      />,
+    );
+
+    expect(screen.getByTestId('project-item-proj-active-collapse')).toHaveAttribute('data-expanded', 'true');
+    expect(screen.getByText('Current Active Session')).toBeInTheDocument();
+
+    // Collapse the project containing the active session
+    fireEvent.click(screen.getByTestId('toggle-project-proj-active-collapse'));
+    expect(onToggleNodeCollapsed).toHaveBeenCalledWith('project', 'proj-active-collapse', true);
+    expect(screen.getByTestId('project-item-proj-active-collapse')).toHaveAttribute('data-expanded', 'false');
+    expect(screen.queryByText('Current Active Session')).not.toBeInTheDocument();
+
+    // Simulate refreshProjects() + session poll returning fresh array references and updated orgRevision
+    rerender(
+      <SessionSidebar
+        sessions={[{ ...sess }]}
+        projects={[{ ...proj, collapsed: true }]}
+        projectGroups={[]}
+        activeSessionId="s-active-1"
+        orgRevision={11}
+        collapsedNodes={{ projects: { 'proj-active-collapse': true }, worktrees: {} }}
+        onSelectSession={vi.fn()}
+        onCreateSession={vi.fn()}
+        onToggleNodeCollapsed={onToggleNodeCollapsed}
+      />,
+    );
+
+    expect(screen.getByTestId('project-item-proj-active-collapse')).toHaveAttribute('data-expanded', 'false');
+    expect(screen.queryByText('Current Active Session')).not.toBeInTheDocument();
+  });
+
+  it('autoSortByLatestReply sorts by latest completion time and does not jump on running outputs', () => {
+    const projects: ProjectItem[] = [
+      {
+        id: 'p-old',
+        name: 'Old Project',
+        rootPath: '/ws/old',
+        groupId: null,
+        archived: false,
+        lastModifiedTime: '2026-12-01T12:00:00Z',
+      },
+      {
+        id: 'p-done',
+        name: 'Done Project',
+        rootPath: '/ws/done',
+        groupId: null,
+        archived: false,
+        lastModifiedTime: '2026-12-01T10:00:00Z',
+      },
+    ];
+
+    const runningOld = makeSession({
+      cascadeId: 's-old-running',
+      title: 'Old Running Chat',
+      projectId: 'p-old',
+      status: 'CASCADE_RUN_STATUS_RUNNING',
+      isRunning: true,
+      lastCompletedTime: '2026-12-01T08:00:00Z',
+      lastModifiedTime: '2026-12-01T12:00:00Z',
+    });
+    const doneSession = makeSession({
+      cascadeId: 's-done',
+      title: 'Done Chat',
+      projectId: 'p-done',
+      status: 'CASCADE_RUN_STATUS_IDLE',
+      isRunning: false,
+      lastCompletedTime: '2026-12-01T10:00:00Z',
+      lastModifiedTime: '2026-12-01T10:00:00Z',
+    });
+
+    const { rerender } = render(
+      <SessionSidebar
+        sessions={[runningOld, doneSession]}
+        projects={projects}
+        projectGroups={[]}
+        autoSortByLatestReply={true}
+        onSelectSession={vi.fn()}
+        onCreateSession={vi.fn()}
+      />,
+    );
+
+    const orderWhileRunning = Array.from(document.querySelectorAll('[data-dnd-type="project"]')).map((el) =>
+      el.getAttribute('data-dnd-id'),
+    );
+    expect(orderWhileRunning).toEqual(['p-done', 'p-old']);
+
+    // Once s-old-running finishes, p-old moves to the top
+    rerender(
+      <SessionSidebar
+        sessions={[
+          {
+            ...runningOld,
+            status: 'CASCADE_RUN_STATUS_IDLE',
+            isRunning: false,
+            lastCompletedTime: '2026-12-01T12:05:00Z',
+            lastModifiedTime: '2026-12-01T12:05:00Z',
+          },
+          doneSession,
+        ]}
+        projects={projects}
+        projectGroups={[]}
+        autoSortByLatestReply={true}
+        onSelectSession={vi.fn()}
+        onCreateSession={vi.fn()}
+      />,
+    );
+
+    const orderAfterDone = Array.from(document.querySelectorAll('[data-dnd-type="project"]')).map((el) =>
+      el.getAttribute('data-dnd-id'),
+    );
+    expect(orderAfterDone).toEqual(['p-old', 'p-done']);
   });
 });

@@ -219,3 +219,37 @@ test('RPC transport: retryOnTimeout=false 不对超时重复重试，ECONNREFUSE
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('RPC transport & allowlist: routes product.v1.ConversationService/* and enforces read/write permissions', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-rpc-conv-'));
+  try {
+    fs.writeFileSync(path.join(tmpDir, 'hub_2002.json'), JSON.stringify({ httpsPort: 50022, csrfToken: 'tok-conv', pid: process.pid }));
+    const seenUrls = [];
+    const transport = createRpcTransport({
+      skipCdp: true,
+      daemonDirs: [tmpDir],
+      request: async (reqUrl, body, token) => {
+        seenUrls.push({ reqUrl, body, token });
+        return JSON.stringify({ ok: true, conversations: [] });
+      }
+    });
+
+    const readRpc = createScopedRpcClient('p.reader', ['rpc:read'], transport);
+    const listRes = await readRpc.call('product.v1.ConversationService/ListConversations', { pageSize: 10 });
+    assert.equal(listRes.ok, true);
+    assert.equal(seenUrls[0].reqUrl, 'https://127.0.0.1:50022/product.v1.ConversationService/ListConversations');
+    assert.equal(seenUrls[0].token, 'tok-conv');
+
+    await assert.rejects(
+      () => readRpc.call('product.v1.ConversationService/CreateConversation', { projectId: 'p1' }),
+      /RPC_PERMISSION_DENIED/
+    );
+
+    const writeRpc = createScopedRpcClient('p.writer', ['rpc:read', 'rpc:write'], transport);
+    const createRes = await writeRpc.call('product.v1.ConversationService/CreateConversation', { projectId: 'p1' });
+    assert.equal(createRes.ok, true);
+    assert.equal(seenUrls[1].reqUrl, 'https://127.0.0.1:50022/product.v1.ConversationService/CreateConversation');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

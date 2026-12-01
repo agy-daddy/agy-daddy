@@ -29,6 +29,7 @@ export interface TerminalPanelProps {
   channel?: string;
   permissionLevel?: string;
   refreshKey?: number | string;
+  launchRequest?: { cwd: string; nonce: number } | null;
 }
 
 function doesTerminalBelongToRoot(
@@ -98,6 +99,7 @@ export function TerminalPanel({
   channel = 'loopback',
   permissionLevel = 'L2',
   refreshKey,
+  launchRequest = null,
 }: TerminalPanelProps) {
   const { t } = useI18n();
   const isPermitted = channel === 'loopback' || permissionLevel === 'L2';
@@ -362,13 +364,14 @@ export function TerminalPanel({
     setActiveTermId(created.sessionId);
   };
 
-  const handleCreateSession = async () => {
+  const handleCreateSession = async (overrideCwd?: string) => {
     if (!isPermitted || creating) return;
+    const targetCwd = overrideCwd || activeRoot || undefined;
     setCreating(true);
     setErrorMsg(null);
     try {
       const res = await apiClient.createTerminalSession({
-        cwd: activeRoot || undefined,
+        cwd: targetCwd,
         cols: 80,
         rows: 24,
       });
@@ -379,7 +382,7 @@ export function TerminalPanel({
         setActiveTermId(null);
         try {
           const retryRes = await apiClient.createTerminalSession({
-            cwd: activeRoot || undefined,
+            cwd: targetCwd,
             cols: 80,
             rows: 24,
           });
@@ -399,6 +402,14 @@ export function TerminalPanel({
       setCreating(false);
     }
   };
+
+  const lastHandledLaunchNonceRef = useRef<number>(0);
+  useEffect(() => {
+    if (!launchRequest || launchRequest.nonce <= lastHandledLaunchNonceRef.current) return;
+    if (!isPermitted) return;
+    lastHandledLaunchNonceRef.current = launchRequest.nonce;
+    void handleCreateSession(launchRequest.cwd);
+  }, [launchRequest, isPermitted]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleCloseSession = async () => {
     if (!effectiveActiveTermId || !isPermitted) return;

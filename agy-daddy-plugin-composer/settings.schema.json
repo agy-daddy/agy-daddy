@@ -18,6 +18,14 @@
       "description": { "zh-CN": "在快捷栏最右侧根据上下文展示「感知提示」，支持 Tab / → 一键填入、↑ / ↓ 切换候选、Esc 隐藏", "en": "Show contextual suggestions on the right of the quick bar with Tab / → accept, ↑ / ↓ cycle, and Esc dismiss" }
     },
     {
+      "key": "arrowUpRecallLastSent",
+      "type": "boolean",
+      "default": true,
+      "group": { "zh-CN": "输入辅助", "en": "Editing Assistance" },
+      "label": { "zh-CN": "空输入框按 ↑ 回填上次消息", "en": "Recall last sent message with ↑" },
+      "description": { "zh-CN": "输入框为空时按下向上方向键（↑），自动填入上一次发送的消息并将光标置于末尾；与感知提示并存时 ↑ 优先用于历史回溯，↓ 仍用于切换感知提示", "en": "When the composer is empty, press ArrowUp (↑) to fill your last sent message and place the caret at the end" }
+    },
+    {
       "key": "contextAwareQuickItems",
       "type": "boolean",
       "default": true,

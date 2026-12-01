@@ -16,6 +16,7 @@ interface RightDrawerProps {
   isOverrideRoot?: boolean;
   sessionId: string;
   permissionLevel: PermissionLevel;
+  channel?: string;
   token: string;
   inspectTargetFile: string;
   onSelectTab: (tab: RightTabId) => void;
@@ -49,6 +50,7 @@ export function RightDrawer(props: RightDrawerProps) {
     isOverrideRoot,
     sessionId,
     permissionLevel,
+    channel,
     token,
     inspectTargetFile,
     onSelectTab,
@@ -179,6 +181,7 @@ export function RightDrawer(props: RightDrawerProps) {
             worktreeBranch={worktreeBranch}
             sessionId={sessionId}
             permissionLevel={permissionLevel}
+            channel={channel}
             token={token}
             inspectTargetFile={inspectTargetFile}
             onInjectQuote={onInjectQuote}

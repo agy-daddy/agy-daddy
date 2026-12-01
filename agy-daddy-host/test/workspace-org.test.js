@@ -324,3 +324,197 @@ test('session-org-core: group validation/fallback, collapsedNodes, cross-contain
     cleanupDir(outsideDir);
   }
 });
+
+test('workspace-org: filters named subagents & CLI-only DB project spam, preserves nativeProjectId, and notifies on cold worktree discovery', async () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const url = require('node:url');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ws-org-native-'));
+  try {
+    const repo = path.join(tmp, 'prd');
+    const wtNext = path.join(tmp, 'prd-next');
+    const cliJunk = path.join(tmp, 'cli-junk');
+    fs.mkdirSync(cliJunk, { recursive: true });
+    initGitRepo(repo, 'main');
+    execFileSync('git', ['worktree', 'add', '-b', 'hubo/next-fork', wtNext], { cwd: repo, stdio: 'ignore' });
+    const realRepo = fs.realpathSync.native(repo);
+    const realWtNext = fs.realpathSync.native(wtNext);
+    const realCliJunk = fs.realpathSync.native(cliJunk);
+
+    const dbPath = path.join(tmp, 'conversation_summaries.db');
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        preview TEXT NOT NULL DEFAULT '',
+        step_count INTEGER NOT NULL DEFAULT 0,
+        last_modified_time TEXT NOT NULL DEFAULT '',
+        workspace_uris TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL DEFAULT '',
+        project_id TEXT NOT NULL DEFAULT '',
+        agent_name TEXT NOT NULL DEFAULT '',
+        parent_conversation_id TEXT NOT NULL DEFAULT '',
+        nesting_depth INTEGER NOT NULL DEFAULT 0,
+        group_id TEXT NOT NULL DEFAULT ''
+      );
+    `);
+    const nativeUuid = '8e583a6a-fbdb-49ef-ac7b-d070004a02b9';
+    const repoUri = url.pathToFileURL(realRepo).href;
+    const nextUri = url.pathToFileURL(realWtNext).href;
+    const cliUri = url.pathToFileURL(realCliJunk).href;
+    db.prepare(`
+      INSERT INTO conversation_summaries (conversation_id, title, step_count, last_modified_time, workspace_uris, status, source, project_id, agent_name)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('cid-main', 'Main PRD Chat', 5, '2026-12-01T10:00:00Z', JSON.stringify([repoUri]), 'CASCADE_RUN_STATUS_IDLE', '', nativeUuid, '');
+    db.prepare(`
+      INSERT INTO conversation_summaries (conversation_id, title, step_count, last_modified_time, workspace_uris, status, source, project_id, agent_name)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('cid-next', 'Next Fork Chat', 3, '2026-12-01T11:00:00Z', JSON.stringify([nextUri]), 'CASCADE_RUN_STATUS_IDLE', '', nativeUuid, '');
+    db.prepare(`
+      INSERT INTO conversation_summaries (conversation_id, title, step_count, last_modified_time, workspace_uris, status, source, project_id, agent_name)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('cid-subagent', '', 4, '2026-12-01T11:05:00Z', JSON.stringify([repoUri]), 'CASCADE_RUN_STATUS_IDLE', '', nativeUuid, 'research');
+    db.prepare(`
+      INSERT INTO conversation_summaries (conversation_id, title, step_count, last_modified_time, workspace_uris, status, source, project_id, agent_name)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('cid-cli', 'CLI Run', 2, '2026-12-01T09:00:00Z', JSON.stringify([cliUri]), 'CASCADE_RUN_STATUS_IDLE', 'CORTEX_TRAJECTORY_SOURCE_CLI', 'default-cli-project', '');
+    db.close();
+
+    const runtime = createWorkspaceOrgRuntime();
+    const events = [];
+    const unsub = runtime.worktreeDiscovery.onWorktreeUpdated((ev) => events.push(ev));
+    const core = runtime.createSessionOrgCore({
+      orgPath: path.join(tmp, 'session-org.json'),
+      dbPath,
+      worktreeDiscovery: runtime.worktreeDiscovery
+    });
+
+    const dbRoots = core.getKnownDbWorkspaceRoots();
+    assert.equal(dbRoots.some((r) => r.includes('cli-junk')), false, 'CLI-only workspaces must not be warmed as projects');
+    await runtime.worktreeDiscovery.warmRoots(dbRoots, { refresh: false, softTimeoutMs: 2000 });
+    assert.ok(events.some((e) => e.action === 'discover' && e.isMultiWorktree), 'Cold discovery must emit worktree.updated');
+    unsub();
+
+    const enriched = core.enrichSessionsAndOrg({
+      rpcSessions: [
+        { cascadeId: 'cid-main', title: 'Main PRD Chat', workspaceUri: repoUri, nativeProjectId: nativeUuid, lastModifiedTime: '2026-12-01T10:00:00Z' },
+        { cascadeId: 'cid-next', title: 'Next Fork Chat', workspaceUri: nextUri, nativeProjectId: nativeUuid, lastModifiedTime: '2026-12-01T11:00:00Z' },
+        { cascadeId: 'cid-subagent', title: '', workspaceUri: repoUri, nativeProjectId: nativeUuid, lastModifiedTime: '2026-12-01T11:05:00Z' }
+      ],
+      includeArchived: false
+    });
+
+    assert.equal(enriched.sessions.some((s) => s.cascadeId === 'cid-subagent'), false, 'Named subagent (agent_name=research) must be hidden');
+    assert.equal(enriched.projects.some((p) => p.id === 'default-cli-project' || p.name === 'cli-junk'), false, 'CLI-only projects must not pollute sidebar');
+    const prdProj = enriched.projects.find((p) => p.name === 'prd');
+    assert.ok(prdProj, 'Unified prd project must exist');
+    assert.equal(prdProj.nativeProjectId, nativeUuid);
+    assert.equal(prdProj.isMultiWorktree, true);
+    assert.equal(prdProj.worktrees.length, 2);
+    const nextWt = prdProj.worktrees.find((w) => w.branch === 'hubo/next-fork');
+    assert.ok(nextWt && nextWt.sessionCount === 1 && nextWt.latestSessionTime === '2026-12-01T11:00:00Z');
+  } finally {
+    cleanupDir(tmp);
+  }
+});
+
+test('side-channel & zero-input ghost sessions are excluded from visible sessions and worktree counts without hiding normal sessions', async () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const url = require('node:url');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ws-org-sidechannel-'));
+  try {
+    const repo = path.join(tmp, 'app');
+    const wtFeat = path.join(tmp, 'app-feat');
+    initGitRepo(repo, 'main');
+    execFileSync('git', ['worktree', 'add', '-b', 'feat/side-test', wtFeat], { cwd: repo, stdio: 'ignore' });
+    const realRepo = fs.realpathSync.native(repo);
+    const realWtFeat = fs.realpathSync.native(wtFeat);
+    const repoUri = url.pathToFileURL(realRepo).href;
+    const featUri = url.pathToFileURL(realWtFeat).href;
+
+    const dbPath = path.join(tmp, 'conversation_summaries.db');
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        preview TEXT NOT NULL DEFAULT '',
+        step_count INTEGER NOT NULL DEFAULT 0,
+        last_modified_time TEXT NOT NULL DEFAULT '',
+        workspace_uris TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL DEFAULT '',
+        project_id TEXT NOT NULL DEFAULT '',
+        agent_name TEXT NOT NULL DEFAULT '',
+        parent_conversation_id TEXT NOT NULL DEFAULT '',
+        nesting_depth INTEGER NOT NULL DEFAULT 0,
+        group_id TEXT NOT NULL DEFAULT '',
+        last_user_input_step_index INTEGER NOT NULL DEFAULT -1,
+        last_user_input_time TEXT NOT NULL DEFAULT ''
+      );
+      CREATE TABLE conversation_parents (
+        conversation_id TEXT PRIMARY KEY,
+        parent_id TEXT NOT NULL
+      );
+    `);
+    const ins = db.prepare(`
+      INSERT INTO conversation_summaries (
+        conversation_id, title, preview, step_count, last_modified_time,
+        workspace_uris, status, source, project_id, agent_name,
+        parent_conversation_id, nesting_depth, group_id,
+        last_user_input_step_index, last_user_input_time
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    // 1. Normal user session in main worktree
+    ins.run('ses-normal', 'Normal Session', 'hello', 10, '2026-12-01T10:00:00Z', JSON.stringify([repoUri]), 'CASCADE_RUN_STATUS_IDLE', '', '', '', '', 0, '', 8, '2026-12-01T09:58:00Z');
+    // 2. Historical normal session with last_user_input_step_index = -1 but real title & steps (MUST remain visible!)
+    ins.run('ses-legacy-real', 'Legacy Real Session', 'old chat', 42, '2026-12-01T08:00:00Z', JSON.stringify([featUri]), 'CASCADE_RUN_STATUS_IDLE', '', '', '', '', 0, '', -1, '2026-12-01T07:50:00Z');
+    // 3. Empty zero-step ghost session (last_user_input_step_index = -1, step_count = 0, no title/preview)
+    ins.run('ses-empty-ghost', '', '', 0, '2026-12-01T12:55:00Z', JSON.stringify([repoUri]), 'CASCADE_RUN_STATUS_IDLE', '', '', '', '', 0, '', -1, '');
+    // 4. Parent-linked side-channel session via conversation_parents table
+    db.prepare('INSERT INTO conversation_parents (conversation_id, parent_id) VALUES (?, ?)').run('ses-parent-side', 'ses-normal');
+    db.close();
+
+    const runtime = createWorkspaceOrgRuntime();
+    const core = runtime.createSessionOrgCore({
+      orgPath: path.join(tmp, 'session-org.json'),
+      dbPath,
+      worktreeDiscovery: runtime.worktreeDiscovery
+    });
+    await runtime.worktreeDiscovery.warmRoots([realRepo, realWtFeat], { refresh: true, softTimeoutMs: 2000 });
+
+    const enriched = core.enrichSessionsAndOrg({
+      rpcSessions: [
+        { cascadeId: 'ses-normal', title: 'Normal Session', stepCount: 10, workspaceUri: repoUri, lastModifiedTime: '2026-12-01T10:00:00Z' },
+        { cascadeId: 'ses-legacy-real', title: 'Legacy Real Session', stepCount: 42, workspaceUri: featUri, lastModifiedTime: '2026-12-01T08:00:00Z' },
+        { cascadeId: 'ses-empty-ghost', title: '', summary: '', stepCount: 0, workspaceUri: repoUri, lastModifiedTime: '2026-12-01T12:55:00Z' },
+        { cascadeId: 'ses-btw-side', title: 'Side Question', stepCount: 2, workspaceUri: repoUri, trajectoryType: 'CORTEX_TRAJECTORY_TYPE_SIDE_QUESTION', lastModifiedTime: '2026-12-01T12:56:00Z' },
+        { cascadeId: 'ses-channel-side', title: 'Side Channel', stepCount: 2, workspaceUri: featUri, trajectoryType: 'SIDE_CHANNEL', lastModifiedTime: '2026-12-01T12:57:00Z' },
+        { cascadeId: 'ses-parent-side', title: 'Parent Linked Side', stepCount: 2, workspaceUri: repoUri, lastModifiedTime: '2026-12-01T12:58:00Z' },
+        { cascadeId: 'ses-tag-side', title: 'Tagged Side', stepCount: 2, workspaceUri: repoUri, tags: ['side-chat'], lastModifiedTime: '2026-12-01T12:59:00Z' },
+        { cascadeId: 'ses-root-side', title: 'Root Linked Side', stepCount: 2, workspaceUri: repoUri, rootConversationId: 'ses-normal', lastModifiedTime: '2026-12-01T12:59:30Z' },
+        { cascadeId: 'ses-new-user', title: '', summary: '', stepCount: 0, recentlyCreated: true, workspaceUri: repoUri, lastModifiedTime: '2026-12-01T10:05:00Z' }
+      ],
+      includeArchived: false
+    });
+
+    const visibleIds = enriched.sessions.map((s) => s.cascadeId);
+    assert.deepEqual(
+      visibleIds.sort(),
+      ['ses-legacy-real', 'ses-new-user', 'ses-normal'],
+      'Only real user sessions and brand-new user sessions may appear in visibleSessions'
+    );
+
+    const appProj = enriched.projects.find((p) => p.name === 'app');
+    assert.ok(appProj && appProj.isMultiWorktree, 'Project app must exist as multi-worktree');
+    const mainWt = appProj.worktrees.find((w) => w.isMain);
+    const featWt = appProj.worktrees.find((w) => w.branch === 'feat/side-test');
+    assert.equal(mainWt.sessionCount, 2, 'Main worktree count must exclude all side-channel and empty ghost sessions');
+    assert.equal(mainWt.latestSessionTime, '2026-12-01T10:05:00Z', 'Main worktree latestSessionTime must not be polluted by ghost/side-channel timestamps');
+    assert.equal(featWt.sessionCount, 1, 'Feature worktree count must exclude SIDE_CHANNEL session');
+    assert.equal(featWt.latestSessionTime, '2026-12-01T08:00:00Z', 'Feature worktree latestSessionTime must stay at legacy real session timestamp');
+  } finally {
+    cleanupDir(tmp);
+  }
+});

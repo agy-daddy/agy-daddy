@@ -64,10 +64,17 @@ export interface ApiError extends Error {
 export type ConfirmCallback = (hint: string) => Promise<boolean>;
 
 const API_ORIGIN_KEY = 'agy_remote_api_origin';
+const SESSION_CONFIRM_KEY = 'agy_remote_cf_write_session_confirm';
+const SESSION_CONFIRM_FALLBACK_TTL_MS = 12 * 60 * 60 * 1000;
+const SESSION_CONFIRM_EXPIRY_SKEW_MS = 15_000;
 
 let tokenProvider: () => string = () => '';
+let pinSessionProvider: () => string = () => '';
+let pinRequiredCallback: () => void = () => {};
 let confirmCallback: ConfirmCallback = async () => false;
 let lastConfirmedToken = '';
+let cachedSessionConfirm: { token: string; expiresAt: number } | null = null;
+let pendingSessionConfirmPromise: Promise<string> | null = null;
 let apiBaseOrigin = '';
 
 try {
@@ -105,23 +112,149 @@ export function resolveApiUrl(path: string): string {
 export function configureApiClient(opts: {
   getToken: () => string;
   onConfirmRequired: ConfirmCallback;
+  getPinSession?: () => string;
+  onPinRequired?: () => void;
 }): void {
   tokenProvider = opts.getToken;
   confirmCallback = opts.onConfirmRequired;
+  pinSessionProvider = opts.getPinSession || (() => '');
+  pinRequiredCallback = opts.onPinRequired || (() => {});
+}
+
+export function getPinSessionToken(): string {
+  try {
+    return String(pinSessionProvider() || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function getSessionConfirmToken(): string {
+  const now = Date.now();
+  if (
+    cachedSessionConfirm &&
+    cachedSessionConfirm.token &&
+    cachedSessionConfirm.expiresAt > now + SESSION_CONFIRM_EXPIRY_SKEW_MS
+  ) {
+    return cachedSessionConfirm.token;
+  }
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      const raw = window.sessionStorage.getItem(SESSION_CONFIRM_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { token?: unknown; expiresAt?: unknown };
+        const token = typeof parsed?.token === 'string' ? parsed.token.trim() : '';
+        const expiresAt = typeof parsed?.expiresAt === 'number' ? parsed.expiresAt : 0;
+        if (token && expiresAt > now + SESSION_CONFIRM_EXPIRY_SKEW_MS) {
+          cachedSessionConfirm = { token, expiresAt };
+          return token;
+        }
+        window.sessionStorage.removeItem(SESSION_CONFIRM_KEY);
+      }
+    }
+  } catch {}
+  cachedSessionConfirm = null;
+  return '';
+}
+
+function saveSessionConfirmToken(token: string, expiresAt?: number): void {
+  const clean = String(token || '').trim();
+  if (!clean) return;
+  const resolvedExp =
+    typeof expiresAt === 'number' && Number.isFinite(expiresAt) && expiresAt > Date.now()
+      ? expiresAt
+      : Date.now() + SESSION_CONFIRM_FALLBACK_TTL_MS;
+  cachedSessionConfirm = { token: clean, expiresAt: resolvedExp };
+  lastConfirmedToken = clean;
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.setItem(
+        SESSION_CONFIRM_KEY,
+        JSON.stringify({ token: clean, expiresAt: resolvedExp })
+      );
+    }
+  } catch {}
+}
+
+export function clearSessionConfirmToken(): void {
+  cachedSessionConfirm = null;
+  lastConfirmedToken = '';
+  pendingSessionConfirmPromise = null;
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.removeItem(SESSION_CONFIRM_KEY);
+    }
+  } catch {}
 }
 
 export function getLastL2ConfirmToken(): string {
-  return lastConfirmedToken;
+  return getSessionConfirmToken() || lastConfirmedToken;
 }
+
+function getDefaultConfirmHint(): string {
+  const stored =
+    typeof window !== 'undefined'
+      ? normalizeLocale(window.localStorage?.getItem(LOCALE_STORAGE_KEY))
+      : null;
+  return createTranslator(stored || 'zh-CN')('store.l2ConfirmHint');
+}
+
+export async function ensureCloudflareWriteAuthorized(customHint?: string): Promise<string> {
+  const existing = getSessionConfirmToken();
+  if (existing) return existing;
+  if (pendingSessionConfirmPromise) {
+    return pendingSessionConfirmPromise;
+  }
+  const run = async (): Promise<string> => {
+    const hint = (customHint && customHint.trim()) || getDefaultConfirmHint();
+    const approved = await confirmCallback(hint);
+    if (!approved) return '';
+    try {
+      const minted = await requestJson<{
+        ok: boolean;
+        confirmToken?: string;
+        sessionConfirmToken?: string;
+        expiresAt?: number;
+      }>('/api/v1/confirm', {
+        method: 'POST',
+        confirmable: false,
+        body: JSON.stringify({ scope: 'session' })
+      });
+      const tok = minted?.sessionConfirmToken || minted?.confirmToken || '';
+      if (tok) {
+        saveSessionConfirmToken(tok, minted?.expiresAt);
+        return tok;
+      }
+    } catch {
+      // Fallback: if /api/v1/confirm failed, return empty so caller can handle error
+    }
+    return '';
+  };
+  const promise = run();
+  pendingSessionConfirmPromise = promise;
+  try {
+    return await promise;
+  } finally {
+    if (pendingSessionConfirmPromise === promise) {
+      pendingSessionConfirmPromise = null;
+    }
+  }
+}
+
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 
 async function requestJson<T>(
   path: string,
-  init: RequestInit & { confirmable?: boolean; skipAuth?: boolean } = {}
+  init: RequestInit & { confirmable?: boolean; skipAuth?: boolean; timeoutMs?: number } = {}
 ): Promise<T> {
   const token = init.skipAuth ? '' : tokenProvider();
+  const pinSession = init.skipAuth ? '' : getPinSessionToken();
   const headers = new Headers(init.headers || {});
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
+  }
+  if (pinSession) {
+    headers.set('X-Agy-Pin-Session', pinSession);
   }
   headers.set('X-AG-Client-Id', getClientId());
   headers.set('X-AG-Device-Hint', getDeviceHint());
@@ -130,53 +263,137 @@ async function requestJson<T>(
   }
 
   const targetUrl = resolveApiUrl(path);
+  const timeoutMs =
+    typeof init.timeoutMs === 'number' && init.timeoutMs > 0
+      ? init.timeoutMs
+      : DEFAULT_REQUEST_TIMEOUT_MS;
 
   const doFetch = async (extraConfirm?: string) => {
     const reqHeaders = new Headers(headers);
     if (extraConfirm) {
       reqHeaders.set('X-Agy-Confirm', extraConfirm);
     }
-    const res = await fetch(targetUrl, { ...init, headers: reqHeaders, cache: 'no-store' });
-    const text = await res.text();
-    let data: Record<string, unknown> = {};
-    try {
-      data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-    } catch {
-      data = {};
+    const { confirmable: _c, skipAuth: _s, timeoutMs: _t, signal: callerSignal, ...fetchInit } = init;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    let timedOut = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const onCallerAbort = () => {
+      controller?.abort();
+    };
+    if (callerSignal && controller) {
+      if (callerSignal.aborted) {
+        controller.abort();
+      } else {
+        callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+      }
     }
-    return { res, data };
+    if (controller && timeoutMs > 0) {
+      timerId = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs);
+    }
+    try {
+      const res = await fetch(targetUrl, {
+        ...fetchInit,
+        headers: reqHeaders,
+        cache: 'no-store',
+        ...(controller ? { signal: controller.signal } : {})
+      });
+      const text = await res.text();
+      let data: Record<string, unknown> = {};
+      try {
+        data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+      } catch {
+        data = {};
+      }
+      return { res, data };
+    } catch (err) {
+      if (timedOut) {
+        const timeoutErr = new Error('REQUEST_TIMEOUT') as ApiError;
+        timeoutErr.status = 408;
+        timeoutErr.code = 'REQUEST_TIMEOUT';
+        throw timeoutErr;
+      }
+      throw err;
+    } finally {
+      if (timerId !== null) clearTimeout(timerId);
+      if (callerSignal) callerSignal.removeEventListener('abort', onCallerAbort);
+    }
   };
 
-  let { res, data } = await doFetch();
+  const method = String(init.method || 'GET').toUpperCase();
+  const isWriteMethod = method !== 'GET' && method !== 'HEAD';
+  const cachedSessionTok =
+    isWriteMethod && !init.skipAuth && init.confirmable !== false && !headers.has('X-Agy-Confirm')
+      ? getSessionConfirmToken()
+      : '';
+  let { res, data } = await doFetch(cachedSessionTok || undefined);
 
   if (
     res.status === 403 &&
     data.error === 'CONFIRMATION_REQUIRED' &&
     init.confirmable !== false
   ) {
-    const fallbackConfirmHint = (() => {
-      const stored =
-        typeof window !== 'undefined'
-          ? normalizeLocale(window.localStorage?.getItem(LOCALE_STORAGE_KEY))
-          : null;
-      return createTranslator(stored || 'zh-CN')('store.l2ConfirmHint');
-    })();
+    if (cachedSessionTok) {
+      clearSessionConfirmToken();
+    }
     const hint =
       typeof data.confirmHint === 'string' && data.confirmHint
         ? data.confirmHint
-        : fallbackConfirmHint;
-    const approved = await confirmCallback(hint);
-    if (approved) {
-      const confirmToken =
-        typeof data.confirmToken === 'string' && data.confirmToken
-          ? data.confirmToken
-          : 'confirmed';
-      lastConfirmedToken = confirmToken;
-      ({ res, data } = await doFetch(confirmToken));
+        : getDefaultConfirmHint();
+    const sessionConfirmToken =
+      typeof data.sessionConfirmToken === 'string' && data.sessionConfirmToken
+        ? data.sessionConfirmToken
+        : '';
+    const sessionConfirmExpiresAt =
+      typeof data.sessionConfirmExpiresAt === 'number' &&
+      Number.isFinite(data.sessionConfirmExpiresAt)
+        ? data.sessionConfirmExpiresAt
+        : undefined;
+
+    let tokenToRetry = '';
+    if (sessionConfirmToken) {
+      if (pendingSessionConfirmPromise) {
+        tokenToRetry = await pendingSessionConfirmPromise;
+      } else {
+        const promptPromise = (async () => {
+          const approved = await confirmCallback(hint);
+          if (!approved) return '';
+          saveSessionConfirmToken(sessionConfirmToken, sessionConfirmExpiresAt);
+          return sessionConfirmToken;
+        })();
+        pendingSessionConfirmPromise = promptPromise;
+        try {
+          tokenToRetry = await promptPromise;
+        } finally {
+          if (pendingSessionConfirmPromise === promptPromise) {
+            pendingSessionConfirmPromise = null;
+          }
+        }
+      }
+    } else {
+      const approved = await confirmCallback(hint);
+      if (approved) {
+        tokenToRetry =
+          typeof data.confirmToken === 'string' && data.confirmToken
+            ? data.confirmToken
+            : 'confirmed';
+        lastConfirmedToken = tokenToRetry;
+      }
+    }
+
+    if (tokenToRetry) {
+      ({ res, data } = await doFetch(tokenToRetry));
     }
   }
 
   if (!res.ok || data.ok === false) {
+    if (res.status === 401 && data.error === 'PIN_REQUIRED') {
+      try {
+        pinRequiredCallback();
+      } catch {}
+    }
     const err = new Error(
       typeof data.message === 'string' && data.message
         ? data.message
@@ -203,6 +420,25 @@ async function requestJson<T>(
 }
 
 export const api = {
+  getPinStatus: () =>
+    requestJson<{
+      ok: boolean;
+      pinRequired: boolean;
+      pinVerified: boolean;
+      lockedUntilMs?: number | null;
+    }>('/api/v1/auth/pin-status'),
+
+  verifyPin: (pin: string) =>
+    requestJson<{
+      ok: boolean;
+      pinRequired: boolean;
+      pinVerified: boolean;
+      pinSessionToken?: string;
+    }>('/api/v1/auth/verify-pin', {
+      method: 'POST',
+      body: JSON.stringify({ pin })
+    }),
+
   bootstrap: () => requestJson<BootstrapResponse>('/api/v1/bootstrap'),
 
   snapshotFallback: () =>
@@ -689,9 +925,14 @@ export const api = {
     ),
 
   listPtySessions: (cwd?: string) =>
-    requestJson<{ ok: boolean; runtimeAvailable?: boolean; sessions: PtySessionInfo[] }>(
-      `/api/v1/pty/sessions${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ''}`
-    ),
+    requestJson<{
+      ok: boolean;
+      channel?: string;
+      confirmRequired?: boolean;
+      runtimeAvailable?: boolean;
+      unavailableReason?: string;
+      sessions: PtySessionInfo[];
+    }>(`/api/v1/pty/sessions${cwd ? `?cwd=${encodeURIComponent(cwd)}` : ''}`),
 
   listTasks: (params?: { sessionId?: string | null; project?: string | null }) => {
     const qs = new URLSearchParams();

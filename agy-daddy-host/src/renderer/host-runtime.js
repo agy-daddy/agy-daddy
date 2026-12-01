@@ -91,7 +91,6 @@
 
   const SETTINGS_SEGMENTS = [
     { id: 'plugins', label: '通用' },
-    { id: 'customizations', label: '自定义项' },
     { id: 'appearance', label: '外观' }
   ];
 
@@ -99,10 +98,6 @@
     plugins: {
       subtitle: '安装与发现插件、管理已安装扩展及查看运行诊断。',
       searchPlaceholder: '搜索插件或配置项...'
-    },
-    customizations: {
-      subtitle: '管理全局与工作区 .agents/ 下的 Skills、Rules、MCP 与插件，监控 20,000 Token 预算。',
-      searchPlaceholder: '搜索自定义项、技能、规则或 MCP 工具...'
     },
     appearance: {
       subtitle: '配置入口显示、原生设置集成、顶栏胶囊上限与排列顺序。',
@@ -136,14 +131,6 @@
     if (root && root.__AGYThemeEngine) return root.__AGYThemeEngine;
     if (typeof require === 'function') {
       try { return require('./theme'); } catch {}
-    }
-    return null;
-  }
-
-  function getCustomizationCenter() {
-    if (root && root.__AGYCustomizationCenter) return root.__AGYCustomizationCenter;
-    if (typeof require === 'function') {
-      try { return require('./customization-center'); } catch {}
     }
     return null;
   }
@@ -255,7 +242,6 @@
     if (!tab) return 'plugins';
     const raw = String(tab).toLowerCase();
     if (raw === 'plugins' || raw === 'manage' || raw === 'general' || raw === 'diagnostics' || raw === 'health' || raw === 'marketplace') return 'plugins';
-    if (raw === 'customizations' || raw === 'customization' || raw === 'custom' || raw === 'skills' || raw === 'rules' || raw === 'mcp') return 'customizations';
     if (raw === 'appearance' || raw === 'theme') return 'appearance';
     return 'plugins';
   }
@@ -784,27 +770,6 @@
       hostHealthError: '',
       lastRuntimeHealthSig: '',
       lastRuntimeHealthSentAt: 0,
-      customizations: getCustomizationCenter()?.createCustomizationState
-        ? getCustomizationCenter().createCustomizationState()
-        : {
-            loading: false,
-            loaded: false,
-            busyId: null,
-            error: '',
-            sourceMode: 'empty',
-            workspacePath: '',
-            workspaceName: '',
-            scopeFilter: 'all',
-            typeFilter: 'all',
-            items: [],
-            budgets: {
-              customizations: { limit: 20000, used: 0, warnThreshold: 16000, excludedCount: 0 },
-              rules: { limit: 20000, used: 0, warnThreshold: 16000, excludedCount: 0 }
-            },
-            confirmUninstallId: null,
-            expandedMcpIds: new Set(),
-            installModal: null
-          },
       xworldNonce: mergedOpts.xworldNonce || (String(Math.random()).slice(2) + Date.now().toString(36))
     };
 
@@ -939,8 +904,6 @@
     let pluginAlertBtnEl = null;
     let pluginAlertPopoverEl = null;
     let pluginAlertListEl = null;
-    let customPopoverEl = null;
-    let customPopoverListEl = null;
     let modalBackdropEl = null;
     let modalDialogEl = null;
     let modalSettingsRootEl = null;
@@ -1224,50 +1187,6 @@
       overflowListEl.className = 'ag-overflow-list';
       overflowMenuEl.appendChild(overflowListEl);
       shadow.appendChild(overflowMenuEl);
-
-      customPopoverEl = doc.createElement('section');
-      customPopoverEl.id = 'agy-customization-popover';
-      customPopoverEl.className = 'ag-panel ag-custom-popover';
-      setHidden(customPopoverEl, true);
-      const cpHead = doc.createElement('div');
-      cpHead.className = 'ag-panel-head';
-      const cpTitleWrap = doc.createElement('div');
-      cpTitleWrap.className = 'ag-panel-title-wrap';
-      const cpTitle = doc.createElement('span');
-      cpTitle.className = 'ag-panel-title';
-      cpTitle.textContent = '自定义项增强中心';
-      cpTitleWrap.appendChild(cpTitle);
-      const cpActions = doc.createElement('div');
-      cpActions.className = 'ag-panel-actions';
-      const cpSettings = doc.createElement('button');
-      cpSettings.type = 'button';
-      cpSettings.className = 'ag-icon-btn ag-popover-settings-btn';
-      cpSettings.setAttribute('data-popover-settings', 'customizations');
-      cpSettings.setAttribute('title', '打开完整自定义项中心');
-      cpSettings.setAttribute('aria-label', '打开完整自定义项中心');
-      cpSettings.appendChild(createIconEl('settings'));
-      cpSettings.addEventListener('click', () => {
-        toggleCustomizationPopover(false);
-        void openSettings({ tab: 'customizations' });
-      });
-      const cpClose = doc.createElement('button');
-      cpClose.type = 'button';
-      cpClose.className = 'ag-icon-btn ag-popover-close-btn';
-      cpClose.setAttribute('data-popover-close', '__customizations__');
-      cpClose.setAttribute('aria-label', '关闭');
-      cpClose.setAttribute('title', '关闭');
-      cpClose.appendChild(createIconEl('close'));
-      cpClose.addEventListener('click', () => toggleCustomizationPopover(false));
-      cpActions.appendChild(cpSettings);
-      cpActions.appendChild(cpClose);
-      cpHead.appendChild(cpTitleWrap);
-      cpHead.appendChild(cpActions);
-      customPopoverEl.appendChild(cpHead);
-      customPopoverListEl = doc.createElement('div');
-      customPopoverListEl.id = 'agy-customization-popover-body';
-      customPopoverListEl.className = 'ag-panel-body ag-custom-popover-body';
-      customPopoverEl.appendChild(customPopoverListEl);
-      shadow.appendChild(customPopoverEl);
 
       // 独立居中模态窗降级壳 (760x560)
       modalBackdropEl = doc.createElement('div');
@@ -2034,9 +1953,6 @@
       if (pluginAlertPopoverEl && !pluginAlertPopoverEl.hidden) {
         return { el: pluginAlertPopoverEl, fullViewport: false };
       }
-      if (customPopoverEl && !customPopoverEl.hidden) {
-        return { el: customPopoverEl, fullViewport: false };
-      }
       for (const p of state.popovers.values()) {
         if (p?.node && !p.node.hidden) {
           return { el: p.node, fullViewport: false };
@@ -2763,9 +2679,6 @@
         setHidden(pluginAlertPopoverEl, true);
         pluginAlertBtnEl?.setAttribute?.('data-active', 'false');
         pluginAlertBtnEl?.setAttribute?.('aria-expanded', 'false');
-      }
-      if (exceptKey !== '__customizations__' && customPopoverEl && !customPopoverEl.hidden) {
-        setHidden(customPopoverEl, true);
       }
       if (exceptKey !== '__settings__' && state.settingsMode === 'modal') {
         setHidden(modalBackdropEl, true);
@@ -3755,7 +3668,6 @@
     // Antigravity 原生设置弹窗融合挂载器
     function teardownNativeSettingsMount() {
       closeFieldModal(false);
-      closeCustomInstallModal(false);
       state.recordingShortcutKey = null;
       state.openComboboxKey = null;
       if (nativeState.active && nativeState.contentEl) {
@@ -3797,7 +3709,6 @@
 
     function deactivateNativeSettingsView() {
       closeFieldModal(false);
-      closeCustomInstallModal(false);
       state.recordingShortcutKey = null;
       state.openComboboxKey = null;
       if (nativeState.active && nativeState.contentEl) {
@@ -3843,8 +3754,6 @@
       renderSettingsView();
       if (state.activeSettingsTab === 'plugins' && hasBridgeAvailable() && !state.manageLoading) {
         void fetchManagePlugins();
-      } else if (state.activeSettingsTab === 'customizations' && hasBridgeAvailable() && !state.customizations.loading) {
-        void fetchCustomizations();
       }
       return true;
     }
@@ -4488,6 +4397,30 @@
         });
       }
       return list.sort((a, b) => a.id.localeCompare(b.id));
+    }
+
+    function isLocalSourcePlugin(plugin) {
+      if (!plugin || typeof plugin !== 'object') return false;
+      const kind = String(plugin.sourceKind || '').trim().toLowerCase();
+      const spec = String(plugin.sourceSpec || '').trim();
+      return kind === 'local' && !spec.startsWith('bundled:');
+    }
+
+    function createLocalSourceChip(plugin) {
+      const chip = doc.createElement('span');
+      chip.className = 'ag-chip';
+      chip.setAttribute('data-tone', 'accent');
+      chip.setAttribute('data-plugin-local-badge', plugin.id);
+      const spec = String(plugin.sourceSpec || '').trim();
+      const localPath = plugin.installHealth?.symlinkTarget
+        || (spec.startsWith('local:') ? spec.slice('local:'.length).trim() : '');
+      if (localPath) {
+        chip.setAttribute('title', plugin.installHealth?.isSymlink ? `本地软链：${localPath}` : `本地目录：${localPath}`);
+      } else {
+        chip.setAttribute('title', '本地安装');
+      }
+      chip.textContent = '本地';
+      return chip;
     }
 
     function getPluginDiagnosticIssue(p) {
@@ -5567,18 +5500,6 @@
       }, 'pin');
     }
 
-    function closeCustomInstallModal(rerenderSettings = false) {
-      state.customizations.installModal = null;
-      for (const rootContainer of [shadow, nativeState.mountShadow]) {
-        if (!rootContainer) continue;
-        const stale = rootContainer.querySelector?.('#agy-custom-install-modal-backdrop');
-        if (stale?.remove) stale.remove();
-      }
-      if (rerenderSettings && state.settingsMode !== 'closed') {
-        renderSettingsBody();
-      }
-    }
-
     function closeMarketplaceSourceModal(rerenderSettings = false) {
       state.marketplaceSourceModal = null;
       for (const rootContainer of [shadow, nativeState.mountShadow]) {
@@ -6076,369 +5997,6 @@
       });
     }
 
-    function applyCustomizationsPayload(rawPayload) {
-      const cc = getCustomizationCenter();
-      if (!cc) return;
-      const normalized = cc.normalizeCustomizationPayload(rawPayload, getCombinedPlugins(), pickLocaleText);
-      state.customizations.sourceMode = normalized.sourceMode;
-      state.customizations.workspacePath = normalized.workspacePath;
-      state.customizations.workspaceName = normalized.workspaceName;
-      state.customizations.items = normalized.items;
-      state.customizations.budgets = normalized.budgets;
-      state.customizations.loaded = true;
-    }
-
-    async function fetchCustomizations(opts = {}) {
-      const cc = getCustomizationCenter();
-      if (!cc) return null;
-      if (!hasBridgeAvailable()) {
-        applyCustomizationsPayload(null);
-        if (state.settingsMode !== 'closed' && state.activeSettingsTab === 'customizations') {
-          renderSettingsBody();
-        }
-        return state.customizations;
-      }
-      state.customizations.loading = true;
-      state.customizations.error = '';
-      if (state.settingsMode !== 'closed' && state.activeSettingsTab === 'customizations') {
-        renderSettingsBody();
-      }
-      try {
-        const res = await hostBridgePost('/host/customizations', {
-          ...(state.customizations.workspacePath ? { workspacePath: state.customizations.workspacePath } : {}),
-          forceRefresh: Boolean(opts?.forceRefresh)
-        });
-        if (res && Array.isArray(res.items)) {
-          applyCustomizationsPayload(res);
-        } else {
-          applyCustomizationsPayload(null);
-        }
-      } catch (err) {
-        const msg = err?.message || String(err);
-        if (/404|NOT_FOUND|Unknown/i.test(msg)) {
-          applyCustomizationsPayload(null);
-        } else {
-          state.customizations.error = msg;
-          applyCustomizationsPayload(null);
-        }
-      } finally {
-        state.customizations.loading = false;
-        if (!state.disposed) {
-          if (state.settingsMode !== 'closed' && state.activeSettingsTab === 'customizations') {
-            renderSettingsBody();
-          }
-          if (customPopoverEl && !customPopoverEl.hidden) {
-            renderCustomPopoverContent();
-          }
-        }
-      }
-      return state.customizations;
-    }
-
-    async function runCustomizationAction(busyId, pendingMsg, fn) {
-      if (state.customizations.busyId || state.disposed) return;
-      state.customizations.busyId = busyId;
-      state.manageError = '';
-      state.manageToast = { tone: 'info', spinning: true, text: pendingMsg };
-      if (state.settingsMode !== 'closed') renderSettingsBody();
-      if (customPopoverEl && !customPopoverEl.hidden) renderCustomPopoverContent();
-      try {
-        await fn();
-      } catch (err) {
-        if (state.disposed) return;
-        state.manageToast = { tone: 'error', spinning: false, text: `操作失败：${err?.message || String(err)}` };
-      } finally {
-        if (state.disposed) return;
-        state.customizations.busyId = null;
-        if (state.settingsMode !== 'closed') renderSettingsBody();
-        if (customPopoverEl && !customPopoverEl.hidden) renderCustomPopoverContent();
-      }
-    }
-
-    function getCustomizationHandlers() {
-      const wsOpt = state.customizations.workspacePath ? { workspacePath: state.customizations.workspacePath } : {};
-      return {
-        onSelectScope(scopeId) {
-          state.customizations.scopeFilter = scopeId || 'all';
-          state.customizations.confirmUninstallId = null;
-          renderSettingsBody();
-        },
-        onSelectType(kindId) {
-          state.customizations.typeFilter = kindId || 'all';
-          state.customizations.confirmUninstallId = null;
-          renderSettingsBody();
-        },
-        onRefresh() {
-          void fetchCustomizations({ forceRefresh: true });
-        },
-        onToggleMcpExpand(itemId) {
-          if (state.customizations.expandedMcpIds.has(itemId)) {
-            state.customizations.expandedMcpIds.delete(itemId);
-          } else {
-            state.customizations.expandedMcpIds.add(itemId);
-          }
-          renderSettingsBody();
-        },
-        onToggle(item, wantEnabled) {
-          state.customizations.confirmUninstallId = null;
-          void runCustomizationAction(item.id, `正在${wantEnabled ? '启用' : '禁用'} ${item.displayName || item.name}...`, async () => {
-            const res = await hostBridgePost('/host/customizations/toggle', {
-              id: item.id,
-              kind: item.kind,
-              scope: item.scope,
-              enabled: Boolean(wantEnabled),
-              ...wsOpt
-            });
-            if (Array.isArray(res?.items)) {
-              applyCustomizationsPayload(res);
-            } else {
-              item.enabled = Boolean(wantEnabled);
-            }
-            state.manageToast = { tone: 'info', spinning: false, text: `已${wantEnabled ? '启用' : '禁用'} ${item.displayName || item.name}` };
-          });
-        },
-        onPromote(item) {
-          state.customizations.confirmUninstallId = null;
-          void runCustomizationAction(item.id, `正在将 ${item.displayName || item.name} 落位到当前工作区 .agents/...`, async () => {
-            const res = await hostBridgePost('/host/customizations/promote', {
-              id: item.id,
-              kind: item.kind,
-              fromScope: item.scope,
-              toScope: 'workspace',
-              ...wsOpt
-            });
-            if (Array.isArray(res?.items)) {
-              applyCustomizationsPayload(res);
-            } else {
-              item.promotedToWorkspace = true;
-            }
-            state.manageToast = { tone: 'info', spinning: false, text: `已将 ${item.displayName || item.name} 同步至工作区 .agents/` };
-          });
-        },
-        onUninstall(item) {
-          if (state.customizations.confirmUninstallId !== item.id) {
-            state.customizations.confirmUninstallId = item.id;
-            state.manageToast = { tone: 'warn', spinning: false, text: `再次点击「确认卸载?」将移除 ${item.displayName || item.name}` };
-            renderSettingsBody();
-            return;
-          }
-          state.customizations.confirmUninstallId = null;
-          void runCustomizationAction(item.id, `正在卸载 ${item.displayName || item.name}...`, async () => {
-            const res = await hostBridgePost('/host/customizations/uninstall', {
-              id: item.id,
-              kind: item.kind,
-              scope: item.scope,
-              ...wsOpt
-            });
-            if (Array.isArray(res?.items)) {
-              applyCustomizationsPayload(res);
-            } else {
-              state.customizations.items = state.customizations.items.filter((x) => x.id !== item.id);
-            }
-            state.manageToast = { tone: 'info', spinning: false, text: `已卸载 ${item.displayName || item.name}` };
-          });
-        },
-        onSetMcpPolicy(item, policy) {
-          const targetPolicy = policy === 'lazy' ? 'lazy' : 'eager';
-          void runCustomizationAction(item.id, `正在切换 ${item.displayName || item.name} 为 ${targetPolicy === 'lazy' ? 'Smart Lazy' : 'Force Eager'}...`, async () => {
-            const res = await hostBridgePost('/host/customizations/mcp-policy', {
-              id: item.id,
-              serverName: item.mcp?.serverName || item.name,
-              scope: item.scope,
-              policy: targetPolicy,
-              ...wsOpt
-            });
-            if (Array.isArray(res?.items)) {
-              applyCustomizationsPayload(res);
-            } else if (item.mcp) {
-              item.mcp.policy = targetPolicy;
-              if (targetPolicy === 'lazy') {
-                item.mcp.excludedTools = [];
-                item.excluded = false;
-              }
-            }
-            state.manageToast = {
-              tone: 'info',
-              spinning: false,
-              text: `${item.displayName || item.name} 已切换为 ${targetPolicy === 'lazy' ? 'Smart Lazy（按需加载）' : 'Force Eager（全量常驻）'}`
-            };
-          });
-        },
-        onOpenInstallModal() {
-          state.customizations.installModal = {
-            tab: 'local',
-            spec: '',
-            kind: state.customizations.typeFilter !== 'all' ? state.customizations.typeFilter : 'auto',
-            scope: state.customizations.scopeFilter === 'workspace' ? 'workspace' : 'global',
-            copy: true,
-            marketQuery: ''
-          };
-          renderCustomInstallModalView();
-        },
-        onOpenCenter() {
-          toggleCustomizationPopover(false);
-          void openSettings({ tab: 'customizations' });
-        }
-      };
-    }
-
-    function renderCustomInstallModalView() {
-      const cc = getCustomizationCenter();
-      const container = getActiveModalContainerShadow();
-      if (!cc || !container) return;
-      const marketEntries = getMarketplaceEntries(getCombinedPlugins());
-      cc.renderCustomInstallModal({
-        doc,
-        container,
-        customState: state.customizations,
-        catalogEntries: marketEntries,
-        hasBridge: hasBridgeAvailable(),
-        handlers: {
-          onClose: () => closeCustomInstallModal(false),
-          onUpdateModal(patch) {
-            if (!state.customizations.installModal) return;
-            Object.assign(state.customizations.installModal, patch || {});
-            renderCustomInstallModalView();
-          },
-          onInstallLocal() {
-            const modal = state.customizations.installModal;
-            if (!modal) return;
-            const spec = String(modal.spec || '').trim();
-            if (!spec) {
-              state.manageToast = { tone: 'warn', spinning: false, text: '请输入本地路径、github: 或 npm: 地址' };
-              renderSettingsBody();
-              return;
-            }
-            const scope = modal.scope || 'global';
-            const kind = modal.kind || 'auto';
-            const copy = modal.copy !== false;
-            closeCustomInstallModal(false);
-            void runCustomizationAction('__custom_install__', `正在导入 ${spec}...`, async () => {
-              const res = await hostBridgePost('/host/customizations/install', {
-                source: spec,
-                mode: 'local',
-                kind,
-                scope,
-                copy,
-                ...(state.customizations.workspacePath ? { workspacePath: state.customizations.workspacePath } : {})
-              });
-              if (Array.isArray(res?.items)) {
-                applyCustomizationsPayload(res);
-              }
-              state.manageToast = { tone: 'info', spinning: false, text: `已导入至 ${scope === 'workspace' ? '工作区 .agents/' : '全局 Global'}` };
-            });
-          },
-          onInstallMarket(entry) {
-            const modal = state.customizations.installModal;
-            const scope = modal?.scope || 'global';
-            const source = entry.installSpec || entry.recommendedSpec || entry.id;
-            const isRemoteCustom = Boolean(
-              (entry.sourceId && entry.sourceId !== 'official') ||
-              (entry.sourceType && entry.sourceType !== 'official' && !String(source).startsWith('local:'))
-            );
-            if (scope === 'workspace' && isRemoteCustom) {
-              closeCustomInstallModal(false);
-              state.manageToast = {
-                tone: 'warn',
-                spinning: false,
-                text: '自定义来源插件仅支持安装到「全局 Global」，请切换作用域为「全局 Global」或前往「通用 → 插件市场」安装'
-              };
-              renderSettingsBody();
-              return;
-            }
-            closeCustomInstallModal(false);
-            if (scope === 'global' && entry.sourceId) {
-              const triggerInstall = createInstallTrigger();
-              triggerInstall(source, {
-                busyId: entry.id,
-                trustLevel: entry.trustLevel,
-                copy: true,
-                sourceId: entry.sourceId,
-                redirectOnConfirm: true,
-                onSuccess: () => {
-                  void fetchCustomizations();
-                }
-              });
-              return;
-            }
-            void runCustomizationAction(entry.id, `正在从市场安装 ${entry.displayName || entry.id}...`, async () => {
-              const res = await hostBridgePost('/host/customizations/install', {
-                source,
-                pluginId: entry.id,
-                mode: 'market',
-                kind: 'plugins',
-                scope,
-                copy: true,
-                ...(state.customizations.workspacePath ? { workspacePath: state.customizations.workspacePath } : {})
-              });
-              if (Array.isArray(res?.items)) {
-                applyCustomizationsPayload(res);
-              }
-              state.manageToast = { tone: 'info', spinning: false, text: `已安装 ${entry.displayName || entry.id}` };
-            });
-          }
-        }
-      });
-    }
-
-    function renderCustomizationsTab(body) {
-      const cc = getCustomizationCenter();
-      if (!cc) return;
-      if (!state.customizations.loaded && !state.customizations.loading) {
-        if (hasBridgeAvailable()) {
-          void fetchCustomizations();
-        } else {
-          applyCustomizationsPayload(null);
-        }
-      }
-      cc.renderCustomizationCenterView({
-        doc,
-        body,
-        customState: state.customizations,
-        queryLower: state.settingsSearchQuery.trim().toLowerCase(),
-        hasBridge: hasBridgeAvailable(),
-        createSectionBlock,
-        handlers: getCustomizationHandlers()
-      });
-      if (state.customizations.installModal) {
-        renderCustomInstallModalView();
-      }
-    }
-
-    function renderCustomPopoverContent() {
-      const cc = getCustomizationCenter();
-      if (!cc || !customPopoverListEl) return;
-      if (!state.customizations.loaded && !state.customizations.loading) {
-        applyCustomizationsPayload(null);
-      }
-      cc.renderCustomizationPopoverBody({
-        doc,
-        listEl: customPopoverListEl,
-        customState: state.customizations,
-        hasBridge: hasBridgeAvailable(),
-        handlers: getCustomizationHandlers()
-      });
-    }
-
-    function toggleCustomizationPopover(force) {
-      ensureDomShell();
-      if (!customPopoverEl) return false;
-      const open = typeof force === 'boolean' ? force : Boolean(customPopoverEl.hidden);
-      if (open) {
-        if (hasBridgeAvailable() && !state.customizations.loaded && !state.customizations.loading) {
-          void fetchCustomizations();
-        }
-        renderCustomPopoverContent();
-        closeAllPopovers('__customizations__');
-        positionPopoverNearAnchor(customPopoverEl, null, null, settingsBtnEl);
-        setHidden(customPopoverEl, false);
-      } else {
-        setHidden(customPopoverEl, true);
-      }
-      updateElevationAttr();
-      return open;
-    }
-
     // <agy-settings-view> 渲染引擎
     function getActiveSettingsRootEl() {
       if (state.settingsMode === 'native') return nativeState.viewRootEl;
@@ -6798,7 +6356,6 @@
           }
           state.manageConfirmUninstallId = null;
           state.managePendingNativeUninstall = null;
-          state.customizations.confirmUninstallId = null;
           if (state.manageToast && !state.manageToast.spinning && state.manageToast.tone === 'info') {
             state.manageToast = null;
           }
@@ -6806,8 +6363,6 @@
           renderSettingsBody();
           if (seg.id === 'plugins' && hasBridgeAvailable()) {
             void fetchManagePlugins();
-          } else if (seg.id === 'customizations' && hasBridgeAvailable()) {
-            void fetchCustomizations();
           }
         });
         segWrap.appendChild(btn);
@@ -9095,6 +8650,9 @@
         info.appendChild(nameSpan);
         info.appendChild(verSpan);
         info.appendChild(badge);
+        if (isLocalSourcePlugin(p)) {
+          info.appendChild(createLocalSourceChip(p));
+        }
         if (p.hasNative) {
           const nChip = doc.createElement('span');
           nChip.className = 'ag-chip';
@@ -9398,6 +8956,9 @@
       titleRow.appendChild(titleEl);
       titleRow.appendChild(verEl);
       titleRow.appendChild(badge);
+      if (isLocalSourcePlugin(p)) {
+        titleRow.appendChild(createLocalSourceChip(p));
+      }
       if (p.hasNative) {
         const nChip = doc.createElement('span');
         nChip.className = 'ag-chip';
@@ -11190,33 +10751,190 @@
             }
             }
           } else if (field.type === 'number') {
-            const input = doc.createElement('input');
-            input.type = 'number';
-            input.className = 'settings-input';
-            input.value = val !== undefined && val !== null ? String(val) : '';
-            if (placeholderText) input.placeholder = placeholderText;
-            if (typeof field.min === 'number') input.setAttribute('min', String(field.min));
-            if (typeof field.max === 'number') input.setAttribute('max', String(field.max));
-            input.setAttribute('data-setting-key', field.key);
-            input.setAttribute('aria-label', labelText);
-            input.addEventListener('change', () => {
-              const raw = String(input.value).trim();
-              const parsed = raw === '' ? NaN : Number(raw);
-              void commitFieldValue(field, parsed);
-            });
-            if (unitText) {
-              const unitWrap = doc.createElement('div');
-              unitWrap.className = 'ag-input-unit-wrap';
-              unitWrap.appendChild(input);
-              const unitSpan = doc.createElement('span');
-              unitSpan.className = 'ag-input-unit';
-              unitSpan.textContent = unitText;
-              unitWrap.appendChild(unitSpan);
-              fTop.appendChild(unitWrap);
+            const defaultNum = typeof field.default === 'number' && Number.isFinite(field.default) ? field.default : null;
+            const initialNum = typeof val === 'number' && Number.isFinite(val)
+              ? val
+              : (defaultNum !== null ? defaultNum : (typeof field.min === 'number' ? field.min : 0));
+
+            const buildTypographyPreview = (preview, initialPx, defaultPx, unitSuffix) => {
+              if (!isPlainObject(preview) || preview.kind !== 'typography-list' || !Array.isArray(preview.items) || preview.items.length === 0) {
+                return null;
+              }
+              const unitStr = unitSuffix || 'px';
+              const formatBadge = (px) => {
+                const suffix = (defaultPx !== null && px === defaultPx)
+                  ? (state.locale === 'en' ? ' (Default)' : ' (默认)')
+                  : '';
+                return `${px}${unitStr}${suffix}`;
+              };
+              const previewBox = doc.createElement('div');
+              previewBox.className = 'ag-typography-preview';
+              previewBox.setAttribute('data-field-preview', field.key);
+              previewBox.style?.setProperty?.('--ag-preview-font-size', `${initialPx}px`);
+
+              const head = doc.createElement('div');
+              head.className = 'ag-typography-preview-head';
+              const headTitle = doc.createElement('span');
+              headTitle.className = 'ag-typography-preview-title';
+              headTitle.textContent = preview.title
+                ? pickLocaleText(preview.title, state.locale === 'en' ? 'Live Preview' : '实时效果预览')
+                : (state.locale === 'en' ? 'Live Preview' : '实时效果预览');
+              const sizeBadge = doc.createElement('span');
+              sizeBadge.className = 'ag-typography-preview-badge';
+              sizeBadge.setAttribute('data-preview-size-badge', field.key);
+              sizeBadge.textContent = formatBadge(initialPx);
+              head.appendChild(headTitle);
+              head.appendChild(sizeBadge);
+              previewBox.appendChild(head);
+
+              const listEl = doc.createElement('div');
+              listEl.className = 'ag-typography-preview-list';
+              for (const item of preview.items) {
+                if (!isPlainObject(item)) continue;
+                const role = item.role || 'session';
+                const rowEl = doc.createElement('div');
+                rowEl.className = 'ag-typography-preview-row';
+                rowEl.setAttribute('data-role', role);
+                if (item.active === true) rowEl.setAttribute('data-active', 'true');
+
+                const glyphEl = doc.createElement('span');
+                glyphEl.className = 'ag-typography-preview-glyph';
+                if (role === 'group') {
+                  glyphEl.textContent = '▾';
+                } else if (role === 'project') {
+                  glyphEl.appendChild(createIconEl('folder'));
+                } else if (role === 'worktree') {
+                  glyphEl.textContent = '⎇';
+                } else {
+                  const dot = doc.createElement('span');
+                  dot.className = 'ag-typography-preview-dot';
+                  glyphEl.appendChild(dot);
+                }
+                rowEl.appendChild(glyphEl);
+
+                const itemLabelEl = doc.createElement('span');
+                itemLabelEl.className = 'ag-typography-preview-label';
+                itemLabelEl.textContent = pickLocaleText(item.label, '');
+                rowEl.appendChild(itemLabelEl);
+
+                const metaStr = item.meta !== undefined ? pickLocaleText(item.meta, '') : '';
+                if (metaStr) {
+                  const metaEl = doc.createElement('span');
+                  metaEl.className = role === 'project' ? 'ag-typography-preview-pill' : 'ag-typography-preview-meta';
+                  metaEl.textContent = metaStr;
+                  rowEl.appendChild(metaEl);
+                }
+                listEl.appendChild(rowEl);
+              }
+              previewBox.appendChild(listEl);
+
+              return {
+                el: previewBox,
+                updateSize(nextPx) {
+                  if (typeof nextPx !== 'number' || !Number.isFinite(nextPx)) return;
+                  previewBox.style?.setProperty?.('--ag-preview-font-size', `${nextPx}px`);
+                  sizeBadge.textContent = formatBadge(nextPx);
+                }
+              };
+            };
+
+            const previewCtrl = buildTypographyPreview(field.preview, initialNum, defaultNum, unitText);
+            const isSlider = field.control === 'slider'
+              && typeof field.min === 'number' && typeof field.max === 'number'
+              && Number.isFinite(field.min) && Number.isFinite(field.max) && field.max > field.min;
+
+            if (isSlider) {
+              const sliderWrap = doc.createElement('div');
+              sliderWrap.className = 'ag-slider-control';
+              sliderWrap.setAttribute('data-setting-control', 'slider');
+              sliderWrap.setAttribute('data-setting-key', field.key);
+
+              const slider = doc.createElement('input');
+              slider.type = 'range';
+              slider.className = 'ag-range-slider';
+              slider.setAttribute('min', String(field.min));
+              slider.setAttribute('max', String(field.max));
+              slider.setAttribute('step', String(typeof field.step === 'number' && field.step > 0 ? field.step : 1));
+              slider.value = String(initialNum);
+              slider.setAttribute('data-setting-key', field.key);
+              slider.setAttribute('aria-label', labelText);
+
+              const valueSpan = doc.createElement('span');
+              valueSpan.className = 'ag-slider-value';
+              valueSpan.setAttribute('data-setting-slider-value', field.key);
+              valueSpan.textContent = `${initialNum}${unitText || ''}`;
+
+              slider.addEventListener('input', () => {
+                const parsed = Number(slider.value);
+                if (!Number.isFinite(parsed)) return;
+                valueSpan.textContent = `${parsed}${unitText || ''}`;
+                previewCtrl?.updateSize(parsed);
+              });
+              slider.addEventListener('change', () => {
+                const parsed = Number(slider.value);
+                if (!Number.isFinite(parsed)) return;
+                valueSpan.textContent = `${parsed}${unitText || ''}`;
+                previewCtrl?.updateSize(parsed);
+                void commitFieldValue(field, parsed);
+              });
+
+              sliderWrap.appendChild(slider);
+              sliderWrap.appendChild(valueSpan);
+
+              if (defaultNum !== null && initialNum !== defaultNum) {
+                const resetBtn = doc.createElement('button');
+                resetBtn.type = 'button';
+                resetBtn.className = 'ag-btn ag-slider-reset';
+                resetBtn.setAttribute('data-slider-reset', field.key);
+                resetBtn.textContent = state.locale === 'en' ? 'Reset' : '恢复默认';
+                resetBtn.addEventListener('click', () => {
+                  slider.value = String(defaultNum);
+                  valueSpan.textContent = `${defaultNum}${unitText || ''}`;
+                  previewCtrl?.updateSize(defaultNum);
+                  void commitFieldValue(field, defaultNum);
+                });
+                sliderWrap.appendChild(resetBtn);
+              }
+
+              fTop.appendChild(sliderWrap);
+              fRow.appendChild(fTop);
+              if (previewCtrl) fRow.appendChild(previewCtrl.el);
             } else {
-              fTop.appendChild(input);
+              const input = doc.createElement('input');
+              input.type = 'number';
+              input.className = 'settings-input';
+              input.value = val !== undefined && val !== null ? String(val) : '';
+              if (placeholderText) input.placeholder = placeholderText;
+              if (typeof field.min === 'number') input.setAttribute('min', String(field.min));
+              if (typeof field.max === 'number') input.setAttribute('max', String(field.max));
+              input.setAttribute('data-setting-key', field.key);
+              input.setAttribute('aria-label', labelText);
+              input.addEventListener('input', () => {
+                const raw = String(input.value).trim();
+                const parsed = raw === '' ? NaN : Number(raw);
+                if (Number.isFinite(parsed)) previewCtrl?.updateSize(parsed);
+              });
+              input.addEventListener('change', () => {
+                const raw = String(input.value).trim();
+                const parsed = raw === '' ? NaN : Number(raw);
+                if (Number.isFinite(parsed)) previewCtrl?.updateSize(parsed);
+                void commitFieldValue(field, parsed);
+              });
+              if (unitText) {
+                const unitWrap = doc.createElement('div');
+                unitWrap.className = 'ag-input-unit-wrap';
+                unitWrap.appendChild(input);
+                const unitSpan = doc.createElement('span');
+                unitSpan.className = 'ag-input-unit';
+                unitSpan.textContent = unitText;
+                unitWrap.appendChild(unitSpan);
+                fTop.appendChild(unitWrap);
+              } else {
+                fTop.appendChild(input);
+              }
+              fRow.appendChild(fTop);
+              if (previewCtrl) fRow.appendChild(previewCtrl.el);
             }
-            fRow.appendChild(fTop);
           } else if (field.type === 'list') {
             const editor = isPlainObject(field.itemEditor) ? field.itemEditor : null;
             const editorKind = editor?.kind || '';
@@ -15020,8 +14738,6 @@
       const viewOpts = { toastLayer, mountStickyBreadcrumb, breadcrumbContainer: stickyCrumbSlot };
       if (state.activeSettingsTab === 'appearance') {
         renderAppearanceTab(body);
-      } else if (state.activeSettingsTab === 'customizations') {
-        renderCustomizationsTab(body);
       } else if (state.selectedPluginId) {
         renderPluginDetailView(body, state.selectedPluginId, viewOpts);
       } else if (state.marketplaceSourcesOpen) {
@@ -15082,8 +14798,6 @@
       renderSettingsView();
       if (state.activeSettingsTab === 'plugins' && hasBridgeAvailable() && !state.manageLoading) {
         void fetchManagePlugins();
-      } else if (state.activeSettingsTab === 'customizations' && hasBridgeAvailable() && !state.customizations.loading) {
-        void fetchCustomizations();
       }
       return true;
     }
@@ -15101,7 +14815,6 @@
       }
       state.restoringScroll = false;
       closeFieldModal(false);
-      closeCustomInstallModal(false);
       closeMarketplaceSourceModal(false);
       resetDragReorderState();
       state.pendingFlipReorder = null;
@@ -15410,6 +15123,11 @@
             val = { ok: true };
           } else if (action === 'hostDom.navigatePath') {
             val = navigateHostPath(detail.path);
+          } else if (action === 'hostDom.openNativeSettings') {
+            val = await openNativeSettingsSection({
+              section: detail.section,
+              waitMs: detail.waitMs
+            });
           } else if (action === 'styles.inject') {
             const res = injectPluginStyle(pid, detail.css || '', {
               scope: detail.scope || 'document',
@@ -15668,6 +15386,140 @@
       return { ok: false, cascadeId: cleanId, error: nav?.error || 'NAVIGATION_FAILED' };
     }
 
+    function collectElementMatchTexts(el) {
+      const texts = [];
+      if (!el) return texts;
+      const origSelf = String(el.getAttribute?.('data-agy-orig-text') || '').replace(/\s+/g, ' ').trim();
+      if (origSelf) texts.push(origSelf);
+      if (typeof el.querySelectorAll === 'function') {
+        try {
+          const origKids = Array.from(el.querySelectorAll('[data-agy-orig-text]'));
+          for (const kid of origKids) {
+            const t = String(kid?.getAttribute?.('data-agy-orig-text') || '').replace(/\s+/g, ' ').trim();
+            if (t) texts.push(t);
+          }
+        } catch {}
+      }
+      const aria = String(el.getAttribute?.('aria-label') || '').replace(/\s+/g, ' ').trim();
+      if (aria) texts.push(aria);
+      const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (txt) texts.push(txt);
+      return texts;
+    }
+
+    function findNativeSettingsTrigger() {
+      const byAnchor = queryAnchor('settings.openTrigger');
+      if (byAnchor) return byAnchor;
+      if (!doc || typeof doc.querySelectorAll !== 'function') return null;
+      const settingsTextRe = /^(?:(?:open\s+)?settings?|设置|打开设置|設定|打開設定|設定を開く|설정|설정\s*열기|configuraci[oó]n|abrir\s+configuraci[oó]n|configura[çc][õo]es|abrir\s+configura[çc][õo]es|param[èe]tres|ouvrir\s+les\s+param[èe]tres|настройки|открыть\s+настройки|impostazioni|apri\s+impostazioni|einstellungen|einstellungen\s+öffnen)$/i;
+      const btns = Array.from(doc.querySelectorAll('button, [role="button"]'));
+      for (const el of btns) {
+        const texts = collectElementMatchTexts(el);
+        if (texts.some((t) => settingsTextRe.test(t))) return el;
+      }
+      return null;
+    }
+
+    function findNativeSettingsNavButton(navEl, dialogEl, section) {
+      const cleanSection = String(section || '').trim();
+      if (!cleanSection) return null;
+      const lower = cleanSection.toLowerCase();
+      const containers = [navEl, dialogEl].filter(Boolean);
+      const isModelsTarget = lower === 'models' || lower === 'model' || lower === 'quota';
+      const modelsTextRe = /^(?:models?|models?\s*(?:&|and)\s*usage|model\s*(?:settings?|config(?:uration)?)|模型(?:配置|设置|設定|組態|与用量|與用量)?|モデル(?:と使用量)?|모델(?:\s*및\s*사용량)?|modelos?(?:\s+(?:y|e)\s+uso)?|mod[èe]les?(?:\s+et\s+utilisation)?|модели(?:\s+и\s+использование)?|modelli(?:\s+e\s+utilizzo)?|modelle(?:\s*(?:&|und)\s*nutzung)?)$/i;
+
+      const isAgyBtn = (el) => Boolean(
+        el?.getAttribute?.('data-agy-native-nav') === 'true'
+        || el?.closest?.('[data-agy-native-nav="true"]')
+      );
+
+      for (const root of containers) {
+        if (isModelsTarget && typeof root.querySelector === 'function') {
+          const direct = root.querySelector(
+            '[data-testid="settings-nav-item-Models"], [data-testid="settings-nav-item-models"], [data-testid="settings-nav-item-Model"]'
+          );
+          if (direct && !isAgyBtn(direct)) return direct;
+        }
+        const candidates = typeof root.querySelectorAll === 'function'
+          ? Array.from(root.querySelectorAll('button, [role="tab"], [role="menuitem"], [role="option"], a'))
+          : [];
+        for (const el of candidates) {
+          if (!el || isAgyBtn(el)) continue;
+          const testId = String(el.getAttribute?.('data-testid') || '').trim().toLowerCase();
+          if (isModelsTarget) {
+            if (testId && testId.includes('settings-nav-item') && testId.includes('model')) return el;
+          } else if (testId === `settings-nav-item-${lower}` || testId === lower) {
+            return el;
+          }
+        }
+        for (const el of candidates) {
+          if (!el || isAgyBtn(el)) continue;
+          const texts = collectElementMatchTexts(el);
+          if (!texts.length) continue;
+          if (isModelsTarget) {
+            if (texts.some((t) => modelsTextRe.test(t))) return el;
+          } else if (texts.some((t) => t.toLowerCase() === lower)) {
+            return el;
+          }
+        }
+      }
+      return null;
+    }
+
+    async function openNativeSettingsSection(opts = {}) {
+      const section = typeof opts === 'string' ? opts : String(opts?.section || '').trim();
+      const waitMs = Number(opts?.waitMs) > 0 ? Math.min(3000, Number(opts.waitMs)) : 600;
+
+      if (state.settingsMode === 'modal') {
+        try { closeSettings(); } catch {}
+      }
+
+      let resolved = resolveNativeSettingsNodes();
+      if (!resolved) {
+        const triggerEl = findNativeSettingsTrigger();
+        if (triggerEl && typeof triggerEl.click === 'function') {
+          try { triggerEl.click(); } catch {}
+          resolved = resolveNativeSettingsNodes();
+          const deadline = Date.now() + waitMs;
+          while (!resolved && Date.now() < deadline && !state.disposed) {
+            await new Promise((r) => setTimeout(r, 25));
+            resolved = resolveNativeSettingsNodes();
+          }
+        }
+      }
+
+      if (!resolved) {
+        return { ok: false, opened: false, section, matchedNav: false, error: 'NATIVE_SETTINGS_NOT_FOUND' };
+      }
+
+      if (nativeState.active) {
+        try { deactivateNativeSettingsView(); } catch {}
+      }
+
+      let navBtn = null;
+      if (section) {
+        navBtn = findNativeSettingsNavButton(resolved.navEl, resolved.dialogEl, section);
+        if (!navBtn) {
+          const navDeadline = Date.now() + Math.min(300, waitMs);
+          while (!navBtn && Date.now() < navDeadline && !state.disposed) {
+            await new Promise((r) => setTimeout(r, 25));
+            const nextResolved = resolveNativeSettingsNodes() || resolved;
+            navBtn = findNativeSettingsNavButton(nextResolved.navEl, nextResolved.dialogEl, section);
+          }
+        }
+        if (navBtn && typeof navBtn.click === 'function') {
+          try { navBtn.click(); } catch {}
+        }
+      }
+
+      return {
+        ok: true,
+        opened: true,
+        section,
+        matchedNav: Boolean(navBtn)
+      };
+    }
+
     const hostDom = {
       getSessionId() {
         const href = String(win?.location?.href || '');
@@ -15685,6 +15537,13 @@
       },
       navigatePath(path) {
         return navigateHostPath(path);
+      },
+      openNativeSettings(section, opts) {
+        return openNativeSettingsSection(
+          typeof section === 'object' && section !== null
+            ? section
+            : { ...(opts || {}), section }
+        );
       },
       isAssistantBusy() {
         const cancelBtn = doc?.querySelector?.('.surface-composer [data-testid="input-cancel-button"], [data-testid="input-cancel-button"]');
@@ -16496,14 +16355,6 @@
         e.stopImmediatePropagation?.();
         return;
       }
-      if (state.customizations.installModal) {
-        lastHandledEscEvent = e;
-        closeCustomInstallModal(false);
-        e.preventDefault?.();
-        e.stopPropagation?.();
-        e.stopImmediatePropagation?.();
-        return;
-      }
       if (state.marketplaceSourceModal) {
         lastHandledEscEvent = e;
         if (!state.marketplaceSourceModal.saving && !state.marketplaceSourceModal.testing) {
@@ -16524,10 +16375,6 @@
         }
         if (state.fieldModal) {
           closeFieldModal(false);
-          return;
-        }
-        if (state.customizations.installModal) {
-          closeCustomInstallModal(false);
           return;
         }
         if (state.marketplaceSourceModal) {
@@ -16562,7 +16409,6 @@
       }
       const hasOpenPopover = (overflowMenuEl && !overflowMenuEl.hidden)
         || (pluginAlertPopoverEl && !pluginAlertPopoverEl.hidden)
-        || (customPopoverEl && !customPopoverEl.hidden)
         || Array.from(state.popovers.values()).some((p) => p.node && !p.node.hidden);
       if (!hasOpenPopover || !hostEl) return;
       const path = typeof ev?.composedPath === 'function' ? ev.composedPath() : null;
@@ -16658,8 +16504,6 @@
       disposePlugin,
       openSettings,
       openSession,
-      openCustomizations: (opts = {}) => openSettings({ ...opts, tab: 'customizations' }),
-      toggleCustomizationPopover,
       closeSettings,
       toggleSettingsPanel,
       syncNativeSettings: () => {
@@ -16868,7 +16712,6 @@
           doc.removeEventListener(xworldChannelName, handleCrossWorldRequest);
         }
         closeFieldModal(false);
-        closeCustomInstallModal(false);
         closeMarketplaceSourceModal(false);
         state.recordingShortcutKey = null;
         if (lightDomStyleEl?.remove) lightDomStyleEl.remove();

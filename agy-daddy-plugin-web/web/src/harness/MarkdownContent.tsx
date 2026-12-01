@@ -238,6 +238,8 @@ function CodeFenceBlock({
 }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
+  const lineCount = code ? code.split('\n').length : 0;
+  const [folded, setFolded] = useState(false);
 
   const handleCopy = async () => {
     try {
@@ -252,16 +254,36 @@ function CodeFenceBlock({
   };
 
   return (
-    <div className={styles.codeWrap}>
+    <div className={styles.codeWrap} data-folded={folded ? 'true' : 'false'}>
       <div className={styles.codeHeader}>
-        <span className={styles.codeLang}>{lang || 'text'}</span>
-        <button type="button" className={styles.copyBtn} onClick={() => void handleCopy()}>
-          {copied ? t('markdown.copied') : t('markdown.copy')}
-        </button>
+        <div className={styles.codeHeaderLeft}>
+          <span className={styles.codeLang}>{lang || 'text'}</span>
+          {lineCount > 0 && (
+            <span className={styles.codeLineCount}>
+              {t('markdown.linesCount', { count: lineCount })}
+            </span>
+          )}
+        </div>
+        <div className={styles.codeHeaderActions}>
+          <button
+            type="button"
+            className={styles.copyBtn}
+            onClick={() => setFolded((prev) => !prev)}
+            aria-expanded={!folded}
+            data-testid="code-fold-btn"
+          >
+            {folded ? t('markdown.expandCode') : t('markdown.foldCode')}
+          </button>
+          <button type="button" className={styles.copyBtn} onClick={() => void handleCopy()}>
+            {copied ? t('markdown.copied') : t('markdown.copy')}
+          </button>
+        </div>
       </div>
-      <pre className={styles.codePre}>
-        <code>{highlightLeafText(code, highlightRegex, markClassName, 'fence')}</code>
-      </pre>
+      {!folded && (
+        <pre className={styles.codePre}>
+          <code>{highlightLeafText(code, highlightRegex, markClassName, 'fence')}</code>
+        </pre>
+      )}
     </div>
   );
 }

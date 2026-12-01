@@ -10,7 +10,10 @@ const {
 
 const MIN_POLL_INTERVAL_MS = 30000;
 const DEFAULT_POLL_INTERVAL_MS = 60000;
-const MAX_POLL_INTERVAL_MS = 300000;
+const MAX_POLL_INTERVAL_MS = 3600000;
+const MIN_POLL_JITTER_PERCENT = 0;
+const DEFAULT_POLL_JITTER_PERCENT = 20;
+const MAX_POLL_JITTER_PERCENT = 50;
 const IDLE_TIMEOUT_MS = 180000;
 const STATE_KEY_SNAPSHOT = 'state:quota.snapshot@1';
 const ACTIVITY_THROTTLE_MS = 1000;
@@ -19,14 +22,36 @@ const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'mousedown', 'wheel', 'touchs
 let disposers = [];
 
 function normalizePollIntervalMs(val) {
-  if (val === undefined || val === null || val === '') return DEFAULT_POLL_INTERVAL_MS;
+  if (val === undefined || val === null || val === '' || typeof val === 'boolean') return DEFAULT_POLL_INTERVAL_MS;
   const num = Number(val);
   if (!Number.isFinite(num) || num <= 0) return DEFAULT_POLL_INTERVAL_MS;
   return Math.min(MAX_POLL_INTERVAL_MS, Math.max(MIN_POLL_INTERVAL_MS, Math.round(num)));
 }
 
-function getPassiveFreshWindowMs(pollIntervalMs) {
-  return Math.max(25000, Math.floor(normalizePollIntervalMs(pollIntervalMs) * 0.9));
+function normalizePollJitterPercent(val) {
+  if (val === undefined || val === null || val === '' || typeof val === 'boolean') {
+    return DEFAULT_POLL_JITTER_PERCENT;
+  }
+  const num = Number(val);
+  if (!Number.isFinite(num)) return DEFAULT_POLL_JITTER_PERCENT;
+  return Math.min(MAX_POLL_JITTER_PERCENT, Math.max(MIN_POLL_JITTER_PERCENT, Math.round(num)));
+}
+
+function computeNextPollDelayMs(pollIntervalMs, pollJitterPercent = DEFAULT_POLL_JITTER_PERCENT, randomFn = Math.random) {
+  const base = normalizePollIntervalMs(pollIntervalMs);
+  const jitterPct = normalizePollJitterPercent(pollJitterPercent);
+  if (jitterPct <= 0) return base;
+  const rawRand = typeof randomFn === 'function' ? Number(randomFn()) : Math.random();
+  const r = Number.isFinite(rawRand) ? Math.max(0, Math.min(1, rawRand)) : 0.5;
+  const offset = Math.round(base * (jitterPct / 100) * (r * 2 - 1));
+  return Math.min(MAX_POLL_INTERVAL_MS, Math.max(MIN_POLL_INTERVAL_MS, base + offset));
+}
+
+function getPassiveFreshWindowMs(pollIntervalMs, pollJitterPercent = 0) {
+  const interval = normalizePollIntervalMs(pollIntervalMs);
+  const jitterPct = pollJitterPercent === undefined ? 0 : normalizePollJitterPercent(pollJitterPercent);
+  const minExpectedDelay = Math.max(MIN_POLL_INTERVAL_MS, Math.floor(interval * (1 - jitterPct / 100)));
+  return Math.max(25000, Math.floor(minExpectedDelay * 0.9));
 }
 
 function isDocumentHidden(docRef) {
@@ -56,10 +81,10 @@ function isSnapshotBackoffActive(snap, nowMs) {
   return Boolean(snap?.backoff?.active && Number(snap.backoff.backoffUntilMs) > nowMs);
 }
 
-function isSnapshotFresh(snap, nowMs, pollIntervalMs) {
+function isSnapshotFresh(snap, nowMs, pollIntervalMs, pollJitterPercent = 0) {
   if (!isValidQuotaSnapshot(snap) || snap.backoff?.active) return false;
   const ageMs = nowMs - Number(snap.updatedAt);
-  return ageMs >= 0 && ageMs < getPassiveFreshWindowMs(pollIntervalMs);
+  return ageMs >= 0 && ageMs < getPassiveFreshWindowMs(pollIntervalMs, pollJitterPercent);
 }
 
 function isSameSnapshotState(a, b) {
@@ -102,6 +127,7 @@ function normalizeQuotaSettings(raw = {}) {
     : [...DEFAULT_CAPSULE_COLOR_RULES];
   return {
     pollIntervalMs: normalizePollIntervalMs(src.pollIntervalMs),
+    pollJitterPercent: normalizePollJitterPercent(src.pollJitterPercent),
     topbarCountdownMode,
     quotaDisplayMode: src.quotaDisplayMode === 'used' ? 'used' : 'remaining',
     capsuleColorRules
@@ -180,6 +206,7 @@ async function mount(ctx, options = {}) {
   dispose();
 
   const nowFn = typeof options.now === 'function' ? options.now : () => Date.now();
+  const randomFn = typeof options.random === 'function' ? options.random : Math.random;
   const idleTimeoutMs = Number(options.idleTimeoutMs) > 0 ? Number(options.idleTimeoutMs) : IDLE_TIMEOUT_MS;
   const docRef = options.document || globalThis.document || null;
   const winRef = options.window || docRef?.defaultView || globalThis.window || null;
@@ -191,6 +218,7 @@ async function mount(ctx, options = {}) {
   let popover = null;
   let stopPoll = null;
   let pollIntervalActiveMs = 0;
+  let pollJitterActivePct = -1;
   let backoffResumeTimer = null;
   let scheduledBackoffUntilMs = 0;
   let backoffUntilMs = 0;
@@ -207,6 +235,7 @@ async function mount(ctx, options = {}) {
       stopPoll = null;
     }
     pollIntervalActiveMs = 0;
+    pollJitterActivePct = -1;
   }
 
   function clearBackoffResumeTimer() {
@@ -304,6 +333,20 @@ async function mount(ctx, options = {}) {
     }
     toolbar.appendChild(chipsWrap);
 
+    const actionsWrap = buildEl(panelDoc, 'div', 'ag-channels-row');
+    if (typeof ctx.hostDom?.openNativeSettings === 'function') {
+      const modelsBtn = buildEl(panelDoc, 'button', 'ag-btn');
+      modelsBtn.type = 'button';
+      modelsBtn.setAttribute('data-quota-open-models', 'true');
+      modelsBtn.textContent = '模型设置';
+      modelsBtn.addEventListener('click', () => {
+        lastActivityAt = nowFn();
+        isIdle = false;
+        void Promise.resolve(ctx.hostDom.openNativeSettings('models')).catch(() => {});
+      });
+      actionsWrap.appendChild(modelsBtn);
+    }
+
     const refreshBtn = buildEl(panelDoc, 'button', 'ag-btn ag-btn-primary');
     refreshBtn.type = 'button';
     const refreshIcon = buildEl(panelDoc, 'span', 'ag-svg-icon');
@@ -316,7 +359,8 @@ async function mount(ctx, options = {}) {
       isIdle = false;
       void refresh(true);
     });
-    toolbar.appendChild(refreshBtn);
+    actionsWrap.appendChild(refreshBtn);
+    toolbar.appendChild(actionsWrap);
     panelNode.appendChild(toolbar);
 
     if (!latestSnapshot || !latestSnapshot.pools?.length) {
@@ -483,7 +527,7 @@ async function mount(ctx, options = {}) {
     return false;
   }
 
-  function onPollTick() {
+  function onPollTick({ reschedule = false } = {}) {
     if (isDisposed) return;
     const nowMs = nowFn();
     if (isDocumentHidden(docRef)) {
@@ -500,9 +544,12 @@ async function mount(ctx, options = {}) {
       return;
     }
     void refresh(false);
+    if (reschedule && !isDisposed) {
+      syncPollSchedule(true);
+    }
   }
 
-  function syncPollSchedule() {
+  function syncPollSchedule(forceReschedule = false) {
     if (isDisposed) {
       stopPollLoop();
       return;
@@ -515,12 +562,29 @@ async function mount(ctx, options = {}) {
       stopPollLoop();
       return;
     }
-    if (typeof stopPoll === 'function' && pollIntervalActiveMs === settings.pollIntervalMs) {
+    if (
+      !forceReschedule &&
+      typeof stopPoll === 'function' &&
+      pollIntervalActiveMs === settings.pollIntervalMs &&
+      pollJitterActivePct === settings.pollJitterPercent
+    ) {
       return;
     }
     stopPollLoop();
     pollIntervalActiveMs = settings.pollIntervalMs;
-    stopPoll = ctx.schedule.every(settings.pollIntervalMs, onPollTick);
+    pollJitterActivePct = settings.pollJitterPercent;
+    const nextDelayMs = computeNextPollDelayMs(settings.pollIntervalMs, settings.pollJitterPercent, randomFn);
+    if (settings.pollJitterPercent > 0) {
+      let fired = false;
+      stopPoll = ctx.schedule.every(nextDelayMs, () => {
+        if (fired) return;
+        fired = true;
+        stopPollLoop();
+        onPollTick({ reschedule: true });
+      });
+    } else {
+      stopPoll = ctx.schedule.every(nextDelayMs, () => onPollTick({ reschedule: false }));
+    }
   }
 
   function resumeIfEligible() {
@@ -539,7 +603,7 @@ async function mount(ctx, options = {}) {
       stopPollLoop();
       return;
     }
-    if (!latestSnapshot || !isSnapshotFresh(latestSnapshot, nowMs, settings.pollIntervalMs)) {
+    if (!latestSnapshot || !isSnapshotFresh(latestSnapshot, nowMs, settings.pollIntervalMs, settings.pollJitterPercent)) {
       void refresh(false);
     }
     syncPollSchedule();
@@ -650,7 +714,7 @@ async function mount(ctx, options = {}) {
       if (isPopoverOpen) {
         renderPanel();
         const curNow = nowFn();
-        if (!isInBackoff(curNow) && (!latestSnapshot || !isSnapshotFresh(latestSnapshot, curNow, settings.pollIntervalMs))) {
+        if (!isInBackoff(curNow) && (!latestSnapshot || !isSnapshotFresh(latestSnapshot, curNow, settings.pollIntervalMs, settings.pollJitterPercent))) {
           void refresh(false);
         }
         syncPollSchedule();
@@ -677,11 +741,12 @@ async function mount(ctx, options = {}) {
     ? ctx.settings.onChange((nextValues) => {
         if (isDisposed) return;
         const prevPoll = settings.pollIntervalMs;
+        const prevJitter = settings.pollJitterPercent;
         settings = normalizeQuotaSettings(nextValues);
         void renderUnit();
         renderPanel();
-        if (settings.pollIntervalMs !== prevPoll) {
-          syncPollSchedule();
+        if (settings.pollIntervalMs !== prevPoll || settings.pollJitterPercent !== prevJitter) {
+          syncPollSchedule(true);
         }
       })
     : () => {};
@@ -744,7 +809,7 @@ async function mount(ctx, options = {}) {
   const needsInitialFetch =
     !isInBackoff(curNow) &&
     !isDocumentHidden(docRef) &&
-    (!latestSnapshot || !isSnapshotFresh(latestSnapshot, curNow, settings.pollIntervalMs));
+    (!latestSnapshot || !isSnapshotFresh(latestSnapshot, curNow, settings.pollIntervalMs, settings.pollJitterPercent));
 
   if (needsInitialFetch) {
     await refresh(false);
@@ -768,7 +833,13 @@ module.exports = {
   MIN_POLL_INTERVAL_MS,
   DEFAULT_POLL_INTERVAL_MS,
   MAX_POLL_INTERVAL_MS,
+  MIN_POLL_JITTER_PERCENT,
+  DEFAULT_POLL_JITTER_PERCENT,
+  MAX_POLL_JITTER_PERCENT,
   IDLE_TIMEOUT_MS,
+  normalizePollJitterPercent,
+  computeNextPollDelayMs,
+  getPassiveFreshWindowMs,
   normalizeQuotaSettings,
   formatQuotaBadgeText,
   mount,

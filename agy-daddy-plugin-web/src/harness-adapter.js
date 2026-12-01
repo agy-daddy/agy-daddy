@@ -1,6 +1,92 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const APP_SEND_PREFS_CACHE_TTL_MS = 2000;
+let cachedAppSendPrefs = null;
+
+function normalizeDispatchMode(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (raw === 2) return 'queue';
+  if (raw === 1) return 'steer';
+  const s = String(raw).trim().toLowerCase();
+  if (!s) return null;
+  if (s === 'queue' || s === 'when_idle' || s === 'message_delivery_strategy_when_idle' || s === '2') {
+    return 'queue';
+  }
+  if (s === 'steer' || s === 'immediate' || s === 'now' || s === 'next_invocation' || s === 'message_delivery_strategy_next_invocation' || s === '1') {
+    return 'steer';
+  }
+  return null;
+}
+
+function readAppSendPreferences(options = {}) {
+  const explicitPath = typeof options.configPath === 'string' && options.configPath.trim()
+    ? options.configPath.trim()
+    : (typeof process.env.AGY_APP_CONFIG_PATH === 'string' && process.env.AGY_APP_CONFIG_PATH.trim()
+      ? process.env.AGY_APP_CONFIG_PATH.trim()
+      : '');
+  if (!explicitPath && isTestModeEnv()) {
+    return {
+      dispatchMode: 'steer',
+      deliveryStrategy: 'MESSAGE_DELIVERY_STRATEGY_UNSPECIFIED',
+      source: 'default'
+    };
+  }
+  const configPath = explicitPath || path.join(os.homedir(), '.gemini', 'config', 'config.json');
+  const now = Date.now();
+  if (
+    !options.force &&
+    cachedAppSendPrefs &&
+    cachedAppSendPrefs.configPath === configPath &&
+    (now - cachedAppSendPrefs.fetchedAt) < APP_SEND_PREFS_CACHE_TTL_MS
+  ) {
+    return { ...cachedAppSendPrefs.value };
+  }
+
+  let deliveryStrategy = 'MESSAGE_DELIVERY_STRATEGY_UNSPECIFIED';
+  let dispatchMode = 'steer';
+  let source = 'app-default';
+
+  try {
+    if (fs.existsSync(configPath)) {
+      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      const us = parsed && typeof parsed === 'object' ? parsed.userSettings : null;
+      if (us && typeof us === 'object') {
+        const rawStrategy =
+          us.queuedMessageDeliveryStrategy
+          ?? us.queued_message_delivery_strategy
+          ?? us.messageDeliveryStrategy
+          ?? us.deliveryStrategy;
+        if (rawStrategy !== undefined && rawStrategy !== null && String(rawStrategy).trim() !== '') {
+          const normalized = normalizeDispatchMode(rawStrategy);
+          if (normalized === 'queue') {
+            dispatchMode = 'queue';
+            deliveryStrategy = 'MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE';
+            source = 'app-config';
+          } else if (normalized === 'steer') {
+            dispatchMode = 'steer';
+            deliveryStrategy = 'MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION';
+            source = 'app-config';
+          } else if (String(rawStrategy).trim().toUpperCase() === 'MESSAGE_DELIVERY_STRATEGY_UNSPECIFIED') {
+            dispatchMode = 'steer';
+            deliveryStrategy = 'MESSAGE_DELIVERY_STRATEGY_UNSPECIFIED';
+            source = 'app-default';
+          }
+        }
+      }
+    }
+  } catch {
+    // Soft-degrade to default when config.json is absent or unreadable
+  }
+
+  const value = { dispatchMode, deliveryStrategy, source };
+  cachedAppSendPrefs = { configPath, fetchedAt: now, value };
+  return { ...value };
+}
 
 const DEFAULT_METADATA = Object.freeze({
   ideName: 'antigravity',
@@ -213,10 +299,18 @@ const STEP_TYPE_MAPPERS = Object.freeze({
       const completedInteractions = Array.isArray(step?.completedInteractions)
         ? step.completedInteractions
         : (Array.isArray(raw.completedInteractions) ? raw.completedInteractions : []);
+      const reqQuestions =
+        step?.requestedInteraction?.interaction?.askQuestion?.questions ||
+        step?.requestedInteraction?.askQuestion?.questions ||
+        null;
+      const questions = (Array.isArray(reqQuestions) && reqQuestions.length > 0)
+        ? reqQuestions
+        : (Array.isArray(raw.questions) ? raw.questions : []);
       return {
         ...raw,
-        questions: Array.isArray(raw.questions) ? raw.questions : [],
-        completedInteractions
+        questions,
+        completedInteractions,
+        ...(isPlainObject(step?.requestedInteraction) ? { requestedInteraction: step.requestedInteraction } : {})
       };
     }
   }),
@@ -547,6 +641,7 @@ function normalizeSessionSummary(cascadeId, item) {
   const killed = pickSummaryField(entry, meta, ['killed']);
   const lastCompletedTime = pickSummaryField(entry, meta, ['lastCompletedTime', 'last_completed_time']);
   const source = pickSummaryField(entry, meta, ['source']);
+  const trajectoryType = pickSummaryField(entry, meta, ['trajectoryType', 'trajectory_type']);
 
   const extra = {};
   if (typeof parentConversationId === 'string' && parentConversationId.trim()) {
@@ -575,6 +670,9 @@ function normalizeSessionSummary(cascadeId, item) {
   }
   if (typeof source === 'string' && source.trim()) {
     extra.source = source.trim();
+  }
+  if (typeof trajectoryType === 'string' && trajectoryType.trim()) {
+    extra.trajectoryType = trajectoryType.trim();
   }
 
   return {
@@ -1239,8 +1337,11 @@ function buildMessageItems(text, attachments) {
   for (const att of attachments) {
     if (typeof att === 'string' && att.trim()) {
       items.push({ text: att });
-    } else if (isPlainObject(att) && typeof att.text === 'string') {
+    } else if (isPlainObject(att) && typeof att.text === 'string' && att.text.trim()) {
       items.push({ text: att.text });
+    } else if (isPlainObject(att) && typeof att.content === 'string') {
+      const label = typeof att.name === 'string' && att.name.trim() ? att.name.trim() : 'file';
+      items.push({ text: `[Attachment: ${label}]\n${att.content}` });
     }
   }
   return items;
@@ -1373,6 +1474,38 @@ function normalizeQuestionOptions(rawOptions) {
   });
 }
 
+function resolveSelectedOptionIds(rawSelected, rawOptions, normalizedOptions) {
+  if (!Array.isArray(rawSelected) || rawSelected.length === 0) return [];
+  const rawList = Array.isArray(rawOptions) ? rawOptions : [];
+  const seen = new Set();
+  const resolved = [];
+  for (const item of rawSelected) {
+    const val = String(item ?? '').trim();
+    if (!val) continue;
+    let canonicalId = val;
+    const directMatch = normalizedOptions.find((o) => o.id === val || o.text === val);
+    if (directMatch) {
+      canonicalId = directMatch.id;
+    } else {
+      const rawIdx = rawList.findIndex((rawOpt) => {
+        if (typeof rawOpt === 'string') return rawOpt === val;
+        if (!isPlainObject(rawOpt)) return false;
+        return [rawOpt.id, rawOpt.value, rawOpt.label, rawOpt.text].some(
+          (cand) => typeof cand === 'string' && cand === val
+        );
+      });
+      if (rawIdx >= 0 && normalizedOptions[rawIdx]) {
+        canonicalId = normalizedOptions[rawIdx].id;
+      }
+    }
+    if (!seen.has(canonicalId)) {
+      seen.add(canonicalId);
+      resolved.push(canonicalId);
+    }
+  }
+  return resolved;
+}
+
 function buildAskQuestionResponses(step, answers, payload = {}) {
   if (isPlainObject(answers) && Array.isArray(answers.responses)) {
     return answers.responses;
@@ -1405,14 +1538,16 @@ function buildAskQuestionResponses(step, answers, payload = {}) {
       ansObj.question ||
       `Question ${idx + 1}`;
 
-    const options = normalizeQuestionOptions(qObj.options || ansObj.options);
+    const rawOptions = qObj.options || ansObj.options;
+    const options = normalizeQuestionOptions(rawOptions);
 
     if (Array.isArray(ansObj.selectedOptionIds) || typeof ansObj.writeInResponse === 'string') {
+      const selectedOptionIds = resolveSelectedOptionIds(ansObj.selectedOptionIds, rawOptions, options);
       responses.push({
         question: String(questionText),
         options,
         isMultiSelect: Boolean(qObj.isMultiSelect ?? ansObj.isMultiSelect),
-        selectedOptionIds: Array.isArray(ansObj.selectedOptionIds) ? ansObj.selectedOptionIds.map(String) : [],
+        selectedOptionIds,
         writeInResponse: typeof ansObj.writeInResponse === 'string' ? ansObj.writeInResponse : '',
         skipped: Boolean(ansObj.skipped)
       });
@@ -1460,6 +1595,7 @@ function createHarnessAdapter({
   const sessionCursors = new Map();
   const createdCascadeIds = new Set();
   const detailCache = new Map(); // cascadeId -> { fetchedAt, detail, rawSteps }
+  const trajectoryIdByCascade = new Map(); // cascadeId -> trajectoryId
   const inflightDetails = new Map(); // cascadeId -> Promise
   let inflightSessionsPromise = null;
   let sessionsListCache = null; // { fetchedAt, sessions }
@@ -1526,9 +1662,24 @@ function createHarnessAdapter({
     return step.type === 'CORTEX_STEP_TYPE_ASK_QUESTION';
   }
 
-  async function fetchStepForInteraction(rpcClient, cascadeId, stepIdx, validator) {
+  function rememberTrajectoryId(cascadeId, trajectoryId) {
+    const cid = typeof cascadeId === 'string' ? cascadeId.trim() : '';
+    const tid = typeof trajectoryId === 'string' ? trajectoryId.trim() : '';
+    if (!cid || !tid) return;
+    trajectoryIdByCascade.delete(cid);
+    trajectoryIdByCascade.set(cid, tid);
+    while (trajectoryIdByCascade.size > 256) {
+      const oldest = trajectoryIdByCascade.keys().next().value;
+      if (!oldest) break;
+      trajectoryIdByCascade.delete(oldest);
+    }
+  }
+
+  async function fetchStepForInteraction(rpcClient, cascadeId, stepIdx, validator, hintTrajectoryId = null) {
     let step = null;
-    let trajectoryId = null;
+    let trajectoryId = (typeof hintTrajectoryId === 'string' && hintTrajectoryId.trim())
+      ? hintTrajectoryId.trim()
+      : (trajectoryIdByCascade.get(cascadeId) || null);
 
     try {
       const stepsResp = await rpcClient.call('GetCascadeTrajectorySteps', {
@@ -1538,25 +1689,46 @@ function createHarnessAdapter({
       const rawSteps = Array.isArray(stepsResp?.steps)
         ? stepsResp.steps
         : (Array.isArray(stepsResp?.trajectory?.steps) ? stepsResp.trajectory.steps : []);
-      const matched = rawSteps.find(
-        (s, i) => (Number.isInteger(s?.stepIndex) ? s.stepIndex : stepIdx + i) === stepIdx
-      ) || null;
-      if (matched && (!validator || validator(matched))) {
+      const directByIndex = rawSteps.find((s) => Number.isInteger(s?.stepIndex) && s.stepIndex === stepIdx) || null;
+      const offsetMatched = directByIndex
+        || rawSteps.find((s, i) => (Number.isInteger(s?.stepIndex) ? s.stepIndex : stepIdx + i) === stepIdx)
+        || null;
+      const fullSliceMatched = (!offsetMatched || (validator && !validator(offsetMatched))) && rawSteps[stepIdx]
+        ? rawSteps[stepIdx]
+        : null;
+      const matched = (offsetMatched && (!validator || validator(offsetMatched)))
+        ? offsetMatched
+        : (fullSliceMatched && (!validator || validator(fullSliceMatched)) ? fullSliceMatched : null);
+      const respTrajId = stepsResp?.trajectory?.trajectoryId || stepsResp?.trajectoryId || null;
+      if (respTrajId) {
+        trajectoryId = respTrajId;
+        rememberTrajectoryId(cascadeId, respTrajId);
+      }
+      if (matched) {
         step = matched;
-        trajectoryId = stepsResp?.trajectory?.trajectoryId || stepsResp?.trajectoryId || null;
       }
     } catch {
       // Fall back to GetCascadeTrajectory below
     }
 
-    if (!step) {
-      const detail = await rpcClient.call('GetCascadeTrajectory', { cascadeId });
-      const trajectory = isPlainObject(detail?.trajectory) ? detail.trajectory : (isPlainObject(detail) ? detail : {});
-      const steps = Array.isArray(trajectory.steps)
-        ? trajectory.steps
-        : (Array.isArray(detail?.steps) ? detail.steps : []);
-      step = steps.find((s, i) => (Number.isInteger(s?.stepIndex) ? s.stepIndex : i) === stepIdx) || steps[stepIdx] || null;
-      trajectoryId = trajectory.trajectoryId || null;
+    const hasStepOwnTrajectory = Boolean(step?.sourceTrajectoryStepInfo?.trajectoryId);
+    if (!step || (!trajectoryId && !hasStepOwnTrajectory)) {
+      try {
+        const detail = await rpcClient.call('GetCascadeTrajectory', { cascadeId });
+        const trajectory = isPlainObject(detail?.trajectory) ? detail.trajectory : (isPlainObject(detail) ? detail : {});
+        const steps = Array.isArray(trajectory.steps)
+          ? trajectory.steps
+          : (Array.isArray(detail?.steps) ? detail.steps : []);
+        if (!step) {
+          step = steps.find((s, i) => (Number.isInteger(s?.stepIndex) ? s.stepIndex : i) === stepIdx) || steps[stepIdx] || null;
+        }
+        if (trajectory.trajectoryId) {
+          trajectoryId = trajectory.trajectoryId;
+          rememberTrajectoryId(cascadeId, trajectory.trajectoryId);
+        }
+      } catch (err) {
+        if (!step) throw err;
+      }
     }
 
     return { step, trajectoryId };
@@ -1667,6 +1839,9 @@ function createHarnessAdapter({
       metadata: trajectory.metadata || null,
       generatorMetadata: Array.isArray(trajectory.generatorMetadata) ? trajectory.generatorMetadata : []
     };
+    if (session.trajectoryId) {
+      rememberTrajectoryId(id, session.trajectoryId);
+    }
     return {
       detail: { ok: true, session, events },
       rawSteps
@@ -2001,7 +2176,7 @@ function createHarnessAdapter({
       };
     },
 
-    async sendMessage(cascadeId, { text, modelId, thinkingLevel, mode, attachments, images } = {}) {
+    async sendMessage(cascadeId, { text, modelId, thinkingLevel, mode, attachments, images, dispatchMode } = {}) {
       const id = assertCascadeId(cascadeId);
       invalidateDetailCache(id);
       invalidateSessionsCache();
@@ -2015,6 +2190,12 @@ function createHarnessAdapter({
         items: buildMessageItems(hasText ? text : '', attachments),
         metadata: { ...DEFAULT_METADATA }
       };
+      const normDispatch = normalizeDispatchMode(dispatchMode);
+      if (normDispatch === 'steer') {
+        params.deliveryStrategy = 'MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION';
+      } else if (normDispatch === 'queue') {
+        params.deliveryStrategy = 'MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE';
+      }
       if (normalizedImages.length > 0) {
         params.images = normalizedImages;
       }
@@ -2116,6 +2297,16 @@ function createHarnessAdapter({
       return { ok: true, cascadeId: id };
     },
 
+    async archiveSession(cascadeId, archived) {
+      const id = assertCascadeId(cascadeId);
+      invalidateSessionsCache();
+      await rpc.call('product.v1.ConversationService/UpdateConversation', {
+        conversationId: id,
+        annotations: { archived: Boolean(archived) }
+      });
+      return { ok: true, cascadeId: id, archived: Boolean(archived) };
+    },
+
     async deleteSession(cascadeId) {
       const id = assertCascadeId(cascadeId);
       await rpc.call('DeleteCascadeTrajectory', { cascadeId: id });
@@ -2128,6 +2319,7 @@ function createHarnessAdapter({
 
     async approveStep(cascadeId, stepIdx, decision = 'allow', payload = {}) {
       const id = assertCascadeId(cascadeId);
+      const cachedTrajectoryId = detailCache.get(id)?.detail?.session?.trajectoryId || trajectoryIdByCascade.get(id) || null;
       invalidateDetailCache(id);
       const idx = Number(stepIdx);
       if (!Number.isInteger(idx) || idx < 0) {
@@ -2141,9 +2333,10 @@ function createHarnessAdapter({
         rpc,
         id,
         idx,
-        hasApprovalStepData
+        hasApprovalStepData,
+        payload?.trajectoryId || cachedTrajectoryId
       );
-      const trajectoryId = step?.sourceTrajectoryStepInfo?.trajectoryId || payload?.trajectoryId || fetchedTrajectoryId || id;
+      const trajectoryId = step?.sourceTrajectoryStepInfo?.trajectoryId || payload?.trajectoryId || fetchedTrajectoryId || cachedTrajectoryId || id;
       const resolvedStepIndex = Number.isInteger(step?.sourceTrajectoryStepInfo?.stepIndex)
         ? step.sourceTrajectoryStepInfo.stepIndex
         : (Number.isInteger(step?.stepIndex) ? step.stepIndex : idx);
@@ -2176,6 +2369,7 @@ function createHarnessAdapter({
 
     async answerQuestion(cascadeId, stepIdx, answers = [], payload = {}) {
       const id = assertCascadeId(cascadeId);
+      const cachedTrajectoryId = detailCache.get(id)?.detail?.session?.trajectoryId || trajectoryIdByCascade.get(id) || null;
       invalidateDetailCache(id);
       const idx = Number(stepIdx);
       if (!Number.isInteger(idx) || idx < 0) {
@@ -2186,9 +2380,10 @@ function createHarnessAdapter({
         rpc,
         id,
         idx,
-        hasAskQuestionStepData
+        hasAskQuestionStepData,
+        payload?.trajectoryId || cachedTrajectoryId
       );
-      const trajectoryId = step?.sourceTrajectoryStepInfo?.trajectoryId || payload?.trajectoryId || fetchedTrajectoryId || id;
+      const trajectoryId = step?.sourceTrajectoryStepInfo?.trajectoryId || payload?.trajectoryId || fetchedTrajectoryId || cachedTrajectoryId || id;
       const resolvedStepIndex = Number.isInteger(step?.sourceTrajectoryStepInfo?.stepIndex)
         ? step.sourceTrajectoryStepInfo.stepIndex
         : (Number.isInteger(step?.stepIndex) ? step.stepIndex : idx);
@@ -2241,6 +2436,8 @@ module.exports = {
   normalizeStepStatus,
   normalizeStepToSessionEvent,
   normalizeSessionSummary,
+  normalizeDispatchMode,
+  readAppSendPreferences,
   STEP_TYPE_MAPPERS,
   createHarnessAdapter
 };

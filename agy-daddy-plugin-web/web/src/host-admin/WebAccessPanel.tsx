@@ -131,9 +131,6 @@ export function WebAccessPanel({ refreshToken = 0, className }: WebAccessPanelPr
                 </span>
               </div>
               <div className={styles.primaryRow}>
-                <code className={styles.url} title={primaryEntryUrl}>
-                  {primaryEntryUrl}
-                </code>
                 <div className={styles.primaryActions}>
                   <a
                     href={primaryEntryUrl}
@@ -185,9 +182,6 @@ export function WebAccessPanel({ refreshToken = 0, className }: WebAccessPanelPr
                       <span className={styles.currentBadge}>{t('webAccess.currentBadge')}</span>
                     )}
                   </span>
-                  <code className={styles.url} title={url}>
-                    {url}
-                  </code>
                   <button
                     type="button"
                     className={styles.copyBtn}

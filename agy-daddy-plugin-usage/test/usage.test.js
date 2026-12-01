@@ -16,6 +16,8 @@ const { PluginDataStore } = require(path.join(HOST_ROOT, 'src', 'core', 'storage
 const {
   LEDGER_VERSION,
   VALID_PERIOD_KEYS,
+  HISTORY_DIMENSION_CONFIG,
+  VALID_HISTORY_DIMENSIONS,
   FIVE_HOUR_MS,
   WEEKLY_MS,
   SUBSCRIPTION_ACQUISITION_PRESETS,
@@ -26,6 +28,7 @@ const {
   isGeminiModel,
   filterCallsBySource,
   normalizePeriodKey,
+  normalizeHistoryDimension,
   detectSubscriptionFromUserStatus,
   normalizeModelId,
   resolveModelBucketKey,
@@ -34,6 +37,7 @@ const {
   resolveCallTimestampMs,
   resolveCycleWindow,
   summarizeByPeriod,
+  summarizeHistory,
   buildHeatmap52Weeks,
   LedgerManager
 } = require('../src/pricing-ledger');
@@ -45,10 +49,22 @@ const {
 } = require('../src/history-backfill');
 const { renderHeatmapSvg } = require('../src/heatmap-svg');
 const {
+  computeNiceAxisMax,
+  formatAxisTokensTick,
+  formatAxisCostTick,
+  renderHistoryComboChartSvg
+} = require('../src/history-chart-svg');
+const {
   VALID_PERIOD_KEYS: RENDERER_VALID_PERIOD_KEYS,
+  VALID_HISTORY_DIMENSIONS: RENDERER_VALID_HISTORY_DIMENSIONS,
   normalizePeriodKey: normalizeRendererPeriodKey,
+  normalizeHistoryDimension: normalizeRendererHistoryDimension,
+  mapPeriodToHistoryDimension,
   getLocalizedAutoLabel,
   formatTierChipLabel,
+  formatNumberWithCommas,
+  formatTokensCompact,
+  formatCurrencyAmount,
   formatUnitText
 } = require('../src/renderer');
 const { normalizePeriodKey: normalizeNodePeriodKey } = require('../src/node');
@@ -475,7 +491,7 @@ test('插件契约：主题门禁、isolated 世界、IDE/CLI 历史回填与开
     assert.match(usagePanel.textContent, /土耳其/);
     assert.match(usagePanel.textContent, /IDE \+ CLI/);
     assert.match(usagePanel.textContent, /2026-03-24 起/);
-    assert.match(usagePanel.textContent, /₺2949\.99\/月/);
+    assert.match(usagePanel.textContent, /₺2,949\.99\/月/);
     assert.match(usagePanel.getAttribute('data-heatmap-svg') || '', /<svg[^>]*data-weeks="52"/);
     const roiBanner = usagePanel.querySelector('.ag-usage-roi-banner');
     assert.ok(roiBanner, 'Expected .ag-usage-roi-banner');
@@ -483,7 +499,7 @@ test('插件契约：主题门禁、isolated 世界、IDE/CLI 历史回填与开
     const roiNote = roiBanner.querySelector('.ag-usage-roi-note');
     assert.ok(roiMain && roiNote, 'Expected .ag-usage-roi-main and .ag-usage-roi-note');
     assert.match(roiMain.textContent, /^回本\(累计\): API ¥.+ - 成本 ¥.+ = (净省|差额) ¥/);
-    assert.match(roiNote.textContent, /^实付₺2949\.99\/月≈¥/);
+    assert.match(roiNote.textContent, /^实付₺2,949\.99\/月≈¥/);
     const modelMeta = usagePanel.querySelector('.ag-usage-model-meta');
     assert.ok(modelMeta, 'Expected .ag-usage-model-meta');
     const modelName = modelMeta.querySelector('.ag-usage-model-name');
@@ -1005,7 +1021,7 @@ test('extractModelSelectionFromText、scanTranscriptBackfill 与 repairLedgerFro
 
 test('currentCycle 周期窗口解析：weekly/5h 优先级、假 5h 修正、滚动对齐、L4 自然周兜底与配置字典校验', () => {
   // 1. 枚举白名单、normalizePeriodKey、settings.schema.json 与 locales 契约校验
-  const expectedKeys = ['currentCycle', 'today', 'month', 'year', 'allTime'];
+  const expectedKeys = ['currentCycle', 'today', 'week', 'month', 'year', 'allTime'];
   assert.deepEqual([...VALID_PERIOD_KEYS], expectedKeys);
   assert.deepEqual([...RENDERER_VALID_PERIOD_KEYS], expectedKeys);
   for (const fn of [normalizePeriodKey, normalizeNodePeriodKey, normalizeRendererPeriodKey]) {
@@ -1019,13 +1035,13 @@ test('currentCycle 周期窗口解析：weekly/5h 优先级、假 5h 修正、�
   const activePeriodField = schema.fields.find((f) => f.key === 'activePeriod');
   assert.ok(activePeriodField);
   assert.equal(activePeriodField.default, 'allTime');
-  assert.deepEqual(activePeriodField.options.map((o) => o.value), ['today', 'currentCycle', 'month', 'year', 'allTime']);
+  assert.deepEqual(activePeriodField.options.map((o) => o.value), ['today', 'currentCycle', 'week', 'month', 'year', 'allTime']);
 
   const zhDict = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'locales', 'zh-CN.json'), 'utf8'));
   const enDict = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'locales', 'en.json'), 'utf8'));
   for (const key of [
     'unit.prefix', 'unit.other', 'panel.title', 'popover.title',
-    'period.today', 'period.currentCycle', 'period.currentCycleShort', 'period.month', 'period.year', 'period.allTime',
+    'period.today', 'period.currentCycle', 'period.currentCycleShort', 'period.week', 'period.month', 'period.year', 'period.allTime',
     'cycle.weeklyLabel', 'cycle.fiveHourLabel', 'cycle.resetPrefix', 'cycle.fallbackNotice'
   ]) {
     assert.ok(typeof zhDict[key] === 'string' && zhDict[key].length > 0, `zh-CN missing ${key}`);
@@ -1369,11 +1385,13 @@ test('currentCycle 跨插件 L1-L3b 联动、MCP readUsageSummary 与前端面�
     assert.ok(miniGrid);
     assert.ok(String(miniGrid.className || '').split(/\s+/).includes('ag-usage-period-grid'), 'Expected .ag-usage-period-grid on miniGrid');
     assert.equal(miniGrid.style?.getPropertyValue?.('grid-template-columns') || '', '');
-    assert.equal(miniGrid.children.length, 4);
+    assert.equal(miniGrid.children.length, 6);
     assert.match(miniGrid.textContent, /今日/);
     assert.match(miniGrid.textContent, /本周期/);
+    assert.match(miniGrid.textContent, /本周/);
     assert.match(miniGrid.textContent, /本月/);
     assert.match(miniGrid.textContent, /今年/);
+    assert.match(miniGrid.textContent, /累计/);
     assert.match(usagePanel.textContent, /回本\(本周期\)/);
 
     // 通过 L1 state:quota.snapshot@1 实时推送 7 天 weekly 周期（涵盖 recentTs 与 dayAgoTs，排除 oldCycleTs）
@@ -1628,6 +1646,454 @@ test('P0-4: /summary 与 /heatmap-svg 支持 revision 缓存命中，且弹窗�
     assert.equal(routeHits.heatmapSvg, 1, 'Opening popover should fetch /heatmap-svg once');
 
     await harness.unloadPlugin('agy-daddy.usage');
+    harness.assertCleanDispose('agy-daddy.usage');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('大额 Token 自动升级为 B 单位与全链路千分位逗号分割', async () => {
+  // 1. formatNumberWithCommas：从个位起每三位逗号分割，不污染小数位并避免 -0
+  assert.equal(formatNumberWithCommas(0, { decimals: 0 }), '0');
+  assert.equal(formatNumberWithCommas(999, { decimals: 0 }), '999');
+  assert.equal(formatNumberWithCommas(1000, { decimals: 0 }), '1,000');
+  assert.equal(formatNumberWithCommas(1234567, { decimals: 0 }), '1,234,567');
+  assert.equal(formatNumberWithCommas(1234.56, { decimals: 2 }), '1,234.56');
+  assert.equal(formatNumberWithCommas(1234567.89, { decimals: 2 }), '1,234,567.89');
+  assert.equal(formatNumberWithCommas(1234.5, { decimals: 2, trimTrailingZeros: true }), '1,234.5');
+  assert.equal(formatNumberWithCommas(1234.0, { decimals: 2, trimTrailingZeros: true }), '1,234');
+  assert.equal(formatNumberWithCommas(0.1234, { decimals: 4 }), '0.1234');
+  assert.equal(formatNumberWithCommas(-0.001, { decimals: 2 }), '0.00');
+  assert.equal(formatNumberWithCommas(-12345.67, { decimals: 2 }), '-12,345.67');
+
+  // 2. formatTokensCompact：k / M / B 阶梯升级、进位防 1000M、以及万亿级千分位 B
+  assert.equal(formatTokensCompact(0), '0');
+  assert.equal(formatTokensCompact(999), '999');
+  assert.equal(formatTokensCompact(999.5), '1k');
+  assert.equal(formatTokensCompact(550000), '550k');
+  assert.equal(formatTokensCompact(999949), '999.9k');
+  assert.equal(formatTokensCompact(999950), '1M');
+  assert.equal(formatTokensCompact(12340000), '12.34M');
+  assert.equal(formatTokensCompact(999990000), '999.99M');
+  assert.equal(formatTokensCompact(999995000), '1B');
+  assert.equal(formatTokensCompact(1000000000), '1B');
+  assert.equal(formatTokensCompact(1200000000), '1.2B');
+  assert.equal(formatTokensCompact(1234567890), '1.23B');
+  assert.equal(formatTokensCompact(12345678900), '12.35B');
+  assert.equal(formatTokensCompact(1234560000000), '1,234.56B');
+
+  // 3. formatCurrencyAmount 与 formatUnitText：金额与胶囊大数展示
+  assert.equal(formatCurrencyAmount(1234.56, 'USD', 1, 2), '$1,234.56');
+  assert.equal(formatCurrencyAmount(1234567.89, 'USD', 1, 2), '$1,234,567.89');
+  assert.equal(formatCurrencyAmount(1000, 'CNY', 7.25, 2), '¥7,250.00');
+  assert.equal(formatCurrencyAmount(1234.5678, 'USD', 1, 4), '$1,234.5678');
+  assert.equal(
+    formatUnitText({ periods: { allTime: { geminiTokens: 1250000000, otherTokens: 1024500000000 } } }, 'allTime', 'zh-CN'),
+    '累计 G:1.25B · 其他:1,024.5B'
+  );
+
+  // 4. 面板渲染端到端验证：KPI（Tokens/费用/调用次数/缓存命中量）、分期统计、回本与分模型分布
+  const harness = createMockHostHarness();
+  try {
+    const { port, hostToken } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port, hostToken });
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    const shadowRoot = harness.mockDoc.getElementById('agy-daddy-host').shadowRoot;
+    const usageBtn = shadowRoot.querySelector('#agy-topbar-slots').children.find((c) => c.id === 'agy-unit-agy-daddy.usage-tokens');
+    const usagePanel = shadowRoot.querySelector('#agy-usage-panel');
+    assert.ok(usageBtn && usagePanel);
+
+    const bigSummary = {
+      revision: 99,
+      currency: 'USD',
+      exchangeRate: 1,
+      totalTokens: 1500000000,
+      geminiTokens: 1250000000,
+      otherTokens: 250000000,
+      totalUsd: 12345.67,
+      callsCount: 12345,
+      cacheReadTokens: 1100000000,
+      byModel: {
+        'gemini-4-hydrogen': { calls: 10000, tokens: 1250000000, costUSD: 9876.54, isPriced: true },
+        'claude-opus-5-5': { calls: 2345, tokens: 250000000, costUSD: 2469.13, isPriced: true }
+      },
+      periods: {
+        today: { totalTokens: 1500000000, geminiTokens: 1250000000, otherTokens: 250000000, totalUsd: 12345.67, callsCount: 12345, cacheReadTokens: 1100000000, byModel: {} },
+        currentCycle: { totalTokens: 1500000000, geminiTokens: 1250000000, otherTokens: 250000000, totalUsd: 12345.67, callsCount: 12345, cacheReadTokens: 1100000000, byModel: {} },
+        month: { totalTokens: 1500000000, geminiTokens: 1250000000, otherTokens: 250000000, totalUsd: 12345.67, callsCount: 12345, cacheReadTokens: 1100000000, byModel: {} },
+        year: { totalTokens: 1500000000, geminiTokens: 1250000000, otherTokens: 250000000, totalUsd: 12345.67, callsCount: 12345, cacheReadTokens: 1100000000, byModel: {} },
+        allTime: {
+          totalTokens: 1500000000,
+          geminiTokens: 1250000000,
+          otherTokens: 250000000,
+          totalUsd: 12345.67,
+          callsCount: 12345,
+          cacheReadTokens: 1100000000,
+          byModel: {
+            'gemini-4-hydrogen': { calls: 10000, tokens: 1250000000, costUSD: 9876.54, isPriced: true },
+            'claude-opus-5-5': { calls: 2345, tokens: 250000000, costUSD: 2469.13, isPriced: true }
+          }
+        },
+        roiByPeriod: {
+          allTime: {
+            subscriptionCurrency: 'TRY',
+            subscriptionCurrencySymbol: '₺',
+            billingCycle: 'monthly',
+            monthlyNative: 2949.99,
+            estimatedApiUsd: 12345.67,
+            actualPaidUsd: 1000.5,
+            effectiveSavedUsd: 11345.17
+          }
+        }
+      }
+    };
+
+    harness.rendererHost.setStickyState('state:usage.summary@1', bigSummary);
+    await new Promise((r) => setTimeout(r, 30));
+
+    assert.equal(usageBtn.textContent, '累计 G:1.25B · 其他:250M');
+    const kpiValues = Array.from(usagePanel.querySelectorAll('.ag-kpi-value')).map((n) => n.textContent);
+    assert.deepEqual(kpiValues, ['1.5B', '$12,345.67', '12,345 次', '1.1B']);
+    assert.match(usagePanel.textContent, /API \$12,345\.67 - 成本 \$1,000\.50 = 净省 \$11,345\.17/);
+    assert.match(usagePanel.textContent, /实付₺2,949\.99\/月≈\$1,000\.50/);
+    const modelStats = Array.from(usagePanel.querySelectorAll('.ag-usage-model-stat')).map((n) => n.textContent);
+    assert.deepEqual(modelStats, ['1.25B · $9,876.54', '250M · $2,469.13']);
+
+    await harness.unloadPlugin('agy-daddy.usage');
+    harness.assertCleanDispose('agy-daddy.usage');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('历史回溯聚合：四维度长度/零填充、与分期统计口径一致，以及跨月/闰年/跨年/周起始日/周期边界自查', () => {
+  assert.deepEqual([...VALID_HISTORY_DIMENSIONS], ['daily', 'cycle', 'weekly', 'monthly']);
+  assert.deepEqual([...RENDERER_VALID_HISTORY_DIMENSIONS], ['daily', 'cycle', 'weekly', 'monthly']);
+  assert.equal(HISTORY_DIMENSION_CONFIG.daily.count, 10);
+  assert.equal(HISTORY_DIMENSION_CONFIG.cycle.count, 8);
+  assert.equal(HISTORY_DIMENSION_CONFIG.weekly.count, 8);
+  assert.equal(HISTORY_DIMENSION_CONFIG.monthly.count, 6);
+  assert.equal(normalizeHistoryDimension('weekly'), 'weekly');
+  assert.equal(normalizeHistoryDimension('invalid'), 'daily');
+  assert.equal(normalizeRendererHistoryDimension('cycle'), 'cycle');
+  assert.equal(mapPeriodToHistoryDimension('today'), 'daily');
+  assert.equal(mapPeriodToHistoryDimension('currentCycle'), 'cycle');
+  assert.equal(mapPeriodToHistoryDimension('week'), 'weekly');
+  assert.equal(mapPeriodToHistoryDimension('month'), 'monthly');
+  assert.equal(mapPeriodToHistoryDimension('year'), 'monthly');
+
+  // 1. 空数据集：四维度均按固定长度补零，不产生 NaN
+  const emptyNow = new Date(2026, 11, 2, 10, 0, 0, 0).getTime(); // 2026-12-02
+  const emptyHist = summarizeHistory([], emptyNow);
+  assert.equal(emptyHist.daily.items.length, 10);
+  assert.equal(emptyHist.cycle.items.length, 8);
+  assert.equal(emptyHist.weekly.items.length, 8);
+  assert.equal(emptyHist.monthly.items.length, 6);
+  for (const dim of VALID_HISTORY_DIMENSIONS) {
+    assert.equal(emptyHist[dim].activeBuckets, 0);
+    assert.equal(emptyHist[dim].totalTokens, 0);
+    assert.equal(emptyHist[dim].totalUsd, 0);
+    assert.equal(emptyHist[dim].items.at(-1).isCurrent, true);
+    assert.equal(emptyHist[dim].items[0].isCurrent, false);
+  }
+
+  // 2. 跨年与周起始日（周一 00:00 起）：2026-01-03 (周六)
+  const crossYearNow = new Date(2026, 0, 3, 15, 0, 0, 0).getTime();
+  const cycleEnd = new Date(2026, 0, 5, 14, 0, 0, 0).getTime();
+  const cycleStart = cycleEnd - WEEKLY_MS; // 2025-12-29 14:00
+  const crossYearCalls = [
+    // 当前日 2026-01-03（也在本周 2025-12-29~2026-01-04、本月 2026-01、当前周期内）
+    { callId: 'cy_today', model: 'gemini-4-hydrogen', inputTokens: 1000000, outputTokens: 0, timestamp: new Date(2026, 0, 3, 9, 0, 0, 0).getTime() },
+    // 2025-12-29 00:05 (周一，属于本周 2025-12-29~2026-01-04，但早于周期起点 14:00 -> 属于上个周期 items[6]!)
+    { callId: 'cy_mon_early', model: 'gemini-4-hydrogen', inputTokens: 2000000, outputTokens: 0, timestamp: new Date(2025, 11, 29, 0, 5, 0, 0).getTime() },
+    // 2025-12-28 23:55 (周日，属于上一自然周 2025-12-22~2025-12-28)
+    { callId: 'cy_sun_late', model: 'claude-opus-5-5', inputTokens: 500000, outputTokens: 0, timestamp: new Date(2025, 11, 28, 23, 55, 0, 0).getTime() },
+    // 恰好等于当前周期起点 -> 计入当前周期 items[7]
+    { callId: 'cy_at_cycle_start', model: 'gemini-4-hydrogen', inputTokens: 500000, outputTokens: 0, timestamp: cycleStart },
+    // 恰好等于当前周期终点 -> 左闭右开，排除
+    { callId: 'cy_at_cycle_end', model: 'gemini-4-hydrogen', inputTokens: 9000000, outputTokens: 0, timestamp: cycleEnd },
+    // 2025-12-25 (前第 10 天边界，应命中 daily.items[0])
+    { callId: 'cy_d0', model: 'gemini-4-hydrogen', inputTokens: 300000, outputTokens: 0, date: '2025-12-25' },
+    // 2025-12-24 (第 11 天，超出前 10 天)
+    { callId: 'cy_d_out', model: 'gemini-4-hydrogen', inputTokens: 400000, outputTokens: 0, date: '2025-12-24' },
+    // 2025-08-15 (第 6 个月边界，应命中 monthly.items[0])
+    { callId: 'cy_m0', model: 'gemini-4-hydrogen', inputTokens: 600000, outputTokens: 0, date: '2025-08-15' },
+    // 2025-07-31 (第 7 个月，超出前 6 个月)
+    { callId: 'cy_m_out', model: 'gemini-4-hydrogen', inputTokens: 700000, outputTokens: 0, date: '2025-07-31' },
+    // 秒级时间戳（无 date 字段）2026-01-02
+    { callId: 'cy_sec_ts', model: 'gemini-4-hydrogen', inputTokens: 100000, outputTokens: 0, timestamp: Math.floor(new Date(2026, 0, 2, 12, 0, 0, 0).getTime() / 1000) }
+  ];
+
+  const cwInput = { startAtMs: cycleStart, endAtMs: cycleEnd, durationMs: WEEKLY_MS, windowKey: 'weekly', source: 'quota_state' };
+  const periods = summarizeByPeriod(crossYearCalls, crossYearNow, {}, { cycleWindow: cwInput });
+  const hist = summarizeHistory(crossYearCalls, crossYearNow, { cycleWindow: cwInput });
+
+  // 按日 10 天跨年检查：2025-12-25 ~ 2026-01-03
+  assert.equal(hist.daily.items[0].key, '2025-12-25');
+  assert.equal(hist.daily.items[9].key, '2026-01-03');
+  assert.equal(hist.daily.items[0].totalTokens, 300000);
+  assert.equal(hist.daily.items[8].key, '2026-01-02');
+  assert.equal(hist.daily.items[8].totalTokens, 100000);
+  // 与 summarizeByPeriod.today 口径 100% 一致
+  assert.equal(hist.daily.items[9].totalTokens, periods.today.totalTokens);
+  assert.equal(hist.daily.items[9].totalUsd, periods.today.totalUsd);
+  assert.equal(hist.daily.items[9].callsCount, periods.today.callsCount);
+
+  // 按周期 8 周期边界检查：左闭右开、与 currentCycle 100% 一致
+  assert.equal(hist.cycle.items[7].totalTokens, periods.currentCycle.totalTokens);
+  assert.equal(hist.cycle.items[7].totalUsd, periods.currentCycle.totalUsd);
+  assert.equal(hist.cycle.items[7].callsCount, periods.currentCycle.callsCount);
+  assert.equal(hist.cycle.items[7].totalTokens, 1600000);
+  assert.equal(hist.cycle.items[6].totalTokens, 3200000);
+  for (let i = 0; i < 7; i++) {
+    assert.equal(hist.cycle.items[i].endAtMs, hist.cycle.items[i + 1].startAtMs);
+  }
+
+  // 按周 8 周检查（周一 00:00 起，跨年周 2025-12-29 ~ 2026-01-04），且与上方 periods.week 口径 100% 一致
+  assert.equal(hist.weekly.items[7].key, '2025-12-29');
+  assert.equal(hist.weekly.items[7].label, '12/29~01/04');
+  assert.equal(hist.weekly.items[7].totalTokens, 3600000);
+  assert.equal(periods.week.totalTokens, hist.weekly.items[7].totalTokens);
+  assert.equal(periods.week.totalUsd, hist.weekly.items[7].totalUsd);
+  assert.equal(periods.week.callsCount, hist.weekly.items[7].callsCount);
+  assert.deepEqual(periods.weekRange, {
+    startDate: '2025-12-29',
+    endDate: '2026-01-04',
+    rangeText: '2025-12-29 ~ 2026-01-04'
+  });
+  assert.equal(formatUnitText({ periods }, 'week', 'zh-CN'), '本周 G:3.6M · 其他:0');
+  assert.equal(formatUnitText({ periods }, 'week', 'en'), 'Week G:3.6M · Other:0');
+  assert.equal(hist.weekly.items[6].key, '2025-12-22');
+  assert.equal(hist.weekly.items[6].totalTokens, 1200000);
+
+  // 按月 6 个月跨年检查：2025-08 ~ 2026-01，且跨年 shortLabel 为 YY/MM
+  assert.deepEqual(
+    hist.monthly.items.map((x) => x.key),
+    ['2025-08', '2025-09', '2025-10', '2025-11', '2025-12', '2026-01']
+  );
+  assert.deepEqual(
+    hist.monthly.items.map((x) => x.shortLabel),
+    ['25/08', '25/09', '25/10', '25/11', '25/12', '26/01']
+  );
+  assert.equal(hist.monthly.items[0].totalTokens, 600000);
+  assert.equal(hist.monthly.items[5].totalTokens, periods.month.totalTokens);
+  assert.equal(hist.monthly.items[5].totalUsd, periods.month.totalUsd);
+
+  // 3. 闰年跨月检查：2024-03-03 前 10 天必须包含 2024-02-29
+  const leapNow = new Date(2024, 2, 3, 12, 0, 0, 0).getTime();
+  const leapHist = summarizeHistory([
+    { callId: 'leap_day', model: 'gemini-4-hydrogen', inputTokens: 123000, outputTokens: 0, date: '2024-02-29' }
+  ], leapNow);
+  const leapKeys = leapHist.daily.items.map((x) => x.key);
+  assert.equal(leapKeys.length, 10);
+  assert.equal(leapKeys[0], '2024-02-23');
+  assert.ok(leapKeys.includes('2024-02-29'));
+  assert.equal(leapHist.daily.items.find((x) => x.key === '2024-02-29').totalTokens, 123000);
+
+  // 4. 5H 周期窗口前 8 周期连续切分验证
+  const fiveEnd = new Date(2026, 11, 2, 19, 0, 0, 0).getTime();
+  const fiveStart = fiveEnd - FIVE_HOUR_MS; // 14:00
+  const fiveNow = new Date(2026, 11, 2, 15, 30, 0, 0).getTime();
+  const fiveHist = summarizeHistory([
+    { callId: 'f_cur', model: 'gemini-4-hydrogen', inputTokens: 100000, outputTokens: 0, timestamp: fiveStart + 1000 },
+    { callId: 'f_prev1', model: 'gemini-4-hydrogen', inputTokens: 200000, outputTokens: 0, timestamp: fiveStart - 1000 },
+    { callId: 'f_prev7', model: 'gemini-4-hydrogen', inputTokens: 300000, outputTokens: 0, timestamp: fiveStart - 7 * FIVE_HOUR_MS },
+    { callId: 'f_prev8_out', model: 'gemini-4-hydrogen', inputTokens: 400000, outputTokens: 0, timestamp: fiveStart - 7 * FIVE_HOUR_MS - 1 }
+  ], fiveNow, {
+    cycleWindow: { startAtMs: fiveStart, endAtMs: fiveEnd, durationMs: FIVE_HOUR_MS, windowKey: '5h', source: 'quota_state' }
+  });
+  assert.equal(fiveHist.cycle.cycleMeta.windowKey, '5h');
+  assert.equal(fiveHist.cycle.items.length, 8);
+  assert.equal(fiveHist.cycle.items[7].totalTokens, 100000);
+  assert.equal(fiveHist.cycle.items[6].totalTokens, 200000);
+  assert.equal(fiveHist.cycle.items[0].totalTokens, 300000);
+  assert.equal(fiveHist.cycle.totalTokens, 600000);
+});
+
+test('组合图表 SVG 渲染：双轴缩放、柱状+折线结构、币种换算、全零空态与未定价兜底', () => {
+  assert.equal(computeNiceAxisMax(0), 0);
+  assert.equal(computeNiceAxisMax(17.83), 20);
+  assert.equal(computeNiceAxisMax(1234567), 1500000);
+  assert.equal(formatAxisTokensTick(1500000), '1.5M');
+  assert.equal(formatAxisCostTick(0.025, '$'), '$0.025');
+  assert.equal(formatAxisCostTick(1250, '¥'), '¥1.3k');
+
+  const nowMs = new Date(2026, 11, 2, 12, 0, 0, 0).getTime();
+  const hist = summarizeHistory([
+    { callId: 'g1', model: 'gemini-4-hydrogen', inputTokens: 1000000, outputTokens: 0, date: '2026-12-02' },
+    { callId: 'g2', model: 'claude-opus-5-5', inputTokens: 500000, outputTokens: 0, date: '2026-11-30' }
+  ], nowMs);
+
+  const svgUsd = renderHistoryComboChartSvg(hist.daily, { currency: 'USD', exchangeRate: 1, currencySymbol: '$', locale: 'zh-CN' });
+  assert.match(svgUsd, /<svg[^>]*data-dimension="daily"[^>]*data-count="10"[^>]*data-currency="USD"/);
+  assert.equal((svgUsd.match(/class="agy-chart-bar/g) || []).length, 10);
+  assert.equal((svgUsd.match(/class="agy-chart-dot/g) || []).length, 10);
+  assert.equal((svgUsd.match(/class="agy-chart-hit"/g) || []).length, 10);
+  assert.match(svgUsd, /<path class="agy-chart-line" d="M/);
+  assert.doesNotMatch(svgUsd, /NaN/);
+
+  // CNY 币种切换与英文月份坐标轴
+  const svgCnyMonthly = renderHistoryComboChartSvg(hist.monthly, { currency: 'CNY', exchangeRate: 7.25, currencySymbol: '¥', locale: 'en' });
+  assert.match(svgCnyMonthly, /data-dimension="monthly"[^>]*data-count="6"[^>]*data-currency="CNY"/);
+  assert.equal((svgCnyMonthly.match(/class="agy-chart-bar/g) || []).length, 6);
+  assert.match(svgCnyMonthly, /¥/);
+  assert.match(svgCnyMonthly, />Dec</);
+
+  // 全零空态不出现 NaN 并渲染空态提示
+  const emptyHist = summarizeHistory([], nowMs);
+  const svgEmpty = renderHistoryComboChartSvg(emptyHist.weekly, { currency: 'USD', exchangeRate: 1, currencySymbol: '$', locale: 'zh-CN' });
+  assert.equal((svgEmpty.match(/class="agy-chart-bar/g) || []).length, 8);
+  assert.match(svgEmpty, /class="agy-chart-empty-text"/);
+  assert.doesNotMatch(svgEmpty, /NaN/);
+
+  // 仅有未定价模型（tokens > 0, cost = 0）时柱状图正常渲染，折线安全落底
+  const unpricedHist = summarizeHistory([
+    { callId: 'u1', model: 'gemini-flash-worker-agy', inputTokens: 800000, outputTokens: 0, date: '2026-12-02' }
+  ], nowMs);
+  const svgUnpriced = renderHistoryComboChartSvg(unpricedHist.daily, { currency: 'USD', exchangeRate: 1, currencySymbol: '$' });
+  assert.match(svgUnpriced, /data-tokens="800000"/);
+  assert.doesNotMatch(svgUnpriced, /NaN/);
+  assert.doesNotMatch(svgUnpriced, /class="agy-chart-empty-text"/);
+});
+
+test('端到端：Node /history 路由、MCP history 输出、面板四维度切换刷新、Tooltip 联动、币种切换与零残留 dispose', async () => {
+  const now = Date.now();
+  const todayDt = new Date(now);
+  const fmtDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const twoDaysAgo = new Date(todayDt.getFullYear(), todayDt.getMonth(), todayDt.getDate() - 2, 10, 0, 0, 0);
+
+  const harness = createMockHostHarness({
+    onRpc: (method) => {
+      if (method === 'GetUserStatus') {
+        return { userStatus: { userTier: { id: 'g1-pro-tier', name: 'Google AI Pro' } } };
+      }
+      return {};
+    }
+  });
+  try {
+    const { port, hostToken } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port, hostToken });
+    const loaded = await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    const usageSvc = harness.bus.getServiceProxy('usage');
+    await usageSvc.recordCalls([
+      { callId: 'h_ide_today', source: 'desktop', model: 'gemini-4-hydrogen', inputTokens: 1000000, outputTokens: 0, date: fmtDate(todayDt), timestamp: now - 1000 },
+      { callId: 'h_cli_prev2', source: 'cli', model: 'claude-opus-5-5', inputTokens: 500000, outputTokens: 0, date: fmtDate(twoDaysAgo), timestamp: twoDaysAgo.getTime() }
+    ]);
+
+    // 1. 验证 Node Service getHistory() 与 Bridge /history 路由
+    const histAll = await usageSvc.getHistory();
+    assert.equal(histAll.daily.items.length, 10);
+    assert.equal(histAll.cycle.items.length, 8);
+    assert.equal(histAll.weekly.items.length, 8);
+    assert.equal(histAll.monthly.items.length, 6);
+    assert.equal(histAll.daily.items[9].totalTokens, 1000000);
+    assert.equal(histAll.daily.items[7].totalTokens, 500000);
+
+    const routeRes = await fetch(`http://127.0.0.1:${port}/plugins/agy-daddy.usage/history`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-AGY-Plugin-Token': loaded.pluginToken },
+      body: JSON.stringify({ dimension: 'weekly' })
+    });
+    assert.equal(routeRes.status, 200);
+    const routeJson = await routeRes.json();
+    assert.equal(routeJson.dimension, 'weekly');
+    assert.equal(routeJson.items.length, 8);
+
+    // 2. 验证 MCP readUsageSummary() 同步包含四维度 history
+    const mcpSummary = readUsageSummary(path.join(harness.stateDir, 'plugins', 'agy-daddy.usage'));
+    assert.equal(mcpSummary.ok, true);
+    assert.equal(mcpSummary.history.daily.items.length, 10);
+    assert.equal(mcpSummary.history.cycle.items.length, 8);
+    assert.equal(mcpSummary.history.weekly.items.length, 8);
+    assert.equal(mcpSummary.history.monthly.items.length, 6);
+
+    // 3. 验证样式注入与面板四维度切换刷新（图表 + 对应行数一一对应）
+    const shadowRoot = harness.mockDoc.getElementById('agy-daddy-host').shadowRoot;
+    const historyStyle = shadowRoot.querySelector('style[data-agy-style="agy-daddy.usage"][data-agy-style-id="usage-history-chart-styles"]');
+    assert.ok(historyStyle, 'Expected usage-history-chart-styles injected into shadowRoot');
+
+    const usagePanel = shadowRoot.querySelector('#agy-usage-panel');
+    usagePanel.querySelector('button.ag-btn-primary').click();
+    await new Promise((r) => setTimeout(r, 40));
+
+    const expectHistoryDim = (dim, count) => {
+      const card = usagePanel.querySelector('[data-usage-history-card="true"]');
+      assert.ok(card, `Expected history card for ${dim}`);
+      assert.equal(card.getAttribute('data-history-dim'), dim);
+      const stage = card.querySelector('.ag-usage-chart-stage');
+      assert.ok(stage);
+      assert.equal(stage.getAttribute('data-history-dim'), dim);
+      assert.equal(stage.getAttribute('data-history-count'), String(count));
+      const svg = stage.getAttribute('data-chart-svg') || '';
+      assert.match(svg, new RegExp(`data-dimension="${dim}"`));
+      assert.match(svg, new RegExp(`data-count="${count}"`));
+      const rows = card.querySelectorAll('[data-usage-history-row="true"]');
+      assert.equal(rows.length, count, `Expected ${count} rows for ${dim}, got ${rows.length}`);
+      return { card, stage, rows };
+    };
+
+    // 依次点击历史卡片内 4 个维度按钮：按日(10) -> 按周期(8) -> 按周(8) -> 按月(6)
+    usagePanel.querySelector('[data-usage-history-dim="daily"]').click();
+    const dailyView = expectHistoryDim('daily', 10);
+    // 验证最新一行（今日）与图表联动点击 Tooltip
+    const todayRow = dailyView.rows[0];
+    assert.equal(todayRow.getAttribute('data-is-current'), 'true');
+    assert.equal(todayRow.getAttribute('data-history-idx'), '9');
+    const tooltip = dailyView.card.querySelector('[data-usage-history-tooltip="true"]');
+    assert.equal(tooltip.hidden, true);
+    todayRow.click();
+    assert.equal(tooltip.hidden, false);
+    assert.match(tooltip.textContent, /1M/);
+    assert.match(tooltip.textContent, /\$1\.50/);
+    // 再次点击取消固定并隐藏 Tooltip
+    todayRow.click();
+    assert.equal(tooltip.hidden, true);
+
+    usagePanel.querySelector('[data-usage-history-dim="cycle"]').click();
+    expectHistoryDim('cycle', 8);
+
+    usagePanel.querySelector('[data-usage-history-dim="weekly"]').click();
+    expectHistoryDim('weekly', 8);
+
+    usagePanel.querySelector('[data-usage-history-dim="monthly"]').click();
+    expectHistoryDim('monthly', 6);
+
+    // 4. 顶部分期 Tab 切换联动历史维度（今日->按日，本周期->按周期，本周->按周，本月->按月）
+    usagePanel.querySelector('[data-usage-period="today"]').click();
+    expectHistoryDim('daily', 10);
+
+    usagePanel.querySelector('[data-usage-period="currentCycle"]').click();
+    expectHistoryDim('cycle', 8);
+
+    usagePanel.querySelector('[data-usage-period="week"]').click();
+    await new Promise((r) => setTimeout(r, 30));
+    expectHistoryDim('weekly', 8);
+    assert.equal(harness.getPluginSettings('agy-daddy.usage').activePeriod, 'week');
+    const weekMetaChip = usagePanel.querySelector('[data-usage-week-meta="range"]');
+    assert.ok(weekMetaChip, 'Expected [data-usage-week-meta="range"] chip when week tab active');
+    assert.match(weekMetaChip.textContent, /自然周/);
+    assert.match(usagePanel.textContent, /回本\(本周\)/);
+    const usageBtn = shadowRoot.querySelector('#agy-topbar-slots').children.find((c) => c.id === 'agy-unit-agy-daddy.usage-tokens');
+    assert.match(usageBtn.textContent, /^本周 G:/);
+
+    usagePanel.querySelector('[data-usage-period="month"]').click();
+    expectHistoryDim('monthly', 6);
+
+    // 5. 切换展示币种为 CNY 与来源过滤（关闭 CLI）同步刷新图表和历史数据
+    await harness.updatePluginSettings('agy-daddy.usage', { currency: 'CNY', includeCliUsage: false });
+    await new Promise((r) => setTimeout(r, 40));
+    usagePanel.querySelector('[data-usage-history-dim="daily"]').click();
+    const filteredDaily = expectHistoryDim('daily', 10);
+    assert.match(filteredDaily.stage.getAttribute('data-chart-svg') || '', /data-currency="CNY"/);
+    assert.match(filteredDaily.card.textContent, /¥10\.88/);
+    const prev2Row = filteredDaily.rows.find((r) => r.getAttribute('data-history-idx') === '7');
+    assert.ok(prev2Row);
+    assert.match(prev2Row.textContent, /¥0\.00/);
+
+    await harness.unloadPlugin('agy-daddy.usage');
+    assert.equal(shadowRoot.querySelector('style[data-agy-style="agy-daddy.usage"]'), null);
     harness.assertCleanDispose('agy-daddy.usage');
   } finally {
     await harness.cleanup();

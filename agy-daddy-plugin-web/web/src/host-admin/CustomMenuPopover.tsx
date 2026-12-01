@@ -338,6 +338,17 @@ export function CustomMenuPopover({
               type="button"
               className={styles.toolBtn}
               onClick={() => {
+                onOpenHostAdmin?.('customizations');
+                onClose();
+              }}
+              data-testid="menu-customizations-btn"
+            >
+              {t('admin.tab.customizations')}
+            </button>
+            <button
+              type="button"
+              className={styles.toolBtn}
+              onClick={() => {
                 onOpenHostAdmin?.('appearance');
                 onClose();
               }}

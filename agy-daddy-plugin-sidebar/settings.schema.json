@@ -47,11 +47,11 @@
         "en": "Worktree & Interaction"
       },
       "label": {
-        "zh-CN": "自动展开当前会话所属 Worktree",
+        "zh-CN": "自动展开当前会话所属工作树",
         "en": "Auto-expand active session worktree"
       },
       "description": {
-        "zh-CN": "查看某会话时临时展开其所属项目与 Worktree 子组，不覆盖手动折叠偏好",
+        "zh-CN": "查看某会话时临时展开其所属项目与工作树子组，不覆盖手动折叠偏好",
         "en": "Temporarily expand the parent project and worktree subgroup of the active session without overwriting saved collapse state"
       }
     },
@@ -64,11 +64,11 @@
         "en": "Worktree & Interaction"
       },
       "label": {
-        "zh-CN": "显示 Worktree 路径标识",
+        "zh-CN": "显示工作树路径标识",
         "en": "Show worktree path hint"
       },
       "description": {
-        "zh-CN": "在多 Worktree 子组标题旁展示相对区分路径提示",
+        "zh-CN": "在多工作树子组标题旁展示相对区分路径提示",
         "en": "Display relative path hints alongside multi-worktree subgroup headers"
       }
     },
@@ -81,7 +81,7 @@
         "en": "Worktree & Interaction"
       },
       "label": {
-        "zh-CN": "新建 Worktree 路径",
+        "zh-CN": "新建工作树路径",
         "en": "New Worktree Base Path"
       },
       "placeholder": {
@@ -89,7 +89,7 @@
         "en": "Leave blank for default sibling path; supports absolute or repo-relative paths (e.g. .worktrees)"
       },
       "description": {
-        "zh-CN": "自定义新建 Worktree 的基准目录。绝对路径直接生效，相对路径基于当前 Git 主仓库根目录解析，留空则创建在主仓库同级目录。",
+        "zh-CN": "自定义新建工作树的基准目录。绝对路径直接生效，相对路径基于当前 Git 主仓库根目录解析，留空则创建在主仓库同级目录。",
         "en": "Custom base directory for new worktrees. Absolute paths are used directly, relative paths resolve against each Git repository root, and blank uses the default sibling directory."
       },
       "probe": {
@@ -115,8 +115,73 @@
         "en": "Auto-sort by latest reply"
       },
       "description": {
-        "zh-CN": "开启后，自动按最新回复时间倒序排列分组、项目、Worktree 与会话（置顶项仍优先显示）",
-        "en": "Automatically sort groups, projects, worktrees, and sessions by latest reply timestamp (pinned items remain on top)"
+        "zh-CN": "开启后，自动按最新回复完成时间倒序排列分组、项目、工作树与会话（运行中输出不触发重排，置顶项仍优先显示）",
+        "en": "Automatically sort groups, projects, worktrees, and sessions by latest completed reply timestamp (streaming outputs while running do not reorder; pinned items remain on top)"
+      }
+    },
+    {
+      "key": "fontSize",
+      "type": "number",
+      "control": "slider",
+      "default": 13,
+      "min": 11,
+      "max": 18,
+      "step": 1,
+      "unit": "px",
+      "group": {
+        "zh-CN": "排序与展示",
+        "en": "Sorting & Display"
+      },
+      "label": {
+        "zh-CN": "增强视图字号",
+        "en": "Enhanced view font size"
+      },
+      "description": {
+        "zh-CN": "调整增强侧边栏的整体文字大小（11–18px，默认 13px），保存后实时生效",
+        "en": "Adjust the overall text size of the enhanced sidebar (11–18px, default 13px); takes effect immediately"
+      },
+      "preview": {
+        "kind": "typography-list",
+        "title": {
+          "zh-CN": "实时效果预览",
+          "en": "Live Preview"
+        },
+        "baseSize": 13,
+        "items": [
+          {
+            "role": "group",
+            "label": {
+              "zh-CN": "工作分组",
+              "en": "Workspace Group"
+            },
+            "meta": "2"
+          },
+          {
+            "role": "project",
+            "label": {
+              "zh-CN": "agy-daddy",
+              "en": "agy-daddy"
+            },
+            "meta": "main"
+          },
+          {
+            "role": "session",
+            "label": {
+              "zh-CN": "前端界面 Tab 页签重构",
+              "en": "Refactor Sidebar Tab Layout"
+            },
+            "meta": "12m",
+            "active": true
+          },
+          {
+            "role": "session",
+            "label": {
+              "zh-CN": "排查侧边栏同步延迟",
+              "en": "Investigate sidebar sync latency"
+            },
+            "meta": "1d"
+          }
+        ]
       }
     }
   ]

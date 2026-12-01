@@ -655,7 +655,18 @@ export function useSidebarDragSort({
 
     const handlePointerUp = () => {
       if (pendingRef.current) {
+        const wasActiveDrag = pendingRef.current.active;
         finishDrag(true);
+        if (wasActiveDrag) {
+          const suppressClick = (clickEv: MouseEvent) => {
+            clickEv.preventDefault();
+            clickEv.stopPropagation();
+          };
+          window.addEventListener('click', suppressClick, true);
+          window.setTimeout(() => {
+            window.removeEventListener('click', suppressClick, true);
+          }, 0);
+        }
       }
     };
 
@@ -701,9 +712,13 @@ export function useSidebarDragSort({
         const targetEl = ev.target as HTMLElement | null;
         if (
           targetEl?.closest(
-            'button, a, input, select, textarea, option, [role="menuitem"], [data-no-drag="1"]',
+            'input, select, textarea, option, [role="menuitem"], [data-no-drag="1"]',
           )
         ) {
+          return;
+        }
+        const interactiveEl = targetEl?.closest('button, a');
+        if (interactiveEl && !interactiveEl.hasAttribute('data-drag-surface')) {
           return;
         }
         const selectionText = typeof window !== 'undefined' ? window.getSelection()?.toString() : '';

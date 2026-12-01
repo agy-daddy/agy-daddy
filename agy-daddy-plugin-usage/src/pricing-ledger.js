@@ -610,7 +610,14 @@ const SUBSCRIPTION_ACQUISITION_PRESETS = Object.freeze([
   { id: 'samsung_galaxy', name: 'Samsung Galaxy 设备指定活动', category: 'bundle_free', defaultPaid: 0, note: 'Galaxy 设备活动赠送权益' }
 ]);
 
-const VALID_PERIOD_KEYS = Object.freeze(['currentCycle', 'today', 'month', 'year', 'allTime']);
+const VALID_PERIOD_KEYS = Object.freeze(['currentCycle', 'today', 'week', 'month', 'year', 'allTime']);
+const HISTORY_DIMENSION_CONFIG = Object.freeze({
+  daily: Object.freeze({ key: 'daily', count: 10 }),
+  cycle: Object.freeze({ key: 'cycle', count: 8 }),
+  weekly: Object.freeze({ key: 'weekly', count: 8 }),
+  monthly: Object.freeze({ key: 'monthly', count: 6 })
+});
+const VALID_HISTORY_DIMENSIONS = Object.freeze(['daily', 'cycle', 'weekly', 'monthly']);
 const FIVE_HOUR_MS = 5 * 3600 * 1000;
 const WEEKLY_MS = 7 * 24 * 3600 * 1000;
 const MONTHLY_FALLBACK_MS = 30 * 24 * 3600 * 1000;
@@ -618,6 +625,10 @@ const VALID_TIMESTAMP_MIN_MS = 946684800000;
 
 function normalizePeriodKey(val) {
   return VALID_PERIOD_KEYS.includes(val) ? val : 'allTime';
+}
+
+function normalizeHistoryDimension(val) {
+  return VALID_HISTORY_DIMENSIONS.includes(val) ? val : 'daily';
 }
 
 function formatLocalMonthDayTime(ms) {
@@ -964,8 +975,9 @@ function resolveCallDateStr(call) {
   if (call?.date && /^\d{4}-\d{2}-\d{2}/.test(String(call.date))) {
     return String(call.date).slice(0, 10);
   }
-  if (call?.created_at || call?.createdAt || call?.timestamp) {
-    const dt = new Date(call.created_at || call.createdAt || call.timestamp);
+  const ts = resolveCallTimestampMs(call);
+  if (ts > 0) {
+    const dt = new Date(ts);
     if (!Number.isNaN(dt.getTime())) return formatLocalDateStr(dt);
   }
   return '';
@@ -973,13 +985,24 @@ function resolveCallDateStr(call) {
 
 function summarizeByPeriod(calls = [], nowMs = Date.now(), plan = {}, options = {}) {
   const list = Array.isArray(calls) ? calls : [];
-  const todayStr = formatLocalDateStr(new Date(nowMs));
+  const nowDt = new Date(nowMs);
+  const todayStr = formatLocalDateStr(nowDt);
   const monthPrefix = todayStr.slice(0, 7);
   const yearPrefix = todayStr.slice(0, 4);
   const cycleWindow = resolveCycleWindow(options?.cycleWindow || plan?.cycleWindow || null, nowMs);
+  const currentWeekMonday = getLocalWeekMondayDate(nowDt);
+  const currentWeekSunday = new Date(
+    currentWeekMonday.getFullYear(),
+    currentWeekMonday.getMonth(),
+    currentWeekMonday.getDate() + 6,
+    0, 0, 0, 0
+  );
+  const weekStartStr = formatLocalDateStr(currentWeekMonday);
+  const weekEndStr = formatLocalDateStr(currentWeekSunday);
 
   const cycleCalls = [];
   const todayCalls = [];
+  const weekCalls = [];
   const monthCalls = [];
   const yearCalls = [];
   const yearMonths = new Set();
@@ -992,6 +1015,7 @@ function summarizeByPeriod(calls = [], nowMs = Date.now(), plan = {}, options = 
     const ds = resolveCallDateStr(c);
     if (ds.length >= 7) allMonths.add(ds.slice(0, 7));
     if (ds === todayStr) todayCalls.push(c);
+    if (ds >= weekStartStr && ds <= weekEndStr) weekCalls.push(c);
     if (ds.startsWith(monthPrefix)) monthCalls.push(c);
     if (ds.startsWith(yearPrefix)) {
       yearCalls.push(c);
@@ -1001,6 +1025,7 @@ function summarizeByPeriod(calls = [], nowMs = Date.now(), plan = {}, options = 
 
   const currentCycle = summarizeApiCost(cycleCalls);
   const today = summarizeApiCost(todayCalls);
+  const week = summarizeApiCost(weekCalls);
   const month = summarizeApiCost(monthCalls);
   const year = summarizeApiCost(yearCalls);
   const allTime = summarizeApiCost(list);
@@ -1037,6 +1062,7 @@ function summarizeByPeriod(calls = [], nowMs = Date.now(), plan = {}, options = 
     ? costInfo.monthlyCostUsd
     : (costInfo.monthlyCostUsd * (cycleDays / 30));
   const todayCostUsd = costInfo.isLegacyFlatPaid ? costInfo.monthlyCostUsd : (costInfo.monthlyCostUsd / 30);
+  const weekCostUsd = costInfo.isLegacyFlatPaid ? costInfo.monthlyCostUsd : (costInfo.monthlyCostUsd * (7 / 30));
   const monthCostUsd = costInfo.monthlyCostUsd;
   const yearCostUsd = costInfo.isLegacyFlatPaid ? costInfo.monthlyCostUsd : (costInfo.monthlyCostUsd * yearActiveMonths);
   const allTimeCostUsd = costInfo.isLegacyFlatPaid ? costInfo.monthlyCostUsd : (costInfo.monthlyCostUsd * allTimeActiveMonths);
@@ -1044,6 +1070,7 @@ function summarizeByPeriod(calls = [], nowMs = Date.now(), plan = {}, options = 
   const roiByPeriod = {
     currentCycle: buildPeriodRoi(currentCycle.totalUsd, currentCycleCostUsd, 1),
     today: buildPeriodRoi(today.totalUsd, todayCostUsd, 1),
+    week: buildPeriodRoi(week.totalUsd, weekCostUsd, 1),
     month: buildPeriodRoi(month.totalUsd, monthCostUsd, 1),
     year: buildPeriodRoi(year.totalUsd, yearCostUsd, yearActiveMonths),
     allTime: buildPeriodRoi(allTime.totalUsd, allTimeCostUsd, allTimeActiveMonths)
@@ -1051,14 +1078,311 @@ function summarizeByPeriod(calls = [], nowMs = Date.now(), plan = {}, options = 
 
   return {
     todayDate: todayStr,
+    weekRange: {
+      startDate: weekStartStr,
+      endDate: weekEndStr,
+      rangeText: `${weekStartStr} ~ ${weekEndStr}`
+    },
     cycleWindow,
     currentCycle,
     today,
+    week,
     month,
     year,
     allTime,
     roi: roiByPeriod.allTime,
     roiByPeriod
+  };
+}
+
+function parseLocalDateStr(dateStr) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || '').trim());
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]) - 1;
+  const d = Number(m[3]);
+  const dt = new Date(y, mo, d, 0, 0, 0, 0);
+  if (Number.isNaN(dt.getTime())) return null;
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo || dt.getDate() !== d) return null;
+  return dt;
+}
+
+function getLocalWeekMondayDate(dt) {
+  const day = dt.getDay();
+  const diffToMonday = day === 0 ? 6 : day - 1;
+  return new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() - diffToMonday, 0, 0, 0, 0);
+}
+
+function formatShortMonthDay(dt) {
+  return `${String(dt.getMonth() + 1).padStart(2, '0')}/${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+function formatLocalTimeHHMM(ms) {
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function buildHistoryBucketMetrics(bucketCalls) {
+  const s = summarizeApiCost(bucketCalls);
+  return {
+    totalTokens: s.totalTokens,
+    geminiTokens: s.geminiTokens,
+    otherTokens: s.otherTokens,
+    inputTokens: s.inputTokens,
+    cacheReadTokens: s.cacheReadTokens,
+    outputTokens: s.outputTokens,
+    callsCount: s.callsCount,
+    pricedCount: s.pricedCount,
+    unpricedCount: s.unpricedCount,
+    totalUsd: s.totalUsd
+  };
+}
+
+function buildDimensionSummary(dimension, items, extra = {}) {
+  const count = items.length;
+  let activeBuckets = 0;
+  let totalTokens = 0;
+  let totalUsd = 0;
+  let callsCount = 0;
+  let cacheReadTokens = 0;
+  let maxTokens = 0;
+  let maxUsd = 0;
+
+  for (const it of items) {
+    if (it.callsCount > 0 || it.totalTokens > 0) activeBuckets += 1;
+    totalTokens += it.totalTokens;
+    totalUsd += it.totalUsd;
+    callsCount += it.callsCount;
+    cacheReadTokens += it.cacheReadTokens;
+    if (it.totalTokens > maxTokens) maxTokens = it.totalTokens;
+    if (it.totalUsd > maxUsd) maxUsd = it.totalUsd;
+  }
+
+  const totalUsdRounded = Number(totalUsd.toFixed(6));
+  return {
+    dimension,
+    count,
+    activeBuckets,
+    totalTokens,
+    totalUsd: totalUsdRounded,
+    callsCount,
+    cacheReadTokens,
+    avgTokens: count > 0 ? Math.round(totalTokens / count) : 0,
+    avgUsd: count > 0 ? Number((totalUsdRounded / count).toFixed(6)) : 0,
+    maxTokens,
+    maxUsd: Number(maxUsd.toFixed(6)),
+    ...extra,
+    items
+  };
+}
+
+function summarizeHistory(calls = [], nowMs = Date.now(), options = {}) {
+  const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const list = Array.isArray(calls) ? calls : [];
+  const nowDt = new Date(now);
+  const todayStr = formatLocalDateStr(nowDt);
+  const cycleWindow = resolveCycleWindow(options?.cycleWindow || null, now);
+
+  // 1. 按日：前 10 天（含今日，按本地自然日递推，避免 DST 漂移）
+  const dailyCount = HISTORY_DIMENSION_CONFIG.daily.count;
+  const dailySlots = [];
+  const dailyMap = new Map();
+  for (let offset = dailyCount - 1; offset >= 0; offset--) {
+    const startDt = new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate() - offset, 0, 0, 0, 0);
+    const endDt = new Date(nowDt.getFullYear(), nowDt.getMonth(), nowDt.getDate() - offset + 1, 0, 0, 0, 0);
+    const dateKey = formatLocalDateStr(startDt);
+    const shortLabel = formatShortMonthDay(startDt);
+    const slot = {
+      key: dateKey,
+      label: dateKey.slice(5),
+      shortLabel,
+      rangeText: dateKey,
+      startAtMs: startDt.getTime(),
+      endAtMs: endDt.getTime(),
+      isCurrent: offset === 0,
+      calls: []
+    };
+    dailySlots.push(slot);
+    dailyMap.set(dateKey, slot);
+  }
+
+  // 2. 按周期：前 8 个周期（含本周期，复用 cycleWindow 定义与 durationMs，左闭右开 [startAtMs, endAtMs)）
+  const cycleCount = HISTORY_DIMENSION_CONFIG.cycle.count;
+  const cycleDurationMs = Number.isFinite(Number(cycleWindow.durationMs)) && Number(cycleWindow.durationMs) > 0
+    ? Number(cycleWindow.durationMs)
+    : Math.max(1, cycleWindow.endAtMs - cycleWindow.startAtMs);
+  const cycleEarliestStart = cycleWindow.startAtMs - (cycleCount - 1) * cycleDurationMs;
+  const cycleLatestEnd = cycleWindow.endAtMs;
+  const is5hCycle = cycleWindow.windowKey === '5h';
+  const cycleSlots = [];
+  for (let offset = cycleCount - 1; offset >= 0; offset--) {
+    const startAtMs = cycleWindow.startAtMs - offset * cycleDurationMs;
+    const endAtMs = startAtMs + cycleDurationMs;
+    const startDt = new Date(startAtMs);
+    const endDisplayDt = new Date(Math.max(startAtMs, endAtMs - 1));
+    const rangeText = `${formatLocalMonthDayTime(startAtMs)} ~ ${formatLocalMonthDayTime(endAtMs)}`;
+    const shortLabel = is5hCycle ? formatLocalTimeHHMM(startAtMs) : formatShortMonthDay(startDt);
+    const label = is5hCycle
+      ? `${formatShortMonthDay(startDt)} ${formatLocalTimeHHMM(startAtMs)}`
+      : `${formatShortMonthDay(startDt)}~${formatShortMonthDay(endDisplayDt)}`;
+    cycleSlots.push({
+      key: `${cycleWindow.windowKey}:${startAtMs}`,
+      label,
+      shortLabel,
+      rangeText,
+      startAtMs,
+      endAtMs,
+      isCurrent: offset === 0,
+      calls: []
+    });
+  }
+
+  // 3. 按周：前 8 个自然周（含本周，与系统既有兜底口径一致：周一 00:00 起至周日 23:59:59）
+  const weeklyCount = HISTORY_DIMENSION_CONFIG.weekly.count;
+  const currentWeekMonday = getLocalWeekMondayDate(nowDt);
+  const weeklySlots = [];
+  const weeklyMap = new Map();
+  for (let offset = weeklyCount - 1; offset >= 0; offset--) {
+    const startDt = new Date(
+      currentWeekMonday.getFullYear(),
+      currentWeekMonday.getMonth(),
+      currentWeekMonday.getDate() - offset * 7,
+      0, 0, 0, 0
+    );
+    const endDt = new Date(
+      startDt.getFullYear(),
+      startDt.getMonth(),
+      startDt.getDate() + 7,
+      0, 0, 0, 0
+    );
+    const sundayDt = new Date(
+      startDt.getFullYear(),
+      startDt.getMonth(),
+      startDt.getDate() + 6,
+      0, 0, 0, 0
+    );
+    const weekStartKey = formatLocalDateStr(startDt);
+    const weekEndStr = formatLocalDateStr(sundayDt);
+    const slot = {
+      key: weekStartKey,
+      label: `${formatShortMonthDay(startDt)}~${formatShortMonthDay(sundayDt)}`,
+      shortLabel: formatShortMonthDay(startDt),
+      rangeText: `${weekStartKey} ~ ${weekEndStr}`,
+      startAtMs: startDt.getTime(),
+      endAtMs: endDt.getTime(),
+      isCurrent: offset === 0,
+      calls: []
+    };
+    weeklySlots.push(slot);
+    weeklyMap.set(weekStartKey, slot);
+  }
+
+  // 4. 按月：前 6 个自然月（含本月，按日历年月回溯，跨年安全）
+  const monthlyCount = HISTORY_DIMENSION_CONFIG.monthly.count;
+  const monthlySlots = [];
+  const monthlyMap = new Map();
+  const monthYears = new Set();
+  for (let offset = monthlyCount - 1; offset >= 0; offset--) {
+    const startDt = new Date(nowDt.getFullYear(), nowDt.getMonth() - offset, 1, 0, 0, 0, 0);
+    const endDt = new Date(startDt.getFullYear(), startDt.getMonth() + 1, 1, 0, 0, 0, 0);
+    const y = startDt.getFullYear();
+    const m = String(startDt.getMonth() + 1).padStart(2, '0');
+    const monthKey = `${y}-${m}`;
+    monthYears.add(y);
+    const slot = {
+      key: monthKey,
+      label: monthKey,
+      shortLabel: monthKey,
+      year: y,
+      month: startDt.getMonth() + 1,
+      rangeText: monthKey,
+      startAtMs: startDt.getTime(),
+      endAtMs: endDt.getTime(),
+      isCurrent: offset === 0,
+      calls: []
+    };
+    monthlySlots.push(slot);
+    monthlyMap.set(monthKey, slot);
+  }
+  const crossesYear = monthYears.size > 1;
+  for (const slot of monthlySlots) {
+    slot.shortLabel = crossesYear
+      ? `${String(slot.year).slice(-2)}/${String(slot.month).padStart(2, '0')}`
+      : `${String(slot.month).padStart(2, '0')}月`;
+  }
+
+  // 单次遍历分桶，保持与 summarizeByPeriod 完全一致的日期与时间戳口径
+  const mondayKeyCache = new Map();
+  for (const c of list) {
+    if (!c || typeof c !== 'object') continue;
+    const ts = resolveCallTimestampMs(c);
+    if (ts >= cycleEarliestStart && ts < cycleLatestEnd) {
+      let idx = Math.floor((ts - cycleEarliestStart) / cycleDurationMs);
+      if (idx >= 0 && idx < cycleCount) {
+        if (ts < cycleSlots[idx].startAtMs && idx > 0) idx -= 1;
+        else if (ts >= cycleSlots[idx].endAtMs && idx + 1 < cycleCount) idx += 1;
+        const target = cycleSlots[idx];
+        if (ts >= target.startAtMs && ts < target.endAtMs) {
+          target.calls.push(c);
+        }
+      }
+    }
+
+    const ds = resolveCallDateStr(c);
+    if (!ds) continue;
+
+    const dSlot = dailyMap.get(ds);
+    if (dSlot) dSlot.calls.push(c);
+
+    if (ds.length >= 7) {
+      const mSlot = monthlyMap.get(ds.slice(0, 7));
+      if (mSlot) mSlot.calls.push(c);
+    }
+
+    let monKey = mondayKeyCache.get(ds);
+    if (monKey === undefined) {
+      const parsedDt = parseLocalDateStr(ds);
+      monKey = parsedDt ? formatLocalDateStr(getLocalWeekMondayDate(parsedDt)) : '';
+      mondayKeyCache.set(ds, monKey);
+    }
+    if (monKey) {
+      const wSlot = weeklyMap.get(monKey);
+      if (wSlot) wSlot.calls.push(c);
+    }
+  }
+
+  const finalizeSlot = (slot) => ({
+    key: slot.key,
+    label: slot.label,
+    shortLabel: slot.shortLabel,
+    rangeText: slot.rangeText,
+    startAtMs: slot.startAtMs,
+    endAtMs: slot.endAtMs,
+    isCurrent: slot.isCurrent,
+    ...buildHistoryBucketMetrics(slot.calls)
+  });
+
+  const daily = buildDimensionSummary('daily', dailySlots.map(finalizeSlot));
+  const cycle = buildDimensionSummary('cycle', cycleSlots.map(finalizeSlot), {
+    cycleMeta: {
+      windowKey: cycleWindow.windowKey,
+      source: cycleWindow.source,
+      isFallback: cycleWindow.isFallback,
+      durationMs: cycleDurationMs
+    }
+  });
+  const weekly = buildDimensionSummary('weekly', weeklySlots.map(finalizeSlot));
+  const monthly = buildDimensionSummary('monthly', monthlySlots.map(finalizeSlot));
+
+  return {
+    generatedAtMs: now,
+    todayDate: todayStr,
+    cycleWindow,
+    daily,
+    cycle,
+    weekly,
+    monthly
   };
 }
 
@@ -1518,6 +1842,8 @@ class LedgerManager {
 module.exports = {
   LEDGER_VERSION,
   VALID_PERIOD_KEYS,
+  HISTORY_DIMENSION_CONFIG,
+  VALID_HISTORY_DIMENSIONS,
   FIVE_HOUR_MS,
   WEEKLY_MS,
   MONTHLY_FALLBACK_MS,
@@ -1534,6 +1860,7 @@ module.exports = {
   filterCallsBySource,
   normalizeUltraSubTier,
   normalizePeriodKey,
+  normalizeHistoryDimension,
   detectSubscriptionFromUserStatus,
   normalizeModelId,
   resolveModelBucketKey,
@@ -1545,6 +1872,7 @@ module.exports = {
   resolveCallTimestampMs,
   resolveCycleWindow,
   summarizeByPeriod,
+  summarizeHistory,
   buildHeatmap52Weeks,
   LedgerManager
 };

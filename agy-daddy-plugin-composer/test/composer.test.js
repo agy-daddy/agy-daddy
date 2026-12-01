@@ -133,10 +133,15 @@ test('微内核契约 v2：isolated 世界、样式自注入、ctx.surfaces(comp
     const quickBar = harness.mockDoc.getElementById('agy-quick-capsule-bar');
     assert.ok(quickBar);
     assert.equal(quickBar.getAttribute('data-agy-surface'), 'composer.quickActions');
-    // 验证快捷栏挂载于输入框上方（紧邻 .surface-composer 之前）
+    // 验证感知提示单独位于快捷栏上方一行，快捷栏紧邻输入框上方
     const composerEl = harness.mockDoc.querySelector('.surface-composer');
+    const ghostRow = harness.mockDoc.getElementById('agy-next-step-ghost');
+    assert.ok(ghostRow);
+    assert.equal(quickBar.querySelector('#agy-next-step-ghost'), null, '感知提示不应与快捷输入处于同一区块内');
+    assert.equal(ghostRow.getAttribute('data-position'), 'above-quick-bar');
     const parentChildren = Array.from(composerEl.parentElement.children);
     assert.equal(parentChildren.indexOf(quickBar), parentChildren.indexOf(composerEl) - 1);
+    assert.equal(parentChildren.indexOf(ghostRow), parentChildren.indexOf(quickBar) - 1);
     assert.ok(harness.mockDoc.getElementById('agy-qcap-compact'));
     assert.equal(harness.mockDoc.getElementById('agy-qcap-copyid'), null);
     assert.equal(harness.mockDoc.getElementById('agy-qcap-export'), null);
@@ -263,17 +268,25 @@ test('微内核契约 v2：isolated 世界、样式自注入、ctx.surfaces(comp
     const compactBtnTip = harness.mockDoc.getElementById('agy-qcap-compact')?.getAttribute('title') || '';
     assert.match(compactBtnTip, /250K|压缩上下文/);
 
-    // 验证 showQuickBar 隐藏/恢复时 composer.quickActions surface 自动撤销与恢复
+    // 验证 showQuickBar 隐藏/恢复时 composer.quickActions surface 自动撤销与恢复，且感知提示独立保持于上方
     await harness.updatePluginSettings('agy-daddy.composer', { showQuickBar: false });
     assert.equal(harness.mockDoc.getElementById('agy-quick-capsule-bar'), null);
     assert.equal(harness.mockDoc.getElementById('ext-surface-quick-btn'), null);
+    const ghostWhenQuickHidden = harness.mockDoc.getElementById('agy-next-step-ghost');
+    assert.ok(ghostWhenQuickHidden);
+    const kidsWithoutQuick = Array.from(composerEl.parentElement.children);
+    assert.equal(kidsWithoutQuick.indexOf(ghostWhenQuickHidden), kidsWithoutQuick.indexOf(composerEl) - 1);
     await harness.updatePluginSettings('agy-daddy.composer', { showQuickBar: true });
     await new Promise((r) => setTimeout(r, 20));
-    assert.ok(harness.mockDoc.getElementById('agy-quick-capsule-bar').querySelector('#ext-surface-quick-btn'));
+    const restoredQuickBar = harness.mockDoc.getElementById('agy-quick-capsule-bar');
+    assert.ok(restoredQuickBar.querySelector('#ext-surface-quick-btn'));
+    const kidsRestored = Array.from(composerEl.parentElement.children);
+    assert.equal(kidsRestored.indexOf(harness.mockDoc.getElementById('agy-next-step-ghost')), kidsRestored.indexOf(restoredQuickBar) - 1);
 
     await harness.rendererHost.disposePlugin('test.consumer');
     await harness.unloadPlugin('agy-daddy.composer');
     assert.equal(harness.mockDoc.getElementById('agy-quick-capsule-bar'), null);
+    assert.equal(harness.mockDoc.getElementById('agy-next-step-ghost'), null);
     assert.equal(harness.mockDoc.getElementById('agy-prompt-opt-wrap'), null);
     assert.equal(harness.mockDoc.head.querySelector('[data-agy-style="agy-daddy.composer"]'), null);
     harness.assertCleanDispose('agy-daddy.composer');
@@ -1878,7 +1891,7 @@ test('回归：提示词优化失败时气泡不被感知提示遮挡、按钮�
     const doc = harness.mockDoc;
     const editor = doc.querySelector('[contenteditable="true"]');
 
-    // 1. 验证样式 z-index 层级与 DOM 顺序：#agy-qcap-toast 必须在 #agy-next-step-ghost 之后
+    // 1. 验证样式 z-index 层级与独立双行 DOM 顺序：#agy-next-step-ghost 独立位于 #agy-quick-capsule-bar 上方一行，#agy-qcap-toast 留在快捷栏内不受遮挡
     const styleEl = doc.head.querySelector('[data-agy-style="agy-daddy.composer"]');
     assert.ok(styleEl);
     assert.match(styleEl.textContent, /#agy-qcap-toast\s*\{[\s\S]*?z-index:\s*6;/);
@@ -1886,9 +1899,13 @@ test('回归：提示词优化失败时气泡不被感知提示遮挡、按钮�
     assert.match(styleEl.textContent, /#agy-composer-float-toast\[data-tone="error"\]/);
 
     const quickBar = doc.getElementById('agy-quick-capsule-bar');
+    const ghostRow = doc.getElementById('agy-next-step-ghost');
     const quickChildren = Array.from(quickBar.children).map((el) => el.id);
-    assert.ok(quickChildren.indexOf('agy-next-step-ghost') >= 0);
-    assert.ok(quickChildren.indexOf('agy-qcap-toast') > quickChildren.indexOf('agy-next-step-ghost'), 'toast 必须排在 ghost 之后避免被 sticky 遮挡');
+    assert.ok(ghostRow);
+    assert.equal(quickChildren.indexOf('agy-next-step-ghost'), -1, '感知提示应与快捷输入分行，不再位于快捷栏内部');
+    assert.ok(quickChildren.indexOf('agy-qcap-toast') >= 0, 'toast 应保留在快捷栏内');
+    const hostChildren = Array.from(quickBar.parentElement.children);
+    assert.equal(hostChildren.indexOf(ghostRow), hostChildren.indexOf(quickBar) - 1, '感知提示行必须紧邻快捷栏上方');
 
     // 2. 优化失败：仅在按钮旁 #agy-prompt-opt-status 显示报错，#agy-qcap-toast 保持隐藏避免重复显示，按钮标记 data-error="true"
     editor.textContent = '帮我优化这段提示词';
@@ -2124,11 +2141,12 @@ test('跨插件状态广播与桌面端感知提示/Toast 互斥让位：state:c
     assert.equal(afterRemove.available, true);
     assert.equal(afterRemove.custom.some((c) => c.id === 'sync_test_1'), false);
 
-    // 校验样式与 data-toast-visible 互斥让位
+    // 校验独立行样式、防溢出省略规则与 data-toast-visible 状态切换
     const doc = harness.mockDoc;
     const styleEl = doc.head.querySelector('[data-agy-style="agy-daddy.composer"]');
-    assert.match(styleEl.textContent, /\.agy-ns-text\s*\{[\s\S]*?max-width:\s*clamp\(96px,\s*22vw,\s*200px\);/);
-    assert.match(styleEl.textContent, /#agy-quick-capsule-bar\[data-toast-visible="true"\]\s+#agy-next-step-ghost\s*\{[\s\S]*?display:\s*none\s*!important;/);
+    assert.match(styleEl.textContent, /#agy-next-step-ghost\s*\{[\s\S]*?display:\s*flex;[\s\S]*?width:\s*100%;[\s\S]*?margin:\s*0 0 6px 0;/);
+    assert.match(styleEl.textContent, /\.agy-ns-accept\s*\{[\s\S]*?min-width:\s*0;[\s\S]*?overflow:\s*hidden;/);
+    assert.match(styleEl.textContent, /\.agy-ns-text\s*\{[\s\S]*?min-width:\s*0;[\s\S]*?overflow:\s*hidden;[\s\S]*?text-overflow:\s*ellipsis;/);
     assert.match(styleEl.textContent, /#agy-qcap-toast\s*\{[\s\S]*?margin-left:\s*auto;/);
 
     const quickBar = doc.getElementById('agy-quick-capsule-bar');
@@ -2542,7 +2560,7 @@ test('回归：zh-cn 原文标记协同、SVG/无空格边界匹配、缺失菜�
     // E. 原生菜单缺失时 autoSend=true 绝不误发纯文本，并弹出 error toast
     sentActions.length = 0;
     doc.getElementById('agy-qcap-missing_auto').click();
-    await new Promise((r) => setTimeout(r, 820));
+    await waitUntil(() => doc.getElementById('agy-qcap-toast')?.getAttribute('data-tone') === 'error', 3000);
     assert.deepEqual(sentActions, []);
     assert.equal(editorBuffer, '/ghostmissing');
     const toast = doc.getElementById('agy-qcap-toast');
@@ -2642,6 +2660,238 @@ test('回归：幽灵提示快捷键焦点与装饰节点守卫 + 高危命令�
     assert.equal(editor.children.length, 1);
 
     await harness.rendererHost.disposePlugin('test.guard.ghost');
+    await harness.unloadPlugin('agy-daddy.composer');
+    harness.assertCleanDispose('agy-daddy.composer');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('空输入框按 ↑ 回填上一次发送的消息：设置开关、光标置末尾、多条历史、IME 与边界守卫', async () => {
+  const schema = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'settings.schema.json'), 'utf8'));
+  const recallField = schema.fields.find((f) => f.key === 'arrowUpRecallLastSent');
+  assert.ok(recallField, 'settings.schema.json 应声明 arrowUpRecallLastSent 开关');
+  assert.equal(recallField.type, 'boolean');
+  assert.equal(recallField.default, true);
+
+  const { createMockDocument } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
+  const doc = createMockDocument();
+  const editor = doc.querySelector('[contenteditable="true"]');
+  const sendBtn = doc.querySelector('[data-testid="input-send-button"]');
+
+  // 追踪 focus 与 selection 折叠到末尾调用
+  let focusCalls = 0;
+  let lastRangeState = null;
+  editor.focus = () => { focusCalls += 1; };
+  const activeRanges = [];
+  const mockSelection = {
+    anchorNode: null,
+    removeAllRanges() { activeRanges.length = 0; },
+    addRange(r) {
+      activeRanges.push(r);
+      this.anchorNode = r.target;
+      lastRangeState = { ...r };
+    }
+  };
+  doc.defaultView = {
+    getSelection: () => mockSelection
+  };
+  doc.createRange = () => {
+    const r = {
+      target: null,
+      collapsedToStart: null,
+      selectNodeContents(node) { this.target = node; },
+      collapse(toStart) { this.collapsedToStart = toStart; }
+    };
+    return r;
+  };
+
+  function makeKeyEvent(key, extra = {}) {
+    let prevented = false;
+    let stopped = false;
+    return {
+      type: 'keydown',
+      key,
+      target: editor,
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      isComposing: false,
+      keyCode: key === 'Enter' ? 13 : (key === 'ArrowUp' ? 38 : 0),
+      which: key === 'Enter' ? 13 : (key === 'ArrowUp' ? 38 : 0),
+      preventDefault() { prevented = true; },
+      stopPropagation() { stopped = true; },
+      get defaultPrevented() { return prevented; },
+      get propagationStopped() { return stopped; },
+      ...extra
+    };
+  }
+
+  const harness = createMockHostHarness({ document: doc });
+  const stateUpdates = [];
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    harness.bus.subscribeState('test-recall', 'state:composer.settings@1', (val) => stateUpdates.push(val));
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    let composerApi = null;
+    await harness.rendererHost.mountPlugin('test.arrow.recall', {
+      mount(ctx) {
+        composerApi = ctx.services.get('composer');
+      }
+    });
+
+    // 0. 默认设置开启且通过 state:composer.settings@1 同步
+    assert.equal((await composerApi.getSettings()).arrowUpRecallLastSent, true);
+    assert.equal(stateUpdates[stateUpdates.length - 1].settings.arrowUpRecallLastSent, true);
+
+    // 1. 场景：尚无历史消息时，空输入框按 ↑ 不做任何操作（且不误切换感知提示）
+    const ghostEl = doc.getElementById('agy-next-step-ghost');
+    const ghostTextBefore = ghostEl.querySelector('.agy-ns-text').textContent;
+    const noHistEv = makeKeyEvent('ArrowUp');
+    doc.dispatchEvent(noHistEv);
+    assert.equal(editor.textContent, '');
+    assert.equal(noHistEv.defaultPrevented, false);
+    assert.equal(ghostEl.querySelector('.agy-ns-text').textContent, ghostTextBefore);
+
+    // 2. 场景：按 Enter 但输入框未清空（如仅选菜单或发送被拦截）时，不误记录历史
+    editor.textContent = '未成功发送的草稿';
+    doc.dispatchEvent(makeKeyEvent('Enter'));
+    await new Promise((r) => setTimeout(r, 520));
+    editor.textContent = '';
+    const afterFailedSendEv = makeKeyEvent('ArrowUp');
+    doc.dispatchEvent(afterFailedSendEv);
+    assert.equal(editor.textContent, '', '未成功发送的消息不得写入历史');
+    assert.equal(afterFailedSendEv.defaultPrevented, false);
+
+    // 3. 场景：IME 组合输入期间按 Enter 不误记发送
+    editor.textContent = '中文拼音候选';
+    doc.dispatchEvent({ type: 'compositionstart', target: editor });
+    doc.dispatchEvent(makeKeyEvent('Enter', { isComposing: true, keyCode: 229, which: 229 }));
+    editor.textContent = '';
+    doc.dispatchEvent({ type: 'compositionend', target: editor });
+    const afterImeEnterEv = makeKeyEvent('ArrowUp');
+    doc.dispatchEvent(afterImeEnterEv);
+    assert.equal(editor.textContent, '', 'IME 确认候选按 Enter 不得计为已发送消息');
+
+    // 4. 场景：通过 Enter 成功发送第一条消息后，空输入框按 ↑ 回填并将光标置于末尾
+    editor.textContent = '第一条已发送消息';
+    doc.dispatchEvent(makeKeyEvent('Enter'));
+    // 模拟宿主发送成功后清空输入框
+    editor.textContent = '';
+    focusCalls = 0;
+    lastRangeState = null;
+
+    const recallFirstEv = makeKeyEvent('ArrowUp');
+    doc.dispatchEvent(recallFirstEv);
+    assert.equal(editor.textContent, '第一条已发送消息');
+    assert.equal(recallFirstEv.defaultPrevented, true);
+    assert.equal(recallFirstEv.propagationStopped, true);
+    assert.ok(focusCalls >= 1, '回填后应聚焦输入框');
+    assert.ok(lastRangeState, '回填后应设置选区');
+    assert.equal(lastRangeState.target, editor);
+    assert.equal(lastRangeState.collapsedToStart, false, '光标应折叠至文本末尾 (collapse(false))');
+
+    // 5. 场景：有历史但输入框非空时，按 ↑ 保持原有行为，不覆盖、不阻止默认事件
+    editor.textContent = '正在编辑的新内容';
+    const nonEmptyEv = makeKeyEvent('ArrowUp');
+    doc.dispatchEvent(nonEmptyEv);
+    assert.equal(editor.textContent, '正在编辑的新内容');
+    assert.equal(nonEmptyEv.defaultPrevented, false);
+
+    // 6. 场景：连续发送多条消息（含点击发送按钮发送），空输入框按 ↑ 回填的是最近一条
+    editor.textContent = '第二条 Enter 发送';
+    doc.dispatchEvent(makeKeyEvent('Enter'));
+    editor.textContent = '';
+    await new Promise((r) => setTimeout(r, 10));
+
+    editor.textContent = '第三条点击按钮发送';
+    doc.dispatchEvent({ type: 'click', target: sendBtn });
+    editor.textContent = '';
+    await new Promise((r) => setTimeout(r, 10));
+
+    const recallLatestEv = makeKeyEvent('ArrowUp');
+    doc.dispatchEvent(recallLatestEv);
+    assert.equal(editor.textContent, '第三条点击按钮发送', '连续发送多条后应回填最近一条');
+    assert.equal(recallLatestEv.defaultPrevented, true);
+
+    // 7. 场景：IME composing 期间按 ↑ 不触发回填（覆盖 isComposing、keyCode 229 及 compositionstart 状态）
+    editor.textContent = '';
+    const imePropEv = makeKeyEvent('ArrowUp', { isComposing: true });
+    doc.dispatchEvent(imePropEv);
+    assert.equal(editor.textContent, '');
+    assert.equal(imePropEv.defaultPrevented, false);
+
+    const ime229Ev = makeKeyEvent('ArrowUp', { keyCode: 229, which: 229 });
+    doc.dispatchEvent(ime229Ev);
+    assert.equal(editor.textContent, '');
+    assert.equal(ime229Ev.defaultPrevented, false);
+
+    doc.dispatchEvent({ type: 'compositionstart', target: editor });
+    const imeSessionEv = makeKeyEvent('ArrowUp');
+    doc.dispatchEvent(imeSessionEv);
+    assert.equal(editor.textContent, '');
+    assert.equal(imeSessionEv.defaultPrevented, false);
+    doc.dispatchEvent({ type: 'compositionend', target: editor });
+
+    // 8. 场景：修饰键（Shift+↑ / Ctrl+↑）不误触发回填
+    const shiftUpEv = makeKeyEvent('ArrowUp', { shiftKey: true });
+    doc.dispatchEvent(shiftUpEv);
+    assert.equal(editor.textContent, '');
+    assert.equal(shiftUpEv.defaultPrevented, false);
+
+    // 9. 场景：在设置页面关闭开关 arrowUpRecallLastSent 后，按 ↑ 不再回填
+    await harness.updatePluginSettings('agy-daddy.composer', { arrowUpRecallLastSent: false });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal((await composerApi.getSettings()).arrowUpRecallLastSent, false);
+    assert.equal(stateUpdates[stateUpdates.length - 1].settings.arrowUpRecallLastSent, false);
+
+    // 同时关闭 ghostSuggest 确认完全不拦截 ↑
+    await harness.updatePluginSettings('agy-daddy.composer', { ghostSuggest: false });
+    await new Promise((r) => setTimeout(r, 20));
+    const disabledEv = makeKeyEvent('ArrowUp');
+    doc.dispatchEvent(disabledEv);
+    assert.equal(editor.textContent, '', '关闭开关后空输入框按 ↑ 不应回填');
+    assert.equal(disabledEv.defaultPrevented, false);
+
+    // 10. 场景：重新开启开关后恢复回填功能
+    await harness.updatePluginSettings('agy-daddy.composer', { arrowUpRecallLastSent: true });
+    await new Promise((r) => setTimeout(r, 20));
+    const reEnabledEv = makeKeyEvent('ArrowUp');
+    doc.dispatchEvent(reEnabledEv);
+    assert.equal(editor.textContent, '第三条点击按钮发送');
+    assert.equal(reEnabledEv.defaultPrevented, true);
+
+    // 11. 回归场景：插件重载（重新 mount）后内存历史为空，但当前对话 DOM 已有历史用户消息时，
+    //     空输入框按 ↑ 应兜底提取 [data-testid="user-message-content"] 正文（忽略 sr-only 与操作栏时间戳）
+    editor.textContent = '';
+    const userMsgEl = createMockElement('div', doc);
+    userMsgEl.setAttribute('data-testid', 'user-message');
+    const srOnly = createMockElement('h5', doc);
+    srOnly.className = 'sr-only';
+    srOnly.textContent = 'You said';
+    const contentEl = createMockElement('div', doc);
+    contentEl.setAttribute('data-testid', 'user-message-content');
+    contentEl.textContent = '重载前已发送的历史消息';
+    const actionsEl = createMockElement('div', doc);
+    actionsEl.setAttribute('data-testid', 'user-message-actions');
+    actionsEl.textContent = '2m ago';
+    userMsgEl.appendChild(srOnly);
+    userMsgEl.appendChild(contentEl);
+    userMsgEl.appendChild(actionsEl);
+    doc.body.appendChild(userMsgEl);
+
+    await harness.unloadPlugin('agy-daddy.composer');
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    const afterReloadEv = makeKeyEvent('ArrowUp');
+    doc.dispatchEvent(afterReloadEv);
+    assert.equal(editor.textContent, '重载前已发送的历史消息', '重载后应能兜底回填当前对话最后一条用户消息正文');
+    assert.equal(afterReloadEv.defaultPrevented, true);
+
+    await harness.rendererHost.disposePlugin('test.arrow.recall');
     await harness.unloadPlugin('agy-daddy.composer');
     harness.assertCleanDispose('agy-daddy.composer');
   } finally {

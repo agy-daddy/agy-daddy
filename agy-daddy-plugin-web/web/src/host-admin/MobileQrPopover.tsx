@@ -322,14 +322,6 @@ export function MobileQrPopover({
 
             {pairingUrl && (
               <div className={styles.urlRow}>
-                <input
-                  type="text"
-                  readOnly
-                  value={pairingUrl}
-                  className={styles.urlInput}
-                  aria-label={t('topbar.mobileQrTitle')}
-                  data-testid="mobile-qr-url-input"
-                />
                 <button
                   type="button"
                   className={styles.copyBtn}

@@ -161,6 +161,7 @@ export function RightDock({
   const { t } = useI18n();
   const [uncontrolledTab, setUncontrolledTab] = useState<RightDockTab>(defaultTab);
   const currentTab = controlledTab ?? uncontrolledTab;
+  const [terminalLaunchReq, setTerminalLaunchReq] = useState<{ cwd: string; nonce: number } | null>(null);
 
   const allWorktrees = useMemo<WorktreeDto[]>(() => {
     if (!Array.isArray(projects) || projects.length === 0) return [];
@@ -643,6 +644,13 @@ export function RightDock({
               onAuthorizeRoot={resolvedOnAuthorizeRoot}
               focusedFile={focusedFilePath}
               onSelectionChange={handleFileSelectionChange}
+              onOpenTerminal={(cwd) => {
+                if (controlledTab === undefined) {
+                  setUncontrolledTab('terminal');
+                }
+                onTabChange?.('terminal');
+                setTerminalLaunchReq((prev) => ({ cwd, nonce: (prev?.nonce ?? 0) + 1 }));
+              }}
             />
           ))}
         {currentTab === 'diff' &&
@@ -693,6 +701,7 @@ export function RightDock({
               channel={channel}
               permissionLevel={permissionLevel}
               refreshKey={combinedRefreshKey}
+              launchRequest={terminalLaunchReq}
             />
           )}
         </div>

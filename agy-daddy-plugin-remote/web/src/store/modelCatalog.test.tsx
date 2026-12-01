@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/preact';
 import { describe, expect, it, vi } from 'vitest';
 import { Composer } from '../chat/Composer';
 import { ModelPickerSheet } from '../chat/ModelPickerSheet';
+import { I18nProvider } from '../i18n';
 import { sanitizePresets } from './useRemoteStore';
 import {
   applyModelPreferences,
@@ -69,7 +70,7 @@ describe('modelCatalog', () => {
     expect(unified).toBe('Gemini 4 Neon (High)');
 
     const neonBadge = formatCompactModelBadge('MODEL_PLACEHOLDER_M537', REALISTIC_MODELS);
-    expect(neonBadge.shortName).toBe('4 Neon');
+    expect(neonBadge.shortName).toBe('Gemini 4 Neon');
     expect(neonBadge.tag).toBe('High');
 
     const orchBadge = formatCompactModelBadge('MODEL_PLACEHOLDER_M601', REALISTIC_MODELS);
@@ -90,9 +91,9 @@ describe('modelCatalog', () => {
 
     const badge = formatCompactModelBadge('m2', models);
     expect(badge.name).toBe('Gemini 4 Neon');
-    expect(badge.shortName).toBe('4 Neon');
+    expect(badge.shortName).toBe('Gemini 4 Neon');
     expect(badge.tag).toBe('XHigh');
-    expect(badge.full).toBe('Gemini 4 Neon · XHigh');
+    expect(badge.full).toBe('Gemini 4 Neon (XHigh)');
   });
 });
 
@@ -253,7 +254,7 @@ describe('ModelPickerSheet right-slide multi-stage interaction', () => {
       thinkingMap: { carbon: 'low', argon: 'medium', neon: 'high', 'opus5.5': 'xhigh' }
     });
     expect(badge.shortName).toBe('编排');
-    expect(badge.tag).toBe('Opus 5.5 · XHigh');
+    expect(badge.tag).toBe('Opus 5.5 XHigh');
 
     // Filtering out gpt-oss and sorting by name_desc / frequency / custom
     const filteredDesc = applyModelPreferences(groups, {
@@ -479,7 +480,7 @@ describe('ModelPickerSheet right-slide multi-stage interaction', () => {
       },
       mixedTree
     );
-    expect(carbonBadge.tag).toBe('Carbon · High');
+    expect(carbonBadge.tag).toBe('Carbon High');
 
     // Render ModelPickerSheet and inspect actual rendered tier counts
     const onSelectModel = vi.fn();
@@ -630,19 +631,21 @@ describe('Composer redesigned layout', () => {
     const ta = screen.getByTestId('composer-textarea') as HTMLTextAreaElement;
     expect(ta.rows).toBe(3);
 
-    // All key controls reside inside the unified card
+    // All key controls reside inside the unified card; standalone /快捷词 chip is removed
     expect(card.contains(screen.getByTestId('composer-attach-btn'))).toBe(true);
-    expect(card.contains(screen.getByTestId('composer-presets-btn'))).toBe(true);
+    expect(screen.queryByTestId('composer-presets-btn')).toBeNull();
     expect(card.contains(screen.getByTestId('composer-model-btn'))).toBe(true);
     expect(card.contains(screen.getByTestId('composer-permission-btn'))).toBe(true);
     expect(card.contains(screen.getByTestId('composer-optimize-btn'))).toBe(true);
-    expect(card.contains(screen.getByTestId('composer-send-btn'))).toBe(true);
+    const sendBtn = screen.getByTestId('composer-send-btn');
+    expect(card.contains(sendBtn)).toBe(true);
+    expect(sendBtn.querySelector('svg')).toBeTruthy();
 
     // Queue/Steer toggle button is removed from composer toolbar
     expect(screen.queryByText(/Queue 排队|Steer 插话/)).toBeNull();
 
-    // Open / 快捷词 popover -> toggle Plan mode
-    fireEvent.click(screen.getByTestId('composer-presets-btn'));
+    // Type '/' in textarea -> open slash presets & Plan mode popover
+    fireEvent.input(ta, { target: { value: '/' } });
     const planToggle = screen.getByTestId('presets-plan-toggle');
     fireEvent.click(planToggle);
     expect(props.onChatModeChange).toHaveBeenCalledWith('plan');
@@ -680,7 +683,7 @@ describe('Composer redesigned layout', () => {
       ]
     };
     render(<Composer {...props} />);
-    fireEvent.click(screen.getByTestId('composer-presets-btn'));
+    fireEvent.input(screen.getByTestId('composer-textarea'), { target: { value: '/' } });
     const pop = screen.getByTestId('presets-popover');
     expect(pop).toHaveTextContent('Plan 规划模式');
     expect(pop).toHaveTextContent('/compact');
@@ -689,5 +692,37 @@ describe('Composer redesigned layout', () => {
     fireEvent.click(screen.getByTestId('presets-plan-toggle'));
     expect(props.onTextChange).toHaveBeenCalledWith('');
     expect(props.onChatModeChange).toHaveBeenCalledWith('plan');
+  });
+
+  it('displays full model name + parenthesized intensity and uses compact orchestrator icon in non-Chinese locale', () => {
+    const props = makeProps();
+    const { rerender } = render(
+      <I18nProvider locale="en">
+        <Composer {...props} selectedModelId="MODEL_PLACEHOLDER_M537" />
+      </I18nProvider>
+    );
+    const normalBtn = screen.getByTestId('composer-model-btn');
+    expect(normalBtn.textContent).toContain('Gemini 4 Neon');
+    expect(normalBtn.textContent).toContain('(High)');
+
+    rerender(
+      <I18nProvider locale="en">
+        <Composer {...props} selectedModelId="MODEL_PLACEHOLDER_M601" />
+      </I18nProvider>
+    );
+    const orchBtn = screen.getByTestId('composer-model-btn');
+    expect(screen.getByTestId('model-orchestrator-icon')).toBeTruthy();
+    expect(orchBtn.textContent).not.toContain('Orchestrator');
+    expect(orchBtn.getAttribute('aria-label')).toContain('Orchestrator');
+    expect(orchBtn.getAttribute('title')).toContain('Orchestrator');
+
+    rerender(
+      <I18nProvider locale="zh-CN">
+        <Composer {...props} selectedModelId="MODEL_PLACEHOLDER_M601" />
+      </I18nProvider>
+    );
+    const zhOrchBtn = screen.getByTestId('composer-model-btn');
+    expect(screen.queryByTestId('model-orchestrator-icon')).toBeNull();
+    expect(zhOrchBtn.textContent).toContain('编排');
   });
 });

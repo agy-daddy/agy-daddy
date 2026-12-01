@@ -127,10 +127,82 @@ test('MobileRemoteServer /pc reverse proxy: 302 slash canonicalization, header s
     await remoteServer.start();
     const base = remoteServer.getLocalUrl();
 
-    // 1. Non-cloudflare channel trying to access /pc is rejected with 403
-    const nonCf = await httpRequest(`${base}/pc/`);
-    assert.equal(nonCf.status, 403);
-    assert.equal(nonCf.json.error, 'CHANNEL_DISABLED');
+    // 1. Loopback channel proxies /pc when allowed on both remote & target, injecting channel=loopback
+    const loopbackPc = await httpRequest(`${base}/pc/api/v1/echo?lb=1`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-agy-proxy-evil': 'forged',
+        'x-agy-proxy-secret': 'wrong'
+      },
+      body: { msg: 'loopback' }
+    });
+    assert.equal(loopbackPc.status, 200);
+    assert.equal(loopbackPc.json.proxyChannel, 'loopback');
+    assert.equal(loopbackPc.json.proxyPrefix, '/pc');
+    assert.equal(loopbackPc.json.proxySecret, 'sec_proxy_123');
+    assert.equal(loopbackPc.json.spoofed, null);
+
+    // Disabled channel (e.g. bonjour disabled on remote) trying to access /pc is rejected with 403
+    const disabledCh = await httpRequest(`${base}/pc/`, {
+      headers: { Host: 'myhost.local' }
+    });
+    assert.equal(disabledCh.status, 403);
+    assert.equal(disabledCh.json.error, 'CHANNEL_DISABLED');
+
+    // 1b. Unified entry UA-based dispatch: Desktop UA -> 302 /pc/, Mobile UA -> Mobile PWA / landing, explicit ?view= overrides
+    const desktopUa = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+    const iphoneUa = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
+    const androidUa = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
+
+    const desktopLoopback = await httpRequest(`${base}/?t=tok_shared&session=s42`, {
+      headers: { 'User-Agent': desktopUa }
+    });
+    assert.equal(desktopLoopback.status, 302);
+    assert.equal(desktopLoopback.headers.location, '/pc/?token=tok_shared&session=s42');
+    assert.match(String(desktopLoopback.headers.vary || ''), /User-Agent/i);
+
+    const desktopCf = await httpRequest(`${base}/?t=tok_shared&session=s99`, {
+      headers: { 'cf-ray': 'cf-ua-1', Host: 'ag.example.com', 'User-Agent': desktopUa }
+    });
+    assert.equal(desktopCf.status, 302);
+    assert.equal(desktopCf.headers.location, '/pc/?token=tok_shared&session=s99');
+
+    const desktopNoToken = await httpRequest(`${base}/`, {
+      headers: { 'User-Agent': desktopUa }
+    });
+    assert.equal(desktopNoToken.status, 302);
+    assert.equal(desktopNoToken.headers.location, '/pc/');
+
+    const desktopBadToken = await httpRequest(`${base}/?t=wrong_tok`, {
+      headers: { 'User-Agent': desktopUa }
+    });
+    assert.equal(desktopBadToken.status, 302);
+    assert.equal(desktopBadToken.headers.location, '/pc/');
+
+    const mobileIphone = await httpRequest(`${base}/?t=tok_shared`, {
+      headers: { 'User-Agent': iphoneUa }
+    });
+    assert.equal(mobileIphone.status, 200);
+    assert.match(String(mobileIphone.headers.vary || ''), /User-Agent/i);
+
+    const mobileAndroidCf = await httpRequest(`${base}/?t=tok_shared`, {
+      headers: { 'cf-ray': 'cf-ua-2', Host: 'ag.example.com', 'User-Agent': androidUa }
+    });
+    assert.equal(mobileAndroidCf.status, 200);
+    assert.match(mobileAndroidCf.text, /id="agy-tunnel-landing"/);
+    assert.equal(mobileAndroidCf.text.includes('ag.example.com'), false, 'Landing page must hide host/link address');
+
+    const desktopForceMobile = await httpRequest(`${base}/?t=tok_shared&view=mobile`, {
+      headers: { 'User-Agent': desktopUa }
+    });
+    assert.equal(desktopForceMobile.status, 200);
+
+    const mobileForcePc = await httpRequest(`${base}/?t=tok_shared&view=pc`, {
+      headers: { 'User-Agent': iphoneUa }
+    });
+    assert.equal(mobileForcePc.status, 302);
+    assert.equal(mobileForcePc.headers.location, '/pc/?token=tok_shared');
 
     // 2. /pc without trailing slash redirects to /pc/ preserving query string without hitting upstream
     const beforeCount = receivedHeaders.length;
@@ -198,13 +270,18 @@ test('MobileRemoteServer /pc reverse proxy: 302 slash canonicalization, header s
     assert.equal(webDisabledRes.status, 403);
     assert.equal(webDisabledRes.json.error, 'CHANNEL_DISABLED');
 
-    // 6. Web not running -> 503 PC_WEB_UNAVAILABLE
+    // 6. Web not running -> 503 PC_WEB_UNAVAILABLE on /pc/, while unified / gracefully falls back to Mobile PWA (200)
     proxyTarget = { proxyRunning: false, port: null, channels: {} };
     const unavailableRes = await httpRequest(`${base}/pc/`, {
       headers: { 'cf-ray': 'cf-6', Host: 'ag.example.com' }
     });
     assert.equal(unavailableRes.status, 503);
     assert.equal(unavailableRes.json.error, 'PC_WEB_UNAVAILABLE');
+
+    const desktopFallback = await httpRequest(`${base}/?t=tok_shared`, {
+      headers: { 'User-Agent': desktopUa }
+    });
+    assert.equal(desktopFallback.status, 200);
   } finally {
     await remoteServer.stop();
     await new Promise((resolve) => upstream.close(resolve));
@@ -277,12 +354,12 @@ test('Remote plugin: getSharedAuthBundle, authEpoch rotation, Cloudflare-priorit
     const unitBtn = shadow.querySelector('[data-unit-id="remote"]');
     unitBtn.click();
 
-    assert.ok(await waitUntil(() => bodyEl.querySelector('[data-remote-pcweb-channel="cloudflare"]')?.textContent === 'Cloudflare'));
-    assert.equal(
-      bodyEl.querySelector('[data-remote-pcweb-url-input="true"]')?.value,
-      `${tunOrigin}/pc/?token=${bundle2.token}`
-    );
-    assert.match(bodyEl.querySelector('[data-remote-pcweb-hint="true"]')?.textContent || '', /共用远程访问隧道/);
+    assert.ok(await waitUntil(() => bodyEl.querySelector('[data-remote-entry-channel="cloudflare"]')?.textContent === 'Cloudflare'));
+    assert.equal(bodyEl.querySelector('[data-remote-pcweb-card="true"]'), null, 'PC Web and Mobile must be merged into one unified entry card');
+    assert.equal(bodyEl.querySelector('[data-remote-url-input="true"]'), null, 'Entry URL input must be hidden');
+    assert.equal(bodyEl.querySelector('[data-remote-pcweb-url-input="true"]'), null, 'PC Web URL input must be hidden');
+    assert.equal(bodyEl.querySelector('[data-remote-pcweb-status]')?.getAttribute('data-remote-pcweb-status'), 'running');
+    assert.equal(bodyEl.querySelector('[data-remote-pcweb-sync="true"]'), null);
 
     // getStatus().pcWeb must scrub token while getPairingBundle().pcWeb keeps pairingUrl
     const st = await remoteSvc.getStatus();
@@ -347,12 +424,15 @@ test('HUB-296: Named Tunnel fallback, Bonjour/LAN/legacy_standalone pcWeb select
     const bodyEl = shadow.querySelector('[data-agy-slot="popover:agy-daddy.remote:remote-panel"]');
     shadow.querySelector('[data-unit-id="remote"]').click();
 
-    // Initially both remote & web are loopback-only -> no sync button yet
+    // Initially both remote & web are loopback-only -> no sync button yet, single unified entry card with hidden URL
     assert.ok(await waitUntil(() => bodyEl.querySelector('[data-remote-pcweb-status]')?.getAttribute('data-remote-pcweb-status') === 'running'));
-    assert.equal(bodyEl.querySelector('[data-remote-pcweb-channel]')?.getAttribute('data-remote-pcweb-channel'), 'loopback');
+    assert.equal(bodyEl.querySelector('[data-remote-entry-channel]')?.getAttribute('data-remote-entry-channel'), 'loopback');
     assert.equal(bodyEl.querySelector('[data-remote-pcweb-sync="true"]'), null);
-    const initialPcWebVal = bodyEl.querySelector('[data-remote-pcweb-url-input="true"]')?.value || '';
-    assert.match(initialPcWebVal, /^http:\/\/127\.0\.0\.1:\d+\/\?token=/);
+    assert.equal(bodyEl.querySelector('[data-remote-url-input="true"]'), null);
+    assert.equal(bodyEl.querySelector('[data-remote-pcweb-url-input="true"]'), null);
+    assert.equal(bodyEl.querySelector('[data-remote-pcweb-card="true"]'), null);
+    bodyEl.querySelector('[data-remote-copy-url="true"]').click();
+    assert.match(copiedTexts[copiedTexts.length - 1], /^http:\/\/127\.0\.0\.1:\d+\/\?t=/);
 
     // Enable bonjour on remote ONLY while web remains loopback-only
     await harness.updatePluginSettings('agy-daddy.remote', { bonjour: true });
@@ -369,24 +449,21 @@ test('HUB-296: Named Tunnel fallback, Bonjour/LAN/legacy_standalone pcWeb select
     });
     assert.equal(remoteSyncAttempt.status, 404);
 
-    // Click "同步远程通道" button in renderer -> invokes bridge /sync-pc-web-channels and updates input + copy immediately
+    // Click "同步远程通道" button in renderer -> invokes bridge /sync-pc-web-channels and clears sync button
     bodyEl.querySelector('[data-remote-pcweb-sync="true"]').click();
     const expectedBonjourPrefix = `http://${os.hostname().replace(/\.local$/i, '')}.local:`;
-    assert.ok(await waitUntil(() => {
-      const val = bodyEl.querySelector('[data-remote-pcweb-url-input="true"]')?.value || '';
-      return val.startsWith(expectedBonjourPrefix) && bodyEl.querySelector('[data-remote-pcweb-sync="true"]') === null;
-    }));
-    const syncedInputVal = bodyEl.querySelector('[data-remote-pcweb-url-input="true"]')?.value || '';
-    assert.equal(bodyEl.querySelector('[data-remote-pcweb-channel]')?.getAttribute('data-remote-pcweb-channel'), 'bonjour');
+    assert.ok(await waitUntil(() => bodyEl.querySelector('[data-remote-pcweb-sync="true"]') === null));
+    assert.equal(bodyEl.querySelector('[data-remote-entry-channel]')?.getAttribute('data-remote-entry-channel'), 'bonjour');
 
-    bodyEl.querySelector('[data-remote-pcweb-copy="true"]').click();
-    assert.equal(copiedTexts[copiedTexts.length - 1], syncedInputVal);
-    assert.equal(syncedInputVal.includes('127.0.0.1'), false);
+    bodyEl.querySelector('[data-remote-copy-url="true"]').click();
+    const syncedCopied = copiedTexts[copiedTexts.length - 1];
+    assert.ok(syncedCopied.startsWith(expectedBonjourPrefix));
+    assert.equal(syncedCopied.includes('127.0.0.1'), false);
 
     // Also verify web-harness status reflects non-loopback pairingUrl
     const webStAfterSync = await webSvc.getStatus();
     assert.equal(webStAfterSync.primaryChannel, 'bonjour');
-    assert.equal(webStAfterSync.pairingUrl, syncedInputVal);
+    assert.ok(webStAfterSync.pairingUrl.startsWith(expectedBonjourPrefix));
 
     // Verify Named Tunnel mode: when cfState.publicUrl is empty in named mode, getTunnelPublicOrigin falls back to tunnelHostname
     const validNamedPayload = Buffer.from(JSON.stringify({ a: 'acc1', t: 'tun1', s: 'sec1' })).toString('base64');
@@ -401,14 +478,14 @@ test('HUB-296: Named Tunnel fallback, Bonjour/LAN/legacy_standalone pcWeb select
     const namedBundle = await remoteSvc.getSharedAuthBundle();
     assert.equal(namedBundle.tunnelPublicOrigin, 'https://named-ag.example.com');
 
-    // Verify state:remote.status@1 update triggers refresh and never keeps stale loopback pcWeb cache in renderer
+    // Verify state:remote.status@1 update triggers refresh and copies updated Cloudflare unified entry URL
     await harness.updatePluginSettings('agy-daddy.web', { cloudflare: true });
-    assert.ok(await waitUntil(() => {
-      const val = bodyEl.querySelector('[data-remote-pcweb-url-input="true"]')?.value || '';
-      return val.startsWith('https://named-ag.example.com/pc/?token=');
-    }));
-    bodyEl.querySelector('[data-remote-pcweb-copy="true"]').click();
-    assert.match(copiedTexts[copiedTexts.length - 1], /^https:\/\/named-ag\.example\.com\/pc\/\?token=/);
+    assert.ok(await waitUntil(() =>
+      bodyEl.querySelector('[data-remote-entry-channel]')?.getAttribute('data-remote-entry-channel') === 'cloudflare' &&
+      bodyEl.querySelector('[data-remote-pcweb-sync="true"]') === null
+    ));
+    bodyEl.querySelector('[data-remote-copy-url="true"]').click();
+    assert.match(copiedTexts[copiedTexts.length - 1], /^https:\/\/named-ag\.example\.com\/\?t=/);
 
     // Unload web and verify legacy_standalone + LAN selection in remote normalizePcWebInfo via mock web-harness
     await harness.unloadPlugin('agy-daddy.web');
@@ -496,6 +573,211 @@ test('HUB-296: Named Tunnel fallback, Bonjour/LAN/legacy_standalone pcWeb select
     }, tsAllowCtx);
     assert.equal(tsV6Info.primaryChannel, 'tailscale');
     assert.equal(tsV6Info.pairingUrl, 'http://[fd7a:115c:a1e0:0:0:0:0:1]:18767/?token=tok_ts');
+    assert.equal(tsV6Info.urls.loopback, 'http://127.0.0.1:18767');
+    assert.equal(tsV6Info.urls.tailscale, 'http://[fd7a:115c:a1e0:0:0:0:0:1]:18767');
+    assert.equal(tsV6Info.authUrls.loopback, 'http://127.0.0.1:18767/?token=tok_ts');
+    assert.equal(tsV6Info.authUrls.tailscale, 'http://[fd7a:115c:a1e0:0:0:0:0:1]:18767/?token=tok_ts');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('Remote popover: mobile & PC Web independent channel switcher updates QR, URL, copy, and /open-remote /open-pc-web', async () => {
+  const os = require('node:os');
+  const harness = createMockHostHarness();
+  const copiedTexts = [];
+  harness.mockDoc.defaultView = {
+    navigator: {
+      clipboard: {
+        writeText(text) {
+          copiedTexts.push(String(text));
+          return Promise.resolve();
+        }
+      }
+    }
+  };
+
+  try {
+    const { port: bridgePort } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort, hostToken: harness.bridge.hostToken });
+
+    const loaded = await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+    const remoteSvc = harness.bus.getServiceProxy('remote');
+
+    const shadow = harness.mockDoc.getElementById('agy-daddy-host').shadowRoot;
+    const bodyEl = shadow.querySelector('[data-agy-slot="popover:agy-daddy.remote:remote-panel"]');
+    shadow.querySelector('[data-unit-id="remote"]').click();
+
+    // Initially only loopback is available -> no mobile channel switcher bar yet, mobile QR & open button present
+    assert.ok(await waitUntil(() => bodyEl.querySelector('[data-remote-mobile-qr="true"]')?.innerHTML.includes('<svg')));
+    assert.equal(bodyEl.querySelector('[data-remote-mobile-channel-switch="true"]'), null);
+    assert.ok(bodyEl.querySelector('[data-remote-mobile-open="true"]'));
+
+    // Enable bonjour + cloudflare (Named Tunnel) so Mobile has cloudflare + bonjour + loopback
+    const validNamedPayload = Buffer.from(JSON.stringify({ a: 'acc_sw', t: 'tun_sw', s: 'sec_sw' })).toString('base64');
+    await harness.updatePluginSettings('agy-daddy.remote', {
+      bonjour: true,
+      cloudflare: true,
+      tunnelMode: 'named',
+      tunnelToken: validNamedPayload,
+      tunnelHostname: 'https://switch-ag.example.com'
+    });
+    const started = await remoteSvc.startTunnel({ mode: 'named', dryRun: true });
+    assert.equal(started.ok, true);
+
+    const bonjourHost = `${os.hostname().replace(/\.local$/i, '')}.local`;
+    const bundle = await remoteSvc.getSharedAuthBundle();
+    const mockWebStatus = {
+      ok: true,
+      running: true,
+      host: '0.0.0.0',
+      port: 18767,
+      url: 'http://127.0.0.1:18767',
+      pairingUrl: `https://switch-ag.example.com/pc/?token=${bundle.token}`,
+      primaryChannel: 'cloudflare',
+      primaryUrl: 'https://switch-ag.example.com/pc/',
+      channels: { loopback: true, bonjour: true, cloudflare: true },
+      urls: {
+        loopback: 'http://127.0.0.1:18767',
+        bonjour: `http://${bonjourHost}:18767`,
+        cloudflare: 'https://switch-ag.example.com/pc/'
+      },
+      authUrls: {
+        loopback: `http://127.0.0.1:18767/?token=${bundle.token}`,
+        bonjour: `http://${bonjourHost}:18767/?token=${bundle.token}`,
+        cloudflare: `https://switch-ag.example.com/pc/?token=${bundle.token}`
+      },
+      cloudflareState: { mode: 'shared_ready', tunnelMode: 'named' }
+    };
+    harness.bus.provideService('agy-daddy.web', 'web-harness', {
+      getStatus: () => mockWebStatus
+    }, { realm: 'node' });
+    harness.bus.setState('agy-daddy.web', 'state:web.status@1', {
+      ok: true,
+      running: true,
+      port: 18767,
+      primaryChannel: 'cloudflare',
+      primaryUrl: 'https://switch-ag.example.com/pc/'
+    });
+
+    // Wait for unified channel switcher to render; PC Web must NOT render a duplicate switcher or QR
+    assert.ok(await waitUntil(() =>
+      bodyEl.querySelector('[data-remote-channel-switch="true"]') !== null &&
+      bodyEl.querySelector('[data-remote-mobile-channel-switch="true"]') !== null &&
+      bodyEl.querySelector('[data-remote-mobile-qr="true"]')?.innerHTML.includes('<svg')
+    ));
+    assert.equal(bodyEl.querySelector('[data-remote-pcweb-channel-switch="true"]'), null);
+    assert.equal(bodyEl.querySelector('[data-remote-pcweb-qr="true"]'), null);
+
+    // Security check: getStatus().pcWeb exposes clean urls only, never pairingUrl or authUrls
+    const st = await remoteSvc.getStatus();
+    assert.equal('pairingUrl' in st.pcWeb, false);
+    assert.equal('authUrls' in st.pcWeb, false);
+    assert.equal(st.pcWeb.urls.loopback, 'http://127.0.0.1:18767');
+    assert.equal(st.pcWeb.urls.cloudflare, 'https://switch-ag.example.com/pc/');
+    assert.equal(st.pcWeb.urls.bonjour, `http://${bonjourHost}:18767`);
+
+    // Pairing bundle includes per-channel qrSvgs for mobile only (PC Web QR removed)
+    const pair = await remoteSvc.getPairingBundle();
+    assert.match(pair.qrSvgs.cloudflare, /<svg/);
+    assert.match(pair.qrSvgs.bonjour, /<svg/);
+    assert.match(pair.qrSvgs.loopback, /<svg/);
+    assert.notEqual(pair.qrSvgs.cloudflare, pair.qrSvgs.loopback);
+    assert.equal('qrSvg' in pair.pcWeb, false);
+    assert.equal('qrSvgs' in pair.pcWeb, false);
+
+    // Default active channel is cloudflare on the unified entry card (no separate PC Web card or visible URL input)
+    assert.equal(bodyEl.querySelector('[data-remote-entry-card="true"]') !== null, true);
+    assert.equal(bodyEl.querySelector('[data-remote-pcweb-card="true"]'), null);
+    assert.equal(bodyEl.querySelector('[data-remote-url-input="true"]'), null);
+    assert.equal(bodyEl.querySelector('[data-remote-pcweb-url-input="true"]'), null);
+    assert.equal(bodyEl.querySelector('[data-remote-entry-channel]')?.getAttribute('data-remote-entry-channel'), 'cloudflare');
+    assert.equal(bodyEl.querySelector('[data-remote-mobile-channel]')?.getAttribute('data-remote-mobile-channel'), 'cloudflare');
+    assert.equal(bodyEl.querySelector('[data-remote-mobile-qr="true"]').innerHTML, pair.qrSvgs.cloudflare);
+    assert.equal(bodyEl.querySelector('[data-remote-pcweb-qr="true"]'), null);
+
+    // 1. Switch unified channel to loopback -> QR & copied unified URL update together
+    bodyEl.querySelector('[data-remote-channel-option="loopback"]').click();
+    assert.equal(bodyEl.querySelector('[data-remote-primary-channel]')?.getAttribute('data-remote-primary-channel'), 'loopback');
+    assert.equal(bodyEl.querySelector('[data-remote-entry-channel]')?.getAttribute('data-remote-entry-channel'), 'loopback');
+    assert.equal(bodyEl.querySelector('[data-remote-mobile-channel]')?.getAttribute('data-remote-mobile-channel'), 'loopback');
+    assert.equal(bodyEl.querySelector('[data-remote-channel-option="loopback"]')?.getAttribute('data-active'), 'true');
+    assert.equal(bodyEl.querySelector('[data-remote-mobile-qr="true"]').innerHTML, pair.qrSvgs.loopback);
+    assert.equal(bodyEl.querySelector('[data-remote-pcweb-sync="true"]'), null, 'Switching channel to loopback must not trigger sync-channels warning');
+
+    bodyEl.querySelector('[data-remote-copy-url="true"]').click();
+    assert.equal(copiedTexts[copiedTexts.length - 1], pair.urls.loopback);
+
+    // Clicking open button opens the selected channel via /open-remote
+    const openMobileLoopback = await fetch(`http://127.0.0.1:${bridgePort}/plugins/agy-daddy.remote/open-remote`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-AGY-Plugin-Token': loaded.pluginToken
+      },
+      body: JSON.stringify({ channel: 'loopback' })
+    }).then((r) => r.json());
+    assert.equal(openMobileLoopback.ok, true);
+    assert.equal(openMobileLoopback.channel, 'loopback');
+    assert.equal(openMobileLoopback.url, pair.urls.loopback);
+
+    const openMobileBonjour = await remoteSvc.openRemote({ channel: 'bonjour' });
+    assert.equal(openMobileBonjour.ok, true);
+    assert.equal(openMobileBonjour.channel, 'bonjour');
+    assert.equal(openMobileBonjour.url, pair.urls.bonjour);
+
+    const openMobileDisabled = await remoteSvc.openRemote({ channel: 'tailscale' });
+    assert.equal(openMobileDisabled.ok, false);
+    assert.equal(openMobileDisabled.error, 'REMOTE_CHANNEL_UNAVAILABLE');
+
+    // 2. Switch unified channel to bonjour -> unified entry channel & copy update
+    bodyEl.querySelector('[data-remote-channel-option="bonjour"]').click();
+    assert.equal(bodyEl.querySelector('[data-remote-entry-channel]')?.getAttribute('data-remote-entry-channel'), 'bonjour');
+    assert.equal(bodyEl.querySelector('[data-remote-mobile-channel]')?.getAttribute('data-remote-mobile-channel'), 'bonjour');
+    bodyEl.querySelector('[data-remote-copy-url="true"]').click();
+    assert.equal(copiedTexts[copiedTexts.length - 1], pair.urls.bonjour);
+
+    const openPcLoopback = await fetch(`http://127.0.0.1:${bridgePort}/plugins/agy-daddy.remote/open-pc-web`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-AGY-Plugin-Token': loaded.pluginToken
+      },
+      body: JSON.stringify({ channel: 'loopback' })
+    }).then((r) => r.json());
+    assert.equal(openPcLoopback.ok, true);
+    assert.equal(openPcLoopback.channel, 'loopback');
+    assert.equal(openPcLoopback.url, pair.pcWeb.authUrls.loopback);
+
+    const openPcBonjour = await remoteSvc.openPcWeb({ channel: 'bonjour' });
+    assert.equal(openPcBonjour.ok, true);
+    assert.equal(openPcBonjour.channel, 'bonjour');
+    assert.equal(openPcBonjour.url, pair.pcWeb.authUrls.bonjour);
+
+    const openPcDisabled = await remoteSvc.openPcWeb({ channel: 'tailscale' });
+    assert.equal(openPcDisabled.ok, false);
+    assert.equal(openPcDisabled.error, 'PC_WEB_CHANNEL_UNAVAILABLE');
+
+    // 3. Switch to bonjour, then disable bonjour in settings -> gracefully falls back to cloudflare
+    bodyEl.querySelector('[data-remote-mobile-channel-option="bonjour"]').click();
+    assert.equal(bodyEl.querySelector('[data-remote-mobile-channel]')?.getAttribute('data-remote-mobile-channel'), 'bonjour');
+    await harness.updatePluginSettings('agy-daddy.remote', { bonjour: false });
+    assert.ok(await waitUntil(() =>
+      bodyEl.querySelector('[data-remote-mobile-channel]')?.getAttribute('data-remote-mobile-channel') === 'cloudflare' &&
+      bodyEl.querySelector('[data-remote-mobile-channel-option="bonjour"]') === null
+    ));
+
+    // Verify DOM click handler on unified open button triggers feedback without throwing
+    bodyEl.querySelector('[data-remote-entry-open="true"]').click();
+    assert.ok(await waitUntil(() =>
+      bodyEl.querySelector('[data-remote-entry-open="true"]')?.textContent === '已打开'
+    ));
+
+    // Ensure reserved negative contract still holds: no [data-remote-channel] toggle attributes in popover
+    assert.equal(bodyEl.querySelector('[data-remote-channel]'), null);
+
+    await harness.unloadPlugin('agy-daddy.remote');
+    harness.assertCleanDispose('agy-daddy.remote');
   } finally {
     await harness.cleanup();
   }

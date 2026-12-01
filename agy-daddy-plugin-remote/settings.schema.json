@@ -36,6 +36,26 @@
       "description": { "zh-CN": "限制手机端文件读写、Git 与 PTY 终端仅可访问以下本地目录；可点击「浏览」可视化选择文件夹添加，或手动输入路径（留空则仅读取已发现会话的工作区）", "en": "Restricts remote FS, Git, and PTY access to these workspace root directories. Click Browse to pick folders or enter paths manually." }
     },
     {
+      "key": "pinEnabled",
+      "type": "boolean",
+      "default": false,
+      "group": { "zh-CN": "安全与控制权限", "en": "Security & Permissions" },
+      "label": { "zh-CN": "开启访问 PIN 码校验", "en": "Require Access PIN" },
+      "description": { "zh-CN": "开启后，每次重新打开远程页面均需输入 PIN 码校验通过才可访问会话与操作", "en": "When enabled, reopening the remote console requires PIN verification before accessing sessions or actions" }
+    },
+    {
+      "key": "accessPin",
+      "type": "string",
+      "default": "",
+      "secret": true,
+      "writeOnly": true,
+      "visibleWhen": { "key": "pinEnabled", "equals": true },
+      "placeholder": "4–32 位数字或字符",
+      "group": { "zh-CN": "安全与控制权限", "en": "Security & Permissions" },
+      "label": { "zh-CN": "远程访问 PIN 码", "en": "Remote Access PIN" },
+      "description": { "zh-CN": "仅写保存且哈希存储，不回显明文；留空保持已保存 PIN 不变", "en": "Write-only and stored hashed (never echoed); leave blank to keep existing PIN" }
+    },
+    {
       "key": "orchestratorCarbonThinking",
       "type": "enum",
       "default": "high",

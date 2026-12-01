@@ -105,7 +105,6 @@ export function ChannelSwitcherSheet({
     <BottomSheet
       open={open}
       title={t('channels.title')}
-      subtitle={data?.currentOrigin || undefined}
       testId="channel-switcher-sheet"
       headerActions={
         <button
@@ -176,8 +175,6 @@ export function ChannelSwitcherSheet({
                           : t('channels.testing')}
                   </span>
                 </div>
-
-                <div className={styles.monoSmall}>{ep.origin}</div>
 
                 {!ep.isCurrent && (
                   <button

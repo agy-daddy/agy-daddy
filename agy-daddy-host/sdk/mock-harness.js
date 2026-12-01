@@ -403,6 +403,37 @@ function createMockHostHarness(options = {}) {
     return out === undefined ? null : out;
   }
 
+  const hostActions = {
+    focusWindow: [],
+    openSession: [],
+    openPluginSettings: []
+  };
+  registerCommand('__host__', 'host.focusWindow', (opts = {}) => {
+    hostActions.focusWindow.push(opts || {});
+    if (typeof options.onFocusWindow === 'function') {
+      return options.onFocusWindow(opts || {});
+    }
+    return { ok: true, via: 'mock' };
+  });
+  registerCommand('__host__', 'host.openSession', async (cascadeId, opts = {}) => {
+    hostActions.openSession.push({ cascadeId, opts: opts || {} });
+    const nav = typeof rendererHost.openSession === 'function'
+      ? rendererHost.openSession(cascadeId)
+      : { ok: true, cascadeId };
+    if (typeof options.onOpenSession === 'function') {
+      return options.onOpenSession(cascadeId, opts || {}, nav);
+    }
+    return { ok: Boolean(nav?.ok), cascadeId, navigated: Boolean(nav?.ok), result: nav };
+  });
+  registerCommand('__host__', 'host.openPluginSettings', async (opts = {}) => {
+    hostActions.openPluginSettings.push(opts || {});
+    if (typeof options.onOpenPluginSettings === 'function') {
+      return options.onOpenPluginSettings(opts || {});
+    }
+    const res = await rendererHost.openSettings?.(opts || {});
+    return { ok: Boolean(res?.ok ?? true), via: 'mock', result: res };
+  });
+
   bridge.registerHostRoute('/host/host-settings', async (body) => {
     if (body?.action === 'save' || body?.action === 'update') {
       hostSettings = normalizeHostSettings(body?.values || body?.patch || {}, hostSettings);
@@ -745,6 +776,7 @@ function createMockHostHarness(options = {}) {
     xworldNonce,
     xworldChannelName,
     commands,
+    hostActions,
     getPluginSettings: resolveSettings,
     updatePluginSettings: updateSettings,
     executeCommand,

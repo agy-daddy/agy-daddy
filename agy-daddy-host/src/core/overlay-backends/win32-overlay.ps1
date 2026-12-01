@@ -132,13 +132,23 @@ function New-OverlayWindow($windowId, $bounds, $visible) {
         return
       }
     }
+    $startLeft = [double]$win.Left
+    $startTop = [double]$win.Top
+    $clickCount = $e.ClickCount
     try {
       $win.DragMove()
-      Emit-Event @{
-        type = "interaction"
-        windowId = $windowId
-        eventType = "position-changed"
-        bounds = @{ x = [int]$win.Left; y = [int]$win.Top; width = [int]$win.Width; height = [int]$win.Height }
+      $moved = ([Math]::Abs([double]$win.Left - $startLeft) -gt 3.0) -or ([Math]::Abs([double]$win.Top - $startTop) -gt 3.0)
+      if ($moved) {
+        Emit-Event @{
+          type = "interaction"
+          windowId = $windowId
+          eventType = "position-changed"
+          bounds = @{ x = [int]$win.Left; y = [int]$win.Top; width = [int]$win.Width; height = [int]$win.Height }
+        }
+      } elseif ($clickCount -ge 2) {
+        Emit-Event @{ type = "interaction"; windowId = $windowId; eventType = "pet-double-click" }
+      } else {
+        Emit-Event @{ type = "interaction"; windowId = $windowId; eventType = "pet-click" }
       }
     } catch {}
   })

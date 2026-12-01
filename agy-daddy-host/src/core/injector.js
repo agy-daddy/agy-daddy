@@ -1653,6 +1653,106 @@ class CdpInjector extends EventEmitter {
     return { ok: true, openedCount };
   }
 
+  async focusWindow(opts = {}) {
+    const live = Array.from(this.sessions.values()).filter((s) => s && !s.closed && s.client?.ws);
+    if (live.length === 0) {
+      return { ok: false, focusedCount: 0, reason: 'NO_ACTIVE_SESSION' };
+    }
+    const preferred = opts.targetId ? live.find((s) => s.targetId === opts.targetId) : null;
+    const selected = preferred || live[0];
+    let focusedCount = 0;
+    try {
+      await selected.client.send('Page.bringToFront', {});
+      focusedCount++;
+    } catch {}
+    try {
+      await selected.client.evaluate('typeof window !== "undefined" && typeof window.focus === "function" ? (window.focus(), true) : true');
+    } catch {}
+    return { ok: focusedCount > 0, focusedCount, targetId: selected.targetId };
+  }
+
+  async openSession(cascadeId) {
+    const cleanId = String(cascadeId || '').trim();
+    if (!cleanId || !/^[a-zA-Z0-9._-]+$/.test(cleanId)) {
+      return { ok: false, openedCount: 0, error: 'INVALID_CASCADE_ID' };
+    }
+    const live = Array.from(this.sessions.values()).filter((s) => s && !s.closed && s.client?.ws);
+    if (live.length === 0) {
+      return { ok: false, openedCount: 0, reason: 'NO_ACTIVE_SESSION' };
+    }
+    let selected = live[0];
+    if (live.length > 1) {
+      const idMatched = live.find((s) => String(s.url || '').includes(cleanId));
+      if (idMatched) {
+        selected = idMatched;
+      } else {
+        let visibleCandidate = null;
+        for (const s of live) {
+          try {
+            const info = await s.client.evaluate('({ href: String(location.href || ""), vis: String(document.visibilityState || "") })');
+            if (info && typeof info.href === 'string' && info.href.includes(cleanId)) {
+              selected = s;
+              visibleCandidate = null;
+              break;
+            }
+            if (!visibleCandidate && info?.vis === 'visible') {
+              visibleCandidate = s;
+            }
+          } catch {}
+        }
+        if (visibleCandidate && !String(selected.url || '').includes(cleanId)) {
+          selected = visibleCandidate;
+        }
+      }
+    }
+    const idJson = JSON.stringify(cleanId);
+    const expr = `(() => {
+      const cid = ${idJson};
+      if (globalThis.__AGYDaddyHost && typeof globalThis.__AGYDaddyHost.openSession === 'function') {
+        return globalThis.__AGYDaddyHost.openSession(cid);
+      }
+      const targetPath = '/c/' + encodeURIComponent(cid);
+      if (String(location.href || '').includes(cid)) {
+        return { ok: true, cascadeId: cid, path: targetPath, method: 'already-active' };
+      }
+      const rows = Array.from(document.querySelectorAll('[data-testid="conversation-row-sidebar"]'));
+      for (const row of rows) {
+        const rowCid = row.getAttribute('data-cascade-id');
+        const link = row.querySelector('a[href]');
+        const href = link ? link.getAttribute('href') : null;
+        if (rowCid === cid || href === targetPath) {
+          (link || row).click();
+          return { ok: true, cascadeId: cid, path: targetPath, method: 'sidebar-link' };
+        }
+      }
+      if (typeof history !== 'undefined' && typeof history.pushState === 'function') {
+        const isNative = Function.prototype.toString.call(history.pushState).includes('[native code]');
+        history.pushState(null, '', targetPath);
+        if (isNative && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+          try { window.dispatchEvent(new PopStateEvent('popstate')); } catch {}
+        }
+        return { ok: true, cascadeId: cid, path: targetPath, method: 'history-push' };
+      }
+      return { ok: false, cascadeId: cid, error: 'NAVIGATION_FAILED' };
+    })()`;
+    let res = null;
+    try {
+      res = await selected.client.evaluate(expr);
+    } catch (err) {
+      return { ok: false, openedCount: 0, targetId: selected.targetId, error: err?.message || String(err) };
+    }
+    try { await selected.client.send('Page.bringToFront', {}); } catch {}
+    try {
+      await selected.client.evaluate('typeof window !== "undefined" && typeof window.focus === "function" ? (window.focus(), true) : true');
+    } catch {}
+    return {
+      ok: Boolean(res?.ok),
+      openedCount: res?.ok ? 1 : 0,
+      targetId: selected.targetId,
+      result: res
+    };
+  }
+
   async injectPluginIntoSession(session, activeEntry) {
     if (!activeEntry?.manifest?.renderer) {
       return { ok: true, skipped: true };

@@ -46,8 +46,12 @@ test('agy-daddy.pet 插件完整生命周期：桌面置顶懒启停、PC-Web �
   try {
     const petStates = [];
     const focusEvents = [];
+    const focusWindowEvents = [];
+    const openSettingsEvents = [];
     harness.bus.subscribeState('test', 'state:pet.state@1', (val) => petStates.push(val));
     harness.bus.onEvent('test', 'pet:focus-session@1', (ev) => focusEvents.push(ev));
+    harness.bus.onEvent('test', 'pet:focus-window@1', (ev) => focusWindowEvents.push(ev));
+    harness.bus.onEvent('test', 'pet:open-settings@1', (ev) => openSettingsEvents.push(ev));
 
     const { port } = await harness.bridge.start(0);
     harness.rendererHost.configure({ bridgePort: port });
@@ -102,6 +106,52 @@ test('agy-daddy.pet 插件完整生命周期：桌面置顶懒启停、PC-Web �
     await petSvc.handleInteraction({ action: 'bubble-click', bubbleId: 'cid-bg:1:approval', cascadeId: 'cid-bg' });
     assert.equal(focusEvents.length, 1);
     assert.equal(focusEvents[0].cascadeId, 'cid-bg');
+    assert.equal(harness.hostActions.openSession.length, 1);
+    assert.equal(harness.hostActions.openSession[0].cascadeId, 'cid-bg');
+
+    // 桌面端点击宠物主体 -> 激活 Antigravity 窗口
+    harness.overlayManager.backend.simulateInteraction({
+      type: 'pet-click',
+      windowId: 'agy-daddy.pet:pet-companion'
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(focusWindowEvents.length, 1);
+    assert.equal(focusWindowEvents[0].source, 'desktop');
+    assert.equal(harness.hostActions.focusWindow.length, 1);
+
+    // 桌面端点击通知卡片主体（经原生 overlay backend 触发）-> 打开对应会话窗口
+    harness.overlayManager.backend.simulateInteraction({
+      type: 'bubble-click',
+      windowId: 'agy-daddy.pet:pet-companion',
+      bubbleId: 'cid-bg-2:3:reply'
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(focusEvents.length, 2);
+    assert.equal(focusEvents[1].cascadeId, 'cid-bg-2');
+    assert.equal(harness.hostActions.openSession.length, 2);
+    assert.equal(harness.hostActions.openSession[1].cascadeId, 'cid-bg-2');
+
+    // PC-Web 端点击气泡 (source: 'web') -> 仅广播事件，不劫持本地桌面窗口
+    await petSvc.handleInteraction({
+      action: 'bubble-click',
+      source: 'web',
+      bubbleId: 'cid-web:5:approval',
+      cascadeId: 'cid-web'
+    });
+    assert.equal(focusEvents.length, 3);
+    assert.equal(focusEvents[2].cascadeId, 'cid-web');
+    assert.equal(harness.hostActions.openSession.length, 2);
+    assert.equal(harness.hostActions.focusWindow.length, 1);
+
+    // 双击宠物或菜单打开设置 -> 触发 host.openPluginSettings
+    harness.overlayManager.backend.simulateInteraction({
+      type: 'pet-double-click',
+      windowId: 'agy-daddy.pet:pet-companion'
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(openSettingsEvents.length, 1);
+    assert.equal(harness.hostActions.openPluginSettings.length, 1);
+    assert.equal(harness.hostActions.openPluginSettings[0].pluginId, 'agy-daddy.pet');
 
     // 卸载并严格断言零资源泄漏
     await harness.unloadPlugin('agy-daddy.pet');

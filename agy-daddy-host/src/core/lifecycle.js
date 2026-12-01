@@ -3,7 +3,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawn, spawnSync } = require('child_process');
+const { execFile, spawn, spawnSync } = require('child_process');
 const { resolveRuntime } = require('./runtime-resolver');
 const { getStateDir, isTestMode } = require('./paths');
 const { inspectAntigravityHostProcess, resolveActiveCdpTarget } = require('./cdp');
@@ -715,6 +715,86 @@ function defaultIsPidAlive(pid) {
   }
 }
 
+async function focusAntigravityAppWindow(options = {}) {
+  const platform = options.platform || process.platform;
+  const env = options.env || process.env;
+  const rawPid = Number(options.pid);
+  const pid = Number.isInteger(rawPid) && rawPid > 0 ? rawPid : null;
+  const appPath = options.appPath || findAntigravityApp({ platform, env });
+
+  if (isTestMode() && !options.allowInTest && typeof options.execFileFn !== 'function') {
+    return { ok: true, skipped: true, reason: 'TEST_MODE', platform, appPath };
+  }
+
+  const execFileImpl = options.execFileFn || execFile;
+  const runExec = (cmd, args, execOpts = {}) => new Promise((resolve) => {
+    try {
+      execFileImpl(cmd, args, { timeout: 4000, windowsHide: true, ...execOpts }, (err) => {
+        if (err) resolve({ ok: false, error: err?.message || String(err) });
+        else resolve({ ok: true });
+      });
+    } catch (err) {
+      resolve({ ok: false, error: err?.message || String(err) });
+    }
+  });
+
+  if (platform === 'darwin') {
+    const openRes = await runExec('open', ['-a', appPath], { env });
+    if (openRes.ok) {
+      return { ok: true, platform, via: 'open', appPath };
+    }
+    const osaRes = await runExec('osascript', ['-e', 'tell application "Antigravity" to activate'], { env });
+    return {
+      ok: osaRes.ok,
+      platform,
+      via: osaRes.ok ? 'osascript' : 'none',
+      appPath,
+      ...(osaRes.ok ? {} : { error: osaRes.error || openRes.error })
+    };
+  }
+
+  if (platform === 'win32') {
+    const pidAssign = pid ? `$targetPid = ${pid}; ` : '$targetPid = 0; ';
+    const psScript = [
+      pidAssign,
+      '$p = $null;',
+      'if ($targetPid -gt 0) { $p = Get-Process -Id $targetPid -ErrorAction SilentlyContinue }',
+      "if (-not $p -or $p.MainWindowHandle -eq [IntPtr]::Zero) { $p = Get-Process -Name 'Antigravity' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1 }",
+      'if ($p -and $p.MainWindowHandle -ne [IntPtr]::Zero) {',
+      "  Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class AgyWin32Focus { [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr hWnd); [DllImport(\"user32.dll\")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow); [DllImport(\"user32.dll\")] public static extern bool IsIconic(IntPtr hWnd); }' -ErrorAction SilentlyContinue;",
+      '  $h = $p.MainWindowHandle;',
+      '  if ([AgyWin32Focus]::IsIconic($h)) { [void][AgyWin32Focus]::ShowWindowAsync($h, 9) }',
+      '  [void][AgyWin32Focus]::SetForegroundWindow($h);',
+      '}'
+    ].join(' ');
+    const winRes = await runExec('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', psScript], { env });
+    return {
+      ok: winRes.ok,
+      platform,
+      via: winRes.ok ? 'win32-powershell' : 'none',
+      pid,
+      ...(winRes.ok ? {} : { error: winRes.error })
+    };
+  }
+
+  if (platform === 'linux') {
+    if (pid) {
+      const xdoRes = await runExec('xdotool', ['search', '--pid', String(pid), 'windowactivate'], { env });
+      if (xdoRes.ok) return { ok: true, platform, via: 'xdotool', pid };
+    }
+    const wmRes = await runExec('wmctrl', ['-a', 'Antigravity'], { env });
+    return {
+      ok: wmRes.ok,
+      platform,
+      via: wmRes.ok ? 'wmctrl' : 'none',
+      ...(pid ? { pid } : {}),
+      ...(wmRes.ok ? {} : { error: wmRes.error })
+    };
+  }
+
+  return { ok: false, platform, via: 'none', reason: 'UNSUPPORTED_PLATFORM' };
+}
+
 async function relaunchAntigravityWithCdp(options = {}) {
   const result = await performAntigravityRelaunch(options);
   if ((!isTestMode() || options.stateDir) && !result.skipped && result.reason !== 'ALREADY_HAS_DEBUG_SWITCH') {
@@ -976,6 +1056,7 @@ module.exports = {
   planAntigravityRestart,
   findMacAntigravityApp,
   findAntigravityApp,
+  focusAntigravityAppWindow,
   relaunchAntigravityWithCdp,
   checkAndPullGitUpdate
 };

@@ -232,6 +232,7 @@ function createLauncherController(options = {}) {
       stateDir,
       plugins: options.plugins,
       trayManager,
+      onLaunchAntigravity: () => launchAntigravityEnhanced(),
       onRelaunchAntigravity: () => relaunchAntigravityWithCdpAction(),
       onRestartDaemon: () => restartDaemon(),
       onHostSettingsChange: () => {

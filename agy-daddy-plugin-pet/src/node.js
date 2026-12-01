@@ -458,6 +458,7 @@ async function activate(host, options = {}) {
         overlayHandle.onInteraction((ev) => {
           void handleInteractionEvent({
             action: ev.type,
+            source: 'desktop',
             bubbleId: ev.bubbleId,
             itemId: ev.itemId,
             bounds: ev.bounds
@@ -518,10 +519,18 @@ async function activate(host, options = {}) {
 
   async function handleInteractionEvent(payload = {}) {
     const action = String(payload.action || '');
+    const source = String(payload.source || 'desktop');
     if (action === 'position-changed' && payload.bounds) {
       desktopBounds = { ...desktopBounds, ...payload.bounds };
       persistUiPrefs();
       return { ok: true };
+    }
+    if (action === 'pet-click') {
+      host.events?.emit?.('pet:focus-window@1', { source });
+      if (source !== 'web') {
+        await host.commands?.execute?.('host.focusWindow', []).catch(() => null);
+      }
+      return { ok: true, action: 'pet-click', focused: source !== 'web' };
     }
     if (action === 'update-web-anchor' && payload.webAnchor) {
       webAnchor = {
@@ -552,6 +561,7 @@ async function activate(host, options = {}) {
     }
     if (action === 'ack-bubble' || action === 'bubble-dismiss' || action === 'bubble-click') {
       const bid = String(payload.bubbleId || '');
+      let matchedBubble = null;
       if (bid) {
         const { state: curState } = buildPetState();
         const attn = curState.attention;
@@ -561,6 +571,7 @@ async function activate(host, options = {}) {
           attn.unreadReplies
         );
         const curIdx = queue.findIndex((item) => item.id === bid);
+        matchedBubble = curIdx >= 0 ? queue[curIdx] : null;
         const remaining = queue.filter((item) => item.id !== bid);
         if (remaining.length > 0) {
           const nextIdx = curIdx >= 0 ? Math.min(curIdx, remaining.length - 1) : 0;
@@ -581,16 +592,29 @@ async function activate(host, options = {}) {
           }
         }
       }
-      if (action === 'bubble-click' && payload.cascadeId) {
-        host.events?.emit?.('pet:focus-session@1', { cascadeId: String(payload.cascadeId), bubbleId: bid });
-      } else if (action === 'bubble-click' && bid.includes(':')) {
-        host.events?.emit?.('pet:focus-session@1', { cascadeId: bid.split(':')[0], bubbleId: bid });
+      if (action === 'bubble-click') {
+        const targetCascadeId = String(
+          payload.cascadeId || matchedBubble?.cascadeId || (bid.includes(':') ? bid.split(':')[0] : '')
+        ).trim();
+        if (targetCascadeId) {
+          host.events?.emit?.('pet:focus-session@1', { cascadeId: targetCascadeId, bubbleId: bid });
+        }
+        if (source !== 'web') {
+          if (targetCascadeId) {
+            await host.commands?.execute?.('host.openSession', [targetCascadeId]).catch(() => null);
+          } else {
+            await host.commands?.execute?.('host.focusWindow', []).catch(() => null);
+          }
+        }
       }
       await syncOutputs(true);
       return { ok: true };
     }
     if (action === 'pet-double-click' || (action === 'menu-click' && payload.itemId === 'open-settings')) {
       host.events?.emit?.('pet:open-settings@1', { pluginId: host.pluginId });
+      if (source !== 'web') {
+        await host.commands?.execute?.('host.openPluginSettings', [{ tab: 'plugins', pluginId: host.pluginId }]).catch(() => null);
+      }
       return { ok: true };
     }
     if (action === 'menu-click' && payload.itemId === 'hide-desktop') {

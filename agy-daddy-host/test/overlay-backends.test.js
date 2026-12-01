@@ -23,6 +23,7 @@ test('三端原生透明置顶窗后端文件存在且契约字段完备', () =>
   assert.match(macSrc, /NSPanel/);
   assert.match(macSrc, /nonactivatingPanel/);
   assert.match(macSrc, /canBecomeKey:\s*Bool\s*\{\s*false\s*\}/);
+  assert.match(macSrc, /acceptsFirstMouse\(for event: NSEvent\?\)/);
   assert.match(macSrc, /hitTest\(_ point: NSPoint\)/);
   assert.match(macSrc, /Darwin\.kill\(self\.parentPid, 0\)/);
 
@@ -32,11 +33,15 @@ test('三端原生透明置顶窗后端文件存在且契约字段完备', () =>
   assert.match(winSrc, /WM_NCHITTEST/);
   assert.match(winSrc, /HTTRANSPARENT/);
   assert.match(winSrc, /StreamGeometry/);
+  assert.match(winSrc, /eventType = "pet-click"/);
+  assert.match(winSrc, /eventType = "pet-double-click"/);
 
   const linSrc = fs.readFileSync(linFile, 'utf8');
   assert.match(linSrc, /get_rgba_visual/);
   assert.match(linSrc, /set_accept_focus\(False\)/);
   assert.match(linSrc, /input_shape_combine_region/);
+  assert.match(linSrc, /_2BUTTON_PRESS/);
+  assert.match(linSrc, /"eventType": "pet-click"/);
   assert.match(linSrc, /sys\.exit\(2\)/);
 });
 

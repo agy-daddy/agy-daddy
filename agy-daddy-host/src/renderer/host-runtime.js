@@ -15631,6 +15631,43 @@
       return { ok: true, path: cleanPath };
     }
 
+    function openSession(rawCascadeId) {
+      const cleanId = String(rawCascadeId || '').trim();
+      if (!cleanId || !/^[a-zA-Z0-9._-]+$/.test(cleanId)) {
+        return { ok: false, error: 'INVALID_CASCADE_ID' };
+      }
+      if (state.settingsMode !== 'closed') {
+        try { closeSettings(); } catch {}
+      }
+      const targetPath = `/c/${encodeURIComponent(cleanId)}`;
+      if (hostDom.getSessionId() === cleanId) {
+        return { ok: true, cascadeId: cleanId, path: targetPath, method: 'already-active' };
+      }
+      const rows = hostDom.getSidebarRows();
+      if (Array.isArray(rows)) {
+        for (const row of rows) {
+          if (!row) continue;
+          const rowCid = typeof row.getAttribute === 'function' ? row.getAttribute('data-cascade-id') : null;
+          const link = typeof row.querySelector === 'function' ? row.querySelector('a[href]') : null;
+          const linkHref = link && typeof link.getAttribute === 'function' ? link.getAttribute('href') : null;
+          if (rowCid === cleanId || linkHref === targetPath) {
+            const clickTarget = link && typeof link.click === 'function' ? link : row;
+            if (typeof clickTarget.click === 'function') {
+              try { clickTarget.click(); } catch {}
+            }
+            if (hostDom.getSessionId() === cleanId || String(win?.location?.pathname || '') === targetPath) {
+              return { ok: true, cascadeId: cleanId, path: targetPath, method: 'sidebar-link' };
+            }
+          }
+        }
+      }
+      const nav = navigateHostPath(targetPath);
+      if (nav?.ok) {
+        return { ok: true, cascadeId: cleanId, path: nav.path || targetPath, method: 'history-push' };
+      }
+      return { ok: false, cascadeId: cleanId, error: nav?.error || 'NAVIGATION_FAILED' };
+    }
+
     const hostDom = {
       getSessionId() {
         const href = String(win?.location?.href || '');
@@ -16620,6 +16657,7 @@
       mountPlugin,
       disposePlugin,
       openSettings,
+      openSession,
       openCustomizations: (opts = {}) => openSettings({ ...opts, tab: 'customizations' }),
       toggleCustomizationPopover,
       closeSettings,

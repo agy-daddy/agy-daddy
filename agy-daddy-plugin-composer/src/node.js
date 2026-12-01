@@ -21,6 +21,7 @@ const {
 const SCHEMA_SETTING_KEYS = Object.freeze([
   'showQuickBar',
   'ghostSuggest',
+  'arrowUpRecallLastSent',
   'contextAwareQuickItems',
   'autoSummarizeFrequentPrompts',
   'quickItems',
@@ -33,6 +34,7 @@ const SCHEMA_SETTING_KEYS = Object.freeze([
 const DEFAULT_SETTINGS = Object.freeze({
   showQuickBar: true,
   ghostSuggest: true,
+  arrowUpRecallLastSent: true,
   contextAwareQuickItems: true,
   autoSummarizeFrequentPrompts: false,
   quickItems: [...DEFAULT_QUICK_ITEMS],
@@ -53,6 +55,7 @@ function normalizeHostedSettings(raw = {}) {
   const merged = { ...DEFAULT_SETTINGS, ...(raw && typeof raw === 'object' ? raw : {}) };
   // 安全不变式：未明确开启时强制关闭自动化危险动作
   merged.autoAccept = merged.autoAccept === true;
+  merged.arrowUpRecallLastSent = merged.arrowUpRecallLastSent !== false;
   merged.contextAwareQuickItems = merged.contextAwareQuickItems !== false;
   merged.autoSummarizeFrequentPrompts = merged.autoSummarizeFrequentPrompts === true;
   merged.showPromptOptimizer = merged.showPromptOptimizer !== false;

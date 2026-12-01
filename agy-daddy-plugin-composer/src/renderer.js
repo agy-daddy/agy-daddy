@@ -53,6 +53,7 @@ function resolveQuickItemIconSvg(item) {
 const SCHEMA_SETTING_KEYS = Object.freeze([
   'showQuickBar',
   'ghostSuggest',
+  'arrowUpRecallLastSent',
   'contextAwareQuickItems',
   'quickItems',
   'showPromptOptimizer',
@@ -64,6 +65,7 @@ const SCHEMA_SETTING_KEYS = Object.freeze([
 const DEFAULT_SETTINGS = Object.freeze({
   showQuickBar: true,
   ghostSuggest: true,
+  arrowUpRecallLastSent: true,
   contextAwareQuickItems: true,
   quickItems: [...DEFAULT_QUICK_ITEMS],
   showPromptOptimizer: true,
@@ -71,6 +73,9 @@ const DEFAULT_SETTINGS = Object.freeze({
   optimizerPrompt: DEFAULT_OPTIMIZER_PROMPT,
   autoAccept: false
 });
+
+const MAX_SENT_MESSAGE_HISTORY = 20;
+const PENDING_SEND_CONFIRM_TTL_MS = 500;
 
 let disposers = [];
 
@@ -83,6 +88,7 @@ async function mount(ctx, options = {}) {
   };
   // 安全不变式：默认关闭自动批准
   settings.autoAccept = settings.autoAccept === true;
+  settings.arrowUpRecallLastSent = settings.arrowUpRecallLastSent !== false;
   settings.contextAwareQuickItems = settings.contextAwareQuickItems !== false;
   settings.showPromptOptimizer = settings.showPromptOptimizer !== false;
   settings.optimizerShortcut = typeof settings.optimizerShortcut === 'string'
@@ -133,6 +139,11 @@ async function mount(ctx, options = {}) {
   let slashConversionSeq = 0;
   let isDisposed = false;
   const slashConversionTimers = new Set();
+  const sentMessageHistory = [];
+  let pendingSentSubmission = null;
+  const pendingSendTimers = new Set();
+  let isImeComposing = false;
+  let recallInFlight = false;
 
   function waitTracked(ms) {
     return new Promise((resolve) => {
@@ -144,16 +155,196 @@ async function mount(ctx, options = {}) {
     });
   }
 
+  function normalizeSentMessageText(rawText) {
+    const cleaned = String(rawText ?? '')
+      .replace(/[\u200B-\u200D\uFEFF]/g, '')
+      .replace(/\r\n?/g, '\n')
+      .replace(/\n+$/, '');
+    return cleaned.trim().length > 0 ? cleaned : '';
+  }
+
+  function recordSentMessage(rawText) {
+    const normalized = normalizeSentMessageText(rawText);
+    if (!normalized) return false;
+    if (sentMessageHistory[sentMessageHistory.length - 1] !== normalized) {
+      sentMessageHistory.push(normalized);
+      if (sentMessageHistory.length > MAX_SENT_MESSAGE_HISTORY) {
+        sentMessageHistory.splice(0, sentMessageHistory.length - MAX_SENT_MESSAGE_HISTORY);
+      }
+    }
+    return true;
+  }
+
+  function extractUserMessageElementText(msgEl) {
+    if (!msgEl) return '';
+    const contentEl = typeof msgEl.querySelector === 'function'
+      ? msgEl.querySelector('[data-testid="user-message-content"]')
+      : null;
+    const target = contentEl || msgEl;
+    const raw = (typeof target.innerText === 'string' && target.innerText.length > 0)
+      ? target.innerText
+      : (target.textContent || '');
+    return normalizeSentMessageText(raw);
+  }
+
+  function getLastUserMessageFromDom() {
+    if (typeof doc?.querySelectorAll !== 'function') return '';
+    try {
+      const nodes = Array.from(doc.querySelectorAll('[data-testid="user-message"]') || []);
+      for (let i = nodes.length - 1; i >= 0; i -= 1) {
+        const text = extractUserMessageElementText(nodes[i]);
+        if (text) return text;
+      }
+    } catch {}
+    return '';
+  }
+
+  function getLastSentMessage() {
+    if (sentMessageHistory.length > 0) {
+      return sentMessageHistory[sentMessageHistory.length - 1];
+    }
+    return getLastUserMessageFromDom();
+  }
+
+  function clearPendingSendTimers() {
+    for (const tid of pendingSendTimers) {
+      clearTimeout(tid);
+    }
+    pendingSendTimers.clear();
+  }
+
+  function countUserMessagesInDom() {
+    if (typeof doc?.querySelectorAll !== 'function') return 0;
+    try {
+      return doc.querySelectorAll('[data-testid="user-message"]').length || 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  function flushPendingSentSubmission(editorOverride = null) {
+    if (!pendingSentSubmission) return false;
+    const pending = pendingSentSubmission;
+    if ((Date.now() - pending.createdAt) >= PENDING_SEND_CONFIRM_TTL_MS) {
+      pendingSentSubmission = null;
+      clearPendingSendTimers();
+      return false;
+    }
+    const ed = editorOverride || getComposerEditor();
+    const editorCleared = Boolean(ed) && !hasPendingComposerContent(ed);
+    const userMsgAdded = countUserMessagesInDom() > pending.prevUserMsgCount;
+    if (editorCleared || userMsgAdded) {
+      pendingSentSubmission = null;
+      clearPendingSendTimers();
+      return recordSentMessage(pending.text);
+    }
+    return false;
+  }
+
+  function beginPendingSentSubmission(rawText) {
+    const normalized = normalizeSentMessageText(rawText);
+    if (!normalized) return;
+    clearPendingSendTimers();
+    pendingSentSubmission = {
+      text: normalized,
+      prevUserMsgCount: countUserMessagesInDom(),
+      createdAt: Date.now()
+    };
+    Promise.resolve().then(() => {
+      if (!isDisposed) flushPendingSentSubmission();
+    });
+    for (const delayMs of [60, 200, PENDING_SEND_CONFIRM_TTL_MS + 10]) {
+      const tid = setTimeout(() => {
+        pendingSendTimers.delete(tid);
+        if (!isDisposed) flushPendingSentSubmission();
+      }, delayMs);
+      pendingSendTimers.add(tid);
+    }
+  }
+
+  function isImeComposingEvent(e) {
+    return Boolean(
+      isImeComposing
+      || e?.isComposing === true
+      || e?.keyCode === 229
+      || e?.which === 229
+      || e?.key === 'Process'
+    );
+  }
+
+  function isEventAllowedForComposer(e, editor) {
+    if (!e?.target) return true;
+    const target = e.target;
+    const tag = String(target.tagName || target.nodeName || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return false;
+    if (target.closest?.('#agy-daddy-host, #agy-native-settings-mount, .ag-modal-dialog, .ag-field-modal-dialog, [role="dialog"], [role="listbox"], [role="menu"]')) {
+      return false;
+    }
+    if (editor && !isNodeInsideEditor(target, editor)) {
+      const ceRoot = target.closest?.('[contenteditable="true"], [data-lexical-editor="true"]');
+      if (ceRoot && ceRoot !== editor) return false;
+      if (tag !== 'BODY' && tag !== 'HTML') return false;
+    }
+    return true;
+  }
+
+  function isSendButtonTarget(target) {
+    if (!target) return false;
+    const directSendBtn = ctx.anchors.query('composer.sendButton');
+    let btn = null;
+    if (directSendBtn && isNodeInsideEditor(target, directSendBtn)) {
+      btn = directSendBtn;
+    } else if (typeof target.closest === 'function') {
+      btn = target.closest('[data-testid="input-send-button"], [data-testid="send-button"], .agy-send-button, button[aria-label*="Send"], button[aria-label*="发送"]');
+    }
+    if (!btn) return false;
+    if (btn.disabled || btn.getAttribute?.('aria-disabled') === 'true') return false;
+    const testId = String(btn.getAttribute?.('data-testid') || '').toLowerCase();
+    if (testId === 'input-cancel-button') return false;
+    const aria = String(btn.getAttribute?.('aria-label') || '');
+    if (/(?:cancel|stop|取消|停止)/i.test(aria)) return false;
+    return true;
+  }
+
+  function recallLastSentMessage(editor) {
+    if (!editor || recallInFlight) return false;
+    const lastMsg = getLastSentMessage();
+    if (!lastMsg) return false;
+    promptOptUndoState = null;
+    if (typeof doc?.execCommand === 'function' && lastMsg.includes('\n')) {
+      recallInFlight = true;
+      void replaceComposerTextAsync(editor, lastMsg, { preferPaste: true }).finally(() => {
+        recallInFlight = false;
+        if (isDisposed) return;
+        editor.focus?.();
+        collapseCaretToEnd(editor);
+        syncPromptOptimizerUI();
+      });
+      return true;
+    }
+    const ok = fillComposerText(editor, lastMsg);
+    if (ok) {
+      editor.focus?.();
+      collapseCaretToEnd(editor);
+      syncPromptOptimizerUI();
+    }
+    return ok;
+  }
+
   function clearOwnBarNodes() {
     while (ownBarNodes.length > 0) {
       const node = ownBarNodes.pop();
       if (node?.remove) node.remove();
     }
+    toastEl = null;
+  }
+
+  function teardownGhostBar() {
+    if (ghostEl?.remove) ghostEl.remove();
     ghostEl = null;
     ghostAcceptBtn = null;
     ghostTextSpan = null;
     ghostCycleBtn = null;
-    toastEl = null;
   }
 
   function teardownPromptOptimizer() {
@@ -942,7 +1133,7 @@ async function mount(ctx, options = {}) {
       if (cur.style?.display === 'none' || cur.style?.visibility === 'hidden') return false;
       cur = cur.parentElement || cur.parentNode || null;
     }
-    if (opt.closest?.('#agy-daddy-host, #agy-native-settings-mount, #agy-quick-capsule-bar, [data-agy-surface], [hidden], [aria-hidden="true"]')) {
+    if (opt.closest?.('#agy-daddy-host, #agy-native-settings-mount, #agy-quick-capsule-bar, #agy-next-step-ghost, [data-agy-surface], [hidden], [aria-hidden="true"]')) {
       return false;
     }
     return true;
@@ -1207,7 +1398,9 @@ async function mount(ctx, options = {}) {
       const fallbackText = parsed.restText ? `${parsed.commandText} ${parsed.restText}` : parsed.commandText;
       if (autoSend && typeof ctx.hostDom?.sendText === 'function') {
         clearPromptOptUndoState();
-        return Promise.resolve(Boolean(ctx.hostDom.sendText(fallbackText)));
+        const sent = Boolean(ctx.hostDom.sendText(fallbackText));
+        if (sent) recordSentMessage(fallbackText);
+        return Promise.resolve(sent);
       }
       const ok = fillComposerText(editor, fallbackText);
       syncPromptOptimizerUI();
@@ -1242,7 +1435,9 @@ async function mount(ctx, options = {}) {
     if (!parsed.slash) {
       if (autoSend && typeof ctx.hostDom?.sendText === 'function') {
         clearPromptOptUndoState();
-        return ctx.hostDom.sendText(text);
+        const sent = ctx.hostDom.sendText(text);
+        if (sent) recordSentMessage(text);
+        return sent;
       }
       if (!editor) return false;
       if (!itemMeta?.keepUndoState) {
@@ -1263,7 +1458,10 @@ async function mount(ctx, options = {}) {
     if (!editor) {
       if (autoSend && typeof ctx.hostDom?.sendText === 'function') {
         clearPromptOptUndoState();
-        return ctx.hostDom.sendText(parsed.restText ? `${parsed.commandText} ${parsed.restText}` : parsed.commandText);
+        const sendPayload = parsed.restText ? `${parsed.commandText} ${parsed.restText}` : parsed.commandText;
+        const sent = ctx.hostDom.sendText(sendPayload);
+        if (sent) recordSentMessage(sendPayload);
+        return sent;
       }
       return false;
     }
@@ -1705,11 +1903,104 @@ async function mount(ctx, options = {}) {
     return true;
   }
 
+  function ensureGhostBarMounted(rootEl) {
+    if (!doc?.createElement || !rootEl) return false;
+    const mountParent = rootEl.parentElement || rootEl;
+    const anchorRef = (quickBarEl && quickBarEl.parentElement === mountParent)
+      ? quickBarEl
+      : (rootEl.parentElement ? rootEl : (rootEl.firstChild || null));
+
+    if (ghostEl && (!ghostEl.parentElement || ghostEl.isConnected === false)) {
+      ghostEl = null;
+      ghostAcceptBtn = null;
+      ghostTextSpan = null;
+      ghostCycleBtn = null;
+    }
+
+    if (!ghostEl) {
+      if (typeof doc.querySelectorAll === 'function') {
+        for (const stale of Array.from(doc.querySelectorAll('#agy-next-step-ghost') || [])) {
+          stale?.remove?.();
+        }
+      }
+      ghostEl = doc.createElement('div');
+      ghostEl.id = 'agy-next-step-ghost';
+      ghostEl.className = 'agy-next-step-ghost';
+      ghostEl.setAttribute?.('data-position', 'above-quick-bar');
+      ghostEl.setAttribute?.('role', 'region');
+      ghostEl.setAttribute?.('aria-label', '感知提示');
+      ghostEl.addEventListener?.('mousedown', (e) => {
+        e?.preventDefault?.();
+      });
+
+      ghostAcceptBtn = doc.createElement('button');
+      ghostAcceptBtn.type = 'button';
+      ghostAcceptBtn.className = 'agy-ns-accept';
+      const iconSpan = doc.createElement('span');
+      iconSpan.className = 'agy-ns-icon';
+      iconSpan.innerHTML = PERCEPTION_SPARK_SVG;
+      const prefixSpan = doc.createElement('span');
+      prefixSpan.className = 'agy-ns-prefix';
+      prefixSpan.textContent = '感知提示';
+      ghostTextSpan = doc.createElement('span');
+      ghostTextSpan.className = 'agy-ns-text';
+      const kbdSpan = doc.createElement('span');
+      kbdSpan.className = 'agy-ns-kbd';
+      kbdSpan.textContent = 'Tab / →';
+      ghostAcceptBtn.appendChild(iconSpan);
+      ghostAcceptBtn.appendChild(prefixSpan);
+      ghostAcceptBtn.appendChild(ghostTextSpan);
+      ghostAcceptBtn.appendChild(kbdSpan);
+      ghostAcceptBtn.addEventListener('mousedown', (e) => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+      });
+      ghostAcceptBtn.addEventListener('click', (e) => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        acceptGhostSuggestion();
+      });
+
+      ghostCycleBtn = doc.createElement('button');
+      ghostCycleBtn.type = 'button';
+      ghostCycleBtn.className = 'agy-ns-cycle';
+      ghostCycleBtn.setAttribute?.('title', '点击或按 ↑ / ↓ 切换下一条感知提示');
+      ghostCycleBtn.addEventListener('mousedown', (e) => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+      });
+      ghostCycleBtn.addEventListener('click', (e) => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        cycleGhostSuggestion(1);
+      });
+
+      ghostEl.appendChild(ghostAcceptBtn);
+      ghostEl.appendChild(ghostCycleBtn);
+    }
+
+    const children = Array.from(mountParent.children || []);
+    const gIdx = children.indexOf(ghostEl);
+    const aIdx = anchorRef ? children.indexOf(anchorRef) : -1;
+    const needMove = ghostEl.parentElement !== mountParent
+      || (anchorRef && aIdx >= 0 && gIdx !== aIdx - 1);
+
+    if (needMove) {
+      if (anchorRef && typeof mountParent.insertBefore === 'function') {
+        mountParent.insertBefore(ghostEl, anchorRef);
+      } else {
+        mountParent.appendChild(ghostEl);
+      }
+    }
+    return true;
+  }
+
   function renderQuickBar(rootEl, force = false) {
     if (!doc?.createElement) return null;
     const targetRoot = rootEl || resolveComposerRoot();
     if (!targetRoot) {
       teardownQuickBar();
+      teardownGhostBar();
       teardownPromptOptimizer();
       return null;
     }
@@ -1721,28 +2012,14 @@ async function mount(ctx, options = {}) {
       teardownPromptOptimizer();
     }
 
-    if (!settings.showQuickBar) {
+    if (!settings.showQuickBar && !settings.ghostSuggest) {
       teardownQuickBar();
+      teardownGhostBar();
       return null;
     }
 
-    ensureQuickBarMounted(targetRoot);
-
     const signals = readContextSignals();
     const effectiveContextSnap = resolveEffectiveContextSnap(signals);
-    const baseItems = resolveConfiguredQuickItems({
-      quickItems: settings.quickItems,
-      quickPoolState: settings.quickPoolState,
-      customQuickPrompts: settings.customQuickPrompts
-    });
-    const finalItems = resolveContextualQuickItems({
-      baseItems,
-      contextSnap: effectiveContextSnap,
-      isNewChat: signals.isNewChat,
-      isAssistantBusy: signals.isAssistantBusy,
-      lastAssistantText: signals.lastAssistantText,
-      enabled: settings.contextAwareQuickItems !== false
-    });
 
     const nextCandidates = getGhostSuggestions(signals.lastAssistantText, {
       contextSnap: effectiveContextSnap,
@@ -1758,16 +2035,47 @@ async function mount(ctx, options = {}) {
       ghostCandidates = nextCandidates;
     }
 
+    if (settings.showQuickBar) {
+      ensureQuickBarMounted(targetRoot);
+    } else {
+      teardownQuickBar();
+    }
+
+    // 感知提示单独占据快捷输入上方一行（感知提示 + 建议 + Tab / → 快捷键提示 + ↑/↓ 切换）
+    if (settings.ghostSuggest) {
+      ensureGhostBarMounted(targetRoot);
+      renderGhostPill();
+    } else {
+      teardownGhostBar();
+    }
+
+    if (!settings.showQuickBar) {
+      syncPromptOptimizerUI();
+      return null;
+    }
+
+    const baseItems = resolveConfiguredQuickItems({
+      quickItems: settings.quickItems,
+      quickPoolState: settings.quickPoolState,
+      customQuickPrompts: settings.customQuickPrompts
+    });
+    const finalItems = resolveContextualQuickItems({
+      baseItems,
+      contextSnap: effectiveContextSnap,
+      isNewChat: signals.isNewChat,
+      isAssistantBusy: signals.isAssistantBusy,
+      lastAssistantText: signals.lastAssistantText,
+      enabled: settings.contextAwareQuickItems !== false
+    });
+
     const sig = JSON.stringify({
       items: finalItems.map((i) => `${i.id}:${formatQuickItemDisplayLabel(i.label, i)}:${i.risk || ''}:${i.contextSuggested ? 1 : 0}`),
       extra: Array.from(extraActions.keys()),
-      ghost: Boolean(settings.ghostSuggest),
       ctxUsedK: effectiveContextSnap?.used ? Math.round(effectiveContextSnap.used / 1000) : 0
     });
 
     if (!force && sig === lastRenderSig && ownBarNodes.length > 0 && quickBarEl?.parentElement === quickBarHostParent) {
       syncPromptOptimizerUI();
-      renderGhostPill();
       return quickBarEl;
     }
     lastRenderSig = sig;
@@ -1835,60 +2143,6 @@ async function mount(ctx, options = {}) {
         try { act.onClick?.({ insertText: insertTextIntoComposer }); } catch {}
       });
       appendOwnNode(btn);
-    }
-
-    // 最右侧感知提示胶囊（感知提示 + 8字建议 + Tab / → 快捷键提示 + ↑/↓ 切换）
-    if (settings.ghostSuggest) {
-      ghostEl = doc.createElement('span');
-      ghostEl.id = 'agy-next-step-ghost';
-      ghostEl.addEventListener('click', () => { acceptGhostSuggestion(); });
-
-      ghostAcceptBtn = doc.createElement('button');
-      ghostAcceptBtn.type = 'button';
-      ghostAcceptBtn.className = 'agy-ns-accept';
-      const iconSpan = doc.createElement('span');
-      iconSpan.className = 'agy-ns-icon';
-      iconSpan.innerHTML = PERCEPTION_SPARK_SVG;
-      const prefixSpan = doc.createElement('span');
-      prefixSpan.className = 'agy-ns-prefix';
-      prefixSpan.textContent = '感知提示';
-      ghostTextSpan = doc.createElement('span');
-      ghostTextSpan.className = 'agy-ns-text';
-      const kbdSpan = doc.createElement('span');
-      kbdSpan.className = 'agy-ns-kbd';
-      kbdSpan.textContent = 'Tab / →';
-      ghostAcceptBtn.appendChild(iconSpan);
-      ghostAcceptBtn.appendChild(prefixSpan);
-      ghostAcceptBtn.appendChild(ghostTextSpan);
-      ghostAcceptBtn.appendChild(kbdSpan);
-      ghostAcceptBtn.addEventListener('mousedown', (e) => {
-        e?.preventDefault?.();
-        e?.stopPropagation?.();
-      });
-      ghostAcceptBtn.addEventListener('click', (e) => {
-        e?.preventDefault?.();
-        e?.stopPropagation?.();
-        acceptGhostSuggestion();
-      });
-
-      ghostCycleBtn = doc.createElement('button');
-      ghostCycleBtn.type = 'button';
-      ghostCycleBtn.className = 'agy-ns-cycle';
-      ghostCycleBtn.setAttribute?.('title', '点击或按 ↑ / ↓ 切换下一条感知提示');
-      ghostCycleBtn.addEventListener('mousedown', (e) => {
-        e?.preventDefault?.();
-        e?.stopPropagation?.();
-      });
-      ghostCycleBtn.addEventListener('click', (e) => {
-        e?.preventDefault?.();
-        e?.stopPropagation?.();
-        cycleGhostSuggestion(1);
-      });
-
-      ghostEl.appendChild(ghostAcceptBtn);
-      ghostEl.appendChild(ghostCycleBtn);
-      renderGhostPill();
-      appendOwnNode(ghostEl);
     }
 
     toastEl = doc.createElement('span');
@@ -2007,26 +2261,45 @@ async function mount(ctx, options = {}) {
       }
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.altKey) {
+      if (!isImeComposingEvent(e)) {
+        const ed = getComposerEditor();
+        if (ed && isEventAllowedForComposer(e, ed)) {
+          const textToSend = getComposerText(ed);
+          if (textToSend.trim().length > 0) {
+            beginPendingSentSubmission(textToSend);
+          }
+        }
+      }
       clearPromptOptUndoState();
       return;
     }
+    if (isImeComposingEvent(e)) return;
     if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
     const ed = getComposerEditor();
-    if (e.target) {
-      const target = e.target;
-      const tag = String(target.tagName || target.nodeName || '').toUpperCase();
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (target.closest?.('#agy-daddy-host, #agy-native-settings-mount, .ag-modal-dialog, .ag-field-modal-dialog, [role="dialog"], [role="listbox"], [role="menu"]')) {
-        return;
-      }
-      if (ed && !isNodeInsideEditor(target, ed)) {
-        const ceRoot = target.closest?.('[contenteditable="true"], [data-lexical-editor="true"]');
-        if (ceRoot && ceRoot !== ed) return;
-        if (tag !== 'BODY' && tag !== 'HTML') return;
-      }
+    if (!isEventAllowedForComposer(e, ed)) return;
+    if (pendingSentSubmission) {
+      flushPendingSentSubmission(ed);
     }
     const isEditorEmpty = !hasPendingComposerContent(ed);
-    if (!settings.ghostSuggest || ghostDismissed || !isEditorEmpty) return;
+    if (!isEditorEmpty) return;
+
+    if (e.key === 'ArrowUp' && settings.arrowUpRecallLastSent !== false) {
+      if (!ed || e.defaultPrevented) return;
+      if (recallInFlight) {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        return;
+      }
+      const lastMsg = getLastSentMessage();
+      if (!lastMsg) return;
+      if (recallLastSentMessage(ed)) {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+      }
+      return;
+    }
+
+    if (!settings.ghostSuggest || ghostDismissed) return;
 
     if (e.key === 'Tab' || e.key === 'ArrowRight') {
       if (acceptGhostSuggestion()) {
@@ -2046,9 +2319,31 @@ async function mount(ctx, options = {}) {
     }
   };
 
+  const onDocClick = (e) => {
+    if (!e || !isSendButtonTarget(e.target)) return;
+    const ed = getComposerEditor();
+    if (!ed) return;
+    const textToSend = getComposerText(ed);
+    if (textToSend.trim().length > 0) {
+      beginPendingSentSubmission(textToSend);
+    }
+  };
+
+  const onDocCompositionStart = () => {
+    isImeComposing = true;
+  };
+
+  const onDocCompositionEnd = () => {
+    isImeComposing = false;
+    onDocEditorSync();
+  };
+
   const onDocInput = () => {
     if (isProgrammaticFill) return;
     const ed = getComposerEditor();
+    if (pendingSentSubmission) {
+      flushPendingSentSubmission(ed);
+    }
     const cur = getComposerText(ed);
     if (promptOptUndoState && cur !== promptOptUndoState.optimized) {
       promptOptUndoState = null;
@@ -2060,6 +2355,9 @@ async function mount(ctx, options = {}) {
   const onDocEditorSync = () => {
     if (isProgrammaticFill) return;
     const ed = getComposerEditor();
+    if (pendingSentSubmission) {
+      flushPendingSentSubmission(ed);
+    }
     const cur = getComposerText(ed);
     if (promptOptUndoState && cur !== promptOptUndoState.optimized) {
       promptOptUndoState = null;
@@ -2068,10 +2366,12 @@ async function mount(ctx, options = {}) {
   };
 
   doc?.addEventListener?.('keydown', onDocKeyDown, true);
+  doc?.addEventListener?.('click', onDocClick, true);
   doc?.addEventListener?.('input', onDocInput, true);
   doc?.addEventListener?.('keyup', onDocEditorSync, true);
   doc?.addEventListener?.('paste', onDocEditorSync, true);
-  doc?.addEventListener?.('compositionend', onDocEditorSync, true);
+  doc?.addEventListener?.('compositionstart', onDocCompositionStart, true);
+  doc?.addEventListener?.('compositionend', onDocCompositionEnd, true);
   doc?.addEventListener?.('focus', onDocEditorSync, true);
 
   const stopComposerObs = ctx.anchors.observe('composer.root', (el) => {
@@ -2091,16 +2391,19 @@ async function mount(ctx, options = {}) {
   if (typeof globalThis.MutationObserver === 'function' && doc?.body) {
     try {
       domHealObserver = new globalThis.MutationObserver((records) => {
+        if (pendingSentSubmission) {
+          flushPendingSentSubmission();
+        }
         const nodesReady = Boolean(
-          optWrapEl
-          && optWrapEl.isConnected !== false
+          (settings.showPromptOptimizer === false || (optWrapEl && optWrapEl.isConnected !== false))
           && (!settings.showQuickBar || (quickBarEl && quickBarEl.isConnected !== false))
+          && (!settings.ghostSuggest || (ghostEl && ghostEl.isConnected !== false))
         );
         if (nodesReady && Array.isArray(records) && records.length > 0) {
           const allSelfMutations = records.every((rec) => {
             const t = rec?.target;
             if (!t) return false;
-            return Boolean(optWrapEl?.contains?.(t) || quickBarEl?.contains?.(t));
+            return Boolean(optWrapEl?.contains?.(t) || quickBarEl?.contains?.(t) || ghostEl?.contains?.(t));
           });
           if (allSelfMutations) return;
         }
@@ -2137,6 +2440,9 @@ async function mount(ctx, options = {}) {
       ...settings,
       ...incoming,
       autoAccept: incoming.autoAccept !== undefined ? incoming.autoAccept === true : settings.autoAccept === true,
+      arrowUpRecallLastSent: incoming.arrowUpRecallLastSent !== undefined
+        ? incoming.arrowUpRecallLastSent !== false
+        : settings.arrowUpRecallLastSent !== false,
       contextAwareQuickItems: incoming.contextAwareQuickItems !== undefined
         ? incoming.contextAwareQuickItems !== false
         : settings.contextAwareQuickItems !== false,
@@ -2174,6 +2480,7 @@ async function mount(ctx, options = {}) {
         ...(patch && typeof patch === 'object' ? patch : {})
       };
       settings.autoAccept = settings.autoAccept === true;
+      settings.arrowUpRecallLastSent = settings.arrowUpRecallLastSent !== false;
       settings.contextAwareQuickItems = settings.contextAwareQuickItems !== false;
       settings.showPromptOptimizer = settings.showPromptOptimizer !== false;
       settings.optimizerShortcut = typeof settings.optimizerShortcut === 'string'
@@ -2225,6 +2532,11 @@ async function mount(ctx, options = {}) {
     stopComposerCmdSub,
     () => {
       isDisposed = true;
+      isImeComposing = false;
+      recallInFlight = false;
+      pendingSentSubmission = null;
+      clearPendingSendTimers();
+      sentMessageHistory.length = 0;
       slashConversionSeq += 1;
       for (const tid of slashConversionTimers) {
         clearTimeout(tid);
@@ -2246,12 +2558,15 @@ async function mount(ctx, options = {}) {
       }
     },
     () => doc?.removeEventListener?.('keydown', onDocKeyDown, true),
+    () => doc?.removeEventListener?.('click', onDocClick, true),
     () => doc?.removeEventListener?.('input', onDocInput, true),
     () => doc?.removeEventListener?.('keyup', onDocEditorSync, true),
     () => doc?.removeEventListener?.('paste', onDocEditorSync, true),
-    () => doc?.removeEventListener?.('compositionend', onDocEditorSync, true),
+    () => doc?.removeEventListener?.('compositionstart', onDocCompositionStart, true),
+    () => doc?.removeEventListener?.('compositionend', onDocCompositionEnd, true),
     () => doc?.removeEventListener?.('focus', onDocEditorSync, true),
     teardownQuickBar,
+    teardownGhostBar,
     teardownPromptOptimizer,
     () => extraActions.clear()
   );

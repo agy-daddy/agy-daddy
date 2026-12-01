@@ -45,7 +45,8 @@
       "composer.quickActions"
     ],
     "events": [
-      "composer:high-risk-detected@1"
+      "composer:high-risk-detected@1",
+      "composer:command@1"
     ]
   },
   "consumes": {

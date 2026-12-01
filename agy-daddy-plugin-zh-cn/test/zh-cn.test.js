@@ -955,3 +955,60 @@ test('回归：englishLabels=true 时模型/权限/Orchestrator/编辑器文本�
     await harness.cleanup();
   }
 });
+
+test('回归：斜杠命令翻译时保留 data-agy-orig-text 原文标记，切回英文及卸载时彻底清理', async () => {
+  const harness = createMockHostHarness({
+    seedAnchors: [{ tag: 'div', attr: 'data-testid', val: 'conversation-row-sidebar' }]
+  });
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port, hostToken: harness.bridge.hostToken });
+
+    const listbox = createMockElement('div', harness.mockDoc);
+    listbox.setAttribute('role', 'listbox');
+
+    const optCompact = createMockElement('div', harness.mockDoc);
+    optCompact.setAttribute('role', 'option');
+    const compactCmd = createMockElement('span', harness.mockDoc);
+    compactCmd.textContent = 'compact';
+    optCompact.appendChild(compactCmd);
+
+    const optPlan = createMockElement('div', harness.mockDoc);
+    optPlan.setAttribute('role', 'option');
+    const planCmd = createMockElement('span', harness.mockDoc);
+    planCmd.textContent = 'plan';
+    const planDesc = createMockElement('span', harness.mockDoc);
+    planDesc.textContent = 'Plan carefully before executing a task.';
+    optPlan.appendChild(planCmd);
+    optPlan.appendChild(planDesc);
+
+    listbox.appendChild(optCompact);
+    listbox.appendChild(optPlan);
+    harness.mockDoc.body.appendChild(listbox);
+
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    assert.equal(compactCmd.textContent, '压缩上下文');
+    assert.equal(compactCmd.getAttribute('data-agy-orig-text'), 'compact');
+    assert.equal(planCmd.textContent, '规划');
+    assert.equal(planCmd.getAttribute('data-agy-orig-text'), 'plan');
+
+    await harness.updatePluginSettings('agy-daddy.zh-cn', { lang: 'en' });
+    assert.equal(compactCmd.textContent, 'compact');
+    assert.equal(compactCmd.getAttribute('data-agy-orig-text'), null);
+    assert.equal(planCmd.textContent, 'plan');
+    assert.equal(planCmd.getAttribute('data-agy-orig-text'), null);
+
+    await harness.updatePluginSettings('agy-daddy.zh-cn', { lang: 'zh' });
+    assert.equal(compactCmd.textContent, '压缩上下文');
+    assert.equal(compactCmd.getAttribute('data-agy-orig-text'), 'compact');
+
+    await harness.unloadPlugin('agy-daddy.zh-cn');
+    assert.equal(compactCmd.textContent, 'compact');
+    assert.equal(compactCmd.getAttribute('data-agy-orig-text'), null);
+    assert.equal(planCmd.getAttribute('data-agy-orig-text'), null);
+    harness.assertCleanDispose('agy-daddy.zh-cn');
+  } finally {
+    await harness.cleanup();
+  }
+});

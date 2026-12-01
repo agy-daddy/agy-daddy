@@ -2283,3 +2283,358 @@ test('回归：输入框增强在新会话未发起消息时不读取/展示历�
 
   dispose();
 });
+
+test('回归：zh-cn 原文标记协同、SVG/无空格边界匹配、缺失菜单禁止误发、命名空间与命令接线', async () => {
+  const { createMockDocument } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
+  const {
+    splitSlashDraft,
+    parseQuickItemEntry,
+    formatQuickItemDisplayLabel
+  } = require('../src/quick-prompts');
+
+  // 1. 命名空间斜杠命令解析与条目覆写规整
+  assert.deepEqual(parseSlashCommandText('/plugin:review 请检查安全'), {
+    slash: 'plugin:review',
+    commandText: '/plugin:review',
+    restText: '请检查安全'
+  });
+  assert.deepEqual(splitSlashDraft('/ns.cmd body'), {
+    slashPrefix: '/ns.cmd',
+    draftBody: 'body',
+    isSlashOnly: false
+  });
+  assert.equal(formatQuickItemDisplayLabel('/plugin:review 检查'), '检查');
+
+  const compactManual = parseQuickItemEntry({ id: 'compact', label: '手动压缩', autoSend: false });
+  assert.equal(compactManual.autoSend, false);
+  const planPlain = parseQuickItemEntry({ id: 'plan', label: '纯文本计划', text: '先制定计划再修改代码' });
+  assert.equal(planPlain.slash, '');
+  const customCleared = parseQuickItemEntry({ id: 'c1', label: '普通项', text: '普通文本', slash: 'oldcmd' });
+  assert.equal(customCleared.slash, '');
+
+  // 2. 真实 execCommand 下：zh-cn 翻译菜单、SVG 子元素、无空格拼接、隐藏/弹窗隔离、失败防误发与 composer.compact 命令接线
+  const doc = createMockDocument();
+  const editor = doc.querySelector('[contenteditable="true"]');
+  const sendBtn = doc.querySelector('[data-testid="input-send-button"]');
+
+  let editorBuffer = '';
+  const sentActions = [];
+  const menuClicks = [];
+  let listboxEl = null;
+
+  Object.defineProperty(editor, 'textContent', {
+    configurable: true,
+    get() { return editorBuffer; },
+    set(v) { editorBuffer = String(v ?? ''); }
+  });
+  Object.defineProperty(editor, 'innerText', {
+    configurable: true,
+    get() { return editorBuffer ? `${editorBuffer}\n` : '\n'; }
+  });
+
+  sendBtn.addEventListener('click', () => {
+    sentActions.push(editorBuffer);
+    editorBuffer = '';
+  });
+
+  function clearMenu() {
+    if (listboxEl) {
+      listboxEl.remove();
+      listboxEl = null;
+    }
+  }
+
+  function showMenuFor(cmdText) {
+    clearMenu();
+    if (cmdText === '/ghostmissing') return;
+    listboxEl = createMockElement('div', doc);
+    listboxEl.setAttribute('role', 'listbox');
+
+    if (cmdText === '/compact') {
+      // 干扰项：隐藏项与设置挂载区项不得被命中
+      const hiddenOpt = createMockElement('div', doc);
+      hiddenOpt.setAttribute('role', 'option');
+      hiddenOpt.style.setProperty('display', 'none');
+      hiddenOpt.textContent = 'compact';
+      hiddenOpt.addEventListener('click', () => { menuClicks.push('hidden-compact'); });
+      listboxEl.appendChild(hiddenOpt);
+
+      const settingsHost = createMockElement('div', doc);
+      settingsHost.id = 'agy-native-settings-mount';
+      const settingsOpt = createMockElement('div', doc);
+      settingsOpt.setAttribute('role', 'option');
+      settingsOpt.textContent = 'compact';
+      settingsOpt.addEventListener('click', () => { menuClicks.push('settings-compact'); });
+      settingsHost.appendChild(settingsOpt);
+      listboxEl.appendChild(settingsHost);
+
+      // zh-cn 翻译后的真实选项：文本为中文，原文留在 data-agy-orig-text
+      const realOpt = createMockElement('div', doc);
+      realOpt.setAttribute('role', 'option');
+      const cmdSpan = createMockElement('span', doc);
+      cmdSpan.textContent = '压缩上下文';
+      cmdSpan.setAttribute('data-agy-orig-text', 'compact');
+      realOpt.appendChild(cmdSpan);
+      realOpt.addEventListener('click', () => {
+        menuClicks.push('real-compact');
+        editorBuffer = '[pill:compact]';
+        clearMenu();
+      });
+      listboxEl.appendChild(realOpt);
+    } else if (cmdText === '/plan') {
+      // 干扰项 planner 在前，不能误命中；真实选项文本为中文 + data-agy-orig-text="plan"
+      const plannerOpt = createMockElement('div', doc);
+      plannerOpt.setAttribute('role', 'option');
+      plannerOpt.textContent = 'planner 规划器';
+      plannerOpt.addEventListener('click', () => { menuClicks.push('planner'); });
+      listboxEl.appendChild(plannerOpt);
+
+      const planOpt = createMockElement('div', doc);
+      planOpt.setAttribute('role', 'option');
+      const planSpan = createMockElement('span', doc);
+      planSpan.textContent = '规划';
+      planSpan.setAttribute('data-agy-orig-text', 'plan');
+      planOpt.appendChild(planSpan);
+      planOpt.addEventListener('click', () => {
+        menuClicks.push('real-plan');
+        editorBuffer = '[pill:plan]';
+        clearMenu();
+      });
+      listboxEl.appendChild(planOpt);
+    } else if (cmdText === '/swarm') {
+      // 带 <svg> 子节点的命令元素
+      const swarmOpt = createMockElement('div', doc);
+      swarmOpt.setAttribute('role', 'option');
+      const cmdWrap = createMockElement('span', doc);
+      const svgEl = createMockElement('svg', doc);
+      cmdWrap.appendChild(svgEl);
+      // 模拟真实 DOM 里 SVG + 文本节点组合
+      cmdWrap.childNodes = [svgEl, { nodeType: 3, nodeValue: 'swarm' }];
+      swarmOpt.appendChild(cmdWrap);
+      swarmOpt.addEventListener('click', () => {
+        menuClicks.push('svg-swarm');
+        editorBuffer = '[pill:swarm]';
+        clearMenu();
+      });
+      listboxEl.appendChild(swarmOpt);
+    } else if (cmdText === '/review') {
+      // 无空格拼接（如 "reviewReview changes"）：驼峰边界应命中
+      const revOpt = createMockElement('div', doc);
+      revOpt.setAttribute('role', 'option');
+      revOpt.textContent = 'reviewReview changes';
+      revOpt.addEventListener('click', () => {
+        menuClicks.push('unspaced-review');
+        editorBuffer = '[pill:review]';
+        clearMenu();
+      });
+      listboxEl.appendChild(revOpt);
+    }
+    doc.body.appendChild(listboxEl);
+  }
+
+  doc.execCommand = (cmd, _ui, val) => {
+    if (cmd === 'selectAll') return true;
+    if (cmd === 'delete') {
+      editorBuffer = '';
+      clearMenu();
+      return true;
+    }
+    if (cmd === 'insertText') {
+      editorBuffer = `${editorBuffer}${String(val ?? '')}`;
+      if (/^\/[a-z0-9_.:-]+$/i.test(editorBuffer)) {
+        const captured = editorBuffer;
+        setTimeout(() => {
+          if (editorBuffer === captured) showMenuFor(captured);
+        }, 20);
+      } else {
+        clearMenu();
+      }
+      return true;
+    }
+    return false;
+  };
+
+  const harness = createMockHostHarness({
+    document: doc,
+    onRpc(method) {
+      if (method === 'GetUserStatus') {
+        return {
+          userStatus: {
+            cascadeModelConfigData: {
+              clientModelConfigs: [
+                { modelId: 'gemini-2.5-flash-low', label: 'Flash Low', modelOrAlias: { model: 'FLASH_LOW' }, quotaInfo: { remainingFraction: 1 } }
+              ]
+            }
+          }
+        };
+      }
+      if (method === 'GetModelResponse') {
+        return { response: '/plan 优化后步骤：先检查边界再修复' };
+      }
+      return { ok: true };
+    }
+  });
+
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    let composerApi = null;
+    let testCtx = null;
+    await harness.rendererHost.mountPlugin('test.slash.fixes', {
+      mount(ctx) {
+        composerApi = ctx.services.get('composer');
+        testCtx = ctx;
+      }
+    });
+
+    await composerApi.updateSettings({
+      contextAwareQuickItems: false,
+      quickItems: [
+        'compact',
+        'plan',
+        'swarm',
+        JSON.stringify({ id: 'rev_unspaced', label: '无空格审查', text: '/review 检查边界' }),
+        JSON.stringify({ id: 'compact_no_send', label: '只填压缩', text: '/compact', autoSend: false }),
+        JSON.stringify({ id: 'missing_auto', label: '缺失命令', text: '/ghostmissing', autoSend: true })
+      ]
+    });
+
+    // A. zh-cn 翻译菜单下 /compact 命中 data-agy-orig-text，不误点隐藏项/设置项，且 autoSend=true 发送 1 次
+    doc.getElementById('agy-qcap-compact').click();
+    await new Promise((r) => setTimeout(r, 120));
+    assert.deepEqual(menuClicks, ['real-compact']);
+    assert.deepEqual(sentActions, ['[pill:compact]']);
+
+    // B. 显式 autoSend=false 的 compact 不应自动发送
+    sentActions.length = 0;
+    menuClicks.length = 0;
+    doc.getElementById('agy-qcap-compact_no_send').click();
+    await new Promise((r) => setTimeout(r, 120));
+    assert.deepEqual(menuClicks, ['real-compact']);
+    assert.deepEqual(sentActions, []);
+    assert.equal(editorBuffer, '[pill:compact]');
+
+    // C. 带 <svg> 子节点的 /swarm 精确命中
+    menuClicks.length = 0;
+    doc.getElementById('agy-qcap-swarm').click();
+    await new Promise((r) => setTimeout(r, 120));
+    assert.deepEqual(menuClicks, ['svg-swarm']);
+
+    // D. 无空格拼接 "reviewReview changes" 命中且带参数回填
+    menuClicks.length = 0;
+    doc.getElementById('agy-qcap-rev_unspaced').click();
+    await new Promise((r) => setTimeout(r, 120));
+    assert.deepEqual(menuClicks, ['unspaced-review']);
+    assert.equal(editorBuffer, '[pill:review] 检查边界');
+
+    // E. 原生菜单缺失时 autoSend=true 绝不误发纯文本，并弹出 error toast
+    sentActions.length = 0;
+    doc.getElementById('agy-qcap-missing_auto').click();
+    await new Promise((r) => setTimeout(r, 820));
+    assert.deepEqual(sentActions, []);
+    assert.equal(editorBuffer, '/ghostmissing');
+    const toast = doc.getElementById('agy-qcap-toast');
+    assert.equal(toast.getAttribute('data-tone'), 'error');
+    assert.match(toast.textContent, /\/ghostmissing/);
+
+    // F. composer:command@1 渲染端事件接线：直接触发 /compact 并激活原生菜单与发送
+    sentActions.length = 0;
+    menuClicks.length = 0;
+    const cmdRes = await harness.executeCommand('composer.compact');
+    assert.equal(cmdRes.ok, true);
+    testCtx.events.emit('composer:command@1', { command: 'compact', text: '/compact' });
+    await new Promise((r) => setTimeout(r, 140));
+    assert.deepEqual(menuClicks, ['real-compact']);
+    assert.deepEqual(sentActions, ['[pill:compact]']);
+
+    // G. 提示词优化器回填斜杠命令时重新触发原生斜杠转换
+    menuClicks.length = 0;
+    editorBuffer = '/plan 修登录';
+    doc.dispatchEvent({ type: 'input', target: editor });
+    const optRes = await composerApi.optimizePrompt();
+    assert.equal(optRes.ok, true);
+    assert.deepEqual(menuClicks, ['real-plan']);
+    assert.equal(editorBuffer, '[pill:plan] 优化后步骤：先检查边界再修复');
+
+    await harness.rendererHost.disposePlugin('test.slash.fixes');
+    await harness.unloadPlugin('agy-daddy.composer');
+    harness.assertCleanDispose('agy-daddy.composer');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('回归：幽灵提示快捷键焦点与装饰节点守卫 + 高危命令扩展规则与事件去重', async () => {
+  assert.equal(shouldBlockAutoAccept('/bin/rm -rf /tmp/build').blocked, true);
+  assert.equal(shouldBlockAutoAccept('git -C /tmp/repo push origin main').blocked, true);
+  assert.equal(shouldBlockAutoAccept('git -c user.name=a reset --hard HEAD').blocked, true);
+  assert.equal(shouldBlockAutoAccept('kill -KILL 4321').blocked, true);
+  assert.equal(shouldBlockAutoAccept('kill -s SIGKILL 4321').blocked, true);
+
+  const { createMockDocument } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
+  const doc = createMockDocument();
+  const editor = doc.querySelector('[contenteditable="true"]');
+
+  // 外部输入框与设置弹窗
+  const extInput = createMockElement('input', doc);
+  doc.body.appendChild(extInput);
+
+  const harness = createMockHostHarness({ document: doc });
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    let composerApi = null;
+    const highRiskEvents = [];
+    await harness.rendererHost.mountPlugin('test.guard.ghost', {
+      mount(ctx) {
+        composerApi = ctx.services.get('composer');
+        ctx.events.on('composer:high-risk-detected@1', (p) => highRiskEvents.push(p));
+      }
+    });
+
+    // 构造嵌套命令卡片与确认按钮（在监听就绪后挂载，验证 <pre> 提取与重复扫描去重）
+    const msgCard = createMockElement('div', doc);
+    msgCard.setAttribute('data-testid', 'agent-response');
+    const cmdCard = createMockElement('div', doc);
+    const preEl = createMockElement('pre', doc);
+    preEl.textContent = '/bin/rm -rf /tmp/danger';
+    const actionBar = createMockElement('div', doc);
+    const runBtn = createMockElement('button', doc);
+    runBtn.textContent = 'Run';
+    actionBar.appendChild(runBtn);
+    cmdCard.appendChild(preEl);
+    cmdCard.appendChild(actionBar);
+    msgCard.appendChild(cmdCard);
+    doc.body.appendChild(msgCard);
+
+    // 1. 重复 scanActionButtons 只发出 1 次高危事件
+    await composerApi.scanActionButtons();
+    await composerApi.scanActionButtons();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(highRiskEvents.length, 1);
+    assert.equal(runBtn.getAttribute('data-agy-high-risk'), 'rm -r / rm -rf');
+
+    // 2. 焦点在外部 input 时按 Tab 不得劫持填入主输入框
+    editor.textContent = '';
+    doc.dispatchEvent({ type: 'keydown', key: 'Tab', target: extInput, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false });
+    assert.equal(editor.textContent, '');
+
+    // 3. 主输入框仅有 data-lexical-decorator 装饰节点时不得被 Tab 覆盖
+    const pill = createMockElement('span', doc);
+    pill.setAttribute('data-lexical-decorator', 'true');
+    editor.appendChild(pill);
+    doc.dispatchEvent({ type: 'keydown', key: 'Tab', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false });
+    assert.ok(editor.querySelector('[data-lexical-decorator]'));
+    assert.equal(editor.children.length, 1);
+
+    await harness.rendererHost.disposePlugin('test.guard.ghost');
+    await harness.unloadPlugin('agy-daddy.composer');
+    harness.assertCleanDispose('agy-daddy.composer');
+  } finally {
+    await harness.cleanup();
+  }
+});

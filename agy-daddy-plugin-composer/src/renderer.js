@@ -933,42 +933,105 @@ async function mount(ctx, options = {}) {
     syncPromptOptimizerUI();
   }
 
+  function isOptionVisible(opt) {
+    let cur = opt;
+    while (cur && cur !== doc?.body && cur !== doc?.documentElement) {
+      if (cur.hidden === true) return false;
+      if (cur.getAttribute?.('aria-hidden') === 'true') return false;
+      if (cur.getAttribute?.('hidden') !== null && cur.getAttribute?.('hidden') !== undefined) return false;
+      if (cur.style?.display === 'none' || cur.style?.visibility === 'hidden') return false;
+      cur = cur.parentElement || cur.parentNode || null;
+    }
+    if (opt.closest?.('#agy-daddy-host, #agy-native-settings-mount, #agy-quick-capsule-bar, [data-agy-surface], [hidden], [aria-hidden="true"]')) {
+      return false;
+    }
+    return true;
+  }
+
+  function extractNonSvgText(el) {
+    if (!el) return '';
+    const chNodes = Array.from(el.childNodes || []);
+    const elKids = Array.from(el.children || []);
+    const hasSvgChild = elKids.some((ch) => String(ch?.tagName || ch?.nodeName || '').toUpperCase() === 'SVG');
+    if (!hasSvgChild && elKids.length === 0) {
+      return String(el.textContent || '');
+    }
+    if (chNodes.length > 0) {
+      let out = '';
+      for (const ch of chNodes) {
+        if (!ch) continue;
+        if (ch.nodeType === 3) {
+          out += String(ch.nodeValue || '');
+        } else {
+          const tag = String(ch.tagName || ch.nodeName || '').toUpperCase();
+          if (tag === 'SVG') continue;
+          out += extractNonSvgText(ch);
+        }
+      }
+      if (out) return out;
+    }
+    return String(el.textContent || '');
+  }
+
   function findMatchingSlashOption(cmdName) {
     const lower = String(cmdName || '').trim().replace(/^\/+/, '').toLowerCase();
     if (!lower || typeof doc?.querySelectorAll !== 'function') return null;
     const withSlash = `/${lower}`;
     const escaped = lower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const boundaryRe = new RegExp(`^\\/?${escaped}(?:$|\\s|[\\u4e00-\\u9fff])`, 'i');
-    const rawOpts = Array.from(doc.querySelectorAll('[role="listbox"] [role="option"], [role="menu"] [role="menuitem"], [role="option"]') || []);
-    const opts = rawOpts.filter((opt) => {
-      if (!opt) return false;
-      if (opt.hidden === true || opt.getAttribute?.('aria-hidden') === 'true') return false;
-      if (opt.closest?.('#agy-daddy-host, #agy-quick-capsule-bar')) return false;
-      return true;
-    });
+    const prefixRe = new RegExp(`^(\\/?${escaped})`, 'i');
+    const matchesExactCommand = (rawVal) => {
+      const norm = String(rawVal || '').trim().toLowerCase();
+      return norm === lower || norm === withSlash;
+    };
+    const matchesBoundaryPrefix = (rawText) => {
+      const full = String(rawText || '').replace(/\s+/g, ' ').trim();
+      if (!full) return false;
+      const m = full.match(prefixRe);
+      if (!m) return false;
+      const matchedSlice = m[1].replace(/^\//, '');
+      const nextCh = full.slice(m[0].length, m[0].length + 1);
+      if (!nextCh) return true;
+      if (/[\s:\-—·(（/\u4e00-\u9fff]/.test(nextCh)) return true;
+      if (/[A-Z]/.test(nextCh) && /[a-z]/.test(matchedSlice)) return true;
+      return false;
+    };
 
+    const rawOpts = Array.from(doc.querySelectorAll('[role="listbox"] [role="option"], [role="menu"] [role="menuitem"], [role="option"]') || []);
+    const opts = rawOpts.filter((opt) => opt && isOptionVisible(opt));
+
+    // 第一轮：精确属性与 zh-cn 原文标记
     for (const opt of opts) {
-      const cmdAttr = String(
-        opt.getAttribute?.('data-command')
-        || opt.getAttribute?.('data-slash-command')
-        || opt.getAttribute?.('data-value')
-        || ''
-      ).trim().toLowerCase();
-      if (cmdAttr && (cmdAttr === lower || cmdAttr === withSlash)) return opt;
-      const leaves = Array.from(opt.querySelectorAll?.('span, div, code, strong, p') || []);
-      const hasExactLeaf = leaves.some((el) => {
-        if (el.children && el.children.length > 0) return false;
-        const txt = String(el.textContent || '').trim().toLowerCase();
-        return txt === lower || txt === withSlash;
-      });
-      if (hasExactLeaf) return opt;
+      const nodes = [opt, ...Array.from(opt.querySelectorAll?.('*') || [])];
+      for (const node of nodes) {
+        if (typeof node?.getAttribute !== 'function') continue;
+        for (const attr of ['data-command', 'data-slash-command', 'data-value', 'data-agy-orig-text']) {
+          if (matchesExactCommand(node.getAttribute(attr))) return opt;
+        }
+      }
     }
 
+    // 第二轮：精确命令文本节点（兼容含 SVG 图标子节点与 '/' 拆分）
     for (const opt of opts) {
-      const full = String(opt.textContent || '').replace(/\s+/g, ' ').trim();
-      if (boundaryRe.test(full)) {
-        return opt;
+      const candidates = [opt, ...Array.from(opt.querySelectorAll?.('span, div, code, strong, p, button, li, a') || [])];
+      for (const el of candidates) {
+        const elKids = Array.from(el.children || []);
+        const nonSvgKids = elKids.filter((ch) => String(ch?.tagName || ch?.nodeName || '').toUpperCase() !== 'SVG');
+        if (nonSvgKids.length === 0) {
+          if (matchesExactCommand(extractNonSvgText(el))) return opt;
+        } else if (nonSvgKids.length <= 2 && nonSvgKids.every((ch) => !ch.children || ch.children.length === 0)) {
+          if (extractNonSvgText(el).trim().toLowerCase() === withSlash) return opt;
+        }
       }
+    }
+
+    // 第三轮：安全边界前缀匹配（兼容无空格驼峰拼接如 compactCompact...，拒绝 planner 误命中 plan）
+    for (const opt of opts) {
+      if (matchesBoundaryPrefix(opt.textContent)) return opt;
+      const origNodes = Array.from(opt.querySelectorAll?.('[data-agy-orig-text]') || []);
+      for (const node of origNodes) {
+        if (matchesBoundaryPrefix(node.getAttribute?.('data-agy-orig-text'))) return opt;
+      }
+      if (matchesBoundaryPrefix(opt.getAttribute?.('data-agy-orig-text'))) return opt;
     }
     return null;
   }
@@ -977,8 +1040,9 @@ async function mount(ctx, options = {}) {
     if (!opt) return false;
     const clickTarget = opt.querySelector?.('div.cursor-pointer') || opt;
     try {
-      const ev = typeof globalThis.MouseEvent === 'function'
-        ? new globalThis.MouseEvent('mousedown', { bubbles: true, cancelable: true })
+      const MouseEventCtor = getDomCtor('MouseEvent');
+      const ev = MouseEventCtor
+        ? new MouseEventCtor('mousedown', { bubbles: true, cancelable: true })
         : { type: 'mousedown', bubbles: true, cancelable: true };
       clickTarget.dispatchEvent?.(ev);
     } catch {}
@@ -996,8 +1060,9 @@ async function mount(ctx, options = {}) {
     }
     if (typeof editor.dispatchEvent === 'function') {
       try {
-        const enterEv = typeof globalThis.KeyboardEvent === 'function'
-          ? new globalThis.KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true })
+        const KeyboardEventCtor = getDomCtor('KeyboardEvent');
+        const enterEv = KeyboardEventCtor
+          ? new KeyboardEventCtor('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true })
           : { type: 'keydown', key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
         editor.dispatchEvent(enterEv);
         return true;
@@ -1006,13 +1071,13 @@ async function mount(ctx, options = {}) {
     return false;
   }
 
-  async function finishNativeSlashConversion(seq, editor, parsed, autoSend, hadExistingContent) {
+  async function finishNativeSlashConversion(seq, editor, parsed, autoSend, hadExistingContent, itemMeta = null) {
     if (hadExistingContent) {
       await waitTracked(20);
-      if (isDisposed || seq !== slashConversionSeq) return;
+      if (isDisposed || seq !== slashConversionSeq) return false;
       if (hasPendingComposerContent(editor)) {
         await clearComposerEditorAsync(editor);
-        if (isDisposed || seq !== slashConversionSeq) return;
+        if (isDisposed || seq !== slashConversionSeq) return false;
       }
       isProgrammaticFill = true;
       try {
@@ -1026,16 +1091,32 @@ async function mount(ctx, options = {}) {
     }
 
     let matchedOpt = findMatchingSlashOption(parsed.slash);
-    for (let i = 0; !matchedOpt && i < 10; i++) {
-      await waitTracked(30);
-      if (isDisposed || seq !== slashConversionSeq) return;
+    for (let i = 0; !matchedOpt && i < 20; i++) {
+      if (i === 2) {
+        const curTxt = getComposerText(editor).trim();
+        if (!curTxt && !hasPendingComposerContent(editor)) {
+          isProgrammaticFill = true;
+          try {
+            editor.focus?.();
+            collapseCaretToEnd(editor);
+            insertRawComposerText(editor, parsed.commandText);
+          } finally {
+            isProgrammaticFill = false;
+          }
+        } else if (curTxt === parsed.commandText) {
+          editor.focus?.();
+          collapseCaretToEnd(editor);
+        }
+      }
+      await waitTracked(35);
+      if (isDisposed || seq !== slashConversionSeq) return false;
       matchedOpt = findMatchingSlashOption(parsed.slash);
     }
 
     if (matchedOpt) {
       triggerSlashOptionClick(matchedOpt);
       await waitTracked(40);
-      if (isDisposed || seq !== slashConversionSeq) return;
+      if (isDisposed || seq !== slashConversionSeq) return false;
       collapseCaretToEnd(editor);
       if (parsed.restText) {
         const curText = getComposerText(editor).replace(/\r?\n$/, '');
@@ -1043,7 +1124,7 @@ async function mount(ctx, options = {}) {
         const restPayload = `${prefix}${parsed.restText}`;
         if (restPayload.includes('\n') && typeof doc?.execCommand === 'function') {
           await replaceComposerTextAsync(editor, restPayload, { append: true, preferPaste: true });
-          if (isDisposed || seq !== slashConversionSeq) return;
+          if (isDisposed || seq !== slashConversionSeq) return false;
         } else {
           fillComposerText(editor, restPayload, { append: true });
         }
@@ -1051,32 +1132,39 @@ async function mount(ctx, options = {}) {
       if (autoSend) {
         clearPromptOptUndoState();
         submitComposerIfPending(editor);
-        showQuickToast(`已触发 /${parsed.slash} 指令`);
-      } else {
+        if (!itemMeta?.silentToast) {
+          showQuickToast(`已触发 /${parsed.slash} 指令`);
+        }
+      } else if (!itemMeta?.silentToast) {
         showQuickToast(`已激活 /${parsed.slash} 命令`);
       }
-    } else {
-      if (parsed.restText) {
-        const fullFallback = `${parsed.commandText} ${parsed.restText}`;
-        if (fullFallback.includes('\n') && typeof doc?.execCommand === 'function') {
-          await replaceComposerTextAsync(editor, fullFallback, { preferPaste: true });
-          if (isDisposed || seq !== slashConversionSeq) return;
-        } else {
-          fillComposerText(editor, fullFallback);
-        }
-      }
-      if (autoSend) {
-        clearPromptOptUndoState();
-        const submitted = submitComposerIfPending(editor);
-        if (!submitted && typeof ctx.hostDom?.sendText === 'function') {
-          ctx.hostDom.sendText(parsed.restText ? `${parsed.commandText} ${parsed.restText}` : parsed.commandText);
-        }
-        showQuickToast(`已发送 /${parsed.slash}`);
+      syncPromptOptimizerUI();
+      return true;
+    }
+
+    if (parsed.restText) {
+      const fullFallback = `${parsed.commandText} ${parsed.restText}`;
+      if (fullFallback.includes('\n') && typeof doc?.execCommand === 'function') {
+        await replaceComposerTextAsync(editor, fullFallback, { preferPaste: true });
+        if (isDisposed || seq !== slashConversionSeq) return false;
       } else {
-        showQuickToast(`已填入 /${parsed.slash}，按回车或继续输入`);
+        fillComposerText(editor, fullFallback);
       }
     }
+    if (autoSend) {
+      clearPromptOptUndoState();
+      showQuickToast(`未匹配到原生 /${parsed.slash} 命令菜单，请手动点选后发送`, {
+        tone: 'error',
+        durationMs: 4500
+      });
+      syncPromptOptimizerUI();
+      return false;
+    }
+    if (!itemMeta?.silentToast) {
+      showQuickToast(`已填入 /${parsed.slash}，按回车或继续输入`);
+    }
     syncPromptOptimizerUI();
+    return true;
   }
 
   function convertSlashToNativeCapsule(item, editorEl) {
@@ -1086,6 +1174,60 @@ async function mount(ctx, options = {}) {
       return Boolean(options.onNativeSlashCommand(item.slash, item));
     }
     return true;
+  }
+
+  function startNativeSlashConversion(editor, parsed, autoSend = false, itemMeta = null) {
+    convertSlashToNativeCapsule({ ...(itemMeta || {}), slash: parsed.slash }, editor);
+    if (!itemMeta?.keepUndoState) {
+      promptOptUndoState = null;
+    }
+    const seq = ++slashConversionSeq;
+    const canPollNativeMenu = typeof doc?.execCommand === 'function';
+
+    if (!canPollNativeMenu) {
+      const immediateOpt = findMatchingSlashOption(parsed.slash);
+      if (immediateOpt) {
+        fillComposerText(editor, parsed.commandText);
+        triggerSlashOptionClick(immediateOpt);
+        if (parsed.restText) {
+          const curText = getComposerText(editor).replace(/\r?\n$/, '');
+          const prefix = (curText && !/[ \t]$/.test(curText)) ? ' ' : '';
+          fillComposerText(editor, `${prefix}${parsed.restText}`, { append: true });
+        }
+        if (autoSend) {
+          clearPromptOptUndoState();
+          submitComposerIfPending(editor);
+          if (!itemMeta?.silentToast) showQuickToast(`已触发 /${parsed.slash} 指令`);
+        } else if (!itemMeta?.silentToast) {
+          showQuickToast(`已激活 /${parsed.slash} 命令`);
+        }
+        syncPromptOptimizerUI();
+        return Promise.resolve(true);
+      }
+      const fallbackText = parsed.restText ? `${parsed.commandText} ${parsed.restText}` : parsed.commandText;
+      if (autoSend && typeof ctx.hostDom?.sendText === 'function') {
+        clearPromptOptUndoState();
+        return Promise.resolve(Boolean(ctx.hostDom.sendText(fallbackText)));
+      }
+      const ok = fillComposerText(editor, fallbackText);
+      syncPromptOptimizerUI();
+      return Promise.resolve(ok);
+    }
+
+    const hadExistingContent = hasPendingComposerContent(editor);
+    if (!hadExistingContent) {
+      fillComposerText(editor, parsed.commandText);
+    } else {
+      isProgrammaticFill = true;
+      try {
+        selectAllInComposer(editor);
+        deleteSelectionInComposer(editor);
+      } catch {} finally {
+        isProgrammaticFill = false;
+      }
+    }
+    syncPromptOptimizerUI();
+    return finishNativeSlashConversion(seq, editor, parsed, autoSend, hadExistingContent, itemMeta);
   }
 
   function insertTextIntoComposer(text, autoSend = false, itemMeta = null) {
@@ -1103,7 +1245,9 @@ async function mount(ctx, options = {}) {
         return ctx.hostDom.sendText(text);
       }
       if (!editor) return false;
-      promptOptUndoState = null;
+      if (!itemMeta?.keepUndoState) {
+        promptOptUndoState = null;
+      }
       const str = String(text || '');
       if (typeof doc?.execCommand === 'function' && (str.includes('\n') || hasPendingComposerContent(editor))) {
         void replaceComposerTextAsync(editor, str, { preferPaste: str.includes('\n') }).finally(() => {
@@ -1124,55 +1268,7 @@ async function mount(ctx, options = {}) {
       return false;
     }
 
-    convertSlashToNativeCapsule(itemMeta?.slash ? itemMeta : { ...(itemMeta || {}), slash: parsed.slash, text }, editor);
-    promptOptUndoState = null;
-    const seq = ++slashConversionSeq;
-    const canPollNativeMenu = typeof doc?.execCommand === 'function';
-
-    if (!canPollNativeMenu) {
-      const immediateOpt = findMatchingSlashOption(parsed.slash);
-      if (immediateOpt) {
-        fillComposerText(editor, parsed.commandText);
-        triggerSlashOptionClick(immediateOpt);
-        if (parsed.restText) {
-          const curText = getComposerText(editor).replace(/\r?\n$/, '');
-          const prefix = (curText && !/[ \t]$/.test(curText)) ? ' ' : '';
-          fillComposerText(editor, `${prefix}${parsed.restText}`, { append: true });
-        }
-        if (autoSend) {
-          clearPromptOptUndoState();
-          submitComposerIfPending(editor);
-          showQuickToast(`已触发 /${parsed.slash} 指令`);
-        } else {
-          showQuickToast(`已激活 /${parsed.slash} 命令`);
-        }
-        syncPromptOptimizerUI();
-        return true;
-      }
-      const fallbackText = parsed.restText ? `${parsed.commandText} ${parsed.restText}` : parsed.commandText;
-      if (autoSend && typeof ctx.hostDom?.sendText === 'function') {
-        clearPromptOptUndoState();
-        return ctx.hostDom.sendText(fallbackText);
-      }
-      const ok = fillComposerText(editor, fallbackText);
-      syncPromptOptimizerUI();
-      return ok;
-    }
-
-    const hadExistingContent = hasPendingComposerContent(editor);
-    if (!hadExistingContent) {
-      fillComposerText(editor, parsed.commandText);
-    } else {
-      isProgrammaticFill = true;
-      try {
-        selectAllInComposer(editor);
-        deleteSelectionInComposer(editor);
-      } catch {} finally {
-        isProgrammaticFill = false;
-      }
-    }
-    syncPromptOptimizerUI();
-    void finishNativeSlashConversion(seq, editor, parsed, autoSend, hadExistingContent);
+    void startNativeSlashConversion(editor, parsed, autoSend, itemMeta);
     return true;
   }
 
@@ -1305,8 +1401,22 @@ async function mount(ctx, options = {}) {
         return { ok: false, error: formatted.message, detail: res?.detail || '' };
       }
 
-      const applied = await replaceComposerTextAsync(editor, optimized, { preferPaste: true });
-      if (isDisposed) return { ok: false, error: 'DISPOSED' };
+      const hadSlashBeforeOptimize = Boolean(
+        parseSlashCommandText(raw).slash
+        || editor.querySelector?.('[data-lexical-decorator], [data-uri]')
+      );
+      const parsedOptimizedSlash = parseSlashCommandText(optimized);
+      let applied = false;
+      if (typeof doc?.execCommand === 'function' && parsedOptimizedSlash.slash && hadSlashBeforeOptimize) {
+        applied = await startNativeSlashConversion(editor, parsedOptimizedSlash, false, {
+          keepUndoState: true,
+          silentToast: true
+        });
+        if (isDisposed) return { ok: false, error: 'DISPOSED' };
+      } else {
+        applied = await replaceComposerTextAsync(editor, optimized, { preferPaste: true });
+        if (isDisposed) return { ok: false, error: 'DISPOSED' };
+      }
 
       promptOptLoading = false;
       const actualFilled = getComposerText(editor);
@@ -1693,7 +1803,7 @@ async function mount(ctx, options = {}) {
         e?.stopPropagation?.();
       });
       btn.addEventListener('click', () => {
-        insertTextIntoComposer(item.text, item.autoSend === true || item.id === 'compact', item);
+        insertTextIntoComposer(item.text, item.autoSend === true, item);
       });
       appendOwnNode(btn);
     }
@@ -1811,12 +1921,16 @@ async function mount(ctx, options = {}) {
       : buttonOrSelector;
     const check = shouldBlockAutoAccept(contextText);
     if (check.blocked) {
-      buttonEl?.setAttribute?.('data-agy-high-risk', check.labels.join(','));
+      const joinedLabels = check.labels.join(',');
+      const prevRisk = buttonEl?.getAttribute?.('data-agy-high-risk') || '';
+      buttonEl?.setAttribute?.('data-agy-high-risk', joinedLabels);
       if (buttonEl?.style?.setProperty) {
         buttonEl.style.setProperty('border-color', '#ef4444');
         buttonEl.style.setProperty('color', '#ef4444');
       }
-      ctx.events.emit('composer:high-risk-detected@1', { labels: check.labels });
+      if (!buttonEl || prevRisk !== joinedLabels) {
+        ctx.events.emit('composer:high-risk-detected@1', { labels: check.labels });
+      }
       return { executed: false, blocked: true, labels: check.labels };
     }
     if (!settings.autoAccept) {
@@ -1829,11 +1943,38 @@ async function mount(ctx, options = {}) {
     return { executed: false, blocked: false, reason: 'no_clickable_button' };
   }
 
+  function extractActionContextText(btn) {
+    if (!btn) return '';
+    const directCmd = btn.getAttribute?.('data-command');
+    if (directCmd) return directCmd;
+    let cur = btn.parentElement || null;
+    let fallbackTxt = '';
+    for (let depth = 0; depth < 2 && cur && cur !== doc?.body && cur !== doc?.documentElement; depth++) {
+      const tid = String(cur.getAttribute?.('data-testid') || '').toLowerCase();
+      if (depth > 0 && (tid === 'agent-response' || tid === 'turn-cards-container')) break;
+      if (typeof cur.querySelectorAll === 'function') {
+        const codeEls = Array.from(cur.querySelectorAll('pre, code') || []);
+        const codeParts = [];
+        for (const ce of codeEls) {
+          const t = String(ce?.textContent || '').trim();
+          if (t) codeParts.push(t);
+        }
+        if (codeParts.length > 0) return codeParts.join('\n');
+      }
+      const txt = String(cur.textContent || '').trim();
+      if (txt && txt.length <= 2000) fallbackTxt = txt;
+      const role = String(cur.getAttribute?.('role') || '').toLowerCase();
+      if (tid === 'agent-response' || tid === 'turn-cards-container' || role === 'dialog') break;
+      cur = cur.parentElement || null;
+    }
+    return fallbackTxt || btn.parentElement?.textContent || btn.textContent || '';
+  }
+
   function scanActionButtons() {
     const btns = ctx.anchors.queryAll('chat.actionButtons');
     const results = [];
     for (const btn of btns) {
-      const txt = btn.getAttribute?.('data-command') || btn.parentElement?.textContent || btn.textContent || '';
+      const txt = extractActionContextText(btn);
       if (/^(?:Accept|Run|Allow|继续|运行|允许)/i.test(String(btn.textContent || '').trim()) || shouldBlockAutoAccept(txt).blocked) {
         results.push(evaluateActionApproval(btn, txt));
       }
@@ -1871,7 +2012,20 @@ async function mount(ctx, options = {}) {
     }
     if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
     const ed = getComposerEditor();
-    const isEditorEmpty = !getComposerText(ed).trim();
+    if (e.target) {
+      const target = e.target;
+      const tag = String(target.tagName || target.nodeName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (target.closest?.('#agy-daddy-host, #agy-native-settings-mount, .ag-modal-dialog, .ag-field-modal-dialog, [role="dialog"], [role="listbox"], [role="menu"]')) {
+        return;
+      }
+      if (ed && !isNodeInsideEditor(target, ed)) {
+        const ceRoot = target.closest?.('[contenteditable="true"], [data-lexical-editor="true"]');
+        if (ceRoot && ceRoot !== ed) return;
+        if (tag !== 'BODY' && tag !== 'HTML') return;
+      }
+    }
+    const isEditorEmpty = !hasPendingComposerContent(ed);
     if (!settings.ghostSuggest || ghostDismissed || !isEditorEmpty) return;
 
     if (e.key === 'Tab' || e.key === 'ArrowRight') {
@@ -1969,6 +2123,14 @@ async function mount(ctx, options = {}) {
     renderQuickBar(resolveComposerRoot());
   });
 
+  const stopComposerCmdSub = ctx.events?.on?.('composer:command@1', (payload) => {
+    const cmdText = String(payload?.text || (payload?.command ? `/${payload.command}` : '')).trim();
+    if (!cmdText) return;
+    insertTextIntoComposer(cmdText, payload?.autoSend !== false, {
+      slash: payload?.command ? String(payload.command).trim().replace(/^\/+/, '') : undefined
+    });
+  });
+
   const stopSettings = ctx.settings?.onChange?.((nextValues) => {
     const incoming = nextValues && typeof nextValues === 'object' ? nextValues : {};
     settings = {
@@ -2060,6 +2222,7 @@ async function mount(ctx, options = {}) {
     stopEditorObs,
     stopActionObs,
     stopContextSub,
+    stopComposerCmdSub,
     () => {
       isDisposed = true;
       slashConversionSeq += 1;

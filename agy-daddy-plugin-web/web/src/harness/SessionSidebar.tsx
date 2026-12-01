@@ -154,11 +154,11 @@ function isSessionRunning(session: SessionSummary): boolean {
   return normalized.includes('RUNNING') || normalized.includes('GENERATING');
 }
 
-function EditGlyph() {
+function EditGlyph({ size = 11 }: { size?: number }) {
   return (
     <svg
-      width="11"
-      height="11"
+      width={size}
+      height={size}
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
@@ -172,9 +172,9 @@ function EditGlyph() {
   );
 }
 
-function PinGlyph() {
+function PinGlyph({ size = 12 }: { size?: number }) {
   return (
-    <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
       <path d="M9.828.722a.5.5 0 0 1 .354.146l4.95 4.95a.5.5 0 0 1 0 .707c-.48.48-1.072.588-1.503.588-.177 0-.335-.018-.46-.039l-3.134 3.134a5.927 5.927 0 0 1 .16 1.013c.046.702-.032 1.687-.72 2.375a.5.5 0 0 1-.707 0l-2.829-2.828-3.182 3.182c-.195.195-1.219.902-1.414.707-.195-.195.512-1.22.707-1.414l3.182-3.182-2.828-2.829a.5.5 0 0 1 0-.707c.688-.688 1.673-.767 2.375-.72a5.922 5.922 0 0 1 1.013.16l3.134-3.133a2.772 2.772 0 0 1-.04-.461c0-.43.108-1.022.589-1.503a.5.5 0 0 1 .353-.146z" />
     </svg>
   );
@@ -269,11 +269,11 @@ function FilterGlyph() {
   );
 }
 
-function PlusGlyph() {
+function PlusGlyph({ size = 14 }: { size?: number }) {
   return (
     <svg
-      width="14"
-      height="14"
+      width={size}
+      height={size}
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
@@ -282,6 +282,86 @@ function PlusGlyph() {
       aria-hidden="true"
     >
       <path d="M8 3.25v9.5M3.25 8h9.5" />
+    </svg>
+  );
+}
+
+function PaletteGlyph() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M8 2.5a5.5 5.5 0 1 0 0 11c.8 0 1.3-.5 1.3-1.2 0-.4-.2-.7-.2-1.1 0-.6.5-1.1 1.1-1.1h1.2a2.1 2.1 0 0 0 2.1-2.1A5.5 5.5 0 0 0 8 2.5z" />
+      <circle cx="5.4" cy="7.1" r=".7" fill="currentColor" stroke="none" />
+      <circle cx="7.4" cy="5.2" r=".7" fill="currentColor" stroke="none" />
+      <circle cx="10.2" cy="5.6" r=".7" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+function RefreshGlyph() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.67" />
+      <path d="M13.5 2.5v2.75h-2.75" />
+    </svg>
+  );
+}
+
+function WorktreeGlyph() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="5" cy="4" r="1.5" />
+      <circle cx="5" cy="12" r="1.5" />
+      <circle cx="11.5" cy="6.5" r="1.5" />
+      <path d="M5 5.5v5" />
+      <path d="M5 6.5c0-1 2-1.5 5-1.5" />
+    </svg>
+  );
+}
+
+function TrashGlyph() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M2.75 4.25h10.5M6 4.25V2.75h4v1.5M4.5 4.25l.6 8.5a1.2 1.2 0 0 0 1.2 1.1h3.4a1.2 1.2 0 0 0 1.2-1.1l.6-8.5M6.75 6.75v4.5M9.25 6.75v4.5" />
     </svg>
   );
 }
@@ -905,13 +985,20 @@ const ProjectTreeItem = React.memo(function ProjectTreeItem({
           !defaultWorktree.prunable &&
           defaultWorktree.status !== 'missing',
       ));
-  const canMoveToGroup =
-    (!project.implicit || syncedFromApp) && Boolean(onUpdateProject) && groups.length > 0;
   const canMoveInMenu = Boolean(onUpdateProject) && (groups.length > 0 || Boolean(project.groupId));
   const canRename = (!project.implicit || syncedFromApp) && Boolean(onUpdateProject);
   const canEditIcon = Boolean(onUpdateProject);
   const workspaceUri = toWorkspaceUri(project.rootPath);
   const hasPrunableWorktrees = worktrees.some((w) => w.prunable || w.status === 'missing');
+  const hasCoreSection = canRename || canEditIcon || Boolean(onPinProject);
+  const hasWorktreeSection = Boolean(
+    (onRefreshWorktrees && project.rootPath) ||
+      (onRequestCreateWorktree && project.rootPath) ||
+      (hasPrunableWorktrees && onPruneWorktrees),
+  );
+  const hasMoveSection = canMoveInMenu;
+  const hasReorderSection = Boolean(onReorderAction && canDragReorder && zoneTotal > 1);
+  const hasDangerSection = Boolean(!project.implicit && onDeleteProject);
 
   useEffect(() => {
     if (!isMenuOpen) {
@@ -1009,6 +1096,7 @@ const ProjectTreeItem = React.memo(function ProjectTreeItem({
           data-active={isFilterSelected ? 'true' : 'false'}
           data-expanded={isExpanded ? 'true' : 'false'}
           data-pinned={isPinned ? 'true' : 'false'}
+          data-menu-open={isMenuOpen ? 'true' : 'false'}
           data-source={syncedFromApp ? 'app' : project.implicit ? 'implicit' : 'custom'}
           data-dnd-item="1"
           data-dnd-type="project"
@@ -1113,7 +1201,7 @@ const ProjectTreeItem = React.memo(function ProjectTreeItem({
             {onPinProject && (
               <button
                 type="button"
-                className={`${styles.iconBtn} ${isPinned ? styles.pinBtnActive : ''}`}
+                className={`${styles.projectActionBtn} ${isPinned ? styles.pinBtnActive : ''}`}
                 data-testid={`pin-project-${project.id}`}
                 aria-pressed={isPinned}
                 disabled={!canMutateOrg}
@@ -1138,7 +1226,7 @@ const ProjectTreeItem = React.memo(function ProjectTreeItem({
             )}
             <button
               type="button"
-              className={styles.iconBtn}
+              className={styles.projectActionBtn}
               data-testid={`project-new-session-${project.id}`}
               title={
                 isL0
@@ -1164,54 +1252,13 @@ const ProjectTreeItem = React.memo(function ProjectTreeItem({
                 }
               }}
             >
-              +
+              <PlusGlyph size={12} />
             </button>
-            {canRename && (
-              <button
-                type="button"
-                className={styles.iconBtn}
-                data-testid={`rename-project-${project.id}`}
-                disabled={!canMutateOrg}
-                title={isL0 ? t('sidebarOrg.l0ReadOnlyHint') : t('sidebar.renameProject')}
-                aria-label={`${t('sidebar.renameProject')} ${project.name}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (!canMutateOrg) return;
-                  setNameDraft(project.name);
-                  setEditingName(true);
-                }}
-              >
-                <EditGlyph />
-              </button>
-            )}
-            {canMoveToGroup && onUpdateProject && (
-              <select
-                className={styles.projectMoveSelect}
-                data-testid={`move-project-group-${project.id}`}
-                aria-label={t('sidebar.moveToGroup')}
-                title={isL0 ? t('sidebarOrg.l0ReadOnlyHint') : t('sidebar.moveToGroup')}
-                disabled={!canMutateOrg}
-                value={project.groupId ?? ''}
-                onClick={(e) => e.stopPropagation()}
-                onChange={(e) => {
-                  e.stopPropagation();
-                  if (!canMutateOrg) return;
-                  const nextGroupId = e.target.value || null;
-                  void onUpdateProject(project.id, { groupId: nextGroupId });
-                }}
-              >
-                <option value="">{t('sidebar.ungroupedProjects')}</option>
-                {groups.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-              </select>
-            )}
             <button
               type="button"
-              className={styles.iconBtn}
+              className={`${styles.projectActionBtn} ${isMenuOpen ? styles.rowActionBtnActive : ''}`}
               data-testid={`project-actions-${project.id}`}
+              data-sidebar-menu-trigger="1"
               aria-expanded={isMenuOpen}
               title={t('sidebar.moreActions')}
               aria-label={t('sidebar.moreActions')}
@@ -1222,29 +1269,6 @@ const ProjectTreeItem = React.memo(function ProjectTreeItem({
             >
               <MoreDotsGlyph />
             </button>
-            {!project.implicit && onDeleteProject && (
-              <button
-                type="button"
-                className={`${styles.iconBtn} ${styles.iconBtnDanger}`}
-                data-testid={`delete-project-${project.id}`}
-                disabled={!canAdminWorkspace}
-                title={
-                  isL0
-                    ? t('sidebarOrg.l0ReadOnlyHint')
-                    : !canAdminWorkspace
-                      ? t('sidebarOrg.l1NewProjectDisabledHint')
-                      : t('sidebar.deleteProject')
-                }
-                aria-label={t('sidebar.deleteProject')}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (!canAdminWorkspace) return;
-                  void onDeleteProject(project.id);
-                }}
-              >
-                ×
-              </button>
-            )}
           </div>
         </div>
       )}
@@ -1252,41 +1276,207 @@ const ProjectTreeItem = React.memo(function ProjectTreeItem({
       {isMenuOpen && !editingName && (
         <div
           className={styles.projectMenuPopover}
+          role="menu"
           onClick={(e) => e.stopPropagation()}
           data-no-drag="1"
+          data-sidebar-menu-popover="1"
           data-testid={`project-menu-${project.id}`}
         >
-          {canMoveInMenu && (
-            <div className={styles.assignField} data-testid={`project-menu-move-${project.id}`}>
-              <span className={styles.assignFieldLabel}>{t('sidebar.moveToGroup')}</span>
+          {hasCoreSection && (
+            <div className={styles.projectMenuSection}>
+              {canRename && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={styles.projectMenuItem}
+                  data-testid={`rename-project-${project.id}`}
+                  disabled={!canMutateOrg}
+                  title={isL0 ? t('sidebarOrg.l0ReadOnlyHint') : undefined}
+                  aria-label={`${t('sidebar.renameProject')} ${project.name}`}
+                  onClick={() => {
+                    if (!canMutateOrg) return;
+                    setNameDraft(project.name);
+                    setEditingName(true);
+                    onToggleMenu(project.id);
+                  }}
+                >
+                  <span className={styles.projectMenuItemIcon}>
+                    <EditGlyph size={13} />
+                  </span>
+                  <span className={styles.projectMenuItemLabel}>{t('sidebar.renameProject')}</span>
+                </button>
+              )}
+              {canEditIcon && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={styles.projectMenuItem}
+                  data-testid={`set-project-icon-${project.id}`}
+                  aria-expanded={showIconPicker}
+                  disabled={!canMutateOrg}
+                  title={isL0 ? t('sidebarOrg.l0ReadOnlyHint') : undefined}
+                  onClick={() => {
+                    if (!canMutateOrg) return;
+                    setShowIconPicker((prev) => !prev);
+                  }}
+                >
+                  <span className={styles.projectMenuItemIcon}>
+                    <PaletteGlyph />
+                  </span>
+                  <span className={styles.projectMenuItemLabel}>{t('sidebar.setIcon')}</span>
+                </button>
+              )}
+              {showIconPicker && canEditIcon && (
+                <EntityIconPicker
+                  value={project.icon}
+                  disabled={!canMutateOrg}
+                  t={t}
+                  testIdPrefix={`project-icon-${project.id}`}
+                  onSelect={handleSetProjectIcon}
+                  onClose={() => setShowIconPicker(false)}
+                />
+              )}
+              {onPinProject && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={styles.projectMenuItem}
+                  data-testid={`project-menu-pin-${project.id}`}
+                  disabled={!canMutateOrg}
+                  title={isL0 ? t('sidebarOrg.l0ReadOnlyHint') : undefined}
+                  onClick={() => {
+                    if (!canMutateOrg) return;
+                    void onPinProject(project, !isPinned);
+                    onToggleMenu(project.id);
+                  }}
+                >
+                  <span className={styles.projectMenuItemIcon}>
+                    <PinGlyph size={13} />
+                  </span>
+                  <span className={styles.projectMenuItemLabel}>
+                    {isPinned ? t('sidebarOrg.unpinProject') : t('sidebarOrg.pinProject')}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {hasCoreSection && hasWorktreeSection && <div className={styles.popoverDivider} />}
+
+          {hasWorktreeSection && (
+            <div className={styles.projectMenuSection}>
+              {onRefreshWorktrees && project.rootPath && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={styles.projectMenuItem}
+                  data-testid={`refresh-worktrees-${project.id}`}
+                  onClick={() => {
+                    onToggleMenu(project.id);
+                    void onRefreshWorktrees(project);
+                  }}
+                >
+                  <span className={styles.projectMenuItemIcon}>
+                    <RefreshGlyph />
+                  </span>
+                  <span className={styles.projectMenuItemLabel}>{t('worktree.refresh')}</span>
+                </button>
+              )}
+              {onRequestCreateWorktree && project.rootPath && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={styles.projectMenuItem}
+                  data-testid={`new-worktree-${project.id}`}
+                  disabled={!canAdminWorkspace}
+                  title={!canAdminWorkspace ? t('worktree.l2RequiredHint') : undefined}
+                  onClick={() => {
+                    if (!canAdminWorkspace) return;
+                    onToggleMenu(project.id);
+                    onRequestCreateWorktree(project);
+                  }}
+                >
+                  <span className={styles.projectMenuItemIcon}>
+                    <WorktreeGlyph />
+                  </span>
+                  <span className={styles.projectMenuItemLabel}>{t('worktree.newWorktree')}</span>
+                </button>
+              )}
+              {hasPrunableWorktrees && onPruneWorktrees && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={styles.projectMenuItem}
+                  data-testid={`prune-worktrees-${project.id}`}
+                  disabled={!canAdminWorkspace}
+                  title={!canAdminWorkspace ? t('worktree.l2RequiredHint') : undefined}
+                  onClick={() => {
+                    if (!canAdminWorkspace) return;
+                    onToggleMenu(project.id);
+                    onPruneWorktrees(project);
+                  }}
+                >
+                  <span className={styles.projectMenuItemIcon}>
+                    <TrashGlyph />
+                  </span>
+                  <span className={styles.projectMenuItemLabel}>{t('worktree.pruneWorktrees')}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {(hasCoreSection || hasWorktreeSection) && hasMoveSection && (
+            <div className={styles.popoverDivider} />
+          )}
+
+          {hasMoveSection && (
+            <div className={styles.projectMenuSection} data-testid={`project-menu-move-${project.id}`}>
+              <span className={styles.projectMenuSectionTitle}>{t('sidebar.moveToGroup')}</span>
               <div className={styles.moveGroupMenuList}>
                 <button
                   type="button"
-                  className={`${styles.moveGroupOptionBtn} ${!project.groupId ? styles.moveGroupOptionBtnActive : ''}`}
+                  role="menuitem"
+                  className={`${styles.projectMenuItem} ${!project.groupId ? styles.projectMenuItemActive : ''}`}
                   disabled={!canMutateOrg}
                   data-testid={`project-menu-move-${project.id}-__ungrouped__`}
                   onClick={() => handleMoveProjectGroup(null)}
                 >
-                  <span>{t('sidebar.ungroupedProjects')}</span>
-                  {!project.groupId && <span aria-hidden="true">✓</span>}
+                  <span className={styles.projectMenuItemLabel}>
+                    {t('sidebar.ungroupedProjects')}
+                  </span>
+                  {!project.groupId && (
+                    <span className={styles.projectMenuItemCheck} aria-hidden="true">
+                      ✓
+                    </span>
+                  )}
                 </button>
                 {groups.map((g) => (
                   <button
                     key={g.id}
                     type="button"
-                    className={`${styles.moveGroupOptionBtn} ${project.groupId === g.id ? styles.moveGroupOptionBtnActive : ''}`}
+                    role="menuitem"
+                    className={`${styles.projectMenuItem} ${project.groupId === g.id ? styles.projectMenuItemActive : ''}`}
                     disabled={!canMutateOrg}
                     data-testid={`project-menu-move-${project.id}-${g.id}`}
                     onClick={() => handleMoveProjectGroup(g.id)}
                   >
-                    <span>{g.name}</span>
-                    {project.groupId === g.id && <span aria-hidden="true">✓</span>}
+                    <span className={styles.projectMenuItemLabel}>{g.name}</span>
+                    {project.groupId === g.id && (
+                      <span className={styles.projectMenuItemCheck} aria-hidden="true">
+                        ✓
+                      </span>
+                    )}
                   </button>
                 ))}
               </div>
             </div>
           )}
-          {onReorderAction && canDragReorder && zoneTotal > 1 && (
+
+          {(hasCoreSection || hasWorktreeSection || hasMoveSection) && hasReorderSection && (
+            <div className={styles.popoverDivider} />
+          )}
+
+          {hasReorderSection && onReorderAction && (
             <div className={styles.popoverReorderRow}>
               <button
                 type="button"
@@ -1338,120 +1528,37 @@ const ProjectTreeItem = React.memo(function ProjectTreeItem({
               </button>
             </div>
           )}
-          <div className={styles.popoverActionRow}>
-            {onPinProject && (
+
+          {(hasCoreSection || hasWorktreeSection || hasMoveSection || hasReorderSection) &&
+            hasDangerSection && <div className={styles.popoverDivider} />}
+
+          {hasDangerSection && onDeleteProject && (
+            <div className={styles.projectMenuSection}>
               <button
                 type="button"
-                className={styles.popoverMiniBtn}
-                disabled={!canMutateOrg}
-                onClick={() => {
-                  if (!canMutateOrg) return;
-                  void onPinProject(project, !isPinned);
-                  onToggleMenu(project.id);
-                }}
-              >
-                {isPinned ? t('sidebarOrg.unpinProject') : t('sidebarOrg.pinProject')}
-              </button>
-            )}
-            {canEditIcon && (
-              <button
-                type="button"
-                className={styles.popoverMiniBtn}
-                data-testid={`set-project-icon-${project.id}`}
-                aria-expanded={showIconPicker}
-                disabled={!canMutateOrg}
-                onClick={() => {
-                  if (!canMutateOrg) return;
-                  setShowIconPicker((prev) => !prev);
-                }}
-              >
-                {t('sidebar.setIcon')}
-              </button>
-            )}
-            {canRename && (
-              <button
-                type="button"
-                className={styles.popoverMiniBtn}
-                disabled={!canMutateOrg}
-                onClick={() => {
-                  if (!canMutateOrg) return;
-                  setNameDraft(project.name);
-                  setEditingName(true);
-                  onToggleMenu(project.id);
-                }}
-              >
-                {t('sidebar.renameProject')}
-              </button>
-            )}
-            {onRefreshWorktrees && project.rootPath && (
-              <button
-                type="button"
-                className={styles.popoverMiniBtn}
-                data-testid={`refresh-worktrees-${project.id}`}
-                onClick={() => {
-                  onToggleMenu(project.id);
-                  void onRefreshWorktrees(project);
-                }}
-              >
-                {t('worktree.refresh')}
-              </button>
-            )}
-            {onRequestCreateWorktree && project.rootPath && (
-              <button
-                type="button"
-                className={styles.popoverMiniBtn}
-                data-testid={`new-worktree-${project.id}`}
+                role="menuitem"
+                className={`${styles.projectMenuItem} ${styles.projectMenuItemDanger}`}
+                data-testid={`delete-project-${project.id}`}
                 disabled={!canAdminWorkspace}
-                title={!canAdminWorkspace ? t('worktree.l2RequiredHint') : undefined}
-                onClick={() => {
-                  if (!canAdminWorkspace) return;
-                  onToggleMenu(project.id);
-                  onRequestCreateWorktree(project);
-                }}
-              >
-                {t('worktree.newWorktree')}
-              </button>
-            )}
-            {hasPrunableWorktrees && onPruneWorktrees && (
-              <button
-                type="button"
-                className={styles.popoverMiniBtn}
-                data-testid={`prune-worktrees-${project.id}`}
-                disabled={!canAdminWorkspace}
-                title={!canAdminWorkspace ? t('worktree.l2RequiredHint') : undefined}
-                onClick={() => {
-                  if (!canAdminWorkspace) return;
-                  onToggleMenu(project.id);
-                  onPruneWorktrees(project);
-                }}
-              >
-                {t('worktree.pruneWorktrees')}
-              </button>
-            )}
-            {!project.implicit && onDeleteProject && (
-              <button
-                type="button"
-                className={`${styles.popoverMiniBtn} ${styles.popoverDangerBtn}`}
-                disabled={!canAdminWorkspace}
+                title={
+                  isL0
+                    ? t('sidebarOrg.l0ReadOnlyHint')
+                    : !canAdminWorkspace
+                      ? t('sidebarOrg.l1NewProjectDisabledHint')
+                      : undefined
+                }
                 onClick={() => {
                   if (!canAdminWorkspace) return;
                   onToggleMenu(project.id);
                   void onDeleteProject(project.id);
                 }}
               >
-                {t('sidebar.deleteProject')}
+                <span className={styles.projectMenuItemIcon}>
+                  <TrashGlyph />
+                </span>
+                <span className={styles.projectMenuItemLabel}>{t('sidebar.deleteProject')}</span>
               </button>
-            )}
-          </div>
-          {showIconPicker && canEditIcon && (
-            <EntityIconPicker
-              value={project.icon}
-              disabled={!canMutateOrg}
-              t={t}
-              testIdPrefix={`project-icon-${project.id}`}
-              onSelect={handleSetProjectIcon}
-              onClose={() => setShowIconPicker(false)}
-            />
+            </div>
           )}
         </div>
       )}
@@ -2347,6 +2454,7 @@ export const SessionSidebar = React.memo(function SessionSidebar({
   };
 
   const handleProjectHeaderClick = (project: ProjectItem) => {
+    setOpenActionProjectId(null);
     if (effectiveFilter !== 'all' && effectiveFilter !== project.id) {
       handleFilterChange(project.id);
       return;
@@ -2396,6 +2504,31 @@ export const SessionSidebar = React.memo(function SessionSidebar({
       return next;
     });
   }, []);
+
+  useEffect(() => {
+    if (!openActionProjectId) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenActionProjectId(null);
+      }
+    };
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Element | null;
+      if (
+        target?.closest?.('[data-sidebar-menu-popover="1"]') ||
+        target?.closest?.('[data-sidebar-menu-trigger="1"]')
+      ) {
+        return;
+      }
+      setOpenActionProjectId(null);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('pointerdown', handlePointerDown);
+    };
+  }, [openActionProjectId]);
 
   const handleSelectSessionWithExpand = useCallback(
     (cascadeId: string) => {

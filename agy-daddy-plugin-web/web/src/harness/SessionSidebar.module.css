@@ -504,7 +504,8 @@
 }
 
 .projectItem:hover .projectMeta,
-.projectItem:focus-within .projectMeta {
+.projectItem:focus-within .projectMeta,
+.projectItem[data-menu-open='true'] .projectMeta {
   opacity: 0;
 }
 
@@ -513,14 +514,15 @@
   right: 6px;
   top: 50%;
   transform: translateY(-50%);
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   padding-left: 6px;
-  border-radius: var(--radius-xs);
+  border-radius: 6px;
   background: var(--bg-hover);
   box-shadow: -8px 0 8px var(--bg-hover);
   opacity: 0;
+  pointer-events: none;
   transition: opacity var(--transition-fast);
 }
 
@@ -529,20 +531,42 @@
   box-shadow: -8px 0 8px var(--bg-elevated);
 }
 
-.projectItem:hover .projectActions,
-.projectItem:focus-within .projectActions {
-  opacity: 1;
+.projectItemActive:hover .projectActions {
+  background: var(--bg-hover);
+  box-shadow: -8px 0 8px var(--bg-hover);
 }
 
-.projectMoveSelect {
-  max-width: 82px;
-  height: 20px;
-  padding: 0 3px;
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-input);
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
+.projectItem:hover .projectActions,
+.projectItem:focus-within .projectActions,
+.projectItem[data-menu-open='true'] .projectActions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.projectActionBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.projectActionBtn:hover:not(:disabled) {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+
+.projectActionBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .iconBtn {
@@ -1048,6 +1072,10 @@
     opacity: 1;
   }
 
+  .projectActions {
+    pointer-events: auto;
+  }
+
   .itemStatusMeta {
     display: none;
   }
@@ -1239,8 +1267,7 @@
   flex-shrink: 0;
 }
 
-.groupMenuPopover,
-.projectMenuPopover {
+.groupMenuPopover {
   margin: 3px 0 4px 12px;
   padding: 6px;
   border-radius: var(--radius-sm);
@@ -1251,10 +1278,101 @@
   gap: 5px;
 }
 
+.projectMenuPopover {
+  margin: 3px 4px 6px 16px;
+  padding: 5px;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.projectMenuSection {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.projectMenuSectionTitle {
+  padding: 4px 8px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-muted);
+}
+
+.projectMenuItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.projectMenuItem:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.projectMenuItem:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.projectMenuItemIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.projectMenuItemLabel {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.projectMenuItemCheck {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.projectMenuItemActive {
+  background: var(--accent-soft);
+  font-weight: 500;
+}
+
+.projectMenuItemDanger:hover:not(:disabled) {
+  background: var(--status-danger-soft);
+  color: var(--status-danger);
+}
+
+.projectMenuItemDanger:hover:not(:disabled) .projectMenuItemIcon {
+  color: var(--status-danger);
+}
+
 .popoverDivider {
   height: 1px;
   background: var(--border-subtle);
-  margin: 3px 0;
+  margin: 4px 6px;
 }
 
 .popoverReorderRow {

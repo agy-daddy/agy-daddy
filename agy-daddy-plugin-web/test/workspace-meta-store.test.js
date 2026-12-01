@@ -7,7 +7,12 @@ const os = require('node:os');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 
-const { createWorkspaceMetaStore } = require('../src/workspace-meta-store');
+const {
+  createWorkspaceMetaStore,
+  runReadOnlySqliteQuery,
+  clearSqliteQueryCache,
+  _sqliteQueryCacheStats
+} = require('../src/workspace-meta-store');
 
 function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -692,6 +697,74 @@ test('W4: App 项目全量同步 (state.vscdb + conversation_summaries.db)、CJK
   } finally {
     if (prevTestMode === undefined) delete process.env.AGY_DADDY_TEST_MODE;
     else process.env.AGY_DADDY_TEST_MODE = prevTestMode;
+    cleanupDir(tmpDir);
+  }
+});
+
+test('P2-2: runReadOnlySqliteQuery caches unchanged DB queries by (dbPath, sql) and invalidates on DB or -wal writes', () => {
+  const tmpDir = makeTempDir('agy-sqlite-cache-');
+  try {
+    clearSqliteQueryCache();
+    const dbPath = path.join(tmpDir, 'cache-test.db');
+    createTestConversationDb(dbPath, [
+      { conversation_id: 'c1', title: 'Initial Title', step_count: 2 }
+    ]);
+
+    const sql = 'SELECT conversation_id, title FROM conversation_summaries';
+    const r1 = runReadOnlySqliteQuery(dbPath, sql);
+    assert.equal(r1.length, 1);
+    assert.equal(r1[0].title, 'Initial Title');
+    assert.equal(_sqliteQueryCacheStats.misses, 1);
+    assert.equal(_sqliteQueryCacheStats.hits, 0);
+
+    // Second query on unchanged DB hits memory cache without reopening SQLite
+    const r2 = runReadOnlySqliteQuery(dbPath, sql);
+    assert.equal(r2, r1, 'unchanged DB should return cached rows');
+    assert.equal(_sqliteQueryCacheStats.misses, 1);
+    assert.equal(_sqliteQueryCacheStats.hits, 1);
+
+    // Direct write to main DB invalidates cache
+    const dbWrite = new DatabaseSync(dbPath);
+    try {
+      dbWrite.prepare('UPDATE conversation_summaries SET title = ? WHERE conversation_id = ?')
+        .run('Updated Main Title', 'c1');
+    } finally {
+      dbWrite.close();
+    }
+    const r3 = runReadOnlySqliteQuery(dbPath, sql);
+    assert.equal(r3[0].title, 'Updated Main Title');
+    assert.equal(_sqliteQueryCacheStats.misses, 2);
+
+    // Switch DB to WAL mode and write while keeping an open reader so -wal persists
+    const walDbPath = path.join(tmpDir, 'wal-cache-test.db');
+    createTestConversationDb(walDbPath, [
+      { conversation_id: 'w1', title: 'WAL V1', step_count: 1 }
+    ]);
+    const walConn = new DatabaseSync(walDbPath);
+    try {
+      walConn.exec('PRAGMA journal_mode=WAL;');
+      const w1 = runReadOnlySqliteQuery(walDbPath, sql);
+      assert.equal(w1[0].title, 'WAL V1');
+      const hitsBefore = _sqliteQueryCacheStats.hits;
+      const missesBefore = _sqliteQueryCacheStats.misses;
+
+      // Unchanged WAL DB hits cache
+      const w1Cached = runReadOnlySqliteQuery(walDbPath, sql);
+      assert.equal(w1Cached, w1);
+      assert.equal(_sqliteQueryCacheStats.hits, hitsBefore + 1);
+      assert.equal(_sqliteQueryCacheStats.misses, missesBefore);
+
+      // Write new row into WAL -> -wal mtime/size changes and invalidates cache
+      walConn.prepare('UPDATE conversation_summaries SET title = ? WHERE conversation_id = ?')
+        .run('WAL V2', 'w1');
+      const w2 = runReadOnlySqliteQuery(walDbPath, sql);
+      assert.equal(w2[0].title, 'WAL V2');
+      assert.equal(_sqliteQueryCacheStats.misses, missesBefore + 1);
+    } finally {
+      walConn.close();
+    }
+  } finally {
+    clearSqliteQueryCache();
     cleanupDir(tmpDir);
   }
 });

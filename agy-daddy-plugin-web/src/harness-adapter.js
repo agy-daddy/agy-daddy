@@ -1508,6 +1508,60 @@ function createHarnessAdapter({
     sessionsListCache = null;
   }
 
+  function hasApprovalStepData(step) {
+    if (!isPlainObject(step)) return false;
+    const reqInt = step.requestedInteraction?.interaction || step.requestedInteraction;
+    if (isPlainObject(reqInt) && Object.keys(reqInt).length > 0) return true;
+    if (step.type === 'CORTEX_STEP_TYPE_RUN_COMMAND') return true;
+    const st = String(step.status || '').toUpperCase();
+    return st.includes('PENDING') || st.includes('WAITING');
+  }
+
+  function hasAskQuestionStepData(step) {
+    if (!isPlainObject(step)) return false;
+    const stepQs = step.requestedInteraction?.interaction?.askQuestion?.questions
+      || step.requestedInteraction?.askQuestion?.questions
+      || step.askQuestion?.questions;
+    if (Array.isArray(stepQs) && stepQs.length > 0) return true;
+    return step.type === 'CORTEX_STEP_TYPE_ASK_QUESTION';
+  }
+
+  async function fetchStepForInteraction(rpcClient, cascadeId, stepIdx, validator) {
+    let step = null;
+    let trajectoryId = null;
+
+    try {
+      const stepsResp = await rpcClient.call('GetCascadeTrajectorySteps', {
+        cascadeId,
+        stepOffset: stepIdx
+      });
+      const rawSteps = Array.isArray(stepsResp?.steps)
+        ? stepsResp.steps
+        : (Array.isArray(stepsResp?.trajectory?.steps) ? stepsResp.trajectory.steps : []);
+      const matched = rawSteps.find(
+        (s, i) => (Number.isInteger(s?.stepIndex) ? s.stepIndex : stepIdx + i) === stepIdx
+      ) || null;
+      if (matched && (!validator || validator(matched))) {
+        step = matched;
+        trajectoryId = stepsResp?.trajectory?.trajectoryId || stepsResp?.trajectoryId || null;
+      }
+    } catch {
+      // Fall back to GetCascadeTrajectory below
+    }
+
+    if (!step) {
+      const detail = await rpcClient.call('GetCascadeTrajectory', { cascadeId });
+      const trajectory = isPlainObject(detail?.trajectory) ? detail.trajectory : (isPlainObject(detail) ? detail : {});
+      const steps = Array.isArray(trajectory.steps)
+        ? trajectory.steps
+        : (Array.isArray(detail?.steps) ? detail.steps : []);
+      step = steps.find((s, i) => (Number.isInteger(s?.stepIndex) ? s.stepIndex : i) === stepIdx) || steps[stepIdx] || null;
+      trajectoryId = trajectory.trajectoryId || null;
+    }
+
+    return { step, trajectoryId };
+  }
+
   function seedCursorFromEvents(cascadeId, events) {
     const cursor = getOrCreateCursor(cascadeId);
     cursor.fingerprints.clear();
@@ -2083,13 +2137,13 @@ function createHarnessAdapter({
         ? decision
         : !['deny', 'reject', 'false', '0', 'cancel'].includes(String(decision || 'allow').trim().toLowerCase());
 
-      const detail = await rpc.call('GetCascadeTrajectory', { cascadeId: id });
-      const trajectory = isPlainObject(detail?.trajectory) ? detail.trajectory : (isPlainObject(detail) ? detail : {});
-      const steps = Array.isArray(trajectory.steps)
-        ? trajectory.steps
-        : (Array.isArray(detail?.steps) ? detail.steps : []);
-      const step = steps.find((s, i) => (Number.isInteger(s?.stepIndex) ? s.stepIndex : i) === idx) || steps[idx] || null;
-      const trajectoryId = step?.sourceTrajectoryStepInfo?.trajectoryId || payload?.trajectoryId || trajectory.trajectoryId || id;
+      const { step, trajectoryId: fetchedTrajectoryId } = await fetchStepForInteraction(
+        rpc,
+        id,
+        idx,
+        hasApprovalStepData
+      );
+      const trajectoryId = step?.sourceTrajectoryStepInfo?.trajectoryId || payload?.trajectoryId || fetchedTrajectoryId || id;
       const resolvedStepIndex = Number.isInteger(step?.sourceTrajectoryStepInfo?.stepIndex)
         ? step.sourceTrajectoryStepInfo.stepIndex
         : (Number.isInteger(step?.stepIndex) ? step.stepIndex : idx);
@@ -2128,13 +2182,13 @@ function createHarnessAdapter({
         throw createAdapterError('stepIdx must be a non-negative integer', 400, 'INVALID_STEP_INDEX');
       }
 
-      const detail = await rpc.call('GetCascadeTrajectory', { cascadeId: id });
-      const trajectory = isPlainObject(detail?.trajectory) ? detail.trajectory : (isPlainObject(detail) ? detail : {});
-      const steps = Array.isArray(trajectory.steps)
-        ? trajectory.steps
-        : (Array.isArray(detail?.steps) ? detail.steps : []);
-      const step = steps.find((s, i) => (Number.isInteger(s?.stepIndex) ? s.stepIndex : i) === idx) || steps[idx] || null;
-      const trajectoryId = step?.sourceTrajectoryStepInfo?.trajectoryId || payload?.trajectoryId || trajectory.trajectoryId || id;
+      const { step, trajectoryId: fetchedTrajectoryId } = await fetchStepForInteraction(
+        rpc,
+        id,
+        idx,
+        hasAskQuestionStepData
+      );
+      const trajectoryId = step?.sourceTrajectoryStepInfo?.trajectoryId || payload?.trajectoryId || fetchedTrajectoryId || id;
       const resolvedStepIndex = Number.isInteger(step?.sourceTrajectoryStepInfo?.stepIndex)
         ? step.sourceTrajectoryStepInfo.stepIndex
         : (Number.isInteger(step?.stepIndex) ? step.stepIndex : idx);

@@ -5,6 +5,34 @@ const path = require('path');
 const { measure } = require('./context-analyzer');
 
 const DEFAULT_MAX_FILE_BYTES = 16 * 1024 * 1024;
+const ATTACHMENT_CACHE_MAX = 256;
+const attachmentMeasureCache = new Map();
+
+function getCachedAttachmentMeasure(localPath, mtimeMs, size) {
+  const entry = attachmentMeasureCache.get(localPath);
+  if (!entry) return null;
+  if (entry.mtimeMs !== mtimeMs || entry.size !== size) {
+    attachmentMeasureCache.delete(localPath);
+    return null;
+  }
+  attachmentMeasureCache.delete(localPath);
+  attachmentMeasureCache.set(localPath, entry);
+  return entry.est;
+}
+
+function setCachedAttachmentMeasure(localPath, mtimeMs, size, est) {
+  if (attachmentMeasureCache.has(localPath)) {
+    attachmentMeasureCache.delete(localPath);
+  } else if (attachmentMeasureCache.size >= ATTACHMENT_CACHE_MAX) {
+    const oldestKey = attachmentMeasureCache.keys().next().value;
+    if (oldestKey !== undefined) attachmentMeasureCache.delete(oldestKey);
+  }
+  attachmentMeasureCache.set(localPath, { mtimeMs, size, est });
+}
+
+function clearAttachmentAuditCache() {
+  attachmentMeasureCache.clear();
+}
 const TEXT_MIME_PREFIXES = ['text/', 'application/json', 'application/xml', 'application/javascript', 'application/typescript', 'application/x-yaml', 'application/csv'];
 const TEXT_EXTENSIONS = new Set([
   '.txt', '.md', '.markdown', '.json', '.jsonl', '.yaml', '.yml', '.csv', '.tsv',
@@ -69,7 +97,7 @@ function auditAttachments(mediaList = [], options = {}) {
     if (source === 'user') totals.userCount++;
     else totals.assistantCount++;
 
-    if (!localPath || !fs.existsSync(localPath)) {
+    if (!localPath) {
       totals.unknownCount++;
       items.push({
         name: raw.name || 'unknown',
@@ -88,14 +116,14 @@ function auditAttachments(mediaList = [], options = {}) {
     let stat;
     try {
       stat = fs.statSync(localPath);
-    } catch {
+    } catch (err) {
       totals.unknownCount++;
       items.push({
         name: raw.name || path.basename(localPath),
         mime: raw.mime || '',
         source,
         references: Number(raw.references || 1),
-        status: 'unreadable',
+        status: err && err.code === 'ENOENT' ? 'missing' : 'unreadable',
         chars: 0,
         bytes: 0,
         low: 0,
@@ -121,26 +149,30 @@ function auditAttachments(mediaList = [], options = {}) {
       continue;
     }
 
-    let text = '';
-    try {
-      text = fs.readFileSync(localPath, 'utf8');
-    } catch {
-      totals.unknownCount++;
-      items.push({
-        name: raw.name || path.basename(localPath),
-        mime: raw.mime || '',
-        source,
-        references: Number(raw.references || 1),
-        status: 'read_error',
-        chars: 0,
-        bytes: stat.size,
-        low: 0,
-        high: 0
-      });
-      continue;
-    }
+    let est = getCachedAttachmentMeasure(localPath, stat.mtimeMs, stat.size);
+    if (!est) {
+      let text = '';
+      try {
+        text = fs.readFileSync(localPath, 'utf8');
+      } catch {
+        totals.unknownCount++;
+        items.push({
+          name: raw.name || path.basename(localPath),
+          mime: raw.mime || '',
+          source,
+          references: Number(raw.references || 1),
+          status: 'read_error',
+          chars: 0,
+          bytes: stat.size,
+          low: 0,
+          high: 0
+        });
+        continue;
+      }
 
-    const est = measure(text);
+      est = measure(text);
+      setCachedAttachmentMeasure(localPath, stat.mtimeMs, stat.size, est);
+    }
     totals.measuredCount++;
     totals.chars += est.chars;
     totals.bytes += est.bytes;
@@ -165,7 +197,9 @@ function auditAttachments(mediaList = [], options = {}) {
 
 module.exports = {
   DEFAULT_MAX_FILE_BYTES,
+  ATTACHMENT_CACHE_MAX,
   uriToLocalPath,
   isReadableTextFile,
-  auditAttachments
+  auditAttachments,
+  clearAttachmentAuditCache
 };

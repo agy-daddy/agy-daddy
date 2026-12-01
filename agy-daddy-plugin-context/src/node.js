@@ -9,6 +9,7 @@ const {
   summarizeMetadata,
   analyzeTrajectorySteps,
   extractStepTimestampsFromTrajectory,
+  extractCallId,
   parseGeneratorCall,
   collectSessionGeneratorCalls,
   summarizeSessionGeneratorCalls,
@@ -19,7 +20,86 @@ const {
 const { auditAttachments } = require('./attachment-audit');
 
 const MAX_RECENT_CALLS = 500;
+const TRANSCRIPT_TS_CACHE_MAX = 20;
+const SESSION_CACHE_MAX = 16;
 const transcriptStepTsCache = new Map();
+
+const TERMINAL_STEP_STATUSES = new Set([
+  'CORTEX_STEP_STATUS_DONE',
+  'CORTEX_STEP_STATUS_ERROR',
+  'CORTEX_STEP_STATUS_CANCELED',
+  'CORTEX_STEP_STATUS_CANCELLED',
+  'CORTEX_STEP_STATUS_FAILED',
+  'done',
+  'error',
+  'canceled',
+  'cancelled',
+  'failed'
+]);
+
+function isTerminalStep(step) {
+  if (!step || typeof step !== 'object') return false;
+  const status = String(step.status || '').trim();
+  if (!status) return true;
+  return TERMINAL_STEP_STATUSES.has(status) || TERMINAL_STEP_STATUSES.has(status.toLowerCase());
+}
+
+function computeContiguousTerminalOffset(steps) {
+  let offset = 0;
+  while (offset < steps.length && isTerminalStep(steps[offset])) {
+    offset++;
+  }
+  return offset;
+}
+
+function gmRowIdentityKey(row, cascadeId) {
+  if (!row || typeof row !== 'object') return '';
+  const cid = extractCallId(row, cascadeId) || '';
+  const stepIndices = Array.isArray(row.stepIndices) ? row.stepIndices.join(',') : '';
+  const createdAt = row.createdAt || row.chatModel?.chatStartMetadata?.createdAt || '';
+  if (cid || stepIndices || createdAt) {
+    return `${cid}|${stepIndices}|${createdAt}`;
+  }
+  try {
+    return JSON.stringify(row);
+  } catch {
+    return '';
+  }
+}
+
+function looksLikeFullGmArray(returnedRows, existingRows, cascadeId) {
+  if (!Array.isArray(returnedRows) || !Array.isArray(existingRows)) return false;
+  if (existingRows.length === 0 || returnedRows.length < existingRows.length) return false;
+  const firstRet = gmRowIdentityKey(returnedRows[0], cascadeId);
+  const firstOld = gmRowIdentityKey(existingRows[0], cascadeId);
+  return Boolean(firstRet && firstRet === firstOld);
+}
+
+function summarizeStepForFingerprint(step) {
+  if (!step || typeof step !== 'object') return 'null';
+  const status = String(step.status || '');
+  const uLen = typeof step.userInput?.userResponse === 'string' ? step.userInput.userResponse.length : 0;
+  const rLen = typeof step.plannerResponse?.response === 'string' ? step.plannerResponse.response.length : 0;
+  const tLen = typeof step.plannerResponse?.thinking === 'string' ? step.plannerResponse.thinking.length : 0;
+  const mu = step.metadata?.modelUsage || {};
+  const muSig = `${mu.inputTokens || 0}:${mu.cacheReadTokens || 0}:${mu.outputTokens || 0}`;
+  const toolLen = step.toolCall ? (String(step.toolCall.name || '').length + (typeof step.toolCall.result === 'string' ? step.toolCall.result.length : 0)) : 0;
+  const mediaLen = Array.isArray(step.userInput?.media) ? step.userInput.media.length : 0;
+  return `${status}|${uLen}|${rLen}|${tLen}|${muSig}|${toolLen}|${mediaLen}`;
+}
+
+function computeTailFingerprint(gmRows, steps, settings, title, cascadeId, currencyKey = '') {
+  const lastGm = gmRows.length > 0 ? gmRows[gmRows.length - 1] : null;
+  const lastGmUsage = lastGm?.chatModel?.usage || {};
+  const lastGmSig = lastGm
+    ? `${gmRowIdentityKey(lastGm, cascadeId)}:${lastGm?.chatModel?.model || ''}:${lastGm?.chatModel?.error || ''}:${lastGmUsage.inputTokens || 0}:${lastGmUsage.cacheReadTokens || 0}:${lastGmUsage.outputTokens || 0}:${lastGm?.chatModel?.streamingDuration || ''}`
+    : 'none';
+  const tailSteps = steps.length > 0
+    ? steps.slice(Math.max(0, steps.length - 2)).map(summarizeStepForFingerprint).join('||')
+    : 'none';
+  const settingsSig = `${settings.displayLocation}|${settings.showSpeed ? 1 : 0}|${settings.showCost ? 1 : 0}|${settings.warnThreshold}|${settings.cliffThreshold}|${settings.compactPolicy}|${settings.autoCompactOnCacheDrop ? 1 : 0}`;
+  return `${gmRows.length}#${lastGmSig}#${steps.length}#${tailSteps}#${settingsSig}#${title || ''}#${currencyKey || ''}`;
+}
 
 function getDefaultBrainDirsForContext() {
   const home = os.homedir();
@@ -28,6 +108,80 @@ function getDefaultBrainDirsForContext() {
     path.join(home, '.gemini', 'antigravity-ide', 'brain'),
     path.join(home, '.gemini', 'antigravity-cli', 'brain')
   ];
+}
+
+function parseTranscriptChunkLines(text, map) {
+  if (!text) return '';
+  const hasTrailingNewline = text.endsWith('\n');
+  const lines = text.split(/\r?\n/);
+  const trailing = hasTrailingNewline ? '' : (lines.pop() || '');
+  for (const ln of lines) {
+    if (!ln || !ln.trim()) continue;
+    let ev;
+    try {
+      ev = JSON.parse(ln);
+    } catch {
+      continue;
+    }
+    if (!ev || typeof ev !== 'object') continue;
+    const ts = parseTimestampMs(ev.created_at || ev.createdAt || ev.timestamp || ev.chatModel?.chatStartMetadata?.createdAt || ev.chatModel?.createdAt);
+    if (ts <= 0) continue;
+    const rawStep = ev.step_index ?? ev.stepIndex;
+    const parsedStep = rawStep !== undefined && rawStep !== null && rawStep !== '' ? Number(rawStep) : NaN;
+    if (Number.isInteger(parsedStep) && parsedStep >= 0 && !map.has(parsedStep)) {
+      map.set(parsedStep, ts);
+    }
+  }
+  if (trailing && trailing.trim()) {
+    try {
+      const ev = JSON.parse(trailing);
+      if (ev && typeof ev === 'object') {
+        const ts = parseTimestampMs(ev.created_at || ev.createdAt || ev.timestamp || ev.chatModel?.chatStartMetadata?.createdAt || ev.chatModel?.createdAt);
+        if (ts > 0) {
+          const rawStep = ev.step_index ?? ev.stepIndex;
+          const parsedStep = rawStep !== undefined && rawStep !== null && rawStep !== '' ? Number(rawStep) : NaN;
+          if (Number.isInteger(parsedStep) && parsedStep >= 0 && !map.has(parsedStep)) {
+            map.set(parsedStep, ts);
+          }
+        }
+        return '';
+      }
+    } catch {
+      return trailing;
+    }
+  }
+  return '';
+}
+
+function readFileByteRangeUtf8(fp, startByte, endByte) {
+  const length = Math.max(0, endByte - startByte);
+  if (length === 0) return '';
+  const buf = Buffer.allocUnsafe(length);
+  const fd = fs.openSync(fp, 'r');
+  try {
+    let totalRead = 0;
+    while (totalRead < length) {
+      const n = fs.readSync(fd, buf, totalRead, length - totalRead, startByte + totalRead);
+      if (n <= 0) break;
+      totalRead += n;
+    }
+    return buf.subarray(0, totalRead).toString('utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function setTranscriptTsCacheEntry(fp, entry) {
+  if (transcriptStepTsCache.has(fp)) {
+    transcriptStepTsCache.delete(fp);
+  } else {
+    while (transcriptStepTsCache.size >= TRANSCRIPT_TS_CACHE_MAX) {
+      const oldestKey = transcriptStepTsCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      transcriptStepTsCache.delete(oldestKey);
+    }
+  }
+  transcriptStepTsCache.set(fp, entry);
 }
 
 function readTranscriptStepTimestampsCached(cascadeId, brainDirs = null) {
@@ -49,33 +203,39 @@ function readTranscriptStepTimestampsCached(cascadeId, brainDirs = null) {
       }
       const cached = transcriptStepTsCache.get(fp);
       if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs) {
+        setTranscriptTsCacheEntry(fp, cached);
+        return cached.map;
+      }
+      if (cached && st.size > cached.byteOffset) {
+        let appended = '';
+        try {
+          appended = readFileByteRangeUtf8(fp, cached.byteOffset, st.size);
+        } catch {
+          continue;
+        }
+        const nextPartial = parseTranscriptChunkLines(`${cached.partialLine || ''}${appended}`, cached.map);
+        cached.size = st.size;
+        cached.mtimeMs = st.mtimeMs;
+        cached.byteOffset = st.size;
+        cached.partialLine = nextPartial;
+        setTranscriptTsCacheEntry(fp, cached);
         return cached.map;
       }
       let content = '';
       try {
-        content = fs.readFileSync(fp, 'utf8');
+        content = readFileByteRangeUtf8(fp, 0, st.size);
       } catch {
         continue;
       }
       const map = new Map();
-      for (const ln of content.split(/\r?\n/)) {
-        if (!ln || !ln.trim()) continue;
-        let ev;
-        try {
-          ev = JSON.parse(ln);
-        } catch {
-          continue;
-        }
-        if (!ev || typeof ev !== 'object') continue;
-        const ts = parseTimestampMs(ev.created_at || ev.createdAt || ev.timestamp || ev.chatModel?.chatStartMetadata?.createdAt || ev.chatModel?.createdAt);
-        if (ts <= 0) continue;
-        const rawStep = ev.step_index ?? ev.stepIndex;
-        const parsedStep = rawStep !== undefined && rawStep !== null && rawStep !== '' ? Number(rawStep) : NaN;
-        if (Number.isInteger(parsedStep) && parsedStep >= 0 && !map.has(parsedStep)) {
-          map.set(parsedStep, ts);
-        }
-      }
-      transcriptStepTsCache.set(fp, { size: st.size, mtimeMs: st.mtimeMs, map });
+      const partialLine = parseTranscriptChunkLines(content, map);
+      setTranscriptTsCacheEntry(fp, {
+        size: st.size,
+        mtimeMs: st.mtimeMs,
+        byteOffset: st.size,
+        partialLine,
+        map
+      });
       return map;
     }
   }
@@ -126,9 +286,58 @@ async function activate(host) {
   const seenCallIds = new Set();
   const recentCalls = [];
   const contextCacheBySession = new Map();
+  const sessionCache = new Map();
   let latestSnapshot = null;
   let lastSessionCalls = [];
   let lastUsageCurrencyKey = '';
+  let lastPersistedSnapshotSig = '';
+
+  function buildSnapshotPersistSignature(snapshot) {
+    if (!snapshot || typeof snapshot !== 'object') return '';
+    const { updatedAt, ...rest } = snapshot;
+    try {
+      return JSON.stringify(rest);
+    } catch {
+      return '';
+    }
+  }
+
+  async function persistSnapshotIfChanged(snapshot) {
+    const sig = buildSnapshotPersistSignature(snapshot);
+    if (sig && sig === lastPersistedSnapshotSig) return false;
+    lastPersistedSnapshotSig = sig;
+    if (typeof host.storage?.writeJsonAsync === 'function') {
+      await host.storage.writeJsonAsync('latest-snapshot.json', snapshot);
+    } else if (typeof host.storage?.writeJson === 'function') {
+      host.storage.writeJson('latest-snapshot.json', snapshot);
+    }
+    return true;
+  }
+
+  function getOrCreateSessionCache(cascadeId) {
+    let entry = sessionCache.get(cascadeId);
+    if (entry) {
+      sessionCache.delete(cascadeId);
+      sessionCache.set(cascadeId, entry);
+      return entry;
+    }
+    while (sessionCache.size >= SESSION_CACHE_MAX) {
+      const oldestKey = sessionCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      sessionCache.delete(oldestKey);
+    }
+    entry = {
+      gmOffset: 0,
+      gmRows: [],
+      stepOffset: 0,
+      steps: [],
+      lastTailFp: '',
+      revision: 0,
+      snapshot: null
+    };
+    sessionCache.set(cascadeId, entry);
+    return entry;
+  }
 
   function loadSettings() {
     const saved = (typeof host.settings?.get === 'function' ? host.settings.get() : null) || {};
@@ -233,9 +442,16 @@ async function activate(host) {
       cliffThresholdTokens: cliffTokens,
       cacheCliffRisk,
       alerts: buildAlerts({ ...latestSnapshot, cacheCliffRisk }, settings),
+      revision: (Number(latestSnapshot.revision) || 0) + 1,
       updatedAt: Date.now()
     };
-    host.storage.writeJson('latest-snapshot.json', latestSnapshot);
+    if (latestSnapshot.cascadeId && sessionCache.has(latestSnapshot.cascadeId)) {
+      const entry = sessionCache.get(latestSnapshot.cascadeId);
+      entry.revision = latestSnapshot.revision;
+      entry.snapshot = latestSnapshot;
+      entry.lastTailFp = computeTailFingerprint(entry.gmRows, entry.steps, settings, latestSnapshot.title || '', latestSnapshot.cascadeId, lastUsageCurrencyKey);
+    }
+    void persistSnapshotIfChanged(latestSnapshot).catch(() => {});
     host.state?.set?.('state:context.snapshot@1', latestSnapshot);
     if (!prevShowCost && settings.showCost && !deactivated) {
       void scanCascade({ cascadeId: latestSnapshot.cascadeId, force: true }).catch(() => {});
@@ -299,22 +515,104 @@ async function activate(host) {
       const usageAvailable = await checkUsageServiceAvailable();
       const emptySnap = buildEmptySnapshot(settings, usageAvailable);
       latestSnapshot = emptySnap;
-      host.storage.writeJson('latest-snapshot.json', emptySnap);
+      await persistSnapshotIfChanged(emptySnap);
       host.state?.set?.('state:context.snapshot@1', emptySnap);
       return emptySnap;
     }
 
-    let gmRows = [];
+    const cache = getOrCreateSessionCache(cascadeId);
+    const gmReqOffset = options.force ? 0 : cache.gmOffset;
     try {
       const gmResp = await host.rpc.call('GetCascadeTrajectoryGeneratorMetadata', {
         cascadeId,
-        generatorMetadataOffset: 0,
+        generatorMetadataOffset: gmReqOffset,
         includeMessages: false
       });
       if (Array.isArray(gmResp?.generatorMetadata)) {
-        gmRows = gmResp.generatorMetadata;
+        const returned = gmResp.generatorMetadata;
+        if (options.force || cache.gmOffset === 0) {
+          cache.gmRows = returned.slice();
+          cache.gmOffset = cache.gmRows.length;
+        } else if (returned.length > 0) {
+          if (looksLikeFullGmArray(returned, cache.gmRows, cascadeId)) {
+            cache.gmRows = returned.slice();
+            cache.gmOffset = cache.gmRows.length;
+          } else {
+            for (const row of returned) cache.gmRows.push(row);
+            cache.gmOffset = cache.gmRows.length;
+          }
+        }
       }
     } catch {}
+
+    const gmRows = cache.gmRows;
+    let needFullTrajectory = Boolean(options.force) || cache.steps.length === 0;
+    if (!needFullTrajectory) {
+      const probeOffset = Math.max(0, cache.stepOffset - 1);
+      try {
+        const tailResp = await host.rpc.call('GetCascadeTrajectorySteps', {
+          cascadeId,
+          stepOffset: probeOffset
+        });
+        const hasStepsArr = Array.isArray(tailResp?.steps) || Array.isArray(tailResp?.trajectory?.steps);
+        const rawNumTotal = tailResp?.numTotalSteps;
+        const hasNumTotal = rawNumTotal !== undefined && rawNumTotal !== null && Number.isFinite(Number(rawNumTotal));
+        if (!hasStepsArr && !hasNumTotal) {
+          needFullTrajectory = true;
+        } else if (hasNumTotal && Number(rawNumTotal) < cache.stepOffset) {
+          needFullTrajectory = true;
+        } else {
+          const tailSteps = Array.isArray(tailResp?.steps)
+            ? tailResp.steps
+            : (Array.isArray(tailResp?.trajectory?.steps) ? tailResp.trajectory.steps : []);
+          if (
+            probeOffset > 0 &&
+            hasNumTotal &&
+            tailSteps.length === Number(rawNumTotal) &&
+            probeOffset + tailSteps.length > Number(rawNumTotal)
+          ) {
+            cache.steps = tailSteps.slice();
+          } else if (tailSteps.length > 0) {
+            for (let i = 0; i < tailSteps.length; i++) {
+              const s = tailSteps[i];
+              const idx = Number.isInteger(s?.stepIndex) ? s.stepIndex : (probeOffset + i);
+              cache.steps[idx] = s;
+            }
+            const nextLen = hasNumTotal
+              ? Math.max(Number(rawNumTotal), probeOffset + tailSteps.length)
+              : Math.max(cache.steps.length, probeOffset + tailSteps.length);
+            if (cache.steps.length > nextLen) cache.steps.length = nextLen;
+          }
+          cache.stepOffset = computeContiguousTerminalOffset(cache.steps);
+        }
+      } catch {
+        needFullTrajectory = true;
+      }
+    }
+
+    if (needFullTrajectory) {
+      try {
+        const trajResp = await host.rpc.call('GetCascadeTrajectory', { cascadeId });
+        if (Array.isArray(trajResp?.steps)) {
+          cache.steps = trajResp.steps.slice();
+        } else if (Array.isArray(trajResp?.trajectory?.steps)) {
+          cache.steps = trajResp.trajectory.steps.slice();
+        }
+        cache.stepOffset = computeContiguousTerminalOffset(cache.steps);
+      } catch {}
+    }
+
+    const steps = cache.steps;
+    const title = summaries[cascadeId]?.annotations?.title || summaries[cascadeId]?.summary || cache.snapshot?.title || '';
+    const tailFp = computeTailFingerprint(gmRows, steps, settings, title, cascadeId, lastUsageCurrencyKey);
+
+    if (!options.force && cache.snapshot && tailFp === cache.lastTailFp) {
+      latestSnapshot = cache.snapshot;
+      if (options.knownRevision !== undefined && options.knownRevision !== null && Number(options.knownRevision) === cache.revision) {
+        return { ok: true, unchanged: true, revision: cache.revision };
+      }
+      return cache.snapshot;
+    }
 
     const prevCtx = contextCacheBySession.get(cascadeId) || null;
     let metaSummary = null;
@@ -329,16 +627,6 @@ async function activate(host) {
         break;
       }
     }
-
-    let steps = [];
-    try {
-      const trajResp = await host.rpc.call('GetCascadeTrajectory', { cascadeId });
-      if (Array.isArray(trajResp?.steps)) {
-        steps = trajResp.steps;
-      } else if (Array.isArray(trajResp?.trajectory?.steps)) {
-        steps = trajResp.trajectory.steps;
-      }
-    } catch {}
 
     const stepTimestamps = extractStepTimestampsFromTrajectory(steps);
     const transcriptTsMap = readTranscriptStepTimestampsCached(cascadeId);
@@ -411,11 +699,13 @@ async function activate(host) {
       usageServiceAvailable = await checkUsageServiceAvailable();
     }
 
+    cache.revision += 1;
     const snapshot = {
       ok: true,
       hasSession: true,
       cascadeId,
-      title: summaries[cascadeId]?.annotations?.title || summaries[cascadeId]?.summary || '',
+      revision: cache.revision,
+      title,
       model: metaSummary?.model || stepAnalysis.modelId || 'Unknown',
       modelRaw: metaSummary?.modelRaw || stepAnalysis.modelId || '',
       status: metaSummary?.status || (used !== null ? 'reported' : 'idle'),
@@ -458,8 +748,10 @@ async function activate(host) {
     };
     snapshot.alerts = buildAlerts(snapshot, settings);
 
+    cache.lastTailFp = computeTailFingerprint(gmRows, steps, settings, title, cascadeId, lastUsageCurrencyKey);
+    cache.snapshot = snapshot;
     latestSnapshot = snapshot;
-    host.storage.writeJson('latest-snapshot.json', snapshot);
+    await persistSnapshotIfChanged(snapshot);
     host.state.set('state:context.snapshot@1', snapshot);
     return snapshot;
   }
@@ -473,6 +765,9 @@ async function activate(host) {
         return await scanCascade(opts);
       }
       if (!opts.force && latestSnapshot && (!opts.cascadeId || opts.cascadeId === latestSnapshot.cascadeId) && Date.now() - latestSnapshot.updatedAt < 1000) {
+        if (opts.knownRevision !== undefined && opts.knownRevision !== null && Number(opts.knownRevision) === latestSnapshot.revision) {
+          return { ok: true, unchanged: true, revision: latestSnapshot.revision };
+        }
         return latestSnapshot;
       }
       return await scanCascade(opts);
@@ -602,9 +897,16 @@ async function activate(host) {
             ...latestSnapshot,
             referenceCost: nextCost,
             usageServiceAvailable: true,
+            revision: (Number(latestSnapshot.revision) || 0) + 1,
             updatedAt: Date.now()
           };
-          host.storage.writeJson('latest-snapshot.json', latestSnapshot);
+          if (latestSnapshot.cascadeId && sessionCache.has(latestSnapshot.cascadeId)) {
+            const entry = sessionCache.get(latestSnapshot.cascadeId);
+            entry.revision = latestSnapshot.revision;
+            entry.snapshot = latestSnapshot;
+            entry.lastTailFp = computeTailFingerprint(entry.gmRows, entry.steps, settings, latestSnapshot.title || '', latestSnapshot.cascadeId, lastUsageCurrencyKey);
+          }
+          void persistSnapshotIfChanged(latestSnapshot).catch(() => {});
           host.state?.set?.('state:context.snapshot@1', latestSnapshot);
           return;
         }
@@ -612,13 +914,24 @@ async function activate(host) {
           void host.services.call('usage', 'estimateCallsCost', [lastSessionCalls], { optional: true, timeoutMs: 2000 })
             .then((res) => {
               if (deactivated || !res?.ok || !res.value || !latestSnapshot?.hasSession) return;
+              if (res.value.currency) {
+                lastUsageCurrencyKey = `${res.value.currency}:${res.value.exchangeRate || ''}:${res.value.currencySymbol || ''}`;
+              }
+              const curSettings = loadSettings();
               latestSnapshot = {
                 ...latestSnapshot,
                 referenceCost: res.value,
                 usageServiceAvailable: true,
+                revision: (Number(latestSnapshot.revision) || 0) + 1,
                 updatedAt: Date.now()
               };
-              host.storage.writeJson('latest-snapshot.json', latestSnapshot);
+              if (latestSnapshot.cascadeId && sessionCache.has(latestSnapshot.cascadeId)) {
+                const entry = sessionCache.get(latestSnapshot.cascadeId);
+                entry.revision = latestSnapshot.revision;
+                entry.snapshot = latestSnapshot;
+                entry.lastTailFp = computeTailFingerprint(entry.gmRows, entry.steps, curSettings, latestSnapshot.title || '', latestSnapshot.cascadeId, lastUsageCurrencyKey);
+              }
+              void persistSnapshotIfChanged(latestSnapshot).catch(() => {});
               host.state?.set?.('state:context.snapshot@1', latestSnapshot);
             })
             .catch(() => {});
@@ -659,6 +972,9 @@ async function deactivate() {
 module.exports = {
   pickTargetCascadeId,
   buildAlerts,
+  readTranscriptStepTimestampsCached,
+  transcriptStepTsCache,
+  TRANSCRIPT_TS_CACHE_MAX,
   activate,
   deactivate
 };

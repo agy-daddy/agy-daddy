@@ -4,6 +4,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const zhCNLocale = require('../locales/zh-CN.json');
+const enUSLocale = require('../locales/en.json');
 
 const PLUGIN_ID = 'agy-daddy.sidebar';
 const GIT_MUTATE_TIMEOUT_MS = 10_000;
@@ -29,6 +31,35 @@ function isTestMode() {
 
 function isPlainObject(val) {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+}
+
+function normalizeLocaleTag(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  return s.startsWith('en') ? 'en' : 'zh-CN';
+}
+
+function resolveNodeLocale(payload, host) {
+  const extract = (val) => {
+    if (!val) return '';
+    if (typeof val === 'string') return val.trim();
+    const inner = isPlainObject(val.value) ? val.value : val;
+    if (!isPlainObject(inner)) return '';
+    return String(inner.bcp47 || inner.locale || inner.lang || '').trim();
+  };
+  const candidate = extract(payload?.locale)
+    || extract(host?.state?.get?.('state:host.locale@1'))
+    || extract(host?.state?.get?.('state:zh-cn.lang@1'))
+    || 'zh-CN';
+  return normalizeLocaleTag(candidate);
+}
+
+function tNode(locale, key, vars = {}) {
+  const dict = normalizeLocaleTag(locale) === 'en' ? enUSLocale : zhCNLocale;
+  let tpl = dict[key] ?? enUSLocale[key] ?? zhCNLocale[key] ?? key;
+  for (const [k, v] of Object.entries(vars)) {
+    tpl = String(tpl).replace(new RegExp(`\\{${k}\\}`, 'g'), String(v ?? ''));
+  }
+  return tpl;
 }
 
 /**
@@ -57,6 +88,147 @@ function validateSafeGitArg(raw, errorCode = 'INVALID_GIT_ARG') {
     return { ok: false, statusCode: 400, error: errorCode };
   }
   return { ok: true, value };
+}
+
+const WINDOWS_DRIVE_RE = /^[A-Za-z]:[\\/]/;
+const INVALID_PATH_CHARS_RE = /[*?"<>|]/;
+
+function sanitizeBranchSlug(branch) {
+  return String(branch || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function isAbsoluteOrTildePath(raw) {
+  const s = String(raw || '').trim();
+  return s === '~' || s.startsWith('~/') || s.startsWith('~\\') || path.isAbsolute(s) || WINDOWS_DRIVE_RE.test(s);
+}
+
+function validateWorktreeBasePath(rawPath, workspaceOrg) {
+  if (rawPath === undefined || rawPath === null) {
+    return { ok: true, isDefault: true, isRelative: false, normalized: '' };
+  }
+  if (typeof rawPath !== 'string') {
+    return { ok: false, statusCode: 400, error: 'INVALID_WORKTREE_BASE_PATH' };
+  }
+  const trimmed = rawPath.trim();
+  if (!trimmed) {
+    return { ok: true, isDefault: true, isRelative: false, normalized: '' };
+  }
+  if (trimmed.includes('\0') || /[\x00-\x1f\x7f]/.test(trimmed) || trimmed.startsWith('-')) {
+    return { ok: false, statusCode: 400, error: 'INVALID_WORKTREE_BASE_PATH' };
+  }
+  if (INVALID_PATH_CHARS_RE.test(trimmed.replace(/^[A-Za-z]:/, ''))) {
+    return { ok: false, statusCode: 400, error: 'INVALID_WORKTREE_BASE_PATH' };
+  }
+
+  if (isAbsoluteOrTildePath(trimmed)) {
+    const expanded = trimmed === '~'
+      ? os.homedir()
+      : ((trimmed.startsWith('~/') || trimmed.startsWith('~\\')) ? path.join(os.homedir(), trimmed.slice(2)) : trimmed);
+    const resolved = path.resolve(expanded);
+    if (workspaceOrg?.isForbiddenSystemRoot?.(resolved)) {
+      return { ok: false, statusCode: 403, error: 'FORBIDDEN_SYSTEM_ROOT' };
+    }
+    try {
+      if (fs.existsSync(resolved) && !fs.statSync(resolved).isDirectory()) {
+        return { ok: false, statusCode: 400, error: 'WORKTREE_BASE_NOT_DIRECTORY' };
+      }
+    } catch {}
+    return { ok: true, isDefault: false, isRelative: false, normalized: resolved };
+  }
+
+  const normalizedRel = trimmed.replace(/\\/g, '/').replace(/\/{2,}/g, '/').replace(/\/+$/, '');
+  if (!normalizedRel) {
+    return { ok: false, statusCode: 400, error: 'INVALID_WORKTREE_BASE_PATH' };
+  }
+  if (normalizedRel === '.git' || normalizedRel.startsWith('.git/') || normalizedRel.includes('/.git/') || normalizedRel.endsWith('/.git')) {
+    return { ok: false, statusCode: 400, error: 'INVALID_WORKTREE_BASE_PATH' };
+  }
+  return { ok: true, isDefault: false, isRelative: true, normalized: normalizedRel };
+}
+
+function resolveWorktreeTarget({
+  repoRoot,
+  branch = '',
+  customPath = '',
+  configuredBasePath = '',
+  useDefaultPath = false,
+  workspaceOrg
+} = {}) {
+  const cleanRepo = workspaceOrg.canonicalizePath(repoRoot) || workspaceOrg.normalizeLocalPath(repoRoot);
+  if (!cleanRepo) {
+    return { ok: false, statusCode: 400, error: 'INVALID_WORKSPACE_PATH' };
+  }
+  const repoBase = path.basename(cleanRepo) || 'repo';
+  const branchSlug = sanitizeBranchSlug(branch) || 'wt';
+
+  let candidate = '';
+  let resolvedConfiguredBase = '';
+  const rawCustom = typeof customPath === 'string' ? customPath.trim() : '';
+  if (rawCustom) {
+    const pathArg = validateSafeGitArg(rawCustom, 'INVALID_WORKTREE_PATH');
+    if (!pathArg.ok) return pathArg;
+    if (INVALID_PATH_CHARS_RE.test(pathArg.value.replace(/^[A-Za-z]:/, '')) || /[\x00-\x1f\x7f]/.test(pathArg.value)) {
+      return { ok: false, statusCode: 400, error: 'INVALID_WORKTREE_PATH' };
+    }
+    const expanded = pathArg.value === '~'
+      ? os.homedir()
+      : ((pathArg.value.startsWith('~/') || pathArg.value.startsWith('~\\')) ? path.join(os.homedir(), pathArg.value.slice(2)) : pathArg.value);
+    candidate = path.resolve(cleanRepo, expanded);
+  } else {
+    const effectiveBase = useDefaultPath ? '' : String(configuredBasePath || '').trim();
+    if (effectiveBase) {
+      const baseCheck = validateWorktreeBasePath(effectiveBase, workspaceOrg);
+      if (!baseCheck.ok) return baseCheck;
+      resolvedConfiguredBase = baseCheck.isRelative
+        ? path.resolve(cleanRepo, baseCheck.normalized)
+        : baseCheck.normalized;
+      resolvedConfiguredBase = workspaceOrg.canonicalizePath(resolvedConfiguredBase) || resolvedConfiguredBase;
+      if (workspaceOrg.isForbiddenSystemRoot(resolvedConfiguredBase)) {
+        return { ok: false, statusCode: 403, error: 'FORBIDDEN_SYSTEM_ROOT' };
+      }
+      candidate = path.join(resolvedConfiguredBase, `${repoBase}-${branchSlug}`);
+    } else {
+      candidate = path.join(path.dirname(cleanRepo), `${repoBase}-${branchSlug}`);
+    }
+  }
+
+  if (!rawCustom && configuredBasePath && !useDefaultPath && !resolvedConfiguredBase) {
+    const baseCheck = validateWorktreeBasePath(configuredBasePath, workspaceOrg);
+    if (baseCheck.ok && !baseCheck.isDefault) {
+      const baseRaw = baseCheck.isRelative ? path.resolve(cleanRepo, baseCheck.normalized) : baseCheck.normalized;
+      resolvedConfiguredBase = workspaceOrg.canonicalizePath(baseRaw) || baseRaw;
+    }
+  } else if (rawCustom && configuredBasePath && !useDefaultPath) {
+    const baseCheck = validateWorktreeBasePath(configuredBasePath, workspaceOrg);
+    if (baseCheck.ok && !baseCheck.isDefault) {
+      const baseRaw = baseCheck.isRelative ? path.resolve(cleanRepo, baseCheck.normalized) : baseCheck.normalized;
+      resolvedConfiguredBase = workspaceOrg.canonicalizePath(baseRaw) || baseRaw;
+    }
+  }
+
+  if (workspaceOrg.isForbiddenSystemRoot(candidate)) {
+    return { ok: false, statusCode: 403, error: 'FORBIDDEN_SYSTEM_ROOT' };
+  }
+  const targetPath = workspaceOrg.canonicalizePath(candidate) || candidate;
+  if (workspaceOrg.isForbiddenSystemRoot(targetPath)) {
+    return { ok: false, statusCode: 403, error: 'FORBIDDEN_SYSTEM_ROOT' };
+  }
+  if (workspaceOrg.canonicalKey(targetPath) === workspaceOrg.canonicalKey(cleanRepo)) {
+    return { ok: false, statusCode: 400, error: 'INVALID_WORKTREE_PATH' };
+  }
+  const gitDir = path.join(cleanRepo, '.git');
+  if (workspaceOrg.isSameOrInside(targetPath, gitDir)) {
+    return { ok: false, statusCode: 400, error: 'INVALID_WORKTREE_PATH' };
+  }
+
+  return {
+    ok: true,
+    targetPath,
+    resolvedConfiguredBase: resolvedConfiguredBase || null
+  };
 }
 
 function validateSafeRefToken(raw, errorCode = 'INVALID_GIT_BRANCH') {
@@ -224,6 +396,7 @@ async function activate(host) {
     || workspaceOrg.createWorktreeDiscoveryService();
 
   let latestSessions = [];
+  let latestEnrichedSessions = [];
   let cachedHostWindowWorkspace = null;
   const disposers = [];
   const ACTIVITY_STORAGE_KEY = 'sidebar.sessionActivity@1';
@@ -482,6 +655,7 @@ async function activate(host) {
         updatedAt: new Date().toISOString()
       });
     }
+    latestEnrichedSessions = Array.isArray(enriched.sessions) ? enriched.sessions : [];
 
     return {
       ok: true,
@@ -499,6 +673,8 @@ async function activate(host) {
       sessionOrder: enriched.sessionOrder,
       worktreeTombstones: enriched.worktreeTombstones,
       archivedCount: enriched.archivedCount,
+      archivedProjects: enriched.archivedProjects || {},
+      archivedProjectCount: enriched.archivedProjectCount || 0,
       ...(includeArchived ? { archivedSessions: enriched.archivedSessions || {} } : {}),
       defaultSessionPath: enriched.defaultSessionPath,
       pcWebUrl,
@@ -506,26 +682,91 @@ async function activate(host) {
     };
   }
 
-  function buildSessionContainersMap(orderedIds = []) {
+  function buildSessionContainersMap(orderedIds = [], targetContainerId = '') {
     const out = {};
     const knownWts = worktreeDiscovery.getAllKnownWorktrees();
     const persisted = sessionOrgCore.loadPersistedOrg();
     const bindings = persisted.sessionWorktreeBindings || {};
+    const projOverrides = persisted.sessionProjectOverrides || {};
     const byId = new Map(latestSessions.map((s) => [s.cascadeId, s]));
+    const enrichedById = new Map(latestEnrichedSessions.map((s) => [s.cascadeId, s]));
+    const targetCid = String(targetContainerId || '').trim();
 
-    for (const sid of orderedIds) {
-      const b = bindings[sid];
-      if (b?.worktreeId) {
-        out[sid] = b.worktreeId;
-        continue;
-      }
-      const s = byId.get(sid);
-      const rawWs = s?.workspaceUri || s?.workspaces?.[0]?.workspaceFolderAbsoluteUri || '';
-      if (rawWs && knownWts.length > 0) {
-        const hit = workspaceOrg.matchWorktreeByLongestPrefix(rawWs, knownWts);
-        if (hit?.worktreeId) {
-          out[sid] = hit.worktreeId;
+    if (!targetCid || targetCid.startsWith('wt_')) {
+      for (const sid of orderedIds) {
+        const b = bindings[sid];
+        if (b?.worktreeId) {
+          out[sid] = b.worktreeId;
+          continue;
         }
+        const s = byId.get(sid);
+        const rawWs = s?.workspaceUri || s?.workspaces?.[0]?.workspaceFolderAbsoluteUri || '';
+        if (rawWs && knownWts.length > 0) {
+          const hit = workspaceOrg.matchWorktreeByLongestPrefix(rawWs, knownWts);
+          if (hit?.worktreeId) {
+            out[sid] = hit.worktreeId;
+          }
+        }
+      }
+      return out;
+    }
+
+    const resolveSessionOwner = (sid) => {
+      const es = enrichedById.get(sid);
+      const rs = byId.get(sid);
+      const rawWs = es?.workspaceUri || rs?.workspaceUri || rs?.workspaces?.[0]?.workspaceFolderAbsoluteUri || '';
+      const rawProjectId = es?.projectId || projOverrides[sid] || null;
+      let canonicalProjId = null;
+      if (rawProjectId) {
+        const foundProj = (persisted.projects || []).find(
+          (p) => p.id === rawProjectId || (Array.isArray(p.aliases) && p.aliases.includes(rawProjectId))
+        );
+        canonicalProjId = foundProj ? foundProj.id : rawProjectId;
+      } else if (rawWs) {
+        const key = workspaceOrg.canonicalKey(rawWs);
+        const foundProj = (persisted.projects || []).find(
+          (p) => p.rootPath && workspaceOrg.canonicalKey(p.rootPath) === key
+        );
+        if (foundProj) canonicalProjId = foundProj.id;
+      }
+      let wtId = bindings[sid]?.worktreeId || es?.worktreeId || '';
+      if (!wtId && rawWs && knownWts.length > 0) {
+        const hit = workspaceOrg.matchWorktreeByLongestPrefix(rawWs, knownWts);
+        if (hit?.worktreeId) wtId = hit.worktreeId;
+      }
+      return {
+        projectId: canonicalProjId || '__standalone__',
+        worktreeId: wtId || ''
+      };
+    };
+
+    if (targetCid === '__standalone__') {
+      for (const sid of orderedIds) {
+        const owner = resolveSessionOwner(sid);
+        out[sid] = owner.projectId || '__standalone__';
+      }
+      return out;
+    }
+
+    const targetProj = (persisted.projects || []).find(
+      (p) => p.id === targetCid || (Array.isArray(p.aliases) && p.aliases.includes(targetCid))
+    );
+    const resolvedTargetProjId = targetProj ? targetProj.id : targetCid;
+    const owners = orderedIds.map((sid) => ({ sid, ...resolveSessionOwner(sid) }));
+    const distinctTargetWts = new Set(
+      owners
+        .filter((o) => o.projectId === resolvedTargetProjId && o.worktreeId)
+        .map((o) => o.worktreeId)
+    );
+    const hasMixedWorktrees = distinctTargetWts.size > 1;
+
+    for (const { sid, projectId, worktreeId } of owners) {
+      if (projectId !== resolvedTargetProjId) {
+        out[sid] = projectId;
+      } else if (hasMixedWorktrees && worktreeId) {
+        out[sid] = worktreeId;
+      } else {
+        out[sid] = resolvedTargetProjId;
       }
     }
     return out;
@@ -700,27 +941,76 @@ async function activate(host) {
       cleanBranch = brCheck.value;
     }
 
-    const pathArg = validateSafeGitArg(body.path, 'INVALID_WORKTREE_PATH');
-    if (!pathArg.ok) return pathArg;
+    const configuredBasePath = typeof body.basePath === 'string'
+      ? body.basePath
+      : String(host?.settings?.get?.()?.worktreeBasePath || '');
+    const useDefaultPath = Boolean(body.useDefaultPath);
 
-    const expanded = pathArg.value.startsWith('~/') ? path.join(os.homedir(), pathArg.value.slice(2)) : pathArg.value;
-    const candidate = path.resolve(repoRoot, expanded);
-    if (workspaceOrg.isForbiddenSystemRoot(candidate)) {
-      return { ok: false, statusCode: 403, error: 'FORBIDDEN_SYSTEM_ROOT' };
-    }
-    const targetPath = workspaceOrg.canonicalizePath(candidate) || candidate;
-    if (workspaceOrg.isForbiddenSystemRoot(targetPath)) {
-      return { ok: false, statusCode: 403, error: 'FORBIDDEN_SYSTEM_ROOT' };
+    let targetPath = '';
+    let resolvedConfiguredBase = null;
+    if (action === 'add') {
+      const resolved = resolveWorktreeTarget({
+        repoRoot,
+        branch: cleanBranch,
+        customPath: typeof body.path === 'string' ? body.path : '',
+        configuredBasePath,
+        useDefaultPath,
+        workspaceOrg
+      });
+      if (!resolved.ok) return resolved;
+      targetPath = resolved.targetPath;
+      resolvedConfiguredBase = resolved.resolvedConfiguredBase;
+      try {
+        if (fs.existsSync(targetPath)) {
+          const st = fs.statSync(targetPath);
+          if (!st.isDirectory()) {
+            return { ok: false, statusCode: 400, error: 'INVALID_WORKTREE_PATH' };
+          }
+          if (fs.readdirSync(targetPath).length > 0) {
+            return { ok: false, statusCode: 409, error: 'WORKTREE_TARGET_NOT_EMPTY' };
+          }
+        }
+      } catch {}
+    } else {
+      const pathArg = validateSafeGitArg(body.path, 'INVALID_WORKTREE_PATH');
+      if (!pathArg.ok) return pathArg;
+
+      const expanded = pathArg.value.startsWith('~/') ? path.join(os.homedir(), pathArg.value.slice(2)) : pathArg.value;
+      const candidate = path.resolve(repoRoot, expanded);
+      if (workspaceOrg.isForbiddenSystemRoot(candidate)) {
+        return { ok: false, statusCode: 403, error: 'FORBIDDEN_SYSTEM_ROOT' };
+      }
+      targetPath = workspaceOrg.canonicalizePath(candidate) || candidate;
+      if (workspaceOrg.isForbiddenSystemRoot(targetPath)) {
+        return { ok: false, statusCode: 403, error: 'FORBIDDEN_SYSTEM_ROOT' };
+      }
     }
 
     const allowedRoots = collectAllowedRoots(sessionOrgCore.loadPersistedOrg(), latestSessions);
     const insideAllowed = allowedRoots.some((r) => workspaceOrg.isSameOrInside(targetPath, r));
+    const insideConfiguredBase = Boolean(
+      resolvedConfiguredBase
+      && workspaceOrg.isSameOrInside(targetPath, resolvedConfiguredBase)
+      && workspaceOrg.canonicalKey(targetPath) !== workspaceOrg.canonicalKey(resolvedConfiguredBase)
+    );
 
     let gitArgs;
     if (action === 'add') {
       const safeSibling = workspaceOrg.isSafeSiblingWorktreeTarget(repoRoot, targetPath, { branch: cleanBranch });
-      if (!insideAllowed && !safeSibling) {
+      if (!insideAllowed && !safeSibling && !insideConfiguredBase) {
         return { ok: false, statusCode: 403, error: 'PATH_OUTSIDE_WORKSPACE' };
+      }
+      if (insideConfiguredBase) {
+        try {
+          fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+        } catch (err) {
+          return {
+            ok: false,
+            statusCode: 400,
+            error: 'INVALID_WORKTREE_PATH',
+            message: err?.message || String(err)
+          };
+        }
       }
       gitArgs = ['worktree', 'add'];
       if (body.createBranch) {
@@ -857,17 +1147,90 @@ async function activate(host) {
     return { ok: true, revealed: true, path: canon };
   }
 
+  async function handleProjectMutate(body = {}) {
+    if (!isPlainObject(body)) {
+      return { ok: false, statusCode: 400, error: 'INVALID_PROJECT_BODY' };
+    }
+    const action = String(body.action || 'update').trim().toLowerCase();
+    if (action !== 'create') {
+      return sessionOrgCore.mutateProject(body);
+    }
+
+    const rawRoot = typeof body.rootPath === 'string' ? body.rootPath.trim() : '';
+    if (!rawRoot || rawRoot.includes('\0') || /[\x00-\x1f\x7f]/.test(rawRoot)) {
+      return { ok: false, statusCode: 400, error: 'INVALID_PATH' };
+    }
+    if (!isAbsoluteOrTildePath(rawRoot)) {
+      return { ok: false, statusCode: 400, error: 'INVALID_PATH' };
+    }
+    const normRoot = workspaceOrg.normalizeLocalPath(rawRoot);
+    if (!normRoot) {
+      return { ok: false, statusCode: 400, error: 'INVALID_PATH' };
+    }
+    if (workspaceOrg.isForbiddenSystemRoot(normRoot)) {
+      return { ok: false, statusCode: 403, error: 'FORBIDDEN_SYSTEM_ROOT' };
+    }
+
+    if (body.createDir === true) {
+      const ancestor = workspaceOrg.findDeepestExistingAncestor(normRoot);
+      const realAncestor = workspaceOrg.safeRealpath(ancestor);
+      if (!realAncestor || workspaceOrg.isForbiddenSystemRoot(realAncestor)) {
+        return { ok: false, statusCode: 403, error: 'FORBIDDEN_SYSTEM_ROOT' };
+      }
+      try {
+        fs.mkdirSync(normRoot, { recursive: true });
+      } catch (err) {
+        return {
+          ok: false,
+          statusCode: 400,
+          error: 'CREATE_DIR_FAILED',
+          message: err?.message || 'CREATE_DIR_FAILED'
+        };
+      }
+    }
+
+    const realRoot = workspaceOrg.safeRealpath(normRoot);
+    if (!realRoot) {
+      return { ok: false, statusCode: 404, error: 'ROOT_NOT_FOUND' };
+    }
+    if (workspaceOrg.isForbiddenSystemRoot(realRoot)) {
+      return { ok: false, statusCode: 403, error: 'FORBIDDEN_SYSTEM_ROOT' };
+    }
+    let st;
+    try {
+      st = fs.statSync(realRoot);
+    } catch {
+      return { ok: false, statusCode: 404, error: 'ROOT_NOT_FOUND' };
+    }
+    if (!st.isDirectory()) {
+      return { ok: false, statusCode: 400, error: 'ROOT_NOT_DIRECTORY' };
+    }
+
+    const res = sessionOrgCore.mutateProject({
+      ...body,
+      action: 'create',
+      rootPath: realRoot,
+      workspaceUri: workspaceOrg.pathToFileUri(realRoot) || ''
+    });
+    if (res?.ok && worktreeDiscovery?.warmRoots) {
+      try {
+        await worktreeDiscovery.warmRoots([realRoot], { refresh: true, softTimeoutMs: 400 });
+      } catch {}
+    }
+    return res;
+  }
+
   // Register §6.2 Bridge routes
   if (host?.bridge?.registerRoute) {
     disposers.push(host.bridge.registerRoute('/bootstrap', (body) => buildBootstrapPayload(body)));
     disposers.push(host.bridge.registerRoute('/org/group', (body) => sessionOrgCore.mutateGroup(body)));
-    disposers.push(host.bridge.registerRoute('/org/project', (body) => sessionOrgCore.mutateProject(body)));
+    disposers.push(host.bridge.registerRoute('/org/project', (body) => handleProjectMutate(body)));
     disposers.push(host.bridge.registerRoute('/org/collapse', (body) => sessionOrgCore.setNodeCollapsed(body)));
     disposers.push(host.bridge.registerRoute('/org/pin', (body) => sessionOrgCore.togglePin(body)));
     disposers.push(host.bridge.registerRoute('/org/reorder', (body) => {
       const payload = isPlainObject(body) ? { ...body } : {};
       if (payload.targetType === 'session' && payload.containerId !== '__pinned__' && !payload.sessionContainers) {
-        payload.sessionContainers = buildSessionContainersMap(payload.orderedIds || []);
+        payload.sessionContainers = buildSessionContainersMap(payload.orderedIds || [], payload.containerId || '');
       }
       return sessionOrgCore.reorderOrg(payload);
     }));
@@ -933,6 +1296,42 @@ async function activate(host) {
       host.events?.emit?.('sidebar:open-create-group@1', {});
       return { ok: true, prompted: true };
     }));
+
+    disposers.push(host.commands.register('sidebar.validate-worktree-path', async (payload = {}) => {
+      const locale = resolveNodeLocale(payload, host);
+      const values = isPlainObject(payload?.values) ? payload.values : {};
+      const rawVal = payload?.value !== undefined
+        ? payload.value
+        : (values.worktreeBasePath !== undefined ? values.worktreeBasePath : (host?.settings?.get?.()?.worktreeBasePath ?? ''));
+      const res = validateWorktreeBasePath(rawVal, workspaceOrg);
+      if (!res.ok) {
+        const keyMap = {
+          FORBIDDEN_SYSTEM_ROOT: 'probe.worktreePathForbiddenRoot',
+          WORKTREE_BASE_NOT_DIRECTORY: 'probe.worktreePathNotDirectory',
+          INVALID_WORKTREE_BASE_PATH: 'probe.worktreePathInvalidFormat'
+        };
+        return {
+          found: false,
+          error: res.error,
+          title: tNode(locale, 'probe.worktreePathInvalidTitle'),
+          message: tNode(locale, keyMap[res.error] || 'probe.worktreePathValidateFailed')
+        };
+      }
+      if (res.isDefault) {
+        return {
+          found: true,
+          path: '',
+          message: tNode(locale, 'probe.worktreePathDefault')
+        };
+      }
+      return {
+        found: true,
+        path: res.normalized,
+        message: res.isRelative
+          ? tNode(locale, 'probe.worktreePathRelativeOk', { path: res.normalized })
+          : tNode(locale, 'probe.worktreePathAbsoluteOk', { path: res.normalized })
+      };
+    }));
   }
 
   if (host?.services?.provide) {
@@ -971,5 +1370,7 @@ module.exports = {
   resolveWorkspaceOrg,
   normalizeSessionSummary,
   validateSafeGitArg,
-  validateSafeRefToken
+  validateSafeRefToken,
+  validateWorktreeBasePath,
+  resolveWorktreeTarget
 };

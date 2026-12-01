@@ -86,6 +86,13 @@
           "zh-CN": "新建侧边栏项目分组",
           "en": "Create Sidebar Project Group"
         }
+      },
+      {
+        "id": "sidebar.validate-worktree-path",
+        "title": {
+          "zh-CN": "校验新建 Worktree 路径配置",
+          "en": "Validate Worktree Base Path"
+        }
       }
     ],
     "locales": "./locales"

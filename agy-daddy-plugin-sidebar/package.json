@@ -1,6 +1,6 @@
 {
   "name": "@agy-daddy/plugin-sidebar",
-  "version": "1.1.8",
+  "version": "1.2.0",
   "description": "Zero-patch Antigravity Desktop sidebar organizer with project groups, drag-and-drop sorting, Git multi-worktree subgroups, and session workspace sandboxing",
   "license": "MIT",
   "repository": {

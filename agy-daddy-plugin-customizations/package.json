@@ -1,6 +1,6 @@
 {
   "name": "@agy-daddy/plugin-customizations",
-  "version": "1.1.8",
+  "version": "1.2.0",
   "description": "Zero-patch Antigravity Customizations Center Pro plugin: in-place native /customizations replacement or standalone full page, 20K token budget telemetry, global & workspace .agents/ asset management, and MCP Smart Lazy / Force Eager policy with rollback.",
   "license": "MIT",
   "repository": {

@@ -810,3 +810,57 @@ test('node.js 403/429 立即止损（不调 GetUserStatus）、指数退避、�
     await deactivate();
   }
 });
+
+test('P2-4: plugin-quota 快照核心字段未变化时跳过 latest-snapshot.json 落盘，且优先使用 writeJsonAsync', async () => {
+  const { activate, deactivate } = require('../src/node');
+  let remaining = 0.72;
+  let asyncWrites = 0;
+  let syncWrites = 0;
+  let quotaSvc = null;
+  const fixedNow = Date.parse('2026-11-25T10:00:00Z');
+  const fixedReset = '2026-11-25T13:00:00Z';
+
+  const mockHost = {
+    settings: { get: () => ({}), onChange: () => () => {} },
+    storage: {
+      writeJson() { syncWrites += 1; return { ok: true }; },
+      async writeJsonAsync() { asyncWrites += 1; return { ok: true }; }
+    },
+    state: { set() {} },
+    services: {
+      provide(_name, methods) { quotaSvc = methods; return () => {}; },
+      async call() { return { ok: false }; }
+    },
+    bridge: { async registerRoute() { return () => {}; } },
+    rpc: {
+      async call(method) {
+        if (method === 'RetrieveUserQuotaSummary') {
+          return {
+            groups: [
+              { groupId: 'gemini_main', displayName: 'Gemini', buckets: [{ window: '5h', remainingFraction: remaining, resetTime: fixedReset }] }
+            ]
+          };
+        }
+        return { userStatus: { cascadeModelConfigData: { clientModelConfigs: [] } } };
+      }
+    }
+  };
+
+  await activate(mockHost);
+  try {
+    await quotaSvc.refresh({ nowMs: fixedNow });
+    assert.equal(asyncWrites, 1);
+    assert.equal(syncWrites, 0);
+
+    // 仅 updatedAt/nowMs 微变、额度核心字段完全未变化 -> 跳过落盘
+    await quotaSvc.refresh({ nowMs: fixedNow + 5000 });
+    assert.equal(asyncWrites, 1, 'Expected unchanged quota snapshot to skip disk write');
+
+    // 额度变化 -> 触发落盘
+    remaining = 0.65;
+    await quotaSvc.refresh({ nowMs: fixedNow + 10000 });
+    assert.equal(asyncWrites, 2, 'Expected changed quota snapshot to persist');
+  } finally {
+    await deactivate();
+  }
+});

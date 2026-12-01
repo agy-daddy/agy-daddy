@@ -184,6 +184,9 @@ async function mount(ctx) {
   let activeLocale = 'zh-CN';
   let latestSummary = null;
   let latestHeatmapSvg = '';
+  let knownSummaryRevision = null;
+  let knownHeatmapRevision = null;
+  let popoverOpen = false;
   let activePeriod = settings.activePeriod || 'allTime';
   let unitNode = null;
   let panelNode = null;
@@ -348,7 +351,7 @@ async function mount(ctx) {
     refreshIcon.innerHTML = '<svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
     refreshBtn.appendChild(refreshIcon);
     refreshBtn.appendChild(buildEl(docRef, 'span', '', '刷新'));
-    refreshBtn.addEventListener('click', () => { void refresh(); });
+    refreshBtn.addEventListener('click', () => { void refresh({ includeHeatmap: true }); });
     toolbar.appendChild(refreshBtn);
     panelNode.appendChild(toolbar);
 
@@ -497,16 +500,46 @@ async function mount(ctx) {
     }
   }
 
-  async function refresh() {
+  async function refresh({ includeHeatmap = false } = {}) {
     try {
-      const [sum, hm] = await Promise.all([
-        ctx.bridge.post('/summary', {}),
-        ctx.bridge.post('/heatmap-svg', {}).catch(() => null)
-      ]);
-      latestSummary = sum;
-      latestHeatmapSvg = hm?.svg || '';
-      await renderUnit();
-      renderPanel();
+      const sumReq = knownSummaryRevision !== null ? { knownRevision: knownSummaryRevision } : {};
+      const requests = [ctx.bridge.post('/summary', sumReq)];
+      if (includeHeatmap) {
+        const hmReq = knownHeatmapRevision !== null ? { knownRevision: knownHeatmapRevision } : {};
+        requests.push(ctx.bridge.post('/heatmap-svg', hmReq).catch(() => null));
+      }
+      const [sum, hm] = await Promise.all(requests);
+      let changed = false;
+      if (sum && typeof sum === 'object') {
+        if (sum.unchanged === true) {
+          if (sum.revision !== undefined && sum.revision !== null) {
+            knownSummaryRevision = sum.revision;
+          }
+        } else {
+          latestSummary = sum;
+          if (sum.revision !== undefined && sum.revision !== null) {
+            knownSummaryRevision = sum.revision;
+          }
+          changed = true;
+        }
+      }
+      if (includeHeatmap && hm && typeof hm === 'object') {
+        if (hm.unchanged === true) {
+          if (hm.revision !== undefined && hm.revision !== null) {
+            knownHeatmapRevision = hm.revision;
+          }
+        } else if (typeof hm.svg === 'string') {
+          latestHeatmapSvg = hm.svg;
+          if (hm.revision !== undefined && hm.revision !== null) {
+            knownHeatmapRevision = hm.revision;
+          }
+          changed = true;
+        }
+      }
+      if (changed || !latestSummary) {
+        await renderUnit();
+        renderPanel();
+      }
     } catch {}
   }
 
@@ -518,6 +551,29 @@ async function mount(ctx) {
       renderPanel();
     }
   };
+
+  const stopSummaryStateSub = typeof ctx.state?.subscribe === 'function'
+    ? ctx.state.subscribe('state:usage.summary@1', (val) => {
+        if (!val || typeof val !== 'object') return;
+        latestSummary = val;
+        if (val.revision !== undefined && val.revision !== null) {
+          knownSummaryRevision = val.revision;
+        }
+        void renderUnit();
+        renderPanel();
+      })
+    : () => {};
+
+  let lastContextSnapKey = '';
+  const stopContextSnapSub = typeof ctx.state?.subscribe === 'function'
+    ? ctx.state.subscribe('state:context.snapshot@1', (val) => {
+        if (!val || typeof val !== 'object' || !val.hasSession) return;
+        const key = `${val.cascadeId || ''}:${val.sessionUsage?.callsCount ?? ''}:${val.used ?? ''}`;
+        if (key === lastContextSnapKey) return;
+        lastContextSnapKey = key;
+        void refresh({ includeHeatmap: popoverOpen });
+      })
+    : () => {};
 
   const stopHostLocaleSub = typeof ctx.state?.subscribe === 'function'
     ? ctx.state.subscribe('state:host.locale@1', updateLocaleFromState)
@@ -536,9 +592,10 @@ async function mount(ctx) {
       renderPanel();
     },
     onToggle(open) {
-      if (open) {
+      popoverOpen = Boolean(open);
+      if (popoverOpen) {
         renderPanel();
-        void refresh();
+        void refresh({ includeHeatmap: true });
       }
     }
   });
@@ -576,18 +633,16 @@ async function mount(ctx) {
         void renderUnit();
         renderPanel();
         if (keys.length === 0 || keys.some((k) => refreshKeys.has(k))) {
-          void refresh();
+          void refresh({ includeHeatmap: popoverOpen });
         }
       })
     : () => {};
 
-  await refresh();
-  const stopPoll = ctx.schedule.every(10000, () => {
-    void refresh();
-  });
+  await refresh({ includeHeatmap: false });
 
   disposers.push(
-    stopPoll,
+    stopSummaryStateSub,
+    stopContextSnapSub,
     stopSettingsSub,
     stopHostLocaleSub,
     stopZhLangSub,

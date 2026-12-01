@@ -1418,3 +1418,197 @@ test('currentCycle 跨插件 L1-L3b 联动、MCP readUsageSummary 与前端面�
     await harness.cleanup();
   }
 });
+
+test('P0-4: runHistoryBackfill 批量回填仅落盘 1 次（使用 compact JSON + writeJsonAsync），且 deactivate 冲刷待写账本', async () => {
+  const tmpConvDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-bf-batch-'));
+  const tmpEmptyCliDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-bf-empty-cli-'));
+  const tmpBrainDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-bf-brain-'));
+  try {
+    for (let i = 0; i < 6; i++) {
+      fs.writeFileSync(path.join(tmpConvDir, `conv-batch-${i}.pb`), '');
+    }
+    const trDir = path.join(tmpBrainDir, 'cli-batch-1', '.system_generated', 'logs');
+    fs.mkdirSync(trDir, { recursive: true });
+    fs.writeFileSync(path.join(trDir, 'transcript.jsonl'), JSON.stringify({
+      step_index: 0,
+      model: 'claude-opus-5-5',
+      created_at: '2026-11-24T09:00:00Z',
+      input_tokens: 10000,
+      output_tokens: 500
+    }));
+
+    const ledgerWrites = [];
+    const cursorWrites = [];
+    const memFiles = new Map();
+    const mockStorage = {
+      readJson(name, fallback) {
+        return { ok: true, data: memFiles.has(name) ? memFiles.get(name) : fallback, corrupted: false };
+      },
+      writeJson(name, data, opts) {
+        memFiles.set(name, JSON.parse(JSON.stringify(data)));
+        if (name === 'token-pricing-ledger.json') ledgerWrites.push({ mode: 'sync', opts, count: Object.keys(data.calls || {}).length });
+        if (name === 'history-backfill-cursor.json') cursorWrites.push({ mode: 'sync' });
+        return { ok: true };
+      },
+      async writeJsonAsync(name, data, opts) {
+        memFiles.set(name, JSON.parse(JSON.stringify(data)));
+        if (name === 'token-pricing-ledger.json') ledgerWrites.push({ mode: 'async', opts, count: Object.keys(data.calls || {}).length });
+        if (name === 'history-backfill-cursor.json') cursorWrites.push({ mode: 'async' });
+        return { ok: true };
+      }
+    };
+
+    const lm = new LedgerManager(mockStorage);
+    lm.load();
+
+    const mockRpc = {
+      async call(method, body) {
+        if (method === 'GetAllCascadeTrajectories') return { trajectorySummaries: {} };
+        if (method === 'GetCascadeTrajectoryGeneratorMetadata') {
+          return {
+            generatorMetadata: [{
+              stepIndices: [0],
+              chatModel: {
+                model: 'gemini-4-hydrogen',
+                chatStartMetadata: { createdAt: '2026-11-24T08:00:00Z' },
+                usage: { responseId: `resp-${body.cascadeId}`, inputTokens: 20000, outputTokens: 1000 }
+              }
+            }]
+          };
+        }
+        return {};
+      }
+    };
+
+    const res = await runHistoryBackfill({
+      rpc: mockRpc,
+      ledger: lm,
+      storage: mockStorage,
+      conversationsDirs: [tmpConvDir],
+      cliConversationsDirs: [tmpEmptyCliDir],
+      ideBrainDirs: [],
+      cliBrainDirs: [tmpBrainDir],
+      skipDiskScan: false,
+      concurrency: 3
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.scannedConversations, 6);
+    assert.equal(res.scannedTranscripts, 1);
+    assert.equal(res.importedCalls, 7);
+    // 6 个会话 + 1 个 transcript 全部合并为末尾 1 次落盘！
+    assert.equal(ledgerWrites.length, 1, `Expected 1 ledger write, got ${ledgerWrites.length}`);
+    assert.equal(ledgerWrites[0].mode, 'async');
+    assert.deepEqual(ledgerWrites[0].opts, { indent: 0, skipVerify: true });
+    assert.equal(ledgerWrites[0].count, 7);
+    assert.equal(lm.dirty, false);
+    assert.equal(cursorWrites.length, 1);
+    assert.equal(cursorWrites[0].mode, 'async');
+
+    // 验证 debounced telemetry 写入后，deactivate 立即冲刷脏账本
+    const { activate, deactivate } = require('../src/node');
+    let telemetryHandler = null;
+    const nodeWrites = [];
+    const nodeStorage = {
+      readJson(_name, fallback) { return { ok: true, data: fallback, corrupted: false }; },
+      writeJson(name, data, opts) { nodeWrites.push({ name, mode: 'sync', opts, calls: Object.keys(data?.calls || {}).length }); return { ok: true }; },
+      async writeJsonAsync(name, data, opts) { nodeWrites.push({ name, mode: 'async', opts, calls: Object.keys(data?.calls || {}).length }); return { ok: true }; }
+    };
+    const mockHost = {
+      settings: { get: () => ({}), onChange: () => () => {} },
+      storage: nodeStorage,
+      state: { set() {}, get: () => null, subscribe: () => () => {} },
+      events: { async on(_evt, fn) { telemetryHandler = fn; return () => {}; } },
+      services: { provide: () => () => {}, async call() { return { ok: false }; } },
+      bridge: { async registerRoute() { return () => {}; } },
+      rpc: { async call() { return {}; } }
+    };
+    await activate(mockHost);
+    telemetryHandler({ calls: [{ callId: 'live-flush-1', model: 'gemini-4-hydrogen', inputTokens: 1000, outputTokens: 100, timestamp: Date.now() }] });
+    // 防抖期间尚未同步落盘
+    assert.equal(nodeWrites.filter((w) => w.name === 'token-pricing-ledger.json').length, 0);
+    await deactivate();
+    // deactivate 冲刷 1 次异步落盘
+    const flushed = nodeWrites.filter((w) => w.name === 'token-pricing-ledger.json');
+    assert.equal(flushed.length, 1);
+    assert.equal(flushed[0].mode, 'async');
+    assert.equal(flushed[0].calls, 1);
+  } finally {
+    fs.rmSync(tmpConvDir, { recursive: true, force: true });
+    fs.rmSync(tmpEmptyCliDir, { recursive: true, force: true });
+    fs.rmSync(tmpBrainDir, { recursive: true, force: true });
+  }
+});
+
+test('P0-4: /summary 与 /heatmap-svg 支持 revision 缓存命中，且弹窗关闭期间零 /heatmap-svg 请求并由 state:usage.summary@1 推送顶栏', async () => {
+  const harness = createMockHostHarness({
+    onRpc: (method) => {
+      if (method === 'GetUserStatus') {
+        return { userStatus: { userTier: { id: 'g1-pro-tier', name: 'Google AI Pro' } } };
+      }
+      return {};
+    }
+  });
+  try {
+    const { port, hostToken } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port, hostToken });
+
+    // 拦截 bridge 路由请求计数
+    const routeHits = { summary: 0, heatmapSvg: 0 };
+    const origRegister = harness.bridge.registerPluginRoute.bind(harness.bridge);
+    harness.bridge.registerPluginRoute = (pluginId, routePath, handler) => {
+      return origRegister(pluginId, routePath, async (body, meta) => {
+        if (pluginId === 'agy-daddy.usage' && routePath === '/summary') routeHits.summary += 1;
+        if (pluginId === 'agy-daddy.usage' && routePath === '/heatmap-svg') routeHits.heatmapSvg += 1;
+        return await handler(body, meta);
+      });
+    };
+
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    // 1. 弹窗未打开时，初始化不得请求 /heatmap-svg
+    assert.equal(routeHits.heatmapSvg, 0, `Expected 0 /heatmap-svg calls while popover is closed, got ${routeHits.heatmapSvg}`);
+    assert.ok(routeHits.summary >= 1);
+
+    // 2. 验证 /summary 与 /heatmap-svg 的 revision 缓存命中（knownRevision -> unchanged: true）
+    const usageSvc = harness.bus.getServiceProxy('usage');
+    const sum1 = await usageSvc.getSummary();
+    assert.ok(Number.isInteger(sum1.revision) && sum1.revision >= 1);
+    const sum2 = await usageSvc.getSummary({ knownRevision: sum1.revision });
+    assert.deepEqual(sum2, { ok: true, unchanged: true, revision: sum1.revision });
+
+    const hm1 = await usageSvc.getHeatmapSvg();
+    assert.ok(Number.isInteger(hm1.revision) && hm1.revision >= 1);
+    assert.match(hm1.svg, /<svg[^>]*data-weeks="52"/);
+    const hm2 = await usageSvc.getHeatmapSvg({ knownRevision: hm1.revision });
+    assert.deepEqual(hm2, { ok: true, unchanged: true, revision: hm1.revision });
+
+    // 3. 新增账本记录更新 Node 态 state:usage.summary@1，并通过 renderer state:usage.summary@1 推送更新顶栏（零 /heatmap-svg 请求）
+    const shadowRoot = harness.mockDoc.getElementById('agy-daddy-host').shadowRoot;
+    const usageBtn = shadowRoot.querySelector('#agy-topbar-slots').children.find((c) => c.id === 'agy-unit-agy-daddy.usage-tokens');
+    await usageSvc.recordCalls([
+      { callId: 'push-1', model: 'gemini-4-hydrogen', inputTokens: 1500000, outputTokens: 0, timestamp: Date.now() }
+    ]);
+    const pushedState = harness.bus.getState('state:usage.summary@1')?.value;
+    assert.equal(pushedState?.geminiTokens, 1500000);
+    harness.rendererHost.setStickyState('state:usage.summary@1', pushedState);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.match(usageBtn.textContent, /G:1\.5M/);
+    assert.equal(routeHits.heatmapSvg, 0, 'Closed popover must still not fetch /heatmap-svg on state push');
+
+    // 4. 新记录后 revision 递增，旧 knownRevision 返回完整新快照
+    const sum3 = await usageSvc.getSummary({ knownRevision: sum1.revision });
+    assert.equal(sum3.unchanged, undefined);
+    assert.ok(sum3.revision > sum1.revision);
+    assert.equal(sum3.geminiTokens, 1500000);
+
+    // 5. 点击顶栏打开弹窗 -> 按需拉取 /heatmap-svg
+    usageBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(routeHits.heatmapSvg, 1, 'Opening popover should fetch /heatmap-svg once');
+
+    await harness.unloadPlugin('agy-daddy.usage');
+    harness.assertCleanDispose('agy-daddy.usage');
+  } finally {
+    await harness.cleanup();
+  }
+});

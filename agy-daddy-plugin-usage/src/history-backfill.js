@@ -365,7 +365,7 @@ function scanTranscriptBackfill({ brainEntries = [], ledger, cursor, shouldAbort
     }
 
     if (parsedCalls.length > 0 && ledger && typeof ledger.recordCalls === 'function') {
-      const recRes = ledger.recordCalls(parsedCalls);
+      const recRes = ledger.recordCalls(parsedCalls, { deferPersist: true });
       if (recRes?.ok) {
         importedCalls += (recRes.added || 0);
       }
@@ -673,7 +673,7 @@ async function runHistoryBackfill({
       }
 
       if (parsedCalls.length > 0 && ledger && typeof ledger.recordCalls === 'function') {
-        const recRes = ledger.recordCalls(parsedCalls);
+        const recRes = ledger.recordCalls(parsedCalls, { deferPersist: true });
         if (recRes?.ok) {
           importedCalls += (recRes.added || 0);
         }
@@ -686,6 +686,14 @@ async function runHistoryBackfill({
       };
       cursorDirty = true;
       scannedConversations++;
+
+      if (scannedConversations > 0 && scannedConversations % 50 === 0 && nextIdx < toScan.length && ledger?.dirty) {
+        if (typeof ledger.flushAsync === 'function') {
+          await ledger.flushAsync();
+        } else if (typeof ledger.flush === 'function') {
+          ledger.flush();
+        }
+      }
     }
   };
 
@@ -705,8 +713,20 @@ async function runHistoryBackfill({
     if (tRes.cursorDirty) cursorDirty = true;
   }
 
-  if (cursorDirty && storage && typeof storage.writeJson === 'function') {
-    storage.writeJson('history-backfill-cursor.json', cursor);
+  if ((importedCalls > 0 || scannedConversations > 0 || scannedTranscripts > 0) && ledger?.dirty) {
+    if (typeof ledger.flushAsync === 'function') {
+      await ledger.flushAsync();
+    } else if (typeof ledger.flush === 'function') {
+      ledger.flush();
+    }
+  }
+
+  if (cursorDirty && storage) {
+    if (typeof storage.writeJsonAsync === 'function') {
+      await storage.writeJsonAsync('history-backfill-cursor.json', cursor);
+    } else if (typeof storage.writeJson === 'function') {
+      storage.writeJson('history-backfill-cursor.json', cursor);
+    }
   }
 
   const allCalls = ledger && typeof ledger.getAllCalls === 'function' ? ledger.getAllCalls() : [];

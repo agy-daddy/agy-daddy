@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "id": "agy-daddy.customizations",
+  "publisher": "agy-daddy",
+  "version": "1.1.8",
+  "license": "MIT",
+  "displayName": {
+    "zh-CN": "自定义项增强中心",
+    "en": "Customizations Center Pro"
+  },
+  "description": {
+    "zh-CN": "支持原地替换原生自定义项页面或打开独立完整功能页：统一管理全局与工作区 .agents/ 下的 Skills、Rules、Hooks、MCP 与插件，提供 20,000 Token 预算监控与 MCP Smart Lazy / Force Eager 策略改写与回滚",
+    "en": "In-place replacement for native Customizations or standalone full-page center: manage global & workspace .agents/ Skills, Rules, Hooks, MCP servers, and Plugins with 20,000 token budget telemetry and MCP Smart Lazy / Force Eager policy & rollback"
+  },
+  "engines": {
+    "agyDaddy": "^1.0.0",
+    "antigravity": ">=2.32.0"
+  },
+  "main": "./src/node.js",
+  "renderer": "./src/renderer.js",
+  "world": "isolated",
+  "activationEvents": [
+    "onStartup"
+  ],
+  "requires": {
+    "anchors": [
+      "topbar.rightCluster"
+    ]
+  },
+  "provides": {
+    "services": {
+      "customizations": {
+        "version": "1.0.0",
+        "realm": "page-isolated"
+      },
+      "customizations-node": {
+        "version": "1.0.0",
+        "realm": "node"
+      }
+    },
+    "events": [
+      "customizations:display-mode-changed@1",
+      "customizations:updated@1"
+    ],
+    "states": [
+      "state:customizations.summary@1"
+    ],
+    "surfaces": []
+  },
+  "permissions": [
+    "dom:read",
+    "dom:write",
+    "rpc:read",
+    "bridge:route",
+    "fs:plugin-data",
+    "fs:user-files",
+    "process:spawn",
+    "host:control"
+  ],
+  "contributes": {
+    "topbar.units": [
+      {
+        "id": "customizations-center",
+        "order": 65
+      }
+    ],
+    "topbar.popovers": [
+      {
+        "id": "customizations-popover",
+        "anchorId": "customizations-center"
+      }
+    ],
+    "settings": {
+      "schema": "./settings.schema.json"
+    },
+    "commands": [
+      {
+        "id": "customizations.openCenter",
+        "title": {
+          "zh-CN": "打开自定义项增强中心",
+          "en": "Open Customizations Center"
+        }
+      },
+      {
+        "id": "customizations.toggleViewMode",
+        "title": {
+          "zh-CN": "切换增强 / 原生自定义项视图",
+          "en": "Toggle Enhanced / Native Customizations View"
+        }
+      },
+      {
+        "id": "customizations.refresh",
+        "title": {
+          "zh-CN": "刷新自定义项与上下文预算",
+          "en": "Refresh Customizations & Token Budget"
+        }
+      }
+    ],
+    "locales": "./locales"
+  }
+}

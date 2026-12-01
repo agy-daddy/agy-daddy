@@ -59,7 +59,9 @@ const RPC_READ_ALLOWLIST = Object.freeze([
   'ListAvailableModels',
   'GetCascadeModelConfigData',
   'GetPermissionSettings',
-  'GetCapabilities'
+  'GetCapabilities',
+  'product.v1.ConversationService/ListConversations',
+  'product.v1.ConversationService/GetConversation'
 ]);
 
 const RPC_WRITE_ALLOWLIST = Object.freeze([
@@ -76,7 +78,10 @@ const RPC_WRITE_ALLOWLIST = Object.freeze([
   'RevertToCascadeStep',
   'UpdateConversationAnnotations',
   'UpdatePermissionSettings',
-  'DeleteCascadeTrajectory'
+  'DeleteCascadeTrajectory',
+  'product.v1.ConversationService/CreateConversation',
+  'product.v1.ConversationService/UpdateConversation',
+  'product.v1.ConversationService/DeleteConversation'
 ]);
 
 const CONTRIBUTION_POINTS = Object.freeze([

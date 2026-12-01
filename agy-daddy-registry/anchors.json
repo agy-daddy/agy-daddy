@@ -208,7 +208,24 @@
             "button[aria-label=\"Settings\"]",
             "button[aria-label=\"Open Settings\"]",
             "button[aria-label=\"设置\"]",
-            "button[aria-label=\"打开设置\"]"
+            "button[aria-label=\"打开设置\"]",
+            "button[aria-label=\"設定\"]",
+            "button[aria-label=\"打開設定\"]",
+            "button[aria-label=\"設定を開く\"]",
+            "button[aria-label=\"설정\"]",
+            "button[aria-label=\"설정 열기\"]",
+            "button[aria-label=\"Configuración\"]",
+            "button[aria-label=\"Abrir configuración\"]",
+            "button[aria-label=\"Configurações\"]",
+            "button[aria-label=\"Abrir configurações\"]",
+            "button[aria-label=\"Paramètres\"]",
+            "button[aria-label=\"Ouvrir les paramètres\"]",
+            "button[aria-label=\"Настройки\"]",
+            "button[aria-label=\"Открыть настройки\"]",
+            "button[aria-label=\"Impostazioni\"]",
+            "button[aria-label=\"Apri impostazioni\"]",
+            "button[aria-label=\"Einstellungen\"]",
+            "button[aria-label=\"Einstellungen öffnen\"]"
           ]
         }
       ]

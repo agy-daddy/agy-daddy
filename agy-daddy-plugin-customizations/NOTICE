@@ -1,0 +1,5 @@
+Agy-Daddy Customizations Center Pro Plugin (@agy-daddy/plugin-customizations)
+
+Zero-patch customization asset manager for global (~/.gemini/config) and
+workspace (.agents/) Skills, Rules, Hooks, MCP Servers, and Plugins.
+Copyright (c) 2026 Agy-Daddy Contributors (MIT License).

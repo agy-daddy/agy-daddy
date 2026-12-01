@@ -55,16 +55,6 @@ const { MarketplaceStatsService } = require('./marketplace-stats');
 const { MarketplaceSourceService } = require('./marketplace-sources');
 const { TrayManager } = require('./tray-manager');
 const { OverlayManager } = require('./overlay-manager');
-const {
-  detectActiveWorkspaceRoot,
-  scanCustomizations,
-  setCustomizationEnabled,
-  installCustomization,
-  uninstallCustomization,
-  migrateCustomizationToWorkspace,
-  applyMcpPolicy,
-  rollbackMcpConfig
-} = require('./customizations');
 const { createWorkspaceOrgRuntime } = require('./workspace-org');
 const {
   VALID_UPDATE_CHANNELS,
@@ -104,6 +94,7 @@ const HOST_CONTROL_ROUTE_ALLOWLIST = Object.freeze([
   '/host/antigravity/relaunch',
   '/host/reload',
   '/host/reload-all',
+  '/host/daemon/restart',
   '/host/anchors',
   '/host/bus/call',
   '/host/settings',
@@ -120,14 +111,7 @@ const HOST_CONTROL_ROUTE_ALLOWLIST = Object.freeze([
   '/host/marketplace/refresh',
   '/host/diagnostics/export',
   '/host/tray/menu',
-  '/host/tray/invoke',
-  '/host/customizations',
-  '/host/customizations/toggle',
-  '/host/customizations/install',
-  '/host/customizations/uninstall',
-  '/host/customizations/migrate',
-  '/host/customizations/mcp/policy',
-  '/host/customizations/mcp/rollback'
+  '/host/tray/invoke'
 ]);
 
 const PERMANENT_ACTIVATION_ERROR_CODES = new Set([
@@ -1663,24 +1647,6 @@ class AgyDaddyDaemon extends EventEmitter {
     return this.marketplaceSources.getCatalogSnapshot({ installedIds }).catalog;
   }
 
-  async resolveCustomizationOptions(body = {}) {
-    const explicitWs = body?.workspaceRoot || body?.workspacePath || null;
-    const baseOpts = {
-      ...this.options,
-      stateDir: this.stateDir,
-      rpcTransport: this.rpcTransport,
-      fallbackWorkspaceRoot: this.options.workspaceRoot ? this.getWorkspaceRoot() : undefined
-    };
-    if (explicitWs) {
-      return { ...baseOpts, workspaceRoot: path.resolve(String(explicitWs)) };
-    }
-    const wsInfo = await detectActiveWorkspaceRoot(baseOpts);
-    return {
-      ...baseOpts,
-      ...(wsInfo.root ? { workspaceRoot: wsInfo.root } : {})
-    };
-  }
-
   getWorkspaceRoot() {
     const hostRoot = path.resolve(__dirname, '..', '..');
     return this.options.workspaceRoot
@@ -2774,36 +2740,6 @@ class AgyDaddyDaemon extends EventEmitter {
         tab: body?.tab || 'plugins',
         pluginId: body?.pluginId
       });
-    });
-
-    // Antigravity 多层级自定义项与 MCP 策略管理端点
-    this.bridge.registerHostRoute('/host/customizations', async (body) => {
-      const custOpts = await this.resolveCustomizationOptions(body);
-      return await scanCustomizations(custOpts);
-    });
-    this.bridge.registerHostRoute('/host/customizations/toggle', async (body) => {
-      const custOpts = await this.resolveCustomizationOptions(body);
-      return setCustomizationEnabled(body || {}, custOpts);
-    });
-    this.bridge.registerHostRoute('/host/customizations/install', async (body) => {
-      const custOpts = await this.resolveCustomizationOptions(body);
-      return installCustomization(body || {}, custOpts);
-    });
-    this.bridge.registerHostRoute('/host/customizations/uninstall', async (body) => {
-      const custOpts = await this.resolveCustomizationOptions(body);
-      return uninstallCustomization(body || {}, custOpts);
-    });
-    this.bridge.registerHostRoute('/host/customizations/migrate', async (body) => {
-      const custOpts = await this.resolveCustomizationOptions(body);
-      return migrateCustomizationToWorkspace(body || {}, custOpts);
-    });
-    this.bridge.registerHostRoute('/host/customizations/mcp/policy', async (body) => {
-      const custOpts = await this.resolveCustomizationOptions(body);
-      return await applyMcpPolicy(body || {}, custOpts);
-    });
-    this.bridge.registerHostRoute('/host/customizations/mcp/rollback', async (body) => {
-      const custOpts = await this.resolveCustomizationOptions(body);
-      return rollbackMcpConfig(body || {}, custOpts);
     });
 
     // 内置插件系统路由（按插件 Token 鉴权，无需声明 bridge:route 权限）

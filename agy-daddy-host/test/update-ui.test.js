@@ -590,3 +590,116 @@ test('desktop host update check ignores plugin updates in toast and renders time
     await runtime.dispose();
   }
 });
+
+test('已安装插件页与详情页仅为本地安装来源插件显示「本地」标识', async () => {
+  const doc = createMockDocument();
+  const { fetchFn } = createMockBridge({
+    '/host/plugins': () => ({
+      ok: true,
+      updatesSummary: { availableCount: 0, pluginAvailableCount: 0, hostAvailable: false },
+      plugins: [
+        {
+          id: 'agy-daddy.local-symlink',
+          displayName: 'Local Symlink Plugin',
+          description: 'Local dev plugin',
+          version: '1.1.8',
+          trustLevel: 'T0',
+          enabled: true,
+          active: true,
+          hasNative: false,
+          hasRollback: false,
+          pinned: false,
+          permissions: [],
+          sourceKind: 'local',
+          sourceSpec: 'local:/dev/agy-daddy-plugin-pet',
+          installHealth: {
+            status: 'ok',
+            exists: true,
+            isSymlink: true,
+            symlinkTarget: '/dev/agy-daddy-plugin-pet'
+          }
+        },
+        {
+          id: 'agy-daddy.npm-pkg',
+          displayName: 'NPM Plugin',
+          description: 'NPM plugin',
+          version: '1.1.8',
+          trustLevel: 'T0',
+          enabled: true,
+          active: true,
+          hasNative: false,
+          hasRollback: false,
+          pinned: false,
+          permissions: [],
+          sourceKind: 'npm',
+          sourceSpec: 'npm:@agy-daddy/plugin-cli@latest'
+        },
+        {
+          id: 'hubo1989.design',
+          displayName: 'Git Design Plugin',
+          description: 'Git plugin',
+          version: '0.2.0',
+          trustLevel: 'T2',
+          enabled: true,
+          active: true,
+          hasNative: false,
+          hasRollback: false,
+          pinned: false,
+          permissions: [],
+          sourceKind: 'git',
+          sourceSpec: 'https://github.com/hubo1989/agy-plugin-design'
+        },
+        {
+          id: 'agy-daddy.bundled',
+          displayName: 'Bundled Core Plugin',
+          description: 'Bundled plugin',
+          version: '1.0.0',
+          trustLevel: 'T0',
+          enabled: true,
+          active: true,
+          hasNative: false,
+          hasRollback: false,
+          pinned: false,
+          permissions: [],
+          sourceKind: 'local',
+          sourceSpec: 'bundled:core'
+        }
+      ],
+      catalog: []
+    })
+  });
+
+  const runtime = createHostRuntime({
+    document: doc,
+    fetch: fetchFn,
+    bridgePort: 39114,
+    hostToken: 'tok-local-badge',
+    anchorsRegistry: buildTestAnchors(),
+    hostSettings: { injectNativeSettings: false }
+  });
+
+  try {
+    await runtime.openSettings({ tab: 'plugins' });
+    await flushAsync();
+    const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
+
+    const localBadge = shadow.querySelector('[data-plugin-local-badge="agy-daddy.local-symlink"]');
+    assert.ok(localBadge);
+    assert.equal(localBadge.textContent, '本地');
+    assert.equal(localBadge.getAttribute('data-tone'), 'accent');
+    assert.equal(localBadge.getAttribute('title'), '本地软链：/dev/agy-daddy-plugin-pet');
+
+    assert.equal(shadow.querySelector('[data-plugin-local-badge="agy-daddy.npm-pkg"]'), null);
+    assert.equal(shadow.querySelector('[data-plugin-local-badge="hubo1989.design"]'), null);
+    assert.equal(shadow.querySelector('[data-plugin-local-badge="agy-daddy.bundled"]'), null);
+
+    shadow.querySelector('[data-plugin-open-detail="agy-daddy.local-symlink"]').click();
+    const detailHeader = shadow.querySelector('#agy-plugin-detail-header');
+    assert.ok(detailHeader);
+    const detailLocalBadge = detailHeader.querySelector('[data-plugin-local-badge="agy-daddy.local-symlink"]');
+    assert.ok(detailLocalBadge);
+    assert.equal(detailLocalBadge.textContent, '本地');
+  } finally {
+    await runtime.dispose();
+  }
+});

@@ -157,9 +157,6 @@ function bootHostRenderer({ updatesStatus, pluginsList, hostRestartNotice = null
     if (pathname === '/host/marketplace/sources') {
       return jsonResp({ ok: true, sources: [] });
     }
-    if (pathname === '/host/customizations/list') {
-      return jsonResp({ ok: true, items: [], scopes: [] });
-    }
     return jsonResp({ ok: true });
   };
 
@@ -404,10 +401,30 @@ test('Host Toast Centering, Enum Switch Toggle & Localized Field Probe', async (
           default: '',
           label: { 'zh-CN': '新建 Worktree 路径', en: 'New Worktree Base Path' },
           probe: { command: 'sidebar.validate-worktree-path', runOnOpen: true, buttonLabel: { 'zh-CN': '校验路径', en: 'Validate Path' } }
+        },
+        {
+          key: 'fontSize',
+          type: 'number',
+          control: 'slider',
+          default: 13,
+          min: 11,
+          max: 18,
+          step: 1,
+          unit: 'px',
+          label: { 'zh-CN': '增强视图字号', en: 'Enhanced view font size' },
+          preview: {
+            kind: 'typography-list',
+            title: { 'zh-CN': '实时效果预览', en: 'Live Preview' },
+            items: [
+              { role: 'group', label: { 'zh-CN': '工作分组', en: 'Workspace Group' }, meta: '2' },
+              { role: 'project', label: 'agy-daddy', meta: 'main' },
+              { role: 'session', label: { 'zh-CN': '示例会话', en: 'Sample Session' }, meta: '12m', active: true }
+            ]
+          }
         }
       ]
     },
-    settingsValues: { viewMode: 'enhanced', worktreeBasePath: '' }
+    settingsValues: { viewMode: 'enhanced', worktreeBasePath: '', fontSize: 13 }
   };
 
   const savedPatches = [];
@@ -523,6 +540,32 @@ test('Host Toast Centering, Enum Switch Toggle & Localized Field Probe', async (
   assert.ok(probePayloads.length >= 1, 'Field probe ran on open');
   assert.equal(probePayloads[0].args?.[0]?.locale, 'en');
   assert.equal(sr.querySelector('[data-field-probe-key="worktreeBasePath"]')?.textContent, 'English probe message');
+
+  // Verify number slider & live typography preview
+  const sliderInput = sr.querySelector('input.ag-range-slider[data-setting-key="fontSize"]');
+  const previewBox = sr.querySelector('[data-field-preview="fontSize"]');
+  const previewBadge = sr.querySelector('[data-preview-size-badge="fontSize"]');
+  assert.ok(sliderInput && sliderInput.type === 'range', 'Number field with control=slider must render <input type="range">');
+  assert.ok(previewBox && previewBadge, 'Preview typography-list must render in plugin settings page');
+  assert.equal(previewBox.style.getPropertyValue('--ag-preview-font-size'), '13px');
+  assert.equal(previewBadge.textContent, '13px (Default)');
+
+  // Live input updates preview CSS variable & badge immediately without saving yet
+  sliderInput.value = '16';
+  sliderInput.dispatchEvent({ type: 'input', target: sliderInput });
+  assert.equal(previewBox.style.getPropertyValue('--ag-preview-font-size'), '16px');
+  assert.equal(previewBadge.textContent, '16px');
+  assert.equal(sr.querySelector('[data-setting-slider-value="fontSize"]')?.textContent, '16px');
+
+  // Change commits the value and renders Reset button when non-default
+  sliderInput.dispatchEvent({ type: 'change', target: sliderInput });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(savedPatches.some((p) => p.values?.fontSize === 16), true, 'Slider change saves fontSize');
+  const resetBtn = sr.querySelector('[data-slider-reset="fontSize"]');
+  assert.ok(resetBtn, 'Reset button renders when fontSize differs from default');
+  resetBtn.click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(savedPatches.some((p) => p.values?.fontSize === 13), true, 'Clicking reset restores default fontSize=13');
 
   hostApi.dispose();
 });

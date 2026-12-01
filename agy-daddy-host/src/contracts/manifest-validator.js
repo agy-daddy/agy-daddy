@@ -256,6 +256,50 @@ function validateSettingsSchema(schema) {
         }
       }
     }
+    if (field.type === 'number') {
+      if (field.step !== undefined && (typeof field.step !== 'number' || !Number.isFinite(field.step) || field.step <= 0)) {
+        errors.push(`step for ${field.key} must be a positive finite number`);
+      }
+      if (field.control !== undefined) {
+        if (field.control !== 'input' && field.control !== 'slider') {
+          errors.push(`control for number field ${field.key} must be 'input' or 'slider'`);
+        } else if (field.control === 'slider') {
+          if (typeof field.min !== 'number' || typeof field.max !== 'number' || !Number.isFinite(field.min) || !Number.isFinite(field.max) || field.max <= field.min) {
+            errors.push(`number field ${field.key} with control="slider" must declare finite min < max`);
+          }
+        }
+      }
+    }
+    if (field.preview !== undefined) {
+      const pv = field.preview;
+      if (!isPlainObject(pv) || pv.kind !== 'typography-list') {
+        errors.push(`preview for ${field.key} must be an object with kind="typography-list"`);
+      } else {
+        if (pv.title !== undefined && typeof pv.title !== 'string' && !isPlainObject(pv.title)) {
+          errors.push(`preview.title for ${field.key} must be a string or locale object`);
+        }
+        if (pv.baseSize !== undefined && (typeof pv.baseSize !== 'number' || !Number.isFinite(pv.baseSize) || pv.baseSize <= 0)) {
+          errors.push(`preview.baseSize for ${field.key} must be a positive finite number`);
+        }
+        if (!Array.isArray(pv.items) || pv.items.length === 0) {
+          errors.push(`preview.items for ${field.key} must be a non-empty array`);
+        } else {
+          for (const item of pv.items) {
+            const labelValid = isPlainObject(item) && (
+              (typeof item.label === 'string' && item.label.trim().length > 0)
+              || (isPlainObject(item.label) && Object.values(item.label).some((v) => typeof v === 'string' && v.trim().length > 0))
+            );
+            const roleValid = item?.role === undefined || ['group', 'project', 'worktree', 'session'].includes(item.role);
+            const metaValid = item?.meta === undefined || typeof item.meta === 'string' || isPlainObject(item.meta);
+            const activeValid = item?.active === undefined || typeof item.active === 'boolean';
+            if (!labelValid || !roleValid || !metaValid || !activeValid) {
+              errors.push(`preview.items entries for ${field.key} must have a valid label and optional role/meta/active`);
+              break;
+            }
+          }
+        }
+      }
+    }
     if (field.type === 'string') {
       if (field.options !== undefined) {
         if (!Array.isArray(field.options)) {

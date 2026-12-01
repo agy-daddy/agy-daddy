@@ -339,6 +339,10 @@ export interface AgyRendererContext {
     getScrollViewport(): HTMLElement | null;
     getSidebarRows(): HTMLElement[];
     navigatePath?(path: string): { ok: boolean; path?: string; error?: string } | Promise<{ ok: boolean; path?: string; error?: string }>;
+    openNativeSettings?(
+      section?: string | { section?: string; waitMs?: number },
+      opts?: { waitMs?: number }
+    ): Promise<{ ok: boolean; opened: boolean; section?: string; matchedNav?: boolean; error?: string }>;
     isAssistantBusy(): boolean;
     sendText(text: string): boolean;
   };

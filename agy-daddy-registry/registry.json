@@ -209,6 +209,18 @@
       "subpath": "agy-daddy-plugin-viewer",
       "localRepo": "agy-daddy-plugin-viewer",
       "manifestSha512": "sha512-EDoEq2p85mBCXCHRh3wUX7gPO2ajaKBglGWi8499X8jMaC794MWfHW4/A+XUoo05I7irJiNKH9dBsbtcaBnsug=="
+    },
+    {
+      "id": "agy-daddy.customizations",
+      "shortName": "customizations",
+      "layer": 2,
+      "trustLevel": "T0",
+      "version": "1.1.8",
+      "npmPackage": "@agy-daddy/plugin-customizations",
+      "repo": "https://github.com/agy-daddy/agy-daddy.git",
+      "subpath": "agy-daddy-plugin-customizations",
+      "localRepo": "agy-daddy-plugin-customizations",
+      "manifestSha512": "sha512-Xo4qh0uMFWSJhCMbcfYdSrWKHVt6LoVERE207i8oLSdd6Y7on3bpVCf8E9D6BvMsFaD2+GGMdwtvZBDlJiyRXQ=="
     }
   ]
 }

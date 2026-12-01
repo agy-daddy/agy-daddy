@@ -1,0 +1,6 @@
+{
+  "source": "agy-daddy",
+  "feature": "HUB-318/plugin-extraction",
+  "world": "isolated",
+  "displayModes": ["replace-native", "standalone-page"]
+}

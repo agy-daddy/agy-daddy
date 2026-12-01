@@ -1,0 +1,139 @@
+{
+  "title": {
+    "zh-CN": "自定义项增强中心",
+    "en": "Customizations Center Pro"
+  },
+  "fields": [
+    {
+      "key": "displayMode",
+      "type": "enum",
+      "default": "replace-native",
+      "options": [
+        {
+          "value": "replace-native",
+          "label": {
+            "zh-CN": "替换原生自定义项",
+            "en": "Replace Native Page"
+          }
+        },
+        {
+          "value": "standalone-page",
+          "label": {
+            "zh-CN": "独立完整功能页",
+            "en": "Standalone Full Page"
+          }
+        }
+      ],
+      "group": {
+        "zh-CN": "呈现方式",
+        "en": "Display Mode"
+      },
+      "label": {
+        "zh-CN": "自定义项展示模式",
+        "en": "Customizations display mode"
+      },
+      "description": {
+        "zh-CN": "「替换原生自定义项」会在进入原生自定义项页面时原地呈现全部增强功能（支持一键切回原生，找不到原生容器时自动降级为独立页）；「独立完整功能页」保留原生页面不动，以全屏浮层打开增强中心",
+        "en": "Replace Native Page renders all enhanced features directly inside Antigravity's native /customizations page (with one-click native switch and automatic fallback); Standalone Full Page keeps native UI untouched and opens a dedicated full-page overlay"
+      },
+      "control": "switch"
+    },
+    {
+      "key": "viewMode",
+      "type": "enum",
+      "default": "enhanced",
+      "options": [
+        {
+          "value": "enhanced",
+          "label": {
+            "zh-CN": "增强视图",
+            "en": "Enhanced View"
+          }
+        },
+        {
+          "value": "native",
+          "label": {
+            "zh-CN": "原生视图",
+            "en": "Native View"
+          }
+        }
+      ],
+      "group": {
+        "zh-CN": "呈现方式",
+        "en": "Display Mode"
+      },
+      "label": {
+        "zh-CN": "替换原生时的默认视图",
+        "en": "Default view when replacing native page"
+      },
+      "description": {
+        "zh-CN": "在替换原生模式下，控制默认显示增强中心还是原生自定义项（页面右上角随时可切换）",
+        "en": "In replace-native mode, choose whether to show the enhanced view or native view by default (always switchable in the page header)"
+      },
+      "control": "switch"
+    },
+    {
+      "key": "showTopbarUnit",
+      "type": "boolean",
+      "default": true,
+      "group": {
+        "zh-CN": "入口与预算",
+        "en": "Entry & Budget"
+      },
+      "label": {
+        "zh-CN": "显示顶栏快捷胶囊",
+        "en": "Show topbar quick capsule"
+      },
+      "description": {
+        "zh-CN": "在顶栏显示自定义项 20K 预算快捷胶囊与浮窗（含 MCP 快捷切换与一键打开增强中心）",
+        "en": "Display a compact topbar capsule with 20K token budget status and quick MCP strategy popover"
+      }
+    },
+    {
+      "key": "tokenBudget",
+      "type": "number",
+      "default": 20000,
+      "min": 4000,
+      "max": 100000,
+      "group": {
+        "zh-CN": "入口与预算",
+        "en": "Entry & Budget"
+      },
+      "label": {
+        "zh-CN": "上下文预算上限（Token）",
+        "en": "Context token budget limit"
+      },
+      "description": {
+        "zh-CN": "用于警戒线提示（80%）与 MCP Smart Lazy 策略评估的 Token 预算上限，默认 20000",
+        "en": "Token budget limit used for 80% warnings and MCP Smart Lazy evaluation (default 20000)"
+      }
+    },
+    {
+      "key": "autoProbeMcpTools",
+      "type": "boolean",
+      "default": false,
+      "group": {
+        "zh-CN": "MCP 策略",
+        "en": "MCP Strategy"
+      },
+      "label": {
+        "zh-CN": "切换 MCP 策略时自动探测工具清单",
+        "en": "Auto-probe stdio MCP tools on policy switch"
+      },
+      "description": {
+        "zh-CN": "开启后在切换 Force Eager / Smart Lazy 时会尝试启动 stdio MCP Server 并查询 tools/list 以获取更精确的 Schema 列表",
+        "en": "When enabled, probes stdio MCP servers via tools/list during Force Eager / Smart Lazy switches for accurate schema discovery"
+      }
+    }
+  ],
+  "actions": [
+    {
+      "id": "open-customizations-center",
+      "command": "customizations.openCenter",
+      "label": {
+        "zh-CN": "打开自定义项增强中心",
+        "en": "Open Customizations Center"
+      }
+    }
+  ]
+}

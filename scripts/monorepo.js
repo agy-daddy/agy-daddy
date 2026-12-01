@@ -105,7 +105,8 @@ const FORBIDDEN_HOST_RENDERER_PATTERNS = [
   '#agy-chat-search-box',
   '#agy-community-chat-search',
   '#agy-file-editor-controls',
-  '#agy-inline-file-editor-panel'
+  '#agy-inline-file-editor-panel',
+  '#agy-customization-center'
 ];
 
 function runGates() {

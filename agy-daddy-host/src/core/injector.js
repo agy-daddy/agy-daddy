@@ -585,6 +585,12 @@ var hostDom = {
   navigatePath: function(targetPath) {
     return sendToMain({ action: 'hostDom.navigatePath', path: String(targetPath || '') });
   },
+  openNativeSettings: function(section, opts) {
+    var payload = typeof section === 'object' && section !== null
+      ? Object.assign({ action: 'hostDom.openNativeSettings' }, section)
+      : Object.assign({ action: 'hostDom.openNativeSettings', section: section ? String(section) : '' }, opts || {});
+    return sendToMain(payload);
+  },
   isAssistantBusy: function() {
     var cancelBtn = doc && typeof doc.querySelector === 'function'
       ? doc.querySelector('.surface-composer [data-testid="input-cancel-button"], [data-testid="input-cancel-button"]')

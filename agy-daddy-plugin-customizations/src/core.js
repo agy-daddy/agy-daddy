@@ -1,17 +1,17 @@
 'use strict';
 
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const crypto = require('crypto');
-const { spawn } = require('child_process');
-const { isTestMode, getStateDir } = require('./paths');
-const { safeReadJsonSync, safeWriteJsonSync, withFileLockSync } = require('./storage');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { spawn } = require('node:child_process');
 
-const CUSTOMIZATION_TYPES = Object.freeze(['plugin', 'skill', 'rule', 'hook', 'mcp']);
+const CUSTOMIZATION_TYPES = Object.freeze(['plugin', 'skill', 'rule', 'hook', 'mcp', 'agent']);
 const CUSTOMIZATION_SCOPES = Object.freeze(['global', 'workspace']);
 const DEFAULT_TOKEN_BUDGET = 20000;
+const DEFAULT_WARN_RATIO = 0.8;
 const MAX_MCP_BACKUPS = 10;
+const MAX_CONTENT_READ_BYTES = 512 * 1024;
 
 const KNOWN_MCP_PLUGIN_TOOLS = Object.freeze({
   'agy-fast': Object.freeze({
@@ -28,6 +28,84 @@ function createCodedError(code, message, statusCode = 400) {
   err.code = code;
   err.statusCode = statusCode;
   return err;
+}
+
+function isTestMode() {
+  return process.env.AGY_DADDY_TEST_MODE === '1' || process.env.NODE_ENV === 'test';
+}
+
+function resolveStateDir(options = {}) {
+  if (options.stateDir) return path.resolve(options.stateDir);
+  if (process.env.AGY_DADDY_STATE_DIR) return path.resolve(process.env.AGY_DADDY_STATE_DIR);
+  if (isTestMode()) {
+    return path.join(os.tmpdir(), 'agy-daddy-customizations-test-state');
+  }
+  return path.join(os.homedir(), '.agy-daddy');
+}
+
+function safeReadJsonSync(filePath, fallback = null) {
+  if (!filePath) return { ok: true, exists: false, data: fallback };
+  if (!fs.existsSync(filePath)) return { ok: true, exists: false, data: fallback };
+  try {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    if (!raw.trim()) return { ok: true, exists: true, data: fallback };
+    return { ok: true, exists: true, data: JSON.parse(raw) };
+  } catch (err) {
+    return { ok: false, exists: true, corrupted: true, data: fallback, error: err?.message || String(err) };
+  }
+}
+
+function safeWriteJsonSync(filePath, data) {
+  const dir = path.dirname(filePath);
+  const tmpFile = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2) + '\n', 'utf8');
+    fs.renameSync(tmpFile, filePath);
+    return { ok: true, filePath };
+  } catch (err) {
+    try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch {}
+    return { ok: false, error: err?.message || String(err) };
+  }
+}
+
+function withFileLockSync(targetPath, fn, opts = {}) {
+  const lockPath = `${targetPath}.lock`;
+  const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 3000;
+  const staleMs = Number(opts.staleMs) > 0 ? Number(opts.staleMs) : 15000;
+  const dir = path.dirname(lockPath);
+  fs.mkdirSync(dir, { recursive: true });
+
+  const deadline = Date.now() + timeoutMs;
+  let fd = null;
+  while (fd === null) {
+    try {
+      fd = fs.openSync(lockPath, 'wx');
+      fs.writeFileSync(fd, `${process.pid}:${Date.now()}`, 'utf8');
+      break;
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err;
+      try {
+        const st = fs.statSync(lockPath);
+        if (Date.now() - st.mtimeMs > staleMs) {
+          fs.unlinkSync(lockPath);
+          continue;
+        }
+      } catch {}
+      if (Date.now() >= deadline) {
+        throw createCodedError('LOCK_TIMEOUT', `Timed out waiting for lock: ${lockPath}`, 409);
+      }
+      const waitBuf = new Int32Array(new SharedArrayBuffer(4));
+      Atomics.wait(waitBuf, 0, 0, 15);
+    }
+  }
+
+  try {
+    return fn();
+  } finally {
+    try { if (fd !== null) fs.closeSync(fd); } catch {}
+    try { fs.unlinkSync(lockPath); } catch {}
+  }
 }
 
 function assertSafeItemName(name, label = 'name') {
@@ -68,7 +146,7 @@ function resolveGeminiConfigDir(options = {}) {
     return path.dirname(path.resolve(options.nativePluginsDir));
   }
   if (isTestMode()) {
-    return path.join(getStateDir(options), 'gemini-config');
+    return path.join(resolveStateDir(options), 'gemini-config');
   }
   return path.join(os.homedir(), '.gemini', 'config');
 }
@@ -134,9 +212,13 @@ async function detectActiveWorkspaceRoot(options = {}) {
     return { root: path.resolve(explicit.trim()), source: 'explicit' };
   }
 
-  if (options.rpcTransport && typeof options.rpcTransport.call === 'function' && options.skipRpc !== true) {
+  const rpcCaller = options.rpcTransport && typeof options.rpcTransport.call === 'function'
+    ? options.rpcTransport
+    : (options.rpc && typeof options.rpc.call === 'function' ? options.rpc : null);
+
+  if (rpcCaller && options.skipRpc !== true) {
     try {
-      const resp = await options.rpcTransport.call('GetAllCascadeTrajectories', {}, {
+      const resp = await rpcCaller.call('GetAllCascadeTrajectories', {}, {
         timeoutMs: Number(options.rpcTimeoutMs) > 0 ? Number(options.rpcTimeoutMs) : 3000,
         retryOnTimeout: false
       });
@@ -188,6 +270,7 @@ function resolveScopePaths(scope, options = {}) {
       pluginsDir,
       skillsDir: path.join(rootDir, 'skills'),
       rulesDir: path.join(rootDir, 'rules'),
+      agentsDir: path.join(rootDir, 'agents'),
       hooksDir: path.join(rootDir, 'hooks'),
       hooksFile: path.join(rootDir, 'hooks.json'),
       mcpConfigPath: path.join(rootDir, 'mcp_config.json'),
@@ -209,6 +292,7 @@ function resolveScopePaths(scope, options = {}) {
       pluginsDir: agentsDir ? path.join(agentsDir, 'plugins') : null,
       skillsDir: agentsDir ? path.join(agentsDir, 'skills') : null,
       rulesDir: agentsDir ? path.join(agentsDir, 'rules') : null,
+      agentsDir: agentsDir ? path.join(agentsDir, 'agents') : null,
       hooksDir: agentsDir ? path.join(agentsDir, 'hooks') : null,
       hooksFile: agentsDir ? path.join(agentsDir, 'hooks.json') : null,
       mcpConfigPath: agentsDir ? path.join(agentsDir, 'mcp_config.json') : null,
@@ -319,7 +403,7 @@ function matchesPatternList(name, patterns = []) {
 
 function readJsonQuiet(filePath, fallback = null) {
   if (!filePath) return fallback;
-  const res = safeReadJsonSync(filePath, fallback, { quarantineCorrupt: false });
+  const res = safeReadJsonSync(filePath, fallback);
   return res.ok && res.exists ? res.data : fallback;
 }
 
@@ -362,19 +446,116 @@ function readPluginManifestInfo(pluginDir) {
   return { manifest: null, manifestPath: null };
 }
 
-function buildMcpServerSummary(serverName, srvDef, meta) {
+function resolveAntigravityMcpCacheDir(options = {}) {
+  if (options.mcpCacheDir) return path.resolve(options.mcpCacheDir);
+  if (process.env.AGY_DADDY_MCP_CACHE_DIR) return path.resolve(process.env.AGY_DADDY_MCP_CACHE_DIR);
+  if (options.geminiConfigDir || options.homeDir) {
+    const cfgDir = resolveGeminiConfigDir(options);
+    return path.join(path.dirname(cfgDir), 'antigravity', 'mcp');
+  }
+  if (isTestMode()) {
+    return path.join(resolveStateDir(options), 'antigravity-mcp-cache');
+  }
+  return path.join(os.homedir(), '.gemini', 'antigravity', 'mcp');
+}
+
+function discoverCachedMcpTools(serverName, pluginName, options = {}) {
+  const cacheRoot = resolveAntigravityMcpCacheDir(options);
+  if (!cacheRoot || !fs.existsSync(cacheRoot)) return [];
+  const candidateNames = [];
+  if (pluginName) {
+    candidateNames.push(`${pluginName}_${serverName}`);
+    candidateNames.push(`${pluginName}-${serverName}`);
+  }
+  candidateNames.push(serverName);
+  const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  let matchedDir = null;
+  for (const name of candidateNames) {
+    const p = path.join(cacheRoot, name);
+    try {
+      if (fs.existsSync(p) && fs.statSync(p).isDirectory()) {
+        matchedDir = p;
+        break;
+      }
+    } catch {}
+  }
+  if (!matchedDir) {
+    try {
+      const targetNorm = norm(pluginName ? `${pluginName}_${serverName}` : serverName);
+      const srvNorm = norm(serverName);
+      for (const ent of fs.readdirSync(cacheRoot, { withFileTypes: true })) {
+        if (!ent.isDirectory()) continue;
+        const dNorm = norm(ent.name);
+        if (dNorm === targetNorm || dNorm === srvNorm || dNorm.endsWith(`_${srvNorm}`)) {
+          matchedDir = path.join(cacheRoot, ent.name);
+          break;
+        }
+      }
+    } catch {}
+  }
+  if (!matchedDir) return [];
+
+  const tools = [];
+  try {
+    const files = fs.readdirSync(matchedDir, { withFileTypes: true })
+      .filter((ent) => ent.isFile() && ent.name.endsWith('.json'))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const ent of files) {
+      const filePath = path.join(matchedDir, ent.name);
+      const fallbackName = ent.name.slice(0, -5);
+      const parsed = readJsonQuiet(filePath, null);
+      if (isPlainObj(parsed)) {
+        const name = typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : fallbackName;
+        tools.push({
+          name,
+          description: typeof parsed.description === 'string' ? parsed.description : '',
+          ...(isPlainObj(parsed.inputSchema) ? { inputSchema: parsed.inputSchema } : {})
+        });
+      } else {
+        tools.push({ name: fallbackName });
+      }
+    }
+  } catch {}
+  return tools;
+}
+
+function buildMcpServerSummary(serverName, srvDef, meta, options = {}) {
   const def = isPlainObj(srvDef) ? srvDef : {};
-  const tools = isPlainObj(def.tools) ? def.tools : {};
+  let tools = {};
+  if (isPlainObj(def.tools)) {
+    tools = def.tools;
+  } else if (Array.isArray(def.tools)) {
+    for (const entry of def.tools) {
+      if (typeof entry === 'string' && entry.trim()) {
+        tools[entry.trim()] = { eager: true };
+      } else if (isPlainObj(entry) && typeof entry.name === 'string' && entry.name.trim()) {
+        tools[entry.name.trim()] = entry;
+      }
+    }
+  }
   const toolNames = Object.keys(tools);
   const eagerTools = [];
   const lazyTools = [];
+  const toolDetails = [];
+
   for (const tName of toolNames) {
     const tCfg = tools[tName];
-    if (isPlainObj(tCfg) && tCfg.eager === true) {
-      eagerTools.push(tName);
-    } else {
-      lazyTools.push(tName);
-    }
+    const isEager = isPlainObj(tCfg) && tCfg.eager === true;
+    const estTok = Math.max(40, estimateTokens({ name: tName, ...(isPlainObj(tCfg) ? tCfg : {}) }));
+    if (isEager) eagerTools.push(tName);
+    else lazyTools.push(tName);
+    toolDetails.push({
+      name: tName,
+      tokens: isEager ? estTok : Math.min(25, estTok),
+      eager: isEager,
+      excluded: false
+    });
+  }
+
+  let cachedToolCount = 0;
+  if (toolDetails.length === 0) {
+    const cached = discoverCachedMcpTools(serverName, meta?.pluginName || null, options);
+    cachedToolCount = cached.length;
   }
 
   let toolLoading = 'lazy';
@@ -382,8 +563,22 @@ function buildMcpServerSummary(serverName, srvDef, meta) {
   else if (eagerTools.length > 0 && lazyTools.length > 0) toolLoading = 'mixed';
 
   const transport = def.command ? 'stdio' : (def.url || def.serverUrl ? 'http' : 'unknown');
+  const isWorkspaceOverrideStub = Boolean(
+    meta?.scope === 'workspace'
+    && def.workspaceOverride === true
+    && !def.command
+    && !def.url
+    && !def.serverUrl
+  );
   const serialized = JSON.stringify(def);
   const estimatedConfigBytes = Buffer.byteLength(serialized, 'utf8');
+  const estimatedConfigTokens = estimateTokens(serialized);
+  const estimatedEagerTokens = toolLoading === 'lazy'
+    ? 0
+    : Math.max(
+        estimatedConfigTokens,
+        toolDetails.reduce((acc, t) => acc + (t.eager ? t.tokens : 0), 0)
+      );
 
   return {
     id: meta.pluginName
@@ -403,29 +598,36 @@ function buildMcpServerSummary(serverName, srvDef, meta) {
     headerKeys: isPlainObj(def.headers) ? Object.keys(def.headers) : [],
     disabled: Boolean(def.disabled),
     enabled: !def.disabled,
+    workspaceOverride: isWorkspaceOverrideStub,
+    cachedToolCount,
     tools,
     toolNames,
+    toolDetails,
     eagerTools,
     lazyTools,
     toolLoading,
     estimatedConfigBytes,
-    estimatedConfigTokens: estimateTokens(serialized)
+    estimatedConfigTokens,
+    estimatedEagerTokens
   };
 }
 
-function scanMcpConfigFile(configPath, meta) {
+function scanMcpConfigFile(configPath, meta, options = {}) {
   const data = readJsonQuiet(configPath, null);
   if (!isPlainObj(data) || !isPlainObj(data.mcpServers)) return [];
-  return Object.entries(data.mcpServers).map(([serverName, srvDef]) => (
-    buildMcpServerSummary(serverName, srvDef, { ...meta, configPath })
-  ));
+  return Object.entries(data.mcpServers)
+    .filter(([, srvDef]) => isPlainObj(srvDef))
+    .map(([serverName, srvDef]) => (
+      buildMcpServerSummary(serverName, srvDef, { ...meta, configPath }, options)
+    ));
 }
 
 function scanPluginsInScope(scope, paths, configData, pluginsManifest) {
   const items = [];
   const mcpServers = [];
+  const pluginSkills = [];
   if (!paths.pluginsDir || !fs.existsSync(paths.pluginsDir)) {
-    return { plugins: items, mcpServers };
+    return { plugins: items, mcpServers, skills: pluginSkills };
   }
 
   const excludePatterns = Array.isArray(pluginsManifest?.exclude) ? pluginsManifest.exclude : [];
@@ -442,6 +644,22 @@ function scanPluginsInScope(scope, paths, configData, pluginsManifest) {
       ? { manifest: null, manifestPath: null }
       : readPluginManifestInfo(pluginPath);
 
+    const cfgEntry = isPlainObj(configData?.plugins?.[ent.name]) ? configData.plugins[ent.name] : null;
+    let enabled = manifest?.disabled !== true;
+    if (matchesPatternList(ent.name, excludePatterns)) enabled = false;
+    if (cfgEntry && typeof cfgEntry.enabled === 'boolean') enabled = cfgEntry.enabled;
+
+    const displayName = typeof manifest?.displayName === 'string'
+      ? manifest.displayName
+      : (isPlainObj(manifest?.displayName)
+        ? (manifest.displayName['zh-CN'] || manifest.displayName.en || ent.name)
+        : (manifest?.name || ent.name));
+    const description = typeof manifest?.description === 'string'
+      ? manifest.description
+      : (isPlainObj(manifest?.description)
+        ? (manifest.description['zh-CN'] || manifest.description.en || '')
+        : '');
+
     const skillsSubDir = path.join(pluginPath, 'skills');
     const rulesSubDir = path.join(pluginPath, 'rules');
     const hooksSubFile = path.join(pluginPath, 'hooks.json');
@@ -449,9 +667,88 @@ function scanPluginsInScope(scope, paths, configData, pluginsManifest) {
       ? path.join(pluginPath, 'mcp_config.json')
       : (fs.existsSync(path.join(pluginPath, 'mcp.json')) ? path.join(pluginPath, 'mcp.json') : null);
 
-    const bundledSkills = (!linkInfo.brokenSymlink && fs.existsSync(skillsSubDir))
-      ? fs.readdirSync(skillsSubDir, { withFileTypes: true }).filter((d) => !d.name.startsWith('.') && (d.isDirectory() || d.isSymbolicLink())).map((d) => d.name).sort()
-      : [];
+    const bundledSkills = [];
+    if (!linkInfo.brokenSymlink && fs.existsSync(skillsSubDir)) {
+      const rootSkillMdPath = path.join(skillsSubDir, 'SKILL.md');
+      if (fs.existsSync(rootSkillMdPath) && fs.statSync(rootSkillMdPath).isFile()) {
+        let frontmatter = {};
+        try {
+          frontmatter = parseFrontmatter(fs.readFileSync(rootSkillMdPath, 'utf8')).data;
+        } catch {}
+        const rootSkillName = typeof frontmatter.name === 'string' && frontmatter.name.trim()
+          ? frontmatter.name.trim()
+          : ent.name;
+        const rootSkillDesc = typeof frontmatter.description === 'string' ? frontmatter.description : '';
+        bundledSkills.push(rootSkillName);
+        pluginSkills.push({
+          id: `${scope}:plugin:${ent.name}:skill:${rootSkillName}`,
+          type: 'skill',
+          name: rootSkillName,
+          displayName: rootSkillName,
+          description: rootSkillDesc,
+          scope,
+          source: `plugin:${ent.name}`,
+          pluginName: ent.name,
+          pluginDisplayName: displayName,
+          pluginId: `${scope}:plugin:${ent.name}`,
+          path: skillsSubDir,
+          skillMdPath: rootSkillMdPath,
+          hasSkillMd: true,
+          hasScripts: fs.existsSync(path.join(skillsSubDir, 'scripts')),
+          hasReferences: fs.existsSync(path.join(skillsSubDir, 'references')),
+          enabled: enabled && frontmatter.disabled !== true,
+          estimatedTokens: estimateTokens(`${rootSkillName}: ${rootSkillDesc}`),
+          isSymlink: false,
+          symlinkTarget: null,
+          brokenSymlink: false
+        });
+      }
+
+      const skillEntries = fs.readdirSync(skillsSubDir, { withFileTypes: true })
+        .sort((a, b) => a.name.localeCompare(b.name));
+      for (const sEnt of skillEntries) {
+        if (sEnt.name.startsWith('.')) continue;
+        const skillPath = path.join(skillsSubDir, sEnt.name);
+        const sLinkInfo = inspectEntrySymlink(skillPath);
+        if (!sLinkInfo.isDirectory && !sLinkInfo.brokenSymlink) continue;
+
+        const skillMdPath = path.join(skillPath, 'SKILL.md');
+        const hasSkillMd = !sLinkInfo.brokenSymlink && fs.existsSync(skillMdPath);
+        if (!hasSkillMd && !sLinkInfo.brokenSymlink) continue;
+        bundledSkills.push(sEnt.name);
+
+        let frontmatter = {};
+        if (hasSkillMd) {
+          try {
+            frontmatter = parseFrontmatter(fs.readFileSync(skillMdPath, 'utf8')).data;
+          } catch {}
+        }
+        const sDisplayName = typeof frontmatter.name === 'string' && frontmatter.name ? frontmatter.name : sEnt.name;
+        const sDescription = typeof frontmatter.description === 'string' ? frontmatter.description : '';
+        pluginSkills.push({
+          id: `${scope}:plugin:${ent.name}:skill:${sEnt.name}`,
+          type: 'skill',
+          name: sEnt.name,
+          displayName: sDisplayName,
+          description: sDescription,
+          scope,
+          source: `plugin:${ent.name}`,
+          pluginName: ent.name,
+          pluginDisplayName: displayName,
+          pluginId: `${scope}:plugin:${ent.name}`,
+          path: skillPath,
+          skillMdPath: hasSkillMd ? skillMdPath : null,
+          hasSkillMd,
+          hasScripts: !sLinkInfo.brokenSymlink && fs.existsSync(path.join(skillPath, 'scripts')),
+          hasReferences: !sLinkInfo.brokenSymlink && fs.existsSync(path.join(skillPath, 'references')),
+          enabled: enabled && frontmatter.disabled !== true,
+          estimatedTokens: estimateTokens(`${sDisplayName}: ${sDescription}`),
+          isSymlink: sLinkInfo.isSymlink,
+          symlinkTarget: sLinkInfo.symlinkTarget,
+          brokenSymlink: sLinkInfo.brokenSymlink
+        });
+      }
+    }
     const bundledRules = (!linkInfo.brokenSymlink && fs.existsSync(rulesSubDir))
       ? fs.readdirSync(rulesSubDir, { withFileTypes: true }).filter((d) => d.isFile() && d.name.endsWith('.md')).map((d) => d.name).sort()
       : [];
@@ -461,23 +758,19 @@ function scanPluginsInScope(scope, paths, configData, pluginsManifest) {
       : [];
     mcpServers.push(...pluginMcpServers);
 
-    const cfgEntry = isPlainObj(configData?.plugins?.[ent.name]) ? configData.plugins[ent.name] : null;
-    let enabled = manifest?.disabled !== true;
-    if (matchesPatternList(ent.name, excludePatterns)) enabled = false;
-    if (cfgEntry && typeof cfgEntry.enabled === 'boolean') enabled = cfgEntry.enabled;
-
     items.push({
       id: `${scope}:plugin:${ent.name}`,
       type: 'plugin',
       name: ent.name,
-      displayName: manifest?.displayName || manifest?.name || ent.name,
+      displayName,
       version: manifest?.version || null,
-      description: manifest?.description || '',
+      description,
       managedBy: manifest?.managedBy || null,
       scope,
       path: pluginPath,
       manifestPath,
       enabled,
+      estimatedTokens: estimateTokens(`${displayName} ${description}`),
       isSymlink: linkInfo.isSymlink,
       symlinkTarget: linkInfo.symlinkTarget,
       brokenSymlink: linkInfo.brokenSymlink,
@@ -491,7 +784,7 @@ function scanPluginsInScope(scope, paths, configData, pluginsManifest) {
     });
   }
 
-  return { plugins: items, mcpServers };
+  return { plugins: items, mcpServers, skills: pluginSkills };
 }
 
 function scanSkillsInScope(scope, paths, configData, skillsManifest) {
@@ -522,12 +815,15 @@ function scanSkillsInScope(scope, paths, configData, skillsManifest) {
     if (matchesPatternList(ent.name, excludePatterns)) enabled = false;
     if (cfgEntry && typeof cfgEntry.enabled === 'boolean') enabled = cfgEntry.enabled;
 
+    const displayName = typeof frontmatter.name === 'string' && frontmatter.name ? frontmatter.name : ent.name;
+    const description = typeof frontmatter.description === 'string' ? frontmatter.description : '';
+
     items.push({
       id: `${scope}:skill:${ent.name}`,
       type: 'skill',
       name: ent.name,
-      displayName: typeof frontmatter.name === 'string' && frontmatter.name ? frontmatter.name : ent.name,
-      description: typeof frontmatter.description === 'string' ? frontmatter.description : '',
+      displayName,
+      description,
       scope,
       path: skillPath,
       skillMdPath: hasSkillMd ? skillMdPath : null,
@@ -535,6 +831,7 @@ function scanSkillsInScope(scope, paths, configData, skillsManifest) {
       hasScripts: !linkInfo.brokenSymlink && fs.existsSync(path.join(skillPath, 'scripts')),
       hasReferences: !linkInfo.brokenSymlink && fs.existsSync(path.join(skillPath, 'references')),
       enabled,
+      estimatedTokens: estimateTokens(`${displayName}: ${description}`),
       isSymlink: linkInfo.isSymlink,
       symlinkTarget: linkInfo.symlinkTarget,
       brokenSymlink: linkInfo.brokenSymlink
@@ -618,6 +915,74 @@ function scanRulesInScope(scope, paths, configData, rulesManifest) {
   return items;
 }
 
+function scanAgentsInScope(scope, paths, configData) {
+  const items = [];
+  if (!paths.agentsDir || !fs.existsSync(paths.agentsDir)) return items;
+
+  for (const ent of fs.readdirSync(paths.agentsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (ent.name.startsWith('.')) continue;
+    if (!ent.name.toLowerCase().endsWith('.md')) continue;
+    const filePath = path.join(paths.agentsDir, ent.name);
+    const linkInfo = inspectEntrySymlink(filePath);
+    if (linkInfo.brokenSymlink) {
+      items.push({
+        id: `${scope}:agent:${ent.name}`,
+        type: 'agent',
+        name: ent.name,
+        displayName: ent.name.replace(/\.md$/i, ''),
+        scope,
+        path: filePath,
+        description: '',
+        tools: [],
+        color: null,
+        model: null,
+        bytes: 0,
+        estimatedTokens: 0,
+        enabled: false,
+        isSymlink: linkInfo.isSymlink,
+        symlinkTarget: linkInfo.symlinkTarget,
+        brokenSymlink: true
+      });
+      continue;
+    }
+    let content = '';
+    try { content = fs.readFileSync(filePath, 'utf8'); } catch { continue; }
+    const { data: fm } = parseFrontmatter(content);
+    const bytes = Buffer.byteLength(content, 'utf8');
+    const cfgEntry = isPlainObj(configData?.agents?.[ent.name]) ? configData.agents[ent.name] : null;
+    let enabled = fm.disabled !== true;
+    if (cfgEntry && typeof cfgEntry.enabled === 'boolean') enabled = cfgEntry.enabled;
+
+    let tools = [];
+    if (Array.isArray(fm.tools)) {
+      tools = fm.tools.map((x) => String(x || '').trim()).filter(Boolean);
+    } else if (typeof fm.tools === 'string' && fm.tools.trim()) {
+      tools = fm.tools.split(',').map((x) => x.trim()).filter(Boolean);
+    }
+
+    items.push({
+      id: `${scope}:agent:${ent.name}`,
+      type: 'agent',
+      name: ent.name,
+      displayName: typeof fm.name === 'string' && fm.name.trim() ? fm.name.trim() : ent.name.replace(/\.md$/i, ''),
+      scope,
+      path: filePath,
+      description: typeof fm.description === 'string' ? fm.description : '',
+      tools,
+      color: typeof fm.color === 'string' ? fm.color.trim() : null,
+      model: typeof fm.model === 'string' ? fm.model.trim() : null,
+      bytes,
+      estimatedTokens: estimateTokens(content),
+      enabled,
+      isSymlink: linkInfo.isSymlink,
+      symlinkTarget: linkInfo.symlinkTarget,
+      brokenSymlink: false
+    });
+  }
+
+  return items;
+}
+
 function scanHooksInScope(scope, paths) {
   const items = [];
   if (paths.hooksFile && fs.existsSync(paths.hooksFile)) {
@@ -636,6 +1001,7 @@ function scanHooksInScope(scope, paths) {
           scope,
           path: paths.hooksFile,
           events,
+          estimatedTokens: estimateTokens(def),
           enabled: isPlainObj(def) && typeof def.enabled === 'boolean' ? def.enabled : true
         });
       }
@@ -651,6 +1017,7 @@ function scanHooksInScope(scope, paths) {
         scope,
         path: path.join(paths.hooksDir, ent.name),
         events: [],
+        estimatedTokens: 0,
         enabled: true,
         isFile: true
       });
@@ -670,17 +1037,22 @@ async function scanCustomizations(options = {}) {
   const globalPluginScan = scanPluginsInScope('global', globalPaths, globalConfig, globalPluginsManifest);
   const globalSkills = scanSkillsInScope('global', globalPaths, globalConfig, globalSkillsManifest);
   const globalRules = scanRulesInScope('global', globalPaths, globalConfig, globalRulesManifest);
+  const globalAgents = scanAgentsInScope('global', globalPaths, globalConfig);
   const globalHooks = scanHooksInScope('global', globalPaths);
-  const globalStandaloneMcp = scanMcpConfigFile(globalPaths.mcpConfigPath, { scope: 'global', pluginName: null });
+  const globalStandaloneMcp = scanMcpConfigFile(globalPaths.mcpConfigPath, { scope: 'global', pluginName: null }, options);
 
   let workspacePaths = null;
   let workspaceExists = false;
   let agentsExists = false;
-  let wsPluginScan = { plugins: [], mcpServers: [] };
+  let wsPluginScan = { plugins: [], mcpServers: [], skills: [] };
   let wsSkills = [];
   let wsRules = [];
+  let wsAgents = [];
   let wsHooks = [];
   let wsStandaloneMcp = [];
+  const workspaceDisabledPlugins = new Set();
+  const workspaceDisabledSkills = new Set();
+  const workspaceDisabledMcps = new Set();
 
   if (wsInfo.root) {
     workspacePaths = resolveScopePaths('workspace', { ...options, workspaceRoot: wsInfo.root });
@@ -691,16 +1063,51 @@ async function scanCustomizations(options = {}) {
     const wsPluginsManifest = readJsonQuiet(workspacePaths.pluginsJsonPath, {}) || {};
     const wsRulesManifest = readJsonQuiet(workspacePaths.rulesJsonPath, {}) || {};
 
+    if (Array.isArray(wsPluginsManifest?.exclude)) {
+      for (const pat of wsPluginsManifest.exclude) {
+        if (typeof pat === 'string' && pat.trim()) workspaceDisabledPlugins.add(pat.trim());
+      }
+    }
+    if (isPlainObj(wsConfig?.plugins)) {
+      for (const [pName, pCfg] of Object.entries(wsConfig.plugins)) {
+        if (isPlainObj(pCfg) && pCfg.enabled === false) workspaceDisabledPlugins.add(pName);
+      }
+    }
+    if (Array.isArray(wsSkillsManifest?.exclude)) {
+      for (const pat of wsSkillsManifest.exclude) {
+        if (typeof pat === 'string' && pat.trim()) workspaceDisabledSkills.add(pat.trim());
+      }
+    }
+    if (isPlainObj(wsConfig?.skills)) {
+      for (const [sName, sCfg] of Object.entries(wsConfig.skills)) {
+        if (isPlainObj(sCfg) && sCfg.enabled === false) workspaceDisabledSkills.add(sName);
+      }
+    }
+    if (isPlainObj(wsConfig?.workspaceOverrides?.mcp)) {
+      for (const [mName, mCfg] of Object.entries(wsConfig.workspaceOverrides.mcp)) {
+        if (isPlainObj(mCfg) && mCfg.disabled === true) workspaceDisabledMcps.add(mName);
+      }
+    }
+
     wsPluginScan = scanPluginsInScope('workspace', workspacePaths, wsConfig, wsPluginsManifest);
     wsSkills = scanSkillsInScope('workspace', workspacePaths, wsConfig, wsSkillsManifest);
     wsRules = scanRulesInScope('workspace', workspacePaths, wsConfig, wsRulesManifest);
+    wsAgents = scanAgentsInScope('workspace', workspacePaths, wsConfig);
     wsHooks = scanHooksInScope('workspace', workspacePaths);
-    wsStandaloneMcp = scanMcpConfigFile(workspacePaths.mcpConfigPath, { scope: 'workspace', pluginName: null });
+    const rawWsMcp = scanMcpConfigFile(workspacePaths.mcpConfigPath, { scope: 'workspace', pluginName: null }, options);
+    for (const m of rawWsMcp) {
+      if (m.workspaceOverride && m.disabled) {
+        workspaceDisabledMcps.add(m.serverName);
+      } else {
+        wsStandaloneMcp.push(m);
+      }
+    }
   }
 
   const plugins = [...globalPluginScan.plugins, ...wsPluginScan.plugins];
-  const skills = [...globalSkills, ...wsSkills];
+  const skills = [...globalSkills, ...globalPluginScan.skills, ...wsSkills, ...wsPluginScan.skills];
   const rules = [...globalRules, ...wsRules];
+  const agents = [...globalAgents, ...wsAgents];
   const hooks = [...globalHooks, ...wsHooks];
   const mcpServers = [
     ...globalStandaloneMcp,
@@ -711,16 +1118,21 @@ async function scanCustomizations(options = {}) {
 
   const sumRuleTokens = (arr) => arr.reduce((acc, r) => acc + (r.enabled ? (r.estimatedTokens || 0) : 0), 0);
   const sumRuleBytes = (arr) => arr.reduce((acc, r) => acc + (r.enabled ? (r.bytes || 0) : 0), 0);
+  const tokenLimit = Math.max(1000, Math.round(Number(options.tokenBudget) || DEFAULT_TOKEN_BUDGET));
 
   const globalCount = globalPluginScan.plugins.length
     + globalSkills.length
+    + globalPluginScan.skills.length
     + globalRules.length
+    + globalAgents.length
     + globalHooks.length
     + globalStandaloneMcp.length
     + globalPluginScan.mcpServers.length;
   const workspaceCount = wsPluginScan.plugins.length
     + wsSkills.length
+    + wsPluginScan.skills.length
     + wsRules.length
+    + wsAgents.length
     + wsHooks.length
     + wsStandaloneMcp.length
     + wsPluginScan.mcpServers.length;
@@ -734,6 +1146,11 @@ async function scanCustomizations(options = {}) {
       exists: workspaceExists,
       agentsDir: workspacePaths?.rootDir || null,
       agentsExists
+    },
+    workspaceOverrides: {
+      disabledPlugins: Array.from(workspaceDisabledPlugins),
+      disabledSkills: Array.from(workspaceDisabledSkills),
+      disabledMcps: Array.from(workspaceDisabledMcps)
     },
     paths: {
       global: globalPaths,
@@ -749,11 +1166,12 @@ async function scanCustomizations(options = {}) {
         plugins: plugins.length,
         skills: skills.length,
         rules: rules.length,
+        agents: agents.length,
         hooks: hooks.length,
         mcpServers: mcpServers.length
       },
       rulesBudget: {
-        limitTokens: DEFAULT_TOKEN_BUDGET,
+        limitTokens: tokenLimit,
         globalBytes: sumRuleBytes(globalRules),
         globalEstimatedTokens: sumRuleTokens(globalRules),
         workspaceBytes: sumRuleBytes(wsRules),
@@ -764,8 +1182,338 @@ async function scanCustomizations(options = {}) {
       plugins,
       skills,
       rules,
+      agents,
       hooks,
       mcpServers
+    }
+  };
+}
+
+function buildUiPayload(scanResult, options = {}) {
+  const tokenLimit = Math.max(1000, Math.round(Number(options.tokenBudget) || scanResult?.summary?.rulesBudget?.limitTokens || DEFAULT_TOKEN_BUDGET));
+  const warnThreshold = Math.round(tokenLimit * DEFAULT_WARN_RATIO);
+  const grouped = scanResult?.items || { plugins: [], skills: [], rules: [], agents: [], hooks: [], mcpServers: [] };
+  const wsDisabledPlugins = new Set(scanResult?.workspaceOverrides?.disabledPlugins || []);
+  const wsDisabledSkills = new Set(scanResult?.workspaceOverrides?.disabledSkills || []);
+  const wsDisabledMcps = new Set(scanResult?.workspaceOverrides?.disabledMcps || []);
+
+  const wsNameSets = {
+    plugin: new Set((grouped.plugins || []).filter((p) => p.scope === 'workspace').map((p) => p.name)),
+    skill: new Set((grouped.skills || []).filter((s) => s.scope === 'workspace' && !s.pluginName).map((s) => s.name)),
+    rule: new Set((grouped.rules || []).filter((r) => r.scope === 'workspace').map((r) => r.name)),
+    agent: new Set((grouped.agents || []).filter((a) => a.scope === 'workspace').map((a) => a.name)),
+    mcp: new Set((grouped.mcpServers || []).filter((m) => m.scope === 'workspace' && !m.workspaceOverride).map((m) => m.serverName))
+  };
+
+  const clampPct = (val) => {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    if (n >= 100) return 100;
+    return Math.round(n * 10) / 10;
+  };
+
+  const flat = [];
+
+  for (const p of (grouped.plugins || [])) {
+    const tokens = Math.max(0, Math.round(Number(p.estimatedTokens) || 0));
+    flat.push({
+      id: p.id,
+      rawType: 'plugin',
+      kind: 'plugins',
+      name: p.name,
+      displayName: p.displayName || p.name,
+      scope: p.scope,
+      version: p.version || '1.0.0',
+      description: p.description || '',
+      sourcePath: p.path || '',
+      enabled: p.enabled !== false,
+      tokens,
+      tokenShare: clampPct((tokens / tokenLimit) * 100),
+      excluded: false,
+      excludedReason: '',
+      isSymlink: Boolean(p.isSymlink),
+      brokenSymlink: Boolean(p.brokenSymlink),
+      promotedToWorkspace: p.scope === 'global' && wsNameSets.plugin.has(p.name),
+      workspaceDisabled: p.scope === 'global' && matchesPatternList(p.name, Array.from(wsDisabledPlugins)),
+      canWorkspaceOverride: p.scope === 'global',
+      canToggle: true,
+      canUninstall: true,
+      canPromote: p.scope === 'global',
+      canMigrateToGlobal: p.scope === 'workspace',
+      assets: p.assets || null,
+      mcp: null
+    });
+  }
+
+  for (const s of (grouped.skills || [])) {
+    const tokens = Math.max(0, Math.round(Number(s.estimatedTokens) || 0));
+    const isPluginSkill = Boolean(s.pluginName);
+    const skillWsDisabled = s.scope === 'global' && (
+      isPluginSkill
+        ? matchesPatternList(s.pluginName, Array.from(wsDisabledPlugins))
+        : matchesPatternList(s.name, Array.from(wsDisabledSkills))
+    );
+    flat.push({
+      id: s.id,
+      rawType: 'skill',
+      kind: 'skills',
+      name: s.name,
+      displayName: s.displayName || s.name,
+      scope: s.scope,
+      version: '1.0.0',
+      description: s.description || '',
+      sourcePath: s.path || '',
+      pluginName: s.pluginName || null,
+      pluginDisplayName: s.pluginDisplayName || s.pluginName || null,
+      pluginId: s.pluginId || null,
+      enabled: s.enabled !== false,
+      tokens,
+      tokenShare: clampPct((tokens / tokenLimit) * 100),
+      excluded: false,
+      excludedReason: '',
+      isSymlink: Boolean(s.isSymlink),
+      brokenSymlink: Boolean(s.brokenSymlink),
+      promotedToWorkspace: !isPluginSkill && s.scope === 'global' && wsNameSets.skill.has(s.name),
+      workspaceDisabled: skillWsDisabled,
+      canWorkspaceOverride: !isPluginSkill && s.scope === 'global',
+      canView: true,
+      canReveal: true,
+      canToggle: !isPluginSkill,
+      canUninstall: !isPluginSkill,
+      canPromote: !isPluginSkill && s.scope === 'global',
+      canMigrateToGlobal: !isPluginSkill && s.scope === 'workspace',
+      mcp: null
+    });
+  }
+
+  for (const r of (grouped.rules || [])) {
+    const tokens = Math.max(0, Math.round(Number(r.estimatedTokens) || 0));
+    const isRootDoc = r.source === 'root-doc';
+    flat.push({
+      id: r.id,
+      rawType: 'rule',
+      kind: 'rules',
+      name: r.name,
+      displayName: r.name,
+      scope: r.scope,
+      version: r.trigger || 'always_on',
+      description: r.description || (isRootDoc ? `根目录规则 (${r.name})` : `触发方式：${r.trigger || 'always_on'}`),
+      sourcePath: r.path || '',
+      enabled: r.enabled !== false,
+      tokens,
+      tokenShare: clampPct((tokens / tokenLimit) * 100),
+      excluded: false,
+      excludedReason: '',
+      isSymlink: Boolean(r.isSymlink),
+      brokenSymlink: Boolean(r.brokenSymlink),
+      promotedToWorkspace: r.scope === 'global' && !isRootDoc && wsNameSets.rule.has(r.name),
+      canView: true,
+      canReveal: true,
+      canToggle: true,
+      canUninstall: !isRootDoc,
+      canPromote: r.scope === 'global' && !isRootDoc,
+      canMigrateToGlobal: r.scope === 'workspace' && !isRootDoc,
+      mcp: null
+    });
+  }
+
+  for (const a of (grouped.agents || [])) {
+    flat.push({
+      id: a.id,
+      rawType: 'agent',
+      kind: 'agents',
+      name: a.name,
+      displayName: a.displayName || a.name,
+      scope: a.scope,
+      version: a.model || 'agent',
+      description: a.description || '',
+      sourcePath: a.path || '',
+      enabled: a.enabled !== false,
+      tokens: 0,
+      tokenShare: 0,
+      excluded: false,
+      excludedReason: '',
+      isSymlink: Boolean(a.isSymlink),
+      brokenSymlink: Boolean(a.brokenSymlink),
+      promotedToWorkspace: a.scope === 'global' && wsNameSets.agent.has(a.name),
+      canView: true,
+      canReveal: true,
+      canToggle: true,
+      canUninstall: true,
+      canPromote: a.scope === 'global',
+      canMigrateToGlobal: a.scope === 'workspace',
+      agent: {
+        tools: Array.isArray(a.tools) ? a.tools : [],
+        color: a.color || null,
+        model: a.model || null
+      },
+      mcp: null
+    });
+  }
+
+  for (const h of (grouped.hooks || [])) {
+    flat.push({
+      id: h.id,
+      rawType: 'hook',
+      kind: 'hooks',
+      name: h.name,
+      displayName: h.name,
+      scope: h.scope,
+      version: h.isFile ? 'file' : 'hook',
+      description: Array.isArray(h.events) && h.events.length > 0 ? `监听事件：${h.events.join(', ')}` : '自定义生命周期钩子',
+      sourcePath: h.path || '',
+      enabled: h.enabled !== false,
+      tokens: 0,
+      tokenShare: 0,
+      excluded: false,
+      excludedReason: '',
+      isSymlink: false,
+      brokenSymlink: false,
+      promotedToWorkspace: false,
+      canToggle: !h.isFile,
+      canUninstall: false,
+      canPromote: false,
+      canMigrateToGlobal: false,
+      mcp: null
+    });
+  }
+
+  for (const m of (grouped.mcpServers || [])) {
+    const tokens = Math.max(0, Math.round(Number(m.estimatedEagerTokens ?? m.estimatedConfigTokens) || 0));
+    let backupCount = 0;
+    try {
+      backupCount = listMcpConfigBackups({
+        mcpConfigPath: m.configPath,
+        pluginName: m.pluginName,
+        scope: m.scope
+      }, options).length;
+    } catch {}
+
+    const toolsList = Array.isArray(m.toolDetails) ? m.toolDetails.map((t) => ({ ...t })) : [];
+    const totalTools = toolsList.length;
+    const eagerTools = (m.eagerTools || []).length;
+    const lazyTools = Math.max(0, totalTools - eagerTools);
+    const displayName = m.pluginName ? `${m.pluginName} · ${m.serverName}` : m.serverName;
+
+    flat.push({
+      id: m.id,
+      rawType: 'mcp',
+      kind: 'mcp',
+      name: m.serverName,
+      displayName,
+      scope: m.scope,
+      version: m.transport || 'stdio',
+      description: m.command
+        ? `${m.command}${m.args?.length ? ` ${m.args.join(' ')}` : ''}`
+        : (m.url || (m.pluginName ? `来自插件 ${m.pluginName} 的 MCP Server` : 'MCP Server')),
+      sourcePath: m.configPath || '',
+      pluginName: m.pluginName || null,
+      enabled: m.enabled !== false,
+      tokens,
+      tokenShare: clampPct((tokens / tokenLimit) * 100),
+      excluded: false,
+      excludedReason: '',
+      isSymlink: false,
+      brokenSymlink: false,
+      promotedToWorkspace: m.scope === 'global' && wsNameSets.mcp.has(m.serverName),
+      workspaceDisabled: m.scope === 'global' && (
+        wsDisabledMcps.has(m.serverName)
+        || Boolean(m.pluginName && matchesPatternList(m.pluginName, Array.from(wsDisabledPlugins)))
+      ),
+      canWorkspaceOverride: m.scope === 'global',
+      canEdit: true,
+      canToggle: true,
+      canUninstall: false,
+      canPromote: m.scope === 'global',
+      canMigrateToGlobal: m.scope === 'workspace' && !m.workspaceOverride,
+      mcp: {
+        serverName: m.serverName,
+        pluginName: m.pluginName || null,
+        configPath: m.configPath || '',
+        transport: m.transport || 'unknown',
+        policy: m.toolLoading || 'lazy',
+        totalTools,
+        cachedToolCount: Math.max(0, Number(m.cachedToolCount) || 0),
+        eagerTools,
+        lazyTools,
+        excludedTools: [],
+        tools: toolsList,
+        backupCount,
+        estimatedTokens: tokens
+      }
+    });
+  }
+
+  // Compute budget usage & mark excess items/tools when exceeding tokenLimit
+  let customUsed = 0;
+  let customExcluded = 0;
+  let rulesUsed = 0;
+  let rulesExcluded = 0;
+
+  for (const item of flat) {
+    if (!item.enabled || item.workspaceDisabled) continue;
+    if (item.kind === 'agents' || item.kind === 'hooks') continue;
+    if (item.kind === 'rules') {
+      if (rulesUsed + item.tokens > tokenLimit && item.tokens > 0) {
+        item.excluded = true;
+        item.excludedReason = `超出 ${tokenLimit.toLocaleString()} Token Rules 预算上限`;
+        rulesExcluded += 1;
+      }
+      rulesUsed += item.tokens;
+    } else if (item.kind === 'mcp' && item.mcp) {
+      if (item.mcp.policy !== 'lazy') {
+        let running = customUsed;
+        for (const t of item.mcp.tools) {
+          if (!t.eager) continue;
+          if (running + t.tokens > tokenLimit) {
+            t.excluded = true;
+            item.mcp.excludedTools.push(t.name);
+          }
+          running += t.tokens;
+        }
+        if (item.mcp.excludedTools.length > 0 || (customUsed + item.tokens > tokenLimit && item.tokens > 0)) {
+          item.excluded = true;
+          item.excludedReason = `超出 ${tokenLimit.toLocaleString()} Token 上下文上限`;
+          customExcluded += Math.max(1, item.mcp.excludedTools.length);
+        }
+      }
+      customUsed += item.tokens;
+    } else {
+      if (customUsed + item.tokens > tokenLimit && item.tokens > 0) {
+        item.excluded = true;
+        item.excludedReason = `超出 ${tokenLimit.toLocaleString()} Token 上下文上限`;
+        customExcluded += 1;
+      }
+      customUsed += item.tokens;
+    }
+  }
+
+  const wsPath = scanResult?.workspace?.root || '';
+  const wsName = wsPath ? path.basename(wsPath) : '';
+
+  return {
+    ok: true,
+    scannedAt: scanResult?.scannedAt || new Date().toISOString(),
+    workspace: scanResult?.workspace || { root: null, source: 'none', exists: false, agentsDir: null, agentsExists: false },
+    workspacePath: wsPath,
+    workspaceName: wsName,
+    paths: scanResult?.paths || {},
+    summary: scanResult?.summary || {},
+    grouped,
+    items: flat,
+    budgets: {
+      customizations: {
+        limit: tokenLimit,
+        used: customUsed,
+        warnThreshold,
+        excludedCount: customExcluded
+      },
+      rules: {
+        limit: tokenLimit,
+        used: rulesUsed,
+        warnThreshold,
+        excludedCount: rulesExcluded
+      }
     }
   };
 }
@@ -835,10 +1583,44 @@ function resolveMcpTargetPath(params, options = {}) {
   };
 }
 
+function normalizeSingularType(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'plugins' || s === 'plugin') return 'plugin';
+  if (s === 'skills' || s === 'skill') return 'skill';
+  if (s === 'rules' || s === 'rule') return 'rule';
+  if (s === 'agents' || s === 'agent') return 'agent';
+  if (s === 'hooks' || s === 'hook') return 'hook';
+  if (s === 'mcp' || s === 'mcp_server' || s === 'mcp-server') return 'mcp';
+  return s;
+}
+
+function detectInstallTypeFromPath(sourcePath) {
+  try {
+    const st = fs.statSync(sourcePath);
+    if (st.isFile()) {
+      if (sourcePath.toLowerCase().endsWith('.md')) return 'rule';
+      return 'rule';
+    }
+    if (st.isDirectory()) {
+      if (fs.existsSync(path.join(sourcePath, 'SKILL.md'))) return 'skill';
+      if (
+        fs.existsSync(path.join(sourcePath, 'plugin.json'))
+        || fs.existsSync(path.join(sourcePath, 'agy-plugin.json'))
+        || fs.existsSync(path.join(sourcePath, '.antigravity-plugin', 'plugin.json'))
+        || fs.existsSync(path.join(sourcePath, '.gemini-plugin', 'plugin.json'))
+      ) {
+        return 'plugin';
+      }
+      return 'skill';
+    }
+  } catch {}
+  return 'skill';
+}
+
 function setCustomizationEnabled(params = {}, options = {}) {
-  const type = String(params.type || '').trim().toLowerCase();
+  const type = normalizeSingularType(params.type || params.kind);
   if (!CUSTOMIZATION_TYPES.includes(type)) {
-    throw createCodedError('INVALID_TYPE', `Unsupported customization type: ${String(params.type)}`);
+    throw createCodedError('INVALID_TYPE', `Unsupported customization type: ${String(params.type || params.kind)}`);
   }
   const scope = String(params.scope || 'global').trim().toLowerCase();
   if (!CUSTOMIZATION_SCOPES.includes(scope)) {
@@ -848,7 +1630,7 @@ function setCustomizationEnabled(params = {}, options = {}) {
     throw createCodedError('INVALID_ENABLED', 'enabled must be a boolean');
   }
   const enabled = params.enabled;
-  const scopePaths = resolveScopePaths(scope, { ...options, workspaceRoot: params.workspaceRoot || options.workspaceRoot });
+  const scopePaths = resolveScopePaths(scope, { ...options, workspaceRoot: params.workspaceRoot || params.workspacePath || options.workspaceRoot });
   if (scope === 'workspace' && !scopePaths.workspaceRoot) {
     throw createCodedError('WORKSPACE_REQUIRED', 'workspaceRoot is required for workspace scope');
   }
@@ -913,11 +1695,12 @@ function setCustomizationEnabled(params = {}, options = {}) {
     });
   }
 
-  const bucketMap = { plugin: 'plugins', skill: 'skills', rule: 'rules' };
+  const bucketMap = { plugin: 'plugins', skill: 'skills', rule: 'rules', agent: 'agents' };
   const manifestMap = {
     plugin: scopePaths.pluginsJsonPath,
     skill: scopePaths.skillsJsonPath,
-    rule: scopePaths.rulesJsonPath
+    rule: scopePaths.rulesJsonPath,
+    agent: null
   };
   const bucket = bucketMap[type];
   const manifestPath = manifestMap[type];
@@ -985,6 +1768,7 @@ function getTypeDir(scopePaths, type) {
   if (type === 'plugin') return scopePaths.pluginsDir;
   if (type === 'skill') return scopePaths.skillsDir;
   if (type === 'rule') return scopePaths.rulesDir;
+  if (type === 'agent') return scopePaths.agentsDir;
   throw createCodedError('INVALID_TYPE', `Install/uninstall/migrate does not support type: ${type}`);
 }
 
@@ -1003,33 +1787,41 @@ function copyOrLinkAsset({ sourcePath, targetPath, mode, isDir }) {
 }
 
 function installCustomization(params = {}, options = {}) {
-  const type = String(params.type || '').trim().toLowerCase();
-  if (!['plugin', 'skill', 'rule'].includes(type)) {
-    throw createCodedError('INVALID_TYPE', `Unsupported install type: ${String(params.type)}`);
+  const rawSource = String(params.sourcePath || params.source || '').trim();
+  if (!rawSource) {
+    throw createCodedError('SOURCE_REQUIRED', 'sourcePath is required');
   }
+  const sourcePath = path.resolve(rawSource.replace(/^local:/i, ''));
+  if (!fs.existsSync(sourcePath)) {
+    return { ok: false, code: 'SOURCE_NOT_FOUND', error: `Source path does not exist: ${sourcePath}` };
+  }
+
+  const rawType = String(params.type || params.kind || 'auto').trim().toLowerCase();
+  const type = rawType === 'auto' ? detectInstallTypeFromPath(sourcePath) : normalizeSingularType(rawType);
+  if (!['plugin', 'skill', 'rule'].includes(type)) {
+    throw createCodedError('INVALID_TYPE', `Unsupported install type: ${String(params.type || params.kind)}`);
+  }
+
   const scope = String(params.scope || 'global').trim().toLowerCase();
   if (!CUSTOMIZATION_SCOPES.includes(scope)) {
     throw createCodedError('INVALID_SCOPE', `Unsupported customization scope: ${String(params.scope)}`);
   }
-  const mode = String(params.mode || 'copy').trim().toLowerCase();
+
+  let mode = String(params.mode || '').trim().toLowerCase();
+  if (!mode || mode === 'local') {
+    mode = params.copy === false ? 'symlink' : 'copy';
+  }
   if (!['copy', 'symlink'].includes(mode)) {
     throw createCodedError('INVALID_MODE', `Unsupported install mode: ${mode}`);
   }
-  const rawSource = String(params.sourcePath || '').trim();
-  if (!rawSource) {
-    throw createCodedError('SOURCE_REQUIRED', 'sourcePath is required');
-  }
-  const sourcePath = path.resolve(rawSource);
-  if (!fs.existsSync(sourcePath)) {
-    return { ok: false, code: 'SOURCE_NOT_FOUND', error: `Source path does not exist: ${sourcePath}` };
-  }
+
   const srcStat = fs.statSync(sourcePath);
   const isDir = srcStat.isDirectory();
   if ((type === 'plugin' || type === 'skill') && !isDir) {
     throw createCodedError('INVALID_SOURCE', `${type} sourcePath must be a directory: ${sourcePath}`);
   }
 
-  const scopePaths = resolveScopePaths(scope, { ...options, workspaceRoot: params.workspaceRoot || options.workspaceRoot });
+  const scopePaths = resolveScopePaths(scope, { ...options, workspaceRoot: params.workspaceRoot || params.workspacePath || options.workspaceRoot });
   if (scope === 'workspace' && !scopePaths.workspaceRoot) {
     throw createCodedError('WORKSPACE_REQUIRED', 'workspaceRoot is required for workspace scope');
   }
@@ -1074,7 +1866,7 @@ function installCustomization(params = {}, options = {}) {
 }
 
 function cleanupConfigForRemovedItem(scopePaths, type, safeName) {
-  const bucketMap = { plugin: 'plugins', skill: 'skills', rule: 'rules' };
+  const bucketMap = { plugin: 'plugins', skill: 'skills', rule: 'rules', agent: 'agents' };
   const bucket = bucketMap[type];
   if (bucket && scopePaths.configJsonPath && fs.existsSync(scopePaths.configJsonPath)) {
     withFileLockSync(scopePaths.configJsonPath, () => {
@@ -1094,16 +1886,16 @@ function cleanupConfigForRemovedItem(scopePaths, type, safeName) {
 }
 
 function uninstallCustomization(params = {}, options = {}) {
-  const type = String(params.type || '').trim().toLowerCase();
-  if (!['plugin', 'skill', 'rule'].includes(type)) {
-    throw createCodedError('INVALID_TYPE', `Unsupported uninstall type: ${String(params.type)}`);
+  const type = normalizeSingularType(params.type || params.kind);
+  if (!['plugin', 'skill', 'rule', 'agent'].includes(type)) {
+    throw createCodedError('INVALID_TYPE', `Unsupported uninstall type: ${String(params.type || params.kind)}`);
   }
   const scope = String(params.scope || 'global').trim().toLowerCase();
   if (!CUSTOMIZATION_SCOPES.includes(scope)) {
     throw createCodedError('INVALID_SCOPE', `Unsupported customization scope: ${String(params.scope)}`);
   }
   const safeName = assertSafeItemName(params.name, `${type} name`);
-  const scopePaths = resolveScopePaths(scope, { ...options, workspaceRoot: params.workspaceRoot || options.workspaceRoot });
+  const scopePaths = resolveScopePaths(scope, { ...options, workspaceRoot: params.workspaceRoot || params.workspacePath || options.workspaceRoot });
   if (scope === 'workspace' && !scopePaths.workspaceRoot) {
     throw createCodedError('WORKSPACE_REQUIRED', 'workspaceRoot is required for workspace scope');
   }
@@ -1135,26 +1927,84 @@ function uninstallCustomization(params = {}, options = {}) {
 }
 
 function migrateCustomizationToWorkspace(params = {}, options = {}) {
-  const type = String(params.type || '').trim().toLowerCase();
-  if (!['plugin', 'skill', 'rule'].includes(type)) {
-    throw createCodedError('INVALID_TYPE', `Unsupported migration type: ${String(params.type)}`);
+  const type = normalizeSingularType(params.type || params.kind);
+  if (!['plugin', 'skill', 'rule', 'agent', 'mcp'].includes(type)) {
+    throw createCodedError('INVALID_TYPE', `Unsupported migration type: ${String(params.type || params.kind)}`);
   }
-  const safeName = assertSafeItemName(params.name, `${type} name`);
-  const direction = params.direction === 'to-global' ? 'to-global' : 'to-workspace';
+  const direction = (params.direction === 'to-global' || params.toScope === 'global') ? 'to-global' : 'to-workspace';
   const fromScope = direction === 'to-workspace' ? 'global' : 'workspace';
   const toScope = direction === 'to-workspace' ? 'workspace' : 'global';
-  const mode = String(params.mode || 'copy').trim().toLowerCase();
-  if (!['copy', 'symlink'].includes(mode)) {
-    throw createCodedError('INVALID_MODE', `Unsupported migration mode: ${mode}`);
-  }
 
-  const wsRoot = params.workspaceRoot || options.workspaceRoot || options.fallbackWorkspaceRoot;
+  const wsRoot = params.workspaceRoot || params.workspacePath || options.workspaceRoot || options.fallbackWorkspaceRoot;
   if (!wsRoot) {
     throw createCodedError('WORKSPACE_REQUIRED', 'workspaceRoot is required for migration');
   }
   const resolvedWsRoot = path.resolve(String(wsRoot));
   if (!fs.existsSync(resolvedWsRoot) || !fs.statSync(resolvedWsRoot).isDirectory()) {
     return { ok: false, code: 'WORKSPACE_NOT_FOUND', error: `Workspace directory does not exist: ${resolvedWsRoot}` };
+  }
+
+  if (type === 'mcp') {
+    const serverName = assertSafeItemName(params.serverName || params.name, 'serverName');
+    const srcTarget = resolveMcpTargetPath(
+      { ...params, scope: fromScope, serverName },
+      { ...options, workspaceRoot: resolvedWsRoot }
+    );
+    if (!fs.existsSync(srcTarget.mcpConfigPath)) {
+      return { ok: false, code: 'SOURCE_NOT_FOUND', error: `Source mcp_config.json not found: ${srcTarget.mcpConfigPath}` };
+    }
+    const srcCfg = readJsonQuiet(srcTarget.mcpConfigPath, null);
+    if (!isPlainObj(srcCfg) || !isPlainObj(srcCfg.mcpServers) || !isPlainObj(srcCfg.mcpServers[serverName])) {
+      return { ok: false, code: 'SOURCE_NOT_FOUND', error: `Source MCP server not found: ${serverName}` };
+    }
+    const clonedServer = JSON.parse(JSON.stringify(srcCfg.mcpServers[serverName]));
+    delete clonedServer.workspaceOverride;
+
+    const dstPaths = resolveScopePaths(toScope, { ...options, workspaceRoot: resolvedWsRoot });
+    const dstConfigPath = dstPaths.mcpConfigPath;
+    const dstTarget = { mcpConfigPath: dstConfigPath, pluginDir: null, pluginName: null, scope: toScope };
+    if (fs.existsSync(dstConfigPath)) {
+      backupMcpConfig(dstTarget, `migrate:${direction}`, options);
+    }
+
+    return withFileLockSync(dstConfigPath, () => {
+      const existingCfg = readJsonQuiet(dstConfigPath, {}) || {};
+      const nextCfg = isPlainObj(existingCfg) ? { ...existingCfg } : {};
+      const servers = isPlainObj(nextCfg.mcpServers) ? { ...nextCfg.mcpServers } : {};
+      const existingTargetSrv = servers[serverName];
+      const isStubOnly = isPlainObj(existingTargetSrv) && existingTargetSrv.workspaceOverride === true && !existingTargetSrv.command && !existingTargetSrv.url && !existingTargetSrv.serverUrl;
+      if (isPlainObj(existingTargetSrv) && !isStubOnly && !params.overwrite) {
+        return { ok: false, code: 'ALREADY_EXISTS', error: `MCP server already exists in ${toScope}: ${serverName}` };
+      }
+      servers[serverName] = clonedServer;
+      nextCfg.mcpServers = servers;
+      const wr = writeJsonPreservingMode(dstConfigPath, nextCfg);
+      if (!wr.ok) throw createCodedError('WRITE_FAILED', wr.error);
+
+      let disabledGlobal = false;
+      if (direction === 'to-workspace' && params.disableGlobal === true) {
+        setCustomizationEnabled({ ...params, type: 'mcp', serverName, scope: 'global', enabled: false }, options);
+        disabledGlobal = true;
+      }
+      return {
+        ok: true,
+        type: 'mcp',
+        name: serverName,
+        direction,
+        fromScope,
+        toScope,
+        mode: 'copy',
+        sourcePath: srcTarget.mcpConfigPath,
+        targetPath: dstConfigPath,
+        disabledGlobal
+      };
+    });
+  }
+
+  const safeName = assertSafeItemName(params.name, `${type} name`);
+  const mode = String(params.mode || 'copy').trim().toLowerCase();
+  if (!['copy', 'symlink'].includes(mode)) {
+    throw createCodedError('INVALID_MODE', `Unsupported migration mode: ${mode}`);
   }
 
   const srcPaths = resolveScopePaths(fromScope, { ...options, workspaceRoot: resolvedWsRoot });
@@ -1196,9 +2046,338 @@ function migrateCustomizationToWorkspace(params = {}, options = {}) {
   };
 }
 
+function setWorkspaceOverride(params = {}, options = {}) {
+  const type = normalizeSingularType(params.type || params.kind);
+  if (!['plugin', 'skill', 'mcp'].includes(type)) {
+    throw createCodedError('INVALID_TYPE', `Workspace override only supports plugin, skill and mcp, got: ${String(params.type || params.kind)}`);
+  }
+  const disabled = Boolean(params.disabled);
+  const wsRoot = params.workspaceRoot || params.workspacePath || options.workspaceRoot || options.fallbackWorkspaceRoot;
+  if (!wsRoot) {
+    throw createCodedError('WORKSPACE_REQUIRED', 'workspaceRoot is required for workspace override');
+  }
+  const resolvedWsRoot = path.resolve(String(wsRoot));
+  if (!fs.existsSync(resolvedWsRoot) || !fs.statSync(resolvedWsRoot).isDirectory()) {
+    return { ok: false, code: 'WORKSPACE_NOT_FOUND', error: `Workspace directory does not exist: ${resolvedWsRoot}` };
+  }
+  const wsPaths = resolveScopePaths('workspace', { ...options, workspaceRoot: resolvedWsRoot });
+
+  if (type === 'plugin' || type === 'skill') {
+    const isPlugin = type === 'plugin';
+    const safeName = assertSafeItemName(params.name, `${type} name`);
+    const manifestPath = isPlugin ? wsPaths.pluginsJsonPath : wsPaths.skillsJsonPath;
+    const bucketKey = isPlugin ? 'plugins' : 'skills';
+    const manifestSync = updateExcludeInManifest(manifestPath, safeName, !disabled);
+    withFileLockSync(wsPaths.configJsonPath, () => {
+      const cfg = readJsonQuiet(wsPaths.configJsonPath, {}) || {};
+      const nextCfg = isPlainObj(cfg) ? { ...cfg } : {};
+      const bucket = isPlainObj(nextCfg[bucketKey]) ? { ...nextCfg[bucketKey] } : {};
+      if (disabled) {
+        bucket[safeName] = { ...(isPlainObj(bucket[safeName]) ? bucket[safeName] : {}), enabled: false };
+      } else {
+        delete bucket[safeName];
+      }
+      if (Object.keys(bucket).length > 0) nextCfg[bucketKey] = bucket;
+      else delete nextCfg[bucketKey];
+      const wr = writeJsonPreservingMode(wsPaths.configJsonPath, nextCfg);
+      if (!wr.ok) throw createCodedError('WRITE_FAILED', wr.error);
+    });
+    return {
+      ok: true,
+      type,
+      name: safeName,
+      workspaceDisabled: disabled,
+      manifestPath,
+      configPath: wsPaths.configJsonPath,
+      manifestSync
+    };
+  }
+
+  const serverName = assertSafeItemName(params.serverName || params.name, 'serverName');
+  const mcpPath = wsPaths.mcpConfigPath;
+  if (fs.existsSync(mcpPath)) {
+    backupMcpConfig({ mcpConfigPath: mcpPath, pluginDir: null, pluginName: null, scope: 'workspace' }, `ws-override:${disabled ? 'disable' : 'enable'}`, options);
+  }
+  withFileLockSync(mcpPath, () => {
+    const cfg = readJsonQuiet(mcpPath, {}) || {};
+    const nextCfg = isPlainObj(cfg) ? { ...cfg } : {};
+    const servers = isPlainObj(nextCfg.mcpServers) ? { ...nextCfg.mcpServers } : {};
+    const cur = isPlainObj(servers[serverName]) ? { ...servers[serverName] } : null;
+    if (disabled) {
+      if (cur && (cur.command || cur.url || cur.serverUrl)) {
+        servers[serverName] = { ...cur, disabled: true };
+      } else {
+        servers[serverName] = { disabled: true, workspaceOverride: true };
+      }
+    } else if (cur) {
+      const isStubOnly = cur.workspaceOverride === true && !cur.command && !cur.url && !cur.serverUrl;
+      if (isStubOnly) {
+        delete servers[serverName];
+      } else {
+        servers[serverName] = { ...cur, disabled: false };
+      }
+    }
+    nextCfg.mcpServers = servers;
+    const wr = writeJsonPreservingMode(mcpPath, nextCfg);
+    if (!wr.ok) throw createCodedError('WRITE_FAILED', wr.error);
+  });
+
+  withFileLockSync(wsPaths.configJsonPath, () => {
+    const cfg = readJsonQuiet(wsPaths.configJsonPath, {}) || {};
+    const nextCfg = isPlainObj(cfg) ? { ...cfg } : {};
+    const overrides = isPlainObj(nextCfg.workspaceOverrides) ? { ...nextCfg.workspaceOverrides } : {};
+    const mcpOv = isPlainObj(overrides.mcp) ? { ...overrides.mcp } : {};
+    if (disabled) {
+      mcpOv[serverName] = { disabled: true, updatedAt: new Date().toISOString() };
+    } else {
+      delete mcpOv[serverName];
+    }
+    if (Object.keys(mcpOv).length > 0) overrides.mcp = mcpOv;
+    else delete overrides.mcp;
+    if (Object.keys(overrides).length > 0) nextCfg.workspaceOverrides = overrides;
+    else delete nextCfg.workspaceOverrides;
+    const wr = writeJsonPreservingMode(wsPaths.configJsonPath, nextCfg);
+    if (!wr.ok) throw createCodedError('WRITE_FAILED', wr.error);
+  });
+
+  return {
+    ok: true,
+    type: 'mcp',
+    name: serverName,
+    workspaceDisabled: disabled,
+    mcpConfigPath: mcpPath,
+    configPath: wsPaths.configJsonPath
+  };
+}
+
+function readMcpServerConfig(params = {}, options = {}) {
+  const serverName = assertSafeItemName(params.serverName || params.name, 'serverName');
+  const target = resolveMcpTargetPath(params, options);
+  if (!fs.existsSync(target.mcpConfigPath)) {
+    return { ok: false, code: 'NOT_FOUND', error: `mcp_config.json not found: ${target.mcpConfigPath}` };
+  }
+  const cfg = readJsonQuiet(target.mcpConfigPath, null);
+  if (!isPlainObj(cfg) || !isPlainObj(cfg.mcpServers) || !isPlainObj(cfg.mcpServers[serverName])) {
+    return { ok: false, code: 'NOT_FOUND', error: `MCP server not found: ${serverName}` };
+  }
+  const cachedTools = discoverCachedMcpTools(serverName, target.pluginName, options).map((t) => t.name);
+  return {
+    ok: true,
+    serverName,
+    scope: target.scope,
+    pluginName: target.pluginName,
+    mcpConfigPath: target.mcpConfigPath,
+    config: JSON.parse(JSON.stringify(cfg.mcpServers[serverName])),
+    cachedTools
+  };
+}
+
+function saveMcpServerConfig(params = {}, options = {}) {
+  const serverName = assertSafeItemName(params.serverName || params.name, 'serverName');
+  const nextServerName = params.nextServerName
+    ? assertSafeItemName(params.nextServerName, 'nextServerName')
+    : serverName;
+  const rawConfig = params.config;
+  if (!isPlainObj(rawConfig)) {
+    return { ok: false, code: 'INVALID_CONFIG', error: 'MCP server config must be a JSON object' };
+  }
+  const hasTransport = Boolean(
+    (typeof rawConfig.command === 'string' && rawConfig.command.trim())
+    || (typeof rawConfig.url === 'string' && rawConfig.url.trim())
+    || (typeof rawConfig.serverUrl === 'string' && rawConfig.serverUrl.trim())
+  );
+  if (!hasTransport && rawConfig.disabled !== true) {
+    return { ok: false, code: 'INVALID_CONFIG', error: 'MCP config must specify either command (stdio) or url/serverUrl (HTTP)' };
+  }
+
+  const target = resolveMcpTargetPath(params, options);
+  const backup = params.skipBackup === true || !fs.existsSync(target.mcpConfigPath)
+    ? null
+    : backupMcpConfig(target, 'mcp-edit', options);
+
+  return withFileLockSync(target.mcpConfigPath, () => {
+    const existingCfg = fs.existsSync(target.mcpConfigPath) ? readJsonQuiet(target.mcpConfigPath, null) : { mcpServers: {} };
+    if (!isPlainObj(existingCfg)) {
+      return { ok: false, code: 'INVALID_CONFIG', error: `Invalid mcp_config.json: ${target.mcpConfigPath}` };
+    }
+    const nextCfg = { ...existingCfg };
+    const servers = isPlainObj(nextCfg.mcpServers) ? { ...nextCfg.mcpServers } : {};
+    if (nextServerName !== serverName && isPlainObj(servers[nextServerName])) {
+      return { ok: false, code: 'ALREADY_EXISTS', error: `MCP server already exists: ${nextServerName}` };
+    }
+    if (nextServerName !== serverName) {
+      delete servers[serverName];
+    }
+    servers[nextServerName] = JSON.parse(JSON.stringify(rawConfig));
+    nextCfg.mcpServers = servers;
+
+    const wr = writeJsonPreservingMode(target.mcpConfigPath, nextCfg);
+    if (!wr.ok) throw createCodedError('WRITE_FAILED', wr.error);
+
+    return {
+      ok: true,
+      serverName: nextServerName,
+      previousServerName: serverName !== nextServerName ? serverName : null,
+      scope: target.scope,
+      pluginName: target.pluginName,
+      mcpConfigPath: target.mcpConfigPath,
+      backup,
+      config: servers[nextServerName],
+      updatedAt: new Date().toISOString()
+    };
+  });
+}
+
+function collectAllowedAssetRoots(options = {}) {
+  const roots = [];
+  const globalPaths = resolveScopePaths('global', options);
+  for (const r of [globalPaths.rootDir, globalPaths.pluginsDir]) {
+    if (r) roots.push(path.resolve(r));
+  }
+  const wsRoot = options.workspaceRoot || options.workspacePath || options.fallbackWorkspaceRoot;
+  if (wsRoot) {
+    roots.push(path.resolve(String(wsRoot)));
+  }
+  return Array.from(new Set(roots));
+}
+
+function assertAllowedAssetPath(rawPath, options = {}) {
+  const target = path.resolve(String(rawPath || '').trim());
+  const roots = collectAllowedAssetRoots(options);
+  const inside = roots.some((rootAbs) => {
+    const prefix = rootAbs.endsWith(path.sep) ? rootAbs : `${rootAbs}${path.sep}`;
+    return target === rootAbs || target.startsWith(prefix);
+  });
+  if (!inside) {
+    throw createCodedError('UNSAFE_PATH', `Path is outside allowed customization roots: ${target}`, 403);
+  }
+  return target;
+}
+
+function readCustomizationContent(params = {}, options = {}) {
+  const rawPath = String(params.sourcePath || params.path || '').trim();
+  if (!rawPath) {
+    return { ok: false, code: 'PATH_REQUIRED', error: 'sourcePath is required' };
+  }
+  const safePath = assertAllowedAssetPath(rawPath, options);
+  if (!fs.existsSync(safePath)) {
+    return { ok: false, code: 'NOT_FOUND', error: `Path does not exist: ${safePath}` };
+  }
+  const st = fs.statSync(safePath);
+  let filePath = safePath;
+  let dirPath = st.isDirectory() ? safePath : path.dirname(safePath);
+  const files = [];
+
+  if (st.isDirectory()) {
+    const skillMd = path.join(safePath, 'SKILL.md');
+    const pluginJson = path.join(safePath, 'plugin.json');
+    const readmeMd = path.join(safePath, 'README.md');
+    if (fs.existsSync(skillMd) && fs.statSync(skillMd).isFile()) {
+      filePath = skillMd;
+    } else if (fs.existsSync(pluginJson) && fs.statSync(pluginJson).isFile()) {
+      filePath = pluginJson;
+    } else if (fs.existsSync(readmeMd) && fs.statSync(readmeMd).isFile()) {
+      filePath = readmeMd;
+    } else {
+      filePath = null;
+    }
+
+    const walkList = (curDir, relPrefix, depth) => {
+      if (files.length >= 50 || depth > 2) return;
+      let ents = [];
+      try { ents = fs.readdirSync(curDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)); } catch { return; }
+      for (const ent of ents) {
+        if (files.length >= 50) break;
+        if (ent.name.startsWith('.') || ent.name === 'node_modules') continue;
+        const rel = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
+        files.push({ path: rel, isDir: ent.isDirectory() });
+        if (ent.isDirectory()) walkList(path.join(curDir, ent.name), rel, depth + 1);
+      }
+    };
+    walkList(safePath, '', 0);
+  }
+
+  let content = '';
+  let truncated = false;
+  let bytes = 0;
+  let frontmatter = {};
+  if (filePath && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+    const fStat = fs.statSync(filePath);
+    bytes = fStat.size;
+    if (bytes > MAX_CONTENT_READ_BYTES) {
+      const fd = fs.openSync(filePath, 'r');
+      try {
+        const buf = Buffer.alloc(MAX_CONTENT_READ_BYTES);
+        const readLen = fs.readSync(fd, buf, 0, MAX_CONTENT_READ_BYTES, 0);
+        content = buf.toString('utf8', 0, readLen);
+      } finally {
+        fs.closeSync(fd);
+      }
+      truncated = true;
+    } else {
+      content = fs.readFileSync(filePath, 'utf8');
+    }
+    if (filePath.toLowerCase().endsWith('.md')) {
+      frontmatter = parseFrontmatter(content).data || {};
+    }
+  }
+
+  return {
+    ok: true,
+    sourcePath: safePath,
+    filePath,
+    dirPath,
+    isDirectory: st.isDirectory(),
+    bytes,
+    lines: content ? content.split(/\r?\n/).length : 0,
+    truncated,
+    frontmatter,
+    files,
+    content
+  };
+}
+
+function revealCustomizationPath(params = {}, options = {}) {
+  const rawPath = String(params.sourcePath || params.path || '').trim();
+  if (!rawPath) {
+    return { ok: false, code: 'PATH_REQUIRED', error: 'sourcePath is required' };
+  }
+  const safePath = assertAllowedAssetPath(rawPath, options);
+  if (!fs.existsSync(safePath)) {
+    return { ok: false, code: 'NOT_FOUND', error: `Path does not exist: ${safePath}` };
+  }
+  const st = fs.statSync(safePath);
+  const platform = options.platform || process.platform;
+  let cmd;
+  let args;
+  if (platform === 'darwin') {
+    cmd = 'open';
+    args = st.isDirectory() ? [safePath] : ['-R', safePath];
+  } else if (platform === 'win32') {
+    cmd = 'explorer.exe';
+    args = st.isDirectory() ? [safePath] : [`/select,${safePath}`];
+  } else {
+    cmd = 'xdg-open';
+    args = [st.isDirectory() ? safePath : path.dirname(safePath)];
+  }
+
+  if (options.dryRun === true || (isTestMode() && typeof options.spawnFn !== 'function')) {
+    return { ok: true, revealed: true, dryRun: true, path: safePath, command: cmd, args };
+  }
+
+  try {
+    const spawner = typeof options.spawnFn === 'function' ? options.spawnFn : spawn;
+    const child = spawner(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true });
+    if (typeof child?.unref === 'function') child.unref();
+    return { ok: true, revealed: true, path: safePath, command: cmd, args };
+  } catch (err) {
+    return { ok: false, code: 'REVEAL_FAILED', error: err?.message || String(err) };
+  }
+}
+
 function getMcpBackupsDir(targetKey, options = {}) {
   const safeKey = String(targetKey || 'default').replace(/[^a-zA-Z0-9._-]/g, '_');
-  return path.join(getStateDir(options), 'mcp-backups', safeKey);
+  return path.join(resolveStateDir(options), 'mcp-backups', safeKey);
 }
 
 function computeMcpBackupTargetKey(target) {
@@ -1305,9 +2484,80 @@ function expandPluginRootInValue(value, pluginDir) {
   return value.replace(/\$\{PLUGIN_ROOT\}|\$PLUGIN_ROOT/g, pluginDir);
 }
 
+async function probeHttpMcpServerTools(serverDef, options = {}) {
+  const endpoint = String(serverDef?.url || serverDef?.serverUrl || '').trim();
+  if (!endpoint || typeof fetch !== 'function') {
+    return { ok: false, error: 'HTTP MCP probe unavailable', tools: [] };
+  }
+  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 4000;
+  const baseHeaders = {
+    'content-type': 'application/json',
+    accept: 'application/json, text/event-stream',
+    ...(isPlainObj(serverDef.headers) ? serverDef.headers : {})
+  };
+
+  const postRpc = async (payload, sessionId) => {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: sessionId ? { ...baseHeaders, 'mcp-session-id': sessionId } : baseHeaders,
+        body: JSON.stringify(payload),
+        ...(controller ? { signal: controller.signal } : {})
+      });
+      const text = await res.text();
+      const sid = res.headers?.get?.('mcp-session-id') || sessionId || null;
+      let parsed = null;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        const lines = text.split(/\r?\n/);
+        for (const line of lines) {
+          if (line.startsWith('data:')) {
+            try {
+              const candidate = JSON.parse(line.slice(5).trim());
+              if (candidate && (candidate.result || candidate.error)) parsed = candidate;
+            } catch {}
+          }
+        }
+      }
+      return { ok: res.ok, status: res.status, sessionId: sid, parsed };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+
+  try {
+    const initRes = await postRpc({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'agy-daddy', version: '1.0.0' } }
+    }, null);
+    const listRes = await postRpc({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/list',
+      params: {}
+    }, initRes.sessionId);
+    const tools = Array.isArray(listRes.parsed?.result?.tools) ? listRes.parsed.result.tools : [];
+    if (tools.length > 0) return { ok: true, tools };
+    return { ok: false, error: listRes.parsed?.error?.message || `HTTP MCP tools/list returned empty (HTTP ${listRes.status})`, tools: [] };
+  } catch (err) {
+    return { ok: false, error: err?.message || String(err), tools: [] };
+  }
+}
+
 function probeMcpServerTools(serverDef, options = {}) {
-  if (!isPlainObj(serverDef) || !serverDef.command) {
-    return Promise.resolve({ ok: false, error: 'Only stdio MCP servers can be probed', tools: [] });
+  if (!isPlainObj(serverDef)) {
+    return Promise.resolve({ ok: false, error: 'Invalid MCP server definition', tools: [] });
+  }
+  if (!serverDef.command && (serverDef.url || serverDef.serverUrl)) {
+    return probeHttpMcpServerTools(serverDef, options);
+  }
+  if (!serverDef.command) {
+    return Promise.resolve({ ok: false, error: 'MCP server has neither command nor url/serverUrl', tools: [] });
   }
   const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 5000;
   const pluginDir = options.pluginDir || null;
@@ -1497,7 +2747,7 @@ function normalizeMcpPolicyMode(rawMode) {
 }
 
 async function applyMcpPolicy(params = {}, options = {}) {
-  const mode = normalizeMcpPolicyMode(params.mode);
+  const mode = normalizeMcpPolicyMode(params.mode || params.policy);
   const target = resolveMcpTargetPath(params, options);
   if (!fs.existsSync(target.mcpConfigPath)) {
     return { ok: false, code: 'NOT_FOUND', error: `mcp_config.json not found: ${target.mcpConfigPath}` };
@@ -1518,19 +2768,56 @@ async function applyMcpPolicy(params = {}, options = {}) {
   }
 
   const probedByServer = {};
-  if (params.probeTools === true) {
-    for (const sName of targetServers) {
-      const res = await probeMcpServerTools(initialCfg.mcpServers[sName], {
+  const probeErrorsByServer = {};
+  for (const sName of targetServers) {
+    const srvCfg = initialCfg.mcpServers[sName];
+    const hasConfiguredTools = isPlainObj(srvCfg.tools)
+      ? Object.keys(srvCfg.tools).length > 0
+      : (Array.isArray(srvCfg.tools) && srvCfg.tools.length > 0);
+    const cachedTools = (!hasConfiguredTools || mode === 'force-eager')
+      ? discoverCachedMcpTools(sName, target.pluginName, options)
+      : [];
+    if (cachedTools.length > 0) {
+      probedByServer[sName] = cachedTools;
+    }
+    const needLiveProbe = params.probeTools === true
+      || (mode === 'force-eager' && !hasConfiguredTools && cachedTools.length === 0 && params.skipAutoProbe !== true);
+    if (needLiveProbe) {
+      const res = await probeMcpServerTools(srvCfg, {
         pluginDir: target.pluginDir,
         timeoutMs: params.probeTimeoutMs
       });
       if (res.ok && res.tools.length > 0) {
         probedByServer[sName] = res.tools;
+      } else if (res.error) {
+        probeErrorsByServer[sName] = res.error;
       }
     }
   }
 
-  const tokenBudget = Number(params.tokenBudget) > 0 ? Number(params.tokenBudget) : DEFAULT_TOKEN_BUDGET;
+  if (mode === 'force-eager') {
+    for (const sName of targetServers) {
+      const srvCfg = initialCfg.mcpServers[sName];
+      const providedSchemas = isPlainObj(params.toolSchemasByServer)
+        ? params.toolSchemasByServer[sName]
+        : params.toolSchemas;
+      const rawSchemas = probedByServer[sName] || providedSchemas;
+      const candidateTools = normalizeToolSchemasInput(sName, srvCfg, rawSchemas, params.tools, target.pluginName);
+      if (candidateTools.length === 0) {
+        const probeHint = probeErrorsByServer[sName] ? `（探测反馈：${probeErrorsByServer[sName]}）` : '';
+        return {
+          ok: false,
+          code: 'NO_TOOLS_DISCOVERED',
+          serverName: sName,
+          error: `无法将「${sName}」切为常驻加载：当前配置未声明 tools（或 tools 为空），且本地 MCP 缓存与服务探测均未获取到工具列表${probeHint}。请点击「编辑」手动补充 tools，或在会话中触发一次该 MCP 连接后再重试。`
+        };
+      }
+    }
+  }
+
+  const tokenBudget = Number(params.tokenBudget || options.tokenBudget) > 0
+    ? Number(params.tokenBudget || options.tokenBudget)
+    : DEFAULT_TOKEN_BUDGET;
   const lazyStyle = params.lazyStyle === 'explicit-false' || params.preserveToolKeys === true
     ? 'explicit-false'
     : 'strip-tools';
@@ -1634,7 +2921,6 @@ async function applyMcpPolicy(params = {}, options = {}) {
             lazyAfterNames = toolList.map((t) => t.name);
           }
         } else {
-          // Within budget and force === false: keep existing eager state
           for (const t of toolList) {
             if (isPlainObj(existingTools[t.name]) && existingTools[t.name].eager === true) {
               eagerAfterNames.push(t.name);
@@ -1720,7 +3006,9 @@ module.exports = {
   CUSTOMIZATION_TYPES,
   CUSTOMIZATION_SCOPES,
   DEFAULT_TOKEN_BUDGET,
+  DEFAULT_WARN_RATIO,
   KNOWN_MCP_PLUGIN_TOOLS,
+  resolveStateDir,
   assertSafeItemName,
   assertInsideRoot,
   resolveGeminiConfigDir,
@@ -1730,11 +3018,20 @@ module.exports = {
   resolveScopePaths,
   estimateTokens,
   parseFrontmatter,
+  detectInstallTypeFromPath,
+  normalizeSingularType,
   scanCustomizations,
+  buildUiPayload,
   setCustomizationEnabled,
   installCustomization,
   uninstallCustomization,
   migrateCustomizationToWorkspace,
+  setWorkspaceOverride,
+  readMcpServerConfig,
+  saveMcpServerConfig,
+  readCustomizationContent,
+  revealCustomizationPath,
+  discoverCachedMcpTools,
   listMcpConfigBackups,
   rollbackMcpConfig,
   probeMcpServerTools,

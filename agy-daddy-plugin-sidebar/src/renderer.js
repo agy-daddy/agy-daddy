@@ -1,21 +1,30 @@
 'use strict';
 
-const { HOST_TOGGLE_CSS, SHADOW_CSS } = require('./styles');
+const { HOST_TOGGLE_CSS, SHADOW_CSS, NATIVE_TOGGLE_SHADOW_CSS, MODAL_SHADOW_CSS } = require('./styles');
 const zhCN = require('../locales/zh-CN.json');
 const enUS = require('../locales/en.json');
 
 const DEFAULT_ANCHOR_TIMEOUT_MS = 3000;
 const HOVER_EXPAND_MS = 600;
 const HEALTH_STATE_KEY = 'state:sidebar.health@1';
+const DEFAULT_FAST_SYNC_MS = 2500;
+const DEFAULT_IDLE_SYNC_MS = 10000;
+const PENDING_TITLE_TTL_MS = 90_000;
+const NATIVE_MUTATION_DEBOUNCE_MS = 300;
+const UUID_LIKE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const ICON_CHEVRON_SVG = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>';
-const ICON_GRIP_SVG = '<svg width="10" height="12" viewBox="0 0 10 12" fill="currentColor" aria-hidden="true"><circle cx="3" cy="2.5" r="1"/><circle cx="7" cy="2.5" r="1"/><circle cx="3" cy="6" r="1"/><circle cx="7" cy="6" r="1"/><circle cx="3" cy="9.5" r="1"/><circle cx="7" cy="9.5" r="1"/></svg>';
+const ICON_CUSTOMIZATIONS_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2l1.1 3.2L12.3 6.5 9.1 7.6 8 10.8 6.9 7.6 3.7 6.5l3.2-1.1L8 2.2z"/><path d="M12.3 10.4l.5 1.3 1.3.5-1.3.5-.5 1.3-.5-1.3-1.3-.5 1.3-.5.5-1.3z"/></svg>';
+const ICON_AUTOMATIONS_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.8 2L3.5 9h4.1l-.4 5 5.3-7H8.4l.4-5z"/></svg>';
 const ICON_GROUP_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.5L8 2.5l6 3-6 3-6-3z"/><path d="M2 8.5l6 3 6-3"/><path d="M2 11.5l6 3 6-3"/></svg>';
 const ICON_FOLDER_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.25A1.25 1.25 0 0 1 3.25 3h3l1.3 1.5h5.2A1.25 1.25 0 0 1 14 5.75v6A1.25 1.25 0 0 1 12.75 13h-9.5A1.25 1.25 0 0 1 2 11.75v-7.5z"/></svg>';
 const ICON_WORKTREE_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="4" r="1.5"/><circle cx="5" cy="12" r="1.5"/><circle cx="11.5" cy="6.5" r="1.5"/><path d="M5 5.5v5"/><path d="M5 6.5c0-1 2-1.5 5-1.5"/></svg>';
 const ICON_BRANCH_SVG = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="3.5" r="1.5"/><circle cx="5" cy="12.5" r="1.5"/><circle cx="11.5" cy="6.5" r="1.5"/><path d="M5 5v6M5 9c0-1.8 5-1 6.5-1"/></svg>';
 const ICON_PLUS_SVG = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>';
-const ICON_MORE_SVG = '<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="12.5" cy="8" r="1.25"/></svg>';
+const ICON_MORE_SVG = '<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="3.5" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="8" cy="12.5" r="1.25"/></svg>';
+const ICON_HOME_SVG = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 7.5L8 2.8l5.5 4.7"/><path d="M4 6.7V13a.8.8 0 0 0 .8.8h6.4a.8.8 0 0 0 .8-.8V6.7"/><path d="M6.6 13.8V9.8h2.8v4"/></svg>';
+const ICON_UNREAD_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 7.5v2.75a1.5 1.5 0 0 1-1.5 1.5H5.8l-2.8 2v-9.5A1.5 1.5 0 0 1 4.5 2.75h4.2"/><circle cx="12.25" cy="3.75" r="1.85" fill="currentColor" stroke="none"/></svg>';
+const ICON_SPLIT_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.25" y="2.75" width="4.5" height="10.5" rx="1"/><rect x="9.25" y="2.75" width="4.5" height="6.5" rx="1"/><path d="M11.5 11v3M10 12.5h3"/></svg>';
 const ICON_REFRESH_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.67"/><path d="M13.5 2.5v2.75h-2.75"/></svg>';
 const ICON_CLOSE_SVG = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
 const ICON_SETTINGS_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.75v1.3M8 12.95v1.3M3.58 3.58l.92.92M11.5 11.5l.92.92M1.75 8h1.3M12.95 8h1.3M3.58 12.42l.92-.92M11.5 4.5l.92-.92"/></svg>';
@@ -73,6 +82,11 @@ const ERROR_CODE_KEYS = Object.freeze({
   EMPTY_INITIAL_MESSAGE: 'error.emptyInitialMessage',
   SEND_INITIAL_MESSAGE_FAILED: 'error.sendInitialMessageFailed',
   DELETE_SESSION_FAILED: 'error.deleteSessionFailed',
+  ARCHIVE_SESSION_FAILED: 'error.archiveSessionFailed',
+  HOST_ARCHIVE_SYNC_FAILED: 'error.archiveSessionFailed',
+  SESSION_NOT_FOUND: 'error.sessionNotFound',
+  RENAME_SESSION_UNAVAILABLE: 'error.renameSessionFailed',
+  INVALID_SESSION_TITLE: 'error.invalidSessionTitle',
   HOST_DELETE_UNAVAILABLE: 'error.hostDeleteUnavailable',
   REORDER_FAILED: 'error.reorderFailed',
   CROSS_CONTAINER_SESSION_MOVE_FORBIDDEN: 'error.crossContainer',
@@ -94,15 +108,65 @@ const ERROR_CODE_KEYS = Object.freeze({
   WORKTREE_ADD_FAILED: 'error.worktreeAddFailed',
   WORKTREE_REMOVE_FAILED: 'error.worktreeRemoveFailed',
   WORKTREE_PRUNE_FAILED: 'error.worktreePruneFailed',
+  GIT_WORKTREE_ADD_FAILED: 'error.worktreeAddFailed',
+  GIT_WORKTREE_REMOVE_FAILED: 'error.worktreeRemoveFailed',
+  GIT_WORKTREE_PRUNE_FAILED: 'error.worktreePruneFailed',
+  GIT_WORKTREE_FAILED: 'error.worktreeAddFailed',
+  INVALID_WORKTREE_ACTION: 'error.invalidWorktreeAction',
+  INVALID_WORKSPACE_PATH: 'error.invalidWorktreePath',
   INVALID_ARCHIVE_FLAG: 'error.archiveProjectFailed',
   OPEN_WINDOW_FAILED: 'error.openWindowFailed',
-  REVEAL_IN_FINDER_FAILED: 'error.revealInFinderFailed'
+  REVEAL_IN_FINDER_FAILED: 'error.revealInFinderFailed',
+  MISSING_REPO_SPEC: 'error.missingRepoSpec',
+  INVALID_GITHUB_URL: 'error.invalidGithubUrl',
+  GIT_NOT_INSTALLED: 'error.gitNotInstalled',
+  AUTH_REQUIRED: 'error.authRequired',
+  REPO_NOT_FOUND: 'error.repoNotFound',
+  GIT_CLONE_FAILED: 'error.gitCloneFailed',
+  TARGET_DIR_EXISTS: 'error.targetDirExists',
+  INVALID_DIR_NAME: 'error.invalidDirName',
+  INVALID_GDRIVE_SOURCE: 'error.invalidGdriveSource',
+  GDRIVE_SOURCE_NOT_FOUND: 'error.gdriveSourceNotFound',
+  GDRIVE_UNAVAILABLE: 'error.gdriveUnavailable',
+  GDRIVE_PULL_FAILED: 'error.gdrivePullFailed',
+  GDRIVE_CLI_FAILED: 'error.gdrivePullFailed',
+  JOB_TIMEOUT: 'error.jobTimeout',
+  JOB_CANCELLED: 'error.jobCancelled',
+  PROVISION_ERROR: 'error.remoteProvisionFailed',
+  PROJECT_REGISTER_FAILED: 'error.remoteProvisionFailed'
 });
 
 let activeInstance = null;
 
 function isPlainObject(v) {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+function isRealSessionTitle(raw, cascadeId = '') {
+  const clean = String(raw || '').trim();
+  if (!clean) return false;
+  if (cascadeId && clean === String(cascadeId).trim()) return false;
+  return !UUID_LIKE_RE.test(clean);
+}
+
+function resolveSessionDisplayTitle(session, fallbackUntitled = 'Untitled session') {
+  if (!session || typeof session !== 'object') return fallbackUntitled;
+  const cid = String(session.cascadeId || '').trim();
+  const candidates = [session.annotations?.title, session.title, session.summary];
+  for (const cand of candidates) {
+    if (isRealSessionTitle(cand, cid)) {
+      return String(cand).trim();
+    }
+  }
+  return cid || fallbackUntitled;
+}
+
+function hasRealSessionTitle(session) {
+  if (!session || typeof session !== 'object') return false;
+  const cid = String(session.cascadeId || '').trim();
+  return isRealSessionTitle(session.annotations?.title, cid)
+    || isRealSessionTitle(session.title, cid)
+    || isRealSessionTitle(session.summary, cid);
 }
 
 function formatText(template, vars = {}) {
@@ -114,9 +178,10 @@ function formatText(template, vars = {}) {
 }
 
 function normalizeLocaleTag(raw) {
-  const lang = String(raw || '').trim().toLowerCase();
-  if (lang.startsWith('en')) return 'en';
-  return 'zh-CN';
+  const lang = String(raw || '').trim().toLowerCase().replace(/_/g, '-');
+  if (!lang) return 'zh-CN';
+  if (lang === 'zh' || lang.startsWith('zh-')) return 'zh-CN';
+  return 'en';
 }
 
 function extractLocaleFromState(val) {
@@ -127,6 +192,13 @@ function extractLocaleFromState(val) {
   return String(obj.bcp47 || obj.locale || obj.lang || '').trim();
 }
 
+function resolveTranslation(locale, key, vars) {
+  const lang = normalizeLocaleTag(locale);
+  const dict = lang === 'en' ? enUS : zhCN;
+  const tpl = dict[key] ?? enUS[key] ?? zhCN[key] ?? key;
+  return formatText(tpl, vars);
+}
+
 function parseIsoMs(iso) {
   if (typeof iso === 'number' && Number.isFinite(iso)) return iso;
   if (typeof iso !== 'string' || !iso.trim()) return 0;
@@ -134,12 +206,20 @@ function parseIsoMs(iso) {
   return Number.isFinite(ms) ? ms : 0;
 }
 
+function isSessionRunningLike(session) {
+  if (!session || typeof session !== 'object') return false;
+  if (session.isRunning === true || session.notFullyIdle === true) return true;
+  return /RUNNING|GENERATING/i.test(String(session.status || ''));
+}
+
 function getLatestReplyMs(session) {
-  return Math.max(
-    parseIsoMs(session?.lastCompletedTime),
-    parseIsoMs(session?.lastModifiedTime),
-    parseIsoMs(session?.createdTime)
-  );
+  if (!session || typeof session !== 'object') return 0;
+  const completedMs = parseIsoMs(session.lastCompletedTime || session.lastCompletedAt);
+  if (completedMs > 0) return completedMs;
+  if (isSessionRunningLike(session)) {
+    return parseIsoMs(session.createdTime);
+  }
+  return parseIsoMs(session.lastModifiedTime) || parseIsoMs(session.createdTime);
 }
 
 function formatRelativeTime(iso, locale = 'zh-CN', nowMs = Date.now()) {
@@ -149,19 +229,19 @@ function formatRelativeTime(iso, locale = 'zh-CN', nowMs = Date.now()) {
   const dict = lang === 'en' ? enUS : zhCN;
   const diffSec = Math.max(0, Math.floor((nowMs - ms) / 1000));
   if (diffSec < 60) {
-    return dict['time.justNow'] || zhCN['time.justNow'];
+    return dict['time.justNow'] ?? enUS['time.justNow'] ?? zhCN['time.justNow'];
   }
   const diffMin = Math.floor(diffSec / 60);
   if (diffMin < 60) {
-    return formatText(dict['time.minutesAgo'] || zhCN['time.minutesAgo'], { count: diffMin });
+    return formatText(dict['time.minutesAgo'] ?? enUS['time.minutesAgo'] ?? zhCN['time.minutesAgo'], { count: diffMin });
   }
   const diffHr = Math.floor(diffMin / 60);
   if (diffHr < 24) {
-    return formatText(dict['time.hoursAgo'] || zhCN['time.hoursAgo'], { count: diffHr });
+    return formatText(dict['time.hoursAgo'] ?? enUS['time.hoursAgo'] ?? zhCN['time.hoursAgo'], { count: diffHr });
   }
   const diffDay = Math.floor(diffHr / 24);
   if (diffDay < 30) {
-    return formatText(dict['time.daysAgo'] || zhCN['time.daysAgo'], { count: diffDay });
+    return formatText(dict['time.daysAgo'] ?? enUS['time.daysAgo'] ?? zhCN['time.daysAgo'], { count: diffDay });
   }
   const d = new Date(ms);
   const nowDate = new Date(nowMs);
@@ -201,6 +281,29 @@ function isSameWorkspacePath(a, b) {
   const nb = normalizePathForCompare(b);
   if (!na || !nb) return false;
   return na.toLowerCase() === nb.toLowerCase();
+}
+
+function basenameOfLocalPath(rawPath) {
+  const cleaned = String(rawPath || '').trim().replace(/[\\/]+$/, '');
+  if (!cleaned) return '';
+  const parts = cleaned.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] || '';
+}
+
+function joinLocalDir(parentDir, childName) {
+  const cleanParent = String(parentDir || '').trim().replace(/[\\/]+$/, '');
+  const cleanChild = String(childName || '').trim().replace(/^[\\/]+/, '');
+  if (!cleanParent) return cleanChild;
+  if (!cleanChild) return cleanParent;
+  const sep = cleanParent.includes('\\') && !cleanParent.includes('/') ? '\\' : '/';
+  return `${cleanParent}${sep}${cleanChild}`;
+}
+
+function extractGithubRepoName(spec) {
+  const trimmed = String(spec || '').trim().replace(/\.git$/i, '').replace(/\/+$/, '');
+  if (!trimmed) return '';
+  const parts = trimmed.split(/[/:]/).filter(Boolean);
+  return parts[parts.length - 1] || '';
 }
 
 function clampDepth(depth) {
@@ -359,11 +462,7 @@ async function mount(ctx) {
     || 'zh-CN';
   let activeLocale = normalizeLocaleTag(initialLocaleRaw);
 
-  const t = (key, vars) => {
-    const dict = activeLocale === 'en' ? enUS : zhCN;
-    const tpl = dict[key] ?? enUS[key] ?? zhCN[key] ?? key;
-    return formatText(tpl, vars);
-  };
+  const t = (key, vars) => resolveTranslation(activeLocale, key, vars);
 
   const translateError = (code, fallbackKey) => {
     const raw = String(code || '').trim();
@@ -379,6 +478,12 @@ async function mount(ctx) {
   const anchorTimeoutMs = Number.isFinite(Number(ctx?._anchorTimeoutMs))
     ? Math.max(10, Number(ctx._anchorTimeoutMs))
     : DEFAULT_ANCHOR_TIMEOUT_MS;
+  const fastSyncIntervalMs = Number.isFinite(Number(ctx?._titlePollIntervalMs))
+    ? Math.max(20, Number(ctx._titlePollIntervalMs))
+    : DEFAULT_FAST_SYNC_MS;
+  const idleSyncIntervalMs = Number.isFinite(Number(ctx?._idlePollIntervalMs))
+    ? Math.max(50, Number(ctx._idlePollIntervalMs))
+    : DEFAULT_IDLE_SYNC_MS;
 
   let disposed = false;
   let sidebarRootEl = null;
@@ -391,20 +496,43 @@ async function mount(ctx) {
   let newProjBtnEl = null;
   let refBtnEl = null;
   let searchInputEl = null;
+  let navEl = null;
+  let customizationsNavBtnEl = null;
+  let customizationsNavLabelEl = null;
+  let automationsNavBtnEl = null;
+  let automationsNavLabelEl = null;
   let contentEl = null;
   let bodyElRef = null;
   let footerEl = null;
+  let backToNativeBtnEl = null;
   let settingsBtnEl = null;
   let settingsBtnLabelEl = null;
   let sidebarSettingsBtnEl = null;
+  let nativeToggleHostEl = null;
+  let nativeToggleShadowRoot = null;
+  let enterEnhancedBtnEl = null;
+  let modalHostEl = null;
+  let modalShadowRoot = null;
+  let modalJobPollTimer = null;
+  let modalSubmitHandler = null;
+  let activeModal = null; // null | { kind: 'new-group'|'new-project', ... }
   let keptNativeHeaderEl = null;
   let rootChildObserver = null;
+  let nativeSubtreeObserver = null;
+  let activeNavKey = null;
+
+  function normalizeFontSize(raw) {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return 13;
+    return Math.min(18, Math.max(11, Math.round(n)));
+  }
 
   let settings = {
     viewMode: ctx?.settings?.get?.()?.viewMode === 'native' ? 'native' : 'enhanced',
     autoExpandActiveWorktree: ctx?.settings?.get?.()?.autoExpandActiveWorktree !== false,
     showWorktreePathHint: ctx?.settings?.get?.()?.showWorktreePathHint !== false,
     autoSortByLatestReply: Boolean(ctx?.settings?.get?.()?.autoSortByLatestReply),
+    fontSize: normalizeFontSize(ctx?.settings?.get?.()?.fontSize),
     worktreeBasePath: String(ctx?.settings?.get?.()?.worktreeBasePath || '').trim()
   };
 
@@ -424,6 +552,8 @@ async function mount(ctx) {
     worktreeTombstones: {},
     archivedProjects: {},
     archivedProjectCount: 0,
+    defaultSessionPath: '',
+    defaultWorktreeRoot: '',
     pcWebUrl: null,
     hostWindowWorkspace: null
   };
@@ -432,19 +562,30 @@ async function mount(ctx) {
   let showArchived = false;
   let archivedProjectsExpanded = false;
   let openMenuKey = null;
+  let openSubmenuKey = null;
   let inlineDialog = null; // { kind, ... }
   let guidanceBanner = null; // { cascadeId, worktreePath, windowPath, pcWebUrl }
   let toastBanner = null; // { tone, text, localHideCascadeId? }
   let lastCopiedProjectName = null;
+  let lastCopiedText = null;
   let showShortcutBadges = false;
   let activeSessionId = ctx?.hostDom?.getSessionId?.() || null;
   let lastDomSessionId = activeSessionId;
 
   // Draft session state machine: never calls StartCascade until first message is submitted
   let draftSeq = 0;
-  let draftSession = null; // null | { draftId, status: 'draft'|'committing', projectId, projectName, worktreeId, worktreePath, workspaceUri, branch, createdAt }
+  let draftSession = null; // null | { draftId, status: 'draft'|'committing', projectId, nativeProjectId, projectName, worktreeId, worktreePath, workspaceUri, branch, createdAt }
+  let draftAttachments = []; // [{ key, mimeType, inlineData, dataUrl, name }]
+  let draftPendingReads = [];
   let draftComposerCleanup = null;
   const handledDraftEvents = new WeakSet();
+  let lastSubmittedComposerText = '';
+  let lastSubmittedAtMs = 0;
+  const recentSubmittedTexts = [];
+  let hasUnsentComposerEdit = false;
+  let isProgrammaticComposerMutate = false;
+  let composerClearGuardSeq = 0;
+  const composerGuardTimers = new Set();
 
   let isDragging = false;
   let dragState = null; // { targetType, id, containerId, zone, groupId, archived, rootPath, projectName }
@@ -455,6 +596,10 @@ async function mount(ctx) {
   let hoverExpandTarget = null;
   let anchorTimer = null;
   let bootstrapTimer = null;
+  let sessionSyncTimer = null;
+  let nativeMutationTimer = null;
+  let bootstrapInFlight = null;
+  const pendingTitleSessions = new Map(); // cascadeId -> expiresAtMs
   let hasMountedOnce = false;
   let hasRenderedOnce = false;
   let lastBootstrapAt = 0;
@@ -499,7 +644,7 @@ async function mount(ctx) {
   }
 
   function isNativeHeaderSpacer(el, index) {
-    if (!el || el.id === 'agy-sidebar-enhanced-root') return false;
+    if (!el || el.id === 'agy-sidebar-enhanced-root' || el.id === 'agy-sidebar-native-toggle-root') return false;
     if (el.getAttribute?.('data-testid') === 'native-list') return false;
     if (el.querySelector?.('[data-testid="sidebar-navigation-items"], [data-testid="conversation-row-sidebar"], [data-testid="settings-button"], [data-testid="native-list"]')) {
       return false;
@@ -592,8 +737,22 @@ async function mount(ctx) {
       }
       try { found.setAttribute?.('data-agy-keep-native-header', '1'); } catch {}
       keptNativeHeaderEl = found;
-      if (hostContainerEl?.style?.removeProperty) {
-        hostContainerEl.style.removeProperty('--agy-sb-top-inset');
+      if (hostContainerEl?.style?.setProperty) {
+        let spacerHeight = 0;
+        try {
+          const rect = found.getBoundingClientRect?.();
+          if (rect && rect.height > 0) {
+            spacerHeight = rect.height;
+          } else {
+            const styleAttr = String(found.getAttribute?.('style') || '');
+            const m = styleAttr.match(/(?:^|;)\s*height\s*:\s*(\d+(?:\.\d+)?)px/i);
+            const raw = m ? Number(m[1]) : Number.parseFloat(found.style?.height || '');
+            if (Number.isFinite(raw) && raw > 0) spacerHeight = raw;
+          }
+        } catch {}
+        const externalInset = measureExternalTopOverlayInset(rootEl);
+        const residualInset = spacerHeight > 0 ? Math.max(0, Math.ceil(externalInset - spacerHeight)) : 0;
+        hostContainerEl.style.setProperty('--agy-sb-top-inset', `${residualInset}px`);
       }
     } else {
       clearNativeHeaderMarker({ keepInset: true });
@@ -627,6 +786,28 @@ async function mount(ctx) {
       searchInputEl.placeholder = t('search.placeholder');
       searchInputEl.setAttribute('aria-label', t('aria.search'));
     }
+    if (customizationsNavLabelEl) {
+      customizationsNavLabelEl.textContent = t('nav.customizations');
+    }
+    if (customizationsNavBtnEl) {
+      customizationsNavBtnEl.setAttribute('aria-label', t('nav.customizations'));
+      customizationsNavBtnEl.setAttribute('title', t('nav.customizations'));
+    }
+    if (automationsNavLabelEl) {
+      automationsNavLabelEl.textContent = t('nav.automations');
+    }
+    if (automationsNavBtnEl) {
+      automationsNavBtnEl.setAttribute('aria-label', t('nav.automations'));
+      automationsNavBtnEl.setAttribute('title', t('nav.automations'));
+    }
+    if (backToNativeBtnEl) {
+      backToNativeBtnEl.setAttribute('aria-label', t('action.switchToNative'));
+      backToNativeBtnEl.setAttribute('title', t('action.switchToNative'));
+    }
+    if (enterEnhancedBtnEl) {
+      enterEnhancedBtnEl.setAttribute('aria-label', t('action.switchToEnhanced'));
+      enterEnhancedBtnEl.setAttribute('title', t('action.switchToEnhanced'));
+    }
     if (settingsBtnLabelEl) {
       settingsBtnLabelEl.textContent = t('action.settings');
     }
@@ -640,11 +821,38 @@ async function mount(ctx) {
     }
   }
 
+  function syncNativeTogglePosition() {
+    if (!nativeToggleHostEl?.style?.setProperty) return;
+    const switchHeight = 18;
+    let bottomPx = 12;
+    try {
+      const rootRect = sidebarRootEl?.getBoundingClientRect?.();
+      const nativeSettingsBtn = sidebarRootEl?.querySelector?.('[data-testid="settings-button"], [data-testid="open-settings-button"]')
+        || doc?.querySelector?.('[data-testid="settings-button"], [data-testid="open-settings-button"]');
+      const settingsRect = nativeSettingsBtn?.getBoundingClientRect?.();
+      if (
+        rootRect && rootRect.height > 0
+        && settingsRect && settingsRect.height > 0
+        && settingsRect.bottom <= rootRect.bottom + 8
+        && settingsRect.top >= rootRect.bottom - 96
+      ) {
+        const settingsCenterFromBottom = rootRect.bottom - (settingsRect.top + settingsRect.height / 2);
+        const centeredBottom = Math.round(settingsCenterFromBottom - switchHeight / 2);
+        if (centeredBottom >= 4 && centeredBottom <= 64) {
+          bottomPx = centeredBottom;
+        }
+      }
+    } catch {}
+    nativeToggleHostEl.style.setProperty('--agy-sb-native-toggle-bottom', `${bottomPx}px`);
+  }
+
   function applyVisibilityMode() {
     const degraded = healthStatus === 'degraded';
     const showEnhanced = Boolean(sidebarRootEl && settings.viewMode === 'enhanced' && !degraded);
+    const showNativeToggle = Boolean(sidebarRootEl && settings.viewMode === 'native' && !degraded);
     syncNativeHeaderSpacer(sidebarRootEl, showEnhanced);
     if (sidebarRootEl) {
+      sidebarRootEl.setAttribute?.('data-agy-sidebar-host', '1');
       if (showEnhanced) {
         sidebarRootEl.setAttribute?.('data-agy-sidebar-mode', 'enhanced');
       } else {
@@ -657,10 +865,21 @@ async function mount(ctx) {
         hostContainerEl.style.setProperty('display', showEnhanced ? 'flex' : 'none');
       }
     }
+    if (nativeToggleHostEl) {
+      nativeToggleHostEl.hidden = !showNativeToggle;
+      if (nativeToggleHostEl.style?.setProperty) {
+        nativeToggleHostEl.style.setProperty('display', showNativeToggle ? 'inline-flex' : 'none');
+      }
+      if (showNativeToggle) {
+        syncNativeTogglePosition();
+      }
+    }
+    scheduleSessionSyncPoll();
   }
 
   async function setViewMode(nextMode) {
     const cleanMode = nextMode === 'native' ? 'native' : 'enhanced';
+    const prevMode = settings.viewMode;
     settings.viewMode = cleanMode;
     applyVisibilityMode();
     if (healthStatus !== 'probing') {
@@ -673,6 +892,9 @@ async function mount(ctx) {
       await ctx?.events?.emit?.('sidebar:view-mode-changed@1', { viewMode: cleanMode });
     } catch {}
     render();
+    if (cleanMode === 'enhanced' && prevMode !== 'enhanced') {
+      void refreshBootstrap({ force: true });
+    }
     return cleanMode;
   }
 
@@ -744,11 +966,78 @@ async function mount(ctx) {
     const groups = Array.isArray(data?.groups) ? data.groups : [];
     const projects = Array.isArray(data?.projects) ? data.projects : [];
     const sessionSig = sessions
-      .map((s) => `${s.cascadeId || ''}:${s.status || ''}:${s.title || s.summary || ''}:${s.lastModifiedTime || ''}:${s.lastCompletedTime || ''}:${s.unread ? 1 : 0}:${s.needsAttention ? 1 : 0}:${s.pinned ? 1 : 0}:${s.archived ? 1 : 0}`)
+      .map((s) => `${s.cascadeId || ''}:${s.status || ''}:${resolveSessionDisplayTitle(s, '')}:${s.title || ''}:${s.summary || ''}:${s.lastModifiedTime || ''}:${s.lastCompletedTime || ''}:${s.unread ? 1 : 0}:${s.needsAttention ? 1 : 0}:${s.pinned ? 1 : 0}:${s.archived ? 1 : 0}`)
       .join('|');
     const groupSig = groups.map((g) => `${g.id || ''}:${g.name || ''}:${g.icon || ''}:${g.pinned ? 1 : 0}:${g.collapsed ? 1 : 0}`).join(',');
-    const projectSig = projects.map((p) => `${p.id || ''}:${p.name || ''}:${p.icon || ''}:${p.pinned ? 1 : 0}`).join(',');
+    const projectSig = projects.map((p) => `${p.id || ''}:${p.name || ''}:${p.icon || ''}:${p.pinned ? 1 : 0}:${p.archived ? 1 : 0}`).join(',');
     return `${rev}#${groupSig}#${projectSig}#${Number(data?.archivedCount || 0)}#${data?.pcWebUrl || ''}#${data?.hostWindowWorkspace || ''}#${sessionSig}`;
+  }
+
+  function prunePendingTitleSessions(sessions = []) {
+    const now = Date.now();
+    const byId = new Map((Array.isArray(sessions) ? sessions : []).map((s) => [s.cascadeId, s]));
+    for (const [cid, expiresAt] of Array.from(pendingTitleSessions.entries())) {
+      const matched = byId.get(cid);
+      if (expiresAt <= now || (matched && hasRealSessionTitle(matched))) {
+        pendingTitleSessions.delete(cid);
+      }
+    }
+  }
+
+  function needsFastSessionSync() {
+    const now = Date.now();
+    for (const [cid, expiresAt] of Array.from(pendingTitleSessions.entries())) {
+      if (expiresAt <= now) {
+        pendingTitleSessions.delete(cid);
+      } else {
+        return true;
+      }
+    }
+    return orgState.sessions.some((s) => !s.archived && (s.isRunning || !hasRealSessionTitle(s)));
+  }
+
+  function clearSessionSyncPoll() {
+    if (sessionSyncTimer) {
+      clearTimeout(sessionSyncTimer);
+      sessionSyncTimer = null;
+    }
+  }
+
+  function scheduleSessionSyncPoll() {
+    clearSessionSyncPoll();
+    if (disposed || !sidebarRootEl || settings.viewMode !== 'enhanced' || healthStatus === 'degraded') {
+      return;
+    }
+    const delayMs = needsFastSessionSync() ? fastSyncIntervalMs : idleSyncIntervalMs;
+    sessionSyncTimer = setTimeout(() => {
+      sessionSyncTimer = null;
+      if (disposed || !sidebarRootEl || settings.viewMode !== 'enhanced' || healthStatus === 'degraded') {
+        return;
+      }
+      if (isDragging || doc?.visibilityState === 'hidden') {
+        scheduleSessionSyncPoll();
+        return;
+      }
+      void refreshBootstrap().finally(() => {
+        scheduleSessionSyncPoll();
+      });
+    }, delayMs);
+    sessionSyncTimer.unref?.();
+  }
+
+  function refreshRelativeTimeLabels(nowMs = Date.now()) {
+    if (disposed || !shadowRoot) return;
+    const nodes = shadowRoot.querySelectorAll('[data-timestamp]');
+    for (const el of nodes) {
+      const role = el.getAttribute('data-role');
+      if (role !== 'session-time' && role !== 'worktree-time') continue;
+      const ts = el.getAttribute('data-timestamp');
+      if (!ts) continue;
+      const nextLabel = formatRelativeTime(ts, activeLocale, nowMs);
+      if (nextLabel && el.textContent !== nextLabel) {
+        el.textContent = nextLabel;
+      }
+    }
   }
 
   function applyBootstrapPayload(data) {
@@ -779,6 +1068,7 @@ async function mount(ctx) {
       archivedProjects: data.archivedProjects || {},
       archivedProjectCount: Number(data.archivedProjectCount || 0)
     };
+    prunePendingTitleSessions(orgState.sessions);
     const recoveredFromBridge = healthStatus === 'degraded' && healthReason === 'BRIDGE_UNAVAILABLE' && sidebarRootEl;
     if (recoveredFromBridge) {
       setHealth('ok', null);
@@ -792,7 +1082,9 @@ async function mount(ctx) {
       activeChanged = true;
     }
     syncAutoExpandActiveWorktree();
+    scheduleSessionSyncPoll();
     if (hasRenderedOnce && !recoveredFromBridge && !activeChanged && nextFingerprint === lastBootstrapFingerprint) {
+      refreshRelativeTimeLabels();
       return;
     }
     lastBootstrapFingerprint = nextFingerprint;
@@ -801,29 +1093,40 @@ async function mount(ctx) {
 
   async function refreshBootstrap(opts = {}) {
     if (disposed) return null;
-    try {
-      const res = await ctx.bridge.post('/bootstrap', {
-        includeArchived: showArchived,
-        refreshWorktrees: Boolean(opts.refreshWorktrees),
-        ...(opts.hostWindowWorkspace ? { hostWindowWorkspace: opts.hostWindowWorkspace } : {})
-      });
-      lastBootstrapAt = Date.now();
-      if (!res || res.ok === false) {
+    if (bootstrapInFlight && !opts.refreshWorktrees && !opts.force) {
+      return bootstrapInFlight;
+    }
+    const task = (async () => {
+      try {
+        const res = await ctx.bridge.post('/bootstrap', {
+          includeArchived: showArchived,
+          refreshWorktrees: Boolean(opts.refreshWorktrees),
+          ...(opts.hostWindowWorkspace ? { hostWindowWorkspace: opts.hostWindowWorkspace } : {})
+        });
+        lastBootstrapAt = Date.now();
+        if (!res || res.ok === false) {
+          setHealth('degraded', 'BRIDGE_UNAVAILABLE');
+          applyVisibilityMode();
+          return res;
+        }
+        if (sidebarRootEl && healthStatus !== 'ok') {
+          setHealth('ok', null);
+          applyVisibilityMode();
+        }
+        applyBootstrapPayload(res);
+        return res;
+      } catch {
         setHealth('degraded', 'BRIDGE_UNAVAILABLE');
         applyVisibilityMode();
-        return res;
+        return null;
+      } finally {
+        if (bootstrapInFlight === task) {
+          bootstrapInFlight = null;
+        }
       }
-      if (sidebarRootEl && healthStatus !== 'ok') {
-        setHealth('ok', null);
-        applyVisibilityMode();
-      }
-      applyBootstrapPayload(res);
-      return res;
-    } catch {
-      setHealth('degraded', 'BRIDGE_UNAVAILABLE');
-      applyVisibilityMode();
-      return null;
-    }
+    })();
+    bootstrapInFlight = task;
+    return task;
   }
 
   async function toggleCollapse(nodeType, id) {
@@ -948,16 +1251,16 @@ async function mount(ctx) {
     return res;
   }
 
-  async function copyProjectName(project) {
-    const name = String(project?.name || project?.rootPath || project?.id || '').trim();
-    if (!name) return { ok: false };
-    lastCopiedProjectName = name;
+  async function copyTextToClipboard(text, toastMessage = '') {
+    const clean = String(text || '').trim();
+    if (!clean) return { ok: false };
+    lastCopiedText = clean;
     try {
       if (globalThis.navigator?.clipboard?.writeText) {
-        await globalThis.navigator.clipboard.writeText(name);
+        await globalThis.navigator.clipboard.writeText(clean);
       } else if (doc?.createElement && doc?.body && typeof doc.execCommand === 'function') {
         const ta = doc.createElement('textarea');
-        ta.value = name;
+        ta.value = clean;
         ta.style?.setProperty?.('position', 'fixed');
         ta.style?.setProperty?.('opacity', '0');
         doc.body.appendChild(ta);
@@ -966,11 +1269,167 @@ async function mount(ctx) {
         ta.remove?.();
       }
     } catch {
-      // Clipboard API may be unavailable in headless tests; keep lastCopiedProjectName + toast feedback
+      // Clipboard API may be unavailable in headless tests; keep lastCopiedText + toast feedback
     }
-    toastBanner = { tone: 'info', text: t('toast.copiedProjectName', { name }) };
-    render();
+    if (toastMessage) {
+      toastBanner = { tone: 'info', text: toastMessage };
+      render();
+    }
+    return { ok: true, text: clean };
+  }
+
+  async function copyProjectName(project) {
+    const name = String(project?.name || project?.rootPath || project?.id || '').trim();
+    if (!name) return { ok: false };
+    lastCopiedProjectName = name;
+    await copyTextToClipboard(name, t('toast.copiedProjectName', { name }));
     return { ok: true, name };
+  }
+
+  const pendingSessionActions = new Set();
+
+  async function toggleSessionArchive(session) {
+    const cid = String(session?.cascadeId || '').trim();
+    if (!cid || pendingSessionActions.has(cid)) return null;
+    pendingSessionActions.add(cid);
+    try {
+      const res = await ctx.bridge.post('/session/archive', {
+        cascadeId: cid,
+        archived: !session.archived,
+        stepCount: session.stepCount || 0,
+        isRunning: Boolean(session.isRunning),
+        projectId: session.projectId || null,
+        titleSnapshot: session.title || session.summary || ''
+      });
+      if (res?.ok) {
+        if (!session.archived && activeSessionId === cid) {
+          activeSessionId = null;
+        }
+        await refreshBootstrap({ force: true });
+      } else {
+        toastBanner = { tone: 'error', text: translateError(res?.error, 'error.archiveSessionFailed') };
+        render();
+        if (res?.error === 'SESSION_NOT_FOUND') {
+          await refreshBootstrap({ force: true });
+        }
+      }
+      return res;
+    } catch {
+      toastBanner = { tone: 'error', text: t('error.archiveSessionFailed') };
+      render();
+      return null;
+    } finally {
+      pendingSessionActions.delete(cid);
+    }
+  }
+
+  async function deleteSessionAction(session) {
+    const cid = String(session?.cascadeId || '').trim();
+    if (!cid || pendingSessionActions.has(cid)) return null;
+    pendingSessionActions.add(cid);
+    try {
+      const delRes = await ctx.bridge.post('/session/delete', { cascadeId: cid });
+      if (delRes?.ok) {
+        if (activeSessionId === cid) {
+          activeSessionId = null;
+        }
+        await refreshBootstrap({ force: true });
+      } else if (delRes?.canFallbackLocalHide) {
+        toastBanner = {
+          tone: 'warn',
+          text: t('error.hostDeleteUnavailable'),
+          localHideCascadeId: cid
+        };
+        render();
+      } else {
+        toastBanner = { tone: 'error', text: translateError(delRes?.error, 'error.deleteSessionFailed') };
+        render();
+      }
+      return delRes;
+    } catch {
+      toastBanner = { tone: 'error', text: t('error.deleteSessionFailed') };
+      render();
+      return null;
+    } finally {
+      pendingSessionActions.delete(cid);
+    }
+  }
+
+  async function renameSession(cascadeId, title) {
+    const clean = String(title || '').trim();
+    if (!clean || clean.length > 200) {
+      toastBanner = { tone: 'error', text: t('error.invalidSessionTitle') };
+      render();
+      return { ok: false, error: 'INVALID_SESSION_TITLE' };
+    }
+    const res = await ctx.bridge.post('/session/rename', { cascadeId, title: clean });
+    if (res?.ok) {
+      inlineDialog = null;
+      await refreshBootstrap({ force: true });
+    } else {
+      toastBanner = { tone: 'error', text: translateError(res?.error, 'error.renameSessionFailed') };
+      render();
+    }
+    return res;
+  }
+
+  async function toggleSessionUnread(session) {
+    if (!session?.cascadeId) return { ok: false };
+    const nextUnread = !session.unread;
+    session.unread = nextUnread;
+    const route = nextUnread ? '/session/mark-unread' : '/session/mark-read';
+    const res = await ctx.bridge.post(route, {
+      cascadeId: session.cascadeId,
+      stepCount: session.stepCount || 0
+    });
+    await refreshBootstrap();
+    return res;
+  }
+
+  async function openSessionSplit(session, mode = 'right') {
+    openMenuKey = null;
+    openSubmenuKey = null;
+    if (!session?.cascadeId) return { ok: false };
+    if (mode === 'pc-web' && orgState.pcWebUrl) {
+      const targetUrl = `${orgState.pcWebUrl.replace(/\/+$/, '')}/?session=${encodeURIComponent(session.cascadeId)}`;
+      try { win?.open?.(targetUrl, '_blank', 'noopener,noreferrer'); } catch {}
+      render();
+      return { ok: true, mode: 'pc-web', url: targetUrl };
+    }
+    if (mode === 'right') {
+      const matchedRow = findNativeSessionRow(session);
+      if (matchedRow && typeof matchedRow.querySelector === 'function') {
+        const splitBtn = matchedRow.querySelector('[data-action*="split"], button[aria-label*="Split"], button[aria-label*="分屏"]');
+        if (splitBtn && typeof splitBtn.click === 'function') {
+          try {
+            splitBtn.click();
+            render();
+            return { ok: true, mode: 'native-split' };
+          } catch {}
+        }
+      }
+      if (typeof ctx?.hostDom?.openSessionSplit === 'function') {
+        try {
+          const splitRes = await ctx.hostDom.openSessionSplit(session.cascadeId);
+          if (splitRes?.ok !== false) {
+            render();
+            return { ok: true, mode: 'host-split' };
+          }
+        } catch {}
+      }
+    }
+    const targetPath = session.worktreePath || normalizePathForCompare(session.workspaceUri || '');
+    if (targetPath) {
+      const winRes = await openWorkspaceWindow(targetPath);
+      if (winRes?.ok) {
+        toastBanner = { tone: 'info', text: t('toast.splitFallbackWindow') };
+        render();
+      }
+      return winRes;
+    }
+    toastBanner = { tone: 'warn', text: t('toast.splitUnavailable') };
+    render();
+    return { ok: false, error: 'SPLIT_UNAVAILABLE' };
   }
 
   async function revealInFinder(targetPath) {
@@ -1040,10 +1499,204 @@ async function mount(ctx) {
     return res;
   }
 
+  function getComposerRootEl() {
+    return ctx?.anchors?.query?.('composer.root')
+      || doc?.querySelector?.('.surface-composer, [data-testid="agent-input-box"], .agy-composer-footer')
+      || null;
+  }
+
   function getComposerEditorEl() {
     return ctx?.anchors?.query?.('composer.editor')
       || doc?.querySelector?.('.surface-composer [data-lexical-editor="true"], .surface-composer [contenteditable="true"], [data-testid="agent-input-box"] [contenteditable="true"]')
       || null;
+  }
+
+  function parseDataUrlImage(dataUrl) {
+    if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) return null;
+    const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/s);
+    if (!m || !m[2]) return null;
+    const mimeType = String(m[1] || 'image/png').trim();
+    const inlineData = m[2].replace(/\s+/g, '');
+    if (!inlineData) return null;
+    return {
+      key: `${mimeType}:${inlineData.length}:${inlineData.slice(0, 48)}`,
+      mimeType,
+      inlineData,
+      dataUrl
+    };
+  }
+
+  function readBlobAsImageAttachment(blob, fallbackName = '') {
+    if (!blob) return Promise.resolve(null);
+    const FileReaderCtor = win?.FileReader || globalThis.FileReader;
+    if (typeof FileReaderCtor === 'function') {
+      return new Promise((resolve) => {
+        try {
+          const reader = new FileReaderCtor();
+          reader.onload = () => {
+            const parsed = parseDataUrlImage(typeof reader.result === 'string' ? reader.result : '');
+            resolve(parsed ? { ...parsed, name: fallbackName || blob.name || '' } : null);
+          };
+          reader.onerror = () => resolve(null);
+          reader.readAsDataURL(blob);
+        } catch {
+          resolve(null);
+        }
+      });
+    }
+    if (typeof blob.arrayBuffer === 'function') {
+      return blob.arrayBuffer().then((buf) => {
+        const mimeType = String(blob.type || 'image/png').trim() || 'image/png';
+        const inlineData = typeof Buffer !== 'undefined'
+          ? Buffer.from(buf).toString('base64')
+          : '';
+        if (!inlineData) return null;
+        return {
+          key: `${mimeType}:${inlineData.length}:${inlineData.slice(0, 48)}`,
+          mimeType,
+          inlineData,
+          dataUrl: `data:${mimeType};base64,${inlineData}`,
+          name: fallbackName || blob.name || ''
+        };
+      }).catch(() => null);
+    }
+    return Promise.resolve(null);
+  }
+
+  function pushUniqueDraftAttachment(att) {
+    if (!att || !att.inlineData) return;
+    if (draftAttachments.length >= 12) return;
+    if (draftAttachments.some((x) => x.key === att.key)) return;
+    draftAttachments.push(att);
+  }
+
+  function captureFilesToDraftAttachments(fileList) {
+    if (!fileList || !fileList.length) return;
+    for (const file of Array.from(fileList)) {
+      if (!file) continue;
+      const mime = String(file.type || '').toLowerCase();
+      const name = String(file.name || '');
+      const looksLikeImg = mime.startsWith('image/') || /\.(?:png|jpe?g|gif|webp|bmp|heic|avif)$/i.test(name);
+      if (!looksLikeImg) continue;
+      const p = readBlobAsImageAttachment(file, name).then((att) => {
+        if (att) pushUniqueDraftAttachment(att);
+      });
+      draftPendingReads.push(p);
+      p.finally(() => {
+        draftPendingReads = draftPendingReads.filter((item) => item !== p);
+      });
+    }
+  }
+
+  function findComposerAttachmentImgEls() {
+    const root = getComposerRootEl();
+    if (!root || typeof root.querySelectorAll !== 'function') return [];
+    const imgs = Array.from(root.querySelectorAll('img') || []);
+    return imgs.filter((img) => {
+      const src = String(img?.getAttribute?.('src') || img?.src || '').trim();
+      if (!src) return false;
+      if (src.startsWith('data:image/') || src.startsWith('blob:')) return true;
+      if (img.closest?.('[data-testid*="attachment"], [data-testid*="image"], [data-testid*="preview"], [class*="attachment"], [class*="preview"]')) {
+        return true;
+      }
+      return false;
+    });
+  }
+
+  function hasPendingDraftImages() {
+    return draftAttachments.length > 0
+      || draftPendingReads.length > 0
+      || findComposerAttachmentImgEls().length > 0;
+  }
+
+  async function extractImageFromImgEl(img) {
+    const src = String(img?.getAttribute?.('src') || img?.src || '').trim();
+    if (!src) return null;
+    if (src.startsWith('data:image/')) {
+      return parseDataUrlImage(src);
+    }
+    if (src.startsWith('blob:') && typeof globalThis.fetch === 'function') {
+      try {
+        const resp = await globalThis.fetch(src);
+        if (resp?.ok && typeof resp.blob === 'function') {
+          const blob = await resp.blob();
+          const att = await readBlobAsImageAttachment(blob);
+          if (att) return att;
+        }
+      } catch {}
+    }
+    try {
+      if (doc?.createElement && img.complete && Number(img.naturalWidth) > 0 && Number(img.naturalHeight) > 0) {
+        const canvas = doc.createElement('canvas');
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const c2d = canvas.getContext?.('2d');
+        if (c2d && typeof c2d.drawImage === 'function') {
+          c2d.drawImage(img, 0, 0);
+          const dataUrl = canvas.toDataURL('image/png');
+          return parseDataUrlImage(dataUrl);
+        }
+      }
+    } catch {}
+    return null;
+  }
+
+  async function collectDraftImages(explicitImages = null) {
+    if (draftPendingReads.length > 0) {
+      await Promise.allSettled([...draftPendingReads]);
+    }
+    const collected = [];
+    const seen = new Set();
+    const addImg = (item) => {
+      if (!item) return;
+      let norm = null;
+      if (typeof item.inlineData === 'string' && item.inlineData.trim()) {
+        const mimeType = String(item.mimeType || item.mime || 'image/png').trim() || 'image/png';
+        const inlineData = item.inlineData.trim();
+        norm = { key: `${mimeType}:${inlineData.length}:${inlineData.slice(0, 48)}`, mimeType, inlineData };
+      } else if (typeof item.dataUrl === 'string') {
+        norm = parseDataUrlImage(item.dataUrl);
+      }
+      if (!norm || seen.has(norm.key)) return;
+      seen.add(norm.key);
+      collected.push({ mimeType: norm.mimeType, inlineData: norm.inlineData });
+    };
+
+    if (Array.isArray(explicitImages)) {
+      for (const item of explicitImages) addImg(item);
+    }
+
+    const domImgEls = findComposerAttachmentImgEls();
+    const domExtracted = [];
+    for (const imgEl of domImgEls) {
+      const att = await extractImageFromImgEl(imgEl);
+      if (att) domExtracted.push(att);
+    }
+
+    if (domExtracted.length > 0) {
+      for (const att of domExtracted) addImg(att);
+    } else {
+      for (const att of draftAttachments) addImg(att);
+    }
+    return collected;
+  }
+
+  function clearComposerAttachments() {
+    draftAttachments = [];
+    draftPendingReads = [];
+    const root = getComposerRootEl();
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    try {
+      const removeBtns = root.querySelectorAll(
+        '[data-testid*="remove-attachment"], [data-testid*="remove-image"], [data-testid*="attachment"] button, [data-testid*="image-preview"] button'
+      );
+      for (const btn of Array.from(removeBtns || [])) {
+        const label = String(btn.getAttribute?.('aria-label') || btn.getAttribute?.('title') || btn.textContent || '').toLowerCase();
+        if (!label || /remove|delete|close|clear|移除|删除|关闭|×|✕/.test(label)) {
+          try { btn.click?.(); } catch {}
+        }
+      }
+    } catch {}
   }
 
   function getComposerSendButtonEl() {
@@ -1099,12 +1752,275 @@ async function mount(ctx) {
     return '';
   }
 
+  function normalizeComposerCompareText(raw) {
+    return String(raw ?? '')
+      .replace(/[\u200B-\u200D\uFEFF]/g, '')
+      .replace(/\r\n?/g, '\n')
+      .trim();
+  }
+
+  function recordSubmittedComposerText(rawText) {
+    const norm = normalizeComposerCompareText(rawText);
+    if (!norm) return;
+    lastSubmittedComposerText = norm;
+    lastSubmittedAtMs = Date.now();
+    hasUnsentComposerEdit = false;
+    const existingIdx = recentSubmittedTexts.indexOf(norm);
+    if (existingIdx >= 0) recentSubmittedTexts.splice(existingIdx, 1);
+    recentSubmittedTexts.push(norm);
+    if (recentSubmittedTexts.length > 10) {
+      recentSubmittedTexts.splice(0, recentSubmittedTexts.length - 10);
+    }
+  }
+
+  function clearComposerGuardTimers() {
+    composerClearGuardSeq += 1;
+    for (const tid of composerGuardTimers) {
+      clearTimeout(tid);
+    }
+    composerGuardTimers.clear();
+  }
+
+  function getRecentSentUserMessageTexts(limit = 5) {
+    if (!doc || typeof doc.querySelectorAll !== 'function') return [];
+    let nodes = [];
+    try {
+      nodes = Array.from(doc.querySelectorAll('[data-testid="user-message"]') || []);
+    } catch {
+      nodes = [];
+    }
+    if (nodes.length === 0) return [];
+    const results = [];
+    for (let i = nodes.length - 1; i >= 0 && results.length < limit; i -= 1) {
+      const el = nodes[i];
+      if (!el) continue;
+      if (typeof el.closest === 'function' && el.closest('.surface-composer, [data-testid="agent-input-box"], #agy-sidebar-enhanced-root')) {
+        continue;
+      }
+      const raw = typeof el.innerText === 'string' && el.innerText.length > 0
+        ? el.innerText
+        : (el.textContent || '');
+      const norm = normalizeComposerCompareText(raw);
+      if (norm && !results.includes(norm)) {
+        results.push(norm);
+      }
+    }
+    return results;
+  }
+
+  function isComposerTextStaleSubmitted(rawText, recentDomUserMsgs = []) {
+    const norm = normalizeComposerCompareText(rawText);
+    if (!norm) return false;
+    // Latest sent message visible in the active conversation DOM is always treated as already-sent
+    // even if the sidebar plugin was reloaded or submission happened via another shortcut/plugin.
+    if (Array.isArray(recentDomUserMsgs) && recentDomUserMsgs.length > 0 && recentDomUserMsgs[0] === norm) {
+      return true;
+    }
+    if (!hasUnsentComposerEdit) {
+      if (lastSubmittedComposerText && norm === lastSubmittedComposerText) {
+        return true;
+      }
+      if (recentSubmittedTexts.includes(norm)) {
+        return true;
+      }
+      if (Array.isArray(recentDomUserMsgs) && recentDomUserMsgs.includes(norm)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function readNormalizedComposerText(editor) {
     if (!editor) return '';
-    const raw = (typeof editor.innerText === 'string' && editor.innerText.length > 0
-      ? editor.innerText
-      : (editor.textContent || editor.value || ''));
-    return String(raw).replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+    const raw = (typeof editor.__lexicalTextContent === 'string' && editor.__lexicalTextContent.length > 0
+      ? editor.__lexicalTextContent
+      : (typeof editor.innerText === 'string' && editor.innerText.length > 0
+        ? editor.innerText
+        : (editor.textContent || editor.value || '')));
+    const clean = normalizeComposerCompareText(raw);
+    if (!clean) return '';
+    const placeholder = normalizeComposerCompareText(
+      editor.getAttribute?.('aria-placeholder')
+      || editor.getAttribute?.('placeholder')
+      || editor.getAttribute?.('data-placeholder')
+      || ''
+    );
+    if (placeholder && clean === placeholder) return '';
+    return clean;
+  }
+
+  function dispatchComposerSelectionChange() {
+    const EventCtor = win?.Event || globalThis.Event;
+    if (typeof EventCtor !== 'function' || typeof doc?.dispatchEvent !== 'function') return;
+    try {
+      doc.dispatchEvent(new EventCtor('selectionchange'));
+    } catch {}
+  }
+
+  function clearComposerEditorOnce(editor, { allowDomReset = true } = {}) {
+    if (!editor) return;
+    isProgrammaticComposerMutate = true;
+    try {
+      if (typeof editor.focus === 'function') {
+        try { editor.focus(); } catch {}
+      }
+      const tag = String(editor.tagName || '').toUpperCase();
+      const isFormInput = tag === 'INPUT' || tag === 'TEXTAREA';
+      const hasExecCommand = !isFormInput && typeof doc?.execCommand === 'function';
+      if (hasExecCommand) {
+        try {
+          const sel = win?.getSelection?.() || doc?.getSelection?.();
+          if (sel && typeof doc.createRange === 'function') {
+            const range = doc.createRange();
+            range.selectNodeContents(editor);
+            sel.removeAllRanges();
+            sel.addRange(range);
+          }
+          doc.execCommand('selectAll', false, null);
+          dispatchComposerSelectionChange();
+          doc.execCommand('delete', false, null);
+        } catch {}
+      }
+      if (readNormalizedComposerText(editor)) {
+        const InputEventCtor = win?.InputEvent || globalThis.InputEvent;
+        if (typeof InputEventCtor === 'function' && typeof editor.dispatchEvent === 'function') {
+          try {
+            editor.dispatchEvent(new InputEventCtor('beforeinput', {
+              bubbles: true,
+              cancelable: true,
+              inputType: 'deleteContentBackward'
+            }));
+          } catch {}
+        }
+      }
+      if (readNormalizedComposerText(editor)) {
+        const KeyboardEventCtor = win?.KeyboardEvent || globalThis.KeyboardEvent;
+        if (typeof KeyboardEventCtor === 'function' && typeof editor.dispatchEvent === 'function') {
+          try {
+            editor.dispatchEvent(new KeyboardEventCtor('keydown', {
+              key: 'Backspace',
+              code: 'Backspace',
+              keyCode: 8,
+              which: 8,
+              bubbles: true,
+              cancelable: true
+            }));
+          } catch {}
+        }
+      }
+      if ('value' in editor && typeof editor.value === 'string') {
+        editor.value = '';
+      }
+      if (allowDomReset && !hasExecCommand && readNormalizedComposerText(editor)) {
+        if (typeof editor.__lexicalTextContent === 'string') {
+          try { editor.__lexicalTextContent = ''; } catch {}
+        }
+        editor.textContent = '';
+      }
+    } catch {
+      if (allowDomReset) {
+        try {
+          if ('value' in editor && typeof editor.value === 'string') editor.value = '';
+          if (typeof editor.__lexicalTextContent === 'string') {
+            try { editor.__lexicalTextContent = ''; } catch {}
+          }
+          editor.textContent = '';
+        } catch {}
+      }
+    } finally {
+      isProgrammaticComposerMutate = false;
+    }
+  }
+
+  function scheduleComposerClearGuard({ expectedTexts = [], draftId = null } = {}) {
+    clearComposerGuardTimers();
+    const expectedSet = new Set(
+      (Array.isArray(expectedTexts) ? expectedTexts : [expectedTexts])
+        .map((t) => normalizeComposerCompareText(t))
+        .filter(Boolean)
+    );
+    if (lastSubmittedComposerText) expectedSet.add(lastSubmittedComposerText);
+    for (const prev of recentSubmittedTexts) expectedSet.add(prev);
+    if (expectedSet.size === 0) return;
+
+    const seq = composerClearGuardSeq;
+    const delays = [18, 60, 150];
+    delays.forEach((delayMs, idx) => {
+      const tid = setTimeout(() => {
+        composerGuardTimers.delete(tid);
+        if (disposed || seq !== composerClearGuardSeq || hasUnsentComposerEdit) return;
+        if (draftId && (!draftSession || draftSession.draftId !== draftId)) return;
+        const ed = getComposerEditorEl();
+        if (!ed) return;
+        const curText = readNormalizedComposerText(ed);
+        if (!curText) return;
+        const shouldClear = expectedSet.has(curText)
+          || (lastSubmittedComposerText && curText === lastSubmittedComposerText)
+          || recentSubmittedTexts.includes(curText);
+        if (!shouldClear) return;
+        const isLastAttempt = idx === delays.length - 1;
+        clearComposerEditorOnce(ed, { allowDomReset: isLastAttempt });
+        if (isLastAttempt && readNormalizedComposerText(ed)) {
+          isProgrammaticComposerMutate = true;
+          try {
+            if (typeof ed.__lexicalTextContent === 'string') {
+              try { ed.__lexicalTextContent = ''; } catch {}
+            }
+            ed.textContent = '';
+          } catch {} finally {
+            isProgrammaticComposerMutate = false;
+          }
+        }
+      }, delayMs);
+      composerGuardTimers.add(tid);
+    });
+  }
+
+  function clearComposerEditor(editor, { guardExpectedTexts = [], draftId = null } = {}) {
+    if (!editor) return;
+    const before = readNormalizedComposerText(editor);
+    clearComposerEditorOnce(editor, { allowDomReset: typeof doc?.execCommand !== 'function' });
+    const list = [
+      ...(Array.isArray(guardExpectedTexts) ? guardExpectedTexts : [guardExpectedTexts]),
+      before
+    ].filter(Boolean);
+    if (readNormalizedComposerText(editor) || list.length > 0) {
+      scheduleComposerClearGuard({
+        expectedTexts: list,
+        draftId
+      });
+    }
+  }
+
+  function setComposerEditorText(editor, text) {
+    const clean = String(text || '');
+    if (!editor || !clean) return;
+    clearComposerGuardTimers();
+    isProgrammaticComposerMutate = true;
+    try {
+      if (typeof editor.focus === 'function') {
+        try { editor.focus(); } catch {}
+      }
+      const tag = String(editor.tagName || '').toUpperCase();
+      const isFormInput = tag === 'INPUT' || tag === 'TEXTAREA';
+      let inserted = false;
+      if (!isFormInput && typeof doc?.execCommand === 'function') {
+        try {
+          inserted = Boolean(doc.execCommand('insertText', false, clean));
+        } catch {
+          inserted = false;
+        }
+      }
+      if (!inserted || !readNormalizedComposerText(editor)) {
+        if (isFormInput && 'value' in editor) {
+          editor.value = clean;
+        } else {
+          editor.textContent = clean;
+        }
+      }
+    } catch {} finally {
+      isProgrammaticComposerMutate = false;
+    }
   }
 
   function unbindDraftComposerListeners() {
@@ -1116,7 +2032,10 @@ async function mount(ctx) {
 
   function cancelDraftSession({ silent = false } = {}) {
     if (!draftSession) return { ok: true, hadDraft: false };
+    clearComposerGuardTimers();
     draftSession = null;
+    draftAttachments = [];
+    draftPendingReads = [];
     unbindDraftComposerListeners();
     if (!silent) {
       render();
@@ -1124,7 +2043,7 @@ async function mount(ctx) {
     return { ok: true, hadDraft: true };
   }
 
-  async function commitDraftSession(rawMessage, { clearEditor = false, editorEl = null } = {}) {
+  async function commitDraftSession(rawMessage, { clearEditor = false, editorEl = null, images: explicitImages = null } = {}) {
     if (!draftSession) {
       return { ok: false, error: 'NO_ACTIVE_DRAFT' };
     }
@@ -1132,7 +2051,8 @@ async function mount(ctx) {
       return { ok: false, error: 'DRAFT_COMMIT_IN_PROGRESS' };
     }
     const message = String(rawMessage || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
-    if (!message) {
+    const images = await collectDraftImages(explicitImages);
+    if (!message && images.length === 0) {
       return { ok: false, error: 'EMPTY_INITIAL_MESSAGE' };
     }
 
@@ -1145,9 +2065,11 @@ async function mount(ctx) {
 
     const res = await ctx.bridge.post('/session/create', {
       ...(currentDraft.projectId ? { projectId: currentDraft.projectId } : {}),
+      ...(currentDraft.nativeProjectId ? { nativeProjectId: currentDraft.nativeProjectId } : {}),
       ...(currentDraft.worktreePath ? { worktreePath: currentDraft.worktreePath } : {}),
       ...(currentDraft.workspaceUri ? { workspaceUri: currentDraft.workspaceUri } : {}),
       ...(selectedModelLabel ? { modelLabel: selectedModelLabel } : {}),
+      ...(images.length > 0 ? { images } : {}),
       initialMessage: message,
       requireInitialMessage: true
     });
@@ -1169,17 +2091,21 @@ async function mount(ctx) {
     }
     unbindDraftComposerListeners();
 
+    recordSubmittedComposerText(message);
+
     if (clearEditor && editorEl) {
-      try {
-        if ('value' in editorEl && typeof editorEl.value === 'string') editorEl.value = '';
-        editorEl.textContent = '';
-      } catch {}
+      clearComposerEditor(editorEl, { guardExpectedTexts: [message] });
     }
+    if (clearEditor || images.length > 0) {
+      clearComposerAttachments();
+    }
+
+    pendingTitleSessions.set(res.cascadeId, Date.now() + PENDING_TITLE_TTL_MS);
 
     manualCollapseOverrides.clear();
     activeSessionId = res.cascadeId;
     syncAutoExpandActiveWorktree();
-    await refreshBootstrap();
+    await refreshBootstrap({ force: true });
 
     const sessionWs = res.worktreePath || res.workspaceUri || currentDraft.worktreePath || currentDraft.workspaceUri || '';
     const windowWs = orgState.hostWindowWorkspace || '';
@@ -1196,6 +2122,14 @@ async function mount(ctx) {
         await navigateSessionViaSpa(res.cascadeId);
       }
     }
+
+    if (clearEditor) {
+      const edAfter = getComposerEditorEl() || editorEl;
+      if (edAfter && !hasUnsentComposerEdit && readNormalizedComposerText(edAfter) === normalizeComposerCompareText(message)) {
+        clearComposerEditor(edAfter, { guardExpectedTexts: [message] });
+      }
+    }
+    scheduleSessionSyncPoll();
     return res;
   }
 
@@ -1305,6 +2239,112 @@ async function mount(ctx) {
     return false;
   }
 
+  function findNativeNavTrigger(kind) {
+    const isCustomizations = kind === 'customizations';
+    const isAutomations = kind === 'automations';
+    if (!isCustomizations && !isAutomations) return null;
+
+    const testIdRe = isCustomizations ? /(?:customiz|personaliz)/i : /automation/i;
+    const hrefRe = isCustomizations ? /\/(?:customizations?|personalization)(?:[/?#]|$)/i : /\/automations?(?:[/?#]|$)/i;
+    const labelRe = isCustomizations
+      ? /^(?:customizations?|personalization|个性化|自定义扩展|自定义)$/i
+      : /^(?:automations?|自动化)$/i;
+
+    const isInsideOwnPluginRoot = (el) => {
+      let cur = el;
+      while (cur) {
+        if (cur.id === 'agy-sidebar-enhanced-root' || cur.id === 'agy-sidebar-native-toggle-root') {
+          return true;
+        }
+        cur = cur.parentElement;
+      }
+      return false;
+    };
+
+    const scopes = [];
+    const navInSidebar = sidebarRootEl?.querySelector?.('[data-testid="sidebar-navigation-items"]');
+    if (navInSidebar) scopes.push(navInSidebar);
+    const navInDoc = doc?.querySelector?.('[data-testid="sidebar-navigation-items"]');
+    if (navInDoc && !scopes.includes(navInDoc)) scopes.push(navInDoc);
+    if (sidebarRootEl && !scopes.includes(sidebarRootEl)) scopes.push(sidebarRootEl);
+    if (doc && !scopes.includes(doc)) scopes.push(doc);
+
+    for (const scope of scopes) {
+      if (typeof scope?.querySelectorAll !== 'function') continue;
+      let candidates = [];
+      try {
+        candidates = Array.from(scope.querySelectorAll('a, button, [role="link"], [role="button"], [data-testid]') || []);
+      } catch {
+        candidates = [];
+      }
+      for (const el of candidates) {
+        if (!el || isInsideOwnPluginRoot(el)) continue;
+        const tid = String(el.getAttribute?.('data-testid') || '').trim();
+        if (tid === 'sidebar-navigation-items') continue;
+        if (tid && testIdRe.test(tid)) return el;
+        const href = String(el.getAttribute?.('href') || '').trim();
+        if (href && hrefRe.test(href)) return el;
+        const aria = String(el.getAttribute?.('aria-label') || '').trim();
+        const titleAttr = String(el.getAttribute?.('title') || '').trim();
+        const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+        if ((aria && labelRe.test(aria)) || (titleAttr && labelRe.test(titleAttr)) || (txt && labelRe.test(txt))) {
+          return el;
+        }
+      }
+    }
+    return null;
+  }
+
+  function syncNavActiveState() {
+    if (customizationsNavBtnEl) {
+      customizationsNavBtnEl.setAttribute('data-active', activeNavKey === 'customizations' ? 'true' : 'false');
+    }
+    if (automationsNavBtnEl) {
+      automationsNavBtnEl.setAttribute('data-active', activeNavKey === 'automations' ? 'true' : 'false');
+    }
+  }
+
+  async function openNavEntry(kind) {
+    const cleanKind = kind === 'customizations' || kind === 'automations' ? kind : '';
+    if (!cleanKind) return { ok: false, error: 'INVALID_NAV_ENTRY' };
+
+    openMenuKey = null;
+    const trigger = findNativeNavTrigger(cleanKind);
+    if (trigger && clickNativeRow(trigger)) {
+      activeNavKey = cleanKind;
+      syncNavActiveState();
+      return { ok: true, mode: 'native-click', kind: cleanKind };
+    }
+
+    if (cleanKind === 'customizations') {
+      if (typeof ctx?.services?.call === 'function') {
+        try {
+          await ctx.services.call('customizations', 'openCenter', []);
+          activeNavKey = cleanKind;
+          syncNavActiveState();
+          return { ok: true, mode: 'customizations-plugin', kind: cleanKind };
+        } catch {}
+      }
+      if (typeof ctx?.settings?.open === 'function') {
+        activeNavKey = cleanKind;
+        syncNavActiveState();
+        try {
+          await ctx.settings.open({ tab: 'plugins' });
+          return { ok: true, mode: 'host-settings', kind: cleanKind };
+        } catch {}
+      }
+    }
+
+    toastBanner = {
+      tone: 'warn',
+      text: t('error.nativeEntryUnavailable', {
+        name: cleanKind === 'customizations' ? t('nav.customizations') : t('nav.automations')
+      })
+    };
+    render();
+    return { ok: false, error: 'NATIVE_ENTRY_UNAVAILABLE', kind: cleanKind };
+  }
+
   function bindDraftComposerListeners() {
     unbindDraftComposerListeners();
     if (!draftSession || disposed) return;
@@ -1318,10 +2358,11 @@ async function mount(ctx) {
       if (ev && handledDraftEvents.has(ev)) return;
       const editor = getComposerEditorEl();
       const text = readNormalizedComposerText(editor);
-      if (!text) return;
+      if (!text && !hasPendingDraftImages()) return;
       if (ev) handledDraftEvents.add(ev);
       ev?.preventDefault?.();
       ev?.stopPropagation?.();
+      ev?.stopImmediatePropagation?.();
       void commitDraftSession(text, { clearEditor: true, editorEl: editor });
     };
 
@@ -1335,11 +2376,43 @@ async function mount(ctx) {
         return;
       }
       const text = readNormalizedComposerText(editor);
-      if (!text) return;
+      if (!text && !hasPendingDraftImages()) return;
       handledDraftEvents.add(ev);
       ev.preventDefault?.();
       ev.stopPropagation?.();
+      ev.stopImmediatePropagation?.();
       void commitDraftSession(text, { clearEditor: true, editorEl: editor });
+    };
+
+    const handleComposerPasteCapture = (ev) => {
+      if (disposed || !draftSession || !ev) return;
+      const files = [];
+      if (ev.clipboardData?.files?.length) {
+        files.push(...Array.from(ev.clipboardData.files));
+      } else if (ev.clipboardData?.items?.length) {
+        for (const item of Array.from(ev.clipboardData.items)) {
+          if (item?.kind === 'file' && String(item.type || '').startsWith('image/')) {
+            const f = typeof item.getAsFile === 'function' ? item.getAsFile() : null;
+            if (f) files.push(f);
+          }
+        }
+      }
+      if (files.length > 0) captureFilesToDraftAttachments(files);
+    };
+
+    const handleComposerDropCapture = (ev) => {
+      if (disposed || !draftSession || !ev) return;
+      if (ev.dataTransfer?.files?.length) {
+        captureFilesToDraftAttachments(ev.dataTransfer.files);
+      }
+    };
+
+    const handleComposerFileInputChange = (ev) => {
+      if (disposed || !draftSession || !ev?.target) return;
+      const el = ev.target;
+      if (String(el.tagName || '').toUpperCase() === 'INPUT' && String(el.type || '').toLowerCase() === 'file' && el.files?.length) {
+        captureFilesToDraftAttachments(el.files);
+      }
     };
 
     const handleDocClickCapture = (ev) => {
@@ -1356,10 +2429,14 @@ async function mount(ctx) {
       if (nextEditor !== boundEditor) {
         if (boundEditor?.removeEventListener) {
           boundEditor.removeEventListener('keydown', handleEditorKeyDown, true);
+          boundEditor.removeEventListener('paste', handleComposerPasteCapture, true);
+          boundEditor.removeEventListener('drop', handleComposerDropCapture, true);
         }
         boundEditor = nextEditor;
         if (boundEditor?.addEventListener) {
           boundEditor.addEventListener('keydown', handleEditorKeyDown, true);
+          boundEditor.addEventListener('paste', handleComposerPasteCapture, true);
+          boundEditor.addEventListener('drop', handleComposerDropCapture, true);
         }
       }
       const nextSendBtn = getComposerSendButtonEl();
@@ -1379,9 +2456,15 @@ async function mount(ctx) {
     if (doc?.addEventListener) {
       doc.addEventListener('keydown', handleEditorKeyDown, true);
       doc.addEventListener('click', handleDocClickCapture, true);
+      doc.addEventListener('paste', handleComposerPasteCapture, true);
+      doc.addEventListener('drop', handleComposerDropCapture, true);
+      doc.addEventListener('change', handleComposerFileInputChange, true);
       localDisposers.push(() => {
         doc.removeEventListener?.('keydown', handleEditorKeyDown, true);
         doc.removeEventListener?.('click', handleDocClickCapture, true);
+        doc.removeEventListener?.('paste', handleComposerPasteCapture, true);
+        doc.removeEventListener?.('drop', handleComposerDropCapture, true);
+        doc.removeEventListener?.('change', handleComposerFileInputChange, true);
       });
     }
     if (ctx?.anchors?.observe) {
@@ -1392,6 +2475,8 @@ async function mount(ctx) {
     draftComposerCleanup = () => {
       if (boundEditor?.removeEventListener) {
         boundEditor.removeEventListener('keydown', handleEditorKeyDown, true);
+        boundEditor.removeEventListener('paste', handleComposerPasteCapture, true);
+        boundEditor.removeEventListener('drop', handleComposerDropCapture, true);
       }
       if (boundSendBtn?.removeEventListener) {
         boundSendBtn.removeEventListener('click', handleSendTrigger, true);
@@ -1402,8 +2487,129 @@ async function mount(ctx) {
     };
   }
 
+  function isInsideOwnSidebarUi(el) {
+    let cur = el;
+    while (cur) {
+      if (
+        cur.id === 'agy-sidebar-enhanced-root'
+        || cur.id === 'agy-sidebar-native-toggle-root'
+        || cur.id === 'agy-sidebar-modal-root'
+      ) {
+        return true;
+      }
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function findNativeNewConversationTrigger() {
+    const testIdRe = /^(?:sidebar[-_])?(?:new|create|start)[-_]?(?:conversation|chat|session)(?:[-_]?(?:button|btn|trigger))?$/i;
+    const labelRe = /^(?:\+\s*)?(?:start\s+(?:a\s+)?)?(?:create\s+)?(?:new\s+(?:conversation|chat|session)(?:\s+button)?|新建会话(?:按钮)?|新建对话(?:按钮)?|新对话|开始新会话|开始新对话)$/i;
+    const scopedLabelRe = /^(?:new\s+(?:conversation|chat)\s+in\s+(?:project|workspace)|在(?:项目|工作区)中新建(?:会话|对话))$/i;
+    const stripShortcutSuffix = (s) => String(s || '')
+      .replace(/\s*(?:\([^)]*(?:⌘|⇧|⌥|⌃|ctrl|cmd|alt|shift)[^)]*\)|(?:⌘|⇧|⌥|⌃|ctrl\+|cmd\+)[^\s]*)\s*$/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const directSelectors = [
+      '[data-testid="new-conversation-button"]',
+      '[data-testid="new-chat-button"]',
+      '[data-testid="new-conversation"]',
+      '[data-testid="create-conversation-button"]',
+      '[data-testid="start-conversation-button"]'
+    ];
+    for (const sel of directSelectors) {
+      const el = sidebarRootEl?.querySelector?.(sel) || doc?.querySelector?.(sel);
+      if (el && !isInsideOwnSidebarUi(el)) return el;
+    }
+
+    const scopes = [];
+    if (sidebarRootEl) scopes.push(sidebarRootEl);
+    if (doc && !scopes.includes(doc)) scopes.push(doc);
+
+    let fallbackScopedEl = null;
+    let fallbackHrefEl = null;
+    for (const scope of scopes) {
+      if (typeof scope?.querySelectorAll !== 'function') continue;
+      let candidates = [];
+      try {
+        candidates = Array.from(scope.querySelectorAll('button, a, [role="button"], [role="link"], [data-testid]') || []);
+      } catch {
+        candidates = [];
+      }
+      for (const el of candidates) {
+        if (!el || isInsideOwnSidebarUi(el)) continue;
+        if (typeof el.closest === 'function' && el.closest('[data-testid="conversation-row-sidebar"]')) continue;
+        const tid = String(el.getAttribute?.('data-testid') || '').trim();
+        if (tid && testIdRe.test(tid)) return el;
+        const aria = stripShortcutSuffix(el.getAttribute?.('aria-label') || '');
+        const titleAttr = stripShortcutSuffix(el.getAttribute?.('title') || '');
+        const txt = stripShortcutSuffix(el.textContent || '');
+        if ((aria && labelRe.test(aria)) || (titleAttr && labelRe.test(titleAttr)) || (txt && labelRe.test(txt))) {
+          return el;
+        }
+        if (!fallbackScopedEl && ((aria && scopedLabelRe.test(aria)) || (titleAttr && scopedLabelRe.test(titleAttr)) || (txt && scopedLabelRe.test(txt)))) {
+          fallbackScopedEl = el;
+        }
+        const href = String(el.getAttribute?.('href') || '').trim();
+        if (!fallbackHrefEl && (href === '/' || href === '/new' || href === '/c/new')) {
+          fallbackHrefEl = el;
+        }
+      }
+    }
+    return fallbackScopedEl || fallbackHrefEl;
+  }
+
+  function isOnConversationRoute() {
+    if (ctx?.hostDom?.getSessionId?.()) return true;
+    const pathname = String(win?.location?.pathname || '').trim();
+    return /^\/c\/[^/]+/i.test(pathname);
+  }
+
+  function navigateNewConversationViaSpa() {
+    const targetPath = '/';
+    if (typeof ctx?.hostDom?.navigatePath === 'function') {
+      try {
+        void Promise.resolve(ctx.hostDom.navigatePath(targetPath)).catch(() => {});
+        return true;
+      } catch {}
+    }
+    if (typeof win?.history?.pushState === 'function') {
+      try {
+        win.history.pushState(null, '', targetPath);
+        if (typeof win?.dispatchEvent === 'function') {
+          const ev = typeof win.PopStateEvent === 'function'
+            ? new win.PopStateEvent('popstate')
+            : (typeof globalThis.PopStateEvent === 'function'
+              ? new globalThis.PopStateEvent('popstate')
+              : (typeof globalThis.Event === 'function' ? new globalThis.Event('popstate') : { type: 'popstate' }));
+          win.dispatchEvent(ev);
+        }
+        return true;
+      } catch {}
+    }
+    return false;
+  }
+
+  function navigateToNewConversationView() {
+    const wasOnConversation = isOnConversationRoute();
+    const nativeNewBtn = findNativeNewConversationTrigger();
+    let clickedNative = false;
+    if (nativeNewBtn) {
+      try {
+        clickedNative = clickNativeRow(nativeNewBtn);
+      } catch {}
+    }
+    // Always leave previous conversation route (/c/<id>) if native button was missing or did not navigate away
+    if ((!clickedNative || isOnConversationRoute()) && wasOnConversation) {
+      navigateNewConversationViaSpa();
+    }
+    lastDomSessionId = null;
+  }
+
   function startDraftSession({
     projectId = null,
+    nativeProjectId = null,
     projectName = '',
     worktreeId = null,
     worktreePath = '',
@@ -1423,15 +2629,30 @@ async function mount(ctx) {
       return { ok: false, error: 'WORKTREE_IS_BARE' };
     }
 
+    clearComposerGuardTimers();
+
     const cleanWsPath = String(worktreePath || '').trim()
       || (workspaceUri ? normalizePathForCompare(workspaceUri) : '');
     const cleanWsUri = String(workspaceUri || '').trim()
       || (cleanWsPath ? `file://${encodeURI(cleanWsPath).replace(/%2F/g, '/')}` : '');
+    const matchedProj = projectId ? orgState.projects.find((p) => p.id === projectId) : null;
+    const resolvedNativeProjectId = nativeProjectId || matchedProj?.nativeProjectId || null;
 
+    // Preserve ONLY genuine unsent composer drafts when creating a new conversation;
+    // never carry over previously submitted message content or stale session history.
+    const editorBefore = getComposerEditorEl();
+    const beforeText = readNormalizedComposerText(editorBefore);
+    const recentSentUserMessages = getRecentSentUserMessageTexts();
+    const isStaleSubmitted = isComposerTextStaleSubmitted(beforeText, recentSentUserMessages);
+    const preservedUnsentDraft = (beforeText && !isStaleSubmitted) ? beforeText : '';
+
+    draftAttachments = [];
+    draftPendingReads = [];
     draftSession = {
       draftId: `draft_${++draftSeq}`,
       status: 'draft',
       projectId: projectId || null,
+      nativeProjectId: resolvedNativeProjectId,
       projectName: projectName || '',
       worktreeId: worktreeId || null,
       worktreePath: cleanWsPath,
@@ -1439,9 +2660,11 @@ async function mount(ctx) {
       branch: branch || '',
       createdAt: Date.now()
     };
+    const currentDraftId = draftSession.draftId;
 
     activeSessionId = null;
     openMenuKey = null;
+    openSubmenuKey = null;
     inlineDialog = null;
     guidanceBanner = null;
 
@@ -1454,21 +2677,59 @@ async function mount(ctx) {
       transientExpandedIds.add(`worktree:${worktreeId}`);
     }
 
-    // Align with official new conversation UI state when targeting current native workspace
-    const windowWs = orgState.hostWindowWorkspace || '';
-    const isSameOrUnset = !normalizePathForCompare(windowWs)
-      || !normalizePathForCompare(cleanWsPath)
-      || isSameWorkspacePath(cleanWsPath, windowWs);
-    if (isSameOrUnset) {
-      const nativeNewBtn = doc?.querySelector?.(
-        '[data-testid="new-conversation-button"], [data-testid="new-chat-button"], button[aria-label="New Conversation"], button[aria-label="新建会话"]'
-      );
-      try { nativeNewBtn?.click?.(); } catch {}
+    if (!preservedUnsentDraft) {
+      if (beforeText && editorBefore) {
+        clearComposerEditor(editorBefore, {
+          guardExpectedTexts: [beforeText, ...recentSentUserMessages],
+          draftId: currentDraftId
+        });
+      }
+      clearComposerAttachments();
     }
 
-    const editor = getComposerEditorEl();
+    // Always leave any previously open conversation view so old messages do not linger in the new conversation
+    navigateToNewConversationView();
+
+    const editor = getComposerEditorEl() || editorBefore;
+    const afterText = readNormalizedComposerText(editor);
+    if (preservedUnsentDraft) {
+      if (!afterText && editor) {
+        setComposerEditorText(editor, preservedUnsentDraft);
+      }
+      hasUnsentComposerEdit = true;
+      // Guard against async native route/button render wiping the preserved unsent draft
+      if (typeof doc?.execCommand === 'function') {
+        const restoreSeq = composerClearGuardSeq;
+        const tid = setTimeout(() => {
+          composerGuardTimers.delete(tid);
+          if (disposed || restoreSeq !== composerClearGuardSeq) return;
+          if (!draftSession || draftSession.draftId !== currentDraftId) return;
+          const edNow = getComposerEditorEl() || editor;
+          if (edNow && !readNormalizedComposerText(edNow)) {
+            setComposerEditorText(edNow, preservedUnsentDraft);
+            hasUnsentComposerEdit = true;
+          }
+        }, 35);
+        composerGuardTimers.add(tid);
+      }
+    } else {
+      hasUnsentComposerEdit = false;
+      if (editor && afterText) {
+        clearComposerEditor(editor, {
+          guardExpectedTexts: [beforeText, afterText, ...recentSentUserMessages],
+          draftId: currentDraftId
+        });
+      } else {
+        scheduleComposerClearGuard({
+          expectedTexts: [beforeText, lastSubmittedComposerText, ...recentSentUserMessages],
+          draftId: currentDraftId
+        });
+      }
+    }
     try { editor?.focus?.(); } catch {}
 
+    activeNavKey = null;
+    syncNavActiveState();
     bindDraftComposerListeners();
     render();
     return { ok: true, draft: { ...draftSession } };
@@ -1522,6 +2783,8 @@ async function mount(ctx) {
       manualCollapseOverrides.clear();
     }
     activeSessionId = session.cascadeId;
+    activeNavKey = null;
+    syncNavActiveState();
     if (session.unread) {
       session.unread = false;
       try {
@@ -1964,11 +3227,12 @@ async function mount(ctx) {
     return defEl;
   }
 
-  function buildMenuItemEl({ label, iconSvg = '', action = '', tone = '', disabled = false, onClick } = {}) {
+  function buildMenuItemEl({ label, iconSvg = '', action = '', tone = '', disabled = false, title = '', onClick } = {}) {
     const btn = buildEl('button', 'agy-sb-menu-item');
     btn.type = 'button';
     if (action) btn.setAttribute('data-action', action);
     if (tone) btn.setAttribute('data-tone', tone);
+    if (title) btn.setAttribute('title', title);
     if (disabled) btn.disabled = true;
     if (iconSvg) {
       btn.appendChild(buildIconEl('span', 'agy-sb-menu-icon', iconSvg));
@@ -1978,6 +3242,36 @@ async function mount(ctx) {
       btn.addEventListener('click', onClick);
     }
     return btn;
+  }
+
+  function buildSubmenuEl({ label, iconSvg = '', submenuKey = '', action = '', items = [] } = {}) {
+    const wrap = buildEl('div', 'agy-sb-submenu-wrap');
+    const isOpen = Boolean(submenuKey && openSubmenuKey === submenuKey);
+    wrap.setAttribute('data-submenu-open', isOpen ? 'true' : 'false');
+    if (submenuKey) wrap.setAttribute('data-submenu-key', submenuKey);
+
+    const trigger = buildEl('button', 'agy-sb-menu-item');
+    trigger.type = 'button';
+    if (action) trigger.setAttribute('data-action', action);
+    trigger.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    if (iconSvg) {
+      trigger.appendChild(buildIconEl('span', 'agy-sb-menu-icon', iconSvg));
+    }
+    trigger.appendChild(buildEl('span', '', label));
+    trigger.appendChild(buildIconEl('span', 'agy-sb-menu-chevron', ICON_CHEVRON_SVG));
+    trigger.addEventListener('click', (e) => {
+      e?.stopPropagation?.();
+      openSubmenuKey = openSubmenuKey === submenuKey ? null : submenuKey;
+      render();
+    });
+    wrap.appendChild(trigger);
+
+    const sub = buildEl('div', 'agy-sb-submenu');
+    for (const item of items) {
+      sub.appendChild(buildMenuItemEl(item));
+    }
+    wrap.appendChild(sub);
+    return wrap;
   }
 
   function renderIconPickerSection({ currentIcon = null, onSelect, onClear, testPrefix = 'icon' } = {}) {
@@ -2071,9 +3365,7 @@ async function mount(ctx) {
     newGrpBtnEl.type = 'button';
     newGrpBtnEl.setAttribute('data-action', 'new-group');
     newGrpBtnEl.addEventListener('click', () => {
-      openMenuKey = null;
-      inlineDialog = { kind: 'new-group', currentName: '' };
-      render();
+      openNewGroupModal();
     });
 
     refBtnEl = buildIconEl('button', 'agy-sb-btn agy-sb-btn-icon', ICON_REFRESH_SVG);
@@ -2089,9 +3381,7 @@ async function mount(ctx) {
     newProjBtnEl.type = 'button';
     newProjBtnEl.setAttribute('data-action', 'new-project');
     newProjBtnEl.addEventListener('click', () => {
-      openMenuKey = null;
-      inlineDialog = { kind: 'new-project', name: '', rootPath: '', groupId: '', createDir: false, errorText: '' };
-      render();
+      openNewProjectModal();
     });
     toolbar.appendChild(newProjBtnEl);
 
@@ -2112,8 +3402,47 @@ async function mount(ctx) {
     return header;
   }
 
+  function buildNavSection() {
+    const nav = buildEl('nav', 'agy-sb-nav');
+    nav.setAttribute('data-section', 'sidebar-nav');
+
+    customizationsNavBtnEl = buildEl('button', 'agy-sb-nav-btn');
+    customizationsNavBtnEl.type = 'button';
+    customizationsNavBtnEl.setAttribute('data-action', 'open-customizations');
+    customizationsNavBtnEl.setAttribute('data-nav-item', 'customizations');
+    customizationsNavBtnEl.setAttribute('data-active', 'false');
+    customizationsNavBtnEl.setAttribute('aria-label', t('nav.customizations'));
+    customizationsNavBtnEl.setAttribute('title', t('nav.customizations'));
+    customizationsNavBtnEl.appendChild(buildIconEl('span', 'agy-sb-node-icon', ICON_CUSTOMIZATIONS_SVG));
+    customizationsNavLabelEl = buildEl('span', 'agy-sb-label', t('nav.customizations'));
+    customizationsNavBtnEl.appendChild(customizationsNavLabelEl);
+    customizationsNavBtnEl.addEventListener('click', () => {
+      void openNavEntry('customizations');
+    });
+
+    automationsNavBtnEl = buildEl('button', 'agy-sb-nav-btn');
+    automationsNavBtnEl.type = 'button';
+    automationsNavBtnEl.setAttribute('data-action', 'open-automations');
+    automationsNavBtnEl.setAttribute('data-nav-item', 'automations');
+    automationsNavBtnEl.setAttribute('data-active', 'false');
+    automationsNavBtnEl.setAttribute('aria-label', t('nav.automations'));
+    automationsNavBtnEl.setAttribute('title', t('nav.automations'));
+    automationsNavBtnEl.appendChild(buildIconEl('span', 'agy-sb-node-icon', ICON_AUTOMATIONS_SVG));
+    automationsNavLabelEl = buildEl('span', 'agy-sb-label', t('nav.automations'));
+    automationsNavBtnEl.appendChild(automationsNavLabelEl);
+    automationsNavBtnEl.addEventListener('click', () => {
+      void openNavEntry('automations');
+    });
+
+    nav.appendChild(customizationsNavBtnEl);
+    nav.appendChild(automationsNavBtnEl);
+    return nav;
+  }
+
   function buildFooter() {
     const footer = buildEl('div', 'agy-sb-footer');
+
+    const settingsRow = buildEl('div', 'agy-sb-footer-settings-row');
     settingsBtnEl = buildEl('button', 'agy-sb-footer-btn');
     settingsBtnEl.type = 'button';
     settingsBtnEl.setAttribute('data-action', 'open-settings');
@@ -2141,9 +3470,62 @@ async function mount(ctx) {
       void ctx?.settings?.open?.({ tab: 'plugins', pluginId: 'agy-daddy.sidebar' });
     });
 
-    footer.appendChild(settingsBtnEl);
-    footer.appendChild(sidebarSettingsBtnEl);
+    backToNativeBtnEl = buildEl('button', 'agy-sb-view-switch');
+    backToNativeBtnEl.type = 'button';
+    backToNativeBtnEl.setAttribute('role', 'switch');
+    backToNativeBtnEl.setAttribute('aria-checked', 'true');
+    backToNativeBtnEl.setAttribute('data-action', 'switch-to-native');
+    backToNativeBtnEl.setAttribute('aria-label', t('action.switchToNative'));
+    backToNativeBtnEl.setAttribute('title', t('action.switchToNative'));
+    const backThumb = buildEl('span', 'agy-sb-view-switch-thumb');
+    backThumb.setAttribute('aria-hidden', 'true');
+    backToNativeBtnEl.appendChild(backThumb);
+    backToNativeBtnEl.addEventListener('click', (e) => {
+      e?.stopPropagation?.();
+      void setViewMode('native');
+    });
+
+    settingsRow.appendChild(settingsBtnEl);
+    settingsRow.appendChild(sidebarSettingsBtnEl);
+    settingsRow.appendChild(backToNativeBtnEl);
+
+    footer.appendChild(settingsRow);
     return footer;
+  }
+
+  function ensureNativeToggleHost(rootEl) {
+    if (!rootEl || !doc?.createElement) return;
+    if (!nativeToggleHostEl) {
+      const existing = rootEl.querySelector?.('#agy-sidebar-native-toggle-root');
+      nativeToggleHostEl = existing || doc.createElement('div');
+      nativeToggleHostEl.id = 'agy-sidebar-native-toggle-root';
+      nativeToggleHostEl.setAttribute('data-agy-plugin', ctx.pluginId || 'agy-daddy.sidebar');
+      nativeToggleShadowRoot = nativeToggleHostEl.shadowRoot || nativeToggleHostEl.attachShadow({ mode: 'open' });
+      nativeToggleShadowRoot.textContent = '';
+
+      const styleEl = doc.createElement('style');
+      styleEl.textContent = NATIVE_TOGGLE_SHADOW_CSS;
+      nativeToggleShadowRoot.appendChild(styleEl);
+
+      enterEnhancedBtnEl = buildEl('button', 'agy-sb-view-switch');
+      enterEnhancedBtnEl.type = 'button';
+      enterEnhancedBtnEl.setAttribute('role', 'switch');
+      enterEnhancedBtnEl.setAttribute('aria-checked', 'false');
+      enterEnhancedBtnEl.setAttribute('data-action', 'switch-to-enhanced');
+      enterEnhancedBtnEl.setAttribute('aria-label', t('action.switchToEnhanced'));
+      enterEnhancedBtnEl.setAttribute('title', t('action.switchToEnhanced'));
+      const enterThumb = buildEl('span', 'agy-sb-view-switch-thumb');
+      enterThumb.setAttribute('aria-hidden', 'true');
+      enterEnhancedBtnEl.appendChild(enterThumb);
+      enterEnhancedBtnEl.addEventListener('click', (e) => {
+        e?.stopPropagation?.();
+        void setViewMode('enhanced');
+      });
+      nativeToggleShadowRoot.appendChild(enterEnhancedBtnEl);
+    }
+    if (nativeToggleHostEl.parentElement !== rootEl) {
+      rootEl.appendChild(nativeToggleHostEl);
+    }
   }
 
   function renderSessionRow(session, containerId, depth, shortcutCounter) {
@@ -2156,18 +3538,21 @@ async function mount(ctx) {
     row.setAttribute('data-container-id', containerId);
     row.setAttribute('data-depth', String(d));
     row.setAttribute('data-active', session.cascadeId === activeSessionId ? 'true' : 'false');
+    row.setAttribute('data-running', session.isRunning ? 'true' : 'false');
+    if (session.isRunning) {
+      row.setAttribute('aria-busy', 'true');
+    }
     row.setAttribute('data-pinned', session.pinned ? 'true' : 'false');
     row.setAttribute('data-menu-open', isMenuOpen ? 'true' : 'false');
     row.setAttribute('draggable', 'true');
 
     const zone = session.pinned ? 'pinned' : 'normal';
-    const handle = buildIconEl('span', 'agy-sb-handle', ICON_GRIP_SVG);
-    handle.setAttribute('role', 'button');
-    handle.setAttribute('tabindex', '0');
-    handle.setAttribute('aria-label', t('aria.reorderSession'));
-    handle.addEventListener('click', (e) => { e?.stopPropagation?.(); });
 
     row.addEventListener('dragstart', (e) => {
+      if (e?.target && e.target !== row && typeof e.target.closest === 'function' && e.target.closest('.agy-sb-row-actions, button, input, select, textarea')) {
+        e?.preventDefault?.();
+        return;
+      }
       e?.stopPropagation?.();
       startDrag({
         targetType: 'session',
@@ -2224,9 +3609,10 @@ async function mount(ctx) {
       row.appendChild(badge);
     }
 
-    row.appendChild(handle);
     if (session.isRunning) {
-      row.appendChild(buildEl('span', 'agy-sb-dot'));
+      const runningRing = buildEl('span', 'agy-sb-running-ring');
+      runningRing.setAttribute('aria-hidden', 'true');
+      row.appendChild(runningRing);
     }
     if (session.pinned) {
       const pinBadge = buildIconEl('span', 'agy-sb-pin-badge', ICON_PIN_SVG);
@@ -2235,7 +3621,7 @@ async function mount(ctx) {
       row.appendChild(pinBadge);
     }
 
-    const titleText = session.title || session.summary || session.cascadeId || t('session.untitled');
+    const titleText = resolveSessionDisplayTitle(session, t('session.untitled'));
     const title = buildEl('span', 'agy-sb-label', titleText);
     title.setAttribute('title', titleText);
     row.appendChild(title);
@@ -2254,12 +3640,29 @@ async function mount(ctx) {
     if (timeLabel) {
       const timeEl = buildEl('span', 'agy-sb-time', timeLabel);
       timeEl.setAttribute('data-role', 'session-time');
-      if (timeSource) timeEl.setAttribute('title', String(timeSource));
+      if (timeSource) {
+        timeEl.setAttribute('data-timestamp', String(timeSource));
+        timeEl.setAttribute('title', String(timeSource));
+      }
       statusBox.appendChild(timeEl);
     }
     meta.appendChild(statusBox);
 
     const rowActions = buildEl('span', 'agy-sb-row-actions');
+    const quickArchiveBtn = buildIconEl('button', 'agy-sb-icon-btn', ICON_ARCHIVE_SVG);
+    quickArchiveBtn.type = 'button';
+    quickArchiveBtn.setAttribute('data-action', 'toggle-archive-session');
+    const archLabel = session.archived ? t('action.unarchive') : t('action.archive');
+    quickArchiveBtn.setAttribute('title', archLabel);
+    quickArchiveBtn.setAttribute('aria-label', archLabel);
+    quickArchiveBtn.addEventListener('click', async (e) => {
+      e?.stopPropagation?.();
+      openMenuKey = null;
+      openSubmenuKey = null;
+      await toggleSessionArchive(session);
+    });
+    rowActions.appendChild(quickArchiveBtn);
+
     const quickPinBtn = buildIconEl('button', 'agy-sb-icon-btn', ICON_PIN_SVG);
     quickPinBtn.type = 'button';
     quickPinBtn.setAttribute('data-action', 'toggle-pin-session');
@@ -2270,6 +3673,7 @@ async function mount(ctx) {
     quickPinBtn.addEventListener('click', async (e) => {
       e?.stopPropagation?.();
       openMenuKey = null;
+      openSubmenuKey = null;
       await ctx.bridge.post('/org/pin', { type: 'session', id: session.cascadeId, pinned: !session.pinned });
       await refreshBootstrap();
     });
@@ -2282,6 +3686,7 @@ async function mount(ctx) {
     moreBtn.setAttribute('title', t('aria.sessionActions'));
     moreBtn.addEventListener('click', (e) => {
       e?.stopPropagation?.();
+      openSubmenuKey = null;
       openMenuKey = openMenuKey === menuKey ? null : menuKey;
       render();
     });
@@ -2291,6 +3696,7 @@ async function mount(ctx) {
 
     row.addEventListener('click', () => {
       openMenuKey = null;
+      openSubmenuKey = null;
       void activateSessionRow(session);
     });
 
@@ -2300,49 +3706,153 @@ async function mount(ctx) {
     if (openMenuKey === `session:${containerId}:${session.cascadeId}`) {
       const menu = buildEl('div', 'agy-sb-menu');
       menu.setAttribute('data-depth', String(d));
-      const pinBtn = buildEl('button', 'agy-sb-menu-item', session.pinned ? t('action.unpinSession') : t('action.pinSession'));
-      pinBtn.type = 'button';
-      pinBtn.addEventListener('click', async () => {
-        openMenuKey = null;
-        await ctx.bridge.post('/org/pin', { type: 'session', id: session.cascadeId, pinned: !session.pinned });
-        await refreshBootstrap();
-      });
-      const archBtn = buildEl('button', 'agy-sb-menu-item', session.archived ? t('action.unarchive') : t('action.archive'));
-      archBtn.type = 'button';
-      archBtn.addEventListener('click', async () => {
-        openMenuKey = null;
-        await ctx.bridge.post('/session/archive', {
-          cascadeId: session.cascadeId,
-          archived: !session.archived,
-          stepCount: session.stepCount || 0,
-          isRunning: Boolean(session.isRunning),
-          projectId: session.projectId || null,
-          titleSnapshot: session.title || session.summary || ''
-        });
-        await refreshBootstrap();
-      });
-      const delBtn = buildEl('button', 'agy-sb-menu-item', t('action.deleteSession'));
-      delBtn.type = 'button';
-      delBtn.addEventListener('click', async () => {
-        openMenuKey = null;
-        const delRes = await ctx.bridge.post('/session/delete', { cascadeId: session.cascadeId });
-        if (delRes?.ok) {
-          await refreshBootstrap();
-        } else if (delRes?.canFallbackLocalHide) {
-          toastBanner = {
-            tone: 'warn',
-            text: t('error.hostDeleteUnavailable'),
-            localHideCascadeId: session.cascadeId
+      const parentProj = session.projectId ? orgState.projects.find((p) => p.id === session.projectId) : null;
+      const sessionProjName = String(parentProj?.name || session.projectName || '').trim();
+
+      // Group 1: Rename, Pin, Mark unread/read (aligned with native menu)
+      menu.appendChild(buildMenuItemEl({
+        label: t('action.rename'),
+        iconSvg: ICON_EDIT_SVG,
+        action: 'rename-session',
+        onClick: () => {
+          openMenuKey = null;
+          openSubmenuKey = null;
+          inlineDialog = {
+            kind: 'rename-session',
+            cascadeId: session.cascadeId,
+            currentTitle: titleText
           };
           render();
-        } else {
-          toastBanner = { tone: 'error', text: translateError(delRes?.error, 'error.deleteSessionFailed') };
-          render();
         }
-      });
-      menu.appendChild(pinBtn);
-      menu.appendChild(archBtn);
-      menu.appendChild(delBtn);
+      }));
+
+      menu.appendChild(buildMenuItemEl({
+        label: session.pinned ? t('action.unpin') : t('action.pin'),
+        iconSvg: ICON_PIN_SVG,
+        action: 'pin-session',
+        onClick: async () => {
+          openMenuKey = null;
+          openSubmenuKey = null;
+          await ctx.bridge.post('/org/pin', { type: 'session', id: session.cascadeId, pinned: !session.pinned });
+          await refreshBootstrap();
+        }
+      }));
+
+      menu.appendChild(buildMenuItemEl({
+        label: session.unread ? t('action.markRead') : t('action.markUnread'),
+        iconSvg: ICON_UNREAD_SVG,
+        action: 'toggle-unread-session',
+        onClick: async () => {
+          openMenuKey = null;
+          openSubmenuKey = null;
+          await toggleSessionUnread(session);
+        }
+      }));
+
+      menu.appendChild(buildEl('div', 'agy-sb-menu-divider'));
+
+      // Group 2: Copy submenu & Split submenu (aligned with native menu)
+      const copyItems = [
+        {
+          label: t('action.copySessionTitle'),
+          action: 'copy-session-title',
+          onClick: () => {
+            openMenuKey = null;
+            openSubmenuKey = null;
+            void copyTextToClipboard(titleText, t('toast.copiedText', { text: titleText }));
+          }
+        },
+        {
+          label: t('action.copySessionId'),
+          action: 'copy-session-id',
+          onClick: () => {
+            openMenuKey = null;
+            openSubmenuKey = null;
+            void copyTextToClipboard(session.cascadeId, t('toast.copiedSessionId', { id: session.cascadeId }));
+          }
+        },
+        {
+          label: t('action.copyProjectName'),
+          action: 'copy-session-project-name',
+          disabled: !sessionProjName,
+          onClick: () => {
+            openMenuKey = null;
+            openSubmenuKey = null;
+            if (sessionProjName) {
+              lastCopiedProjectName = sessionProjName;
+              void copyTextToClipboard(sessionProjName, t('toast.copiedProjectName', { name: sessionProjName }));
+            }
+          }
+        }
+      ];
+      menu.appendChild(buildSubmenuEl({
+        label: t('action.copy'),
+        iconSvg: ICON_COPY_SVG,
+        submenuKey: `${menuKey}:copy`,
+        action: 'session-copy-submenu',
+        items: copyItems
+      }));
+
+      const splitItems = [
+        {
+          label: t('action.splitRight'),
+          action: 'split-session-right',
+          onClick: () => {
+            void openSessionSplit(session, 'right');
+          }
+        },
+        {
+          label: t('action.splitNewWindow'),
+          action: 'split-session-new-window',
+          disabled: !(session.worktreePath || session.workspaceUri),
+          onClick: () => {
+            void openSessionSplit(session, 'window');
+          }
+        },
+        ...(orgState.pcWebUrl
+          ? [{
+              label: t('action.splitPcWeb'),
+              action: 'split-session-pc-web',
+              onClick: () => {
+                void openSessionSplit(session, 'pc-web');
+              }
+            }]
+          : [])
+      ];
+      menu.appendChild(buildSubmenuEl({
+        label: t('action.split'),
+        iconSvg: ICON_SPLIT_SVG,
+        submenuKey: `${menuKey}:split`,
+        action: 'session-split-submenu',
+        items: splitItems
+      }));
+
+      menu.appendChild(buildEl('div', 'agy-sb-menu-divider'));
+
+      // Group 3: Archive, Delete (aligned with native menu)
+      menu.appendChild(buildMenuItemEl({
+        label: session.archived ? t('action.unarchive') : t('action.archive'),
+        iconSvg: ICON_ARCHIVE_SVG,
+        action: 'archive-session',
+        onClick: async () => {
+          openMenuKey = null;
+          openSubmenuKey = null;
+          await toggleSessionArchive(session);
+        }
+      }));
+
+      menu.appendChild(buildMenuItemEl({
+        label: t('action.delete'),
+        iconSvg: ICON_TRASH_SVG,
+        action: 'delete-session',
+        tone: 'danger',
+        onClick: async () => {
+          openMenuKey = null;
+          openSubmenuKey = null;
+          await deleteSessionAction(session);
+        }
+      }));
+
       wrap.appendChild(menu);
     }
 
@@ -2441,6 +3951,11 @@ async function mount(ctx) {
     const isCurrentWindow = Boolean(
       wt.path && orgState.hostWindowWorkspace && isSameWorkspacePath(wt.path, orgState.hostWindowWorkspace)
     );
+    const hasActiveSessionInWt = Boolean(
+      hasDraft || (activeSessionId && wtSessions.some((s) => s.cascadeId === activeSessionId))
+    );
+    wtWrap.setAttribute('data-current-window', isCurrentWindow ? 'true' : 'false');
+    wtWrap.setAttribute('data-has-active', hasActiveSessionInWt ? 'true' : 'false');
     const branchDisplay = isBare
       ? ''
       : (wt.detached
@@ -2461,10 +3976,13 @@ async function mount(ctx) {
     row.appendChild(buildCaretEl(isExpanded));
     row.appendChild(buildIconEl('span', 'agy-sb-node-icon', ICON_WORKTREE_SVG));
     const wtDirName = normalizePathForCompare(wt.path).split('/').filter(Boolean).pop() || '';
-    const wtPrimaryBranch = branchDisplay || (isBare ? t('wt.bareBadge') : (wtDirName || wt.displayLabel || wt.path));
+    const localizedDisplayLabel = wt.displayLabel === 'Main'
+      ? t('wt.mainBadge')
+      : (wt.displayLabel === 'bare' ? t('wt.bareBadge') : wt.displayLabel);
+    const wtPrimaryBranch = branchDisplay || (isBare ? t('wt.bareBadge') : (wtDirName || localizedDisplayLabel || wt.path));
     const wtSubpathText = wt.displaySubpath && wt.displaySubpath !== 'Main'
       ? wt.displaySubpath
-      : (wtDirName || wt.path || '');
+      : (wtDirName || wt.path || (wt.displaySubpath === 'Main' ? t('wt.mainBadge') : ''));
 
     const stack = buildEl('div', 'agy-sb-wt-stack');
     const titleLine = buildEl('div', 'agy-sb-wt-title-line');
@@ -2478,14 +3996,17 @@ async function mount(ctx) {
     }
     titleLine.appendChild(branchEl);
 
+    if (wt.isMain && !wt.bare) {
+      const homeIcon = buildIconEl('span', 'agy-sb-wt-home-icon', ICON_HOME_SVG);
+      homeIcon.setAttribute('title', t('wt.mainBadge'));
+      titleLine.appendChild(homeIcon);
+      titleLine.appendChild(buildEl('span', 'agy-sb-tag', t('wt.mainBadge')));
+    }
     if (isCurrentWindow) {
       const curBadge = buildEl('span', 'agy-sb-tag', t('wt.currentWindowBadge'));
       curBadge.setAttribute('data-tone', 'accent');
       curBadge.setAttribute('data-badge', 'current-window');
       titleLine.appendChild(curBadge);
-    }
-    if (wt.isMain && !wt.bare) {
-      titleLine.appendChild(buildEl('span', 'agy-sb-tag', t('wt.mainBadge')));
     }
     if (wt.locked) {
       const lockBadge = buildEl('span', 'agy-sb-tag', t('wt.lockedBadge'));
@@ -2508,8 +4029,31 @@ async function mount(ctx) {
     }
     row.appendChild(stack);
 
+    let wtLatestTime = wt.latestSessionTime || null;
+    if (!wtLatestTime && wtSessions.length > 0) {
+      let maxMs = 0;
+      for (const s of wtSessions) {
+        const ts = s.lastCompletedTime || s.lastModifiedTime || s.createdTime;
+        const ms = parseIsoMs(ts);
+        if (ms > maxMs) {
+          maxMs = ms;
+          wtLatestTime = ts;
+        }
+      }
+    }
+    const wtTimeLabel = formatRelativeTime(wtLatestTime, activeLocale);
+
     const meta = buildEl('span', 'agy-sb-meta');
     const metaIdle = buildEl('span', 'agy-sb-meta-idle');
+    if (wtTimeLabel) {
+      const wtTimeEl = buildEl('span', 'agy-sb-wt-time', wtTimeLabel);
+      wtTimeEl.setAttribute('data-role', 'worktree-time');
+      if (wtLatestTime) {
+        wtTimeEl.setAttribute('data-timestamp', String(wtLatestTime));
+        wtTimeEl.setAttribute('title', String(wtLatestTime));
+      }
+      metaIdle.appendChild(wtTimeEl);
+    }
     metaIdle.appendChild(buildEl('span', 'agy-sb-count', String(wtSessions.length)));
     meta.appendChild(metaIdle);
 
@@ -2525,6 +4069,7 @@ async function mount(ctx) {
         e?.stopPropagation?.();
         startDraftSession({
           projectId: proj.id,
+          nativeProjectId: wt.nativeProjectId || (wt.isMain ? proj.nativeProjectId : null) || null,
           projectName: proj.name || proj.rootPath || proj.id,
           worktreeId: wt.worktreeId,
           worktreePath: wt.path,
@@ -2616,6 +4161,7 @@ async function mount(ctx) {
             openMenuKey = null;
             startDraftSession({
               projectId: proj.id,
+              nativeProjectId: wt.nativeProjectId || (wt.isMain ? proj.nativeProjectId : null) || null,
               projectName: proj.name || proj.rootPath || proj.id,
               worktreeId: wt.worktreeId,
               worktreePath: wt.path,
@@ -2651,19 +4197,23 @@ async function mount(ctx) {
       }
       if (!wt.isMain && !isBare) {
         const hasRunning = wtSessions.some((s) => s.isRunning);
+        const removeDisabledTitle = wt.locked
+          ? t('error.worktreeLocked')
+          : (hasRunning ? t('error.worktreeHasRunning') : '');
         menu.appendChild(buildMenuItemEl({
           label: t('action.removeWorktree'),
           iconSvg: ICON_TRASH_SVG,
           action: 'remove-worktree',
           tone: 'danger',
           disabled: Boolean(wt.locked || hasRunning),
+          title: removeDisabledTitle,
           onClick: () => {
             openMenuKey = null;
             inlineDialog = {
               kind: 'remove-worktree',
               repoRoot: proj.repoRootPath || proj.rootPath,
               path: wt.path,
-              label: wt.displayLabel || wt.path
+              label: wtPrimaryBranch || wt.path
             };
             render();
           }
@@ -2749,12 +4299,11 @@ async function mount(ctx) {
 
     const projContainerId = pinnedSection ? '__pinned_projects__' : (proj.groupId || '__ungrouped__');
     const projZone = pinnedSection || proj.pinned ? 'pinned' : 'normal';
-    const handle = buildIconEl('span', 'agy-sb-handle', ICON_GRIP_SVG);
-    handle.setAttribute('role', 'button');
-    handle.setAttribute('tabindex', '0');
-    handle.setAttribute('aria-label', t('aria.reorderProject'));
-    handle.addEventListener('click', (e) => { e?.stopPropagation?.(); });
     row.addEventListener('dragstart', (e) => {
+      if (e?.target && e.target !== row && typeof e.target.closest === 'function' && e.target.closest('.agy-sb-row-actions, button, input, select, textarea')) {
+        e?.preventDefault?.();
+        return;
+      }
       e?.stopPropagation?.();
       startDrag({
         targetType: 'project',
@@ -2835,7 +4384,6 @@ async function mount(ctx) {
       }
     });
 
-    row.appendChild(handle);
     row.appendChild(buildCaretEl(isExpanded));
     row.appendChild(buildEntityIconEl(proj.icon, 'project'));
     if (proj.pinned && !archivedSection) {
@@ -2899,6 +4447,7 @@ async function mount(ctx) {
           : null;
         startDraftSession({
           projectId: proj.id,
+          nativeProjectId: firstReadyWt?.nativeProjectId || proj.nativeProjectId || null,
           projectName: proj.name || proj.rootPath || proj.id,
           worktreeId: firstReadyWt?.worktreeId || null,
           worktreePath: firstReadyWt?.path || proj.rootPath || '',
@@ -2934,13 +4483,14 @@ async function mount(ctx) {
       const menu = buildEl('div', 'agy-sb-menu');
       menu.setAttribute('data-depth', String(d));
 
-      // Top 4 core items matching official reference menu
+      // Top 4 core items strictly matching native project menu (图2)
       menu.appendChild(buildMenuItemEl({
         label: t('action.copyProjectName'),
         iconSvg: ICON_COPY_SVG,
         action: 'copy-project-name',
         onClick: () => {
           openMenuKey = null;
+          openSubmenuKey = null;
           void copyProjectName(proj);
         }
       }));
@@ -2951,6 +4501,7 @@ async function mount(ctx) {
         action: 'project-config',
         onClick: () => {
           openMenuKey = null;
+          openSubmenuKey = null;
           inlineDialog = {
             kind: 'project-config',
             projectId: proj.id,
@@ -2971,7 +4522,66 @@ async function mount(ctx) {
         disabled: !proj.rootPath,
         onClick: () => {
           openMenuKey = null;
+          openSubmenuKey = null;
           if (proj.rootPath) void revealInFinder(proj.rootPath);
+        }
+      }));
+
+      menu.appendChild(buildMenuItemEl({
+        label: t('action.deleteProject'),
+        iconSvg: ICON_TRASH_SVG,
+        action: 'delete-project',
+        tone: 'danger',
+        onClick: () => {
+          openMenuKey = null;
+          openSubmenuKey = null;
+          inlineDialog = {
+            kind: 'delete-project',
+            projectId: proj.id,
+            projectName: proj.name || proj.rootPath || proj.id,
+            rootPath: proj.rootPath || '',
+            workspaceUri: proj.uri || ''
+          };
+          render();
+        }
+      }));
+
+      menu.appendChild(buildEl('div', 'agy-sb-menu-divider'));
+
+      // Enhanced organizer capabilities
+      if (proj.rootPath) {
+        menu.appendChild(buildMenuItemEl({
+          label: t('action.newWorktree'),
+          iconSvg: ICON_WORKTREE_SVG,
+          action: 'new-worktree',
+          onClick: () => {
+            openMenuKey = null;
+            openSubmenuKey = null;
+            inlineDialog = {
+              kind: 'new-worktree',
+              repoRoot: proj.repoRootPath || proj.rootPath,
+              projectName: proj.name || proj.rootPath
+            };
+            render();
+          }
+        }));
+      }
+
+      menu.appendChild(buildMenuItemEl({
+        label: proj.pinned ? t('action.unpinProject') : t('action.pinProject'),
+        iconSvg: ICON_PIN_SVG,
+        action: 'pin-project',
+        onClick: async () => {
+          openMenuKey = null;
+          openSubmenuKey = null;
+          await ctx.bridge.post('/org/pin', {
+            type: 'project',
+            id: proj.id,
+            pinned: !proj.pinned,
+            rootPath: proj.rootPath,
+            projectName: proj.name
+          });
+          await refreshBootstrap();
         }
       }));
 
@@ -2981,6 +4591,7 @@ async function mount(ctx) {
         action: proj.archived ? 'unarchive-project' : 'archive-project',
         onClick: async () => {
           openMenuKey = null;
+          openSubmenuKey = null;
           const archRes = await ctx.bridge.post('/org/project', {
             action: proj.archived ? 'unarchive' : 'archive',
             id: proj.id,
@@ -2998,31 +4609,12 @@ async function mount(ctx) {
       }));
 
       menu.appendChild(buildMenuItemEl({
-        label: t('action.deleteProject'),
-        iconSvg: ICON_TRASH_SVG,
-        action: 'delete-project',
-        tone: 'danger',
-        onClick: () => {
-          openMenuKey = null;
-          inlineDialog = {
-            kind: 'delete-project',
-            projectId: proj.id,
-            projectName: proj.name || proj.rootPath || proj.id,
-            rootPath: proj.rootPath || '',
-            workspaceUri: proj.uri || ''
-          };
-          render();
-        }
-      }));
-
-      menu.appendChild(buildEl('div', 'agy-sb-menu-divider'));
-
-      menu.appendChild(buildMenuItemEl({
         label: t('action.customizeIcon'),
         iconSvg: ICON_PALETTE_SVG,
         action: 'customize-project-icon',
         onClick: () => {
           openMenuKey = null;
+          openSubmenuKey = null;
           inlineDialog = {
             kind: 'icon-picker',
             targetType: 'project',
@@ -3036,23 +4628,6 @@ async function mount(ctx) {
         }
       }));
 
-      menu.appendChild(buildMenuItemEl({
-        label: proj.pinned ? t('action.unpinProject') : t('action.pinProject'),
-        iconSvg: ICON_PIN_SVG,
-        action: 'pin-project',
-        onClick: async () => {
-          openMenuKey = null;
-          await ctx.bridge.post('/org/pin', {
-            type: 'project',
-            id: proj.id,
-            pinned: !proj.pinned,
-            rootPath: proj.rootPath,
-            projectName: proj.name
-          });
-          await refreshBootstrap();
-        }
-      }));
-
       if (proj.rootPath) {
         menu.appendChild(buildMenuItemEl({
           label: t('action.openProjectWindow'),
@@ -3060,22 +4635,8 @@ async function mount(ctx) {
           action: 'open-project-window',
           onClick: () => {
             openMenuKey = null;
+            openSubmenuKey = null;
             void openWorkspaceWindow(proj.rootPath);
-          }
-        }));
-
-        menu.appendChild(buildMenuItemEl({
-          label: t('action.newWorktree'),
-          iconSvg: ICON_WORKTREE_SVG,
-          action: 'new-worktree',
-          onClick: () => {
-            openMenuKey = null;
-            inlineDialog = {
-              kind: 'new-worktree',
-              repoRoot: proj.repoRootPath || proj.rootPath,
-              projectName: proj.name || proj.rootPath
-            };
-            render();
           }
         }));
       }
@@ -3192,12 +4753,11 @@ async function mount(ctx) {
     row.setAttribute('data-menu-open', openMenuKey === `group:${group.id}` ? 'true' : 'false');
     row.setAttribute('draggable', 'true');
 
-    const handle = buildIconEl('span', 'agy-sb-handle', ICON_GRIP_SVG);
-    handle.setAttribute('role', 'button');
-    handle.setAttribute('tabindex', '0');
-    handle.setAttribute('aria-label', t('aria.reorderGroup'));
-    handle.addEventListener('click', (e) => { e?.stopPropagation?.(); });
     row.addEventListener('dragstart', (e) => {
+      if (e?.target && e.target !== row && typeof e.target.closest === 'function' && e.target.closest('.agy-sb-row-actions, button, input, select, textarea')) {
+        e?.preventDefault?.();
+        return;
+      }
       e?.stopPropagation?.();
       startDrag({ targetType: 'group', id: group.id, zone: group.pinned ? 'pinned' : 'normal' }, row, e);
     });
@@ -3257,7 +4817,6 @@ async function mount(ctx) {
       }
     });
 
-    row.appendChild(handle);
     row.appendChild(buildCaretEl(isExpanded));
     row.appendChild(buildEntityIconEl(group.icon, 'group'));
     const nameEl = buildEl('span', 'agy-sb-label', group.name);
@@ -3571,42 +5130,18 @@ async function mount(ctx) {
       return box;
     }
 
-    if (inlineDialog.kind === 'new-group' || inlineDialog.kind === 'rename-group') {
-      box.appendChild(buildEl(
-        'div',
-        'agy-sb-dialog-title',
-        inlineDialog.kind === 'new-group' ? t('dialog.newGroupTitle') : t('dialog.renameGroupTitle')
-      ));
+    if (inlineDialog.kind === 'rename-session') {
+      box.appendChild(buildEl('div', 'agy-sb-dialog-title', t('dialog.renameSessionTitle')));
       const input = buildEl('input', 'agy-sb-search');
       input.type = 'text';
-      input.value = inlineDialog.currentName || '';
-      input.placeholder = inlineDialog.kind === 'new-group'
-        ? t('dialog.newGroupPlaceholder')
-        : t('dialog.renameGroupPlaceholder');
+      input.setAttribute('data-field', 'session-title');
+      input.value = inlineDialog.currentTitle || '';
+      input.placeholder = t('dialog.renameSessionPlaceholder');
       input.addEventListener('input', (e) => {
-        if (inlineDialog) inlineDialog.currentName = String(e?.target?.value ?? input.value ?? '');
+        if (inlineDialog) inlineDialog.currentTitle = String(e?.target?.value ?? input.value ?? '');
       });
-      if (inlineDialog.kind === 'new-group') {
-        box.appendChild(renderIconPickerSection({
-          currentIcon: inlineDialog.icon || null,
-          testPrefix: 'new-group-icon',
-          onSelect: (nextIcon) => {
-            if (inlineDialog) {
-              inlineDialog.icon = nextIcon;
-              render();
-            }
-          },
-          onClear: () => {
-            if (inlineDialog) {
-              inlineDialog.icon = null;
-              render();
-            }
-          }
-        }));
-      }
       const commit = () => {
-        if (inlineDialog.kind === 'new-group') void createGroup(input.value, inlineDialog.icon);
-        else void renameGroup(inlineDialog.groupId, input.value);
+        void renameSession(inlineDialog.cascadeId, input.value);
       };
       input.addEventListener('keydown', (e) => {
         if (e?.key === 'Enter') commit();
@@ -3616,6 +5151,7 @@ async function mount(ctx) {
       const actions = buildEl('div', 'agy-sb-banner-actions');
       const okBtn = buildEl('button', 'agy-sb-btn', t('action.confirm'));
       okBtn.type = 'button';
+      okBtn.setAttribute('data-action', 'confirm-rename-session');
       okBtn.addEventListener('click', commit);
       const cancelBtn = buildEl('button', 'agy-sb-btn', t('action.cancel'));
       cancelBtn.type = 'button';
@@ -3626,112 +5162,27 @@ async function mount(ctx) {
       return box;
     }
 
-    if (inlineDialog.kind === 'new-project') {
-      box.appendChild(buildEl('div', 'agy-sb-dialog-title', t('dialog.newProjectTitle')));
-
-      const nameField = buildEl('div', 'agy-sb-field');
-      nameField.appendChild(buildEl('div', 'agy-sb-field-label', t('dialog.newProjectNameLabel')));
-      const nameInput = buildEl('input', 'agy-sb-search');
-      nameInput.setAttribute('data-field', 'project-name');
-      nameInput.placeholder = t('dialog.newProjectNamePlaceholder');
-      nameInput.value = String(inlineDialog.name || '');
-      nameField.appendChild(nameInput);
-      box.appendChild(nameField);
-
-      const pathField = buildEl('div', 'agy-sb-field');
-      pathField.appendChild(buildEl('div', 'agy-sb-field-label', t('dialog.newProjectPathLabel')));
-      const pathInput = buildEl('input', 'agy-sb-search');
-      pathInput.setAttribute('data-field', 'project-path');
-      pathInput.placeholder = t('dialog.newProjectPathPlaceholder');
-      pathInput.value = String(inlineDialog.rootPath || '');
-      pathField.appendChild(pathInput);
-      box.appendChild(pathField);
-
-      const groupField = buildEl('div', 'agy-sb-field');
-      groupField.appendChild(buildEl('div', 'agy-sb-field-label', t('dialog.projectGroupLabel')));
-      const groupSelect = buildEl('select', 'agy-sb-select');
-      groupSelect.setAttribute('data-field', 'project-group');
-      const ungroupedOpt = buildEl('option', '', t('section.ungrouped'));
-      ungroupedOpt.value = '';
-      groupSelect.appendChild(ungroupedOpt);
-      for (const g of orgState.groups) {
-        const opt = buildEl('option', '', g.name);
-        opt.value = g.id;
-        groupSelect.appendChild(opt);
-      }
-      groupSelect.value = inlineDialog.groupId || '';
-      groupField.appendChild(groupSelect);
-      box.appendChild(groupField);
-
-      const createDirLabel = buildEl('label', 'agy-sb-checkbox-row');
-      const createDirCheckbox = buildEl('input');
-      createDirCheckbox.type = 'checkbox';
-      createDirCheckbox.checked = Boolean(inlineDialog.createDir);
-      createDirCheckbox.setAttribute('data-field', 'project-create-dir');
-      createDirLabel.appendChild(createDirCheckbox);
-      createDirLabel.appendChild(buildEl('span', '', t('dialog.newProjectCreateDir')));
-      box.appendChild(createDirLabel);
-
-      const errEl = buildEl('div', 'agy-sb-field-error', inlineDialog.errorText || '');
-      if (!inlineDialog.errorText) errEl.hidden = true;
-      box.appendChild(errEl);
-
-      const submitNewProject = async () => {
-        const name = nameInput.value.trim();
-        const rootPath = pathInput.value.trim();
-        const groupId = groupSelect.value || '';
-        const createDir = Boolean(createDirCheckbox.checked);
-        inlineDialog.name = name;
-        inlineDialog.rootPath = rootPath;
-        inlineDialog.groupId = groupId;
-        inlineDialog.createDir = createDir;
-
-        if (!rootPath) {
-          const msg = t('error.invalidPath');
-          inlineDialog.errorText = msg;
-          errEl.textContent = msg;
-          errEl.hidden = false;
-          return;
-        }
-        const pathCheck = validateClientWorktreePath(rootPath, { allowEmpty: false });
-        if (!pathCheck.ok) {
-          const msg = translateError(pathCheck.error, 'error.invalidPath');
-          inlineDialog.errorText = msg;
-          errEl.textContent = msg;
-          errEl.hidden = false;
-          return;
-        }
-
-        const res = await ctx.bridge.post('/org/project', {
-          action: 'create',
-          name,
-          rootPath,
-          groupId: groupId || null,
-          createDir
-        });
-        if (res?.ok) {
-          inlineDialog = null;
-          await refreshBootstrap({ refreshWorktrees: true });
-        } else {
-          const msg = translateError(res?.error, 'error.updateProjectFailed');
-          inlineDialog.errorText = msg;
-          errEl.textContent = msg;
-          errEl.hidden = false;
-        }
+    if (inlineDialog.kind === 'rename-group') {
+      box.appendChild(buildEl('div', 'agy-sb-dialog-title', t('dialog.renameGroupTitle')));
+      const input = buildEl('input', 'agy-sb-search');
+      input.type = 'text';
+      input.value = inlineDialog.currentName || '';
+      input.placeholder = t('dialog.renameGroupPlaceholder');
+      input.addEventListener('input', (e) => {
+        if (inlineDialog) inlineDialog.currentName = String(e?.target?.value ?? input.value ?? '');
+      });
+      const commit = () => {
+        void renameGroup(inlineDialog.groupId, input.value);
       };
-
-      const onKey = (e) => {
-        if (e?.key === 'Enter') void submitNewProject();
+      input.addEventListener('keydown', (e) => {
+        if (e?.key === 'Enter') commit();
         if (e?.key === 'Escape') { inlineDialog = null; render(); }
-      };
-      nameInput.addEventListener('keydown', onKey);
-      pathInput.addEventListener('keydown', onKey);
-
+      });
+      box.appendChild(input);
       const actions = buildEl('div', 'agy-sb-banner-actions');
       const okBtn = buildEl('button', 'agy-sb-btn', t('action.confirm'));
       okBtn.type = 'button';
-      okBtn.setAttribute('data-action', 'confirm-new-project');
-      okBtn.addEventListener('click', () => void submitNewProject());
+      okBtn.addEventListener('click', commit);
       const cancelBtn = buildEl('button', 'agy-sb-btn', t('action.cancel'));
       cancelBtn.type = 'button';
       cancelBtn.addEventListener('click', () => { inlineDialog = null; render(); });
@@ -3902,6 +5353,1607 @@ async function mount(ctx) {
     return null;
   }
 
+  function clearModalJobPoll() {
+    if (modalJobPollTimer) {
+      clearInterval(modalJobPollTimer);
+      modalJobPollTimer = null;
+    }
+  }
+
+  function isRemoteJobRunning() {
+    return Boolean(activeModal?.kind === 'new-project' && activeModal.activeJob?.status === 'running');
+  }
+
+  function getDefaultWorktreeRootForModal() {
+    return String(
+      activeModal?.preflight?.defaultWorktreeRoot
+      || orgState.defaultWorktreeRoot
+      || orgState.defaultSessionPath
+      || ''
+    ).trim();
+  }
+
+  function formatRemoteJobStep(step) {
+    switch (step) {
+      case 'validating': return t('dialog.remoteStepValidating');
+      case 'cloning': return t('dialog.remoteStepCloning');
+      case 'pulling': return t('dialog.remoteStepPulling');
+      case 'registering': return t('dialog.remoteStepRegistering');
+      default: return t('dialog.remoteJobRunning');
+    }
+  }
+
+  function formatRemoteError(errorCode, rawMessage) {
+    const base = translateError(errorCode, 'error.remoteProvisionFailed');
+    const detail = String(rawMessage || '').trim().split(/\r?\n/).map((l) => l.trim()).filter(Boolean)[0] || '';
+    if (detail && detail !== errorCode && !base.includes(detail)) {
+      return `${base} (${detail.slice(0, 140)})`;
+    }
+    return base;
+  }
+
+  function closeModal({ force = false } = {}) {
+    if (!force && isRemoteJobRunning()) return false;
+    clearModalJobPoll();
+    activeModal = null;
+    modalSubmitHandler = null;
+    if (modalHostEl) {
+      try { modalHostEl.remove?.(); } catch {}
+    }
+    modalHostEl = null;
+    modalShadowRoot = null;
+    return true;
+  }
+
+  function ensureModalHost() {
+    if (!doc) return null;
+    if (!modalHostEl || (!modalHostEl.parentNode && !modalHostEl.parentElement)) {
+      const existing = doc.getElementById?.('agy-sidebar-modal-root');
+      if (existing) {
+        try { existing.remove?.(); } catch {}
+      }
+      const host = doc.createElement('div');
+      host.id = 'agy-sidebar-modal-root';
+      host.setAttribute('role', 'dialog');
+      host.setAttribute('aria-modal', 'true');
+      const mountParent = doc.body || doc.documentElement || sidebarRootEl;
+      if (!mountParent) return null;
+      mountParent.appendChild(host);
+      const sr = host.attachShadow ? host.attachShadow({ mode: 'open' }) : host;
+      const styleEl = doc.createElement('style');
+      styleEl.textContent = MODAL_SHADOW_CSS;
+      sr.appendChild(styleEl);
+      modalHostEl = host;
+      modalShadowRoot = sr;
+    }
+    if (activeModal?.kind) {
+      modalHostEl.setAttribute('data-agy-sidebar-modal', activeModal.kind);
+    }
+    return modalShadowRoot;
+  }
+
+  function focusModalInput(el) {
+    if (!el || typeof el.focus !== 'function') return;
+    try { el.focus(); } catch {}
+    void Promise.resolve().then(() => {
+      if (disposed || !activeModal || !modalShadowRoot) return;
+      if (el.isConnected === false) return;
+      try { el.focus(); } catch {}
+    });
+  }
+
+  function attachModalKeyboardIsolation(dialogEl) {
+    if (!dialogEl?.addEventListener) return;
+    const stopPropagationOnly = (e) => {
+      if (!e) return;
+      e.stopPropagation?.();
+    };
+    dialogEl.addEventListener('keydown', (e) => {
+      if (!e) return;
+      e.stopPropagation?.();
+      if (e._agyModalHandled) return;
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape') {
+        e._agyModalHandled = true;
+        e.preventDefault?.();
+        closeModal();
+        return;
+      }
+      if (e.key === 'Enter') {
+        const tag = String(e.target?.tagName || '').toLowerCase();
+        const type = String(e.target?.type || '').toLowerCase();
+        if (tag === 'input' && type !== 'checkbox' && type !== 'radio') {
+          e._agyModalHandled = true;
+          e.preventDefault?.();
+          if (typeof modalSubmitHandler === 'function') {
+            void modalSubmitHandler();
+          }
+        }
+      }
+    });
+    dialogEl.addEventListener('keyup', stopPropagationOnly);
+    dialogEl.addEventListener('keypress', stopPropagationOnly);
+  }
+
+  function bindModalInputKeys(inputEl) {
+    if (!inputEl?.addEventListener) return;
+    const stopProp = (e) => {
+      if (!e) return;
+      e.stopPropagation?.();
+    };
+    inputEl.addEventListener('keydown', (e) => {
+      if (!e) return;
+      e.stopPropagation?.();
+      if (e._agyModalHandled) return;
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape') {
+        e._agyModalHandled = true;
+        e.preventDefault?.();
+        closeModal();
+        return;
+      }
+      if (e.key === 'Enter') {
+        e._agyModalHandled = true;
+        e.preventDefault?.();
+        if (typeof modalSubmitHandler === 'function') {
+          void modalSubmitHandler();
+        }
+      }
+    });
+    inputEl.addEventListener('keyup', stopProp);
+    inputEl.addEventListener('keypress', stopProp);
+  }
+
+  async function loadLocalBrowse(dirPath = '', { fallbackToAncestor = true } = {}) {
+    if (!activeModal || activeModal.kind !== 'new-project') return;
+    const modalRef = activeModal;
+    const targetPath = String(dirPath || '').trim();
+    const seq = (modalRef.local.browseSeq || 0) + 1;
+    modalRef.local.browseSeq = seq;
+    modalRef.local.browsePath = targetPath || modalRef.local.browsePath || '';
+    modalRef.local.browseLoading = true;
+    modalRef.local.browseError = '';
+    renderModal();
+    try {
+      const res = await ctx.bridge.post('/project/local/browse', {
+        dirPath: targetPath,
+        showHidden: Boolean(modalRef.local.showHidden),
+        fallbackToAncestor: Boolean(fallbackToAncestor)
+      });
+      if (activeModal !== modalRef || modalRef.local.browseSeq !== seq) return;
+      modalRef.local.browseLoading = false;
+      if (res?.ok) {
+        modalRef.local.browseData = res;
+        modalRef.local.browsePath = res.resolvedPath || targetPath;
+        modalRef.local.browseError = '';
+      } else {
+        modalRef.local.browseError = translateError(res?.error, 'error.invalidPath');
+      }
+      renderModal();
+    } catch (err) {
+      if (activeModal !== modalRef || modalRef.local.browseSeq !== seq) return;
+      modalRef.local.browseLoading = false;
+      modalRef.local.browseError = formatRemoteError('INVALID_PATH', err?.message);
+      renderModal();
+    }
+  }
+
+  async function triggerLocalFolderPicker() {
+    if (!activeModal || activeModal.kind !== 'new-project') return;
+    const modalRef = activeModal;
+    if (modalRef.submitting || modalRef.local.pickingDir) return;
+    modalRef.local.pickingDir = true;
+    modalRef.errorText = '';
+    renderModal();
+    try {
+      const res = await ctx.bridge.post('/project/local/pick-dir', {
+        defaultPath: modalRef.local.rootPath || modalRef.local.browsePath || '',
+        title: t('dialog.localPickerPrompt')
+      });
+      if (activeModal !== modalRef) return;
+      modalRef.local.pickingDir = false;
+      if (res?.ok) {
+        if (!res.cancelled && res.path) {
+          modalRef.local.rootPath = String(res.path);
+          modalRef.errorText = '';
+          if (modalRef.local.browserOpen) {
+            void loadLocalBrowse(modalRef.local.rootPath, { fallbackToAncestor: true });
+            return;
+          }
+        }
+        renderModal();
+        return;
+      }
+      if (res?.error === 'FORBIDDEN_SYSTEM_ROOT') {
+        modalRef.errorText = translateError(res.error, 'error.invalidPath');
+        renderModal();
+        return;
+      }
+      modalRef.local.browserOpen = true;
+      modalRef.local.browseError = t('error.pickDirFallback');
+      void loadLocalBrowse(modalRef.local.rootPath || '', { fallbackToAncestor: true });
+    } catch {
+      if (activeModal !== modalRef) return;
+      modalRef.local.pickingDir = false;
+      modalRef.local.browserOpen = true;
+      modalRef.local.browseError = t('error.pickDirFallback');
+      void loadLocalBrowse(modalRef.local.rootPath || '', { fallbackToAncestor: true });
+    }
+  }
+
+  async function loadGdriveBrowse(dirPath) {
+    if (!activeModal || activeModal.kind !== 'new-project') return;
+    const targetPath = String(dirPath || '').trim();
+    if (!targetPath) return;
+    const modalRef = activeModal;
+    modalRef.gdrive.browsePath = targetPath;
+    modalRef.gdrive.browseLoading = true;
+    renderModal();
+    try {
+      const res = await ctx.bridge.post('/project/remote/browse', { dirPath: targetPath });
+      if (activeModal !== modalRef) return;
+      modalRef.gdrive.browseLoading = false;
+      if (res?.ok) {
+        modalRef.gdrive.browseData = res;
+        modalRef.gdrive.browsePath = res.resolvedPath || targetPath;
+      } else {
+        modalRef.errorText = formatRemoteError(res?.error, res?.message);
+      }
+      renderModal();
+    } catch (err) {
+      if (activeModal !== modalRef) return;
+      modalRef.gdrive.browseLoading = false;
+      modalRef.errorText = formatRemoteError('GDRIVE_PULL_FAILED', err?.message);
+      renderModal();
+    }
+  }
+
+  async function loadRemotePreflight(provider = 'all') {
+    if (!activeModal || activeModal.kind !== 'new-project') return;
+    const modalRef = activeModal;
+    modalRef.preflightLoading = true;
+    renderModal();
+    try {
+      const res = await ctx.bridge.post('/project/remote/preflight', { provider });
+      if (activeModal !== modalRef) return;
+      modalRef.preflightLoading = false;
+      if (res?.ok) {
+        modalRef.preflight = {
+          defaultWorktreeRoot: res.defaultWorktreeRoot || modalRef.preflight?.defaultWorktreeRoot || orgState.defaultWorktreeRoot || '',
+          github: res.github ?? modalRef.preflight?.github ?? null,
+          gdrive: res.gdrive ?? modalRef.preflight?.gdrive ?? null
+        };
+        if (res.gdrive?.mounts?.length && !modalRef.gdrive.mountPath) {
+          const firstMount = res.gdrive.mounts.find((m) => m.responsive) || res.gdrive.mounts[0];
+          if (firstMount) {
+            modalRef.gdrive.mountPath = firstMount.myDrivePath;
+            modalRef.gdrive.sourcePath = firstMount.myDrivePath;
+            modalRef.gdrive.browsePath = firstMount.myDrivePath;
+            void loadGdriveBrowse(firstMount.myDrivePath);
+          }
+        }
+        if (res.gdrive?.tier === 'cli') {
+          if (res.gdrive.rclone?.driveRemotes?.length) {
+            modalRef.gdrive.cliTool = 'rclone';
+            if (!modalRef.gdrive.remoteName) modalRef.gdrive.remoteName = res.gdrive.rclone.driveRemotes[0];
+          } else if (res.gdrive.gdriveCli?.authenticated) {
+            modalRef.gdrive.cliTool = 'gdrive';
+          }
+        }
+        if (res.github?.ghAuthenticated && !modalRef.github.reposLoading && modalRef.github.repos.length === 0) {
+          modalRef.github.reposLoading = true;
+          void ctx.bridge.post('/project/remote/github-repos', { limit: 30 })
+            .then((repoRes) => {
+              if (activeModal !== modalRef) return;
+              modalRef.github.reposLoading = false;
+              if (repoRes?.ok && Array.isArray(repoRes.repos)) {
+                modalRef.github.repos = repoRes.repos;
+              }
+              renderModal();
+            })
+            .catch(() => {
+              if (activeModal !== modalRef) return;
+              modalRef.github.reposLoading = false;
+              renderModal();
+            });
+        }
+      } else {
+        modalRef.errorText = formatRemoteError(res?.error, res?.message);
+      }
+      renderModal({ autoFocus: true });
+    } catch (err) {
+      if (activeModal !== modalRef) return;
+      modalRef.preflightLoading = false;
+      modalRef.errorText = formatRemoteError('PROVISION_ERROR', err?.message);
+      renderModal();
+    }
+  }
+
+  function applyRemoteJobUpdate(job) {
+    if (!job || !activeModal || activeModal.kind !== 'new-project') return;
+    if (!activeModal.activeJob || activeModal.activeJob.jobId !== job.jobId) return;
+    activeModal.activeJob = job;
+    if (job.status === 'succeeded') {
+      clearModalJobPoll();
+      activeModal.cancellingJob = false;
+      closeModal({ force: true });
+      void refreshBootstrap({ refreshWorktrees: true });
+      return;
+    }
+    if (job.status === 'failed') {
+      clearModalJobPoll();
+      activeModal.cancellingJob = false;
+      activeModal.errorText = formatRemoteError(job.error, job.message);
+      renderModal();
+      return;
+    }
+    if (job.status === 'cancelled') {
+      clearModalJobPoll();
+      activeModal.cancellingJob = false;
+      activeModal.errorText = t('error.jobCancelled');
+      renderModal();
+      return;
+    }
+    renderModal();
+  }
+
+  function startModalJobPoll(jobId) {
+    clearModalJobPoll();
+    modalJobPollTimer = setInterval(() => {
+      if (disposed || !activeModal || activeModal.kind !== 'new-project' || activeModal.activeJob?.jobId !== jobId) {
+        clearModalJobPoll();
+        return;
+      }
+      if (activeModal.activeJob?.status !== 'running') {
+        clearModalJobPoll();
+        return;
+      }
+      void ctx.bridge.post('/project/remote/job', { jobId })
+        .then((res) => {
+          if (res?.ok && res.job) applyRemoteJobUpdate(res.job);
+        })
+        .catch(() => {});
+    }, 500);
+    modalJobPollTimer.unref?.();
+  }
+
+  function openNewGroupModal() {
+    openMenuKey = null;
+    if (showShortcutBadges) {
+      showShortcutBadges = false;
+      render();
+    }
+    activeModal = {
+      kind: 'new-group',
+      name: '',
+      icon: null,
+      submitting: false,
+      errorText: ''
+    };
+    renderModal({ autoFocus: true });
+  }
+
+  function openNewProjectModal(initialTab = 'local') {
+    openMenuKey = null;
+    if (showShortcutBadges) {
+      showShortcutBadges = false;
+      render();
+    }
+    activeModal = {
+      kind: 'new-project',
+      tab: initialTab === 'github' || initialTab === 'gdrive' ? initialTab : 'local',
+      groupId: '',
+      submitting: false,
+      errorText: '',
+      local: {
+        name: '',
+        rootPath: '',
+        createDir: false,
+        pickingDir: false,
+        browserOpen: false,
+        browsePath: '',
+        browseData: null,
+        browseLoading: false,
+        browseError: '',
+        browseSeq: 0,
+        showHidden: false
+      },
+      github: {
+        repoSpec: '',
+        branch: '',
+        dirName: '',
+        dirNameEdited: false,
+        projectName: '',
+        projectNameEdited: false,
+        repos: [],
+        reposLoading: false
+      },
+      gdrive: {
+        mountPath: '',
+        sourcePath: '',
+        browsePath: '',
+        browseData: null,
+        browseLoading: false,
+        cliTool: 'rclone',
+        remoteName: '',
+        folderIdOrPath: '',
+        dirName: '',
+        dirNameEdited: false,
+        projectName: '',
+        projectNameEdited: false
+      },
+      preflight: null,
+      preflightLoading: false,
+      activeJob: null,
+      cancellingJob: false
+    };
+    renderModal({ autoFocus: true });
+    if (activeModal.tab === 'github' || activeModal.tab === 'gdrive') {
+      void loadRemotePreflight(activeModal.tab);
+    }
+  }
+
+  function renderModal({ autoFocus = false } = {}) {
+    if (disposed || !activeModal) {
+      closeModal({ force: true });
+      return;
+    }
+    const sr = ensureModalHost();
+    if (!sr) return;
+
+    // Preserve the <style> node and replace backdrop content cleanly
+    const existingBackdrop = sr.querySelector?.('.agy-sb-modal-backdrop');
+    if (existingBackdrop) {
+      try { existingBackdrop.remove?.(); } catch {}
+    }
+
+    const modal = activeModal;
+    const jobRunning = isRemoteJobRunning();
+    modalSubmitHandler = null;
+
+    const backdrop = buildEl('div', 'agy-sb-modal-backdrop');
+    backdrop.setAttribute('data-role', 'modal-backdrop');
+    backdrop.addEventListener('click', (e) => {
+      if (e?.target === backdrop && !jobRunning && !modal.submitting) {
+        closeModal();
+      }
+    });
+
+    const dialog = buildEl('div', 'agy-sb-modal-dialog');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.setAttribute('data-dialog', modal.kind);
+    attachModalKeyboardIsolation(dialog);
+
+    const header = buildEl('div', 'agy-sb-modal-header');
+    const titleWrap = buildEl('div', 'agy-sb-modal-title-wrap');
+    const titleEl = buildEl(
+      'h3',
+      'agy-sb-modal-title',
+      modal.kind === 'new-group' ? t('dialog.newGroupTitle') : t('dialog.newProjectTitle')
+    );
+    const descEl = buildEl(
+      'p',
+      'agy-sb-modal-desc',
+      modal.kind === 'new-group' ? t('dialog.newGroupDesc') : t('dialog.newProjectDesc')
+    );
+    titleWrap.appendChild(titleEl);
+    titleWrap.appendChild(descEl);
+    header.appendChild(titleWrap);
+
+    const closeBtn = buildIconEl('button', 'agy-sb-modal-close', ICON_CLOSE_SVG);
+    closeBtn.type = 'button';
+    closeBtn.disabled = jobRunning || modal.submitting;
+    closeBtn.setAttribute('aria-label', t('action.close'));
+    closeBtn.setAttribute('data-action', 'close-modal');
+    closeBtn.addEventListener('click', () => closeModal());
+    header.appendChild(closeBtn);
+    dialog.appendChild(header);
+
+    let primaryFocusInput = null;
+
+    if (modal.kind === 'new-group') {
+      const body = buildEl('div', 'agy-sb-modal-body');
+
+      const nameField = buildEl('div', 'agy-sb-modal-field');
+      nameField.appendChild(buildEl('label', 'agy-sb-modal-label', t('dialog.newGroupTitle')));
+      const nameInput = buildEl('input', 'agy-sb-modal-input');
+      nameInput.type = 'text';
+      nameInput.value = String(modal.name || '');
+      nameInput.placeholder = t('dialog.newGroupPlaceholder');
+      nameInput.disabled = modal.submitting;
+      nameInput.setAttribute('data-field', 'group-name');
+      nameInput.addEventListener('input', (e) => {
+        modal.name = String(e?.target?.value ?? nameInput.value ?? '');
+        if (modal.errorText) {
+          modal.errorText = '';
+          errEl.textContent = '';
+          errEl.hidden = true;
+        }
+      });
+      bindModalInputKeys(nameInput);
+      nameField.appendChild(nameInput);
+      body.appendChild(nameField);
+      primaryFocusInput = nameInput;
+
+      body.appendChild(renderIconPickerSection({
+        currentIcon: modal.icon || null,
+        testPrefix: 'new-group-icon',
+        onSelect: (nextIcon) => {
+          modal.icon = nextIcon;
+          renderModal({ autoFocus: false });
+        },
+        onClear: () => {
+          modal.icon = null;
+          renderModal({ autoFocus: false });
+        }
+      }));
+
+      const errEl = buildEl('div', 'agy-sb-field-error', modal.errorText || '');
+      errEl.setAttribute('role', 'alert');
+      if (!modal.errorText) errEl.hidden = true;
+      body.appendChild(errEl);
+      dialog.appendChild(body);
+
+      const submitNewGroup = async () => {
+        if (modal.submitting) return;
+        const clean = String(nameInput.value ?? modal.name ?? '').trim();
+        modal.name = clean;
+        if (!clean || clean.length > 64) {
+          const msg = t('error.invalidGroupName');
+          modal.errorText = msg;
+          errEl.textContent = msg;
+          errEl.hidden = false;
+          focusModalInput(nameInput);
+          return;
+        }
+        modal.submitting = true;
+        okBtn.disabled = true;
+        const payload = { action: 'upsert', name: clean };
+        if (modal.icon !== undefined && modal.icon !== null) payload.icon = modal.icon;
+        try {
+          const res = await ctx.bridge.post('/org/group', payload);
+          if (res?.ok) {
+            closeModal({ force: true });
+            await refreshBootstrap();
+          } else {
+            modal.submitting = false;
+            okBtn.disabled = false;
+            const msg = translateError(res?.error, 'error.createGroupFailed');
+            modal.errorText = msg;
+            errEl.textContent = msg;
+            errEl.hidden = false;
+          }
+        } catch (err) {
+          modal.submitting = false;
+          okBtn.disabled = false;
+          const msg = formatRemoteError('CREATE_GROUP_FAILED', err?.message);
+          modal.errorText = msg;
+          errEl.textContent = msg;
+          errEl.hidden = false;
+        }
+      };
+      modalSubmitHandler = submitNewGroup;
+
+      const footer = buildEl('div', 'agy-sb-modal-footer');
+      const cancelBtn = buildEl('button', 'agy-sb-modal-btn', t('action.cancel'));
+      cancelBtn.type = 'button';
+      cancelBtn.disabled = modal.submitting;
+      cancelBtn.setAttribute('data-action', 'cancel-modal');
+      cancelBtn.addEventListener('click', () => closeModal());
+      const okBtn = buildEl('button', 'agy-sb-modal-btn agy-sb-modal-btn-primary', t('action.confirm'));
+      okBtn.type = 'button';
+      okBtn.disabled = modal.submitting;
+      okBtn.setAttribute('data-action', 'confirm-new-group');
+      okBtn.addEventListener('click', () => void submitNewGroup());
+      footer.appendChild(cancelBtn);
+      footer.appendChild(okBtn);
+      dialog.appendChild(footer);
+    } else if (modal.kind === 'new-project') {
+      const tabsBar = buildEl('div', 'agy-sb-modal-tabs');
+      tabsBar.setAttribute('role', 'tablist');
+      const tabDefs = [
+        { id: 'local', label: t('dialog.newProjectTabLocal') },
+        { id: 'github', label: t('dialog.newProjectTabGithub') },
+        { id: 'gdrive', label: t('dialog.newProjectTabGdrive') }
+      ];
+      for (const tabDef of tabDefs) {
+        const tabBtn = buildEl('button', 'agy-sb-modal-tab', tabDef.label);
+        tabBtn.type = 'button';
+        tabBtn.setAttribute('role', 'tab');
+        tabBtn.setAttribute('data-tab', tabDef.id);
+        tabBtn.setAttribute('data-active', modal.tab === tabDef.id ? 'true' : 'false');
+        tabBtn.setAttribute('aria-selected', modal.tab === tabDef.id ? 'true' : 'false');
+        tabBtn.disabled = jobRunning || modal.submitting;
+        tabBtn.addEventListener('click', () => {
+          if (modal.tab === tabDef.id || jobRunning || modal.submitting) return;
+          modal.tab = tabDef.id;
+          modal.errorText = '';
+          renderModal({ autoFocus: true });
+          if (tabDef.id === 'github' && !modal.preflight?.github) {
+            void loadRemotePreflight('github');
+          } else if (tabDef.id === 'gdrive' && !modal.preflight?.gdrive) {
+            void loadRemotePreflight('gdrive');
+          }
+        });
+        tabsBar.appendChild(tabBtn);
+      }
+      dialog.appendChild(tabsBar);
+
+      const body = buildEl('div', 'agy-sb-modal-body');
+
+      const errEl = buildEl('div', 'agy-sb-modal-banner agy-sb-field-error', modal.errorText || '');
+      errEl.setAttribute('data-tone', 'error');
+      errEl.setAttribute('role', 'alert');
+      if (!modal.errorText) errEl.hidden = true;
+      const setModalError = (msg) => {
+        modal.errorText = msg || '';
+        errEl.textContent = modal.errorText;
+        errEl.hidden = !modal.errorText;
+      };
+      body.appendChild(errEl);
+
+      if (jobRunning && modal.activeJob) {
+        const progBox = buildEl('div', 'agy-sb-modal-progress');
+        progBox.setAttribute('data-role', 'remote-job-progress');
+        const progRow = buildEl('div', 'agy-sb-modal-progress-row');
+        progRow.appendChild(buildEl('span', '', formatRemoteJobStep(modal.activeJob.step)));
+        const cancelJobBtn = buildEl('button', 'agy-sb-modal-btn agy-sb-modal-btn-mini', t('dialog.remoteJobCancel'));
+        cancelJobBtn.type = 'button';
+        cancelJobBtn.disabled = modal.cancellingJob;
+        cancelJobBtn.setAttribute('data-action', 'cancel-remote-job');
+        cancelJobBtn.addEventListener('click', async () => {
+          if (!modal.activeJob || modal.cancellingJob) return;
+          modal.cancellingJob = true;
+          cancelJobBtn.disabled = true;
+          try {
+            const cRes = await ctx.bridge.post('/project/remote/cancel', { jobId: modal.activeJob.jobId });
+            if (cRes?.ok && cRes.job) applyRemoteJobUpdate(cRes.job);
+          } catch {
+            modal.cancellingJob = false;
+            renderModal();
+          }
+        });
+        progRow.appendChild(cancelJobBtn);
+        progBox.appendChild(progRow);
+        if (modal.activeJob.targetDir) {
+          progBox.appendChild(buildEl('div', 'agy-sb-modal-path-preview', modal.activeJob.targetDir));
+        }
+        body.appendChild(progBox);
+      }
+
+      const buildGroupField = () => {
+        const groupField = buildEl('div', 'agy-sb-modal-field');
+        groupField.appendChild(buildEl('label', 'agy-sb-modal-label', t('dialog.projectGroupLabel')));
+        const groupSelect = buildEl('select', 'agy-sb-modal-select');
+        groupSelect.disabled = jobRunning || modal.submitting;
+        groupSelect.setAttribute('data-field', 'project-group');
+        const ungroupedOpt = buildEl('option', '', t('section.ungrouped'));
+        ungroupedOpt.value = '';
+        groupSelect.appendChild(ungroupedOpt);
+        for (const g of orgState.groups) {
+          const opt = buildEl('option', '', g.name);
+          opt.value = g.id;
+          groupSelect.appendChild(opt);
+        }
+        groupSelect.value = modal.groupId || '';
+        groupSelect.addEventListener('change', (e) => {
+          modal.groupId = String(e?.target?.value ?? groupSelect.value ?? '');
+        });
+        groupField.appendChild(groupSelect);
+        return { groupField, groupSelect };
+      };
+
+      const footer = buildEl('div', 'agy-sb-modal-footer');
+      const cancelBtn = buildEl('button', 'agy-sb-modal-btn', t('action.cancel'));
+      cancelBtn.type = 'button';
+      cancelBtn.disabled = jobRunning || modal.submitting;
+      cancelBtn.setAttribute('data-action', 'cancel-modal');
+      cancelBtn.addEventListener('click', () => closeModal());
+      footer.appendChild(cancelBtn);
+
+      if (modal.tab === 'local') {
+        const nameField = buildEl('div', 'agy-sb-modal-field');
+        nameField.appendChild(buildEl('label', 'agy-sb-modal-label', t('dialog.newProjectNameLabel')));
+        const nameInput = buildEl('input', 'agy-sb-modal-input');
+        nameInput.type = 'text';
+        nameInput.setAttribute('data-field', 'project-name');
+        nameInput.placeholder = t('dialog.newProjectNamePlaceholder');
+        nameInput.value = String(modal.local.name || '');
+        nameInput.disabled = modal.submitting;
+        nameInput.addEventListener('input', (e) => {
+          modal.local.name = String(e?.target?.value ?? nameInput.value ?? '');
+          if (modal.errorText) setModalError('');
+        });
+        bindModalInputKeys(nameInput);
+        nameField.appendChild(nameInput);
+        body.appendChild(nameField);
+        primaryFocusInput = nameInput;
+
+        const pathField = buildEl('div', 'agy-sb-modal-field');
+        pathField.appendChild(buildEl('label', 'agy-sb-modal-label', t('dialog.newProjectPathLabel')));
+        const pathRow = buildEl('div', 'agy-sb-modal-path-row');
+        const pathInput = buildEl('input', 'agy-sb-modal-input');
+        pathInput.type = 'text';
+        pathInput.setAttribute('data-field', 'project-path');
+        pathInput.placeholder = t('dialog.newProjectPathPlaceholder');
+        pathInput.value = String(modal.local.rootPath || '');
+        pathInput.disabled = modal.submitting;
+        pathInput.addEventListener('input', (e) => {
+          modal.local.rootPath = String(e?.target?.value ?? pathInput.value ?? '');
+          if (modal.errorText) setModalError('');
+        });
+        bindModalInputKeys(pathInput);
+        pathRow.appendChild(pathInput);
+
+        const syncLocalInputs = () => {
+          modal.local.name = String(nameInput.value ?? modal.local.name ?? '');
+          modal.local.rootPath = String(pathInput.value ?? modal.local.rootPath ?? '');
+        };
+
+        const pickDirBtn = buildEl(
+          'button',
+          'agy-sb-modal-btn',
+          modal.local.pickingDir ? t('dialog.localBrowseSystemOpening') : t('dialog.localBrowseSystem')
+        );
+        pickDirBtn.type = 'button';
+        pickDirBtn.disabled = modal.submitting || modal.local.pickingDir;
+        pickDirBtn.setAttribute('data-action', 'local-pick-dir');
+        pickDirBtn.addEventListener('click', () => {
+          syncLocalInputs();
+          void triggerLocalFolderPicker();
+        });
+        pathRow.appendChild(pickDirBtn);
+
+        const toggleBrowserBtn = buildEl(
+          'button',
+          'agy-sb-modal-btn',
+          modal.local.browserOpen ? t('dialog.localBrowseInlineHide') : t('dialog.localBrowseInline')
+        );
+        toggleBrowserBtn.type = 'button';
+        toggleBrowserBtn.disabled = modal.submitting;
+        toggleBrowserBtn.setAttribute('data-action', 'local-toggle-browser');
+        toggleBrowserBtn.setAttribute('data-active', modal.local.browserOpen ? 'true' : 'false');
+        toggleBrowserBtn.addEventListener('click', () => {
+          syncLocalInputs();
+          modal.local.browserOpen = !modal.local.browserOpen;
+          if (modal.local.browserOpen) {
+            void loadLocalBrowse(modal.local.rootPath || modal.local.browsePath || '', { fallbackToAncestor: true });
+          } else {
+            renderModal();
+          }
+        });
+        pathRow.appendChild(toggleBrowserBtn);
+        pathField.appendChild(pathRow);
+
+        if (modal.local.browserOpen) {
+          const browser = buildEl('div', 'agy-sb-modal-browser');
+          browser.setAttribute('data-role', 'local-browser');
+
+          const shortcutsBar = buildEl('div', 'agy-sb-modal-browser-shortcuts');
+          const scLeft = buildEl('div', 'agy-sb-modal-browser-actions');
+          const shortcuts = Array.isArray(modal.local.browseData?.shortcuts) ? modal.local.browseData.shortcuts : [];
+          for (const sc of shortcuts) {
+            const scLabel = sc.id === 'workspace'
+              ? t('dialog.localBrowseWorkspace')
+              : `~ ${t('dialog.localBrowseHome')}`;
+            const scBtn = buildEl('button', 'agy-sb-modal-btn agy-sb-modal-btn-mini', scLabel);
+            scBtn.type = 'button';
+            scBtn.disabled = modal.submitting || modal.local.browseLoading;
+            scBtn.setAttribute('data-action', 'local-browse-shortcut');
+            scBtn.setAttribute('data-shortcut', sc.id);
+            scBtn.addEventListener('click', () => {
+              syncLocalInputs();
+              void loadLocalBrowse(sc.path, { fallbackToAncestor: false });
+            });
+            scLeft.appendChild(scBtn);
+          }
+          shortcutsBar.appendChild(scLeft);
+
+          const hiddenBtn = buildEl('button', 'agy-sb-modal-btn agy-sb-modal-btn-mini', t('dialog.localBrowseShowHidden'));
+          hiddenBtn.type = 'button';
+          hiddenBtn.disabled = modal.submitting || modal.local.browseLoading;
+          hiddenBtn.setAttribute('data-action', 'local-browse-hidden');
+          hiddenBtn.setAttribute('data-active', modal.local.showHidden ? 'true' : 'false');
+          hiddenBtn.addEventListener('click', () => {
+            syncLocalInputs();
+            modal.local.showHidden = !modal.local.showHidden;
+            void loadLocalBrowse(modal.local.browsePath || modal.local.rootPath || '', { fallbackToAncestor: true });
+          });
+          shortcutsBar.appendChild(hiddenBtn);
+          browser.appendChild(shortcutsBar);
+
+          const bBar = buildEl('div', 'agy-sb-modal-browser-bar');
+          const currentBrowsePath = modal.local.browseData?.resolvedPath || modal.local.browsePath || '';
+          const pathTextEl = buildEl('span', 'agy-sb-modal-browser-path', currentBrowsePath);
+          pathTextEl.title = currentBrowsePath;
+          bBar.appendChild(pathTextEl);
+
+          const barActions = buildEl('div', 'agy-sb-modal-browser-actions');
+          if (modal.local.browseData?.parentPath) {
+            const upBtn = buildEl('button', 'agy-sb-modal-btn agy-sb-modal-btn-mini', `.. ${t('dialog.browseUp')}`);
+            upBtn.type = 'button';
+            upBtn.disabled = modal.submitting || modal.local.browseLoading;
+            upBtn.setAttribute('data-action', 'local-browse-up');
+            upBtn.addEventListener('click', () => {
+              syncLocalInputs();
+              const parentP = modal.local.browseData?.parentPath;
+              if (parentP) void loadLocalBrowse(parentP, { fallbackToAncestor: false });
+            });
+            barActions.appendChild(upBtn);
+          }
+          if (currentBrowsePath) {
+            const useCurBtn = buildEl('button', 'agy-sb-modal-btn agy-sb-modal-btn-mini', t('dialog.browseSelectCurrent'));
+            useCurBtn.type = 'button';
+            useCurBtn.disabled = modal.submitting || modal.local.browseLoading;
+            useCurBtn.setAttribute('data-action', 'local-browse-select-current');
+            useCurBtn.addEventListener('click', () => {
+              syncLocalInputs();
+              modal.local.rootPath = currentBrowsePath;
+              modal.local.browserOpen = false;
+              modal.errorText = '';
+              renderModal();
+            });
+            barActions.appendChild(useCurBtn);
+          }
+          bBar.appendChild(barActions);
+          browser.appendChild(bBar);
+
+          const bList = buildEl('div', 'agy-sb-modal-browser-list');
+          if (modal.local.browseLoading) {
+            bList.appendChild(buildEl('div', 'agy-sb-modal-browser-empty', t('dialog.browseLoading')));
+          } else if (modal.local.browseError && !modal.local.browseData?.entries?.length) {
+            bList.appendChild(buildEl('div', 'agy-sb-modal-browser-empty', modal.local.browseError));
+          } else if (!modal.local.browseData?.entries?.length) {
+            bList.appendChild(buildEl('div', 'agy-sb-modal-browser-empty', t('dialog.browseEmpty')));
+          } else {
+            for (const ent of modal.local.browseData.entries) {
+              const row = buildEl('div', 'agy-sb-modal-browser-row');
+              const itemBtn = buildEl('button', 'agy-sb-modal-browser-item');
+              itemBtn.type = 'button';
+              itemBtn.setAttribute('data-selected', modal.local.rootPath === ent.path ? 'true' : 'false');
+              itemBtn.setAttribute('data-entry-name', ent.name);
+              itemBtn.setAttribute('data-entry-path', ent.path);
+              itemBtn.disabled = modal.submitting;
+              itemBtn.appendChild(buildEl('span', 'agy-sb-modal-browser-name', ent.name));
+              if (ent.isGitRepo) {
+                itemBtn.appendChild(buildEl('span', 'agy-sb-modal-browser-badge', 'Git'));
+              }
+              itemBtn.addEventListener('click', () => {
+                syncLocalInputs();
+                modal.local.rootPath = ent.path;
+                modal.errorText = '';
+                renderModal();
+              });
+              itemBtn.addEventListener('dblclick', () => {
+                syncLocalInputs();
+                modal.local.rootPath = ent.path;
+                modal.errorText = '';
+                void loadLocalBrowse(ent.path, { fallbackToAncestor: false });
+              });
+              row.appendChild(itemBtn);
+
+              const enterBtn = buildEl('button', 'agy-sb-modal-browser-enter', `${t('dialog.localBrowseEnter')} ›`);
+              enterBtn.type = 'button';
+              enterBtn.title = t('dialog.localBrowseEnter');
+              enterBtn.disabled = modal.submitting;
+              enterBtn.setAttribute('data-action', 'local-browse-enter');
+              enterBtn.setAttribute('data-entry-path', ent.path);
+              enterBtn.addEventListener('click', () => {
+                syncLocalInputs();
+                modal.local.rootPath = ent.path;
+                modal.errorText = '';
+                void loadLocalBrowse(ent.path, { fallbackToAncestor: false });
+              });
+              row.appendChild(enterBtn);
+              bList.appendChild(row);
+            }
+          }
+          browser.appendChild(bList);
+          pathField.appendChild(browser);
+        }
+        body.appendChild(pathField);
+
+        const { groupField, groupSelect } = buildGroupField();
+        body.appendChild(groupField);
+
+        const createDirLabel = buildEl('label', 'agy-sb-modal-checkbox');
+        const createDirCheckbox = buildEl('input');
+        createDirCheckbox.type = 'checkbox';
+        createDirCheckbox.checked = Boolean(modal.local.createDir);
+        createDirCheckbox.disabled = modal.submitting;
+        createDirCheckbox.setAttribute('data-field', 'project-create-dir');
+        createDirCheckbox.addEventListener('change', () => {
+          modal.local.createDir = Boolean(createDirCheckbox.checked);
+        });
+        createDirLabel.appendChild(createDirCheckbox);
+        createDirLabel.appendChild(buildEl('span', '', t('dialog.newProjectCreateDir')));
+        body.appendChild(createDirLabel);
+
+        const okBtn = buildEl('button', 'agy-sb-modal-btn agy-sb-modal-btn-primary', t('action.confirm'));
+        okBtn.type = 'button';
+        okBtn.disabled = modal.submitting;
+        okBtn.setAttribute('data-action', 'confirm-new-project');
+
+        const submitLocalProject = async () => {
+          if (modal.submitting) return;
+          const name = String(nameInput.value ?? modal.local.name ?? '').trim();
+          const rootPath = String(pathInput.value ?? modal.local.rootPath ?? '').trim();
+          const groupId = String(groupSelect.value ?? modal.groupId ?? '');
+          const createDir = Boolean(createDirCheckbox.checked);
+          modal.local.name = name;
+          modal.local.rootPath = rootPath;
+          modal.groupId = groupId;
+          modal.local.createDir = createDir;
+
+          if (!rootPath) {
+            setModalError(t('error.invalidPath'));
+            focusModalInput(pathInput);
+            return;
+          }
+          const pathCheck = validateClientWorktreePath(rootPath, { allowEmpty: false });
+          if (!pathCheck.ok) {
+            setModalError(translateError(pathCheck.error, 'error.invalidPath'));
+            focusModalInput(pathInput);
+            return;
+          }
+
+          modal.submitting = true;
+          okBtn.disabled = true;
+          try {
+            const res = await ctx.bridge.post('/org/project', {
+              action: 'create',
+              name,
+              rootPath,
+              groupId: groupId || null,
+              createDir
+            });
+            if (res?.ok) {
+              closeModal({ force: true });
+              await refreshBootstrap({ refreshWorktrees: true });
+            } else {
+              modal.submitting = false;
+              okBtn.disabled = false;
+              setModalError(translateError(res?.error, 'error.updateProjectFailed'));
+            }
+          } catch (err) {
+            modal.submitting = false;
+            okBtn.disabled = false;
+            setModalError(formatRemoteError('UPDATE_PROJECT_FAILED', err?.message));
+          }
+        };
+        modalSubmitHandler = submitLocalProject;
+        okBtn.addEventListener('click', () => void submitLocalProject());
+        footer.appendChild(okBtn);
+      } else if (modal.tab === 'github') {
+        const ghInfo = modal.preflight?.github || null;
+        const defaultWtRoot = getDefaultWorktreeRootForModal();
+
+        const envRow = buildEl('div', 'agy-sb-modal-row');
+        envRow.appendChild(buildEl('span', 'agy-sb-modal-label', t('dialog.remoteTargetWorkspaceLabel')));
+        const recheckBtn = buildEl(
+          'button',
+          'agy-sb-modal-btn agy-sb-modal-btn-mini',
+          modal.preflightLoading ? t('dialog.checkingEnv') : t('dialog.recheckEnv')
+        );
+        recheckBtn.type = 'button';
+        recheckBtn.disabled = modal.preflightLoading || jobRunning;
+        recheckBtn.setAttribute('data-action', 'recheck-remote-env');
+        recheckBtn.addEventListener('click', () => void loadRemotePreflight('github'));
+        envRow.appendChild(recheckBtn);
+        body.appendChild(envRow);
+
+        const wtRootBox = buildEl('div', 'agy-sb-modal-path-preview', defaultWtRoot || '—');
+        wtRootBox.setAttribute('data-role', 'remote-worktree-root');
+        body.appendChild(wtRootBox);
+
+        if (ghInfo && !ghInfo.gitInstalled) {
+          const warn = buildEl('div', 'agy-sb-modal-banner', t('dialog.ghGitMissing', { hint: ghInfo.installHints?.git || 'git' }));
+          warn.setAttribute('data-tone', 'warn');
+          body.appendChild(warn);
+        } else if (ghInfo && !ghInfo.ghAuthenticated) {
+          const info = buildEl('div', 'agy-sb-modal-banner', t('dialog.ghNotAuthed', { hint: ghInfo.installHints?.ghLogin || 'gh auth login' }));
+          body.appendChild(info);
+        } else if (ghInfo?.ghAuthenticated && ghInfo.activeAccount) {
+          const info = buildEl('div', 'agy-sb-modal-banner', t('dialog.ghAuthedAs', { account: ghInfo.activeAccount }));
+          body.appendChild(info);
+        }
+
+        const repoField = buildEl('div', 'agy-sb-modal-field');
+        repoField.appendChild(buildEl('label', 'agy-sb-modal-label', t('dialog.ghRepoSpecLabel')));
+        const repoInput = buildEl('input', 'agy-sb-modal-input');
+        repoInput.type = 'text';
+        repoInput.setAttribute('data-field', 'github-repo-spec');
+        repoInput.placeholder = t('dialog.ghRepoSpecPlaceholder');
+        repoInput.value = String(modal.github.repoSpec || '');
+        repoInput.disabled = jobRunning;
+        bindModalInputKeys(repoInput);
+        repoField.appendChild(repoInput);
+        body.appendChild(repoField);
+        primaryFocusInput = repoInput;
+
+        if (ghInfo?.ghAuthenticated && (modal.github.repos.length > 0 || modal.github.reposLoading)) {
+          const pickField = buildEl('div', 'agy-sb-modal-field');
+          pickField.appendChild(buildEl('label', 'agy-sb-modal-label', t('dialog.ghPickMyRepo')));
+          const pickSel = buildEl('select', 'agy-sb-modal-select');
+          pickSel.setAttribute('data-field', 'github-repo-pick');
+          pickSel.disabled = jobRunning || modal.github.reposLoading;
+          const blankOpt = buildEl('option', '', modal.github.reposLoading ? t('dialog.ghLoadingRepos') : '—');
+          blankOpt.value = '';
+          pickSel.appendChild(blankOpt);
+          for (const r of modal.github.repos) {
+            const opt = buildEl('option', '', `${r.nameWithOwner} (${r.isPrivate ? 'private' : 'public'})`);
+            opt.value = r.nameWithOwner;
+            pickSel.appendChild(opt);
+          }
+          pickSel.addEventListener('change', () => {
+            const val = String(pickSel.value || '').trim();
+            if (!val) return;
+            modal.github.repoSpec = val;
+            repoInput.value = val;
+            const derived = extractGithubRepoName(val);
+            if (derived) {
+              if (!modal.github.dirNameEdited) {
+                modal.github.dirName = derived;
+                dirInput.value = derived;
+              }
+              if (!modal.github.projectNameEdited) {
+                modal.github.projectName = derived;
+                projNameInput.value = derived;
+              }
+            }
+            updateGhPreview();
+          });
+          pickField.appendChild(pickSel);
+          body.appendChild(pickField);
+        }
+
+        const grid1 = buildEl('div', 'agy-sb-modal-grid');
+        const branchField = buildEl('div', 'agy-sb-modal-field');
+        branchField.appendChild(buildEl('label', 'agy-sb-modal-label', t('dialog.ghBranchLabel')));
+        const branchInput = buildEl('input', 'agy-sb-modal-input');
+        branchInput.type = 'text';
+        branchInput.setAttribute('data-field', 'github-branch');
+        branchInput.placeholder = t('dialog.ghBranchPlaceholder');
+        branchInput.value = String(modal.github.branch || '');
+        branchInput.disabled = jobRunning;
+        branchInput.addEventListener('input', (e) => {
+          modal.github.branch = String(e?.target?.value ?? branchInput.value ?? '');
+        });
+        bindModalInputKeys(branchInput);
+        branchField.appendChild(branchInput);
+        grid1.appendChild(branchField);
+
+        const dirField = buildEl('div', 'agy-sb-modal-field');
+        dirField.appendChild(buildEl('label', 'agy-sb-modal-label', t('dialog.remoteDirNameLabel')));
+        const dirInput = buildEl('input', 'agy-sb-modal-input');
+        dirInput.type = 'text';
+        dirInput.setAttribute('data-field', 'remote-dir-name');
+        dirInput.placeholder = t('dialog.remoteDirNamePlaceholder');
+        dirInput.value = String(modal.github.dirName || '');
+        dirInput.disabled = jobRunning;
+        bindModalInputKeys(dirInput);
+        dirField.appendChild(dirInput);
+        grid1.appendChild(dirField);
+        body.appendChild(grid1);
+
+        const grid2 = buildEl('div', 'agy-sb-modal-grid');
+        const projNameField = buildEl('div', 'agy-sb-modal-field');
+        projNameField.appendChild(buildEl('label', 'agy-sb-modal-label', t('dialog.newProjectNameLabel')));
+        const projNameInput = buildEl('input', 'agy-sb-modal-input');
+        projNameInput.type = 'text';
+        projNameInput.setAttribute('data-field', 'remote-project-name');
+        projNameInput.placeholder = t('dialog.newProjectNamePlaceholder');
+        projNameInput.value = String(modal.github.projectName || '');
+        projNameInput.disabled = jobRunning;
+        projNameInput.addEventListener('input', (e) => {
+          modal.github.projectName = String(e?.target?.value ?? projNameInput.value ?? '');
+          modal.github.projectNameEdited = modal.github.projectName.trim().length > 0;
+        });
+        bindModalInputKeys(projNameInput);
+        projNameField.appendChild(projNameInput);
+        grid2.appendChild(projNameField);
+
+        const { groupField, groupSelect } = buildGroupField();
+        grid2.appendChild(groupField);
+        body.appendChild(grid2);
+
+        const previewEl = buildEl('div', 'agy-sb-modal-path-preview', '');
+        previewEl.setAttribute('data-role', 'remote-target-preview');
+        const updateGhPreview = () => {
+          const folder = String(dirInput.value || modal.github.dirName || extractGithubRepoName(repoInput.value || modal.github.repoSpec) || '').trim();
+          const full = folder && defaultWtRoot ? joinLocalDir(defaultWtRoot, folder) : defaultWtRoot;
+          previewEl.textContent = full ? t('dialog.remoteTargetPreview', { path: full }) : '';
+          previewEl.hidden = !full;
+        };
+        repoInput.addEventListener('input', (e) => {
+          const val = String(e?.target?.value ?? repoInput.value ?? '');
+          modal.github.repoSpec = val;
+          const derived = extractGithubRepoName(val);
+          if (derived) {
+            if (!modal.github.dirNameEdited) {
+              modal.github.dirName = derived;
+              dirInput.value = derived;
+            }
+            if (!modal.github.projectNameEdited) {
+              modal.github.projectName = derived;
+              projNameInput.value = derived;
+            }
+          }
+          if (modal.errorText) setModalError('');
+          updateGhPreview();
+        });
+        dirInput.addEventListener('input', (e) => {
+          const val = String(e?.target?.value ?? dirInput.value ?? '');
+          modal.github.dirName = val;
+          modal.github.dirNameEdited = val.trim().length > 0;
+          if (!modal.github.projectNameEdited) {
+            modal.github.projectName = val.trim();
+            projNameInput.value = val.trim();
+          }
+          updateGhPreview();
+        });
+        updateGhPreview();
+        body.appendChild(previewEl);
+
+        const okBtn = buildEl(
+          'button',
+          'agy-sb-modal-btn agy-sb-modal-btn-primary',
+          jobRunning ? t('dialog.remoteJobRunning') : t('dialog.remotePullSubmit')
+        );
+        okBtn.type = 'button';
+        okBtn.disabled = jobRunning || (ghInfo ? !ghInfo.gitInstalled : false);
+        okBtn.setAttribute('data-action', 'confirm-remote-project');
+
+        const submitGithubProject = async () => {
+          if (isRemoteJobRunning()) return;
+          const repoSpec = String(repoInput.value ?? modal.github.repoSpec ?? '').trim();
+          const branch = String(branchInput.value ?? modal.github.branch ?? '').trim();
+          const dirName = String(dirInput.value ?? modal.github.dirName ?? extractGithubRepoName(repoSpec) ?? '').trim();
+          const projectName = String(projNameInput.value ?? modal.github.projectName ?? dirName ?? '').trim();
+          const groupId = String(groupSelect.value ?? modal.groupId ?? '');
+          modal.github.repoSpec = repoSpec;
+          modal.github.branch = branch;
+          modal.github.dirName = dirName;
+          modal.github.projectName = projectName;
+          modal.groupId = groupId;
+
+          if (!repoSpec) {
+            setModalError(t('error.missingRepoSpec'));
+            focusModalInput(repoInput);
+            return;
+          }
+          setModalError('');
+          okBtn.disabled = true;
+          try {
+            const res = await ctx.bridge.post('/project/remote/start', {
+              provider: 'github',
+              mode: 'gh_clone',
+              localDirName: dirName || undefined,
+              projectName: projectName || undefined,
+              groupId: groupId || null,
+              github: {
+                repoSpec,
+                ...(branch ? { branch } : {})
+              }
+            });
+            if (res?.ok && res.job) {
+              modal.activeJob = res.job;
+              if (res.job.status === 'running') {
+                startModalJobPoll(res.job.jobId);
+                renderModal();
+              } else {
+                applyRemoteJobUpdate(res.job);
+              }
+            } else {
+              okBtn.disabled = false;
+              setModalError(formatRemoteError(res?.error, res?.message));
+            }
+          } catch (err) {
+            okBtn.disabled = false;
+            setModalError(formatRemoteError('GIT_CLONE_FAILED', err?.message));
+          }
+        };
+        modalSubmitHandler = submitGithubProject;
+        okBtn.addEventListener('click', () => void submitGithubProject());
+        footer.appendChild(okBtn);
+      } else if (modal.tab === 'gdrive') {
+        const gdInfo = modal.preflight?.gdrive || null;
+        const defaultWtRoot = getDefaultWorktreeRootForModal();
+
+        const envRow = buildEl('div', 'agy-sb-modal-row');
+        envRow.appendChild(buildEl('span', 'agy-sb-modal-label', t('dialog.remoteTargetWorkspaceLabel')));
+        const recheckBtn = buildEl(
+          'button',
+          'agy-sb-modal-btn agy-sb-modal-btn-mini',
+          modal.preflightLoading ? t('dialog.checkingEnv') : t('dialog.recheckEnv')
+        );
+        recheckBtn.type = 'button';
+        recheckBtn.disabled = modal.preflightLoading || jobRunning;
+        recheckBtn.setAttribute('data-action', 'recheck-remote-env');
+        recheckBtn.addEventListener('click', () => void loadRemotePreflight('gdrive'));
+        envRow.appendChild(recheckBtn);
+        body.appendChild(envRow);
+
+        const wtRootBox = buildEl('div', 'agy-sb-modal-path-preview', defaultWtRoot || '—');
+        wtRootBox.setAttribute('data-role', 'remote-worktree-root');
+        body.appendChild(wtRootBox);
+
+        let gdSourceInput = null;
+        let gdCliSourceInput = null;
+        let gdRemoteSelect = null;
+        let gdCliToolSelect = null;
+
+        if (!gdInfo || gdInfo.tier === 'unavailable') {
+          const warn = buildEl('div', 'agy-sb-modal-banner');
+          warn.setAttribute('data-tone', 'warn');
+          warn.setAttribute('data-role', 'gdrive-unavailable');
+          warn.appendChild(buildEl('strong', '', t('dialog.gdUnavailableTitle')));
+          warn.appendChild(buildEl('span', '', t('dialog.gdUnavailableDesc')));
+          body.appendChild(warn);
+
+          const srcField = buildEl('div', 'agy-sb-modal-field');
+          srcField.appendChild(buildEl('label', 'agy-sb-modal-label', t('dialog.gdSourcePathLabel')));
+          gdSourceInput = buildEl('input', 'agy-sb-modal-input');
+          gdSourceInput.type = 'text';
+          gdSourceInput.setAttribute('data-field', 'gdrive-source-path');
+          gdSourceInput.placeholder = t('dialog.gdSourcePathPlaceholder');
+          gdSourceInput.value = String(modal.gdrive.sourcePath || '');
+          gdSourceInput.disabled = jobRunning;
+          srcField.appendChild(gdSourceInput);
+          body.appendChild(srcField);
+          primaryFocusInput = gdSourceInput;
+        } else if (gdInfo.tier === 'mount') {
+          const info = buildEl('div', 'agy-sb-modal-banner');
+          info.setAttribute('data-role', 'gdrive-mount-tier');
+          info.appendChild(buildEl('strong', '', t('dialog.gdMountTierTitle')));
+          info.appendChild(buildEl('span', '', t('dialog.gdMountPullHint')));
+          body.appendChild(info);
+
+          if (Array.isArray(gdInfo.mounts) && gdInfo.mounts.length > 0) {
+            const mountField = buildEl('div', 'agy-sb-modal-field');
+            mountField.appendChild(buildEl('label', 'agy-sb-modal-label', t('dialog.gdMountSelectLabel')));
+            const mountSel = buildEl('select', 'agy-sb-modal-select');
+            mountSel.setAttribute('data-field', 'gdrive-mount-select');
+            mountSel.disabled = jobRunning;
+            for (const m of gdInfo.mounts) {
+              const opt = buildEl('option', '', m.account || m.myDrivePath);
+              opt.value = m.myDrivePath;
+              mountSel.appendChild(opt);
+            }
+            mountSel.value = modal.gdrive.mountPath || gdInfo.mounts[0].myDrivePath;
+            mountSel.addEventListener('change', () => {
+              const nextMount = String(mountSel.value || '');
+              modal.gdrive.mountPath = nextMount;
+              modal.gdrive.sourcePath = nextMount;
+              void loadGdriveBrowse(nextMount);
+            });
+            mountField.appendChild(mountSel);
+            body.appendChild(mountField);
+          }
+
+          const browser = buildEl('div', 'agy-sb-modal-browser');
+          browser.setAttribute('data-role', 'gdrive-browser');
+          const bBar = buildEl('div', 'agy-sb-modal-browser-bar');
+          bBar.appendChild(buildEl('span', 'agy-sb-modal-browser-path', modal.gdrive.browsePath || modal.gdrive.mountPath || ''));
+          if (modal.gdrive.browseData?.parentPath) {
+            const upBtn = buildEl('button', 'agy-sb-modal-btn agy-sb-modal-btn-mini', `.. ${t('dialog.browseUp')}`);
+            upBtn.type = 'button';
+            upBtn.disabled = jobRunning;
+            upBtn.setAttribute('data-action', 'gdrive-browse-up');
+            upBtn.addEventListener('click', () => {
+              const parentP = modal.gdrive.browseData?.parentPath;
+              if (parentP) {
+                modal.gdrive.sourcePath = parentP;
+                void loadGdriveBrowse(parentP);
+              }
+            });
+            bBar.appendChild(upBtn);
+          }
+          browser.appendChild(bBar);
+
+          const bList = buildEl('div', 'agy-sb-modal-browser-list');
+          if (modal.gdrive.browseLoading) {
+            bList.appendChild(buildEl('div', 'agy-sb-modal-browser-empty', t('dialog.browseLoading')));
+          } else if (!modal.gdrive.browseData?.entries?.length) {
+            bList.appendChild(buildEl('div', 'agy-sb-modal-browser-empty', t('dialog.browseEmpty')));
+          } else {
+            for (const ent of modal.gdrive.browseData.entries) {
+              const itemBtn = buildEl('button', 'agy-sb-modal-browser-item', ent.name);
+              itemBtn.type = 'button';
+              itemBtn.setAttribute('data-selected', modal.gdrive.sourcePath === ent.path ? 'true' : 'false');
+              itemBtn.setAttribute('data-entry-name', ent.name);
+              itemBtn.disabled = jobRunning;
+              itemBtn.addEventListener('click', () => {
+                modal.gdrive.sourcePath = ent.path;
+                if (!modal.gdrive.dirNameEdited) modal.gdrive.dirName = ent.name;
+                if (!modal.gdrive.projectNameEdited) modal.gdrive.projectName = ent.name;
+                renderModal();
+              });
+              itemBtn.addEventListener('dblclick', () => {
+                modal.gdrive.sourcePath = ent.path;
+                if (!modal.gdrive.dirNameEdited) modal.gdrive.dirName = ent.name;
+                if (!modal.gdrive.projectNameEdited) modal.gdrive.projectName = ent.name;
+                void loadGdriveBrowse(ent.path);
+              });
+              bList.appendChild(itemBtn);
+            }
+          }
+          browser.appendChild(bList);
+          body.appendChild(browser);
+
+          const srcField = buildEl('div', 'agy-sb-modal-field');
+          srcField.appendChild(buildEl('label', 'agy-sb-modal-label', t('dialog.gdSourcePathLabel')));
+          gdSourceInput = buildEl('input', 'agy-sb-modal-input');
+          gdSourceInput.type = 'text';
+          gdSourceInput.setAttribute('data-field', 'gdrive-source-path');
+          gdSourceInput.placeholder = t('dialog.gdSourcePathPlaceholder');
+          gdSourceInput.value = String(modal.gdrive.sourcePath || '');
+          gdSourceInput.disabled = jobRunning;
+          srcField.appendChild(gdSourceInput);
+          body.appendChild(srcField);
+          primaryFocusInput = gdSourceInput;
+        } else if (gdInfo.tier === 'cli') {
+          const info = buildEl('div', 'agy-sb-modal-banner');
+          info.setAttribute('data-role', 'gdrive-cli-tier');
+          info.appendChild(buildEl('strong', '', t('dialog.gdCliTierTitle', { tool: modal.gdrive.cliTool })));
+          info.appendChild(buildEl('span', '', t('dialog.gdCliPullHint')));
+          body.appendChild(info);
+
+          const hasRclone = Boolean(gdInfo.rclone?.driveRemotes?.length);
+          const hasGdriveCli = Boolean(gdInfo.gdriveCli?.authenticated);
+          if (hasRclone && hasGdriveCli) {
+            const toolField = buildEl('div', 'agy-sb-modal-field');
+            toolField.appendChild(buildEl('label', 'agy-sb-modal-label', t('dialog.gdCliToolLabel')));
+            gdCliToolSelect = buildEl('select', 'agy-sb-modal-select');
+            gdCliToolSelect.setAttribute('data-field', 'gdrive-cli-tool');
+            gdCliToolSelect.disabled = jobRunning;
+            const rcOpt = buildEl('option', '', 'rclone');
+            rcOpt.value = 'rclone';
+            const gdOpt = buildEl('option', '', 'gdrive');
+            gdOpt.value = 'gdrive';
+            gdCliToolSelect.appendChild(rcOpt);
+            gdCliToolSelect.appendChild(gdOpt);
+            gdCliToolSelect.value = modal.gdrive.cliTool;
+            gdCliToolSelect.addEventListener('change', () => {
+              modal.gdrive.cliTool = gdCliToolSelect.value === 'gdrive' ? 'gdrive' : 'rclone';
+              renderModal();
+            });
+            toolField.appendChild(gdCliToolSelect);
+            body.appendChild(toolField);
+          }
+
+          if (modal.gdrive.cliTool === 'rclone' && hasRclone) {
+            const remField = buildEl('div', 'agy-sb-modal-field');
+            remField.appendChild(buildEl('label', 'agy-sb-modal-label', t('dialog.gdRemoteNameLabel')));
+            gdRemoteSelect = buildEl('select', 'agy-sb-modal-select');
+            gdRemoteSelect.setAttribute('data-field', 'gdrive-remote-name');
+            gdRemoteSelect.disabled = jobRunning;
+            for (const rem of gdInfo.rclone.driveRemotes) {
+              const opt = buildEl('option', '', rem);
+              opt.value = rem;
+              gdRemoteSelect.appendChild(opt);
+            }
+            gdRemoteSelect.value = modal.gdrive.remoteName || gdInfo.rclone.driveRemotes[0];
+            modal.gdrive.remoteName = gdRemoteSelect.value;
+            gdRemoteSelect.addEventListener('change', () => {
+              modal.gdrive.remoteName = String(gdRemoteSelect.value || '');
+            });
+            remField.appendChild(gdRemoteSelect);
+            body.appendChild(remField);
+          }
+
+          const srcField = buildEl('div', 'agy-sb-modal-field');
+          srcField.appendChild(buildEl('label', 'agy-sb-modal-label', t('dialog.gdFolderIdLabel')));
+          gdCliSourceInput = buildEl('input', 'agy-sb-modal-input');
+          gdCliSourceInput.type = 'text';
+          gdCliSourceInput.setAttribute('data-field', 'gdrive-folder-source');
+          gdCliSourceInput.placeholder = t('dialog.gdFolderIdPlaceholder');
+          gdCliSourceInput.value = String(modal.gdrive.folderIdOrPath || '');
+          gdCliSourceInput.disabled = jobRunning;
+          srcField.appendChild(gdCliSourceInput);
+          body.appendChild(srcField);
+          primaryFocusInput = gdCliSourceInput;
+        }
+
+        const gridGd = buildEl('div', 'agy-sb-modal-grid');
+        const dirField = buildEl('div', 'agy-sb-modal-field');
+        dirField.appendChild(buildEl('label', 'agy-sb-modal-label', t('dialog.remoteDirNameLabel')));
+        const dirInput = buildEl('input', 'agy-sb-modal-input');
+        dirInput.type = 'text';
+        dirInput.setAttribute('data-field', 'remote-dir-name');
+        dirInput.placeholder = t('dialog.remoteDirNamePlaceholder');
+        dirInput.value = String(modal.gdrive.dirName || '');
+        dirInput.disabled = jobRunning;
+        bindModalInputKeys(dirInput);
+        dirField.appendChild(dirInput);
+        gridGd.appendChild(dirField);
+
+        const projNameField = buildEl('div', 'agy-sb-modal-field');
+        projNameField.appendChild(buildEl('label', 'agy-sb-modal-label', t('dialog.newProjectNameLabel')));
+        const projNameInput = buildEl('input', 'agy-sb-modal-input');
+        projNameInput.type = 'text';
+        projNameInput.setAttribute('data-field', 'remote-project-name');
+        projNameInput.placeholder = t('dialog.newProjectNamePlaceholder');
+        projNameInput.value = String(modal.gdrive.projectName || '');
+        projNameInput.disabled = jobRunning;
+        projNameInput.addEventListener('input', (e) => {
+          modal.gdrive.projectName = String(e?.target?.value ?? projNameInput.value ?? '');
+          modal.gdrive.projectNameEdited = modal.gdrive.projectName.trim().length > 0;
+        });
+        bindModalInputKeys(projNameInput);
+        projNameField.appendChild(projNameInput);
+        gridGd.appendChild(projNameField);
+        body.appendChild(gridGd);
+
+        const { groupField, groupSelect } = buildGroupField();
+        body.appendChild(groupField);
+
+        const previewEl = buildEl('div', 'agy-sb-modal-path-preview', '');
+        previewEl.setAttribute('data-role', 'remote-target-preview');
+        const updateGdPreview = () => {
+          const fallbackName = gdInfo?.tier === 'cli'
+            ? basenameOfLocalPath(gdCliSourceInput?.value || modal.gdrive.folderIdOrPath)
+            : basenameOfLocalPath(gdSourceInput?.value || modal.gdrive.sourcePath);
+          const folder = String(dirInput.value || modal.gdrive.dirName || fallbackName || '').trim();
+          const full = folder && defaultWtRoot ? joinLocalDir(defaultWtRoot, folder) : defaultWtRoot;
+          previewEl.textContent = full ? t('dialog.remoteTargetPreview', { path: full }) : '';
+          previewEl.hidden = !full;
+        };
+        if (gdSourceInput) {
+          bindModalInputKeys(gdSourceInput);
+          gdSourceInput.addEventListener('input', (e) => {
+            const val = String(e?.target?.value ?? gdSourceInput.value ?? '');
+            modal.gdrive.sourcePath = val;
+            const derived = basenameOfLocalPath(val);
+            if (derived) {
+              if (!modal.gdrive.dirNameEdited) {
+                modal.gdrive.dirName = derived;
+                dirInput.value = derived;
+              }
+              if (!modal.gdrive.projectNameEdited) {
+                modal.gdrive.projectName = derived;
+                projNameInput.value = derived;
+              }
+            }
+            if (modal.errorText) setModalError('');
+            updateGdPreview();
+          });
+        }
+        if (gdCliSourceInput) {
+          bindModalInputKeys(gdCliSourceInput);
+          gdCliSourceInput.addEventListener('input', (e) => {
+            const val = String(e?.target?.value ?? gdCliSourceInput.value ?? '');
+            modal.gdrive.folderIdOrPath = val;
+            const derived = basenameOfLocalPath(val);
+            if (derived && !/^https?:\/\//i.test(val)) {
+              if (!modal.gdrive.dirNameEdited) {
+                modal.gdrive.dirName = derived;
+                dirInput.value = derived;
+              }
+              if (!modal.gdrive.projectNameEdited) {
+                modal.gdrive.projectName = derived;
+                projNameInput.value = derived;
+              }
+            }
+            if (modal.errorText) setModalError('');
+            updateGdPreview();
+          });
+        }
+        dirInput.addEventListener('input', (e) => {
+          const val = String(e?.target?.value ?? dirInput.value ?? '');
+          modal.gdrive.dirName = val;
+          modal.gdrive.dirNameEdited = val.trim().length > 0;
+          if (!modal.gdrive.projectNameEdited) {
+            modal.gdrive.projectName = val.trim();
+            projNameInput.value = val.trim();
+          }
+          updateGdPreview();
+        });
+        updateGdPreview();
+        body.appendChild(previewEl);
+
+        const okBtn = buildEl(
+          'button',
+          'agy-sb-modal-btn agy-sb-modal-btn-primary',
+          jobRunning ? t('dialog.remoteJobRunning') : t('dialog.remotePullSubmit')
+        );
+        okBtn.type = 'button';
+        okBtn.disabled = jobRunning;
+        okBtn.setAttribute('data-action', 'confirm-remote-project');
+
+        const submitGdriveProject = async () => {
+          if (isRemoteJobRunning()) return;
+          const dirName = String(dirInput.value ?? modal.gdrive.dirName ?? '').trim();
+          const projectName = String(projNameInput.value ?? modal.gdrive.projectName ?? dirName ?? '').trim();
+          const groupId = String(groupSelect.value ?? modal.groupId ?? '');
+          modal.gdrive.dirName = dirName;
+          modal.gdrive.projectName = projectName;
+          modal.groupId = groupId;
+
+          let payload = null;
+          if (gdInfo?.tier === 'cli') {
+            const folderIdOrPath = String(gdCliSourceInput?.value ?? modal.gdrive.folderIdOrPath ?? '').trim();
+            const remoteName = String(gdRemoteSelect?.value ?? modal.gdrive.remoteName ?? '').trim();
+            modal.gdrive.folderIdOrPath = folderIdOrPath;
+            modal.gdrive.remoteName = remoteName;
+            if (!folderIdOrPath) {
+              setModalError(t('error.invalidGdriveSource'));
+              focusModalInput(gdCliSourceInput);
+              return;
+            }
+            payload = {
+              provider: 'gdrive',
+              mode: 'gdrive_cli_pull',
+              localDirName: dirName || undefined,
+              projectName: projectName || undefined,
+              groupId: groupId || null,
+              gdrive: {
+                cliTool: modal.gdrive.cliTool,
+                remoteName: remoteName || undefined,
+                folderIdOrPath
+              }
+            };
+          } else {
+            const sourcePath = String(gdSourceInput?.value ?? modal.gdrive.sourcePath ?? '').trim();
+            modal.gdrive.sourcePath = sourcePath;
+            if (!sourcePath) {
+              setModalError(gdInfo?.tier === 'unavailable' ? t('error.gdriveUnavailable') : t('error.invalidGdriveSource'));
+              focusModalInput(gdSourceInput);
+              return;
+            }
+            const matchedMount = (gdInfo?.mounts || []).find((m) => m.myDrivePath === modal.gdrive.mountPath);
+            payload = {
+              provider: 'gdrive',
+              mode: 'gdrive_mount_pull',
+              localDirName: dirName || undefined,
+              projectName: projectName || undefined,
+              groupId: groupId || null,
+              gdrive: {
+                sourcePath,
+                account: matchedMount?.account || undefined
+              }
+            };
+          }
+
+          setModalError('');
+          okBtn.disabled = true;
+          try {
+            const res = await ctx.bridge.post('/project/remote/start', payload);
+            if (res?.ok && res.job) {
+              modal.activeJob = res.job;
+              if (res.job.status === 'running') {
+                startModalJobPoll(res.job.jobId);
+                renderModal();
+              } else {
+                applyRemoteJobUpdate(res.job);
+              }
+            } else {
+              okBtn.disabled = false;
+              setModalError(formatRemoteError(res?.error, res?.message));
+            }
+          } catch (err) {
+            okBtn.disabled = false;
+            setModalError(formatRemoteError('GDRIVE_PULL_FAILED', err?.message));
+          }
+        };
+        modalSubmitHandler = submitGdriveProject;
+        okBtn.addEventListener('click', () => void submitGdriveProject());
+        footer.appendChild(okBtn);
+      }
+
+      dialog.appendChild(body);
+      dialog.appendChild(footer);
+    }
+
+    backdrop.appendChild(dialog);
+    sr.appendChild(backdrop);
+
+    if (autoFocus && primaryFocusInput) {
+      focusModalInput(primaryFocusInput);
+    }
+  }
+
   function render() {
     if (disposed || !contentEl) return;
     shellEl?.setAttribute?.('data-dragging-active', isDragging ? 'true' : 'false');
@@ -4059,10 +7111,14 @@ async function mount(ctx) {
 
     const projLatestMsMap = new Map();
     for (const p of activeProjects) {
-      let maxMs = parseIsoMs(p.lastModifiedTime);
-      for (const s of (sessionsByProj.get(p.id) || [])) {
+      const pSessions = sessionsByProj.get(p.id) || [];
+      let maxMs = 0;
+      for (const s of pSessions) {
         const sms = getLatestReplyMs(s);
         if (sms > maxMs) maxMs = sms;
+      }
+      if (maxMs === 0 && pSessions.length === 0) {
+        maxMs = parseIsoMs(p.lastModifiedTime);
       }
       projLatestMsMap.set(p.id, maxMs);
     }
@@ -4407,6 +7463,9 @@ async function mount(ctx) {
       headerEl = buildHeader();
       shellEl.appendChild(headerEl);
 
+      navEl = buildNavSection();
+      shellEl.appendChild(navEl);
+
       contentEl = doc.createElement('div');
       contentEl.className = 'agy-sb-content';
       shellEl.appendChild(contentEl);
@@ -4418,10 +7477,15 @@ async function mount(ctx) {
     if (hostContainerEl.parentElement !== rootEl) {
       rootEl.appendChild(hostContainerEl);
     }
+    ensureNativeToggleHost(rootEl);
 
     if (rootChildObserver) {
       try { rootChildObserver.disconnect(); } catch {}
       rootChildObserver = null;
+    }
+    if (nativeSubtreeObserver) {
+      try { nativeSubtreeObserver.disconnect(); } catch {}
+      nativeSubtreeObserver = null;
     }
     const ObserverCtor = globalThis.MutationObserver || win?.MutationObserver;
     if (typeof ObserverCtor === 'function') {
@@ -4429,12 +7493,51 @@ async function mount(ctx) {
         if (disposed || !sidebarRootEl) return;
         const showEnhanced = Boolean(sidebarRootEl && settings.viewMode === 'enhanced' && healthStatus !== 'degraded');
         syncNativeHeaderSpacer(sidebarRootEl, showEnhanced);
+        if (!showEnhanced && settings.viewMode === 'native') {
+          syncNativeTogglePosition();
+        }
       });
       try { rootChildObserver.observe(rootEl, { childList: true }); } catch {}
+
+      nativeSubtreeObserver = new ObserverCtor((mutations) => {
+        if (disposed || !sidebarRootEl || settings.viewMode !== 'enhanced' || isDragging) return;
+        const isNativeMutation = Array.isArray(mutations) && mutations.some((m) => {
+          const target = m?.target;
+          if (!target) return false;
+          if (target === hostContainerEl || target === nativeToggleHostEl) return false;
+          if (hostContainerEl?.contains?.(target) || nativeToggleHostEl?.contains?.(target)) return false;
+          if (target === sidebarRootEl && m.type === 'childList') {
+            const nodes = [...Array.from(m.addedNodes || []), ...Array.from(m.removedNodes || [])];
+            if (nodes.length > 0 && nodes.every((n) => n === hostContainerEl || n === nativeToggleHostEl)) {
+              return false;
+            }
+          }
+          return true;
+        });
+        if (!isNativeMutation) return;
+        if (nativeMutationTimer) {
+          clearTimeout(nativeMutationTimer);
+        }
+        nativeMutationTimer = setTimeout(() => {
+          nativeMutationTimer = null;
+          if (!disposed && sidebarRootEl && settings.viewMode === 'enhanced' && !isDragging) {
+            void refreshBootstrap();
+          }
+        }, NATIVE_MUTATION_DEBOUNCE_MS);
+        nativeMutationTimer.unref?.();
+      });
+      try {
+        nativeSubtreeObserver.observe(rootEl, {
+          childList: true,
+          subtree: true,
+          characterData: true
+        });
+      } catch {}
     }
 
     setHealth('ok', null);
     syncTopInset();
+    syncFontSize();
     applyVisibilityMode();
     syncHeaderLocale();
     if (!isReattach) {
@@ -4451,6 +7554,11 @@ async function mount(ctx) {
         }
       }, 0);
     }
+  }
+
+  function syncFontSize() {
+    if (!hostContainerEl?.style?.setProperty) return;
+    hostContainerEl.style.setProperty('--agy-sb-font-size', `${normalizeFontSize(settings.fontSize)}px`);
   }
 
   function syncTopInset() {
@@ -4513,6 +7621,7 @@ async function mount(ctx) {
     activeLocale = next;
     syncHeaderLocale();
     render();
+    if (activeModal) renderModal({ autoFocus: false });
   };
   if (typeof ctx?.state?.subscribe === 'function') {
     const stopHostLocaleSub = ctx.state.subscribe('state:host.locale@1', onLocaleState);
@@ -4578,6 +7687,10 @@ async function mount(ctx) {
         if (typeof nextVals.autoSortByLatestReply === 'boolean') {
           settings.autoSortByLatestReply = nextVals.autoSortByLatestReply;
         }
+        if (typeof nextVals.fontSize === 'number') {
+          settings.fontSize = normalizeFontSize(nextVals.fontSize);
+          syncFontSize();
+        }
         if (autoExpandChanged || settings.autoExpandActiveWorktree) {
           syncAutoExpandActiveWorktree({ force: autoExpandChanged && settings.autoExpandActiveWorktree });
         }
@@ -4593,12 +7706,12 @@ async function mount(ctx) {
     }));
   }
 
-  // Refresh relative timestamps every 60s
+  // Refresh relative timestamps every 15s without tearing down DOM or hover states
   const timeTickTimer = setInterval(() => {
     if (!disposed && !isDragging && hostContainerEl && !hostContainerEl.hidden) {
-      render();
+      refreshRelativeTimeLabels();
     }
-  }, 60_000);
+  }, 15_000);
   timeTickTimer.unref?.();
   disposers.push(() => clearInterval(timeTickTimer));
 
@@ -4620,15 +7733,26 @@ async function mount(ctx) {
       void refreshBootstrap();
     }));
     disposers.push(ctx.events.on('sidebar:open-create-group@1', () => {
-      openMenuKey = null;
-      inlineDialog = { kind: 'new-group', currentName: '' };
-      render();
+      openNewGroupModal();
+    }));
+    disposers.push(ctx.events.on('sidebar:remote-project-job@1', (job) => {
+      applyRemoteJobUpdate(job);
     }));
   }
 
   // Coexist with agy-daddy-plugin-chat-nav Meta / ⌘1~⌘9 badges without intercepting keydown
   const onKeyDown = (e) => {
     if (!e || disposed) return;
+    if (activeModal) {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape') {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        e.stopImmediatePropagation?.();
+        closeModal();
+      }
+      return;
+    }
     if (e.key === 'Escape' && (openMenuKey || inlineDialog)) {
       openMenuKey = null;
       inlineDialog = null;
@@ -4644,6 +7768,7 @@ async function mount(ctx) {
   };
   const onKeyUp = (e) => {
     if (!e || disposed) return;
+    if (activeModal) return;
     if ((e.key === 'Meta' || !e.metaKey) && showShortcutBadges) {
       showShortcutBadges = false;
       render();
@@ -4656,20 +7781,155 @@ async function mount(ctx) {
     }
   };
 
+  // Passive composer edit/submit tracker so new-conversation drafts only keep genuine unsent text
+  let passiveBoundEditor = null;
+  let passiveBoundSendBtn = null;
+  const isEventInsideComposerEditor = (ev) => {
+    const editor = getComposerEditorEl();
+    if (!editor || !ev) return false;
+    return !ev.target || ev.target === editor || Boolean(editor.contains?.(ev.target));
+  };
+  const onPassiveComposerEdit = (ev) => {
+    if (disposed || isProgrammaticComposerMutate) return;
+    if (!isEventInsideComposerEditor(ev)) return;
+    const editor = getComposerEditorEl();
+    const curText = readNormalizedComposerText(editor);
+    if (curText) {
+      const inputType = String(ev?.inputType || '');
+      const isDeleteEvent = inputType.startsWith('delete');
+      const matchesRecentSubmit = Boolean(
+        lastSubmittedComposerText
+        && curText === lastSubmittedComposerText
+        && (Date.now() - lastSubmittedAtMs < 2000 || isDeleteEvent || !hasUnsentComposerEdit)
+      );
+      if (matchesRecentSubmit) {
+        return;
+      }
+      clearComposerGuardTimers();
+      hasUnsentComposerEdit = true;
+      if (lastSubmittedComposerText && curText !== lastSubmittedComposerText) {
+        lastSubmittedComposerText = '';
+      }
+    } else {
+      hasUnsentComposerEdit = false;
+    }
+  };
+  const onPassiveComposerKeyDown = (ev) => {
+    if (disposed || draftSession || !ev) return;
+    if (ev.key !== 'Enter' || ev.shiftKey || ev.altKey || ev.isComposing) return;
+    if (!isEventInsideComposerEditor(ev)) return;
+    const curText = readNormalizedComposerText(getComposerEditorEl());
+    if (curText) {
+      recordSubmittedComposerText(curText);
+    }
+  };
+  const onPassiveSendBtnClick = (ev) => {
+    if (disposed || draftSession) return;
+    const sendBtn = getComposerSendButtonEl();
+    if (!sendBtn) return;
+    if (!ev || !ev.target || ev.target === sendBtn || Boolean(sendBtn.contains?.(ev.target))) {
+      const curText = readNormalizedComposerText(getComposerEditorEl());
+      if (curText) {
+        recordSubmittedComposerText(curText);
+      }
+    }
+  };
+  const syncPassiveComposerBindings = () => {
+    if (disposed) return;
+    const nextEditor = getComposerEditorEl();
+    if (nextEditor !== passiveBoundEditor) {
+      if (passiveBoundEditor?.removeEventListener) {
+        passiveBoundEditor.removeEventListener('input', onPassiveComposerEdit, true);
+        passiveBoundEditor.removeEventListener('paste', onPassiveComposerEdit, true);
+        passiveBoundEditor.removeEventListener('compositionend', onPassiveComposerEdit, true);
+        passiveBoundEditor.removeEventListener('keydown', onPassiveComposerKeyDown, true);
+      }
+      passiveBoundEditor = nextEditor;
+      if (passiveBoundEditor?.addEventListener) {
+        passiveBoundEditor.addEventListener('input', onPassiveComposerEdit, true);
+        passiveBoundEditor.addEventListener('paste', onPassiveComposerEdit, true);
+        passiveBoundEditor.addEventListener('compositionend', onPassiveComposerEdit, true);
+        passiveBoundEditor.addEventListener('keydown', onPassiveComposerKeyDown, true);
+      }
+    }
+    const nextSendBtn = getComposerSendButtonEl();
+    if (nextSendBtn !== passiveBoundSendBtn) {
+      if (passiveBoundSendBtn?.removeEventListener) {
+        passiveBoundSendBtn.removeEventListener('pointerdown', onPassiveSendBtnClick, true);
+        passiveBoundSendBtn.removeEventListener('mousedown', onPassiveSendBtnClick, true);
+        passiveBoundSendBtn.removeEventListener('click', onPassiveSendBtnClick, true);
+      }
+      passiveBoundSendBtn = nextSendBtn;
+      if (passiveBoundSendBtn?.addEventListener) {
+        passiveBoundSendBtn.addEventListener('pointerdown', onPassiveSendBtnClick, true);
+        passiveBoundSendBtn.addEventListener('mousedown', onPassiveSendBtnClick, true);
+        passiveBoundSendBtn.addEventListener('click', onPassiveSendBtnClick, true);
+      }
+    }
+  };
+  syncPassiveComposerBindings();
+  if (ctx?.anchors?.observe) {
+    disposers.push(ctx.anchors.observe('composer.editor', () => syncPassiveComposerBindings()));
+    disposers.push(ctx.anchors.observe('composer.sendButton', () => syncPassiveComposerBindings()));
+  }
+  disposers.push(() => {
+    if (passiveBoundEditor?.removeEventListener) {
+      passiveBoundEditor.removeEventListener('input', onPassiveComposerEdit, true);
+      passiveBoundEditor.removeEventListener('paste', onPassiveComposerEdit, true);
+      passiveBoundEditor.removeEventListener('compositionend', onPassiveComposerEdit, true);
+      passiveBoundEditor.removeEventListener('keydown', onPassiveComposerKeyDown, true);
+    }
+    if (passiveBoundSendBtn?.removeEventListener) {
+      passiveBoundSendBtn.removeEventListener('pointerdown', onPassiveSendBtnClick, true);
+      passiveBoundSendBtn.removeEventListener('mousedown', onPassiveSendBtnClick, true);
+      passiveBoundSendBtn.removeEventListener('click', onPassiveSendBtnClick, true);
+    }
+    passiveBoundEditor = null;
+    passiveBoundSendBtn = null;
+  });
+  const onVisibilityOrFocusRefresh = () => {
+    if (disposed || !sidebarRootEl || settings.viewMode !== 'enhanced' || isDragging) return;
+    if (doc?.visibilityState === 'hidden') return;
+    if (Date.now() - lastBootstrapAt >= 1200) {
+      void refreshBootstrap();
+    }
+  };
+
   if (doc?.addEventListener) {
     doc.addEventListener('keydown', onKeyDown, true);
     doc.addEventListener('keyup', onKeyUp, true);
+    doc.addEventListener('input', onPassiveComposerEdit, true);
+    doc.addEventListener('paste', onPassiveComposerEdit, true);
+    doc.addEventListener('compositionend', onPassiveComposerEdit, true);
+    doc.addEventListener('keydown', onPassiveComposerKeyDown, true);
+    doc.addEventListener('pointerdown', onPassiveSendBtnClick, true);
+    doc.addEventListener('mousedown', onPassiveSendBtnClick, true);
+    doc.addEventListener('click', onPassiveSendBtnClick, true);
+    doc.addEventListener('visibilitychange', onVisibilityOrFocusRefresh);
     disposers.push(() => {
       doc.removeEventListener?.('keydown', onKeyDown, true);
       doc.removeEventListener?.('keyup', onKeyUp, true);
+      doc.removeEventListener?.('input', onPassiveComposerEdit, true);
+      doc.removeEventListener?.('paste', onPassiveComposerEdit, true);
+      doc.removeEventListener?.('compositionend', onPassiveComposerEdit, true);
+      doc.removeEventListener?.('keydown', onPassiveComposerKeyDown, true);
+      doc.removeEventListener?.('pointerdown', onPassiveSendBtnClick, true);
+      doc.removeEventListener?.('mousedown', onPassiveSendBtnClick, true);
+      doc.removeEventListener?.('click', onPassiveSendBtnClick, true);
+      doc.removeEventListener?.('visibilitychange', onVisibilityOrFocusRefresh);
     });
   }
   if (win?.addEventListener) {
-    const onResize = () => syncTopInset();
+    const onResize = () => {
+      syncTopInset();
+      if (settings.viewMode === 'native') syncNativeTogglePosition();
+    };
     win.addEventListener('blur', onBlur);
+    win.addEventListener('focus', onVisibilityOrFocusRefresh);
     win.addEventListener('resize', onResize);
     disposers.push(() => {
       win.removeEventListener?.('blur', onBlur);
+      win.removeEventListener?.('focus', onVisibilityOrFocusRefresh);
       win.removeEventListener?.('resize', onResize);
     });
   }
@@ -4691,16 +7951,21 @@ async function mount(ctx) {
         sessions: orgState.sessions,
         draftSession: draftSession ? { ...draftSession } : null,
         lastCopiedProjectName,
+        lastCopiedText,
         guidanceBanner,
-        inlineDialog
+        inlineDialog,
+        activeModal: activeModal ? { kind: activeModal.kind, tab: activeModal.tab || null } : null
       }),
       setViewMode,
       toggleViewMode,
+      openCustomizations: () => openNavEntry('customizations'),
+      openAutomations: () => openNavEntry('automations'),
       refresh: (opts) => refreshBootstrap(opts),
+      refreshRelativeTimeLabels: (nowMs) => refreshRelativeTimeLabels(nowMs),
       startDrag: (desc) => startDrag(desc),
       dropOnTarget: (target) => handleDropTarget(target),
       startDraftSession: (opts) => startDraftSession(opts),
-      commitDraftMessage: (text) => commitDraftSession(text),
+      commitDraftMessage: (text, opts) => commitDraftSession(text, opts),
       cancelDraftSession: () => cancelDraftSession(),
       clickSession: (cascadeId) => {
         const s = orgState.sessions.find((x) => x.cascadeId === cascadeId);
@@ -4713,8 +7978,20 @@ async function mount(ctx) {
     dispose() {
       if (disposed) return;
       disposed = true;
+      closeModal({ force: true });
+      clearComposerGuardTimers();
       unbindDraftComposerListeners();
       draftSession = null;
+      lastSubmittedComposerText = '';
+      lastSubmittedAtMs = 0;
+      recentSubmittedTexts.length = 0;
+      hasUnsentComposerEdit = false;
+      pendingTitleSessions.clear();
+      clearSessionSyncPoll();
+      if (nativeMutationTimer) {
+        clearTimeout(nativeMutationTimer);
+        nativeMutationTimer = null;
+      }
       if (anchorTimer) {
         clearTimeout(anchorTimer);
         anchorTimer = null;
@@ -4727,6 +8004,10 @@ async function mount(ctx) {
         try { rootChildObserver.disconnect(); } catch {}
         rootChildObserver = null;
       }
+      if (nativeSubtreeObserver) {
+        try { nativeSubtreeObserver.disconnect(); } catch {}
+        nativeSubtreeObserver = null;
+      }
       clearNativeHeaderMarker();
       clearHoverExpand();
       for (const fn of disposers.splice(0).reverse()) {
@@ -4734,9 +8015,13 @@ async function mount(ctx) {
       }
       if (sidebarRootEl) {
         try { sidebarRootEl.removeAttribute?.('data-agy-sidebar-mode'); } catch {}
+        try { sidebarRootEl.removeAttribute?.('data-agy-sidebar-host'); } catch {}
       }
       if (hostContainerEl) {
         try { hostContainerEl.remove?.(); } catch {}
+      }
+      if (nativeToggleHostEl) {
+        try { nativeToggleHostEl.remove?.(); } catch {}
       }
       sidebarRootEl = null;
       hostContainerEl = null;
@@ -4748,14 +8033,24 @@ async function mount(ctx) {
       newProjBtnEl = null;
       refBtnEl = null;
       searchInputEl = null;
+      navEl = null;
+      customizationsNavBtnEl = null;
+      customizationsNavLabelEl = null;
+      automationsNavBtnEl = null;
+      automationsNavLabelEl = null;
       contentEl = null;
       bodyElRef = null;
       dragSourceRowEl = null;
       activeDropRowEl = null;
       footerEl = null;
+      backToNativeBtnEl = null;
       settingsBtnEl = null;
       settingsBtnLabelEl = null;
       sidebarSettingsBtnEl = null;
+      nativeToggleHostEl = null;
+      nativeToggleShadowRoot = null;
+      enterEnhancedBtnEl = null;
+      activeNavKey = null;
     }
   };
 }
@@ -4774,5 +8069,9 @@ module.exports = {
   reorderArray,
   normalizePathForCompare,
   formatRelativeTime,
-  getLatestReplyMs
+  getLatestReplyMs,
+  resolveSessionDisplayTitle,
+  hasRealSessionTitle,
+  normalizeLocaleTag,
+  resolveTranslation
 };

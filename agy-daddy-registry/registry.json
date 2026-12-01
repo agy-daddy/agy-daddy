@@ -196,7 +196,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-sidebar",
       "localRepo": "agy-daddy-plugin-sidebar",
-      "manifestSha512": "sha512-n66EUuiAKHgBDKB+fQH3uAQulWesEWtMrZmA9GxmiEaPUVXODI3lUBYN/kvnjR3HH1+CS3JCO3DrBg7l/mqeUg=="
+      "manifestSha512": "sha512-Yk7ZwqSiVLwxO1k++EGzsVb9+wquklQtTkvYqHWabHbRo4rf2exNWYF3AsC5gN/+TiBA19PLCKGSk7jqOE6aww=="
     },
     {
       "id": "agy-daddy.viewer",

@@ -228,10 +228,10 @@ const BUILTIN_QUICK_POOL = [
     tag: '恢复约束',
     tagEn: 'Rules',
     role: '一键填入「重新读取 AGENTS」，让 AI 立刻重新加载全局行为规则。',
-    roleEn: 'Insert "Reload AGENTS" so the agent immediately re-reads ~/.codex/AGENTS.md.',
+    roleEn: 'Insert "Reload AGENTS" so the agent immediately re-reads AGENTS.md.',
     scene: '刚改完 AGENTS.md 配置文件，或长对话后觉得 AI 忘了约定规矩时。',
     sceneEn: 'Right after editing AGENTS.md or when guidelines start drifting in long chats.',
-    title: '让 AI 重新读取 ~/.codex/AGENTS.md 行为规则',
+    title: '让 AI 重新读取 AGENTS.md 行为规则',
     titleEn: 'Fill reload AGENTS prompt',
     defaultEnabled: true
   }
@@ -379,10 +379,17 @@ function truncateGhostLabel(text = '', maxChars = 8) {
   return `${chars.slice(0, limit).join('')}…`;
 }
 
+const SLASH_CMD_NAME_PATTERN = '[a-zA-Z0-9][a-zA-Z0-9_.:-]*';
+const SLASH_DRAFT_RE = new RegExp(`^(\\/${SLASH_CMD_NAME_PATTERN})(?:\\s+([\\s\\S]*))?$`);
+const SLASH_LABEL_DESC_RE = new RegExp(`^\\/${SLASH_CMD_NAME_PATTERN}\\s+(.+)$`);
+const SLASH_LABEL_BARE_RE = new RegExp(`^\\/(${SLASH_CMD_NAME_PATTERN})$`);
+const SLASH_PARSE_RE = new RegExp(`^\\/(${SLASH_CMD_NAME_PATTERN})(?:\\s+([\\s\\S]*))?$`);
+const SLASH_META_RE = new RegExp(`^${SLASH_CMD_NAME_PATTERN}$`);
+
 function splitSlashDraft(rawInput = '') {
   const trimmed = String(rawInput || '').trim();
   if (!trimmed) return { slashPrefix: '', draftBody: '', isSlashOnly: false };
-  const slashMatch = trimmed.match(/^(\/[a-zA-Z][\w-]*)(?:\s+([\s\S]*))?$/);
+  const slashMatch = trimmed.match(SLASH_DRAFT_RE);
   if (slashMatch) {
     const slashPrefix = slashMatch[1];
     const draftBody = (slashMatch[2] || '').trim();
@@ -536,11 +543,11 @@ function formatQuickItemDisplayLabel(rawLabel = '', item = null, builtinPool = B
   if (!clean && item && typeof item === 'object') {
     clean = String(item.label || item.id || '').trim();
   }
-  const withDescMatch = clean.match(/^\/[a-zA-Z][\w-]*\s+(.+)$/);
+  const withDescMatch = clean.match(SLASH_LABEL_DESC_RE);
   if (withDescMatch) {
     return withDescMatch[1].trim();
   }
-  const bareSlashMatch = clean.match(/^\/([a-zA-Z][\w-]*)$/);
+  const bareSlashMatch = clean.match(SLASH_LABEL_BARE_RE);
   if (bareSlashMatch) {
     const cmd = bareSlashMatch[1].toLowerCase();
     const hit = Array.isArray(builtinPool)
@@ -554,7 +561,7 @@ function formatQuickItemDisplayLabel(rawLabel = '', item = null, builtinPool = B
 function parseSlashCommandText(rawText = '', itemMeta = null) {
   const raw = String(rawText ?? '');
   const trimmed = raw.trim();
-  const match = trimmed.match(/^\/([a-zA-Z0-9][a-zA-Z0-9_-]*)(?:\s+([\s\S]*))?$/);
+  const match = trimmed.match(SLASH_PARSE_RE);
   if (match) {
     const slash = match[1];
     return {
@@ -564,7 +571,7 @@ function parseSlashCommandText(rawText = '', itemMeta = null) {
     };
   }
   const metaSlash = String(itemMeta?.slash || '').trim().replace(/^\/+/, '');
-  if (!trimmed && metaSlash && /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(metaSlash)) {
+  if (!trimmed && metaSlash && SLASH_META_RE.test(metaSlash)) {
     return {
       slash: metaSlash,
       commandText: `/${metaSlash}`,
@@ -599,13 +606,16 @@ function parseQuickItemEntry(entry, builtinPool = BUILTIN_QUICK_POOL) {
         id: builtin.id,
         label: displayLabel || builtin.label,
         text: normalizedText,
+        slash: parsedText.slash,
         autoSend: entry.autoSend !== undefined ? Boolean(entry.autoSend) : builtin.id === 'compact'
       };
     }
     const textStr = String(entry.text || '');
     const parsedCustom = parseSlashCommandText(textStr, entry);
     const normalizedText = (parsedCustom.slash && !parsedCustom.restText) ? parsedCustom.commandText : textStr;
-    const inferredSlash = entry.slash ? String(entry.slash).trim().replace(/^\/+/, '') : parsedCustom.slash;
+    const inferredSlash = textStr.trim()
+      ? parsedCustom.slash
+      : (entry.slash ? String(entry.slash).trim().replace(/^\/+/, '') : parsedCustom.slash);
     const label = formatQuickItemDisplayLabel(rawLabel, { id, slash: inferredSlash }, builtinPool) || rawLabel;
     return {
       id: id || `custom_${label}`,

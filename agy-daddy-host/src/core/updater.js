@@ -264,19 +264,45 @@ function verifyBufferSha512(buf, expectedIntegrity, label) {
   }
 }
 
+function hashMatchesSha512(buf, expected) {
+  if (expected.startsWith('sha512-')) {
+    const actualB64 = crypto.createHash('sha512').update(buf).digest('base64');
+    return actualB64 === expected.slice('sha512-'.length);
+  }
+  if (/^[0-9a-f]{128}$/i.test(expected)) {
+    const actualHex = crypto.createHash('sha512').update(buf).digest('hex');
+    return actualHex.toLowerCase() === expected.toLowerCase();
+  }
+  return null;
+}
+
+function verifyManifestSha512(rawBuf, expectedHash, errorMessage) {
+  if (!expectedHash) return;
+  const expected = String(expectedHash).trim();
+  if (!expected) return;
+  const exact = hashMatchesSha512(rawBuf, expected);
+  if (exact === null) {
+    throw makeUpdateError('UPDATE_INTEGRITY_MISMATCH', `${errorMessage} (invalid SHA-512 format)`);
+  }
+  if (exact) return;
+  if (rawBuf.includes('\r\n')) {
+    const normalized = Buffer.from(rawBuf.toString('utf8').replace(/\r\n/g, '\n'), 'utf8');
+    if (hashMatchesSha512(normalized, expected)) return;
+  }
+  throw makeUpdateError('UPDATE_INTEGRITY_MISMATCH', errorMessage);
+}
+
 function verifyRegistryManifestHash(pluginDir, manifest, regEntry) {
   if (!regEntry?.manifestSha512) return;
   if (regEntry.version && manifest.version && regEntry.version !== manifest.version) {
     return;
   }
   const raw = fs.readFileSync(path.join(pluginDir, 'agy-plugin.json'));
-  const actualHex = crypto.createHash('sha512').update(raw).digest('hex');
-  if (actualHex.toLowerCase() !== String(regEntry.manifestSha512).toLowerCase()) {
-    throw makeUpdateError(
-      'UPDATE_INTEGRITY_MISMATCH',
-      `Registry manifestSha512 mismatch for ${manifest.id}@${manifest.version}`
-    );
-  }
+  verifyManifestSha512(
+    raw,
+    regEntry.manifestSha512,
+    `Registry manifestSha512 mismatch for ${manifest.id}@${manifest.version}`
+  );
 }
 
 function recordLastFailedVersion(targetId, failedVersion, options = {}) {
@@ -508,7 +534,7 @@ async function stagePluginCandidate({ rec, targetInfo, regEntry, pluginsDir, opt
       if (targetInfo.candidateRef && !isShaRef) {
         cloneArgs.push('--branch', targetInfo.candidateRef);
       }
-      cloneArgs.push('--', cloneUrl, stagingDir);
+      cloneArgs.push('-c', 'core.autocrlf=false', '--', cloneUrl, stagingDir);
       try {
         gitRun(cloneArgs, undefined, boundCtx?.gitEnv);
       } catch (cloneErr) {
@@ -516,6 +542,7 @@ async function stagePluginCandidate({ rec, targetInfo, regEntry, pluginsDir, opt
           try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch {}
           fs.mkdirSync(stagingDir, { recursive: true });
           gitRun(['init'], stagingDir, boundCtx?.gitEnv);
+          gitRun(['config', 'core.autocrlf', 'false'], stagingDir, boundCtx?.gitEnv);
           gitRun(['remote', 'add', 'origin', '--', cloneUrl], stagingDir, boundCtx?.gitEnv);
           gitRun(['fetch', '--depth', '1', 'origin', '--', targetInfo.candidateRef], stagingDir, boundCtx?.gitEnv);
           gitRun(['checkout', 'FETCH_HEAD'], stagingDir, boundCtx?.gitEnv);
@@ -584,10 +611,11 @@ async function stagePluginCandidate({ rec, targetInfo, regEntry, pluginsDir, opt
     verifyRegistryManifestHash(sourceDir, manifest, regEntry);
     if (targetInfo.manifestSha512) {
       const raw = fs.readFileSync(path.join(sourceDir, 'agy-plugin.json'));
-      const actualHex = crypto.createHash('sha512').update(raw).digest('hex');
-      if (actualHex.toLowerCase() !== String(targetInfo.manifestSha512).toLowerCase()) {
-        throw makeUpdateError('UPDATE_INTEGRITY_MISMATCH', `Release manifestSha512 mismatch for ${rec.id}@${manifest.version}`);
-      }
+      verifyManifestSha512(
+        raw,
+        targetInfo.manifestSha512,
+        `Release manifestSha512 mismatch for ${rec.id}@${manifest.version}`
+      );
     }
 
     const cmp = compareSemverSafe(manifest.version, rec.version || '0.0.0');

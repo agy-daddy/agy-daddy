@@ -37,10 +37,11 @@ const {
 } = require('../contracts/manifest-validator');
 const { createScopedNetFetch } = require('./plugin-worker');
 const { runDoctor, exportDiagnosticBundle, sanitizeHostHealth } = require('./doctor');
-const { inspectAntigravityHostProcess } = require('./cdp');
+const { inspectAntigravityHostProcess, destroyCdpAgents } = require('./cdp');
 const {
   isolateResidentEnv,
   findAntigravityApp,
+  focusAntigravityAppWindow,
   planAntigravityRestart,
   relaunchAntigravityWithCdp
 } = require('./lifecycle');
@@ -492,6 +493,15 @@ class AgyDaddyDaemon extends EventEmitter {
     });
     this.activePlugins = new Map(); // pluginId -> record
     this.commands = new Map();      // commandId -> { pluginId, commandId, handler }
+    this.registerCommand('__host__', 'host.focusWindow', (opts = {}) => this.focusAntigravityWindow(opts));
+    this.registerCommand('__host__', 'host.openSession', (cascadeId, opts = {}) => this.openAntigravitySession(cascadeId, opts));
+    this.registerCommand('__host__', 'host.openPluginSettings', async (opts = {}) => {
+      const res = await this.openPluginSettings(opts);
+      if (res?.ok && res.via === 'cdp') {
+        await this.focusAntigravityWindow().catch(() => {});
+      }
+      return res;
+    });
     this.settingsListeners = new Map(); // pluginId -> Set<fn>
     this.crashTracker = new Map();  // pluginId -> number[] timestamps
     this.pluginErrors = new Map();  // pluginId -> { code, stage, message, suggestion, at }
@@ -622,6 +632,86 @@ class AgyDaddyDaemon extends EventEmitter {
       return { ok: true, via: 'web-url', openedCount: 0, url };
     }
     return { ok: false, via: 'none', openedCount: 0, reason: 'NO_ACTIVE_TARGET' };
+  }
+
+  async focusAntigravityWindow(opts = {}) {
+    const inspectFn = this.options.inspectHostProcess || inspectAntigravityHostProcess;
+    const hostProc = inspectFn(this.options) || { running: false };
+    const focusAppFn = this.options.focusAntigravityAppWindow || focusAntigravityAppWindow;
+    const platform = this.options.platform || process.platform;
+    const env = this.options.env || process.env;
+
+    if (!hostProc.running) {
+      if (typeof this.options.onLaunchAntigravity === 'function') {
+        const launch = await this.options.onLaunchAntigravity();
+        return { ok: Boolean(launch?.ok), via: 'launch', launched: true, launch };
+      }
+      const osRes = await focusAppFn({
+        platform,
+        env,
+        appPath: this.options.appPath,
+        execFileFn: this.options.execFileFn
+      });
+      return { ok: Boolean(osRes?.ok), via: 'os-launch', os: osRes };
+    }
+
+    let cdpRes = { ok: false, focusedCount: 0 };
+    if (!opts.skipCdpFocus && this.injector && typeof this.injector.focusWindow === 'function') {
+      cdpRes = await this.injector.focusWindow({ targetId: opts.targetId }).catch(() => ({ ok: false, focusedCount: 0 }));
+    }
+    const osRes = await focusAppFn({
+      platform,
+      env,
+      appPath: hostProc.appPath || this.options.appPath,
+      pid: hostProc.pid,
+      execFileFn: this.options.execFileFn
+    });
+    return {
+      ok: Boolean(cdpRes?.ok || osRes?.ok),
+      via: (cdpRes?.focusedCount || 0) > 0 ? 'cdp+os' : 'os',
+      focusedCount: cdpRes?.focusedCount || 0,
+      pid: hostProc.pid || null,
+      os: osRes
+    };
+  }
+
+  async openAntigravitySession(cascadeId, opts = {}) {
+    const cleanId = String(cascadeId || '').trim();
+    if (!cleanId || !/^[a-zA-Z0-9._-]+$/.test(cleanId)) {
+      return { ok: false, error: 'INVALID_CASCADE_ID' };
+    }
+    const inspectFn = this.options.inspectHostProcess || inspectAntigravityHostProcess;
+    const hostProc = inspectFn(this.options) || { running: false };
+
+    if (!hostProc.running) {
+      const launch = await this.focusAntigravityWindow(opts);
+      if (!(this.injector?.sessions?.size > 0)) {
+        return { ok: Boolean(launch?.ok), cascadeId: cleanId, navigated: false, via: launch?.via || 'launch' };
+      }
+    }
+
+    if (this.injector && this.injector.sessions?.size === 0 && hostProc.hasDebugSwitch && opts.tryAttach !== false) {
+      await this.injectActiveTargets({ skipActivateInactive: true }).catch(() => {});
+    }
+
+    const navRes = this.injector && typeof this.injector.openSession === 'function'
+      ? await this.injector.openSession(cleanId).catch(() => ({ ok: false, openedCount: 0 }))
+      : { ok: false, openedCount: 0 };
+
+    const focusRes = await this.focusAntigravityWindow({
+      ...opts,
+      targetId: navRes?.targetId,
+      skipCdpFocus: Boolean((navRes?.openedCount || 0) > 0)
+    });
+
+    return {
+      ok: Boolean(navRes?.ok || focusRes?.ok),
+      cascadeId: cleanId,
+      navigated: Boolean(navRes?.ok),
+      via: navRes?.ok ? 'cdp+os' : (focusRes?.via || 'os'),
+      method: navRes?.result?.method || null,
+      openedCount: navRes?.openedCount || 0
+    };
   }
 
   getRawHostSettings() {
@@ -840,6 +930,9 @@ class AgyDaddyDaemon extends EventEmitter {
   registerCommand(pluginId, commandId, handler) {
     const cleanId = String(commandId || '').trim();
     if (!cleanId) throw new Error('commandId must be a non-empty string');
+    if (pluginId !== '__host__' && cleanId.startsWith('host.')) {
+      throw new Error('RESERVED_COMMAND: host.* commands are reserved for host');
+    }
     if (typeof handler !== 'function') throw new Error(`Command handler for ${cleanId} must be a function`);
     const record = { pluginId, commandId: cleanId, handler };
     this.commands.set(cleanId, record);
@@ -1197,19 +1290,22 @@ class AgyDaddyDaemon extends EventEmitter {
             this.bus.provideService(pluginId, payload.name, methodMap, { realm: 'node', version: payload.version });
             reply(true);
           } else if (action === 'callService') {
-            const res = await this.bus.callService(payload.name, payload.method, payload.args || [], payload.opts || {});
+            const res = await this.bus.callService(payload.name, payload.method, payload.args || [], {
+              ...(payload.opts || {}),
+              trustedClone: true
+            });
             reply(res);
           } else if (action === 'hasService') {
             reply(this.bus.hasService(payload.name));
           } else if (action === 'emitEvent') {
-            reply(this.bus.emitEvent(pluginId, payload.topic, payload.payload));
+            reply(this.bus.emitEvent(pluginId, payload.topic, payload.payload, { trustedClone: true }));
           } else if (action === 'subscribeEvent') {
             this.bus.onEvent(pluginId, payload.topic, (evPayload, meta) => {
               if (worker.connected) worker.send({ type: 'event-deliver', topic: payload.topic, payload: evPayload, meta });
             });
             reply(true);
           } else if (action === 'setState') {
-            reply(this.bus.setState(pluginId, payload.key, payload.value));
+            reply(this.bus.setState(pluginId, payload.key, payload.value, { trustedClone: true }));
           } else if (action === 'getState') {
             reply(this.bus.getState(payload.key));
           } else if (action === 'subscribeState') {
@@ -2593,7 +2689,7 @@ class AgyDaddyDaemon extends EventEmitter {
     });
     this.bridge.registerHostRoute('/host/bus/call', async (body) => {
       const { service, method, args = [], optional = true } = body || {};
-      return await this.bus.callService(service, method, args, { optional, callerRealm: 'page-main' });
+      return await this.bus.callService(service, method, args, { optional, callerRealm: 'page-main', trustedClone: true });
     });
     this.bridge.registerHostRoute('/host/host-settings', async (body) => {
       const action = String(body?.action || 'get').toLowerCase();
@@ -3324,6 +3420,8 @@ class AgyDaddyDaemon extends EventEmitter {
     }
     try { await this.overlayManager.dispose(); } catch {}
     await this.bridge.stop();
+    try { this.rpcTransport?.destroy?.(); } catch {}
+    try { destroyCdpAgents(); } catch {}
     for (const w of Array.from(this._liveWorkers)) {
       w._intentionalStop = true;
       try { w.kill('SIGKILL'); } catch {}

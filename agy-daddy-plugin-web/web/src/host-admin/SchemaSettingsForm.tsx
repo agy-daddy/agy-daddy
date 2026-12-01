@@ -375,6 +375,44 @@ export function SchemaSettingsForm({
 
     if (field.type === 'enum') {
       const options = (field.options || []).map((opt) => normalizeEnumOption(opt, locale));
+      if (field.control === 'switch' && options.length === 2) {
+        const onOpt = options[0];
+        const offOpt = options[1];
+        const isOn = String(draft[field.key] ?? onOpt.value) === onOpt.value;
+        return (
+          <div key={field.key} className={`${styles.fieldRow} ${styles.fieldRowInline}`}>
+            <div>
+              <label htmlFor={inputId} className={styles.fieldLabel}>
+                {labelText}
+              </label>
+              {fieldDesc && <div className={styles.fieldDesc}>{fieldDesc}</div>}
+            </div>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 12, opacity: isOn ? 0.6 : 1, fontWeight: isOn ? 400 : 600 }}>
+                {offOpt.label}
+              </span>
+              <input
+                id={inputId}
+                type="checkbox"
+                role="switch"
+                className={styles.checkbox}
+                checked={isOn}
+                disabled={isFormDisabled}
+                aria-label={`${labelText} (${offOpt.label} / ${onOpt.label})`}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    [field.key]: e.target.checked ? onOpt.value : offOpt.value,
+                  }))
+                }
+              />
+              <span style={{ fontSize: 12, opacity: isOn ? 1 : 0.6, fontWeight: isOn ? 600 : 400 }}>
+                {onOpt.label}
+              </span>
+            </div>
+          </div>
+        );
+      }
       return (
         <div key={field.key} className={styles.fieldRow}>
           <label htmlFor={inputId} className={styles.fieldLabel}>

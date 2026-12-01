@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "agy-daddy.sidebar",
   "publisher": "agy-daddy",
-  "version": "1.1.7",
+  "version": "1.1.8",
   "license": "MIT",
   "displayName": {
     "zh-CN": "侧边栏与多工作区增强",
@@ -85,6 +85,13 @@
         "title": {
           "zh-CN": "新建侧边栏项目分组",
           "en": "Create Sidebar Project Group"
+        }
+      },
+      {
+        "id": "sidebar.validate-worktree-path",
+        "title": {
+          "zh-CN": "校验新建 Worktree 路径配置",
+          "en": "Validate Worktree Base Path"
         }
       }
     ],

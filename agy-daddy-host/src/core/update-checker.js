@@ -1005,7 +1005,8 @@ function getCachedUpdateStatus(options = {}) {
       let blockReason = cachedPlugin.blockReason || null;
       let autoSafeEligible = Boolean(cachedPlugin.autoSafeEligible);
       const cmp = cachedPlugin.latestVersion ? compareSemverSafe(cachedPlugin.latestVersion, localVer) : null;
-      const commitChanged = Boolean(cachedPlugin.latestCommit && rec.commitSha && cachedPlugin.latestCommit !== rec.commitSha);
+      const semverLower = cmp !== null && cmp < 0;
+      const commitChanged = !semverLower && Boolean(cachedPlugin.latestCommit && rec.commitSha && cachedPlugin.latestCommit !== rec.commitSha);
       if (status === 'source_disabled' || status === 'source_missing') {
         autoSafeEligible = false;
       } else if (rec.sourceKind === 'local' && !String(rec.sourceSpec || '').startsWith('bundled:')) {
@@ -1015,7 +1016,7 @@ function getCachedUpdateStatus(options = {}) {
         status = cmp > 0 || commitChanged ? 'blocked' : 'up_to_date';
         blockReason = cmp > 0 || commitChanged ? 'PLUGIN_PINNED' : null;
         autoSafeEligible = false;
-      } else if (cmp !== null && cmp <= 0 && !commitChanged) {
+      } else if ((cmp !== null && cmp <= 0 && !commitChanged) || semverLower) {
         status = 'up_to_date';
         blockReason = null;
         autoSafeEligible = false;
@@ -1029,6 +1030,7 @@ function getCachedUpdateStatus(options = {}) {
         sourceKind: rec.sourceKind || cachedPlugin.sourceKind || 'local',
         sourceSpec: rec.sourceSpec || cachedPlugin.sourceSpec || '',
         currentVersion: localVer,
+        latestVersion: semverLower ? localVer : (cachedPlugin.latestVersion || localVer),
         currentCommit: rec.commitSha || null,
         latestPublishedAt: normalizePublishedAt(cachedPlugin.latestPublishedAt),
         hasRollback,
@@ -1660,25 +1662,32 @@ async function checkPluginTarget({ rec, regEntry, channel, sourcePref, npmRegist
     if (!canNetworkGit) return null;
     const lsOut = gitRun(['ls-remote', '--', effectiveGitUrl, gitRef || 'HEAD', 'refs/tags/*'], undefined, gitEnv);
     const lines = String(lsOut || '').split(/\r?\n/).filter(Boolean);
-    const tagVersions = [];
+    const tagMap = new Map();
     let headSha = null;
     for (const line of lines) {
       const [sha, refName] = line.trim().split(/\s+/);
       if (!sha || !refName) continue;
       if (refName.startsWith('refs/tags/')) {
+        const isPeeled = refName.endsWith('^{}');
         const rawTag = refName.slice('refs/tags/'.length).replace(/\^\{\}$/, '');
         const ver = extractSemverFromTag(rawTag, null);
-        if (ver) tagVersions.push({ ver, tag: rawTag, sha });
+        if (ver && (isPeeled || !tagMap.has(rawTag))) {
+          tagMap.set(rawTag, { ver, tag: rawTag, sha });
+        }
       } else if (!headSha) {
         headSha = sha;
       }
     }
-    tagVersions.sort((a, b) => compareSemver(b.ver, a.ver));
+    const tagVersions = Array.from(tagMap.values()).sort((a, b) => compareSemver(b.ver, a.ver));
     const bestTag = tagVersions[0] || null;
-    const latestVer = bestTag ? bestTag.ver : localVer;
-    const latestCommit = bestTag ? bestTag.sha : headSha;
-    const semverHigher = compareSemverSafe(latestVer, localVer) > 0;
-    const commitChanged = Boolean(latestCommit && rec.commitSha && latestCommit !== rec.commitSha);
+    const bestTagCmp = bestTag ? compareSemverSafe(bestTag.ver, localVer) : null;
+    const useBestTag = Boolean(bestTag && bestTagCmp !== null && bestTagCmp > 0);
+    const latestVer = useBestTag ? bestTag.ver : localVer;
+    const latestCommit = useBestTag
+      ? bestTag.sha
+      : (headSha || (bestTagCmp === 0 ? bestTag.sha : null));
+    const semverHigher = useBestTag;
+    const commitChanged = !useBestTag && Boolean(latestCommit && rec.commitSha && latestCommit !== rec.commitSha);
     const hasUpdate = semverHigher || commitChanged;
     let status = hasUpdate ? 'available' : 'up_to_date';
     let blockReason = null;
@@ -1693,7 +1702,7 @@ async function checkPluginTarget({ rec, regEntry, channel, sourcePref, npmRegist
       pinned: effectivePinned,
       latestVersion: latestVer,
       latestCommit,
-      candidateRef: bestTag?.tag || gitRef || null,
+      candidateRef: useBestTag ? bestTag.tag : (gitRef || null),
       status,
       blockReason,
       autoSafeEligible: false
@@ -1715,6 +1724,8 @@ async function checkPluginTarget({ rec, regEntry, channel, sourcePref, npmRegist
       let releaseNotesUrl = null;
       let manifestSha512 = null;
       let candidateTag = null;
+      let matchedLower = false;
+      let semverHigherTag = false;
 
       if (matched) {
         latestVer = matched.version;
@@ -1727,6 +1738,15 @@ async function checkPluginTarget({ rec, regEntry, channel, sourcePref, npmRegist
           if (entry?.version) latestVer = entry.version;
           if (entry?.manifestSha512) manifestSha512 = entry.manifestSha512;
         }
+        const matchedCmp = compareSemverSafe(latestVer, localVer);
+        if (matchedCmp !== null && matchedCmp < 0) {
+          matchedLower = true;
+          latestVer = localVer;
+          candidateTag = null;
+          latestPublishedAt = null;
+          releaseNotesUrl = null;
+          manifestSha512 = null;
+        }
       } else if (gh.tags.length > 0) {
         const tagEntries = gh.tags
           .map((t) => ({
@@ -1737,15 +1757,20 @@ async function checkPluginTarget({ rec, regEntry, channel, sourcePref, npmRegist
           .filter((x) => Boolean(x.ver))
           .sort((a, b) => compareSemver(b.ver, a.ver));
         if (tagEntries[0]) {
-          latestVer = tagEntries[0].ver;
-          candidateTag = tagEntries[0].name;
-          latestCommit = tagEntries[0].sha;
+          const tagCmp = compareSemverSafe(tagEntries[0].ver, localVer);
+          if (tagCmp !== null && tagCmp > 0) {
+            semverHigherTag = true;
+            latestVer = tagEntries[0].ver;
+            candidateTag = tagEntries[0].name;
+            latestCommit = tagEntries[0].sha;
+          } else if (tagCmp === 0) {
+            latestCommit = tagEntries[0].sha;
+          }
         }
       }
 
-      // Fallback to branch HEAD commit if no releases/SemVer tags
-      const cmpPre = compareSemverSafe(latestVer, localVer);
-      if (!matched && (cmpPre === null || cmpPre === 0)) {
+      // Fallback to branch HEAD commit if no higher/equal release or higher SemVer tag
+      if ((!matched || matchedLower) && !semverHigherTag) {
         const branchRef = gitRef || 'HEAD';
         const commitUrl = `https://api.github.com/repos/${githubRepo}/commits/${encodeURIComponent(branchRef)}`;
         try {
@@ -1763,7 +1788,8 @@ async function checkPluginTarget({ rec, regEntry, channel, sourcePref, npmRegist
 
       const cmp = compareSemverSafe(latestVer, localVer);
       const semverHigher = cmp !== null && cmp > 0;
-      const commitChanged = Boolean(latestCommit && rec.commitSha && latestCommit !== rec.commitSha);
+      const semverLower = cmp !== null && cmp < 0;
+      const commitChanged = !semverLower && Boolean(latestCommit && rec.commitSha && latestCommit !== rec.commitSha);
       const hasUpdate = semverHigher || commitChanged;
 
       let status = hasUpdate ? 'available' : 'up_to_date';

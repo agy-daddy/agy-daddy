@@ -425,31 +425,80 @@ function resolveOptionalPath(optionValue, defaultFactory) {
   return !isTestMode() ? defaultFactory() : null;
 }
 
+const SQLITE_QUERY_CACHE_MAX_ENTRIES = 64;
+const sqliteQueryCache = new Map();
+const sqliteQueryCacheStats = { hits: 0, misses: 0 };
+
+function getSqliteFileSignature(dbPath) {
+  const mainStat = fs.statSync(dbPath, { throwIfNoEntry: false, bigint: true });
+  if (!mainStat || !mainStat.isFile()) return null;
+  const walStat = fs.statSync(`${dbPath}-wal`, { throwIfNoEntry: false, bigint: true });
+  const walPart = walStat && walStat.isFile() && walStat.size > 0n
+    ? `${walStat.ino}:${walStat.mtimeNs}:${walStat.ctimeNs}:${walStat.size}`
+    : 'none';
+  return `${mainStat.ino}:${mainStat.mtimeNs}:${mainStat.ctimeNs}:${mainStat.size}|${walPart}`;
+}
+
+function clearSqliteQueryCache() {
+  sqliteQueryCache.clear();
+  sqliteQueryCacheStats.hits = 0;
+  sqliteQueryCacheStats.misses = 0;
+}
+
 function runReadOnlySqliteQuery(dbPath, sql) {
-  if (!dbPath || !fs.existsSync(dbPath)) return [];
+  if (!dbPath) return [];
+  const signature = getSqliteFileSignature(dbPath);
+  const cacheKey = `${dbPath}\0${sql}`;
+  if (!signature) {
+    sqliteQueryCache.delete(cacheKey);
+    return [];
+  }
+  const cached = sqliteQueryCache.get(cacheKey);
+  if (cached && cached.signature === signature) {
+    sqliteQueryCache.delete(cacheKey);
+    sqliteQueryCache.set(cacheKey, cached);
+    sqliteQueryCacheStats.hits += 1;
+    return cached.rows;
+  }
+
+  sqliteQueryCacheStats.misses += 1;
+  let rows = null;
   try {
     const { DatabaseSync } = require('node:sqlite');
     const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
-      const rows = db.prepare(sql).all();
-      return Array.isArray(rows) ? rows : [];
+      const res = db.prepare(sql).all();
+      rows = Array.isArray(res) ? res : [];
     } finally {
       db.close();
     }
   } catch {
     // Fallback to sqlite3 CLI in read-only JSON mode
   }
-  try {
-    const rawJson = execFileSync('sqlite3', ['-readonly', '-json', dbPath, sql], {
-      encoding: 'utf8',
-      timeout: 3000,
-      stdio: ['ignore', 'pipe', 'pipe']
-    });
-    const parsed = JSON.parse(rawJson || '[]');
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
+  if (rows === null) {
+    try {
+      const rawJson = execFileSync('sqlite3', ['-readonly', '-json', dbPath, sql], {
+        encoding: 'utf8',
+        timeout: 3000,
+        stdio: ['ignore', 'pipe', 'pipe']
+      });
+      const parsed = JSON.parse(rawJson || '[]');
+      rows = Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
   }
+
+  if (sqliteQueryCache.has(cacheKey)) {
+    sqliteQueryCache.delete(cacheKey);
+  }
+  sqliteQueryCache.set(cacheKey, { signature, rows });
+  while (sqliteQueryCache.size > SQLITE_QUERY_CACHE_MAX_ENTRIES) {
+    const oldestKey = sqliteQueryCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    sqliteQueryCache.delete(oldestKey);
+  }
+  return rows;
 }
 
 function readConversationRowsFromDb(dbPath) {
@@ -2437,5 +2486,8 @@ function createWorkspaceMetaStore({
 module.exports = {
   createWorkspaceMetaStore,
   normalizeLocalPath,
-  isForbiddenSystemRoot
+  isForbiddenSystemRoot,
+  runReadOnlySqliteQuery,
+  clearSqliteQueryCache,
+  _sqliteQueryCacheStats: sqliteQueryCacheStats
 };

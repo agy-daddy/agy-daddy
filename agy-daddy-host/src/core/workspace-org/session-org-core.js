@@ -220,6 +220,7 @@ function createEmptyPersistedOrg() {
     sessionOrder: {},
     worktreeTombstones: {},
     archivedSessions: {},
+    archivedProjects: {},
     deletedSessions: {},
     deletedProjects: {},
     migrations: {
@@ -387,6 +388,20 @@ function sanitizePersistedOrg(raw) {
         projectId: typeof entry.projectId === 'string' && entry.projectId.trim() ? entry.projectId.trim() : null,
         projectName: typeof entry.projectName === 'string' && entry.projectName.trim() ? entry.projectName.trim() : null,
         titleSnapshot: typeof entry.titleSnapshot === 'string' ? entry.titleSnapshot : ''
+      };
+    }
+  }
+
+  if (isPlainObject(raw.archivedProjects)) {
+    for (const [pid, entry] of Object.entries(raw.archivedProjects)) {
+      const cleanPid = String(pid || '').trim();
+      if (!cleanPid || !isPlainObject(entry)) continue;
+      const prevGid = typeof entry.previousGroupId === 'string' && entry.previousGroupId.trim()
+        ? entry.previousGroupId.trim()
+        : null;
+      base.archivedProjects[cleanPid] = {
+        archivedAt: typeof entry.archivedAt === 'string' && entry.archivedAt.trim() ? entry.archivedAt.trim() : nowIso,
+        previousGroupId: prevGid
       };
     }
   }
@@ -577,6 +592,12 @@ function remapProjectIdReferences(org, oldId, canonicalId) {
     org.collapsedNodes.projects[canonicalId] = true;
     delete org.collapsedNodes.projects[oldId];
   }
+  if (isPlainObject(org.archivedProjects) && org.archivedProjects[oldId]) {
+    if (!org.archivedProjects[canonicalId]) {
+      org.archivedProjects[canonicalId] = org.archivedProjects[oldId];
+    }
+    delete org.archivedProjects[oldId];
+  }
 }
 
 function findPersistedProject(org, { id, rootPath, workspaceUri } = {}) {
@@ -650,8 +671,49 @@ function extractWorkspaceDisplayName(uriOrPath) {
   return parts[parts.length - 1] || norm;
 }
 
-function readConversationSummariesDb(dbPath) {
-  if (!dbPath || !fs.existsSync(dbPath)) return [];
+const CONVERSATION_DB_CACHE_MAX = 16;
+const conversationDbCache = new Map(); // dbPath -> { dbMtimeMs, dbSize, walMtimeMs, walSize, rows }
+
+function clearConversationSummariesDbCache() {
+  conversationDbCache.clear();
+}
+
+function getSqliteFileSignature(dbPath) {
+  try {
+    const dbStat = fs.statSync(dbPath, { throwIfNoEntry: false });
+    if (!dbStat) return null;
+    const walStat = fs.statSync(`${dbPath}-wal`, { throwIfNoEntry: false });
+    return {
+      dbMtimeMs: dbStat.mtimeMs,
+      dbSize: dbStat.size,
+      walMtimeMs: walStat ? walStat.mtimeMs : -1,
+      walSize: walStat ? walStat.size : -1
+    };
+  } catch {
+    return null;
+  }
+}
+
+function readConversationSummariesDb(dbPath, options = {}) {
+  if (!dbPath) return [];
+  const sig = getSqliteFileSignature(dbPath);
+  if (!sig) {
+    conversationDbCache.delete(dbPath);
+    return [];
+  }
+
+  const cached = conversationDbCache.get(dbPath);
+  if (
+    !options.bypassCache &&
+    cached &&
+    cached.dbMtimeMs === sig.dbMtimeMs &&
+    cached.dbSize === sig.dbSize &&
+    cached.walMtimeMs === sig.walMtimeMs &&
+    cached.walSize === sig.walSize
+  ) {
+    return cached.rows;
+  }
+
   const sql = `
     SELECT conversation_id, title, preview, step_count, last_modified_time,
            workspace_uris, status, source, project_id, agent_name,
@@ -660,29 +722,42 @@ function readConversationSummariesDb(dbPath) {
     ORDER BY last_modified_time DESC
     LIMIT 2000
   `;
-  if (DatabaseSync) {
+  const DbCtor = options.DatabaseSync !== undefined ? options.DatabaseSync : DatabaseSync;
+  const execFn = options.execFileSync || execFileSync;
+
+  let rows = null;
+  if (DbCtor) {
     let db = null;
     try {
-      db = new DatabaseSync(dbPath, { readOnly: true });
-      const rows = db.prepare(sql).all();
-      return Array.isArray(rows) ? rows : [];
+      db = new DbCtor(dbPath, { readOnly: true });
+      const queried = db.prepare(sql).all();
+      rows = Array.isArray(queried) ? queried : [];
     } catch {
       // Fallback to sqlite3 CLI
     } finally {
       try { db?.close(); } catch {}
     }
   }
-  try {
-    const out = execFileSync('sqlite3', ['-readonly', '-json', dbPath, sql], {
-      encoding: 'utf8',
-      timeout: 3000,
-      maxBuffer: 8 * 1024 * 1024
-    });
-    const parsed = JSON.parse(out || '[]');
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
+  if (rows === null) {
+    try {
+      const out = execFn('sqlite3', ['-readonly', '-json', dbPath, sql], {
+        encoding: 'utf8',
+        timeout: 3000,
+        maxBuffer: 8 * 1024 * 1024
+      });
+      const parsed = JSON.parse(out || '[]');
+      rows = Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
   }
+
+  if (conversationDbCache.size >= CONVERSATION_DB_CACHE_MAX && !conversationDbCache.has(dbPath)) {
+    const oldestKey = conversationDbCache.keys().next().value;
+    if (oldestKey !== undefined) conversationDbCache.delete(oldestKey);
+  }
+  conversationDbCache.set(dbPath, { ...sig, rows });
+  return rows;
 }
 
 /**
@@ -825,20 +900,32 @@ function aggregateWorktreeProjects({
       mergedIdToPrimaryId.set(mid, primary.id);
     }
 
-    // Inherit groupId / pinned / icon if primary lacked them while a merged worktree project had them
+    // Inherit groupId / pinned / icon / archived if primary lacked them while a merged worktree project had them
     let groupId = primary.groupId || null;
     let pinned = Boolean(primary.pinned);
     let icon = primary.icon || null;
+    let archived = Boolean(primary.archived);
+    let archivedAt = primary.archivedAt || null;
+    let previousGroupId = primary.previousGroupId || null;
     let totalSessions = 0;
     let latestMod = primary.lastModifiedTime || null;
     for (const mp of bucket.memberProjects) {
       if (!groupId && mp.groupId) groupId = mp.groupId;
       if (!pinned && mp.pinned) pinned = true;
       if (!icon && mp.icon) icon = mp.icon;
+      if (!archived && mp.archived) {
+        archived = true;
+        archivedAt = mp.archivedAt || archivedAt;
+        previousGroupId = mp.previousGroupId || previousGroupId;
+      }
       totalSessions += Number(mp.sessionCount || 0);
       if (mp.lastModifiedTime && (!latestMod || Date.parse(mp.lastModifiedTime) > Date.parse(latestMod))) {
         latestMod = mp.lastModifiedTime;
       }
+    }
+    if (archived) {
+      groupId = null;
+      pinned = false;
     }
 
     // Keep tombstones only if they still have visible sessions
@@ -866,6 +953,8 @@ function aggregateWorktreeProjects({
       ...primary,
       groupId,
       pinned,
+      archived,
+      ...(archived ? { archivedAt, previousGroupId } : {}),
       ...(icon ? { icon } : {}),
       sessionCount: totalSessions,
       ...(latestMod ? { lastModifiedTime: latestMod } : {}),
@@ -1306,16 +1395,25 @@ function createSessionOrgCore(options = {}) {
     const pinnedGroupsSet = new Set(org.pins.groups);
     const pinnedProjectsSet = new Set(org.pins.projects);
     const collapsedProjects = org.collapsedNodes?.projects || {};
+    const archivedProjectsMap = isPlainObject(org.archivedProjects) ? org.archivedProjects : {};
     const enrichedGroups = org.groups.map((g) => ({
       ...g,
       pinned: pinnedGroupsSet.has(g.id)
     }));
-    const rawProjects = org.projects.map((p) => ({
-      ...p,
-      groupId: org.projectGroupMap[p.id] ?? p.groupId ?? null,
-      pinned: pinnedProjectsSet.has(p.id),
-      collapsed: Boolean(collapsedProjects[p.id])
-    }));
+    const rawProjects = org.projects.map((p) => {
+      const archEntry = archivedProjectsMap[p.id]
+        || (Array.isArray(p.aliases) ? p.aliases.map((a) => archivedProjectsMap[a]).find(Boolean) : null)
+        || null;
+      const isArchived = Boolean(archEntry);
+      return {
+        ...p,
+        groupId: isArchived ? null : (org.projectGroupMap[p.id] ?? p.groupId ?? null),
+        pinned: isArchived ? false : pinnedProjectsSet.has(p.id),
+        archived: isArchived,
+        ...(isArchived ? { archivedAt: archEntry.archivedAt, previousGroupId: archEntry.previousGroupId || null } : {}),
+        collapsed: Boolean(collapsedProjects[p.id])
+      };
+    });
     const agg = worktreeDiscovery
       ? aggregateWorktreeProjects({ projects: rawProjects, persistedOrg: org, worktreeDiscovery })
       : {
@@ -1344,7 +1442,9 @@ function createSessionOrgCore(options = {}) {
       projectOrder: org.projectOrder,
       sessionOrder: org.sessionOrder,
       worktreeTombstones: org.worktreeTombstones || {},
-      archivedCount: Object.keys(org.archivedSessions || {}).length
+      archivedCount: Object.keys(org.archivedSessions || {}).length,
+      archivedProjects: archivedProjectsMap,
+      archivedProjectCount: Object.keys(archivedProjectsMap).length
     };
     if (includeArchived) {
       out.archivedSessions = org.archivedSessions;
@@ -1551,6 +1651,13 @@ function createSessionOrgCore(options = {}) {
           if (proj) projectId = proj.id;
         }
         if (projectId) {
+          if (isPlainObject(org.archivedProjects)) {
+            delete org.archivedProjects[projectId];
+            const foundProj = org.projects.find((p) => p.id === projectId);
+            if (foundProj && Array.isArray(foundProj.aliases)) {
+              for (const al of foundProj.aliases) delete org.archivedProjects[al];
+            }
+          }
           const prevGid = org.projectGroupMap[projectId] || '__ungrouped__';
           if (groupId) org.projectGroupMap[projectId] = groupId;
           else delete org.projectGroupMap[projectId];
@@ -1668,6 +1775,199 @@ function createSessionOrgCore(options = {}) {
     }
     const action = String(body.action || 'update').trim().toLowerCase();
 
+    if (action === 'create') {
+      const rawRoot = typeof body.rootPath === 'string' ? body.rootPath.trim() : '';
+      const rawUri = typeof body.workspaceUri === 'string' ? body.workspaceUri.trim() : '';
+      const normRoot = normalizeLocalPath(rawRoot || rawUri);
+      if (!normRoot) {
+        return { ok: false, statusCode: 400, error: 'INVALID_PATH' };
+      }
+      if (isForbiddenSystemRoot(normRoot)) {
+        return { ok: false, statusCode: 403, error: 'FORBIDDEN_SYSTEM_ROOT' };
+      }
+      let nextName = '';
+      if (Object.prototype.hasOwnProperty.call(body, 'name') && body.name !== undefined && body.name !== null) {
+        nextName = typeof body.name === 'string' ? body.name.trim() : '';
+        if (nextName.length > 128) {
+          return { ok: false, statusCode: 400, error: 'INVALID_PROJECT_NAME' };
+        }
+      }
+      const iconCheck = sanitizeEntityIcon(body.icon);
+      if (!iconCheck.ok) {
+        return { ok: false, statusCode: 400, error: iconCheck.error };
+      }
+      const requestedGroupId = body.groupId && String(body.groupId).trim() && String(body.groupId).trim() !== '__ungrouped__'
+        ? String(body.groupId).trim()
+        : null;
+
+      return mutateOrgAtomically((org) => {
+        if (requestedGroupId && !org.groups.some((g) => g.id === requestedGroupId)) {
+          return { abort: true, result: { ok: false, statusCode: 404, error: 'GROUP_NOT_FOUND' } };
+        }
+        const existing = findPersistedProject(org, {
+          id: typeof body.id === 'string' ? body.id.trim() : '',
+          rootPath: normRoot,
+          workspaceUri: rawUri
+        });
+        if (existing) {
+          return {
+            abort: true,
+            result: {
+              ok: false,
+              statusCode: 409,
+              error: 'PROJECT_ALREADY_EXISTS',
+              project: { ...existing }
+            }
+          };
+        }
+        const created = materializeProjectInOrg(org, {
+          ...(typeof body.id === 'string' && body.id.trim() ? { id: body.id.trim() } : {}),
+          rootPath: normRoot,
+          workspaceUri: rawUri || pathToFileUri(normRoot) || '',
+          name: nextName || path.basename(normRoot) || normRoot,
+          ...(iconCheck.value ? { icon: iconCheck.value } : {}),
+          groupId: requestedGroupId,
+          source: typeof body.source === 'string' && body.source.trim() ? body.source.trim() : 'local'
+        });
+        if (!created) {
+          return { abort: true, result: { ok: false, statusCode: 400, error: 'INVALID_PATH' } };
+        }
+        if (isPlainObject(org.archivedProjects)) {
+          delete org.archivedProjects[created.id];
+          for (const al of (created.aliases || [])) {
+            delete org.archivedProjects[al];
+          }
+        }
+        const containerKey = created.groupId || '__ungrouped__';
+        if (!org.projectOrder[containerKey]) {
+          org.projectOrder[containerKey] = { pinned: [], normal: [] };
+        }
+        org.projectOrder[containerKey].normal = [
+          created.id,
+          ...removeFromOrderArray(org.projectOrder[containerKey].normal, created.id)
+        ];
+        return {
+          buildResult: (saved) => ({
+            ok: true,
+            action: 'create',
+            project: { ...created },
+            projects: saved.projects,
+            revision: saved.revision
+          })
+        };
+      });
+    }
+
+    if (action === 'archive' || action === 'unarchive') {
+      const wantArchived = action === 'unarchive' ? false : body.archived;
+      if (typeof wantArchived !== 'boolean') {
+        return { ok: false, statusCode: 400, error: 'INVALID_ARCHIVE_FLAG' };
+      }
+      const cleanId = typeof body.id === 'string' ? body.id.trim() : '';
+      const rawRoot = typeof body.rootPath === 'string' ? body.rootPath.trim() : '';
+      const rawUri = typeof body.workspaceUri === 'string' ? body.workspaceUri.trim() : '';
+      if (!cleanId && !rawRoot && !rawUri) {
+        return { ok: false, statusCode: 400, error: 'MISSING_PROJECT_ID' };
+      }
+      const hasExplicitGroup = Object.prototype.hasOwnProperty.call(body, 'groupId');
+      const requestedGroupId = hasExplicitGroup
+        ? (body.groupId && String(body.groupId).trim() && String(body.groupId).trim() !== '__ungrouped__'
+          ? String(body.groupId).trim()
+          : null)
+        : undefined;
+
+      return mutateOrgAtomically((org) => {
+        if (hasExplicitGroup && requestedGroupId && !org.groups.some((g) => g.id === requestedGroupId)) {
+          return { abort: true, result: { ok: false, statusCode: 404, error: 'GROUP_NOT_FOUND' } };
+        }
+        let targetProj = findPersistedProject(org, {
+          id: cleanId,
+          rootPath: rawRoot,
+          workspaceUri: rawUri
+        });
+        if (!targetProj && (rawRoot || rawUri)) {
+          targetProj = materializeProjectInOrg(org, {
+            id: cleanId,
+            rootPath: rawRoot,
+            workspaceUri: rawUri
+          });
+        }
+        if (!targetProj) {
+          return { abort: true, result: { ok: false, statusCode: 404, error: 'PROJECT_NOT_FOUND' } };
+        }
+
+        const allKeys = new Set([targetProj.id, ...(Array.isArray(targetProj.aliases) ? targetProj.aliases : [])]);
+        if (!isPlainObject(org.archivedProjects)) org.archivedProjects = {};
+
+        if (wantArchived) {
+          const prevGid = targetProj.groupId || org.projectGroupMap[targetProj.id] || null;
+          const prevEntry = org.archivedProjects[targetProj.id]
+            || Array.from(allKeys).map((k) => org.archivedProjects[k]).find(Boolean)
+            || null;
+          for (const k of allKeys) delete org.archivedProjects[k];
+          org.archivedProjects[targetProj.id] = {
+            archivedAt: prevEntry?.archivedAt || new Date().toISOString(),
+            previousGroupId: prevGid ?? prevEntry?.previousGroupId ?? null
+          };
+          org.pins.projects = org.pins.projects.filter((pid) => !allKeys.has(pid));
+          for (const k of allKeys) {
+            delete org.pinTimestamps.projects[k];
+            delete org.projectGroupMap[k];
+          }
+          targetProj.groupId = null;
+          for (const g of org.groups) {
+            g.projectIds = g.projectIds.filter((pid) => !allKeys.has(pid));
+          }
+          for (const ord of Object.values(org.projectOrder)) {
+            if (!isPlainObject(ord)) continue;
+            ord.pinned = (ord.pinned || []).filter((pid) => !allKeys.has(pid));
+            ord.normal = (ord.normal || []).filter((pid) => !allKeys.has(pid));
+          }
+        } else {
+          const prevEntry = org.archivedProjects[targetProj.id]
+            || Array.from(allKeys).map((k) => org.archivedProjects[k]).find(Boolean)
+            || null;
+          for (const k of allKeys) delete org.archivedProjects[k];
+
+          let nextGroupId = null;
+          if (hasExplicitGroup) {
+            nextGroupId = requestedGroupId;
+          } else if (prevEntry?.previousGroupId && org.groups.some((g) => g.id === prevEntry.previousGroupId)) {
+            nextGroupId = prevEntry.previousGroupId;
+          }
+          targetProj.groupId = nextGroupId;
+          if (nextGroupId) org.projectGroupMap[targetProj.id] = nextGroupId;
+          else delete org.projectGroupMap[targetProj.id];
+          for (const g of org.groups) {
+            g.projectIds = g.projectIds.filter((pid) => !allKeys.has(pid));
+            if (nextGroupId && g.id === nextGroupId) g.projectIds.push(targetProj.id);
+          }
+          const destKey = nextGroupId || '__ungrouped__';
+          if (!org.projectOrder[destKey]) {
+            org.projectOrder[destKey] = { pinned: [], normal: [] };
+          }
+          org.projectOrder[destKey].normal = [
+            targetProj.id,
+            ...removeFromOrderArray(org.projectOrder[destKey].normal, targetProj.id)
+          ];
+        }
+        targetProj.updatedAt = new Date().toISOString();
+
+        return {
+          buildResult: (saved) => ({
+            ok: true,
+            action: wantArchived ? 'archive' : 'unarchive',
+            id: targetProj.id,
+            archived: wantArchived,
+            groupId: targetProj.groupId || null,
+            project: { ...targetProj, archived: wantArchived },
+            archivedProjectCount: Object.keys(saved.archivedProjects || {}).length,
+            revision: saved.revision
+          })
+        };
+      });
+    }
+
     if (action === 'delete') {
       const cleanId = typeof body.id === 'string' ? body.id.trim() : '';
       const rawRoot = typeof body.rootPath === 'string' ? body.rootPath.trim() : '';
@@ -1701,6 +2001,9 @@ function createSessionOrgCore(options = {}) {
           delete org.projectGroupMap[rid];
           delete org.sessionOrder[rid];
           delete org.collapsedNodes.projects[rid];
+          if (isPlainObject(org.archivedProjects)) {
+            delete org.archivedProjects[rid];
+          }
         }
         for (const g of org.groups) {
           g.projectIds = g.projectIds.filter((pid) => !removeIds.has(pid));
@@ -2056,6 +2359,43 @@ function createSessionOrgCore(options = {}) {
       }
 
       if (targetType === 'project') {
+        if (containerId === '__pinned_projects__' && zone === 'pinned') {
+          const normalizedPinned = rawOrderedIds.map((id) => {
+            const found = findPersistedProject(org, { id });
+            return found ? found.id : id;
+          });
+          const pinnedSet = new Set(org.pins.projects);
+          for (const id of normalizedPinned) {
+            if (!pinnedSet.has(id)) {
+              return {
+                abort: true,
+                result: {
+                  ok: false,
+                  statusCode: 409,
+                  error: 'ZONE_PIN_MISMATCH',
+                  id,
+                  zone,
+                  revision: org.revision,
+                  org: buildOrgSnapshot(org)
+                }
+              };
+            }
+          }
+          if (!org.projectOrder.__pinned_projects__) {
+            org.projectOrder.__pinned_projects__ = { pinned: [], normal: [] };
+          }
+          const dedupedPinned = dedupeStrings(normalizedPinned);
+          org.projectOrder.__pinned_projects__.pinned = dedupedPinned;
+          const remainingPinned = org.pins.projects.filter((id) => !dedupedPinned.includes(id));
+          org.pins.projects = [...dedupedPinned, ...remainingPinned];
+          return {
+            buildResult: (saved) => {
+              containerRevisions.set(containerKey, saved.revision);
+              return { ok: true, revision: saved.revision, org: buildOrgSnapshot(saved) };
+            }
+          };
+        }
+
         let movedCanonicalId = '';
         let toGroupId = containerId === '__ungrouped__' ? null : containerId;
         if (movedProject) {
@@ -2401,7 +2741,7 @@ function createSessionOrgCore(options = {}) {
     if (!forceRefresh && now - dbCache.loadedAt < DB_CACHE_TTL_MS) {
       return dbCache.rows;
     }
-    const rows = readConversationSummariesDb(dbPath);
+    const rows = readConversationSummariesDb(dbPath, { bypassCache: forceRefresh });
     dbCache = { loadedAt: now, rows };
     return rows;
   }
@@ -2428,6 +2768,7 @@ function createSessionOrgCore(options = {}) {
     const pinnedProjects = new Set(persisted.pins.projects);
     const pinnedGroups = new Set(persisted.pins.groups);
     const archivedMap = persisted.archivedSessions || {};
+    const archivedProjectsMap = isPlainObject(persisted.archivedProjects) ? persisted.archivedProjects : {};
     const deletedMap = persisted.deletedSessions || {};
     const deletedProjectsMap = persisted.deletedProjects || {};
     const deletedProjectKeys = new Set();
@@ -2481,7 +2822,11 @@ function createSessionOrgCore(options = {}) {
 
     for (const pp of (persisted.projects || [])) {
       const normPath = normalizeUriToPath(pp.rootPath || pp.uri);
-      const gid = groupByProject.get(pp.id) || pp.groupId || null;
+      const archEntry = archivedProjectsMap[pp.id]
+        || (Array.isArray(pp.aliases) ? pp.aliases.map((a) => archivedProjectsMap[a]).find(Boolean) : null)
+        || null;
+      const isArchived = Boolean(archEntry);
+      const gid = isArchived ? null : (groupByProject.get(pp.id) || pp.groupId || null);
       const entry = {
         id: pp.id,
         aliases: Array.isArray(pp.aliases) ? [...pp.aliases] : [],
@@ -2491,7 +2836,9 @@ function createSessionOrgCore(options = {}) {
         path: normPath || null,
         rootPath: normPath || null,
         groupId: gid,
-        pinned: pinnedProjects.has(pp.id),
+        pinned: isArchived ? false : pinnedProjects.has(pp.id),
+        archived: isArchived,
+        ...(isArchived ? { archivedAt: archEntry.archivedAt, previousGroupId: archEntry.previousGroupId || null } : {}),
         source: pp.source || 'local',
         syncedFromApp: Boolean(pp.syncedFromApp),
         ...(pp.remote ? { remote: pp.remote } : {}),
@@ -2555,10 +2902,14 @@ function createSessionOrgCore(options = {}) {
       }
       if (!resolvedId) return null;
 
-      const resolvedGroupId = groupByProject.get(resolvedId)
-        || (normPath ? groupByWorkspace.get(normPath) : null)
-        || groupId
-        || null;
+      const archEntry = archivedProjectsMap[resolvedId] || null;
+      const isArchived = Boolean(archEntry);
+      const resolvedGroupId = isArchived
+        ? null
+        : (groupByProject.get(resolvedId)
+          || (normPath ? groupByWorkspace.get(normPath) : null)
+          || groupId
+          || null);
 
       const entry = {
         id: resolvedId,
@@ -2567,7 +2918,9 @@ function createSessionOrgCore(options = {}) {
         path: normPath || null,
         rootPath: normPath || null,
         groupId: resolvedGroupId,
-        pinned: pinnedProjects.has(resolvedId),
+        pinned: isArchived ? false : pinnedProjects.has(resolvedId),
+        archived: isArchived,
+        ...(isArchived ? { archivedAt: archEntry.archivedAt, previousGroupId: archEntry.previousGroupId || null } : {}),
         branchName: branchName || null,
         sessionCount: 0,
         lastModifiedTime: lastModifiedTime || null
@@ -2791,7 +3144,7 @@ function createSessionOrgCore(options = {}) {
     }
 
     for (const proj of agg.projects) {
-      if (proj.groupId && groupsById.has(proj.groupId)) {
+      if (!proj.archived && proj.groupId && groupsById.has(proj.groupId)) {
         const g = groupsById.get(proj.groupId);
         if (!g.projectIds.includes(proj.id)) g.projectIds.push(proj.id);
         if (proj.uri && !g.workspaceUris.includes(proj.uri)) g.workspaceUris.push(proj.uri);
@@ -2865,6 +3218,8 @@ function createSessionOrgCore(options = {}) {
       sessionOrder: persisted.sessionOrder,
       worktreeTombstones: persisted.worktreeTombstones || {},
       archivedCount: Object.keys(archivedMap).length,
+      archivedProjects: archivedProjectsMap,
+      archivedProjectCount: Object.keys(archivedProjectsMap).length,
       ...(includeArchived ? { archivedSessions: archivedMap } : {}),
       defaultSessionPath: persisted.defaultSessionPath || path.join(os.homedir(), 'antigravity-workspace')
     };
@@ -2890,6 +3245,8 @@ function createSessionOrgCore(options = {}) {
         sessionOrder: res.sessionOrder,
         worktreeTombstones: res.worktreeTombstones,
         archivedCount: res.archivedCount,
+        archivedProjects: res.archivedProjects || {},
+        archivedProjectCount: res.archivedProjectCount || 0,
         ...(opts?.includeArchived ? { archivedSessions: res.archivedSessions || {} } : {}),
         defaultSessionPath: res.defaultSessionPath
       };
@@ -2931,5 +3288,7 @@ module.exports = {
   buildOrgBusSummary,
   aggregateWorktreeProjects,
   sanitizeEntityIcon,
+  readConversationSummariesDb,
+  clearConversationSummariesDbCache,
   createSessionOrgCore
 };

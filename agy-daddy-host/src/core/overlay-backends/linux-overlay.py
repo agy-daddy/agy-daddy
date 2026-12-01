@@ -238,7 +238,10 @@ class OverlayWindowItem:
                 emit_event({"type": "interaction", "windowId": self.window_id, "eventType": "bubble-click", "bubbleId": bid})
                 return True
         if event.button == 1:
-            emit_event({"type": "interaction", "windowId": self.window_id, "eventType": "pet-click"})
+            if event.type == Gdk.EventType._2BUTTON_PRESS:
+                emit_event({"type": "interaction", "windowId": self.window_id, "eventType": "pet-double-click"})
+            elif event.type == Gdk.EventType.BUTTON_PRESS:
+                emit_event({"type": "interaction", "windowId": self.window_id, "eventType": "pet-click"})
         return True
 
     def on_draw(self, widget, cr):

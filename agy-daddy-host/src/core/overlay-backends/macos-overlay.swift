@@ -352,6 +352,10 @@ final class OverlayCanvasView: NSView {
 
   override var isFlipped: Bool { true }
 
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+    return true
+  }
+
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let ta = trackingArea { removeTrackingArea(ta) }
@@ -364,8 +368,19 @@ final class OverlayCanvasView: NSView {
     isHovered = true
   }
 
+  override func mouseMoved(with event: NSEvent) {
+    let pt = convert(event.locationInWindow, from: nil)
+    let overInteractive = currentPetHitRect.contains(pt) || (!currentBubbleRect.isEmpty && currentBubbleRect.contains(pt))
+    if overInteractive {
+      NSCursor.pointingHand.set()
+    } else {
+      NSCursor.arrow.set()
+    }
+  }
+
   override func mouseExited(with event: NSEvent) {
     isHovered = false
+    NSCursor.arrow.set()
   }
 
   func shouldPauseRoam() -> Bool {

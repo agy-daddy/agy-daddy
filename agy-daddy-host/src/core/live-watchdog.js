@@ -2,7 +2,11 @@
 
 const { spawn } = require('child_process');
 const { isTestMode } = require('./paths');
-const { resolveActiveCdpTarget, inspectAntigravityHostProcess } = require('./cdp');
+const {
+  resolveActiveCdpTarget,
+  inspectAntigravityHostProcess,
+  inspectAntigravityHostProcessAsync
+} = require('./cdp');
 const { isNewerVersion } = require('./health-snapshot');
 const {
   detectInsideAntigravitySession,
@@ -11,8 +15,19 @@ const {
 } = require('./lifecycle');
 
 const DEFAULT_INTERVAL_MS = 2000;
+const STEADY_INTERVAL_MS = 8000;
 const DEFAULT_FRESH_THRESHOLD_SEC = 25;
 const ERROR_LOG_THROTTLE_MS = 30000;
+
+function defaultIsPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function defaultSendSystemNotification(payload = {}, options = {}) {
   const platform = options.platform || process.platform;
@@ -43,7 +58,9 @@ function defaultSendSystemNotification(payload = {}, options = {}) {
 }
 
 function createLiveWatchdog(daemon, options = {}) {
+  const hasExplicitInterval = options.intervalMs !== undefined && options.intervalMs !== null;
   const intervalMs = Math.max(50, Number(options.intervalMs) || DEFAULT_INTERVAL_MS);
+  const steadyIntervalMs = hasExplicitInterval ? intervalMs : Math.max(intervalMs, STEADY_INTERVAL_MS);
   const freshThresholdSec = Number.isFinite(Number(options.freshThresholdSec))
     ? Number(options.freshThresholdSec)
     : DEFAULT_FRESH_THRESHOLD_SEC;
@@ -58,6 +75,8 @@ function createLiveWatchdog(daemon, options = {}) {
 
   const resolveCdpTarget = options.resolveCdpTarget || resolveActiveCdpTarget;
   const inspectHostProcess = options.inspectHostProcess || inspectAntigravityHostProcess;
+  const inspectHostProcessAsync = options.inspectHostProcess || inspectAntigravityHostProcessAsync;
+  const isPidAlive = typeof options.isPidAlive === 'function' ? options.isPidAlive : defaultIsPidAlive;
   const relaunchFn = options.relaunchFn || relaunchAntigravityWithCdp;
   const hasCustomNotifier = typeof (options.sendNotification || options.notifyFn) === 'function';
   const sendNotificationFn = options.sendNotification || options.notifyFn ||
@@ -66,18 +85,44 @@ function createLiveWatchdog(daemon, options = {}) {
   const health = daemon?.health;
   const inspect = () => inspectHostProcess({ platform, env, appPath }) ||
     { running: false, pid: null, hasDebugSwitch: false, elapsedSec: null };
+  const inspectAsync = async () => (await inspectHostProcessAsync({ platform, env, appPath })) ||
+    { running: false, pid: null, hasDebugSwitch: false, elapsedSec: null };
 
   let initialized = false;
   let initialBarePid = null;
   let lastSeenCdpPort = null;
   let lastObservedHostPid = null;
+  let lastObservedHostProc = null;
   const warnedBarePids = new Set();
   const relaunchAttemptedPids = new Set();
   const failedTargets = new Map();
   let busy = false;
   let timer = null;
+  let started = false;
   let stopped = false;
   let backoff = null;
+  let currentIntervalMs = intervalMs;
+
+  function hasActiveSessions() {
+    const sessions = daemon?.injector?.sessions;
+    if (!sessions || typeof sessions.values !== 'function' || sessions.size === 0) return false;
+    for (const s of sessions.values()) {
+      if (s && !s.closed) return true;
+    }
+    return false;
+  }
+
+  function computeNextInterval(tickRes) {
+    if (hasExplicitInterval) return intervalMs;
+    const healthySynced = Boolean(
+      tickRes &&
+      tickRes.action === 'synced' &&
+      (!Array.isArray(tickRes.errors) || tickRes.errors.length === 0) &&
+      hasActiveSessions() &&
+      !health?.fault?.active
+    );
+    return healthySynced ? steadyIntervalMs : intervalMs;
+  }
 
   function init() {
     initialized = true;
@@ -178,11 +223,12 @@ function createLiveWatchdog(daemon, options = {}) {
       }
     }
 
-    if (health && daemon.running && !stopped) {
-      if (injectedCount > 0) health.recordInjectedVersion(health.host.version);
-      updateHealth();
+    if (daemon.running && !stopped) {
+      if (health && injectedCount > 0) health.recordInjectedVersion(health.host.version);
       await daemon.injector.refreshHealthProbes?.(targets);
-      updateHealth();
+      if (health && !syncOpts.skipHealthUpdate) {
+        updateHealth();
+      }
     }
     return { injectedCount, pluginsInjected, errors };
   }
@@ -240,28 +286,65 @@ function createLiveWatchdog(daemon, options = {}) {
       init();
     }
     busy = true;
+    let healthUpdatedThisTick = false;
+    let result = { action: 'idle' };
     try {
-      let hostProc = inspect();
+      let hostProc = null;
       let resolved = null;
-      try {
-        resolved = await resolveCdpTarget({ platform, env, ...daemon?.injector?.cdpOptions, timeoutMs: 1200 });
-      } catch {
-        resolved = { port: null, targets: [] };
-      }
-      if (stopped || !daemon.running) return { action: 'stopped' };
-      observe(hostProc, resolved || { port: null, targets: [] });
-      updateHealth();
+      const knownPort = Number(daemon?.injector?.lastCdpPort || lastSeenCdpPort);
+      const canUseSteadyFastPath = Boolean(
+        hasActiveSessions() &&
+        lastObservedHostPid &&
+        lastObservedHostProc &&
+        isPidAlive(lastObservedHostPid) &&
+        Number.isInteger(knownPort) &&
+        knownPort > 0
+      );
 
-      if (hostProc.running && hostProc.pid && hostProc.pid !== lastObservedHostPid) {
-        const hadPrevHost = lastObservedHostPid !== null;
-        lastObservedHostPid = hostProc.pid;
-        if (hadPrevHost) {
-          await daemon?.handleHostProcessLifecycleChange?.({
-            running: true,
-            pid: hostProc.pid,
-            command: hostProc.command,
-            freshAppStart: true
+      if (canUseSteadyFastPath) {
+        try {
+          const fastResolved = await resolveCdpTarget({
+            platform,
+            env,
+            ...daemon?.injector?.cdpOptions,
+            ports: [knownPort],
+            allowLsof: false,
+            timeoutMs: 1200
           });
+          if (fastResolved?.reachable && Array.isArray(fastResolved.targets) && fastResolved.targets.length > 0) {
+            hostProc = { ...lastObservedHostProc, running: true, pid: lastObservedHostPid };
+            resolved = fastResolved;
+          }
+        } catch {}
+      }
+
+      if (!hostProc) {
+        hostProc = await inspectAsync();
+        try {
+          resolved = await resolveCdpTarget({ platform, env, ...daemon?.injector?.cdpOptions, timeoutMs: 1200 });
+        } catch {
+          resolved = { port: null, targets: [] };
+        }
+      }
+      if (stopped || !daemon.running) {
+        result = { action: 'stopped' };
+        return result;
+      }
+      observe(hostProc, resolved || { port: null, targets: [] });
+
+      if (hostProc.running && hostProc.pid) {
+        lastObservedHostProc = hostProc;
+        if (hostProc.pid !== lastObservedHostPid) {
+          const hadPrevHost = lastObservedHostPid !== null;
+          lastObservedHostPid = hostProc.pid;
+          if (hadPrevHost) {
+            await daemon?.handleHostProcessLifecycleChange?.({
+              running: true,
+              pid: hostProc.pid,
+              command: hostProc.command,
+              freshAppStart: true
+            });
+          }
         }
       }
 
@@ -272,28 +355,33 @@ function createLiveWatchdog(daemon, options = {}) {
         : null;
       if (!upgrade && Array.isArray(resolved?.targets) && resolved.targets.length > 0) {
         initialBarePid = null;
-        const syncRes = await syncTargets(resolved);
-        return { action: 'synced', ...syncRes };
+        const syncRes = await syncTargets(resolved, { skipHealthUpdate: true });
+        result = { action: 'synced', ...syncRes };
+        return result;
       }
 
       if (!hostProc.running) {
         initialBarePid = null;
         lastSeenCdpPort = null;
         lastObservedHostPid = null;
+        lastObservedHostProc = null;
         if (daemon?.injector?.sessions?.size > 0) {
           await daemon.injector.disposeAll().catch(() => {});
           log('ℹ️ 检测到 Antigravity 已退出，已清理旧注入会话，等待重新启动...');
         }
         await daemon?.handleHostProcessLifecycleChange?.({ running: false });
-        return { action: 'idle' };
+        result = { action: 'idle' };
+        return result;
       }
 
       if (hostProc.hasDebugSwitch) {
-        return { action: 'waiting-cdp', pid: hostProc.pid || null };
+        result = { action: 'waiting-cdp', pid: hostProc.pid || null };
+        return result;
       }
 
       if (!hostProc.pid) {
-        return { action: 'idle' };
+        result = { action: 'idle' };
+        return result;
       }
 
       const isExistingOldBare = initialBarePid !== null && hostProc.pid === initialBarePid;
@@ -331,7 +419,10 @@ function createLiveWatchdog(daemon, options = {}) {
       );
 
       if (canAutoRelaunch) {
-        if (backoff?.pid === hostProc.pid && now() < backoff.nextAttemptAt) return { action: 'cooldown' };
+        if (backoff?.pid === hostProc.pid && now() < backoff.nextAttemptAt) {
+          result = { action: 'cooldown' };
+          return result;
+        }
         relaunchAttemptedPids.add(hostProc.pid);
         if (upgrade && priorUpgrade?.outcome !== 'deferred') {
           health.recordUpgrade({ ...upgrade, outcome: 'attempting' });
@@ -341,7 +432,10 @@ function createLiveWatchdog(daemon, options = {}) {
         try {
           const runningAppPath = hostProc.appPath || appPath;
           const spec = await daemon.collectHostLaunchSpec?.(runningAppPath);
-          if (stopped || !daemon.running) return { action: 'stopped' };
+          if (stopped || !daemon.running) {
+            result = { action: 'stopped' };
+            return result;
+          }
           res = await relaunchFn({
             appPath: runningAppPath,
             proxyEnv: spec?.env || {},
@@ -358,20 +452,30 @@ function createLiveWatchdog(daemon, options = {}) {
         }
 
         const originalPid = hostProc.pid;
-        if (stopped || !daemon.running) return { action: 'stopped' };
+        if (stopped || !daemon.running) {
+          result = { action: 'stopped' };
+          return result;
+        }
         if (res?.relaunched) {
-          const next = inspect();
-          if (next.running) hostProc = next;
+          const next = await inspectAsync();
+          if (next.running) {
+            hostProc = next;
+            if (hostProc.pid) {
+              lastObservedHostPid = hostProc.pid;
+              lastObservedHostProc = hostProc;
+            }
+          }
         }
         const relaunchCdp = res?.discovery || (res?.port || res?.targets ? { port: res.port, targets: res.targets } : resolved);
         observe(hostProc, relaunchCdp);
         health?.recordRelaunch(res || { ok: false, reason: 'UNKNOWN' });
-        updateHealth();
 
         if (res?.ok && Array.isArray(res.targets) && res.targets.length > 0) {
           backoff = null;
-          const syncRes = await syncTargets(relaunchCdp, { freshAppStart: true });
+          const syncRes = await syncTargets(relaunchCdp, { freshAppStart: true, skipHealthUpdate: true });
           if (upgrade && !stopped && daemon.running) {
+            updateHealth();
+            healthUpdatedThisTick = true;
             let reason = null;
             if (syncRes.errors.length > 0 || !health.sessions().length) reason = 'INJECTION_ERROR';
             else if (health.fault.code === 'core_anchor_missing') reason = 'CORE_ANCHOR_MISSING';
@@ -381,7 +485,8 @@ function createLiveWatchdog(daemon, options = {}) {
               reason
             });
           }
-          return { action: 'relaunched-and-injected', res, syncRes };
+          result = { action: 'relaunched-and-injected', res, syncRes };
+          return result;
         }
         if (res?.reason === 'COOLDOWN_ACTIVE' || res?.reason === 'HOST_PROCESS_CHANGED' ||
             res?.reason === 'ALREADY_HAS_DEBUG_SWITCH') {
@@ -391,7 +496,8 @@ function createLiveWatchdog(daemon, options = {}) {
           if (upgrade && priorUpgrade?.outcome !== 'deferred') {
             health.recordUpgrade({ ...upgrade, outcome: 'deferred', reason: res.reason });
           }
-          return { action: 'cooldown', res };
+          result = { action: 'cooldown', res };
+          return result;
         }
         backoff = null;
         if (upgrade) {
@@ -400,33 +506,63 @@ function createLiveWatchdog(daemon, options = {}) {
           });
         }
         warn(`⚠️ 自动补参重启未完成 (${res?.reason || 'UNKNOWN'}): ${res?.message || res?.error || ''}`);
-        return { action: 'relaunch-failed', res };
+        result = { action: 'relaunch-failed', res };
+        return result;
       }
 
       warnBareHost(hostProc);
-      return { action: 'bare-warned', pid: hostProc.pid };
+      result = { action: 'bare-warned', pid: hostProc.pid };
+      return result;
     } finally {
       busy = false;
-      updateHealth();
+      if (!healthUpdatedThisTick) {
+        updateHealth();
+      }
+      currentIntervalMs = computeNextInterval(result);
+    }
+  }
+
+  function scheduleNext(delayMs) {
+    if (stopped || !started) return;
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    currentIntervalMs = delayMs;
+    timer = setTimeout(() => {
+      timer = null;
+      if (stopped || !started) return;
+      void tick()
+        .then((res) => {
+          if (!stopped && started) {
+            scheduleNext(computeNextInterval(res));
+          }
+        })
+        .catch((err) => {
+          warn(err?.message || String(err));
+          if (!stopped && started) {
+            scheduleNext(intervalMs);
+          }
+        });
+    }, delayMs);
+    if (typeof timer.unref === 'function') {
+      timer.unref();
     }
   }
 
   function start() {
     stopped = false;
     init();
-    if (timer) return;
-    timer = setInterval(() => {
-      void tick().catch((err) => warn(err?.message || String(err)));
-    }, intervalMs);
-    if (typeof timer.unref === 'function') {
-      timer.unref();
-    }
+    if (started) return;
+    started = true;
+    scheduleNext(intervalMs);
   }
 
   function stop() {
     stopped = true;
+    started = false;
     if (timer) {
-      clearInterval(timer);
+      clearTimeout(timer);
       timer = null;
     }
   }
@@ -442,13 +578,15 @@ function createLiveWatchdog(daemon, options = {}) {
       initialBarePid,
       warnedBarePids: Array.from(warnedBarePids),
       relaunchAttemptedPids: Array.from(relaunchAttemptedPids),
-      running: Boolean(timer) && !stopped
+      running: started && !stopped,
+      currentIntervalMs
     })
   };
 }
 
 module.exports = {
   DEFAULT_INTERVAL_MS,
+  STEADY_INTERVAL_MS,
   DEFAULT_FRESH_THRESHOLD_SEC,
   ERROR_LOG_THROTTLE_MS,
   defaultSendSystemNotification,

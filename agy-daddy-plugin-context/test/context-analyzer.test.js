@@ -491,3 +491,106 @@ test('formatReferenceCost 与 collectSessionGeneratorCalls 正确格式化 USD/C
   assert.equal(deduped.length, 1);
   assert.equal(deduped[0].outputTokens, 50);
 });
+
+test('P0-1: auditAttachments 命中 mtime+size LRU 缓存时不重复 readFileSync，文件变更后自动失效重测', () => {
+  const { clearAttachmentAuditCache } = require('../src/attachment-audit');
+  clearAttachmentAuditCache();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-att-cache-'));
+  const origReadFileSync = fs.readFileSync;
+  let readCount = 0;
+  fs.readFileSync = function patchedRead(p, ...args) {
+    if (String(p).startsWith(tmp)) readCount += 1;
+    return origReadFileSync.call(fs, p, ...args);
+  };
+  try {
+    const filePath = path.join(tmp, 'cached-doc.md');
+    fs.writeFileSync(filePath, 'hello cached attachment content', 'utf8');
+    const media = [{ uri: `file://${filePath}`, mime: 'text/markdown', name: 'cached-doc.md', source: 'user', references: 1 }];
+
+    const r1 = auditAttachments(media);
+    assert.equal(r1.items[0].status, 'measured');
+    assert.equal(r1.items[0].chars, 31);
+    assert.equal(readCount, 1);
+
+    // 未变更再次审计：命中 mtime+size 缓存，readFileSync 次数仍为 1
+    const r2 = auditAttachments(media);
+    assert.equal(r2.items[0].status, 'measured');
+    assert.equal(r2.items[0].chars, 31);
+    assert.equal(readCount, 1);
+
+    // 文件内容变更后自动失效重测
+    fs.writeFileSync(filePath, 'hello cached attachment content — updated with more chars!', 'utf8');
+    const r3 = auditAttachments(media);
+    assert.equal(r3.items[0].status, 'measured');
+    assert.equal(r3.items[0].chars, 58);
+    assert.equal(readCount, 2);
+  } finally {
+    fs.readFileSync = origReadFileSync;
+    clearAttachmentAuditCache();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('P2-1: transcript.jsonl 增量尾部读取仅读取新增字节区间，且 LRU 上限 20 条', () => {
+  const {
+    readTranscriptStepTimestampsCached,
+    transcriptStepTsCache,
+    TRANSCRIPT_TS_CACHE_MAX
+  } = require('../src/node');
+  transcriptStepTsCache.clear();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ts-tail-'));
+  const origReadSync = fs.readSync;
+  const readPositions = [];
+  fs.readSync = function patchedReadSync(fd, buf, offset, length, position) {
+    readPositions.push({ length, position });
+    return origReadSync.call(fs, fd, buf, offset, length, position);
+  };
+  try {
+    const sessDir = path.join(tmp, 'sess-tail-1', '.system_generated', 'logs');
+    fs.mkdirSync(sessDir, { recursive: true });
+    const fp = path.join(sessDir, 'transcript.jsonl');
+    const line0 = `${JSON.stringify({ step_index: 0, created_at: '2026-11-25T10:00:00Z' })}\n`;
+    fs.writeFileSync(fp, line0, 'utf8');
+
+    const m1 = readTranscriptStepTimestampsCached('sess-tail-1', [tmp]);
+    assert.equal(m1.get(0), Date.parse('2026-11-25T10:00:00Z'));
+    assert.equal(readPositions.length, 1);
+    assert.equal(readPositions[0].position, 0);
+
+    // 未变更再次读取：0 次 readSync
+    const m2 = readTranscriptStepTimestampsCached('sess-tail-1', [tmp]);
+    assert.equal(m2, m1);
+    assert.equal(readPositions.length, 1);
+
+    // 追加半行（不完整 JSON）后再补完，增量读取起始偏移为上一次 byteOffset
+    const line1Full = `${JSON.stringify({ step_index: 1, created_at: '2026-11-25T10:05:00Z' })}\n`;
+    const halfA = line1Full.slice(0, 20);
+    const halfB = line1Full.slice(20);
+    fs.appendFileSync(fp, halfA, 'utf8');
+    const m3 = readTranscriptStepTimestampsCached('sess-tail-1', [tmp]);
+    assert.equal(m3.has(1), false);
+    assert.equal(readPositions.length, 2);
+    assert.equal(readPositions[1].position, Buffer.byteLength(line0, 'utf8'));
+
+    fs.appendFileSync(fp, halfB, 'utf8');
+    const m4 = readTranscriptStepTimestampsCached('sess-tail-1', [tmp]);
+    assert.equal(m4.get(1), Date.parse('2026-11-25T10:05:00Z'));
+    assert.equal(readPositions.length, 3);
+    assert.equal(readPositions[2].position, Buffer.byteLength(line0 + halfA, 'utf8'));
+
+    // 验证 LRU 上限为 20 条
+    assert.equal(TRANSCRIPT_TS_CACHE_MAX, 20);
+    for (let i = 0; i < 25; i++) {
+      const cid = `sess-lru-${i}`;
+      const d = path.join(tmp, cid);
+      fs.mkdirSync(d, { recursive: true });
+      fs.writeFileSync(path.join(d, 'transcript.jsonl'), `${JSON.stringify({ step_index: 0, created_at: '2026-11-25T10:00:00Z' })}\n`, 'utf8');
+      readTranscriptStepTimestampsCached(cid, [tmp]);
+    }
+    assert.ok(transcriptStepTsCache.size <= 20, `expected cache size <= 20, got ${transcriptStepTsCache.size}`);
+  } finally {
+    fs.readSync = origReadSync;
+    transcriptStepTsCache.clear();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

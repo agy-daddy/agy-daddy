@@ -1322,6 +1322,11 @@ class LedgerManager {
     this.storage = storage;
     this.fileName = fileName;
     this.corrupted = false;
+    this.revision = 0;
+    this.dirty = false;
+    this._flushTimer = null;
+    this._inflightFlush = null;
+    this._writeOpts = { indent: 0, skipVerify: true };
     this.state = { version: LEDGER_VERSION, updatedAt: null, calls: {} };
     this.stepIndexMap = new Map();
   }
@@ -1343,16 +1348,110 @@ class LedgerManager {
       this.stepIndexMap = new Map();
     }
     this.corrupted = false;
+    this.dirty = false;
+    this.revision += 1;
     return { ok: true, corrupted: false, callsCount: Object.keys(this.state.calls).length };
   }
 
-  recordCalls(incoming = []) {
+  clearPendingFlush() {
+    if (this._flushTimer) {
+      clearTimeout(this._flushTimer);
+      this._flushTimer = null;
+    }
+  }
+
+  scheduleFlush(delayMs = 1500) {
+    const waitMs = Math.max(50, Number(delayMs) || 1500);
+    this.clearPendingFlush();
+    const timer = setTimeout(() => {
+      this._flushTimer = null;
+      void this.flushAsync().catch(() => {});
+    }, waitMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    this._flushTimer = timer;
+  }
+
+  flush() {
+    this.clearPendingFlush();
+    if (this.corrupted) {
+      return { ok: false, flushed: false, error: '账本已损坏，拒绝空覆盖以保护既有历史数据' };
+    }
+    if (!this.dirty) {
+      return { ok: true, flushed: false, totalCalls: Object.keys(this.state.calls).length };
+    }
+    const writeRes = this.storage.writeJson(this.fileName, this.state, this._writeOpts);
+    if (writeRes && writeRes.ok === false) {
+      return { ok: false, flushed: false, error: writeRes.error || '写入账本失败' };
+    }
+    this.dirty = false;
+    return { ok: true, flushed: true, totalCalls: Object.keys(this.state.calls).length };
+  }
+
+  async flushAsync() {
+    this.clearPendingFlush();
+    if (this.corrupted) {
+      return { ok: false, flushed: false, error: '账本已损坏，拒绝空覆盖以保护既有历史数据' };
+    }
+    if (this._inflightFlush) {
+      try { await this._inflightFlush; } catch {}
+      if (!this.dirty) {
+        return { ok: true, flushed: false, totalCalls: Object.keys(this.state.calls).length };
+      }
+    }
+    if (!this.dirty) {
+      return { ok: true, flushed: false, totalCalls: Object.keys(this.state.calls).length };
+    }
+    if (typeof this.storage?.writeJsonAsync === 'function') {
+      const targetRev = this.revision;
+      const run = (async () => {
+        const writeRes = await this.storage.writeJsonAsync(this.fileName, this.state, this._writeOpts);
+        if (writeRes && writeRes.ok === false) {
+          return { ok: false, flushed: false, error: writeRes.error || '写入账本失败' };
+        }
+        if (this.revision === targetRev) {
+          this.dirty = false;
+        }
+        return { ok: true, flushed: true, totalCalls: Object.keys(this.state.calls).length };
+      })();
+      this._inflightFlush = run;
+      try {
+        return await run;
+      } finally {
+        if (this._inflightFlush === run) this._inflightFlush = null;
+      }
+    }
+    return this.flush();
+  }
+
+  recordCalls(incoming = [], options = {}) {
     if (this.corrupted) {
       return { ok: false, changed: false, error: '账本已损坏，拒绝空覆盖以保护既有历史数据' };
     }
     const list = Array.isArray(incoming) ? incoming : [];
+    const deferPersist = Boolean(options && options.deferPersist);
+    const debounceMs = Number(options && options.debounceMs) || 0;
     let added = 0;
     let updated = 0;
+
+    if (deferPersist || debounceMs > 0) {
+      for (const c of list) {
+        const res = applyCallToLedgerMap(this.state.calls, this.stepIndexMap, c);
+        added += res.added;
+        updated += res.updated;
+      }
+      if (added === 0 && updated === 0) {
+        return { ok: true, changed: false, added: 0, updated: 0, totalCalls: Object.keys(this.state.calls).length };
+      }
+      this.state.version = this.state.version || LEDGER_VERSION;
+      this.state.updatedAt = new Date().toISOString();
+      this.revision += 1;
+      this.dirty = true;
+      if (debounceMs > 0) {
+        this.scheduleFlush(debounceMs);
+      }
+      return { ok: true, changed: true, added, updated, totalCalls: Object.keys(this.state.calls).length, deferred: true };
+    }
+
     const nextCalls = { ...this.state.calls };
     const nextStepMap = cloneStepIndexMap(this.stepIndexMap);
 
@@ -1371,12 +1470,15 @@ class LedgerManager {
       updatedAt: new Date().toISOString(),
       calls: nextCalls
     };
-    const writeRes = this.storage.writeJson(this.fileName, nextState);
+    this.clearPendingFlush();
+    const writeRes = this.storage.writeJson(this.fileName, nextState, this._writeOpts);
     if (!writeRes.ok) {
       return { ok: false, changed: false, error: writeRes.error || '写入账本失败' };
     }
     this.state = nextState;
     this.stepIndexMap = nextStepMap;
+    this.revision += 1;
+    this.dirty = false;
     return { ok: true, changed: true, added, updated, totalCalls: Object.keys(nextCalls).length };
   }
 
@@ -1396,12 +1498,15 @@ class LedgerManager {
       updatedAt: new Date().toISOString(),
       calls: nextCalls
     };
-    const writeRes = this.storage.writeJson(this.fileName, nextState);
+    this.clearPendingFlush();
+    const writeRes = this.storage.writeJson(this.fileName, nextState, this._writeOpts);
     if (!writeRes.ok) {
       return { ok: false, changed: false, error: writeRes.error || '写入账本失败' };
     }
     this.state = nextState;
     this.stepIndexMap = nextStepMap;
+    this.revision += 1;
+    this.dirty = false;
     return { ok: true, changed: true, totalCalls: Object.keys(nextCalls).length, version: targetVersion };
   }
 

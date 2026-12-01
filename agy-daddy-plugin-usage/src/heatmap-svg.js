@@ -29,7 +29,107 @@ const HEATMAP_STYLES_CSS = `
   display: inline-flex;
   flex-wrap: wrap;
   width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
   gap: 2px;
+}
+
+#agy-usage-panel .ag-usage-toolbar {
+  align-items: flex-start;
+  gap: 8px;
+}
+
+#agy-usage-panel .ag-usage-toolbar > .ag-channels-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#agy-usage-panel .ag-usage-toolbar > .ag-btn {
+  flex-shrink: 0;
+}
+
+#agy-usage-panel .ag-kpi-cell {
+  min-width: 0;
+}
+
+#agy-usage-panel .ag-kpi-value {
+  overflow-wrap: anywhere;
+}
+
+#agy-usage-panel .ag-usage-period-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+#agy-usage-panel .ag-usage-period-grid .ag-panel-mini-cell {
+  min-width: 0;
+  overflow: hidden;
+}
+
+#agy-usage-panel .ag-usage-period-grid .ag-panel-mini-cell > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#agy-usage-panel .ag-usage-roi-banner {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border-radius: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.45;
+}
+
+#agy-usage-panel .ag-usage-roi-main,
+#agy-usage-panel .ag-usage-roi-note {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#agy-usage-panel .ag-usage-roi-note {
+  color: var(--ag-text-muted);
+}
+
+#agy-usage-panel .ag-usage-wrap-chip {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 5px 10px;
+  border-radius: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.45;
+}
+
+#agy-usage-panel .ag-usage-model-meta {
+  gap: 8px;
+  min-width: 0;
+}
+
+#agy-usage-panel .ag-usage-model-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#agy-usage-panel .ag-usage-model-stat {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 `.trim();
 

@@ -145,6 +145,33 @@ async function activate(host, options = {}) {
   let latestSnapshot = null;
   let backoffState = null;
   let inflightRefresh = null;
+  let lastPersistedSnapshotSig = '';
+
+  function buildQuotaPersistSignature(snapshot) {
+    if (!snapshot || typeof snapshot !== 'object') return '';
+    try {
+      return JSON.stringify(snapshot, (key, value) => (
+        key === 'updatedAt' || key === 'countdownMs' || key === 'countdownText'
+          ? undefined
+          : value
+      ));
+    } catch {
+      return '';
+    }
+  }
+
+  async function persistSnapshotIfChanged(snapshot) {
+    if (disposed) return false;
+    const sig = buildQuotaPersistSignature(snapshot);
+    if (sig && sig === lastPersistedSnapshotSig) return false;
+    lastPersistedSnapshotSig = sig;
+    if (typeof host.storage?.writeJsonAsync === 'function') {
+      await host.storage.writeJsonAsync(STORAGE_SNAPSHOT_FILE, snapshot);
+    } else if (typeof host.storage?.writeJson === 'function') {
+      host.storage.writeJson(STORAGE_SNAPSHOT_FILE, snapshot);
+    }
+    return true;
+  }
 
   function loadSettings() {
     const saved = (typeof host.settings?.get === 'function' ? host.settings.get() : null) || {};
@@ -154,9 +181,9 @@ async function activate(host, options = {}) {
   let currentSettings = loadSettings();
 
   function persistSnapshot(snapshot) {
-    if (disposed) return;
-    try { host.storage?.writeJson?.(STORAGE_SNAPSHOT_FILE, snapshot); } catch {}
+    if (disposed) return Promise.resolve(false);
     try { host.state?.set?.(STATE_KEY, snapshot); } catch {}
+    return persistSnapshotIfChanged(snapshot).catch(() => false);
   }
 
   function buildBackoffSnapshot(nowMs) {
@@ -319,7 +346,7 @@ async function activate(host, options = {}) {
       snapshot.backoff = null;
       backoffState = null;
       latestSnapshot = snapshot;
-      persistSnapshot(snapshot);
+      await persistSnapshot(snapshot);
       return snapshot;
     })();
 

@@ -185,12 +185,14 @@ test('Phase 3 Full Matrix: 全 9 官方仓全员 Isolated 拓扑启动 + 全托�
     assert.ok(usageSum.callsCount >= 1);
     assert.equal(usageSum.totalTokens, 10300);
 
+    const quotaSvc = daemon.bus.getServiceProxy('quota');
+    await quotaSvc.getSnapshot();
+
     // 通过底座全托管设置将 usage 切到 5x 并联动 quota
     const usageUpd = await daemon.updatePluginSettings('agy-daddy.usage', { ultraSubTier: '5x' });
     assert.equal(usageUpd.ok, true);
     assert.equal(usageUpd.values.ultraSubTier, '5x');
 
-    const quotaSvc = daemon.bus.getServiceProxy('quota');
     const quotaSnap = await quotaSvc.refresh();
     assert.equal(quotaSnap.ultraSubTier, '5x');
     assert.equal(quotaSnap.quotaMultiplier, 5);

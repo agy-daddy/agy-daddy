@@ -79,8 +79,11 @@ class FourRealmBus {
     }
   }
 
-  emitEvent(pluginId, topic, payload = null) {
-    const cleanPayload = payload === undefined ? null : ensureJsonSerializable(payload, `event:${topic}`);
+  emitEvent(pluginId, topic, payload = null, options = {}) {
+    const trusted = options && options.trustedClone === true;
+    const cleanPayload = payload === undefined
+      ? null
+      : (trusted ? payload : ensureJsonSerializable(payload, `event:${topic}`));
     const meta = { topic, publisher: pluginId };
     const listeners = this.eventListeners.get(topic);
     let delivered = 0;
@@ -98,9 +101,19 @@ class FourRealmBus {
     return delivered;
   }
 
-  setState(pluginId, key, value) {
-    const cleanValue = value === undefined ? null : ensureJsonSerializable(value, `state:${key}`);
+  setState(pluginId, key, value, options = {}) {
+    const trusted = options && options.trustedClone === true;
+    const cleanValue = value === undefined
+      ? null
+      : (trusted ? value : ensureJsonSerializable(value, `state:${key}`));
     const prev = this.stateStore.get(key);
+    if (options && options.dedupe === true && prev) {
+      try {
+        if (JSON.stringify(prev.value) === JSON.stringify(cleanValue)) {
+          return prev;
+        }
+      } catch {}
+    }
     const next = {
       key,
       value: cleanValue,
@@ -200,8 +213,17 @@ class FourRealmBus {
       throw new Error(`SERVICE_UNAVAILABLE: ${serviceName}`);
     }
 
+    const trustedArgs = options && options.trustedClone === true;
+    const trustedResult = Boolean(options && (
+      options.trustedResult === true ||
+      (options.trustedClone === true && options.validateResult !== true)
+    ));
     const cleanArgs = Array.isArray(args)
-      ? args.map((a, idx) => (a === undefined ? null : ensureJsonSerializable(a, `${serviceName}.${method}[${idx}]`)))
+      ? args.map((a, idx) => (
+          a === undefined
+            ? null
+            : (trustedArgs ? a : ensureJsonSerializable(a, `${serviceName}.${method}[${idx}]`))
+        ))
       : [];
     const callerRealm = options.callerRealm || record.realm;
     const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : this.defaultTimeoutMs;
@@ -228,7 +250,9 @@ class FourRealmBus {
           timer = setTimeout(() => reject(new Error(`SERVICE_TIMEOUT: ${serviceName}.${method} (${timeoutMs}ms)`)), timeoutMs);
         })
       ]);
-      const cleanResult = result === undefined ? null : ensureJsonSerializable(result, `${serviceName}.${method}:result`);
+      const cleanResult = result === undefined
+        ? null
+        : (trustedResult ? result : ensureJsonSerializable(result, `${serviceName}.${method}:result`));
       return { ok: true, unavailable: false, value: cleanResult };
     } catch (err) {
       if (optional && /SERVICE_TIMEOUT|SERVICE_UNAVAILABLE/.test(String(err?.message || ''))) {

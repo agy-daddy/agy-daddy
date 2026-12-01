@@ -16,7 +16,14 @@ const {
 } = require('./theme-pack-sandbox');
 
 let activeHost = null;
+let activeDebugHooks = null;
 let disposers = [];
+
+const POLL_TRAJECTORIES_INTERVAL_MS = 2000;
+const POLL_TAIL_ACTIVE_INTERVAL_MS = 500;
+const POLL_TAIL_IDLE_INTERVAL_MS = 2000;
+const MAX_TAIL_STEPS = 4;
+const STEP_CACHE_MAX_SESSIONS = 64;
 
 function getCustomThemesDir(host) {
   if (host.storage?.dir) {
@@ -88,8 +95,21 @@ function normalizeSettings(raw = {}) {
   };
 }
 
-async function activate(host) {
+async function activate(host, options = {}) {
   activeHost = host;
+  const trajectoriesIntervalMs = Number.isFinite(Number(options?.trajectoriesIntervalMs)) && Number(options.trajectoriesIntervalMs) > 0
+    ? Number(options.trajectoriesIntervalMs)
+    : POLL_TRAJECTORIES_INTERVAL_MS;
+  const tailActiveIntervalMs = Number.isFinite(Number(options?.tailActiveIntervalMs)) && Number(options.tailActiveIntervalMs) > 0
+    ? Number(options.tailActiveIntervalMs)
+    : POLL_TAIL_ACTIVE_INTERVAL_MS;
+  const tailIdleIntervalMs = Number.isFinite(Number(options?.tailIdleIntervalMs)) && Number(options.tailIdleIntervalMs) > 0
+    ? Number(options.tailIdleIntervalMs)
+    : POLL_TAIL_IDLE_INTERVAL_MS;
+  const maxCachedSessions = Number.isInteger(options?.maxCachedSessions) && options.maxCachedSessions > 0
+    ? options.maxCachedSessions
+    : STEP_CACHE_MAX_SESSIONS;
+
   const customThemesDir = getCustomThemesDir(host);
   const smoother = createSpeedSmoother(0.35);
   const tpsEstimator = new TailStepTpsEstimator(3000);
@@ -119,6 +139,68 @@ async function activate(host) {
   let selectedDesktopBubbleId = null;
   let pollTimer = null;
   let tailTimer = null;
+  let tailTimerDelayMs = tailActiveIntervalMs;
+  let disposed = false;
+  let pollTrajectoriesInFlight = false;
+  let pollTailStepsInFlight = false;
+  let syncOutputsCount = 0;
+
+  function getStepCacheEntry(cid) {
+    const entry = stepCacheBySession.get(cid);
+    if (!entry) return undefined;
+    stepCacheBySession.delete(cid);
+    stepCacheBySession.set(cid, entry);
+    return entry;
+  }
+
+  function setStepCacheEntry(cid, entry) {
+    if (stepCacheBySession.has(cid)) {
+      stepCacheBySession.delete(cid);
+    }
+    stepCacheBySession.set(cid, entry);
+    while (stepCacheBySession.size > maxCachedSessions) {
+      const oldestKey = stepCacheBySession.keys().next().value;
+      if (oldestKey === undefined) break;
+      stepCacheBySession.delete(oldestKey);
+      tpsEstimator.clear(oldestKey);
+    }
+  }
+
+  function pruneSessionCaches(activeSummaries) {
+    if (!activeSummaries || typeof activeSummaries !== 'object') return;
+    const activeIds = new Set(Object.keys(activeSummaries));
+    for (const cid of stepCacheBySession.keys()) {
+      if (!activeIds.has(cid)) {
+        stepCacheBySession.delete(cid);
+        tpsEstimator.clear(cid);
+      }
+    }
+    for (const cid of lastAckedStepBySession.keys()) {
+      if (!activeIds.has(cid)) {
+        lastAckedStepBySession.delete(cid);
+      }
+    }
+    for (const cid of lastErrorBySession.keys()) {
+      if (!activeIds.has(cid)) {
+        lastErrorBySession.delete(cid);
+      }
+    }
+    for (const bid of ackedBubbleIds) {
+      const sep = bid.indexOf(':');
+      if (sep > 0) {
+        const cid = bid.slice(0, sep);
+        if (!activeIds.has(cid)) {
+          ackedBubbleIds.delete(bid);
+        }
+      }
+    }
+    while (stepCacheBySession.size > maxCachedSessions) {
+      const oldestKey = stepCacheBySession.keys().next().value;
+      if (oldestKey === undefined) break;
+      stepCacheBySession.delete(oldestKey);
+      tpsEstimator.clear(oldestKey);
+    }
+  }
 
   const savedPersisted = host.storage?.readJson?.('pet-ui.json', {})?.data || {};
   let webAnchor = savedPersisted.webAnchor && typeof savedPersisted.webAnchor === 'object'
@@ -178,7 +260,7 @@ async function activate(host) {
       const orgInfo = resolveSessionOrgInfo(sessionObj, sessionOrgState);
       const statusStr = String(summary?.status || '');
       const isRunning = /RUNNING/i.test(statusStr);
-      const cached = stepCacheBySession.get(cid);
+      const cached = getStepCacheEntry(cid);
       const readRec = readStateSnapshot?.[cid];
       const readStepCount = Number(readRec?.readStepCount || 0);
 
@@ -191,10 +273,13 @@ async function activate(host) {
         orgInfo
       });
 
-      if (cached && Array.isArray(cached.steps)) {
-        const startIdx = Math.max(0, cached.steps.length - 4);
+      if (cached && Array.isArray(cached.steps) && cached.steps.length > 0) {
+        const tailOffset = Number.isInteger(cached.tailOffset) ? cached.tailOffset : 0;
+        const startIdx = Math.max(0, cached.steps.length - MAX_TAIL_STEPS);
         for (let i = cached.steps.length - 1; i >= startIdx; i--) {
-          const item = classifyStepAttention(cached.steps[i], i, {
+          const stepObj = cached.steps[i];
+          const absStepIdx = Number.isInteger(stepObj?.stepIndex) ? stepObj.stepIndex : (tailOffset + i);
+          const item = classifyStepAttention(stepObj, absStepIdx, {
             cascadeId: cid,
             sessionTitle: sessionObj.sessionTitle,
             ...orgInfo
@@ -205,9 +290,9 @@ async function activate(host) {
               pendingApprovals.push(item);
             }
           } else if (item.kind === 'reply') {
-            const totalSteps = Number(summary?.stepCount || cached.steps.length);
+            const totalSteps = Number(summary?.stepCount || cached.stepCount || (tailOffset + cached.steps.length));
             const lastAckStep = lastAckedStepBySession.get(cid) || 0;
-            if (!isRunning && totalSteps > readStepCount && i > lastAckStep && !ackedBubbleIds.has(item.id)) {
+            if (!isRunning && totalSteps > readStepCount && absStepIdx > lastAckStep && !ackedBubbleIds.has(item.id)) {
               unreadReplies.push(item);
             }
             break;
@@ -339,6 +424,7 @@ async function activate(host) {
   }
 
   async function syncOutputs(force = false) {
+    syncOutputsCount += 1;
     const { state: petState, theme } = buildPetState();
     const signature = JSON.stringify({
       ...petState,
@@ -372,6 +458,7 @@ async function activate(host) {
         overlayHandle.onInteraction((ev) => {
           void handleInteractionEvent({
             action: ev.type,
+            source: 'desktop',
             bubbleId: ev.bubbleId,
             itemId: ev.itemId,
             bounds: ev.bounds
@@ -432,10 +519,18 @@ async function activate(host) {
 
   async function handleInteractionEvent(payload = {}) {
     const action = String(payload.action || '');
+    const source = String(payload.source || 'desktop');
     if (action === 'position-changed' && payload.bounds) {
       desktopBounds = { ...desktopBounds, ...payload.bounds };
       persistUiPrefs();
       return { ok: true };
+    }
+    if (action === 'pet-click') {
+      host.events?.emit?.('pet:focus-window@1', { source });
+      if (source !== 'web') {
+        await host.commands?.execute?.('host.focusWindow', []).catch(() => null);
+      }
+      return { ok: true, action: 'pet-click', focused: source !== 'web' };
     }
     if (action === 'update-web-anchor' && payload.webAnchor) {
       webAnchor = {
@@ -466,6 +561,7 @@ async function activate(host) {
     }
     if (action === 'ack-bubble' || action === 'bubble-dismiss' || action === 'bubble-click') {
       const bid = String(payload.bubbleId || '');
+      let matchedBubble = null;
       if (bid) {
         const { state: curState } = buildPetState();
         const attn = curState.attention;
@@ -475,6 +571,7 @@ async function activate(host) {
           attn.unreadReplies
         );
         const curIdx = queue.findIndex((item) => item.id === bid);
+        matchedBubble = curIdx >= 0 ? queue[curIdx] : null;
         const remaining = queue.filter((item) => item.id !== bid);
         if (remaining.length > 0) {
           const nextIdx = curIdx >= 0 ? Math.min(curIdx, remaining.length - 1) : 0;
@@ -495,16 +592,29 @@ async function activate(host) {
           }
         }
       }
-      if (action === 'bubble-click' && payload.cascadeId) {
-        host.events?.emit?.('pet:focus-session@1', { cascadeId: String(payload.cascadeId), bubbleId: bid });
-      } else if (action === 'bubble-click' && bid.includes(':')) {
-        host.events?.emit?.('pet:focus-session@1', { cascadeId: bid.split(':')[0], bubbleId: bid });
+      if (action === 'bubble-click') {
+        const targetCascadeId = String(
+          payload.cascadeId || matchedBubble?.cascadeId || (bid.includes(':') ? bid.split(':')[0] : '')
+        ).trim();
+        if (targetCascadeId) {
+          host.events?.emit?.('pet:focus-session@1', { cascadeId: targetCascadeId, bubbleId: bid });
+        }
+        if (source !== 'web') {
+          if (targetCascadeId) {
+            await host.commands?.execute?.('host.openSession', [targetCascadeId]).catch(() => null);
+          } else {
+            await host.commands?.execute?.('host.focusWindow', []).catch(() => null);
+          }
+        }
       }
       await syncOutputs(true);
       return { ok: true };
     }
     if (action === 'pet-double-click' || (action === 'menu-click' && payload.itemId === 'open-settings')) {
       host.events?.emit?.('pet:open-settings@1', { pluginId: host.pluginId });
+      if (source !== 'web') {
+        await host.commands?.execute?.('host.openPluginSettings', [{ tab: 'plugins', pluginId: host.pluginId }]).catch(() => null);
+      }
       return { ok: true };
     }
     if (action === 'menu-click' && payload.itemId === 'hide-desktop') {
@@ -518,50 +628,166 @@ async function activate(host) {
     return { ok: true };
   }
 
+  function computeTailPollInterval() {
+    const settings = normalizeSettings(host.settings?.get?.() || {});
+    if (!settings.enabled || (!settings.desktopVisible && !settings.webVisible)) {
+      return tailIdleIntervalMs;
+    }
+    const focusId = getCurrentFocusSessionId();
+    for (const [cid, summary] of Object.entries(trajectorySummaries)) {
+      const isRunning = /RUNNING/i.test(String(summary?.status || ''));
+      if (!isRunning) continue;
+      const watched = isSessionWatched(
+        {
+          cascadeId: cid,
+          workspaceUri: summary?.workspaces?.[0]?.workspaceFolderAbsoluteUri || summary?.workspaceUri || '',
+          isSubagent: Boolean(summary?.isSubagent)
+        },
+        settings,
+        sessionOrgState,
+        focusId
+      );
+      if (watched) return tailActiveIntervalMs;
+    }
+    return tailIdleIntervalMs;
+  }
+
+  function hasWatchedSessionNeedingTailPoll() {
+    const settings = normalizeSettings(host.settings?.get?.() || {});
+    if (!settings.enabled || (!settings.desktopVisible && !settings.webVisible)) return false;
+    const focusId = getCurrentFocusSessionId();
+    for (const [cid, summary] of Object.entries(trajectorySummaries)) {
+      const watched = isSessionWatched(
+        {
+          cascadeId: cid,
+          workspaceUri: summary?.workspaces?.[0]?.workspaceFolderAbsoluteUri || summary?.workspaceUri || '',
+          isSubagent: Boolean(summary?.isSubagent)
+        },
+        settings,
+        sessionOrgState,
+        focusId
+      );
+      if (!watched) continue;
+      const isRunning = /RUNNING/i.test(String(summary?.status || ''));
+      const totalSteps = Number(summary?.stepCount || 0);
+      const cached = stepCacheBySession.get(cid);
+      if (isRunning || !cached || cached.stepCount !== totalSteps) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function scheduleTrajectoryPoll(delayMs = trajectoriesIntervalMs) {
+    if (disposed) return;
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+    pollTimer = setTimeout(async () => {
+      pollTimer = null;
+      await pollTrajectories();
+      scheduleTrajectoryPoll(trajectoriesIntervalMs);
+    }, delayMs);
+    if (typeof pollTimer.unref === 'function') pollTimer.unref();
+  }
+
+  function scheduleTailPoll(delayMs, expedite = false) {
+    if (disposed || pollTailStepsInFlight) return;
+    if (tailTimer) {
+      if (!expedite || delayMs >= tailTimerDelayMs) return;
+      clearTimeout(tailTimer);
+      tailTimer = null;
+    }
+    tailTimerDelayMs = delayMs;
+    tailTimer = setTimeout(async () => {
+      tailTimer = null;
+      const nextDelay = await pollTailSteps();
+      scheduleTailPoll(nextDelay ?? computeTailPollInterval());
+    }, delayMs);
+    if (typeof tailTimer.unref === 'function') tailTimer.unref();
+  }
+
   async function pollTrajectories() {
+    if (disposed || pollTrajectoriesInFlight) return;
     const settings = normalizeSettings(host.settings?.get?.() || {});
     if (!settings.enabled || (!settings.desktopVisible && !settings.webVisible)) return;
+    pollTrajectoriesInFlight = true;
     try {
       const resp = await host.rpc.call('GetAllCascadeTrajectories', {
         metadata: { ideName: 'antigravity', extensionName: 'antigravity' }
       });
+      if (disposed) return;
       if (resp && typeof resp.trajectorySummaries === 'object') {
         trajectorySummaries = resp.trajectorySummaries;
+        pruneSessionCaches(trajectorySummaries);
       }
       await syncOutputs(false);
+      if (!disposed && hasWatchedSessionNeedingTailPoll()) {
+        scheduleTailPoll(tailActiveIntervalMs, true);
+      }
     } catch {}
+    finally {
+      pollTrajectoriesInFlight = false;
+    }
   }
 
   async function pollTailSteps() {
+    if (disposed || pollTailStepsInFlight) return computeTailPollInterval();
     const settings = normalizeSettings(host.settings?.get?.() || {});
-    if (!settings.enabled || (!settings.desktopVisible && !settings.webVisible)) return;
-    const focusId = getCurrentFocusSessionId();
-    for (const [cid, summary] of Object.entries(trajectorySummaries)) {
-      const isRunning = /RUNNING/i.test(String(summary?.status || ''));
-      const totalSteps = Number(summary?.stepCount || 0);
-      const cached = stepCacheBySession.get(cid);
-      const needsRefresh = isRunning || !cached || cached.stepCount !== totalSteps;
-      if (!needsRefresh) continue;
-      if (!isSessionWatched({ cascadeId: cid, workspaceUri: summary?.workspaces?.[0]?.workspaceFolderAbsoluteUri }, settings, sessionOrgState, focusId)) {
-        continue;
-      }
-      try {
-        const startOffset = Math.max(0, totalSteps - 2);
-        const res = await host.rpc.call('GetCascadeTrajectorySteps', {
-          cascadeId: cid,
-          stepOffset: startOffset
-        });
-        const steps = Array.isArray(res?.steps) ? res.steps : [];
-        const tailText = steps.map((s) => s?.plannerResponse?.response || s?.plannerResponse?.thinking || '').join('\n');
-        const liveTps = tpsEstimator.sample(cid, isRunning, tailText);
-        const fullArr = cached?.steps ? [...cached.steps] : [];
-        for (let i = 0; i < steps.length; i++) {
-          fullArr[startOffset + i] = steps[i];
-        }
-        stepCacheBySession.set(cid, { stepCount: totalSteps, steps: fullArr, liveTps });
-      } catch {}
+    if (!settings.enabled || (!settings.desktopVisible && !settings.webVisible)) {
+      return tailIdleIntervalMs;
     }
-    await syncOutputs(false);
+    pollTailStepsInFlight = true;
+    let anyRefreshed = false;
+    let anyWatchedRunning = false;
+    try {
+      const focusId = getCurrentFocusSessionId();
+      for (const [cid, summary] of Object.entries(trajectorySummaries)) {
+        if (disposed) break;
+        const isRunning = /RUNNING/i.test(String(summary?.status || ''));
+        const watched = isSessionWatched(
+          {
+            cascadeId: cid,
+            workspaceUri: summary?.workspaces?.[0]?.workspaceFolderAbsoluteUri || summary?.workspaceUri || '',
+            isSubagent: Boolean(summary?.isSubagent)
+          },
+          settings,
+          sessionOrgState,
+          focusId
+        );
+        if (!watched) continue;
+        if (isRunning) anyWatchedRunning = true;
+
+        const totalSteps = Number(summary?.stepCount || 0);
+        const cached = stepCacheBySession.get(cid);
+        const needsRefresh = isRunning || !cached || cached.stepCount !== totalSteps;
+        if (!needsRefresh) continue;
+
+        try {
+          const startOffset = Math.max(0, totalSteps - 2);
+          const res = await host.rpc.call('GetCascadeTrajectorySteps', {
+            cascadeId: cid,
+            stepOffset: startOffset
+          });
+          if (disposed) break;
+          const steps = Array.isArray(res?.steps) ? res.steps : [];
+          const tailText = steps.map((s) => s?.plannerResponse?.response || s?.plannerResponse?.thinking || '').join('\n');
+          const liveTps = tpsEstimator.sample(cid, isRunning, tailText);
+          const trimStart = Math.max(0, steps.length - MAX_TAIL_STEPS);
+          const tailSteps = trimStart > 0 ? steps.slice(trimStart) : steps;
+          const tailOffset = startOffset + trimStart;
+          setStepCacheEntry(cid, { stepCount: totalSteps, tailOffset, steps: tailSteps, liveTps });
+          anyRefreshed = true;
+        } catch {}
+      }
+      if (!disposed && anyRefreshed) {
+        await syncOutputs(false);
+      }
+    } finally {
+      pollTailStepsInFlight = false;
+    }
+    return anyWatchedRunning ? tailActiveIntervalMs : tailIdleIntervalMs;
   }
 
   try {
@@ -766,19 +992,39 @@ async function activate(host) {
     }
   } catch {}
 
-  pollTimer = setInterval(() => { void pollTrajectories(); }, 2000);
-  if (typeof pollTimer.unref === 'function') pollTimer.unref();
-  tailTimer = setInterval(() => { void pollTailSteps(); }, 500);
-  if (typeof tailTimer.unref === 'function') tailTimer.unref();
+  activeDebugHooks = {
+    pollTrajectories,
+    pollTailSteps,
+    stepCacheBySession,
+    lastAckedStepBySession,
+    lastErrorBySession,
+    ackedBubbleIds,
+    getTailTimerDelayMs: () => tailTimerDelayMs,
+    getSyncOutputsCount: () => syncOutputsCount,
+    isPollTrajectoriesInFlight: () => pollTrajectoriesInFlight,
+    isPollTailStepsInFlight: () => pollTailStepsInFlight
+  };
+
+  scheduleTrajectoryPoll(trajectoriesIntervalMs);
+  scheduleTailPoll(tailActiveIntervalMs);
   disposers.push(
-    () => { if (pollTimer) clearInterval(pollTimer); pollTimer = null; },
-    () => { if (tailTimer) clearInterval(tailTimer); tailTimer = null; }
+    () => {
+      disposed = true;
+      if (pollTimer) clearTimeout(pollTimer);
+      pollTimer = null;
+    },
+    () => {
+      disposed = true;
+      if (tailTimer) clearTimeout(tailTimer);
+      tailTimer = null;
+    }
   );
 
   await syncOutputs(true);
 }
 
 async function deactivate() {
+  activeDebugHooks = null;
   for (const fn of disposers.splice(0).reverse()) {
     try {
       if (typeof fn === 'function') await fn();
@@ -798,5 +1044,6 @@ module.exports = {
   deactivate,
   normalizeSettings,
   displayModeToFlags,
-  flagsToDisplayMode
+  flagsToDisplayMode,
+  _getTestHooks: () => activeDebugHooks
 };

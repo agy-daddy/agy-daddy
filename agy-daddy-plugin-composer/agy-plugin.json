@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "agy-daddy.composer",
   "publisher": "agy-daddy",
-  "version": "1.1.7",
+  "version": "1.1.8",
   "license": "MIT",
   "displayName": {
     "zh-CN": "输入框增强",
@@ -45,7 +45,8 @@
       "composer.quickActions"
     ],
     "events": [
-      "composer:high-risk-detected@1"
+      "composer:high-risk-detected@1",
+      "composer:command@1"
     ]
   },
   "consumes": {

@@ -705,7 +705,15 @@
       actionBusyId: null,
       manageError: '',
       manageToast: null,
+      manageToastAutoTimer: null,
+      manageToastAutoSig: '',
       hostRestartNotice: null,
+      hostRestartDismissed: false,
+      dismissedNotificationToasts: new Set(),
+      viewScrollPositions: new Map(),
+      activeScrollViewKey: null,
+      restoringScroll: false,
+      pendingScrollRaf: null,
       proxyFallback: null,
       managePlugins: [],
       manageCatalog: [],
@@ -1078,7 +1086,14 @@
         if (overflowMenuEl && !overflowMenuEl.hidden) {
           toggleOverflowMenu(false);
         }
-        toggleSettingsPanel();
+        if (state.settingsMode === 'native' && !nativeState.dialogEl?.isConnected) {
+          teardownNativeSettingsMount();
+        }
+        if (state.settingsMode === 'closed' || !isSettingsOnHostHome()) {
+          void openSettings({ tab: 'plugins', pluginId: null, resetToHost: true });
+          return;
+        }
+        closeSettings();
       });
       syncTopbarEntryVisibility();
       barEl.appendChild(settingsBtnEl);
@@ -2267,11 +2282,9 @@
         return;
       }
 
+      // Batch all DOM reads before any DOM writes to avoid forced synchronous reflow
       const rightOverlayEl = findTopRightOverlayEl();
       const rightChromeW = measureRightChromeWidth(rightOverlayEl);
-      const compactRight = rightChromeW + 8;
-      hostEl?.style?.setProperty?.('--ag-host-right', `${compactRight}px`);
-
       let hostW = 56;
       if (typeof hostEl?.getBoundingClientRect === 'function') {
         try {
@@ -2281,7 +2294,10 @@
           }
         } catch {}
       }
+
+      const compactRight = rightChromeW + 8;
       const stripPr = Math.max(80, compactRight + hostW + 12);
+      hostEl?.style?.setProperty?.('--ag-host-right', `${compactRight}px`);
       rootEl?.setAttribute?.('data-agy-aux-compact', 'true');
       rootEl?.style?.setProperty?.('--agy-aux-strip-pr', `${stripPr}px`);
 
@@ -2338,8 +2354,6 @@
             if (!state.disposed) syncAuxSidebarLayoutMetrics();
           });
         }
-      } else if (next) {
-        syncAuxSidebarLayoutMetrics();
       }
       return next;
     }
@@ -2646,6 +2660,12 @@
         node.style?.removeProperty?.('--ag-unit-custom-color');
         node.style?.removeProperty?.('--ag-unit-custom-border');
         node.style?.removeProperty?.('--ag-unit-custom-bg');
+      }
+
+      if (typeof def.effect === 'string' && def.effect.trim()) {
+        node.setAttribute('data-effect', def.effect.trim());
+      } else {
+        node.removeAttribute?.('data-effect');
       }
     }
 
@@ -2961,6 +2981,7 @@
         badge: def.badge,
         tone: def.tone || '',
         accentColor: def.accentColor || '',
+        effect: typeof def.effect === 'string' ? def.effect.trim() : '',
         node,
         inOverflow: false,
         onClick: def.onClick
@@ -2995,7 +3016,8 @@
         patch.title !== undefined ||
         patch.badge !== undefined ||
         patch.tone !== undefined ||
-        patch.accentColor !== undefined
+        patch.accentColor !== undefined ||
+        patch.effect !== undefined
       );
       if (patch.label !== undefined) existing.label = patch.label;
       if (patch.iconSvg !== undefined) existing.iconSvg = patch.iconSvg;
@@ -3004,6 +3026,7 @@
       if (patch.badge !== undefined) existing.badge = patch.badge;
       if (patch.tone !== undefined) existing.tone = patch.tone;
       if (patch.accentColor !== undefined) existing.accentColor = patch.accentColor || '';
+      if (patch.effect !== undefined) existing.effect = typeof patch.effect === 'string' ? patch.effect.trim() : '';
       if (patch.order !== undefined) existing.order = patch.order;
       if (shouldRerenderContent && existing.node) {
         renderUnitNodeContent(existing.node, existing);
@@ -3629,7 +3652,7 @@
         if (!state.disposed) {
           void reportRuntimeHealth();
         }
-      }, 25);
+      }, 250);
       runtimeHealthDebounceTimer.unref?.();
     }
 
@@ -4044,43 +4067,110 @@
       return true;
     }
 
-    // 共享 MutationObserver
+    // 共享 MutationObserver（流式消息过滤 + 高频突发 150ms 节流，首帧立即响应）
     let sharedObserver = null;
     let observerRafPending = false;
+    let observerThrottleTimer = null;
+    let lastObserverFlushAt = 0;
+    let observerPendingStructural = false;
+    let observerPendingAnchorCheck = false;
+    const OBSERVER_BURST_THROTTLE_MS = 150;
+
+    function classifySharedMutationTarget(target) {
+      let cur = target?.nodeType === 3 ? (target?.parentElement || target?.parentNode || null) : target;
+      while (cur) {
+        if (cur.id === 'agy-daddy-host') return 'host';
+        if (typeof cur.getAttribute === 'function') {
+          const testId = cur.getAttribute('data-testid');
+          if (testId === 'agent-response' || testId === 'user-message') return 'chat';
+        }
+        cur = cur.parentElement || cur.parentNode || null;
+      }
+      return 'structural';
+    }
+
+    function scheduleSharedObserverRaf() {
+      if (state.disposed || observerRafPending) return;
+      observerRafPending = true;
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(flushSharedAnchorObservers);
+      } else {
+        setTimeout(flushSharedAnchorObservers, 16);
+      }
+    }
 
     function flushSharedAnchorObservers() {
       observerRafPending = false;
       if (state.disposed) return;
-      syncNativeSettingsIntegration();
-      syncExternalDialogLayering();
-      syncAuxSidebarState();
-      for (const sub of Array.from(state.anchorSubs.values())) {
-        const el = queryAnchor(sub.anchorName);
-        if (el !== sub.lastHit) {
-          sub.lastHit = el;
-          const t0 = Date.now();
-          try {
-            sub.fn(el);
-          } catch (err) {
-            recordPluginRuntimeError(sub.pluginId, err);
-          } finally {
-            getMetric(sub.pluginId).observerMs += (Date.now() - t0);
+      lastObserverFlushAt = Date.now();
+      const runStructural = observerPendingStructural;
+      const runAnchors = observerPendingAnchorCheck || runStructural;
+      observerPendingStructural = false;
+      observerPendingAnchorCheck = false;
+      if (runStructural) {
+        syncNativeSettingsIntegration();
+        syncExternalDialogLayering();
+        syncAuxSidebarState();
+      }
+      if (runAnchors) {
+        for (const sub of Array.from(state.anchorSubs.values())) {
+          const el = queryAnchor(sub.anchorName);
+          if (el !== sub.lastHit) {
+            sub.lastHit = el;
+            const t0 = Date.now();
+            try {
+              sub.fn(el);
+            } catch (err) {
+              recordPluginRuntimeError(sub.pluginId, err);
+            } finally {
+              getMetric(sub.pluginId).observerMs += (Date.now() - t0);
+            }
           }
         }
       }
-      evaluateSafeMode();
-      scheduleRuntimeHealthReport();
+      if (runStructural) {
+        evaluateSafeMode();
+        scheduleRuntimeHealthReport();
+      }
     }
 
     function ensureSharedObserver() {
       if (sharedObserver || typeof MutationObserver !== 'function' || !doc?.documentElement) return;
-      sharedObserver = new MutationObserver(() => {
-        if (observerRafPending) return;
-        observerRafPending = true;
-        if (typeof requestAnimationFrame === 'function') {
-          requestAnimationFrame(flushSharedAnchorObservers);
+      sharedObserver = new MutationObserver((records) => {
+        if (state.disposed) return;
+        if (!Array.isArray(records) || records.length === 0) {
+          observerPendingStructural = true;
+          observerPendingAnchorCheck = true;
         } else {
-          setTimeout(flushSharedAnchorObservers, 16);
+          for (const rec of records) {
+            if (!rec || !rec.target) {
+              observerPendingStructural = true;
+              observerPendingAnchorCheck = true;
+              break;
+            }
+            const kind = classifySharedMutationTarget(rec.target);
+            if (kind === 'structural') {
+              observerPendingStructural = true;
+              observerPendingAnchorCheck = true;
+              break;
+            }
+            if (kind === 'chat' && state.anchorSubs.size > 0) {
+              observerPendingAnchorCheck = true;
+            }
+          }
+        }
+        if (!observerPendingStructural && !observerPendingAnchorCheck) return;
+        if (observerRafPending || observerThrottleTimer !== null) return;
+        const elapsed = Date.now() - lastObserverFlushAt;
+        if (elapsed >= OBSERVER_BURST_THROTTLE_MS) {
+          scheduleSharedObserverRaf();
+        } else {
+          const waitMs = Math.max(16, OBSERVER_BURST_THROTTLE_MS - elapsed);
+          observerThrottleTimer = setTimeout(() => {
+            observerThrottleTimer = null;
+            scheduleSharedObserverRaf();
+          }, waitMs);
+          observerThrottleTimer.unref?.();
         }
       });
       try {
@@ -4217,7 +4307,13 @@
         ingestMarketStatsMap(data.marketStats);
       }
       if (data && Object.prototype.hasOwnProperty.call(data, 'hostRestartNotice')) {
-        state.hostRestartNotice = isPlainObject(data.hostRestartNotice) ? { ...data.hostRestartNotice } : null;
+        const nextNotice = isPlainObject(data.hostRestartNotice) ? { ...data.hostRestartNotice } : null;
+        const prevSig = state.hostRestartNotice ? `${state.hostRestartNotice.required}:${state.hostRestartNotice.reason || ''}:${state.hostRestartNotice.message || ''}` : '';
+        const nextSig = nextNotice ? `${nextNotice.required}:${nextNotice.reason || ''}:${nextNotice.message || ''}` : '';
+        state.hostRestartNotice = nextNotice;
+        if (!nextNotice?.required || nextSig !== prevSig) {
+          state.hostRestartDismissed = false;
+        }
       }
       if (data && Object.prototype.hasOwnProperty.call(data, 'proxyFallback')) {
         state.proxyFallback = isPlainObject(data.proxyFallback) ? { ...data.proxyFallback } : null;
@@ -5199,6 +5295,12 @@
             ? '检查完成：所有插件均为最新版本'
             : (isSinglePluginCheck ? '检查完成：当前插件已是最新版本' : (isPluginsOnlyCheck ? '检查完成：所选插件均为最新版本' : '检查完成：底座与所有插件均为最新版本')));
 
+      if (isHostOnlyCheck) {
+        state.dismissedNotificationToasts.delete('host-update-error');
+        state.dismissedNotificationToasts.delete('wrapper-update-notice');
+      } else {
+        state.dismissedNotificationToasts.delete('plugins-update-summary');
+      }
       void runManageAction(busyId, pendingText, async () => {
         const res = await hostBridgePost('/host/updates/check', {
           targets,
@@ -5226,7 +5328,7 @@
         let blockedSkippedCount = 0;
         let singleTargetInfo = null;
         if (isHostOnlyCheck && hasTargetsMap) {
-          availCount = ['host', 'registry'].filter((id) => {
+          availCount = targetList.filter((id) => {
             const t = res.targets[id];
             return t && (t.status === 'available' || t.status === 'blocked');
           }).length;
@@ -5773,6 +5875,7 @@
     async function refreshMarketplaceCatalogFromUi(sourceId = null) {
       if (!hasBridgeAvailable() || state.disposed || state.marketplaceSyncingAll) return;
       state.marketplaceSyncingAll = true;
+      state.dismissedNotificationToasts.delete('marketplace-partial-error');
       state.manageToast = {
         tone: 'info',
         spinning: true,
@@ -6598,11 +6701,54 @@
 
     function ensureSettingsViewSkeleton(rootEl) {
       if (!rootEl) return null;
+      let stickyHeader = rootEl.querySelector ? rootEl.querySelector('#agy-settings-sticky-header') : null;
+      let stickyCrumbSlot = rootEl.querySelector ? rootEl.querySelector('#agy-settings-sticky-inner') : null;
+      let stickyCloseBtn = rootEl.querySelector ? rootEl.querySelector('#agy-settings-sticky-close-btn') : null;
+      let scrollEl = rootEl.querySelector ? rootEl.querySelector('#agy-settings-scroll') : null;
       let topbar = rootEl.querySelector ? rootEl.querySelector('.ag-sv-topbar') : null;
       let body = rootEl.querySelector ? rootEl.querySelector('.ag-sv-body') : null;
-      if (topbar && body) return { topbar, body };
+      let toastLayer = rootEl.querySelector ? rootEl.querySelector('#agy-settings-toast-layer') : null;
+      if (stickyHeader && stickyCrumbSlot && scrollEl && topbar && body && toastLayer) {
+        return { stickyHeader, stickyCrumbSlot, stickyCloseBtn, scrollEl, topbar, body, toastLayer };
+      }
 
       clearElement(rootEl);
+
+      stickyHeader = doc.createElement('div');
+      stickyHeader.id = 'agy-settings-sticky-header';
+      stickyHeader.className = 'ag-sv-sticky-header';
+      setHidden(stickyHeader, true);
+
+      const stickyInner = doc.createElement('div');
+      stickyInner.className = 'ag-sv-sticky-inner';
+
+      stickyCrumbSlot = doc.createElement('div');
+      stickyCrumbSlot.id = 'agy-settings-sticky-inner';
+      stickyCrumbSlot.className = 'ag-sv-sticky-crumb-slot';
+      stickyInner.appendChild(stickyCrumbSlot);
+
+      stickyCloseBtn = doc.createElement('button');
+      stickyCloseBtn.type = 'button';
+      stickyCloseBtn.id = 'agy-settings-sticky-close-btn';
+      stickyCloseBtn.className = 'ag-icon-btn';
+      stickyCloseBtn.setAttribute('title', '关闭设置');
+      stickyCloseBtn.setAttribute('aria-label', '关闭设置');
+      stickyCloseBtn.appendChild(createIconEl('close'));
+      const isNativeRootInitial = rootEl?.id === 'agy-native-settings-root' || state.settingsMode !== 'modal';
+      setHidden(stickyCloseBtn, isNativeRootInitial);
+      stickyCloseBtn.addEventListener('click', () => closeSettings());
+      stickyInner.appendChild(stickyCloseBtn);
+
+      stickyHeader.appendChild(stickyInner);
+      rootEl.appendChild(stickyHeader);
+
+      scrollEl = doc.createElement('div');
+      scrollEl.id = 'agy-settings-scroll';
+      scrollEl.className = 'ag-sv-scroll';
+      scrollEl.addEventListener('scroll', () => {
+        if (state.restoringScroll || !state.activeScrollViewKey) return;
+        state.viewScrollPositions.set(state.activeScrollViewKey, Math.max(0, Number(scrollEl.scrollTop) || 0));
+      });
 
       const shell = doc.createElement('div');
       shell.className = 'ag-sv-shell';
@@ -6729,9 +6875,16 @@
       body.className = 'ag-sv-body';
       body.id = 'agy-settings-body';
       shell.appendChild(body);
-      rootEl.appendChild(shell);
+      scrollEl.appendChild(shell);
+      rootEl.appendChild(scrollEl);
 
-      return { topbar, body };
+      toastLayer = doc.createElement('div');
+      toastLayer.id = 'agy-settings-toast-layer';
+      toastLayer.className = 'ag-toast-layer';
+      toastLayer.setAttribute('aria-live', 'polite');
+      rootEl.appendChild(toastLayer);
+
+      return { stickyHeader, stickyCrumbSlot, stickyCloseBtn, scrollEl, topbar, body, toastLayer };
     }
 
     function syncSettingsTopbarActiveState(rootEl) {
@@ -6790,8 +6943,20 @@
       }
     }
 
-    function renderToastBanner(body) {
-      if (!state.manageToast && !state.manageError && !state.manageLoading) return;
+    function clearManageToastAutoTimer() {
+      if (state.manageToastAutoTimer) {
+        clearTimeout(state.manageToastAutoTimer);
+        state.manageToastAutoTimer = null;
+      }
+      state.manageToastAutoSig = '';
+    }
+
+    function renderToastBanner(toastLayer) {
+      if (!toastLayer) return;
+      if (!state.manageToast && !state.manageError && !state.manageLoading) {
+        clearManageToastAutoTimer();
+        return;
+      }
       const toast = doc.createElement('div');
       toast.id = 'agy-manage-toast';
       toast.className = 'ag-manage-toast';
@@ -6812,10 +6977,11 @@
         dot.setAttribute('data-tone', tone === 'error' ? 'danger' : (tone === 'warn' ? 'warn' : 'ok'));
         main.appendChild(dot);
       }
-      const txt = doc.createElement('span');
-      txt.textContent = state.manageError
+      const textStr = state.manageError
         ? `加载失败：${state.manageError}`
         : (state.manageToast?.text || '正在加载插件列表...');
+      const txt = doc.createElement('span');
+      txt.textContent = textStr;
       main.appendChild(txt);
       toast.appendChild(main);
 
@@ -6828,18 +6994,94 @@
         dismissBtn.setAttribute('aria-label', '关闭提示');
         dismissBtn.appendChild(createIconEl('close'));
         dismissBtn.addEventListener('click', () => {
+          clearManageToastAutoTimer();
           state.manageToast = null;
           state.manageError = '';
           renderSettingsBody();
         });
         toast.appendChild(dismissBtn);
       }
-      body.appendChild(toast);
+      toastLayer.appendChild(toast);
+
+      if (!isSpinning && !state.manageError && tone === 'info') {
+        const sig = `${tone}:${textStr}`;
+        if (state.manageToastAutoSig !== sig) {
+          clearManageToastAutoTimer();
+          state.manageToastAutoSig = sig;
+          state.manageToastAutoTimer = setTimeout(() => {
+            state.manageToastAutoTimer = null;
+            if (state.disposed) return;
+            const curSig = state.manageToast && !state.manageToast.spinning
+              ? `${state.manageToast.tone || 'info'}:${state.manageToast.text || ''}`
+              : '';
+            if (curSig === sig) {
+              state.manageToast = null;
+              state.manageToastAutoSig = '';
+              if (state.settingsMode !== 'closed') {
+                renderSettingsBody();
+              }
+            }
+          }, 5000);
+          state.manageToastAutoTimer.unref?.();
+        }
+      } else {
+        clearManageToastAutoTimer();
+      }
     }
 
-    function renderHostRestartBanner(body, hasBridge) {
+    function appendNotificationToast(toastLayer, { id, tone = 'warn', title = '', text = '', actionEls = [], toastKey = '' } = {}) {
+      if (!toastLayer) return null;
+      if (toastKey && state.dismissedNotificationToasts.has(toastKey)) return null;
+      const box = doc.createElement('div');
+      if (id) box.id = id;
+      box.className = 'ag-update-banner';
+      box.setAttribute('data-tone', tone);
+      box.setAttribute('role', 'status');
+
+      const info = doc.createElement('div');
+      info.className = 'ag-sv-row-info';
+      if (title) {
+        const tEl = doc.createElement('span');
+        tEl.className = 'ag-sv-row-title';
+        tEl.textContent = title;
+        info.appendChild(tEl);
+      }
+      if (text) {
+        const dEl = doc.createElement('span');
+        dEl.className = 'ag-sv-row-desc';
+        dEl.textContent = text;
+        info.appendChild(dEl);
+      }
+      box.appendChild(info);
+
+      const actions = doc.createElement('div');
+      actions.className = 'ag-plugin-actions';
+      for (const el of actionEls) {
+        if (el) actions.appendChild(el);
+      }
+      if (toastKey) {
+        const dismissBtn = doc.createElement('button');
+        dismissBtn.type = 'button';
+        dismissBtn.className = 'ag-icon-btn';
+        dismissBtn.setAttribute('title', '关闭提示');
+        dismissBtn.setAttribute('aria-label', '关闭提示');
+        dismissBtn.appendChild(createIconEl('close'));
+        dismissBtn.addEventListener('click', () => {
+          state.dismissedNotificationToasts.add(toastKey);
+          renderSettingsBody();
+        });
+        actions.appendChild(dismissBtn);
+      }
+      if (actions.children.length > 0) {
+        box.appendChild(actions);
+      }
+      toastLayer.appendChild(box);
+      return box;
+    }
+
+    function renderHostRestartBanner(toastLayer, hasBridge) {
       const notice = state.hostRestartNotice;
-      if (!notice || !notice.required) return;
+      if (!toastLayer || !notice || !notice.required || state.hostRestartDismissed) return;
 
       const box = doc.createElement('div');
       box.id = 'agy-host-restart-banner';
@@ -6901,8 +7143,22 @@
         });
       });
       actions.appendChild(restartBtn);
+
+      const dismissBtn = doc.createElement('button');
+      dismissBtn.type = 'button';
+      dismissBtn.id = 'agy-host-restart-dismiss';
+      dismissBtn.className = 'ag-icon-btn';
+      dismissBtn.setAttribute('title', '关闭提示');
+      dismissBtn.setAttribute('aria-label', '关闭提示');
+      dismissBtn.appendChild(createIconEl('close'));
+      dismissBtn.addEventListener('click', () => {
+        state.hostRestartDismissed = true;
+        renderSettingsBody();
+      });
+      actions.appendChild(dismissBtn);
+
       box.appendChild(actions);
-      body.appendChild(box);
+      toastLayer.appendChild(box);
     }
 
     function togglePluginFromUi(pluginId, want) {
@@ -7529,12 +7785,13 @@
       };
     }
 
-    function renderMarketplaceSourcesDetailView(body) {
+    function renderMarketplaceSourcesDetailView(body, opts = {}) {
       const msui = getMarketplaceSourcesUi();
       if (!msui) return;
       msui.renderMarketplaceSourcesView({
         doc,
         body,
+        breadcrumbContainer: opts.breadcrumbContainer || null,
         sources: state.marketplaceSources,
         loading: state.marketplaceSourcesLoading,
         syncingAll: state.marketplaceSyncingAll,
@@ -7562,7 +7819,7 @@
       });
     }
 
-    function renderMarketplaceView(body) {
+    function renderMarketplaceView(body, opts = {}) {
       const hasBridge = hasBridgeAvailable();
       const queryLower = state.settingsSearchQuery.trim().toLowerCase();
       const triggerInstall = createInstallTrigger();
@@ -7590,7 +7847,11 @@
         renderSettingsBody();
       });
       crumb.appendChild(backBtn);
-      body.appendChild(crumb);
+      if (typeof opts.mountStickyBreadcrumb === 'function') {
+        opts.mountStickyBreadcrumb(crumb);
+      } else {
+        body.appendChild(crumb);
+      }
 
       const heroWrap = doc.createElement('div');
       heroWrap.className = 'ag-sv-detail-hero';
@@ -7687,19 +7948,12 @@
         body.appendChild(filterBar);
       }
 
-      // 部分来源同步失败降级横幅
+      // 部分来源同步失败降级提示（统一浮动 toast 展示）
       if (Array.isArray(state.marketplacePartialErrors) && state.marketplacePartialErrors.length > 0) {
-        const errBanner = doc.createElement('div');
-        errBanner.id = 'agy-marketplace-partial-error-banner';
-        errBanner.className = 'ag-update-banner';
-        errBanner.setAttribute('data-tone', 'warn');
-        const info = doc.createElement('div');
-        info.className = 'ag-sv-row-info';
         const summaryText = state.marketplacePartialErrors
           .map((e) => `${e.sourceName || e.sourceId}（${e.errorMessage || '同步异常'}）`)
           .join('；');
-        info.textContent = `部分来源同步失败（当前展示缓存数据）：${summaryText}`;
-        errBanner.appendChild(info);
+        const actionEls = [];
         if (hasBridge) {
           const retryBtn = doc.createElement('button');
           retryBtn.type = 'button';
@@ -7708,9 +7962,15 @@
           retryBtn.disabled = Boolean(state.marketplaceSyncingAll);
           retryBtn.textContent = '重试';
           retryBtn.addEventListener('click', () => { void refreshMarketplaceCatalogFromUi(null); });
-          errBanner.appendChild(retryBtn);
+          actionEls.push(retryBtn);
         }
-        body.appendChild(errBanner);
+        appendNotificationToast(opts.toastLayer || body, {
+          id: 'agy-marketplace-partial-error-banner',
+          tone: 'warn',
+          text: `部分来源同步失败（当前展示缓存数据）：${summaryText}`,
+          actionEls,
+          toastKey: 'marketplace-partial-error'
+        });
       }
 
       renderCrossSourceConfirmBox(body, triggerInstall);
@@ -7873,32 +8133,11 @@
       const targets = isPlainObject(status?.targets) ? status.targets : {};
       const hostTarget = isPlainObject(targets.host) ? targets.host : null;
       const registryTarget = isPlainObject(targets.registry) ? targets.registry : null;
-      const summary = status?.summary || state.updatesSummary || {};
 
-      const pluginById = new Map();
-      for (const p of getCombinedPlugins()) {
-        if (p?.id) pluginById.set(p.id, p);
-      }
-      const availableTargetIds = [];
-      for (const [tid, tVal] of Object.entries(targets)) {
-        if (!tVal) continue;
-        if (tid === 'host' || tid === 'registry') {
-          if (tVal.status === 'available' || tVal.status === 'blocked') {
-            availableTargetIds.push(tid);
-          }
-        } else if (isPluginBulkUpdatable(pluginById.get(tid), tVal)) {
-          availableTargetIds.push(tid);
-        }
-      }
-      if (availableTargetIds.length === 0) {
-        for (const p of pluginById.values()) {
-          const u = getPluginUpdateInfo(p);
-          if (isPluginBulkUpdatable(p, u)) {
-            availableTargetIds.push(p.id);
-          }
-        }
-      }
-      const availableCount = Math.max(Number(summary.availableCount || 0), availableTargetIds.length);
+      const hostAvailable = hostTarget?.status === 'available';
+      const hostBlocked = hostTarget?.status === 'blocked';
+      const availableTargetIds = (hostAvailable || hostBlocked) ? ['host'] : [];
+      const availableCount = availableTargetIds.length;
       const installMode = status?.installMode || hostTarget?.installMode || '';
       const installModeLabel = installMode === 'wrapper'
         ? '包装器'
@@ -7923,19 +8162,22 @@
     }
 
     function createHostUpdateStatusChip(vm) {
-      const { hostTarget, availableCount, hostVersion } = vm;
+      const { hostTarget, hostVersion } = vm;
       const chip = doc.createElement('span');
       chip.className = 'ag-chip';
-      if (hostTarget?.status === 'available' || (state.updateInfo?.hasUpdate && state.updateInfo.latestVersion !== hostVersion)) {
+      const hasHostUpdateFromSummary = Boolean(state.updatesSummary?.hostAvailable);
+      const hasHostUpdateFromInfo = !state.updatesStatus && !state.updatesSummary
+        && Boolean(state.updateInfo?.hasUpdate && state.updateInfo.latestVersion && state.updateInfo.latestVersion !== hostVersion);
+      if (hostTarget?.status === 'available' || (!hostTarget && (hasHostUpdateFromSummary || hasHostUpdateFromInfo))) {
         chip.id = 'agy-host-update-available-chip';
         chip.setAttribute('data-tone', 'warn');
-        chip.textContent = `发现新版本 v${hostTarget?.latestVersion || state.updateInfo.latestVersion}`;
+        chip.textContent = `发现新版本 v${hostTarget?.latestVersion || state.updateInfo?.latestVersion || hostVersion}`;
       } else if (hostTarget?.status === 'blocked') {
         chip.setAttribute('data-tone', 'danger');
         chip.textContent = hostTarget.blockReason || '更新受阻';
       } else {
-        chip.setAttribute('data-tone', availableCount > 0 ? 'warn' : 'muted');
-        chip.textContent = availableCount > 0 ? `${availableCount} 项待更新` : '已是最新';
+        chip.setAttribute('data-tone', 'muted');
+        chip.textContent = '已是最新';
       }
       return chip;
     }
@@ -8017,15 +8259,13 @@
       body.appendChild(card);
     }
 
-    function renderHostUpdateDetailView(body) {
+    function renderHostUpdateDetailView(body, opts = {}) {
       const hasBridge = hasBridgeAvailable();
       const vm = getHostUpdateViewModel();
       const {
         status,
         hostTarget,
         registryTarget,
-        availableTargetIds,
-        availableCount,
         installModeLabel,
         hostVersion,
         anchorsVersion,
@@ -8034,7 +8274,6 @@
       } = vm;
 
       const isChecking = state.manageBusyId === '__check_updates__' && state.manageBusyAction === 'check';
-      const isApplyingAll = state.manageBusyId === '__apply_updates__' && state.manageBusyAction === 'update';
       const isHostUpdating = state.manageBusyId === '__host_update__' && state.manageBusyAction === 'update';
       const isHostRollingBack = state.manageBusyId === '__host_rollback__' && state.manageBusyAction === 'rollback';
 
@@ -8053,7 +8292,11 @@
         renderSettingsBody();
       });
       crumb.appendChild(backBtn);
-      body.appendChild(crumb);
+      if (typeof opts.mountStickyBreadcrumb === 'function') {
+        opts.mountStickyBreadcrumb(crumb);
+      } else {
+        body.appendChild(crumb);
+      }
 
       const heroWrap = doc.createElement('div');
       heroWrap.className = 'ag-sv-detail-hero';
@@ -8076,30 +8319,6 @@
       const headerActions = doc.createElement('div');
       headerActions.className = 'ag-plugin-actions';
       if (hasBridge) {
-        if (availableCount > 0) {
-          const allBtn = doc.createElement('button');
-          allBtn.type = 'button';
-          allBtn.id = 'agy-update-all-btn';
-          allBtn.className = 'ag-btn ag-btn-primary';
-          allBtn.disabled = Boolean(state.manageBusyId);
-          if (isApplyingAll) {
-            const sp = doc.createElement('span');
-            sp.className = 'ag-spinner';
-            allBtn.appendChild(sp);
-          } else {
-            allBtn.appendChild(createIconEl('download'));
-          }
-          const lbl = doc.createElement('span');
-          lbl.textContent = isApplyingAll ? '更新中...' : `全部更新 (${availableCount})`;
-          allBtn.appendChild(lbl);
-          allBtn.addEventListener('click', () => {
-            applyUpdatesFromUi(availableTargetIds.length > 0 ? availableTargetIds : ['all'], {
-              busyId: '__apply_updates__'
-            });
-          });
-          headerActions.appendChild(allBtn);
-        }
-
         const checkBtn = doc.createElement('button');
         checkBtn.type = 'button';
         checkBtn.id = 'agy-check-updates-btn';
@@ -8116,7 +8335,7 @@
         chkLbl.textContent = isChecking ? '检查中...' : '检查更新';
         checkBtn.appendChild(chkLbl);
         checkBtn.addEventListener('click', () => {
-          checkUpdatesFromUi(['host', 'registry'], '__check_updates__');
+          checkUpdatesFromUi(['host'], '__check_updates__');
         });
         headerActions.appendChild(checkBtn);
       }
@@ -8224,14 +8443,7 @@
       card.appendChild(statusRow);
 
       if (hostTarget?.wrapperUpdateRecommended) {
-        const wrapWarn = doc.createElement('div');
-        wrapWarn.className = 'ag-update-banner';
-        wrapWarn.setAttribute('data-tone', 'warn');
-        wrapWarn.id = 'agy-wrapper-update-notice';
-        const txt = doc.createElement('span');
-        txt.className = 'ag-sv-row-desc';
-        txt.textContent = `建议重新下载最新桌面包装器（最低要求 v${hostTarget.wrapperMinVersion || '?'}）以兼容新版本启动能力。`;
-        wrapWarn.appendChild(txt);
+        const actionEls = [];
         if (isSafeExternalUrl(hostTarget.releaseNotesUrl)) {
           const lnk = doc.createElement('a');
           lnk.className = 'ag-update-link';
@@ -8239,21 +8451,24 @@
           lnk.target = '_blank';
           lnk.rel = 'noopener noreferrer';
           lnk.textContent = '前往下载';
-          wrapWarn.appendChild(lnk);
+          actionEls.push(lnk);
         }
-        card.appendChild(wrapWarn);
+        appendNotificationToast(opts.toastLayer || body, {
+          id: 'agy-wrapper-update-notice',
+          tone: 'warn',
+          text: `建议重新下载最新桌面包装器（最低要求 v${hostTarget.wrapperMinVersion || '?'}）以兼容新版本启动能力。`,
+          actionEls,
+          toastKey: 'wrapper-update-notice'
+        });
       }
 
       if (hostTarget?.blockReason || hostTarget?.errorCode) {
-        const errBanner = doc.createElement('div');
-        errBanner.className = 'ag-update-banner';
-        errBanner.setAttribute('data-tone', 'danger');
-        errBanner.id = 'agy-host-update-error-banner';
-        const txt = doc.createElement('span');
-        txt.className = 'ag-sv-row-desc';
-        txt.textContent = formatUpdateErrorText(hostTarget.errorCode || hostTarget.blockReason, hostTarget.errorMessage || '');
-        errBanner.appendChild(txt);
-        card.appendChild(errBanner);
+        appendNotificationToast(opts.toastLayer || body, {
+          id: 'agy-host-update-error-banner',
+          tone: 'danger',
+          text: formatUpdateErrorText(hostTarget.errorCode || hostTarget.blockReason, hostTarget.errorMessage || ''),
+          toastKey: 'host-update-error'
+        });
       }
 
       // 更新配置行：更新通道
@@ -8583,11 +8798,18 @@
       tokenRow.appendChild(tokenCtrl);
       card.appendChild(tokenRow);
 
-      if (state.managePendingUpdateConfirm && !state.selectedPluginId) {
+      if (
+        state.managePendingUpdateConfirm
+        && !state.selectedPluginId
+        && Array.isArray(state.managePendingUpdateConfirm.targets)
+        && state.managePendingUpdateConfirm.targets.includes('host')
+      ) {
         renderUpdateConfirmBox(card);
       }
 
-      const recentHistory = Array.isArray(status?.recentHistory) ? status.recentHistory.slice(0, 5) : [];
+      const recentHistory = Array.isArray(status?.recentHistory)
+        ? status.recentHistory.filter((h) => h && h.targetId === 'host').slice(0, 5)
+        : [];
       if (recentHistory.length > 0) {
         const histWrap = doc.createElement('div');
         histWrap.className = 'ag-update-history-list';
@@ -8620,7 +8842,7 @@
       body.appendChild(section);
     }
 
-    function renderPluginsListView(body) {
+    function renderPluginsListView(body, opts = {}) {
       const hasBridge = hasBridgeAvailable();
       const queryLower = state.settingsSearchQuery.trim().toLowerCase();
       const triggerInstall = createInstallTrigger();
@@ -8806,27 +9028,18 @@
       card.id = 'agy-manage-settings-card';
 
       if (updatablePlugins.length > 0 && !queryLower) {
-        const updBanner = doc.createElement('div');
-        updBanner.id = 'agy-plugins-update-summary-banner';
-        updBanner.className = 'ag-update-banner';
-        updBanner.setAttribute('data-tone', 'warn');
-        const updBannerInfo = doc.createElement('div');
-        updBannerInfo.className = 'ag-sv-row-info';
-        const updBannerTitle = doc.createElement('span');
-        updBannerTitle.className = 'ag-sv-row-title';
-        updBannerTitle.textContent = `发现 ${updatablePlugins.length} 个插件可更新`;
         const previewNames = updatablePlugins
           .slice(0, 3)
           .map((p) => p.displayName || p.id)
           .join('、')
           + (updatablePlugins.length > 3 ? ` 等 ${updatablePlugins.length} 个` : '');
-        const updBannerDesc = doc.createElement('span');
-        updBannerDesc.className = 'ag-sv-row-desc';
-        updBannerDesc.textContent = `可更新插件：${previewNames}（可点击上方「全部更新」一键升级，或逐项更新）`;
-        updBannerInfo.appendChild(updBannerTitle);
-        updBannerInfo.appendChild(updBannerDesc);
-        updBanner.appendChild(updBannerInfo);
-        card.appendChild(updBanner);
+        appendNotificationToast(opts.toastLayer || body, {
+          id: 'agy-plugins-update-summary-banner',
+          tone: 'warn',
+          title: `发现 ${updatablePlugins.length} 个插件可更新`,
+          text: `可更新插件：${previewNames}（可点击「全部更新」一键升级，或逐项更新）`,
+          toastKey: 'plugins-update-summary'
+        });
       }
 
       if (filtered.length === 0) {
@@ -9108,7 +9321,7 @@
       renderDiagnosticsSection(body);
     }
 
-    function renderPluginDetailView(body, pluginId) {
+    function renderPluginDetailView(body, pluginId, opts = {}) {
       const hasBridge = hasBridgeAvailable();
       const allItems = getCombinedPlugins();
       const p = allItems.find((x) => x.id === pluginId) || {
@@ -9153,7 +9366,11 @@
         renderSettingsBody();
       });
       crumb.appendChild(backBtn);
-      body.appendChild(crumb);
+      if (typeof opts.mountStickyBreadcrumb === 'function') {
+        opts.mountStickyBreadcrumb(crumb);
+      } else {
+        body.appendChild(crumb);
+      }
 
       const heroWrap = doc.createElement('div');
       heroWrap.className = 'ag-sv-detail-hero';
@@ -10370,7 +10587,8 @@
               trigger,
               changedKey,
               fieldKey: field.key,
-              values: valuesSnapshot
+              values: valuesSnapshot,
+              locale: state.locale
             }]);
             const curState = state.fieldProbeState.get(probeKey);
             if (curState && curState.seq !== nextSeq) return;
@@ -10391,10 +10609,11 @@
                   finalValues[field.key] = detectedVal;
                 }
               }
+              const resolvedMsg = payload.message ? pickLocaleText(payload.message, '') : '';
               state.fieldProbeState.set(probeKey, {
                 status: 'ok',
                 title: payload.title ? pickLocaleText(payload.title, '') : '',
-                message: payload.message || (detectedVal ? `已检测到：${detectedVal}` : '检测通过'),
+                message: resolvedMsg || (detectedVal ? `已检测到：${detectedVal}` : '检测通过'),
                 commands: Array.isArray(payload.commands) ? payload.commands : [],
                 links: Array.isArray(payload.links) ? payload.links : [],
                 sig: buildProbeSignature(field, finalValues),
@@ -10410,10 +10629,11 @@
                   finalValues[field.key] = '';
                 }
               }
+              const resolvedErrMsg = payload.message ? pickLocaleText(payload.message, '') : '';
               state.fieldProbeState.set(probeKey, {
                 status: 'error',
                 title: payload.title ? pickLocaleText(payload.title, '') : '',
-                message: payload.message || payload.error || '未检测到程序路径，请手动输入路径或点击「浏览选择」',
+                message: resolvedErrMsg || payload.error || '未检测到程序路径，请手动输入路径或点击「浏览选择」',
                 commands: Array.isArray(payload.commands) ? payload.commands : [],
                 links: Array.isArray(payload.links) ? payload.links : [],
                 sig: buildProbeSignature(field, finalValues),
@@ -10818,15 +11038,78 @@
               }
             }
           } else if (field.type === 'enum') {
+            const staticOptions = (field.options || []).map(normalizeStringOption);
+            const currentValStr = val !== undefined && val !== null ? String(val) : '';
+
+            if (field.control === 'switch' && !field.optionsCommand && staticOptions.length === 2) {
+              const onOpt = staticOptions[0];
+              const offOpt = staticOptions[1];
+              const isOn = (currentValStr || String(field.default ?? onOpt.value)) === onOpt.value;
+
+              const switchWrap = doc.createElement('div');
+              switchWrap.className = 'ag-enum-switch';
+              switchWrap.setAttribute('data-setting-control', 'switch');
+              switchWrap.setAttribute('data-setting-key', field.key);
+
+              const offLabelEl = doc.createElement('span');
+              offLabelEl.className = 'ag-enum-switch-label';
+              offLabelEl.setAttribute('data-option-value', offOpt.value);
+              offLabelEl.setAttribute('data-active', !isOn ? 'true' : 'false');
+              offLabelEl.textContent = offOpt.label;
+
+              const tLabel = doc.createElement('label');
+              tLabel.className = 'ag-toggle-label';
+              const input = doc.createElement('input');
+              input.type = 'checkbox';
+              input.setAttribute('role', 'switch');
+              input.checked = isOn;
+              input.setAttribute('aria-checked', isOn ? 'true' : 'false');
+              input.setAttribute('data-setting-key', field.key);
+              input.setAttribute('data-on-value', onOpt.value);
+              input.setAttribute('data-off-value', offOpt.value);
+              input.setAttribute('aria-label', `${labelText} (${offOpt.label} / ${onOpt.label})`);
+
+              const onLabelEl = doc.createElement('span');
+              onLabelEl.className = 'ag-enum-switch-label';
+              onLabelEl.setAttribute('data-option-value', onOpt.value);
+              onLabelEl.setAttribute('data-active', isOn ? 'true' : 'false');
+              onLabelEl.textContent = onOpt.label;
+
+              const applySwitchUiAndCommit = (checkedVal) => {
+                const nextChecked = Boolean(checkedVal);
+                input.checked = nextChecked;
+                input.setAttribute('aria-checked', nextChecked ? 'true' : 'false');
+                onLabelEl.setAttribute('data-active', nextChecked ? 'true' : 'false');
+                offLabelEl.setAttribute('data-active', !nextChecked ? 'true' : 'false');
+                void commitFieldValue(field, nextChecked ? onOpt.value : offOpt.value);
+              };
+
+              input.addEventListener('change', () => {
+                applySwitchUiAndCommit(input.checked);
+              });
+              offLabelEl.addEventListener('click', () => {
+                if (input.disabled) return;
+                applySwitchUiAndCommit(false);
+              });
+              onLabelEl.addEventListener('click', () => {
+                if (input.disabled) return;
+                applySwitchUiAndCommit(true);
+              });
+
+              tLabel.appendChild(input);
+              switchWrap.appendChild(offLabelEl);
+              switchWrap.appendChild(tLabel);
+              switchWrap.appendChild(onLabelEl);
+              fTop.appendChild(switchWrap);
+              fRow.appendChild(fTop);
+            } else {
             const sel = doc.createElement('select');
             sel.className = 'settings-input';
             sel.setAttribute('data-setting-key', field.key);
             sel.setAttribute('aria-label', labelText);
 
-            const staticOptions = (field.options || []).map(normalizeStringOption);
             const comboKey = `${p.id}:${field.key}`;
             const cached = field.optionsCommand ? state.comboboxOptions.get(comboKey) : null;
-            const currentValStr = val !== undefined && val !== null ? String(val) : '';
 
             let sourceKind = 'static';
             let resolvedOptions = staticOptions;
@@ -10904,6 +11187,7 @@
               hintEl.setAttribute('data-enum-options-hint', field.key);
               hintEl.textContent = enumHintText;
               fRow.appendChild(hintEl);
+            }
             }
           } else if (field.type === 'number') {
             const input = doc.createElement('input');
@@ -14670,47 +14954,114 @@
       body.appendChild(sysSection);
     }
 
+    function isSettingsOnHostHome() {
+      return state.activeSettingsTab === 'plugins'
+        && !state.selectedPluginId
+        && !state.marketplaceOpen
+        && !state.marketplaceSourcesOpen
+        && !state.hostUpdateOpen
+        && !state.safeModeViewOpen;
+    }
+
+    function getCurrentSettingsScrollKey() {
+      if (state.activeSettingsTab === 'plugins') {
+        if (state.selectedPluginId) return `plugin:${state.selectedPluginId}`;
+        if (state.marketplaceSourcesOpen) return 'host:marketplace-sources';
+        if (state.marketplaceOpen) return 'host:marketplace';
+        if (state.hostUpdateOpen) return 'host:host-update';
+        if (state.safeModeViewOpen) return 'host:safe-mode';
+        return 'host:plugins';
+      }
+      return `host:${state.activeSettingsTab || 'plugins'}`;
+    }
+
     function renderSettingsBody() {
       const rootEl = getActiveSettingsRootEl();
       if (!rootEl) return;
       const parts = ensureSettingsViewSkeleton(rootEl);
       if (!parts) return;
       syncSettingsTopbarActiveState(rootEl);
-      const { body } = parts;
+      const { stickyHeader, stickyCrumbSlot, stickyCloseBtn, scrollEl, body, toastLayer } = parts;
+
+      const prevScrollKey = state.activeScrollViewKey;
+      if (prevScrollKey && scrollEl) {
+        state.viewScrollPositions.set(prevScrollKey, Math.max(0, Number(scrollEl.scrollTop) || 0));
+      }
+      const nextScrollKey = getCurrentSettingsScrollKey();
+      const targetScrollTop = nextScrollKey === prevScrollKey
+        ? Math.max(0, Number(scrollEl?.scrollTop) || 0)
+        : (state.viewScrollPositions.get(nextScrollKey) || 0);
+
+      clearElement(stickyCrumbSlot);
+      clearElement(toastLayer);
       clearElement(body);
+      setHidden(stickyHeader, true);
+      if (rootEl.removeAttribute) {
+        rootEl.removeAttribute('data-has-sticky-crumb');
+      }
+      const isNativeRoot = rootEl?.id === 'agy-native-settings-root' || state.settingsMode !== 'modal';
+      if (stickyCloseBtn) {
+        setHidden(stickyCloseBtn, isNativeRoot);
+      }
 
-      renderToastBanner(body);
-      renderHostRestartBanner(body, hasBridgeAvailable());
+      const mountStickyBreadcrumb = (crumbEl) => {
+        if (!crumbEl) return;
+        clearElement(stickyCrumbSlot);
+        stickyCrumbSlot.appendChild(crumbEl);
+        setHidden(stickyHeader, false);
+        if (rootEl.setAttribute) {
+          rootEl.setAttribute('data-has-sticky-crumb', 'true');
+        }
+      };
 
+      renderToastBanner(toastLayer);
+      renderHostRestartBanner(toastLayer, hasBridgeAvailable());
+
+      const viewOpts = { toastLayer, mountStickyBreadcrumb, breadcrumbContainer: stickyCrumbSlot };
       if (state.activeSettingsTab === 'appearance') {
         renderAppearanceTab(body);
-        return;
-      }
-      if (state.activeSettingsTab === 'customizations') {
+      } else if (state.activeSettingsTab === 'customizations') {
         renderCustomizationsTab(body);
-        return;
-      }
-      if (state.selectedPluginId) {
-        renderPluginDetailView(body, state.selectedPluginId);
-        return;
-      }
-      if (state.marketplaceSourcesOpen) {
-        renderMarketplaceSourcesDetailView(body);
-        return;
-      }
-      if (state.marketplaceOpen) {
-        renderMarketplaceView(body);
-        return;
-      }
-      if (state.hostUpdateOpen) {
-        renderHostUpdateDetailView(body);
-        return;
-      }
-      if (state.safeModeViewOpen) {
+      } else if (state.selectedPluginId) {
+        renderPluginDetailView(body, state.selectedPluginId, viewOpts);
+      } else if (state.marketplaceSourcesOpen) {
+        renderMarketplaceSourcesDetailView(body, viewOpts);
+        if (stickyCrumbSlot.children.length > 0) {
+          setHidden(stickyHeader, false);
+          if (rootEl.setAttribute) {
+            rootEl.setAttribute('data-has-sticky-crumb', 'true');
+          }
+        }
+      } else if (state.marketplaceOpen) {
+        renderMarketplaceView(body, viewOpts);
+      } else if (state.hostUpdateOpen) {
+        renderHostUpdateDetailView(body, viewOpts);
+      } else if (state.safeModeViewOpen) {
         renderSafeModeDiagnosticsView(body);
-        return;
+      } else {
+        renderPluginsListView(body, viewOpts);
       }
-      renderPluginsListView(body);
+
+      state.activeScrollViewKey = nextScrollKey;
+      if (scrollEl) {
+        if (state.pendingScrollRaf && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(state.pendingScrollRaf);
+          state.pendingScrollRaf = null;
+        }
+        state.restoringScroll = true;
+        scrollEl.scrollTop = targetScrollTop;
+        if (typeof requestAnimationFrame === 'function') {
+          state.pendingScrollRaf = requestAnimationFrame(() => {
+            state.pendingScrollRaf = null;
+            if (!state.disposed && scrollEl) {
+              scrollEl.scrollTop = targetScrollTop;
+            }
+            state.restoringScroll = false;
+          });
+        } else {
+          state.restoringScroll = false;
+        }
+      }
     }
 
     function renderSettingsView() {
@@ -14738,6 +15089,17 @@
     }
 
     function closeSettings() {
+      const activeRoot = getActiveSettingsRootEl();
+      const scrollEl = activeRoot?.querySelector ? activeRoot.querySelector('#agy-settings-scroll') : null;
+      if (state.activeScrollViewKey && scrollEl) {
+        state.viewScrollPositions.set(state.activeScrollViewKey, Math.max(0, Number(scrollEl.scrollTop) || 0));
+      }
+      state.activeScrollViewKey = null;
+      if (state.pendingScrollRaf && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(state.pendingScrollRaf);
+        state.pendingScrollRaf = null;
+      }
+      state.restoringScroll = false;
       closeFieldModal(false);
       closeCustomInstallModal(false);
       closeMarketplaceSourceModal(false);
@@ -14772,6 +15134,19 @@
         return openSafeModeDiagnostics();
       }
       state.safeModeViewOpen = false;
+      if (opts?.resetToHost === true) {
+        state.activeSettingsTab = 'plugins';
+        state.selectedPluginId = null;
+        state.focusPluginDiagnostics = null;
+        state.marketplaceOpen = false;
+        state.marketplaceSourcesOpen = false;
+        state.hostUpdateOpen = false;
+        state.manageConfirmUninstallId = null;
+        state.managePendingNativeUninstall = null;
+        state.openComboboxKey = null;
+        state.commandEdits.clear();
+        state.viewScrollPositions.set('host:plugins', 0);
+      }
       const rawTab = opts && opts.tab !== undefined ? String(opts.tab).toLowerCase() : '';
       const explicitTab = (opts && opts.tab !== undefined) ? normalizeTabId(opts.tab) : null;
       if (explicitTab) {
@@ -14991,6 +15366,7 @@
               badge: detail.unit.badge,
               tone: detail.unit.tone,
               accentColor: detail.unit.accentColor,
+              effect: detail.unit.effect,
               onClick: () => dispatchToIsolated({
                 event: 'unit.click',
                 pluginId: detail.pluginId,
@@ -15032,6 +15408,8 @@
             const popId = detail.popoverId || detail.id;
             if (detail.pluginId && popId) disposePopoverImpl(detail.pluginId, popId);
             val = { ok: true };
+          } else if (action === 'hostDom.navigatePath') {
+            val = navigateHostPath(detail.path);
           } else if (action === 'styles.inject') {
             const res = injectPluginStyle(pid, detail.css || '', {
               scope: detail.scope || 'document',
@@ -15218,6 +15596,78 @@
 
     let sendTextSeq = 0;
 
+    function navigateHostPath(rawPath) {
+      if (typeof rawPath !== 'string') return { ok: false, error: 'INVALID_PATH' };
+      const cleanPath = rawPath.trim();
+      if (!cleanPath || !cleanPath.startsWith('/') || cleanPath.startsWith('//') || /[\r\n\0]/.test(cleanPath)) {
+        return { ok: false, error: 'INVALID_PATH' };
+      }
+      try {
+        if (win?.location?.href && win?.location?.origin && win.location.origin !== 'null') {
+          const resolved = new URL(cleanPath, win.location.href);
+          if (resolved.origin !== win.location.origin) {
+            return { ok: false, error: 'CROSS_ORIGIN_FORBIDDEN' };
+          }
+        }
+      } catch {
+        return { ok: false, error: 'INVALID_PATH' };
+      }
+      if (typeof win?.history?.pushState !== 'function') {
+        return { ok: false, error: 'HISTORY_UNAVAILABLE' };
+      }
+      let isNativePushState = false;
+      try {
+        isNativePushState = Function.prototype.toString.call(win.history.pushState).includes('[native code]');
+      } catch {}
+      win.history.pushState(null, '', cleanPath);
+      if (isNativePushState && typeof win?.dispatchEvent === 'function') {
+        try {
+          const ev = typeof win.PopStateEvent === 'function'
+            ? new win.PopStateEvent('popstate')
+            : (typeof PopStateEvent === 'function' ? new PopStateEvent('popstate') : new Event('popstate'));
+          win.dispatchEvent(ev);
+        } catch {}
+      }
+      return { ok: true, path: cleanPath };
+    }
+
+    function openSession(rawCascadeId) {
+      const cleanId = String(rawCascadeId || '').trim();
+      if (!cleanId || !/^[a-zA-Z0-9._-]+$/.test(cleanId)) {
+        return { ok: false, error: 'INVALID_CASCADE_ID' };
+      }
+      if (state.settingsMode !== 'closed') {
+        try { closeSettings(); } catch {}
+      }
+      const targetPath = `/c/${encodeURIComponent(cleanId)}`;
+      if (hostDom.getSessionId() === cleanId) {
+        return { ok: true, cascadeId: cleanId, path: targetPath, method: 'already-active' };
+      }
+      const rows = hostDom.getSidebarRows();
+      if (Array.isArray(rows)) {
+        for (const row of rows) {
+          if (!row) continue;
+          const rowCid = typeof row.getAttribute === 'function' ? row.getAttribute('data-cascade-id') : null;
+          const link = typeof row.querySelector === 'function' ? row.querySelector('a[href]') : null;
+          const linkHref = link && typeof link.getAttribute === 'function' ? link.getAttribute('href') : null;
+          if (rowCid === cleanId || linkHref === targetPath) {
+            const clickTarget = link && typeof link.click === 'function' ? link : row;
+            if (typeof clickTarget.click === 'function') {
+              try { clickTarget.click(); } catch {}
+            }
+            if (hostDom.getSessionId() === cleanId || String(win?.location?.pathname || '') === targetPath) {
+              return { ok: true, cascadeId: cleanId, path: targetPath, method: 'sidebar-link' };
+            }
+          }
+        }
+      }
+      const nav = navigateHostPath(targetPath);
+      if (nav?.ok) {
+        return { ok: true, cascadeId: cleanId, path: nav.path || targetPath, method: 'history-push' };
+      }
+      return { ok: false, cascadeId: cleanId, error: nav?.error || 'NAVIGATION_FAILED' };
+    }
+
     const hostDom = {
       getSessionId() {
         const href = String(win?.location?.href || '');
@@ -15232,6 +15682,9 @@
       },
       getSidebarRows() {
         return queryAnchorAll('sidebar.conversationRows');
+      },
+      navigatePath(path) {
+        return navigateHostPath(path);
       },
       isAssistantBusy() {
         const cancelBtn = doc?.querySelector?.('.surface-composer [data-testid="input-cancel-button"], [data-testid="input-cancel-button"]');
@@ -15254,7 +15707,8 @@
 
         const seq = ++sendTextSeq;
         const trimmed = raw.trim();
-        const slashMatch = trimmed.match(/^\/([a-zA-Z0-9][a-zA-Z0-9_-]*)$/);
+        const slashMatch = trimmed.match(/^\/([a-zA-Z0-9][a-zA-Z0-9_.:-]*)(?:\s+([\s\S]*))?$/);
+        const restText = slashMatch ? String(slashMatch[2] || '').trim() : '';
         const insertStr = slashMatch ? `/${slashMatch[1]}` : raw;
 
         const readNormalizedEditorText = (ed) => {
@@ -15315,37 +15769,103 @@
           return false;
         };
 
+        const isOptionVisible = (opt) => {
+          let cur = opt;
+          while (cur && cur !== doc.body && cur !== doc.documentElement) {
+            if (cur.hidden === true) return false;
+            if (cur.getAttribute?.('aria-hidden') === 'true') return false;
+            if (cur.getAttribute?.('hidden') !== null && cur.getAttribute?.('hidden') !== undefined) return false;
+            if (cur.style?.display === 'none' || cur.style?.visibility === 'hidden') return false;
+            cur = cur.parentElement || cur.parentNode || null;
+          }
+          if (opt.closest?.('#agy-daddy-host, #agy-native-settings-mount, [data-agy-surface], [hidden], [aria-hidden="true"]')) {
+            return false;
+          }
+          return true;
+        };
+
+        const extractNonSvgText = (el) => {
+          if (!el) return '';
+          const chNodes = Array.from(el.childNodes || []);
+          const elKids = Array.from(el.children || []);
+          const hasSvgChild = elKids.some((ch) => String(ch?.tagName || ch?.nodeName || '').toUpperCase() === 'SVG');
+          if (!hasSvgChild && elKids.length === 0) {
+            return String(el.textContent || '');
+          }
+          if (chNodes.length > 0) {
+            let out = '';
+            for (const ch of chNodes) {
+              if (!ch) continue;
+              if (ch.nodeType === 3) {
+                out += String(ch.nodeValue || '');
+              } else {
+                const tag = String(ch.tagName || ch.nodeName || '').toUpperCase();
+                if (tag === 'SVG') continue;
+                out += extractNonSvgText(ch);
+              }
+            }
+            if (out) return out;
+          }
+          return String(el.textContent || '');
+        };
+
         const findSlashOption = (cmdName) => {
-          const lower = String(cmdName || '').trim().toLowerCase();
+          const lower = String(cmdName || '').trim().replace(/^\/+/, '').toLowerCase();
           if (!lower || typeof doc.querySelectorAll !== 'function') return null;
           const withSlash = `/${lower}`;
           const escaped = lower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          const boundaryRe = new RegExp(`^\\/?${escaped}(?:$|\\s|[\\u4e00-\\u9fff])`, 'i');
-          const opts = Array.from(doc.querySelectorAll('[role="listbox"] [role="option"], [role="menu"] [role="menuitem"], [role="option"]') || []).filter((opt) => {
-            if (!opt) return false;
-            if (opt.hidden === true || opt.getAttribute?.('aria-hidden') === 'true') return false;
-            if (opt.closest?.('#agy-daddy-host, [data-agy-surface]')) return false;
-            return true;
-          });
+          const prefixRe = new RegExp(`^(\\/?${escaped})`, 'i');
+          const matchesExact = (rawVal) => {
+            const norm = String(rawVal || '').trim().toLowerCase();
+            return norm === lower || norm === withSlash;
+          };
+          const matchesBoundaryPrefix = (rawText) => {
+            const full = String(rawText || '').replace(/\s+/g, ' ').trim();
+            if (!full) return false;
+            const m = full.match(prefixRe);
+            if (!m) return false;
+            const matchedSlice = m[1].replace(/^\//, '');
+            const nextCh = full.slice(m[0].length, m[0].length + 1);
+            if (!nextCh) return true;
+            if (/[\s:\-—·(（/\u4e00-\u9fff]/.test(nextCh)) return true;
+            if (/[A-Z]/.test(nextCh) && /[a-z]/.test(matchedSlice)) return true;
+            return false;
+          };
+
+          const opts = Array.from(doc.querySelectorAll('[role="listbox"] [role="option"], [role="menu"] [role="menuitem"], [role="option"]') || []).filter((opt) => (
+            opt && isOptionVisible(opt)
+          ));
+
           for (const opt of opts) {
-            const cmdAttr = String(
-              opt.getAttribute?.('data-command')
-              || opt.getAttribute?.('data-slash-command')
-              || opt.getAttribute?.('data-value')
-              || ''
-            ).trim().toLowerCase();
-            if (cmdAttr && (cmdAttr === lower || cmdAttr === withSlash)) return opt;
-            const leaves = Array.from(opt.querySelectorAll?.('span, div, code, strong, p') || []);
-            if (leaves.some((el) => (!el.children || el.children.length === 0) && (() => {
-              const txt = String(el.textContent || '').trim().toLowerCase();
-              return txt === lower || txt === withSlash;
-            })())) {
-              return opt;
+            const nodes = [opt, ...Array.from(opt.querySelectorAll?.('*') || [])];
+            for (const node of nodes) {
+              if (typeof node?.getAttribute !== 'function') continue;
+              for (const attr of ['data-command', 'data-slash-command', 'data-value', 'data-agy-orig-text']) {
+                if (matchesExact(node.getAttribute(attr))) return opt;
+              }
             }
           }
+
           for (const opt of opts) {
-            const full = String(opt.textContent || '').replace(/\s+/g, ' ').trim();
-            if (boundaryRe.test(full)) return opt;
+            const candidates = [opt, ...Array.from(opt.querySelectorAll?.('span, div, code, strong, p, button, li, a') || [])];
+            for (const el of candidates) {
+              const elKids = Array.from(el.children || []);
+              const nonSvgKids = elKids.filter((ch) => String(ch?.tagName || ch?.nodeName || '').toUpperCase() !== 'SVG');
+              if (nonSvgKids.length === 0) {
+                if (matchesExact(extractNonSvgText(el))) return opt;
+              } else if (nonSvgKids.length <= 2 && nonSvgKids.every((ch) => !ch.children || ch.children.length === 0)) {
+                if (extractNonSvgText(el).trim().toLowerCase() === withSlash) return opt;
+              }
+            }
+          }
+
+          for (const opt of opts) {
+            if (matchesBoundaryPrefix(opt.textContent)) return opt;
+            const origNodes = Array.from(opt.querySelectorAll?.('[data-agy-orig-text]') || []);
+            for (const node of origNodes) {
+              if (matchesBoundaryPrefix(node.getAttribute?.('data-agy-orig-text'))) return opt;
+            }
+            if (matchesBoundaryPrefix(opt.getAttribute?.('data-agy-orig-text'))) return opt;
           }
           return null;
         };
@@ -15392,14 +15912,36 @@
                 } catch {}
                 target.click?.();
                 scheduleRetry(() => {
+                  if (restText) {
+                    try {
+                      editor.focus?.();
+                      const sel = typeof win?.getSelection === 'function'
+                        ? win.getSelection()
+                        : (typeof globalThis.getSelection === 'function' ? globalThis.getSelection() : null);
+                      if (sel && typeof doc.createRange === 'function') {
+                        const r = doc.createRange();
+                        r.selectNodeContents(editor);
+                        r.collapse(false);
+                        sel.removeAllRanges();
+                        sel.addRange(r);
+                      }
+                      const curText = readNormalizedEditorText(editor);
+                      const prefix = (curText && !/[ \t]$/.test(curText)) ? ' ' : '';
+                      insertTextSafely(editor, `${prefix}${restText}`);
+                    } catch {}
+                  }
                   clickSendIfReady();
                 }, 40);
                 return;
               }
-              if (attempt++ < 6) {
+              if (attempt++ < 18) {
                 scheduleRetry(pollSlash, 35);
-              } else {
-                clickSendIfReady();
+              } else if (restText) {
+                try {
+                  const curText = readNormalizedEditorText(editor);
+                  const prefix = (curText && !/[ \t]$/.test(curText)) ? ' ' : '';
+                  insertTextSafely(editor, `${prefix}${restText}`);
+                } catch {}
               }
             };
             pollSlash();
@@ -15610,17 +16152,48 @@
           }
         },
         schedule: {
-          every(ms, fn) {
+          every(ms, fn, opts = {}) {
             const intervalMs = Math.max(50, Number(ms) || 1000);
-            const id = setInterval(() => {
-              if (doc?.hidden && intervalMs < 2000) return;
+            const runInBackground = Boolean(opts && opts.runInBackground === true);
+            let skippedWhileHidden = false;
+            let active = true;
+            const invoke = () => {
+              if (!active || state.disposed) return;
               try { fn(); } catch (err) { recordPluginRuntimeError(pluginId, err); }
+            };
+            const id = setInterval(() => {
+              if (!active || state.disposed) return;
+              if (!runInBackground && doc?.hidden === true) {
+                skippedWhileHidden = true;
+                return;
+              }
+              skippedWhileHidden = false;
+              invoke();
             }, intervalMs);
-            const rec = { kind: 'interval', id };
+            const onVisibilityChange = () => {
+              if (!active || state.disposed) return;
+              if (skippedWhileHidden && doc?.hidden !== true) {
+                skippedWhileHidden = false;
+                invoke();
+              }
+            };
+            if (!runInBackground && typeof doc?.addEventListener === 'function') {
+              doc.addEventListener('visibilitychange', onVisibilityChange);
+            }
+            const cleanup = () => {
+              if (!active) return;
+              active = false;
+              skippedWhileHidden = false;
+              clearInterval(id);
+              if (!runInBackground && typeof doc?.removeEventListener === 'function') {
+                try { doc.removeEventListener('visibilitychange', onVisibilityChange); } catch {}
+              }
+            };
+            const rec = { kind: 'interval', id, cleanup };
             state.timers.get(pluginId).add(rec);
             getMetric(pluginId).timersCount = state.timers.get(pluginId).size;
             return () => {
-              clearInterval(id);
+              cleanup();
               state.timers.get(pluginId)?.delete(rec);
               getMetric(pluginId).timersCount = state.timers.get(pluginId)?.size || 0;
             };
@@ -15818,8 +16391,13 @@
       const timerSet = state.timers.get(pluginId);
       if (timerSet) {
         for (const t of timerSet) {
-          if (t.kind === 'interval') clearInterval(t.id);
-          else clearTimeout(t.id);
+          if (typeof t.cleanup === 'function') {
+            try { t.cleanup(); } catch {}
+          } else if (t.kind === 'interval') {
+            clearInterval(t.id);
+          } else {
+            clearTimeout(t.id);
+          }
         }
         timerSet.clear();
         state.timers.delete(pluginId);
@@ -16079,6 +16657,7 @@
       mountPlugin,
       disposePlugin,
       openSettings,
+      openSession,
       openCustomizations: (opts = {}) => openSettings({ ...opts, tab: 'customizations' }),
       toggleCustomizationPopover,
       closeSettings,
@@ -16194,6 +16773,11 @@
       async dispose() {
         if (state.disposed) return;
         state.disposed = true;
+        clearManageToastAutoTimer();
+        if (state.pendingScrollRaf && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(state.pendingScrollRaf);
+          state.pendingScrollRaf = null;
+        }
         dispatchLifecycleEvent({ type: 'host.dispose', nonce: state.xworldNonce });
         resetDragReorderState();
         detachSafeModePillDragListeners();
@@ -16227,6 +16811,13 @@
           clearTimeout(inv.timer);
           inv.reject(new Error('Host disposed'));
         }
+        if (observerThrottleTimer !== null) {
+          clearTimeout(observerThrottleTimer);
+          observerThrottleTimer = null;
+        }
+        observerRafPending = false;
+        observerPendingStructural = false;
+        observerPendingAnchorCheck = false;
         if (sharedObserver) {
           try { sharedObserver.disconnect(); } catch {}
           sharedObserver = null;

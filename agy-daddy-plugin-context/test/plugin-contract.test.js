@@ -997,3 +997,290 @@ test('端到端联动：消费 usage 服务展示当前会话参考费用，支�
     await harness.cleanup();
   }
 });
+
+test('P0-2: 空闲态 400ms 心跳零重复 live-state 广播，且非空会话跳过全量 DOM 扫描', async () => {
+  const harness = createMockHostHarness({
+    pageUrl: 'https://127.0.0.1:51410/cascade/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+    onRpc(method) {
+      if (method === 'GetCascadeTrajectoryGeneratorMetadata') {
+        return {
+          generatorMetadata: [{
+            stepIndices: [0],
+            createdAt: '2026-11-25T10:00:00Z',
+            chatModel: {
+              model: 'claude-opus-5-5',
+              usage: { responseId: 'idle-r1', inputTokens: 1000, cacheReadTokens: 2000, outputTokens: 100 },
+              chatStartMetadata: { contextWindowMetadata: { maxContextTokens: 1000000 } }
+            }
+          }]
+        };
+      }
+      if (method === 'GetCascadeTrajectory') {
+        return { steps: [{ status: 'CORTEX_STEP_STATUS_DONE', userInput: { userResponse: 'hi' } }] };
+      }
+      if (method === 'GetCascadeTrajectorySteps') {
+        return { steps: [{ status: 'CORTEX_STEP_STATUS_DONE', userInput: { userResponse: 'hi' } }], numTotalSteps: 1 };
+      }
+      return {};
+    }
+  });
+
+  try {
+    const liveUpdates = [];
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+
+    const loaded = await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+    assert.ok(loaded);
+
+    let contextUi = null;
+    await harness.rendererHost.mountPlugin('test.idle.observer', {
+      mount(ctx) {
+        contextUi = ctx.services.get('context-ui');
+      }
+    });
+    assert.ok(contextUi);
+
+    // 首次空闲 tick 确立初始 idle 状态（最多 1 次）
+    contextUi.sampleLiveStreaming();
+    await new Promise((r) => setTimeout(r, 30));
+
+    // 之后开始计数：连续 5 次空闲 400ms 心跳应产生 0 次重复 live-state 广播
+    const unsub = harness.bus.subscribeState('test.idle', 'state:context.live@1', (val) => {
+      liveUpdates.push(val);
+    });
+    liveUpdates.length = 0;
+
+    for (let i = 0; i < 5; i++) {
+      contextUi.sampleLiveStreaming();
+    }
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(liveUpdates.length, 0, `Expected 0 repeated idle live-state broadcasts, got ${liveUpdates.length}`);
+
+    unsub();
+    await harness.rendererHost.disposePlugin('test.idle.observer');
+    await harness.unloadPlugin('agy-daddy.context');
+    harness.assertCleanDispose('agy-daddy.context');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('P0-1 & P2-4: scanCascade 增量 GetCascadeTrajectorySteps 命中静态缓存（0 次全量 GetCascadeTrajectory），支持 compaction 回退与 unchanged 跳过落盘', async () => {
+  const { activate, deactivate } = require('../src/node');
+  const rpcCalls = [];
+  const gmRows = [
+    {
+      stepIndices: [0],
+      createdAt: '2026-11-25T10:00:00Z',
+      chatModel: {
+        model: 'claude-opus-5-5',
+        usage: { responseId: 'inc-0', inputTokens: 1000, cacheReadTokens: 2000, outputTokens: 100 },
+        chatStartMetadata: { contextWindowMetadata: { maxContextTokens: 1000000 } }
+      }
+    }
+  ];
+  let steps = [
+    { status: 'CORTEX_STEP_STATUS_DONE', userInput: { userResponse: 'step 0' } },
+    { status: 'CORTEX_STEP_STATUS_DONE', plannerResponse: { response: 'reply 0' } }
+  ];
+
+  let asyncWriteCount = 0;
+  let syncWriteCount = 0;
+  const routes = new Map();
+  let providedSvc = null;
+  const mockHost = {
+    settings: { get: () => ({}), onChange: () => () => {} },
+    storage: {
+      writeJson() { syncWriteCount += 1; return { ok: true }; },
+      async writeJsonAsync() { asyncWriteCount += 1; return { ok: true }; }
+    },
+    state: { set() {} },
+    events: { emit() {} },
+    services: {
+      provide(_name, methods) { providedSvc = methods; return () => {}; },
+      async call() { return { ok: false }; }
+    },
+    bridge: {
+      async registerRoute(route, handler) { routes.set(route, handler); return () => {}; }
+    },
+    commands: { async register() { return () => {}; } },
+    rpc: {
+      async call(method, body) {
+        rpcCalls.push({ method, body });
+        if (method === 'GetAvailableModels') return { models: {} };
+        if (method === 'GetCascadeTrajectoryGeneratorMetadata') {
+          const offset = Number(body?.generatorMetadataOffset || 0);
+          return { generatorMetadata: gmRows.slice(offset) };
+        }
+        if (method === 'GetCascadeTrajectory') {
+          return { steps: steps.slice() };
+        }
+        if (method === 'GetCascadeTrajectorySteps') {
+          const offset = Number(body?.stepOffset || 0);
+          return { steps: steps.slice(offset), numTotalSteps: steps.length };
+        }
+        return {};
+      }
+    }
+  };
+
+  await activate(mockHost);
+  try {
+    const cid = 'cascade-inc-1';
+    // 1. 首次扫描走全量 GetCascadeTrajectory 并写入 1 次 latest-snapshot.json（优先 writeJsonAsync）
+    const snap1 = await providedSvc.getSnapshot({ cascadeId: cid });
+    assert.equal(snap1.hasSession, true);
+    assert.equal(snap1.revision, 1);
+    assert.equal(snap1.stepsCount, 2);
+    assert.equal(rpcCalls.filter((c) => c.method === 'GetCascadeTrajectory').length, 1);
+    assert.equal(asyncWriteCount, 1);
+    assert.equal(syncWriteCount, 0);
+
+    // 使 1000ms 短缓存过期，触发真实 scanCascade 增量探测
+    snap1.updatedAt = Date.now() - 5000;
+    rpcCalls.length = 0;
+
+    // 2. 静态未变化：走 GetCascadeTrajectorySteps(stepOffset=1) + GM(offset=1)，0 次全量 GetCascadeTrajectory，0 次磁盘写入，返回 unchanged
+    const snap2 = await providedSvc.getSnapshot({ cascadeId: cid, knownRevision: snap1.revision });
+    assert.deepEqual(snap2, { ok: true, unchanged: true, revision: 1 });
+    assert.equal(rpcCalls.filter((c) => c.method === 'GetCascadeTrajectory').length, 0);
+    const tailCalls = rpcCalls.filter((c) => c.method === 'GetCascadeTrajectorySteps');
+    assert.equal(tailCalls.length, 1);
+    assert.equal(tailCalls[0].body.stepOffset, 1);
+    const gmCalls = rpcCalls.filter((c) => c.method === 'GetCascadeTrajectoryGeneratorMetadata');
+    assert.equal(gmCalls[0].body.generatorMetadataOffset, 1);
+    assert.equal(asyncWriteCount, 1);
+
+    // 3. 新增 1 条 step + 1 条 GM：仍只走增量 GetCascadeTrajectorySteps（0 次全量 GetCascadeTrajectory），revision 递增为 2
+    gmRows.push({
+      stepIndices: [2],
+      createdAt: '2026-11-25T10:01:00Z',
+      chatModel: {
+        model: 'claude-opus-5-5',
+        usage: { responseId: 'inc-1', inputTokens: 1500, cacheReadTokens: 3000, outputTokens: 200 },
+        chatStartMetadata: { contextWindowMetadata: { maxContextTokens: 1000000 } }
+      }
+    });
+    steps.push({ status: 'CORTEX_STEP_STATUS_DONE', plannerResponse: { response: 'reply 2' } });
+    rpcCalls.length = 0;
+
+    const snap3 = await providedSvc.getSnapshot({ cascadeId: cid, knownRevision: 1 });
+    assert.equal(snap3.unchanged, undefined);
+    assert.equal(snap3.revision, 2);
+    assert.equal(snap3.stepsCount, 3);
+    assert.equal(snap3.used, 4700);
+    assert.equal(rpcCalls.filter((c) => c.method === 'GetCascadeTrajectory').length, 0);
+    assert.equal(rpcCalls.filter((c) => c.method === 'GetCascadeTrajectorySteps').length, 1);
+    assert.equal(asyncWriteCount, 2);
+
+    // 4. 发生 compaction（numTotalSteps < stepOffset）：自动回退全量 GetCascadeTrajectory 重建缓存
+    snap3.updatedAt = Date.now() - 5000;
+    steps = [{ status: 'CORTEX_STEP_STATUS_DONE', checkpoint: { sessionSummary: 'compacted' } }];
+    rpcCalls.length = 0;
+    const snap4 = await providedSvc.getSnapshot({ cascadeId: cid, knownRevision: 2 });
+    assert.equal(snap4.revision, 3);
+    assert.equal(snap4.stepsCount, 1);
+    assert.equal(rpcCalls.filter((c) => c.method === 'GetCascadeTrajectory').length, 1);
+  } finally {
+    await deactivate();
+  }
+});
+
+test('回归：zh-cn 翻译斜杠菜单为「压缩上下文」时 hostDom.sendText(\'/compact\') 命中 data-agy-orig-text，菜单缺失时不误发纯文本', async () => {
+  const { createMockDocument, createMockElement } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
+  const doc = createMockDocument();
+  const editorEl = doc.querySelector('[contenteditable="true"]');
+  const sendBtnEl = doc.querySelector('[data-testid="input-send-button"]');
+
+  let editorBuffer = '';
+  const sentTexts = [];
+  let listboxEl = null;
+  let allowSlashMenu = true;
+
+  Object.defineProperty(editorEl, 'textContent', {
+    configurable: true,
+    get() { return editorBuffer; },
+    set(v) { editorBuffer = String(v ?? ''); }
+  });
+  Object.defineProperty(editorEl, 'innerText', {
+    configurable: true,
+    get() { return editorBuffer ? `${editorBuffer}\n` : '\n'; }
+  });
+
+  function clearMenu() {
+    if (listboxEl) {
+      listboxEl.remove();
+      listboxEl = null;
+    }
+  }
+
+  function showTranslatedCompactMenu() {
+    clearMenu();
+    listboxEl = createMockElement('div', doc);
+    listboxEl.setAttribute('role', 'listbox');
+    const opt = createMockElement('div', doc);
+    opt.setAttribute('role', 'option');
+    const lbl = createMockElement('span', doc);
+    lbl.textContent = '压缩上下文';
+    lbl.setAttribute('data-agy-orig-text', 'compact');
+    opt.appendChild(lbl);
+    opt.addEventListener('click', () => {
+      editorBuffer = '[pill:compact]';
+      clearMenu();
+    });
+    listboxEl.appendChild(opt);
+    doc.body.appendChild(listboxEl);
+  }
+
+  sendBtnEl.addEventListener('click', () => {
+    sentTexts.push(editorBuffer);
+    editorBuffer = '';
+  });
+
+  doc.execCommand = (cmd, _ui, val) => {
+    if (cmd === 'selectAll') return true;
+    if (cmd === 'delete') {
+      editorBuffer = '';
+      clearMenu();
+      return true;
+    }
+    if (cmd === 'insertText') {
+      editorBuffer = `${editorBuffer}${String(val ?? '')}`;
+      if (editorBuffer === '/compact' && allowSlashMenu) {
+        setTimeout(showTranslatedCompactMenu, 25);
+      }
+      return true;
+    }
+    return false;
+  };
+
+  const harness = createMockHostHarness({ document: doc });
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+
+    let hostDomRef = null;
+    await harness.rendererHost.mountPlugin('test.zh.hostdom', {
+      mount(ctx) { hostDomRef = ctx.hostDom; }
+    });
+
+    // 1. zh-cn 翻译菜单存在时，通过 data-agy-orig-text 命中并发送胶囊
+    assert.equal(hostDomRef.sendText('/compact'), true);
+    await new Promise((r) => setTimeout(r, 120));
+    assert.deepEqual(sentTexts, ['[pill:compact]']);
+
+    // 2. 菜单缺失时，execCommand 环境下绝不将纯文本 /compact 误发给模型
+    allowSlashMenu = false;
+    sentTexts.length = 0;
+    editorBuffer = '';
+    assert.equal(hostDomRef.sendText('/compact'), true);
+    await new Promise((r) => setTimeout(r, 740));
+    assert.deepEqual(sentTexts, []);
+    assert.equal(editorBuffer, '/compact');
+
+    await harness.rendererHost.disposePlugin('test.zh.hostdom');
+  } finally {
+    await harness.cleanup();
+  }
+});

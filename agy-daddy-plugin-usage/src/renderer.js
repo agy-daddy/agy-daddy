@@ -184,6 +184,9 @@ async function mount(ctx) {
   let activeLocale = 'zh-CN';
   let latestSummary = null;
   let latestHeatmapSvg = '';
+  let knownSummaryRevision = null;
+  let knownHeatmapRevision = null;
+  let popoverOpen = false;
   let activePeriod = settings.activePeriod || 'allTime';
   let unitNode = null;
   let panelNode = null;
@@ -221,9 +224,9 @@ async function mount(ctx) {
     }
   }
 
-  function formatRoiLine(periods, currency, rate) {
+  function formatRoiParts(periods, currency, rate) {
     const periodRoi = periods?.roiByPeriod?.[activePeriod] || periods?.roi;
-    if (!periodRoi) return '';
+    if (!periodRoi) return null;
     const sym = periodRoi.subscriptionCurrencySymbol || '$';
     const nativeAmt = Number(periodRoi.monthlyNative ?? periodRoi.actualPaidNative ?? 0);
     const nativeText = periodRoi.billingCycle === 'free'
@@ -236,15 +239,16 @@ async function mount(ctx) {
     const savedUsd = Number(periodRoi.effectiveSavedUsd || 0);
     const diffLabel = savedUsd >= 0 ? '净省' : '差额';
     const diffVal = formatCurrencyAmount(Math.abs(savedUsd), currency, rate, 2);
-    const convertedNote = periodRoi.subscriptionCurrency !== currency
-      ? ` · 实付${nativeText}≈${paidStr}`
-      : ` · 实付${nativeText}`;
-    return `回本(${getPeriodCompactLabel(activePeriod, activeLocale, false)}): API ${estStr} - 成本 ${paidStr} = ${diffLabel} ${diffVal}${convertedNote}`;
+    const mainText = `回本(${getPeriodCompactLabel(activePeriod, activeLocale, false)}): API ${estStr} - 成本 ${paidStr} = ${diffLabel} ${diffVal}`;
+    const noteText = periodRoi.subscriptionCurrency !== currency
+      ? `实付${nativeText}≈${paidStr}`
+      : `实付${nativeText}`;
+    return { mainText, noteText };
   }
 
   function renderCycleMetaBar(docRef, cw) {
     const metaBar = buildEl(docRef, 'div', 'ag-bar-meta');
-    const chip = buildEl(docRef, 'span', 'ag-chip');
+    const chip = buildEl(docRef, 'span', 'ag-chip ag-usage-wrap-chip');
     if (cw && !cw.isFallback) {
       chip.setAttribute('data-tone', 'muted');
       chip.setAttribute('data-usage-cycle-meta', 'range');
@@ -316,7 +320,7 @@ async function mount(ctx) {
     panelNode.textContent = '';
 
     // 宿主已统一包壳（标题 + ⚙ + ✕），内容区仅渲染档位/币种/区域/来源操作栏与业务卡片
-    const toolbar = buildEl(docRef, 'div', 'ag-bar-meta');
+    const toolbar = buildEl(docRef, 'div', 'ag-bar-meta ag-usage-toolbar');
     const chipsWrap = buildEl(docRef, 'div', 'ag-channels-row');
     chipsWrap.appendChild(buildEl(docRef, 'span', 'ag-chip', resolveTierLabel()));
     const currChip = buildEl(docRef, 'span', 'ag-chip', currency);
@@ -348,7 +352,7 @@ async function mount(ctx) {
     refreshIcon.innerHTML = '<svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
     refreshBtn.appendChild(refreshIcon);
     refreshBtn.appendChild(buildEl(docRef, 'span', '', '刷新'));
-    refreshBtn.addEventListener('click', () => { void refresh(); });
+    refreshBtn.addEventListener('click', () => { void refresh({ includeHeatmap: true }); });
     toolbar.appendChild(refreshBtn);
     panelNode.appendChild(toolbar);
 
@@ -401,8 +405,7 @@ async function mount(ctx) {
     if (periods.today || periods.currentCycle || periods.month || periods.year || periods.roi) {
       const sumCard = buildEl(docRef, 'div', 'settings-card-box');
       sumCard.appendChild(buildEl(docRef, 'div', 'ag-card-title', '分期统计'));
-      const pGrid = buildEl(docRef, 'div', 'ag-panel-mini-grid');
-      pGrid.style?.setProperty?.('grid-template-columns', 'repeat(4, minmax(0, 1fr))');
+      const pGrid = buildEl(docRef, 'div', 'ag-panel-mini-grid ag-usage-period-grid');
       for (const item of [
         { label: t(activeLocale, 'period.today', '今日'), data: periods.today },
         { label: t(activeLocale, 'period.currentCycleShort', '本周期'), data: periods.currentCycle },
@@ -416,9 +419,14 @@ async function mount(ctx) {
         pGrid.appendChild(cell);
       }
       sumCard.appendChild(pGrid);
-      const roiTxt = formatRoiLine(periods, currency, rate);
-      if (roiTxt) {
-        sumCard.appendChild(buildEl(docRef, 'div', 'ag-chip', roiTxt));
+      const roiParts = formatRoiParts(periods, currency, rate);
+      if (roiParts) {
+        const roiBox = buildEl(docRef, 'div', 'ag-chip ag-usage-roi-banner');
+        roiBox.appendChild(buildEl(docRef, 'span', 'ag-usage-roi-main', roiParts.mainText));
+        if (roiParts.noteText) {
+          roiBox.appendChild(buildEl(docRef, 'span', 'ag-usage-roi-note', roiParts.noteText));
+        }
+        sumCard.appendChild(roiBox);
       }
       panelNode.appendChild(sumCard);
     }
@@ -458,9 +466,12 @@ async function mount(ctx) {
       for (const [mName, mStat] of topRows) {
         const pct = Math.max(0, Math.min(100, Math.round(((mStat?.tokens || 0) / totalTok) * 100)));
         const row = buildEl(docRef, 'div', 'ag-bar-row');
-        const meta = buildEl(docRef, 'div', 'ag-bar-meta');
-        meta.appendChild(buildEl(docRef, 'span', '', formatModelDisplayName(mName)));
-        meta.appendChild(buildEl(docRef, 'span', 'ag-muted', `${formatTokensCompact(mStat?.tokens || 0)} · ${formatModelCostText(mStat)}`));
+        const meta = buildEl(docRef, 'div', 'ag-bar-meta ag-usage-model-meta');
+        const displayName = formatModelDisplayName(mName);
+        const nameEl = buildEl(docRef, 'span', 'ag-usage-model-name', displayName);
+        nameEl.title = displayName;
+        meta.appendChild(nameEl);
+        meta.appendChild(buildEl(docRef, 'span', 'ag-muted ag-usage-model-stat', `${formatTokensCompact(mStat?.tokens || 0)} · ${formatModelCostText(mStat)}`));
         row.appendChild(meta);
         const track = buildEl(docRef, 'div', 'ag-progress-track');
         const fill = buildEl(docRef, 'div', 'ag-progress-fill');
@@ -497,16 +508,46 @@ async function mount(ctx) {
     }
   }
 
-  async function refresh() {
+  async function refresh({ includeHeatmap = false } = {}) {
     try {
-      const [sum, hm] = await Promise.all([
-        ctx.bridge.post('/summary', {}),
-        ctx.bridge.post('/heatmap-svg', {}).catch(() => null)
-      ]);
-      latestSummary = sum;
-      latestHeatmapSvg = hm?.svg || '';
-      await renderUnit();
-      renderPanel();
+      const sumReq = knownSummaryRevision !== null ? { knownRevision: knownSummaryRevision } : {};
+      const requests = [ctx.bridge.post('/summary', sumReq)];
+      if (includeHeatmap) {
+        const hmReq = knownHeatmapRevision !== null ? { knownRevision: knownHeatmapRevision } : {};
+        requests.push(ctx.bridge.post('/heatmap-svg', hmReq).catch(() => null));
+      }
+      const [sum, hm] = await Promise.all(requests);
+      let changed = false;
+      if (sum && typeof sum === 'object') {
+        if (sum.unchanged === true) {
+          if (sum.revision !== undefined && sum.revision !== null) {
+            knownSummaryRevision = sum.revision;
+          }
+        } else {
+          latestSummary = sum;
+          if (sum.revision !== undefined && sum.revision !== null) {
+            knownSummaryRevision = sum.revision;
+          }
+          changed = true;
+        }
+      }
+      if (includeHeatmap && hm && typeof hm === 'object') {
+        if (hm.unchanged === true) {
+          if (hm.revision !== undefined && hm.revision !== null) {
+            knownHeatmapRevision = hm.revision;
+          }
+        } else if (typeof hm.svg === 'string') {
+          latestHeatmapSvg = hm.svg;
+          if (hm.revision !== undefined && hm.revision !== null) {
+            knownHeatmapRevision = hm.revision;
+          }
+          changed = true;
+        }
+      }
+      if (changed || !latestSummary) {
+        await renderUnit();
+        renderPanel();
+      }
     } catch {}
   }
 
@@ -518,6 +559,29 @@ async function mount(ctx) {
       renderPanel();
     }
   };
+
+  const stopSummaryStateSub = typeof ctx.state?.subscribe === 'function'
+    ? ctx.state.subscribe('state:usage.summary@1', (val) => {
+        if (!val || typeof val !== 'object') return;
+        latestSummary = val;
+        if (val.revision !== undefined && val.revision !== null) {
+          knownSummaryRevision = val.revision;
+        }
+        void renderUnit();
+        renderPanel();
+      })
+    : () => {};
+
+  let lastContextSnapKey = '';
+  const stopContextSnapSub = typeof ctx.state?.subscribe === 'function'
+    ? ctx.state.subscribe('state:context.snapshot@1', (val) => {
+        if (!val || typeof val !== 'object' || !val.hasSession) return;
+        const key = `${val.cascadeId || ''}:${val.sessionUsage?.callsCount ?? ''}:${val.used ?? ''}`;
+        if (key === lastContextSnapKey) return;
+        lastContextSnapKey = key;
+        void refresh({ includeHeatmap: popoverOpen });
+      })
+    : () => {};
 
   const stopHostLocaleSub = typeof ctx.state?.subscribe === 'function'
     ? ctx.state.subscribe('state:host.locale@1', updateLocaleFromState)
@@ -536,9 +600,10 @@ async function mount(ctx) {
       renderPanel();
     },
     onToggle(open) {
-      if (open) {
+      popoverOpen = Boolean(open);
+      if (popoverOpen) {
         renderPanel();
-        void refresh();
+        void refresh({ includeHeatmap: true });
       }
     }
   });
@@ -576,18 +641,16 @@ async function mount(ctx) {
         void renderUnit();
         renderPanel();
         if (keys.length === 0 || keys.some((k) => refreshKeys.has(k))) {
-          void refresh();
+          void refresh({ includeHeatmap: popoverOpen });
         }
       })
     : () => {};
 
-  await refresh();
-  const stopPoll = ctx.schedule.every(10000, () => {
-    void refresh();
-  });
+  await refresh({ includeHeatmap: false });
 
   disposers.push(
-    stopPoll,
+    stopSummaryStateSub,
+    stopContextSnapSub,
     stopSettingsSub,
     stopHostLocaleSub,
     stopZhLangSub,

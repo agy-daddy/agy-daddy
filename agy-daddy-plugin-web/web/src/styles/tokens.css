@@ -15,9 +15,9 @@
   --backdrop-scrim: rgba(6, 6, 9, 0.72);
 
   /* Borders */
-  --border-subtle: rgba(255, 255, 255, 0.09);
-  --border-default: rgba(255, 255, 255, 0.16);
-  --border-strong: rgba(255, 255, 255, 0.28);
+  --border-subtle: rgba(255, 255, 255, 0.055);
+  --border-default: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.18);
 
   /* Text hierarchy */
   --text-primary: #f4f4f5;
@@ -103,9 +103,9 @@
   --backdrop-scrim: rgba(15, 15, 20, 0.36);
 
   /* Borders */
-  --border-subtle: rgba(24, 24, 27, 0.09);
-  --border-default: rgba(24, 24, 27, 0.16);
-  --border-strong: rgba(24, 24, 27, 0.28);
+  --border-subtle: rgba(24, 24, 27, 0.055);
+  --border-default: rgba(24, 24, 27, 0.10);
+  --border-strong: rgba(24, 24, 27, 0.18);
 
   /* Text hierarchy */
   --text-primary: #18181b;

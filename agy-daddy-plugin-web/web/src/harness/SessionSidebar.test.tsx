@@ -362,7 +362,10 @@ describe('SessionSidebar', () => {
     expect(within(labGroup).queryByTestId('project-item-proj-lab')).not.toBeInTheDocument();
 
     expect(screen.getByTestId('project-item-proj-beta')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('project-actions-proj-beta'));
     expect(screen.queryByTestId('delete-project-proj-beta')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('project-actions-proj-alpha'));
     expect(screen.getByTestId('delete-project-proj-alpha')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('toggle-group-grp-work'));
@@ -553,9 +556,13 @@ describe('SessionSidebar', () => {
       workspaceUri: 'file:///Users/dev/app-empty',
     });
 
-    const moveSelect = screen.getByTestId('move-project-group-app-proj-busy') as HTMLSelectElement;
-    fireEvent.change(moveSelect, { target: { value: 'grp-lab' } });
-    expect(onUpdateProject).toHaveBeenCalledWith('app-proj-busy', { groupId: 'grp-lab' });
+    fireEvent.click(screen.getByTestId('project-actions-app-proj-busy'));
+    fireEvent.click(screen.getByTestId('project-menu-move-app-proj-busy-grp-lab'));
+    expect(onUpdateProject).toHaveBeenCalledWith('app-proj-busy', {
+      groupId: 'grp-lab',
+      workspaceUri: 'file:///Users/dev/app-busy',
+      rootPath: '/Users/dev/app-busy',
+    });
 
     fireEvent.click(screen.getByTestId('sidebar-filter-toggle'));
     fireEvent.change(screen.getByTestId('session-search-input'), { target: { value: 'app-empty' } });
@@ -607,7 +614,8 @@ describe('SessionSidebar', () => {
     fireEvent.click(screen.getByTestId('sidebar-filter-unread'));
     expect(screen.getAllByRole('listitem').map((el) => el.getAttribute('data-session-id'))).toEqual(['s-unread-1']);
 
-    // Inline project rename
+    // Inline project rename via ··· menu
+    fireEvent.click(screen.getByTestId('project-actions-busy-app'));
     fireEvent.click(screen.getByTestId('rename-project-busy-app'));
     const renameProjInput = screen.getByLabelText('Rename project') as HTMLInputElement;
     fireEvent.change(renameProjInput, { target: { value: 'Busy Renamed' } });
@@ -1029,6 +1037,59 @@ describe('SessionSidebar v2 org: pinning, archive, permissions, keyboard/menu re
     fireEvent.click(screen.getByTestId('project-actions-proj-move'));
     fireEvent.click(screen.getByTestId('project-menu-move-proj-move-__ungrouped__'));
     expect(onUpdateProject).toHaveBeenCalledWith('proj-move', { groupId: null });
+  });
+
+  it('keeps project hover bar compact on the far right and expands vertical menu on ··· click', () => {
+    const onPinProject = vi.fn();
+    const onUpdateProject = vi.fn();
+    const onDeleteProject = vi.fn();
+    const groups: ProjectGroup[] = [
+      { id: 'grp-1', name: 'Backend', sortOrder: 0, collapsed: false },
+    ];
+    const projects: ProjectItem[] = [
+      { id: 'proj-compact', name: 'CompactApp', rootPath: '/ws/compact', groupId: 'grp-1' },
+    ];
+
+    render(
+      <SessionSidebar
+        sessions={[]}
+        projects={projects}
+        projectGroups={groups}
+        onSelectSession={vi.fn()}
+        onCreateSession={vi.fn()}
+        onPinProject={onPinProject}
+        onUpdateProject={onUpdateProject}
+        onDeleteProject={onDeleteProject}
+      />,
+    );
+
+    const projectRow = screen.getByTestId('project-item-proj-compact');
+    expect(projectRow).toHaveAttribute('data-menu-open', 'false');
+
+    const actionBar = screen.getByTestId('project-actions-proj-compact').parentElement!;
+    const buttons = Array.from(actionBar.querySelectorAll('button'));
+    expect(buttons.map((b) => b.getAttribute('data-testid'))).toEqual([
+      'pin-project-proj-compact',
+      'project-new-session-proj-compact',
+      'project-actions-proj-compact',
+    ]);
+    expect(screen.queryByTestId('move-project-group-proj-compact')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('rename-project-proj-compact')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('delete-project-proj-compact')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('project-actions-proj-compact'));
+    expect(projectRow).toHaveAttribute('data-menu-open', 'true');
+    const menu = screen.getByTestId('project-menu-proj-compact');
+    expect(menu).toHaveAttribute('role', 'menu');
+    expect(within(menu).getByTestId('rename-project-proj-compact')).toBeInTheDocument();
+    expect(within(menu).getByTestId('set-project-icon-proj-compact')).toBeInTheDocument();
+    expect(within(menu).getByTestId('project-menu-pin-proj-compact')).toBeInTheDocument();
+    expect(within(menu).getByTestId('project-menu-move-proj-compact')).toBeInTheDocument();
+    expect(within(menu).getByTestId('delete-project-proj-compact')).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(projectRow).toHaveAttribute('data-menu-open', 'false');
+    expect(screen.queryByTestId('project-menu-proj-compact')).not.toBeInTheDocument();
   });
 
   it('persists project/worktree collapse anchored on orgRevision and restores after search clear', () => {

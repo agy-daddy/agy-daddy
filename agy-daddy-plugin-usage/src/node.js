@@ -27,6 +27,41 @@ const {
 } = require('./history-backfill');
 
 let disposers = [];
+let activeLedger = null;
+
+function formatLocalDateKey(nowMs = Date.now()) {
+  const d = new Date(nowMs);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function buildPlanCacheHash(plan = {}) {
+  return [
+    plan.mode || '',
+    plan.tier || '',
+    plan.ultraSubTier || '',
+    plan.detectedTier || '',
+    plan.detectedSubTier || '',
+    plan.detectedLabel || '',
+    plan.subscriptionRegion || '',
+    plan.subscriptionCurrency || '',
+    plan.priceMode || '',
+    plan.billingCycle || '',
+    plan.currency || '',
+    Number(plan.actualPricePaid || 0)
+  ].join('|');
+}
+
+function buildCycleWindowCacheKey(cw) {
+  if (!cw || typeof cw !== 'object') return 'none';
+  return `${cw.windowKey || ''}|${cw.startAtMs || 0}|${cw.endAtMs || 0}|${cw.isFallback ? 1 : 0}|${cw.source || ''}`;
+}
+
+function buildBackfillCacheKey(bf = {}) {
+  return `${bf.running ? 1 : 0}|${bf.totalConversations || 0}|${bf.scannedConversations || 0}|${bf.importedCalls || 0}|${bf.earliestDate || ''}`;
+}
 
 function normalizePlanConfig(raw = {}) {
   const manualSubTier = normalizeUltraSubTier(raw.ultraSubTier);
@@ -100,7 +135,13 @@ function getCurrencyMeta(currency) {
 async function activate(host) {
   let deactivated = false;
   const ledger = new LedgerManager(host.storage, 'token-pricing-ledger.json');
+  activeLedger = ledger;
   ledger.load();
+
+  let summaryRevisionCounter = 0;
+  let summaryCache = { key: '', revision: 0, value: null };
+  let heatmapRevisionCounter = 0;
+  let heatmapSvgCache = { key: '', revision: 0, value: null };
 
   function runRepairIfNeeded(opts = {}) {
     const hasExplicitDirs = Boolean(opts.ideBrainDirs || opts.cliBrainDirs);
@@ -326,15 +367,35 @@ async function activate(host) {
     return inflightCycleResolve;
   }
 
-  function publishSummary() {
-    const nowMs = Date.now();
+  function computeCachedSummary(nowMs, cycleWindow, opts = {}) {
+    const localDateStr = formatLocalDateKey(nowMs);
+    const cacheKey = [
+      ledger.revision,
+      ledger.corrupted ? 1 : 0,
+      currentSettings.activePeriod,
+      currentSettings.includeIdeUsage ? 1 : 0,
+      currentSettings.includeCliUsage ? 1 : 0,
+      buildPlanCacheHash(planData),
+      buildCycleWindowCacheKey(cycleWindow),
+      buildBackfillCacheKey(backfillStatus),
+      localDateStr
+    ].join('#');
+
+    if (summaryCache.value && summaryCache.key === cacheKey) {
+      if (opts.knownRevision !== undefined && opts.knownRevision !== null && Number(opts.knownRevision) === summaryCache.revision) {
+        return { ok: true, unchanged: true, revision: summaryCache.revision };
+      }
+      return summaryCache.value;
+    }
+
     const calls = getScopedCalls();
-    const summary = decorateSummary(summarizeApiCost(calls));
-    const cycleWindow = getEffectiveCycleWindow(nowMs);
+    const base = decorateSummary(summarizeApiCost(calls));
     const periods = summarizeByPeriod(calls, nowMs, planData, { cycleWindow });
     const earliestDate = resolveEarliestCallDate(calls) || backfillStatus.earliestDate;
-    const out = {
-      ...summary,
+    summaryRevisionCounter += 1;
+    const summaryObj = {
+      ...base,
+      revision: summaryRevisionCounter,
       periods,
       cycleWindow: periods.cycleWindow,
       corrupted: ledger.corrupted,
@@ -345,9 +406,19 @@ async function activate(host) {
         includeCliUsage: currentSettings.includeCliUsage
       },
       plan: { ...planData },
+      regions: SUBSCRIPTION_REGIONS_PRESET,
       backfillStatus: { ...backfillStatus, earliestDate },
+      presets: SUBSCRIPTION_ACQUISITION_PRESETS,
       updatedAt: nowMs
     };
+    summaryCache = { key: cacheKey, revision: summaryRevisionCounter, value: summaryObj };
+    return summaryObj;
+  }
+
+  function publishSummary() {
+    const nowMs = Date.now();
+    const cycleWindow = getEffectiveCycleWindow(nowMs);
+    const out = computeCachedSummary(nowMs, cycleWindow);
     host.state.set('state:usage.summary@1', out);
     return out;
   }
@@ -397,7 +468,6 @@ async function activate(host) {
   let inflightBackfill = null;
   async function triggerBackfill(opts = {}) {
     if (deactivated) return { ok: false, aborted: true };
-    if (inflightBackfill) return inflightBackfill;
     const explicitDir = opts.conversationsDir || process.env.AGY_DADDY_CONVERSATIONS_DIR || '';
     const conversationsDirs = Array.isArray(opts.conversationsDirs)
       ? opts.conversationsDirs
@@ -408,6 +478,11 @@ async function activate(host) {
       opts.ideBrainDirs ||
       opts.cliBrainDirs
     );
+    if (inflightBackfill) {
+      if (!hasExplicitDirs) return inflightBackfill;
+      try { await inflightBackfill; } catch {}
+      if (deactivated) return { ok: false, aborted: true };
+    }
     const skipDiskScan = opts.skipDiskScan !== undefined
       ? Boolean(opts.skipDiskScan)
       : (!hasExplicitDirs && (process.env.AGY_DADDY_TEST_MODE === '1' || Boolean(process.env.NODE_TEST_CONTEXT)));
@@ -468,11 +543,11 @@ async function activate(host) {
       }))
     : () => {};
 
-  // 订阅实时调用事件并幂等落盘
+  // 订阅实时调用事件并防抖落盘
   const stopEventSub = await host.events.on('telemetry:generator-calls@1', (payload) => {
     if (Array.isArray(payload?.calls) && payload.calls.length > 0) {
-      ledger.recordCalls(payload.calls);
-      publishSummary();
+      const res = ledger.recordCalls(payload.calls, { deferPersist: true, debounceMs: 1500 });
+      if (res.changed) publishSummary();
     }
   });
 
@@ -480,7 +555,7 @@ async function activate(host) {
   try {
     const backfillRes = await host.services.call('context', 'getRecentCalls', [0], { optional: true });
     if (backfillRes?.ok && Array.isArray(backfillRes.value) && backfillRes.value.length > 0) {
-      ledger.recordCalls(backfillRes.value);
+      ledger.recordCalls(backfillRes.value, { deferPersist: true, debounceMs: 1500 });
     }
   } catch {}
 
@@ -503,31 +578,13 @@ async function activate(host) {
       if (res?.changed) publishSummary();
       return res;
     },
-    async getSummary() {
+    async getSummary(opts = {}) {
       if (currentSettings.ultraSubTier === 'auto' && !detectedSub.checkedAt) {
         await refreshDetectedSubscription(false);
       }
       const nowMs = Date.now();
       const cycleWindow = await ensureCycleWindow(nowMs);
-      const calls = getScopedCalls();
-      const base = decorateSummary(summarizeApiCost(calls));
-      const periods = summarizeByPeriod(calls, nowMs, planData, { cycleWindow });
-      const earliestDate = resolveEarliestCallDate(calls) || backfillStatus.earliestDate;
-      return {
-        ...base,
-        periods,
-        cycleWindow: periods.cycleWindow,
-        corrupted: ledger.corrupted,
-        activePeriod: currentSettings.activePeriod,
-        scope: {
-          includeIdeUsage: currentSettings.includeIdeUsage,
-          includeCliUsage: currentSettings.includeCliUsage
-        },
-        plan: { ...planData },
-        regions: SUBSCRIPTION_REGIONS_PRESET,
-        backfillStatus: { ...backfillStatus, earliestDate },
-        presets: SUBSCRIPTION_ACQUISITION_PRESETS
-      };
+      return computeCachedSummary(nowMs, cycleWindow, opts || {});
     },
     getPeriodSummary(opts = {}) {
       const nowMs = opts.nowMs || Date.now();
@@ -544,11 +601,34 @@ async function activate(host) {
       return buildHeatmap52Weeks(getScopedCalls(), opts.nowMs || Date.now());
     },
     getHeatmapSvg(opts = {}) {
-      const hm = buildHeatmap52Weeks(getScopedCalls(), opts.nowMs || Date.now());
-      return {
+      const safeOpts = opts && typeof opts === 'object' ? opts : {};
+      const nowMs = safeOpts.nowMs || Date.now();
+      const localDateStr = formatLocalDateKey(nowMs);
+      const hmKey = [
+        ledger.revision,
+        currentSettings.includeIdeUsage ? 1 : 0,
+        currentSettings.includeCliUsage ? 1 : 0,
+        localDateStr,
+        safeOpts.nowMs ? String(safeOpts.nowMs) : '',
+        safeOpts.theme || '',
+        safeOpts.cellSize || '',
+        safeOpts.gap || ''
+      ].join('#');
+      if (heatmapSvgCache.value && heatmapSvgCache.key === hmKey) {
+        if (safeOpts.knownRevision !== undefined && safeOpts.knownRevision !== null && Number(safeOpts.knownRevision) === heatmapSvgCache.revision) {
+          return { ok: true, unchanged: true, revision: heatmapSvgCache.revision };
+        }
+        return heatmapSvgCache.value;
+      }
+      const hm = buildHeatmap52Weeks(getScopedCalls(), nowMs);
+      heatmapRevisionCounter += 1;
+      const value = {
         ...hm,
-        svg: renderHeatmapSvg(hm, opts)
+        revision: heatmapRevisionCounter,
+        svg: renderHeatmapSvg(hm, safeOpts)
       };
+      heatmapSvgCache = { key: hmKey, revision: heatmapRevisionCounter, value };
+      return value;
     },
     getMobileSnapshot() {
       const nowMs = Date.now();
@@ -660,7 +740,7 @@ async function activate(host) {
 
   const stopUsageSvc = host.services.provide('usage', usageService, { realm: 'node', version: '1.0.0' });
   const stopSubSvc = host.services.provide('subscription', subscriptionService, { realm: 'node', version: '1.0.0' });
-  const stopSumRoute = await host.bridge.registerRoute('/summary', async () => await usageService.getSummary());
+  const stopSumRoute = await host.bridge.registerRoute('/summary', async (body) => await usageService.getSummary(body || {}));
   const stopPeriodRoute = await host.bridge.registerRoute('/period-summary', async (body) => usageService.getPeriodSummary(body || {}));
   const stopHeatRoute = await host.bridge.registerRoute('/heatmap', async (body) => usageService.getHeatmap(body || {}));
   const stopHeatSvgRoute = await host.bridge.registerRoute('/heatmap-svg', async (body) => usageService.getHeatmapSvg(body || {}));
@@ -709,6 +789,20 @@ async function deactivate() {
     try { if (typeof fn === 'function') fn(); } catch {}
   }
   disposers = [];
+  const ledgerToFlush = activeLedger;
+  activeLedger = null;
+  if (ledgerToFlush) {
+    try {
+      ledgerToFlush.clearPendingFlush?.();
+      if (ledgerToFlush.dirty) {
+        if (typeof ledgerToFlush.flushAsync === 'function') {
+          await ledgerToFlush.flushAsync();
+        } else if (typeof ledgerToFlush.flush === 'function') {
+          ledgerToFlush.flush();
+        }
+      }
+    } catch {}
+  }
 }
 
 module.exports = {

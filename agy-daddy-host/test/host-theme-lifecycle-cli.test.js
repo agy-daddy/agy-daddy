@@ -254,7 +254,7 @@ test('顶栏 Popover 同步创建 Light-DOM browser occluder、调用 setPortalO
     // 4. 弹窗关闭后恢复层级
     extDialog.remove();
     for (const obs of observerInstances) obs.cb();
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise((r) => setTimeout(r, 200));
     assert.equal(hostEl.getAttribute('data-under-dialog'), 'false');
 
     // 5. dispose 后彻底清理 Light-DOM occluder

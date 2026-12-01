@@ -310,6 +310,45 @@ function createDomTranslator(options = {}) {
   const rewrittenEls = new Set();
   const remoteTitleCache = new Map(); // `${lang}::${cid}::${orig}` -> { translated, blocked }
   const pendingTitleKeys = new Set();
+  const emptyCustomRules = new Map();
+  let cachedCustomRulesRaw = undefined;
+  let cachedCustomRulesLen = -1;
+  let cachedCustomRulesMap = emptyCustomRules;
+
+  function resolveCustomRules(raw) {
+    if (raw instanceof Map) return raw;
+    if (!raw || (Array.isArray(raw) && raw.length === 0)) {
+      cachedCustomRulesRaw = raw;
+      cachedCustomRulesLen = 0;
+      cachedCustomRulesMap = emptyCustomRules;
+      return emptyCustomRules;
+    }
+    if (raw === cachedCustomRulesRaw && (!Array.isArray(raw) || raw.length === cachedCustomRulesLen)) {
+      return cachedCustomRulesMap;
+    }
+    const parsed = parseCustomRules(raw);
+    cachedCustomRulesRaw = raw;
+    cachedCustomRulesLen = Array.isArray(raw) ? raw.length : -1;
+    cachedCustomRulesMap = parsed;
+    return parsed;
+  }
+
+  function markOrigText(el, origText) {
+    if (!el || typeof el.setAttribute !== 'function') return;
+    const trimmed = String(origText || '').trim();
+    if (!trimmed) return;
+    if (el.getAttribute?.('data-agy-orig-text') !== trimmed) {
+      el.setAttribute('data-agy-orig-text', trimmed);
+    }
+    rewrittenEls.add(el);
+  }
+
+  function clearOrigText(el) {
+    if (!el || typeof el.removeAttribute !== 'function') return;
+    if (el.getAttribute?.('data-agy-orig-text') != null) {
+      el.removeAttribute('data-agy-orig-text');
+    }
+  }
 
   function clearRemoteTitleCache(onlyBlocked = false) {
     if (!onlyBlocked) {
@@ -413,7 +452,7 @@ function createDomTranslator(options = {}) {
     const lang = normalizeLang(opts.lang, DEFAULT_LANG);
     const allowThinking = opts.translateThinking !== false;
     const allowTitles = opts.translateConversationTitles !== false;
-    const customRules = parseCustomRules(opts.customRules || []);
+    const customRules = resolveCustomRules(opts.customRules);
     const customTitles = (opts.titles && typeof opts.titles === 'object') ? opts.titles : {};
     const brandMode = normalizeBrandTitleMode(opts.brandTitle || BRAND_TITLE_MODES.ENGLISH);
     const isEnBrandHideOnly = lang === 'en' && brandMode === BRAND_TITLE_MODES.HIDDEN;
@@ -456,6 +495,7 @@ function createDomTranslator(options = {}) {
         if (rec && cur !== rec.orig) {
           tn.nodeValue = rec.orig;
           origTextNodes.delete(tn);
+          clearOrigText(ownerEl);
         }
         continue;
       }
@@ -476,6 +516,14 @@ function createDomTranslator(options = {}) {
       if (nextText !== sourceText) {
         origTextNodes.set(tn, { orig: sourceText, translated: nextText });
         if (tn.nodeValue !== nextText) tn.nodeValue = nextText;
+        if (ownerEl) {
+          const nonEmptyTextKids = Array.from(ownerEl.childNodes || []).filter(
+            (n) => n?.nodeType === 3 && String(n.nodeValue || '').trim()
+          );
+          if (nonEmptyTextKids.length <= 1) {
+            markOrigText(ownerEl, sourceText);
+          }
+        }
         count++;
       } else if (
         allowTitles &&
@@ -500,6 +548,7 @@ function createDomTranslator(options = {}) {
           if (rec && cur !== rec.orig) {
             tn.nodeValue = rec.orig;
             origTextNodes.delete(tn);
+            clearOrigText(ownerEl);
           }
           if (!cached && !pendingTitleKeys.has(cacheKey)) {
             untranslatedTitleTargets.push({ node: tn, isTextNode: true, cascadeId: cid, sourceText: trimmedSrc, rawText: sourceText });
@@ -508,6 +557,7 @@ function createDomTranslator(options = {}) {
       } else if (rec && cur !== rec.orig) {
         tn.nodeValue = rec.orig;
         origTextNodes.delete(tn);
+        clearOrigText(ownerEl);
       }
     }
 
@@ -542,6 +592,7 @@ function createDomTranslator(options = {}) {
         if (rec && cur !== rec.orig) {
           el.textContent = rec.orig;
           origLeafEls.delete(el);
+          clearOrigText(el);
         }
         continue;
       }
@@ -564,6 +615,7 @@ function createDomTranslator(options = {}) {
         origLeafEls.set(el, { orig: sourceText, translated: nextText });
         rewrittenEls.add(el);
         if (el.textContent !== nextText) el.textContent = nextText;
+        markOrigText(el, sourceText);
         count++;
       } else if (
         allowTitles &&
@@ -588,6 +640,7 @@ function createDomTranslator(options = {}) {
           if (rec && cur !== rec.orig) {
             el.textContent = rec.orig;
             origLeafEls.delete(el);
+            clearOrigText(el);
           }
           if (!cached && !pendingTitleKeys.has(cacheKey)) {
             untranslatedTitleTargets.push({ node: el, isTextNode: false, cascadeId: cid, sourceText: trimmedSrc, rawText: sourceText });
@@ -596,6 +649,7 @@ function createDomTranslator(options = {}) {
       } else if (rec && cur !== rec.orig) {
         el.textContent = rec.orig;
         origLeafEls.delete(el);
+        clearOrigText(el);
       }
     }
 
@@ -651,11 +705,13 @@ function createDomTranslator(options = {}) {
         for (const tn of textNodes) {
           const rec = origTextNodes.get(tn);
           if (rec && tn.nodeValue === rec.translated) tn.nodeValue = rec.orig;
+          if (rec) clearOrigText(tn.parentElement || tn.parentNode || null);
           origTextNodes.delete(tn);
         }
       }
     }
     for (const el of Array.from(rewrittenEls)) {
+      clearOrigText(el);
       const rec = origLeafEls.get(el);
       if (rec && el.textContent === rec.translated) el.textContent = rec.orig;
       origLeafEls.delete(el);
@@ -843,9 +899,35 @@ async function mount(ctx, options = {}) {
     return false;
   }
 
+  const MAX_MUTATION_ROOTS_PER_TICK = 40;
+  const MUTATION_YIELD_DELAY_MS = 32;
+
+  function isSkippedChatStreamNode(node) {
+    let cur = node?.parentElement || node?.parentNode || null;
+    let inChatMessage = false;
+    while (cur) {
+      if (typeof cur.getAttribute === 'function') {
+        const testId = String(cur.getAttribute('data-testid') || '').toLowerCase();
+        if (testId === 'user-message' || testId === 'agent-response') {
+          inChatMessage = true;
+          break;
+        }
+      }
+      cur = cur.parentElement || cur.parentNode || null;
+    }
+    if (!inChatMessage) return false;
+    const ownerEl = node?.nodeType === 3 ? (node.parentElement || node.parentNode || null) : node;
+    const textHint = node?.nodeType === 3
+      ? String(node.nodeValue || '')
+      : (typeof node?.textContent === 'string' && node.textContent.length <= 120 ? node.textContent : '');
+    if (isThinkingNode(ownerEl, textHint)) return false;
+    return true;
+  }
+
   function enqueueMutationNode(node) {
     if (!node || (node.nodeType !== undefined && node.nodeType !== 1 && node.nodeType !== 3)) return;
     if (isProtectedContainer(node)) return;
+    if (isSkippedChatStreamNode(node)) return;
     pendingNodes.add(node);
   }
 
@@ -858,19 +940,24 @@ async function mount(ctx, options = {}) {
     }
     const nodes = Array.from(pendingNodes);
     pendingNodes.clear();
+    const nodeSet = new Set(nodes);
+    const dedupedRoots = [];
+    for (const node of nodes) {
+      if (!node || node.isConnected === false) continue;
+      if (hasAncestorInSet(node, nodeSet)) continue;
+      dedupedRoots.push(node);
+    }
+    const batch = dedupedRoots.slice(0, MAX_MUTATION_ROOTS_PER_TICK);
+    const remaining = dedupedRoots.slice(MAX_MUTATION_ROOTS_PER_TICK);
+    if (remaining.length > 0) {
+      for (const node of remaining) pendingNodes.add(node);
+    }
     let touchedThinking = false;
     if (cfg.lang !== 'en' || cfg.brandTitle === BRAND_TITLE_MODES.HIDDEN) {
       runWithMutationGuard(() => {
         const applyOpts = buildApplyOptions();
-        if (nodes.length > 60) {
-          translator.applyTranslations(applyOpts);
-          touchedThinking = true;
-          return;
-        }
-        const nodeSet = new Set(nodes);
-        for (const node of nodes) {
-          if (!node || hasAncestorInSet(node, nodeSet)) continue;
-          if (node.isConnected === false) continue;
+        for (const node of batch) {
+          if (!node || node.isConnected === false) continue;
           if (!touchedThinking && isThinkingNode(node.parentElement || node)) {
             touchedThinking = true;
           }
@@ -878,7 +965,7 @@ async function mount(ctx, options = {}) {
         }
       });
     } else {
-      for (const node of nodes) {
+      for (const node of batch) {
         if (node && isThinkingNode(node.parentElement || node)) {
           touchedThinking = true;
           break;
@@ -887,6 +974,9 @@ async function mount(ctx, options = {}) {
     }
     if (touchedThinking && cotEnabled) {
       cotOverlay.scheduleScan(30);
+    }
+    if (!disposed && pendingNodes.size > 0 && flushTimer === null) {
+      flushTimer = setTimeout(flushPendingMutations, MUTATION_YIELD_DELAY_MS);
     }
   }
 

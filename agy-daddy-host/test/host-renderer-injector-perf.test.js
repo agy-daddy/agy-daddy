@@ -1,0 +1,647 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const HOST_ROOT = path.resolve(__dirname, '..');
+const RENDERER_BUNDLE_PATH = path.join(HOST_ROOT, 'dist', 'host-renderer.js');
+const { createMockDocument, createMockElement } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
+const {
+  CdpInjector,
+  bundlePluginRendererSource,
+  buildIsolatedWorldPluginScript
+} = require(path.join(HOST_ROOT, 'src', 'core', 'injector'));
+
+function createFakeTimerEnv() {
+  let nextId = 1;
+  const intervals = new Map();
+  const timeouts = new Map();
+  return {
+    intervals,
+    timeouts,
+    setInterval(fn, ms) {
+      const id = nextId++;
+      intervals.set(id, { id, fn, ms });
+      return id;
+    },
+    clearInterval(id) {
+      intervals.delete(id);
+    },
+    setTimeout(fn, ms) {
+      const id = nextId++;
+      const handle = { id, fn, ms, unref() {} };
+      timeouts.set(id, handle);
+      return handle;
+    },
+    clearTimeout(handle) {
+      if (handle && typeof handle === 'object') timeouts.delete(handle.id);
+      else timeouts.delete(handle);
+    },
+    fireAllIntervals() {
+      for (const rec of Array.from(intervals.values())) {
+        rec.fn();
+      }
+    },
+    fireAllTimeouts() {
+      const list = Array.from(timeouts.values());
+      timeouts.clear();
+      for (const rec of list) {
+        rec.fn();
+      }
+    }
+  };
+}
+
+function attachEventTracker(doc) {
+  const listeners = new Map();
+  const origAdd = typeof doc.addEventListener === 'function' ? doc.addEventListener.bind(doc) : null;
+  const origRemove = typeof doc.removeEventListener === 'function' ? doc.removeEventListener.bind(doc) : null;
+  const origDispatch = typeof doc.dispatchEvent === 'function' ? doc.dispatchEvent.bind(doc) : null;
+
+  doc.addEventListener = (type, fn, opts) => {
+    if (!listeners.has(type)) listeners.set(type, new Set());
+    listeners.get(type).add(fn);
+    if (origAdd) origAdd(type, fn, opts);
+  };
+  doc.removeEventListener = (type, fn, opts) => {
+    listeners.get(type)?.delete(fn);
+    if (origRemove) origRemove(type, fn, opts);
+  };
+  doc.dispatchEvent = (ev) => {
+    if (origDispatch) return origDispatch(ev);
+    const set = listeners.get(ev?.type);
+    if (set) {
+      for (const fn of Array.from(set)) fn(ev);
+    }
+    return true;
+  };
+  return listeners;
+}
+
+function createControllableDom() {
+  const doc = createMockDocument([]);
+  const enhance = (el) => {
+    if (!el || el.__perfEnhanced) return el;
+    el.__perfEnhanced = true;
+    el.isConnected = true;
+    el.getBoundingClientRect = () => ({ top: 0, left: 0, right: 800, bottom: 600, width: 800, height: 600 });
+    const origAppend = el.appendChild;
+    el.appendChild = (ch) => {
+      enhance(ch);
+      return origAppend.call(el, ch);
+    };
+    const origInsert = el.insertBefore;
+    el.insertBefore = (ch, ref) => {
+      enhance(ch);
+      return origInsert.call(el, ch, ref);
+    };
+    const origAttachShadow = el.attachShadow;
+    el.attachShadow = (init) => {
+      const sr = origAttachShadow.call(el, init);
+      enhance(sr);
+      sr.getElementById = (id) => sr.querySelector(`#${id}`);
+      return sr;
+    };
+    return el;
+  };
+  const origCreate = doc.createElement;
+  doc.createElement = (tag) => enhance(origCreate.call(doc, tag));
+  doc.createElementNS = (_ns, tag) => enhance(origCreate.call(doc, tag));
+  enhance(doc.documentElement);
+  enhance(doc.head);
+  enhance(doc.body);
+  return doc;
+}
+
+test('P2-4 Main World schedule.every: pauses >=2000ms timers when hidden, fires on visibilitychange, honors runInBackground, cleans up listeners', async () => {
+  const doc = createControllableDom();
+  doc.hidden = true;
+  const listeners = attachEventTracker(doc);
+  const fakeTimers = createFakeTimerEnv();
+
+  const sandbox = {
+    console,
+    setTimeout: fakeTimers.setTimeout,
+    clearTimeout: fakeTimers.clearTimeout,
+    setInterval: fakeTimers.setInterval,
+    clearInterval: fakeTimers.clearInterval,
+    Promise,
+    URL,
+    Date,
+    Math,
+    JSON,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    Error,
+    RegExp,
+    document: doc,
+    navigator: { language: 'zh-CN' },
+    fetch: async () => ({ ok: true, status: 200, async text() { return '{"ok":true}'; } }),
+    requestAnimationFrame: (fn) => fakeTimers.setTimeout(fn, 0),
+    cancelAnimationFrame: (id) => fakeTimers.clearTimeout(id),
+    CustomEvent: class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
+    MutationObserver: class MutationObserver { observe() {} disconnect() {} },
+    __AGY_DADDY_BOOT_OPTIONS__: {
+      document: doc,
+      bridgePort: 0,
+      hostToken: 'test-token',
+      plugins: []
+    }
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.self = sandbox;
+
+  const bundle = fs.readFileSync(RENDERER_BUNDLE_PATH, 'utf8');
+  vm.runInNewContext(bundle, sandbox, { filename: 'host-renderer.js' });
+  const hostApi = sandbox.__AGYDaddyHost;
+
+  let slowCount = 0;
+  let bgCount = 0;
+  let stopSlow = null;
+  let stopBg = null;
+
+  await hostApi.mountPlugin('test.main-schedule', {
+    mount(ctx) {
+      stopSlow = ctx.schedule.every(10000, () => { slowCount++; });
+      stopBg = ctx.schedule.every(10000, () => { bgCount++; }, { runInBackground: true });
+    }
+  });
+
+  const visBefore = listeners.get('visibilitychange')?.size || 0;
+  assert.equal(visBefore, 1, 'Only non-runInBackground timer should attach visibilitychange listener');
+
+  // While doc.hidden === true, firing interval must skip default 10s poller, but run runInBackground timer
+  fakeTimers.fireAllIntervals();
+  assert.equal(slowCount, 0, 'Default >=2000ms timer must pause when doc.hidden === true');
+  assert.equal(bgCount, 1, 'runInBackground timer must still execute while hidden');
+
+  // Becoming visible triggers the skipped timer once promptly
+  doc.hidden = false;
+  doc.dispatchEvent(new sandbox.CustomEvent('visibilitychange'));
+  assert.equal(slowCount, 1, 'Skipped timer must fire promptly once window becomes visible');
+
+  // A second visibilitychange without another skip must NOT double-fire
+  doc.dispatchEvent(new sandbox.CustomEvent('visibilitychange'));
+  assert.equal(slowCount, 1, 'Must not double-fire when not skipped');
+
+  // Unsubscribe cleans up visibilitychange listener
+  stopSlow();
+  assert.equal(listeners.get('visibilitychange')?.size || 0, 0, 'Unsubscribe must remove visibilitychange listener');
+
+  // Re-register and verify disposePlugin also removes visibilitychange listener
+  let disposeTestCount = 0;
+  await hostApi.mountPlugin('test.main-schedule-dispose', {
+    mount(ctx) {
+      ctx.schedule.every(3000, () => { disposeTestCount++; });
+    }
+  });
+  assert.equal(listeners.get('visibilitychange')?.size || 0, 1);
+  doc.hidden = true;
+  fakeTimers.fireAllIntervals();
+  await hostApi.disposePlugin('test.main-schedule-dispose');
+  assert.equal(listeners.get('visibilitychange')?.size || 0, 0, 'disposePlugin must remove visibilitychange listener');
+  doc.hidden = false;
+  doc.dispatchEvent(new sandbox.CustomEvent('visibilitychange'));
+  assert.equal(disposeTestCount, 0, 'Disposed timer must not run on visibilitychange');
+
+  stopBg();
+  await hostApi.dispose();
+});
+
+test('P2-4 & P0-5 Isolated World: schedule.every background pause + shared RAF-throttled observeAnchor', async () => {
+  const doc = createControllableDom();
+  doc.hidden = true;
+  const listeners = attachEventTracker(doc);
+  const fakeTimers = createFakeTimerEnv();
+
+  const observerInstances = [];
+  class FakeMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.connected = false;
+      this.disconnectCount = 0;
+      observerInstances.push(this);
+    }
+    observe() { this.connected = true; }
+    disconnect() { this.connected = false; this.disconnectCount++; }
+    trigger(records = []) { if (this.connected) this.cb(records); }
+  }
+
+  let fakeNow = 10000;
+  const rafQueue = [];
+
+  const pluginSource = `
+    module.exports = {
+      mount(ctx) {
+        globalThis.__testApi = {
+          ctx,
+          slowRuns: 0,
+          bgRuns: 0,
+          anchorHitsA: [],
+          anchorHitsB: []
+        };
+        globalThis.__testApi.stopSlow = ctx.schedule.every(60000, () => { globalThis.__testApi.slowRuns++; });
+        globalThis.__testApi.stopBg = ctx.schedule.every(60000, () => { globalThis.__testApi.bgRuns++; }, { runInBackground: true });
+        globalThis.__testApi.stopObsA = ctx.anchors.observe('anchorA', (el) => { globalThis.__testApi.anchorHitsA.push(el); });
+        globalThis.__testApi.stopObsB = ctx.anchors.observe('anchorB', (el) => { globalThis.__testApi.anchorHitsB.push(el); });
+      }
+    };
+  `;
+
+  const script = buildIsolatedWorldPluginScript('test.isolated-perf', pluginSource, {
+    xworldChannelName: '__agy_xworld_testnonce',
+    xworldNonce: 'testnonce',
+    anchorsRegistry: {
+      anchors: {
+        anchorA: { versions: [{ selectors: ['[data-testid="a-target"]'] }] },
+        anchorB: { versions: [{ selectors: ['[data-testid="b-target"]'] }] }
+      }
+    }
+  });
+
+  const FakeDate = { now: () => fakeNow };
+  const sandbox = {
+    console,
+    setTimeout: fakeTimers.setTimeout,
+    clearTimeout: fakeTimers.clearTimeout,
+    setInterval: fakeTimers.setInterval,
+    clearInterval: fakeTimers.clearInterval,
+    Promise,
+    Date: FakeDate,
+    Math,
+    JSON,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    Error,
+    RegExp,
+    Proxy,
+    document: doc,
+    fetch: async () => ({ ok: true, status: 200, async text() { return '{"ok":true}'; } }),
+    requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
+    CustomEvent: class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
+    MutationObserver: FakeMutationObserver
+  };
+  sandbox.globalThis = sandbox;
+  sandbox.window = sandbox;
+
+  await vm.runInNewContext(script, sandbox, { filename: 'isolated-plugin.js' });
+  const api = sandbox.__testApi;
+
+  // 1) schedule.every background pause
+  assert.equal(listeners.get('visibilitychange')?.size || 0, 1);
+  fakeTimers.fireAllIntervals();
+  assert.equal(api.slowRuns, 0, 'Isolated 60s timer must pause when doc.hidden === true');
+  assert.equal(api.bgRuns, 1, 'Isolated runInBackground timer must still run while hidden');
+
+  doc.hidden = false;
+  doc.dispatchEvent(new sandbox.CustomEvent('visibilitychange'));
+  assert.equal(api.slowRuns, 1, 'Isolated skipped timer must fire promptly on visibilitychange');
+
+  api.stopSlow();
+  assert.equal(listeners.get('visibilitychange')?.size || 0, 0, 'Isolated unsubscribe must remove visibilitychange listener');
+
+  // 2) Shared RAF-throttled MutationObserver across multiple observeAnchor calls
+  assert.equal(observerInstances.length, 1, 'Multiple observeAnchor calls must share a single MutationObserver');
+  assert.equal(observerInstances[0].connected, true);
+
+  // First mutation runs on next RAF immediately
+  const elA = createMockElement('div', doc);
+  elA.setAttribute('data-testid', 'a-target');
+  doc.body.appendChild(elA);
+  observerInstances[0].trigger();
+  assert.equal(rafQueue.length, 1, 'First mutation should schedule RAF immediately');
+  rafQueue.shift()();
+  assert.equal(api.anchorHitsA.length, 1);
+  assert.equal(api.anchorHitsA[0], elA);
+
+  // Rapid burst within 100ms window is throttled instead of immediately scheduling RAF
+  fakeNow += 20;
+  const elB = createMockElement('div', doc);
+  elB.setAttribute('data-testid', 'b-target');
+  doc.body.appendChild(elB);
+  observerInstances[0].trigger();
+  observerInstances[0].trigger();
+  assert.equal(rafQueue.length, 0, 'Burst within 100ms must be throttled via timer before RAF');
+
+  // When throttle timer fires, RAF runs and delivers elB
+  fakeNow += 90;
+  fakeTimers.fireAllTimeouts();
+  assert.equal(rafQueue.length, 1);
+  rafQueue.shift()();
+  assert.equal(api.anchorHitsB.length, 1);
+  assert.equal(api.anchorHitsB[0], elB);
+
+  // Disconnecting one subscriber keeps shared observer alive; disconnecting last subscriber disconnects it
+  api.stopObsA();
+  assert.equal(observerInstances[0].connected, true, 'Observer must remain connected while subscriber B is active');
+  api.stopObsB();
+  assert.equal(observerInstances[0].connected, false, 'Observer must disconnect when subscriber set becomes empty');
+
+  await sandbox.__agyIsolatedDispose();
+});
+
+test('P0-3 CdpInjector.refreshHealthProbes: skips CDP evaluate when runtimeHealthReport is fresh (<=15s) unless force=true', async () => {
+  const injector = new CdpInjector({ antigravityVersion: '2.33.0' });
+
+  const evalCalls = [];
+  const makeSession = (id, wsUrl, runtimeHealthReport) => ({
+    targetId: id,
+    target: { id, webSocketDebuggerUrl: wsUrl },
+    readyForNavEvents: true,
+    closed: false,
+    reinjectInFlight: false,
+    xworldNonce: `nonce-${id}`,
+    runtimeHealthReport,
+    healthProbe: null,
+    client: {
+      async evaluate(expr) {
+        evalCalls.push({ id, expr });
+        return { items: [{ name: 'topbar.rightCluster', matchedSelector: '.topbar' }], settingsExpected: false };
+      }
+    }
+  });
+
+  const now = Date.now();
+  const sFresh = makeSession('t-fresh', 'ws://127.0.0.1:9000/fresh', { at: now - 4000, items: [], plugins: new Map() });
+  const sStale = makeSession('t-stale', 'ws://127.0.0.1:9000/stale', { at: now - 20000, items: [], plugins: new Map() });
+  const sNone = makeSession('t-none', 'ws://127.0.0.1:9000/none', null);
+
+  injector.sessions.set('t-fresh', sFresh);
+  injector.sessions.set('t-stale', sStale);
+  injector.sessions.set('t-none', sNone);
+
+  const targets = [sFresh.target, sStale.target, sNone.target];
+  await injector.refreshHealthProbes(targets);
+
+  const probedIds = evalCalls.map((c) => c.id).sort();
+  assert.deepEqual(probedIds, ['t-none', 't-stale'], 'Fresh runtimeHealthReport session must skip CDP evaluate');
+  assert.equal(sFresh.healthProbe, null);
+  assert.ok(Array.isArray(sStale.healthProbe?.items));
+  assert.ok(Array.isArray(sNone.healthProbe?.items));
+
+  // With options.force === true, fresh session IS probed
+  evalCalls.length = 0;
+  await injector.refreshHealthProbes([sFresh.target], { force: true });
+  assert.deepEqual(evalCalls.map((c) => c.id), ['t-fresh'], 'force: true must probe even when runtimeHealthReport is fresh');
+  assert.ok(Array.isArray(sFresh.healthProbe?.items));
+});
+
+test('P2-3 injector caching: bundlePluginRendererSource & readHostBundleSource hit mtime/size cache and invalidate on change', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-bundle-cache-'));
+  try {
+    const srcDir = path.join(tmpDir, 'src');
+    fs.mkdirSync(srcDir, { recursive: true });
+    const entryPath = path.join(srcDir, 'renderer.js');
+    const helperPath = path.join(srcDir, 'helper.js');
+    const hostBundlePath = path.join(tmpDir, 'host-renderer.js');
+
+    fs.writeFileSync(helperPath, "module.exports = { tag: 'v1' };\n", 'utf8');
+    fs.writeFileSync(entryPath, "const h = require('./helper'); module.exports = { mount() { return h.tag; } };\n", 'utf8');
+    fs.writeFileSync(hostBundlePath, '/* host bundle v1 */\n', 'utf8');
+
+    const origReadFileSync = fs.readFileSync;
+    const readPaths = [];
+    fs.readFileSync = function(p, ...rest) {
+      readPaths.push(path.resolve(String(p)));
+      return origReadFileSync.call(fs, p, ...rest);
+    };
+
+    try {
+      // 1) bundlePluginRendererSource cache miss then cache hit
+      const first = bundlePluginRendererSource(entryPath, tmpDir);
+      assert.ok(first.includes("'v1'"));
+      assert.equal(readPaths.length, 2, 'Initial bundle must read entry and helper');
+
+      readPaths.length = 0;
+      const second = bundlePluginRendererSource(entryPath, tmpDir);
+      assert.equal(second, first);
+      assert.equal(readPaths.length, 0, 'Unchanged files must hit mtime/size cache without fs.readFileSync');
+
+      // Modifying a transitive dependency invalidates the cache
+      fs.writeFileSync(helperPath, "module.exports = { tag: 'v2-updated' };\n", 'utf8');
+      readPaths.length = 0;
+      const third = bundlePluginRendererSource(entryPath, tmpDir);
+      assert.ok(third.includes("'v2-updated'"));
+      assert.equal(readPaths.length, 2, 'Modified dependency must invalidate cache and re-read');
+
+      // 2) readHostBundleSource cache miss, hit, and invalidation
+      const injector = new CdpInjector({ hostBundlePath });
+      readPaths.length = 0;
+      const h1 = injector.readHostBundleSource();
+      assert.equal(h1, '/* host bundle v1 */\n');
+      assert.equal(readPaths.length, 1);
+
+      readPaths.length = 0;
+      const h2 = injector.readHostBundleSource();
+      assert.equal(h2, h1);
+      assert.equal(readPaths.length, 0, 'Unchanged host bundle must hit cache');
+
+      fs.writeFileSync(hostBundlePath, '/* host bundle v2 updated */\n', 'utf8');
+      readPaths.length = 0;
+      const h3 = injector.readHostBundleSource();
+      assert.equal(h3, '/* host bundle v2 updated */\n');
+      assert.equal(readPaths.length, 1, 'Modified host bundle must invalidate cache');
+    } finally {
+      fs.readFileSync = origReadFileSync;
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('P0-5 host-runtime: sharedObserver ignores chat/host streaming mutations for heavy checks and batches aux layout reads before writes', async () => {
+  const doc = createControllableDom();
+  const fakeTimers = createFakeTimerEnv();
+  const rafQueue = [];
+  const observers = [];
+  let fakeNow = 20000;
+
+  class TrackingMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.opts = null;
+      observers.push(this);
+    }
+    observe(_target, opts) { this.opts = opts; }
+    disconnect() {}
+    trigger(records) { this.cb(records); }
+  }
+
+  const sandbox = {
+    console,
+    setTimeout: fakeTimers.setTimeout,
+    clearTimeout: fakeTimers.clearTimeout,
+    setInterval: fakeTimers.setInterval,
+    clearInterval: fakeTimers.clearInterval,
+    Promise,
+    URL,
+    Date: { now: () => fakeNow },
+    Math,
+    JSON,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    Error,
+    RegExp,
+    document: doc,
+    navigator: { language: 'zh-CN' },
+    innerWidth: 1200,
+    fetch: async () => ({ ok: true, status: 200, async text() { return '{"ok":true}'; } }),
+    requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
+    cancelAnimationFrame: () => {},
+    CustomEvent: class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
+    MutationObserver: TrackingMutationObserver,
+    __AGY_DADDY_BOOT_OPTIONS__: {
+      document: doc,
+      bridgePort: 0,
+      hostToken: 'test-token',
+      plugins: []
+    }
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.self = sandbox;
+
+  const bundle = fs.readFileSync(RENDERER_BUNDLE_PATH, 'utf8');
+  vm.runInNewContext(bundle, sandbox, { filename: 'host-renderer.js' });
+  const hostApi = sandbox.__AGYDaddyHost;
+
+  // Mount a plugin unit so #agy-daddy-host is created and active
+  await hostApi.mountPlugin('test.unit-layout', {
+    mount(ctx) {
+      ctx.topbar.registerUnit({ id: 'u1', label: 'U1' });
+    }
+  });
+
+  // Locate sharedObserver (observes childList: true, subtree: true)
+  const sharedObs = observers.find((o) => o.opts && o.opts.childList === true && o.opts.subtree === true);
+  assert.ok(sharedObs, 'sharedObserver must be created');
+
+  const hostEl = doc.getElementById('agy-daddy-host');
+  assert.ok(hostEl, '#agy-daddy-host must be mounted');
+
+  // Drain any initial RAFs
+  while (rafQueue.length > 0) rafQueue.shift()();
+
+  // Spy on doc.querySelectorAll to see whether heavy structural checks run
+  let structuralQueryCount = 0;
+  const origQsa = doc.querySelectorAll.bind(doc);
+  doc.querySelectorAll = (sel) => {
+    if (String(sel).includes('data-side-panel-open') || String(sel).includes('dialog')) {
+      structuralQueryCount++;
+    }
+    return origQsa(sel);
+  };
+
+  // Emit streaming mutation inside [data-testid="agent-response"] and #agy-daddy-host
+  const agentResp = createMockElement('div', doc);
+  agentResp.setAttribute('data-testid', 'agent-response');
+  const streamChunk = createMockElement('p', doc);
+  agentResp.appendChild(streamChunk);
+  doc.body.appendChild(agentResp);
+
+  sharedObs.trigger([{ type: 'childList', target: streamChunk }, { type: 'childList', target: hostEl }]);
+  while (rafQueue.length > 0) rafQueue.shift()();
+  assert.equal(structuralQueryCount, 0, 'Streaming mutations inside agent-response and #agy-daddy-host must not trigger heavy structural checks');
+
+  // Verify structural mutation outside chat DOES trigger structural check immediately on first frame
+  const outer = createMockElement('div', doc);
+  doc.body.appendChild(outer);
+  sharedObs.trigger([{ type: 'childList', target: outer }]);
+  assert.equal(rafQueue.length, 1, 'First structural mutation must schedule immediate RAF');
+  rafQueue.shift()();
+  assert.ok(structuralQueryCount > 0, 'Structural mutation must run dialog/sidebar checks');
+
+  // Verify rapid structural burst within 150ms is throttled
+  const prevCount = structuralQueryCount;
+  fakeNow += 30;
+  sharedObs.trigger([{ type: 'childList', target: outer }]);
+  assert.equal(rafQueue.length, 0, 'Structural burst within 150ms must be throttled');
+  assert.equal(structuralQueryCount, prevCount);
+
+  // Verify syncAuxSidebarLayoutMetrics batches all DOM reads before any DOM writes
+  const opLog = [];
+  const rightOverlay = createMockElement('div', doc);
+  rightOverlay.className = 'absolute right-0 z-50';
+  const toggleBtn = createMockElement('button', doc);
+  toggleBtn.setAttribute('data-testid', 'toggle-aux-sidebar');
+  rightOverlay.appendChild(toggleBtn);
+  doc.body.appendChild(rightOverlay);
+  rightOverlay.getBoundingClientRect = () => {
+    opLog.push('read:overlay');
+    return { left: 1120, right: 1190, top: 0, bottom: 32, width: 70, height: 32 };
+  };
+
+  const sidePanelHost = createMockElement('div', doc);
+  sidePanelHost.setAttribute('data-side-panel-open', 'true');
+  doc.body.appendChild(sidePanelHost);
+
+  hostEl.getBoundingClientRect = () => {
+    opLog.push('read:host');
+    return { left: 1000, right: 1060, top: 0, bottom: 32, width: 60, height: 32 };
+  };
+  const origHostSetProp = hostEl.style.setProperty?.bind(hostEl.style);
+  hostEl.style.setProperty = (k, v) => {
+    opLog.push(`write:host:${k}`);
+    if (origHostSetProp) origHostSetProp(k, v);
+  };
+  const origRootSetAttr = doc.documentElement.setAttribute.bind(doc.documentElement);
+  doc.documentElement.setAttribute = (k, v) => {
+    if (k === 'data-agy-aux-compact') opLog.push(`write:root:${k}`);
+    return origRootSetAttr(k, v);
+  };
+  const origRootSetProp = doc.documentElement.style.setProperty?.bind(doc.documentElement.style);
+  doc.documentElement.style.setProperty = (k, v) => {
+    opLog.push(`write:root:${k}`);
+    if (origRootSetProp) origRootSetProp(k, v);
+  };
+
+  fakeNow += 200;
+  fakeTimers.fireAllTimeouts();
+  sharedObs.trigger([{ type: 'childList', target: sidePanelHost }]);
+  // First RAF runs flushSharedAnchorObservers -> syncAuxSidebarState (which schedules layout RAF)
+  assert.ok(rafQueue.length >= 1);
+  rafQueue.shift()();
+  // Reset log and run the dedicated syncAuxSidebarLayoutMetrics RAF
+  opLog.length = 0;
+  assert.equal(rafQueue.length, 1, 'syncAuxSidebarState should schedule layout metrics RAF');
+  rafQueue.shift()();
+
+  assert.deepEqual(
+    opLog.slice(0, 2),
+    ['read:overlay', 'read:host'],
+    `Expected both DOM reads before any writes, got ${JSON.stringify(opLog)}`
+  );
+  const firstWriteIdx = opLog.findIndex((op) => op.startsWith('write:'));
+  const lastReadIdx = opLog.map((op, i) => (op.startsWith('read:') ? i : -1)).filter((i) => i >= 0).pop() ?? -1;
+  assert.ok(firstWriteIdx >= 2, `Expected layout writes after reads in opLog, got ${JSON.stringify(opLog)}`);
+  assert.ok(lastReadIdx < firstWriteIdx, `All DOM reads must precede all DOM writes to prevent forced reflow, got ${JSON.stringify(opLog)}`);
+
+  // Verify subsequent structural mutation when aux sidebar is ALREADY open does NOT re-run syncAuxSidebarLayoutMetrics
+  opLog.length = 0;
+  fakeNow += 200;
+  sharedObs.trigger([{ type: 'childList', target: outer }]);
+  while (rafQueue.length > 0) rafQueue.shift()();
+  assert.equal(opLog.length, 0, 'Already-open aux sidebar must not re-measure layout on unrelated mutations');
+
+  await hostApi.dispose();
+});

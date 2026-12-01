@@ -1801,7 +1801,8 @@ function localExportMarkdown(events = [], opts = {}) {
       const res = await host.services.call('pet', 'deleteCustomTheme', [payload.themeId], { optional: true });
       return res?.value ?? res;
     }
-    const res = await host.services.call('pet', 'handleInteraction', [payload], { optional: true });
+    const forwarded = { ...(payload || {}), source: payload?.source || 'web' };
+    const res = await host.services.call('pet', 'handleInteraction', [forwarded], { optional: true });
     return res?.value ?? res;
   }
 

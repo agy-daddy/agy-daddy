@@ -236,6 +236,10 @@ async function mount(ctx) {
   let lastObservedCascadeId = null;
   let lastObservedIsNewEmptyChat = false;
   let refreshSeq = 0;
+  let knownRevision = null;
+  let currentPollIntervalMs = settings.pollIntervalMs;
+  const MAX_IDLE_POLL_MS = 30000;
+  let wasBusy = false;
   let lastPublishedLiveKey = '';
   let lastPublishedLiveAt = 0;
   let lastPublishedPhase = '';
@@ -266,20 +270,25 @@ async function mount(ctx) {
         estimatedOutputTokens,
         updatedAt: now
       };
-      Promise.resolve(ctx.state?.set?.('state:context.live@1', payload)).catch(() => {});
-      Promise.resolve(ctx.bridge?.post?.('/live-state', payload)).catch(() => {});
+      if (typeof ctx.bridge?.post === 'function') {
+        Promise.resolve(ctx.bridge.post('/live-state', payload)).catch(() => {});
+      } else if (typeof ctx.state?.set === 'function') {
+        Promise.resolve(ctx.state.set('state:context.live@1', payload)).catch(() => {});
+      }
     } catch {}
   }
 
   function readDomSessionContext() {
     const cascadeId = ctx.hostDom?.getSessionId?.() || null;
     const busy = Boolean(ctx.hostDom?.isAssistantBusy?.());
-    const turnEls = typeof docRefGlobal?.querySelectorAll === 'function'
-      ? docRefGlobal.querySelectorAll('[data-testid="user-message"], [data-testid="agent-response"]')
-      : [];
-    const turnCount = turnEls ? turnEls.length : 0;
-    const isNewEmptyChat = !cascadeId && !busy && turnCount === 0;
-    return { cascadeId, busy, turnCount, isNewEmptyChat };
+    if (cascadeId || busy) {
+      return { cascadeId, busy, hasTurns: true, isNewEmptyChat: false };
+    }
+    const hasTurns = typeof docRefGlobal?.querySelector === 'function'
+      ? docRefGlobal.querySelector('[data-testid="user-message"], [data-testid="agent-response"]') !== null
+      : false;
+    const isNewEmptyChat = !hasTurns;
+    return { cascadeId, busy, hasTurns, isNewEmptyChat };
   }
 
   function buildRendererEmptySnapshot(cascadeId = null) {
@@ -983,6 +992,7 @@ async function mount(ctx) {
   function resetToEmptySessionState(cascadeId = null) {
     speedTracker.reset();
     latestLiveSpeed = null;
+    knownRevision = null;
     pendingAutoCompact = null;
     showQuickCompact = false;
     latestSnapshot = buildRendererEmptySnapshot(cascadeId);
@@ -1003,12 +1013,14 @@ async function mount(ctx) {
     }
     lastObservedCascadeId = domCtx.cascadeId;
     lastObservedIsNewEmptyChat = domCtx.isNewEmptyChat;
+    resetPollBackoff();
 
     if (cascadeChanged || enteredNewEmpty) {
       refreshSeq += 1;
       resetToEmptySessionState(domCtx.cascadeId);
       void refresh(false);
     } else if (leftNewEmpty) {
+      knownRevision = null;
       void refresh(true);
     }
     return domCtx;
@@ -1017,6 +1029,8 @@ async function mount(ctx) {
   function sampleLiveStreaming() {
     const domCtx = syncSessionTransition();
     const busy = Boolean(ctx.hostDom?.isAssistantBusy?.());
+    const prevBusy = wasBusy;
+    wasBusy = busy;
     const text = busy ? getLiveAssistantText() : '';
     const { live, completed } = speedTracker.sample({ busy, text });
     const prevKey = latestLiveSpeed
@@ -1026,7 +1040,11 @@ async function mount(ctx) {
       ? `${live.phase}:${live.tps}:${live.estimatedOutputTokens}`
       : 'idle';
     latestLiveSpeed = live;
-    publishLiveState(domCtx?.cascadeId || null, busy, live, completed || !busy);
+    publishLiveState(domCtx?.cascadeId || null, busy, live, completed || (prevBusy && !busy));
+
+    if (busy || completed) {
+      resetPollBackoff();
+    }
 
     const prevQuick = showQuickCompact;
     evaluateCompactState(latestSnapshot);
@@ -1045,11 +1063,15 @@ async function mount(ctx) {
       const domCtx = readDomSessionContext();
       lastObservedCascadeId = domCtx.cascadeId;
       lastObservedIsNewEmptyChat = domCtx.isNewEmptyChat;
-      const snap = await ctx.bridge.post(endpoint, {
+      const reqBody = {
         cascadeId: domCtx.cascadeId,
         isNewChat: domCtx.isNewEmptyChat,
         force
-      });
+      };
+      if (!force && knownRevision !== null && !domCtx.isNewEmptyChat) {
+        reqBody.knownRevision = knownRevision;
+      }
+      const snap = await ctx.bridge.post(endpoint, reqBody);
       const afterCtx = readDomSessionContext();
       if (
         seq !== refreshSeq
@@ -1059,6 +1081,17 @@ async function mount(ctx) {
         return null;
       }
       if (snap && typeof snap === 'object') {
+        if (snap.unchanged === true) {
+          if (snap.revision !== undefined && snap.revision !== null) {
+            knownRevision = snap.revision;
+          }
+          if (!afterCtx.busy) {
+            advancePollBackoff();
+          }
+          return latestSnapshot;
+        }
+        knownRevision = snap.revision !== undefined && snap.revision !== null ? snap.revision : null;
+        resetPollBackoff();
         latestSnapshot = snap;
         evaluateCompactState(snap);
         syncActiveDisplays();
@@ -1070,14 +1103,36 @@ async function mount(ctx) {
     }
   }
 
-  function startPollLoop() {
+  function startPollLoop(delayMs = settings.pollIntervalMs) {
+    const nextDelay = Math.max(settings.pollIntervalMs, Math.min(MAX_IDLE_POLL_MS, Number(delayMs) || settings.pollIntervalMs));
+    currentPollIntervalMs = nextDelay;
     if (typeof stopPoll === 'function') {
       try { stopPoll(); } catch {}
       stopPoll = null;
     }
-    stopPoll = ctx.schedule.every(settings.pollIntervalMs, () => {
+    stopPoll = ctx.schedule.every(currentPollIntervalMs, () => {
       void refresh(false);
     });
+  }
+
+  function resetPollBackoff() {
+    if (currentPollIntervalMs !== settings.pollIntervalMs) {
+      currentPollIntervalMs = settings.pollIntervalMs;
+      if (stopPoll) {
+        startPollLoop(settings.pollIntervalMs);
+      }
+    }
+  }
+
+  function advancePollBackoff() {
+    const base = settings.pollIntervalMs;
+    const nextDelay = Math.min(MAX_IDLE_POLL_MS, Math.max(base, currentPollIntervalMs * 2));
+    if (nextDelay !== currentPollIntervalMs) {
+      currentPollIntervalMs = nextDelay;
+      if (stopPoll) {
+        startPollLoop(nextDelay);
+      }
+    }
   }
 
   function startLiveSpeedLoop() {
@@ -1092,6 +1147,7 @@ async function mount(ctx) {
 
   const onDocInput = () => {
     if (isSendingCompact) return;
+    resetPollBackoff();
     const prevQuick = showQuickCompact;
     evaluateCompactState(latestSnapshot, { allowAutoTrigger: false });
     if (prevQuick !== showQuickCompact && settings.displayLocation === 'composer') {

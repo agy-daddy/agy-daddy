@@ -1,5 +1,7 @@
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
 const { cdpTargetFilterReason } = require('./cdp');
 const { checkAnchorHealth, checkPluginAnchors, loadHealthAnchorsRegistry, resolveAnchorSelectors } = require('./anchors');
 const { detectInsideAntigravitySession, inheritedSessionVars } = require('./lifecycle');
@@ -134,6 +136,33 @@ class HostHealth {
     this.relaunchFailurePid = null;
     this.injectionFailures = new Map();
     this.fault = emptyFault();
+    this._relaunchFileCache = { path: null, exists: false, mtimeMs: -1, size: -1, data: null };
+  }
+
+  readCachedHostRelaunch() {
+    if (!this.stateDir) return null;
+    const readFn = this.options.readHostRelaunch || readHostRelaunch;
+    const filePath = path.join(this.stateDir, 'last-host-relaunch.json');
+    try {
+      const st = fs.statSync(filePath, { throwIfNoEntry: false });
+      if (!st) {
+        this._relaunchFileCache = { path: filePath, exists: false, mtimeMs: -1, size: -1, data: null };
+        return null;
+      }
+      if (
+        this._relaunchFileCache.path === filePath &&
+        this._relaunchFileCache.exists &&
+        this._relaunchFileCache.mtimeMs === st.mtimeMs &&
+        this._relaunchFileCache.size === st.size
+      ) {
+        return this._relaunchFileCache.data;
+      }
+      const data = readFn(this.stateDir);
+      this._relaunchFileCache = { path: filePath, exists: true, mtimeMs: st.mtimeMs, size: st.size, data };
+      return data;
+    } catch {
+      return readFn(this.stateDir);
+    }
   }
 
   observe(host, cdp) {
@@ -288,7 +317,7 @@ class HostHealth {
     this.updateFault(code, reason, host.pid || null);
 
     const env = this.options.env || process.env;
-    const persistedRelaunch = readHostRelaunch(this.stateDir);
+    const persistedRelaunch = this.readCachedHostRelaunch();
     const lastRelaunch = persistedRelaunch?.at > (this.lastRelaunch.at || '') ? persistedRelaunch : this.lastRelaunch;
     return {
       ok: true,

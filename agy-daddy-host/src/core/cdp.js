@@ -4,11 +4,61 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
-const { execFileSync } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
 const { EventEmitter } = require('events');
 const { isTestMode } = require('./paths');
 
-function discoverDevToolsPorts(options = {}) {
+let cdpHttpAgent = null;
+const plistVersionCache = new Map(); // plistPath -> { mtimeMs, size, version }
+
+function getCdpHttpAgent() {
+  if (!cdpHttpAgent) {
+    cdpHttpAgent = new http.Agent({
+      keepAlive: true,
+      maxSockets: 8,
+      keepAliveMsecs: 15000
+    });
+    cdpHttpAgent.on('free', (socket) => {
+      if (typeof socket?.unref === 'function') socket.unref();
+    });
+  }
+  return cdpHttpAgent;
+}
+
+function destroyCdpAgents() {
+  if (cdpHttpAgent) {
+    try { cdpHttpAgent.destroy(); } catch {}
+    cdpHttpAgent = null;
+  }
+}
+
+function clearAntigravityVersionCache() {
+  plistVersionCache.clear();
+}
+
+function execFileAsync(file, args, options = {}, execFileImpl = execFile) {
+  return new Promise((resolve, reject) => {
+    execFileImpl(file, args, options, (err, stdout) => {
+      if (err) reject(err);
+      else resolve(String(stdout || ''));
+    });
+  });
+}
+
+function parseLsofListeningPorts(out) {
+  const ports = [];
+  const re = /(?:127\.0\.0\.1|localhost|\[::1\]|\*):(\d+)\s+\(LISTEN\)/g;
+  let m;
+  while ((m = re.exec(String(out || ''))) !== null) {
+    const num = Number(m[1]);
+    if (Number.isInteger(num) && num > 0 && num <= 65535 && !ports.includes(num)) {
+      ports.push(num);
+    }
+  }
+  return ports;
+}
+
+function collectStaticDevToolsPorts(options = {}) {
   const fsImpl = options.fs || fs;
   const env = options.env || process.env;
   const home = options.homeDir || os.homedir();
@@ -57,17 +107,28 @@ function discoverDevToolsPorts(options = {}) {
     }
   }
 
-  if (!isTestMode() && platform === 'darwin' && options.allowLsof !== false) {
+  return ports;
+}
+
+function discoverDevToolsPorts(options = {}) {
+  const platform = options.platform || process.platform;
+  const ports = collectStaticDevToolsPorts(options);
+  const pushPort = (num) => {
+    if (Number.isInteger(num) && num > 0 && num <= 65535 && !ports.includes(num)) {
+      ports.push(num);
+    }
+  };
+
+  if ((!isTestMode() || typeof options.execFileSync === 'function') && platform === 'darwin' && options.allowLsof !== false) {
     try {
-      const out = execFileSync(
+      const execSyncFn = options.execFileSync || execFileSync;
+      const out = execSyncFn(
         'lsof',
         ['-nP', '-a', '-c', 'Antigravity', '-iTCP', '-sTCP:LISTEN'],
         { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] }
       );
-      const re = /(?:127\.0\.0\.1|localhost|\[::1\]|\*):(\d+)\s+\(LISTEN\)/g;
-      let m;
-      while ((m = re.exec(out)) !== null) {
-        pushPort(m[1]);
+      for (const port of parseLsofListeningPorts(out)) {
+        pushPort(port);
       }
     } catch {}
   }
@@ -75,18 +136,49 @@ function discoverDevToolsPorts(options = {}) {
   return ports;
 }
 
-function fetchHttpJsonLoopback(port, urlPath, timeoutMs = 1500) {
+async function discoverLsofDevToolsPortsAsync(options = {}) {
+  const platform = options.platform || process.platform;
+  if (platform !== 'darwin' || options.allowLsof === false) return [];
+  if (isTestMode() && typeof options.execFile !== 'function') return [];
+  try {
+    const out = await execFileAsync(
+      'lsof',
+      ['-nP', '-a', '-c', 'Antigravity', '-iTCP', '-sTCP:LISTEN'],
+      { encoding: 'utf8', timeout: 1500 },
+      options.execFile || execFile
+    );
+    return parseLsofListeningPorts(out);
+  } catch {
+    return [];
+  }
+}
+
+async function discoverDevToolsPortsAsync(options = {}) {
+  const ports = collectStaticDevToolsPorts(options);
+  if (ports.length === 0 && options.allowLsof !== false) {
+    const lsofPorts = await discoverLsofDevToolsPortsAsync(options);
+    for (const port of lsofPorts) {
+      if (!ports.includes(port)) ports.push(port);
+    }
+  }
+  return ports;
+}
+
+function fetchHttpJsonLoopback(port, urlPath, timeoutMs = 1500, options = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request({
       hostname: '127.0.0.1',
       port,
       path: urlPath,
       method: 'GET',
-      agent: false
+      agent: options.agent !== undefined ? options.agent : getCdpHttpAgent()
     }, (res) => {
-      let body = '';
-      res.on('data', (c) => { body += c; });
+      const chunks = [];
+      res.on('data', (c) => {
+        chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+      });
       res.on('end', () => {
+        const body = Buffer.concat(chunks).toString('utf8');
         if (res.statusCode !== 200) {
           reject(new Error(`HTTP ${res.statusCode}`));
           return;
@@ -98,6 +190,9 @@ function fetchHttpJsonLoopback(port, urlPath, timeoutMs = 1500) {
         }
       });
     });
+    req.on('socket', (socket) => {
+      if (typeof socket?.ref === 'function') socket.ref();
+    });
     req.setTimeout(timeoutMs, () => req.destroy(new Error('timeout')));
     req.on('error', reject);
     req.end();
@@ -106,28 +201,48 @@ function fetchHttpJsonLoopback(port, urlPath, timeoutMs = 1500) {
 
 async function resolveActiveCdpTarget(options = {}) {
   const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 1500;
-  const ports = Array.isArray(options.ports) ? options.ports : discoverDevToolsPorts(options);
+  const hasExplicitPorts = Array.isArray(options.ports);
+  const initialPorts = hasExplicitPorts
+    ? options.ports
+    : collectStaticDevToolsPorts(options);
   const fetchJson = options.fetchJson || fetchHttpJsonLoopback;
   const discovery = { port: null, portsTried: [], reachable: false, pages: [], targets: [], filtered: [] };
-  for (const port of ports) {
-    discovery.portsTried.push(port);
-    try {
-      const pages = await fetchJson(port, '/json/list', timeoutMs);
-      if (!Array.isArray(pages)) continue;
-      discovery.reachable = true;
-      if (discovery.port === null) discovery.port = port;
-      discovery.pages.push(...pages);
-      const targets = [];
-      for (const page of pages) {
-        const filterReason = cdpTargetFilterReason(page);
-        if (filterReason) discovery.filtered.push({ ...page, filterReason });
-        else targets.push(page);
-      }
-      if (targets.length > 0) {
-        return { ...discovery, port, targets };
-      }
-    } catch {}
+  const triedSet = new Set();
+
+  const tryPorts = async (candidatePorts) => {
+    for (const port of candidatePorts) {
+      if (triedSet.has(port)) continue;
+      triedSet.add(port);
+      discovery.portsTried.push(port);
+      try {
+        const pages = await fetchJson(port, '/json/list', timeoutMs);
+        if (!Array.isArray(pages)) continue;
+        discovery.reachable = true;
+        if (discovery.port === null) discovery.port = port;
+        discovery.pages.push(...pages);
+        const targets = [];
+        for (const page of pages) {
+          const filterReason = cdpTargetFilterReason(page);
+          if (filterReason) discovery.filtered.push({ ...page, filterReason });
+          else targets.push(page);
+        }
+        if (targets.length > 0) {
+          return { ...discovery, port, targets };
+        }
+      } catch {}
+    }
+    return null;
+  };
+
+  const foundInitial = await tryPorts(initialPorts);
+  if (foundInitial) return foundInitial;
+
+  if (!hasExplicitPorts && !discovery.reachable && options.allowLsof !== false) {
+    const lsofPorts = await discoverLsofDevToolsPortsAsync(options);
+    const foundLsof = await tryPorts(lsofPorts);
+    if (foundLsof) return foundLsof;
   }
+
   return discovery;
 }
 
@@ -140,6 +255,7 @@ function cdpTargetFilterReason(page) {
 
 function readAntigravityVersion(options = {}) {
   if ((options.platform || process.platform) !== 'darwin') return null;
+  const fsImpl = options.fs || fs;
   const candidates = [
     options.appPath,
     '/Applications/Antigravity.app',
@@ -148,12 +264,89 @@ function readAntigravityVersion(options = {}) {
   for (const bundle of new Set(candidates.filter(Boolean))) {
     const plist = path.join(bundle, 'Contents', 'Info.plist');
     try {
-      if (!(options.fs || fs).existsSync(plist)) continue;
+      let st = null;
+      if (typeof fsImpl.statSync === 'function') {
+        try {
+          st = fsImpl.statSync(plist);
+        } catch {
+          continue;
+        }
+        if (options.bypassCache !== true) {
+          const cached = plistVersionCache.get(plist);
+          if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+            return cached.version;
+          }
+        }
+      } else if (!fsImpl.existsSync(plist)) {
+        continue;
+      }
       const readPlist = options.execFileSync || execFileSync;
       const version = String(readPlist('/usr/bin/plutil', [
         '-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', plist
       ], { encoding: 'utf8', timeout: 1000, stdio: ['ignore', 'pipe', 'ignore'] })).trim();
-      if (/^\d+(?:\.\d+){0,2}(?:[-+][0-9A-Za-z.+-]+)?$/.test(version)) return version;
+      if (/^\d+(?:\.\d+){0,2}(?:[-+][0-9A-Za-z.+-]+)?$/.test(version)) {
+        if (st) {
+          plistVersionCache.set(plist, { mtimeMs: st.mtimeMs, size: st.size, version });
+        }
+        return version;
+      }
+    } catch {}
+  }
+  return null;
+}
+
+async function readAntigravityVersionAsync(options = {}) {
+  if ((options.platform || process.platform) !== 'darwin') return null;
+  const fsImpl = options.fs || fs;
+  const candidates = [
+    options.appPath,
+    '/Applications/Antigravity.app',
+    path.join(options.homeDir || os.homedir(), 'Applications', 'Antigravity.app')
+  ];
+  for (const bundle of new Set(candidates.filter(Boolean))) {
+    const plist = path.join(bundle, 'Contents', 'Info.plist');
+    try {
+      let st = null;
+      if (!options.fs && fs.promises?.stat) {
+        try {
+          st = await fs.promises.stat(plist);
+        } catch {
+          continue;
+        }
+      } else if (typeof fsImpl.statSync === 'function') {
+        try {
+          st = fsImpl.statSync(plist);
+        } catch {
+          continue;
+        }
+      } else if (!fsImpl.existsSync(plist)) {
+        continue;
+      }
+      if (st && options.bypassCache !== true) {
+        const cached = plistVersionCache.get(plist);
+        if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+          return cached.version;
+        }
+      }
+      let version;
+      if (typeof options.execFileSync === 'function') {
+        version = String(options.execFileSync('/usr/bin/plutil', [
+          '-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', plist
+        ], { encoding: 'utf8', timeout: 1000, stdio: ['ignore', 'pipe', 'ignore'] })).trim();
+      } else {
+        version = String(await execFileAsync(
+          '/usr/bin/plutil',
+          ['-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', plist],
+          { encoding: 'utf8', timeout: 1000 },
+          options.execFile || execFile
+        )).trim();
+      }
+      if (/^\d+(?:\.\d+){0,2}(?:[-+][0-9A-Za-z.+-]+)?$/.test(version)) {
+        if (st) {
+          plistVersionCache.set(plist, { mtimeMs: st.mtimeMs, size: st.size, version });
+        }
+        return version;
+      }
     } catch {}
   }
   return null;
@@ -187,6 +380,82 @@ function parseWinCreationElapsedSeconds(rawDate, nowMs = Date.now()) {
   return Math.max(0, Math.floor((nowMs - ts) / 1000));
 }
 
+function parseWinHostProcessRows(rawJson, options = {}) {
+  const empty = { running: false, pid: null, version: null, hasDebugSwitch: false, elapsedSec: null, command: '' };
+  let rows = [];
+  if (typeof rawJson === 'string') {
+    const trimmed = rawJson.trim();
+    if (!trimmed) return empty;
+    try {
+      const parsed = JSON.parse(trimmed);
+      rows = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+    } catch {
+      return empty;
+    }
+  } else if (Array.isArray(rawJson)) {
+    rows = rawJson;
+  } else if (rawJson && typeof rawJson === 'object') {
+    rows = [rawJson];
+  }
+  const nowMs = typeof options.now === 'function' ? options.now() : Date.now();
+  for (const row of rows) {
+    const pid = Number(row?.ProcessId ?? row?.pid);
+    const cmd = String(row?.CommandLine ?? row?.command ?? '').trim();
+    if (!Number.isInteger(pid) || pid <= 0 || !cmd) continue;
+    if (/--type=|--import=|language_server|chrome_crashpad_handler|agy-daddy|ELECTRON_RUN_AS_NODE|--headless(?:\s|=|$)/i.test(cmd)) {
+      continue;
+    }
+    return {
+      running: true,
+      pid,
+      version: null,
+      hasDebugSwitch: /--remote-debugging-port(?:=|\s|$)/i.test(cmd),
+      elapsedSec: parseWinCreationElapsedSeconds(row?.CreationDate, nowMs),
+      command: cmd
+    };
+  }
+  return empty;
+}
+
+function matchPsHostProcessLine(psOut, platform, options = {}) {
+  const psPlatform = options.platform || (platform === 'win32'
+    ? (/\/Contents\/MacOS\//.test(psOut) ? 'darwin' : 'linux')
+    : platform);
+
+  for (const line of psOut.split(/\r?\n/)) {
+    const m = line.match(/^\s*(\d+)\s+([0-9:-]+)\s+(.+)$/);
+    if (!m) continue;
+    const pid = Number(m[1]);
+    const etime = m[2];
+    const cmd = m[3].trim();
+    if (!Number.isInteger(pid) || pid <= 0) continue;
+    if (psPlatform === 'darwin') {
+      if (!/\/Contents\/MacOS\/Antigravity"?(?:\s|$)/.test(cmd)) continue;
+      if (/Antigravity Helper|language_server|chrome_crashpad_handler|--type=|--import=|--headless(?:\s|=|$)/i.test(cmd)) continue;
+    } else {
+      if (!/(?:^|\/)antigravity(?:\.AppImage)?(?:\s|$)/i.test(cmd)) continue;
+      if (/Antigravity Helper|language_server|chrome_crashpad_handler|--type=|--import=|--headless(?:\s|=|$)|agy-daddy|ELECTRON_RUN_AS_NODE/i.test(cmd)) continue;
+    }
+    const runningBundle = psPlatform === 'darwin'
+      ? cmd.match(/^"?(\/.+?\.app)\/Contents\/MacOS\/Antigravity"?(?:\s|$)/)?.[1]
+      : null;
+    return {
+      found: true,
+      psPlatform,
+      runningBundle,
+      record: {
+        running: true,
+        pid,
+        appPath: runningBundle || null,
+        hasDebugSwitch: /--remote-debugging-port(?:=|\s|$)/.test(cmd),
+        elapsedSec: parsePsElapsedSeconds(etime),
+        command: cmd
+      }
+    };
+  }
+  return { found: false, psPlatform };
+}
+
 function inspectAntigravityHostProcess(options = {}) {
   const empty = { running: false, pid: null, version: null, hasDebugSwitch: false, elapsedSec: null, command: '' };
   const platform = options.platform || process.platform;
@@ -216,39 +485,7 @@ function inspectAntigravityHostProcess(options = {}) {
         return empty;
       }
     }
-    let rows = [];
-    if (typeof rawJson === 'string') {
-      const trimmed = rawJson.trim();
-      if (!trimmed) return empty;
-      try {
-        const parsed = JSON.parse(trimmed);
-        rows = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
-      } catch {
-        return empty;
-      }
-    } else if (Array.isArray(rawJson)) {
-      rows = rawJson;
-    } else if (rawJson && typeof rawJson === 'object') {
-      rows = [rawJson];
-    }
-    const nowMs = typeof options.now === 'function' ? options.now() : Date.now();
-    for (const row of rows) {
-      const pid = Number(row?.ProcessId ?? row?.pid);
-      const cmd = String(row?.CommandLine ?? row?.command ?? '').trim();
-      if (!Number.isInteger(pid) || pid <= 0 || !cmd) continue;
-      if (/--type=|--import=|language_server|chrome_crashpad_handler|agy-daddy|ELECTRON_RUN_AS_NODE|--headless(?:\s|=|$)/i.test(cmd)) {
-        continue;
-      }
-      return {
-        running: true,
-        pid,
-        version: null,
-        hasDebugSwitch: /--remote-debugging-port(?:=|\s|$)/i.test(cmd),
-        elapsedSec: parseWinCreationElapsedSeconds(row?.CreationDate, nowMs),
-        command: cmd
-      };
-    }
-    return empty;
+    return parseWinHostProcessRows(rawJson, options);
   }
 
   let psOut = '';
@@ -278,39 +515,87 @@ function inspectAntigravityHostProcess(options = {}) {
     return empty;
   }
 
-  const psPlatform = options.platform || (platform === 'win32'
-    ? (/\/Contents\/MacOS\//.test(psOut) ? 'darwin' : 'linux')
-    : platform);
-
-  for (const line of psOut.split(/\r?\n/)) {
-    const m = line.match(/^\s*(\d+)\s+([0-9:-]+)\s+(.+)$/);
-    if (!m) continue;
-    const pid = Number(m[1]);
-    const etime = m[2];
-    const cmd = m[3].trim();
-    if (!Number.isInteger(pid) || pid <= 0) continue;
-    if (psPlatform === 'darwin') {
-      if (!/\/Contents\/MacOS\/Antigravity"?(?:\s|$)/.test(cmd)) continue;
-      if (/Antigravity Helper|language_server|chrome_crashpad_handler|--type=|--import=|--headless(?:\s|=|$)/i.test(cmd)) continue;
-    } else {
-      if (!/(?:^|\/)antigravity(?:\.AppImage)?(?:\s|$)/i.test(cmd)) continue;
-      if (/Antigravity Helper|language_server|chrome_crashpad_handler|--type=|--import=|--headless(?:\s|=|$)|agy-daddy|ELECTRON_RUN_AS_NODE/i.test(cmd)) continue;
-    }
-    const runningBundle = psPlatform === 'darwin'
-      ? cmd.match(/^"?(\/.+?\.app)\/Contents\/MacOS\/Antigravity"?(?:\s|$)/)?.[1]
-      : null;
+  const matched = matchPsHostProcessLine(psOut, platform, options);
+  if (matched.found) {
     return {
-      running: true,
-      pid,
-      appPath: runningBundle || null,
-      version: readAntigravityVersion({ ...options, platform: psPlatform, appPath: runningBundle || options.appPath }),
-      hasDebugSwitch: /--remote-debugging-port(?:=|\s|$)/.test(cmd),
-      elapsedSec: parsePsElapsedSeconds(etime),
-      command: cmd
+      ...matched.record,
+      version: readAntigravityVersion({ ...options, platform: matched.psPlatform, appPath: matched.runningBundle || options.appPath })
     };
   }
 
   return { ...empty, version: readAntigravityVersion({ ...options, platform }) };
+}
+
+async function inspectAntigravityHostProcessAsync(options = {}) {
+  const empty = { running: false, pid: null, version: null, hasDebugSwitch: false, elapsedSec: null, command: '' };
+  const platform = options.platform || process.platform;
+  if (isTestMode() && typeof options.psOutput !== 'string' && options.winProcessJson === undefined && typeof options.execFile !== 'function') {
+    return empty;
+  }
+
+  if (platform === 'win32' && typeof options.psOutput !== 'string') {
+    let rawJson = options.winProcessJson;
+    if (rawJson === undefined) {
+      try {
+        rawJson = await execFileAsync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-Command',
+            "Get-CimInstance Win32_Process -Filter \"Name='Antigravity.exe'\" | Select-Object ProcessId,CreationDate,CommandLine | ConvertTo-Json -Compress"
+          ],
+          {
+            encoding: 'utf8',
+            timeout: 2500,
+            windowsHide: true
+          },
+          options.execFile || execFile
+        );
+      } catch {
+        return empty;
+      }
+    }
+    return parseWinHostProcessRows(rawJson, options);
+  }
+
+  let psOut = '';
+  if (typeof options.psOutput === 'string') {
+    psOut = options.psOutput;
+  } else if (platform === 'darwin') {
+    try {
+      psOut = await execFileAsync(
+        'ps',
+        ['-ax', '-o', 'pid=,etime=,command='],
+        { encoding: 'utf8', timeout: 1500 },
+        options.execFile || execFile
+      );
+    } catch {
+      return empty;
+    }
+  } else if (platform === 'linux') {
+    try {
+      psOut = await execFileAsync(
+        'ps',
+        ['-eo', 'pid=,etime=,args='],
+        { encoding: 'utf8', timeout: 1500 },
+        options.execFile || execFile
+      );
+    } catch {
+      return empty;
+    }
+  } else {
+    return empty;
+  }
+
+  const matched = matchPsHostProcessLine(psOut, platform, options);
+  if (matched.found) {
+    return {
+      ...matched.record,
+      version: await readAntigravityVersionAsync({ ...options, platform: matched.psPlatform, appPath: matched.runningBundle || options.appPath })
+    };
+  }
+
+  return { ...empty, version: await readAntigravityVersionAsync({ ...options, platform }) };
 }
 
 class CdpClient extends EventEmitter {
@@ -534,11 +819,16 @@ class CdpClient extends EventEmitter {
 
 module.exports = {
   discoverDevToolsPorts,
+  discoverDevToolsPortsAsync,
   fetchHttpJsonLoopback,
   resolveActiveCdpTarget,
   cdpTargetFilterReason,
   readAntigravityVersion,
+  readAntigravityVersionAsync,
+  clearAntigravityVersionCache,
   parsePsElapsedSeconds,
   inspectAntigravityHostProcess,
+  inspectAntigravityHostProcessAsync,
+  destroyCdpAgents,
   CdpClient
 };

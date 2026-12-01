@@ -1381,6 +1381,7 @@ export interface SettingsEnumOption {
 export interface SettingsSchemaField {
   key: string;
   type: SettingsFieldType;
+  control?: 'select' | 'switch';
   group?: LocalizedText;
   label?: LocalizedText;
   description?: LocalizedText;

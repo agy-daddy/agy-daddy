@@ -14,6 +14,7 @@ const {
   installPlugin,
   linkPlugin,
   readInstalledIndex,
+  writeInstalledIndex,
   encodeNpmPackagePath
 } = require('../src/core/installer');
 const {
@@ -22,7 +23,8 @@ const {
   compactNpmMetaForCache,
   checkUpdates,
   getCachedUpdateStatus,
-  readUpdateState
+  readUpdateState,
+  writeUpdateState
 } = require('../src/core/update-checker');
 const {
   acquireUpdateLock,
@@ -900,4 +902,268 @@ test('latestPublishedAt: npm meta.time、GitHub Release published_at/created_at�
   });
   assert.equal(gitResNoDate.targets.host.status, 'up_to_date');
   assert.equal(gitResNoDate.targets.host.latestPublishedAt, null);
+});
+
+test('Regression: Git/GitHub 旧 tag 或旧 Release 不误判更新，annotated tag 与 manifestSha512 SRI 校验正确', async (t) => {
+  const root = makeTempDir(t, 'agy-upd-design-');
+  const stateDir = path.join(root, 'state');
+  const pluginsDir = path.join(root, 'plugins');
+  const wrapperHost = path.join(root, 'wrapper-host');
+  fs.mkdirSync(wrapperHost, { recursive: true });
+  fs.writeFileSync(path.join(wrapperHost, 'package.json'), JSON.stringify({ name: '@agy-daddy/host', version: '1.1.8' }));
+  fs.writeFileSync(path.join(wrapperHost, '.install-meta.json'), JSON.stringify({ installMode: 'wrapper', wrapperVersion: '1.0.0' }));
+
+  const repoDir = path.join(root, 'design-repo');
+  fs.mkdirSync(repoDir, { recursive: true });
+  execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir });
+  execFileSync('git', ['config', 'user.email', 'test@agy.local'], { cwd: repoDir });
+  execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repoDir });
+
+  const baseManifest = {
+    schemaVersion: 1,
+    id: 'third.designfix',
+    publisher: 'third',
+    version: '0.1.0',
+    displayName: 'Design Fix',
+    engines: { agyDaddy: '^1.0.0' },
+    world: 'isolated',
+    main: './index.js',
+    permissions: []
+  };
+  fs.writeFileSync(path.join(repoDir, 'agy-plugin.json'), JSON.stringify(baseManifest, null, 2));
+  fs.writeFileSync(path.join(repoDir, 'index.js'), 'module.exports = { v: "0.1.0" };');
+  execFileSync('git', ['add', '.'], { cwd: repoDir });
+  execFileSync('git', ['commit', '-m', 'release 0.1.0'], { cwd: repoDir });
+  execFileSync('git', ['tag', '-a', 'v0.1.0', '-m', 'v0.1.0'], { cwd: repoDir });
+  const v010TagObjSha = execFileSync('git', ['rev-parse', 'refs/tags/v0.1.0'], { cwd: repoDir, encoding: 'utf8' }).trim();
+
+  // Advance main to 0.2.0 without creating a v0.2.0 tag
+  const manV020 = { ...baseManifest, version: '0.2.0' };
+  fs.writeFileSync(path.join(repoDir, 'agy-plugin.json'), JSON.stringify(manV020, null, 2));
+  fs.writeFileSync(path.join(repoDir, 'index.js'), 'module.exports = { v: "0.2.0" };');
+  execFileSync('git', ['add', '.'], { cwd: repoDir });
+  execFileSync('git', ['commit', '-m', 'bump 0.2.0'], { cwd: repoDir });
+  const sha020 = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoDir, encoding: 'utf8' }).trim();
+
+  // Install without #ref (simulates installing main at 0.2.0 while remote only has old v0.1.0 tag)
+  await installPlugin(`git:file://${repoDir}`, { stateDir, pluginsDir, trustLevel: 'T2' });
+  assert.equal(readInstalledIndex({ stateDir }).plugins['third.designfix'].version, '0.2.0');
+  assert.equal(readInstalledIndex({ stateDir }).plugins['third.designfix'].commitSha, sha020);
+
+  // 1. Old v0.1.0 tag + installed 0.2.0 via git ls-remote -> up_to_date
+  const chkOldTag = await checkUpdates({
+    stateDir, pluginsDir, hostRoot: wrapperHost,
+    targets: ['third.designfix'], forceRefresh: true, ignoreDebounce: true
+  });
+  const tOld = chkOldTag.targets['third.designfix'];
+  assert.equal(tOld.status, 'up_to_date');
+  assert.equal(tOld.latestVersion, '0.2.0');
+  assert.equal(tOld.latestCommit, sha020);
+  assert.equal(tOld.candidateRef, null);
+
+  // 2. Dirty cached state (0.2.0 -> 0.1.0) self-heals in getCachedUpdateStatus
+  const dirtyState = readUpdateState({ stateDir });
+  dirtyState.targets['third.designfix'] = {
+    ...tOld,
+    latestVersion: '0.1.0',
+    latestCommit: v010TagObjSha,
+    candidateRef: 'v0.1.0',
+    status: 'available'
+  };
+  writeUpdateState(dirtyState, { stateDir });
+  const healed = getCachedUpdateStatus({ stateDir, pluginsDir, hostRoot: wrapperHost });
+  assert.equal(healed.targets['third.designfix'].status, 'up_to_date');
+  assert.equal(healed.targets['third.designfix'].latestVersion, '0.2.0');
+
+  // 3. Same-version annotated tag v0.2.0 (tag object SHA != commit SHA) -> up_to_date
+  execFileSync('git', ['tag', '-a', 'v0.2.0', '-m', 'v0.2.0'], { cwd: repoDir });
+  const v020TagObjSha = execFileSync('git', ['rev-parse', 'refs/tags/v0.2.0'], { cwd: repoDir, encoding: 'utf8' }).trim();
+  assert.notEqual(v020TagObjSha, sha020);
+  const chkAnnotatedSame = await checkUpdates({
+    stateDir, pluginsDir, hostRoot: wrapperHost,
+    targets: ['third.designfix'], forceRefresh: true, ignoreDebounce: true
+  });
+  assert.equal(chkAnnotatedSame.targets['third.designfix'].status, 'up_to_date');
+  assert.equal(chkAnnotatedSame.targets['third.designfix'].latestVersion, '0.2.0');
+  assert.equal(chkAnnotatedSame.targets['third.designfix'].latestCommit, sha020);
+
+  // 4. Delete v0.2.0 tag so only v0.1.0 remains, advance main commit -> commit-only update succeeds
+  execFileSync('git', ['tag', '-d', 'v0.2.0'], { cwd: repoDir });
+  fs.writeFileSync(path.join(repoDir, 'index.js'), 'module.exports = { v: "0.2.0-hotfix" };');
+  execFileSync('git', ['add', '.'], { cwd: repoDir });
+  execFileSync('git', ['commit', '-m', 'hotfix on 0.2.0'], { cwd: repoDir });
+  const sha020Hotfix = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoDir, encoding: 'utf8' }).trim();
+
+  const chkCommitOnly = await checkUpdates({
+    stateDir, pluginsDir, hostRoot: wrapperHost,
+    targets: ['third.designfix'], forceRefresh: true, ignoreDebounce: true
+  });
+  assert.equal(chkCommitOnly.targets['third.designfix'].status, 'available');
+  assert.equal(chkCommitOnly.targets['third.designfix'].latestVersion, '0.2.0');
+  assert.equal(chkCommitOnly.targets['third.designfix'].latestCommit, sha020Hotfix);
+  assert.notEqual(chkCommitOnly.targets['third.designfix'].candidateRef, 'v0.1.0');
+
+  const updCommitOnly = await applyUpdates({
+    targets: ['third.designfix'],
+    checkResult: chkCommitOnly
+  }, { stateDir, pluginsDir, hostRoot: wrapperHost });
+  assert.equal(updCommitOnly.ok, true);
+  assert.equal(readInstalledIndex({ stateDir }).plugins['third.designfix'].commitSha, sha020Hotfix);
+
+  // 5. GitHub API path: old v0.1.0 release or old v0.1.0 tag + HEAD commit == installed commit -> up_to_date
+  const idx = readInstalledIndex({ stateDir });
+  idx.plugins['third.designgh'] = {
+    ...idx.plugins['third.designfix'],
+    id: 'third.designgh',
+    sourceSpec: 'https://github.com/third/design-gh',
+    commitSha: sha020Hotfix
+  };
+  writeInstalledIndex(idx, { stateDir });
+
+  let ghMode = 'old-release';
+  const mockGhFetch = async (url) => {
+    if (url.includes('/repos/third/design-gh/releases')) {
+      const data = ghMode === 'old-release'
+        ? [{
+            tag_name: 'v0.1.0',
+            draft: false,
+            prerelease: false,
+            published_at: '2026-11-28T09:36:20Z',
+            html_url: 'https://github.com/third/design-gh/releases/tag/v0.1.0',
+            tarball_url: 'https://api.github.com/repos/third/design-gh/tarball/v0.1.0',
+            assets: []
+          }]
+        : [];
+      return { ok: true, status: 200, headers: new Map(), arrayBuffer: async () => Buffer.from(JSON.stringify(data)) };
+    }
+    if (url.includes('/repos/third/design-gh/tags')) {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Map(),
+        arrayBuffer: async () => Buffer.from(JSON.stringify([{ name: 'v0.1.0', commit: { sha: v010TagObjSha } }]))
+      };
+    }
+    if (url.includes('/repos/third/design-gh/commits/HEAD')) {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Map(),
+        arrayBuffer: async () => Buffer.from(JSON.stringify({
+          sha: sha020Hotfix,
+          commit: { committer: { date: '2026-11-30T10:00:00Z' } }
+        }))
+      };
+    }
+    return { ok: false, status: 404, headers: new Map(), arrayBuffer: async () => Buffer.alloc(0) };
+  };
+
+  const ghOldRel = await checkUpdates({
+    stateDir, pluginsDir, hostRoot: wrapperHost,
+    targets: ['third.designgh'], fetch: mockGhFetch, forceRefresh: true, ignoreDebounce: true
+  });
+  assert.equal(ghOldRel.targets['third.designgh'].status, 'up_to_date');
+  assert.equal(ghOldRel.targets['third.designgh'].latestVersion, '0.2.0');
+  assert.equal(ghOldRel.targets['third.designgh'].latestCommit, sha020Hotfix);
+  assert.equal(ghOldRel.targets['third.designgh'].candidateRef, null);
+
+  ghMode = 'old-tag';
+  const ghOldTag = await checkUpdates({
+    stateDir, pluginsDir, hostRoot: wrapperHost,
+    targets: ['third.designgh'], fetch: mockGhFetch, forceRefresh: true, ignoreDebounce: true
+  });
+  assert.equal(ghOldTag.targets['third.designgh'].status, 'up_to_date');
+  assert.equal(ghOldTag.targets['third.designgh'].latestVersion, '0.2.0');
+  assert.equal(ghOldTag.targets['third.designgh'].latestCommit, sha020Hotfix);
+  assert.equal(ghOldTag.targets['third.designgh'].candidateRef, null);
+
+  // 6. manifestSha512 SRI (sha512-<base64>) succeeds on match and fails closed on mismatch or invalid format
+  const manV030 = { ...baseManifest, version: '0.3.0' };
+  const manV030Buf = Buffer.from(JSON.stringify(manV030, null, 2));
+  fs.writeFileSync(path.join(repoDir, 'agy-plugin.json'), manV030Buf);
+  fs.writeFileSync(path.join(repoDir, 'index.js'), 'module.exports = { v: "0.3.0" };');
+  execFileSync('git', ['add', '.'], { cwd: repoDir });
+  execFileSync('git', ['commit', '-m', 'release 0.3.0'], { cwd: repoDir });
+  execFileSync('git', ['tag', '-a', 'v0.3.0', '-m', 'v0.3.0'], { cwd: repoDir });
+  const sriSha512 = sha512Integrity(manV030Buf);
+
+  const registryPath = path.join(root, 'custom-registry.json');
+  fs.writeFileSync(registryPath, JSON.stringify({
+    schemaVersion: 1,
+    plugins: [{
+      id: 'third.designfix',
+      version: '0.3.0',
+      trustLevel: 'T1',
+      manifestSha512: sriSha512
+    }]
+  }));
+
+  const chkV030 = await checkUpdates({
+    stateDir, pluginsDir, hostRoot: wrapperHost, registryPath,
+    targets: ['third.designfix'], forceRefresh: true, ignoreDebounce: true
+  });
+  assert.equal(chkV030.targets['third.designfix'].status, 'available');
+  assert.equal(chkV030.targets['third.designfix'].latestVersion, '0.3.0');
+
+  // Invalid format / mismatch fails closed with UPDATE_INTEGRITY_MISMATCH
+  const badCheck = structuredClone(chkV030);
+  badCheck.targets['third.designfix'].manifestSha512 = 'sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==';
+  const badSriRes = await applyUpdates({
+    targets: ['third.designfix'],
+    checkResult: badCheck
+  }, { stateDir, pluginsDir, hostRoot: wrapperHost, registryPath });
+  assert.equal(badSriRes.ok, false);
+  assert.equal(badSriRes.results[0].errorCode, 'UPDATE_INTEGRITY_MISMATCH');
+
+  const malformedCheck = structuredClone(chkV030);
+  malformedCheck.targets['third.designfix'].manifestSha512 = 'not-a-valid-sha512';
+  const malformedRes = await applyUpdates({
+    targets: ['third.designfix'],
+    checkResult: malformedCheck
+  }, { stateDir, pluginsDir, hostRoot: wrapperHost, registryPath });
+  assert.equal(malformedRes.ok, false);
+  assert.equal(malformedRes.results[0].errorCode, 'UPDATE_INTEGRITY_MISMATCH');
+
+  // Matching SRI on both registry and release succeeds
+  const goodCheck = structuredClone(chkV030);
+  goodCheck.targets['third.designfix'].manifestSha512 = sriSha512;
+  const goodSriRes = await applyUpdates({
+    targets: ['third.designfix'],
+    checkResult: goodCheck
+  }, { stateDir, pluginsDir, hostRoot: wrapperHost, registryPath });
+  assert.equal(goodSriRes.ok, true);
+  assert.equal(readInstalledIndex({ stateDir }).plugins['third.designfix'].version, '0.3.0');
+
+  // 7. Windows CRLF checkout tolerance: CRLF manifest still matches LF-computed manifestSha512
+  const manV031 = { ...baseManifest, version: '0.3.1' };
+  const lfBufV031 = Buffer.from(JSON.stringify(manV031, null, 2), 'utf8');
+  const crlfBufV031 = Buffer.from(lfBufV031.toString('utf8').replace(/\n/g, '\r\n'), 'utf8');
+  const sriLfV031 = sha512Integrity(lfBufV031);
+  fs.writeFileSync(path.join(repoDir, 'agy-plugin.json'), crlfBufV031);
+  fs.writeFileSync(path.join(repoDir, 'index.js'), 'module.exports = { v: "0.3.1" };');
+  execFileSync('git', ['add', '.'], { cwd: repoDir });
+  execFileSync('git', ['commit', '-m', 'release 0.3.1'], { cwd: repoDir });
+  execFileSync('git', ['tag', '-a', 'v0.3.1', '-m', 'v0.3.1'], { cwd: repoDir });
+
+  fs.writeFileSync(registryPath, JSON.stringify({
+    schemaVersion: 1,
+    plugins: [{
+      id: 'third.designfix',
+      version: '0.3.1',
+      trustLevel: 'T1',
+      manifestSha512: sriLfV031
+    }]
+  }));
+
+  const chkV031 = await checkUpdates({
+    stateDir, pluginsDir, hostRoot: wrapperHost, registryPath,
+    targets: ['third.designfix'], forceRefresh: true, ignoreDebounce: true
+  });
+  chkV031.targets['third.designfix'].manifestSha512 = sriLfV031;
+  const crlfRes = await applyUpdates({
+    targets: ['third.designfix'],
+    checkResult: chkV031
+  }, { stateDir, pluginsDir, hostRoot: wrapperHost, registryPath });
+  assert.equal(crlfRes.ok, true);
+  assert.equal(readInstalledIndex({ stateDir }).plugins['third.designfix'].version, '0.3.1');
 });

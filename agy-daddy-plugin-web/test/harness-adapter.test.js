@@ -1282,3 +1282,85 @@ test('HUB-314: getSessionDetail classifies RPC_UNAVAILABLE (503) and SESSION_NOT
     (err) => err && err.statusCode === 404 && err.code === 'SESSION_NOT_FOUND'
   );
 });
+
+test('P1-5: approveStep() and answerQuestion() prefer GetCascadeTrajectorySteps single-step fetch and fall back to GetCascadeTrajectory', async () => {
+  const rpcFast = createMockRpc({
+    GetCascadeTrajectorySteps: (params) => {
+      if (params.stepOffset === 250) {
+        return {
+          trajectoryId: 'traj-web-fast',
+          steps: [
+            {
+              stepIndex: 250,
+              type: 'CORTEX_STEP_TYPE_RUN_COMMAND',
+              status: 'CORTEX_STEP_STATUS_PENDING',
+              sourceTrajectoryStepInfo: { trajectoryId: 'traj-inner-250', stepIndex: 17 },
+              requestedInteraction: { interaction: { permission: { scope: 'PERMISSION_SCOPE_ONCE' } } }
+            }
+          ]
+        };
+      }
+      if (params.stepOffset === 251) {
+        return {
+          trajectoryId: 'traj-web-fast',
+          steps: [
+            {
+              stepIndex: 251,
+              type: 'CORTEX_STEP_TYPE_ASK_QUESTION',
+              status: 'CORTEX_STEP_STATUS_PENDING',
+              askQuestion: {
+                questions: [{ question: 'Region?', options: [{ id: 'us', text: 'US' }] }]
+              }
+            }
+          ]
+        };
+      }
+      return { steps: [] };
+    },
+    GetCascadeTrajectory: () => {
+      throw new Error('GetCascadeTrajectory must not be called when single-step fetch succeeds');
+    },
+    HandleCascadeUserInteraction: () => ({})
+  });
+
+  const fastAdapter = createHarnessAdapter({ rpc: rpcFast });
+  const approveRes = await fastAdapter.approveStep('cid-long', 250, 'allow');
+  assert.equal(approveRes.ok, true);
+  assert.equal(approveRes.trajectoryId, 'traj-inner-250');
+  assert.equal(approveRes.stepIndex, 17);
+  assert.equal(approveRes.interactionType, 'permission');
+
+  const answerRes = await fastAdapter.answerQuestion('cid-long', 251, [{ index: 0, answer: 'US' }]);
+  assert.equal(answerRes.ok, true);
+  assert.equal(answerRes.trajectoryId, 'traj-web-fast');
+  assert.equal(answerRes.stepIndex, 251);
+  assert.deepEqual(answerRes.responses[0].selectedOptionIds, ['us']);
+
+  assert.equal(rpcFast.calls.filter((c) => c.method === 'GetCascadeTrajectory').length, 0);
+  assert.equal(rpcFast.calls.filter((c) => c.method === 'GetCascadeTrajectorySteps').length, 2);
+
+  // Fallback when GetCascadeTrajectorySteps returns empty steps
+  const rpcFallback = createMockRpc({
+    GetCascadeTrajectorySteps: () => ({ steps: [] }),
+    GetCascadeTrajectory: () => ({
+      trajectory: {
+        trajectoryId: 'traj-web-fb',
+        steps: [
+          {
+            stepIndex: 0,
+            type: 'CORTEX_STEP_TYPE_RUN_COMMAND',
+            status: 'CORTEX_STEP_STATUS_PENDING',
+            requestedInteraction: { runCommand: { proposedCommandLine: 'ls -la' } }
+          }
+        ]
+      }
+    }),
+    HandleCascadeUserInteraction: () => ({})
+  });
+  const fbAdapter = createHarnessAdapter({ rpc: rpcFallback });
+  const fbApprove = await fbAdapter.approveStep('cid-fb', 0, 'allow');
+  assert.equal(fbApprove.ok, true);
+  assert.equal(fbApprove.trajectoryId, 'traj-web-fb');
+  assert.equal(fbApprove.interactionType, 'runCommand');
+  assert.equal(rpcFallback.calls.filter((c) => c.method === 'GetCascadeTrajectory').length, 1);
+});

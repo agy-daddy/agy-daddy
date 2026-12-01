@@ -264,19 +264,38 @@ function verifyBufferSha512(buf, expectedIntegrity, label) {
   }
 }
 
+function verifyManifestSha512(rawBuf, expectedHash, errorMessage) {
+  if (!expectedHash) return;
+  const expected = String(expectedHash).trim();
+  if (!expected) return;
+  if (expected.startsWith('sha512-')) {
+    const actualB64 = crypto.createHash('sha512').update(rawBuf).digest('base64');
+    if (actualB64 !== expected.slice('sha512-'.length)) {
+      throw makeUpdateError('UPDATE_INTEGRITY_MISMATCH', errorMessage);
+    }
+    return;
+  }
+  if (/^[0-9a-f]{128}$/i.test(expected)) {
+    const actualHex = crypto.createHash('sha512').update(rawBuf).digest('hex');
+    if (actualHex.toLowerCase() !== expected.toLowerCase()) {
+      throw makeUpdateError('UPDATE_INTEGRITY_MISMATCH', errorMessage);
+    }
+    return;
+  }
+  throw makeUpdateError('UPDATE_INTEGRITY_MISMATCH', `${errorMessage} (invalid SHA-512 format)`);
+}
+
 function verifyRegistryManifestHash(pluginDir, manifest, regEntry) {
   if (!regEntry?.manifestSha512) return;
   if (regEntry.version && manifest.version && regEntry.version !== manifest.version) {
     return;
   }
   const raw = fs.readFileSync(path.join(pluginDir, 'agy-plugin.json'));
-  const actualHex = crypto.createHash('sha512').update(raw).digest('hex');
-  if (actualHex.toLowerCase() !== String(regEntry.manifestSha512).toLowerCase()) {
-    throw makeUpdateError(
-      'UPDATE_INTEGRITY_MISMATCH',
-      `Registry manifestSha512 mismatch for ${manifest.id}@${manifest.version}`
-    );
-  }
+  verifyManifestSha512(
+    raw,
+    regEntry.manifestSha512,
+    `Registry manifestSha512 mismatch for ${manifest.id}@${manifest.version}`
+  );
 }
 
 function recordLastFailedVersion(targetId, failedVersion, options = {}) {
@@ -584,10 +603,11 @@ async function stagePluginCandidate({ rec, targetInfo, regEntry, pluginsDir, opt
     verifyRegistryManifestHash(sourceDir, manifest, regEntry);
     if (targetInfo.manifestSha512) {
       const raw = fs.readFileSync(path.join(sourceDir, 'agy-plugin.json'));
-      const actualHex = crypto.createHash('sha512').update(raw).digest('hex');
-      if (actualHex.toLowerCase() !== String(targetInfo.manifestSha512).toLowerCase()) {
-        throw makeUpdateError('UPDATE_INTEGRITY_MISMATCH', `Release manifestSha512 mismatch for ${rec.id}@${manifest.version}`);
-      }
+      verifyManifestSha512(
+        raw,
+        targetInfo.manifestSha512,
+        `Release manifestSha512 mismatch for ${rec.id}@${manifest.version}`
+      );
     }
 
     const cmp = compareSemverSafe(manifest.version, rec.version || '0.0.0');

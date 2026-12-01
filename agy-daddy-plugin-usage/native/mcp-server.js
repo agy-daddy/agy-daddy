@@ -3,7 +3,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { summarizeApiCost, summarizeByPeriod } = require('../src/pricing-ledger');
+const { summarizeApiCost, summarizeByPeriod, summarizeHistory } = require('../src/pricing-ledger');
 
 function readUsageSummary(dataDir) {
   const dir = dataDir || process.env.AGY_DADDY_PLUGIN_DATA_DIR || '';
@@ -44,11 +44,14 @@ function readUsageSummary(dataDir) {
       }
     } catch {}
   }
-  const periods = summarizeByPeriod(calls, Date.now(), plan, { cycleWindow: rawCycle });
+  const nowMs = Date.now();
+  const periods = summarizeByPeriod(calls, nowMs, plan, { cycleWindow: rawCycle });
+  const history = summarizeHistory(calls, nowMs, { cycleWindow: periods.cycleWindow });
   return {
     ok: true,
     ...summarizeApiCost(calls),
     periods,
+    history,
     cycleWindow: periods.cycleWindow,
     plan
   };

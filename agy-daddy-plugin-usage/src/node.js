@@ -12,10 +12,12 @@ const {
   filterCallsBySource,
   normalizeUltraSubTier,
   normalizePeriodKey,
+  normalizeHistoryDimension,
   detectSubscriptionFromUserStatus,
   resolveCycleWindow,
   summarizeApiCost,
   summarizeByPeriod,
+  summarizeHistory,
   buildHeatmap52Weeks,
   LedgerManager
 } = require('./pricing-ledger');
@@ -391,12 +393,14 @@ async function activate(host) {
     const calls = getScopedCalls();
     const base = decorateSummary(summarizeApiCost(calls));
     const periods = summarizeByPeriod(calls, nowMs, planData, { cycleWindow });
+    const history = summarizeHistory(calls, nowMs, { cycleWindow: periods.cycleWindow });
     const earliestDate = resolveEarliestCallDate(calls) || backfillStatus.earliestDate;
     summaryRevisionCounter += 1;
     const summaryObj = {
       ...base,
       revision: summaryRevisionCounter,
       periods,
+      history,
       cycleWindow: periods.cycleWindow,
       corrupted: ledger.corrupted,
       ultraSubTier: planData.ultraSubTier,
@@ -589,9 +593,37 @@ async function activate(host) {
     getPeriodSummary(opts = {}) {
       const nowMs = opts.nowMs || Date.now();
       const cycleWindow = opts.cycleWindow || getEffectiveCycleWindow(nowMs);
+      const calls = getScopedCalls();
       const cm = getCurrencyMeta(planData.currency);
+      const periods = summarizeByPeriod(calls, nowMs, planData, { cycleWindow });
       return {
-        ...summarizeByPeriod(getScopedCalls(), nowMs, planData, { cycleWindow }),
+        ...periods,
+        history: summarizeHistory(calls, nowMs, { cycleWindow: periods.cycleWindow }),
+        currency: cm.currency,
+        exchangeRate: cm.exchangeRate,
+        currencySymbol: cm.currencySymbol
+      };
+    },
+    getHistory(opts = {}) {
+      const safeOpts = opts && typeof opts === 'object' ? opts : {};
+      const nowMs = safeOpts.nowMs || Date.now();
+      const cycleWindow = safeOpts.cycleWindow || getEffectiveCycleWindow(nowMs);
+      const cm = getCurrencyMeta(planData.currency);
+      const history = summarizeHistory(getScopedCalls(), nowMs, { cycleWindow });
+      if (safeOpts.dimension) {
+        const dim = normalizeHistoryDimension(safeOpts.dimension);
+        return {
+          ...history[dim],
+          cycleWindow: history.cycleWindow,
+          generatedAtMs: history.generatedAtMs,
+          todayDate: history.todayDate,
+          currency: cm.currency,
+          exchangeRate: cm.exchangeRate,
+          currencySymbol: cm.currencySymbol
+        };
+      }
+      return {
+        ...history,
         currency: cm.currency,
         exchangeRate: cm.exchangeRate,
         currencySymbol: cm.currencySymbol
@@ -636,6 +668,7 @@ async function activate(host) {
       const sum = decorateSummary(summarizeApiCost(calls));
       const cycleWindow = getEffectiveCycleWindow(nowMs);
       const periods = summarizeByPeriod(calls, nowMs, planData, { cycleWindow });
+      const history = summarizeHistory(calls, nowMs, { cycleWindow: periods.cycleWindow });
       return {
         totalTokens: sum.totalTokens,
         geminiTokens: sum.geminiTokens,
@@ -647,6 +680,7 @@ async function activate(host) {
         callsCount: sum.callsCount,
         byModel: sum.byModel,
         periods,
+        history,
         cycleWindow: periods.cycleWindow,
         ultraSubTier: planData.ultraSubTier,
         activePeriod: currentSettings.activePeriod,
@@ -742,6 +776,7 @@ async function activate(host) {
   const stopSubSvc = host.services.provide('subscription', subscriptionService, { realm: 'node', version: '1.0.0' });
   const stopSumRoute = await host.bridge.registerRoute('/summary', async (body) => await usageService.getSummary(body || {}));
   const stopPeriodRoute = await host.bridge.registerRoute('/period-summary', async (body) => usageService.getPeriodSummary(body || {}));
+  const stopHistoryRoute = await host.bridge.registerRoute('/history', async (body) => usageService.getHistory(body || {}));
   const stopHeatRoute = await host.bridge.registerRoute('/heatmap', async (body) => usageService.getHeatmap(body || {}));
   const stopHeatSvgRoute = await host.bridge.registerRoute('/heatmap-svg', async (body) => usageService.getHeatmapSvg(body || {}));
   const stopPlanRoute = await host.bridge.registerRoute('/plan', async () => await subscriptionService.getPlan());
@@ -776,6 +811,7 @@ async function activate(host) {
     stopSubSvc,
     stopSumRoute,
     stopPeriodRoute,
+    stopHistoryRoute,
     stopHeatRoute,
     stopHeatSvgRoute,
     stopPlanRoute,

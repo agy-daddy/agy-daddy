@@ -18,6 +18,189 @@ const DEFAULT_METADATA = Object.freeze({
 });
 const RUNNING_STATUS_RE = /RUNNING|GENERATING/i;
 const ATTENTION_STATUS_RE = /PENDING|WAITING|ERROR/i;
+const MODEL_CATALOG_CACHE_TTL_MS = 60_000;
+const INTERNAL_MODEL_ID_RE = /^(?:tab_|gemini-flash-worker|.*-sonar$|.*-tiered(?:-|$))/i;
+const PLACEHOLDER_ENUM_RE = /^MODEL_PLACEHOLDER_M\d+$/i;
+
+function isInternalAvailModel(enumId, modelId, item) {
+  if (INTERNAL_MODEL_ID_RE.test(String(modelId || '')) || INTERNAL_MODEL_ID_RE.test(String(enumId || ''))) {
+    return true;
+  }
+  const displayName = typeof item?.displayName === 'string' ? item.displayName.trim() : '';
+  const label = typeof item?.label === 'string' ? item.label.trim() : '';
+  const hasHumanName = Boolean(
+    (displayName && !PLACEHOLDER_ENUM_RE.test(displayName))
+    || (label && !PLACEHOLDER_ENUM_RE.test(label))
+  );
+  return !hasHumanName;
+}
+
+function normalizeModelMatchKey(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[()·•/_\-\s]+/g, ' ')
+    .trim();
+}
+
+function extractModelCatalog(userStatusRes, availRes, modelConfigRes) {
+  const userStatusRoot = isPlainObject(userStatusRes?.userStatus)
+    ? userStatusRes.userStatus
+    : (isPlainObject(userStatusRes) ? userStatusRes : {});
+  const userCfgData = isPlainObject(userStatusRoot.cascadeModelConfigData)
+    ? userStatusRoot.cascadeModelConfigData
+    : null;
+  const fallbackCfgData = isPlainObject(modelConfigRes) ? modelConfigRes : null;
+  const clientConfigs = Array.isArray(userCfgData?.clientModelConfigs) && userCfgData.clientModelConfigs.length > 0
+    ? userCfgData.clientModelConfigs
+    : (Array.isArray(fallbackCfgData?.clientModelConfigs) ? fallbackCfgData.clientModelConfigs : []);
+
+  const availRoot = isPlainObject(availRes?.response)
+    ? availRes.response
+    : (isPlainObject(availRes) ? availRes : {});
+  const rawAvailModels = availRoot.models;
+  const defaultAgentModelId = String(availRoot.defaultAgentModelId || '').trim();
+  const defaultOverrideModel = String(
+    userCfgData?.defaultOverrideModelConfig?.modelOrAlias?.model
+    || fallbackCfgData?.defaultOverrideModelConfig?.modelOrAlias?.model
+    || ''
+  ).trim();
+
+  const availByEnum = new Map();
+  const availByModelId = new Map();
+  const nonInternalAvailByModel = new Map();
+  const availEntries = Array.isArray(rawAvailModels)
+    ? rawAvailModels.map((m) => [m?.modelId || m?.model || m?.id || '', m])
+    : (isPlainObject(rawAvailModels) ? Object.entries(rawAvailModels) : []);
+
+  for (const [key, item] of availEntries) {
+    if (!isPlainObject(item)) continue;
+    const enumId = String(item.model || item.id || item.modelOrAlias?.model || key || '').trim();
+    if (!enumId) continue;
+    const stableModelId = String(item.modelId || (!Array.isArray(rawAvailModels) ? key : '') || '').trim();
+    const rawDisplayName = typeof item.displayName === 'string' ? item.displayName.trim() : '';
+    const rawLabel = typeof item.label === 'string' ? item.label.trim() : '';
+    const rawShort = typeof item.shortName === 'string' ? item.shortName.trim() : '';
+    const meta = {
+      model: enumId,
+      modelId: stableModelId,
+      label: rawLabel || rawDisplayName || rawShort,
+      displayName: rawDisplayName || rawLabel || rawShort,
+      shortName: rawShort || rawLabel || rawDisplayName,
+      disabled: Boolean(item.disabled || item.enabled === false),
+      recommended: Boolean(item.recommended),
+      fromClientConfig: false
+    };
+    if (!availByEnum.has(enumId)) availByEnum.set(enumId, meta);
+    if (stableModelId && !availByModelId.has(stableModelId)) availByModelId.set(stableModelId, meta);
+    if (!isInternalAvailModel(enumId, stableModelId, item) && !nonInternalAvailByModel.has(enumId)) {
+      nonInternalAvailByModel.set(enumId, meta);
+    }
+  }
+
+  const entries = [];
+  const seenModels = new Set();
+  for (const cfg of clientConfigs) {
+    if (!isPlainObject(cfg)) continue;
+    const model = String(cfg?.modelOrAlias?.model || cfg?.model || cfg?.modelId || '').trim();
+    if (!model || seenModels.has(model)) continue;
+    seenModels.add(model);
+    const stableModelId = String(cfg?.modelId || '').trim();
+    const availMeta = (stableModelId && availByModelId.get(stableModelId)) || availByEnum.get(model) || null;
+    const cfgLabel = typeof cfg.label === 'string' ? cfg.label.trim() : '';
+    const cfgDisplay = typeof cfg.displayName === 'string' ? cfg.displayName.trim() : '';
+    const cfgShort = typeof cfg.shortName === 'string' ? cfg.shortName.trim() : '';
+    const label = cfgLabel || availMeta?.label || availMeta?.displayName || '';
+    const displayName = (availMeta?.displayName && !PLACEHOLDER_ENUM_RE.test(availMeta.displayName))
+      ? availMeta.displayName
+      : (cfgDisplay || label);
+    entries.push({
+      model,
+      modelId: stableModelId || availMeta?.modelId || '',
+      label,
+      displayName,
+      shortName: cfgShort || availMeta?.shortName || label || displayName,
+      disabled: Boolean(cfg.disabled || cfg.enabled === false || availMeta?.disabled),
+      recommended: Boolean(cfg.recommended || availMeta?.recommended),
+      fromClientConfig: true
+    });
+  }
+
+  for (const meta of nonInternalAvailByModel.values()) {
+    if (seenModels.has(meta.model)) continue;
+    seenModels.add(meta.model);
+    entries.push(meta);
+  }
+
+  return {
+    entries,
+    defaultAgentModelId,
+    defaultOverrideModel
+  };
+}
+
+function matchModelInCatalog(catalog, query) {
+  const q = String(query || '').trim();
+  if (!q) return '';
+  const entries = Array.isArray(catalog?.entries) ? catalog.entries : [];
+  if (entries.length === 0) return '';
+
+  const qLower = q.toLowerCase();
+  const qNorm = normalizeModelMatchKey(q);
+  const enabledEntries = entries.filter((e) => !e.disabled);
+
+  const findStrict = (list) => {
+    const byModel = list.find((e) => e.model === q);
+    if (byModel) return byModel.model;
+
+    const byModelId = list.find((e) => e.modelId && e.modelId.toLowerCase() === qLower);
+    if (byModelId) return byModelId.model;
+
+    const byName = list.find((e) => [e.label, e.displayName, e.shortName]
+      .some((n) => n && n.trim().toLowerCase() === qLower));
+    if (byName) return byName.model;
+
+    return '';
+  };
+
+  const strictEnabled = findStrict(enabledEntries);
+  if (strictEnabled) return strictEnabled;
+
+  if (qNorm) {
+    const byNormEnabled = enabledEntries.find((e) => [e.label, e.displayName, e.shortName, e.modelId]
+      .some((n) => n && normalizeModelMatchKey(n) === qNorm));
+    if (byNormEnabled) return byNormEnabled.model;
+  }
+
+  return findStrict(entries);
+}
+
+function resolveModelFromCatalog(catalog, { explicitModelId = '', modelLabel = '' } = {}) {
+  const explicit = String(explicitModelId || '').trim();
+  if (explicit) {
+    return matchModelInCatalog(catalog, explicit) || explicit;
+  }
+
+  const label = String(modelLabel || '').trim();
+  if (label) {
+    const byLabel = matchModelInCatalog(catalog, label);
+    if (byLabel) return byLabel;
+  }
+
+  for (const cand of [catalog?.defaultAgentModelId, catalog?.defaultOverrideModel]) {
+    const cleanCand = String(cand || '').trim();
+    if (!cleanCand) continue;
+    return matchModelInCatalog(catalog, cleanCand) || cleanCand;
+  }
+
+  const entries = Array.isArray(catalog?.entries) ? catalog.entries : [];
+  const enabled = entries.filter((e) => !e.disabled && e.model);
+  const picked = enabled.find((e) => e.fromClientConfig && e.recommended)
+    || enabled.find((e) => e.fromClientConfig)
+    || enabled[0]
+    || entries.find((e) => e.model);
+  return picked?.model || '';
+}
 
 let activeRuntime = null;
 
@@ -465,6 +648,52 @@ async function activate(host) {
     if (typeof stopWtSub === 'function') disposers.push(stopWtSub);
   }
 
+  let modelCatalogCache = { fetchedAt: 0, catalog: null };
+
+  async function resolveRequestedModel({
+    explicitModelId = '',
+    modelLabel = '',
+    sessionLocale = DEFAULT_METADATA.locale
+  } = {}) {
+    const explicit = String(explicitModelId || '').trim();
+    const label = String(modelLabel || '').trim();
+    if (!host?.rpc || typeof host.rpc.call !== 'function') {
+      return explicit;
+    }
+
+    let catalog = (
+      modelCatalogCache.catalog
+      && (Date.now() - modelCatalogCache.fetchedAt) < MODEL_CATALOG_CACHE_TTL_MS
+    ) ? modelCatalogCache.catalog : null;
+
+    if (!catalog) {
+      const [userStatusOutcome, availOutcome] = await Promise.allSettled([
+        host.rpc.call('GetUserStatus', { metadata: { ...DEFAULT_METADATA, locale: sessionLocale } }),
+        host.rpc.call('GetAvailableModels', { forceRefresh: false })
+      ]);
+      const userStatusVal = userStatusOutcome.status === 'fulfilled' ? userStatusOutcome.value : null;
+      const availVal = availOutcome.status === 'fulfilled' ? availOutcome.value : null;
+      catalog = extractModelCatalog(userStatusVal, availVal, null);
+      if (catalog.entries.length === 0 && !catalog.defaultAgentModelId && !catalog.defaultOverrideModel) {
+        let cfgRes = null;
+        try {
+          cfgRes = await host.rpc.call('GetCascadeModelConfigData', {});
+        } catch {}
+        if (cfgRes) {
+          catalog = extractModelCatalog(userStatusVal, availVal, cfgRes);
+        }
+      }
+      if (catalog.entries.length > 0 || catalog.defaultAgentModelId || catalog.defaultOverrideModel) {
+        modelCatalogCache = { fetchedAt: Date.now(), catalog };
+      }
+    }
+
+    return resolveModelFromCatalog(catalog, {
+      explicitModelId: explicit,
+      modelLabel: label
+    });
+  }
+
   async function fetchRpcSessions() {
     if (!host?.rpc || typeof host.rpc.call !== 'function') {
       return { rpcAvailable: false, sessions: [] };
@@ -830,13 +1059,29 @@ async function activate(host) {
     }
 
     let sentInitialMessage = false;
+    let resolvedModel = '';
     if (initialMessage && body.sendInitialMessage !== false) {
       try {
-        await host.rpc.call('SendUserCascadeMessage', {
+        resolvedModel = await resolveRequestedModel({
+          explicitModelId: body.modelId || body.requestedModel || '',
+          modelLabel: body.modelLabel || '',
+          sessionLocale
+        });
+        const sendParams = {
           cascadeId: resp.cascadeId,
           items: [{ text: initialMessage }],
           metadata: { ...DEFAULT_METADATA, locale: sessionLocale }
-        });
+        };
+        if (resolvedModel) {
+          sendParams.cascadeConfig = {
+            plannerConfig: {
+              requestedModel: {
+                model: resolvedModel
+              }
+            }
+          };
+        }
+        await host.rpc.call('SendUserCascadeMessage', sendParams);
         sentInitialMessage = true;
       } catch (err) {
         return {
@@ -854,6 +1099,7 @@ async function activate(host) {
       cascadeId: resp.cascadeId,
       title: cleanTitle || (initialMessage ? initialMessage.slice(0, 60) : ''),
       sentInitialMessage,
+      ...(resolvedModel ? { model: resolvedModel } : {}),
       workspaceUri: target.workspaceUri || '',
       worktreeId: target.worktreeId || null,
       worktreePath: target.workspacePath || '',
@@ -1372,5 +1618,7 @@ module.exports = {
   validateSafeGitArg,
   validateSafeRefToken,
   validateWorktreeBasePath,
-  resolveWorktreeTarget
+  resolveWorktreeTarget,
+  extractModelCatalog,
+  resolveModelFromCatalog
 };

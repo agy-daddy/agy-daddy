@@ -1052,6 +1052,53 @@ async function mount(ctx) {
       || null;
   }
 
+  function readComposerSelectedModelLabel() {
+    const scope = ctx?.anchors?.query?.('composer.root')
+      || doc?.querySelector?.('.surface-composer, [data-testid="agent-input-box"]')
+      || doc;
+    if (!scope || typeof scope.querySelectorAll !== 'function') return '';
+    const selectors = [
+      '[data-testid*="model"]',
+      '[data-testid*="Model"]',
+      'button[aria-label*="Model"]',
+      'button[aria-label*="model"]',
+      'button[aria-label*="模型"]',
+      '[role="button"][aria-label*="Model"]',
+      '[role="button"][aria-label*="model"]',
+      '[role="button"][aria-label*="模型"]',
+      '[aria-haspopup="menu"][aria-label*="Model"]',
+      '[aria-haspopup="menu"][aria-label*="model"]',
+      '[aria-haspopup="listbox"][aria-label*="Model"]',
+      '[aria-haspopup="listbox"][aria-label*="model"]'
+    ];
+    const genericLabels = new Set(['model', 'select model', '模型', '选择模型']);
+    for (const sel of selectors) {
+      let candidates = [];
+      try {
+        candidates = Array.from(scope.querySelectorAll(sel) || []);
+      } catch {
+        candidates = [];
+      }
+      for (const el of candidates) {
+        const rawText = typeof el?.innerText === 'string' && el.innerText.trim()
+          ? el.innerText
+          : (el?.textContent || '');
+        let candidate = String(rawText).replace(/\s+/g, ' ').trim();
+        if (!candidate) {
+          const aria = String(el?.getAttribute?.('aria-label') || '').trim();
+          candidate = aria
+            .replace(/^(?:select\s+model|model|选择模型|模型)\s*[:：\-]?\s*/i, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+        }
+        if (!candidate || candidate.length > 120) continue;
+        if (genericLabels.has(candidate.toLowerCase())) continue;
+        return candidate;
+      }
+    }
+    return '';
+  }
+
   function readNormalizedComposerText(editor) {
     if (!editor) return '';
     const raw = (typeof editor.innerText === 'string' && editor.innerText.length > 0
@@ -1094,10 +1141,13 @@ async function mount(ctx) {
     currentDraft.status = 'committing';
     render();
 
+    const selectedModelLabel = readComposerSelectedModelLabel();
+
     const res = await ctx.bridge.post('/session/create', {
       ...(currentDraft.projectId ? { projectId: currentDraft.projectId } : {}),
       ...(currentDraft.worktreePath ? { worktreePath: currentDraft.worktreePath } : {}),
       ...(currentDraft.workspaceUri ? { workspaceUri: currentDraft.workspaceUri } : {}),
+      ...(selectedModelLabel ? { modelLabel: selectedModelLabel } : {}),
       initialMessage: message,
       requireInitialMessage: true
     });

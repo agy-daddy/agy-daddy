@@ -2423,3 +2423,195 @@ test('session switching: clicks inner <a href> when native row exists & falls ba
     fs.rmSync(tempRepos, { recursive: true, force: true });
   }
 });
+
+test('model resolution helpers: canonicalizes defaultAgentModelId slug, override fallback, GetCascadeModelConfigData, label matching & internal filtering', () => {
+  const { extractModelCatalog, resolveModelFromCatalog } = require(path.join(PLUGIN_DIR, 'src', 'node.js'));
+
+  // 1. Slug defaultAgentModelId -> canonical MODEL_PLACEHOLDER_* enum + internal models filtered
+  const catalog1 = extractModelCatalog(
+    {
+      userStatus: {
+        cascadeModelConfigData: {
+          defaultOverrideModelConfig: { modelOrAlias: { model: 'MODEL_PLACEHOLDER_M533' } },
+          clientModelConfigs: [
+            { label: 'Gemini 4 Neon (High)', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M532' }, modelId: 'gemini-4-neon-high' },
+            { label: 'Gemini 4 Neon (Medium)', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M533' }, modelId: 'gemini-4-neon-medium', recommended: true },
+            { label: 'Disabled Model', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M999' }, modelId: 'disabled-model', disabled: true }
+          ]
+        }
+      }
+    },
+    {
+      response: {
+        defaultAgentModelId: 'gemini-4-neon-high',
+        models: {
+          'gemini-4-neon-high': { model: 'MODEL_PLACEHOLDER_M532', displayName: 'Gemini 4 Neon (High)' },
+          'gemini-4-neon-medium': { model: 'MODEL_PLACEHOLDER_M533', displayName: 'Gemini 4 Neon (Medium)' },
+          tab_flash_lite_preview: { model: 'MODEL_PLACEHOLDER_M19' },
+          'gemini-4-hydrogen-sonar': { model: 'MODEL_PLACEHOLDER_M578', displayName: 'Sonar' },
+          'gemini-3.8-flash-tiered': { model: 'MODEL_PLACEHOLDER_M322', displayName: 'Tiered' },
+          'gemini-flash-worker-agy': { model: 'MODEL_PLACEHOLDER_M669', displayName: 'Worker' }
+        }
+      }
+    },
+    null
+  );
+
+  const ids1 = catalog1.entries.map((e) => e.model);
+  assert.equal(ids1.includes('MODEL_PLACEHOLDER_M19'), false);
+  assert.equal(ids1.includes('MODEL_PLACEHOLDER_M578'), false);
+  assert.equal(ids1.includes('MODEL_PLACEHOLDER_M322'), false);
+  assert.equal(ids1.includes('MODEL_PLACEHOLDER_M669'), false);
+  assert.equal(resolveModelFromCatalog(catalog1), 'MODEL_PLACEHOLDER_M532');
+
+  // Separator variations in modelLabel match canonical enum; unmatched garbage falls back to default
+  assert.equal(resolveModelFromCatalog(catalog1, { modelLabel: 'Gemini 4 Neon · Medium' }), 'MODEL_PLACEHOLDER_M533');
+  assert.equal(resolveModelFromCatalog(catalog1, { modelLabel: 'Gemini 4 Neon (High)' }), 'MODEL_PLACEHOLDER_M532');
+  assert.equal(resolveModelFromCatalog(catalog1, { modelLabel: 'Unknown Garbage Text' }), 'MODEL_PLACEHOLDER_M532');
+
+  // 2. defaultOverrideModelConfig used when defaultAgentModelId is absent
+  const catalog2 = extractModelCatalog(
+    {
+      userStatus: {
+        cascadeModelConfigData: {
+          defaultOverrideModelConfig: { modelOrAlias: { model: 'MODEL_PLACEHOLDER_M533' } },
+          clientModelConfigs: [
+            { label: 'Gemini 4 Neon (Medium)', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M533' }, modelId: 'gemini-4-neon-medium' }
+          ]
+        }
+      }
+    },
+    { response: { models: {} } },
+    null
+  );
+  assert.equal(resolveModelFromCatalog(catalog2), 'MODEL_PLACEHOLDER_M533');
+
+  // 3. GetCascadeModelConfigData fallback + disabled model skipped during fallback selection
+  const catalog3 = extractModelCatalog(
+    null,
+    null,
+    {
+      clientModelConfigs: [
+        { label: 'Disabled First', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M900' }, disabled: true, recommended: true },
+        { label: 'Enabled Second', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M537' }, modelId: 'gemini-pro-orchestrator-neon' }
+      ]
+    }
+  );
+  assert.equal(resolveModelFromCatalog(catalog3), 'MODEL_PLACEHOLDER_M537');
+});
+
+test('draft session commit resolves and passes cascadeConfig.plannerConfig.requestedModel on SendUserCascadeMessage', async () => {
+  const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-model-'));
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  let harness = null;
+
+  try {
+    const { mainRepo, linkedWt } = initGitRepoWithWorktree(tempRepos);
+    const sessionsObj = {
+      'ses-existing': {
+        summary: 'Existing Chat',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        lastModifiedTime: '2026-11-30T04:00:00Z',
+        workspaces: [{ workspaceFolderAbsoluteUri: url.pathToFileURL(mainRepo).href }]
+      }
+    };
+
+    const { doc, aside } = seedSidebarDocument([
+      { cascadeId: 'ses-existing', title: 'Existing Chat' }
+    ]);
+
+    const startCascadeCalls = [];
+    const sendMessageCalls = [];
+    harness = createMockHostHarness({
+      document: doc,
+      onRpc: (method, body) => {
+        if (method === 'GetAllCascadeTrajectories') return { trajectorySummaries: sessionsObj };
+        if (method === 'GetUserStatus') {
+          return {
+            userStatus: {
+              cascadeModelConfigData: {
+                defaultOverrideModelConfig: { modelOrAlias: { model: 'MODEL_PLACEHOLDER_M533' } },
+                clientModelConfigs: [
+                  { label: 'Gemini 4 Neon (High)', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M532' }, modelId: 'gemini-4-neon-high' },
+                  { label: 'Gemini 4 Neon (Medium)', modelOrAlias: { model: 'MODEL_PLACEHOLDER_M533' }, modelId: 'gemini-4-neon-medium' }
+                ]
+              }
+            }
+          };
+        }
+        if (method === 'GetAvailableModels') {
+          return {
+            response: {
+              defaultAgentModelId: 'gemini-4-neon-medium',
+              models: {
+                'gemini-4-neon-high': { model: 'MODEL_PLACEHOLDER_M532', displayName: 'Gemini 4 Neon (High)' },
+                'gemini-4-neon-medium': { model: 'MODEL_PLACEHOLDER_M533', displayName: 'Gemini 4 Neon (Medium)' }
+              }
+            }
+          };
+        }
+        if (method === 'StartCascade') {
+          startCascadeCalls.push(body);
+          return { cascadeId: `ses-model-${startCascadeCalls.length}` };
+        }
+        if (method === 'SendUserCascadeMessage') {
+          sendMessageCalls.push(body);
+          sessionsObj[body.cascadeId] = {
+            summary: body.items?.[0]?.text || 'New Chat',
+            status: 'CASCADE_RUN_STATUS_IDLE',
+            lastModifiedTime: new Date().toISOString(),
+            workspaces: [{ workspaceFolderAbsoluteUri: url.pathToFileURL(linkedWt).href }]
+          };
+          return { ok: true };
+        }
+        return { ok: true };
+      }
+    });
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const enhancedRoot = await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'));
+    const sr = enhancedRoot.shadowRoot;
+    const wtRows = await waitFor(() => {
+      const list = sr.querySelectorAll('[data-node-type="worktree"]');
+      return list.length === 2 ? list : null;
+    });
+    const linkedWtRow = Array.from(wtRows).find((r) => r.getAttribute('data-worktree-branch') === 'feat/alpha');
+    assert.ok(linkedWtRow);
+
+    const editorEl = doc.querySelector('[data-lexical-editor="true"]');
+    const sendBtnEl = doc.querySelector('[data-testid="input-send-button"]');
+
+    // 1. Without explicit composer model selector button, uses canonical default model (MODEL_PLACEHOLDER_M533)
+    linkedWtRow.querySelector('button[data-action="new-worktree-session"]').click();
+    await waitFor(() => sr.querySelector('[data-draft="true"]'));
+    editorEl.textContent = 'Default model message';
+    sendBtnEl.click();
+
+    await waitFor(() => sendMessageCalls.length === 1);
+    assert.equal(sendMessageCalls[0].cascadeConfig?.plannerConfig?.requestedModel?.model, 'MODEL_PLACEHOLDER_M533');
+    await waitFor(() => sr.querySelector('[data-draft="true"]') === null);
+
+    // 2. With composer model selector button, resolves selected model label -> MODEL_PLACEHOLDER_M532
+    const composerRoot = doc.querySelector('.surface-composer');
+    const modelBtn = createMockElement('button', doc);
+    modelBtn.setAttribute('data-testid', 'composer-model-selector');
+    modelBtn.textContent = 'Gemini 4 Neon (High)';
+    composerRoot.appendChild(modelBtn);
+
+    linkedWtRow.querySelector('button[data-action="new-worktree-session"]').click();
+    await waitFor(() => sr.querySelector('[data-draft="true"]'));
+    editorEl.textContent = 'Selected model message';
+    sendBtnEl.click();
+
+    await waitFor(() => sendMessageCalls.length === 2);
+    assert.equal(sendMessageCalls[1].cascadeConfig?.plannerConfig?.requestedModel?.model, 'MODEL_PLACEHOLDER_M532');
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRepos, { recursive: true, force: true });
+  }
+});

@@ -152,7 +152,7 @@ interface OptimisticCollapseEntry {
 function getWorktreeDisplayLabel(
   wt: WorktreeDto,
   t: (
-    key: 'left.wtBare' | 'left.wtDetached',
+    key: 'left.wtBare' | 'left.wtDetached' | 'left.wtMainTag',
     params?: { sha: string }
   ) => string
 ): string {
@@ -161,7 +161,8 @@ function getWorktreeDisplayLabel(
     const sha = wt.headShort || (wt.head ? wt.head.slice(0, 7) : 'HEAD');
     return t('left.wtDetached', { sha });
   }
-  return wt.branch || wt.displayLabel || wt.displaySubpath || wt.path;
+  const subpath = wt.displaySubpath === 'Main' ? t('left.wtMainTag') : wt.displaySubpath;
+  return wt.branch || wt.displayLabel || subpath || wt.path;
 }
 
 function isWorktreeMissing(wt: WorktreeDto): boolean {
@@ -241,15 +242,12 @@ function PinGlyph({ filled }: { filled: boolean }) {
   );
 }
 
-function GripGlyph() {
+function MoreDotsGlyph() {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-      <circle cx="5.5" cy="4" r="1.2" fill="currentColor" />
-      <circle cx="10.5" cy="4" r="1.2" fill="currentColor" />
-      <circle cx="5.5" cy="8" r="1.2" fill="currentColor" />
-      <circle cx="10.5" cy="8" r="1.2" fill="currentColor" />
-      <circle cx="5.5" cy="12" r="1.2" fill="currentColor" />
-      <circle cx="10.5" cy="12" r="1.2" fill="currentColor" />
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <circle cx="3.5" cy="8" r="1.35" />
+      <circle cx="8" cy="8" r="1.35" />
+      <circle cx="12.5" cy="8" r="1.35" />
     </svg>
   );
 }
@@ -259,7 +257,7 @@ export function LeftDrawer({
   archivedList = [],
   archivedCount = 0,
   activeSessionId,
-  workspaces,
+  workspaces: _workspaces,
   groups,
   projects,
   collapsedNodes,
@@ -323,14 +321,8 @@ export function LeftDrawer({
       return false;
     }
   });
-  const [showNewSession, setShowNewSession] = useState(false);
-  const [newTitle, setNewTitle] = useState('');
-  const [newWorkspaceUri, setNewWorkspaceUri] = useState('');
-  const [newWorktreeTarget, setNewWorktreeTarget] = useState<{
-    projectId: string;
-    worktree: WorktreeDto;
-  } | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [creatingProjectId, setCreatingProjectId] = useState<string | null>(null);
+  const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [showNewGroup, setShowNewGroup] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupIcon, setNewGroupIcon] = useState<string | null>(null);
@@ -359,6 +351,7 @@ export function LeftDrawer({
     useState<ComponentType<WorktreeSheetProps> | null>(null);
 
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const filterMenuContainerRef = useRef<HTMLDivElement | null>(null);
   const pillHoldRef = useRef<{
     groupId: string;
     startX: number;
@@ -368,23 +361,28 @@ export function LeftDrawer({
   } | null>(null);
   const suppressPillClickRef = useRef<string | null>(null);
   const suppressRowClickRef = useRef(false);
-
-  const workspaceOptions = useMemo(
-    () =>
-      (workspaces || [])
-        .map((w) =>
-          typeof w === 'string'
-            ? { uri: w, name: w, path: w }
-            : { uri: w?.uri || w?.path || '', name: w?.name || w?.path || w?.uri || '', path: w?.path }
-        )
-        .filter((w) => Boolean(w.uri)),
-    [workspaces]
-  );
+  const lastTouchStartAtRef = useRef(0);
 
   useEffect(() => {
-    const firstValid = workspaceOptions[0]?.uri || '';
-    if (!newWorkspaceUri && firstValid) setNewWorkspaceUri(firstValid);
-  }, [workspaceOptions, newWorkspaceUri]);
+    if (!filterMenuOpen) return;
+    const onPointerDown = (ev: PointerEvent) => {
+      const target = ev.target as Node | null;
+      if (filterMenuContainerRef.current && target && !filterMenuContainerRef.current.contains(target)) {
+        setFilterMenuOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setFilterMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [filterMenuOpen]);
 
   useEffect(() => {
     if (statusFilter === 'archived') {
@@ -887,6 +885,17 @@ export function LeftDrawer({
     }
   }, [draggingItem, transientExpandedIds.size]);
 
+  const shouldSuppressTouchContextMenu = (e: Event) => {
+    if (dragDisabled) return false;
+    const ptrType = (e as unknown as { pointerType?: string }).pointerType;
+    return (
+      Boolean(armedItem || draggingItem) ||
+      document.documentElement.dataset.agyDragging === '1' ||
+      ptrType === 'touch' ||
+      Date.now() - lastTouchStartAtRef.current < 1500
+    );
+  };
+
   // Group pill long-press (450ms) works EVEN when unselected or when drag is disabled
   const startGroupPillHold = (group: SessionGroup, clientX: number, clientY: number) => {
     if (pillHoldRef.current?.timer) {
@@ -901,6 +910,7 @@ export function LeftDrawer({
       timer: window.setTimeout(() => {
         state.fired = true;
         suppressPillClickRef.current = group.id;
+        setFilterMenuOpen(false);
         try {
           navigator.vibrate?.(15);
         } catch {}
@@ -935,6 +945,7 @@ export function LeftDrawer({
 
   const openGroupActionSheet = (group: SessionGroup) => {
     const zone: 'pinned' | 'normal' = isGroupPinned(group) ? 'pinned' : 'normal';
+    setFilterMenuOpen(false);
     resetSheetSubModes();
     setActionSheet({
       kind: 'group',
@@ -1099,24 +1110,23 @@ export function LeftDrawer({
     onLoadArchived
   ]);
 
-  const handleCreateSession = async () => {
-    setCreating(true);
+  const handleDirectCreateSessionForProject = async (p: HostProject, defaultWt: WorktreeDto | null) => {
+    if (permissionLevel === 'L0' || creatingProjectId) return;
+    const isMultiWt = Array.isArray(p.worktrees) && p.worktrees.length > 1;
+    if (isMultiWt && !defaultWt) return;
+    const targetUri = isMultiWt && defaultWt ? (defaultWt.uri || defaultWt.path || '') : (p.uri || p.path || '');
+    setCreatingProjectId(p.id);
     try {
       await onCreateSession(
-        newTitle.trim() || undefined,
-        newWorkspaceUri || undefined,
-        newWorktreeTarget
-          ? {
-              worktreePath: newWorktreeTarget.worktree.path,
-              projectId: newWorktreeTarget.projectId
-            }
-          : undefined
+        undefined,
+        targetUri || undefined,
+        isMultiWt && defaultWt
+          ? { worktreePath: defaultWt.path, projectId: p.id }
+          : { projectId: p.id }
       );
-      setNewTitle('');
-      setNewWorktreeTarget(null);
-      setShowNewSession(false);
+      onClose();
     } finally {
-      setCreating(false);
+      setCreatingProjectId(null);
     }
   };
 
@@ -1165,17 +1175,26 @@ export function LeftDrawer({
         data-dnd-id={s.cascadeId}
         data-dnd-container={containerId}
         data-dnd-zone={zone}
+        data-drag-armed={isArmed && !isDraggingSource ? '1' : undefined}
         className={`${styles.sessionRowWrap} ${isQuick ? styles.quickRowWrap : ''} ${
           active ? styles.sessionRowWrapActive : ''
-        } ${isArmed ? styles.rowArmed : ''} ${
+        } ${isArmed && !isDraggingSource ? styles.rowArmed : ''} ${
           isDraggingSource ? styles.rowDraggingGhostSource : ''
         }`}
         onTouchStart={(e) => {
+          if ((e.target as Element | null)?.closest('[data-no-drag="1"], input, select, textarea')) return;
+          lastTouchStartAtRef.current = Date.now();
           const t0 = e.touches[0];
           if (t0) startRowPress(t0.clientX, t0.clientY, dragMeta, true);
         }}
+        onPointerDown={(e) => {
+          if (dragDisabled || e.pointerType === 'touch' || e.button !== 0) return;
+          if ((e.target as Element | null)?.closest('[data-no-drag="1"], input, select, textarea')) return;
+          startHandleDrag(e.clientX, e.clientY, dragMeta);
+        }}
         onContextMenu={(e) => {
           e.preventDefault();
+          if (shouldSuppressTouchContextMenu(e)) return;
           openSessionActionSheet(s, containerId, zone);
         }}
       >
@@ -1214,30 +1233,10 @@ export function LeftDrawer({
           </span>
         </button>
 
-        {!dragDisabled && (
-          <button
-            type="button"
-            className={styles.dragHandleBtn}
-            data-drag-handle="1"
-            aria-label={t('left.dragHandleAria')}
-            onTouchStart={(e) => {
-              e.stopPropagation();
-              const t0 = e.touches[0];
-              if (t0) startHandleDrag(t0.clientX, t0.clientY, dragMeta);
-            }}
-            onPointerDown={(e) => {
-              if (e.pointerType === 'touch') return;
-              e.stopPropagation();
-              startHandleDrag(e.clientX, e.clientY, dragMeta);
-            }}
-          >
-            <GripGlyph />
-          </button>
-        )}
-
         <button
           type="button"
           className={styles.actionBtn}
+          data-no-drag="1"
           aria-label={t('left.moreActions')}
           data-testid={`session-more-${s.cascadeId}`}
           onClick={(e) => {
@@ -1320,24 +1319,9 @@ export function LeftDrawer({
                 <span className={styles.wtCount}>{wtCount}</span>
               </span>
               <span className={styles.wtRow2} title={wt.path}>
-                {wt.displaySubpath || wt.path}
+                {wt.displaySubpath === 'Main' ? t('left.wtMainTag') : (wt.displaySubpath || wt.path)}
               </span>
             </span>
-          </button>
-
-          <button
-            type="button"
-            className={styles.actionBtn}
-            aria-label={t('left.wtNewSession')}
-            data-testid={`wt-new-session-${wt.worktreeId}`}
-            disabled={permissionLevel === 'L0' || bare || missing}
-            onClick={() => {
-              setNewWorkspaceUri(wt.uri || wt.path || '');
-              setNewWorktreeTarget({ projectId: p.id, worktree: wt });
-              setShowNewSession(true);
-            }}
-          >
-            +
           </button>
 
           <button
@@ -1425,18 +1409,27 @@ export function LeftDrawer({
         data-dnd-id={p.id}
         data-dnd-container={containerId}
         data-dnd-zone={zone}
-        className={`${styles.projectCard} ${isArmed ? styles.rowArmed : ''} ${
+        data-drag-armed={isArmed && !isDraggingSource ? '1' : undefined}
+        className={`${styles.projectCard} ${isArmed && !isDraggingSource ? styles.rowArmed : ''} ${
           isDraggingSource ? styles.rowDraggingGhostSource : ''
         }`}
       >
         <div
           className={styles.projectHeader}
           onTouchStart={(e) => {
+            if ((e.target as Element | null)?.closest('[data-no-drag="1"], input, select, textarea')) return;
+            lastTouchStartAtRef.current = Date.now();
             const t0 = e.touches[0];
             if (t0) startRowPress(t0.clientX, t0.clientY, dragMeta, true);
           }}
+          onPointerDown={(e) => {
+            if (dragDisabled || e.pointerType === 'touch' || e.button !== 0) return;
+            if ((e.target as Element | null)?.closest('[data-no-drag="1"], input, select, textarea')) return;
+            startHandleDrag(e.clientX, e.clientY, dragMeta);
+          }}
           onContextMenu={(e) => {
             e.preventDefault();
+            if (shouldSuppressTouchContextMenu(e)) return;
             openProjectActionSheet(p, containerId);
           }}
         >
@@ -1479,46 +1472,19 @@ export function LeftDrawer({
           <button
             type="button"
             className={styles.actionBtn}
+            data-no-drag="1"
             aria-label={t('left.newInProject', { name: p.name })}
-            disabled={permissionLevel === 'L0' || (isMultiWt && !defaultWt)}
-            onClick={() => {
-              if (isMultiWt && defaultWt) {
-                setNewWorkspaceUri(defaultWt.uri || defaultWt.path || '');
-                setNewWorktreeTarget({ projectId: p.id, worktree: defaultWt });
-              } else {
-                setNewWorkspaceUri(p.uri || p.path || '');
-                setNewWorktreeTarget(null);
-              }
-              setShowNewSession(true);
-            }}
+            data-testid={`project-new-session-${p.id}`}
+            disabled={permissionLevel === 'L0' || (isMultiWt && !defaultWt) || creatingProjectId !== null}
+            onClick={() => void handleDirectCreateSessionForProject(p, defaultWt)}
           >
-            +
+            {creatingProjectId === p.id ? '…' : '+'}
           </button>
-
-          {!dragDisabled && (
-            <button
-              type="button"
-              className={styles.dragHandleBtn}
-              data-drag-handle="1"
-              aria-label={t('left.dragHandleAria')}
-              onTouchStart={(e) => {
-                e.stopPropagation();
-                const t0 = e.touches[0];
-                if (t0) startHandleDrag(t0.clientX, t0.clientY, dragMeta);
-              }}
-              onPointerDown={(e) => {
-                if (e.pointerType === 'touch') return;
-                e.stopPropagation();
-                startHandleDrag(e.clientX, e.clientY, dragMeta);
-              }}
-            >
-              <GripGlyph />
-            </button>
-          )}
 
           <button
             type="button"
             className={styles.actionBtn}
+            data-no-drag="1"
             aria-label={t('left.moreActions')}
             data-testid={`project-more-${p.id}`}
             onClick={() => openProjectActionSheet(p, containerId)}
@@ -1584,17 +1550,26 @@ export function LeftDrawer({
           data-dnd-zone={zone}
           data-dnd-collapsed-group={collapsed ? g.id : undefined}
           data-dnd-group-name={collapsed ? g.name : undefined}
+          data-drag-armed={isArmed && !isDraggingSource ? '1' : undefined}
           className={`${styles.groupHeaderRow} ${
             isDropHighlighted ? styles.groupHeaderRowHighlight : ''
-          } ${isArmed ? styles.rowArmed : ''} ${
+          } ${isArmed && !isDraggingSource ? styles.rowArmed : ''} ${
             isDraggingSource ? styles.rowDraggingGhostSource : ''
           }`}
           onTouchStart={(e) => {
+            if ((e.target as Element | null)?.closest('[data-no-drag="1"], input, select, textarea')) return;
+            lastTouchStartAtRef.current = Date.now();
             const t0 = e.touches[0];
             if (t0) startRowPress(t0.clientX, t0.clientY, dragMeta, true);
           }}
+          onPointerDown={(e) => {
+            if (dragDisabled || e.pointerType === 'touch' || e.button !== 0) return;
+            if ((e.target as Element | null)?.closest('[data-no-drag="1"], input, select, textarea')) return;
+            startHandleDrag(e.clientX, e.clientY, dragMeta);
+          }}
           onContextMenu={(e) => {
             e.preventDefault();
+            if (shouldSuppressTouchContextMenu(e)) return;
             openGroupActionSheet(g);
           }}
         >
@@ -1622,30 +1597,10 @@ export function LeftDrawer({
             <span className={styles.groupCountBadge}>{totalCount}</span>
           </button>
 
-          {!dragDisabled && (
-            <button
-              type="button"
-              className={styles.dragHandleBtn}
-              data-drag-handle="1"
-              aria-label={t('left.dragHandleAria')}
-              onTouchStart={(e) => {
-                e.stopPropagation();
-                const t0 = e.touches[0];
-                if (t0) startHandleDrag(t0.clientX, t0.clientY, dragMeta);
-              }}
-              onPointerDown={(e) => {
-                if (e.pointerType === 'touch') return;
-                e.stopPropagation();
-                startHandleDrag(e.clientX, e.clientY, dragMeta);
-              }}
-            >
-              <GripGlyph />
-            </button>
-          )}
-
           <button
             type="button"
             className={styles.actionBtn}
+            data-no-drag="1"
             aria-label={t('left.moreActions')}
             data-testid={`group-more-${g.id}`}
             onClick={() => openGroupActionSheet(g)}
@@ -1679,11 +1634,24 @@ export function LeftDrawer({
     );
   };
 
+  const hasActiveFilters = statusFilter !== 'all' || selectedGroupFilter !== '__all__';
+
   return (
     <div className={styles.drawer}>
       <header className={styles.header}>
         <span className={styles.brand}>{t('left.title')}</span>
         <div className={styles.headerActions}>
+          {onCreateGroup && (
+            <button
+              type="button"
+              className={styles.iconBtn}
+              data-testid="left-new-group-btn"
+              onClick={() => setShowNewGroup((v) => !v)}
+              disabled={permissionLevel === 'L0'}
+            >
+              {t('left.createGroup')}
+            </button>
+          )}
           {onOpenNewProject && (
             <button
               type="button"
@@ -1698,17 +1666,6 @@ export function LeftDrawer({
           )}
           <button
             type="button"
-            className={styles.primaryBtn}
-            onClick={() => {
-              setNewWorktreeTarget(null);
-              setShowNewSession((v) => !v);
-            }}
-            disabled={permissionLevel === 'L0'}
-          >
-            {t('left.newSessionBtn')}
-          </button>
-          <button
-            type="button"
             className={styles.iconBtn}
             onClick={onClose}
             aria-label={t('left.closeDrawer')}
@@ -1719,179 +1676,225 @@ export function LeftDrawer({
       </header>
 
       <div className={styles.filters}>
-        <div className={styles.searchRow}>
-          <input
-            type="search"
-            className={styles.searchInput}
-            placeholder={t('left.searchPlaceholder')}
-            value={search}
-            onInput={(e) => setSearch((e.target as HTMLInputElement).value)}
-          />
-          {search && (
+        <div className={styles.searchWrap} ref={filterMenuContainerRef}>
+          <div className={styles.searchRow}>
+            <div className={styles.searchInputBox}>
+              <input
+                type="search"
+                className={styles.searchInput}
+                placeholder={t('left.searchPlaceholder')}
+                value={search}
+                onInput={(e) => setSearch((e.target as HTMLInputElement).value)}
+              />
+              {search && (
+                <button
+                  type="button"
+                  className={styles.clearBtn}
+                  onClick={() => setSearch('')}
+                  aria-label={t('left.clearSearch')}
+                >
+                  ✕
+                </button>
+              )}
+            </div>
             <button
               type="button"
-              className={styles.clearBtn}
-              onClick={() => setSearch('')}
-              aria-label={t('left.clearSearch')}
+              className={`${styles.filterMoreBtn} ${filterMenuOpen ? styles.filterMoreBtnOpen : ''}`}
+              aria-label={t('left.filterMoreAria')}
+              aria-expanded={filterMenuOpen}
+              aria-haspopup="menu"
+              data-testid="left-filter-more-btn"
+              onClick={() => setFilterMenuOpen((v) => !v)}
             >
-              ✕
+              <MoreDotsGlyph />
+              {hasActiveFilters && (
+                <span
+                  className={styles.filterActiveDot}
+                  data-testid="left-filter-active-dot"
+                  aria-hidden="true"
+                />
+              )}
             </button>
-          )}
-        </div>
+          </div>
 
-        <div className={styles.segmented} role="tablist" aria-label={t('left.filterAria')}>
-          {(
-            [
-              ['all', t('left.filterAll')],
-              ['running', t('left.filterRunning')],
-              ['attention', t('left.filterAttention')],
-              [
-                'archived',
-                archivedCount > 0
-                  ? t('left.filterArchivedCount', { count: archivedCount })
-                  : t('left.filterArchived')
-              ]
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={statusFilter === id}
-              className={`${styles.segBtn} ${statusFilter === id ? styles.segBtnActive : ''}`}
-              onClick={() => setStatusFilter(id)}
+          {filterMenuOpen && (
+            <div
+              className={styles.filterMenu}
+              role="menu"
+              aria-label={t('left.filterMoreAria')}
+              data-testid="left-filter-menu"
             >
-              {label}
-            </button>
-          ))}
-        </div>
+              <div className={styles.filterMenuSection}>
+                <span className={styles.filterMenuLabel}>{t('left.filterAria')}</span>
+                <div className={styles.filterMenuGrid} role="tablist" aria-label={t('left.filterAria')}>
+                  {(
+                    [
+                      ['all', t('left.filterAll')],
+                      ['running', t('left.filterRunning')],
+                      ['attention', t('left.filterAttention')],
+                      [
+                        'archived',
+                        archivedCount > 0
+                          ? t('left.filterArchivedCount', { count: archivedCount })
+                          : t('left.filterArchived')
+                      ]
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      aria-selected={statusFilter === id}
+                      data-testid={`filter-status-${id}`}
+                      className={`${styles.filterOption} ${statusFilter === id ? styles.filterOptionActive : ''}`}
+                      onClick={() => {
+                        setStatusFilter(id);
+                        setFilterMenuOpen(false);
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-        <div
-          className={styles.groupBar}
-          data-hscroll="1"
-          role="group"
-          aria-label={t('left.groupFilterAria')}
-        >
-          <button
-            type="button"
-            className={`${styles.groupPill} ${
-              selectedGroupFilter === '__all__' ? styles.groupPillActive : ''
-            }`}
-            onClick={() => setSelectedGroupFilter('__all__')}
-          >
-            {t('left.allGroups')}
-          </button>
+              <div className={styles.filterMenuSection}>
+                <span className={styles.filterMenuLabel}>{t('left.groupFilterAria')}</span>
+                <div className={styles.filterMenuGrid} role="group" aria-label={t('left.groupFilterAria')}>
+                  <button
+                    type="button"
+                    data-testid="group-pill-__all__"
+                    className={`${styles.filterOption} ${
+                      selectedGroupFilter === '__all__' ? styles.filterOptionActive : ''
+                    }`}
+                    onClick={() => {
+                      setSelectedGroupFilter('__all__');
+                      setFilterMenuOpen(false);
+                    }}
+                  >
+                    {t('left.allGroups')}
+                  </button>
 
-          {orderedGroups.pinned.map((g) => (
-            <button
-              key={g.id}
-              type="button"
-              data-testid={`group-pill-${g.id}`}
-              className={`${styles.groupPill} ${
-                selectedGroupFilter === g.id ? styles.groupPillActive : ''
-              }`}
-              onTouchStart={(e) => {
-                const t0 = e.touches[0];
-                if (t0) startGroupPillHold(g, t0.clientX, t0.clientY);
-              }}
-              onTouchMove={(e) => {
-                const t0 = e.touches[0];
-                if (t0) moveGroupPillHold(t0.clientX, t0.clientY);
-              }}
-              onTouchEnd={endGroupPillHold}
-              onTouchCancel={endGroupPillHold}
-              onPointerDown={(e) => {
-                if (e.pointerType !== 'touch') startGroupPillHold(g, e.clientX, e.clientY);
-              }}
-              onPointerMove={(e) => {
-                if (e.pointerType !== 'touch') moveGroupPillHold(e.clientX, e.clientY);
-              }}
-              onPointerUp={endGroupPillHold}
-              onPointerCancel={endGroupPillHold}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                openGroupActionSheet(g);
-              }}
-              onClick={() => {
-                if (suppressPillClickRef.current === g.id) {
-                  suppressPillClickRef.current = null;
-                  return;
-                }
-                setSelectedGroupFilter(g.id);
-              }}
-            >
-              <PinGlyph filled />
-              {g.icon && <EntityIcon icon={g.icon} size={13} />}
-              <span>{g.name}</span>
-            </button>
-          ))}
+                  {orderedGroups.pinned.map((g) => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      data-testid={`group-pill-${g.id}`}
+                      className={`${styles.filterOption} ${
+                        selectedGroupFilter === g.id ? styles.filterOptionActive : ''
+                      }`}
+                      onTouchStart={(e) => {
+                        const t0 = e.touches[0];
+                        if (t0) startGroupPillHold(g, t0.clientX, t0.clientY);
+                      }}
+                      onTouchMove={(e) => {
+                        const t0 = e.touches[0];
+                        if (t0) moveGroupPillHold(t0.clientX, t0.clientY);
+                      }}
+                      onTouchEnd={endGroupPillHold}
+                      onTouchCancel={endGroupPillHold}
+                      onPointerDown={(e) => {
+                        if (e.pointerType !== 'touch') startGroupPillHold(g, e.clientX, e.clientY);
+                      }}
+                      onPointerMove={(e) => {
+                        if (e.pointerType !== 'touch') moveGroupPillHold(e.clientX, e.clientY);
+                      }}
+                      onPointerUp={endGroupPillHold}
+                      onPointerCancel={endGroupPillHold}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        openGroupActionSheet(g);
+                      }}
+                      onClick={() => {
+                        if (suppressPillClickRef.current === g.id) {
+                          suppressPillClickRef.current = null;
+                          return;
+                        }
+                        setSelectedGroupFilter(g.id);
+                        setFilterMenuOpen(false);
+                      }}
+                    >
+                      <PinGlyph filled />
+                      {g.icon && <EntityIcon icon={g.icon} size={13} />}
+                      <span>{g.name}</span>
+                    </button>
+                  ))}
 
-          {orderedGroups.pinned.length > 0 && orderedGroups.normal.length > 0 && (
-            <span className={styles.groupPillDivider} aria-hidden="true" />
-          )}
+                  {orderedGroups.normal.map((g) => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      data-testid={`group-pill-${g.id}`}
+                      className={`${styles.filterOption} ${
+                        selectedGroupFilter === g.id ? styles.filterOptionActive : ''
+                      }`}
+                      onTouchStart={(e) => {
+                        const t0 = e.touches[0];
+                        if (t0) startGroupPillHold(g, t0.clientX, t0.clientY);
+                      }}
+                      onTouchMove={(e) => {
+                        const t0 = e.touches[0];
+                        if (t0) moveGroupPillHold(t0.clientX, t0.clientY);
+                      }}
+                      onTouchEnd={endGroupPillHold}
+                      onTouchCancel={endGroupPillHold}
+                      onPointerDown={(e) => {
+                        if (e.pointerType !== 'touch') startGroupPillHold(g, e.clientX, e.clientY);
+                      }}
+                      onPointerMove={(e) => {
+                        if (e.pointerType !== 'touch') moveGroupPillHold(e.clientX, e.clientY);
+                      }}
+                      onPointerUp={endGroupPillHold}
+                      onPointerCancel={endGroupPillHold}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        openGroupActionSheet(g);
+                      }}
+                      onClick={() => {
+                        if (suppressPillClickRef.current === g.id) {
+                          suppressPillClickRef.current = null;
+                          return;
+                        }
+                        setSelectedGroupFilter(g.id);
+                        setFilterMenuOpen(false);
+                      }}
+                    >
+                      {g.icon && <EntityIcon icon={g.icon} size={13} />}
+                      <span>{g.name}</span>
+                    </button>
+                  ))}
 
-          {orderedGroups.normal.map((g) => (
-            <button
-              key={g.id}
-              type="button"
-              data-testid={`group-pill-${g.id}`}
-              className={`${styles.groupPill} ${
-                selectedGroupFilter === g.id ? styles.groupPillActive : ''
-              }`}
-              onTouchStart={(e) => {
-                const t0 = e.touches[0];
-                if (t0) startGroupPillHold(g, t0.clientX, t0.clientY);
-              }}
-              onTouchMove={(e) => {
-                const t0 = e.touches[0];
-                if (t0) moveGroupPillHold(t0.clientX, t0.clientY);
-              }}
-              onTouchEnd={endGroupPillHold}
-              onTouchCancel={endGroupPillHold}
-              onPointerDown={(e) => {
-                if (e.pointerType !== 'touch') startGroupPillHold(g, e.clientX, e.clientY);
-              }}
-              onPointerMove={(e) => {
-                if (e.pointerType !== 'touch') moveGroupPillHold(e.clientX, e.clientY);
-              }}
-              onPointerUp={endGroupPillHold}
-              onPointerCancel={endGroupPillHold}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                openGroupActionSheet(g);
-              }}
-              onClick={() => {
-                if (suppressPillClickRef.current === g.id) {
-                  suppressPillClickRef.current = null;
-                  return;
-                }
-                setSelectedGroupFilter(g.id);
-              }}
-            >
-              {g.icon && <EntityIcon icon={g.icon} size={13} />}
-              <span>{g.name}</span>
-            </button>
-          ))}
+                  <button
+                    type="button"
+                    data-testid="group-pill-__ungrouped__"
+                    className={`${styles.filterOption} ${
+                      selectedGroupFilter === '__ungrouped__' ? styles.filterOptionActive : ''
+                    }`}
+                    onClick={() => {
+                      setSelectedGroupFilter('__ungrouped__');
+                      setFilterMenuOpen(false);
+                    }}
+                  >
+                    {t('left.unassigned')}
+                  </button>
+                </div>
+              </div>
 
-          <button
-            type="button"
-            className={`${styles.groupPill} ${
-              selectedGroupFilter === '__ungrouped__' ? styles.groupPillActive : ''
-            }`}
-            onClick={() => setSelectedGroupFilter('__ungrouped__')}
-          >
-            {t('left.unassigned')}
-          </button>
-
-          {permissionLevel !== 'L0' && (
-            <button
-              type="button"
-              className={styles.groupPill}
-              onClick={() => setShowNewGroup((v) => !v)}
-              aria-label={t('left.addGroup')}
-            >
-              +
-            </button>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  className={styles.filterResetBtn}
+                  data-testid="left-filter-reset-btn"
+                  onClick={() => {
+                    setStatusFilter('all');
+                    setSelectedGroupFilter('__all__');
+                    setFilterMenuOpen(false);
+                  }}
+                >
+                  {t('left.resetFilters')}
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -1899,61 +1902,6 @@ export function LeftDrawer({
       {dropTarget?.kind === 'slot' && dropTarget.crossZoneBlocked && draggingItem && (
         <div className={styles.zoneClampBanner} role="status">
           {draggingItem.zone === 'pinned' ? t('left.zoneClampHint') : t('left.zoneClampNormalHint')}
-        </div>
-      )}
-
-      {showNewSession && (
-        <div className={styles.newCard}>
-          <strong style={{ fontSize: 12.5 }}>{t('left.newSessionTitle')}</strong>
-          {newWorktreeTarget ? (
-            <div className={styles.wtLockedChip} data-testid="new-session-wt-chip" title={newWorktreeTarget.worktree.path}>
-              {t('left.wtNewSessionLockedHint', {
-                label: getWorktreeDisplayLabel(newWorktreeTarget.worktree, t)
-              })}
-            </div>
-          ) : null}
-          <input
-            type="text"
-            className="ag-input"
-            placeholder={t('left.sessionTitlePlaceholder')}
-            value={newTitle}
-            onInput={(e) => setNewTitle((e.target as HTMLInputElement).value)}
-          />
-          {!newWorktreeTarget && (
-            <select
-              className="ag-select"
-              value={newWorkspaceUri}
-              onChange={(e) => setNewWorkspaceUri((e.target as HTMLSelectElement).value)}
-            >
-              <option value="">{t('left.defaultWorkspace')}</option>
-              {workspaceOptions.map((w) => (
-                <option key={w.uri} value={w.uri}>
-                  {w.name || w.path || w.uri}
-                </option>
-              ))}
-            </select>
-          )}
-          <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-            <button
-              type="button"
-              className="ag-pill-btn"
-              onClick={() => {
-                setShowNewSession(false);
-                setNewWorktreeTarget(null);
-              }}
-            >
-              {t('common.cancel')}
-            </button>
-            <button
-              type="button"
-              className="ag-pill-btn ag-pill-btn-primary"
-              disabled={creating}
-              data-testid="confirm-create-session-btn"
-              onClick={handleCreateSession}
-            >
-              {creating ? t('left.creating') : t('left.createSession')}
-            </button>
-          </div>
         </div>
       )}
 
@@ -2654,20 +2602,6 @@ export function LeftDrawer({
                       missing || Boolean(proj.worktrees?.some((w) => isWorktreeMissing(w)));
                     return (
                       <>
-                        <button
-                          type="button"
-                          className={styles.actionSheetBtn}
-                          disabled={permissionLevel === 'L0' || bare || missing}
-                          data-testid="wt-action-new-session"
-                          onClick={() => {
-                            setNewWorkspaceUri(wt.uri || wt.path || '');
-                            setNewWorktreeTarget({ projectId: proj.id, worktree: wt });
-                            setShowNewSession(true);
-                            setActionSheet(null);
-                          }}
-                        >
-                          <span>{t('left.wtNewSession')}</span>
-                        </button>
                         {onOpenWorktreeInRightDrawer && (
                           <>
                             <button

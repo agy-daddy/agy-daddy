@@ -581,6 +581,21 @@ test('remote-v2: L0/L1/L2 permission matrix, Cloudflare X-Agy-Confirm, zero pair
     assert.equal(cfOk.status, 200);
     assert.equal(fs.readFileSync(path.join(repoDir, 'new.txt'), 'utf8'), 'cf-write');
 
+    // Browser-session confirmToken authorizes multiple distinct Cloudflare write endpoints without re-challenging
+    assert.ok(cfBlocked.json.sessionConfirmToken);
+    const cfSessionWrite = await httpRequest(`${st0.url}/api/v1/fs/write`, {
+      method: 'PUT',
+      headers: { ...cfHeaders, 'X-Agy-Confirm': cfBlocked.json.sessionConfirmToken },
+      body: { root: repoDir, path: 'new.txt', content: 'cf-write' }
+    });
+    assert.equal(cfSessionWrite.status, 200);
+    const cfSessionStage = await httpRequest(`${st0.url}/api/v1/git/stage`, {
+      method: 'POST',
+      headers: { ...cfHeaders, 'X-Agy-Confirm': cfBlocked.json.sessionConfirmToken },
+      body: { root: repoDir, paths: ['new.txt'] }
+    });
+    assert.equal(cfSessionStage.status, 200);
+
     // Git stage + commit + worktree on loopback L2
     assert.equal((await httpRequest(`${st0.url}/api/v1/git/stage`, { method: 'POST', headers: auth, body: { root: repoDir, paths: ['new.txt'] } })).status, 200);
     const commitRes = await httpRequest(`${st0.url}/api/v1/git/commit`, { method: 'POST', headers: auth, body: { root: repoDir, message: 'add new.txt' } });
@@ -628,6 +643,20 @@ test('remote-v2: L0/L1/L2 permission matrix, Cloudflare X-Agy-Confirm, zero pair
     assert.equal(cfWsBlocked.statusCode, 403);
 
     if (process.platform !== 'win32') {
+      // Cloudflare WS succeeds when carrying browser-session confirm token
+      const cfWsOk = await connectRawWs(
+        `ws://127.0.0.1:${st0.port}/ws/pty?t=${token}&cwd=${encodeURIComponent(repoDir)}&sessionId=pty-cf-ok&confirm=${encodeURIComponent(cfBlocked.json.sessionConfirmToken)}`,
+        { 'cf-ray': 'cf-ws-ok' }
+      );
+      assert.equal(cfWsOk.statusCode, 101);
+      cfWsOk.close();
+
+      const cfPtyList = await httpRequest(`${st0.url}/api/v1/pty/sessions`, { headers: cfHeaders });
+      assert.equal(cfPtyList.status, 200);
+      assert.equal(cfPtyList.json.channel, 'cloudflare');
+      assert.equal(cfPtyList.json.confirmRequired, true);
+      assert.equal(cfPtyList.json.runtimeAvailable, true);
+
       const ws = await connectRawWs(`ws://127.0.0.1:${st0.port}/ws/pty?t=${token}&cwd=${encodeURIComponent(repoDir)}&sessionId=pty-v2`);
       assert.equal(ws.statusCode, 101);
       ws.sendText('echo AGY_REMOTE_V2_PTY_OK\r');

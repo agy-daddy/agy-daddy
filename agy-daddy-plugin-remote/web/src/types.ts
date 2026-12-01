@@ -755,6 +755,8 @@ export interface BootstrapResponse {
   orchestratorThinking?: Partial<OrchestratorThinkingMap>;
   modelPreferences?: Partial<ModelPreferences>;
   workspaces: Array<WorkspaceOption | string>;
+  sessions?: SessionSummary[];
+  totalVisibleSessions?: number;
   version?: number;
   revision?: number;
   groups?: SessionGroup[];
@@ -778,6 +780,12 @@ export interface BootstrapResponse {
   voiceSupported?: boolean;
   pcWebHidden?: boolean;
   runningTasksCount?: number;
+  defaultDispatchMode?: DispatchMode;
+  appSendDefaults?: {
+    dispatchMode: DispatchMode;
+    deliveryStrategy?: string;
+    source?: string;
+  };
   telemetry?: { panels?: TelemetryPanels; runningTasksCount?: number; channel?: string } | null;
   panels?: TelemetryPanels;
 }

@@ -1,7 +1,7 @@
 .wrap {
   position: relative;
   flex-shrink: 0;
-  padding: 6px 10px calc(20px + var(--ag-kbd-offset, 0px) + env(safe-area-inset-bottom, 0px));
+  padding: 6px 10px calc(var(--ag-kbd-offset, 0px) + max(8px, calc(env(safe-area-inset-bottom, 0px) - 12px)));
   background: linear-gradient(
     to top,
     var(--ag-bg) 78%,
@@ -160,6 +160,60 @@
   color: var(--ag-muted);
 }
 
+.optRow {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 0 2px 6px;
+}
+
+.optCircleBtn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--ag-border-sub);
+  background: var(--ag-control);
+  color: var(--ag-secondary);
+  flex-shrink: 0;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 120ms ease;
+}
+
+.optCircleBtn::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+
+.optCircleBtn:hover:not(:disabled) {
+  background: var(--ag-control-hover);
+  color: var(--ag-fg);
+}
+
+.optCircleBtn:active:not(:disabled) {
+  transform: scale(0.95) translateY(1px);
+}
+
+.undoBtn {
+  border-color: var(--ag-accent-border, var(--ag-border));
+  color: var(--ag-fg);
+}
+
+.spinIcon {
+  animation: agyComposerSpin 0.75s linear infinite;
+}
+
+@keyframes agyComposerSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* Internal bottom action bar */
 .toolbar {
   display: flex;
@@ -184,6 +238,39 @@
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+}
+
+.dispatchSwitch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--ag-r-pill, 999px);
+  background: var(--ag-control);
+  border: 1px solid var(--ag-border-sub);
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.dispatchBtn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ag-fg-2);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: var(--ag-r-pill, 999px);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.dispatchBtnActive {
+  background: var(--ag-accent-soft);
+  color: var(--ag-accent);
+  font-weight: 600;
 }
 
 .toolIconBtn {
@@ -225,53 +312,11 @@
   animation: pulseSoft 900ms ease-in-out infinite;
 }
 
-.toolChipBtn {
-  position: relative;
-  height: 32px;
-  padding: 0 8px;
-  border-radius: var(--ag-r-sm, 10px);
-  background: var(--ag-control);
-  border: 1px solid var(--ag-border-sub);
-  color: var(--ag-secondary);
-  font-size: 11px;
-  font-weight: 500;
-  white-space: nowrap;
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  transition: background-color 140ms ease, color 140ms ease, transform 120ms ease;
-}
-
-.toolChipBtn::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: max(100%, 46px);
-  height: max(100%, 46px);
-  transform: translate(-50%, -50%);
-}
-
-.toolChipBtn:hover:not(:disabled) {
-  background: var(--ag-control-hover);
-  color: var(--ag-fg);
-}
-
-.toolChipBtn:active:not(:disabled) {
-  transform: scale(0.96) translateY(1px);
-}
-
-.toolChipActive {
-  background: var(--ag-accent-soft, var(--ag-control-hover));
-  border-color: var(--ag-accent-border, var(--ag-border));
-  color: var(--ag-fg);
-}
-
 .modelTriggerBtn {
   position: relative;
   height: 32px;
   min-width: 48px;
-  max-width: 148px;
+  max-width: min(230px, 100%);
   flex: 0 1 auto;
   padding: 0 8px;
   border-radius: var(--ag-r-sm, 10px);
@@ -304,6 +349,12 @@
   transform: scale(0.97) translateY(1px);
 }
 
+.modelOrchPrefix {
+  flex-shrink: 0;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .modelNameText {
   flex: 0 1 auto;
   overflow: hidden;
@@ -312,15 +363,11 @@
   min-width: 0;
 }
 
-.modelTagText {
-  padding: 1px 4px;
-  border-radius: var(--ag-r-xs, 6px);
-  background: var(--ag-subcard);
-  color: var(--ag-secondary);
-  font-size: 10px;
-  font-weight: 600;
+.modelTierParen {
   flex-shrink: 0;
   white-space: nowrap;
+  color: var(--ag-secondary);
+  font-weight: 500;
 }
 
 .modelChevron {
@@ -423,15 +470,16 @@
 
 .sendBtn {
   position: relative;
-  min-width: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
   height: 32px;
-  padding: 0 12px;
-  border-radius: var(--ag-r-sm, 10px);
+  min-width: 32px;
+  padding: 0;
+  border-radius: 50%;
   background: var(--ag-primary-bg);
   color: var(--ag-primary-fg);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
   flex-shrink: 0;
   box-shadow: var(--ag-highlight-btn, inset 0 1px 0 rgba(255, 255, 255, 0.14)),
     var(--ag-shadow-sm, 0 2px 6px rgba(0, 0, 0, 0.2));
@@ -699,11 +747,9 @@
   .card,
   .popover,
   .toolIconBtn,
-  .toolChipBtn,
   .modelTriggerBtn,
   .permBtn,
   .stopBtn,
-  .sendBtn,
   .planToggleRow,
   .presetItem,
   .permRow,
@@ -943,25 +989,6 @@
   white-space: nowrap;
 }
 
-.contextBarCompactBtn {
-  position: relative;
-  min-width: 44px;
-  min-height: 36px;
-  padding: 0 10px;
-  border-radius: var(--ag-r-pill, 999px);
-  background: var(--ag-primary-bg);
-  color: var(--ag-primary-fg);
-  font-size: 11px;
-  font-weight: 600;
-  flex-shrink: 0;
-}
-
-.contextBarCompactBtn::after {
-  content: '';
-  position: absolute;
-  inset: -5px -2px;
-}
-
 @media (max-width: 380px) {
   .toolbar {
     gap: 4px;
@@ -977,20 +1004,11 @@
     width: 30px;
   }
 
-  .toolChipBtn,
   .permBtn {
     padding: 0 6px;
   }
 
   .modelTriggerBtn {
     padding: 0 6px;
-  }
-
-  .modelTagText {
-    display: none;
-  }
-
-  .sendBtn {
-    padding: 0 9px;
   }
 }

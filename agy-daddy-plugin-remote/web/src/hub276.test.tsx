@@ -640,10 +640,9 @@ describe('HUB-276 Mobile PWA UI & Full-Parity Suite', () => {
     // voiceSupported=false hides voice button
     expect(screen.queryByTestId('voice-input-btn')).toBeNull();
 
-    // displayLocation='composer' shows bottom ContextBar and /compact button
+    // displayLocation='composer' shows bottom ContextBar without /compact button
     expect(screen.getByTestId('composer-context-bar')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('composer-compact-btn'));
-    await waitFor(() => expect(onCompact).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('composer-compact-btn')).toBeNull();
 
     // Ghost suggestion accepts matching frequent prompt
     const ghostBtn = screen.getByTestId('composer-ghost-btn');

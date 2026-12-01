@@ -26,6 +26,19 @@ export interface I18nMessages {
   'app.authPrompt': string;
   'app.tokenPlaceholder': string;
   'app.connect': string;
+  'pin.title': string;
+  'pin.prompt': string;
+  'pin.placeholder': string;
+  'pin.unlock': string;
+  'pin.unlocking': string;
+  'pin.invalid': string;
+  'pin.invalidRemaining': string;
+  'pin.rateLimited': string;
+  'pin.switchToken': string;
+  'app.bootLoading': string;
+  'app.bootTimeout': string;
+  'app.bootFailed': string;
+  'app.retryLoad': string;
   'common.close': string;
   'common.cancel': string;
   'common.confirm': string;
@@ -35,6 +48,7 @@ export interface I18nMessages {
   'common.copied': string;
   'common.back': string;
   'common.more': string;
+  'common.retry': string;
 
   'topbar.leftDrawer': string;
   'topbar.rightDrawer': string;
@@ -188,12 +202,16 @@ export interface I18nMessages {
   'composer.placeholder': string;
   'composer.placeholderPlan': string;
   'composer.placeholderRunning': string;
+  'composer.placeholderRunningSteer': string;
   'composer.placeholderReadOnly': string;
   'composer.presetsBtn': string;
   'composer.optimize': string;
   'composer.undoOptimize': string;
   'composer.send': string;
   'composer.enqueue': string;
+  'composer.dispatchModeLabel': string;
+  'composer.dispatchQueue': string;
+  'composer.dispatchSteer': string;
   'composer.stop': string;
   'composer.highRiskTitle': string;
   'composer.highRiskConfirm': string;
@@ -340,6 +358,8 @@ export interface I18nMessages {
   'left.closeDrawer': string;
   'left.searchPlaceholder': string;
   'left.clearSearch': string;
+  'left.filterMoreAria': string;
+  'left.resetFilters': string;
   'left.filterAria': string;
   'left.filterAll': string;
   'left.filterRunning': string;
@@ -608,6 +628,8 @@ export interface I18nMessages {
   'git.branch': string;
   'git.readOnly': string;
   'git.current': string;
+  'git.detached': string;
+  'git.worktreesTitle': string;
   'git.wtPathPlaceholder': string;
   'git.wtBranchPlaceholder': string;
   'git.createWt': string;

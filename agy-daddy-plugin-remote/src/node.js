@@ -22,7 +22,7 @@ const {
 } = require('./tunnel-security');
 const { generateQrSvg, generateQrAscii } = require('./qr-svg');
 const { detectCloudflaredBinary, getCloudflaredInstallHints, CloudflaredManager } = require('./cloudflared');
-const { MobileRemoteServer, stripPairingSecrets } = require('./pwa-server');
+const { MobileRemoteServer, detectClientPlatform, stripPairingSecrets } = require('./pwa-server');
 const { createWebPushManager } = require('./web-push');
 const { createPtyManager } = require('./pty-bridge');
 const { createTaskManager } = require('./task-manager');
@@ -836,6 +836,78 @@ function isAllowedPcWebUrl(rawUrl, allowCtx = {}) {
   return false;
 }
 
+function isAllowedRemoteUrl(rawUrl, allowCtx = {}) {
+  const str = String(rawUrl || '').trim();
+  if (!str) return false;
+  let u;
+  try {
+    u = new URL(str);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+  const host = normalizeIpOrHost(u.hostname);
+
+  // 1. loopback
+  if (u.protocol === 'http:' && ['127.0.0.1', 'localhost', '::1'].includes(host)) {
+    return true;
+  }
+  // 2. cloudflare tunnel origin (mobile PWA lives at root)
+  if (
+    u.protocol === 'https:' && (
+      (allowCtx.tunnelPublicOrigin && u.origin === allowCtx.tunnelPublicOrigin) ||
+      (allowCtx.configuredNamedOrigin && u.origin === allowCtx.configuredNamedOrigin)
+    )
+  ) {
+    return true;
+  }
+  // 3. tailscale (IPv4, canonical IPv6, and *.ts.net)
+  if (isTailscaleIp(host) && allowCtx.localTailscaleIps?.has?.(host)) {
+    return true;
+  }
+  if (u.protocol === 'https:' && allowCtx.tailscaleHttpsOrigin) {
+    try {
+      const tsUrl = new URL(allowCtx.tailscaleHttpsOrigin.includes('://')
+        ? allowCtx.tailscaleHttpsOrigin
+        : `https://${allowCtx.tailscaleHttpsOrigin}`);
+      if (u.origin === tsUrl.origin) return true;
+      const tsHost = normalizeIpOrHost(tsUrl.hostname);
+      if (host.endsWith('.ts.net') && tsHost && host === tsHost) return true;
+    } catch {}
+  }
+  // 4. lan
+  if (u.protocol === 'http:' && allowCtx.localLanIps?.has?.(host)) {
+    return true;
+  }
+  // 5. bonjour
+  if (u.protocol === 'http:' && allowCtx.bonjourHost && host === normalizeIpOrHost(allowCtx.bonjourHost)) {
+    return true;
+  }
+  return false;
+}
+
+function safeGenerateQrSvg(url) {
+  const str = String(url || '').trim();
+  if (!str) return '';
+  try {
+    return generateQrSvg(str);
+  } catch {
+    return '';
+  }
+}
+
+function buildQrSvgMap(urlMap = {}) {
+  const out = {};
+  if (!urlMap || typeof urlMap !== 'object') return out;
+  for (const ch of PRIMARY_CHANNEL_ORDER) {
+    const raw = typeof urlMap[ch] === 'string' ? urlMap[ch].trim() : '';
+    if (!raw) continue;
+    const svg = safeGenerateQrSvg(raw);
+    if (svg) out[ch] = svg;
+  }
+  return out;
+}
+
 function normalizeRootUriToPath(uriOrPath) {
   const s = String(uriOrPath || '').trim();
   if (!s) return '';
@@ -869,6 +941,8 @@ function normalizePcWebInfo(raw, allowCtx = {}) {
     pairingUrl: '',
     primaryChannel: 'offline',
     primaryUrl: '',
+    urls: {},
+    authUrls: {},
     channels: {},
     tunnelHostname: '',
     cloudflareState: null
@@ -889,6 +963,8 @@ function normalizePcWebInfo(raw, allowCtx = {}) {
   const rawUrls = raw.urls && typeof raw.urls === 'object' ? raw.urls : {};
   const rawAuthUrls = raw.authUrls && typeof raw.authUrls === 'object' ? raw.authUrls : {};
 
+  const urls = {};
+  const authUrls = {};
   let chosenChannel = '';
   let chosenCleanUrl = '';
   let chosenPairingUrl = '';
@@ -897,10 +973,15 @@ function normalizePcWebInfo(raw, allowCtx = {}) {
     const authCand = isAllowedPcWebUrl(rawAuthUrls[ch], effectiveAllowCtx) ? String(rawAuthUrls[ch]).trim() : '';
     const pubCand = isAllowedPcWebUrl(rawUrls[ch], effectiveAllowCtx) ? String(rawUrls[ch]).trim() : '';
     if (authCand || pubCand) {
-      chosenChannel = ch;
-      chosenCleanUrl = pubCand ? scrubTokenFromUrl(pubCand) : scrubTokenFromUrl(authCand);
-      chosenPairingUrl = authCand || pubCand;
-      break;
+      const cleanUrl = pubCand ? scrubTokenFromUrl(pubCand) : scrubTokenFromUrl(authCand);
+      const pairingCand = authCand || pubCand;
+      urls[ch] = cleanUrl;
+      authUrls[ch] = pairingCand;
+      if (!chosenChannel) {
+        chosenChannel = ch;
+        chosenCleanUrl = cleanUrl;
+        chosenPairingUrl = pairingCand;
+      }
     }
   }
 
@@ -914,6 +995,8 @@ function normalizePcWebInfo(raw, allowCtx = {}) {
       chosenChannel = typeof raw.primaryChannel === 'string' && PRIMARY_CHANNEL_ORDER.includes(raw.primaryChannel)
         ? raw.primaryChannel
         : 'loopback';
+      urls[chosenChannel] = chosenCleanUrl;
+      authUrls[chosenChannel] = chosenPairingUrl;
     }
   }
 
@@ -928,17 +1011,15 @@ function normalizePcWebInfo(raw, allowCtx = {}) {
     pairingUrl: chosenPairingUrl,
     primaryChannel: isDisplayRunning ? (chosenChannel || 'loopback') : 'offline',
     primaryUrl: chosenCleanUrl,
+    urls: isDisplayRunning ? urls : {},
+    authUrls: isDisplayRunning ? authUrls : {},
     channels,
     tunnelHostname: legacyCloudflareOrigin || (typeof raw.tunnelHostname === 'string' ? raw.tunnelHostname.trim() : ''),
     cloudflareState
   };
 }
 
-function openLocalBrowserUrl(url, allowCtx = {}) {
-  if (!isAllowedPcWebUrl(url, allowCtx)) {
-    return { ok: false, error: 'INVALID_PC_WEB_URL' };
-  }
-  const safeUrl = String(url).trim();
+function spawnLocalBrowserUrl(safeUrl) {
   if (isTestMode()) {
     return { ok: true, opened: false, dryRun: true, url: safeUrl };
   }
@@ -958,6 +1039,13 @@ function openLocalBrowserUrl(url, allowCtx = {}) {
   } catch (err) {
     return { ok: false, error: err?.message || 'OPEN_BROWSER_FAILED' };
   }
+}
+
+function openLocalBrowserUrl(url, allowCtx = {}) {
+  if (!isAllowedPcWebUrl(url, allowCtx)) {
+    return { ok: false, error: 'INVALID_PC_WEB_URL' };
+  }
+  return spawnLocalBrowserUrl(String(url).trim());
 }
 
 function isRedundantPlanPreset(item) {
@@ -1064,6 +1152,19 @@ function normalizeSummary(cascadeId, item) {
     entry.needsAttention || entry.pendingInteraction || upper.includes('PENDING') || upper.includes('WAITING') || upper.includes('ERROR')
   );
   const attentionReason = entry.attentionReason || (upper.includes('ERROR') ? '运行出错' : (needsAttention ? '等待处理' : null));
+  const trajectoryType = typeof entry.trajectoryType === 'string' && entry.trajectoryType.trim()
+    ? entry.trajectoryType.trim()
+    : null;
+  const source = typeof entry.source === 'string' && entry.source.trim()
+    ? entry.source.trim()
+    : null;
+  const parentConversationId = typeof entry.parentConversationId === 'string' && entry.parentConversationId.trim()
+    ? entry.parentConversationId.trim()
+    : null;
+  const isSideQuestion = Boolean(
+    entry.isSideQuestion
+    || (trajectoryType && /SIDE_QUESTION/i.test(trajectoryType))
+  );
   return {
     cascadeId,
     title: entry.annotations?.title || entry.title || entry.summary || cascadeId,
@@ -1078,6 +1179,11 @@ function normalizeSummary(cascadeId, item) {
     gitRootUri: ws0.gitRootAbsoluteUri || ws0.gitRootUri || null,
     repoName: ws0.repository?.computedName || ws0.repository?.name || ws0.repoName || null,
     branchName: ws0.branchName || null,
+    parentConversationId,
+    trajectoryType,
+    source,
+    isSideQuestion,
+    isSubagent: Boolean(entry.isSubagent || parentConversationId || isSideQuestion),
     workspaces
   };
 }
@@ -1121,6 +1227,89 @@ function buildSeededCursor(events) {
   return { stepOffset, fingerprints };
 }
 
+const APP_SEND_PREFS_CACHE_TTL_MS = 2000;
+let cachedAppSendPrefs = null;
+
+function normalizeDispatchMode(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (raw === 2) return 'queue';
+  if (raw === 1) return 'steer';
+  const s = String(raw).trim().toLowerCase();
+  if (!s) return null;
+  if (s === 'queue' || s === 'when_idle' || s === 'message_delivery_strategy_when_idle' || s === '2') {
+    return 'queue';
+  }
+  if (s === 'steer' || s === 'immediate' || s === 'now' || s === 'next_invocation' || s === 'message_delivery_strategy_next_invocation' || s === '1') {
+    return 'steer';
+  }
+  return null;
+}
+
+function readAppSendPreferences(options = {}) {
+  const explicitPath = typeof options.configPath === 'string' && options.configPath.trim()
+    ? options.configPath.trim()
+    : (typeof process.env.AGY_APP_CONFIG_PATH === 'string' && process.env.AGY_APP_CONFIG_PATH.trim()
+      ? process.env.AGY_APP_CONFIG_PATH.trim()
+      : '');
+  if (!explicitPath && isTestMode()) {
+    return {
+      dispatchMode: 'steer',
+      deliveryStrategy: 'MESSAGE_DELIVERY_STRATEGY_UNSPECIFIED',
+      source: 'default'
+    };
+  }
+  const configPath = explicitPath || path.join(os.homedir(), '.gemini', 'config', 'config.json');
+  const now = Date.now();
+  if (
+    !options.force &&
+    cachedAppSendPrefs &&
+    cachedAppSendPrefs.configPath === configPath &&
+    (now - cachedAppSendPrefs.fetchedAt) < APP_SEND_PREFS_CACHE_TTL_MS
+  ) {
+    return { ...cachedAppSendPrefs.value };
+  }
+
+  let deliveryStrategy = 'MESSAGE_DELIVERY_STRATEGY_UNSPECIFIED';
+  let dispatchMode = 'steer';
+  let source = 'app-default';
+
+  try {
+    if (fs.existsSync(configPath)) {
+      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      const us = parsed && typeof parsed === 'object' ? parsed.userSettings : null;
+      if (us && typeof us === 'object') {
+        const rawStrategy =
+          us.queuedMessageDeliveryStrategy
+          ?? us.queued_message_delivery_strategy
+          ?? us.messageDeliveryStrategy
+          ?? us.deliveryStrategy;
+        if (rawStrategy !== undefined && rawStrategy !== null && String(rawStrategy).trim() !== '') {
+          const normalized = normalizeDispatchMode(rawStrategy);
+          if (normalized === 'queue') {
+            dispatchMode = 'queue';
+            deliveryStrategy = 'MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE';
+            source = 'app-config';
+          } else if (normalized === 'steer') {
+            dispatchMode = 'steer';
+            deliveryStrategy = 'MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION';
+            source = 'app-config';
+          } else if (String(rawStrategy).trim().toUpperCase() === 'MESSAGE_DELIVERY_STRATEGY_UNSPECIFIED') {
+            dispatchMode = 'steer';
+            deliveryStrategy = 'MESSAGE_DELIVERY_STRATEGY_UNSPECIFIED';
+            source = 'app-default';
+          }
+        }
+      }
+    }
+  } catch {
+    // Soft-degrade to default when config.json is absent or unreadable
+  }
+
+  const value = { dispatchMode, deliveryStrategy, source };
+  cachedAppSendPrefs = { configPath, fetchedAt: now, value };
+  return { ...value };
+}
+
 function createStandaloneRpcAdapter(rpc, options = {}) {
   const cursors = new Map();
   const maxCursorSessions = Number.isInteger(options?.maxCursorSessions) && options.maxCursorSessions > 0
@@ -1146,32 +1335,49 @@ function createStandaloneRpcAdapter(rpc, options = {}) {
     }
   }
 
-  async function fetchStepForInteraction(cascadeId, stepIdx, validator) {
+  async function fetchStepForInteraction(cascadeId, stepIdx, validator, hintTrajectoryId = null) {
     let step = null;
-    let trajectoryId = null;
+    let trajectoryId = (typeof hintTrajectoryId === 'string' && hintTrajectoryId.trim()) ? hintTrajectoryId.trim() : null;
 
     try {
       const stepsResp = await rpc.call('GetCascadeTrajectorySteps', { cascadeId, stepOffset: stepIdx });
       const rawSteps = Array.isArray(stepsResp?.steps)
         ? stepsResp.steps
         : (Array.isArray(stepsResp?.trajectory?.steps) ? stepsResp.trajectory.steps : []);
-      const matched = rawSteps.find(
-        (s, i) => (Number.isInteger(s?.stepIndex) ? s.stepIndex : stepIdx + i) === stepIdx
-      ) || null;
-      if (matched && (!validator || validator(matched))) {
+      const directByIndex = rawSteps.find((s) => Number.isInteger(s?.stepIndex) && s.stepIndex === stepIdx) || null;
+      const offsetMatched = directByIndex
+        || rawSteps.find((s, i) => (Number.isInteger(s?.stepIndex) ? s.stepIndex : stepIdx + i) === stepIdx)
+        || null;
+      const fullSliceMatched = (!offsetMatched || (validator && !validator(offsetMatched))) && rawSteps[stepIdx]
+        ? rawSteps[stepIdx]
+        : null;
+      const matched = (offsetMatched && (!validator || validator(offsetMatched)))
+        ? offsetMatched
+        : (fullSliceMatched && (!validator || validator(fullSliceMatched)) ? fullSliceMatched : null);
+      const respTrajId = stepsResp?.trajectory?.trajectoryId || stepsResp?.trajectoryId || null;
+      if (respTrajId) trajectoryId = respTrajId;
+      if (matched) {
         step = matched;
-        trajectoryId = stepsResp?.trajectory?.trajectoryId || stepsResp?.trajectoryId || null;
       }
     } catch {
       // Fall back to GetCascadeTrajectory below
     }
 
-    if (!step) {
-      const detail = await rpc.call('GetCascadeTrajectory', { cascadeId });
-      const trajectory = isPlainObject(detail?.trajectory) ? detail.trajectory : (isPlainObject(detail) ? detail : {});
-      const steps = Array.isArray(trajectory.steps) ? trajectory.steps : (Array.isArray(detail?.steps) ? detail.steps : []);
-      step = steps.find((s, i) => (Number.isInteger(s?.stepIndex) ? s.stepIndex : i) === stepIdx) || steps[stepIdx] || null;
-      trajectoryId = trajectory.trajectoryId || null;
+    const hasStepOwnTrajectory = Boolean(step?.sourceTrajectoryStepInfo?.trajectoryId);
+    if (!step || (!trajectoryId && !hasStepOwnTrajectory)) {
+      try {
+        const detail = await rpc.call('GetCascadeTrajectory', { cascadeId });
+        const trajectory = isPlainObject(detail?.trajectory) ? detail.trajectory : (isPlainObject(detail) ? detail : {});
+        const steps = Array.isArray(trajectory.steps) ? trajectory.steps : (Array.isArray(detail?.steps) ? detail.steps : []);
+        if (!step) {
+          step = steps.find((s, i) => (Number.isInteger(s?.stepIndex) ? s.stepIndex : i) === stepIdx) || steps[stepIdx] || null;
+        }
+        if (trajectory.trajectoryId) {
+          trajectoryId = trajectory.trajectoryId;
+        }
+      } catch (err) {
+        if (!step) throw err;
+      }
     }
 
     return { step, trajectoryId };
@@ -1292,7 +1498,7 @@ function createStandaloneRpcAdapter(rpc, options = {}) {
         ...(cleanUri ? { workspaceUri: cleanUri } : {})
       };
     },
-    async sendMessage(cascadeId, { text, modelId, mode, images, attachments } = {}) {
+    async sendMessage(cascadeId, { text, modelId, mode, images, attachments, dispatchMode } = {}) {
       ensureRpc();
       const items = [];
       if (typeof text === 'string' && text.trim()) items.push({ text });
@@ -1312,6 +1518,12 @@ function createStandaloneRpcAdapter(rpc, options = {}) {
         }
       }
       const params = { cascadeId, items, metadata: { ...DEFAULT_RPC_METADATA } };
+      const normDispatch = normalizeDispatchMode(dispatchMode);
+      if (normDispatch === 'steer') {
+        params.deliveryStrategy = 'MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION';
+      } else if (normDispatch === 'queue') {
+        params.deliveryStrategy = 'MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE';
+      }
       if (normImages.length > 0) params.images = normImages;
       const plannerConfig = {};
       if (typeof modelId === 'string' && modelId.trim()) {
@@ -1346,7 +1558,8 @@ function createStandaloneRpcAdapter(rpc, options = {}) {
       const { step, trajectoryId: fetchedTrajectoryId } = await fetchStepForInteraction(
         cascadeId,
         stepIdx,
-        hasApprovalStepData
+        hasApprovalStepData,
+        payload?.trajectoryId || null
       );
       const trajectoryId = step?.sourceTrajectoryStepInfo?.trajectoryId || payload?.trajectoryId || fetchedTrajectoryId || cascadeId;
       const resolvedStepIndex = Number.isInteger(step?.sourceTrajectoryStepInfo?.stepIndex)
@@ -1384,7 +1597,8 @@ function createStandaloneRpcAdapter(rpc, options = {}) {
       const { step, trajectoryId: fetchedTrajectoryId } = await fetchStepForInteraction(
         cascadeId,
         stepIdx,
-        hasAskQuestionStepData
+        hasAskQuestionStepData,
+        payload?.trajectoryId || null
       );
       const trajectoryId = step?.sourceTrajectoryStepInfo?.trajectoryId || payload?.trajectoryId || fetchedTrajectoryId || cascadeId;
       const resolvedStepIndex = Number.isInteger(step?.sourceTrajectoryStepInfo?.stepIndex)
@@ -1534,13 +1748,44 @@ function createStandaloneRpcAdapter(rpc, options = {}) {
   return adapter;
 }
 
+function validateAccessPin(raw) {
+  const clean = typeof raw === 'string' ? raw.trim() : '';
+  if (clean.length < 4 || clean.length > 32) {
+    return { ok: false, error: 'INVALID_ACCESS_PIN' };
+  }
+  return { ok: true, pin: clean };
+}
+
+function hashPinSecret(pin, saltHex) {
+  return crypto.scryptSync(String(pin), Buffer.from(String(saltHex), 'hex'), 32).toString('hex');
+}
+
 function applyManagedSettingsToConfig(config, managed = {}, opts = {}) {
-  if (!managed || typeof managed !== 'object') return { tunnelConfigError: '', syncBackPatch: {} };
+  if (!managed || typeof managed !== 'object') return { tunnelConfigError: '', syncBackPatch: {}, pinChanged: false };
   const isInit = opts.isInit === true;
   const syncBackPatch = {};
+  let pinChanged = false;
 
   if (Array.isArray(managed.allowedRoots)) {
     config.allowedRoots = managed.allowedRoots.filter((r) => typeof r === 'string' && r.trim()).map((r) => r.trim());
+  }
+
+  if (typeof managed.pinEnabled === 'boolean' && managed.pinEnabled !== Boolean(config.pinEnabled)) {
+    config.pinEnabled = managed.pinEnabled;
+    pinChanged = true;
+  }
+  if (typeof managed.accessPin === 'string') {
+    const rawPin = managed.accessPin.trim();
+    if (rawPin) {
+      const pinCheck = validateAccessPin(rawPin);
+      if (pinCheck.ok) {
+        const nextSalt = crypto.randomBytes(16).toString('hex');
+        const nextHash = hashPinSecret(pinCheck.pin, nextSalt);
+        config.pinSalt = nextSalt;
+        config.pinHash = nextHash;
+        pinChanged = true;
+      }
+    }
   }
 
   for (const masterKey of ORCHESTRATOR_MASTER_KEYS) {
@@ -1655,7 +1900,7 @@ function applyManagedSettingsToConfig(config, managed = {}, opts = {}) {
   const tunnelConfigError = config.tunnelMode === 'named'
     ? (hostnameErr || tokenErr || '')
     : '';
-  return { tunnelConfigError, syncBackPatch };
+  return { tunnelConfigError, syncBackPatch, pinChanged };
 }
 
 async function activate(host) {
@@ -1696,6 +1941,9 @@ async function activate(host) {
     modelUsageCounts: isPlainObject(existing.modelUsageCounts) ? { ...existing.modelUsageCounts } : {},
     enablePushNotifications: existing.enablePushNotifications !== false,
     enableAppBadge: existing.enableAppBadge !== false,
+    pinEnabled: existing.pinEnabled === true,
+    pinSalt: typeof existing.pinSalt === 'string' ? existing.pinSalt : '',
+    pinHash: typeof existing.pinHash === 'string' ? existing.pinHash : '',
     updatedAt: existing.updatedAt || new Date().toISOString()
   };
 
@@ -1710,6 +1958,7 @@ async function activate(host) {
 
   const initApply = applyManagedSettingsToConfig(config, managedInit, { isInit: true });
   let tunnelConfigError = initApply.tunnelConfigError;
+  let pinEpoch = 1;
 
   function persistConfig() {
     config.updatedAt = new Date().toISOString();
@@ -2614,6 +2863,7 @@ async function activate(host) {
       remoteDisplay: { ...config.remoteDisplay },
       enablePushNotifications: config.enablePushNotifications !== false,
       enableAppBadge: config.enableAppBadge !== false,
+      pinEnabled: Boolean(config.pinEnabled && config.pinHash),
       devicesCount: tracked.devices.length,
       clientsCount: tracked.clients.length,
       tokenPreview: `${config.token.slice(0, 6)}...${config.token.slice(-4)}`,
@@ -2624,6 +2874,8 @@ async function activate(host) {
         url: latestPcWeb.url,
         primaryChannel: latestPcWeb.primaryChannel,
         primaryUrl: latestPcWeb.primaryUrl,
+        urls: { ...(latestPcWeb.urls || {}) },
+        channels: { ...(latestPcWeb.channels || {}) },
         cloudflareState: latestPcWeb.cloudflareState
       },
       registeredPanels: Array.from(extraPanels.keys()),
@@ -2739,14 +2991,17 @@ async function activate(host) {
           try { displayHost = new URL(cfPub).host; } catch {}
         }
         const useAbsCf = reqCtx?.channel !== 'cloudflare' && Boolean(cfBaseUrl);
+        const preferPcWebOnCf = detectClientPlatform(reqCtx?.req) === 'desktop'
+          && Boolean((latestPcWeb.proxyRunning ?? latestPcWeb.running) && latestPcWeb.port && latestPcWeb.channels?.cloudflare === true);
+        const cfEnterPath = preferPcWebOnCf
+          ? `/pc/?token=${encodeURIComponent(providedToken)}`
+          : `/?t=${encodeURIComponent(providedToken)}&enter=1`;
         entries.push({
           key: 'cloudflare',
           label: sp.label,
           subtitle: sp.subtitle,
           displayHost,
-          enterUrl: useAbsCf
-            ? `${cfBaseUrl}/?t=${encodeURIComponent(providedToken)}&enter=1`
-            : `/?t=${encodeURIComponent(providedToken)}&enter=1`,
+          enterUrl: useAbsCf ? `${cfBaseUrl}${cfEnterPath}` : cfEnterPath,
           probeUrl: useAbsCf ? `${cfBaseUrl}/api/ping` : '/api/ping',
           fallbackProbeUrl: '',
           httpEntryUrl: '',
@@ -2912,10 +3167,13 @@ async function activate(host) {
         rawGroups: Array.isArray(modelsRes?.groups) ? modelsRes.groups : [],
         modelTree: modelsRes?.tree || null
       });
+      const appSendDefaults = readAppSendPreferences();
       return {
         ok: true,
         channel,
         permissionLevel,
+        defaultDispatchMode: appSendDefaults.dispatchMode,
+        appSendDefaults,
         permissionInfo: {
           level: permissionLevel,
           canRead: true,
@@ -2941,6 +3199,8 @@ async function activate(host) {
           usageCounts: { ...config.modelUsageCounts }
         },
         workspaces: rootItems,
+        sessions: Array.isArray(sessionsRes.sessions) ? sessionsRes.sessions : [],
+        totalVisibleSessions: Number(sessionsRes.totalVisibleSessions ?? (Array.isArray(sessionsRes.sessions) ? sessionsRes.sessions.length : 0)),
         version: 2,
         revision: sessionsRes.revision ?? 0,
         groups: sessionsRes.groups || [],
@@ -3068,6 +3328,12 @@ async function activate(host) {
             titleSnapshot = titleSnapshot || found.title || '';
           }
         } catch {}
+      }
+      if (host?.rpc && typeof host.rpc.call === 'function') {
+        await host.rpc.call('product.v1.ConversationService/UpdateConversation', {
+          conversationId: id,
+          annotations: { archived: body.archived }
+        }).catch(() => {});
       }
       return sessionOrgStore.archiveSession(id, {
         archived: body.archived,
@@ -3330,12 +3596,16 @@ async function activate(host) {
         }
         persistConfig();
       }
-      const dispatchMode = String(body?.dispatchMode || 'steer').toLowerCase();
+      const dispatchMode = normalizeDispatchMode(body?.dispatchMode) || readAppSendPreferences().dispatchMode;
       if (dispatchMode === 'queue') {
-        const sessRes = await safeListSessions({ limit: DEFAULT_SESSION_LIMIT });
-        const cur = (sessRes.sessions || []).find((s) => s.cascadeId === id);
-        const upperSt = String(cur?.status || '').toUpperCase();
-        const isRunning = upperSt.includes('RUNNING') || upperSt.includes('GENERATING');
+        const existingQueue = sseBroker.listQueue(id);
+        let isRunning = existingQueue.length > 0;
+        if (!isRunning) {
+          const sessRes = await safeListSessions({ limit: DEFAULT_SESSION_LIMIT });
+          const cur = (sessRes.sessions || []).find((s) => s.cascadeId === id);
+          const upperSt = String(cur?.status || '').toUpperCase();
+          isRunning = upperSt.includes('RUNNING') || upperSt.includes('GENERATING');
+        }
         if (isRunning) {
           const enq = sseBroker.enqueueMessage(id, {
             text: body.text || '',
@@ -3657,6 +3927,12 @@ async function activate(host) {
       enablePushNotifications: config.enablePushNotifications !== false,
       enableAppBadge: config.enableAppBadge !== false
     }),
+    getPinConfig: () => ({
+      enabled: Boolean(config.pinEnabled && config.pinHash),
+      pinSalt: config.pinSalt || '',
+      pinHash: config.pinHash || '',
+      pinEpoch
+    }),
     mobileWorkspace,
     workspaceBrowser,
     remoteProvisioner
@@ -3713,16 +3989,34 @@ async function activate(host) {
 
   const stopSettingsSub = host.settings.onChange((nextValues) => {
     if (syncingSettings) return;
+    const prevChannelsSig = CHANNEL_KEYS.map((k) => `${k}:${config.channels[k] ? 1 : 0}`).join(',');
     const prevCf = config.channels.cloudflare;
     const prevMode = config.tunnelMode;
     const prevHost = config.tunnelHostname;
     const prevTok = config.tunnelToken;
     const prevPushEnabled = config.enablePushNotifications !== false;
     const prevBadgeEnabled = config.enableAppBadge !== false;
+    const prevPinEnabled = Boolean(config.pinEnabled);
+    const prevPinHash = config.pinHash || '';
     const applied = applyManagedSettingsToConfig(config, nextValues, { isInit: false });
     tunnelConfigError = applied.tunnelConfigError;
+    if (
+      applied.pinChanged ||
+      prevPinEnabled !== Boolean(config.pinEnabled) ||
+      prevPinHash !== (config.pinHash || '')
+    ) {
+      pinEpoch += 1;
+      server?.clearPinSessions?.();
+    }
     persistConfig();
     publishStatus();
+    const nextChannelsSig = CHANNEL_KEYS.map((k) => `${k}:${config.channels[k] ? 1 : 0}`).join(',');
+    if (prevChannelsSig !== nextChannelsSig && !isTestMode()) {
+      void host.services?.call?.('web-harness', 'syncChannels', [{ ...config.channels }], { optional: true })
+        .then(() => refreshPcWebStatus())
+        .then(() => publishStatus())
+        .catch(() => {});
+    }
     const nextPushEnabled = config.enablePushNotifications !== false;
     const nextBadgeEnabled = config.enableAppBadge !== false;
     if (prevPushEnabled !== nextPushEnabled || prevBadgeEnabled !== nextBadgeEnabled) {
@@ -3794,12 +4088,20 @@ async function activate(host) {
     getPairingBundle() {
       const urls = buildChannelUrls();
       const { primaryChannel, primaryUrl } = resolvePrimaryChannel(urls, config.channels);
+      const qrSvgs = buildQrSvgMap(urls);
+      const primaryQrSvg = qrSvgs[primaryChannel] || safeGenerateQrSvg(primaryUrl);
+      if (primaryChannel && primaryQrSvg && !qrSvgs[primaryChannel]) {
+        qrSvgs[primaryChannel] = primaryQrSvg;
+      }
+      const pcWebUrls = { ...(latestPcWeb.urls || {}) };
+      const pcWebAuthUrls = { ...(latestPcWeb.authUrls || {}) };
       return {
         ok: true,
         primaryChannel,
         primaryUrl,
         urls,
-        qrSvg: primaryUrl ? generateQrSvg(primaryUrl) : '',
+        qrSvg: primaryQrSvg,
+        qrSvgs,
         qrAscii: primaryUrl ? generateQrAscii(primaryUrl) : '',
         channels: { ...config.channels },
         permissionLevel: config.permissionLevel,
@@ -3812,6 +4114,9 @@ async function activate(host) {
           pairingUrl: latestPcWeb.pairingUrl,
           primaryChannel: latestPcWeb.primaryChannel,
           primaryUrl: latestPcWeb.primaryUrl,
+          urls: pcWebUrls,
+          authUrls: pcWebAuthUrls,
+          channels: { ...(latestPcWeb.channels || {}) },
           cloudflareState: latestPcWeb.cloudflareState
         }
       };
@@ -3820,14 +4125,62 @@ async function activate(host) {
       const info = await refreshPcWebStatus();
       return { ok: true, ...info };
     },
-    async openPcWeb() {
+    async openRemote(opts = {}) {
+      if (config.channels.tailscale) {
+        await refreshTailscaleServeUrl();
+      }
+      const urls = buildChannelUrls();
+      const { primaryChannel, primaryUrl } = resolvePrimaryChannel(urls, config.channels);
+      const requestedChannel = typeof opts?.channel === 'string' ? opts.channel.trim().toLowerCase() : '';
+      let targetChannel = primaryChannel;
+      let targetUrl = primaryUrl;
+      if (requestedChannel) {
+        if (!CHANNEL_KEYS.includes(requestedChannel) || !urls[requestedChannel]) {
+          return { ok: false, error: 'REMOTE_CHANNEL_UNAVAILABLE' };
+        }
+        targetChannel = requestedChannel;
+        targetUrl = urls[requestedChannel];
+      }
+      let configuredNamedOrigin = '';
+      if (config.channels.cloudflare && config.tunnelMode === 'named' && config.tunnelHostname && !tunnelConfigError) {
+        try {
+          const u = new URL(config.tunnelHostname);
+          if (u.protocol === 'https:') configuredNamedOrigin = u.origin;
+        } catch {}
+      }
+      const allowCtx = {
+        ...buildPcWebAllowContext(latestPcWeb),
+        ...(configuredNamedOrigin ? { configuredNamedOrigin } : {})
+      };
+      if (!targetUrl || !isAllowedRemoteUrl(targetUrl, allowCtx)) {
+        return { ok: false, error: 'REMOTE_UNAVAILABLE' };
+      }
+      const res = spawnLocalBrowserUrl(String(targetUrl).trim());
+      return res.ok ? { ...res, channel: targetChannel } : res;
+    },
+    async openPcWeb(opts = {}) {
       const info = await refreshPcWebStatus();
-      const targetUrl = info.pairingUrl || info.url;
       const allowCtx = buildPcWebAllowContext(info);
-      if (!info.running || !isAllowedPcWebUrl(targetUrl, allowCtx)) {
+      if (!info.running) {
         return { ok: false, error: 'PC_WEB_UNAVAILABLE' };
       }
-      return openLocalBrowserUrl(targetUrl, allowCtx);
+      const requestedChannel = typeof opts?.channel === 'string' ? opts.channel.trim().toLowerCase() : '';
+      let targetChannel = info.primaryChannel;
+      let targetUrl = info.pairingUrl || info.url;
+      if (requestedChannel) {
+        if (!CHANNEL_KEYS.includes(requestedChannel)) {
+          return { ok: false, error: 'PC_WEB_CHANNEL_UNAVAILABLE' };
+        }
+        targetUrl = info.authUrls?.[requestedChannel] || info.urls?.[requestedChannel] || '';
+        targetChannel = requestedChannel;
+        if (!targetUrl || !isAllowedPcWebUrl(targetUrl, allowCtx)) {
+          return { ok: false, error: 'PC_WEB_CHANNEL_UNAVAILABLE' };
+        }
+      } else if (!isAllowedPcWebUrl(targetUrl, allowCtx)) {
+        return { ok: false, error: 'PC_WEB_UNAVAILABLE' };
+      }
+      const res = openLocalBrowserUrl(targetUrl, allowCtx);
+      return res.ok ? { ...res, channel: targetChannel } : res;
     },
     async syncPcWebChannels() {
       const remoteChannels = {};
@@ -3906,6 +4259,8 @@ async function activate(host) {
     },
     rotateToken() {
       authEpoch += 1;
+      pinEpoch += 1;
+      server?.clearPinSessions?.();
       config.token = generatePairingToken();
       config.confirmSecret = generatePairingToken();
       persistConfig();
@@ -4153,7 +4508,8 @@ async function activate(host) {
     await refreshPcWebStatus();
     return serviceMethods.getPairingBundle();
   });
-  const stopOpenPcWebRoute = await host.bridge.registerRoute('/open-pc-web', async () => await serviceMethods.openPcWeb());
+  const stopOpenRemoteRoute = await host.bridge.registerRoute('/open-remote', async (body) => await serviceMethods.openRemote(body || {}));
+  const stopOpenPcWebRoute = await host.bridge.registerRoute('/open-pc-web', async (body) => await serviceMethods.openPcWeb(body || {}));
   const stopSyncPcWebChannelsRoute = await host.bridge.registerRoute('/sync-pc-web-channels', async () => await serviceMethods.syncPcWebChannels());
   const stopDevicesRoute = await host.bridge.registerRoute('/devices', async (body) => {
     if (body?.action === 'kick') return serviceMethods.kickDevices();
@@ -4265,6 +4621,7 @@ async function activate(host) {
     stopStatusRoute,
     stopSnapshotRoute,
     stopPairingRoute,
+    stopOpenRemoteRoute,
     stopOpenPcWebRoute,
     stopSyncPcWebChannelsRoute,
     stopDevicesRoute,
@@ -4304,6 +4661,10 @@ module.exports = {
   deactivate,
   normalizeIpOrHost,
   isAllowedPcWebUrl,
+  isAllowedRemoteUrl,
   normalizePcWebInfo,
-  createStandaloneRpcAdapter
+  createStandaloneRpcAdapter,
+  validateAccessPin,
+  hashPinSecret,
+  applyManagedSettingsToConfig
 };

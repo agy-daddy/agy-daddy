@@ -5,8 +5,9 @@
   justify-content: space-between;
   flex-wrap: nowrap;
   gap: 6px;
-  height: calc(48px + env(safe-area-inset-top, 0px));
-  padding: env(safe-area-inset-top, 0px) max(8px, env(safe-area-inset-right, 0px)) 0 max(8px, env(safe-area-inset-left, 0px));
+  min-height: calc(56px + env(safe-area-inset-top, 0px));
+  height: auto;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) max(10px, env(safe-area-inset-right, 0px)) 6px max(10px, env(safe-area-inset-left, 0px));
   border-bottom: 1px solid var(--ag-border-sub);
   background: var(--ag-surface-glass);
   backdrop-filter: blur(16px);

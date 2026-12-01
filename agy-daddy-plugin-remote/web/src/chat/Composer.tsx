@@ -85,6 +85,110 @@ const PERM_LEVEL_KEYS: PermissionLevel[] = ['L0', 'L1', 'L2'];
 const TEXTAREA_MIN_HEIGHT = 66; // 3 lines default
 const TEXTAREA_MAX_HEIGHT = 156;
 
+function SendArrowIcon() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M5 12h14" />
+      <path d="m12 5 7 7-7 7" />
+    </svg>
+  );
+}
+
+function SparkleIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
+      <path d="M20 3v4" />
+      <path d="M22 5h-4" />
+    </svg>
+  );
+}
+
+function SpinnerIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeOpacity="0.24" strokeWidth="1.8" />
+      <path
+        d="M8 2.5A5.5 5.5 0 0 1 13.5 8"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function UndoIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M9 14 4 9l5-5" />
+      <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11" />
+    </svg>
+  );
+}
+
+function OrchestratorIcon() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      data-testid="model-orchestrator-icon"
+      style={{ flexShrink: 0 }}
+    >
+      <circle cx="6" cy="6" r="2.5" />
+      <circle cx="18" cy="6" r="2.5" />
+      <circle cx="12" cy="18" r="2.5" />
+      <path d="M8.3 7.2 15.7 7.2" />
+      <path d="M7.3 8.2 10.7 15.8" />
+      <path d="M16.7 8.2 13.3 15.8" />
+    </svg>
+  );
+}
+
 function fmtCtxTok(v: number | null | undefined): string {
   if (v === null || v === undefined || !Number.isFinite(Number(v))) return '0';
   const n = Math.max(0, Number(v));
@@ -106,6 +210,7 @@ export function Composer(props: ComposerProps) {
     orchestratorThinking,
     activeOrchestratorMaster,
     chatMode,
+    dispatchMode = 'queue',
     permissionLevel,
     permissionInfo,
     running,
@@ -122,8 +227,9 @@ export function Composer(props: ComposerProps) {
     onSelectOrchestrator,
     onOpenModelPicker,
     onOpenTelemetry,
-    onCompact,
+    onCompact: _onCompact,
     onChatModeChange,
+    onDispatchModeChange,
     onSend,
     onCancel,
     onOptimize
@@ -139,7 +245,6 @@ export function Composer(props: ComposerProps) {
     labels: string[];
     overrideDispatch?: DispatchMode;
   } | null>(null);
-  const [compactBusy, setCompactBusy] = useState(false);
   const [quickFade, setQuickFade] = useState<'none' | 'right' | 'left' | 'both'>('right');
   const [kbdOffset, setKbdOffset] = useState(0);
   const [isFocused, setIsFocused] = useState(false);
@@ -183,7 +288,7 @@ export function Composer(props: ComposerProps) {
         ...raw,
         name: t('model.orchestratorGroup'),
         shortName: t('model.orchestratorShort'),
-        full: raw.tag ? `${t('model.orchestratorShort')} · ${raw.tag}` : t('model.orchestratorGroup')
+        full: raw.tag ? `${t('model.orchestratorShort')} ${raw.tag}` : t('model.orchestratorGroup')
       };
     }
     if (raw.name === '选择模型') {
@@ -391,8 +496,7 @@ export function Composer(props: ComposerProps) {
   };
 
   const canSend = !isReadOnly && (text.trim().length > 0 || images.length > 0);
-  // Sending while running always defaults to queue; switching to Steer happens on the queued message card
-  const actionLabel = running ? t('composer.enqueue') : t('composer.send');
+  const actionLabel = running && dispatchMode === 'queue' ? t('composer.enqueue') : t('composer.send');
 
   const permToneClass =
     permissionLevel === 'L2'
@@ -408,7 +512,7 @@ export function Composer(props: ComposerProps) {
       data-testid="composer-wrap"
       style={
         kbdOffset > 0
-          ? { paddingBottom: `calc(20px + ${kbdOffset}px + env(safe-area-inset-bottom, 0px))` }
+          ? { paddingBottom: `calc(8px + ${kbdOffset}px)` }
           : undefined
       }
     >
@@ -569,39 +673,23 @@ export function Composer(props: ComposerProps) {
         </div>
       )}
 
-      {(preOptimizeText !== null || showGhostChip) && (
+      {showGhostChip && (
         <div className={styles.ghostRow}>
-          {preOptimizeText !== null && (
-            <button
-              type="button"
-              className={styles.undoOptimizeBtn}
-              data-testid="composer-undo-optimize-btn"
-              onClick={() => {
-                onTextChange(preOptimizeText);
-                setPreOptimizeText(null);
-                taRef.current?.focus();
-              }}
-            >
-              ↶ {t('composer.undoOptimize')}
-            </button>
-          )}
-          {showGhostChip && (
-            <button
-              type="button"
-              className={styles.ghostBtn}
-              data-testid="composer-ghost-btn"
-              onClick={() => {
-                onTextChange(ghostSuggestions[0]);
-                setPendingHighRisk(null);
-                taRef.current?.focus();
-              }}
-            >
-              <span>
-                {t('composer.suggestPrefix')}: {truncateGhostLabel(ghostSuggestions[0], 26)}
-              </span>
-              <span>↵</span>
-            </button>
-          )}
+          <button
+            type="button"
+            className={styles.ghostBtn}
+            data-testid="composer-ghost-btn"
+            onClick={() => {
+              onTextChange(ghostSuggestions[0]);
+              setPendingHighRisk(null);
+              taRef.current?.focus();
+            }}
+          >
+            <span>
+              {t('composer.suggestPrefix')}: {truncateGhostLabel(ghostSuggestions[0], 26)}
+            </span>
+            <span>↵</span>
+          </button>
         </div>
       )}
 
@@ -658,7 +746,9 @@ export function Composer(props: ComposerProps) {
             isReadOnly
               ? t('composer.placeholderReadOnly')
               : running
-                ? t('composer.placeholderRunning')
+                ? dispatchMode === 'queue'
+                  ? t('composer.placeholderRunning')
+                  : t('composer.placeholderRunningSteer')
                 : chatMode === 'plan'
                   ? t('composer.placeholderPlan')
                   : t('composer.placeholder')
@@ -681,12 +771,45 @@ export function Composer(props: ComposerProps) {
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
               e.preventDefault();
-              if (canSend) attemptSend('queue');
+              if (canSend) attemptSend();
             }
           }}
         />
 
-        {/* 内部底部工具栏：附件 + /快捷词 + 模型选择 + 权限 + 提示词优化 + 发送/停止 */}
+        {composerSettings?.showPromptOptimizer !== false && (
+          <div className={styles.optRow}>
+            {preOptimizeText !== null && (
+              <button
+                type="button"
+                className={`${styles.optCircleBtn} ${styles.undoBtn}`}
+                aria-label={t('composer.undoOptimize')}
+                title={t('composer.undoOptimize')}
+                data-testid="composer-undo-optimize-btn"
+                disabled={isReadOnly}
+                onClick={() => {
+                  onTextChange(preOptimizeText);
+                  setPreOptimizeText(null);
+                  taRef.current?.focus();
+                }}
+              >
+                <UndoIcon />
+              </button>
+            )}
+            <button
+              type="button"
+              className={`${styles.optCircleBtn} ${optimizing ? styles.optimizing : ''}`}
+              aria-label={t('composer.optimize')}
+              title={t('composer.optimizeTitle')}
+              data-testid="composer-optimize-btn"
+              disabled={isReadOnly || !text.trim() || optimizing}
+              onClick={handleOptimize}
+            >
+              {optimizing ? <SpinnerIcon className={styles.spinIcon} /> : <SparkleIcon size={14} />}
+            </button>
+          </div>
+        )}
+
+        {/* 内部底部工具栏：附件 + 模型选择 + 权限 + 发送/停止 */}
         <div className={styles.toolbar} data-testid="composer-toolbar">
           <div className={styles.toolLeft}>
             <input
@@ -709,33 +832,42 @@ export function Composer(props: ComposerProps) {
               +
             </button>
 
-            <button
-              type="button"
-              className={`${styles.toolChipBtn} ${presetsOpen ? styles.toolChipActive : ''}`}
-              aria-label={t('composer.presetsAria')}
-              data-testid="composer-presets-btn"
-              disabled={isReadOnly}
-              onClick={() => {
-                setPermOpen(false);
-                setPresetsOpen((o) => !o);
-              }}
-            >
-              {t('composer.presetsBtn')}
-            </button>
-
             {catalog.length > 0 && (
               <button
                 type="button"
                 className={styles.modelTriggerBtn}
-                aria-label={t('composer.switchModel')}
+                aria-label={
+                  modelBadge.isOrchestrator && !locale.startsWith('zh') && modelBadge.tag
+                    ? `${t('model.orchestratorGroup')} · ${modelBadge.tag}`
+                    : t('composer.switchModel')
+                }
                 data-testid="composer-model-btn"
                 disabled={isReadOnly}
                 onClick={handleOpenModelSelector}
-                title={modelBadge.full}
+                title={
+                  modelBadge.isOrchestrator && !locale.startsWith('zh') && modelBadge.tag
+                    ? `${t('model.orchestratorGroup')} · ${modelBadge.tag}`
+                    : modelBadge.full
+                }
               >
-                <span className={styles.modelNameText}>{modelBadge.shortName}</span>
-                {modelBadge.tag && (
-                  <span className={styles.modelTagText}>{modelBadge.tag}</span>
+                {modelBadge.isOrchestrator ? (
+                  <>
+                    {locale.startsWith('zh') ? (
+                      <span className={styles.modelOrchPrefix}>{t('model.orchestratorShort')}</span>
+                    ) : (
+                      <OrchestratorIcon />
+                    )}
+                    {modelBadge.tag && (
+                      <span className={styles.modelNameText}>{modelBadge.tag}</span>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <span className={styles.modelNameText}>{modelBadge.name}</span>
+                    {modelBadge.tag && (
+                      <span className={styles.modelTierParen}>({modelBadge.tag})</span>
+                    )}
+                  </>
                 )}
                 <span className={styles.modelChevron} aria-hidden="true">
                   ▾
@@ -759,17 +891,37 @@ export function Composer(props: ComposerProps) {
           </div>
 
           <div className={styles.toolRight}>
-            <button
-              type="button"
-              className={`${styles.toolIconBtn} ${optimizing ? styles.optimizing : ''}`}
-              aria-label={t('composer.optimize')}
-              title={t('composer.optimizeTitle')}
-              data-testid="composer-optimize-btn"
-              disabled={isReadOnly || !text.trim() || optimizing}
-              onClick={handleOptimize}
-            >
-              {optimizing ? '…' : '✦'}
-            </button>
+            {!isReadOnly && onDispatchModeChange && (
+              <div
+                className={styles.dispatchSwitch}
+                role="group"
+                aria-label={t('composer.dispatchModeLabel')}
+                data-testid="composer-dispatch-mode"
+              >
+                <button
+                  type="button"
+                  className={`${styles.dispatchBtn} ${
+                    dispatchMode === 'queue' ? styles.dispatchBtnActive : ''
+                  }`}
+                  aria-pressed={dispatchMode === 'queue'}
+                  onClick={() => onDispatchModeChange('queue')}
+                  data-testid="composer-dispatch-queue"
+                >
+                  {t('composer.dispatchQueue')}
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.dispatchBtn} ${
+                    dispatchMode === 'steer' ? styles.dispatchBtnActive : ''
+                  }`}
+                  aria-pressed={dispatchMode === 'steer'}
+                  onClick={() => onDispatchModeChange('steer')}
+                  data-testid="composer-dispatch-steer"
+                >
+                  {t('composer.dispatchSteer')}
+                </button>
+              </div>
+            )}
 
             {voiceSupported && (
               <button
@@ -800,10 +952,12 @@ export function Composer(props: ComposerProps) {
               type="button"
               className={styles.sendBtn}
               disabled={!canSend}
-              onClick={() => attemptSend('queue')}
+              aria-label={actionLabel}
+              title={actionLabel}
+              onClick={() => attemptSend()}
               data-testid="composer-send-btn"
             >
-              {actionLabel}
+              <SendArrowIcon />
             </button>
           </div>
         </div>
@@ -832,24 +986,6 @@ export function Composer(props: ComposerProps) {
               })()}
             </span>
           </button>
-          {ctxLevel !== 'ok' && onCompact && (
-            <button
-              type="button"
-              className={styles.contextBarCompactBtn}
-              disabled={compactBusy || isReadOnly}
-              onClick={async () => {
-                setCompactBusy(true);
-                try {
-                  await onCompact();
-                } finally {
-                  setCompactBusy(false);
-                }
-              }}
-              data-testid="composer-compact-btn"
-            >
-              {compactBusy ? '…' : '/compact'}
-            </button>
-          )}
         </div>
       )}
 

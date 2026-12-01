@@ -67,6 +67,7 @@ const INTERNAL_CONTENT_PATTERNS: RegExp[] = [
   /\[plan\s+review\]/i,
   /\bBROWSER_HOST_FACTS\b/,
   /<\/?(?:swarm_worker|agent_message|system_notification|SYSTEM_MESSAGE|system-reminder|ephemeral_message|task[-_]notification|hidden_prompt|prompt_wrapper)\b/i,
+  /The following system message was injected by a\b[^\n]*\bhook:/i,
   /\[swarm\]\s*(?:new\s+board\s+message|board\s+message)/i,
   /\[board\]\s*the\s+latest\s+message\s+is\s+#\d+/i,
   /\[Message\]\s+timestamp=[^\s]+\s+sender=/i,

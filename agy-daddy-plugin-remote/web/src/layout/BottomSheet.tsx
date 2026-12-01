@@ -63,6 +63,54 @@ export function BottomSheet({
     const backdropEl = backdropRef.current;
     if (!sheetEl) return;
 
+    const clearEntering = () => {
+      delete sheetEl.dataset.entering;
+      if (backdropEl) delete backdropEl.dataset.entering;
+    };
+
+    let durationMs = 200;
+    try {
+      const raw = getComputedStyle(document.documentElement)
+        .getPropertyValue('--ag-drawer-duration')
+        .trim()
+        .toLowerCase();
+      if (raw) {
+        const parsed = parseFloat(raw);
+        if (Number.isFinite(parsed)) {
+          durationMs = raw.endsWith('ms') ? parsed : raw.endsWith('s') ? parsed * 1000 : parsed;
+        }
+      }
+    } catch {}
+
+    if (durationMs <= 0) {
+      clearEntering();
+      return undefined;
+    }
+
+    sheetEl.dataset.entering = '1';
+    if (backdropEl) backdropEl.dataset.entering = '1';
+
+    const onAnimEnd = (ev: AnimationEvent) => {
+      if (ev.target === sheetEl) {
+        clearEntering();
+      }
+    };
+    sheetEl.addEventListener('animationend', onAnimEnd, { once: true });
+    const fallbackTimer = window.setTimeout(clearEntering, Math.max(50, durationMs + 60));
+
+    return () => {
+      sheetEl.removeEventListener('animationend', onAnimEnd);
+      window.clearTimeout(fallbackTimer);
+      clearEntering();
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const sheetEl = sheetRef.current;
+    const backdropEl = backdropRef.current;
+    if (!sheetEl) return;
+
     const resetDragStyles = () => {
       delete sheetEl.dataset.dragging;
       sheetEl.style.removeProperty('--sheet-drag-y');
@@ -72,12 +120,13 @@ export function BottomSheet({
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length !== 1) return;
       const target = e.target as Element | null;
+      if (target?.closest('button, a, input, textarea, select, [role="button"]')) return;
       const fromHandle = Boolean(
         target?.closest(`.${styles.handleWrap}, .${styles.header}`)
       );
       const bodyScrollTop = bodyRef.current ? bodyRef.current.scrollTop : 0;
       if (!fromHandle && bodyScrollTop > 2) return;
-      if (!fromHandle && target?.closest('input, textarea, select, [data-hscroll="1"]')) return;
+      if (!fromHandle && target?.closest('[data-hscroll="1"]')) return;
 
       const touch = e.touches[0];
       const now = performance.now();
@@ -87,15 +136,12 @@ export function BottomSheet({
         startTime: now,
         lastY: touch.clientY,
         lastTime: now,
-        active: fromHandle,
+        active: false,
         aborted: false,
         fromHandle,
         rafId: 0,
         pendingDy: 0
       };
-      if (fromHandle) {
-        sheetEl.dataset.dragging = '1';
-      }
     };
 
     const onTouchMove = (e: TouchEvent) => {
@@ -106,7 +152,7 @@ export function BottomSheet({
       const dx = touch.clientX - d.startX;
 
       if (!d.active) {
-        if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 0.9) {
+        if (!d.fromHandle && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 0.9) {
           d.aborted = true;
           resetDragStyles();
           return;
@@ -118,12 +164,14 @@ export function BottomSheet({
           }
           return;
         }
-        if ((bodyRef.current?.scrollTop || 0) > 2) {
+        if (!d.fromHandle && (bodyRef.current?.scrollTop || 0) > 2) {
           d.aborted = true;
           return;
         }
         d.active = true;
         sheetEl.dataset.dragging = '1';
+        delete sheetEl.dataset.entering;
+        if (backdropEl) delete backdropEl.dataset.entering;
       }
 
       if (e.cancelable) e.preventDefault();

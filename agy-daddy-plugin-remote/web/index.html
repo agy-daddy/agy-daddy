@@ -11,6 +11,129 @@
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <title>Agy-Daddy Remote</title>
+    <style id="agy-boot-style">
+      html, body {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        background: #0c0c0e;
+        color: #f4f4f6;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      }
+      html[data-theme="light"], html[data-theme="light"] body {
+        background: #f4f4f6;
+        color: #18181b;
+      }
+      .agy-boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        background: inherit;
+        min-height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        padding: env(safe-area-inset-top, 0px) 16px env(safe-area-inset-bottom, 0px);
+        box-sizing: border-box;
+        transition: opacity 180ms ease-out;
+      }
+      .agy-boot-splash.agy-boot-leaving {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .agy-boot-bar {
+        height: 52px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        border-bottom: 1px solid rgba(128, 128, 140, 0.14);
+      }
+      .agy-boot-pill {
+        height: 28px;
+        border-radius: 999px;
+        background: rgba(128, 128, 140, 0.16);
+        animation: agyBootPulse 1.4s ease-in-out infinite;
+      }
+      .agy-boot-body {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 14px;
+        max-width: 520px;
+        width: 100%;
+        margin: 0 auto;
+        padding: 20px 0;
+      }
+      .agy-boot-status {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        font-size: 13px;
+        opacity: 0.85;
+        margin-bottom: 6px;
+      }
+      .agy-boot-spinner {
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        border: 2px solid rgba(128, 128, 140, 0.28);
+        border-top-color: currentColor;
+        animation: agyBootSpin 0.75s linear infinite;
+        flex-shrink: 0;
+      }
+      .agy-boot-card {
+        border-radius: 14px;
+        padding: 14px;
+        background: rgba(128, 128, 140, 0.09);
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+      .agy-boot-line {
+        height: 11px;
+        border-radius: 6px;
+        background: rgba(128, 128, 140, 0.18);
+        animation: agyBootPulse 1.4s ease-in-out infinite;
+      }
+      .agy-boot-alert {
+        margin-top: 8px;
+        text-align: center;
+        font-size: 12.5px;
+        opacity: 0.9;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+      }
+      .agy-boot-alert[hidden] {
+        display: none;
+      }
+      .agy-boot-retry {
+        padding: 8px 16px;
+        border-radius: 999px;
+        border: 1px solid rgba(128, 128, 140, 0.35);
+        background: transparent;
+        color: inherit;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .agy-boot-composer {
+        height: 52px;
+        margin: 8px 0 12px;
+        border-radius: 16px;
+        background: rgba(128, 128, 140, 0.12);
+        animation: agyBootPulse 1.4s ease-in-out infinite;
+      }
+      @keyframes agyBootSpin {
+        to { transform: rotate(360deg); }
+      }
+      @keyframes agyBootPulse {
+        0%, 100% { opacity: 0.45; }
+        50% { opacity: 0.95; }
+      }
+    </style>
     <script>
       (function () {
         try {
@@ -61,6 +184,74 @@
   </head>
   <body>
     <div id="root"></div>
+    <div class="agy-boot-splash" id="agy-boot-splash" role="status" aria-live="polite">
+      <div class="agy-boot-bar">
+        <div class="agy-boot-pill" style="width: 34px"></div>
+        <div class="agy-boot-pill" style="width: 132px"></div>
+        <div class="agy-boot-pill" style="width: 56px"></div>
+      </div>
+      <div class="agy-boot-body">
+        <div class="agy-boot-status">
+          <span class="agy-boot-spinner" aria-hidden="true"></span>
+          <span id="agy-boot-text">正在连接远程控制台…</span>
+        </div>
+        <div class="agy-boot-card">
+          <div class="agy-boot-line" style="width: 42%"></div>
+          <div class="agy-boot-line" style="width: 88%"></div>
+          <div class="agy-boot-line" style="width: 72%"></div>
+        </div>
+        <div class="agy-boot-card">
+          <div class="agy-boot-line" style="width: 56%"></div>
+          <div class="agy-boot-line" style="width: 92%"></div>
+        </div>
+        <div class="agy-boot-alert" id="agy-boot-alert" hidden>
+          <span id="agy-boot-alert-text"></span>
+          <button type="button" class="agy-boot-retry" id="agy-boot-retry">重新加载</button>
+        </div>
+      </div>
+      <div class="agy-boot-composer"></div>
+    </div>
+    <script>
+      (function () {
+        try {
+          var lang = (document.documentElement.lang || navigator.language || '').toLowerCase();
+          var isZh = !lang || lang.indexOf('zh') === 0;
+          var textEl = document.getElementById('agy-boot-text');
+          var alertEl = document.getElementById('agy-boot-alert');
+          var alertTextEl = document.getElementById('agy-boot-alert-text');
+          var retryBtn = document.getElementById('agy-boot-retry');
+          if (!isZh) {
+            if (textEl) textEl.textContent = 'Connecting to remote console…';
+            if (retryBtn) retryBtn.textContent = 'Reload';
+          }
+          if (retryBtn) {
+            retryBtn.addEventListener('click', function () {
+              window.location.reload();
+            });
+          }
+          var showAlert = function (msg) {
+            var splash = document.getElementById('agy-boot-splash');
+            if (!splash || !alertEl || !alertTextEl) return;
+            alertTextEl.textContent = msg;
+            alertEl.hidden = false;
+          };
+          window.setTimeout(function () {
+            showAlert(
+              isZh
+                ? '页面加载较慢，请检查网络连接或点击重新加载'
+                : 'Loading is taking longer than expected. Check your connection or reload.'
+            );
+          }, 10000);
+          window.addEventListener('error', function () {
+            showAlert(
+              isZh
+                ? '资源加载失败，请点击重新加载重试'
+                : 'Failed to load application resources. Please reload.'
+            );
+          });
+        } catch (e) {}
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

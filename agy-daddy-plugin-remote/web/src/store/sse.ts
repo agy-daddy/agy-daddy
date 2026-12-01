@@ -17,6 +17,7 @@ export const SSE_BACKGROUND_SUSPEND_MS = 15_000;
 
 export class RemoteSseClient {
   private token = '';
+  private pinSession = '';
   private sessionId = '';
   private baseOrigin = '';
   private lastEventId = '';
@@ -39,9 +40,16 @@ export class RemoteSseClient {
     this.baseOrigin = String(origin || '').trim().replace(/\/+$/, '');
   }
 
-  public connect(token: string, sessionId: string, baseOrigin?: string): void {
+  public setPinSession(pinSession: string): void {
+    this.pinSession = String(pinSession || '').trim();
+  }
+
+  public connect(token: string, sessionId: string, baseOrigin?: string, pinSession?: string): void {
     if (typeof baseOrigin === 'string') {
       this.setBaseOrigin(baseOrigin);
+    }
+    if (typeof pinSession === 'string') {
+      this.setPinSession(pinSession);
     }
     const changed = this.token !== token || this.sessionId !== sessionId;
     this.token = token;
@@ -52,6 +60,16 @@ export class RemoteSseClient {
     this.suspendedByVisibility = false;
     this.clearSuspendTimer();
     this.openStream();
+  }
+
+  public disconnect(): void {
+    this.clearSuspendTimer();
+    this.closeStream();
+    this.token = '';
+    this.pinSession = '';
+    this.lastEventId = '';
+    this.suspendedByVisibility = false;
+    this.callbacks.onStatusChange('disconnected');
   }
 
   public reconnect(): void {
@@ -132,6 +150,7 @@ export class RemoteSseClient {
 
     const params = new URLSearchParams();
     params.set('t', this.token);
+    if (this.pinSession) params.set('pin_session', this.pinSession);
     if (this.sessionId) params.set('sessionId', this.sessionId);
     if (this.lastEventId) params.set('lastEventId', this.lastEventId);
 

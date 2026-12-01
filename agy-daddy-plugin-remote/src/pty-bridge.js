@@ -3,7 +3,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, execFile } = require('node:child_process');
 const { EventEmitter } = require('node:events');
 const { StringDecoder } = require('node:string_decoder');
 const { resolveWorkspaceOrg } = require('./session-org-store');
@@ -15,6 +15,44 @@ const MAX_WS_FRAME_BYTES = 16 * 1024 * 1024;
 const RING_BUFFER_BYTES = 65536;
 const DEFAULT_IDLE_TIMEOUT_MS = 600000;
 const DEFAULT_MAX_SESSIONS = 8;
+const WS_PING_INTERVAL_MS = 25000;
+const PYTHON_PROBE_TIMEOUT_MS = 1500;
+const FALLBACK_PYTHON_BINS = ['/usr/bin/python3', '/opt/homebrew/bin/python3', '/usr/local/bin/python3'];
+
+function resolvePythonBin(preferred = 'python3') {
+  const clean = typeof preferred === 'string' && preferred.trim() ? preferred.trim() : 'python3';
+  if (clean !== 'python3') return clean;
+  const pathDirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  for (const dir of pathDirs) {
+    const candidate = path.join(dir, 'python3');
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch {}
+  }
+  for (const fallback of FALLBACK_PYTHON_BINS) {
+    try {
+      fs.accessSync(fallback, fs.constants.X_OK);
+      return fallback;
+    } catch {}
+  }
+  return clean;
+}
+
+function buildPtyEnv(cols, rows) {
+  const env = { ...process.env };
+  const currentPath = String(env.PATH || '');
+  const extraPaths = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'];
+  const parts = currentPath ? currentPath.split(path.delimiter).filter(Boolean) : [];
+  for (const p of extraPaths) {
+    if (!parts.includes(p)) parts.push(p);
+  }
+  env.PATH = parts.join(path.delimiter);
+  env.TERM = 'xterm-256color';
+  env.AGY_PTY_COLS = String(cols);
+  env.AGY_PTY_ROWS = String(rows);
+  return env;
+}
 
 const OPCODE_CONT = 0x0;
 const OPCODE_TEXT = 0x1;
@@ -190,6 +228,9 @@ function acceptWebSocket(req, socket, head = Buffer.alloc(0)) {
 
   if (typeof socket.setNoDelay === 'function') {
     socket.setNoDelay(true);
+  }
+  if (typeof socket.setKeepAlive === 'function') {
+    socket.setKeepAlive(true, 15000);
   }
 
   const emitter = new EventEmitter();
@@ -417,6 +458,9 @@ function acceptWebSocket(req, socket, head = Buffer.alloc(0)) {
   });
 
   socket.on('error', (err) => {
+    if (emitter.readyState === 'CLOSED' || emitter.listenerCount('error') === 0) {
+      return;
+    }
     emitter.emit('error', err);
   });
 
@@ -493,14 +537,10 @@ class PtySession extends EventEmitter {
     this.endedAt = null;
     this._killTimer = null;
 
-    this.child = spawnFn(pythonBin, ['-u', '-c', PYTHON_PTY_SCRIPT], {
+    const effectivePythonBin = spawnFn === spawn ? resolvePythonBin(pythonBin) : pythonBin;
+    this.child = spawnFn(effectivePythonBin, ['-u', '-c', PYTHON_PTY_SCRIPT], {
       cwd: this.cwd,
-      env: {
-        ...process.env,
-        TERM: 'xterm-256color',
-        AGY_PTY_COLS: String(this.cols),
-        AGY_PTY_ROWS: String(this.rows)
-      },
+      env: buildPtyEnv(this.cols, this.rows),
       stdio: ['pipe', 'pipe', 'pipe', 'pipe']
     });
 
@@ -530,7 +570,17 @@ class PtySession extends EventEmitter {
 
     this.child.on('error', (err) => {
       this.alive = false;
-      this.emit('error', err);
+      this.endedAt = this.endedAt || Date.now();
+      const errMsg = `\r\n[PTY spawn failed: ${err?.code || err?.message || 'UNKNOWN_ERROR'}]\r\n`;
+      this.ring.push(Buffer.from(errMsg, 'utf8'));
+      for (const ws of Array.from(this.clients)) {
+        ws.sendText(errMsg);
+        ws.close(1011, 'PTY spawn failed');
+      }
+      this.clients.clear();
+      if (this.listenerCount('error') > 0) {
+        this.emit('error', err);
+      }
     });
 
     this.child.on('exit', (code, signal) => {
@@ -620,7 +670,17 @@ class PtySession extends EventEmitter {
       this.write(data);
     };
 
+    const pingTimer = setInterval(() => {
+      if (ws.readyState === 'OPEN') {
+        ws.sendPing();
+      }
+    }, WS_PING_INTERVAL_MS);
+    if (typeof pingTimer.unref === 'function') {
+      pingTimer.unref();
+    }
+
     const onClose = () => {
+      clearInterval(pingTimer);
       this.clients.delete(ws);
       this.lastActivityAt = Date.now();
       ws.removeListener('message', onMessage);
@@ -715,6 +775,31 @@ function createPtyManager({
   const dataThrottleTimers = new Map();
   const lastDataEventAt = new Map();
   let disposed = false;
+  let cachedRuntime = null;
+  let runtimeProbePromise = null;
+
+  async function checkRuntime() {
+    if (cachedRuntime) return cachedRuntime;
+    if (runtimeProbePromise) return runtimeProbePromise;
+    runtimeProbePromise = (async () => {
+      if (process.platform === 'win32') {
+        cachedRuntime = { available: false, reason: 'UNSUPPORTED_PLATFORM' };
+        return cachedRuntime;
+      }
+      const bin = resolvePythonBin(pythonBin);
+      cachedRuntime = await new Promise((resolve) => {
+        execFile(bin, ['-c', 'import pty'], { timeout: PYTHON_PROBE_TIMEOUT_MS }, (err) => {
+          if (err) {
+            resolve({ available: false, reason: 'PYTHON_PTY_MISSING' });
+          } else {
+            resolve({ available: true, reason: null });
+          }
+        });
+      });
+      return cachedRuntime;
+    })();
+    return runtimeProbePromise;
+  }
 
   const effectiveIdleMs = Number.isFinite(Number(idleTimeoutMs)) && Number(idleTimeoutMs) > 0
     ? Math.floor(Number(idleTimeoutMs))
@@ -728,9 +813,10 @@ function createPtyManager({
     if (roots.length === 0) {
       return { ok: false, statusCode: 403, error: 'PATH_OUTSIDE_WORKSPACE' };
     }
-    const candidate = (typeof rawCwd === 'string' && rawCwd.trim())
+    const rawCandidate = (typeof rawCwd === 'string' && rawCwd.trim())
       ? rawCwd.trim()
       : (typeof defaultCwd === 'string' && defaultCwd.trim() ? defaultCwd.trim() : roots[0]);
+    const candidate = workspaceOrg.normalizeLocalPath(rawCandidate) || rawCandidate;
 
     if (typeof candidate !== 'string' || !candidate || candidate.includes('\0')) {
       return { ok: false, statusCode: 400, error: 'INVALID_CWD' };
@@ -993,6 +1079,12 @@ function createPtyManager({
     session.on('clientAttach', () => clearIdleTimer(session.sessionId));
     session.on('clientDetach', () => armIdleTimer(session));
     session.on('data', () => scheduleDataTaskEvent(session));
+    session.on('error', () => {
+      clearIdleTimer(session.sessionId);
+      sessions.delete(session.sessionId);
+      recordClosedSession(session, 'failed');
+      emitTaskEvent(session.sessionId, 'failed');
+    });
     session.on('exit', () => {
       clearIdleTimer(session.sessionId);
       sessions.delete(session.sessionId);
@@ -1052,7 +1144,12 @@ function createPtyManager({
       return res;
     }
 
-    const ws = acceptWebSocket(req, socket, head);
+    let ws;
+    try {
+      ws = acceptWebSocket(req, socket, head);
+    } catch {
+      return { ok: false, statusCode: 400, error: 'INVALID_WEBSOCKET_UPGRADE' };
+    }
     res.session.attachClient(ws);
     return { ok: true, session: res.session, ws, created: res.created };
   }
@@ -1076,6 +1173,7 @@ function createPtyManager({
   }
 
   return {
+    checkRuntime,
     listSessions,
     listTaskRecords,
     getTaskRecord,

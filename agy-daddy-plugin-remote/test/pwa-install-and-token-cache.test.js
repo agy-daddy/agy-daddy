@@ -413,3 +413,97 @@ test('tunnel-landing-html includes PWA head tags, registers SW, persists token, 
   assert.equal(h5.elements.get('agy-landing-auth-card').hidden, true);
   assert.equal(h5.elements.get('agy-landing-channels').hidden, false);
 });
+
+test('pwa-server serves tokenized manifest start_url and manifest link for Add-to-Home-Screen auto-login', async () => {
+  const secretToken = 'secret-pwa-token-987654';
+  const server = new MobileRemoteServer({
+    port: 0,
+    host: '127.0.0.1',
+    staticDir: DIST_WEB_DIR,
+    getToken: () => secretToken,
+    getChannels: () => ({ loopback: true, cloudflare: true })
+  });
+  const started = await server.start();
+  const baseUrl = `http://127.0.0.1:${started.port}`;
+
+  try {
+    // 1. Unauthenticated /manifest.webmanifest keeps static start_url without token
+    const plainRes = await httpRequest(`${baseUrl}/manifest.webmanifest`, {
+      headers: { 'cf-ray': 'test-cf-ray', Host: 'remote.example.com' }
+    });
+    assert.equal(plainRes.status, 200);
+    assert.equal(JSON.parse(plainRes.text).start_url, '/?enter=1');
+
+    // 2. Wrong token /manifest.webmanifest?t=wrong keeps static start_url (never leaks real token)
+    const wrongRes = await httpRequest(`${baseUrl}/manifest.webmanifest?t=wrong-tok`, {
+      headers: { 'cf-ray': 'test-cf-ray', Host: 'remote.example.com' }
+    });
+    assert.equal(wrongRes.status, 200);
+    assert.equal(JSON.parse(wrongRes.text).start_url, '/?enter=1');
+
+    // 3. Valid token /manifest.webmanifest?t=<token> embeds start_url with token & private no-store
+    const authManifestRes = await httpRequest(`${baseUrl}/manifest.webmanifest?t=${secretToken}`, {
+      headers: { 'cf-ray': 'test-cf-ray', Host: 'remote.example.com' }
+    });
+    assert.equal(authManifestRes.status, 200);
+    assert.equal(authManifestRes.headers['cache-control'], 'private, no-store');
+    assert.equal(JSON.parse(authManifestRes.text).start_url, `/?t=${secretToken}&enter=1`);
+
+    // 4. Console entry /?t=<token>&enter=1 injects tokenized manifest link in initial HTML
+    const consoleRes = await httpRequest(`${baseUrl}/?t=${secretToken}&enter=1`, {
+      headers: { 'cf-ray': 'test-cf-ray', Host: 'remote.example.com' }
+    });
+    assert.equal(consoleRes.status, 200);
+    assert.match(consoleRes.text, new RegExp(`<link\\s+rel="manifest"\\s+href="/manifest\\.webmanifest\\?t=${secretToken}"`));
+
+    // 5. Landing entry /?t=<token> injects tokenized manifest link in landing HTML
+    const landingRes = await httpRequest(`${baseUrl}/?t=${secretToken}`, {
+      headers: { 'cf-ray': 'test-cf-ray', Host: 'remote.example.com' }
+    });
+    assert.equal(landingRes.status, 200);
+    assert.match(landingRes.text, new RegExp(`<link\\s+rel="manifest"\\s+href="/manifest\\.webmanifest\\?t=${secretToken}"`));
+  } finally {
+    await server.stop();
+  }
+});
+
+test('pwa-server compresses static assets & HTML with gzip when accepted and serves boot splash skeleton', async () => {
+  const zlib = require('node:zlib');
+  const fetchRaw = (urlStr, headers = {}) => new Promise((resolve, reject) => {
+    const req = http.get(urlStr, { headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, buf: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+  });
+  const server = new MobileRemoteServer({
+    port: 0,
+    staticDir: DIST_WEB_DIR,
+    getToken: () => 'gzip-test-token',
+    getChannels: () => ({ loopback: true, lan: false, bonjour: false, tailscale: false, cloudflare: false }),
+    getPermissionLevel: () => 'L1'
+  });
+  const started = await server.start();
+  const baseUrl = `http://127.0.0.1:${started.port}`;
+
+  try {
+    const htmlRes = await fetchRaw(`${baseUrl}/?enter=1`, { 'Accept-Encoding': 'gzip, deflate' });
+    assert.equal(htmlRes.status, 200);
+    assert.equal(htmlRes.headers['content-encoding'], 'gzip');
+    assert.match(String(htmlRes.headers.vary || ''), /Accept-Encoding/i);
+    const decodedHtml = zlib.gunzipSync(htmlRes.buf).toString('utf8');
+    assert.match(decodedHtml, /id="agy-boot-splash"/);
+    assert.match(decodedHtml, /<div id="root"><\/div>/);
+
+    const jsMatch = decodedHtml.match(/src="(\/assets\/index-[^"]+\.js)"/);
+    assert.ok(jsMatch, 'Expected built index JS asset in HTML');
+    const jsRes = await fetchRaw(`${baseUrl}${jsMatch[1]}`, { 'Accept-Encoding': 'gzip' });
+    assert.equal(jsRes.status, 200);
+    assert.equal(jsRes.headers['content-encoding'], 'gzip');
+    const rawJs = zlib.gunzipSync(jsRes.buf);
+    assert.ok(jsRes.buf.length < rawJs.length * 0.5, 'Gzipped JS bundle must be less than 50% of raw size');
+  } finally {
+    await server.stop();
+  }
+});

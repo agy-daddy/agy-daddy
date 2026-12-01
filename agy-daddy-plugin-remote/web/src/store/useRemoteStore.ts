@@ -56,7 +56,14 @@ import type {
   TelemetryPanels,
   ZoneOrder
 } from '../types';
-import { api, type ApiError, configureApiClient, getApiBaseOrigin, setApiBaseOrigin } from './api';
+import {
+  api,
+  type ApiError,
+  clearSessionConfirmToken,
+  configureApiClient,
+  getApiBaseOrigin,
+  setApiBaseOrigin
+} from './api';
 import {
   flushDraftSave,
   flushSnapshotSave,
@@ -123,11 +130,20 @@ export interface ToastAction {
   onAction: () => void;
 }
 
+export type BootStatus = 'idle' | 'loading' | 'ready' | 'error' | 'timeout';
+
 export interface RemoteState {
   token: string;
   enteredFromLanding: boolean;
   ready: boolean;
+  bootStatus: BootStatus;
+  bootError: string;
   authError: string;
+  pinRequired: boolean;
+  pinVerified: boolean;
+  pinError: string;
+  pinBusy: boolean;
+  pinLockedUntilMs: number | null;
   online: boolean;
   rpcConnected: boolean;
   sseStatus: SseStatus;
@@ -199,6 +215,8 @@ export interface RemoteState {
   inspectTargetFile: string;
 }
 
+const PIN_ENABLED_HINT_KEY = 'agy_remote_pin_enabled';
+
 function readBoolPref(key: string, fallback: boolean): boolean {
   try {
     const v = window.localStorage?.getItem(key);
@@ -206,6 +224,18 @@ function readBoolPref(key: string, fallback: boolean): boolean {
     if (v === '0') return false;
   } catch {}
   return fallback;
+}
+
+function writeBoolPref(key: string, value: boolean): void {
+  try {
+    window.localStorage?.setItem(key, value ? '1' : '0');
+  } catch {}
+}
+
+function removePref(key: string): void {
+  try {
+    window.localStorage?.removeItem(key);
+  } catch {}
 }
 
 function readJsonPref<T>(key: string, fallback: T): T {
@@ -679,9 +709,11 @@ export class RemoteStoreController {
   private unreadAttentionIds = new Set<string>();
   private initialized = false;
   private pendingUserModelId = '';
+  private pinSessionToken = '';
   private isDraggingOrg = false;
   private pendingOrgRefresh = false;
   private includeArchivedSynced = false;
+  private userTouchedDispatchMode = false;
 
   private t(key: I18nKey, params?: I18nParams): string {
     return createTranslator(this.state.locale)(key, params);
@@ -709,11 +741,19 @@ export class RemoteStoreController {
     );
     const cachedOrchMaster = readJsonPref<OrchestratorMasterKey | null>(ORCH_ACTIVE_MASTER_KEY, null);
 
+    const pinHint = readBoolPref(PIN_ENABLED_HINT_KEY, false);
     this.state = {
       token: urlInit.token,
       enteredFromLanding: urlInit.enteredFromLanding,
       ready: false,
+      bootStatus: urlInit.token ? 'loading' : 'idle',
+      bootError: '',
       authError: '',
+      pinRequired: pinHint,
+      pinVerified: !pinHint,
+      pinError: '',
+      pinBusy: false,
+      pinLockedUntilMs: null,
       online: typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
       rpcConnected: true,
       sseStatus: 'disconnected',
@@ -787,7 +827,9 @@ export class RemoteStoreController {
 
     configureApiClient({
       getToken: () => this.state.token,
-      onConfirmRequired: (hint) => this.requestConfirm(hint)
+      onConfirmRequired: (hint) => this.requestConfirm(hint),
+      getPinSession: () => this.pinSessionToken,
+      onPinRequired: () => this.handlePinRequired()
     });
   }
 
@@ -911,6 +953,20 @@ export class RemoteStoreController {
       onProjectJob: (payload) => this.handleProjectJob(payload)
     });
 
+    getActivePushSubscription()
+      .then((sub) => this.setState({ pushSubscribed: Boolean(sub) }))
+      .catch(() => {});
+
+    if (this.state.token) {
+      const canProceed = await this.checkPinGateBeforeSync();
+      if (!canProceed) return;
+      await this.hydrateCachesAndSync();
+    } else {
+      this.setState({ ready: true, bootStatus: 'ready', bootError: '' });
+    }
+  }
+
+  private async hydrateCachesAndSync(): Promise<void> {
     const [cachedSessions, cachedQueue, cachedDraft] = await Promise.all([
       loadSessionsCache(),
       loadQueue(),
@@ -931,17 +987,86 @@ export class RemoteStoreController {
       events: cachedSnap?.events ?? [],
       queue: cachedQueue,
       composerText: cachedDraft || this.state.composerText,
-      ready: cachedSessions.length > 0
+      ready: cachedSessions.length > 0,
+      bootStatus: cachedSessions.length > 0 ? 'ready' : (this.state.token ? 'loading' : 'idle'),
+      bootError: ''
     });
 
-    getActivePushSubscription()
-      .then((sub) => this.setState({ pushSubscribed: Boolean(sub) }))
-      .catch(() => {});
+    await this.connectAndSync();
+  }
 
-    if (this.state.token) {
-      await this.connectAndSync();
-    } else {
-      this.setState({ ready: true });
+  private handlePinRequired(): void {
+    this.pinSessionToken = '';
+    this.sse?.disconnect();
+    writeBoolPref(PIN_ENABLED_HINT_KEY, true);
+    this.setState({
+      pinRequired: true,
+      pinVerified: false,
+      pinError: '',
+      pinBusy: false,
+      sseStatus: 'disconnected',
+      ready: true,
+      bootStatus: 'idle',
+      bootError: ''
+    });
+  }
+
+  private async checkPinGateBeforeSync(): Promise<boolean> {
+    if (!this.state.token) return false;
+    if (typeof api.getPinStatus !== 'function') {
+      return true;
+    }
+    try {
+      const st = await api.getPinStatus();
+      const pinRequired = Boolean(st?.pinRequired);
+      const pinVerified = pinRequired ? Boolean(st?.pinVerified && this.pinSessionToken) : true;
+      writeBoolPref(PIN_ENABLED_HINT_KEY, pinRequired);
+      if (pinRequired && !pinVerified) {
+        this.pinSessionToken = '';
+        this.sse?.disconnect();
+        this.setState({
+          pinRequired: true,
+          pinVerified: false,
+          pinError: '',
+          pinBusy: false,
+          pinLockedUntilMs: st?.lockedUntilMs ?? null,
+          ready: true,
+          bootStatus: 'idle',
+          bootError: ''
+        });
+        return false;
+      }
+      this.setState({
+        pinRequired,
+        pinVerified: true,
+        pinError: '',
+        pinBusy: false,
+        pinLockedUntilMs: null
+      });
+      return true;
+    } catch (err) {
+      const e = err as ApiError;
+      if (e.status === 401 && e.code !== 'PIN_REQUIRED') {
+        this.setState({
+          authError: this.t('store.authInvalid'),
+          bootStatus: 'error',
+          bootError: '',
+          ready: true
+        });
+        return false;
+      }
+      if (e.code === 'PIN_REQUIRED' || readBoolPref(PIN_ENABLED_HINT_KEY, false)) {
+        this.pinSessionToken = '';
+        this.setState({
+          pinRequired: true,
+          pinVerified: false,
+          ready: true,
+          bootStatus: 'idle',
+          bootError: ''
+        });
+        return false;
+      }
+      return true;
     }
   }
 
@@ -1010,20 +1135,81 @@ export class RemoteStoreController {
   public async submitManualToken(rawToken: string): Promise<void> {
     const clean = rawToken.trim();
     if (!clean) return;
+    this.pinSessionToken = '';
+    this.sse?.setPinSession('');
     saveToken(clean);
-    this.setState({ token: clean, authError: '' });
-    await this.connectAndSync();
+    this.setState({ token: clean, authError: '', pinError: '' });
+    const canProceed = await this.checkPinGateBeforeSync();
+    if (!canProceed) return;
+    await this.hydrateCachesAndSync();
+  }
+
+  public async verifyPin(rawPin: string): Promise<boolean> {
+    const clean = rawPin.trim();
+    if (!clean || this.state.pinBusy) return false;
+    this.setState({ pinBusy: true, pinError: '' });
+    try {
+      const res = await api.verifyPin(clean);
+      const nextSession = String(res?.pinSessionToken || '').trim();
+      this.pinSessionToken = nextSession;
+      this.sse?.setPinSession(nextSession);
+      writeBoolPref(PIN_ENABLED_HINT_KEY, Boolean(res?.pinRequired));
+      this.setState({
+        pinRequired: Boolean(res?.pinRequired),
+        pinVerified: true,
+        pinError: '',
+        pinBusy: false,
+        pinLockedUntilMs: null
+      });
+      await this.hydrateCachesAndSync();
+      return true;
+    } catch (err) {
+      const e = err as ApiError;
+      if (e.status === 401 && e.code === 'UNAUTHORIZED') {
+        this.setState({
+          pinBusy: false,
+          authError: this.t('store.authInvalid'),
+          bootStatus: 'error',
+          bootError: '',
+          ready: true
+        });
+        return false;
+      }
+      let msg = this.t('pin.invalid');
+      if (e.code === 'PIN_RATE_LIMITED' || e.status === 429) {
+        const retryAfterSec = Math.max(1, Number(e.data?.retryAfterSec || 60));
+        msg = this.t('pin.rateLimited', { seconds: retryAfterSec });
+      } else if (typeof e.data?.remainingAttempts === 'number') {
+        msg = this.t('pin.invalidRemaining', { count: e.data.remainingAttempts });
+      } else if (e.message && e.code !== 'INVALID_PIN') {
+        msg = e.message;
+      }
+      this.setState({
+        pinBusy: false,
+        pinError: msg,
+        pinLockedUntilMs: typeof e.data?.lockedUntilMs === 'number' ? e.data.lockedUntilMs : null
+      });
+      return false;
+    }
   }
 
   public logoutToken(): void {
     clearSavedToken();
-    this.sse?.destroy();
+    clearSessionConfirmToken();
+    removePref(PIN_ENABLED_HINT_KEY);
+    this.pinSessionToken = '';
+    this.sse?.disconnect();
     void flushDraftSave().catch(() => {});
     void flushSnapshotSave().catch(() => {});
     this.setState({
       token: '',
       bootstrap: null,
       authError: '',
+      pinRequired: false,
+      pinVerified: true,
+      pinError: '',
+      pinBusy: false,
+      pinLockedUntilMs: null,
       sseStatus: 'disconnected',
       activeSessionId: '',
       activeSession: null,
@@ -1035,9 +1221,18 @@ export class RemoteStoreController {
     });
   }
 
+  public async retryConnect(): Promise<void> {
+    if (!this.state.token) return;
+    await this.connectAndSync();
+  }
+
   public async connectAndSync(): Promise<void> {
     if (!this.state.token) return;
+    if (!this.state.ready) {
+      this.setState({ bootStatus: 'loading', bootError: '' });
+    }
     try {
+      const presetsPromise = api.getPresets().catch(() => null);
       const boot = await api.bootstrap();
       const initialTelemetry: TelemetryPanels =
         boot.telemetry?.panels || boot.panels || this.state.telemetry;
@@ -1107,6 +1302,10 @@ export class RemoteStoreController {
         (boot.notifications?.enablePushNotifications ?? boot.enablePushNotifications) !== false;
       const enableAppBadge =
         (boot.notifications?.enableAppBadge ?? boot.enableAppBadge) !== false;
+      const bootDefaultDispatch: DispatchMode | null =
+        boot.defaultDispatchMode === 'queue' || boot.defaultDispatchMode === 'steer'
+          ? boot.defaultDispatchMode
+          : null;
 
       this.setState({
         bootstrap: { ...boot, models: catalog },
@@ -1120,6 +1319,9 @@ export class RemoteStoreController {
         permissionLevel,
         permissionInfo,
         selectedModelId,
+        ...(!this.userTouchedDispatchMode && bootDefaultDispatch
+          ? { dispatchMode: bootDefaultDispatch }
+          : {}),
         telemetry: initialTelemetry,
         groups: bootGroups,
         projects: bootProjects,
@@ -1135,6 +1337,8 @@ export class RemoteStoreController {
         enablePushNotifications,
         enableAppBadge,
         authError: '',
+        bootStatus: 'ready',
+        bootError: '',
         ready: true
       });
       if (!enableAppBadge) {
@@ -1147,9 +1351,27 @@ export class RemoteStoreController {
         }
       }
 
+      const hasBootSessions = Array.isArray(boot.sessions) && !this.includeArchivedSynced;
       const [sessRes, presetsRes] = await Promise.all([
-        api.listSessions({ limit: 200, includeArchived: this.includeArchivedSynced }),
-        api.getPresets().catch(() => null)
+        hasBootSessions
+          ? Promise.resolve({
+              ok: true,
+              sessions: boot.sessions!,
+              rpcConnected: boot.rpcConnected,
+              pins: boot.pins,
+              groups: boot.groups,
+              projects: boot.projects,
+              collapsedNodes: boot.collapsedNodes,
+              archivedSessions: boot.archivedSessions,
+              archivedCount: boot.archivedCount,
+              revision: boot.revision,
+              groupOrder: boot.groupOrder,
+              projectOrder: boot.projectOrder,
+              sessionOrder: boot.sessionOrder,
+              defaultSessionPath: boot.defaultSessionPath
+            })
+          : api.listSessions({ limit: 200, includeArchived: this.includeArchivedSynced }),
+        presetsPromise
       ]);
 
       const rawSessions = Array.isArray(sessRes.sessions) ? sessRes.sessions : [];
@@ -1278,7 +1500,12 @@ export class RemoteStoreController {
         this.syncSessionQueue(targetId);
       }
 
-      this.sse?.connect(this.state.token, targetId || '', this.state.apiBaseOrigin);
+      this.sse?.connect(
+        this.state.token,
+        targetId || '',
+        this.state.apiBaseOrigin,
+        this.pinSessionToken
+      );
       this.refreshDiffBadge();
       if (!initialTelemetry?.context) {
         api
@@ -1289,14 +1516,24 @@ export class RemoteStoreController {
           .catch(() => {});
       }
     } catch (err) {
-      const e = err as { status?: number; message?: string };
-      if (e.status === 401 || e.status === 403) {
-        this.setState({ authError: this.t('store.authInvalid'), ready: true });
+      const e = err as { status?: number; code?: string; message?: string };
+      if (e.status === 401 && e.code === 'PIN_REQUIRED') {
+        this.handlePinRequired();
+      } else if (e.status === 401 || e.status === 403) {
+        this.setState({ authError: this.t('store.authInvalid'), bootStatus: 'error', bootError: '', ready: true });
       } else {
-        this.setState({ ready: true });
+        const isTimeout = e.code === 'REQUEST_TIMEOUT' || e.status === 408;
+        const errMsg = isTimeout
+          ? this.t('app.bootTimeout')
+          : (e.message || this.t('store.networkUnreachable'));
+        this.setState({
+          ready: true,
+          bootStatus: isTimeout ? 'timeout' : 'error',
+          bootError: errMsg
+        });
         this.showToast(
           this.t('store.connectFailed', {
-            msg: e.message || this.t('store.networkUnreachable')
+            msg: errMsg
           })
         );
       }
@@ -2450,6 +2687,7 @@ export class RemoteStoreController {
       if (res.cascadeId) {
         await this.selectSession(res.cascadeId);
       }
+      this.setState({ leftOpen: false });
     } catch (err) {
       this.showToast(this.t('store.newSessionFailed', { msg: (err as Error).message }));
     }
@@ -3014,6 +3252,7 @@ export class RemoteStoreController {
   }
 
   public setDispatchMode(dispatchMode: DispatchMode): void {
+    this.userTouchedDispatchMode = true;
     this.setState({ dispatchMode });
   }
 
@@ -3043,8 +3282,7 @@ export class RemoteStoreController {
 
     const mode = this.state.chatMode;
     const modelId = this.state.selectedModelId || undefined;
-    // Default while running is 'queue'; switching to 'steer' happens on the queued item after sending.
-    const dispatchMode: DispatchMode = overrideDispatch || 'queue';
+    const dispatchMode: DispatchMode = overrideDispatch || this.state.dispatchMode || 'queue';
     const payloadImages = images.map((i) => ({ dataUrl: i.dataUrl, mime: i.mime }));
 
     if (!this.state.online) {
@@ -3072,6 +3310,10 @@ export class RemoteStoreController {
       return;
     }
 
+    const willQueue =
+      dispatchMode === 'queue' &&
+      (this.isSessionRunning() ||
+        this.state.queue.some((q) => q.sessionId === sessionId && q.status !== 'failed'));
     const nextOptId = ++this.optimisticSeq;
     const clientTempId = `opt_${Date.now()}_${nextOptId}`;
     const optimisticEvent: SessionEvent<OptimisticUserPayload> = {
@@ -3090,7 +3332,7 @@ export class RemoteStoreController {
     try {
       this.pendingUserModelId = '';
       const optimisticEvents =
-        this.state.activeSessionId === sessionId
+        !willQueue && this.state.activeSessionId === sessionId
           ? [...this.state.events, optimisticEvent].sort(compareSessionEvents)
           : this.state.events;
       this.setState({
@@ -3601,9 +3843,16 @@ export class RemoteStoreController {
     try {
       const boot = await api.bootstrap();
       const nextTelemetry = boot.telemetry?.panels || boot.panels || this.state.telemetry;
+      const bootDefaultDispatch: DispatchMode | null =
+        boot.defaultDispatchMode === 'queue' || boot.defaultDispatchMode === 'steer'
+          ? boot.defaultDispatchMode
+          : null;
       this.setState({
         bootstrap: { ...boot, models: this.state.models.length > 0 ? this.state.models : normalizeModelCatalog(boot.models, boot.modelGroups) },
         channel: boot.channel || entry.key,
+        ...(!this.userTouchedDispatchMode && bootDefaultDispatch
+          ? { dispatchMode: bootDefaultDispatch }
+          : {}),
         telemetry: nextTelemetry,
         runningTasksCount: Number(boot.runningTasksCount ?? this.state.runningTasksCount ?? 0),
         rpcConnected: boot.rpcConnected !== false

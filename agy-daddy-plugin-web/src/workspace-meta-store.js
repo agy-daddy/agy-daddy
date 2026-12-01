@@ -32,8 +32,10 @@ const CONVERSATION_PROJECTS_SQL = [
   'WHERE workspace_uris IS NOT NULL AND TRIM(workspace_uris) != \'\'',
   'GROUP BY workspace_uris, project_id'
 ].join(' ');
+const CONVERSATION_PARENTS_SQL = 'SELECT conversation_id, parent_id FROM conversation_parents';
 const VSCDB_SIDEBAR_SQL = "SELECT value FROM ItemTable WHERE key = 'antigravityUnifiedStateSync.sidebarWorkspaces'";
-const INTERNAL_SOURCE_RE = /SUBAGENT|INTERNAL|SWARM/i;
+const INTERNAL_SOURCE_RE = /SUBAGENT|INTERNAL|SWARM|SIDE_QUESTION/i;
+const SIDE_CHANNEL_TRAJECTORY_TYPE_RE = /SIDE_QUESTION/i;
 const RUNNING_STATUS_RE = /RUNNING|GENERATING/i;
 const INTERNAL_TEMP_PREFIX_PATTERN = '(?:magpie-agy-bridge-|agy-model-probe-|agy-probe-|antigravity-probe-|route-score-|omb-claude-background-)';
 const TEMP_BRIDGE_RE = new RegExp(`(?:^|/)(?:(?:private/)?var/folders/[^/]+/[^/]+/T/|(?:private/)?tmp/)${INTERNAL_TEMP_PREFIX_PATTERN}|(?:^|/)${INTERNAL_TEMP_PREFIX_PATTERN}`, 'i');
@@ -505,6 +507,10 @@ function readConversationRowsFromDb(dbPath) {
   return runReadOnlySqliteQuery(dbPath, CONVERSATION_SUMMARIES_SQL);
 }
 
+function readConversationParentRowsFromDb(dbPath) {
+  return runReadOnlySqliteQuery(dbPath, CONVERSATION_PARENTS_SQL);
+}
+
 function parseAllWorkspaceUrisFromDb(rawUris) {
   if (typeof rawUris !== 'string') return [];
   const trimmed = rawUris.trim();
@@ -621,7 +627,8 @@ function createWorkspaceMetaStore({
 
   const dbCache = {
     cachedAt: null,
-    byId: new Map()
+    byId: new Map(),
+    parentsById: new Map()
   };
   const appSyncCache = {
     cachedAt: null,
@@ -915,8 +922,17 @@ function createWorkspaceMetaStore({
       }
       byId.set(row.conversation_id.trim(), row);
     }
+    const parentRows = readConversationParentRowsFromDb(resolvedConversationDbPath);
+    const parentsById = new Map();
+    for (const row of parentRows) {
+      if (!isPlainObject(row)) continue;
+      const cid = typeof row.conversation_id === 'string' ? row.conversation_id.trim() : '';
+      const pid = typeof row.parent_id === 'string' ? row.parent_id.trim() : '';
+      if (cid && pid) parentsById.set(cid, pid);
+    }
     dbCache.cachedAt = nowMs;
     dbCache.byId = byId;
+    dbCache.parentsById = parentsById;
     return byId;
   }
 
@@ -1208,6 +1224,17 @@ function createWorkspaceMetaStore({
     const implicitByKey = new Map();
     const implicitList = [];
     const pinnedProjectsSet = new Set(org.pins?.projects || []);
+    const archivedProjectsMap = isPlainObject(org.archivedProjects) ? org.archivedProjects : {};
+    const getArchiveEntryForProject = (p) => {
+      if (!p) return null;
+      if (archivedProjectsMap[p.id]) return archivedProjectsMap[p.id];
+      if (Array.isArray(p.aliases)) {
+        for (const al of p.aliases) {
+          if (archivedProjectsMap[al]) return archivedProjectsMap[al];
+        }
+      }
+      return null;
+    };
 
     const rawSessions = Array.isArray(discoveredSessions) ? discoveredSessions : [];
     const sessions = rawSessions.length > 0
@@ -1231,33 +1258,48 @@ function createWorkspaceMetaStore({
       }
     }
 
-    const registered = (org.projects || []).map((p) => ({
-      ...p,
-      groupId: org.projectGroupMap?.[p.id] ?? p.groupId ?? null,
-      pinned: pinnedProjectsSet.has(p.id),
-      implicit: false,
-      sessionCount: countsByProjectId.get(p.id) || 0
-    }));
+    const registered = (org.projects || []).map((p) => {
+      const archEntry = getArchiveEntryForProject(p);
+      return {
+        ...p,
+        groupId: org.projectGroupMap?.[p.id] ?? p.groupId ?? null,
+        pinned: pinnedProjectsSet.has(p.id),
+        archived: Boolean(archEntry),
+        ...(archEntry?.archivedAt ? { archivedAt: archEntry.archivedAt } : {}),
+        implicit: false,
+        sessionCount: countsByProjectId.get(p.id) || 0
+      };
+    });
 
-    const appSynced = appSyncedLookup.list.map((p) => ({
-      id: p.id,
-      name: p.name,
-      rootPath: p.rootPath,
-      groupId: org.projectGroupMap?.[p.id] ?? null,
-      pinned: pinnedProjectsSet.has(p.id),
-      implicit: false,
-      syncedFromApp: true,
-      source: 'app',
-      sessionCount: Math.max(countsByProjectId.get(p.id) || 0, p.dbSessionCount || 0),
-      ...(p.lastModifiedTime ? { lastModifiedTime: p.lastModifiedTime } : {})
-    }));
+    const appSynced = appSyncedLookup.list.map((p) => {
+      const archEntry = getArchiveEntryForProject(p);
+      return {
+        id: p.id,
+        name: p.name,
+        rootPath: p.rootPath,
+        groupId: org.projectGroupMap?.[p.id] ?? null,
+        pinned: pinnedProjectsSet.has(p.id),
+        archived: Boolean(archEntry),
+        ...(archEntry?.archivedAt ? { archivedAt: archEntry.archivedAt } : {}),
+        implicit: false,
+        syncedFromApp: true,
+        source: 'app',
+        sessionCount: Math.max(countsByProjectId.get(p.id) || 0, p.dbSessionCount || 0),
+        ...(p.lastModifiedTime ? { lastModifiedTime: p.lastModifiedTime } : {})
+      };
+    });
 
-    const implicit = implicitList.map((p) => ({
-      ...p,
-      groupId: org.projectGroupMap?.[p.id] ?? p.groupId ?? null,
-      pinned: pinnedProjectsSet.has(p.id),
-      sessionCount: countsByProjectId.get(p.id) || 0
-    }));
+    const implicit = implicitList.map((p) => {
+      const archEntry = getArchiveEntryForProject(p);
+      return {
+        ...p,
+        groupId: org.projectGroupMap?.[p.id] ?? p.groupId ?? null,
+        pinned: pinnedProjectsSet.has(p.id),
+        archived: Boolean(archEntry),
+        ...(archEntry?.archivedAt ? { archivedAt: archEntry.archivedAt } : {}),
+        sessionCount: countsByProjectId.get(p.id) || 0
+      };
+    });
 
     const combinedProjects = [...registered, ...appSynced, ...implicit];
     const collapsedProjectsMap = org.collapsedNodes?.projects || {};
@@ -1291,6 +1333,8 @@ function createWorkspaceMetaStore({
       sessionOrder: org.sessionOrder,
       worktreeTombstones: org.worktreeTombstones || {},
       archivedCount: Object.keys(org.archivedSessions || {}).length,
+      archivedProjects: archivedProjectsMap,
+      archivedProjectCount: Object.keys(archivedProjectsMap).length,
       defaultSessionPath: getDefaultSessionPath(org)
     };
   }
@@ -1466,6 +1510,37 @@ function createWorkspaceMetaStore({
       return { ok: false, statusCode: 400, error: 'INVALID_PATCH' };
     }
 
+    const hasArchivedChange = Object.prototype.hasOwnProperty.call(patch, 'archived')
+      && typeof patch.archived === 'boolean';
+    const hasOtherPatchFields = ['name', 'icon', 'groupId', 'pinned'].some(
+      (k) => Object.prototype.hasOwnProperty.call(patch, k)
+    );
+    if (hasArchivedChange && !hasOtherPatchFields && typeof orgBridge.mutateProject === 'function') {
+      const archOutcome = orgBridge.mutateProject({
+        action: patch.archived ? 'archive' : 'unarchive',
+        id: cleanId,
+        archived: Boolean(patch.archived),
+        ...(typeof patch.rootPath === 'string' && patch.rootPath.trim() ? { rootPath: patch.rootPath.trim() } : {}),
+        ...(typeof patch.workspaceUri === 'string' && patch.workspaceUri.trim() ? { workspaceUri: patch.workspaceUri.trim() } : {})
+      });
+      if (!archOutcome || archOutcome.ok === false) {
+        return archOutcome;
+      }
+      persist();
+      const listed = listProjectsAndGroups();
+      return {
+        ok: true,
+        project: archOutcome.project,
+        projects: listed.projects,
+        groups: listed.groups,
+        pins: listed.pins,
+        revision: listed.revision,
+        archivedProjects: listed.archivedProjects,
+        archivedProjectCount: listed.archivedProjectCount,
+        defaultSessionPath: listed.defaultSessionPath
+      };
+    }
+
     const outcome = orgBridge.mutateOrgAtomically((org) => {
       const lookup = buildRegisteredLookup(org);
       let existing = lookup.byId.get(cleanId) || null;
@@ -1557,6 +1632,34 @@ function createWorkspaceMetaStore({
           delete org.pinTimestamps.projects[targetProj.id];
         }
       }
+      if (hasArchivedChange) {
+        if (!isPlainObject(org.archivedProjects)) org.archivedProjects = {};
+        if (patch.archived) {
+          const prevGid = targetProj.groupId || org.projectGroupMap[targetProj.id] || null;
+          org.archivedProjects[targetProj.id] = {
+            archivedAt: new Date().toISOString(),
+            previousGroupId: prevGid
+          };
+          org.pins.projects = org.pins.projects.filter((pid) => pid !== targetProj.id);
+          delete org.pinTimestamps.projects[targetProj.id];
+          delete org.projectGroupMap[targetProj.id];
+          targetProj.groupId = null;
+          for (const g of org.groups) {
+            g.projectIds = g.projectIds.filter((pid) => pid !== targetProj.id);
+          }
+        } else {
+          const prevEntry = org.archivedProjects[targetProj.id] || null;
+          delete org.archivedProjects[targetProj.id];
+          if (!hasGroupChange && prevEntry?.previousGroupId && org.groups.some((g) => g.id === prevEntry.previousGroupId)) {
+            targetProj.groupId = prevEntry.previousGroupId;
+            org.projectGroupMap[targetProj.id] = prevEntry.previousGroupId;
+            for (const g of org.groups) {
+              g.projectIds = g.projectIds.filter((pid) => pid !== targetProj.id);
+              if (g.id === prevEntry.previousGroupId) g.projectIds.push(targetProj.id);
+            }
+          }
+        }
+      }
       targetProj.updatedAt = new Date().toISOString();
       knownImplicitProjectsById.delete(cleanId);
 
@@ -1564,7 +1667,7 @@ function createWorkspaceMetaStore({
         ...targetProj,
         implicit: false,
         pinned: org.pins.projects.includes(targetProj.id),
-        archived: Object.prototype.hasOwnProperty.call(patch, 'archived') ? Boolean(patch.archived) : false
+        archived: Boolean(org.archivedProjects?.[targetProj.id])
       };
 
       return {
@@ -2068,15 +2171,22 @@ function createWorkspaceMetaStore({
 
       const parentConversationId = pickNonEmptyString(
         session.parentConversationId,
-        dbRow?.parent_conversation_id
+        dbRow?.parent_conversation_id,
+        cid ? dbCache.parentsById.get(cid) : null
       );
       const nestingDepth = Number.isFinite(Number(session.nestingDepth))
         ? Number(session.nestingDepth)
-        : (Number.isFinite(Number(dbRow?.nesting_depth)) ? Number(dbRow.nesting_depth) : 0);
+        : (Number.isFinite(Number(dbRow?.nesting_depth)) ? Number(dbRow.nesting_depth) : (parentConversationId ? 1 : 0));
       const agentName = pickNonEmptyString(session.agentName, dbRow?.agent_name);
+      const trajectoryType = pickNonEmptyString(session.trajectoryType) || '';
+      const isSideQuestion = Boolean(
+        session.isSideQuestion
+        || (trajectoryType && SIDE_CHANNEL_TRAJECTORY_TYPE_RE.test(trajectoryType))
+      );
 
       const isSubagent = Boolean(
         session.isSubagent
+        || isSideQuestion
         || parentConversationId
         || nestingDepth > 0
         || agentName
@@ -2151,11 +2261,13 @@ function createWorkspaceMetaStore({
           prevComp && (prevComp.wasRunning || RUNNING_STATUS_RE.test(String(prevComp.lastStatus || '')))
         );
 
+        const prevCompletedMs = toTimestampMs(prevComp?.lastCompletedAt);
+        const rpcCompletedMs = toTimestampMs(session.lastCompletedTime);
+
         if (prevWasRunning && !isRunning) {
-          const rpcCompletedMs = toTimestampMs(session.lastCompletedTime);
-          const lastCompletedAt = rpcCompletedMs > 0
+          const lastCompletedAt = (rpcCompletedMs > 0 && rpcCompletedMs > prevCompletedMs)
             ? new Date(rpcCompletedMs).toISOString()
-            : new Date().toISOString();
+            : (lastModifiedTime || (rpcCompletedMs > 0 ? new Date(rpcCompletedMs).toISOString() : new Date().toISOString()));
           state.sessionCompletionTimes[cid] = {
             lastCompletedAt,
             lastCompletedStepCount: stepCount,
@@ -2173,17 +2285,38 @@ function createWorkspaceMetaStore({
             };
             completionChanged = true;
           }
-        } else if (session.lastCompletedTime) {
-          const rpcCompletedMs = toTimestampMs(session.lastCompletedTime);
-          if (rpcCompletedMs > 0 && rpcCompletedMs > toTimestampMs(prevComp?.lastCompletedAt)) {
+        } else if (rpcCompletedMs > 0 && rpcCompletedMs > prevCompletedMs) {
+          state.sessionCompletionTimes[cid] = {
+            lastCompletedAt: new Date(rpcCompletedMs).toISOString(),
+            lastCompletedStepCount: Math.max(prevComp?.lastCompletedStepCount || 0, stepCount),
+            lastStatus: status,
+            wasRunning: false
+          };
+          completionChanged = true;
+        } else if (!prevComp) {
+          const baselineCompletedAt = (rpcCompletedMs > 0 ? new Date(rpcCompletedMs).toISOString() : null)
+            || (stepCount > 0 ? lastModifiedTime : null)
+            || null;
+          if (baselineCompletedAt) {
             state.sessionCompletionTimes[cid] = {
-              lastCompletedAt: new Date(rpcCompletedMs).toISOString(),
-              lastCompletedStepCount: Math.max(prevComp?.lastCompletedStepCount || 0, stepCount),
+              lastCompletedAt: baselineCompletedAt,
+              lastCompletedStepCount: stepCount,
               lastStatus: status,
               wasRunning: false
             };
             completionChanged = true;
           }
+        } else if (stepCount > (prevComp.lastCompletedStepCount || 0)) {
+          const lastCompletedAt = (rpcCompletedMs > 0 && rpcCompletedMs > prevCompletedMs)
+            ? new Date(rpcCompletedMs).toISOString()
+            : (lastModifiedTime || prevComp.lastCompletedAt || new Date().toISOString());
+          state.sessionCompletionTimes[cid] = {
+            lastCompletedAt,
+            lastCompletedStepCount: stepCount,
+            lastStatus: status,
+            wasRunning: false
+          };
+          completionChanged = true;
         }
       }
 
@@ -2249,7 +2382,12 @@ function createWorkspaceMetaStore({
         isUserCreated,
         isInternalSession,
         unread,
-        lastCompletedAt: compEntry?.lastCompletedAt || session.lastCompletedTime || null,
+        lastCompletedTime: isRunning
+          ? (compEntry?.lastCompletedAt || null)
+          : (compEntry?.lastCompletedAt || session.lastCompletedTime || null),
+        lastCompletedAt: isRunning
+          ? (compEntry?.lastCompletedAt || null)
+          : (compEntry?.lastCompletedAt || session.lastCompletedTime || null),
         pinned,
         pinnedAt,
         archived,

@@ -21,4 +21,12 @@ if (rootEl) {
       </ThemeProvider>
     </StrictMode>,
   );
+  const splash = document.getElementById('agy-web-boot-splash');
+  if (splash) {
+    splash.classList.add('agy-web-boot-leaving');
+    window.setTimeout(() => {
+      splash.remove();
+      document.getElementById('agy-web-boot-style')?.remove();
+    }, 200);
+  }
 }

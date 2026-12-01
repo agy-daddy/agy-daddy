@@ -38,10 +38,6 @@ function getCurrentProtocol(): string {
   return typeof window !== 'undefined' ? window.location.protocol : 'http:';
 }
 
-function getCurrentHost(): string {
-  return typeof window !== 'undefined' && window.location.host ? window.location.host : 'localhost';
-}
-
 export function ChannelSwitcherPopover({
   status,
   activeSessionId,
@@ -296,12 +292,7 @@ export function ChannelSwitcherPopover({
       <div className={styles.header}>
         <div className={styles.titleBlock}>
           <h3 className={styles.title}>{t('channelSwitcher.title')}</h3>
-          <span className={styles.subtitle}>
-            {t('channelSwitcher.currentHost', {
-              channel: currentChannelLabel,
-              host: getCurrentHost(),
-            })}
-          </span>
+          <span className={styles.subtitle}>{currentChannelLabel}</span>
         </div>
         <div className={styles.headerActions}>
           <button
@@ -385,9 +376,6 @@ export function ChannelSwitcherPopover({
 
                   <div className={styles.rowBottom}>
                     <div className={styles.hostMeta}>
-                      <span className={styles.displayHost} title={ep.displayHost}>
-                        {ep.displayHost}
-                      </span>
                       {ep.key === 'loopback' && currentChannel !== 'loopback' && (
                         <span className={styles.localOnlyHint}>
                           {t('channelSwitcher.loopbackLocalOnly')}

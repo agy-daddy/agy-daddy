@@ -756,6 +756,89 @@ function createWorkspaceService({
     };
   }
 
+  function mkdir({ root, path: relPath } = {}) {
+    if (typeof relPath !== 'string' || !relPath.trim()) {
+      return { ok: false, statusCode: 400, error: 'INVALID_PATH' };
+    }
+    const resolved = resolveRootAndTarget({ root, relPath: relPath.trim(), mustExist: false, forWrite: true });
+    if (!resolved.ok) return resolved;
+    if (resolved.exists && resolved.lstat && !resolved.lstat.isDirectory()) {
+      return { ok: false, statusCode: 409, error: 'PATH_EXISTS_AS_FILE' };
+    }
+    try {
+      fs.mkdirSync(resolved.realTarget, { recursive: true });
+      const realCreated = resolveRealPath(resolved.realTarget);
+      if (!isInsideDir(realCreated, resolved.realRoot)) {
+        return outsideError();
+      }
+      return {
+        ok: true,
+        path: toPosixRel(resolved.realRoot, realCreated)
+      };
+    } catch (err) {
+      return { ok: false, statusCode: 500, error: err && err.message ? err.message : 'MKDIR_FAILED' };
+    }
+  }
+
+  function renamePath({ root, fromPath, toPath } = {}) {
+    if (typeof fromPath !== 'string' || !fromPath.trim() || typeof toPath !== 'string' || !toPath.trim()) {
+      return { ok: false, statusCode: 400, error: 'INVALID_PATH' };
+    }
+    const fromResolved = resolveRootAndTarget({ root, relPath: fromPath.trim(), mustExist: true, forWrite: true });
+    if (!fromResolved.ok) return fromResolved;
+    if (fromResolved.realTarget === fromResolved.realRoot) {
+      return { ok: false, statusCode: 400, error: 'CANNOT_RENAME_ROOT' };
+    }
+    const toResolved = resolveRootAndTarget({ root, relPath: toPath.trim(), mustExist: false, forWrite: true });
+    if (!toResolved.ok) return toResolved;
+    if (toResolved.exists) {
+      return { ok: false, statusCode: 409, error: 'TARGET_ALREADY_EXISTS' };
+    }
+    try {
+      const parentDir = path.dirname(toResolved.realTarget);
+      fs.mkdirSync(parentDir, { recursive: true });
+      const realParent = resolveRealPath(parentDir);
+      if (!isInsideDir(realParent, toResolved.realRoot)) {
+        return outsideError();
+      }
+      const finalDest = path.join(realParent, path.basename(toResolved.realTarget));
+      fs.renameSync(fromResolved.realTarget, finalDest);
+      return {
+        ok: true,
+        fromPath: toPosixRel(fromResolved.realRoot, fromResolved.realTarget),
+        toPath: toPosixRel(toResolved.realRoot, finalDest)
+      };
+    } catch (err) {
+      return { ok: false, statusCode: 500, error: err && err.message ? err.message : 'RENAME_FAILED' };
+    }
+  }
+
+  function deletePath({ root, path: relPath, recursive = false } = {}) {
+    if (typeof relPath !== 'string' || !relPath.trim()) {
+      return { ok: false, statusCode: 400, error: 'INVALID_PATH' };
+    }
+    const resolved = resolveRootAndTarget({ root, relPath: relPath.trim(), mustExist: true, forWrite: true });
+    if (!resolved.ok) return resolved;
+    if (resolved.realTarget === resolved.realRoot) {
+      return { ok: false, statusCode: 400, error: 'CANNOT_DELETE_ROOT' };
+    }
+    try {
+      const isDir = Boolean(resolved.lstat && resolved.lstat.isDirectory());
+      if (isDir) {
+        fs.rmSync(resolved.realTarget, { recursive: Boolean(recursive), force: false });
+      } else {
+        fs.unlinkSync(resolved.realTarget);
+      }
+      return {
+        ok: true,
+        path: toPosixRel(resolved.realRoot, resolved.realTarget),
+        type: isDir ? 'directory' : 'file'
+      };
+    } catch (err) {
+      return { ok: false, statusCode: 500, error: err && err.message ? err.message : 'DELETE_FAILED' };
+    }
+  }
+
   async function getGitDiff({ root, path: relPath } = {}) {
     if (relPath !== undefined && relPath !== null && relPath !== '') {
       const argCheck = validateSafeGitArg(relPath, 'INVALID_PATH');
@@ -1387,6 +1470,9 @@ function createWorkspaceService({
     listTree,
     readFile,
     writeFile,
+    mkdir,
+    renamePath,
+    deletePath,
     getGitDiff,
     listWorktrees,
     gitStage,

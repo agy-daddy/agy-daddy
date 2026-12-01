@@ -295,8 +295,8 @@ describe('TopbarCapsules popovers & MobileQrPopover', () => {
     expect(qrCard.querySelector('path')).toBeInTheDocument();
     expect(qrCard.querySelector('script')).toBeNull();
 
-    const urlInput = screen.getByTestId('mobile-qr-url-input') as HTMLInputElement;
-    expect(urlInput.value).toBe('https://demo.trycloudflare.com/?token=abc');
+    expect(screen.queryByTestId('mobile-qr-url-input')).not.toBeInTheDocument();
+    expect(popover.textContent || '').not.toContain('https://demo.trycloudflare.com/?token=abc');
 
     const copyBtn = screen.getByTestId('mobile-qr-copy-btn');
     await user.click(copyBtn);
@@ -410,5 +410,26 @@ describe('TopbarCapsules popovers & MobileQrPopover', () => {
     });
 
     expect(screen.getByTestId('topbar-tasks-badge')).toHaveTextContent('3');
+  });
+
+  it('localizes Usage, Quota, and Context capsule labels and tooltips in zh-CN', () => {
+    render(
+      <I18nProvider defaultLocale="zh-CN">
+        <ThemeProvider>
+          <TopbarCapsules panels={FULL_PANELS} contextDisplayLocation="topbar" />
+        </ThemeProvider>
+      </I18nProvider>,
+    );
+
+    const contextBtn = screen.getByText('上下文').closest('button')!;
+    const usageBtn = screen.getByText('用量').closest('button')!;
+    const quotaBtn = screen.getByText('配额').closest('button')!;
+
+    expect(contextBtn).toBeInTheDocument();
+    expect(usageBtn).toBeInTheDocument();
+    expect(quotaBtn).toBeInTheDocument();
+    expect(contextBtn.title).toContain('上下文');
+    expect(usageBtn.title).toContain('用量');
+    expect(quotaBtn.title).toContain('配额');
   });
 });

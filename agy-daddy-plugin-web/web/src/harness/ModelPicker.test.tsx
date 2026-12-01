@@ -220,7 +220,7 @@ describe('ModelPicker', () => {
     );
 
     const trigger = screen.getByTestId('model-picker-trigger');
-    expect(trigger).toHaveTextContent('Gemini 4 Neon · Medium');
+    expect(trigger).toHaveTextContent('Gemini 4 Neon (Medium)');
     expect(trigger.textContent).not.toContain('MODEL_PLACEHOLDER');
 
     fireEvent.click(trigger);
@@ -393,7 +393,7 @@ describe('ModelPicker', () => {
     );
 
     expect(screen.getByTestId('model-picker-trigger')).toHaveTextContent(
-      'Orchestrator · Gemini 4 Neon Extra High',
+      '编排 Gemini 4 Neon Extra High',
     );
 
     fireEvent.click(screen.getByTestId('model-picker-trigger'));
@@ -439,7 +439,7 @@ describe('ModelPicker', () => {
     );
 
     expect(screen.getByTestId('model-picker-trigger')).toHaveTextContent(
-      'Orchestrator · Gemini 4 Neon Medium',
+      '编排 Gemini 4 Neon Medium',
     );
     fireEvent.click(screen.getByTestId('model-picker-trigger'));
     // Reopening always starts at Level 0
@@ -504,5 +504,25 @@ describe('ModelPicker', () => {
     fireEvent.click(screen.getByTestId('orch-thinking-level-low'));
     expect(onSelectThinkingLevel).toHaveBeenCalledWith('low');
     expect(onSelectModel).toHaveBeenCalledWith('MODEL_PLACEHOLDER_M537');
+  });
+
+  it('uses compact orchestrator SVG icon in non-Chinese locale while keeping accessible Orchestrator label', () => {
+    render(
+      <I18nProvider defaultLocale="en">
+        <ThemeProvider>
+          <ModelPicker
+            models={SAMPLE_MODELS}
+            tree={SAMPLE_TREE}
+            selectedModelId="MODEL_PLACEHOLDER_M667"
+            onSelectModel={vi.fn()}
+          />
+        </ThemeProvider>
+      </I18nProvider>,
+    );
+
+    const trigger = screen.getByTestId('model-picker-trigger');
+    expect(screen.getByTestId('model-orchestrator-icon')).toBeInTheDocument();
+    expect(trigger.textContent).not.toContain('Orchestrator');
+    expect(trigger.getAttribute('title')).toContain('Orchestrator');
   });
 });

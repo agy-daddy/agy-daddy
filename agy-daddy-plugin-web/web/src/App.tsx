@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, apiClient, type WriteConfirmChallenge } from './api/client';
-import { RightDock, type RightDockTab } from './dock';
+import type { RightDockTab } from './dock/RightDock';
 import {
   ChatNavDock,
   collectSessionEditedFiles,
@@ -13,15 +13,13 @@ import {
 } from './harness';
 import { resolveNextActiveSessionId } from './harness/useSidebarDragSort';
 import {
-  HostAdminModal,
   TopbarCapsules,
-  WriteConfirmModal,
   type ConnectionStatus,
   type HostAdminTab,
-} from './host-admin';
+} from './host-admin/TopbarCapsules';
+import { WriteConfirmModal } from './host-admin/WriteConfirmModal';
 import { formatSessionTitle, useI18n, type TranslateFn } from './i18n';
 import { ThreeColumnShell } from './layout/ThreeColumnShell';
-import { WebPetOverlay } from './pet/WebPetOverlay';
 import {
   createNotificationManager,
   getNotificationPermission,
@@ -35,11 +33,13 @@ import type {
   BackgroundTaskStatus,
   BackgroundTasksListResponse,
   CollapsedNodesState,
+  ComposerAttachment,
   ComposerStateResponse,
   ContextDisplayLocation,
   CreateProjectRequest,
   CreateSessionRequest,
   CreateSessionResponse,
+  DispatchMode,
   GitWorktreeMutationRequest,
   GitWorktreesResponse,
   HealthInfo,
@@ -52,6 +52,7 @@ import type {
   PetStateResponse,
   ProjectGroup,
   ProjectItem,
+  QueuedMessage,
   RemoteProvisionJob,
   RemoteStatusResponse,
   SessionDetail,
@@ -69,6 +70,15 @@ import type {
 import styles from './App.module.css';
 
 const LazyNewProjectModal = lazy(() => import('./harness/NewProjectModal'));
+const LazyRightDock = lazy(() =>
+  import('./dock/RightDock').then((m) => ({ default: m.RightDock })),
+);
+const LazyHostAdminModal = lazy(() =>
+  import('./host-admin/HostAdminModal').then((m) => ({ default: m.HostAdminModal })),
+);
+const LazyWebPetOverlay = lazy(() =>
+  import('./pet/WebPetOverlay').then((m) => ({ default: m.WebPetOverlay })),
+);
 
 function isUnauthorizedError(err: unknown): boolean {
   if (err instanceof ApiError) {
@@ -270,6 +280,57 @@ function resolveModelDisplayLabel(
   return matchingModel?.label || selectedModelId;
 }
 
+function sanitizeContextSlotForSession(
+  slot: TopbarPanels['context'] | undefined,
+  targetCascadeId: string | null,
+): TopbarPanels['context'] {
+  if (!slot || !slot.available) {
+    return slot || { available: false };
+  }
+  const data =
+    slot.data && typeof slot.data === 'object' ? (slot.data as Record<string, unknown>) : null;
+  const dataCid =
+    typeof data?.cascadeId === 'string' && data.cascadeId.trim() ? data.cascadeId.trim() : null;
+  const hasExplicitNullCid = Boolean(data && 'cascadeId' in data && data.cascadeId === null);
+  const isMismatched = targetCascadeId
+    ? Boolean(
+        (dataCid && dataCid !== targetCascadeId) ||
+          data?.hasSession === false ||
+          hasExplicitNullCid,
+      )
+    : Boolean(
+        dataCid ||
+          data?.hasSession === true ||
+          (typeof data?.used === 'number' && data.used > 0),
+      );
+  if (!isMismatched) {
+    return slot;
+  }
+  return {
+    ...slot,
+    data: {
+      ok: true,
+      hasSession: Boolean(targetCascadeId),
+      cascadeId: targetCascadeId,
+      status: 'idle',
+      used: null,
+      budget: null,
+      percent: null,
+      remainPercent: null,
+      cacheHitRate: null,
+      speed: null,
+      cacheCliffRisk: 'none',
+      cacheDropDetected: false,
+      stepsCount: 0,
+      alerts: [],
+      ...(data?.displayLocation !== undefined ? { displayLocation: data.displayLocation } : {}),
+      ...(data?.showSpeed !== undefined ? { showSpeed: data.showSpeed } : {}),
+      ...(data?.showCost !== undefined ? { showCost: data.showCost } : {}),
+      ...(data?.compactPolicy !== undefined ? { compactPolicy: data.compactPolicy } : {}),
+    },
+  };
+}
+
 function extractContextUsagePct(panels: TopbarPanels | null): number | null {
   const data = panels?.context?.data;
   if (!data) return null;
@@ -288,6 +349,21 @@ function extractContextUsagePct(panels: TopbarPanels | null): number | null {
 function isRunningStatus(status: SessionRunStatus | null | undefined): boolean {
   const upper = String(status || '').toUpperCase();
   return upper.includes('RUNNING') || upper.includes('GENERATING');
+}
+
+const UUID_TITLE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function hasRealSessionTitle(session: SessionSummary | null | undefined): boolean {
+  if (!session) return false;
+  if (session.hasTitle === true) {
+    const t = String(session.title || '').trim();
+    if (t && t !== session.cascadeId && !UUID_TITLE_RE.test(t)) return true;
+  }
+  const rawTitle = String(session.title || '').trim();
+  if (rawTitle && rawTitle !== session.cascadeId && !UUID_TITLE_RE.test(rawTitle)) return true;
+  const rawSummary = String(session.summary || '').trim();
+  if (rawSummary && rawSummary !== session.cascadeId && !UUID_TITLE_RE.test(rawSummary)) return true;
+  return false;
 }
 
 export function compareSessionEvents(a: SessionEvent, b: SessionEvent): number {
@@ -473,6 +549,9 @@ export function App() {
   const [archivedSessions, setArchivedSessions] = useState<SessionSummary[]>([]);
   const [loadingArchived, setLoadingArchived] = useState<boolean>(false);
   const [sidebarViewMode, setSidebarViewMode] = useState<'active' | 'archived'>('active');
+  const [autoSortByLatestReply, setAutoSortByLatestReply] = useState<boolean>(false);
+  const [sidebarWorktreeBasePath, setSidebarWorktreeBasePath] = useState<string>('');
+  const lastTitleSyncAtRef = useRef<number>(0);
   const [newProjectModalOpen, setNewProjectModalOpen] = useState<boolean>(false);
   const [latestProjectJob, setLatestProjectJob] = useState<RemoteProvisionJob | null>(null);
   const [deleteModalState, setDeleteModalState] = useState<{
@@ -513,6 +592,12 @@ export function App() {
   );
   const [sending, setSending] = useState<boolean>(false);
   const [canceling, setCanceling] = useState<boolean>(false);
+  const [dispatchMode, setDispatchMode] = useState<DispatchMode>('steer');
+  const userTouchedDispatchModeRef = useRef<boolean>(false);
+  const [sessionQueue, setSessionQueue] = useState<QueuedMessage[]>([]);
+  const sessionQueueRef = useRef<QueuedMessage[]>([]);
+  sessionQueueRef.current = sessionQueue;
+  const [busyQueueIds, setBusyQueueIds] = useState<Record<string, boolean>>({});
   const [composerState, setComposerState] = useState<ComposerStateResponse | null>(null);
   const [exportingMarkdown, setExportingMarkdown] = useState<boolean>(false);
 
@@ -527,6 +612,7 @@ export function App() {
   const [unlockLoading, setUnlockLoading] = useState<boolean>(false);
   const [unlockError, setUnlockError] = useState<string | null>(null);
   const [bootstrapNonce, setBootstrapNonce] = useState<number>(0);
+  const [bootstrapError, setBootstrapError] = useState<string | null>(null);
 
   const [thinkingExpandOverride, setThinkingExpandOverride] = useState<boolean | null>(null);
   const [chatSearchState, setChatSearchState] = useState<ChatSearchState | null>(null);
@@ -627,6 +713,7 @@ export function App() {
 
   const activeSessionIdRef = useRef<string | null>(null);
   activeSessionIdRef.current = activeSessionId;
+  const topbarReqSeqRef = useRef<number>(0);
 
   const sessionDetailRef = useRef<SessionDetail | null>(sessionDetail);
   sessionDetailRef.current = sessionDetail;
@@ -747,22 +834,44 @@ export function App() {
     try {
       const res = await apiClient.getHealth();
       setHealth(res);
+      if (
+        !userTouchedDispatchModeRef.current &&
+        (res.defaultDispatchMode === 'queue' || res.defaultDispatchMode === 'steer')
+      ) {
+        setDispatchMode(res.defaultDispatchMode);
+      }
     } catch (err) {
       setBannerError(formatErrorMessage(err, t('errors.healthFailed'), t));
     }
   }, [t]);
 
-  const refreshTopbar = useCallback(async () => {
-    setTopbarLoading(true);
-    try {
-      const res = await apiClient.getTopbar();
-      setTopbarPanels(res.panels);
-    } catch {
-      // Topbar panels soft-degrade cleanly when unavailable
-    } finally {
-      setTopbarLoading(false);
-    }
-  }, []);
+  const refreshTopbar = useCallback(
+    async (override?: { cascadeId?: string | null; isNewChat?: boolean }) => {
+      const reqSeq = ++topbarReqSeqRef.current;
+      const targetCascadeId =
+        override !== undefined ? (override.cascadeId ?? null) : activeSessionIdRef.current;
+      const isNewChat = override?.isNewChat ?? !targetCascadeId;
+      setTopbarLoading(true);
+      try {
+        const res = await apiClient.getTopbar(
+          targetCascadeId ? { cascadeId: targetCascadeId } : { isNewChat },
+        );
+        if (reqSeq !== topbarReqSeqRef.current) return;
+        if (activeSessionIdRef.current !== targetCascadeId) return;
+        setTopbarPanels({
+          ...res.panels,
+          context: sanitizeContextSlotForSession(res.panels.context, targetCascadeId),
+        });
+      } catch {
+        // Topbar panels soft-degrade cleanly when unavailable
+      } finally {
+        if (reqSeq === topbarReqSeqRef.current) {
+          setTopbarLoading(false);
+        }
+      }
+    },
+    [],
+  );
 
   const refreshRemoteStatus = useCallback(async () => {
     setRemoteLoading(true);
@@ -993,71 +1102,26 @@ export function App() {
     [markActiveSessionAsRead, syncOptimisticRefForSession, t],
   );
 
-  // Initial parallel bootstrap (runs once on mount)
+  // Initial critical-first parallel bootstrap (non-blocking progressive hydration)
   useEffect(() => {
     let cancelled = false;
+    setSessionsLoading(true);
+    setTopbarLoading(true);
+    setRemoteLoading(true);
+    setBootstrapError(null);
+    const initialUrlSessionId = readSessionIdFromUrl();
 
-    async function bootstrap() {
-      setSessionsLoading(true);
-      setTopbarLoading(true);
-      setRemoteLoading(true);
-      const initialUrlSessionId = readSessionIdFromUrl();
-
-      const [
-        healthRes,
-        sessionsRes,
-        modelsRes,
-        topbarRes,
-        webSettingsRes,
-        hostLocaleRes,
-        projectsRes,
-        composerRes,
-        remoteRes,
-        webAccessRes,
-        tasksRes,
-        petRes,
-      ] = await Promise.allSettled([
-        apiClient.getHealth(),
-        apiClient.listSessions({ limit: 80, includeInternal: false }),
-        apiClient.listModels(),
-        apiClient.getTopbar(),
-        apiClient.getPluginSettings('agy-daddy.web'),
-        apiClient.getHostLocale(),
-        apiClient.listProjects(),
-        apiClient.getComposerState(),
-        apiClient.getRemoteStatus(),
-        typeof apiClient.getWebAccessStatus === 'function'
-          ? apiClient.getWebAccessStatus()
-          : Promise.resolve(null),
-        typeof apiClient.listBackgroundTasks === 'function'
-          ? apiClient.listBackgroundTasks()
-          : Promise.resolve(null),
-        typeof apiClient.getPetState === 'function'
-          ? apiClient.getPetState()
-          : Promise.resolve(null),
-      ]);
-
-      if (cancelled) return;
-      const translate = tRef.current;
-
-      if (healthRes.status === 'fulfilled') {
-        setHealth(healthRes.value);
-        if (healthRes.value.defaultSessionPath) {
-          setDefaultSessionPath((prev) => prev || healthRes.value.defaultSessionPath || '');
-        }
-      } else {
-        if (isUnauthorizedError(healthRes.reason)) {
-          setAuthLocked(true);
-        }
-        setBannerError(formatErrorMessage(healthRes.reason, translate('errors.healthFailed'), translate));
-      }
-
-      if (sessionsRes.status === 'fulfilled') {
-        const list = mergeRecentCreatedSessions(sessionsRes.value.sessions);
+    // Critical path 1: Sessions list (drives immediate activeSessionId + detail fetch)
+    void apiClient
+      .listSessions({ limit: 80, includeInternal: false })
+      .then((sessionsVal) => {
+        if (cancelled) return;
+        setBootstrapError(null);
+        const list = mergeRecentCreatedSessions(sessionsVal.sessions);
         setSessions(list);
-        setHiddenInternalCount(sessionsRes.value.hiddenInternalCount ?? 0);
-        if (typeof sessionsRes.value.archivedCount === 'number') {
-          setArchivedCount(sessionsRes.value.archivedCount);
+        setHiddenInternalCount(sessionsVal.hiddenInternalCount ?? 0);
+        if (typeof sessionsVal.archivedCount === 'number') {
+          setArchivedCount(sessionsVal.archivedCount);
         }
         const urlMatched =
           initialUrlSessionId &&
@@ -1070,72 +1134,53 @@ export function App() {
           setActiveSessionId((prev) => prev || targetInitialId);
           syncSessionUrl(targetInitialId);
         }
-      } else {
-        if (isUnauthorizedError(sessionsRes.reason)) {
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        if (isUnauthorizedError(err)) {
           setAuthLocked(true);
+        } else {
+          const translate = tRef.current;
+          const isTimeout = err instanceof ApiError && err.code === 'REQUEST_TIMEOUT';
+          const msg = isTimeout
+            ? translate('errors.sessionDetailTimeout')
+            : formatErrorMessage(err, translate('errors.sessionsFailed'), translate);
+          setBootstrapError(msg);
+          setBannerError(msg);
         }
         if (initialUrlSessionId) {
           setActiveSessionId((prev) => prev || initialUrlSessionId);
         }
-        setBannerError(
-          formatErrorMessage(sessionsRes.reason, translate('errors.sessionsFailed'), translate),
-        );
-      }
-      setSessionsLoading(false);
+      })
+      .finally(() => {
+        if (!cancelled) setSessionsLoading(false);
+      });
 
-      if (modelsRes.status === 'fulfilled') {
-        const nextModels = modelsRes.value.models;
-        const nextTree = modelsRes.value.tree || null;
-        setModels(nextModels);
-        setModelTree(nextTree);
-        const fallbackModel =
-          modelsRes.value.defaultModelId ||
-          nextModels.find((m) => m.isDefault && !m.disabled)?.id ||
-          nextModels.find((m) => !m.disabled)?.id ||
-          null;
-        setSelectedModelId((prev) => {
-          const valid = resolveValidModelId(prev, nextModels, nextTree);
-          if (valid) return valid;
-          const resolvedFallback = resolveValidModelId(fallbackModel, nextModels, nextTree) || fallbackModel;
-          if (resolvedFallback) writeStoredModelId(resolvedFallback);
-          return resolvedFallback;
-        });
-      }
-
-      if (topbarRes.status === 'fulfilled') {
-        setTopbarPanels(topbarRes.value.panels);
-      }
-      setTopbarLoading(false);
-
-      if (webSettingsRes.status === 'fulfilled' && webSettingsRes.value?.values) {
-        applyWebPluginSettings(webSettingsRes.value.values);
-      }
-
-      if (hostLocaleRes.status === 'fulfilled') {
-        syncHostLocale(hostLocaleRes.value.locale, hostLocaleRes.value.supportedLanguages);
-      }
-
-      if (projectsRes.status === 'fulfilled') {
-        setProjects(projectsRes.value.projects);
-        setProjectGroups(projectsRes.value.groups);
-        if (projectsRes.value.groupOrder) setGroupOrder(projectsRes.value.groupOrder);
-        if (projectsRes.value.projectOrder) setProjectOrder(projectsRes.value.projectOrder);
-        if (projectsRes.value.sessionOrder) setSessionOrder(projectsRes.value.sessionOrder);
-        if (typeof projectsRes.value.archivedCount === 'number') {
-          setArchivedCount(projectsRes.value.archivedCount);
+    // Critical path 2: Projects / org hierarchy
+    void apiClient
+      .listProjects()
+      .then((projectsVal) => {
+        if (cancelled) return;
+        setProjects(projectsVal.projects);
+        setProjectGroups(projectsVal.groups);
+        if (projectsVal.groupOrder) setGroupOrder(projectsVal.groupOrder);
+        if (projectsVal.projectOrder) setProjectOrder(projectsVal.projectOrder);
+        if (projectsVal.sessionOrder) setSessionOrder(projectsVal.sessionOrder);
+        if (typeof projectsVal.archivedCount === 'number') {
+          setArchivedCount(projectsVal.archivedCount);
         }
-        if (projectsRes.value.defaultSessionPath) {
-          setDefaultSessionPath(projectsRes.value.defaultSessionPath);
+        if (projectsVal.defaultSessionPath) {
+          setDefaultSessionPath(projectsVal.defaultSessionPath);
         }
-        if (typeof projectsRes.value.revision === 'number') {
-          setOrgRevision(projectsRes.value.revision);
+        if (typeof projectsVal.revision === 'number') {
+          setOrgRevision(projectsVal.revision);
         }
-        if (projectsRes.value.collapsedNodes) {
-          setCollapsedNodes(projectsRes.value.collapsedNodes);
+        if (projectsVal.collapsedNodes) {
+          setCollapsedNodes(projectsVal.collapsedNodes);
         }
-      }
-
-      if (typeof apiClient.getSessionOrg === 'function') {
+      })
+      .catch(() => {
+        if (cancelled || typeof apiClient.getSessionOrg !== 'function') return;
         void apiClient
           .getSessionOrg({ includeArchived: false })
           .then((org) => {
@@ -1146,38 +1191,171 @@ export function App() {
             if (org.collapsedNodes) setCollapsedNodes(org.collapsedNodes);
           })
           .catch(() => {});
-      }
+      });
 
-      if (composerRes.status === 'fulfilled') {
-        setComposerState(composerRes.value);
-      }
-
-      if (remoteRes.status === 'fulfilled') {
-        setRemoteStatus(remoteRes.value);
-      }
-      setRemoteLoading(false);
-
-      if (webAccessRes.status === 'fulfilled' && webAccessRes.value) {
-        setWebAccessStatus(webAccessRes.value);
-        const hasExplicitSetting =
-          webSettingsRes.status === 'fulfilled' &&
-          typeof webSettingsRes.value?.values?.enableNotifications === 'boolean';
-        if (!hasExplicitSetting && typeof webAccessRes.value.enableNotifications === 'boolean') {
-          setEnableNotifications(webAccessRes.value.enableNotifications);
-          notificationManagerRef.current?.setEnabled(webAccessRes.value.enableNotifications);
+    // Critical path 3: Gateway health
+    void apiClient
+      .getHealth()
+      .then((healthVal) => {
+        if (cancelled) return;
+        setHealth(healthVal);
+        if (
+          !userTouchedDispatchModeRef.current &&
+          (healthVal.defaultDispatchMode === 'queue' || healthVal.defaultDispatchMode === 'steer')
+        ) {
+          setDispatchMode(healthVal.defaultDispatchMode);
         }
-      }
+        if (healthVal.defaultSessionPath) {
+          setDefaultSessionPath((prev) => prev || healthVal.defaultSessionPath || '');
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        if (isUnauthorizedError(err)) {
+          setAuthLocked(true);
+        }
+        const translate = tRef.current;
+        setBannerError(formatErrorMessage(err, translate('errors.healthFailed'), translate));
+      });
 
-      if (tasksRes.status === 'fulfilled' && tasksRes.value) {
-        setTasksData(tasksRes.value);
-      }
+    // Secondary path: independent non-blocking requests
+    void apiClient
+      .listModels()
+      .then((modelsVal) => {
+        if (cancelled) return;
+        const nextModels = modelsVal.models;
+        const nextTree = modelsVal.tree || null;
+        setModels(nextModels);
+        setModelTree(nextTree);
+        const fallbackModel =
+          modelsVal.defaultModelId ||
+          nextModels.find((m) => m.isDefault && !m.disabled)?.id ||
+          nextModels.find((m) => !m.disabled)?.id ||
+          null;
+        setSelectedModelId((prev) => {
+          const valid = resolveValidModelId(prev, nextModels, nextTree);
+          if (valid) return valid;
+          const resolvedFallback = resolveValidModelId(fallbackModel, nextModels, nextTree) || fallbackModel;
+          if (resolvedFallback) writeStoredModelId(resolvedFallback);
+          return resolvedFallback;
+        });
+      })
+      .catch(() => {});
 
-      if (petRes.status === 'fulfilled' && petRes.value) {
-        setPetData(petRes.value);
-      }
+    const bootTopbarSeq = ++topbarReqSeqRef.current;
+    const bootTopbarTarget = initialUrlSessionId || activeSessionIdRef.current || null;
+    void apiClient
+      .getTopbar(bootTopbarTarget ? { cascadeId: bootTopbarTarget } : { isNewChat: true })
+      .then((topbarVal) => {
+        if (cancelled) return;
+        if (bootTopbarSeq === topbarReqSeqRef.current) {
+          setTopbarPanels({
+            ...topbarVal.panels,
+            context: sanitizeContextSlotForSession(
+              topbarVal.panels.context,
+              activeSessionIdRef.current,
+            ),
+          });
+        } else {
+          setTopbarPanels((prev) => ({
+            context: prev?.context ?? sanitizeContextSlotForSession(
+              topbarVal.panels.context,
+              activeSessionIdRef.current,
+            ),
+            usage: topbarVal.panels.usage,
+            quota: topbarVal.panels.quota,
+          }));
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled && bootTopbarSeq === topbarReqSeqRef.current) {
+          setTopbarLoading(false);
+        }
+      });
+
+    const webSettingsPromise = apiClient
+      .getPluginSettings('agy-daddy.web')
+      .then((res) => {
+        if (!cancelled && res?.values) {
+          applyWebPluginSettings(res.values);
+        }
+        return res;
+      })
+      .catch(() => null);
+
+    void apiClient
+      .getHostLocale()
+      .then((res) => {
+        if (!cancelled) {
+          syncHostLocale(res.locale, res.supportedLanguages);
+        }
+      })
+      .catch(() => {});
+
+    void apiClient
+      .getComposerState()
+      .then((res) => {
+        if (!cancelled) setComposerState(res);
+      })
+      .catch(() => {});
+
+    void apiClient
+      .getRemoteStatus()
+      .then((res) => {
+        if (!cancelled) setRemoteStatus(res);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setRemoteLoading(false);
+      });
+
+    if (typeof apiClient.getWebAccessStatus === 'function') {
+      void Promise.all([apiClient.getWebAccessStatus().catch(() => null), webSettingsPromise]).then(
+        ([webAccessVal, webSettingsVal]) => {
+          if (cancelled || !webAccessVal) return;
+          setWebAccessStatus(webAccessVal);
+          const hasExplicitSetting =
+            typeof webSettingsVal?.values?.enableNotifications === 'boolean';
+          if (!hasExplicitSetting && typeof webAccessVal.enableNotifications === 'boolean') {
+            setEnableNotifications(webAccessVal.enableNotifications);
+            notificationManagerRef.current?.setEnabled(webAccessVal.enableNotifications);
+          }
+        },
+      );
     }
 
-    void bootstrap();
+    if (typeof apiClient.listBackgroundTasks === 'function') {
+      void apiClient
+        .listBackgroundTasks()
+        .then((res) => {
+          if (!cancelled && res) setTasksData(res);
+        })
+        .catch(() => {});
+    }
+
+    if (typeof apiClient.getPetState === 'function') {
+      void apiClient
+        .getPetState()
+        .then((res) => {
+          if (!cancelled && res) setPetData(res);
+        })
+        .catch(() => {});
+    }
+
+    if (typeof apiClient.getPluginSettings === 'function') {
+      void apiClient
+        .getPluginSettings('agy-daddy.sidebar')
+        .then((res) => {
+          if (cancelled || !res?.values) return;
+          setAutoSortByLatestReply(Boolean(res.values.autoSortByLatestReply));
+          if (typeof res.values.worktreeBasePath === 'string') {
+            setSidebarWorktreeBasePath(res.values.worktreeBasePath.trim());
+          }
+        })
+        .catch(() => {});
+    }
+
     return () => {
       cancelled = true;
     };
@@ -1187,6 +1365,15 @@ export function App() {
   useEffect(() => {
     setThinkingExpandOverride(null);
     setScrollToSeqState({ seq: 0, nonce: 0 });
+    setTopbarPanels((prev) =>
+      prev
+        ? {
+            ...prev,
+            context: sanitizeContextSlotForSession(prev.context, activeSessionId),
+          }
+        : prev,
+    );
+    void refreshTopbar(activeSessionId ? { cascadeId: activeSessionId } : { isNewChat: true });
     if (!activeSessionId) {
       detailAbortControllerRef.current?.abort();
       detailAbortControllerRef.current = null;
@@ -1194,6 +1381,7 @@ export function App() {
       setSessionDetail(null);
       eventsSessionIdRef.current = null;
       setEvents([]);
+      setSessionQueue([]);
       setDetailError(null);
       prevRunningRef.current = false;
       return;
@@ -1202,14 +1390,28 @@ export function App() {
       eventsSessionIdRef.current = activeSessionId;
       setSessionDetail(null);
       setEvents([]);
+      setSessionQueue([]);
       setDetailError(null);
     }
     void loadSessionDetail(activeSessionId);
+    let queueCancelled = false;
+    if (typeof apiClient.listSessionQueue === 'function') {
+      void apiClient
+        .listSessionQueue(activeSessionId)
+        .then((res) => {
+          if (queueCancelled || activeSessionIdRef.current !== activeSessionId) return;
+          if (Array.isArray(res?.queue)) {
+            setSessionQueue(res.queue);
+          }
+        })
+        .catch(() => {});
+    }
     return () => {
+      queueCancelled = true;
       detailAbortControllerRef.current?.abort();
       detailAbortControllerRef.current = null;
     };
-  }, [activeSessionId, loadSessionDetail]);
+  }, [activeSessionId, loadSessionDetail, refreshTopbar]);
 
   useEffect(() => {
     if (typeof apiClient.interactPet !== 'function') return;
@@ -1245,6 +1447,13 @@ export function App() {
       },
       onHeartbeat: () => {
         setConnectionStatus('connected');
+      },
+      onQueueUpdate: (payload) => {
+        const targetId = payload.cascadeId || payload.sessionId;
+        if (targetId && targetId !== activeSessionId) return;
+        if (Array.isArray(payload.queue)) {
+          setSessionQueue(payload.queue);
+        }
       },
       onDelta: (delta) => {
         setConnectionStatus('connected');
@@ -1351,8 +1560,17 @@ export function App() {
           setDockRefreshKey((k) => k + 1);
           markActiveSessionAsRead(activeSessionId, delta.totalSteps, true);
           void refreshSessions();
+          scheduleTopbarRefresh();
         } else if (typeof document === 'undefined' || document.visibilityState === 'visible') {
           markActiveSessionAsRead(activeSessionId, delta.totalSteps);
+          if (
+            delta.totalSteps > 0 &&
+            !hasRealSessionTitle(deltaSessionSummary) &&
+            Date.now() - lastTitleSyncAtRef.current >= 2000
+          ) {
+            lastTitleSyncAtRef.current = Date.now();
+            void refreshSessions();
+          }
         }
         prevRunningRef.current = nowRunning;
       },
@@ -1577,6 +1795,13 @@ export function App() {
               .catch(() => {});
           } else if (targetPlugin === 'agy-daddy.pet') {
             void refreshPet();
+          } else if (targetPlugin === 'agy-daddy.sidebar' && pSettings) {
+            if (typeof pSettings.autoSortByLatestReply === 'boolean') {
+              setAutoSortByLatestReply(pSettings.autoSortByLatestReply);
+            }
+            if (typeof pSettings.worktreeBasePath === 'string') {
+              setSidebarWorktreeBasePath(pSettings.worktreeBasePath.trim());
+            }
           }
           return;
         }
@@ -1595,34 +1820,71 @@ export function App() {
               setContextShowSpeedOverride(valObj.showSpeed);
             }
           }
+          const activeId = activeSessionIdRef.current;
+          const patchCid =
+            panelKey === 'context' && typeof valObj?.cascadeId === 'string' && valObj.cascadeId.trim()
+              ? valObj.cascadeId.trim()
+              : null;
+          const patchHasExplicitNullCid = Boolean(
+            panelKey === 'context' && valObj && 'cascadeId' in valObj && valObj.cascadeId === null,
+          );
+          const isMismatchedContextPatch =
+            panelKey === 'context' &&
+            Boolean(valObj) &&
+            (activeId
+              ? Boolean(
+                  (patchCid && patchCid !== activeId) ||
+                    valObj?.hasSession === false ||
+                    patchHasExplicitNullCid,
+                )
+              : Boolean(
+                  patchCid ||
+                    valObj?.hasSession === true ||
+                    (typeof valObj?.used === 'number' && valObj.used > 0),
+                ));
+
           setTopbarPanels((prev) => {
             const base: TopbarPanels = prev || {
               context: { available: false },
               usage: { available: false },
               quota: { available: false },
             };
+            const nextContextSettings =
+              panelKey === 'context' && valObj
+                ? {
+                    displayLocation: (
+                      valObj.displayLocation === 'topbar' ? 'topbar' : 'composer'
+                    ) as ContextDisplayLocation,
+                    showSpeed: valObj.showSpeed === undefined ? true : Boolean(valObj.showSpeed),
+                    compactPolicy:
+                      typeof valObj.compactPolicy === 'string' ? valObj.compactPolicy : undefined,
+                  }
+                : undefined;
+            if (isMismatchedContextPatch) {
+              return {
+                ...base,
+                context: {
+                  ...sanitizeContextSlotForSession(
+                    base.context?.available ? base.context : { available: true, source: 'state', data: valObj },
+                    activeId,
+                  ),
+                  ...(nextContextSettings ? { settings: nextContextSettings } : {}),
+                },
+              };
+            }
             return {
               ...base,
               [panelKey]: {
                 available: Boolean(valObj),
                 source: 'state',
                 data: valObj,
-                ...(panelKey === 'context' && valObj
-                  ? {
-                      settings: {
-                        displayLocation:
-                          valObj.displayLocation === 'composer' ? 'composer' : 'topbar',
-                        showSpeed: Boolean(valObj.showSpeed),
-                        compactPolicy:
-                          typeof valObj.compactPolicy === 'string'
-                            ? valObj.compactPolicy
-                            : undefined,
-                      },
-                    }
-                  : {}),
+                ...(nextContextSettings ? { settings: nextContextSettings } : {}),
               },
             };
           });
+          if (isMismatchedContextPatch) {
+            return;
+          }
         }
         scheduleTopbarRefresh();
       },
@@ -1685,6 +1947,28 @@ export function App() {
       document.removeEventListener('visibilitychange', refreshIfVisible);
     };
   }, [refreshProjects]);
+
+  // Auto-refresh session titles while any active session lacks a generated title or is running
+  const hasPendingSessionTitles = useMemo(
+    () =>
+      sessions.some(
+        (s) => s.archived !== true && (!hasRealSessionTitle(s) || isRunningStatus(s.status)),
+      ),
+    [sessions],
+  );
+  useEffect(() => {
+    if (!hasPendingSessionTitles || typeof window === 'undefined' || typeof document === 'undefined') {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && !isDraggingRef.current) {
+        void refreshSessions();
+      }
+    }, 3000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [hasPendingSessionTitles, refreshSessions]);
 
   // Mark active session read when tab regains focus or visibility
   useEffect(() => {
@@ -1827,6 +2111,25 @@ export function App() {
   const effectiveStatus: SessionRunStatus =
     sessionDetail?.status || activeSession?.status || 'CASCADE_RUN_STATUS_IDLE';
   const isRunning = isRunningStatus(effectiveStatus);
+
+  const lastSentMessage = useMemo(() => {
+    for (let i = events.length - 1; i >= 0; i -= 1) {
+      const ev = events[i];
+      if (ev.kind !== 'user') continue;
+      const payload = (ev.payload || {}) as UserEventPayload;
+      const raw =
+        (typeof payload.userResponse === 'string' && payload.userResponse) ||
+        (typeof payload.text === 'string' && payload.text) ||
+        (Array.isArray(payload.items)
+          ? payload.items
+              .map((item) => (typeof item === 'string' ? item : item?.text || ''))
+              .filter(Boolean)
+              .join('\n')
+          : '');
+      if (raw.trim().length > 0) return raw;
+    }
+    return '';
+  }, [events]);
 
   const handleSelectSession = useCallback(
     (cascadeId: string) => {
@@ -2523,7 +2826,12 @@ export function App() {
   );
 
   const handleSendMessage = useCallback(
-    async (text: string, modelId?: string, thinkingLevel?: string | null) => {
+    async (
+      text: string,
+      modelId?: string,
+      thinkingLevel?: string | null,
+      attachments?: ComposerAttachment[],
+    ) => {
       setSending(true);
       setBannerError(null);
       let targetSessionId = activeSessionId;
@@ -2531,6 +2839,26 @@ export function App() {
       let prevSessionStatus: SessionRunStatus = 'CASCADE_RUN_STATUS_IDLE';
       let prevDetailStatus: SessionRunStatus | undefined;
       let prevRunning = prevRunningRef.current;
+
+      const safeAttachments = Array.isArray(attachments) ? attachments : [];
+      const imagePayloads = safeAttachments
+        .filter((a) => a.kind === 'image' && Boolean(a.dataUrl))
+        .map((a) => ({
+          mimeType: a.mimeType || 'image/png',
+          dataUrl: a.dataUrl,
+          name: a.name,
+        }));
+      const filePayloads = safeAttachments
+        .filter((a) => a.kind === 'file' && typeof a.textContent === 'string')
+        .map((a) => ({
+          name: a.name,
+          text: `[Attachment: ${a.name}]\n${a.textContent || ''}`,
+        }));
+      const optimisticDisplayText =
+        text ||
+        (safeAttachments.length > 0
+          ? safeAttachments.map((a) => `[${a.kind === 'image' ? 'Image' : 'File'}: ${a.name}]`).join(' ')
+          : '');
 
       try {
         let createdNewSession = false;
@@ -2575,56 +2903,96 @@ export function App() {
             : undefined;
         prevRunning = prevRunningRef.current;
 
-        const nextOptSeq = ++optimisticSeqRef.current;
-        clientTempId = `opt_${Date.now()}_${nextOptSeq}`;
-        const optimisticEvent: SessionEvent<UserEventPayload> = {
-          seq: -nextOptSeq,
-          kind: 'user',
-          status: 'pending',
-          rawType: 'CORTEX_STEP_TYPE_USER_INPUT',
-          payload: {
-            text,
-            userResponse: text,
-            items: [{ text }],
-            clientTempId,
-            optimistic: true,
-          },
-        };
-        optimisticEventsRef.current.set(clientTempId, {
-          sessionId: targetSessionId,
-          event: optimisticEvent,
-        });
+        const sessionCurrentlyRunning =
+          isRunningStatus(prevSessionStatus) ||
+          isRunningStatus(prevDetailStatus) ||
+          (activeSessionIdRef.current === targetSessionId && prevRunning);
+        const expectQueued =
+          !createdNewSession &&
+          dispatchMode === 'queue' &&
+          (sessionCurrentlyRunning || sessionQueueRef.current.length > 0);
 
-        if (activeSessionIdRef.current === targetSessionId) {
-          const sameSession = !createdNewSession && eventsSessionIdRef.current === targetSessionId;
-          eventsSessionIdRef.current = targetSessionId;
-          setEvents((prev) => mergeEventsBySeq(sameSession ? prev : [], [optimisticEvent]));
-          prevRunningRef.current = true;
+        if (!expectQueued) {
+          const nextOptSeq = ++optimisticSeqRef.current;
+          clientTempId = `opt_${Date.now()}_${nextOptSeq}`;
+          const optimisticEvent: SessionEvent<UserEventPayload> = {
+            seq: -nextOptSeq,
+            kind: 'user',
+            status: 'pending',
+            rawType: 'CORTEX_STEP_TYPE_USER_INPUT',
+            payload: {
+              text: optimisticDisplayText,
+              userResponse: optimisticDisplayText,
+              items: [{ text: optimisticDisplayText }],
+              clientTempId,
+              optimistic: true,
+            },
+          };
+          optimisticEventsRef.current.set(clientTempId, {
+            sessionId: targetSessionId,
+            event: optimisticEvent,
+          });
+
+          if (activeSessionIdRef.current === targetSessionId) {
+            const sameSession = !createdNewSession && eventsSessionIdRef.current === targetSessionId;
+            eventsSessionIdRef.current = targetSessionId;
+            setEvents((prev) => mergeEventsBySeq(sameSession ? prev : [], [optimisticEvent]));
+            prevRunningRef.current = true;
+          }
+          setSessionDetail((prev) =>
+            prev && prev.cascadeId === targetSessionId
+              ? { ...prev, status: 'CASCADE_RUN_STATUS_RUNNING' }
+              : prev,
+          );
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.cascadeId === targetSessionId
+                ? {
+                    ...s,
+                    status: 'CASCADE_RUN_STATUS_RUNNING',
+                    lastModifiedTime: new Date().toISOString(),
+                  }
+                : s,
+            ),
+          );
         }
-        setSessionDetail((prev) =>
-          prev && prev.cascadeId === targetSessionId
-            ? { ...prev, status: 'CASCADE_RUN_STATUS_RUNNING' }
-            : prev,
-        );
-        setSessions((prev) =>
-          prev.map((s) =>
-            s.cascadeId === targetSessionId
-              ? {
-                  ...s,
-                  status: 'CASCADE_RUN_STATUS_RUNNING',
-                  lastModifiedTime: new Date().toISOString(),
-                }
-              : s,
-          ),
-        );
 
         const effectiveThinkingLevel =
           thinkingLevel !== undefined ? thinkingLevel : selectedThinkingLevel;
-        await apiClient.sendMessage(targetSessionId, {
+        const sendRes = await apiClient.sendMessage(targetSessionId, {
           text,
           modelId: modelId || selectedModelId || undefined,
           thinkingLevel: effectiveThinkingLevel ?? undefined,
+          dispatchMode,
+          ...(imagePayloads.length > 0 ? { images: imagePayloads } : {}),
+          ...(filePayloads.length > 0 ? { attachments: filePayloads } : {}),
         });
+
+        if (sendRes?.queued) {
+          if (clientTempId) {
+            const tempIdToRemove = clientTempId;
+            optimisticEventsRef.current.delete(tempIdToRemove);
+            setEvents((prev) =>
+              prev.filter(
+                (ev) =>
+                  (ev.payload as UserEventPayload | undefined)?.clientTempId !== tempIdToRemove,
+              ),
+            );
+            if (activeSessionIdRef.current === targetSessionId) {
+              prevRunningRef.current = prevRunning;
+            }
+          }
+          if (activeSessionIdRef.current === targetSessionId) {
+            if (Array.isArray(sendRes.queue)) {
+              setSessionQueue(sendRes.queue);
+            } else if (sendRes.item) {
+              setSessionQueue((prev) => [
+                ...prev.filter((q) => q.id !== sendRes.item!.id),
+                sendRes.item!,
+              ]);
+            }
+          }
+        }
       } catch (err) {
         if (targetSessionId && clientTempId) {
           const failedTempId = clientTempId;
@@ -2662,8 +3030,77 @@ export function App() {
       refreshSessions,
       selectedModelId,
       selectedThinkingLevel,
+      dispatchMode,
       t,
     ],
+  );
+
+  const handleDispatchModeChange = useCallback((mode: DispatchMode) => {
+    userTouchedDispatchModeRef.current = true;
+    setDispatchMode(mode);
+  }, []);
+
+  const handleSteerQueuedMessage = useCallback(
+    async (queueId: string) => {
+      const targetId = activeSessionIdRef.current;
+      if (!targetId || !queueId) return;
+      setBusyQueueIds((prev) => ({ ...prev, [queueId]: true }));
+      setBannerError(null);
+      try {
+        const res = await apiClient.steerQueuedMessage(targetId, queueId);
+        if (activeSessionIdRef.current === targetId && Array.isArray(res?.queue)) {
+          setSessionQueue(res.queue);
+        }
+      } catch (err) {
+        setBannerError(formatErrorMessage(err, t('errors.sendMessageFailed'), t));
+      } finally {
+        setBusyQueueIds((prev) => {
+          const next = { ...prev };
+          delete next[queueId];
+          return next;
+        });
+      }
+    },
+    [t],
+  );
+
+  const handleRemoveQueuedMessage = useCallback(
+    async (queueId: string) => {
+      const targetId = activeSessionIdRef.current;
+      if (!targetId || !queueId) return;
+      setBusyQueueIds((prev) => ({ ...prev, [queueId]: true }));
+      try {
+        const res = await apiClient.removeQueuedMessage(targetId, queueId);
+        if (activeSessionIdRef.current === targetId && Array.isArray(res?.queue)) {
+          setSessionQueue(res.queue);
+        }
+      } catch (err) {
+        setBannerError(formatErrorMessage(err, t('errors.sendMessageFailed'), t));
+      } finally {
+        setBusyQueueIds((prev) => {
+          const next = { ...prev };
+          delete next[queueId];
+          return next;
+        });
+      }
+    },
+    [t],
+  );
+
+  const handleEditQueuedMessage = useCallback(
+    async (item: QueuedMessage) => {
+      const targetId = activeSessionIdRef.current;
+      if (!targetId || !item?.id) return;
+      await handleRemoveQueuedMessage(item.id);
+      if (item.text) {
+        setComposerDraftPatch((prev) => ({
+          text: item.text,
+          nonce: (prev?.nonce ?? 0) + 1,
+        }));
+      }
+      setComposerFocusNonce((n) => n + 1);
+    },
+    [handleRemoveQueuedMessage],
   );
 
   const handleCancelSession = useCallback(async () => {
@@ -2952,6 +3389,7 @@ export function App() {
             archivedSessions={archivedSessions}
             loadingArchived={loadingArchived}
             viewMode={sidebarViewMode}
+            autoSortByLatestReply={autoSortByLatestReply}
             onViewModeChange={handleViewModeChange}
             onPinSession={handlePinSession}
             onPinProject={handlePinProject}
@@ -3049,29 +3487,95 @@ export function App() {
               )}
 
             <div className={styles.streamRegion}>
-              <SessionStream
-                events={events}
-                sessionId={activeSessionId}
-                loading={detailLoading}
-                error={detailError}
-                emptyTitle={
-                  activeSessionId ? t('session.emptyTitleNoSteps') : t('session.emptyTitleNoSession')
-                }
-                emptyDescription={
-                  activeSessionId ? t('session.emptyDescNoSteps') : t('session.emptyDescNoSession')
-                }
-                onRetry={activeSessionId ? () => void loadSessionDetail(activeSessionId) : undefined}
-                onInspectFile={handleInspectFile}
-                onReviewDiff={handleReviewDiff}
-                scrollContainerRef={streamScrollRef}
-                thinkingExpandOverride={thinkingExpandOverride}
-                searchQuery={chatSearchState?.open ? chatSearchState.query : undefined}
-                searchRegex={chatSearchState?.regex ?? false}
-                searchCaseSensitive={chatSearchState?.caseSensitive ?? false}
-                activeSearchMatchSeq={chatSearchState?.open ? chatSearchState.activeMatchSeq : null}
-                scrollToSeq={scrollToSeqState.nonce > 0 ? scrollToSeqState.seq : null}
-                scrollToSeqNonce={scrollToSeqState.nonce}
-              />
+              {sessionsLoading && sessions.length === 0 && !activeSessionId ? (
+                <div className={styles.initialLoadingStage} role="status" aria-live="polite" data-testid="web-initial-loading">
+                  <div className={styles.initialLoadingRow}>
+                    <span className={styles.initialLoadingSpinner} aria-hidden="true" />
+                    <span>{t('sidebar.loading')}</span>
+                  </div>
+                  <div className={styles.initialSkeletonCard}>
+                    <div className={styles.initialSkeletonLine} style={{ width: '38%' }} />
+                    <div className={styles.initialSkeletonLine} style={{ width: '88%' }} />
+                    <div className={styles.initialSkeletonLine} style={{ width: '72%' }} />
+                  </div>
+                  <div className={styles.initialSkeletonCard}>
+                    <div className={styles.initialSkeletonLine} style={{ width: '48%' }} />
+                    <div className={styles.initialSkeletonLine} style={{ width: '82%' }} />
+                  </div>
+                </div>
+              ) : bootstrapError && sessions.length === 0 && !activeSessionId && !authLocked ? (
+                <div className={styles.initialErrorStage} role="alert" data-testid="web-initial-error">
+                  <div className={styles.initialErrorCard}>
+                    <div className={styles.initialErrorMsg}>{bootstrapError}</div>
+                    <button
+                      type="button"
+                      className={styles.initialRetryBtn}
+                      data-testid="web-initial-retry"
+                      onClick={() => {
+                        setBannerError(null);
+                        setBootstrapError(null);
+                        setBootstrapNonce((n) => n + 1);
+                      }}
+                    >
+                      {t('common.retry')}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <SessionStream
+                  events={events}
+                  sessionId={activeSessionId}
+                  loading={detailLoading}
+                  error={detailError}
+                  emptyTitle={
+                    activeSessionId ? t('session.emptyTitleNoSteps') : t('session.emptyTitleNoSession')
+                  }
+                  emptyDescription={
+                    activeSessionId ? t('session.emptyDescNoSteps') : t('session.emptyDescNoSession')
+                  }
+                  onRetry={activeSessionId ? () => void loadSessionDetail(activeSessionId) : undefined}
+                  onInspectFile={handleInspectFile}
+                  onReviewDiff={handleReviewDiff}
+                  onApproveStep={
+                    activeSessionId
+                      ? async (seq, decision, payload) => {
+                          const trajId =
+                            sessionDetailRef.current?.cascadeId === activeSessionId
+                              ? sessionDetailRef.current?.trajectoryId || undefined
+                              : undefined;
+                          await apiClient.approveStep(activeSessionId, seq, {
+                            decision,
+                            payload: trajId ? { ...(payload || {}), trajectoryId: trajId } : payload,
+                          });
+                          void loadSessionDetail(activeSessionId);
+                        }
+                      : undefined
+                  }
+                  onAnswerQuestion={
+                    activeSessionId
+                      ? async (seq, answers, payload) => {
+                          const trajId =
+                            sessionDetailRef.current?.cascadeId === activeSessionId
+                              ? sessionDetailRef.current?.trajectoryId || undefined
+                              : undefined;
+                          await apiClient.answerQuestion(activeSessionId, seq, {
+                            answers,
+                            payload: trajId ? { ...(payload || {}), trajectoryId: trajId } : payload,
+                          });
+                          void loadSessionDetail(activeSessionId);
+                        }
+                      : undefined
+                  }
+                  scrollContainerRef={streamScrollRef}
+                  thinkingExpandOverride={thinkingExpandOverride}
+                  searchQuery={chatSearchState?.open ? chatSearchState.query : undefined}
+                  searchRegex={chatSearchState?.regex ?? false}
+                  searchCaseSensitive={chatSearchState?.caseSensitive ?? false}
+                  activeSearchMatchSeq={chatSearchState?.open ? chatSearchState.activeMatchSeq : null}
+                  scrollToSeq={scrollToSeqState.nonce > 0 ? scrollToSeqState.seq : null}
+                  scrollToSeqNonce={scrollToSeqState.nonce}
+                />
+              )}
               <ChatNavDock
                 events={events}
                 sessionId={activeSessionId}
@@ -3139,6 +3643,75 @@ export function App() {
             )}
 
             <div className={styles.composerRegion}>
+              {sessionQueue.length > 0 && (
+                <div
+                  className={styles.queueTray}
+                  aria-label={t('queue.title', { count: sessionQueue.length })}
+                  data-testid="web-queue-list"
+                >
+                  <div className={styles.queueTrayHeader}>
+                    <span className={styles.queueTrayTitle}>
+                      {t('queue.title', { count: sessionQueue.length })}
+                    </span>
+                  </div>
+                  <div className={styles.queueTrayItems}>
+                    {sessionQueue.map((item, idx) => {
+                      const isBusy = Boolean(busyQueueIds[item.id]) || item.status === 'sending';
+                      return (
+                        <div
+                          key={item.id}
+                          className={`${styles.queueItem} ${
+                            item.status === 'failed' ? styles.queueItemFailed : ''
+                          }`}
+                          data-testid={`web-queued-msg-${item.id}`}
+                        >
+                          <span className={styles.queueItemIndex}>#{idx + 1}</span>
+                          <span className={styles.queueItemText} title={item.text}>
+                            {item.text}
+                          </span>
+                          {item.status === 'sending' && (
+                            <span className={styles.queueItemStatus}>{t('queue.sending')}</span>
+                          )}
+                          {item.status === 'failed' && (
+                            <span className={styles.queueItemStatusError}>
+                              {item.error || t('queue.failed')}
+                            </span>
+                          )}
+                          <div className={styles.queueItemActions}>
+                            <button
+                              type="button"
+                              className={styles.queueActionPrimary}
+                              disabled={isBusy}
+                              onClick={() => void handleSteerQueuedMessage(item.id)}
+                              data-testid={`web-queue-steer-${item.id}`}
+                            >
+                              {t('queue.sendNow')}
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.queueActionBtn}
+                              disabled={isBusy}
+                              onClick={() => void handleEditQueuedMessage(item)}
+                              data-testid={`web-queue-edit-${item.id}`}
+                            >
+                              {t('queue.edit')}
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.queueActionBtn}
+                              disabled={isBusy}
+                              onClick={() => void handleRemoveQueuedMessage(item.id)}
+                              data-testid={`web-queue-remove-${item.id}`}
+                            >
+                              {t('queue.remove')}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               <Composer
                 models={models}
                 modelTree={modelTree}
@@ -3146,6 +3719,8 @@ export function App() {
                 onSelectModel={handleSelectModel}
                 selectedThinkingLevel={selectedThinkingLevel}
                 onSelectThinkingLevel={handleSelectThinkingLevel}
+                dispatchMode={dispatchMode}
+                onDispatchModeChange={handleDispatchModeChange}
                 onSend={handleSendMessage}
                 onCancel={() => void handleCancelSession()}
                 isRunning={isRunning}
@@ -3161,6 +3736,8 @@ export function App() {
                 onRefreshContext={() => void refreshTopbar()}
                 onRunCompact={handleRunCompact}
                 externalDraftPatch={composerDraftPatch}
+                sessionKey={activeSessionId}
+                lastSentMessage={lastSentMessage}
                 onOptimizePrompt={handleOptimizePrompt}
                 onExportMarkdown={handleExportMarkdown}
                 exportingMarkdown={exportingMarkdown}
@@ -3169,48 +3746,54 @@ export function App() {
           </div>
         }
         rightbar={
-          <RightDock
-            activeSessionId={activeSessionId}
-            activeSession={activeSession}
-            allowedRoots={health?.allowedRoots}
-            projects={projects}
-            defaultWorkspaceRoot={health?.defaultSessionPath || defaultSessionPath || undefined}
-            requestedRoot={requestedDockRoot}
-            onWorkspaceRootChange={setDockWorkspaceRoot}
-            onAuthorizeRoot={handleAuthorizeRoot}
-            activeTab={dockTab}
-            onTabChange={setDockTab}
-            refreshKey={dockRefreshKey}
-            diffBadgeCount={reviewFilesSummary?.source === 'git' ? reviewFilesSummary.count : 0}
-            focusedDiffFile={focusedDiffFile}
-            focusedFilePath={focusedFilePath}
-            channel={webAccessStatus?.channel || 'loopback'}
-            permissionLevel={webAccessStatus?.permissionLevel || 'L2'}
-            models={models}
-            activeModelId={selectedModelId}
-            onInsertToComposer={handleInsertFromSideChat}
-            onGitMutated={() => setGitSummaryNonce((n) => n + 1)}
-          />
+          <Suspense fallback={<div className={styles.dockSkeleton} aria-hidden="true" />}>
+            <LazyRightDock
+              activeSessionId={activeSessionId}
+              activeSession={activeSession}
+              allowedRoots={health?.allowedRoots}
+              projects={projects}
+              defaultWorkspaceRoot={health?.defaultSessionPath || defaultSessionPath || undefined}
+              requestedRoot={requestedDockRoot}
+              onWorkspaceRootChange={setDockWorkspaceRoot}
+              onAuthorizeRoot={handleAuthorizeRoot}
+              activeTab={dockTab}
+              onTabChange={setDockTab}
+              refreshKey={dockRefreshKey}
+              diffBadgeCount={reviewFilesSummary?.source === 'git' ? reviewFilesSummary.count : 0}
+              focusedDiffFile={focusedDiffFile}
+              focusedFilePath={focusedFilePath}
+              channel={webAccessStatus?.channel || 'loopback'}
+              permissionLevel={webAccessStatus?.permissionLevel || 'L2'}
+              models={models}
+              activeModelId={selectedModelId}
+              onInsertToComposer={handleInsertFromSideChat}
+              onGitMutated={() => setGitSummaryNonce((n) => n + 1)}
+            />
+          </Suspense>
         }
       />
 
-      <HostAdminModal
-        open={adminOpen}
-        activeTab={adminTab}
-        initialSelectedPluginId={adminSelectedPluginId}
-        updatesRevision={updatesRevision}
-        onTabChange={setAdminTab}
-        channel={webAccessStatus?.channel}
-        permissionLevel={webAccessStatus?.permissionLevel}
-        onClose={() => {
-          setAdminOpen(false);
-          setAdminSelectedPluginId(null);
-          void refreshWebAccessStatus();
-        }}
-        onPluginsChanged={handlePluginsChanged}
-        onWebSettingsUpdated={applyWebPluginSettings}
-        onCommandExecuted={handleCommandExecuted}
-      />
+      {adminOpen && (
+        <Suspense fallback={null}>
+          <LazyHostAdminModal
+            open={adminOpen}
+            activeTab={adminTab}
+            initialSelectedPluginId={adminSelectedPluginId}
+            updatesRevision={updatesRevision}
+            onTabChange={setAdminTab}
+            channel={webAccessStatus?.channel}
+            permissionLevel={webAccessStatus?.permissionLevel}
+            onClose={() => {
+              setAdminOpen(false);
+              setAdminSelectedPluginId(null);
+              void refreshWebAccessStatus();
+            }}
+            onPluginsChanged={handlePluginsChanged}
+            onWebSettingsUpdated={applyWebPluginSettings}
+            onCommandExecuted={handleCommandExecuted}
+          />
+        </Suspense>
+      )}
 
       <WriteConfirmModal
         challenge={confirmQueue[0]?.challenge ?? null}
@@ -3223,7 +3806,11 @@ export function App() {
           <LazyNewProjectModal
             open={newProjectModalOpen}
             groups={projectGroups}
-            defaultSessionPath={defaultSessionPath || health?.defaultSessionPath}
+            defaultSessionPath={
+              /^(?:~(?:[\\/]|$)|\/|[A-Za-z]:[\\/])/.test(sidebarWorktreeBasePath)
+                ? sidebarWorktreeBasePath
+                : defaultSessionPath || health?.defaultSessionPath
+            }
             canAdminWorkspace={
               !webAccessStatus?.channel ||
               webAccessStatus.channel === 'loopback' ||
@@ -3387,12 +3974,16 @@ export function App() {
           </form>
         </div>
       )}
-      <WebPetOverlay
-        petData={petData}
-        onSelectSession={handleSelectSession}
-        onOpenSettings={() => handleOpenAdmin('plugins', 'agy-daddy.pet')}
-        onRefreshPet={refreshPet}
-      />
+      {petData && (
+        <Suspense fallback={null}>
+          <LazyWebPetOverlay
+            petData={petData}
+            onSelectSession={handleSelectSession}
+            onOpenSettings={() => handleOpenAdmin('plugins', 'agy-daddy.pet')}
+            onRefreshPet={refreshPet}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

@@ -65,6 +65,18 @@ function readAndEnsureWebConfig(host) {
     cfg.token = cfg.localToken;
     changed = true;
   }
+  if (typeof cfg.loopbackSessionSecret !== 'string' || cfg.loopbackSessionSecret.trim().length < 32) {
+    cfg.loopbackSessionSecret = crypto.randomBytes(32).toString('hex');
+    changed = true;
+  }
+  if (typeof cfg.remoteSessionSecret !== 'string' || cfg.remoteSessionSecret.trim().length < 32) {
+    cfg.remoteSessionSecret = crypto.randomBytes(32).toString('hex');
+    changed = true;
+  }
+  if (typeof cfg.localConfirmSecret !== 'string' || cfg.localConfirmSecret.trim().length < 32) {
+    cfg.localConfirmSecret = crypto.randomBytes(32).toString('hex');
+    changed = true;
+  }
   const diskSettings = readDiskSettings(host);
   const diskLegacy = normalizeTunnelHostname(diskSettings?.tunnelHostname);
   if (diskLegacy && diskLegacy !== cfg.legacyTunnelHostname) {
@@ -187,7 +199,7 @@ async function activate(host) {
   const webConfig = readAndEnsureWebConfig(host);
   const listenPort = resolveListenPort(settings, webConfig);
   const localToken = webConfig.localToken || webConfig.token;
-  const localConfirmSecret = crypto.randomBytes(32).toString('hex');
+  const localConfirmSecret = webConfig.localConfirmSecret || crypto.randomBytes(32).toString('hex');
   let runtimeAccess = readAccessSettings(settings);
   let runtimeEnableNotifications = readNotificationSetting(settings);
   let lastUiSettingsJson = JSON.stringify(readUiSettingsSnapshot(settings));
@@ -396,6 +408,9 @@ async function activate(host) {
       ...runtime.webConfig,
       localToken: runtime.localToken,
       token: nextToken,
+      loopbackSessionSecret: runtime.webServer?.loopbackSessionSecret || runtime.webConfig.loopbackSessionSecret,
+      remoteSessionSecret: runtime.webServer?.remoteSessionSecret || runtime.webConfig.remoteSessionSecret,
+      localConfirmSecret: runtime.localConfirmSecret,
       ...(runtime.legacyTunnelHostname ? { legacyTunnelHostname: runtime.legacyTunnelHostname } : {}),
       ...(runtime.webServer?.port ? { port: runtime.webServer.port } : {}),
       ...extra,
@@ -828,6 +843,8 @@ async function activate(host) {
     getEnableNotifications: () => runtimeEnableNotifications,
     port: listenPort,
     pairingToken: runtime.pairingToken,
+    loopbackSessionSecret: webConfig.loopbackSessionSecret,
+    remoteSessionSecret: webConfig.remoteSessionSecret,
     confirmSecret: runtime.confirmSecret,
     proxySecret: runtime.proxySecret,
     authEpoch: runtime.authEpoch,
@@ -934,10 +951,16 @@ async function activate(host) {
           }
           const src = remoteChannels && typeof remoteChannels === 'object' ? remoteChannels : {};
           const patch = {};
-          for (const key of ['lan', 'tailscale', 'bonjour', 'cloudflare']) {
-            if (src[key] === true) {
-              patch[key] = true;
+          for (const key of ['loopback', 'lan', 'tailscale', 'bonjour', 'cloudflare']) {
+            if (typeof src[key] === 'boolean') {
+              patch[key] = src[key];
             }
+          }
+          if (
+            Object.keys(patch).length > 0 &&
+            !Object.values({ ...runtimeAccess.channels, ...patch }).some(Boolean)
+          ) {
+            patch.loopback = true;
           }
           if (Object.keys(patch).length > 0 && typeof host?.settings?.update === 'function') {
             await host.settings.update(patch);

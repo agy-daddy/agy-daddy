@@ -493,6 +493,46 @@ describe('SessionStream & SessionEventCard', () => {
     expect(screen.getByTestId('toggle-hidden-system-events')).toHaveAttribute('aria-pressed', 'false');
   });
 
+  it('hides hook_json_SessionStart by default and renders it collapsed when revealed', () => {
+    const events: SessionEvent[] = [
+      {
+        seq: 1,
+        kind: 'system',
+        status: 'done',
+        rawType: 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE',
+        payload: {
+          eventType: 'hook_json_SessionStart',
+          message:
+            'The following system message was injected by a SessionStart hook:\n[agy-fast startup snapshot] Workspace: /repo',
+        },
+      },
+      {
+        seq: 2,
+        kind: 'user',
+        status: 'done',
+        rawType: 'CORTEX_STEP_TYPE_USER_INPUT',
+        payload: { text: 'Hello' },
+      },
+    ];
+
+    render(<SessionStream events={events} sessionId="cid-hook-1" />);
+
+    expect(screen.queryByTestId('session-event-1')).not.toBeInTheDocument();
+    const toggleHiddenBtn = screen.getByTestId('toggle-hidden-system-events');
+    fireEvent.click(toggleHiddenBtn);
+
+    expect(screen.getByTestId('session-event-1')).toBeInTheDocument();
+    const collapseToggle = screen.getByTestId('system-message-toggle');
+    expect(collapseToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('system-message-content')).not.toBeInTheDocument();
+
+    fireEvent.click(collapseToggle);
+    expect(collapseToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('system-message-content')).toHaveTextContent(
+      '[agy-fast startup snapshot]',
+    );
+  });
+
   it('merges interleaved intermediate thoughts and tool calls into one work group, expands thought content at Level 2, and hides STOP_REASON chips', () => {
     const events: SessionEvent[] = [
       {

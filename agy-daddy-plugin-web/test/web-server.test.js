@@ -1175,7 +1175,32 @@ test('D13: Cloudflare channel writes need an action-bound second confirmation', 
     assert.equal(confirmed.status, 200);
     assert.equal(confirmed.json.ok, true);
 
-    // /api/v1/confirm requires a non-empty action
+    // Browser-session confirm token authorizes multiple distinct write routes without re-challenging
+    assert.ok(challenged.json.sessionConfirmToken);
+    const sessionConfirmed1 = await httpRequest(`${base}/api/v1/sessions`, {
+      method: 'POST',
+      headers: { ...bearer, 'X-Agy-Confirm': challenged.json.sessionConfirmToken },
+      body: { title: 'session-scoped-1' }
+    });
+    assert.equal(sessionConfirmed1.status, 200);
+    const sessionConfirmed2 = await httpRequest(`${base}/api/v1/sessions/s1/cancel`, {
+      method: 'POST',
+      headers: { ...bearer, 'X-Agy-Confirm': challenged.json.sessionConfirmToken },
+      body: {}
+    });
+    assert.notEqual(sessionConfirmed2.status, 403);
+
+    // /api/v1/confirm also supports minting a session-scoped token
+    const mintedSession = await httpRequest(`${base}/api/v1/confirm`, {
+      method: 'POST',
+      headers: bearer,
+      body: { scope: 'session' }
+    });
+    assert.equal(mintedSession.status, 200);
+    assert.equal(mintedSession.json.scope, 'session');
+    assert.ok(mintedSession.json.sessionConfirmToken);
+
+    // /api/v1/confirm requires a non-empty action when not session-scoped
     const missing = await httpRequest(`${base}/api/v1/confirm`, {
       method: 'POST',
       headers: bearer,
@@ -3097,6 +3122,97 @@ test('HUB-332: web-server exposes enableNotifications default/value and syncs PU
     const statusAfter = await httpRequest(`${baseUrl}/api/v1/web/status`, { headers: authHeaders });
     assert.equal(statusAfter.status, 200);
     assert.equal(statusAfter.json.enableNotifications, true);
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('Web queue mode: /health exposes defaultDispatchMode, POST /messages queues while running, steer sends immediately, and RUNNING->IDLE auto-dispatches', async () => {
+  let sessionStatus = 'CASCADE_RUN_STATUS_RUNNING';
+  const sentMessages = [];
+  const srv = createWebServer({
+    port: 0,
+    pairingToken: 'tok-web-queue',
+    deltaPollIntervalMs: 30,
+    getAppSendPreferences: () => ({
+      dispatchMode: 'queue',
+      deliveryStrategy: 'MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE',
+      source: 'test'
+    }),
+    harnessAdapter: {
+      isRpcConnected: () => true,
+      async getSessionDetail(id) {
+        return {
+          ok: true,
+          session: { cascadeId: id, status: sessionStatus, numTotalSteps: 1 },
+          events: []
+        };
+      },
+      async pollDelta(id) {
+        return {
+          cascadeId: id,
+          status: sessionStatus,
+          totalSteps: 1,
+          events: [],
+          hasChanges: false
+        };
+      },
+      async sendMessage(id, payload) {
+        sentMessages.push({ id, ...payload });
+        return { ok: true, cascadeId: id };
+      }
+    }
+  });
+
+  try {
+    const info = await srv.start();
+    const baseUrl = `http://127.0.0.1:${info.port}`;
+    const headers = { Authorization: 'Bearer tok-web-queue' };
+
+    const health = await httpRequest(`${baseUrl}/api/v1/health`, { headers });
+    assert.equal(health.status, 200);
+    assert.equal(health.json.defaultDispatchMode, 'queue');
+
+    // Enqueue two messages while running (uses app default 'queue' when omitted)
+    const q1 = await httpRequest(`${baseUrl}/api/v1/sessions/s-q1/messages`, {
+      method: 'POST',
+      headers,
+      body: { text: 'queued-one' }
+    });
+    assert.equal(q1.status, 200);
+    assert.equal(q1.json.queued, true);
+    assert.equal(q1.json.queue.length, 1);
+
+    const q2 = await httpRequest(`${baseUrl}/api/v1/sessions/s-q1/messages`, {
+      method: 'POST',
+      headers,
+      body: { text: 'queued-two', dispatchMode: 'queue' }
+    });
+    assert.equal(q2.status, 200);
+    assert.equal(q2.json.queued, true);
+    assert.equal(q2.json.queue.length, 2);
+    assert.equal(sentMessages.length, 0);
+
+    // Steer (send immediately) the second queued item
+    const steerRes = await httpRequest(
+      `${baseUrl}/api/v1/sessions/s-q1/queue/${encodeURIComponent(q2.json.queueId)}/steer`,
+      { method: 'POST', headers, body: {} }
+    );
+    assert.equal(steerRes.status, 200);
+    assert.equal(steerRes.json.queue.length, 1);
+    assert.equal(sentMessages.length, 1);
+    assert.equal(sentMessages[0].text, 'queued-two');
+    assert.equal(sentMessages[0].dispatchMode, 'steer');
+
+    // Transition session to IDLE -> poller auto-dispatches remaining q1
+    sessionStatus = 'CASCADE_RUN_STATUS_IDLE';
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(sentMessages.length, 2);
+    assert.equal(sentMessages[1].text, 'queued-one');
+
+    const listAfter = await httpRequest(`${baseUrl}/api/v1/sessions/s-q1/queue`, { headers });
+    assert.equal(listAfter.status, 200);
+    assert.deepEqual(listAfter.json.queue, []);
   } finally {
     await srv.stop();
   }

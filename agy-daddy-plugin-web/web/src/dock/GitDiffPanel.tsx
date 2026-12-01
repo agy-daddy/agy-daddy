@@ -46,6 +46,50 @@ export interface ParsedDiffSection {
   lines: ParsedDiffLine[];
 }
 
+export interface SplitDiffRow {
+  type: 'full' | 'pair';
+  full?: ParsedDiffLine;
+  left?: ParsedDiffLine | null;
+  right?: ParsedDiffLine | null;
+}
+
+export function buildSplitDiffRows(lines: ParsedDiffLine[]): SplitDiffRow[] {
+  const rows: SplitDiffRow[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const cur = lines[i];
+    if (cur.kind === 'meta' || cur.kind === 'hunk') {
+      rows.push({ type: 'full', full: cur });
+      i += 1;
+      continue;
+    }
+    if (cur.kind === 'context') {
+      rows.push({ type: 'pair', left: cur, right: cur });
+      i += 1;
+      continue;
+    }
+    const dels: ParsedDiffLine[] = [];
+    const adds: ParsedDiffLine[] = [];
+    while (i < lines.length && lines[i].kind === 'del') {
+      dels.push(lines[i]);
+      i += 1;
+    }
+    while (i < lines.length && lines[i].kind === 'add') {
+      adds.push(lines[i]);
+      i += 1;
+    }
+    const maxLen = Math.max(dels.length, adds.length);
+    for (let k = 0; k < maxLen; k += 1) {
+      rows.push({
+        type: 'pair',
+        left: dels[k] ?? null,
+        right: adds[k] ?? null,
+      });
+    }
+  }
+  return rows;
+}
+
 interface ActiveLineCommentTarget {
   sectionIdx: number;
   lineIdx: number;
@@ -252,6 +296,7 @@ export function GitDiffPanel({
 
   const [activeComment, setActiveComment] = useState<ActiveLineCommentTarget | null>(null);
   const [commentDraft, setCommentDraft] = useState('');
+  const [diffViewMode, setDiffViewMode] = useState<'unified' | 'split'>('unified');
 
   const abortRef = useRef<AbortController | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1019,8 +1064,32 @@ export function GitDiffPanel({
           </div>
 
           <div className={styles.diffViewerSection} data-testid="git-diff-viewer">
-            {canQuoteDiff && visibleSections.length > 0 && (
-              <div className={styles.quoteHintBar}>{t('diff.commentHint')}</div>
+            {visibleSections.length > 0 && (
+              <div className={styles.diffViewToolbar}>
+                {canQuoteDiff ? (
+                  <span className={styles.quoteHintText}>{t('diff.commentHint')}</span>
+                ) : (
+                  <span />
+                )}
+                <div className={styles.viewModeGroup} data-testid="git-diff-view-toggle">
+                  <button
+                    type="button"
+                    className={`${styles.viewModeBtn} ${diffViewMode === 'unified' ? styles.viewModeBtnActive : ''}`}
+                    onClick={() => setDiffViewMode('unified')}
+                    data-testid="git-diff-mode-unified"
+                  >
+                    {t('diff.viewUnified')}
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.viewModeBtn} ${diffViewMode === 'split' ? styles.viewModeBtnActive : ''}`}
+                    onClick={() => setDiffViewMode('split')}
+                    data-testid="git-diff-mode-split"
+                  >
+                    {t('diff.viewSplit')}
+                  </button>
+                </div>
+              </div>
             )}
             {visibleSections.length === 0 ? (
               <div className={styles.mutedPlaceholder}>
@@ -1028,6 +1097,63 @@ export function GitDiffPanel({
                   ? t('diff.untrackedHint', { path: selectedFileMeta.path })
                   : t('diff.noTextDiff')}
               </div>
+            ) : diffViewMode === 'split' ? (
+              visibleSections.map((section, idx) => {
+                const splitRows = buildSplitDiffRows(section.lines);
+                return (
+                  <div
+                    key={`${section.filePath || 'diff'}-${idx}`}
+                    className={styles.diffSection}
+                    data-testid="git-diff-split-section"
+                  >
+                    {section.filePath && (
+                      <div className={styles.diffSectionHeader}>{section.filePath}</div>
+                    )}
+                    <div className={styles.splitDiffTable}>
+                      {splitRows.map((row, rowIdx) => {
+                        if (row.type === 'full' && row.full) {
+                          return (
+                            <div
+                              key={rowIdx}
+                              className={`${styles.splitFullRow} ${styles[`diffLine_${row.full.kind}`]}`}
+                            >
+                              {row.full.text || ' '}
+                            </div>
+                          );
+                        }
+                        return (
+                          <div key={rowIdx} className={styles.splitPairRow}>
+                            <div
+                              className={`${styles.splitCell} ${
+                                row.left ? styles[`diffLine_${row.left.kind}`] : styles.splitCellEmpty
+                              }`}
+                            >
+                              <span className={styles.splitLineNum}>
+                                {row.left?.oldLineNo ?? ''}
+                              </span>
+                              <span className={styles.splitLineText}>
+                                {row.left?.text ?? ' '}
+                              </span>
+                            </div>
+                            <div
+                              className={`${styles.splitCell} ${
+                                row.right ? styles[`diffLine_${row.right.kind}`] : styles.splitCellEmpty
+                              }`}
+                            >
+                              <span className={styles.splitLineNum}>
+                                {row.right?.newLineNo ?? ''}
+                              </span>
+                              <span className={styles.splitLineText}>
+                                {row.right?.text ?? ' '}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })
             ) : (
               visibleSections.map((section, idx) => (
                 <div key={`${section.filePath || 'diff'}-${idx}`} className={styles.diffSection}>

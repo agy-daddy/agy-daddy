@@ -290,6 +290,31 @@ function localizeThinkingLabel(node: ModelTreeNode, t: TranslateFn): string {
   return node.label;
 }
 
+function OrchestratorIcon() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      data-testid="model-orchestrator-icon"
+      style={{ flexShrink: 0 }}
+    >
+      <circle cx="6" cy="6" r="2.5" />
+      <circle cx="18" cy="6" r="2.5" />
+      <circle cx="12" cy="18" r="2.5" />
+      <path d="M8.3 7.2 15.7 7.2" />
+      <path d="M7.3 8.2 10.7 15.8" />
+      <path d="M16.7 8.2 13.3 15.8" />
+    </svg>
+  );
+}
+
 export function ModelPicker({
   models,
   tree,
@@ -299,7 +324,7 @@ export function ModelPicker({
   onSelectThinkingLevel,
   disabled = false,
 }: ModelPickerProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const { drawerSpeed } = useTheme();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -572,11 +597,12 @@ export function ModelPicker({
     }
   };
 
-  const triggerParts = useMemo<{ primary: string; secondary: string | null }>(() => {
+  const triggerParts = useMemo<{ primary: string; secondary: string | null; isOrchestrator?: boolean }>(() => {
     if (activeLeaf?.selection.mode === 'orchestrator_preset') {
       const display = getThinkingDisplayName(activeOrchThinkingLevel) || 'High';
       return {
-        primary: 'Orchestrator',
+        isOrchestrator: true,
+        primary: locale.startsWith('zh') ? t('models.orchestratorShort') : '',
         secondary: `${activeLeaf.label} ${display}`,
       };
     }
@@ -589,6 +615,7 @@ export function ModelPicker({
       const display = getThinkingDisplayName(controlledThinking);
       if (display) {
         return {
+          isOrchestrator: false,
           primary: activeLeaf.label,
           secondary: display,
         };
@@ -596,6 +623,7 @@ export function ModelPicker({
     }
     if (activeLeaf?.role === 'thinking_level' && activeMatch?.branch) {
       return {
+        isOrchestrator: false,
         primary: activeMatch.branch.label,
         secondary: activeLeaf.label,
       };
@@ -604,8 +632,14 @@ export function ModelPicker({
       activeLeaf?.selectedDisplayLabel ||
       models.find((m) => m.id === selectedModelId)?.displayName ||
       t('composer.defaultModel');
-    return { primary: fallbackText, secondary: null };
-  }, [activeLeaf, activeMatch, activeOrchThinkingLevel, controlledThinking, models, selectedModelId, t]);
+    return { isOrchestrator: false, primary: fallbackText, secondary: null };
+  }, [activeLeaf, activeMatch, activeOrchThinkingLevel, controlledThinking, locale, models, selectedModelId, t]);
+
+  const triggerTitle = triggerParts.isOrchestrator
+    ? `${t('models.orchestratorName')} · ${triggerParts.secondary || ''}`
+    : triggerParts.secondary
+      ? `${triggerParts.primary} (${triggerParts.secondary})`
+      : triggerParts.primary;
 
   const isOrchBranch = activeBranch?.role === 'orchestrator_root';
 
@@ -620,12 +654,26 @@ export function ModelPicker({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={t('models.selectModel')}
+        title={triggerTitle}
         data-testid="model-picker-trigger"
       >
         <span className={styles.triggerText}>
-          <span className={styles.triggerPrimary}>{triggerParts.primary}</span>
-          {triggerParts.secondary && (
-            <span className={styles.triggerSecondary}> · {triggerParts.secondary}</span>
+          {triggerParts.isOrchestrator ? (
+            <>
+              {locale.startsWith('zh') ? (
+                <span className={styles.triggerOrchPrefix}>{triggerParts.primary} </span>
+              ) : (
+                <OrchestratorIcon />
+              )}
+              <span className={styles.triggerPrimary}>{triggerParts.secondary}</span>
+            </>
+          ) : (
+            <>
+              <span className={styles.triggerPrimary}>{triggerParts.primary}</span>
+              {triggerParts.secondary && (
+                <span className={styles.triggerSecondary}> ({triggerParts.secondary})</span>
+              )}
+            </>
           )}
         </span>
         <svg

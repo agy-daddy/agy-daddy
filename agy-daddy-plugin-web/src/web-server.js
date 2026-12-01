@@ -6,14 +6,18 @@ const path = require('node:path');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const url = require('node:url');
+const zlib = require('node:zlib');
 
 const { normalizeInputRoot, isForbiddenSystemRoot } = require('./workspace-service');
 const { resolveWorkspaceOrg } = require('./session-org-bridge');
+const { normalizeDispatchMode, readAppSendPreferences } = require('./harness-adapter');
 
 const workspaceOrg = resolveWorkspaceOrg(null);
 const {
   DEFAULT_CONFIRM_TTL_MS,
   LOOPBACK_BIND_HOST,
+  SESSION_CONFIRM_ACTION,
+  SESSION_CONFIRM_TTL_MS,
   assertBindableHost,
   buildChannelEndpoints,
   buildChannelUrls,
@@ -282,14 +286,62 @@ function readJsonBody(req, maxBytes = DEFAULT_MAX_BODY_BYTES) {
   });
 }
 
+const COMPRESSIBLE_STATIC_EXTS = new Set([
+  '.html', '.js', '.mjs', '.css', '.json', '.svg', '.txt', '.map'
+]);
+const GZIP_MIN_BYTES = 512;
+const JSON_GZIP_MIN_BYTES = 1024;
+const GZIP_CACHE_MAX = 64;
+const staticGzipCache = new Map();
+
+function acceptsGzip(req) {
+  const enc = String(req?.headers?.['accept-encoding'] || '');
+  return /\bgzip\b/i.test(enc);
+}
+
+function mergeVaryHeader(existing, token) {
+  if (!existing) return token;
+  const parts = String(existing).split(',').map((s) => s.trim()).filter(Boolean);
+  if (parts.some((p) => p.toLowerCase() === token.toLowerCase())) return parts.join(', ');
+  parts.push(token);
+  return parts.join(', ');
+}
+
+function getCachedGzip(cacheKey, buf) {
+  if (cacheKey && staticGzipCache.has(cacheKey)) {
+    return staticGzipCache.get(cacheKey);
+  }
+  const gz = zlib.gzipSync(buf, { level: 6 });
+  if (cacheKey) {
+    if (staticGzipCache.size >= GZIP_CACHE_MAX) {
+      const oldest = staticGzipCache.keys().next().value;
+      if (oldest !== undefined) staticGzipCache.delete(oldest);
+    }
+    staticGzipCache.set(cacheKey, gz);
+  }
+  return gz;
+}
+
 function sendJson(res, statusCode, payload, extraHeaders = {}) {
   if (res.writableEnded) return;
-  res.writeHead(statusCode, {
+  const rawBuf = Buffer.from(JSON.stringify(payload), 'utf8');
+  const headers = {
     'Content-Type': 'application/json; charset=utf-8',
     ...SECURITY_HEADERS,
     ...extraHeaders
-  });
-  res.end(JSON.stringify(payload));
+  };
+  if (rawBuf.byteLength >= JSON_GZIP_MIN_BYTES && acceptsGzip(res.req)) {
+    const gz = zlib.gzipSync(rawBuf, { level: 6 });
+    headers['Content-Encoding'] = 'gzip';
+    headers['Content-Length'] = String(gz.byteLength);
+    headers.Vary = mergeVaryHeader(headers.Vary, 'Accept-Encoding');
+    res.writeHead(statusCode, headers);
+    res.end(gz);
+    return;
+  }
+  headers['Content-Length'] = String(rawBuf.byteLength);
+  res.writeHead(statusCode, headers);
+  res.end(rawBuf);
 }
 
 function sendActionResult(res, result, defaultOkStatus = 200) {
@@ -398,6 +450,9 @@ class WebServer {
     this.sideChatService = options.sideChatService || null;
     this.taskManager = options.taskManager || null;
     this.getHealthOverride = typeof options.getHealth === 'function' ? options.getHealth : null;
+    this.getAppSendPreferences = typeof options.getAppSendPreferences === 'function'
+      ? options.getAppSendPreferences
+      : () => readAppSendPreferences();
     this.pluginVersion = String(options.pluginVersion || '1.0.0');
     this.staticDir = options.staticDir ? path.resolve(options.staticDir) : '';
     this.maxBodyBytes = Number(options.maxBodyBytes) > 0 ? Number(options.maxBodyBytes) : DEFAULT_MAX_BODY_BYTES;
@@ -449,6 +504,8 @@ class WebServer {
     this._sockets = new Set();
     this._sseClients = new Set();
     this._sessionPollers = new Map();
+    this._sessionQueues = new Map();
+    this._queueDispatching = new Set();
     this._ringBuffer = [];
     this._nextEventId = 0;
     this._switchTickets = new Map();
@@ -719,6 +776,8 @@ class WebServer {
 
   async stop() {
     this._stopAllSessionPollers();
+    this._sessionQueues.clear();
+    this._queueDispatching.clear();
     try { this.ptyManager?.disposeAll?.(); } catch {}
     for (const client of Array.from(this._sseClients)) {
       client.close();
@@ -1009,7 +1068,7 @@ class WebServer {
       const action = this._confirmActionId(method, pathname);
       const provided = String(req.headers['x-agy-confirm'] || '').trim();
       const verified = provided && (
-        verifyConfirmToken(provided, this.confirmSecret, { action })
+        verifyConfirmToken(provided, this.confirmSecret, { action, allowSession: true })
         || (ptyLeaseAction && verifyConfirmToken(provided, this.confirmSecret, { action: ptyLeaseAction }))
       );
       if (verified) {
@@ -1017,13 +1076,20 @@ class WebServer {
       }
       const promptAction = ptyLeaseAction || action;
       const ttlMs = ptyLeaseAction ? 300_000 : DEFAULT_CONFIRM_TTL_MS;
+      const sessionConfirmToken = createConfirmToken(this.confirmSecret, {
+        scope: 'session',
+        ttlMs: SESSION_CONFIRM_TTL_MS
+      });
       sendJson(res, 403, {
         ok: false,
         error: 'CONFIRMATION_REQUIRED',
         channel,
         action: promptAction,
+        confirmScope: 'session',
         confirmToken: createConfirmToken(this.confirmSecret, { action: promptAction, ttlMs }),
-        confirmHint: '公网 Cloudflare 通道执行写操作需要二次确认'
+        sessionConfirmToken,
+        sessionConfirmExpiresAt: Date.now() + SESSION_CONFIRM_TTL_MS,
+        confirmHint: '当前通过 Cloudflare Tunnel 公网通道访问，授权本次浏览器会话后，会话内写操作将不再重复弹窗'
       });
       return false;
     }
@@ -1096,7 +1162,24 @@ class WebServer {
 
     if (method === 'POST' && pathname === '/api/v1/confirm') {
       const body = await readJsonBody(req, this.maxBodyBytes);
+      const scope = String(body.scope || '').trim().toLowerCase();
       const action = String(body.action || '').trim();
+      if (scope === 'session' || action === SESSION_CONFIRM_ACTION) {
+        const sessionToken = createConfirmToken(this.confirmSecret, {
+          scope: 'session',
+          ttlMs: SESSION_CONFIRM_TTL_MS
+        });
+        sendJson(res, 200, {
+          ok: true,
+          scope: 'session',
+          action: SESSION_CONFIRM_ACTION,
+          confirmToken: sessionToken,
+          sessionConfirmToken: sessionToken,
+          expiresInMs: SESSION_CONFIRM_TTL_MS,
+          expiresAt: Date.now() + SESSION_CONFIRM_TTL_MS
+        });
+        return;
+      }
       if (!action) {
         sendJson(res, 400, { ok: false, error: 'MISSING_ACTION' });
         return;
@@ -1117,7 +1200,14 @@ class WebServer {
       } else if (typeof this.harnessAdapter?.getHealth === 'function') {
         health = await this.harnessAdapter.getHealth();
       }
-      sendJson(res, 200, { ok: true, ...health, pluginVersion: this.pluginVersion });
+      const appSendDefaults = this.getAppSendPreferences();
+      sendJson(res, 200, {
+        ok: true,
+        defaultDispatchMode: appSendDefaults.dispatchMode,
+        appSendDefaults,
+        ...health,
+        pluginVersion: this.pluginVersion
+      });
       return;
     }
 
@@ -1300,6 +1390,10 @@ class WebServer {
               projects: listed.projects || baseOrg.projects,
               collapsedNodes: listed.collapsedNodes || baseOrg.collapsedNodes || { projects: {}, worktrees: {} },
               worktreeTombstones: listed.worktreeTombstones || baseOrg.worktreeTombstones || {},
+              archivedProjects: listed.archivedProjects || baseOrg.archivedProjects || {},
+              archivedProjectCount: Number.isFinite(Number(listed.archivedProjectCount))
+                ? Number(listed.archivedProjectCount)
+                : Number(baseOrg.archivedProjectCount || 0),
               defaultSessionPath: listed.defaultSessionPath || baseOrg.defaultSessionPath
             });
             return;
@@ -1423,6 +1517,9 @@ class WebServer {
               }
             }
           } catch {}
+        }
+        if (typeof this.harnessAdapter?.archiveSession === 'function') {
+          await this.harnessAdapter.archiveSession(id, body.archived).catch(() => {});
         }
         const result = orgProvider.archiveSession(id, {
           archived: body.archived,
@@ -1588,22 +1685,70 @@ class WebServer {
         return;
       }
 
+      if (method === 'GET' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/queue$/))) {
+        const id = decodeURIComponent(match[1]);
+        sendJson(res, 200, { ok: true, cascadeId: id, queue: this._listQueue(id) });
+        return;
+      }
+
+      if (method === 'DELETE' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/queue\/([^/]+)$/))) {
+        const id = decodeURIComponent(match[1]);
+        const queueId = decodeURIComponent(match[2]);
+        const result = this._removeQueuedMessage(id, queueId);
+        sendActionResult(res, result);
+        return;
+      }
+
+      if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/queue\/([^/]+)\/steer$/))) {
+        const adapter = this._requireDep(this.harnessAdapter, 'HARNESS_ADAPTER');
+        const id = decodeURIComponent(match[1]);
+        const queueId = decodeURIComponent(match[2]);
+        await readJsonBody(req, this.maxBodyBytes);
+        const result = await this._steerQueuedMessage(id, queueId, adapter);
+        sendActionResult(res, result);
+        return;
+      }
+
       if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/messages$/))) {
         const adapter = this._requireDep(this.harnessAdapter, 'HARNESS_ADAPTER');
         const id = decodeURIComponent(match[1]);
-        const body = await readJsonBody(req, this.maxBodyBytes);
+        const messageMaxBytes = Math.max(this.maxBodyBytes, 24 * 1024 * 1024);
+        const body = await readJsonBody(req, messageMaxBytes);
         const hasText = typeof body.text === 'string' && body.text.trim().length > 0;
         const hasImages = Array.isArray(body.images) && body.images.length > 0;
-        if (!hasText && !hasImages) {
+        const hasAttachments = Array.isArray(body.attachments) && body.attachments.length > 0;
+        if (!hasText && !hasImages && !hasAttachments) {
           sendJson(res, 400, { ok: false, error: 'INVALID_MESSAGE_TEXT' });
           return;
         }
-        const result = await adapter.sendMessage(id, body);
+        const requestedDispatch = normalizeDispatchMode(body.dispatchMode);
+        const effectiveDispatch = requestedDispatch || this.getAppSendPreferences().dispatchMode;
+        if (effectiveDispatch === 'queue') {
+          const existingQueue = this._sessionQueues.get(id);
+          const isRunning = (existingQueue && existingQueue.length > 0)
+            ? true
+            : await this._isSessionCurrentlyRunning(id, adapter);
+          if (isRunning) {
+            const enq = this._enqueueMessage(id, body);
+            sendJson(res, 200, {
+              ok: true,
+              cascadeId: id,
+              queued: true,
+              queueId: enq.queueId,
+              item: enq.item,
+              queue: enq.queue
+            });
+            return;
+          }
+        }
+        const sendPayload = requestedDispatch ? { ...body, dispatchMode: requestedDispatch } : body;
+        const result = await adapter.sendMessage(id, sendPayload);
         if (!result || result.ok !== false) {
           this.workspaceMetaStore?.unarchiveOnSendMessage?.(id);
           this._nudgeSessionPoller(id);
         }
-        sendActionResult(res, result);
+        const responseObj = isPlainObject(result) ? { ...result, queued: false } : { ok: true, cascadeId: id, queued: false };
+        sendActionResult(res, responseObj);
         return;
       }
 
@@ -1697,6 +1842,38 @@ class WebServer {
         const ws = this._requireDep(this.workspaceService, 'WORKSPACE_SERVICE');
         const body = await readJsonBody(req, this.maxBodyBytes);
         const result = await ws.writeFile({ root: body.root, path: body.path, content: body.content });
+        sendActionResult(res, result);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/v1/fs/mkdir') {
+        const ws = this._requireDep(this.workspaceService, 'WORKSPACE_SERVICE');
+        const body = await readJsonBody(req, this.maxBodyBytes);
+        const result = await ws.mkdir({ root: body.root, path: body.path });
+        sendActionResult(res, result);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/v1/fs/rename') {
+        const ws = this._requireDep(this.workspaceService, 'WORKSPACE_SERVICE');
+        const body = await readJsonBody(req, this.maxBodyBytes);
+        const result = await ws.renamePath({
+          root: body.root,
+          fromPath: body.fromPath,
+          toPath: body.toPath
+        });
+        sendActionResult(res, result);
+        return;
+      }
+
+      if ((method === 'DELETE' || method === 'POST') && pathname === '/api/v1/fs/delete') {
+        const ws = this._requireDep(this.workspaceService, 'WORKSPACE_SERVICE');
+        const body = await readJsonBody(req, this.maxBodyBytes);
+        const result = await ws.deletePath({
+          root: body.root,
+          path: body.path,
+          recursive: Boolean(body.recursive)
+        });
         sendActionResult(res, result);
         return;
       }
@@ -2076,6 +2253,58 @@ class WebServer {
         return;
       }
 
+      if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/host\/plugins\/([^/]+)\/reload$/))) {
+        const proxy = this._requireDep(this.hostProxy, 'HOST_PROXY');
+        const pluginId = decodeURIComponent(match[1]);
+        const body = await readJsonBody(req, this.maxBodyBytes);
+        if (pluginId === 'agy-daddy.web') {
+          sendJson(res, 200, {
+            ok: true,
+            scheduled: true,
+            selfReload: true,
+            tokenPreserved: true,
+            pluginId
+          });
+          const t = setTimeout(() => {
+            Promise.resolve(proxy.reloadPlugin(pluginId, body)).catch(() => {});
+          }, 120);
+          if (typeof t.unref === 'function') t.unref();
+          return;
+        }
+        const result = await proxy.reloadPlugin(pluginId, body);
+        if (result?.ok !== false) {
+          this.broadcast('state.patch', {
+            key: 'state:host.plugins@1',
+            value: { pluginId, action: 'reload', updatedAt: Date.now() }
+          });
+        }
+        sendActionResult(res, { ...result, tokenPreserved: true });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/v1/host/reload-all') {
+        const proxy = this._requireDep(this.hostProxy, 'HOST_PROXY');
+        const body = await readJsonBody(req, this.maxBodyBytes);
+        sendJson(res, 200, {
+          ok: true,
+          scheduled: true,
+          tokenPreserved: true
+        });
+        const t = setTimeout(() => {
+          Promise.resolve(proxy.reloadAllPlugins(body)).catch(() => {});
+        }, 120);
+        if (typeof t.unref === 'function') t.unref();
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/v1/host/restart') {
+        const proxy = this._requireDep(this.hostProxy, 'HOST_PROXY');
+        const body = await readJsonBody(req, this.maxBodyBytes);
+        const result = await proxy.restartHost(body);
+        sendActionResult(res, { ...result, tokenPreserved: true });
+        return;
+      }
+
       if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/host\/plugins\/([^/]+)\/([^/]+)$/))) {
         const proxy = this._requireDep(this.hostProxy, 'HOST_PROXY');
         const pluginId = decodeURIComponent(match[1]);
@@ -2168,6 +2397,109 @@ class WebServer {
         const cmdId = decodeURIComponent(match[1]);
         const body = await readJsonBody(req, this.maxBodyBytes);
         const result = await proxy.runCommand(cmdId, body);
+        sendActionResult(res, result);
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/v1/customizations/scan') {
+        const proxy = this._requireDep(this.hostProxy, 'HOST_PROXY');
+        const workspaceRoot = urlObj.searchParams.get('workspaceRoot') || undefined;
+        const result = await proxy.customizationsScan(workspaceRoot ? { workspaceRoot } : {});
+        sendActionResult(res, result);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/v1/customizations/toggle') {
+        const proxy = this._requireDep(this.hostProxy, 'HOST_PROXY');
+        const body = await readJsonBody(req, this.maxBodyBytes);
+        const result = await proxy.customizationsToggle(body);
+        sendActionResult(res, result);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/v1/customizations/batch-toggle') {
+        const proxy = this._requireDep(this.hostProxy, 'HOST_PROXY');
+        const body = await readJsonBody(req, this.maxBodyBytes);
+        const result = await proxy.customizationsBatchToggle(body);
+        sendActionResult(res, result);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/v1/customizations/install') {
+        const proxy = this._requireDep(this.hostProxy, 'HOST_PROXY');
+        const body = await readJsonBody(req, this.maxBodyBytes);
+        const result = await proxy.customizationsInstall(body);
+        sendActionResult(res, result);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/v1/customizations/uninstall') {
+        const proxy = this._requireDep(this.hostProxy, 'HOST_PROXY');
+        const body = await readJsonBody(req, this.maxBodyBytes);
+        const result = await proxy.customizationsUninstall(body);
+        sendActionResult(res, result);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/v1/customizations/migrate') {
+        const proxy = this._requireDep(this.hostProxy, 'HOST_PROXY');
+        const body = await readJsonBody(req, this.maxBodyBytes);
+        const result = await proxy.customizationsMigrate(body);
+        sendActionResult(res, result);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/v1/customizations/read-content') {
+        const proxy = this._requireDep(this.hostProxy, 'HOST_PROXY');
+        const body = await readJsonBody(req, this.maxBodyBytes);
+        const result = await proxy.customizationsReadContent(body);
+        sendActionResult(res, result);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/v1/customizations/mcp/policy') {
+        const proxy = this._requireDep(this.hostProxy, 'HOST_PROXY');
+        const body = await readJsonBody(req, this.maxBodyBytes);
+        const result = await proxy.customizationsMcpPolicy(body);
+        sendActionResult(res, result);
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/v1/customizations/mcp/read') {
+        const proxy = this._requireDep(this.hostProxy, 'HOST_PROXY');
+        const serverName = urlObj.searchParams.get('serverName') || undefined;
+        const configPath = urlObj.searchParams.get('configPath') || undefined;
+        const result = await proxy.customizationsMcpRead({ serverName, configPath });
+        sendActionResult(res, result);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/v1/customizations/mcp/save') {
+        const proxy = this._requireDep(this.hostProxy, 'HOST_PROXY');
+        const body = await readJsonBody(req, this.maxBodyBytes);
+        const result = await proxy.customizationsMcpSave(body);
+        sendActionResult(res, result);
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/v1/customizations/mcp/backups') {
+        const proxy = this._requireDep(this.hostProxy, 'HOST_PROXY');
+        const result = await proxy.customizationsMcpBackups({});
+        sendActionResult(res, result);
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/v1/customizations/mcp/rollback') {
+        const proxy = this._requireDep(this.hostProxy, 'HOST_PROXY');
+        const body = await readJsonBody(req, this.maxBodyBytes);
+        const result = await proxy.customizationsMcpRollback(body);
+        sendActionResult(res, result);
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/v1/customizations/market/catalog') {
+        const proxy = this._requireDep(this.hostProxy, 'HOST_PROXY');
+        const result = await proxy.customizationsMarketCatalog({});
         sendActionResult(res, result);
         return;
       }
@@ -2323,7 +2655,15 @@ class WebServer {
 
       if (method === 'GET' && pathname === '/api/v1/topbar') {
         const proxy = this._requireDep(this.hostProxy, 'HOST_PROXY');
-        const result = await proxy.getTopbar();
+        const cascadeId = String(
+          urlObj.searchParams.get('cascadeId') || urlObj.searchParams.get('sessionId') || ''
+        ).trim();
+        const isNewChatRaw = String(urlObj.searchParams.get('isNewChat') || '').trim().toLowerCase();
+        const isNewChat = isNewChatRaw === '1' || isNewChatRaw === 'true';
+        const topbarOpts = (cascadeId || isNewChat)
+          ? { ...(cascadeId ? { cascadeId } : {}), ...(isNewChat ? { isNewChat: true } : {}) }
+          : undefined;
+        const result = topbarOpts ? await proxy.getTopbar(topbarOpts) : await proxy.getTopbar();
         sendActionResult(res, result);
         return;
       }
@@ -2763,6 +3103,8 @@ class WebServer {
 
   _maybeStopSessionPoller(sessionId) {
     if (!sessionId) return;
+    const pendingQ = this._sessionQueues.get(sessionId);
+    if (pendingQ && pendingQ.length > 0) return;
     for (const client of this._sseClients) {
       if (client.sessionId === sessionId) return;
     }
@@ -2771,6 +3113,229 @@ class WebServer {
     if (entry.timer) clearInterval(entry.timer);
     entry.timer = null;
     this._sessionPollers.delete(sessionId);
+  }
+
+  _listQueue(sessionId) {
+    const id = typeof sessionId === 'string' ? sessionId.trim() : '';
+    const queue = this._sessionQueues.get(id);
+    return queue ? queue.map((item) => ({ ...item })) : [];
+  }
+
+  async _isSessionCurrentlyRunning(sessionId, adapter) {
+    const poller = this._sessionPollers.get(sessionId);
+    if (poller && poller.lastStatus !== undefined) {
+      return this._isRunningStatus(poller.lastStatus);
+    }
+    if (typeof adapter?.listSessions === 'function') {
+      try {
+        const res = await adapter.listSessions({ limit: 80 });
+        const sessions = Array.isArray(res?.sessions) ? res.sessions : [];
+        const matched = sessions.find((s) => s && (s.cascadeId === sessionId || s.id === sessionId));
+        if (matched && matched.status !== undefined) {
+          return this._isRunningStatus(matched.status);
+        }
+      } catch {
+        // Fall through
+      }
+    }
+    if (typeof adapter?.getSessionDetail === 'function') {
+      try {
+        const detail = await adapter.getSessionDetail(sessionId);
+        if (detail?.session?.status !== undefined) {
+          return this._isRunningStatus(detail.session.status);
+        }
+      } catch {
+        // Fall through
+      }
+    }
+    return false;
+  }
+
+  _enqueueMessage(sessionId, body) {
+    const id = String(sessionId || '').trim();
+    const queueId = crypto.randomUUID();
+    const now = Date.now();
+    const entry = {
+      id: queueId,
+      queueId,
+      sessionId: id,
+      cascadeId: id,
+      text: String(body?.text || ''),
+      modelId: body?.modelId || undefined,
+      thinkingLevel: body?.thinkingLevel ?? undefined,
+      mode: body?.mode || undefined,
+      images: Array.isArray(body?.images) && body.images.length > 0 ? body.images : undefined,
+      attachments: Array.isArray(body?.attachments) && body.attachments.length > 0 ? body.attachments : undefined,
+      dispatchMode: 'queue',
+      status: 'queued',
+      createdAt: now,
+      enqueuedAt: now
+    };
+    let queue = this._sessionQueues.get(id);
+    if (!queue) {
+      queue = [];
+      this._sessionQueues.set(id, queue);
+    }
+    queue.push(entry);
+    const snapshot = queue.map((q) => ({ ...q }));
+    this.broadcast('queue.update', {
+      cascadeId: id,
+      sessionId: id,
+      action: 'enqueued',
+      item: { ...entry },
+      remaining: snapshot.length,
+      queue: snapshot
+    }, { sessionId: id });
+    this._ensureSessionPoller(id);
+    return { queueId, item: { ...entry }, queue: snapshot };
+  }
+
+  _removeQueuedMessage(sessionId, queueId) {
+    const id = String(sessionId || '').trim();
+    const qid = String(queueId || '').trim();
+    const queue = this._sessionQueues.get(id);
+    if (!queue) {
+      return { ok: true, removed: false, cascadeId: id, queueId: qid, queue: [] };
+    }
+    const idx = queue.findIndex((item) => item.queueId === qid || item.id === qid);
+    if (idx < 0) {
+      return { ok: true, removed: false, cascadeId: id, queueId: qid, queue: queue.map((q) => ({ ...q })) };
+    }
+    const [removedItem] = queue.splice(idx, 1);
+    if (queue.length === 0) {
+      this._sessionQueues.delete(id);
+    }
+    const snapshot = queue.map((q) => ({ ...q }));
+    this.broadcast('queue.update', {
+      cascadeId: id,
+      sessionId: id,
+      action: 'removed',
+      item: removedItem,
+      remaining: snapshot.length,
+      queue: snapshot
+    }, { sessionId: id });
+    this._maybeStopSessionPoller(id);
+    return {
+      ok: true,
+      removed: true,
+      cascadeId: id,
+      queueId: removedItem.queueId,
+      item: removedItem,
+      queue: snapshot
+    };
+  }
+
+  async _steerQueuedMessage(sessionId, queueId, adapter) {
+    const id = String(sessionId || '').trim();
+    const qid = String(queueId || '').trim();
+    const queue = this._sessionQueues.get(id);
+    if (!queue) {
+      return { ok: false, statusCode: 404, error: 'QUEUE_ITEM_NOT_FOUND', cascadeId: id, queue: [] };
+    }
+    const idx = queue.findIndex((item) => item.queueId === qid || item.id === qid);
+    if (idx < 0) {
+      return { ok: false, statusCode: 404, error: 'QUEUE_ITEM_NOT_FOUND', cascadeId: id, queue: queue.map((q) => ({ ...q })) };
+    }
+    const [removedItem] = queue.splice(idx, 1);
+    if (queue.length === 0) {
+      this._sessionQueues.delete(id);
+    }
+    const snapshot = queue.map((q) => ({ ...q }));
+    const steerItem = { ...removedItem, dispatchMode: 'steer' };
+    const result = await adapter.sendMessage(id, {
+      text: steerItem.text,
+      modelId: steerItem.modelId,
+      thinkingLevel: steerItem.thinkingLevel,
+      mode: steerItem.mode,
+      images: steerItem.images,
+      attachments: steerItem.attachments,
+      dispatchMode: 'steer'
+    });
+    if (!result || result.ok !== false) {
+      this.workspaceMetaStore?.unarchiveOnSendMessage?.(id);
+      this._nudgeSessionPoller(id);
+    }
+    this.broadcast('queue.update', {
+      cascadeId: id,
+      sessionId: id,
+      action: 'steered',
+      item: steerItem,
+      remaining: snapshot.length,
+      queue: snapshot,
+      result
+    }, { sessionId: id });
+    this._maybeStopSessionPoller(id);
+    return {
+      ok: true,
+      steered: true,
+      cascadeId: id,
+      queueId: removedItem.queueId,
+      item: steerItem,
+      queue: snapshot,
+      result
+    };
+  }
+
+  async _dispatchNextQueuedMessage(sessionId) {
+    const id = String(sessionId || '').trim();
+    if (!id || this._queueDispatching.has(id) || typeof this.harnessAdapter?.sendMessage !== 'function') {
+      return;
+    }
+    const queue = this._sessionQueues.get(id);
+    if (!queue || queue.length === 0) return;
+
+    this._queueDispatching.add(id);
+    const item = queue.shift();
+    if (queue.length === 0) {
+      this._sessionQueues.delete(id);
+    }
+    const snapshot = queue.map((q) => ({ ...q }));
+    this.broadcast('queue.update', {
+      cascadeId: id,
+      sessionId: id,
+      action: 'dispatching',
+      item: { ...item, status: 'sending' },
+      remaining: snapshot.length,
+      queue: snapshot
+    }, { sessionId: id });
+
+    try {
+      const result = await this.harnessAdapter.sendMessage(id, {
+        text: item.text,
+        modelId: item.modelId,
+        thinkingLevel: item.thinkingLevel,
+        mode: item.mode,
+        images: item.images,
+        attachments: item.attachments,
+        dispatchMode: 'steer'
+      });
+      if (!result || result.ok !== false) {
+        this.workspaceMetaStore?.unarchiveOnSendMessage?.(id);
+      }
+      this.broadcast('queue.update', {
+        cascadeId: id,
+        sessionId: id,
+        action: 'dispatched',
+        item,
+        remaining: snapshot.length,
+        queue: snapshot,
+        result
+      }, { sessionId: id });
+      this._nudgeSessionPoller(id);
+    } catch (err) {
+      this.broadcast('queue.update', {
+        cascadeId: id,
+        sessionId: id,
+        action: 'failed',
+        item: { ...item, status: 'failed', error: err?.message || 'QUEUE_DISPATCH_FAILED' },
+        remaining: snapshot.length,
+        queue: snapshot,
+        error: err?.message || 'QUEUE_DISPATCH_FAILED'
+      }, { sessionId: id });
+    } finally {
+      this._queueDispatching.delete(id);
+      this._maybeStopSessionPoller(id);
+    }
   }
 
   _stopAllSessionPollers() {
@@ -2817,6 +3382,9 @@ class WebServer {
             }
           });
         }
+      }
+      if (!isRunningNow && this._sessionQueues.get(sessionId)?.length > 0) {
+        void this._dispatchNextQueuedMessage(sessionId);
       }
     } catch {
       // Transient poll errors should not break future ticks.
@@ -2886,13 +3454,28 @@ class WebServer {
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
     const relFromRoot = path.relative(realRoot, targetFile).split(path.sep).join('/');
     const isImmutableAsset = relFromRoot.startsWith('assets/');
+    const stat = fs.statSync(targetFile);
     const content = fs.readFileSync(targetFile);
-    res.writeHead(200, {
+    const headers = {
       'Content-Type': contentType,
-      'Content-Length': String(content.length),
       ...SECURITY_HEADERS,
       'Cache-Control': isImmutableAsset ? 'public, max-age=31536000, immutable' : 'no-store'
-    });
+    };
+    if (COMPRESSIBLE_STATIC_EXTS.has(ext) && content.byteLength >= GZIP_MIN_BYTES && acceptsGzip(res.req)) {
+      const gz = getCachedGzip(`web:${targetFile}:${stat.mtimeMs}:${stat.size}`, content);
+      headers['Content-Encoding'] = 'gzip';
+      headers['Content-Length'] = String(gz.byteLength);
+      headers.Vary = mergeVaryHeader(headers.Vary, 'Accept-Encoding');
+      res.writeHead(200, headers);
+      if (method === 'HEAD') {
+        res.end();
+        return;
+      }
+      res.end(gz);
+      return;
+    }
+    headers['Content-Length'] = String(content.length);
+    res.writeHead(200, headers);
     if (method === 'HEAD') {
       res.end();
       return;

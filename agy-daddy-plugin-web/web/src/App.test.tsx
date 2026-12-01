@@ -670,8 +670,8 @@ describe('App optimistic send flow', () => {
       await waitFor(() => {
         expect(screen.getByTestId('auth-unlock-card')).toBeInTheDocument();
       });
-      // HostAdminModal also initializes open on /pc/settings
-      expect(screen.getByRole('dialog', { name: /Host Admin/i })).toBeInTheDocument();
+      // HostAdminModal also initializes open on /pc/settings (loaded via React.lazy)
+      expect(await screen.findByRole('dialog', { name: /Host Admin/i })).toBeInTheDocument();
 
       fireEvent.change(screen.getByTestId('auth-unlock-token-input'), {
         target: { value: 'shared-tok-xyz' },
@@ -761,6 +761,26 @@ describe('App optimistic send flow', () => {
       expect(screen.getByTestId('composer-context-bar')).toBeInTheDocument();
       expect(screen.getByTestId('composer-context-speed')).toHaveTextContent('60 tok/s');
     });
+
+    // SSE state.patch for a DIFFERENT session must NOT overwrite active session's composer context usage
+    act(() => {
+      mockSseCallbacks.onStatePatch?.({
+        key: 'state:context.snapshot@1',
+        value: {
+          hasSession: true,
+          cascadeId: 'other-desktop-session',
+          used: 900_000,
+          budget: 1_000_000,
+          percent: 90,
+          displayLocation: 'composer',
+          showSpeed: true,
+          speed: { tps: 12 },
+        },
+      });
+    });
+
+    expect(screen.getByTestId('composer-context-bar')).not.toHaveTextContent('900.0k');
+    expect(screen.getByTestId('composer-context-bar')).toHaveTextContent('150.0k');
   });
 
   it('syncs agy-daddy.web, agy-daddy.context, and agy-daddy.composer when SSE state:plugin.settings@1 carries values', async () => {
@@ -1419,5 +1439,38 @@ describe('App optimistic send flow', () => {
     // Cleanly settle pending mocks
     resolveListSessions?.({ ok: true, sessions: [{ cascadeId: 'sess-new-1', status: 'CASCADE_RUN_STATUS_IDLE' }] });
     resolveListProjects?.({ ok: true, projects: [], groups: [], defaultSessionPath: '/workspace/demo' });
+  });
+
+  it('renders sessions progressively without waiting for slow secondary endpoints and shows retry card on initial failure', async () => {
+    mocks.getTopbar.mockImplementation(() => new Promise(() => {}));
+    mocks.listBackgroundTasks.mockImplementation(() => new Promise(() => {}));
+    mocks.getRemoteStatus.mockImplementation(() => new Promise(() => {}));
+    mocks.listSessions.mockRejectedValueOnce(new ApiError('Request timed out', 408, 'REQUEST_TIMEOUT'));
+
+    renderApp();
+
+    expect(await screen.findByTestId('web-initial-error')).toBeInTheDocument();
+
+    mocks.listSessions.mockResolvedValueOnce({
+      ok: true,
+      sessions: [
+        {
+          cascadeId: 'sess-fast-pc',
+          title: 'Fast Progressive Session',
+          summary: 'Fast Progressive Session',
+          status: 'CASCADE_RUN_STATUS_IDLE',
+          stepCount: 1,
+          lastModifiedTime: '2026-12-01T10:00:00Z',
+        },
+      ],
+      hiddenInternalCount: 0,
+      archivedCount: 0,
+    });
+
+    fireEvent.click(screen.getByTestId('web-initial-retry'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('web-initial-error')).toBeNull();
+      expect(mocks.getSessionDetail).toHaveBeenCalledWith('sess-fast-pc', expect.anything());
+    });
   });
 });

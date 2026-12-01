@@ -69,6 +69,8 @@ describe('WebAccessPanel', () => {
 
     expect(screen.getByTestId('web-access-primary-channel')).toHaveTextContent('Cloudflare Tunnel');
     expect(screen.getByTestId('web-access-cf-notice')).toHaveTextContent('Quick Tunnel');
+    expect(screen.getByTestId('web-access-panel').textContent || '').not.toContain('https://shared.trycloudflare.com/pc/?token=tok_1');
+    expect(screen.getByTestId('web-access-panel').textContent || '').not.toContain('http://127.0.0.1:18767/?token=tok_1');
 
     // List order must strictly be cloudflare -> lan -> loopback
     const rows = Array.from(document.querySelectorAll('[data-testid^="web-access-row-"]')).map((el) =>

@@ -101,6 +101,34 @@ describe('messageVisibility', () => {
     });
   });
 
+  it('hides hook_json_SessionStart and hook-injected system messages by default', () => {
+    const sessionStartHook = makeEvent({
+      seq: 1,
+      kind: 'system',
+      payload: {
+        eventType: 'hook_json_SessionStart',
+        message:
+          'The following system message was injected by a SessionStart hook:\n[agy-fast startup snapshot] Workspace: /repo',
+      },
+    });
+    expect(evaluateEventVisibility(sessionStartHook)).toEqual({
+      visibility: 'hidden_by_default',
+      reason: 'hook_system_message',
+    });
+
+    const hookWithoutEventType = makeEvent({
+      seq: 2,
+      kind: 'system',
+      payload: {
+        message: 'The following system message was injected by a PreToolUse hook:\npolicy note',
+      },
+    });
+    expect(evaluateEventVisibility(hookWithoutEventType)).toEqual({
+      visibility: 'hidden_by_default',
+      reason: 'hook_system_message',
+    });
+  });
+
   it('keeps user-facing normal system events without hidden: true visible', () => {
     const normalSystem = makeEvent({
       kind: 'system',

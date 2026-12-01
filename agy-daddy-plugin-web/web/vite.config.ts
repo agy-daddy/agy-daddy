@@ -30,7 +30,10 @@ export default defineConfig({
           if (id.includes('/src/i18n/locales/')) {
             return 'locales';
           }
-          if (id.includes('/src/host-admin/')) {
+          if (
+            id.includes('/src/host-admin/HostAdminModal') ||
+            id.includes('/src/host-admin/SchemaSettingsForm')
+          ) {
             return 'host-admin';
           }
           if (id.includes('/src/dock/')) {

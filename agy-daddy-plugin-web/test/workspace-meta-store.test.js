@@ -768,3 +768,103 @@ test('P2-2: runReadOnlySqliteQuery caches unchanged DB queries by (dbPath, sql) 
     cleanupDir(tmpDir);
   }
 });
+
+test('archivedProjects persistence: updateProject({ archived: true/false }) persists archive state and restores previousGroupId', () => {
+  const prevTestMode = process.env.AGY_DADDY_TEST_MODE;
+  process.env.AGY_DADDY_TEST_MODE = '1';
+  const tmpDir = makeTempDir('agy-meta-archproj-');
+  const projDir = path.join(tmpDir, 'arch-demo');
+  fs.mkdirSync(projDir, { recursive: true });
+  try {
+    const storage = createInMemoryStorage();
+    const store = createWorkspaceMetaStore({
+      storage,
+      defaultBaseDir: tmpDir,
+      sharedReadStatePath: null
+    });
+    const grp = store.createGroup({ name: 'Backend' }).group;
+    const created = store.createProject({ name: 'Arch Demo', rootPath: projDir, groupId: grp.id });
+    assert.equal(created.ok, true);
+    const pid = created.project.id;
+
+    // Archive project -> archived: true, removed from group, tracked in archivedProjects
+    const archRes = store.updateProject(pid, { archived: true });
+    assert.equal(archRes.ok, true);
+    assert.equal(archRes.archivedProjectCount, 1);
+    const listedArch = store.listProjectsAndGroups([]);
+    const archProj = listedArch.projects.find((p) => p.id === pid);
+    assert.equal(archProj.archived, true);
+    assert.equal(archProj.groupId, null);
+
+    // Unarchive project -> archived: false, restored back to original groupId
+    const restoreRes = store.updateProject(pid, { archived: false });
+    assert.equal(restoreRes.ok, true);
+    assert.equal(restoreRes.archivedProjectCount, 0);
+    const listedRestored = store.listProjectsAndGroups([]);
+    const restoredProj = listedRestored.projects.find((p) => p.id === pid);
+    assert.equal(restoredProj.archived, false);
+    assert.equal(restoredProj.groupId, grp.id);
+  } finally {
+    if (prevTestMode === undefined) delete process.env.AGY_DADDY_TEST_MODE;
+    else process.env.AGY_DADDY_TEST_MODE = prevTestMode;
+    cleanupDir(tmpDir);
+  }
+});
+
+test('completion tracking freezes lastCompletedTime while running and updates on completion', () => {
+  const prevTestMode = process.env.AGY_DADDY_TEST_MODE;
+  process.env.AGY_DADDY_TEST_MODE = '1';
+  try {
+    const store = createWorkspaceMetaStore({
+      storage: createInMemoryStorage({ version: 1, readStateInitializedAt: '2026-11-24T01:00:00.000Z' }),
+      conversationDbPath: null,
+      sharedReadStatePath: null
+    });
+
+    // 1. Historical idle session without RPC lastCompletedTime seeds its baseline from lastModifiedTime
+    const first = store.enrichSessions([
+      {
+        cascadeId: 'cid-hist',
+        title: 'History Chat',
+        hasTitle: true,
+        stepCount: 4,
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        lastModifiedTime: '2026-11-24T02:00:00.000Z'
+      }
+    ]);
+    assert.equal(first[0].lastCompletedTime, '2026-11-24T02:00:00.000Z');
+    assert.equal(first[0].lastCompletedAt, '2026-11-24T02:00:00.000Z');
+
+    // 2. When it starts running and streams outputs, lastCompletedTime stays frozen at prior completion
+    const running = store.enrichSessions([
+      {
+        cascadeId: 'cid-hist',
+        title: 'History Chat',
+        hasTitle: true,
+        stepCount: 6,
+        status: 'CASCADE_RUN_STATUS_RUNNING',
+        lastModifiedTime: '2026-11-24T04:00:00.000Z',
+        lastCompletedTime: '2026-11-24T04:00:00.000Z'
+      }
+    ]);
+    assert.equal(running[0].lastCompletedTime, '2026-11-24T02:00:00.000Z');
+    assert.equal(running[0].lastCompletedAt, '2026-11-24T02:00:00.000Z');
+
+    // 3. Once it transitions back to IDLE, lastCompletedTime advances to the completion timestamp
+    const completed = store.enrichSessions([
+      {
+        cascadeId: 'cid-hist',
+        title: 'History Chat',
+        hasTitle: true,
+        stepCount: 7,
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        lastModifiedTime: '2026-11-24T04:05:00.000Z'
+      }
+    ]);
+    assert.equal(completed[0].lastCompletedTime, '2026-11-24T04:05:00.000Z');
+    assert.equal(completed[0].lastCompletedAt, '2026-11-24T04:05:00.000Z');
+  } finally {
+    if (prevTestMode === undefined) delete process.env.AGY_DADDY_TEST_MODE;
+    else process.env.AGY_DADDY_TEST_MODE = prevTestMode;
+  }
+});

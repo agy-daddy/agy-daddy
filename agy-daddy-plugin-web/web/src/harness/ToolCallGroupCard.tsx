@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { humanizeEnum, useI18n, type I18nKey, type TranslateFn } from '../i18n';
-import type { CodeActionPayload, SessionEvent, SessionEventStatus } from '../types';
+import type { AnswerQuestionItem, CodeActionPayload, SessionEvent, SessionEventStatus } from '../types';
 import { extractCodeActionTargetFile } from './codeActionUtils';
 import { SessionEventCard } from './SessionEventCard';
 import {
@@ -31,6 +31,16 @@ export interface ToolCallGroupCardProps {
   onToggleItem: (seq: number) => void;
   onInspectFile?: (filePath: string) => void;
   onReviewDiff?: (filePath?: string) => void;
+  onApproveStep?: (
+    seq: number,
+    decision: 'allow' | 'deny',
+    payload?: Record<string, unknown>,
+  ) => Promise<void> | void;
+  onAnswerQuestion?: (
+    seq: number,
+    answers: AnswerQuestionItem[],
+    payload?: { cancelled?: boolean },
+  ) => Promise<void> | void;
 }
 
 function summarizeGroupStatus(events: SessionEvent[]): SessionEventStatus | null {
@@ -69,6 +79,8 @@ export const ToolCallGroupCard = React.memo(function ToolCallGroupCard({
   onToggleItem,
   onInspectFile,
   onReviewDiff,
+  onApproveStep,
+  onAnswerQuestion,
 }: ToolCallGroupCardProps) {
   const { t } = useI18n();
 
@@ -242,6 +254,8 @@ export const ToolCallGroupCard = React.memo(function ToolCallGroupCard({
                       defaultThinkingExpanded={isThought}
                       onInspectFile={onInspectFile}
                       onReviewDiff={onReviewDiff}
+                      onApproveStep={onApproveStep}
+                      onAnswerQuestion={onAnswerQuestion}
                     />
                   </div>
                 )}

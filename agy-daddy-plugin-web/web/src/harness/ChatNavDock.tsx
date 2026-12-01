@@ -634,8 +634,29 @@ export function ChatNavDock({
     controlledSearchCaseSensitive !== undefined ? controlledSearchCaseSensitive : internalCase;
 
   const [copiedId, setCopiedId] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState<string>('');
+
+  const outlineEntries = useMemo(() => {
+    const bySeq = new Map<number, SessionEvent>();
+    for (const ev of events) {
+      bySeq.set(ev.seq, ev);
+    }
+    return turnSeqs.map((seq, idx) => {
+      const ev = bySeq.get(seq);
+      let label = `#${idx + 1}`;
+      if (ev?.kind === 'user') {
+        const txt = extractUserMessageText(ev.payload as UserEventPayload).replace(/\s+/g, ' ').trim();
+        if (txt) label = txt.length > 64 ? `${txt.slice(0, 64)}…` : txt;
+      } else if (ev?.kind === 'thinking_and_text') {
+        const p = ev.payload as PlannerResponsePayload;
+        const txt = String(p.modifiedResponse || p.response || p.text || '').replace(/\s+/g, ' ').trim();
+        if (txt) label = txt.length > 64 ? `${txt.slice(0, 64)}…` : txt;
+      }
+      return { idx, seq, label };
+    });
+  }, [events, turnSeqs]);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const exportWrapRef = useRef<HTMLDivElement | null>(null);
@@ -1141,6 +1162,26 @@ export function ChatNavDock({
 
         <button
           type="button"
+          className={`${styles.dockBtn} ${outlineOpen ? styles.dockBtnActive : ''}`}
+          onClick={() => setOutlineOpen((prev) => !prev)}
+          aria-expanded={outlineOpen}
+          data-active={outlineOpen ? 'true' : 'false'}
+          title={t('chatNav.outline')}
+          aria-label={t('chatNav.outline')}
+          data-testid="chat-nav-outline-toggle"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <line x1="8" y1="6" x2="21" y2="6" />
+            <line x1="8" y1="12" x2="21" y2="12" />
+            <line x1="8" y1="18" x2="21" y2="18" />
+            <line x1="3" y1="6" x2="3.01" y2="6" />
+            <line x1="3" y1="12" x2="3.01" y2="12" />
+            <line x1="3" y1="18" x2="3.01" y2="18" />
+          </svg>
+        </button>
+
+        <button
+          type="button"
           className={`${styles.dockBtn} ${thinkingExpanded ? styles.dockBtnActive : ''}`}
           onClick={handleToggleThinking}
           aria-pressed={thinkingExpanded}
@@ -1255,6 +1296,43 @@ export function ChatNavDock({
             </div>
           )}
         </div>
+
+        {outlineOpen && (
+          <div
+            className={styles.outlinePanel}
+            role="navigation"
+            aria-label={t('chatNav.outline')}
+            data-testid="chat-outline-panel"
+          >
+            <div className={styles.outlineHeader}>
+              <span>{t('chatNav.outline')}</span>
+              <span className={styles.outlineCount}>{outlineEntries.length}</span>
+            </div>
+            {outlineEntries.length === 0 ? (
+              <div className={styles.outlineEmpty}>{t('chatNav.outlineEmpty')}</div>
+            ) : (
+              <div className={styles.outlineList}>
+                {outlineEntries.map((entry) => (
+                  <button
+                    key={entry.seq}
+                    type="button"
+                    className={`${styles.outlineItem} ${entry.idx === activeTurnIdx ? styles.outlineItemActive : ''}`}
+                    onClick={() => {
+                      programmaticScrollUntilRef.current = Date.now() + 900;
+                      setActiveTurnIdx(entry.idx);
+                      onJumpToEventSeq?.(entry.seq);
+                    }}
+                    title={entry.label}
+                    data-testid={`chat-outline-item-${entry.seq}`}
+                  >
+                    <span className={styles.outlineIdx}>#{entry.idx + 1}</span>
+                    <span className={styles.outlineLabel}>{entry.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {toastMsg && (
           <div className={styles.toast} role="status" data-testid="chat-nav-toast">

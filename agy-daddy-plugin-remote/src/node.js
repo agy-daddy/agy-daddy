@@ -1082,26 +1082,100 @@ function normalizeSummary(cascadeId, item) {
   };
 }
 
+const MAX_CURSOR_SESSIONS = 64;
+
+function hasApprovalStepData(step) {
+  if (!isPlainObject(step)) return false;
+  const reqInt = step.requestedInteraction?.interaction || step.requestedInteraction;
+  if (isPlainObject(reqInt) && Object.keys(reqInt).length > 0) return true;
+  if (step.type === 'CORTEX_STEP_TYPE_RUN_COMMAND') return true;
+  const st = String(step.status || '').toUpperCase();
+  return st.includes('PENDING') || st.includes('WAITING');
+}
+
+function hasAskQuestionStepData(step) {
+  if (!isPlainObject(step)) return false;
+  const stepQs = step.requestedInteraction?.interaction?.askQuestion?.questions
+    || step.requestedInteraction?.askQuestion?.questions
+    || step.askQuestion?.questions;
+  if (Array.isArray(stepQs) && stepQs.length > 0) return true;
+  return step.type === 'CORTEX_STEP_TYPE_ASK_QUESTION';
+}
+
 /**
  * Derives the delta cursor for a freshly loaded trajectory: the contiguous terminal prefix is
- * already on screen, so polling resumes right after it, with fingerprints for everything observed.
+ * already on screen, so polling resumes right after it, with fingerprints kept only for the
+ * non-terminal tail (seq >= stepOffset).
  */
 function buildSeededCursor(events) {
-  const fingerprints = new Map();
-  for (const ev of events) {
-    fingerprints.set(ev.seq, crypto.createHash('sha1').update(JSON.stringify(ev)).digest('hex'));
-  }
   let stepOffset = 0;
   for (const ev of events) {
     if (ev.seq !== stepOffset || !TERMINAL_STEP_STATUSES.has(ev.status)) break;
     stepOffset += 1;
   }
+  const fingerprints = new Map();
+  for (const ev of events) {
+    if (ev.seq < stepOffset) continue;
+    fingerprints.set(ev.seq, crypto.createHash('sha1').update(JSON.stringify(ev)).digest('hex'));
+  }
   return { stepOffset, fingerprints };
 }
 
-function createStandaloneRpcAdapter(rpc) {
+function createStandaloneRpcAdapter(rpc, options = {}) {
   const cursors = new Map();
+  const maxCursorSessions = Number.isInteger(options?.maxCursorSessions) && options.maxCursorSessions > 0
+    ? options.maxCursorSessions
+    : MAX_CURSOR_SESSIONS;
   let inflightTrajectoriesPromise = null;
+
+  function getCursor(cascadeId) {
+    const existing = cursors.get(cascadeId);
+    if (!existing) return null;
+    cursors.delete(cascadeId);
+    cursors.set(cascadeId, existing);
+    return existing;
+  }
+
+  function setCursor(cascadeId, cursor) {
+    if (cursors.has(cascadeId)) cursors.delete(cascadeId);
+    cursors.set(cascadeId, cursor);
+    while (cursors.size > maxCursorSessions) {
+      const oldestKey = cursors.keys().next().value;
+      if (oldestKey === undefined) break;
+      cursors.delete(oldestKey);
+    }
+  }
+
+  async function fetchStepForInteraction(cascadeId, stepIdx, validator) {
+    let step = null;
+    let trajectoryId = null;
+
+    try {
+      const stepsResp = await rpc.call('GetCascadeTrajectorySteps', { cascadeId, stepOffset: stepIdx });
+      const rawSteps = Array.isArray(stepsResp?.steps)
+        ? stepsResp.steps
+        : (Array.isArray(stepsResp?.trajectory?.steps) ? stepsResp.trajectory.steps : []);
+      const matched = rawSteps.find(
+        (s, i) => (Number.isInteger(s?.stepIndex) ? s.stepIndex : stepIdx + i) === stepIdx
+      ) || null;
+      if (matched && (!validator || validator(matched))) {
+        step = matched;
+        trajectoryId = stepsResp?.trajectory?.trajectoryId || stepsResp?.trajectoryId || null;
+      }
+    } catch {
+      // Fall back to GetCascadeTrajectory below
+    }
+
+    if (!step) {
+      const detail = await rpc.call('GetCascadeTrajectory', { cascadeId });
+      const trajectory = isPlainObject(detail?.trajectory) ? detail.trajectory : (isPlainObject(detail) ? detail : {});
+      const steps = Array.isArray(trajectory.steps) ? trajectory.steps : (Array.isArray(detail?.steps) ? detail.steps : []);
+      step = steps.find((s, i) => (Number.isInteger(s?.stepIndex) ? s.stepIndex : i) === stepIdx) || steps[stepIdx] || null;
+      trajectoryId = trajectory.trajectoryId || null;
+    }
+
+    return { step, trajectoryId };
+  }
 
   function ensureRpc() {
     if (!rpc || typeof rpc.call !== 'function') {
@@ -1112,7 +1186,7 @@ function createStandaloneRpcAdapter(rpc) {
     }
   }
 
-  return {
+  const adapter = {
     async listSessions({ limit = DEFAULT_SESSION_LIMIT } = {}) {
       ensureRpc();
       if (!inflightTrajectoriesPromise) {
@@ -1137,7 +1211,7 @@ function createStandaloneRpcAdapter(rpc) {
       const events = rawSteps.map((s, idx) => normalizeStepEvent(s, idx));
       // Seed the delta cursor from the detail we just built: the client already rendered the
       // terminal prefix, so the first delta poll must not re-pull the whole trajectory from 0.
-      cursors.set(cascadeId, buildSeededCursor(events));
+      setCursor(cascadeId, buildSeededCursor(events));
       return {
         ok: true,
         session: {
@@ -1152,10 +1226,10 @@ function createStandaloneRpcAdapter(rpc) {
     },
     async getSessionDelta(cascadeId, { afterSeq } = {}) {
       ensureRpc();
-      let cursor = cursors.get(cascadeId);
+      let cursor = getCursor(cascadeId);
       if (!cursor) {
         cursor = { stepOffset: 0, fingerprints: new Map() };
-        cursors.set(cascadeId, cursor);
+        setCursor(cascadeId, cursor);
       }
       const hasExplicitAfter = afterSeq !== undefined && afterSeq !== null && Number.isInteger(Number(afterSeq));
       const reqOffset = hasExplicitAfter ? Math.max(0, Number(afterSeq) + 1) : cursor.stepOffset;
@@ -1179,7 +1253,14 @@ function createStandaloneRpcAdapter(rpc) {
         if (ev.seq !== nextOffset || !TERMINAL_STEP_STATUSES.has(ev.status)) break;
         nextOffset++;
       }
-      if (!hasExplicitAfter) cursor.stepOffset = nextOffset;
+      if (!hasExplicitAfter) {
+        cursor.stepOffset = nextOffset;
+        for (const seqKey of cursor.fingerprints.keys()) {
+          if (seqKey < cursor.stepOffset) {
+            cursor.fingerprints.delete(seqKey);
+          }
+        }
+      }
       const hasNonTerminal = normalized.some((ev) => !TERMINAL_STEP_STATUSES.has(ev.status));
       const status = resp?.status || resp?.trajectory?.status || (hasNonTerminal ? 'CASCADE_RUN_STATUS_RUNNING' : 'CASCADE_RUN_STATUS_IDLE');
       const totalSteps = Number.isFinite(Number(resp?.numTotalSteps))
@@ -1262,11 +1343,12 @@ function createStandaloneRpcAdapter(rpc) {
       const allow = typeof decision === 'boolean'
         ? decision
         : !['deny', 'reject', 'false', '0', 'cancel'].includes(String(decision || 'allow').trim().toLowerCase());
-      const detail = await rpc.call('GetCascadeTrajectory', { cascadeId });
-      const trajectory = isPlainObject(detail?.trajectory) ? detail.trajectory : (isPlainObject(detail) ? detail : {});
-      const steps = Array.isArray(trajectory.steps) ? trajectory.steps : (Array.isArray(detail?.steps) ? detail.steps : []);
-      const step = steps.find((s, i) => (Number.isInteger(s?.stepIndex) ? s.stepIndex : i) === stepIdx) || steps[stepIdx] || null;
-      const trajectoryId = step?.sourceTrajectoryStepInfo?.trajectoryId || payload?.trajectoryId || trajectory.trajectoryId || cascadeId;
+      const { step, trajectoryId: fetchedTrajectoryId } = await fetchStepForInteraction(
+        cascadeId,
+        stepIdx,
+        hasApprovalStepData
+      );
+      const trajectoryId = step?.sourceTrajectoryStepInfo?.trajectoryId || payload?.trajectoryId || fetchedTrajectoryId || cascadeId;
       const resolvedStepIndex = Number.isInteger(step?.sourceTrajectoryStepInfo?.stepIndex)
         ? step.sourceTrajectoryStepInfo.stepIndex
         : (Number.isInteger(step?.stepIndex) ? step.stepIndex : stepIdx);
@@ -1299,11 +1381,12 @@ function createStandaloneRpcAdapter(rpc) {
     },
     async answerQuestion(cascadeId, stepIdx, answers = [], payload = {}) {
       ensureRpc();
-      const detail = await rpc.call('GetCascadeTrajectory', { cascadeId });
-      const trajectory = isPlainObject(detail?.trajectory) ? detail.trajectory : (isPlainObject(detail) ? detail : {});
-      const steps = Array.isArray(trajectory.steps) ? trajectory.steps : (Array.isArray(detail?.steps) ? detail.steps : []);
-      const step = steps.find((s, i) => (Number.isInteger(s?.stepIndex) ? s.stepIndex : i) === stepIdx) || steps[stepIdx] || null;
-      const trajectoryId = step?.sourceTrajectoryStepInfo?.trajectoryId || payload?.trajectoryId || trajectory.trajectoryId || cascadeId;
+      const { step, trajectoryId: fetchedTrajectoryId } = await fetchStepForInteraction(
+        cascadeId,
+        stepIdx,
+        hasAskQuestionStepData
+      );
+      const trajectoryId = step?.sourceTrajectoryStepInfo?.trajectoryId || payload?.trajectoryId || fetchedTrajectoryId || cascadeId;
       const resolvedStepIndex = Number.isInteger(step?.sourceTrajectoryStepInfo?.stepIndex)
         ? step.sourceTrajectoryStepInfo.stepIndex
         : (Number.isInteger(step?.stepIndex) ? step.stepIndex : stepIdx);
@@ -1443,6 +1526,12 @@ function createStandaloneRpcAdapter(rpc) {
       };
     }
   };
+
+  Object.defineProperty(adapter, '_cursors', {
+    value: cursors,
+    enumerable: false
+  });
+  return adapter;
 }
 
 function applyManagedSettingsToConfig(config, managed = {}, opts = {}) {
@@ -4215,5 +4304,6 @@ module.exports = {
   deactivate,
   normalizeIpOrHost,
   isAllowedPcWebUrl,
-  normalizePcWebInfo
+  normalizePcWebInfo,
+  createStandaloneRpcAdapter
 };

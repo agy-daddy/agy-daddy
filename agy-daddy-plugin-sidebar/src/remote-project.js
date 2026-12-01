@@ -309,7 +309,7 @@ function createRemoteProjectProvisioner(options = {}) {
   const safeRealpath = (p) => {
     if (workspaceOrg?.safeRealpath) return workspaceOrg.safeRealpath(p);
     try {
-      return fs.realpathSync(p);
+      return (fs.realpathSync.native || fs.realpathSync)(p);
     } catch {
       return '';
     }

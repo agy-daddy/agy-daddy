@@ -3485,7 +3485,7 @@ test('remote project creation: GitHub & Google Drive pull into default worktree 
       return r.job?.status !== 'running' ? r.job : null;
     });
     assert.equal(ghOkDone.status, 'succeeded');
-    assert.equal(ghOkDone.targetDir, path.join(fs.realpathSync(defaultWtRoot), 'demo-repo'));
+    assert.equal(ghOkDone.targetDir, path.join(realPath(defaultWtRoot), 'demo-repo'));
     assert.equal(fs.existsSync(path.join(ghOkDone.targetDir, 'index.js')), true);
     assert.equal(registeredProjects.length, 1);
     assert.equal(registeredProjects[0].source, 'github');
@@ -3502,7 +3502,7 @@ test('remote project creation: GitHub & Google Drive pull into default worktree 
       return r.job?.status !== 'running' ? r.job : null;
     });
     assert.equal(gdMountDone.status, 'succeeded');
-    assert.equal(gdMountDone.targetDir, path.join(fs.realpathSync(defaultWtRoot), 'DriveApp'));
+    assert.equal(gdMountDone.targetDir, path.join(realPath(defaultWtRoot), 'DriveApp'));
     assert.equal(fs.existsSync(path.join(gdMountDone.targetDir, 'README.md')), true);
     assert.equal(registeredProjects.length, 2);
     assert.equal(registeredProjects[1].source, 'google-drive');
@@ -4323,7 +4323,7 @@ test('legacy host archive fallback preserves existing annotations via UpdateConv
 
 test('New Project modal: native folder picker & inline directory browser for local path selection', async () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-local-browse-'));
-  const realRoot = fs.realpathSync(tempRoot);
+  const realRoot = realPath(tempRoot);
   const alphaDir = path.join(realRoot, 'alpha-repo');
   const betaDir = path.join(realRoot, 'beta-workspace');
   const nestedDir = path.join(betaDir, 'nested-app');
@@ -4407,7 +4407,11 @@ test('New Project modal: native folder picker & inline directory browser for loc
     await waitFor(() => getDlg().querySelector('[data-role="local-browser"] [data-entry-name=".secret-dir"]'));
 
     // 6. Click enter into beta-workspace -> up -> enter nested-app -> Use Current -> confirm
-    const enterBetaBtn = getDlg().querySelector(`button[data-action="local-browse-enter"][data-entry-path="${betaDir}"]`);
+    const findEnterBtn = (targetPath) =>
+      Array.from(getDlg().querySelectorAll('button[data-action="local-browse-enter"]'))
+        .find((el) => el.getAttribute('data-entry-path') === targetPath) || null;
+
+    const enterBetaBtn = findEnterBtn(betaDir);
     assert.ok(enterBetaBtn, 'Enter subfolder button rendered');
     enterBetaBtn.click();
     await waitFor(() => getDlg().querySelector('[data-role="local-browser"] [data-entry-name="nested-app"]'));
@@ -4415,10 +4419,10 @@ test('New Project modal: native folder picker & inline directory browser for loc
     getDlg().querySelector('button[data-action="local-browse-up"]').click();
     await waitFor(() => getDlg().querySelector('[data-role="local-browser"] [data-entry-name="beta-workspace"]'));
 
-    getDlg().querySelector(`button[data-action="local-browse-enter"][data-entry-path="${betaDir}"]`).click();
+    findEnterBtn(betaDir).click();
     await waitFor(() => getDlg().querySelector('[data-role="local-browser"] [data-entry-name="nested-app"]'));
 
-    getDlg().querySelector(`button[data-action="local-browse-enter"][data-entry-path="${nestedDir}"]`).click();
+    findEnterBtn(nestedDir).click();
     await waitFor(() => getDlg().querySelector('.agy-sb-modal-browser-path')?.textContent === nestedDir);
 
     getDlg().querySelector('button[data-action="local-browse-select-current"]').click();

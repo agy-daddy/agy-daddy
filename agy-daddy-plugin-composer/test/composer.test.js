@@ -2560,7 +2560,7 @@ test('回归：zh-cn 原文标记协同、SVG/无空格边界匹配、缺失菜�
     // E. 原生菜单缺失时 autoSend=true 绝不误发纯文本，并弹出 error toast
     sentActions.length = 0;
     doc.getElementById('agy-qcap-missing_auto').click();
-    await new Promise((r) => setTimeout(r, 820));
+    await waitUntil(() => doc.getElementById('agy-qcap-toast')?.getAttribute('data-tone') === 'error', 3000);
     assert.deepEqual(sentActions, []);
     assert.equal(editorBuffer, '/ghostmissing');
     const toast = doc.getElementById('agy-qcap-toast');

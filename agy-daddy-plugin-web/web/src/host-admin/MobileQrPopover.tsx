@@ -7,6 +7,7 @@ export interface MobileQrPopoverProps {
   remoteStatus?: RemoteStatusResponse | null;
   remoteLoading?: boolean;
   onRefreshRemote?: () => void;
+  onOpenSettings?: (pluginId: string) => void;
   onClose: () => void;
 }
 
@@ -130,53 +131,79 @@ function resolvePermissionBadge(
     : { level: 'L0', label: t('topbar.mobilePermL0') };
 }
 
-function resolveChannelBadges(
+interface ChannelOption {
+  key: 'cloudflare' | 'tailscale' | 'lan' | 'local';
+  rawKeys: string[];
+  label: string;
+  isPrimary: boolean;
+}
+
+function normalizePrimaryChannel(raw: string | undefined): ChannelOption['key'] | null {
+  const p = String(raw || '').trim().toLowerCase();
+  if (p === 'cloudflare') return 'cloudflare';
+  if (p === 'tailscale') return 'tailscale';
+  if (p === 'lan' || p === 'bonjour') return 'lan';
+  if (p === 'loopback' || p === 'local') return 'local';
+  return null;
+}
+
+function resolveChannelOptions(
   status: RemoteStatusResponse,
   t: TranslateFn,
-): Array<{ key: string; label: string; isPrimary: boolean }> {
+): ChannelOption[] {
   const channels = status.channels || {};
-  const primary = String(status.primaryChannel || '').toLowerCase();
-  const list: Array<{ key: string; label: string; isPrimary: boolean }> = [];
+  const urls = status.urls || {};
+  const primaryNorm = normalizePrimaryChannel(status.primaryChannel);
+  const list: ChannelOption[] = [];
 
-  if (channels.cloudflare) {
+  if (channels.cloudflare || urls.cloudflare) {
     list.push({
       key: 'cloudflare',
+      rawKeys: ['cloudflare'],
       label: t('topbar.mobileChannelCloudflare'),
-      isPrimary: primary === 'cloudflare',
+      isPrimary: primaryNorm === 'cloudflare',
     });
   }
-  if (channels.tailscale) {
+  if (channels.tailscale || urls.tailscale) {
     list.push({
       key: 'tailscale',
+      rawKeys: ['tailscale'],
       label: t('topbar.mobileChannelTailscale'),
-      isPrimary: primary === 'tailscale',
+      isPrimary: primaryNorm === 'tailscale',
     });
   }
-  if (channels.lan || channels.bonjour) {
+  if (channels.lan || channels.bonjour || urls.lan || urls.bonjour) {
     list.push({
       key: 'lan',
+      rawKeys: ['lan', 'bonjour'],
       label: t('topbar.mobileChannelLan'),
-      isPrimary: primary === 'lan' || primary === 'bonjour',
+      isPrimary: primaryNorm === 'lan',
     });
   }
-  if (channels.loopback) {
+  if (channels.loopback || urls.loopback) {
     list.push({
       key: 'local',
+      rawKeys: ['loopback', 'local'],
       label: t('topbar.mobileChannelLocal'),
-      isPrimary: primary === 'loopback' || primary === 'local',
+      isPrimary: primaryNorm === 'local',
     });
   }
 
-  if (list.length === 0 && primary) {
+  if (list.length === 0 && primaryNorm) {
     const fallbackLabel =
-      primary === 'cloudflare'
+      primaryNorm === 'cloudflare'
         ? t('topbar.mobileChannelCloudflare')
-        : primary === 'tailscale'
+        : primaryNorm === 'tailscale'
           ? t('topbar.mobileChannelTailscale')
-          : primary === 'lan' || primary === 'bonjour'
+          : primaryNorm === 'lan'
             ? t('topbar.mobileChannelLan')
             : t('topbar.mobileChannelLocal');
-    list.push({ key: primary, label: fallbackLabel, isPrimary: true });
+    list.push({
+      key: primaryNorm,
+      rawKeys: primaryNorm === 'local' ? ['loopback', 'local'] : primaryNorm === 'lan' ? ['lan', 'bonjour'] : [primaryNorm],
+      label: fallbackLabel,
+      isPrimary: true,
+    });
   }
 
   return list;
@@ -186,30 +213,68 @@ export function MobileQrPopover({
   remoteStatus,
   remoteLoading = false,
   onRefreshRemote,
+  onOpenSettings,
   onClose,
 }: MobileQrPopoverProps) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
+  const [opened, setOpened] = useState(false);
+  const [selectedChannelKey, setSelectedChannelKey] = useState<ChannelOption['key'] | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const openTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      if (openTimerRef.current !== null) window.clearTimeout(openTimerRef.current);
     };
   }, []);
 
   const isOnline = Boolean(
     remoteStatus && remoteStatus.available && remoteStatus.running !== false,
   );
-  const pairingUrl = remoteStatus?.pairingUrl || remoteStatus?.url || '';
-  const parsedQr = useMemo(() => parseSafeQrSvg(remoteStatus?.qrSvg), [remoteStatus?.qrSvg]);
+  const channelOptions = useMemo(
+    () => (remoteStatus ? resolveChannelOptions(remoteStatus, t) : []),
+    [remoteStatus, t],
+  );
+
+  const effectiveChannel = useMemo(() => {
+    if (selectedChannelKey && channelOptions.some((c) => c.key === selectedChannelKey)) {
+      return channelOptions.find((c) => c.key === selectedChannelKey) || null;
+    }
+    return channelOptions.find((c) => c.isPrimary) || channelOptions[0] || null;
+  }, [selectedChannelKey, channelOptions]);
+
+  const fallbackUrl = remoteStatus?.pairingUrl || remoteStatus?.url || '';
+  const activeUrl = useMemo(() => {
+    if (effectiveChannel && remoteStatus?.urls) {
+      for (const rk of effectiveChannel.rawKeys) {
+        const candidate = remoteStatus.urls[rk];
+        if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+      }
+    }
+    return fallbackUrl;
+  }, [effectiveChannel, remoteStatus?.urls, fallbackUrl]);
+
+  const activeRawQrSvg = useMemo(() => {
+    if (effectiveChannel && remoteStatus?.qrSvgs) {
+      for (const rk of effectiveChannel.rawKeys) {
+        const candidate = remoteStatus.qrSvgs[rk];
+        if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+      }
+    }
+    return remoteStatus?.qrSvg;
+  }, [effectiveChannel, remoteStatus?.qrSvgs, remoteStatus?.qrSvg]);
+
+  const parsedQr = useMemo(() => parseSafeQrSvg(activeRawQrSvg), [activeRawQrSvg]);
+  const hasChannelUrls = Boolean(remoteStatus?.urls && Object.keys(remoteStatus.urls).length > 0);
+  const permBadge = remoteStatus ? resolvePermissionBadge(remoteStatus, t) : null;
+  const pcAndMobile = Boolean(remoteStatus?.pcWeb?.running);
 
   const handleCopy = async () => {
-    if (!pairingUrl) return;
+    if (!activeUrl) return;
     try {
-      await navigator.clipboard?.writeText?.(pairingUrl);
+      await navigator.clipboard?.writeText?.(activeUrl);
     } catch {
       // Ignore clipboard permission errors in restricted contexts
     }
@@ -222,8 +287,21 @@ export function MobileQrPopover({
     }, 1500);
   };
 
-  const channelBadges = remoteStatus ? resolveChannelBadges(remoteStatus, t) : [];
-  const permBadge = remoteStatus ? resolvePermissionBadge(remoteStatus, t) : null;
+  const handleOpenBrowser = () => {
+    if (!activeUrl) return;
+    try {
+      window.open(activeUrl, '_blank', 'noopener,noreferrer');
+    } catch {
+      // Ignore popup blocks in headless test environments
+    }
+    setOpened(true);
+    if (openTimerRef.current !== null) {
+      window.clearTimeout(openTimerRef.current);
+    }
+    openTimerRef.current = window.setTimeout(() => {
+      setOpened(false);
+    }, 1500);
+  };
 
   return (
     <div
@@ -235,6 +313,18 @@ export function MobileQrPopover({
       <div className={styles.header}>
         <h3 className={styles.title}>{t('topbar.mobileQrTitle')}</h3>
         <div className={styles.headerActions}>
+          {onOpenSettings && (
+            <button
+              type="button"
+              className={`${styles.refreshBtn} ${styles.gearBtn}`}
+              onClick={() => onOpenSettings('agy-daddy.remote')}
+              title={t('popover.openSettings')}
+              aria-label={t('popover.openSettings')}
+              data-testid="mobile-qr-settings-btn"
+            >
+              ⚙
+            </button>
+          )}
           {onRefreshRemote && (
             <button
               type="button"
@@ -276,21 +366,54 @@ export function MobileQrPopover({
         ) : (
           <>
             <div className={styles.badgesRow}>
-              {channelBadges.map((ch) => (
-                <span
-                  key={ch.key}
-                  className={`${styles.badge} ${ch.isPrimary ? styles.badgePrimary : ''}`}
-                  data-testid={`mobile-channel-${ch.key}`}
-                >
-                  {ch.label}
-                </span>
-              ))}
+              {channelOptions.map((ch) => {
+                const isSelected = effectiveChannel?.key === ch.key;
+                const canSelect =
+                  hasChannelUrls &&
+                  ch.rawKeys.some((rk) => Boolean(remoteStatus?.urls?.[rk]));
+                if (canSelect) {
+                  return (
+                    <button
+                      key={ch.key}
+                      type="button"
+                      className={`${styles.badge} ${styles.channelBtn} ${isSelected ? styles.badgePrimary : ''}`}
+                      onClick={() => {
+                        setSelectedChannelKey(ch.key);
+                        setCopied(false);
+                      }}
+                      aria-pressed={isSelected}
+                      data-testid={`mobile-channel-${ch.key}`}
+                    >
+                      {ch.label}
+                    </button>
+                  );
+                }
+                return (
+                  <span
+                    key={ch.key}
+                    className={`${styles.badge} ${isSelected || ch.isPrimary ? styles.badgePrimary : ''}`}
+                    data-testid={`mobile-channel-${ch.key}`}
+                  >
+                    {ch.label}
+                  </span>
+                );
+              })}
               {permBadge && (
                 <span
                   className={`${styles.badge} ${permBadge.level === 'L0' ? styles.badgePermReadOnly : styles.badgePerm}`}
                   data-testid="mobile-permission-badge"
                 >
                   {permBadge.label}
+                </span>
+              )}
+              {remoteStatus && (
+                <span
+                  className={`${styles.badge} ${remoteStatus.pinEnabled ? styles.badgePerm : styles.badgePermReadOnly}`}
+                  data-testid="mobile-pin-badge"
+                >
+                  {remoteStatus.pinEnabled
+                    ? t('topbar.mobilePinEnabled')
+                    : t('topbar.mobilePinDisabled')}
                 </span>
               )}
               {typeof remoteStatus?.deviceCount === 'number' && (
@@ -300,38 +423,64 @@ export function MobileQrPopover({
               )}
             </div>
 
-            <div className={styles.qrCard} data-testid="mobile-qr-card">
-              {parsedQr ? (
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  viewBox={parsedQr.viewBox}
-                  width={parsedQr.width}
-                  height={parsedQr.height}
-                  shapeRendering={parsedQr.shapeRendering}
-                  role="img"
-                  aria-label={t('topbar.mobileQrTitle')}
-                >
-                  {parsedQr.children}
-                </svg>
-              ) : (
-                <div className={styles.qrFallback} data-testid="mobile-qr-unavailable">
-                  {t('topbar.mobileNoQr')}
+            <div className={styles.unifiedCard}>
+              <div className={styles.unifiedHead}>
+                <span className={styles.unifiedTitle}>{t('topbar.mobileUnifiedEntry')}</span>
+                <div className={styles.unifiedBadges}>
+                  {effectiveChannel && (
+                    <span className={`${styles.badge} ${styles.badgePrimary}`}>
+                      {effectiveChannel.label}
+                    </span>
+                  )}
+                  <span className={styles.badge}>
+                    {pcAndMobile ? t('topbar.mobilePcAndPhone') : t('topbar.mobilePhoneOnly')}
+                  </span>
+                </div>
+              </div>
+
+              <div className={styles.qrCard} data-testid="mobile-qr-card">
+                {parsedQr ? (
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox={parsedQr.viewBox}
+                    width={parsedQr.width}
+                    height={parsedQr.height}
+                    shapeRendering={parsedQr.shapeRendering}
+                    role="img"
+                    aria-label={t('topbar.mobileQrTitle')}
+                  >
+                    {parsedQr.children}
+                  </svg>
+                ) : (
+                  <div className={styles.qrFallback} data-testid="mobile-qr-unavailable">
+                    {t('topbar.mobileNoQr')}
+                  </div>
+                )}
+              </div>
+
+              <p className={styles.unifiedHint}>{t('topbar.mobileUnifiedHint')}</p>
+
+              {activeUrl && (
+                <div className={styles.actionsRow}>
+                  <button
+                    type="button"
+                    className={styles.openBtn}
+                    onClick={handleOpenBrowser}
+                    data-testid="mobile-qr-open-btn"
+                  >
+                    {opened ? t('topbar.mobileOpened') : t('topbar.mobileOpenBrowser')}
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.copyBtn}
+                    onClick={() => void handleCopy()}
+                    data-testid="mobile-qr-copy-btn"
+                  >
+                    {copied ? t('topbar.mobileCopied') : t('topbar.mobileCopyUrl')}
+                  </button>
                 </div>
               )}
             </div>
-
-            {pairingUrl && (
-              <div className={styles.urlRow}>
-                <button
-                  type="button"
-                  className={styles.copyBtn}
-                  onClick={() => void handleCopy()}
-                  data-testid="mobile-qr-copy-btn"
-                >
-                  {copied ? t('topbar.mobileCopied') : t('topbar.mobileCopyUrl')}
-                </button>
-              </div>
-            )}
           </>
         )}
       </div>

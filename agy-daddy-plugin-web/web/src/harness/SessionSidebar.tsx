@@ -124,6 +124,9 @@ export interface SessionSidebarProps {
   ) => Promise<void> | void;
   onDeleteGroup?: (id: string) => Promise<void> | void;
   onMarkSessionRead?: (cascadeId: string) => Promise<void> | void;
+  onToggleSessionUnread?: (session: SessionSummary, nextUnread: boolean) => Promise<void> | void;
+  onRenameSession?: (session: SessionSummary, title: string) => Promise<void> | void;
+  onLoadArchivedSessions?: () => Promise<void> | void;
 }
 
 function parseTimestamp(iso: string | null | undefined): number {
@@ -458,6 +461,8 @@ interface SessionSidebarRowProps {
   onPinSession?: (cascadeId: string, pinned: boolean) => Promise<void> | void;
   onAssignSessionProject?: (cascadeId: string, projectId: string | null) => Promise<void> | void;
   onMarkSessionRead?: (cascadeId: string) => Promise<void> | void;
+  onToggleSessionUnread?: (session: SessionSummary, nextUnread: boolean) => Promise<void> | void;
+  onRenameSession?: (session: SessionSummary, title: string) => Promise<void> | void;
   onArchiveSession?: (session: SessionSummary, archived: boolean) => Promise<void> | void;
   onRequestDeleteSession?: (session: SessionSummary) => void;
   onReorderAction?: (
@@ -500,21 +505,31 @@ const SessionSidebarRow = React.memo(function SessionSidebarRow({
   onPinSession,
   onAssignSessionProject,
   onMarkSessionRead,
+  onToggleSessionUnread,
+  onRenameSession,
   onArchiveSession,
   onRequestDeleteSession,
   onReorderAction,
   onPointerDragStart,
   onHandleKeyDown,
 }: SessionSidebarRowProps) {
-  const [copiedId, setCopiedId] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<'id' | 'title' | 'project' | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [renameDraft, setRenameDraft] = useState('');
   const running = isSessionRunning(session);
   const unread = !running && session.unread === true;
+  const isArchived = session.archived === true;
   const timeLabel = formatRelativeTime(
     session.lastCompletedTime || session.lastModifiedTime || session.createdTime,
     locale,
   );
   const displayTitle = formatSessionTitle(session, t);
   const isPinned = session.pinned === true;
+  const resolvedProjectName = (
+    (session.projectId && projects.find((proj) => proj.id === session.projectId)?.name) ||
+    session.projectName ||
+    ''
+  ).trim();
   const hasKnownProject = Boolean(
     session.projectId && projects.some((proj) => proj.id === session.projectId),
   );
@@ -522,6 +537,8 @@ const SessionSidebarRow = React.memo(function SessionSidebarRow({
     onPinSession ||
       onAssignSessionProject ||
       onMarkSessionRead ||
+      onToggleSessionUnread ||
+      onRenameSession ||
       onArchiveSession ||
       onRequestDeleteSession ||
       onReorderAction,
@@ -529,6 +546,8 @@ const SessionSidebarRow = React.memo(function SessionSidebarRow({
   const hasMoreMenu = Boolean(
     onAssignSessionProject ||
       onMarkSessionRead ||
+      onToggleSessionUnread ||
+      onRenameSession ||
       onArchiveSession ||
       onRequestDeleteSession ||
       onReorderAction,
@@ -542,15 +561,35 @@ const SessionSidebarRow = React.memo(function SessionSidebarRow({
     containerId,
   };
 
-  const handleCopySessionId = async () => {
+  const handleCopyText = async (key: 'id' | 'title' | 'project', text: string) => {
+    if (!text) return;
     try {
       if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(session.cascadeId);
+        await navigator.clipboard.writeText(text);
       }
-      setCopiedId(true);
-      window.setTimeout(() => setCopiedId(false), 1500);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1500);
     } catch {
       // Ignore clipboard failures
+    }
+  };
+
+  const handleSubmitRename = async (e: React.FormEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const clean = renameDraft.trim();
+    if (!clean || !onRenameSession) return;
+    setRenaming(false);
+    await onRenameSession(session, clean);
+  };
+
+  const handleOpenInNewTab = () => {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('session', session.cascadeId);
+      window.open(url.toString(), '_blank', 'noopener,noreferrer');
+    } catch {
+      // Ignore popup failures
     }
   };
 
@@ -638,7 +677,32 @@ const SessionSidebarRow = React.memo(function SessionSidebarRow({
               onClick={(e) => e.stopPropagation()}
               data-no-drag="1"
             >
-              {onPinSession && (
+              {onArchiveSession && (
+                <button
+                  type="button"
+                  className={styles.rowActionBtn}
+                  data-testid={`quick-archive-session-${session.cascadeId}`}
+                  disabled={!canMutateOrg}
+                  title={
+                    isL0
+                      ? t('sidebarOrg.l0ReadOnlyHint')
+                      : isArchived
+                        ? t('sidebarOrg.restoreSession')
+                        : t('sidebarOrg.archiveSession')
+                  }
+                  aria-label={
+                    isArchived ? t('sidebarOrg.restoreSession') : t('sidebarOrg.archiveSession')
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!canMutateOrg) return;
+                    void onArchiveSession(session, !isArchived);
+                  }}
+                >
+                  <ArchiveBoxGlyph />
+                </button>
+              )}
+              {onPinSession && !isArchived && (
                 <button
                   type="button"
                   className={`${styles.rowActionBtn} ${isPinned ? styles.pinBtnActive : ''}`}
@@ -690,6 +754,44 @@ const SessionSidebarRow = React.memo(function SessionSidebarRow({
           </span>
           <span className={styles.pinnedProjectName}>{projectLabel || t('sidebar.noProject')}</span>
         </div>
+      )}
+
+      {renaming && (
+        <form
+          className={styles.inlineForm}
+          onSubmit={(e) => void handleSubmitRename(e)}
+          onClick={(e) => e.stopPropagation()}
+          data-no-drag="1"
+        >
+          <input
+            type="text"
+            className={styles.inlineInput}
+            data-testid={`rename-session-input-${session.cascadeId}`}
+            value={renameDraft}
+            maxLength={200}
+            autoFocus
+            placeholder={t('sidebar.renameSessionPlaceholder')}
+            onChange={(e) => setRenameDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                setRenaming(false);
+              }
+            }}
+          />
+          <div className={styles.inlineFormActions}>
+            <button type="submit" className={styles.popoverMiniBtn} disabled={!renameDraft.trim()}>
+              {t('common.save')}
+            </button>
+            <button
+              type="button"
+              className={styles.popoverMiniBtn}
+              onClick={() => setRenaming(false)}
+            >
+              {t('common.cancel')}
+            </button>
+          </div>
+        </form>
       )}
 
       {isMenuOpen && (
@@ -788,11 +890,32 @@ const SessionSidebarRow = React.memo(function SessionSidebarRow({
             </>
           )}
 
-          <div className={styles.popoverActionRow}>
-            {onPinSession && (
+          <div className={styles.popoverMenuList} role="menu">
+            {onRenameSession && (
               <button
                 type="button"
-                className={styles.popoverMiniBtn}
+                role="menuitem"
+                className={styles.popoverMenuItem}
+                data-testid={`rename-session-${session.cascadeId}`}
+                disabled={!canMutateOrg}
+                title={isL0 ? t('sidebarOrg.l0ReadOnlyHint') : undefined}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!canMutateOrg) return;
+                  setRenameDraft(displayTitle);
+                  setRenaming(true);
+                  onToggleMenu(session.cascadeId);
+                }}
+              >
+                <EditGlyph />
+                <span>{t('sidebar.renameSession')}</span>
+              </button>
+            )}
+            {onPinSession && !isArchived && (
+              <button
+                type="button"
+                role="menuitem"
+                className={styles.popoverMenuItem}
                 data-testid={`menu-pin-session-${session.cascadeId}`}
                 disabled={!canMutateOrg}
                 title={isL0 ? t('sidebarOrg.l0ReadOnlyHint') : undefined}
@@ -803,36 +926,103 @@ const SessionSidebarRow = React.memo(function SessionSidebarRow({
                   void onPinSession(session.cascadeId, !isPinned);
                 }}
               >
-                {isPinned ? t('sidebar.unpinSession') : t('sidebar.pinSession')}
+                <PinGlyph />
+                <span>{isPinned ? t('sidebar.unpinSession') : t('sidebar.pinSession')}</span>
               </button>
             )}
-            {unread && onMarkSessionRead && (
+            {!running && (onToggleSessionUnread || (unread && onMarkSessionRead)) && (
               <button
                 type="button"
-                className={styles.popoverMiniBtn}
+                role="menuitem"
+                className={styles.popoverMenuItem}
+                data-testid={`toggle-unread-session-${session.cascadeId}`}
+                disabled={!canMutateOrg && !unread}
                 onClick={(e) => {
                   e.stopPropagation();
-                  void onMarkSessionRead(session.cascadeId);
+                  if (onToggleSessionUnread) {
+                    void onToggleSessionUnread(session, !unread);
+                  } else if (unread && onMarkSessionRead) {
+                    void onMarkSessionRead(session.cascadeId);
+                  }
                   onToggleMenu(session.cascadeId);
                 }}
               >
-                {t('sidebar.markRead')}
+                <span className={styles.menuDotIcon} aria-hidden="true" />
+                <span>{unread ? t('sidebar.markRead') : t('sidebar.markUnread')}</span>
+              </button>
+            )}
+
+            <div className={styles.popoverDivider} />
+
+            <button
+              type="button"
+              role="menuitem"
+              className={styles.popoverMenuItem}
+              data-testid={`copy-session-title-${session.cascadeId}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleCopyText('title', displayTitle);
+              }}
+            >
+              <CopyGlyph />
+              <span>{copiedKey === 'title' ? t('sidebar.copiedTitle') : t('sidebar.copySessionTitle')}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className={styles.popoverMenuItem}
+              data-testid={`copy-session-id-${session.cascadeId}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleCopyText('id', session.cascadeId);
+              }}
+            >
+              <CopyGlyph />
+              <span>{copiedKey === 'id' ? t('sidebar.copiedId') : t('sidebar.copySessionId')}</span>
+            </button>
+            {resolvedProjectName && (
+              <button
+                type="button"
+                role="menuitem"
+                className={styles.popoverMenuItem}
+                data-testid={`copy-session-project-${session.cascadeId}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleCopyText('project', resolvedProjectName);
+                }}
+              >
+                <CopyGlyph />
+                <span>
+                  {copiedKey === 'project'
+                    ? t('sidebar.copiedProjectName')
+                    : t('sidebar.copyProjectName')}
+                </span>
               </button>
             )}
             <button
               type="button"
-              className={styles.popoverMiniBtn}
+              role="menuitem"
+              className={styles.popoverMenuItem}
+              data-testid={`open-session-new-tab-${session.cascadeId}`}
               onClick={(e) => {
                 e.stopPropagation();
-                void handleCopySessionId();
+                onToggleMenu(session.cascadeId);
+                handleOpenInNewTab();
               }}
             >
-              {copiedId ? t('sidebar.copiedId') : t('sidebar.copySessionId')}
+              <PlusGlyph />
+              <span>{t('sidebar.openInNewTab')}</span>
             </button>
+
+            {(onArchiveSession || onRequestDeleteSession) && (
+              <div className={styles.popoverDivider} />
+            )}
+
             {onArchiveSession && (
               <button
                 type="button"
-                className={styles.popoverMiniBtn}
+                role="menuitem"
+                className={styles.popoverMenuItem}
                 data-testid={`archive-session-${session.cascadeId}`}
                 disabled={!canMutateOrg}
                 title={isL0 ? t('sidebarOrg.l0ReadOnlyHint') : undefined}
@@ -840,16 +1030,18 @@ const SessionSidebarRow = React.memo(function SessionSidebarRow({
                   e.stopPropagation();
                   if (!canMutateOrg) return;
                   onToggleMenu(session.cascadeId);
-                  void onArchiveSession(session, true);
+                  void onArchiveSession(session, !isArchived);
                 }}
               >
-                {t('sidebarOrg.archiveSession')}
+                <ArchiveBoxGlyph />
+                <span>{isArchived ? t('sidebarOrg.restoreSession') : t('sidebarOrg.archiveSession')}</span>
               </button>
             )}
             {onRequestDeleteSession && (
               <button
                 type="button"
-                className={`${styles.popoverMiniBtn} ${styles.popoverDangerBtn}`}
+                role="menuitem"
+                className={`${styles.popoverMenuItem} ${styles.popoverMenuItemDanger}`}
                 data-testid={`delete-session-${session.cascadeId}`}
                 disabled={!canAdminWorkspace}
                 title={
@@ -866,7 +1058,8 @@ const SessionSidebarRow = React.memo(function SessionSidebarRow({
                   onRequestDeleteSession(session);
                 }}
               >
-                {t('sidebarOrg.deleteSession')}
+                <TrashGlyph />
+                <span>{t('sidebarOrg.deleteSession')}</span>
               </button>
             )}
           </div>
@@ -1797,6 +1990,9 @@ export const SessionSidebar = React.memo(function SessionSidebar({
   onUpdateGroup,
   onDeleteGroup,
   onMarkSessionRead,
+  onToggleSessionUnread,
+  onRenameSession,
+  onLoadArchivedSessions,
 }: SessionSidebarProps) {
   const { locale, t } = useI18n();
   const [internalQuery, setInternalQuery] = useState('');
@@ -1810,6 +2006,7 @@ export const SessionSidebar = React.memo(function SessionSidebar({
   const [transientExpandedIds, setTransientExpandedIds] = useState<Set<string>>(() => new Set());
   const [quietProjectsExpanded, setQuietProjectsExpanded] = useState(false);
   const [archivedProjectsExpanded, setArchivedProjectsExpanded] = useState(false);
+  const [inlineArchivedSessionsExpanded, setInlineArchivedSessionsExpanded] = useState(false);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [groupNameDraft, setGroupNameDraft] = useState('');
   const [openActionSessionId, setOpenActionSessionId] = useState<string | null>(null);
@@ -2774,6 +2971,8 @@ export const SessionSidebar = React.memo(function SessionSidebar({
         onPinSession={onPinSession}
         onAssignSessionProject={onAssignSessionProject}
         onMarkSessionRead={onMarkSessionRead}
+        onToggleSessionUnread={onToggleSessionUnread}
+        onRenameSession={onRenameSession}
         onArchiveSession={onArchiveSession}
         onRequestDeleteSession={onRequestDeleteSession}
         onReorderAction={onReorderOrg ? handleReorderAction : undefined}
@@ -3742,8 +3941,9 @@ export const SessionSidebar = React.memo(function SessionSidebar({
                 return (
                   <div
                     key={s.cascadeId}
-                    className={styles.archivedRow}
+                    className={`${styles.archivedRow} ${s.cascadeId === activeSessionId ? styles.archivedRowActive : ''}`}
                     data-testid={`archived-session-row-${s.cascadeId}`}
+                    onClick={() => onSelectSession(s.cascadeId)}
                   >
                     <div className={styles.archivedRowTitle} title={title}>
                       {title}
@@ -3752,7 +3952,10 @@ export const SessionSidebar = React.memo(function SessionSidebar({
                       <span className={styles.archivedProjectBadge}>{projLabel}</span>
                       {archTime && <span>{t('sidebarOrg.archivedAtLabel', { time: archTime })}</span>}
                     </div>
-                    <div className={styles.archivedRowActions}>
+                    <div
+                      className={styles.archivedRowActions}
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       {onArchiveSession && (
                         <button
                           type="button"
@@ -3987,6 +4190,53 @@ export const SessionSidebar = React.memo(function SessionSidebar({
                 </div>
               );
             })()}
+
+            {effectiveArchivedCount > 0 && (
+              <div
+                className={styles.archivedProjectsSection}
+                data-testid="inline-archived-sessions-section"
+              >
+                <button
+                  type="button"
+                  className={styles.archivedProjectsToggle}
+                  aria-expanded={inlineArchivedSessionsExpanded}
+                  data-testid="inline-archived-sessions-toggle"
+                  onClick={() => {
+                    const next = !inlineArchivedSessionsExpanded;
+                    setInlineArchivedSessionsExpanded(next);
+                    if (next) {
+                      void onLoadArchivedSessions?.();
+                    }
+                  }}
+                >
+                  <ChevronGlyph expanded={inlineArchivedSessionsExpanded} />
+                  <ArchiveBoxGlyph />
+                  <span>
+                    {t('sidebar.archivedSessionsSection', { count: effectiveArchivedCount })}
+                  </span>
+                </button>
+                {inlineArchivedSessionsExpanded && (
+                  <div className={styles.archivedProjectsList}>
+                    {loadingArchived && effectiveArchivedList.length === 0 ? (
+                      <div className={styles.stateBox}>{t('sidebar.loading')}</div>
+                    ) : filteredArchivedSessions.length === 0 ? (
+                      <div className={styles.stateBox}>{t('sidebarOrg.archivedEmpty')}</div>
+                    ) : (
+                      filteredArchivedSessions.map((s, idx) =>
+                        renderSessionRow(
+                          s,
+                          '__archived__',
+                          'normal',
+                          idx,
+                          filteredArchivedSessions.length,
+                          true,
+                        ),
+                      )
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {isSearching && archivedSearchMatchesCount > 0 && (
               <button

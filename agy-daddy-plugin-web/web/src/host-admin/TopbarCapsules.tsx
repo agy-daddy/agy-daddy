@@ -610,7 +610,13 @@ export function TopbarCapsules({
       const rootRect = rootEl.getBoundingClientRect();
       const btnRect = btnEl.getBoundingClientRect();
       const rawLeft = btnRect.left - rootRect.left;
-      const maxLeft = Math.max(0, rootRect.width - 360);
+      const viewportW =
+        typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : rootRect.width;
+      const popoverWidth =
+        cap.key === 'usage'
+          ? Math.min(1040, Math.max(360, viewportW - 24))
+          : Math.min(408, Math.max(320, viewportW - 24));
+      const maxLeft = Math.max(0, rootRect.width - popoverWidth);
       setAnchorLeft(Math.max(0, Math.min(rawLeft, maxLeft)));
     } else {
       setAnchorLeft(0);
@@ -777,6 +783,9 @@ export function TopbarCapsules({
               loading={loading}
               anchorLeft={anchorLeft}
               onRefresh={onRefreshTopbar}
+              onOpenSettings={(pluginId) => {
+                openTab('plugins', pluginId, onOpenPlugins);
+              }}
               onRunCompact={
                 onRunCompact
                   ? () => {
@@ -884,6 +893,9 @@ export function TopbarCapsules({
               remoteStatus={remoteStatus}
               remoteLoading={remoteLoading}
               onRefreshRemote={onRefreshRemote}
+              onOpenSettings={(pluginId) => {
+                openTab('plugins', pluginId, onOpenPlugins);
+              }}
               onClose={closePopover}
             />
           )}

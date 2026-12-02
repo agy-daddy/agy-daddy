@@ -27,6 +27,12 @@ function clamp(val: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, val));
 }
 
+function formatTpsDisplay(val: number): string {
+  if (!Number.isFinite(val) || val <= 0) return '0';
+  if (val >= 100) return String(Math.round(val));
+  return String(Number(val.toFixed(1)));
+}
+
 function bufferToBase64(buf: ArrayBuffer): string {
   const bytes = new Uint8Array(buf);
   let binary = '';
@@ -92,25 +98,26 @@ export function WebPetOverlay({
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  const stageFootW = Math.max(stagePx, 212);
   const anchorPos = useMemo(() => {
     const xr = clamp(Number(petState?.webAnchor?.xRatio ?? 0.88), 0.02, 0.95);
     const yr = clamp(Number(petState?.webAnchor?.yRatio ?? 0.82), 0.05, 0.95);
-    const maxX = Math.max(16, viewport.w - stagePx - 16);
-    const maxY = Math.max(48, viewport.h - stagePx - 24);
+    const maxX = Math.max(16, viewport.w - stageFootW - 16);
+    const maxY = Math.max(48, viewport.h - stagePx - 74);
     return {
       x: clamp(Math.round(xr * viewport.w), 16, maxX),
       y: clamp(Math.round(yr * viewport.h), 48, maxY),
     };
-  }, [petState?.webAnchor?.xRatio, petState?.webAnchor?.yRatio, stagePx, viewport.h, viewport.w]);
+  }, [petState?.webAnchor?.xRatio, petState?.webAnchor?.yRatio, stageFootW, stagePx, viewport.h, viewport.w]);
 
   const renderedPos = useMemo(() => {
     const base = dragPos ?? anchorPos;
-    const maxX = Math.max(16, viewport.w - stagePx - 16);
+    const maxX = Math.max(16, viewport.w - stageFootW - 16);
     return {
       x: clamp(base.x + (dragPos ? 0 : roamOffsetX), 16, maxX),
       y: base.y,
     };
-  }, [anchorPos, dragPos, roamOffsetX, stagePx, viewport.w]);
+  }, [anchorPos, dragPos, roamOffsetX, stageFootW, viewport.w]);
 
   useEffect(() => {
     if (!isVisible || !canvasRef.current || !activeScene) {
@@ -250,14 +257,14 @@ export function WebPetOverlay({
       const dy = ev.clientY - current.startY;
       if (!current.moved && Math.hypot(dx, dy) < 5) return;
       current.moved = true;
-      const maxX = Math.max(16, viewport.w - stagePx - 16);
-      const maxY = Math.max(48, viewport.h - stagePx - 24);
+      const maxX = Math.max(16, viewport.w - stageFootW - 16);
+      const maxY = Math.max(48, viewport.h - stagePx - 74);
       setDragPos({
         x: clamp(Math.round(current.origX + dx), 16, maxX),
         y: clamp(Math.round(current.origY + dy), 48, maxY),
       });
     },
-    [stagePx, viewport.h, viewport.w],
+    [stageFootW, stagePx, viewport.h, viewport.w],
   );
 
   const handlePointerUp = useCallback(
@@ -266,8 +273,8 @@ export function WebPetOverlay({
       dragRef.current = null;
       if (!current || current.pointerId !== ev.pointerId) return;
       if (!current.moved) return;
-      const maxX = Math.max(16, viewport.w - stagePx - 16);
-      const maxY = Math.max(48, viewport.h - stagePx - 24);
+      const maxX = Math.max(16, viewport.w - stageFootW - 16);
+      const maxY = Math.max(48, viewport.h - stagePx - 74);
       const finalX = clamp(Math.round(current.origX + (ev.clientX - current.startX)), 16, maxX);
       const finalY = clamp(Math.round(current.origY + (ev.clientY - current.startY)), 48, maxY);
       setDragPos(null);
@@ -276,7 +283,7 @@ export function WebPetOverlay({
       const yRatio = clamp(Number((finalY / Math.max(1, viewport.h)).toFixed(4)), 0.05, 0.95);
       void apiClient.interactPet?.({ action: 'update-web-anchor', webAnchor: { xRatio, yRatio } }).catch(() => {});
     },
-    [stagePx, viewport.h, viewport.w],
+    [stageFootW, stagePx, viewport.h, viewport.w],
   );
 
   const handlePrevBubble = useCallback(
@@ -414,6 +421,22 @@ export function WebPetOverlay({
         ? t('pet.statusRunning', { tps: Math.round(petState.motion.tps) })
         : t('pet.statusIdle');
 
+  const rawModelName = petState.metrics?.modelName?.trim() || '';
+  const displayModelName = rawModelName || t('pet.modelUnknown');
+  const workingSessionCount = Math.max(
+    0,
+    Number(
+      petState.metrics?.workingSessionCount ??
+        petState.motion.watchedRunningCount ??
+        0,
+    ) || 0,
+  );
+  const rawTotalTps =
+    workingSessionCount === 0
+      ? 0
+      : Number(petState.metrics?.totalTps ?? petState.motion.tps ?? 0) || 0;
+  const formattedTotalTps = formatTpsDisplay(rawTotalTps);
+
   return (
     <div className={styles.overlayLayer} aria-label={t('pet.ariaOverlay')} data-testid="web-pet-overlay">
       <div
@@ -534,6 +557,47 @@ export function WebPetOverlay({
             height={stagePx}
             data-testid="web-pet-canvas"
           />
+          <div
+            className={`${styles.petMetricsBar} ${
+              workingSessionCount > 0 ? styles.petMetricsBarActive : ''
+            }`}
+            data-testid="web-pet-metrics"
+          >
+            <div className={styles.petModelRow}>
+              <span
+                className={`${styles.petStatusDot} ${
+                  workingSessionCount > 0 ? styles.petStatusDotActive : ''
+                }`}
+                aria-hidden="true"
+              />
+              <span
+                className={styles.petModelName}
+                data-testid="web-pet-model-name"
+                title={displayModelName}
+              >
+                {displayModelName}
+              </span>
+            </div>
+            <div className={styles.petMetricsStats}>
+              <span
+                className={`${styles.petMetricSessions} ${
+                  workingSessionCount > 0 ? styles.petMetricSessionsActive : ''
+                }`}
+                data-testid="web-pet-working-sessions"
+              >
+                {t('pet.metricsWorkingSessions', { count: workingSessionCount })}
+              </span>
+              <span className={styles.petMetricsDivider} aria-hidden="true" />
+              <span
+                className={`${styles.petMetricTps} ${
+                  workingSessionCount > 0 && rawTotalTps > 0 ? styles.petMetricTpsActive : ''
+                }`}
+                data-testid="web-pet-total-tps"
+              >
+                {t('pet.metricsTotalTps', { tps: formattedTotalTps })}
+              </span>
+            </div>
+          </div>
           <div className={styles.petHudRow}>
             <span className={styles.tpsPill} data-testid="web-pet-status-pill">
               {statusText}

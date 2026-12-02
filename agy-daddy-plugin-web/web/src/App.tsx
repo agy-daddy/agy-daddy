@@ -80,7 +80,20 @@ const LazyWebPetOverlay = lazy(() =>
   import('./pet/WebPetOverlay').then((m) => ({ default: m.WebPetOverlay })),
 );
 
+function isPinRequiredError(err: unknown): boolean {
+  if (err instanceof ApiError) {
+    const payload = err.payload as { error?: unknown; pinRequired?: unknown } | undefined;
+    return err.code === 'PIN_REQUIRED' || payload?.error === 'PIN_REQUIRED' || payload?.pinRequired === true;
+  }
+  if (err && typeof err === 'object') {
+    const rec = err as { code?: unknown; error?: unknown; pinRequired?: unknown };
+    return rec.code === 'PIN_REQUIRED' || rec.error === 'PIN_REQUIRED' || rec.pinRequired === true;
+  }
+  return false;
+}
+
 function isUnauthorizedError(err: unknown): boolean {
+  if (isPinRequiredError(err)) return false;
   if (err instanceof ApiError) {
     return err.status === 401 || err.code === 'UNAUTHORIZED';
   }
@@ -592,13 +605,16 @@ export function App() {
   );
   const [sending, setSending] = useState<boolean>(false);
   const [canceling, setCanceling] = useState<boolean>(false);
-  const [dispatchMode, setDispatchMode] = useState<DispatchMode>('steer');
-  const userTouchedDispatchModeRef = useRef<boolean>(false);
+  const [dispatchMode, setDispatchMode] = useState<DispatchMode>('queue');
   const [sessionQueue, setSessionQueue] = useState<QueuedMessage[]>([]);
   const sessionQueueRef = useRef<QueuedMessage[]>([]);
   sessionQueueRef.current = sessionQueue;
   const [busyQueueIds, setBusyQueueIds] = useState<Record<string, boolean>>({});
   const [composerState, setComposerState] = useState<ComposerStateResponse | null>(null);
+  const [sideChatPromptRequest, setSideChatPromptRequest] = useState<{
+    id: number;
+    text: string;
+  } | null>(null);
   const [exportingMarkdown, setExportingMarkdown] = useState<boolean>(false);
 
   const [topbarPanels, setTopbarPanels] = useState<TopbarPanels | null>(null);
@@ -611,6 +627,10 @@ export function App() {
   const [unlockToken, setUnlockToken] = useState<string>('');
   const [unlockLoading, setUnlockLoading] = useState<boolean>(false);
   const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [pinLocked, setPinLocked] = useState<boolean>(false);
+  const [pinInput, setPinInput] = useState<string>('');
+  const [pinLoading, setPinLoading] = useState<boolean>(false);
+  const [pinError, setPinError] = useState<string | null>(null);
   const [bootstrapNonce, setBootstrapNonce] = useState<number>(0);
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
 
@@ -727,6 +747,12 @@ export function App() {
   const projectGroupsRef = useRef<ProjectGroup[]>(projectGroups);
   projectGroupsRef.current = projectGroups;
 
+  const archivedSessionsRef = useRef<SessionSummary[]>(archivedSessions);
+  archivedSessionsRef.current = archivedSessions;
+  const archivedCountRef = useRef<number>(archivedCount);
+  archivedCountRef.current = archivedCount;
+  const lastOrgRefreshAtRef = useRef<number>(0);
+
   const isDraggingRef = useRef<boolean>(false);
   const pendingOrgPatchRef = useRef<boolean>(false);
   const sidebarViewModeRef = useRef<'active' | 'archived'>(sidebarViewMode);
@@ -834,10 +860,7 @@ export function App() {
     try {
       const res = await apiClient.getHealth();
       setHealth(res);
-      if (
-        !userTouchedDispatchModeRef.current &&
-        (res.defaultDispatchMode === 'queue' || res.defaultDispatchMode === 'steer')
-      ) {
+      if (res.defaultDispatchMode === 'queue' || res.defaultDispatchMode === 'steer') {
         setDispatchMode(res.defaultDispatchMode);
       }
     } catch (err) {
@@ -891,7 +914,9 @@ export function App() {
       const res = await apiClient.getWebAccessStatus();
       setWebAccessStatus(res);
     } catch (err) {
-      if (isUnauthorizedError(err)) {
+      if (isPinRequiredError(err)) {
+        setPinLocked(true);
+      } else if (isUnauthorizedError(err)) {
         setAuthLocked(true);
       }
     }
@@ -977,7 +1002,11 @@ export function App() {
           setArchivedCount(res.archivedCount);
         }
         setActiveSessionId((prev) => {
-          if (prev && merged.some((s) => s.cascadeId === prev)) {
+          if (
+            prev &&
+            (merged.some((s) => s.cascadeId === prev) ||
+              archivedSessionsRef.current.some((s) => s.cascadeId === prev))
+          ) {
             return prev;
           }
           const firstVisible =
@@ -990,6 +1019,10 @@ export function App() {
         });
         return merged;
       } catch (err) {
+        if (isPinRequiredError(err)) {
+          setPinLocked(true);
+          return null;
+        }
         if (isUnauthorizedError(err)) {
           setAuthLocked(true);
         }
@@ -1017,6 +1050,24 @@ export function App() {
       } else {
         setArchivedCount(onlyArchived.length);
       }
+      setActiveSessionId((prev) => {
+        if (!prev) return prev;
+        if (
+          sessionsRef.current.some((s) => s.cascadeId === prev) ||
+          onlyArchived.some((s) => s.cascadeId === prev)
+        ) {
+          return prev;
+        }
+        const firstVisible =
+          sessionsRef.current.find((s) => !s.isInternalSession) ||
+          sessionsRef.current[0] ||
+          null;
+        const nextId = firstVisible ? firstVisible.cascadeId : null;
+        if (nextId !== prev) {
+          syncSessionUrl(nextId);
+        }
+        return nextId;
+      });
     } catch {
       // Soft-ignore archived list load failure
     } finally {
@@ -1137,7 +1188,9 @@ export function App() {
       })
       .catch((err) => {
         if (cancelled) return;
-        if (isUnauthorizedError(err)) {
+        if (isPinRequiredError(err)) {
+          setPinLocked(true);
+        } else if (isUnauthorizedError(err)) {
           setAuthLocked(true);
         } else {
           const translate = tRef.current;
@@ -1199,10 +1252,7 @@ export function App() {
       .then((healthVal) => {
         if (cancelled) return;
         setHealth(healthVal);
-        if (
-          !userTouchedDispatchModeRef.current &&
-          (healthVal.defaultDispatchMode === 'queue' || healthVal.defaultDispatchMode === 'steer')
-        ) {
+        if (healthVal.defaultDispatchMode === 'queue' || healthVal.defaultDispatchMode === 'steer') {
           setDispatchMode(healthVal.defaultDispatchMode);
         }
         if (healthVal.defaultSessionPath) {
@@ -1211,6 +1261,10 @@ export function App() {
       })
       .catch((err) => {
         if (cancelled) return;
+        if (isPinRequiredError(err)) {
+          setPinLocked(true);
+          return;
+        }
         if (isUnauthorizedError(err)) {
           setAuthLocked(true);
         }
@@ -1605,7 +1659,10 @@ export function App() {
             (val?.sessionReadState && typeof val.sessionReadState === 'object'
               ? val.sessionReadState
               : null)
-          ) as Record<string, { lastReadAt?: string; lastReadStepCount?: number }> | null;
+          ) as Record<
+            string,
+            { lastReadAt?: string; lastReadStepCount?: number; forceUnread?: boolean }
+          > | null;
           const completedSessionId =
             typeof val?.completedSessionId === 'string' ? val.completedSessionId : null;
 
@@ -1614,6 +1671,12 @@ export function App() {
               prev.map((s) => {
                 const entry = readMap[s.cascadeId];
                 if (!entry) return s;
+                if (entry.forceUnread === true && !isRunningStatus(s.status)) {
+                  if (!s.unread) {
+                    return { ...s, unread: true };
+                  }
+                  return s;
+                }
                 const readMs = entry.lastReadAt ? Date.parse(entry.lastReadAt) : NaN;
                 const completedMs = Date.parse(
                   s.lastCompletedTime || s.lastModifiedTime || '',
@@ -1624,7 +1687,7 @@ export function App() {
                 const stepOk =
                   typeof entry.lastReadStepCount === 'number' &&
                   s.stepCount <= entry.lastReadStepCount;
-                if (s.unread && timeOk && stepOk) {
+                if (s.unread && (entry.forceUnread === false || (timeOk && stepOk))) {
                   return {
                     ...s,
                     unread: false,
@@ -1720,8 +1783,59 @@ export function App() {
             pendingOrgPatchRef.current = true;
             return;
           }
+          const valObj =
+            patch.value && typeof patch.value === 'object'
+              ? (patch.value as Record<string, unknown>)
+              : null;
+          const incomingArchivedIds = Array.isArray(valObj?.archivedSessionIds)
+            ? new Set((valObj.archivedSessionIds as unknown[]).map((x) => String(x || '').trim()).filter(Boolean))
+            : null;
+          const incomingDeletedIds = new Set<string>(
+            Array.isArray(valObj?.deletedSessionIds)
+              ? (valObj.deletedSessionIds as unknown[]).map((x) => String(x || '').trim()).filter(Boolean)
+              : [],
+          );
+          const lastMutation =
+            valObj?.lastMutation && typeof valObj.lastMutation === 'object'
+              ? (valObj.lastMutation as { type?: string; cascadeId?: string })
+              : null;
+          if (lastMutation?.type === 'session.deleted' && typeof lastMutation.cascadeId === 'string' && lastMutation.cascadeId.trim()) {
+            incomingDeletedIds.add(lastMutation.cascadeId.trim());
+          }
+          if (incomingDeletedIds.size > 0 || incomingArchivedIds) {
+            setSessions((prev) =>
+              prev.filter(
+                (s) =>
+                  !incomingDeletedIds.has(s.cascadeId) &&
+                  !(incomingArchivedIds && incomingArchivedIds.has(s.cascadeId)),
+              ),
+            );
+            setArchivedSessions((prev) =>
+              prev.filter(
+                (s) =>
+                  !incomingDeletedIds.has(s.cascadeId) &&
+                  (!incomingArchivedIds || incomingArchivedIds.has(s.cascadeId)),
+              ),
+            );
+          }
+          const incomingArchivedCount =
+            typeof valObj?.archivedCount === 'number'
+              ? valObj.archivedCount
+              : incomingArchivedIds
+                ? incomingArchivedIds.size
+                : archivedCountRef.current;
+          if (typeof valObj?.archivedCount === 'number') {
+            setArchivedCount(valObj.archivedCount);
+          }
+          lastOrgRefreshAtRef.current = Date.now();
           void Promise.all([refreshProjects(), refreshSessions()]);
-          if (sidebarViewModeRef.current === 'archived') {
+          if (
+            sidebarViewModeRef.current === 'archived' ||
+            archivedSessionsRef.current.length > 0 ||
+            archivedCountRef.current > 0 ||
+            incomingArchivedCount > 0 ||
+            Boolean(lastMutation)
+          ) {
             void refreshArchivedSessions();
           }
           return;
@@ -1893,13 +2007,68 @@ export function App() {
           pendingOrgPatchRef.current = true;
           return;
         }
+        const evtRec = evt as Record<string, unknown>;
         if (typeof evt.revision === 'number') {
           setOrgRevision(evt.revision);
         }
         if (evt.collapsedNodes) {
           setCollapsedNodes(evt.collapsedNodes);
         }
-        void refreshProjects();
+        const incomingArchivedIds = Array.isArray(evtRec.archivedSessionIds)
+          ? new Set((evtRec.archivedSessionIds as unknown[]).map((x) => String(x || '').trim()).filter(Boolean))
+          : null;
+        const incomingDeletedIds = new Set<string>(
+          Array.isArray(evtRec.deletedSessionIds)
+            ? (evtRec.deletedSessionIds as unknown[]).map((x) => String(x || '').trim()).filter(Boolean)
+            : [],
+        );
+        const lastMutation =
+          evtRec.lastMutation && typeof evtRec.lastMutation === 'object'
+            ? (evtRec.lastMutation as { type?: string; cascadeId?: string })
+            : null;
+        if (lastMutation?.type === 'session.deleted' && typeof lastMutation.cascadeId === 'string' && lastMutation.cascadeId.trim()) {
+          incomingDeletedIds.add(lastMutation.cascadeId.trim());
+        }
+        if (incomingDeletedIds.size > 0 || incomingArchivedIds) {
+          setSessions((prev) =>
+            prev.filter(
+              (s) =>
+                !incomingDeletedIds.has(s.cascadeId) &&
+                !(incomingArchivedIds && incomingArchivedIds.has(s.cascadeId)),
+            ),
+          );
+          setArchivedSessions((prev) =>
+            prev.filter(
+              (s) =>
+                !incomingDeletedIds.has(s.cascadeId) &&
+                (!incomingArchivedIds || incomingArchivedIds.has(s.cascadeId)),
+            ),
+          );
+        }
+        const incomingArchivedCount =
+          typeof evtRec.archivedCount === 'number'
+            ? evtRec.archivedCount
+            : incomingArchivedIds
+              ? incomingArchivedIds.size
+              : archivedCountRef.current;
+        if (typeof evtRec.archivedCount === 'number') {
+          setArchivedCount(evtRec.archivedCount);
+        }
+        const nowMs = Date.now();
+        if (nowMs - lastOrgRefreshAtRef.current < 80) {
+          return;
+        }
+        lastOrgRefreshAtRef.current = nowMs;
+        void Promise.all([refreshProjects(), refreshSessions()]);
+        if (
+          sidebarViewModeRef.current === 'archived' ||
+          archivedSessionsRef.current.length > 0 ||
+          archivedCountRef.current > 0 ||
+          incomingArchivedCount > 0 ||
+          Boolean(lastMutation)
+        ) {
+          void refreshArchivedSessions();
+        }
       },
       onWorktreeUpdated: () => {
         if (isDraggingRef.current) {
@@ -1919,6 +2088,7 @@ export function App() {
     applyWebPluginSettings,
     loadSessionDetail,
     markActiveSessionAsRead,
+    refreshArchivedSessions,
     refreshHealth,
     refreshPet,
     refreshProjects,
@@ -2463,7 +2633,7 @@ export function App() {
       }
 
       try {
-        await apiClient.archiveSession(session.cascadeId, {
+        const archRes = await apiClient.archiveSession(session.cascadeId, {
           archived,
           stepCount: session.stepCount,
           isRunning: isRunningStatus(session.status),
@@ -2471,11 +2641,19 @@ export function App() {
           projectName: session.projectName ?? null,
           titleSnapshot: session.title,
         });
+        if (archRes?.alreadyRemovedOnHost) {
+          setSessions((prev) => prev.filter((s) => s.cascadeId !== session.cascadeId));
+          setArchivedSessions((prev) => prev.filter((s) => s.cascadeId !== session.cascadeId));
+        }
         await Promise.all([refreshSessions(), refreshProjects()]);
-        if (sidebarViewModeRef.current === 'archived' || !archived) {
+        if (
+          sidebarViewModeRef.current === 'archived' ||
+          archivedSessionsRef.current.length > 0 ||
+          !archived
+        ) {
           await refreshArchivedSessions();
         }
-        if (archived) {
+        if (archived && !archRes?.alreadyRemovedOnHost) {
           showSidebarToast(t('sidebarOrg.archivedToast'), {
             actionLabel: t('sidebarOrg.undo'),
             durationMs: 5000,
@@ -2544,6 +2722,9 @@ export function App() {
             : t('sidebarOrg.deletedHostToast'),
         );
         await Promise.all([refreshSessions(), refreshProjects()]);
+        if (sidebarViewModeRef.current === 'archived' || archivedSessionsRef.current.length > 0) {
+          await refreshArchivedSessions();
+        }
       } catch (err) {
         const payload = err instanceof ApiError ? (err.payload as Record<string, unknown> | undefined) : undefined;
         if (
@@ -2579,6 +2760,67 @@ export function App() {
       showSidebarToast,
       t,
     ],
+  );
+
+  const handleRenameSession = useCallback(
+    async (session: SessionSummary, nextTitle: string) => {
+      const clean = nextTitle.trim();
+      if (!clean || clean.length > 200 || typeof apiClient.renameSession !== 'function') return;
+      setBannerError(null);
+      const prevSessions = sessionsRef.current;
+      const prevArchived = archivedSessionsRef.current;
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.cascadeId === session.cascadeId
+            ? { ...s, title: clean, hasTitle: true, titleSource: 'title' }
+            : s,
+        ),
+      );
+      setArchivedSessions((prev) =>
+        prev.map((s) =>
+          s.cascadeId === session.cascadeId
+            ? { ...s, title: clean, hasTitle: true, titleSource: 'title' }
+            : s,
+        ),
+      );
+      try {
+        await apiClient.renameSession(session.cascadeId, clean);
+        await refreshSessions();
+        if (sidebarViewModeRef.current === 'archived' || archivedSessionsRef.current.length > 0) {
+          await refreshArchivedSessions();
+        }
+      } catch (err) {
+        setSessions(prevSessions);
+        setArchivedSessions(prevArchived);
+        setBannerError(formatErrorMessage(err, t('errors.sessionsFailed'), t));
+      }
+    },
+    [refreshArchivedSessions, refreshSessions, t],
+  );
+
+  const handleToggleSessionUnread = useCallback(
+    async (session: SessionSummary, nextUnread: boolean) => {
+      if (!nextUnread) {
+        markActiveSessionAsRead(session.cascadeId, session.stepCount, true);
+        return;
+      }
+      if (typeof apiClient.markSessionRead !== 'function') return;
+      setBannerError(null);
+      const prevSessions = sessionsRef.current;
+      setSessions((prev) =>
+        prev.map((s) => (s.cascadeId === session.cascadeId ? { ...s, unread: true } : s)),
+      );
+      try {
+        await apiClient.markSessionRead(session.cascadeId, {
+          lastReadStepCount: session.stepCount,
+          unread: true,
+        });
+      } catch (err) {
+        setSessions(prevSessions);
+        setBannerError(formatErrorMessage(err, t('errors.sessionsFailed'), t));
+      }
+    },
+    [markActiveSessionAsRead, t],
   );
 
   const handleCreateLocalProjectFromModal = useCallback(
@@ -3035,10 +3277,12 @@ export function App() {
     ],
   );
 
-  const handleDispatchModeChange = useCallback((mode: DispatchMode) => {
-    userTouchedDispatchModeRef.current = true;
-    setDispatchMode(mode);
-  }, []);
+  useEffect(() => {
+    const pluginMode = composerState?.settings?.dispatchMode;
+    if (pluginMode === 'queue' || pluginMode === 'steer') {
+      setDispatchMode(pluginMode);
+    }
+  }, [composerState?.settings?.dispatchMode]);
 
   const handleSteerQueuedMessage = useCallback(
     async (queueId: string) => {
@@ -3099,6 +3343,20 @@ export function App() {
         }));
       }
       setComposerFocusNonce((n) => n + 1);
+    },
+    [handleRemoveQueuedMessage],
+  );
+
+  const handleSendQueuedToSideChat = useCallback(
+    async (item: QueuedMessage) => {
+      if (!item?.id || !item.text?.trim()) return;
+      await handleRemoveQueuedMessage(item.id);
+      setRightbarOpen(true);
+      setDockTab('sideChat');
+      setSideChatPromptRequest((prev) => ({
+        id: (prev?.id ?? 0) + 1,
+        text: item.text.trim(),
+      }));
     },
     [handleRemoveQueuedMessage],
   );
@@ -3414,6 +3672,9 @@ export function App() {
             onUpdateGroup={handleUpdateGroup}
             onDeleteGroup={handleDeleteGroup}
             onMarkSessionRead={(cid) => markActiveSessionAsRead(cid, undefined, true)}
+            onToggleSessionUnread={handleToggleSessionUnread}
+            onRenameSession={handleRenameSession}
+            onLoadArchivedSessions={() => void refreshArchivedSessions()}
           />
         }
         sidebarCollapsedContent={
@@ -3503,7 +3764,7 @@ export function App() {
                     <div className={styles.initialSkeletonLine} style={{ width: '82%' }} />
                   </div>
                 </div>
-              ) : bootstrapError && sessions.length === 0 && !activeSessionId && !authLocked ? (
+              ) : bootstrapError && sessions.length === 0 && !activeSessionId && !authLocked && !pinLocked ? (
                 <div className={styles.initialErrorStage} role="alert" data-testid="web-initial-error">
                   <div className={styles.initialErrorCard}>
                     <div className={styles.initialErrorMsg}>{bootstrapError}</div>
@@ -3690,6 +3951,15 @@ export function App() {
                             <button
                               type="button"
                               className={styles.queueActionBtn}
+                              disabled={isBusy || !item.text?.trim()}
+                              onClick={() => void handleSendQueuedToSideChat(item)}
+                              data-testid={`web-queue-sidechat-${item.id}`}
+                            >
+                              {t('queue.sendToSideChat')}
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.queueActionBtn}
                               disabled={isBusy}
                               onClick={() => void handleEditQueuedMessage(item)}
                               data-testid={`web-queue-edit-${item.id}`}
@@ -3720,7 +3990,6 @@ export function App() {
                 selectedThinkingLevel={selectedThinkingLevel}
                 onSelectThinkingLevel={handleSelectThinkingLevel}
                 dispatchMode={dispatchMode}
-                onDispatchModeChange={handleDispatchModeChange}
                 onSend={handleSendMessage}
                 onCancel={() => void handleCancelSession()}
                 isRunning={isRunning}
@@ -3767,6 +4036,7 @@ export function App() {
               models={models}
               activeModelId={selectedModelId}
               onInsertToComposer={handleInsertFromSideChat}
+              sideChatPromptRequest={sideChatPromptRequest}
               onGitMutated={() => setGitSummaryNonce((n) => n + 1)}
             />
           </Suspense>
@@ -3933,11 +4203,16 @@ export function App() {
               setUnlockError(null);
               void apiClient
                 .authenticateWithToken(trimmed)
-                .then(() => {
+                .then((res) => {
                   setAuthLocked(false);
                   setUnlockToken('');
                   setBannerError(null);
-                  setBootstrapNonce((n) => n + 1);
+                  if (res?.pinRequired) {
+                    setPinLocked(true);
+                  } else {
+                    setPinLocked(false);
+                    setBootstrapNonce((n) => n + 1);
+                  }
                 })
                 .catch(() => {
                   setUnlockError(t('authUnlock.invalid'));
@@ -3970,6 +4245,99 @@ export function App() {
               data-testid="auth-unlock-submit-btn"
             >
               {unlockLoading ? t('authUnlock.submitting') : t('authUnlock.submit')}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {!authLocked && pinLocked && (
+        <div className={styles.authUnlockOverlay} role="dialog" aria-modal="true" data-testid="pin-gate-card">
+          <form
+            className={styles.authUnlockCard}
+            onSubmit={(ev) => {
+              ev.preventDefault();
+              const trimmed = pinInput.trim();
+              if (!trimmed || pinLoading || typeof apiClient.verifyPin !== 'function') return;
+              setPinLoading(true);
+              setPinError(null);
+              void apiClient
+                .verifyPin(trimmed)
+                .then(() => {
+                  setPinLocked(false);
+                  setPinInput('');
+                  setPinError(null);
+                  setBannerError(null);
+                  setBootstrapNonce((n) => n + 1);
+                })
+                .catch((err) => {
+                  const payload =
+                    err instanceof ApiError
+                      ? (err.payload as {
+                          error?: string;
+                          remainingAttempts?: number;
+                          retryAfterSec?: number;
+                          lockedUntilMs?: number;
+                        } | undefined)
+                      : undefined;
+                  if (
+                    (err instanceof ApiError && (err.status === 429 || err.code === 'PIN_RATE_LIMITED')) ||
+                    payload?.error === 'PIN_RATE_LIMITED'
+                  ) {
+                    const sec =
+                      typeof payload?.retryAfterSec === 'number' && payload.retryAfterSec > 0
+                        ? payload.retryAfterSec
+                        : payload?.lockedUntilMs
+                          ? Math.max(1, Math.ceil((payload.lockedUntilMs - Date.now()) / 1000))
+                          : 60;
+                    setPinError(t('pinGate.rateLimited', { seconds: sec }));
+                  } else if (
+                    typeof payload?.remainingAttempts === 'number' &&
+                    payload.remainingAttempts > 0
+                  ) {
+                    setPinError(
+                      t('pinGate.invalidWithRemaining', { count: payload.remainingAttempts }),
+                    );
+                  } else if (
+                    typeof payload?.lockedUntilMs === 'number' &&
+                    payload.lockedUntilMs > Date.now()
+                  ) {
+                    const sec = Math.max(1, Math.ceil((payload.lockedUntilMs - Date.now()) / 1000));
+                    setPinError(t('pinGate.rateLimited', { seconds: sec }));
+                  } else {
+                    setPinError(t('pinGate.invalid'));
+                  }
+                })
+                .finally(() => {
+                  setPinLoading(false);
+                });
+            }}
+          >
+            <h2 className={styles.authUnlockTitle}>{t('pinGate.title')}</h2>
+            <p className={styles.authUnlockDesc}>{t('pinGate.description')}</p>
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={8}
+              className={styles.authUnlockInput}
+              value={pinInput}
+              onChange={(ev) => setPinInput(ev.target.value)}
+              placeholder={t('pinGate.placeholder')}
+              autoFocus
+              data-testid="pin-gate-input"
+            />
+            {pinError && (
+              <div className={styles.authUnlockError} role="alert" data-testid="pin-gate-error">
+                {pinError}
+              </div>
+            )}
+            <button
+              type="submit"
+              className={styles.authUnlockSubmit}
+              disabled={pinLoading || !pinInput.trim()}
+              data-testid="pin-gate-submit-btn"
+            >
+              {pinLoading ? t('pinGate.submitting') : t('pinGate.submit')}
             </button>
           </form>
         </div>

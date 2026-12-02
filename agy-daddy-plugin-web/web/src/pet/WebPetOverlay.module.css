@@ -240,8 +240,111 @@
   display: block;
 }
 
+.petMetricsBar {
+  width: fit-content;
+  min-width: 124px;
+  max-width: 212px;
+  margin-top: -2px;
+  padding: 5px 10px;
+  border-radius: 11px;
+  background: linear-gradient(180deg, var(--bg-elevated), var(--bg-panel));
+  border: 1px solid var(--border-subtle);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    var(--shadow-md);
+  backdrop-filter: blur(10px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  transition:
+    border-color var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.petMetricsBarActive {
+  border-color: var(--accent-border);
+}
+
+.petModelRow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.petStatusDot {
+  width: 5.5px;
+  height: 5.5px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--text-muted);
+  opacity: 0.7;
+}
+
+.petStatusDotActive {
+  background: var(--status-success);
+  opacity: 1;
+  box-shadow: 0 0 0 2px var(--status-success-soft);
+  animation: petStatusPulse 1.8s ease-in-out infinite;
+}
+
+@keyframes petStatusPulse {
+  0%, 100% { box-shadow: 0 0 0 2px var(--status-success-soft); }
+  50% { box-shadow: 0 0 0 3.5px var(--status-success-soft); }
+}
+
+.petModelName {
+  min-width: 0;
+  max-width: 100%;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.petMetricsStats {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  max-width: 100%;
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.petMetricSessionsActive {
+  color: var(--status-success);
+}
+
+.petMetricsDivider {
+  width: 1px;
+  height: 9px;
+  flex-shrink: 0;
+  background: var(--border-default);
+  opacity: 0.7;
+}
+
+.petMetricTps {
+  color: var(--text-secondary);
+}
+
+.petMetricTpsActive {
+  color: var(--accent);
+}
+
 .petHudRow {
-  margin-top: -6px;
+  margin-top: 4px;
   display: flex;
   align-items: center;
   gap: 4px;

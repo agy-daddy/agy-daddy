@@ -1088,6 +1088,56 @@
   color: var(--text-primary);
 }
 
+.popoverMenuList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+}
+
+.popoverMenuItem {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.popoverMenuItem:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.popoverMenuItem:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.popoverMenuItemDanger {
+  color: var(--status-error, #ef4444);
+}
+
+.popoverMenuItemDanger:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.12);
+  color: var(--status-error, #ef4444);
+}
+
+.menuDotIcon {
+  width: 7px;
+  height: 7px;
+  margin: 0 3px;
+  border-radius: 50%;
+  background: var(--accent-primary, #3b82f6);
+  flex-shrink: 0;
+}
+
 @media (hover: none) {
   .rowActions,
   .projectActions,
@@ -1444,6 +1494,17 @@
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.archivedRow:hover {
+  border-color: var(--accent-border);
+}
+
+.archivedRowActive {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
 }
 
 .archivedRowTitle {

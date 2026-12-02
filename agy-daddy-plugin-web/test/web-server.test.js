@@ -3217,3 +3217,122 @@ test('Web queue mode: /health exposes defaultDispatchMode, POST /messages queues
     await srv.stop();
   }
 });
+
+test('PC-Web auth cookie persistence, duplicate agy_web_sid matching, and PIN verification lifecycle', async () => {
+  const crypto = require('node:crypto');
+  const pinSalt = '00112233445566778899aabbccddeeff';
+  const pinHash = crypto.scryptSync('4321', Buffer.from(pinSalt, 'hex'), 32).toString('hex');
+  const pairingToken = 'tok-pcweb-pin-test-0123456789';
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    loopbackSessionSecret: 'loopback-secret-0123456789abcdef0123456789abcdef',
+    remoteSessionSecret: 'remote-secret-0123456789abcdef0123456789abcdef',
+    pinConfig: {
+      enabled: true,
+      pinSalt,
+      pinHash,
+      pinEpoch: 1
+    },
+    deltaPollIntervalMs: 0
+  });
+  const info = await srv.start();
+  const baseUrl = info.url;
+
+  try {
+    // 1. Pairing auth sets persistent Max-Age cookie and reports pinRequired=true
+    const authRes = await httpRequest(`${baseUrl}/api/v1/web/auth`, {
+      method: 'POST',
+      headers: {
+        Origin: baseUrl,
+        'Content-Type': 'application/json'
+      },
+      body: { token: pairingToken }
+    });
+    assert.equal(authRes.status, 200);
+    assert.equal(authRes.json.ok, true);
+    assert.equal(authRes.json.pinRequired, true);
+    const setCookie = Array.isArray(authRes.headers['set-cookie'])
+      ? authRes.headers['set-cookie'][0]
+      : String(authRes.headers['set-cookie'] || '');
+    assert.match(setCookie, /Max-Age=2592000/i);
+    const sidCookie = setCookie.split(';')[0];
+
+    // 2. Duplicate agy_web_sid cookies (e.g. stale / + valid /pc) still authenticate without 401 UNAUTHORIZED
+    const dupCookieHeader = `agy_web_sid=stale-cookie-value; ${sidCookie}`;
+    const pinStatusRes = await httpRequest(`${baseUrl}/api/v1/auth/pin-status`, {
+      headers: { Cookie: dupCookieHeader }
+    });
+    assert.equal(pinStatusRes.status, 200);
+    assert.equal(pinStatusRes.json.pinRequired, true);
+    assert.equal(pinStatusRes.json.pinVerified, false);
+
+    // 3. Protected endpoint returns 401 PIN_REQUIRED (not UNAUTHORIZED) before PIN verified
+    const lockedRes = await httpRequest(`${baseUrl}/api/v1/web/status`, {
+      headers: { Cookie: dupCookieHeader }
+    });
+    assert.equal(lockedRes.status, 401);
+    assert.equal(lockedRes.json.error, 'PIN_REQUIRED');
+    assert.equal(lockedRes.json.pinRequired, true);
+
+    // 4. Wrong PIN returns 401 INVALID_PIN with remainingAttempts
+    const wrongPin = await httpRequest(`${baseUrl}/api/v1/auth/verify-pin`, {
+      method: 'POST',
+      headers: {
+        Cookie: dupCookieHeader,
+        Origin: baseUrl,
+        'X-Agy-Csrf': '1',
+        'Content-Type': 'application/json'
+      },
+      body: { pin: '0000' }
+    });
+    assert.equal(wrongPin.status, 401);
+    assert.equal(wrongPin.json.error, 'INVALID_PIN');
+    assert.equal(wrongPin.json.remainingAttempts, 4);
+
+    // 5. Correct PIN issues agy_web_pin_sid cookie and unlocks protected endpoints + reports pinEnabled: true
+    const okPin = await httpRequest(`${baseUrl}/api/v1/auth/verify-pin`, {
+      method: 'POST',
+      headers: {
+        Cookie: dupCookieHeader,
+        Origin: baseUrl,
+        'X-Agy-Csrf': '1',
+        'Content-Type': 'application/json'
+      },
+      body: { pin: '4321' }
+    });
+    assert.equal(okPin.status, 200);
+    assert.equal(okPin.json.pinVerified, true);
+    assert.ok(okPin.json.pinSessionToken && okPin.json.pinSessionToken.length >= 32);
+    const pinSetCookie = Array.isArray(okPin.headers['set-cookie'])
+      ? okPin.headers['set-cookie'][0]
+      : String(okPin.headers['set-cookie'] || '');
+    assert.match(pinSetCookie, /agy_web_pin_sid=/);
+    const pinCookiePair = pinSetCookie.split(';')[0];
+
+    const unlockedStatus = await httpRequest(`${baseUrl}/api/v1/web/status`, {
+      headers: { Cookie: `${dupCookieHeader}; ${pinCookiePair}` }
+    });
+    assert.equal(unlockedStatus.status, 200);
+    assert.equal(unlockedStatus.json.pinEnabled, true);
+
+    // 6. Rotating pinEpoch invalidates existing PIN session
+    srv.setAuthMaterial({
+      pinConfig: {
+        enabled: true,
+        pinSalt,
+        pinHash,
+        pinEpoch: 2
+      }
+    });
+    const revokedStatus = await httpRequest(`${baseUrl}/api/v1/web/status`, {
+      headers: { Cookie: `${dupCookieHeader}; ${pinCookiePair}` }
+    });
+    assert.equal(revokedStatus.status, 401);
+    assert.equal(revokedStatus.json.error, 'PIN_REQUIRED');
+  } finally {
+    await srv.stop();
+  }
+});

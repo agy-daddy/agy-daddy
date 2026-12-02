@@ -117,6 +117,14 @@
   background: var(--accent);
 }
 
+.budgetFillWarn {
+  background: var(--status-warning);
+}
+
+.budgetFillDanger {
+  background: var(--status-danger);
+}
+
 .mono {
   font-family: var(--font-mono);
 }
@@ -283,9 +291,9 @@
 }
 
 .toggleBtnOn {
-  background: var(--status-success-soft);
-  border-color: var(--status-success);
-  color: var(--status-success);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--text-primary);
 }
 
 .itemDesc {

@@ -116,6 +116,25 @@ function parseCookies(cookieHeader) {
   return out;
 }
 
+function parseCookieValues(cookieHeader, targetName) {
+  const values = [];
+  const raw = String(cookieHeader || '');
+  if (!raw || !targetName) return values;
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    if (key !== targetName) continue;
+    const val = part.slice(idx + 1).trim();
+    try {
+      values.push(decodeURIComponent(val));
+    } catch {
+      values.push(val);
+    }
+  }
+  return values;
+}
+
 function parseHostHeader(raw, defaultPort) {
   const text = String(raw || '').trim();
   if (!text) return null;
@@ -445,6 +464,9 @@ class WebServer {
     this.onReadStateChanged = typeof options.onReadStateChanged === 'function'
       ? options.onReadStateChanged
       : null;
+    this.onSessionRenamed = typeof options.onSessionRenamed === 'function'
+      ? options.onSessionRenamed
+      : null;
     this.hostProxy = options.hostProxy || null;
     this.ptyManager = options.ptyManager || null;
     this.sideChatService = options.sideChatService || null;
@@ -510,6 +532,17 @@ class WebServer {
     this._nextEventId = 0;
     this._switchTickets = new Map();
     this._authRateLimit = new Map();
+    this.pinConfig = options.pinConfig && typeof options.pinConfig === 'object'
+      ? {
+          enabled: Boolean(options.pinConfig.enabled && options.pinConfig.pinHash && options.pinConfig.pinSalt),
+          pinSalt: String(options.pinConfig.pinSalt || ''),
+          pinHash: String(options.pinConfig.pinHash || ''),
+          pinEpoch: Number(options.pinConfig.pinEpoch || 0)
+        }
+      : { enabled: false, pinSalt: '', pinHash: '', pinEpoch: 0 };
+    this.getPinConfig = typeof options.getPinConfig === 'function' ? options.getPinConfig : null;
+    this._pinSessions = new Map();
+    this._pinRateLimits = new Map();
   }
 
   _resolveChannels() {
@@ -582,7 +615,7 @@ class WebServer {
     }
   }
 
-  setAuthMaterial({ pairingToken, confirmSecret, proxySecret, authEpoch, tokenSource, rotateRemoteSession } = {}) {
+  setAuthMaterial({ pairingToken, confirmSecret, proxySecret, authEpoch, tokenSource, pinConfig, rotateRemoteSession } = {}) {
     if (typeof pairingToken === 'string' && pairingToken) {
       this.pairingToken = pairingToken;
     }
@@ -598,6 +631,27 @@ class WebServer {
     if (tokenSource === 'remote' || tokenSource === 'local') {
       this.tokenSource = tokenSource;
     }
+    if (pinConfig && typeof pinConfig === 'object') {
+      const prev = this.pinConfig || { enabled: false, pinSalt: '', pinHash: '', pinEpoch: 0 };
+      const next = {
+        enabled: Boolean(pinConfig.enabled && pinConfig.pinHash && pinConfig.pinSalt),
+        pinSalt: String(pinConfig.pinSalt || ''),
+        pinHash: String(pinConfig.pinHash || ''),
+        pinEpoch: Number(pinConfig.pinEpoch || 0)
+      };
+      const pinChanged = prev.enabled !== next.enabled
+        || prev.pinHash !== next.pinHash
+        || prev.pinEpoch !== next.pinEpoch;
+      this.pinConfig = next;
+      if (pinChanged) {
+        this.clearPinSessions();
+        if (next.enabled) {
+          for (const client of Array.from(this._sseClients)) {
+            client.close();
+          }
+        }
+      }
+    }
     if (rotateRemoteSession) {
       this.remoteSessionSecret = crypto.randomBytes(32).toString('hex');
       this.sessionSecret = this.remoteSessionSecret;
@@ -608,6 +662,125 @@ class WebServer {
         }
       }
     }
+  }
+
+  clearPinSessions() {
+    this._pinSessions.clear();
+  }
+
+  _getCurrentPinConfig() {
+    const raw = (this.getPinConfig ? this.getPinConfig() : this.pinConfig) || {};
+    const enabled = Boolean(raw.enabled && raw.pinHash && raw.pinSalt);
+    return {
+      enabled,
+      pinSalt: String(raw.pinSalt || ''),
+      pinHash: String(raw.pinHash || ''),
+      pinEpoch: Number(raw.pinEpoch || 0)
+    };
+  }
+
+  _isPinRequired() {
+    return this._getCurrentPinConfig().enabled;
+  }
+
+  _extractPinSessionCandidates(req, urlObj) {
+    const candidates = [];
+    const headerVal = req.headers?.['x-agy-pin-session'];
+    if (typeof headerVal === 'string' && headerVal.trim()) {
+      candidates.push(headerVal.trim());
+    }
+    const queryVal = String(urlObj?.searchParams?.get('pin_session') || '').trim();
+    if (queryVal) {
+      candidates.push(queryVal);
+    }
+    for (const cookieVal of parseCookieValues(req.headers?.cookie, 'agy_web_pin_sid')) {
+      if (cookieVal && cookieVal.trim()) {
+        candidates.push(cookieVal.trim());
+      }
+    }
+    return candidates;
+  }
+
+  _isPinSessionValid(req, urlObj, now = Date.now()) {
+    const cfg = this._getCurrentPinConfig();
+    if (!cfg.enabled) return true;
+    const candidates = this._extractPinSessionCandidates(req, urlObj);
+    if (candidates.length === 0) return false;
+    const idleTtlMs = 24 * 60 * 60 * 1000;
+    for (const tok of candidates) {
+      const entry = this._pinSessions.get(tok);
+      if (!entry) continue;
+      if (entry.pinEpoch !== cfg.pinEpoch || now - entry.lastUsedAt > idleTtlMs) {
+        this._pinSessions.delete(tok);
+        continue;
+      }
+      entry.lastUsedAt = now;
+      return true;
+    }
+    return false;
+  }
+
+  _getPinClientIp(req) {
+    return String(req.socket?.remoteAddress || 'local');
+  }
+
+  _getPinLockStatus(req, now = Date.now()) {
+    const ip = this._getPinClientIp(req);
+    const prev = this._pinRateLimits.get(ip);
+    if (!prev) return { locked: false, lockedUntilMs: null, retryAfterSec: 0, remainingAttempts: 5 };
+    if (prev.lockedUntil && now < prev.lockedUntil) {
+      const retryAfterSec = Math.max(1, Math.ceil((prev.lockedUntil - now) / 1000));
+      return { locked: true, lockedUntilMs: prev.lockedUntil, retryAfterSec, remainingAttempts: 0 };
+    }
+    if (now >= prev.resetAt) {
+      this._pinRateLimits.delete(ip);
+      return { locked: false, lockedUntilMs: null, retryAfterSec: 0, remainingAttempts: 5 };
+    }
+    return {
+      locked: false,
+      lockedUntilMs: null,
+      retryAfterSec: 0,
+      remainingAttempts: Math.max(0, 5 - prev.count)
+    };
+  }
+
+  _recordPinFailure(req, now = Date.now()) {
+    const ip = this._getPinClientIp(req);
+    const windowMs = 60 * 1000;
+    const maxAttempts = 5;
+    const prev = this._pinRateLimits.get(ip);
+    if (!prev || now >= prev.resetAt) {
+      const entry = { count: 1, resetAt: now + windowMs, lockedUntil: 0 };
+      this._pinRateLimits.set(ip, entry);
+      return { remainingAttempts: maxAttempts - 1, lockedUntilMs: null };
+    }
+    prev.count += 1;
+    if (prev.count >= maxAttempts) {
+      prev.lockedUntil = now + windowMs;
+      prev.resetAt = prev.lockedUntil;
+      return { remainingAttempts: 0, lockedUntilMs: prev.lockedUntil };
+    }
+    return { remainingAttempts: Math.max(0, maxAttempts - prev.count), lockedUntilMs: null };
+  }
+
+  _verifyPinCandidate(candidate, cfg) {
+    const clean = typeof candidate === 'string' ? candidate.trim() : '';
+    if (!clean || !cfg.pinSalt || !cfg.pinHash) return false;
+    try {
+      const actualHex = crypto.scryptSync(clean, Buffer.from(cfg.pinSalt, 'hex'), 32).toString('hex');
+      const a = Buffer.from(actualHex, 'hex');
+      const b = Buffer.from(cfg.pinHash, 'hex');
+      if (a.length === 0 || a.length !== b.length) return false;
+      return crypto.timingSafeEqual(a, b);
+    } catch {
+      return false;
+    }
+  }
+
+  _buildPinSessionCookie(pinSessionToken, channel, proxyPrefix = '') {
+    const secure = channel === 'cloudflare' ? '; Secure' : '';
+    const cookiePath = proxyPrefix === '/pc' ? '/pc' : '/';
+    return `agy_web_pin_sid=${encodeURIComponent(pinSessionToken)}; HttpOnly; SameSite=Strict${secure}; Path=${cookiePath}; Max-Age=86400`;
   }
 
   /**
@@ -702,7 +875,8 @@ class WebServer {
       permissionLevel,
       allowRemoteWrite: isPermissionAtLeast(permissionLevel, 'L1'),
       tunnelHostname: this._resolveTunnelHostname(),
-      cloudflareState
+      cloudflareState,
+      pinEnabled: this._isPinRequired()
     };
   }
 
@@ -809,10 +983,12 @@ class WebServer {
       return { ok: false };
     }
 
-    const cookies = parseCookies(req.headers?.cookie);
+    const sidValues = parseCookieValues(req.headers?.cookie, 'agy_web_sid');
     const expectedSecret = channel === 'loopback' ? this.loopbackSessionSecret : this.remoteSessionSecret;
-    if (safeTokenEqual(cookies.agy_web_sid, expectedSecret)) {
-      return { ok: true, mode: 'cookie' };
+    for (const sidVal of sidValues) {
+      if (safeTokenEqual(sidVal, expectedSecret)) {
+        return { ok: true, mode: 'cookie' };
+      }
     }
     return { ok: false };
   }
@@ -928,7 +1104,11 @@ class WebServer {
           return;
         }
         this._authRateLimit.delete(rateKey);
-        sendJson(res, 200, { ok: true, channel }, {
+        sendJson(res, 200, {
+          ok: true,
+          channel,
+          pinRequired: this._isPinRequired()
+        }, {
           'Set-Cookie': this._buildSessionCookie(channel, proxyPrefix)
         });
         return;
@@ -992,6 +1172,73 @@ class WebServer {
             return;
           }
         }
+        if (method === 'GET' && pathname === '/api/v1/auth/pin-status') {
+          const lock = this._getPinLockStatus(req);
+          const pinRequired = this._isPinRequired();
+          const pinVerified = pinRequired ? this._isPinSessionValid(req, urlObj) : true;
+          sendJson(res, 200, {
+            ok: true,
+            pinRequired,
+            pinVerified,
+            lockedUntilMs: lock.lockedUntilMs
+          });
+          return;
+        }
+        if (method === 'POST' && pathname === '/api/v1/auth/verify-pin') {
+          const now = Date.now();
+          const lock = this._getPinLockStatus(req, now);
+          if (lock.locked) {
+            sendJson(res, 429, {
+              ok: false,
+              error: 'PIN_RATE_LIMITED',
+              retryAfterSec: lock.retryAfterSec,
+              lockedUntilMs: lock.lockedUntilMs
+            });
+            return;
+          }
+          const cfg = this._getCurrentPinConfig();
+          if (!cfg.enabled) {
+            sendJson(res, 200, {
+              ok: true,
+              pinRequired: false,
+              pinVerified: true,
+              pinSessionToken: ''
+            });
+            return;
+          }
+          const body = await readJsonBody(req, this.maxBodyBytes);
+          const pin = typeof body?.pin === 'string' ? body.pin : '';
+          if (!this._verifyPinCandidate(pin, cfg)) {
+            const fail = this._recordPinFailure(req, now);
+            sendJson(res, 401, {
+              ok: false,
+              error: 'INVALID_PIN',
+              remainingAttempts: fail.remainingAttempts,
+              lockedUntilMs: fail.lockedUntilMs
+            });
+            return;
+          }
+          this._pinRateLimits.delete(this._getPinClientIp(req));
+          const pinSessionToken = crypto.randomBytes(32).toString('hex');
+          this._pinSessions.set(pinSessionToken, {
+            pinEpoch: cfg.pinEpoch,
+            createdAt: now,
+            lastUsedAt: now
+          });
+          sendJson(res, 200, {
+            ok: true,
+            pinRequired: true,
+            pinVerified: true,
+            pinSessionToken
+          }, {
+            'Set-Cookie': this._buildPinSessionCookie(pinSessionToken, channel, proxyPrefix)
+          });
+          return;
+        }
+        if (this._isPinRequired() && !this._isPinSessionValid(req, urlObj)) {
+          sendJson(res, 401, { ok: false, error: 'PIN_REQUIRED', pinRequired: true });
+          return;
+        }
         await this._handleApiRequest(req, res, method, urlObj, channel);
         return;
       }
@@ -1028,7 +1275,7 @@ class WebServer {
     const secret = channel === 'loopback' ? this.loopbackSessionSecret : this.remoteSessionSecret;
     const secure = channel === 'cloudflare' ? '; Secure' : '';
     const cookiePath = proxyPrefix === '/pc' ? '/pc' : '/';
-    return `agy_web_sid=${encodeURIComponent(secret)}; HttpOnly; SameSite=Strict${secure}; Path=${cookiePath}`;
+    return `agy_web_sid=${encodeURIComponent(secret)}; HttpOnly; SameSite=Strict${secure}; Path=${cookiePath}; Max-Age=2592000`;
   }
 
   _confirmActionId(method, pathname) {
@@ -1201,9 +1448,12 @@ class WebServer {
         health = await this.harnessAdapter.getHealth();
       }
       const appSendDefaults = this.getAppSendPreferences();
+      const composerDispatchMode = typeof this.hostProxy?.getComposerDispatchMode === 'function'
+        ? this.hostProxy.getComposerDispatchMode()
+        : null;
       sendJson(res, 200, {
         ok: true,
-        defaultDispatchMode: appSendDefaults.dispatchMode,
+        defaultDispatchMode: composerDispatchMode || appSendDefaults.dispatchMode,
         appSendDefaults,
         ...health,
         pluginVersion: this.pluginVersion
@@ -1225,7 +1475,10 @@ class WebServer {
           || urlObj.searchParams.get('includeInternal') === 'true';
         const includeArchived = urlObj.searchParams.get('includeArchived') === '1'
           || urlObj.searchParams.get('includeArchived') === 'true';
-        const result = await adapter.listSessions({ limit: Number.isFinite(limit) && limit > 0 ? limit : 50 });
+        const result = await adapter.listSessions({
+          limit: Number.isFinite(limit) && limit > 0 ? limit : 50,
+          includeArchived
+        });
         if (result?.ok !== false && Array.isArray(result?.sessions)) {
           this.refreshSessionRoots?.(result.sessions);
           if (this.workspaceMetaStore) {
@@ -1519,7 +1772,38 @@ class WebServer {
           } catch {}
         }
         if (typeof this.harnessAdapter?.archiveSession === 'function') {
-          await this.harnessAdapter.archiveSession(id, body.archived).catch(() => {});
+          try {
+            const hostArchRes = await this.harnessAdapter.archiveSession(id, body.archived);
+            if (hostArchRes?.alreadyRemovedOnHost) {
+              const delRes = typeof orgProvider.deleteSessionOrgRecord === 'function'
+                ? orgProvider.deleteSessionOrgRecord(id, { mode: 'host_deleted' })
+                : null;
+              this.workspaceMetaStore?.cleanupSessionTelemetry?.(id);
+              if (!body.archived) {
+                sendJson(res, 404, { ok: false, error: 'SESSION_NOT_FOUND' });
+                return;
+              }
+              sendActionResult(res, {
+                ok: true,
+                cascadeId: id,
+                archived: true,
+                alreadyRemovedOnHost: true,
+                nativeSynced: true,
+                ...(Number.isFinite(Number(delRes?.revision)) ? { revision: Number(delRes.revision) } : {}),
+                ...(Number.isFinite(Number(delRes?.archivedCount)) ? { archivedCount: Number(delRes.archivedCount) } : {})
+              });
+              return;
+            }
+          } catch (archErr) {
+            if (archErr?.code === 'HOST_ARCHIVE_SYNC_FAILED') {
+              sendJson(res, 503, {
+                ok: false,
+                error: 'HOST_ARCHIVE_SYNC_FAILED',
+                message: archErr.message || 'HOST_ARCHIVE_SYNC_FAILED'
+              });
+              return;
+            }
+          }
         }
         const result = orgProvider.archiveSession(id, {
           archived: body.archived,
@@ -1529,6 +1813,33 @@ class WebServer {
           projectName,
           titleSnapshot
         });
+        sendActionResult(res, result);
+        return;
+      }
+
+      if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/rename$/))) {
+        const adapter = this._requireDep(this.harnessAdapter, 'HARNESS_ADAPTER');
+        const id = decodeURIComponent(match[1]);
+        const body = await readJsonBody(req, this.maxBodyBytes);
+        const title = typeof body.title === 'string' ? body.title.trim() : '';
+        if (!title || title.length > 200) {
+          sendJson(res, 400, { ok: false, error: 'INVALID_SESSION_TITLE' });
+          return;
+        }
+        if (typeof adapter.renameSession !== 'function') {
+          sendJson(res, 503, { ok: false, error: 'RENAME_SESSION_UNAVAILABLE' });
+          return;
+        }
+        const result = await adapter.renameSession(id, title);
+        if (result?.ok !== false) {
+          this.onSessionRenamed?.({ cascadeId: id, title });
+          this.broadcast('org.updated', {
+            action: 'session.renamed',
+            cascadeId: id,
+            title,
+            updatedAt: new Date().toISOString()
+          });
+        }
         sendActionResult(res, result);
         return;
       }
@@ -1636,7 +1947,8 @@ class WebServer {
         const body = await readJsonBody(req, this.maxBodyBytes);
         const result = store.markSessionRead(id, {
           lastReadStepCount: body.lastReadStepCount,
-          lastReadAt: body.lastReadAt
+          lastReadAt: body.lastReadAt,
+          unread: typeof body.unread === 'boolean' ? body.unread : undefined
         });
         if (result?.ok !== false) {
           this.onReadStateChanged?.();
@@ -1722,7 +2034,10 @@ class WebServer {
           return;
         }
         const requestedDispatch = normalizeDispatchMode(body.dispatchMode);
-        const effectiveDispatch = requestedDispatch || this.getAppSendPreferences().dispatchMode;
+        const composerDispatchMode = typeof this.hostProxy?.getComposerDispatchMode === 'function'
+          ? this.hostProxy.getComposerDispatchMode()
+          : null;
+        const effectiveDispatch = requestedDispatch || composerDispatchMode || this.getAppSendPreferences().dispatchMode;
         if (effectiveDispatch === 'queue') {
           const existingQueue = this._sessionQueues.get(id);
           const isRunning = (existingQueue && existingQueue.length > 0)

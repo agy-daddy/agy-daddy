@@ -28,6 +28,8 @@ const mocks = vi.hoisted(() => ({
   getRemoteStatus: vi.fn(),
   getWebAccessStatus: vi.fn(),
   authenticateWithToken: vi.fn(),
+  getPinStatus: vi.fn(),
+  verifyPin: vi.fn(),
   listBackgroundTasks: vi.fn(),
   getSessionDetail: vi.fn(),
   sendMessage: vi.fn(),
@@ -134,6 +136,8 @@ vi.mock('./api/client', () => {
       streamSideChatCompletion: vi.fn().mockResolvedValue(undefined),
       cancelSideChat: vi.fn().mockResolvedValue({ ok: true, cancelled: true }),
       authenticateWithToken: mocks.authenticateWithToken,
+      getPinStatus: mocks.getPinStatus,
+      verifyPin: mocks.verifyPin,
       getComposerState: mocks.getComposerState,
       optimizePrompt: vi.fn().mockResolvedValue({ ok: true, optimizedText: '' }),
       exportSessionMarkdown: vi.fn().mockResolvedValue({ ok: true, markdown: '' }),
@@ -1471,6 +1475,38 @@ describe('App optimistic send flow', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('web-initial-error')).toBeNull();
       expect(mocks.getSessionDetail).toHaveBeenCalledWith('sess-fast-pc', expect.anything());
+    });
+  });
+
+  it('shows PIN verification gate (not token unlock card) on 401 PIN_REQUIRED and unlocks on valid PIN', async () => {
+    mocks.getHealth.mockRejectedValueOnce(
+      new ApiError('PIN_REQUIRED', 401, 'PIN_REQUIRED', { ok: false, error: 'PIN_REQUIRED', pinRequired: true }),
+    );
+    mocks.listSessions.mockRejectedValueOnce(
+      new ApiError('PIN_REQUIRED', 401, 'PIN_REQUIRED', { ok: false, error: 'PIN_REQUIRED', pinRequired: true }),
+    );
+    mocks.verifyPin.mockResolvedValueOnce({
+      ok: true,
+      pinRequired: true,
+      pinVerified: true,
+      pinSessionToken: 'pin-tok-123',
+    });
+
+    renderApp();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pin-gate-card')).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId('auth-unlock-card')).toBeNull();
+
+    fireEvent.change(screen.getByTestId('pin-gate-input'), { target: { value: '4321' } });
+    fireEvent.click(screen.getByTestId('pin-gate-submit-btn'));
+
+    await waitFor(() => {
+      expect(mocks.verifyPin).toHaveBeenCalledWith('4321');
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('pin-gate-card')).toBeNull();
     });
   });
 });

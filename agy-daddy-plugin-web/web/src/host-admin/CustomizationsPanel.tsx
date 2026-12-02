@@ -22,6 +22,14 @@ export interface CustomizationsPanelProps {
 
 type ScopeFilter = 'all' | 'global' | 'workspace';
 type KindFilter = 'all' | 'skill' | 'rule' | 'workflow' | 'mcp' | 'hook';
+type StatusFilter = 'all' | 'enabled' | 'disabled';
+
+function resolveBudgetTone(used: number, limit: number, excludedCount?: number): 'ok' | 'warn' | 'danger' {
+  const pct = limit > 0 ? Math.round((used / limit) * 100) : 0;
+  if (pct >= 100 || (typeof excludedCount === 'number' && excludedCount > 0)) return 'danger';
+  if (pct >= 80) return 'warn';
+  return 'ok';
+}
 
 function formatTokens(n?: number): string {
   if (typeof n !== 'number' || !Number.isFinite(n)) return '0';
@@ -40,6 +48,7 @@ export function CustomizationsPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [scopeFilter, setScopeFilter] = useState<ScopeFilter>('all');
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [search, setSearch] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -76,6 +85,41 @@ export function CustomizationsPanel({
 
   const items = useMemo(() => (Array.isArray(data?.items) ? data.items : []), [data]);
 
+  const scopeCounts = useMemo(() => {
+    const counts: Record<ScopeFilter, number> = { all: items.length, global: 0, workspace: 0 };
+    for (const item of items) {
+      if (item.scope === 'global') counts.global += 1;
+      else if (item.scope === 'workspace') counts.workspace += 1;
+    }
+    return counts;
+  }, [items]);
+
+  const kindCounts = useMemo(() => {
+    const counts: Record<KindFilter, number> = {
+      all: items.length,
+      skill: 0,
+      rule: 0,
+      workflow: 0,
+      mcp: 0,
+      hook: 0,
+    };
+    for (const item of items) {
+      const k = String(item.kind || '').toLowerCase() as KindFilter;
+      if (k in counts && k !== 'all') counts[k] += 1;
+    }
+    return counts;
+  }, [items]);
+
+  const statusCounts = useMemo(() => {
+    let enabled = 0;
+    let disabled = 0;
+    for (const item of items) {
+      if (item.enabled) enabled += 1;
+      else disabled += 1;
+    }
+    return { all: items.length, enabled, disabled };
+  }, [items]);
+
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return items.filter((item) => {
@@ -84,13 +128,15 @@ export function CustomizationsPanel({
         const k = String(item.kind || '').toLowerCase();
         if (k !== kindFilter) return false;
       }
+      if (statusFilter === 'enabled' && !item.enabled) return false;
+      if (statusFilter === 'disabled' && item.enabled) return false;
       if (q) {
         const hay = `${item.name || ''} ${item.description || ''} ${item.path || ''} ${item.kind || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [items, scopeFilter, kindFilter, search]);
+  }, [items, scopeFilter, kindFilter, statusFilter, search]);
 
   const handleToggle = async (item: CustomizationItem) => {
     if (!writable || busyId) return;
@@ -314,42 +360,52 @@ export function CustomizationsPanel({
 
       {(mainBudget || rulesBudget) && (
         <div className={styles.budgetRow} data-testid="customizations-budgets">
-          {mainBudget && (
-            <div className={styles.budgetCard}>
-              <div className={styles.budgetMeta}>
-                <span>{t('customizations.budgetMain')}</span>
-                <span className={styles.mono}>
-                  {formatTokens(mainBudget.used)} / {formatTokens(mainBudget.limit)}
-                </span>
+          {mainBudget && (() => {
+            const pct = mainBudget.limit > 0 ? Math.round((mainBudget.used / mainBudget.limit) * 100) : 0;
+            const tone = resolveBudgetTone(mainBudget.used, mainBudget.limit, mainBudget.excludedCount);
+            const fillToneClass =
+              tone === 'danger' ? styles.budgetFillDanger : tone === 'warn' ? styles.budgetFillWarn : '';
+            return (
+              <div className={styles.budgetCard}>
+                <div className={styles.budgetMeta}>
+                  <span>{t('customizations.budgetMain')}</span>
+                  <span className={styles.mono}>
+                    {formatTokens(mainBudget.used)} / {formatTokens(mainBudget.limit)} ({pct}%)
+                  </span>
+                </div>
+                <div className={styles.budgetTrack}>
+                  <div
+                    className={`${styles.budgetFill} ${fillToneClass}`.trim()}
+                    data-tone={tone}
+                    style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
+                  />
+                </div>
               </div>
-              <div className={styles.budgetTrack}>
-                <div
-                  className={styles.budgetFill}
-                  style={{
-                    width: `${Math.min(100, Math.round((mainBudget.used / Math.max(1, mainBudget.limit)) * 100))}%`,
-                  }}
-                />
+            );
+          })()}
+          {rulesBudget && (() => {
+            const pct = rulesBudget.limit > 0 ? Math.round((rulesBudget.used / rulesBudget.limit) * 100) : 0;
+            const tone = resolveBudgetTone(rulesBudget.used, rulesBudget.limit, rulesBudget.excludedCount);
+            const fillToneClass =
+              tone === 'danger' ? styles.budgetFillDanger : tone === 'warn' ? styles.budgetFillWarn : '';
+            return (
+              <div className={styles.budgetCard}>
+                <div className={styles.budgetMeta}>
+                  <span>{t('customizations.budgetRules')}</span>
+                  <span className={styles.mono}>
+                    {formatTokens(rulesBudget.used)} / {formatTokens(rulesBudget.limit)} ({pct}%)
+                  </span>
+                </div>
+                <div className={styles.budgetTrack}>
+                  <div
+                    className={`${styles.budgetFill} ${fillToneClass}`.trim()}
+                    data-tone={tone}
+                    style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
+                  />
+                </div>
               </div>
-            </div>
-          )}
-          {rulesBudget && (
-            <div className={styles.budgetCard}>
-              <div className={styles.budgetMeta}>
-                <span>{t('customizations.budgetRules')}</span>
-                <span className={styles.mono}>
-                  {formatTokens(rulesBudget.used)} / {formatTokens(rulesBudget.limit)}
-                </span>
-              </div>
-              <div className={styles.budgetTrack}>
-                <div
-                  className={styles.budgetFill}
-                  style={{
-                    width: `${Math.min(100, Math.round((rulesBudget.used / Math.max(1, rulesBudget.limit)) * 100))}%`,
-                  }}
-                />
-              </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       )}
 
@@ -421,11 +477,12 @@ export function CustomizationsPanel({
               className={`${styles.pillBtn} ${scopeFilter === s ? styles.pillBtnActive : ''}`}
               onClick={() => setScopeFilter(s)}
             >
-              {s === 'all'
+              {(s === 'all'
                 ? t('customizations.scopeAll')
                 : s === 'global'
                   ? t('customizations.scopeGlobal')
-                  : t('customizations.scopeWorkspace')}
+                  : t('customizations.scopeWorkspace'))}{' '}
+              ({scopeCounts[s]})
             </button>
           ))}
         </div>
@@ -437,7 +494,7 @@ export function CustomizationsPanel({
               className={`${styles.pillBtn} ${kindFilter === k ? styles.pillBtnActive : ''}`}
               onClick={() => setKindFilter(k)}
             >
-              {k === 'all'
+              {(k === 'all'
                 ? t('customizations.kindAll')
                 : k === 'skill'
                   ? t('customizations.kindSkill')
@@ -447,7 +504,26 @@ export function CustomizationsPanel({
                       ? t('customizations.kindWorkflow')
                       : k === 'mcp'
                         ? t('customizations.kindMcp')
-                        : t('customizations.kindHook')}
+                        : t('customizations.kindHook'))}{' '}
+              ({kindCounts[k]})
+            </button>
+          ))}
+        </div>
+        <div className={styles.pillGroup}>
+          {(['all', 'enabled', 'disabled'] as StatusFilter[]).map((st) => (
+            <button
+              key={st}
+              type="button"
+              className={`${styles.pillBtn} ${statusFilter === st ? styles.pillBtnActive : ''}`}
+              onClick={() => setStatusFilter(st)}
+              data-testid={`customizations-status-${st}`}
+            >
+              {(st === 'all'
+                ? t('customizations.statusAll')
+                : st === 'enabled'
+                  ? t('customizations.statusEnabled')
+                  : t('customizations.statusDisabled'))}{' '}
+              ({statusCounts[st]})
             </button>
           ))}
         </div>

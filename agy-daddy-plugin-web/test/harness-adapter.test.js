@@ -1449,3 +1449,58 @@ test('readAppSendPreferences parses queuedMessageDeliveryStrategy from app confi
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Turbo mode: non-interactive PENDING / SKIPPED steps set requiresApproval=false and approveStep gracefully resolves already-auto-approved steps', async () => {
+  const skippedEv = normalizeStepToSessionEvent({
+    stepIndex: 10,
+    type: 'CORTEX_STEP_TYPE_GENERIC',
+    status: 'CORTEX_STEP_STATUS_SKIPPED',
+    generic: { toolName: 'mcp_search' }
+  }, 10);
+  assert.equal(skippedEv.status, 'canceled');
+  assert.equal(skippedEv.requiresApproval, false);
+
+  const turboPendingEv = normalizeStepToSessionEvent({
+    stepIndex: 11,
+    type: 'CORTEX_STEP_TYPE_RUN_COMMAND',
+    status: 'CORTEX_STEP_STATUS_PENDING',
+    runCommand: { commandLine: 'npm test' }
+  }, 11);
+  assert.equal(turboPendingEv.status, 'pending');
+  assert.equal(turboPendingEv.requiresApproval, false);
+
+  const realApprovalEv = normalizeStepToSessionEvent({
+    stepIndex: 12,
+    type: 'CORTEX_STEP_TYPE_RUN_COMMAND',
+    status: 'CORTEX_STEP_STATUS_WAITING',
+    runCommand: { commandLine: 'rm -rf dist' },
+    requestedInteraction: { interaction: { permission: { scope: 'PERMISSION_SCOPE_ONCE' } } }
+  }, 12);
+  assert.equal(realApprovalEv.status, 'pending');
+  assert.equal(realApprovalEv.requiresApproval, true);
+  assert.ok(realApprovalEv.payload.requestedInteraction);
+
+  const rpcCalls = [];
+  const rpc = createMockRpc({
+    GetCascadeTrajectorySteps: () => ({
+      trajectoryId: 'traj-turbo',
+      steps: [
+        {
+          stepIndex: 11,
+          type: 'CORTEX_STEP_TYPE_RUN_COMMAND',
+          status: 'CORTEX_STEP_STATUS_PENDING',
+          runCommand: { commandLine: 'npm test' }
+        }
+      ]
+    }),
+    HandleCascadeUserInteraction: (p) => {
+      rpcCalls.push(p);
+      throw new Error('should not invoke RPC when no pending interaction exists');
+    }
+  });
+  const adapter = createHarnessAdapter({ rpc });
+  const res = await adapter.approveStep('cid-turbo', 11, 'allow');
+  assert.equal(res.ok, true);
+  assert.equal(res.alreadyResolved, true);
+  assert.equal(rpcCalls.length, 0);
+});

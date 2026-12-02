@@ -127,4 +127,41 @@ describe('SideChatPanel', () => {
     expect(screen.getByTestId('side-chat-l0-banner')).toBeInTheDocument();
     expect(screen.getByTestId('side-chat-input')).toBeDisabled();
   });
+
+  it('auto-dispatches externalPromptRequest from queued message to side chat immediately', async () => {
+    const streamSpy = vi
+      .spyOn(apiClient, 'streamSideChatCompletion')
+      .mockImplementation(async (_req, handlers) => {
+        handlers.onMeta?.({
+          requestId: 'req-ext-1',
+          model: 'm-fast',
+          label: 'Flash',
+          contextScope: 'none',
+        });
+        handlers.onDelta?.({ delta: 'Side answer' });
+        handlers.onDone?.({
+          requestId: 'req-ext-1',
+          text: 'Side answer',
+          model: 'm-fast',
+          label: 'Flash',
+          durationMs: 12,
+        });
+      });
+
+    render(
+      <I18nProvider defaultLocale="en">
+        <SideChatPanel
+          activeSessionId="sess-A"
+          models={MODELS}
+          channel="loopback"
+          permissionLevel="L2"
+          externalPromptRequest={{ id: 1, text: 'Check this queued question' }}
+        />
+      </I18nProvider>,
+    );
+
+    expect(streamSpy).toHaveBeenCalledTimes(1);
+    expect(streamSpy.mock.calls[0][0].prompt).toBe('Check this queued question');
+    expect(await screen.findByText('Side answer')).toBeInTheDocument();
+  });
 });

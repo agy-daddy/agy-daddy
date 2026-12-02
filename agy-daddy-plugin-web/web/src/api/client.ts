@@ -62,6 +62,7 @@ import type {
   HostUpdatesRollbackResponse,
   HostUpdatesStatusResponse,
   MarkSessionReadResponse,
+  RenameSessionResponse,
   ModelsResponse,
   OptimizePromptResponse,
   OrgGroupMutationRequest,
@@ -120,6 +121,8 @@ import type {
   TopbarResponse,
   UpdateProjectGroupRequest,
   UpdateProjectRequest,
+  PinStatusResponse,
+  VerifyPinResponse,
   WebAccessStatusResponse,
   WebAuthResponse,
   WorkspaceBrowseResponse,
@@ -564,7 +567,7 @@ export function listSessions(
 
 export function markSessionRead(
   cascadeId: string,
-  payload?: { lastReadStepCount?: number; lastReadAt?: string },
+  payload?: { lastReadStepCount?: number; lastReadAt?: string; unread?: boolean },
 ): Promise<MarkSessionReadResponse> {
   return apiRequest<MarkSessionReadResponse>(
     `/api/v1/sessions/${encodeURIComponent(cascadeId)}/read`,
@@ -572,6 +575,19 @@ export function markSessionRead(
       method: 'PUT',
       body: payload ?? {},
       interactiveConfirm: false,
+    },
+  );
+}
+
+export function renameSession(
+  cascadeId: string,
+  title: string,
+): Promise<RenameSessionResponse> {
+  return apiRequest<RenameSessionResponse>(
+    `/api/v1/sessions/${encodeURIComponent(cascadeId)}/rename`,
+    {
+      method: 'POST',
+      body: { title },
     },
   );
 }
@@ -1357,6 +1373,18 @@ export function authenticateWithToken(token: string): Promise<WebAuthResponse> {
   });
 }
 
+export function getPinStatus(signal?: AbortSignal): Promise<PinStatusResponse> {
+  return apiRequest<PinStatusResponse>('/api/v1/auth/pin-status', { signal });
+}
+
+export function verifyPin(pin: string): Promise<VerifyPinResponse> {
+  return apiRequest<VerifyPinResponse>('/api/v1/auth/verify-pin', {
+    method: 'POST',
+    body: { pin },
+    interactiveConfirm: false,
+  });
+}
+
 export async function probeChannelPing(
   probeUrl: string,
   timeoutMs = 2000,
@@ -1964,6 +1992,7 @@ export const apiClient = {
   getHealth,
   listSessions,
   markSessionRead,
+  renameSession,
   createSession,
   pinSession,
   getSessionOrg,
@@ -2040,6 +2069,8 @@ export const apiClient = {
   getWebAccessStatus,
   createChannelSwitchTicket,
   authenticateWithToken,
+  getPinStatus,
+  verifyPin,
   probeChannelPing,
   copyTextWithFallback,
   getAppBasePrefix,

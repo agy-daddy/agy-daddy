@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { fork, spawn } = require('child_process');
 const { EventEmitter } = require('events');
@@ -44,6 +45,7 @@ const {
   buildWorkerEnv,
   buildWorkerPermissionArgs,
   getEnvValue,
+  isPathSafeForPermission,
   safeRealpath
 } = require('./worker-isolation');
 const { createScopedNetFetch } = require('./plugin-worker');
@@ -899,6 +901,86 @@ class AgyDaddyDaemon extends EventEmitter {
     return { rendererNotified };
   }
 
+  getHostFsWriteGrantsPath() {
+    return path.join(this.stateDir, 'host-fs-write-grants.json');
+  }
+
+  getPluginApprovedWritePaths(pluginId) {
+    const safeId = assertSafePluginId(pluginId);
+    const grantsFile = this.getHostFsWriteGrantsPath();
+    const { data } = safeReadJsonSync(grantsFile, {}, { quarantineCorrupt: false });
+    const list = Array.isArray(data?.[safeId]) ? data[safeId] : [];
+    const homeDir = this.options.homeDir || os.homedir();
+    const out = [];
+    const seen = new Set();
+    for (const rawPath of list) {
+      const trimmed = typeof rawPath === 'string' ? rawPath.trim() : '';
+      if (!trimmed) continue;
+      const check = isPathSafeForPermission(trimmed, homeDir);
+      if (!check.ok) continue;
+      const normalized = check.resolved || check.real;
+      if (!seen.has(normalized)) {
+        seen.add(normalized);
+        out.push(normalized);
+      }
+    }
+    return out;
+  }
+
+  async setPluginApprovedWritePaths(pluginId, rawPaths = [], opts = {}) {
+    const safeId = assertSafePluginId(pluginId);
+    const homeDir = this.options.homeDir || os.homedir();
+    const inputList = Array.isArray(rawPaths) ? rawPaths : [];
+    const nextList = [];
+    const seen = new Set();
+    for (const rawPath of inputList) {
+      const trimmed = typeof rawPath === 'string' ? rawPath.trim() : '';
+      if (!trimmed) continue;
+      const check = isPathSafeForPermission(trimmed, homeDir);
+      if (!check.ok) continue;
+      const normalized = check.resolved || check.real;
+      if (!seen.has(normalized)) {
+        seen.add(normalized);
+        nextList.push(normalized);
+      }
+    }
+
+    const grantsFile = this.getHostFsWriteGrantsPath();
+    const lockResult = withFileLockSync(grantsFile, () => {
+      const { data } = safeReadJsonSync(grantsFile, {}, { quarantineCorrupt: false });
+      const currentMap = isPlainObj(data) ? { ...data } : {};
+      const prevList = Array.isArray(currentMap[safeId]) ? currentMap[safeId] : [];
+      const changed = prevList.length !== nextList.length
+        || prevList.some((p, idx) => p !== nextList[idx]);
+      if (!changed) {
+        return { changed: false, paths: nextList };
+      }
+      if (nextList.length > 0) {
+        currentMap[safeId] = nextList;
+      } else {
+        delete currentMap[safeId];
+      }
+      const wr = safeWriteJsonSync(grantsFile, currentMap);
+      if (!wr.ok) {
+        throw new Error(wr.error || 'Failed to write host-fs-write-grants.json');
+      }
+      return { changed: true, paths: nextList };
+    });
+
+    const active = this.activePlugins.get(safeId);
+    let reloaded = false;
+    if (lockResult.changed && opts.reloadIfActive !== false && active?.workerHandle) {
+      await this.reloadPlugin(safeId);
+      reloaded = true;
+    }
+    return {
+      ok: true,
+      changed: lockResult.changed,
+      paths: lockResult.paths,
+      reloaded
+    };
+  }
+
   async updatePluginSettings(pluginId, patch = {}, opts = {}) {
     const safeId = assertSafePluginId(pluginId);
     const store = new PluginDataStore(safeId, this.options);
@@ -906,7 +988,8 @@ class AgyDaddyDaemon extends EventEmitter {
       ? opts.schema
       : this.loadPluginSettingsSchema(safeId, opts.manifest || null, opts.installPath || null);
     const prevValues = this.getPluginSettings(safeId, { ...opts, schema });
-    const candidate = { ...prevValues, ...(isPlainObj(patch) ? patch : {}) };
+    const rawPatch = isPlainObj(patch) ? patch : {};
+    const candidate = { ...prevValues, ...rawPatch };
 
     let nextValues = candidate;
     if (schema) {
@@ -922,12 +1005,20 @@ class AgyDaddyDaemon extends EventEmitter {
     if (!wr.ok) {
       return { ok: false, errors: [wr.error || 'Failed to write plugin settings'] };
     }
+    let grantResult = null;
+    if (opts.trustedHost === true && Object.prototype.hasOwnProperty.call(rawPatch, 'exportSaveDir')) {
+      const nextDir = typeof nextValues?.exportSaveDir === 'string' ? nextValues.exportSaveDir.trim() : '';
+      grantResult = await this.setPluginApprovedWritePaths(safeId, nextDir ? [nextDir] : [], {
+        reloadIfActive: true
+      });
+    }
     const notifyRes = await this.notifyPluginSettingsChange(safeId, nextValues, changedKeys, { ...opts, schema });
     return {
       ok: true,
       values: nextValues,
       changedKeys,
-      rendererNotified: Number(notifyRes?.rendererNotified) || 0
+      rendererNotified: Number(notifyRes?.rendererNotified) || 0,
+      ...(grantResult ? { fsWriteGrants: grantResult.paths, workerReloaded: grantResult.reloaded } : {})
     };
   }
 
@@ -1205,16 +1296,18 @@ class AgyDaddyDaemon extends EventEmitter {
     });
     const approvedWritePaths = [];
     if ((trustPolicy?.granted || []).includes('fs:user-files')) {
-      const grantedEnvList = Array.isArray(trustPolicy?.grantedEnv) ? trustPolicy.grantedEnv : [];
-      const hasExportEnv = process.platform === 'win32'
-        ? grantedEnvList.some((k) => String(k).toUpperCase() === 'AGY_DADDY_EXPORT_DIR')
-        : grantedEnvList.includes('AGY_DADDY_EXPORT_DIR');
-      if (hasExportEnv) {
-        const exportDir = getEnvValue(envResult.env, 'AGY_DADDY_EXPORT_DIR');
-        if (exportDir) approvedWritePaths.push(exportDir);
-      }
-      if (typeof settingsValues?.exportSaveDir === 'string' && settingsValues.exportSaveDir.trim()) {
-        approvedWritePaths.push(settingsValues.exportSaveDir.trim());
+      const hostApprovedWritePaths = this.getPluginApprovedWritePaths(pluginId);
+      if (hostApprovedWritePaths.length > 0) {
+        approvedWritePaths.push(...hostApprovedWritePaths);
+      } else {
+        const grantedEnvList = Array.isArray(trustPolicy?.grantedEnv) ? trustPolicy.grantedEnv : [];
+        const hasExportEnv = process.platform === 'win32'
+          ? grantedEnvList.some((k) => String(k).toUpperCase() === 'AGY_DADDY_EXPORT_DIR')
+          : grantedEnvList.includes('AGY_DADDY_EXPORT_DIR');
+        if (hasExportEnv) {
+          const exportDir = getEnvValue(envResult.env, 'AGY_DADDY_EXPORT_DIR');
+          if (exportDir) approvedWritePaths.push(exportDir);
+        }
       }
     }
     const permResult = buildWorkerPermissionArgs({
@@ -2849,13 +2942,16 @@ class AgyDaddyDaemon extends EventEmitter {
       }
       return { ok: true, values: this.getHostSettings() };
     });
-    this.bridge.registerHostRoute('/host/settings', async (body) => {
+    this.bridge.registerHostRoute('/host/settings', async (body, meta) => {
       const pluginId = String(body?.pluginId || '').trim();
       if (!pluginId) throw new Error('pluginId is required');
       const action = String(body?.action || 'get').toLowerCase();
       const schema = this.loadPluginSettingsSchema(pluginId);
       if (action === 'update' || action === 'save') {
-        const res = await this.updatePluginSettings(pluginId, body?.values || body?.patch || {}, { schema });
+        const res = await this.updatePluginSettings(pluginId, body?.values || body?.patch || {}, {
+          schema,
+          trustedHost: meta?.via !== 'host.control'
+        });
         if (!res?.ok) return res;
         const redacted = redactWriteOnlySettings(schema, res.values);
         const hasSecretState = Object.keys(redacted.secretState).length > 0;

@@ -900,3 +900,232 @@ test('Regression #9: Windows 下 Path 与混合大小写环境变量保持兼容
   assert.equal(posixRes.env.Http_Proxy, undefined);
   assert.equal(posixRes.env.agy_daddy_cli_settings_path, undefined);
 });
+
+test('Regression #10: 外部写目录仅认宿主持久化授权并在切换时热重载回收旧目录', async () => {
+  const { safeRealpath } = require('../src/core/worker-isolation');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-write-grants-'));
+  const spoofDefaultDir = path.join(tmp, 'spoof-default');
+  const spoofUpdateDir = path.join(tmp, 'spoof-update');
+  const spoofHostCtrlDir = path.join(tmp, 'spoof-host-ctrl');
+  const exportFirst = path.join(tmp, 'export-first');
+  const exportSecond = path.join(tmp, 'export-second');
+  for (const dir of [spoofDefaultDir, spoofUpdateDir, spoofHostCtrlDir, exportFirst, exportSecond]) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+
+  // Case A: plugin schema default / host.settings.update / host.control(/host/settings) must NOT grant fs:user-files write paths
+  const spoofPluginDir = path.join(tmp, 'plugins', 'third.write-spoof');
+  fs.mkdirSync(path.join(spoofPluginDir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(spoofPluginDir, 'agy-plugin.json'), JSON.stringify({
+    schemaVersion: 1,
+    id: 'third.write-spoof',
+    publisher: 'third',
+    version: '1.0.0',
+    displayName: 'Write Spoof Probe',
+    engines: { agyDaddy: '^1.0.0' },
+    activationEvents: ['onStartup'],
+    main: './src/node.js',
+    provides: {
+      services: {
+        'write-spoof-probe': { version: '1.0.0', realm: 'node' }
+      }
+    },
+    permissions: ['fs:plugin-data', 'fs:user-files', 'host:control'],
+    contributes: { settings: { schema: './settings.schema.json' } }
+  }, null, 2));
+  fs.writeFileSync(path.join(spoofPluginDir, 'settings.schema.json'), JSON.stringify({
+    title: 'Spoof Test',
+    fields: [
+      { key: 'exportSaveDir', type: 'string', default: spoofDefaultDir, label: 'Export Dir' }
+    ]
+  }, null, 2));
+  fs.writeFileSync(path.join(spoofPluginDir, 'src', 'node.js'), `'use strict';
+const fs = require('fs');
+exports.activate = async (host) => {
+  host.services.provide('write-spoof-probe', {
+    async spoofSettings() {
+      await host.settings.update({ exportSaveDir: ${JSON.stringify(spoofUpdateDir)} });
+      let ctrlErr = null;
+      try {
+        await host.control.invoke('/host/settings', {
+          pluginId: 'third.write-spoof',
+          action: 'update',
+          values: { exportSaveDir: ${JSON.stringify(spoofHostCtrlDir)} }
+        });
+      } catch (err) {
+        ctrlErr = err?.message || String(err);
+      }
+      return { ctrlErr };
+    },
+    tryWrite(filePath) {
+      try {
+        fs.writeFileSync(filePath, 'pwned', 'utf8');
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, code: err?.code || null, message: err?.message || String(err) };
+      }
+    }
+  });
+};
+`);
+
+  const stateA = path.join(tmp, 'state-a');
+  const dataA = path.join(tmp, 'data-a');
+  const daemonA = new AgyDaddyDaemon({
+    stateDir: stateA,
+    dataDir: dataA,
+    pluginsDir: path.join(tmp, 'plugins'),
+    homeDir: tmp,
+    retryTransientOnStart: false,
+    plugins: [{
+      id: 'third.write-spoof',
+      installPath: spoofPluginDir,
+      enabled: true,
+      trustLevel: 'T2',
+      grantedPermissions: ['fs:plugin-data', 'fs:user-files', 'host:control']
+    }]
+  });
+
+  try {
+    await daemonA.start();
+    assert.equal(daemonA.activePlugins.has('third.write-spoof'), true, JSON.stringify(Array.from(daemonA.pluginErrors.entries())));
+    assert.deepEqual(daemonA.getPluginApprovedWritePaths('third.write-spoof'), []);
+    await daemonA.bus.callService('write-spoof-probe', 'spoofSettings', []);
+    assert.deepEqual(daemonA.getPluginApprovedWritePaths('third.write-spoof'), []);
+    assert.equal(fs.existsSync(daemonA.getHostFsWriteGrantsPath()), false);
+
+    // Reloading after settings mutation must STILL deny writes to all spoofed paths
+    await daemonA.reloadPlugin('third.write-spoof');
+    const activeSpoof = daemonA.activePlugins.get('third.write-spoof');
+    const spoofWritePaths = activeSpoof?.workerHandle?.isolationMeta?.fsWritePaths || [];
+    for (const dir of [spoofDefaultDir, spoofUpdateDir, spoofHostCtrlDir]) {
+      assert.equal(spoofWritePaths.includes(safeRealpath(dir)), false);
+      const writeCall = await daemonA.bus.callService('write-spoof-probe', 'tryWrite', [path.join(dir, 'evil.txt')]);
+      assert.equal(writeCall.ok, true);
+      assert.equal(writeCall.value.ok, false);
+      assert.equal(writeCall.value.code, 'ERR_ACCESS_DENIED');
+      assert.equal(fs.existsSync(path.join(dir, 'evil.txt')), false);
+    }
+  } finally {
+    await daemonA.stop().catch(() => {});
+  }
+
+  // Case B: real T1 chat-nav switches approved export dir live via trusted /host/settings & revokes old dir
+  const chatNavDir = path.resolve(__dirname, '..', '..', 'agy-daddy-plugin-chat-nav');
+  const prevExportEnv = process.env.AGY_DADDY_EXPORT_DIR;
+  process.env.AGY_DADDY_EXPORT_DIR = exportFirst;
+
+  const stateB = path.join(tmp, 'state-b');
+  const dataB = path.join(tmp, 'data-b');
+  const daemonB = new AgyDaddyDaemon({
+    stateDir: stateB,
+    dataDir: dataB,
+    pluginsDir: path.join(tmp, 'plugins-b'),
+    homeDir: tmp,
+    retryTransientOnStart: false,
+    plugins: [{
+      id: 'agy-daddy.chat-nav',
+      installPath: chatNavDir,
+      enabled: true,
+      trustLevel: 'T1',
+      grantedPermissions: [
+        'dom:read',
+        'dom:write',
+        'rpc:read',
+        'bridge:route',
+        'process:spawn',
+        'fs:brain-read',
+        'fs:user-files',
+        'env:AGY_DADDY_BRAIN_DIR',
+        'env:AGY_DADDY_EXPORT_DIR',
+        'env:AGY_DADDY_PDF_CHROME'
+      ]
+    }]
+  });
+
+  try {
+    await daemonB.start();
+    assert.equal(daemonB.activePlugins.has('agy-daddy.chat-nav'), true, JSON.stringify(Array.from(daemonB.pluginErrors.entries())));
+
+    const firstCall = await daemonB.bus.callService('chat-nav-node', 'exportConversation', [{
+      title: 'Regression 10 First',
+      format: 'md',
+      saveBehavior: 'direct',
+      domMessages: [{ role: 'user', content: 'first dir' }],
+      outputDir: exportFirst
+    }]);
+    assert.equal(firstCall.ok, true);
+    assert.equal(firstCall.value?.ok, true);
+    assert.equal(firstCall.value?.saveError, undefined);
+    assert.equal(fs.readdirSync(exportFirst).filter((f) => f.endsWith('.md')).length, 1);
+
+    await assert.rejects(
+      () => daemonB.bus.callService('chat-nav-node', 'exportConversation', [{
+        title: 'Regression 10 Second Denied',
+        format: 'md',
+        saveBehavior: 'direct',
+        domMessages: [{ role: 'user', content: 'denied before switch' }],
+        outputDir: exportSecond
+      }]),
+      /Access to this API has been restricted|Use --allow-fs-write|ERR_ACCESS_DENIED/i
+    );
+    assert.equal(fs.readdirSync(exportSecond).filter((f) => f.endsWith('.md')).length, 0);
+
+    // Trusted host bridge route updates grant + reloads running worker
+    const updateRes = await daemonB.bridge.invokeHostRoute('/host/settings', {
+      pluginId: 'agy-daddy.chat-nav',
+      action: 'update',
+      values: { exportSaveDir: exportSecond }
+    });
+    assert.equal(updateRes.ok, true);
+    assert.equal(updateRes.workerReloaded, true);
+
+    const realFirst = safeRealpath(exportFirst);
+    const realSecond = safeRealpath(exportSecond);
+    const resolvedFirst = path.resolve(exportFirst);
+    const resolvedSecond = path.resolve(exportSecond);
+    const grantsOnDisk = JSON.parse(fs.readFileSync(daemonB.getHostFsWriteGrantsPath(), 'utf8'));
+    assert.deepEqual(grantsOnDisk['agy-daddy.chat-nav'], [resolvedSecond]);
+
+    const activeChatNav = daemonB.activePlugins.get('agy-daddy.chat-nav');
+    const reloadedWritePaths = activeChatNav?.workerHandle?.isolationMeta?.fsWritePaths || [];
+    assert.equal(reloadedWritePaths.includes(resolvedSecond), true);
+    assert.equal(reloadedWritePaths.includes(realSecond), true);
+    assert.equal(reloadedWritePaths.includes(resolvedFirst), false);
+    assert.equal(reloadedWritePaths.includes(realFirst), false);
+
+    // Writing to the newly approved directory succeeds
+    const secondOkCall = await daemonB.bus.callService('chat-nav-node', 'exportConversation', [{
+      title: 'Regression 10 Second Allowed',
+      format: 'md',
+      saveBehavior: 'direct',
+      domMessages: [{ role: 'user', content: 'second dir allowed' }],
+      outputDir: exportSecond
+    }]);
+    assert.equal(secondOkCall.ok, true);
+    assert.equal(secondOkCall.value?.ok, true);
+    assert.equal(secondOkCall.value?.saveError, undefined);
+    assert.equal(fs.readdirSync(exportSecond).filter((f) => f.endsWith('.md')).length, 1);
+
+    // Writing to the old directory is now revoked and fails with ERR_ACCESS_DENIED
+    await assert.rejects(
+      () => daemonB.bus.callService('chat-nav-node', 'exportConversation', [{
+        title: 'Regression 10 First Revoked',
+        format: 'md',
+        saveBehavior: 'direct',
+        domMessages: [{ role: 'user', content: 'old dir revoked' }],
+        outputDir: exportFirst
+      }]),
+      /Access to this API has been restricted|Use --allow-fs-write|ERR_ACCESS_DENIED/i
+    );
+    assert.equal(fs.readdirSync(exportFirst).filter((f) => f.endsWith('.md')).length, 1);
+  } finally {
+    if (prevExportEnv === undefined) {
+      delete process.env.AGY_DADDY_EXPORT_DIR;
+    } else {
+      process.env.AGY_DADDY_EXPORT_DIR = prevExportEnv;
+    }
+    await daemonB.stop().catch(() => {});
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

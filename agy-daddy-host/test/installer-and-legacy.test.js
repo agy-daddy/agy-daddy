@@ -312,19 +312,36 @@ test('Regression #106: 安装器所有 git 路径在 core.autocrlf=true 下保�
     const viaClone = await installPlugin(`git:${originUrl}#main`, baseOpts('clone'));
     assertLfInstall(viaClone, 'clone');
 
-    // 2. SHA ref: clone fails -> init / remote add / fetch / checkout FETCH_HEAD
+    // 2. SHA ref: checkoutGitShaRef -> init / config core.autocrlf=false + core.eol=lf / fetch / checkout (never calls clone)
     const calls = [];
     const viaSha = await installPlugin(`git:${originUrl}#${sha}`, {
       ...baseOpts('sha'),
       gitRunner: (args, cwd) => {
         calls.push(args);
-        if (args.includes('clone')) throw new Error('simulated clone failure');
+        if (args.includes('clone')) throw new Error('SHA ref must not call git clone');
         return realGit(args, cwd);
       }
     });
-    assert.ok(calls.some((a) => a.includes('init')), 'SHA fallback must go through git init');
+    assert.ok(calls.some((a) => a.includes('init')), 'SHA checkout must go through git init');
     assert.equal(viaSha.plugin.commitSha, sha);
-    assertLfInstall(viaSha, 'sha-fallback');
+    assertLfInstall(viaSha, 'sha-full');
+
+    // 2b. 短 SHA ref 在 core.autocrlf=true 下触发回退全量 fetch 也保持 LF
+    const shortShaCalls = [];
+    const viaShortSha = await installPlugin(`git:${originUrl}#${sha.slice(0, 7)}`, {
+      ...baseOpts('sha-short'),
+      gitRunner: (args, cwd) => {
+        shortShaCalls.push(args);
+        if (args.includes('clone')) throw new Error('SHA ref must not call git clone');
+        if (args.includes('fetch') && args.includes('--depth')) {
+          throw new Error('simulated shallow SHA fetch rejection');
+        }
+        return realGit(args, cwd);
+      }
+    });
+    assert.ok(shortShaCalls.some((a) => a.includes('--tags')), 'short SHA fallback must fetch tags/history');
+    assert.equal(viaShortSha.plugin.commitSha, sha);
+    assertLfInstall(viaShortSha, 'sha-short');
 
     // 3. registry entry with missing branch -> clone without --branch
     const viaRegistry = await installPlugin('third.eoldemo', {
@@ -335,6 +352,67 @@ test('Regression #106: 安装器所有 git 路径在 core.autocrlf=true 下保�
       }
     });
     assertLfInstall(viaRegistry, 'registry-fallback');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Regression: git SHA ref 安装检出指定提交而非默认分支 HEAD（完整/短 SHA，不存在的 SHA 拒绝）', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-inst-sha-'));
+  const originDir = path.join(tmp, 'origin');
+  const manifestObj = {
+    schemaVersion: 1,
+    id: 'third.shapin',
+    publisher: 'third',
+    version: '1.0.0',
+    displayName: 'SHA Pin Demo',
+    engines: { agyDaddy: '^1.0.0' },
+    main: './index.js',
+    permissions: ['bridge:route']
+  };
+  const commitVersion = (version) => {
+    fs.writeFileSync(path.join(originDir, 'agy-plugin.json'), JSON.stringify({ ...manifestObj, version }, null, 2));
+    fs.writeFileSync(path.join(originDir, 'index.js'), `module.exports={v:${JSON.stringify(version)},activate(){}};`);
+    execFileSync('git', ['add', '.'], { cwd: originDir });
+    execFileSync('git', ['commit', '-m', `v${version}`], { cwd: originDir });
+    return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: originDir, encoding: 'utf8' }).trim();
+  };
+  const opts = (name) => ({
+    stateDir: path.join(tmp, name, 'state'),
+    pluginsDir: path.join(tmp, name, 'plugins'),
+    trustLevel: 'T2',
+    grantedPermissions: ['bridge:route']
+  });
+
+  try {
+    fs.mkdirSync(originDir, { recursive: true });
+    execFileSync('git', ['init', '-b', 'main'], { cwd: originDir });
+    execFileSync('git', ['config', 'user.email', 'test@agy-daddy.local'], { cwd: originDir });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: originDir });
+    const shaV1 = commitVersion('1.0.0');
+    const shaV2 = commitVersion('2.0.0');
+    const shaV3 = commitVersion('3.0.0');
+    const originUrl = `file://${originDir}`;
+
+    const full = await installPlugin(`git:${originUrl}#${shaV1}`, opts('full'));
+    assert.equal(full.plugin.commitSha, shaV1);
+    assert.equal(full.plugin.version, '1.0.0');
+    assert.match(fs.readFileSync(path.join(full.plugin.installPath, 'index.js'), 'utf8'), /"1\.0\.0"/);
+
+    const short = await installPlugin(`git:${originUrl}#${shaV2.slice(0, 7)}`, opts('short'));
+    assert.equal(short.plugin.commitSha, shaV2);
+    assert.equal(short.plugin.version, '2.0.0');
+
+    const upper = await installPlugin(`git:${originUrl}#${shaV1.toUpperCase()}`, opts('upper'));
+    assert.equal(upper.plugin.commitSha, shaV1);
+    assert.equal(upper.plugin.version, '1.0.0');
+
+    const head = await installPlugin(`git:${originUrl}#main`, opts('branch'));
+    assert.equal(head.plugin.commitSha, shaV3);
+    assert.equal(head.plugin.version, '3.0.0');
+
+    await assert.rejects(() => installPlugin(`git:${originUrl}#${'deadbeef'.repeat(5)}`, opts('missing')));
+    assert.equal(listInstalledPlugins({ stateDir: path.join(tmp, 'missing', 'state') }).length, 0);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

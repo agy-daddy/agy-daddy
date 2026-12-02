@@ -47,6 +47,12 @@
     ],
     "surfaces": []
   },
+  "consumes": {
+    "context": {
+      "version": "^1.0.0",
+      "optional": true
+    }
+  },
   "permissions": [
     "dom:read",
     "dom:write",
@@ -68,6 +74,17 @@
       {
         "id": "customizations-popover",
         "anchorId": "customizations-center"
+      }
+    ],
+    "settingsPage.injections": [
+      {
+        "id": "project-customizations-entry",
+        "page": "project",
+        "title": {
+          "zh-CN": "增强自定义选项视图",
+          "en": "Enhanced Customizations View"
+        },
+        "order": 20
       }
     ],
     "settings": {

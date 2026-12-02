@@ -18,13 +18,16 @@ const {
   revealCustomizationPath,
   listMcpConfigBackups,
   rollbackMcpConfig,
-  applyMcpPolicy
+  applyMcpPolicy,
+  McpToolCallLedger
 } = require('./core');
 
 const PLUGIN_ID = 'agy-daddy.customizations';
 
 let disposers = [];
 let activeHost = null;
+let activeMcpCallLedger = null;
+let lastPublishedPayload = null;
 
 function isPlainObj(val) {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
@@ -75,10 +78,21 @@ async function resolveOptionsWithWorkspace(host, body = {}) {
   return opts;
 }
 
+function buildMcpCallStatsForPayload(payload) {
+  if (!activeMcpCallLedger) {
+    return { totalCalls: 0, uniqueTools: 0, updatedAt: 0, topTools: [] };
+  }
+  const mcpItems = Array.isArray(payload?.items)
+    ? payload.items.filter((it) => it && it.kind === 'mcp')
+    : [];
+  return activeMcpCallLedger.getSummary({ knownMcpItems: mcpItems, limit: 5 });
+}
+
 function publishSummaryState(host, payload) {
   if (!host?.state?.set || !payload) return;
   const mainBudget = payload.budgets?.customizations || { limit: DEFAULT_TOKEN_BUDGET, used: 0, warnThreshold: 16000, excludedCount: 0 };
   const rulesBudget = payload.budgets?.rules || { limit: DEFAULT_TOKEN_BUDGET, used: 0, warnThreshold: 16000, excludedCount: 0 };
+  const mcpCallStats = payload.mcpCallStats || buildMcpCallStatsForPayload(payload);
   const summary = {
     scannedAt: payload.scannedAt,
     workspacePath: payload.workspacePath || '',
@@ -87,11 +101,31 @@ function publishSummaryState(host, payload) {
     budgets: {
       customizations: mainBudget,
       rules: rulesBudget
-    }
+    },
+    mcpCallStats
   };
   try {
     host.state.set('state:customizations.summary@1', summary);
   } catch {}
+}
+
+function publishMcpStatsOnly(host) {
+  if (!host?.state?.set) return;
+  const base = lastPublishedPayload || {
+    scannedAt: new Date().toISOString(),
+    workspacePath: '',
+    workspaceName: '',
+    items: [],
+    budgets: {
+      customizations: { limit: DEFAULT_TOKEN_BUDGET, used: 0, warnThreshold: 16000, excludedCount: 0 },
+      rules: { limit: DEFAULT_TOKEN_BUDGET, used: 0, warnThreshold: 16000, excludedCount: 0 }
+    }
+  };
+  const nextStats = buildMcpCallStatsForPayload(base);
+  if (lastPublishedPayload) {
+    lastPublishedPayload = { ...lastPublishedPayload, mcpCallStats: nextStats };
+  }
+  publishSummaryState(host, { ...base, mcpCallStats: nextStats });
 }
 
 function resolveMutationTargetFromBody(body = {}, existingPayload = null) {
@@ -119,6 +153,8 @@ async function scanAndPublish(host, body = {}) {
   const opts = await resolveOptionsWithWorkspace(host, body);
   const rawScan = await scanCustomizations(opts);
   const payload = buildUiPayload(rawScan, opts);
+  payload.mcpCallStats = buildMcpCallStatsForPayload(payload);
+  lastPublishedPayload = payload;
   publishSummaryState(host, payload);
   return { opts, rawScan, payload };
 }
@@ -126,6 +162,16 @@ async function scanAndPublish(host, body = {}) {
 async function activate(host) {
   await deactivate();
   activeHost = host;
+  activeMcpCallLedger = new McpToolCallLedger(host?.storage || null);
+  activeMcpCallLedger.load();
+  disposers.push(() => {
+    if (activeMcpCallLedger) {
+      activeMcpCallLedger.flush();
+      activeMcpCallLedger.clearPendingFlush();
+      activeMcpCallLedger = null;
+    }
+    lastPublishedPayload = null;
+  });
 
   const registerRoute = async (subPath, handler) => {
     if (typeof host?.bridge?.registerRoute !== 'function') return;
@@ -363,6 +409,40 @@ async function activate(host) {
     }
   };
 
+  const handleMcpCallStats = async (body = {}) => {
+    const limit = Number(body?.limit) > 0 ? Number(body.limit) : 5;
+    const mcpItems = Array.isArray(lastPublishedPayload?.items)
+      ? lastPublishedPayload.items.filter((it) => it && it.kind === 'mcp')
+      : [];
+    const stats = activeMcpCallLedger
+      ? activeMcpCallLedger.getSummary({ knownMcpItems: mcpItems, limit })
+      : { totalCalls: 0, uniqueTools: 0, updatedAt: 0, topTools: [] };
+    return { ok: true, mcpCallStats: stats };
+  };
+
+  if (typeof host?.events?.on === 'function') {
+    const unsubMcpCalls = await host.events.on('telemetry:mcp-tool-calls@1', (payload) => {
+      const calls = Array.isArray(payload?.calls) ? payload.calls : [];
+      if (calls.length === 0 || !activeMcpCallLedger) return;
+      const res = activeMcpCallLedger.recordCalls(calls, { deferPersist: true, debounceMs: 1200 });
+      if (res.changed) {
+        publishMcpStatsOnly(host);
+      }
+    });
+    if (typeof unsubMcpCalls === 'function') disposers.push(unsubMcpCalls);
+  }
+
+  // 晚启动回拉：软消费可选 context.getRecentMcpToolCalls(0)
+  if (typeof host?.services?.call === 'function') {
+    try {
+      const bf = await host.services.call('context', 'getRecentMcpToolCalls', [0], { optional: true, timeoutMs: 2000 });
+      if (bf?.ok && Array.isArray(bf.value) && bf.value.length > 0 && activeMcpCallLedger) {
+        const res = activeMcpCallLedger.recordCalls(bf.value, { deferPersist: true, debounceMs: 1200 });
+        if (res.changed) publishMcpStatsOnly(host);
+      }
+    } catch {}
+  }
+
   await registerRoute('/scan', handleScan);
   await registerRoute('/toggle', handleToggle);
   await registerRoute('/batch-toggle', handleBatchToggle);
@@ -377,6 +457,7 @@ async function activate(host) {
   await registerRoute('/mcp/save', handleMcpSave);
   await registerRoute('/mcp/rollback', handleMcpRollback);
   await registerRoute('/mcp/backups', handleMcpBackups);
+  await registerRoute('/mcp/call-stats', handleMcpCallStats);
   await registerRoute('/read-content', handleReadContent);
   await registerRoute('/reveal', handleReveal);
   await registerRoute('/market/catalog', handleMarketCatalog);
@@ -396,6 +477,7 @@ async function activate(host) {
       applyMcpPolicy: (body) => handleMcpPolicy(body),
       rollbackMcpConfig: (body) => handleMcpRollback(body),
       listMcpBackups: (body) => handleMcpBackups(body),
+      getMcpCallStats: (body) => handleMcpCallStats(body),
       marketCatalog: (body) => handleMarketCatalog(body)
     }, { version: '1.0.0', realm: 'node' });
     if (typeof unprovide === 'function') disposers.push(unprovide);

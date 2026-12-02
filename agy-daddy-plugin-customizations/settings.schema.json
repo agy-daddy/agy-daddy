@@ -85,8 +85,8 @@
         "en": "Show topbar quick capsule"
       },
       "description": {
-        "zh-CN": "在顶栏显示自定义项 20K 预算快捷胶囊与浮窗（含 MCP 快捷切换与一键打开增强中心）",
-        "en": "Display a compact topbar capsule with 20K token budget status and quick MCP strategy popover"
+        "zh-CN": "在顶栏显示自定义项 20K 预算快捷胶囊与浮窗（含预算、资产分布与 MCP 统计概览及一键打开增强中心）",
+        "en": "Display a compact topbar capsule with 20K token budget status, asset & MCP stats popover, and quick open"
       }
     },
     {

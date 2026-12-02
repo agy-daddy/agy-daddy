@@ -1056,6 +1056,7 @@ function aggregateWorktreeProjects({
     let archived = Boolean(primary.archived);
     let archivedAt = primary.archivedAt || null;
     let previousGroupId = primary.previousGroupId || null;
+    let aggSource = primary.source || 'local';
     let nativeProjectId = primary.nativeProjectId || (isNativeProjectUuid(primary.id) ? primary.id : null);
     let totalSessions = 0;
     let latestMod = primary.lastModifiedTime || null;
@@ -1077,6 +1078,9 @@ function aggregateWorktreeProjects({
         archived = true;
         archivedAt = mp.archivedAt || archivedAt;
         previousGroupId = mp.previousGroupId || previousGroupId;
+      }
+      if (aggSource === 'cli-trusted' && mp.source && mp.source !== 'cli-trusted') {
+        aggSource = mp.source;
       }
       totalSessions += Number(mp.sessionCount || 0);
       if (mp.lastModifiedTime && (!latestMod || Date.parse(mp.lastModifiedTime) > Date.parse(latestMod))) {
@@ -1127,6 +1131,7 @@ function aggregateWorktreeProjects({
       groupId,
       pinned,
       archived,
+      source: aggSource,
       ...(archived ? { archivedAt, previousGroupId } : {}),
       ...(icon ? { icon } : {}),
       ...(nativeProjectId ? { nativeProjectId } : {}),
@@ -1644,7 +1649,7 @@ function createSessionOrgCore(options = {}) {
     return out;
   }
 
-  function togglePin({ type, id, pinned, workspaceUri, rootPath, projectName } = {}) {
+  function togglePin({ type, id, pinned, workspaceUri, rootPath, projectName, source } = {}) {
     const cleanType = String(type || '').trim().toLowerCase();
     const cleanId = String(id || '').trim();
     const bucketMap = {
@@ -1673,6 +1678,7 @@ function createSessionOrgCore(options = {}) {
 
       let resolvedId = cleanId;
       if (bucketKey === 'projects') {
+        const explicitSource = typeof source === 'string' && source.trim() ? source.trim() : '';
         let proj = findPersistedProject(org, { id: cleanId, rootPath, workspaceUri });
         if (!proj && (rootPath || workspaceUri)) {
           proj = materializeProjectInOrg(org, {
@@ -1681,7 +1687,7 @@ function createSessionOrgCore(options = {}) {
             workspaceUri,
             name: projectName,
             syncedFromApp: cleanId.startsWith('app:'),
-            source: cleanId.startsWith('app:') ? 'app' : (cleanId.startsWith('implicit:') ? 'implicit' : 'local')
+            source: explicitSource || (cleanId.startsWith('app:') ? 'app' : (cleanId.startsWith('implicit:') ? 'implicit' : 'local'))
           });
         }
         if (proj) {
@@ -1829,6 +1835,7 @@ function createSessionOrgCore(options = {}) {
         const sessionId = body.sessionId ? String(body.sessionId).trim() : '';
         const workspaceUri = body.workspaceUri ? String(body.workspaceUri).trim() : '';
         const rootPath = body.rootPath ? String(body.rootPath).trim() : '';
+        const explicitSource = typeof body.source === 'string' && body.source.trim() ? body.source.trim() : '';
         if (!projectId && !sessionId && !workspaceUri && !rootPath) {
           return { abort: true, result: { ok: false, statusCode: 400, error: 'MISSING_ASSIGN_TARGET' } };
         }
@@ -1838,7 +1845,12 @@ function createSessionOrgCore(options = {}) {
         if (projectId || rootPath || workspaceUri) {
           let proj = findPersistedProject(org, { id: projectId, rootPath, workspaceUri });
           if (!proj && (rootPath || workspaceUri)) {
-            proj = materializeProjectInOrg(org, { id: projectId, rootPath, workspaceUri });
+            proj = materializeProjectInOrg(org, {
+              id: projectId,
+              rootPath,
+              workspaceUri,
+              ...(explicitSource ? { source: explicitSource } : {})
+            });
           }
           if (proj) projectId = proj.id;
         }
@@ -2002,6 +2014,41 @@ function createSessionOrgCore(options = {}) {
           workspaceUri: rawUri
         });
         if (existing) {
+          if (existing.source === 'cli-trusted') {
+            const promotedSource = typeof body.source === 'string' && body.source.trim() ? body.source.trim() : 'local';
+            existing.source = promotedSource;
+            if (nextName) existing.name = nextName;
+            if (iconCheck.value) existing.icon = iconCheck.value;
+            if (requestedGroupId !== undefined) {
+              existing.groupId = requestedGroupId;
+              if (requestedGroupId) org.projectGroupMap[existing.id] = requestedGroupId;
+              else delete org.projectGroupMap[existing.id];
+            }
+            existing.updatedAt = new Date().toISOString();
+            if (isPlainObject(org.archivedProjects)) {
+              delete org.archivedProjects[existing.id];
+              for (const al of (existing.aliases || [])) {
+                delete org.archivedProjects[al];
+              }
+            }
+            const containerKey = existing.groupId || '__ungrouped__';
+            if (!org.projectOrder[containerKey]) {
+              org.projectOrder[containerKey] = { pinned: [], normal: [] };
+            }
+            org.projectOrder[containerKey].normal = [
+              existing.id,
+              ...removeFromOrderArray(org.projectOrder[containerKey].normal, existing.id)
+            ];
+            return {
+              buildResult: (saved) => ({
+                ok: true,
+                action: 'create',
+                project: { ...existing },
+                projects: saved.projects,
+                revision: saved.revision
+              })
+            };
+          }
           return {
             abort: true,
             result: {
@@ -2072,6 +2119,7 @@ function createSessionOrgCore(options = {}) {
         if (hasExplicitGroup && requestedGroupId && !org.groups.some((g) => g.id === requestedGroupId)) {
           return { abort: true, result: { ok: false, statusCode: 404, error: 'GROUP_NOT_FOUND' } };
         }
+        const explicitSource = typeof body.source === 'string' && body.source.trim() ? body.source.trim() : '';
         let targetProj = findPersistedProject(org, {
           id: cleanId,
           rootPath: rawRoot,
@@ -2081,7 +2129,8 @@ function createSessionOrgCore(options = {}) {
           targetProj = materializeProjectInOrg(org, {
             id: cleanId,
             rootPath: rawRoot,
-            workspaceUri: rawUri
+            workspaceUri: rawUri,
+            ...(explicitSource ? { source: explicitSource } : {})
           });
         }
         if (!targetProj) {
@@ -2275,6 +2324,7 @@ function createSessionOrgCore(options = {}) {
         return { abort: true, result: { ok: false, statusCode: 404, error: 'GROUP_NOT_FOUND' } };
       }
 
+      const explicitSource = typeof body.source === 'string' && body.source.trim() ? body.source.trim() : '';
       let targetProj = findPersistedProject(org, {
         id: cleanId,
         rootPath: rawRoot,
@@ -2285,7 +2335,8 @@ function createSessionOrgCore(options = {}) {
           id: cleanId,
           rootPath: rawRoot,
           workspaceUri: rawUri,
-          ...(hasName ? { name: nextName } : {})
+          ...(hasName ? { name: nextName } : {}),
+          ...(explicitSource ? { source: explicitSource } : {})
         });
       }
       if (!targetProj) {
@@ -2629,13 +2680,14 @@ function createSessionOrgCore(options = {}) {
           }
           const rawPid = String(movedProject.projectId || '').trim();
           const wsUri = movedProject.workspaceUri ? String(movedProject.workspaceUri).trim() : '';
+          const explicitSource = typeof movedProject.source === 'string' && movedProject.source.trim() ? movedProject.source.trim() : '';
           let proj = findPersistedProject(org, { id: rawPid, workspaceUri: wsUri });
           if (!proj && wsUri) {
             proj = materializeProjectInOrg(org, {
               id: rawPid,
               workspaceUri: wsUri,
               syncedFromApp: rawPid.startsWith('app:'),
-              source: rawPid.startsWith('app:') ? 'app' : (rawPid.startsWith('implicit:') ? 'implicit' : 'local')
+              source: explicitSource || (rawPid.startsWith('app:') ? 'app' : (rawPid.startsWith('implicit:') ? 'implicit' : 'local'))
             });
           }
           movedCanonicalId = proj ? proj.id : rawPid;
@@ -3000,6 +3052,8 @@ function createSessionOrgCore(options = {}) {
     includeSubagents = false,
     includeArchived = false,
     includeCliSessions = false,
+    includeCliTrustedProjects = false,
+    cliTrustedRoots = [],
     limit = DEFAULT_SESSION_LIMIT
   } = {}) {
     const reconciled = reconcileSessionsLifecycle(rpcSessions);
@@ -3069,6 +3123,22 @@ function createSessionOrgCore(options = {}) {
     const projectsById = new Map();
     const projectByPathKey = new Map();
     const projectIdByAlias = new Map();
+    const deferredCliProjectsById = new Map();
+    const deferredCliProjectByPathKey = new Map();
+    const deferredCliProjectIdByAlias = new Map();
+
+    const activateProjectEntry = (entry) => {
+      if (!entry || projectsById.has(entry.id)) return;
+      projectsById.set(entry.id, entry);
+      if (entry.rootPath) {
+        for (const k of getPathLookupKeys(entry.rootPath)) {
+          if (!projectByPathKey.has(k)) projectByPathKey.set(k, entry);
+        }
+      }
+      for (const alias of (entry.aliases || [])) {
+        if (!projectIdByAlias.has(alias)) projectIdByAlias.set(alias, entry.id);
+      }
+    };
 
     for (const pp of (persisted.projects || [])) {
       const normPath = normalizeUriToPath(pp.rootPath || pp.uri);
@@ -3096,18 +3166,22 @@ function createSessionOrgCore(options = {}) {
         sessionCount: 0,
         lastModifiedTime: null
       };
-      projectsById.set(pp.id, entry);
-      if (normPath) {
-        for (const k of getPathLookupKeys(normPath)) {
-          if (!projectByPathKey.has(k)) projectByPathKey.set(k, entry);
+      if (entry.source === 'cli-trusted' && !includeCliTrustedProjects) {
+        deferredCliProjectsById.set(pp.id, entry);
+        if (normPath) {
+          for (const k of getPathLookupKeys(normPath)) {
+            if (!deferredCliProjectByPathKey.has(k)) deferredCliProjectByPathKey.set(k, entry);
+          }
         }
-      }
-      for (const alias of entry.aliases) {
-        if (!projectIdByAlias.has(alias)) projectIdByAlias.set(alias, pp.id);
+        for (const alias of entry.aliases) {
+          if (!deferredCliProjectIdByAlias.has(alias)) deferredCliProjectIdByAlias.set(alias, pp.id);
+        }
+      } else {
+        activateProjectEntry(entry);
       }
     }
 
-    function registerProject({ id, uri, fsPath, name, branchName = null, lastModifiedTime = null, groupId = null, allowTemp = false }) {
+    function registerProject({ id, uri, fsPath, name, branchName = null, lastModifiedTime = null, groupId = null, allowTemp = false, source = null }) {
       if (!allowTemp && (((fsPath || uri) && isTempBridgeWorkspace(fsPath || uri)) || (name && isTempBridgeWorkspace(name)))) {
         return null;
       }
@@ -3121,7 +3195,14 @@ function createSessionOrgCore(options = {}) {
 
       if (normPath) {
         for (const k of getPathLookupKeys(normPath)) {
-          const pathHit = projectByPathKey.get(k);
+          let pathHit = projectByPathKey.get(k);
+          if (!pathHit) {
+            const deferredHit = deferredCliProjectByPathKey.get(k);
+            if (deferredHit) {
+              activateProjectEntry(deferredHit);
+              pathHit = deferredHit;
+            }
+          }
           if (pathHit) {
             if (!pathHit.uri && normUri) pathHit.uri = normUri;
             if (!pathHit.branchName && branchName) pathHit.branchName = branchName;
@@ -3143,6 +3224,11 @@ function createSessionOrgCore(options = {}) {
       let resolvedId = !isGenericDbProjectId(id) ? String(id).trim() : '';
       if (resolvedId && projectIdByAlias.has(resolvedId)) {
         resolvedId = projectIdByAlias.get(resolvedId);
+      } else if (resolvedId && deferredCliProjectIdByAlias.has(resolvedId)) {
+        resolvedId = deferredCliProjectIdByAlias.get(resolvedId);
+      }
+      if (resolvedId && !projectsById.has(resolvedId) && deferredCliProjectsById.has(resolvedId)) {
+        activateProjectEntry(deferredCliProjectsById.get(resolvedId));
       }
       if (resolvedId && projectsById.has(resolvedId)) {
         const hit = projectsById.get(resolvedId);
@@ -3181,6 +3267,7 @@ function createSessionOrgCore(options = {}) {
         pinned: isArchived ? false : pinnedProjects.has(resolvedId),
         archived: isArchived,
         ...(isArchived ? { archivedAt: archEntry.archivedAt, previousGroupId: archEntry.previousGroupId || null } : {}),
+        source: typeof source === 'string' && source.trim() ? source.trim() : 'local',
         branchName: branchName || null,
         sessionCount: 0,
         lastModifiedTime: lastModifiedTime || null
@@ -3230,6 +3317,15 @@ function createSessionOrgCore(options = {}) {
       const normPath = normalizeUriToPath(root);
       if (normPath) {
         registerProject({ fsPath: normPath, uri: pathToFileUri(normPath) });
+      }
+    }
+
+    if (includeCliTrustedProjects && Array.isArray(cliTrustedRoots)) {
+      for (const cliRoot of cliTrustedRoots) {
+        const normPath = normalizeUriToPath(cliRoot);
+        if (normPath) {
+          registerProject({ fsPath: normPath, uri: pathToFileUri(normPath), source: 'cli-trusted' });
+        }
       }
     }
 

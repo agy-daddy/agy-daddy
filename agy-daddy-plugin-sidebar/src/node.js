@@ -1531,7 +1531,7 @@ async function activate(host) {
     }
   }
 
-  function collectAllowedRoots(persistedOrg, rpcSessions = [], extraRoots = null) {
+  function collectAllowedRoots(persistedOrg, rpcSessions = []) {
     const seeds = [];
     const seen = new Set();
     const pushSeed = (raw) => {
@@ -1545,6 +1545,7 @@ async function activate(host) {
 
     if (persistedOrg?.defaultSessionPath) pushSeed(persistedOrg.defaultSessionPath);
     for (const proj of (persistedOrg?.projects || [])) {
+      if (proj?.source === 'cli-trusted') continue;
       pushSeed(proj.rootPath || proj.uri);
     }
     for (const s of (Array.isArray(rpcSessions) ? rpcSessions : [])) {
@@ -1555,13 +1556,28 @@ async function activate(host) {
         }
       }
     }
-    const cliRoots = Array.isArray(extraRoots)
-      ? extraRoots
-      : (host?.settings?.get?.()?.includeCliTrustedProjects ? readCliTrustedProjects({ workspaceOrg }) : []);
-    for (const cliRoot of cliRoots) {
-      pushSeed(cliRoot);
-    }
     return worktreeDiscovery.getAuthorizedWorktreeRoots(seeds);
+  }
+
+  function inferProjectSource(candidate = {}) {
+    if (!isPlainObject(candidate)) return '';
+    if (typeof candidate.source === 'string' && candidate.source.trim()) {
+      return candidate.source.trim();
+    }
+    const cleanId = String(candidate.id || candidate.projectId || '').trim();
+    const rawPath = String(candidate.rootPath || candidate.path || candidate.workspaceUri || '').trim();
+    const normKey = rawPath ? workspaceOrg.canonicalKey(workspaceOrg.canonicalizePath(rawPath) || workspaceOrg.normalizeLocalPath(rawPath)) : '';
+    const match = latestEnrichedProjects.find((p) => {
+      if (cleanId && (p.id === cleanId || (Array.isArray(p.aliases) && p.aliases.includes(cleanId)))) {
+        return true;
+      }
+      if (normKey && (p.rootPath || p.path || p.uri)) {
+        const pKey = workspaceOrg.canonicalKey(workspaceOrg.canonicalizePath(p.rootPath || p.path || p.uri) || workspaceOrg.normalizeLocalPath(p.rootPath || p.path || p.uri));
+        return Boolean(pKey && pKey === normKey);
+      }
+      return false;
+    });
+    return match?.source === 'cli-trusted' ? 'cli-trusted' : '';
   }
 
   async function getPcWebUrl() {
@@ -1670,13 +1686,15 @@ async function activate(host) {
       }
     }
 
-    const allowedRoots = collectAllowedRoots(persisted, rpcRes.sessions, cliTrustedRoots);
+    const allowedRoots = collectAllowedRoots(persisted, rpcRes.sessions);
     lastBootstrapIncludeCliTrustedProjects = includeCliTrustedProjects;
     let enriched = sessionOrgCore.enrichSessionsAndOrg({
       rpcSessions: rpcRes.sessions,
       allowedRoots,
       includeArchived,
       includeCliSessions,
+      includeCliTrustedProjects,
+      cliTrustedRoots,
       limit: 500
     });
 
@@ -1711,6 +1729,8 @@ async function activate(host) {
           allowedRoots,
           includeArchived,
           includeCliSessions,
+          includeCliTrustedProjects,
+          cliTrustedRoots,
           limit: 500
         });
       }
@@ -2253,6 +2273,12 @@ async function activate(host) {
         annotations: { pinned: Boolean(body.pinned) }
       }).catch(() => null);
     }
+    if (isPlainObject(body) && String(body.type || '').trim().toLowerCase().startsWith('project')) {
+      const inferredSource = inferProjectSource(body);
+      if (inferredSource) {
+        return sessionOrgCore.togglePin({ ...body, source: inferredSource });
+      }
+    }
     return sessionOrgCore.togglePin(body);
   }
 
@@ -2588,7 +2614,8 @@ async function activate(host) {
     }
     const action = String(body.action || 'update').trim().toLowerCase();
     if (action !== 'create') {
-      return sessionOrgCore.mutateProject(body);
+      const inferredSource = inferProjectSource(body);
+      return sessionOrgCore.mutateProject(inferredSource ? { ...body, source: inferredSource } : body);
     }
 
     const rawRoot = typeof body.rootPath === 'string' ? body.rootPath.trim() : '';
@@ -2831,7 +2858,13 @@ async function activate(host) {
   // Register §6.2 Bridge routes
   if (host?.bridge?.registerRoute) {
     disposers.push(host.bridge.registerRoute('/bootstrap', (body) => buildBootstrapPayload(body)));
-    disposers.push(host.bridge.registerRoute('/org/group', (body) => sessionOrgCore.mutateGroup(body)));
+    disposers.push(host.bridge.registerRoute('/org/group', (body) => {
+      if (isPlainObject(body) && String(body.action || '').trim().toLowerCase() === 'assign') {
+        const inferredSource = inferProjectSource(body);
+        if (inferredSource) return sessionOrgCore.mutateGroup({ ...body, source: inferredSource });
+      }
+      return sessionOrgCore.mutateGroup(body);
+    }));
     disposers.push(host.bridge.registerRoute('/org/project', (body) => handleProjectMutate(body)));
     disposers.push(host.bridge.registerRoute('/org/auto-archive/run', (body) => runAutoArchiveSweep(isPlainObject(body) ? body : {})));
     disposers.push(host.bridge.registerRoute('/project/remote/preflight', (body) => remoteProvisioner.preflight(body || {})));
@@ -2848,6 +2881,12 @@ async function activate(host) {
       const payload = isPlainObject(body) ? { ...body } : {};
       if (payload.targetType === 'session' && payload.containerId !== '__pinned__' && !payload.sessionContainers) {
         payload.sessionContainers = buildSessionContainersMap(payload.orderedIds || [], payload.containerId || '');
+      }
+      if (isPlainObject(payload.movedProject)) {
+        const inferredSource = inferProjectSource(payload.movedProject);
+        if (inferredSource) {
+          payload.movedProject = { ...payload.movedProject, source: inferredSource };
+        }
       }
       return sessionOrgCore.reorderOrg(payload);
     }));

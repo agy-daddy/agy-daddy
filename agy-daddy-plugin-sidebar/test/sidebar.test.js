@@ -6141,3 +6141,178 @@ test('includeCliTrustedProjects 开关：默认关闭，开启后去重纳入 CL
     fs.rmSync(tempRepos, { recursive: true, force: true });
   }
 });
+
+test('includeCliTrustedProjects regressions: out-of-order bootstrap rejection, pinned CLI hide/restore, and worktree write isolation', async () => {
+  const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-cli-trusted-reg-'));
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  const prevCliSettingsPath = process.env.AGY_DADDY_CLI_SETTINGS_PATH;
+  let harness = null;
+
+  try {
+    const { mainRepo } = initGitRepoWithWorktree(tempRepos);
+    const manualDir = path.join(tempRepos, 'manual-project-dir');
+    const cliParentDir = path.join(tempRepos, 'cli-trusted-parent');
+    const cliOnlyDir = path.join(cliParentDir, 'cli-only-nested-repo');
+    const cliOutsideTarget = path.join(cliParentDir, 'sub-target', 'wt-blocked');
+    fs.mkdirSync(manualDir, { recursive: true });
+    fs.mkdirSync(cliOnlyDir, { recursive: true });
+    fs.mkdirSync(cliOutsideTarget, { recursive: true });
+
+    const manualReal = realPath(manualDir);
+    const cliParentReal = realPath(cliParentDir);
+    const cliOnlyReal = realPath(cliOnlyDir);
+    const cliOutsideReal = realPath(cliOutsideTarget);
+
+    const cliSettingsFile = path.join(tempRepos, 'cli-settings.json');
+    fs.writeFileSync(cliSettingsFile, JSON.stringify({
+      trustedWorkspaces: [cliOnlyReal, cliParentReal]
+    }), 'utf8');
+    process.env.AGY_DADDY_CLI_SETTINGS_PATH = cliSettingsFile;
+
+    const mainUri = url.pathToFileURL(mainRepo).href;
+    const { doc, aside } = seedSidebarDocument([
+      { cascadeId: '55555555-5555-5555-5555-555555555555', title: 'Main Repo Session' }
+    ]);
+
+    harness = createMockHostHarness({
+      document: doc,
+      onRpc: (method) => {
+        if (method === 'GetAllCascadeTrajectories') {
+          return {
+            trajectorySummaries: {
+              '55555555-5555-5555-5555-555555555555': {
+                summary: 'Main Repo Session',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                source: 'CORTEX_TRAJECTORY_SOURCE_CASCADE_CLIENT',
+                stepCount: 2,
+                lastModifiedTime: '2026-12-01T10:00:00Z',
+                workspaces: [{ workspaceFolderAbsoluteUri: mainUri }]
+              }
+            }
+          };
+        }
+        if (method === 'product.v1.ConversationService/ListConversations') {
+          return { conversations: [] };
+        }
+        return { ok: true };
+      }
+    });
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const token = harness.bridge.getPluginToken('agy-daddy.sidebar');
+    const callBridge = async (subPath, payload) => {
+      const resp = await fetch(`http://127.0.0.1:${harness.bridge.port}/plugins/agy-daddy.sidebar${subPath}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-AGY-Plugin-Token': token },
+        body: JSON.stringify(payload)
+      });
+      return resp.json();
+    };
+
+    const sr = (await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'))).shadowRoot;
+    const getProjectRowsByName = (name) =>
+      Array.from(sr.querySelectorAll('[data-node-type="project"]')).filter((el) => el.textContent.includes(name));
+
+    await waitFor(() => getProjectRowsByName('repo-main').length === 1);
+
+    // Create a manual project (source: 'local') to verify it stays visible regardless of CLI toggle
+    const createManualRes = await callBridge('/org/project', {
+      action: 'create',
+      rootPath: manualReal,
+      name: 'Manual Local Project'
+    });
+    assert.equal(createManualRes.ok, true);
+    await waitFor(() => getProjectRowsByName('Manual Local Project').length === 1);
+
+    // 1. Out-of-order /bootstrap response regression: delay ON response so OFF resolves first, then ON resolves late
+    const origBootstrap = harness.bridge.pluginRoutes.get('agy-daddy.sidebar:/bootstrap');
+    let holdNextOnResolve = null;
+    let delayNextOn = true;
+    harness.bridge.pluginRoutes.set('agy-daddy.sidebar:/bootstrap', async (body, ctx) => {
+      if (delayNextOn && body?.includeCliTrustedProjects === true) {
+        delayNextOn = false;
+        const result = await origBootstrap(body, ctx);
+        return await new Promise((resolve) => {
+          holdNextOnResolve = () => resolve(result);
+        });
+      }
+      return origBootstrap(body, ctx);
+    });
+
+    await harness.updatePluginSettings('agy-daddy.sidebar', { includeCliTrustedProjects: true });
+    await waitFor(() => typeof holdNextOnResolve === 'function');
+    await harness.updatePluginSettings('agy-daddy.sidebar', { includeCliTrustedProjects: false });
+    await waitFor(() => getProjectRowsByName('cli-only-nested-repo').length === 0);
+
+    // Deliver the stale ON response after OFF has completed -> must be ignored
+    holdNextOnResolve();
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(
+      getProjectRowsByName('cli-only-nested-repo').length,
+      0,
+      'Stale out-of-order ON bootstrap response must not resurrect CLI project after toggle is OFF'
+    );
+    harness.bridge.pluginRoutes.set('agy-daddy.sidebar:/bootstrap', origBootstrap);
+
+    // 2. Pin CLI-only project -> toggle OFF hides it while manual project stays -> toggle ON preserves pin
+    await harness.updatePluginSettings('agy-daddy.sidebar', { includeCliTrustedProjects: true });
+    const cliProjRow = await waitFor(() => getProjectRowsByName('cli-only-nested-repo')[0] || null);
+    const cliProjId = cliProjRow.getAttribute('data-project-id');
+
+    const pinRes = await callBridge('/org/pin', {
+      type: 'project',
+      id: cliProjId,
+      rootPath: cliOnlyReal,
+      projectName: 'cli-only-nested-repo',
+      pinned: true
+    });
+    assert.equal(pinRes.ok, true);
+    await waitFor(() => sr.querySelector(`[data-node-type="project"][data-project-id="${cliProjId}"][data-pinned="true"]`));
+
+    // Toggle OFF: pinned CLI-only project must disappear from both /bootstrap and DOM, manual project stays visible
+    await harness.updatePluginSettings('agy-daddy.sidebar', { includeCliTrustedProjects: false });
+    await waitFor(() => getProjectRowsByName('cli-only-nested-repo').length === 0);
+    const bootOff = await callBridge('/bootstrap', { includeCliTrustedProjects: false });
+    assert.equal(
+      bootOff.projects.some((p) => p.id === cliProjId || p.rootPath === cliOnlyReal),
+      false,
+      'Pinned CLI-only project must not be returned when includeCliTrustedProjects is false'
+    );
+    assert.equal(getProjectRowsByName('Manual Local Project').length, 1, 'Manual project must stay visible when toggle is false');
+
+    // Toggle ON again: CLI-only project returns with pinned state intact
+    await harness.updatePluginSettings('agy-daddy.sidebar', { includeCliTrustedProjects: true });
+    await waitFor(() => sr.querySelector(`[data-node-type="project"][data-project-id="${cliProjId}"][data-pinned="true"]`));
+
+    // 3. Worktree write authorization isolation: CLI trusted roots must NOT authorize git worktree add/remove
+    const wtAddDenied = await callBridge('/worktree/mutate', {
+      root: mainRepo,
+      action: 'add',
+      branch: 'feat/unauthorized-cli-root',
+      path: cliOutsideReal,
+      createBranch: true
+    });
+    assert.equal(wtAddDenied.ok, false);
+    assert.equal(wtAddDenied.statusCode, 403);
+    assert.equal(wtAddDenied.error, 'PATH_OUTSIDE_WORKSPACE');
+
+    const wtRemoveDenied = await callBridge('/worktree/mutate', {
+      root: mainRepo,
+      action: 'remove',
+      path: cliOutsideReal
+    });
+    assert.equal(wtRemoveDenied.ok, false);
+    assert.equal(wtRemoveDenied.statusCode, 403);
+    assert.equal(wtRemoveDenied.error, 'PATH_OUTSIDE_WORKSPACE');
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (prevCliSettingsPath === undefined) delete process.env.AGY_DADDY_CLI_SETTINGS_PATH;
+    else process.env.AGY_DADDY_CLI_SETTINGS_PATH = prevCliSettingsPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRepos, { recursive: true, force: true });
+  }
+});

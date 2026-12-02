@@ -64,11 +64,24 @@ function isAccessibleDirectory(targetPath, fsImpl = fs) {
     if (!stat || typeof stat.isDirectory !== 'function' || !stat.isDirectory()) {
       return false;
     }
-    const mode = process.platform === 'win32'
-      ? fs.constants.R_OK
-      : (fs.constants.R_OK | fs.constants.X_OK);
-    fsImpl.accessSync(targetPath, mode);
-    return true;
+    if (typeof fsImpl.opendirSync === 'function') {
+      const dir = fsImpl.opendirSync(targetPath);
+      try {
+        if (typeof dir?.readSync === 'function') {
+          dir.readSync();
+        }
+      } finally {
+        if (typeof dir?.closeSync === 'function') {
+          dir.closeSync();
+        }
+      }
+      return true;
+    }
+    if (typeof fsImpl.readdirSync === 'function') {
+      fsImpl.readdirSync(targetPath);
+      return true;
+    }
+    return false;
   } catch {
     return false;
   }

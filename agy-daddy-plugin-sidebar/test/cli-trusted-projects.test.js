@@ -130,7 +130,7 @@ test('readCliTrustedProjects deduplicates symlinks, trailing slashes, and case v
       fsImpl: {
         readFileSync: (p, enc) => fs.readFileSync(p, enc),
         statSync: () => ({ isDirectory: () => true }),
-        accessSync: () => {}
+        opendirSync: () => ({ readSync: () => null, closeSync: () => {} })
       }
     });
     assert.deepEqual(caseRes, [realA]);
@@ -181,6 +181,68 @@ test('readCliTrustedProjects silently skips missing config, invalid JSON, and un
       });
       assert.deepEqual(result, [workspaceOrg.canonicalizePath(openDir)]);
     }
+
+    // Cross-platform ACL / directory-listing denial check (runs on Windows too without relying on accessSync)
+    const aclSettingsFile = path.join(tempRoot, 'acl-settings.json');
+    const deniedDir = path.join(tempRoot, 'acl-denied-dir');
+    fs.mkdirSync(deniedDir, { recursive: true });
+    fs.writeFileSync(aclSettingsFile, JSON.stringify({
+      trustedWorkspaces: [deniedDir, openDir]
+    }), 'utf8');
+    let closedOpenDirCount = 0;
+    const realDenied = workspaceOrg.canonicalizePath(deniedDir);
+    const realOpen = workspaceOrg.canonicalizePath(openDir);
+    const aclResult = readCliTrustedProjects({
+      workspaceOrg,
+      settingsPath: aclSettingsFile,
+      fsImpl: {
+        readFileSync: (p, enc) => fs.readFileSync(p, enc),
+        statSync: (p) => fs.statSync(p),
+        opendirSync: (p) => {
+          const norm = workspaceOrg.canonicalizePath(p);
+          if (norm === realDenied) {
+            const err = new Error('EPERM: operation not permitted, opendir');
+            err.code = 'EPERM';
+            throw err;
+          }
+          return {
+            readSync: () => null,
+            closeSync: () => { closedOpenDirCount += 1; }
+          };
+        }
+      }
+    });
+    assert.deepEqual(aclResult, [realOpen]);
+    assert.equal(closedOpenDirCount, 1, 'Accessible directory handle must be closed after probe');
+
+    // readSync failure (e.g. ACL denies listing after opendir) must still close handle and reject directory
+    let closedDeniedReadCount = 0;
+    const aclReadResult = readCliTrustedProjects({
+      workspaceOrg,
+      settingsPath: aclSettingsFile,
+      fsImpl: {
+        readFileSync: (p, enc) => fs.readFileSync(p, enc),
+        statSync: (p) => fs.statSync(p),
+        opendirSync: (p) => {
+          const norm = workspaceOrg.canonicalizePath(p);
+          return {
+            readSync: () => {
+              if (norm === realDenied) {
+                const err = new Error('EACCES: permission denied, readdir');
+                err.code = 'EACCES';
+                throw err;
+              }
+              return null;
+            },
+            closeSync: () => {
+              if (norm === realDenied) closedDeniedReadCount += 1;
+            }
+          };
+        }
+      }
+    });
+    assert.deepEqual(aclReadResult, [realOpen]);
+    assert.equal(closedDeniedReadCount, 1, 'Denied directory handle must still be closed in finally');
   } finally {
     try {
       fs.chmodSync(lockedDir, 0o755);

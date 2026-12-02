@@ -39,7 +39,15 @@ const DB_CACHE_TTL_MS = 2000;
 const RUNNING_STATUS_RE = /RUNNING|GENERATING/i;
 const SIDE_CHANNEL_TRAJECTORY_TYPE_RE = /SIDE_QUESTION|SIDE_CHANNEL|SIDE_CHAT/i;
 const INTERNAL_SOURCE_RE = /SUBAGENT|INTERNAL|SWARM|SIDE_QUESTION|SIDE_CHANNEL|SIDE_CHAT/i;
+const CLI_SOURCE_RE = /(?:^|_)CLI$/i;
 const SIDE_CHANNEL_TAG_RE = /^(?:side[-_]?chat|side[-_]?question|side[-_]?channel|internal|subagent)$/i;
+
+function isCliSessionSource(source, projectId = '') {
+  const src = String(source || '').trim();
+  if (src && CLI_SOURCE_RE.test(src)) return true;
+  const pid = String(projectId || '').trim().toLowerCase();
+  return pid === 'default-cli-project';
+}
 const LOCK_STALE_MS = 2000;
 const LOCK_RETRY_WAIT_MS = 15;
 const LOCK_TIMEOUT_MS = 500;
@@ -523,7 +531,7 @@ function writeJsonAtomicSync(targetPath, data) {
   fs.renameSync(tmp, targetPath);
 }
 
-function buildOrgBusSummary(org, updatedBy) {
+function buildOrgBusSummary(org, updatedBy, lastMutation = null) {
   const projectGroupMap = isPlainObject(org.projectGroupMap) ? { ...org.projectGroupMap } : {};
   const projects = Array.isArray(org.projects)
     ? org.projects.map((p) => ({
@@ -552,7 +560,8 @@ function buildOrgBusSummary(org, updatedBy) {
     groupOrder: org.groupOrder,
     projectOrder: org.projectOrder,
     sessionOrder: org.sessionOrder,
-    archivedCount: Object.keys(org.archivedSessions || {}).length
+    archivedCount: Object.keys(org.archivedSessions || {}).length,
+    ...(isPlainObject(lastMutation) ? { lastMutation } : {})
   };
 }
 
@@ -879,7 +888,8 @@ function aggregateWorktreeProjects({
   sessions = [],
   persistedOrg = null,
   worktreeDiscovery = null,
-  includeSubagents = false
+  includeSubagents = false,
+  includeCliSessions = false
 } = {}) {
   const org = persistedOrg || createEmptyPersistedOrg();
   const collapsedProjects = org.collapsedNodes?.projects || {};
@@ -975,6 +985,7 @@ function aggregateWorktreeProjects({
     if (!s || typeof s !== 'object') continue;
     if (s.isSideQuestion || s.isInternalGhost) continue;
     if (!includeSubagents && s.isSubagent) continue;
+    if (!includeCliSessions && s.isCli) continue;
     const cid = String(s.cascadeId || s.id || '').trim();
     const binding = cid ? org.sessionWorktreeBindings?.[cid] : null;
     const candidateWsList = [
@@ -1101,6 +1112,12 @@ function aggregateWorktreeProjects({
       };
     });
 
+    const aggCollapsed = Boolean(
+      collapsedProjects[primary.id]
+      || mergedIds.some((mid) => Boolean(collapsedProjects[mid]))
+      || bucket.memberProjects.some((mp) => Array.isArray(mp.aliases) && mp.aliases.some((a) => Boolean(collapsedProjects[a])))
+    );
+
     const aggProj = {
       ...primary,
       name: unifiedName,
@@ -1115,7 +1132,7 @@ function aggregateWorktreeProjects({
       ...(nativeProjectId ? { nativeProjectId } : {}),
       sessionCount: totalSessions,
       ...(latestMod ? { lastModifiedTime: latestMod } : {}),
-      collapsed: Boolean(collapsedProjects[primary.id]),
+      collapsed: aggCollapsed,
       repoRootPath: bucket.repoRootPath,
       isGitRepo: true,
       isMultiWorktree,
@@ -1128,10 +1145,14 @@ function aggregateWorktreeProjects({
 
   for (const proj of ungroupedByProj) {
     const nativeProjectId = proj.nativeProjectId || (isNativeProjectUuid(proj.id) ? proj.id : null);
+    const projCollapsed = Boolean(
+      collapsedProjects[proj.id]
+      || (Array.isArray(proj.aliases) && proj.aliases.some((a) => Boolean(collapsedProjects[a])))
+    );
     aggregatedProjects.push({
       ...proj,
       ...(nativeProjectId ? { nativeProjectId } : {}),
-      collapsed: Boolean(collapsedProjects[proj.id]),
+      collapsed: projCollapsed,
       repoRootPath: proj.rootPath || proj.path || null,
       isGitRepo: false,
       isMultiWorktree: false,
@@ -1178,6 +1199,7 @@ function createSessionOrgCore(options = {}) {
   let memoryOrg = createEmptyPersistedOrg();
   let dbCache = { loadedAt: 0, rows: [] };
   let localLoadedRevision = 0;
+  let lastNotifiedRevision = 0;
   let fsWatcher = null;
   let watchDebounceTimer = null;
   const containerRevisions = new Map();
@@ -1225,9 +1247,11 @@ function createSessionOrgCore(options = {}) {
         memoryOrg = clean;
       }
       localLoadedRevision = clean.revision;
+      lastNotifiedRevision = Math.max(lastNotifiedRevision, clean.revision);
       if (opts.emitChange !== false && onOrgChanged) {
         try {
-          onOrgChanged(clean, buildOrgBusSummary(clean, updatedBy));
+          const lastMutation = outcome && isPlainObject(outcome.lastMutation) ? outcome.lastMutation : null;
+          onOrgChanged(clean, buildOrgBusSummary(clean, updatedBy, lastMutation));
         } catch {
           // Listener failure must not break storage mutation
         }
@@ -1244,10 +1268,12 @@ function createSessionOrgCore(options = {}) {
   }
 
   function syncFromExternalSignal(payload = {}) {
+    const incomingRev = Number(payload?.revision || 0);
+    const incomingMutation = isPlainObject(payload?.lastMutation) ? payload.lastMutation : null;
     if (!orgPath) {
-      const incomingRev = Number(payload?.revision || 0);
-      if (incomingRev > localLoadedRevision) {
-        localLoadedRevision = incomingRev;
+      if (incomingRev > lastNotifiedRevision || incomingMutation) {
+        localLoadedRevision = Math.max(localLoadedRevision, incomingRev);
+        lastNotifiedRevision = Math.max(lastNotifiedRevision, incomingRev);
         if (onExternalOrgChanged) {
           try {
             onExternalOrgChanged(loadPersistedOrg(), payload);
@@ -1257,13 +1283,14 @@ function createSessionOrgCore(options = {}) {
       }
       return false;
     }
-    const prevRev = localLoadedRevision;
+    const prevNotifiedRev = lastNotifiedRevision;
     const disk = loadPersistedOrg();
-    if (disk.revision > prevRev || Number(payload?.revision || 0) > prevRev) {
-      localLoadedRevision = Math.max(prevRev, disk.revision);
+    if (disk.revision > prevNotifiedRev || incomingRev > prevNotifiedRev || incomingMutation) {
+      localLoadedRevision = Math.max(localLoadedRevision, disk.revision, incomingRev);
+      lastNotifiedRevision = Math.max(prevNotifiedRev, disk.revision, incomingRev);
       if (onExternalOrgChanged) {
         try {
-          onExternalOrgChanged(disk, buildOrgBusSummary(disk, disk.updatedBy));
+          onExternalOrgChanged(disk, buildOrgBusSummary(disk, disk.updatedBy, incomingMutation));
         } catch {}
       }
       return true;
@@ -1283,9 +1310,10 @@ function createSessionOrgCore(options = {}) {
         if (watchDebounceTimer) clearTimeout(watchDebounceTimer);
         watchDebounceTimer = setTimeout(() => {
           watchDebounceTimer = null;
-          const prevRev = localLoadedRevision;
+          const prevNotifiedRev = lastNotifiedRevision;
           const disk = loadPersistedOrg();
-          if (disk.revision > prevRev && onExternalOrgChanged) {
+          if (disk.revision > prevNotifiedRev && onExternalOrgChanged) {
+            lastNotifiedRevision = Math.max(prevNotifiedRev, disk.revision);
             try {
               onExternalOrgChanged(disk, buildOrgBusSummary(disk, disk.updatedBy));
             } catch {}
@@ -2125,6 +2153,7 @@ function createSessionOrgCore(options = {}) {
             archived: wantArchived,
             groupId: targetProj.groupId || null,
             project: { ...targetProj, archived: wantArchived },
+            archivedProjects: saved.archivedProjects || {},
             archivedProjectCount: Object.keys(saved.archivedProjects || {}).length,
             revision: saved.revision
           })
@@ -2337,15 +2366,43 @@ function createSessionOrgCore(options = {}) {
       } else {
         const bucket = nodeType === 'project' ? 'projects' : 'worktrees';
         if (!org.collapsedNodes) org.collapsedNodes = { projects: {}, worktrees: {} };
+        if (!org.collapsedNodes[bucket]) org.collapsedNodes[bucket] = {};
         let resolvedId = cleanId;
+        const relatedKeys = new Set([cleanId]);
         if (nodeType === 'project') {
-          const found = findPersistedProject(org, { id: cleanId });
-          if (found) resolvedId = found.id;
+          const rawRoot = typeof body.rootPath === 'string' ? body.rootPath.trim() : '';
+          const rawUri = typeof body.workspaceUri === 'string' ? body.workspaceUri.trim() : '';
+          if (Array.isArray(body.aliasIds)) {
+            for (const aid of body.aliasIds) {
+              const cleanAid = String(aid || '').trim();
+              if (cleanAid) relatedKeys.add(cleanAid);
+            }
+          }
+          const found = findPersistedProject(org, {
+            id: cleanId,
+            rootPath: rawRoot,
+            workspaceUri: rawUri
+          });
+          if (found) {
+            resolvedId = found.id;
+            relatedKeys.add(found.id);
+            if (Array.isArray(found.aliases)) {
+              for (const al of found.aliases) {
+                const cleanAl = String(al || '').trim();
+                if (cleanAl) relatedKeys.add(cleanAl);
+              }
+            }
+          }
         }
         if (collapsed) {
           org.collapsedNodes[bucket][resolvedId] = true;
+          if (nodeType === 'project' && cleanId !== resolvedId) {
+            org.collapsedNodes[bucket][cleanId] = true;
+          }
         } else {
-          delete org.collapsedNodes[bucket][resolvedId];
+          for (const rk of relatedKeys) {
+            delete org.collapsedNodes[bucket][rk];
+          }
         }
       }
 
@@ -2776,6 +2833,11 @@ function createSessionOrgCore(options = {}) {
       }
 
       return {
+        lastMutation: {
+          type: archived ? 'session.archived' : 'session.unarchived',
+          cascadeId: cleanId,
+          archived
+        },
         buildResult: (saved) => ({
           ok: true,
           cascadeId: cleanId,
@@ -2815,6 +2877,11 @@ function createSessionOrgCore(options = {}) {
         };
       }
       return {
+        lastMutation: {
+          type: 'session.deleted',
+          cascadeId: cleanId,
+          mode
+        },
         buildResult: (saved) => ({
           ok: true,
           cascadeId: cleanId,
@@ -2932,6 +2999,7 @@ function createSessionOrgCore(options = {}) {
     allowedRoots = null,
     includeSubagents = false,
     includeArchived = false,
+    includeCliSessions = false,
     limit = DEFAULT_SESSION_LIMIT
   } = {}) {
     const reconciled = reconcileSessionsLifecycle(rpcSessions);
@@ -3133,7 +3201,8 @@ function createSessionOrgCore(options = {}) {
       const dbParent = String(row?.parent_conversation_id || '').trim();
       const dbDepth = Number(row?.nesting_depth) || 0;
       const dbProjectId = String(row?.project_id || '').trim();
-      if (dbSource === 'CORTEX_TRAJECTORY_SOURCE_CLI' || dbAgent || dbParent || dbDepth > 0) {
+      const isDbCli = isCliSessionSource(dbSource, dbProjectId);
+      if ((!includeCliSessions && isDbCli) || dbAgent || dbParent || dbDepth > 0) {
         continue;
       }
       const dbGroup = String(row?.group_id || '').trim();
@@ -3165,8 +3234,54 @@ function createSessionOrgCore(options = {}) {
     }
 
     // Build initial longest-prefix matcher for registered projects + worktrees
+    const baseRpcSessions = Array.isArray(rpcSessions) ? [...rpcSessions] : [];
+    if (includeCliSessions && dbRows.length > 0) {
+      const seenInputIds = new Set(
+        baseRpcSessions
+          .map((item) => (isPlainObject(item) ? String(item.cascadeId || item.id || '').trim() : ''))
+          .filter(Boolean)
+      );
+      for (const row of dbRows) {
+        const cid = String(row?.conversation_id || '').trim();
+        if (!cid || seenInputIds.has(cid) || deletedMap[cid]) continue;
+        const dbSource = String(row?.source || '').trim();
+        const dbProjectId = String(row?.project_id || '').trim();
+        if (!isCliSessionSource(dbSource, dbProjectId)) continue;
+        const dbAgent = String(row?.agent_name || '').trim();
+        const dbParent = String(row?.parent_conversation_id || '').trim();
+        const dbDepth = Number(row?.nesting_depth) || 0;
+        if (dbAgent || dbParent || dbDepth > 0) continue;
+        const dbUris = parseWorkspaceUrisField(row?.workspace_uris);
+        const primaryUri = pickPrimaryWorkspaceUri(dbUris);
+        const dbTitle = String(row?.title || '').trim();
+        const dbPreview = String(row?.preview || '').replace(/\s+/g, ' ').trim();
+        const effectiveTitle = dbTitle || (dbPreview ? dbPreview.slice(0, 120) : '');
+        const dbStepCount = Number.isFinite(Number(row?.step_count)) ? Number(row.step_count) : 0;
+        if (!effectiveTitle && dbStepCount <= 0) continue;
+        seenInputIds.add(cid);
+        baseRpcSessions.push({
+          cascadeId: cid,
+          title: effectiveTitle,
+          summary: dbPreview || effectiveTitle,
+          hasTitle: Boolean(effectiveTitle),
+          status: String(row?.status || 'CASCADE_RUN_STATUS_IDLE'),
+          isRunning: RUNNING_STATUS_RE.test(String(row?.status || '')),
+          stepCount: dbStepCount,
+          createdTime: row?.last_modified_time || null,
+          lastModifiedTime: row?.last_modified_time || null,
+          ...(row?.last_user_input_time ? { lastUserInputTime: row.last_user_input_time } : {}),
+          workspaceUri: primaryUri || null,
+          workspaces: dbUris.map((u) => ({ workspaceFolderAbsoluteUri: u })),
+          nativeProjectId: isNativeProjectUuid(dbProjectId) ? dbProjectId : null,
+          source: dbSource || 'CORTEX_TRAJECTORY_SOURCE_CLI',
+          isCli: true,
+          fromCliDb: true
+        });
+      }
+    }
+
     const enrichedAll = [];
-    for (const s of (Array.isArray(rpcSessions) ? rpcSessions : [])) {
+    for (const s of baseRpcSessions) {
       if (!isPlainObject(s)) continue;
       const cid = String(s.cascadeId || s.id || '').trim();
       if (!cid || deletedMap[cid]) continue;
@@ -3207,6 +3322,8 @@ function createSessionOrgCore(options = {}) {
       const agentName = String(dbRow?.agent_name || s.agentName || '').trim() || null;
       const trajectoryType = String(s.trajectoryType || '').trim() || null;
       const sessionSource = String(s.source || dbRow?.source || '').trim() || null;
+      const isCli = Boolean(s.isCli || isCliSessionSource(sessionSource, dbProjectId));
+      const isHiddenCli = Boolean(!includeCliSessions && isCli);
       const sessionTags = Array.isArray(s.tags)
         ? s.tags.map((tag) => String(tag || '').trim()).filter(Boolean)
         : [];
@@ -3256,7 +3373,7 @@ function createSessionOrgCore(options = {}) {
           const mappedPid = projectIdByAlias.get(overridePid) || overridePid;
           proj = projectsById.get(mappedPid) || null;
         }
-      } else if (!isSideQuestion && !isInternalGhost && ((primaryWsUri && !isTempBridgeWorkspace(primaryWsUri)) || !isGenericDbProjectId(dbProjectId))) {
+      } else if (!isSideQuestion && !isInternalGhost && !isHiddenCli && ((primaryWsUri && !isTempBridgeWorkspace(primaryWsUri)) || !isGenericDbProjectId(dbProjectId))) {
         const isRunningForProj = Boolean(s.isRunning || RUNNING_STATUS_RE.test(String(s.status || '')) || s.notFullyIdle);
         const projCompletedTime = isRunningForProj
           ? (s.lastCompletedTime || s.lastCompletedAt || s.createdTime || null)
@@ -3287,8 +3404,12 @@ function createSessionOrgCore(options = {}) {
       const pinned = Boolean(pinnedSessions.has(cid) || s.nativePinned);
       const pinnedAt = pinned ? (persisted.pinTimestamps?.sessions?.[cid] || null) : null;
       const lastUserInputTime = s.lastUserInputTime || dbRow?.last_user_input_time || null;
+      const dbPreviewText = isCli && !String(s.title || '').trim() && !String(s.summary || '').trim()
+        ? String(dbRow?.preview || '').replace(/\s+/g, ' ').trim()
+        : '';
       const enriched = {
         ...s,
+        ...(dbPreviewText ? { title: dbPreviewText.slice(0, 120), summary: dbPreviewText, hasTitle: true } : {}),
         cascadeId: cid,
         workspaceUri: primaryWsUri,
         nativeProjectId: isNativeProjectUuid(dbProjectId) ? dbProjectId : (proj?.nativeProjectId || null),
@@ -3304,13 +3425,15 @@ function createSessionOrgCore(options = {}) {
         nestingDepth,
         agentName,
         trajectoryType,
+        source: sessionSource,
+        isCli,
         isSideQuestion,
         isInternalGhost,
         isSubagent
       };
       enrichedAll.push(enriched);
 
-      if (proj && !archived && !isSideQuestion && !isInternalGhost && (!isSubagent || includeSubagents)) {
+      if (proj && !archived && !isSideQuestion && !isInternalGhost && !isHiddenCli && (!isSubagent || includeSubagents)) {
         proj.sessionCount += 1;
       }
     }
@@ -3321,7 +3444,8 @@ function createSessionOrgCore(options = {}) {
       sessions: enrichedAll,
       persistedOrg: persisted,
       worktreeDiscovery,
-      includeSubagents
+      includeSubagents,
+      includeCliSessions
     });
 
     const knownWts = agg.allKnownWorktrees || [];
@@ -3369,6 +3493,7 @@ function createSessionOrgCore(options = {}) {
     const visibleSessions = enrichedAll.filter((s) => {
       if (s.isSideQuestion || s.isInternalGhost) return false;
       if (!includeSubagents && s.isSubagent) return false;
+      if (!includeCliSessions && s.isCli) return false;
       if (!includeArchived && s.archived) return false;
       return true;
     });
@@ -3491,10 +3616,28 @@ function createSessionOrgCore(options = {}) {
     for (const es of enrichedAll) {
       if (es.isSideQuestion || es.isInternalGhost) continue;
       if (!includeSubagents && es.isSubagent) continue;
+      if (!includeCliSessions && es.isCli) continue;
       if (es.archived) {
         archivedIdsUnion.add(es.cascadeId);
       } else if (es.fromConversationService === true) {
         archivedIdsUnion.delete(es.cascadeId);
+      }
+    }
+
+    const effectiveCollapsedNodes = {
+      projects: { ...(persisted.collapsedNodes?.projects || {}) },
+      worktrees: { ...(persisted.collapsedNodes?.worktrees || {}) }
+    };
+    for (const p of projects) {
+      if (p.collapsed) {
+        effectiveCollapsedNodes.projects[p.id] = true;
+      }
+      if (Array.isArray(p.worktrees)) {
+        for (const wt of p.worktrees) {
+          if (wt?.collapsed && wt.worktreeId) {
+            effectiveCollapsedNodes.worktrees[wt.worktreeId] = true;
+          }
+        }
       }
     }
 
@@ -3505,7 +3648,7 @@ function createSessionOrgCore(options = {}) {
       totalVisibleSessions: visibleSessions.length,
       groups,
       projects,
-      collapsedNodes: persisted.collapsedNodes || { projects: {}, worktrees: {} },
+      collapsedNodes: effectiveCollapsedNodes,
       pins: {
         sessions: [...persisted.pins.sessions],
         projects: [...persisted.pins.projects],
@@ -3557,14 +3700,15 @@ function createSessionOrgCore(options = {}) {
     return buildOrgSnapshot(org, opts);
   }
 
-  function getKnownDbWorkspaceRoots() {
+  function getKnownDbWorkspaceRoots({ includeCliSessions = false } = {}) {
     const rows = loadDbRows();
     const out = [];
     const seen = new Set();
     for (const row of rows) {
       const dbSource = String(row?.source || '').trim();
       const dbAgent = String(row?.agent_name || '').trim();
-      if (dbSource === 'CORTEX_TRAJECTORY_SOURCE_CLI' || dbAgent) continue;
+      const isDbCli = isCliSessionSource(dbSource, row?.project_id);
+      if ((!includeCliSessions && isDbCli) || dbAgent) continue;
       const uris = parseWorkspaceUrisField(row?.workspace_uris);
       for (const uri of uris) {
         if (!uri || isTempBridgeWorkspace(uri)) continue;

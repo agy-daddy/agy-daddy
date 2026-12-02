@@ -31,7 +31,7 @@
    - 高危权限（`process:spawn`、`host:launch-args`、`host:control`、`rpc:write`、`fs:user-files`、`net:listen`、`native:install`、`net:outbound:<domain>`）仅在确有必要时申请，且须在文档中清晰说明用途。
    - 严禁在 `contributes` 中声明已废弃的 `"migrations"`，或调用已移除的 `registerSection` API。
 4. **声明式扩展与插槽解耦**：
-   - 优先使用声明式 `contributes`（`topbar.units`、`topbar.popovers`、`settings`、`settings.pages`、`commands`、`keybindings`、`locales`、`native`）与 `ctx.surfaces` 扩展插槽（`composer.quickActions`、`chat.search`、`chat.navButtons`、`remote.panels`、`remote.actions`），避免直接耦合宿主内部 DOM。
+   - 优先使用声明式 `contributes`（`topbar.units`、`topbar.popovers`、`rightSidebar.entries`、`settings`、`settings.pages`、`commands`、`keybindings`、`locales`、`native`）与 `ctx.surfaces` 扩展插槽（`composer.quickActions`、`chat.search`、`chat.navButtons`、`remote.panels`、`remote.actions`），避免直接耦合宿主内部 DOM。详见 [`agy-daddy-host/docs/RIGHT_SIDEBAR_API.md`](../agy-daddy-host/docs/RIGHT_SIDEBAR_API.md)。
    - `@agy-daddy/host`（`src/renderer/`）必须保持纯净，严禁出现任何插件专属选择器、ID 或硬编码文案。
 5. **主题 Token 规范（紫色主题门禁）**：
    - 涉及强调色时必须使用底座主题 CSS 变量：

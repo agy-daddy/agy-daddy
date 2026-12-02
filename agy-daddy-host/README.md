@@ -13,6 +13,8 @@ Agy-Daddy Host 是 Agy-Daddy 插件体系的核心运行时底座，通过 Chrom
 - **纯净微内核契约**：插件逻辑与底座内部分离，严格基于 `agy-plugin.json` 与 `settings.schema.json` 声明式契约驱动。
 - **隔离世界安全沙箱（`world: "isolated"`）**：官方插件严格运行于 Chrome 隔离世界，样式自带封装不污染主界面，跨域通过安全随机通道通信。
 - **全托管设置与原生融合**：三段式设置中心深度融合至 Antigravity 原生设置面板，并提供 `760×560` 独立模态窗安全降级。
+- **右侧边栏插件入口（`ctx.rightSidebar`）**：向第三方插件开放 Shadow DOM 托管的右侧边栏入口栏与抽屉面板扩展能力，支持动作触发、命令调用、自定义面板渲染、参数校验与卸载自动清理。
+- **原生设置页面注入（`ctx.settingsPage`）**：向插件开放 Shadow DOM 托管的原生设置页内容、按钮与自定义视图注入能力，支持按项目设置等目标页精准挂载、自动跟随切页回收与关闭设置跳转。
 - **跨平台系统托盘 Launcher**：桌面通知区域常驻托盘，支持一键启动增强版、设置中心快捷直达与进程健康诊断。
 
 ---
@@ -83,7 +85,7 @@ agy-daddy auto-on             # 开启开机自启动
 - `bin/`：跨平台 CLI 执行入口（`agy-daddy.js` 与 Unix 启动脚本 `agy-daddy`），集成多环境 Node / Electron 探测回退链。
 - `src/contracts/`：插件清单规范校验、`settings.schema.json`（含声明式 `actions`）与值校验、SemVer 区间匹配、权限与信任分级策略（`T0`/`T1`/`T2`）。
 - `src/core/`：运行时解析链、全员 `Isolated World` CDP 注入器、RPC 白名单代理、四域总线、动态 Bridge（含插件内置系统路由 `/__settings` 与 `/__command`）、隔离 Worker 运行时、单实例守护进程（含 `host-settings.json` 与全托管配置/命令引擎）、安装器（`local`/`git`/`npm`）与 `doctor` 诊断系统。
-- `src/renderer/` & `dist/host-renderer.js`：Shadow DOM 顶栏治理（Pin/排序/`⋯` 溢出与统一 Popover 包壳）、Antigravity 原生设置弹窗融合（含 `760×560` 独立模态窗降级）与三段式下钻设置中心、14 具名锚点注册表、`ctx.surfaces` 插槽注册表与 `__agy_xworld_<nonce>` 跨世界通道。
+- `src/renderer/` & `dist/host-renderer.js`：Shadow DOM 顶栏治理（Pin/排序/`⋯` 溢出与统一 Popover 包壳）、右侧边栏插件入口与抽屉面板（`ctx.rightSidebar`）、Antigravity 原生设置弹窗融合（含 `760×560` 独立模态窗降级）与三段式下钻设置中心、14 具名锚点注册表、`ctx.surfaces` 插槽注册表与 `__agy_xworld_<nonce>` 跨世界通道。
 - `assets/`：启动器跨平台图标资产（macOS `.icns`、Windows `.ico`、Linux 多分辨率 `.png` 与矢量 `.svg`）。
 - `sdk/` & `templates/plugin-template/`：开放 SDK、Isolated World Mock 测试夹具与最小示例插件模板。
 
@@ -106,6 +108,9 @@ npm test
 
 ## 相关链接
 
+- [右侧边栏入口扩展能力开发指南（`ctx.rightSidebar`）](./docs/RIGHT_SIDEBAR_API.md)
+- [原生设置页面注入能力开发指南（`ctx.settingsPage`）](./docs/SETTINGS_PAGE_API.md)
+- [SDK TypeScript API 声明（`sdk/index.d.ts`）](./sdk/index.d.ts)
 - [Agy-Daddy 总仓 README](../README.md)
 - [Agy-Daddy 中文主档](../agy-daddy-.github/README_zh.md)
 - [插件信任注册表与 DOM 锚点](../agy-daddy-registry/README.md)

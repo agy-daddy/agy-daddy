@@ -193,6 +193,8 @@ var styleSeq = 0;
 var pendingReqs = new Map();
 var unitClickHandlers = new Map();
 var popoverToggleHandlers = new Map();
+var rightSidebarEntries = new Map();
+var settingsPageInjections = new Map();
 var settingsChangeHandlers = new Set();
 var eventHandlers = new Map();
 var stateHandlers = new Map();
@@ -234,6 +236,17 @@ function findShadowNode(selector) {
     : (typeof doc.querySelector === 'function' ? doc.querySelector('#agy-daddy-host') : null);
   if (!hostEl || !hostEl.shadowRoot || typeof hostEl.shadowRoot.querySelector !== 'function') return null;
   try { return hostEl.shadowRoot.querySelector(selector); } catch { return null; }
+}
+
+function findSettingsPageSlot(hostId, slotSelector) {
+  if (!doc || !hostId || !slotSelector) return null;
+  var hostNode = typeof doc.getElementById === 'function'
+    ? doc.getElementById(hostId)
+    : (typeof doc.querySelector === 'function' ? doc.querySelector('#' + hostId) : null);
+  if (!hostNode) return null;
+  var root = hostNode.shadowRoot || hostNode;
+  if (!root || typeof root.querySelector !== 'function') return null;
+  try { return root.querySelector(slotSelector); } catch { return null; }
 }
 
 function resolveAnchorSelectors(anchorName) {
@@ -459,6 +472,117 @@ function onChannelMessage(ev) {
     }
     return;
   }
+  if (detail.event === 'rightSidebar.click' && detail.pluginId === pluginId) {
+    var rsClickRec = rightSidebarEntries.get(detail.entryId);
+    if (rsClickRec && typeof rsClickRec.onClick === 'function') {
+      try {
+        rsClickRec.onClick({
+          id: rsClickRec.id,
+          fullId: rsClickRec.fullId,
+          pluginId: pluginId,
+          open: Boolean(detail.open),
+          toggle: function(force) { return ctx.rightSidebar.toggleEntry(rsClickRec.id, force); },
+          update: function(patch) { return ctx.rightSidebar.updateEntry(rsClickRec.id, patch); }
+        });
+      } catch {}
+    }
+    return;
+  }
+  if (detail.event === 'rightSidebar.toggle' && detail.pluginId === pluginId) {
+    var rsToggleRec = rightSidebarEntries.get(detail.entryId);
+    if (rsToggleRec) {
+      if (detail.panelSlotSelector) rsToggleRec.panelSlotSelector = detail.panelSlotSelector;
+      var isOpen = Boolean(detail.open);
+      rsToggleRec.open = isOpen;
+      if (isOpen && typeof rsToggleRec.render === 'function' && !rsToggleRec.panelRendered) {
+        var rsSlot = findShadowNode(rsToggleRec.panelSlotSelector);
+        if (rsSlot) {
+          rsToggleRec.panelRendered = true;
+          try {
+            var rsCleanup = rsToggleRec.render(rsSlot, {
+              id: rsToggleRec.id,
+              fullId: rsToggleRec.fullId,
+              pluginId: pluginId,
+              close: function() { return ctx.rightSidebar.toggleEntry(rsToggleRec.id, false); },
+              update: function(patch) { return ctx.rightSidebar.updateEntry(rsToggleRec.id, patch); }
+            });
+            if (typeof rsCleanup === 'function') rsToggleRec.renderCleanup = rsCleanup;
+          } catch {}
+        }
+      }
+      if (typeof rsToggleRec.onToggle === 'function') {
+        try { rsToggleRec.onToggle(isOpen); } catch {}
+      }
+    }
+    return;
+  }
+  if (detail.event === 'settingsPage.click' && detail.pluginId === pluginId) {
+    var spClickRec = settingsPageInjections.get(detail.injectionId);
+    if (spClickRec) {
+      var btnHandler = spClickRec.buttonHandlers && spClickRec.buttonHandlers.get(detail.buttonId);
+      if (typeof btnHandler === 'function') {
+        try {
+          btnHandler({
+            id: spClickRec.id,
+            fullId: spClickRec.fullId,
+            pluginId: pluginId,
+            buttonId: String(detail.buttonId || ''),
+            page: detail.page && typeof detail.page === 'object' ? Object.assign({}, detail.page) : { section: 'unknown', title: '', subtitle: '', activeNav: '', projectName: '', projectFolders: [] },
+            closeSettings: function() { return ctx.settingsPage.closeSettings(); },
+            update: function(patch) { return ctx.settingsPage.update(spClickRec.id, patch); }
+          });
+        } catch {}
+      }
+    }
+    return;
+  }
+  if (detail.event === 'settingsPage.mount' && detail.pluginId === pluginId) {
+    var spMountRec = settingsPageInjections.get(detail.injectionId);
+    if (spMountRec) {
+      if (typeof spMountRec.renderCleanup === 'function') {
+        var prevClean = spMountRec.renderCleanup;
+        spMountRec.renderCleanup = null;
+        try { prevClean(); } catch {}
+      }
+      spMountRec.hostId = detail.hostId || spMountRec.hostId;
+      spMountRec.slotSelector = detail.slotSelector || spMountRec.slotSelector;
+      var pageData = detail.page && typeof detail.page === 'object' ? Object.assign({}, detail.page) : { section: 'unknown', title: '', subtitle: '', activeNav: '', projectName: '', projectFolders: [] };
+      if (typeof spMountRec.render === 'function' && spMountRec.hostId && spMountRec.slotSelector) {
+        var spSlot = findSettingsPageSlot(spMountRec.hostId, spMountRec.slotSelector);
+        if (spSlot) {
+          try {
+            var spCleanup = spMountRec.render(spSlot, {
+              id: spMountRec.id,
+              fullId: spMountRec.fullId,
+              pluginId: pluginId,
+              page: pageData,
+              closeSettings: function() { return ctx.settingsPage.closeSettings(); },
+              update: function(patch) { return ctx.settingsPage.update(spMountRec.id, patch); }
+            });
+            if (typeof spCleanup === 'function') spMountRec.renderCleanup = spCleanup;
+          } catch {}
+        }
+      }
+      if (typeof spMountRec.onMount === 'function') {
+        try { spMountRec.onMount(pageData); } catch {}
+      }
+    }
+    return;
+  }
+  if (detail.event === 'settingsPage.unmount' && detail.pluginId === pluginId) {
+    var spUnmountRec = settingsPageInjections.get(detail.injectionId);
+    if (spUnmountRec) {
+      if (typeof spUnmountRec.renderCleanup === 'function') {
+        var fnClean = spUnmountRec.renderCleanup;
+        spUnmountRec.renderCleanup = null;
+        try { fnClean(); } catch {}
+      }
+      if (typeof spUnmountRec.onUnmount === 'function') {
+        try { spUnmountRec.onUnmount(); } catch {}
+      }
+    }
+    return;
+  }
   if (detail.event === 'settings.changed' && detail.pluginId === pluginId) {
     var nextValues = detail.values && typeof detail.values === 'object' ? Object.assign({}, detail.values) : {};
     var changedKeys = Array.isArray(detail.changedKeys) ? detail.changedKeys.slice() : [];
@@ -590,6 +714,9 @@ var hostDom = {
       ? Object.assign({ action: 'hostDom.openNativeSettings' }, section)
       : Object.assign({ action: 'hostDom.openNativeSettings', section: section ? String(section) : '' }, opts || {});
     return sendToMain(payload);
+  },
+  closeNativeSettings: function() {
+    return sendToMain({ action: 'hostDom.closeNativeSettings' });
   },
   isAssistantBusy: function() {
     var cancelBtn = doc && typeof doc.querySelector === 'function'
@@ -1043,6 +1170,655 @@ var ctx = {
       };
     }
   },
+  rightSidebar: (function() {
+    var ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+    var VALID_TONES = { '': true, accent: true, warn: true, danger: true };
+    function isPlainObj(v) {
+      return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+    }
+    function isNonEmptyLocaleOrStr(v) {
+      if (typeof v === 'string') return v.trim().length > 0;
+      if (isPlainObj(v)) {
+        return Object.keys(v).some(function(k) { return typeof v[k] === 'string' && v[k].trim().length > 0; });
+      }
+      return false;
+    }
+    function isOptionalLocaleOrStr(v) {
+      if (typeof v === 'string') return true;
+      if (isPlainObj(v)) {
+        return Object.keys(v).every(function(k) { return v[k] === undefined || typeof v[k] === 'string'; });
+      }
+      return false;
+    }
+    function sanitizeSvg(raw) {
+      if (typeof raw !== 'string') return '';
+      var trimmed = raw.trim();
+      if (!/^<svg\\b[\\s\\S]*<\\/svg>$/i.test(trimmed)) return '';
+      if (/<(?:script|iframe|object|embed|foreignObject|link|style)\\b/i.test(trimmed)) return '';
+      if (/\\bon[a-z]+\\s*=/i.test(trimmed)) return '';
+      if (/javascript\\s*:/i.test(trimmed)) return '';
+      return trimmed;
+    }
+    function isValidHex(raw) {
+      return typeof raw === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(raw.trim());
+    }
+    function runEntryCleanup(rec) {
+      if (!rec) return;
+      if (typeof rec.renderCleanup === 'function') {
+        var fn = rec.renderCleanup;
+        rec.renderCleanup = null;
+        try { fn(); } catch {}
+      }
+      rec.panelRendered = false;
+      if (rec.panelSlotSelector) {
+        var slotEl = findShadowNode(rec.panelSlotSelector);
+        if (slotEl) {
+          try { slotEl.textContent = ''; } catch {}
+        }
+      }
+    }
+    function validateAndBuildWire(def, isPatch) {
+      if (!isPlainObj(def)) {
+        throw new TypeError(
+          isPatch
+            ? 'RIGHT_SIDEBAR_INVALID_PATCH: patch must be a plain object'
+            : 'RIGHT_SIDEBAR_INVALID_ENTRY: entry definition must be a plain object'
+        );
+      }
+      var wire = {};
+      if (!isPatch) {
+        if (typeof def.id !== 'string' || !ID_RE.test(def.id.trim())) {
+          throw new TypeError('RIGHT_SIDEBAR_INVALID_ID: id must be a non-empty identifier matching /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/');
+        }
+        wire.id = def.id.trim();
+        if (!isNonEmptyLocaleOrStr(def.label)) {
+          throw new TypeError('RIGHT_SIDEBAR_INVALID_LABEL: label must be a non-empty string or locale map');
+        }
+        wire.label = typeof def.label === 'string' ? def.label.trim() : Object.assign({}, def.label);
+      } else if ('label' in def) {
+        if (!isNonEmptyLocaleOrStr(def.label)) {
+          throw new TypeError('RIGHT_SIDEBAR_INVALID_LABEL: label must be a non-empty string or locale map');
+        }
+        wire.label = typeof def.label === 'string' ? def.label.trim() : Object.assign({}, def.label);
+      }
+      if ('title' in def) {
+        if (def.title === null || def.title === undefined) wire.title = null;
+        else if (!isOptionalLocaleOrStr(def.title)) throw new TypeError('RIGHT_SIDEBAR_INVALID_TITLE: title must be a string or locale map');
+        else wire.title = typeof def.title === 'string' ? def.title.trim() : Object.assign({}, def.title);
+      }
+      if ('panelTitle' in def) {
+        if (def.panelTitle === null || def.panelTitle === undefined) wire.panelTitle = null;
+        else if (!isOptionalLocaleOrStr(def.panelTitle)) throw new TypeError('RIGHT_SIDEBAR_INVALID_TITLE: panelTitle must be a string or locale map');
+        else wire.panelTitle = typeof def.panelTitle === 'string' ? def.panelTitle.trim() : Object.assign({}, def.panelTitle);
+      }
+      if ('iconSvg' in def) {
+        if (def.iconSvg === null || def.iconSvg === undefined || def.iconSvg === '') wire.iconSvg = '';
+        else if (typeof def.iconSvg !== 'string' || !sanitizeSvg(def.iconSvg)) {
+          throw new TypeError('RIGHT_SIDEBAR_INVALID_ICON: iconSvg must be valid safe <svg> markup');
+        } else wire.iconSvg = sanitizeSvg(def.iconSvg);
+      }
+      if ('icon' in def) {
+        if (def.icon === null || def.icon === undefined || def.icon === '') wire.icon = '';
+        else if (typeof def.icon !== 'string' || /[<>]/.test(def.icon.trim()) || Array.from(def.icon.trim()).length > 8) {
+          throw new TypeError('RIGHT_SIDEBAR_INVALID_ICON: icon must be <= 8 chars without HTML markup (use iconSvg for SVG)');
+        } else wire.icon = def.icon.trim();
+      }
+      if ('badge' in def) {
+        if (def.badge === null || def.badge === undefined || def.badge === '') wire.badge = null;
+        else if (typeof def.badge === 'string') wire.badge = def.badge.trim() ? def.badge.trim().slice(0, 12) : null;
+        else if (typeof def.badge === 'number' && Number.isFinite(def.badge)) wire.badge = String(def.badge).slice(0, 12);
+        else throw new TypeError('RIGHT_SIDEBAR_INVALID_BADGE: badge must be a string or finite number');
+      }
+      if ('tone' in def) {
+        if (def.tone === null || def.tone === undefined || def.tone === '') wire.tone = '';
+        else if (typeof def.tone !== 'string' || !VALID_TONES[def.tone.trim()]) {
+          throw new TypeError('RIGHT_SIDEBAR_INVALID_TONE: tone must be one of "", "accent", "warn", "danger"');
+        } else wire.tone = def.tone.trim();
+      }
+      if ('accentColor' in def) {
+        if (def.accentColor === null || def.accentColor === undefined || def.accentColor === '') wire.accentColor = '';
+        else if (!isValidHex(def.accentColor)) {
+          throw new TypeError('RIGHT_SIDEBAR_INVALID_ACCENT_COLOR: accentColor must be a #RGB or #RRGGBB hex color');
+        } else wire.accentColor = def.accentColor.trim();
+      }
+      if ('order' in def) {
+        if (def.order === null || def.order === undefined) { if (!isPatch) wire.order = 50; }
+        else if (typeof def.order !== 'number' || !Number.isFinite(def.order)) {
+          throw new TypeError('RIGHT_SIDEBAR_INVALID_ORDER: order must be a finite number');
+        } else wire.order = def.order;
+      }
+      if ('panelWidth' in def) {
+        if (def.panelWidth === null || def.panelWidth === undefined) wire.panelWidth = null;
+        else if (typeof def.panelWidth !== 'number' || !Number.isFinite(def.panelWidth) || def.panelWidth <= 0) {
+          throw new TypeError('RIGHT_SIDEBAR_INVALID_PANEL_WIDTH: panelWidth must be a positive finite number');
+        } else wire.panelWidth = def.panelWidth;
+      }
+      if ('command' in def) {
+        if (def.command === null || def.command === undefined || def.command === '') wire.command = '';
+        else if (typeof def.command !== 'string' || !def.command.trim()) {
+          throw new TypeError('RIGHT_SIDEBAR_INVALID_COMMAND: command must be a non-empty string');
+        } else wire.command = def.command.trim();
+      }
+      if ('args' in def) {
+        if (def.args === null || def.args === undefined) wire.args = [];
+        else if (!Array.isArray(def.args)) throw new TypeError('RIGHT_SIDEBAR_INVALID_ARGS: args must be an array');
+        else wire.args = def.args.slice();
+      }
+      ['onClick', 'render', 'onToggle'].forEach(function(cb) {
+        if (cb in def && def[cb] !== null && def[cb] !== undefined && typeof def[cb] !== 'function') {
+          throw new TypeError('RIGHT_SIDEBAR_INVALID_CALLBACK: ' + cb + ' must be a function');
+        }
+      });
+      return wire;
+    }
+
+    return {
+      registerEntry: function(def) {
+        var wire = validateAndBuildWire(def, false);
+        if (rightSidebarEntries.has(wire.id)) {
+          throw new Error('RIGHT_SIDEBAR_DUPLICATE_ENTRY: entry "' + wire.id + '" is already registered for plugin "' + pluginId + '"');
+        }
+        var hasPanel = typeof def.render === 'function';
+        var hasAction = typeof def.onClick === 'function' || Boolean(wire.command);
+        if (!hasPanel && !hasAction) {
+          throw new TypeError('RIGHT_SIDEBAR_MISSING_ACTION: entry must provide at least one of onClick, render, or command');
+        }
+        wire.hasPanel = hasPanel;
+        wire.hasAction = typeof def.onClick === 'function';
+        var fullId = pluginId + ':' + wire.id;
+        var rec = {
+          id: wire.id,
+          fullId: fullId,
+          hasPanel: hasPanel,
+          hasAction: hasAction,
+          command: wire.command || '',
+          onClick: typeof def.onClick === 'function' ? def.onClick : null,
+          render: typeof def.render === 'function' ? def.render : null,
+          onToggle: typeof def.onToggle === 'function' ? def.onToggle : null,
+          panelSlotSelector: hasPanel ? ('[data-agy-slot="right-sidebar-panel:' + fullId + '"]') : null,
+          panelRendered: false,
+          renderCleanup: null,
+          open: false
+        };
+        rightSidebarEntries.set(wire.id, rec);
+        var op = sendToMain({
+          action: 'rightSidebar.registerEntry',
+          entry: wire
+        }).then(function(res) {
+          if (res && res.panelSlotSelector) rec.panelSlotSelector = res.panelSlotSelector;
+          return res;
+        }).catch(function(err) {
+          if (rightSidebarEntries.get(wire.id) === rec) rightSidebarEntries.delete(wire.id);
+          throw err;
+        });
+        pendingSyncOps.push(op);
+        return {
+          id: wire.id,
+          fullId: fullId,
+          update: function(patch) { return ctx.rightSidebar.updateEntry(wire.id, patch); },
+          toggle: function(force) { return ctx.rightSidebar.toggleEntry(wire.id, force); },
+          dispose: function() { return ctx.rightSidebar.unregisterEntry(wire.id); }
+        };
+      },
+      updateEntry: function(entryId, patch) {
+        if (typeof entryId !== 'string' || !entryId.trim()) {
+          throw new TypeError('RIGHT_SIDEBAR_INVALID_ID: entryId must be a non-empty string');
+        }
+        var cleanId = entryId.trim();
+        var wire = validateAndBuildWire(patch, true);
+        var rec = rightSidebarEntries.get(cleanId);
+        if (!rec) {
+          return Promise.resolve({ ok: false, error: 'RIGHT_SIDEBAR_ENTRY_NOT_FOUND: ' + pluginId + ':' + cleanId });
+        }
+        var nextRender = ('render' in patch) ? (typeof patch.render === 'function' ? patch.render : null) : rec.render;
+        var nextOnClick = ('onClick' in patch) ? (typeof patch.onClick === 'function' ? patch.onClick : null) : rec.onClick;
+        var nextCommand = ('command' in wire) ? wire.command : rec.command;
+        var nextHasPanel = typeof nextRender === 'function';
+        var nextHasAction = typeof nextOnClick === 'function' || Boolean(nextCommand);
+        if (!nextHasPanel && !nextHasAction) {
+          throw new TypeError('RIGHT_SIDEBAR_MISSING_ACTION: cannot remove the only action/render from an entry');
+        }
+        var renderChanged = ('render' in patch) && nextRender !== rec.render;
+        if (renderChanged) runEntryCleanup(rec);
+        rec.render = nextRender;
+        rec.onClick = nextOnClick;
+        rec.command = nextCommand;
+        if ('onToggle' in patch) rec.onToggle = typeof patch.onToggle === 'function' ? patch.onToggle : null;
+        rec.hasPanel = nextHasPanel;
+        rec.hasAction = nextHasAction;
+        wire.hasPanel = nextHasPanel;
+        wire.hasAction = typeof nextOnClick === 'function';
+        return sendToMain({
+          action: 'rightSidebar.updateEntry',
+          entryId: cleanId,
+          patch: wire
+        }).then(function(res) {
+          if (res && 'panelSlotSelector' in res) rec.panelSlotSelector = res.panelSlotSelector || null;
+          if (!disposed && renderChanged && rec.open && typeof rec.render === 'function' && rec.panelSlotSelector) {
+            var slotEl = findShadowNode(rec.panelSlotSelector);
+            if (slotEl) {
+              rec.panelRendered = true;
+              try {
+                var cleanup = rec.render(slotEl, {
+                  id: rec.id,
+                  fullId: rec.fullId,
+                  pluginId: pluginId,
+                  close: function() { return ctx.rightSidebar.toggleEntry(rec.id, false); },
+                  update: function(p) { return ctx.rightSidebar.updateEntry(rec.id, p); }
+                });
+                if (typeof cleanup === 'function') rec.renderCleanup = cleanup;
+              } catch {}
+            }
+          }
+          return res;
+        });
+      },
+      unregisterEntry: function(entryId) {
+        if (typeof entryId !== 'string' || !entryId.trim()) return Promise.resolve(false);
+        var cleanId = entryId.trim();
+        var rec = rightSidebarEntries.get(cleanId);
+        if (!rec) return Promise.resolve(false);
+        runEntryCleanup(rec);
+        rightSidebarEntries.delete(cleanId);
+        if (disposed) return Promise.resolve(true);
+        return sendToMain({
+          action: 'rightSidebar.unregisterEntry',
+          entryId: cleanId
+        }).then(function(res) {
+          return Boolean(res && res.removed !== false);
+        });
+      },
+      toggleEntry: function(entryId, force) {
+        if (typeof entryId !== 'string' || !entryId.trim()) return Promise.resolve({ ok: false, open: false });
+        return sendToMain({
+          action: 'rightSidebar.toggleEntry',
+          entryId: entryId.trim(),
+          force: typeof force === 'boolean' ? force : undefined
+        });
+      },
+      listEntries: function() {
+        return sendToMain({ action: 'rightSidebar.listEntries' });
+      }
+    };
+  })(),
+  settingsPage: (function() {
+    var ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+    var VALID_TONES = { '': true, accent: true, warn: true, danger: true };
+    var VALID_VARIANTS = { primary: true, secondary: true, ghost: true };
+    var VALID_KINDS = { auto: true, card: true, button: true, custom: true };
+    var VALID_PLACEMENTS = { top: true, bottom: true, afterHeader: true, beforeAnchor: true, afterAnchor: true };
+    function isPlainObj(v) {
+      return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+    }
+    function isNonEmptyLocaleOrStr(v) {
+      if (typeof v === 'string') return v.trim().length > 0;
+      if (isPlainObj(v)) {
+        return Object.keys(v).some(function(k) { return typeof v[k] === 'string' && v[k].trim().length > 0; });
+      }
+      return false;
+    }
+    function isOptionalLocaleOrStr(v) {
+      if (typeof v === 'string') return true;
+      if (isPlainObj(v)) {
+        return Object.keys(v).every(function(k) { return v[k] === undefined || typeof v[k] === 'string'; });
+      }
+      return false;
+    }
+    function sanitizeSvg(raw) {
+      if (typeof raw !== 'string') return '';
+      var trimmed = raw.trim();
+      if (!/^<svg\\b[\\s\\S]*<\\/svg>$/i.test(trimmed)) return '';
+      if (/<(?:script|iframe|object|embed|foreignObject|link|style)\\b/i.test(trimmed)) return '';
+      if (/\\bon[a-z]+\\s*=/i.test(trimmed)) return '';
+      if (/javascript\\s*:/i.test(trimmed)) return '';
+      return trimmed;
+    }
+    function isValidHex(raw) {
+      return typeof raw === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(raw.trim());
+    }
+    function normalizeStrList(val, fieldName) {
+      if (val === null || val === undefined) return [];
+      if (typeof val === 'string') return val.trim() ? [val.trim()] : [];
+      if (Array.isArray(val)) {
+        return val.map(function(item) {
+          if (typeof item !== 'string' || !item.trim()) {
+            throw new TypeError('SETTINGS_PAGE_INVALID_TARGET: ' + fieldName + ' entries must be non-empty strings');
+          }
+          return item.trim();
+        });
+      }
+      throw new TypeError('SETTINGS_PAGE_INVALID_TARGET: ' + fieldName + ' must be a string or string[]');
+    }
+    function validateTarget(target) {
+      if (target === null || target === undefined) {
+        return { page: 'any', selector: '', textMatch: [], navMatch: [], placement: 'afterHeader' };
+      }
+      if (!isPlainObj(target)) throw new TypeError('SETTINGS_PAGE_INVALID_TARGET: target must be a plain object');
+      var out = { page: 'any', selector: '', textMatch: [], navMatch: [], placement: 'afterHeader' };
+      if (target.page !== undefined && target.page !== null && target.page !== '') {
+        if (typeof target.page !== 'string' || !target.page.trim()) throw new TypeError('SETTINGS_PAGE_INVALID_TARGET: target.page must be a non-empty string');
+        out.page = target.page.trim();
+      }
+      if (target.selector !== undefined && target.selector !== null && target.selector !== '') {
+        if (typeof target.selector !== 'string' || !target.selector.trim()) throw new TypeError('SETTINGS_PAGE_INVALID_TARGET: target.selector must be a non-empty string');
+        out.selector = target.selector.trim();
+      }
+      if ('textMatch' in target) out.textMatch = normalizeStrList(target.textMatch, 'target.textMatch');
+      if ('navMatch' in target) out.navMatch = normalizeStrList(target.navMatch, 'target.navMatch');
+      if (target.placement !== undefined && target.placement !== null && target.placement !== '') {
+        if (typeof target.placement !== 'string' || !VALID_PLACEMENTS[target.placement.trim()]) {
+          throw new TypeError('SETTINGS_PAGE_INVALID_TARGET: target.placement must be one of "top", "bottom", "afterHeader", "beforeAnchor", "afterAnchor"');
+        }
+        out.placement = target.placement.trim();
+      }
+      return out;
+    }
+    function validateButton(btn, idx, handlerMap) {
+      if (!isPlainObj(btn)) throw new TypeError('SETTINGS_PAGE_INVALID_BUTTON: buttons[' + idx + '] must be a plain object');
+      var rawId = btn.id !== undefined ? btn.id : ('btn-' + (idx + 1));
+      if (typeof rawId !== 'string' || !ID_RE.test(rawId.trim())) {
+        throw new TypeError('SETTINGS_PAGE_INVALID_BUTTON: buttons[' + idx + '].id must be a valid identifier');
+      }
+      if (!isNonEmptyLocaleOrStr(btn.label)) {
+        throw new TypeError('SETTINGS_PAGE_INVALID_BUTTON: buttons[' + idx + '].label must be a non-empty string or locale map');
+      }
+      var cleanId = rawId.trim();
+      var wireBtn = {
+        id: cleanId,
+        label: typeof btn.label === 'string' ? btn.label.trim() : Object.assign({}, btn.label),
+        title: null,
+        iconSvg: '',
+        icon: '',
+        variant: 'secondary',
+        tone: '',
+        disabled: Boolean(btn.disabled),
+        command: '',
+        args: [],
+        hasAction: false
+      };
+      if (btn.title !== undefined && btn.title !== null) {
+        if (!isOptionalLocaleOrStr(btn.title)) throw new TypeError('SETTINGS_PAGE_INVALID_BUTTON: buttons[' + idx + '].title must be a string or locale map');
+        wireBtn.title = typeof btn.title === 'string' ? btn.title.trim() : Object.assign({}, btn.title);
+      }
+      if (btn.iconSvg !== undefined && btn.iconSvg !== null && btn.iconSvg !== '') {
+        if (typeof btn.iconSvg !== 'string' || !sanitizeSvg(btn.iconSvg)) {
+          throw new TypeError('SETTINGS_PAGE_INVALID_ICON: buttons[' + idx + '].iconSvg must be valid safe <svg> markup');
+        }
+        wireBtn.iconSvg = sanitizeSvg(btn.iconSvg);
+      }
+      if (btn.icon !== undefined && btn.icon !== null && btn.icon !== '') {
+        if (typeof btn.icon !== 'string' || /[<>]/.test(btn.icon.trim()) || Array.from(btn.icon.trim()).length > 8) {
+          throw new TypeError('SETTINGS_PAGE_INVALID_ICON: buttons[' + idx + '].icon must be <= 8 chars without HTML markup');
+        }
+        wireBtn.icon = btn.icon.trim();
+      }
+      if (btn.variant !== undefined && btn.variant !== null && btn.variant !== '') {
+        if (typeof btn.variant !== 'string' || !VALID_VARIANTS[btn.variant.trim()]) {
+          throw new TypeError('SETTINGS_PAGE_INVALID_BUTTON: buttons[' + idx + '].variant must be one of "primary", "secondary", "ghost"');
+        }
+        wireBtn.variant = btn.variant.trim();
+      }
+      if (btn.tone !== undefined && btn.tone !== null && btn.tone !== '') {
+        if (typeof btn.tone !== 'string' || !VALID_TONES[btn.tone.trim()]) {
+          throw new TypeError('SETTINGS_PAGE_INVALID_TONE: buttons[' + idx + '].tone must be one of "", "accent", "warn", "danger"');
+        }
+        wireBtn.tone = btn.tone.trim();
+      }
+      if (btn.command !== undefined && btn.command !== null && btn.command !== '') {
+        if (typeof btn.command !== 'string' || !btn.command.trim()) {
+          throw new TypeError('SETTINGS_PAGE_INVALID_COMMAND: buttons[' + idx + '].command must be a non-empty string');
+        }
+        wireBtn.command = btn.command.trim();
+      }
+      if (btn.args !== undefined && btn.args !== null) {
+        if (!Array.isArray(btn.args)) throw new TypeError('SETTINGS_PAGE_INVALID_ARGS: buttons[' + idx + '].args must be an array');
+        wireBtn.args = btn.args.slice();
+      }
+      if (btn.onClick !== undefined && btn.onClick !== null) {
+        if (typeof btn.onClick !== 'function') throw new TypeError('SETTINGS_PAGE_INVALID_CALLBACK: buttons[' + idx + '].onClick must be a function');
+        wireBtn.hasAction = true;
+        handlerMap.set(cleanId, btn.onClick);
+      }
+      if (!wireBtn.hasAction && !wireBtn.command) {
+        throw new TypeError('SETTINGS_PAGE_MISSING_ACTION: buttons[' + idx + '] must provide onClick or command');
+      }
+      return wireBtn;
+    }
+    function validateAndBuildWire(def, isPatch) {
+      if (!isPlainObj(def)) {
+        throw new TypeError(
+          isPatch
+            ? 'SETTINGS_PAGE_INVALID_PATCH: patch must be a plain object'
+            : 'SETTINGS_PAGE_INVALID_ENTRY: injection definition must be a plain object'
+        );
+      }
+      var wire = {};
+      var buttonHandlers = new Map();
+      if (!isPatch) {
+        if (typeof def.id !== 'string' || !ID_RE.test(def.id.trim())) {
+          throw new TypeError('SETTINGS_PAGE_INVALID_ID: id must be a non-empty identifier matching /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/');
+        }
+        wire.id = def.id.trim();
+        wire.target = validateTarget(def.target);
+        wire.order = 50;
+        wire.kind = 'auto';
+      } else if ('target' in def) {
+        wire.target = validateTarget(def.target);
+      }
+      if ('kind' in def) {
+        if (def.kind === null || def.kind === undefined || def.kind === '') wire.kind = 'auto';
+        else if (typeof def.kind !== 'string' || !VALID_KINDS[def.kind.trim()]) {
+          throw new TypeError('SETTINGS_PAGE_INVALID_KIND: kind must be one of "auto", "card", "button", "custom"');
+        } else wire.kind = def.kind.trim();
+      }
+      if ('order' in def) {
+        if (def.order === null || def.order === undefined) { if (!isPatch) wire.order = 50; }
+        else if (typeof def.order !== 'number' || !Number.isFinite(def.order)) {
+          throw new TypeError('SETTINGS_PAGE_INVALID_ORDER: order must be a finite number');
+        } else wire.order = def.order;
+      }
+      ['title', 'description', 'content', 'label'].forEach(function(tf) {
+        if (tf in def) {
+          if (def[tf] === null || def[tf] === undefined) wire[tf] = null;
+          else if (!isOptionalLocaleOrStr(def[tf])) throw new TypeError('SETTINGS_PAGE_INVALID_TEXT: ' + tf + ' must be a string or locale map');
+          else wire[tf] = typeof def[tf] === 'string' ? def[tf].trim() : Object.assign({}, def[tf]);
+        }
+      });
+      if ('badge' in def) {
+        if (def.badge === null || def.badge === undefined || def.badge === '') wire.badge = null;
+        else if (typeof def.badge === 'string') wire.badge = def.badge.trim() ? def.badge.trim().slice(0, 24) : null;
+        else if (typeof def.badge === 'number' && Number.isFinite(def.badge)) wire.badge = String(def.badge).slice(0, 24);
+        else throw new TypeError('SETTINGS_PAGE_INVALID_BADGE: badge must be a string or finite number');
+      }
+      if ('iconSvg' in def) {
+        if (def.iconSvg === null || def.iconSvg === undefined || def.iconSvg === '') wire.iconSvg = '';
+        else if (typeof def.iconSvg !== 'string' || !sanitizeSvg(def.iconSvg)) {
+          throw new TypeError('SETTINGS_PAGE_INVALID_ICON: iconSvg must be valid safe <svg> markup');
+        } else wire.iconSvg = sanitizeSvg(def.iconSvg);
+      }
+      if ('icon' in def) {
+        if (def.icon === null || def.icon === undefined || def.icon === '') wire.icon = '';
+        else if (typeof def.icon !== 'string' || /[<>]/.test(def.icon.trim()) || Array.from(def.icon.trim()).length > 8) {
+          throw new TypeError('SETTINGS_PAGE_INVALID_ICON: icon must be <= 8 chars without HTML markup');
+        } else wire.icon = def.icon.trim();
+      }
+      if ('tone' in def) {
+        if (def.tone === null || def.tone === undefined || def.tone === '') wire.tone = '';
+        else if (typeof def.tone !== 'string' || !VALID_TONES[def.tone.trim()]) {
+          throw new TypeError('SETTINGS_PAGE_INVALID_TONE: tone must be one of "", "accent", "warn", "danger"');
+        } else wire.tone = def.tone.trim();
+      }
+      if ('accentColor' in def) {
+        if (def.accentColor === null || def.accentColor === undefined || def.accentColor === '') wire.accentColor = '';
+        else if (!isValidHex(def.accentColor)) {
+          throw new TypeError('SETTINGS_PAGE_INVALID_ACCENT_COLOR: accentColor must be a #RGB or #RRGGBB hex color');
+        } else wire.accentColor = def.accentColor.trim();
+      }
+      if ('command' in def) {
+        if (def.command === null || def.command === undefined || def.command === '') wire.command = '';
+        else if (typeof def.command !== 'string' || !def.command.trim()) {
+          throw new TypeError('SETTINGS_PAGE_INVALID_COMMAND: command must be a non-empty string');
+        } else wire.command = def.command.trim();
+      }
+      if ('args' in def) {
+        if (def.args === null || def.args === undefined) wire.args = [];
+        else if (!Array.isArray(def.args)) throw new TypeError('SETTINGS_PAGE_INVALID_ARGS: args must be an array');
+        else wire.args = def.args.slice();
+      }
+      ['onClick', 'render', 'onMount', 'onUnmount'].forEach(function(cb) {
+        if (cb in def && def[cb] !== null && def[cb] !== undefined && typeof def[cb] !== 'function') {
+          throw new TypeError('SETTINGS_PAGE_INVALID_CALLBACK: ' + cb + ' must be a function');
+        }
+      });
+      var hasButtonsInput = ('buttons' in def) || ('button' in def);
+      if (hasButtonsInput) {
+        var rawList = [];
+        if ('buttons' in def && def.buttons !== null && def.buttons !== undefined) {
+          if (!Array.isArray(def.buttons)) throw new TypeError('SETTINGS_PAGE_INVALID_BUTTON: buttons must be an array');
+          rawList = def.buttons;
+        } else if ('button' in def && def.button !== null && def.button !== undefined) {
+          rawList = [def.button];
+        }
+        var seenBtnIds = {};
+        wire.buttons = rawList.map(function(b, i) {
+          var parsed = validateButton(b, i, buttonHandlers);
+          if (seenBtnIds[parsed.id]) {
+            throw new TypeError('SETTINGS_PAGE_INVALID_BUTTON: duplicate button id "' + parsed.id + '"');
+          }
+          seenBtnIds[parsed.id] = true;
+          return parsed;
+        });
+      } else if (!isPatch && (wire.label || typeof def.onClick === 'function' || wire.command)) {
+        if (typeof def.onClick === 'function' || wire.command) {
+          wire.buttons = [
+            validateButton({
+              id: 'primary',
+              label: wire.label || wire.title || wire.id,
+              iconSvg: wire.iconSvg || '',
+              icon: wire.icon || '',
+              variant: 'primary',
+              tone: wire.tone || '',
+              command: wire.command || '',
+              args: wire.args || [],
+              onClick: typeof def.onClick === 'function' ? def.onClick : null
+            }, 0, buttonHandlers)
+          ];
+        } else {
+          wire.buttons = [];
+        }
+      }
+      return { wire: wire, buttonHandlers: buttonHandlers, hasButtonsInput: hasButtonsInput };
+    }
+
+    return {
+      register: function(def) {
+        var parsed = validateAndBuildWire(def, false);
+        var wire = parsed.wire;
+        if (settingsPageInjections.has(wire.id)) {
+          throw new Error('SETTINGS_PAGE_DUPLICATE_ENTRY: injection "' + wire.id + '" is already registered for plugin "' + pluginId + '"');
+        }
+        var hasRender = typeof def.render === 'function';
+        var hasButtons = Array.isArray(wire.buttons) && wire.buttons.length > 0;
+        var hasContent = Boolean(
+          isNonEmptyLocaleOrStr(wire.title)
+          || isNonEmptyLocaleOrStr(wire.description)
+          || isNonEmptyLocaleOrStr(wire.content)
+        );
+        if (!hasRender && !hasButtons && !hasContent) {
+          throw new TypeError('SETTINGS_PAGE_EMPTY_INJECTION: injection must provide content (title/description/content), buttons, or render');
+        }
+        wire.hasRender = hasRender;
+        var fullId = pluginId + ':' + wire.id;
+        var rec = {
+          id: wire.id,
+          fullId: fullId,
+          hostId: 'agy-sp-host-' + fullId.replace(/[^a-zA-Z0-9_-]/g, '_'),
+          slotSelector: '[data-agy-slot="settings-page-body:' + fullId + '"]',
+          buttonHandlers: parsed.buttonHandlers,
+          render: typeof def.render === 'function' ? def.render : null,
+          onMount: typeof def.onMount === 'function' ? def.onMount : null,
+          onUnmount: typeof def.onUnmount === 'function' ? def.onUnmount : null,
+          renderCleanup: null
+        };
+        settingsPageInjections.set(wire.id, rec);
+        var op = sendToMain({
+          action: 'settingsPage.register',
+          entry: wire
+        }).then(function(res) {
+          if (res && res.hostId) rec.hostId = res.hostId;
+          if (res && res.slotSelector) rec.slotSelector = res.slotSelector;
+          return res;
+        }).catch(function(err) {
+          if (settingsPageInjections.get(wire.id) === rec) settingsPageInjections.delete(wire.id);
+          throw err;
+        });
+        pendingSyncOps.push(op);
+        return {
+          id: wire.id,
+          fullId: fullId,
+          update: function(patch) { return ctx.settingsPage.update(wire.id, patch); },
+          dispose: function() { return ctx.settingsPage.unregister(wire.id); }
+        };
+      },
+      update: function(injectionId, patch) {
+        if (typeof injectionId !== 'string' || !injectionId.trim()) {
+          throw new TypeError('SETTINGS_PAGE_INVALID_ID: injectionId must be a non-empty string');
+        }
+        var cleanId = injectionId.trim();
+        var parsed = validateAndBuildWire(patch, true);
+        var wire = parsed.wire;
+        var rec = settingsPageInjections.get(cleanId);
+        if (!rec) {
+          return Promise.resolve({ ok: false, error: 'SETTINGS_PAGE_ENTRY_NOT_FOUND: ' + pluginId + ':' + cleanId });
+        }
+        if (parsed.hasButtonsInput) {
+          rec.buttonHandlers = parsed.buttonHandlers;
+        }
+        if ('render' in patch) {
+          var nextRender = typeof patch.render === 'function' ? patch.render : null;
+          if (nextRender !== rec.render && typeof rec.renderCleanup === 'function') {
+            var fn = rec.renderCleanup;
+            rec.renderCleanup = null;
+            try { fn(); } catch {}
+          }
+          rec.render = nextRender;
+          wire.hasRender = typeof nextRender === 'function';
+        }
+        if ('onMount' in patch) rec.onMount = typeof patch.onMount === 'function' ? patch.onMount : null;
+        if ('onUnmount' in patch) rec.onUnmount = typeof patch.onUnmount === 'function' ? patch.onUnmount : null;
+        return sendToMain({
+          action: 'settingsPage.update',
+          injectionId: cleanId,
+          patch: wire
+        });
+      },
+      unregister: function(injectionId) {
+        if (typeof injectionId !== 'string' || !injectionId.trim()) return Promise.resolve(false);
+        var cleanId = injectionId.trim();
+        var rec = settingsPageInjections.get(cleanId);
+        if (!rec) return Promise.resolve(false);
+        if (typeof rec.renderCleanup === 'function') {
+          var fn = rec.renderCleanup;
+          rec.renderCleanup = null;
+          try { fn(); } catch {}
+        }
+        settingsPageInjections.delete(cleanId);
+        if (disposed) return Promise.resolve(true);
+        return sendToMain({
+          action: 'settingsPage.unregister',
+          injectionId: cleanId
+        }).then(function(res) {
+          return Boolean(res && res.removed !== false);
+        });
+      },
+      list: function() {
+        return sendToMain({ action: 'settingsPage.list' });
+      },
+      closeSettings: function() {
+        return sendToMain({ action: 'settingsPage.closeSettings' });
+      }
+    };
+  })(),
   surfaces: {
     provide: function(surfaceName, el) {
       if (!surfaceName || !el) throw new Error('surfaces.provide requires surfaceName and element');
@@ -1426,6 +2202,18 @@ globalThis.__agyIsolatedDispose = async function() {
   pendingReqs.clear();
   unitClickHandlers.clear();
   popoverToggleHandlers.clear();
+  rightSidebarEntries.forEach(function(rec) {
+    if (typeof rec.renderCleanup === 'function') {
+      try { rec.renderCleanup(); } catch {}
+    }
+  });
+  rightSidebarEntries.clear();
+  settingsPageInjections.forEach(function(rec) {
+    if (typeof rec.renderCleanup === 'function') {
+      try { rec.renderCleanup(); } catch {}
+    }
+  });
+  settingsPageInjections.clear();
   settingsChangeHandlers.clear();
   eventHandlers.clear();
   stateHandlers.clear();

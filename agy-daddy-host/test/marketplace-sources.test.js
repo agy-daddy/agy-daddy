@@ -16,9 +16,11 @@ const {
 } = require('../src/core/paths');
 const {
   OFFICIAL_SOURCE_ID,
+  DEFAULT_OFFICIAL_REGISTRY_URL,
   validateAndNormalizeSourceInput,
   MarketplaceSourceService
 } = require('../src/core/marketplace-sources');
+const { loadRegistry, parsePluginSource, installPlugin } = require('../src/core/installer');
 const { MarketplaceStatsService, resolvePluginRemoteSources } = require('../src/core/marketplace-stats');
 
 function makeTempDir(t, prefix = 'agy-msrc-') {
@@ -324,9 +326,18 @@ test('AC-6/7/9: 三类来源解析、保留 ID 拦截、T2 强制降级、同 ID
     'plugins/hello/index.js': 'module.exports = { activate() {} };'
   });
 
-  // Mock fetch 用于 GitHub Raw，其他走真实 fetch 到本地 npmServer/cdnServer
+  // Mock fetch 用于 GitHub Raw（含官方远端清单），其他走真实 fetch 到本地 npmServer/cdnServer
+  const bundledRegistryRaw = fs.readFileSync(path.resolve(__dirname, '..', 'data', 'registry.json'));
   const mockFetch = async (url, init) => {
     const u = String(url);
+    if (u === DEFAULT_OFFICIAL_REGISTRY_URL) {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ etag: '"official-v1"' }),
+        arrayBuffer: async () => bundledRegistryRaw
+      };
+    }
     if (u === 'https://raw.githubusercontent.com/org/hub/HEAD/agy-plugin.json') {
       return { ok: false, status: 404, headers: new Headers(), arrayBuffer: async () => Buffer.alloc(0) };
     }
@@ -468,4 +479,195 @@ test('AC-10: 市场统计隐私隔离 — 私有 npm 与自定义 Git 不向公�
   assert.equal(stats['corp.priv'].privateSource, true);
   assert.equal(stats['gitteam.demo'].eligible, false);
   assert.equal(stats['gitteam.demo'].privateSource, true);
+});
+
+test('Official 源：按 TTL 在线拉取远端 agy-daddy-registry/registry.json（支持 ETag/304、离线兜底与远端新增 T1 插件安装）', async (t) => {
+  const root = makeTempDir(t, 'agy-official-remote-');
+  const stateDir = path.join(root, 'state');
+  const pluginsDir = path.join(root, 'plugins');
+  const emptyWorkspace = path.join(root, 'empty-workspace');
+  fs.mkdirSync(emptyWorkspace, { recursive: true });
+
+  // 构造一个仅存在于远端 registry.json 中的外部 T1 插件 Git 仓库
+  const remoteExtRepoDir = path.join(root, 'remote-canvas-repo');
+  const remoteManifest = {
+    schemaVersion: 1,
+    id: 'community.remote-canvas',
+    publisher: 'community',
+    version: '0.4.0',
+    displayName: { 'zh-CN': '远端画布工坊', en: 'Remote Canvas Studio' },
+    description: { 'zh-CN': '无需修改 host 内置清单即可发现并安装为 T1', en: 'Remote-only T1 plugin' },
+    engines: { agyDaddy: '^1.0.0' },
+    world: 'isolated',
+    main: './index.js',
+    permissions: ['dom:read']
+  };
+  const remoteManifestRaw = JSON.stringify(remoteManifest, null, 2);
+  initGitRepo(remoteExtRepoDir, {
+    'agy-plugin.json': remoteManifestRaw,
+    'index.js': 'module.exports = { activate() {} };'
+  }, 'v0.4.0');
+
+  const remoteRegistryPayload = {
+    schemaVersion: 1,
+    organization: 'agy-daddy',
+    updatedAt: '2026-12-02T00:00:00Z',
+    plugins: [
+      {
+        id: 'agy-daddy.proxy',
+        shortName: 'proxy',
+        layer: 1,
+        trustLevel: 'T0',
+        version: '1.2.1',
+        npmPackage: '@agy-daddy/plugin-proxy',
+        repo: 'https://github.com/agy-daddy/agy-daddy.git',
+        subpath: 'agy-daddy-plugin-proxy'
+      },
+      {
+        id: 'hubo1989.design',
+        shortName: 'design',
+        publisher: 'hubo1989',
+        name: 'Agy Design Studio',
+        version: '0.3.0',
+        layer: 4,
+        category: 'design',
+        trustLevel: 'T1',
+        external: true,
+        repo: 'https://github.com/hubo1989/agy-plugin-design.git',
+        ref: 'v0.3.0',
+        description: '远端更新到 0.3.0 的设计工作台'
+      },
+      {
+        id: 'community.remote-canvas',
+        shortName: 'remote-canvas',
+        publisher: 'community',
+        name: '远端画布工坊',
+        version: '0.4.0',
+        layer: 4,
+        category: 'design',
+        trustLevel: 'T1',
+        external: true,
+        repo: `file://${remoteExtRepoDir}`,
+        ref: 'v0.4.0',
+        manifestSha512: sha512Integrity(Buffer.from(remoteManifestRaw, 'utf8')),
+        description: '仅登记在远端 agy-daddy-registry/registry.json 的外部 T1 插件'
+      }
+    ]
+  };
+
+  let mode = 'offline';
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    requests.push({
+      url: req.url,
+      ifNoneMatch: req.headers['if-none-match'] || null
+    });
+    if (mode === 'offline') {
+      res.writeHead(503, { 'Content-Type': 'text/plain' });
+      res.end('service unavailable');
+      return;
+    }
+    if (mode === 'etag304' && req.headers['if-none-match'] === '"reg-etag-v1"') {
+      res.writeHead(304, { ETag: '"reg-etag-v1"' });
+      res.end();
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      ETag: '"reg-etag-v1"'
+    });
+    res.end(JSON.stringify(remoteRegistryPayload));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const officialRegistryUrl = `http://127.0.0.1:${server.address().port}/agy-daddy-registry/registry.json`;
+
+  const svc = new MarketplaceSourceService({
+    stateDir,
+    workspaceRoot: emptyWorkspace,
+    officialRegistryUrl,
+    ttlMs: 60_000
+  });
+
+  // 1. 冷启动未同步：立即可见内置 data/registry.json 兜底，且标记 cacheStale=true
+  assert.equal(svc.isAnyEnabledSourceStale(), true);
+  const coldSnap = svc.getCatalogSnapshot();
+  assert.equal(coldSnap.marketplace.cacheStale, true);
+  assert.ok(coldSnap.catalog.some((p) => p.id === 'agy-daddy.proxy'));
+  assert.equal(coldSnap.catalog.some((p) => p.id === 'community.remote-canvas'), false);
+  const coldOfficial = coldSnap.marketplace.sources.find((s) => s.id === OFFICIAL_SOURCE_ID);
+  assert.equal(coldOfficial.syncState.usingBundledFallback, true);
+
+  // 2. 首次拉取失败（离线）：降级使用内置 data/registry.json，目录不为空且透出 partialErrors
+  const offlineRef = await svc.refreshCatalog({ sourceId: OFFICIAL_SOURCE_ID, forceRefresh: false });
+  assert.equal(offlineRef.partialErrors.length, 1);
+  assert.equal(offlineRef.partialErrors[0].sourceId, OFFICIAL_SOURCE_ID);
+  assert.equal(offlineRef.partialErrors[0].usingBundledFallback, true);
+  assert.equal(offlineRef.partialErrors[0].fallbackMode, 'bundled');
+  const offlineSnap = svc.getCatalogSnapshot();
+  assert.ok(offlineSnap.catalog.some((p) => p.id === 'agy-daddy.proxy'), 'Offline fallback must preserve bundled plugins');
+  assert.equal(offlineSnap.marketplace.cacheStale, true, 'Offline fallback keeps stale so next open can retry');
+
+  // 3. 恢复在线：拉取远端 registry.json 成功，远端新增的 T1 插件立即可见，且 T0 缺失的 name/description 从内置清单自动补齐
+  mode = 'online';
+  const onlineRef = await svc.refreshCatalog({ sourceId: OFFICIAL_SOURCE_ID, forceRefresh: false });
+  assert.equal(onlineRef.partialErrors.length, 0);
+  assert.equal(svc.isAnyEnabledSourceStale(), false);
+  const onlineSnap = svc.getCatalogSnapshot();
+  assert.equal(onlineSnap.marketplace.cacheStale, false);
+
+  const remoteCanvas = onlineSnap.catalog.find((p) => p.id === 'community.remote-canvas');
+  assert.ok(remoteCanvas, 'Remote-only external plugin must appear without editing host data/registry.json');
+  assert.equal(remoteCanvas.trustLevel, 'T1');
+  assert.equal(remoteCanvas.version, '0.4.0');
+  assert.equal(remoteCanvas.installSpec, 'remote-canvas');
+
+  const designEntry = onlineSnap.catalog.find((p) => p.id === 'hubo1989.design');
+  assert.equal(designEntry.version, '0.3.0');
+
+  const proxyEntry = onlineSnap.catalog.find((p) => p.id === 'agy-daddy.proxy');
+  assert.equal(proxyEntry.version, '1.2.1');
+  assert.equal(proxyEntry.displayName, '免重启网络代理网关', 'Missing name in remote entry should inherit from bundled fallback');
+
+  // 4. TTL 命中：再次非强制刷新不发网络请求
+  const reqCountAfterOnline = requests.length;
+  await svc.refreshCatalog({ sourceId: OFFICIAL_SOURCE_ID, forceRefresh: false });
+  assert.equal(requests.length, reqCountAfterOnline, 'Within TTL, non-forced refresh must not re-fetch');
+
+  // 5. ETag / 304 Not Modified：强制刷新发送 If-None-Match 并保留缓存
+  mode = 'etag304';
+  const ref304 = await svc.refreshCatalog({ sourceId: OFFICIAL_SOURCE_ID, forceRefresh: true });
+  assert.equal(ref304.partialErrors.length, 0);
+  assert.equal(requests[requests.length - 1].ifNoneMatch, '"reg-etag-v1"');
+  assert.ok(svc.getCatalogSnapshot().catalog.some((p) => p.id === 'community.remote-canvas'));
+
+  // 6. 已成功缓存后再断网：优先降级保留上次远端缓存（fallbackMode='cache'），不丢失远端插件
+  mode = 'offline';
+  const cacheFallbackRef = await svc.refreshCatalog({ sourceId: OFFICIAL_SOURCE_ID, forceRefresh: true });
+  assert.equal(cacheFallbackRef.partialErrors.length, 1);
+  assert.equal(cacheFallbackRef.partialErrors[0].fallbackMode, 'cache');
+  assert.equal(cacheFallbackRef.partialErrors[0].usingBundledFallback, false);
+  assert.ok(svc.getCatalogSnapshot().catalog.some((p) => p.id === 'community.remote-canvas'));
+
+  // 7. loadRegistry / parsePluginSource / installPlugin 全链路识别远端缓存中的新 T1 插件
+  const mergedReg = loadRegistry({ stateDir });
+  assert.ok(mergedReg.plugins.some((p) => p.id === 'community.remote-canvas'));
+  const parsed = parsePluginSource('remote-canvas', { stateDir });
+  assert.equal(parsed.trustLevel, 'T1');
+  assert.equal(parsed.ref, 'v0.4.0');
+  assert.equal(parsed.registryEntry?.id, 'community.remote-canvas');
+
+  const installCtx = svc.resolveInstallContext(OFFICIAL_SOURCE_ID, 'remote-canvas');
+  assert.equal(installCtx.spec, 'remote-canvas');
+  assert.equal(installCtx.marketplaceSourceId, OFFICIAL_SOURCE_ID);
+
+  const installed = await installPlugin(installCtx.spec, {
+    stateDir,
+    pluginsDir,
+    marketplaceSourceId: installCtx.marketplaceSourceId,
+    marketplaceSourceType: installCtx.marketplaceSourceType
+  });
+  assert.equal(installed.plugin.id, 'community.remote-canvas');
+  assert.equal(installed.plugin.trustLevel, 'T1');
+  assert.equal(installed.plugin.version, '0.4.0');
 });

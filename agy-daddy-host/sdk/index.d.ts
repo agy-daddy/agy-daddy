@@ -100,6 +100,8 @@ export interface AgyPluginManifest {
   contributes?: {
     'topbar.units'?: Array<{ id: string; order?: number }>;
     'topbar.popovers'?: Array<{ id: string; anchorId: string }>;
+    'rightSidebar.entries'?: RightSidebarEntryContribution[];
+    'settingsPage.injections'?: SettingsPageInjectionContribution[];
     'tray.menu'?: TrayMenuItemInput[];
     'desktop.overlay'?: { id: string; defaultWidth?: number; defaultHeight?: number };
     settings?: { schema: string };
@@ -109,6 +111,237 @@ export interface AgyPluginManifest {
     locales?: string;
     native?: { mcp?: string; rules?: string[]; skills?: string[]; hooks?: string };
   };
+}
+
+export interface RightSidebarEntryContribution {
+  id: string;
+  label?: string | LocalizedText;
+  title?: string | LocalizedText;
+  order?: number;
+}
+
+export type RightSidebarEntryTone = '' | 'accent' | 'warn' | 'danger';
+
+export interface RightSidebarClickContext {
+  id: string;
+  fullId: string;
+  pluginId: string;
+  open: boolean;
+  toggle(force?: boolean): boolean | Promise<{ ok: boolean; open: boolean }>;
+  update(patch: RightSidebarEntryPatch): { ok: boolean; error?: string } | Promise<{ ok: boolean; error?: string }>;
+}
+
+export interface RightSidebarRenderContext {
+  id: string;
+  fullId: string;
+  pluginId: string;
+  close(): boolean | Promise<{ ok: boolean; open: boolean }>;
+  update(patch: RightSidebarEntryPatch): { ok: boolean; error?: string } | Promise<{ ok: boolean; error?: string }>;
+}
+
+export interface RightSidebarEntryInput {
+  id: string;
+  label: string | LocalizedText;
+  iconSvg?: string;
+  icon?: string;
+  title?: string | LocalizedText;
+  badge?: string | number | null;
+  tone?: RightSidebarEntryTone | null;
+  accentColor?: string | null;
+  order?: number;
+  panelTitle?: string | LocalizedText;
+  panelWidth?: number;
+  command?: string;
+  args?: unknown[];
+  onClick?: (ctx: RightSidebarClickContext) => unknown;
+  render?: (panelBodyEl: HTMLElement, ctx: RightSidebarRenderContext) => (() => void) | void;
+  onToggle?: (open: boolean) => void;
+}
+
+export interface RightSidebarEntryPatch {
+  label?: string | LocalizedText;
+  iconSvg?: string | null;
+  icon?: string | null;
+  title?: string | LocalizedText | null;
+  badge?: string | number | null;
+  tone?: RightSidebarEntryTone | null;
+  accentColor?: string | null;
+  order?: number;
+  panelTitle?: string | LocalizedText | null;
+  panelWidth?: number | null;
+  command?: string | null;
+  args?: unknown[] | null;
+  onClick?: ((ctx: RightSidebarClickContext) => unknown) | null;
+  render?: ((panelBodyEl: HTMLElement, ctx: RightSidebarRenderContext) => (() => void) | void) | null;
+  onToggle?: ((open: boolean) => void) | null;
+}
+
+export interface RightSidebarEntryHandle {
+  id: string;
+  fullId: string;
+  update(patch: RightSidebarEntryPatch): { ok: boolean; error?: string } | Promise<{ ok: boolean; error?: string }>;
+  toggle(force?: boolean): boolean | Promise<{ ok: boolean; open: boolean }>;
+  dispose(): boolean | Promise<boolean>;
+}
+
+export interface RightSidebarEntrySnapshot {
+  id: string;
+  fullId: string;
+  pluginId: string;
+  label: string;
+  title: string;
+  badge: string | null;
+  tone: string;
+  order: number;
+  active: boolean;
+  hasPanel: boolean;
+}
+
+export type SettingsPagePreset =
+  | 'any'
+  | 'project'
+  | 'general'
+  | 'account'
+  | 'models'
+  | 'agent'
+  | 'browser'
+  | 'shortcuts';
+
+export type SettingsPagePlacement =
+  | 'top'
+  | 'bottom'
+  | 'afterHeader'
+  | 'beforeAnchor'
+  | 'afterAnchor';
+
+export type SettingsPageButtonVariant = 'primary' | 'secondary' | 'ghost';
+export type SettingsPageTone = '' | 'accent' | 'warn' | 'danger';
+export type SettingsPageKind = 'auto' | 'card' | 'button' | 'custom';
+
+export interface SettingsPageInjectionContribution {
+  id: string;
+  page?: SettingsPagePreset | string;
+  title?: string | LocalizedText;
+  order?: number;
+}
+
+export interface SettingsPageTarget {
+  page?: SettingsPagePreset | string;
+  selector?: string;
+  textMatch?: string | string[];
+  navMatch?: string | string[];
+  placement?: SettingsPagePlacement;
+}
+
+export interface SettingsPageInfo {
+  section: string;
+  title: string;
+  subtitle: string;
+  activeNav: string;
+  projectName: string;
+  projectFolders: string[];
+}
+
+export interface SettingsPageClickContext {
+  id: string;
+  fullId: string;
+  pluginId: string;
+  buttonId: string;
+  page: SettingsPageInfo;
+  closeSettings(): Promise<{ ok: boolean; closed: boolean; method?: string }>;
+  update(patch: SettingsPageInjectionPatch): { ok: boolean; error?: string } | Promise<{ ok: boolean; error?: string }>;
+}
+
+export interface SettingsPageRenderContext {
+  id: string;
+  fullId: string;
+  pluginId: string;
+  page: SettingsPageInfo;
+  closeSettings(): Promise<{ ok: boolean; closed: boolean; method?: string }>;
+  update(patch: SettingsPageInjectionPatch): { ok: boolean; error?: string } | Promise<{ ok: boolean; error?: string }>;
+}
+
+export interface SettingsPageButtonInput {
+  id: string;
+  label: string | LocalizedText;
+  title?: string | LocalizedText;
+  iconSvg?: string;
+  icon?: string;
+  variant?: SettingsPageButtonVariant;
+  tone?: SettingsPageTone | null;
+  disabled?: boolean;
+  command?: string;
+  args?: unknown[];
+  onClick?: (ctx: SettingsPageClickContext) => unknown;
+}
+
+export interface SettingsPageInjectionInput {
+  id: string;
+  target?: SettingsPageTarget;
+  kind?: SettingsPageKind;
+  order?: number;
+  title?: string | LocalizedText;
+  description?: string | LocalizedText;
+  content?: string | LocalizedText;
+  badge?: string | number | null;
+  iconSvg?: string;
+  icon?: string;
+  tone?: SettingsPageTone | null;
+  accentColor?: string | null;
+  buttons?: SettingsPageButtonInput[];
+  button?: SettingsPageButtonInput | null;
+  label?: string | LocalizedText;
+  command?: string;
+  args?: unknown[];
+  onClick?: (ctx: SettingsPageClickContext) => unknown;
+  render?: (slotEl: HTMLElement, ctx: SettingsPageRenderContext) => (() => void) | void;
+  onMount?: (page: SettingsPageInfo) => void;
+  onUnmount?: () => void;
+}
+
+export interface SettingsPageInjectionPatch {
+  target?: SettingsPageTarget;
+  kind?: SettingsPageKind;
+  order?: number;
+  title?: string | LocalizedText | null;
+  description?: string | LocalizedText | null;
+  content?: string | LocalizedText | null;
+  badge?: string | number | null;
+  iconSvg?: string | null;
+  icon?: string | null;
+  tone?: SettingsPageTone | null;
+  accentColor?: string | null;
+  buttons?: SettingsPageButtonInput[] | null;
+  button?: SettingsPageButtonInput | null;
+  label?: string | LocalizedText | null;
+  command?: string | null;
+  args?: unknown[] | null;
+  onClick?: ((ctx: SettingsPageClickContext) => unknown) | null;
+  render?: ((slotEl: HTMLElement, ctx: SettingsPageRenderContext) => (() => void) | void) | null;
+  onMount?: ((page: SettingsPageInfo) => void) | null;
+  onUnmount?: (() => void) | null;
+}
+
+export interface SettingsPageInjectionHandle {
+  id: string;
+  fullId: string;
+  update(patch: SettingsPageInjectionPatch): { ok: boolean; error?: string } | Promise<{ ok: boolean; error?: string }>;
+  dispose(): boolean | Promise<boolean>;
+}
+
+export interface SettingsPageInjectionSnapshot {
+  id: string;
+  fullId: string;
+  pluginId: string;
+  kind: string;
+  page: string;
+  placement: string;
+  title: string;
+  description: string;
+  buttonCount: number;
+  hasRender: boolean;
+  mounted: boolean;
+  order: number;
 }
 
 export type TrayMenuItemPosition = 'top' | 'plugins' | 'bottom' | { before: string } | { after: string };
@@ -237,6 +470,7 @@ export interface OverlayRuntimeState {
   scale?: number;
   flipX?: boolean;
   statusPill?: { text: string; tone: 'neutral' | 'active' | 'warn' | 'danger' } | null;
+  footer?: { primary: string; secondary?: string; tone?: 'neutral' | 'active' | 'warn' | 'danger' } | null;
   bubble?: OverlayBubbleSpec | null;
   contextMenu?: TrayMenuItemInput[];
 }
@@ -343,6 +577,7 @@ export interface AgyRendererContext {
       section?: string | { section?: string; waitMs?: number },
       opts?: { waitMs?: number }
     ): Promise<{ ok: boolean; opened: boolean; section?: string; matchedNav?: boolean; error?: string }>;
+    closeNativeSettings?(): Promise<{ ok: boolean; closed: boolean; method?: string }>;
     isAssistantBusy(): boolean;
     sendText(text: string): boolean;
   };
@@ -414,6 +649,20 @@ export interface AgyRendererContext {
       ): boolean | Promise<unknown>;
       dispose(): void;
     };
+  };
+  rightSidebar: {
+    registerEntry(def: RightSidebarEntryInput): RightSidebarEntryHandle;
+    updateEntry(entryId: string, patch: RightSidebarEntryPatch): { ok: boolean; error?: string } | Promise<{ ok: boolean; error?: string }>;
+    unregisterEntry(entryId: string): boolean | Promise<boolean>;
+    toggleEntry(entryId: string, force?: boolean): boolean | Promise<{ ok: boolean; open: boolean }>;
+    listEntries(): RightSidebarEntrySnapshot[] | Promise<RightSidebarEntrySnapshot[]>;
+  };
+  settingsPage: {
+    register(def: SettingsPageInjectionInput): SettingsPageInjectionHandle;
+    update(injectionId: string, patch: SettingsPageInjectionPatch): { ok: boolean; error?: string } | Promise<{ ok: boolean; error?: string }>;
+    unregister(injectionId: string): boolean | Promise<boolean>;
+    list(): SettingsPageInjectionSnapshot[] | Promise<SettingsPageInjectionSnapshot[]>;
+    closeSettings(): Promise<{ ok: boolean; closed: boolean; method?: string }>;
   };
   surfaces: {
     provide(surfaceName: string, el: HTMLElement): () => void;

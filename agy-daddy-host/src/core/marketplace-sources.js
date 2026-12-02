@@ -19,6 +19,8 @@ const { safeReadJsonSync, safeWriteJsonSync, withFileLockSync } = require('./sto
 const { validateManifest } = require('../contracts/manifest-validator');
 const { parseSemver, compareSemver } = require('../contracts/semver');
 const {
+  loadBundledRegistry,
+  mergeOfficialRegistry,
   loadRegistry,
   assertSafeSubpath,
   readManifestFromDir,
@@ -27,6 +29,7 @@ const {
 const { parseTarBuffer } = require('./tar');
 
 const OFFICIAL_SOURCE_ID = 'official';
+const DEFAULT_OFFICIAL_REGISTRY_URL = 'https://raw.githubusercontent.com/agy-daddy/agy-daddy/main/agy-daddy-registry/registry.json';
 const DEFAULT_TTL_MS = 15 * 60 * 1000;
 const JSON_TIMEOUT_MS = 10000;
 const TARBALL_TIMEOUT_MS = 60000;
@@ -353,9 +356,32 @@ function computeCanonicalKey(type, config) {
   return '';
 }
 
-function buildTargetSummary(source) {
+function resolveOfficialRegistryUrl(options = {}) {
+  const candidates = [
+    options?.officialRegistryUrl,
+    process.env.AGY_DADDY_OFFICIAL_REGISTRY_URL
+  ];
+  for (const raw of candidates) {
+    if (typeof raw !== 'string' || !raw.trim()) continue;
+    try {
+      const u = new URL(raw.trim());
+      if (u.protocol === 'http:' || u.protocol === 'https:') {
+        return u.toString();
+      }
+    } catch {}
+  }
+  return DEFAULT_OFFICIAL_REGISTRY_URL;
+}
+
+function buildTargetSummary(source, options = {}) {
   if (!source) return '';
-  if (source.type === 'official') return '内置 registry.json';
+  if (source.type === 'official') {
+    const url = resolveOfficialRegistryUrl(options);
+    if (url === DEFAULT_OFFICIAL_REGISTRY_URL) {
+      return 'agy-daddy/agy-daddy (agy-daddy-registry/registry.json · 离线兜底内置清单)';
+    }
+    return `${redactUrl(url)} · 离线兜底内置清单`;
+  }
   const cfg = source.config || {};
   if (source.type === 'github') {
     const refPart = cfg.ref ? `#${cfg.ref}` : '';
@@ -868,6 +894,7 @@ class MarketplaceSourceService {
     this.ttlMs = Number.isFinite(Number(options.ttlMs)) && Number(options.ttlMs) > 0
       ? Number(options.ttlMs)
       : DEFAULT_TTL_MS;
+    this.officialRegistryUrl = resolveOfficialRegistryUrl(options);
   }
 
   _pathOpts() {
@@ -1022,6 +1049,9 @@ class MarketplaceSourceService {
               pluginCount: source.enabled !== false ? this._readOfficialEntries().length : 0,
               errorCode: null,
               errorMessage: null,
+              sourceMode: 'bundled',
+              usingCachedFallback: false,
+              usingBundledFallback: source.enabled !== false,
               warnings: []
             }
           : makeIdleSyncState());
@@ -1035,7 +1065,7 @@ class MarketplaceSourceService {
       builtIn: Boolean(source.builtIn),
       config: { ...(source.config || {}) },
       hasToken,
-      targetSummary: buildTargetSummary(source),
+      targetSummary: buildTargetSummary(source, { officialRegistryUrl: this.officialRegistryUrl }),
       syncState
     };
   }
@@ -1190,7 +1220,7 @@ class MarketplaceSourceService {
     ));
     this._writeSourcesDoc(nextSources);
 
-    if (nextEnabled && id !== OFFICIAL_SOURCE_ID && opts?.syncIfStale !== false) {
+    if (nextEnabled && opts?.syncIfStale !== false) {
       const cache = this._readCacheDoc();
       const entry = cache.sources?.[id];
       const stale = !entry || !Number.isFinite(Number(entry.fetchedAt)) || (Date.now() - Number(entry.fetchedAt)) >= this.ttlMs;
@@ -1313,14 +1343,34 @@ class MarketplaceSourceService {
     };
 
     if (source.type === 'official') {
-      const entries = this._readOfficialEntries();
-      return {
-        ok: true,
-        latencyMs: Date.now() - startMs,
-        pluginCount: entries.length,
-        samplePlugins: entries.slice(0, 5).map((e) => ({ id: e.id, displayName: e.displayName, version: e.version })),
-        warnings: []
-      };
+      try {
+        const fetched = await this._fetchOfficialRemoteRegistry(source, null, { ...ctx, ignoreEtag: true });
+        const merged = mergeOfficialRegistry(fetched.registry, loadBundledRegistry(this._pathOpts()));
+        const entries = this._readOfficialEntries({ registry: merged });
+        return {
+          ok: true,
+          latencyMs: Date.now() - startMs,
+          pluginCount: entries.length,
+          samplePlugins: entries.slice(0, 5).map((e) => ({ id: e.id, displayName: e.displayName, version: e.version })),
+          sourceMode: 'remote',
+          usingBundledFallback: false,
+          warnings: fetched.warnings || []
+        };
+      } catch (err) {
+        if (err?.blockedInTest) {
+          const entries = this._readOfficialEntries();
+          return {
+            ok: true,
+            latencyMs: Date.now() - startMs,
+            pluginCount: entries.length,
+            samplePlugins: entries.slice(0, 5).map((e) => ({ id: e.id, displayName: e.displayName, version: e.version })),
+            sourceMode: 'bundled',
+            usingBundledFallback: true,
+            warnings: []
+          };
+        }
+        throw err;
+      }
     }
 
     const fetched = await this._fetchAdapterCatalog(source, token, null, ctx, { isTest: true });
@@ -1338,12 +1388,71 @@ class MarketplaceSourceService {
     };
   }
 
-  _readOfficialEntries() {
+  async _fetchOfficialRemoteRegistry(source, prevCache, ctx = {}) {
+    const url = this.officialRegistryUrl || DEFAULT_OFFICIAL_REGISTRY_URL;
+    const headers = {
+      Accept: 'application/json',
+      'User-Agent': 'agy-daddy-host'
+    };
+    const hasPrevRemote = Boolean(
+      prevCache?.registry &&
+      Array.isArray(prevCache.registry.plugins) &&
+      prevCache.registry.plugins.length > 0
+    );
+    if (!ctx.ignoreEtag && prevCache?.etag && hasPrevRemote) {
+      headers['If-None-Match'] = prevCache.etag;
+    }
+
+    const res = await fetchWithConstraints(url, {
+      headers,
+      timeoutMs: JSON_TIMEOUT_MS,
+      maxBytes: MAX_JSON_BYTES,
+      sourceName: source?.name || 'Agy-Daddy 官方源',
+      secrets: ctx.secrets || []
+    }, ctx);
+
+    if (res.notModified && hasPrevRemote) {
+      return {
+        notModified: true,
+        etag: res.headers?.get?.('etag') || prevCache.etag || null,
+        registry: prevCache.registry,
+        warnings: []
+      };
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(res.buffer.toString('utf8'));
+    } catch {
+      throw makeSourceError('SOURCE_INDEX_NOT_FOUND', '远端官方 registry.json 不是有效的 JSON 格式');
+    }
+
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.plugins) || parsed.plugins.length === 0) {
+      throw makeSourceError('SOURCE_INDEX_NOT_FOUND', '远端官方 registry.json 缺少有效的 plugins 数组');
+    }
+
+    const validPlugins = parsed.plugins.filter((p) => p && typeof p === 'object' && typeof p.id === 'string' && p.id.trim().length > 0);
+    if (validPlugins.length === 0) {
+      throw makeSourceError('SOURCE_INDEX_NOT_FOUND', '远端官方 registry.json 未包含有效的插件条目');
+    }
+
+    return {
+      notModified: false,
+      etag: res.headers?.get?.('etag') || null,
+      registry: { ...parsed, plugins: validPlugins },
+      warnings: []
+    };
+  }
+
+  _readOfficialEntries(opts = {}) {
     const items = [];
     const seenIds = new Set();
     const regMap = new Map();
+    let reg = opts?.registry || null;
     try {
-      const reg = loadRegistry(this._pathOpts());
+      if (!reg) {
+        reg = loadRegistry(this._pathOpts());
+      }
       for (const entry of Array.isArray(reg?.plugins) ? reg.plugins : []) {
         if (entry?.id) regMap.set(entry.id, entry);
       }
@@ -1399,16 +1508,15 @@ class MarketplaceSourceService {
     }
 
     try {
-      const reg = loadRegistry(this._pathOpts());
       for (const entry of Array.isArray(reg?.plugins) ? reg.plugins : []) {
         if (!entry?.id || seenIds.has(entry.id)) continue;
         seenIds.add(entry.id);
-        const installSpec = entry.shortName || entry.repo || entry.id;
+        const installSpec = entry.shortName || entry.id || entry.repo;
         items.push({
           id: entry.id,
           publisher: entry.publisher || '',
-          displayName: entry.name || entry.id,
-          description: entry.description || '',
+          displayName: pickLocaleText(entry.displayName, entry.name || entry.id),
+          description: pickLocaleText(entry.description, ''),
           version: entry.version || '1.0.0',
           category: entry.category || '',
           tags: Array.isArray(entry.tags) ? entry.tags : [],
@@ -2125,7 +2233,7 @@ class MarketplaceSourceService {
     const doc = this._readSourcesDoc();
     const cache = this._readCacheDoc();
     for (const s of doc.sources) {
-      if (s.enabled === false || s.id === OFFICIAL_SOURCE_ID) continue;
+      if (s.enabled === false) continue;
       const c = cache.sources?.[s.id];
       if (!c || !Number.isFinite(Number(c.fetchedAt)) || (now - Number(c.fetchedAt)) >= this.ttlMs) {
         return true;
@@ -2157,26 +2265,143 @@ class MarketplaceSourceService {
 
     await runWithConcurrency(targets, REFRESH_CONCURRENCY, async (source) => {
       const prev = cacheBefore.sources?.[source.id] || null;
-      if (!forceRefresh && source.id !== OFFICIAL_SOURCE_ID && prev && Number.isFinite(Number(prev.fetchedAt)) && (now - Number(prev.fetchedAt)) < this.ttlMs) {
+      if (!forceRefresh && prev && Number.isFinite(Number(prev.fetchedAt)) && (now - Number(prev.fetchedAt)) < this.ttlMs) {
         return;
       }
 
       if (source.id === OFFICIAL_SOURCE_ID) {
-        const officialEntries = source.enabled !== false ? this._readOfficialEntries() : [];
-        resultsBySourceId.set(source.id, {
-          fetchedAt: now,
-          etag: null,
-          headSha: null,
-          syncState: {
-            status: source.enabled !== false ? 'ok' : 'idle',
-            lastSyncedAt: nowIso,
-            pluginCount: officialEntries.length,
-            errorCode: null,
-            errorMessage: null,
-            warnings: []
-          },
-          entries: officialEntries
-        });
+        if (source.enabled === false) {
+          resultsBySourceId.set(source.id, {
+            fetchedAt: prev?.fetchedAt || 0,
+            etag: prev?.etag || null,
+            headSha: null,
+            sourceMode: prev?.sourceMode || 'bundled',
+            registryUrl: this.officialRegistryUrl,
+            registry: prev?.registry || null,
+            syncState: {
+              status: 'idle',
+              lastSyncedAt: prev?.syncState?.lastSyncedAt || null,
+              pluginCount: 0,
+              errorCode: null,
+              errorMessage: null,
+              sourceMode: prev?.sourceMode || 'bundled',
+              usingCachedFallback: false,
+              usingBundledFallback: false,
+              warnings: []
+            },
+            entries: []
+          });
+          return;
+        }
+
+        const officialCtx = {
+          fetch: this.fetch,
+          gitRunner: this.gitRunner,
+          allowNetworkInTest: this.allowNetworkInTest,
+          forceRebuild: Boolean(forceRefresh),
+          secrets: []
+        };
+
+        try {
+          const fetched = await this._fetchOfficialRemoteRegistry(source, prev, officialCtx);
+          const mergedReg = mergeOfficialRegistry(fetched.registry, loadBundledRegistry(this._pathOpts()));
+          const officialEntries = this._readOfficialEntries({ registry: mergedReg });
+          resultsBySourceId.set(source.id, {
+            fetchedAt: now,
+            etag: fetched.etag || prev?.etag || null,
+            headSha: null,
+            sourceMode: 'remote',
+            registryUrl: this.officialRegistryUrl,
+            registry: fetched.registry,
+            syncState: {
+              status: 'ok',
+              lastSyncedAt: nowIso,
+              pluginCount: officialEntries.length,
+              errorCode: null,
+              errorMessage: null,
+              sourceMode: 'remote',
+              usingCachedFallback: false,
+              usingBundledFallback: false,
+              warnings: fetched.warnings || []
+            },
+            entries: officialEntries
+          });
+        } catch (err) {
+          const hasPrevRemote = Boolean(
+            prev?.registry &&
+            Array.isArray(prev.registry.plugins) &&
+            prev.registry.plugins.length > 0
+          );
+          const bundledReg = loadBundledRegistry(this._pathOpts());
+          const fallbackReg = hasPrevRemote
+            ? mergeOfficialRegistry(prev.registry, bundledReg)
+            : bundledReg;
+          const fallbackEntries = this._readOfficialEntries({ registry: fallbackReg });
+          const fallbackMode = hasPrevRemote ? 'cache' : 'bundled';
+
+          if (err?.blockedInTest) {
+            resultsBySourceId.set(source.id, {
+              fetchedAt: prev?.fetchedAt || 0,
+              etag: prev?.etag || null,
+              headSha: null,
+              sourceMode: fallbackMode,
+              registryUrl: this.officialRegistryUrl,
+              registry: hasPrevRemote ? prev.registry : null,
+              syncState: {
+                status: 'ok',
+                lastSyncedAt: prev?.syncState?.lastSyncedAt || null,
+                pluginCount: fallbackEntries.length,
+                errorCode: null,
+                errorMessage: null,
+                sourceMode: fallbackMode,
+                usingCachedFallback: hasPrevRemote,
+                usingBundledFallback: !hasPrevRemote,
+                warnings: []
+              },
+              entries: fallbackEntries
+            });
+            return;
+          }
+
+          const errorCode = err?.code || 'SOURCE_NETWORK_ERROR';
+          const errorMessage = redactSecretsFromText(err?.message || String(err), []);
+          const fallbackWarning = {
+            code: hasPrevRemote ? 'OFFICIAL_CACHE_FALLBACK' : 'OFFICIAL_BUNDLED_FALLBACK',
+            message: hasPrevRemote
+              ? '远端官方清单拉取失败，已降级使用上次缓存的官方清单'
+              : '远端官方清单拉取失败，已降级使用内置离线 data/registry.json'
+          };
+          resultsBySourceId.set(source.id, {
+            fetchedAt: prev?.fetchedAt || 0,
+            etag: prev?.etag || null,
+            headSha: null,
+            sourceMode: fallbackMode,
+            registryUrl: this.officialRegistryUrl,
+            registry: hasPrevRemote ? prev.registry : null,
+            syncState: {
+              status: 'error',
+              lastSyncedAt: prev?.syncState?.lastSyncedAt || null,
+              lastAttemptAt: nowIso,
+              pluginCount: fallbackEntries.length,
+              errorCode,
+              errorMessage,
+              sourceMode: fallbackMode,
+              usingCachedFallback: hasPrevRemote,
+              usingBundledFallback: !hasPrevRemote,
+              warnings: [fallbackWarning]
+            },
+            entries: fallbackEntries
+          });
+          partialErrors.push({
+            sourceId: source.id,
+            sourceName: source.name,
+            errorCode,
+            errorMessage,
+            usingCachedFallback: true,
+            usingBundledFallback: !hasPrevRemote,
+            fallbackMode
+          });
+        }
         return;
       }
 
@@ -2280,7 +2505,21 @@ class MarketplaceSourceService {
       let rawSourceEntries = [];
       const cached = cacheDoc.sources?.[source.id] || null;
       if (source.id === OFFICIAL_SOURCE_ID) {
+        if (!cached || !Number.isFinite(Number(cached.fetchedAt)) || (now - Number(cached.fetchedAt)) >= this.ttlMs) {
+          cacheStale = true;
+        }
         rawSourceEntries = this._readOfficialEntries();
+        if (cached?.syncState?.status === 'error') {
+          partialErrors.push({
+            sourceId: source.id,
+            sourceName: source.name,
+            errorCode: cached.syncState.errorCode || 'SOURCE_NETWORK_ERROR',
+            errorMessage: cached.syncState.errorMessage || '同步失败',
+            usingCachedFallback: rawSourceEntries.length > 0,
+            usingBundledFallback: Boolean(cached.syncState.usingBundledFallback),
+            fallbackMode: cached.syncState.sourceMode || 'bundled'
+          });
+        }
       } else {
         if (!cached || !Number.isFinite(Number(cached.fetchedAt)) || (now - Number(cached.fetchedAt)) >= this.ttlMs) {
           cacheStale = true;
@@ -2458,10 +2697,12 @@ class MarketplaceSourceService {
 
 module.exports = {
   OFFICIAL_SOURCE_ID,
+  DEFAULT_OFFICIAL_REGISTRY_URL,
   DEFAULT_TTL_MS,
   MAX_ENTRIES_PER_SOURCE,
   MAX_NPM_PACKAGES,
   makeSourceError,
+  resolveOfficialRegistryUrl,
   buildTargetSummary,
   computeCanonicalKey,
   normalizeGitHubRepoInput,

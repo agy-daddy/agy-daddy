@@ -262,8 +262,13 @@ class OverlayWindowItem:
         has_pager = bool(bubble and bubble_total > 1)
         card_h = 88.0 if has_pager else 70.0
         bubble_h = (card_h + 8.0) if bubble else 0.0
+        footer = self.state.get("footer")
+        has_footer = bool(isinstance(footer, dict) and str(footer.get("primary") or "").strip())
+        has_footer_sec = bool(has_footer and str(footer.get("secondary") or "").strip())
+        footer_card_h = 38.0 if has_footer_sec else 22.0
+        footer_h = (footer_card_h + 10.0) if has_footer else 0.0
         avail_w = float(alloc.width)
-        avail_h = max(48.0, float(alloc.height) - bubble_h)
+        avail_h = max(48.0, float(alloc.height) - bubble_h - footer_h)
         scale = min(avail_w / vb_w, avail_h / vb_h)
         ox = (avail_w - vb_w * scale) / 2.0
         oy = bubble_h + (avail_h - vb_h * scale) / 2.0
@@ -410,6 +415,118 @@ class OverlayWindowItem:
             self.dismiss_rect = None
             self.prev_rect = None
             self.next_rect = None
+
+        if has_footer:
+            is_active = str(footer.get("tone") or "") == "active"
+            primary_str = str(footer.get("primary") or "")
+            sec_str = str(footer.get("secondary") or "")
+            dot_size = 5.5
+            dot_gap = 5.0
+
+            cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+            cr.set_font_size(10.5)
+            p_ext = cr.text_extents(primary_str)
+            s_w = 0.0
+            if has_footer_sec:
+                cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+                cr.set_font_size(9.5)
+                s_w = cr.text_extents(sec_str).width
+
+            max_fw = max(132.0, avail_w - 16.0)
+            min_fw = min(max_fw, 132.0)
+            fw = min(max_fw, max(min_fw, p_ext.width + dot_size + dot_gap + 22.0, s_w + 28.0))
+            fh = footer_card_h
+            fx = (avail_w - fw) / 2.0
+            fy = max(0.0, float(alloc.height) - fh - 6.0)
+
+            rad = 11.0
+            cr.new_sub_path()
+            cr.arc(fx + fw - rad, fy + rad, rad, -math.pi / 2.0, 0.0)
+            cr.arc(fx + fw - rad, fy + fh - rad, rad, 0.0, math.pi / 2.0)
+            cr.arc(fx + rad, fy + fh - rad, rad, math.pi / 2.0, math.pi)
+            cr.arc(fx + rad, fy + rad, rad, math.pi, 3.0 * math.pi / 2.0)
+            cr.close_path()
+
+            pat = cairo.LinearGradient(fx, fy, fx, fy + fh)
+            pat.add_color_stop_rgba(0.0, 0.14, 0.15, 0.22, 0.92)
+            pat.add_color_stop_rgba(1.0, 0.08, 0.09, 0.14, 0.94)
+            cr.set_source(pat)
+            cr.fill_preserve()
+
+            if is_active:
+                cr.set_source_rgba(0.65, 0.55, 0.98, 0.38)
+            else:
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.14)
+            cr.set_line_width(0.9)
+            cr.stroke()
+
+            cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+            cr.set_font_size(10.5)
+            max_txt_w = max(36.0, fw - 20.0 - dot_size - dot_gap)
+            p_txt = truncate_text_to_width(cr, primary_str, max_txt_w)
+            p_drawn_w = cr.text_extents(p_txt).width
+            row1_w = dot_size + dot_gap + p_drawn_w
+            row1_x = fx + (fw - row1_w) / 2.0
+            dot_cy = fy + (11.5 if has_footer_sec else 11.0)
+            if is_active:
+                cr.set_source_rgba(0.20, 0.83, 0.60, 0.28)
+                cr.arc(row1_x + dot_size / 2.0, dot_cy, dot_size / 2.0 + 2.0, 0, 2 * math.pi)
+                cr.fill()
+                cr.set_source_rgba(0.20, 0.83, 0.60, 1.0)
+            else:
+                cr.set_source_rgba(0.58, 0.64, 0.72, 0.75)
+            cr.arc(row1_x + dot_size / 2.0, dot_cy, dot_size / 2.0, 0, 2 * math.pi)
+            cr.fill()
+
+            cr.set_source_rgba(0.96, 0.97, 0.99, 0.98)
+            cr.move_to(row1_x + dot_size + dot_gap, fy + (15.0 if has_footer_sec else 14.5))
+            cr.show_text(p_txt)
+
+            if has_footer_sec:
+                cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+                cr.set_font_size(9.5)
+                parts = sec_str.split(" · ", 1)
+                if len(parts) == 2:
+                    l_txt, r_txt = parts
+                    l_w = cr.text_extents(l_txt).width
+                    r_w = cr.text_extents(r_txt).width
+                    div_gap = 6.0
+                    total_sw = l_w + r_w + div_gap * 2 + 1.0
+                    if total_sw <= fw - 14.0:
+                        sx = fx + (fw - total_sw) / 2.0
+                        if is_active:
+                            cr.set_source_rgba(0.43, 0.91, 0.72, 0.96)
+                        else:
+                            cr.set_source_rgba(0.72, 0.75, 0.82, 0.92)
+                        cr.move_to(sx, fy + 29.5)
+                        cr.show_text(l_txt)
+
+                        div_x = sx + l_w + div_gap
+                        cr.set_source_rgba(1.0, 1.0, 1.0, 0.16)
+                        cr.set_line_width(0.8)
+                        cr.move_to(div_x, fy + 21.5)
+                        cr.line_to(div_x, fy + 30.0)
+                        cr.stroke()
+
+                        if is_active and not r_txt.startswith("0 "):
+                            cr.set_source_rgba(0.77, 0.71, 0.99, 1.0)
+                        else:
+                            cr.set_source_rgba(0.72, 0.75, 0.82, 0.92)
+                        cr.move_to(div_x + div_gap + 1.0, fy + 29.5)
+                        cr.show_text(r_txt)
+                    else:
+                        s_txt = truncate_text_to_width(cr, sec_str, fw - 16.0)
+                        s_ext = cr.text_extents(s_txt)
+                        cr.set_source_rgba(0.43, 0.91, 0.72, 0.96) if is_active else cr.set_source_rgba(0.72, 0.75, 0.82, 0.92)
+                        cr.move_to(fx + max(8.0, (fw - s_ext.width) / 2.0), fy + 29.5)
+                        cr.show_text(s_txt)
+                else:
+                    s_txt = truncate_text_to_width(cr, sec_str, fw - 16.0)
+                    s_ext = cr.text_extents(s_txt)
+                    cr.set_source_rgba(0.43, 0.91, 0.72, 0.96) if is_active else cr.set_source_rgba(0.72, 0.75, 0.82, 0.92)
+                    cr.move_to(fx + max(8.0, (fw - s_ext.width) / 2.0), fy + 29.5)
+                    cr.show_text(s_txt)
+
         self.update_input_shape()
         return False
 

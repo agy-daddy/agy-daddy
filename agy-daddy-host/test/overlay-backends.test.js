@@ -26,6 +26,7 @@ test('三端原生透明置顶窗后端文件存在且契约字段完备', () =>
   assert.match(macSrc, /acceptsFirstMouse\(for event: NSEvent\?\)/);
   assert.match(macSrc, /hitTest\(_ point: NSPoint\)/);
   assert.match(macSrc, /Darwin\.kill\(self\.parentPid, 0\)/);
+  assert.match(macSrc, /OverlayFooterSpec/);
 
   const winSrc = fs.readFileSync(winFile, 'utf8');
   assert.match(winSrc, /AllowsTransparency\s*=\s*\$true/);
@@ -35,6 +36,7 @@ test('三端原生透明置顶窗后端文件存在且契约字段完备', () =>
   assert.match(winSrc, /StreamGeometry/);
   assert.match(winSrc, /eventType = "pet-click"/);
   assert.match(winSrc, /eventType = "pet-double-click"/);
+  assert.match(winSrc, /\$entry\.state\.footer/);
 
   const linSrc = fs.readFileSync(linFile, 'utf8');
   assert.match(linSrc, /get_rgba_visual/);
@@ -43,6 +45,7 @@ test('三端原生透明置顶窗后端文件存在且契约字段完备', () =>
   assert.match(linSrc, /_2BUTTON_PRESS/);
   assert.match(linSrc, /"eventType": "pet-click"/);
   assert.match(linSrc, /sys\.exit\(2\)/);
+  assert.match(linSrc, /state\.get\("footer"\)/);
 });
 
 test('darwin swiftc -typecheck 与 python3 -B -m py_compile 语法检查通过', () => {

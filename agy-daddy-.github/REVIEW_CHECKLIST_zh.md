@@ -53,7 +53,7 @@
 
 - [ ] **通过紫色主题静态门禁**：源码静态扫描未命中任何禁止色值（`#10b981`、`#34d399`、`#059669`、`#38bdf8`、`#7dd3fc`、`#0369a1`、`#0c4a6e`、`#fb923c`、`#c2410c`）。
 - [ ] **遵循强调色 Token 契约**：强调色统一使用 `var(--ag-custom-token-accent, var(--ag-token-accent-default, #a78bfa))`，并完整适配深色模式、浅色模式及 5 套预设高亮色。
-- [ ] **基于扩展面与锚点解耦**：通过 `contributes`（`topbar.units`、`topbar.popovers`、`settings`、`settings.pages`、`commands`、`keybindings`、`locales`）或 `ctx.surfaces.mount(...)`（`composer.quickActions`、`chat.search`、`chat.navButtons`、`remote.panels`、`remote.actions`）挂载 UI，仅依赖 `anchors.json` 中的具名锚点，而非脆弱的样式类名链路。
+- [ ] **基于扩展面与锚点解耦**：通过 `contributes`（`topbar.units`、`topbar.popovers`、`rightSidebar.entries`、`settings`、`settings.pages`、`commands`、`keybindings`、`locales`）或 `ctx.surfaces.mount(...)`（`composer.quickActions`、`chat.search`、`chat.navButtons`、`remote.panels`、`remote.actions`）挂载 UI，仅依赖 `anchors.json` 中的具名锚点，而非脆弱的样式类名链路。
 
 ## 6. 版本规范、完整性签名与兼容性
 

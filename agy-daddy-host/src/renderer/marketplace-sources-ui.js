@@ -498,9 +498,13 @@
         syncChip.textContent = '已停用';
       } else if (syncState.status === 'error') {
         syncChip.setAttribute('data-tone', 'danger');
-        syncChip.textContent = '同步异常';
+        syncChip.textContent = (syncState.usingBundledFallback || syncState.usingCachedFallback)
+          ? `离线兜底 · ${Number(syncState.pluginCount || 0)} 个插件`
+          : '同步异常';
       } else if (syncState.status === 'ok') {
-        syncChip.textContent = `已同步 · ${Number(syncState.pluginCount || 0)} 个插件`;
+        syncChip.textContent = syncState.usingBundledFallback
+          ? `离线兜底 · ${Number(syncState.pluginCount || 0)} 个插件`
+          : `已同步 · ${Number(syncState.pluginCount || 0)} 个插件`;
       } else {
         syncChip.setAttribute('data-tone', 'muted');
         syncChip.textContent = '待同步';
@@ -511,7 +515,7 @@
 
       const targetDesc = doc.createElement('span');
       targetDesc.className = 'ag-sv-row-desc';
-      targetDesc.textContent = src.targetSummary || (src.builtIn ? '内置 registry.json' : src.id);
+      targetDesc.textContent = src.targetSummary || (src.builtIn ? 'agy-daddy/agy-daddy (agy-daddy-registry/registry.json · 离线兜底内置清单)' : src.id);
       info.appendChild(targetDesc);
 
       if (src.enabled !== false && syncState.status === 'error' && syncState.errorMessage) {

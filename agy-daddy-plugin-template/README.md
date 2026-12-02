@@ -80,6 +80,8 @@ agy-daddy plugin link .
 ### 使用示例
 开发者可直接修改 `src/renderer.js` 与 `src/node.js` 实现业务逻辑，修改 `agy-plugin.json` 扩展服务或界面插槽。
 
+如需在窗口右侧边栏添加第三方插件入口（图标按钮、动作/命令触发或抽屉面板），可在 `agy-plugin.json` 中声明 `contributes["rightSidebar.entries"]` 并调用 `ctx.rightSidebar.registerEntry(...)`，详细接口签名、参数校验与完整示例参见 [右侧边栏入口扩展能力开发指南](../agy-daddy-host/docs/RIGHT_SIDEBAR_API.md)。
+
 ### 本地测试
 在模板目录下执行契约与生命周期测试：
 ```sh

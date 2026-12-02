@@ -31,7 +31,7 @@ All contributions to `@agy-daddy/host`, official plugins, and `agy-daddy-registr
    - High-risk permissions (`process:spawn`, `host:launch-args`, `host:control`, `rpc:write`, `fs:user-files`, `net:listen`, `native:install`, `net:outbound:<domain>`) must only be requested when strictly necessary and clearly justified.
    - Plugins must not declare legacy `"migrations"` in `contributes` or call the removed `registerSection` API.
 4. **Declarative Contributions & Surface Decoupling**:
-   - Prefer declarative `contributes` (`topbar.units`, `topbar.popovers`, `settings`, `settings.pages`, `commands`, `keybindings`, `locales`, `native`) and `ctx.surfaces` extension slots (`composer.quickActions`, `chat.search`, `chat.navButtons`, `remote.panels`, `remote.actions`) over ad-hoc DOM queries.
+   - Prefer declarative `contributes` (`topbar.units`, `topbar.popovers`, `rightSidebar.entries`, `settings`, `settings.pages`, `commands`, `keybindings`, `locales`, `native`) and `ctx.surfaces` extension slots (`composer.quickActions`, `chat.search`, `chat.navButtons`, `remote.panels`, `remote.actions`) over ad-hoc DOM queries. See [`agy-daddy-host/docs/RIGHT_SIDEBAR_API.md`](../agy-daddy-host/docs/RIGHT_SIDEBAR_API.md) for the right sidebar entry API.
    - Keep `@agy-daddy/host` (`src/renderer/`) completely decoupled from plugin-specific selectors, IDs, or hardcoded labels.
 5. **Theme Token Discipline (Purple Theme Gate)**:
    - Always use host theme CSS tokens for accent styling:

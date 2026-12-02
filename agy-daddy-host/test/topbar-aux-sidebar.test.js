@@ -338,8 +338,199 @@ test('CSS 层级与 Light-DOM 侧边栏预留规则符合防遮挡规范', () =>
   const lightCss = fs.readFileSync(path.join(HOST_ROOT, 'src', 'renderer', 'lightdom-styles.css'), 'utf8');
 
   assert.match(shadowCss, /:host\s*\{[\s\S]*?right:\s*var\(--ag-host-right,\s*116px\);[\s\S]*?z-index:\s*45;/);
+  assert.match(shadowCss, /:host\s*\{[\s\S]*?max-width:\s*var\(--ag-host-max-width,\s*calc\(100vw - var\(--ag-host-right,\s*116px\) - 12px\)\);/);
+  assert.match(shadowCss, /:host\(\[data-host-role="native-settings"\]\)\s*\{[\s\S]*?max-width:\s*none\s*!important;/);
+  assert.match(shadowCss, /\.ag-bar\s*\{[\s\S]*?max-width:\s*100%;[\s\S]*?overflow-x:\s*auto;/);
   assert.match(shadowCss, /:host\(\[data-elevated="true"\]\)\s*\{[\s\S]*?z-index:\s*2147483646\s*!important;/);
   assert.match(shadowCss, /:host\(\[data-under-dialog="true"\]\)\s*\{[\s\S]*?z-index:\s*10\s*!important;/);
   assert.match(shadowCss, /\.ag-overflow-menu\s*\{[\s\S]*?width:\s*max-content;[\s\S]*?min-width:\s*248px;/);
   assert.match(lightCss, /:root\[data-agy-aux-compact="true"\]\s+\[data-side-panel-strip="true"\]\s*\{[\s\S]*?padding-right:\s*var\(--agy-aux-strip-pr,\s*116px\)\s*!important;/);
+});
+
+test('顶栏胶囊动态避让右侧升级提示，并在显示/隐藏与窗口缩放时保持合理间距', async () => {
+  const prevRo = globalThis.ResizeObserver;
+  const roInstances = [];
+  globalThis.ResizeObserver = class MockResizeObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.observed = [];
+      this.disconnected = false;
+      roInstances.push(this);
+    }
+    observe(target) {
+      this.observed.push(target);
+    }
+    disconnect() {
+      this.observed = [];
+      this.disconnected = true;
+    }
+  };
+
+  const doc = createMockDocument();
+  const resizeListeners = [];
+  const win = {
+    innerWidth: 1920,
+    innerHeight: 993,
+    location: { href: 'https://127.0.0.1:51410/' },
+    addEventListener(type, fn) {
+      if (type === 'resize') resizeListeners.push(fn);
+    },
+    removeEventListener(type, fn) {
+      const idx = resizeListeners.indexOf(fn);
+      if (idx >= 0) resizeListeners.splice(idx, 1);
+    }
+  };
+
+  // 构建与 Antigravity Desktop 一致的顶栏结构：@container/titlebar + pane-titlebar-toolbar + app-update-button + toggle-aux-sidebar
+  let titlebarLeft = 326;
+  let updateVisible = true;
+  let updateWidth = 95;
+  const baseIconsAndPaddingWidth = 108; // more-actions(28)+gap(4)+overview(28)+pr(40)+ml(4)+gap(4)
+
+  const titlebar = doc.createElement('div');
+  titlebar.className = 'flex w-full min-w-0 select-none items-center justify-between overflow-hidden @container/titlebar';
+  titlebar.getBoundingClientRect = () => ({
+    top: 0,
+    left: titlebarLeft,
+    right: win.innerWidth,
+    bottom: 40,
+    width: win.innerWidth - titlebarLeft,
+    height: 40
+  });
+
+  const toolbar = doc.createElement('div');
+  toolbar.setAttribute('data-testid', 'pane-titlebar-toolbar');
+  toolbar.className = 'agy-layout-vars flex items-center justify-end shrink-0';
+  toolbar.getBoundingClientRect = () => {
+    const w = updateVisible ? (baseIconsAndPaddingWidth + updateWidth) : 100;
+    return {
+      top: 6,
+      left: win.innerWidth - w,
+      right: win.innerWidth,
+      bottom: 34,
+      width: w,
+      height: 28
+    };
+  };
+
+  const updateBtn = doc.createElement('div');
+  updateBtn.setAttribute('data-testid', 'app-update-button');
+  updateBtn.textContent = '重启以更新 →';
+  updateBtn.getBoundingClientRect = () => ({
+    top: 8,
+    left: win.innerWidth - (baseIconsAndPaddingWidth + updateWidth) + 4,
+    right: win.innerWidth - baseIconsAndPaddingWidth + 4,
+    bottom: 32,
+    width: updateVisible ? updateWidth : 0,
+    height: updateVisible ? 24 : 0
+  });
+  toolbar.appendChild(updateBtn);
+  titlebar.appendChild(toolbar);
+  doc.body.appendChild(titlebar);
+
+  const rightOverlay = doc.createElement('div');
+  rightOverlay.className = 'absolute right-0 z-50 flex items-center shrink-0';
+  rightOverlay.getBoundingClientRect = () => ({
+    top: 0,
+    left: win.innerWidth - 36,
+    right: win.innerWidth,
+    bottom: 40,
+    width: 36,
+    height: 40
+  });
+  const toggleBtn = doc.createElement('button');
+  toggleBtn.setAttribute('data-testid', 'toggle-aux-sidebar');
+  rightOverlay.appendChild(toggleBtn);
+  doc.body.appendChild(rightOverlay);
+
+  const host = createHostRuntime({
+    document: doc,
+    window: win,
+    anchorsRegistry: loadAnchorsRegistry()
+  });
+
+  try {
+    await host.mountPlugin('p.quota', {
+      mount(ctx) {
+        ctx.topbar.registerUnit({ id: 'quota', order: 1, label: '自定义 14%' });
+      }
+    });
+
+    const hostEl = doc.getElementById('agy-daddy-host');
+    // 1. 升级提示显示时：toolbar 宽 203px (l=1717..1920)，胶囊 right = 203 + 8 = 211px（右缘 1709 <= 1717，不遮挡升级提示）
+    assert.equal(hostEl.style.getPropertyValue('--ag-host-right'), '211px');
+    // 可用最大宽度受限于 titlebar 区间：1920 - 211 - (326 + 8) = 1375px
+    assert.equal(hostEl.style.getPropertyValue('--ag-host-max-width'), '1375px');
+    assert.ok(roInstances.length > 0 && roInstances[0].observed.includes(toolbar), 'ResizeObserver 应监听 pane-titlebar-toolbar');
+
+    // 2. 升级提示文案变宽（如英文 Restart to update，宽度 160px -> toolbar 宽 268px > 旧上限 180px）时，ResizeObserver 触发自适应避让
+    updateWidth = 160;
+    roInstances[0].cb([]);
+    assert.equal(hostEl.style.getPropertyValue('--ag-host-right'), '276px');
+    assert.equal(hostEl.style.getPropertyValue('--ag-host-max-width'), '1310px');
+
+    // 3. 窗口缩小 / 高缩放比例 (vw=1100, titlebarLeft=260)：window.resize 触发重算，右缘仍保留 276px 不遮挡，且最大宽度同步收敛
+    win.innerWidth = 1100;
+    titlebarLeft = 260;
+    for (const fn of resizeListeners) fn();
+    assert.equal(hostEl.style.getPropertyValue('--ag-host-right'), '276px');
+    assert.equal(hostEl.style.getPropertyValue('--ag-host-max-width'), '556px');
+
+    // 4. 升级提示隐藏并移出 DOM 后：toolbar 缩回 100px，胶囊 right 自动收回至 108px，不留多余空白
+    updateVisible = false;
+    updateBtn.remove();
+    host.syncAuxSidebar();
+    assert.equal(hostEl.style.getPropertyValue('--ag-host-right'), '108px');
+    assert.equal(hostEl.style.getPropertyValue('--ag-host-max-width'), '724px');
+
+    // 5. 升级提示虽仍在 DOM 中但被 CSS display:none 隐藏时，不留多余空白
+    toolbar.appendChild(updateBtn);
+    win.getComputedStyle = (el) => (el === updateBtn ? { display: 'none', visibility: 'visible', opacity: '1' } : { display: 'flex', visibility: 'visible', opacity: '1' });
+    updateVisible = false;
+    host.syncAuxSidebar();
+    assert.equal(hostEl.style.getPropertyValue('--ag-host-right'), '108px');
+    delete win.getComputedStyle;
+    updateBtn.remove();
+
+    // 6. 独立升级提示（无 pane-titlebar-toolbar 时）仍能准确避让
+    toolbar.remove();
+    const standaloneUpdate = doc.createElement('div');
+    standaloneUpdate.setAttribute('data-testid', 'app-update-button');
+    standaloneUpdate.getBoundingClientRect = () => ({
+      top: 8,
+      left: win.innerWidth - 190,
+      right: win.innerWidth - 70,
+      bottom: 32,
+      width: 120,
+      height: 24
+    });
+    doc.body.appendChild(standaloneUpdate);
+    host.syncAuxSidebar();
+    assert.equal(hostEl.style.getPropertyValue('--ag-host-right'), '198px');
+    standaloneUpdate.remove();
+
+    // 7. 侧边栏展开（紧凑态）时：左半屏主对话 toolbar 不干扰右上角紧凑按钮，而紧邻 rightOverlay 的升级提示仍被避让
+    const auxHost = doc.createElement('div');
+    auxHost.setAttribute('data-side-panel-open', 'true');
+    doc.body.appendChild(auxHost);
+    const leftPaneToolbar = doc.createElement('div');
+    leftPaneToolbar.setAttribute('data-testid', 'pane-titlebar-toolbar');
+    leftPaneToolbar.getBoundingClientRect = () => ({
+      top: 6,
+      left: 420,
+      right: 620,
+      bottom: 34,
+      width: 200,
+      height: 28
+    });
+    doc.body.appendChild(leftPaneToolbar);
+    host.syncAuxSidebar();
+    assert.equal(hostEl.getAttribute('data-aux-collapsed'), 'true');
+    assert.equal(hostEl.style.getPropertyValue('--ag-host-right'), '44px');
+    assert.equal(hostEl.style.getPropertyValue('--ag-host-max-width'), '');
+  } finally {
+    await host.dispose();
+    if (prevRo === undefined) delete globalThis.ResizeObserver;
+    else globalThis.ResizeObserver = prevRo;
+  }
 });

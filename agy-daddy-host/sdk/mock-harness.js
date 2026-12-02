@@ -546,7 +546,9 @@ function createMockHostHarness(options = {}) {
       settingsValues: initialRedacted.values,
       settingsSecretState: initialRedacted.secretState,
       commands: Array.isArray(manifest.contributes?.commands) ? manifest.contributes.commands : [],
-      topbarUnits: Array.isArray(manifest.contributes?.['topbar.units']) ? manifest.contributes['topbar.units'] : []
+      topbarUnits: Array.isArray(manifest.contributes?.['topbar.units']) ? manifest.contributes['topbar.units'] : [],
+      rightSidebarEntries: Array.isArray(manifest.contributes?.['rightSidebar.entries']) ? manifest.contributes['rightSidebar.entries'] : [],
+      settingsPageInjections: Array.isArray(manifest.contributes?.['settingsPage.injections']) ? manifest.contributes['settingsPage.injections'] : []
     };
 
     const store = new PluginDataStore(manifest.id, { stateDir });

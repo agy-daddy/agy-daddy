@@ -11,6 +11,8 @@ const PLUGIN_DIR = path.resolve(__dirname, '..');
 const HOST_DIR = path.resolve(PLUGIN_DIR, '..', 'agy-daddy-host');
 
 const {
+  detectActiveWorkspaceRoot,
+  McpToolCallLedger,
   scanCustomizations,
   buildUiPayload,
   setCustomizationEnabled,
@@ -1173,4 +1175,548 @@ test('E2E 插件技能来源展示、前往插件跳转与插件本工作区禁�
     await harness.cleanup();
     fs.rmSync(fx.root, { recursive: true, force: true });
   }
+});
+
+test('E2E 工作区探测加固：冷启动空工作区提示与进入页面自动重扫 + 切换工作区刷新不钉死旧路径', async () => {
+  const fx = createTempFixture();
+  const wsRoot2 = path.join(fx.root, 'workspace-beta');
+  fs.mkdirSync(path.join(wsRoot2, '.agents', 'skills'), { recursive: true });
+  const prevGeminiDir = process.env.AGY_DADDY_GEMINI_CONFIG_DIR;
+  process.env.AGY_DADDY_GEMINI_CONFIG_DIR = fx.geminiConfigDir;
+
+  // 1. Unit: detectActiveWorkspaceRoot sends antigravity metadata + 6000ms timeout + retryOnTimeout:true
+  let capturedRpcCall = null;
+  const detected = await detectActiveWorkspaceRoot({
+    rpc: {
+      async call(method, body, opts) {
+        capturedRpcCall = { method, body, opts };
+        return {
+          trajectorySummaries: {
+            'ses-unit': {
+              status: 'CASCADE_RUN_STATUS_RUNNING',
+              lastModifiedTime: '2026-12-02T08:00:00Z',
+              workspaces: [{ workspaceFolderAbsoluteUri: `file://${fx.workspaceRoot}` }]
+            }
+          }
+        };
+      }
+    }
+  });
+  assert.equal(detected.root, path.resolve(fx.workspaceRoot));
+  assert.equal(detected.source, 'rpc-trajectory');
+  assert.equal(capturedRpcCall?.method, 'GetAllCascadeTrajectories');
+  assert.deepEqual(capturedRpcCall?.body, { metadata: { ideName: 'antigravity', extensionName: 'antigravity' } });
+  assert.equal(capturedRpcCall?.opts?.timeoutMs, 6000);
+  assert.equal(capturedRpcCall?.opts?.retryOnTimeout, true);
+
+  // 2. E2E: Startup without active workspace -> disabled promote button shows Shadow DOM tooltip;
+  //         later entering /customizations auto-redetects workspace; Refresh picks up switched workspace.
+  const doc = createMockDocument();
+  const mainPage = createMockElement('main', doc);
+  mainPage.setAttribute('data-testid', 'customizations-page');
+  doc.body.appendChild(mainPage);
+
+  let activeRpcWorkspace = null;
+  let rpcCount = 0;
+
+  const harness = createMockHostHarness({
+    document: doc,
+    pageUrl: 'https://127.0.0.1:51410/customizations',
+    onRpc: (method) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        rpcCount += 1;
+        if (!activeRpcWorkspace) {
+          return { trajectorySummaries: {} };
+        }
+        return {
+          trajectorySummaries: {
+            'ses-live': {
+              status: 'CASCADE_RUN_STATUS_RUNNING',
+              lastModifiedTime: '2026-12-02T08:30:00Z',
+              workspaces: [{ workspaceFolderAbsoluteUri: `file://${activeRpcWorkspace}` }]
+            }
+          }
+        };
+      }
+      return { ok: true };
+    }
+  });
+
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR, { trustLevel: 'T0' });
+
+    const enhancedRoot = await waitFor(() => mainPage.querySelector('#agy-customizations-enhanced-root'));
+    const sr = enhancedRoot.shadowRoot;
+
+    // Initial scan has no active workspace -> promote button is disabled with custom Shadow DOM tooltip
+    const disabledPromoteBtn = await waitFor(() => {
+      const btn = sr.querySelector('[data-custom-promote="global:skill:alpha-skill"]');
+      return btn && btn.disabled ? btn : null;
+    });
+    assert.equal(disabledPromoteBtn.disabled, true);
+    const wrap = disabledPromoteBtn.parentElement;
+    assert.ok(wrap && wrap.className.includes('cc-btn-tooltip-wrap'), 'Promote button must be wrapped in tooltip container');
+    assert.equal(wrap.getAttribute('data-disabled'), 'true');
+    assert.match(wrap.getAttribute('title') || '', /未检测到活动工作区路径/);
+    const tipEl = sr.querySelector('[data-custom-promote-tooltip="global:skill:alpha-skill"]');
+    assert.ok(tipEl, 'Custom Shadow DOM tooltip element must exist for disabled promote button');
+    assert.equal(tipEl.getAttribute('role'), 'tooltip');
+    assert.match(tipEl.textContent, /未检测到活动工作区路径/);
+
+    // Simulate user switching away (native mode) then opening a workspace & re-entering enhanced view
+    sr.querySelector('#agy-custom-exit-enhanced-btn').click();
+    await waitFor(() => mainPage.getAttribute('data-agy-custom-mode') === 'native');
+
+    activeRpcWorkspace = fx.workspaceRoot;
+    const countBeforeReenter = rpcCount;
+    const toggleRoot = mainPage.querySelector('#agy-customizations-native-toggle-root');
+    const enterBtn = toggleRoot?.shadowRoot?.querySelector('#agy-custom-enter-enhanced-btn');
+    assert.ok(enterBtn, 'Native view toggle button must exist');
+    enterBtn.click();
+
+    // Entering enhanced view must auto-redetect workspace without manual Refresh
+    await waitFor(() => {
+      const btn = sr.querySelector('[data-custom-promote="global:skill:alpha-skill"]');
+      return rpcCount > countBeforeReenter && btn && !btn.disabled;
+    });
+    const enabledPromoteBtn = sr.querySelector('[data-custom-promote="global:skill:alpha-skill"]');
+    assert.equal(enabledPromoteBtn.disabled, false, 'Promote button must become enabled automatically on entering enhanced view');
+    assert.equal(enabledPromoteBtn.parentElement.getAttribute('data-disabled'), 'false');
+
+    // Switch active workspace on RPC & click Refresh -> must redetect wsRoot2 instead of pinning workspace-alpha
+    sr.querySelector('[data-custom-scope="workspace"]').click();
+    await waitFor(() => {
+      const banner = sr.querySelector('#agy-custom-workspace-banner');
+      return banner && banner.textContent.includes('workspace-alpha');
+    });
+
+    activeRpcWorkspace = wsRoot2;
+    sr.querySelector('#agy-custom-refresh-btn').click();
+    await waitFor(() => {
+      const banner = sr.querySelector('#agy-custom-workspace-banner');
+      return banner && banner.textContent.includes('workspace-beta');
+    });
+
+    await harness.unloadPlugin('agy-daddy.customizations');
+    harness.assertCleanDispose('agy-daddy.customizations');
+  } finally {
+    if (prevGeminiDir === undefined) delete process.env.AGY_DADDY_GEMINI_CONFIG_DIR;
+    else process.env.AGY_DADDY_GEMINI_CONFIG_DIR = prevGeminiDir;
+    await harness.cleanup();
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('E2E 顶栏胶囊浮窗：移除 MCP 策略快捷切换，展示预算/资产分布/MCP 统计/Top3 与空态/错误态', async () => {
+  const fx = createTempFixture();
+  const prevGeminiDir = process.env.AGY_DADDY_GEMINI_CONFIG_DIR;
+  process.env.AGY_DADDY_GEMINI_CONFIG_DIR = fx.geminiConfigDir;
+
+  const doc = createMockDocument();
+  const mainPage = createMockElement('main', doc);
+  mainPage.setAttribute('data-testid', 'customizations-page');
+  doc.body.appendChild(mainPage);
+
+  const harness = createMockHostHarness({
+    document: doc,
+    pageUrl: 'https://127.0.0.1:51410/customizations',
+    onRpc: (method) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'ses-pop': {
+              status: 'CASCADE_RUN_STATUS_RUNNING',
+              lastModifiedTime: '2026-12-02T09:00:00Z',
+              workspaces: [{ workspaceFolderAbsoluteUri: `file://${fx.workspaceRoot}` }]
+            }
+          }
+        };
+      }
+      return { ok: true };
+    }
+  });
+
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR, { trustLevel: 'T0' });
+
+    const enhancedRoot = await waitFor(() => mainPage.querySelector('#agy-customizations-enhanced-root'));
+    await waitFor(() => enhancedRoot.shadowRoot.querySelector('[data-custom-card-id="global:skill:alpha-skill"]'));
+
+    const hostShadow = doc.getElementById('agy-daddy-host')?.shadowRoot;
+    const unitBtn = await waitFor(() => hostShadow?.querySelector('[data-unit-id="customizations-center"]'));
+    assert.ok(unitBtn, 'Topbar capsule button must exist');
+
+    // Open popover
+    unitBtn.click();
+    const popRoot = await waitFor(() => hostShadow?.querySelector('.agy-cc-pop'));
+    assert.ok(popRoot, 'Popover content must render on capsule click');
+
+    // 1. Old MCP quick switch must be completely gone
+    assert.equal(popRoot.querySelector('[data-pop-mcp-toggle]'), null, 'Old MCP quick toggle buttons must be removed');
+    assert.equal(popRoot.textContent.includes('MCP 加载策略快捷切换'), false, 'Old MCP quick switch title must be removed');
+
+    // 2. Header workspace & active ratio
+    const wsEl = popRoot.querySelector('[data-pop-workspace]');
+    assert.ok(wsEl && wsEl.textContent.includes('workspace-alpha'), 'Popover must show active workspace name');
+    const activeEl = popRoot.querySelector('[data-pop-active-summary]');
+    assert.ok(activeEl && /\d+\/\d+/.test(activeEl.getAttribute('data-pop-active-summary') || ''), 'Popover must show active/total ratio');
+
+    // 3. Rules independent budget & scope KPIs
+    assert.ok(popRoot.querySelector('[data-pop-stats="rules-budget"]'), 'Popover must display rules independent budget');
+    assert.ok(popRoot.querySelector('[data-pop-kpi="global"]'), 'Popover must display global count');
+    assert.ok(popRoot.querySelector('[data-pop-kpi="workspace"]'), 'Popover must display workspace count');
+    assert.ok(popRoot.querySelector('[data-pop-kpi="excluded"]'), 'Popover must display excluded count');
+
+    // 4. Asset breakdown covers all 6 asset kinds
+    const kindSec = popRoot.querySelector('[data-pop-stats="kinds"]');
+    assert.ok(kindSec, 'Popover must render asset breakdown section');
+    for (const kind of ['skills', 'mcp', 'plugins', 'rules', 'agents', 'hooks']) {
+      const cell = kindSec.querySelector(`[data-pop-kind="${kind}"]`);
+      assert.ok(cell, `Asset breakdown must include ${kind}`);
+      assert.match(cell.textContent, /\d+\/\d+/);
+    }
+
+    // 5. MCP servers & tools statistics
+    const mcpSec = popRoot.querySelector('[data-pop-stats="mcp"]');
+    assert.ok(mcpSec, 'Popover must render MCP overview section');
+    const serversKpi = mcpSec.querySelector('[data-pop-mcp-kpi="servers"]');
+    const toolsKpi = mcpSec.querySelector('[data-pop-mcp-kpi="tools"]');
+    const splitKpi = mcpSec.querySelector('[data-pop-mcp-kpi="split"]');
+    assert.ok(serversKpi && toolsKpi && splitKpi);
+    assert.match(serversKpi.textContent, /1\/1/);
+    assert.match(toolsKpi.textContent, /3/);
+    assert.match(splitKpi.textContent, /3 \/ 0/);
+
+    // 6. MCP Tool Calls section replaces Top 3 Context Consumers:
+    //    initially empty -> receives incremental telemetry:mcp-tool-calls@1 events -> deduplicates & ranks accurately
+    assert.equal(popRoot.querySelector('[data-pop-stats="top-consumers"]'), null, 'Old Top 3 context consumers section must be removed');
+    const callsSec = popRoot.querySelector('[data-pop-stats="mcp-calls"]');
+    assert.ok(callsSec, 'Popover must render MCP tool call stats section');
+    assert.ok(callsSec.querySelector('[data-pop-mcp-calls-empty]'), 'Empty hint must show before any MCP calls arrive');
+
+    // Emit incremental MCP tool calls onto host telemetry channel (including duplicate callId to test dedup)
+    harness.bus.emitEvent('agy-daddy.context', 'telemetry:mcp-tool-calls@1', {
+      cascadeId: 'ses-pop',
+      calls: [
+        { callId: 'c1', rawToolName: 'mcp_agy-fast_fast_batch_search', serverName: 'agy-fast', toolName: 'fast_batch_search', timestamp: Date.now() - 3000 },
+        { callId: 'c2', rawToolName: 'mcp_agy-fast_fast_batch_search', serverName: 'agy-fast', toolName: 'fast_batch_search', timestamp: Date.now() - 2000 },
+        { callId: 'c2', rawToolName: 'mcp_agy-fast_fast_batch_search', serverName: 'agy-fast', toolName: 'fast_batch_search', timestamp: Date.now() - 2000 },
+        { callId: 'c3', serverName: 'magpie', toolName: 'memory_search', timestamp: Date.now() - 1000 }
+      ]
+    });
+
+    // Sync pushed sticky state to rendererHost (mirrors host daemon bus -> renderer bridge)
+    const pushedSummary = await waitFor(() => {
+      const s = harness.bus.getState('state:customizations.summary@1')?.value;
+      return s?.mcpCallStats?.totalCalls === 3 ? s : null;
+    });
+    assert.equal(pushedSummary.mcpCallStats.totalCalls, 3, 'Duplicate callId c2 must be deduplicated');
+    assert.equal(pushedSummary.mcpCallStats.topTools[0].toolName, 'batch_search', 'Configured agy-fast/fast tool name must resolve cleanly');
+    assert.equal(pushedSummary.mcpCallStats.topTools[0].serverName, 'agy-fast/fast');
+    assert.equal(pushedSummary.mcpCallStats.topTools[0].count, 2);
+    assert.equal(pushedSummary.mcpCallStats.topTools[1].toolName, 'memory_search');
+    assert.equal(pushedSummary.mcpCallStats.topTools[1].count, 1);
+
+    harness.rendererHost.setStickyState('state:customizations.summary@1', pushedSummary);
+
+    await waitFor(() => {
+      const totalBadge = hostShadow?.querySelector('[data-pop-mcp-calls-total]');
+      return totalBadge && totalBadge.getAttribute('data-pop-mcp-calls-total') === '3';
+    });
+    const callRows = hostShadow.querySelectorAll('[data-pop-mcp-call-item]');
+    assert.equal(callRows.length, 2, 'Popover must list 2 distinct called MCP tools');
+    assert.match(callRows[0].textContent, /batch_search/);
+    assert.match(callRows[0].textContent, /2 次/);
+    assert.match(callRows[1].textContent, /memory_search/);
+    assert.match(callRows[1].textContent, /1 次/);
+
+    // 7. Close popover by toggling capsule button again, then reopen
+    unitBtn.click();
+    unitBtn.click();
+    const reopenedOpenBtn = await waitFor(() => hostShadow?.querySelector('#agy-custom-pop-open-center'));
+    assert.ok(reopenedOpenBtn, 'Popover must remain toggleable and render open center CTA');
+
+    await harness.unloadPlugin('agy-daddy.customizations');
+    harness.assertCleanDispose('agy-daddy.customizations');
+  } finally {
+    if (prevGeminiDir === undefined) delete process.env.AGY_DADDY_GEMINI_CONFIG_DIR;
+    else process.env.AGY_DADDY_GEMINI_CONFIG_DIR = prevGeminiDir;
+    await harness.cleanup();
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('core: McpToolCallLedger 持久化落盘与重启后去重累加', () => {
+  let persisted = null;
+  const memStorage = {
+    readJson: () => ({ data: persisted ? JSON.parse(JSON.stringify(persisted)) : null, corrupted: false }),
+    writeJson: (_file, val) => { persisted = JSON.parse(JSON.stringify(val)); }
+  };
+
+  const ledger1 = new McpToolCallLedger(memStorage);
+  ledger1.load();
+  const r1 = ledger1.recordCalls([
+    { callId: 'k-1', serverName: 'magpie', toolName: 'search', timestamp: 1000 },
+    { callId: 'k-2', serverName: 'magpie', toolName: 'search', timestamp: 2000 },
+    { callId: 'k-1', serverName: 'magpie', toolName: 'search', timestamp: 1000 }
+  ]);
+  assert.equal(r1.changed, true);
+  assert.equal(r1.addedCount, 2);
+  assert.equal(r1.totalCalls, 2);
+
+  // Reload into a fresh ledger instance -> old callIds ignored, new callIds increment
+  const ledger2 = new McpToolCallLedger(memStorage);
+  ledger2.load();
+  assert.equal(ledger2.getSummary().totalCalls, 2);
+  const r2 = ledger2.recordCalls([
+    { callId: 'k-2', serverName: 'magpie', toolName: 'search', timestamp: 2000 },
+    { callId: 'k-3', serverName: 'github', toolName: 'list_issues', timestamp: 3000 }
+  ]);
+  assert.equal(r2.addedCount, 1);
+  const summary = ledger2.getSummary();
+  assert.equal(summary.totalCalls, 3);
+  assert.equal(summary.uniqueTools, 2);
+  assert.equal(summary.topTools[0].toolName, 'search');
+  assert.equal(summary.topTools[0].count, 2);
+  assert.equal(summary.topTools[1].toolName, 'list_issues');
+  assert.equal(summary.topTools[1].count, 1);
+});
+
+test('renderer 顶栏浮窗边界态：无资产空态与扫描异常重试态', async () => {
+  const rendererMod = require('../src/renderer');
+  const doc = createMockDocument();
+  let popoverRenderFn = null;
+  let scanMode = 'error';
+  let scanCalls = 0;
+  const popContainer = createMockElement('div', doc);
+
+  const mockCtx = {
+    document: doc,
+    window: { location: { pathname: '/', href: 'https://127.0.0.1:51410/' }, addEventListener() {}, removeEventListener() {} },
+    state: {
+      get: (key) => {
+        if (key === 'state:host.locale@1') return { locale: 'zh-CN' };
+        if (key === 'state:host.theme@1') return { theme: 'dark' };
+        return null;
+      }
+    },
+    settings: { get: () => ({ displayMode: 'replace-native', viewMode: 'enhanced', showTopbarUnit: true, tokenBudget: 20000 }) },
+    styles: { inject: () => () => {} },
+    topbar: {
+      registerUnit: () => () => {},
+      updateUnit: () => {},
+      registerPopover: (cfg) => {
+        popoverRenderFn = cfg.render;
+        return { toggle() {}, dispose() {} };
+      }
+    },
+    bridge: {
+      async post(route) {
+        if (route === '/scan') {
+          scanCalls += 1;
+          if (scanMode === 'error') throw new Error('daemon offline');
+          return {
+            ok: true,
+            workspacePath: '',
+            workspaceName: '',
+            items: [],
+            budgets: {
+              customizations: { limit: 20000, used: 0, warnThreshold: 16000, excludedCount: 0 },
+              rules: { limit: 20000, used: 0, warnThreshold: 16000, excludedCount: 0 }
+            }
+          };
+        }
+        return { ok: true };
+      }
+    }
+  };
+
+  await rendererMod.mount(mockCtx);
+  try {
+    assert.equal(typeof popoverRenderFn, 'function');
+    popoverRenderFn(popContainer);
+
+    // Wait for initial failing scan -> error state + retry button
+    const retryBtn = await waitFor(() => popContainer.querySelector('[data-pop-retry]'));
+    assert.ok(popContainer.querySelector('[data-pop-state="error"]'), 'Error state must be rendered on scan failure');
+    assert.match(popContainer.textContent, /daemon offline/);
+
+    // Switch scan to return empty items and click Retry -> empty state rendered, error cleared
+    scanMode = 'empty';
+    const beforeRetry = scanCalls;
+    retryBtn.click();
+    await waitFor(() => scanCalls > beforeRetry && popContainer.querySelector('[data-pop-state="empty"]'));
+    assert.equal(popContainer.querySelector('[data-pop-state="error"]'), null, 'Error banner must clear after retry succeeds');
+    assert.match(popContainer.textContent, /暂无自定义项资产/);
+    assert.equal(popContainer.querySelector('[data-pop-stats="mcp"]'), null, 'MCP section must stay hidden when 0 items');
+    assert.equal(popContainer.querySelector('[data-pop-mcp-toggle]'), null);
+  } finally {
+    rendererMod.dispose();
+  }
+});
+
+test('E2E 原生设置「管理项目文件夹与设置」页注入跳转入口：点击关闭设置并直达该项目增强自定义视图', async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-custom-sp-e2e-'));
+  const stateDir = path.join(tmpRoot, 'state');
+  const projectDir = path.join(tmpRoot, 'demo-project');
+  const skillDir = path.join(projectDir, '.agents', 'skills', 'proj-demo-skill');
+  fs.mkdirSync(skillDir, { recursive: true });
+  fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '# Project Demo Skill\nWorkspace-specific skill.\n', 'utf8');
+
+  const harness = createMockHostHarness({ stateDir });
+  try {
+    const doc = harness.mockDoc;
+
+    // 构造原生 /customizations 容器（点击入口后通过 navigatePath 跳转并原地替换）
+    const nativeMain = createMockElement('main', doc);
+    nativeMain.setAttribute('data-testid', 'customizations-page');
+    nativeMain.textContent = 'Native Customizations';
+    doc.body.appendChild(nativeMain);
+
+    // 构造 Antigravity 原生设置弹窗 -> 项目「管理项目文件夹与设置。」页面
+    const modalWrap = createMockElement('div', doc);
+    modalWrap.className = 'relative w-full h-full flex flex-col overflow-hidden';
+    const splitRow = createMockElement('div', doc);
+    splitRow.className = 'flex-1 min-h-0 w-full relative flex';
+
+    const sidebar = createMockElement('div', doc);
+    sidebar.setAttribute('data-testid', 'settings-sidebar');
+    const closeBtn = createMockElement('button', doc);
+    closeBtn.setAttribute('data-testid', 'close-settings-button');
+    closeBtn.setAttribute('aria-label', 'Close Settings');
+    let settingsClosedCount = 0;
+    closeBtn.addEventListener('click', () => {
+      settingsClosedCount += 1;
+      modalWrap.remove();
+    });
+    sidebar.appendChild(closeBtn);
+
+    const scrollList = createMockElement('div', doc);
+    scrollList.className = 'flex-1 flex flex-col gap-1 py-3 overflow-y-auto';
+    const projectsHead = createMockElement('div', doc);
+    projectsHead.className = 'px-4 mt-2';
+    projectsHead.textContent = 'Projects';
+    scrollList.appendChild(projectsHead);
+    const projNavBtn = createMockElement('button', doc);
+    projNavBtn.setAttribute('aria-current', 'page');
+    projNavBtn.textContent = 'demo-project';
+    scrollList.appendChild(projNavBtn);
+    sidebar.appendChild(scrollList);
+
+    const rightPane = createMockElement('div', doc);
+    rightPane.className = 'relative w-full h-full min-h-0 flex-grow flex flex-col';
+    const scrollContent = createMockElement('div', doc);
+    scrollContent.className = 'flex w-full h-full overflow-auto min-h-0';
+    const column = createMockElement('div', doc);
+    column.className = 'max-w-3xl mx-auto w-full flex flex-col gap-4';
+
+    const header = createMockElement('div', doc);
+    const h1 = createMockElement('h1', doc);
+    h1.textContent = 'demo-project';
+    const subtitle = createMockElement('p', doc);
+    subtitle.textContent = '管理项目文件夹与设置。';
+    subtitle.setAttribute('data-agy-orig-text', 'Manage project folders and settings.');
+    header.appendChild(h1);
+    header.appendChild(subtitle);
+
+    const foldersSection = createMockElement('section', doc);
+    const foldersTitle = createMockElement('h3', doc);
+    foldersTitle.textContent = '项目文件夹';
+    foldersTitle.setAttribute('data-agy-orig-text', 'Project Folders');
+    const folderPathEl = createMockElement('span', doc);
+    folderPathEl.textContent = projectDir;
+    const addFolderBtn = createMockElement('button', doc);
+    addFolderBtn.textContent = '+ 添加项目文件夹';
+    addFolderBtn.setAttribute('data-agy-orig-text', '+ Add Project Folder');
+    foldersSection.appendChild(foldersTitle);
+    foldersSection.appendChild(folderPathEl);
+    foldersSection.appendChild(addFolderBtn);
+
+    column.appendChild(header);
+    column.appendChild(foldersSection);
+    scrollContent.appendChild(column);
+    rightPane.appendChild(scrollContent);
+    splitRow.appendChild(sidebar);
+    splitRow.appendChild(rightPane);
+    modalWrap.appendChild(splitRow);
+    doc.body.appendChild(modalWrap);
+
+    await harness.loadAndRunPlugin(PLUGIN_DIR, {
+      trustLevel: 'T0',
+      grantedPermissions: [
+        'dom:read',
+        'dom:write',
+        'rpc:read',
+        'bridge:route',
+        'fs:plugin-data',
+        'fs:user-files',
+        'process:spawn',
+        'host:control'
+      ]
+    });
+
+    harness.rendererHost.syncNativeSettings();
+    const injectedHost = await waitFor(() =>
+      doc.querySelector('[data-agy-slot="settings-page:agy-daddy.customizations:project-customizations-entry"]')
+    );
+    assert.ok(injectedHost, 'Project settings page must contain injected customizations entry');
+    assert.equal(column.children.indexOf(injectedHost), column.children.indexOf(header) + 1);
+    assert.equal(injectedHost.shadowRoot.querySelector('.ag-sp-title')?.textContent, '增强自定义选项视图');
+
+    const jumpBtn = injectedHost.shadowRoot.querySelector('[data-agy-settings-btn="open-enhanced"]');
+    assert.ok(jumpBtn, 'Injected entry must expose primary jump button');
+    assert.equal(jumpBtn.getAttribute('data-variant'), 'primary');
+
+    // 先将视图模式置为 native，验证点击入口后会强制切入增强视图并打开该项目的自定义项
+    await harness.updatePluginSettings('agy-daddy.customizations', { viewMode: 'native' });
+    jumpBtn.click();
+
+    await waitFor(() => settingsClosedCount === 1);
+    const enhancedRoot = await waitFor(() => {
+      const el = doc.getElementById('agy-customizations-enhanced-root');
+      return el && !el.hidden ? el : null;
+    });
+    assert.ok(enhancedRoot, 'Clicking project settings entry must open enhanced customizations view');
+    assert.equal(nativeMain.getAttribute('data-agy-custom-mode'), 'enhanced');
+
+    // 验证已自动按该项目的文件夹路径完成扫描并展示工作区技能
+    await waitFor(() => {
+      const text = enhancedRoot.shadowRoot?.textContent || '';
+      return text.includes('demo-project') && text.includes('proj-demo-skill');
+    });
+
+    await harness.unloadPlugin('agy-daddy.customizations');
+    harness.assertCleanDispose('agy-daddy.customizations');
+  } finally {
+    await harness.cleanup();
+    try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+});
+
+test('显示层级不变量：自定义项增强中心各视图层 z-index 严格高于对话栏增强插件且不截断内部弹窗', () => {
+  const { HOST_TOGGLE_CSS, SHADOW_CSS } = require('../src/styles');
+  const { CHAT_NAV_STYLES } = require('../../agy-daddy-plugin-chat-nav/src/styles');
+
+  const chatNavMaxZ = Math.max(...Array.from(CHAT_NAV_STYLES.matchAll(/z-index:\s*(\d+)/g), (m) => Number(m[1])));
+  const pageShellMatch = SHADOW_CSS.match(/\.cc-page-shell\s*\{[\s\S]*?\}/);
+  assert.ok(pageShellMatch, '.cc-page-shell rule must exist');
+  assert.match(pageShellMatch[0], /position:\s*relative;/);
+  const pageShellZ = Number(pageShellMatch[0].match(/z-index:\s*(\d+)/)?.[1]);
+  assert.ok(Number.isFinite(pageShellZ) && pageShellZ > chatNavMaxZ, `cc-page-shell z-index (${pageShellZ}) must exceed chat-nav max (${chatNavMaxZ})`);
+
+  const enhancedRootMatch = HOST_TOGGLE_CSS.match(/#agy-customizations-enhanced-root\s*\{[\s\S]*?\}/);
+  assert.ok(enhancedRootMatch, '#agy-customizations-enhanced-root rule must exist');
+  assert.equal(/z-index\s*:/.test(enhancedRootMatch[0]), false, '#agy-customizations-enhanced-root must stay z-index: auto so .cc-modal-backdrop (z-index: 60) is not trapped');
+
+  const nativeToggleZ = Number(HOST_TOGGLE_CSS.match(/#agy-customizations-native-toggle-root\s*\{[\s\S]*?z-index:\s*(\d+)/)?.[1]);
+  const modalBackdropZ = Number(SHADOW_CSS.match(/\.cc-modal-backdrop\s*\{[\s\S]*?z-index:\s*(\d+)/)?.[1]);
+  const overlayZ = Number(HOST_TOGGLE_CSS.match(/#agy-customizations-page-overlay\s*\{[\s\S]*?z-index:\s*(\d+)/)?.[1]);
+
+  assert.ok(nativeToggleZ > chatNavMaxZ, `native toggle z-index (${nativeToggleZ}) must exceed chat-nav max (${chatNavMaxZ})`);
+  assert.ok(modalBackdropZ > pageShellZ && modalBackdropZ > chatNavMaxZ, `modal backdrop z-index (${modalBackdropZ}) must exceed pageShell (${pageShellZ}) and chat-nav max (${chatNavMaxZ})`);
+  assert.ok(overlayZ > modalBackdropZ, `standalone overlay z-index (${overlayZ}) must exceed modal backdrop (${modalBackdropZ})`);
 });

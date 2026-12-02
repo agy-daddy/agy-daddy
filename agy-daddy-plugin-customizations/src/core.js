@@ -218,10 +218,14 @@ async function detectActiveWorkspaceRoot(options = {}) {
 
   if (rpcCaller && options.skipRpc !== true) {
     try {
-      const resp = await rpcCaller.call('GetAllCascadeTrajectories', {}, {
-        timeoutMs: Number(options.rpcTimeoutMs) > 0 ? Number(options.rpcTimeoutMs) : 3000,
-        retryOnTimeout: false
-      });
+      const resp = await rpcCaller.call(
+        'GetAllCascadeTrajectories',
+        { metadata: { ideName: 'antigravity', extensionName: 'antigravity' } },
+        {
+          timeoutMs: Number(options.rpcTimeoutMs) > 0 ? Number(options.rpcTimeoutMs) : 6000,
+          retryOnTimeout: options.retryOnTimeout !== undefined ? Boolean(options.retryOnTimeout) : true
+        }
+      );
       const rawSummaries = resp?.trajectorySummaries || resp?.trajectories || {};
       const entries = Array.isArray(rawSummaries)
         ? rawSummaries
@@ -3002,12 +3006,285 @@ async function applyMcpPolicy(params = {}, options = {}) {
   });
 }
 
+const MCP_CALL_LEDGER_VERSION = 1;
+const MCP_CALL_LEDGER_FILE = 'mcp-tool-calls-ledger.json';
+const MCP_CALL_SEEN_LIMIT = 5000;
+
+function normalizeMcpCallRecord(raw) {
+  if (!isPlainObj(raw)) return null;
+  const callId = String(raw.callId || raw.id || '').trim();
+  const rawToolName = String(raw.rawToolName || '').trim();
+  let serverName = String(raw.serverName || raw.mcpServerName || '').trim();
+  let toolName = String(raw.toolName || raw.mcpToolName || raw.name || '').trim();
+  if (!toolName && rawToolName) {
+    if (rawToolName.startsWith('mcp_')) {
+      const body = rawToolName.slice(4);
+      const idx = body.indexOf('_');
+      if (idx > 0 && idx < body.length - 1) {
+        if (!serverName) serverName = body.slice(0, idx);
+        toolName = body.slice(idx + 1);
+      } else {
+        toolName = body;
+      }
+    } else {
+      toolName = rawToolName;
+    }
+  }
+  if (!toolName && !serverName) return null;
+  if (!toolName) toolName = serverName;
+  const resolvedRaw = rawToolName || (serverName ? `mcp_${serverName}_${toolName}` : toolName);
+  const key = serverName ? `${serverName}::${toolName}` : resolvedRaw;
+  const ts = Number(raw.timestamp);
+  const timestamp = Number.isFinite(ts) && ts > 0 ? Math.round(ts) : Date.now();
+  return {
+    callId: callId || `${key}#${timestamp}`,
+    key,
+    serverName,
+    toolName,
+    rawToolName: resolvedRaw,
+    timestamp
+  };
+}
+
+function buildKnownMcpToolMatcher(knownMcpItems = []) {
+  const exactRawMap = new Map();
+  const serverEntries = [];
+  for (const item of (Array.isArray(knownMcpItems) ? knownMcpItems : [])) {
+    const mcp = item?.mcp || item;
+    if (!isPlainObj(mcp)) continue;
+    const serverName = String(mcp.serverName || item?.name || '').trim();
+    const pluginName = String(mcp.pluginName || item?.pluginName || '').trim();
+    if (!serverName) continue;
+    const displayServer = pluginName ? `${pluginName}/${serverName}` : serverName;
+    const prefixes = new Set([`mcp_${serverName}_`]);
+    if (pluginName) {
+      prefixes.add(`mcp_${pluginName}_${serverName}_`);
+      prefixes.add(`mcp_${pluginName}-${serverName}_`);
+    }
+    const tools = Array.isArray(mcp.tools) ? mcp.tools : [];
+    for (const t of tools) {
+      const tName = typeof t === 'string' ? t.trim() : String(t?.name || '').trim();
+      if (!tName) continue;
+      for (const prefix of prefixes) {
+        exactRawMap.set(`${prefix}${tName}`, { serverName: displayServer, toolName: tName });
+      }
+    }
+    for (const prefix of prefixes) {
+      serverEntries.push({ prefix, serverName: displayServer });
+    }
+  }
+  serverEntries.sort((a, b) => b.prefix.length - a.prefix.length);
+  return { exactRawMap, serverEntries };
+}
+
+class McpToolCallLedger {
+  constructor(storage = null, fileName = MCP_CALL_LEDGER_FILE) {
+    this.storage = storage;
+    this.fileName = fileName;
+    this.state = {
+      version: MCP_CALL_LEDGER_VERSION,
+      updatedAt: 0,
+      totalCalls: 0,
+      seenCallIds: [],
+      byTool: {}
+    };
+    this.seenSet = new Set();
+    this._flushTimer = null;
+    this._dirty = false;
+  }
+
+  load() {
+    if (!this.storage || typeof this.storage.readJson !== 'function') {
+      return { ok: true, totalCalls: this.state.totalCalls };
+    }
+    try {
+      const raw = this.storage.readJson(this.fileName, null);
+      const data = isPlainObj(raw) && 'data' in raw ? raw.data : raw;
+      if (isPlainObj(data) && isPlainObj(data.byTool)) {
+        const seenList = Array.isArray(data.seenCallIds)
+          ? data.seenCallIds.map((x) => String(x || '').trim()).filter(Boolean).slice(-MCP_CALL_SEEN_LIMIT)
+          : [];
+        const byTool = {};
+        let recomputedTotal = 0;
+        for (const [k, v] of Object.entries(data.byTool)) {
+          if (!isPlainObj(v)) continue;
+          const count = Math.max(0, Math.round(Number(v.count) || 0));
+          if (count <= 0) continue;
+          byTool[k] = {
+            key: String(v.key || k),
+            serverName: String(v.serverName || ''),
+            toolName: String(v.toolName || k),
+            rawToolName: String(v.rawToolName || k),
+            count,
+            lastCalledAt: Math.max(0, Math.round(Number(v.lastCalledAt) || 0))
+          };
+          recomputedTotal += count;
+        }
+        this.state = {
+          version: MCP_CALL_LEDGER_VERSION,
+          updatedAt: Math.max(0, Math.round(Number(data.updatedAt) || 0)),
+          totalCalls: Math.max(recomputedTotal, Math.round(Number(data.totalCalls) || 0)),
+          seenCallIds: seenList,
+          byTool
+        };
+        this.seenSet = new Set(seenList);
+      }
+    } catch {}
+    return { ok: true, totalCalls: this.state.totalCalls };
+  }
+
+  clearPendingFlush() {
+    if (this._flushTimer !== null) {
+      clearTimeout(this._flushTimer);
+      this._flushTimer = null;
+    }
+  }
+
+  flush() {
+    this.clearPendingFlush();
+    if (!this._dirty) return true;
+    this._dirty = false;
+    if (!this.storage) return true;
+    try {
+      if (typeof this.storage.writeJson === 'function') {
+        this.storage.writeJson(this.fileName, this.state);
+        return true;
+      }
+      if (typeof this.storage.writeJsonAsync === 'function') {
+        void this.storage.writeJsonAsync(this.fileName, this.state).catch(() => {});
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  scheduleFlush(debounceMs = 1200) {
+    this.clearPendingFlush();
+    const wait = Math.max(50, Math.min(10000, Number(debounceMs) || 1200));
+    this._flushTimer = setTimeout(() => {
+      this._flushTimer = null;
+      this.flush();
+    }, wait);
+    if (typeof this._flushTimer?.unref === 'function') {
+      this._flushTimer.unref();
+    }
+  }
+
+  recordCalls(calls = [], opts = {}) {
+    const list = Array.isArray(calls) ? calls : [];
+    let addedCount = 0;
+    for (const raw of list) {
+      const rec = normalizeMcpCallRecord(raw);
+      if (!rec) continue;
+      if (this.seenSet.has(rec.callId)) continue;
+      this.seenSet.add(rec.callId);
+      this.state.seenCallIds.push(rec.callId);
+      while (this.state.seenCallIds.length > MCP_CALL_SEEN_LIMIT) {
+        const dropped = this.state.seenCallIds.shift();
+        if (dropped) this.seenSet.delete(dropped);
+      }
+
+      const existing = this.state.byTool[rec.key];
+      if (existing) {
+        existing.count += 1;
+        existing.lastCalledAt = Math.max(existing.lastCalledAt || 0, rec.timestamp);
+        if (!existing.serverName && rec.serverName) existing.serverName = rec.serverName;
+        if (!existing.rawToolName && rec.rawToolName) existing.rawToolName = rec.rawToolName;
+      } else {
+        this.state.byTool[rec.key] = {
+          key: rec.key,
+          serverName: rec.serverName,
+          toolName: rec.toolName,
+          rawToolName: rec.rawToolName,
+          count: 1,
+          lastCalledAt: rec.timestamp
+        };
+      }
+      this.state.totalCalls += 1;
+      this.state.updatedAt = Math.max(this.state.updatedAt || 0, rec.timestamp, Date.now());
+      addedCount += 1;
+    }
+
+    if (addedCount > 0) {
+      this._dirty = true;
+      if (opts.deferPersist) {
+        this.scheduleFlush(opts.debounceMs);
+      } else {
+        this.flush();
+      }
+    }
+
+    return {
+      changed: addedCount > 0,
+      addedCount,
+      totalCalls: this.state.totalCalls
+    };
+  }
+
+  getSummary({ knownMcpItems = [], limit = 5 } = {}) {
+    const matcher = buildKnownMcpToolMatcher(knownMcpItems);
+    const mergedMap = new Map();
+
+    for (const entry of Object.values(this.state.byTool)) {
+      if (!entry || entry.count <= 0) continue;
+      let serverName = entry.serverName || '';
+      let toolName = entry.toolName || entry.key;
+      const rawName = entry.rawToolName || '';
+
+      if (rawName && matcher.exactRawMap.has(rawName)) {
+        const hit = matcher.exactRawMap.get(rawName);
+        serverName = hit.serverName;
+        toolName = hit.toolName;
+      } else if (rawName) {
+        for (const cand of matcher.serverEntries) {
+          if (rawName.startsWith(cand.prefix) && rawName.length > cand.prefix.length) {
+            serverName = cand.serverName;
+            toolName = rawName.slice(cand.prefix.length);
+            break;
+          }
+        }
+      }
+
+      const normKey = serverName ? `${serverName}::${toolName}` : toolName;
+      const prev = mergedMap.get(normKey);
+      if (prev) {
+        prev.count += entry.count;
+        prev.lastCalledAt = Math.max(prev.lastCalledAt, entry.lastCalledAt || 0);
+      } else {
+        mergedMap.set(normKey, {
+          key: normKey,
+          serverName,
+          toolName,
+          rawToolName: rawName || normKey,
+          count: entry.count,
+          lastCalledAt: entry.lastCalledAt || 0
+        });
+      }
+    }
+
+    const sorted = Array.from(mergedMap.values()).sort((a, b) => (
+      (b.count - a.count)
+      || (b.lastCalledAt - a.lastCalledAt)
+      || String(a.toolName).localeCompare(String(b.toolName))
+    ));
+    const maxItems = Math.max(1, Math.min(20, Number(limit) || 5));
+
+    return {
+      totalCalls: this.state.totalCalls,
+      uniqueTools: sorted.length,
+      updatedAt: this.state.updatedAt || 0,
+      topTools: sorted.slice(0, maxItems)
+    };
+  }
+}
+
 module.exports = {
   CUSTOMIZATION_TYPES,
   CUSTOMIZATION_SCOPES,
   DEFAULT_TOKEN_BUDGET,
   DEFAULT_WARN_RATIO,
   KNOWN_MCP_PLUGIN_TOOLS,
+  McpToolCallLedger,
   resolveStateDir,
   assertSafeItemName,
   assertInsideRoot,

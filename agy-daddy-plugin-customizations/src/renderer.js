@@ -27,7 +27,8 @@ const ICONS = Object.freeze({
   eye: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
   edit: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>',
   folderOpen: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>',
-  ban: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></svg>'
+  ban: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></svg>',
+  arrowRight: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>'
 });
 
 const ASSET_KIND_BADGES = Object.freeze({
@@ -139,6 +140,97 @@ function getStatusCounts(items = [], scopeFilter = 'all', typeFilter = 'all') {
     else disabled += 1;
   }
   return { all, enabled, disabled };
+}
+
+function normalizeMcpCallStats(raw) {
+  const src = isPlainObject(raw) ? raw : {};
+  const rawTools = Array.isArray(src.topTools) ? src.topTools : [];
+  const topTools = rawTools
+    .filter((entry) => isPlainObject(entry))
+    .map((entry) => ({
+      key: String(entry.key || entry.toolName || '').trim(),
+      serverName: String(entry.serverName || '').trim(),
+      toolName: String(entry.toolName || entry.key || '').trim(),
+      rawToolName: String(entry.rawToolName || entry.toolName || entry.key || '').trim(),
+      count: Math.max(0, Math.round(Number(entry.count) || 0)),
+      lastCalledAt: Math.max(0, Math.round(Number(entry.lastCalledAt) || 0))
+    }))
+    .filter((entry) => entry.toolName && entry.count > 0);
+  const sumTop = topTools.reduce((acc, item) => acc + item.count, 0);
+  return {
+    totalCalls: Math.max(sumTop, Math.round(Number(src.totalCalls) || 0)),
+    uniqueTools: Math.max(topTools.length, Math.round(Number(src.uniqueTools) || 0)),
+    updatedAt: Math.max(0, Math.round(Number(src.updatedAt) || 0)),
+    topTools
+  };
+}
+
+function computePopoverStats(items = [], budgets = {}) {
+  const scopeCounts = getScopeCounts(items);
+  const kindOrder = ['skills', 'mcp', 'plugins', 'rules', 'agents', 'hooks'];
+  const kindMap = {};
+  for (const k of kindOrder) {
+    kindMap[k] = { kind: k, total: 0, active: 0, tokens: 0 };
+  }
+
+  let activeCount = 0;
+  let mcpServersTotal = 0;
+  let mcpServersActive = 0;
+  let mcpToolsTotal = 0;
+  let mcpToolsEager = 0;
+  let mcpToolsLazy = 0;
+  let mcpToolsExcluded = 0;
+
+  for (const item of items) {
+    if (!item) continue;
+    const isActive = Boolean(item.enabled && !item.workspaceDisabled);
+    if (isActive) activeCount += 1;
+
+    const bucket = kindMap[item.kind];
+    if (bucket) {
+      bucket.total += 1;
+      if (isActive) {
+        bucket.active += 1;
+        bucket.tokens += item.tokens || 0;
+      }
+    }
+
+    if (item.kind === 'mcp' && item.mcp) {
+      mcpServersTotal += 1;
+      if (isActive) {
+        mcpServersActive += 1;
+        const m = item.mcp;
+        const serverTools = m.totalTools > 0 ? m.totalTools : (m.cachedToolCount || 0);
+        const serverEager = m.eagerTools || 0;
+        const serverLazy = m.totalTools > 0 ? (m.lazyTools || 0) : (m.cachedToolCount || 0);
+        mcpToolsTotal += serverTools;
+        mcpToolsEager += serverEager;
+        mcpToolsLazy += serverLazy;
+        mcpToolsExcluded += Array.isArray(m.excludedTools) ? m.excludedTools.length : 0;
+      }
+    }
+  }
+
+  const mainExcluded = Number(budgets?.customizations?.excludedCount) || 0;
+  const rulesExcluded = Number(budgets?.rules?.excludedCount) || 0;
+
+  return {
+    total: items.length,
+    active: activeCount,
+    disabled: Math.max(0, items.length - activeCount),
+    global: scopeCounts.global,
+    workspace: scopeCounts.workspace,
+    excludedTotal: mainExcluded + rulesExcluded,
+    kinds: kindOrder.map((k) => kindMap[k]),
+    mcp: {
+      serversTotal: mcpServersTotal,
+      serversActive: mcpServersActive,
+      toolsTotal: mcpToolsTotal,
+      toolsEager: mcpToolsEager,
+      toolsLazy: mcpToolsLazy,
+      toolsExcluded: mcpToolsExcluded
+    }
+  };
 }
 
 function filterItems(items = [], filters = {}) {
@@ -316,7 +408,8 @@ function normalizePayload(rawPayload, defaultBudget = DEFAULT_TOKEN_BUDGET) {
     workspacePath: wsPath,
     workspaceName: wsName,
     items,
-    budgets
+    budgets,
+    mcpCallStats: src?.mcpCallStats ? normalizeMcpCallStats(src.mcpCallStats) : null
   };
 }
 
@@ -651,6 +744,7 @@ async function mount(ctx) {
   const state = {
     loading: false,
     loaded: false,
+    scanError: null,
     busyId: null,
     toast: null, // { tone: 'info'|'warn'|'error', spinning?: boolean, text: string }
     workspacePath: '',
@@ -664,6 +758,7 @@ async function mount(ctx) {
       customizations: { limit: settings.tokenBudget, used: 0, warnThreshold: Math.round(settings.tokenBudget * DEFAULT_WARN_RATIO), excludedCount: 0 },
       rules: { limit: settings.tokenBudget, used: 0, warnThreshold: Math.round(settings.tokenBudget * DEFAULT_WARN_RATIO), excludedCount: 0 }
     },
+    mcpCallStats: normalizeMcpCallStats(ctx?.state?.get?.('state:customizations.summary@1')?.mcpCallStats),
     confirmUninstallId: null,
     expandedMcpIds: new Set(),
     selectedIds: new Set(),
@@ -688,6 +783,8 @@ async function mount(ctx) {
   let standaloneShadow = null;
   let popoverNode = null;
   let popoverHandle = null;
+  let settingsPageHandle = null;
+  let pendingWorkspaceOnLoad = '';
   let unitDispose = null;
   let lastTopbarUnitSig = null;
   let domObserver = null;
@@ -699,6 +796,7 @@ async function mount(ctx) {
   let nativeToggleWinResizeCleanup = null;
   let nativeTogglePositionRaf = null;
   let lastNativeTogglePosSig = null;
+  let pendingRedetectOnLoad = false;
 
   const stopHostCss = typeof ctx?.styles?.inject === 'function'
     ? ctx.styles.inject(HOST_TOGGLE_CSS, { scope: 'document', id: 'customizations-host-toggle' })
@@ -720,6 +818,10 @@ async function mount(ctx) {
     state.workspaceName = normalized.workspaceName;
     state.items = normalized.items;
     state.budgets = normalized.budgets;
+    if (normalized.mcpCallStats) {
+      state.mcpCallStats = normalized.mcpCallStats;
+    }
+    state.scanError = null;
     state.loaded = true;
     updateTopbarUnit();
   }
@@ -731,22 +833,43 @@ async function mount(ctx) {
       renderAll();
       return state;
     }
+    const redetectWorkspace = Boolean(opts.forceRefresh || opts.redetectWorkspace);
+    const explicitWorkspace = typeof opts.workspacePath === 'string' && opts.workspacePath.trim()
+      ? opts.workspacePath.trim()
+      : '';
     state.loading = true;
+    state.scanError = null;
     renderAll();
     try {
-      const res = await ctx.bridge.post('/scan', {
-        ...(state.workspacePath ? { workspacePath: state.workspacePath } : {}),
-        ...(opts.workspacePath ? { workspacePath: opts.workspacePath } : {}),
+      const reqBody = {
         tokenBudget: settings.tokenBudget
-      });
+      };
+      if (explicitWorkspace) {
+        reqBody.workspacePath = explicitWorkspace;
+      } else if (!redetectWorkspace && state.workspacePath) {
+        reqBody.workspacePath = state.workspacePath;
+      }
+      const res = await ctx.bridge.post('/scan', reqBody);
       if (res && Array.isArray(res.items)) {
         applyPayload(res);
       }
     } catch (err) {
-      state.toast = { tone: 'error', text: `扫描失败：${err?.message || String(err)}` };
+      const errMsg = err?.message || String(err);
+      state.scanError = errMsg;
+      state.toast = { tone: 'error', text: `扫描失败：${errMsg}` };
     } finally {
       state.loading = false;
+      const shouldFollowUp = !disposed && (
+        Boolean(pendingWorkspaceOnLoad && pendingWorkspaceOnLoad !== state.workspacePath)
+        || (pendingRedetectOnLoad && !state.workspacePath)
+      );
+      const nextExplicitWs = pendingWorkspaceOnLoad;
+      pendingWorkspaceOnLoad = '';
+      pendingRedetectOnLoad = false;
       if (!disposed) renderAll();
+      if (shouldFollowUp) {
+        void fetchScan(nextExplicitWs ? { workspacePath: nextExplicitWs, forceRefresh: true } : { redetectWorkspace: true });
+      }
     }
     return state;
   }
@@ -821,8 +944,8 @@ async function mount(ctx) {
               renderPopover();
             },
             onToggle(open) {
-              if (open && !state.loaded && !state.loading) {
-                void fetchScan();
+              if (open && (!state.loaded || !state.workspacePath) && !state.loading) {
+                void fetchScan({ redetectWorkspace: true });
               } else if (open) {
                 renderPopover();
               }
@@ -1222,12 +1345,17 @@ async function mount(ctx) {
       teardownNativeToggleAnchorListeners();
       const mountEl = enhancedShadow?.querySelector?.('[data-role="enhanced-mount"]');
       const mountEmpty = !mountEl || !mountEl.children || mountEl.children.length === 0;
-      const needsRender = !opts?.skipRender && (!alreadyAttached || prevMode !== 'enhanced' || mountEmpty);
+      const enteringEnhanced = !alreadyAttached || prevMode !== 'enhanced';
+      const needsRender = !opts?.skipRender && (enteringEnhanced || mountEmpty);
       if (needsRender) {
         renderCenterInto(enhancedShadow, '[data-role="enhanced-mount"]', 'replace-native');
       }
-      if (!state.loaded && !state.loading) {
-        void fetchScan();
+      if (!state.loaded || enteringEnhanced) {
+        if (state.loading) {
+          if (enteringEnhanced && !state.workspacePath) pendingRedetectOnLoad = true;
+        } else {
+          void fetchScan({ redetectWorkspace: true });
+        }
       }
     } else {
       syncNativeToggleAnchor(container);
@@ -1272,6 +1400,27 @@ async function mount(ctx) {
       try { popoverHandle.toggle(false); } catch {}
     }
 
+    const explicitWorkspace = typeof opts?.workspacePath === 'string' && opts.workspacePath.trim()
+      ? opts.workspacePath.trim()
+      : '';
+    const triggerCenterScan = (forceRedetect = false) => {
+      if (explicitWorkspace && explicitWorkspace !== state.workspacePath) {
+        if (state.loading) {
+          pendingWorkspaceOnLoad = explicitWorkspace;
+        } else {
+          void fetchScan({ workspacePath: explicitWorkspace, forceRefresh: true });
+        }
+        return;
+      }
+      if (forceRedetect || !state.loaded || !state.workspacePath) {
+        if (state.loading) {
+          if (!state.workspacePath) pendingRedetectOnLoad = true;
+        } else {
+          void fetchScan({ redetectWorkspace: true });
+        }
+      }
+    };
+
     const forceStandalone = opts?.standalone === true || settings.displayMode === 'standalone-page';
     if (!forceStandalone) {
       if (settings.viewMode !== 'enhanced') {
@@ -1281,7 +1430,7 @@ async function mount(ctx) {
       if (syncNativeReplacement()) {
         state.standaloneOpen = false;
         if (standaloneOverlayEl) standaloneOverlayEl.hidden = true;
-        if (!state.loaded && !state.loading) void fetchScan();
+        triggerCenterScan(false);
         return { ok: true, mode: 'replace-native' };
       }
 
@@ -1296,7 +1445,7 @@ async function mount(ctx) {
       if (syncNativeReplacement()) {
         state.standaloneOpen = false;
         if (standaloneOverlayEl) standaloneOverlayEl.hidden = true;
-        if (!state.loaded && !state.loading) void fetchScan();
+        triggerCenterScan(false);
         return { ok: true, mode: 'replace-native' };
       }
 
@@ -1308,20 +1457,19 @@ async function mount(ctx) {
         if (syncNativeReplacement()) {
           state.standaloneOpen = false;
           if (standaloneOverlayEl) standaloneOverlayEl.hidden = true;
-          if (!state.loaded && !state.loading) void fetchScan();
+          triggerCenterScan(false);
           return { ok: true, mode: 'replace-native' };
         }
       }
     }
 
     // Standalone full-page overlay (explicit mode or automatic fallback)
+    const wasStandaloneOpen = state.standaloneOpen;
     ensureStandaloneOverlay();
     state.standaloneOpen = true;
     standaloneOverlayEl.hidden = false;
     renderCenterInto(standaloneShadow, '[data-role="standalone-mount"]', 'standalone-page');
-    if (!state.loaded && !state.loading) {
-      void fetchScan();
-    }
+    triggerCenterScan(!wasStandaloneOpen);
     return { ok: true, mode: forceStandalone ? 'standalone-page' : 'standalone-fallback' };
   }
 
@@ -2337,19 +2485,34 @@ async function mount(ctx) {
     }
 
     if (item.scope === 'global' && item.canPromote) {
+      const noWs = !state.workspacePath;
+      const tipText = noWs
+        ? t('card.promoteNoWorkspace')
+        : (item.promotedToWorkspace ? t('card.promoteSynced') : t('card.promoteCopyHint'));
+      const btnDisabled = isBusy || !hasBridge || noWs || item.promotedToWorkspace;
+      const wrap = doc.createElement('span');
+      wrap.className = 'cc-btn-tooltip-wrap';
+      wrap.setAttribute('data-disabled', btnDisabled ? 'true' : 'false');
+      wrap.setAttribute('title', tipText);
       const btn = doc.createElement('button');
       btn.type = 'button';
       btn.className = 'cc-btn cc-btn-compact';
       btn.setAttribute('data-custom-promote', item.id);
-      const noWs = !state.workspacePath;
-      btn.disabled = isBusy || !hasBridge || noWs || item.promotedToWorkspace;
-      btn.setAttribute('title', noWs ? t('card.promoteNoWorkspace') : (item.promotedToWorkspace ? t('card.promoteSynced') : t('card.promoteCopyHint')));
+      btn.disabled = btnDisabled;
+      btn.setAttribute('title', tipText);
       btn.appendChild(createIconEl(doc, ICONS.folderSync));
       const lbl = doc.createElement('span');
       lbl.textContent = item.promotedToWorkspace ? t('action.promoted') : t('action.promote');
       btn.appendChild(lbl);
       btn.addEventListener('click', () => handlers.onMigrate(item, 'to-workspace'));
-      leftBtns.appendChild(btn);
+      wrap.appendChild(btn);
+      const tip = doc.createElement('span');
+      tip.className = 'cc-btn-tooltip';
+      tip.setAttribute('role', 'tooltip');
+      tip.setAttribute('data-custom-promote-tooltip', item.id);
+      tip.textContent = tipText;
+      wrap.appendChild(tip);
+      leftBtns.appendChild(wrap);
     }
 
     if (item.scope === 'workspace' && item.canMigrateToGlobal) {
@@ -4041,93 +4204,306 @@ async function mount(ctx) {
     clearNode(popoverNode);
 
     const hasBridge = typeof ctx?.bridge?.post === 'function';
-    const handlers = getActionHandlers();
     const wrap = doc.createElement('div');
     wrap.className = 'agy-cc-pop';
 
     const mainBudget = state.budgets.customizations;
+    const rulesBudget = state.budgets.rules;
     const pct = clampPct((mainBudget.used / Math.max(1, mainBudget.limit)) * 100);
     const tone = resolveBudgetTone(mainBudget);
-    const scopeCounts = getScopeCounts(state.items);
+    const rulesPct = clampPct((rulesBudget.used / Math.max(1, rulesBudget.limit)) * 100);
+    const rulesTone = resolveBudgetTone(rulesBudget);
+    const stats = computePopoverStats(state.items, state.budgets);
 
-    const summary = doc.createElement('div');
-    summary.className = 'agy-cc-pop-summary';
-    const meta = doc.createElement('div');
-    meta.className = 'agy-cc-pop-meta';
-    const mLbl = doc.createElement('span');
-    mLbl.textContent = t('popover.budget');
-    const mVal = doc.createElement('span');
-    mVal.className = 'agy-cc-pop-val';
-    mVal.textContent = `${formatNumber(mainBudget.used)} / ${formatNumber(mainBudget.limit)} (${pct}%)`;
-    meta.appendChild(mLbl);
-    meta.appendChild(mVal);
+    // Header bar: active workspace + enabled summary
+    const headerBar = doc.createElement('div');
+    headerBar.className = 'agy-cc-pop-header-bar';
+    const wsSpan = doc.createElement('span');
+    wsSpan.className = 'agy-cc-pop-ws';
+    wsSpan.setAttribute('data-pop-workspace', state.workspaceName || '');
+    wsSpan.textContent = state.workspaceName
+      ? t('workspace.chip', { name: state.workspaceName })
+      : t('workspace.bannerNone');
+    headerBar.appendChild(wsSpan);
 
-    const track = doc.createElement('div');
-    track.className = 'agy-cc-pop-track';
-    const fill = doc.createElement('div');
-    fill.className = 'agy-cc-pop-fill';
-    fill.setAttribute('data-tone', tone);
-    fill.style.setProperty('width', `${Math.min(100, pct)}%`);
-    track.appendChild(fill);
+    if (state.loaded && stats.total > 0) {
+      const activePill = doc.createElement('span');
+      activePill.className = 'agy-cc-pop-active-pill';
+      activePill.setAttribute('data-pop-active-summary', `${stats.active}/${stats.total}`);
+      activePill.textContent = t('popover.activeRatio', { active: stats.active, total: stats.total });
+      headerBar.appendChild(activePill);
+    }
+    wrap.appendChild(headerBar);
 
-    const miniGrid = doc.createElement('div');
-    miniGrid.className = 'agy-cc-pop-mini-grid';
-    for (const cInfo of [
-      { l: t('popover.global'), v: `${scopeCounts.global}` },
-      { l: t('popover.workspace'), v: `${scopeCounts.workspace}` },
-      { l: t('popover.excluded'), v: `${mainBudget.excludedCount || 0}` }
-    ]) {
-      const cell = doc.createElement('div');
-      cell.className = 'agy-cc-pop-mini-cell';
-      const l = doc.createElement('span');
-      l.className = 'agy-cc-pop-mini-label';
-      l.textContent = cInfo.l;
-      const v = doc.createElement('span');
-      v.className = 'agy-cc-pop-mini-value';
-      v.textContent = cInfo.v;
-      cell.appendChild(l);
-      cell.appendChild(v);
-      miniGrid.appendChild(cell);
+    // Error alert (if scan failed)
+    if (state.scanError) {
+      const errBox = doc.createElement('div');
+      errBox.className = 'agy-cc-pop-error-bar';
+      errBox.setAttribute('data-pop-state', 'error');
+      const errMsg = doc.createElement('span');
+      errMsg.className = 'agy-cc-pop-error-text';
+      errMsg.textContent = t('popover.error', { error: state.scanError });
+      errBox.appendChild(errMsg);
+      if (hasBridge) {
+        const retryBtn = doc.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'agy-cc-pop-retry-btn';
+        retryBtn.setAttribute('data-pop-retry', '1');
+        retryBtn.disabled = Boolean(state.loading);
+        retryBtn.textContent = t('popover.retry');
+        retryBtn.addEventListener('click', () => { void fetchScan({ forceRefresh: true }); });
+        errBox.appendChild(retryBtn);
+      }
+      wrap.appendChild(errBox);
     }
 
-    summary.appendChild(meta);
-    summary.appendChild(track);
-    summary.appendChild(miniGrid);
-    wrap.appendChild(summary);
+    if (state.loading && !state.loaded) {
+      const loadBox = doc.createElement('div');
+      loadBox.className = 'agy-cc-pop-state';
+      loadBox.setAttribute('data-pop-state', 'loading');
+      loadBox.textContent = t('popover.loading');
+      wrap.appendChild(loadBox);
+    } else if (!state.loaded && state.scanError) {
+      // Error box already shown above; keep compact with open button below
+    } else {
+      // Budget summary card: main context pool + rules independent pool + scope/excluded mini grid
+      const summary = doc.createElement('div');
+      summary.className = 'agy-cc-pop-summary';
 
-    const mcpItems = state.items.filter((it) => it && it.kind === 'mcp' && it.mcp);
-    if (mcpItems.length > 0) {
-      const secTitle = doc.createElement('div');
-      secTitle.className = 'agy-cc-pop-sec-title';
-      secTitle.textContent = t('popover.mcpQuick');
-      wrap.appendChild(secTitle);
+      const meta = doc.createElement('div');
+      meta.className = 'agy-cc-pop-meta';
+      const mLbl = doc.createElement('span');
+      mLbl.textContent = t('popover.budget');
+      const mVal = doc.createElement('span');
+      mVal.className = 'agy-cc-pop-val';
+      mVal.textContent = `${formatNumber(mainBudget.used)} / ${formatNumber(mainBudget.limit)} (${pct}%)`;
+      meta.appendChild(mLbl);
+      meta.appendChild(mVal);
 
-      for (const mItem of mcpItems.slice(0, 4)) {
-        const row = doc.createElement('div');
-        row.className = 'agy-cc-pop-row';
-        const info = doc.createElement('div');
-        info.className = 'agy-cc-pop-row-info';
-        const name = doc.createElement('span');
-        name.className = 'agy-cc-pop-row-title';
-        name.textContent = mItem.displayName || mItem.name;
-        const sub = doc.createElement('span');
-        sub.className = 'agy-cc-pop-row-sub';
-        sub.textContent = `${mItem.mcp.policy === 'lazy' ? t('mcp.policyLazyLabel') : t('mcp.policyEagerLabel')} · ${t('kpi.tokensShort', { count: formatNumber(mItem.tokens) })}`;
-        info.appendChild(name);
-        info.appendChild(sub);
+      const track = doc.createElement('div');
+      track.className = 'agy-cc-pop-track';
+      const fill = doc.createElement('div');
+      fill.className = 'agy-cc-pop-fill';
+      fill.setAttribute('data-tone', tone);
+      fill.style.setProperty('width', `${Math.min(100, pct)}%`);
+      track.appendChild(fill);
 
-        const btn = doc.createElement('button');
-        btn.type = 'button';
-        btn.className = mItem.mcp.policy === 'lazy' ? 'ag-btn ag-btn-compact' : 'ag-btn ag-btn-compact ag-btn-primary';
-        btn.setAttribute('data-pop-mcp-toggle', mItem.id);
-        btn.disabled = Boolean(state.busyId) || !hasBridge;
-        btn.textContent = mItem.mcp.policy === 'lazy' ? t('popover.toEager') : t('popover.toLazy');
-        btn.addEventListener('click', () => {
-          handlers.onSetMcpPolicy(mItem, mItem.mcp.policy === 'lazy' ? 'eager' : 'lazy');
-        });
-        row.appendChild(info);
-        row.appendChild(btn);
-        wrap.appendChild(row);
+      summary.appendChild(meta);
+      summary.appendChild(track);
+
+      // Rules independent budget sub-row
+      const rulesRow = doc.createElement('div');
+      rulesRow.className = 'agy-cc-pop-rules-budget';
+      rulesRow.setAttribute('data-pop-stats', 'rules-budget');
+      const rMeta = doc.createElement('div');
+      rMeta.className = 'agy-cc-pop-sub-meta';
+      const rLbl = doc.createElement('span');
+      rLbl.textContent = t('popover.rulesBudget');
+      const rVal = doc.createElement('span');
+      rVal.className = 'agy-cc-pop-sub-val';
+      rVal.textContent = `${formatNumber(rulesBudget.used)} / ${formatNumber(rulesBudget.limit)} (${rulesPct}%)`;
+      rMeta.appendChild(rLbl);
+      rMeta.appendChild(rVal);
+      const rTrack = doc.createElement('div');
+      rTrack.className = 'agy-cc-pop-sub-track';
+      const rFill = doc.createElement('div');
+      rFill.className = 'agy-cc-pop-fill';
+      rFill.setAttribute('data-tone', rulesTone);
+      rFill.style.setProperty('width', `${Math.min(100, rulesPct)}%`);
+      rTrack.appendChild(rFill);
+      rulesRow.appendChild(rMeta);
+      rulesRow.appendChild(rTrack);
+      summary.appendChild(rulesRow);
+
+      const miniGrid = doc.createElement('div');
+      miniGrid.className = 'agy-cc-pop-mini-grid';
+      for (const cInfo of [
+        { key: 'global', l: t('popover.global'), v: `${stats.global}`, tone: '' },
+        { key: 'workspace', l: t('popover.workspace'), v: `${stats.workspace}`, tone: '' },
+        { key: 'excluded', l: t('popover.excluded'), v: `${stats.excludedTotal}`, tone: stats.excludedTotal > 0 ? 'danger' : '' }
+      ]) {
+        const cell = doc.createElement('div');
+        cell.className = 'agy-cc-pop-mini-cell';
+        cell.setAttribute('data-pop-kpi', cInfo.key);
+        if (cInfo.tone) cell.setAttribute('data-tone', cInfo.tone);
+        const l = doc.createElement('span');
+        l.className = 'agy-cc-pop-mini-label';
+        l.textContent = cInfo.l;
+        const v = doc.createElement('span');
+        v.className = 'agy-cc-pop-mini-value';
+        v.textContent = cInfo.v;
+        cell.appendChild(l);
+        cell.appendChild(v);
+        miniGrid.appendChild(cell);
+      }
+
+      summary.appendChild(miniGrid);
+      wrap.appendChild(summary);
+
+      if (stats.total === 0) {
+        const emptyBox = doc.createElement('div');
+        emptyBox.className = 'agy-cc-pop-state';
+        emptyBox.setAttribute('data-pop-state', 'empty');
+        emptyBox.textContent = t('popover.empty');
+        wrap.appendChild(emptyBox);
+      } else {
+        // Section 1: Asset Breakdown (6 kinds: active/total)
+        const kindSec = doc.createElement('div');
+        kindSec.className = 'agy-cc-pop-section';
+        kindSec.setAttribute('data-pop-stats', 'kinds');
+        const kindTitle = doc.createElement('div');
+        kindTitle.className = 'agy-cc-pop-sec-title';
+        kindTitle.textContent = t('popover.assetBreakdown');
+        kindSec.appendChild(kindTitle);
+
+        const kindGrid = doc.createElement('div');
+        kindGrid.className = 'agy-cc-pop-kind-grid';
+        for (const kStat of stats.kinds) {
+          const cell = doc.createElement('div');
+          cell.className = 'agy-cc-pop-kind-cell';
+          cell.setAttribute('data-pop-kind', kStat.kind);
+          if (kStat.total === 0) cell.setAttribute('data-empty', 'true');
+          const kLbl = doc.createElement('span');
+          kLbl.className = 'agy-cc-pop-kind-label';
+          kLbl.textContent = t(`kind.${kStat.kind}`);
+          const kVal = doc.createElement('span');
+          kVal.className = 'agy-cc-pop-kind-value';
+          kVal.textContent = `${kStat.active}/${kStat.total}`;
+          cell.appendChild(kLbl);
+          cell.appendChild(kVal);
+          kindGrid.appendChild(cell);
+        }
+        kindSec.appendChild(kindGrid);
+        wrap.appendChild(kindSec);
+
+        // Section 2: MCP Server & Tools Overview (shown when MCP items exist)
+        if (stats.mcp.serversTotal > 0) {
+          const mcpSec = doc.createElement('div');
+          mcpSec.className = 'agy-cc-pop-section';
+          mcpSec.setAttribute('data-pop-stats', 'mcp');
+          const mcpTitle = doc.createElement('div');
+          mcpTitle.className = 'agy-cc-pop-sec-title';
+          mcpTitle.textContent = t('popover.mcpOverview');
+          mcpSec.appendChild(mcpTitle);
+
+          const mcpGrid = doc.createElement('div');
+          mcpGrid.className = 'agy-cc-pop-mcp-grid';
+          for (const mCell of [
+            {
+              key: 'servers',
+              l: t('popover.mcpServers'),
+              v: `${stats.mcp.serversActive}/${stats.mcp.serversTotal}`,
+              sub: ''
+            },
+            {
+              key: 'tools',
+              l: t('popover.mcpTools'),
+              v: `${formatNumber(stats.mcp.toolsTotal)}`,
+              sub: stats.mcp.toolsExcluded > 0 ? t('popover.mcpToolsExcluded', { count: stats.mcp.toolsExcluded }) : ''
+            },
+            {
+              key: 'split',
+              l: t('popover.mcpToolSplit'),
+              v: `${stats.mcp.toolsEager} / ${stats.mcp.toolsLazy}`,
+              sub: ''
+            }
+          ]) {
+            const cell = doc.createElement('div');
+            cell.className = 'agy-cc-pop-mini-cell';
+            cell.setAttribute('data-pop-mcp-kpi', mCell.key);
+            if (mCell.sub) cell.setAttribute('data-tone', 'danger');
+            const l = doc.createElement('span');
+            l.className = 'agy-cc-pop-mini-label';
+            l.textContent = mCell.l;
+            const v = doc.createElement('span');
+            v.className = 'agy-cc-pop-mini-value';
+            v.textContent = mCell.v;
+            cell.appendChild(l);
+            cell.appendChild(v);
+            if (mCell.sub) {
+              const s = doc.createElement('span');
+              s.className = 'agy-cc-pop-mini-sub';
+              s.textContent = mCell.sub;
+              cell.appendChild(s);
+            }
+            mcpGrid.appendChild(cell);
+          }
+          mcpSec.appendChild(mcpGrid);
+          wrap.appendChild(mcpSec);
+        }
+
+        // Section 3: Incremental MCP Tool Call Counts (from host telemetry channel)
+        const callStats = state.mcpCallStats || { totalCalls: 0, uniqueTools: 0, topTools: [] };
+        const callSec = doc.createElement('div');
+        callSec.className = 'agy-cc-pop-section';
+        callSec.setAttribute('data-pop-stats', 'mcp-calls');
+        const callHead = doc.createElement('div');
+        callHead.className = 'agy-cc-pop-sec-head';
+        const callTitle = doc.createElement('div');
+        callTitle.className = 'agy-cc-pop-sec-title';
+        callTitle.textContent = t('popover.mcpCallsTitle');
+        callHead.appendChild(callTitle);
+        if (callStats.totalCalls > 0) {
+          const totalBadge = doc.createElement('span');
+          totalBadge.className = 'agy-cc-pop-sec-meta';
+          totalBadge.setAttribute('data-pop-mcp-calls-total', String(callStats.totalCalls));
+          totalBadge.textContent = t('popover.mcpCallsTotal', { count: formatNumber(callStats.totalCalls) });
+          callHead.appendChild(totalBadge);
+        }
+        callSec.appendChild(callHead);
+
+        if (callStats.topTools.length > 0) {
+          const maxCount = Math.max(1, callStats.topTools[0].count || 1);
+          const callList = doc.createElement('div');
+          callList.className = 'agy-cc-pop-top-list';
+          for (const entry of callStats.topTools.slice(0, 5)) {
+            const itemRow = doc.createElement('div');
+            itemRow.className = 'agy-cc-pop-top-item';
+            itemRow.setAttribute('data-pop-mcp-call-item', entry.key);
+
+            const line = doc.createElement('div');
+            line.className = 'agy-cc-pop-top-line';
+            const left = doc.createElement('div');
+            left.className = 'agy-cc-pop-top-left';
+            const nameEl = doc.createElement('span');
+            nameEl.className = 'agy-cc-pop-top-name';
+            nameEl.setAttribute('title', entry.rawToolName || entry.toolName);
+            nameEl.textContent = entry.toolName;
+            left.appendChild(nameEl);
+            if (entry.serverName) {
+              const tagEl = doc.createElement('span');
+              tagEl.className = 'agy-cc-pop-top-tag';
+              tagEl.textContent = entry.serverName;
+              left.appendChild(tagEl);
+            }
+
+            const countEl = doc.createElement('span');
+            countEl.className = 'agy-cc-pop-top-tok';
+            countEl.textContent = t('popover.mcpCallsCount', { count: formatNumber(entry.count) });
+            line.appendChild(left);
+            line.appendChild(countEl);
+
+            const barTrack = doc.createElement('div');
+            barTrack.className = 'agy-cc-pop-sub-track';
+            const barFill = doc.createElement('div');
+            barFill.className = 'agy-cc-pop-fill';
+            const widthPct = Math.min(100, Math.max(6, Math.round((entry.count / maxCount) * 100)));
+            barFill.style.setProperty('width', `${widthPct}%`);
+            barTrack.appendChild(barFill);
+
+            itemRow.appendChild(line);
+            itemRow.appendChild(barTrack);
+            callList.appendChild(itemRow);
+          }
+          callSec.appendChild(callList);
+        } else {
+          const emptyCalls = doc.createElement('div');
+          emptyCalls.className = 'agy-cc-pop-inline-empty';
+          emptyCalls.setAttribute('data-pop-mcp-calls-empty', '1');
+          emptyCalls.textContent = t('popover.mcpCallsEmpty');
+          callSec.appendChild(emptyCalls);
+        }
+        wrap.appendChild(callSec);
       }
     }
 
@@ -4291,6 +4667,9 @@ async function mount(ctx) {
       const next = normalizeLocaleTag(extractLocaleFromState(val));
       if (next !== activeLocale) {
         activeLocale = next;
+        if (settingsPageHandle && typeof settingsPageHandle.update === 'function') {
+          try { void settingsPageHandle.update({ badge: t('settingsEntry.badge') }); } catch {}
+        }
         renderAll();
       }
     });
@@ -4301,7 +4680,13 @@ async function mount(ctx) {
         applyThemeToRoots();
       }
     });
-    activeDisposers.push(unsubLocale, unsubTheme);
+    const unsubSummary = ctx.state.subscribe('state:customizations.summary@1', (val) => {
+      if (isPlainObject(val?.mcpCallStats)) {
+        state.mcpCallStats = normalizeMcpCallStats(val.mcpCallStats);
+        renderPopover();
+      }
+    });
+    activeDisposers.push(unsubLocale, unsubTheme, unsubSummary);
   }
 
   if (typeof ctx?.settings?.onChange === 'function') {
@@ -4366,10 +4751,58 @@ async function mount(ctx) {
     if (typeof unprovide === 'function') activeDisposers.push(unprovide);
   }
 
+  function syncSettingsPageRegistration() {
+    if (settingsPageHandle || typeof ctx?.settingsPage?.register !== 'function') return;
+    try {
+      settingsPageHandle = ctx.settingsPage.register({
+        id: 'project-customizations-entry',
+        target: {
+          page: 'project',
+          placement: 'afterHeader'
+        },
+        kind: 'card',
+        order: 20,
+        iconSvg: ICONS.layers,
+        title: {
+          'zh-CN': zhCN['settingsEntry.title'],
+          en: enUS['settingsEntry.title']
+        },
+        description: {
+          'zh-CN': zhCN['settingsEntry.desc'],
+          en: enUS['settingsEntry.desc']
+        },
+        badge: t('settingsEntry.badge'),
+        buttons: [
+          {
+            id: 'open-enhanced',
+            label: {
+              'zh-CN': zhCN['settingsEntry.button'],
+              en: enUS['settingsEntry.button']
+            },
+            variant: 'primary',
+            iconSvg: ICONS.arrowRight,
+            async onClick(clickCtx) {
+              const projectFolder = Array.isArray(clickCtx?.page?.projectFolders) && clickCtx.page.projectFolders[0]
+                ? String(clickCtx.page.projectFolders[0]).trim()
+                : '';
+              if (typeof clickCtx?.closeSettings === 'function') {
+                try { await clickCtx.closeSettings(); } catch {}
+              }
+              await openCenter({
+                workspacePath: projectFolder || undefined
+              });
+            }
+          }
+        ]
+      });
+    } catch {}
+  }
+
   syncTopbarRegistration();
+  syncSettingsPageRegistration();
   syncNativeReplacement();
-  if (typeof ctx?.bridge?.post === 'function') {
-    void fetchScan();
+  if (typeof ctx?.bridge?.post === 'function' && !state.loading && !state.loaded) {
+    void fetchScan({ redetectWorkspace: true });
   }
 
   activeDisposers.push(() => {
@@ -4390,6 +4823,10 @@ async function mount(ctx) {
       try { popoverHandle.dispose(); } catch {}
       popoverHandle = null;
       popoverNode = null;
+    }
+    if (settingsPageHandle) {
+      try { void settingsPageHandle.dispose(); } catch {}
+      settingsPageHandle = null;
     }
   });
 }

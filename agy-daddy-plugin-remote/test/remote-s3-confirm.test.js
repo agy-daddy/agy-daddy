@@ -965,3 +965,108 @@ test('S3 regression: rejects spoofed _resolvedTarget on createSession and re-che
     fs.rmSync(outsideDir, { recursive: true, force: true });
   }
 });
+
+test('S3 regression: pre-confirm resolveCreateSessionTarget never creates missing defaultSessionPath when denied or expired', async () => {
+  const { createSessionHandlers } = require('../src/node');
+  const workspaceOrg = resolveWorkspaceOrg({});
+  const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-s3-defdir-'));
+  try {
+    const realBase = realpathNative(baseDir);
+    const missingDefaultDir = path.join(realBase, 'deferred-default-workspace');
+    const orgState = { defaultSessionPath: missingDefaultDir, projects: [] };
+    const harnessCalls = [];
+    const handlers = createSessionHandlers({
+      workspaceOrg,
+      getAllowedRoots: () => [realBase],
+      sessionOrgStore: {
+        loadPersistedOrg: () => orgState,
+        bindSessionWorkspace: () => {},
+        mutateOrgAtomically: (fn) => fn({ sessionProjectOverrides: {} })
+      },
+      callHarness: async (method, args) => {
+        harnessCalls.push({ method, args });
+        return { ok: true, cascadeId: 'cid-s3-defdir' };
+      }
+    });
+
+    const token = 'tok-s3-defdir-'.padEnd(48, 'm');
+    const srv = new MobileRemoteServer({
+      port: 0,
+      staticDir: '',
+      getToken: () => token,
+      getConfirmSecret: () => 'sec-s3-defdir',
+      getPermissionLevel: () => 'L2',
+      isWriteEnabled: () => true,
+      getChannels: () => ({ loopback: true, cloudflare: true }),
+      v1Handlers: {
+        resolveCreateSessionTarget: (...args) => handlers.resolveCreateSessionTarget(...args),
+        createSession: (...args) => handlers.createSession(...args)
+      }
+    });
+    await srv.start();
+    try {
+      const base = `http://127.0.0.1:${srv.port}`;
+      const cfHdrs = {
+        Authorization: `Bearer ${token}`,
+        'X-AG-Client-Id': 'dev-s3-defdir',
+        'cf-ray': 'ray-s3-defdir',
+        'Content-Type': 'application/json'
+      };
+
+      // 1. Challenge + deny: missingDefaultDir must NOT be created
+      const denyChall = await (await fetch(`${base}/api/v1/sessions`, {
+        method: 'POST',
+        headers: cfHdrs,
+        body: JSON.stringify({ title: 'Should Not Create Dir On Deny' })
+      })).json();
+      assert.equal(denyChall.error, 'CONFIRMATION_REQUIRED');
+      assert.equal(denyChall.targetSummary.includes(missingDefaultDir), true);
+      assert.equal(fs.existsSync(missingDefaultDir), false);
+      srv.decidePendingConfirmation(denyChall.confirmId, 'deny');
+      assert.equal(fs.existsSync(missingDefaultDir), false);
+
+      // 2. Challenge + expiry: missingDefaultDir must NOT be created
+      const expChall = await (await fetch(`${base}/api/v1/sessions`, {
+        method: 'POST',
+        headers: cfHdrs,
+        body: JSON.stringify({ title: 'Should Not Create Dir On Expiry' })
+      })).json();
+      assert.equal(fs.existsSync(missingDefaultDir), false);
+      srv.decidePendingConfirmation(expChall.confirmId, 'approve');
+      const expSt = await (await fetch(`${base}/api/v1/confirm/status?id=${encodeURIComponent(expChall.confirmId)}`, { headers: cfHdrs })).json();
+      const pendingExp = srv.pendingConfirmations.get(expChall.confirmId);
+      pendingExp.expiresAt = Date.now() - 1;
+      const expRes = await fetch(`${base}/api/v1/sessions`, {
+        method: 'POST',
+        headers: { ...cfHdrs, 'X-Agy-Confirm': expSt.confirmToken, 'X-Agy-Confirm-Id': expChall.confirmId },
+        body: JSON.stringify({ title: 'Should Not Create Dir On Expiry' })
+      });
+      assert.equal(expRes.status, 403);
+      assert.equal(fs.existsSync(missingDefaultDir), false);
+      assert.equal(harnessCalls.length, 0);
+
+      // 3. Challenge + approve + execute: created ONLY on post-confirm execution
+      const okChall = await (await fetch(`${base}/api/v1/sessions`, {
+        method: 'POST',
+        headers: cfHdrs,
+        body: JSON.stringify({ title: 'Create Dir After Approval' })
+      })).json();
+      assert.equal(fs.existsSync(missingDefaultDir), false);
+      srv.decidePendingConfirmation(okChall.confirmId, 'approve');
+      const okSt = await (await fetch(`${base}/api/v1/confirm/status?id=${encodeURIComponent(okChall.confirmId)}`, { headers: cfHdrs })).json();
+      assert.equal(fs.existsSync(missingDefaultDir), false);
+      const okRes = await fetch(`${base}/api/v1/sessions`, {
+        method: 'POST',
+        headers: { ...cfHdrs, 'X-Agy-Confirm': okSt.confirmToken, 'X-Agy-Confirm-Id': okChall.confirmId },
+        body: JSON.stringify({ title: 'Create Dir After Approval' })
+      });
+      assert.equal(okRes.status, 200);
+      assert.equal(fs.existsSync(missingDefaultDir), true);
+      assert.equal(harnessCalls.length, 1);
+    } finally {
+      await srv.stop();
+    }
+  } finally {
+    fs.rmSync(baseDir, { recursive: true, force: true });
+  }
+});

@@ -626,6 +626,106 @@ function isPlainObject(val) {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
 }
 
+function createSessionHandlers({
+  workspaceOrg,
+  getAllowedRoots = () => [],
+  worktreeDiscovery = null,
+  sessionOrgStore,
+  callHarness = async () => ({ ok: false, error: 'UNAVAILABLE' })
+}) {
+  return {
+    async resolveCreateSessionTarget(body = {}, { ensureDefaultDir = false } = {}) {
+      const b = isPlainObject(body) ? body : {};
+      const configuredDefault = b.standalone === false
+        ? ''
+        : (sessionOrgStore.loadPersistedOrg().defaultSessionPath || '');
+      const shouldDeferDefaultDir = !ensureDefaultDir && Boolean(configuredDefault) && !fs.existsSync(configuredDefault);
+      const target = await workspaceOrg.resolveAndValidateSessionTarget(b, {
+        getAllowedRoots,
+        worktreeDiscovery,
+        resolveProjectById: (cleanId) => {
+          const org = sessionOrgStore.loadPersistedOrg();
+          return (org.projects || []).find((p) => p.id === cleanId || (Array.isArray(p.aliases) && p.aliases.includes(cleanId))) || null;
+        },
+        defaultSessionPath: shouldDeferDefaultDir ? '' : configuredDefault
+      });
+      if (!target.ok) {
+        return { ok: false, statusCode: target.statusCode, error: target.error };
+      }
+      if (
+        shouldDeferDefaultDir &&
+        !target.workspacePath &&
+        !target.workspaceUri &&
+        b.standalone !== true &&
+        b.standalone !== false
+      ) {
+        const normDefault = workspaceOrg.normalizeLocalPath(configuredDefault);
+        if (normDefault && !workspaceOrg.isForbiddenSystemRoot(normDefault)) {
+          const canonDefault = workspaceOrg.canonicalizePath(normDefault) || normDefault;
+          if (!workspaceOrg.isForbiddenSystemRoot(canonDefault)) {
+            return {
+              ...target,
+              workspacePath: normDefault,
+              workspaceUri: workspaceOrg.pathToFileUri(normDefault) || '',
+              worktreeId: workspaceOrg.makeWorktreeId(normDefault),
+              needsDefaultDirCreate: true
+            };
+          }
+        }
+      }
+      return target;
+    },
+    async createSession(body = {}, opts = {}) {
+      const preResolved = opts && typeof opts === 'object' && opts.resolvedTarget && opts.resolvedTarget.ok
+        ? opts.resolvedTarget
+        : null;
+      const sanitizedBody = isPlainObject(body) ? { ...body } : {};
+      delete sanitizedBody._resolvedTarget;
+      let target = null;
+      if (preResolved) {
+        if (preResolved.needsDefaultDirCreate && preResolved.workspacePath) {
+          fs.mkdirSync(preResolved.workspacePath, { recursive: true });
+          target = await this.resolveCreateSessionTarget(sanitizedBody, { ensureDefaultDir: true });
+        } else {
+          target = preResolved;
+        }
+      } else {
+        target = await this.resolveCreateSessionTarget(sanitizedBody, { ensureDefaultDir: true });
+      }
+      if (!target.ok) {
+        return { ok: false, statusCode: target.statusCode, error: target.error };
+      }
+      const nextBody = {
+        ...sanitizedBody,
+        ...(target.workspaceUri ? { workspaceUri: target.workspaceUri } : {})
+      };
+      delete nextBody._resolvedTarget;
+      const created = await callHarness('createSession', [nextBody]);
+      if (created?.ok !== false && created?.cascadeId) {
+        if (target.worktreeId || target.workspacePath) {
+          sessionOrgStore.bindSessionWorkspace(created.cascadeId, {
+            worktreeId: target.worktreeId,
+            workspacePath: target.workspacePath,
+            workspaceUri: target.workspaceUri
+          });
+        }
+        if (target.projectId) {
+          sessionOrgStore.mutateOrgAtomically((org) => {
+            org.sessionProjectOverrides[created.cascadeId] = target.projectId;
+            return { buildResult: (saved) => saved };
+          });
+        }
+      }
+      return {
+        ...created,
+        ...(target.workspaceUri ? { workspaceUri: target.workspaceUri } : {}),
+        ...(target.worktreeId ? { worktreeId: target.worktreeId } : {}),
+        ...(target.projectId ? { projectId: target.projectId, projectName: target.projectName } : {})
+      };
+    }
+  };
+}
+
 function normalizePickedDirPath(rawPath) {
   const raw = String(rawPath || '').trim();
   if (!raw) return '';
@@ -3958,59 +4058,13 @@ async function activate(host) {
         };
       });
     },
-    async resolveCreateSessionTarget(body = {}) {
-      const target = await workspaceOrg.resolveAndValidateSessionTarget(body, {
-        getAllowedRoots: getEffectiveAllowedRoots,
-        worktreeDiscovery,
-        resolveProjectById: (cleanId) => {
-          const org = sessionOrgStore.loadPersistedOrg();
-          return (org.projects || []).find((p) => p.id === cleanId || (Array.isArray(p.aliases) && p.aliases.includes(cleanId))) || null;
-        },
-        defaultSessionPath: body?.standalone === false ? '' : (sessionOrgStore.loadPersistedOrg().defaultSessionPath || '')
-      });
-      if (!target.ok) {
-        return { ok: false, statusCode: target.statusCode, error: target.error };
-      }
-      return target;
-    },
-    async createSession(body = {}, opts = {}) {
-      const preResolved = opts && typeof opts === 'object' && opts.resolvedTarget && opts.resolvedTarget.ok
-        ? opts.resolvedTarget
-        : null;
-      const sanitizedBody = isPlainObject(body) ? { ...body } : {};
-      delete sanitizedBody._resolvedTarget;
-      const target = preResolved || await this.resolveCreateSessionTarget(sanitizedBody);
-      if (!target.ok) {
-        return { ok: false, statusCode: target.statusCode, error: target.error };
-      }
-      const nextBody = {
-        ...sanitizedBody,
-        ...(target.workspaceUri ? { workspaceUri: target.workspaceUri } : {})
-      };
-      delete nextBody._resolvedTarget;
-      const created = await callHarness('createSession', [nextBody]);
-      if (created?.ok !== false && created?.cascadeId) {
-        if (target.worktreeId || target.workspacePath) {
-          sessionOrgStore.bindSessionWorkspace(created.cascadeId, {
-            worktreeId: target.worktreeId,
-            workspacePath: target.workspacePath,
-            workspaceUri: target.workspaceUri
-          });
-        }
-        if (target.projectId) {
-          sessionOrgStore.mutateOrgAtomically((org) => {
-            org.sessionProjectOverrides[created.cascadeId] = target.projectId;
-            return { buildResult: (saved) => saved };
-          });
-        }
-      }
-      return {
-        ...created,
-        ...(target.workspaceUri ? { workspaceUri: target.workspaceUri } : {}),
-        ...(target.worktreeId ? { worktreeId: target.worktreeId } : {}),
-        ...(target.projectId ? { projectId: target.projectId, projectName: target.projectName } : {})
-      };
-    },
+    ...createSessionHandlers({
+      workspaceOrg,
+      getAllowedRoots: getEffectiveAllowedRoots,
+      worktreeDiscovery,
+      sessionOrgStore,
+      callHarness
+    }),
     async getSessionDetail(id) {
       return await callHarness('getSessionDetail', [id]);
     },
@@ -5207,6 +5261,7 @@ module.exports = {
   isAllowedRemoteUrl,
   normalizePcWebInfo,
   createStandaloneRpcAdapter,
+  createSessionHandlers,
   validateAccessPin,
   hashPinSecret,
   applyManagedSettingsToConfig

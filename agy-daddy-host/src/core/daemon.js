@@ -449,6 +449,7 @@ class AgyDaddyDaemon extends EventEmitter {
       hostRoot: HOST_ROOT,
       workspaceRoot: options.workspaceRoot,
       registryPath: options.registryPath,
+      officialRegistryUrl: options.officialRegistryUrl,
       fetch: options.marketplaceFetch || options.fetch,
       gitRunner: options.gitRunner,
       allowNetworkInTest: options.allowNetworkInTest,
@@ -1635,7 +1636,7 @@ class AgyDaddyDaemon extends EventEmitter {
   buildRegistryMap() {
     const map = new Map();
     try {
-      const reg = loadRegistry(this.options);
+      const reg = loadRegistry({ ...this.options, stateDir: this.stateDir });
       for (const entry of Array.isArray(reg?.plugins) ? reg.plugins : []) {
         if (entry?.id) map.set(entry.id, entry);
       }
@@ -2289,6 +2290,7 @@ class AgyDaddyDaemon extends EventEmitter {
       const hostSettings = this.getHostSettings();
       const installOpts = {
         ...this.options,
+        stateDir: this.stateDir,
         copy: Boolean(body?.copy),
         grantedPermissions: Array.isArray(body?.grantedPermissions) ? body.grantedPermissions : [],
         defaultNativeEnabled: hostSettings.autoSyncNativeOnInstall !== false,

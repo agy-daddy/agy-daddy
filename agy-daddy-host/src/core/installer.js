@@ -4,7 +4,13 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
-const { getStateDir, getPluginsDir, assertSafePluginId, redactUrl } = require('./paths');
+const {
+  getStateDir,
+  getPluginsDir,
+  getMarketplaceCatalogCachePath,
+  assertSafePluginId,
+  redactUrl
+} = require('./paths');
 const { safeReadJsonSync, safeWriteJsonSync, withFileLockSync } = require('./storage');
 const { validateManifest, evaluateTrustPolicy } = require('../contracts/manifest-validator');
 const { satisfies, compareSemver, parseSemver } = require('../contracts/semver');
@@ -20,10 +26,113 @@ const {
 const DEFAULT_REGISTRY_PATH = path.resolve(__dirname, '..', '..', 'data', 'registry.json');
 const HOST_ROOT_DIR = path.resolve(__dirname, '..', '..');
 
-function loadRegistry(options = {}) {
+const VALID_REGISTRY_TRUST_LEVELS = new Set(['T0', 'T1', 'T2']);
+
+function pickRegistryText(val, fallback = '') {
+  if (typeof val === 'string' && val.trim()) return val.trim();
+  if (val && typeof val === 'object') {
+    const picked = val['zh-CN'] || val.en || Object.values(val)[0];
+    if (typeof picked === 'string' && picked.trim()) return picked.trim();
+  }
+  return fallback;
+}
+
+function loadBundledRegistry(options = {}) {
   const regPath = options.registryPath ? path.resolve(options.registryPath) : DEFAULT_REGISTRY_PATH;
   const res = safeReadJsonSync(regPath, { schemaVersion: 1, plugins: [] }, { quarantineCorrupt: false });
   return res.data || { schemaVersion: 1, plugins: [] };
+}
+
+function mergeOfficialRegistry(remoteRegistry, bundledRegistry) {
+  const bundled = bundledRegistry && typeof bundledRegistry === 'object'
+    ? bundledRegistry
+    : { schemaVersion: 1, plugins: [] };
+  if (!remoteRegistry || typeof remoteRegistry !== 'object' || !Array.isArray(remoteRegistry.plugins)) {
+    return bundled;
+  }
+
+  const bundledById = new Map();
+  for (const item of Array.isArray(bundled.plugins) ? bundled.plugins : []) {
+    if (item && typeof item.id === 'string' && item.id.trim()) {
+      bundledById.set(item.id.trim(), item);
+    }
+  }
+
+  const mergedPlugins = [];
+  const seenIds = new Set();
+  for (const rawEntry of remoteRegistry.plugins) {
+    if (!rawEntry || typeof rawEntry !== 'object') continue;
+    const id = typeof rawEntry.id === 'string' ? rawEntry.id.trim() : '';
+    if (!id || seenIds.has(id)) continue;
+    seenIds.add(id);
+
+    const fallback = bundledById.get(id) || null;
+    const rawTrust = typeof rawEntry.trustLevel === 'string' ? rawEntry.trustLevel.trim() : '';
+    const fallbackTrust = typeof fallback?.trustLevel === 'string' ? fallback.trustLevel.trim() : '';
+    const trustLevel = VALID_REGISTRY_TRUST_LEVELS.has(rawTrust)
+      ? rawTrust
+      : (VALID_REGISTRY_TRUST_LEVELS.has(fallbackTrust) ? fallbackTrust : (id.startsWith('agy-daddy.') ? 'T0' : 'T1'));
+
+    const name = pickRegistryText(rawEntry.name, '')
+      || pickRegistryText(rawEntry.displayName, '')
+      || pickRegistryText(fallback?.name, '')
+      || pickRegistryText(fallback?.displayName, '')
+      || id;
+    const description = pickRegistryText(rawEntry.description, '')
+      || pickRegistryText(fallback?.description, '');
+
+    const merged = {
+      ...(fallback || {}),
+      ...rawEntry,
+      id,
+      trustLevel,
+      name,
+      description
+    };
+    if (rawEntry.shortName === undefined && fallback?.shortName) {
+      merged.shortName = fallback.shortName;
+    }
+    if (rawEntry.defaultEnabled === undefined && fallback?.defaultEnabled !== undefined) {
+      merged.defaultEnabled = fallback.defaultEnabled;
+    }
+    if (rawEntry.bundledPath === undefined && fallback?.bundledPath !== undefined) {
+      merged.bundledPath = fallback.bundledPath;
+    }
+    mergedPlugins.push(merged);
+  }
+
+  if (mergedPlugins.length === 0) {
+    return bundled;
+  }
+
+  return {
+    ...bundled,
+    ...remoteRegistry,
+    plugins: mergedPlugins
+  };
+}
+
+function loadCachedOfficialRegistry(options = {}) {
+  try {
+    const cachePath = getMarketplaceCatalogCachePath(options);
+    const res = safeReadJsonSync(cachePath, null, { quarantineCorrupt: false });
+    const cachedReg = res?.data?.sources?.official?.registry;
+    if (cachedReg && typeof cachedReg === 'object' && Array.isArray(cachedReg.plugins) && cachedReg.plugins.length > 0) {
+      return cachedReg;
+    }
+  } catch {}
+  return null;
+}
+
+function loadRegistry(options = {}) {
+  const bundled = loadBundledRegistry(options);
+  if (options.bundledOnly === true) return bundled;
+  if (options.registryPath && options.useRemoteCache !== true) return bundled;
+  const cachedRemote = loadCachedOfficialRegistry(options);
+  if (cachedRemote) {
+    return mergeOfficialRegistry(cachedRemote, bundled);
+  }
+  return bundled;
 }
 
 function getInstalledIndexPath(options = {}) {
@@ -1161,6 +1270,8 @@ async function installOfficialPlugins(options = {}) {
 
 module.exports = {
   DEFAULT_REGISTRY_PATH,
+  loadBundledRegistry,
+  mergeOfficialRegistry,
   loadRegistry,
   getInstalledIndexPath,
   readInstalledIndex,

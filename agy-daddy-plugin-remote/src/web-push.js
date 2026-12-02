@@ -198,6 +198,34 @@ function writeStoredJson(storage, fileName, data) {
   storage.writeJson(fileName, data);
 }
 
+const ALLOWED_PUSH_HOST_EXACT = new Set(['fcm.googleapis.com']);
+const ALLOWED_PUSH_HOST_SUFFIXES = Object.freeze([
+  '.push.services.mozilla.com',
+  '.push.apple.com',
+  '.notify.windows.com'
+]);
+
+function isAllowedPushEndpointUrl(parsed) {
+  if (!parsed || parsed.protocol !== 'https:') return false;
+  if (parsed.username || parsed.password) return false;
+  if (parsed.port && parsed.port !== '443') return false;
+  const host = String(parsed.hostname || '').toLowerCase().replace(/\.+$/, '');
+  if (!host) return false;
+  if (ALLOWED_PUSH_HOST_EXACT.has(host)) return true;
+  return ALLOWED_PUSH_HOST_SUFFIXES.some(
+    (suffix) => host.endsWith(suffix) && host.length > suffix.length
+  );
+}
+
+function isAllowedPushEndpoint(endpoint) {
+  if (typeof endpoint !== 'string' || !endpoint.trim()) return false;
+  try {
+    return isAllowedPushEndpointUrl(new URL(endpoint.trim()));
+  } catch {
+    return false;
+  }
+}
+
 function validateSubscriptionInput(sub) {
   if (!sub || typeof sub !== 'object') {
     return { ok: false, statusCode: 400, error: 'INVALID_SUBSCRIPTION' };
@@ -212,8 +240,11 @@ function validateSubscriptionInput(sub) {
   } catch {
     return { ok: false, statusCode: 400, error: 'INVALID_ENDPOINT_URL' };
   }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+  if (parsed.protocol !== 'https:') {
     return { ok: false, statusCode: 400, error: 'INVALID_ENDPOINT_PROTOCOL' };
+  }
+  if (!isAllowedPushEndpointUrl(parsed)) {
+    return { ok: false, statusCode: 400, error: 'DISALLOWED_PUSH_ENDPOINT' };
   }
 
   const keys = sub.keys && typeof sub.keys === 'object' ? sub.keys : null;
@@ -417,14 +448,23 @@ function createWebPushManager({
 
     // In testMode without a custom fetchImpl, encrypt to verify keys & skip network.
     if (testMode && !customFetch) {
-      const results = targets.map((sub) => {
+      const results = [];
+      let drySent = 0;
+      let dryFailed = 0;
+      for (const sub of targets) {
+        if (!isAllowedPushEndpoint(sub.endpoint)) {
+          dryFailed += 1;
+          results.push({ endpoint: sub.endpoint, ok: false, status: 0, error: 'DISALLOWED_PUSH_ENDPOINT', blocked: true });
+          continue;
+        }
         encryptWebPushPayload(serialized, sub.keys);
-        return { endpoint: sub.endpoint, ok: true, status: 201, dryRun: true };
-      });
+        drySent += 1;
+        results.push({ endpoint: sub.endpoint, ok: true, status: 201, dryRun: true });
+      }
       return {
         ok: true,
-        sent: targets.length,
-        failed: 0,
+        sent: drySent,
+        failed: dryFailed,
         pruned: 0,
         dryRun: true,
         results
@@ -442,6 +482,17 @@ function createWebPushManager({
     let failed = 0;
 
     for (const sub of targets) {
+      if (!isAllowedPushEndpoint(sub.endpoint)) {
+        failed += 1;
+        results.push({
+          endpoint: sub.endpoint,
+          ok: false,
+          status: 0,
+          error: 'DISALLOWED_PUSH_ENDPOINT',
+          blocked: true
+        });
+        continue;
+      }
       try {
         const encrypted = encryptWebPushPayload(serialized, sub.keys);
         const vapidHeaders = createVapidAuthHeader({
@@ -454,6 +505,7 @@ function createWebPushManager({
 
         const res = await doFetch(sub.endpoint, {
           method: 'POST',
+          redirect: 'error',
           headers: {
             Authorization: vapidHeaders.authorization,
             'Crypto-Key': vapidHeaders.cryptoKey,
@@ -466,7 +518,10 @@ function createWebPushManager({
         });
 
         const status = Number(res && res.status) || 0;
-        if (status >= 200 && status < 300) {
+        if (status >= 300 && status < 400) {
+          failed += 1;
+          results.push({ endpoint: sub.endpoint, ok: false, status, error: 'PUSH_REDIRECT_BLOCKED' });
+        } else if (status >= 200 && status < 300) {
           sent += 1;
           results.push({ endpoint: sub.endpoint, ok: true, status });
         } else {
@@ -543,5 +598,7 @@ module.exports = {
   generateVapidKeys,
   createVapidAuthHeader,
   encryptWebPushPayload,
+  validateSubscriptionInput,
+  isAllowedPushEndpointUrl,
   createWebPushManager
 };

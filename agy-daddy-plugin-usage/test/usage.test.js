@@ -55,6 +55,19 @@ const {
   renderHistoryComboChartSvg
 } = require('../src/history-chart-svg');
 const {
+  SHARE_CARD_WIDTH,
+  SHARE_CARD_HEIGHT,
+  parseHeatmapRectsFromSvg,
+  buildShareFilename,
+  renderShareCardSvg
+} = require('../src/share-card');
+const {
+  VALID_COLOR_SCHEMES,
+  HOST_DEFAULT_PALETTES,
+  COLOR_SCHEME_PRESETS,
+  normalizeColorScheme
+} = require('../src/color-schemes');
+const {
   VALID_PERIOD_KEYS: RENDERER_VALID_PERIOD_KEYS,
   VALID_HISTORY_DIMENSIONS: RENDERER_VALID_HISTORY_DIMENSIONS,
   normalizePeriodKey: normalizeRendererPeriodKey,
@@ -2092,6 +2105,214 @@ test('端到端：Node /history 路由、MCP history 输出、面板四维度切
     assert.ok(prev2Row);
     assert.match(prev2Row.textContent, /¥0\.00/);
 
+    await harness.unloadPlugin('agy-daddy.usage');
+    assert.equal(shadowRoot.querySelector('style[data-agy-style="agy-daddy.usage"]'), null);
+    harness.assertCleanDispose('agy-daddy.usage');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('配色配置、色彩统一导出、历史趋势与52周热力图同行布局、字号放大与零残留 dispose', async () => {
+  // 1. settings.schema.json 配色选项与默认值契约校验
+  const schema = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'settings.schema.json'), 'utf8'));
+  const schemeField = schema.fields.find((f) => f.key === 'colorScheme');
+  assert.ok(schemeField, 'Expected colorScheme field in settings.schema.json');
+  assert.equal(schemeField.type, 'enum');
+  assert.equal(schemeField.default, 'default');
+  assert.deepEqual(schemeField.options.map((o) => o.value), [...VALID_COLOR_SCHEMES]);
+  assert.equal(normalizeColorScheme('amethyst'), 'amethyst');
+  assert.equal(normalizeColorScheme('unknown_scheme'), 'default');
+
+  // 2. 纯函数单测：热力图 SVG 解析（含活跃天数/累计用量）、文件名生成、默认/自定义配色导出一致
+  const nowMs = new Date(2026, 11, 2, 9, 30, 0, 0).getTime();
+  const sampleCalls = [
+    { callId: 'sc1', model: 'gemini-4-neon', inputTokens: 2000000, cacheReadTokens: 800000, outputTokens: 200000, date: '2026-12-02', timestamp: nowMs - 60000 },
+    { callId: 'sc2', model: 'claude-opus-5-5', inputTokens: 1000000, cacheReadTokens: 200000, outputTokens: 100000, date: '2026-11-30', timestamp: nowMs - 2 * 86400000 }
+  ];
+  const hmData = buildHeatmap52Weeks(sampleCalls, nowMs);
+  const hmSvg = renderHeatmapSvg(hmData);
+  const parsedHm = parseHeatmapRectsFromSvg(hmSvg);
+  assert.equal(parsedHm.weeks, 52);
+  assert.equal(parsedHm.rects.length, 364);
+  assert.equal(parsedHm.activeDays, 2);
+  assert.ok(parsedHm.totalTokens > 0);
+
+  assert.equal(buildShareFilename('allTime', new Date(2026, 11, 2), 'png'), 'agy-usage-allTime-2026-12-02.png');
+  assert.equal(buildShareFilename('currentCycle', new Date(2026, 11, 2), 'svg'), 'agy-usage-currentCycle-2026-12-02.svg');
+
+  const hist = summarizeHistory(sampleCalls, nowMs);
+  const sampleModel = {
+    title: '用量统计与计费',
+    locale: 'zh-CN',
+    periodKey: 'allTime',
+    periodLabel: '累计',
+    periodFullLabel: '累计',
+    currency: 'USD',
+    exchangeRate: 1,
+    currencySymbol: '$',
+    chips: ['自动 · 20X', 'USD', '🇺🇸 美国', 'IDE + CLI'],
+    kpis: [
+      { label: 'Tokens', value: '4.3M', sub: 'G: 3M · 其他: 1.3M' },
+      { label: '参考 API 费用', value: '$18.60', sub: '累计 · USD' },
+      { label: '调用次数', value: '2 次', sub: 'IDE + CLI' },
+      { label: '缓存命中量', value: '1M', sub: '命中占比 23%' }
+    ],
+    periodCells: [
+      { id: 'today', label: '今日', active: false, tokensText: '3M', costText: '$9.12' },
+      { id: 'currentCycle', label: '本周期', active: false, tokensText: '4.3M', costText: '$18.60' },
+      { id: 'week', label: '本周', active: false, tokensText: '4.3M', costText: '$18.60' },
+      { id: 'month', label: '本月', active: false, tokensText: '3M', costText: '$9.12' },
+      { id: 'year', label: '今年', active: false, tokensText: '4.3M', costText: '$18.60' },
+      { id: 'allTime', label: '累计', active: true, tokensText: '4.3M', costText: '$18.60' }
+    ],
+    roi: { mainText: '回本(累计): API $18.60 - 成本 $199.99 = 差额 $181.39', noteText: '实付$199.99/月' },
+    history: {
+      dimension: 'daily',
+      title: '历史趋势与回溯',
+      rangeSub: '按日 · 前 10 天',
+      costLegend: '参考费用 (USD)',
+      totalsText: '合计 4.3M · $18.60',
+      items: hist.daily.items
+    },
+    models: [
+      { name: 'gemini-4-neon & <test>', pct: 70, statText: '3M · $9.12' },
+      { name: 'claude-opus-5-5', pct: 30, statText: '1.3M · $9.48' }
+    ],
+    heatmap: parsedHm,
+    heatmapSummaryLeft: '近 52 周活跃 2 天',
+    heatmapSummaryRight: '累计 4.3M Tokens',
+    generatedAt: '2026-12-02 09:30'
+  };
+
+  // 默认配色导出必须与宿主默认色板一致（#101010 / #191919，不再强制紫色）
+  const defaultDarkSvg = renderShareCardSvg(sampleModel, { palette: HOST_DEFAULT_PALETTES.dark, colorScheme: 'default' });
+  assert.match(defaultDarkSvg, new RegExp(`width="${SHARE_CARD_WIDTH}" height="${SHARE_CARD_HEIGHT}"`));
+  assert.match(defaultDarkSvg, /data-color-scheme="default"/);
+  assert.match(defaultDarkSvg, /fill="#101010"/);
+  assert.match(defaultDarkSvg, /fill="#191919"/);
+  assert.match(defaultDarkSvg, /gemini-4-neon &amp; &lt;test&gt;/);
+  assert.match(defaultDarkSvg, /52 周用量热力图/);
+  assert.doesNotMatch(defaultDarkSvg, /#8b5cf6/i);
+  assert.doesNotMatch(defaultDarkSvg, /NaN/);
+
+  // 切换为星夜紫晶配色导出必须精确使用 amethyst 色板
+  const amethystSvg = renderShareCardSvg(sampleModel, { palette: COLOR_SCHEME_PRESETS.amethyst, colorScheme: 'amethyst' });
+  assert.match(amethystSvg, /data-color-scheme="amethyst"/);
+  assert.match(amethystSvg, new RegExp(`fill="${COLOR_SCHEME_PRESETS.amethyst.panelBg}"`));
+  assert.match(amethystSvg, new RegExp(`fill="${COLOR_SCHEME_PRESETS.amethyst.accent}"`));
+  assert.doesNotMatch(amethystSvg, /NaN/);
+
+  // 切换为清雅浅白配色导出必须精确使用 paper 浅色色板
+  const paperSvg = renderShareCardSvg(sampleModel, { palette: COLOR_SCHEME_PRESETS.paper, colorScheme: 'paper' });
+  assert.match(paperSvg, /data-color-scheme="paper"/);
+  assert.match(paperSvg, /data-theme="light"/);
+  assert.match(paperSvg, new RegExp(`fill="${COLOR_SCHEME_PRESETS.paper.panelBg}"`));
+  assert.doesNotMatch(paperSvg, /NaN/);
+
+  // 3. 端到端集成：同行布局（历史趋势 + 52周热力图）、放大尺寸与字号、配置切换配色同步面板与导出图、下载与零残留 dispose
+  const harness = createMockHostHarness({
+    onRpc: (method) => {
+      if (method === 'GetUserStatus') {
+        return { userStatus: { userTier: { id: 'g1-ultra-tier', name: 'Google AI Ultra' }, planStatus: { planInfo: { monthlyFlexCreditPurchaseAmount: 25000 } } } };
+      }
+      return {};
+    }
+  });
+  try {
+    const { port, hostToken } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port, hostToken });
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    const usageSvc = harness.bus.getServiceProxy('usage');
+    const todayDt = new Date();
+    const todayStr = `${todayDt.getFullYear()}-${String(todayDt.getMonth() + 1).padStart(2, '0')}-${String(todayDt.getDate()).padStart(2, '0')}`;
+    await usageSvc.recordCalls([
+      { callId: 'e2e_s1', source: 'desktop', model: 'gemini-4-neon', inputTokens: 1500000, cacheReadTokens: 500000, outputTokens: 100000, date: todayStr, timestamp: Date.now() - 1000 }
+    ]);
+
+    const shadowRoot = harness.mockDoc.getElementById('agy-daddy-host').shadowRoot;
+    const heatmapStyle = shadowRoot.querySelector('style[data-agy-style="agy-daddy.usage"][data-agy-style-id="usage-heatmap-styles"]');
+    const shareStyle = shadowRoot.querySelector('style[data-agy-style="agy-daddy.usage"][data-agy-style-id="usage-share-card-styles"]');
+    assert.ok(heatmapStyle && shareStyle, 'Expected layout & share-card styles injected into shadowRoot');
+    assert.match(heatmapStyle.textContent, /width:\s*min\(1040px,/);
+    assert.match(heatmapStyle.textContent, /\.ag-usage-trend-heat-row/);
+    assert.match(heatmapStyle.textContent, /\.ag-usage-models-grid/);
+    assert.match(heatmapStyle.textContent, /font-size:\s*16\.5px/);
+    assert.match(shareStyle.textContent, /\.ag-usage-footer/);
+    assert.match(shareStyle.textContent, /\.ag-usage-share-overlay/);
+
+    const usagePanel = shadowRoot.querySelector('#agy-usage-panel');
+    const outerPopover = shadowRoot.querySelector('[data-agy-popover="agy-daddy.usage:usage-panel"]');
+    usagePanel.querySelector('button.ag-btn-primary').click();
+    await new Promise((r) => setTimeout(r, 50));
+
+    // 默认配色不覆写宿主 CSS 变量
+    assert.equal(usagePanel.getAttribute('data-usage-color-scheme'), 'default');
+
+    // 验证历史趋势与 52 周热力图处于同一行容器内，分模型分布采用 2 列网格
+    const trendHeatRow = usagePanel.querySelector('[data-usage-trend-heat-row="true"]');
+    assert.ok(trendHeatRow, 'Expected [data-usage-trend-heat-row="true"]');
+    assert.ok(trendHeatRow.querySelector('[data-usage-history-card="true"]'), 'Expected history card inside trend-heat row');
+    assert.ok(trendHeatRow.querySelector('[data-usage-heatmap-card="true"]'), 'Expected heatmap card inside trend-heat row');
+    assert.ok(usagePanel.querySelector('.ag-usage-models-grid'), 'Expected .ag-usage-models-grid');
+
+    const footer = usagePanel.querySelector('[data-usage-footer="true"]');
+    assert.ok(footer, 'Expected bottom footer area');
+    const shareBtn = footer.querySelector('[data-usage-share-btn="true"]');
+    assert.ok(shareBtn, 'Expected bottom share button');
+    assert.match(shareBtn.textContent, /生成分享图片/);
+
+    // 拦截 mockDoc.createElement('a') 验证保存下载行为
+    const downloaded = [];
+    const origCreateElement = harness.mockDoc.createElement.bind(harness.mockDoc);
+    harness.mockDoc.createElement = (tag) => {
+      const el = origCreateElement(tag);
+      if (String(tag).toLowerCase() === 'a') {
+        el.click = () => {
+          downloaded.push({ download: el.download, href: el.href });
+        };
+      }
+      return el;
+    };
+
+    // 默认配色下点击“生成分享图片” -> 导出 SVG 配色与面板一致（default）
+    shareBtn.click();
+    await new Promise((r) => setTimeout(r, 60));
+    let overlay = usagePanel.querySelector('[data-usage-share-overlay="true"]');
+    assert.ok(overlay, 'Expected share preview overlay after clicking share button');
+    assert.equal(usagePanel.getAttribute('data-share-open'), 'true');
+    assert.equal(overlay.getAttribute('data-share-color-scheme'), 'default');
+    const defaultSvgAttr = overlay.querySelector('[data-usage-share-svg]')?.getAttribute('data-usage-share-svg') || '';
+    assert.match(defaultSvgAttr, /data-color-scheme="default"/);
+    assert.match(defaultSvgAttr, /fill="#101010"/);
+
+    // 在插件配置中切换配色为 amethyst -> 面板 CSS 变量与已打开的分享图同步切换
+    await harness.updatePluginSettings('agy-daddy.usage', { colorScheme: 'amethyst' });
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(usagePanel.getAttribute('data-usage-color-scheme'), 'amethyst');
+    assert.equal(outerPopover.style.getPropertyValue('--ag-bg-panel'), COLOR_SCHEME_PRESETS.amethyst.panelBg);
+    assert.equal(outerPopover.style.getPropertyValue('--ag-custom-token-accent'), COLOR_SCHEME_PRESETS.amethyst.accent);
+    overlay = usagePanel.querySelector('[data-usage-share-overlay="true"]');
+    assert.equal(overlay.getAttribute('data-share-color-scheme'), 'amethyst');
+    const amethystSvgAttr = overlay.querySelector('[data-usage-share-svg]')?.getAttribute('data-usage-share-svg') || '';
+    assert.match(amethystSvgAttr, /data-color-scheme="amethyst"/);
+    assert.match(amethystSvgAttr, new RegExp(`fill="${COLOR_SCHEME_PRESETS.amethyst.panelBg}"`));
+
+    // 点击保存按钮 -> 触发文件下载并提示已保存
+    overlay.querySelector('[data-usage-share-download="true"]').click();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(downloaded.length, 1);
+    assert.match(downloaded[0].download, /^agy-usage-allTime-\d{4}-\d{2}-\d{2}\.(png|svg)$/);
+    const statusText = usagePanel.querySelector('[data-usage-share-status="true"]')?.textContent || '';
+    assert.match(statusText, /已保存分享图片/);
+
+    // 关闭预览回到主面板
+    usagePanel.querySelector('[data-usage-share-close="true"]').click();
+    assert.equal(usagePanel.querySelector('[data-usage-share-overlay="true"]'), null);
+    assert.equal(usagePanel.getAttribute('data-share-open'), null);
+
+    // 卸载插件并验证零残留（含内联配色变量清理）
     await harness.unloadPlugin('agy-daddy.usage');
     assert.equal(shadowRoot.querySelector('style[data-agy-style="agy-daddy.usage"]'), null);
     harness.assertCleanDispose('agy-daddy.usage');

@@ -5,8 +5,25 @@ const {
   VALID_HISTORY_DIMENSIONS,
   normalizeHistoryDimension
 } = require('./pricing-ledger');
-const { HEATMAP_STYLES_CSS } = require('./heatmap-svg');
+const { HEAT_LEVEL_VARS, HEATMAP_STYLES_CSS } = require('./heatmap-svg');
 const { HISTORY_CHART_STYLES_CSS, renderHistoryComboChartSvg } = require('./history-chart-svg');
+const {
+  VALID_COLOR_SCHEMES,
+  normalizeColorScheme,
+  getColorSchemeLabel,
+  applyColorSchemeToPanel,
+  resolveEffectivePalette
+} = require('./color-schemes');
+const {
+  SHARE_CARD_STYLES_CSS,
+  parseHeatmapRectsFromSvg,
+  formatGeneratedTimestamp,
+  buildShareFilename,
+  renderShareCardSvg,
+  renderShareCardPng,
+  triggerFileDownload,
+  copyPngBlobToClipboard
+} = require('./share-card');
 const LOCALE_ZH_CN = require('../locales/zh-CN.json');
 const LOCALE_EN = require('../locales/en.json');
 
@@ -149,7 +166,8 @@ function normalizeUsageSettings(raw = {}) {
     subscriptionPriceMode: src.subscriptionPriceMode === 'custom' ? 'custom' : 'preset',
     actualPricePaid: Number.isFinite(Number(src.actualPricePaid)) ? Math.max(0, Number(src.actualPricePaid)) : 0,
     billingCycle: ['monthly', 'yearly', 'free'].includes(src.billingCycle) ? src.billingCycle : 'monthly',
-    currency: src.currency === 'CNY' ? 'CNY' : 'USD'
+    currency: src.currency === 'CNY' ? 'CNY' : 'USD',
+    colorScheme: normalizeColorScheme(src.colorScheme)
   };
 }
 
@@ -258,6 +276,8 @@ async function mount(ctx) {
   let activePeriod = settings.activePeriod || 'allTime';
   let activeHistoryDim = mapPeriodToHistoryDimension(activePeriod, 'daily');
   let pinnedHistoryIdx = null;
+  let sharePreviewState = null;
+  let shareRenderSeq = 0;
   let unitNode = null;
   let panelNode = null;
   let popover = null;
@@ -267,6 +287,9 @@ async function mount(ctx) {
     : () => {};
   const stopHistoryChartStyles = typeof ctx.styles?.inject === 'function'
     ? ctx.styles.inject(HISTORY_CHART_STYLES_CSS, { scope: 'shadow', id: 'usage-history-chart-styles' })
+    : () => {};
+  const stopShareCardStyles = typeof ctx.styles?.inject === 'function'
+    ? ctx.styles.inject(SHARE_CARD_STYLES_CSS, { scope: 'shadow', id: 'usage-share-card-styles' })
     : () => {};
 
   function resolveActiveCurrency() {
@@ -384,9 +407,10 @@ async function mount(ctx) {
     card.setAttribute('data-usage-history-card', 'true');
     card.setAttribute('data-history-dim', dimKey);
 
-    // 标题 + 回溯窗口说明
+    // 标题 + 回溯窗口说明 + 4 维度切换器（同一行节省纵向空间）
     const head = buildEl(docRef, 'div', 'ag-usage-history-head');
-    head.appendChild(buildEl(docRef, 'div', 'ag-card-title', t(activeLocale, 'history.title', '历史趋势与回溯')));
+    const titleWrap = buildEl(docRef, 'div', 'ag-usage-history-title-wrap');
+    titleWrap.appendChild(buildEl(docRef, 'div', 'ag-card-title', t(activeLocale, 'history.title', '历史趋势与回溯')));
     let rangeSub = getHistoryDimensionRangeLabel(dimKey, activeLocale);
     if (dimKey === 'cycle' && series.cycleMeta) {
       const cycleKind = series.cycleMeta.isFallback
@@ -398,8 +422,8 @@ async function mount(ctx) {
     } else if (dimKey === 'weekly') {
       rangeSub = `${rangeSub} · ${t(activeLocale, 'history.weekHint', '自然周 · 周一 00:00 起')}`;
     }
-    head.appendChild(buildEl(docRef, 'span', 'ag-usage-history-sub', rangeSub));
-    card.appendChild(head);
+    titleWrap.appendChild(buildEl(docRef, 'span', 'ag-usage-history-sub', rangeSub));
+    head.appendChild(titleWrap);
 
     // 4 维度切换器：按日 / 按周期 / 按周 / 按月
     const dimTabs = buildEl(docRef, 'div', 'ag-segmented ag-usage-history-tabs');
@@ -417,7 +441,8 @@ async function mount(ctx) {
       });
       dimTabs.appendChild(btn);
     }
-    card.appendChild(dimTabs);
+    head.appendChild(dimTabs);
+    card.appendChild(head);
 
     // 图例 + 区间汇总
     const metaRow = buildEl(docRef, 'div', 'ag-usage-history-meta');
@@ -442,6 +467,9 @@ async function mount(ctx) {
     metaRow.appendChild(buildEl(docRef, 'span', 'ag-usage-history-totals', totalsText));
     card.appendChild(metaRow);
 
+    // 组合图表（左）+ 历史明细表（右）并排，使历史趋势卡片与 52 周热力图同高对齐
+    const histBody = buildEl(docRef, 'div', 'ag-usage-history-body');
+
     // 组合图表容器（柱状图 = Tokens 用量，折线图 = 参考 API 费用）+ 悬浮 Tooltip
     const chartWrap = buildEl(docRef, 'div', 'ag-usage-chart-wrap');
     const tooltipEl = buildEl(docRef, 'div', 'ag-usage-chart-tooltip');
@@ -453,6 +481,8 @@ async function mount(ctx) {
       ? pinnedHistoryIdx
       : null;
     const chartSvg = renderHistoryComboChartSvg(series, {
+      width: 360,
+      height: 136,
       currency,
       exchangeRate: rate,
       currencySymbol,
@@ -466,7 +496,7 @@ async function mount(ctx) {
     chartStage.setAttribute('data-chart-svg', chartSvg);
     chartStage.innerHTML = chartSvg;
     chartWrap.appendChild(chartStage);
-    card.appendChild(chartWrap);
+    histBody.appendChild(chartWrap);
 
     // 历史明细表（与图表一一对应，最新时段置顶）
     const listWrap = buildEl(docRef, 'div', 'ag-usage-history-list');
@@ -562,7 +592,8 @@ async function mount(ctx) {
       rowNodesByIdx.set(i, row);
       listWrap.appendChild(row);
     }
-    card.appendChild(listWrap);
+    histBody.appendChild(listWrap);
+    card.appendChild(histBody);
 
     const resolveSvgHitIdx = (ev) => {
       const hit = ev?.target?.closest?.('[data-history-idx]');
@@ -594,6 +625,353 @@ async function mount(ctx) {
     }
 
     return card;
+  }
+
+  function buildCurrentShareCardModel(nowDate = new Date()) {
+    const currency = resolveActiveCurrency();
+    const rate = resolveExchangeRate(currency);
+    const currencySymbol = currency === 'CNY' ? '¥' : '$';
+    const periods = latestSummary?.periods || {};
+    const bucket = resolvePeriodBucket(latestSummary, activePeriod);
+
+    const chips = [resolveTierLabel(), currency];
+    const costInfo = latestSummary?.plan?.costInfo;
+    if (costInfo?.regionName) {
+      chips.push(`${costInfo.regionFlag || ''} ${costInfo.regionName}`.trim());
+    }
+    chips.push(formatSourceScopeLabel(settings));
+    if (latestSummary?.backfillStatus?.earliestDate) {
+      chips.push(`${latestSummary.backfillStatus.earliestDate} 起`);
+    }
+
+    let rangeNote = '';
+    if (activePeriod === 'currentCycle') {
+      const cw = latestSummary?.cycleWindow || periods.cycleWindow || null;
+      if (cw && !cw.isFallback) {
+        const winLabel = cw.windowKey === '5h'
+          ? t(activeLocale, 'cycle.fiveHourLabel', '5H 窗口')
+          : t(activeLocale, 'cycle.weeklyLabel', '周配额周期');
+        rangeNote = cw.rangeText ? `${winLabel} · ${cw.rangeText}` : winLabel;
+      } else {
+        const notice = t(activeLocale, 'cycle.fallbackNotice', '暂未获取实时配额重置时间，按本周（周一 00:00 起）统计');
+        rangeNote = cw?.rangeText ? `${notice} · ${cw.rangeText}` : notice;
+      }
+    } else if (activePeriod === 'week') {
+      const weekHint = t(activeLocale, 'history.weekHint', '自然周 · 周一 00:00 起');
+      rangeNote = periods.weekRange?.rangeText ? `${weekHint} · ${periods.weekRange.rangeText}` : weekHint;
+    }
+
+    const totalTok = Math.max(0, Number(bucket?.totalTokens) || 0);
+    const geminiTok = Math.max(0, Number(bucket?.geminiTokens) || 0);
+    const otherTok = Math.max(
+      0,
+      bucket?.otherTokens !== undefined && bucket?.otherTokens !== null
+        ? Number(bucket.otherTokens) || 0
+        : Math.max(0, totalTok - geminiTok)
+    );
+    const cacheReadTok = Math.max(0, Number(bucket?.cacheReadTokens) || 0);
+    const cachePct = totalTok > 0 ? Math.min(100, Math.round((cacheReadTok / totalTok) * 100)) : 0;
+    const otherLabel = t(activeLocale, 'unit.other', '其他');
+
+    const kpis = [
+      {
+        label: 'Tokens',
+        value: formatTokensCompact(totalTok),
+        sub: `G: ${formatTokensCompact(geminiTok)} · ${otherLabel}: ${formatTokensCompact(otherTok)}`,
+        accent: 'token'
+      },
+      {
+        label: '参考 API 费用',
+        value: formatCurrencyAmount(bucket?.totalUsd || 0, currency, rate, 2),
+        sub: `${getPeriodFullLabel(activePeriod, activeLocale)} · ${currency}`,
+        accent: 'cost'
+      },
+      {
+        label: '调用次数',
+        value: `${formatNumberWithCommas(Math.max(0, Math.round(Number(bucket?.callsCount) || 0)), { decimals: 0 })} 次`,
+        sub: formatSourceScopeLabel(settings)
+      },
+      {
+        label: '缓存命中量',
+        value: formatTokensCompact(cacheReadTok),
+        sub: totalTok > 0 ? `命中占比 ${cachePct}%` : ''
+      }
+    ];
+
+    const periodCells = [
+      { id: 'today', label: t(activeLocale, 'period.today', '今日'), data: periods.today },
+      { id: 'currentCycle', label: t(activeLocale, 'period.currentCycleShort', '本周期'), data: periods.currentCycle },
+      { id: 'week', label: t(activeLocale, 'period.week', '本周'), data: periods.week },
+      { id: 'month', label: t(activeLocale, 'period.month', '本月'), data: periods.month },
+      { id: 'year', label: t(activeLocale, 'period.year', '今年'), data: periods.year },
+      { id: 'allTime', label: t(activeLocale, 'period.allTime', '累计'), data: periods.allTime || latestSummary }
+    ].map((item) => ({
+      id: item.id,
+      label: item.label,
+      active: activePeriod === item.id,
+      tokensText: formatTokensCompact(item.data?.totalTokens),
+      costText: formatCurrencyAmount(item.data?.totalUsd || 0, currency, rate, 2)
+    }));
+
+    const roi = formatRoiParts(periods, currency, rate);
+
+    const dimKey = normalizeHistoryDimension(activeHistoryDim);
+    const series = latestSummary?.history?.[dimKey] || null;
+    let history = null;
+    if (series && Array.isArray(series.items) && series.items.length > 0) {
+      let rangeSub = `${getHistoryDimensionLabel(dimKey, activeLocale)} · ${getHistoryDimensionRangeLabel(dimKey, activeLocale)}`;
+      if (dimKey === 'cycle' && series.cycleMeta) {
+        const cycleKind = series.cycleMeta.isFallback
+          ? t(activeLocale, 'history.weekHint', '自然周 · 周一 00:00 起')
+          : (series.cycleMeta.windowKey === '5h'
+            ? t(activeLocale, 'cycle.fiveHourLabel', '5H 窗口')
+            : t(activeLocale, 'cycle.weeklyLabel', '周配额周期'));
+        rangeSub = `${rangeSub} · ${cycleKind}`;
+      }
+      const totalPrefix = t(activeLocale, 'history.totalPrefix', '合计');
+      history = {
+        dimension: dimKey,
+        title: t(activeLocale, 'history.title', '历史趋势与回溯'),
+        rangeSub,
+        costLegend: `${t(activeLocale, 'history.legend.cost', '参考费用')} (${currency})`,
+        totalsText: `${totalPrefix} ${formatTokensCompact(series.totalTokens)} · ${formatCurrencyAmount(series.totalUsd || 0, currency, rate, 2)}`,
+        items: series.items
+      };
+    }
+
+    const byModelEntries = Object.entries(bucket?.byModel || {}).sort((a, b) => (b[1]?.tokens || 0) - (a[1]?.tokens || 0));
+    const totalForModels = Number(bucket?.totalTokens) || 1;
+    const topRows = byModelEntries.slice(0, 6);
+    if (byModelEntries.length > 6) {
+      const rest = byModelEntries.slice(6);
+      const restTokens = rest.reduce((acc, [, s]) => acc + (Number(s?.tokens) || 0), 0);
+      const restCostUSD = rest.reduce((acc, [, s]) => acc + (Number(s?.costUSD) || 0), 0);
+      const restPriced = rest.some(([, s]) => s?.isPriced || Number(s?.costUSD) > 0);
+      topRows.push([
+        `其他模型 (${formatNumberWithCommas(rest.length, { decimals: 0 })})`,
+        { tokens: restTokens, costUSD: restCostUSD, isPriced: restPriced }
+      ]);
+    }
+    const models = topRows.map(([mName, mStat]) => {
+      const displayName = mName === 'unknown' ? '未标注模型' : mName;
+      const costText = mStat?.isPriced === false && !(Number(mStat?.costUSD) > 0)
+        ? '未定价'
+        : formatCurrencyAmount(mStat?.costUSD || 0, currency, rate, 2);
+      return {
+        name: displayName,
+        pct: Math.max(0, Math.min(100, Math.round(((mStat?.tokens || 0) / totalForModels) * 100))),
+        statText: `${formatTokensCompact(mStat?.tokens || 0)} · ${costText}`
+      };
+    });
+
+    const heatmap = latestHeatmapSvg ? parseHeatmapRectsFromSvg(latestHeatmapSvg) : null;
+    const heatmapSummaryLeft = heatmap
+      ? `${t(activeLocale, 'heatmap.activeDaysPrefix', '近 52 周活跃')} ${formatNumberWithCommas(heatmap.activeDays, { decimals: 0 })} ${t(activeLocale, 'heatmap.activeDaysUnit', '天')}`
+      : '';
+    const heatmapSummaryRight = heatmap
+      ? `${t(activeLocale, 'heatmap.totalPrefix', '累计')} ${formatTokensCompact(heatmap.totalTokens)} Tokens`
+      : '';
+
+    return {
+      title: t(activeLocale, 'popover.title', '用量统计与计费'),
+      locale: activeLocale,
+      colorScheme: settings.colorScheme,
+      periodKey: activePeriod,
+      periodLabel: getPeriodCompactLabel(activePeriod, activeLocale, false),
+      periodFullLabel: getPeriodFullLabel(activePeriod, activeLocale),
+      currency,
+      exchangeRate: rate,
+      currencySymbol,
+      chips,
+      rangeNote,
+      kpis,
+      periodCells,
+      roi,
+      history,
+      models,
+      heatmap,
+      heatmapSummaryLeft,
+      heatmapSummaryRight,
+      generatedAt: formatGeneratedTimestamp(nowDate)
+    };
+  }
+
+  async function openSharePreview() {
+    if (!latestSummary) return;
+    const seq = ++shareRenderSeq;
+    const activeScheme = normalizeColorScheme(settings.colorScheme);
+
+    if (!latestHeatmapSvg) {
+      await refresh({ includeHeatmap: true }).catch(() => {});
+      if (seq !== shareRenderSeq) return;
+    }
+
+    // 采集与当前面板完全一致的配色（支持默认宿主动态色板与自定义配色方案）
+    applyColorSchemeToPanel(panelNode, activeScheme);
+    const palette = resolveEffectivePalette(panelNode, activeScheme);
+    const model = buildCurrentShareCardModel(new Date());
+    const svg = renderShareCardSvg(model, { palette, colorScheme: activeScheme });
+
+    sharePreviewState = {
+      colorScheme: activeScheme,
+      palette,
+      model,
+      svg,
+      format: 'svg',
+      extension: 'svg',
+      dataUrl: '',
+      blob: null,
+      generating: true,
+      statusText: t(activeLocale, 'share.generating', '正在生成...'),
+      statusTone: ''
+    };
+    renderPanel();
+
+    const docRef = panelNode?.ownerDocument || globalThis.document;
+    const rendered = await renderShareCardPng(svg, { docRef, scale: 2 });
+    if (seq !== shareRenderSeq || !sharePreviewState) return;
+
+    sharePreviewState = {
+      ...sharePreviewState,
+      format: rendered.format,
+      extension: rendered.extension,
+      dataUrl: rendered.dataUrl,
+      blob: rendered.blob,
+      generating: false,
+      statusText: rendered.format === 'png'
+        ? `${buildShareFilename(activePeriod, new Date(), 'png')} · 2080×1420 PNG`
+        : `${buildShareFilename(activePeriod, new Date(), 'svg')} · SVG`,
+      statusTone: ''
+    };
+    renderPanel();
+  }
+
+  function closeSharePreview() {
+    if (!sharePreviewState) return;
+    shareRenderSeq++;
+    sharePreviewState = null;
+    renderPanel();
+  }
+
+  function clampPopoverWithinViewport() {
+    try {
+      const outer = panelNode?.parentElement;
+      if (!outer?.style?.setProperty || typeof outer.getBoundingClientRect !== 'function') return;
+      const winRef = outer.ownerDocument?.defaultView || globalThis.window;
+      const vw = Number(winRef?.innerWidth || outer.ownerDocument?.documentElement?.clientWidth || 0);
+      if (!(vw > 0)) return;
+      const rect = outer.getBoundingClientRect();
+      if (!rect || !(rect.width > 0)) return;
+      if (rect.left < 12) {
+        const maxRight = Math.max(12, Math.round(vw - rect.width - 12));
+        outer.style.setProperty('right', `${maxRight}px`);
+        outer.style.setProperty('left', 'auto');
+      }
+    } catch {}
+  }
+
+  function buildSharePreviewOverlay(docRef) {
+    const st = sharePreviewState;
+    const overlay = buildEl(docRef, 'div', 'ag-usage-share-overlay');
+    overlay.setAttribute('data-usage-share-overlay', 'true');
+    overlay.setAttribute('data-share-color-scheme', st.colorScheme || 'default');
+    overlay.setAttribute('data-share-theme', st.palette?.mode || 'dark');
+    overlay.setAttribute('data-share-format', st.format);
+
+    const head = buildEl(docRef, 'div', 'ag-usage-share-head');
+    const titleGroup = buildEl(docRef, 'div', 'ag-usage-share-title-group');
+    titleGroup.appendChild(buildEl(docRef, 'span', 'ag-usage-share-title', t(activeLocale, 'share.title', '用量分享图片预览')));
+    const schemeBadge = buildEl(
+      docRef,
+      'span',
+      'ag-chip',
+      `${t(activeLocale, 'share.schemePrefix', '配色')}: ${getColorSchemeLabel(st.colorScheme, activeLocale)}`
+    );
+    schemeBadge.setAttribute('data-tone', 'muted');
+    schemeBadge.setAttribute('data-usage-share-scheme-badge', st.colorScheme || 'default');
+    titleGroup.appendChild(schemeBadge);
+    head.appendChild(titleGroup);
+
+    const headControls = buildEl(docRef, 'div', 'ag-usage-share-head-controls');
+    const closeBtn = buildEl(docRef, 'button', 'ag-btn', t(activeLocale, 'share.close', '返回'));
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('data-usage-share-close', 'true');
+    closeBtn.addEventListener('click', () => { closeSharePreview(); });
+    headControls.appendChild(closeBtn);
+    head.appendChild(headControls);
+    overlay.appendChild(head);
+
+    const stage = buildEl(docRef, 'div', 'ag-usage-share-stage');
+    if (st.format === 'png' && st.dataUrl) {
+      const imgEl = buildEl(docRef, 'img', 'ag-usage-share-preview-img');
+      imgEl.setAttribute('data-usage-share-img', 'true');
+      imgEl.src = st.dataUrl;
+      imgEl.alt = t(activeLocale, 'share.title', '用量分享图片预览');
+      stage.appendChild(imgEl);
+    } else {
+      const svgWrap = buildEl(docRef, 'div', 'ag-usage-share-preview-svg');
+      svgWrap.setAttribute('data-usage-share-svg', st.svg || '');
+      svgWrap.innerHTML = st.svg || '';
+      stage.appendChild(svgWrap);
+    }
+    overlay.appendChild(stage);
+
+    const bar = buildEl(docRef, 'div', 'ag-usage-share-bar');
+    const statusEl = buildEl(docRef, 'span', 'ag-usage-share-status', st.statusText || '');
+    statusEl.setAttribute('data-usage-share-status', 'true');
+    if (st.statusTone) statusEl.setAttribute('data-tone', st.statusTone);
+    bar.appendChild(statusEl);
+
+    const actions = buildEl(docRef, 'div', 'ag-usage-share-actions');
+    const canCopyPng = st.format === 'png' && Boolean(st.blob) && typeof globalThis.navigator?.clipboard?.write === 'function' && typeof globalThis.ClipboardItem === 'function';
+    if (canCopyPng) {
+      const copyBtn = buildEl(docRef, 'button', 'ag-btn', t(activeLocale, 'share.copy', '复制图片'));
+      copyBtn.type = 'button';
+      copyBtn.setAttribute('data-usage-share-copy', 'true');
+      copyBtn.addEventListener('click', async () => {
+        const ok = await copyPngBlobToClipboard(sharePreviewState?.blob);
+        if (!sharePreviewState) return;
+        sharePreviewState = {
+          ...sharePreviewState,
+          statusText: ok
+            ? t(activeLocale, 'share.copied', '已复制到剪贴板')
+            : t(activeLocale, 'share.copyFailed', '复制失败，请使用保存图片'),
+          statusTone: ok ? '' : 'warn'
+        };
+        renderPanel();
+      });
+      actions.appendChild(copyBtn);
+    }
+
+    const downloadLabel = st.format === 'png'
+      ? t(activeLocale, 'share.download', '保存图片')
+      : t(activeLocale, 'share.downloadSvg', '保存 SVG');
+    const dlBtn = buildEl(docRef, 'button', 'ag-usage-share-btn', downloadLabel);
+    dlBtn.type = 'button';
+    dlBtn.setAttribute('data-usage-share-download', 'true');
+    if (st.generating) dlBtn.disabled = true;
+    dlBtn.addEventListener('click', () => {
+      if (!sharePreviewState) return;
+      const filename = buildShareFilename(activePeriod, new Date(), sharePreviewState.extension);
+      const ok = triggerFileDownload(docRef, {
+        blob: sharePreviewState.blob,
+        dataUrl: sharePreviewState.dataUrl,
+        filename
+      });
+      sharePreviewState = {
+        ...sharePreviewState,
+        statusText: ok
+          ? `${t(activeLocale, 'share.saved', '已保存分享图片')}: ${filename}`
+          : t(activeLocale, 'share.error', '生成失败，请重试'),
+        statusTone: ok ? '' : 'warn'
+      };
+      renderPanel();
+    });
+    actions.appendChild(dlBtn);
+    bar.appendChild(actions);
+    overlay.appendChild(bar);
+
+    return overlay;
   }
 
   function renderPanel() {
@@ -649,8 +1027,14 @@ async function mount(ctx) {
     }
 
     panelNode.textContent = '';
+    applyColorSchemeToPanel(panelNode, settings.colorScheme);
+    if (sharePreviewState) {
+      panelNode.setAttribute?.('data-share-open', 'true');
+    } else {
+      panelNode.removeAttribute?.('data-share-open');
+    }
 
-    // 宿主已统一包壳（标题 + ⚙ + ✕），内容区仅渲染档位/币种/区域/来源操作栏与业务卡片
+    // 宿主已统一包壳（标题 + ⚙ + ✕），内容区采用宽屏紧凑多列布局（一屏展示）
     const toolbar = buildEl(docRef, 'div', 'ag-bar-meta ag-usage-toolbar');
     const chipsWrap = buildEl(docRef, 'div', 'ag-channels-row');
     chipsWrap.appendChild(buildEl(docRef, 'span', 'ag-chip', resolveTierLabel()));
@@ -685,9 +1069,9 @@ async function mount(ctx) {
     refreshBtn.appendChild(buildEl(docRef, 'span', '', '刷新'));
     refreshBtn.addEventListener('click', () => { void refresh({ includeHeatmap: true }); });
     toolbar.appendChild(refreshBtn);
-    panelNode.appendChild(toolbar);
 
     if (!latestSummary) {
+      panelNode.appendChild(toolbar);
       const empty = buildEl(docRef, 'div', 'settings-card-box');
       empty.appendChild(buildEl(docRef, 'div', 'ag-muted', '暂无累计用量记录。'));
       panelNode.appendChild(empty);
@@ -695,6 +1079,9 @@ async function mount(ctx) {
     }
 
     const periods = latestSummary.periods || {};
+
+    // 顶部一行整合：周期 Tab（左）+ 档位/币种/区域/来源/刷新（右）
+    const topBar = buildEl(docRef, 'div', 'ag-usage-top-bar');
     const tabRow = buildEl(docRef, 'div', 'ag-segmented ag-usage-tabs');
     for (const pId of ['today', 'currentCycle', 'week', 'month', 'year', 'allTime']) {
       const btn = buildEl(
@@ -710,7 +1097,9 @@ async function mount(ctx) {
       });
       tabRow.appendChild(btn);
     }
-    panelNode.appendChild(tabRow);
+    topBar.appendChild(tabRow);
+    topBar.appendChild(toolbar);
+    panelNode.appendChild(topBar);
 
     if (activePeriod === 'currentCycle') {
       const cw = latestSummary.cycleWindow || periods.cycleWindow || null;
@@ -721,6 +1110,7 @@ async function mount(ctx) {
 
     const bucket = resolvePeriodBucket(latestSummary, activePeriod);
 
+    // 4 列横向 KPI 条
     const kpiGrid = buildEl(docRef, 'div', 'ag-kpi-grid');
     for (const k of [
       { label: 'Tokens', value: formatTokensCompact(bucket.totalTokens) },
@@ -735,25 +1125,11 @@ async function mount(ctx) {
     }
     panelNode.appendChild(kpiGrid);
 
+    // 6 列横向分期统计 + 顶部同行 ROI 回本条
     if (periods.today || periods.currentCycle || periods.week || periods.month || periods.year || periods.roi) {
-      const sumCard = buildEl(docRef, 'div', 'settings-card-box');
-      sumCard.appendChild(buildEl(docRef, 'div', 'ag-card-title', '分期统计'));
-      const pGrid = buildEl(docRef, 'div', 'ag-panel-mini-grid ag-usage-period-grid');
-      for (const item of [
-        { label: t(activeLocale, 'period.today', '今日'), data: periods.today },
-        { label: t(activeLocale, 'period.currentCycleShort', '本周期'), data: periods.currentCycle },
-        { label: t(activeLocale, 'period.week', '本周'), data: periods.week },
-        { label: t(activeLocale, 'period.month', '本月'), data: periods.month },
-        { label: t(activeLocale, 'period.year', '今年'), data: periods.year },
-        { label: t(activeLocale, 'period.allTime', '累计'), data: periods.allTime || latestSummary }
-      ]) {
-        const cell = buildEl(docRef, 'div', 'ag-panel-mini-cell');
-        cell.appendChild(buildEl(docRef, 'span', 'ag-panel-mini-label', item.label));
-        cell.appendChild(buildEl(docRef, 'span', 'ag-panel-mini-value', formatTokensCompact(item.data?.totalTokens)));
-        cell.appendChild(buildEl(docRef, 'span', 'ag-muted', formatCurrencyAmount(item.data?.totalUsd || 0, currency, rate, 2)));
-        pGrid.appendChild(cell);
-      }
-      sumCard.appendChild(pGrid);
+      const sumCard = buildEl(docRef, 'div', 'settings-card-box ag-usage-period-card');
+      const periodHead = buildEl(docRef, 'div', 'ag-usage-period-head');
+      periodHead.appendChild(buildEl(docRef, 'div', 'ag-card-title', '分期统计'));
       const roiParts = formatRoiParts(periods, currency, rate);
       if (roiParts) {
         const roiBox = buildEl(docRef, 'div', 'ag-chip ag-usage-roi-banner');
@@ -761,29 +1137,90 @@ async function mount(ctx) {
         if (roiParts.noteText) {
           roiBox.appendChild(buildEl(docRef, 'span', 'ag-usage-roi-note', roiParts.noteText));
         }
-        sumCard.appendChild(roiBox);
+        periodHead.appendChild(roiBox);
       }
+      sumCard.appendChild(periodHead);
+
+      const pGrid = buildEl(docRef, 'div', 'ag-panel-mini-grid ag-usage-period-grid');
+      for (const item of [
+        { id: 'today', label: t(activeLocale, 'period.today', '今日'), data: periods.today },
+        { id: 'currentCycle', label: t(activeLocale, 'period.currentCycleShort', '本周期'), data: periods.currentCycle },
+        { id: 'week', label: t(activeLocale, 'period.week', '本周'), data: periods.week },
+        { id: 'month', label: t(activeLocale, 'period.month', '本月'), data: periods.month },
+        { id: 'year', label: t(activeLocale, 'period.year', '今年'), data: periods.year },
+        { id: 'allTime', label: t(activeLocale, 'period.allTime', '累计'), data: periods.allTime || latestSummary }
+      ]) {
+        const cell = buildEl(docRef, 'div', 'ag-panel-mini-cell');
+        if (activePeriod === item.id) {
+          cell.setAttribute('data-active-period', 'true');
+        }
+        cell.appendChild(buildEl(docRef, 'span', 'ag-panel-mini-label', item.label));
+        cell.appendChild(buildEl(docRef, 'span', 'ag-panel-mini-value', formatTokensCompact(item.data?.totalTokens)));
+        cell.appendChild(buildEl(docRef, 'span', 'ag-muted', formatCurrencyAmount(item.data?.totalUsd || 0, currency, rate, 2)));
+        pGrid.appendChild(cell);
+      }
+      sumCard.appendChild(pGrid);
       panelNode.appendChild(sumCard);
     }
 
+    // 历史趋势与回溯 + 52 周用量热力图 同行并排展示
     const historyCard = renderHistoryCard(docRef, latestSummary.history, currency, rate);
-    if (historyCard) {
-      panelNode.appendChild(historyCard);
-    }
 
+    let hmCard = null;
     if (latestHeatmapSvg) {
-      const hmCard = buildEl(docRef, 'div', 'settings-card-box');
-      hmCard.appendChild(buildEl(docRef, 'div', 'ag-card-title', '52 周用量热力图'));
+      hmCard = buildEl(docRef, 'div', 'settings-card-box ag-usage-heatmap-card');
+      hmCard.setAttribute('data-usage-heatmap-card', 'true');
+      const hmHead = buildEl(docRef, 'div', 'ag-usage-heatmap-head');
+      hmHead.appendChild(buildEl(docRef, 'div', 'ag-card-title', '52 周用量热力图'));
+      const hmLegend = buildEl(docRef, 'div', 'ag-usage-heatmap-legend');
+      hmLegend.appendChild(buildEl(docRef, 'span', '', t(activeLocale, 'heatmap.less', '少')));
+      for (let lvl = 0; lvl < HEAT_LEVEL_VARS.length; lvl++) {
+        const swatch = buildEl(docRef, 'span', 'ag-usage-heatmap-swatch');
+        swatch.style?.setProperty?.('background', HEAT_LEVEL_VARS[lvl]);
+        hmLegend.appendChild(swatch);
+      }
+      hmLegend.appendChild(buildEl(docRef, 'span', '', t(activeLocale, 'heatmap.more', '多')));
+      hmHead.appendChild(hmLegend);
+      hmCard.appendChild(hmHead);
+
       const hmBox = buildEl(docRef, 'div', 'ag-heatmap-box');
       hmBox.innerHTML = latestHeatmapSvg;
       hmCard.appendChild(hmBox);
-      panelNode.appendChild(hmCard);
+
+      const parsedHm = parseHeatmapRectsFromSvg(latestHeatmapSvg);
+      const hmSummary = buildEl(docRef, 'div', 'ag-usage-heatmap-summary');
+      hmSummary.appendChild(buildEl(
+        docRef,
+        'span',
+        '',
+        `${t(activeLocale, 'heatmap.activeDaysPrefix', '近 52 周活跃')} ${formatNumberWithCommas(parsedHm.activeDays, { decimals: 0 })} ${t(activeLocale, 'heatmap.activeDaysUnit', '天')}`
+      ));
+      hmSummary.appendChild(buildEl(
+        docRef,
+        'span',
+        '',
+        `${t(activeLocale, 'heatmap.totalPrefix', '累计')} ${formatTokensCompact(parsedHm.totalTokens)} Tokens`
+      ));
+      hmCard.appendChild(hmSummary);
     }
 
+    if (historyCard || hmCard) {
+      const trendHeatRow = buildEl(docRef, 'div', 'ag-usage-trend-heat-row');
+      trendHeatRow.setAttribute('data-usage-trend-heat-row', 'true');
+      if (!historyCard || !hmCard) {
+        trendHeatRow.setAttribute('data-single-col', 'true');
+      }
+      if (historyCard) trendHeatRow.appendChild(historyCard);
+      if (hmCard) trendHeatRow.appendChild(hmCard);
+      panelNode.appendChild(trendHeatRow);
+    }
+
+    // 分模型用量分布（全宽 2 列网格，保证放大字号后模型名完整展示）
     const byModelEntries = Object.entries(bucket.byModel || {}).sort((a, b) => (b[1]?.tokens || 0) - (a[1]?.tokens || 0));
     if (byModelEntries.length) {
-      const modCard = buildEl(docRef, 'div', 'settings-card-box');
+      const modCard = buildEl(docRef, 'div', 'settings-card-box ag-usage-models-card');
       modCard.appendChild(buildEl(docRef, 'div', 'ag-card-title', '分模型用量分布'));
+      const modGrid = buildEl(docRef, 'div', 'ag-usage-models-grid');
       const totalTok = Number(bucket.totalTokens) || 1;
       const formatModelDisplayName = (name) => (name === 'unknown' ? '未标注模型' : name);
       const formatModelCostText = (mStat) => (
@@ -818,9 +1255,42 @@ async function mount(ctx) {
         fill.style?.setProperty?.('width', `${pct}%`);
         track.appendChild(fill);
         row.appendChild(track);
-        modCard.appendChild(row);
+        modGrid.appendChild(row);
       }
+      modCard.appendChild(modGrid);
       panelNode.appendChild(modCard);
+    }
+
+    // 底部操作区：生成分享图片入口（包含在一屏展示范围内）
+    const footer = buildEl(docRef, 'div', 'ag-usage-footer');
+    footer.setAttribute('data-usage-footer', 'true');
+    const footerInfo = buildEl(docRef, 'div', 'ag-usage-footer-info');
+    footerInfo.appendChild(buildEl(
+      docRef,
+      'span',
+      'ag-usage-footer-hint',
+      t(activeLocale, 'share.hint', '导出当前周期用量与计费分享卡片 (PNG)')
+    ));
+    footer.appendChild(footerInfo);
+
+    const footerActions = buildEl(docRef, 'div', 'ag-usage-footer-actions');
+    const shareBtn = buildEl(docRef, 'button', 'ag-usage-share-btn');
+    shareBtn.type = 'button';
+    shareBtn.setAttribute('data-usage-share-btn', 'true');
+    const shareIcon = buildEl(docRef, 'span', 'ag-svg-icon');
+    shareIcon.setAttribute('aria-hidden', 'true');
+    shareIcon.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>';
+    shareBtn.appendChild(shareIcon);
+    shareBtn.appendChild(buildEl(docRef, 'span', '', t(activeLocale, 'share.button', '生成分享图片')));
+    shareBtn.addEventListener('click', () => {
+      void openSharePreview();
+    });
+    footerActions.appendChild(shareBtn);
+    footer.appendChild(footerActions);
+    panelNode.appendChild(footer);
+
+    if (sharePreviewState) {
+      panelNode.appendChild(buildSharePreviewOverlay(docRef));
     }
   }
 
@@ -943,7 +1413,13 @@ async function mount(ctx) {
       popoverOpen = Boolean(open);
       if (popoverOpen) {
         renderPanel();
+        clampPopoverWithinViewport();
+        if (typeof globalThis.requestAnimationFrame === 'function') {
+          globalThis.requestAnimationFrame(() => clampPopoverWithinViewport());
+        }
         void refresh({ includeHeatmap: true });
+      } else if (sharePreviewState) {
+        closeSharePreview();
       }
     }
   });
@@ -976,6 +1452,7 @@ async function mount(ctx) {
   const stopSettingsSub = typeof ctx.settings?.onChange === 'function'
     ? ctx.settings.onChange((nextValues, changedKeys) => {
         const prevPeriod = activePeriod;
+        const prevScheme = settings.colorScheme;
         settings = normalizeUsageSettings(nextValues);
         activePeriod = settings.activePeriod;
         const keys = Array.isArray(changedKeys) ? changedKeys : [];
@@ -993,15 +1470,38 @@ async function mount(ctx) {
         }
         void renderUnit();
         renderPanel();
+        if (sharePreviewState && (settings.colorScheme !== prevScheme || keys.includes('colorScheme'))) {
+          void openSharePreview();
+        }
         if (keys.length === 0 || keys.some((k) => refreshKeys.has(k))) {
           void refresh({ includeHeatmap: popoverOpen });
         }
       })
     : () => {};
 
+  const onKeyDown = (ev) => {
+    if (ev?.key === 'Escape' && sharePreviewState) {
+      ev.stopPropagation?.();
+      closeSharePreview();
+    }
+  };
+  const winRef = globalThis.window;
+  const hasKeyListener = typeof winRef?.addEventListener === 'function';
+  if (hasKeyListener) {
+    winRef.addEventListener('keydown', onKeyDown, true);
+  }
+
   await refresh({ includeHeatmap: false });
 
   disposers.push(
+    () => {
+      shareRenderSeq++;
+      sharePreviewState = null;
+      applyColorSchemeToPanel(panelNode, 'default');
+      if (hasKeyListener && typeof winRef?.removeEventListener === 'function') {
+        winRef.removeEventListener('keydown', onKeyDown, true);
+      }
+    },
     stopSummaryStateSub,
     stopContextSnapSub,
     stopSettingsSub,
@@ -1010,7 +1510,8 @@ async function mount(ctx) {
     stopUnit,
     () => popover?.dispose(),
     stopHeatmapStyles,
-    stopHistoryChartStyles
+    stopHistoryChartStyles,
+    stopShareCardStyles
   );
 }
 
@@ -1024,8 +1525,10 @@ function dispose() {
 module.exports = {
   VALID_PERIOD_KEYS,
   VALID_HISTORY_DIMENSIONS,
+  VALID_COLOR_SCHEMES,
   normalizePeriodKey,
   normalizeHistoryDimension,
+  normalizeColorScheme,
   mapPeriodToHistoryDimension,
   getLocalizedAutoLabel,
   formatTierChipLabel,

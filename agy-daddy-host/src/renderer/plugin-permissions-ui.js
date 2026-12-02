@@ -28,6 +28,21 @@
     return '仅声明';
   }
 
+  function computeReportSignature(plugin, report) {
+    const id = String(plugin?.id || '');
+    const trustLevel = String(report?.trustLevel || plugin?.trustLevel || 'T2');
+    const nodeIsolation = String(report?.nodeIsolation || plugin?.nodeIsolation || 'worker');
+    const permModel = String(report?.permissionModel || '');
+    const envActive = report?.envWhitelistActive === true ? '1' : '0';
+    const refusal = String(report?.refusalReason || '');
+    const caps = Array.isArray(report?.grantedCapabilities)
+      ? report.grantedCapabilities.map((c) => `${c.permission}:${c.enforcement}:${c.enforcementLabel || ''}:${c.enforced ? '1' : '0'}`).join(',')
+      : (Array.isArray(plugin?.permissions) ? plugin.permissions.join(',') : '');
+    const envList = Array.isArray(report?.grantedEnv) ? report.grantedEnv.join(',') : '';
+    const t2Warn = String(report?.t2Warning || '');
+    return [id, trustLevel, nodeIsolation, permModel, envActive, refusal, caps, envList, t2Warn].join('|');
+  }
+
   function renderPluginPermissionsSection(doc, plugin = {}) {
     const report = plugin.isolationReport && typeof plugin.isolationReport === 'object'
       ? plugin.isolationReport
@@ -47,6 +62,7 @@
     wrap.className = 'settings-pref-row';
     wrap.setAttribute('data-agy-permissions-panel', '1');
     wrap.setAttribute('data-agy-has-report', report ? '1' : '0');
+    wrap.setAttribute('data-agy-report-sig', computeReportSignature(plugin, report));
     if (plugin.id) wrap.setAttribute('data-plugin-id', String(plugin.id));
 
     const info = doc.createElement('div');
@@ -111,6 +127,14 @@
       info.appendChild(envDesc);
     }
 
+    if (report?.refusalReason) {
+      const refusalDesc = doc.createElement('span');
+      refusalDesc.className = 'ag-sv-row-desc';
+      refusalDesc.setAttribute('data-agy-refusal-reason', '1');
+      refusalDesc.textContent = `拒绝启动原因：${report.refusalReason}`;
+      info.appendChild(refusalDesc);
+    }
+
     if (trustLevel === 'T2') {
       const warnBox = doc.createElement('div');
       warnBox.className = 'ag-sv-row-desc';
@@ -149,17 +173,17 @@
         const healthEl = card.querySelector('#agy-detail-health-summary');
         if (!healthEl) continue;
         const resolvedPlugin = typeof getPluginById === 'function' ? getPluginById(pluginId) : null;
-        const existingPanel = card.querySelector('[data-agy-permissions-panel="1"]');
-        if (existingPanel) {
-          const samePlugin = existingPanel.getAttribute('data-plugin-id') === String(pluginId);
-          const hasReport = existingPanel.getAttribute('data-agy-has-report') === '1';
-          if (samePlugin && (hasReport || !resolvedPlugin?.isolationReport)) continue;
-          if (typeof existingPanel.remove === 'function') existingPanel.remove();
-        }
         const plugin = resolvedPlugin || {
           id: pluginId,
           permissions: []
         };
+        const nextSig = computeReportSignature(plugin, plugin.isolationReport);
+        const existingPanel = card.querySelector('[data-agy-permissions-panel="1"]');
+        if (existingPanel) {
+          const existingSig = existingPanel.getAttribute('data-agy-report-sig');
+          if (existingSig === nextSig) continue;
+          if (typeof existingPanel.remove === 'function') existingPanel.remove();
+        }
         const panel = renderPluginPermissionsSection(doc, plugin);
         let healthRow = healthEl.parentElement;
         while (healthRow && healthRow.parentElement !== card) {

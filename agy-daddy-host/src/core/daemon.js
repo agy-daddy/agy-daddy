@@ -43,6 +43,7 @@ const {
 const {
   buildWorkerEnv,
   buildWorkerPermissionArgs,
+  getEnvValue,
   safeRealpath
 } = require('./worker-isolation');
 const { createScopedNetFetch } = require('./plugin-worker');
@@ -575,7 +576,7 @@ class AgyDaddyDaemon extends EventEmitter {
         ? evaluateTrustPolicy(manifest, record?.trustLevel || 'T2', record?.grantedPermissions || [])
         : { trustLevel: record?.trustLevel || 'T2', granted: record?.grantedPermissions || [] });
       const isolationReport = manifest
-        ? buildPluginCapabilityReport(manifest, trustPolicy, active?.workerHandle?.isolationMeta || null)
+        ? buildPluginCapabilityReport(manifest, trustPolicy, this.resolvePluginIsolationMeta(id, active))
         : null;
       return {
         id,
@@ -1167,6 +1168,21 @@ class AgyDaddyDaemon extends EventEmitter {
     };
   }
 
+  resolvePluginIsolationMeta(pluginId, activeEntry = null) {
+    if (activeEntry?.workerHandle?.isolationMeta) {
+      return activeEntry.workerHandle.isolationMeta;
+    }
+    const diag = this.pluginErrors.get(pluginId);
+    if (diag && (diag.code === 'PERMISSION_MODEL_UNSUPPORTED' || String(diag.message || '').includes('PERMISSION_MODEL_UNSUPPORTED'))) {
+      return {
+        permissionModel: 'unsupported',
+        envWhitelistActive: false,
+        refusalReason: diag.message || 'PERMISSION_MODEL_UNSUPPORTED'
+      };
+    }
+    return null;
+  }
+
   async spawnWorkerPlugin(pluginId, pluginDir, manifest, trustPolicy, bridgeTokenOverride = null) {
     const bridgeToken = bridgeTokenOverride || this.bridge.issuePluginToken(pluginId);
     const canonicalHostDir = safeRealpath(HOST_ROOT);
@@ -1178,6 +1194,8 @@ class AgyDaddyDaemon extends EventEmitter {
       ...(this.options.workspaceRoot ? [path.resolve(this.options.workspaceRoot)] : []),
       ...(Array.isArray(this.options.workspaceRoots) ? this.options.workspaceRoots : [])
     ].filter(Boolean);
+    const settingsSchema = this.loadPluginSettingsSchema(pluginId, manifest, pluginDir);
+    const settingsValues = this.getPluginSettings(pluginId, { manifest, installPath: pluginDir, schema: settingsSchema });
     const envResult = buildWorkerEnv(process.env, {
       pluginId,
       hostDir: canonicalHostDir,
@@ -1185,12 +1203,27 @@ class AgyDaddyDaemon extends EventEmitter {
       grantedEnv: trustPolicy?.grantedEnv || [],
       filterExistingPathDirs: true
     });
+    const approvedWritePaths = [];
+    if ((trustPolicy?.granted || []).includes('fs:user-files')) {
+      const grantedEnvList = Array.isArray(trustPolicy?.grantedEnv) ? trustPolicy.grantedEnv : [];
+      const hasExportEnv = process.platform === 'win32'
+        ? grantedEnvList.some((k) => String(k).toUpperCase() === 'AGY_DADDY_EXPORT_DIR')
+        : grantedEnvList.includes('AGY_DADDY_EXPORT_DIR');
+      if (hasExportEnv) {
+        const exportDir = getEnvValue(envResult.env, 'AGY_DADDY_EXPORT_DIR');
+        if (exportDir) approvedWritePaths.push(exportDir);
+      }
+      if (typeof settingsValues?.exportSaveDir === 'string' && settingsValues.exportSaveDir.trim()) {
+        approvedWritePaths.push(settingsValues.exportSaveDir.trim());
+      }
+    }
     const permResult = buildWorkerPermissionArgs({
       pluginDir: canonicalPluginDir,
       pluginDataDir,
       hostDir: canonicalHostDir,
       grantedPermissions: trustPolicy?.granted || [],
       grantedFsPaths: trustPolicy?.grantedFsPaths || [],
+      grantedFsWritePaths: approvedWritePaths,
       grantedEnv: trustPolicy?.grantedEnv || [],
       workspaceRoots,
       sourceEnv: envResult.env,
@@ -1527,11 +1560,9 @@ class AgyDaddyDaemon extends EventEmitter {
         } catch (err) {
           reply(null, err?.message || String(err), err?.code || null);
         }
+      return;
       }
     });
-
-    const settingsSchema = this.loadPluginSettingsSchema(pluginId, manifest, pluginDir);
-    const settingsValues = this.getPluginSettings(pluginId, { manifest, installPath: pluginDir, schema: settingsSchema });
 
     try {
       await new Promise((resolve, reject) => {
@@ -1870,7 +1901,7 @@ class AgyDaddyDaemon extends EventEmitter {
         ? evaluateTrustPolicy(manifest, rec.trustLevel || 'T2', rec.grantedPermissions || [])
         : { trustLevel: rec.trustLevel || 'T2', granted: rec.grantedPermissions || [] });
       const isolationReport = manifest
-        ? buildPluginCapabilityReport(manifest, effectiveTrust, activeEntry?.workerHandle?.isolationMeta || null)
+        ? buildPluginCapabilityReport(manifest, effectiveTrust, this.resolvePluginIsolationMeta(rec.id, activeEntry))
         : null;
       byId.set(rec.id, {
         id: rec.id,
@@ -1946,7 +1977,7 @@ class AgyDaddyDaemon extends EventEmitter {
         nativeInfo,
         hasRollback: false,
         permissions: Array.isArray(entry.trustPolicy?.granted) ? entry.trustPolicy.granted : [],
-        isolationReport: buildPluginCapabilityReport(entry.manifest, entry.trustPolicy, entry.workerHandle?.isolationMeta || null),
+        isolationReport: buildPluginCapabilityReport(entry.manifest, entry.trustPolicy, this.resolvePluginIsolationMeta(id, entry)),
         sourceKind: entry.record?.sourceKind || 'memory',
         sourceSpec: entry.record?.sourceSpec || '',
         repo: regEntry?.repo || '',

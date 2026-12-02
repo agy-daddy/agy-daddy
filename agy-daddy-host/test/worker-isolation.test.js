@@ -721,3 +721,182 @@ test('Regression #6: worker host.hooks.register 受 host:launch-args 门禁保�
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('Regression #7: T1 chat-nav 可导出至已批准的 AGY_DADDY_EXPORT_DIR，且默认写权限仍仅限插件数据目录', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-iso-chatnav-'));
+  const prevExportDir = process.env.AGY_DADDY_EXPORT_DIR;
+  try {
+    const exportDir = path.join(tmp, 'exports');
+    fs.mkdirSync(exportDir, { recursive: true });
+    process.env.AGY_DADDY_EXPORT_DIR = exportDir;
+
+    const chatNavDir = path.resolve(__dirname, '..', '..', 'agy-daddy-plugin-chat-nav');
+    const chatNavManifest = JSON.parse(fs.readFileSync(path.join(chatNavDir, 'agy-plugin.json'), 'utf8'));
+    const granted = [
+      ...(chatNavManifest.permissions || []),
+      ...(chatNavManifest.env || []).map((k) => `env:${k}`)
+    ];
+
+    const daemon = new AgyDaddyDaemon({
+      stateDir: path.join(tmp, 'state'),
+      plugins: [{ id: chatNavManifest.id, installPath: chatNavDir, trustLevel: 'T1', grantedPermissions: granted, enabled: true }]
+    });
+    await daemon.start();
+    try {
+      assert.ok(daemon.activePlugins.has(chatNavManifest.id));
+      const exportRes = await daemon.bus.callService('chat-nav-node', 'exportConversation', [{
+        cascadeId: '11111111-2222-3333-4444-555555555555',
+        title: 'T1 Export Verification',
+        saveBehavior: 'direct',
+        format: 'md',
+        steps: [
+          { type: 'CORTEX_STEP_TYPE_USER_INPUT', userInput: { items: [{ text: 'hello' }] } },
+          { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', plannerResponse: { response: 'world' } }
+        ]
+      }]);
+      assert.equal(exportRes.value.ok, true);
+      assert.equal(exportRes.value.saveError, undefined);
+      assert.ok(exportRes.value.filePath && fs.realpathSync(exportRes.value.filePath).startsWith(fs.realpathSync(exportDir)));
+      const files = fs.readdirSync(exportDir).filter((f) => f.endsWith('.md'));
+      assert.equal(files.length, 1);
+    } finally {
+      await daemon.stop();
+    }
+  } finally {
+    if (prevExportDir === undefined) delete process.env.AGY_DADDY_EXPORT_DIR;
+    else process.env.AGY_DADDY_EXPORT_DIR = prevExportDir;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Regression #8: 同一卡片随运行态变化重渲染，且 PERMISSION_MODEL_UNSUPPORTED 透传至管理与诊断负载', async () => {
+  const doc = createMockDocument();
+  const hostEl = createMockElement('div', doc);
+  hostEl.id = 'agy-daddy-host';
+  const card = createMockElement('div', doc);
+  card.className = 'settings-card-box';
+  const toggle = createMockElement('input', doc);
+  toggle.setAttribute('data-plugin-toggle', 'third.live');
+  const healthRow = createMockElement('div', doc);
+  const healthSummary = createMockElement('span', doc);
+  healthSummary.id = 'agy-detail-health-summary';
+  healthRow.appendChild(healthSummary);
+  card.appendChild(toggle);
+  card.appendChild(healthRow);
+  hostEl.appendChild(card);
+  doc.body.appendChild(hostEl);
+
+  const trust = { trustLevel: 'T2', badge: '未审核', nodeIsolation: 'worker', granted: ['fs:plugin-data', 'fs:user-files'] };
+  let currentReport = buildPluginCapabilityReport({ id: 'third.live' }, trust, { permissionModel: '--permission', envWhitelistActive: true });
+
+  const enhancer = attachPluginPermissionsEnhancer(doc, (id) => ({
+    id,
+    trustLevel: 'T2',
+    isolationReport: currentReport
+  }));
+  assert.ok(card.querySelector('[data-agy-permissions-panel="1"]').textContent.includes('worker (--permission 已启用)'));
+  assert.equal(enhancer.enhanceNow(), 0);
+
+  // 停用/未启动：--permission -> pending
+  currentReport = buildPluginCapabilityReport({ id: 'third.live' }, trust, null);
+  assert.equal(enhancer.enhanceNow(), 1);
+  const pendingText = card.querySelector('[data-agy-permissions-panel="1"]').textContent;
+  assert.equal(pendingText.includes('worker (未启动)'), true);
+  assert.equal(pendingText.includes('worker (--permission 已启用)'), false);
+
+  // 不支持权限模型：pending -> unsupported（含拒绝原因）
+  currentReport = buildPluginCapabilityReport({ id: 'third.live' }, trust, {
+    permissionModel: 'unsupported',
+    envWhitelistActive: false,
+    refusalReason: 'PERMISSION_MODEL_UNSUPPORTED: test refusal'
+  });
+  assert.equal(enhancer.enhanceNow(), 1);
+  const unsupText = card.querySelector('[data-agy-permissions-panel="1"]').textContent;
+  assert.equal(unsupText.includes('worker (未启用 --permission)'), true);
+  assert.equal(unsupText.includes('PERMISSION_MODEL_UNSUPPORTED: test refusal'), true);
+  enhancer.disconnect();
+
+  // Daemon 在不支持权限模型时，管理页和诊断页两套 payload 均返回 unsupported 与 refusalReason
+  const { writeInstalledIndex } = require('../src/core/installer');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-iso-unsup-payload-'));
+  try {
+    const stateDir = path.join(tmp, 'state');
+    const pluginsDir = path.join(tmp, 'plugins');
+    const dir = makeTempPlugin(pluginsDir, 'third.unsup-live', { permissions: ['fs:plugin-data'] });
+    writeInstalledIndex({
+      schemaVersion: 1,
+      plugins: {
+        'third.unsup-live': {
+          id: 'third.unsup-live',
+          version: '1.0.0',
+          trustLevel: 'T2',
+          grantedPermissions: ['fs:plugin-data'],
+          enabled: true,
+          installPath: dir,
+          source: { type: 'local' }
+        }
+      }
+    }, { stateDir, pluginsDir });
+    const daemon = new AgyDaddyDaemon({
+      stateDir,
+      pluginsDir,
+      allowedNodeEnvironmentFlags: new Set()
+    });
+    await daemon.start();
+    try {
+      const healthItem = daemon.getHostHealthPlugins().find((p) => p.id === 'third.unsup-live');
+      const manageItem = daemon.buildPluginManagePayload().plugins.find((p) => p.id === 'third.unsup-live');
+      assert.equal(healthItem?.isolationReport?.permissionModel, 'unsupported');
+      assert.ok(String(healthItem?.isolationReport?.refusalReason || '').includes('PERMISSION_MODEL_UNSUPPORTED'));
+      assert.equal(manageItem?.isolationReport?.permissionModel, 'unsupported');
+      assert.ok(String(manageItem?.isolationReport?.refusalReason || '').includes('PERMISSION_MODEL_UNSUPPORTED'));
+    } finally {
+      await daemon.stop();
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Regression #9: Windows 下 Path 与混合大小写环境变量保持兼容，POSIX 保持大小写敏感', () => {
+  const winSample = {
+    Path: 'C:\\Program Files\\nodejs;C:\\Tools',
+    Http_Proxy: 'http://alice:pw@127.0.0.1:7890',
+    agy_daddy_cli_settings_path: 'C:\\Users\\tester\\cli.json',
+    GITHUB_TOKEN: 'ghp_blocked'
+  };
+  const winRes = buildWorkerEnv(winSample, {
+    pluginId: 'third.win',
+    trustLevel: 'T2',
+    grantedEnv: ['AGY_DADDY_CLI_SETTINGS_PATH'],
+    platform: 'win32',
+    pathDelimiter: ';'
+  });
+  assert.equal(winRes.env.Path, 'C:\\Program Files\\nodejs;C:\\Tools');
+  assert.equal(winRes.env.Http_Proxy, 'http://127.0.0.1:7890');
+  assert.equal(winRes.env.agy_daddy_cli_settings_path, 'C:\\Users\\tester\\cli.json');
+  assert.equal(winRes.env.GITHUB_TOKEN, undefined);
+
+  const permRes = buildWorkerPermissionArgs({
+    pluginDir: '/tmp/plug',
+    pluginDataDir: '/tmp/data',
+    grantedPermissions: ['fs:user-files'],
+    grantedEnv: ['AGY_DADDY_EXPORT_DIR'],
+    sourceEnv: { agy_daddy_export_dir: '/tmp/win-export', Path: '' },
+    platform: 'win32',
+    pathDelimiter: ';',
+    allowedFlags: new Set(['--permission'])
+  });
+  assert.ok(permRes.fsReadPaths.some((p) => p.endsWith('win-export')));
+
+  const posixRes = buildWorkerEnv(winSample, {
+    pluginId: 'third.posix',
+    trustLevel: 'T2',
+    grantedEnv: ['AGY_DADDY_CLI_SETTINGS_PATH'],
+    platform: 'darwin',
+    pathDelimiter: ':'
+  });
+  assert.equal(posixRes.env.Path, undefined);
+  assert.equal(posixRes.env.Http_Proxy, undefined);
+  assert.equal(posixRes.env.agy_daddy_cli_settings_path, undefined);
+});

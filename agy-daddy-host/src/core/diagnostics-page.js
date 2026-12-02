@@ -541,6 +541,9 @@ function renderDiagnosticsPageHtml(options = {}) {
           if (Array.isArray(isoReport?.grantedEnv) && isoReport.grantedEnv.length > 0) {
             permNode.appendChild(el('div', { className: 'subtitle mono', text: 'env: ' + isoReport.grantedEnv.join(', ') }));
           }
+          if (isoReport?.refusalReason) {
+            permNode.appendChild(el('div', { className: 'subtitle', text: '拒绝启动: ' + isoReport.refusalReason }));
+          }
           if (trustLevel === 'T2') {
             permNode.appendChild(el('div', {
               className: 'subtitle',

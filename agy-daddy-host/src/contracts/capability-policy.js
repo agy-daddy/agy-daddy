@@ -507,6 +507,7 @@ function buildPluginCapabilityReport(manifest, trustPolicy = {}, isolationMeta =
   const trustLevel = trustPolicy.trustLevel || 'T2';
   const nodeIsolation = trustPolicy.nodeIsolation || (trustLevel === 'T0' ? 'in-process' : 'worker');
   const permissionModel = isolationMeta?.permissionModel || (nodeIsolation === 'worker' ? 'pending' : 'in-process');
+  const refusalReason = isolationMeta?.refusalReason ? String(isolationMeta.refusalReason) : null;
   const permModelActive = nodeIsolation === 'worker' && permissionModel !== 'unsupported' && permissionModel !== 'pending';
   const envWhitelistActive = nodeIsolation === 'worker' ? Boolean(isolationMeta?.envWhitelistActive) : false;
   const grantedList = Array.isArray(trustPolicy.granted) ? trustPolicy.granted : [];
@@ -609,8 +610,9 @@ function buildPluginCapabilityReport(manifest, trustPolicy = {}, isolationMeta =
       nonEnforcedItems.push('worker 未启动（env 白名单与 Node --permission 文件/子进程隔离待启动后生效）');
       t2Warning = 'T2 未审核插件当前未启动；启动后将启用进程级隔离（env 白名单 + 文件系统 + spawn + IPC 能力表），但原始网络（net）与页面 DOM 仍为声明式权限，未强制限网。';
     } else {
-      nonEnforcedItems.push('当前运行时不支持 Node --permission，文件系统与子进程隔离未启用，宿主已拒绝启动非 T0 worker');
-      t2Warning = 'T2 未审核插件：当前运行时不支持 Node --permission，进程级隔离未启用，宿主已拒绝启动该插件的 worker。';
+      const reasonSuffix = refusalReason ? `（${refusalReason}）` : '';
+      nonEnforcedItems.push(`当前运行时不支持 Node --permission，文件系统与子进程隔离未启用，宿主已拒绝启动非 T0 worker${reasonSuffix}`);
+      t2Warning = `T2 未审核插件：当前运行时不支持 Node --permission，进程级隔离未启用，宿主已拒绝启动该插件的 worker${reasonSuffix}。`;
     }
     nonEnforcedItems.push('原始网络出站/监听（Node 22/24 未进程级限网，仅 host.net.fetch 受 net:outbound:* 约束）');
     if (grantedList.some((p) => p.startsWith('dom:'))) {
@@ -627,6 +629,7 @@ function buildPluginCapabilityReport(manifest, trustPolicy = {}, isolationMeta =
     nodeIsolation,
     permissionModel,
     envWhitelistActive,
+    refusalReason,
     grantedEnv,
     grantedFsPaths: Array.isArray(trustPolicy.grantedFsPaths) ? trustPolicy.grantedFsPaths : [],
     grantedCapabilities,

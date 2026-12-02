@@ -62,11 +62,35 @@ const BASE_ENV_WHITELIST = Object.freeze(new Set([
 ]));
 
 const BASE_ENV_PREFIXES = Object.freeze(['LC_', 'XDG_']);
+const BASE_ENV_WHITELIST_UPPER = Object.freeze(new Set(Array.from(BASE_ENV_WHITELIST, (k) => k.toUpperCase())));
+const BASE_ENV_PREFIXES_UPPER = Object.freeze(BASE_ENV_PREFIXES.map((p) => p.toUpperCase()));
+const PROXY_ENV_KEYS_UPPER = Object.freeze(new Set(Array.from(PROXY_ENV_KEYS, (k) => k.toUpperCase())));
 
-function isBaseEnvAllowed(key) {
+function isBaseEnvAllowed(key, platform = process.platform) {
   if (!key || typeof key !== 'string') return false;
+  if (platform === 'win32') {
+    const upper = key.toUpperCase();
+    if (BASE_ENV_WHITELIST_UPPER.has(upper)) return true;
+    return BASE_ENV_PREFIXES_UPPER.some((prefix) => upper.startsWith(prefix));
+  }
   if (BASE_ENV_WHITELIST.has(key)) return true;
   return BASE_ENV_PREFIXES.some((prefix) => key.startsWith(prefix));
+}
+
+function getEnvValue(sourceEnv, keyName, platform = process.platform) {
+  if (!sourceEnv || typeof sourceEnv !== 'object' || !keyName) return undefined;
+  if (Object.prototype.hasOwnProperty.call(sourceEnv, keyName) && sourceEnv[keyName] !== undefined) {
+    return sourceEnv[keyName];
+  }
+  if (platform === 'win32') {
+    const targetUpper = String(keyName).toUpperCase();
+    for (const [k, v] of Object.entries(sourceEnv)) {
+      if (v !== undefined && k.toUpperCase() === targetUpper) {
+        return v;
+      }
+    }
+  }
+  return undefined;
 }
 
 function sanitizeProxyUrl(rawValue) {
@@ -103,8 +127,8 @@ function isExistingDir(targetPath) {
 }
 
 function sanitizePathEnv(rawPath, options = {}) {
-  const { homeDir = os.homedir(), filterExistingDirs = false } = options;
-  const parts = String(rawPath || '').split(path.delimiter).filter(Boolean);
+  const { homeDir = os.homedir(), filterExistingDirs = false, pathDelimiter = path.delimiter } = options;
+  const parts = String(rawPath || '').split(pathDelimiter).filter(Boolean);
   const kept = [];
   for (const dir of parts) {
     const check = isPathSafeForPermission(dir, homeDir);
@@ -112,7 +136,7 @@ function sanitizePathEnv(rawPath, options = {}) {
     if (filterExistingDirs && !isExistingDir(check.real)) continue;
     kept.push(dir);
   }
-  return kept.join(path.delimiter);
+  return kept.join(pathDelimiter);
 }
 
 function buildWorkerEnv(sourceEnv = process.env, options = {}) {
@@ -122,14 +146,18 @@ function buildWorkerEnv(sourceEnv = process.env, options = {}) {
     trustLevel = 'T2',
     grantedEnv = [],
     homeDir = os.homedir(),
-    filterExistingPathDirs = false
+    filterExistingPathDirs = false,
+    platform = process.platform,
+    pathDelimiter = platform === 'win32' ? ';' : path.delimiter
   } = options;
 
+  const isWin = platform === 'win32';
   const env = {};
   const passedKeys = [];
   const blockedSecretKeys = [];
   const src = sourceEnv && typeof sourceEnv === 'object' ? sourceEnv : {};
   const allowedDeclared = new Set(Array.isArray(grantedEnv) ? grantedEnv : []);
+  const allowedDeclaredUpper = new Set(Array.from(allowedDeclared, (k) => String(k).toUpperCase()));
 
   for (const [key, val] of Object.entries(src)) {
     if (val === undefined) continue;
@@ -137,13 +165,16 @@ function buildWorkerEnv(sourceEnv = process.env, options = {}) {
       if (isSecretEnvVar(key)) blockedSecretKeys.push(key);
       continue;
     }
-    if (isBaseEnvAllowed(key) || allowedDeclared.has(key)) {
-      if (PROXY_ENV_KEYS.has(key)) {
+    const declaredAllowed = isWin ? allowedDeclaredUpper.has(key.toUpperCase()) : allowedDeclared.has(key);
+    if (isBaseEnvAllowed(key, platform) || declaredAllowed) {
+      const isProxyKey = isWin ? PROXY_ENV_KEYS_UPPER.has(key.toUpperCase()) : PROXY_ENV_KEYS.has(key);
+      const isPathKey = isWin ? key.toUpperCase() === 'PATH' : key === 'PATH';
+      if (isProxyKey) {
         const cleanProxy = sanitizeProxyUrl(val);
         if (!cleanProxy) continue;
         env[key] = cleanProxy;
-      } else if (key === 'PATH') {
-        env[key] = sanitizePathEnv(val, { homeDir, filterExistingDirs: Boolean(filterExistingPathDirs) });
+      } else if (isPathKey) {
+        env[key] = sanitizePathEnv(val, { homeDir, filterExistingDirs: Boolean(filterExistingPathDirs), pathDelimiter });
       } else {
         env[key] = String(val);
       }
@@ -154,10 +185,12 @@ function buildWorkerEnv(sourceEnv = process.env, options = {}) {
   // 若 T0 插件未来也走 worker，允许其声明的显式非基础变量；非 T0 绝不放行凭证或高危注入变量
   if (trustLevel === 'T0') {
     for (const varName of allowedDeclared) {
-      if (Object.prototype.hasOwnProperty.call(src, varName) && src[varName] !== undefined) {
-        env[varName] = PROXY_ENV_KEYS.has(varName)
-          ? (sanitizeProxyUrl(src[varName]) || '')
-          : String(src[varName]);
+      const rawVal = getEnvValue(src, varName, platform);
+      if (rawVal !== undefined) {
+        const isProxyKey = isWin ? PROXY_ENV_KEYS_UPPER.has(varName.toUpperCase()) : PROXY_ENV_KEYS.has(varName);
+        env[varName] = isProxyKey
+          ? (sanitizeProxyUrl(rawVal) || '')
+          : String(rawVal);
         if (!passedKeys.includes(varName)) passedKeys.push(varName);
       }
     }
@@ -255,12 +288,18 @@ function buildWorkerPermissionArgs(options = {}) {
     workspaceRoots = [],
     sourceEnv = process.env,
     homeDir = os.homedir(),
-    allowedFlags = process.allowedNodeEnvironmentFlags
+    allowedFlags = process.allowedNodeEnvironmentFlags,
+    platform = process.platform,
+    pathDelimiter = platform === 'win32' ? ';' : path.delimiter
   } = options;
 
+  const isWin = platform === 'win32';
   const permFlag = resolveNodePermissionFlag(allowedFlags);
   const perms = new Set(Array.isArray(grantedPermissions) ? grantedPermissions : []);
   const envSet = new Set(Array.isArray(grantedEnv) ? grantedEnv : []);
+  const envSetUpper = new Set(Array.from(envSet, (k) => String(k).toUpperCase()));
+  const hasEnvDeclared = (name) => (isWin ? envSetUpper.has(name.toUpperCase()) : envSet.has(name));
+  const readEnvVal = (name) => getEnvValue(sourceEnv, name, platform);
   const fsReadSet = new Set();
   const fsWriteSet = new Set();
 
@@ -289,26 +328,22 @@ function buildWorkerPermissionArgs(options = {}) {
     addPathWithRealpath(fsReadSet, path.join(homeDir, '.gemini', 'antigravity', 'conversation_summaries.db'), homeDir);
     addPathWithRealpath(fsReadSet, path.join(homeDir, '.gemini', 'antigravity', 'conversation_summaries.db-wal'), homeDir);
     addPathWithRealpath(fsReadSet, path.join(homeDir, '.gemini', 'antigravity', 'conversation_summaries.db-shm'), homeDir);
-    const appGlobalStorage = process.platform === 'darwin'
+    const appGlobalStorage = platform === 'darwin'
       ? path.join(homeDir, 'Library', 'Application Support', 'Antigravity', 'User', 'globalStorage')
-      : (process.platform === 'win32'
-          ? path.join(sourceEnv?.APPDATA || path.join(homeDir, 'AppData', 'Roaming'), 'Antigravity', 'User', 'globalStorage')
-          : path.join(sourceEnv?.XDG_CONFIG_HOME || path.join(homeDir, '.config'), 'Antigravity', 'User', 'globalStorage'));
+      : (platform === 'win32'
+          ? path.join(readEnvVal('APPDATA') || path.join(homeDir, 'AppData', 'Roaming'), 'Antigravity', 'User', 'globalStorage')
+          : path.join(readEnvVal('XDG_CONFIG_HOME') || path.join(homeDir, '.config'), 'Antigravity', 'User', 'globalStorage'));
     addPathWithRealpath(fsReadSet, path.join(appGlobalStorage, 'state.vscdb'), homeDir);
     addPathWithRealpath(fsReadSet, path.join(appGlobalStorage, 'state.vscdb-wal'), homeDir);
     addPathWithRealpath(fsReadSet, path.join(appGlobalStorage, 'state.vscdb-shm'), homeDir);
-    if (envSet.has('AGY_DADDY_BRAIN_DIR') && sourceEnv?.AGY_DADDY_BRAIN_DIR) {
-      addPathWithRealpath(fsReadSet, sourceEnv.AGY_DADDY_BRAIN_DIR, homeDir);
-    }
-    if (envSet.has('AGY_DADDY_CONVERSATIONS_DIR') && sourceEnv?.AGY_DADDY_CONVERSATIONS_DIR) {
-      addPathWithRealpath(fsReadSet, sourceEnv.AGY_DADDY_CONVERSATIONS_DIR, homeDir);
-    }
-    if (envSet.has('AGY_DADDY_CONVERSATION_DB_PATH') && sourceEnv?.AGY_DADDY_CONVERSATION_DB_PATH) {
-      addPathWithRealpath(fsReadSet, sourceEnv.AGY_DADDY_CONVERSATION_DB_PATH, homeDir);
-    }
-    if (envSet.has('AGY_APP_CONFIG_PATH') && sourceEnv?.AGY_APP_CONFIG_PATH) {
-      addPathWithRealpath(fsReadSet, sourceEnv.AGY_APP_CONFIG_PATH, homeDir);
-    }
+    const brainEnvVal = hasEnvDeclared('AGY_DADDY_BRAIN_DIR') ? readEnvVal('AGY_DADDY_BRAIN_DIR') : null;
+    if (brainEnvVal) addPathWithRealpath(fsReadSet, brainEnvVal, homeDir);
+    const convDirVal = hasEnvDeclared('AGY_DADDY_CONVERSATIONS_DIR') ? readEnvVal('AGY_DADDY_CONVERSATIONS_DIR') : null;
+    if (convDirVal) addPathWithRealpath(fsReadSet, convDirVal, homeDir);
+    const convDbVal = hasEnvDeclared('AGY_DADDY_CONVERSATION_DB_PATH') ? readEnvVal('AGY_DADDY_CONVERSATION_DB_PATH') : null;
+    if (convDbVal) addPathWithRealpath(fsReadSet, convDbVal, homeDir);
+    const appCfgVal = hasEnvDeclared('AGY_APP_CONFIG_PATH') ? readEnvVal('AGY_APP_CONFIG_PATH') : null;
+    if (appCfgVal) addPathWithRealpath(fsReadSet, appCfgVal, homeDir);
   }
 
   if (perms.has('fs:user-files')) {
@@ -333,35 +368,32 @@ function buildWorkerPermissionArgs(options = {}) {
         addPathWithRealpath(fsReadSet, writePath, homeDir);
       }
     }
-    if (envSet.has('AGY_DADDY_CLI_SETTINGS_PATH') && sourceEnv?.AGY_DADDY_CLI_SETTINGS_PATH) {
-      const cliSettingsPath = sourceEnv.AGY_DADDY_CLI_SETTINGS_PATH;
+    const cliSettingsPath = hasEnvDeclared('AGY_DADDY_CLI_SETTINGS_PATH') ? readEnvVal('AGY_DADDY_CLI_SETTINGS_PATH') : null;
+    if (cliSettingsPath) {
       if (addPathWithRealpath(fsReadSet, cliSettingsPath, homeDir)) {
         for (const wsDir of collectCliTrustedWorkspaceDirs(cliSettingsPath, homeDir)) {
           addPathWithRealpath(fsReadSet, wsDir, homeDir);
         }
       }
     }
-    if (envSet.has('AGY_DADDY_EXPORT_DIR') && sourceEnv?.AGY_DADDY_EXPORT_DIR) {
-      addPathWithRealpath(fsReadSet, sourceEnv.AGY_DADDY_EXPORT_DIR, homeDir);
-    }
-    if (envSet.has('AGY_DADDY_GEMINI_CONFIG_DIR') && sourceEnv?.AGY_DADDY_GEMINI_CONFIG_DIR) {
-      addPathWithRealpath(fsReadSet, sourceEnv.AGY_DADDY_GEMINI_CONFIG_DIR, homeDir);
-    }
-    if (envSet.has('AGY_DADDY_MCP_CACHE_DIR') && sourceEnv?.AGY_DADDY_MCP_CACHE_DIR) {
-      addPathWithRealpath(fsReadSet, sourceEnv.AGY_DADDY_MCP_CACHE_DIR, homeDir);
-    }
+    const exportDirVal = hasEnvDeclared('AGY_DADDY_EXPORT_DIR') ? readEnvVal('AGY_DADDY_EXPORT_DIR') : null;
+    if (exportDirVal) addPathWithRealpath(fsReadSet, exportDirVal, homeDir);
+    const geminiCfgVal = hasEnvDeclared('AGY_DADDY_GEMINI_CONFIG_DIR') ? readEnvVal('AGY_DADDY_GEMINI_CONFIG_DIR') : null;
+    if (geminiCfgVal) addPathWithRealpath(fsReadSet, geminiCfgVal, homeDir);
+    const mcpCacheVal = hasEnvDeclared('AGY_DADDY_MCP_CACHE_DIR') ? readEnvVal('AGY_DADDY_MCP_CACHE_DIR') : null;
+    if (mcpCacheVal) addPathWithRealpath(fsReadSet, mcpCacheVal, homeDir);
   }
 
   const allowChildProcess = perms.has('process:spawn');
   if (allowChildProcess) {
-    const rawPath = String(sourceEnv?.PATH || '');
-    for (const dir of rawPath.split(path.delimiter).filter(Boolean)) {
+    const rawPath = String(readEnvVal('PATH') || '');
+    for (const dir of rawPath.split(pathDelimiter).filter(Boolean)) {
       const check = isPathSafeForPermission(dir, homeDir);
       if (check.ok && isExistingDir(check.real)) {
         addPathWithRealpath(fsReadSet, dir, homeDir);
       }
     }
-    if (process.platform === 'darwin') {
+    if (platform === 'darwin') {
       if (isExistingDir('/opt/homebrew/bin')) addPathWithRealpath(fsReadSet, '/opt/homebrew/bin', homeDir);
       if (isExistingDir('/usr/local/bin')) addPathWithRealpath(fsReadSet, '/usr/local/bin', homeDir);
     }
@@ -398,6 +430,7 @@ module.exports = {
   BASE_ENV_PREFIXES,
   PROXY_ENV_KEYS,
   isBaseEnvAllowed,
+  getEnvValue,
   sanitizeProxyUrl,
   sanitizePathEnv,
   buildWorkerEnv,

@@ -1293,3 +1293,119 @@ test('回归：zh-cn 翻译斜杠菜单为「压缩上下文」时 hostDom.sendT
     await harness.cleanup();
   }
 });
+
+test('telemetry:mcp-tool-calls@1 增量采集 MCP 工具调用（支持 eager mcp_*、lazy call_mcp_tool、exec mcpTool 去重与晚启动回拉）', async () => {
+  const { extractMcpToolCallsFromSteps } = require('../src/context-analyzer');
+
+  // 1. Unit: extractMcpToolCallsFromSteps parses eager, lazy, and exec shapes & dedupes matching toolCallId
+  const extracted = extractMcpToolCallsFromSteps([
+    {
+      stepIndex: 0,
+      status: 'CORTEX_STEP_STATUS_DONE',
+      plannerResponse: {
+        toolCalls: [
+          { id: 'tc-1', name: 'mcp_agy-fast_fast_batch_search', args: { queries: [] } },
+          { id: 'tc-2', name: 'call_mcp_tool', argumentsJson: JSON.stringify({ ServerName: 'magpie', ToolName: 'github__list_issues' }) },
+          { id: 'tc-3', name: 'read_file', args: { Path: '/tmp/a' } }
+        ]
+      }
+    },
+    {
+      stepIndex: 1,
+      type: 'CORTEX_STEP_TYPE_MCP_TOOL',
+      status: 'CORTEX_STEP_STATUS_DONE',
+      mcpTool: { toolCallId: 'tc-1', serverName: 'agy-fast', toolName: 'batch_search' }
+    },
+    {
+      stepIndex: 2,
+      type: 'CORTEX_STEP_TYPE_MCP_TOOL',
+      status: 'CORTEX_STEP_STATUS_DONE',
+      mcpTool: { toolCallId: 'tc-4', serverName: 'supabase', toolName: 'execute_sql' }
+    }
+  ], 'cid-mcp-unit');
+  assert.equal(extracted.length, 3, 'Must extract eager + lazy + non-duplicate exec MCP calls, skipping non-MCP read_file and duplicate tc-1');
+  assert.equal(extracted[0].rawToolName, 'mcp_agy-fast_fast_batch_search');
+  assert.equal(extracted[1].serverName, 'magpie');
+  assert.equal(extracted[1].toolName, 'github__list_issues');
+  assert.equal(extracted[2].serverName, 'supabase');
+  assert.equal(extracted[2].toolName, 'execute_sql');
+
+  // 2. E2E: Incremental GetCascadeTrajectorySteps emits telemetry:mcp-tool-calls@1 without duplicate emissions & exposes getRecentMcpToolCalls
+  let stepSet = [
+    {
+      stepIndex: 0,
+      status: 'CORTEX_STEP_STATUS_DONE',
+      plannerResponse: {
+        toolCalls: [{ id: 'tc-10', name: 'mcp_agy-fast_fast_batch_search' }]
+      }
+    }
+  ];
+  const emittedBatches = [];
+
+  const harness = createMockHostHarness({
+    onRpc: (method, params) => {
+      if (method === 'GetAvailableModels') return { models: {} };
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'cid-mcp-inc': { status: 'CASCADE_RUN_STATUS_RUNNING', lastModifiedTime: '2026-12-02T09:10:00Z' }
+          }
+        };
+      }
+      if (method === 'GetCascadeTrajectoryGeneratorMetadata') return { generatorMetadata: [] };
+      if (method === 'GetCascadeTrajectory') {
+        return params?.cascadeId === 'cid-mcp-inc' ? { steps: stepSet.slice() } : { steps: [] };
+      }
+      if (method === 'GetCascadeTrajectorySteps') {
+        if (params?.cascadeId !== 'cid-mcp-inc') return { numTotalSteps: 0, steps: [] };
+        const offset = Number(params?.stepOffset) || 0;
+        return { numTotalSteps: stepSet.length, steps: stepSet.slice(offset) };
+      }
+      return {};
+    }
+  });
+
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    harness.bus.onEvent('test', 'telemetry:mcp-tool-calls@1', (p) => emittedBatches.push(p));
+
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    const firstSnap = await harness.bus.callService('context', 'getSnapshot', [{ cascadeId: 'cid-mcp-inc', force: true }]);
+    assert.equal(firstSnap.ok, true);
+    assert.equal(emittedBatches.length, 1);
+    assert.equal(emittedBatches[0].calls.length, 1);
+    assert.equal(emittedBatches[0].calls[0].rawToolName, 'mcp_agy-fast_fast_batch_search');
+
+    // Append a new lazy MCP tool call step -> incremental scan emits ONLY the new call
+    stepSet = [
+      ...stepSet,
+      {
+        stepIndex: 1,
+        status: 'CORTEX_STEP_STATUS_DONE',
+        plannerResponse: {
+          toolCalls: [{ id: 'tc-11', name: 'call_mcp_tool', args: { ServerName: 'magpie', ToolName: 'memory_search' } }]
+        }
+      }
+    ];
+    await harness.bus.callService('context', 'getSnapshot', [{ cascadeId: 'cid-mcp-inc', force: true }]);
+    assert.equal(emittedBatches.length, 2);
+    assert.equal(emittedBatches[1].calls.length, 1);
+    assert.equal(emittedBatches[1].calls[0].serverName, 'magpie');
+    assert.equal(emittedBatches[1].calls[0].toolName, 'memory_search');
+
+    // Rescan with no new steps -> zero duplicate emissions
+    await harness.bus.callService('context', 'getSnapshot', [{ cascadeId: 'cid-mcp-inc', force: true }]);
+    assert.equal(emittedBatches.length, 2);
+
+    // Late-start backfill via getRecentMcpToolCalls returns both calls
+    const recent = await harness.bus.callService('context', 'getRecentMcpToolCalls', [0]);
+    assert.equal(recent.ok, true);
+    assert.equal(recent.value.length, 2);
+
+    await harness.unloadPlugin('agy-daddy.context');
+  } finally {
+    await harness.cleanup();
+  }
+});

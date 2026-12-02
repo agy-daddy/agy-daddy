@@ -13,6 +13,7 @@ const {
   parseGeneratorCall,
   collectSessionGeneratorCalls,
   summarizeSessionGeneratorCalls,
+  extractMcpToolCallsFromSteps,
   resolveThresholdTokens,
   formatThresholdLabel,
   getContextLimitForModel
@@ -20,6 +21,7 @@ const {
 const { auditAttachments } = require('./attachment-audit');
 
 const MAX_RECENT_CALLS = 500;
+const MAX_RECENT_MCP_CALLS = 1000;
 const TRANSCRIPT_TS_CACHE_MAX = 20;
 const SESSION_CACHE_MAX = 16;
 const transcriptStepTsCache = new Map();
@@ -84,8 +86,12 @@ function summarizeStepForFingerprint(step) {
   const mu = step.metadata?.modelUsage || {};
   const muSig = `${mu.inputTokens || 0}:${mu.cacheReadTokens || 0}:${mu.outputTokens || 0}`;
   const toolLen = step.toolCall ? (String(step.toolCall.name || '').length + (typeof step.toolCall.result === 'string' ? step.toolCall.result.length : 0)) : 0;
+  const tcCount = Array.isArray(step.plannerResponse?.toolCalls)
+    ? step.plannerResponse.toolCalls.length
+    : (Array.isArray(step.tool_calls) ? step.tool_calls.length : 0);
+  const mcpTag = step.mcpTool ? String(step.mcpTool.toolName || step.mcpTool.mcpToolName || step.mcpTool.name || '1') : '';
   const mediaLen = Array.isArray(step.userInput?.media) ? step.userInput.media.length : 0;
-  return `${status}|${uLen}|${rLen}|${tLen}|${muSig}|${toolLen}|${mediaLen}`;
+  return `${status}|${uLen}|${rLen}|${tLen}|${muSig}|${toolLen}|${tcCount}|${mcpTag}|${mediaLen}`;
 }
 
 function computeTailFingerprint(gmRows, steps, settings, title, cascadeId, currencyKey = '') {
@@ -285,6 +291,8 @@ async function activate(host) {
   const availableModels = new Map();
   const seenCallIds = new Set();
   const recentCalls = [];
+  const seenMcpCallIds = new Set();
+  const recentMcpCalls = [];
   const contextCacheBySession = new Map();
   const sessionCache = new Map();
   let latestSnapshot = null;
@@ -478,6 +486,25 @@ async function activate(host) {
     return newCalls;
   }
 
+  function recordNewMcpToolCalls(steps, cascadeId, parseOptions = {}) {
+    const extracted = extractMcpToolCallsFromSteps(steps, cascadeId, parseOptions);
+    const newCalls = [];
+    for (const entry of extracted) {
+      if (!entry?.callId || seenMcpCallIds.has(entry.callId)) continue;
+      seenMcpCallIds.add(entry.callId);
+      recentMcpCalls.push(entry);
+      newCalls.push(entry);
+      while (recentMcpCalls.length > MAX_RECENT_MCP_CALLS) {
+        const dropped = recentMcpCalls.shift();
+        if (dropped?.callId) seenMcpCallIds.delete(dropped.callId);
+      }
+    }
+    if (newCalls.length > 0) {
+      host.events.emit('telemetry:mcp-tool-calls@1', { cascadeId, calls: newCalls });
+    }
+    return newCalls;
+  }
+
   async function scanCascade(options = {}) {
     const settings = loadSettings();
     const isolated = options.isolated === true;
@@ -649,6 +676,10 @@ async function activate(host) {
       stepTimestamps,
       fallbackTimestampMs
     });
+    recordNewMcpToolCalls(steps, cascadeId, {
+      stepTimestamps,
+      fallbackTimestampMs
+    });
     const sessionCalls = collectSessionGeneratorCalls(gmRows, {
       cascadeId,
       source: 'desktop',
@@ -797,6 +828,10 @@ async function activate(host) {
     getRecentCalls(sinceMs = 0) {
       const cutoff = Number(sinceMs) || 0;
       return recentCalls.filter((c) => (c.timestamp || 0) >= cutoff);
+    },
+    getRecentMcpToolCalls(sinceMs = 0) {
+      const cutoff = Number(sinceMs) || 0;
+      return recentMcpCalls.filter((c) => (c.timestamp || 0) >= cutoff);
     },
     auditAttachments(mediaList = []) {
       return auditAttachments(mediaList);

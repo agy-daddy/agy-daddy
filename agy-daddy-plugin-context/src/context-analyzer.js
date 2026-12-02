@@ -1098,6 +1098,133 @@ function formatReferenceCost(referenceCost) {
   };
 }
 
+function parseToolArgsQuiet(rawArgs) {
+  if (!rawArgs) return null;
+  if (typeof rawArgs === 'object' && !Array.isArray(rawArgs)) return rawArgs;
+  if (typeof rawArgs === 'string') {
+    const trimmed = rawArgs.trim();
+    if (!trimmed) return null;
+    try {
+      const parsed = JSON.parse(trimmed);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function parseRawMcpToolIdentifier(rawName) {
+  const clean = String(rawName || '').trim();
+  if (!clean || !clean.startsWith('mcp_')) return null;
+  const body = clean.slice(4);
+  if (!body) return null;
+  const idx = body.indexOf('_');
+  if (idx > 0 && idx < body.length - 1) {
+    return {
+      serverName: body.slice(0, idx),
+      toolName: body.slice(idx + 1),
+      rawToolName: clean
+    };
+  }
+  return {
+    serverName: '',
+    toolName: body,
+    rawToolName: clean
+  };
+}
+
+function extractMcpToolCallsFromSteps(steps = [], cascadeId = null, options = {}) {
+  const list = Array.isArray(steps) ? steps : [];
+  const stepTimestamps = options.stepTimestamps instanceof Map ? options.stepTimestamps : null;
+  const fallbackTs = Number(options.fallbackTimestampMs) || 0;
+  const cid = String(cascadeId || 'session');
+  const results = [];
+  const seenToolCallIds = new Set();
+
+  for (let i = 0; i < list.length; i++) {
+    const s = list[i];
+    if (!s || typeof s !== 'object') continue;
+    const rawStepIdx = s.stepIndex ?? s.step_index ?? s.metadata?.stepIndex ?? i;
+    const stepIndex = Number.isInteger(Number(rawStepIdx)) ? Number(rawStepIdx) : i;
+    const stepTs =
+      (stepTimestamps && stepTimestamps.get(stepIndex)) ||
+      parseTimestampMs(s.metadata?.createdAt || s.createdAt || s.created_at || s.timestamp) ||
+      fallbackTs ||
+      Date.now();
+
+    const plannerToolCalls = Array.isArray(s.plannerResponse?.toolCalls)
+      ? s.plannerResponse.toolCalls
+      : (Array.isArray(s.toolCalls) ? s.toolCalls : (Array.isArray(s.tool_calls) ? s.tool_calls : []));
+
+    for (let j = 0; j < plannerToolCalls.length; j++) {
+      const tc = plannerToolCalls[j];
+      if (!tc || typeof tc !== 'object') continue;
+      const name = String(tc.name || tc.toolName || tc.function?.name || '').trim();
+      if (!name) continue;
+      const tcId = String(tc.id || tc.toolCallId || tc.callId || '').trim();
+
+      if (name === 'call_mcp_tool') {
+        const args = parseToolArgsQuiet(tc.args ?? tc.arguments ?? tc.argumentsJson ?? tc.function?.arguments);
+        const serverName = String(args?.ServerName || args?.serverName || args?.server_name || '').trim();
+        const toolName = String(args?.ToolName || args?.toolName || args?.tool_name || '').trim();
+        if (!toolName && !serverName) continue;
+        if (tcId) seenToolCallIds.add(tcId);
+        results.push({
+          callId: tcId ? `${cid}:mcp:tc:${tcId}` : `${cid}:mcp:step:${stepIndex}:${j}:lazy:${serverName}:${toolName}`,
+          cascadeId: cid,
+          stepIndex,
+          serverName,
+          toolName: toolName || serverName,
+          rawToolName: serverName && toolName ? `mcp_${serverName}_${toolName}` : (toolName || serverName),
+          mode: 'lazy',
+          timestamp: stepTs
+        });
+        continue;
+      }
+
+      if (name.startsWith('mcp_')) {
+        const parsed = parseRawMcpToolIdentifier(name);
+        if (!parsed) continue;
+        if (tcId) seenToolCallIds.add(tcId);
+        results.push({
+          callId: tcId ? `${cid}:mcp:tc:${tcId}` : `${cid}:mcp:step:${stepIndex}:${j}:${parsed.rawToolName}`,
+          cascadeId: cid,
+          stepIndex,
+          serverName: parsed.serverName,
+          toolName: parsed.toolName,
+          rawToolName: parsed.rawToolName,
+          mode: 'eager',
+          timestamp: stepTs
+        });
+      }
+    }
+
+    const mcpPayload = s.mcpTool && typeof s.mcpTool === 'object' ? s.mcpTool : null;
+    if (mcpPayload || String(s.type || '').toUpperCase() === 'CORTEX_STEP_TYPE_MCP_TOOL') {
+      const src = mcpPayload || s;
+      const linkedTcId = String(src.toolCallId || src.callId || s.toolCallId || '').trim();
+      if (linkedTcId && seenToolCallIds.has(linkedTcId)) continue;
+      const serverName = String(src.serverName || src.mcpServerName || '').trim();
+      const toolName = String(src.toolName || src.mcpToolName || src.name || '').trim();
+      if (!toolName && !serverName) continue;
+      if (linkedTcId) seenToolCallIds.add(linkedTcId);
+      results.push({
+        callId: linkedTcId ? `${cid}:mcp:tc:${linkedTcId}` : `${cid}:mcp:step:${stepIndex}:exec:${serverName}:${toolName}`,
+        cascadeId: cid,
+        stepIndex,
+        serverName,
+        toolName: toolName || serverName,
+        rawToolName: serverName && toolName ? `mcp_${serverName}_${toolName}` : (toolName || serverName),
+        mode: 'exec',
+        timestamp: stepTs
+      });
+    }
+  }
+
+  return results;
+}
+
 function getRingAccentToken(usagePercent, cacheAlert = {}) {
   if (cacheAlert.isCacheDrop || Number(usagePercent) >= 80) {
     return 'var(--ag-ring-danger, #ef4444)';
@@ -1135,5 +1262,6 @@ module.exports = {
   parseGeneratorCall,
   collectSessionGeneratorCalls,
   summarizeSessionGeneratorCalls,
+  extractMcpToolCallsFromSteps,
   getRingAccentToken
 };

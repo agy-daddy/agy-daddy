@@ -41,6 +41,7 @@
     },
     "events": [
       "telemetry:generator-calls@1",
+      "telemetry:mcp-tool-calls@1",
       "context:auto-compact-triggered@1"
     ],
     "states": [

@@ -524,6 +524,224 @@ function toTimestampMs(val) {
   return 0;
 }
 
+function isSessionRunningLike(session) {
+  if (!session || typeof session !== 'object') return false;
+  if (session.isRunning === true || session.notFullyIdle === true) return true;
+  return RUNNING_STATUS_RE.test(String(session.status || ''));
+}
+
+function getSessionLatestReplyMs(session) {
+  if (!session || typeof session !== 'object') return 0;
+  const completedMs = toTimestampMs(session.lastCompletedTime || session.lastCompletedAt);
+  if (completedMs > 0) return completedMs;
+  if (isSessionRunningLike(session)) {
+    return toTimestampMs(session.createdTime);
+  }
+  return toTimestampMs(session.lastModifiedTime) || toTimestampMs(session.createdTime);
+}
+
+function getProjectLatestReplyMs(project, projectSessions = []) {
+  const list = Array.isArray(projectSessions) ? projectSessions : [];
+  let maxMs = 0;
+  for (const s of list) {
+    const sms = getSessionLatestReplyMs(s);
+    if (sms > maxMs) maxMs = sms;
+  }
+  if (maxMs === 0 && list.length === 0) {
+    maxMs = toTimestampMs(project?.lastModifiedTime);
+  }
+  return maxMs;
+}
+
+function normalizeAutoArchiveSettings(rawSettings = {}) {
+  const src = isPlainObject(rawSettings) ? rawSettings : {};
+  const enabled = Boolean(src.autoArchiveEnabled);
+  const rawDays = Number(src.autoArchiveIntervalDays);
+  const intervalDays = Number.isFinite(rawDays)
+    ? Math.min(365, Math.max(1, Math.round(rawDays)))
+    : 14;
+  const onlyCleanProjects = src.autoArchiveOnlyCleanProjects !== false;
+  return {
+    enabled,
+    intervalDays,
+    onlyCleanProjects
+  };
+}
+
+function hasDotGitMarker(dirPath) {
+  let cur = dirPath;
+  for (let i = 0; i < 6; i += 1) {
+    if (!cur) break;
+    try {
+      if (fs.existsSync(path.join(cur, '.git'))) return true;
+    } catch {}
+    const parent = path.dirname(cur);
+    if (!parent || parent === cur) break;
+    cur = parent;
+  }
+  return false;
+}
+
+async function resolveGitBaseRef(dirPath, { gitRunner = runGitAsync, timeoutMs = 4000 } = {}) {
+  const sym = await gitRunner(dirPath, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], timeoutMs);
+  if (sym?.ok && typeof sym.stdout === 'string' && sym.stdout.trim()) {
+    return sym.stdout.trim();
+  }
+  const candidates = [
+    'refs/remotes/origin/main',
+    'refs/remotes/origin/master',
+    'refs/heads/main',
+    'refs/heads/master'
+  ];
+  for (const ref of candidates) {
+    const chk = await gitRunner(dirPath, ['show-ref', '--verify', '--quiet', ref], timeoutMs);
+    if (chk?.ok) return ref;
+  }
+  return null;
+}
+
+async function inspectGitDirCleanliness(dirPath, { gitRunner = runGitAsync, timeoutMs = 4000 } = {}) {
+  if (typeof dirPath !== 'string' || !dirPath.trim()) {
+    return { clean: true, isGitRepo: false, reason: 'DIR_MISSING' };
+  }
+  let stat = null;
+  try {
+    stat = fs.statSync(dirPath);
+  } catch {
+    return { clean: true, isGitRepo: false, reason: 'DIR_MISSING' };
+  }
+  if (!stat.isDirectory()) {
+    return { clean: true, isGitRepo: false, reason: 'NOT_DIRECTORY' };
+  }
+
+  const inWt = await gitRunner(dirPath, ['rev-parse', '--is-inside-work-tree'], timeoutMs);
+  if (!inWt?.ok) {
+    const errStr = String(inWt?.stderr || '');
+    if ((errStr === 'GIT_TIMEOUT' || /ENOENT/i.test(errStr)) && hasDotGitMarker(dirPath)) {
+      return { clean: false, isGitRepo: true, reason: 'GIT_CHECK_FAILED' };
+    }
+    return { clean: true, isGitRepo: false };
+  }
+  if (String(inWt.stdout || '').trim() !== 'true') {
+    return { clean: true, isGitRepo: false };
+  }
+
+  const statusRes = await gitRunner(dirPath, ['status', '--porcelain=v1'], timeoutMs);
+  if (!statusRes?.ok) {
+    return { clean: false, isGitRepo: true, reason: 'GIT_STATUS_FAILED' };
+  }
+  if (String(statusRes.stdout || '').trim().length > 0) {
+    return { clean: false, isGitRepo: true, reason: 'UNCOMMITTED_CHANGES' };
+  }
+
+  const statePathsRes = await gitRunner(
+    dirPath,
+    ['rev-parse', '--git-path', 'MERGE_HEAD', '--git-path', 'REBASE_HEAD', '--git-path', 'CHERRY_PICK_HEAD', '--git-path', 'REVERT_HEAD'],
+    timeoutMs
+  );
+  if (statePathsRes?.ok && typeof statePathsRes.stdout === 'string') {
+    const lines = statePathsRes.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    for (const relOrAbs of lines) {
+      const fullPath = path.isAbsolute(relOrAbs) ? relOrAbs : path.resolve(dirPath, relOrAbs);
+      try {
+        if (fs.existsSync(fullPath)) {
+          return { clean: false, isGitRepo: true, reason: 'GIT_OPERATION_IN_PROGRESS' };
+        }
+      } catch {}
+    }
+  }
+
+  const headRes = await gitRunner(dirPath, ['rev-parse', '--verify', '-q', 'HEAD'], timeoutMs);
+  if (!headRes?.ok) {
+    return { clean: true, isGitRepo: true };
+  }
+
+  const upstreamRes = await gitRunner(dirPath, ['rev-list', '--count', '@{u}..HEAD'], timeoutMs);
+  if (upstreamRes?.ok) {
+    const aheadUpstream = Number(String(upstreamRes.stdout || '').trim());
+    if (Number.isFinite(aheadUpstream) && aheadUpstream > 0) {
+      return { clean: false, isGitRepo: true, reason: 'UNPUSHED_COMMITS', ahead: aheadUpstream };
+    }
+  }
+
+  const baseRef = await resolveGitBaseRef(dirPath, { gitRunner, timeoutMs });
+  if (baseRef) {
+    const aheadBaseRes = await gitRunner(dirPath, ['rev-list', '--count', `${baseRef}..HEAD`], timeoutMs);
+    if (!aheadBaseRes?.ok) {
+      return { clean: false, isGitRepo: true, reason: 'GIT_MERGE_CHECK_FAILED' };
+    }
+    const aheadBase = Number(String(aheadBaseRes.stdout || '').trim());
+    if (Number.isFinite(aheadBase) && aheadBase > 0) {
+      return { clean: false, isGitRepo: true, reason: 'UNMERGED_COMMITS', baseRef, ahead: aheadBase };
+    }
+
+    const noMergedRes = await gitRunner(dirPath, ['branch', '--no-merged', baseRef], timeoutMs);
+    if (!noMergedRes?.ok) {
+      return { clean: false, isGitRepo: true, reason: 'GIT_BRANCH_CHECK_FAILED' };
+    }
+    if (String(noMergedRes.stdout || '').trim().length > 0) {
+      return { clean: false, isGitRepo: true, reason: 'UNMERGED_BRANCHES', baseRef };
+    }
+  }
+
+  return { clean: true, isGitRepo: true };
+}
+
+async function inspectProjectGitCleanliness(project, { workspaceOrg = null, gitRunner = runGitAsync, timeoutMs = 4000 } = {}) {
+  const dirs = [];
+  const seen = new Set();
+  const addDir = (raw) => {
+    if (typeof raw !== 'string' || !raw.trim()) return;
+    const norm = workspaceOrg?.canonicalizePath?.(raw) || workspaceOrg?.normalizeLocalPath?.(raw) || path.resolve(raw);
+    if (!norm) return;
+    const key = workspaceOrg?.canonicalKey?.(norm) || norm;
+    if (seen.has(key)) return;
+    seen.add(key);
+    dirs.push(norm);
+  };
+
+  addDir(project?.rootPath);
+  addDir(project?.repoRootPath);
+  if (Array.isArray(project?.worktrees)) {
+    for (const wt of project.worktrees) {
+      if (!wt || wt.bare || wt.status === 'missing') continue;
+      addDir(wt.path);
+    }
+  }
+
+  if (dirs.length === 0) {
+    return { clean: true, isGitRepo: false, checkedDirs: 0 };
+  }
+
+  // Discover any linked worktrees directly from git if project.worktrees was not populated yet
+  if ((!Array.isArray(project?.worktrees) || project.worktrees.length === 0) && dirs.length > 0) {
+    const wtListRes = await gitRunner(dirs[0], ['worktree', 'list', '--porcelain'], timeoutMs);
+    if (wtListRes?.ok && typeof wtListRes.stdout === 'string') {
+      for (const line of wtListRes.stdout.split(/\r?\n/)) {
+        if (line.startsWith('worktree ')) {
+          addDir(line.slice('worktree '.length).trim());
+        }
+      }
+    }
+  }
+
+  let anyGitRepo = false;
+  for (const dir of dirs) {
+    const res = await inspectGitDirCleanliness(dir, { gitRunner, timeoutMs });
+    if (res.isGitRepo) anyGitRepo = true;
+    if (!res.clean) {
+      return {
+        clean: false,
+        isGitRepo: true,
+        dir,
+        reason: res.reason || 'DIRTY_OR_UNMERGED'
+      };
+    }
+  }
+
+  return { clean: true, isGitRepo: anyGitRepo, checkedDirs: dirs.length };
+}
+
 const UUID_LIKE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SIDE_CHANNEL_TRAJECTORY_TYPE_RE = /SIDE_QUESTION|SIDE_CHANNEL|SIDE_CHAT/i;
 const SIDE_CHANNEL_TAG_RE = /^(?:side[-_]?chat|side[-_]?question|side[-_]?channel|internal|subagent)$/i;
@@ -644,6 +862,7 @@ function normalizeSessionSummary(cascadeId, raw) {
     agentName: item.agentName || null,
     trajectoryType,
     source,
+    isCli: Boolean(item.isCli || /(?:^|_)CLI$/i.test(String(source || '')) || String(item.nativeProjectId || item.projectId || '').trim().toLowerCase() === 'default-cli-project'),
     tags,
     isSideQuestion,
     isSubagent: Boolean(item.isSubagent || parentConversationId || isSideQuestion)
@@ -662,10 +881,24 @@ async function activate(host) {
   let latestSessions = [];
   let latestEnrichedSessions = [];
   let latestEnrichedProjects = [];
+  let hasLoadedRpcSessions = false;
+  let lastRpcIncludeArchived = false;
+  let lastRpcIncludeCli = null;
+  let lastSettingIncludeCli = Boolean(host?.settings?.get?.()?.includeCliSessions);
+  let cachedPcWebUrl = null;
+  let hasLoadedPcWebUrl = false;
   let cachedHostWindowWorkspace = null;
   let conversationServiceSupported = null; // null=unknown, true/false
+  let autoArchiveTimer = null;
+  let autoArchiveInFlight = null;
+  let lastAutoArchiveRunAt = 0;
+  const AUTO_ARCHIVE_INTERVAL_MS = 5 * 60 * 1000;
+  const AUTO_ARCHIVE_BOOTSTRAP_THROTTLE_MS = 60 * 1000;
+  const BG_UNKNOWN_WORKTREE_RETRY_MS = 10_000;
+  const bgWorktreeProbeAt = new Map();
   const recentlyCreatedSessions = new Map(); // cascadeId -> { createdAtMs, session }
   const disposers = [];
+  disposers.push(() => bgWorktreeProbeAt.clear());
   const ACTIVITY_STORAGE_KEY = 'sidebar.sessionActivity@1';
   const sessionCompletionMap = new Map();
   const sessionReadMap = new Map();
@@ -695,6 +928,65 @@ async function activate(host) {
     } catch {}
   }
 
+  let externalOrgDirty = false;
+
+  function syncLatestSessionsWithOrg(org, summary = null) {
+    if (!isPlainObject(org)) return;
+    const archivedMap = isPlainObject(org.archivedSessions) ? org.archivedSessions : {};
+    const deletedMap = isPlainObject(org.deletedSessions) ? org.deletedSessions : {};
+    const lastMut = isPlainObject(summary?.lastMutation) ? summary.lastMutation : null;
+    const deletedIdSet = new Set(Object.keys(deletedMap));
+    if (lastMut?.type === 'session.deleted' && typeof lastMut.cascadeId === 'string' && lastMut.cascadeId.trim()) {
+      deletedIdSet.add(lastMut.cascadeId.trim());
+    }
+    if (deletedIdSet.size > 0) {
+      for (const cid of deletedIdSet) {
+        recentlyCreatedSessions.delete(cid);
+      }
+      latestSessions = latestSessions.filter((s) => !s?.cascadeId || !deletedIdSet.has(s.cascadeId));
+      latestEnrichedSessions = latestEnrichedSessions.filter((s) => !s?.cascadeId || !deletedIdSet.has(s.cascadeId));
+    }
+    if (lastMut?.type === 'session.archived' && typeof lastMut.cascadeId === 'string' && lastMut.cascadeId.trim()) {
+      recentlyCreatedSessions.delete(lastMut.cascadeId.trim());
+    }
+    for (const s of latestSessions) {
+      if (!s?.cascadeId) continue;
+      if (archivedMap[s.cascadeId]) {
+        s.nativeArchived = true;
+        s.nativePinned = false;
+      } else if (s.nativeArchived) {
+        s.nativeArchived = false;
+      }
+    }
+    for (const s of latestEnrichedSessions) {
+      if (!s?.cascadeId) continue;
+      if (archivedMap[s.cascadeId]) {
+        s.archived = true;
+        s.pinned = false;
+      } else if (s.archived) {
+        s.archived = false;
+      }
+    }
+  }
+
+  function publishReadStateToHost() {
+    if (typeof host?.state?.set !== 'function') return;
+    const sessions = {};
+    for (const [cid, entry] of sessionReadMap.entries()) {
+      if (!isPlainObject(entry)) continue;
+      sessions[cid] = {
+        ...(entry.lastReadAt ? { lastReadAt: entry.lastReadAt } : {}),
+        lastReadStepCount: Number.isFinite(Number(entry.lastReadStepCount)) ? Number(entry.lastReadStepCount) : 0,
+        ...(entry.forceUnread !== undefined ? { forceUnread: Boolean(entry.forceUnread) } : {}),
+        ...(entry.updatedAt ? { updatedAt: entry.updatedAt } : {})
+      };
+    }
+    host.state.set('state:session.readState@1', {
+      ok: true,
+      sessions
+    });
+  }
+
   function emitOrgState(summary) {
     if (typeof host?.state?.set === 'function') {
       host.state.set('state:session.org@1', summary);
@@ -708,9 +1000,15 @@ async function activate(host) {
     pluginId: PLUGIN_ID,
     worktreeDiscovery,
     onOrgChanged: (_org, summary) => emitOrgState(summary),
-    onExternalOrgChanged: (_org, summary) => {
+    onExternalOrgChanged: (org, summary) => {
+      externalOrgDirty = true;
+      syncLatestSessionsWithOrg(org, summary);
       if (typeof host?.events?.emit === 'function') {
-        host.events.emit('sidebar:org-updated@1', summary);
+        host.events.emit('sidebar:org-updated@1', {
+          ...summary,
+          external: true,
+          ...(isPlainObject(summary?.lastMutation) ? { forceSessionSync: true } : {})
+        });
       }
     }
   });
@@ -774,6 +1072,84 @@ async function activate(host) {
       sessionOrgCore.syncFromExternalSignal(val);
     });
     if (typeof stopStateSub === 'function') disposers.push(stopStateSub);
+
+    const stopReadSub = host.state.subscribe('state:session.readState@1', (val, meta) => {
+      if (meta?.publisher === PLUGIN_ID) return;
+      const incomingMap = isPlainObject(val?.sessions)
+        ? val.sessions
+        : (isPlainObject(val?.sessionReadState) ? val.sessionReadState : (isPlainObject(val) ? val : null));
+      if (!incomingMap) return;
+      let changed = false;
+      for (const [cid, rawEntry] of Object.entries(incomingMap)) {
+        if (!cid || !isPlainObject(rawEntry)) continue;
+        const prev = sessionReadMap.get(cid) || null;
+        const prevUpdatedMs = toTimestampMs(prev?.updatedAt || prev?.lastReadAt);
+        const incUpdatedMs = toTimestampMs(rawEntry.updatedAt || rawEntry.lastReadAt);
+        const nextForceUnread = typeof rawEntry.forceUnread === 'boolean'
+          ? (incUpdatedMs >= prevUpdatedMs ? rawEntry.forceUnread : Boolean(prev?.forceUnread))
+          : (incUpdatedMs > prevUpdatedMs ? false : Boolean(prev?.forceUnread));
+        const nextReadAt = toTimestampMs(rawEntry.lastReadAt) >= toTimestampMs(prev?.lastReadAt)
+          ? (rawEntry.lastReadAt || prev?.lastReadAt || null)
+          : (prev?.lastReadAt || null);
+        const nextStep = Math.max(
+          Number.isFinite(Number(prev?.lastReadStepCount)) ? Number(prev.lastReadStepCount) : 0,
+          Number.isFinite(Number(rawEntry.lastReadStepCount)) ? Number(rawEntry.lastReadStepCount) : 0
+        );
+        const nextUpdatedAt = incUpdatedMs >= prevUpdatedMs
+          ? (rawEntry.updatedAt || rawEntry.lastReadAt || prev?.updatedAt || new Date().toISOString())
+          : (prev?.updatedAt || null);
+        if (
+          !prev
+          || prev.lastReadAt !== nextReadAt
+          || prev.lastReadStepCount !== nextStep
+          || Boolean(prev.forceUnread) !== Boolean(nextForceUnread)
+        ) {
+          sessionReadMap.set(cid, {
+            lastReadAt: nextReadAt,
+            lastReadStepCount: nextStep,
+            forceUnread: nextForceUnread,
+            ...(nextUpdatedAt ? { updatedAt: nextUpdatedAt } : {})
+          });
+          const matched = latestSessions.find((s) => s.cascadeId === cid);
+          if (matched && !matched.isRunning) {
+            matched.unread = nextForceUnread;
+          }
+          changed = true;
+        }
+      }
+      if (changed) {
+        persistActivityState();
+        if (typeof host?.events?.emit === 'function') {
+          host.events.emit('sidebar:org-updated@1', {
+            revision: sessionOrgCore.loadPersistedOrg().revision,
+            forceSessionSync: true
+          });
+        }
+      }
+    });
+    if (typeof stopReadSub === 'function') disposers.push(stopReadSub);
+  }
+
+  if (typeof host?.events?.on === 'function') {
+    const stopRenameSub = host.events.on('session:renamed@1', (payload) => {
+      if (!isPlainObject(payload) || payload.publisher === PLUGIN_ID) return;
+      const cid = String(payload.cascadeId || '').trim();
+      const title = String(payload.title || '').trim();
+      if (!cid || !title) return;
+      const matched = latestSessions.find((s) => s.cascadeId === cid);
+      if (matched) {
+        matched.title = title;
+        matched.hasTitle = true;
+      }
+      externalOrgDirty = true;
+      if (typeof host?.events?.emit === 'function') {
+        host.events.emit('sidebar:org-updated@1', {
+          revision: sessionOrgCore.loadPersistedOrg().revision,
+          forceSessionSync: true
+        });
+      }
+    });
+    if (typeof stopRenameSub === 'function') disposers.push(stopRenameSub);
   }
 
   if (typeof worktreeDiscovery?.onWorktreeUpdated === 'function') {
@@ -969,6 +1345,7 @@ async function activate(host) {
       agentName: traj?.agentName || null,
       trajectoryType,
       source,
+      isCli: Boolean(traj?.isCli || /(?:^|_)CLI$/i.test(String(source || '')) || String(nativeProjectId || '').trim().toLowerCase() === 'default-cli-project'),
       tags,
       isSideQuestion,
       isSubagent: Boolean(traj?.isSubagent || parentConversationId || isSideQuestion),
@@ -982,7 +1359,7 @@ async function activate(host) {
     };
   }
 
-  async function fetchRpcSessions({ includeArchived = false } = {}) {
+  async function fetchRpcSessions({ includeArchived = false, includeCliSessions = false } = {}) {
     if (!host?.rpc || typeof host.rpc.call !== 'function') {
       return { rpcAvailable: false, sessions: [] };
     }
@@ -1030,6 +1407,14 @@ async function activate(host) {
           baseSessions.push(traj
             ? { ...entry.session, ...traj, nativeProjectId: entry.session.nativeProjectId || null, recentlyCreated: true }
             : { ...entry.session, recentlyCreated: true });
+        }
+        if (includeCliSessions) {
+          for (const traj of trajSessions) {
+            if (!traj?.cascadeId || seenIds.has(traj.cascadeId)) continue;
+            if (!traj.isCli || traj.isSubagent || traj.isSideQuestion) continue;
+            seenIds.add(traj.cascadeId);
+            baseSessions.push(traj);
+          }
         }
       } else {
         baseSessions = trajSessions;
@@ -1134,6 +1519,9 @@ async function activate(host) {
         });
       if (activityDirty) persistActivityState();
       latestSessions = sessions;
+      hasLoadedRpcSessions = true;
+      lastRpcIncludeArchived = Boolean(includeArchived);
+      lastRpcIncludeCli = Boolean(includeCliSessions);
       return { rpcAvailable: true, sessions };
     } catch {
       return { rpcAvailable: false, sessions: [] };
@@ -1182,75 +1570,139 @@ async function activate(host) {
 
   async function buildBootstrapPayload(body = {}) {
     const includeArchived = Boolean(body.includeArchived);
+    const includeCliSessions = typeof body.includeCliSessions === 'boolean'
+      ? body.includeCliSessions
+      : Boolean(host?.settings?.get?.()?.includeCliSessions);
     const refreshWorktrees = Boolean(body.refreshWorktrees);
-    const rpcRes = await fetchRpcSessions({ includeArchived });
-    const persisted = sessionOrgCore.loadPersistedOrg();
-    const seedRoots = [];
-    for (const p of (persisted.projects || [])) {
-      if (p.rootPath) seedRoots.push(p.rootPath);
-    }
-    for (const s of rpcRes.sessions) {
-      if (s.workspaceUri) seedRoots.push(s.workspaceUri);
-      if (Array.isArray(s.workspaces)) {
-        for (const ws of s.workspaces) {
-          const u = ws?.workspaceFolderAbsoluteUri || ws?.workspaceUri;
-          if (u) seedRoots.push(u);
-        }
-      }
-    }
-    if (typeof sessionOrgCore.getKnownDbWorkspaceRoots === 'function') {
-      for (const dbRoot of sessionOrgCore.getKnownDbWorkspaceRoots()) {
-        if (dbRoot) seedRoots.push(dbRoot);
-      }
+    const orgOnlyRequested = Boolean(body.orgOnly);
+    const skipWorktrees = (Boolean(body.skipWorktrees) || (orgOnlyRequested && externalOrgDirty)) && !refreshWorktrees;
+    const orgOnly = orgOnlyRequested
+      && !externalOrgDirty
+      && !refreshWorktrees
+      && hasLoadedRpcSessions
+      && (!includeArchived || lastRpcIncludeArchived)
+      && (lastRpcIncludeCli === includeCliSessions);
+
+    if (orgOnly) {
+      syncLatestSessionsWithOrg(sessionOrgCore.loadPersistedOrg());
     }
 
-    await worktreeDiscovery.warmRoots(seedRoots, {
-      refresh: refreshWorktrees,
-      softTimeoutMs: refreshWorktrees ? 1500 : 800
-    }).catch(() => {});
+    const rpcRes = orgOnly
+      ? { rpcAvailable: true, sessions: latestSessions }
+      : await fetchRpcSessions({ includeArchived, includeCliSessions });
+    if (!orgOnly) {
+      externalOrgDirty = false;
+    }
+    const persisted = sessionOrgCore.loadPersistedOrg();
+    if (!orgOnly && !skipWorktrees) {
+      const seedRoots = [];
+      for (const p of (persisted.projects || [])) {
+        if (p.rootPath) seedRoots.push(p.rootPath);
+      }
+      for (const s of rpcRes.sessions) {
+        if (s.workspaceUri) seedRoots.push(s.workspaceUri);
+        if (Array.isArray(s.workspaces)) {
+          for (const ws of s.workspaces) {
+            const u = ws?.workspaceFolderAbsoluteUri || ws?.workspaceUri;
+            if (u) seedRoots.push(u);
+          }
+        }
+      }
+      if (typeof sessionOrgCore.getKnownDbWorkspaceRoots === 'function') {
+        for (const dbRoot of sessionOrgCore.getKnownDbWorkspaceRoots({ includeCliSessions })) {
+          if (dbRoot) seedRoots.push(dbRoot);
+        }
+      }
+
+      await worktreeDiscovery.warmRoots(seedRoots, {
+        refresh: refreshWorktrees,
+        softTimeoutMs: refreshWorktrees ? 1500 : 800
+      }).catch(() => {});
+    } else if (!orgOnly && skipWorktrees && typeof worktreeDiscovery?.getCachedSnapshot === 'function') {
+      // Non-blocking on-demand probe for brand-new/externally-created worktree paths not yet in cache
+      const nowMs = Date.now();
+      const unknownRoots = [];
+      const seenUnknown = new Set();
+      const maybeQueueUnknown = (raw) => {
+        if (!raw) return;
+        const norm = workspaceOrg.normalizeLocalPath(raw);
+        if (!norm || seenUnknown.has(norm) || workspaceOrg.isForbiddenSystemRoot(norm)) return;
+        seenUnknown.add(norm);
+        if (worktreeDiscovery.getCachedSnapshot(norm)) return;
+        const lastAttempt = bgWorktreeProbeAt.get(norm) || 0;
+        if ((nowMs - lastAttempt) < BG_UNKNOWN_WORKTREE_RETRY_MS) return;
+        bgWorktreeProbeAt.set(norm, nowMs);
+        unknownRoots.push(norm);
+      };
+      for (const s of rpcRes.sessions) {
+        if (s.workspaceUri) maybeQueueUnknown(s.workspaceUri);
+        if (Array.isArray(s.workspaces)) {
+          for (const ws of s.workspaces) {
+            const u = ws?.workspaceFolderAbsoluteUri || ws?.workspaceUri;
+            if (u) maybeQueueUnknown(u);
+          }
+        }
+      }
+      if (unknownRoots.length > 0) {
+        void worktreeDiscovery.warmRoots(unknownRoots, {
+          refresh: false,
+          softTimeoutMs: 600
+        }).catch(() => {});
+      }
+    }
 
     const allowedRoots = collectAllowedRoots(persisted, rpcRes.sessions);
     let enriched = sessionOrgCore.enrichSessionsAndOrg({
       rpcSessions: rpcRes.sessions,
       allowedRoots,
       includeArchived,
+      includeCliSessions,
       limit: 500
     });
 
     // Sync worktree topology for multi-worktree projects (preserves sessionOrder across upgrade/downgrade)
-    let topologyChanged = false;
-    for (const proj of (enriched.projects || [])) {
-      const mainWt = Array.isArray(proj.worktrees) ? (proj.worktrees.find((w) => w.isMain) || proj.worktrees[0]) : null;
-      const missingWts = Array.isArray(proj.worktrees)
-        ? proj.worktrees
-            .filter((w) => w.status === 'missing' || w.prunable)
-            .map((w) => ({
-              worktreeId: w.worktreeId,
-              repoRootPath: proj.repoRootPath || proj.rootPath || '',
-              path: w.path,
-              branch: w.branch || ''
-            }))
-        : [];
-      if (mainWt || missingWts.length > 0) {
-        const syncRes = sessionOrgCore.syncWorktreeTopology({
-          repoProjectId: proj.id,
-          mainWorktreeId: mainWt?.worktreeId || '',
-          isMultiWorktree: Boolean(proj.isMultiWorktree),
-          missingWorktrees: missingWts
+    if (!orgOnly && !skipWorktrees) {
+      let topologyChanged = false;
+      for (const proj of (enriched.projects || [])) {
+        const mainWt = Array.isArray(proj.worktrees) ? (proj.worktrees.find((w) => w.isMain) || proj.worktrees[0]) : null;
+        const missingWts = Array.isArray(proj.worktrees)
+          ? proj.worktrees
+              .filter((w) => w.status === 'missing' || w.prunable)
+              .map((w) => ({
+                worktreeId: w.worktreeId,
+                repoRootPath: proj.repoRootPath || proj.rootPath || '',
+                path: w.path,
+                branch: w.branch || ''
+              }))
+          : [];
+        if (mainWt || missingWts.length > 0) {
+          const syncRes = sessionOrgCore.syncWorktreeTopology({
+            repoProjectId: proj.id,
+            mainWorktreeId: mainWt?.worktreeId || '',
+            isMultiWorktree: Boolean(proj.isMultiWorktree),
+            missingWorktrees: missingWts
+          });
+          if (syncRes?.changed) topologyChanged = true;
+        }
+      }
+      if (topologyChanged) {
+        enriched = sessionOrgCore.enrichSessionsAndOrg({
+          rpcSessions: rpcRes.sessions,
+          allowedRoots,
+          includeArchived,
+          includeCliSessions,
+          limit: 500
         });
-        if (syncRes?.changed) topologyChanged = true;
       }
     }
-    if (topologyChanged) {
-      enriched = sessionOrgCore.enrichSessionsAndOrg({
-        rpcSessions: rpcRes.sessions,
-        allowedRoots,
-        includeArchived,
-        limit: 500
-      });
-    }
 
-    const pcWebUrl = await getPcWebUrl();
+    const pcWebUrl = ((orgOnly || skipWorktrees) && hasLoadedPcWebUrl)
+      ? cachedPcWebUrl
+      : await getPcWebUrl();
+    if (!(orgOnly || skipWorktrees) || !hasLoadedPcWebUrl) {
+      cachedPcWebUrl = pcWebUrl;
+      hasLoadedPcWebUrl = true;
+    }
     if (typeof body.hostWindowWorkspace === 'string' && body.hostWindowWorkspace.trim()) {
       cachedHostWindowWorkspace = workspaceOrg.canonicalizePath(body.hostWindowWorkspace)
         || workspaceOrg.normalizeLocalPath(body.hostWindowWorkspace);
@@ -1266,6 +1718,13 @@ async function activate(host) {
     }
     latestEnrichedSessions = Array.isArray(enriched.sessions) ? enriched.sessions : [];
     latestEnrichedProjects = Array.isArray(enriched.projects) ? enriched.projects : [];
+
+    if (!body.skipAutoArchive && !orgOnly && !skipWorktrees && !isTestMode()) {
+      const aaCfg = normalizeAutoArchiveSettings(host?.settings?.get?.());
+      if (aaCfg.enabled && (Date.now() - lastAutoArchiveRunAt) >= AUTO_ARCHIVE_BOOTSTRAP_THROTTLE_MS) {
+        void runAutoArchiveSweep().catch(() => {});
+      }
+    }
 
     return {
       ok: true,
@@ -1288,6 +1747,7 @@ async function activate(host) {
       ...(includeArchived ? { archivedSessions: enriched.archivedSessions || {} } : {}),
       defaultSessionPath: enriched.defaultSessionPath,
       defaultWorktreeRoot: resolveDefaultWorktreeRoot(),
+      includeCliSessions,
       pcWebUrl,
       hostWindowWorkspace
     };
@@ -1645,6 +2105,14 @@ async function activate(host) {
       recent.session.title = title;
       recent.session.hasTitle = true;
     }
+    if (typeof host?.events?.emit === 'function') {
+      host.events.emit('session:renamed@1', {
+        cascadeId,
+        title,
+        publisher: PLUGIN_ID,
+        updatedAt: new Date().toISOString()
+      });
+    }
     return { ok: true, cascadeId, title };
   }
 
@@ -1684,7 +2152,8 @@ async function activate(host) {
     } else if (convRes.notFound) {
       recentlyCreatedSessions.delete(cascadeId);
       latestSessions = latestSessions.filter((s) => s.cascadeId !== cascadeId);
-      sessionOrgCore.deleteSessionOrgRecord(cascadeId, { mode: 'host_deleted' });
+      latestEnrichedSessions = latestEnrichedSessions.filter((s) => s.cascadeId !== cascadeId);
+      const delRes = sessionOrgCore.deleteSessionOrgRecord(cascadeId, { mode: 'host_deleted' });
       if (!archived) {
         return { ok: false, statusCode: 404, error: 'SESSION_NOT_FOUND' };
       }
@@ -1693,7 +2162,9 @@ async function activate(host) {
         cascadeId,
         archived: true,
         alreadyRemovedOnHost: true,
-        nativeSynced: true
+        nativeSynced: true,
+        ...(Number.isFinite(Number(delRes?.revision)) ? { revision: Number(delRes.revision) } : {}),
+        ...(Number.isFinite(Number(delRes?.archivedCount)) ? { archivedCount: Number(delRes.archivedCount) } : {})
       };
     } else if (convRes.unsupported) {
       // Legacy host without ConversationService: try UpdateConversationAnnotations preserving known annotations
@@ -1709,11 +2180,20 @@ async function activate(host) {
           if (isConversationNotFoundError(fallbackMsg)) {
             recentlyCreatedSessions.delete(cascadeId);
             latestSessions = latestSessions.filter((s) => s.cascadeId !== cascadeId);
-            sessionOrgCore.deleteSessionOrgRecord(cascadeId, { mode: 'host_deleted' });
+            latestEnrichedSessions = latestEnrichedSessions.filter((s) => s.cascadeId !== cascadeId);
+            const delRes = sessionOrgCore.deleteSessionOrgRecord(cascadeId, { mode: 'host_deleted' });
             if (!archived) {
               return { ok: false, statusCode: 404, error: 'SESSION_NOT_FOUND' };
             }
-            return { ok: true, cascadeId, archived: true, alreadyRemovedOnHost: true, nativeSynced: true };
+            return {
+              ok: true,
+              cascadeId,
+              archived: true,
+              alreadyRemovedOnHost: true,
+              nativeSynced: true,
+              ...(Number.isFinite(Number(delRes?.revision)) ? { revision: Number(delRes.revision) } : {}),
+              ...(Number.isFinite(Number(delRes?.archivedCount)) ? { archivedCount: Number(delRes.archivedCount) } : {})
+            };
           }
           // Legacy host also lacks UpdateConversationAnnotations -> fall through to local-only archive
         }
@@ -1734,6 +2214,11 @@ async function activate(host) {
     if (matched) {
       matched.nativeArchived = archived;
       if (archived) matched.nativePinned = false;
+    }
+    const matchedEnriched = latestEnrichedSessions.find((s) => s.cascadeId === cascadeId);
+    if (matchedEnriched) {
+      matchedEnriched.archived = archived;
+      if (archived) matchedEnriched.pinned = false;
     }
     const orgRes = sessionOrgCore.archiveSession(cascadeId, { ...body, archived });
     if (!orgRes || orgRes.ok === false) return orgRes;
@@ -1801,6 +2286,7 @@ async function activate(host) {
     }
     recentlyCreatedSessions.delete(cascadeId);
     latestSessions = latestSessions.filter((s) => s.cascadeId !== cascadeId);
+    latestEnrichedSessions = latestEnrichedSessions.filter((s) => s.cascadeId !== cascadeId);
     if (sessionReadMap.delete(cascadeId) || sessionCompletionMap.delete(cascadeId)) {
       persistActivityState();
     }
@@ -2148,11 +2634,173 @@ async function activate(host) {
     return res;
   }
 
+  async function runAutoArchiveSweep(opts = {}) {
+    if (autoArchiveInFlight && !opts.force) {
+      return autoArchiveInFlight;
+    }
+    const task = (async () => {
+      const cfg = normalizeAutoArchiveSettings(
+        isPlainObject(opts.settings) ? opts.settings : host?.settings?.get?.()
+      );
+      if (!cfg.enabled) {
+        return {
+          ok: true,
+          skipped: true,
+          reason: 'DISABLED',
+          archivedProjectIds: [],
+          skippedProjects: [],
+          checkedCount: 0,
+          settings: cfg
+        };
+      }
+
+      const nowMs = (typeof opts.nowMs === 'number' && Number.isFinite(opts.nowMs))
+        ? opts.nowMs
+        : Date.now();
+      const intervalMs = cfg.intervalDays * 24 * 60 * 60 * 1000;
+      const gitRunner = typeof opts.gitRunner === 'function' ? opts.gitRunner : runGitAsync;
+
+      const snap = await buildBootstrapPayload({
+        includeArchived: false,
+        orgOnly: Boolean(opts.useCachedRpc) && hasLoadedRpcSessions,
+        skipAutoArchive: true
+      });
+      if (!snap || snap.ok === false) {
+        return {
+          ok: false,
+          error: 'BOOTSTRAP_UNAVAILABLE',
+          archivedProjectIds: [],
+          skippedProjects: [],
+          checkedCount: 0,
+          settings: cfg
+        };
+      }
+
+      const sessionsByProj = new Map();
+      for (const s of (Array.isArray(snap.sessions) ? snap.sessions : [])) {
+        if (!s || s.archived || !s.projectId) continue;
+        if (!sessionsByProj.has(s.projectId)) sessionsByProj.set(s.projectId, []);
+        sessionsByProj.get(s.projectId).push(s);
+      }
+
+      const archivedProjectIds = [];
+      const skippedProjects = [];
+      let checkedCount = 0;
+
+      for (const proj of (Array.isArray(snap.projects) ? snap.projects : [])) {
+        if (!proj || proj.archived) continue;
+        checkedCount += 1;
+        const projSessions = sessionsByProj.get(proj.id) || [];
+        if (projSessions.some((s) => isSessionRunningLike(s))) {
+          skippedProjects.push({ id: proj.id, reason: 'HAS_RUNNING_SESSION' });
+          continue;
+        }
+        const latestReplyMs = getProjectLatestReplyMs(proj, projSessions);
+        if (latestReplyMs <= 0) {
+          skippedProjects.push({ id: proj.id, reason: 'NO_REPLY_TIMESTAMP' });
+          continue;
+        }
+        if ((nowMs - latestReplyMs) < intervalMs) {
+          skippedProjects.push({ id: proj.id, reason: 'WITHIN_INTERVAL', latestReplyMs });
+          continue;
+        }
+        if (cfg.onlyCleanProjects) {
+          const gitCheck = await inspectProjectGitCleanliness(proj, {
+            workspaceOrg,
+            gitRunner
+          });
+          if (!gitCheck.clean) {
+            skippedProjects.push({ id: proj.id, reason: gitCheck.reason || 'DIRTY_OR_UNMERGED', dir: gitCheck.dir || null });
+            continue;
+          }
+        }
+        const archRes = sessionOrgCore.mutateProject({
+          action: 'archive',
+          id: proj.id,
+          archived: true,
+          rootPath: proj.rootPath || '',
+          workspaceUri: proj.uri || '',
+          projectName: proj.name || ''
+        });
+        if (archRes?.ok) {
+          archivedProjectIds.push(proj.id);
+        } else {
+          skippedProjects.push({ id: proj.id, reason: archRes?.error || 'ARCHIVE_FAILED' });
+        }
+      }
+
+      lastAutoArchiveRunAt = Date.now();
+      return {
+        ok: true,
+        skipped: false,
+        archivedProjectIds,
+        skippedProjects,
+        checkedCount,
+        settings: cfg
+      };
+    })();
+    autoArchiveInFlight = task;
+    try {
+      return await task;
+    } finally {
+      if (autoArchiveInFlight === task) {
+        autoArchiveInFlight = null;
+      }
+    }
+  }
+
+  function reconcileAutoArchiveTimer() {
+    if (autoArchiveTimer) {
+      clearInterval(autoArchiveTimer);
+      autoArchiveTimer = null;
+    }
+    const cfg = normalizeAutoArchiveSettings(host?.settings?.get?.());
+    if (!cfg.enabled || isTestMode()) return;
+    autoArchiveTimer = setInterval(() => {
+      void runAutoArchiveSweep().catch(() => {});
+    }, AUTO_ARCHIVE_INTERVAL_MS);
+    autoArchiveTimer.unref?.();
+  }
+
+  reconcileAutoArchiveTimer();
+  disposers.push(() => {
+    if (autoArchiveTimer) {
+      clearInterval(autoArchiveTimer);
+      autoArchiveTimer = null;
+    }
+  });
+
+  if (typeof host?.settings?.onChange === 'function') {
+    const stopSettingsSub = host.settings.onChange((nextVals) => {
+      const effectiveSettings = isPlainObject(nextVals) ? nextVals : (host?.settings?.get?.() || {});
+      const nextIncludeCli = Boolean(effectiveSettings.includeCliSessions);
+      if (nextIncludeCli !== lastSettingIncludeCli) {
+        lastSettingIncludeCli = nextIncludeCli;
+        hasLoadedRpcSessions = false;
+        lastRpcIncludeCli = null;
+        try {
+          host?.events?.emit?.('sidebar:org-updated@1', {
+            revision: Date.now(),
+            forceSessionSync: true,
+            reason: 'include-cli-sessions-changed'
+          });
+        } catch {}
+      }
+      reconcileAutoArchiveTimer();
+      const cfg = normalizeAutoArchiveSettings(nextVals || host?.settings?.get?.());
+      if (cfg.enabled) {
+        void runAutoArchiveSweep({ settings: nextVals }).catch(() => {});
+      }
+    });
+    if (typeof stopSettingsSub === 'function') disposers.push(stopSettingsSub);
+  }
+
   // Register §6.2 Bridge routes
   if (host?.bridge?.registerRoute) {
     disposers.push(host.bridge.registerRoute('/bootstrap', (body) => buildBootstrapPayload(body)));
     disposers.push(host.bridge.registerRoute('/org/group', (body) => sessionOrgCore.mutateGroup(body)));
     disposers.push(host.bridge.registerRoute('/org/project', (body) => handleProjectMutate(body)));
+    disposers.push(host.bridge.registerRoute('/org/auto-archive/run', (body) => runAutoArchiveSweep(isPlainObject(body) ? body : {})));
     disposers.push(host.bridge.registerRoute('/project/remote/preflight', (body) => remoteProvisioner.preflight(body || {})));
     disposers.push(host.bridge.registerRoute('/project/remote/github-repos', (body) => remoteProvisioner.listGithubRepos(body || {})));
     disposers.push(host.bridge.registerRoute('/project/remote/browse', (body) => remoteProvisioner.browseDirectory(body || {})));
@@ -2190,10 +2838,12 @@ async function activate(host) {
       sessionReadMap.set(cascadeId, {
         lastReadAt: new Date(readMs).toISOString(),
         lastReadStepCount: stepCount,
-        forceUnread: false
+        forceUnread: false,
+        updatedAt: new Date().toISOString()
       });
       if (matched) matched.unread = false;
       persistActivityState();
+      publishReadStateToHost();
       return { ok: true, cascadeId, unread: false };
     }));
     disposers.push(host.bridge.registerRoute('/session/mark-unread', (body) => {
@@ -2206,10 +2856,12 @@ async function activate(host) {
       sessionReadMap.set(cascadeId, {
         lastReadAt: prev.lastReadAt || null,
         lastReadStepCount: prev.lastReadStepCount || 0,
-        forceUnread: true
+        forceUnread: true,
+        updatedAt: new Date().toISOString()
       });
       if (matched) matched.unread = true;
       persistActivityState();
+      publishReadStateToHost();
       return { ok: true, cascadeId, unread: true };
     }));
     disposers.push(host.bridge.registerRoute('/worktree/list', (body) => handleWorktreeList(body)));
@@ -2292,7 +2944,8 @@ async function activate(host) {
     const stopSvc = await host.services.provide('sidebar-node', {
       bootstrap: (opts) => buildBootstrapPayload(opts),
       refreshWorktrees: () => buildBootstrapPayload({ refreshWorktrees: true }),
-      toggleViewMode: (mode) => host.commands?.execute?.('sidebar.toggle-view', [mode])
+      toggleViewMode: (mode) => host.commands?.execute?.('sidebar.toggle-view', [mode]),
+      runAutoArchive: (opts) => runAutoArchiveSweep(isPlainObject(opts) ? opts : {})
     }, { realm: 'node', version: '1.0.0' });
     if (typeof stopSvc === 'function') disposers.push(stopSvc);
   }
@@ -2330,5 +2983,10 @@ module.exports = {
   extractModelCatalog,
   resolveModelFromCatalog,
   normalizeLocaleTag,
-  tNode
+  tNode,
+  getSessionLatestReplyMs,
+  getProjectLatestReplyMs,
+  normalizeAutoArchiveSettings,
+  inspectGitDirCleanliness,
+  inspectProjectGitCleanliness
 };

@@ -59,6 +59,8 @@
   "session.creatingBadge": "创建中…",
   "session.unreadBadge": "有新回复",
   "session.pinnedBadge": "已置顶",
+  "session.cliBadge": "CLI",
+  "session.cliBadgeTitle": "来自 Antigravity CLI 的会话",
   "time.justNow": "刚刚",
   "time.minutesAgo": "{count}分钟前",
   "time.hoursAgo": "{count}小时前",
@@ -258,5 +260,7 @@
   "toast.splitFallbackWindow": "已在新窗口打开会话",
   "toast.splitUnavailable": "当前原生侧边栏暂不支持直接分屏",
   "error.renameSessionFailed": "重命名会话失败",
-  "error.invalidSessionTitle": "会话名称不能为空且不超过 200 个字符"
+  "error.invalidSessionTitle": "会话名称不能为空且不超过 200 个字符",
+  "status.archivingProject": "归档中…",
+  "status.unarchivingProject": "恢复中…"
 }

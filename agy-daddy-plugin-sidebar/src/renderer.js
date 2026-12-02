@@ -7,10 +7,12 @@ const enUS = require('../locales/en.json');
 const DEFAULT_ANCHOR_TIMEOUT_MS = 3000;
 const HOVER_EXPAND_MS = 600;
 const HEALTH_STATE_KEY = 'state:sidebar.health@1';
-const DEFAULT_FAST_SYNC_MS = 2500;
+const DEFAULT_FAST_SYNC_MS = 900;
 const DEFAULT_IDLE_SYNC_MS = 10000;
 const PENDING_TITLE_TTL_MS = 90_000;
-const NATIVE_MUTATION_DEBOUNCE_MS = 300;
+const RECENT_SUBMIT_FAST_SYNC_MS = 15_000;
+const NATIVE_MUTATION_DEBOUNCE_MS = 120;
+const COMPOSER_BUSY_SETTLE_MS = 60;
 const UUID_LIKE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const ICON_CHEVRON_SVG = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>';
@@ -28,6 +30,7 @@ const ICON_SPLIT_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="no
 const ICON_REFRESH_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.67"/><path d="M13.5 2.5v2.75h-2.75"/></svg>';
 const ICON_CLOSE_SVG = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
 const ICON_SETTINGS_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.75v1.3M8 12.95v1.3M3.58 3.58l.92.92M11.5 11.5l.92.92M1.75 8h1.3M12.95 8h1.3M3.58 12.42l.92-.92M11.5 4.5l.92-.92"/></svg>';
+const ICON_HOST_SETTINGS_SVG = '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>';
 const ICON_SLIDERS_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.25" fill="currentColor"/><circle cx="10.5" cy="8" r="1.25" fill="currentColor"/><circle cx="6.5" cy="11.5" r="1.25" fill="currentColor"/></svg>';
 const ICON_PIN_SVG = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.75 2.75l3.5 3.5-1.4 1.4-.75-.25-2.6 2.6.35 1.85-1.15 1.15-2.3-2.3L2.75 13.35 5.4 10.7l-2.3-2.3 1.15-1.15 1.85.35 2.6-2.6-.25-.75 1.3-1.5z"/></svg>';
 const ICON_COPY_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.4"/><path d="M10.5 5.5V3.9A1.4 1.4 0 0 0 9.1 2.5H3.9A1.4 1.4 0 0 0 2.5 3.9v5.2a1.4 1.4 0 0 0 1.4 1.4h1.6"/></svg>';
@@ -212,14 +215,20 @@ function isSessionRunningLike(session) {
   return /RUNNING|GENERATING/i.test(String(session.status || ''));
 }
 
-function getLatestReplyMs(session) {
-  if (!session || typeof session !== 'object') return 0;
-  const completedMs = parseIsoMs(session.lastCompletedTime || session.lastCompletedAt);
-  if (completedMs > 0) return completedMs;
+function getLatestReplyTimestamp(session) {
+  if (!session || typeof session !== 'object') return null;
+  if (parseIsoMs(session.lastCompletedTime) > 0) return session.lastCompletedTime;
+  if (parseIsoMs(session.lastCompletedAt) > 0) return session.lastCompletedAt;
   if (isSessionRunningLike(session)) {
-    return parseIsoMs(session.createdTime);
+    return parseIsoMs(session.createdTime) > 0 ? session.createdTime : null;
   }
-  return parseIsoMs(session.lastModifiedTime) || parseIsoMs(session.createdTime);
+  if (parseIsoMs(session.lastModifiedTime) > 0) return session.lastModifiedTime;
+  if (parseIsoMs(session.createdTime) > 0) return session.createdTime;
+  return null;
+}
+
+function getLatestReplyMs(session) {
+  return parseIsoMs(getLatestReplyTimestamp(session));
 }
 
 function formatRelativeTime(iso, locale = 'zh-CN', nowMs = Date.now()) {
@@ -484,6 +493,9 @@ async function mount(ctx) {
   const idleSyncIntervalMs = Number.isFinite(Number(ctx?._idlePollIntervalMs))
     ? Math.max(50, Number(ctx._idlePollIntervalMs))
     : DEFAULT_IDLE_SYNC_MS;
+  const archiveAnimationMs = Number.isFinite(Number(ctx?._archiveAnimationMs))
+    ? Math.max(0, Number(ctx._archiveAnimationMs))
+    : 200;
 
   let disposed = false;
   let sidebarRootEl = null;
@@ -505,12 +517,23 @@ async function mount(ctx) {
   let bodyElRef = null;
   let footerEl = null;
   let backToNativeBtnEl = null;
+  let enhancedNativeLabelEl = null;
+  let enhancedEnhancedLabelEl = null;
   let settingsBtnEl = null;
   let settingsBtnLabelEl = null;
   let sidebarSettingsBtnEl = null;
+  let nativeSidebarSettingsBtnEl = null;
   let nativeToggleHostEl = null;
   let nativeToggleShadowRoot = null;
   let enterEnhancedBtnEl = null;
+  let nativeNativeLabelEl = null;
+  let nativeEnhancedLabelEl = null;
+  let measuredNativeFooterHeightPx = null;
+  let measuredFooterPadRightPx = null;
+  let measuredFooterPadLeftPx = null;
+  let measuredFooterBtnPadLeftPx = null;
+  let measuredNativeControlTarget = null; // { centerFromRootBottom, rightFromRootRight }
+  let footerSyncRafId = null;
   let modalHostEl = null;
   let modalShadowRoot = null;
   let modalJobPollTimer = null;
@@ -532,6 +555,7 @@ async function mount(ctx) {
     autoExpandActiveWorktree: ctx?.settings?.get?.()?.autoExpandActiveWorktree !== false,
     showWorktreePathHint: ctx?.settings?.get?.()?.showWorktreePathHint !== false,
     autoSortByLatestReply: Boolean(ctx?.settings?.get?.()?.autoSortByLatestReply),
+    includeCliSessions: Boolean(ctx?.settings?.get?.()?.includeCliSessions),
     fontSize: normalizeFontSize(ctx?.settings?.get?.()?.fontSize),
     worktreeBasePath: String(ctx?.settings?.get?.()?.worktreeBasePath || '').trim()
   };
@@ -598,7 +622,14 @@ async function mount(ctx) {
   let bootstrapTimer = null;
   let sessionSyncTimer = null;
   let nativeMutationTimer = null;
+  let composerSubmitSyncTimer = null;
+  let composerBusySyncTimer = null;
+  let composerBusyObserver = null;
+  let observedComposerRoot = null;
+  let lastComposerBusy = false;
+  let recentSubmitFastSyncUntil = 0;
   let bootstrapInFlight = null;
+  let pendingFollowUpRefresh = null;
   const pendingTitleSessions = new Map(); // cascadeId -> expiresAtMs
   let hasMountedOnce = false;
   let hasRenderedOnce = false;
@@ -607,8 +638,26 @@ async function mount(ctx) {
   let lastReportedHealthKey = '';
   let lastAutoExpandedSessionKey = '';
 
-  // Map<nodeKey, { collapsed: boolean, baseRevision: number }>
+  // Map<nodeKey, { collapsed: boolean, pending: boolean, targetRevision: number | null, token: number }>
   const optimisticCollapse = new Map();
+  let collapseOpSeq = 0;
+  let archiveOpSeq = 0;
+  // Map<projectId, { targetArchived: boolean, phase: 'preparing' | 'fading' | 'collapsing', opToken: number, cancelAnim: () => void }>
+  const archivingProjectStates = new Map();
+  // Map<cascadeId, { targetArchived: boolean, phase: 'preparing' | 'fading' | 'collapsing', opToken: number, cancelAnim: () => void }>
+  const archivingSessionStates = new Map();
+  // Map<projectId, { targetArchived: boolean, opToken: number, committed: boolean, optimisticGroupId: string | null, prevSnapshot: object }>
+  const optimisticArchiveProjects = new Map();
+  // Map<cascadeId, { targetArchived: boolean, opToken: number, committed: boolean, prevSnapshot: object }>
+  const optimisticArchiveSessions = new Map();
+  const recentlyEnteredArchiveKeys = new Set();
+  let pulseArchivedProjectsCount = false;
+  let pulseArchivedSessionsCount = false;
+  let needsPostAnimationFlush = false;
+  let deferredOrgSyncTimer = null;
+  let deferredOrgSyncMaxRev = 0;
+  const archiveAnimationTimers = new Set();
+  const archiveAnimationRafs = new Set();
   // Temporary expansion during search, active-worktree focus, or 600ms drag hover (never written to disk)
   const transientExpandedIds = new Set();
   // Temporary expansion for active session's parent worktree/project/group (never written to disk)
@@ -804,9 +853,21 @@ async function mount(ctx) {
       backToNativeBtnEl.setAttribute('aria-label', t('action.switchToNative'));
       backToNativeBtnEl.setAttribute('title', t('action.switchToNative'));
     }
+    if (enhancedNativeLabelEl) {
+      enhancedNativeLabelEl.textContent = t('mode.native');
+    }
+    if (enhancedEnhancedLabelEl) {
+      enhancedEnhancedLabelEl.textContent = t('mode.enhanced');
+    }
     if (enterEnhancedBtnEl) {
       enterEnhancedBtnEl.setAttribute('aria-label', t('action.switchToEnhanced'));
       enterEnhancedBtnEl.setAttribute('title', t('action.switchToEnhanced'));
+    }
+    if (nativeNativeLabelEl) {
+      nativeNativeLabelEl.textContent = t('mode.native');
+    }
+    if (nativeEnhancedLabelEl) {
+      nativeEnhancedLabelEl.textContent = t('mode.enhanced');
     }
     if (settingsBtnLabelEl) {
       settingsBtnLabelEl.textContent = t('action.settings');
@@ -819,31 +880,211 @@ async function mount(ctx) {
       sidebarSettingsBtnEl.setAttribute('title', t('action.sidebarSettings'));
       sidebarSettingsBtnEl.setAttribute('aria-label', t('action.sidebarSettings'));
     }
+    if (nativeSidebarSettingsBtnEl) {
+      nativeSidebarSettingsBtnEl.setAttribute('title', t('action.sidebarSettings'));
+      nativeSidebarSettingsBtnEl.setAttribute('aria-label', t('action.sidebarSettings'));
+    }
+  }
+
+  function cancelFooterSyncRaf() {
+    if (footerSyncRafId !== null) {
+      try { win?.cancelAnimationFrame?.(footerSyncRafId); } catch {}
+      footerSyncRafId = null;
+    }
+  }
+
+  function findNativeSettingsButtonEl() {
+    const isInsideOurHosts = (el) => Boolean(
+      !el
+      || el === hostContainerEl
+      || el === nativeToggleHostEl
+      || hostContainerEl?.contains?.(el)
+      || nativeToggleHostEl?.contains?.(el)
+    );
+
+    const directInRoot = sidebarRootEl?.querySelector?.('[data-testid="settings-button"], [data-testid="open-settings-button"]');
+    if (directInRoot && !isInsideOurHosts(directInRoot)) return directInRoot;
+
+    const anchorEl = ctx?.anchors?.query?.('settings.openTrigger');
+    if (anchorEl && !isInsideOurHosts(anchorEl) && (!sidebarRootEl?.contains || sidebarRootEl.contains(anchorEl))) {
+      return anchorEl;
+    }
+
+    const byAria = sidebarRootEl?.querySelector?.(
+      'button[aria-label="Settings"], button[aria-label="Open Settings"], button[aria-label="设置"], button[aria-label="打开设置"]'
+    );
+    if (byAria && !isInsideOurHosts(byAria)) return byAria;
+
+    if (sidebarRootEl?.querySelectorAll) {
+      const rootRect = sidebarRootEl.getBoundingClientRect?.();
+      const labelRe = /^(设置|Settings|設定|설정|Configuración|Paramètres|Einstellungen)$/i;
+      let best = null;
+      let bestBottom = -Infinity;
+      for (const cand of Array.from(sidebarRootEl.querySelectorAll('button, [role="button"], a'))) {
+        if (isInsideOurHosts(cand)) continue;
+        const txt = String(cand.textContent || '').trim();
+        if (!labelRe.test(txt)) continue;
+        const r = cand.getBoundingClientRect?.();
+        if (r && r.height > 0 && rootRect && rootRect.height > 0) {
+          if (r.top >= rootRect.bottom - 120 && r.bottom <= rootRect.bottom + 8 && r.bottom >= bestBottom) {
+            best = cand;
+            bestBottom = r.bottom;
+          }
+        } else if (!best) {
+          best = cand;
+        }
+      }
+      if (best) return best;
+    }
+
+    const fallbackDoc = doc?.querySelector?.('[data-testid="settings-button"], [data-testid="open-settings-button"]');
+    if (fallbackDoc && !isInsideOurHosts(fallbackDoc)) return fallbackDoc;
+    return anchorEl && !isInsideOurHosts(anchorEl) ? anchorEl : null;
+  }
+
+  function applyMeasuredFooterHeight() {
+    if (!hostContainerEl?.style?.setProperty) return;
+    if (Number.isFinite(measuredNativeFooterHeightPx) && measuredNativeFooterHeightPx >= 32) {
+      hostContainerEl.style.setProperty('--agy-sb-footer-height', `${measuredNativeFooterHeightPx}px`);
+    }
+    if (Number.isFinite(measuredFooterPadRightPx) && measuredFooterPadRightPx >= 0) {
+      hostContainerEl.style.setProperty('--agy-sb-footer-pad-right', `${measuredFooterPadRightPx}px`);
+    }
+    if (Number.isFinite(measuredFooterPadLeftPx) && measuredFooterPadLeftPx >= 0) {
+      hostContainerEl.style.setProperty('--agy-sb-footer-pad-left', `${measuredFooterPadLeftPx}px`);
+    }
+    if (Number.isFinite(measuredFooterBtnPadLeftPx) && measuredFooterBtnPadLeftPx >= 0) {
+      hostContainerEl.style.setProperty('--agy-sb-footer-btn-pad-left', `${measuredFooterBtnPadLeftPx}px`);
+    }
+  }
+
+  function reconcileEnhancedFooterRect() {
+    if (disposed || !sidebarRootEl || !hostContainerEl || !footerEl || !measuredNativeControlTarget) return;
+    if (settings.viewMode !== 'enhanced' || hostContainerEl.hidden) return;
+    try {
+      const rootRect = sidebarRootEl.getBoundingClientRect?.();
+      const footerRect = footerEl.getBoundingClientRect?.();
+      const switchGroupEl = footerEl.querySelector?.('.agy-sb-view-switch-group');
+      const switchRect = switchGroupEl?.getBoundingClientRect?.();
+      if (!rootRect || rootRect.height <= 0 || !footerRect || footerRect.height <= 0 || !switchRect || switchRect.height <= 0) {
+        return;
+      }
+      const curCenterFromRootBottom = rootRect.bottom - (switchRect.top + switchRect.height / 2);
+      const deltaY = measuredNativeControlTarget.centerFromRootBottom - curCenterFromRootBottom;
+      if (Number.isFinite(deltaY) && Math.abs(deltaY) >= 0.5) {
+        const curH = Number.isFinite(measuredNativeFooterHeightPx) ? measuredNativeFooterHeightPx : footerRect.height;
+        const nextH = Math.max(32, Math.min(96, Math.round(curH + deltaY * 2)));
+        if (nextH !== measuredNativeFooterHeightPx) {
+          measuredNativeFooterHeightPx = nextH;
+          hostContainerEl.style?.setProperty?.('--agy-sb-footer-height', `${nextH}px`);
+        }
+      }
+      const curRightFromRootRight = rootRect.right - switchRect.right;
+      const deltaX = measuredNativeControlTarget.rightFromRootRight - curRightFromRootRight;
+      if (Number.isFinite(deltaX) && Math.abs(deltaX) >= 0.5) {
+        const curPadR = Number.isFinite(measuredFooterPadRightPx)
+          ? measuredFooterPadRightPx
+          : (Number.parseFloat(win?.getComputedStyle?.(footerEl)?.paddingRight) || 12);
+        const nextPadR = Math.max(0, Math.min(36, Math.round(curPadR + deltaX)));
+        if (nextPadR !== measuredFooterPadRightPx) {
+          measuredFooterPadRightPx = nextPadR;
+          hostContainerEl.style?.setProperty?.('--agy-sb-footer-pad-right', `${nextPadR}px`);
+        }
+      }
+    } catch {}
   }
 
   function syncNativeTogglePosition() {
-    if (!nativeToggleHostEl?.style?.setProperty) return;
-    const switchHeight = 18;
+    const controlHeight = 24;
     let bottomPx = 12;
+    let rightPx = 12;
     try {
       const rootRect = sidebarRootEl?.getBoundingClientRect?.();
-      const nativeSettingsBtn = sidebarRootEl?.querySelector?.('[data-testid="settings-button"], [data-testid="open-settings-button"]')
-        || doc?.querySelector?.('[data-testid="settings-button"], [data-testid="open-settings-button"]');
+      const rootCs = (sidebarRootEl && typeof win?.getComputedStyle === 'function')
+        ? win.getComputedStyle(sidebarRootEl)
+        : null;
+      const rootBorderBottom = Number.parseFloat(rootCs?.borderBottomWidth) || 0;
+      const rootBorderRight = Number.parseFloat(rootCs?.borderRightWidth) || 0;
+      const rootBorderLeft = Number.parseFloat(rootCs?.borderLeftWidth) || 0;
+      const rootPadBottom = Number.parseFloat(rootCs?.paddingBottom) || 0;
+      const rootPadRight = Number.parseFloat(rootCs?.paddingRight) || 0;
+      const rootPadLeft = Number.parseFloat(rootCs?.paddingLeft) || 0;
+      const padEdgeBottom = rootRect ? (rootRect.bottom - rootBorderBottom) : 0;
+      const contentEdgeBottom = padEdgeBottom - rootPadBottom;
+      const contentEdgeLeft = rootRect ? (rootRect.left + rootBorderLeft + rootPadLeft) : 0;
+      rightPx = Math.max(12, Math.round(rootPadRight));
+
+      const nativeSettingsBtn = findNativeSettingsButtonEl();
       const settingsRect = nativeSettingsBtn?.getBoundingClientRect?.();
       if (
         rootRect && rootRect.height > 0
         && settingsRect && settingsRect.height > 0
         && settingsRect.bottom <= rootRect.bottom + 8
-        && settingsRect.top >= rootRect.bottom - 96
+        && settingsRect.top >= rootRect.bottom - 120
       ) {
-        const settingsCenterFromBottom = rootRect.bottom - (settingsRect.top + settingsRect.height / 2);
-        const centeredBottom = Math.round(settingsCenterFromBottom - switchHeight / 2);
+        const settingsCenterY = settingsRect.top + settingsRect.height / 2;
+        const centerFromPadBottom = padEdgeBottom - settingsCenterY;
+        const centeredBottom = Math.round(centerFromPadBottom - controlHeight / 2);
         if (centeredBottom >= 4 && centeredBottom <= 64) {
           bottomPx = centeredBottom;
         }
+        const actualControlCenterY = padEdgeBottom - (bottomPx + controlHeight / 2);
+        measuredNativeControlTarget = {
+          centerFromRootBottom: rootRect.bottom - actualControlCenterY,
+          rightFromRootRight: rootBorderRight + rightPx
+        };
+
+        const enhancedCenterFromBottom = contentEdgeBottom - actualControlCenterY;
+        const computedFooterH = Math.round(enhancedCenterFromBottom * 2) + 1;
+        if (computedFooterH >= 32 && computedFooterH <= 96) {
+          measuredNativeFooterHeightPx = computedFooterH;
+        }
+        measuredFooterPadRightPx = Math.max(0, Math.round(rightPx - rootPadRight));
+
+        const btnOffsetLeft = Math.round(settingsRect.left - contentEdgeLeft);
+        if (btnOffsetLeft >= 0 && btnOffsetLeft <= 32) {
+          measuredFooterPadLeftPx = btnOffsetLeft;
+        }
+        if (nativeSettingsBtn && typeof win?.getComputedStyle === 'function') {
+          const btnCs = win.getComputedStyle(nativeSettingsBtn);
+          const btnPadL = Number.parseFloat(btnCs?.paddingLeft);
+          if (Number.isFinite(btnPadL) && btnPadL >= 0 && btnPadL <= 24) {
+            measuredFooterBtnPadLeftPx = Math.round(btnPadL);
+          }
+        }
+        applyMeasuredFooterHeight();
       }
     } catch {}
-    nativeToggleHostEl.style.setProperty('--agy-sb-native-toggle-bottom', `${bottomPx}px`);
+    if (nativeToggleHostEl?.style?.setProperty) {
+      nativeToggleHostEl.style.setProperty('--agy-sb-native-toggle-bottom', `${bottomPx}px`);
+      nativeToggleHostEl.style.setProperty('--agy-sb-native-toggle-right', `${rightPx}px`);
+    }
+  }
+
+  function scheduleFooterGeometrySync(mode) {
+    cancelFooterSyncRaf();
+    if (typeof win?.requestAnimationFrame !== 'function') return;
+    footerSyncRafId = win.requestAnimationFrame(() => {
+      footerSyncRafId = null;
+      if (disposed || !sidebarRootEl) return;
+      if (mode === 'native' && settings.viewMode === 'native') {
+        syncNativeTogglePosition();
+        try {
+          const rootRect = sidebarRootEl.getBoundingClientRect?.();
+          const nativeControlsEl = nativeToggleShadowRoot?.querySelector?.('.agy-sb-view-switch-group');
+          const ctrlRect = nativeControlsEl?.getBoundingClientRect?.();
+          if (rootRect && rootRect.height > 0 && ctrlRect && ctrlRect.height > 0) {
+            measuredNativeControlTarget = {
+              centerFromRootBottom: rootRect.bottom - (ctrlRect.top + ctrlRect.height / 2),
+              rightFromRootRight: rootRect.right - ctrlRect.right
+            };
+          }
+        } catch {}
+      } else if (mode === 'enhanced' && settings.viewMode === 'enhanced') {
+        applyMeasuredFooterHeight();
+        reconcileEnhancedFooterRect();
+      }
+    });
   }
 
   function applyVisibilityMode() {
@@ -872,7 +1113,12 @@ async function mount(ctx) {
       }
       if (showNativeToggle) {
         syncNativeTogglePosition();
+        scheduleFooterGeometrySync('native');
       }
+    }
+    if (showEnhanced) {
+      applyMeasuredFooterHeight();
+      scheduleFooterGeometrySync('enhanced');
     }
     scheduleSessionSyncPoll();
   }
@@ -931,11 +1177,33 @@ async function mount(ctx) {
     }
   }
 
+  function getProjectCollapseKeys(projectOrId) {
+    const keys = [];
+    const pushKey = (k) => {
+      const ck = typeof k === 'string' ? k.trim() : '';
+      if (ck && !keys.includes(ck)) keys.push(ck);
+    };
+    const proj = typeof projectOrId === 'string'
+      ? orgState.projects.find((p) => p.id === projectOrId)
+      : projectOrId;
+    if (typeof projectOrId === 'string') pushKey(projectOrId);
+    if (proj) {
+      pushKey(proj.id);
+      if (Array.isArray(proj.aliases)) {
+        for (const al of proj.aliases) pushKey(al);
+      }
+      if (Array.isArray(proj.mergedProjectIds)) {
+        for (const mid of proj.mergedProjectIds) pushKey(mid);
+      }
+    }
+    return keys;
+  }
+
   function getPersistedCollapsed(nodeType, id) {
     const optKey = `${nodeType}:${id}`;
     if (optimisticCollapse.has(optKey)) {
       const entry = optimisticCollapse.get(optKey);
-      if (orgState.revision <= entry.baseRevision) {
+      if (entry.pending || (entry.targetRevision !== null && orgState.revision < entry.targetRevision)) {
         return entry.collapsed;
       }
       optimisticCollapse.delete(optKey);
@@ -945,10 +1213,24 @@ async function mount(ctx) {
       return Boolean(g?.collapsed);
     }
     if (nodeType === 'project') {
-      return Boolean(orgState.collapsedNodes?.projects?.[id]);
+      const collapsedProjects = orgState.collapsedNodes?.projects || {};
+      if (collapsedProjects[id]) return true;
+      const proj = orgState.projects.find((p) => p.id === id);
+      if (proj?.collapsed) return true;
+      if (proj) {
+        const allKeys = getProjectCollapseKeys(proj);
+        if (allKeys.some((k) => Boolean(collapsedProjects[k]))) return true;
+      }
+      return false;
     }
     if (nodeType === 'worktree') {
-      return Boolean(orgState.collapsedNodes?.worktrees?.[id]);
+      if (orgState.collapsedNodes?.worktrees?.[id]) return true;
+      for (const p of orgState.projects) {
+        if (!Array.isArray(p.worktrees)) continue;
+        const wt = p.worktrees.find((w) => w.worktreeId === id);
+        if (wt) return Boolean(wt.collapsed);
+      }
+      return false;
     }
     return false;
   }
@@ -965,12 +1247,14 @@ async function mount(ctx) {
     const sessions = Array.isArray(data?.sessions) ? data.sessions : [];
     const groups = Array.isArray(data?.groups) ? data.groups : [];
     const projects = Array.isArray(data?.projects) ? data.projects : [];
+    const collapsedProjKeys = Object.keys(data?.collapsedNodes?.projects || {}).filter((k) => data.collapsedNodes.projects[k]).sort().join(',');
+    const collapsedWtKeys = Object.keys(data?.collapsedNodes?.worktrees || {}).filter((k) => data.collapsedNodes.worktrees[k]).sort().join(',');
     const sessionSig = sessions
-      .map((s) => `${s.cascadeId || ''}:${s.status || ''}:${resolveSessionDisplayTitle(s, '')}:${s.title || ''}:${s.summary || ''}:${s.lastModifiedTime || ''}:${s.lastCompletedTime || ''}:${s.unread ? 1 : 0}:${s.needsAttention ? 1 : 0}:${s.pinned ? 1 : 0}:${s.archived ? 1 : 0}`)
+      .map((s) => `${s.cascadeId || ''}:${s.status || ''}:${s.isRunning ? 1 : 0}:${s.notFullyIdle ? 1 : 0}:${resolveSessionDisplayTitle(s, '')}:${s.title || ''}:${s.summary || ''}:${s.lastModifiedTime || ''}:${s.lastCompletedTime || ''}:${s.lastCompletedAt || ''}:${s.createdTime || ''}:${s.unread ? 1 : 0}:${s.needsAttention ? 1 : 0}:${s.pinned ? 1 : 0}:${s.archived ? 1 : 0}:${s.isCli ? 1 : 0}`)
       .join('|');
     const groupSig = groups.map((g) => `${g.id || ''}:${g.name || ''}:${g.icon || ''}:${g.pinned ? 1 : 0}:${g.collapsed ? 1 : 0}`).join(',');
-    const projectSig = projects.map((p) => `${p.id || ''}:${p.name || ''}:${p.icon || ''}:${p.pinned ? 1 : 0}:${p.archived ? 1 : 0}`).join(',');
-    return `${rev}#${groupSig}#${projectSig}#${Number(data?.archivedCount || 0)}#${data?.pcWebUrl || ''}#${data?.hostWindowWorkspace || ''}#${sessionSig}`;
+    const projectSig = projects.map((p) => `${p.id || ''}:${p.name || ''}:${p.icon || ''}:${p.pinned ? 1 : 0}:${p.archived ? 1 : 0}:${p.collapsed ? 1 : 0}`).join(',');
+    return `${rev}#${collapsedProjKeys}#${collapsedWtKeys}#${groupSig}#${projectSig}#${Number(data?.archivedCount || 0)}#${Number(data?.archivedProjectCount || 0)}#${data?.pcWebUrl || ''}#${data?.hostWindowWorkspace || ''}#${sessionSig}`;
   }
 
   function prunePendingTitleSessions(sessions = []) {
@@ -986,6 +1270,9 @@ async function mount(ctx) {
 
   function needsFastSessionSync() {
     const now = Date.now();
+    if (lastComposerBusy || now < recentSubmitFastSyncUntil) {
+      return true;
+    }
     for (const [cid, expiresAt] of Array.from(pendingTitleSessions.entries())) {
       if (expiresAt <= now) {
         pendingTitleSessions.delete(cid);
@@ -993,7 +1280,7 @@ async function mount(ctx) {
         return true;
       }
     }
-    return orgState.sessions.some((s) => !s.archived && (s.isRunning || !hasRealSessionTitle(s)));
+    return orgState.sessions.some((s) => !s.archived && (s.isRunning || (!s.fromCliDb && !hasRealSessionTitle(s))));
   }
 
   function clearSessionSyncPoll() {
@@ -1008,7 +1295,8 @@ async function mount(ctx) {
     if (disposed || !sidebarRootEl || settings.viewMode !== 'enhanced' || healthStatus === 'degraded') {
       return;
     }
-    const delayMs = needsFastSessionSync() ? fastSyncIntervalMs : idleSyncIntervalMs;
+    const fastMode = needsFastSessionSync();
+    const delayMs = fastMode ? fastSyncIntervalMs : idleSyncIntervalMs;
     sessionSyncTimer = setTimeout(() => {
       sessionSyncTimer = null;
       if (disposed || !sidebarRootEl || settings.viewMode !== 'enhanced' || healthStatus === 'degraded') {
@@ -1018,7 +1306,7 @@ async function mount(ctx) {
         scheduleSessionSyncPoll();
         return;
       }
-      void refreshBootstrap().finally(() => {
+      void refreshBootstrap(fastMode ? { skipWorktrees: true } : {}).finally(() => {
         scheduleSessionSyncPoll();
       });
     }, delayMs);
@@ -1042,32 +1330,50 @@ async function mount(ctx) {
 
   function applyBootstrapPayload(data) {
     if (!data || data.ok === false) return;
-    if (isDragging) {
+    if (isDragging || hasActiveExitAnimations()) {
       pendingOrgSnapshot = data;
       return;
     }
-    const nextFingerprint = computeBootstrapFingerprint(data);
-    const nextRev = Number(data.revision || 0);
-    for (const [k, entry] of Array.from(optimisticCollapse.entries())) {
-      if (nextRev > entry.baseRevision) {
-        optimisticCollapse.delete(k);
+    const incomingRev = Number(data.revision || 0);
+    const isStaleOrgRevision = orgState.revision > 0 && incomingRev > 0 && incomingRev < orgState.revision;
+
+    if (!isStaleOrgRevision) {
+      for (const [k, entry] of Array.from(optimisticCollapse.entries())) {
+        if (!entry.pending && entry.targetRevision !== null && incomingRev >= entry.targetRevision) {
+          optimisticCollapse.delete(k);
+        }
       }
     }
-    orgState = {
-      ...orgState,
-      ...data,
-      groups: Array.isArray(data.groups) ? data.groups : [],
-      projects: Array.isArray(data.projects) ? data.projects : [],
-      sessions: Array.isArray(data.sessions) ? data.sessions : [],
-      collapsedNodes: data.collapsedNodes || { projects: {}, worktrees: {} },
-      pins: data.pins || { sessions: [], projects: [], groups: [] },
-      groupOrder: data.groupOrder || { pinned: [], normal: [] },
-      projectOrder: data.projectOrder || {},
-      sessionOrder: data.sessionOrder || {},
-      worktreeTombstones: data.worktreeTombstones || {},
-      archivedProjects: data.archivedProjects || {},
-      archivedProjectCount: Number(data.archivedProjectCount || 0)
-    };
+
+    const nextOrgPayload = isStaleOrgRevision
+      ? {
+          ...orgState,
+          sessions: Array.isArray(data.sessions) ? data.sessions : orgState.sessions,
+          archivedCount: Number(data.archivedCount ?? orgState.archivedCount ?? 0),
+          ...(data.archivedSessions !== undefined ? { archivedSessions: data.archivedSessions } : {}),
+          pcWebUrl: data.pcWebUrl !== undefined ? data.pcWebUrl : orgState.pcWebUrl,
+          hostWindowWorkspace: data.hostWindowWorkspace !== undefined ? data.hostWindowWorkspace : orgState.hostWindowWorkspace
+        }
+      : {
+          ...orgState,
+          ...data,
+          groups: Array.isArray(data.groups) ? data.groups : [],
+          projects: Array.isArray(data.projects) ? data.projects : [],
+          sessions: Array.isArray(data.sessions) ? data.sessions : [],
+          collapsedNodes: data.collapsedNodes || { projects: {}, worktrees: {} },
+          pins: data.pins || { sessions: [], projects: [], groups: [] },
+          groupOrder: data.groupOrder || { pinned: [], normal: [] },
+          projectOrder: data.projectOrder || {},
+          sessionOrder: data.sessionOrder || {},
+          worktreeTombstones: data.worktreeTombstones || {},
+          archivedProjects: data.archivedProjects || {},
+          archivedProjectCount: Number(data.archivedProjectCount || 0)
+        };
+
+    overlayOptimisticArchives(nextOrgPayload);
+
+    const nextFingerprint = computeBootstrapFingerprint(nextOrgPayload);
+    orgState = nextOrgPayload;
     prunePendingTitleSessions(orgState.sessions);
     const recoveredFromBridge = healthStatus === 'degraded' && healthReason === 'BRIDGE_UNAVAILABLE' && sidebarRootEl;
     if (recoveredFromBridge) {
@@ -1094,13 +1400,29 @@ async function mount(ctx) {
   async function refreshBootstrap(opts = {}) {
     if (disposed) return null;
     if (bootstrapInFlight && !opts.refreshWorktrees && !opts.force) {
+      if (opts.followUp) {
+        pendingFollowUpRefresh = pendingFollowUpRefresh
+          ? {
+              skipWorktrees: Boolean(pendingFollowUpRefresh.skipWorktrees && opts.skipWorktrees),
+              orgOnly: Boolean(pendingFollowUpRefresh.orgOnly && opts.orgOnly),
+              ...(opts.hostWindowWorkspace ? { hostWindowWorkspace: opts.hostWindowWorkspace } : (pendingFollowUpRefresh.hostWindowWorkspace ? { hostWindowWorkspace: pendingFollowUpRefresh.hostWindowWorkspace } : {}))
+            }
+          : {
+              skipWorktrees: Boolean(opts.skipWorktrees),
+              orgOnly: Boolean(opts.orgOnly),
+              ...(opts.hostWindowWorkspace ? { hostWindowWorkspace: opts.hostWindowWorkspace } : {})
+            };
+      }
       return bootstrapInFlight;
     }
     const task = (async () => {
       try {
         const res = await ctx.bridge.post('/bootstrap', {
           includeArchived: showArchived,
+          includeCliSessions: settings.includeCliSessions,
           refreshWorktrees: Boolean(opts.refreshWorktrees),
+          ...(opts.skipWorktrees && !opts.refreshWorktrees ? { skipWorktrees: true } : {}),
+          ...(opts.orgOnly ? { orgOnly: true } : {}),
           ...(opts.hostWindowWorkspace ? { hostWindowWorkspace: opts.hostWindowWorkspace } : {})
         });
         lastBootstrapAt = Date.now();
@@ -1122,6 +1444,11 @@ async function mount(ctx) {
       } finally {
         if (bootstrapInFlight === task) {
           bootstrapInFlight = null;
+          if (pendingFollowUpRefresh && !disposed) {
+            const nextOpts = pendingFollowUpRefresh;
+            pendingFollowUpRefresh = null;
+            void refreshBootstrap(nextOpts);
+          }
         }
       }
     })();
@@ -1129,10 +1456,16 @@ async function mount(ctx) {
     return task;
   }
 
-  async function toggleCollapse(nodeType, id) {
+  async function toggleCollapse(nodeType, id, opts = {}) {
     const key = `${nodeType}:${id}`;
-    const curExpanded = isNodeExpanded(nodeType, id);
+    const proj = nodeType === 'project' ? orgState.projects.find((p) => p.id === id) : null;
+    const curExpanded = typeof opts.currentExpanded === 'boolean'
+      ? opts.currentExpanded
+      : isNodeExpanded(nodeType, id);
     const nextCollapsed = curExpanded;
+    const hadManualOverride = manualCollapseOverrides.has(key);
+    const opToken = ++collapseOpSeq;
+
     if (nextCollapsed) {
       transientExpandedIds.delete(key);
       activeAutoExpandedIds.delete(key);
@@ -1142,24 +1475,743 @@ async function mount(ctx) {
     }
     optimisticCollapse.set(key, {
       collapsed: nextCollapsed,
-      baseRevision: orgState.revision
+      pending: true,
+      targetRevision: null,
+      token: opToken
     });
     render();
+
+    const payload = {
+      nodeType,
+      id,
+      collapsed: nextCollapsed
+    };
+    if (nodeType === 'project' && proj) {
+      if (proj.rootPath) payload.rootPath = proj.rootPath;
+      if (proj.uri) payload.workspaceUri = proj.uri;
+      const aliasIds = getProjectCollapseKeys(proj).filter((k) => k !== id);
+      if (aliasIds.length > 0) payload.aliasIds = aliasIds;
+    }
+
     try {
-      const res = await ctx.bridge.post('/org/collapse', {
-        nodeType,
-        id,
-        collapsed: nextCollapsed
-      });
+      const res = await ctx.bridge.post('/org/collapse', payload);
+      const curOpt = optimisticCollapse.get(key);
+      if (curOpt && curOpt.token !== opToken) {
+        return res;
+      }
       if (res?.ok) {
-        await refreshBootstrap();
-      } else {
+        const nextRev = Number(res.revision || 0);
+        if (nextRev > orgState.revision) {
+          orgState.revision = nextRev;
+        }
+        if (res.collapsedNodes && typeof res.collapsedNodes === 'object') {
+          const nextProjectsMap = { ...(res.collapsedNodes.projects || {}) };
+          const nextWorktreesMap = { ...(res.collapsedNodes.worktrees || {}) };
+          if (nodeType === 'project') {
+            if (nextCollapsed) {
+              nextProjectsMap[id] = true;
+            } else {
+              for (const k of getProjectCollapseKeys(proj || id)) {
+                delete nextProjectsMap[k];
+              }
+            }
+          } else if (nodeType === 'worktree') {
+            if (nextCollapsed) nextWorktreesMap[id] = true;
+            else delete nextWorktreesMap[id];
+          }
+          orgState.collapsedNodes = {
+            projects: nextProjectsMap,
+            worktrees: nextWorktreesMap
+          };
+        }
+        if (nodeType === 'group') {
+          const g = orgState.groups.find((x) => x.id === id);
+          if (g) g.collapsed = nextCollapsed;
+        } else if (nodeType === 'project' && proj) {
+          proj.collapsed = nextCollapsed;
+        } else if (nodeType === 'worktree') {
+          for (const p of orgState.projects) {
+            const wt = Array.isArray(p.worktrees) ? p.worktrees.find((w) => w.worktreeId === id) : null;
+            if (wt) wt.collapsed = nextCollapsed;
+          }
+        }
+        optimisticCollapse.set(key, {
+          collapsed: nextCollapsed,
+          pending: false,
+          targetRevision: nextRev || orgState.revision,
+          token: opToken
+        });
+        lastBootstrapFingerprint = computeBootstrapFingerprint(orgState);
+        render();
+        return res;
+      }
+      optimisticCollapse.delete(key);
+      if (hadManualOverride) manualCollapseOverrides.add(key);
+      else manualCollapseOverrides.delete(key);
+      syncAutoExpandActiveWorktree();
+      render();
+      return res;
+    } catch {
+      const curOpt = optimisticCollapse.get(key);
+      if (!curOpt || curOpt.token === opToken) {
         optimisticCollapse.delete(key);
+        if (hadManualOverride) manualCollapseOverrides.add(key);
+        else manualCollapseOverrides.delete(key);
+        syncAutoExpandActiveWorktree();
         render();
       }
+      return null;
+    }
+  }
+
+  function prefersReducedMotion() {
+    try {
+      return Boolean(win?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
     } catch {
-      optimisticCollapse.delete(key);
+      return false;
+    }
+  }
+
+  function hasActiveExitAnimations() {
+    return archivingProjectStates.size > 0 || archivingSessionStates.size > 0;
+  }
+
+  function scheduleArchiveTimer(fn, delayMs) {
+    const tmr = setTimeout(() => {
+      archiveAnimationTimers.delete(tmr);
+      if (!disposed) fn();
+    }, delayMs);
+    tmr.unref?.();
+    archiveAnimationTimers.add(tmr);
+    return tmr;
+  }
+
+  function scheduleArchiveRaf(fn) {
+    if (typeof win?.requestAnimationFrame !== 'function') {
+      return null;
+    }
+    const rafId = win.requestAnimationFrame(() => {
+      archiveAnimationRafs.delete(rafId);
+      if (!disposed) fn();
+    });
+    archiveAnimationRafs.add(rafId);
+    return rafId;
+  }
+
+  function clearAllArchiveAnimations() {
+    for (const tmr of Array.from(archiveAnimationTimers)) {
+      clearTimeout(tmr);
+    }
+    archiveAnimationTimers.clear();
+    for (const rafId of Array.from(archiveAnimationRafs)) {
+      try { win?.cancelAnimationFrame?.(rafId); } catch {}
+    }
+    archiveAnimationRafs.clear();
+    if (deferredOrgSyncTimer) {
+      clearTimeout(deferredOrgSyncTimer);
+      deferredOrgSyncTimer = null;
+    }
+    deferredOrgSyncMaxRev = 0;
+    archivingProjectStates.clear();
+    archivingSessionStates.clear();
+    optimisticArchiveProjects.clear();
+    optimisticArchiveSessions.clear();
+    recentlyEnteredArchiveKeys.clear();
+    pulseArchivedProjectsCount = false;
+    pulseArchivedSessionsCount = false;
+    needsPostAnimationFlush = false;
+  }
+
+  function markArchiveVisualFeedback(key, { pulseProjects = false, pulseSessions = false } = {}) {
+    if (key) recentlyEnteredArchiveKeys.add(key);
+    if (pulseProjects) pulseArchivedProjectsCount = true;
+    if (pulseSessions) pulseArchivedSessionsCount = true;
+    scheduleArchiveTimer(() => {
+      if (key) recentlyEnteredArchiveKeys.delete(key);
+      if (pulseProjects) pulseArchivedProjectsCount = false;
+      if (pulseSessions) pulseArchivedSessionsCount = false;
+    }, 280);
+  }
+
+  function dismissOpenMenusInDom() {
+    openMenuKey = null;
+    openSubmenuKey = null;
+    if (!shadowRoot?.querySelectorAll) return;
+    for (const menuEl of Array.from(shadowRoot.querySelectorAll('.agy-sb-menu'))) {
+      menuEl.remove?.();
+    }
+    for (const openRow of Array.from(shadowRoot.querySelectorAll('[data-menu-open="true"]'))) {
+      openRow.setAttribute?.('data-menu-open', 'false');
+    }
+  }
+
+  function findProjectWrapsInDom(projId) {
+    if (!shadowRoot?.querySelectorAll) return [];
+    return Array.from(shadowRoot.querySelectorAll('.agy-sb-project-wrap'))
+      .filter((el) => el.getAttribute?.('data-project-id') === projId);
+  }
+
+  function findSessionWrapsInDom(cascadeId) {
+    if (!shadowRoot?.querySelectorAll) return [];
+    return Array.from(shadowRoot.querySelectorAll('.agy-sb-session-wrap'))
+      .filter((el) => el.getAttribute?.('data-session-id') === cascadeId);
+  }
+
+  function measureElementHeightPx(el, fallbackPx = 32) {
+    if (!el) return fallbackPx;
+    try {
+      const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+      if (rect && Number.isFinite(rect.height) && rect.height > 0) {
+        return Math.ceil(rect.height);
+      }
+    } catch {}
+    const offH = Number(el.offsetHeight || el.scrollHeight || 0);
+    return offH > 0 ? Math.ceil(offH) : fallbackPx;
+  }
+
+  function applyInPlaceArchiveStatusBadge(wrapEl, nextArchived) {
+    if (!wrapEl?.querySelector) return;
+    const projRow = wrapEl.querySelector('[data-node-type="project"]') || wrapEl;
+    const metaIdle = projRow.querySelector?.('.agy-sb-meta-idle');
+    if (!metaIdle) return;
+    if (!metaIdle.querySelector?.('[data-role="archiving-status"]')) {
+      metaIdle.textContent = '';
+      const archBadge = buildEl(
+        'span',
+        'agy-sb-archiving-badge',
+        nextArchived ? t('status.archivingProject') : t('status.unarchivingProject')
+      );
+      archBadge.setAttribute('data-role', 'archiving-status');
+      metaIdle.appendChild(archBadge);
+    }
+  }
+
+  function restoreExitWrapStyles(wraps) {
+    for (const wrapEl of (Array.isArray(wraps) ? wraps : [])) {
+      if (!wrapEl) continue;
+      wrapEl.removeAttribute?.('data-archiving');
+      wrapEl.removeAttribute?.('data-archive-phase');
+      wrapEl.style?.removeProperty?.('max-height');
+      wrapEl.style?.removeProperty?.('overflow');
+      wrapEl.style?.removeProperty?.('margin-top');
+      wrapEl.style?.removeProperty?.('margin-bottom');
+    }
+  }
+
+  function hasFollowingElementSibling(el) {
+    if (!el) return false;
+    if (el.nextElementSibling !== undefined) return Boolean(el.nextElementSibling);
+    const siblings = el.parentElement?.children;
+    if (!Array.isArray(siblings)) return false;
+    const idx = siblings.indexOf(el);
+    return idx >= 0 && idx < siblings.length - 1;
+  }
+
+  function startInPlaceExitAnimation(wraps, { targetArchived, gapPx = 2, durationMs = archiveAnimationMs, onCollapseStart, onComplete }) {
+    const mode = targetArchived ? 'archiving' : 'unarchiving';
+    const validWraps = Array.isArray(wraps) ? wraps.filter(Boolean) : [];
+    let finished = false;
+    let cancelled = false;
+    let rafId = null;
+    let timerId = null;
+
+    const cleanup = () => {
+      if (rafId !== null) {
+        archiveAnimationRafs.delete(rafId);
+        try { win?.cancelAnimationFrame?.(rafId); } catch {}
+        rafId = null;
+      }
+      if (timerId !== null) {
+        archiveAnimationTimers.delete(timerId);
+        clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    const finish = () => {
+      if (finished || cancelled || disposed) return;
+      finished = true;
+      cleanup();
+      onComplete?.();
+    };
+
+    // Frame 0: lock exact measured pixel height on the live DOM node so CSS can interpolate height -> 0 smoothly
+    for (const wrapEl of validWraps) {
+      const h = measureElementHeightPx(wrapEl, gapPx === 1 ? 30 : 34);
+      wrapEl.style?.setProperty?.('max-height', `${h}px`);
+      wrapEl.style?.setProperty?.('overflow', 'hidden');
+      wrapEl.setAttribute?.('data-archiving', mode);
+      wrapEl.setAttribute?.('data-archive-phase', 'preparing');
+    }
+
+    if (durationMs <= 0 || validWraps.length === 0) {
+      timerId = scheduleArchiveTimer(() => {
+        timerId = null;
+        finish();
+      }, 0);
+      return () => {
+        cancelled = true;
+        cleanup();
+      };
+    }
+
+    for (const wrapEl of validWraps) {
+      try { void wrapEl.offsetHeight; } catch {}
+    }
+
+    // Frame 1 (next rAF): transition opacity + transform + max-height: 0 + flex-gap compensation in one fluid curve
+    rafId = scheduleArchiveRaf(() => {
+      rafId = null;
+      if (cancelled || disposed) return;
+      onCollapseStart?.();
+      for (const wrapEl of validWraps) {
+        wrapEl.setAttribute?.('data-archive-phase', 'collapsing');
+        wrapEl.style?.setProperty?.('max-height', '0px');
+        wrapEl.style?.setProperty?.('margin-top', '0px');
+        const hasFollowingSibling = hasFollowingElementSibling(wrapEl);
+        wrapEl.style?.setProperty?.('margin-bottom', hasFollowingSibling ? `${-gapPx}px` : '0px');
+      }
+      timerId = scheduleArchiveTimer(() => {
+        timerId = null;
+        finish();
+      }, durationMs);
+    });
+
+    return () => {
+      cancelled = true;
+      cleanup();
+    };
+  }
+
+  function showToastWithoutDisruptingAnimations(banner) {
+    toastBanner = banner;
+    if (!hasActiveExitAnimations()) {
       render();
+      return;
+    }
+    needsPostAnimationFlush = true;
+    if (!contentEl) return;
+    const existing = contentEl.querySelector?.('.agy-sb-banner[data-banner="toast"]');
+    if (existing) existing.remove?.();
+    const tb = buildEl('div', 'agy-sb-banner');
+    tb.setAttribute('data-tone', banner.tone || 'warn');
+    tb.setAttribute('data-banner', 'toast');
+    tb.appendChild(buildEl('div', 'agy-sb-banner-text', banner.text));
+    const actions = buildEl('div', 'agy-sb-banner-actions');
+    const closeBtn = buildIconEl('button', 'agy-sb-btn agy-sb-btn-icon', ICON_CLOSE_SVG);
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', t('action.close'));
+    closeBtn.setAttribute('title', t('action.close'));
+    closeBtn.addEventListener('click', () => { toastBanner = null; render(); });
+    actions.appendChild(closeBtn);
+    tb.appendChild(actions);
+    if (contentEl.firstChild && typeof contentEl.insertBefore === 'function') {
+      contentEl.insertBefore(tb, contentEl.firstChild);
+    } else {
+      contentEl.appendChild(tb);
+    }
+  }
+
+  function flushPostAnimationState() {
+    if (disposed || isDragging || hasActiveExitAnimations()) return;
+    if (pendingOrgSnapshot) {
+      const snap = pendingOrgSnapshot;
+      pendingOrgSnapshot = null;
+      needsPostAnimationFlush = false;
+      applyBootstrapPayload(snap);
+      return;
+    }
+    if (needsPostAnimationFlush) {
+      needsPostAnimationFlush = false;
+      render();
+    }
+  }
+
+  function scheduleDeferredOrgSync(minRevision = 0) {
+    if (minRevision > deferredOrgSyncMaxRev) {
+      deferredOrgSyncMaxRev = minRevision;
+    }
+    if (deferredOrgSyncTimer) {
+      clearTimeout(deferredOrgSyncTimer);
+      deferredOrgSyncTimer = null;
+    }
+    if (hasActiveExitAnimations() || optimisticArchiveProjects.size > 0 || optimisticArchiveSessions.size > 0) {
+      return;
+    }
+    if (deferredOrgSyncMaxRev > orgState.revision) {
+      const targetRev = deferredOrgSyncMaxRev;
+      deferredOrgSyncTimer = setTimeout(() => {
+        deferredOrgSyncTimer = null;
+        if (disposed) return;
+        if (hasActiveExitAnimations() || optimisticArchiveProjects.size > 0 || optimisticArchiveSessions.size > 0) {
+          return;
+        }
+        if (targetRev > orgState.revision) {
+          deferredOrgSyncMaxRev = 0;
+          void refreshBootstrap({ orgOnly: true });
+        } else {
+          deferredOrgSyncMaxRev = 0;
+        }
+      }, 24);
+      deferredOrgSyncTimer.unref?.();
+    } else {
+      deferredOrgSyncMaxRev = 0;
+    }
+  }
+
+  function overlayOptimisticArchives(payload) {
+    if (!payload) return;
+    if (optimisticArchiveProjects.size > 0 && Array.isArray(payload.projects)) {
+      const nextArchivedMap = { ...(payload.archivedProjects || {}) };
+      let nextPinsProjects = Array.isArray(payload.pins?.projects) ? [...payload.pins.projects] : null;
+      for (const [projId, entry] of optimisticArchiveProjects.entries()) {
+        if (!entry?.committed) continue;
+        const target = payload.projects.find((p) => p.id === projId);
+        if (target) {
+          target.archived = entry.targetArchived;
+          if (entry.targetArchived) {
+            target.pinned = false;
+            target.groupId = null;
+          } else {
+            target.groupId = entry.optimisticGroupId ?? target.groupId ?? null;
+          }
+        }
+        if (entry.targetArchived) {
+          if (!nextArchivedMap[projId]) {
+            nextArchivedMap[projId] = {
+              archivedAt: new Date().toISOString(),
+              previousGroupId: entry.prevSnapshot?.groupId || null
+            };
+          }
+          if (nextPinsProjects) {
+            nextPinsProjects = nextPinsProjects.filter((pid) => pid !== projId);
+          }
+        } else {
+          delete nextArchivedMap[projId];
+        }
+      }
+      payload.archivedProjects = nextArchivedMap;
+      payload.archivedProjectCount = Object.keys(nextArchivedMap).length;
+      if (nextPinsProjects) {
+        payload.pins = { ...(payload.pins || {}), projects: nextPinsProjects };
+      }
+    }
+
+    if (optimisticArchiveSessions.size > 0 && Array.isArray(payload.sessions)) {
+      let countDelta = 0;
+      let nextPinsSessions = Array.isArray(payload.pins?.sessions) ? [...payload.pins.sessions] : null;
+      const nextArchSessions = payload.archivedSessions && typeof payload.archivedSessions === 'object'
+        ? { ...payload.archivedSessions }
+        : null;
+      for (const [cid, entry] of optimisticArchiveSessions.entries()) {
+        if (!entry?.committed) continue;
+        const target = payload.sessions.find((s) => s.cascadeId === cid);
+        if (target && Boolean(target.archived) !== entry.targetArchived) {
+          target.archived = entry.targetArchived;
+          countDelta += entry.targetArchived ? 1 : -1;
+          if (entry.targetArchived) target.pinned = false;
+        }
+        if (entry.targetArchived && nextPinsSessions) {
+          nextPinsSessions = nextPinsSessions.filter((id) => id !== cid);
+        }
+        if (nextArchSessions) {
+          if (entry.targetArchived) {
+            if (!nextArchSessions[cid]) {
+              nextArchSessions[cid] = { archivedAt: new Date().toISOString() };
+            }
+          } else {
+            delete nextArchSessions[cid];
+          }
+        }
+      }
+      if (countDelta !== 0) {
+        payload.archivedCount = Math.max(0, Number(payload.archivedCount || 0) + countDelta);
+      }
+      if (nextPinsSessions) {
+        payload.pins = { ...(payload.pins || {}), sessions: nextPinsSessions };
+      }
+      if (nextArchSessions) {
+        payload.archivedSessions = nextArchSessions;
+      }
+    }
+  }
+
+  function applyLocalProjectArchiveResult(projId, nextArchived, archRes = null, { isOptimistic = false, optimisticGroupId = null } = {}) {
+    const nextRev = Number(archRes?.revision || 0);
+    if (nextRev > orgState.revision) {
+      orgState.revision = nextRev;
+    }
+    const resolvedId = archRes?.id || projId;
+    const target = orgState.projects.find((p) => p.id === projId || p.id === resolvedId);
+    const prevGroupId = target?.groupId || null;
+
+    if (!isOptimistic && optimisticArchiveProjects.size === 0 && archRes?.archivedProjects && typeof archRes.archivedProjects === 'object') {
+      orgState.archivedProjects = { ...archRes.archivedProjects };
+      orgState.archivedProjectCount = Object.keys(orgState.archivedProjects).length;
+    } else {
+      const nextMap = { ...(orgState.archivedProjects || {}) };
+      if (nextArchived) {
+        nextMap[resolvedId] = archRes?.archivedProjects?.[resolvedId] || nextMap[resolvedId] || {
+          archivedAt: new Date().toISOString(),
+          previousGroupId: prevGroupId
+        };
+      } else {
+        delete nextMap[projId];
+        delete nextMap[resolvedId];
+      }
+      orgState.archivedProjects = nextMap;
+      orgState.archivedProjectCount = (!isOptimistic && optimisticArchiveProjects.size === 0 && Number.isFinite(Number(archRes?.archivedProjectCount)))
+        ? Number(archRes.archivedProjectCount)
+        : Object.keys(nextMap).length;
+    }
+
+    if (target) {
+      target.archived = nextArchived;
+      if (nextArchived) {
+        target.previousGroupId = prevGroupId ?? target.previousGroupId ?? null;
+        target.archivedAt = orgState.archivedProjects?.[resolvedId]?.archivedAt || target.archivedAt || new Date().toISOString();
+        target.pinned = false;
+        target.groupId = null;
+      } else {
+        const nextGroupId = archRes
+          ? (archRes.groupId ?? archRes.project?.groupId ?? null)
+          : optimisticGroupId;
+        target.groupId = nextGroupId;
+        delete target.archivedAt;
+        const destKey = nextGroupId || '__ungrouped__';
+        const curBucket = orgState.projectOrder?.[destKey] || { pinned: [], normal: [] };
+        const curNormal = Array.isArray(curBucket.normal) ? curBucket.normal.filter((id) => id !== target.id) : [];
+        orgState.projectOrder = {
+          ...(orgState.projectOrder || {}),
+          [destKey]: {
+            pinned: Array.isArray(curBucket.pinned) ? curBucket.pinned : [],
+            normal: [target.id, ...curNormal]
+          }
+        };
+      }
+    }
+    if (nextArchived && Array.isArray(orgState.pins?.projects)) {
+      orgState.pins = {
+        ...orgState.pins,
+        projects: orgState.pins.projects.filter((pid) => pid !== projId && pid !== resolvedId)
+      };
+    }
+    lastBootstrapFingerprint = computeBootstrapFingerprint(orgState);
+  }
+
+  function rollbackOptimisticProjectArchive(projId, entry) {
+    if (!entry?.committed) return;
+    const snap = entry.prevSnapshot || {};
+    const target = orgState.projects.find((p) => p.id === projId);
+    if (target) {
+      target.archived = Boolean(snap.archived);
+      target.pinned = Boolean(snap.pinned);
+      target.groupId = snap.groupId || null;
+      if (snap.archivedAt) target.archivedAt = snap.archivedAt;
+      else delete target.archivedAt;
+      if (snap.previousGroupId) target.previousGroupId = snap.previousGroupId;
+    }
+    const nextMap = { ...(orgState.archivedProjects || {}) };
+    if (snap.archivedEntry) nextMap[projId] = { ...snap.archivedEntry };
+    else delete nextMap[projId];
+    orgState.archivedProjects = nextMap;
+    orgState.archivedProjectCount = Object.keys(nextMap).length;
+    if (snap.hadPin && Array.isArray(orgState.pins?.projects) && !orgState.pins.projects.includes(projId)) {
+      orgState.pins = {
+        ...orgState.pins,
+        projects: [...orgState.pins.projects, projId]
+      };
+    }
+    lastBootstrapFingerprint = computeBootstrapFingerprint(orgState);
+  }
+
+  async function archiveProjectAction(proj, nextArchived) {
+    const projId = String(proj?.id || '').trim();
+    if (!projId) return { ok: false, error: 'MISSING_PROJECT_ID' };
+    if (archivingProjectStates.has(projId) || optimisticArchiveProjects.has(projId)) {
+      return { ok: true, noop: true };
+    }
+
+    const wantArchived = Boolean(nextArchived);
+    const opToken = ++archiveOpSeq;
+    const targetProj = orgState.projects.find((p) => p.id === projId) || proj;
+    const prevSnapshot = {
+      archived: Boolean(targetProj?.archived),
+      archivedAt: targetProj?.archivedAt || null,
+      previousGroupId: targetProj?.previousGroupId || null,
+      groupId: targetProj?.groupId || null,
+      pinned: Boolean(targetProj?.pinned),
+      archivedEntry: orgState.archivedProjects?.[projId] ? { ...orgState.archivedProjects[projId] } : null,
+      hadPin: Array.isArray(orgState.pins?.projects) && orgState.pins.projects.includes(projId)
+    };
+    const prevGroupStillExists = Boolean(
+      prevSnapshot.previousGroupId && orgState.groups.some((g) => g.id === prevSnapshot.previousGroupId)
+    );
+    const optimisticGroupId = !wantArchived && prevGroupStillExists ? prevSnapshot.previousGroupId : null;
+
+    // Close open menu immediately in-place so live DOM nodes keep their transition baseline
+    dismissOpenMenusInDom();
+    const wraps = findProjectWrapsInDom(projId);
+    for (const wrapEl of wraps) {
+      applyInPlaceArchiveStatusBadge(wrapEl, wantArchived);
+    }
+
+    const hasBrowserRaf = typeof win?.requestAnimationFrame === 'function';
+    const shouldAnimate = hasBrowserRaf && !prefersReducedMotion();
+
+    const optEntry = {
+      targetArchived: wantArchived,
+      opToken,
+      committed: false,
+      optimisticGroupId,
+      prevSnapshot
+    };
+    optimisticArchiveProjects.set(projId, optEntry);
+
+    const reqPromise = ctx.bridge.post('/org/project', {
+      action: wantArchived ? 'archive' : 'unarchive',
+      id: projId,
+      archived: wantArchived,
+      rootPath: targetProj?.rootPath || proj?.rootPath || '',
+      workspaceUri: targetProj?.uri || proj?.uri || '',
+      projectName: targetProj?.name || proj?.name || ''
+    });
+
+    if (hasBrowserRaf) {
+      let settledRes = null;
+      const cancelAnim = startInPlaceExitAnimation(wraps, {
+        targetArchived: wantArchived,
+        gapPx: 2,
+        durationMs: shouldAnimate ? archiveAnimationMs : 0,
+        onCollapseStart: () => {
+          const curAnim = archivingProjectStates.get(projId);
+          if (curAnim && curAnim.opToken === opToken) {
+            curAnim.phase = 'collapsing';
+          }
+        },
+        onComplete: () => {
+          const curAnim = archivingProjectStates.get(projId);
+          if (!curAnim || curAnim.opToken !== opToken) return;
+          archivingProjectStates.delete(projId);
+          optEntry.committed = true;
+          applyLocalProjectArchiveResult(projId, wantArchived, settledRes, {
+            isOptimistic: !settledRes,
+            optimisticGroupId
+          });
+          markArchiveVisualFeedback(`project:${projId}`, { pulseProjects: wantArchived });
+          if (hasActiveExitAnimations()) {
+            for (const w of wraps) w.remove?.();
+            const archCountEl = shadowRoot?.querySelector?.('[data-node-type="archived-group"] .agy-sb-count');
+            if (archCountEl) {
+              archCountEl.textContent = String(orgState.projects.filter((p) => Boolean(p.archived)).length);
+            }
+            needsPostAnimationFlush = true;
+          } else {
+            needsPostAnimationFlush = true;
+            flushPostAnimationState();
+          }
+          scheduleDeferredOrgSync();
+        }
+      });
+      archivingProjectStates.set(projId, {
+        targetArchived: wantArchived,
+        phase: 'preparing',
+        opToken,
+        cancelAnim
+      });
+
+      try {
+        const archRes = await reqPromise;
+        if (archRes?.ok) {
+          settledRes = archRes;
+          optimisticArchiveProjects.delete(projId);
+          if (optEntry.committed) {
+            const prevGroupAfterCommit = orgState.projects.find((p) => p.id === projId)?.groupId || null;
+            applyLocalProjectArchiveResult(projId, wantArchived, archRes, { isOptimistic: false });
+            const nextGroupAfterServer = orgState.projects.find((p) => p.id === projId)?.groupId || null;
+            if (prevGroupAfterCommit !== nextGroupAfterServer && !hasActiveExitAnimations()) {
+              render();
+            }
+          }
+          scheduleDeferredOrgSync();
+          return archRes;
+        }
+
+        const animState = archivingProjectStates.get(projId);
+        if (animState && animState.opToken === opToken) {
+          animState.cancelAnim?.();
+          archivingProjectStates.delete(projId);
+        }
+        optimisticArchiveProjects.delete(projId);
+        if (optEntry.committed) {
+          rollbackOptimisticProjectArchive(projId, optEntry);
+          markArchiveVisualFeedback(`project:${projId}`);
+        } else {
+          restoreExitWrapStyles(wraps);
+        }
+        showToastWithoutDisruptingAnimations({
+          tone: 'error',
+          text: translateError(archRes?.error, 'error.archiveProjectFailed')
+        });
+        scheduleDeferredOrgSync();
+        return archRes || { ok: false, error: 'ARCHIVE_PROJECT_FAILED' };
+      } catch {
+        const animState = archivingProjectStates.get(projId);
+        if (animState && animState.opToken === opToken) {
+          animState.cancelAnim?.();
+          archivingProjectStates.delete(projId);
+        }
+        optimisticArchiveProjects.delete(projId);
+        if (optEntry.committed) {
+          rollbackOptimisticProjectArchive(projId, optEntry);
+          markArchiveVisualFeedback(`project:${projId}`);
+        } else {
+          restoreExitWrapStyles(wraps);
+        }
+        showToastWithoutDisruptingAnimations({
+          tone: 'error',
+          text: t('error.archiveProjectFailed')
+        });
+        scheduleDeferredOrgSync();
+        return { ok: false, error: 'ARCHIVE_PROJECT_FAILED' };
+      }
+    }
+
+    // Headless / non-rAF environment: apply in-place pending state without tearing down DOM
+    for (const wrapEl of wraps) {
+      wrapEl.setAttribute?.('data-archiving', wantArchived ? 'archiving' : 'unarchiving');
+      wrapEl.setAttribute?.('data-archive-phase', 'fading');
+    }
+    archivingProjectStates.set(projId, {
+      targetArchived: wantArchived,
+      phase: 'fading',
+      opToken,
+      cancelAnim: () => {}
+    });
+
+    try {
+      const archRes = await reqPromise;
+      archivingProjectStates.delete(projId);
+      optimisticArchiveProjects.delete(projId);
+      if (archRes?.ok) {
+        applyLocalProjectArchiveResult(projId, wantArchived, archRes, { isOptimistic: false });
+        render();
+        scheduleDeferredOrgSync();
+        return archRes;
+      }
+      restoreExitWrapStyles(wraps);
+      toastBanner = { tone: 'error', text: translateError(archRes?.error, 'error.archiveProjectFailed') };
+      render();
+      scheduleDeferredOrgSync();
+      return archRes || { ok: false, error: 'ARCHIVE_PROJECT_FAILED' };
+    } catch {
+      archivingProjectStates.delete(projId);
+      optimisticArchiveProjects.delete(projId);
+      restoreExitWrapStyles(wraps);
+      toastBanner = { tone: 'error', text: t('error.archiveProjectFailed') };
+      render();
+      scheduleDeferredOrgSync();
+      return { ok: false, error: 'ARCHIVE_PROJECT_FAILED' };
     }
   }
 
@@ -1288,35 +2340,274 @@ async function mount(ctx) {
 
   const pendingSessionActions = new Set();
 
+  function applyLocalSessionArchiveResult(cid, nextArchived, res = null, { isOptimistic = false } = {}) {
+    const nextRev = Number(res?.revision || 0);
+    if (nextRev > orgState.revision) {
+      orgState.revision = nextRev;
+    }
+    const target = orgState.sessions.find((s) => s.cascadeId === cid);
+    const prevArchived = target ? Boolean(target.archived) : !nextArchived;
+    if (res?.alreadyRemovedOnHost) {
+      orgState.sessions = orgState.sessions.filter((s) => s.cascadeId !== cid);
+    } else if (target) {
+      target.archived = nextArchived;
+      if (nextArchived) {
+        target.pinned = false;
+        target.archivedAt = target.archivedAt || new Date().toISOString();
+      } else {
+        delete target.archivedAt;
+      }
+    }
+    if (nextArchived) {
+      if (Array.isArray(orgState.pins?.sessions)) {
+        orgState.pins = {
+          ...orgState.pins,
+          sessions: orgState.pins.sessions.filter((id) => id !== cid)
+        };
+      }
+      if (activeSessionId === cid) {
+        activeSessionId = null;
+      }
+      if (orgState.archivedSessions && typeof orgState.archivedSessions === 'object') {
+        orgState.archivedSessions = {
+          ...orgState.archivedSessions,
+          [cid]: {
+            archivedAt: new Date().toISOString(),
+            projectId: target?.projectId || null,
+            titleSnapshot: target?.title || target?.summary || ''
+          }
+        };
+      }
+    } else if (orgState.archivedSessions && typeof orgState.archivedSessions === 'object') {
+      const nextMap = { ...orgState.archivedSessions };
+      delete nextMap[cid];
+      orgState.archivedSessions = nextMap;
+    }
+
+    if (!isOptimistic && optimisticArchiveSessions.size === 0 && Number.isFinite(Number(res?.archivedCount))) {
+      orgState.archivedCount = Math.max(0, Number(res.archivedCount));
+    } else if (prevArchived !== nextArchived) {
+      orgState.archivedCount = Math.max(0, Number(orgState.archivedCount || 0) + (nextArchived ? 1 : -1));
+    }
+    lastBootstrapFingerprint = computeBootstrapFingerprint(orgState);
+  }
+
+  function rollbackOptimisticSessionArchive(cid, entry) {
+    if (!entry?.committed) return;
+    const snap = entry.prevSnapshot || {};
+    const target = orgState.sessions.find((s) => s.cascadeId === cid);
+    if (target) {
+      target.archived = Boolean(snap.archived);
+      target.pinned = Boolean(snap.pinned);
+      if (snap.archivedAt) target.archivedAt = snap.archivedAt;
+      else delete target.archivedAt;
+    }
+    if (snap.hadPin && Array.isArray(orgState.pins?.sessions) && !orgState.pins.sessions.includes(cid)) {
+      orgState.pins = {
+        ...orgState.pins,
+        sessions: [...orgState.pins.sessions, cid]
+      };
+    }
+    if (snap.wasActive && !activeSessionId) {
+      activeSessionId = cid;
+    }
+    if (orgState.archivedSessions && typeof orgState.archivedSessions === 'object') {
+      const nextMap = { ...orgState.archivedSessions };
+      if (snap.archivedEntry) nextMap[cid] = { ...snap.archivedEntry };
+      else delete nextMap[cid];
+      orgState.archivedSessions = nextMap;
+    }
+    orgState.archivedCount = Math.max(
+      0,
+      Number(orgState.archivedCount || 0) + (entry.targetArchived ? -1 : 1)
+    );
+    lastBootstrapFingerprint = computeBootstrapFingerprint(orgState);
+  }
+
   async function toggleSessionArchive(session) {
     const cid = String(session?.cascadeId || '').trim();
-    if (!cid || pendingSessionActions.has(cid)) return null;
+    if (!cid || pendingSessionActions.has(cid) || archivingSessionStates.has(cid)) return null;
     pendingSessionActions.add(cid);
-    try {
-      const res = await ctx.bridge.post('/session/archive', {
-        cascadeId: cid,
-        archived: !session.archived,
-        stepCount: session.stepCount || 0,
-        isRunning: Boolean(session.isRunning),
-        projectId: session.projectId || null,
-        titleSnapshot: session.title || session.summary || ''
-      });
-      if (res?.ok) {
-        if (!session.archived && activeSessionId === cid) {
-          activeSessionId = null;
+
+    const targetSession = orgState.sessions.find((s) => s.cascadeId === cid) || session;
+    const nextArchived = !targetSession.archived;
+    const opToken = ++archiveOpSeq;
+    const prevSnapshot = {
+      archived: Boolean(targetSession.archived),
+      pinned: Boolean(targetSession.pinned),
+      archivedAt: targetSession.archivedAt || null,
+      hadPin: Array.isArray(orgState.pins?.sessions) && orgState.pins.sessions.includes(cid),
+      wasActive: activeSessionId === cid,
+      archivedEntry: orgState.archivedSessions?.[cid] ? { ...orgState.archivedSessions[cid] } : null
+    };
+
+    dismissOpenMenusInDom();
+    const wraps = findSessionWrapsInDom(cid);
+    const hasBrowserRaf = typeof win?.requestAnimationFrame === 'function';
+    const shouldAnimate = hasBrowserRaf && !prefersReducedMotion();
+
+    const optEntry = {
+      targetArchived: nextArchived,
+      opToken,
+      committed: false,
+      prevSnapshot
+    };
+    optimisticArchiveSessions.set(cid, optEntry);
+
+    const reqPromise = ctx.bridge.post('/session/archive', {
+      cascadeId: cid,
+      archived: nextArchived,
+      stepCount: targetSession.stepCount || 0,
+      isRunning: Boolean(targetSession.isRunning),
+      projectId: targetSession.projectId || null,
+      titleSnapshot: targetSession.title || targetSession.summary || ''
+    });
+
+    if (hasBrowserRaf) {
+      let settledRes = null;
+      const cancelAnim = startInPlaceExitAnimation(wraps, {
+        targetArchived: nextArchived,
+        gapPx: 1,
+        durationMs: shouldAnimate ? archiveAnimationMs : 0,
+        onCollapseStart: () => {
+          const curAnim = archivingSessionStates.get(cid);
+          if (curAnim && curAnim.opToken === opToken) {
+            curAnim.phase = 'collapsing';
+          }
+        },
+        onComplete: () => {
+          const curAnim = archivingSessionStates.get(cid);
+          if (!curAnim || curAnim.opToken !== opToken) return;
+          archivingSessionStates.delete(cid);
+          optEntry.committed = true;
+          applyLocalSessionArchiveResult(cid, nextArchived, settledRes, { isOptimistic: !settledRes });
+          markArchiveVisualFeedback(`session:${cid}`, { pulseSessions: nextArchived });
+          if (hasActiveExitAnimations()) {
+            for (const w of wraps) w.remove?.();
+            if (targetSession?.projectId) {
+              for (const pWrap of findProjectWrapsInDom(targetSession.projectId)) {
+                const countEl = pWrap.querySelector?.('[data-node-type="project"] .agy-sb-count');
+                if (countEl) {
+                  const activeCount = orgState.sessions.filter((s) => !s.archived && s.projectId === targetSession.projectId).length;
+                  countEl.textContent = String(activeCount);
+                }
+              }
+            }
+            needsPostAnimationFlush = true;
+          } else {
+            needsPostAnimationFlush = true;
+            flushPostAnimationState();
+          }
+          scheduleDeferredOrgSync();
         }
-        await refreshBootstrap({ force: true });
+      });
+      archivingSessionStates.set(cid, {
+        targetArchived: nextArchived,
+        phase: 'preparing',
+        opToken,
+        cancelAnim
+      });
+
+      try {
+        const res = await reqPromise;
+        if (res?.ok) {
+          settledRes = res;
+          optimisticArchiveSessions.delete(cid);
+          if (optEntry.committed) {
+            const prevCount = orgState.archivedCount;
+            applyLocalSessionArchiveResult(cid, nextArchived, res, { isOptimistic: false });
+            if ((res.alreadyRemovedOnHost || orgState.archivedCount !== prevCount) && !hasActiveExitAnimations()) {
+              render();
+            }
+          }
+          scheduleDeferredOrgSync();
+          return res;
+        }
+
+        const animState = archivingSessionStates.get(cid);
+        if (animState && animState.opToken === opToken) {
+          animState.cancelAnim?.();
+          archivingSessionStates.delete(cid);
+        }
+        optimisticArchiveSessions.delete(cid);
+        if (optEntry.committed) {
+          rollbackOptimisticSessionArchive(cid, optEntry);
+          markArchiveVisualFeedback(`session:${cid}`);
+        } else {
+          restoreExitWrapStyles(wraps);
+        }
+        showToastWithoutDisruptingAnimations({
+          tone: 'error',
+          text: translateError(res?.error, 'error.archiveSessionFailed')
+        });
+        if (res?.error === 'SESSION_NOT_FOUND') {
+          await refreshBootstrap({ force: true });
+        } else {
+          scheduleDeferredOrgSync();
+        }
+        return res;
+      } catch {
+        const animState = archivingSessionStates.get(cid);
+        if (animState && animState.opToken === opToken) {
+          animState.cancelAnim?.();
+          archivingSessionStates.delete(cid);
+        }
+        optimisticArchiveSessions.delete(cid);
+        if (optEntry.committed) {
+          rollbackOptimisticSessionArchive(cid, optEntry);
+          markArchiveVisualFeedback(`session:${cid}`);
+        } else {
+          restoreExitWrapStyles(wraps);
+        }
+        showToastWithoutDisruptingAnimations({
+          tone: 'error',
+          text: t('error.archiveSessionFailed')
+        });
+        scheduleDeferredOrgSync();
+        return null;
+      } finally {
+        pendingSessionActions.delete(cid);
+      }
+    }
+
+    // Headless / non-rAF environment: apply in-place pending state without tearing down DOM
+    for (const wrapEl of wraps) {
+      wrapEl.setAttribute?.('data-archiving', nextArchived ? 'archiving' : 'unarchiving');
+      wrapEl.setAttribute?.('data-archive-phase', 'fading');
+    }
+    archivingSessionStates.set(cid, {
+      targetArchived: nextArchived,
+      phase: 'fading',
+      opToken,
+      cancelAnim: () => {}
+    });
+
+    try {
+      const res = await reqPromise;
+      archivingSessionStates.delete(cid);
+      optimisticArchiveSessions.delete(cid);
+      if (res?.ok) {
+        applyLocalSessionArchiveResult(cid, nextArchived, res, { isOptimistic: false });
+        render();
+        scheduleDeferredOrgSync();
       } else {
+        restoreExitWrapStyles(wraps);
         toastBanner = { tone: 'error', text: translateError(res?.error, 'error.archiveSessionFailed') };
         render();
         if (res?.error === 'SESSION_NOT_FOUND') {
           await refreshBootstrap({ force: true });
+        } else {
+          scheduleDeferredOrgSync();
         }
       }
       return res;
     } catch {
+      archivingSessionStates.delete(cid);
+      optimisticArchiveSessions.delete(cid);
+      restoreExitWrapStyles(wraps);
       toastBanner = { tone: 'error', text: t('error.archiveSessionFailed') };
       render();
+      scheduleDeferredOrgSync();
       return null;
     } finally {
       pendingSessionActions.delete(cid);
@@ -2030,10 +3321,24 @@ async function mount(ctx) {
     }
   }
 
+  function clearDraftTransientExpansions(draft) {
+    if (!draft) return;
+    if (draft.projectId) {
+      transientExpandedIds.delete(`project:${draft.projectId}`);
+      const proj = orgState.projects.find((p) => p.id === draft.projectId);
+      if (proj?.groupId) transientExpandedIds.delete(`group:${proj.groupId}`);
+    }
+    if (draft.worktreeId) {
+      transientExpandedIds.delete(`worktree:${draft.worktreeId}`);
+    }
+  }
+
   function cancelDraftSession({ silent = false } = {}) {
     if (!draftSession) return { ok: true, hadDraft: false };
+    const prevDraft = draftSession;
     clearComposerGuardTimers();
     draftSession = null;
+    clearDraftTransientExpansions(prevDraft);
     draftAttachments = [];
     draftPendingReads = [];
     unbindDraftComposerListeners();
@@ -2089,6 +3394,7 @@ async function mount(ctx) {
     if (draftSession && draftSession.draftId === committingDraftId) {
       draftSession = null;
     }
+    clearDraftTransientExpansions(currentDraft);
     unbindDraftComposerListeners();
 
     recordSubmittedComposerText(message);
@@ -2928,6 +4234,7 @@ async function mount(ctx) {
     dragState = null;
     clearHoverExpand();
     clearActiveDropTarget();
+    transientExpandedIds.clear();
     if (dragSourceRowEl) {
       try { dragSourceRowEl.removeAttribute('data-dragging'); } catch {}
       dragSourceRowEl = null;
@@ -2957,6 +4264,7 @@ async function mount(ctx) {
     dragState = null;
     clearHoverExpand();
     clearActiveDropTarget();
+    transientExpandedIds.clear();
     if (dragSourceRowEl) {
       try { dragSourceRowEl.removeAttribute('data-dragging'); } catch {}
       dragSourceRowEl = null;
@@ -3045,20 +4353,11 @@ async function mount(ctx) {
     if (src.targetType === 'project') {
       if (dropTarget.archiveProject) {
         if (src.archived) return { ok: true, noop: true };
-        const archRes = await ctx.bridge.post('/org/project', {
-          action: 'archive',
+        return archiveProjectAction({
           id: src.id,
-          archived: true,
           rootPath: src.rootPath || '',
-          projectName: src.projectName || ''
-        });
-        if (archRes?.ok) {
-          await refreshBootstrap();
-        } else {
-          toastBanner = { tone: 'error', text: translateError(archRes?.error, 'error.archiveProjectFailed') };
-          render();
-        }
-        return archRes;
+          name: src.projectName || ''
+        }, true);
       }
 
       if (src.containerId === '__pinned_projects__' && dropTarget.containerId === '__pinned_projects__') {
@@ -3099,6 +4398,7 @@ async function mount(ctx) {
           action: 'unarchive',
           id: src.id,
           archived: false,
+          groupId: destContainer === '__ungrouped__' ? null : destContainer,
           rootPath: src.rootPath || '',
           projectName: src.projectName || ''
         });
@@ -3107,6 +4407,8 @@ async function mount(ctx) {
           render();
           return unarchRes;
         }
+        applyLocalProjectArchiveResult(src.id, false, unarchRes, { isOptimistic: false });
+        markArchiveVisualFeedback(`project:${src.id}`);
         if (Number.isFinite(Number(unarchRes.revision))) {
           expectedRevision = Number(unarchRes.revision);
         }
@@ -3138,7 +4440,7 @@ async function mount(ctx) {
         if (!moved && settings.autoSortByLatestReply) {
           toastBanner = { tone: 'warn', text: t('error.autoSortActiveHint') };
         }
-        await refreshBootstrap();
+        await refreshBootstrap({ orgOnly: true, force: true });
       } else {
         toastBanner = { tone: 'error', text: translateError(res?.error, 'error.reorderFailed') };
         render();
@@ -3448,7 +4750,7 @@ async function mount(ctx) {
     settingsBtnEl.setAttribute('data-action', 'open-settings');
     settingsBtnEl.setAttribute('aria-label', t('action.settings'));
     settingsBtnEl.setAttribute('title', t('action.settings'));
-    settingsBtnEl.appendChild(buildIconEl('span', 'agy-sb-node-icon', ICON_SETTINGS_SVG));
+    settingsBtnEl.appendChild(buildIconEl('span', 'agy-sb-node-icon', ICON_HOST_SETTINGS_SVG));
     settingsBtnLabelEl = buildEl('span', 'agy-sb-label', t('action.settings'));
     settingsBtnEl.appendChild(settingsBtnLabelEl);
     settingsBtnEl.addEventListener('click', () => {
@@ -3461,13 +4763,22 @@ async function mount(ctx) {
       }
     });
 
-    sidebarSettingsBtnEl = buildIconEl('button', 'agy-sb-icon-btn', ICON_SLIDERS_SVG);
+    sidebarSettingsBtnEl = buildIconEl('button', 'agy-sb-host-settings-btn', ICON_HOST_SETTINGS_SVG);
     sidebarSettingsBtnEl.type = 'button';
     sidebarSettingsBtnEl.setAttribute('data-action', 'open-sidebar-settings');
     sidebarSettingsBtnEl.setAttribute('title', t('action.sidebarSettings'));
     sidebarSettingsBtnEl.setAttribute('aria-label', t('action.sidebarSettings'));
     sidebarSettingsBtnEl.addEventListener('click', () => {
       void ctx?.settings?.open?.({ tab: 'plugins', pluginId: 'agy-daddy.sidebar' });
+    });
+
+    const switchGroup = buildEl('div', 'agy-sb-view-switch-group');
+    enhancedNativeLabelEl = buildEl('span', 'agy-sb-view-switch-label', t('mode.native'));
+    enhancedNativeLabelEl.setAttribute('data-view-label', 'native');
+    enhancedNativeLabelEl.setAttribute('data-active', 'false');
+    enhancedNativeLabelEl.addEventListener('click', (e) => {
+      e?.stopPropagation?.();
+      void setViewMode('native');
     });
 
     backToNativeBtnEl = buildEl('button', 'agy-sb-view-switch');
@@ -3485,9 +4796,17 @@ async function mount(ctx) {
       void setViewMode('native');
     });
 
+    enhancedEnhancedLabelEl = buildEl('span', 'agy-sb-view-switch-label', t('mode.enhanced'));
+    enhancedEnhancedLabelEl.setAttribute('data-view-label', 'enhanced');
+    enhancedEnhancedLabelEl.setAttribute('data-active', 'true');
+
+    switchGroup.appendChild(enhancedNativeLabelEl);
+    switchGroup.appendChild(backToNativeBtnEl);
+    switchGroup.appendChild(enhancedEnhancedLabelEl);
+
     settingsRow.appendChild(settingsBtnEl);
     settingsRow.appendChild(sidebarSettingsBtnEl);
-    settingsRow.appendChild(backToNativeBtnEl);
+    settingsRow.appendChild(switchGroup);
 
     footer.appendChild(settingsRow);
     return footer;
@@ -3507,6 +4826,23 @@ async function mount(ctx) {
       styleEl.textContent = NATIVE_TOGGLE_SHADOW_CSS;
       nativeToggleShadowRoot.appendChild(styleEl);
 
+      const nativeControls = buildEl('div', 'agy-sb-native-controls');
+
+      nativeSidebarSettingsBtnEl = buildIconEl('button', 'agy-sb-host-settings-btn', ICON_HOST_SETTINGS_SVG);
+      nativeSidebarSettingsBtnEl.type = 'button';
+      nativeSidebarSettingsBtnEl.setAttribute('data-action', 'open-sidebar-settings');
+      nativeSidebarSettingsBtnEl.setAttribute('title', t('action.sidebarSettings'));
+      nativeSidebarSettingsBtnEl.setAttribute('aria-label', t('action.sidebarSettings'));
+      nativeSidebarSettingsBtnEl.addEventListener('click', (e) => {
+        e?.stopPropagation?.();
+        void ctx?.settings?.open?.({ tab: 'plugins', pluginId: 'agy-daddy.sidebar' });
+      });
+
+      const nativeSwitchGroup = buildEl('div', 'agy-sb-view-switch-group');
+      nativeNativeLabelEl = buildEl('span', 'agy-sb-view-switch-label', t('mode.native'));
+      nativeNativeLabelEl.setAttribute('data-view-label', 'native');
+      nativeNativeLabelEl.setAttribute('data-active', 'true');
+
       enterEnhancedBtnEl = buildEl('button', 'agy-sb-view-switch');
       enterEnhancedBtnEl.type = 'button';
       enterEnhancedBtnEl.setAttribute('role', 'switch');
@@ -3521,7 +4857,22 @@ async function mount(ctx) {
         e?.stopPropagation?.();
         void setViewMode('enhanced');
       });
-      nativeToggleShadowRoot.appendChild(enterEnhancedBtnEl);
+
+      nativeEnhancedLabelEl = buildEl('span', 'agy-sb-view-switch-label', t('mode.enhanced'));
+      nativeEnhancedLabelEl.setAttribute('data-view-label', 'enhanced');
+      nativeEnhancedLabelEl.setAttribute('data-active', 'false');
+      nativeEnhancedLabelEl.addEventListener('click', (e) => {
+        e?.stopPropagation?.();
+        void setViewMode('enhanced');
+      });
+
+      nativeSwitchGroup.appendChild(nativeNativeLabelEl);
+      nativeSwitchGroup.appendChild(enterEnhancedBtnEl);
+      nativeSwitchGroup.appendChild(nativeEnhancedLabelEl);
+
+      nativeControls.appendChild(nativeSidebarSettingsBtnEl);
+      nativeControls.appendChild(nativeSwitchGroup);
+      nativeToggleShadowRoot.appendChild(nativeControls);
     }
     if (nativeToggleHostEl.parentElement !== rootEl) {
       rootEl.appendChild(nativeToggleHostEl);
@@ -3543,6 +4894,10 @@ async function mount(ctx) {
       row.setAttribute('aria-busy', 'true');
     }
     row.setAttribute('data-pinned', session.pinned ? 'true' : 'false');
+    row.setAttribute('data-session-source', session.isCli ? 'cli' : 'desktop');
+    if (session.isCli) {
+      row.setAttribute('data-is-cli', 'true');
+    }
     row.setAttribute('data-menu-open', isMenuOpen ? 'true' : 'false');
     row.setAttribute('draggable', 'true');
 
@@ -3625,6 +4980,12 @@ async function mount(ctx) {
     const title = buildEl('span', 'agy-sb-label', titleText);
     title.setAttribute('title', titleText);
     row.appendChild(title);
+    if (session.isCli) {
+      const cliBadge = buildEl('span', 'agy-sb-cli-badge', t('session.cliBadge'));
+      cliBadge.setAttribute('data-badge', 'cli');
+      cliBadge.setAttribute('title', t('session.cliBadgeTitle'));
+      row.appendChild(cliBadge);
+    }
 
     const meta = buildEl('span', 'agy-sb-meta');
     const statusBox = buildEl('span', 'agy-sb-session-status');
@@ -3635,7 +4996,7 @@ async function mount(ctx) {
       unreadDot.setAttribute('title', t('session.unreadBadge'));
       statusBox.appendChild(unreadDot);
     }
-    const timeSource = session.lastCompletedTime || session.lastModifiedTime || session.createdTime;
+    const timeSource = getLatestReplyTimestamp(session);
     const timeLabel = formatRelativeTime(timeSource, activeLocale);
     if (timeLabel) {
       const timeEl = buildEl('span', 'agy-sb-time', timeLabel);
@@ -3684,12 +5045,6 @@ async function mount(ctx) {
     moreBtn.setAttribute('data-action', 'session-menu');
     moreBtn.setAttribute('aria-label', t('aria.sessionActions'));
     moreBtn.setAttribute('title', t('aria.sessionActions'));
-    moreBtn.addEventListener('click', (e) => {
-      e?.stopPropagation?.();
-      openSubmenuKey = null;
-      openMenuKey = openMenuKey === menuKey ? null : menuKey;
-      render();
-    });
     rowActions.appendChild(moreBtn);
     meta.appendChild(rowActions);
     row.appendChild(meta);
@@ -3701,9 +5056,18 @@ async function mount(ctx) {
     });
 
     const wrap = buildEl('div', 'agy-sb-session-wrap');
+    wrap.setAttribute('data-session-id', session.cascadeId);
+    wrap.setAttribute('data-archived', session.archived ? 'true' : 'false');
+    const sesArchState = archivingSessionStates.get(session.cascadeId) || null;
+    if (sesArchState) {
+      wrap.setAttribute('data-archiving', sesArchState.targetArchived ? 'archiving' : 'unarchiving');
+      wrap.setAttribute('data-archive-phase', sesArchState.phase || 'fading');
+    } else if (recentlyEnteredArchiveKeys.has(`session:${session.cascadeId}`)) {
+      wrap.setAttribute('data-archive-entered', 'true');
+    }
     wrap.appendChild(row);
 
-    if (openMenuKey === `session:${containerId}:${session.cascadeId}`) {
+    const buildSessionMenu = () => {
       const menu = buildEl('div', 'agy-sb-menu');
       menu.setAttribute('data-depth', String(d));
       const parentProj = session.projectId ? orgState.projects.find((p) => p.id === session.projectId) : null;
@@ -3853,7 +5217,22 @@ async function mount(ctx) {
         }
       }));
 
-      wrap.appendChild(menu);
+      return menu;
+    };
+
+    moreBtn.addEventListener('click', (e) => {
+      e?.stopPropagation?.();
+      const willOpen = openMenuKey !== menuKey;
+      dismissOpenMenusInDom();
+      if (willOpen) {
+        openMenuKey = menuKey;
+        row.setAttribute('data-menu-open', 'true');
+        wrap.appendChild(buildSessionMenu());
+      }
+    });
+
+    if (openMenuKey === `session:${containerId}:${session.cascadeId}`) {
+      wrap.appendChild(buildSessionMenu());
     }
 
     return wrap;
@@ -4029,17 +5408,20 @@ async function mount(ctx) {
     }
     row.appendChild(stack);
 
-    let wtLatestTime = wt.latestSessionTime || null;
-    if (!wtLatestTime && wtSessions.length > 0) {
+    let wtLatestTime = null;
+    if (wtSessions.length > 0) {
       let maxMs = 0;
       for (const s of wtSessions) {
-        const ts = s.lastCompletedTime || s.lastModifiedTime || s.createdTime;
+        const ts = getLatestReplyTimestamp(s);
         const ms = parseIsoMs(ts);
         if (ms > maxMs) {
           maxMs = ms;
           wtLatestTime = ts;
         }
       }
+    }
+    if (!wtLatestTime) {
+      wtLatestTime = wt.latestSessionTime || null;
     }
     const wtTimeLabel = formatRelativeTime(wtLatestTime, activeLocale);
 
@@ -4269,6 +5651,13 @@ async function mount(ctx) {
     pWrap.setAttribute('data-project-id', proj.id);
     pWrap.setAttribute('data-multi-worktree', proj.isMultiWorktree ? 'true' : 'false');
     pWrap.setAttribute('data-archived', proj.archived ? 'true' : 'false');
+    const archState = archivingProjectStates.get(proj.id) || null;
+    if (archState) {
+      pWrap.setAttribute('data-archiving', archState.targetArchived ? 'archiving' : 'unarchiving');
+      pWrap.setAttribute('data-archive-phase', archState.phase || 'fading');
+    } else if (recentlyEnteredArchiveKeys.has(`project:${proj.id}`)) {
+      pWrap.setAttribute('data-archive-entered', 'true');
+    }
 
     const hasDraftInProject = Boolean(
       draftSession && (
@@ -4277,9 +5666,11 @@ async function mount(ctx) {
         || (Array.isArray(proj.worktrees) && proj.worktrees.some((w) => doesDraftMatchWorktree(draftSession, proj, w)))
       )
     );
-    const isExpanded = searchQuery || hasDraftInProject
+    const isExpanded = searchQuery
       ? true
-      : isNodeExpanded('project', proj.id);
+      : (hasDraftInProject && !manualCollapseOverrides.has(`project:${proj.id}`)
+        ? true
+        : isNodeExpanded('project', proj.id));
     const isCurrentProject = Boolean(
       !proj.isMultiWorktree
       && proj.rootPath
@@ -4291,6 +5682,8 @@ async function mount(ctx) {
     row.setAttribute('data-node-type', 'project');
     row.setAttribute('data-project-id', proj.id);
     row.setAttribute('data-depth', String(d));
+    row.setAttribute('data-collapsed', isExpanded ? 'false' : 'true');
+    row.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
     row.setAttribute('data-active', isCurrentProject ? 'true' : 'false');
     row.setAttribute('data-pinned', proj.pinned ? 'true' : 'false');
     row.setAttribute('data-archived', proj.archived ? 'true' : 'false');
@@ -4399,16 +5792,26 @@ async function mount(ctx) {
 
     const meta = buildEl('span', 'agy-sb-meta');
     const metaIdle = buildEl('span', 'agy-sb-meta-idle');
-    if (isCurrentProject) {
-      const curBadge = buildEl('span', 'agy-sb-tag', t('wt.currentWindowBadge'));
-      curBadge.setAttribute('data-tone', 'accent');
-      curBadge.setAttribute('data-badge', 'current-window');
-      metaIdle.appendChild(curBadge);
+    if (archState) {
+      const archBadge = buildEl(
+        'span',
+        'agy-sb-archiving-badge',
+        archState.targetArchived ? t('status.archivingProject') : t('status.unarchivingProject')
+      );
+      archBadge.setAttribute('data-role', 'archiving-status');
+      metaIdle.appendChild(archBadge);
+    } else {
+      if (isCurrentProject) {
+        const curBadge = buildEl('span', 'agy-sb-tag', t('wt.currentWindowBadge'));
+        curBadge.setAttribute('data-tone', 'accent');
+        curBadge.setAttribute('data-badge', 'current-window');
+        metaIdle.appendChild(curBadge);
+      }
+      if (proj.isMultiWorktree && Array.isArray(proj.worktrees)) {
+        metaIdle.appendChild(buildEl('span', 'agy-sb-tag', t('wt.countBadge', { count: proj.worktrees.length })));
+      }
+      metaIdle.appendChild(buildEl('span', 'agy-sb-count', String(projSessions.length)));
     }
-    if (proj.isMultiWorktree && Array.isArray(proj.worktrees)) {
-      metaIdle.appendChild(buildEl('span', 'agy-sb-tag', t('wt.countBadge', { count: proj.worktrees.length })));
-    }
-    metaIdle.appendChild(buildEl('span', 'agy-sb-count', String(projSessions.length)));
     meta.appendChild(metaIdle);
 
     const rowActions = buildEl('span', 'agy-sb-row-actions');
@@ -4463,23 +5866,20 @@ async function mount(ctx) {
     menuBtn.setAttribute('data-action', 'project-menu');
     menuBtn.setAttribute('aria-label', t('aria.projectActions'));
     menuBtn.setAttribute('title', t('aria.projectActions'));
-    menuBtn.addEventListener('click', (e) => {
-      e?.stopPropagation?.();
-      const mk = `proj:${proj.id}`;
-      openMenuKey = openMenuKey === mk ? null : mk;
-      render();
-    });
     rowActions.appendChild(menuBtn);
     meta.appendChild(rowActions);
     row.appendChild(meta);
 
-    row.addEventListener('click', () => {
+    row.addEventListener('click', (e) => {
+      if (e?.target && e.target !== row && typeof e.target.closest === 'function' && e.target.closest('.agy-sb-row-actions, button, input, select, textarea')) {
+        return;
+      }
       openMenuKey = null;
-      void toggleCollapse('project', proj.id);
+      void toggleCollapse('project', proj.id, { currentExpanded: isExpanded });
     });
     pWrap.appendChild(row);
 
-    if (openMenuKey === `proj:${proj.id}`) {
+    const buildProjectMenu = () => {
       const menu = buildEl('div', 'agy-sb-menu');
       menu.setAttribute('data-depth', String(d));
 
@@ -4590,21 +5990,7 @@ async function mount(ctx) {
         iconSvg: ICON_ARCHIVE_SVG,
         action: proj.archived ? 'unarchive-project' : 'archive-project',
         onClick: async () => {
-          openMenuKey = null;
-          openSubmenuKey = null;
-          const archRes = await ctx.bridge.post('/org/project', {
-            action: proj.archived ? 'unarchive' : 'archive',
-            id: proj.id,
-            archived: !proj.archived,
-            rootPath: proj.rootPath || '',
-            projectName: proj.name || ''
-          });
-          if (archRes?.ok) {
-            await refreshBootstrap();
-          } else {
-            toastBanner = { tone: 'error', text: translateError(archRes?.error, 'error.archiveProjectFailed') };
-            render();
-          }
+          await archiveProjectAction(proj, !proj.archived);
         }
       }));
 
@@ -4654,7 +6040,30 @@ async function mount(ctx) {
         menu.appendChild(opt);
       }
 
-      pWrap.appendChild(menu);
+      return menu;
+    };
+
+    menuBtn.addEventListener('click', (e) => {
+      e?.stopPropagation?.();
+      const mk = `proj:${proj.id}`;
+      const willOpen = openMenuKey !== mk;
+      dismissOpenMenusInDom();
+      if (willOpen) {
+        openMenuKey = mk;
+        row.setAttribute('data-menu-open', 'true');
+        const menuEl = buildProjectMenu();
+        const rowIdx = Array.isArray(pWrap.children) ? pWrap.children.indexOf(row) : -1;
+        const ref = (rowIdx >= 0 && pWrap.children[rowIdx + 1]) ? pWrap.children[rowIdx + 1] : (row.nextSibling || null);
+        if (ref && typeof pWrap.insertBefore === 'function') {
+          pWrap.insertBefore(menuEl, ref);
+        } else {
+          pWrap.appendChild(menuEl);
+        }
+      }
+    });
+
+    if (openMenuKey === `proj:${proj.id}`) {
+      pWrap.appendChild(buildProjectMenu());
     }
 
     if (isExpanded) {
@@ -7295,7 +8704,11 @@ async function mount(ctx) {
     archHeaderRow.appendChild(buildIconEl('span', 'agy-sb-node-icon', ICON_ARCHIVE_SVG));
     archHeaderRow.appendChild(buildEl('span', 'agy-sb-label', t('section.archived')));
     const archMeta = buildEl('span', 'agy-sb-meta');
-    archMeta.appendChild(buildEl('span', 'agy-sb-count', String(archivedProjectsList.length)));
+    const archProjCountEl = buildEl('span', 'agy-sb-count', String(archivedProjectsList.length));
+    if (pulseArchivedProjectsCount) {
+      archProjCountEl.setAttribute('data-archive-pulse', 'true');
+    }
+    archMeta.appendChild(archProjCountEl);
     archHeaderRow.appendChild(archMeta);
     archHeaderRow.addEventListener('click', () => {
       archivedProjectsExpanded = !archivedProjectsExpanded;
@@ -7407,6 +8820,9 @@ async function mount(ctx) {
         count: orgState.archivedCount || archivedSessions.length
       }));
       archBtn.type = 'button';
+      if (pulseArchivedSessionsCount) {
+        archBtn.setAttribute('data-archive-pulse', 'true');
+      }
       archBtn.addEventListener('click', () => {
         showArchived = !showArchived;
         void refreshBootstrap();
@@ -7506,6 +8922,7 @@ async function mount(ctx) {
           if (!target) return false;
           if (target === hostContainerEl || target === nativeToggleHostEl) return false;
           if (hostContainerEl?.contains?.(target) || nativeToggleHostEl?.contains?.(target)) return false;
+          if (target === sidebarRootEl && m.type === 'attributes') return false;
           if (target === sidebarRootEl && m.type === 'childList') {
             const nodes = [...Array.from(m.addedNodes || []), ...Array.from(m.removedNodes || [])];
             if (nodes.length > 0 && nodes.every((n) => n === hostContainerEl || n === nativeToggleHostEl)) {
@@ -7521,7 +8938,7 @@ async function mount(ctx) {
         nativeMutationTimer = setTimeout(() => {
           nativeMutationTimer = null;
           if (!disposed && sidebarRootEl && settings.viewMode === 'enhanced' && !isDragging) {
-            void refreshBootstrap();
+            void refreshBootstrap({ skipWorktrees: true, followUp: true });
           }
         }, NATIVE_MUTATION_DEBOUNCE_MS);
         nativeMutationTimer.unref?.();
@@ -7530,7 +8947,9 @@ async function mount(ctx) {
         nativeSubtreeObserver.observe(rootEl, {
           childList: true,
           subtree: true,
-          characterData: true
+          characterData: true,
+          attributes: true,
+          attributeFilter: ['class', 'data-state', 'data-status', 'aria-busy', 'aria-label']
         });
       } catch {}
     }
@@ -7538,7 +8957,9 @@ async function mount(ctx) {
     setHealth('ok', null);
     syncTopInset();
     syncFontSize();
+    syncNativeTogglePosition();
     applyVisibilityMode();
+    applyMeasuredFooterHeight();
     syncHeaderLocale();
     if (!isReattach) {
       render();
@@ -7673,6 +9094,7 @@ async function mount(ctx) {
     disposers.push(ctx.settings.onChange((nextVals) => {
       if (isPlainObject(nextVals)) {
         let autoExpandChanged = false;
+        let includeCliChanged = false;
         if (nextVals.viewMode === 'enhanced' || nextVals.viewMode === 'native') {
           settings.viewMode = nextVals.viewMode;
         }
@@ -7686,6 +9108,10 @@ async function mount(ctx) {
         }
         if (typeof nextVals.autoSortByLatestReply === 'boolean') {
           settings.autoSortByLatestReply = nextVals.autoSortByLatestReply;
+        }
+        if (typeof nextVals.includeCliSessions === 'boolean') {
+          includeCliChanged = settings.includeCliSessions !== nextVals.includeCliSessions;
+          settings.includeCliSessions = nextVals.includeCliSessions;
         }
         if (typeof nextVals.fontSize === 'number') {
           settings.fontSize = normalizeFontSize(nextVals.fontSize);
@@ -7702,6 +9128,9 @@ async function mount(ctx) {
           setHealth(healthStatus, healthReason);
         }
         render();
+        if (includeCliChanged) {
+          void refreshBootstrap({ force: true, skipWorktrees: false });
+        }
       }
     }));
   }
@@ -7726,11 +9155,27 @@ async function mount(ctx) {
         render();
       }
     }));
-    disposers.push(ctx.events.on('sidebar:org-updated@1', () => {
-      void refreshBootstrap();
+    disposers.push(ctx.events.on('sidebar:org-updated@1', (payload) => {
+      const incomingRev = Number(payload?.revision || 0);
+      const forceSessionSync = Boolean(payload?.forceSessionSync);
+      const isExternal = Boolean(payload?.external);
+      if (!forceSessionSync && incomingRev > 0 && incomingRev <= orgState.revision) {
+        return;
+      }
+      if (hasActiveExitAnimations() || optimisticArchiveProjects.size > 0 || optimisticArchiveSessions.size > 0) {
+        if (incomingRev > deferredOrgSyncMaxRev) {
+          deferredOrgSyncMaxRev = incomingRev;
+        }
+        return;
+      }
+      if (isExternal || forceSessionSync) {
+        void refreshBootstrap({ skipWorktrees: true, force: true });
+      } else {
+        void refreshBootstrap({ orgOnly: true });
+      }
     }));
     disposers.push(ctx.events.on('sidebar:worktree-updated@1', () => {
-      void refreshBootstrap();
+      void refreshBootstrap({ followUp: true });
     }));
     disposers.push(ctx.events.on('sidebar:open-create-group@1', () => {
       openNewGroupModal();
@@ -7814,6 +9259,54 @@ async function mount(ctx) {
       hasUnsentComposerEdit = false;
     }
   };
+  const scheduleFastStatusAfterSubmit = () => {
+    recentSubmitFastSyncUntil = Date.now() + RECENT_SUBMIT_FAST_SYNC_MS;
+    scheduleSessionSyncPoll();
+    if (composerSubmitSyncTimer) {
+      clearTimeout(composerSubmitSyncTimer);
+    }
+    composerSubmitSyncTimer = setTimeout(() => {
+      composerSubmitSyncTimer = null;
+      if (!disposed && sidebarRootEl && settings.viewMode === 'enhanced' && !isDragging) {
+        void refreshBootstrap({ skipWorktrees: true, followUp: true });
+      }
+    }, 250);
+    composerSubmitSyncTimer.unref?.();
+  };
+
+  const isComposerAssistantBusy = () => {
+    try {
+      if (typeof ctx?.hostDom?.isAssistantBusy === 'function' && ctx.hostDom.isAssistantBusy()) {
+        return true;
+      }
+    } catch {}
+    const cancelBtn = doc?.querySelector?.('.surface-composer [data-testid="input-cancel-button"], [data-testid="input-cancel-button"]');
+    return Boolean(cancelBtn && !cancelBtn.disabled);
+  };
+
+  const checkComposerBusyTransition = () => {
+    if (disposed) return;
+    const nowBusy = isComposerAssistantBusy();
+    if (nowBusy === lastComposerBusy) return;
+    lastComposerBusy = nowBusy;
+    if (nowBusy) {
+      recentSubmitFastSyncUntil = Math.max(recentSubmitFastSyncUntil, Date.now() + RECENT_SUBMIT_FAST_SYNC_MS);
+      scheduleSessionSyncPoll();
+    } else {
+      scheduleSessionSyncPoll();
+    }
+    if (composerBusySyncTimer) {
+      clearTimeout(composerBusySyncTimer);
+    }
+    composerBusySyncTimer = setTimeout(() => {
+      composerBusySyncTimer = null;
+      if (!disposed && sidebarRootEl && settings.viewMode === 'enhanced' && !isDragging) {
+        void refreshBootstrap({ skipWorktrees: true, followUp: true });
+      }
+    }, nowBusy ? 120 : COMPOSER_BUSY_SETTLE_MS);
+    composerBusySyncTimer.unref?.();
+  };
+
   const onPassiveComposerKeyDown = (ev) => {
     if (disposed || draftSession || !ev) return;
     if (ev.key !== 'Enter' || ev.shiftKey || ev.altKey || ev.isComposing) return;
@@ -7821,6 +9314,7 @@ async function mount(ctx) {
     const curText = readNormalizedComposerText(getComposerEditorEl());
     if (curText) {
       recordSubmittedComposerText(curText);
+      scheduleFastStatusAfterSubmit();
     }
   };
   const onPassiveSendBtnClick = (ev) => {
@@ -7831,6 +9325,7 @@ async function mount(ctx) {
       const curText = readNormalizedComposerText(getComposerEditorEl());
       if (curText) {
         recordSubmittedComposerText(curText);
+        scheduleFastStatusAfterSubmit();
       }
     }
   };
@@ -7866,9 +9361,38 @@ async function mount(ctx) {
         passiveBoundSendBtn.addEventListener('click', onPassiveSendBtnClick, true);
       }
     }
+    const nextComposerRoot = ctx?.anchors?.query?.('composer.root')
+      || doc?.querySelector?.('.surface-composer, [data-testid="agent-input-box"]')
+      || nextSendBtn?.parentElement
+      || null;
+    if (nextComposerRoot !== observedComposerRoot) {
+      if (composerBusyObserver) {
+        try { composerBusyObserver.disconnect(); } catch {}
+        composerBusyObserver = null;
+      }
+      observedComposerRoot = nextComposerRoot;
+      lastComposerBusy = isComposerAssistantBusy();
+      const ObserverCtor = globalThis.MutationObserver || win?.MutationObserver;
+      if (observedComposerRoot && typeof ObserverCtor === 'function') {
+        composerBusyObserver = new ObserverCtor(() => {
+          checkComposerBusyTransition();
+        });
+        try {
+          composerBusyObserver.observe(observedComposerRoot, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['disabled', 'data-testid']
+          });
+        } catch {}
+      }
+    } else {
+      checkComposerBusyTransition();
+    }
   };
   syncPassiveComposerBindings();
   if (ctx?.anchors?.observe) {
+    disposers.push(ctx.anchors.observe('composer.root', () => syncPassiveComposerBindings()));
     disposers.push(ctx.anchors.observe('composer.editor', () => syncPassiveComposerBindings()));
     disposers.push(ctx.anchors.observe('composer.sendButton', () => syncPassiveComposerBindings()));
   }
@@ -7891,7 +9415,7 @@ async function mount(ctx) {
     if (disposed || !sidebarRootEl || settings.viewMode !== 'enhanced' || isDragging) return;
     if (doc?.visibilityState === 'hidden') return;
     if (Date.now() - lastBootstrapAt >= 1200) {
-      void refreshBootstrap();
+      void refreshBootstrap({ skipWorktrees: true, followUp: true });
     }
   };
 
@@ -7922,7 +9446,12 @@ async function mount(ctx) {
   if (win?.addEventListener) {
     const onResize = () => {
       syncTopInset();
-      if (settings.viewMode === 'native') syncNativeTogglePosition();
+      if (settings.viewMode === 'native') {
+        syncNativeTogglePosition();
+        scheduleFooterGeometrySync('native');
+      } else if (settings.viewMode === 'enhanced') {
+        reconcileEnhancedFooterRect();
+      }
     };
     win.addEventListener('blur', onBlur);
     win.addEventListener('focus', onVisibilityOrFocusRefresh);
@@ -7980,6 +9509,8 @@ async function mount(ctx) {
       disposed = true;
       closeModal({ force: true });
       clearComposerGuardTimers();
+      clearAllArchiveAnimations();
+      cancelFooterSyncRaf();
       unbindDraftComposerListeners();
       draftSession = null;
       lastSubmittedComposerText = '';
@@ -7988,10 +9519,26 @@ async function mount(ctx) {
       hasUnsentComposerEdit = false;
       pendingTitleSessions.clear();
       clearSessionSyncPoll();
+      pendingFollowUpRefresh = null;
+      recentSubmitFastSyncUntil = 0;
+      lastComposerBusy = false;
       if (nativeMutationTimer) {
         clearTimeout(nativeMutationTimer);
         nativeMutationTimer = null;
       }
+      if (composerSubmitSyncTimer) {
+        clearTimeout(composerSubmitSyncTimer);
+        composerSubmitSyncTimer = null;
+      }
+      if (composerBusySyncTimer) {
+        clearTimeout(composerBusySyncTimer);
+        composerBusySyncTimer = null;
+      }
+      if (composerBusyObserver) {
+        try { composerBusyObserver.disconnect(); } catch {}
+        composerBusyObserver = null;
+      }
+      observedComposerRoot = null;
       if (anchorTimer) {
         clearTimeout(anchorTimer);
         anchorTimer = null;
@@ -8044,12 +9591,22 @@ async function mount(ctx) {
       activeDropRowEl = null;
       footerEl = null;
       backToNativeBtnEl = null;
+      enhancedNativeLabelEl = null;
+      enhancedEnhancedLabelEl = null;
       settingsBtnEl = null;
       settingsBtnLabelEl = null;
       sidebarSettingsBtnEl = null;
+      nativeSidebarSettingsBtnEl = null;
       nativeToggleHostEl = null;
       nativeToggleShadowRoot = null;
       enterEnhancedBtnEl = null;
+      nativeNativeLabelEl = null;
+      nativeEnhancedLabelEl = null;
+      measuredNativeFooterHeightPx = null;
+      measuredFooterPadRightPx = null;
+      measuredFooterPadLeftPx = null;
+      measuredFooterBtnPadLeftPx = null;
+      measuredNativeControlTarget = null;
       activeNavKey = null;
     }
   };
@@ -8069,6 +9626,7 @@ module.exports = {
   reorderArray,
   normalizePathForCompare,
   formatRelativeTime,
+  getLatestReplyTimestamp,
   getLatestReplyMs,
   resolveSessionDisplayTitle,
   hasRealSessionTitle,

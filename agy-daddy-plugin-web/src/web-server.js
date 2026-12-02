@@ -3590,6 +3590,10 @@ class WebServer {
   _stopSessionPoller(sessionId) {
     if (!sessionId) return;
     this._sessionQueues.delete(sessionId);
+    const inFlight = this._inFlightSessionPolls.get(sessionId);
+    if (inFlight) {
+      inFlight.invalidated = true;
+    }
     const entry = this._sessionPollers.get(sessionId);
     if (!entry) return;
     entry.deleted = true;
@@ -3916,11 +3920,13 @@ class WebServer {
     const existingInFlight = this._inFlightSessionPolls.get(sessionId);
     if (existingInFlight) {
       try {
-        const res = await existingInFlight;
+        const res = await existingInFlight.promise;
+        if (existingInFlight.invalidated) return;
         if (this._sessionPollers.get(sessionId) === entry) {
           this._applySessionPollResult(sessionId, entry, res);
         }
       } catch (err) {
+        if (existingInFlight.invalidated) return;
         this._handleSessionPollError(sessionId, entry, err);
       } finally {
         this._finalizeSessionPoll(sessionId, entry);
@@ -3933,15 +3939,18 @@ class WebServer {
     } catch (syncErr) {
       pollPromise = Promise.reject(syncErr);
     }
+    const inFlightRecord = { promise: null, invalidated: false };
     const tracked = pollPromise.finally(() => {
-      if (this._inFlightSessionPolls.get(sessionId) === tracked) {
+      if (this._inFlightSessionPolls.get(sessionId) === inFlightRecord) {
         this._inFlightSessionPolls.delete(sessionId);
       }
     });
     tracked.catch(() => {});
-    this._inFlightSessionPolls.set(sessionId, tracked);
+    inFlightRecord.promise = tracked;
+    this._inFlightSessionPolls.set(sessionId, inFlightRecord);
     try {
       const res = await pollPromise;
+      if (inFlightRecord.invalidated) return;
       if (this._sessionPollers.get(sessionId) !== entry) {
         if (
           !entry.deleted &&
@@ -3964,6 +3973,7 @@ class WebServer {
       }
       this._applySessionPollResult(sessionId, entry, res);
     } catch (err) {
+      if (inFlightRecord.invalidated) return;
       this._handleSessionPollError(sessionId, entry, err);
     } finally {
       this._finalizeSessionPoll(sessionId, entry);

@@ -4468,3 +4468,146 @@ test('AGYD-19 Scheme C: shared-service delete triggers 404 poller cleanup while 
     await srv.stop();
   }
 });
+
+test('AGYD-19 Scheme C: deleting a session after rebind invalidates in-flight RPC so stale delta is neither broadcast nor replayed', async () => {
+  const pairingToken = 'agyd19-rebind-del-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}` };
+
+  async function runCase(withReplacementSse) {
+    const sessionId = withReplacementSse ? 's-rebind-del-sub' : 's-rebind-del-nosub';
+    const requestOffsets = [];
+    const deleted = new Set();
+    let callCount = 0;
+    let inFlight = 0;
+    let resolveSecondPoll;
+    const secondPollGate = new Promise((resolve) => { resolveSecondPoll = resolve; });
+
+    const adapter = createHarnessAdapter({
+      rpc: {
+        async call(method, params) {
+          if (method === 'product.v1.ConversationService/DeleteConversation' || method === 'DeleteCascadeTrajectory') {
+            deleted.add(params.conversationId || params.cascadeId);
+            return {};
+          }
+          if (method === 'ListAllTrajectories' || method === 'product.v1.ConversationService/ListConversations') {
+            return { trajectorySummaries: {}, conversations: [] };
+          }
+          if (method === 'GetCascadeTrajectorySteps') {
+            requestOffsets.push(params.stepOffset);
+            callCount += 1;
+            const idx = callCount;
+            inFlight += 1;
+            try {
+              if (idx === 1) {
+                return {
+                  status: 'CASCADE_RUN_STATUS_RUNNING',
+                  numTotalSteps: 2,
+                  steps: [
+                    { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE', userInput: { userResponse: 'hi' } },
+                    { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_GENERATING', plannerResponse: { response: 'partial' } }
+                  ]
+                };
+              }
+              if (idx === 2) {
+                await secondPollGate;
+                return {
+                  status: 'CASCADE_RUN_STATUS_IDLE',
+                  numTotalSteps: 2,
+                  steps: [
+                    { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE', plannerResponse: { response: 'stale-deleted-reply' } }
+                  ]
+                };
+              }
+              throw new Error('HTTP 404: cascade not found');
+            } finally {
+              inFlight -= 1;
+            }
+          }
+          return {};
+        }
+      }
+    });
+
+    const srv = createWebServer({
+      host: '127.0.0.1',
+      port: 0,
+      pairingToken,
+      focusedDeltaPollIntervalMs: 50,
+      activeDeltaPollIntervalMs: 200,
+      idleDeltaPollIntervalMs: 400,
+      harnessAdapter: adapter
+    });
+
+    const info1 = await srv.start();
+    const baseUrl1 = `http://127.0.0.1:${info1.port}`;
+    try {
+      const c1 = await openSse(`${baseUrl1}/api/v1/stream?sessionId=${encodeURIComponent(sessionId)}`, authHeaders);
+      const ev1 = await c1.waitForEvent((e) => e.event === 'session.delta');
+      assert.ok(ev1.id);
+
+      while (callCount < 2 || inFlight < 1) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      assert.deepEqual(requestOffsets, [0, 1]);
+
+      c1.close();
+      await srv.stop();
+      const info2 = await srv.start();
+      const baseUrl2 = `http://127.0.0.1:${info2.port}`;
+
+      const globalSse = await openSse(`${baseUrl2}/api/v1/stream`, authHeaders);
+      let replacementSse = null;
+      if (withReplacementSse) {
+        replacementSse = await openSse(`${baseUrl2}/api/v1/stream?sessionId=${encodeURIComponent(sessionId)}`, {
+          ...authHeaders,
+          'Last-Event-ID': ev1.id
+        });
+        await new Promise((r) => setTimeout(r, 20));
+      }
+
+      const delRes = await httpRequest(`${baseUrl2}/api/v1/sessions/${encodeURIComponent(sessionId)}`, {
+        method: 'DELETE',
+        headers: authHeaders
+      });
+      assert.equal(delRes.status, 200);
+      assert.equal(delRes.json.hostCleaned, true);
+
+      resolveSecondPoll();
+      while (inFlight > 0) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      await new Promise((r) => setTimeout(r, 50));
+
+      const hasStaleDelta = (events) =>
+        events.some(
+          (e) =>
+            e.event === 'session.delta' &&
+            e.json?.cascadeId === sessionId &&
+            Array.isArray(e.json?.events) &&
+            e.json.events.some((ev) => ev.payload?.text === 'stale-deleted-reply')
+        );
+
+      assert.equal(hasStaleDelta(globalSse.events), false);
+      if (replacementSse) {
+        assert.equal(hasStaleDelta(replacementSse.events), false);
+      }
+
+      const replaySse = await openSse(`${baseUrl2}/api/v1/stream?sessionId=${encodeURIComponent(sessionId)}`, {
+        ...authHeaders,
+        'Last-Event-ID': ev1.id
+      });
+      await new Promise((r) => setTimeout(r, 40));
+      assert.equal(hasStaleDelta(replaySse.events), false);
+
+      globalSse.close();
+      replacementSse?.close();
+      replaySse.close();
+    } finally {
+      resolveSecondPoll?.();
+      await srv.stop();
+    }
+  }
+
+  await runCase(false);
+  await runCase(true);
+});

@@ -198,25 +198,6 @@ function writeStoredJson(storage, fileName, data) {
   storage.writeJson(fileName, data);
 }
 
-const ALLOWED_PUSH_HOST_EXACT = new Set(['fcm.googleapis.com']);
-const ALLOWED_PUSH_HOST_SUFFIXES = Object.freeze([
-  '.push.services.mozilla.com',
-  '.push.apple.com',
-  '.notify.windows.com'
-]);
-
-function isAllowedPushEndpointUrl(parsed) {
-  if (!parsed || parsed.protocol !== 'https:') return false;
-  if (parsed.username || parsed.password) return false;
-  if (parsed.port && parsed.port !== '443') return false;
-  const host = String(parsed.hostname || '').toLowerCase().replace(/\.+$/, '');
-  if (!host) return false;
-  if (ALLOWED_PUSH_HOST_EXACT.has(host)) return true;
-  return ALLOWED_PUSH_HOST_SUFFIXES.some(
-    (suffix) => host === suffix.slice(1) || (host.endsWith(suffix) && host.length > suffix.length)
-  );
-}
-
 function validateSubscriptionInput(sub) {
   if (!sub || typeof sub !== 'object') {
     return { ok: false, statusCode: 400, error: 'INVALID_SUBSCRIPTION' };
@@ -231,11 +212,8 @@ function validateSubscriptionInput(sub) {
   } catch {
     return { ok: false, statusCode: 400, error: 'INVALID_ENDPOINT_URL' };
   }
-  if (parsed.protocol !== 'https:') {
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     return { ok: false, statusCode: 400, error: 'INVALID_ENDPOINT_PROTOCOL' };
-  }
-  if (!isAllowedPushEndpointUrl(parsed)) {
-    return { ok: false, statusCode: 400, error: 'DISALLOWED_PUSH_ENDPOINT' };
   }
 
   const keys = sub.keys && typeof sub.keys === 'object' ? sub.keys : null;
@@ -565,7 +543,5 @@ module.exports = {
   generateVapidKeys,
   createVapidAuthHeader,
   encryptWebPushPayload,
-  validateSubscriptionInput,
-  isAllowedPushEndpointUrl,
   createWebPushManager
 };

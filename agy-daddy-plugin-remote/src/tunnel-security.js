@@ -3,14 +3,12 @@
 const crypto = require('node:crypto');
 
 const DEFAULT_REMOTE_PORT = 18765;
-const CHANNEL_KEYS = Object.freeze(['loopback', 'lan', 'tailscale', 'bonjour', 'cloudflare']);
-const LOOPBACK_ADDRESSES = Object.freeze(['127.0.0.1', '::1', 'localhost']);
 const PERMISSION_LEVELS = Object.freeze(['L0', 'L1', 'L2']);
 const PERMISSION_RANK = Object.freeze({ L0: 0, L1: 1, L2: 2 });
 const DEFAULT_CONFIRM_TTL_MS = 60 * 1000;
-const MAX_CONFIRM_TTL_MS = 60 * 1000;
-const DEFAULT_SESSION_TTL_DAYS = 7;
-const DEFAULT_SESSION_TTL_MS = DEFAULT_SESSION_TTL_DAYS * 24 * 60 * 60 * 1000;
+const SESSION_CONFIRM_ACTION = 'CLOUDFLARE_WRITE_SESSION';
+const SESSION_CONFIRM_TTL_MS = 12 * 60 * 60 * 1000;
+const MAX_SESSION_CONFIRM_TTL_MS = 24 * 60 * 60 * 1000;
 
 function normalizePermissionLevel(raw, allowRemoteWriteFallback = false) {
   if (typeof raw === 'string') {
@@ -70,10 +68,6 @@ function normalizeChannelConfig(raw) {
   };
 }
 
-function isLoopbackHostname(hostname) {
-  return LOOPBACK_ADDRESSES.includes(String(hostname || '').trim().toLowerCase());
-}
-
 function isTailscaleIp(ip) {
   const clean = String(ip || '').replace(/^::ffff:/, '').toLowerCase();
   if (clean.startsWith('fd7a:115c:a1e0:')) return true;
@@ -92,94 +86,35 @@ function isLanIp(ip) {
   return false;
 }
 
-function extractHeaderHostname(raw) {
-  const first = String(raw || '').split(',')[0].trim();
-  if (!first) return '';
-  try {
-    const parsed = new URL(`http://${first}`);
-    return parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  } catch {
-    return first.split(':')[0].trim().toLowerCase();
-  }
-}
-
-function isTrustedProxyRequest(req, cfg = {}) {
-  const headers = req?.headers || {};
-  const remoteIp = String(req?.socket?.remoteAddress || req?.remoteAddress || '')
-    .replace(/^::ffff:/i, '')
-    .trim()
-    .toLowerCase();
-  const fromLoopback = !remoteIp || isLoopbackHostname(remoteIp);
-  if (!fromLoopback) return { trusted: false, hasProxyHeader: false, prefix: '', channel: 'external' };
-
-  const hasProxyHeader = Object.keys(headers).some((k) => k.toLowerCase().startsWith('x-agy-proxy-'));
-  if (!hasProxyHeader) return { trusted: false, hasProxyHeader: false, prefix: '', channel: 'external' };
-
-  const proxySecret = String(cfg.proxySecret || '');
-  const providedSecret = String(headers['x-agy-proxy-secret'] || '');
-  const proxyChannel = String(headers['x-agy-proxy-channel'] || '').trim().toLowerCase();
-  const trusted = Boolean(proxySecret) && safeTokenEqual(providedSecret, proxySecret) && CHANNEL_KEYS.includes(proxyChannel);
-  const prefix = trusted && headers['x-agy-proxy-prefix'] === '/pc' ? '/pc' : '';
-  return { trusted, hasProxyHeader: true, prefix, channel: trusted ? proxyChannel : 'external' };
-}
-
 function classifyRequestChannel(req, cfg = {}) {
   const headers = req?.headers || {};
-  const hostHeader = extractHeaderHostname(headers.host);
-  const forwardedHost = extractHeaderHostname(headers['x-forwarded-host']);
-  const remoteIp = String(req?.socket?.remoteAddress || req?.remoteAddress || '')
-    .replace(/^::ffff:/i, '')
-    .trim()
-    .toLowerCase();
+  const hostHeader = String(headers.host || '').split(':')[0].trim().toLowerCase();
+  const forwardedHost = String(headers['x-forwarded-host'] || '').split(',')[0].split(':')[0].trim().toLowerCase();
+  const remoteIp = String(req?.socket?.remoteAddress || req?.remoteAddress || '').replace(/^::ffff:/, '').trim().toLowerCase();
 
-  const fromLoopback = !remoteIp || isLoopbackHostname(remoteIp);
-  const fromTailscale = isTailscaleIp(remoteIp);
-
-  // 1. Cloudflare 隧道流量识别：仅信任来自本机回环的 cloudflared / 受信任本地代理请求
-  if (fromLoopback) {
-    if (cfg.proxySecret) {
-      const proxyCheck = isTrustedProxyRequest(req, cfg);
-      if (proxyCheck.hasProxyHeader) {
-        return proxyCheck.trusted ? proxyCheck.channel : 'external';
-      }
-    }
-    if (
-      headers['cf-ray'] ||
-      headers['cf-connecting-ip'] ||
-      headers['cf-visitor'] ||
-      hostHeader.endsWith('.trycloudflare.com')
-    ) {
-      return 'cloudflare';
-    }
-    if (cfg.tunnelHostname) {
-      try {
-        const th = new URL(cfg.tunnelHostname).hostname.toLowerCase();
-        if (th && hostHeader === th) return 'cloudflare';
-      } catch {}
-    }
+  // 1. Cloudflare 隧道流量识别
+  if (headers['cf-ray'] || headers['cf-connecting-ip'] || headers['cf-visitor'] || hostHeader.endsWith('.trycloudflare.com')) {
+    return 'cloudflare';
+  }
+  if (cfg.tunnelHostname) {
+    try {
+      const th = new URL(cfg.tunnelHostname).hostname.toLowerCase();
+      if (th && hostHeader === th) return 'cloudflare';
+    } catch {}
   }
 
-  // 2. Tailscale 私网流量识别（直连 CGNAT/ULA 网段，或本机回环上的 tailscale serve 反向代理）
-  if (fromTailscale) {
-    return 'tailscale';
-  }
+  // 2. Tailscale 私网流量识别（含 tailscale serve 反向代理头）
   if (
-    fromLoopback &&
-    (hostHeader.endsWith('.ts.net') ||
-      forwardedHost.endsWith('.ts.net') ||
-      Boolean(headers['tailscale-user-login']))
+    hostHeader.endsWith('.ts.net') ||
+    forwardedHost.endsWith('.ts.net') ||
+    Boolean(headers['tailscale-user-login']) ||
+    isTailscaleIp(remoteIp)
   ) {
     return 'tailscale';
   }
 
-  // 3. Bonjour (.local) 域名识别：仅允许回环 / LAN / 链路本地地址
-  if (
-    hostHeader.endsWith('.local') &&
-    (fromLoopback ||
-      isLanIp(remoteIp) ||
-      remoteIp.startsWith('fe80:') ||
-      remoteIp.startsWith('169.254.'))
-  ) {
+  // 3. Bonjour (.local) 域名识别
+  if (hostHeader.endsWith('.local')) {
     return 'bonjour';
   }
 
@@ -189,7 +124,7 @@ function classifyRequestChannel(req, cfg = {}) {
   }
 
   // 5. 本机回环
-  if (fromLoopback) {
+  if (!remoteIp || remoteIp === '127.0.0.1' || remoteIp === '::1' || remoteIp === 'localhost') {
     return 'loopback';
   }
 
@@ -296,46 +231,27 @@ function safeTokenEqual(provided, expected) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-function redactSensitiveText(input) {
-  let out = String(input ?? '');
-  if (!out) return out;
-  out = out.replace(/([?&](?:token|t|switch_ticket|pin_session|confirm)=)([^&#\s"']+)/gi, '$1[REDACTED]');
-  out = out.replace(/(authorization\s*[:=]\s*bearer\s+)([^\s,"';]+)/gi, '$1[REDACTED]');
-  out = out.replace(/((?:x-agy-token|x-agy-confirm|x-agy-pin-session|x-agy-proxy-secret)\s*[:=]\s*)([^\s,"';]+)/gi, '$1[REDACTED]');
-  out = out.replace(/(authorization\s*[:=]\s*)(?!bearer\b)([^\s,"';]+)/gi, '$1[REDACTED]');
-  out = out.replace(/(agy_remote_session=)([^;\s"']+)/gi, '$1[REDACTED]');
-  return out;
-}
-
-function generateConfirmCode() {
-  return crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
-}
-
-function createConfirmToken(secret, { action = '', ttlMs, now = Date.now() } = {}) {
+function createConfirmToken(secret, { action = '', ttlMs, scope = 'action', now = Date.now() } = {}) {
   const key = String(secret || '');
   if (!key) {
     throw new Error('CONFIRM_SECRET_REQUIRED');
   }
-  const cleanAction = typeof action === 'string' ? action.trim() : '';
-  if (!cleanAction) {
-    throw new Error('CONFIRM_ACTION_REQUIRED');
-  }
-  const parsedTtl = Number.isFinite(Number(ttlMs)) ? Math.floor(Number(ttlMs)) : DEFAULT_CONFIRM_TTL_MS;
-  const boundedTtl = Math.max(1000, Math.min(MAX_CONFIRM_TTL_MS, parsedTtl));
+  const isSessionScope = scope === 'session' || String(action || '') === SESSION_CONFIRM_ACTION;
+  const fallbackTtl = isSessionScope ? SESSION_CONFIRM_TTL_MS : DEFAULT_CONFIRM_TTL_MS;
+  const maxTtl = isSessionScope ? MAX_SESSION_CONFIRM_TTL_MS : 5 * 60 * 1000;
+  const parsedTtl = Number.isFinite(Number(ttlMs)) ? Math.floor(Number(ttlMs)) : fallbackTtl;
+  const boundedTtl = Math.max(1000, Math.min(maxTtl, parsedTtl));
   const exp = Math.floor(Number(now)) + boundedTtl;
   const nonce = crypto.randomBytes(8).toString('hex');
-  const payloadObj = { exp, nonce, act: cleanAction };
+  const act = isSessionScope ? SESSION_CONFIRM_ACTION : (typeof action === 'string' ? action : '');
+  const payloadObj = isSessionScope ? { exp, nonce, act, scope: 'session' } : { exp, nonce, act };
   const payloadB64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
   const sig = crypto.createHmac('sha256', key).update(payloadB64).digest('base64url');
   return `${payloadB64}.${sig}`;
 }
 
-function verifyConfirmToken(token, secret, { action = '', now = Date.now(), consumeNonce } = {}) {
+function verifyConfirmToken(token, secret, { action = '', allowSession = false, now = Date.now() } = {}) {
   if (typeof token !== 'string' || typeof secret !== 'string' || !token || !secret) {
-    return false;
-  }
-  const cleanAction = typeof action === 'string' ? action.trim() : '';
-  if (!cleanAction) {
     return false;
   }
   const parts = token.trim().split('.');
@@ -359,14 +275,15 @@ function verifyConfirmToken(token, secret, { action = '', now = Date.now(), cons
   if (Number(now) > Number(payload.exp)) {
     return false;
   }
-  if (typeof payload.nonce !== 'string' || !payload.nonce) {
-    return false;
+  if (
+    allowSession === true &&
+    payload.scope === 'session' &&
+    String(payload.act || '') === SESSION_CONFIRM_ACTION
+  ) {
+    return true;
   }
-  if (typeof payload.act !== 'string' || !payload.act.trim() || payload.act.trim() !== cleanAction) {
+  if (action && payload.act && String(payload.act) !== String(action)) {
     return false;
-  }
-  if (typeof consumeNonce === 'function') {
-    return Boolean(consumeNonce(payload.nonce, Number(payload.exp)));
   }
   return true;
 }
@@ -401,9 +318,8 @@ module.exports = {
   PERMISSION_LEVELS,
   PERMISSION_RANK,
   DEFAULT_CONFIRM_TTL_MS,
-  MAX_CONFIRM_TTL_MS,
-  DEFAULT_SESSION_TTL_DAYS,
-  DEFAULT_SESSION_TTL_MS,
+  SESSION_CONFIRM_ACTION,
+  SESSION_CONFIRM_TTL_MS,
   DEFAULT_CHANNELS,
   DEFAULT_REMOTE_DISPLAY_CONFIG,
   normalizePermissionLevel,
@@ -412,9 +328,6 @@ module.exports = {
   normalizeChannelConfig,
   isTailscaleIp,
   isLanIp,
-  isLoopbackHostname,
-  extractHeaderHostname,
-  isTrustedProxyRequest,
   classifyRequestChannel,
   isChannelAllowed,
   extractCloudflareTunnelToken,
@@ -422,9 +335,7 @@ module.exports = {
   validateCloudflareTunnelToken,
   validateTunnelHostname,
   generatePairingToken,
-  generateConfirmCode,
   safeTokenEqual,
-  redactSensitiveText,
   createConfirmToken,
   verifyConfirmToken,
   parseTailscaleServeHttpsUrl

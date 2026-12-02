@@ -56,16 +56,6 @@
       "description": { "zh-CN": "仅写保存且哈希存储，不回显明文；留空保持已保存 PIN 不变", "en": "Write-only and stored hashed (never echoed); leave blank to keep existing PIN" }
     },
     {
-      "key": "sessionTtlDays",
-      "type": "number",
-      "default": 7,
-      "min": 1,
-      "max": 90,
-      "group": { "zh-CN": "安全与控制权限", "en": "Security & Permissions" },
-      "label": { "zh-CN": "设备会话有效期（天）", "en": "Device Session TTL (Days)" },
-      "description": { "zh-CN": "扫码配对后签发的按设备会话令牌有效期（1–90 天，默认 7 天）", "en": "Expiration period in days for per-device session tokens issued after pairing (1–90, default 7)" }
-    },
-    {
       "key": "orchestratorCarbonThinking",
       "type": "enum",
       "default": "high",

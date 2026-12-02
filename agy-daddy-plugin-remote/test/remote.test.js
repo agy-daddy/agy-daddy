@@ -360,17 +360,8 @@ test('插件契约：isolated 世界、统一 Popover 包壳与自带样式、�
     assert.equal(/\.local:\d+/.test(cfLandingUnauth.text), false, 'Unauthenticated landing must not leak .local host');
     for (const re of forbidden) assert.equal(re.test(cfLandingUnauth.text), false, `Landing HTML violated theme gate: ${re}`);
 
-    const cfLandingRedir = await httpRequest(`${st.url}/?t=${kicked.token}`, {
+    const cfLandingAuth = await httpRequest(`${st.url}/?t=${kicked.token}`, {
       headers: { 'cf-ray': 'cf-landing-auth', Host: 'ag.example.com' }
-    });
-    assert.equal(cfLandingRedir.status, 302);
-    assert.equal(cfLandingRedir.headers.location, '/');
-    const cfLandingAuth = await httpRequest(`${st.url}${cfLandingRedir.headers.location}`, {
-      headers: {
-        'cf-ray': 'cf-landing-auth',
-        Host: 'ag.example.com',
-        Cookie: String(cfLandingRedir.headers['set-cookie']?.[0] || '').split(';')[0]
-      }
     });
     assert.equal(cfLandingAuth.status, 200);
     assert.match(cfLandingAuth.text, /id="agy-tunnel-landing"/);
@@ -395,17 +386,8 @@ test('插件契约：isolated 世界、统一 Popover 包壳与自带样式、�
     assert.equal(gifProbe.headers['access-control-allow-origin'], '*');
     assert.equal(gifProbe.headers['cross-origin-resource-policy'], 'cross-origin');
 
-    const cfEnterRedir = await httpRequest(`${st.url}/?t=${kicked.token}&enter=1`, {
+    const cfEnterConsole = await httpRequest(`${st.url}/?t=${kicked.token}&enter=1`, {
       headers: { 'cf-ray': 'cf-landing-enter', Host: 'ag.example.com' }
-    });
-    assert.equal(cfEnterRedir.status, 302);
-    assert.equal(cfEnterRedir.headers.location, '/?enter=1');
-    const cfEnterConsole = await httpRequest(`${st.url}${cfEnterRedir.headers.location}`, {
-      headers: {
-        'cf-ray': 'cf-landing-enter',
-        Host: 'ag.example.com',
-        Cookie: String(cfEnterRedir.headers['set-cookie']?.[0] || '').split(';')[0]
-      }
     });
     assert.equal(cfEnterConsole.status, 200);
     assert.match(cfEnterConsole.text, /id="agy-remote-context-drawer"/);
@@ -439,21 +421,11 @@ test('插件契约：isolated 世界、统一 Popover 包壳与自带样式、�
     assert.equal(cfEntryLocal.probeUrl, 'https://ag.example.com/api/ping');
     assert.ok(cfEntryLocal.enterUrl.startsWith('https://ag.example.com/?t='));
 
-    const explicitEntryRedir = await httpRequest(`${st.url}/entry?t=${kicked.token}`);
-    assert.equal(explicitEntryRedir.status, 302);
-    assert.equal(explicitEntryRedir.headers.location, '/entry');
-    const explicitEntry = await httpRequest(`${st.url}${explicitEntryRedir.headers.location}`, {
-      headers: { Cookie: String(explicitEntryRedir.headers['set-cookie']?.[0] || '').split(';')[0] }
-    });
+    const explicitEntry = await httpRequest(`${st.url}/entry?t=${kicked.token}`);
     assert.equal(explicitEntry.status, 200);
     assert.match(explicitEntry.text, /id="agy-tunnel-landing"/);
 
-    const directLoopbackRedir = await httpRequest(`${st.url}/?t=${kicked.token}`);
-    assert.equal(directLoopbackRedir.status, 302);
-    assert.equal(directLoopbackRedir.headers.location, '/');
-    const directLoopbackHome = await httpRequest(`${st.url}${directLoopbackRedir.headers.location}`, {
-      headers: { Cookie: String(directLoopbackRedir.headers['set-cookie']?.[0] || '').split(';')[0] }
-    });
+    const directLoopbackHome = await httpRequest(`${st.url}/?t=${kicked.token}`);
     assert.equal(directLoopbackHome.status, 200);
     assert.match(directLoopbackHome.text, /id="agy-remote-context-drawer"/);
     assert.equal(/id="agy-tunnel-landing"/.test(directLoopbackHome.text), false);

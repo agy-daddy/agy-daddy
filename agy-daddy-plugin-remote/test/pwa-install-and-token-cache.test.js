@@ -441,41 +441,27 @@ test('pwa-server serves tokenized manifest start_url and manifest link for Add-t
     assert.equal(wrongRes.status, 200);
     assert.equal(JSON.parse(wrongRes.text).start_url, '/?enter=1');
 
-    // 3. Valid token /manifest.webmanifest?t=<token> still keeps static start_url without leaking pairing token
+    // 3. Valid token /manifest.webmanifest?t=<token> embeds start_url with token & private no-store
     const authManifestRes = await httpRequest(`${baseUrl}/manifest.webmanifest?t=${secretToken}`, {
       headers: { 'cf-ray': 'test-cf-ray', Host: 'remote.example.com' }
     });
     assert.equal(authManifestRes.status, 200);
-    assert.equal(JSON.parse(authManifestRes.text).start_url, '/?enter=1');
+    assert.equal(authManifestRes.headers['cache-control'], 'private, no-store');
+    assert.equal(JSON.parse(authManifestRes.text).start_url, `/?t=${secretToken}&enter=1`);
 
-    // 4. Console entry /?t=<token>&enter=1 exchanges URL token for HttpOnly session cookie and 302 redirects stripping t
-    const consoleRedir = await httpRequest(`${baseUrl}/?t=${secretToken}&enter=1`, {
+    // 4. Console entry /?t=<token>&enter=1 injects tokenized manifest link in initial HTML
+    const consoleRes = await httpRequest(`${baseUrl}/?t=${secretToken}&enter=1`, {
       headers: { 'cf-ray': 'test-cf-ray', Host: 'remote.example.com' }
-    });
-    assert.equal(consoleRedir.status, 302);
-    assert.equal(consoleRedir.headers.location, '/?enter=1');
-    const consoleCookie = String(consoleRedir.headers['set-cookie']?.[0] || '');
-    assert.match(consoleCookie, /agy_remote_session=ags_/);
-    assert.match(consoleCookie, /HttpOnly/i);
-    const consoleRes = await httpRequest(`${baseUrl}${consoleRedir.headers.location}`, {
-      headers: { 'cf-ray': 'test-cf-ray', Host: 'remote.example.com', Cookie: consoleCookie.split(';')[0] }
     });
     assert.equal(consoleRes.status, 200);
-    assert.equal(consoleRes.text.includes(secretToken), false);
+    assert.match(consoleRes.text, new RegExp(`<link\\s+rel="manifest"\\s+href="/manifest\\.webmanifest\\?t=${secretToken}"`));
 
-    // 5. Landing entry /?t=<token> exchanges URL token for HttpOnly session cookie and 302 redirects stripping t
-    const landingRedir = await httpRequest(`${baseUrl}/?t=${secretToken}`, {
+    // 5. Landing entry /?t=<token> injects tokenized manifest link in landing HTML
+    const landingRes = await httpRequest(`${baseUrl}/?t=${secretToken}`, {
       headers: { 'cf-ray': 'test-cf-ray', Host: 'remote.example.com' }
     });
-    assert.equal(landingRedir.status, 302);
-    assert.equal(landingRedir.headers.location, '/');
-    const landingCookie = String(landingRedir.headers['set-cookie']?.[0] || '');
-    assert.match(landingCookie, /agy_remote_session=ags_/);
-    const landingRes = await httpRequest(`${baseUrl}${landingRedir.headers.location}`, {
-      headers: { 'cf-ray': 'test-cf-ray', Host: 'remote.example.com', Cookie: landingCookie.split(';')[0] }
-    });
     assert.equal(landingRes.status, 200);
-    assert.equal(landingRes.text.includes(secretToken), false);
+    assert.match(landingRes.text, new RegExp(`<link\\s+rel="manifest"\\s+href="/manifest\\.webmanifest\\?t=${secretToken}"`));
   } finally {
     await server.stop();
   }

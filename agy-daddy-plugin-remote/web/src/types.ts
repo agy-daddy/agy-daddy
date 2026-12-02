@@ -1027,10 +1027,7 @@ export interface PtySessionInfo {
 export interface ConfirmPromptState {
   title: string;
   hint: string;
-  action?: string;
-  confirmId?: string;
-  expiresAt?: number;
-  resolve: (credential: string) => void;
+  resolve: (confirmed: boolean) => void;
 }
 
 export type BackgroundTaskKind = 'pty' | 'session' | 'command';

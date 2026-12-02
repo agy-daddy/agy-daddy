@@ -199,7 +199,7 @@ test('remote workspace-browser & remote-provisioner: browse guards, injection bl
   assert.equal(etcRes.status, 403);
   assert.equal(etcRes.json.error, 'FORBIDDEN_SYSTEM_ROOT');
 
-  // POST mkdir requires X-Agy-Confirm on Cloudflare (403 must NOT include confirmToken)
+  // POST mkdir requires X-Agy-Confirm on Cloudflare
   const mkChallenge = await httpRequest(`${base}/api/v1/workspace/mkdir`, {
     method: 'POST',
     headers: cfAuth,
@@ -207,14 +207,10 @@ test('remote workspace-browser & remote-provisioner: browse guards, injection bl
   });
   assert.equal(mkChallenge.status, 403);
   assert.equal(mkChallenge.json.error, 'CONFIRMATION_REQUIRED');
-  assert.equal(mkChallenge.json.confirmToken, undefined);
-  assert.equal(mkChallenge.json.sessionConfirmToken, undefined);
-  const mkPending = server.listPendingConfirmations().find((c) => c.id === mkChallenge.json.confirmId);
-  assert.match(mkPending?.code || '', /^\d{6}$/);
 
   const mkOk = await httpRequest(`${base}/api/v1/workspace/mkdir`, {
     method: 'POST',
-    headers: { ...cfAuth, 'X-Agy-Confirm': mkPending.code },
+    headers: { ...cfAuth, 'X-Agy-Confirm': mkChallenge.json.confirmToken },
     body: { parentDir: workspaceRoot, name: 'sub-proj' }
   });
   assert.equal(mkOk.status, 200);
@@ -235,19 +231,10 @@ test('remote workspace-browser & remote-provisioner: browse guards, injection bl
   });
   assert.equal(jobChallenge.status, 403);
   assert.equal(jobChallenge.json.error, 'CONFIRMATION_REQUIRED');
-  assert.equal(jobChallenge.json.confirmToken, undefined);
-  const jobDec = server.decidePendingConfirmation(jobChallenge.json.confirmId, 'approve');
-  assert.equal(jobDec.ok, true);
-  const jobStatusRes = await httpRequest(`${base}/api/v1/confirm/status?id=${encodeURIComponent(jobChallenge.json.confirmId)}`, {
-    headers: cfAuth
-  });
-  assert.equal(jobStatusRes.status, 200);
-  assert.equal(jobStatusRes.json.status, 'approved');
-  assert.ok(jobStatusRes.json.confirmToken);
 
   const jobStart = await httpRequest(`${base}/api/v1/projects/remote-jobs`, {
     method: 'POST',
-    headers: { ...cfAuth, 'X-Agy-Confirm': jobStatusRes.json.confirmToken },
+    headers: { ...cfAuth, 'X-Agy-Confirm': jobChallenge.json.confirmToken },
     body: {
       provider: 'github',
       mode: 'gh_clone',

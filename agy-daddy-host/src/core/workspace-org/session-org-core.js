@@ -389,11 +389,16 @@ function sanitizePersistedOrg(raw) {
     base.groupOrder = sanitizeZoneOrder(raw.groupOrder);
   }
 
+  const pinnedProjectSet = new Set(base.pins.projects);
   if (isPlainObject(raw.projectOrder)) {
     for (const [k, v] of Object.entries(raw.projectOrder)) {
       const ck = String(k || '').trim();
       if (ck && isPlainObject(v)) {
-        base.projectOrder[ck] = sanitizeZoneOrder(v);
+        const sanitized = sanitizeZoneOrder(v);
+        base.projectOrder[ck] = {
+          pinned: sanitized.pinned.filter((pid) => pinnedProjectSet.has(pid)),
+          normal: sanitized.normal.filter((pid) => !pinnedProjectSet.has(pid))
+        };
       }
     }
   }
@@ -1453,15 +1458,17 @@ function createSessionOrgCore(options = {}) {
               grp.projectIds.push(existingCli.id);
             }
           }
-          if (prevGid !== nextGid && isPlainObject(org.projectOrder)) {
-            const prevKey = prevGid || '__ungrouped__';
-            const prevBucket = org.projectOrder[prevKey];
-            if (prevBucket && isPlainObject(prevBucket)) {
-              if (Array.isArray(prevBucket.pinned)) {
-                prevBucket.pinned = removeFromOrderArray(prevBucket.pinned, existingCli.id);
-              }
-              if (Array.isArray(prevBucket.normal)) {
-                prevBucket.normal = removeFromOrderArray(prevBucket.normal, existingCli.id);
+          if (isPlainObject(org.projectOrder)) {
+            if (prevGid !== nextGid) {
+              const prevKey = prevGid || '__ungrouped__';
+              const prevBucket = org.projectOrder[prevKey];
+              if (prevBucket && isPlainObject(prevBucket)) {
+                if (Array.isArray(prevBucket.pinned)) {
+                  prevBucket.pinned = removeFromOrderArray(prevBucket.pinned, existingCli.id);
+                }
+                if (Array.isArray(prevBucket.normal)) {
+                  prevBucket.normal = removeFromOrderArray(prevBucket.normal, existingCli.id);
+                }
               }
             }
             const nextKey = nextGid || '__ungrouped__';
@@ -1469,13 +1476,18 @@ function createSessionOrgCore(options = {}) {
             if (nextBucket && isPlainObject(nextBucket)) {
               if (!Array.isArray(nextBucket.pinned)) nextBucket.pinned = [];
               if (!Array.isArray(nextBucket.normal)) nextBucket.normal = [];
-              nextBucket.pinned = removeFromOrderArray(nextBucket.pinned, existingCli.id);
-              nextBucket.normal = removeFromOrderArray(nextBucket.normal, existingCli.id);
               const isPinned = Array.isArray(org.pins?.projects) && org.pins.projects.includes(existingCli.id);
               if (isPinned) {
-                nextBucket.pinned.push(existingCli.id);
-              } else {
-                nextBucket.normal.unshift(existingCli.id);
+                nextBucket.normal = removeFromOrderArray(nextBucket.normal, existingCli.id);
+                if (!nextBucket.pinned.includes(existingCli.id)) {
+                  nextBucket.pinned.push(existingCli.id);
+                }
+              } else if (prevGid !== nextGid) {
+                nextBucket.pinned = removeFromOrderArray(nextBucket.pinned, existingCli.id);
+                nextBucket.normal = [
+                  existingCli.id,
+                  ...removeFromOrderArray(nextBucket.normal, existingCli.id)
+                ];
               }
             }
           }

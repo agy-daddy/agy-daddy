@@ -815,10 +815,10 @@ test('materializeProjectInOrg promotion applies submitted name, icon, groupId, g
       source: 'cli-trusted'
     }).ok, true);
 
-    // Promote via materializeProjectInOrg inside mutateOrgAtomically (mirrors Web workspace-meta-store.createProject)
+    // Promote via materializeProjectInOrg inside mutateOrgAtomically (mirrors Web/Remote createProject with existing custom normal order)
     const promoted = core.mutateOrgAtomically((org) => {
       org.projectOrder[origGrp.id] = { pinned: ['ws:cli-promote:1001'], normal: [] };
-      org.projectOrder[targetGrp.id] = { pinned: [], normal: [] };
+      org.projectOrder[targetGrp.id] = { pinned: [], normal: ['p-alpha', 'p-beta'] };
       const p = core.materializeProjectInOrg(org, {
         id: 'proj_web_new_1',
         name: 'Web Chosen Name',
@@ -828,6 +828,8 @@ test('materializeProjectInOrg promotion applies submitted name, icon, groupId, g
         source: 'local',
         syncedFromApp: false
       });
+      // Simulate an unsafe caller appending promoted ID into normal without checking pins
+      org.projectOrder[targetGrp.id].normal.unshift(p.id);
       return { buildResult: () => p };
     });
 
@@ -847,6 +849,14 @@ test('materializeProjectInOrg promotion applies submitted name, icon, groupId, g
     assert.equal(saved.groups.find((g) => g.id === targetGrp.id).projectIds.includes(savedProj.id), true);
     assert.equal(saved.projectOrder[origGrp.id].pinned.includes(savedProj.id), false);
     assert.equal(saved.projectOrder[targetGrp.id].pinned.includes(savedProj.id), true);
+    assert.deepEqual(saved.projectOrder[targetGrp.id].normal, ['p-alpha', 'p-beta']);
+    const replayRes = core.reorderOrg({
+      targetType: 'project',
+      containerId: targetGrp.id,
+      zone: 'normal',
+      orderedIds: saved.projectOrder[targetGrp.id].normal
+    });
+    assert.equal(replayRes.ok, true);
 
     // Also test promoting a grouped CLI project explicitly with groupId: null (ungrouped)
     assert.equal(core.mutateProject({

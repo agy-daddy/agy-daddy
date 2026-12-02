@@ -302,6 +302,7 @@ class MobileRemoteServer {
     this.sseBroker = options.sseBroker || null;
     this.ptyManager = options.ptyManager || null;
     this.taskManager = options.taskManager || null;
+    this.sideChatService = options.sideChatService || null;
     this.webPush = options.webPush || null;
     this.getNotificationConfig = typeof options.getNotificationConfig === 'function'
       ? options.getNotificationConfig
@@ -1534,6 +1535,34 @@ class MobileRemoteServer {
       return;
     }
 
+    if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/rename$/))) {
+      if (!this._requirePermission(res, 'L1')) return;
+      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (typeof h.renameSession !== 'function') {
+        sendJson(res, 503, { ok: false, error: 'RENAME_SESSION_UNAVAILABLE' });
+        return;
+      }
+      const id = decodeURIComponent(match[1]);
+      const body = await readJsonBody(req);
+      const result = await h.renameSession(id, body);
+      sendResult(res, result);
+      return;
+    }
+
+    if (method === 'PUT' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/read$/))) {
+      if (!this._requirePermission(res, 'L1')) return;
+      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (typeof h.markSessionRead !== 'function') {
+        sendJson(res, 503, { ok: false, error: 'SESSION_ORG_UNAVAILABLE' });
+        return;
+      }
+      const id = decodeURIComponent(match[1]);
+      const body = await readJsonBody(req);
+      const result = await h.markSessionRead(id, body);
+      sendResult(res, result);
+      return;
+    }
+
     if (method === 'DELETE' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)$/))) {
       if (!this._requirePermission(res, 'L2')) return;
       if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
@@ -1866,6 +1895,30 @@ class MobileRemoteServer {
       }
       const body = await readJsonBody(req);
       const result = await h.optimizePrompt(body.text || '', body);
+      sendResult(res, result);
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/v1/side-chat/completions') {
+      if (!this._requirePermission(res, 'L1')) return;
+      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!this.sideChatService || typeof this.sideChatService.handleCompletionStream !== 'function') {
+        sendJson(res, 503, { ok: false, error: 'SIDE_CHAT_UNAVAILABLE' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      await this.sideChatService.handleCompletionStream(req, res, body);
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/v1/side-chat/cancel') {
+      if (!this._requirePermission(res, 'L1')) return;
+      if (!this.sideChatService || typeof this.sideChatService.cancel !== 'function') {
+        sendJson(res, 503, { ok: false, error: 'SIDE_CHAT_UNAVAILABLE' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const result = this.sideChatService.cancel(body.requestId);
       sendResult(res, result);
       return;
     }

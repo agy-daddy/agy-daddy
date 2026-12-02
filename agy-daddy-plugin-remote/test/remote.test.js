@@ -670,3 +670,87 @@ test('remote.browse-allowed-root: schema declares browse on allowedRoots and com
     await harness.cleanup();
   }
 });
+
+test('Remote popover layout: single channel badge, token-free host preview, runtime metadata, and edge states', async () => {
+  const { REMOTE_PANEL_CSS } = require('../src/renderer');
+  const forbidden = [/#10b981/i, /#34d399/i, /#059669/i, /#38bdf8/i, /#7dd3fc/i, /#0369a1/i, /#0c4a6e/i, /#fb923c/i, /#c2410c/i];
+  assert.match(REMOTE_PANEL_CSS, /@container \(max-width: 339px\)/);
+  assert.match(REMOTE_PANEL_CSS, /\.ag-qr-placeholder/);
+  for (const re of forbidden) assert.equal(re.test(REMOTE_PANEL_CSS), false, `CSS violated theme gate: ${re}`);
+
+  const harness = createMockHostHarness();
+  try {
+    const { port: bridgePort } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort, hostToken: harness.bridge.hostToken });
+
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+    const shadow = harness.mockDoc.getElementById('agy-daddy-host').shadowRoot;
+    const bodyEl = shadow.querySelector('[data-agy-slot="popover:agy-daddy.remote:remote-panel"]');
+
+    // 1. Single authoritative channel badge, token-free host preview, runtime metadata
+    assert.equal(bodyEl.querySelectorAll('[data-remote-primary-channel]').length, 1);
+    assert.equal(bodyEl.querySelector('[data-remote-primary-channel]')?.getAttribute('data-remote-entry-channel'), 'loopback');
+    assert.ok(bodyEl.querySelector('[data-remote-control-card="true"]'));
+    assert.equal(bodyEl.querySelector('[data-remote-service-state="running"]')?.textContent.startsWith('监听 :'), true);
+    assert.equal(bodyEl.querySelector('[data-remote-devices-count]')?.textContent, '已连 0 台');
+    const hostPreview = bodyEl.querySelector('[data-remote-host-preview="true"]');
+    assert.ok(hostPreview);
+    assert.match(hostPreview.textContent, /^127\.0\.0\.1:\d+$/);
+    assert.equal(hostPreview.textContent.includes('?t='), false);
+    assert.equal(bodyEl.querySelector('[data-remote-url-input="true"]'), null);
+
+    // 2. Device connection updates devicesCount in metadata row
+    const remoteSvc = harness.bus.getServiceProxy('remote');
+    const st = await remoteSvc.getStatus();
+    const token = await remoteSvc.getPairingToken();
+    const snap = await httpRequest(`${st.url}/api/snapshot`, {
+      headers: { Authorization: `Bearer ${token}`, 'X-AG-Client-Id': 'ui-tab-1', 'X-AG-Device-Hint': 'iphone-ui' }
+    });
+    assert.equal(snap.status, 200);
+    // Open popover triggers onToggle(true) -> refreshStatus(true) which pulls fresh /status including devicesCount
+    shadow.querySelector('[data-unit-id="remote"]').click();
+    assert.ok(await waitUntil(() => bodyEl.querySelector('[data-remote-devices-count]')?.textContent === '已连 1 台'));
+
+    // 3. Long tunnel hostname strips token in host preview & invalid tunnelToken triggers danger callout
+    const longOrigin = 'https://very-long-remote-workspace-gateway-subdomain.example.com';
+    const namedPayload = Buffer.from(JSON.stringify({ a: 'acc_long', t: 'tun_long', s: 'sec_long' })).toString('base64');
+    await harness.updatePluginSettings('agy-daddy.remote', {
+      cloudflare: true,
+      tunnelMode: 'named',
+      tunnelToken: namedPayload,
+      tunnelHostname: longOrigin
+    });
+    assert.ok(await waitUntil(() => bodyEl.querySelector('[data-remote-primary-channel]')?.getAttribute('data-remote-primary-channel') === 'cloudflare'));
+    const longHostPreview = bodyEl.querySelector('[data-remote-host-preview="true"]');
+    assert.equal(longHostPreview?.textContent, 'very-long-remote-workspace-gateway-subdomain.example.com');
+    assert.equal(longHostPreview?.textContent.includes(token), false);
+
+    // Invalid named tunnel token sets tunnelConfigError and renders danger callout in panel
+    await harness.updatePluginSettings('agy-daddy.remote', {
+      cloudflare: true,
+      tunnelMode: 'named',
+      tunnelToken: 'not-a-valid-token',
+      tunnelHostname: longOrigin
+    });
+    assert.ok(await waitUntil(() => bodyEl.querySelector('[data-remote-callout="tunnel-error"]')?.getAttribute('data-tone') === 'danger'));
+
+    // 4. Offline / empty QR state renders empty placeholder & disables entry action buttons
+    await harness.updatePluginSettings('agy-daddy.remote', {
+      loopback: false,
+      lan: false,
+      tailscale: false,
+      bonjour: false,
+      cloudflare: false
+    });
+    assert.ok(await waitUntil(() => bodyEl.querySelector('[data-remote-qr-state="empty"]') !== null));
+    assert.equal(bodyEl.querySelector('[data-remote-primary-channel]')?.getAttribute('data-remote-primary-channel'), 'offline');
+    // Note: HTTP server keeps bound to 127.0.0.1:port while channels.loopback=false disables access; entry URL is empty so action buttons are disabled
+    assert.equal(bodyEl.querySelector('[data-remote-entry-open="true"]')?.disabled, true);
+    assert.equal(bodyEl.querySelector('[data-remote-copy-url="true"]')?.disabled, true);
+
+    await harness.unloadPlugin('agy-daddy.remote');
+    harness.assertCleanDispose('agy-daddy.remote');
+  } finally {
+    await harness.cleanup();
+  }
+});

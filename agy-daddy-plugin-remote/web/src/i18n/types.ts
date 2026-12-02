@@ -299,6 +299,7 @@ export interface I18nMessages {
   'chat.steerNow': string;
   'chat.retry': string;
   'chat.edit': string;
+  'chat.sendToSideChat': string;
   'chat.withdraw': string;
 
   'step.awaitingConfirm': string;
@@ -394,6 +395,14 @@ export interface I18nMessages {
   'left.restoreSession': string;
   'left.archiveSession': string;
   'left.deleteSession': string;
+  'left.renameSession': string;
+  'left.markUnread': string;
+  'left.markRead': string;
+  'left.copySessionTitle': string;
+  'left.copySessionId': string;
+  'left.copyProjectName': string;
+  'left.copiedToast': string;
+  'left.archivedSessionsSection': string;
   'left.projectEmpty': string;
   'left.unassigned': string;
   'left.stepsCount': string;
@@ -572,6 +581,20 @@ export interface I18nMessages {
   'right.tabGit': string;
   'right.tabArtifacts': string;
   'right.tabPty': string;
+  'right.tabSideChat': string;
+  'sideChat.isolationBadge': string;
+  'sideChat.contextNone': string;
+  'sideChat.contextSummary': string;
+  'sideChat.modelAuto': string;
+  'sideChat.empty': string;
+  'sideChat.placeholder': string;
+  'sideChat.send': string;
+  'sideChat.stop': string;
+  'sideChat.clear': string;
+  'sideChat.clearConfirm': string;
+  'sideChat.insertToComposer': string;
+  'sideChat.inserted': string;
+  'sideChat.readOnlyHint': string;
   'right.loadFailed': string;
   'right.loadingModule': string;
   'right.sandboxLocked': string;

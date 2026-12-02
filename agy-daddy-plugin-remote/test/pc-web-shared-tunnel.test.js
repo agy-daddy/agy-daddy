@@ -610,8 +610,18 @@ test('Remote popover: mobile & PC Web independent channel switcher updates QR, U
 
     // Initially only loopback is available -> no mobile channel switcher bar yet, mobile QR & open button present
     assert.ok(await waitUntil(() => bodyEl.querySelector('[data-remote-mobile-qr="true"]')?.innerHTML.includes('<svg')));
+    assert.equal(bodyEl.querySelector('[data-remote-pin-badge]')?.getAttribute('data-remote-pin-badge'), 'disabled');
     assert.equal(bodyEl.querySelector('[data-remote-mobile-channel-switch="true"]'), null);
     assert.ok(bodyEl.querySelector('[data-remote-mobile-open="true"]'));
+
+    // Enable PIN -> remote panel badge updates to enabled and getSharedAuthBundle exposes pinConfig
+    await harness.updatePluginSettings('agy-daddy.remote', { pinEnabled: true, accessPin: '4321' });
+    assert.ok(await waitUntil(() => bodyEl.querySelector('[data-remote-pin-badge]')?.getAttribute('data-remote-pin-badge') === 'enabled'));
+    const pinBundle = await remoteSvc.getSharedAuthBundle();
+    assert.equal(pinBundle.pinConfig?.enabled, true);
+    assert.ok(pinBundle.pinConfig?.pinHash && pinBundle.pinConfig?.pinSalt);
+    await harness.updatePluginSettings('agy-daddy.remote', { pinEnabled: false });
+    assert.ok(await waitUntil(() => bodyEl.querySelector('[data-remote-pin-badge]')?.getAttribute('data-remote-pin-badge') === 'disabled'));
 
     // Enable bonjour + cloudflare (Named Tunnel) so Mobile has cloudflare + bonjour + loopback
     const validNamedPayload = Buffer.from(JSON.stringify({ a: 'acc_sw', t: 'tun_sw', s: 'sec_sw' })).toString('base64');

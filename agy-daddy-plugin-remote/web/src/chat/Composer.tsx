@@ -54,6 +54,7 @@ export interface ComposerProps {
   permissionInfo?: PermissionInfo | null;
   running: boolean;
   voiceSupported: boolean;
+  activeSessionId?: string;
   queue?: QueuedMessage[];
   telemetry?: TelemetryPanels;
   composerSettings?: ComposerSettingsDto;
@@ -77,7 +78,11 @@ export interface ComposerProps {
   onSend: (overrideDispatch?: DispatchMode) => void;
   onCancel: () => void;
   onOptimize: () => Promise<string | null | void>;
-  onRemoveQueueItem?: (id: string) => void;
+  onSteerQueueItem?: (id: string) => Promise<void> | void;
+  onEditQueueItem?: (id: string) => void;
+  onRetryQueueItem?: (id: string) => Promise<void> | void;
+  onSendQueueToSideChat?: (id: string) => Promise<void> | void;
+  onRemoveQueueItem?: (id: string) => Promise<void> | void;
 }
 
 const PERM_LEVEL_KEYS: PermissionLevel[] = ['L0', 'L1', 'L2'];
@@ -215,6 +220,8 @@ export function Composer(props: ComposerProps) {
     permissionInfo,
     running,
     voiceSupported,
+    activeSessionId,
+    queue,
     telemetry,
     composerSettings,
     quickPrompts,
@@ -229,10 +236,14 @@ export function Composer(props: ComposerProps) {
     onOpenTelemetry,
     onCompact: _onCompact,
     onChatModeChange,
-    onDispatchModeChange,
     onSend,
     onCancel,
-    onOptimize
+    onOptimize,
+    onSteerQueueItem,
+    onEditQueueItem,
+    onRetryQueueItem,
+    onSendQueueToSideChat,
+    onRemoveQueueItem
   } = props;
 
   const { locale, t } = useI18n();
@@ -241,6 +252,7 @@ export function Composer(props: ComposerProps) {
   const [localModelPickerOpen, setLocalModelPickerOpen] = useState(false);
   const [optimizing, setOptimizing] = useState(false);
   const [preOptimizeText, setPreOptimizeText] = useState<string | null>(null);
+  const [busyQueueIds, setBusyQueueIds] = useState<Record<string, boolean>>({});
   const [pendingHighRisk, setPendingHighRisk] = useState<{
     labels: string[];
     overrideDispatch?: DispatchMode;
@@ -255,6 +267,32 @@ export function Composer(props: ComposerProps) {
   const quickBarRef = useRef<HTMLDivElement | null>(null);
 
   const isReadOnly = permissionLevel === 'L0';
+  const sessionQueue = useMemo(() => {
+    if (!Array.isArray(queue) || queue.length === 0) return [];
+    if (!activeSessionId) return queue;
+    return queue.filter((q) => {
+      const sid = q.sessionId || q.cascadeId || '';
+      return !sid || sid === activeSessionId;
+    });
+  }, [queue, activeSessionId]);
+
+  const runQueueAction = async (
+    id: string,
+    fn?: (itemId: string) => Promise<void> | void
+  ) => {
+    if (!fn) return;
+    setBusyQueueIds((prev) => ({ ...prev, [id]: true }));
+    try {
+      await fn(id);
+    } finally {
+      setBusyQueueIds((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+    }
+  };
+
   const safePresets = useMemo(() => sanitizePresets(presets), [presets]);
   const catalog = useMemo(
     () => normalizeModelCatalog(models, backendModelGroups, modelTree),
@@ -645,6 +683,114 @@ export function Composer(props: ComposerProps) {
         </div>
       )}
 
+      {sessionQueue.length > 0 && (
+        <section
+          className={styles.queueTray}
+          data-testid="chat-queue-list"
+          aria-label={t('chat.queueRegion')}
+        >
+          {sessionQueue.map((q) => {
+            const isBusy = Boolean(busyQueueIds[q.id]) || q.status === 'sending';
+            const isFailed = q.status === 'failed';
+            return (
+              <article
+                key={q.id}
+                className={`${styles.queuedCard} ${isFailed ? styles.queuedCardFailed : ''}`}
+                data-testid={`queued-msg-${q.id}`}
+                data-status={q.status}
+              >
+                <div className={styles.queuedTop}>
+                  <span
+                    className={`${styles.queuedBadge} ${
+                      isFailed
+                        ? styles.queuedBadgeFailed
+                        : q.status === 'sending'
+                          ? styles.queuedBadgeSending
+                          : styles.queuedBadgeWaiting
+                    }`}
+                  >
+                    {isFailed
+                      ? t('chat.queueFailed')
+                      : q.status === 'sending'
+                        ? t('chat.sending')
+                        : t('chat.queueQueued')}
+                  </span>
+                  {q.mode === 'plan' && <span className={styles.queuedModeTag}>Plan</span>}
+                  {q.images && q.images.length > 0 && (
+                    <span className={styles.queuedModeTag}>
+                      {t('chat.imagesCount', { count: q.images.length })}
+                    </span>
+                  )}
+                  {q.text && (
+                    <span className={styles.queuedText} title={q.text}>
+                      {q.text}
+                    </span>
+                  )}
+                </div>
+                {isFailed && q.error && <div className={styles.queuedError}>{q.error}</div>}
+                <div className={styles.queuedActions}>
+                  {q.status === 'queued' && onSteerQueueItem && (
+                    <button
+                      type="button"
+                      className={`${styles.queueBtn} ${styles.queueBtnPrimary}`}
+                      disabled={isReadOnly || isBusy}
+                      onClick={() => void runQueueAction(q.id, onSteerQueueItem)}
+                      data-testid={`queue-steer-${q.id}`}
+                    >
+                      {t('chat.steerNow')}
+                    </button>
+                  )}
+                  {isFailed && onRetryQueueItem && (
+                    <button
+                      type="button"
+                      className={`${styles.queueBtn} ${styles.queueBtnPrimary}`}
+                      disabled={isReadOnly || isBusy}
+                      onClick={() => void runQueueAction(q.id, onRetryQueueItem)}
+                      data-testid={`queue-retry-${q.id}`}
+                    >
+                      {t('chat.retry')}
+                    </button>
+                  )}
+                  {q.status !== 'sending' && onSendQueueToSideChat && q.text?.trim() && (
+                    <button
+                      type="button"
+                      className={styles.queueBtn}
+                      disabled={isReadOnly || isBusy}
+                      onClick={() => void runQueueAction(q.id, onSendQueueToSideChat)}
+                      data-testid={`queue-sidechat-${q.id}`}
+                    >
+                      {t('chat.sendToSideChat')}
+                    </button>
+                  )}
+                  {q.status !== 'sending' && onEditQueueItem && (
+                    <button
+                      type="button"
+                      className={styles.queueBtn}
+                      disabled={isBusy}
+                      onClick={() => onEditQueueItem(q.id)}
+                      data-testid={`queue-edit-${q.id}`}
+                    >
+                      {t('chat.edit')}
+                    </button>
+                  )}
+                  {q.status !== 'sending' && onRemoveQueueItem && (
+                    <button
+                      type="button"
+                      className={`${styles.queueBtn} ${styles.queueBtnDanger}`}
+                      disabled={isBusy}
+                      onClick={() => void runQueueAction(q.id, onRemoveQueueItem)}
+                      data-testid={`queue-remove-${q.id}`}
+                    >
+                      {t('chat.withdraw')}
+                    </button>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </section>
+      )}
+
       {showQuickBar && resolvedQuickPrompts.length > 0 && (
         <div
           ref={quickBarRef}
@@ -891,38 +1037,6 @@ export function Composer(props: ComposerProps) {
           </div>
 
           <div className={styles.toolRight}>
-            {!isReadOnly && onDispatchModeChange && (
-              <div
-                className={styles.dispatchSwitch}
-                role="group"
-                aria-label={t('composer.dispatchModeLabel')}
-                data-testid="composer-dispatch-mode"
-              >
-                <button
-                  type="button"
-                  className={`${styles.dispatchBtn} ${
-                    dispatchMode === 'queue' ? styles.dispatchBtnActive : ''
-                  }`}
-                  aria-pressed={dispatchMode === 'queue'}
-                  onClick={() => onDispatchModeChange('queue')}
-                  data-testid="composer-dispatch-queue"
-                >
-                  {t('composer.dispatchQueue')}
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.dispatchBtn} ${
-                    dispatchMode === 'steer' ? styles.dispatchBtnActive : ''
-                  }`}
-                  aria-pressed={dispatchMode === 'steer'}
-                  onClick={() => onDispatchModeChange('steer')}
-                  data-testid="composer-dispatch-steer"
-                >
-                  {t('composer.dispatchSteer')}
-                </button>
-              </div>
-            )}
-
             {voiceSupported && (
               <button
                 type="button"

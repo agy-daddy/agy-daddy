@@ -3,27 +3,56 @@
 let disposers = [];
 
 const REMOTE_PANEL_CSS = [
-  '.ag-remote-top-card { display: flex; flex-direction: column; gap: 8px; }',
-  '.ag-remote-top-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }',
-  '.ag-remote-channel-meta { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }',
-  '.ag-remote-mode-switch { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 999px; background: var(--ag-bg-segmented); flex-shrink: 0; }',
-  '.ag-remote-mode-btn { height: 24px; padding: 0 10px; border-radius: 999px; border: none; background: transparent; color: var(--ag-text-secondary); font-family: inherit; font-size: 11.5px; font-weight: 500; line-height: 1; cursor: pointer; transition: background-color 150ms var(--ag-ease-out), color 150ms var(--ag-ease-out), box-shadow 150ms var(--ag-ease-out); }',
-  '.ag-remote-mode-btn:hover { color: var(--ag-text-primary); }',
-  '.ag-remote-mode-btn[data-active="true"] { background: var(--ag-bg-segmented-active); color: var(--ag-text-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16); }',
-  '.ag-remote-pair-stack { display: flex; flex-direction: column; gap: 8px; }',
+  '.ag-remote-panel { container-type: inline-size; display: flex; flex-direction: column; gap: 10px; min-width: 0; }',
+  '.ag-remote-entry-card { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; }',
+  '.ag-remote-entry-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }',
+  '.ag-remote-entry-ident { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; }',
+  '.ag-remote-status-dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; background: var(--ag-text-primary); }',
+  '.ag-remote-status-dot[data-state="loading"] { background: var(--ag-ring-warn, #f59e0b); animation: ag-remote-pulse 1.4s ease-in-out infinite; }',
+  '.ag-remote-status-dot[data-state="offline"] { background: var(--ag-text-muted); opacity: 0.55; }',
+  '.ag-remote-channel-title { font-size: 13px; font-weight: 600; letter-spacing: -0.01em; color: var(--ag-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+  '.ag-remote-channel-title[data-tone="muted"] { color: var(--ag-text-muted); }',
+  '.ag-remote-subtag { font-size: 10.5px; font-weight: 500; color: var(--ag-text-muted); white-space: nowrap; flex-shrink: 0; }',
   '.ag-remote-channel-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 3px; border-radius: 10px; background: var(--ag-bg-segmented); }',
   '.ag-remote-channel-btn { height: 24px; padding: 0 9px; border-radius: 999px; border: none; background: transparent; color: var(--ag-text-secondary); font-family: inherit; font-size: 11px; font-weight: 500; line-height: 1; cursor: pointer; white-space: nowrap; transition: background-color 150ms var(--ag-ease-out), color 150ms var(--ag-ease-out), box-shadow 150ms var(--ag-ease-out); }',
   '.ag-remote-channel-btn:hover { color: var(--ag-text-primary); }',
   '.ag-remote-channel-btn[data-active="true"] { background: var(--ag-bg-segmented-active); color: var(--ag-text-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16); }',
   '.ag-remote-channel-btn:focus-visible { outline: 2px solid var(--ag-focus-ring); outline-offset: 1px; }',
-  '.ag-qr-box { display: flex; align-items: center; justify-content: center; width: fit-content; margin: 0 auto; padding: 8px; border-radius: 10px; background: #ffffff; border: 1px solid var(--ag-border-card); }',
-  '.ag-qr-box svg { display: block; width: 136px; height: 136px; border-radius: 4px; }',
-  '.ag-remote-pcweb-stack { display: flex; flex-direction: column; gap: 8px; }',
-  '.ag-remote-pcweb-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }',
-  '.ag-remote-pcweb-title { font-size: 12px; font-weight: 600; color: var(--ag-text-primary); }',
-  '.ag-remote-actions, .ag-remote-pcweb-actions { display: flex; align-items: center; gap: 6px; }',
-  '.ag-remote-actions .ag-btn, .ag-remote-pcweb-actions .ag-btn { flex: 1 1 0; }',
-  '.ag-remote-pcweb-hint { font-size: 11.5px; line-height: 1.45; color: var(--ag-text-muted); }'
+  '.ag-remote-qr-stage { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px; padding-top: 2px; }',
+  '.ag-qr-box { display: flex; align-items: center; justify-content: center; width: fit-content; padding: 8px; border-radius: 10px; background: #ffffff; border: 1px solid var(--ag-border-card); flex-shrink: 0; }',
+  '.ag-qr-box svg { display: block; width: 120px; height: 120px; border-radius: 4px; }',
+  '.ag-qr-placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 138px; height: 138px; box-sizing: border-box; padding: 12px; border-radius: 10px; background: var(--ag-bg-subcard); border: 1px dashed var(--ag-border-card); color: var(--ag-text-muted); font-size: 11px; text-align: center; line-height: 1.45; flex-shrink: 0; }',
+  '.ag-qr-placeholder[data-state="loading"] { animation: ag-remote-pulse 1.4s ease-in-out infinite; }',
+  '.ag-remote-qr-side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }',
+  '.ag-remote-entry-summary { display: flex; flex-direction: column; gap: 4px; min-width: 0; }',
+  '.ag-remote-entry-heading { font-size: 12px; font-weight: 600; color: var(--ag-text-primary); line-height: 1.35; }',
+  '.ag-remote-host-preview { display: inline-flex; align-items: center; max-width: 100%; padding: 2px 7px; border-radius: 6px; background: var(--ag-bg-subcard); border: 1px solid var(--ag-border-subcard); font-size: 10.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; color: var(--ag-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; align-self: flex-start; box-sizing: border-box; }',
+  '.ag-remote-entry-hint { font-size: 11px; line-height: 1.45; color: var(--ag-text-muted); }',
+  '.ag-remote-actions { display: flex; flex-direction: column; gap: 6px; width: 100%; }',
+  '.ag-remote-actions .ag-btn { width: 100%; height: 29px; padding: 0 10px; justify-content: center; box-sizing: border-box; }',
+  '.ag-remote-btn-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; opacity: 0.9; }',
+  '.ag-remote-callout { display: flex; flex-direction: column; gap: 7px; padding: 9px 11px; border-radius: 10px; background: var(--ag-bg-subcard); border: 1px solid var(--ag-border-subcard); font-size: 11px; line-height: 1.45; color: var(--ag-text-secondary); word-break: break-word; overflow-wrap: anywhere; }',
+  '.ag-remote-callout[data-tone="warn"] { background: rgba(245, 158, 11, 0.10); border-color: rgba(245, 158, 11, 0.28); color: var(--ag-text-primary); }',
+  '.ag-remote-callout[data-tone="danger"] { background: rgba(239, 68, 68, 0.10); border-color: rgba(239, 68, 68, 0.28); color: var(--ag-text-primary); }',
+  '.ag-remote-callout-text { min-width: 0; }',
+  '.ag-remote-callout-actions { display: flex; align-items: center; justify-content: flex-end; }',
+  '.ag-remote-callout-actions .ag-btn { height: 25px; padding: 0 10px; font-size: 11px; }',
+  '.ag-remote-control-card { display: flex; flex-direction: column; gap: 0; padding: 10px 14px; }',
+  '.ag-remote-control-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }',
+  '.ag-remote-control-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }',
+  '.ag-remote-section-label { font-size: 11.5px; font-weight: 500; color: var(--ag-text-secondary); white-space: nowrap; }',
+  '.ag-remote-mode-switch { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 999px; background: var(--ag-bg-segmented); flex-shrink: 0; }',
+  '.ag-remote-mode-btn { height: 24px; padding: 0 10px; border-radius: 999px; border: none; background: transparent; color: var(--ag-text-secondary); font-family: inherit; font-size: 11.5px; font-weight: 500; line-height: 1; cursor: pointer; transition: background-color 150ms var(--ag-ease-out), color 150ms var(--ag-ease-out), box-shadow 150ms var(--ag-ease-out); }',
+  '.ag-remote-mode-btn:hover { color: var(--ag-text-primary); }',
+  '.ag-remote-mode-btn[data-active="true"] { background: var(--ag-bg-segmented-active); color: var(--ag-text-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16); }',
+  '.ag-remote-mode-btn:focus-visible { outline: 2px solid var(--ag-focus-ring); outline-offset: 1px; }',
+  '.ag-remote-meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--ag-border-subcard); }',
+  '.ag-remote-meta-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--ag-text-muted); white-space: nowrap; }',
+  '.ag-remote-meta-right { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }',
+  '@container (max-width: 339px) { .ag-remote-qr-stage { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 10px; } .ag-qr-box svg { width: 132px; height: 132px; } .ag-remote-qr-side { width: 100%; align-items: center; text-align: center; } .ag-remote-host-preview { align-self: center; } .ag-remote-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .ag-remote-meta-right { margin-left: 0; } }',
+  '@container (max-width: 249px) { .ag-remote-actions { grid-template-columns: minmax(0, 1fr); } }',
+  '@keyframes ag-remote-pulse { 0%, 100% { opacity: 0.5; } 50% { opacity: 1; } }',
+  '@media (prefers-reduced-motion: reduce) { .ag-remote-status-dot, .ag-qr-placeholder { animation: none; } }'
 ].join('\n');
 
 const CHANNEL_PRIORITY = ['cloudflare', 'tailscale', 'lan', 'bonjour', 'loopback'];
@@ -84,8 +113,82 @@ function formatCleanChannelPreview(rawUrl) {
     const pathname = u.pathname === '/' ? '' : u.pathname;
     return `${u.origin}${pathname}`;
   } catch {
-    return str.split('?')[0];
+    return str.split(/[?#]/)[0].replace(/\/+$/, '');
   }
+}
+
+function formatCompactHostLabel(rawUrl) {
+  const clean = formatCleanChannelPreview(rawUrl);
+  if (!clean) return '';
+  return clean.replace(/^https?:\/\//i, '');
+}
+
+function buildExternalLinkIconSvg() {
+  return '<svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + '<path d="M5.5 2.5H3a1.2 1.2 0 0 0-1.2 1.2V11A1.2 1.2 0 0 0 3 12.2h7.3a1.2 1.2 0 0 0 1.2-1.2V8.5"/>'
+    + '<path d="M8.5 1.8h3.7v3.7"/>'
+    + '<path d="M6.2 7.8 12.2 1.8"/>'
+    + '</svg>';
+}
+
+function buildCopyIconSvg() {
+  return '<svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + '<rect x="4.8" y="4.8" width="7" height="7.4" rx="1.4"/>'
+    + '<path d="M9.2 4.8V3.2A1.4 1.4 0 0 0 7.8 1.8H3.2A1.4 1.4 0 0 0 1.8 3.2v4.6a1.4 1.4 0 0 0 1.4 1.4h1.6"/>'
+    + '</svg>';
+}
+
+function resolveRemoteCallout(pcWebRunning, pcWeb, status) {
+  const cfState = pcWebRunning ? pcWeb?.cloudflareState : null;
+  if (cfState && typeof cfState === 'object') {
+    if (cfState.mode === 'web_disabled') {
+      return {
+        tone: 'warn',
+        text: '远程 Cloudflare 隧道已在线；如需桌面端公网访问 PC Web，请同步远程通道或开启 PC Web 的 Cloudflare 开关。',
+        fromPcWeb: true,
+        kind: 'cloudflare'
+      };
+    }
+    if (cfState.mode === 'remote_pending') {
+      return {
+        tone: 'warn',
+        text: 'Cloudflare 隧道连接中...',
+        fromPcWeb: true,
+        kind: 'cloudflare'
+      };
+    }
+    if (cfState.mode === 'remote_error') {
+      const codeSuffix = cfState.reasonCode && cfState.reasonCode !== 'CLOUDFLARED_NOT_INSTALLED'
+        ? `（${cfState.reasonCode}）`
+        : '';
+      return {
+        tone: 'danger',
+        text: `请检查远程访问中的 cloudflared 安装状态或隧道配置${codeSuffix}`,
+        fromPcWeb: true,
+        kind: 'cloudflare'
+      };
+    }
+    if (cfState.mode === 'remote_tunnel_off') {
+      return {
+        tone: 'muted',
+        text: '远程访问尚未开启 Cloudflare 隧道，请前往设置开启 Cloudflare Tunnel 后即可自动共用。',
+        fromPcWeb: true,
+        kind: 'cloudflare'
+      };
+    }
+  }
+  if (status?.channels?.cloudflare && (status?.tunnelConfigError || status?.tunnelState?.error)) {
+    const errText = String(status.tunnelConfigError || status.tunnelState?.error || '').trim();
+    if (errText) {
+      return {
+        tone: 'danger',
+        text: `Cloudflare 隧道异常：${errText}`,
+        fromPcWeb: false,
+        kind: 'tunnel-error'
+      };
+    }
+  }
+  return null;
 }
 
 function channelKeysSignature(urlMap) {
@@ -208,6 +311,7 @@ function mergeSettingsIntoStatus(values = {}, prev = null) {
 async function mount(ctx) {
   let latestStatus = mergeSettingsIntoStatus(ctx.settings.get() || {}, null);
   let latestPairing = null;
+  let initialLoading = true;
   let panelNode = null;
   let popover = null;
   let copyHintTimer = null;
@@ -229,12 +333,14 @@ async function mount(ctx) {
         withPairing ? ctx.bridge.post('/pairing', {}).catch(() => null) : Promise.resolve(latestPairing)
       ]);
       if (seq !== refreshSeq) return st || latestStatus;
+      initialLoading = false;
       if (st) latestStatus = st;
       if (pair) latestPairing = pair;
       renderUnit();
       renderPanel();
       return st;
     } catch {
+      if (seq === refreshSeq) initialLoading = false;
       return null;
     }
   }
@@ -278,7 +384,7 @@ async function mount(ctx) {
     // 统一入口可用通道与当前选中通道（桌面端自动跳转 PC Web，手机端自动展示移动 PWA）
     const fallbackEntryUrl = (latestStatus?.primaryUrl && latestPairing?.primaryUrl && latestStatus.primaryUrl !== latestPairing.primaryUrl)
       ? latestStatus.primaryUrl
-      : (latestPairing?.primaryUrl || latestStatus?.primaryUrl || latestStatus?.url || '');
+      : (latestPairing?.primaryUrl || latestStatus?.primaryUrl || (primaryKey !== 'offline' ? latestStatus?.url : '') || '');
     const entryUrlMap = {};
     if (latestPairing?.urls && typeof latestPairing.urls === 'object') {
       for (const chKey of CHANNEL_PRIORITY) {
@@ -295,7 +401,7 @@ async function mount(ctx) {
       selectedChannel = '';
     }
     const activeChannel = resolveSelectedChannel(selectedChannel, availableChannels, primaryKey);
-    const activeEntryUrl = entryUrlMap[activeChannel] || fallbackEntryUrl;
+    const activeEntryUrl = activeChannel === 'offline' ? '' : (entryUrlMap[activeChannel] || fallbackEntryUrl);
     const activeQrSvg = latestPairing?.qrSvgs?.[activeChannel]
       || (activeChannel === primaryKey ? (latestPairing?.qrSvg || '') : '');
 
@@ -319,31 +425,16 @@ async function mount(ctx) {
       !pcWebSupportsActiveChannel
     );
 
-    function formatPcWebCloudflareHint(cfState) {
-      if (!cfState || typeof cfState !== 'object') return '';
-      if (cfState.mode === 'web_disabled') {
-        return '远程 Cloudflare 隧道已在线；如需桌面端公网访问 PC Web，请同步远程通道或开启 PC Web 的 Cloudflare 开关。';
-      }
-      if (cfState.mode === 'remote_pending') {
-        return 'Cloudflare 隧道连接中...';
-      }
-      if (cfState.mode === 'remote_error') {
-        return `请检查远程访问中的 cloudflared 安装状态或隧道配置${cfState.reasonCode && cfState.reasonCode !== 'CLOUDFLARED_NOT_INSTALLED' ? `（${cfState.reasonCode}）` : ''}`;
-      }
-      if (cfState.mode === 'remote_tunnel_off') {
-        return '远程访问尚未开启 Cloudflare 隧道，请前往「远程访问」开启 Cloudflare Tunnel 后即可自动共用。';
-      }
-      return '';
-    }
-
     if (!docRef?.createElement) {
       if (!latestStatus) {
         panelNode.textContent = '正在等待远程访问状态...';
         return;
       }
+      const pinEnabled = Boolean(latestStatus?.pinEnabled);
       panelNode.textContent = [
         `通道: ${primaryLabel}`,
         `权限: ${PERMISSION_BADGE_LABELS[permLevel] || permLevel}`,
+        `PIN 验证: ${pinEnabled ? '已启用' : '未启用'}`,
         `PC Web: ${pcWebRunning ? '就绪' : '未启动'}`
       ].join('\n');
       return;
@@ -351,49 +442,71 @@ async function mount(ctx) {
 
     panelNode.textContent = '';
 
-    // 顶部优先通道展示、L0/L1/L2 权限徽章、只读/可写开关与统一通道切换
-    const topCard = buildEl(docRef, 'div', 'settings-card-box ag-remote-top-card');
-    const topRow = buildEl(docRef, 'div', 'ag-remote-top-row');
+    const root = buildEl(docRef, 'div', 'ag-remote-panel');
 
-    const channelMeta = buildEl(docRef, 'div', 'ag-remote-channel-meta');
-    channelMeta.appendChild(buildEl(docRef, 'span', 'ag-muted', '当前通道'));
-    const channelChip = buildEl(docRef, 'span', 'ag-chip', activeChannelDisplayLabel);
-    channelChip.setAttribute('data-remote-primary-channel', activeChannel || primaryKey);
-    if ((activeChannel || primaryKey) === 'offline') channelChip.setAttribute('data-tone', 'muted');
-    channelMeta.appendChild(channelChip);
-    const permChip = buildEl(docRef, 'span', 'ag-chip', PERMISSION_BADGE_LABELS[permLevel] || permLevel);
-    permChip.setAttribute('data-remote-permission-badge', permLevel);
-    if (permLevel === 'L0') permChip.setAttribute('data-tone', 'muted');
-    channelMeta.appendChild(permChip);
-    topRow.appendChild(channelMeta);
+    if (!latestStatus) {
+      const emptyCard = buildEl(docRef, 'div', 'settings-card-box ag-remote-entry-card');
+      const emptyHead = buildEl(docRef, 'div', 'ag-remote-entry-head');
+      const emptyIdent = buildEl(docRef, 'div', 'ag-remote-entry-ident');
+      const emptyDot = buildEl(docRef, 'span', 'ag-remote-status-dot');
+      emptyDot.setAttribute('data-state', 'loading');
+      emptyIdent.appendChild(emptyDot);
+      const emptyCh = buildEl(docRef, 'span', 'ag-remote-channel-title', '离线');
+      emptyCh.setAttribute('data-remote-primary-channel', 'offline');
+      emptyCh.setAttribute('data-tone', 'muted');
+      emptyIdent.appendChild(emptyCh);
+      emptyHead.appendChild(emptyIdent);
+      emptyCard.appendChild(emptyHead);
+      emptyCard.appendChild(buildEl(docRef, 'div', 'ag-muted', '正在等待远程访问状态...'));
+      root.appendChild(emptyCard);
+      panelNode.appendChild(root);
+      return;
+    }
 
-    const modeSwitch = buildEl(docRef, 'div', 'ag-segmented ag-remote-mode-switch');
-    modeSwitch.setAttribute('role', 'radiogroup');
-    modeSwitch.setAttribute('aria-label', '访问权限');
-    modeSwitch.setAttribute('data-remote-write-switch', 'true');
+    // Zone 1 & 2: 统一访问入口主卡片（单通道徽章 + 通道切换 + 扫码/快捷操作 + 条件化提醒）
+    const entryCard = buildEl(docRef, 'div', 'settings-card-box ag-remote-entry-card');
+    entryCard.setAttribute('data-remote-entry-card', 'true');
+    entryCard.setAttribute('data-remote-mobile-card', 'true');
 
-    const readBtn = buildEl(docRef, 'button', 'ag-remote-mode-btn', '只读');
-    readBtn.type = 'button';
-    readBtn.setAttribute('role', 'radio');
-    readBtn.setAttribute('data-remote-mode', 'readonly');
-    readBtn.setAttribute('data-active', !isWritable ? 'true' : 'false');
-    readBtn.setAttribute('aria-checked', !isWritable ? 'true' : 'false');
-    readBtn.addEventListener('click', () => setRemoteWrite(false));
+    const entryHead = buildEl(docRef, 'div', 'ag-remote-entry-head');
+    const entryIdent = buildEl(docRef, 'div', 'ag-remote-entry-ident');
 
-    const writeBtn = buildEl(docRef, 'button', 'ag-remote-mode-btn', '可写');
-    writeBtn.type = 'button';
-    writeBtn.setAttribute('role', 'radio');
-    writeBtn.setAttribute('data-remote-mode', 'writable');
-    writeBtn.setAttribute('data-active', isWritable ? 'true' : 'false');
-    writeBtn.setAttribute('aria-checked', isWritable ? 'true' : 'false');
-    writeBtn.addEventListener('click', () => setRemoteWrite(true));
+    const isOnlineChannel = Boolean(latestStatus.running) && (activeChannel || primaryKey) !== 'offline';
+    const dotState = initialLoading && !latestStatus.running
+      ? 'loading'
+      : (isOnlineChannel ? 'online' : 'offline');
+    const statusDot = buildEl(docRef, 'span', 'ag-remote-status-dot');
+    statusDot.setAttribute('data-state', dotState);
+    entryIdent.appendChild(statusDot);
 
-    modeSwitch.appendChild(readBtn);
-    modeSwitch.appendChild(writeBtn);
-    topRow.appendChild(modeSwitch);
-    topCard.appendChild(topRow);
+    const channelTitle = buildEl(docRef, 'span', 'ag-remote-channel-title', activeChannelDisplayLabel);
+    channelTitle.setAttribute('data-remote-primary-channel', activeChannel || primaryKey);
+    if (activeChannel && activeChannel !== 'offline') {
+      channelTitle.setAttribute('data-remote-entry-channel', activeChannel);
+      channelTitle.setAttribute('data-remote-mobile-channel', activeChannel);
+    } else {
+      channelTitle.setAttribute('data-tone', 'muted');
+    }
+    entryIdent.appendChild(channelTitle);
+
+    const subtagText = activeChannel === 'cloudflare'
+      ? (latestStatus.tunnelMode === 'named' ? '固定域名' : '临时隧道')
+      : (latestStatus.running && latestStatus.port ? `:${latestStatus.port}` : '');
+    if (subtagText) {
+      entryIdent.appendChild(buildEl(docRef, 'span', 'ag-remote-subtag', subtagText));
+    }
+    entryHead.appendChild(entryIdent);
+
+    const pcWebStatusChip = buildEl(docRef, 'span', 'ag-chip', pcWebRunning ? 'PC + 手机' : '仅手机端');
+    pcWebStatusChip.setAttribute('data-remote-pcweb-status', pcWebRunning ? 'running' : 'offline');
+    if (!pcWebRunning) {
+      pcWebStatusChip.setAttribute('data-tone', 'muted');
+    }
+    entryHead.appendChild(pcWebStatusChip);
+    entryCard.appendChild(entryHead);
+
     if (availableChannels.length > 1) {
-      topCard.appendChild(buildChannelSwitchEl(docRef, {
+      entryCard.appendChild(buildChannelSwitchEl(docRef, {
         availableKeys: availableChannels,
         activeKey: activeChannel,
         urlMap: entryUrlMap,
@@ -408,68 +521,64 @@ async function mount(ctx) {
         }
       }));
     }
-    panelNode.appendChild(topCard);
 
-    if (!latestStatus) {
-      const empty = buildEl(docRef, 'div', 'settings-card-box');
-      empty.appendChild(buildEl(docRef, 'div', 'ag-muted', '正在等待远程访问状态...'));
-      panelNode.appendChild(empty);
-      return;
-    }
-
-    // 统一访问入口卡片（隐藏链接明文，根据访问设备 UA 自动区分 PC Web 与手机端）
-    const entryCard = buildEl(docRef, 'div', 'settings-card-box ag-remote-pair-stack');
-    entryCard.setAttribute('data-remote-entry-card', 'true');
-    entryCard.setAttribute('data-remote-mobile-card', 'true');
-
-    const entryHead = buildEl(docRef, 'div', 'ag-remote-pcweb-head');
-    const entryTitleWrap = buildEl(docRef, 'div', 'ag-remote-channel-meta');
-    entryTitleWrap.appendChild(buildEl(docRef, 'span', 'ag-remote-pcweb-title', '统一访问入口'));
-    if (activeChannel && activeChannel !== 'offline') {
-      const entryChChip = buildEl(
-        docRef,
-        'span',
-        'ag-chip',
-        formatChannelOptionLabel(activeChannel, availableChannels)
-      );
-      entryChChip.setAttribute('data-remote-entry-channel', activeChannel);
-      entryChChip.setAttribute('data-remote-mobile-channel', activeChannel);
-      entryTitleWrap.appendChild(entryChChip);
-    }
-    entryHead.appendChild(entryTitleWrap);
-
-    const pcWebStatusChip = buildEl(docRef, 'span', 'ag-chip', pcWebRunning ? 'PC + 手机' : '仅手机端');
-    pcWebStatusChip.setAttribute('data-remote-pcweb-status', pcWebRunning ? 'running' : 'offline');
-    if (!pcWebRunning) {
-      pcWebStatusChip.setAttribute('data-tone', 'muted');
-    }
-    entryHead.appendChild(pcWebStatusChip);
-    entryCard.appendChild(entryHead);
+    const qrStage = buildEl(docRef, 'div', 'ag-remote-qr-stage');
 
     if (activeQrSvg) {
       const qrBox = buildEl(docRef, 'div', 'ag-qr-box');
       qrBox.setAttribute('data-remote-entry-qr', 'true');
       qrBox.setAttribute('data-remote-mobile-qr', 'true');
       qrBox.innerHTML = activeQrSvg;
-      entryCard.appendChild(qrBox);
+      qrStage.appendChild(qrBox);
+    } else {
+      const qrPlaceholderText = initialLoading
+        ? '正在生成二维码...'
+        : (latestStatus.running ? '当前通道暂无二维码' : '远程服务未启动');
+      const qrPlaceholder = buildEl(docRef, 'div', 'ag-qr-placeholder', qrPlaceholderText);
+      qrPlaceholder.setAttribute('data-remote-qr-state', initialLoading ? 'loading' : 'empty');
+      qrPlaceholder.setAttribute('data-state', initialLoading ? 'loading' : 'offline');
+      qrStage.appendChild(qrPlaceholder);
+    }
+
+    const qrSide = buildEl(docRef, 'div', 'ag-remote-qr-side');
+    const summaryBox = buildEl(docRef, 'div', 'ag-remote-entry-summary');
+    const headingText = activeEntryUrl
+      ? '扫码或一键打开'
+      : (initialLoading ? '正在同步入口...' : '入口暂不可用');
+    summaryBox.appendChild(buildEl(docRef, 'div', 'ag-remote-entry-heading', headingText));
+
+    const cleanOrigin = formatCleanChannelPreview(activeEntryUrl);
+    const compactHost = formatCompactHostLabel(activeEntryUrl);
+    if (compactHost) {
+      const hostPreview = buildEl(docRef, 'div', 'ag-remote-host-preview', compactHost);
+      hostPreview.setAttribute('data-remote-host-preview', 'true');
+      hostPreview.title = cleanOrigin;
+      summaryBox.appendChild(hostPreview);
     }
 
     const entryHintText = pcWebRunning
-      ? '扫码或打开同一入口，桌面端自动展示 PC Web，手机端自动展示移动端。'
-      : 'PC Web 工作台未启动，当前入口仅展示手机端；启动后将自动按设备区分展示。';
-    const entryHintEl = buildEl(docRef, 'div', 'ag-remote-pcweb-hint', entryHintText);
+      ? '桌面端自动进 PC Web，手机端自动进移动端'
+      : 'PC Web 未启动，当前仅手机端可用';
+    const entryHintEl = buildEl(docRef, 'div', 'ag-remote-entry-hint', entryHintText);
     entryHintEl.setAttribute('data-remote-entry-hint', 'true');
     if (!pcWebRunning) {
       entryHintEl.setAttribute('data-remote-pcweb-hint', 'true');
     }
-    entryCard.appendChild(entryHintEl);
+    summaryBox.appendChild(entryHintEl);
+    qrSide.appendChild(summaryBox);
 
     const entryActions = buildEl(docRef, 'div', 'ag-remote-actions');
 
-    const openEntryBtn = buildEl(docRef, 'button', 'ag-btn ag-btn-primary', '浏览器打开');
+    const openEntryBtn = buildEl(docRef, 'button', 'ag-btn ag-btn-primary');
     openEntryBtn.type = 'button';
     openEntryBtn.setAttribute('data-remote-entry-open', 'true');
     openEntryBtn.setAttribute('data-remote-mobile-open', 'true');
+    const openIcon = buildEl(docRef, 'span', 'ag-remote-btn-icon');
+    openIcon.setAttribute('aria-hidden', 'true');
+    openIcon.innerHTML = buildExternalLinkIconSvg();
+    const openLabel = buildEl(docRef, 'span', '', '浏览器打开');
+    openEntryBtn.appendChild(openIcon);
+    openEntryBtn.appendChild(openLabel);
     if (!activeEntryUrl) openEntryBtn.disabled = true;
     openEntryBtn.addEventListener('click', () => {
       const targetUrl = activeEntryUrl;
@@ -482,35 +591,60 @@ async function mount(ctx) {
           if (!res?.ok) {
             globalThis.open?.(targetUrl, '_blank', 'noopener,noreferrer');
           }
-          openEntryBtn.textContent = '已打开';
+          openLabel.textContent = '已打开';
           clearTimeout(entryOpenHintTimer);
-          entryOpenHintTimer = setTimeout(() => { openEntryBtn.textContent = '浏览器打开'; }, 1500);
+          entryOpenHintTimer = setTimeout(() => { openLabel.textContent = '浏览器打开'; }, 1500);
         })
         .catch(() => {
           try { globalThis.open?.(targetUrl, '_blank', 'noopener,noreferrer'); } catch {}
-          openEntryBtn.textContent = '已打开';
+          openLabel.textContent = '已打开';
           clearTimeout(entryOpenHintTimer);
-          entryOpenHintTimer = setTimeout(() => { openEntryBtn.textContent = '浏览器打开'; }, 1500);
+          entryOpenHintTimer = setTimeout(() => { openLabel.textContent = '浏览器打开'; }, 1500);
         });
     });
 
-    const copyBtn = buildEl(docRef, 'button', 'ag-btn', '复制链接');
+    const copyBtn = buildEl(docRef, 'button', 'ag-btn');
     copyBtn.type = 'button';
     copyBtn.setAttribute('data-remote-copy-url', 'true');
     copyBtn.setAttribute('data-remote-entry-copy', 'true');
+    const copyIcon = buildEl(docRef, 'span', 'ag-remote-btn-icon');
+    copyIcon.setAttribute('aria-hidden', 'true');
+    copyIcon.innerHTML = buildCopyIconSvg();
+    const copyLabel = buildEl(docRef, 'span', '', '复制链接');
+    copyBtn.appendChild(copyIcon);
+    copyBtn.appendChild(copyLabel);
     if (!activeEntryUrl) copyBtn.disabled = true;
     copyBtn.addEventListener('click', () => {
       const nav = globalThis.navigator || docRef?.defaultView?.navigator;
       try { nav?.clipboard?.writeText?.(activeEntryUrl); } catch {}
-      copyBtn.textContent = '已复制';
+      copyLabel.textContent = '已复制';
       clearTimeout(copyHintTimer);
-      copyHintTimer = setTimeout(() => { copyBtn.textContent = '复制链接'; }, 1500);
+      copyHintTimer = setTimeout(() => { copyLabel.textContent = '复制链接'; }, 1500);
     });
 
     entryActions.appendChild(openEntryBtn);
     entryActions.appendChild(copyBtn);
+    qrSide.appendChild(entryActions);
+    qrStage.appendChild(qrSide);
+    entryCard.appendChild(qrStage);
 
+    // Zone 2: 通道同步或隧道状态横幅（不挤压主按钮行）
+    const calloutInfo = !needsChannelSync ? resolveRemoteCallout(pcWebRunning, pcWeb, latestStatus) : null;
     if (needsChannelSync) {
+      const callout = buildEl(docRef, 'div', 'ag-remote-callout');
+      callout.setAttribute('data-tone', 'warn');
+      callout.setAttribute('data-remote-callout', 'sync');
+
+      const syncHintEl = buildEl(
+        docRef,
+        'div',
+        'ag-remote-callout-text',
+        `「${activeChannelDisplayLabel}」尚未同步到 PC Web，同步后桌面端即可通过统一入口访问。`
+      );
+      syncHintEl.setAttribute('data-remote-pcweb-sync-hint', 'true');
+      callout.appendChild(syncHintEl);
+
+      const calloutActions = buildEl(docRef, 'div', 'ag-remote-callout-actions');
       const syncChannelsBtn = buildEl(
         docRef,
         'button',
@@ -549,30 +683,99 @@ async function mount(ctx) {
             syncChannelsBtn.textContent = '同步远程通道';
           });
       });
-      entryActions.appendChild(syncChannelsBtn);
+      calloutActions.appendChild(syncChannelsBtn);
+      callout.appendChild(calloutActions);
+      entryCard.appendChild(callout);
+    } else if (calloutInfo) {
+      const callout = buildEl(docRef, 'div', 'ag-remote-callout');
+      callout.setAttribute('data-tone', calloutInfo.tone);
+      callout.setAttribute('data-remote-callout', calloutInfo.kind);
+      const textEl = buildEl(docRef, 'div', 'ag-remote-callout-text', calloutInfo.text);
+      if (calloutInfo.fromPcWeb) {
+        textEl.setAttribute('data-remote-pcweb-hint', 'true');
+      }
+      callout.appendChild(textEl);
+      entryCard.appendChild(callout);
     }
 
-    entryCard.appendChild(entryActions);
+    root.appendChild(entryCard);
 
-    if (needsChannelSync) {
-      const syncHintEl = buildEl(
-        docRef,
-        'div',
-        'ag-remote-pcweb-hint',
-        `当前通道「${activeChannelDisplayLabel}」尚未同步到 PC Web，点击「同步远程通道」后桌面端即可通过统一入口访问 PC Web。`
-      );
-      syncHintEl.setAttribute('data-remote-pcweb-sync-hint', 'true');
-      entryCard.appendChild(syncHintEl);
+    // Zone 3: 访问控制与安全元信息卡片
+    const controlCard = buildEl(docRef, 'div', 'settings-card-box ag-remote-control-card');
+    controlCard.setAttribute('data-remote-control-card', 'true');
+
+    const controlRow = buildEl(docRef, 'div', 'ag-remote-control-row');
+    const controlLabelWrap = buildEl(docRef, 'div', 'ag-remote-control-label');
+    controlLabelWrap.appendChild(buildEl(docRef, 'span', 'ag-remote-section-label', '访问权限'));
+    const permChip = buildEl(docRef, 'span', 'ag-chip', PERMISSION_BADGE_LABELS[permLevel] || permLevel);
+    permChip.setAttribute('data-remote-permission-badge', permLevel);
+    if (permLevel === 'L0') permChip.setAttribute('data-tone', 'muted');
+    controlLabelWrap.appendChild(permChip);
+    controlRow.appendChild(controlLabelWrap);
+
+    const modeSwitch = buildEl(docRef, 'div', 'ag-segmented ag-remote-mode-switch');
+    modeSwitch.setAttribute('role', 'radiogroup');
+    modeSwitch.setAttribute('aria-label', '访问权限');
+    modeSwitch.setAttribute('data-remote-write-switch', 'true');
+
+    const readBtn = buildEl(docRef, 'button', 'ag-remote-mode-btn', '只读');
+    readBtn.type = 'button';
+    readBtn.setAttribute('role', 'radio');
+    readBtn.setAttribute('data-remote-mode', 'readonly');
+    readBtn.setAttribute('data-active', !isWritable ? 'true' : 'false');
+    readBtn.setAttribute('aria-checked', !isWritable ? 'true' : 'false');
+    readBtn.addEventListener('click', () => setRemoteWrite(false));
+
+    const writeBtn = buildEl(docRef, 'button', 'ag-remote-mode-btn', '可写');
+    writeBtn.type = 'button';
+    writeBtn.setAttribute('role', 'radio');
+    writeBtn.setAttribute('data-remote-mode', 'writable');
+    writeBtn.setAttribute('data-active', isWritable ? 'true' : 'false');
+    writeBtn.setAttribute('aria-checked', isWritable ? 'true' : 'false');
+    writeBtn.addEventListener('click', () => setRemoteWrite(true));
+
+    modeSwitch.appendChild(readBtn);
+    modeSwitch.appendChild(writeBtn);
+    controlRow.appendChild(modeSwitch);
+    controlCard.appendChild(controlRow);
+
+    const metaRow = buildEl(docRef, 'div', 'ag-remote-meta-row');
+    metaRow.setAttribute('data-remote-meta-row', 'true');
+
+    const pinEnabled = Boolean(latestStatus.pinEnabled);
+    const pinChip = buildEl(docRef, 'span', 'ag-chip', pinEnabled ? 'PIN 已启用' : 'PIN 未启用');
+    pinChip.setAttribute('data-remote-pin-badge', pinEnabled ? 'enabled' : 'disabled');
+    if (!pinEnabled) pinChip.setAttribute('data-tone', 'muted');
+    metaRow.appendChild(pinChip);
+
+    const metaRight = buildEl(docRef, 'div', 'ag-remote-meta-right');
+    if (typeof latestStatus.devicesCount === 'number') {
+      const devPill = buildEl(docRef, 'span', 'ag-remote-meta-pill', `已连 ${latestStatus.devicesCount} 台`);
+      devPill.setAttribute('data-remote-devices-count', String(latestStatus.devicesCount));
+      metaRight.appendChild(devPill);
     }
 
-    const cfHintText = pcWebRunning ? formatPcWebCloudflareHint(pcWeb?.cloudflareState) : '';
-    if (cfHintText && !needsChannelSync) {
-      const cfHintEl = buildEl(docRef, 'div', 'ag-remote-pcweb-hint', cfHintText);
-      cfHintEl.setAttribute('data-remote-pcweb-hint', 'true');
-      entryCard.appendChild(cfHintEl);
+    if (latestStatus.running) {
+      const portText = latestStatus.port ? `监听 :${latestStatus.port}` : '运行中';
+      const srvPill = buildEl(docRef, 'span', 'ag-remote-meta-pill', portText);
+      srvPill.setAttribute('data-remote-service-state', 'running');
+      metaRight.appendChild(srvPill);
+    } else if (initialLoading) {
+      const srvPill = buildEl(docRef, 'span', 'ag-remote-meta-pill', '状态同步中...');
+      srvPill.setAttribute('data-remote-service-state', 'loading');
+      metaRight.appendChild(srvPill);
+    } else {
+      const srvChip = buildEl(docRef, 'span', 'ag-chip', '服务未启动');
+      srvChip.setAttribute('data-tone', 'warn');
+      srvChip.setAttribute('data-remote-service-state', 'stopped');
+      metaRight.appendChild(srvChip);
     }
 
-    panelNode.appendChild(entryCard);
+    metaRow.appendChild(metaRight);
+    controlCard.appendChild(metaRow);
+    root.appendChild(controlCard);
+
+    panelNode.appendChild(root);
   }
 
   function formatUnitText() {
@@ -619,6 +822,7 @@ async function mount(ctx) {
 
   const stopStateSub = ctx.state.subscribe('state:remote.status@1', (st) => {
     if (!st) return;
+    initialLoading = false;
     const prevPrimaryUrl = latestStatus?.primaryUrl || latestPairing?.primaryUrl || '';
     const nextPrimaryUrl = st.primaryUrl || '';
     const prevPcWeb = latestStatus?.pcWeb || latestPairing?.pcWeb || null;

@@ -2,7 +2,12 @@ import type { ComponentType } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { useI18n } from '../i18n';
 import type { I18nKey } from '../i18n/types';
-import type { PermissionLevel, RightTabId } from '../types';
+import type {
+  ModelOption,
+  PermissionLevel,
+  RightTabId,
+  SideChatDispatchRequest
+} from '../types';
 import styles from './RightDrawer.module.css';
 
 interface RightDrawerProps {
@@ -19,10 +24,14 @@ interface RightDrawerProps {
   channel?: string;
   token: string;
   inspectTargetFile: string;
+  models?: Array<ModelOption | string>;
+  activeModelId?: string;
+  sideChatDispatchReq?: SideChatDispatchRequest | null;
   onSelectTab: (tab: RightTabId) => void;
   onResetOverride?: () => void;
   onClose: () => void;
   onInjectQuote: (snippet: string) => void;
+  onInsertToComposer?: (text: string) => void;
   onShowToast: (msg: string) => void;
   onRefreshDiffBadge: () => void;
 }
@@ -32,7 +41,8 @@ const TABS: Array<{ id: RightTabId; labelKey: I18nKey }> = [
   { id: 'files', labelKey: 'right.tabFiles' },
   { id: 'git', labelKey: 'right.tabGit' },
   { id: 'artifacts', labelKey: 'right.tabArtifacts' },
-  { id: 'pty', labelKey: 'right.tabPty' }
+  { id: 'pty', labelKey: 'right.tabPty' },
+  { id: 'sideChat', labelKey: 'right.tabSideChat' }
 ];
 
 type LazyComp = ComponentType<Record<string, unknown>>;
@@ -53,10 +63,14 @@ export function RightDrawer(props: RightDrawerProps) {
     channel,
     token,
     inspectTargetFile,
+    models,
+    activeModelId,
+    sideChatDispatchReq,
     onSelectTab,
     onResetOverride,
     onClose,
     onInjectQuote,
+    onInsertToComposer,
     onShowToast,
     onRefreshDiffBadge
   } = props;
@@ -89,6 +103,9 @@ export function RightDrawer(props: RightDrawerProps) {
           case 'pty':
             mod = (await import('../lazy/PtyTerminal')) as unknown as { default: LazyComp };
             break;
+          case 'sideChat':
+            mod = (await import('../lazy/SideChatTab')) as unknown as { default: LazyComp };
+            break;
         }
         if (!canceled && mod?.default) {
           setLoaded((prev) => ({ ...prev, [activeTab]: mod.default }));
@@ -108,7 +125,9 @@ export function RightDrawer(props: RightDrawerProps) {
   const ActiveComp = loaded[activeTab];
   const activeTabDef = TABS.find((tab) => tab.id === activeTab);
   const activeTabLabel = activeTabDef ? t(activeTabDef.labelKey) : activeTab;
-  const blockedByMissing = Boolean(isMissingWorktree && activeTab !== 'artifacts');
+  const blockedByMissing = Boolean(
+    isMissingWorktree && activeTab !== 'artifacts' && activeTab !== 'sideChat'
+  );
   const sandboxLabel = worktreeBranch
     ? `${worktreeBranch} · ${rootPath || missingWorktreePath || ''}`
     : rootPath || missingWorktreePath || '';
@@ -184,7 +203,11 @@ export function RightDrawer(props: RightDrawerProps) {
             channel={channel}
             token={token}
             inspectTargetFile={inspectTargetFile}
+            models={models}
+            activeModelId={activeModelId}
+            sideChatDispatchReq={sideChatDispatchReq}
             onInjectQuote={onInjectQuote}
+            onInsertToComposer={onInsertToComposer}
             onShowToast={onShowToast}
             onRefreshDiffBadge={onRefreshDiffBadge}
           />

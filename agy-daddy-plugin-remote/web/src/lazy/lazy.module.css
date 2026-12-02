@@ -358,3 +358,129 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+
+.sideChatRoot {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.sideChatHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.sideChatBadge {
+  font-size: 11px;
+  color: var(--ag-muted);
+  background: var(--ag-subcard);
+  border: 1px solid var(--ag-border-sub);
+  border-radius: var(--ag-r-pill);
+  padding: 3px 9px;
+}
+
+.sideChatControls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sideChatSelect {
+  min-height: 36px;
+  border-radius: var(--ag-r-sm);
+  border: 1px solid var(--ag-border);
+  background: var(--ag-card);
+  color: var(--ag-fg);
+  font-size: 12px;
+  padding: 0 8px;
+  min-width: 0;
+}
+
+.sideChatNotice {
+  font-size: 12px;
+  color: var(--ag-warn);
+  background: var(--ag-warn-soft);
+  border: 1px solid var(--ag-warn-border);
+  border-radius: var(--ag-r-sm);
+  padding: 6px 8px;
+  flex-shrink: 0;
+}
+
+.sideChatError {
+  font-size: 12px;
+  color: var(--ag-err);
+  background: var(--ag-err-soft);
+  border-radius: var(--ag-r-sm);
+  padding: 6px 8px;
+  flex-shrink: 0;
+}
+
+.sideChatList {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sideChatMsg {
+  padding: 8px 10px;
+  border-radius: var(--ag-r-md);
+  border: 1px solid var(--ag-border-sub);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.sideChatMsgUser {
+  background: var(--ag-accent-soft);
+  border-color: var(--ag-accent);
+  align-self: flex-end;
+  max-width: 92%;
+}
+
+.sideChatMsgAssistant {
+  background: var(--ag-card);
+  align-self: stretch;
+}
+
+.sideChatUserText {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.sideChatMsgActions {
+  margin-top: 6px;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sideChatComposer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-top: 4px;
+  border-top: 1px solid var(--ag-border-sub);
+}
+
+.sideChatTextarea {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  border-radius: var(--ag-r-sm);
+  border: 1px solid var(--ag-border);
+  background: var(--ag-card);
+  color: var(--ag-fg);
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.4;
+}

@@ -1,12 +1,16 @@
 import { fireEvent, render, screen } from '@testing-library/preact';
 import { describe, expect, it, vi } from 'vitest';
 import type { QueuedMessage, SessionEvent } from '../types';
-import { buildDisplayTimeline, isInternalAgentEvent } from './chatFilter';
+import {
+  buildDisplayTimeline,
+  isEventAwaitingApproval,
+  isInternalAgentEvent
+} from './chatFilter';
+import { Composer } from './Composer';
 import { Markdown } from './Markdown';
 import { PendingFloatingCard } from './PendingFloatingCard';
 import { StepCard } from './StepCard';
 import { ToolGroupCard } from './ToolGroupCard';
-import { VirtualChatList } from './VirtualChatList';
 
 describe('chatFilter & buildDisplayTimeline', () => {
   it('filters internal agent/swarm/system/IPC messages while keeping real chat & errors & pending steps', () => {
@@ -322,11 +326,12 @@ describe('ToolGroupCard & StepCard collapsed defaults + inline interactions', ()
     expect(screen.getByText('✓ 日志模块')).toBeInTheDocument();
   });
 
-  it('renders queued messages at bottom of VirtualChatList with Steer, Edit, Remove, Retry actions', () => {
+  it('renders queued messages above quick prompts bar in Composer with Steer, SideChat, Edit, Remove, Retry actions and removes inline dispatch toggle', () => {
     const onSteer = vi.fn();
     const onEdit = vi.fn();
     const onRemove = vi.fn();
     const onRetry = vi.fn();
+    const onSideChat = vi.fn();
 
     const queue: QueuedMessage[] = [
       {
@@ -360,17 +365,41 @@ describe('ToolGroupCard & StepCard collapsed defaults + inline interactions', ()
     ];
 
     render(
-      <VirtualChatList
-        events={[]}
-        activeSessionId="s1"
+      <Composer
+        text=""
+        images={[]}
+        presets={[]}
+        models={[{ id: 'm1', label: 'Gemini 4 Neon (High)' }]}
+        selectedModelId="m1"
+        chatMode="chat"
+        dispatchMode="queue"
         permissionLevel="L1"
+        running={true}
+        voiceSupported={false}
+        activeSessionId="s1"
         queue={queue}
+        onTextChange={vi.fn()}
+        onAddImage={vi.fn()}
+        onRemoveImage={vi.fn()}
+        onModelChange={vi.fn()}
+        onChatModeChange={vi.fn()}
+        onSend={vi.fn()}
+        onCancel={vi.fn()}
+        onOptimize={vi.fn().mockResolvedValue(null)}
         onSteerQueueItem={onSteer}
         onEditQueueItem={onEdit}
         onRemoveQueueItem={onRemove}
         onRetryQueueItem={onRetry}
+        onSendQueueToSideChat={onSideChat}
       />
     );
+
+    expect(screen.queryByTestId('composer-dispatch-mode')).toBeNull();
+    const queueList = screen.getByTestId('chat-queue-list');
+    const quickBar = screen.getByTestId('composer-quick-bar');
+    expect(
+      Boolean(queueList.compareDocumentPosition(quickBar) & Node.DOCUMENT_POSITION_FOLLOWING)
+    ).toBe(true);
 
     expect(screen.getByTestId('queued-msg-q1')).toBeInTheDocument();
     expect(screen.getByTestId('queued-msg-q2')).toBeInTheDocument();
@@ -378,6 +407,9 @@ describe('ToolGroupCard & StepCard collapsed defaults + inline interactions', ()
 
     fireEvent.click(screen.getByTestId('queue-steer-q1'));
     expect(onSteer).toHaveBeenCalledWith('q1');
+
+    fireEvent.click(screen.getByTestId('queue-sidechat-q1'));
+    expect(onSideChat).toHaveBeenCalledWith('q1');
 
     fireEvent.click(screen.getByTestId('queue-edit-q1'));
     expect(onEdit).toHaveBeenCalledWith('q1');
@@ -420,5 +452,38 @@ describe('ToolGroupCard & StepCard collapsed defaults + inline interactions', ()
   it('renders Markdown with streaming cursor safely', () => {
     const { container } = render(<Markdown text="Hello **stream**" streaming={true} />);
     expect(container.textContent).toContain('Hello stream');
+  });
+
+  it('does not treat Turbo-mode non-interactive pending or generic tool steps as awaiting approval', () => {
+    const turboCmd: SessionEvent = {
+      seq: 20,
+      kind: 'command',
+      status: 'pending',
+      requiresApproval: false,
+      rawType: 'CORTEX_STEP_TYPE_RUN_COMMAND',
+      payload: { commandLine: 'npm test' }
+    };
+    const genericNoReq: SessionEvent = {
+      seq: 21,
+      kind: 'tool_generic',
+      status: 'pending',
+      rawType: 'CORTEX_STEP_TYPE_GENERIC',
+      payload: { toolName: 'Generic', args: {}, result: null }
+    };
+    const realApproval: SessionEvent = {
+      seq: 22,
+      kind: 'command',
+      status: 'pending',
+      requiresApproval: true,
+      rawType: 'CORTEX_STEP_TYPE_RUN_COMMAND',
+      payload: {
+        commandLine: 'rm -rf build',
+        requestedInteraction: { interaction: { permission: { scope: 'PERMISSION_SCOPE_ONCE' } } }
+      }
+    };
+
+    expect(isEventAwaitingApproval(turboCmd)).toBe(false);
+    expect(isEventAwaitingApproval(genericNoReq)).toBe(false);
+    expect(isEventAwaitingApproval(realApproval)).toBe(true);
   });
 });

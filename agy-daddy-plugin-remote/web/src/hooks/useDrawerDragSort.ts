@@ -209,6 +209,9 @@ function setDocumentDragging(active: boolean): void {
   if (typeof document === 'undefined') return;
   if (active) {
     document.documentElement.dataset.agyDragging = '1';
+    try {
+      window.getSelection?.()?.removeAllRanges?.();
+    } catch {}
   } else {
     delete document.documentElement.dataset.agyDragging;
     document.documentElement.dataset.agyDragEndedAt = String(Date.now());

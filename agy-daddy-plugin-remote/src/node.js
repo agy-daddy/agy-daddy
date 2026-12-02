@@ -27,6 +27,12 @@ const { createWebPushManager } = require('./web-push');
 const { createPtyManager } = require('./pty-bridge');
 const { createTaskManager } = require('./task-manager');
 const { createMobileWorkspaceService } = require('./mobile-workspace');
+let createSideChatService = null;
+try {
+  ({ createSideChatService } = require('../../agy-daddy-plugin-web/src/side-chat-service'));
+} catch {
+  createSideChatService = null;
+}
 const {
   createWorkspaceBrowser,
   normalizeLocalPath,
@@ -64,18 +70,50 @@ const STEP_STATUS_MAP = Object.freeze({
   CORTEX_STEP_STATUS_DONE: 'done',
   CORTEX_STEP_STATUS_GENERATING: 'generating',
   CORTEX_STEP_STATUS_RUNNING: 'running',
+  CORTEX_STEP_STATUS_WAITING: 'pending',
   CORTEX_STEP_STATUS_PENDING: 'pending',
   CORTEX_STEP_STATUS_ERROR: 'error',
+  CORTEX_STEP_STATUS_FAILED: 'error',
   CORTEX_STEP_STATUS_CANCELED: 'canceled',
   CORTEX_STEP_STATUS_CANCELLED: 'canceled',
+  CORTEX_STEP_STATUS_SKIPPED: 'canceled',
+  CORTEX_STEP_STATUS_CLEARED: 'canceled',
+  CORTEX_STEP_STATUS_UNSPECIFIED: 'canceled',
   done: 'done',
   generating: 'generating',
   running: 'running',
+  waiting: 'pending',
   pending: 'pending',
   error: 'error',
+  failed: 'error',
   canceled: 'canceled',
-  cancelled: 'canceled'
+  cancelled: 'canceled',
+  skipped: 'canceled',
+  cleared: 'canceled'
 });
+
+function hasActiveRequestedInteraction(step) {
+  if (!isPlainObject(step)) return false;
+  if (Array.isArray(step.completedInteractions) && step.completedInteractions.length > 0) {
+    return false;
+  }
+  const req = isPlainObject(step.requestedInteraction?.interaction)
+    ? step.requestedInteraction.interaction
+    : (isPlainObject(step.requestedInteraction) ? step.requestedInteraction : null);
+  return Boolean(req && Object.keys(req).length > 0);
+}
+
+function computeStepRequiresApproval(step, status, kind) {
+  if (status !== 'pending' || kind === 'user') return false;
+  if (Array.isArray(step?.completedInteractions) && step.completedInteractions.length > 0) {
+    return false;
+  }
+  if (hasActiveRequestedInteraction(step)) return true;
+  if (kind === 'ask_question' && Array.isArray(step?.askQuestion?.questions) && step.askQuestion.questions.length > 0) {
+    return true;
+  }
+  return false;
+}
 const STEP_KIND_MAP = Object.freeze({
   CORTEX_STEP_TYPE_USER_INPUT: { kind: 'user', field: 'userInput' },
   CORTEX_STEP_TYPE_PLANNER_RESPONSE: { kind: 'thinking_and_text', field: 'plannerResponse' },
@@ -1121,6 +1159,7 @@ function normalizeStepEvent(step, idx) {
       seq,
       kind: spec.kind,
       status,
+      requiresApproval: computeStepRequiresApproval(safe, status, spec.kind),
       rawType,
       ...(safe.title ? { title: safe.title } : {}),
       payload
@@ -1130,6 +1169,7 @@ function normalizeStepEvent(step, idx) {
     seq,
     kind: 'tool_generic',
     status,
+    requiresApproval: computeStepRequiresApproval(safe, status, 'tool_generic'),
     rawType,
     ...(safe.title ? { title: safe.title } : {}),
     payload: { ...safe }
@@ -1392,8 +1432,61 @@ function createStandaloneRpcAdapter(rpc, options = {}) {
     }
   }
 
+  let standaloneConvServiceSupported = null;
+  function isConvUnsupportedErr(msg = '') {
+    return /unknown service|unknown method|unimplemented|not found.*method|404.*product\.v1\.ConversationService|method.*not allowed|rpc_method_blocked/i.test(String(msg || ''));
+  }
+  function isConvNotFoundErr(msg = '') {
+    return /conversation not found|trajectory not found|cascade not found|not_found|no such conversation|does not exist/i.test(String(msg || ''));
+  }
+  async function callStandaloneConvDetailed(method, payload = {}, opts = {}) {
+    if (standaloneConvServiceSupported === false) {
+      return { ok: false, data: null, unsupported: true, notFound: false, errorMessage: 'CONVERSATION_SERVICE_UNSUPPORTED' };
+    }
+    try {
+      const res = await rpc.call(`product.v1.ConversationService/${method}`, payload, opts);
+      if (res && typeof res === 'object') {
+        standaloneConvServiceSupported = true;
+        return { ok: true, data: res, unsupported: false, notFound: false, errorMessage: '' };
+      }
+      return { ok: false, data: null, unsupported: false, notFound: false, errorMessage: 'INVALID_RPC_RESPONSE' };
+    } catch (err) {
+      const msg = String(err?.message || '');
+      const notFound = isConvNotFoundErr(msg);
+      const unsupported = isConvUnsupportedErr(msg);
+      if (unsupported) standaloneConvServiceSupported = false;
+      else if (notFound) standaloneConvServiceSupported = true;
+      return { ok: false, data: null, unsupported, notFound, errorMessage: msg };
+    }
+  }
+  async function listStandaloneNativeConvs({ includeArchived = false } = {}) {
+    if (standaloneConvServiceSupported === false) return null;
+    const all = [];
+    const seen = new Set();
+    let pageToken = '';
+    for (let page = 0; page < 5; page += 1) {
+      const res = await callStandaloneConvDetailed('ListConversations', {
+        pageSize: 100,
+        includeArchived: Boolean(includeArchived),
+        ...(pageToken ? { pageToken } : {})
+      }, { timeoutMs: 8000 });
+      if (!res.ok || !Array.isArray(res.data?.conversations)) {
+        return page === 0 ? null : all;
+      }
+      for (const conv of res.data.conversations) {
+        const id = String(conv?.id || '').trim();
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        all.push(conv);
+      }
+      if (!res.data.nextPageToken || res.data.conversations.length === 0) break;
+      pageToken = String(res.data.nextPageToken);
+    }
+    return all;
+  }
+
   const adapter = {
-    async listSessions({ limit = DEFAULT_SESSION_LIMIT } = {}) {
+    async listSessions({ limit = DEFAULT_SESSION_LIMIT, includeArchived = false } = {}) {
       ensureRpc();
       if (!inflightTrajectoriesPromise) {
         inflightTrajectoriesPromise = Promise.resolve()
@@ -1402,11 +1495,55 @@ function createStandaloneRpcAdapter(rpc, options = {}) {
             inflightTrajectoriesPromise = null;
           });
       }
-      const resp = await inflightTrajectoriesPromise;
+      const [trajOutcome, nativeConvs] = await Promise.all([
+        inflightTrajectoriesPromise.then(
+          (value) => ({ ok: true, value }),
+          (err) => ({ ok: false, err })
+        ),
+        listStandaloneNativeConvs({ includeArchived: Boolean(includeArchived) }).catch(() => null)
+      ]);
+      if (!trajOutcome.ok && !Array.isArray(nativeConvs)) {
+        throw trajOutcome.err;
+      }
+      const resp = trajOutcome.ok ? trajOutcome.value : null;
       const summaries = isPlainObject(resp?.trajectorySummaries) ? resp.trajectorySummaries : {};
-      const sessions = Object.entries(summaries)
-        .map(([id, item]) => normalizeSummary(id, item))
-        .sort((a, b) => (Date.parse(b.lastModifiedTime || '') || 0) - (Date.parse(a.lastModifiedTime || '') || 0));
+      const trajSessions = Object.entries(summaries)
+        .map(([id, item]) => normalizeSummary(id, item));
+      let sessions;
+      if (Array.isArray(nativeConvs)) {
+        const trajById = new Map(trajSessions.map((t) => [t.cascadeId, t]));
+        const seenIds = new Set();
+        sessions = [];
+        for (const conv of nativeConvs) {
+          const cid = String(conv?.id || '').trim();
+          if (!cid || seenIds.has(cid)) continue;
+          seenIds.add(cid);
+          const traj = trajById.get(cid) || null;
+          const runState = String(conv?.state?.runState || '').trim();
+          const nativeRunning = runState === 'RUN_STATE_RUNNING' || runState === 'RUN_STATE_CANCELLING';
+          const annTitle = typeof conv?.annotations?.title === 'string' ? conv.annotations.title.trim() : '';
+          const stateSummary = typeof conv?.state?.summary === 'string' ? conv.state.summary.trim() : '';
+          const resolvedTitle = annTitle || traj?.title || stateSummary || '';
+          sessions.push({
+            ...(traj || {}),
+            cascadeId: cid,
+            title: resolvedTitle,
+            hasTitle: Boolean(resolvedTitle),
+            summary: stateSummary || traj?.summary || resolvedTitle,
+            status: nativeRunning ? 'CASCADE_RUN_STATUS_RUNNING' : (traj?.status || 'CASCADE_RUN_STATUS_IDLE'),
+            notFullyIdle: Boolean(traj?.notFullyIdle || nativeRunning),
+            stepCount: Number.isFinite(Number(traj?.stepCount)) ? Number(traj.stepCount) : 0,
+            createdTime: conv?.metadata?.createTime || traj?.createdTime || null,
+            lastModifiedTime: traj?.lastModifiedTime || conv?.state?.updateTime || conv?.metadata?.createTime || null,
+            nativePinned: Boolean(conv?.annotations?.pinned),
+            nativeArchived: Boolean(conv?.annotations?.archived),
+            fromConversationService: true
+          });
+        }
+      } else {
+        sessions = trajSessions;
+      }
+      sessions.sort((a, b) => (Date.parse(b.lastModifiedTime || '') || 0) - (Date.parse(a.lastModifiedTime || '') || 0));
       return { ok: true, sessions: sessions.slice(0, Math.max(1, Number(limit) || DEFAULT_SESSION_LIMIT)) };
     },
     async getSessionDetail(cascadeId) {
@@ -1546,9 +1683,67 @@ function createStandaloneRpcAdapter(rpc, options = {}) {
     },
     async deleteSession(cascadeId) {
       ensureRpc();
-      await rpc.call('DeleteCascadeTrajectory', { cascadeId });
+      let deletedOnHost = false;
+      let alreadyDeletedOnHost = false;
+      let lastErr = null;
+      const convDel = await callStandaloneConvDetailed('DeleteConversation', { conversationId: cascadeId });
+      if (convDel.ok) {
+        deletedOnHost = true;
+      } else if (convDel.notFound) {
+        deletedOnHost = true;
+        alreadyDeletedOnHost = true;
+      } else {
+        if (convDel.errorMessage) lastErr = new Error(convDel.errorMessage);
+        try {
+          await rpc.call('DeleteCascadeTrajectory', { cascadeId });
+          deletedOnHost = true;
+        } catch (err) {
+          if (isConvNotFoundErr(err?.message)) {
+            deletedOnHost = true;
+            alreadyDeletedOnHost = true;
+          } else {
+            lastErr = err;
+          }
+        }
+      }
+      if (!deletedOnHost) {
+        throw lastErr || new Error('HOST_DELETE_UNAVAILABLE');
+      }
       cursors.delete(cascadeId);
-      return { ok: true, cascadeId, hostCleaned: true };
+      return {
+        ok: true,
+        cascadeId,
+        hostCleaned: true,
+        ...(alreadyDeletedOnHost ? { alreadyDeletedOnHost: true } : {})
+      };
+    },
+    async renameSession(cascadeId, title) {
+      ensureRpc();
+      const cleanTitle = String(title || '').trim();
+      if (!cleanTitle || cleanTitle.length > 200) {
+        const err = new Error('INVALID_SESSION_TITLE');
+        err.code = 'INVALID_SESSION_TITLE';
+        err.statusCode = 400;
+        throw err;
+      }
+      const convRes = await callStandaloneConvDetailed('UpdateConversation', {
+        conversationId: cascadeId,
+        annotations: { title: cleanTitle }
+      });
+      if (convRes.ok) {
+        return { ok: true, cascadeId, title: cleanTitle };
+      }
+      if (convRes.notFound) {
+        const err = new Error('SESSION_NOT_FOUND');
+        err.code = 'SESSION_NOT_FOUND';
+        err.statusCode = 404;
+        throw err;
+      }
+      await rpc.call('UpdateConversationAnnotations', {
+        cascadeId,
+        annotations: { title: cleanTitle }
+      });
+      return { ok: true, cascadeId, title: cleanTitle };
     },
     async approveStep(cascadeId, stepIdx, decision = 'allow', payload = {}) {
       ensureRpc();
@@ -1565,6 +1760,25 @@ function createStandaloneRpcAdapter(rpc, options = {}) {
       const resolvedStepIndex = Number.isInteger(step?.sourceTrajectoryStepInfo?.stepIndex)
         ? step.sourceTrajectoryStepInfo.stepIndex
         : (Number.isInteger(step?.stepIndex) ? step.stepIndex : stepIdx);
+
+      if (isPlainObject(step)) {
+        const rawSt = typeof step.status === 'string' ? step.status.trim() : '';
+        const fetchedStatus = STEP_STATUS_MAP[rawSt] || STEP_STATUS_MAP[rawSt.toUpperCase()] || 'pending';
+        const alreadyNonPending = fetchedStatus !== 'pending';
+        const alreadyAnswered = Array.isArray(step.completedInteractions) && step.completedInteractions.length > 0;
+        const missingInteraction = !hasActiveRequestedInteraction(step) && !isPlainObject(payload?.requestedInteraction);
+        if (alreadyNonPending || alreadyAnswered || missingInteraction) {
+          return {
+            ok: true,
+            supported: true,
+            alreadyResolved: true,
+            cascadeId,
+            stepIndex: resolvedStepIndex,
+            trajectoryId
+          };
+        }
+      }
+
       const reqInt = step?.requestedInteraction?.interaction || step?.requestedInteraction || payload?.requestedInteraction || {};
 
       let interactionType = 'permission';
@@ -1586,10 +1800,18 @@ function createStandaloneRpcAdapter(rpc, options = {}) {
         interactionBody = { confirm: allow, ...(cmd ? { proposedCommandLine: cmd, submittedCommandLine: cmd } : {}) };
       }
 
-      await rpc.call('HandleCascadeUserInteraction', {
-        cascadeId,
-        interaction: { trajectoryId, stepIndex: resolvedStepIndex, [interactionType]: interactionBody }
-      });
+      try {
+        await rpc.call('HandleCascadeUserInteraction', {
+          cascadeId,
+          interaction: { trajectoryId, stepIndex: resolvedStepIndex, [interactionType]: interactionBody }
+        });
+      } catch (rpcErr) {
+        const msg = String(rpcErr?.message || '');
+        if (/no pending|already|not waiting|failed_precondition|invalid.*step|not awaiting/i.test(msg)) {
+          return { ok: true, supported: true, alreadyResolved: true, cascadeId, stepIndex: resolvedStepIndex, trajectoryId, interactionType };
+        }
+        throw rpcErr;
+      }
       return { ok: true, supported: true, cascadeId, stepIndex: resolvedStepIndex, trajectoryId, interactionType };
     },
     async answerQuestion(cascadeId, stepIdx, answers = [], payload = {}) {
@@ -2142,6 +2364,7 @@ async function activate(host) {
       }
     },
     onExternalOrgChanged: (_org, summary) => {
+      void callHarness('invalidateSessionsCache', []).catch(() => {});
       if (sseBrokerRef) {
         sseBrokerRef.emit('state.patch', { key: 'state:session.org@1', value: summary });
         sseBrokerRef.emit('org.updated', summary);
@@ -2349,6 +2572,45 @@ async function activate(host) {
     }
   }
 
+  function attachReadStateToSessions(sessions = []) {
+    const rawRead = unwrapStateEntry(host.state?.get?.('state:session.readState@1'));
+    const readMap = isPlainObject(rawRead?.sessions)
+      ? rawRead.sessions
+      : (isPlainObject(rawRead?.sessionReadState) ? rawRead.sessionReadState : {});
+    const initMs = Date.parse(rawRead?.readStateInitializedAt || '') || 0;
+    return sessions.map((s) => {
+      if (!s || typeof s !== 'object') return s;
+      const cid = String(s.cascadeId || '').trim();
+      const isRunning = /RUNNING|GENERATING/i.test(String(s.status || '')) || Boolean(s.notFullyIdle);
+      const readEntry = cid && isPlainObject(readMap[cid]) ? readMap[cid] : null;
+      let unread = Boolean(s.unread);
+      if (isRunning || s.isSubagent) {
+        unread = false;
+      } else if (readEntry) {
+        if (readEntry.forceUnread === true) {
+          unread = true;
+        } else {
+          const compMs = Math.max(
+            Date.parse(s.lastCompletedTime || '') || 0,
+            Date.parse(s.lastModifiedTime || '') || 0
+          );
+          const readMs = Date.parse(readEntry.lastReadAt || '') || 0;
+          const stepCount = Number.isFinite(Number(s.stepCount)) ? Number(s.stepCount) : 0;
+          const readStep = Number.isFinite(Number(readEntry.lastReadStepCount)) ? Number(readEntry.lastReadStepCount) : 0;
+          unread = (stepCount > 0) && ((compMs > readMs + 500) || (stepCount > readStep));
+        }
+      } else if (initMs > 0) {
+        const compMs = Math.max(
+          Date.parse(s.lastCompletedTime || '') || 0,
+          Date.parse(s.lastModifiedTime || '') || 0
+        );
+        const stepCount = Number.isFinite(Number(s.stepCount)) ? Number(s.stepCount) : 0;
+        unread = stepCount > 0 && compMs > initMs + 500;
+      }
+      return { ...s, unread };
+    });
+  }
+
   async function safeListSessions(opts = {}) {
     const requestedLimit = Number.isFinite(Number(opts.limit)) && Number(opts.limit) > 0
       ? Number(opts.limit)
@@ -2357,7 +2619,11 @@ async function activate(host) {
     const includeArchived = Boolean(opts.includeArchived);
     const refreshWorktrees = Boolean(opts.refreshWorktrees);
     try {
-      const res = await callHarness('listSessions', [{ limit: Math.max(requestedLimit, DEFAULT_SESSION_LIMIT), includeSubagents }]);
+      const res = await callHarness('listSessions', [{
+        limit: Math.max(requestedLimit, DEFAULT_SESSION_LIMIT),
+        includeSubagents,
+        includeArchived
+      }]);
       const sessions = Array.isArray(res?.sessions) ? res.sessions : [];
       recordDiscoveredRootsFromSessions(sessions);
       const allowedRoots = getEffectiveAllowedRoots();
@@ -2380,7 +2646,7 @@ async function activate(host) {
         revision: enriched.revision,
         rpcConnected: true,
         offline: false,
-        sessions: enriched.sessions,
+        sessions: attachReadStateToSessions(enriched.sessions),
         groups: enriched.groups,
         projects: enriched.projects,
         collapsedNodes: enriched.collapsedNodes || { projects: {}, worktrees: {} },
@@ -3168,11 +3434,15 @@ async function activate(host) {
         modelTree: modelsRes?.tree || null
       });
       const appSendDefaults = readAppSendPreferences();
+      const composerSnapForBoot = unwrapStateEntry(host.state?.get?.('state:composer.settings@1'));
+      const composerBootDispatch = composerSnapForBoot?.settings?.dispatchMode === 'queue' || composerSnapForBoot?.settings?.dispatchMode === 'steer'
+        ? composerSnapForBoot.settings.dispatchMode
+        : null;
       return {
         ok: true,
         channel,
         permissionLevel,
-        defaultDispatchMode: appSendDefaults.dispatchMode,
+        defaultDispatchMode: composerBootDispatch || appSendDefaults.dispatchMode,
         appSendDefaults,
         permissionInfo: {
           level: permissionLevel,
@@ -3329,13 +3599,64 @@ async function activate(host) {
           }
         } catch {}
       }
+      let nativeSynced = false;
       if (host?.rpc && typeof host.rpc.call === 'function') {
-        await host.rpc.call('product.v1.ConversationService/UpdateConversation', {
-          conversationId: id,
-          annotations: { archived: body.archived }
-        }).catch(() => {});
+        const isNotFound = (msg = '') => /conversation not found|trajectory not found|cascade not found|not_found|no such conversation|does not exist/i.test(String(msg || ''));
+        const isUnsupported = (msg = '') => /unknown service|unknown method|unimplemented|not found.*method|404.*product\.v1\.ConversationService|method.*not allowed|rpc_method_blocked/i.test(String(msg || ''));
+        try {
+          await host.rpc.call('product.v1.ConversationService/UpdateConversation', {
+            conversationId: id,
+            annotations: { archived: body.archived }
+          });
+          nativeSynced = true;
+        } catch (err) {
+          const msg = String(err?.message || '');
+          if (isNotFound(msg)) {
+            const delRes = sessionOrgStore.deleteSessionOrgRecord(id, { mode: 'host_deleted' });
+            await callHarness('invalidateSessionsCache', []).catch(() => {});
+            if (!body.archived) {
+              return { ok: false, statusCode: 404, error: 'SESSION_NOT_FOUND' };
+            }
+            return {
+              ok: true,
+              cascadeId: id,
+              archived: true,
+              alreadyRemovedOnHost: true,
+              nativeSynced: true,
+              ...(Number.isFinite(Number(delRes?.revision)) ? { revision: Number(delRes.revision) } : {}),
+              ...(Number.isFinite(Number(delRes?.archivedCount)) ? { archivedCount: Number(delRes.archivedCount) } : {})
+            };
+          }
+          if (isUnsupported(msg)) {
+            try {
+              await host.rpc.call('UpdateConversationAnnotations', {
+                cascadeId: id,
+                annotations: { archived: body.archived }
+              });
+              nativeSynced = true;
+            } catch (fbErr) {
+              if (isNotFound(fbErr?.message)) {
+                const delRes = sessionOrgStore.deleteSessionOrgRecord(id, { mode: 'host_deleted' });
+                await callHarness('invalidateSessionsCache', []).catch(() => {});
+                if (!body.archived) {
+                  return { ok: false, statusCode: 404, error: 'SESSION_NOT_FOUND' };
+                }
+                return {
+                  ok: true,
+                  cascadeId: id,
+                  archived: true,
+                  alreadyRemovedOnHost: true,
+                  nativeSynced: true,
+                  ...(Number.isFinite(Number(delRes?.revision)) ? { revision: Number(delRes.revision) } : {}),
+                  ...(Number.isFinite(Number(delRes?.archivedCount)) ? { archivedCount: Number(delRes.archivedCount) } : {})
+                };
+              }
+            }
+          }
+        }
       }
-      return sessionOrgStore.archiveSession(id, {
+      await callHarness('invalidateSessionsCache', []).catch(() => {});
+      const orgRes = sessionOrgStore.archiveSession(id, {
         archived: body.archived,
         stepCount,
         isRunning,
@@ -3343,6 +3664,77 @@ async function activate(host) {
         projectName,
         titleSnapshot
       });
+      if (!orgRes || orgRes.ok === false) return orgRes;
+      return { ...orgRes, nativeSynced };
+    },
+    async renameSession(id, body = {}) {
+      const cleanId = String(id || '').trim();
+      const title = typeof body?.title === 'string' ? body.title.trim() : '';
+      if (!cleanId) return { ok: false, statusCode: 400, error: 'INVALID_CASCADE_ID' };
+      if (!title || title.length > 200) {
+        return { ok: false, statusCode: 400, error: 'INVALID_SESSION_TITLE' };
+      }
+      try {
+        const res = await callHarness('renameSession', [cleanId, title]);
+        if (res?.ok !== false) {
+          host.events?.emit?.('session:renamed@1', {
+            cascadeId: cleanId,
+            title,
+            publisher: 'agy-daddy.remote',
+            updatedAt: new Date().toISOString()
+          });
+          sseBrokerRef?.emit('org.updated', {
+            action: 'session.renamed',
+            cascadeId: cleanId,
+            title,
+            updatedAt: new Date().toISOString()
+          });
+          return { ok: true, cascadeId: cleanId, title };
+        }
+        return res;
+      } catch (err) {
+        const code = err?.code || 'RENAME_SESSION_UNAVAILABLE';
+        const statusCode = Number.isInteger(err?.statusCode) ? err.statusCode : (code === 'SESSION_NOT_FOUND' ? 404 : 503);
+        return { ok: false, statusCode, error: code, message: err?.message || code };
+      }
+    },
+    async markSessionRead(id, body = {}) {
+      const cleanId = String(id || '').trim();
+      if (!cleanId) return { ok: false, statusCode: 400, error: 'INVALID_CASCADE_ID' };
+      const wantUnread = body?.unread === true;
+      const nowIso = new Date().toISOString();
+      const rawRead = unwrapStateEntry(host.state?.get?.('state:session.readState@1'));
+      const prevSessions = isPlainObject(rawRead?.sessions)
+        ? { ...rawRead.sessions }
+        : (isPlainObject(rawRead?.sessionReadState) ? { ...rawRead.sessionReadState } : {});
+      const prevEntry = isPlainObject(prevSessions[cleanId]) ? prevSessions[cleanId] : {};
+      const nextStep = Number.isFinite(Number(body?.lastReadStepCount))
+        ? Math.max(0, Math.floor(Number(body.lastReadStepCount)))
+        : (Number.isFinite(Number(prevEntry.lastReadStepCount)) ? Number(prevEntry.lastReadStepCount) : 0);
+      prevSessions[cleanId] = wantUnread
+        ? {
+            lastReadAt: prevEntry.lastReadAt || new Date(0).toISOString(),
+            lastReadStepCount: nextStep,
+            forceUnread: true,
+            updatedAt: nowIso
+          }
+        : {
+            lastReadAt: typeof body?.lastReadAt === 'string' && body.lastReadAt ? body.lastReadAt : nowIso,
+            lastReadStepCount: nextStep,
+            forceUnread: false,
+            updatedAt: nowIso
+          };
+      const snapshot = {
+        ok: true,
+        readStateInitializedAt: rawRead?.readStateInitializedAt || nowIso,
+        sessions: prevSessions
+      };
+      host.state?.set?.('state:session.readState@1', snapshot);
+      sseBrokerRef?.emit('state.patch', {
+        key: 'state:session.readState@1',
+        value: snapshot
+      });
+      return { ok: true, cascadeId: cleanId, unread: wantUnread, readState: prevSessions[cleanId] };
     },
     async deleteSession(id, { mode = 'auto' } = {}) {
       const cleanMode = String(mode || 'auto').trim().toLowerCase();
@@ -3596,7 +3988,11 @@ async function activate(host) {
         }
         persistConfig();
       }
-      const dispatchMode = normalizeDispatchMode(body?.dispatchMode) || readAppSendPreferences().dispatchMode;
+      const composerSnapForSend = unwrapStateEntry(host.state?.get?.('state:composer.settings@1'));
+      const composerSendDispatch = composerSnapForSend?.settings?.dispatchMode === 'queue' || composerSnapForSend?.settings?.dispatchMode === 'steer'
+        ? composerSnapForSend.settings.dispatchMode
+        : null;
+      const dispatchMode = normalizeDispatchMode(body?.dispatchMode) || composerSendDispatch || readAppSendPreferences().dispatchMode;
       if (dispatchMode === 'queue') {
         const existingQueue = sseBroker.listQueue(id);
         let isRunning = existingQueue.length > 0;
@@ -3651,6 +4047,9 @@ async function activate(host) {
         : (isPlainObject(stateSnap?.settings) ? stateSnap.settings : {});
       const available = Boolean(quickRes?.ok || freqRes?.ok || settingsRes?.ok || stateSnap?.available);
       const settings = {
+        ...(rawSettings.dispatchMode === 'queue' || rawSettings.dispatchMode === 'steer'
+          ? { dispatchMode: rawSettings.dispatchMode }
+          : {}),
         showQuickBar: rawSettings.showQuickBar !== false,
         ghostSuggest: rawSettings.ghostSuggest !== false,
         showPromptOptimizer: rawSettings.showPromptOptimizer !== false,
@@ -3902,6 +4301,15 @@ async function activate(host) {
     }
   };
 
+  const sideChatService = typeof createSideChatService === 'function'
+    ? createSideChatService({
+        rpc: host.rpc,
+        harnessAdapter: {
+          listModels: () => callHarness('listModels', []).catch(() => ({ models: [] }))
+        }
+      })
+    : null;
+
   const bindHost = (config.channels.lan || config.channels.tailscale || config.channels.bonjour) ? '0.0.0.0' : '127.0.0.1';
   const listenPort = isTestMode() ? 0 : config.port;
   server = new MobileRemoteServer({
@@ -3922,6 +4330,7 @@ async function activate(host) {
     sseBroker,
     ptyManager,
     taskManager,
+    sideChatService,
     webPush,
     getNotificationConfig: () => ({
       enablePushNotifications: config.enablePushNotifications !== false,
@@ -4082,7 +4491,13 @@ async function activate(host) {
           publicUrl: cfState.publicUrl || '',
           error: cfState.error || null
         },
-        tunnelConfigError: tunnelConfigError || cfState.error || ''
+        tunnelConfigError: tunnelConfigError || cfState.error || '',
+        pinConfig: {
+          enabled: Boolean(config.pinEnabled && config.pinHash && config.pinSalt),
+          pinSalt: config.pinSalt || '',
+          pinHash: config.pinHash || '',
+          pinEpoch
+        }
       };
     },
     getPairingBundle() {
@@ -4497,7 +4912,26 @@ async function activate(host) {
   });
   const stopOrgStateSub = host.state?.subscribe?.('state:session.org@1', (val, meta) => {
     if (meta?.publisher === 'agy-daddy.remote') return;
-    sessionOrgStore.syncFromExternalSignal(val);
+    void callHarness('invalidateSessionsCache', []).catch(() => {});
+    const synced = sessionOrgStore.syncFromExternalSignal(val);
+    if (!synced && val && typeof val === 'object' && val.lastMutation && sseBrokerRef) {
+      sseBrokerRef.emit('state.patch', { key: 'state:session.org@1', value: val });
+      sseBrokerRef.emit('org.updated', val);
+    }
+  });
+  const stopReadStateSub = host.state?.subscribe?.('state:session.readState@1', (rawVal, meta) => {
+    if (meta?.publisher === 'agy-daddy.remote') return;
+    sseBroker.emit('state.patch', {
+      key: 'state:session.readState@1',
+      value: unwrapStateEntry(rawVal)
+    });
+  });
+  const stopSessionRenamedSub = host.events?.on?.('session:renamed@1', (payload) => {
+    if (!isPlainObject(payload) || payload.publisher === 'agy-daddy.remote') return;
+    sseBroker.emit('org.updated', {
+      action: 'session.renamed',
+      ...payload
+    });
   });
   const stopStatusRoute = await host.bridge.registerRoute('/status', async () => {
     await refreshPcWebStatus();
@@ -4610,6 +5044,8 @@ async function activate(host) {
       }
     },
     stopOrgStateSub,
+    stopReadStateSub,
+    stopSessionRenamedSub,
     stopWorktreeSub,
     () => { sessionOrgStore.dispose(); },
     () => { remoteProvisioner.dispose(); },

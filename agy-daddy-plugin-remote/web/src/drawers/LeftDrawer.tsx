@@ -103,6 +103,8 @@ export interface LeftDrawerProps {
   ) => void;
   onShowToast?: (msg: string) => void;
   onReorderOrg?: (req: OrgReorderRequest) => Promise<void>;
+  onRenameSession?: (cascadeId: string, title: string) => Promise<boolean | void>;
+  onToggleSessionUnread?: (cascadeId: string, unread: boolean) => Promise<boolean | void>;
   onArchiveSession?: (cascadeId: string, archived: boolean) => Promise<boolean | void>;
   onDeleteSession?: (
     cascadeId: string,
@@ -252,6 +254,16 @@ function MoreDotsGlyph() {
   );
 }
 
+function ArchiveBoxGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
+      <rect x="2" y="2.5" width="12" height="3" rx="0.8" stroke="currentColor" strokeWidth="1.25" />
+      <path d="M3.2 5.5v7a1 1 0 0 0 1 1h7.6a1 1 0 0 0 1-1v-7" stroke="currentColor" strokeWidth="1.25" />
+      <path d="M6.2 8.5h3.6" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export function LeftDrawer({
   sessions,
   archivedList = [],
@@ -293,6 +305,8 @@ export function LeftDrawer({
   onOpenWorktreeInRightDrawer,
   onShowToast,
   onReorderOrg,
+  onRenameSession,
+  onToggleSessionUnread,
   onArchiveSession,
   onDeleteSession,
   onLoadArchived,
@@ -309,6 +323,7 @@ export function LeftDrawer({
   const { t } = useI18n();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [inlineArchivedExpanded, setInlineArchivedExpanded] = useState(false);
   const [selectedGroupFilter, setSelectedGroupFilter] = useState<string>('__all__');
   const [optimisticCollapse, setOptimisticCollapse] = useState<
     Record<string, OptimisticCollapseEntry>
@@ -1213,7 +1228,9 @@ export function LeftDrawer({
                 ? styles.dotAttention
                 : isSessionRunning(s)
                   ? styles.dotRunning
-                  : ''
+                  : s.unread
+                    ? styles.dotUnread
+                    : ''
             }`}
           />
           <span className={styles.sessionContent}>
@@ -1232,6 +1249,23 @@ export function LeftDrawer({
             </span>
           </span>
         </button>
+
+        {onArchiveSession && permissionLevel !== 'L0' && (
+          <button
+            type="button"
+            className={styles.actionBtn}
+            data-no-drag="1"
+            aria-label={s.archived ? t('left.restoreSession') : t('left.archiveSession')}
+            title={s.archived ? t('left.restoreSession') : t('left.archiveSession')}
+            data-testid={`quick-archive-session-${s.cascadeId}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              void onArchiveSession(s.cascadeId, !s.archived);
+            }}
+          >
+            <ArchiveBoxGlyph />
+          </button>
+        )}
 
         <button
           type="button"
@@ -1979,7 +2013,15 @@ export function LeftDrawer({
               </div>
             ) : (
               visibleArchived.map((s) => (
-                <div key={s.cascadeId} className={styles.archivedRow} data-testid={`archived-row-${s.cascadeId}`}>
+                <div
+                  key={s.cascadeId}
+                  className={`${styles.archivedRow} ${s.cascadeId === activeSessionId ? styles.archivedRowActive : ''}`}
+                  data-testid={`archived-row-${s.cascadeId}`}
+                  onClick={() => {
+                    onSelectSession(s.cascadeId);
+                    onClose();
+                  }}
+                >
                   <div className={styles.sessionContent}>
                     <span className={styles.sessionTitle}>{s.title}</span>
                     <span className={styles.sessionMeta}>
@@ -1991,7 +2033,10 @@ export function LeftDrawer({
                       )}
                     </span>
                   </div>
-                  <div className={styles.archivedRowActions}>
+                  <div
+                    className={styles.archivedRowActions}
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <button
                       type="button"
                       className={styles.restoreBtn}
@@ -2011,6 +2056,15 @@ export function LeftDrawer({
                         {t('left.deleteSession')}
                       </button>
                     )}
+                    <button
+                      type="button"
+                      className={styles.actionBtn}
+                      aria-label={t('left.moreActions')}
+                      data-testid={`archived-more-${s.cascadeId}`}
+                      onClick={() => openSessionActionSheet(s, '__archived__', 'normal')}
+                    >
+                      ···
+                    </button>
                   </div>
                 </div>
               ))
@@ -2105,6 +2159,42 @@ export function LeftDrawer({
                 )}
                 {standaloneZones.normal.map((s) =>
                   renderSessionRow(s, '__standalone__', 'normal', true)
+                )}
+              </div>
+            )}
+
+            {archivedCount > 0 && statusFilter === 'all' && (
+              <div
+                className={styles.inlineArchivedSection}
+                data-testid="inline-archived-sessions-section"
+              >
+                <button
+                  type="button"
+                  className={styles.inlineArchivedToggle}
+                  aria-expanded={inlineArchivedExpanded}
+                  data-testid="inline-archived-sessions-toggle"
+                  onClick={() => {
+                    const next = !inlineArchivedExpanded;
+                    setInlineArchivedExpanded(next);
+                    if (next) {
+                      void onLoadArchived?.();
+                    }
+                  }}
+                >
+                  <span className={styles.chevron}>{inlineArchivedExpanded ? '▾' : '▸'}</span>
+                  <ArchiveBoxGlyph />
+                  <span>{t('left.archivedSessionsSection', { count: archivedCount })}</span>
+                </button>
+                {inlineArchivedExpanded && (
+                  <div className={styles.inlineArchivedList}>
+                    {visibleArchived.length === 0 ? (
+                      <div className={styles.empty}>{t('left.archivedEmpty')}</div>
+                    ) : (
+                      visibleArchived.map((s) =>
+                        renderSessionRow(s, '__archived__', 'normal', false)
+                      )
+                    )}
+                  </div>
                 )}
               </div>
             )}
@@ -2207,12 +2297,17 @@ export function LeftDrawer({
                 }}
                 onCancel={() => setIconPickerMode(false)}
               />
-            ) : renameMode && (actionSheet.kind === 'group' || actionSheet.kind === 'project') ? (
+            ) : renameMode &&
+              (actionSheet.kind === 'group' ||
+                actionSheet.kind === 'project' ||
+                actionSheet.kind === 'session') ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <input
                   type="text"
                   className="ag-input"
+                  data-testid="action-rename-input"
                   value={renameDraft}
+                  maxLength={actionSheet.kind === 'session' ? 200 : 64}
                   onInput={(e) => setRenameDraft((e.target as HTMLInputElement).value)}
                 />
                 <div className={styles.modalActions}>
@@ -2226,14 +2321,17 @@ export function LeftDrawer({
                   <button
                     type="button"
                     className="ag-pill-btn ag-pill-btn-primary"
+                    data-testid="action-rename-confirm"
                     disabled={!renameDraft.trim()}
                     onClick={async () => {
                       const nextName = renameDraft.trim();
                       if (!nextName) return;
                       if (actionSheet.kind === 'group') {
                         await onRenameGroup?.(actionSheet.group.id, nextName);
-                      } else {
+                      } else if (actionSheet.kind === 'project') {
                         await onRenameProject?.(actionSheet.project.id, nextName);
+                      } else {
+                        await onRenameSession?.(actionSheet.session.cascadeId, nextName);
                       }
                       setRenameMode(false);
                       setActionSheet(null);
@@ -2678,26 +2776,112 @@ export function LeftDrawer({
 
                 {actionSheet.kind === 'session' && (
                   <>
+                    {onRenameSession && (
+                      <button
+                        type="button"
+                        className={styles.actionSheetBtn}
+                        disabled={permissionLevel === 'L0'}
+                        data-testid="action-rename-session"
+                        onClick={() => {
+                          setRenameDraft(actionSheet.session.title || '');
+                          setRenameMode(true);
+                        }}
+                      >
+                        <span>{t('left.renameSession')}</span>
+                      </button>
+                    )}
+                    {!actionSheet.session.archived && (
+                      <button
+                        type="button"
+                        className={styles.actionSheetBtn}
+                        disabled={permissionLevel === 'L0'}
+                        data-testid="action-pin-session"
+                        onClick={async () => {
+                          await onTogglePin?.(
+                            'session',
+                            actionSheet.session.cascadeId,
+                            !isSessionPinned(actionSheet.session)
+                          );
+                          setActionSheet(null);
+                        }}
+                      >
+                        <span>
+                          {isSessionPinned(actionSheet.session)
+                            ? t('left.unpinSession')
+                            : t('left.pinSession')}
+                        </span>
+                      </button>
+                    )}
+                    {onToggleSessionUnread && !isSessionRunning(actionSheet.session) && (
+                      <button
+                        type="button"
+                        className={styles.actionSheetBtn}
+                        disabled={permissionLevel === 'L0'}
+                        data-testid="action-toggle-unread-session"
+                        onClick={async () => {
+                          await onToggleSessionUnread(
+                            actionSheet.session.cascadeId,
+                            !actionSheet.session.unread
+                          );
+                          setActionSheet(null);
+                        }}
+                      >
+                        <span>
+                          {actionSheet.session.unread ? t('left.markRead') : t('left.markUnread')}
+                        </span>
+                      </button>
+                    )}
+                    <div className={styles.actionSheetDivider} aria-hidden="true" />
                     <button
                       type="button"
                       className={styles.actionSheetBtn}
-                      disabled={permissionLevel === 'L0'}
+                      data-testid="action-copy-session-title"
                       onClick={async () => {
-                        await onTogglePin?.(
-                          'session',
-                          actionSheet.session.cascadeId,
-                          !isSessionPinned(actionSheet.session)
-                        );
+                        const txt = actionSheet.session.title || actionSheet.session.cascadeId;
+                        try {
+                          await navigator.clipboard?.writeText(txt);
+                          onShowToast?.(t('left.copiedToast', { text: txt }));
+                        } catch {}
                         setActionSheet(null);
                       }}
                     >
-                      <span>
-                        {isSessionPinned(actionSheet.session)
-                          ? t('left.unpinSession')
-                          : t('left.pinSession')}
-                      </span>
+                      <span>{t('left.copySessionTitle')}</span>
                     </button>
-                    {onAssignSessionProject && (
+                    <button
+                      type="button"
+                      className={styles.actionSheetBtn}
+                      data-testid="action-copy-session-id"
+                      onClick={async () => {
+                        const cid = actionSheet.session.cascadeId;
+                        try {
+                          await navigator.clipboard?.writeText(cid);
+                          onShowToast?.(t('left.copiedToast', { text: cid }));
+                        } catch {}
+                        setActionSheet(null);
+                      }}
+                    >
+                      <span>{t('left.copySessionId')}</span>
+                    </button>
+                    {actionSheet.session.projectName && (
+                      <button
+                        type="button"
+                        className={styles.actionSheetBtn}
+                        data-testid="action-copy-project-name"
+                        onClick={async () => {
+                          const pname = actionSheet.session.projectName || '';
+                          if (pname) {
+                            try {
+                              await navigator.clipboard?.writeText(pname);
+                              onShowToast?.(t('left.copiedToast', { text: pname }));
+                            } catch {}
+                          }
+                          setActionSheet(null);
+                        }}
+                      >
+                        <span>{t('left.copyProjectName')}</span>
+                      </button>
+                    )}
+                    {onAssignSessionProject && !actionSheet.session.archived && (
                       <button
                         type="button"
                         className={styles.actionSheetBtn}
@@ -2709,10 +2893,12 @@ export function LeftDrawer({
                         <span>›</span>
                       </button>
                     )}
+                    <div className={styles.actionSheetDivider} aria-hidden="true" />
                     <button
                       type="button"
                       className={styles.actionSheetBtn}
                       disabled={permissionLevel === 'L0'}
+                      data-testid="action-archive-session"
                       onClick={async () => {
                         await onArchiveSession?.(
                           actionSheet.session.cascadeId,
@@ -2732,6 +2918,7 @@ export function LeftDrawer({
                       className={`${styles.actionSheetBtn} ${styles.actionSheetBtnDanger}`}
                       disabled={permissionLevel !== 'L2'}
                       title={permissionLevel === 'L1' ? t('store.l1DeleteDisabled') : undefined}
+                      data-testid="action-delete-session"
                       onClick={() => openDeleteSessionModal(actionSheet.session)}
                     >
                       <span>{t('left.deleteSession')}</span>

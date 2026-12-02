@@ -434,6 +434,84 @@ test('AC-3/安全: Git 软链逃逸检测阻断恶意 subpath', async (t) => {
   );
 });
 
+test('Git 源同步在 core.autocrlf=true 下保持 LF（branch clone 与 SHA 路径）', async (t) => {
+  const root = makeTempDir(t);
+  const globalGitConfig = path.join(root, 'global.gitconfig');
+  fs.writeFileSync(globalGitConfig, '[core]\n\tautocrlf = true\n');
+  const repoDir = path.join(root, 'eol-git');
+  const manifestLf = `${JSON.stringify({
+    schemaVersion: 1, id: 'gitteam.eol', publisher: 'gitteam', version: '1.0.0',
+    displayName: 'EOL Demo', engines: { agyDaddy: '^1.0.0' }, world: 'isolated', main: './index.js', permissions: []
+  }, null, 2)}\n`;
+  const sha = initGitRepo(repoDir, { 'agy-plugin.json': manifestLf, 'index.js': 'module.exports = {\n  activate() {}\n};\n' });
+
+  const seen = [];
+  const gitRunner = (args, cwd, env) => {
+    const out = execFileSync('git', args, {
+      cwd,
+      env: { ...env, GIT_CONFIG_GLOBAL: globalGitConfig, GIT_CONFIG_NOSYSTEM: '1' },
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe']
+    }).trim();
+    const workDir = args.includes('clone') ? args[args.length - 1] : (args[0] === 'checkout' ? cwd : null);
+    const manifestPath = workDir && path.join(workDir, 'agy-plugin.json');
+    if (manifestPath && fs.existsSync(manifestPath)) {
+      seen.push({ args, raw: fs.readFileSync(manifestPath) });
+    }
+    return out;
+  };
+
+  for (const ref of ['main', sha, sha.slice(0, 7)]) {
+    seen.length = 0;
+    const svc = new MarketplaceSourceService({ stateDir: path.join(root, `state-${ref.length}`), gitRunner });
+    const res = await svc.saveSource({
+      type: 'git',
+      name: `EOL ${ref.length}`,
+      config: { repoUrl: `file://${repoDir}`, ref }
+    }, { syncNow: true });
+    assert.equal(res.syncOk, true, JSON.stringify(res.syncError));
+    assert.ok(seen.length > 0, `${ref}: synced index file must be observed`);
+    for (const s of seen) {
+      assert.equal(s.raw.includes('\r\n'), false, `${ref}: agy-plugin.json must not contain CRLF after \`git ${s.args.join(' ')}\``);
+      assert.equal(s.raw.toString('utf8'), manifestLf);
+    }
+  }
+});
+
+test('Git 源同步按 SHA ref 检出指定提交，而非默认分支 HEAD', async (t) => {
+  const root = makeTempDir(t);
+  const repoDir = path.join(root, 'pinned-git');
+  const manifestFor = (version) => JSON.stringify({
+    schemaVersion: 1, id: 'gitteam.pinned', publisher: 'gitteam', version,
+    displayName: 'Pinned', engines: { agyDaddy: '^1.0.0' }, world: 'isolated', main: './index.js', permissions: []
+  });
+  const v1Sha = initGitRepo(repoDir, { 'agy-plugin.json': manifestFor('1.0.0'), 'index.js': 'module.exports = {};' });
+  fs.writeFileSync(path.join(repoDir, 'agy-plugin.json'), manifestFor('2.0.0'));
+  execFileSync('git', ['commit', '-am', 'v2'], { cwd: repoDir });
+
+  for (const ref of [v1Sha, v1Sha.slice(0, 7)]) {
+    const svc = new MarketplaceSourceService({ stateDir: path.join(root, `state-${ref.length}`) });
+    const fetchedResults = [];
+    const origFetch = svc._fetchAdapterCatalog.bind(svc);
+    svc._fetchAdapterCatalog = async (...args) => {
+      const out = await origFetch(...args);
+      fetchedResults.push(out);
+      return out;
+    };
+    const res = await svc.saveSource({
+      type: 'git',
+      name: `Pinned ${ref.length}`,
+      config: { repoUrl: `file://${repoDir}`, ref }
+    }, { syncNow: true });
+    assert.equal(res.syncOk, true, JSON.stringify(res.syncError));
+    const entry = svc.getCatalogSnapshot().catalog.find((p) => p.id === 'gitteam.pinned');
+    assert.ok(entry, `ref ${ref}: catalog entry must exist`);
+    assert.equal(entry.version, '1.0.0', `ref ${ref}: must read index at pinned SHA, not default branch HEAD`);
+    const gitFetch = fetchedResults.find((r) => r && r.headSha !== undefined && r.rawEntries?.some((e) => e.id === 'gitteam.pinned'));
+    assert.equal(gitFetch?.headSha, v1Sha, `ref ${ref}: recorded headSha must be the pinned commit`);
+  }
+});
+
 test('AC-10: 市场统计隐私隔离 — 私有 npm 与自定义 Git 不向公网发请求', async (t) => {
   const root = makeTempDir(t);
   const calledUrls = [];

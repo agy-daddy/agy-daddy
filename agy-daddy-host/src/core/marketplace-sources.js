@@ -32,6 +32,7 @@ const JSON_TIMEOUT_MS = 10000;
 const TARBALL_TIMEOUT_MS = 60000;
 const GIT_LS_REMOTE_TIMEOUT_MS = 15000;
 const GIT_CLONE_TIMEOUT_MS = 30000;
+const NO_EOL_CONVERSION_CLONE_ARGS = ['-c', 'core.autocrlf=false', '-c', 'core.eol=lf'];
 const MAX_JSON_BYTES = 8 * 1024 * 1024;
 const MAX_TARBALL_BYTES = 64 * 1024 * 1024;
 const MAX_GIT_BUFFER_BYTES = 8 * 1024 * 1024;
@@ -1983,32 +1984,42 @@ class MarketplaceSourceService {
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-src-git-'));
     try {
-      const cloneArgs = ['clone', '--depth', '1'];
-      if (ref && !COMMIT_SHA_RE.test(ref)) {
-        cloneArgs.push('--branch', ref);
-      }
-      cloneArgs.push('--', repoUrl, tmpDir);
+      const git = (args, extra = {}) => runGitAsync(args, { env, gitRunner: ctx.gitRunner, secrets, ...extra });
+      const isShaRef = Boolean(ref) && COMMIT_SHA_RE.test(ref);
 
       try {
-        await runGitAsync(cloneArgs, {
-          env,
-          timeoutMs: GIT_CLONE_TIMEOUT_MS,
-          gitRunner: ctx.gitRunner,
-          secrets
-        });
-      } catch (cloneErr) {
-        if (ref && COMMIT_SHA_RE.test(ref)) {
-          await runGitAsync(['init'], { cwd: tmpDir, env, gitRunner: ctx.gitRunner, secrets }).catch(() => {});
-          await runGitAsync(['remote', 'add', 'origin', '--', repoUrl], { cwd: tmpDir, env, gitRunner: ctx.gitRunner, secrets }).catch(() => {});
-          try {
-            await runGitAsync(['fetch', '--depth', '1', 'origin', '--', ref], { cwd: tmpDir, env, timeoutMs: GIT_CLONE_TIMEOUT_MS, gitRunner: ctx.gitRunner, secrets });
-            await runGitAsync(['checkout', 'FETCH_HEAD'], { cwd: tmpDir, env, gitRunner: ctx.gitRunner, secrets });
-          } catch (shaErr) {
-            throw classifyGitError(shaErr, sourceName, secrets);
+        if (isShaRef) {
+          let fetched = false;
+          if (ref.length === 40) {
+            try {
+              await git(['init'], { cwd: tmpDir });
+              await git(['config', 'core.autocrlf', 'false'], { cwd: tmpDir });
+              await git(['config', 'core.eol', 'lf'], { cwd: tmpDir });
+              await git(['remote', 'add', 'origin', '--', repoUrl], { cwd: tmpDir });
+              await git(['fetch', '--depth', '1', 'origin', '--', ref], { cwd: tmpDir, timeoutMs: GIT_CLONE_TIMEOUT_MS });
+              await git(['checkout', 'FETCH_HEAD'], { cwd: tmpDir });
+              fetched = true;
+            } catch {}
           }
+          if (!fetched) {
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+            fs.mkdirSync(tmpDir, { recursive: true });
+            await git(['clone', '--no-checkout', ...NO_EOL_CONVERSION_CLONE_ARGS, '--', repoUrl, tmpDir], { timeoutMs: GIT_CLONE_TIMEOUT_MS });
+            await git(['checkout', '--detach', ref, '--'], { cwd: tmpDir });
+          }
+          const checkedOut = String(await git(['rev-parse', 'HEAD'], { cwd: tmpDir })).trim().toLowerCase();
+          if (!checkedOut.startsWith(ref.toLowerCase())) {
+            throw makeSourceError('SOURCE_TARGET_NOT_FOUND', `检出的提交 ${checkedOut.slice(0, 12)} 与指定的 ref ${ref} 不一致`);
+          }
+          headSha = checkedOut;
         } else {
-          throw classifyGitError(cloneErr, sourceName, secrets);
+          const cloneArgs = ['clone', '--depth', '1'];
+          if (ref) cloneArgs.push('--branch', ref);
+          cloneArgs.push(...NO_EOL_CONVERSION_CLONE_ARGS, '--', repoUrl, tmpDir);
+          await git(cloneArgs, { timeoutMs: GIT_CLONE_TIMEOUT_MS });
         }
+      } catch (gitErr) {
+        throw classifyGitError(gitErr, sourceName, secrets);
       }
 
       if (!headSha) {

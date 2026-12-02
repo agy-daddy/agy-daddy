@@ -2025,6 +2025,9 @@ function applyManagedSettingsToConfig(config, managed = {}, opts = {}) {
   if (Array.isArray(managed.modelFilterOrder)) {
     config.modelFilterOrder = sanitizeModelFilterOrder(managed.modelFilterOrder);
   }
+  if (typeof managed.sessionTtlDays === 'number' && Number.isFinite(managed.sessionTtlDays)) {
+    config.sessionTtlDays = Math.max(1, Math.min(90, Math.floor(managed.sessionTtlDays)));
+  }
   if (typeof managed.enablePushNotifications === 'boolean') {
     config.enablePushNotifications = managed.enablePushNotifications;
   }
@@ -2163,6 +2166,9 @@ async function activate(host) {
     modelUsageCounts: isPlainObject(existing.modelUsageCounts) ? { ...existing.modelUsageCounts } : {},
     enablePushNotifications: existing.enablePushNotifications !== false,
     enableAppBadge: existing.enableAppBadge !== false,
+    sessionTtlDays: Number.isFinite(Number(existing.sessionTtlDays))
+      ? Math.max(1, Math.min(90, Math.floor(Number(existing.sessionTtlDays))))
+      : 7,
     pinEnabled: existing.pinEnabled === true,
     pinSalt: typeof existing.pinSalt === 'string' ? existing.pinSalt : '',
     pinHash: typeof existing.pinHash === 'string' ? existing.pinHash : '',
@@ -2181,6 +2187,9 @@ async function activate(host) {
   const initApply = applyManagedSettingsToConfig(config, managedInit, { isInit: true });
   let tunnelConfigError = initApply.tunnelConfigError;
   let pinEpoch = 1;
+
+  const loadedSessions = host.storage.readJson('device-sessions.json', []);
+  const initialDeviceSessions = (loadedSessions.ok && Array.isArray(loadedSessions.data)) ? loadedSessions.data : [];
 
   function persistConfig() {
     config.updatedAt = new Date().toISOString();
@@ -3042,16 +3051,33 @@ async function activate(host) {
   });
   sseBrokerRef = sseBroker;
 
-  function buildChannelUrls() {
+  function stripUrlTokenParam(rawUrl) {
+    const text = String(rawUrl || '').trim();
+    if (!text) return '';
+    if (!/[?&](?:t|token)=/i.test(text)) return text;
+    try {
+      const u = new URL(text);
+      u.searchParams.delete('t');
+      u.searchParams.delete('token');
+      const cleaned = u.toString();
+      return u.pathname === '/' && !u.search && !u.hash ? u.origin : cleaned;
+    } catch {
+      return text;
+    }
+  }
+
+  function buildChannelUrls(pairingTicket = '') {
+    const cleanTicket = String(pairingTicket || '').trim();
+    const withTicket = (base) => (cleanTicket ? `${base}/?t=${encodeURIComponent(cleanTicket)}` : base);
     const localUrl = server?.getLocalUrl() || '';
     const urls = {};
     if (localUrl && config.channels.loopback) {
-      urls.loopback = `${localUrl}/?t=${config.token}`;
+      urls.loopback = withTicket(localUrl);
     }
     const needLan = Boolean(server?.port && config.channels.lan);
     const needTailscale = Boolean(server?.port && config.channels.tailscale);
     if (needTailscale && tailscaleHttpsUrl) {
-      urls.tailscale = `${tailscaleHttpsUrl}/?t=${config.token}`;
+      urls.tailscale = withTicket(tailscaleHttpsUrl);
     }
     if (needLan || needTailscale) {
       const ifaces = os.networkInterfaces();
@@ -3066,17 +3092,17 @@ async function activate(host) {
           if (info.internal || !info.address) continue;
           if (info.family === 'IPv4') {
             if (needTailscale && !urls.tailscale && isTailscaleIp(info.address)) {
-              urls.tailscale = `http://${info.address}:${server.port}/?t=${config.token}`;
+              urls.tailscale = withTicket(`http://${info.address}:${server.port}`);
             } else if (needLan && isLanIp(info.address)) {
-              const cand = `http://${info.address}:${server.port}/?t=${config.token}`;
+              const cand = withTicket(`http://${info.address}:${server.port}`);
               if (isPhysical && !lanPreferred) lanPreferred = cand;
               else if (!isVirtual && !lanSecondary) lanSecondary = cand;
               else if (!lanFallback) lanFallback = cand;
             } else if (needLan && !lanFallback && !isVirtual && !isTailscaleIp(info.address)) {
-              lanFallback = `http://${info.address}:${server.port}/?t=${config.token}`;
+              lanFallback = withTicket(`http://${info.address}:${server.port}`);
             }
           } else if (info.family === 'IPv6' && needTailscale && !tsIpv6Fallback && isTailscaleIp(info.address)) {
-            tsIpv6Fallback = `http://[${info.address}]:${server.port}/?t=${config.token}`;
+            tsIpv6Fallback = withTicket(`http://[${info.address}]:${server.port}`);
           }
         }
       }
@@ -3088,12 +3114,12 @@ async function activate(host) {
     }
     if (server?.port && config.channels.bonjour) {
       const hostName = os.hostname().replace(/\.local$/i, '');
-      urls.bonjour = `http://${hostName}.local:${server.port}/?t=${config.token}`;
+      urls.bonjour = withTicket(`http://${hostName}.local:${server.port}`);
     }
     if (config.channels.cloudflare) {
       const cfState = cloudflared.getState();
       const pubUrl = cfState.publicUrl || (config.tunnelMode === 'named' ? config.tunnelHostname : '');
-      if (pubUrl) urls.cloudflare = `${pubUrl}/?t=${config.token}`;
+      if (pubUrl) urls.cloudflare = withTicket(pubUrl.replace(/\/+$/, ''));
     }
     return urls;
   }
@@ -3125,7 +3151,7 @@ async function activate(host) {
       configuredPort: config.port,
       url: localUrl,
       primaryChannel,
-      primaryUrl,
+      primaryUrl: stripUrlTokenParam(primaryUrl),
       permissionLevel: config.permissionLevel,
       allowRemoteWrite: config.allowRemoteWrite === true,
       allowedRoots: getEffectiveAllowedRoots(),
@@ -3139,8 +3165,10 @@ async function activate(host) {
       enablePushNotifications: config.enablePushNotifications !== false,
       enableAppBadge: config.enableAppBadge !== false,
       pinEnabled: Boolean(config.pinEnabled && config.pinHash),
-      devicesCount: tracked.devices.length,
+      devicesCount: Math.max(tracked.devices.length, server ? server.listDeviceSessions().length : 0),
       clientsCount: tracked.clients.length,
+      deviceSessions: server ? server.listDeviceSessions() : [],
+      sessionTtlDays: config.sessionTtlDays || 7,
       tokenPreview: `${config.token.slice(0, 6)}...${config.token.slice(-4)}`,
       pcWeb: {
         available: latestPcWeb.available,
@@ -3268,9 +3296,7 @@ async function activate(host) {
         const useAbsCf = reqCtx?.channel !== 'cloudflare' && Boolean(cfBaseUrl);
         const preferPcWebOnCf = detectClientPlatform(reqCtx?.req) === 'desktop'
           && Boolean((latestPcWeb.proxyRunning ?? latestPcWeb.running) && latestPcWeb.port && latestPcWeb.channels?.cloudflare === true);
-        const cfEnterPath = preferPcWebOnCf
-          ? `/pc/?token=${encodeURIComponent(providedToken)}`
-          : `/?t=${encodeURIComponent(providedToken)}&enter=1`;
+        const cfEnterPath = preferPcWebOnCf ? '/pc/' : '/?enter=1';
         entries.push({
           key: 'cloudflare',
           label: sp.label,
@@ -3296,7 +3322,7 @@ async function activate(host) {
           enterUrl: rawUrl,
           probeUrl: `${u.origin}/api/ping`,
           fallbackProbeUrl: `${u.origin}/api/ping-gif`,
-          httpEntryUrl: u.protocol === 'http:' ? `${u.origin}/entry?t=${encodeURIComponent(providedToken)}` : '',
+          httpEntryUrl: u.protocol === 'http:' ? `${u.origin}/entry` : '',
           isCurrent: reqCtx?.channel === sp.key
         });
       } catch {}
@@ -4353,7 +4379,14 @@ async function activate(host) {
     }),
     mobileWorkspace,
     workspaceBrowser,
-    remoteProvisioner
+    remoteProvisioner,
+    getSessionTtlMs: () => Math.max(1, Number(config.sessionTtlDays || 7)) * 24 * 60 * 60 * 1000,
+    initialDeviceSessions,
+    onSessionsChanged: (sessions) => {
+      try {
+        host.storage.writeJson('device-sessions.json', sessions);
+      } catch {}
+    }
   });
 
   if (
@@ -4477,6 +4510,11 @@ async function activate(host) {
     getPairingToken() {
       return config.token;
     },
+    issuePairingTicket(opts = {}) {
+      if (!server) return { ok: false, error: 'SERVER_NOT_RUNNING', ticket: '' };
+      const issued = server.issuePairingTicket(opts);
+      return { ok: true, ...issued };
+    },
     getConfirmSecret() {
       return config.confirmSecret;
     },
@@ -4510,7 +4548,8 @@ async function activate(host) {
       };
     },
     getPairingBundle() {
-      const urls = buildChannelUrls();
+      const pairingTicket = server ? server.issuePairingTicket({ reuseActive: true }).ticket : '';
+      const urls = buildChannelUrls(pairingTicket);
       const { primaryChannel, primaryUrl } = resolvePrimaryChannel(urls, config.channels);
       const qrSvgs = buildQrSvgMap(urls);
       const primaryQrSvg = qrSvgs[primaryChannel] || safeGenerateQrSvg(primaryUrl);
@@ -4553,7 +4592,8 @@ async function activate(host) {
       if (config.channels.tailscale) {
         await refreshTailscaleServeUrl();
       }
-      const urls = buildChannelUrls();
+      const pairingTicket = server ? server.issuePairingTicket({ reuseActive: true }).ticket : '';
+      const urls = buildChannelUrls(pairingTicket);
       const { primaryChannel, primaryUrl } = resolvePrimaryChannel(urls, config.channels);
       const requestedChannel = typeof opts?.channel === 'string' ? opts.channel.trim().toLowerCase() : '';
       let targetChannel = primaryChannel;
@@ -4641,7 +4681,14 @@ async function activate(host) {
       }
     },
     getDevices() {
-      return server ? server.getTrackedDevices() : { devices: [], clients: [] };
+      const tracked = server ? server.getTrackedDevices() : { devices: [], clients: [] };
+      const sessions = server ? server.listDeviceSessions() : [];
+      return { ...tracked, sessions };
+    },
+    revokeDevice(deviceId) {
+      const res = server ? server.revokeDeviceSession(deviceId) : { ok: false, error: 'SERVER_NOT_RUNNING', revoked: false };
+      const status = publishStatus();
+      return { ...res, status };
     },
     kickDevices() {
       server?.clearTrackedDevices();
@@ -4685,6 +4732,7 @@ async function activate(host) {
       authEpoch += 1;
       pinEpoch += 1;
       server?.clearPinSessions?.();
+      server?.clearDeviceSessions?.();
       config.token = generatePairingToken();
       config.confirmSecret = generatePairingToken();
       persistConfig();
@@ -4956,6 +5004,7 @@ async function activate(host) {
   const stopSyncPcWebChannelsRoute = await host.bridge.registerRoute('/sync-pc-web-channels', async () => await serviceMethods.syncPcWebChannels());
   const stopDevicesRoute = await host.bridge.registerRoute('/devices', async (body) => {
     if (body?.action === 'kick') return serviceMethods.kickDevices();
+    if (body?.action === 'revoke') return serviceMethods.revokeDevice(body?.deviceId);
     return serviceMethods.getDevices();
   });
   const stopRotateRoute = await host.bridge.registerRoute('/rotate-token', async () => serviceMethods.rotateToken());

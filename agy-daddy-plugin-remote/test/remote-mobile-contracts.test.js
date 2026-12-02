@@ -46,6 +46,17 @@ function httpRequest(url, options = {}) {
   });
 }
 
+async function issueSessionToken(baseUrl, remoteSvc) {
+  const { ticket } = await remoteSvc.issuePairingTicket();
+  const ex = await httpRequest(`${baseUrl}/api/v1/auth/exchange`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: { token: ticket }
+  });
+  assert.equal(ex.status, 200);
+  return ex.json.sessionToken;
+}
+
 function openSse(urlStr, headers = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request(urlStr, { method: 'GET', agent: false, headers }, (res) => {
@@ -190,7 +201,7 @@ test('G-1: full telemetry aggregation, fallback, and FourRealmBus SSE telemetry.
 
     const remoteSvc = harness.bus.getServiceProxy('remote');
     const st = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
+    const token = await issueSessionToken(st.url, remoteSvc);
     const auth = { Authorization: `Bearer ${token}` };
 
     const boot = await httpRequest(`${st.url}/api/v1/bootstrap`, { headers: auth });
@@ -293,7 +304,7 @@ test('G-2: composer state/local-fallback optimize and /compact route + action fi
 
     const remoteSvc = harness.bus.getServiceProxy('remote');
     const st = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
+    const token = await issueSessionToken(st.url, remoteSvc);
     const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
     // 1. /api/v1/composer/state alias & settings when composer-node is offline
@@ -479,7 +490,7 @@ test('G-3: truncateUtf8Tail, PTY recentClosedSessions FIFO(12), 3-source tasks, 
 
     const remoteSvc = harness.bus.getServiceProxy('remote');
     const st = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
+    const token = await issueSessionToken(st.url, remoteSvc);
     const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
     const listRes = await httpRequest(`${st.url}/api/v1/tasks`, { headers: auth });
@@ -566,7 +577,7 @@ test('G-4: CORS Origin whitelist, /api/v1/channels secret scrubbing, switch-tick
 
     const remoteSvc = harness.bus.getServiceProxy('remote');
     const st = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
+    const token = await issueSessionToken(st.url, remoteSvc);
     const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
     // 1. CORS preflight for allowed origins
@@ -624,14 +635,15 @@ test('G-4: CORS Origin whitelist, /api/v1/channels secret scrubbing, switch-tick
     assert.equal(ticketRes.status, 200);
     assert.match(ticketRes.json.ticket, /^st_[0-9a-f]{48}$/);
 
-    // Unauthenticated redeem succeeds ONCE and returns authToken
+    // Unauthenticated redeem succeeds ONCE and returns per-device session token (never raw pairing token)
     const redeem1 = await httpRequest(`${st.url}/api/v1/channels/redeem-ticket`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: { ticket: ticketRes.json.ticket }
     });
     assert.equal(redeem1.status, 200);
-    assert.equal(redeem1.json.authToken, token);
+    assert.match(redeem1.json.authToken, /^ags_/);
+    assert.notEqual(redeem1.json.authToken, token);
     assert.equal(redeem1.json.sessionId, 'cid-9');
     assert.equal(redeem1.json.draftText, 'unsent draft');
 
@@ -691,7 +703,7 @@ test('G-5 & G-6: 10-language locale sync, readonly diagnostics without host:cont
 
     const remoteSvc = harness.bus.getServiceProxy('remote');
     const st = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
+    const token = await issueSessionToken(st.url, remoteSvc);
     const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
     // G-5: invalid locale -> 400

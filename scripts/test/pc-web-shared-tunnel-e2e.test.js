@@ -181,8 +181,16 @@ test('E2E: remote + web shared Cloudflare tunnel (/pc proxy), unified token rota
     assert.equal(desktopLocalStatus.status, 200);
     assert.equal(desktopLocalStatus.json.channel, 'loopback');
 
-    const mobileRoot = await httpRequest(`${remoteBase}/?t=${sharedToken}`, {
+    const mobilePairTicket = (await remoteSvc.issuePairingTicket()).ticket;
+    const mobileRootRedir = await httpRequest(`${remoteBase}/?t=${mobilePairTicket}`, {
       headers: { ...cfHeaders, 'User-Agent': iphoneUa }
+    });
+    assert.equal(mobileRootRedir.status, 302);
+    assert.equal(mobileRootRedir.headers.location, '/');
+    const mobileCookie = String(mobileRootRedir.headers['set-cookie']?.[0] || '').split(';')[0];
+    assert.match(mobileCookie, /^agy_remote_session=ags_/);
+    const mobileRoot = await httpRequest(`${remoteBase}${mobileRootRedir.headers.location}`, {
+      headers: { ...cfHeaders, 'User-Agent': iphoneUa, Cookie: mobileCookie }
     });
     assert.equal(mobileRoot.status, 200);
     assert.match(mobileRoot.text, /id="agy-tunnel-landing"/);

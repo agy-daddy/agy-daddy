@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import swCode from '../../public/sw.js?raw';
+import { getApiBaseOrigin, setApiBaseOrigin } from './api';
 import {
   clearSavedToken,
   extractTokenAndScrubUrl,
@@ -13,10 +14,12 @@ describe('Token persistence, URL scrubbing, and reload reconnect', () => {
   beforeEach(() => {
     window.localStorage?.clear();
     window.sessionStorage?.clear();
+    setApiBaseOrigin('');
     window.history.replaceState(null, '', '/');
   });
 
   afterEach(() => {
+    setApiBaseOrigin('');
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -86,14 +89,14 @@ describe('Token persistence, URL scrubbing, and reload reconnect', () => {
     document.head.appendChild(manifestLink);
     try {
       saveToken('tok_cached_123');
-      expect(manifestLink.getAttribute('href')).toBe('/manifest.webmanifest?t=tok_cached_123');
+      expect(manifestLink.getAttribute('href')).toBe('/manifest.webmanifest');
       window.history.replaceState(null, '', '/?enter=1&session=s1');
       const state = extractTokenAndScrubUrl();
       expect(state.token).toBe('tok_cached_123');
       expect(state.enteredFromLanding).toBe(true);
       expect(state.sessionId).toBe('s1');
       expect(window.location.search).toBe('?enter=1&session=s1');
-      expect(manifestLink.getAttribute('href')).toBe('/manifest.webmanifest?t=tok_cached_123');
+      expect(manifestLink.getAttribute('href')).toBe('/manifest.webmanifest');
       clearSavedToken();
       expect(manifestLink.getAttribute('href')).toBe('/manifest.webmanifest');
     } finally {
@@ -284,5 +287,245 @@ describe('Token persistence, URL scrubbing, and reload reconnect', () => {
     expect(cacheStore.get('agy-remote-shell-v3:/')?.status).toBe(200);
     expect(await cacheStore.get('agy-remote-shell-v3:/')?.clone().text()).toBe('landing-shell');
     expect(await cacheStore.get('agy-remote-shell-v3:/?enter=1')?.clone().text()).toBe('console-shell');
+  });
+
+  it('RemoteStoreController.logoutToken calls /api/v1/auth/logout before clearing local token', async () => {
+    window.localStorage.setItem('agy_remote_token', 'ags_logout_dev_1');
+    const calls: Array<{ url: string; method: string; auth: string }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const headers = new Headers(init?.headers);
+        calls.push({
+          url: String(input),
+          method: String(init?.method || 'GET'),
+          auth: headers.get('Authorization') || ''
+        });
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ ok: true, loggedOut: true })
+        };
+      })
+    );
+
+    const ctrl = new RemoteStoreController();
+    ctrl.logoutToken();
+
+    await Promise.resolve();
+    expect(window.localStorage.getItem('agy_remote_token')).toBeNull();
+    expect(ctrl.getState().token).toBe('');
+    expect(calls.some((c) => c.url.endsWith('/api/v1/auth/logout') && c.method === 'POST' && c.auth === 'Bearer ags_logout_dev_1')).toBe(true);
+    ctrl.destroy();
+  });
+
+  it('RemoteStoreController.init replaces stale cached token with fresh Cookie session on re-scan', async () => {
+    window.localStorage.setItem('agy_remote_token', 'ags_stale_revoked_device');
+    window.sessionStorage.setItem('agy_remote_token', 'ags_stale_revoked_device');
+    window.history.replaceState(null, '', '/?enter=1');
+
+    vi.stubGlobal(
+      'EventSource',
+      class MockEventSource {
+        addEventListener() {}
+        close() {}
+      }
+    );
+
+    const bootstrapAuths: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const headers = new Headers(init?.headers);
+        if (url.includes('/api/v1/auth/session')) {
+          expect(headers.get('Authorization')).toBeNull();
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                ok: true,
+                authenticated: true,
+                deviceId: 'dev_fresh',
+                sessionToken: 'ags_fresh_cookie_session'
+              })
+          };
+        }
+        if (url.includes('/api/v1/bootstrap')) {
+          const auth = headers.get('Authorization') || '';
+          bootstrapAuths.push(auth);
+          if (auth !== 'Bearer ags_fresh_cookie_session') {
+            return { ok: false, status: 401, text: async () => JSON.stringify({ ok: false, error: 'UNAUTHORIZED' }) };
+          }
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                ok: true,
+                channel: 'cloudflare',
+                permissionLevel: 'L1',
+                writeEnabled: true,
+                models: [{ id: 'g25', shortName: 'G2.5' }],
+                workspaces: ['/repo']
+              })
+          };
+        }
+        if (url.includes('/api/v1/sessions')) {
+          return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, sessions: [] }) };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+      })
+    );
+
+    const ctrl = new RemoteStoreController();
+    await ctrl.init();
+
+    expect(ctrl.getState().token).toBe('ags_fresh_cookie_session');
+    expect(ctrl.getState().authError).toBe('');
+    expect(window.localStorage.getItem('agy_remote_token')).toBe('ags_fresh_cookie_session');
+    expect(window.sessionStorage.getItem('agy_remote_token')).toBe('ags_fresh_cookie_session');
+    expect(bootstrapAuths).toEqual(['Bearer ags_fresh_cookie_session']);
+
+    ctrl.destroy();
+    clearSavedToken();
+  });
+
+  it('RemoteStoreController.init recovers same-origin Cookie over stale switched apiBaseOrigin', async () => {
+    setApiBaseOrigin('https://stale-channel.example.com');
+    window.localStorage.setItem('agy_remote_token', 'ags_stale_switched_token');
+    window.history.replaceState(null, '', '/?enter=1');
+
+    vi.stubGlobal(
+      'EventSource',
+      class MockEventSource {
+        addEventListener() {}
+        close() {}
+      }
+    );
+
+    const requestedUrls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        requestedUrls.push(url);
+        const headers = new Headers(init?.headers);
+        if (url === '/api/v1/auth/session') {
+          expect(headers.get('Authorization')).toBeNull();
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                ok: true,
+                authenticated: true,
+                deviceId: 'dev_origin_recovered',
+                sessionToken: 'ags_current_origin_cookie'
+              })
+          };
+        }
+        if (url === '/api/v1/bootstrap') {
+          expect(headers.get('Authorization')).toBe('Bearer ags_current_origin_cookie');
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                ok: true,
+                channel: 'cloudflare',
+                permissionLevel: 'L1',
+                writeEnabled: true,
+                models: [{ id: 'g25', shortName: 'G2.5' }],
+                workspaces: ['/repo']
+              })
+          };
+        }
+        if (url === '/api/v1/sessions') {
+          return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, sessions: [] }) };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+      })
+    );
+
+    const ctrl = new RemoteStoreController();
+    await ctrl.init();
+
+    expect(requestedUrls.some((u) => u.startsWith('https://stale-channel.example.com'))).toBe(false);
+    expect(requestedUrls[0]).toBe('/api/v1/auth/session');
+    expect(getApiBaseOrigin()).toBe('');
+    expect(ctrl.getState().apiBaseOrigin).toBe('');
+    expect(ctrl.getState().token).toBe('ags_current_origin_cookie');
+    expect(window.localStorage.getItem('agy_remote_token')).toBe('ags_current_origin_cookie');
+
+    ctrl.destroy();
+    clearSavedToken();
+  });
+
+  it('RemoteStoreController.init preserves switched apiBaseOrigin on normal reload with same Cookie session', async () => {
+    setApiBaseOrigin('https://selected-channel.example.com');
+    window.localStorage.setItem('agy_remote_token', 'ags_active_session');
+    window.history.replaceState(null, '', '/?enter=1');
+
+    vi.stubGlobal(
+      'EventSource',
+      class MockEventSource {
+        addEventListener() {}
+        close() {}
+      }
+    );
+
+    const bootstrapUrls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === '/api/v1/auth/session') {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                ok: true,
+                authenticated: true,
+                deviceId: 'dev_active',
+                sessionToken: 'ags_active_session'
+              })
+          };
+        }
+        if (url.endsWith('/api/v1/bootstrap')) {
+          bootstrapUrls.push(url);
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                ok: true,
+                channel: 'tailscale',
+                permissionLevel: 'L1',
+                writeEnabled: true,
+                models: [{ id: 'g25', shortName: 'G2.5' }],
+                workspaces: ['/repo']
+              })
+          };
+        }
+        if (url.endsWith('/api/v1/sessions')) {
+          return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, sessions: [] }) };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+      })
+    );
+
+    const ctrl = new RemoteStoreController();
+    await ctrl.init();
+
+    expect(getApiBaseOrigin()).toBe('https://selected-channel.example.com');
+    expect(ctrl.getState().apiBaseOrigin).toBe('https://selected-channel.example.com');
+    expect(bootstrapUrls).toEqual(['https://selected-channel.example.com/api/v1/bootstrap']);
+    expect(ctrl.getState().token).toBe('ags_active_session');
+
+    ctrl.destroy();
+    clearSavedToken();
   });
 });

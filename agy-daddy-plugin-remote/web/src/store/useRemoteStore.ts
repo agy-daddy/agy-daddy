@@ -879,6 +879,36 @@ export class RemoteStoreController {
     });
   }
 
+  private async recoverCookieSession(
+    currentToken = '',
+    opts: { forceResetOrigin?: boolean } = {}
+  ): Promise<string> {
+    if (typeof api.checkAuthSession !== 'function') return '';
+    try {
+      const localSess = await api.checkAuthSession({ sameOriginOnly: true });
+      if (localSess?.authenticated && typeof localSess.sessionToken === 'string' && localSess.sessionToken) {
+        const isNewCookieSession = Boolean(opts.forceResetOrigin) || !currentToken || localSess.sessionToken !== currentToken;
+        if (isNewCookieSession && getApiBaseOrigin()) {
+          setApiBaseOrigin('');
+          this.setState({ apiBaseOrigin: '' });
+        }
+        saveToken(localSess.sessionToken);
+        return localSess.sessionToken;
+      }
+    } catch {}
+
+    if (getApiBaseOrigin()) {
+      try {
+        const crossSess = await api.checkAuthSession();
+        if (crossSess?.authenticated && typeof crossSess.sessionToken === 'string' && crossSess.sessionToken) {
+          saveToken(crossSess.sessionToken);
+          return crossSess.sessionToken;
+        }
+      } catch {}
+    }
+    return '';
+  }
+
   public async init(): Promise<void> {
     if (this.initialized) return;
     this.initialized = true;
@@ -907,11 +937,38 @@ export class RemoteStoreController {
         scrubSwitchTicketFromUrl();
       }
     } else if (refreshed.token) {
+      let resolvedToken = refreshed.token;
+      let exchanged = false;
+      if (!resolvedToken.startsWith('ags_') && typeof api.exchangeAuthToken === 'function') {
+        try {
+          const ex = await api.exchangeAuthToken(resolvedToken);
+          if (typeof ex?.sessionToken === 'string' && ex.sessionToken) {
+            resolvedToken = ex.sessionToken;
+            saveToken(resolvedToken);
+            exchanged = true;
+          }
+        } catch {}
+      }
+      if (!exchanged) {
+        const cookieToken = await this.recoverCookieSession(resolvedToken);
+        if (cookieToken) {
+          resolvedToken = cookieToken;
+        }
+      }
       this.setState({
-        token: refreshed.token,
+        token: resolvedToken,
         activeSessionId: this.state.activeSessionId || refreshed.sessionId,
         enteredFromLanding: this.state.enteredFromLanding || refreshed.enteredFromLanding
       });
+    } else {
+      const cookieToken = await this.recoverCookieSession('');
+      if (cookieToken) {
+        this.setState({
+          token: cookieToken,
+          activeSessionId: this.state.activeSessionId || refreshed.sessionId,
+          enteredFromLanding: this.state.enteredFromLanding || refreshed.enteredFromLanding
+        });
+      }
     }
 
     if (typeof window !== 'undefined') {
@@ -1049,6 +1106,11 @@ export class RemoteStoreController {
     } catch (err) {
       const e = err as ApiError;
       if (e.status === 401 && e.code !== 'PIN_REQUIRED') {
+        const recovered = await this.recoverCookieSession(this.state.token, { forceResetOrigin: true });
+        if (recovered && recovered !== this.state.token) {
+          this.setState({ token: recovered });
+          return await this.checkPinGateBeforeSync();
+        }
         this.setState({
           authError: this.t('store.authInvalid'),
           bootStatus: 'error',
@@ -1135,8 +1197,16 @@ export class RemoteStoreController {
   }
 
   public async submitManualToken(rawToken: string): Promise<void> {
-    const clean = rawToken.trim();
+    let clean = rawToken.trim();
     if (!clean) return;
+    if (!clean.startsWith('ags_') && typeof api.exchangeAuthToken === 'function') {
+      try {
+        const ex = await api.exchangeAuthToken(clean);
+        if (typeof ex?.sessionToken === 'string' && ex.sessionToken) {
+          clean = ex.sessionToken;
+        }
+      } catch {}
+    }
     this.pinSessionToken = '';
     this.sse?.setPinSession('');
     saveToken(clean);
@@ -1196,6 +1266,7 @@ export class RemoteStoreController {
   }
 
   public logoutToken(): void {
+    void api.logoutAuthSession?.().catch(() => {});
     clearSavedToken();
     clearSessionConfirmToken();
     removePref(PIN_ENABLED_HINT_KEY);

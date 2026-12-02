@@ -61,6 +61,12 @@ agy-daddy plugin install npm:@agy-daddy/plugin-remote
 | `tunnelMode` | `enum` | `"quick"` | Cloudflare 隧道模式：Quick 模式免账号即时生成随机域名；Named 模式使用自定义固定域名 |
 | `tunnelHostname` | `string` | `""` | 固定隧道域名 (Public Hostname)：在 Cloudflare Zero Trust 中绑定的自有 HTTPS 域名（如 https://ag.example.com） |
 | `tunnelToken` | `string` | `""` | Cloudflare Tunnel Token：仅写保存，保存后不再回显明文；粘贴 Connector Token 或完整 cloudflared service install 命令，自动提取并校验 |
+| `sessionTtlDays` | `number` | `7` | 设备会话有效期（天）：扫码配对后签发的按设备会话令牌有效期（1–90 天，默认 7 天） |
+
+### 升级迁移说明（按设备会话，S5）
+- 升级至本版本后，**旧设备的长期固定配对令牌（URL `?t=` / `?token=` 与旧缓存 Bearer Token）立即失效**，不保留兼容开关或宽限期。
+- 已配对手机端需在升级后通过宿主机顶栏「远程访问」弹窗重新扫码（短期单次配对票据 `agp_*`），或在端内输入宿主机新签发的单次票据重新建立按设备会话（`ags_*` + `HttpOnly` Cookie）。
+- 宿主机面板新增已配对设备会话列表与单设备「吊销」按钮；执行单设备吊销、登出或 `rotate-token` 后，对应设备的长期/跨通道票据、SSE 长连接与 PTY WebSocket 均会立即失效并断开。
 
 ### 声明式操作（Actions）
 - **轮换远程配对令牌 (`rotate-token`)**：触发命令 `remote.rotate-token`。

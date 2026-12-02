@@ -11,6 +11,8 @@ const DEFAULT_CONFIRM_TTL_MS = 60 * 1000;
 const SESSION_CONFIRM_ACTION = 'CLOUDFLARE_WRITE_SESSION';
 const SESSION_CONFIRM_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_SESSION_CONFIRM_TTL_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_SESSION_TTL_DAYS = 7;
+const DEFAULT_SESSION_TTL_MS = DEFAULT_SESSION_TTL_DAYS * 24 * 60 * 60 * 1000;
 
 function normalizePermissionLevel(raw, allowRemoteWriteFallback = false) {
   if (typeof raw === 'string') {
@@ -294,6 +296,20 @@ function safeTokenEqual(provided, expected) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+function redactSensitiveText(input) {
+  let out = String(input ?? '');
+  if (!out) return out;
+  out = out.replace(/(^|[?&\s,;(\[{'"`])((?:token|t|switch_ticket|pin_session|confirm)=)([^&#\s"'`,;\])}]+)/gi, '$1$2[REDACTED]');
+  out = out.replace(/("(?:authorization)"\s*:\s*"bearer\s+)([^"]+)(")/gi, '$1[REDACTED]$3');
+  out = out.replace(/("(?:authorization|x-agy-token|x-agy-confirm|x-agy-pin-session|x-agy-proxy-secret)"\s*:\s*")([^"]+)(")/gi, '$1[REDACTED]$3');
+  out = out.replace(/("(?:cookie)"\s*:\s*"[^"]*?agy_remote_session=)([^;"\s]+)([^"]*")/gi, '$1[REDACTED]$3');
+  out = out.replace(/(authorization\s*[:=]\s*bearer\s+)([^\s,"';\]}]+)/gi, '$1[REDACTED]');
+  out = out.replace(/((?:x-agy-token|x-agy-confirm|x-agy-pin-session|x-agy-proxy-secret)\s*[:=]\s*)([^\s,"';\]}]+)/gi, '$1[REDACTED]');
+  out = out.replace(/(authorization\s*[:=]\s*)(?!bearer\b)([^\s,"';\]}]+)/gi, '$1[REDACTED]');
+  out = out.replace(/(agy_remote_session=)([^;\s"'`,;\])}]+)/gi, '$1[REDACTED]');
+  return out;
+}
+
 function createConfirmToken(secret, { action = '', ttlMs, scope = 'action', now = Date.now() } = {}) {
   const key = String(secret || '');
   if (!key) {
@@ -383,6 +399,8 @@ module.exports = {
   DEFAULT_CONFIRM_TTL_MS,
   SESSION_CONFIRM_ACTION,
   SESSION_CONFIRM_TTL_MS,
+  DEFAULT_SESSION_TTL_DAYS,
+  DEFAULT_SESSION_TTL_MS,
   DEFAULT_CHANNELS,
   DEFAULT_REMOTE_DISPLAY_CONFIG,
   normalizePermissionLevel,
@@ -402,6 +420,7 @@ module.exports = {
   validateTunnelHostname,
   generatePairingToken,
   safeTokenEqual,
+  redactSensitiveText,
   createConfirmToken,
   verifyConfirmToken,
   parseTailscaleServeHttpsUrl

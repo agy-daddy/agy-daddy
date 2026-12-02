@@ -195,21 +195,39 @@ test('MobileRemoteServer /pc reverse proxy: 302 slash canonicalization, header s
     assert.equal(desktopBadToken.status, 302);
     assert.equal(desktopBadToken.headers.location, '/pc/');
 
-    const mobileIphone = await httpRequest(`${base}/?t=tok_shared`, {
+    const mobileTicket1 = remoteServer.issuePairingTicket().ticket;
+    const mobileIphoneRedir = await httpRequest(`${base}/?t=${mobileTicket1}`, {
       headers: { 'User-Agent': iphoneUa }
+    });
+    assert.equal(mobileIphoneRedir.status, 302);
+    assert.equal(mobileIphoneRedir.headers.location, '/');
+    const mobileIphone = await httpRequest(`${base}${mobileIphoneRedir.headers.location}`, {
+      headers: { 'User-Agent': iphoneUa, Cookie: String(mobileIphoneRedir.headers['set-cookie']?.[0] || '').split(';')[0] }
     });
     assert.equal(mobileIphone.status, 200);
     assert.match(String(mobileIphone.headers.vary || ''), /User-Agent/i);
 
-    const mobileAndroidCf = await httpRequest(`${base}/?t=tok_shared`, {
+    const mobileTicket2 = remoteServer.issuePairingTicket().ticket;
+    const mobileAndroidCfRedir = await httpRequest(`${base}/?t=${mobileTicket2}`, {
       headers: { 'cf-ray': 'cf-ua-2', Host: 'ag.example.com', 'User-Agent': androidUa }
+    });
+    assert.equal(mobileAndroidCfRedir.status, 302);
+    assert.equal(mobileAndroidCfRedir.headers.location, '/');
+    const mobileAndroidCf = await httpRequest(`${base}${mobileAndroidCfRedir.headers.location}`, {
+      headers: { 'cf-ray': 'cf-ua-2', Host: 'ag.example.com', 'User-Agent': androidUa, Cookie: String(mobileAndroidCfRedir.headers['set-cookie']?.[0] || '').split(';')[0] }
     });
     assert.equal(mobileAndroidCf.status, 200);
     assert.match(mobileAndroidCf.text, /id="agy-tunnel-landing"/);
     assert.equal(mobileAndroidCf.text.includes('ag.example.com'), false, 'Landing page must hide host/link address');
 
-    const desktopForceMobile = await httpRequest(`${base}/?t=tok_shared&view=mobile`, {
+    const mobileTicket3 = remoteServer.issuePairingTicket().ticket;
+    const desktopForceMobileRedir = await httpRequest(`${base}/?t=${mobileTicket3}&view=mobile`, {
       headers: { 'User-Agent': desktopUa }
+    });
+    assert.equal(desktopForceMobileRedir.status, 302);
+    assert.equal(desktopForceMobileRedir.headers.location, '/?view=mobile');
+    const desktopForceMobile = await httpRequest(`${base}${desktopForceMobileRedir.headers.location}`, {
+      headers: { 'User-Agent': desktopUa, Cookie: String(desktopForceMobileRedir.headers['set-cookie']?.[0] || '').split(';')[0] }
     });
     assert.equal(desktopForceMobile.status, 200);
 
@@ -317,8 +335,17 @@ test('MobileRemoteServer /pc reverse proxy: 302 slash canonicalization, header s
     assert.equal(unavailableRes.status, 503);
     assert.equal(unavailableRes.json.error, 'PC_WEB_UNAVAILABLE');
 
-    const desktopFallback = await httpRequest(`${base}/?t=tok_shared`, {
+    const fallbackTicket = remoteServer.issuePairingTicket().ticket;
+    const desktopFallbackRedir = await httpRequest(`${base}/?t=${fallbackTicket}`, {
       headers: { 'User-Agent': desktopUa }
+    });
+    assert.equal(desktopFallbackRedir.status, 302);
+    assert.equal(desktopFallbackRedir.headers.location, '/');
+    const desktopFallback = await httpRequest(`${base}${desktopFallbackRedir.headers.location}`, {
+      headers: {
+        'User-Agent': desktopUa,
+        Cookie: String(desktopFallbackRedir.headers['set-cookie']?.[0] || '').split(';')[0]
+      }
     });
     assert.equal(desktopFallback.status, 200);
   } finally {

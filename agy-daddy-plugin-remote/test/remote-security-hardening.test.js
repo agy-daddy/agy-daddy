@@ -171,3 +171,115 @@ test('S3/F3: confirm tokens bind strictly to non-empty action, expire <=60s, are
     await srv.stop();
   }
 });
+
+const fs = require('node:fs');
+const os = require('node:os');
+const { createMobileWorkspaceService, isSensitiveWorkspacePath } = require('../src/mobile-workspace');
+
+test('S4: blocks all sensitive secret patterns (case-insensitive, symlink-aware) on L0 read, L2 write, and tree listing', async () => {
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-s4-'));
+  try {
+    const sensitiveFiles = [
+      '.env',
+      '.env.local',
+      '.ENV.PRODUCTION',
+      'certs/server.pem',
+      'certs/PRIVATE.KEY',
+      'certs/client.p12',
+      'certs/bundle.PFX',
+      'keys/id_rsa',
+      'keys/id_rsa.pub',
+      'keys/ID_ED25519_work',
+      '.npmrc',
+      '.pypirc',
+      '.netrc',
+      '.git/config',
+      '.git-credentials',
+      '.aws/credentials',
+      '.ssh/config',
+      '.docker/config.json'
+    ];
+    for (const rel of sensitiveFiles) {
+      const full = path.join(ws, rel);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, `SECRET=${rel}\n`);
+    }
+    fs.writeFileSync(path.join(ws, 'README.md'), '# Safe readme\n');
+    fs.mkdirSync(path.join(ws, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(ws, 'src/app.js'), 'console.log(1);\n');
+
+    // Symlinks pointing to sensitive files inside the same workspace
+    fs.symlinkSync(path.join(ws, '.env'), path.join(ws, 'public-link.txt'));
+    fs.symlinkSync(path.join(ws, '.ssh'), path.join(ws, 'safe-ssh-dir'));
+
+    assert.equal(isSensitiveWorkspacePath('.env'), true);
+    assert.equal(isSensitiveWorkspacePath('src/app.js'), false);
+
+    let perm = 'L0';
+    const token = 's4-tok-'.padEnd(48, 'b');
+    const wsSvc = createMobileWorkspaceService({ allowedRoots: [ws] });
+    const srv = new MobileRemoteServer({
+      port: 0,
+      staticDir: '',
+      getToken: () => token,
+      getPermissionLevel: () => perm,
+      mobileWorkspace: wsSvc
+    });
+    await srv.start();
+    try {
+      const base = `http://127.0.0.1:${srv.port}`;
+      const realWs = fs.realpathSync(ws);
+      const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+
+      // L0 read blocked for every sensitive pattern + symlink
+      for (const rel of [...sensitiveFiles, 'public-link.txt', 'safe-ssh-dir/config']) {
+        const q = new URLSearchParams({ root: realWs, path: rel });
+        const r = await fetch(`${base}/api/v1/fs/read?${q}`, { headers: auth });
+        assert.equal(r.status, 403, `Expected 403 reading ${rel}`);
+        const j = await r.json();
+        assert.equal(j.error, 'SENSITIVE_FILE_BLOCKED', `Unexpected error for ${rel}`);
+      }
+
+      // Normal file still readable at L0
+      const okRead = await fetch(`${base}/api/v1/fs/read?${new URLSearchParams({ root: realWs, path: 'README.md' })}`, { headers: auth });
+      assert.equal(okRead.status, 200);
+
+      // Tree hides all sensitive files, .aws/.ssh, and symlinks to sensitive targets
+      const treeRes = await fetch(`${base}/api/v1/fs/tree?${new URLSearchParams({ root: realWs, depth: '4' })}`, { headers: auth });
+      assert.equal(treeRes.status, 200);
+      const treeJson = await treeRes.json();
+      const collectPaths = (entries) => {
+        const out = [];
+        for (const e of entries || []) {
+          out.push(e.path);
+          if (Array.isArray(e.children)) out.push(...collectPaths(e.children));
+        }
+        return out;
+      };
+      const listed = collectPaths(treeJson.entries);
+      assert.ok(listed.includes('README.md'));
+      assert.ok(listed.includes('src/app.js'));
+      for (const hidden of [...sensitiveFiles, '.aws', '.ssh', 'public-link.txt', 'safe-ssh-dir']) {
+        assert.equal(listed.includes(hidden), false, `Tree must hide ${hidden}`);
+      }
+
+      // L2 write also blocked for sensitive files and symlinks to sensitive files
+      perm = 'L2';
+      for (const rel of ['.env', '.env.prod', 'certs/new.key', '.npmrc', '.ssh/authorized_keys', '.docker/config.json', 'public-link.txt']) {
+        const w = await fetch(`${base}/api/v1/fs/write`, {
+          method: 'PUT',
+          headers: auth,
+          body: JSON.stringify({ root: realWs, path: rel, content: 'overwritten' })
+        });
+        assert.equal(w.status, 403, `Expected 403 writing ${rel}`);
+        const wj = await w.json();
+        assert.equal(wj.error, 'SENSITIVE_FILE_BLOCKED');
+      }
+      assert.equal(fs.readFileSync(path.join(ws, '.env'), 'utf8'), 'SECRET=.env\n');
+    } finally {
+      await srv.stop();
+    }
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});

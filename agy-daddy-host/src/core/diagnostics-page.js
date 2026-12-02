@@ -497,7 +497,7 @@ function renderDiagnosticsPageHtml(options = {}) {
       const pluginsWrap = document.getElementById('plugins-wrap');
       clear(pluginsWrap);
       pluginsWrap.appendChild(makeTable(
-        ['插件', '启用', 'Node 激活态', 'Renderer 挂载态', '缺失锚点影响', '最近错误与堆栈'],
+        ['插件', '启用', 'Node 激活态', '权限与隔离', 'Renderer 挂载态', '缺失锚点影响', '最近错误与堆栈'],
         plugins.map((p) => {
           const errNode = el('div');
           if (p.lastError) errNode.appendChild(el('div', { className: 'kv-val', text: p.lastError }));
@@ -506,10 +506,34 @@ function renderDiagnosticsPageHtml(options = {}) {
           const nodeBadgeClass = p.nodeState === 'active' || p.nodeState === 'not_applicable'
             ? 'ok'
             : (p.nodeState === 'error' ? 'err' : 'warn');
+          const isoReport = p.isolationReport || null;
+          const trustLevel = isoReport?.trustLevel || p.trustLevel || 'T2';
+          const permNode = el('div');
+          const isoModeText = isoReport?.nodeIsolation === 'in-process'
+            ? 'in-process'
+            : ('worker (' + (isoReport?.permissionModel || '--permission') + ')');
+          permNode.appendChild(el('div', {}, [
+            el('span', { className: 'badge ' + (trustLevel === 'T2' ? 'warn' : 'info'), text: trustLevel + ' · ' + isoModeText })
+          ]));
+          const caps = Array.isArray(isoReport?.grantedCapabilities) ? isoReport.grantedCapabilities : [];
+          if (caps.length > 0) {
+            const capText = caps.map((c) => c.permission + '(' + (c.enforced ? '强制' : '声明') + ')').join(', ');
+            permNode.appendChild(el('div', { className: 'subtitle mono', text: capText }));
+          }
+          if (Array.isArray(isoReport?.grantedEnv) && isoReport.grantedEnv.length > 0) {
+            permNode.appendChild(el('div', { className: 'subtitle mono', text: 'env: ' + isoReport.grantedEnv.join(', ') }));
+          }
+          if (trustLevel === 'T2') {
+            permNode.appendChild(el('div', {
+              className: 'subtitle',
+              text: isoReport?.t2Warning || 'T2 未审核：env/fs/spawn/IPC 已强制隔离，原始 net 与 DOM 仅声明未强制限网'
+            }));
+          }
           return [
             el('div', {}, [el('div', { text: p.name || p.id }), el('div', { className: 'subtitle mono', text: p.id })]),
             p.enabled ? '是' : '否',
             el('span', { className: 'badge ' + nodeBadgeClass, text: p.nodeState || '—' }),
+            permNode,
             el('span', { className: 'badge ' + (p.rendererMounted ? 'ok' : (p.enabled ? 'warn' : 'info')), text: p.rendererMounted ? '已挂载' : '未挂载' }),
             { className: 'mono', text: Array.isArray(p.affectedByMissingAnchors) && p.affectedByMissingAnchors.length ? p.affectedByMissingAnchors.join(', ') : '—' },
             errNode

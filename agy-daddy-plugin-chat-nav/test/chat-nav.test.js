@@ -1006,11 +1006,23 @@ test('复制会话 ID 与多格式对话导出（保存对话框默认行为、�
   }
 });
 
-test('悬浮栏 z-index 低于弹窗/浮层，并在原生弹窗打开时自动让位及收起导出菜单', async () => {
+test('悬浮栏 z-index 低于弹窗/浮层与自定义项增强中心，并在弹窗或自定义项打开时自动让位及收起导出菜单', async () => {
   const { CHAT_NAV_STYLES } = require('../src/styles');
+  const { HOST_TOGGLE_CSS, SHADOW_CSS } = require('../../agy-daddy-plugin-customizations/src/styles');
   assert.equal(/z-index:\s*214748/.test(CHAT_NAV_STYLES), false, 'CHAT_NAV_STYLES must not use 214748xxxx z-index');
-  assert.match(CHAT_NAV_STYLES, /#agy-chat-nav-float\s*\{[\s\S]*?z-index:\s*20;/);
+  assert.match(CHAT_NAV_STYLES, /#agy-chat-nav-float\s*\{[\s\S]*?z-index:\s*15;/);
   assert.match(CHAT_NAV_STYLES, /#agy-chat-nav-float\[data-under-dialog="true"\]\s*\{\s*z-index:\s*1;\s*\}/);
+  assert.match(CHAT_NAV_STYLES, /#agy-chat-outline-rail\s*\{[\s\S]*?z-index:\s*14;/);
+  assert.match(CHAT_NAV_STYLES, /#agy-chat-outline-popover\s*\{[\s\S]*?z-index:\s*15;/);
+
+  const chatNavZValues = Array.from(CHAT_NAV_STYLES.matchAll(/z-index:\s*(\d+)/g), (m) => Number(m[1]));
+  const maxChatNavZ = Math.max(...chatNavZValues);
+  const customPageZ = Number(SHADOW_CSS.match(/\.cc-page-shell\s*\{[\s\S]*?z-index:\s*(\d+)/)?.[1]);
+  const customToggleZ = Number(HOST_TOGGLE_CSS.match(/#agy-customizations-native-toggle-root\s*\{[\s\S]*?z-index:\s*(\d+)/)?.[1]);
+  const customOverlayZ = Number(HOST_TOGGLE_CSS.match(/#agy-customizations-page-overlay\s*\{[\s\S]*?z-index:\s*(\d+)/)?.[1]);
+  assert.ok(maxChatNavZ < customPageZ, `chat-nav max z-index (${maxChatNavZ}) must be < customizations page (${customPageZ})`);
+  assert.ok(maxChatNavZ < customToggleZ, `chat-nav max z-index (${maxChatNavZ}) must be < customizations toggle (${customToggleZ})`);
+  assert.ok(maxChatNavZ < customOverlayZ, `chat-nav max z-index (${maxChatNavZ}) must be < customizations overlay (${customOverlayZ})`);
 
   const doc = createMockDocument([]);
   const vp = createMockElement('div', doc);
@@ -1093,9 +1105,124 @@ test('悬浮栏 z-index 低于弹窗/浮层，并在原生弹窗打开时自动�
 
     for (const fn of dialogObservers) fn(null);
     assert.equal(dock.getAttribute('data-under-dialog'), 'false');
+
+    // 自定义项独立全屏浮层（Shadow DOM 弹窗）可见时，同样自动让位并收起导出菜单
+    exportBtn.click();
+    assert.equal(fmtMenu.hidden, false);
+    const customOverlay = createMockElement('div', doc);
+    customOverlay.id = 'agy-customizations-page-overlay';
+    doc.body.appendChild(customOverlay);
+    assert.equal(providedSvc.syncDockDialogLayering(), true);
+    assert.equal(dock.getAttribute('data-under-dialog'), 'true');
+    assert.equal(fmtMenu.hidden, true);
+    customOverlay.hidden = true;
+    assert.equal(providedSvc.syncDockDialogLayering(), false);
+    assert.equal(dock.getAttribute('data-under-dialog'), 'false');
+    customOverlay.remove();
+
+    // 自定义项原地增强视图可见时自动让位，隐藏/切回原生后恢复
+    const customEnhanced = createMockElement('div', doc);
+    customEnhanced.id = 'agy-customizations-enhanced-root';
+    doc.body.appendChild(customEnhanced);
+    assert.equal(providedSvc.syncDockDialogLayering(), true);
+    assert.equal(dock.getAttribute('data-under-dialog'), 'true');
+    customEnhanced.hidden = true;
+    assert.equal(providedSvc.syncDockDialogLayering(), false);
+    assert.equal(dock.getAttribute('data-under-dialog'), 'false');
+    customEnhanced.remove();
   } finally {
     disposeChatNav();
     assert.equal(dialogObservers.size, 0);
+  }
+});
+
+test('自定义项增强中心先于对话栏增强加载并打开时，对话栏增强挂载后立即保持低层级让位且支持动态监听与清理', async () => {
+  const doc = createMockDocument([]);
+  const vp = createMockElement('div', doc);
+  vp.setAttribute('data-testid', 'autoscroll-viewport');
+  vp.getBoundingClientRect = () => ({ top: 40, bottom: 840, left: 260, right: 1000, width: 740, height: 800 });
+  const msg = createMockElement('div', doc);
+  msg.setAttribute('data-testid', 'user-message');
+  msg.textContent = '第一轮问题';
+  vp.appendChild(msg);
+  doc.body.appendChild(vp);
+
+  const customEnhanced = createMockElement('div', doc);
+  customEnhanced.id = 'agy-customizations-enhanced-root';
+  doc.body.appendChild(customEnhanced);
+
+  const moCallbacks = [];
+  let moDisconnected = 0;
+  class FakeMutationObserver {
+    constructor(cb) { this.cb = cb; }
+    observe() { moCallbacks.push(this.cb); }
+    disconnect() { moDisconnected += 1; }
+  }
+
+  const listeners = new Map();
+  const ctx = {
+    anchors: {
+      query: (n) => (n === 'chat.scrollViewport' ? vp : null),
+      queryAll: () => [],
+      observe: () => () => {}
+    },
+    events: {
+      emit: () => {},
+      on: (ev, fn) => {
+        if (!listeners.has(ev)) listeners.set(ev, new Set());
+        listeners.get(ev).add(fn);
+        return () => listeners.get(ev)?.delete(fn);
+      }
+    },
+    services: { provide: () => () => {} },
+    surfaces: { provide: () => () => {} },
+    styles: { inject: () => () => {} },
+    settings: {
+      get: () => ({ showFloatDock: true, showOutlineRail: true }),
+      onChange: () => () => {}
+    },
+    bridge: { post: async () => ({ ok: true }) }
+  };
+
+  try {
+    await mountChatNav(ctx, {
+      document: doc,
+      window: { innerWidth: 1400, innerHeight: 900, MutationObserver: FakeMutationObserver }
+    });
+    const dock = doc.getElementById('agy-chat-nav-float');
+    const rail = doc.getElementById('agy-chat-outline-rail');
+    assert.ok(dock);
+    assert.ok(rail);
+    assert.equal(dock.getAttribute('data-under-dialog'), 'true');
+    assert.equal(rail.getAttribute('data-under-dialog'), 'true');
+
+    customEnhanced.hidden = true;
+    for (const fn of listeners.get('customizations:display-mode-changed@1') || []) {
+      fn({ displayMode: 'replace-native', viewMode: 'native' });
+    }
+    assert.equal(dock.getAttribute('data-under-dialog'), 'false');
+    assert.equal(rail.getAttribute('data-under-dialog'), 'false');
+
+    // 通过 MutationObserver 自动感知独立浮层的动态挂载与 hidden 属性变化
+    const customOverlay = createMockElement('div', doc);
+    customOverlay.id = 'agy-customizations-page-overlay';
+    doc.body.appendChild(customOverlay);
+    for (const cb of moCallbacks) {
+      cb([{ type: 'childList', target: doc.body, addedNodes: [customOverlay], removedNodes: [] }]);
+    }
+    assert.equal(dock.getAttribute('data-under-dialog'), 'true');
+    assert.equal(rail.getAttribute('data-under-dialog'), 'true');
+
+    customOverlay.hidden = true;
+    for (const cb of moCallbacks) {
+      cb([{ type: 'attributes', target: customOverlay }]);
+    }
+    assert.equal(dock.getAttribute('data-under-dialog'), 'false');
+    assert.equal(rail.getAttribute('data-under-dialog'), 'false');
+  } finally {
+    disposeChatNav();
+    assert.ok(moCallbacks.length >= 1);
+    assert.equal(moDisconnected, moCallbacks.length);
   }
 });
 

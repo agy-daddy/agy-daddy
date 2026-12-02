@@ -23,14 +23,14 @@ test('registry: Antigravity 2.32/2.33 x 15 锚点兼容矩阵与 anchors.json �
   assert.equal(fileViewerSelectors.includes('.group\\/file-row'), false, 'fileViewer.header must not match .group/file-row list items');
 });
 
-test('registry: 16 插件完整性 SHA-512（含 agy-daddy.theme、hubo1989.design、agy-daddy.pet、agy-daddy.sidebar、agy-daddy.viewer 与 agy-daddy.customizations）与 Antigravity 2.32/2.33 x 15 锚点兼容矩阵', () => {
+test('registry: 16 插件完整性 SHA-512（含 agy-daddy.theme、agy-daddy.design、agy-daddy.pet、agy-daddy.sidebar、agy-daddy.viewer 与 agy-daddy.customizations）与 Antigravity 2.32/2.33 x 15 锚点兼容矩阵', () => {
   const res = verifyRegistryAndMatrix();
   assert.equal(res.ok, true);
   assert.equal(res.pluginsVerified, 16);
   const themeEntry = res.plugins.find((p) => p.id === 'agy-daddy.theme');
   assert.ok(themeEntry, 'agy-daddy.theme must be present in registry');
-  const designEntry = res.plugins.find((p) => p.id === 'hubo1989.design');
-  assert.ok(designEntry, 'hubo1989.design must be present in registry');
+  const designEntry = res.plugins.find((p) => p.id === 'agy-daddy.design');
+  assert.ok(designEntry, 'agy-daddy.design must be present in registry');
   assert.equal(designEntry.external, true);
   assert.equal(designEntry.trustLevel, 'T1');
   const petEntry = res.plugins.find((p) => p.id === 'agy-daddy.pet');

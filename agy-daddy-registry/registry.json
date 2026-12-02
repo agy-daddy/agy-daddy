@@ -136,9 +136,9 @@
       "manifestSha512": "sha512-Qh14vac04NrY1TOw5ikMS8qmxqjMmm/8crhLoquq/5pvsqT91s/m1LmeCcSjwqdT2u/VdEC1/RLo5d7brRcqvQ=="
     },
     {
-      "id": "hubo1989.design",
+      "id": "agy-daddy.design",
       "shortName": "design",
-      "publisher": "hubo1989",
+      "publisher": "agy-daddy",
       "layer": 4,
       "category": "design",
       "tags": [
@@ -152,7 +152,7 @@
       "trustLevel": "T1",
       "external": true,
       "version": "0.2.0",
-      "repo": "https://github.com/hubo1989/agy-plugin-design.git",
+      "repo": "https://github.com/agy-daddy/agy-plugin-design.git",
       "ref": "v0.2.0",
       "icon": "./assets/icon.png",
       "screenshots": [
@@ -172,7 +172,7 @@
         "net:listen",
         "process:spawn"
       ],
-      "manifestSha512": "sha512-N+NgwiuwzNmt8xsZNPRrjplGK81h+3hBtMaFsDBy3MGeIqkc1GBGmwf4R/IQiIDp5QySVYCNc8DaBz58kdcg3A=="
+      "manifestSha512": "sha512-QIGh/7iNLqWars/nY+h8LS62VmxK0LAxMtPRj62HV45W0FciB7r+3/MImjnzmAcT2u2lqcw/40eBejngQI4xQA=="
     },
     {
       "id": "agy-daddy.pet",

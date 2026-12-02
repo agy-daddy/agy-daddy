@@ -12,6 +12,7 @@ const {
   classifyRequestChannel,
   isChannelAllowed,
   isLanIp,
+  isLoopbackHostname,
   isTailscaleIp,
   normalizePermissionLevel,
   isPermissionAtLeast,
@@ -28,6 +29,7 @@ const { resolveWorkspaceOrg } = require('./session-org-store');
 const workspaceOrg = resolveWorkspaceOrg(null);
 
 const MAX_ACTION_BODY_BYTES = 15 * 1024 * 1024;
+const MAX_RATE_LIMIT_ENTRIES = 2048;
 const PING_GIF_BUFFER = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 const FORBIDDEN_SECRET_KEYS = new Set(['pairingUrl', 'pairingToken', 'pcWeb']);
 const MOBILE_UA_RE = /\b(?:iPhone|iPod|Android|Mobile|Mobi|Phone|Windows Phone|IEMobile|BlackBerry|BB10|Opera Mini|Opera Mobi|HarmonyOS|OpenHarmony|Symbian|webOS)\b/i;
@@ -1293,10 +1295,41 @@ class MobileRemoteServer {
     }
   }
 
+  _pruneRateLimitMap(map, now = Date.now()) {
+    for (const [k, v] of map.entries()) {
+      if (!v || (now >= v.resetAt && (!v.lockedUntil || now >= v.lockedUntil))) {
+        map.delete(k);
+      }
+    }
+    while (map.size >= MAX_RATE_LIMIT_ENTRIES) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey === undefined) break;
+      map.delete(oldestKey);
+    }
+  }
+
+  _resolveRateLimitKey(req) {
+    const socketIp = String(req?.socket?.remoteAddress || req?.remoteAddress || '')
+      .replace(/^::ffff:/i, '')
+      .trim()
+      .toLowerCase();
+    if (socketIp && isLoopbackHostname(socketIp)) {
+      const cfIp = String(req?.headers?.['cf-connecting-ip'] || '')
+        .split(',')[0]
+        .trim()
+        .toLowerCase();
+      if (cfIp) {
+        return `cf:${cfIp}`;
+      }
+    }
+    return socketIp || 'unknown';
+  }
+
   _checkRedeemRateLimit(req, now = Date.now()) {
-    const ip = String(req?.socket?.remoteAddress || req?.remoteAddress || 'unknown').replace(/^::ffff:/, '');
+    const ip = this._resolveRateLimitKey(req);
     const windowMs = 60 * 1000;
     const maxAttempts = 20;
+    this._pruneRateLimitMap(this.redeemRateLimits, now);
     const prev = this.redeemRateLimits.get(ip);
     if (!prev || now >= prev.resetAt) {
       this.redeemRateLimits.set(ip, { count: 1, resetAt: now + windowMs });
@@ -1310,7 +1343,7 @@ class MobileRemoteServer {
   }
 
   _getClientIp(req) {
-    return String(req?.socket?.remoteAddress || req?.remoteAddress || 'unknown').replace(/^::ffff:/, '');
+    return this._resolveRateLimitKey(req);
   }
 
   _getPinLockStatus(req, now = Date.now()) {
@@ -1337,6 +1370,7 @@ class MobileRemoteServer {
     const ip = this._getClientIp(req);
     const windowMs = 60 * 1000;
     const maxAttempts = 5;
+    this._pruneRateLimitMap(this.pinRateLimits, now);
     const prev = this.pinRateLimits.get(ip);
     if (!prev || now >= prev.resetAt) {
       const entry = { count: 1, resetAt: now + windowMs, lockedUntil: 0 };

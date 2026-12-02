@@ -459,3 +459,43 @@ test('S6: Web Push restricts endpoints to https + known push providers and requi
     await srv.stop();
   }
 });
+
+test('S8: rate limiter isolates Cloudflare visitors via trusted cf-connecting-ip, ignores spoofed headers from LAN/missing sockets, prunes expired entries, and caps Map size', () => {
+  const srv = new MobileRemoteServer({ port: 0, staticDir: '' });
+  const now = 1_700_000_000_000;
+
+  // 1. Cloudflare visitors over loopback socket are isolated per cf-connecting-ip
+  const cfVisitorA = { headers: { 'cf-connecting-ip': '203.0.113.10' }, socket: { remoteAddress: '127.0.0.1' } };
+  const cfVisitorB = { headers: { 'cf-connecting-ip': '203.0.113.11' }, socket: { remoteAddress: '127.0.0.1' } };
+  for (let i = 0; i < 20; i++) {
+    assert.equal(srv._checkRedeemRateLimit(cfVisitorA, now), true);
+  }
+  assert.equal(srv._checkRedeemRateLimit(cfVisitorA, now), false);
+  // Visitor B is unaffected by visitor A exhausting quota
+  assert.equal(srv._checkRedeemRateLimit(cfVisitorB, now), true);
+
+  // 2. Non-loopback socket cannot spoof cf-connecting-ip to evade rate limit
+  for (let i = 0; i < 20; i++) {
+    assert.equal(
+      srv._checkRedeemRateLimit({ headers: { 'cf-connecting-ip': `198.51.100.${i}` }, socket: { remoteAddress: '192.168.1.99' } }, now),
+      true
+    );
+  }
+  assert.equal(
+    srv._checkRedeemRateLimit({ headers: { 'cf-connecting-ip': '198.51.100.250' }, socket: { remoteAddress: '192.168.1.99' } }, now),
+    false
+  );
+
+  // 3. Missing socket remoteAddress never defaults to trusting cf-connecting-ip
+  assert.equal(srv._resolveRateLimitKey({ headers: { 'cf-connecting-ip': '1.1.1.1' }, socket: {} }), 'unknown');
+
+  // 4. Expired entries are pruned and Map size is bounded
+  for (let i = 0; i < 2500; i++) {
+    srv._checkRedeemRateLimit({ headers: {}, socket: { remoteAddress: `10.0.${Math.floor(i / 256)}.${i % 256}` } }, now + 1000);
+  }
+  assert.ok(srv.redeemRateLimits.size <= 2048);
+
+  // After window expires, pruning removes stale entries
+  srv._checkRedeemRateLimit(cfVisitorB, now + 120_000);
+  assert.equal(srv.redeemRateLimits.size, 1);
+});

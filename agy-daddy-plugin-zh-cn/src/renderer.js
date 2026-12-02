@@ -24,7 +24,24 @@ const {
   createCotOverlayController
 } = require('./cot-overlay');
 
+const DEFAULT_FRAME_NODE_BUDGET = 450;
+
 let disposers = [];
+
+function isChatMessageContainer(el) {
+  if (!el || typeof el.getAttribute !== 'function') return false;
+  const testId = String(el.getAttribute('data-testid') || '').toLowerCase();
+  return testId === 'agent-response' || testId === 'user-message';
+}
+
+function hasEditableAncestor(node) {
+  let cur = node?.parentElement || node?.parentNode || null;
+  while (cur) {
+    if (isEditableElement(cur)) return true;
+    cur = cur.parentElement || cur.parentNode || null;
+  }
+  return false;
+}
 
 function isProtectedContainer(el) {
   let cur = el;
@@ -394,22 +411,55 @@ function createDomTranslator(options = {}) {
     return count;
   }
 
-  function collectLeafAndTextTargets(root) {
+  function isSkippedChatStreamRoot(node) {
+    let cur = node?.parentElement || node?.parentNode || null;
+    while (cur) {
+      if (isChatMessageContainer(cur)) return true;
+      cur = cur.parentElement || cur.parentNode || null;
+    }
+    return false;
+  }
+
+  function collectLeafAndTextTargets(root, maxNodes = Infinity) {
     const textNodes = [];
     const leafEls = [];
     const allEls = [];
-    let p = root ? (root.parentElement || root.parentNode || null) : null;
-    while (p) {
-      if (isEditableElement(p)) {
-        return { textNodes, leafEls, allEls };
-      }
-      p = p.parentElement || p.parentNode || null;
+    const deferredNodes = [];
+    let visitedNodes = 0;
+    if (!root) return { textNodes, leafEls, allEls, visitedNodes, deferredNodes };
+    if (hasEditableAncestor(root)) {
+      return { textNodes, leafEls, allEls, visitedNodes, deferredNodes };
+    }
+    if (!isThinkingNode(root) && isSkippedChatStreamRoot(root)) {
+      return { textNodes, leafEls, allEls, visitedNodes, deferredNodes };
     }
     const stack = [root];
     while (stack.length > 0) {
       const node = stack.pop();
       if (!node) continue;
+      if (visitedNodes >= maxNodes) {
+        deferredNodes.push(node);
+        while (stack.length > 0) {
+          const rest = stack.pop();
+          if (rest) deferredNodes.push(rest);
+        }
+        break;
+      }
       if (isProtectedContainer(node)) continue;
+      if (isChatMessageContainer(node) && !isThinkingNode(node)) {
+        visitedNodes++;
+        if (typeof node.querySelectorAll === 'function') {
+          const thinkingNodes = node.querySelectorAll('[data-testid*="thinking"], [data-testid*="thought"]');
+          for (let i = thinkingNodes.length - 1; i >= 0; i--) {
+            const tn = thinkingNodes[i];
+            if (tn && !(tn.parentElement && isThinkingNode(tn.parentElement))) {
+              stack.push(tn);
+            }
+          }
+        }
+        continue;
+      }
+      visitedNodes++;
       if (node.nodeType === 3) {
         textNodes.push(node);
         continue;
@@ -426,7 +476,7 @@ function createDomTranslator(options = {}) {
         for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
       }
     }
-    return { textNodes, leafEls, allEls };
+    return { textNodes, leafEls, allEls, visitedNodes, deferredNodes };
   }
 
   function applyBrandMode(el, brandMode) {
@@ -456,7 +506,8 @@ function createDomTranslator(options = {}) {
     const customTitles = (opts.titles && typeof opts.titles === 'object') ? opts.titles : {};
     const brandMode = normalizeBrandTitleMode(opts.brandTitle || BRAND_TITLE_MODES.ENGLISH);
     const isEnBrandHideOnly = lang === 'en' && brandMode === BRAND_TITLE_MODES.HIDDEN;
-    const { textNodes, leafEls, allEls } = collectLeafAndTextTargets(root);
+    const nodeBudget = Number.isFinite(opts.nodeBudget) && opts.nodeBudget > 0 ? opts.nodeBudget : Infinity;
+    const { textNodes, leafEls, allEls, visitedNodes, deferredNodes } = collectLeafAndTextTargets(root, nodeBudget);
     const untranslatedTitleTargets = [];
     let count = 0;
 
@@ -694,6 +745,11 @@ function createDomTranslator(options = {}) {
     if (untranslatedTitleTargets.length > 0 && typeof opts.onUntranslatedTitles === 'function') {
       opts.onUntranslatedTitles(untranslatedTitleTargets);
     }
+    if (opts && typeof opts === 'object' && opts._budgetResult) {
+      opts._budgetResult.visitedNodes = visitedNodes;
+      opts._budgetResult.deferredNodes = deferredNodes;
+      opts._budgetResult.count = count;
+    }
     return count;
   }
 
@@ -808,6 +864,10 @@ async function mount(ctx, options = {}) {
   let disposed = false;
   let isApplying = false;
   let flushTimer = null;
+  let flushKind = null;
+  const frameNodeBudget = Number.isInteger(options.frameNodeBudget) && options.frameNodeBudget > 0
+    ? options.frameNodeBudget
+    : DEFAULT_FRAME_NODE_BUDGET;
   const pendingNodes = new Set();
   let domObserver = null;
 
@@ -927,12 +987,26 @@ async function mount(ctx, options = {}) {
   function enqueueMutationNode(node) {
     if (!node || (node.nodeType !== undefined && node.nodeType !== 1 && node.nodeType !== 3)) return;
     if (isProtectedContainer(node)) return;
+    if (hasEditableAncestor(node)) return;
     if (isSkippedChatStreamNode(node)) return;
     pendingNodes.add(node);
   }
 
+  function scheduleMutationFlush(isContinuation = false) {
+    if (disposed || pendingNodes.size === 0 || flushTimer !== null) return;
+    const rafFn = docRef?.defaultView?.requestAnimationFrame || globalThis.requestAnimationFrame;
+    if (typeof rafFn === 'function') {
+      flushKind = 'raf';
+      flushTimer = rafFn(flushPendingMutations);
+    } else {
+      flushKind = 'timeout';
+      flushTimer = setTimeout(flushPendingMutations, isContinuation ? MUTATION_YIELD_DELAY_MS : 16);
+    }
+  }
+
   function flushPendingMutations() {
     flushTimer = null;
+    flushKind = null;
     const cotEnabled = cfg.thinkingTranslationMode !== THINKING_TRANSLATION_MODES.OFF;
     if (disposed || (cfg.lang === 'en' && cfg.brandTitle !== BRAND_TITLE_MODES.HIDDEN && !cotEnabled) || pendingNodes.size === 0) {
       pendingNodes.clear();
@@ -948,20 +1022,36 @@ async function mount(ctx, options = {}) {
       dedupedRoots.push(node);
     }
     const batch = dedupedRoots.slice(0, MAX_MUTATION_ROOTS_PER_TICK);
-    const remaining = dedupedRoots.slice(MAX_MUTATION_ROOTS_PER_TICK);
-    if (remaining.length > 0) {
-      for (const node of remaining) pendingNodes.add(node);
-    }
+    const remainingRoots = dedupedRoots.slice(MAX_MUTATION_ROOTS_PER_TICK);
+    for (const node of remainingRoots) pendingNodes.add(node);
+
+    let budgetRemaining = frameNodeBudget;
     let touchedThinking = false;
     if (cfg.lang !== 'en' || cfg.brandTitle === BRAND_TITLE_MODES.HIDDEN) {
       runWithMutationGuard(() => {
-        const applyOpts = buildApplyOptions();
-        for (const node of batch) {
+        const baseOpts = buildApplyOptions();
+        for (let i = 0; i < batch.length; i++) {
+          const node = batch[i];
           if (!node || node.isConnected === false) continue;
+          if (budgetRemaining <= 0) {
+            for (let j = i; j < batch.length; j++) pendingNodes.add(batch[j]);
+            break;
+          }
           if (!touchedThinking && isThinkingNode(node.parentElement || node)) {
             touchedThinking = true;
           }
-          translator.applyTranslations(applyOpts, node);
+          const budgetResult = { visitedNodes: 0, deferredNodes: [], count: 0 };
+          translator.applyTranslations({
+            ...baseOpts,
+            nodeBudget: budgetRemaining,
+            _budgetResult: budgetResult
+          }, node);
+          budgetRemaining -= Math.max(1, Number(budgetResult.visitedNodes || 0));
+          if (Array.isArray(budgetResult.deferredNodes) && budgetResult.deferredNodes.length > 0) {
+            for (const defNode of budgetResult.deferredNodes) {
+              pendingNodes.add(defNode);
+            }
+          }
         }
       });
     } else {
@@ -976,7 +1066,7 @@ async function mount(ctx, options = {}) {
       cotOverlay.scheduleScan(30);
     }
     if (!disposed && pendingNodes.size > 0 && flushTimer === null) {
-      flushTimer = setTimeout(flushPendingMutations, MUTATION_YIELD_DELAY_MS);
+      scheduleMutationFlush(true);
     }
   }
 
@@ -1054,20 +1144,19 @@ async function mount(ctx, options = {}) {
             enqueueMutationNode(node);
             queued = true;
           }
-        } else if ((rec.type === 'characterData' || rec.type === 'attributes') && rec.target) {
+        } else if (rec.type === 'attributes' && rec.target) {
           enqueueMutationNode(rec.target);
           queued = true;
         }
       }
       if (queued && pendingNodes.size > 0 && flushTimer === null) {
-        flushTimer = setTimeout(flushPendingMutations, 16);
+        scheduleMutationFlush(false);
       }
     });
     try {
       domObserver.observe(observeRoot, {
         childList: true,
         subtree: true,
-        characterData: true,
         attributes: true,
         attributeFilter: ['aria-label', 'title', 'placeholder', 'aria-placeholder', 'data-placeholder', 'aria-expanded', 'data-state', 'hidden']
       });
@@ -1098,8 +1187,16 @@ async function mount(ctx, options = {}) {
     () => {
       disposed = true;
       if (flushTimer !== null) {
-        clearTimeout(flushTimer);
+        if (flushKind === 'raf') {
+          const cancelRaf = docRef?.defaultView?.cancelAnimationFrame || globalThis.cancelAnimationFrame;
+          if (typeof cancelRaf === 'function') {
+            try { cancelRaf(flushTimer); } catch {}
+          }
+        } else {
+          clearTimeout(flushTimer);
+        }
         flushTimer = null;
+        flushKind = null;
       }
       pendingNodes.clear();
       if (domObserver) {

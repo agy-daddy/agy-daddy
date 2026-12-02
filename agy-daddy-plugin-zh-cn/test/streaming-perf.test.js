@@ -175,3 +175,141 @@ test('P0-5 zh-cn: createDomTranslator caches customRules and updates cleanly whe
   translator.applyTranslations({ lang: 'zh', customRules: rulesV2 }, el);
   assert.equal(el.textContent, '超频模式');
 });
+
+test('P3 zh-cn: full-DOM sync skips agent-response/user-message prose, code, and editable content while preserving thinking triggers and restoreAll()', () => {
+  const doc = createMockDocument([]);
+  const translator = createDomTranslator({ doc });
+
+  const uiBtn = createMockElement('button', doc);
+  uiBtn.textContent = 'Settings';
+  uiBtn.setAttribute('aria-label', 'New Chat');
+  doc.body.appendChild(uiBtn);
+
+  const agentResp = createMockElement('div', doc);
+  agentResp.setAttribute('data-testid', 'agent-response');
+  const proseP = createMockElement('p', doc);
+  proseP.textContent = 'discard';
+  const thinkingBtn = createMockElement('button', doc);
+  thinkingBtn.setAttribute('data-testid', 'thinking-collapsible-trigger');
+  thinkingBtn.textContent = 'Thought for 3s';
+  agentResp.appendChild(proseP);
+  agentResp.appendChild(thinkingBtn);
+  doc.body.appendChild(agentResp);
+
+  const userMsg = createMockElement('div', doc);
+  userMsg.setAttribute('data-testid', 'user-message');
+  const userP = createMockElement('p', doc);
+  userP.textContent = 'Settings';
+  userMsg.appendChild(userP);
+  doc.body.appendChild(userMsg);
+
+  const preEl = createMockElement('pre', doc);
+  const codeEl = createMockElement('code', doc);
+  codeEl.textContent = 'Settings';
+  preEl.appendChild(codeEl);
+  doc.body.appendChild(preEl);
+
+  const editable = createMockElement('div', doc);
+  editable.setAttribute('contenteditable', 'true');
+  editable.setAttribute('aria-placeholder', 'Ask anything');
+  const editableChild = createMockElement('p', doc);
+  editableChild.textContent = 'Settings';
+  editable.appendChild(editableChild);
+  doc.body.appendChild(editable);
+
+  translator.applyTranslations({ lang: 'zh', translateThinking: true });
+
+  assert.equal(uiBtn.textContent, '设置');
+  assert.equal(uiBtn.getAttribute('aria-label'), '新建对话');
+  assert.equal(thinkingBtn.textContent, '已思考 3 秒', 'Thinking trigger inside agent-response must still translate');
+  assert.equal(proseP.textContent, 'discard', 'AI response prose must be skipped during full-DOM scan');
+  assert.equal(userP.textContent, 'Settings', 'User message prose must be skipped during full-DOM scan');
+  assert.equal(codeEl.textContent, 'Settings', 'Code blocks must be skipped');
+  assert.equal(editable.getAttribute('aria-placeholder'), '尽管提问', 'Editable placeholder attr still translates');
+  assert.equal(editableChild.textContent, 'Settings', 'Editable inner text must be skipped');
+
+  translator.restoreAll();
+  assert.equal(uiBtn.textContent, 'Settings');
+  assert.equal(uiBtn.getAttribute('aria-label'), 'New Chat');
+  assert.equal(editable.getAttribute('aria-placeholder'), 'Ask anything');
+});
+
+test('P3 zh-cn: RAF frame node budget caps nodes per frame and does not observe characterData', async () => {
+  const doc = createMockDocument([]);
+  const observers = [];
+  const origMO = globalThis.MutationObserver;
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancelRaf = globalThis.cancelAnimationFrame;
+
+  class SpyMO {
+    constructor(cb) {
+      this.cb = cb;
+      this.connected = false;
+      this.observed = [];
+      observers.push(this);
+    }
+    observe(target, opts) {
+      this.connected = true;
+      this.observed.push({ target, opts });
+    }
+    disconnect() { this.connected = false; }
+    takeRecords() { return []; }
+    emit(records) { if (this.connected) this.cb(records); }
+  }
+
+  const rafQueue = [];
+  globalThis.MutationObserver = SpyMO;
+  globalThis.requestAnimationFrame = (fn) => {
+    rafQueue.push(fn);
+    return rafQueue.length;
+  };
+  globalThis.cancelAnimationFrame = () => {};
+
+  try {
+    const ctx = createMinimalCtx(doc, { lang: 'zh', thinkingTranslationMode: 'off' });
+    await mount(ctx, { frameNodeBudget: 5 });
+
+    const domObs = observers.find((o) => o.observed.some((r) => r.opts?.childList));
+    assert.ok(domObs);
+    assert.equal(domObs.observed[0].opts.characterData, undefined, 'Must not observe characterData');
+
+    const spans = [];
+    const records = [];
+    for (let i = 0; i < 12; i++) {
+      const s = createMockElement('span', doc);
+      s.textContent = 'Settings';
+      s.isConnected = true;
+      doc.body.appendChild(s);
+      spans.push(s);
+      records.push({ type: 'childList', target: doc.body, addedNodes: [s] });
+    }
+
+    domObs.emit(records);
+    assert.equal(rafQueue.length, 1, 'Should schedule first RAF tick');
+
+    // Frame 1 with budget=5 should translate exactly 5 nodes and schedule Frame 2
+    rafQueue.shift()();
+    const afterFrame1 = spans.filter((s) => s.textContent === '设置').length;
+    assert.equal(afterFrame1, 5, `Expected 5 nodes translated in Frame 1, got ${afterFrame1}`);
+    assert.equal(rafQueue.length, 1, 'Should schedule next RAF tick for remaining nodes');
+
+    // Frame 2 translates next 5 nodes (total 10)
+    rafQueue.shift()();
+    const afterFrame2 = spans.filter((s) => s.textContent === '设置').length;
+    assert.equal(afterFrame2, 10, `Expected 10 nodes translated after Frame 2, got ${afterFrame2}`);
+    assert.equal(rafQueue.length, 1);
+
+    // Frame 3 finishes remaining 2 nodes
+    rafQueue.shift()();
+    const afterFrame3 = spans.filter((s) => s.textContent === '设置').length;
+    assert.equal(afterFrame3, 12, 'All 12 nodes must finish after Frame 3');
+    assert.equal(rafQueue.length, 0, 'No extra RAF once queue is drained');
+  } finally {
+    dispose();
+    globalThis.MutationObserver = origMO;
+    if (origRaf === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = origRaf;
+    if (origCancelRaf === undefined) delete globalThis.cancelAnimationFrame;
+    else globalThis.cancelAnimationFrame = origCancelRaf;
+  }
+});

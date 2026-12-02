@@ -2898,3 +2898,100 @@ test('空输入框按 ↑ 回填上一次发送的消息：设置开关、光标
     await harness.cleanup();
   }
 });
+
+test('P2 composer: continuous DOM mutations debounce to 1 redraw, connected widgets skip redraws, and disconnected bar heals once', async () => {
+  const { createMockDocument } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
+  const { mount: mountComposer, dispose: disposeComposer } = require('../src/renderer');
+
+  const doc = createMockDocument();
+  const root = doc.querySelector('.surface-composer');
+  const origQuerySelectorAll = doc.querySelectorAll.bind(doc);
+  let scanCount = 0;
+  doc.querySelectorAll = (sel) => {
+    if (sel === '[data-testid="agent-response"]') {
+      scanCount += 1;
+    }
+    return origQuerySelectorAll(sel);
+  };
+
+  const observers = [];
+  const origMO = globalThis.MutationObserver;
+  class SpyMO {
+    constructor(cb) {
+      this.cb = cb;
+      this.connected = false;
+      observers.push(this);
+    }
+    observe() { this.connected = true; }
+    disconnect() { this.connected = false; }
+    trigger(records = []) { if (this.connected) this.cb(records); }
+  }
+  globalThis.MutationObserver = SpyMO;
+
+  const ctx = {
+    pluginId: 'agy-daddy.composer',
+    hostDom: {
+      getSessionId: () => 'sess-p2',
+      isAssistantBusy: () => false,
+      sendText: () => true
+    },
+    anchors: {
+      query: (name) => {
+        if (name === 'composer.root') return root;
+        if (name === 'composer.editor') return doc.querySelector('[contenteditable="true"]');
+        if (name === 'composer.sendButton') return doc.querySelector('[data-testid="input-send-button"]');
+        return null;
+      },
+      queryAll: () => [],
+      observe: () => () => {}
+    },
+    styles: { inject: () => () => {} },
+    services: { provide: () => () => {} },
+    state: { subscribe: () => () => {} },
+    events: { on: () => () => {} },
+    settings: {
+      get: () => ({ showQuickBar: true, ghostSuggest: true, showPromptOptimizer: true }),
+      onChange: () => () => {}
+    },
+    bridge: { post: async () => ({}) }
+  };
+
+  try {
+    await mountComposer(ctx);
+    assert.equal(observers.length, 1, 'Standalone composer mount attaches 1 DOM heal observer');
+    const obs = observers[0];
+    const quickBar = doc.getElementById('agy-quick-capsule-bar');
+    assert.ok(quickBar, 'Quick bar must be mounted');
+
+    // 1) Connected widgets under the same composer root: streaming mutations trigger 0 redraws
+    const baselineScans = scanCount;
+    const chatNode = createMockElement('div', doc);
+    doc.body.appendChild(chatNode);
+    for (let i = 0; i < 5; i++) {
+      obs.trigger([{ type: 'childList', target: doc.body, addedNodes: [chatNode] }]);
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    await new Promise((r) => setTimeout(r, 160));
+    assert.equal(scanCount, baselineScans, 'Connected composer widgets must skip DOM heal redraws during streaming');
+
+    // 2) Disconnect quickBar and emit continuous mutations spaced 50ms apart (<120ms debounce):
+    //    true debounce must keep resetting the 120ms timer and redraw only ONCE after quiet!
+    quickBar.remove();
+    assert.equal(doc.getElementById('agy-quick-capsule-bar'), null);
+
+    obs.trigger([{ type: 'childList', target: doc.body }]);
+    await new Promise((r) => setTimeout(r, 70));
+    assert.equal(scanCount, baselineScans, 'First 70ms < 120ms must not fire yet');
+
+    obs.trigger([{ type: 'childList', target: doc.body }]);
+    await new Promise((r) => setTimeout(r, 70));
+    assert.equal(scanCount, baselineScans, 'True debounce must reset timer at 70ms and not fire at 140ms');
+
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(scanCount, baselineScans + 1, 'After 120ms quiet, quick bar must heal with exactly 1 redraw');
+    assert.ok(doc.getElementById('agy-quick-capsule-bar'), 'Quick bar must be re-mounted after healing');
+  } finally {
+    disposeComposer();
+    globalThis.MutationObserver = origMO;
+  }
+});

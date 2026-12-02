@@ -138,7 +138,9 @@ async function mount(ctx, options = {}) {
   let promptOptLoading = false;
   let isProgrammaticFill = false;
   let lastRenderSig = '';
+  let mountedRootEl = null;
   let mutDebounceTimer = null;
+  const DOM_HEAL_DEBOUNCE_MS = 120;
   let slashConversionSeq = 0;
   let isDisposed = false;
   const slashConversionTimers = new Set();
@@ -2002,11 +2004,13 @@ async function mount(ctx, options = {}) {
     if (!doc?.createElement) return null;
     const targetRoot = rootEl || resolveComposerRoot();
     if (!targetRoot) {
+      mountedRootEl = null;
       teardownQuickBar();
       teardownGhostBar();
       teardownPromptOptimizer();
       return null;
     }
+    mountedRootEl = targetRoot;
 
     // 提示词优化按钮独立挂载在发送按钮上方，受 showPromptOptimizer 开关控制
     if (settings.showPromptOptimizer !== false) {
@@ -2390,17 +2394,24 @@ async function mount(ctx, options = {}) {
     scanActionButtons();
   });
 
+  function areComposerWidgetsConnected(currentRoot) {
+    if (!currentRoot || currentRoot.isConnected === false || currentRoot !== mountedRootEl) return false;
+    if (settings.showPromptOptimizer !== false && (!optWrapEl || optWrapEl.isConnected === false || !optWrapEl.parentElement)) return false;
+    if (settings.showQuickBar && (!quickBarEl || quickBarEl.isConnected === false || !quickBarEl.parentElement)) return false;
+    if (settings.ghostSuggest && (!ghostEl || ghostEl.isConnected === false || !ghostEl.parentElement)) return false;
+    return true;
+  }
+
   function handleDomMutationHeal(records) {
     if (isDisposed) return;
     if (pendingSentSubmission) {
       flushPendingSentSubmission();
     }
-    const nodesReady = Boolean(
-      (settings.showPromptOptimizer === false || (optWrapEl && optWrapEl.isConnected !== false))
-      && (!settings.showQuickBar || (quickBarEl && quickBarEl.isConnected !== false))
-      && (!settings.ghostSuggest || (ghostEl && ghostEl.isConnected !== false))
-    );
-    if (nodesReady && Array.isArray(records) && records.length > 0) {
+    const currentRoot = resolveComposerRoot();
+    if (areComposerWidgetsConnected(currentRoot)) {
+      return;
+    }
+    if (Array.isArray(records) && records.length > 0) {
       const allSelfMutations = records.every((rec) => {
         const t = rec?.target;
         if (!t) return false;
@@ -2408,12 +2419,14 @@ async function mount(ctx, options = {}) {
       });
       if (allSelfMutations) return;
     }
-    if (mutDebounceTimer) return;
+    if (mutDebounceTimer) {
+      clearTimeout(mutDebounceTimer);
+    }
     mutDebounceTimer = setTimeout(() => {
       mutDebounceTimer = null;
       if (isDisposed) return;
       renderQuickBar(resolveComposerRoot());
-    }, 120);
+    }, DOM_HEAL_DEBOUNCE_MS);
   }
 
   let domHealObserver = null;
@@ -2561,6 +2574,7 @@ async function mount(ctx, options = {}) {
         clearTimeout(mutDebounceTimer);
         mutDebounceTimer = null;
       }
+      mountedRootEl = null;
       if (toastTimer) {
         clearTimeout(toastTimer);
         toastTimer = null;

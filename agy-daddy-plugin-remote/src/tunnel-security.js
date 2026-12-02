@@ -312,7 +312,7 @@ function generateConfirmCode() {
   return crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
 }
 
-function createConfirmToken(secret, { action = '', ttlMs, now = Date.now(), deviceId = '', confirmId = '' } = {}) {
+function createConfirmToken(secret, { action = '', ttlMs, now = Date.now(), deviceId = '', confirmId = '', targetHash = '' } = {}) {
   const key = String(secret || '');
   if (!key) {
     throw new Error('CONFIRM_SECRET_REQUIRED');
@@ -327,15 +327,17 @@ function createConfirmToken(secret, { action = '', ttlMs, now = Date.now(), devi
   const nonce = crypto.randomBytes(8).toString('hex');
   const cleanDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
   const cleanConfirmId = typeof confirmId === 'string' ? confirmId.trim() : '';
+  const cleanTargetHash = typeof targetHash === 'string' ? targetHash.trim() : '';
   const payloadObj = { exp, nonce, act: cleanAction };
   if (cleanDeviceId) payloadObj.dev = cleanDeviceId;
   if (cleanConfirmId) payloadObj.cid = cleanConfirmId;
+  if (cleanTargetHash) payloadObj.th = cleanTargetHash;
   const payloadB64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
   const sig = crypto.createHmac('sha256', key).update(payloadB64).digest('base64url');
   return `${payloadB64}.${sig}`;
 }
 
-function verifyConfirmToken(token, secret, { action = '', now = Date.now(), consumeNonce, deviceId = '', confirmId = '' } = {}) {
+function verifyConfirmToken(token, secret, { action = '', now = Date.now(), consumeNonce, deviceId = '', confirmId = '', targetHash = '' } = {}) {
   if (typeof token !== 'string' || typeof secret !== 'string' || !token || !secret) {
     return false;
   }
@@ -377,8 +379,14 @@ function verifyConfirmToken(token, secret, { action = '', now = Date.now(), cons
     }
   }
   const cleanConfirmId = typeof confirmId === 'string' ? confirmId.trim() : '';
-  if (payload.cid !== undefined && cleanConfirmId) {
+  if (payload.cid !== undefined || cleanConfirmId) {
     if (typeof payload.cid !== 'string' || !payload.cid.trim() || payload.cid.trim() !== cleanConfirmId) {
+      return false;
+    }
+  }
+  const cleanTargetHash = typeof targetHash === 'string' ? targetHash.trim() : '';
+  if (payload.th !== undefined || cleanTargetHash) {
+    if (typeof payload.th !== 'string' || !payload.th.trim() || payload.th.trim() !== cleanTargetHash) {
       return false;
     }
   }

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useI18n } from '../i18n';
 import {
   api,
-  ensureCloudflareWriteAuthorized,
+  ensureCloudflareWriteAuthorization,
   getApiBaseOrigin,
   getPinSessionToken
 } from '../store/api';
@@ -237,8 +237,14 @@ export default function PtyTerminal({
     const mountTerm = async () => {
       try {
         let confirmTok = '';
+        let confirmId = '';
         if (needsCfConfirm) {
-          confirmTok = await ensureCloudflareWriteAuthorized(undefined, '/ws/pty');
+          const authRes = await ensureCloudflareWriteAuthorization(undefined, '/ws/pty', {
+            cwd: normRoot,
+            sessionId: activeTabId
+          });
+          confirmTok = authRes.credential;
+          confirmId = authRes.confirmId;
           if (disposed) return;
           if (!confirmTok) {
             setAuthNeeded(true);
@@ -286,6 +292,7 @@ export default function PtyTerminal({
           sessionId: activeTabId
         });
         if (confirmTok) params.set('confirm', confirmTok);
+        if (confirmId) params.set('confirmId', confirmId);
         const pinSession = getPinSessionToken();
         if (pinSession) params.set('pin_session', pinSession);
 

@@ -138,10 +138,11 @@ function getDefaultConfirmHint(): string {
   return createTranslator(stored || 'zh-CN')('store.l2ConfirmHint');
 }
 
-export async function ensureCloudflareWriteAuthorized(
+export async function ensureCloudflareWriteAuthorization(
   customHint?: string,
-  action = '/ws/pty'
-): Promise<string> {
+  action = '/ws/pty',
+  target?: Record<string, unknown>
+): Promise<{ credential: string; confirmId: string }> {
   const hint = (customHint && customHint.trim()) || getDefaultConfirmHint();
   try {
     const requested = await requestJson<{
@@ -152,17 +153,31 @@ export async function ensureCloudflareWriteAuthorized(
     }>('/api/v1/confirm/request', {
       method: 'POST',
       confirmable: false,
-      body: JSON.stringify({ action })
+      body: JSON.stringify(target ? { action, target } : { action })
     });
-    return await confirmCallback({
-      hint,
-      action: requested?.action || action,
-      confirmId: requested?.confirmId,
-      expiresAt: requested?.expiresAt
-    });
+    const confirmId = String(requested?.confirmId || '').trim();
+    const credential = String(
+      await confirmCallback({
+        hint,
+        action: requested?.action || action,
+        confirmId: confirmId || undefined,
+        expiresAt: requested?.expiresAt
+      })
+    ).trim();
+    return { credential, confirmId };
   } catch {
-    return await confirmCallback({ hint, action });
+    const credential = String(await confirmCallback({ hint, action })).trim();
+    return { credential, confirmId: '' };
   }
+}
+
+export async function ensureCloudflareWriteAuthorized(
+  customHint?: string,
+  action = '/ws/pty',
+  target?: Record<string, unknown>
+): Promise<string> {
+  const auth = await ensureCloudflareWriteAuthorization(customHint, action, target);
+  return auth.credential;
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
@@ -192,10 +207,13 @@ async function requestJson<T>(
       ? init.timeoutMs
       : DEFAULT_REQUEST_TIMEOUT_MS;
 
-  const doFetch = async (extraConfirm?: string) => {
+  const doFetch = async (extraConfirm?: string, extraConfirmId?: string) => {
     const reqHeaders = new Headers(headers);
     if (extraConfirm) {
       reqHeaders.set('X-Agy-Confirm', extraConfirm);
+    }
+    if (extraConfirmId) {
+      reqHeaders.set('X-Agy-Confirm-Id', extraConfirmId);
     }
     const { confirmable: _c, skipAuth: _s, timeoutMs: _t, signal: callerSignal, ...fetchInit } = init;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -270,7 +288,7 @@ async function requestJson<T>(
     ).trim();
 
     if (credential) {
-      ({ res, data } = await doFetch(credential));
+      ({ res, data } = await doFetch(credential, confirmId));
     }
   }
 

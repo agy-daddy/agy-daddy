@@ -57,22 +57,79 @@ function sensitiveBlockedError() {
   return { ok: false, statusCode: 403, error: 'SENSITIVE_FILE_BLOCKED' };
 }
 
+const C_ESCAPE_BYTE_MAP = Object.freeze({
+  a: 0x07,
+  b: 0x08,
+  t: 0x09,
+  n: 0x0a,
+  v: 0x0b,
+  f: 0x0c,
+  r: 0x0d,
+  '"': 0x22,
+  '\\': 0x5c
+});
+
 function unquoteGitPath(rawPath) {
   const s = String(rawPath || '').trim();
   if (!s) return '';
-  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
-    try {
-      return JSON.parse(s);
-    } catch {
-      return s.slice(1, -1);
-    }
+  if (!s.startsWith('"')) {
+    return s;
   }
-  return s;
+  if (!s.endsWith('"') || s.length < 2) {
+    return null;
+  }
+  const bytes = [];
+  for (let i = 1; i < s.length - 1; i += 1) {
+    const ch = s[i];
+    if (ch !== '\\') {
+      const chBuf = Buffer.from(ch, 'utf8');
+      for (let j = 0; j < chBuf.length; j += 1) bytes.push(chBuf[j]);
+      continue;
+    }
+    if (i + 1 >= s.length - 1) {
+      return null;
+    }
+    const next = s[i + 1];
+    if (/[0-7]/.test(next)) {
+      const oct = s.slice(i + 1, i + 4);
+      if (!/^[0-7]{3}$/.test(oct)) {
+        return null;
+      }
+      bytes.push(Number.parseInt(oct, 8));
+      i += 3;
+      continue;
+    }
+    if (Object.prototype.hasOwnProperty.call(C_ESCAPE_BYTE_MAP, next)) {
+      bytes.push(C_ESCAPE_BYTE_MAP[next]);
+      i += 1;
+      continue;
+    }
+    return null;
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
+function normalizeGitDiffRelPath(relPath) {
+  const raw = String(relPath || '');
+  if (!raw) return '';
+  const stripped = raw.replace(/^(?:a|b)\//, '').replace(/^\/+/, '');
+  return stripped;
 }
 
 function isSensitiveGitPath(realRoot, relPath) {
-  const clean = String(relPath || '').replace(/\\/g, '/').replace(/^(?:a|b)\//, '').replace(/^\/+/, '');
+  if (relPath === null || relPath === undefined) return false;
+  const clean = normalizeGitDiffRelPath(relPath);
   if (!clean) return false;
+  // Check exact segment semantics on POSIX (where '\' can be literal filename char) as well as slash-normalized form
+  const rawParts = clean.split('/').filter(Boolean);
+  const rawBase = rawParts[rawParts.length - 1] || '';
+  if (
+    rawParts.some((seg) => SENSITIVE_DIR_NAMES.has(seg.toLowerCase())) ||
+    SENSITIVE_SUBPATH_PATTERNS.some((re) => re.test(clean)) ||
+    SENSITIVE_BASENAME_PATTERNS.some((re) => re.test(rawBase))
+  ) {
+    return true;
+  }
   if (isSensitiveWorkspacePath(clean)) return true;
   if (realRoot) {
     try {
@@ -92,38 +149,96 @@ function extractPathsFromDiffChunk(chunk) {
   const paths = [];
   const lines = String(chunk || '').split(/\r?\n/);
   const header = lines[0] || '';
-  if (header.startsWith('diff --git ')) {
-    const rest = header.slice('diff --git '.length);
-    const quotedMatch = rest.match(/^("(?:\\.|[^"])+")\s+("(?:\\.|[^"])+")$/);
-    if (quotedMatch) {
-      paths.push(unquoteGitPath(quotedMatch[1]), unquoteGitPath(quotedMatch[2]));
-    } else {
-      const splitMatch = rest.match(/^a\/(.+?)\s+b\/(.+)$/);
-      if (splitMatch) {
-        paths.push(splitMatch[1], splitMatch[2]);
-      }
-    }
+  if (!header.startsWith('diff --git ')) {
+    return null;
   }
-  for (let i = 1; i < Math.min(lines.length, 10); i += 1) {
+  const rest = header.slice('diff --git '.length);
+  const quotedBothMatch = rest.match(/^("(?:\\.|[^"])+")\s+("(?:\\.|[^"])+")$/);
+  const quotedLeftMatch = !quotedBothMatch ? rest.match(/^("(?:\\.|[^"])+")\s+(b\/.+)$/) : null;
+  const quotedRightMatch = !quotedBothMatch && !quotedLeftMatch ? rest.match(/^(a\/.+?)\s+("(?:\\.|[^"])+")$/) : null;
+  if (quotedBothMatch) {
+    const p1 = unquoteGitPath(quotedBothMatch[1]);
+    const p2 = unquoteGitPath(quotedBothMatch[2]);
+    if (p1 === null || p2 === null) return null;
+    paths.push(p1, p2);
+  } else if (quotedLeftMatch) {
+    const p1 = unquoteGitPath(quotedLeftMatch[1]);
+    if (p1 === null) return null;
+    paths.push(p1, quotedLeftMatch[2]);
+  } else if (quotedRightMatch) {
+    const p2 = unquoteGitPath(quotedRightMatch[2]);
+    if (p2 === null) return null;
+    paths.push(quotedRightMatch[1], p2);
+  } else {
+    const splitMatch = rest.match(/^a\/(.+?)\s+b\/(.+)$/);
+    if (!splitMatch) {
+      return null;
+    }
+    paths.push(splitMatch[1], splitMatch[2]);
+  }
+
+  for (let i = 1; i < Math.min(lines.length, 15); i += 1) {
     const line = lines[i];
     if (line.startsWith('--- ')) {
       const p = unquoteGitPath(line.slice(4));
+      if (p === null) return null;
       if (p && p !== '/dev/null') paths.push(p);
     } else if (line.startsWith('+++ ')) {
       const p = unquoteGitPath(line.slice(4));
+      if (p === null) return null;
       if (p && p !== '/dev/null') paths.push(p);
     } else if (line.startsWith('rename from ')) {
-      paths.push(unquoteGitPath(line.slice('rename from '.length)));
+      const p = unquoteGitPath(line.slice('rename from '.length));
+      if (p === null) return null;
+      if (p) paths.push(p);
     } else if (line.startsWith('rename to ')) {
-      paths.push(unquoteGitPath(line.slice('rename to '.length)));
+      const p = unquoteGitPath(line.slice('rename to '.length));
+      if (p === null) return null;
+      if (p) paths.push(p);
+    } else if (line.startsWith('copy from ')) {
+      const p = unquoteGitPath(line.slice('copy from '.length));
+      if (p === null) return null;
+      if (p) paths.push(p);
+    } else if (line.startsWith('copy to ')) {
+      const p = unquoteGitPath(line.slice('copy to '.length));
+      if (p === null) return null;
+      if (p) paths.push(p);
     } else if (line.startsWith('@@ ')) {
       break;
     }
   }
-  return paths;
+  const normalized = paths.map(normalizeGitDiffRelPath).filter(Boolean);
+  return normalized.length > 0 ? normalized : null;
 }
 
-function filterSensitiveGitDiff(realRoot, diffText) {
+function parseGitRawZPaths(rawOut) {
+  const entries = [];
+  if (!rawOut) return entries;
+  const tokens = rawOut.split('\0');
+  let i = 0;
+  while (i < tokens.length) {
+    const meta = tokens[i];
+    i += 1;
+    if (!meta) continue;
+    // Standard format: ":<m1> <m2> <h1> <h2> <status>" followed by 1 path (or 2 for R*/C*)
+    if (!meta.startsWith(':')) continue;
+    const statusField = meta.trim().split(/\s+/).pop() || '';
+    const code = statusField[0] || '';
+    if (code === 'R' || code === 'C') {
+      const oldPath = tokens[i] || '';
+      const newPath = tokens[i + 1] || '';
+      i += 2;
+      entries.push([oldPath, newPath].filter(Boolean));
+    } else {
+      const filePath = tokens[i] || '';
+      i += 1;
+      if (filePath) entries.push([filePath]);
+    }
+  }
+  return entries;
+}
+
+function filterSensitiveGitDiff(realRoot, diffText, { knownSafePaths = null, knownSensitivePaths = null } = {}) {
   const raw = String(diffText || '');
   if (!raw) return '';
   const chunks = raw.split(/(?=^diff --git )/m);
@@ -131,12 +246,22 @@ function filterSensitiveGitDiff(realRoot, diffText) {
   for (const chunk of chunks) {
     if (!chunk) continue;
     if (!chunk.startsWith('diff --git ')) {
-      kept.push(chunk);
+      // Fail closed: reject unrecognized non-diff header patch fragments
       continue;
     }
     const chunkPaths = extractPathsFromDiffChunk(chunk);
-    if (chunkPaths.some((p) => isSensitiveGitPath(realRoot, p))) {
+    if (!chunkPaths || chunkPaths.length === 0) {
+      // Fail closed: reject chunks whose paths cannot be reliably parsed
       continue;
+    }
+    if (chunkPaths.some((p) => (knownSensitivePaths && knownSensitivePaths.has(p)) || isSensitiveGitPath(realRoot, p))) {
+      continue;
+    }
+    if (knownSafePaths instanceof Set && knownSafePaths.size > 0) {
+      if (chunkPaths.some((p) => !knownSafePaths.has(p))) {
+        // Fail closed if any header path is missing from verified NUL-separated safe path list
+        continue;
+      }
     }
     kept.push(chunk);
   }
@@ -433,14 +558,25 @@ function mapPorcelainStatus(xy) {
 function parseGitFiles(statusOut, numstatOut) {
   const numstatByPath = new Map();
   if (numstatOut) {
-    for (const rec of numstatOut.split('\0')) {
+    const numTokens = numstatOut.split('\0');
+    for (let i = 0; i < numTokens.length; i += 1) {
+      const rec = numTokens[i];
       if (!rec) continue;
       const parts = rec.split('\t');
       if (parts.length < 3) continue;
       const additions = parts[0] === '-' ? 0 : Number.parseInt(parts[0], 10) || 0;
       const deletions = parts[1] === '-' ? 0 : Number.parseInt(parts[1], 10) || 0;
-      const filePath = parts.slice(2).join('\t');
-      numstatByPath.set(filePath, { additions, deletions });
+      let filePath = parts.slice(2).join('\t');
+      let origPath = '';
+      // In `git diff --numstat -z`, renames emit `<add>\t<del>\t\0<oldPath>\0<newPath>\0`
+      if (filePath === '' && i + 2 < numTokens.length) {
+        origPath = numTokens[i + 1] || '';
+        filePath = numTokens[i + 2] || '';
+        i += 2;
+      }
+      if (filePath) {
+        numstatByPath.set(filePath, { additions, deletions, origPath });
+      }
     }
   }
 
@@ -453,30 +589,38 @@ function parseGitFiles(statusOut, numstatOut) {
       if (!entry || entry.length < 4) continue;
       const xy = entry.slice(0, 2);
       const filePath = entry.slice(3);
+      let origPath = '';
       if (xy.includes('R') || xy.includes('C')) {
+        origPath = tokens[i + 1] || '';
         i += 1;
       }
       const stats = numstatByPath.get(filePath) || { additions: 0, deletions: 0 };
-      files.push({
+      const item = {
         path: filePath,
         status: mapPorcelainStatus(xy),
         additions: stats.additions,
         deletions: stats.deletions,
         staged: xy[0] !== ' ' && xy[0] !== '?'
-      });
+      };
+      if (origPath || stats.origPath) {
+        item.origPath = origPath || stats.origPath;
+      }
+      files.push(item);
       seen.add(filePath);
     }
   }
 
   for (const [filePath, stats] of numstatByPath.entries()) {
     if (seen.has(filePath)) continue;
-    files.push({
+    const item = {
       path: filePath,
-      status: 'modified',
+      status: stats.origPath ? 'renamed' : 'modified',
       additions: stats.additions,
       deletions: stats.deletions,
       staged: false
-    });
+    };
+    if (stats.origPath) item.origPath = stats.origPath;
+    files.push(item);
   }
 
   return files;
@@ -850,22 +994,59 @@ function createMobileWorkspaceService({
     const hasHeadRes = await runGit(resolved.realRoot, ['rev-parse', '--verify', 'HEAD']);
     const diffBaseArgs = hasHeadRes.ok ? ['diff', 'HEAD'] : ['diff', '--cached'];
 
-    const [diffRes, numstatRes, statusRes] = await Promise.all([
-      runGit(resolved.realRoot, [...diffBaseArgs, '--no-color', ...pathSpecArgs]),
-      runGit(resolved.realRoot, [...diffBaseArgs, '--numstat', '-z', ...pathSpecArgs]),
-      runGit(resolved.realRoot, ['status', '--porcelain=v1', '-z', ...pathSpecArgs])
+    const [diffRes, numstatRes, rawZRes, statusRes] = await Promise.all([
+      runGit(resolved.realRoot, ['-c', 'core.quotepath=false', ...diffBaseArgs, '--no-color', ...pathSpecArgs]),
+      runGit(resolved.realRoot, ['-c', 'core.quotepath=false', ...diffBaseArgs, '--numstat', '-z', ...pathSpecArgs]),
+      runGit(resolved.realRoot, ['-c', 'core.quotepath=false', ...diffBaseArgs, '--raw', '-z', ...pathSpecArgs]),
+      runGit(resolved.realRoot, ['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '-z', ...pathSpecArgs])
     ]);
 
     let diffText = diffRes.ok ? diffRes.stdout : '';
     let numstatOut = numstatRes.ok ? numstatRes.stdout : '';
+    let rawZOut = rawZRes.ok ? rawZRes.stdout : '';
     if (!hasHeadRes.ok && !diffText) {
-      const unstaged = await runGit(resolved.realRoot, ['diff', '--no-color', ...pathSpecArgs]);
+      const [unstaged, unstagedNum, unstagedRaw] = await Promise.all([
+        runGit(resolved.realRoot, ['-c', 'core.quotepath=false', 'diff', '--no-color', ...pathSpecArgs]),
+        runGit(resolved.realRoot, ['-c', 'core.quotepath=false', 'diff', '--numstat', '-z', ...pathSpecArgs]),
+        runGit(resolved.realRoot, ['-c', 'core.quotepath=false', 'diff', '--raw', '-z', ...pathSpecArgs])
+      ]);
       if (unstaged.ok) diffText = unstaged.stdout;
-      const unstagedNum = await runGit(resolved.realRoot, ['diff', '--numstat', '-z', ...pathSpecArgs]);
       if (unstagedNum.ok) numstatOut = unstagedNum.stdout;
+      if (unstagedRaw.ok) rawZOut = unstagedRaw.stdout;
     }
 
-    diffText = filterSensitiveGitDiff(resolved.realRoot, diffText);
+    const parsedFiles = parseGitFiles(statusRes.ok ? statusRes.stdout : '', numstatOut);
+    const knownSensitivePaths = new Set();
+    const knownSafePaths = new Set();
+    const recordEntryPaths = (entryPaths) => {
+      const cleaned = entryPaths.map(normalizeGitDiffRelPath).filter(Boolean);
+      if (cleaned.length === 0) return;
+      if (cleaned.some((p) => isSensitiveGitPath(resolved.realRoot, p))) {
+        for (const p of cleaned) {
+          knownSensitivePaths.add(p);
+          knownSafePaths.delete(p);
+        }
+      } else {
+        for (const p of cleaned) {
+          if (!knownSensitivePaths.has(p)) {
+            knownSafePaths.add(p);
+          }
+        }
+      }
+    };
+
+    for (const entryPaths of parseGitRawZPaths(rawZOut)) {
+      recordEntryPaths(entryPaths);
+    }
+    for (const f of parsedFiles) {
+      if (!f) continue;
+      recordEntryPaths([f.path, f.origPath].filter(Boolean));
+    }
+
+    diffText = filterSensitiveGitDiff(resolved.realRoot, diffText, {
+      knownSafePaths,
+      knownSensitivePaths
+    });
 
     let truncated = false;
     const rawDiffBuf = Buffer.from(diffText, 'utf8');
@@ -874,8 +1055,15 @@ function createMobileWorkspaceService({
       truncated = true;
     }
 
-    const files = parseGitFiles(statusRes.ok ? statusRes.stdout : '', numstatOut)
-      .filter((f) => f && !isSensitiveGitPath(resolved.realRoot, f.path));
+    const files = parsedFiles.filter((f) => {
+      if (!f) return false;
+      const p = normalizeGitDiffRelPath(f.path);
+      const orig = normalizeGitDiffRelPath(f.origPath);
+      if (knownSensitivePaths.has(p) || (orig && knownSensitivePaths.has(orig))) return false;
+      if (isSensitiveGitPath(resolved.realRoot, f.path)) return false;
+      if (orig && isSensitiveGitPath(resolved.realRoot, orig)) return false;
+      return true;
+    });
     return {
       ok: true,
       isGitRepo: true,
@@ -1326,5 +1514,7 @@ function createMobileWorkspaceService({
 
 module.exports = {
   createMobileWorkspaceService,
-  isSensitiveWorkspacePath
+  isSensitiveWorkspacePath,
+  unquoteGitPath,
+  filterSensitiveGitDiff
 };

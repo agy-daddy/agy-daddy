@@ -66,6 +66,7 @@ const REMOTE_CONFIRM_OVERLAY_CSS = [
   '.ag-remote-confirm-title { font-size: 12.5px; font-weight: 600; color: var(--ag-custom-token-accent, #a78bfa); }',
   '.ag-remote-confirm-ttl { font-size: 11px; color: var(--ag-text-muted, #a1a1aa); font-variant-numeric: tabular-nums; }',
   '.ag-remote-confirm-meta { font-size: 11px; color: var(--ag-text-secondary, #d4d4d8); word-break: break-all; }',
+  '.ag-remote-confirm-target { font-size: 11px; line-height: 1.35; padding: 5px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--ag-border-card, rgba(255, 255, 255, 0.08)); color: var(--ag-text-primary, #f4f4f5); word-break: break-all; }',
   '.ag-remote-confirm-code-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border-radius: 8px; background: rgba(167, 139, 250, 0.12); border: 1px solid rgba(167, 139, 250, 0.28); }',
   '.ag-remote-confirm-code-label { font-size: 11px; color: var(--ag-text-secondary, #d4d4d8); }',
   '.ag-remote-confirm-code { font-size: 18px; font-weight: 700; letter-spacing: 0.18em; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; color: var(--ag-custom-token-accent, #a78bfa); }',
@@ -377,6 +378,11 @@ async function mount(ctx) {
     card.appendChild(head);
 
     card.appendChild(buildEl(docRef, 'div', 'ag-remote-confirm-meta', `${item.action || ''} · ${item.channel || 'cloudflare'}`));
+    if (item.targetSummary) {
+      const targetEl = buildEl(docRef, 'div', 'ag-remote-confirm-target', String(item.targetSummary));
+      targetEl.setAttribute('data-remote-confirm-target', String(item.targetSummary));
+      card.appendChild(targetEl);
+    }
 
     const codeRow = buildEl(docRef, 'div', 'ag-remote-confirm-code-row');
     codeRow.appendChild(buildEl(docRef, 'span', 'ag-remote-confirm-code-label', '一次性确认码'));

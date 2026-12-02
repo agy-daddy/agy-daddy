@@ -139,7 +139,7 @@ test('S3/F3: confirm tokens bind strictly to non-empty action, expire <=60s, are
     // 3. Cannot use code for a different action
     const wrongAction = await fetch(`${base}/api/v1/sessions/pin`, {
       method: 'POST',
-      headers: { ...cfHeaders, 'X-Agy-Confirm': pending.code },
+      headers: { ...cfHeaders, 'X-Agy-Confirm': pending.code, 'X-Agy-Confirm-Id': j1.confirmId },
       body: '{}'
     });
     assert.equal(wrongAction.status, 403);
@@ -147,7 +147,7 @@ test('S3/F3: confirm tokens bind strictly to non-empty action, expire <=60s, are
     // 4. Correct action + code succeeds once, replay fails
     const r2 = await fetch(`${base}/api/v1/sessions`, {
       method: 'POST',
-      headers: { ...cfHeaders, 'X-Agy-Confirm': pending.code },
+      headers: { ...cfHeaders, 'X-Agy-Confirm': pending.code, 'X-Agy-Confirm-Id': j1.confirmId },
       body: '{}'
     });
     assert.equal(r2.status, 200);
@@ -155,7 +155,7 @@ test('S3/F3: confirm tokens bind strictly to non-empty action, expire <=60s, are
 
     const r3 = await fetch(`${base}/api/v1/sessions`, {
       method: 'POST',
-      headers: { ...cfHeaders, 'X-Agy-Confirm': pending.code },
+      headers: { ...cfHeaders, 'X-Agy-Confirm': pending.code, 'X-Agy-Confirm-Id': j1.confirmId },
       body: '{}'
     });
     assert.equal(r3.status, 403);
@@ -175,7 +175,12 @@ test('S3/F3: confirm tokens bind strictly to non-empty action, expire <=60s, are
 
 const fs = require('node:fs');
 const os = require('node:os');
-const { createMobileWorkspaceService, isSensitiveWorkspacePath } = require('../src/mobile-workspace');
+const {
+  createMobileWorkspaceService,
+  isSensitiveWorkspacePath,
+  unquoteGitPath,
+  filterSensitiveGitDiff
+} = require('../src/mobile-workspace');
 
 test('S4: blocks all sensitive secret patterns (case-insensitive, symlink-aware) on L0 read, L2 write, and tree listing', async () => {
   const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-s4-'));
@@ -647,7 +652,7 @@ test('Review-2 & Review-3 (S3): legacy POST /api/action requires Cloudflare conf
     const codeA = srv.listPendingConfirmations().find((p) => p.id === confirmId).code;
     const stealB = await fetch(`${base}/api/action`, {
       method: 'POST',
-      headers: { ...cfB, 'X-Agy-Confirm': codeA },
+      headers: { ...cfB, 'X-Agy-Confirm': codeA, 'X-Agy-Confirm-Id': confirmId },
       body: JSON.stringify({ action: 'compact' })
     });
     assert.equal(stealB.status, 403);
@@ -661,15 +666,15 @@ test('Review-2 & Review-3 (S3): legacy POST /api/action requires Cloudflare conf
     // Device B cannot use Device A's confirmToken
     const tokStealB = await fetch(`${base}/api/action`, {
       method: 'POST',
-      headers: { ...cfB, 'X-Agy-Confirm': pollAApproved.confirmToken },
+      headers: { ...cfB, 'X-Agy-Confirm': pollAApproved.confirmToken, 'X-Agy-Confirm-Id': confirmId },
       body: JSON.stringify({ action: 'compact' })
     });
     assert.equal(tokStealB.status, 403);
 
-    // Device A succeeds once with its confirmToken, replay fails
+    // Device A succeeds once with its confirmToken + matching confirmId, replay fails
     const legOk = await fetch(`${base}/api/action`, {
       method: 'POST',
-      headers: { ...cfA, 'X-Agy-Confirm': pollAApproved.confirmToken },
+      headers: { ...cfA, 'X-Agy-Confirm': pollAApproved.confirmToken, 'X-Agy-Confirm-Id': confirmId },
       body: JSON.stringify({ action: 'compact' })
     });
     assert.equal(legOk.status, 200);
@@ -677,7 +682,7 @@ test('Review-2 & Review-3 (S3): legacy POST /api/action requires Cloudflare conf
 
     const legReplay = await fetch(`${base}/api/action`, {
       method: 'POST',
-      headers: { ...cfA, 'X-Agy-Confirm': pollAApproved.confirmToken },
+      headers: { ...cfA, 'X-Agy-Confirm': pollAApproved.confirmToken, 'X-Agy-Confirm-Id': confirmId },
       body: JSON.stringify({ action: 'compact' })
     });
     assert.equal(legReplay.status, 403);
@@ -740,12 +745,24 @@ test('Review-4 (S4): .env. boundary and /api/v1/git/diff blocks/strips sensitive
     execFileSync('git', ['commit', '-m', 'init'], { cwd: repo, stdio: 'ignore' });
 
     // Modify normal file + tracked/staged sensitive files + symlink to .env
+    const isWin = process.platform === 'win32';
     fs.writeFileSync(path.join(repo, 'app.js'), 'const a = 2;\n');
     fs.writeFileSync(path.join(repo, '.env'), 'SECRET_ENV_VAL=topsecret1\n');
-    fs.writeFileSync(path.join(repo, '.env.'), 'SECRET_DOT_VAL=topsecret2\n');
     fs.writeFileSync(path.join(repo, 'private.key'), 'PRIVATE_KEY_DATA\n');
-    fs.symlinkSync(path.join(repo, '.env'), path.join(repo, 'link-to-env.txt'));
-    execFileSync('git', ['add', '.env', '.env.', 'private.key'], { cwd: repo, stdio: 'ignore' });
+    const filesToStage = ['.env', 'private.key'];
+    if (!isWin) {
+      // Windows NTFS strips trailing dots on paths like ".env."; path policy for ".env." is still asserted below
+      fs.writeFileSync(path.join(repo, '.env.'), 'SECRET_DOT_VAL=topsecret2\n');
+      filesToStage.push('.env.');
+    }
+    let hasSymlink = false;
+    try {
+      fs.symlinkSync(path.join(repo, '.env'), path.join(repo, 'link-to-env.txt'), 'file');
+      hasSymlink = true;
+    } catch {
+      // Unprivileged Windows environments without Developer Mode may forbid symlink creation
+    }
+    execFileSync('git', ['add', ...filesToStage], { cwd: repo, stdio: 'ignore' });
 
     const wsSvc = createMobileWorkspaceService({ allowedRoots: [repo] });
     const srv = new MobileRemoteServer({
@@ -762,8 +779,9 @@ test('Review-4 (S4): .env. boundary and /api/v1/git/diff blocks/strips sensitive
       const devSess = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 's4-git' } });
       const auth = { Authorization: `Bearer ${devSess.token}` };
 
-      // Single-file diff for .env, .env., private.key, and symlink-to-env returns 403
-      for (const rel of ['.env', '.env.', 'private.key', 'link-to-env.txt']) {
+      // Single-file diff for .env, .env., private.key, and (when present) symlink-to-env returns 403 on all platforms
+      const singleChecks = ['.env', '.env.', 'private.key', ...(hasSymlink ? ['link-to-env.txt'] : [])];
+      for (const rel of singleChecks) {
         const res = await fetch(`${base}/api/v1/git/diff?${new URLSearchParams({ root: realRepo, path: rel })}`, { headers: auth });
         assert.equal(res.status, 403, `Expected 403 git diff for ${rel}`);
         assert.equal((await res.json()).error, 'SENSITIVE_FILE_BLOCKED');
@@ -1014,4 +1032,300 @@ test('Review-9 (S2) & Review-10 (S8) & Redaction: proxy headers rejected over HT
   assert.equal(jsonRedacted.includes('json_jwt_123'), false);
   assert.equal(jsonRedacted.includes('json_tok_456'), false);
   assert.equal(jsonRedacted.includes('ags_cookie_789'), false);
+});
+
+test('Review2-1 (S5): switch tickets are bound to source device lifecycle, auth generation, and channel checks', async () => {
+  let channelsCfg = { loopback: true, tailscale: true, cloudflare: true };
+  const srv = new MobileRemoteServer({
+    port: 0,
+    staticDir: '',
+    getToken: () => 'tok-switch-review2',
+    getPermissionLevel: () => 'L1',
+    getChannels: () => channelsCfg
+  });
+  await srv.start();
+  try {
+    const base = `http://127.0.0.1:${srv.port}`;
+
+    // 1. Revoking the issuing device invalidates its unredeemed switch ticket
+    const dev1 = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-sw-1' } }, { channel: 'cloudflare' });
+    const t1Res = await fetch(`${base}/api/v1/channels/switch-ticket`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${dev1.token}`, 'cf-ray': 'ray-sw-1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetChannel: 'tailscale', sessionId: 's-1', draftText: 'draft-1' })
+    });
+    assert.equal(t1Res.status, 200);
+    const t1 = (await t1Res.json()).ticket;
+    srv.revokeDeviceSession(dev1.id);
+
+    const redeemRevoked = await fetch(`${base}/api/v1/channels/redeem-ticket`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticket: t1 })
+    });
+    assert.equal(redeemRevoked.status, 401);
+    assert.equal((await redeemRevoked.json()).error, 'INVALID_OR_EXPIRED_TICKET');
+
+    // 2. Logout (/api/v1/auth/logout) also invalidates unredeemed switch tickets
+    const dev2 = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-sw-2' } }, { channel: 'loopback' });
+    const t2Res = await fetch(`${base}/api/v1/channels/switch-ticket`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${dev2.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetChannel: 'tailscale' })
+    });
+    const t2 = (await t2Res.json()).ticket;
+    const logoutRes = await fetch(`${base}/api/v1/auth/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${dev2.token}` }
+    });
+    assert.equal(logoutRes.status, 200);
+    const redeemLoggedOut = await fetch(`${base}/api/v1/channels/redeem-ticket`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticket: t2 })
+    });
+    assert.equal(redeemLoggedOut.status, 401);
+
+    // 3. Expired issuing session invalidates its switch ticket
+    const dev3 = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-sw-3' } }, { channel: 'loopback' });
+    const t3Res = await fetch(`${base}/api/v1/channels/switch-ticket`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${dev3.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetChannel: 'loopback' })
+    });
+    const t3 = (await t3Res.json()).ticket;
+    srv.deviceSessions.get(dev3.token).expiresAt = Date.now() - 1000;
+    const redeemExpiredSess = await fetch(`${base}/api/v1/channels/redeem-ticket`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticket: t3 })
+    });
+    assert.equal(redeemExpiredSess.status, 401);
+
+    // 4. clearDeviceSessions() (authEpoch rotate) clears all switch tickets & increments authGeneration
+    const dev4 = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-sw-4' } }, { channel: 'loopback' });
+    const t4Res = await fetch(`${base}/api/v1/channels/switch-ticket`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${dev4.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetChannel: 'loopback' })
+    });
+    const t4 = (await t4Res.json()).ticket;
+    srv.clearDeviceSessions();
+    const redeemRotated = await fetch(`${base}/api/v1/channels/redeem-ticket`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticket: t4 })
+    });
+    assert.equal(redeemRotated.status, 401);
+
+    // 5. Channel validation: disabled targetChannel or mismatched non-loopback targetChannel is rejected
+    const dev5 = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-sw-5' } }, { channel: 'loopback' });
+    const t5Res = await fetch(`${base}/api/v1/channels/switch-ticket`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${dev5.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetChannel: 'tailscale' })
+    });
+    const t5 = (await t5Res.json()).ticket;
+    channelsCfg = { loopback: true, tailscale: false, cloudflare: true };
+    const redeemDisabled = await fetch(`${base}/api/v1/channels/redeem-ticket`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticket: t5 })
+    });
+    assert.equal(redeemDisabled.status, 403);
+    assert.equal((await redeemDisabled.json()).error, 'CHANNEL_DISABLED');
+
+    channelsCfg = { loopback: true, tailscale: true, cloudflare: true };
+    const t6Res = await fetch(`${base}/api/v1/channels/switch-ticket`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${dev5.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetChannel: 'tailscale' })
+    });
+    const t6 = (await t6Res.json()).ticket;
+    const redeemMismatch = await fetch(`${base}/api/v1/channels/redeem-ticket`, {
+      method: 'POST',
+      headers: { 'cf-ray': 'ray-mismatch', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticket: t6 })
+    });
+    assert.equal(redeemMismatch.status, 403);
+    assert.equal((await redeemMismatch.json()).error, 'CHANNEL_MISMATCH');
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('Review2-2 & Review2-3 (S3): confirmation binds exact target params, requires confirmId, and locks across device+action retries', async () => {
+  const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-s3-target-'));
+  try {
+    const realWs = fs.realpathSync(wsDir);
+    const wsSvc = createMobileWorkspaceService({ allowedRoots: [realWs] });
+    const srv = new MobileRemoteServer({
+      port: 0,
+      staticDir: '',
+      getToken: () => 'tok-s3-target',
+      getConfirmSecret: () => 'sec-s3-target',
+      getPermissionLevel: () => 'L2',
+      isWriteEnabled: () => true,
+      getChannels: () => ({ loopback: true, cloudflare: true }),
+      mobileWorkspace: wsSvc
+    });
+    await srv.start();
+    try {
+      const base = `http://127.0.0.1:${srv.port}`;
+      const devA = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-t-A' } }, { channel: 'cloudflare' });
+      const cfA = { Authorization: `Bearer ${devA.token}`, 'cf-ray': 'ray-t-a', 'Content-Type': 'application/json' };
+
+      // Malformed / sensitive fs/write rejected BEFORE creating any pending confirmation
+      const badWrite = await fetch(`${base}/api/v1/fs/write`, {
+        method: 'PUT',
+        headers: cfA,
+        body: JSON.stringify({ root: realWs, path: '', content: 'x' })
+      });
+      assert.equal(badWrite.status, 400);
+      assert.equal(srv.listPendingConfirmations().length, 0);
+
+      const envWrite = await fetch(`${base}/api/v1/fs/write`, {
+        method: 'PUT',
+        headers: cfA,
+        body: JSON.stringify({ root: realWs, path: '.env', content: 'x' })
+      });
+      assert.equal(envWrite.status, 403);
+      assert.equal((await envWrite.json()).error, 'SENSITIVE_FILE_BLOCKED');
+      assert.equal(srv.listPendingConfirmations().length, 0);
+
+      // Valid write request issues pending confirmation with readable targetSummary
+      const chall = await fetch(`${base}/api/v1/fs/write`, {
+        method: 'PUT',
+        headers: cfA,
+        body: JSON.stringify({ root: realWs, path: 'safe.txt', content: 'approved-v1' })
+      });
+      assert.equal(chall.status, 403);
+      const challJson = await chall.json();
+      assert.ok(challJson.confirmId);
+      assert.ok(String(challJson.targetSummary || '').includes('safe.txt'));
+      assert.equal(srv.decidePendingConfirmation(challJson.confirmId, 'approve').ok, true);
+      const stJson = await (await fetch(`${base}/api/v1/confirm/status?id=${encodeURIComponent(challJson.confirmId)}`, { headers: cfA })).json();
+      assert.ok(stJson.confirmToken);
+
+      // Missing X-Agy-Confirm-Id is rejected even with valid token & matching target
+      const noIdRes = await fetch(`${base}/api/v1/fs/write`, {
+        method: 'PUT',
+        headers: { ...cfA, 'X-Agy-Confirm': stJson.confirmToken },
+        body: JSON.stringify({ root: realWs, path: 'safe.txt', content: 'approved-v1' })
+      });
+      assert.equal(noIdRes.status, 403);
+
+      // Tampering path or content is rejected (targetHash mismatch) without consuming approved confirmation
+      const tamperPathRes = await fetch(`${base}/api/v1/fs/write`, {
+        method: 'PUT',
+        headers: { ...cfA, 'X-Agy-Confirm': stJson.confirmToken, 'X-Agy-Confirm-Id': challJson.confirmId },
+        body: JSON.stringify({ root: realWs, path: 'evil.txt', content: 'approved-v1' })
+      });
+      assert.equal(tamperPathRes.status, 403);
+      assert.equal(fs.existsSync(path.join(realWs, 'evil.txt')), false);
+
+      const tamperContentRes = await fetch(`${base}/api/v1/fs/write`, {
+        method: 'PUT',
+        headers: { ...cfA, 'X-Agy-Confirm': stJson.confirmToken, 'X-Agy-Confirm-Id': challJson.confirmId },
+        body: JSON.stringify({ root: realWs, path: 'safe.txt', content: 'tampered-v2' })
+      });
+      assert.equal(tamperContentRes.status, 403);
+
+      // Exact matching target + confirmId succeeds
+      const exactOk = await fetch(`${base}/api/v1/fs/write`, {
+        method: 'PUT',
+        headers: { ...cfA, 'X-Agy-Confirm': stJson.confirmToken, 'X-Agy-Confirm-Id': challJson.confirmId },
+        body: JSON.stringify({ root: realWs, path: 'safe.txt', content: 'approved-v1' })
+      });
+      assert.equal(exactOk.status, 200);
+      assert.equal(fs.readFileSync(path.join(realWs, 'safe.txt'), 'utf8'), 'approved-v1');
+
+      // Review2-3: Device+action budget locks across re-created confirmations AND blocks /confirm/request
+      for (let i = 0; i < 5; i++) {
+        const cReq = await fetch(`${base}/api/action`, {
+          method: 'POST',
+          headers: cfA,
+          body: JSON.stringify({ action: 'compact', n: i })
+        });
+        assert.equal(cReq.status, 403);
+        const cid = (await cReq.json()).confirmId;
+        const p = srv.listPendingConfirmations().find((x) => x.id === cid);
+        const bad = p.code === '111111' ? '222222' : '111111';
+        const tryRes = await fetch(`${base}/api/action`, {
+          method: 'POST',
+          headers: { ...cfA, 'X-Agy-Confirm': bad, 'X-Agy-Confirm-Id': cid },
+          body: JSON.stringify({ action: 'compact', n: i })
+        });
+        assert.equal(tryRes.status, 403);
+        if (i === 4) {
+          assert.equal((await tryRes.json()).error, 'CONFIRM_ATTEMPTS_EXCEEDED');
+        }
+      }
+
+      // Locked device+action cannot issue fresh confirmations via endpoint OR /api/v1/confirm/request
+      const blockedReissue = await fetch(`${base}/api/action`, {
+        method: 'POST',
+        headers: cfA,
+        body: JSON.stringify({ action: 'compact', n: 99 })
+      });
+      assert.equal(blockedReissue.status, 403);
+      assert.equal((await blockedReissue.json()).error, 'CONFIRM_ATTEMPTS_EXCEEDED');
+
+      const blockedReqApi = await fetch(`${base}/api/v1/confirm/request`, {
+        method: 'POST',
+        headers: cfA,
+        body: JSON.stringify({ action: 'POST /api/action:compact' })
+      });
+      assert.equal(blockedReqApi.status, 403);
+      assert.equal((await blockedReqApi.json()).error, 'CONFIRM_ATTEMPTS_EXCEEDED');
+    } finally {
+      await srv.stop();
+    }
+  } finally {
+    fs.rmSync(wsDir, { recursive: true, force: true });
+  }
+});
+
+test('Review2-4 (S4): NUL-separated git diff strips non-ASCII octal-escaped sensitive paths, renames, and malformed patches', async () => {
+  const { execFileSync } = require('node:child_process');
+
+  // Direct C-escape octal decode & fail-closed chunk checks
+  assert.equal(unquoteGitPath('".env.\\344\\270\\255\\346\\226\\207"'), '.env.中文');
+  assert.equal(unquoteGitPath('"unterminated'), null);
+  assert.equal(filterSensitiveGitDiff('', 'stray hunk without diff --git header\n+SECRET=1\n'), '');
+  assert.equal(filterSensitiveGitDiff('', 'diff --git "unterminated "b/x"\n+SECRET=1\n'), '');
+
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-s4-octal-'));
+  try {
+    execFileSync('git', ['init'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo, stdio: 'ignore' });
+    // Force C-style octal quoting in git config to simulate default macOS behavior explicitly
+    execFileSync('git', ['config', 'core.quotepath', 'true'], { cwd: repo, stdio: 'ignore' });
+
+    fs.writeFileSync(path.join(repo, 'app.js'), 'export const x = 1;\n');
+    fs.writeFileSync(path.join(repo, 'public-src.txt'), 'NORMAL_BEFORE_RENAME_TO_SENSITIVE=secret_r2\n');
+    fs.writeFileSync(path.join(repo, '.env.secret'), 'SENSITIVE_BEFORE_RENAME=secret_r1\n');
+    execFileSync('git', ['add', 'app.js', 'public-src.txt', '.env.secret'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: repo, stdio: 'ignore' });
+
+    fs.writeFileSync(path.join(repo, 'app.js'), 'export const x = 2;\n');
+    fs.writeFileSync(path.join(repo, '.env.中文'), 'SECRET_NON_ASCII=octal_secret\n');
+    fs.renameSync(path.join(repo, '.env.secret'), path.join(repo, 'renamed-public.txt'));
+    fs.renameSync(path.join(repo, 'public-src.txt'), path.join(repo, '.env.重命名'));
+    execFileSync('git', ['add', '-A'], { cwd: repo, stdio: 'ignore' });
+
+    const wsSvc = createMobileWorkspaceService({ allowedRoots: [repo] });
+    const diffRes = await wsSvc.getGitDiff({ root: fs.realpathSync(repo) });
+    assert.equal(diffRes.ok, true);
+    assert.ok(diffRes.files.some((f) => f.path === 'app.js'));
+    assert.equal(diffRes.files.some((f) => f.path.includes('.env') || f.path === 'renamed-public.txt'), false);
+    assert.match(diffRes.diffText, /export const x = 2;/);
+    assert.equal(diffRes.diffText.includes('octal_secret'), false);
+    assert.equal(diffRes.diffText.includes('secret_r1'), false);
+    assert.equal(diffRes.diffText.includes('secret_r2'), false);
+    assert.equal(diffRes.diffText.includes('renamed-public.txt'), false);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
 });

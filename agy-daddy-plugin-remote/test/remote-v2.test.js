@@ -577,20 +577,23 @@ test('remote-v2: L0/L1/L2 permission matrix, Cloudflare X-Agy-Confirm, zero pair
     assert.equal(cfBlocked.json.sessionConfirmToken, undefined);
     assert.ok(cfBlocked.json.confirmId);
 
-    // Host overlay & popover display the 6-digit one-time code
+    // Host overlay & popover display the 6-digit one-time code and target summary
     const stPending = await remoteSvc.getStatus();
     const pendingItem = stPending.pendingConfirmations.find((c) => c.id === cfBlocked.json.confirmId);
     assert.match(pendingItem?.code || '', /^\d{6}$/);
+    assert.ok(String(pendingItem?.targetSummary || '').includes('new.txt'));
     shadow.querySelector('[data-unit-id="remote"]').click();
     assert.ok(await waitUntil(() => {
-      const codeEl = harness.mockDoc.body.querySelector(`[data-remote-confirm-id="${cfBlocked.json.confirmId}"] [data-remote-confirm-code]`);
-      return codeEl && codeEl.textContent === pendingItem.code;
+      const cardEl = harness.mockDoc.body.querySelector(`[data-remote-confirm-id="${cfBlocked.json.confirmId}"]`);
+      const codeEl = cardEl?.querySelector('[data-remote-confirm-code]');
+      const targetEl = cardEl?.querySelector('[data-remote-confirm-target]');
+      return codeEl && codeEl.textContent === pendingItem.code && targetEl && targetEl.textContent.includes('new.txt');
     }));
 
     // Bogus 'confirmed' sentinel must be rejected
     const cfBogus = await httpRequest(`${st0.url}/api/v1/fs/write`, {
       method: 'PUT',
-      headers: { ...cfHeaders, 'X-Agy-Confirm': 'confirmed' },
+      headers: { ...cfHeaders, 'X-Agy-Confirm': 'confirmed', 'X-Agy-Confirm-Id': cfBlocked.json.confirmId },
       body: { root: repoDir, path: 'new.txt', content: 'cf-write' }
     });
     assert.equal(cfBogus.status, 403);
@@ -598,7 +601,7 @@ test('remote-v2: L0/L1/L2 permission matrix, Cloudflare X-Agy-Confirm, zero pair
     // Valid host-displayed 6-digit code succeeds once, replay is rejected
     const cfOk = await httpRequest(`${st0.url}/api/v1/fs/write`, {
       method: 'PUT',
-      headers: { ...cfHeaders, 'X-Agy-Confirm': pendingItem.code },
+      headers: { ...cfHeaders, 'X-Agy-Confirm': pendingItem.code, 'X-Agy-Confirm-Id': cfBlocked.json.confirmId },
       body: { root: repoDir, path: 'new.txt', content: 'cf-write' }
     });
     assert.equal(cfOk.status, 200);
@@ -606,7 +609,7 @@ test('remote-v2: L0/L1/L2 permission matrix, Cloudflare X-Agy-Confirm, zero pair
 
     const cfReplayCode = await httpRequest(`${st0.url}/api/v1/fs/write`, {
       method: 'PUT',
-      headers: { ...cfHeaders, 'X-Agy-Confirm': pendingItem.code },
+      headers: { ...cfHeaders, 'X-Agy-Confirm': pendingItem.code, 'X-Agy-Confirm-Id': cfBlocked.json.confirmId },
       body: { root: repoDir, path: 'new.txt', content: 'cf-replay' }
     });
     assert.equal(cfReplayCode.status, 403);
@@ -633,7 +636,7 @@ test('remote-v2: L0/L1/L2 permission matrix, Cloudflare X-Agy-Confirm, zero pair
 
     const cfStageOk = await httpRequest(`${st0.url}/api/v1/git/stage`, {
       method: 'POST',
-      headers: { ...cfHeaders, 'X-Agy-Confirm': stagePoll.json.confirmToken },
+      headers: { ...cfHeaders, 'X-Agy-Confirm': stagePoll.json.confirmToken, 'X-Agy-Confirm-Id': stageChall.json.confirmId },
       body: { root: repoDir, paths: ['new.txt'] }
     });
     assert.equal(cfStageOk.status, 200);
@@ -641,7 +644,7 @@ test('remote-v2: L0/L1/L2 permission matrix, Cloudflare X-Agy-Confirm, zero pair
     // Replaying the same one-time confirmToken must be rejected
     const cfStageReplay = await httpRequest(`${st0.url}/api/v1/git/stage`, {
       method: 'POST',
-      headers: { ...cfHeaders, 'X-Agy-Confirm': stagePoll.json.confirmToken },
+      headers: { ...cfHeaders, 'X-Agy-Confirm': stagePoll.json.confirmToken, 'X-Agy-Confirm-Id': stageChall.json.confirmId },
       body: { root: repoDir, paths: ['new.txt'] }
     });
     assert.equal(cfStageReplay.status, 403);
@@ -697,7 +700,7 @@ test('remote-v2: L0/L1/L2 permission matrix, Cloudflare X-Agy-Confirm, zero pair
       const ptyReq = await httpRequest(`${st0.url}/api/v1/confirm/request`, {
         method: 'POST',
         headers: cfHeaders,
-        body: { action: '/ws/pty' }
+        body: { action: '/ws/pty', target: { cwd: repoDir, sessionId: 'pty-cf-ok' } }
       });
       assert.equal(ptyReq.status, 200);
       assert.ok(ptyReq.json.confirmId);
@@ -713,7 +716,7 @@ test('remote-v2: L0/L1/L2 permission matrix, Cloudflare X-Agy-Confirm, zero pair
       assert.ok(ptyStatus.json.confirmToken);
 
       const cfWsOk = await connectRawWs(
-        `ws://127.0.0.1:${st0.port}/ws/pty?t=${token}&cwd=${encodeURIComponent(repoDir)}&sessionId=pty-cf-ok&confirm=${encodeURIComponent(ptyStatus.json.confirmToken)}`,
+        `ws://127.0.0.1:${st0.port}/ws/pty?t=${token}&cwd=${encodeURIComponent(repoDir)}&sessionId=pty-cf-ok&confirm=${encodeURIComponent(ptyStatus.json.confirmToken)}&confirmId=${encodeURIComponent(ptyReq.json.confirmId)}`,
         { 'cf-ray': 'cf-ws-ok' }
       );
       assert.equal(cfWsOk.statusCode, 101);

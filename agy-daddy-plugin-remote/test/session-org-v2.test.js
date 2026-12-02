@@ -179,7 +179,7 @@ test('S3-1 remote org-api: reorder ZONE_PIN_MISMATCH, cross-group move, archive/
 
       const pinOk = await reqJson(`${base}/api/v1/sessions/pin`, {
         method: 'POST',
-        headers: { ...cfAuth, 'X-Agy-Confirm': pinPending.code },
+        headers: { ...cfAuth, 'X-Agy-Confirm': pinPending.code, 'X-Agy-Confirm-Id': pinChall.json.confirmId },
         body: { type: 'session', id: 's-1', pinned: true }
       });
       assert.equal(pinOk.status, 200);
@@ -202,7 +202,7 @@ test('S3-1 remote org-api: reorder ZONE_PIN_MISMATCH, cross-group move, archive/
 
       const delOk = await reqJson(`${base}/api/v1/sessions/s-1`, {
         method: 'DELETE',
-        headers: { ...cfAuth, 'X-Agy-Confirm': delPending.code }
+        headers: { ...cfAuth, 'X-Agy-Confirm': delPending.code, 'X-Agy-Confirm-Id': delChall.json.confirmId }
       });
       assert.equal(delOk.status, 200);
       assert.equal(delOk.json.deletionMode, 'host_deleted');

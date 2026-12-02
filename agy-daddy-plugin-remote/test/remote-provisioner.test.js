@@ -215,7 +215,7 @@ test('remote workspace-browser & remote-provisioner: browse guards, injection bl
 
   const mkOk = await httpRequest(`${base}/api/v1/workspace/mkdir`, {
     method: 'POST',
-    headers: { ...cfAuth, 'X-Agy-Confirm': mkPending.code },
+    headers: { ...cfAuth, 'X-Agy-Confirm': mkPending.code, 'X-Agy-Confirm-Id': mkChallenge.json.confirmId },
     body: { parentDir: workspaceRoot, name: 'sub-proj' }
   });
   assert.equal(mkOk.status, 200);
@@ -248,7 +248,7 @@ test('remote workspace-browser & remote-provisioner: browse guards, injection bl
 
   const jobStart = await httpRequest(`${base}/api/v1/projects/remote-jobs`, {
     method: 'POST',
-    headers: { ...cfAuth, 'X-Agy-Confirm': jobStatusRes.json.confirmToken },
+    headers: { ...cfAuth, 'X-Agy-Confirm': jobStatusRes.json.confirmToken, 'X-Agy-Confirm-Id': jobChallenge.json.confirmId },
     body: {
       provider: 'github',
       mode: 'gh_clone',

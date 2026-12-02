@@ -315,4 +315,77 @@ describe('Token persistence, URL scrubbing, and reload reconnect', () => {
     expect(calls.some((c) => c.url.endsWith('/api/v1/auth/logout') && c.method === 'POST' && c.auth === 'Bearer ags_logout_dev_1')).toBe(true);
     ctrl.destroy();
   });
+
+  it('RemoteStoreController.init replaces stale cached token with fresh Cookie session on re-scan', async () => {
+    window.localStorage.setItem('agy_remote_token', 'ags_stale_revoked_device');
+    window.sessionStorage.setItem('agy_remote_token', 'ags_stale_revoked_device');
+    window.history.replaceState(null, '', '/?enter=1');
+
+    vi.stubGlobal(
+      'EventSource',
+      class MockEventSource {
+        addEventListener() {}
+        close() {}
+      }
+    );
+
+    const bootstrapAuths: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const headers = new Headers(init?.headers);
+        if (url.includes('/api/v1/auth/session')) {
+          expect(headers.get('Authorization')).toBeNull();
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                ok: true,
+                authenticated: true,
+                deviceId: 'dev_fresh',
+                sessionToken: 'ags_fresh_cookie_session'
+              })
+          };
+        }
+        if (url.includes('/api/v1/bootstrap')) {
+          const auth = headers.get('Authorization') || '';
+          bootstrapAuths.push(auth);
+          if (auth !== 'Bearer ags_fresh_cookie_session') {
+            return { ok: false, status: 401, text: async () => JSON.stringify({ ok: false, error: 'UNAUTHORIZED' }) };
+          }
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                ok: true,
+                channel: 'cloudflare',
+                permissionLevel: 'L1',
+                writeEnabled: true,
+                models: [{ id: 'g25', shortName: 'G2.5' }],
+                workspaces: ['/repo']
+              })
+          };
+        }
+        if (url.includes('/api/v1/sessions')) {
+          return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, sessions: [] }) };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+      })
+    );
+
+    const ctrl = new RemoteStoreController();
+    await ctrl.init();
+
+    expect(ctrl.getState().token).toBe('ags_fresh_cookie_session');
+    expect(ctrl.getState().authError).toBe('');
+    expect(window.localStorage.getItem('agy_remote_token')).toBe('ags_fresh_cookie_session');
+    expect(window.sessionStorage.getItem('agy_remote_token')).toBe('ags_fresh_cookie_session');
+    expect(bootstrapAuths).toEqual(['Bearer ags_fresh_cookie_session']);
+
+    ctrl.destroy();
+    clearSavedToken();
+  });
 });

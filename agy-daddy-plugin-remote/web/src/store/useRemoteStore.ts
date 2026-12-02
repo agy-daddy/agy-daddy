@@ -938,11 +938,22 @@ export class RemoteStoreController {
       }
     } else if (refreshed.token) {
       let resolvedToken = refreshed.token;
+      let exchanged = false;
       if (!resolvedToken.startsWith('ags_') && typeof api.exchangeAuthToken === 'function') {
         try {
           const ex = await api.exchangeAuthToken(resolvedToken);
           if (typeof ex?.sessionToken === 'string' && ex.sessionToken) {
             resolvedToken = ex.sessionToken;
+            saveToken(resolvedToken);
+            exchanged = true;
+          }
+        } catch {}
+      }
+      if (!exchanged && typeof api.checkAuthSession === 'function') {
+        try {
+          const sess = await api.checkAuthSession();
+          if (sess?.authenticated && typeof sess.sessionToken === 'string' && sess.sessionToken) {
+            resolvedToken = sess.sessionToken;
             saveToken(resolvedToken);
           }
         } catch {}
@@ -1101,6 +1112,16 @@ export class RemoteStoreController {
     } catch (err) {
       const e = err as ApiError;
       if (e.status === 401 && e.code !== 'PIN_REQUIRED') {
+        if (typeof api.checkAuthSession === 'function') {
+          try {
+            const sess = await api.checkAuthSession();
+            if (sess?.authenticated && typeof sess.sessionToken === 'string' && sess.sessionToken && sess.sessionToken !== this.state.token) {
+              saveToken(sess.sessionToken);
+              this.setState({ token: sess.sessionToken });
+              return await this.checkPinGateBeforeSync();
+            }
+          } catch {}
+        }
         this.setState({
           authError: this.t('store.authInvalid'),
           bootStatus: 'error',

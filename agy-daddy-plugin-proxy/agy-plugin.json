@@ -39,7 +39,8 @@
     "bridge:route",
     "net:listen",
     "net:outbound:*",
-    "host:launch-args"
+    "host:launch-args",
+    "process:spawn"
   ],
   "contributes": {
     "settings": {

@@ -52,7 +52,12 @@
     "net:listen",
     "fs:user-files",
     "fs:brain-read",
+    "process:spawn",
     "host:control"
+  ],
+  "env": [
+    "AGY_APP_CONFIG_PATH",
+    "AGY_DADDY_BRAIN_DIR"
   ],
   "contributes": {
     "settings": {

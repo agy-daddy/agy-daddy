@@ -55,6 +55,9 @@
     "fs:brain-read",
     "native:install"
   ],
+  "env": [
+    "AGY_DADDY_CONVERSATIONS_DIR"
+  ],
   "contributes": {
     "topbar.units": [
       {

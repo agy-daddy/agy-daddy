@@ -61,6 +61,7 @@
     "rpc:read",
     "rpc:write",
     "bridge:route",
+    "fs:brain-read",
     "native:install"
   ],
   "contributes": {

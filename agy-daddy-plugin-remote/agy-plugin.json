@@ -75,6 +75,11 @@
     "net:listen",
     "process:spawn"
   ],
+  "env": [
+    "AGY_APP_CONFIG_PATH",
+    "AGY_DADDY_BRAIN_DIR",
+    "AGY_DADDY_CONVERSATION_DB_PATH"
+  ],
   "contributes": {
     "topbar.units": [
       {

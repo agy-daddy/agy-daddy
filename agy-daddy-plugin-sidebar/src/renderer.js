@@ -1345,12 +1345,22 @@ async function mount(ctx) {
       }
     }
 
+    const curSessionsById = isStaleOrgRevision
+      ? new Map(orgState.sessions.map((s) => [s.cascadeId, s]))
+      : null;
     const nextOrgPayload = isStaleOrgRevision
       ? {
           ...orgState,
-          sessions: Array.isArray(data.sessions) ? data.sessions : orgState.sessions,
-          archivedCount: Number(data.archivedCount ?? orgState.archivedCount ?? 0),
-          ...(data.archivedSessions !== undefined ? { archivedSessions: data.archivedSessions } : {}),
+          sessions: Array.isArray(data.sessions)
+            ? data.sessions.map((s) => {
+                const cur = curSessionsById.get(s?.cascadeId);
+                if (!cur) return s;
+                const merged = { ...s, archived: Boolean(cur.archived), pinned: Boolean(cur.pinned) };
+                if (cur.archivedAt) merged.archivedAt = cur.archivedAt;
+                else delete merged.archivedAt;
+                return merged;
+              })
+            : orgState.sessions,
           pcWebUrl: data.pcWebUrl !== undefined ? data.pcWebUrl : orgState.pcWebUrl,
           hostWindowWorkspace: data.hostWindowWorkspace !== undefined ? data.hostWindowWorkspace : orgState.hostWindowWorkspace
         }
@@ -1817,6 +1827,7 @@ async function mount(ctx) {
     if (pendingOrgSnapshot) {
       const snap = pendingOrgSnapshot;
       pendingOrgSnapshot = null;
+      if (needsPostAnimationFlush) lastBootstrapFingerprint = '';
       needsPostAnimationFlush = false;
       applyBootstrapPayload(snap);
       return;

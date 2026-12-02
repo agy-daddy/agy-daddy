@@ -8,7 +8,7 @@ const CHAT_NAV_STYLES = `
   right: 8px;
   top: 50%;
   transform: translateY(-50%);
-  z-index: 20;
+  z-index: 15;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -565,7 +565,7 @@ pre[data-agy-code-collapsed="true"] {
   top: 72px;
   width: 18px;
   min-height: 120px;
-  z-index: 19;
+  z-index: 14;
   display: flex;
   align-items: stretch;
   justify-content: center;
@@ -642,7 +642,7 @@ pre[data-agy-code-collapsed="true"] {
   box-shadow: var(--ag-shadow-panel, 0 12px 30px rgba(15, 23, 42, 0.16));
   backdrop-filter: blur(12px);
   color: var(--ag-text-primary, #18181b);
-  z-index: 25;
+  z-index: 15;
   box-sizing: border-box;
 }
 

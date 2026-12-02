@@ -1330,9 +1330,30 @@ class MobileRemoteServer {
         return;
       }
       const body = await readJsonBody(req);
+      const verifyNow = Date.now();
+      const liveLock = this._getPinLockStatus(req, verifyNow);
+      if (liveLock.locked) {
+        sendJson(res, 429, {
+          ok: false,
+          error: 'PIN_RATE_LIMITED',
+          retryAfterSec: liveLock.retryAfterSec,
+          lockedUntilMs: liveLock.lockedUntilMs
+        });
+        return;
+      }
+      const liveCfg = this._getCurrentPinConfig();
+      if (!liveCfg.enabled) {
+        sendJson(res, 200, {
+          ok: true,
+          pinRequired: false,
+          pinVerified: true,
+          pinSessionToken: ''
+        });
+        return;
+      }
       const pin = typeof body?.pin === 'string' ? body.pin : '';
-      if (!this._verifyPinCandidate(pin, cfg)) {
-        const fail = this._recordPinFailure(req, now);
+      if (!this._verifyPinCandidate(pin, liveCfg)) {
+        const fail = this._recordPinFailure(req, verifyNow);
         sendJson(res, 401, {
           ok: false,
           error: 'INVALID_PIN',
@@ -1344,9 +1365,9 @@ class MobileRemoteServer {
       this.pinRateLimits.delete(this._getClientIp(req));
       const pinSessionToken = crypto.randomBytes(32).toString('hex');
       this.pinSessions.set(pinSessionToken, {
-        pinEpoch: cfg.pinEpoch,
-        createdAt: now,
-        lastUsedAt: now
+        pinEpoch: liveCfg.pinEpoch,
+        createdAt: verifyNow,
+        lastUsedAt: verifyNow
       });
       sendJson(res, 200, {
         ok: true,

@@ -3413,6 +3413,16 @@ class WebServer {
     return false;
   }
 
+  _shouldKeepSessionPoller(sessionId, entry) {
+    if (!sessionId || !entry) return false;
+    if (this._hasSseClientForSession(sessionId)) return true;
+    const pendingQ = this._sessionQueues.get(sessionId);
+    if (pendingQ && pendingQ.length > 0) return true;
+    if (this._queueDispatching.has(sessionId)) return true;
+    if (this._isRunningStatus(entry.lastStatus)) return true;
+    return false;
+  }
+
   _computeActivePollSessionIds(now = Date.now()) {
     if (this.maxActivePollSessions <= 0) {
       return new Set();
@@ -3471,9 +3481,13 @@ class WebServer {
   }
 
   _rebalanceSessionPollers(forceSessionId = null) {
-    const activeIds = this._computeActivePollSessionIds(Date.now());
+    const now = Date.now();
+    const activeIds = this._computeActivePollSessionIds(now);
     for (const [sid, entry] of this._sessionPollers.entries()) {
       if (entry.running) continue;
+      if (entry.consecutiveFailures > 0 && entry.timer && sid !== forceSessionId) {
+        continue;
+      }
       const isActiveSlot = activeIds.has(sid);
       const isFocused = isActiveSlot && this._hasSseClientForSession(sid);
       const delayMs = this._computePollerDelayMs(entry, isActiveSlot, isFocused);
@@ -3508,7 +3522,7 @@ class WebServer {
       burstUntil: 0,
       currentIntervalMs: 0,
       consecutiveFailures: 0,
-      lastFocusedSeq: ++this._pollerFocusSeq
+      lastFocusedSeq: touchFocus ? ++this._pollerFocusSeq : 0
     };
     this._sessionPollers.set(sessionId, entry);
     void this._pollSessionDelta(sessionId);
@@ -3519,9 +3533,12 @@ class WebServer {
     const entry = this._sessionPollers.get(sessionId);
     if (!entry) return;
     entry.burstUntil = Date.now() + this.burstWindowMs;
-    entry.lastFocusedSeq = ++this._pollerFocusSeq;
     if (entry.running) {
       entry.pending = true;
+      this._rebalanceSessionPollers();
+      return;
+    }
+    if (entry.consecutiveFailures > 0) {
       this._rebalanceSessionPollers();
       return;
     }
@@ -3531,16 +3548,19 @@ class WebServer {
 
   _maybeStopSessionPoller(sessionId) {
     if (!sessionId) return;
-    for (const client of this._sseClients) {
-      if (client.sessionId === sessionId) return;
-    }
-    const pendingQ = this._sessionQueues.get(sessionId);
-    if (pendingQ && pendingQ.length > 0) {
+    const entry = this._sessionPollers.get(sessionId);
+    if (!entry) return;
+    if (this._shouldKeepSessionPoller(sessionId, entry)) {
       this._rebalanceSessionPollers();
       return;
     }
-    const entry = this._sessionPollers.get(sessionId);
-    if (!entry) return;
+    if (entry.running) {
+      if (entry.timer) {
+        clearTimeout(entry.timer);
+        entry.timer = null;
+      }
+      return;
+    }
     if (entry.timer) clearTimeout(entry.timer);
     entry.timer = null;
     this._sessionPollers.delete(sessionId);
@@ -3832,7 +3852,15 @@ class WebServer {
     } finally {
       entry.running = false;
       if (this._sessionPollers.get(sessionId) === entry) {
-        if (entry.pending) {
+        if (!this._shouldKeepSessionPoller(sessionId, entry)) {
+          if (entry.timer) clearTimeout(entry.timer);
+          entry.timer = null;
+          this._sessionPollers.delete(sessionId);
+          this._rebalanceSessionPollers();
+        } else if (entry.consecutiveFailures > 0) {
+          entry.pending = false;
+          this._rebalanceSessionPollers(sessionId);
+        } else if (entry.pending) {
           entry.pending = false;
           void this._pollSessionDelta(sessionId);
           this._rebalanceSessionPollers();

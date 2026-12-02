@@ -529,3 +529,104 @@ test('P3 zh-cn: restoreAll() restores translated Text node moved into agent-resp
   assert.equal(movedText.nodeValue, 'Settings', 'Text node moved into agent-response must still be restored from rewrite record');
   assert.equal(hostChangedText.nodeValue, 'Host Custom Label', 'Host-overwritten Text node must NOT be clobbered on restoreAll()');
 });
+
+test('P3 zh-cn: 8-frame normal prose streaming triggers 0 document.querySelectorAll calls and nested thinking trigger attaches incrementally', async () => {
+  const doc = createMockDocument([]);
+  const observers = [];
+  const origMO = globalThis.MutationObserver;
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancelRaf = globalThis.cancelAnimationFrame;
+
+  class SpyMO {
+    constructor(cb) {
+      this.cb = cb;
+      this.connected = false;
+      this.observed = [];
+      observers.push(this);
+    }
+    observe(target, opts) {
+      this.connected = true;
+      this.observed.push({ target, opts });
+    }
+    disconnect() { this.connected = false; }
+    takeRecords() { return []; }
+    emit(records) { if (this.connected) this.cb(records); }
+  }
+
+  const rafQueue = [];
+  globalThis.MutationObserver = SpyMO;
+  globalThis.requestAnimationFrame = (fn) => {
+    rafQueue.push(fn);
+    return rafQueue.length;
+  };
+  globalThis.cancelAnimationFrame = () => {};
+
+  try {
+    const ctx = createMinimalCtx(doc, { lang: 'zh', thinkingTranslationMode: 'off' });
+    await mount(ctx);
+
+    const rootObs = observers.find((o) => o.observed.some((r) => r.target === doc.documentElement || r.target === doc.body));
+    assert.ok(rootObs);
+
+    let qsaCallsAfterMount = 0;
+    const origQsa = doc.querySelectorAll.bind(doc);
+    doc.querySelectorAll = (sel) => {
+      qsaCallsAfterMount++;
+      return origQsa(sel);
+    };
+
+    const agentResp = createMockElement('div', doc);
+    agentResp.setAttribute('data-testid', 'agent-response');
+    agentResp.isConnected = true;
+    doc.body.appendChild(agentResp);
+
+    // 8 frames of normal prose <p> streaming mutations
+    for (let f = 0; f < 8; f++) {
+      const p = createMockElement('p', doc);
+      p.isConnected = true;
+      p.textContent = `Streaming token chunk ${f}`;
+      agentResp.appendChild(p);
+      rootObs.emit([{ type: 'childList', target: agentResp, addedNodes: [p], removedNodes: [] }]);
+      while (rafQueue.length > 0) rafQueue.shift()();
+    }
+    assert.equal(qsaCallsAfterMount, 0, '8-frame normal prose streaming must make 0 full-DOM querySelectorAll calls');
+
+    // Append a wrapper <div> containing a thinking trigger inside agent-response: must attach observer & translate without querySelectorAll
+    const wrapper = createMockElement('div', doc);
+    wrapper.isConnected = true;
+    const thinkingBtn = createMockElement('button', doc);
+    thinkingBtn.setAttribute('data-testid', 'thinking-collapsible-trigger');
+    thinkingBtn.isConnected = true;
+    const textNode = {
+      nodeType: 3,
+      nodeValue: 'Thought for 3s',
+      parentElement: thinkingBtn,
+      parentNode: thinkingBtn,
+      isConnected: true
+    };
+    thinkingBtn.children = [];
+    thinkingBtn.childNodes = [textNode];
+    wrapper.appendChild(thinkingBtn);
+    agentResp.appendChild(wrapper);
+
+    rootObs.emit([{ type: 'childList', target: agentResp, addedNodes: [wrapper], removedNodes: [] }]);
+    while (rafQueue.length > 0) rafQueue.shift()();
+
+    assert.equal(qsaCallsAfterMount, 0, 'Nested thinking trigger discovery must stay incremental with 0 querySelectorAll calls');
+    assert.equal(textNode.nodeValue, '已思考 3 秒');
+
+    const triggerObs = observers.find((o) => o.observed.some((r) => r.target === thinkingBtn));
+    assert.ok(triggerObs, 'Incrementally discovered nested thinking trigger must get a localized characterData observer');
+    textNode.nodeValue = 'Thought for 4s';
+    triggerObs.emit([{ type: 'characterData', target: textNode }]);
+    while (rafQueue.length > 0) rafQueue.shift()();
+    assert.equal(textNode.nodeValue, '已思考 4 秒');
+  } finally {
+    dispose();
+    globalThis.MutationObserver = origMO;
+    if (origRaf === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = origRaf;
+    if (origCancelRaf === undefined) delete globalThis.cancelAnimationFrame;
+    else globalThis.cancelAnimationFrame = origCancelRaf;
+  }
+});

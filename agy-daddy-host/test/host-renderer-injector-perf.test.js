@@ -1608,3 +1608,148 @@ test('P1 shared observer dispose-only: __agyIsolatedDispose stops isolated callb
   await controlSb.__agyIsolatedDispose();
   await hostApi.dispose();
 });
+
+test('P1 shared observer roots: escapes CSS identifiers (e.g. composer:footer) and disambiguates/falls back duplicate root targets', async () => {
+  const doc = createControllableDom();
+  attachEventTracker(doc);
+  const fakeTimers = createFakeTimerEnv();
+  let fakeNow = 40000;
+  const rafQueue = [];
+  const observers = [];
+
+  class SpyMO {
+    constructor(cb) {
+      this.cb = cb;
+      this.observed = [];
+      observers.push(this);
+    }
+    observe(target, opts) {
+      this.observed.push({ target, opts });
+    }
+    disconnect() {}
+    trigger(records = []) { this.cb(records); }
+  }
+
+  const sandbox = {
+    console,
+    setTimeout: fakeTimers.setTimeout,
+    clearTimeout: fakeTimers.clearTimeout,
+    setInterval: fakeTimers.setInterval,
+    clearInterval: fakeTimers.clearInterval,
+    Promise,
+    Date: { now: () => fakeNow },
+    Math,
+    JSON,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    Error,
+    RegExp,
+    Proxy,
+    document: doc,
+    navigator: { language: 'zh-CN' },
+    fetch: async () => ({ ok: true, status: 200, async text() { return '{"ok":true}'; } }),
+    requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
+    cancelAnimationFrame: () => {},
+    CustomEvent: class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
+    MutationObserver: SpyMO,
+    __AGY_DADDY_BOOT_OPTIONS__: {
+      document: doc,
+      bridgePort: 0,
+      hostToken: 'test-token',
+      xworldNonce: 'rootsescape',
+      plugins: []
+    }
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.self = sandbox;
+
+  vm.runInNewContext(fs.readFileSync(RENDERER_BUNDLE_PATH, 'utf8'), sandbox, { filename: 'host-renderer.js' });
+  const hostApi = sandbox.__AGYDaddyHost;
+
+  const events = [];
+  let stopMain = null;
+  await hostApi.mountPlugin('test.roots-escape', {
+    mount(ctx) {
+      stopMain = ctx.events.on('host:dom-mutated@1', (ev) => events.push(ev));
+    }
+  });
+
+  const sharedObs = observers.find((o) => o.observed.some((r) => r.opts?.subtree && r.opts?.childList));
+  assert.ok(sharedObs);
+
+  const colonEl = createMockElement('div', doc);
+  colonEl.id = 'composer:footer';
+  doc.body.appendChild(colonEl);
+
+  const wrap = createMockElement('section', doc);
+  wrap.id = 'dup-wrap';
+  const dupA = createMockElement('div', doc);
+  dupA.setAttribute('data-testid', 'dup-card');
+  const dupB = createMockElement('div', doc);
+  dupB.setAttribute('data-testid', 'dup-card');
+  wrap.appendChild(dupA);
+  wrap.appendChild(dupB);
+  doc.body.appendChild(wrap);
+
+  // 1) In mock-harness without :nth-child support, colon id escapes cleanly and duplicate testIds fall back to #dup-wrap
+  sharedObs.trigger([
+    { type: 'childList', target: colonEl },
+    { type: 'childList', target: dupA },
+    { type: 'childList', target: dupB }
+  ]);
+  while (rafQueue.length > 0) rafQueue.shift()();
+
+  assert.equal(events.length, 1);
+  const roots = events[0].roots;
+  const colonRoot = roots.find((r) => r.id === 'composer:footer');
+  assert.ok(colonRoot, 'Root for id="composer:footer" must be present');
+  assert.equal(colonRoot.selector, '#composer\\:footer', 'Colon in id must be CSS-escaped');
+  assert.equal(doc.querySelector(colonRoot.selector), colonEl, 'Escaped selector must resolve back to the element without SyntaxError');
+
+  const dupFallbackRoot = roots.find((r) => r.testId === 'dup-card');
+  assert.ok(dupFallbackRoot, 'Duplicate testId must emit a fallback root');
+  assert.equal(dupFallbackRoot.fallback, true);
+  assert.equal(doc.querySelector(dupFallbackRoot.selector), wrap, 'Fallback selector must resolve to nearest identifiable ancestor');
+
+  // 2) With Chrome-like > and :nth-child(N) support, duplicate testIds disambiguate to 2 distinct exact locators
+  const origQsa = doc.querySelectorAll.bind(doc);
+  doc.querySelectorAll = (sel) => {
+    const s = String(sel || '');
+    if (s.includes(':nth-child(')) {
+      const m = s.match(/^#dup-wrap\s*>\s*div\[data-testid="dup-card"\]:nth-child\((\d+)\)$/);
+      if (m) {
+        const idx = Number(m[1]) - 1;
+        const ch = wrap.children[idx];
+        return ch ? [ch] : [];
+      }
+      return [];
+    }
+    return origQsa(s);
+  };
+  doc.querySelector = (sel) => doc.querySelectorAll(sel)[0] || null;
+
+  fakeNow += 200;
+  sharedObs.trigger([
+    { type: 'childList', target: colonEl },
+    { type: 'childList', target: dupA },
+    { type: 'childList', target: dupB }
+  ]);
+  while (rafQueue.length > 0) rafQueue.shift()();
+
+  assert.equal(events.length, 2);
+  const exactRoots = events[1].roots;
+  assert.equal(exactRoots.length, 3, 'All 3 distinct targets must produce distinct disambiguated selectors');
+  const resolvedSet = new Set(exactRoots.map((r) => doc.querySelector(r.selector)));
+  assert.equal(resolvedSet.has(colonEl), true);
+  assert.equal(resolvedSet.has(dupA), true);
+  assert.equal(resolvedSet.has(dupB), true);
+
+  stopMain();
+  await hostApi.dispose();
+});

@@ -2453,7 +2453,8 @@ async function mount(ctx, options = {}) {
 
   function buildComposerSignalKey(signals) {
     if (!signals) return '';
-    return `${signals.sessionId || ''}\0${signals.isNewChat ? 1 : 0}\0${signals.isAssistantBusy ? 1 : 0}\0${String(signals.lastAssistantText || '').slice(-160)}`;
+    const text = String(signals.lastAssistantText || '');
+    return `${signals.sessionId || ''}\0${signals.isNewChat ? 1 : 0}\0${signals.isAssistantBusy ? 1 : 0}\0${text.length}\0${text.slice(-800)}`;
   }
 
   function isChatTurnNodeOrContains(node) {

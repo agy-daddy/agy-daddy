@@ -675,6 +675,7 @@ async function mount(ctx, options = {}) {
   }
 
   const OVERLAY_DIALOG_SELECTORS = '[role="dialog"], [role="alertdialog"], dialog[open], #agy-customizations-page-overlay, #agy-customizations-enhanced-root';
+  const OBSERVED_DIALOG_SELECTORS = '[role="dialog"], [role="alertdialog"], dialog, #agy-customizations-page-overlay, #agy-customizations-enhanced-root';
 
   function isOverlayLayerNode(node) {
     if (!node || typeof node !== 'object') return false;
@@ -1677,7 +1678,7 @@ async function mount(ctx, options = {}) {
     if (!useHostSharedDom || typeof MO !== 'function' || typeof doc?.querySelectorAll !== 'function') return;
     let activeDialogs = [];
     try {
-      activeDialogs = Array.from(doc.querySelectorAll(OVERLAY_DIALOG_SELECTORS) || []);
+      activeDialogs = Array.from(doc.querySelectorAll(OBSERVED_DIALOG_SELECTORS) || []);
     } catch {
       activeDialogs = [];
     }

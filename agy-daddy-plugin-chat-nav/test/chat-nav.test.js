@@ -1877,3 +1877,93 @@ test('P1 chat-nav: code-block-enhancer idle stability, mounted alertdialog hidde
     globalThis.MutationObserver = origMO;
   }
 });
+
+test('P1 chat-nav: 宿主共享观察模式下对已挂载但初始关闭的原生 <dialog> 挂载局部观察，调用 show() 仅改变 open 时浮栏让位', async () => {
+  const doc = createMockDocument([]);
+  doc.documentElement.setAttribute('data-agy-shared-dom-signal', '1');
+  const vp = createMockElement('div', doc);
+  vp.setAttribute('data-testid', 'autoscroll-viewport');
+  vp.getBoundingClientRect = () => ({ top: 40, bottom: 840, left: 260, right: 1000, width: 740, height: 800 });
+  doc.body.appendChild(vp);
+
+  // 已挂载但尚未调用 show() 的原生 <dialog>（无 open 属性）
+  const closedDialog = createMockElement('dialog', doc);
+  closedDialog.isConnected = true;
+  doc.body.appendChild(closedDialog);
+
+  const observers = [];
+  class SpyMO {
+    constructor(cb) {
+      this.cb = cb;
+      this.target = null;
+      this.opts = null;
+      this.disconnected = false;
+      observers.push(this);
+    }
+    observe(target, opts) {
+      this.target = target;
+      this.opts = opts;
+    }
+    disconnect() {
+      this.disconnected = true;
+    }
+    trigger(records = []) {
+      if (!this.disconnected) this.cb(records);
+    }
+  }
+
+  const listeners = new Map();
+  const ctx = {
+    pluginId: 'agy-daddy.chat-nav',
+    hostVersion: '1.2.0',
+    anchors: {
+      query: (n) => (n === 'chat.scrollViewport' ? vp : null),
+      queryAll: () => [],
+      observe: () => () => {}
+    },
+    events: {
+      emit: () => {},
+      on: (ev, fn) => {
+        if (!listeners.has(ev)) listeners.set(ev, new Set());
+        listeners.get(ev).add(fn);
+        return () => listeners.get(ev)?.delete(fn);
+      }
+    },
+    services: { provide: () => () => {} },
+    surfaces: { provide: () => () => {} },
+    styles: { inject: () => () => {} },
+    settings: {
+      get: () => ({ showFloatDock: true, showOutlineRail: false }),
+      onChange: () => () => {}
+    },
+    bridge: { post: async () => ({ ok: true }) }
+  };
+
+  try {
+    await mountChatNav(ctx, {
+      document: doc,
+      window: { innerWidth: 1400, innerHeight: 900, MutationObserver: SpyMO }
+    });
+    const dock = doc.getElementById('agy-chat-nav-float');
+    assert.ok(dock);
+    assert.equal(dock.getAttribute('data-under-dialog'), 'false', 'Closed native <dialog> must not trigger yielding initially');
+
+    const nativeObs = observers.find((o) => o.target === closedDialog);
+    assert.ok(nativeObs, 'Host-shared mode must attach localized attribute observer to already-mounted closed <dialog>');
+    assert.equal(nativeObs.opts.subtree, false);
+    assert.ok(Array.isArray(nativeObs.opts.attributeFilter) && nativeObs.opts.attributeFilter.includes('open'));
+
+    // 模拟 dialog.show()：无 childList 变更，仅设置 open 属性
+    closedDialog.setAttribute('open', '');
+    nativeObs.trigger([{ type: 'attributes', target: closedDialog, attributeName: 'open' }]);
+    assert.equal(dock.getAttribute('data-under-dialog'), 'true', 'Setting open attribute on closed <dialog> must yield dock');
+
+    // 模拟 dialog.close()：仅移除 open 属性
+    closedDialog.removeAttribute('open');
+    nativeObs.trigger([{ type: 'attributes', target: closedDialog, attributeName: 'open' }]);
+    assert.equal(dock.getAttribute('data-under-dialog'), 'false', 'Removing open attribute must restore dock layering');
+  } finally {
+    disposeChatNav();
+    assert.equal(observers.every((o) => o.disconnected), true);
+  }
+});

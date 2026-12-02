@@ -3177,3 +3177,70 @@ test('P2 composer: reused rootEl relocation moves quickBar/ghostBar and capabili
     globalThis.MutationObserver = origMO;
   }
 });
+
+test('P2 composer: refreshes ghost suggestion when confirmation text is prepended >160 chars before an unchanged 170-char reply tail', async () => {
+  const { createMockDocument, createMockElement } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
+  const { mount: mountComposer, dispose: disposeComposer } = require('../src/renderer');
+
+  const doc = createMockDocument();
+  doc.documentElement.setAttribute('data-agy-shared-dom-signal', '1');
+  const root = doc.querySelector('.surface-composer');
+  let domMutatedCb = null;
+
+  const sameTail = '这是一段用于占位验证的末尾总结文本，用于验证最后超过一百七十个字符完全不变时前序内容变更仍触发刷新。'.repeat(4);
+  assert.ok(sameTail.length > 170);
+
+  const agentResp = createMockElement('div', doc);
+  agentResp.setAttribute('data-testid', 'agent-response');
+  agentResp.textContent = `初步分析完成。\n${sameTail}`;
+  doc.body.appendChild(agentResp);
+
+  const ctx = {
+    pluginId: 'agy-daddy.composer',
+    hostVersion: '1.2.0',
+    hostDom: {
+      getSessionId: () => 'sess-p2-700',
+      isAssistantBusy: () => false,
+      sendText: () => true
+    },
+    anchors: {
+      query: (name) => {
+        if (name === 'composer.root') return root;
+        if (name === 'composer.editor') return doc.querySelector('[contenteditable="true"]');
+        if (name === 'composer.sendButton') return doc.querySelector('[data-testid="input-send-button"]');
+        return null;
+      },
+      queryAll: () => [],
+      observe: () => () => {}
+    },
+    styles: { inject: () => () => {} },
+    services: { provide: () => () => {} },
+    state: { subscribe: () => () => {} },
+    events: {
+      on: (topic, fn) => {
+        if (topic === 'host:dom-mutated@1') domMutatedCb = fn;
+        return () => {};
+      }
+    },
+    settings: {
+      get: () => ({ showQuickBar: true, ghostSuggest: true, showPromptOptimizer: true }),
+      onChange: () => () => {}
+    },
+    bridge: { post: async () => ({}) }
+  };
+
+  try {
+    await mountComposer(ctx);
+    const ghostTextEl = doc.querySelector('#agy-next-step-ghost .agy-ns-text');
+    assert.ok(ghostTextEl);
+    assert.equal(ghostTextEl.textContent, '继续下一步');
+
+    // Keep the exact same 170+ char tail, prepend confirmation prompt inside the 700-char window
+    agentResp.textContent = `请确认是否按推荐方案执行。\n${sameTail}`;
+    domMutatedCb({ structural: false, chat: true, roots: [{ kind: 'chat', selector: 'div[data-testid="agent-response"]', tag: 'div' }], seq: 2, ts: Date.now() });
+    await new Promise((r) => setTimeout(r, 160));
+    assert.equal(ghostTextEl.textContent, '确认，按推荐方案执行', 'Ghost suggestion must refresh when confirmation arrives >160 chars before tail');
+  } finally {
+    disposeComposer();
+  }
+});

@@ -6484,6 +6484,133 @@
         || (state.events.get('host:dom-mutated@1')?.size || 0) > 0;
     }
 
+    function escapeCssIdent(value) {
+      const raw = String(value ?? '');
+      if (!raw) return '';
+      const nativeEscape = win?.CSS?.escape || globalThis.CSS?.escape;
+      if (typeof nativeEscape === 'function') {
+        try { return nativeEscape(raw); } catch {}
+      }
+      let out = '';
+      for (let i = 0; i < raw.length; i++) {
+        const ch = raw[i];
+        const code = raw.charCodeAt(i);
+        if (code === 0x0000) {
+          out += '\uFFFD';
+        } else if (
+          (code >= 0x0001 && code <= 0x001f) ||
+          code === 0x007f ||
+          (i === 0 && code >= 0x0030 && code <= 0x0039) ||
+          (i === 1 && code >= 0x0030 && code <= 0x0039 && raw.charCodeAt(0) === 0x002d)
+        ) {
+          out += `\\${code.toString(16)} `;
+        } else if (i === 0 && raw.length === 1 && ch === '-') {
+          out += '\\-';
+        } else if (
+          code >= 0x0080 ||
+          ch === '-' ||
+          ch === '_' ||
+          (code >= 0x0030 && code <= 0x0039) ||
+          (code >= 0x0041 && code <= 0x005a) ||
+          (code >= 0x0061 && code <= 0x007a)
+        ) {
+          out += ch;
+        } else {
+          out += `\\${ch}`;
+        }
+      }
+      return out;
+    }
+
+    function escapeCssAttrValue(value) {
+      return String(value ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    }
+
+    function buildRootSelectorToken(el) {
+      const tag = String(el?.tagName || el?.nodeName || 'div').toLowerCase();
+      const id = el?.id ? String(el.id).trim() : '';
+      const testId = typeof el?.getAttribute === 'function' ? String(el.getAttribute('data-testid') || '').trim() : '';
+      const role = typeof el?.getAttribute === 'function' ? String(el.getAttribute('role') || '').trim() : '';
+      if (id) return `#${escapeCssIdent(id)}`;
+      if (testId) return `${tag}[data-testid="${escapeCssAttrValue(testId)}"]`;
+      if (role) return `${tag}[role="${escapeCssAttrValue(role)}"]`;
+      return tag;
+    }
+
+    function queryAllSafe(selector) {
+      if (!doc || typeof doc.querySelectorAll !== 'function' || !selector) return null;
+      try {
+        return Array.from(doc.querySelectorAll(selector) || []);
+      } catch {
+        return null;
+      }
+    }
+
+    function isUniqueRootSelector(selector, targetEl) {
+      const matches = queryAllSafe(selector);
+      return Array.isArray(matches) && matches.length === 1 && matches[0] === targetEl;
+    }
+
+    function buildDisambiguatedSelector(el) {
+      if (!el || el.isConnected === false) return null;
+      const segments = [];
+      let cur = el;
+      let depth = 0;
+      while (cur && depth < 6) {
+        const tag = String(cur.tagName || cur.nodeName || '').toLowerCase();
+        if (!tag) break;
+        if (tag === 'html' || tag === 'body') {
+          segments.unshift(tag);
+          break;
+        }
+        const curId = cur.id ? String(cur.id).trim() : '';
+        if (curId) {
+          const idSel = `#${escapeCssIdent(curId)}`;
+          if (isUniqueRootSelector(idSel, cur)) {
+            segments.unshift(idSel);
+            break;
+          }
+        }
+        let seg = buildRootSelectorToken(cur);
+        const parent = cur.parentElement;
+        if (parent && parent.children) {
+          const kids = Array.from(parent.children);
+          const idx = kids.indexOf(cur);
+          if (idx >= 0) {
+            seg = `${seg}:nth-child(${idx + 1})`;
+          }
+        }
+        segments.unshift(seg);
+        const candidate = segments.join(' > ');
+        if (isUniqueRootSelector(candidate, el)) {
+          return candidate;
+        }
+        cur = parent;
+        depth++;
+      }
+      const finalCandidate = segments.join(' > ');
+      if (finalCandidate && isUniqueRootSelector(finalCandidate, el)) {
+        return finalCandidate;
+      }
+      return null;
+    }
+
+    function findFallbackAncestorEntry(el) {
+      let cur = el?.parentElement || el?.parentNode || null;
+      while (cur) {
+        if (cur.nodeType === undefined || cur.nodeType === 1) {
+          if (cur.isConnected !== false) {
+            const sel = buildRootSelectorToken(cur);
+            if (isUniqueRootSelector(sel, cur) || cur === doc?.body || cur === doc?.documentElement) {
+              return { selector: sel, fallback: true };
+            }
+          }
+        }
+        cur = cur.parentElement || cur.parentNode || null;
+      }
+      return { selector: 'html', fallback: true };
+    }
+
     function describeSharedMutationRoot(target, kind) {
       let el = target;
       if (el && el.nodeType === 3) {
@@ -6496,25 +6623,35 @@
       const id = el.id ? String(el.id).trim() : '';
       const testId = typeof el.getAttribute === 'function' ? String(el.getAttribute('data-testid') || '').trim() : '';
       const role = typeof el.getAttribute === 'function' ? String(el.getAttribute('role') || '').trim() : '';
-      let selector = tag;
-      if (id) {
-        selector = `#${id}`;
-      } else if (testId) {
-        selector = `${tag}[data-testid="${testId}"]`;
-      } else if (role) {
-        selector = `${tag}[role="${role}"]`;
+      let selector = buildRootSelectorToken(el);
+      let fallback = false;
+      let locatorHint = '';
+      if (el.isConnected === false || !isUniqueRootSelector(selector, el)) {
+        const disambiguated = buildDisambiguatedSelector(el);
+        if (disambiguated) {
+          selector = disambiguated;
+        } else {
+          const fb = findFallbackAncestorEntry(el);
+          locatorHint = selector;
+          selector = fb.selector;
+          fallback = true;
+        }
       }
       const entry = { kind, selector, tag };
       if (id) entry.id = id;
       if (testId) entry.testId = testId;
       if (role) entry.role = role;
+      if (fallback) {
+        entry.fallback = true;
+        if (locatorHint) entry.targetSelector = locatorHint;
+      }
       return entry;
     }
 
     function recordPendingMutationRoot(target, kind) {
       if (observerPendingRoots.size >= MAX_SHARED_MUTATION_ROOTS) return;
       const entry = describeSharedMutationRoot(target, kind);
-      const key = `${entry.kind}:${entry.selector}`;
+      const key = `${entry.kind}:${entry.selector}:${entry.targetSelector || ''}`;
       if (!observerPendingRoots.has(key)) {
         observerPendingRoots.set(key, entry);
       }

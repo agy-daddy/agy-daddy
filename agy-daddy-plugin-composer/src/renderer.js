@@ -51,6 +51,7 @@ function resolveQuickItemIconSvg(item) {
 }
 
 const SCHEMA_SETTING_KEYS = Object.freeze([
+  'dispatchMode',
   'showQuickBar',
   'ghostSuggest',
   'arrowUpRecallLastSent',
@@ -63,6 +64,7 @@ const SCHEMA_SETTING_KEYS = Object.freeze([
 ]);
 
 const DEFAULT_SETTINGS = Object.freeze({
+  dispatchMode: 'queue',
   showQuickBar: true,
   ghostSuggest: true,
   arrowUpRecallLastSent: true,
@@ -87,6 +89,7 @@ async function mount(ctx, options = {}) {
     ...(ctx.settings?.get?.() || {})
   };
   // 安全不变式：默认关闭自动批准
+  settings.dispatchMode = settings.dispatchMode === 'steer' ? 'steer' : 'queue';
   settings.autoAccept = settings.autoAccept === true;
   settings.arrowUpRecallLastSent = settings.arrowUpRecallLastSent !== false;
   settings.contextAwareQuickItems = settings.contextAwareQuickItems !== false;

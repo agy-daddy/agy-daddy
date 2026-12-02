@@ -2,6 +2,18 @@
   "title": { "zh-CN": "输入框增强与安全自动化", "en": "Composer Enhancements" },
   "fields": [
     {
+      "key": "dispatchMode",
+      "type": "enum",
+      "default": "queue",
+      "group": { "zh-CN": "输入辅助", "en": "Editing Assistance" },
+      "options": [
+        { "value": "queue", "label": { "zh-CN": "队列模式（运行中自动排队）", "en": "Queue mode (enqueue while running)" } },
+        { "value": "steer", "label": { "zh-CN": "立即模式（运行中直接插入）", "en": "Immediate mode (steer / send now)" } }
+      ],
+      "label": { "zh-CN": "运行中消息发送模式", "en": "Message dispatch mode while running" },
+      "description": { "zh-CN": "决定 AI 正在生成时发送消息的行为：队列模式会先入队并显示在快捷词上方，支持重新编辑、立即插入或发到旁路对话；立即模式直接插话发送", "en": "Controls sending while a run is active: Queue mode enqueues messages above quick prompts for re-edit, immediate steer, or side chat; Immediate mode steers immediately" }
+    },
+    {
       "key": "showQuickBar",
       "type": "boolean",
       "default": true,

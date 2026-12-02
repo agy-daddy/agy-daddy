@@ -19,6 +19,7 @@ const {
 } = require('./frequent-prompts');
 
 const SCHEMA_SETTING_KEYS = Object.freeze([
+  'dispatchMode',
   'showQuickBar',
   'ghostSuggest',
   'arrowUpRecallLastSent',
@@ -32,6 +33,7 @@ const SCHEMA_SETTING_KEYS = Object.freeze([
 ]);
 
 const DEFAULT_SETTINGS = Object.freeze({
+  dispatchMode: 'queue',
   showQuickBar: true,
   ghostSuggest: true,
   arrowUpRecallLastSent: true,
@@ -54,6 +56,7 @@ let activeHost = null;
 function normalizeHostedSettings(raw = {}) {
   const merged = { ...DEFAULT_SETTINGS, ...(raw && typeof raw === 'object' ? raw : {}) };
   // 安全不变式：未明确开启时强制关闭自动化危险动作
+  merged.dispatchMode = merged.dispatchMode === 'steer' ? 'steer' : 'queue';
   merged.autoAccept = merged.autoAccept === true;
   merged.arrowUpRecallLastSent = merged.arrowUpRecallLastSent !== false;
   merged.contextAwareQuickItems = merged.contextAwareQuickItems !== false;

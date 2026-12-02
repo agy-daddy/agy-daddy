@@ -5933,3 +5933,211 @@ test('includeCliSessions 开关：默认关闭不显示 CLI 会话，开启后�
     fs.rmSync(tempRepos, { recursive: true, force: true });
   }
 });
+
+test('includeCliTrustedProjects 开关：默认关闭，开启后去重纳入 CLI 信任项目且保留已有组织状态，关闭后恢复原样，并与 includeCliSessions 互相独立', async () => {
+  const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-cli-trusted-'));
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  const prevCliSettingsPath = process.env.AGY_DADDY_CLI_SETTINGS_PATH;
+  let harness = null;
+
+  try {
+    const existingDir = path.join(tempRepos, 'existing-grouped-repo');
+    const cliOnlyDir = path.join(tempRepos, 'cli-trusted-only-repo');
+    const cliWithSessionDir = path.join(tempRepos, 'cli-trusted-with-session');
+    const missingCliDir = path.join(tempRepos, 'cli-missing-dir');
+    fs.mkdirSync(existingDir, { recursive: true });
+    fs.mkdirSync(cliOnlyDir, { recursive: true });
+    fs.mkdirSync(cliWithSessionDir, { recursive: true });
+
+    const existingReal = realPath(existingDir);
+    const cliOnlyReal = realPath(cliOnlyDir);
+    const cliWithSessionReal = realPath(cliWithSessionDir);
+    const existingSymlink = path.join(tempRepos, 'existing-symlink');
+    fs.symlinkSync(existingReal, existingSymlink);
+
+    const cliSettingsFile = path.join(tempRepos, 'cli-settings.json');
+    const rawCliSettings = JSON.stringify({
+      trustedWorkspaces: [
+        `${existingSymlink}/`,
+        `${cliOnlyReal}/`,
+        cliWithSessionReal,
+        missingCliDir
+      ]
+    }, null, 2);
+    fs.writeFileSync(cliSettingsFile, rawCliSettings, 'utf8');
+    process.env.AGY_DADDY_CLI_SETTINGS_PATH = cliSettingsFile;
+
+    const existingUri = url.pathToFileURL(existingReal).href;
+    const cliWithSessionUri = url.pathToFileURL(cliWithSessionReal).href;
+
+    const { doc, aside } = seedSidebarDocument([
+      { cascadeId: '33333333-3333-3333-3333-333333333333', title: 'Existing Desktop Session' }
+    ]);
+
+    const trajectories = {
+      '33333333-3333-3333-3333-333333333333': {
+        summary: 'Existing Desktop Session',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        source: 'CORTEX_TRAJECTORY_SOURCE_CASCADE_CLIENT',
+        stepCount: 2,
+        lastModifiedTime: '2026-12-01T10:00:00Z',
+        workspaces: [{ workspaceFolderAbsoluteUri: existingUri }]
+      },
+      '44444444-4444-4444-4444-444444444444': {
+        summary: 'CLI Session In Trusted Repo',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        source: 'CORTEX_TRAJECTORY_SOURCE_CLI',
+        stepCount: 4,
+        lastModifiedTime: '2026-12-01T11:00:00Z',
+        workspaces: [{ workspaceFolderAbsoluteUri: cliWithSessionUri }]
+      }
+    };
+
+    const nativeConversations = [
+      {
+        id: '33333333-3333-3333-3333-333333333333',
+        annotations: { title: 'Existing Desktop Session' },
+        state: { runState: 'RUN_STATE_IDLE', updateTime: '2026-12-01T10:00:00Z' },
+        metadata: { createTime: '2026-12-01T09:50:00Z' }
+      }
+    ];
+
+    harness = createMockHostHarness({
+      document: doc,
+      onRpc: (method) => {
+        if (method === 'GetAllCascadeTrajectories') return { trajectorySummaries: trajectories };
+        if (method === 'product.v1.ConversationService/ListConversations') return { conversations: nativeConversations };
+        return { ok: true };
+      }
+    });
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    // 1. 默认关闭：仅展示现有项目，不展示 CLI 信任项目，也不展示 CLI 会话
+    const initialSettings = harness.getPluginSettings('agy-daddy.sidebar');
+    assert.equal(initialSettings.includeCliTrustedProjects, false);
+    assert.equal(initialSettings.includeCliSessions, false);
+
+    const sr = (await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'))).shadowRoot;
+    const existingProjEl = await waitFor(() =>
+      Array.from(sr.querySelectorAll('[data-node-type="project"]'))
+        .find((el) => el.textContent.includes('existing-grouped-repo'))
+    );
+    const existingProjId = existingProjEl.getAttribute('data-project-id');
+
+    const token = harness.bridge.getPluginToken('agy-daddy.sidebar');
+    const callBridge = async (subPath, payload) => {
+      const resp = await fetch(`http://127.0.0.1:${harness.bridge.port}/plugins/agy-daddy.sidebar${subPath}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-AGY-Plugin-Token': token },
+        body: JSON.stringify(payload)
+      });
+      return resp.json();
+    };
+
+    // 将已有项目加入自定义分组并置顶，验证后续开启 CLI 项目时不会重复也不会覆盖既有状态
+    const gRes = await callBridge('/org/group', { action: 'upsert', name: 'Pinned Work' });
+    assert.equal(gRes.ok, true);
+    const grpId = gRes.group.id;
+    const updProjRes = await callBridge('/org/project', {
+      action: 'update',
+      id: existingProjId,
+      rootPath: existingReal,
+      workspaceUri: existingUri,
+      name: 'Custom Existing Name',
+      groupId: grpId
+    });
+    assert.equal(updProjRes.ok, true);
+    const pinProjRes = await callBridge('/org/pin', {
+      type: 'project',
+      id: existingProjId,
+      rootPath: existingReal,
+      pinned: true
+    });
+    assert.equal(pinProjRes.ok, true);
+
+    await waitFor(() => {
+      const rows = sr.querySelectorAll(`[data-node-type="project"][data-project-id="${existingProjId}"]`);
+      return rows.length === 1 && rows[0].getAttribute('data-pinned') === 'true' && rows[0].textContent.includes('Custom Existing Name');
+    });
+
+    const getProjectRowsByName = (name) =>
+      Array.from(sr.querySelectorAll('[data-node-type="project"]')).filter((el) => el.textContent.includes(name));
+
+    assert.equal(getProjectRowsByName('cli-trusted-only-repo').length, 0);
+    assert.equal(getProjectRowsByName('cli-trusted-with-session').length, 0);
+
+    // 2. 仅开启 includeCliTrustedProjects（includeCliSessions 仍为关闭）
+    const updTrustedOn = await harness.updatePluginSettings('agy-daddy.sidebar', { includeCliTrustedProjects: true });
+    assert.equal(updTrustedOn.ok, true);
+
+    await waitFor(() =>
+      getProjectRowsByName('cli-trusted-only-repo').length === 1
+      && getProjectRowsByName('cli-trusted-with-session').length === 1
+    );
+    assert.equal(getProjectRowsByName('cli-missing-dir').length, 0, 'Missing CLI path must be skipped');
+
+    // 已有项目（通过 symlink + 尾部斜杠去重）不重复，且保留自定义名称、置顶、分组
+    const existingAfter = sr.querySelectorAll(`[data-node-type="project"][data-project-id="${existingProjId}"]`);
+    assert.equal(existingAfter.length, 1);
+    assert.equal(existingAfter[0].getAttribute('data-pinned'), 'true');
+    assert.ok(existingAfter[0].textContent.includes('Custom Existing Name'));
+    assert.equal(getProjectRowsByName('existing-symlink').length, 0);
+
+    // includeCliSessions 为关时，CLI 会话仍保持隐藏
+    assert.equal(
+      sr.querySelector('[data-node-type="session"][data-session-id="44444444-4444-4444-4444-444444444444"]'),
+      null
+    );
+
+    // 3. 同时开启 includeCliSessions -> CLI 会话归入对应 CLI 信任项目下
+    const updSessionsOn = await harness.updatePluginSettings('agy-daddy.sidebar', { includeCliSessions: true });
+    assert.equal(updSessionsOn.ok, true);
+
+    const cliSessionInProj = await waitFor(() => {
+      const wrap = getProjectRowsByName('cli-trusted-with-session')[0]?.closest('.agy-sb-project-wrap');
+      return wrap?.querySelector('[data-node-type="session"][data-session-id="44444444-4444-4444-4444-444444444444"]') || null;
+    });
+    assert.ok(cliSessionInProj, 'CLI session must be grouped under matching CLI trusted project');
+    const cliProjId = getProjectRowsByName('cli-trusted-with-session')[0].getAttribute('data-project-id');
+    assert.equal(
+      sr.querySelectorAll(`[data-node-type="project"][data-project-id="${cliProjId}"]`).length,
+      1
+    );
+
+    // 4. 关闭 includeCliTrustedProjects（保持 includeCliSessions 为开）：纯 CLI 信任项目消失，已有项目不受影响
+    const updTrustedOff = await harness.updatePluginSettings('agy-daddy.sidebar', { includeCliTrustedProjects: false });
+    assert.equal(updTrustedOff.ok, true);
+
+    await waitFor(() => getProjectRowsByName('cli-trusted-only-repo').length === 0);
+    assert.ok(
+      sr.querySelector(`[data-node-type="project"][data-project-id="${existingProjId}"][data-pinned="true"]`),
+      'Existing pinned project must remain intact after disabling includeCliTrustedProjects'
+    );
+    assert.ok(
+      sr.querySelector('[data-node-type="session"][data-session-id="44444444-4444-4444-4444-444444444444"]'),
+      'CLI session must remain visible while includeCliSessions is still enabled'
+    );
+
+    // 5. CLI 配置损坏或缺失时开启开关 -> 静默降级，不报错中断
+    fs.writeFileSync(cliSettingsFile, '{corrupt json', 'utf8');
+    const updCorrupt = await harness.updatePluginSettings('agy-daddy.sidebar', { includeCliTrustedProjects: true });
+    assert.equal(updCorrupt.ok, true);
+    const bootCorrupt = await callBridge('/bootstrap', { includeCliTrustedProjects: true });
+    assert.equal(bootCorrupt.ok, true);
+
+    fs.rmSync(cliSettingsFile, { force: true });
+    const bootMissing = await callBridge('/bootstrap', { includeCliTrustedProjects: true });
+    assert.equal(bootMissing.ok, true);
+    assert.ok(fs.existsSync(cliOnlyReal) && fs.existsSync(existingReal), 'Local workspace directories must never be deleted');
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (prevCliSettingsPath === undefined) delete process.env.AGY_DADDY_CLI_SETTINGS_PATH;
+    else process.env.AGY_DADDY_CLI_SETTINGS_PATH = prevCliSettingsPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRepos, { recursive: true, force: true });
+  }
+});

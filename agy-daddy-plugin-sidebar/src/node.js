@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { createRemoteProjectProvisioner } = require('./remote-project');
+const { readCliTrustedProjects } = require('./cli-trusted-projects');
 const zhCNLocale = require('../locales/zh-CN.json');
 const enUSLocale = require('../locales/en.json');
 
@@ -885,6 +886,8 @@ async function activate(host) {
   let lastRpcIncludeArchived = false;
   let lastRpcIncludeCli = null;
   let lastSettingIncludeCli = Boolean(host?.settings?.get?.()?.includeCliSessions);
+  let lastBootstrapIncludeCliTrustedProjects = null;
+  let lastSettingIncludeCliTrustedProjects = Boolean(host?.settings?.get?.()?.includeCliTrustedProjects);
   let cachedPcWebUrl = null;
   let hasLoadedPcWebUrl = false;
   let cachedHostWindowWorkspace = null;
@@ -1528,7 +1531,7 @@ async function activate(host) {
     }
   }
 
-  function collectAllowedRoots(persistedOrg, rpcSessions = []) {
+  function collectAllowedRoots(persistedOrg, rpcSessions = [], extraRoots = null) {
     const seeds = [];
     const seen = new Set();
     const pushSeed = (raw) => {
@@ -1552,6 +1555,12 @@ async function activate(host) {
         }
       }
     }
+    const cliRoots = Array.isArray(extraRoots)
+      ? extraRoots
+      : (host?.settings?.get?.()?.includeCliTrustedProjects ? readCliTrustedProjects({ workspaceOrg }) : []);
+    for (const cliRoot of cliRoots) {
+      pushSeed(cliRoot);
+    }
     return worktreeDiscovery.getAuthorizedWorktreeRoots(seeds);
   }
 
@@ -1573,6 +1582,9 @@ async function activate(host) {
     const includeCliSessions = typeof body.includeCliSessions === 'boolean'
       ? body.includeCliSessions
       : Boolean(host?.settings?.get?.()?.includeCliSessions);
+    const includeCliTrustedProjects = typeof body.includeCliTrustedProjects === 'boolean'
+      ? body.includeCliTrustedProjects
+      : Boolean(host?.settings?.get?.()?.includeCliTrustedProjects);
     const refreshWorktrees = Boolean(body.refreshWorktrees);
     const orgOnlyRequested = Boolean(body.orgOnly);
     const skipWorktrees = (Boolean(body.skipWorktrees) || (orgOnlyRequested && externalOrgDirty)) && !refreshWorktrees;
@@ -1581,7 +1593,8 @@ async function activate(host) {
       && !refreshWorktrees
       && hasLoadedRpcSessions
       && (!includeArchived || lastRpcIncludeArchived)
-      && (lastRpcIncludeCli === includeCliSessions);
+      && (lastRpcIncludeCli === includeCliSessions)
+      && (lastBootstrapIncludeCliTrustedProjects === includeCliTrustedProjects);
 
     if (orgOnly) {
       syncLatestSessionsWithOrg(sessionOrgCore.loadPersistedOrg());
@@ -1594,10 +1607,16 @@ async function activate(host) {
       externalOrgDirty = false;
     }
     const persisted = sessionOrgCore.loadPersistedOrg();
+    const cliTrustedRoots = includeCliTrustedProjects
+      ? readCliTrustedProjects({ workspaceOrg })
+      : [];
     if (!orgOnly && !skipWorktrees) {
       const seedRoots = [];
       for (const p of (persisted.projects || [])) {
         if (p.rootPath) seedRoots.push(p.rootPath);
+      }
+      for (const cliRoot of cliTrustedRoots) {
+        if (cliRoot) seedRoots.push(cliRoot);
       }
       for (const s of rpcRes.sessions) {
         if (s.workspaceUri) seedRoots.push(s.workspaceUri);
@@ -1651,7 +1670,8 @@ async function activate(host) {
       }
     }
 
-    const allowedRoots = collectAllowedRoots(persisted, rpcRes.sessions);
+    const allowedRoots = collectAllowedRoots(persisted, rpcRes.sessions, cliTrustedRoots);
+    lastBootstrapIncludeCliTrustedProjects = includeCliTrustedProjects;
     let enriched = sessionOrgCore.enrichSessionsAndOrg({
       rpcSessions: rpcRes.sessions,
       allowedRoots,
@@ -1748,6 +1768,7 @@ async function activate(host) {
       defaultSessionPath: enriched.defaultSessionPath,
       defaultWorktreeRoot: resolveDefaultWorktreeRoot(),
       includeCliSessions,
+      includeCliTrustedProjects,
       pcWebUrl,
       hostWindowWorkspace
     };
@@ -2783,6 +2804,18 @@ async function activate(host) {
             revision: Date.now(),
             forceSessionSync: true,
             reason: 'include-cli-sessions-changed'
+          });
+        } catch {}
+      }
+      const nextIncludeCliTrustedProjects = Boolean(effectiveSettings.includeCliTrustedProjects);
+      if (nextIncludeCliTrustedProjects !== lastSettingIncludeCliTrustedProjects) {
+        lastSettingIncludeCliTrustedProjects = nextIncludeCliTrustedProjects;
+        lastBootstrapIncludeCliTrustedProjects = null;
+        try {
+          host?.events?.emit?.('sidebar:org-updated@1', {
+            revision: Date.now(),
+            forceSessionSync: true,
+            reason: 'include-cli-trusted-projects-changed'
           });
         } catch {}
       }

@@ -556,6 +556,7 @@ async function mount(ctx) {
     showWorktreePathHint: ctx?.settings?.get?.()?.showWorktreePathHint !== false,
     autoSortByLatestReply: Boolean(ctx?.settings?.get?.()?.autoSortByLatestReply),
     includeCliSessions: Boolean(ctx?.settings?.get?.()?.includeCliSessions),
+    includeCliTrustedProjects: Boolean(ctx?.settings?.get?.()?.includeCliTrustedProjects),
     fontSize: normalizeFontSize(ctx?.settings?.get?.()?.fontSize),
     worktreeBasePath: String(ctx?.settings?.get?.()?.worktreeBasePath || '').trim()
   };
@@ -1430,6 +1431,7 @@ async function mount(ctx) {
         const res = await ctx.bridge.post('/bootstrap', {
           includeArchived: showArchived,
           includeCliSessions: settings.includeCliSessions,
+          includeCliTrustedProjects: settings.includeCliTrustedProjects,
           refreshWorktrees: Boolean(opts.refreshWorktrees),
           ...(opts.skipWorktrees && !opts.refreshWorktrees ? { skipWorktrees: true } : {}),
           ...(opts.orgOnly ? { orgOnly: true } : {}),
@@ -9106,6 +9108,7 @@ async function mount(ctx) {
       if (isPlainObject(nextVals)) {
         let autoExpandChanged = false;
         let includeCliChanged = false;
+        let includeCliTrustedProjectsChanged = false;
         if (nextVals.viewMode === 'enhanced' || nextVals.viewMode === 'native') {
           settings.viewMode = nextVals.viewMode;
         }
@@ -9124,6 +9127,10 @@ async function mount(ctx) {
           includeCliChanged = settings.includeCliSessions !== nextVals.includeCliSessions;
           settings.includeCliSessions = nextVals.includeCliSessions;
         }
+        if (typeof nextVals.includeCliTrustedProjects === 'boolean') {
+          includeCliTrustedProjectsChanged = settings.includeCliTrustedProjects !== nextVals.includeCliTrustedProjects;
+          settings.includeCliTrustedProjects = nextVals.includeCliTrustedProjects;
+        }
         if (typeof nextVals.fontSize === 'number') {
           settings.fontSize = normalizeFontSize(nextVals.fontSize);
           syncFontSize();
@@ -9139,7 +9146,7 @@ async function mount(ctx) {
           setHealth(healthStatus, healthReason);
         }
         render();
-        if (includeCliChanged) {
+        if (includeCliChanged || includeCliTrustedProjectsChanged) {
           void refreshBootstrap({ force: true, skipWorktrees: false });
         }
       }

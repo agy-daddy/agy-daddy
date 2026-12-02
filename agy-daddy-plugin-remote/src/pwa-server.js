@@ -2685,6 +2685,7 @@ class MobileRemoteServer {
     }
 
     if (method === 'POST' && pathname === '/api/v1/push/subscribe') {
+      if (!this._requirePermission(res, 'L1')) return;
       if (!this.webPush) {
         sendJson(res, 503, { ok: false, error: 'PUSH_UNAVAILABLE' });
         return;
@@ -2697,6 +2698,7 @@ class MobileRemoteServer {
     }
 
     if (method === 'DELETE' && pathname === '/api/v1/push/subscribe') {
+      if (!this._requirePermission(res, 'L1')) return;
       if (!this.webPush) {
         sendJson(res, 503, { ok: false, error: 'PUSH_UNAVAILABLE' });
         return;
@@ -2709,6 +2711,7 @@ class MobileRemoteServer {
     }
 
     if (method === 'POST' && pathname === '/api/v1/push/test') {
+      if (!this._requirePermission(res, 'L1')) return;
       if (!this.webPush) {
         sendJson(res, 503, { ok: false, error: 'PUSH_UNAVAILABLE' });
         return;

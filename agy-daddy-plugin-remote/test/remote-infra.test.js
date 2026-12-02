@@ -312,9 +312,9 @@ test('web-push: VAPID ES256 signature verification, RFC 8291 decrypt round-trip,
     const mgr1 = createWebPushManager({ storage, isTestMode: true });
     const persistedPub = mgr1.getPublicKey();
 
-    const sub1 = { endpoint: 'https://fcm.googleapis.com/fcm/send/ok', keys: { p256dh: uaP256dh, auth: uaAuth } };
-    const sub2 = { endpoint: 'https://fcm.googleapis.com/fcm/send/gone', keys: { p256dh: uaP256dh, auth: uaAuth } };
-    const sub3 = { endpoint: 'https://fcm.googleapis.com/fcm/send/missing', keys: { p256dh: uaP256dh, auth: uaAuth } };
+    const sub1 = { endpoint: 'https://push.example.com/ok', keys: { p256dh: uaP256dh, auth: uaAuth } };
+    const sub2 = { endpoint: 'https://push.example.com/gone', keys: { p256dh: uaP256dh, auth: uaAuth } };
+    const sub3 = { endpoint: 'https://push.example.com/missing', keys: { p256dh: uaP256dh, auth: uaAuth } };
     assert.equal(mgr1.subscribe(sub1, { device: 'iPhone' }).ok, true);
     assert.equal(mgr1.subscribe(sub2, { device: 'OldPhone' }).ok, true);
     assert.equal(mgr1.subscribe(sub3, { device: 'DeadPhone' }).ok, true);
@@ -351,9 +351,9 @@ test('web-push: VAPID ES256 signature verification, RFC 8291 decrypt round-trip,
 
     const remaining = mgr2.listSubscriptions();
     assert.equal(remaining.length, 1);
-    assert.equal(remaining[0].endpoint, 'https://fcm.googleapis.com/fcm/send/ok');
+    assert.equal(remaining[0].endpoint, 'https://push.example.com/ok');
 
-    assert.equal(mgr2.unsubscribe('https://fcm.googleapis.com/fcm/send/ok').removed, true);
+    assert.equal(mgr2.unsubscribe('https://push.example.com/ok').removed, true);
     assert.equal(mgr2.listSubscriptions().length, 0);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

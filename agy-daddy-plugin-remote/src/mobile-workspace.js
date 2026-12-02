@@ -19,44 +19,6 @@ const GIT_TIMEOUT_MS = 10_000;
 const GIT_MAX_BUFFER = 8 * 1024 * 1024;
 const IGNORED_TREE_NAMES = new Set(['.git', 'node_modules']);
 
-// Centralized sensitive-file rules (case-insensitive, applied post-symlink resolution)
-const SENSITIVE_BASENAME_PATTERNS = Object.freeze([
-  /^\.env(?:\..+)?$/i,
-  /^.*\.pem$/i,
-  /^.*\.key$/i,
-  /^.*\.p12$/i,
-  /^.*\.pfx$/i,
-  /^id_rsa.*$/i,
-  /^id_ed25519.*$/i,
-  /^\.npmrc$/i,
-  /^\.pypirc$/i,
-  /^\.netrc$/i,
-  /^\.git-credentials$/i
-]);
-const SENSITIVE_DIR_NAMES = new Set(['.aws', '.ssh']);
-const SENSITIVE_SUBPATH_PATTERNS = Object.freeze([
-  /(?:^|\/)\.git\/config$/i,
-  /(?:^|\/)\.docker\/config\.json$/i
-]);
-
-function isSensitiveWorkspacePath(relPosixPath) {
-  const norm = String(relPosixPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-  if (!norm) return false;
-  const parts = norm.split('/').filter(Boolean);
-  if (parts.some((seg) => SENSITIVE_DIR_NAMES.has(seg.toLowerCase()))) {
-    return true;
-  }
-  if (SENSITIVE_SUBPATH_PATTERNS.some((re) => re.test(norm))) {
-    return true;
-  }
-  const base = parts[parts.length - 1] || '';
-  return SENSITIVE_BASENAME_PATTERNS.some((re) => re.test(base));
-}
-
-function sensitiveBlockedError() {
-  return { ok: false, statusCode: 403, error: 'SENSITIVE_FILE_BLOCKED' };
-}
-
 const MIME_BY_EXT = Object.freeze({
   '.md': 'text/markdown',
   '.markdown': 'text/markdown',
@@ -293,10 +255,6 @@ function buildTreeEntries({ dirPath, realRoot, remainingDepth, visitedRealDirs }
     if (!isDir && !isFile) continue;
 
     const relPath = toPosixRel(realRoot, fullPath);
-    const realRelPath = toPosixRel(realRoot, entryRealPath);
-    if (isSensitiveWorkspacePath(relPath) || isSensitiveWorkspacePath(realRelPath)) {
-      continue;
-    }
     if (isDir) {
       const node = { name: ent.name, path: relPath, type: 'directory' };
       if (remainingDepth > 1 && !visitedRealDirs.has(entryRealPath)) {
@@ -586,11 +544,6 @@ function createMobileWorkspaceService({
     const resolved = resolveRootAndTarget({ root, relPath, mustExist: true });
     if (!resolved.ok) return resolved;
 
-    const targetRel = toPosixRel(resolved.realRoot, resolved.realTarget);
-    if (isSensitiveWorkspacePath(relPath) || isSensitiveWorkspacePath(targetRel)) {
-      return sensitiveBlockedError();
-    }
-
     try {
       if (!fs.statSync(resolved.realTarget).isDirectory()) {
         return { ok: false, statusCode: 400, error: 'NOT_A_DIRECTORY' };
@@ -625,11 +578,6 @@ function createMobileWorkspaceService({
     }
     const resolved = resolveRootAndTarget({ root, relPath, mustExist: true });
     if (!resolved.ok) return resolved;
-
-    const targetRel = toPosixRel(resolved.realRoot, resolved.realTarget);
-    if (isSensitiveWorkspacePath(relPath) || isSensitiveWorkspacePath(targetRel)) {
-      return sensitiveBlockedError();
-    }
 
     const limit = Number.isFinite(Number(maxBytes)) && Number(maxBytes) >= 0
       ? Math.floor(Number(maxBytes))
@@ -668,11 +616,6 @@ function createMobileWorkspaceService({
     const resolved = resolveRootAndTarget({ root, relPath, mustExist: false, forWrite: true });
     if (!resolved.ok) return resolved;
 
-    const targetRel = toPosixRel(resolved.realRoot, resolved.realTarget);
-    if (isSensitiveWorkspacePath(relPath) || isSensitiveWorkspacePath(targetRel)) {
-      return sensitiveBlockedError();
-    }
-
     if (resolved.exists && resolved.lstat && resolved.lstat.isDirectory()) {
       return { ok: false, statusCode: 400, error: 'IS_A_DIRECTORY' };
     }
@@ -691,9 +634,6 @@ function createMobileWorkspaceService({
     }
 
     const finalTarget = path.join(realParent, path.basename(resolved.realTarget));
-    if (isSensitiveWorkspacePath(toPosixRel(resolved.realRoot, finalTarget))) {
-      return sensitiveBlockedError();
-    }
     const tmpPath = path.join(
       realParent,
       `.agy-tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`
@@ -1229,6 +1169,5 @@ function createMobileWorkspaceService({
 }
 
 module.exports = {
-  createMobileWorkspaceService,
-  isSensitiveWorkspacePath
+  createMobileWorkspaceService
 };

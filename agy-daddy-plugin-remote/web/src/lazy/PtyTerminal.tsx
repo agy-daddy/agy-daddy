@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useI18n } from '../i18n';
 import {
   api,
+  clearSessionConfirmToken,
   ensureCloudflareWriteAuthorized,
   getApiBaseOrigin,
+  getLastL2ConfirmToken,
   getPinSessionToken
 } from '../store/api';
 import type { PermissionLevel, PtySessionInfo } from '../types';
@@ -236,9 +238,9 @@ export default function PtyTerminal({
 
     const mountTerm = async () => {
       try {
-        let confirmTok = '';
-        if (needsCfConfirm) {
-          confirmTok = await ensureCloudflareWriteAuthorized(undefined, '/ws/pty');
+        let confirmTok = getLastL2ConfirmToken();
+        if (needsCfConfirm && !confirmTok) {
+          confirmTok = await ensureCloudflareWriteAuthorized();
           if (disposed) return;
           if (!confirmTok) {
             setAuthNeeded(true);
@@ -331,8 +333,10 @@ export default function PtyTerminal({
             setActiveTabByNs((prev) => ({ ...prev, [nsKey]: freshId }));
             return;
           }
+          // If WS failed before opening on Cloudflare with a stale cached confirm token, clear and re-authorize once
           if (!everOpened && needsCfConfirm && confirmTok && !authRetryDoneRef.current) {
             authRetryDoneRef.current = true;
+            clearSessionConfirmToken();
             setReconnectNonce((n) => n + 1);
           }
         };

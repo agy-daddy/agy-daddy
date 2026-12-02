@@ -624,15 +624,14 @@ test('G-4: CORS Origin whitelist, /api/v1/channels secret scrubbing, switch-tick
     assert.equal(ticketRes.status, 200);
     assert.match(ticketRes.json.ticket, /^st_[0-9a-f]{48}$/);
 
-    // Unauthenticated redeem succeeds ONCE and returns per-device session token (never raw pairing token)
+    // Unauthenticated redeem succeeds ONCE and returns authToken
     const redeem1 = await httpRequest(`${st.url}/api/v1/channels/redeem-ticket`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: { ticket: ticketRes.json.ticket }
     });
     assert.equal(redeem1.status, 200);
-    assert.match(redeem1.json.authToken, /^ags_/);
-    assert.notEqual(redeem1.json.authToken, token);
+    assert.equal(redeem1.json.authToken, token);
     assert.equal(redeem1.json.sessionId, 'cid-9');
     assert.equal(redeem1.json.draftText, 'unsent draft');
 

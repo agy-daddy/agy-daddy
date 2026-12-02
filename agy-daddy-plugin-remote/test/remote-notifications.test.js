@@ -172,7 +172,7 @@ test('web-push manager intercepts delivery when disabled and includes badgeEnabl
   uaEcdh.generateKeys();
   const authSecret = crypto.randomBytes(16);
   const sub = {
-    endpoint: 'https://fcm.googleapis.com/fcm/send/sub-1',
+    endpoint: 'https://push.example.com/sub-1',
     keys: {
       p256dh: uaEcdh.getPublicKey().toString('base64url'),
       auth: authSecret.toString('base64url')
@@ -266,7 +266,6 @@ test('plugin host settings toggle enablePushNotifications & enableAppBadge live 
 
   try {
     await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
-    await harness.updatePluginSettings('agy-daddy.remote', { permissionLevel: 'L1', allowRemoteWrite: true });
     const remoteSvc = harness.bus.getServiceProxy('remote');
     const st0 = await remoteSvc.getStatus();
     const token = await remoteSvc.getPairingToken();
@@ -286,7 +285,7 @@ test('plugin host settings toggle enablePushNotifications & enableAppBadge live 
     assert.equal(vapid1.json.enablePushNotifications, true);
     assert.equal(vapid1.json.enableAppBadge, true);
 
-    const sub = makeDummyP256Sub('https://fcm.googleapis.com/fcm/send/notif-test');
+    const sub = makeDummyP256Sub('https://push.example/notif-test');
     const subRes = await httpRequest(`${st0.url}/api/v1/push/subscribe`, {
       method: 'POST',
       headers: auth,

@@ -395,10 +395,14 @@ function buildWorkerPermissionArgs(options = {}) {
     }
     if (platform === 'darwin') {
       if (isExistingDir('/opt/homebrew/bin')) addPathWithRealpath(fsReadSet, '/opt/homebrew/bin', homeDir);
+      else addPathWithRealpath(fsReadSet, '/opt/homebrew/bin/cloudflared', homeDir);
       if (isExistingDir('/usr/local/bin')) addPathWithRealpath(fsReadSet, '/usr/local/bin', homeDir);
+      else addPathWithRealpath(fsReadSet, '/usr/local/bin/cloudflared', homeDir);
     } else if (platform === 'win32' && process.platform === 'win32') {
-      addPathWithRealpath(fsReadSet, 'C:\\Program Files (x86)\\cloudflared', homeDir);
-      addPathWithRealpath(fsReadSet, 'C:\\Program Files\\cloudflared', homeDir);
+      for (const winDir of ['C:\\Program Files (x86)\\cloudflared', 'C:\\Program Files\\cloudflared']) {
+        if (isExistingDir(winDir)) addPathWithRealpath(fsReadSet, winDir, homeDir);
+        addPathWithRealpath(fsReadSet, path.join(winDir, 'cloudflared.exe'), homeDir);
+      }
     }
   }
   const fsReadPaths = Array.from(fsReadSet);

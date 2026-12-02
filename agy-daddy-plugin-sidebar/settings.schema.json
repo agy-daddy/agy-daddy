@@ -137,6 +137,23 @@
       }
     },
     {
+      "key": "includeCliTrustedProjects",
+      "type": "boolean",
+      "default": false,
+      "group": {
+        "zh-CN": "排序与展示",
+        "en": "Sorting & Display"
+      },
+      "label": {
+        "zh-CN": "纳入 CLI 项目",
+        "en": "Include CLI projects"
+      },
+      "description": {
+        "zh-CN": "开启后，读取 Antigravity CLI 配置（~/.gemini/antigravity-cli/settings.json）中已信任的项目路径（trustedWorkspaces），去重后加入侧边栏项目列表；关闭后自动隐藏，不修改 CLI 配置也不删除本地文件",
+        "en": "Include trusted project paths (trustedWorkspaces) from Antigravity CLI settings (~/.gemini/antigravity-cli/settings.json) in the sidebar project list after deduplication; disabling hides them without modifying CLI config or local files"
+      }
+    },
+    {
       "key": "fontSize",
       "type": "number",
       "control": "slider",

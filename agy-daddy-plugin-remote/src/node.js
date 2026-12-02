@@ -2484,11 +2484,20 @@ async function activate(host) {
       });
 
       const containerKey = resolvedGroupId || '__ungrouped__';
-      if (org.projectOrder[containerKey] && Array.isArray(org.projectOrder[containerKey].normal)) {
-        org.projectOrder[containerKey].normal = [
-          project.id,
-          ...org.projectOrder[containerKey].normal.filter((x) => x !== project.id)
-        ];
+      const orderBucket = org.projectOrder[containerKey];
+      if (orderBucket && Array.isArray(orderBucket.normal)) {
+        const isPinnedProject = Array.isArray(org.pins?.projects) && org.pins.projects.includes(project.id);
+        if (isPinnedProject) {
+          orderBucket.normal = orderBucket.normal.filter((x) => x !== project.id);
+          if (Array.isArray(orderBucket.pinned) && !orderBucket.pinned.includes(project.id)) {
+            orderBucket.pinned.push(project.id);
+          }
+        } else {
+          orderBucket.normal = [
+            project.id,
+            ...orderBucket.normal.filter((x) => x !== project.id)
+          ];
+        }
       }
 
       return {

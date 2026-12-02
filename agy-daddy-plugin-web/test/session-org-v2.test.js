@@ -358,3 +358,103 @@ test('Real-time archive & delete sync fires onExternalOrgChanged even after load
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Web createProject promoting a pinned CLI project applies explicit name and groupId', () => {
+  const tmpDir = makeTempDir('agy-org-web-cli-promote-');
+  try {
+    const orgPath = path.join(tmpDir, 'session-org.json');
+    const cliDir = path.join(tmpDir, 'cli-pinned-proj');
+    fs.mkdirSync(cliDir, { recursive: true });
+    const realCli = fs.realpathSync(cliDir);
+
+    const bridge = createSessionOrgBridge({ orgPath, pluginId: 'agy-daddy.web' });
+    const metaStore = createWorkspaceMetaStore({
+      storage: createMemoryStorage(),
+      sessionOrgBridge: bridge,
+      conversationDbPath: null,
+      sharedReadStatePath: null
+    });
+
+    const origGrp = metaStore.createGroup({ name: 'Original CLI group' }).group;
+    const webGrp = metaStore.createGroup({ name: 'Web Target group' }).group;
+
+    // Seed two normal projects in webGrp with a custom order before promoting the pinned CLI project
+    const nDir1 = path.join(tmpDir, 'web-normal-1');
+    const nDir2 = path.join(tmpDir, 'web-normal-2');
+    fs.mkdirSync(nDir1, { recursive: true });
+    fs.mkdirSync(nDir2, { recursive: true });
+    const n1 = metaStore.createProject({ name: 'Normal One', rootPath: nDir1, groupId: webGrp.id });
+    const n2 = metaStore.createProject({ name: 'Normal Two', rootPath: nDir2, groupId: webGrp.id });
+    assert.equal(n1.ok, true);
+    assert.equal(n2.ok, true);
+    const customNormalOrder = [n1.project.id, n2.project.id];
+    const seedOrderRes = bridge.reorderOrg({
+      targetType: 'project',
+      containerId: webGrp.id,
+      zone: 'normal',
+      orderedIds: customNormalOrder
+    });
+    assert.equal(seedOrderRes.ok, true);
+
+    // Seed an existing pinned CLI-trusted project via shared bridge
+    assert.equal(bridge.togglePin({
+      type: 'project',
+      id: 'ws:cli-web-promote:1',
+      rootPath: realCli,
+      projectName: 'Old CLI name',
+      source: 'cli-trusted',
+      pinned: true
+    }).ok, true);
+    assert.equal(bridge.mutateProject({
+      action: 'update',
+      id: 'ws:cli-web-promote:1',
+      rootPath: realCli,
+      name: 'Old CLI name',
+      groupId: origGrp.id,
+      source: 'cli-trusted'
+    }).ok, true);
+
+    const beforeOrg = bridge.loadPersistedOrg();
+    assert.equal(beforeOrg.projects.some((p) => p.rootPath === realCli), false);
+    assert.equal(beforeOrg.cliTrustedProjects.some((p) => p.rootPath === realCli), true);
+
+    // Web user creates a manual project on the same path with new name & group
+    const created = metaStore.createProject({
+      name: 'Web Chosen Name',
+      rootPath: cliDir,
+      groupId: webGrp.id
+    });
+    assert.equal(created.ok, true);
+    assert.equal(created.project.name, 'Web Chosen Name');
+    assert.equal(created.project.groupId, webGrp.id);
+    assert.equal(created.project.source, 'local');
+
+    const listed = metaStore.listProjectsAndGroups([]);
+    const webProj = listed.projects.find((p) => p.id === created.project.id);
+    assert.ok(webProj);
+    assert.equal(webProj.name, 'Web Chosen Name');
+    assert.equal(webProj.groupId, webGrp.id);
+
+    const afterOrg = bridge.loadPersistedOrg();
+    assert.equal(afterOrg.cliTrustedProjects.some((p) => p.rootPath === realCli), false);
+    assert.equal(afterOrg.projects.some((p) => p.id === created.project.id && p.name === 'Web Chosen Name'), true);
+    assert.equal(afterOrg.projectGroupMap[created.project.id], webGrp.id);
+    assert.equal(afterOrg.groups.find((g) => g.id === origGrp.id).projectIds.includes(created.project.id), false);
+    assert.equal(afterOrg.groups.find((g) => g.id === webGrp.id).projectIds.includes(created.project.id), true);
+    assert.equal(afterOrg.projectOrder[webGrp.id].pinned.includes(created.project.id), true);
+    assert.equal(afterOrg.projectOrder[webGrp.id].normal.includes(created.project.id), false);
+    assert.deepEqual(afterOrg.projectOrder[webGrp.id].normal, customNormalOrder);
+
+    const replayNormalOrder = bridge.reorderOrg({
+      targetType: 'project',
+      containerId: webGrp.id,
+      zone: 'normal',
+      orderedIds: afterOrg.projectOrder[webGrp.id].normal
+    });
+    assert.equal(replayNormalOrder.ok, true);
+
+    bridge.dispose();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

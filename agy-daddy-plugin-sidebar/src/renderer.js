@@ -556,6 +556,7 @@ async function mount(ctx) {
     showWorktreePathHint: ctx?.settings?.get?.()?.showWorktreePathHint !== false,
     autoSortByLatestReply: Boolean(ctx?.settings?.get?.()?.autoSortByLatestReply),
     includeCliSessions: Boolean(ctx?.settings?.get?.()?.includeCliSessions),
+    includeCliTrustedProjects: Boolean(ctx?.settings?.get?.()?.includeCliTrustedProjects),
     fontSize: normalizeFontSize(ctx?.settings?.get?.()?.fontSize),
     worktreeBasePath: String(ctx?.settings?.get?.()?.worktreeBasePath || '').trim()
   };
@@ -630,6 +631,9 @@ async function mount(ctx) {
   let recentSubmitFastSyncUntil = 0;
   let bootstrapInFlight = null;
   let pendingFollowUpRefresh = null;
+  let bootstrapRequestSeq = 0;
+  let latestAppliedBootstrapSeq = 0;
+  let bootstrapSettingsEpoch = 0;
   const pendingTitleSessions = new Map(); // cascadeId -> expiresAtMs
   let hasMountedOnce = false;
   let hasRenderedOnce = false;
@@ -1425,16 +1429,31 @@ async function mount(ctx) {
       }
       return bootstrapInFlight;
     }
+    const reqSeq = ++bootstrapRequestSeq;
+    const reqEpoch = bootstrapSettingsEpoch;
+    const reqIncludeCliSessions = settings.includeCliSessions;
+    const reqIncludeCliTrustedProjects = settings.includeCliTrustedProjects;
+    const isStaleResponse = () => (
+      disposed
+      || reqEpoch !== bootstrapSettingsEpoch
+      || reqSeq < latestAppliedBootstrapSeq
+      || reqIncludeCliSessions !== settings.includeCliSessions
+      || reqIncludeCliTrustedProjects !== settings.includeCliTrustedProjects
+    );
     const task = (async () => {
       try {
         const res = await ctx.bridge.post('/bootstrap', {
           includeArchived: showArchived,
-          includeCliSessions: settings.includeCliSessions,
+          includeCliSessions: reqIncludeCliSessions,
+          includeCliTrustedProjects: reqIncludeCliTrustedProjects,
           refreshWorktrees: Boolean(opts.refreshWorktrees),
           ...(opts.skipWorktrees && !opts.refreshWorktrees ? { skipWorktrees: true } : {}),
           ...(opts.orgOnly ? { orgOnly: true } : {}),
           ...(opts.hostWindowWorkspace ? { hostWindowWorkspace: opts.hostWindowWorkspace } : {})
         });
+        if (isStaleResponse()) {
+          return null;
+        }
         lastBootstrapAt = Date.now();
         if (!res || res.ok === false) {
           setHealth('degraded', 'BRIDGE_UNAVAILABLE');
@@ -1445,9 +1464,13 @@ async function mount(ctx) {
           setHealth('ok', null);
           applyVisibilityMode();
         }
+        latestAppliedBootstrapSeq = reqSeq;
         applyBootstrapPayload(res);
         return res;
       } catch {
+        if (isStaleResponse()) {
+          return null;
+        }
         setHealth('degraded', 'BRIDGE_UNAVAILABLE');
         applyVisibilityMode();
         return null;
@@ -9106,6 +9129,7 @@ async function mount(ctx) {
       if (isPlainObject(nextVals)) {
         let autoExpandChanged = false;
         let includeCliChanged = false;
+        let includeCliTrustedProjectsChanged = false;
         if (nextVals.viewMode === 'enhanced' || nextVals.viewMode === 'native') {
           settings.viewMode = nextVals.viewMode;
         }
@@ -9124,6 +9148,10 @@ async function mount(ctx) {
           includeCliChanged = settings.includeCliSessions !== nextVals.includeCliSessions;
           settings.includeCliSessions = nextVals.includeCliSessions;
         }
+        if (typeof nextVals.includeCliTrustedProjects === 'boolean') {
+          includeCliTrustedProjectsChanged = settings.includeCliTrustedProjects !== nextVals.includeCliTrustedProjects;
+          settings.includeCliTrustedProjects = nextVals.includeCliTrustedProjects;
+        }
         if (typeof nextVals.fontSize === 'number') {
           settings.fontSize = normalizeFontSize(nextVals.fontSize);
           syncFontSize();
@@ -9139,7 +9167,8 @@ async function mount(ctx) {
           setHealth(healthStatus, healthReason);
         }
         render();
-        if (includeCliChanged) {
+        if (includeCliChanged || includeCliTrustedProjectsChanged) {
+          bootstrapSettingsEpoch += 1;
           void refreshBootstrap({ force: true, skipWorktrees: false });
         }
       }

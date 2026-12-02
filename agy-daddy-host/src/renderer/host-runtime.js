@@ -756,6 +756,7 @@
       rendererErrors: new Map(),       // pluginId -> { message, at }
       metrics: new Map(),              // pluginId -> { mountMs, observerMs, timersCount, crashes }
       isolatedPlugins: new Set(),      // isolated-world pluginIds observed via xworld
+      isolatedAnchorPlugins: new Set(), // isolated-world pluginIds subscribed via ctx.anchors.observe
       safeModeViewOpen: false,
       settingsInjectionAttemptFailed: false,
       safeModePillPos: null,           // null | { left, top }
@@ -6464,11 +6465,59 @@
     let observerPendingAnchorCheck = false;
     let sharedDomMutationSeq = 0;
     const OBSERVER_BURST_THROTTLE_MS = 150;
+    const MAX_SHARED_MUTATION_ROOTS = 16;
+    const observerPendingRoots = new Map();
+
+    function hasIsolatedDomSubscribers() {
+      if (state.isolatedAnchorPlugins.size > 0) return true;
+      const domMutSet = state.events.get('host:dom-mutated@1');
+      if (!domMutSet || domMutSet.size === 0) return false;
+      for (const item of domMutSet) {
+        if (item && item.isIsolated) return true;
+      }
+      return false;
+    }
 
     function hasSharedMutationSubscribers() {
       return state.anchorSubs.size > 0
-        || state.isolatedPlugins.size > 0
+        || state.isolatedAnchorPlugins.size > 0
         || (state.events.get('host:dom-mutated@1')?.size || 0) > 0;
+    }
+
+    function describeSharedMutationRoot(target, kind) {
+      let el = target;
+      if (el && el.nodeType === 3) {
+        el = el.parentElement || el.parentNode || null;
+      }
+      if (!el || (el.nodeType !== undefined && el.nodeType !== 1)) {
+        return { kind, selector: 'html', tag: 'html' };
+      }
+      const tag = String(el.tagName || el.nodeName || 'div').toLowerCase();
+      const id = el.id ? String(el.id).trim() : '';
+      const testId = typeof el.getAttribute === 'function' ? String(el.getAttribute('data-testid') || '').trim() : '';
+      const role = typeof el.getAttribute === 'function' ? String(el.getAttribute('role') || '').trim() : '';
+      let selector = tag;
+      if (id) {
+        selector = `#${id}`;
+      } else if (testId) {
+        selector = `${tag}[data-testid="${testId}"]`;
+      } else if (role) {
+        selector = `${tag}[role="${role}"]`;
+      }
+      const entry = { kind, selector, tag };
+      if (id) entry.id = id;
+      if (testId) entry.testId = testId;
+      if (role) entry.role = role;
+      return entry;
+    }
+
+    function recordPendingMutationRoot(target, kind) {
+      if (observerPendingRoots.size >= MAX_SHARED_MUTATION_ROOTS) return;
+      const entry = describeSharedMutationRoot(target, kind);
+      const key = `${entry.kind}:${entry.selector}`;
+      if (!observerPendingRoots.has(key)) {
+        observerPendingRoots.set(key, entry);
+      }
     }
 
     function classifySharedMutationTarget(target) {
@@ -6502,6 +6551,8 @@
       const runStructural = observerPendingStructural;
       const runChat = observerPendingChat;
       const runAnchors = observerPendingAnchorCheck || runStructural;
+      const roots = Array.from(observerPendingRoots.values());
+      observerPendingRoots.clear();
       observerPendingStructural = false;
       observerPendingChat = false;
       observerPendingAnchorCheck = false;
@@ -6530,10 +6581,11 @@
         const sigPayload = {
           structural: runStructural,
           chat: runChat,
+          roots,
           seq: ++sharedDomMutationSeq,
           ts: lastObserverFlushAt
         };
-        if (state.isolatedPlugins.size > 0) {
+        if (hasIsolatedDomSubscribers()) {
           dispatchToIsolated({ event: 'dom.mutated', ...sigPayload });
         }
         const domMutSet = state.events.get('host:dom-mutated@1');
@@ -6558,22 +6610,27 @@
         if (!Array.isArray(records) || records.length === 0) {
           observerPendingStructural = true;
           observerPendingAnchorCheck = true;
+          recordPendingMutationRoot(doc?.documentElement || null, 'structural');
         } else {
           for (const rec of records) {
             if (!rec || !rec.target) {
               observerPendingStructural = true;
               observerPendingAnchorCheck = true;
+              recordPendingMutationRoot(doc?.documentElement || null, 'structural');
               break;
             }
             const kind = classifySharedMutationTarget(rec.target);
             if (kind === 'structural') {
               observerPendingStructural = true;
               observerPendingAnchorCheck = true;
-              break;
+              recordPendingMutationRoot(rec.target, 'structural');
+              if (observerPendingRoots.size >= MAX_SHARED_MUTATION_ROOTS) break;
+              continue;
             }
             if (kind === 'chat') {
               observerPendingChat = true;
-              if (state.anchorSubs.size > 0 || state.isolatedPlugins.size > 0) {
+              recordPendingMutationRoot(rec.target, 'chat');
+              if (state.anchorSubs.size > 0 || state.isolatedAnchorPlugins.size > 0) {
                 observerPendingAnchorCheck = true;
               }
             }
@@ -17751,6 +17808,13 @@
               tab: rawTab,
               pluginId: hasExplicitTarget ? (targetPid || null) : (targetPid || undefined)
             });
+          } else if (action === 'dom.subscribe') {
+            if (detail.pluginId) state.isolatedAnchorPlugins.add(String(detail.pluginId));
+            ensureSharedObserver();
+            val = { ok: true };
+          } else if (action === 'dom.unsubscribe') {
+            if (detail.pluginId) state.isolatedAnchorPlugins.delete(String(detail.pluginId));
+            val = { ok: true };
           } else if (action === 'events.emit') {
             val = { delivered: emitEventImpl(detail.topic, detail.payload) };
           } else if (action === 'events.subscribe') {
@@ -17850,7 +17914,10 @@
           } else if (action === 'commands.execute') {
             val = await executeCommand(pid, detail.commandId, detail.args || []);
           } else if (action === 'plugin.dispose') {
-            if (detail.pluginId) state.isolatedPlugins.delete(String(detail.pluginId));
+            if (detail.pluginId) {
+              state.isolatedPlugins.delete(String(detail.pluginId));
+              state.isolatedAnchorPlugins.delete(String(detail.pluginId));
+            }
             await disposePlugin(detail.pluginId);
             val = { ok: true };
           } else {
@@ -18785,6 +18852,7 @@
       const inst = state.pluginInstances.get(pluginId);
       state.pluginInstances.delete(pluginId);
       state.isolatedPlugins.delete(pluginId);
+      state.isolatedAnchorPlugins.delete(pluginId);
       state.topbarSuppressedPlugins.delete(pluginId);
       if (inst && typeof inst.pluginObj?.dispose === 'function') {
         try { await inst.pluginObj.dispose(); } catch {}
@@ -19251,6 +19319,7 @@
         hostRetryTimers.clear();
         state.rendererErrors.clear();
         state.isolatedPlugins.clear();
+        state.isolatedAnchorPlugins.clear();
         teardownNativeSettingsMount();
         for (const id of Array.from(state.pluginInstances.keys())) {
           await disposePlugin(id);

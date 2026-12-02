@@ -2995,3 +2995,88 @@ test('P2 composer: continuous DOM mutations debounce to 1 redraw, connected widg
     globalThis.MutationObserver = origMO;
   }
 });
+
+test('P2 composer: host shared mode refreshes ghost suggestion on new assistant reply without context plugin, while skipping active streaming', async () => {
+  const { createMockDocument, createMockElement } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
+  const { mount: mountComposer, dispose: disposeComposer } = require('../src/renderer');
+
+  const doc = createMockDocument();
+  const root = doc.querySelector('.surface-composer');
+  const domListeners = new Set();
+  let assistantBusy = false;
+
+  const origQuerySelectorAll = doc.querySelectorAll.bind(doc);
+  let scanCount = 0;
+  doc.querySelectorAll = (sel) => {
+    if (sel === '[data-testid="agent-response"]') {
+      scanCount += 1;
+    }
+    return origQuerySelectorAll(sel);
+  };
+
+  const ctx = {
+    pluginId: 'agy-daddy.composer',
+    hostVersion: '2.0.0',
+    hostDom: {
+      getSessionId: () => 'sess-ghost',
+      isAssistantBusy: () => assistantBusy,
+      sendText: () => true
+    },
+    anchors: {
+      query: (name) => {
+        if (name === 'composer.root') return root;
+        if (name === 'composer.editor') return doc.querySelector('[contenteditable="true"]');
+        if (name === 'composer.sendButton') return doc.querySelector('[data-testid="input-send-button"]');
+        return null;
+      },
+      queryAll: () => [],
+      observe: () => () => {}
+    },
+    styles: { inject: () => () => {} },
+    services: { provide: () => () => {} },
+    state: { subscribe: () => () => {} },
+    events: {
+      on: (topic, fn) => {
+        if (topic === 'host:dom-mutated@1') domListeners.add(fn);
+        return () => domListeners.delete(fn);
+      }
+    },
+    settings: {
+      get: () => ({ showQuickBar: true, ghostSuggest: true, showPromptOptimizer: true }),
+      onChange: () => () => {}
+    },
+    bridge: { post: async () => ({}) }
+  };
+
+  try {
+    await mountComposer(ctx);
+    const ghostTextEl = doc.querySelector('#agy-next-step-ghost .agy-ns-text');
+    assert.ok(ghostTextEl, 'Ghost pill text element must exist');
+    const initialText = ghostTextEl.textContent;
+
+    // 1) Active streaming while composer widgets remain connected: 0 redraws and 0 extra scans
+    assistantBusy = true;
+    const agentResp = createMockElement('div', doc);
+    agentResp.setAttribute('data-testid', 'agent-response');
+    agentResp.textContent = '请确认是否按推荐方案执行';
+    doc.body.appendChild(agentResp);
+
+    const baselineScans = scanCount;
+    for (const fn of domListeners) {
+      fn({ structural: false, chat: true, roots: [{ kind: 'chat', selector: 'div[data-testid="agent-response"]', tag: 'div' }] });
+    }
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(scanCount, baselineScans, 'Active streaming must skip composer redraws and scans');
+    assert.equal(ghostTextEl.textContent, initialText, 'Ghost text must not churn mid-stream');
+
+    // 2) Streaming completes and host:dom-mutated@1 fires: ghost suggestion updates to confirmation prompt
+    assistantBusy = false;
+    for (const fn of domListeners) {
+      fn({ structural: false, chat: true, roots: [{ kind: 'chat', selector: 'div[data-testid="agent-response"]', tag: 'div' }] });
+    }
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(ghostTextEl.textContent, '确认，按推荐方案执行', 'Ghost suggestion must refresh once new assistant reply completes without context plugin');
+  } finally {
+    disposeComposer();
+  }
+});

@@ -1656,6 +1656,7 @@ async function mount(ctx, options = {}) {
   });
 
   const stopDialogObserver = ctx.anchors.observe('settings.dialog', () => {
+    syncDialogAttrObservers();
     syncDockDialogLayering();
   });
 
@@ -1666,11 +1667,49 @@ async function mount(ctx, options = {}) {
   const useHostSharedDom = Boolean(ctx?.hostVersion && typeof ctx?.events?.on === 'function');
   let overlayDomObserver = null;
   let stopOverlayDomSub = null;
+  const dialogAttrObservers = new Map();
   const MO = win?.MutationObserver || globalThis.MutationObserver;
+
+  function syncDialogAttrObservers() {
+    if (!useHostSharedDom || typeof MO !== 'function' || typeof doc?.querySelectorAll !== 'function') return;
+    let activeDialogs = [];
+    try {
+      activeDialogs = Array.from(doc.querySelectorAll(OVERLAY_DIALOG_SELECTORS) || []);
+    } catch {
+      activeDialogs = [];
+    }
+    const activeSet = new Set(activeDialogs);
+    for (const [el, obs] of Array.from(dialogAttrObservers.entries())) {
+      if (!activeSet.has(el) || el.isConnected === false) {
+        try { obs.disconnect(); } catch {}
+        dialogAttrObservers.delete(el);
+      }
+    }
+    for (const el of activeDialogs) {
+      if (!el || dialogAttrObservers.has(el)) continue;
+      try {
+        const obs = new MO(() => {
+          syncDockDialogLayering();
+        });
+        obs.observe(el, {
+          attributes: true,
+          subtree: false,
+          childList: false,
+          attributeFilter: ['hidden', 'aria-hidden', 'open', 'style', 'class']
+        });
+        dialogAttrObservers.set(el, obs);
+      } catch {}
+    }
+  }
+
   if (useHostSharedDom) {
     stopOverlayDomSub = ctx.events.on('host:dom-mutated@1', (info) => {
-      if (info?.structural) syncDockDialogLayering();
+      if (info?.structural) {
+        syncDialogAttrObservers();
+        syncDockDialogLayering();
+      }
     });
+    syncDialogAttrObservers();
     if (typeof MO === 'function' && doc?.body) {
       try {
         overlayDomObserver = new MO(() => {
@@ -1990,6 +2029,10 @@ async function mount(ctx, options = {}) {
         try { overlayDomObserver.disconnect(); } catch {}
         overlayDomObserver = null;
       }
+      for (const obs of dialogAttrObservers.values()) {
+        try { obs.disconnect(); } catch {}
+      }
+      dialogAttrObservers.clear();
     },
     stopSearchCloseSub,
     stopNavCmdSub,

@@ -138,6 +138,8 @@ async function mount(ctx, options = {}) {
   let promptOptLoading = false;
   let isProgrammaticFill = false;
   let lastRenderSig = '';
+  let lastRenderedSignalKey = '';
+  let lastObservedBusy = Boolean(ctx.hostDom?.isAssistantBusy?.());
   let mountedRootEl = null;
   let mutDebounceTimer = null;
   const DOM_HEAL_DEBOUNCE_MS = 120;
@@ -2026,6 +2028,7 @@ async function mount(ctx, options = {}) {
     }
 
     const signals = readContextSignals();
+    lastRenderedSignalKey = buildComposerSignalKey(signals);
     const effectiveContextSnap = resolveEffectiveContextSnap(signals);
 
     const nextCandidates = getGhostSuggestions(signals.lastAssistantText, {
@@ -2402,14 +2405,65 @@ async function mount(ctx, options = {}) {
     return true;
   }
 
-  function handleDomMutationHeal(records) {
+  function buildComposerSignalKey(signals) {
+    if (!signals) return '';
+    return `${signals.sessionId || ''}\0${signals.isNewChat ? 1 : 0}\0${signals.isAssistantBusy ? 1 : 0}\0${String(signals.lastAssistantText || '').slice(-160)}`;
+  }
+
+  function isChatTurnNodeOrContains(node) {
+    if (!node || typeof node !== 'object') return false;
+    if (typeof node.getAttribute === 'function') {
+      const tid = node.getAttribute('data-testid');
+      if (tid === 'agent-response' || tid === 'user-message') return true;
+    }
+    if (typeof node.querySelector === 'function') {
+      try {
+        if (node.querySelector('[data-testid="agent-response"], [data-testid="user-message"]')) return true;
+      } catch {}
+    }
+    return false;
+  }
+
+  function doesRecordTouchChatTurn(rec) {
+    if (!rec) return false;
+    let cur = rec.target?.nodeType === 3 ? (rec.target.parentElement || rec.target.parentNode || null) : rec.target;
+    while (cur) {
+      if (typeof cur.getAttribute === 'function') {
+        const tid = cur.getAttribute('data-testid');
+        if (tid === 'agent-response' || tid === 'user-message') return true;
+      }
+      cur = cur.parentElement || cur.parentNode || null;
+    }
+    for (const n of rec.addedNodes || []) {
+      if (isChatTurnNodeOrContains(n)) return true;
+    }
+    for (const n of rec.removedNodes || []) {
+      if (isChatTurnNodeOrContains(n)) return true;
+    }
+    return false;
+  }
+
+  function shouldRefreshConnectedComposer(records, info) {
+    const busyNow = Boolean(ctx.hostDom?.isAssistantBusy?.());
+    const busyFinished = lastObservedBusy && !busyNow;
+    lastObservedBusy = busyNow;
+    if (busyNow) return false;
+    const curSessionId = ctx.hostDom?.getSessionId?.() || '';
+    if (curSessionId !== lastSessionId) return true;
+    if (busyFinished) return true;
+    if (info && typeof info === 'object') {
+      return Boolean(info.chat || info.structural);
+    }
+    if (Array.isArray(records) && records.length > 0) {
+      return records.some((rec) => doesRecordTouchChatTurn(rec));
+    }
+    return false;
+  }
+
+  function handleDomMutationHeal(records, info = null) {
     if (isDisposed) return;
     if (pendingSentSubmission) {
       flushPendingSentSubmission();
-    }
-    const currentRoot = resolveComposerRoot();
-    if (areComposerWidgetsConnected(currentRoot)) {
-      return;
     }
     if (Array.isArray(records) && records.length > 0) {
       const allSelfMutations = records.every((rec) => {
@@ -2419,21 +2473,33 @@ async function mount(ctx, options = {}) {
       });
       if (allSelfMutations) return;
     }
+    const currentRoot = resolveComposerRoot();
+    if (areComposerWidgetsConnected(currentRoot) && !shouldRefreshConnectedComposer(records, info)) {
+      return;
+    }
     if (mutDebounceTimer) {
       clearTimeout(mutDebounceTimer);
     }
     mutDebounceTimer = setTimeout(() => {
       mutDebounceTimer = null;
       if (isDisposed) return;
-      renderQuickBar(resolveComposerRoot());
+      const rootNow = resolveComposerRoot();
+      if (areComposerWidgetsConnected(rootNow)) {
+        if (Boolean(ctx.hostDom?.isAssistantBusy?.())) return;
+        const nextSignals = readContextSignals();
+        if (buildComposerSignalKey(nextSignals) === lastRenderedSignalKey) {
+          return;
+        }
+      }
+      renderQuickBar(rootNow);
     }, DOM_HEAL_DEBOUNCE_MS);
   }
 
   let domHealObserver = null;
   let stopDomMutatedSub = null;
   if (ctx?.hostVersion && typeof ctx?.events?.on === 'function') {
-    stopDomMutatedSub = ctx.events.on('host:dom-mutated@1', () => {
-      handleDomMutationHeal(null);
+    stopDomMutatedSub = ctx.events.on('host:dom-mutated@1', (info) => {
+      handleDomMutationHeal(null, info);
     });
   } else if (typeof globalThis.MutationObserver === 'function' && doc?.body) {
     try {

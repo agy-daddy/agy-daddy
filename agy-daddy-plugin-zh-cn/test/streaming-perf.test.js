@@ -313,3 +313,170 @@ test('P3 zh-cn: RAF frame node budget caps nodes per frame and does not observe 
     else globalThis.cancelAnimationFrame = origCancelRaf;
   }
 });
+
+test('P3 zh-cn: localized thinking-trigger observer translates in-place Text node updates without whole-page characterData', async () => {
+  const doc = createMockDocument([]);
+  const observers = [];
+  const origMO = globalThis.MutationObserver;
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancelRaf = globalThis.cancelAnimationFrame;
+
+  class SpyMO {
+    constructor(cb) {
+      this.cb = cb;
+      this.connected = false;
+      this.observed = [];
+      observers.push(this);
+    }
+    observe(target, opts) {
+      this.connected = true;
+      this.observed.push({ target, opts });
+    }
+    disconnect() { this.connected = false; }
+    takeRecords() { return []; }
+    emit(records) { if (this.connected) this.cb(records); }
+  }
+
+  const rafQueue = [];
+  globalThis.MutationObserver = SpyMO;
+  globalThis.requestAnimationFrame = (fn) => {
+    rafQueue.push(fn);
+    return rafQueue.length;
+  };
+  globalThis.cancelAnimationFrame = () => {};
+
+  try {
+    const agentResp = createMockElement('div', doc);
+    agentResp.setAttribute('data-testid', 'agent-response');
+    agentResp.isConnected = true;
+    const thinkingBtn = createMockElement('button', doc);
+    thinkingBtn.setAttribute('data-testid', 'thinking-collapsible-trigger');
+    thinkingBtn.isConnected = true;
+    const textNode = {
+      nodeType: 3,
+      nodeValue: 'Thought for 3s',
+      parentElement: thinkingBtn,
+      parentNode: thinkingBtn,
+      isConnected: true
+    };
+    thinkingBtn.children = [];
+    thinkingBtn.childNodes = [textNode];
+    agentResp.appendChild(thinkingBtn);
+    doc.body.appendChild(agentResp);
+
+    const ctx = createMinimalCtx(doc, { lang: 'zh', thinkingTranslationMode: 'off' });
+    await mount(ctx);
+    assert.equal(textNode.nodeValue, '已思考 3 秒', 'Initial thinking trigger text must translate on mount');
+
+    const rootObs = observers.find((o) => o.observed.some((r) => r.target === doc.documentElement || r.target === doc.body));
+    const triggerObs = observers.find((o) => o.observed.some((r) => r.target === thinkingBtn));
+    assert.ok(rootObs, 'Root observer must exist');
+    assert.equal(rootObs.observed[0].opts.characterData, undefined, 'Root observer must keep characterData disabled');
+    assert.ok(triggerObs, 'Thinking trigger must get a localized characterData observer');
+    assert.equal(triggerObs.observed[0].opts.characterData, true);
+
+    // Mutate the existing Text node in place (no childList change)
+    textNode.nodeValue = 'Thought for 4s';
+    triggerObs.emit([{ type: 'characterData', target: textNode }]);
+    assert.equal(rafQueue.length, 1, 'In-place Text update on thinking trigger must schedule flush');
+    rafQueue.shift()();
+    assert.equal(textNode.nodeValue, '已思考 4 秒', 'Existing thinking trigger Text node updated in place must translate to 已思考 4 秒');
+  } finally {
+    dispose();
+    globalThis.MutationObserver = origMO;
+    if (origRaf === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = origRaf;
+    if (origCancelRaf === undefined) delete globalThis.cancelAnimationFrame;
+    else globalThis.cancelAnimationFrame = origCancelRaf;
+  }
+});
+
+test('P3 zh-cn: single nested subtree with 20 <pre> protected nodes respects frameNodeBudget=5 before reaching trailing UI spans', async () => {
+  const doc = createMockDocument([]);
+  const observers = [];
+  const origMO = globalThis.MutationObserver;
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancelRaf = globalThis.cancelAnimationFrame;
+
+  class SpyMO {
+    constructor(cb) {
+      this.cb = cb;
+      this.connected = false;
+      this.observed = [];
+      observers.push(this);
+    }
+    observe(target, opts) {
+      this.connected = true;
+      this.observed.push({ target, opts });
+    }
+    disconnect() { this.connected = false; }
+    takeRecords() { return []; }
+    emit(records) { if (this.connected) this.cb(records); }
+  }
+
+  const rafQueue = [];
+  globalThis.MutationObserver = SpyMO;
+  globalThis.requestAnimationFrame = (fn) => {
+    rafQueue.push(fn);
+    return rafQueue.length;
+  };
+  globalThis.cancelAnimationFrame = () => {};
+
+  try {
+    const ctx = createMinimalCtx(doc, { lang: 'zh', thinkingTranslationMode: 'off' });
+    await mount(ctx, { frameNodeBudget: 5 });
+
+    const rootObs = observers.find((o) => o.observed.some((r) => r.target === doc.documentElement || r.target === doc.body));
+    assert.ok(rootObs);
+
+    // Single nested container with 20 <pre> protected nodes followed by 6 translatable <span> UI nodes
+    const container = createMockElement('div', doc);
+    container.isConnected = true;
+    for (let i = 0; i < 20; i++) {
+      const pre = createMockElement('pre', doc);
+      pre.isConnected = true;
+      pre.textContent = `Settings ${i}`;
+      container.appendChild(pre);
+    }
+    const uiSpans = [];
+    for (let i = 0; i < 6; i++) {
+      const sp = createMockElement('span', doc);
+      sp.isConnected = true;
+      sp.textContent = 'Settings';
+      container.appendChild(sp);
+      uiSpans.push(sp);
+    }
+    doc.body.appendChild(container);
+
+    rootObs.emit([{ type: 'childList', target: doc.body, addedNodes: [container] }]);
+    assert.equal(rafQueue.length, 1);
+
+    // Frame 1: budget=5 is consumed by container + first 4 <pre> nodes; NONE of the 6 trailing <span> nodes may translate in Frame 1!
+    rafQueue.shift()();
+    assert.equal(
+      uiSpans.filter((s) => s.textContent === '设置').length,
+      0,
+      'Frame 1 must stop once 5 nodes (including skipped <pre> nodes) are inspected'
+    );
+    assert.equal(rafQueue.length, 1, 'Remaining deferred children must schedule follow-up RAF frames');
+
+    // Drain remaining frames (20 <pre> + 6 <span> across budget=5 should take <= 8 frames)
+    let ticks = 0;
+    while (rafQueue.length > 0 && ticks < 20) {
+      rafQueue.shift()();
+      ticks++;
+    }
+    assert.equal(
+      uiSpans.filter((s) => s.textContent === '设置').length,
+      6,
+      'All 6 trailing UI spans must finish translating in subsequent RAF frames'
+    );
+  } finally {
+    dispose();
+    globalThis.MutationObserver = origMO;
+    if (origRaf === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = origRaf;
+    if (origCancelRaf === undefined) delete globalThis.cancelAnimationFrame;
+    else globalThis.cancelAnimationFrame = origCancelRaf;
+  }
+});

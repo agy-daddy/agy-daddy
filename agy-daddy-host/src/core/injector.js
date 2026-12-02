@@ -283,6 +283,7 @@ function queryAnchorAll(anchorName) {
 
 var anchorSubs = new Set();
 var sharedAnchorObserver = null;
+var hostDomSubscribed = false;
 var anchorFlushRafPending = false;
 var anchorFlushThrottleTimer = null;
 var lastAnchorFlushAt = 0;
@@ -338,7 +339,14 @@ function scheduleAnchorFlush() {
 }
 
 function ensureSharedAnchorObserver() {
-  if (useHostSharedObserver) return;
+  if (useHostSharedObserver) {
+    if (!hostDomSubscribed && !disposed) {
+      hostDomSubscribed = true;
+      var op = sendToMain({ action: 'dom.subscribe', source: 'anchors' }).catch(function(){});
+      pendingSyncOps.push(op);
+    }
+    return;
+  }
   if (sharedAnchorObserver || typeof MutationObserver !== 'function' || !doc || !doc.documentElement) return;
   sharedAnchorObserver = new MutationObserver(function() {
     scheduleAnchorFlush();
@@ -348,6 +356,12 @@ function ensureSharedAnchorObserver() {
 }
 
 function teardownSharedAnchorObserver() {
+  if (useHostSharedObserver && hostDomSubscribed) {
+    hostDomSubscribed = false;
+    if (!disposed) {
+      void sendToMain({ action: 'dom.unsubscribe', source: 'anchors' }).catch(function(){});
+    }
+  }
   if (anchorFlushThrottleTimer !== null) {
     clearTimeout(anchorFlushThrottleTimer.id);
     localTimers.delete(anchorFlushThrottleTimer);
@@ -614,6 +628,7 @@ function onChannelMessage(ev) {
       var domMutPayload = {
         structural: Boolean(detail.structural),
         chat: Boolean(detail.chat),
+        roots: Array.isArray(detail.roots) ? detail.roots : [],
         seq: detail.seq,
         ts: detail.ts
       };

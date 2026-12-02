@@ -1615,3 +1615,112 @@ test('左侧会话导轨章节刻度、悬停大纲、关键提问筛选与 Alt+
     await harness.cleanup();
   }
 });
+
+test('P1 chat-nav: 宿主共享观察模式下对已有 alertdialog 保持局部属性观察，仅移除 aria-hidden 时立即让位', async () => {
+  const doc = createMockDocument([]);
+  const vp = createMockElement('div', doc);
+  vp.setAttribute('data-testid', 'autoscroll-viewport');
+  vp.getBoundingClientRect = () => ({ top: 40, bottom: 840, left: 260, right: 1000, width: 740, height: 800 });
+  const msg = createMockElement('div', doc);
+  msg.setAttribute('data-testid', 'user-message');
+  msg.textContent = '第一轮问题';
+  vp.appendChild(msg);
+  doc.body.appendChild(vp);
+
+  const alertDialog = createMockElement('div', doc);
+  alertDialog.setAttribute('role', 'alertdialog');
+  alertDialog.setAttribute('aria-hidden', 'true');
+  alertDialog.isConnected = true;
+  doc.body.appendChild(alertDialog);
+
+  const moRecords = [];
+  class SpyMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.target = null;
+      this.opts = null;
+      this.disconnected = false;
+      moRecords.push(this);
+    }
+    observe(target, opts) {
+      this.target = target;
+      this.opts = opts;
+    }
+    disconnect() {
+      this.disconnected = true;
+    }
+    trigger(records = []) {
+      if (!this.disconnected) this.cb(records);
+    }
+  }
+
+  const listeners = new Map();
+  const ctx = {
+    hostVersion: '2.0.0',
+    anchors: {
+      query: (n) => (n === 'chat.scrollViewport' ? vp : null),
+      queryAll: () => [],
+      observe: () => () => {}
+    },
+    events: {
+      emit: () => {},
+      on: (ev, fn) => {
+        if (!listeners.has(ev)) listeners.set(ev, new Set());
+        listeners.get(ev).add(fn);
+        return () => listeners.get(ev)?.delete(fn);
+      }
+    },
+    services: { provide: () => () => {} },
+    surfaces: { provide: () => () => {} },
+    styles: { inject: () => () => {} },
+    settings: {
+      get: () => ({ showFloatDock: true, showOutlineRail: false }),
+      onChange: () => () => {}
+    },
+    bridge: { post: async () => ({ ok: true }) }
+  };
+
+  try {
+    await mountChatNav(ctx, {
+      document: doc,
+      window: { innerWidth: 1400, innerHeight: 900, MutationObserver: SpyMutationObserver }
+    });
+    const dock = doc.getElementById('agy-chat-nav-float');
+    assert.ok(dock);
+    assert.equal(dock.getAttribute('data-under-dialog'), 'false');
+
+    const dialogObs = moRecords.find((o) => o.target === alertDialog);
+    assert.ok(dialogObs, 'Host-shared mode must attach a localized attribute observer on existing alertdialog');
+    assert.equal(dialogObs.opts.subtree, false, 'Dialog attribute observer must stay non-subtree');
+    assert.equal(dialogObs.opts.attributes, true);
+
+    // 无 childList 变更，仅移除 aria-hidden 属性
+    alertDialog.removeAttribute('aria-hidden');
+    dialogObs.trigger([{ type: 'attributes', target: alertDialog, attributeName: 'aria-hidden' }]);
+    assert.equal(dock.getAttribute('data-under-dialog'), 'true', 'Removing aria-hidden without childList mutation must set data-under-dialog=true');
+
+    // 重新加回 aria-hidden 应恢复 false
+    alertDialog.setAttribute('aria-hidden', 'true');
+    dialogObs.trigger([{ type: 'attributes', target: alertDialog, attributeName: 'aria-hidden' }]);
+    assert.equal(dock.getAttribute('data-under-dialog'), 'false');
+
+    // 通过 host:dom-mutated@1 新增的弹窗也应自动挂上局部属性观察器
+    const laterDialog = createMockElement('div', doc);
+    laterDialog.setAttribute('role', 'dialog');
+    laterDialog.hidden = true;
+    laterDialog.isConnected = true;
+    doc.body.appendChild(laterDialog);
+    for (const fn of listeners.get('host:dom-mutated@1') || []) {
+      fn({ structural: true, chat: false, roots: [{ kind: 'structural', selector: 'body', tag: 'body' }] });
+    }
+    const laterObs = moRecords.find((o) => o.target === laterDialog);
+    assert.ok(laterObs, 'Structural host:dom-mutated@1 must attach attribute observer to newly added dialogs');
+    laterDialog.hidden = false;
+    laterObs.trigger([{ type: 'attributes', target: laterDialog, attributeName: 'hidden' }]);
+    assert.equal(dock.getAttribute('data-under-dialog'), 'true');
+  } finally {
+    disposeChatNav();
+    assert.ok(moRecords.length >= 2);
+    assert.equal(moRecords.every((o) => o.disconnected), true, 'All localized dialog observers must disconnect on dispose');
+  }
+});

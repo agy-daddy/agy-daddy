@@ -25,6 +25,10 @@ const {
 } = require('./cot-overlay');
 
 const DEFAULT_FRAME_NODE_BUDGET = 450;
+const CHAT_PROSE_SKIP_TAGS = new Set([
+  'P', 'PRE', 'CODE', 'UL', 'OL', 'LI', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TD', 'TH',
+  'BLOCKQUOTE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'A', 'STRONG', 'EM', 'IMG', 'SVG', 'PATH', 'HR', 'BR'
+]);
 
 let disposers = [];
 
@@ -325,6 +329,7 @@ function createDomTranslator(options = {}) {
   const origAttrs = new WeakMap();
   const hiddenBrandEls = new WeakMap();
   const rewrittenEls = new Set();
+  const deferredChatScanNodes = new WeakSet();
   const remoteTitleCache = new Map(); // `${lang}::${cid}::${orig}` -> { translated, blocked }
   const pendingTitleKeys = new Set();
   const emptyCustomRules = new Map();
@@ -430,36 +435,51 @@ function createDomTranslator(options = {}) {
     if (hasEditableAncestor(root)) {
       return { textNodes, leafEls, allEls, visitedNodes, deferredNodes };
     }
-    if (!isThinkingNode(root) && isSkippedChatStreamRoot(root)) {
+    const startChatOnly = deferredChatScanNodes.has(root);
+    if (startChatOnly) deferredChatScanNodes.delete(root);
+    if (!startChatOnly && !isThinkingNode(root) && isSkippedChatStreamRoot(root)) {
       return { textNodes, leafEls, allEls, visitedNodes, deferredNodes };
     }
-    const stack = [root];
+    const stack = [{ node: root, chatOnly: startChatOnly }];
     while (stack.length > 0) {
-      const node = stack.pop();
+      const item = stack.pop();
+      const node = item?.node;
       if (!node) continue;
       if (visitedNodes >= maxNodes) {
+        if (item.chatOnly) deferredChatScanNodes.add(node);
         deferredNodes.push(node);
         while (stack.length > 0) {
           const rest = stack.pop();
-          if (rest) deferredNodes.push(rest);
+          if (rest && rest.node) {
+            if (rest.chatOnly) deferredChatScanNodes.add(rest.node);
+            deferredNodes.push(rest.node);
+          }
         }
         break;
       }
+      visitedNodes++;
       if (isProtectedContainer(node)) continue;
-      if (isChatMessageContainer(node) && !isThinkingNode(node)) {
-        visitedNodes++;
-        if (typeof node.querySelectorAll === 'function') {
-          const thinkingNodes = node.querySelectorAll('[data-testid*="thinking"], [data-testid*="thought"]');
-          for (let i = thinkingNodes.length - 1; i >= 0; i--) {
-            const tn = thinkingNodes[i];
-            if (tn && !(tn.parentElement && isThinkingNode(tn.parentElement))) {
-              stack.push(tn);
-            }
+      if (item.chatOnly) {
+        if (!isThinkingNode(node)) {
+          if (node.nodeType === 3) continue;
+          const chatTag = String(node.tagName || node.nodeName || '').toUpperCase();
+          if (CHAT_PROSE_SKIP_TAGS.has(chatTag) || chatTag === 'INPUT' || chatTag === 'TEXTAREA' || isEditableElement(node)) {
+            continue;
           }
+          const chatChildEls = Array.from(node.children || []);
+          for (let i = chatChildEls.length - 1; i >= 0; i--) {
+            stack.push({ node: chatChildEls[i], chatOnly: true });
+          }
+          continue;
+        }
+      }
+      if (isChatMessageContainer(node) && !isThinkingNode(node)) {
+        const childEls = Array.from(node.children || []);
+        for (let i = childEls.length - 1; i >= 0; i--) {
+          stack.push({ node: childEls[i], chatOnly: true });
         }
         continue;
       }
-      visitedNodes++;
       if (node.nodeType === 3) {
         textNodes.push(node);
         continue;
@@ -473,7 +493,7 @@ function createDomTranslator(options = {}) {
       if (kids.length === 0 && typeof node.textContent === 'string' && node.textContent.trim()) {
         leafEls.push(node);
       } else {
-        for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+        for (let i = kids.length - 1; i >= 0; i--) stack.push({ node: kids[i], chatOnly: false });
       }
     }
     return { textNodes, leafEls, allEls, visitedNodes, deferredNodes };
@@ -940,12 +960,17 @@ async function mount(ctx, options = {}) {
     };
   }
 
+  const thinkingTriggerObservers = new Map();
+
   function runWithMutationGuard(fn) {
     isApplying = true;
     try {
       return fn();
     } finally {
       try { domObserver?.takeRecords?.(); } catch {}
+      for (const obs of thinkingTriggerObservers.values()) {
+        try { obs?.takeRecords?.(); } catch {}
+      }
       isApplying = false;
     }
   }
@@ -1114,7 +1139,60 @@ async function mount(ctx, options = {}) {
     }
   });
 
+  const MutationObserverCtor = typeof MutationObserver === 'function'
+    ? MutationObserver
+    : (docRef?.defaultView && typeof docRef.defaultView.MutationObserver === 'function'
+      ? docRef.defaultView.MutationObserver
+      : null);
+
+  function syncThinkingTriggerObservers() {
+    if (disposed || !MutationObserverCtor || typeof docRef?.querySelectorAll !== 'function') return;
+    let found = [];
+    try {
+      found = Array.from(docRef.querySelectorAll('[data-testid*="thinking"], [data-testid*="thought"]') || []);
+    } catch {
+      found = [];
+    }
+    const foundSet = new Set(found);
+    const outermost = found.filter((el) => {
+      if (!el || el.isConnected === false) return false;
+      let cur = el.parentElement || el.parentNode || null;
+      while (cur) {
+        if (foundSet.has(cur)) return false;
+        cur = cur.parentElement || cur.parentNode || null;
+      }
+      return true;
+    });
+    const activeSet = new Set(outermost);
+    for (const [el, obs] of Array.from(thinkingTriggerObservers.entries())) {
+      if (!activeSet.has(el) || el.isConnected === false) {
+        try { obs.disconnect(); } catch {}
+        thinkingTriggerObservers.delete(el);
+      }
+    }
+    for (const triggerEl of outermost) {
+      if (thinkingTriggerObservers.has(triggerEl)) continue;
+      try {
+        const obs = new MutationObserverCtor(() => {
+          const cotEnabled = cfg.thinkingTranslationMode !== THINKING_TRANSLATION_MODES.OFF;
+          if (disposed || isApplying || (cfg.lang === 'en' && !cotEnabled)) return;
+          enqueueMutationNode(triggerEl);
+          if (pendingNodes.size > 0 && flushTimer === null) {
+            scheduleMutationFlush(false);
+          }
+        });
+        obs.observe(triggerEl, {
+          characterData: true,
+          childList: true,
+          subtree: true
+        });
+        thinkingTriggerObservers.set(triggerEl, obs);
+      } catch {}
+    }
+  }
+
   const stopThinkingAnchor = ctx.anchors.observe('chat.thinkingTrigger', () => {
+    syncThinkingTriggerObservers();
     if (cfg.thinkingTranslationMode !== THINKING_TRANSLATION_MODES.OFF) {
       cotOverlay.scheduleScan(30);
     }
@@ -1126,20 +1204,17 @@ async function mount(ctx, options = {}) {
     }
   });
 
-  const MutationObserverCtor = typeof MutationObserver === 'function'
-    ? MutationObserver
-    : (docRef?.defaultView && typeof docRef.defaultView.MutationObserver === 'function'
-      ? docRef.defaultView.MutationObserver
-      : null);
   const observeRoot = docRef?.documentElement || docRef?.body || null;
   if (MutationObserverCtor && observeRoot) {
     domObserver = new MutationObserverCtor((records) => {
       const cotEnabled = cfg.thinkingTranslationMode !== THINKING_TRANSLATION_MODES.OFF;
       if (disposed || isApplying || (cfg.lang === 'en' && cfg.brandTitle !== BRAND_TITLE_MODES.HIDDEN && !cotEnabled) || !Array.isArray(records)) return;
       let queued = false;
+      let sawChildList = false;
       for (const rec of records) {
         if (!rec) continue;
         if (rec.type === 'childList' && rec.addedNodes) {
+          sawChildList = true;
           for (const node of Array.from(rec.addedNodes)) {
             enqueueMutationNode(node);
             queued = true;
@@ -1148,6 +1223,9 @@ async function mount(ctx, options = {}) {
           enqueueMutationNode(rec.target);
           queued = true;
         }
+      }
+      if (sawChildList) {
+        syncThinkingTriggerObservers();
       }
       if (queued && pendingNodes.size > 0 && flushTimer === null) {
         scheduleMutationFlush(false);
@@ -1166,6 +1244,7 @@ async function mount(ctx, options = {}) {
   }
 
   syncDom();
+  syncThinkingTriggerObservers();
 
   void invokeNodeCommand('zh-cn.get-renderer-state').then((nodeState) => {
     if (disposed || !nodeState || typeof nodeState !== 'object') return;
@@ -1203,6 +1282,10 @@ async function mount(ctx, options = {}) {
         try { domObserver.disconnect(); } catch {}
         domObserver = null;
       }
+      for (const obs of thinkingTriggerObservers.values()) {
+        try { obs.disconnect(); } catch {}
+      }
+      thinkingTriggerObservers.clear();
     },
     () => cotOverlay.dispose(),
     stopSettingsSub,

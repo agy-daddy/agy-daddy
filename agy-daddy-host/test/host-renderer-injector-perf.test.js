@@ -810,7 +810,12 @@ test('P1 shared observer: broadcasts throttled dom.mutated over xworld, creates 
 
   assert.equal(mainDomEvents.length, 1);
   assert.equal(mainDomEvents[0].structural, true);
+  assert.ok(Array.isArray(mainDomEvents[0].roots) && mainDomEvents[0].roots.length >= 1, 'host:dom-mutated@1 must include affected roots');
+  assert.equal(typeof mainDomEvents[0].roots[0].selector, 'string');
+  assert.equal(mainDomEvents[0].roots[0].kind, 'structural');
+  assert.equal(JSON.parse(JSON.stringify(mainDomEvents[0].roots))[0].selector, mainDomEvents[0].roots[0].selector, 'roots must be JSON-serializable');
   assert.equal(isoApi.domEvents.length, 1);
+  assert.ok(Array.isArray(isoApi.domEvents[0].roots) && isoApi.domEvents[0].roots.length >= 1, 'Isolated dom.mutated must preserve serializable roots');
   assert.equal(isoApi.anchors.length, 1);
   assert.equal(isoApi.anchors[0], panelEl);
 
@@ -830,19 +835,187 @@ test('P1 shared observer: broadcasts throttled dom.mutated over xworld, creates 
   assert.equal(mainDomEvents.length, 2);
   assert.equal(isoApi.domEvents.length, 2);
 
-  // Unbind main-world listener & dispose isolated world -> no further callbacks arrive
+  // Unbind listeners BEFORE calling __agyIsolatedDispose() and verify callbacks stop purely from unbind
   stopMainDom();
   isoApi.stopAnchor();
   isoApi.stopDom();
+  fakeNow += 200;
+  const panelEl2 = createMockElement('div', doc);
+  panelEl2.setAttribute('data-testid', 'p1-panel-2');
+  doc.body.appendChild(panelEl2);
+  sharedObs.trigger([{ type: 'childList', target: doc.body }]);
+  while (rafQueue.length > 0) rafQueue.shift()();
+  assert.equal(mainDomEvents.length, 2, 'Unbound main listener must receive no callbacks before dispose');
+  assert.equal(isoApi.domEvents.length, 2, 'stopDom() must stop host:dom-mutated@1 callbacks even before __agyIsolatedDispose()');
+  assert.equal(isoApi.anchors.length, 1, 'stopAnchor() must stop anchor callbacks even before __agyIsolatedDispose()');
+
   await isoSandbox.__agyIsolatedDispose();
 
   fakeNow += 200;
   sharedObs.trigger([{ type: 'childList', target: doc.body }]);
   while (rafQueue.length > 0) rafQueue.shift()();
-  assert.equal(mainDomEvents.length, 2, 'Unbound main listener must receive no callbacks');
-  assert.equal(isoApi.domEvents.length, 2, 'Disposed isolated plugin must receive no dom.mutated callbacks');
-  assert.equal(isoApi.anchors.length, 1, 'Disposed isolated plugin must receive no anchor callbacks');
+  assert.equal(mainDomEvents.length, 2);
+  assert.equal(isoApi.domEvents.length, 2);
+  assert.equal(isoApi.anchors.length, 1);
 
   assert.ok(listeners.size >= 0);
+  await hostApi.dispose();
+});
+
+test('P1 anchor-only isolated plugin: receives updates via shared observer without other host subscriptions and stops after stopAnchor()', async () => {
+  const doc = createControllableDom();
+  attachEventTracker(doc);
+  const fakeTimers = createFakeTimerEnv();
+  let fakeNow = 30000;
+  const rafQueue = [];
+  const observerInstances = [];
+  const isoObserverInstances = [];
+
+  class SpyMO {
+    constructor(cb) {
+      this.cb = cb;
+      this.connected = false;
+      this.observed = [];
+      observerInstances.push(this);
+    }
+    observe(target, opts) {
+      this.connected = true;
+      this.observed.push({ target, opts });
+    }
+    disconnect() { this.connected = false; }
+    trigger(records = []) { if (this.connected) this.cb(records); }
+  }
+  class IsoMO {
+    constructor() { isoObserverInstances.push(this); }
+    observe() {}
+    disconnect() {}
+  }
+
+  const sandbox = {
+    console,
+    setTimeout: fakeTimers.setTimeout,
+    clearTimeout: fakeTimers.clearTimeout,
+    setInterval: fakeTimers.setInterval,
+    clearInterval: fakeTimers.clearInterval,
+    Promise,
+    Date: { now: () => fakeNow },
+    Math,
+    JSON,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    Error,
+    RegExp,
+    Proxy,
+    document: doc,
+    navigator: { language: 'zh-CN' },
+    fetch: async () => ({ ok: true, status: 200, async text() { return '{"ok":true}'; } }),
+    requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
+    cancelAnimationFrame: () => {},
+    CustomEvent: class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
+    MutationObserver: SpyMO,
+    __AGY_DADDY_BOOT_OPTIONS__: {
+      document: doc,
+      bridgePort: 0,
+      hostToken: 'test-token',
+      xworldNonce: 'anchoronly',
+      plugins: []
+    }
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.self = sandbox;
+
+  const bundle = fs.readFileSync(RENDERER_BUNDLE_PATH, 'utf8');
+  vm.runInNewContext(bundle, sandbox, { filename: 'host-renderer.js' });
+  const hostApi = sandbox.__AGYDaddyHost;
+
+  // Boot an isolated plugin that ONLY calls ctx.anchors.observe (no events.on, no topbar, no settings)
+  const isoSource = `
+    module.exports = {
+      mount(ctx) {
+        globalThis.__anchorOnly = {
+          hits: [],
+          stopAnchor: ctx.anchors.observe('onlyTarget', (el) => globalThis.__anchorOnly.hits.push(el))
+        };
+      }
+    };
+  `;
+  const isoScript = buildIsolatedWorldPluginScript('test.anchor-only-iso', isoSource, {
+    xworldChannelName: '__agy_xworld_anchoronly',
+    xworldNonce: 'anchoronly',
+    useHostSharedObserver: true,
+    anchorsRegistry: {
+      anchors: {
+        onlyTarget: { versions: [{ selectors: ['[data-testid="only-target"]'] }] }
+      }
+    }
+  });
+
+  const isoSandbox = {
+    console,
+    setTimeout: fakeTimers.setTimeout,
+    clearTimeout: fakeTimers.clearTimeout,
+    setInterval: fakeTimers.setInterval,
+    clearInterval: fakeTimers.clearInterval,
+    Promise,
+    Date: { now: () => fakeNow },
+    Math,
+    JSON,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    Error,
+    RegExp,
+    Proxy,
+    document: doc,
+    fetch: async () => ({ ok: true, status: 200, async text() { return '{"ok":true}'; } }),
+    requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
+    CustomEvent: sandbox.CustomEvent,
+    MutationObserver: IsoMO
+  };
+  isoSandbox.globalThis = isoSandbox;
+  isoSandbox.window = isoSandbox;
+  await vm.runInNewContext(isoScript, isoSandbox, { filename: 'anchor-only-iso.js' });
+
+  // Wait one microtask turn so handleCrossWorldRequest(dom.subscribe) completes if needed
+  await Promise.resolve();
+  assert.equal(isoObserverInstances.length, 0, 'Anchor-only isolated plugin must create 0 MutationObservers');
+  const sharedObs = observerInstances.find((o) =>
+    o.observed.some((r) => r.opts && r.opts.subtree === true && r.opts.childList === true)
+  );
+  assert.ok(sharedObs, 'Host shared observer must be running for anchor-only isolated plugin');
+
+  const targetEl = createMockElement('div', doc);
+  targetEl.setAttribute('data-testid', 'only-target');
+  doc.body.appendChild(targetEl);
+  sharedObs.trigger([{ type: 'childList', target: doc.body }]);
+  assert.equal(rafQueue.length, 1);
+  rafQueue.shift()();
+
+  assert.equal(isoSandbox.__anchorOnly.hits.length, 1, 'Anchor-only isolated plugin must receive anchor callback on mutation');
+  assert.equal(isoSandbox.__anchorOnly.hits[0], targetEl);
+
+  // Stop anchor subscription BEFORE dispose and verify new target does not fire callback
+  isoSandbox.__anchorOnly.stopAnchor();
+  await Promise.resolve();
+  targetEl.remove();
+  const targetEl2 = createMockElement('div', doc);
+  targetEl2.setAttribute('data-testid', 'only-target');
+  doc.body.appendChild(targetEl2);
+  fakeNow += 200;
+  sharedObs.trigger([{ type: 'childList', target: doc.body }]);
+  while (rafQueue.length > 0) rafQueue.shift()();
+  assert.equal(isoSandbox.__anchorOnly.hits.length, 1, 'Unsubscribed anchor-only plugin must receive no further callbacks');
+
+  await isoSandbox.__agyIsolatedDispose();
   await hostApi.dispose();
 });

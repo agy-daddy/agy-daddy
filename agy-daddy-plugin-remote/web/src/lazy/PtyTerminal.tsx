@@ -2,10 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useI18n } from '../i18n';
 import {
   api,
-  clearSessionConfirmToken,
-  ensureCloudflareWriteAuthorized,
+  ensureCloudflareWriteAuthorization,
   getApiBaseOrigin,
-  getLastL2ConfirmToken,
   getPinSessionToken
 } from '../store/api';
 import type { PermissionLevel, PtySessionInfo } from '../types';
@@ -238,9 +236,15 @@ export default function PtyTerminal({
 
     const mountTerm = async () => {
       try {
-        let confirmTok = getLastL2ConfirmToken();
-        if (needsCfConfirm && !confirmTok) {
-          confirmTok = await ensureCloudflareWriteAuthorized();
+        let confirmTok = '';
+        let confirmId = '';
+        if (needsCfConfirm) {
+          const authRes = await ensureCloudflareWriteAuthorization(undefined, '/ws/pty', {
+            cwd: normRoot,
+            sessionId: activeTabId
+          });
+          confirmTok = authRes.credential;
+          confirmId = authRes.confirmId;
           if (disposed) return;
           if (!confirmTok) {
             setAuthNeeded(true);
@@ -288,6 +292,7 @@ export default function PtyTerminal({
           sessionId: activeTabId
         });
         if (confirmTok) params.set('confirm', confirmTok);
+        if (confirmId) params.set('confirmId', confirmId);
         const pinSession = getPinSessionToken();
         if (pinSession) params.set('pin_session', pinSession);
 
@@ -333,10 +338,8 @@ export default function PtyTerminal({
             setActiveTabByNs((prev) => ({ ...prev, [nsKey]: freshId }));
             return;
           }
-          // If WS failed before opening on Cloudflare with a stale cached confirm token, clear and re-authorize once
           if (!everOpened && needsCfConfirm && confirmTok && !authRetryDoneRef.current) {
             authRetryDoneRef.current = true;
-            clearSessionConfirmToken();
             setReconnectNonce((n) => n + 1);
           }
         };

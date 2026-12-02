@@ -3169,6 +3169,7 @@ async function activate(host) {
       clientsCount: tracked.clients.length,
       deviceSessions: server ? server.listDeviceSessions() : [],
       sessionTtlDays: config.sessionTtlDays || 7,
+      pendingConfirmations: server ? server.listPendingConfirmations() : [],
       tokenPreview: `${config.token.slice(0, 6)}...${config.token.slice(-4)}`,
       pcWeb: {
         available: latestPcWeb.available,
@@ -3184,6 +3185,33 @@ async function activate(host) {
       registeredPanels: Array.from(extraPanels.keys()),
       registeredActions: Array.from(extraActions.keys()),
       updatedAt: Date.now()
+    };
+  }
+
+  function buildMobileStatus() {
+    const st = buildStatus();
+    return {
+      running: st.running,
+      port: st.port,
+      primaryChannel: st.primaryChannel,
+      primaryUrl: st.primaryUrl,
+      permissionLevel: st.permissionLevel,
+      allowRemoteWrite: st.allowRemoteWrite,
+      allowedRoots: Array.isArray(st.allowedRoots) ? [...st.allowedRoots] : [],
+      channels: { ...(st.channels || {}) },
+      tunnelMode: st.tunnelMode,
+      tunnelHostname: st.tunnelHostname,
+      hasTunnelToken: st.hasTunnelToken,
+      tunnelConfigError: st.tunnelConfigError,
+      tunnelState: st.tunnelState ? { ...st.tunnelState } : null,
+      remoteDisplay: st.remoteDisplay ? { ...st.remoteDisplay } : {},
+      enablePushNotifications: st.enablePushNotifications,
+      enableAppBadge: st.enableAppBadge,
+      pinEnabled: st.pinEnabled,
+      devicesCount: st.devicesCount,
+      clientsCount: st.clientsCount,
+      pendingConfirmationsCount: Array.isArray(st.pendingConfirmations) ? st.pendingConfirmations.length : 0,
+      updatedAt: st.updatedAt
     };
   }
 
@@ -3930,7 +3958,7 @@ async function activate(host) {
         };
       });
     },
-    async createSession(body = {}) {
+    async resolveCreateSessionTarget(body = {}) {
       const target = await workspaceOrg.resolveAndValidateSessionTarget(body, {
         getAllowedRoots: getEffectiveAllowedRoots,
         worktreeDiscovery,
@@ -3943,10 +3971,21 @@ async function activate(host) {
       if (!target.ok) {
         return { ok: false, statusCode: target.statusCode, error: target.error };
       }
+      return target;
+    },
+    async createSession(body = {}) {
+      const preResolved = body && typeof body === 'object' && body._resolvedTarget && body._resolvedTarget.ok
+        ? body._resolvedTarget
+        : null;
+      const target = preResolved || await this.resolveCreateSessionTarget(body);
+      if (!target.ok) {
+        return { ok: false, statusCode: target.statusCode, error: target.error };
+      }
       const nextBody = {
         ...(isPlainObject(body) ? body : {}),
         ...(target.workspaceUri ? { workspaceUri: target.workspaceUri } : {})
       };
+      delete nextBody._resolvedTarget;
       const created = await callHarness('createSession', [nextBody]);
       if (created?.ok !== false && created?.cascadeId) {
         if (target.worktreeId || target.workspacePath) {
@@ -4306,8 +4345,7 @@ async function activate(host) {
         };
       }
       if (commandId === 'remote.status') {
-        const st = buildStatus();
-        return { ok: true, commandId, result: st };
+        return { ok: true, commandId, result: buildMobileStatus() };
       }
       if (commandId === 'remote.check-cloudflared') {
         const bin = detectCloudflaredBinary();
@@ -4386,7 +4424,9 @@ async function activate(host) {
       try {
         host.storage.writeJson('device-sessions.json', sessions);
       } catch {}
-    }
+    },
+    onConfirmRequested: () => { publishStatus(); },
+    onConfirmUpdated: () => { publishStatus(); }
   });
 
   if (
@@ -5008,6 +5048,12 @@ async function activate(host) {
     return serviceMethods.getDevices();
   });
   const stopRotateRoute = await host.bridge.registerRoute('/rotate-token', async () => serviceMethods.rotateToken());
+  const stopConfirmDecisionRoute = await host.bridge.registerRoute('/confirm-decision', async (body) => {
+    if (!server) return { ok: false, error: 'SERVER_NOT_RUNNING' };
+    const res = server.decidePendingConfirmation(body?.id, body?.decision);
+    publishStatus();
+    return res;
+  });
   const stopChannelRoute = await host.bridge.registerRoute('/channel', async (body) => await serviceMethods.setChannelConfig(body || {}));
   const stopActionsRoute = await host.bridge.registerRoute('/actions', async () => ({
     ok: true,
@@ -5120,6 +5166,7 @@ async function activate(host) {
     stopSyncPcWebChannelsRoute,
     stopDevicesRoute,
     stopRotateRoute,
+    stopConfirmDecisionRoute,
     stopChannelRoute,
     stopActionsRoute,
     stopRotateCmd,

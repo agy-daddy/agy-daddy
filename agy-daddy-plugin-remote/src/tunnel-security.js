@@ -3,6 +3,8 @@
 const crypto = require('node:crypto');
 
 const DEFAULT_REMOTE_PORT = 18765;
+const CHANNEL_KEYS = Object.freeze(['loopback', 'lan', 'tailscale', 'bonjour', 'cloudflare']);
+const LOOPBACK_ADDRESSES = Object.freeze(['127.0.0.1', '::1', 'localhost']);
 const PERMISSION_LEVELS = Object.freeze(['L0', 'L1', 'L2']);
 const PERMISSION_RANK = Object.freeze({ L0: 0, L1: 1, L2: 2 });
 const DEFAULT_CONFIRM_TTL_MS = 60 * 1000;
@@ -68,6 +70,10 @@ function normalizeChannelConfig(raw) {
   };
 }
 
+function isLoopbackHostname(hostname) {
+  return LOOPBACK_ADDRESSES.includes(String(hostname || '').trim().toLowerCase());
+}
+
 function isTailscaleIp(ip) {
   const clean = String(ip || '').replace(/^::ffff:/, '').toLowerCase();
   if (clean.startsWith('fd7a:115c:a1e0:')) return true;
@@ -86,35 +92,92 @@ function isLanIp(ip) {
   return false;
 }
 
+function extractHeaderHostname(raw) {
+  const first = String(raw || '').split(',')[0].trim();
+  if (!first) return '';
+  try {
+    const parsed = new URL(`http://${first}`);
+    return parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  } catch {
+    return first.split(':')[0].trim().toLowerCase();
+  }
+}
+
+function isTrustedProxyRequest(req, cfg = {}) {
+  const headers = req?.headers || {};
+  const remoteIp = String(req?.socket?.remoteAddress || req?.remoteAddress || '')
+    .replace(/^::ffff:/i, '')
+    .trim()
+    .toLowerCase();
+  const fromLoopback = !remoteIp || isLoopbackHostname(remoteIp);
+  if (!fromLoopback) return { trusted: false, hasProxyHeader: false, prefix: '', channel: 'external' };
+
+  const hasProxyHeader = Object.keys(headers).some((k) => k.toLowerCase().startsWith('x-agy-proxy-'));
+  if (!hasProxyHeader) return { trusted: false, hasProxyHeader: false, prefix: '', channel: 'external' };
+
+  const proxySecret = String(cfg.proxySecret || '');
+  const providedSecret = String(headers['x-agy-proxy-secret'] || '');
+  const proxyChannel = String(headers['x-agy-proxy-channel'] || '').trim().toLowerCase();
+  const trusted = Boolean(proxySecret) && safeTokenEqual(providedSecret, proxySecret) && CHANNEL_KEYS.includes(proxyChannel);
+  const prefix = trusted && headers['x-agy-proxy-prefix'] === '/pc' ? '/pc' : '';
+  return { trusted, hasProxyHeader: true, prefix, channel: trusted ? proxyChannel : 'external' };
+}
+
 function classifyRequestChannel(req, cfg = {}) {
   const headers = req?.headers || {};
-  const hostHeader = String(headers.host || '').split(':')[0].trim().toLowerCase();
-  const forwardedHost = String(headers['x-forwarded-host'] || '').split(',')[0].split(':')[0].trim().toLowerCase();
-  const remoteIp = String(req?.socket?.remoteAddress || req?.remoteAddress || '').replace(/^::ffff:/, '').trim().toLowerCase();
+  const hostHeader = extractHeaderHostname(headers.host);
+  const forwardedHost = extractHeaderHostname(headers['x-forwarded-host']);
+  const remoteIp = String(req?.socket?.remoteAddress || req?.remoteAddress || '')
+    .replace(/^::ffff:/i, '')
+    .trim()
+    .toLowerCase();
 
-  // 1. Cloudflare 隧道流量识别
-  if (headers['cf-ray'] || headers['cf-connecting-ip'] || headers['cf-visitor'] || hostHeader.endsWith('.trycloudflare.com')) {
-    return 'cloudflare';
-  }
-  if (cfg.tunnelHostname) {
-    try {
-      const th = new URL(cfg.tunnelHostname).hostname.toLowerCase();
-      if (th && hostHeader === th) return 'cloudflare';
-    } catch {}
+  const fromLoopback = !remoteIp || isLoopbackHostname(remoteIp);
+  const fromTailscale = isTailscaleIp(remoteIp);
+
+  // 1. Cloudflare 隧道流量识别：仅信任来自本机回环的 cloudflared / 受信任本地代理请求
+  if (fromLoopback) {
+    const proxyCheck = isTrustedProxyRequest(req, cfg);
+    if (proxyCheck.hasProxyHeader) {
+      return proxyCheck.trusted ? proxyCheck.channel : 'external';
+    }
+    if (
+      headers['cf-ray'] ||
+      headers['cf-connecting-ip'] ||
+      headers['cf-visitor'] ||
+      hostHeader.endsWith('.trycloudflare.com')
+    ) {
+      return 'cloudflare';
+    }
+    if (cfg.tunnelHostname) {
+      try {
+        const th = new URL(cfg.tunnelHostname).hostname.toLowerCase();
+        if (th && hostHeader === th) return 'cloudflare';
+      } catch {}
+    }
   }
 
-  // 2. Tailscale 私网流量识别（含 tailscale serve 反向代理头）
+  // 2. Tailscale 私网流量识别（直连 CGNAT/ULA 网段，或本机回环上的 tailscale serve 反向代理）
+  if (fromTailscale) {
+    return 'tailscale';
+  }
   if (
-    hostHeader.endsWith('.ts.net') ||
-    forwardedHost.endsWith('.ts.net') ||
-    Boolean(headers['tailscale-user-login']) ||
-    isTailscaleIp(remoteIp)
+    fromLoopback &&
+    (hostHeader.endsWith('.ts.net') ||
+      forwardedHost.endsWith('.ts.net') ||
+      Boolean(headers['tailscale-user-login']))
   ) {
     return 'tailscale';
   }
 
-  // 3. Bonjour (.local) 域名识别
-  if (hostHeader.endsWith('.local')) {
+  // 3. Bonjour (.local) 域名识别：仅允许回环 / LAN / 链路本地地址
+  if (
+    hostHeader.endsWith('.local') &&
+    (fromLoopback ||
+      isLanIp(remoteIp) ||
+      remoteIp.startsWith('fe80:') ||
+      remoteIp.startsWith('169.254.'))
+  ) {
     return 'bonjour';
   }
 
@@ -124,7 +187,7 @@ function classifyRequestChannel(req, cfg = {}) {
   }
 
   // 5. 本机回环
-  if (!remoteIp || remoteIp === '127.0.0.1' || remoteIp === '::1' || remoteIp === 'localhost') {
+  if (fromLoopback) {
     return 'loopback';
   }
 
@@ -328,6 +391,9 @@ module.exports = {
   normalizeChannelConfig,
   isTailscaleIp,
   isLanIp,
+  isLoopbackHostname,
+  extractHeaderHostname,
+  isTrustedProxyRequest,
   classifyRequestChannel,
   isChannelAllowed,
   extractCloudflareTunnelToken,

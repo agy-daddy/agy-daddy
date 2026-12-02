@@ -163,7 +163,7 @@ test('S3-1 remote org-api: reorder ZONE_PIN_MISMATCH, cross-group move, archive/
     };
 
     try {
-      // Cloudflare L1 write without confirm -> 403 CONFIRMATION_REQUIRED
+      // Cloudflare L1 write without confirm -> 403 CONFIRMATION_REQUIRED (no confirmToken in 403)
       const pinChall = await reqJson(`${base}/api/v1/sessions/pin`, {
         method: 'POST',
         headers: cfAuth,
@@ -171,10 +171,14 @@ test('S3-1 remote org-api: reorder ZONE_PIN_MISMATCH, cross-group move, archive/
       });
       assert.equal(pinChall.status, 403);
       assert.equal(pinChall.json.error, 'CONFIRMATION_REQUIRED');
+      assert.equal(pinChall.json.confirmToken, undefined);
+      assert.equal(pinChall.json.sessionConfirmToken, undefined);
+      const pinPending = srv.listPendingConfirmations().find((c) => c.id === pinChall.json.confirmId);
+      assert.match(pinPending?.code || '', /^\d{6}$/);
 
       const pinOk = await reqJson(`${base}/api/v1/sessions/pin`, {
         method: 'POST',
-        headers: { ...cfAuth, 'X-Agy-Confirm': pinChall.json.confirmToken },
+        headers: { ...cfAuth, 'X-Agy-Confirm': pinPending.code },
         body: { type: 'session', id: 's-1', pinned: true }
       });
       assert.equal(pinOk.status, 200);
@@ -191,10 +195,13 @@ test('S3-1 remote org-api: reorder ZONE_PIN_MISMATCH, cross-group move, archive/
       const delChall = await reqJson(`${base}/api/v1/sessions/s-1`, { method: 'DELETE', headers: cfAuth });
       assert.equal(delChall.status, 403);
       assert.equal(delChall.json.error, 'CONFIRMATION_REQUIRED');
+      assert.equal(delChall.json.confirmToken, undefined);
+      const delPending = srv.listPendingConfirmations().find((c) => c.id === delChall.json.confirmId);
+      assert.match(delPending?.code || '', /^\d{6}$/);
 
       const delOk = await reqJson(`${base}/api/v1/sessions/s-1`, {
         method: 'DELETE',
-        headers: { ...cfAuth, 'X-Agy-Confirm': delChall.json.confirmToken }
+        headers: { ...cfAuth, 'X-Agy-Confirm': delPending.code }
       });
       assert.equal(delOk.status, 200);
       assert.equal(delOk.json.deletionMode, 'host_deleted');

@@ -9,7 +9,7 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { execFileSync } = require('node:child_process');
-const { createTarGzBuffer, extractTarGzToDir, parseTarBuffer } = require('../src/core/tar');
+const { createTarGzBuffer, extractTarGzToDir, parsePaxRecords, parseTarBuffer } = require('../src/core/tar');
 const {
   parsePluginSource,
   installPlugin,
@@ -671,6 +671,34 @@ test('F1: tar 解包支持 PAX x 长名（真实 tar --format=pax）、GNU L/K�
     assert.equal(gRes.extracted, 1);
     assert.equal(fs.readFileSync(path.join(gOut, 'ok.js'), 'utf8'), 'ok');
     assert.equal(fs.existsSync(path.join(gOut, 'hijacked.js')), false);
+
+    // 5. 畸形 PAX 记录（缺少 =、缺少末尾换行、长度越界/非法）安全退出且不影响后续正常条目
+    const emptyRecords = Object.create(null);
+    assert.deepEqual(parsePaxRecords(Buffer.from('10 badrecord\n', 'utf8')), emptyRecords);
+    assert.deepEqual(
+      parsePaxRecords(Buffer.from('8 noeq1\n14 path=ok.js\n', 'utf8')),
+      Object.assign(Object.create(null), { path: 'ok.js' })
+    );
+    assert.deepEqual(parsePaxRecords(Buffer.from('14 path=bad.js', 'utf8')), emptyRecords);
+    assert.deepEqual(parsePaxRecords(Buffer.from('999 path=bad.js\n', 'utf8')), emptyRecords);
+    assert.deepEqual(parsePaxRecords(Buffer.from('abc path=bad.js\n', 'utf8')), emptyRecords);
+
+    const malformedPayloads = [
+      Buffer.from('8 noeq1\n13 noeq2_long\n', 'utf8'),
+      Buffer.from('14 path=bad.js', 'utf8'),
+      Buffer.from('999 path=bad.js\n', 'utf8')
+    ];
+    for (let i = 0; i < malformedPayloads.length; i++) {
+      const malformedTar = Buffer.concat([
+        buildTarEntryBlocks('package/PaxHeader', 'x', malformedPayloads[i]),
+        buildTarEntryBlocks('package/ok.js', '0', Buffer.from(`ok-${i}`, 'utf8')),
+        Buffer.alloc(1024, 0)
+      ]);
+      const mOut = path.join(tmp, `malformed-out-${i}`);
+      const mRes = extractTarGzToDir(zlib.gzipSync(malformedTar), mOut, { strip: 1 });
+      assert.equal(mRes.extracted, 1);
+      assert.equal(fs.readFileSync(path.join(mOut, 'ok.js'), 'utf8'), `ok-${i}`);
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -820,6 +848,52 @@ test('F2: 解压上限、tarball 下载上限与 npm integrity 缺失/非 sha512
       }),
       (err) => err?.code === 'TARBALL_TOO_LARGE'
     );
+
+    // 2e. Content-Length 超限与流式超限均需取消响应体
+    for (const withContentLength of [true, false]) {
+      let bodyCancelled = false;
+      const mockFetch = async (url) => {
+        if (url.endsWith('/pkg.tgz')) {
+          const headers = withContentLength ? { 'content-length': String(validTgz.length) } : {};
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(validTgz);
+              },
+              cancel() {
+                bodyCancelled = true;
+              }
+            }),
+            { status: 200, headers }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            name: '@third/f2-demo',
+            versions: { '1.0.0': { dist: { tarball: 'http://127.0.0.1/pkg.tgz' } } }
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      };
+      await assert.rejects(
+        () => installPlugin('npm:@third/f2-demo@1.0.0', {
+          stateDir,
+          pluginsDir,
+          npmRegistryUrl: 'http://127.0.0.1',
+          trustLevel: 'T2',
+          grantedPermissions: ['bridge:route'],
+          maxTarballBytes: 128,
+          fetch: mockFetch,
+          onWarning: () => {}
+        }),
+        (err) => err?.code === 'TARBALL_TOO_LARGE'
+      );
+      assert.equal(
+        bodyCancelled,
+        true,
+        `expected response body to be cancelled (withContentLength=${withContentLength})`
+      );
+    }
   } finally {
     if (server) await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tmp, { recursive: true, force: true });

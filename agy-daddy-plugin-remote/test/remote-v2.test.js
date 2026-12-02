@@ -56,6 +56,17 @@ function httpRequest(url, options = {}) {
   });
 }
 
+async function issueSessionToken(baseUrl, remoteSvc) {
+  const { ticket } = await remoteSvc.issuePairingTicket();
+  const ex = await httpRequest(`${baseUrl}/api/v1/auth/exchange`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: { token: ticket }
+  });
+  assert.equal(ex.status, 200);
+  return ex.json.sessionToken;
+}
+
 function openSse(urlStr, headers = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request(urlStr, { method: 'GET', agent: false, headers }, (res) => {
@@ -423,7 +434,7 @@ test('remote-v2: L0/L1/L2 permission matrix, Cloudflare X-Agy-Confirm, zero pair
 
     const remoteSvc = harness.bus.getServiceProxy('remote');
     const st0 = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
+    const token = await issueSessionToken(st0.url, remoteSvc);
     const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
     const cfHeaders = { ...auth, 'cf-ray': 'cf-test-1' };
 
@@ -758,7 +769,7 @@ test('remote-v2: L1 offline resilience when Antigravity RPC is completely unreac
 
     const remoteSvc = harness.bus.getServiceProxy('remote');
     const st = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
+    const token = await issueSessionToken(st.url, remoteSvc);
     const auth = { Authorization: `Bearer ${token}` };
 
     const boot = await httpRequest(`${st.url}/api/v1/bootstrap`, { headers: auth });
@@ -834,7 +845,7 @@ test('remote-v2: consumes full web-harness service without leaking pairingUrl & 
 
     const remoteSvc = harness.bus.getServiceProxy('remote');
     const st = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
+    const token = await issueSessionToken(st.url, remoteSvc);
     const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
     const boot = await httpRequest(`${st.url}/api/v1/bootstrap`, { headers: auth });
@@ -930,7 +941,7 @@ test('remote-v2 regressions (P01/P03/P05): presets sanitization, model catalog c
 
     const remoteSvc = harness.bus.getServiceProxy('remote');
     const st = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
+    const token = await issueSessionToken(st.url, remoteSvc);
     const auth = { Authorization: `Bearer ${token}` };
 
     // P01: presets never contain null, missing labels, or redundant /plan shortcut
@@ -951,8 +962,9 @@ test('remote-v2 regressions (P01/P03/P05): presets sanitization, model catalog c
     assert.deepEqual(modelIds, ['M_CLAUDE', 'M_DUP_ENABLED']);
     assert.equal(bootRes.json.defaultModelId, 'M_CLAUDE');
 
-    // P05: /entry on loopback exchanges token via 302 + HttpOnly cookie and renders loopback copy, and LAN landing omits Cloudflare copy
-    const entryLoopbackRedir = await httpRequest(`${st.url}/entry?t=${token}`);
+    // P05: /entry on loopback exchanges pairing ticket via 302 + HttpOnly cookie and renders loopback copy, and LAN landing omits Cloudflare copy
+    const entryTicket = (await remoteSvc.issuePairingTicket()).ticket;
+    const entryLoopbackRedir = await httpRequest(`${st.url}/entry?t=${entryTicket}`);
     assert.equal(entryLoopbackRedir.status, 302);
     assert.equal(entryLoopbackRedir.headers.location, '/entry');
     const entryLoopback = await httpRequest(`${st.url}${entryLoopbackRedir.headers.location}`, {
@@ -1139,7 +1151,7 @@ test('remote-v2: model catalog 2-level metadata, host DB groups/projects/pins sy
     const remoteSvc = harness.bus.getServiceProxy('remote');
     const webSvc = harness.bus.getServiceProxy('web-harness');
     const st = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
+    const token = await issueSessionToken(st.url, remoteSvc);
     const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
     // 1. Model catalog preserves MODEL_PLACEHOLDER_* with valid labels & builds 2-level modelGroups
@@ -1434,7 +1446,7 @@ test('remote-v2: getSessionDetail seeds the delta cursor so the first SSE poll r
 
     const remoteSvc = harness.bus.getServiceProxy('remote');
     const st = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
+    const token = await issueSessionToken(st.url, remoteSvc);
     const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
     const detail = await httpRequest(`${st.url}/api/v1/sessions/cid-50`, { headers: auth });
@@ -1548,7 +1560,7 @@ test('HUB-296: standaloneRpcAdapter & getBootstrap preserve object-map groupedMo
 
     const remoteSvc = standaloneHarness.bus.getServiceProxy('remote');
     const st = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
+    const token = await issueSessionToken(st.url, remoteSvc);
     const boot = await httpRequest(`${st.url}/api/v1/bootstrap`, {
       headers: { Authorization: `Bearer ${token}` }
     });
@@ -1593,7 +1605,7 @@ test('HUB-296: standaloneRpcAdapter & getBootstrap preserve object-map groupedMo
 
     const remoteSvc = webHarness.bus.getServiceProxy('remote');
     const st = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
+    const token = await issueSessionToken(st.url, remoteSvc);
     const boot = await httpRequest(`${st.url}/api/v1/bootstrap`, {
       headers: { Authorization: `Bearer ${token}` }
     });

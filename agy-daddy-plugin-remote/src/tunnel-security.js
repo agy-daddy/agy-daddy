@@ -137,11 +137,9 @@ function classifyRequestChannel(req, cfg = {}) {
 
   // 1. Cloudflare 隧道流量识别：仅信任来自本机回环的 cloudflared / 受信任本地代理请求
   if (fromLoopback) {
-    if (cfg.proxySecret) {
-      const proxyCheck = isTrustedProxyRequest(req, cfg);
-      if (proxyCheck.hasProxyHeader) {
-        return proxyCheck.trusted ? proxyCheck.channel : 'external';
-      }
+    const proxyCheck = isTrustedProxyRequest(req, cfg);
+    if (proxyCheck.hasProxyHeader) {
+      return proxyCheck.trusted ? proxyCheck.channel : 'external';
     }
     if (
       headers['cf-ray'] ||
@@ -299,11 +297,14 @@ function safeTokenEqual(provided, expected) {
 function redactSensitiveText(input) {
   let out = String(input ?? '');
   if (!out) return out;
-  out = out.replace(/([?&](?:token|t|switch_ticket|pin_session|confirm)=)([^&#\s"']+)/gi, '$1[REDACTED]');
-  out = out.replace(/(authorization\s*[:=]\s*bearer\s+)([^\s,"';]+)/gi, '$1[REDACTED]');
-  out = out.replace(/((?:x-agy-token|x-agy-confirm|x-agy-pin-session|x-agy-proxy-secret)\s*[:=]\s*)([^\s,"';]+)/gi, '$1[REDACTED]');
-  out = out.replace(/(authorization\s*[:=]\s*)(?!bearer\b)([^\s,"';]+)/gi, '$1[REDACTED]');
-  out = out.replace(/(agy_remote_session=)([^;\s"']+)/gi, '$1[REDACTED]');
+  out = out.replace(/(^|[?&\s,;(\[{'"`])((?:token|t|switch_ticket|pin_session|confirm)=)([^&#\s"'`,;\])}]+)/gi, '$1$2[REDACTED]');
+  out = out.replace(/("(?:authorization)"\s*:\s*"bearer\s+)([^"]+)(")/gi, '$1[REDACTED]$3');
+  out = out.replace(/("(?:authorization|x-agy-token|x-agy-confirm|x-agy-pin-session|x-agy-proxy-secret)"\s*:\s*")([^"]+)(")/gi, '$1[REDACTED]$3');
+  out = out.replace(/("(?:cookie)"\s*:\s*"[^"]*?agy_remote_session=)([^;"\s]+)([^"]*")/gi, '$1[REDACTED]$3');
+  out = out.replace(/(authorization\s*[:=]\s*bearer\s+)([^\s,"';\]}]+)/gi, '$1[REDACTED]');
+  out = out.replace(/((?:x-agy-token|x-agy-confirm|x-agy-pin-session|x-agy-proxy-secret)\s*[:=]\s*)([^\s,"';\]}]+)/gi, '$1[REDACTED]');
+  out = out.replace(/(authorization\s*[:=]\s*)(?!bearer\b)([^\s,"';\]}]+)/gi, '$1[REDACTED]');
+  out = out.replace(/(agy_remote_session=)([^;\s"'`,;\])}]+)/gi, '$1[REDACTED]');
   return out;
 }
 
@@ -311,7 +312,7 @@ function generateConfirmCode() {
   return crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
 }
 
-function createConfirmToken(secret, { action = '', ttlMs, now = Date.now() } = {}) {
+function createConfirmToken(secret, { action = '', ttlMs, now = Date.now(), deviceId = '', confirmId = '' } = {}) {
   const key = String(secret || '');
   if (!key) {
     throw new Error('CONFIRM_SECRET_REQUIRED');
@@ -324,13 +325,17 @@ function createConfirmToken(secret, { action = '', ttlMs, now = Date.now() } = {
   const boundedTtl = Math.max(1000, Math.min(MAX_CONFIRM_TTL_MS, parsedTtl));
   const exp = Math.floor(Number(now)) + boundedTtl;
   const nonce = crypto.randomBytes(8).toString('hex');
+  const cleanDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
+  const cleanConfirmId = typeof confirmId === 'string' ? confirmId.trim() : '';
   const payloadObj = { exp, nonce, act: cleanAction };
+  if (cleanDeviceId) payloadObj.dev = cleanDeviceId;
+  if (cleanConfirmId) payloadObj.cid = cleanConfirmId;
   const payloadB64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
   const sig = crypto.createHmac('sha256', key).update(payloadB64).digest('base64url');
   return `${payloadB64}.${sig}`;
 }
 
-function verifyConfirmToken(token, secret, { action = '', now = Date.now(), consumeNonce } = {}) {
+function verifyConfirmToken(token, secret, { action = '', now = Date.now(), consumeNonce, deviceId = '', confirmId = '' } = {}) {
   if (typeof token !== 'string' || typeof secret !== 'string' || !token || !secret) {
     return false;
   }
@@ -364,6 +369,18 @@ function verifyConfirmToken(token, secret, { action = '', now = Date.now(), cons
   }
   if (typeof payload.act !== 'string' || !payload.act.trim() || payload.act.trim() !== cleanAction) {
     return false;
+  }
+  const cleanDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
+  if (payload.dev !== undefined || cleanDeviceId) {
+    if (typeof payload.dev !== 'string' || !payload.dev.trim() || payload.dev.trim() !== cleanDeviceId) {
+      return false;
+    }
+  }
+  const cleanConfirmId = typeof confirmId === 'string' ? confirmId.trim() : '';
+  if (payload.cid !== undefined && cleanConfirmId) {
+    if (typeof payload.cid !== 'string' || !payload.cid.trim() || payload.cid.trim() !== cleanConfirmId) {
+      return false;
+    }
   }
   if (typeof consumeNonce === 'function') {
     return Boolean(consumeNonce(payload.nonce, Number(payload.exp)));

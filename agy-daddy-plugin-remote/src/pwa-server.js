@@ -14,6 +14,7 @@ const {
   isLanIp,
   isLoopbackHostname,
   isTailscaleIp,
+  extractHeaderHostname,
   normalizePermissionLevel,
   isPermissionAtLeast,
   generateConfirmCode,
@@ -31,7 +32,7 @@ const workspaceOrg = resolveWorkspaceOrg(null);
 const MAX_ACTION_BODY_BYTES = 15 * 1024 * 1024;
 const MAX_RATE_LIMIT_ENTRIES = 2048;
 const PING_GIF_BUFFER = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
-const FORBIDDEN_SECRET_KEYS = new Set(['pairingUrl', 'pairingToken', 'pcWeb']);
+const FORBIDDEN_SECRET_KEYS = new Set(['pairingUrl', 'pairingToken', 'pcWeb', 'pendingConfirmations']);
 const MOBILE_UA_RE = /\b(?:iPhone|iPod|Android|Mobile|Mobi|Phone|Windows Phone|IEMobile|BlackBerry|BB10|Opera Mini|Opera Mobi|HarmonyOS|OpenHarmony|Symbian|webOS)\b/i;
 const DESKTOP_UA_RE = /\b(?:Macintosh|Mac OS X|Windows NT|Windows|Win64|WOW64|X11|CrOS|Linux|Electron)\b/i;
 
@@ -365,6 +366,13 @@ class MobileRemoteServer {
     this.pendingConfirmations = new Map();
     this.usedConfirmNonces = new Map();
     this.deviceSessions = new Map();
+    this.pairingTickets = new Map();
+    this.activePairingTicket = '';
+    this.activePtySockets = new Map();
+    this.maxRateLimitEntries = Number.isInteger(options.maxRateLimitEntries) && options.maxRateLimitEntries > 0
+      ? options.maxRateLimitEntries
+      : MAX_RATE_LIMIT_ENTRIES;
+    this.maintenanceTimer = null;
 
     if (Array.isArray(options.initialDeviceSessions)) {
       const now = Date.now();
@@ -392,10 +400,145 @@ class MobileRemoteServer {
     return Math.min(90 * 24 * 60 * 60 * 1000, Math.floor(raw));
   }
 
-  _buildDeviceSessionCookie(sessionToken, ttlMs, channel = 'loopback') {
+  _isHttpsRequest(req, channel = 'loopback') {
+    if (req?.socket?.encrypted === true) return true;
+    if (channel === 'cloudflare') return true;
+    const remoteIp = String(req?.socket?.remoteAddress || req?.remoteAddress || '')
+      .replace(/^::ffff:/i, '')
+      .trim()
+      .toLowerCase();
+    const fromLoopback = !remoteIp || isLoopbackHostname(remoteIp);
+    const xfProto = String(req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+    if (channel === 'tailscale') {
+      if (!fromLoopback) return false;
+      const hostHeader = extractHeaderHostname(req?.headers?.host);
+      const forwardedHost = extractHeaderHostname(req?.headers?.['x-forwarded-host']);
+      return (
+        xfProto === 'https' ||
+        hostHeader.endsWith('.ts.net') ||
+        forwardedHost.endsWith('.ts.net') ||
+        Boolean(req?.headers?.['tailscale-user-login'])
+      );
+    }
+    return fromLoopback && xfProto === 'https';
+  }
+
+  _buildDeviceSessionCookie(sessionToken, ttlMs, channel = 'loopback', req = null) {
     const maxAgeSec = Math.max(60, Math.floor(Number(ttlMs || DEFAULT_SESSION_TTL_MS) / 1000));
-    const isHttpsChannel = channel === 'cloudflare' || channel === 'tailscale';
+    const isHttpsChannel = this._isHttpsRequest(req, channel);
     return `${SESSION_COOKIE_NAME}=${encodeURIComponent(sessionToken)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSec}${isHttpsChannel ? '; Secure' : ''}`;
+  }
+
+  _buildClearDeviceSessionCookie(channel = 'loopback', req = null) {
+    const isHttpsChannel = this._isHttpsRequest(req, channel);
+    return `${SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${isHttpsChannel ? '; Secure' : ''}`;
+  }
+
+  _pruneExpiredPairingTickets(now = Date.now()) {
+    for (const [k, v] of this.pairingTickets.entries()) {
+      if (!v || now > v.expiresAt) {
+        this.pairingTickets.delete(k);
+        if (this.activePairingTicket === k) {
+          this.activePairingTicket = '';
+        }
+      }
+    }
+  }
+
+  issuePairingTicket({ ttlMs = 5 * 60 * 1000, now = Date.now(), reuseActive = false } = {}) {
+    this._pruneExpiredPairingTickets(now);
+    if (reuseActive && this.activePairingTicket) {
+      const existing = this.pairingTickets.get(this.activePairingTicket);
+      if (existing && existing.expiresAt - now >= 60_000) {
+        return {
+          ticket: this.activePairingTicket,
+          expiresAt: existing.expiresAt,
+          ttlMs: existing.expiresAt - now
+        };
+      }
+    }
+    while (this.pairingTickets.size >= 128) {
+      const oldestKey = this.pairingTickets.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.pairingTickets.delete(oldestKey);
+      if (this.activePairingTicket === oldestKey) {
+        this.activePairingTicket = '';
+      }
+    }
+    const parsedTtl = Number.isFinite(Number(ttlMs)) ? Math.floor(Number(ttlMs)) : 5 * 60 * 1000;
+    const boundedTtl = Math.max(1000, Math.min(10 * 60 * 1000, parsedTtl));
+    const ticket = `agp_${crypto.randomBytes(24).toString('hex')}`;
+    const expiresAt = now + boundedTtl;
+    this.pairingTickets.set(ticket, { createdAt: now, expiresAt });
+    if (reuseActive) {
+      this.activePairingTicket = ticket;
+    }
+    return { ticket, expiresAt, ttlMs: boundedTtl };
+  }
+
+  consumePairingTicket(candidate, now = Date.now()) {
+    const clean = String(candidate || '').trim();
+    this._pruneExpiredPairingTickets(now);
+    if (!clean) return false;
+    const entry = this.pairingTickets.get(clean);
+    if (!entry) return false;
+    this.pairingTickets.delete(clean);
+    if (this.activePairingTicket === clean) {
+      this.activePairingTicket = '';
+    }
+    return now <= entry.expiresAt;
+  }
+
+  clearPairingTickets() {
+    this.pairingTickets.clear();
+    this.activePairingTicket = '';
+  }
+
+  _trackPtySocket(deviceId, socket) {
+    const cleanId = String(deviceId || '').trim();
+    if (!cleanId || !socket) return;
+    let set = this.activePtySockets.get(cleanId);
+    if (!set) {
+      set = new Set();
+      this.activePtySockets.set(cleanId, set);
+    }
+    set.add(socket);
+    const cleanup = () => {
+      const cur = this.activePtySockets.get(cleanId);
+      if (!cur) return;
+      cur.delete(socket);
+      if (cur.size === 0) {
+        this.activePtySockets.delete(cleanId);
+      }
+    };
+    socket.once('close', cleanup);
+  }
+
+  _terminateDeviceConnections(deviceId) {
+    const cleanId = String(deviceId || '').trim();
+    if (!cleanId) return;
+    try {
+      this.sseBroker?.closeClientsByDeviceId?.(cleanId);
+    } catch {}
+    const ptySet = this.activePtySockets.get(cleanId);
+    if (ptySet) {
+      this.activePtySockets.delete(cleanId);
+      for (const sock of Array.from(ptySet)) {
+        try { sock.destroy(); } catch {}
+      }
+    }
+  }
+
+  _terminateAllDeviceConnections() {
+    try {
+      this.sseBroker?.closeAllClients?.();
+    } catch {}
+    for (const [devId, ptySet] of Array.from(this.activePtySockets.entries())) {
+      this.activePtySockets.delete(devId);
+      for (const sock of Array.from(ptySet)) {
+        try { sock.destroy(); } catch {}
+      }
+    }
   }
 
   _notifySessionsChanged(now = Date.now()) {
@@ -406,9 +549,11 @@ class MobileRemoteServer {
 
   _pruneExpiredDeviceSessions(now = Date.now()) {
     let changed = false;
+    const removedDeviceIds = [];
     for (const [tok, sess] of this.deviceSessions.entries()) {
       if (!sess || !Number.isFinite(Number(sess.expiresAt)) || now > Number(sess.expiresAt)) {
         this.deviceSessions.delete(tok);
+        if (sess?.id) removedDeviceIds.push(sess.id);
         changed = true;
       }
     }
@@ -423,8 +568,13 @@ class MobileRemoteServer {
         }
       }
       if (oldestTok === null) break;
+      const oldestSess = this.deviceSessions.get(oldestTok);
       this.deviceSessions.delete(oldestTok);
+      if (oldestSess?.id) removedDeviceIds.push(oldestSess.id);
       changed = true;
+    }
+    for (const devId of removedDeviceIds) {
+      this._terminateDeviceConnections(devId);
     }
     if (changed) {
       this._notifySessionsChanged(now);
@@ -465,6 +615,7 @@ class MobileRemoteServer {
     if (!entry) return null;
     if (!Number.isFinite(Number(entry.expiresAt)) || now > Number(entry.expiresAt)) {
       this.deviceSessions.delete(clean);
+      this._terminateDeviceConnections(entry.id);
       this._notifySessionsChanged(now);
       return null;
     }
@@ -482,6 +633,7 @@ class MobileRemoteServer {
         count += 1;
       }
     }
+    this._terminateDeviceConnections(cleanId);
     if (count > 0) {
       this._notifySessionsChanged();
     }
@@ -489,6 +641,8 @@ class MobileRemoteServer {
   }
 
   clearDeviceSessions() {
+    this._terminateAllDeviceConnections();
+    this.clearPairingTickets();
     if (this.deviceSessions.size > 0) {
       this.deviceSessions.clear();
       this._notifySessionsChanged();
@@ -598,6 +752,19 @@ class MobileRemoteServer {
       this.server.listen(this.requestedPort, this.host);
     });
 
+    if (!this.maintenanceTimer) {
+      this.maintenanceTimer = setInterval(() => {
+        const now = Date.now();
+        this._pruneExpiredDeviceSessions(now);
+        this._pruneConfirmState(now);
+        this._pruneExpiredPairingTickets(now);
+        this._pruneExpiredSwitchTickets(now);
+        this._pruneRateLimitMap(this.redeemRateLimits, now);
+        this._pruneRateLimitMap(this.pinRateLimits, now);
+      }, 30_000);
+      this.maintenanceTimer.unref?.();
+    }
+
     return {
       host: this.host,
       port: this.port,
@@ -655,8 +822,7 @@ class MobileRemoteServer {
   _isAuthenticatedToken(provided, now = Date.now()) {
     const clean = String(provided || '').trim();
     if (!clean) return false;
-    if (this.verifyDeviceSession(clean, now)) return true;
-    return safeTokenEqual(clean, this.getToken());
+    return Boolean(this.verifyDeviceSession(clean, now));
   }
 
   _authenticateTokenOnly(req, res, urlObj) {
@@ -664,9 +830,6 @@ class MobileRemoteServer {
     const sess = this.verifyDeviceSession(provided);
     if (sess) {
       req._deviceSession = sess;
-      return provided;
-    }
-    if (safeTokenEqual(provided, this.getToken())) {
       return provided;
     }
     sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED' });
@@ -727,8 +890,7 @@ class MobileRemoteServer {
       return false;
     }
     if (this.usedConfirmNonces.size >= 4096) {
-      const oldestKey = this.usedConfirmNonces.keys().next().value;
-      if (oldestKey !== undefined) this.usedConfirmNonces.delete(oldestKey);
+      return false;
     }
     const parsedExp = Number(exp);
     this.usedConfirmNonces.set(
@@ -738,11 +900,20 @@ class MobileRemoteServer {
     return true;
   }
 
-  _createPendingConfirmation({ action, channel = 'cloudflare', now = Date.now() }) {
+  _createPendingConfirmation({ action, channel = 'cloudflare', deviceId = '', now = Date.now() }) {
     this._pruneConfirmState(now);
     if (this.pendingConfirmations.size >= 64) {
-      const oldestId = this.pendingConfirmations.keys().next().value;
-      if (oldestId !== undefined) this.pendingConfirmations.delete(oldestId);
+      let evictId;
+      for (const [k, v] of this.pendingConfirmations.entries()) {
+        if (!v || v.status !== 'pending' || now > v.expiresAt) {
+          evictId = k;
+          break;
+        }
+      }
+      if (evictId === undefined) {
+        evictId = this.pendingConfirmations.keys().next().value;
+      }
+      if (evictId !== undefined) this.pendingConfirmations.delete(evictId);
     }
     const id = `cfm_${crypto.randomBytes(8).toString('hex')}`;
     const code = generateConfirmCode();
@@ -752,6 +923,9 @@ class MobileRemoteServer {
       code,
       action: String(action || '').trim(),
       channel: String(channel || 'cloudflare'),
+      deviceId: String(deviceId || '').trim(),
+      attempts: 0,
+      maxAttempts: 5,
       createdAt: now,
       expiresAt,
       status: 'pending',
@@ -764,6 +938,7 @@ class MobileRemoteServer {
         code: entry.code,
         action: entry.action,
         channel: entry.channel,
+        deviceId: entry.deviceId,
         createdAt: entry.createdAt,
         expiresAt: entry.expiresAt,
         status: entry.status
@@ -782,6 +957,7 @@ class MobileRemoteServer {
           code: entry.code,
           action: entry.action,
           channel: entry.channel,
+          deviceId: entry.deviceId,
           createdAt: entry.createdAt,
           expiresAt: entry.expiresAt,
           status: entry.status
@@ -813,7 +989,9 @@ class MobileRemoteServer {
       entry.confirmToken = createConfirmToken(secret, {
         action: entry.action,
         ttlMs: remainingMs,
-        now
+        now,
+        deviceId: entry.deviceId,
+        confirmId: entry.id
       });
     } else {
       entry.status = 'denied';
@@ -824,6 +1002,7 @@ class MobileRemoteServer {
         id: entry.id,
         action: entry.action,
         channel: entry.channel,
+        deviceId: entry.deviceId,
         status: entry.status,
         expiresAt: entry.expiresAt
       });
@@ -837,20 +1016,25 @@ class MobileRemoteServer {
     };
   }
 
-  _consumeConfirmCredential(provided, action, now = Date.now()) {
+  _consumeConfirmCredential(provided, action, { deviceId = '', confirmId = '', now = Date.now() } = {}) {
     const cleanProvided = String(provided || '').trim();
     const cleanAction = String(action || '').trim();
-    if (!cleanProvided || !cleanAction) return false;
+    const cleanDeviceId = String(deviceId || '').trim();
+    const cleanConfirmId = String(confirmId || '').trim();
+    if (!cleanProvided || !cleanAction) return { ok: false, reason: 'INVALID_CONFIRM' };
     this._pruneConfirmState(now);
 
     if (/^\d{6}$/.test(cleanProvided)) {
+      const candidates = [];
       for (const entry of this.pendingConfirmations.values()) {
-        if (
-          entry.status === 'pending' &&
-          now <= entry.expiresAt &&
-          entry.action === cleanAction &&
-          safeTokenEqual(cleanProvided, entry.code)
-        ) {
+        if (entry.status !== 'pending' || now > entry.expiresAt) continue;
+        if (entry.action !== cleanAction) continue;
+        if (entry.deviceId && entry.deviceId !== cleanDeviceId) continue;
+        if (cleanConfirmId && entry.id !== cleanConfirmId) continue;
+        candidates.push(entry);
+      }
+      for (const entry of candidates) {
+        if (safeTokenEqual(cleanProvided, entry.code)) {
           entry.status = 'consumed';
           entry.confirmToken = '';
           try {
@@ -858,50 +1042,137 @@ class MobileRemoteServer {
               id: entry.id,
               action: entry.action,
               channel: entry.channel,
+              deviceId: entry.deviceId,
               status: entry.status,
               expiresAt: entry.expiresAt
             });
           } catch {}
-          return true;
+          return { ok: true, entry };
         }
       }
-      return false;
+      let locked = false;
+      for (const entry of candidates) {
+        entry.attempts = Number(entry.attempts || 0) + 1;
+        if (entry.attempts >= Number(entry.maxAttempts || 5)) {
+          entry.status = 'locked';
+          entry.confirmToken = '';
+          locked = true;
+          try {
+            this.onConfirmUpdated?.({
+              id: entry.id,
+              action: entry.action,
+              channel: entry.channel,
+              deviceId: entry.deviceId,
+              status: entry.status,
+              expiresAt: entry.expiresAt
+            });
+          } catch {}
+        }
+      }
+      return { ok: false, reason: locked ? 'CONFIRM_ATTEMPTS_EXCEEDED' : 'INVALID_CONFIRM_CODE' };
     }
 
     const secret = String(this.getConfirmSecret() || '');
-    const valid = verifyConfirmToken(cleanProvided, secret, {
-      action: cleanAction,
-      now,
-      consumeNonce: (nonce, exp) => this._consumeConfirmNonce(nonce, exp, now)
-    });
-    if (!valid) return false;
-
+    let matchedEntry = null;
     for (const entry of this.pendingConfirmations.values()) {
-      if (entry.status === 'approved' && entry.confirmToken && safeTokenEqual(cleanProvided, entry.confirmToken)) {
-        entry.status = 'consumed';
-        entry.confirmToken = '';
-        try {
-          this.onConfirmUpdated?.({
-            id: entry.id,
-            action: entry.action,
-            channel: entry.channel,
-            status: entry.status,
-            expiresAt: entry.expiresAt
-          });
-        } catch {}
+      if (entry.confirmToken && safeTokenEqual(cleanProvided, entry.confirmToken)) {
+        matchedEntry = entry;
         break;
       }
     }
-    return true;
+    if (matchedEntry) {
+      if (matchedEntry.status !== 'approved' || now > matchedEntry.expiresAt) {
+        return { ok: false, reason: 'CONFIRM_NOT_APPROVED' };
+      }
+      if (matchedEntry.deviceId && matchedEntry.deviceId !== cleanDeviceId) {
+        return { ok: false, reason: 'CONFIRM_DEVICE_MISMATCH' };
+      }
+      if (cleanConfirmId && matchedEntry.id !== cleanConfirmId) {
+        return { ok: false, reason: 'CONFIRM_ID_MISMATCH' };
+      }
+    }
+
+    const valid = verifyConfirmToken(cleanProvided, secret, {
+      action: cleanAction,
+      now,
+      deviceId: cleanDeviceId,
+      confirmId: cleanConfirmId,
+      consumeNonce: (nonce, exp) => this._consumeConfirmNonce(nonce, exp, now)
+    });
+    if (!valid) return { ok: false, reason: 'INVALID_CONFIRM_TOKEN' };
+
+    if (matchedEntry) {
+      matchedEntry.status = 'consumed';
+      matchedEntry.confirmToken = '';
+      try {
+        this.onConfirmUpdated?.({
+          id: matchedEntry.id,
+          action: matchedEntry.action,
+          channel: matchedEntry.channel,
+          deviceId: matchedEntry.deviceId,
+          status: matchedEntry.status,
+          expiresAt: matchedEntry.expiresAt
+        });
+      } catch {}
+    }
+    return { ok: true, entry: matchedEntry };
+  }
+
+  _findActivePendingConfirmation({ action, channel = 'cloudflare', deviceId = '', now = Date.now() }) {
+    this._pruneConfirmState(now);
+    const cleanAction = String(action || '').trim();
+    const cleanDeviceId = String(deviceId || '').trim();
+    let latest = null;
+    for (const entry of this.pendingConfirmations.values()) {
+      if (
+        entry.status === 'pending' &&
+        now <= entry.expiresAt &&
+        entry.action === cleanAction &&
+        entry.channel === channel &&
+        entry.deviceId === cleanDeviceId
+      ) {
+        latest = entry;
+      }
+    }
+    return latest;
   }
 
   _requireCloudflareConfirm(req, res, channel, action) {
     if (channel !== 'cloudflare') return true;
+    const deviceId = String(req._deviceSession?.id || '').trim();
+    const confirmId = String(req.headers?.['x-agy-confirm-id'] || '').trim();
     const provided = String(req.headers?.['x-agy-confirm'] || '').trim();
-    if (provided && this._consumeConfirmCredential(provided, action)) {
-      return true;
+    if (provided) {
+      const check = this._consumeConfirmCredential(provided, action, { deviceId, confirmId });
+      if (check.ok) {
+        return true;
+      }
+      if (check.reason === 'CONFIRM_ATTEMPTS_EXCEEDED') {
+        sendJson(res, 403, {
+          ok: false,
+          error: 'CONFIRM_ATTEMPTS_EXCEEDED',
+          channel,
+          action
+        });
+        return false;
+      }
+      const existing = this._findActivePendingConfirmation({ action, channel, deviceId });
+      if (existing) {
+        sendJson(res, 403, {
+          ok: false,
+          error: 'CONFIRMATION_REQUIRED',
+          reason: check.reason,
+          channel,
+          action,
+          confirmId: existing.id,
+          expiresAt: existing.expiresAt,
+          remainingAttempts: Math.max(0, Number(existing.maxAttempts || 5) - Number(existing.attempts || 0)),
+          confirmHint: '当前通过 Cloudflare Tunnel 公网通道访问，请在宿主机查看一次性 6 位确认码或点击允许（60 秒内有效，仅限本次操作）'
+        });
+        return false;
+      }
     }
-    const entry = this._createPendingConfirmation({ action, channel });
+    const entry = this._createPendingConfirmation({ action, channel, deviceId });
     sendJson(res, 403, {
       ok: false,
       error: 'CONFIRMATION_REQUIRED',
@@ -931,7 +1202,8 @@ class MobileRemoteServer {
     }
 
     const channel = classifyRequestChannel(req, {
-      tunnelHostname: this.getTunnelHostname()
+      tunnelHostname: this.getTunnelHostname(),
+      proxySecret: this.getProxySecret()
     });
     if (!isChannelAllowed(channel, this.getChannels())) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
@@ -940,7 +1212,8 @@ class MobileRemoteServer {
     }
 
     const provided = extractRequestToken(req, urlObj);
-    if (!this._isAuthenticatedToken(provided)) {
+    const deviceSess = this.verifyDeviceSession(provided);
+    if (!deviceSess) {
       socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
@@ -963,15 +1236,18 @@ class MobileRemoteServer {
       const confirmHeader = String(
         req.headers?.['x-agy-confirm'] || urlObj.searchParams.get('confirm') || ''
       ).trim();
-      if (!confirmHeader || !this._consumeConfirmCredential(confirmHeader, '/ws/pty')) {
+      const confirmId = String(req.headers?.['x-agy-confirm-id'] || urlObj.searchParams.get('confirmId') || '').trim();
+      if (!confirmHeader || !this._consumeConfirmCredential(confirmHeader, '/ws/pty', { deviceId: deviceSess.id, confirmId }).ok) {
         socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
         socket.destroy();
         return;
       }
     }
 
+    this._trackPtySocket(deviceSess.id, socket);
+
     if (this.onPtyUpgrade) {
-      this.onPtyUpgrade(req, socket, head, { channel, urlObj });
+      this.onPtyUpgrade(req, socket, head, { channel, urlObj, deviceId: deviceSess.id });
       return;
     }
     if (this.ptyManager && typeof this.ptyManager.handleUpgrade === 'function') {
@@ -1301,11 +1577,6 @@ class MobileRemoteServer {
         map.delete(k);
       }
     }
-    while (map.size >= MAX_RATE_LIMIT_ENTRIES) {
-      const oldestKey = map.keys().next().value;
-      if (oldestKey === undefined) break;
-      map.delete(oldestKey);
-    }
   }
 
   _resolveRateLimitKey(req) {
@@ -1332,6 +1603,9 @@ class MobileRemoteServer {
     this._pruneRateLimitMap(this.redeemRateLimits, now);
     const prev = this.redeemRateLimits.get(ip);
     if (!prev || now >= prev.resetAt) {
+      if (!prev && this.redeemRateLimits.size >= this.maxRateLimitEntries) {
+        return false;
+      }
       this.redeemRateLimits.set(ip, { count: 1, resetAt: now + windowMs });
       return true;
     }
@@ -1348,8 +1622,14 @@ class MobileRemoteServer {
 
   _getPinLockStatus(req, now = Date.now()) {
     const ip = this._getClientIp(req);
+    this._pruneRateLimitMap(this.pinRateLimits, now);
     const prev = this.pinRateLimits.get(ip);
-    if (!prev) return { locked: false, lockedUntilMs: null, retryAfterSec: 0, remainingAttempts: 5 };
+    if (!prev) {
+      if (this.pinRateLimits.size >= this.maxRateLimitEntries) {
+        return { locked: true, lockedUntilMs: now + 60_000, retryAfterSec: 60, remainingAttempts: 0 };
+      }
+      return { locked: false, lockedUntilMs: null, retryAfterSec: 0, remainingAttempts: 5 };
+    }
     if (prev.lockedUntil && now < prev.lockedUntil) {
       const retryAfterSec = Math.max(1, Math.ceil((prev.lockedUntil - now) / 1000));
       return { locked: true, lockedUntilMs: prev.lockedUntil, retryAfterSec, remainingAttempts: 0 };
@@ -1373,6 +1653,9 @@ class MobileRemoteServer {
     this._pruneRateLimitMap(this.pinRateLimits, now);
     const prev = this.pinRateLimits.get(ip);
     if (!prev || now >= prev.resetAt) {
+      if (!prev && this.pinRateLimits.size >= this.maxRateLimitEntries) {
+        return { remainingAttempts: 0, lockedUntilMs: now + windowMs };
+      }
       const entry = { count: 1, resetAt: now + windowMs, lockedUntil: 0 };
       this.pinRateLimits.set(ip, entry);
       return { remainingAttempts: maxAttempts - 1, lockedUntilMs: null };
@@ -1418,7 +1701,7 @@ class MobileRemoteServer {
       return;
     }
     const sess = this.issueDeviceSession(req, { channel, now });
-    const cookie = this._buildDeviceSessionCookie(sess.token, sess.ttlMs, channel);
+    const cookie = this._buildDeviceSessionCookie(sess.token, sess.ttlMs, channel, req);
     sendJson(res, 200, {
       ok: true,
       authToken: sess.token,
@@ -1439,7 +1722,8 @@ class MobileRemoteServer {
 
     // 后端逐通道 403 门禁检查
     const channel = classifyRequestChannel(req, {
-      tunnelHostname: this.getTunnelHostname()
+      tunnelHostname: this.getTunnelHostname(),
+      proxySecret: this.getProxySecret()
     });
     if (!isChannelAllowed(channel, this.getChannels())) {
       sendJson(res, 403, { ok: false, error: 'CHANNEL_DISABLED', channel });
@@ -1507,26 +1791,33 @@ class MobileRemoteServer {
         }
       }
 
-      // S5: URL ?token= / ?t= is strictly one-time bootstrap redemption -> issue per-device cookie & 302 redirect stripping token from URL
+      // S5: URL ?token= / ?t= is strictly one-time short-lived pairing ticket redemption -> issue per-device cookie & 302 redirect stripping token from URL
       const urlQueryToken = String(urlObj.searchParams.get('token') || urlObj.searchParams.get('t') || '').trim();
-      if (urlQueryToken && this._isAuthenticatedToken(urlQueryToken)) {
-        const sess = this.verifyDeviceSession(urlQueryToken) || this.issueDeviceSession(req, { channel });
-        const ttlMs = Math.max(60_000, sess.expiresAt - Date.now());
-        const cookie = this._buildDeviceSessionCookie(sess.token, ttlMs, channel);
-        const cleanParams = new URLSearchParams(urlObj.searchParams.toString());
-        cleanParams.delete('token');
-        cleanParams.delete('t');
-        const nextSearch = cleanParams.toString();
-        const location = `${pathname}${nextSearch ? `?${nextSearch}` : ''}`;
-        res.writeHead(302, {
-          Location: location,
-          'Set-Cookie': cookie,
-          Vary: 'User-Agent, Sec-CH-UA-Mobile',
-          ...SECURITY_HEADERS,
-          'Cache-Control': 'private, no-store'
-        });
-        res.end();
-        return;
+      if (urlQueryToken) {
+        const now = Date.now();
+        if (!this._checkRedeemRateLimit(req, now)) {
+          sendJson(res, 429, { ok: false, error: 'TOO_MANY_REQUESTS' });
+          return;
+        }
+        if (this.consumePairingTicket(urlQueryToken, now)) {
+          const sess = this.issueDeviceSession(req, { channel, now });
+          const ttlMs = Math.max(60_000, sess.expiresAt - now);
+          const cookie = this._buildDeviceSessionCookie(sess.token, ttlMs, channel, req);
+          const cleanParams = new URLSearchParams(urlObj.searchParams.toString());
+          cleanParams.delete('token');
+          cleanParams.delete('t');
+          const nextSearch = cleanParams.toString();
+          const location = `${pathname}${nextSearch ? `?${nextSearch}` : ''}`;
+          res.writeHead(302, {
+            Location: location,
+            'Set-Cookie': cookie,
+            Vary: 'User-Agent, Sec-CH-UA-Mobile',
+            ...SECURITY_HEADERS,
+            'Cache-Control': 'private, no-store'
+          });
+          res.end();
+          return;
+        }
       }
 
       const shouldShowLanding =
@@ -1659,6 +1950,9 @@ class MobileRemoteServer {
         return;
       }
       const body = await readJsonBody(req);
+      const act = String(body?.action || '').trim();
+      const confirmAction = act ? `POST /api/action:${act}` : 'POST /api/action';
+      if (!this._requireCloudflareConfirm(req, res, channel, confirmAction)) return;
       const result = await this.onAction(body, { clientId, channel });
       if (result && result.ok === false && Number.isInteger(result.statusCode)) {
         sendResult(res, result);
@@ -1687,7 +1981,7 @@ class MobileRemoteServer {
       return;
     }
 
-    // S5: 配对令牌兑换按设备过期会话令牌
+    // S5: 短期单次配对票据兑换按设备过期会话令牌
     if (method === 'POST' && pathname === '/api/v1/auth/exchange') {
       const now = Date.now();
       if (!this._checkRedeemRateLimit(req, now)) {
@@ -1695,10 +1989,10 @@ class MobileRemoteServer {
         return;
       }
       const body = await readJsonBody(req);
-      const provided = extractRequestToken(req, urlObj) || String(body?.token || '').trim();
+      const provided = String(body?.token || '').trim() || extractRequestToken(req, urlObj);
       const existing = this.verifyDeviceSession(provided, now);
       if (existing) {
-        const cookie = this._buildDeviceSessionCookie(existing.token, Math.max(60_000, existing.expiresAt - now), channel);
+        const cookie = this._buildDeviceSessionCookie(existing.token, Math.max(60_000, existing.expiresAt - now), channel, req);
         sendJson(res, 200, {
           ok: true,
           sessionToken: existing.token,
@@ -1707,12 +2001,12 @@ class MobileRemoteServer {
         }, { 'Set-Cookie': cookie });
         return;
       }
-      if (!safeTokenEqual(provided, this.getToken())) {
+      if (!this.consumePairingTicket(provided, now)) {
         sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED' });
         return;
       }
       const sess = this.issueDeviceSession(req, { channel, now });
-      const cookie = this._buildDeviceSessionCookie(sess.token, sess.ttlMs, channel);
+      const cookie = this._buildDeviceSessionCookie(sess.token, sess.ttlMs, channel, req);
       sendJson(res, 200, {
         ok: true,
         sessionToken: sess.token,
@@ -1735,19 +2029,18 @@ class MobileRemoteServer {
         });
         return;
       }
-      if (safeTokenEqual(provided, this.getToken())) {
-        const issued = this.issueDeviceSession(req, { channel });
-        const cookie = this._buildDeviceSessionCookie(issued.token, issued.ttlMs, channel);
-        sendJson(res, 200, {
-          ok: true,
-          authenticated: true,
-          deviceId: issued.id,
-          expiresAt: issued.expiresAt,
-          sessionToken: issued.token
-        }, { 'Set-Cookie': cookie });
-        return;
-      }
       sendJson(res, 200, { ok: true, authenticated: false });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/v1/auth/logout') {
+      const provided = extractRequestToken(req, urlObj);
+      const sess = this.verifyDeviceSession(provided);
+      if (sess) {
+        this.revokeDeviceSession(sess.id);
+      }
+      const clearCookie = this._buildClearDeviceSessionCookie(channel, req);
+      sendJson(res, 200, { ok: true, loggedOut: true }, { 'Set-Cookie': clearCookie });
       return;
     }
 
@@ -1879,6 +2172,7 @@ class MobileRemoteServer {
       this.sseBroker.handleStreamRequest(req, res, {
         sessionId,
         clientId,
+        deviceId: req._deviceSession?.id || '',
         channel,
         permissionLevel,
         lastEventId,
@@ -1904,7 +2198,11 @@ class MobileRemoteServer {
         sendJson(res, 400, { ok: false, error: 'MISSING_ACTION' });
         return;
       }
-      const entry = this._createPendingConfirmation({ action, channel });
+      const entry = this._createPendingConfirmation({
+        action,
+        channel,
+        deviceId: req._deviceSession?.id || ''
+      });
       sendJson(res, 200, {
         ok: true,
         confirmId: entry.id,
@@ -1921,6 +2219,11 @@ class MobileRemoteServer {
       const entry = confirmId ? this.pendingConfirmations.get(confirmId) : null;
       if (!entry) {
         sendJson(res, 404, { ok: false, error: 'CONFIRM_NOT_FOUND' });
+        return;
+      }
+      const reqDeviceId = String(req._deviceSession?.id || '').trim();
+      if (entry.deviceId && entry.deviceId !== reqDeviceId) {
+        sendJson(res, 403, { ok: false, error: 'CONFIRM_DEVICE_MISMATCH' });
         return;
       }
       const payload = {
@@ -2867,7 +3170,7 @@ class MobileRemoteServer {
       }
       const bundle = this.getChannelEntries('', { req, channel }) || {};
       const hostHdr = String(req.headers?.host || '').trim();
-      const isHttpsReq = channel === 'cloudflare' || String(req.headers?.['x-forwarded-proto'] || '').toLowerCase().includes('https') || Boolean(req.socket?.encrypted);
+      const isHttpsReq = this._isHttpsRequest(req, channel);
       const currentOrigin = hostHdr ? `${isHttpsReq ? 'https' : 'http'}://${hostHdr}` : (this.getLocalUrl() || '');
       sendJson(res, 200, {
         ok: true,
@@ -2973,6 +3276,11 @@ class MobileRemoteServer {
   }
 
   async stop() {
+    if (this.maintenanceTimer) {
+      clearInterval(this.maintenanceTimer);
+      this.maintenanceTimer = null;
+    }
+    this._terminateAllDeviceConnections();
     if (!this.server) return;
     const srv = this.server;
     this.server = null;

@@ -21,7 +21,7 @@ const IGNORED_TREE_NAMES = new Set(['.git', 'node_modules']);
 
 // Centralized sensitive-file rules (case-insensitive, applied post-symlink resolution)
 const SENSITIVE_BASENAME_PATTERNS = Object.freeze([
-  /^\.env(?:\..+)?$/i,
+  /^\.env(?:\..*)?$/i,
   /^.*\.pem$/i,
   /^.*\.key$/i,
   /^.*\.p12$/i,
@@ -55,6 +55,92 @@ function isSensitiveWorkspacePath(relPosixPath) {
 
 function sensitiveBlockedError() {
   return { ok: false, statusCode: 403, error: 'SENSITIVE_FILE_BLOCKED' };
+}
+
+function unquoteGitPath(rawPath) {
+  const s = String(rawPath || '').trim();
+  if (!s) return '';
+  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+    try {
+      return JSON.parse(s);
+    } catch {
+      return s.slice(1, -1);
+    }
+  }
+  return s;
+}
+
+function isSensitiveGitPath(realRoot, relPath) {
+  const clean = String(relPath || '').replace(/\\/g, '/').replace(/^(?:a|b)\//, '').replace(/^\/+/, '');
+  if (!clean) return false;
+  if (isSensitiveWorkspacePath(clean)) return true;
+  if (realRoot) {
+    try {
+      const realTarget = workspaceOrg.resolveRealPath(path.join(realRoot, clean));
+      if (isInsideDir(realTarget, realRoot)) {
+        const realRel = toPosixRel(realRoot, realTarget);
+        if (isSensitiveWorkspacePath(realRel)) return true;
+      }
+    } catch {
+      // File may be deleted or staged-only; lexical check above still applies
+    }
+  }
+  return false;
+}
+
+function extractPathsFromDiffChunk(chunk) {
+  const paths = [];
+  const lines = String(chunk || '').split(/\r?\n/);
+  const header = lines[0] || '';
+  if (header.startsWith('diff --git ')) {
+    const rest = header.slice('diff --git '.length);
+    const quotedMatch = rest.match(/^("(?:\\.|[^"])+")\s+("(?:\\.|[^"])+")$/);
+    if (quotedMatch) {
+      paths.push(unquoteGitPath(quotedMatch[1]), unquoteGitPath(quotedMatch[2]));
+    } else {
+      const splitMatch = rest.match(/^a\/(.+?)\s+b\/(.+)$/);
+      if (splitMatch) {
+        paths.push(splitMatch[1], splitMatch[2]);
+      }
+    }
+  }
+  for (let i = 1; i < Math.min(lines.length, 10); i += 1) {
+    const line = lines[i];
+    if (line.startsWith('--- ')) {
+      const p = unquoteGitPath(line.slice(4));
+      if (p && p !== '/dev/null') paths.push(p);
+    } else if (line.startsWith('+++ ')) {
+      const p = unquoteGitPath(line.slice(4));
+      if (p && p !== '/dev/null') paths.push(p);
+    } else if (line.startsWith('rename from ')) {
+      paths.push(unquoteGitPath(line.slice('rename from '.length)));
+    } else if (line.startsWith('rename to ')) {
+      paths.push(unquoteGitPath(line.slice('rename to '.length)));
+    } else if (line.startsWith('@@ ')) {
+      break;
+    }
+  }
+  return paths;
+}
+
+function filterSensitiveGitDiff(realRoot, diffText) {
+  const raw = String(diffText || '');
+  if (!raw) return '';
+  const chunks = raw.split(/(?=^diff --git )/m);
+  const kept = [];
+  for (const chunk of chunks) {
+    if (!chunk) continue;
+    if (!chunk.startsWith('diff --git ')) {
+      kept.push(chunk);
+      continue;
+    }
+    const chunkPaths = extractPathsFromDiffChunk(chunk);
+    if (chunkPaths.some((p) => isSensitiveGitPath(realRoot, p))) {
+      continue;
+    }
+    kept.push(chunk);
+  }
+  return kept.join('');
 }
 
 const MIME_BY_EXT = Object.freeze({
@@ -722,6 +808,9 @@ function createMobileWorkspaceService({
     if (relPath !== undefined && relPath !== null && relPath !== '') {
       const argCheck = validateSafeGitArg(relPath, 'INVALID_PATH');
       if (!argCheck.ok) return argCheck;
+      if (isSensitiveWorkspacePath(argCheck.value)) {
+        return sensitiveBlockedError();
+      }
     }
     const resolved = resolveRootAndTarget({
       root,
@@ -729,6 +818,11 @@ function createMobileWorkspaceService({
       mustExist: false
     });
     if (!resolved.ok) return resolved;
+
+    const filterRel = relPath ? toPosixRel(resolved.realRoot, resolved.realTarget) : '';
+    if (relPath && (isSensitiveWorkspacePath(relPath) || isSensitiveGitPath(resolved.realRoot, filterRel))) {
+      return sensitiveBlockedError();
+    }
 
     const checkRepo = await runGit(resolved.realRoot, ['rev-parse', '--is-inside-work-tree']);
     if (!checkRepo.ok || checkRepo.stdout.trim() !== 'true') {
@@ -751,7 +845,6 @@ function createMobileWorkspaceService({
       if (symRes.ok) branch = symRes.stdout.trim();
     }
 
-    const filterRel = relPath ? toPosixRel(resolved.realRoot, resolved.realTarget) : '';
     const pathSpecArgs = filterRel ? ['--', filterRel] : [];
 
     const hasHeadRes = await runGit(resolved.realRoot, ['rev-parse', '--verify', 'HEAD']);
@@ -772,6 +865,8 @@ function createMobileWorkspaceService({
       if (unstagedNum.ok) numstatOut = unstagedNum.stdout;
     }
 
+    diffText = filterSensitiveGitDiff(resolved.realRoot, diffText);
+
     let truncated = false;
     const rawDiffBuf = Buffer.from(diffText, 'utf8');
     if (rawDiffBuf.byteLength > defaultDiffLimit) {
@@ -779,7 +874,8 @@ function createMobileWorkspaceService({
       truncated = true;
     }
 
-    const files = parseGitFiles(statusRes.ok ? statusRes.stdout : '', numstatOut);
+    const files = parseGitFiles(statusRes.ok ? statusRes.stdout : '', numstatOut)
+      .filter((f) => f && !isSensitiveGitPath(resolved.realRoot, f.path));
     return {
       ok: true,
       isGitRepo: true,

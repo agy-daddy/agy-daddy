@@ -448,12 +448,14 @@ test('pwa-server serves tokenized manifest start_url and manifest link for Add-t
     assert.equal(authManifestRes.status, 200);
     assert.equal(JSON.parse(authManifestRes.text).start_url, '/?enter=1');
 
-    // 4. Console entry /?t=<token>&enter=1 exchanges URL token for HttpOnly session cookie and 302 redirects stripping t
-    const consoleRedir = await httpRequest(`${baseUrl}/?t=${secretToken}&enter=1`, {
+    // 4. Console entry /?t=<pairingTicket>&enter=1 exchanges ticket for HttpOnly session cookie and 302 redirects stripping t
+    const ticket1 = server.issuePairingTicket().ticket;
+    const consoleRedir = await httpRequest(`${baseUrl}/?t=${ticket1}&enter=1`, {
       headers: { 'cf-ray': 'test-cf-ray', Host: 'remote.example.com' }
     });
     assert.equal(consoleRedir.status, 302);
     assert.equal(consoleRedir.headers.location, '/?enter=1');
+    assert.equal(consoleRedir.headers['cache-control'], 'private, no-store');
     const consoleCookie = String(consoleRedir.headers['set-cookie']?.[0] || '');
     assert.match(consoleCookie, /agy_remote_session=ags_/);
     assert.match(consoleCookie, /HttpOnly/i);
@@ -463,12 +465,14 @@ test('pwa-server serves tokenized manifest start_url and manifest link for Add-t
     assert.equal(consoleRes.status, 200);
     assert.equal(consoleRes.text.includes(secretToken), false);
 
-    // 5. Landing entry /?t=<token> exchanges URL token for HttpOnly session cookie and 302 redirects stripping t
-    const landingRedir = await httpRequest(`${baseUrl}/?t=${secretToken}`, {
+    // 5. Landing entry /?t=<pairingTicket> exchanges ticket for HttpOnly session cookie and 302 redirects stripping t
+    const ticket2 = server.issuePairingTicket().ticket;
+    const landingRedir = await httpRequest(`${baseUrl}/?t=${ticket2}`, {
       headers: { 'cf-ray': 'test-cf-ray', Host: 'remote.example.com' }
     });
     assert.equal(landingRedir.status, 302);
     assert.equal(landingRedir.headers.location, '/');
+    assert.equal(landingRedir.headers['cache-control'], 'private, no-store');
     const landingCookie = String(landingRedir.headers['set-cookie']?.[0] || '');
     assert.match(landingCookie, /agy_remote_session=ags_/);
     const landingRes = await httpRequest(`${baseUrl}${landingRedir.headers.location}`, {
@@ -476,6 +480,13 @@ test('pwa-server serves tokenized manifest start_url and manifest link for Add-t
     });
     assert.equal(landingRes.status, 200);
     assert.equal(landingRes.text.includes(secretToken), false);
+
+    // 6. Raw long-term pairing token cannot be redeemed on /?t=
+    const rawRedir = await httpRequest(`${baseUrl}/?t=${secretToken}&enter=1`, {
+      headers: { 'cf-ray': 'test-cf-ray', Host: 'remote.example.com' }
+    });
+    assert.equal(rawRedir.status, 200);
+    assert.equal(rawRedir.headers['set-cookie'], undefined);
   } finally {
     await server.stop();
   }

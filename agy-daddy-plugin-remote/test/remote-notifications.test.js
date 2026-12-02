@@ -269,7 +269,13 @@ test('plugin host settings toggle enablePushNotifications & enableAppBadge live 
     await harness.updatePluginSettings('agy-daddy.remote', { permissionLevel: 'L1', allowRemoteWrite: true });
     const remoteSvc = harness.bus.getServiceProxy('remote');
     const st0 = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
+    const { ticket } = await remoteSvc.issuePairingTicket();
+    const ex = await httpRequest(`${st0.url}/api/v1/auth/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: { token: ticket }
+    });
+    const token = ex.json.sessionToken;
     const auth = { Authorization: `Bearer ${token}` };
 
     assert.equal(st0.enablePushNotifications, true);

@@ -205,8 +205,18 @@ test('Phase 3 Full Matrix: 全 9 官方仓全员 Isolated 拓扑启动 + 全托�
     assert.equal(rStatus.running, true);
     assert.equal(rStatus.allowRemoteWrite, false);
 
+    assert.equal((await httpRequest(`${rStatus.url}/api/snapshot`, { headers: { Authorization: `Bearer ${rToken}` } })).status, 401);
+    const { ticket: rTicket } = await remoteSvc.issuePairingTicket();
+    const rEx = await httpRequest(`${rStatus.url}/api/v1/auth/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: { token: rTicket }
+    });
+    assert.equal(rEx.status, 200);
+    const rSessionToken = rEx.json.sessionToken;
+
     const snapResp = await httpRequest(`${rStatus.url}/api/snapshot`, {
-      headers: { Authorization: `Bearer ${rToken}` }
+      headers: { Authorization: `Bearer ${rSessionToken}` }
     });
     assert.equal(snapResp.status, 200);
     assert.equal(snapResp.json.ok, true);
@@ -293,8 +303,17 @@ test('Phase 3 Degradation Matrix: 5 组孤立单插件独立启动、降级可�
     const st = await remoteSvc.getStatus();
     const token = await remoteSvc.getPairingToken();
     assert.equal(st.running, true);
+    assert.equal((await httpRequest(`${st.url}/api/snapshot`, { headers: { Authorization: `Bearer ${token}` } })).status, 401);
+    const { ticket } = await remoteSvc.issuePairingTicket();
+    const ex = await httpRequest(`${st.url}/api/v1/auth/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: { token: ticket }
+    });
+    assert.equal(ex.status, 200);
+    const sessionToken = ex.json.sessionToken;
     const snap = await httpRequest(`${st.url}/api/snapshot`, {
-      headers: { Authorization: `Bearer ${token}` }
+      headers: { Authorization: `Bearer ${sessionToken}` }
     });
     assert.equal(snap.status, 200);
     assert.equal(snap.json.panels.context.available, false);
@@ -302,7 +321,7 @@ test('Phase 3 Degradation Matrix: 5 组孤立单插件独立启动、降级可�
     assert.equal(snap.json.panels.quota.available, false);
     const writeBlocked = await httpRequest(`${st.url}/api/action`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
       body: { action: 'ping' }
     });
     assert.equal(writeBlocked.status, 403);

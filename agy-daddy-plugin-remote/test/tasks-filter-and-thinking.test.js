@@ -165,7 +165,13 @@ test('remote.list-orchestrator-thinking-levels 动态读取主控真实档位、
 
     const remoteSvc = harness.bus.getServiceProxy('remote');
     const st = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
+    const { ticket } = await remoteSvc.issuePairingTicket();
+    const ex = await httpRequest(`${st.url}/api/v1/auth/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: { token: ticket }
+    });
+    const token = ex.json.sessionToken;
     const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
     const boot1 = await httpRequest(`${st.url}/api/v1/bootstrap`, { headers: auth });
@@ -394,7 +400,13 @@ test('GET /api/v1/tasks HTTP 接口支持 ?sessionId=&project= 参数及 filters
 
     const remoteSvc = harness.bus.getServiceProxy('remote');
     const st = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
+    const { ticket } = await remoteSvc.issuePairingTicket();
+    const ex = await httpRequest(`${st.url}/api/v1/auth/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: { token: ticket }
+    });
+    const token = ex.json.sessionToken;
     const auth = { Authorization: `Bearer ${token}` };
 
     const fullRes = await httpRequest(`${st.url}/api/v1/tasks`, { headers: auth });

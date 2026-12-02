@@ -3042,16 +3042,33 @@ async function activate(host) {
   });
   sseBrokerRef = sseBroker;
 
-  function buildChannelUrls() {
+  function stripUrlTokenParam(rawUrl) {
+    const text = String(rawUrl || '').trim();
+    if (!text) return '';
+    if (!/[?&](?:t|token)=/i.test(text)) return text;
+    try {
+      const u = new URL(text);
+      u.searchParams.delete('t');
+      u.searchParams.delete('token');
+      const cleaned = u.toString();
+      return u.pathname === '/' && !u.search && !u.hash ? u.origin : cleaned;
+    } catch {
+      return text;
+    }
+  }
+
+  function buildChannelUrls(pairingTicket = '') {
+    const cleanTicket = String(pairingTicket || '').trim();
+    const withTicket = (base) => (cleanTicket ? `${base}/?t=${encodeURIComponent(cleanTicket)}` : base);
     const localUrl = server?.getLocalUrl() || '';
     const urls = {};
     if (localUrl && config.channels.loopback) {
-      urls.loopback = `${localUrl}/?t=${config.token}`;
+      urls.loopback = withTicket(localUrl);
     }
     const needLan = Boolean(server?.port && config.channels.lan);
     const needTailscale = Boolean(server?.port && config.channels.tailscale);
     if (needTailscale && tailscaleHttpsUrl) {
-      urls.tailscale = `${tailscaleHttpsUrl}/?t=${config.token}`;
+      urls.tailscale = withTicket(tailscaleHttpsUrl);
     }
     if (needLan || needTailscale) {
       const ifaces = os.networkInterfaces();
@@ -3066,17 +3083,17 @@ async function activate(host) {
           if (info.internal || !info.address) continue;
           if (info.family === 'IPv4') {
             if (needTailscale && !urls.tailscale && isTailscaleIp(info.address)) {
-              urls.tailscale = `http://${info.address}:${server.port}/?t=${config.token}`;
+              urls.tailscale = withTicket(`http://${info.address}:${server.port}`);
             } else if (needLan && isLanIp(info.address)) {
-              const cand = `http://${info.address}:${server.port}/?t=${config.token}`;
+              const cand = withTicket(`http://${info.address}:${server.port}`);
               if (isPhysical && !lanPreferred) lanPreferred = cand;
               else if (!isVirtual && !lanSecondary) lanSecondary = cand;
               else if (!lanFallback) lanFallback = cand;
             } else if (needLan && !lanFallback && !isVirtual && !isTailscaleIp(info.address)) {
-              lanFallback = `http://${info.address}:${server.port}/?t=${config.token}`;
+              lanFallback = withTicket(`http://${info.address}:${server.port}`);
             }
           } else if (info.family === 'IPv6' && needTailscale && !tsIpv6Fallback && isTailscaleIp(info.address)) {
-            tsIpv6Fallback = `http://[${info.address}]:${server.port}/?t=${config.token}`;
+            tsIpv6Fallback = withTicket(`http://[${info.address}]:${server.port}`);
           }
         }
       }
@@ -3088,12 +3105,12 @@ async function activate(host) {
     }
     if (server?.port && config.channels.bonjour) {
       const hostName = os.hostname().replace(/\.local$/i, '');
-      urls.bonjour = `http://${hostName}.local:${server.port}/?t=${config.token}`;
+      urls.bonjour = withTicket(`http://${hostName}.local:${server.port}`);
     }
     if (config.channels.cloudflare) {
       const cfState = cloudflared.getState();
       const pubUrl = cfState.publicUrl || (config.tunnelMode === 'named' ? config.tunnelHostname : '');
-      if (pubUrl) urls.cloudflare = `${pubUrl}/?t=${config.token}`;
+      if (pubUrl) urls.cloudflare = withTicket(pubUrl.replace(/\/+$/, ''));
     }
     return urls;
   }
@@ -3125,7 +3142,7 @@ async function activate(host) {
       configuredPort: config.port,
       url: localUrl,
       primaryChannel,
-      primaryUrl,
+      primaryUrl: stripUrlTokenParam(primaryUrl),
       permissionLevel: config.permissionLevel,
       allowRemoteWrite: config.allowRemoteWrite === true,
       allowedRoots: getEffectiveAllowedRoots(),
@@ -3159,6 +3176,34 @@ async function activate(host) {
       registeredPanels: Array.from(extraPanels.keys()),
       registeredActions: Array.from(extraActions.keys()),
       updatedAt: Date.now()
+    };
+  }
+
+  function buildMobileStatus() {
+    const st = buildStatus();
+    return {
+      running: st.running,
+      port: st.port,
+      primaryChannel: st.primaryChannel,
+      primaryUrl: stripUrlTokenParam(st.primaryUrl),
+      permissionLevel: st.permissionLevel,
+      allowRemoteWrite: st.allowRemoteWrite,
+      allowedRoots: Array.isArray(st.allowedRoots) ? [...st.allowedRoots] : [],
+      channels: { ...(st.channels || {}) },
+      tunnelMode: st.tunnelMode,
+      tunnelHostname: st.tunnelHostname,
+      hasTunnelToken: st.hasTunnelToken,
+      tunnelConfigError: st.tunnelConfigError,
+      tunnelState: st.tunnelState ? { ...st.tunnelState } : null,
+      remoteDisplay: st.remoteDisplay ? { ...st.remoteDisplay } : {},
+      enablePushNotifications: st.enablePushNotifications,
+      enableAppBadge: st.enableAppBadge,
+      pinEnabled: st.pinEnabled,
+      devicesCount: st.devicesCount,
+      clientsCount: st.clientsCount,
+      sessionTtlDays: st.sessionTtlDays,
+      pendingConfirmationsCount: Array.isArray(st.pendingConfirmations) ? st.pendingConfirmations.length : 0,
+      updatedAt: st.updatedAt
     };
   }
 
@@ -3271,9 +3316,7 @@ async function activate(host) {
         const useAbsCf = reqCtx?.channel !== 'cloudflare' && Boolean(cfBaseUrl);
         const preferPcWebOnCf = detectClientPlatform(reqCtx?.req) === 'desktop'
           && Boolean((latestPcWeb.proxyRunning ?? latestPcWeb.running) && latestPcWeb.port && latestPcWeb.channels?.cloudflare === true);
-        const cfEnterPath = preferPcWebOnCf
-          ? `/pc/?token=${encodeURIComponent(providedToken)}`
-          : `/?t=${encodeURIComponent(providedToken)}&enter=1`;
+        const cfEnterPath = preferPcWebOnCf ? '/pc/' : '/?enter=1';
         entries.push({
           key: 'cloudflare',
           label: sp.label,
@@ -3299,7 +3342,7 @@ async function activate(host) {
           enterUrl: rawUrl,
           probeUrl: `${u.origin}/api/ping`,
           fallbackProbeUrl: `${u.origin}/api/ping-gif`,
-          httpEntryUrl: u.protocol === 'http:' ? `${u.origin}/entry?t=${encodeURIComponent(providedToken)}` : '',
+          httpEntryUrl: u.protocol === 'http:' ? `${u.origin}/entry` : '',
           isCurrent: reqCtx?.channel === sp.key
         });
       } catch {}
@@ -4283,8 +4326,7 @@ async function activate(host) {
         };
       }
       if (commandId === 'remote.status') {
-        const st = buildStatus();
-        return { ok: true, commandId, result: st };
+        return { ok: true, commandId, result: buildMobileStatus() };
       }
       if (commandId === 'remote.check-cloudflared') {
         const bin = detectCloudflaredBinary();
@@ -4489,6 +4531,11 @@ async function activate(host) {
     getPairingToken() {
       return config.token;
     },
+    issuePairingTicket(opts = {}) {
+      if (!server) return { ok: false, error: 'SERVER_NOT_RUNNING', ticket: '' };
+      const issued = server.issuePairingTicket(opts);
+      return { ok: true, ...issued };
+    },
     getConfirmSecret() {
       return config.confirmSecret;
     },
@@ -4522,7 +4569,8 @@ async function activate(host) {
       };
     },
     getPairingBundle() {
-      const urls = buildChannelUrls();
+      const pairingTicket = server ? server.issuePairingTicket({ reuseActive: true }).ticket : '';
+      const urls = buildChannelUrls(pairingTicket);
       const { primaryChannel, primaryUrl } = resolvePrimaryChannel(urls, config.channels);
       const qrSvgs = buildQrSvgMap(urls);
       const primaryQrSvg = qrSvgs[primaryChannel] || safeGenerateQrSvg(primaryUrl);
@@ -4565,7 +4613,8 @@ async function activate(host) {
       if (config.channels.tailscale) {
         await refreshTailscaleServeUrl();
       }
-      const urls = buildChannelUrls();
+      const pairingTicket = server ? server.issuePairingTicket({ reuseActive: true }).ticket : '';
+      const urls = buildChannelUrls(pairingTicket);
       const { primaryChannel, primaryUrl } = resolvePrimaryChannel(urls, config.channels);
       const requestedChannel = typeof opts?.channel === 'string' ? opts.channel.trim().toLowerCase() : '';
       let targetChannel = primaryChannel;

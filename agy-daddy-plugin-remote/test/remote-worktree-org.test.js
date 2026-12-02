@@ -155,8 +155,14 @@ test('remote: worktree discovery, StartCascade workspaceUris, sibling fs/git aut
 
   const remoteSvc = harness.bus.getServiceProxy('remote');
   const st = await remoteSvc.getStatus();
-  const token = await remoteSvc.getPairingToken();
   const base = st.url;
+  const { ticket } = await remoteSvc.issuePairingTicket();
+  const ex = await httpRequest(`${base}/api/v1/auth/exchange`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: { token: ticket }
+  });
+  const token = ex.json.sessionToken;
   const auth = { Authorization: `Bearer ${token}` };
 
   const pMain = await httpRequest(`${base}/api/v1/projects`, {
@@ -388,8 +394,14 @@ test('HUB-346: PWA GET /api/v1/tasks preserves worktreeId and worktree root proj
 
   const remoteSvc = harness.bus.getServiceProxy('remote');
   const st = await remoteSvc.getStatus();
-  const token = await remoteSvc.getPairingToken();
   const base = st.url;
+  const { ticket } = await remoteSvc.issuePairingTicket();
+  const ex = await httpRequest(`${base}/api/v1/auth/exchange`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: { token: ticket }
+  });
+  const token = ex.json.sessionToken;
   const auth = { Authorization: `Bearer ${token}` };
 
   const orgRes = await httpRequest(`${base}/api/v1/sessions/org?refreshWorktrees=1`, { headers: auth });

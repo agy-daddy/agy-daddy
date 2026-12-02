@@ -181,7 +181,8 @@ test('E2E: remote + web shared Cloudflare tunnel (/pc proxy), unified token rota
     assert.equal(desktopLocalStatus.status, 200);
     assert.equal(desktopLocalStatus.json.channel, 'loopback');
 
-    const mobileRootRedir = await httpRequest(`${remoteBase}/?t=${sharedToken}`, {
+    const mobilePairTicket = (await remoteSvc.issuePairingTicket()).ticket;
+    const mobileRootRedir = await httpRequest(`${remoteBase}/?t=${mobilePairTicket}`, {
       headers: { ...cfHeaders, 'User-Agent': iphoneUa }
     });
     assert.equal(mobileRootRedir.status, 302);

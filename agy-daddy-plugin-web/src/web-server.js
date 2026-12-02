@@ -42,8 +42,10 @@ const DEFAULT_MAX_BODY_BYTES = 4 * 1024 * 1024;
 const DEFAULT_RING_BUFFER_SIZE = 200;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 15000;
 const DEFAULT_IDLE_DELTA_POLL_INTERVAL_MS = 400;
-const DEFAULT_ACTIVE_DELTA_POLL_INTERVAL_MS = 50;
+const DEFAULT_ACTIVE_DELTA_POLL_INTERVAL_MS = 200;
 const DEFAULT_BURST_WINDOW_MS = 2500;
+const DEFAULT_MAX_POLL_BACKOFF_MS = 5000;
+const DEFAULT_MAX_ACTIVE_POLL_SESSIONS = 8;
 const SWITCH_TICKET_TTL_MS = 60 * 1000;
 const SWITCH_TICKET_MAX_SIZE = 64;
 const AUTH_RATE_LIMIT_MAX_FAILS = 15;
@@ -517,6 +519,18 @@ class WebServer {
 
     const parsedBurst = options.burstWindowMs === undefined ? DEFAULT_BURST_WINDOW_MS : Number(options.burstWindowMs);
     this.burstWindowMs = Number.isFinite(parsedBurst) && parsedBurst >= 0 ? parsedBurst : DEFAULT_BURST_WINDOW_MS;
+    const parsedMaxBackoff = options.maxPollBackoffMs === undefined
+      ? DEFAULT_MAX_POLL_BACKOFF_MS
+      : Number(options.maxPollBackoffMs);
+    this.maxPollBackoffMs = Number.isFinite(parsedMaxBackoff) && parsedMaxBackoff > 0
+      ? parsedMaxBackoff
+      : DEFAULT_MAX_POLL_BACKOFF_MS;
+    const parsedMaxActiveSessions = options.maxActivePollSessions === undefined
+      ? DEFAULT_MAX_ACTIVE_POLL_SESSIONS
+      : Number(options.maxActivePollSessions);
+    this.maxActivePollSessions = Number.isInteger(parsedMaxActiveSessions) && parsedMaxActiveSessions >= 0
+      ? parsedMaxActiveSessions
+      : DEFAULT_MAX_ACTIVE_POLL_SESSIONS;
     this.sessionDetailTimeoutMs = Number.isFinite(Number(options.sessionDetailTimeoutMs)) && Number(options.sessionDetailTimeoutMs) > 0
       ? Number(options.sessionDetailTimeoutMs)
       : 15000;
@@ -526,6 +540,7 @@ class WebServer {
     this._sockets = new Set();
     this._sseClients = new Set();
     this._sessionPollers = new Map();
+    this._pollerFocusSeq = 0;
     this._sessionQueues = new Map();
     this._queueDispatching = new Set();
     this._ringBuffer = [];
@@ -3357,7 +3372,7 @@ class WebServer {
     const thisRef = this;
     this._sseClients.add(client);
     if (sessionId) {
-      this._ensureSessionPoller(sessionId);
+      this._ensureSessionPoller(sessionId, { touchFocus: true });
     }
 
     heartbeatTimer = setInterval(() => {
@@ -3374,46 +3389,123 @@ class WebServer {
     return typeof status === 'string' && /RUNNING|GENERATING/i.test(status);
   }
 
-  _syncSessionPollerInterval(sessionId, entry, isRunningNow = false) {
+  _hasSseClientForSession(sessionId) {
+    for (const client of this._sseClients) {
+      if (client.sessionId === sessionId) return true;
+    }
+    return false;
+  }
+
+  _computeActivePollSessionIds(now = Date.now()) {
+    if (this.maxActivePollSessions <= 0) {
+      return new Set();
+    }
+    const candidates = [];
+    for (const [sid, entry] of this._sessionPollers.entries()) {
+      const inBurst = entry.burstUntil > 0 && now < entry.burstUntil;
+      if (this._isRunningStatus(entry.lastStatus) || inBurst) {
+        candidates.push({
+          sid,
+          hasSseClient: this._hasSseClientForSession(sid) ? 1 : 0,
+          lastFocusedSeq: entry.lastFocusedSeq || 0
+        });
+      }
+    }
+    if (candidates.length <= this.maxActivePollSessions) {
+      return new Set(candidates.map((c) => c.sid));
+    }
+    candidates.sort((a, b) => (
+      b.hasSseClient - a.hasSseClient ||
+      b.lastFocusedSeq - a.lastFocusedSeq
+    ));
+    return new Set(candidates.slice(0, this.maxActivePollSessions).map((c) => c.sid));
+  }
+
+  _computePollerDelayMs(entry, isActiveSlot) {
+    const baseMs = isActiveSlot ? this.activeDeltaPollIntervalMs : this.idleDeltaPollIntervalMs;
+    if (baseMs <= 0) return 0;
+    if (entry.consecutiveFailures > 0) {
+      const exp = Math.min(entry.consecutiveFailures, 20);
+      const maxBackoff = Math.max(this.maxPollBackoffMs, baseMs);
+      return Math.min(maxBackoff, baseMs * (2 ** exp));
+    }
+    return baseMs;
+  }
+
+  _scheduleSessionPoller(sessionId, entry, delayMs, { forceReschedule = false } = {}) {
     if (!entry || this._sessionPollers.get(sessionId) !== entry) return;
-    const inBurst = entry.burstUntil > 0 && Date.now() < entry.burstUntil;
-    const desiredMs = (isRunningNow || inBurst)
-      ? this.activeDeltaPollIntervalMs
-      : this.idleDeltaPollIntervalMs;
-    if (desiredMs <= 0) return;
-    if (entry.currentIntervalMs === desiredMs && entry.timer) return;
-    if (entry.timer) clearInterval(entry.timer);
-    entry.currentIntervalMs = desiredMs;
-    entry.timer = setInterval(() => {
+    if (delayMs <= 0) {
+      if (entry.timer) clearTimeout(entry.timer);
+      entry.timer = null;
+      entry.currentIntervalMs = 0;
+      return;
+    }
+    if (!forceReschedule && entry.timer && entry.currentIntervalMs === delayMs) return;
+    if (entry.timer) clearTimeout(entry.timer);
+    entry.currentIntervalMs = delayMs;
+    entry.timer = setTimeout(() => {
+      if (this._sessionPollers.get(sessionId) !== entry) return;
+      entry.timer = null;
       void this._pollSessionDelta(sessionId);
-    }, desiredMs);
+    }, delayMs);
     entry.timer.unref?.();
   }
 
-  _ensureSessionPoller(sessionId) {
+  _rebalanceSessionPollers(forceSessionId = null) {
+    const activeIds = this._computeActivePollSessionIds(Date.now());
+    for (const [sid, entry] of this._sessionPollers.entries()) {
+      if (entry.running) continue;
+      const delayMs = this._computePollerDelayMs(entry, activeIds.has(sid));
+      this._scheduleSessionPoller(sid, entry, delayMs, {
+        forceReschedule: sid === forceSessionId || !entry.timer
+      });
+    }
+  }
+
+  _syncSessionPollerInterval(sessionId, entry, _isRunningNow = false) {
+    if (!entry || this._sessionPollers.get(sessionId) !== entry) return;
+    this._rebalanceSessionPollers(sessionId);
+  }
+
+  _ensureSessionPoller(sessionId, { touchFocus = false } = {}) {
     if (!sessionId || this.idleDeltaPollIntervalMs <= 0 || typeof this.harnessAdapter?.pollDelta !== 'function') {
       return;
     }
-    if (this._sessionPollers.has(sessionId)) return;
+    const existing = this._sessionPollers.get(sessionId);
+    if (existing) {
+      if (touchFocus) {
+        existing.lastFocusedSeq = ++this._pollerFocusSeq;
+        this._rebalanceSessionPollers();
+      }
+      return;
+    }
     const entry = {
       timer: null,
       running: false,
       lastStatus: undefined,
       pending: false,
       burstUntil: 0,
-      currentIntervalMs: 0
+      currentIntervalMs: 0,
+      consecutiveFailures: 0,
+      lastFocusedSeq: ++this._pollerFocusSeq
     };
     this._sessionPollers.set(sessionId, entry);
-    this._syncSessionPollerInterval(sessionId, entry, false);
     void this._pollSessionDelta(sessionId);
+    this._rebalanceSessionPollers();
   }
 
   _nudgeSessionPoller(sessionId) {
     const entry = this._sessionPollers.get(sessionId);
     if (!entry) return;
     entry.burstUntil = Date.now() + this.burstWindowMs;
-    this._syncSessionPollerInterval(sessionId, entry, this._isRunningStatus(entry.lastStatus));
+    entry.lastFocusedSeq = ++this._pollerFocusSeq;
+    if (entry.running) {
+      entry.pending = true;
+      this._rebalanceSessionPollers();
+      return;
+    }
     void this._pollSessionDelta(sessionId);
+    this._rebalanceSessionPollers();
   }
 
   _maybeStopSessionPoller(sessionId) {
@@ -3425,9 +3517,10 @@ class WebServer {
     }
     const entry = this._sessionPollers.get(sessionId);
     if (!entry) return;
-    if (entry.timer) clearInterval(entry.timer);
+    if (entry.timer) clearTimeout(entry.timer);
     entry.timer = null;
     this._sessionPollers.delete(sessionId);
+    this._rebalanceSessionPollers();
   }
 
   _listQueue(sessionId) {
@@ -3655,7 +3748,7 @@ class WebServer {
 
   _stopAllSessionPollers() {
     for (const entry of this._sessionPollers.values()) {
-      if (entry.timer) clearInterval(entry.timer);
+      if (entry.timer) clearTimeout(entry.timer);
       entry.timer = null;
     }
     this._sessionPollers.clear();
@@ -3668,11 +3761,20 @@ class WebServer {
       entry.pending = true;
       return;
     }
+    if (entry.timer) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
     entry.running = true;
     let isRunningNow = this._isRunningStatus(entry.lastStatus);
     try {
       const res = await this.harnessAdapter.pollDelta(sessionId);
       if (this._sessionPollers.get(sessionId) !== entry) return;
+      if (res && res.ok === false) {
+        entry.consecutiveFailures += 1;
+        return;
+      }
+      entry.consecutiveFailures = 0;
       if (res) {
         isRunningNow = this._isRunningStatus(res.status);
       }
@@ -3702,14 +3804,16 @@ class WebServer {
         void this._dispatchNextQueuedMessage(sessionId);
       }
     } catch {
-      // Transient poll errors should not break future ticks.
+      entry.consecutiveFailures += 1;
     } finally {
       entry.running = false;
       if (this._sessionPollers.get(sessionId) === entry) {
-        this._syncSessionPollerInterval(sessionId, entry, isRunningNow);
         if (entry.pending) {
           entry.pending = false;
           void this._pollSessionDelta(sessionId);
+          this._rebalanceSessionPollers();
+        } else {
+          this._rebalanceSessionPollers(sessionId);
         }
       }
     }

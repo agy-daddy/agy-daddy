@@ -1950,8 +1950,10 @@ test('D21: adaptive dual-tier delta polling defaults, backward-compatible option
   // 1. Default split options and backward-compatible deltaPollIntervalMs semantics
   const defaultSrv = createWebServer({});
   assert.equal(defaultSrv.idleDeltaPollIntervalMs, 400);
-  assert.equal(defaultSrv.activeDeltaPollIntervalMs, 50);
+  assert.equal(defaultSrv.activeDeltaPollIntervalMs, 200);
   assert.equal(defaultSrv.burstWindowMs, 2500);
+  assert.equal(defaultSrv.maxPollBackoffMs, 5000);
+  assert.equal(defaultSrv.maxActivePollSessions, 8);
   assert.equal(defaultSrv.deltaPollIntervalMs, 400);
 
   const disabledZeroSrv = createWebServer({ deltaPollIntervalMs: 0 });
@@ -1967,7 +1969,7 @@ test('D21: adaptive dual-tier delta polling defaults, backward-compatible option
   const customSlowSrv = createWebServer({ deltaPollIntervalMs: 250 });
   assert.equal(customSlowSrv.deltaPollIntervalMs, 250);
   assert.equal(customSlowSrv.idleDeltaPollIntervalMs, 250);
-  assert.equal(customSlowSrv.activeDeltaPollIntervalMs, 50);
+  assert.equal(customSlowSrv.activeDeltaPollIntervalMs, 200);
 
   const customFastSrv = createWebServer({ deltaPollIntervalMs: 35 });
   assert.equal(customFastSrv.deltaPollIntervalMs, 35);
@@ -3332,6 +3334,263 @@ test('PC-Web auth cookie persistence, duplicate agy_web_sid matching, and PIN ve
     });
     assert.equal(revokedStatus.status, 401);
     assert.equal(revokedStatus.json.error, 'PIN_REQUIRED');
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('AGYD-19: chained setTimeout polling never re-enters while previous poll is in flight', async () => {
+  const pairingToken = 'agyd19-nonreentrant-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}` };
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let totalCalls = 0;
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    idleDeltaPollIntervalMs: 100,
+    activeDeltaPollIntervalMs: 30,
+    harnessAdapter: {
+      async pollDelta(sessionId) {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        totalCalls += 1;
+        try {
+          await new Promise((r) => setTimeout(r, 120));
+          return {
+            ok: true,
+            cascadeId: sessionId,
+            status: 'CASCADE_RUN_STATUS_RUNNING',
+            totalSteps: 1,
+            stepOffset: 0,
+            events: totalCalls === 1 ? [{ seq: 0, kind: 'user', status: 'done', payload: { text: 'slow' } }] : [],
+            hasChanges: totalCalls === 1
+          };
+        } finally {
+          inFlight -= 1;
+        }
+      }
+    }
+  });
+
+  const info = await srv.start();
+  const baseUrl = `http://127.0.0.1:${info.port}`;
+  try {
+    const client = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-chain`, authHeaders);
+    await new Promise((r) => setTimeout(r, 320));
+    assert.equal(maxInFlight, 1, `expected non-reentrant polling (maxInFlight=1), got ${maxInFlight}`);
+    // 120ms poll + 30ms delay = ~150ms per cycle => at most 3 calls in 320ms
+    assert.ok(totalCalls >= 2 && totalCalls <= 3, `expected 2-3 chained polls in 320ms, got ${totalCalls}`);
+    client.close();
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('AGYD-19: polling failures apply exponential backoff capped at maxPollBackoffMs and recover on success', async () => {
+  const pairingToken = 'agyd19-backoff-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}` };
+  let mode = 'throw'; // 'throw' | 'ok_false' | 'ok'
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    idleDeltaPollIntervalMs: 60,
+    activeDeltaPollIntervalMs: 30,
+    maxPollBackoffMs: 200,
+    harnessAdapter: {
+      async pollDelta(sessionId) {
+        if (mode === 'throw') {
+          throw new Error('RPC_DOWN');
+        }
+        if (mode === 'ok_false') {
+          return { ok: false, error: 'RPC_ERROR' };
+        }
+        return {
+          ok: true,
+          cascadeId: sessionId,
+          status: 'CASCADE_RUN_STATUS_RUNNING',
+          totalSteps: 1,
+          stepOffset: 0,
+          events: [{ seq: 0, kind: 'user', status: 'done', payload: { text: 'recovered' } }],
+          hasChanges: true
+        };
+      }
+    }
+  });
+
+  const info = await srv.start();
+  const baseUrl = `http://127.0.0.1:${info.port}`;
+  try {
+    // Prevent real timer from firing between assertions by testing direct _pollSessionDelta calls after initial SSE connect
+    const client = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-backoff`, authHeaders);
+    await new Promise((r) => setTimeout(r, 20));
+    const entry = srv._sessionPollers.get('s-backoff');
+    assert.ok(entry);
+    assert.equal(entry.consecutiveFailures, 1);
+    assert.equal(entry.currentIntervalMs, 120); // idle base 60 * 2^1
+
+    mode = 'ok_false';
+    await srv._pollSessionDelta('s-backoff');
+    assert.equal(entry.consecutiveFailures, 2);
+    assert.equal(entry.currentIntervalMs, 200); // min(200, 60 * 2^2 = 240)
+
+    await srv._pollSessionDelta('s-backoff');
+    assert.equal(entry.consecutiveFailures, 3);
+    assert.equal(entry.currentIntervalMs, 200); // stays capped at maxPollBackoffMs
+
+    mode = 'ok';
+    await srv._pollSessionDelta('s-backoff');
+    assert.equal(entry.consecutiveFailures, 0);
+    assert.equal(entry.currentIntervalMs, 30); // RUNNING session immediately restores to activeDeltaPollIntervalMs
+
+    client.close();
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('AGYD-19: maxActivePollSessions caps concurrent active pollers, prioritizes recent SSE focus, and demotes excess to idle', async () => {
+  const pairingToken = 'agyd19-cap-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}` };
+  const stepCounters = { s1: 1, s2: 1, s3: 1 };
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    idleDeltaPollIntervalMs: 300,
+    activeDeltaPollIntervalMs: 40,
+    maxActivePollSessions: 2,
+    harnessAdapter: {
+      async pollDelta(sessionId) {
+        const seq = stepCounters[sessionId]++;
+        return {
+          ok: true,
+          cascadeId: sessionId,
+          status: 'CASCADE_RUN_STATUS_RUNNING',
+          totalSteps: seq,
+          stepOffset: seq - 1,
+          events: [{ seq: seq - 1, kind: 'thinking_and_text', status: 'generating', payload: { text: `${sessionId}-${seq}` } }],
+          hasChanges: true
+        };
+      }
+    }
+  });
+
+  const info = await srv.start();
+  const baseUrl = `http://127.0.0.1:${info.port}`;
+  try {
+    const c1 = await openSse(`${baseUrl}/api/v1/stream?sessionId=s1`, authHeaders);
+    await c1.waitForEvent((e) => e.event === 'session.delta');
+    const c2 = await openSse(`${baseUrl}/api/v1/stream?sessionId=s2`, authHeaders);
+    await c2.waitForEvent((e) => e.event === 'session.delta');
+    const c3 = await openSse(`${baseUrl}/api/v1/stream?sessionId=s3`, authHeaders);
+    await c3.waitForEvent((e) => e.event === 'session.delta');
+
+    // Only 2 most recently focused SSE sessions (s2, s3) stay at active 40ms; s1 is demoted to idle 300ms (not dropped)
+    assert.equal(srv._sessionPollers.get('s1').currentIntervalMs, 300);
+    assert.equal(srv._sessionPollers.get('s2').currentIntervalMs, 40);
+    assert.equal(srv._sessionPollers.get('s3').currentIntervalMs, 40);
+
+    // Demoted s1 still receives delta events at idle cadence
+    const s1Before = c1.events.filter((e) => e.event === 'session.delta').length;
+    await c1.waitForEvent((e) => e.event === 'session.delta' && e.json?.totalSteps > s1Before, 1500);
+
+    // Re-focusing s1 via a new SSE client promotes s1 to active 40ms and demotes s2 to idle 300ms
+    const c1Focus = await openSse(`${baseUrl}/api/v1/stream?sessionId=s1`, authHeaders);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(srv._sessionPollers.get('s1').currentIntervalMs, 40);
+    assert.equal(srv._sessionPollers.get('s3').currentIntervalMs, 40);
+    assert.equal(srv._sessionPollers.get('s2').currentIntervalMs, 300);
+
+    // Closing s3 frees a slot and immediately promotes s2 back to active 40ms
+    c3.close();
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(srv._sessionPollers.get('s3'), undefined);
+    assert.equal(srv._sessionPollers.get('s1').currentIntervalMs, 40);
+    assert.equal(srv._sessionPollers.get('s2').currentIntervalMs, 40);
+
+    c1.close();
+    c1Focus.close();
+    c2.close();
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('AGYD-19: chained scheduler preserves POST /messages burst acceleration', async () => {
+  const pairingToken = 'agyd19-burst-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}`, 'Content-Type': 'application/json' };
+  let pollState = {
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    totalSteps: 1,
+    stepOffset: 0,
+    events: [{ seq: 0, kind: 'user', status: 'done', payload: { text: 'init' } }],
+    hasChanges: true
+  };
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    idleDeltaPollIntervalMs: 400,
+    activeDeltaPollIntervalMs: 200,
+    burstWindowMs: 280,
+    harnessAdapter: {
+      async pollDelta(sessionId) {
+        const out = {
+          ok: true,
+          cascadeId: sessionId,
+          status: pollState.status,
+          totalSteps: pollState.totalSteps,
+          stepOffset: pollState.stepOffset,
+          events: pollState.events,
+          hasChanges: pollState.hasChanges
+        };
+        pollState.hasChanges = false;
+        pollState.events = [];
+        return out;
+      },
+      async sendMessage(sessionId, body) {
+        pollState = {
+          status: 'CASCADE_RUN_STATUS_IDLE',
+          totalSteps: 2,
+          stepOffset: 1,
+          events: [{ seq: 1, kind: 'user', status: 'done', payload: { text: body.text } }],
+          hasChanges: true
+        };
+        return { ok: true, cascadeId: sessionId };
+      }
+    }
+  });
+
+  const info = await srv.start();
+  const baseUrl = `http://127.0.0.1:${info.port}`;
+  try {
+    const client = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-burst`, authHeaders);
+    await client.waitForEvent((e) => e.event === 'session.delta' && e.json?.totalSteps === 1);
+    const poller = srv._sessionPollers.get('s-burst');
+    assert.equal(poller.currentIntervalMs, 400);
+
+    const t0 = Date.now();
+    const res = await httpRequest(`${baseUrl}/api/v1/sessions/s-burst/messages`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: { text: 'burst-check' }
+    });
+    assert.equal(res.status, 200);
+    await client.waitForEvent((e) => e.event === 'session.delta' && e.json?.totalSteps === 2);
+    assert.ok(Date.now() - t0 <= 80);
+    assert.equal(poller.currentIntervalMs, 200);
+
+    // After burstWindowMs expires, next chained poll returns to idle 400ms
+    await new Promise((r) => setTimeout(r, 450));
+    assert.equal(poller.currentIntervalMs, 400);
+    client.close();
   } finally {
     await srv.stop();
   }

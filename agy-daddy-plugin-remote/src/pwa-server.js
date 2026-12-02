@@ -26,6 +26,7 @@ const {
 const { generatePwaHtml } = require('./pwa-html');
 const { generateTunnelLandingHtml } = require('./tunnel-landing-html');
 const { resolveWorkspaceOrg } = require('./session-org-store');
+const { isSensitiveWorkspacePath } = require('./mobile-workspace');
 
 const workspaceOrg = resolveWorkspaceOrg(null);
 
@@ -275,12 +276,6 @@ function sha256Hex(input) {
   return crypto.createHash('sha256').update(input).digest('hex');
 }
 
-function normalizeConfirmRelPath(rawPath) {
-  const norm = path.posix.normalize(String(rawPath || '').replace(/\\/g, '/').trim());
-  if (!norm || norm === '.') return '';
-  return norm.replace(/^\/+/, '').replace(/^\.\//, '');
-}
-
 function normalizeConfirmRoot(rawRoot) {
   const clean = String(rawRoot || '').trim();
   if (!clean) return '';
@@ -289,26 +284,6 @@ function normalizeConfirmRoot(rawRoot) {
   } catch {
     return path.resolve(clean);
   }
-}
-
-function isSensitiveConfirmRelPath(relPath) {
-  const clean = normalizeConfirmRelPath(relPath);
-  if (!clean) return false;
-  const parts = clean.split('/').filter(Boolean);
-  const dirs = new Set(['.aws', '.ssh']);
-  if (parts.some((p) => dirs.has(p.toLowerCase()))) return true;
-  if (/(?:^|\/)\.git\/config$/i.test(clean) || /(?:^|\/)\.docker\/config\.json$/i.test(clean)) return true;
-  const base = parts[parts.length - 1] || '';
-  return (
-    /^\.env(?:\..*)?$/i.test(base) ||
-    /^.*\.pem$/i.test(base) ||
-    /^.*\.key$/i.test(base) ||
-    /^.*\.p12$/i.test(base) ||
-    /^.*\.pfx$/i.test(base) ||
-    /^id_rsa.*$/i.test(base) ||
-    /^id_ed25519.*$/i.test(base) ||
-    /^\.(?:npmrc|pypirc|netrc|git-credentials)$/i.test(base)
-  );
 }
 
 function readJsonBody(req) {
@@ -1071,7 +1046,7 @@ class MobileRemoteServer {
     this.confirmAttemptLimits.delete(this._confirmAttemptKey(deviceId, action));
   }
 
-  _buildConfirmTargetBinding(action, { method = 'POST', pathname = '', urlObj = null, body = {} } = {}) {
+  _buildConfirmTargetBinding(action, { method = 'POST', pathname = '', urlObj = null, body = {}, isConfirmRequestEndpoint = false } = {}) {
     const cleanAction = String(action || '').trim();
     const cleanPath = String(pathname || cleanAction || '').trim();
     const safeBody = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
@@ -1092,15 +1067,40 @@ class MobileRemoteServer {
     }
 
     if (cleanPath === '/api/v1/fs/write') {
+      if (this.mobileWorkspace && typeof this.mobileWorkspace.prepareWriteTarget === 'function') {
+        const prep = this.mobileWorkspace.prepareWriteTarget({
+          root: safeBody.root,
+          path: safeBody.path,
+          content: safeBody.content
+        });
+        if (!prep.ok) {
+          return prep;
+        }
+        const target = {
+          kind: 'fs.write',
+          root: prep.realRoot,
+          path: prep.relPath,
+          bytes: prep.bytes,
+          contentSha256: sha256Hex(prep.contentBuf)
+        };
+        const rootLabel = path.basename(prep.realRoot) || prep.realRoot;
+        return {
+          ok: true,
+          target,
+          execParams: {
+            root: prep.realRoot,
+            path: prep.relPath,
+            content: prep.contentBuf
+          },
+          targetHash: sha256Hex(canonicalJsonString({ action: cleanAction, target })).slice(0, 32),
+          targetSummary: `写入文件 ${prep.relPath} (${prep.bytes} B · ${rootLabel})`
+        };
+      }
       const rawPath = typeof safeBody.path === 'string' ? safeBody.path : '';
-      if (!rawPath || !rawPath.trim()) {
+      if (!rawPath || rawPath.includes('\0')) {
         return { ok: false, statusCode: 400, error: 'INVALID_PATH' };
       }
-      const normPath = normalizeConfirmRelPath(rawPath);
-      if (!normPath) {
-        return { ok: false, statusCode: 400, error: 'INVALID_PATH' };
-      }
-      if (isSensitiveConfirmRelPath(normPath)) {
+      if (isSensitiveWorkspacePath(rawPath)) {
         return { ok: false, statusCode: 403, error: 'SENSITIVE_FILE_BLOCKED' };
       }
       let contentBuf;
@@ -1115,7 +1115,7 @@ class MobileRemoteServer {
       const target = {
         kind: 'fs.write',
         root: normRoot,
-        path: normPath,
+        path: rawPath,
         bytes: contentBuf.byteLength,
         contentSha256: sha256Hex(contentBuf)
       };
@@ -1124,7 +1124,7 @@ class MobileRemoteServer {
         ok: true,
         target,
         targetHash: sha256Hex(canonicalJsonString({ action: cleanAction, target })).slice(0, 32),
-        targetSummary: `写入文件 ${normPath} (${contentBuf.byteLength} B · ${rootLabel})`
+        targetSummary: `写入文件 ${rawPath} (${contentBuf.byteLength} B · ${rootLabel})`
       };
     }
 
@@ -1133,7 +1133,7 @@ class MobileRemoteServer {
         return { ok: false, statusCode: 400, error: 'MISSING_STAGE_PATHS' };
       }
       const normRoot = normalizeConfirmRoot(safeBody.root || '');
-      const paths = safeBody.paths.map((p) => normalizeConfirmRelPath(p));
+      const paths = safeBody.paths.map((p) => String(p ?? ''));
       const unstage = Boolean(safeBody.unstage);
       const target = { kind: 'git.stage', root: normRoot, unstage, paths };
       const preview = paths.slice(0, 3).join(', ') + (paths.length > 3 ? ` 等 ${paths.length} 项` : '');
@@ -1176,7 +1176,7 @@ class MobileRemoteServer {
     if (cleanPath === '/api/v1/git/worktree') {
       const normRoot = normalizeConfirmRoot(safeBody.root || '');
       const wtAction = String(safeBody.action || '').trim().toLowerCase();
-      const wtPath = safeBody.path ? String(safeBody.path).trim().replace(/\\/g, '/') : '';
+      const wtPath = typeof safeBody.path === 'string' ? safeBody.path : '';
       const branch = String(safeBody.branch || '').trim();
       const target = { kind: 'git.worktree', root: normRoot, action: wtAction, path: wtPath, branch, createBranch: Boolean(safeBody.createBranch) };
       return {
@@ -1219,29 +1219,30 @@ class MobileRemoteServer {
     const queryEntries = urlObj
       ? Array.from(urlObj.searchParams.entries()).sort((a, b) => (a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0])))
       : [];
-    const customTarget = safeBody.target && typeof safeBody.target === 'object' ? safeBody.target : safeBody;
+    const targetPayload = isConfirmRequestEndpoint && safeBody.target && typeof safeBody.target === 'object'
+      ? safeBody.target
+      : safeBody;
     const target = {
       kind: 'generic',
       method: String(method || '').toUpperCase(),
       pathname: cleanPath,
       query: queryEntries,
-      bodyDigest: sha256Hex(canonicalJsonString(customTarget))
+      bodyDigest: sha256Hex(canonicalJsonString(targetPayload))
     };
     const hintParts = [];
     for (const key of ['projectName', 'localDirName', 'name', 'id', 'sessionId', 'cascadeId', 'parentDir']) {
-      if (typeof customTarget[key] === 'string' && customTarget[key].trim()) {
-        hintParts.push(`${key}=${customTarget[key].trim().slice(0, 36)}`);
+      if (typeof targetPayload[key] === 'string' && targetPayload[key].trim()) {
+        hintParts.push(`${key}=${targetPayload[key].trim().slice(0, 36)}`);
       }
     }
-    const fallbackSummary = hintParts.length > 0
+    const summaryText = hintParts.length > 0
       ? `${cleanAction} (${hintParts.slice(0, 2).join(', ')})`
       : `${cleanAction} #${sha256Hex(canonicalJsonString(target)).slice(0, 8)}`;
-    const explicitSummary = typeof safeBody.targetSummary === 'string' ? safeBody.targetSummary.trim().slice(0, 120) : '';
     return {
       ok: true,
       target,
       targetHash: sha256Hex(canonicalJsonString({ action: cleanAction, target })).slice(0, 32),
-      targetSummary: explicitSummary || fallbackSummary
+      targetSummary: summaryText
     };
   }
 
@@ -1523,9 +1524,17 @@ class MobileRemoteServer {
 
   async _requireCloudflareConfirm(req, res, channel, action, urlObj = null) {
     if (channel !== 'cloudflare') return true;
-    const now = Date.now();
-    const deviceId = String(req._deviceSession?.id || '').trim();
     const body = await readJsonBody(req);
+    const now = Date.now();
+    if (req._deviceSession?.token) {
+      const liveSess = this.verifyDeviceSession(req._deviceSession.token, now);
+      if (!liveSess) {
+        sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED' });
+        return false;
+      }
+      req._deviceSession = liveSess;
+    }
+    const deviceId = String(req._deviceSession?.id || '').trim();
     const parsedUrl = urlObj || new URL(req.url || '/', 'http://127.0.0.1');
     const binding = this._buildConfirmTargetBinding(action, {
       method: req.method,
@@ -1560,6 +1569,9 @@ class MobileRemoteServer {
         now
       });
       if (check.ok) {
+        if (binding.execParams) {
+          req._confirmedExecParams = binding.execParams;
+        }
         return true;
       }
       if (check.reason === 'CONFIRM_ATTEMPTS_EXCEEDED') {
@@ -1998,7 +2010,7 @@ class MobileRemoteServer {
       'Access-Control-Allow-Origin': origin,
       Vary: 'Origin',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-AG-Client-Id, X-AG-Device-Hint, X-Agy-Confirm, X-Agy-Token, X-Agy-Pin-Session, Last-Event-ID',
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-AG-Client-Id, X-AG-Device-Hint, X-Agy-Confirm, X-Agy-Confirm-Id, X-Agy-Token, X-Agy-Pin-Session, Last-Event-ID',
       'Access-Control-Max-Age': '600'
     };
     for (const [k, v] of Object.entries(headers)) {
@@ -2128,12 +2140,12 @@ class MobileRemoteServer {
   }
 
   async _handleRedeemSwitchTicket(req, res, channel = 'loopback') {
-    const now = Date.now();
-    if (!this._checkRedeemRateLimit(req, now)) {
+    if (!this._checkRedeemRateLimit(req, Date.now())) {
       sendJson(res, 429, { ok: false, error: 'TOO_MANY_REQUESTS' });
       return;
     }
     const body = await readJsonBody(req);
+    const now = Date.now();
     const ticket = typeof body?.ticket === 'string' ? body.ticket.trim() : '';
     this._pruneExpiredSwitchTickets(now);
     const entry = ticket ? this.switchTickets.get(ticket) : null;
@@ -2668,12 +2680,20 @@ class MobileRemoteServer {
     if (method === 'POST' && pathname === '/api/v1/confirm/request') {
       if (!this._requirePermission(res, 'L1')) return;
       const body = await readJsonBody(req);
+      const now = Date.now();
+      if (req._deviceSession?.token) {
+        const liveSess = this.verifyDeviceSession(req._deviceSession.token, now);
+        if (!liveSess) {
+          sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED' });
+          return;
+        }
+        req._deviceSession = liveSess;
+      }
       const action = String(body.action || '').trim();
       if (!action) {
         sendJson(res, 400, { ok: false, error: 'MISSING_ACTION' });
         return;
       }
-      const now = Date.now();
       const deviceId = String(req._deviceSession?.id || '').trim();
       const lockState = this._getConfirmLockState(deviceId, action, now);
       if (lockState.locked) {
@@ -2690,7 +2710,8 @@ class MobileRemoteServer {
         method: 'POST',
         pathname: action.startsWith('/') ? action : pathname,
         urlObj,
-        body
+        body,
+        isConfirmRequestEndpoint: true
       });
       if (!binding.ok) {
         sendJson(res, binding.statusCode || 400, { ok: false, error: binding.error || 'INVALID_REQUEST' });
@@ -3431,11 +3452,12 @@ class MobileRemoteServer {
         return;
       }
       const body = await readJsonBody(req);
-      const result = await this.mobileWorkspace.writeFile({
+      const execTarget = req._confirmedExecParams || {
         root: body.root,
         path: body.path,
         content: body.content
-      });
+      };
+      const result = await this.mobileWorkspace.writeFile(execTarget);
       sendResult(res, result);
       return;
     }

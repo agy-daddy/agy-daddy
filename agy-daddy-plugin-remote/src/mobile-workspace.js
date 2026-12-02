@@ -39,8 +39,10 @@ const SENSITIVE_SUBPATH_PATTERNS = Object.freeze([
   /(?:^|\/)\.docker\/config\.json$/i
 ]);
 
-function isSensitiveWorkspacePath(relPosixPath) {
-  const norm = String(relPosixPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+function isSensitiveWorkspacePath(relPath, { platform = process.platform } = {}) {
+  const raw = String(relPath || '');
+  const sepNormalized = platform === 'win32' ? raw.replace(/\\/g, '/') : raw;
+  const norm = sepNormalized.replace(/^\/+|\/+$/g, '');
   if (!norm) return false;
   const parts = norm.split('/').filter(Boolean);
   if (parts.some((seg) => SENSITIVE_DIR_NAMES.has(seg.toLowerCase()))) {
@@ -109,27 +111,28 @@ function unquoteGitPath(rawPath) {
   return Buffer.from(bytes).toString('utf8');
 }
 
-function normalizeGitDiffRelPath(relPath) {
+function normalizeRawGitPath(relPath) {
   const raw = String(relPath || '');
   if (!raw) return '';
-  const stripped = raw.replace(/^(?:a|b)\//, '').replace(/^\/+/, '');
-  return stripped;
+  return raw.replace(/^\/+/, '');
+}
+
+function stripGitDiffDisplayPrefix(rawPath, expectedPrefix = '') {
+  const s = String(rawPath || '');
+  if (!s) return '';
+  if (expectedPrefix === 'a' || expectedPrefix === 'b') {
+    return s.startsWith(`${expectedPrefix}/`) ? s.slice(2).replace(/^\/+/, '') : s.replace(/^\/+/, '');
+  }
+  if (s.startsWith('a/') || s.startsWith('b/')) {
+    return s.slice(2).replace(/^\/+/, '');
+  }
+  return s.replace(/^\/+/, '');
 }
 
 function isSensitiveGitPath(realRoot, relPath) {
   if (relPath === null || relPath === undefined) return false;
-  const clean = normalizeGitDiffRelPath(relPath);
+  const clean = normalizeRawGitPath(relPath);
   if (!clean) return false;
-  // Check exact segment semantics on POSIX (where '\' can be literal filename char) as well as slash-normalized form
-  const rawParts = clean.split('/').filter(Boolean);
-  const rawBase = rawParts[rawParts.length - 1] || '';
-  if (
-    rawParts.some((seg) => SENSITIVE_DIR_NAMES.has(seg.toLowerCase())) ||
-    SENSITIVE_SUBPATH_PATTERNS.some((re) => re.test(clean)) ||
-    SENSITIVE_BASENAME_PATTERNS.some((re) => re.test(rawBase))
-  ) {
-    return true;
-  }
   if (isSensitiveWorkspacePath(clean)) return true;
   if (realRoot) {
     try {
@@ -160,21 +163,21 @@ function extractPathsFromDiffChunk(chunk) {
     const p1 = unquoteGitPath(quotedBothMatch[1]);
     const p2 = unquoteGitPath(quotedBothMatch[2]);
     if (p1 === null || p2 === null) return null;
-    paths.push(p1, p2);
+    paths.push(stripGitDiffDisplayPrefix(p1, 'a'), stripGitDiffDisplayPrefix(p2, 'b'));
   } else if (quotedLeftMatch) {
     const p1 = unquoteGitPath(quotedLeftMatch[1]);
     if (p1 === null) return null;
-    paths.push(p1, quotedLeftMatch[2]);
+    paths.push(stripGitDiffDisplayPrefix(p1, 'a'), stripGitDiffDisplayPrefix(quotedLeftMatch[2], 'b'));
   } else if (quotedRightMatch) {
     const p2 = unquoteGitPath(quotedRightMatch[2]);
     if (p2 === null) return null;
-    paths.push(quotedRightMatch[1], p2);
+    paths.push(stripGitDiffDisplayPrefix(quotedRightMatch[1], 'a'), stripGitDiffDisplayPrefix(p2, 'b'));
   } else {
     const splitMatch = rest.match(/^a\/(.+?)\s+b\/(.+)$/);
     if (!splitMatch) {
       return null;
     }
-    paths.push(splitMatch[1], splitMatch[2]);
+    paths.push(normalizeRawGitPath(splitMatch[1]), normalizeRawGitPath(splitMatch[2]));
   }
 
   for (let i = 1; i < Math.min(lines.length, 15); i += 1) {
@@ -182,32 +185,32 @@ function extractPathsFromDiffChunk(chunk) {
     if (line.startsWith('--- ')) {
       const p = unquoteGitPath(line.slice(4));
       if (p === null) return null;
-      if (p && p !== '/dev/null') paths.push(p);
+      if (p && p !== '/dev/null') paths.push(stripGitDiffDisplayPrefix(p));
     } else if (line.startsWith('+++ ')) {
       const p = unquoteGitPath(line.slice(4));
       if (p === null) return null;
-      if (p && p !== '/dev/null') paths.push(p);
+      if (p && p !== '/dev/null') paths.push(stripGitDiffDisplayPrefix(p));
     } else if (line.startsWith('rename from ')) {
       const p = unquoteGitPath(line.slice('rename from '.length));
       if (p === null) return null;
-      if (p) paths.push(p);
+      if (p) paths.push(normalizeRawGitPath(p));
     } else if (line.startsWith('rename to ')) {
       const p = unquoteGitPath(line.slice('rename to '.length));
       if (p === null) return null;
-      if (p) paths.push(p);
+      if (p) paths.push(normalizeRawGitPath(p));
     } else if (line.startsWith('copy from ')) {
       const p = unquoteGitPath(line.slice('copy from '.length));
       if (p === null) return null;
-      if (p) paths.push(p);
+      if (p) paths.push(normalizeRawGitPath(p));
     } else if (line.startsWith('copy to ')) {
       const p = unquoteGitPath(line.slice('copy to '.length));
       if (p === null) return null;
-      if (p) paths.push(p);
+      if (p) paths.push(normalizeRawGitPath(p));
     } else if (line.startsWith('@@ ')) {
       break;
     }
   }
-  const normalized = paths.map(normalizeGitDiffRelPath).filter(Boolean);
+  const normalized = paths.filter(Boolean);
   return normalized.length > 0 ? normalized : null;
 }
 
@@ -238,9 +241,12 @@ function parseGitRawZPaths(rawOut) {
   return entries;
 }
 
-function filterSensitiveGitDiff(realRoot, diffText, { knownSafePaths = null, knownSensitivePaths = null } = {}) {
+function filterSensitiveGitDiff(realRoot, diffText, { knownSafePaths = null, knownSensitivePaths = null, requireKnownSafePaths = false } = {}) {
   const raw = String(diffText || '');
   if (!raw) return '';
+  if (requireKnownSafePaths && (!(knownSafePaths instanceof Set) || knownSafePaths.size === 0)) {
+    return '';
+  }
   const chunks = raw.split(/(?=^diff --git )/m);
   const kept = [];
   for (const chunk of chunks) {
@@ -257,9 +263,9 @@ function filterSensitiveGitDiff(realRoot, diffText, { knownSafePaths = null, kno
     if (chunkPaths.some((p) => (knownSensitivePaths && knownSensitivePaths.has(p)) || isSensitiveGitPath(realRoot, p))) {
       continue;
     }
-    if (knownSafePaths instanceof Set && knownSafePaths.size > 0) {
-      if (chunkPaths.some((p) => !knownSafePaths.has(p))) {
-        // Fail closed if any header path is missing from verified NUL-separated safe path list
+    if (knownSafePaths instanceof Set) {
+      if (knownSafePaths.size === 0 || chunkPaths.some((p) => !knownSafePaths.has(p))) {
+        // Fail closed if safe set is empty or any header path is missing from verified NUL-separated safe path list
         continue;
       }
     }
@@ -877,7 +883,7 @@ function createMobileWorkspaceService({
     };
   }
 
-  function writeFile({ root, path: relPath, content } = {}) {
+  function prepareWriteTarget({ root, path: relPath, content } = {}) {
     if (typeof relPath !== 'string' || !relPath) {
       return { ok: false, statusCode: 400, error: 'INVALID_PATH' };
     }
@@ -907,7 +913,22 @@ function createMobileWorkspaceService({
       return { ok: false, statusCode: 400, error: 'IS_A_DIRECTORY' };
     }
 
-    const targetDir = path.dirname(resolved.realTarget);
+    return {
+      ok: true,
+      realRoot: resolved.realRoot,
+      realTarget: resolved.realTarget,
+      relPath: targetRel,
+      contentBuf: buf,
+      bytes: buf.byteLength
+    };
+  }
+
+  function writeFile({ root, path: relPath, content } = {}) {
+    const prep = prepareWriteTarget({ root, path: relPath, content });
+    if (!prep.ok) return prep;
+
+    const buf = prep.contentBuf;
+    const targetDir = path.dirname(prep.realTarget);
     fs.mkdirSync(targetDir, { recursive: true });
 
     let realParent;
@@ -916,12 +937,12 @@ function createMobileWorkspaceService({
     } catch {
       return outsideError();
     }
-    if (!isInsideDir(realParent, resolved.realRoot)) {
+    if (!isInsideDir(realParent, prep.realRoot)) {
       return outsideError();
     }
 
-    const finalTarget = path.join(realParent, path.basename(resolved.realTarget));
-    if (isSensitiveWorkspacePath(toPosixRel(resolved.realRoot, finalTarget))) {
+    const finalTarget = path.join(realParent, path.basename(prep.realTarget));
+    if (isSensitiveWorkspacePath(toPosixRel(prep.realRoot, finalTarget))) {
       return sensitiveBlockedError();
     }
     const tmpPath = path.join(
@@ -943,7 +964,7 @@ function createMobileWorkspaceService({
 
     return {
       ok: true,
-      path: toPosixRel(resolved.realRoot, finalTarget),
+      path: toPosixRel(prep.realRoot, finalTarget),
       bytes: buf.byteLength
     };
   }
@@ -1004,6 +1025,7 @@ function createMobileWorkspaceService({
     let diffText = diffRes.ok ? diffRes.stdout : '';
     let numstatOut = numstatRes.ok ? numstatRes.stdout : '';
     let rawZOut = rawZRes.ok ? rawZRes.stdout : '';
+    let rawZOk = Boolean(rawZRes.ok);
     if (!hasHeadRes.ok && !diffText) {
       const [unstaged, unstagedNum, unstagedRaw] = await Promise.all([
         runGit(resolved.realRoot, ['-c', 'core.quotepath=false', 'diff', '--no-color', ...pathSpecArgs]),
@@ -1012,14 +1034,17 @@ function createMobileWorkspaceService({
       ]);
       if (unstaged.ok) diffText = unstaged.stdout;
       if (unstagedNum.ok) numstatOut = unstagedNum.stdout;
-      if (unstagedRaw.ok) rawZOut = unstagedRaw.stdout;
+      if (unstagedRaw.ok) {
+        rawZOut = unstagedRaw.stdout;
+        rawZOk = true;
+      }
     }
 
     const parsedFiles = parseGitFiles(statusRes.ok ? statusRes.stdout : '', numstatOut);
     const knownSensitivePaths = new Set();
     const knownSafePaths = new Set();
     const recordEntryPaths = (entryPaths) => {
-      const cleaned = entryPaths.map(normalizeGitDiffRelPath).filter(Boolean);
+      const cleaned = entryPaths.map(normalizeRawGitPath).filter(Boolean);
       if (cleaned.length === 0) return;
       if (cleaned.some((p) => isSensitiveGitPath(resolved.realRoot, p))) {
         for (const p of cleaned) {
@@ -1035,17 +1060,20 @@ function createMobileWorkspaceService({
       }
     };
 
-    for (const entryPaths of parseGitRawZPaths(rawZOut)) {
-      recordEntryPaths(entryPaths);
-    }
-    for (const f of parsedFiles) {
-      if (!f) continue;
-      recordEntryPaths([f.path, f.origPath].filter(Boolean));
+    if (rawZOk) {
+      for (const entryPaths of parseGitRawZPaths(rawZOut)) {
+        recordEntryPaths(entryPaths);
+      }
+      for (const f of parsedFiles) {
+        if (!f) continue;
+        recordEntryPaths([f.path, f.origPath].filter(Boolean));
+      }
     }
 
     diffText = filterSensitiveGitDiff(resolved.realRoot, diffText, {
       knownSafePaths,
-      knownSensitivePaths
+      knownSensitivePaths,
+      requireKnownSafePaths: true
     });
 
     let truncated = false;
@@ -1057,8 +1085,8 @@ function createMobileWorkspaceService({
 
     const files = parsedFiles.filter((f) => {
       if (!f) return false;
-      const p = normalizeGitDiffRelPath(f.path);
-      const orig = normalizeGitDiffRelPath(f.origPath);
+      const p = normalizeRawGitPath(f.path);
+      const orig = normalizeRawGitPath(f.origPath);
       if (knownSensitivePaths.has(p) || (orig && knownSensitivePaths.has(orig))) return false;
       if (isSensitiveGitPath(resolved.realRoot, f.path)) return false;
       if (orig && isSensitiveGitPath(resolved.realRoot, orig)) return false;
@@ -1500,6 +1528,7 @@ function createMobileWorkspaceService({
     listRoots,
     listTree,
     readFile,
+    prepareWriteTarget,
     writeFile,
     getGitDiff,
     listWorktrees,

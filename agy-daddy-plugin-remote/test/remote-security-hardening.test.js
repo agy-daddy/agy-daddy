@@ -730,7 +730,7 @@ test('Review-2 & Review-3 (S3): legacy POST /api/action requires Cloudflare conf
   }
 });
 
-test('Review-4 (S4): .env. boundary and /api/v1/git/diff blocks/strips sensitive tracked, staged, and symlinked files', async () => {
+test('Review-4 (S4): .env. boundary and /api/v1/git/diff blocks/strips sensitive tracked, staged, and symlinked files', async (t) => {
   const { execFileSync } = require('node:child_process');
   assert.equal(isSensitiveWorkspacePath('.env.'), true);
   assert.equal(isSensitiveWorkspacePath('.ENV.'), true);
@@ -759,8 +759,12 @@ test('Review-4 (S4): .env. boundary and /api/v1/git/diff blocks/strips sensitive
     try {
       fs.symlinkSync(path.join(repo, '.env'), path.join(repo, 'link-to-env.txt'), 'file');
       hasSymlink = true;
-    } catch {
-      // Unprivileged Windows environments without Developer Mode may forbid symlink creation
+    } catch (err) {
+      if (isWin && (err?.code === 'EPERM' || err?.code === 'EACCES')) {
+        t.diagnostic(`Skipping Windows symlink fixture creation due to ${err.code}`);
+      } else {
+        throw err;
+      }
     }
     execFileSync('git', ['add', ...filesToStage], { cwd: repo, stdio: 'ignore' });
 
@@ -1325,6 +1329,379 @@ test('Review2-4 (S4): NUL-separated git diff strips non-ASCII octal-escaped sens
     assert.equal(diffRes.diffText.includes('secret_r1'), false);
     assert.equal(diffRes.diffText.includes('secret_r2'), false);
     assert.equal(diffRes.diffText.includes('renamed-public.txt'), false);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('Review3-1 (S3): generic confirms ignore spoofed target/targetSummary and fs/write binds exact validated path & content', async () => {
+  const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-r3-parity-'));
+  try {
+    const realWs = fs.realpathSync(wsDir);
+    const wsSvc = createMobileWorkspaceService({ allowedRoots: [realWs] });
+    const createdBodies = [];
+    const srv = new MobileRemoteServer({
+      port: 0,
+      staticDir: '',
+      getToken: () => 'tok-r3-parity',
+      getConfirmSecret: () => 'sec-r3-parity',
+      getPermissionLevel: () => 'L2',
+      isWriteEnabled: () => true,
+      getChannels: () => ({ loopback: true, cloudflare: true }),
+      mobileWorkspace: wsSvc,
+      v1Handlers: {
+        createSession: async (body) => {
+          createdBodies.push(body);
+          return { ok: true, id: `s-${createdBodies.length}` };
+        }
+      }
+    });
+    await srv.start();
+    try {
+      const base = `http://127.0.0.1:${srv.port}`;
+      const dev = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-r3-1' } }, { channel: 'cloudflare' });
+      const cf = { Authorization: `Bearer ${dev.token}`, 'cf-ray': 'ray-r3-1', 'Content-Type': 'application/json' };
+
+      // 1. Generic endpoint ignores client target/targetSummary spoofing and binds full request body
+      const genChall = await fetch(`${base}/api/v1/sessions`, {
+        method: 'POST',
+        headers: cf,
+        body: JSON.stringify({
+          workspaceUri: '/safe',
+          target: { harmless: true },
+          targetSummary: 'SPOOFED SUMMARY SHOULD BE IGNORED'
+        })
+      });
+      assert.equal(genChall.status, 403);
+      const genChallJson = await genChall.json();
+      assert.equal(genChallJson.targetSummary.includes('SPOOFED'), false);
+      assert.equal(srv.decidePendingConfirmation(genChallJson.confirmId, 'approve').ok, true);
+      const genSt = await (await fetch(`${base}/api/v1/confirm/status?id=${encodeURIComponent(genChallJson.confirmId)}`, { headers: cf })).json();
+      assert.equal(genSt.targetSummary.includes('SPOOFED'), false);
+
+      // Mutating actual execution field while keeping spoofed `target` identical must fail 403
+      const genTampered = await fetch(`${base}/api/v1/sessions`, {
+        method: 'POST',
+        headers: { ...cf, 'X-Agy-Confirm': genSt.confirmToken, 'X-Agy-Confirm-Id': genChallJson.confirmId },
+        body: JSON.stringify({
+          workspaceUri: '/evil',
+          target: { harmless: true },
+          targetSummary: 'SPOOFED SUMMARY SHOULD BE IGNORED'
+        })
+      });
+      assert.equal(genTampered.status, 403);
+      assert.equal(createdBodies.length, 0);
+
+      // Exact matching body succeeds
+      const genOk = await fetch(`${base}/api/v1/sessions`, {
+        method: 'POST',
+        headers: { ...cf, 'X-Agy-Confirm': genSt.confirmToken, 'X-Agy-Confirm-Id': genChallJson.confirmId },
+        body: JSON.stringify({
+          workspaceUri: '/safe',
+          target: { harmless: true },
+          targetSummary: 'SPOOFED SUMMARY SHOULD BE IGNORED'
+        })
+      });
+      assert.equal(genOk.status, 200);
+      assert.equal(createdBodies.length, 1);
+      assert.equal(createdBodies[0].workspaceUri, '/safe');
+
+      // 2. POSIX fs/write preserves whitespace & literal backslash distinction between confirm and write
+      if (process.platform !== 'win32') {
+        const wChall = await fetch(`${base}/api/v1/fs/write`, {
+          method: 'PUT',
+          headers: cf,
+          body: JSON.stringify({ root: realWs, path: 'foo.txt', content: 'data' })
+        });
+        assert.equal(wChall.status, 403);
+        const wCid = (await wChall.json()).confirmId;
+        srv.decidePendingConfirmation(wCid, 'approve');
+        const wTok = (await (await fetch(`${base}/api/v1/confirm/status?id=${encodeURIComponent(wCid)}`, { headers: cf })).json()).confirmToken;
+
+        const spacePathRes = await fetch(`${base}/api/v1/fs/write`, {
+          method: 'PUT',
+          headers: { ...cf, 'X-Agy-Confirm': wTok, 'X-Agy-Confirm-Id': wCid },
+          body: JSON.stringify({ root: realWs, path: ' foo.txt ', content: 'data' })
+        });
+        assert.equal(spacePathRes.status, 403);
+        assert.equal(fs.existsSync(path.join(realWs, ' foo.txt ')), false);
+
+        const bsChall = await fetch(`${base}/api/v1/fs/write`, {
+          method: 'PUT',
+          headers: cf,
+          body: JSON.stringify({ root: realWs, path: 'a\\b.txt', content: 'backslash-data' })
+        });
+        assert.equal(bsChall.status, 403);
+        const bsCid = (await bsChall.json()).confirmId;
+        srv.decidePendingConfirmation(bsCid, 'approve');
+        const bsTok = (await (await fetch(`${base}/api/v1/confirm/status?id=${encodeURIComponent(bsCid)}`, { headers: cf })).json()).confirmToken;
+
+        // Forward-slash sub/file path must not satisfy backslash literal file confirm
+        const slashTamper = await fetch(`${base}/api/v1/fs/write`, {
+          method: 'PUT',
+          headers: { ...cf, 'X-Agy-Confirm': bsTok, 'X-Agy-Confirm-Id': bsCid },
+          body: JSON.stringify({ root: realWs, path: 'a/b.txt', content: 'backslash-data' })
+        });
+        assert.equal(slashTamper.status, 403);
+
+        // Literal backslash file write succeeds cleanly
+        const bsOk = await fetch(`${base}/api/v1/fs/write`, {
+          method: 'PUT',
+          headers: { ...cf, 'X-Agy-Confirm': bsTok, 'X-Agy-Confirm-Id': bsCid },
+          body: JSON.stringify({ root: realWs, path: 'a\\b.txt', content: 'backslash-data' })
+        });
+        assert.equal(bsOk.status, 200);
+        assert.equal(fs.readFileSync(path.join(realWs, 'a\\b.txt'), 'utf8'), 'backslash-data');
+      }
+    } finally {
+      await srv.stop();
+    }
+  } finally {
+    fs.rmSync(wsDir, { recursive: true, force: true });
+  }
+});
+
+test('Review3-2 (S3/S5): expiry & live authorization checks sample time AFTER HTTP body read completes', async () => {
+  const http = require('node:http');
+  const sendSlowBodyJson = (url, headers, firstPart, secondPart, delayMs) => new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const req = http.request({
+      hostname: u.hostname,
+      port: Number(u.port),
+      path: `${u.pathname}${u.search}`,
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' }
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        let json = {};
+        try { json = JSON.parse(raw); } catch {}
+        resolve({ status: res.statusCode, json });
+      });
+    });
+    req.on('error', reject);
+    req.write(firstPart);
+    setTimeout(() => {
+      req.end(secondPart);
+    }, delayMs);
+  });
+
+  const srv = new MobileRemoteServer({
+    port: 0,
+    staticDir: '',
+    getToken: () => 'tok-r3-timing',
+    getConfirmSecret: () => 'sec-r3-timing',
+    getPermissionLevel: () => 'L1',
+    isWriteEnabled: () => true,
+    getChannels: () => ({ loopback: true, cloudflare: true }),
+    v1Handlers: {
+      createSession: async () => ({ ok: true, id: 'should-not-create' })
+    }
+  });
+  await srv.start();
+  try {
+    const base = `http://127.0.0.1:${srv.port}`;
+    const dev = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-timing' } }, { channel: 'cloudflare' });
+    const cf = { Authorization: `Bearer ${dev.token}`, 'cf-ray': 'ray-timing' };
+
+    // 1. Pending confirmation approved while valid, then HTTP request body arrives AFTER expiresAt
+    const cChall = await (await fetch(`${base}/api/v1/sessions`, {
+      method: 'POST',
+      headers: { ...cf, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'slow-confirm' })
+    })).json();
+    const pendingEntry = srv.pendingConfirmations.get(cChall.confirmId);
+    pendingEntry.expiresAt = Date.now() + 1200; // >=1s remaining so createConfirmToken issues >=1s TTL
+    srv.decidePendingConfirmation(cChall.confirmId, 'approve');
+    const cSt = await (await fetch(`${base}/api/v1/confirm/status?id=${encodeURIComponent(cChall.confirmId)}`, { headers: cf })).json();
+    // Force pending entry expiration to 35ms from now (simulate slow body crossing expiry window)
+    pendingEntry.expiresAt = Date.now() + 35;
+
+    const slowConfirmRes = await sendSlowBodyJson(
+      `${base}/api/v1/sessions`,
+      { ...cf, 'X-Agy-Confirm': cSt.confirmToken, 'X-Agy-Confirm-Id': cChall.confirmId },
+      '{"name":',
+      '"slow-confirm"}',
+      85
+    );
+    assert.equal(slowConfirmRes.status, 403);
+
+    // 2. Switch ticket valid when headers sent, expires while reading body
+    const swRes = await (await fetch(`${base}/api/v1/channels/switch-ticket`, {
+      method: 'POST',
+      headers: { ...cf, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetChannel: 'loopback' })
+    })).json();
+    const swEntry = srv.switchTickets.get(swRes.ticket);
+    swEntry.expiresAt = Date.now() + 35;
+
+    const slowSwitchRes = await sendSlowBodyJson(
+      `${base}/api/v1/channels/redeem-ticket`,
+      {},
+      '{"ticket":',
+      `${JSON.stringify(swRes.ticket)}}`,
+      85
+    );
+    assert.equal(slowSwitchRes.status, 401);
+    assert.equal(slowSwitchRes.json.error, 'INVALID_OR_EXPIRED_TICKET');
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('Review3-3 (S3): CORS preflight allows X-Agy-Confirm-Id on trusted Origin and retry succeeds cross-origin', async () => {
+  const srv = new MobileRemoteServer({
+    port: 0,
+    staticDir: '',
+    getToken: () => 'tok-r3-cors',
+    getConfirmSecret: () => 'sec-r3-cors',
+    getPermissionLevel: () => 'L1',
+    isWriteEnabled: () => true,
+    getTunnelHostname: () => 'https://remote-test.example.com',
+    getChannels: () => ({ loopback: true, cloudflare: true }),
+    v1Handlers: {
+      createSession: async () => ({ ok: true, id: 'cors-sess-1' })
+    }
+  });
+  await srv.start();
+  try {
+    const base = `http://127.0.0.1:${srv.port}`;
+    const dev = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-cors' } }, { channel: 'cloudflare' });
+    const origin = 'https://remote-test.example.com';
+
+    // 1. Browser CORS preflight requesting X-Agy-Confirm and X-Agy-Confirm-Id
+    const preflight = await fetch(`${base}/api/v1/sessions`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: origin,
+        'cf-ray': 'ray-cors-1',
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'authorization, content-type, x-agy-confirm, x-agy-confirm-id'
+      }
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), origin);
+    const allowHdrs = String(preflight.headers.get('access-control-allow-headers') || '').toLowerCase();
+    assert.equal(allowHdrs.includes('x-agy-confirm'), true);
+    assert.equal(allowHdrs.includes('x-agy-confirm-id'), true);
+
+    // 2. Cross-origin challenge -> approve -> retry with X-Agy-Confirm & X-Agy-Confirm-Id
+    const cfOriginHeaders = {
+      Authorization: `Bearer ${dev.token}`,
+      Origin: origin,
+      'cf-ray': 'ray-cors-2',
+      'Content-Type': 'application/json'
+    };
+    const chall = await fetch(`${base}/api/v1/sessions`, {
+      method: 'POST',
+      headers: cfOriginHeaders,
+      body: JSON.stringify({ title: 'cors-confirm' })
+    });
+    assert.equal(chall.status, 403);
+    const challJson = await chall.json();
+    srv.decidePendingConfirmation(challJson.confirmId, 'approve');
+    const stJson = await (await fetch(`${base}/api/v1/confirm/status?id=${encodeURIComponent(challJson.confirmId)}`, {
+      headers: cfOriginHeaders
+    })).json();
+
+    const retry = await fetch(`${base}/api/v1/sessions`, {
+      method: 'POST',
+      headers: {
+        ...cfOriginHeaders,
+        'X-Agy-Confirm': stJson.confirmToken,
+        'X-Agy-Confirm-Id': challJson.confirmId
+      },
+      body: JSON.stringify({ title: 'cors-confirm' })
+    });
+    assert.equal(retry.status, 200);
+    assert.equal(retry.headers.get('access-control-allow-origin'), origin);
+    assert.equal((await retry.json()).id, 'cors-sess-1');
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('Review3-4 & Review3-5 (S4): ordinary a/ b/ dirs preserve Git diff patches and POSIX literal backslashes follow OS path semantics', async () => {
+  const { execFileSync } = require('node:child_process');
+
+  // Empty safe set fail-closed guard
+  assert.equal(
+    filterSensitiveGitDiff('', 'diff --git a/notes.txt b/notes.txt\n+++ b/notes.txt\n+hi\n', {
+      knownSafePaths: new Set(),
+      requireKnownSafePaths: true
+    }),
+    ''
+  );
+
+  // Platform-aware backslash path semantics
+  assert.equal(isSensitiveWorkspacePath('certs\\server.pem', { platform: 'win32' }), true);
+  assert.equal(isSensitiveWorkspacePath('.env.\\foo', { platform: 'posix' }), true);
+
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-s4-ab-'));
+  try {
+    execFileSync('git', ['init'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo, stdio: 'ignore' });
+
+    fs.mkdirSync(path.join(repo, 'a'), { recursive: true });
+    fs.mkdirSync(path.join(repo, 'b'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'a', 'notes.txt'), 'a initial\n');
+    fs.writeFileSync(path.join(repo, 'b', 'readme.md'), 'b initial\n');
+    execFileSync('git', ['add', '-A'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: repo, stdio: 'ignore' });
+
+    fs.writeFileSync(path.join(repo, 'a', 'notes.txt'), 'a modified\n');
+    fs.writeFileSync(path.join(repo, 'b', 'readme.md'), 'b modified\n');
+    if (process.platform !== 'win32') {
+      fs.writeFileSync(path.join(repo, '.env.\\foo'), 'POSIX_BACKSLASH_SECRET=1\n');
+      fs.writeFileSync(path.join(repo, 'safe\\dot.env'), 'LITERAL_SAFE_NAME=ok\n');
+    }
+    execFileSync('git', ['add', '-A'], { cwd: repo, stdio: 'ignore' });
+
+    const realRepo = fs.realpathSync(repo);
+    const wsSvc = createMobileWorkspaceService({ allowedRoots: [realRepo] });
+
+    // Whole-repo diff preserves both a/notes.txt and b/readme.md patches and excludes .env.\foo
+    const allDiff = await wsSvc.getGitDiff({ root: realRepo });
+    assert.equal(allDiff.ok, true);
+    assert.equal(allDiff.files.some((f) => f.path === 'a/notes.txt'), true);
+    assert.equal(allDiff.files.some((f) => f.path === 'b/readme.md'), true);
+    assert.match(allDiff.diffText, /diff --git a\/a\/notes\.txt b\/a\/notes\.txt/);
+    assert.match(allDiff.diffText, /a modified/);
+    assert.match(allDiff.diffText, /diff --git a\/b\/readme\.md b\/b\/readme\.md/);
+    assert.match(allDiff.diffText, /b modified/);
+    assert.equal(allDiff.diffText.includes('POSIX_BACKSLASH_SECRET'), false);
+
+    // Single-file diffs for a/notes.txt and b/readme.md also return full patches
+    const aDiff = await wsSvc.getGitDiff({ root: realRepo, path: 'a/notes.txt' });
+    assert.equal(aDiff.ok, true);
+    assert.match(aDiff.diffText, /a modified/);
+    const bDiff = await wsSvc.getGitDiff({ root: realRepo, path: 'b/readme.md' });
+    assert.equal(bDiff.ok, true);
+    assert.match(bDiff.diffText, /b modified/);
+
+    // Direct listTree, readFile, writeFile enforce same POSIX backslash basename policy
+    if (process.platform !== 'win32') {
+      const readBlocked = wsSvc.readFile({ root: realRepo, path: '.env.\\foo' });
+      assert.equal(readBlocked.statusCode, 403);
+      assert.equal(readBlocked.error, 'SENSITIVE_FILE_BLOCKED');
+
+      const writeBlocked = wsSvc.writeFile({ root: realRepo, path: '.env.\\bar', content: 'x' });
+      assert.equal(writeBlocked.statusCode, 403);
+      assert.equal(writeBlocked.error, 'SENSITIVE_FILE_BLOCKED');
+
+      const treeRes = wsSvc.listTree({ root: realRepo, depth: 3 });
+      assert.equal(treeRes.ok, true);
+      const treeNames = treeRes.entries.map((e) => e.name);
+      assert.equal(treeNames.includes('.env.\\foo'), false);
+      assert.equal(treeNames.includes('safe\\dot.env'), true);
+
+      const safeRead = wsSvc.readFile({ root: realRepo, path: 'safe\\dot.env' });
+      assert.equal(safeRead.ok, true);
+      assert.equal(safeRead.content, 'LITERAL_SAFE_NAME=ok\n');
+    }
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }

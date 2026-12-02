@@ -184,7 +184,7 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 
 async function requestJson<T>(
   path: string,
-  init: RequestInit & { confirmable?: boolean; skipAuth?: boolean; timeoutMs?: number } = {}
+  init: RequestInit & { confirmable?: boolean; skipAuth?: boolean; timeoutMs?: number; forceSameOrigin?: boolean } = {}
 ): Promise<T> {
   const token = init.skipAuth ? '' : tokenProvider();
   const pinSession = init.skipAuth ? '' : getPinSessionToken();
@@ -201,7 +201,7 @@ async function requestJson<T>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const targetUrl = resolveApiUrl(path);
+  const targetUrl = init.forceSameOrigin ? path : resolveApiUrl(path);
   const timeoutMs =
     typeof init.timeoutMs === 'number' && init.timeoutMs > 0
       ? init.timeoutMs
@@ -215,7 +215,14 @@ async function requestJson<T>(
     if (extraConfirmId) {
       reqHeaders.set('X-Agy-Confirm-Id', extraConfirmId);
     }
-    const { confirmable: _c, skipAuth: _s, timeoutMs: _t, signal: callerSignal, ...fetchInit } = init;
+    const {
+      confirmable: _c,
+      skipAuth: _s,
+      timeoutMs: _t,
+      forceSameOrigin: _f,
+      signal: callerSignal,
+      ...fetchInit
+    } = init;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     let timedOut = false;
     let timerId: ReturnType<typeof setTimeout> | null = null;
@@ -1120,7 +1127,7 @@ export const api = {
       body: JSON.stringify({ token })
     }),
 
-  checkAuthSession: () =>
+  checkAuthSession: (opts?: { sameOriginOnly?: boolean }) =>
     requestJson<{
       ok: boolean;
       authenticated: boolean;
@@ -1129,7 +1136,8 @@ export const api = {
       sessionToken?: string;
     }>('/api/v1/auth/session', {
       skipAuth: true,
-      confirmable: false
+      confirmable: false,
+      forceSameOrigin: Boolean(opts?.sameOriginOnly)
     }),
 
   logoutAuthSession: () =>

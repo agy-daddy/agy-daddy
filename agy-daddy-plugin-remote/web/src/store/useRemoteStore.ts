@@ -909,6 +909,32 @@ export class RemoteStoreController {
     });
   }
 
+  private async recoverCookieSession(): Promise<string> {
+    if (typeof api.checkAuthSession !== 'function') return '';
+    try {
+      const localSess = await api.checkAuthSession({ sameOriginOnly: true });
+      if (localSess?.authenticated && typeof localSess.sessionToken === 'string' && localSess.sessionToken) {
+        if (getApiBaseOrigin()) {
+          setApiBaseOrigin('');
+          this.setState({ apiBaseOrigin: '' });
+        }
+        saveToken(localSess.sessionToken);
+        return localSess.sessionToken;
+      }
+    } catch {}
+
+    if (getApiBaseOrigin()) {
+      try {
+        const crossSess = await api.checkAuthSession();
+        if (crossSess?.authenticated && typeof crossSess.sessionToken === 'string' && crossSess.sessionToken) {
+          saveToken(crossSess.sessionToken);
+          return crossSess.sessionToken;
+        }
+      } catch {}
+    }
+    return '';
+  }
+
   public async init(): Promise<void> {
     if (this.initialized) return;
     this.initialized = true;
@@ -949,32 +975,26 @@ export class RemoteStoreController {
           }
         } catch {}
       }
-      if (!exchanged && typeof api.checkAuthSession === 'function') {
-        try {
-          const sess = await api.checkAuthSession();
-          if (sess?.authenticated && typeof sess.sessionToken === 'string' && sess.sessionToken) {
-            resolvedToken = sess.sessionToken;
-            saveToken(resolvedToken);
-          }
-        } catch {}
+      if (!exchanged) {
+        const cookieToken = await this.recoverCookieSession();
+        if (cookieToken) {
+          resolvedToken = cookieToken;
+        }
       }
       this.setState({
         token: resolvedToken,
         activeSessionId: this.state.activeSessionId || refreshed.sessionId,
         enteredFromLanding: this.state.enteredFromLanding || refreshed.enteredFromLanding
       });
-    } else if (typeof api.checkAuthSession === 'function') {
-      try {
-        const sess = await api.checkAuthSession();
-        if (sess?.authenticated && typeof sess.sessionToken === 'string' && sess.sessionToken) {
-          saveToken(sess.sessionToken);
-          this.setState({
-            token: sess.sessionToken,
-            activeSessionId: this.state.activeSessionId || refreshed.sessionId,
-            enteredFromLanding: this.state.enteredFromLanding || refreshed.enteredFromLanding
-          });
-        }
-      } catch {}
+    } else {
+      const cookieToken = await this.recoverCookieSession();
+      if (cookieToken) {
+        this.setState({
+          token: cookieToken,
+          activeSessionId: this.state.activeSessionId || refreshed.sessionId,
+          enteredFromLanding: this.state.enteredFromLanding || refreshed.enteredFromLanding
+        });
+      }
     }
 
     if (typeof window !== 'undefined') {
@@ -1112,15 +1132,10 @@ export class RemoteStoreController {
     } catch (err) {
       const e = err as ApiError;
       if (e.status === 401 && e.code !== 'PIN_REQUIRED') {
-        if (typeof api.checkAuthSession === 'function') {
-          try {
-            const sess = await api.checkAuthSession();
-            if (sess?.authenticated && typeof sess.sessionToken === 'string' && sess.sessionToken && sess.sessionToken !== this.state.token) {
-              saveToken(sess.sessionToken);
-              this.setState({ token: sess.sessionToken });
-              return await this.checkPinGateBeforeSync();
-            }
-          } catch {}
+        const recovered = await this.recoverCookieSession();
+        if (recovered && recovered !== this.state.token) {
+          this.setState({ token: recovered });
+          return await this.checkPinGateBeforeSync();
         }
         this.setState({
           authError: this.t('store.authInvalid'),

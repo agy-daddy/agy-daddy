@@ -33,17 +33,13 @@ export function getDeviceHint(): string {
   }
 }
 
-export function syncManifestLinkWithToken(token: string): void {
+export function syncManifestLinkWithToken(_token: string): void {
   try {
     if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return;
     const link = document.querySelector('link[rel="manifest"]');
     if (!link) return;
-    const clean = String(token || '').trim();
-    const nextHref = clean
-      ? `/manifest.webmanifest?t=${encodeURIComponent(clean)}`
-      : '/manifest.webmanifest';
-    if (link.getAttribute('href') !== nextHref) {
-      link.setAttribute('href', nextHref);
+    if (link.getAttribute('href') !== '/manifest.webmanifest') {
+      link.setAttribute('href', '/manifest.webmanifest');
     }
   } catch {}
 }

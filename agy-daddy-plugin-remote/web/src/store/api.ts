@@ -61,20 +61,21 @@ export interface ApiError extends Error {
   data?: Record<string, unknown>;
 }
 
-export type ConfirmCallback = (hint: string) => Promise<boolean>;
+export interface ConfirmRequestInfo {
+  hint: string;
+  action?: string;
+  confirmId?: string;
+  expiresAt?: number;
+}
+
+export type ConfirmCallback = (info: ConfirmRequestInfo) => Promise<string>;
 
 const API_ORIGIN_KEY = 'agy_remote_api_origin';
-const SESSION_CONFIRM_KEY = 'agy_remote_cf_write_session_confirm';
-const SESSION_CONFIRM_FALLBACK_TTL_MS = 12 * 60 * 60 * 1000;
-const SESSION_CONFIRM_EXPIRY_SKEW_MS = 15_000;
 
 let tokenProvider: () => string = () => '';
 let pinSessionProvider: () => string = () => '';
 let pinRequiredCallback: () => void = () => {};
-let confirmCallback: ConfirmCallback = async () => false;
-let lastConfirmedToken = '';
-let cachedSessionConfirm: { token: string; expiresAt: number } | null = null;
-let pendingSessionConfirmPromise: Promise<string> | null = null;
+let confirmCallback: ConfirmCallback = async () => '';
 let apiBaseOrigin = '';
 
 try {
@@ -129,68 +130,6 @@ export function getPinSessionToken(): string {
   }
 }
 
-export function getSessionConfirmToken(): string {
-  const now = Date.now();
-  if (
-    cachedSessionConfirm &&
-    cachedSessionConfirm.token &&
-    cachedSessionConfirm.expiresAt > now + SESSION_CONFIRM_EXPIRY_SKEW_MS
-  ) {
-    return cachedSessionConfirm.token;
-  }
-  try {
-    if (typeof window !== 'undefined' && window.sessionStorage) {
-      const raw = window.sessionStorage.getItem(SESSION_CONFIRM_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as { token?: unknown; expiresAt?: unknown };
-        const token = typeof parsed?.token === 'string' ? parsed.token.trim() : '';
-        const expiresAt = typeof parsed?.expiresAt === 'number' ? parsed.expiresAt : 0;
-        if (token && expiresAt > now + SESSION_CONFIRM_EXPIRY_SKEW_MS) {
-          cachedSessionConfirm = { token, expiresAt };
-          return token;
-        }
-        window.sessionStorage.removeItem(SESSION_CONFIRM_KEY);
-      }
-    }
-  } catch {}
-  cachedSessionConfirm = null;
-  return '';
-}
-
-function saveSessionConfirmToken(token: string, expiresAt?: number): void {
-  const clean = String(token || '').trim();
-  if (!clean) return;
-  const resolvedExp =
-    typeof expiresAt === 'number' && Number.isFinite(expiresAt) && expiresAt > Date.now()
-      ? expiresAt
-      : Date.now() + SESSION_CONFIRM_FALLBACK_TTL_MS;
-  cachedSessionConfirm = { token: clean, expiresAt: resolvedExp };
-  lastConfirmedToken = clean;
-  try {
-    if (typeof window !== 'undefined' && window.sessionStorage) {
-      window.sessionStorage.setItem(
-        SESSION_CONFIRM_KEY,
-        JSON.stringify({ token: clean, expiresAt: resolvedExp })
-      );
-    }
-  } catch {}
-}
-
-export function clearSessionConfirmToken(): void {
-  cachedSessionConfirm = null;
-  lastConfirmedToken = '';
-  pendingSessionConfirmPromise = null;
-  try {
-    if (typeof window !== 'undefined' && window.sessionStorage) {
-      window.sessionStorage.removeItem(SESSION_CONFIRM_KEY);
-    }
-  } catch {}
-}
-
-export function getLastL2ConfirmToken(): string {
-  return getSessionConfirmToken() || lastConfirmedToken;
-}
-
 function getDefaultConfirmHint(): string {
   const stored =
     typeof window !== 'undefined'
@@ -199,45 +138,30 @@ function getDefaultConfirmHint(): string {
   return createTranslator(stored || 'zh-CN')('store.l2ConfirmHint');
 }
 
-export async function ensureCloudflareWriteAuthorized(customHint?: string): Promise<string> {
-  const existing = getSessionConfirmToken();
-  if (existing) return existing;
-  if (pendingSessionConfirmPromise) {
-    return pendingSessionConfirmPromise;
-  }
-  const run = async (): Promise<string> => {
-    const hint = (customHint && customHint.trim()) || getDefaultConfirmHint();
-    const approved = await confirmCallback(hint);
-    if (!approved) return '';
-    try {
-      const minted = await requestJson<{
-        ok: boolean;
-        confirmToken?: string;
-        sessionConfirmToken?: string;
-        expiresAt?: number;
-      }>('/api/v1/confirm', {
-        method: 'POST',
-        confirmable: false,
-        body: JSON.stringify({ scope: 'session' })
-      });
-      const tok = minted?.sessionConfirmToken || minted?.confirmToken || '';
-      if (tok) {
-        saveSessionConfirmToken(tok, minted?.expiresAt);
-        return tok;
-      }
-    } catch {
-      // Fallback: if /api/v1/confirm failed, return empty so caller can handle error
-    }
-    return '';
-  };
-  const promise = run();
-  pendingSessionConfirmPromise = promise;
+export async function ensureCloudflareWriteAuthorized(
+  customHint?: string,
+  action = '/ws/pty'
+): Promise<string> {
+  const hint = (customHint && customHint.trim()) || getDefaultConfirmHint();
   try {
-    return await promise;
-  } finally {
-    if (pendingSessionConfirmPromise === promise) {
-      pendingSessionConfirmPromise = null;
-    }
+    const requested = await requestJson<{
+      ok: boolean;
+      confirmId?: string;
+      action?: string;
+      expiresAt?: number;
+    }>('/api/v1/confirm/request', {
+      method: 'POST',
+      confirmable: false,
+      body: JSON.stringify({ action })
+    });
+    return await confirmCallback({
+      hint,
+      action: requested?.action || action,
+      confirmId: requested?.confirmId,
+      expiresAt: requested?.expiresAt
+    });
+  } catch {
+    return await confirmCallback({ hint, action });
   }
 }
 
@@ -297,6 +221,7 @@ async function requestJson<T>(
       const res = await fetch(targetUrl, {
         ...fetchInit,
         headers: reqHeaders,
+        credentials: 'same-origin',
         cache: 'no-store',
         ...(controller ? { signal: controller.signal } : {})
       });
@@ -322,69 +247,30 @@ async function requestJson<T>(
     }
   };
 
-  const method = String(init.method || 'GET').toUpperCase();
-  const isWriteMethod = method !== 'GET' && method !== 'HEAD';
-  const cachedSessionTok =
-    isWriteMethod && !init.skipAuth && init.confirmable !== false && !headers.has('X-Agy-Confirm')
-      ? getSessionConfirmToken()
-      : '';
-  let { res, data } = await doFetch(cachedSessionTok || undefined);
+  let { res, data } = await doFetch();
 
   if (
     res.status === 403 &&
     data.error === 'CONFIRMATION_REQUIRED' &&
     init.confirmable !== false
   ) {
-    if (cachedSessionTok) {
-      clearSessionConfirmToken();
-    }
     const hint =
       typeof data.confirmHint === 'string' && data.confirmHint
         ? data.confirmHint
         : getDefaultConfirmHint();
-    const sessionConfirmToken =
-      typeof data.sessionConfirmToken === 'string' && data.sessionConfirmToken
-        ? data.sessionConfirmToken
-        : '';
-    const sessionConfirmExpiresAt =
-      typeof data.sessionConfirmExpiresAt === 'number' &&
-      Number.isFinite(data.sessionConfirmExpiresAt)
-        ? data.sessionConfirmExpiresAt
+    const action = typeof data.action === 'string' && data.action ? data.action : undefined;
+    const confirmId = typeof data.confirmId === 'string' && data.confirmId ? data.confirmId : undefined;
+    const expiresAt =
+      typeof data.expiresAt === 'number' && Number.isFinite(data.expiresAt)
+        ? data.expiresAt
         : undefined;
 
-    let tokenToRetry = '';
-    if (sessionConfirmToken) {
-      if (pendingSessionConfirmPromise) {
-        tokenToRetry = await pendingSessionConfirmPromise;
-      } else {
-        const promptPromise = (async () => {
-          const approved = await confirmCallback(hint);
-          if (!approved) return '';
-          saveSessionConfirmToken(sessionConfirmToken, sessionConfirmExpiresAt);
-          return sessionConfirmToken;
-        })();
-        pendingSessionConfirmPromise = promptPromise;
-        try {
-          tokenToRetry = await promptPromise;
-        } finally {
-          if (pendingSessionConfirmPromise === promptPromise) {
-            pendingSessionConfirmPromise = null;
-          }
-        }
-      }
-    } else {
-      const approved = await confirmCallback(hint);
-      if (approved) {
-        tokenToRetry =
-          typeof data.confirmToken === 'string' && data.confirmToken
-            ? data.confirmToken
-            : 'confirmed';
-        lastConfirmedToken = tokenToRetry;
-      }
-    }
+    const credential = String(
+      (await confirmCallback({ hint, action, confirmId, expiresAt })) || ''
+    ).trim();
 
-    if (tokenToRetry) {
-      ({ res, data } = await doFetch(tokenToRetry));
+    if (credential) {
+      ({ res, data } = await doFetch(credential));
     }
   }
 
@@ -1092,13 +978,13 @@ export const api = {
     if (pinSession) headers.set('X-Agy-Pin-Session', pinSession);
     headers.set('X-AG-Client-Id', getClientId());
     headers.set('X-AG-Device-Hint', getDeviceHint());
-    const confirmTok = extraConfirm || getSessionConfirmToken();
-    if (confirmTok) headers.set('X-Agy-Confirm', confirmTok);
+    if (extraConfirm) headers.set('X-Agy-Confirm', extraConfirm);
 
     const res = await fetch(resolveApiUrl(path), {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
+      credentials: 'same-origin',
       cache: 'no-store',
       signal: handlers.signal
     });
@@ -1116,9 +1002,18 @@ export const api = {
         parsed.error === 'CONFIRMATION_REQUIRED' &&
         !extraConfirm
       ) {
-        clearSessionConfirmToken();
-        const hint = typeof parsed.confirmHint === 'string' ? parsed.confirmHint : undefined;
-        const confirmed = await ensureCloudflareWriteAuthorized(hint);
+        const hint =
+          typeof parsed.confirmHint === 'string' && parsed.confirmHint
+            ? parsed.confirmHint
+            : getDefaultConfirmHint();
+        const confirmed = String(
+          (await confirmCallback({
+            hint,
+            action: typeof parsed.action === 'string' ? parsed.action : '/api/v1/side-chat/completions',
+            confirmId: typeof parsed.confirmId === 'string' ? parsed.confirmId : undefined,
+            expiresAt: typeof parsed.expiresAt === 'number' ? parsed.expiresAt : undefined
+          })) || ''
+        ).trim();
         if (confirmed) {
           return api.streamSideChatCompletion(payload, handlers, confirmed);
         }
@@ -1192,6 +1087,43 @@ export const api = {
     requestJson<{ ok: boolean; cancelled?: boolean }>('/api/v1/side-chat/cancel', {
       method: 'POST',
       body: JSON.stringify({ requestId })
+    }),
+
+  exchangeAuthToken: (token: string) =>
+    requestJson<{
+      ok: boolean;
+      sessionToken?: string;
+      deviceId?: string;
+      expiresAt?: number;
+    }>('/api/v1/auth/exchange', {
+      method: 'POST',
+      skipAuth: true,
+      confirmable: false,
+      body: JSON.stringify({ token })
+    }),
+
+  checkAuthSession: () =>
+    requestJson<{
+      ok: boolean;
+      authenticated: boolean;
+      deviceId?: string;
+      expiresAt?: number;
+      sessionToken?: string;
+    }>('/api/v1/auth/session', {
+      skipAuth: true,
+      confirmable: false
+    }),
+
+  getConfirmStatus: (confirmId: string) =>
+    requestJson<{
+      ok: boolean;
+      confirmId: string;
+      action: string;
+      status: 'pending' | 'approved' | 'denied' | 'expired' | 'consumed';
+      expiresAt: number;
+      confirmToken?: string;
+    }>(`/api/v1/confirm/status?id=${encodeURIComponent(confirmId)}`, {
+      confirmable: false
     }),
 
   pingLatency: async (probeUrl?: string, timeoutMs = 2200): Promise<number> => {

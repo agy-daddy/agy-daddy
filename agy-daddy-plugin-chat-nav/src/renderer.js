@@ -674,11 +674,24 @@ async function mount(ctx, options = {}) {
     return best;
   }
 
+  const OVERLAY_DIALOG_SELECTORS = '[role="dialog"], [role="alertdialog"], dialog[open], #agy-customizations-page-overlay, #agy-customizations-enhanced-root';
+
+  function isOverlayLayerNode(node) {
+    if (!node || typeof node !== 'object') return false;
+    const id = String(node.id || '');
+    if (id === 'agy-customizations-page-overlay' || id === 'agy-customizations-enhanced-root') return true;
+    const role = String(node.getAttribute?.('role') || '');
+    if (role === 'dialog' || role === 'alertdialog') return true;
+    if (String(node.tagName || '').toUpperCase() === 'DIALOG') return true;
+    if (node.getAttribute?.('data-agy-custom-host') === '1') return true;
+    return false;
+  }
+
   function hasOpenDialog() {
     if (!doc?.querySelectorAll) return false;
     let dialogs = [];
     try {
-      dialogs = Array.from(doc.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open]') || []);
+      dialogs = Array.from(doc.querySelectorAll(OVERLAY_DIALOG_SELECTORS) || []);
     } catch {
       return false;
     }
@@ -1646,6 +1659,63 @@ async function mount(ctx, options = {}) {
     syncDockDialogLayering();
   });
 
+  const stopCustomizationsModeSub = ctx.events?.on?.('customizations:display-mode-changed@1', () => {
+    syncDockDialogLayering();
+  });
+
+  let overlayDomObserver = null;
+  const MO = win?.MutationObserver || globalThis.MutationObserver;
+  if (typeof MO === 'function' && doc?.body) {
+    try {
+      const hasOverlayMatchInNode = (n) => {
+        if (!n || typeof n !== 'object') return false;
+        if (n.nodeType !== undefined && n.nodeType !== 1) return false;
+        if (isOverlayLayerNode(n)) return true;
+        return Boolean(n.children?.length > 0 && n.querySelector?.(OVERLAY_DIALOG_SELECTORS));
+      };
+      overlayDomObserver = new MO((records) => {
+        if (!Array.isArray(records) || records.length === 0) return;
+        let relevant = false;
+        for (const rec of records) {
+          if (!rec) continue;
+          if (rec.type === 'attributes' && isOverlayLayerNode(rec.target)) {
+            relevant = true;
+            break;
+          }
+          if (rec.type === 'childList') {
+            if (isOverlayLayerNode(rec.target)) {
+              relevant = true;
+              break;
+            }
+            for (const n of rec.addedNodes || []) {
+              if (hasOverlayMatchInNode(n)) {
+                relevant = true;
+                break;
+              }
+            }
+            if (relevant) break;
+            for (const n of rec.removedNodes || []) {
+              if (hasOverlayMatchInNode(n)) {
+                relevant = true;
+                break;
+              }
+            }
+            if (relevant) break;
+          }
+        }
+        if (relevant) syncDockDialogLayering();
+      });
+      overlayDomObserver.observe(doc.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['hidden', 'aria-hidden', 'open', 'data-agy-custom-mode']
+      });
+    } catch {
+      overlayDomObserver = null;
+    }
+  }
+
   const stopSearchCloseSub = ctx.events?.on?.('chat:search-close@1', () => {
     setSearchOpen(false, { silent: true, reason: 'external-close' });
   });
@@ -1892,6 +1962,13 @@ async function mount(ctx, options = {}) {
     stopComposerObserver,
     stopFileHeaderObserver,
     stopDialogObserver,
+    stopCustomizationsModeSub,
+    () => {
+      if (overlayDomObserver) {
+        try { overlayDomObserver.disconnect(); } catch {}
+        overlayDomObserver = null;
+      }
+    },
     stopSearchCloseSub,
     stopNavCmdSub,
     stopContextSub,

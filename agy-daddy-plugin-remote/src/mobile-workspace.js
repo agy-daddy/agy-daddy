@@ -72,7 +72,7 @@ const C_ESCAPE_BYTE_MAP = Object.freeze({
 });
 
 function unquoteGitPath(rawPath) {
-  const s = String(rawPath || '').trim();
+  const s = String(rawPath || '').replace(/\r$/, '');
   if (!s) return '';
   if (!s.startsWith('"')) {
     return s;
@@ -81,11 +81,14 @@ function unquoteGitPath(rawPath) {
     return null;
   }
   const bytes = [];
-  for (let i = 1; i < s.length - 1; i += 1) {
-    const ch = s[i];
+  for (let i = 1; i < s.length - 1; ) {
+    const cp = s.codePointAt(i);
+    const ch = String.fromCodePoint(cp);
+    const step = cp > 0xffff ? 2 : 1;
     if (ch !== '\\') {
       const chBuf = Buffer.from(ch, 'utf8');
       for (let j = 0; j < chBuf.length; j += 1) bytes.push(chBuf[j]);
+      i += step;
       continue;
     }
     if (i + 1 >= s.length - 1) {
@@ -98,12 +101,12 @@ function unquoteGitPath(rawPath) {
         return null;
       }
       bytes.push(Number.parseInt(oct, 8));
-      i += 3;
+      i += 4;
       continue;
     }
     if (Object.prototype.hasOwnProperty.call(C_ESCAPE_BYTE_MAP, next)) {
       bytes.push(C_ESCAPE_BYTE_MAP[next]);
-      i += 1;
+      i += 2;
       continue;
     }
     return null;
@@ -173,37 +176,52 @@ function extractPathsFromDiffChunk(chunk) {
     if (p2 === null) return null;
     paths.push(stripGitDiffDisplayPrefix(quotedRightMatch[1], 'a'), stripGitDiffDisplayPrefix(p2, 'b'));
   } else {
-    const splitMatch = rest.match(/^a\/(.+?)\s+b\/(.+)$/);
-    if (!splitMatch) {
-      return null;
+    const mid = (rest.length - 1) / 2;
+    if (
+      rest.length >= 5 &&
+      rest.length % 2 === 1 &&
+      rest.startsWith('a/') &&
+      rest[mid] === ' ' &&
+      rest.slice(mid + 1).startsWith('b/') &&
+      rest.slice(2, mid) === rest.slice(mid + 3)
+    ) {
+      const samePath = normalizeRawGitPath(rest.slice(2, mid));
+      paths.push(samePath, samePath);
+    } else {
+      const splitMatch = rest.match(/^a\/(.+) b\/(.+)$/);
+      if (!splitMatch) {
+        return null;
+      }
+      paths.push(normalizeRawGitPath(splitMatch[1]), normalizeRawGitPath(splitMatch[2]));
     }
-    paths.push(normalizeRawGitPath(splitMatch[1]), normalizeRawGitPath(splitMatch[2]));
   }
+
+  const cleanHeaderPath = (rawSlice) => String(rawSlice || '').replace(/\r$/, '').replace(/\t$/, '');
 
   for (let i = 1; i < Math.min(lines.length, 15); i += 1) {
     const line = lines[i];
     if (line.startsWith('--- ')) {
-      const p = unquoteGitPath(line.slice(4));
+      const p = unquoteGitPath(cleanHeaderPath(line.slice(4)));
       if (p === null) return null;
       if (p && p !== '/dev/null') paths.push(stripGitDiffDisplayPrefix(p));
     } else if (line.startsWith('+++ ')) {
-      const p = unquoteGitPath(line.slice(4));
+      const p = unquoteGitPath(cleanHeaderPath(line.slice(4)));
       if (p === null) return null;
       if (p && p !== '/dev/null') paths.push(stripGitDiffDisplayPrefix(p));
     } else if (line.startsWith('rename from ')) {
-      const p = unquoteGitPath(line.slice('rename from '.length));
+      const p = unquoteGitPath(cleanHeaderPath(line.slice('rename from '.length)));
       if (p === null) return null;
       if (p) paths.push(normalizeRawGitPath(p));
     } else if (line.startsWith('rename to ')) {
-      const p = unquoteGitPath(line.slice('rename to '.length));
+      const p = unquoteGitPath(cleanHeaderPath(line.slice('rename to '.length)));
       if (p === null) return null;
       if (p) paths.push(normalizeRawGitPath(p));
     } else if (line.startsWith('copy from ')) {
-      const p = unquoteGitPath(line.slice('copy from '.length));
+      const p = unquoteGitPath(cleanHeaderPath(line.slice('copy from '.length)));
       if (p === null) return null;
       if (p) paths.push(normalizeRawGitPath(p));
     } else if (line.startsWith('copy to ')) {
-      const p = unquoteGitPath(line.slice('copy to '.length));
+      const p = unquoteGitPath(cleanHeaderPath(line.slice('copy to '.length)));
       if (p === null) return null;
       if (p) paths.push(normalizeRawGitPath(p));
     } else if (line.startsWith('@@ ')) {

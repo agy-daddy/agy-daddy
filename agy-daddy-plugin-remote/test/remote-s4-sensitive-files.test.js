@@ -370,3 +370,51 @@ test('Review4-4 (S4): Git diff preserves ordinary patches even with repo diff.no
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test('S4 regression: Git diff keeps patches for filenames with quotes+emoji and trailing spaces while blocking .env', async () => {
+  const { execFileSync } = require('node:child_process');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-s4-valid-names-'));
+  try {
+    const realRepo = fs.realpathSync(repo);
+    execFileSync('git', ['init'], { cwd: realRepo, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: realRepo, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: realRepo, stdio: 'ignore' });
+
+    const emojiQuoted = 'note "🚀".md';
+    const trailingSpace = 'trailing .txt ';
+    fs.writeFileSync(path.join(realRepo, emojiQuoted), 'base emoji\n');
+    fs.writeFileSync(path.join(realRepo, trailingSpace), 'base trailing\n');
+    execFileSync('git', ['add', '-A'], { cwd: realRepo, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: realRepo, stdio: 'ignore' });
+
+    fs.writeFileSync(path.join(realRepo, emojiQuoted), 'updated emoji patch\n');
+    fs.writeFileSync(path.join(realRepo, trailingSpace), 'updated trailing space patch\n');
+    fs.writeFileSync(path.join(realRepo, '.env'), 'SECRET_SHOULD_HIDE=1\n');
+    execFileSync('git', ['add', '-A'], { cwd: realRepo, stdio: 'ignore' });
+
+    const wsSvc = createMobileWorkspaceService({ allowedRoots: [realRepo] });
+    const whole = await wsSvc.getGitDiff({ root: realRepo });
+    assert.equal(whole.ok, true);
+    assert.equal(whole.files.some((f) => f.path === emojiQuoted), true);
+    assert.equal(whole.files.some((f) => f.path === trailingSpace), true);
+    assert.equal(whole.files.some((f) => f.path === '.env'), false);
+    assert.match(whole.diffText, /updated emoji patch/);
+    assert.match(whole.diffText, /updated trailing space patch/);
+    assert.equal(whole.diffText.includes('SECRET_SHOULD_HIDE'), false);
+
+    const singleEmoji = await wsSvc.getGitDiff({ root: realRepo, path: emojiQuoted });
+    assert.equal(singleEmoji.ok, true);
+    assert.match(singleEmoji.diffText, /updated emoji patch/);
+
+    const singleTrailing = await wsSvc.getGitDiff({ root: realRepo, path: trailingSpace });
+    assert.equal(singleTrailing.ok, true);
+    assert.match(singleTrailing.diffText, /updated trailing space patch/);
+
+    const envRes = await wsSvc.getGitDiff({ root: realRepo, path: '.env' });
+    assert.equal(envRes.ok, false);
+    assert.equal(envRes.statusCode, 403);
+    assert.equal(envRes.error, 'SENSITIVE_FILE_BLOCKED');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});

@@ -53,6 +53,7 @@ if (require.main === module) {
   const routeHandlers = new Map();
   const serviceMethods = new Map();
   const commandHandlers = new Map();
+  const hookHandlers = new Map();
   const trayHandlers = new Map();
   const overlayInteractionHandlers = new Map();
   const eventHandlers = new Map();
@@ -60,6 +61,7 @@ if (require.main === module) {
   const settingsListeners = new Set();
   const pendingRpc = new Map();
   let rpcSeq = 0;
+  let hookSeq = 0;
   let pluginMod = null;
   let pluginId = '';
   let currentSettings = {};
@@ -134,6 +136,18 @@ if (require.main === module) {
         sendParent({ type: 'command-reply', reqId: msg.reqId, result: result === undefined ? null : result });
       } catch (err) {
         sendParent({ type: 'command-reply', reqId: msg.reqId, error: err?.message || String(err) });
+      }
+      return;
+    }
+
+    if (msg.type === 'hook-invoke') {
+      const fn = hookHandlers.get(msg.hookId);
+      try {
+        if (typeof fn !== 'function') throw new Error(`Hook not found in worker: ${msg.hookId}`);
+        const result = await fn(msg.ctx);
+        sendParent({ type: 'hook-reply', reqId: msg.reqId, result: result === undefined ? null : result });
+      } catch (err) {
+        sendParent({ type: 'hook-reply', reqId: msg.reqId, error: err?.message || String(err) });
       }
       return;
     }
@@ -273,6 +287,29 @@ if (require.main === module) {
         },
         net: {
           fetch: createScopedNetFetch(pluginId, perms)
+        },
+        hooks: {
+          register(hookName, fn) {
+            if (typeof hookName !== 'string' || !hookName.trim()) {
+              throw new Error('hookName must be a non-empty string');
+            }
+            if (typeof fn !== 'function') {
+              throw new Error(`Hook handler for ${hookName} must be a function`);
+            }
+            const cleanName = hookName.trim();
+            if ((cleanName === 'hostLaunchArgs' || cleanName === 'hostLaunchEnv') && !perms.includes('host:launch-args')) {
+              throw new Error(`HOOK_PERMISSION_DENIED: ${pluginId} requires host:launch-args`);
+            }
+            const hookId = ++hookSeq;
+            hookHandlers.set(hookId, fn);
+            void callParent('registerHook', { hookId, hookName: cleanName }).catch(() => {
+              hookHandlers.delete(hookId);
+            });
+            return () => {
+              hookHandlers.delete(hookId);
+              void callParent('unregisterHook', { hookId }).catch(() => {});
+            };
+          }
         },
         control: perms.includes('host:control')
           ? {

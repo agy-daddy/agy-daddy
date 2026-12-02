@@ -232,7 +232,7 @@ const CAPABILITY_POLICY_TABLE = Object.freeze({
     access: 'control',
     trust: Object.freeze({ T0: 'auto', T1: 'confirm', T2: 'confirm' }),
     enforcement: 'host-api-enforced',
-    enforcementNote: '宿主 Hook 注册门禁强制校验，worker 不直接暴露 hostLaunchArgs'
+    enforcementNote: '宿主 Hook 注册门禁强制校验，worker 需持有 host:launch-args 权限方可注册 hostLaunchArgs/hostLaunchEnv'
   }),
   'host:control': Object.freeze({
     id: 'host:control',
@@ -417,6 +417,16 @@ const WORKER_IPC_CAPABILITY_TABLE = Object.freeze({
   hostControl: Object.freeze({
     access: 'control',
     requiredPermission: 'host:control',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  registerHook: Object.freeze({
+    access: 'control',
+    requiredPermission: 'host:launch-args',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  unregisterHook: Object.freeze({
+    access: 'control',
+    requiredPermission: 'host:launch-args',
     allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
   })
 });

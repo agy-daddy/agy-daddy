@@ -375,6 +375,31 @@ test('UI 权限提示：渲染实际授予能力、强制 vs 声明边界与 T2 
   assert.equal(enhancer.enhanceNow(), 0);
   enhancer.disconnect();
 
+  // 验证真实 Antigravity 原生设置页容器（#agy-native-settings-mount.shadowRoot）同样自动挂载
+  const nativeMount = createMockElement('div', doc);
+  nativeMount.id = 'agy-native-settings-mount';
+  const nativeShadow = createMockElement('div', doc);
+  nativeMount.shadowRoot = nativeShadow;
+  const nativeCard = createMockElement('div', doc);
+  nativeCard.className = 'settings-card-box';
+  const nativeToggle = createMockElement('input', doc);
+  nativeToggle.setAttribute('data-plugin-toggle', 'third.t2demo');
+  const nativeHealth = createMockElement('span', doc);
+  nativeHealth.id = 'agy-detail-health-summary';
+  const nativeHealthRow = createMockElement('div', doc);
+  nativeHealthRow.appendChild(nativeHealth);
+  nativeCard.appendChild(nativeToggle);
+  nativeCard.appendChild(nativeHealthRow);
+  nativeShadow.appendChild(nativeCard);
+  doc.body.appendChild(nativeMount);
+  const nativeEnhancer = attachPluginPermissionsEnhancer(doc, (id) => ({
+    id,
+    trustLevel: 'T2',
+    isolationReport: report
+  }));
+  assert.ok(nativeCard.querySelector('[data-agy-permissions-panel="1"]'));
+  nativeEnhancer.disconnect();
+
   const diagHtml = renderDiagnosticsPageHtml({ port: 19999, token: 'tok' });
   assert.ok(diagHtml.includes('权限与隔离'));
   assert.ok(diagHtml.includes('T2 未审核'));
@@ -626,6 +651,73 @@ test('Regression #4 & #5: 剥离代理 URL 凭证、拦截危险运行时变量�
     await daemon.stop();
   } finally {
     process.env.PATH = prevPath;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Regression #6: worker host.hooks.register 受 host:launch-args 门禁保护，proxy 在 T1 worker 下正常启动并响应 hook', async () => {
+  assert.throws(() => assertWorkerIpcAllowed('registerHook', 'T2', []), /PERMISSION_DENIED/);
+  assert.equal(assertWorkerIpcAllowed('registerHook', 'T1', ['host:launch-args']).requiredPermission, 'host:launch-args');
+
+  const net = require('node:net');
+  const getFreePort = () => new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.listen(0, '127.0.0.1', () => {
+      const port = srv.address().port;
+      srv.close(() => resolve(port));
+    });
+    srv.on('error', reject);
+  });
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-iso-proxy-'));
+  try {
+    const deniedDir = makeTempPlugin(tmp, 'third.hook-denied', {
+      permissions: ['fs:plugin-data'],
+      code: `
+        exports.activate = async (host) => {
+          host.services.provide('hookDenied', {
+            tryReg: () => {
+              try {
+                host.hooks.register('hostLaunchArgs', () => []);
+                return { ok: true };
+              } catch (err) {
+                return { ok: false, error: err.message };
+              }
+            }
+          });
+        };
+      `
+    });
+
+    const freePort = await getFreePort();
+    const stateDir = path.join(tmp, 'state');
+    const proxyDataDir = path.join(stateDir, 'plugins-data', 'agy-daddy.proxy');
+    fs.mkdirSync(proxyDataDir, { recursive: true });
+    fs.writeFileSync(path.join(proxyDataDir, 'settings.json'), JSON.stringify({ gatewayPort: freePort }), 'utf8');
+
+    const proxyDir = path.resolve(__dirname, '..', '..', 'agy-daddy-plugin-proxy');
+    const proxyManifest = JSON.parse(fs.readFileSync(path.join(proxyDir, 'agy-plugin.json'), 'utf8'));
+    const daemon = new AgyDaddyDaemon({
+      stateDir,
+      plugins: [
+        { id: 'third.hook-denied', installPath: deniedDir, trustLevel: 'T2', grantedPermissions: ['fs:plugin-data'], enabled: true },
+        { id: proxyManifest.id, installPath: proxyDir, trustLevel: 'T1', grantedPermissions: proxyManifest.permissions || [], enabled: true }
+      ]
+    });
+    await daemon.start();
+    try {
+      const deniedRes = await daemon.bus.callService('hookDenied', 'tryReg', []);
+      assert.equal(deniedRes.value.ok, false);
+      assert.ok(String(deniedRes.value.error).includes('HOOK_PERMISSION_DENIED'));
+
+      assert.ok(daemon.activePlugins.has(proxyManifest.id), 'proxy T1 worker should activate cleanly');
+      const launchArgs = await daemon.bus.runHooks('hostLaunchArgs', {});
+      assert.ok(Array.isArray(launchArgs));
+      assert.ok(launchArgs.some((entry) => Array.isArray(entry?.result) && entry.result.some((arg) => String(arg).includes(`127.0.0.1:${freePort}`))));
+    } finally {
+      await daemon.stop();
+    }
+  } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

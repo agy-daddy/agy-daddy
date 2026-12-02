@@ -46,6 +46,7 @@
     const wrap = doc.createElement('div');
     wrap.className = 'settings-pref-row';
     wrap.setAttribute('data-agy-permissions-panel', '1');
+    wrap.setAttribute('data-agy-has-report', report ? '1' : '0');
     if (plugin.id) wrap.setAttribute('data-plugin-id', String(plugin.id));
 
     const info = doc.createElement('div');
@@ -144,14 +145,23 @@
         while (card && !String(card.className || '').includes('settings-card-box')) {
           card = card.parentElement;
         }
-        if (!card || card.querySelector('[data-agy-permissions-panel="1"]')) continue;
-        const plugin = (typeof getPluginById === 'function' ? getPluginById(pluginId) : null) || {
+        if (!card) continue;
+        const healthEl = card.querySelector('#agy-detail-health-summary');
+        if (!healthEl) continue;
+        const resolvedPlugin = typeof getPluginById === 'function' ? getPluginById(pluginId) : null;
+        const existingPanel = card.querySelector('[data-agy-permissions-panel="1"]');
+        if (existingPanel) {
+          const samePlugin = existingPanel.getAttribute('data-plugin-id') === String(pluginId);
+          const hasReport = existingPanel.getAttribute('data-agy-has-report') === '1';
+          if (samePlugin && (hasReport || !resolvedPlugin?.isolationReport)) continue;
+          if (typeof existingPanel.remove === 'function') existingPanel.remove();
+        }
+        const plugin = resolvedPlugin || {
           id: pluginId,
           permissions: []
         };
         const panel = renderPluginPermissionsSection(doc, plugin);
-        const healthEl = card.querySelector('#agy-detail-health-summary');
-        let healthRow = healthEl ? healthEl.parentElement : null;
+        let healthRow = healthEl.parentElement;
         while (healthRow && healthRow.parentElement !== card) {
           healthRow = healthRow.parentElement;
         }
@@ -165,36 +175,69 @@
       return mounted;
     };
 
-    const getScopeRoot = () => {
+    const getScopeRoots = () => {
+      const roots = [];
       const host = doc.getElementById ? doc.getElementById('agy-daddy-host') : null;
-      return host?.shadowRoot || host || null;
+      if (host) roots.push(host.shadowRoot || host);
+      const nativeMount = doc.getElementById ? doc.getElementById('agy-native-settings-mount') : null;
+      if (nativeMount) roots.push(nativeMount.shadowRoot || nativeMount);
+      return roots;
     };
 
-    let obs = null;
-    const ensureObserver = () => {
-      const scopeRoot = getScopeRoot();
-      if (!scopeRoot) return false;
-      enhanceContainer(scopeRoot);
-      if (!obs && typeof root.MutationObserver === 'function') {
-        obs = new root.MutationObserver(() => {
+    const observers = new Map();
+    let bodyObs = null;
+    const observeRoot = (scopeRoot) => {
+      if (!scopeRoot || observers.has(scopeRoot)) return;
+      if (typeof root.MutationObserver === 'function') {
+        const obs = new root.MutationObserver(() => {
           enhanceContainer(scopeRoot);
         });
         obs.observe(scopeRoot, { childList: true, subtree: true });
+        observers.set(scopeRoot, obs);
+      } else {
+        observers.set(scopeRoot, null);
       }
-      return true;
+    };
+
+    const ensureObserver = () => {
+      const scopeRoots = getScopeRoots();
+      for (const scopeRoot of scopeRoots) {
+        enhanceContainer(scopeRoot);
+        observeRoot(scopeRoot);
+      }
+      if (!bodyObs && doc.body && typeof root.MutationObserver === 'function' && typeof doc.getElementById === 'function') {
+        bodyObs = new root.MutationObserver(() => {
+          const currentRoots = getScopeRoots();
+          for (const sr of currentRoots) {
+            if (!observers.has(sr)) {
+              enhanceContainer(sr);
+              observeRoot(sr);
+            }
+          }
+        });
+        bodyObs.observe(doc.body, { childList: true, subtree: false });
+      }
+      return scopeRoots.length > 0;
     };
 
     ensureObserver();
     return {
       enhanceNow: () => {
-        const scopeRoot = getScopeRoot();
-        return scopeRoot ? enhanceContainer(scopeRoot) : 0;
+        let total = 0;
+        for (const scopeRoot of getScopeRoots()) {
+          total += enhanceContainer(scopeRoot);
+        }
+        return total;
       },
       ensureObserver,
       disconnect: () => {
-        if (obs) {
-          obs.disconnect();
-          obs = null;
+        for (const obs of observers.values()) {
+          if (obs) obs.disconnect();
+        }
+        observers.clear();
+        if (bodyObs) {
+          bodyObs.disconnect();
+          bodyObs = null;
         }
       }
     };
@@ -202,7 +245,14 @@
 
   function installBrowserEnhancer() {
     if (typeof root.document === 'undefined') return;
-    const pluginCache = new Map();
+    const pluginCache = root.__AGYPluginPermissionsCache instanceof Map
+      ? root.__AGYPluginPermissionsCache
+      : (root.__AGYPluginPermissionsCache = new Map());
+    const enhancer = attachPluginPermissionsEnhancer(root.document, (id) => pluginCache.get(id) || null);
+    root.__AGYPluginPermissionsOnUpdate = () => {
+      enhancer.ensureObserver();
+      enhancer.enhanceNow();
+    };
 
     if (typeof root.fetch === 'function' && !root.__AGYPluginPermissionsFetchWrapped) {
       const origFetch = root.fetch.bind(root);
@@ -213,10 +263,17 @@
           const url = typeof input === 'string' ? input : (input?.url || '');
           if (url.includes('/host/plugins')) {
             res.clone().json().then((data) => {
+              let updated = false;
               if (Array.isArray(data?.plugins)) {
                 for (const p of data.plugins) {
-                  if (p?.id) pluginCache.set(p.id, p);
+                  if (p?.id) {
+                    pluginCache.set(p.id, p);
+                    updated = true;
+                  }
                 }
+              }
+              if (updated && typeof root.__AGYPluginPermissionsOnUpdate === 'function') {
+                root.__AGYPluginPermissionsOnUpdate();
               }
             }).catch(() => {});
           }
@@ -225,11 +282,10 @@
       };
     }
 
-    const enhancer = attachPluginPermissionsEnhancer(root.document, (id) => pluginCache.get(id) || null);
     if (!enhancer.ensureObserver() && typeof root.setTimeout === 'function') {
       let tries = 0;
       const retry = () => {
-        if (enhancer.ensureObserver() || ++tries >= 20) return;
+        if (enhancer.ensureObserver() || ++tries >= 240) return;
         root.setTimeout(retry, 250);
       };
       root.setTimeout(retry, 250);

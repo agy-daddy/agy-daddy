@@ -1222,7 +1222,9 @@ class AgyDaddyDaemon extends EventEmitter {
     const pendingBridge = new Map();
     const pendingService = new Map();
     const pendingCommand = new Map();
+    const pendingHook = new Map();
     const pendingTrayClick = new Map();
+    const workerHookDisposers = new Map();
     const workerOverlayHandles = new Map();
     let seq = 0;
 
@@ -1278,6 +1280,15 @@ class AgyDaddyDaemon extends EventEmitter {
         const p = pendingCommand.get(msg.reqId);
         if (!p) return;
         pendingCommand.delete(msg.reqId);
+        clearTimeout(p.timer);
+        if (msg.error) p.reject(new Error(msg.error));
+        else p.resolve(msg.result);
+        return;
+      }
+      if (msg.type === 'hook-reply') {
+        const p = pendingHook.get(msg.reqId);
+        if (!p) return;
+        pendingHook.delete(msg.reqId);
         clearTimeout(p.timer);
         if (msg.error) p.reject(new Error(msg.error));
         else p.resolve(msg.result);
@@ -1479,6 +1490,37 @@ class AgyDaddyDaemon extends EventEmitter {
               });
             }
             reply(await this.bridge.invokeHostRoute(normalized, payload?.body || {}, { pluginId, via: 'host.control' }));
+          } else if (action === 'registerHook') {
+            const hookId = payload?.hookId;
+            const hookName = String(payload?.hookName || '').trim();
+            if (!hookName) throw new Error('hookName must be a non-empty string');
+            if ((hookName === 'hostLaunchArgs' || hookName === 'hostLaunchEnv') && !perms.includes('host:launch-args')) {
+              throw Object.assign(new Error(`HOOK_PERMISSION_DENIED: ${pluginId} requires host:launch-args`), {
+                code: 'HOOK_PERMISSION_DENIED'
+              });
+            }
+            const dispose = this.bus.registerHook(pluginId, hookName, (ctx) => {
+              const reqId = ++seq;
+              return new Promise((resolve, reject) => {
+                const timer = setTimeout(() => {
+                  pendingHook.delete(reqId);
+                  reject(new Error(`Worker hook timeout: ${hookName}`));
+                }, 5000);
+                pendingHook.set(reqId, { resolve, reject, timer });
+                worker.send({ type: 'hook-invoke', reqId, hookId, ctx });
+              });
+            });
+            if (hookId !== undefined && hookId !== null) {
+              workerHookDisposers.set(hookId, dispose);
+            }
+            reply(true);
+          } else if (action === 'unregisterHook') {
+            const dispose = workerHookDisposers.get(payload?.hookId);
+            if (typeof dispose === 'function') {
+              workerHookDisposers.delete(payload.hookId);
+              dispose();
+            }
+            reply(true);
           } else {
             throw new Error(`Unknown worker IPC action: ${action}`);
           }
@@ -1544,11 +1586,17 @@ class AgyDaddyDaemon extends EventEmitter {
       for (const [, p] of pendingBridge) { clearTimeout(p.timer); p.reject(new Error('Worker exited')); }
       for (const [, p] of pendingService) { clearTimeout(p.timer); p.reject(new Error('Worker exited')); }
       for (const [, p] of pendingCommand) { clearTimeout(p.timer); p.reject(new Error('Worker exited')); }
+      for (const [, p] of pendingHook) { clearTimeout(p.timer); p.reject(new Error('Worker exited')); }
       for (const [, p] of pendingTrayClick) { clearTimeout(p.timer); p.reject(new Error('Worker exited')); }
+      for (const [, dispose] of workerHookDisposers) {
+        try { dispose(); } catch {}
+      }
       pendingBridge.clear();
       pendingService.clear();
       pendingCommand.clear();
+      pendingHook.clear();
       pendingTrayClick.clear();
+      workerHookDisposers.clear();
       if (this.running && !worker._intentionalStop) {
         this.recordPluginFailure(pluginId, new Error(`Worker crashed (code=${code}, signal=${signal})`));
         this.bus.disposePlugin(pluginId);

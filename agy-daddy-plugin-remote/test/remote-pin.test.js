@@ -111,8 +111,10 @@ test('MobileRemoteServer enforces PIN across API/SSE/WS, rate-limits wrong attem
     assert.equal(noTok.status, 401);
     assert.equal(noTok.json.error, 'UNAUTHORIZED');
 
-    // 2. With pairing token, pin-status reports pinRequired=true, pinVerified=false
-    const authHeaders = { Authorization: `Bearer ${token}` };
+    // 2. With per-device session token, pin-status reports pinRequired=true, pinVerified=false
+    const devSess = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'pin-test-dev' } });
+    const sessToken = devSess.token;
+    const authHeaders = { Authorization: `Bearer ${sessToken}` };
     const statusBefore = await requestJson(port, '/api/v1/auth/pin-status', { headers: authHeaders });
     assert.equal(statusBefore.status, 200);
     assert.equal(statusBefore.json.pinRequired, true);
@@ -123,12 +125,12 @@ test('MobileRemoteServer enforces PIN across API/SSE/WS, rate-limits wrong attem
     assert.equal(bootLocked.status, 401);
     assert.equal(bootLocked.json.error, 'PIN_REQUIRED');
 
-    const streamLocked = await requestJson(port, `/api/v1/stream?t=${token}`);
+    const streamLocked = await requestJson(port, `/api/v1/stream?t=${sessToken}`);
     assert.equal(streamLocked.status, 401);
     assert.equal(streamLocked.json.error, 'PIN_REQUIRED');
 
     // 4. WebSocket /ws/pty rejects with 401 before upgrade when PIN is not verified
-    const wsRes = await requestJson(port, `/ws/pty?t=${token}`, {
+    const wsRes = await requestJson(port, `/ws/pty?t=${sessToken}`, {
       headers: { Connection: 'Upgrade', Upgrade: 'websocket' }
     });
     assert.equal(wsRes.status, 401);

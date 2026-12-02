@@ -46,6 +46,17 @@ function httpRequest(url, options = {}) {
   });
 }
 
+async function issueSessionToken(baseUrl, remoteSvc) {
+  const { ticket } = await remoteSvc.issuePairingTicket();
+  const ex = await httpRequest(`${baseUrl}/api/v1/auth/exchange`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: { token: ticket }
+  });
+  assert.equal(ex.status, 200);
+  return ex.json.sessionToken;
+}
+
 function openSse(urlStr, headers = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request(urlStr, { method: 'GET', agent: false, headers }, (res) => {
@@ -190,7 +201,7 @@ test('G-1: full telemetry aggregation, fallback, and FourRealmBus SSE telemetry.
 
     const remoteSvc = harness.bus.getServiceProxy('remote');
     const st = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
+    const token = await issueSessionToken(st.url, remoteSvc);
     const auth = { Authorization: `Bearer ${token}` };
 
     const boot = await httpRequest(`${st.url}/api/v1/bootstrap`, { headers: auth });
@@ -293,7 +304,7 @@ test('G-2: composer state/local-fallback optimize and /compact route + action fi
 
     const remoteSvc = harness.bus.getServiceProxy('remote');
     const st = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
+    const token = await issueSessionToken(st.url, remoteSvc);
     const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
     // 1. /api/v1/composer/state alias & settings when composer-node is offline
@@ -364,7 +375,7 @@ test('G-2: composer state/local-fallback optimize and /compact route + action fi
     assert.equal(sentMessages[1].cascadeId, 'cid-compact-2');
     assert.equal(sentMessages[1].items[0].text, '/compact');
 
-    // Cloudflare requires confirm
+    // Cloudflare requires confirm for both /compact route and legacy /api/action compact
     await harness.updatePluginSettings('agy-daddy.remote', { cloudflare: true });
     const cfMissingConfirm = await httpRequest(`${st.url}/api/v1/sessions/cid-compact-2/compact`, {
       method: 'POST',
@@ -373,6 +384,14 @@ test('G-2: composer state/local-fallback optimize and /compact route + action fi
     });
     assert.equal(cfMissingConfirm.status, 403);
     assert.equal(cfMissingConfirm.json.error, 'CONFIRMATION_REQUIRED');
+
+    const cfLegacyMissingConfirm = await httpRequest(`${st.url}/api/action`, {
+      method: 'POST',
+      headers: { ...auth, 'cf-ray': 'ray-123' },
+      body: { action: 'compact' }
+    });
+    assert.equal(cfLegacyMissingConfirm.status, 403);
+    assert.equal(cfLegacyMissingConfirm.json.error, 'CONFIRMATION_REQUIRED');
   } finally {
     await harness.cleanup();
   }
@@ -479,7 +498,7 @@ test('G-3: truncateUtf8Tail, PTY recentClosedSessions FIFO(12), 3-source tasks, 
 
     const remoteSvc = harness.bus.getServiceProxy('remote');
     const st = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
+    const token = await issueSessionToken(st.url, remoteSvc);
     const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
     const listRes = await httpRequest(`${st.url}/api/v1/tasks`, { headers: auth });
@@ -566,7 +585,7 @@ test('G-4: CORS Origin whitelist, /api/v1/channels secret scrubbing, switch-tick
 
     const remoteSvc = harness.bus.getServiceProxy('remote');
     const st = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
+    const token = await issueSessionToken(st.url, remoteSvc);
     const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
     // 1. CORS preflight for allowed origins
@@ -692,7 +711,7 @@ test('G-5 & G-6: 10-language locale sync, readonly diagnostics without host:cont
 
     const remoteSvc = harness.bus.getServiceProxy('remote');
     const st = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
+    const token = await issueSessionToken(st.url, remoteSvc);
     const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
     // G-5: invalid locale -> 400

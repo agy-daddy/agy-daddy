@@ -1114,6 +1114,12 @@ export const api = {
       confirmable: false
     }),
 
+  logoutAuthSession: () =>
+    requestJson<{ ok: boolean; loggedOut?: boolean }>('/api/v1/auth/logout', {
+      method: 'POST',
+      confirmable: false
+    }),
+
   getConfirmStatus: (confirmId: string) =>
     requestJson<{
       ok: boolean;

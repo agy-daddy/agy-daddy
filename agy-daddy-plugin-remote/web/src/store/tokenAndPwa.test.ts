@@ -285,4 +285,34 @@ describe('Token persistence, URL scrubbing, and reload reconnect', () => {
     expect(await cacheStore.get('agy-remote-shell-v3:/')?.clone().text()).toBe('landing-shell');
     expect(await cacheStore.get('agy-remote-shell-v3:/?enter=1')?.clone().text()).toBe('console-shell');
   });
+
+  it('RemoteStoreController.logoutToken calls /api/v1/auth/logout before clearing local token', async () => {
+    window.localStorage.setItem('agy_remote_token', 'ags_logout_dev_1');
+    const calls: Array<{ url: string; method: string; auth: string }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const headers = new Headers(init?.headers);
+        calls.push({
+          url: String(input),
+          method: String(init?.method || 'GET'),
+          auth: headers.get('Authorization') || ''
+        });
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ ok: true, loggedOut: true })
+        };
+      })
+    );
+
+    const ctrl = new RemoteStoreController();
+    ctrl.logoutToken();
+
+    await Promise.resolve();
+    expect(window.localStorage.getItem('agy_remote_token')).toBeNull();
+    expect(ctrl.getState().token).toBe('');
+    expect(calls.some((c) => c.url.endsWith('/api/v1/auth/logout') && c.method === 'POST' && c.auth === 'Bearer ags_logout_dev_1')).toBe(true);
+    ctrl.destroy();
+  });
 });

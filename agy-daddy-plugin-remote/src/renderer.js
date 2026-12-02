@@ -85,6 +85,23 @@ const CHANNEL_LABELS = Object.freeze({
   offline: '离线'
 });
 
+function stripUrlToken(rawUrl) {
+  const text = String(rawUrl || '').trim();
+  if (!text) return '';
+  const hashIdx = text.indexOf('#');
+  const hashPart = hashIdx >= 0 ? text.slice(hashIdx) : '';
+  const beforeHash = hashIdx >= 0 ? text.slice(0, hashIdx) : text;
+  const qIdx = beforeHash.indexOf('?');
+  const baseRaw = (qIdx < 0 ? beforeHash : beforeHash.slice(0, qIdx)).replace(/\/+$/, '');
+  const base = baseRaw.replace(/^[a-z]+:\/\/[^/?#]+/i, (m) => m.toLowerCase());
+  if (qIdx < 0) return base + hashPart;
+  const kept = beforeHash
+    .slice(qIdx + 1)
+    .split('&')
+    .filter((pair) => pair && !/^(?:t|token)=/i.test(pair));
+  return kept.length > 0 ? `${base}?${kept.join('&')}${hashPart}` : `${base}${hashPart}`;
+}
+
 function resolvePrimaryChannelKey(status, pairing) {
   const explicit = pairing?.primaryChannel || status?.primaryChannel;
   if (explicit && Object.prototype.hasOwnProperty.call(CHANNEL_LABELS, explicit)) {
@@ -483,7 +500,12 @@ async function mount(ctx) {
       : (pcWebRunning && pcWebFallbackUrl ? 'loopback' : 'offline');
 
     // 统一入口可用通道与当前选中通道（桌面端自动跳转 PC Web，手机端自动展示移动 PWA）
-    const fallbackEntryUrl = (latestStatus?.primaryUrl && latestPairing?.primaryUrl && latestStatus.primaryUrl !== latestPairing.primaryUrl)
+    const statusOriginChanged = Boolean(
+      latestStatus?.primaryUrl &&
+      latestPairing?.primaryUrl &&
+      stripUrlToken(latestStatus.primaryUrl) !== stripUrlToken(latestPairing.primaryUrl)
+    );
+    const fallbackEntryUrl = statusOriginChanged
       ? latestStatus.primaryUrl
       : (latestPairing?.primaryUrl || latestStatus?.primaryUrl || (primaryKey !== 'offline' ? latestStatus?.url : '') || '');
     const entryUrlMap = {};
@@ -494,7 +516,7 @@ async function mount(ctx) {
         }
       }
     }
-    if (primaryKey !== 'offline' && fallbackEntryUrl && (!entryUrlMap[primaryKey] || latestStatus?.primaryUrl !== latestPairing?.primaryUrl)) {
+    if (primaryKey !== 'offline' && fallbackEntryUrl && (!entryUrlMap[primaryKey] || statusOriginChanged)) {
       entryUrlMap[primaryKey] = fallbackEntryUrl;
     }
     const availableChannels = collectAvailableChannels(entryUrlMap);
@@ -979,11 +1001,11 @@ async function mount(ctx) {
       || String(prevPcWeb?.primaryChannel || '') !== String(nextPcWeb?.primaryChannel || '')
       || String(prevPcWeb?.url || '') !== String(nextPcWeb?.url || '')
       || channelKeysSignature(prevPcWeb?.urls) !== channelKeysSignature(nextPcWeb?.urls);
-    const primaryChanged = nextPrimaryUrl !== prevPrimaryUrl
+    const primaryChanged = stripUrlToken(nextPrimaryUrl) !== stripUrlToken(prevPrimaryUrl)
       || String(latestStatus?.primaryChannel || '') !== String(st.primaryChannel || '')
       || enabledChannelsSignature(latestStatus?.channels) !== enabledChannelsSignature(st.channels);
     latestStatus = st;
-    if (primaryChanged && latestPairing && latestPairing.primaryUrl !== nextPrimaryUrl) {
+    if (primaryChanged && latestPairing && stripUrlToken(latestPairing.primaryUrl) !== stripUrlToken(nextPrimaryUrl)) {
       latestPairing = {
         ...latestPairing,
         primaryChannel: st.primaryChannel,

@@ -108,7 +108,8 @@ test('S3/F3: confirm tokens bind strictly to non-empty action, expire <=60s, are
   await srv.start();
   try {
     const base = `http://127.0.0.1:${srv.port}`;
-    const cfHeaders = { Authorization: `Bearer ${token}`, 'cf-ray': 'ray-s3', 'Content-Type': 'application/json' };
+    const devSess = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 's3-dev' } }, { channel: 'cloudflare' });
+    const cfHeaders = { Authorization: `Bearer ${devSess.token}`, 'cf-ray': 'ray-s3', 'Content-Type': 'application/json' };
 
     // 1. Self-issue /api/v1/confirm must fail
     const selfIssue = await fetch(`${base}/api/v1/confirm`, {
@@ -229,7 +230,8 @@ test('S4: blocks all sensitive secret patterns (case-insensitive, symlink-aware)
     try {
       const base = `http://127.0.0.1:${srv.port}`;
       const realWs = fs.realpathSync(ws);
-      const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+      const devSess = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 's4-dev' } });
+      const auth = { Authorization: `Bearer ${devSess.token}`, 'Content-Type': 'application/json' };
 
       // L0 read blocked for every sensitive pattern + symlink
       for (const rel of [...sensitiveFiles, 'public-link.txt', 'safe-ssh-dir/config']) {
@@ -313,16 +315,37 @@ test('S5: URL token 302 redirect strips token, issues per-device expiring sessio
   try {
     const base = `http://127.0.0.1:${srv.port}`;
 
-    // 1. Visiting /?token=<pairingToken>&enter=1 redirects 302 stripping token & setting HttpOnly cookie
-    const redir = await fetch(`${base}/?token=${pairingToken}&enter=1&session=s1`, { redirect: 'manual' });
+    // 0. Raw long-term pairing token cannot authenticate APIs, /api/v1/auth/session, /api/v1/auth/exchange, or /?token=
+    const rawApiRes = await fetch(`${base}/api/v1/sessions`, { headers: { Authorization: `Bearer ${pairingToken}` } });
+    assert.equal(rawApiRes.status, 401);
+    const rawSessRes = await fetch(`${base}/api/v1/auth/session`, { headers: { Authorization: `Bearer ${pairingToken}` } });
+    assert.equal(rawSessRes.status, 200);
+    assert.equal((await rawSessRes.json()).authenticated, false);
+    const rawExRes = await fetch(`${base}/api/v1/auth/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: pairingToken })
+    });
+    assert.equal(rawExRes.status, 401);
+    const rawRedir = await fetch(`${base}/?token=${pairingToken}&enter=1`, { redirect: 'manual' });
+    assert.equal(rawRedir.status, 200);
+    assert.equal(rawRedir.headers.get('set-cookie'), null);
+
+    // 1. Visiting /?token=<singleUseTicket>&enter=1 redirects 302 stripping token & setting HttpOnly cookie, and cannot be replayed
+    const bootTicket = srv.issuePairingTicket().ticket;
+    const redir = await fetch(`${base}/?token=${bootTicket}&enter=1&session=s1`, { redirect: 'manual' });
     assert.equal(redir.status, 302);
     const location = redir.headers.get('location') || '';
     assert.equal(location, '/?enter=1&session=s1');
-    assert.equal(location.includes(pairingToken), false);
+    assert.equal(location.includes(bootTicket), false);
     const setCookie = redir.headers.get('set-cookie') || '';
     assert.match(setCookie, /agy_remote_session=ags_/);
     assert.match(setCookie, /HttpOnly/i);
     const cookieHeader = setCookie.split(';')[0];
+
+    const replayTicket = await fetch(`${base}/?token=${bootTicket}&enter=1`, { redirect: 'manual' });
+    assert.equal(replayTicket.status, 200);
+    assert.equal(replayTicket.headers.get('set-cookie'), null);
 
     // Cookie authenticates API without URL or Bearer token
     const sessCheck = await fetch(`${base}/api/v1/auth/session`, { headers: { Cookie: cookieHeader } });
@@ -331,20 +354,30 @@ test('S5: URL token 302 redirect strips token, issues per-device expiring sessio
     assert.equal(sessCheckJson.authenticated, true);
     assert.ok(sessCheckJson.deviceId);
 
-    // 2. Two devices exchange pairing token -> distinct per-device session tokens
+    // 2. Two devices exchange separate single-use pairing tickets -> distinct per-device session tokens
+    const ticketA = srv.issuePairingTicket().ticket;
     const exA = await fetch(`${base}/api/v1/auth/exchange`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-AG-Device-Hint': 'iPhone-A' },
-      body: JSON.stringify({ token: pairingToken })
+      body: JSON.stringify({ token: ticketA })
     });
     assert.equal(exA.status, 200);
     const devA = await exA.json();
     assert.match(devA.sessionToken, /^ags_/);
 
+    // Reusing ticketA fails 401
+    const exAReplay = await fetch(`${base}/api/v1/auth/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: ticketA })
+    });
+    assert.equal(exAReplay.status, 401);
+
+    const ticketB = srv.issuePairingTicket().ticket;
     const exB = await fetch(`${base}/api/v1/auth/exchange`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-AG-Device-Hint': 'iPad-B' },
-      body: JSON.stringify({ token: pairingToken })
+      body: JSON.stringify({ token: ticketB })
     });
     assert.equal(exB.status, 200);
     const devB = await exB.json();
@@ -430,7 +463,8 @@ test('S6: Web Push restricts endpoints to https + known push providers and requi
   await srv.start();
   try {
     const base = `http://127.0.0.1:${srv.port}`;
-    const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    const devSess = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 's6-dev' } });
+    const auth = { Authorization: `Bearer ${devSess.token}`, 'Content-Type': 'application/json' };
     const validSub = { endpoint: 'https://fcm.googleapis.com/fcm/send/s6', keys };
 
     // L0 cannot subscribe, unsubscribe, or test push
@@ -498,4 +532,486 @@ test('S8: rate limiter isolates Cloudflare visitors via trusted cf-connecting-ip
   // After window expires, pruning removes stale entries
   srv._checkRedeemRateLimit(cfVisitorB, now + 120_000);
   assert.equal(srv.redeemRateLimits.size, 1);
+});
+
+test('Review-1 (S3): remote.status mobile command sanitizes host status across L0/L1/L2 and never leaks confirm codes or pairing tokens', async () => {
+  const HOST_ROOT = process.env.AGY_DADDY_HOST_DIR
+    ? path.resolve(process.env.AGY_DADDY_HOST_DIR)
+    : path.resolve(__dirname, '..', '..', 'agy-daddy-host');
+  const { createMockHostHarness } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
+  const PLUGIN_ROOT = path.resolve(__dirname, '..');
+
+  const harness = createMockHostHarness();
+  try {
+    const { port: bridgePort } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort, hostToken: harness.bridge.hostToken });
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    const remoteSvc = harness.bus.getServiceProxy('remote');
+    await harness.updatePluginSettings('agy-daddy.remote', { cloudflare: true, permissionLevel: 'L1', allowRemoteWrite: true });
+    const st = await remoteSvc.getStatus();
+    const { ticket } = await remoteSvc.issuePairingTicket();
+    const ex = await fetch(`${st.url}/api/v1/auth/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: ticket })
+    });
+    const sessionToken = (await ex.json()).sessionToken;
+    const auth = { Authorization: `Bearer ${sessionToken}`, 'Content-Type': 'application/json' };
+
+    // Trigger pending confirmation via Cloudflare so host has an active 6-digit confirm code
+    const cfRes = await fetch(`${st.url}/api/v1/sessions`, {
+      method: 'POST',
+      headers: { ...auth, 'cf-ray': 'cf-s3-leak' },
+      body: '{}'
+    });
+    assert.equal(cfRes.status, 403);
+    const hostStatusBefore = await remoteSvc.getStatus();
+    assert.ok(Array.isArray(hostStatusBefore.pendingConfirmations) && hostStatusBefore.pendingConfirmations.length >= 1);
+    const secretCode = hostStatusBefore.pendingConfirmations[0].code;
+    assert.match(secretCode, /^\d{6}$/);
+
+    // Check mobile remote.status at L0, L1, L2
+    for (const level of ['L0', 'L1', 'L2']) {
+      await harness.updatePluginSettings('agy-daddy.remote', { permissionLevel: level, allowRemoteWrite: level !== 'L0' });
+      const mobRes = await fetch(`${st.url}/api/v1/commands/run`, {
+        method: 'POST',
+        headers: auth,
+        body: JSON.stringify({ commandId: 'remote.status' })
+      });
+      assert.equal(mobRes.status, 200);
+      const mobText = await mobRes.text();
+      const mobJson = JSON.parse(mobText);
+      assert.equal('pendingConfirmations' in mobJson.result, false, `${level}: must not expose pendingConfirmations`);
+      assert.equal('tokenPreview' in mobJson.result, false, `${level}: must not expose tokenPreview`);
+      assert.equal('deviceSessions' in mobJson.result, false, `${level}: must not expose deviceSessions`);
+      assert.equal('pcWeb' in mobJson.result, false, `${level}: must not expose pcWeb`);
+      assert.equal(mobText.includes(secretCode), false, `${level}: must not leak 6-digit confirm code`);
+      assert.equal(String(mobJson.result.primaryUrl || '').includes('?t='), false, `${level}: primaryUrl must be tokenless`);
+      assert.equal(String(mobJson.result.primaryUrl || '').includes('?token='), false, `${level}: primaryUrl must be tokenless`);
+      assert.equal(mobJson.result.pendingConfirmationsCount >= 1, true);
+    }
+
+    await harness.unloadPlugin('agy-daddy.remote');
+    harness.assertCleanDispose('agy-daddy.remote');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('Review-2 & Review-3 (S3): legacy POST /api/action requires Cloudflare confirm; confirm binds to deviceId, locks after 5 bad codes, and never evicts unexpired nonces', async () => {
+  let actionCount = 0;
+  const srv = new MobileRemoteServer({
+    port: 0,
+    staticDir: '',
+    getToken: () => 'pair-r2-r3',
+    getConfirmSecret: () => 'confirm-secret-r2-r3',
+    getPermissionLevel: () => 'L1',
+    isWriteEnabled: () => true,
+    getChannels: () => ({ loopback: true, cloudflare: true }),
+    onAction: async (body) => {
+      actionCount += 1;
+      return { ok: true, action: body.action, count: actionCount };
+    }
+  });
+  await srv.start();
+  try {
+    const base = `http://127.0.0.1:${srv.port}`;
+    const devA = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-A' } }, { channel: 'cloudflare' });
+    const devB = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-B' } }, { channel: 'cloudflare' });
+    const cfA = { Authorization: `Bearer ${devA.token}`, 'cf-ray': 'ray-a', 'Content-Type': 'application/json' };
+    const cfB = { Authorization: `Bearer ${devB.token}`, 'cf-ray': 'ray-b', 'Content-Type': 'application/json' };
+
+    // Review-2: legacy POST /api/action over Cloudflare requires confirmation
+    const leg1 = await fetch(`${base}/api/action`, {
+      method: 'POST',
+      headers: cfA,
+      body: JSON.stringify({ action: 'compact' })
+    });
+    assert.equal(leg1.status, 403);
+    const jLeg1 = await leg1.json();
+    assert.equal(jLeg1.error, 'CONFIRMATION_REQUIRED');
+    const confirmId = jLeg1.confirmId;
+
+    // Review-3: Device B cannot poll Device A's confirm/status
+    const pollB = await fetch(`${base}/api/v1/confirm/status?id=${encodeURIComponent(confirmId)}`, { headers: cfB });
+    assert.equal(pollB.status, 403);
+    assert.equal((await pollB.json()).error, 'CONFIRM_DEVICE_MISMATCH');
+
+    // Device A can poll its own status (pending, no confirmToken)
+    const pollA = await fetch(`${base}/api/v1/confirm/status?id=${encodeURIComponent(confirmId)}`, { headers: cfA });
+    assert.equal(pollA.status, 200);
+    assert.equal((await pollA.json()).status, 'pending');
+
+    // Device B cannot consume Device A's 6-digit code
+    const codeA = srv.listPendingConfirmations().find((p) => p.id === confirmId).code;
+    const stealB = await fetch(`${base}/api/action`, {
+      method: 'POST',
+      headers: { ...cfB, 'X-Agy-Confirm': codeA },
+      body: JSON.stringify({ action: 'compact' })
+    });
+    assert.equal(stealB.status, 403);
+
+    // Device A can approve via host decision and token is bound to Device A
+    const decided = srv.decidePendingConfirmation(confirmId, 'approve');
+    assert.equal(decided.status, 'approved');
+    const pollAApproved = await (await fetch(`${base}/api/v1/confirm/status?id=${encodeURIComponent(confirmId)}`, { headers: cfA })).json();
+    assert.ok(pollAApproved.confirmToken);
+
+    // Device B cannot use Device A's confirmToken
+    const tokStealB = await fetch(`${base}/api/action`, {
+      method: 'POST',
+      headers: { ...cfB, 'X-Agy-Confirm': pollAApproved.confirmToken },
+      body: JSON.stringify({ action: 'compact' })
+    });
+    assert.equal(tokStealB.status, 403);
+
+    // Device A succeeds once with its confirmToken, replay fails
+    const legOk = await fetch(`${base}/api/action`, {
+      method: 'POST',
+      headers: { ...cfA, 'X-Agy-Confirm': pollAApproved.confirmToken },
+      body: JSON.stringify({ action: 'compact' })
+    });
+    assert.equal(legOk.status, 200);
+    assert.equal((await legOk.json()).count, 1);
+
+    const legReplay = await fetch(`${base}/api/action`, {
+      method: 'POST',
+      headers: { ...cfA, 'X-Agy-Confirm': pollAApproved.confirmToken },
+      body: JSON.stringify({ action: 'compact' })
+    });
+    assert.equal(legReplay.status, 403);
+
+    // Review-3: 6-digit wrong code attempts lock after 5 tries
+    const attemptReq = await fetch(`${base}/api/action`, {
+      method: 'POST',
+      headers: cfA,
+      body: JSON.stringify({ action: 'compact' })
+    });
+    assert.equal(attemptReq.status, 403);
+    const attemptCid = (await attemptReq.json()).confirmId;
+    const realCode = srv.listPendingConfirmations().find((p) => p.id === attemptCid).code;
+    const wrongCode = realCode === '000000' ? '000001' : '000000';
+    for (let i = 1; i <= 4; i++) {
+      const r = await fetch(`${base}/api/action`, {
+        method: 'POST',
+        headers: { ...cfA, 'X-Agy-Confirm': wrongCode, 'X-Agy-Confirm-Id': attemptCid },
+        body: JSON.stringify({ action: 'compact' })
+      });
+      assert.equal(r.status, 403);
+      const j = await r.json();
+      assert.equal(j.confirmId, attemptCid);
+      assert.equal(j.remainingAttempts, 5 - i);
+    }
+    const fifth = await fetch(`${base}/api/action`, {
+      method: 'POST',
+      headers: { ...cfA, 'X-Agy-Confirm': wrongCode, 'X-Agy-Confirm-Id': attemptCid },
+      body: JSON.stringify({ action: 'compact' })
+    });
+    assert.equal(fifth.status, 403);
+    assert.equal((await fifth.json()).error, 'CONFIRM_ATTEMPTS_EXCEEDED');
+
+    // Review-3: usedConfirmNonces preserves unexpired entries at 4096 cap (never evicts unexpired nonce)
+    const now = Date.now();
+    assert.equal(srv._consumeConfirmNonce('first-unexpired', now + 60_000, now), true);
+    const remaining = 4096 - srv.usedConfirmNonces.size;
+    for (let i = 0; i < remaining; i++) {
+      assert.equal(srv._consumeConfirmNonce(`fill-${i}`, now + 60_000, now), true);
+    }
+    assert.equal(srv._consumeConfirmNonce('overflow-nonce', now + 60_000, now), false);
+    assert.equal(srv.usedConfirmNonces.has('first-unexpired'), true);
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('Review-4 (S4): .env. boundary and /api/v1/git/diff blocks/strips sensitive tracked, staged, and symlinked files', async () => {
+  const { execFileSync } = require('node:child_process');
+  assert.equal(isSensitiveWorkspacePath('.env.'), true);
+  assert.equal(isSensitiveWorkspacePath('.ENV.'), true);
+
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-s4-git-'));
+  try {
+    execFileSync('git', ['init'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo, stdio: 'ignore' });
+    fs.writeFileSync(path.join(repo, 'app.js'), 'const a = 1;\n');
+    execFileSync('git', ['add', 'app.js'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: repo, stdio: 'ignore' });
+
+    // Modify normal file + tracked/staged sensitive files + symlink to .env
+    fs.writeFileSync(path.join(repo, 'app.js'), 'const a = 2;\n');
+    fs.writeFileSync(path.join(repo, '.env'), 'SECRET_ENV_VAL=topsecret1\n');
+    fs.writeFileSync(path.join(repo, '.env.'), 'SECRET_DOT_VAL=topsecret2\n');
+    fs.writeFileSync(path.join(repo, 'private.key'), 'PRIVATE_KEY_DATA\n');
+    fs.symlinkSync(path.join(repo, '.env'), path.join(repo, 'link-to-env.txt'));
+    execFileSync('git', ['add', '.env', '.env.', 'private.key'], { cwd: repo, stdio: 'ignore' });
+
+    const wsSvc = createMobileWorkspaceService({ allowedRoots: [repo] });
+    const srv = new MobileRemoteServer({
+      port: 0,
+      staticDir: '',
+      getToken: () => 'tok-s4-git',
+      getPermissionLevel: () => 'L0',
+      mobileWorkspace: wsSvc
+    });
+    await srv.start();
+    try {
+      const base = `http://127.0.0.1:${srv.port}`;
+      const realRepo = fs.realpathSync(repo);
+      const devSess = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 's4-git' } });
+      const auth = { Authorization: `Bearer ${devSess.token}` };
+
+      // Single-file diff for .env, .env., private.key, and symlink-to-env returns 403
+      for (const rel of ['.env', '.env.', 'private.key', 'link-to-env.txt']) {
+        const res = await fetch(`${base}/api/v1/git/diff?${new URLSearchParams({ root: realRepo, path: rel })}`, { headers: auth });
+        assert.equal(res.status, 403, `Expected 403 git diff for ${rel}`);
+        assert.equal((await res.json()).error, 'SENSITIVE_FILE_BLOCKED');
+      }
+
+      // Whole-repo diff omits all sensitive files from both files[] and diffText
+      const allRes = await fetch(`${base}/api/v1/git/diff?${new URLSearchParams({ root: realRepo })}`, { headers: auth });
+      assert.equal(allRes.status, 200);
+      const allJson = await allRes.json();
+      assert.ok(allJson.files.some((f) => f.path === 'app.js'));
+      assert.equal(allJson.files.some((f) => ['.env', '.env.', 'private.key', 'link-to-env.txt'].includes(f.path)), false);
+      assert.match(allJson.diffText, /const a = 2;/);
+      assert.equal(allJson.diffText.includes('SECRET_ENV_VAL'), false);
+      assert.equal(allJson.diffText.includes('SECRET_DOT_VAL'), false);
+      assert.equal(allJson.diffText.includes('PRIVATE_KEY_DATA'), false);
+    } finally {
+      await srv.stop();
+    }
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('Review-6 & Review-7 (S5): revoke/rotate terminates live SSE & WS PTY connections; logout clears session & cookie; Tailscale direct HTTP omits Secure cookie', async () => {
+  const http = require('node:http');
+  const net = require('node:net');
+  const { createSseBroker } = require('../src/sse-broker');
+
+  const broker = createSseBroker({ heartbeatIntervalMs: 0, pollIntervalMs: 0 });
+  const ptySockets = [];
+  const srv = new MobileRemoteServer({
+    port: 0,
+    staticDir: '',
+    getToken: () => 'tok-r6-r7',
+    getPermissionLevel: () => 'L2',
+    isWriteEnabled: () => true,
+    getChannels: () => ({ loopback: true, tailscale: true, cloudflare: true }),
+    sseBroker: broker,
+    onPtyUpgrade: (req, socket) => {
+      const key = req.headers['sec-websocket-key'];
+      const accept = crypto.createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+      socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+      ptySockets.push(socket);
+    }
+  });
+  await srv.start();
+  try {
+    const base = `http://127.0.0.1:${srv.port}`;
+    const devA = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'live-A' } });
+    const devB = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'live-B' } });
+
+    const openRawSse = (tok) => new Promise((resolve, reject) => {
+      const req = http.get(`${base}/api/v1/stream?t=${encodeURIComponent(tok)}`, (res) => {
+        let closed = false;
+        const onClosed = new Promise((r) => {
+          res.on('end', () => { closed = true; r('end'); });
+          res.on('close', () => { closed = true; r('close'); });
+        });
+        res.resume();
+        resolve({ status: res.statusCode, isClosed: () => closed, onClosed, req });
+      });
+      req.on('error', reject);
+    });
+
+    const openRawWs = (tok) => new Promise((resolve, reject) => {
+      const sock = net.createConnection({ host: '127.0.0.1', port: srv.port }, () => {
+        const wsKey = crypto.randomBytes(16).toString('base64');
+        sock.write(`GET /ws/pty?t=${encodeURIComponent(tok)} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${wsKey}\r\nSec-WebSocket-Version: 13\r\n\r\n`);
+      });
+      let upgraded = false;
+      const onClosed = new Promise((r) => sock.on('close', () => r(true)));
+      sock.on('data', (chunk) => {
+        if (!upgraded && chunk.toString('utf8').includes('101 Switching Protocols')) {
+          upgraded = true;
+          resolve({ sock, onClosed });
+        }
+      });
+      sock.on('error', reject);
+    });
+
+    const sseA = await openRawSse(devA.token);
+    const sseB = await openRawSse(devB.token);
+    const wsA = await openRawWs(devA.token);
+    const wsB = await openRawWs(devB.token);
+    assert.equal(sseA.status, 200);
+    assert.equal(sseB.status, 200);
+
+    // Revoking Device A immediately closes Device A's SSE and PTY WS while leaving Device B open
+    srv.revokeDeviceSession(devA.id);
+    await Promise.all([sseA.onClosed, wsA.onClosed]);
+    assert.equal(sseB.isClosed(), false);
+    assert.equal(wsB.sock.destroyed, false);
+
+    // Clearing all sessions (rotate) immediately closes Device B's SSE and PTY WS
+    srv.clearDeviceSessions();
+    await Promise.all([sseB.onClosed, wsB.onClosed]);
+
+    // Logout revokes session and clears cookie (Max-Age=0)
+    const devC = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'logout-C' } });
+    const logoutRes = await fetch(`${base}/api/v1/auth/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${devC.token}` }
+    });
+    assert.equal(logoutRes.status, 200);
+    assert.match(logoutRes.headers.get('set-cookie') || '', /Max-Age=0/);
+    assert.equal((await fetch(`${base}/api/v1/sessions`, { headers: { Authorization: `Bearer ${devC.token}` } })).status, 401);
+
+    // Review-7: Cookie Secure flag matches actual HTTPS transport
+    assert.equal(srv._isHttpsRequest({ socket: { remoteAddress: '100.64.10.2', encrypted: false }, headers: { host: '100.64.10.2:18765' } }, 'tailscale'), false);
+    assert.equal(srv._buildDeviceSessionCookie('ags_x', 60000, 'tailscale', { socket: { remoteAddress: '100.64.10.2', encrypted: false }, headers: { host: '100.64.10.2:18765' } }).includes('; Secure'), false);
+    assert.equal(srv._isHttpsRequest({ socket: { remoteAddress: '127.0.0.1' }, headers: { host: 'node.tail123.ts.net' } }, 'tailscale'), true);
+    assert.equal(srv._buildDeviceSessionCookie('ags_x', 60000, 'tailscale', { socket: { remoteAddress: '127.0.0.1' }, headers: { host: 'node.tail123.ts.net' } }).includes('; Secure'), true);
+    assert.equal(srv._buildDeviceSessionCookie('ags_x', 60000, 'cloudflare', { socket: { remoteAddress: '127.0.0.1' }, headers: { 'cf-ray': 'r1' } }).includes('; Secure'), true);
+  } finally {
+    broker.dispose();
+    await srv.stop();
+  }
+});
+
+test('Review-8 (S6): rejects bare wildcard push domains, blocks legacy disallowed stored subscriptions on send, and sets redirect=error', async () => {
+  const ecdh = crypto.createECDH('prime256v1');
+  ecdh.generateKeys();
+  const keys = {
+    p256dh: ecdh.getPublicKey().toString('base64url'),
+    auth: crypto.randomBytes(16).toString('base64url')
+  };
+
+  // Bare wildcard domains must be rejected
+  for (const bare of [
+    'https://push.services.mozilla.com/wpush/v2/abc',
+    'https://push.apple.com/QBS123',
+    'https://notify.windows.com/w/?token=xyz'
+  ]) {
+    assert.equal(validateSubscriptionInput({ endpoint: bare, keys }).ok, false, `Expected bare domain rejected: ${bare}`);
+  }
+
+  // Legacy stored disallowed subscription must NOT trigger fetchImpl; valid subscription must pass redirect: 'error'
+  const fetchCalls = [];
+  const memMap = new Map([
+    ['push-subs.json', [
+      { endpoint: 'http://127.0.0.1:9999/ssrf-legacy', keys },
+      { endpoint: 'https://push.apple.com/bare-legacy', keys },
+      { endpoint: 'https://fcm.googleapis.com/fcm/send/ok-1', keys }
+    ]]
+  ]);
+  const storage = {
+    readJson: (k, fb) => (memMap.has(k) ? { ok: true, data: memMap.get(k) } : { ok: true, data: fb }),
+    writeJson: (k, v) => { memMap.set(k, v); return { ok: true }; }
+  };
+  const mgr = createWebPushManager({
+    storage,
+    isTestMode: false,
+    fetchImpl: async (url, init) => {
+      fetchCalls.push({ url, redirect: init?.redirect });
+      return { status: 201 };
+    }
+  });
+  const res = await mgr.sendNotification({ title: 'hi' });
+  assert.equal(res.sent, 1);
+  assert.equal(res.failed, 2);
+  assert.deepEqual(fetchCalls, [{ url: 'https://fcm.googleapis.com/fcm/send/ok-1', redirect: 'error' }]);
+
+  // 3xx redirect from custom fetch is treated as failed
+  const mgr3xx = createWebPushManager({
+    isTestMode: false,
+    fetchImpl: async () => ({ status: 302 })
+  });
+  mgr3xx.subscribe({ endpoint: 'https://fcm.googleapis.com/fcm/send/ok-2', keys });
+  const res3xx = await mgr3xx.sendNotification({ title: 'hi' });
+  assert.equal(res3xx.sent, 0);
+  assert.equal(res3xx.failed, 1);
+  assert.equal(res3xx.results[0].error, 'PUSH_REDIRECT_BLOCKED');
+});
+
+test('Review-9 (S2) & Review-10 (S8) & Redaction: proxy headers rejected over HTTP/WS without proxySecret; rate-limit capacity preserves active buckets; bare & JSON tokens redacted', async () => {
+  const net = require('node:net');
+
+  // Review-9: classifyRequestChannel parity with web even when proxySecret is empty
+  const proxyReq = { headers: { 'x-agy-proxy-channel': 'loopback', 'x-agy-proxy-secret': 'anything' }, socket: { remoteAddress: '127.0.0.1' } };
+  assert.equal(remoteSec.classifyRequestChannel(proxyReq, { tunnelHostname: 'https://ag.example.com' }), 'external');
+  assert.equal(webChannel.classifyRequestChannel(proxyReq, { tunnelHostname: 'https://ag.example.com' }), 'external');
+
+  const srv = new MobileRemoteServer({
+    port: 0,
+    staticDir: '',
+    maxRateLimitEntries: 3,
+    getToken: () => 'tok-r9-r10',
+    getProxySecret: () => 'real-proxy-sec',
+    getPermissionLevel: () => 'L2',
+    getChannels: () => ({ loopback: true })
+  });
+  await srv.start();
+  try {
+    const base = `http://127.0.0.1:${srv.port}`;
+    const httpSpoof = await fetch(`${base}/api/ping`, {
+      headers: { 'x-agy-proxy-channel': 'loopback', 'x-agy-proxy-secret': 'wrong' }
+    });
+    assert.equal(httpSpoof.status, 403);
+    assert.equal((await httpSpoof.json()).channel, 'external');
+
+    const wsStatus = await new Promise((resolve, reject) => {
+      const sock = net.createConnection({ host: '127.0.0.1', port: srv.port }, () => {
+        const wsKey = crypto.randomBytes(16).toString('base64');
+        sock.write(`GET /ws/pty HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${wsKey}\r\nSec-WebSocket-Version: 13\r\nx-agy-proxy-channel: loopback\r\nx-agy-proxy-secret: wrong\r\n\r\n`);
+      });
+      sock.once('data', (d) => {
+        resolve(d.toString('utf8').split('\r\n')[0]);
+        sock.destroy();
+      });
+      sock.on('error', reject);
+    });
+    assert.match(wsStatus, /^HTTP\/1\.1 403 /);
+
+    // Review-10: full rate-limit map preserves existing active/locked buckets instead of evicting them
+    const now = 1_700_000_000_000;
+    const reqA = { headers: {}, socket: { remoteAddress: '10.1.1.1' } };
+    const reqB = { headers: {}, socket: { remoteAddress: '10.1.1.2' } };
+    const reqC = { headers: {}, socket: { remoteAddress: '10.1.1.3' } };
+    const reqNew = { headers: {}, socket: { remoteAddress: '10.1.1.4' } };
+    for (let i = 0; i < 20; i++) assert.equal(srv._checkRedeemRateLimit(reqA, now), true);
+    assert.equal(srv._checkRedeemRateLimit(reqA, now), false);
+    assert.equal(srv._checkRedeemRateLimit(reqB, now), true);
+    assert.equal(srv._checkRedeemRateLimit(reqC, now), true);
+    // Map at capacity (3): new unknown IP denied conservatively, and reqA stays rate-limited
+    assert.equal(srv._checkRedeemRateLimit(reqNew, now), false);
+    assert.equal(srv._checkRedeemRateLimit(reqA, now), false);
+
+    // PIN lock bucket preserved at capacity
+    for (let i = 0; i < 5; i++) srv._recordPinFailure(reqA, now);
+    srv._recordPinFailure(reqB, now);
+    srv._recordPinFailure(reqC, now);
+    assert.equal(srv._getPinLockStatus(reqA, now).locked, true);
+    assert.equal(srv._getPinLockStatus(reqNew, now).locked, true);
+    assert.equal(srv._getPinLockStatus(reqA, now).locked, true);
+  } finally {
+    await srv.stop();
+  }
+
+  // Redaction: bare token= and JSON structured headers
+  const bareRedacted = remoteSec.redactSensitiveText('token=bare_secret_1 t=t_bare_2');
+  assert.equal(bareRedacted.includes('bare_secret_1'), false);
+  assert.equal(bareRedacted.includes('t_bare_2'), false);
+  const jsonRedacted = remoteSec.redactSensitiveText(JSON.stringify({
+    authorization: 'Bearer json_jwt_123',
+    'x-agy-token': 'json_tok_456',
+    cookie: 'agy_remote_session=ags_cookie_789; Path=/'
+  }));
+  assert.equal(jsonRedacted.includes('json_jwt_123'), false);
+  assert.equal(jsonRedacted.includes('json_tok_456'), false);
+  assert.equal(jsonRedacted.includes('ags_cookie_789'), false);
 });

@@ -156,8 +156,9 @@ test('remote workspace-browser & remote-provisioner: browse guards, injection bl
   t.after(() => server.stop());
 
   const base = `http://127.0.0.1:${server.port}`;
+  const devSess = server.issueDeviceSession({ headers: { 'x-ag-device-hint': 'prov-dev' } }, { channel: 'cloudflare' });
   const cfAuth = {
-    Authorization: 'Bearer tok-remote-prov',
+    Authorization: `Bearer ${devSess.token}`,
     Host: 'remote-prov.example.com',
     'cf-ray': 'cf-test-prov',
     'Content-Type': 'application/json'

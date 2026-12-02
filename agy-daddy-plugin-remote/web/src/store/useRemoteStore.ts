@@ -1256,6 +1256,7 @@ export class RemoteStoreController {
   }
 
   public logoutToken(): void {
+    void api.logoutAuthSession?.().catch(() => {});
     clearSavedToken();
     removePref(PIN_ENABLED_HINT_KEY);
     this.pinSessionToken = '';

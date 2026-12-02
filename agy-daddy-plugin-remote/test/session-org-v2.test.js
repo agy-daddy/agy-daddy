@@ -156,8 +156,9 @@ test('S3-1 remote org-api: reorder ZONE_PIN_MISMATCH, cross-group move, archive/
 
     await srv.start();
     const base = `http://127.0.0.1:${srv.port}`;
+    const devSess = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'org-dev' } }, { channel: 'cloudflare' });
     const cfAuth = {
-      Authorization: 'Bearer rem-tok-123456',
+      Authorization: `Bearer ${devSess.token}`,
       'Content-Type': 'application/json',
       'cf-ray': 'cf-test-1'
     };
@@ -210,7 +211,7 @@ test('S3-1 remote org-api: reorder ZONE_PIN_MISMATCH, cross-group move, archive/
       deleteErr = true;
       const del503 = await reqJson(`${base}/api/v1/sessions/s-2`, {
         method: 'DELETE',
-        headers: { Authorization: 'Bearer rem-tok-123456' }
+        headers: { Authorization: `Bearer ${devSess.token}` }
       });
       assert.equal(del503.status, 503);
       assert.equal(del503.json.error, 'HOST_DELETE_UNAVAILABLE');

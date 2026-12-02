@@ -1951,6 +1951,7 @@ test('D21: adaptive dual-tier delta polling defaults, backward-compatible option
   const defaultSrv = createWebServer({});
   assert.equal(defaultSrv.idleDeltaPollIntervalMs, 400);
   assert.equal(defaultSrv.activeDeltaPollIntervalMs, 200);
+  assert.equal(defaultSrv.focusedDeltaPollIntervalMs, 50);
   assert.equal(defaultSrv.burstWindowMs, 2500);
   assert.equal(defaultSrv.maxPollBackoffMs, 5000);
   assert.equal(defaultSrv.maxActivePollSessions, 8);
@@ -1960,21 +1961,25 @@ test('D21: adaptive dual-tier delta polling defaults, backward-compatible option
   assert.equal(disabledZeroSrv.deltaPollIntervalMs, 0);
   assert.equal(disabledZeroSrv.idleDeltaPollIntervalMs, 0);
   assert.equal(disabledZeroSrv.activeDeltaPollIntervalMs, 0);
+  assert.equal(disabledZeroSrv.focusedDeltaPollIntervalMs, 0);
 
   const disabledFalseSrv = createWebServer({ deltaPollIntervalMs: false });
   assert.equal(disabledFalseSrv.deltaPollIntervalMs, 0);
   assert.equal(disabledFalseSrv.idleDeltaPollIntervalMs, 0);
   assert.equal(disabledFalseSrv.activeDeltaPollIntervalMs, 0);
+  assert.equal(disabledFalseSrv.focusedDeltaPollIntervalMs, 0);
 
   const customSlowSrv = createWebServer({ deltaPollIntervalMs: 250 });
   assert.equal(customSlowSrv.deltaPollIntervalMs, 250);
   assert.equal(customSlowSrv.idleDeltaPollIntervalMs, 250);
   assert.equal(customSlowSrv.activeDeltaPollIntervalMs, 200);
+  assert.equal(customSlowSrv.focusedDeltaPollIntervalMs, 50);
 
   const customFastSrv = createWebServer({ deltaPollIntervalMs: 35 });
   assert.equal(customFastSrv.deltaPollIntervalMs, 35);
   assert.equal(customFastSrv.idleDeltaPollIntervalMs, 35);
   assert.equal(customFastSrv.activeDeltaPollIntervalMs, 35);
+  assert.equal(customFastSrv.focusedDeltaPollIntervalMs, 35);
 
   // Disabled polling never starts pollers even on SSE connect or POST /messages
   const disabledCalls = [];
@@ -3585,12 +3590,175 @@ test('AGYD-19: chained scheduler preserves POST /messages burst acceleration', a
     assert.equal(res.status, 200);
     await client.waitForEvent((e) => e.event === 'session.delta' && e.json?.totalSteps === 2);
     assert.ok(Date.now() - t0 <= 80);
-    assert.equal(poller.currentIntervalMs, 200);
+    assert.equal(poller.currentIntervalMs, 50);
 
     // After burstWindowMs expires, next chained poll returns to idle 400ms
     await new Promise((r) => setTimeout(r, 450));
     assert.equal(poller.currentIntervalMs, 400);
     client.close();
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('AGYD-19 Scheme C: focused running session polls at 50ms while unfocused running session polls at 200ms', async () => {
+  const pairingToken = 'agyd19-tier-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}` };
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    harnessAdapter: {
+      async pollDelta(sessionId) {
+        return {
+          ok: true,
+          cascadeId: sessionId,
+          status: 'CASCADE_RUN_STATUS_RUNNING',
+          totalSteps: 1,
+          stepOffset: 0,
+          events: [{ seq: 0, kind: 'thinking_and_text', status: 'generating', payload: { text: sessionId } }],
+          hasChanges: true
+        };
+      }
+    }
+  });
+
+  const info = await srv.start();
+  const baseUrl = `http://127.0.0.1:${info.port}`;
+  try {
+    const client = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-focused`, authHeaders);
+    await client.waitForEvent((e) => e.event === 'session.delta');
+
+    // Start an unfocused running session poller (no SSE client subscribed)
+    srv._ensureSessionPoller('s-unfocused');
+    await new Promise((r) => setTimeout(r, 25));
+
+    assert.equal(srv._sessionPollers.get('s-focused').currentIntervalMs, 50);
+    assert.equal(srv._sessionPollers.get('s-unfocused').currentIntervalMs, 200);
+    client.close();
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('AGYD-19 Scheme C: losing SSE focus drops to 200ms and regaining focus immediately upgrades to 50ms', async () => {
+  const pairingToken = 'agyd19-refocus-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}` };
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    focusedDeltaPollIntervalMs: 50,
+    activeDeltaPollIntervalMs: 200,
+    idleDeltaPollIntervalMs: 400,
+    harnessAdapter: {
+      async pollDelta(sessionId) {
+        return {
+          ok: true,
+          cascadeId: sessionId,
+          status: 'CASCADE_RUN_STATUS_RUNNING',
+          totalSteps: 1,
+          stepOffset: 0,
+          events: [{ seq: 0, kind: 'thinking_and_text', status: 'generating', payload: { text: sessionId } }],
+          hasChanges: true
+        };
+      },
+      async sendMessage(sessionId) {
+        return { ok: true, cascadeId: sessionId };
+      }
+    }
+  });
+
+  const info = await srv.start();
+  const baseUrl = `http://127.0.0.1:${info.port}`;
+  try {
+    // Enqueue a message so the poller stays alive while RUNNING even after SSE disconnects
+    srv._enqueueMessage('s-toggle', { text: 'queued' });
+    await new Promise((r) => setTimeout(r, 25));
+    const entry = srv._sessionPollers.get('s-toggle');
+    assert.ok(entry);
+    assert.equal(entry.currentIntervalMs, 200);
+
+    // Subscribe SSE -> immediately upgrades from 200ms to 50ms without waiting 200ms
+    const t0 = Date.now();
+    const c1 = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-toggle`, authHeaders);
+    await new Promise((r) => setTimeout(r, 15));
+    assert.ok(Date.now() - t0 < 100);
+    assert.equal(entry.currentIntervalMs, 50);
+
+    // Unsubscribe SSE -> drops back to 200ms
+    c1.close();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(entry.currentIntervalMs, 200);
+
+    // Re-subscribe SSE -> immediately upgrades back to 50ms without waiting for the 200ms timer
+    const t1 = Date.now();
+    const c2 = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-toggle`, authHeaders);
+    await new Promise((r) => setTimeout(r, 15));
+    assert.ok(Date.now() - t1 < 100);
+    assert.equal(entry.currentIntervalMs, 50);
+
+    c2.close();
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('AGYD-19 Scheme C: focused sessions exceeding maxActivePollSessions truncate by most recent focus and demote excess to idle', async () => {
+  const pairingToken = 'agyd19-focused-cap-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}` };
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    focusedDeltaPollIntervalMs: 50,
+    activeDeltaPollIntervalMs: 200,
+    idleDeltaPollIntervalMs: 400,
+    maxActivePollSessions: 2,
+    harnessAdapter: {
+      async pollDelta(sessionId) {
+        return {
+          ok: true,
+          cascadeId: sessionId,
+          status: 'CASCADE_RUN_STATUS_RUNNING',
+          totalSteps: 1,
+          stepOffset: 0,
+          events: [{ seq: 0, kind: 'thinking_and_text', status: 'generating', payload: { text: sessionId } }],
+          hasChanges: true
+        };
+      }
+    }
+  });
+
+  const info = await srv.start();
+  const baseUrl = `http://127.0.0.1:${info.port}`;
+  try {
+    const c1 = await openSse(`${baseUrl}/api/v1/stream?sessionId=f1`, authHeaders);
+    await c1.waitForEvent((e) => e.event === 'session.delta');
+    const c2 = await openSse(`${baseUrl}/api/v1/stream?sessionId=f2`, authHeaders);
+    await c2.waitForEvent((e) => e.event === 'session.delta');
+    const c3 = await openSse(`${baseUrl}/api/v1/stream?sessionId=f3`, authHeaders);
+    await c3.waitForEvent((e) => e.event === 'session.delta');
+
+    // Only 2 most recently focused sessions (f2, f3) poll at 50ms; oldest focused f1 demotes to idle 400ms
+    assert.equal(srv._sessionPollers.get('f1').currentIntervalMs, 400);
+    assert.equal(srv._sessionPollers.get('f2').currentIntervalMs, 50);
+    assert.equal(srv._sessionPollers.get('f3').currentIntervalMs, 50);
+
+    // Re-focusing f1 promotes f1 to 50ms and demotes f2 to idle 400ms
+    const c1Focus = await openSse(`${baseUrl}/api/v1/stream?sessionId=f1`, authHeaders);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(srv._sessionPollers.get('f1').currentIntervalMs, 50);
+    assert.equal(srv._sessionPollers.get('f3').currentIntervalMs, 50);
+    assert.equal(srv._sessionPollers.get('f2').currentIntervalMs, 400);
+
+    c1.close();
+    c1Focus.close();
+    c2.close();
+    c3.close();
   } finally {
     await srv.stop();
   }

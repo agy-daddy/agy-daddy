@@ -43,6 +43,7 @@ const DEFAULT_RING_BUFFER_SIZE = 200;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 15000;
 const DEFAULT_IDLE_DELTA_POLL_INTERVAL_MS = 400;
 const DEFAULT_ACTIVE_DELTA_POLL_INTERVAL_MS = 200;
+const DEFAULT_FOCUSED_DELTA_POLL_INTERVAL_MS = 50;
 const DEFAULT_BURST_WINDOW_MS = 2500;
 const DEFAULT_MAX_POLL_BACKOFF_MS = 5000;
 const DEFAULT_MAX_ACTIVE_POLL_SESSIONS = 8;
@@ -491,6 +492,7 @@ class WebServer {
       this.deltaPollIntervalMs = 0;
       this.idleDeltaPollIntervalMs = 0;
       this.activeDeltaPollIntervalMs = 0;
+      this.focusedDeltaPollIntervalMs = 0;
     } else {
       let baseIdleMs = DEFAULT_IDLE_DELTA_POLL_INTERVAL_MS;
       if (options.idleDeltaPollIntervalMs !== undefined) {
@@ -514,6 +516,21 @@ class WebServer {
         this.activeDeltaPollIntervalMs = Math.min(baseIdleMs, activeVal);
       } else {
         this.activeDeltaPollIntervalMs = Math.min(baseIdleMs, DEFAULT_ACTIVE_DELTA_POLL_INTERVAL_MS);
+      }
+
+      if (this.activeDeltaPollIntervalMs <= 0) {
+        this.focusedDeltaPollIntervalMs = 0;
+      } else if (options.focusedDeltaPollIntervalMs !== undefined) {
+        const parsedFocused = Number(options.focusedDeltaPollIntervalMs);
+        const focusedVal = Number.isFinite(parsedFocused) && parsedFocused > 0
+          ? parsedFocused
+          : DEFAULT_FOCUSED_DELTA_POLL_INTERVAL_MS;
+        this.focusedDeltaPollIntervalMs = Math.min(this.activeDeltaPollIntervalMs, focusedVal);
+      } else {
+        this.focusedDeltaPollIntervalMs = Math.min(
+          this.activeDeltaPollIntervalMs,
+          DEFAULT_FOCUSED_DELTA_POLL_INTERVAL_MS
+        );
       }
     }
 
@@ -3421,8 +3438,10 @@ class WebServer {
     return new Set(candidates.slice(0, this.maxActivePollSessions).map((c) => c.sid));
   }
 
-  _computePollerDelayMs(entry, isActiveSlot) {
-    const baseMs = isActiveSlot ? this.activeDeltaPollIntervalMs : this.idleDeltaPollIntervalMs;
+  _computePollerDelayMs(entry, isActiveSlot, isFocused = false) {
+    const baseMs = isActiveSlot
+      ? (isFocused ? this.focusedDeltaPollIntervalMs : this.activeDeltaPollIntervalMs)
+      : this.idleDeltaPollIntervalMs;
     if (baseMs <= 0) return 0;
     if (entry.consecutiveFailures > 0) {
       const exp = Math.min(entry.consecutiveFailures, 20);
@@ -3455,7 +3474,9 @@ class WebServer {
     const activeIds = this._computeActivePollSessionIds(Date.now());
     for (const [sid, entry] of this._sessionPollers.entries()) {
       if (entry.running) continue;
-      const delayMs = this._computePollerDelayMs(entry, activeIds.has(sid));
+      const isActiveSlot = activeIds.has(sid);
+      const isFocused = isActiveSlot && this._hasSseClientForSession(sid);
+      const delayMs = this._computePollerDelayMs(entry, isActiveSlot, isFocused);
       this._scheduleSessionPoller(sid, entry, delayMs, {
         forceReschedule: sid === forceSessionId || !entry.timer
       });
@@ -3510,10 +3531,13 @@ class WebServer {
 
   _maybeStopSessionPoller(sessionId) {
     if (!sessionId) return;
-    const pendingQ = this._sessionQueues.get(sessionId);
-    if (pendingQ && pendingQ.length > 0) return;
     for (const client of this._sseClients) {
       if (client.sessionId === sessionId) return;
+    }
+    const pendingQ = this._sessionQueues.get(sessionId);
+    if (pendingQ && pendingQ.length > 0) {
+      this._rebalanceSessionPollers();
+      return;
     }
     const entry = this._sessionPollers.get(sessionId);
     if (!entry) return;

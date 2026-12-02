@@ -628,4 +628,96 @@ describe('Token persistence, URL scrubbing, and reload reconnect', () => {
     ctrl2.destroy();
     clearSavedToken();
   });
+
+  it('RemoteStoreController.logoutToken is idempotent across repeated clicks and ignores stale logout resolution', async () => {
+    window.localStorage.setItem('agy_remote_token', 'ags_repeat_logout_1');
+    window.history.replaceState(null, '', '/?enter=1');
+
+    vi.stubGlobal(
+      'EventSource',
+      class MockEventSource {
+        addEventListener() {}
+        close() {}
+      }
+    );
+
+    const logoutResolvers: Array<(v: { ok: boolean; status: number; text: () => Promise<string> }) => void> = [];
+    let logoutCall = 0;
+    let bootstrapCount = 0;
+    let authSessionChecks = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/v1/auth/logout')) {
+          logoutCall += 1;
+          if (logoutCall === 1) {
+            // Delayed stale response that eventually succeeds AFTER a newer failing logoutToken() call
+            return await new Promise((resolve) => {
+              logoutResolvers.push(resolve);
+            });
+          }
+          return {
+            ok: false,
+            status: 500,
+            text: async () => JSON.stringify({ ok: false, error: 'LOGOUT_STILL_FAILING' })
+          };
+        }
+        if (url === '/api/v1/auth/session') {
+          authSessionChecks += 1;
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                ok: true,
+                authenticated: true,
+                deviceId: 'dev_repeat_cookie',
+                sessionToken: 'ags_repeat_still_valid'
+              })
+          };
+        }
+        if (url.endsWith('/api/v1/bootstrap')) {
+          bootstrapCount += 1;
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ ok: true, channel: 'cloudflare', permissionLevel: 'L1', writeEnabled: true })
+          };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+      })
+    );
+
+    const ctrl1 = new RemoteStoreController();
+    ctrl1.logoutToken();
+    // Repeated logout while token already cleared must remain idempotent and keep pending flag
+    ctrl1.logoutToken();
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Even if first stale logout resolves ok later, newer pending logout must NOT be cleared
+    logoutResolvers[0]?.({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ ok: true, loggedOut: true })
+    });
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(ctrl1.getState().token).toBe('');
+    expect(window.localStorage.getItem('agy_remote_pending_logout')).toBe('1');
+    ctrl1.destroy();
+
+    // Reload after repeated logout: must NOT call /api/v1/auth/session or /api/v1/bootstrap
+    const ctrl2 = new RemoteStoreController();
+    await ctrl2.init();
+
+    expect(authSessionChecks).toBe(0);
+    expect(bootstrapCount).toBe(0);
+    expect(ctrl2.getState().token).toBe('');
+    expect(window.localStorage.getItem('agy_remote_pending_logout')).toBe('1');
+
+    ctrl2.destroy();
+    window.localStorage.removeItem('agy_remote_pending_logout');
+    clearSavedToken();
+  });
 });

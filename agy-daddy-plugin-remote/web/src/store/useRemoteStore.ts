@@ -888,9 +888,10 @@ export class RemoteStoreController {
   ): Promise<string> {
     if (readBoolPref(PENDING_LOGOUT_KEY, false)) {
       if (typeof api.logoutAuthSession === 'function') {
+        const seqBefore = this.authMutationSeq;
         try {
           const res = await api.logoutAuthSession({ forceSameOrigin: true, skipAuth: true });
-          if (res?.ok !== false) {
+          if (res?.ok !== false && seqBefore === this.authMutationSeq) {
             removePref(PENDING_LOGOUT_KEY);
           }
         } catch {}
@@ -1291,18 +1292,24 @@ export class RemoteStoreController {
 
   public logoutToken(): void {
     const hadToken = Boolean(this.state.token || loadSavedToken());
+    const hadPendingLogout = readBoolPref(PENDING_LOGOUT_KEY, false);
     const seq = ++this.authMutationSeq;
-    if (hadToken) {
+    if (hadToken || hadPendingLogout) {
       writeBoolPref(PENDING_LOGOUT_KEY, true);
-      const logoutReq = api.logoutAuthSession?.();
+      const logoutReq = hadToken
+        ? api.logoutAuthSession?.()
+        : api.logoutAuthSession?.({ forceSameOrigin: true, skipAuth: true });
       if (logoutReq && typeof logoutReq.then === 'function') {
         void logoutReq.then(
           (res) => {
+            if (seq !== this.authMutationSeq) {
+              return;
+            }
             if (res?.ok !== false) {
               removePref(PENDING_LOGOUT_KEY);
               return;
             }
-            if (seq === this.authMutationSeq && !this.state.token) {
+            if (!this.state.token) {
               const msg = this.t('store.logoutFailed');
               this.setState({ authError: msg });
               this.showToast(msg);
@@ -1316,11 +1323,9 @@ export class RemoteStoreController {
             }
           }
         );
-      } else {
+      } else if (seq === this.authMutationSeq) {
         removePref(PENDING_LOGOUT_KEY);
       }
-    } else {
-      removePref(PENDING_LOGOUT_KEY);
     }
     clearSavedToken();
     clearSessionConfirmToken();

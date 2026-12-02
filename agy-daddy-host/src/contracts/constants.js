@@ -87,6 +87,8 @@ const RPC_WRITE_ALLOWLIST = Object.freeze([
 const CONTRIBUTION_POINTS = Object.freeze([
   'topbar.units',
   'topbar.popovers',
+  'rightSidebar.entries',
+  'settingsPage.injections',
   'tray.menu',
   'desktop.overlay',
   'settings',

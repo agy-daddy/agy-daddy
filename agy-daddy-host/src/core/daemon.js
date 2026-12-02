@@ -1695,6 +1695,8 @@ class AgyDaddyDaemon extends EventEmitter {
         settingsSecretState: item.settingsSecretState || {},
         commands: Array.isArray(item.commands) ? item.commands : [],
         topbarUnits: Array.isArray(item.topbarUnits) ? item.topbarUnits : [],
+        rightSidebarEntries: Array.isArray(item.rightSidebarEntries) ? item.rightSidebarEntries : [],
+        settingsPageInjections: Array.isArray(item.settingsPageInjections) ? item.settingsPageInjections : [],
         repo: item.repo || '',
         npmPackage: item.npmPackage || '',
         sourceKind: item.sourceKind || '',
@@ -1767,6 +1769,8 @@ class AgyDaddyDaemon extends EventEmitter {
         settingsSecretState: redacted.secretState,
         commands: Array.isArray(manifest?.contributes?.commands) ? manifest.contributes.commands : [],
         topbarUnits: Array.isArray(manifest?.contributes?.['topbar.units']) ? manifest.contributes['topbar.units'] : [],
+        rightSidebarEntries: Array.isArray(manifest?.contributes?.['rightSidebar.entries']) ? manifest.contributes['rightSidebar.entries'] : [],
+        settingsPageInjections: Array.isArray(manifest?.contributes?.['settingsPage.injections']) ? manifest.contributes['settingsPage.injections'] : [],
         health: this.getPluginHealth(rec.id),
         installHealth
       });
@@ -1816,6 +1820,8 @@ class AgyDaddyDaemon extends EventEmitter {
         settingsSecretState: redacted.secretState,
         commands: Array.isArray(entry.manifest?.contributes?.commands) ? entry.manifest.contributes.commands : [],
         topbarUnits: Array.isArray(entry.manifest?.contributes?.['topbar.units']) ? entry.manifest.contributes['topbar.units'] : [],
+        rightSidebarEntries: Array.isArray(entry.manifest?.contributes?.['rightSidebar.entries']) ? entry.manifest.contributes['rightSidebar.entries'] : [],
+        settingsPageInjections: Array.isArray(entry.manifest?.contributes?.['settingsPage.injections']) ? entry.manifest.contributes['settingsPage.injections'] : [],
         health: this.getPluginHealth(id),
         installHealth: { status: 'ok', exists: true, isSymlink: false, symlinkTarget: null, repairCandidates: [] }
       });

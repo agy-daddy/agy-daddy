@@ -199,6 +199,88 @@ function validateManifest(manifest, options = {}) {
           }
         }
       }
+      if (manifest.contributes['rightSidebar.entries'] !== undefined) {
+        const rsEntries = manifest.contributes['rightSidebar.entries'];
+        if (!Array.isArray(rsEntries)) {
+          errors.push('contributes["rightSidebar.entries"] must be an array');
+        } else {
+          const seenEntryIds = new Set();
+          for (let i = 0; i < rsEntries.length; i++) {
+            const item = rsEntries[i];
+            const prefix = `contributes["rightSidebar.entries"][${i}]`;
+            if (!isPlainObject(item)) {
+              errors.push(`${prefix} must be an object`);
+              continue;
+            }
+            if (typeof item.id !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(item.id.trim())) {
+              errors.push(`${prefix}.id must be a non-empty identifier (letters, digits, ".", "_", "-")`);
+            } else {
+              const cleanId = item.id.trim();
+              if (seenEntryIds.has(cleanId)) {
+                errors.push(`${prefix}.id duplicates "${cleanId}"`);
+              } else {
+                seenEntryIds.add(cleanId);
+              }
+            }
+            if (item.label !== undefined) {
+              const hasStr = typeof item.label === 'string' && item.label.trim().length > 0;
+              const hasLoc = isPlainObject(item.label) && Object.values(item.label).some((v) => typeof v === 'string' && v.trim().length > 0);
+              if (!hasStr && !hasLoc) {
+                errors.push(`${prefix}.label must be a non-empty string or locale map`);
+              }
+            }
+            if (item.title !== undefined) {
+              const okStr = typeof item.title === 'string';
+              const okLoc = isPlainObject(item.title) && Object.values(item.title).every((v) => v === undefined || typeof v === 'string');
+              if (!okStr && !okLoc) {
+                errors.push(`${prefix}.title must be a string or locale map`);
+              }
+            }
+            if (item.order !== undefined && (typeof item.order !== 'number' || !Number.isFinite(item.order))) {
+              errors.push(`${prefix}.order must be a finite number`);
+            }
+          }
+        }
+      }
+      if (manifest.contributes['settingsPage.injections'] !== undefined) {
+        const spEntries = manifest.contributes['settingsPage.injections'];
+        if (!Array.isArray(spEntries)) {
+          errors.push('contributes["settingsPage.injections"] must be an array');
+        } else {
+          const seenSpIds = new Set();
+          for (let i = 0; i < spEntries.length; i++) {
+            const item = spEntries[i];
+            const prefix = `contributes["settingsPage.injections"][${i}]`;
+            if (!isPlainObject(item)) {
+              errors.push(`${prefix} must be an object`);
+              continue;
+            }
+            if (typeof item.id !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(item.id.trim())) {
+              errors.push(`${prefix}.id must be a non-empty identifier (letters, digits, ".", "_", "-")`);
+            } else {
+              const cleanId = item.id.trim();
+              if (seenSpIds.has(cleanId)) {
+                errors.push(`${prefix}.id duplicates "${cleanId}"`);
+              } else {
+                seenSpIds.add(cleanId);
+              }
+            }
+            if (item.page !== undefined && (typeof item.page !== 'string' || !item.page.trim())) {
+              errors.push(`${prefix}.page must be a non-empty string`);
+            }
+            if (item.title !== undefined) {
+              const okStr = typeof item.title === 'string';
+              const okLoc = isPlainObject(item.title) && Object.values(item.title).every((v) => v === undefined || typeof v === 'string');
+              if (!okStr && !okLoc) {
+                errors.push(`${prefix}.title must be a string or locale map`);
+              }
+            }
+            if (item.order !== undefined && (typeof item.order !== 'number' || !Number.isFinite(item.order))) {
+              errors.push(`${prefix}.order must be a finite number`);
+            }
+          }
+        }
+      }
     }
   }
 

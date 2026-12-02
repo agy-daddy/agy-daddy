@@ -106,3 +106,14 @@
 :root[data-agy-aux-compact="true"] [data-side-panel-strip="true"] {
   padding-right: var(--agy-aux-strip-pr, 116px) !important;
 }
+
+[data-agy-settings-page-host="true"] {
+  display: block;
+  width: 100%;
+  margin: 12px 0;
+  box-sizing: border-box;
+}
+
+[data-agy-settings-page-host="true"][hidden] {
+  display: none !important;
+}

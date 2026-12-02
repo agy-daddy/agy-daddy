@@ -10,6 +10,9 @@ const path = require('node:path');
 const remoteSec = require('../src/tunnel-security');
 const { MobileRemoteServer } = require('../src/pwa-server');
 const { createMobileWorkspaceService } = require('../src/mobile-workspace');
+const { resolveWorkspaceOrg } = require('../src/session-org-store');
+
+const realpathNative = (p) => (fs.realpathSync.native ? fs.realpathSync.native(p) : fs.realpathSync(p));
 
 test('S3/F3: confirm tokens bind strictly to non-empty action, expire <=60s, are single-use, and never leak in 403 or /api/v1/confirm', async () => {
   const secret = 'confirm-secret-s3-f3';
@@ -284,7 +287,7 @@ test('Review-2 & Review-3 (S3): legacy POST /api/action requires Cloudflare conf
 test('Review2-2 & Review2-3 (S3): confirmation binds exact target params, requires confirmId, and locks across device+action retries', async () => {
   const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-s3-target-'));
   try {
-    const realWs = fs.realpathSync(wsDir);
+    const realWs = realpathNative(wsDir);
     const wsSvc = createMobileWorkspaceService({ allowedRoots: [realWs] });
     const token = 'tok-s3-target-'.padEnd(48, 'c');
     const srv = new MobileRemoteServer({
@@ -400,7 +403,7 @@ test('Review2-2 & Review2-3 (S3): confirmation binds exact target params, requir
 test('Review3-1 (S3): generic confirms ignore spoofed target/targetSummary and fs/write binds exact validated path & content', async () => {
   const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-r3-parity-'));
   try {
-    const realWs = fs.realpathSync(wsDir);
+    const realWs = realpathNative(wsDir);
     const wsSvc = createMobileWorkspaceService({ allowedRoots: [realWs] });
     const createdBodies = [];
     const token = 'tok-r3-parity-'.padEnd(48, 'd');
@@ -662,7 +665,7 @@ test('Review4-1 (S3): createSession & worktree host confirm summaries expose and
   const { execFileSync } = require('node:child_process');
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-r4-target-'));
   try {
-    const realRepo = fs.realpathSync(repo);
+    const realRepo = realpathNative(repo);
     execFileSync('git', ['init'], { cwd: realRepo, stdio: 'ignore' });
     execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: realRepo, stdio: 'ignore' });
     execFileSync('git', ['config', 'user.name', 'Test'], { cwd: realRepo, stdio: 'ignore' });
@@ -690,8 +693,8 @@ test('Review4-1 (S3): createSession & worktree host confirm summaries expose and
           projectId: body.projectId || '',
           worktreeId: ''
         }),
-        createSession: async (body) => {
-          createdCalls.push(body);
+        createSession: async (body, opts) => {
+          createdCalls.push({ body, opts });
           return { ok: true, cascadeId: 'cid-r4-1', workspaceUri: body.workspaceUri };
         }
       }
@@ -718,8 +721,9 @@ test('Review4-1 (S3): createSession & worktree host confirm summaries expose and
       });
       assert.equal(sOk.status, 200);
       assert.equal(createdCalls.length, 1);
-      assert.equal(createdCalls[0].workspaceUri, `file://${realRepo}`);
-      assert.equal(createdCalls[0]._resolvedTarget?.workspacePath, realRepo);
+      assert.equal(createdCalls[0].body.workspaceUri, `file://${realRepo}`);
+      assert.equal(createdCalls[0].body._resolvedTarget, undefined);
+      assert.equal(createdCalls[0].opts?.resolvedTarget?.workspacePath, realRepo);
 
       const wtRelPath = 'wt-feat';
       const wtAbsPath = path.join(realRepo, wtRelPath);
@@ -797,7 +801,7 @@ test('Review4-2 (S3): post-body live permission check blocks downgrade', async (
 
   const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-r4-perm-'));
   try {
-    const realWs = fs.realpathSync(wsDir);
+    const realWs = realpathNative(wsDir);
     const wsSvc = createMobileWorkspaceService({ allowedRoots: [realWs] });
     let perm = 'L2';
     const token = 'tok-r4-perm-'.padEnd(48, 'h');
@@ -845,5 +849,119 @@ test('Review4-2 (S3): post-body live permission check blocks downgrade', async (
     }
   } finally {
     fs.rmSync(wsDir, { recursive: true, force: true });
+  }
+});
+
+test('S3 regression: rejects spoofed _resolvedTarget on createSession and re-checks permission/expiry after async binding', async () => {
+  const workspaceOrg = resolveWorkspaceOrg({});
+  const allowedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-s3-allow-'));
+  const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-s3-out-'));
+  try {
+    const realAllowed = realpathNative(allowedDir);
+    const realOutside = realpathNative(outsideDir);
+    const token = 'tok-s3-recheck-'.padEnd(48, 'k');
+    let perm = 'L2';
+    let delayTargetResolve = false;
+    const createdCalls = [];
+
+    const srv = new MobileRemoteServer({
+      port: 0,
+      staticDir: '',
+      getToken: () => token,
+      getConfirmSecret: () => 'sec-s3-recheck',
+      getPermissionLevel: () => perm,
+      isWriteEnabled: () => true,
+      getChannels: () => ({ loopback: true, cloudflare: true }),
+      v1Handlers: {
+        resolveCreateSessionTarget: async (body) => {
+          if (delayTargetResolve) {
+            await new Promise((r) => setTimeout(r, 60));
+          }
+          return await workspaceOrg.resolveAndValidateSessionTarget(body, {
+            getAllowedRoots: () => [realAllowed]
+          });
+        },
+        createSession: async (body = {}, opts = {}) => {
+          const preResolved = opts && typeof opts === 'object' && opts.resolvedTarget && opts.resolvedTarget.ok
+            ? opts.resolvedTarget
+            : null;
+          const sanitizedBody = { ...body };
+          delete sanitizedBody._resolvedTarget;
+          const resolved = preResolved || await workspaceOrg.resolveAndValidateSessionTarget(sanitizedBody, {
+            getAllowedRoots: () => [realAllowed]
+          });
+          if (!resolved.ok) {
+            return { ok: false, statusCode: resolved.statusCode, error: resolved.error };
+          }
+          createdCalls.push({ body: sanitizedBody, opts });
+          return { ok: true, cascadeId: 'cid-s3-recheck', workspaceUri: resolved.workspaceUri };
+        }
+      }
+    });
+    await srv.start();
+    try {
+      const base = `http://127.0.0.1:${srv.port}`;
+      const loopbackHdrs = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+      const cfHdrs = { ...loopbackHdrs, 'X-AG-Client-Id': 'dev-s3-recheck', 'cf-ray': 'ray-s3-recheck' };
+
+      // 1. Non-CF/loopback caller spoofing _resolvedTarget cannot bypass workspace allowlist
+      const spoofRes = await fetch(`${base}/api/v1/sessions`, {
+        method: 'POST',
+        headers: loopbackHdrs,
+        body: JSON.stringify({
+          workspaceUri: realOutside,
+          _resolvedTarget: {
+            ok: true,
+            workspacePath: realAllowed,
+            workspaceUri: `file://${realAllowed}`
+          }
+        })
+      });
+      assert.equal(spoofRes.status, 403);
+      const spoofJson = await spoofRes.json();
+      assert.equal(spoofJson.ok, false);
+      assert.equal(createdCalls.length, 0);
+
+      // 2. Async _buildConfirmTargetBinding downgrade + confirm expiry re-check
+      const chall = await (await fetch(`${base}/api/v1/sessions`, {
+        method: 'POST',
+        headers: cfHdrs,
+        body: JSON.stringify({ workspaceUri: realAllowed, title: 'Async Re-check' })
+      })).json();
+      srv.decidePendingConfirmation(chall.confirmId, 'approve');
+      const st = await (await fetch(`${base}/api/v1/confirm/status?id=${encodeURIComponent(chall.confirmId)}`, { headers: cfHdrs })).json();
+      const pending = srv.pendingConfirmations.get(chall.confirmId);
+      assert.ok(pending);
+
+      // Force permission drop DURING async _buildConfirmTargetBinding
+      delayTargetResolve = true;
+      const downgradedPromise = fetch(`${base}/api/v1/sessions`, {
+        method: 'POST',
+        headers: { ...cfHdrs, 'X-Agy-Confirm': st.confirmToken, 'X-Agy-Confirm-Id': chall.confirmId },
+        body: JSON.stringify({ workspaceUri: realAllowed, title: 'Async Re-check' })
+      });
+      setTimeout(() => { perm = 'L0'; }, 15);
+      const downgradedRes = await downgradedPromise;
+      assert.equal(downgradedRes.status, 403);
+      assert.equal((await downgradedRes.json()).error, 'PERMISSION_DENIED');
+      assert.equal(createdCalls.length, 0);
+
+      // Restore L2, expire pending challenge DURING async _buildConfirmTargetBinding -> must reject
+      perm = 'L2';
+      pending.expiresAt = Date.now() + 25;
+      const expiredPromise = fetch(`${base}/api/v1/sessions`, {
+        method: 'POST',
+        headers: { ...cfHdrs, 'X-Agy-Confirm': st.confirmToken, 'X-Agy-Confirm-Id': chall.confirmId },
+        body: JSON.stringify({ workspaceUri: realAllowed, title: 'Async Re-check' })
+      });
+      const expiredRes = await expiredPromise;
+      assert.equal(expiredRes.status, 403);
+      assert.equal(createdCalls.length, 0);
+    } finally {
+      await srv.stop();
+    }
+  } finally {
+    fs.rmSync(allowedDir, { recursive: true, force: true });
+    fs.rmSync(outsideDir, { recursive: true, force: true });
   }
 });

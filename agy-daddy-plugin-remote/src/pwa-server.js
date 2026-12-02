@@ -1175,13 +1175,17 @@ class MobileRemoteServer {
         const titleHint = typeof targetSrc.title === 'string' && targetSrc.title.trim()
           ? ` (${targetSrc.title.trim().slice(0, 32)})`
           : '';
+        const sanitizedBody = { ...targetSrc };
+        delete sanitizedBody._resolvedTarget;
         return {
           ok: true,
           target,
           execParams: {
-            ...targetSrc,
-            ...(resolved.workspaceUri ? { workspaceUri: resolved.workspaceUri } : {}),
-            _resolvedTarget: resolved
+            body: {
+              ...sanitizedBody,
+              ...(resolved.workspaceUri ? { workspaceUri: resolved.workspaceUri } : {})
+            },
+            resolvedTarget: resolved
           },
           targetHash: sha256Hex(canonicalJsonString({ action: cleanAction, target })).slice(0, 32),
           targetSummary: `新建会话 @ ${wsDisplay}${titleHint}`
@@ -1652,7 +1656,10 @@ class MobileRemoteServer {
     const requireWriteEnabled = isPlainOpts ? Boolean(urlObjOrOpts.requireWriteEnabled) : false;
 
     const body = await readJsonBody(req);
-    const now = Date.now();
+    const parsedUrl = urlObj || new URL(req.url || '/', 'http://127.0.0.1');
+    if (!this._authenticate(req, res, parsedUrl)) {
+      return false;
+    }
     if (requireWriteEnabled && this.isWriteEnabled() !== true) {
       sendJson(res, 403, {
         ok: false,
@@ -1665,7 +1672,6 @@ class MobileRemoteServer {
       return false;
     }
     if (channel !== 'cloudflare') return true;
-    const parsedUrl = urlObj || new URL(req.url || '/', 'http://127.0.0.1');
     const deviceId = this._resolveConfirmDeviceId(req, parsedUrl);
     const binding = await this._buildConfirmTargetBinding(action, {
       method: req.method,
@@ -1675,6 +1681,32 @@ class MobileRemoteServer {
     });
     if (!binding.ok) {
       sendJson(res, binding.statusCode || 400, { ok: false, error: binding.error || 'INVALID_REQUEST' });
+      return false;
+    }
+
+    // _buildConfirmTargetBinding 异步解析完成后，重采样时间并复核实时认证、写开关与权限级别
+    const now = Date.now();
+    if (!this._authenticate(req, res, parsedUrl)) {
+      return false;
+    }
+    if (req._deviceSession && typeof this.verifyDeviceSession === 'function') {
+      const liveToken = extractRequestToken(req, parsedUrl);
+      const liveSess = this.verifyDeviceSession(liveToken, now);
+      if (!liveSess || liveSess.id !== req._deviceSession.id) {
+        sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED' });
+        return false;
+      }
+      req._deviceSession = liveSess;
+    }
+    if (requireWriteEnabled && this.isWriteEnabled() !== true) {
+      sendJson(res, 403, {
+        ok: false,
+        error: 'REMOTE_WRITE_DISABLED',
+        message: 'Remote write actions are disabled by default'
+      });
+      return false;
+    }
+    if (minPermission && !this._requirePermission(res, minPermission)) {
       return false;
     }
 
@@ -2938,7 +2970,18 @@ class MobileRemoteServer {
         return;
       }
       const body = await readJsonBody(req);
-      const result = await h.createSession(req._confirmedExecParams || body);
+      const confirmed = req._confirmedExecParams;
+      if (confirmed && confirmed.body && typeof confirmed.body === 'object') {
+        const execBody = { ...confirmed.body };
+        delete execBody._resolvedTarget;
+        const execOpts = confirmed.resolvedTarget ? { resolvedTarget: confirmed.resolvedTarget } : {};
+        const result = await h.createSession(execBody, execOpts);
+        sendResult(res, result);
+        return;
+      }
+      const safeBody = body && typeof body === 'object' && !Array.isArray(body) ? { ...body } : {};
+      delete safeBody._resolvedTarget;
+      const result = await h.createSession(safeBody);
       sendResult(res, result);
       return;
     }

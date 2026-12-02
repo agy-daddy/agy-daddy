@@ -3973,16 +3973,18 @@ async function activate(host) {
       }
       return target;
     },
-    async createSession(body = {}) {
-      const preResolved = body && typeof body === 'object' && body._resolvedTarget && body._resolvedTarget.ok
-        ? body._resolvedTarget
+    async createSession(body = {}, opts = {}) {
+      const preResolved = opts && typeof opts === 'object' && opts.resolvedTarget && opts.resolvedTarget.ok
+        ? opts.resolvedTarget
         : null;
-      const target = preResolved || await this.resolveCreateSessionTarget(body);
+      const sanitizedBody = isPlainObject(body) ? { ...body } : {};
+      delete sanitizedBody._resolvedTarget;
+      const target = preResolved || await this.resolveCreateSessionTarget(sanitizedBody);
       if (!target.ok) {
         return { ok: false, statusCode: target.statusCode, error: target.error };
       }
       const nextBody = {
-        ...(isPlainObject(body) ? body : {}),
+        ...sanitizedBody,
         ...(target.workspaceUri ? { workspaceUri: target.workspaceUri } : {})
       };
       delete nextBody._resolvedTarget;

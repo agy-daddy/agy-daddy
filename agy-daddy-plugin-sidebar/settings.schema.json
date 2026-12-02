@@ -120,6 +120,23 @@
       }
     },
     {
+      "key": "includeCliSessions",
+      "type": "boolean",
+      "default": false,
+      "group": {
+        "zh-CN": "排序与展示",
+        "en": "Sorting & Display"
+      },
+      "label": {
+        "zh-CN": "纳入 CLI 会话",
+        "en": "Include CLI sessions"
+      },
+      "description": {
+        "zh-CN": "开启后，将 Antigravity CLI 产生的会话一并纳入侧边栏展示与管理，并以「CLI」标识区分来源；关闭时仅展示桌面端会话",
+        "en": "Include sessions created by Antigravity CLI in the sidebar with a \"CLI\" source badge; when disabled, only desktop sessions are shown"
+      }
+    },
+    {
       "key": "fontSize",
       "type": "number",
       "control": "slider",
@@ -182,6 +199,73 @@
             "meta": "1d"
           }
         ]
+      }
+    },
+    {
+      "key": "autoArchiveEnabled",
+      "type": "boolean",
+      "default": false,
+      "group": {
+        "zh-CN": "自动归档",
+        "en": "Auto-Archive"
+      },
+      "label": {
+        "zh-CN": "启用项目自动归档",
+        "en": "Enable auto-archive for projects"
+      },
+      "description": {
+        "zh-CN": "开启后，将按项目最近一次正式回复完成时间自动归档超时未活跃的项目（仅移入「已归档」分组，不会删除本地文件与会话历史）",
+        "en": "Automatically move inactive projects into Archived based on their latest completed reply timestamp (never deletes local files or chat history)"
+      }
+    },
+    {
+      "key": "autoArchiveIntervalDays",
+      "type": "number",
+      "control": "input",
+      "default": 14,
+      "min": 1,
+      "max": 365,
+      "step": 1,
+      "unit": {
+        "zh-CN": "天",
+        "en": "days"
+      },
+      "visibleWhen": {
+        "key": "autoArchiveEnabled",
+        "equals": true
+      },
+      "group": {
+        "zh-CN": "自动归档",
+        "en": "Auto-Archive"
+      },
+      "label": {
+        "zh-CN": "自动归档间隔时长",
+        "en": "Auto-archive inactivity interval"
+      },
+      "description": {
+        "zh-CN": "当项目最近一次回复完成时间距今超过该天数时触发自动归档（1–365 天，默认 14 天）",
+        "en": "Auto-archive a project once its latest completed reply is older than this many days (1–365 days, default 14)"
+      }
+    },
+    {
+      "key": "autoArchiveOnlyCleanProjects",
+      "type": "boolean",
+      "default": true,
+      "visibleWhen": {
+        "key": "autoArchiveEnabled",
+        "equals": true
+      },
+      "group": {
+        "zh-CN": "自动归档",
+        "en": "Auto-Archive"
+      },
+      "label": {
+        "zh-CN": "仅归档无未提交/未合并内容的项目",
+        "en": "Only archive projects with no uncommitted or unmerged changes"
+      },
+      "description": {
+        "zh-CN": "开启后，自动归档前会检查项目及其全部工作树的 Git 状态；若存在未提交改动、未跟踪文件、进行中的合并/变基，或存在未合并/未推送的提交与分支，则不会自动归档",
+        "en": "Checks Git status across the project and all its worktrees before auto-archiving; skips projects with uncommitted changes, untracked files, in-progress merge/rebase, or unmerged/unpushed commits or branches"
       }
     }
   ]

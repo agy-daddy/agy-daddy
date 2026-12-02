@@ -59,6 +59,8 @@
   "session.creatingBadge": "Creating…",
   "session.unreadBadge": "New reply",
   "session.pinnedBadge": "Pinned",
+  "session.cliBadge": "CLI",
+  "session.cliBadgeTitle": "Session created in Antigravity CLI",
   "time.justNow": "now",
   "time.minutesAgo": "{count}m",
   "time.hoursAgo": "{count}h",
@@ -258,5 +260,7 @@
   "toast.splitFallbackWindow": "Opened conversation in new window",
   "toast.splitUnavailable": "Split view is unavailable in the current native sidebar",
   "error.renameSessionFailed": "Failed to rename conversation",
-  "error.invalidSessionTitle": "Conversation title must be 1–200 characters"
+  "error.invalidSessionTitle": "Conversation title must be 1–200 characters",
+  "status.archivingProject": "Archiving…",
+  "status.unarchivingProject": "Restoring…"
 }

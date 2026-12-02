@@ -510,12 +510,15 @@ test('Regression #2: 不支持权限模型时拒绝启动非 T0 worker，UI 报�
       plugins: [{ id: 'third.noperm', installPath: dir, trustLevel: 'T2', grantedPermissions: ['fs:plugin-data'], enabled: true }]
     });
     await daemon.start();
-    const active = daemon.activePlugins.get('third.noperm');
-    assert.equal(active, undefined);
-    const diag = daemon.pluginErrors.get('third.noperm');
-    assert.ok(diag);
-    assert.ok(String(diag.message || '').includes('PERMISSION_MODEL_UNSUPPORTED'));
-    await daemon.stop();
+    try {
+      const active = daemon.activePlugins.get('third.noperm');
+      assert.equal(active, undefined);
+      const diag = daemon.pluginErrors.get('third.noperm');
+      assert.ok(diag);
+      assert.ok(String(diag.message || '').includes('PERMISSION_MODEL_UNSUPPORTED'));
+    } finally {
+      await daemon.stop().catch(() => {});
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -574,18 +577,19 @@ test('Regression #3: 宿主命令保留调用方身份并校验 host:control，�
     });
     daemon.focusAntigravityWindow = async () => ({ ok: true, focused: true });
     await daemon.start();
+    try {
+      const deniedRes = await daemon.bus.callService('cmdDenied', 'callHost', []);
+      assert.equal(deniedRes.value.ok, false);
+      assert.ok(String(deniedRes.value.error).includes('PERMISSION_DENIED'));
 
-    const deniedRes = await daemon.bus.callService('cmdDenied', 'callHost', []);
-    assert.equal(deniedRes.value.ok, false);
-    assert.ok(String(deniedRes.value.error).includes('PERMISSION_DENIED'));
+      const peerRes = await daemon.bus.callService('cmdDenied', 'callPeer', []);
+      assert.deepEqual(peerRes.value, { pong: 'hello' });
 
-    const peerRes = await daemon.bus.callService('cmdDenied', 'callPeer', []);
-    assert.deepEqual(peerRes.value, { pong: 'hello' });
-
-    const allowedRes = await daemon.bus.callService('cmdAllowed', 'callHost', []);
-    assert.deepEqual(allowedRes.value, { ok: true, focused: true });
-
-    await daemon.stop();
+      const allowedRes = await daemon.bus.callService('cmdAllowed', 'callHost', []);
+      assert.deepEqual(allowedRes.value, { ok: true, focused: true });
+    } finally {
+      await daemon.stop().catch(() => {});
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -647,8 +651,14 @@ test('Regression #4 & #5: 剥离代理 URL 凭证、拦截危险运行时变量�
       plugins: [{ id: remoteManifest.id, installPath: remoteDir, trustLevel: 'T1', grantedPermissions: granted, enabled: true }]
     });
     await daemon.start();
-    assert.ok(daemon.activePlugins.has(remoteManifest.id), 'remote T1 worker should activate without ERR_ACCESS_DENIED');
-    await daemon.stop();
+    try {
+      assert.ok(
+        daemon.activePlugins.has(remoteManifest.id),
+        `remote T1 worker should activate without ERR_ACCESS_DENIED: ${JSON.stringify(Array.from(daemon.pluginErrors.entries()))}`
+      );
+    } finally {
+      await daemon.stop().catch(() => {});
+    }
   } finally {
     process.env.PATH = prevPath;
     fs.rmSync(tmp, { recursive: true, force: true });

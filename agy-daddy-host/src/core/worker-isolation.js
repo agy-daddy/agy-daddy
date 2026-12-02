@@ -396,6 +396,9 @@ function buildWorkerPermissionArgs(options = {}) {
     if (platform === 'darwin') {
       if (isExistingDir('/opt/homebrew/bin')) addPathWithRealpath(fsReadSet, '/opt/homebrew/bin', homeDir);
       if (isExistingDir('/usr/local/bin')) addPathWithRealpath(fsReadSet, '/usr/local/bin', homeDir);
+    } else if (platform === 'win32' && process.platform === 'win32') {
+      addPathWithRealpath(fsReadSet, 'C:\\Program Files (x86)\\cloudflared', homeDir);
+      addPathWithRealpath(fsReadSet, 'C:\\Program Files\\cloudflared', homeDir);
     }
   }
   const fsReadPaths = Array.from(fsReadSet);

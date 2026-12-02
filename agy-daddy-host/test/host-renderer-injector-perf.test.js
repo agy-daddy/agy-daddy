@@ -645,3 +645,204 @@ test('P0-5 host-runtime: sharedObserver ignores chat/host streaming mutations fo
 
   await hostApi.dispose();
 });
+
+test('P1 shared observer: broadcasts throttled dom.mutated over xworld, creates 0 observers in isolated world, and stops after unbind/dispose', async () => {
+  const doc = createControllableDom();
+  const listeners = attachEventTracker(doc);
+  const fakeTimers = createFakeTimerEnv();
+  let fakeNow = 20000;
+  const rafQueue = [];
+  const observerInstances = [];
+  const isoObserverInstances = [];
+
+  class SpyMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.connected = false;
+      this.observed = [];
+      observerInstances.push(this);
+    }
+    observe(target, opts) {
+      this.connected = true;
+      this.observed.push({ target, opts });
+    }
+    disconnect() { this.connected = false; }
+    trigger(records = []) { if (this.connected) this.cb(records); }
+  }
+
+  class IsoSpyMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.connected = false;
+      isoObserverInstances.push(this);
+    }
+    observe() { this.connected = true; }
+    disconnect() { this.connected = false; }
+  }
+
+  const sandbox = {
+    console,
+    setTimeout: fakeTimers.setTimeout,
+    clearTimeout: fakeTimers.clearTimeout,
+    setInterval: fakeTimers.setInterval,
+    clearInterval: fakeTimers.clearInterval,
+    Promise,
+    URL,
+    Date: { now: () => fakeNow },
+    Math,
+    JSON,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    Error,
+    RegExp,
+    Proxy,
+    document: doc,
+    navigator: { language: 'zh-CN' },
+    fetch: async () => ({ ok: true, status: 200, async text() { return '{"ok":true}'; } }),
+    requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
+    cancelAnimationFrame: () => {},
+    CustomEvent: class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
+    MutationObserver: SpyMutationObserver,
+    __AGY_DADDY_BOOT_OPTIONS__: {
+      document: doc,
+      bridgePort: 0,
+      hostToken: 'test-token',
+      xworldNonce: 'p1nonce',
+      anchorsRegistry: {
+        anchors: {
+          panelTarget: { versions: [{ selectors: ['[data-testid="p1-panel"]'] }] }
+        }
+      },
+      plugins: []
+    }
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.self = sandbox;
+
+  const bundle = fs.readFileSync(RENDERER_BUNDLE_PATH, 'utf8');
+  vm.runInNewContext(bundle, sandbox, { filename: 'host-renderer.js' });
+  const hostApi = sandbox.__AGYDaddyHost;
+
+  const mainDomEvents = [];
+  let stopMainDom = null;
+  await hostApi.mountPlugin('test.p1-main', {
+    mount(ctx) {
+      stopMainDom = ctx.events.on('host:dom-mutated@1', (ev) => mainDomEvents.push(ev));
+    }
+  });
+
+  // Boot an isolated plugin with useHostSharedObserver: true in the same document
+  const isoSource = `
+    module.exports = {
+      mount(ctx) {
+        globalThis.__p1Iso = {
+          anchors: [],
+          domEvents: [],
+          stopAnchor: ctx.anchors.observe('panelTarget', (el) => globalThis.__p1Iso.anchors.push(el)),
+          stopDom: ctx.events.on('host:dom-mutated@1', (ev) => globalThis.__p1Iso.domEvents.push(ev))
+        };
+      }
+    };
+  `;
+  const isoScript = buildIsolatedWorldPluginScript('test.p1-iso', isoSource, {
+    xworldChannelName: '__agy_xworld_p1nonce',
+    xworldNonce: 'p1nonce',
+    useHostSharedObserver: true,
+    anchorsRegistry: {
+      anchors: {
+        panelTarget: { versions: [{ selectors: ['[data-testid="p1-panel"]'] }] }
+      }
+    }
+  });
+
+  const isoSandbox = {
+    console,
+    setTimeout: fakeTimers.setTimeout,
+    clearTimeout: fakeTimers.clearTimeout,
+    setInterval: fakeTimers.setInterval,
+    clearInterval: fakeTimers.clearInterval,
+    Promise,
+    Date: { now: () => fakeNow },
+    Math,
+    JSON,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    Error,
+    RegExp,
+    Proxy,
+    document: doc,
+    fetch: async () => ({ ok: true, status: 200, async text() { return '{"ok":true}'; } }),
+    requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
+    CustomEvent: sandbox.CustomEvent,
+    MutationObserver: IsoSpyMutationObserver
+  };
+  isoSandbox.globalThis = isoSandbox;
+  isoSandbox.window = isoSandbox;
+  await vm.runInNewContext(isoScript, isoSandbox, { filename: 'p1-iso.js' });
+
+  // Isolated world must create 0 MutationObservers; host must have exactly 1 childList+subtree:true observer
+  assert.equal(isoObserverInstances.length, 0, 'Isolated world with useHostSharedObserver must create 0 MutationObservers');
+  const subtreeObservers = observerInstances.filter((o) =>
+    o.observed.some((r) => r.opts && r.opts.subtree === true && r.opts.childList === true)
+  );
+  assert.equal(subtreeObservers.length, 1, 'Host + isolated plugin must have exactly 1 childList+subtree:true MutationObserver');
+  const sharedObs = subtreeObservers[0];
+  const isoApi = isoSandbox.__p1Iso;
+
+  // First structural mutation flushes via RAF and dispatches throttled signal
+  const panelEl = createMockElement('div', doc);
+  panelEl.setAttribute('data-testid', 'p1-panel');
+  doc.body.appendChild(panelEl);
+  sharedObs.trigger([{ type: 'childList', target: doc.body }]);
+  assert.equal(rafQueue.length, 1);
+  rafQueue.shift()();
+
+  assert.equal(mainDomEvents.length, 1);
+  assert.equal(mainDomEvents[0].structural, true);
+  assert.equal(isoApi.domEvents.length, 1);
+  assert.equal(isoApi.anchors.length, 1);
+  assert.equal(isoApi.anchors[0], panelEl);
+
+  // Burst mutations within 150ms must NOT dispatch until throttle window elapses
+  fakeNow += 30;
+  sharedObs.trigger([{ type: 'childList', target: doc.body }]);
+  sharedObs.trigger([{ type: 'childList', target: doc.body }]);
+  assert.equal(rafQueue.length, 0, 'Burst within 150ms must wait for throttle timer');
+  assert.equal(mainDomEvents.length, 1);
+  assert.equal(isoApi.domEvents.length, 1);
+
+  // Advance past 150ms and flush throttle + RAF -> delivers 1 coalesced signal
+  fakeNow += 150;
+  fakeTimers.fireAllTimeouts();
+  assert.equal(rafQueue.length, 1);
+  rafQueue.shift()();
+  assert.equal(mainDomEvents.length, 2);
+  assert.equal(isoApi.domEvents.length, 2);
+
+  // Unbind main-world listener & dispose isolated world -> no further callbacks arrive
+  stopMainDom();
+  isoApi.stopAnchor();
+  isoApi.stopDom();
+  await isoSandbox.__agyIsolatedDispose();
+
+  fakeNow += 200;
+  sharedObs.trigger([{ type: 'childList', target: doc.body }]);
+  while (rafQueue.length > 0) rafQueue.shift()();
+  assert.equal(mainDomEvents.length, 2, 'Unbound main listener must receive no callbacks');
+  assert.equal(isoApi.domEvents.length, 2, 'Disposed isolated plugin must receive no dom.mutated callbacks');
+  assert.equal(isoApi.anchors.length, 1, 'Disposed isolated plugin must receive no anchor callbacks');
+
+  assert.ok(listeners.size >= 0);
+  await hostApi.dispose();
+});

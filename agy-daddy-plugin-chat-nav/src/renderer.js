@@ -1663,9 +1663,29 @@ async function mount(ctx, options = {}) {
     syncDockDialogLayering();
   });
 
+  const useHostSharedDom = Boolean(ctx?.hostVersion && typeof ctx?.events?.on === 'function');
   let overlayDomObserver = null;
+  let stopOverlayDomSub = null;
   const MO = win?.MutationObserver || globalThis.MutationObserver;
-  if (typeof MO === 'function' && doc?.body) {
+  if (useHostSharedDom) {
+    stopOverlayDomSub = ctx.events.on('host:dom-mutated@1', (info) => {
+      if (info?.structural) syncDockDialogLayering();
+    });
+    if (typeof MO === 'function' && doc?.body) {
+      try {
+        overlayDomObserver = new MO(() => {
+          syncDockDialogLayering();
+        });
+        overlayDomObserver.observe(doc.body, {
+          attributes: true,
+          subtree: false,
+          attributeFilter: ['data-agy-custom-mode']
+        });
+      } catch {
+        overlayDomObserver = null;
+      }
+    }
+  } else if (typeof MO === 'function' && doc?.body) {
     try {
       const hasOverlayMatchInNode = (n) => {
         if (!n || typeof n !== 'object') return false;
@@ -1873,6 +1893,7 @@ async function mount(ctx, options = {}) {
     copyText: copyTextToClipboard,
     showToast: showDockToast,
     getSettings: () => settings,
+    subscribeDomMutation: useHostSharedDom ? (cb) => ctx.events.on('host:dom-mutated@1', cb) : null,
     onDomMutated: () => {
       outlineRail?.refresh?.();
     }
@@ -1963,6 +1984,7 @@ async function mount(ctx, options = {}) {
     stopFileHeaderObserver,
     stopDialogObserver,
     stopCustomizationsModeSub,
+    stopOverlayDomSub,
     () => {
       if (overlayDomObserver) {
         try { overlayDomObserver.disconnect(); } catch {}

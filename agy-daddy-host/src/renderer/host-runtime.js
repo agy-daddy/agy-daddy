@@ -6460,8 +6460,16 @@
     let observerThrottleTimer = null;
     let lastObserverFlushAt = 0;
     let observerPendingStructural = false;
+    let observerPendingChat = false;
     let observerPendingAnchorCheck = false;
+    let sharedDomMutationSeq = 0;
     const OBSERVER_BURST_THROTTLE_MS = 150;
+
+    function hasSharedMutationSubscribers() {
+      return state.anchorSubs.size > 0
+        || state.isolatedPlugins.size > 0
+        || (state.events.get('host:dom-mutated@1')?.size || 0) > 0;
+    }
 
     function classifySharedMutationTarget(target) {
       let cur = target?.nodeType === 3 ? (target?.parentElement || target?.parentNode || null) : target;
@@ -6492,8 +6500,10 @@
       if (state.disposed) return;
       lastObserverFlushAt = Date.now();
       const runStructural = observerPendingStructural;
+      const runChat = observerPendingChat;
       const runAnchors = observerPendingAnchorCheck || runStructural;
       observerPendingStructural = false;
+      observerPendingChat = false;
       observerPendingAnchorCheck = false;
       if (runStructural) {
         syncNativeSettingsIntegration();
@@ -6512,6 +6522,25 @@
               recordPluginRuntimeError(sub.pluginId, err);
             } finally {
               getMetric(sub.pluginId).observerMs += (Date.now() - t0);
+            }
+          }
+        }
+      }
+      if (runStructural || runChat || runAnchors) {
+        const sigPayload = {
+          structural: runStructural,
+          chat: runChat,
+          seq: ++sharedDomMutationSeq,
+          ts: lastObserverFlushAt
+        };
+        if (state.isolatedPlugins.size > 0) {
+          dispatchToIsolated({ event: 'dom.mutated', ...sigPayload });
+        }
+        const domMutSet = state.events.get('host:dom-mutated@1');
+        if (domMutSet && domMutSet.size > 0) {
+          for (const item of Array.from(domMutSet)) {
+            if (!item.isIsolated && typeof item.fn === 'function') {
+              try { item.fn(sigPayload); } catch {}
             }
           }
         }
@@ -6542,12 +6571,19 @@
               observerPendingAnchorCheck = true;
               break;
             }
-            if (kind === 'chat' && state.anchorSubs.size > 0) {
-              observerPendingAnchorCheck = true;
+            if (kind === 'chat') {
+              observerPendingChat = true;
+              if (state.anchorSubs.size > 0 || state.isolatedPlugins.size > 0) {
+                observerPendingAnchorCheck = true;
+              }
             }
           }
         }
-        if (!observerPendingStructural && !observerPendingAnchorCheck) return;
+        if (!observerPendingStructural && !((observerPendingAnchorCheck || observerPendingChat) && hasSharedMutationSubscribers())) {
+          observerPendingChat = false;
+          observerPendingAnchorCheck = false;
+          return;
+        }
         if (observerRafPending || observerThrottleTimer !== null) return;
         const elapsed = Date.now() - lastObserverFlushAt;
         if (elapsed >= OBSERVER_BURST_THROTTLE_MS) {
@@ -19241,6 +19277,7 @@
         }
         observerRafPending = false;
         observerPendingStructural = false;
+        observerPendingChat = false;
         observerPendingAnchorCheck = false;
         if (sharedObserver) {
           try { sharedObserver.disconnect(); } catch {}

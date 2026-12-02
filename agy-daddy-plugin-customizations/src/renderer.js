@@ -4614,24 +4614,50 @@ async function mount(ctx) {
     });
   }
 
-  if (typeof MutationObserver === 'function' && doc.body) {
-    let mutTimer = null;
+  let mutTimer = null;
+  const scheduleDomSync = () => {
+    if (disposed || mutTimer !== null) return;
+    mutTimer = setTimeout(() => {
+      mutTimer = null;
+      if (disposed) return;
+      const bodyTheme = resolveThemeMode(null, doc);
+      if (bodyTheme !== activeTheme && !ctx?.state?.get?.('state:host.theme@1')) {
+        activeTheme = bodyTheme;
+        applyThemeToRoots();
+      }
+      syncNativeReplacement();
+    }, 60);
+  };
+
+  if (ctx?.hostVersion && typeof ctx?.events?.on === 'function') {
+    const stopDomMutSub = ctx.events.on('host:dom-mutated@1', (info) => {
+      if (info?.structural) scheduleDomSync();
+    });
+    activeDisposers.push(stopDomMutSub);
+    if (typeof MutationObserver === 'function' && doc.body) {
+      domObserver = new MutationObserver(() => {
+        scheduleDomSync();
+      });
+      try {
+        domObserver.observe(doc.body, { attributes: true, subtree: false, attributeFilter: ['class'] });
+      } catch {}
+    }
+    activeDisposers.push(() => {
+      if (mutTimer !== null) {
+        clearTimeout(mutTimer);
+        mutTimer = null;
+      }
+      try { domObserver?.disconnect?.(); } catch {}
+      domObserver = null;
+    });
+  } else if (typeof MutationObserver === 'function' && doc.body) {
     domObserver = new MutationObserver((records) => {
       if (disposed || mutTimer !== null) return;
       if (Array.isArray(records) && records.length > 0) {
         const hasExternalMutation = records.some((rec) => rec?.target && !isInsideOwnElement(rec.target));
         if (!hasExternalMutation) return;
       }
-      mutTimer = setTimeout(() => {
-        mutTimer = null;
-        if (disposed) return;
-        const bodyTheme = resolveThemeMode(null, doc);
-        if (bodyTheme !== activeTheme && !ctx?.state?.get?.('state:host.theme@1')) {
-          activeTheme = bodyTheme;
-          applyThemeToRoots();
-        }
-        syncNativeReplacement();
-      }, 60);
+      scheduleDomSync();
     });
     try {
       domObserver.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });

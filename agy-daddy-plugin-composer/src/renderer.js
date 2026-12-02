@@ -2390,31 +2390,42 @@ async function mount(ctx, options = {}) {
     scanActionButtons();
   });
 
+  function handleDomMutationHeal(records) {
+    if (isDisposed) return;
+    if (pendingSentSubmission) {
+      flushPendingSentSubmission();
+    }
+    const nodesReady = Boolean(
+      (settings.showPromptOptimizer === false || (optWrapEl && optWrapEl.isConnected !== false))
+      && (!settings.showQuickBar || (quickBarEl && quickBarEl.isConnected !== false))
+      && (!settings.ghostSuggest || (ghostEl && ghostEl.isConnected !== false))
+    );
+    if (nodesReady && Array.isArray(records) && records.length > 0) {
+      const allSelfMutations = records.every((rec) => {
+        const t = rec?.target;
+        if (!t) return false;
+        return Boolean(optWrapEl?.contains?.(t) || quickBarEl?.contains?.(t) || ghostEl?.contains?.(t));
+      });
+      if (allSelfMutations) return;
+    }
+    if (mutDebounceTimer) return;
+    mutDebounceTimer = setTimeout(() => {
+      mutDebounceTimer = null;
+      if (isDisposed) return;
+      renderQuickBar(resolveComposerRoot());
+    }, 120);
+  }
+
   let domHealObserver = null;
-  if (typeof globalThis.MutationObserver === 'function' && doc?.body) {
+  let stopDomMutatedSub = null;
+  if (ctx?.hostVersion && typeof ctx?.events?.on === 'function') {
+    stopDomMutatedSub = ctx.events.on('host:dom-mutated@1', () => {
+      handleDomMutationHeal(null);
+    });
+  } else if (typeof globalThis.MutationObserver === 'function' && doc?.body) {
     try {
       domHealObserver = new globalThis.MutationObserver((records) => {
-        if (pendingSentSubmission) {
-          flushPendingSentSubmission();
-        }
-        const nodesReady = Boolean(
-          (settings.showPromptOptimizer === false || (optWrapEl && optWrapEl.isConnected !== false))
-          && (!settings.showQuickBar || (quickBarEl && quickBarEl.isConnected !== false))
-          && (!settings.ghostSuggest || (ghostEl && ghostEl.isConnected !== false))
-        );
-        if (nodesReady && Array.isArray(records) && records.length > 0) {
-          const allSelfMutations = records.every((rec) => {
-            const t = rec?.target;
-            if (!t) return false;
-            return Boolean(optWrapEl?.contains?.(t) || quickBarEl?.contains?.(t) || ghostEl?.contains?.(t));
-          });
-          if (allSelfMutations) return;
-        }
-        if (mutDebounceTimer) return;
-        mutDebounceTimer = setTimeout(() => {
-          mutDebounceTimer = null;
-          renderQuickBar(resolveComposerRoot());
-        }, 120);
+        handleDomMutationHeal(records);
       });
       domHealObserver.observe(doc.body, { childList: true, subtree: true });
     } catch {}
@@ -2531,6 +2542,7 @@ async function mount(ctx, options = {}) {
     stopComposerObs,
     stopEditorObs,
     stopActionObs,
+    stopDomMutatedSub,
     stopContextSub,
     stopComposerCmdSub,
     () => {

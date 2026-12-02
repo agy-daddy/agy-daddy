@@ -181,11 +181,13 @@ function createCodeBlockEnhancer(deps = {}) {
     copyText,
     showToast,
     getSettings,
-    onDomMutated
+    onDomMutated,
+    subscribeDomMutation
   } = deps;
 
   const trackedBlocks = new Map(); // preEl -> record
   let domObserver = null;
+  let stopDomMutationSub = null;
   let refreshTimer = null;
   let rafId = null;
   let onViewportScroll = null;
@@ -591,6 +593,12 @@ function createCodeBlockEnhancer(deps = {}) {
   }
 
   function startObserver() {
+    if (typeof subscribeDomMutation === 'function') {
+      stopDomMutationSub = subscribeDomMutation(() => {
+        scheduleRefresh();
+      });
+      return;
+    }
     const MO = win?.MutationObserver || globalThis.MutationObserver;
     const root = doc?.body || doc?.documentElement;
     if (typeof MO !== 'function' || !root) return;
@@ -626,6 +634,10 @@ function createCodeBlockEnhancer(deps = {}) {
     if (domObserver) {
       try { domObserver.disconnect(); } catch {}
       domObserver = null;
+    }
+    if (typeof stopDomMutationSub === 'function') {
+      try { stopDomMutationSub(); } catch {}
+      stopDomMutationSub = null;
     }
     if (observedScrollEl && onViewportScroll) {
       try { observedScrollEl.removeEventListener?.('scroll', onViewportScroll); } catch {}

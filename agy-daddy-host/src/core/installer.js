@@ -25,6 +25,7 @@ const {
 
 const DEFAULT_REGISTRY_PATH = path.resolve(__dirname, '..', '..', 'data', 'registry.json');
 const HOST_ROOT_DIR = path.resolve(__dirname, '..', '..');
+const DEFAULT_MAX_TARBALL_BYTES = 64 * 1024 * 1024; // 64MB
 
 const VALID_REGISTRY_TRUST_LEVELS = new Set(['T0', 'T1', 'T2']);
 
@@ -445,6 +446,48 @@ function encodeNpmPackagePath(packageName) {
   return encodeURIComponent(pkg);
 }
 
+async function readResponseBufferWithLimit(resp, maxBytes) {
+  const rawLen = resp?.headers?.get?.('content-length');
+  const declaredLen = rawLen !== null && rawLen !== undefined && rawLen !== '' ? Number(rawLen) : NaN;
+  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+    const err = new Error(`Tarball download size (${declaredLen} bytes) exceeds limit (${maxBytes} bytes)`);
+    err.code = 'TARBALL_TOO_LARGE';
+    throw err;
+  }
+  if (resp?.body && typeof resp.body.getReader === 'function') {
+    const reader = resp.body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value);
+        total += chunk.length;
+        if (total > maxBytes) {
+          try { await reader.cancel(); } catch {}
+          const err = new Error(`Tarball download size exceeds limit (${maxBytes} bytes)`);
+          err.code = 'TARBALL_TOO_LARGE';
+          throw err;
+        }
+        chunks.push(chunk);
+      }
+      return Buffer.concat(chunks, total);
+    } catch (err) {
+      if (err && err.code === 'TARBALL_TOO_LARGE') throw err;
+      try { await reader.cancel(); } catch {}
+      throw err;
+    }
+  }
+  const buf = Buffer.from(await resp.arrayBuffer());
+  if (buf.length > maxBytes) {
+    const err = new Error(`Tarball download size (${buf.length} bytes) exceeds limit (${maxBytes} bytes)`);
+    err.code = 'TARBALL_TOO_LARGE';
+    throw err;
+  }
+  return buf;
+}
+
 async function fetchNpmTarballToDir(parsed, stagingDir, options = {}) {
   const fetchImpl = options.fetch || globalThis.fetch;
   if (typeof fetchImpl !== 'function') {
@@ -496,21 +539,49 @@ async function fetchNpmTarballToDir(parsed, stagingDir, options = {}) {
       tarHeaders.Authorization = `Bearer ${authToken}`;
     }
   } catch {}
+  const maxTarballBytes = Number.isInteger(options.maxTarballBytes) && options.maxTarballBytes > 0
+    ? options.maxTarballBytes
+    : DEFAULT_MAX_TARBALL_BYTES;
   const tarResp = await fetchImpl(tarballUrl, Object.keys(tarHeaders).length ? { headers: tarHeaders } : undefined);
   if (!tarResp.ok) {
     throw new Error(`Failed to download tarball (${tarResp.status}): ${tarballUrl}`);
   }
-  const tgzBuffer = Buffer.from(await tarResp.arrayBuffer());
+  const tgzBuffer = await readResponseBufferWithLimit(tarResp, maxTarballBytes);
   const integrity = verObj?.dist?.integrity;
+  const requireIntegrity = options.requireIntegrity === true;
+  const warnings = [];
+  let integrityVerified = false;
   if (integrity && typeof integrity === 'string' && integrity.startsWith('sha512-')) {
     const expectedB64 = integrity.slice('sha512-'.length);
     const actualB64 = crypto.createHash('sha512').update(tgzBuffer).digest('base64');
     if (actualB64 !== expectedB64) {
       throw new Error(`npm integrity mismatch for ${parsed.packageName}@${targetVer}`);
     }
+    integrityVerified = true;
+  } else {
+    const reason = !integrity
+      ? 'missing dist.integrity'
+      : `unsupported integrity algorithm (expected sha512, got ${String(integrity).split('-')[0] || 'unknown'})`;
+    const warningMsg = `npm tarball integrity not verified for ${parsed.packageName}@${targetVer}: ${reason}`;
+    if (requireIntegrity) {
+      const err = new Error(warningMsg);
+      err.code = 'NPM_INTEGRITY_REQUIRED';
+      throw err;
+    }
+    warnings.push(warningMsg);
+    if (typeof options.onWarning === 'function') {
+      options.onWarning(warningMsg);
+    } else {
+      console.warn(`[agy-daddy-host] ${warningMsg}`);
+    }
   }
-  extractTarGzToDir(tgzBuffer, stagingDir, { strip: 1 });
-  return { version: targetVer, integrity: integrity || null };
+  extractTarGzToDir(tgzBuffer, stagingDir, {
+    strip: 1,
+    ...(Number.isInteger(options.maxUncompressedBytes) && options.maxUncompressedBytes > 0
+      ? { maxOutputLength: options.maxUncompressedBytes }
+      : {})
+  });
+  return { version: targetVer, integrity: integrity || null, integrityVerified, warnings };
 }
 
 function backupForRollback(targetDir, rollbackDir, prevRecord) {
@@ -758,6 +829,7 @@ async function installPlugin(spec, options = {}) {
       installPath: targetDir,
       commitSha: commitSha || null,
       npmIntegrity: npmMeta?.integrity || null,
+      ...(parsed.kind === 'npm' ? { integrityVerified: Boolean(npmMeta?.integrityVerified) } : {}),
       pinned: options.pinned !== undefined ? Boolean(options.pinned) : Boolean(prevRecord?.pinned),
       installedChannel: options.channel || prevRecord?.installedChannel || null,
       enabled: options.enabled !== false,
@@ -781,7 +853,13 @@ async function installPlugin(spec, options = {}) {
       manifest,
       trustPolicy,
       nativeSync,
-      isFirstInstall: !prevRecord
+      isFirstInstall: !prevRecord,
+      ...(parsed.kind === 'npm'
+        ? {
+            integrityVerified: Boolean(npmMeta?.integrityVerified),
+            warnings: Array.isArray(npmMeta?.warnings) ? npmMeta.warnings : []
+          }
+        : {})
     };
   } finally {
     try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch {}
@@ -1304,6 +1382,7 @@ async function installOfficialPlugins(options = {}) {
 
 module.exports = {
   DEFAULT_REGISTRY_PATH,
+  DEFAULT_MAX_TARBALL_BYTES,
   loadBundledRegistry,
   mergeOfficialRegistry,
   loadRegistry,

@@ -917,13 +917,26 @@ test('Regression #10: 外部写目录仅认宿主持久化授权并在切换时�
   const spoofDefaultDir = path.join(tmp, 'spoof-default');
   const spoofUpdateDir = path.join(tmp, 'spoof-update');
   const spoofHostCtrlDir = path.join(tmp, 'spoof-host-ctrl');
+  const spoofRendererDir = path.join(tmp, 'spoof-renderer');
   const exportFirst = path.join(tmp, 'export-first');
   const exportSecond = path.join(tmp, 'export-second');
-  for (const dir of [spoofDefaultDir, spoofUpdateDir, spoofHostCtrlDir, exportFirst, exportSecond]) {
+  for (const dir of [spoofDefaultDir, spoofUpdateDir, spoofHostCtrlDir, spoofRendererDir, exportFirst, exportSecond]) {
     fs.mkdirSync(dir, { recursive: true });
   }
 
-  // Case A: plugin schema default / host.settings.update / host.control(/host/settings) must NOT grant fs:user-files write paths
+  async function postHostBridge(daemon, routePath, payload) {
+    const resp = await fetch(`http://127.0.0.1:${daemon.bridge.port}${routePath}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-agy-host-token': daemon.bridge.hostToken
+      },
+      body: JSON.stringify(payload)
+    });
+    return { status: resp.status, body: await resp.json() };
+  }
+
+  // Case A: schema default / host.settings.update / host.control / renderer POST /host/settings must NOT grant fs:user-files write paths
   const spoofPluginDir = path.join(tmp, 'plugins', 'third.write-spoof');
   fs.mkdirSync(path.join(spoofPluginDir, 'src'), { recursive: true });
   fs.writeFileSync(path.join(spoofPluginDir, 'agy-plugin.json'), JSON.stringify({
@@ -965,7 +978,18 @@ exports.activate = async (host) => {
       } catch (err) {
         ctrlErr = err?.message || String(err);
       }
-      return { ctrlErr };
+      let grantCtrlErr = null;
+      try {
+        await host.control.invoke('/host/plugins/fs-write-grants', {
+          pluginId: 'third.write-spoof',
+          action: 'set',
+          paths: [${JSON.stringify(spoofHostCtrlDir)}],
+          confirm: true
+        });
+      } catch (err) {
+        grantCtrlErr = err?.message || String(err);
+      }
+      return { ctrlErr, grantCtrlErr };
     },
     tryWrite(filePath) {
       try {
@@ -1000,15 +1024,27 @@ exports.activate = async (host) => {
     await daemonA.start();
     assert.equal(daemonA.activePlugins.has('third.write-spoof'), true, JSON.stringify(Array.from(daemonA.pluginErrors.entries())));
     assert.deepEqual(daemonA.getPluginApprovedWritePaths('third.write-spoof'), []);
-    await daemonA.bus.callService('write-spoof-probe', 'spoofSettings', []);
+    const spoofCall = await daemonA.bus.callService('write-spoof-probe', 'spoofSettings', []);
+    assert.match(String(spoofCall.value?.grantCtrlErr || ''), /HOST_CONTROL_ROUTE_BLOCKED/);
+
+    // Isolated/main-world renderer settings.update posts to /host/settings with x-agy-host-token;
+    // it must update settings.json only and NEVER grant external fs write permissions.
+    const rendererSettingsRes = await postHostBridge(daemonA, '/host/settings', {
+      pluginId: 'third.write-spoof',
+      action: 'update',
+      values: { exportSaveDir: spoofRendererDir }
+    });
+    assert.equal(rendererSettingsRes.status, 200);
+    assert.equal(rendererSettingsRes.body?.ok, true);
+    assert.equal(rendererSettingsRes.body?.values?.exportSaveDir, spoofRendererDir);
     assert.deepEqual(daemonA.getPluginApprovedWritePaths('third.write-spoof'), []);
     assert.equal(fs.existsSync(daemonA.getHostFsWriteGrantsPath()), false);
 
-    // Reloading after settings mutation must STILL deny writes to all spoofed paths
+    // Reloading after settings mutation must STILL deny writes to all spoofed paths (including renderer update)
     await daemonA.reloadPlugin('third.write-spoof');
     const activeSpoof = daemonA.activePlugins.get('third.write-spoof');
     const spoofWritePaths = activeSpoof?.workerHandle?.isolationMeta?.fsWritePaths || [];
-    for (const dir of [spoofDefaultDir, spoofUpdateDir, spoofHostCtrlDir]) {
+    for (const dir of [spoofDefaultDir, spoofUpdateDir, spoofHostCtrlDir, spoofRendererDir]) {
       assert.equal(spoofWritePaths.includes(safeRealpath(dir)), false);
       const writeCall = await daemonA.bus.callService('write-spoof-probe', 'tryWrite', [path.join(dir, 'evil.txt')]);
       assert.equal(writeCall.ok, true);
@@ -1016,6 +1052,35 @@ exports.activate = async (host) => {
       assert.equal(writeCall.value.code, 'ERR_ACCESS_DENIED');
       assert.equal(fs.existsSync(path.join(dir, 'evil.txt')), false);
     }
+
+    // Dedicated write-grant route requires explicit confirm=true and rejects dangerous persistence/config/state paths
+    const unconfirmedRes = await postHostBridge(daemonA, '/host/plugins/fs-write-grants', {
+      pluginId: 'third.write-spoof',
+      action: 'set',
+      paths: [spoofRendererDir],
+      confirm: false
+    });
+    assert.equal(unconfirmedRes.body?.ok, false);
+    assert.equal(unconfirmedRes.body?.error, 'CONFIRMATION_REQUIRED');
+
+    const dangerousCandidates = [
+      path.join(tmp, 'Library', 'LaunchAgents'),
+      path.join(tmp, '.config'),
+      path.join(tmp, '.agy-daddy'),
+      stateA,
+      ...(process.platform === 'win32' ? [] : ['/usr/local/bin'])
+    ];
+    for (const badPath of dangerousCandidates) {
+      const badRes = await postHostBridge(daemonA, '/host/plugins/fs-write-grants', {
+        pluginId: 'third.write-spoof',
+        action: 'set',
+        paths: [badPath],
+        confirm: true
+      });
+      assert.equal(badRes.body?.ok, false, `Expected forbidden write path rejection for ${badPath}`);
+      assert.equal(badRes.body?.error, 'FORBIDDEN_WRITE_PATH');
+    }
+    assert.equal(fs.existsSync(daemonA.getHostFsWriteGrantsPath()), false);
   } finally {
     await daemonA.stop().catch(() => {});
   }
@@ -1081,14 +1146,36 @@ exports.activate = async (host) => {
     );
     assert.equal(fs.readdirSync(exportSecond).filter((f) => f.endsWith('.md')).length, 0);
 
-    // Trusted host bridge route updates grant + reloads running worker
-    const updateRes = await daemonB.bridge.invokeHostRoute('/host/settings', {
+    // Updating settings via /host/settings alone must NOT grant exportSecond write permission
+    const settingsOnlyRes = await postHostBridge(daemonB, '/host/settings', {
       pluginId: 'agy-daddy.chat-nav',
       action: 'update',
       values: { exportSaveDir: exportSecond }
     });
-    assert.equal(updateRes.ok, true);
-    assert.equal(updateRes.workerReloaded, true);
+    assert.equal(settingsOnlyRes.status, 200);
+    assert.equal(settingsOnlyRes.body?.ok, true);
+    assert.equal(fs.existsSync(daemonB.getHostFsWriteGrantsPath()), false);
+    await assert.rejects(
+      () => daemonB.bus.callService('chat-nav-node', 'exportConversation', [{
+        title: 'Regression 10 Second Still Denied After Settings Only',
+        format: 'md',
+        saveBehavior: 'direct',
+        domMessages: [{ role: 'user', content: 'still denied without host grant' }],
+        outputDir: exportSecond
+      }]),
+      /Access to this API has been restricted|Use --allow-fs-write|ERR_ACCESS_DENIED/i
+    );
+
+    // Explicit confirmed host write-grant route updates host-owned grants & reloads running worker
+    const grantRes = await postHostBridge(daemonB, '/host/plugins/fs-write-grants', {
+      pluginId: 'agy-daddy.chat-nav',
+      action: 'set',
+      paths: [exportSecond],
+      confirm: true
+    });
+    assert.equal(grantRes.status, 200);
+    assert.equal(grantRes.body?.ok, true);
+    assert.equal(grantRes.body?.reloaded, true);
 
     const realFirst = safeRealpath(exportFirst);
     const realSecond = safeRealpath(exportSecond);

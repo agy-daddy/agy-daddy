@@ -396,6 +396,46 @@ function resolvePluginSettingsWithDefaults(schema, rawValues = {}) {
   return fallback;
 }
 
+const RESTRICTED_EXTERNAL_WRITE_PATTERNS = Object.freeze([
+  /(?:^|\/)Library\/Launch(?:Agents|Daemons)(?:$|\/)/i,
+  /(?:^|\/)\.config(?:$|\/)/i,
+  /(?:^|\/)\.agy-daddy(?:$|\/)/i,
+  /^\/(?:usr\/local\/(?:bin|sbin)|opt\/homebrew\/(?:bin|sbin)|usr\/bin|bin|sbin|usr\/sbin)(?:$|\/)/i
+]);
+
+function normalizeForwardPath(p) {
+  return String(p || '').replace(/\\/g, '/').replace(/\/+$/, '') || '/';
+}
+
+function isPathInsideBase(candidatePath, basePath) {
+  const isWin = process.platform === 'win32';
+  const normCand = normalizeForwardPath(candidatePath);
+  const normBase = normalizeForwardPath(basePath);
+  const cmpCand = isWin ? normCand.toLowerCase() : normCand;
+  const cmpBase = isWin ? normBase.toLowerCase() : normBase;
+  if (cmpBase === '/') return true;
+  return cmpCand === cmpBase || cmpCand.startsWith(`${cmpBase}/`);
+}
+
+function isExternalWriteGrantPathSafe(rawPath, homeDir, stateDir) {
+  const check = isPathSafeForPermission(rawPath, homeDir);
+  if (!check.ok) return { ok: false, reason: 'FORBIDDEN_FS_PATH' };
+
+  const candidates = [check.resolved, check.real].filter(Boolean);
+  for (const cand of candidates) {
+    const norm = normalizeForwardPath(cand);
+    if (RESTRICTED_EXTERNAL_WRITE_PATTERNS.some((re) => re.test(norm))) {
+      return { ok: false, reason: 'RESTRICTED_SYSTEM_OR_CONFIG_PATH' };
+    }
+    if (stateDir) {
+      if (isPathInsideBase(cand, path.resolve(stateDir)) || isPathInsideBase(cand, safeRealpath(stateDir))) {
+        return { ok: false, reason: 'HOST_STATE_DIR_FORBIDDEN' };
+      }
+    }
+  }
+  return { ok: true, resolved: check.resolved, real: check.real };
+}
+
 function isPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
@@ -916,7 +956,7 @@ class AgyDaddyDaemon extends EventEmitter {
     for (const rawPath of list) {
       const trimmed = typeof rawPath === 'string' ? rawPath.trim() : '';
       if (!trimmed) continue;
-      const check = isPathSafeForPermission(trimmed, homeDir);
+      const check = isExternalWriteGrantPathSafe(trimmed, homeDir, this.stateDir);
       if (!check.ok) continue;
       const normalized = check.resolved || check.real;
       if (!seen.has(normalized)) {
@@ -932,17 +972,29 @@ class AgyDaddyDaemon extends EventEmitter {
     const homeDir = this.options.homeDir || os.homedir();
     const inputList = Array.isArray(rawPaths) ? rawPaths : [];
     const nextList = [];
+    const rejected = [];
     const seen = new Set();
     for (const rawPath of inputList) {
       const trimmed = typeof rawPath === 'string' ? rawPath.trim() : '';
       if (!trimmed) continue;
-      const check = isPathSafeForPermission(trimmed, homeDir);
-      if (!check.ok) continue;
+      const check = isExternalWriteGrantPathSafe(trimmed, homeDir, this.stateDir);
+      if (!check.ok) {
+        rejected.push({ path: trimmed, reason: check.reason || 'FORBIDDEN_WRITE_PATH' });
+        continue;
+      }
       const normalized = check.resolved || check.real;
       if (!seen.has(normalized)) {
         seen.add(normalized);
         nextList.push(normalized);
       }
+    }
+
+    if (opts.strict === true && rejected.length > 0) {
+      return {
+        ok: false,
+        error: 'FORBIDDEN_WRITE_PATH',
+        rejected
+      };
     }
 
     const grantsFile = this.getHostFsWriteGrantsPath();
@@ -1005,20 +1057,12 @@ class AgyDaddyDaemon extends EventEmitter {
     if (!wr.ok) {
       return { ok: false, errors: [wr.error || 'Failed to write plugin settings'] };
     }
-    let grantResult = null;
-    if (opts.trustedHost === true && Object.prototype.hasOwnProperty.call(rawPatch, 'exportSaveDir')) {
-      const nextDir = typeof nextValues?.exportSaveDir === 'string' ? nextValues.exportSaveDir.trim() : '';
-      grantResult = await this.setPluginApprovedWritePaths(safeId, nextDir ? [nextDir] : [], {
-        reloadIfActive: true
-      });
-    }
     const notifyRes = await this.notifyPluginSettingsChange(safeId, nextValues, changedKeys, { ...opts, schema });
     return {
       ok: true,
       values: nextValues,
       changedKeys,
-      rendererNotified: Number(notifyRes?.rendererNotified) || 0,
-      ...(grantResult ? { fsWriteGrants: grantResult.paths, workerReloaded: grantResult.reloaded } : {})
+      rendererNotified: Number(notifyRes?.rendererNotified) || 0
     };
   }
 
@@ -2942,15 +2986,14 @@ class AgyDaddyDaemon extends EventEmitter {
       }
       return { ok: true, values: this.getHostSettings() };
     });
-    this.bridge.registerHostRoute('/host/settings', async (body, meta) => {
+    this.bridge.registerHostRoute('/host/settings', async (body) => {
       const pluginId = String(body?.pluginId || '').trim();
       if (!pluginId) throw new Error('pluginId is required');
       const action = String(body?.action || 'get').toLowerCase();
       const schema = this.loadPluginSettingsSchema(pluginId);
       if (action === 'update' || action === 'save') {
         const res = await this.updatePluginSettings(pluginId, body?.values || body?.patch || {}, {
-          schema,
-          trustedHost: meta?.via !== 'host.control'
+          schema
         });
         if (!res?.ok) return res;
         const redacted = redactWriteOnlySettings(schema, res.values);
@@ -2968,6 +3011,40 @@ class AgyDaddyDaemon extends EventEmitter {
         values: redacted.values,
         ...(hasSecretState ? { secretState: redacted.secretState } : {}),
         schema
+      };
+    });
+    this.bridge.registerHostRoute('/host/plugins/fs-write-grants', async (body, meta) => {
+      if (meta?.via === 'host.control') {
+        const err = new Error('PERMISSION_DENIED: host.control cannot modify fs write grants');
+        err.code = 'PERMISSION_DENIED';
+        err.statusCode = 403;
+        throw err;
+      }
+      const pluginId = String(body?.pluginId || '').trim();
+      if (!pluginId) throw new Error('pluginId is required');
+      const action = String(body?.action || 'get').toLowerCase();
+      if (action === 'set' || action === 'update') {
+        if (body?.confirm !== true) {
+          return { ok: false, error: 'CONFIRMATION_REQUIRED' };
+        }
+        const paths = Array.isArray(body?.paths) ? body.paths : [];
+        const res = await this.setPluginApprovedWritePaths(pluginId, paths, {
+          reloadIfActive: true,
+          strict: true
+        });
+        if (!res.ok) return res;
+        return {
+          ok: true,
+          pluginId,
+          changed: res.changed,
+          paths: res.paths,
+          reloaded: res.reloaded
+        };
+      }
+      return {
+        ok: true,
+        pluginId,
+        paths: this.getPluginApprovedWritePaths(pluginId)
       };
     });
     this.bridge.registerHostRoute('/host/commands/run', async (body) => {

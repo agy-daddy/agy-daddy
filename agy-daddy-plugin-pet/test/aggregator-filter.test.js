@@ -5,7 +5,9 @@ const assert = require('node:assert/strict');
 const {
   isSessionWatched,
   classifyStepAttention,
-  resolveSessionOrgInfo
+  resolveSessionOrgInfo,
+  buildModelDisplayNameMap,
+  resolveModelDisplayName
 } = require('../src/session-watch-aggregator');
 const { mapTpsToMotion, createSpeedSmoother } = require('../src/shared/pet-rig-evaluator');
 
@@ -146,4 +148,71 @@ test('TPS 速率映射曲线与 EMA 平滑器符合 6 档状态规范', () => {
   assert.equal(smoother.push(1.0), 1.0);
   const next = smoother.push(3.0);
   assert.ok(next > 1.5 && next < 2.0);
+});
+
+test('buildModelDisplayNameMap 与 resolveModelDisplayName 将规划模型和原始 model id 映射为对外显示名称', () => {
+  const catalogMap = buildModelDisplayNameMap(
+    {
+      userStatus: {
+        cascadeModelConfigData: {
+          clientModelConfigs: [
+            {
+              label: 'Orchestrator (Neon)',
+              modelOrAlias: { model: 'MODEL_PLACEHOLDER_M537' },
+              modelId: 'gemini-pro-orchestrator-neon'
+            },
+            {
+              label: 'Orchestrator (Carbon)',
+              modelOrAlias: { model: 'MODEL_PLACEHOLDER_M667' },
+              modelId: 'gemini-pro-orchestrator'
+            },
+            {
+              label: 'Gemini 4 Neon (High)',
+              modelOrAlias: { model: 'MODEL_PLACEHOLDER_M532' },
+              modelId: 'gemini-4-neon-high'
+            }
+          ],
+          groupedModels: {
+            'claude-opus-5-5': {
+              displayName: 'Claude Opus 5.5',
+              supportedThinkingLevels: [
+                { thinkingSuffix: 'high', thinkingDisplayName: 'High' }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      response: {
+        models: {
+          'gemini-4-hydrogen-high': {
+            model: 'MODEL_PLACEHOLDER_M666',
+            displayName: 'Gemini 4 Hydrogen (High)'
+          },
+          'fake-raw-only': {
+            model: 'MODEL_PLACEHOLDER_M991',
+            displayName: 'MODEL_PLACEHOLDER_M991'
+          }
+        }
+      }
+    }
+  );
+
+  // 1. 规划模型原始 ID / 占位枚举 -> 对外显示名称
+  assert.equal(resolveModelDisplayName('MODEL_PLACEHOLDER_M537', null, catalogMap), 'Orchestrator (Neon)');
+  assert.equal(resolveModelDisplayName('gemini-pro-orchestrator-neon', null, catalogMap), 'Orchestrator (Neon)');
+  assert.equal(resolveModelDisplayName('MODEL_PLACEHOLDER_M667', null, catalogMap), 'Orchestrator (Carbon)');
+  assert.equal(resolveModelDisplayName('gemini-pro-orchestrator', null, catalogMap), 'Orchestrator (Carbon)');
+  assert.equal(resolveModelDisplayName('orchestrator:claude-opus-5-5', null, null), 'Orchestrator (Claude Opus 5.5)');
+
+  // 2. 常规模型原始 ID 与 groupedModels 变体 -> 对外显示名称
+  assert.equal(resolveModelDisplayName('MODEL_PLACEHOLDER_M532', null, catalogMap), 'Gemini 4 Neon (High)');
+  assert.equal(resolveModelDisplayName('claude-opus-5-5-high', null, catalogMap), 'Claude Opus 5.5 (High)');
+  assert.equal(resolveModelDisplayName('MODEL_PLACEHOLDER_M666', null, catalogMap), 'Gemini 4 Hydrogen (High)');
+
+  // 3. 目录未命中时走内置人性化回退；未知枚举不泄露内部 ID
+  assert.equal(resolveModelDisplayName('gemini-4-neon-high', null, null), 'Gemini 4 Neon (High)');
+  assert.equal(resolveModelDisplayName('MODEL_PLACEHOLDER_M991', null, catalogMap), null);
+  assert.equal(resolveModelDisplayName('MODEL_PLACEHOLDER_M999', null, catalogMap), null);
 });

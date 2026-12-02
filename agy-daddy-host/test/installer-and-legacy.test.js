@@ -250,6 +250,96 @@ test('安装器：Monorepo subpath 安装、升级、回滚与路径穿越拦截
   }
 });
 
+test('Regression #106: 安装器所有 git 路径在 core.autocrlf=true 下保持 LF，manifestSha512 逐字节匹配', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-inst-eol-'));
+  const originDir = path.join(tmp, 'origin');
+  const globalGitConfig = path.join(tmp, 'global.gitconfig');
+  fs.writeFileSync(globalGitConfig, '[core]\n\tautocrlf = true\n');
+  const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: globalGitConfig, GIT_CONFIG_NOSYSTEM: '1' };
+  const realGit = (args, cwd) => execFileSync('git', args, {
+    cwd,
+    env: { ...gitEnv, GIT_TERMINAL_PROMPT: '0' },
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe']
+  }).trim();
+
+  const manifestObj = {
+    schemaVersion: 1,
+    id: 'third.eoldemo',
+    publisher: 'third',
+    version: '1.0.0',
+    displayName: 'EOL Demo',
+    engines: { agyDaddy: '^1.0.0' },
+    main: './index.js',
+    permissions: ['bridge:route']
+  };
+  const manifestLf = Buffer.from(`${JSON.stringify(manifestObj, null, 2)}\n`, 'utf8');
+  const manifestSha512 = 'sha512-' + crypto.createHash('sha512').update(manifestLf).digest('base64');
+
+  const assertLfInstall = (res, label) => {
+    const raw = fs.readFileSync(path.join(res.plugin.installPath, 'agy-plugin.json'));
+    assert.equal(raw.includes('\r\n'), false, `${label}: agy-plugin.json must not contain CRLF`);
+    assert.equal(
+      'sha512-' + crypto.createHash('sha512').update(raw).digest('base64'),
+      manifestSha512,
+      `${label}: manifestSha512 must match installed bytes exactly`
+    );
+    const js = fs.readFileSync(path.join(res.plugin.installPath, 'index.js'), 'utf8');
+    assert.equal(js.includes('\r\n'), false, `${label}: index.js must not contain CRLF`);
+  };
+
+  try {
+    fs.mkdirSync(originDir, { recursive: true });
+    execFileSync('git', ['-c', 'core.autocrlf=false', 'init', '-b', 'main'], { cwd: originDir });
+    execFileSync('git', ['config', 'core.autocrlf', 'false'], { cwd: originDir });
+    execFileSync('git', ['config', 'user.email', 'test@agy-daddy.local'], { cwd: originDir });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: originDir });
+    fs.writeFileSync(path.join(originDir, 'agy-plugin.json'), manifestLf);
+    fs.writeFileSync(path.join(originDir, 'index.js'), 'module.exports = {\n  activate() {}\n};\n');
+    execFileSync('git', ['add', '.'], { cwd: originDir });
+    execFileSync('git', ['commit', '-m', 'v1.0.0'], { cwd: originDir });
+    const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: originDir, encoding: 'utf8' }).trim();
+    const originUrl = `file://${originDir}`;
+    const baseOpts = (name) => ({
+      stateDir: path.join(tmp, name, 'state'),
+      pluginsDir: path.join(tmp, name, 'plugins'),
+      trustLevel: 'T2',
+      grantedPermissions: ['bridge:route'],
+      gitEnv
+    });
+
+    // 1. clone --branch
+    const viaClone = await installPlugin(`git:${originUrl}#main`, baseOpts('clone'));
+    assertLfInstall(viaClone, 'clone');
+
+    // 2. SHA ref: clone fails -> init / remote add / fetch / checkout FETCH_HEAD
+    const calls = [];
+    const viaSha = await installPlugin(`git:${originUrl}#${sha}`, {
+      ...baseOpts('sha'),
+      gitRunner: (args, cwd) => {
+        calls.push(args);
+        if (args.includes('clone')) throw new Error('simulated clone failure');
+        return realGit(args, cwd);
+      }
+    });
+    assert.ok(calls.some((a) => a.includes('init')), 'SHA fallback must go through git init');
+    assert.equal(viaSha.plugin.commitSha, sha);
+    assertLfInstall(viaSha, 'sha-fallback');
+
+    // 3. registry entry with missing branch -> clone without --branch
+    const viaRegistry = await installPlugin('third.eoldemo', {
+      ...baseOpts('registry'),
+      registry: {
+        organization: 'agy-daddy',
+        plugins: [{ id: 'third.eoldemo', repo: originUrl, ref: 'no-such-branch', trustLevel: 'T2' }]
+      }
+    });
+    assertLfInstall(viaRegistry, 'registry-fallback');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('已彻底移除 legacy-suite 注册表项，且 doctor 返回 15 锚点并导出完整脱敏诊断包', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-doctor-clean-'));
   try {

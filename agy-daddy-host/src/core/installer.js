@@ -269,6 +269,8 @@ function moveDirSync(src, dst) {
   }
 }
 
+const NO_EOL_CONVERSION_CLONE_ARGS = ['-c', 'core.autocrlf=false', '-c', 'core.eol=lf'];
+
 function defaultGitRunner(args, cwd, env) {
   const baseEnv = env || process.env;
   return execFileSync('git', args, {
@@ -423,7 +425,7 @@ async function installPlugin(spec, options = {}) {
       const doClone = (targetUrl) => {
         const cloneArgs = ['clone', '--depth', '1'];
         if (effectiveRef && !isShaRef) cloneArgs.push('--branch', effectiveRef);
-        cloneArgs.push('--', targetUrl, stagingDir);
+        cloneArgs.push(...NO_EOL_CONVERSION_CLONE_ARGS, '--', targetUrl, stagingDir);
         try {
           gitRun(cloneArgs, undefined, options.gitEnv);
         } catch (cloneErr) {
@@ -431,12 +433,14 @@ async function installPlugin(spec, options = {}) {
             try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch {}
             fs.mkdirSync(stagingDir, { recursive: true });
             gitRun(['init'], stagingDir, options.gitEnv);
+            gitRun(['config', 'core.autocrlf', 'false'], stagingDir, options.gitEnv);
+            gitRun(['config', 'core.eol', 'lf'], stagingDir, options.gitEnv);
             gitRun(['remote', 'add', 'origin', '--', targetUrl], stagingDir, options.gitEnv);
             gitRun(['fetch', '--depth', '1', 'origin', '--', effectiveRef], stagingDir, options.gitEnv);
             gitRun(['checkout', 'FETCH_HEAD'], stagingDir, options.gitEnv);
           } else if (effectiveRef && parsed.registryEntry) {
             try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch {}
-            gitRun(['clone', '--depth', '1', '--', targetUrl, stagingDir], undefined, options.gitEnv);
+            gitRun(['clone', '--depth', '1', ...NO_EOL_CONVERSION_CLONE_ARGS, '--', targetUrl, stagingDir], undefined, options.gitEnv);
           } else {
             throw cloneErr;
           }

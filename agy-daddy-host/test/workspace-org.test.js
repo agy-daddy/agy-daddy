@@ -24,6 +24,7 @@ const {
   resolveAndValidateSessionTarget,
   createWorkspaceOrgRuntime
 } = require('../src/core/workspace-org');
+const { buildOrgBusSummary } = require('../src/core/workspace-org/session-org-core');
 
 function cleanupDir(dir) {
   fs.rmSync(dir, { recursive: true, force: true });
@@ -686,6 +687,95 @@ test('includeCliSessions=false hides CLI sessions/projects by default, includeCl
     assert.equal(cliDbSes.title, 'Run CLI unit tests on my-repo');
     assert.equal(onRes.projects.find((p) => p.name === 'my-repo')?.sessionCount, 3);
     assert.ok(onRes.projects.find((p) => p.name === 'cli-only-proj'), 'CLI-only project appears when includeCliSessions=true');
+  } finally {
+    cleanupDir(tmp);
+  }
+});
+
+test('cliTrustedProjects metadata is isolated from shared org.projects, migrates legacy entries, and re-validates trust on load', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ws-cli-trust-'));
+  try {
+    const orgPath = path.join(tmp, 'session-org.json');
+    const cliRepo = path.join(tmp, 'cli-repo');
+    const manualRepo = path.join(tmp, 'manual-repo');
+    const legacyCliRepo = path.join(tmp, 'legacy-cli-repo');
+    fs.mkdirSync(cliRepo, { recursive: true });
+    fs.mkdirSync(manualRepo, { recursive: true });
+    fs.mkdirSync(legacyCliRepo, { recursive: true });
+
+    const realCli = canonicalizePath(cliRepo);
+    const realManual = canonicalizePath(manualRepo);
+    const realLegacyCli = canonicalizePath(legacyCliRepo);
+
+    // Seed legacy org JSON where a cli-trusted project was written into shared projects[]
+    fs.writeFileSync(orgPath, JSON.stringify({
+      version: 2,
+      revision: 1,
+      projects: [
+        { id: 'ws:legacy-cli:1111', name: 'legacy-cli-repo', rootPath: realLegacyCli, source: 'cli-trusted' }
+      ]
+    }), 'utf8');
+
+    const core = createSessionOrgCore({ orgPath, dbPath: null });
+    const migrated = core.loadPersistedOrg();
+    assert.equal(migrated.projects.length, 0, 'Legacy cli-trusted entry must be migrated out of shared org.projects');
+    assert.equal(migrated.cliTrustedProjects.length, 1);
+    assert.equal(migrated.cliTrustedProjects[0].rootPath, realLegacyCli);
+
+    assert.equal(core.mutateProject({ action: 'create', rootPath: realManual, name: 'Manual Repo' }).ok, true);
+    const grpRes = core.mutateGroup({ action: 'upsert', name: 'CLI Group' });
+    assert.equal(grpRes.ok, true);
+
+    assert.equal(core.togglePin({
+      type: 'project',
+      id: 'ws:cli-repo:2222',
+      rootPath: realCli,
+      projectName: 'cli-repo',
+      source: 'cli-trusted',
+      pinned: true
+    }).ok, true);
+    assert.equal(core.mutateGroup({
+      action: 'assign',
+      groupId: grpRes.group.id,
+      projectId: 'ws:cli-repo:2222',
+      rootPath: realCli,
+      source: 'cli-trusted'
+    }).ok, true);
+
+    const afterPin = core.loadPersistedOrg();
+    assert.equal(afterPin.projects.some((p) => p.rootPath === realCli), false, 'CLI project must never enter shared org.projects');
+    assert.equal(afterPin.projects.some((p) => p.rootPath === realManual), true);
+    assert.equal(afterPin.cliTrustedProjects.some((p) => p.rootPath === realCli), true);
+    assert.equal(buildOrgBusSummary(afterPin).projects.some((p) => p.rootPath === realCli), false);
+
+    // Trust active -> visible with pinned & groupId preserved
+    const trustedRes = core.enrichSessionsAndOrg({
+      rpcSessions: [],
+      allowedRoots: [realManual],
+      includeCliTrustedProjects: true,
+      cliTrustedRoots: [realCli]
+    });
+    const cliEntry = trustedRes.projects.find((p) => p.rootPath === realCli);
+    assert.ok(cliEntry);
+    assert.equal(cliEntry.pinned, true);
+    assert.equal(cliEntry.groupId, grpRes.group.id);
+
+    // Trust revoked (cliTrustedRoots: []) even while includeCliTrustedProjects: true -> hidden, manual stays
+    const revokedRes = core.enrichSessionsAndOrg({
+      rpcSessions: [],
+      allowedRoots: [realManual],
+      includeCliTrustedProjects: true,
+      cliTrustedRoots: []
+    });
+    assert.equal(revokedRes.projects.some((p) => p.rootPath === realCli), false);
+    assert.equal(revokedRes.projects.some((p) => p.rootPath === realManual), true);
+
+    // Manual creation on previously cli-trusted path promotes it into shared org.projects as 'local'
+    const promoteRes = core.mutateProject({ action: 'create', rootPath: realCli, name: 'Promoted Manual' });
+    assert.equal(promoteRes.ok, true);
+    const afterPromote = core.loadPersistedOrg();
+    assert.equal(afterPromote.projects.some((p) => p.rootPath === realCli && p.source === 'local'), true);
+    assert.equal(afterPromote.cliTrustedProjects.some((p) => p.rootPath === realCli), false);
   } finally {
     cleanupDir(tmp);
   }

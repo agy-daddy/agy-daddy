@@ -6287,6 +6287,69 @@ test('includeCliTrustedProjects regressions: out-of-order bootstrap rejection, p
     await harness.updatePluginSettings('agy-daddy.sidebar', { includeCliTrustedProjects: true });
     await waitFor(() => sr.querySelector(`[data-node-type="project"][data-project-id="${cliProjId}"][data-pinned="true"]`));
 
+    // 2b. Shared authorization root isolation: pinned CLI-only project must NOT enter org.projects (Remote / Web auth roots)
+    const { createSessionOrgCore } = require('../../agy-daddy-host/src/core/workspace-org');
+    const sessionOrgCoreCheck = createSessionOrgCore({
+      orgPath: process.env.AGY_DADDY_SESSION_ORG_PATH,
+      dbPath: null
+    });
+    const persistedCheck = sessionOrgCoreCheck.loadPersistedOrg();
+    assert.equal(
+      persistedCheck.projects.some((p) => p.rootPath === cliOnlyReal),
+      false,
+      'Pinned CLI project must stay out of shared org.projects (Remote allowedRoots source)'
+    );
+    assert.equal(
+      persistedCheck.projects.some((p) => p.rootPath === manualReal),
+      true,
+      'Manual project must stay in shared org.projects'
+    );
+    const { createWorkspaceMetaStore } = require('../../agy-daddy-plugin-web/src/workspace-meta-store');
+    const webMetaStore = createWorkspaceMetaStore({
+      sessionOrgBridge: sessionOrgCoreCheck,
+      conversationDbPath: null,
+      stateVscdbPath: null
+    });
+    const webRoots = webMetaStore.getProjectRootPaths();
+    assert.equal(webRoots.includes(manualReal), true, 'Web authorized project roots must include manual project');
+    assert.equal(webRoots.includes(cliOnlyReal), false, 'Web authorized project roots must exclude pinned CLI-trusted project');
+
+    // 2c. Trust revocation / corrupt JSON / missing CLI settings while toggle stays ON -> pinned CLI-only project must disappear
+    fs.writeFileSync(cliSettingsFile, JSON.stringify({ trustedWorkspaces: [cliParentReal] }), 'utf8');
+    const bootRevoked = await callBridge('/bootstrap', { includeCliTrustedProjects: true });
+    assert.equal(bootRevoked.ok, true);
+    assert.equal(
+      bootRevoked.projects.some((p) => p.id === cliProjId || p.rootPath === cliOnlyReal),
+      false,
+      'Revoked CLI project must not appear even if previously pinned and toggle is ON'
+    );
+
+    fs.writeFileSync(cliSettingsFile, '{corrupt json', 'utf8');
+    const bootCorruptWhileOn = await callBridge('/bootstrap', { includeCliTrustedProjects: true });
+    assert.equal(bootCorruptWhileOn.ok, true);
+    assert.equal(
+      bootCorruptWhileOn.projects.some((p) => p.id === cliProjId || p.rootPath === cliOnlyReal),
+      false,
+      'Pinned CLI project must not appear when CLI settings JSON is corrupt'
+    );
+
+    fs.rmSync(cliSettingsFile, { force: true });
+    const bootMissingWhileOn = await callBridge('/bootstrap', { includeCliTrustedProjects: true });
+    assert.equal(bootMissingWhileOn.ok, true);
+    assert.equal(
+      bootMissingWhileOn.projects.some((p) => p.id === cliProjId || p.rootPath === cliOnlyReal),
+      false,
+      'Pinned CLI project must not appear when CLI settings file is missing'
+    );
+
+    // Re-trust later -> reappears with pinned: true metadata preserved
+    fs.writeFileSync(cliSettingsFile, JSON.stringify({ trustedWorkspaces: [cliOnlyReal, cliParentReal] }), 'utf8');
+    const bootReTrusted = await callBridge('/bootstrap', { includeCliTrustedProjects: true });
+    assert.equal(bootReTrusted.ok, true);
+    const reTrustedProj = bootReTrusted.projects.find((p) => p.id === cliProjId || p.rootPath === cliOnlyReal);
+    assert.ok(reTrustedProj, 'Re-trusted CLI project must reappear');
+    assert.equal(reTrustedProj.pinned, true, 'Pinned metadata must be preserved across trust revocation/restoration');
+
     // 3. Worktree write authorization isolation: CLI trusted roots must NOT authorize git worktree add/remove
     const wtAddDenied = await callBridge('/worktree/mutate', {
       root: mainRepo,

@@ -142,9 +142,12 @@ test('readCliTrustedProjects deduplicates symlinks, trailing slashes, and case v
 test('readCliTrustedProjects silently skips missing config, invalid JSON, and unreadable directories', () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cli-trusted-err-'));
   const lockedDir = path.join(tempRoot, 'locked-dir');
+  const noSearchDir = path.join(tempRoot, 'no-search-dir');
   const openDir = path.join(tempRoot, 'open-dir');
   try {
     fs.mkdirSync(lockedDir, { recursive: true });
+    fs.mkdirSync(noSearchDir, { recursive: true });
+    fs.writeFileSync(path.join(noSearchDir, 'project.txt'), 'ok', 'utf8');
     fs.mkdirSync(openDir, { recursive: true });
 
     // Missing config file
@@ -167,13 +170,14 @@ test('readCliTrustedProjects silently skips missing config, invalid JSON, and un
       []
     );
 
-    // Unreadable directory (skip chmod test if running as root)
+    // Unreadable / non-searchable directories (skip chmod test if running as root)
     const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
     if (!isRoot && process.platform !== 'win32') {
       fs.chmodSync(lockedDir, 0o000);
+      fs.chmodSync(noSearchDir, 0o444);
       const settingsFile = path.join(tempRoot, 'perm-settings.json');
       fs.writeFileSync(settingsFile, JSON.stringify({
-        trustedWorkspaces: [lockedDir, openDir]
+        trustedWorkspaces: [lockedDir, noSearchDir, openDir]
       }), 'utf8');
       const result = readCliTrustedProjects({
         workspaceOrg,
@@ -246,6 +250,9 @@ test('readCliTrustedProjects silently skips missing config, invalid JSON, and un
   } finally {
     try {
       fs.chmodSync(lockedDir, 0o755);
+    } catch {}
+    try {
+      fs.chmodSync(noSearchDir, 0o755);
     } catch {}
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }

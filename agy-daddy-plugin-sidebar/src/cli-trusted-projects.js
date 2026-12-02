@@ -64,6 +64,9 @@ function isAccessibleDirectory(targetPath, fsImpl = fs) {
     if (!stat || typeof stat.isDirectory !== 'function' || !stat.isDirectory()) {
       return false;
     }
+    if (process.platform !== 'win32' && typeof fsImpl.accessSync === 'function') {
+      fsImpl.accessSync(targetPath, fs.constants.R_OK | fs.constants.X_OK);
+    }
     if (typeof fsImpl.opendirSync === 'function') {
       const dir = fsImpl.opendirSync(targetPath);
       try {

@@ -4,6 +4,16 @@ const path = require('node:path');
 const { getBuiltinThemes, getBuiltinThemeById } = require('./shared/themes');
 const { mapTpsToMotion, createSpeedSmoother } = require('./shared/pet-rig-evaluator');
 const {
+  isSessionLifecycleExcluded,
+  normalizeModelName,
+  isShadowOrImageModel,
+  looksLikeRawModelId,
+  lookupModelDisplayName,
+  buildModelDisplayNameMap,
+  resolveModelDisplayName,
+  extractModelFromSteps,
+  extractModelFromSummary,
+  formatTpsValue,
   isSessionWatched,
   resolveSessionOrgInfo,
   classifyStepAttention,
@@ -24,6 +34,8 @@ const POLL_TAIL_ACTIVE_INTERVAL_MS = 500;
 const POLL_TAIL_IDLE_INTERVAL_MS = 2000;
 const MAX_TAIL_STEPS = 4;
 const STEP_CACHE_MAX_SESSIONS = 64;
+const MODEL_CATALOG_TTL_MS = 10 * 60 * 1000;
+const MODEL_CATALOG_MISS_RETRY_MS = 30 * 1000;
 
 function getCustomThemesDir(host) {
   if (host.storage?.dir) {
@@ -144,6 +156,55 @@ async function activate(host, options = {}) {
   let pollTrajectoriesInFlight = false;
   let pollTailStepsInFlight = false;
   let syncOutputsCount = 0;
+  let modelDisplayNameMap = new Map();
+  let modelCatalogFetchedAt = 0;
+  let modelCatalogInFlight = false;
+  let lastCatalogMissRefreshAt = 0;
+
+  async function refreshModelCatalog(force = false) {
+    if (disposed || modelCatalogInFlight) return;
+    const now = Date.now();
+    if (!force && modelCatalogFetchedAt > 0 && now - modelCatalogFetchedAt < MODEL_CATALOG_TTL_MS) {
+      return;
+    }
+    modelCatalogInFlight = true;
+    try {
+      const [userStatusRes, availRes] = await Promise.all([
+        host.rpc.call('GetUserStatus', {}).catch(() => null),
+        host.rpc.call('GetAvailableModels', { forceRefresh: false }).catch(() => null)
+      ]);
+      if (disposed) return;
+      const nextMap = buildModelDisplayNameMap(userStatusRes, availRes);
+      modelCatalogFetchedAt = Date.now();
+      if (nextMap.size > 0) {
+        let changed = nextMap.size !== modelDisplayNameMap.size;
+        if (!changed) {
+          for (const [k, v] of nextMap) {
+            if (modelDisplayNameMap.get(k) !== v) {
+              changed = true;
+              break;
+            }
+          }
+        }
+        modelDisplayNameMap = nextMap;
+        if (changed) {
+          await syncOutputs(false);
+        }
+      }
+    } catch {} finally {
+      modelCatalogInFlight = false;
+    }
+  }
+
+  function maybeScheduleCatalogRefreshForMiss(rawCandidate) {
+    if (disposed || !rawCandidate) return;
+    if (!looksLikeRawModelId(rawCandidate)) return;
+    if (lookupModelDisplayName(rawCandidate, modelDisplayNameMap)) return;
+    const now = Date.now();
+    if (now - lastCatalogMissRefreshAt < MODEL_CATALOG_MISS_RETRY_MS) return;
+    lastCatalogMissRefreshAt = now;
+    void refreshModelCatalog(true);
+  }
 
   function getStepCacheEntry(cid) {
     const entry = stepCacheBySession.get(cid);
@@ -210,8 +271,12 @@ async function activate(host, options = {}) {
       }
     : { xRatio: 0.88, yRatio: 0.82 };
   let desktopBounds = savedPersisted.desktopBounds && typeof savedPersisted.desktopBounds === 'object'
-    ? savedPersisted.desktopBounds
-    : { width: 248, height: 232, anchor: 'bottom-right' };
+    ? {
+        ...savedPersisted.desktopBounds,
+        width: Math.max(248, Number(savedPersisted.desktopBounds.width) || 248),
+        height: Math.max(264, Number(savedPersisted.desktopBounds.height) || 264)
+      }
+    : { width: 248, height: 264, anchor: 'bottom-right' };
 
   function persistUiPrefs() {
     try {
@@ -328,7 +393,9 @@ async function activate(host, options = {}) {
       primarySessionId = liveContextState.cascadeId || focusSessionId;
     } else if (runningWatched.length > 0) {
       let best = runningWatched[0];
-      let bestTps = tpsEstimator.sessions.get(best.cascadeId)?.lastTps ?? null;
+      let bestTps = (liveValid && liveContextState.cascadeId === best.cascadeId && liveContextState.tps !== null)
+        ? liveContextState.tps
+        : (stepCacheBySession.get(best.cascadeId)?.liveTps ?? null);
       for (const s of runningWatched) {
         const candTps = (liveValid && liveContextState.cascadeId === s.cascadeId && liveContextState.tps !== null)
           ? liveContextState.tps
@@ -343,6 +410,117 @@ async function activate(host, options = {}) {
       primarySessionId = best.cascadeId;
       primarySessionTitle = best.sessionTitle;
     }
+
+    // Aggregate working session count & total tokens/s across all active non-excluded sessions
+    const workingSessionIds = new Set();
+    const runningNonExcludedIds = [];
+    for (const [cid, summary] of Object.entries(trajectorySummaries)) {
+      const wsUri = summary?.workspaces?.[0]?.workspaceFolderAbsoluteUri || summary?.workspaceUri || '';
+      const sessionObj = {
+        cascadeId: cid,
+        workspaceUri: wsUri,
+        isSubagent: Boolean(summary?.isSubagent)
+      };
+      if (isSessionLifecycleExcluded(sessionObj, sessionOrgState)) {
+        continue;
+      }
+      if (/RUNNING/i.test(String(summary?.status || ''))) {
+        workingSessionIds.add(cid);
+        runningNonExcludedIds.push(cid);
+      }
+    }
+    if (liveValid && liveContextState.busy) {
+      const liveCid = liveContextState.cascadeId ? String(liveContextState.cascadeId).trim() : '__live__';
+      const liveSummary = liveCid !== '__live__' ? trajectorySummaries[liveCid] : null;
+      const liveExcluded = liveCid !== '__live__' && isSessionLifecycleExcluded(
+        { cascadeId: liveCid, isSubagent: Boolean(liveSummary?.isSubagent) },
+        sessionOrgState
+      );
+      if (!liveExcluded) {
+        workingSessionIds.add(liveCid);
+      }
+    }
+
+    let rawTotalTps = 0;
+    for (const cid of workingSessionIds) {
+      const liveMatch = liveValid && (cid === '__live__' || liveContextState.cascadeId === cid);
+      const liveVal = liveMatch && liveContextState.tps !== null && liveContextState.tps !== undefined
+        ? Number(liveContextState.tps)
+        : NaN;
+      const cachedVal = cid !== '__live__'
+        ? Number(stepCacheBySession.get(cid)?.liveTps ?? NaN)
+        : NaN;
+      const tpsVal = Number.isFinite(liveVal) && liveVal > 0
+        ? liveVal
+        : (Number.isFinite(cachedVal) && cachedVal > 0 ? cachedVal : 0);
+      rawTotalTps += tpsVal;
+    }
+    const workingSessionCount = workingSessionIds.size;
+    const totalTps = workingSessionCount > 0 && rawTotalTps > 0 ? Number(rawTotalTps.toFixed(1)) : 0;
+
+    const snapCid = contextSnapshotState?.cascadeId ? String(contextSnapshotState.cascadeId).trim() : null;
+    const snapPrimary = normalizeModelName(contextSnapshotState?.model);
+    const snapRaw = normalizeModelName(contextSnapshotState?.modelRaw);
+    const snapResolved = resolveModelDisplayName(snapPrimary, snapRaw, modelDisplayNameMap);
+    const snapNonShadow = snapResolved && !isShadowOrImageModel(snapResolved) && !isShadowOrImageModel(snapRaw)
+      ? snapResolved
+      : null;
+
+    function resolveSessionModelCandidate(cid) {
+      if (!cid) return null;
+      if (snapCid && cid === snapCid && snapNonShadow) {
+        return snapNonShadow;
+      }
+      const cached = stepCacheBySession.get(cid);
+      const fromSteps = cached ? extractModelFromSteps(cached.steps) : null;
+      if (fromSteps) {
+        maybeScheduleCatalogRefreshForMiss(fromSteps);
+        const resolved = resolveModelDisplayName(fromSteps, null, modelDisplayNameMap);
+        if (resolved && !isShadowOrImageModel(resolved)) return resolved;
+      }
+      const fromSummary = extractModelFromSummary(trajectorySummaries[cid]);
+      if (fromSummary) {
+        maybeScheduleCatalogRefreshForMiss(fromSummary);
+        const resolved = resolveModelDisplayName(fromSummary, null, modelDisplayNameMap);
+        if (resolved && !isShadowOrImageModel(resolved)) return resolved;
+      }
+      return null;
+    }
+
+    function resolveCurrentModelName() {
+      if (liveValid) {
+        const liveModel = normalizeModelName(liveContextState?.model);
+        if (liveModel && !isShadowOrImageModel(liveModel)) {
+          maybeScheduleCatalogRefreshForMiss(liveModel);
+          const resolved = resolveModelDisplayName(liveModel, null, modelDisplayNameMap);
+          if (resolved && !isShadowOrImageModel(resolved)) return resolved;
+        }
+      }
+      if (snapPrimary || snapRaw) {
+        maybeScheduleCatalogRefreshForMiss(snapRaw || snapPrimary);
+      }
+      if (
+        snapNonShadow &&
+        (!focusSessionId || !snapCid || snapCid === focusSessionId || snapCid === primarySessionId)
+      ) {
+        return snapNonShadow;
+      }
+      const probeIds = [];
+      for (const cid of [primarySessionId, focusSessionId, ...runningNonExcludedIds]) {
+        if (cid && !probeIds.includes(cid)) probeIds.push(cid);
+      }
+      for (const cid of probeIds) {
+        const m = resolveSessionModelCandidate(cid);
+        if (m) return m;
+      }
+      if (snapNonShadow) return snapNonShadow;
+      if (snapCid) {
+        const m = resolveSessionModelCandidate(snapCid);
+        if (m) return m;
+      }
+      return null;
+    }
+    const modelName = resolveCurrentModelName();
 
     if (!primarySessionTitle && primarySessionId) {
       primarySessionTitle = trajectorySummaries[primarySessionId]?.annotations?.title
@@ -407,6 +585,11 @@ async function activate(host, options = {}) {
           primarySessionId,
           primarySessionTitle,
           watchedRunningCount: runningWatched.length
+        },
+        metrics: {
+          modelName,
+          workingSessionCount,
+          totalTps
         },
         attention: {
           pendingApprovals,
@@ -508,6 +691,11 @@ async function activate(host, options = {}) {
               dismissible: true
             }
           : null,
+        footer: {
+          primary: petState.metrics.modelName || '未知模型',
+          secondary: `工作中 ${petState.metrics.workingSessionCount} · ${formatTpsValue(petState.metrics.totalTps)} tok/s`,
+          tone: petState.metrics.workingSessionCount > 0 ? 'active' : 'neutral'
+        },
         contextMenu: [
           { id: 'open-settings', type: 'normal', label: '打开桌宠设置' },
           { id: 'hide-desktop', type: 'normal', label: '隐藏桌面置顶宠' }
@@ -637,17 +825,14 @@ async function activate(host, options = {}) {
     for (const [cid, summary] of Object.entries(trajectorySummaries)) {
       const isRunning = /RUNNING/i.test(String(summary?.status || ''));
       if (!isRunning) continue;
-      const watched = isSessionWatched(
-        {
-          cascadeId: cid,
-          workspaceUri: summary?.workspaces?.[0]?.workspaceFolderAbsoluteUri || summary?.workspaceUri || '',
-          isSubagent: Boolean(summary?.isSubagent)
-        },
-        settings,
-        sessionOrgState,
-        focusId
-      );
-      if (watched) return tailActiveIntervalMs;
+      const sessionObj = {
+        cascadeId: cid,
+        workspaceUri: summary?.workspaces?.[0]?.workspaceFolderAbsoluteUri || summary?.workspaceUri || '',
+        isSubagent: Boolean(summary?.isSubagent)
+      };
+      if (isSessionLifecycleExcluded(sessionObj, sessionOrgState)) continue;
+      const watched = isSessionWatched(sessionObj, settings, sessionOrgState, focusId);
+      if (watched || isRunning) return tailActiveIntervalMs;
     }
     return tailIdleIntervalMs;
   }
@@ -657,18 +842,15 @@ async function activate(host, options = {}) {
     if (!settings.enabled || (!settings.desktopVisible && !settings.webVisible)) return false;
     const focusId = getCurrentFocusSessionId();
     for (const [cid, summary] of Object.entries(trajectorySummaries)) {
-      const watched = isSessionWatched(
-        {
-          cascadeId: cid,
-          workspaceUri: summary?.workspaces?.[0]?.workspaceFolderAbsoluteUri || summary?.workspaceUri || '',
-          isSubagent: Boolean(summary?.isSubagent)
-        },
-        settings,
-        sessionOrgState,
-        focusId
-      );
-      if (!watched) continue;
+      const sessionObj = {
+        cascadeId: cid,
+        workspaceUri: summary?.workspaces?.[0]?.workspaceFolderAbsoluteUri || summary?.workspaceUri || '',
+        isSubagent: Boolean(summary?.isSubagent)
+      };
+      if (isSessionLifecycleExcluded(sessionObj, sessionOrgState)) continue;
+      const watched = isSessionWatched(sessionObj, settings, sessionOrgState, focusId);
       const isRunning = /RUNNING/i.test(String(summary?.status || ''));
+      if (!watched && !isRunning) continue;
       const totalSteps = Number(summary?.stepCount || 0);
       const cached = stepCacheBySession.get(cid);
       if (isRunning || !cached || cached.stepCount !== totalSteps) {
@@ -713,6 +895,7 @@ async function activate(host, options = {}) {
     const settings = normalizeSettings(host.settings?.get?.() || {});
     if (!settings.enabled || (!settings.desktopVisible && !settings.webVisible)) return;
     pollTrajectoriesInFlight = true;
+    void refreshModelCatalog(false);
     try {
       const resp = await host.rpc.call('GetAllCascadeTrajectories', {
         metadata: { ideName: 'antigravity', extensionName: 'antigravity' }
@@ -746,17 +929,14 @@ async function activate(host, options = {}) {
       for (const [cid, summary] of Object.entries(trajectorySummaries)) {
         if (disposed) break;
         const isRunning = /RUNNING/i.test(String(summary?.status || ''));
-        const watched = isSessionWatched(
-          {
-            cascadeId: cid,
-            workspaceUri: summary?.workspaces?.[0]?.workspaceFolderAbsoluteUri || summary?.workspaceUri || '',
-            isSubagent: Boolean(summary?.isSubagent)
-          },
-          settings,
-          sessionOrgState,
-          focusId
-        );
-        if (!watched) continue;
+        const sessionObj = {
+          cascadeId: cid,
+          workspaceUri: summary?.workspaces?.[0]?.workspaceFolderAbsoluteUri || summary?.workspaceUri || '',
+          isSubagent: Boolean(summary?.isSubagent)
+        };
+        if (isSessionLifecycleExcluded(sessionObj, sessionOrgState)) continue;
+        const watched = isSessionWatched(sessionObj, settings, sessionOrgState, focusId);
+        if (!watched && !isRunning) continue;
         if (isRunning) anyWatchedRunning = true;
 
         const totalSteps = Number(summary?.stepCount || 0);
@@ -772,7 +952,7 @@ async function activate(host, options = {}) {
           });
           if (disposed) break;
           const steps = Array.isArray(res?.steps) ? res.steps : [];
-          const tailText = steps.map((s) => s?.plannerResponse?.response || s?.plannerResponse?.thinking || '').join('\n');
+          const tailText = steps.map((s) => `${s?.plannerResponse?.thinking || ''}\n${s?.plannerResponse?.response || ''}`).join('\n');
           const liveTps = tpsEstimator.sample(cid, isRunning, tailText);
           const trimStart = Math.max(0, steps.length - MAX_TAIL_STEPS);
           const tailSteps = trimStart > 0 ? steps.slice(trimStart) : steps;
@@ -1005,6 +1185,7 @@ async function activate(host, options = {}) {
     isPollTailStepsInFlight: () => pollTailStepsInFlight
   };
 
+  void refreshModelCatalog(false);
   scheduleTrajectoryPoll(trajectoriesIntervalMs);
   scheduleTailPoll(tailActiveIntervalMs);
   disposers.push(

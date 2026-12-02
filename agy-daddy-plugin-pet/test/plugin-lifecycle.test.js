@@ -318,3 +318,270 @@ test('agy-daddy.pet displayMode 仅桌面/仅Web/双端配置双向同步', asyn
     await harness.cleanup();
   }
 });
+
+test('agy-daddy.pet 底部指标：模型名回退解析、多工作中会话汇总及归零边界', async () => {
+  let summaryMode = 'idle-empty';
+  let cid2Calls = 0;
+
+  async function waitForSnapshot(petSvc, predicate, timeoutMs = 5000) {
+    const deadline = Date.now() + timeoutMs;
+    let snap = await petSvc.getSnapshot();
+    while (!predicate(snap) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 100));
+      snap = await petSvc.getSnapshot();
+    }
+    return snap;
+  }
+
+  const harness = createMockHostHarness({
+    onRpc(method, body) {
+      if (method === 'GetUserStatus') {
+        return {
+          userStatus: {
+            cascadeModelConfigData: {
+              clientModelConfigs: [
+                {
+                  label: 'Orchestrator (Neon)',
+                  modelOrAlias: { model: 'MODEL_PLACEHOLDER_M537' },
+                  modelId: 'gemini-pro-orchestrator-neon'
+                }
+              ]
+            }
+          }
+        };
+      }
+      if (method === 'GetAvailableModels') {
+        return {
+          response: {
+            models: {
+              'gemini-4-neon-high': {
+                model: 'MODEL_PLACEHOLDER_M532',
+                displayName: 'Gemini 4 Neon (High)'
+              }
+            }
+          }
+        };
+      }
+      if (method === 'GetAllCascadeTrajectories') {
+        if (summaryMode === 'idle-empty') {
+          return { trajectorySummaries: {} };
+        }
+        if (summaryMode === 'idle-with-steps') {
+          return {
+            trajectorySummaries: {
+              'cid-1': {
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                stepCount: 2,
+                workspaces: [{ workspaceFolderAbsoluteUri: 'file:///work/alpha' }],
+                annotations: { title: 'Idle Model Probe' }
+              }
+            }
+          };
+        }
+        if (summaryMode === 'multi-running') {
+          return {
+            trajectorySummaries: {
+              'cid-1': {
+                status: 'CASCADE_RUN_STATUS_RUNNING',
+                stepCount: 2,
+                workspaces: [{ workspaceFolderAbsoluteUri: 'file:///work/alpha' }],
+                annotations: { title: 'Run 1' }
+              },
+              'cid-2': {
+                status: 'CASCADE_RUN_STATUS_RUNNING',
+                stepCount: 2,
+                workspaces: [{ workspaceFolderAbsoluteUri: 'file:///work/beta' }],
+                annotations: { title: 'Run 2' }
+              },
+              'cid-sub': {
+                status: 'CASCADE_RUN_STATUS_RUNNING',
+                isSubagent: true,
+                stepCount: 1,
+                workspaces: [{ workspaceFolderAbsoluteUri: 'file:///work/alpha' }],
+                annotations: { title: 'Subagent' }
+              }
+            }
+          };
+        }
+        return {
+          trajectorySummaries: {
+            'cid-1': {
+              status: 'CASCADE_RUN_STATUS_IDLE',
+              stepCount: 3,
+              workspaces: [{ workspaceFolderAbsoluteUri: 'file:///work/alpha' }],
+              annotations: { title: 'Done 1' }
+            },
+            'cid-2': {
+              status: 'CASCADE_RUN_STATUS_IDLE',
+              stepCount: 3,
+              workspaces: [{ workspaceFolderAbsoluteUri: 'file:///work/beta' }],
+              annotations: { title: 'Done 2' }
+            }
+          }
+        };
+      }
+      if (method === 'GetCascadeTrajectorySteps') {
+        if (body?.cascadeId === 'cid-1') {
+          return {
+            steps: [
+              {
+                type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+                status: 'CORTEX_STEP_STATUS_RUNNING',
+                metadata: {
+                  chatModel: { model: 'MODEL_M532', modelDisplayName: 'Gemini 4 Neon (High)' }
+                },
+                plannerResponse: {
+                  response: 'alpha'
+                }
+              },
+              {
+                type: 'CORTEX_STEP_TYPE_GENERATE_IMAGE',
+                status: 'CORTEX_STEP_STATUS_DONE',
+                metadata: {
+                  chatModel: { model: 'MODEL_M50_IMAGE', modelDisplayName: 'Shadow Image' }
+                }
+              }
+            ]
+          };
+        }
+        if (body?.cascadeId === 'cid-2') {
+          cid2Calls += 1;
+          return {
+            steps: [
+              {
+                type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+                status: 'CORTEX_STEP_STATUS_RUNNING',
+                plannerResponse: {
+                  response: 'chunk '.repeat(cid2Calls * 18)
+                }
+              }
+            ]
+          };
+        }
+      }
+      return {};
+    }
+  });
+
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    const petSvc = harness.bus.getServiceProxy('pet');
+
+    // 1. 初始无会话、无模型 -> modelName=null, workingSessionCount=0, totalTps=0
+    const snapIdle = await petSvc.getSnapshot();
+    assert.deepEqual(snapIdle.state.metrics, {
+      modelName: null,
+      workingSessionCount: 0,
+      totalTps: 0
+    });
+    let overlayState = Array.from(harness.overlayManager.backend.states.values())[0];
+    assert.deepEqual(overlayState?.footer, {
+      primary: '未知模型',
+      secondary: '工作中 0 · 0 tok/s',
+      tone: 'neutral'
+    });
+
+    // 2. snapshot 为 Unknown 占位时，跳过影子模型并从步骤提取有效模型名
+    summaryMode = 'idle-with-steps';
+    harness.bus.setState('agy-daddy.context', 'state:context.snapshot@1', {
+      cascadeId: 'cid-1',
+      model: 'Unknown',
+      modelRaw: ''
+    });
+    const snapFromSteps = await waitForSnapshot(
+      petSvc,
+      (s) => s.state.metrics?.modelName === 'Gemini 4 Neon (High)',
+      5000
+    );
+    assert.equal(snapFromSteps.state.metrics.modelName, 'Gemini 4 Neon (High)');
+
+    // 3. snapshot 提供原始规划模型 ID 时映射为对外显示名称
+    harness.bus.setState('agy-daddy.context', 'state:context.snapshot@1', {
+      cascadeId: 'cid-1',
+      model: 'gemini-pro-orchestrator-neon',
+      modelRaw: 'MODEL_PLACEHOLDER_M537'
+    });
+    const snapFromOrchId = await waitForSnapshot(
+      petSvc,
+      (s) => s.state.metrics?.modelName === 'Orchestrator (Neon)',
+      1000
+    );
+    assert.equal(snapFromOrchId.state.metrics.modelName, 'Orchestrator (Neon)');
+
+    // 4. snapshot 提供真实对外模型名时优先复用
+    harness.bus.setState('agy-daddy.context', 'state:context.snapshot@1', {
+      cascadeId: 'cid-1',
+      model: 'Claude Opus 5.5 (High)',
+      modelRaw: 'claude-opus-5-5'
+    });
+    const snapFromCtx = await waitForSnapshot(
+      petSvc,
+      (s) => s.state.metrics?.modelName === 'Claude Opus 5.5 (High)',
+      1000
+    );
+    assert.equal(snapFromCtx.state.metrics.modelName, 'Claude Opus 5.5 (High)');
+
+    // 4. 多工作中会话并行：2 个顶层 RUNNING 会话（排除 isSubagent），live 覆盖焦点会话 TPS 且不重复计数
+    summaryMode = 'multi-running';
+    const snapRunning = await waitForSnapshot(
+      petSvc,
+      (s) => s.state.metrics?.workingSessionCount === 2 && s.state.metrics?.totalTps > 0,
+      5000
+    );
+    assert.equal(snapRunning.state.metrics.workingSessionCount, 2);
+    const bgTpsOnly = snapRunning.state.metrics.totalTps;
+    assert.ok(bgTpsOnly > 0, `expected positive step-estimated TPS, got ${bgTpsOnly}`);
+
+    harness.bus.setState('agy-daddy.context', 'state:context.live@1', {
+      cascadeId: 'cid-1',
+      busy: true,
+      phase: 'streaming',
+      tps: 50.5,
+      updatedAt: Date.now()
+    });
+    const snapMulti = await waitForSnapshot(
+      petSvc,
+      (s) => s.state.metrics?.totalTps > 50.5,
+      2000
+    );
+    assert.equal(snapMulti.state.metrics.workingSessionCount, 2);
+    assert.ok(snapMulti.state.metrics.totalTps >= Number((50.5 + bgTpsOnly).toFixed(1)));
+    await new Promise((r) => setTimeout(r, 250));
+    overlayState = Array.from(harness.overlayManager.backend.states.values())[0];
+    assert.equal(overlayState?.footer?.primary, 'Claude Opus 5.5 (High)');
+    assert.equal(overlayState?.footer?.tone, 'active');
+    assert.match(overlayState?.footer?.secondary || '', /^工作中 2 · \d+(\.\d+)? tok\/s$/);
+
+    // 5. 所有会话恢复 IDLE 且 live busy=false -> 计数与速率归零
+    summaryMode = 'all-idle';
+    harness.bus.setState('agy-daddy.context', 'state:context.live@1', {
+      cascadeId: 'cid-1',
+      busy: false,
+      phase: 'idle',
+      tps: null,
+      updatedAt: Date.now()
+    });
+    const snapAfterIdle = await waitForSnapshot(
+      petSvc,
+      (s) => s.state.metrics?.workingSessionCount === 0,
+      5000
+    );
+    assert.equal(snapAfterIdle.state.metrics.workingSessionCount, 0);
+    assert.equal(snapAfterIdle.state.metrics.totalTps, 0);
+    await new Promise((r) => setTimeout(r, 250));
+    overlayState = Array.from(harness.overlayManager.backend.states.values())[0];
+    assert.deepEqual(overlayState?.footer, {
+      primary: 'Claude Opus 5.5 (High)',
+      secondary: '工作中 0 · 0 tok/s',
+      tone: 'neutral'
+    });
+
+    await harness.unloadPlugin('agy-daddy.pet');
+    harness.assertCleanDispose('agy-daddy.pet');
+  } finally {
+    await harness.cleanup();
+  }
+});

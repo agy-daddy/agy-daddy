@@ -173,8 +173,13 @@ function Render-OverlayEntry($entry) {
   $hasPager = $hasBubble -and ($bTotal -gt 1)
   $cardH = if ($hasPager) { 90.0 } else { 72.0 }
   $bubbleH = if ($hasBubble) { $cardH + 8.0 } else { 0.0 }
+  $footerObj = if ($null -ne $entry.state) { $entry.state.footer } else { $null }
+  $hasFooter = ($null -ne $footerObj) -and (-not [string]::IsNullOrWhiteSpace([string]$footerObj.primary))
+  $hasFooterSec = $hasFooter -and (-not [string]::IsNullOrWhiteSpace([string]$footerObj.secondary))
+  $footerCardH = if ($hasFooterSec) { 38.0 } else { 22.0 }
+  $footerH = if ($hasFooter) { $footerCardH + 10.0 } else { 0.0 }
   $availW = [double]$entry.window.Width
-  $availH = [Math]::Max(48.0, [double]$entry.window.Height - $bubbleH)
+  $availH = [Math]::Max(48.0, [double]$entry.window.Height - $bubbleH - $footerH)
   $scale = [Math]::Min($availW / $vbW, $availH / $vbH)
   $ox = ($availW - ($vbW * $scale)) / 2.0
   $oy = $bubbleH + ($availH - ($vbH * $scale)) / 2.0
@@ -423,6 +428,122 @@ function Render-OverlayEntry($entry) {
     $entry.dismissRect = [System.Windows.Rect]::Empty
     $entry.prevRect = [System.Windows.Rect]::Empty
     $entry.nextRect = [System.Windows.Rect]::Empty
+  }
+
+  if ($hasFooter) {
+    $maxFw = [Math]::Max(132.0, $availW - 16.0)
+    $fy = [Math]::Max(0.0, [double]$entry.window.Height - $footerCardH - 6.0)
+    $isActive = ([string]$footerObj.tone) -eq "active"
+
+    $fBorder = New-Object System.Windows.Controls.Border
+    $fBorder.MinWidth = [Math]::Min($maxFw, 132.0)
+    $fBorder.MaxWidth = $maxFw
+    $fBorder.Height = $footerCardH
+    $fBorder.CornerRadius = [System.Windows.CornerRadius]::new(11)
+    $fBorder.Padding = [System.Windows.Thickness]::new(10, 4, 10, 4)
+
+    $grad = New-Object System.Windows.Media.LinearGradientBrush
+    $grad.StartPoint = [System.Windows.Point]::new(0.5, 0)
+    $grad.EndPoint = [System.Windows.Point]::new(0.5, 1)
+    [void]$grad.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.Color]::FromArgb(234, 34, 38, 56), 0)))
+    [void]$grad.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.Color]::FromArgb(240, 20, 22, 34), 1)))
+    $fBorder.Background = $grad
+    $fBorder.BorderBrush = if ($isActive) {
+      [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(98, 167, 139, 250))
+    } else {
+      [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(36, 255, 255, 255))
+    }
+    $fBorder.BorderThickness = [System.Windows.Thickness]::new(1)
+    $dropShadow = New-Object System.Windows.Media.Effects.DropShadowEffect
+    $dropShadow.Color = [System.Windows.Media.Color]::FromRgb(5, 8, 20)
+    $dropShadow.BlurRadius = 8
+    $dropShadow.ShadowDepth = 2
+    $dropShadow.Opacity = 0.45
+    $fBorder.Effect = $dropShadow
+
+    $fStack = New-Object System.Windows.Controls.StackPanel
+    $fStack.Orientation = [System.Windows.Controls.Orientation]::Vertical
+    $fStack.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+    $fStack.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
+
+    $row1 = New-Object System.Windows.Controls.StackPanel
+    $row1.Orientation = [System.Windows.Controls.Orientation]::Horizontal
+    $row1.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
+
+    $dot = New-Object System.Windows.Shapes.Ellipse
+    $dot.Width = 5.5
+    $dot.Height = 5.5
+    $dot.Margin = [System.Windows.Thickness]::new(0, 0, 5, 0)
+    $dot.VerticalAlignment = [System.Windows.VerticalAlignment]::Center
+    $dot.Fill = if ($isActive) {
+      [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(255, 52, 211, 153))
+    } else {
+      [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(190, 148, 163, 184))
+    }
+    [void]$row1.Children.Add($dot)
+
+    $pTb = New-Object System.Windows.Controls.TextBlock
+    $pTb.Text = [string]$footerObj.primary
+    $pTb.Foreground = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(250, 245, 247, 252))
+    $pTb.FontSize = 10.5
+    $pTb.FontWeight = [System.Windows.FontWeights]::SemiBold
+    $pTb.MaxWidth = [Math]::Max(40.0, $maxFw - 30.0)
+    $pTb.TextWrapping = [System.Windows.TextWrapping]::NoWrap
+    $pTb.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
+    [void]$row1.Children.Add($pTb)
+    [void]$fStack.Children.Add($row1)
+
+    if ($hasFooterSec) {
+      $secText = [string]$footerObj.secondary
+      $secParts = $secText -split " · ", 2
+      $mutedBrush = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(235, 184, 191, 209))
+      $activeSessionBrush = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(245, 110, 231, 183))
+      $activeTpsBrush = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(255, 196, 181, 253))
+
+      if ($secParts.Length -eq 2) {
+        $row2 = New-Object System.Windows.Controls.StackPanel
+        $row2.Orientation = [System.Windows.Controls.Orientation]::Horizontal
+        $row2.HorizontalAlignment = [System.Windows.HorizontalAlignment]::Center
+        $row2.Margin = [System.Windows.Thickness]::new(0, 2, 0, 0)
+
+        $sLeft = New-Object System.Windows.Controls.TextBlock
+        $sLeft.Text = $secParts[0]
+        $sLeft.Foreground = if ($isActive) { $activeSessionBrush } else { $mutedBrush }
+        $sLeft.FontSize = 9.5
+        [void]$row2.Children.Add($sLeft)
+
+        $div = New-Object System.Windows.Controls.Border
+        $div.Width = 1
+        $div.Height = 9
+        $div.Margin = [System.Windows.Thickness]::new(6, 0, 6, 0)
+        $div.Background = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromArgb(42, 255, 255, 255))
+        [void]$row2.Children.Add($div)
+
+        $sRight = New-Object System.Windows.Controls.TextBlock
+        $sRight.Text = $secParts[1]
+        $sRight.Foreground = if ($isActive -and (-not $secParts[1].StartsWith("0 "))) { $activeTpsBrush } else { $mutedBrush }
+        $sRight.FontSize = 9.5
+        [void]$row2.Children.Add($sRight)
+        [void]$fStack.Children.Add($row2)
+      } else {
+        $sTb = New-Object System.Windows.Controls.TextBlock
+        $sTb.Text = $secText
+        $sTb.Foreground = if ($isActive) { $activeSessionBrush } else { $mutedBrush }
+        $sTb.FontSize = 9.5
+        $sTb.TextAlignment = [System.Windows.TextAlignment]::Center
+        $sTb.TextWrapping = [System.Windows.TextWrapping]::NoWrap
+        $sTb.TextTrimming = [System.Windows.TextTrimming]::CharacterEllipsis
+        [void]$fStack.Children.Add($sTb)
+      }
+    }
+
+    $fBorder.Child = $fStack
+    $fBorder.Measure([System.Windows.Size]::new($maxFw, $footerCardH))
+    $measuredFw = [Math]::Min($maxFw, [Math]::Max($fBorder.MinWidth, $fBorder.DesiredSize.Width))
+    $fx = [Math]::Max(8.0, ($availW - $measuredFw) / 2.0)
+    [System.Windows.Controls.Canvas]::SetLeft($fBorder, $fx)
+    [System.Windows.Controls.Canvas]::SetTop($fBorder, $fy)
+    [void]$canvas.Children.Add($fBorder)
   }
 }
 

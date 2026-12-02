@@ -119,10 +119,18 @@ test('OverlayManager 权限校验、单窗限制、尺寸裁剪与精灵路径�
     const afterBurst = backend.commands.filter((c) => c.type === 'update-state').length;
     assert.equal(afterBurst - beforeCmds, 1);
 
-    await handle.updateState({ animState: 'approval', bubble: { id: 'b1', kind: 'approval', title: 'X'.repeat(80) } });
+    await handle.updateState({
+      animState: 'approval',
+      bubble: { id: 'b1', kind: 'approval', title: 'X'.repeat(80) },
+      footer: { primary: 'M'.repeat(90), secondary: 'S'.repeat(70), tone: 'active' }
+    });
     const flushedState = backend.states.get('third.demo:pet');
     assert.equal(flushedState.animState, 'approval');
     assert.ok(flushedState.bubble.title.length <= 48);
+    assert.ok(flushedState.footer);
+    assert.ok(flushedState.footer.primary.length <= 64);
+    assert.ok(flushedState.footer.secondary.length <= 48);
+    assert.equal(flushedState.footer.tone, 'active');
 
     // setVisible(false) 停止后端释放资源
     await handle.setVisible(false);

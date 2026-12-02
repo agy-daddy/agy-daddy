@@ -99,6 +99,12 @@ struct OverlayStatusPill: Decodable {
   let tone: String?
 }
 
+struct OverlayFooterSpec: Decodable {
+  let primary: String
+  let secondary: String?
+  let tone: String?
+}
+
 struct OverlayBubbleSpec: Decodable {
   let id: String
   let kind: String
@@ -128,6 +134,7 @@ struct OverlayRuntimeState: Decodable {
   let scale: Double?
   let flipX: Bool?
   let statusPill: OverlayStatusPill?
+  let footer: OverlayFooterSpec?
   let bubble: OverlayBubbleSpec?
   let contextMenu: [OverlayContextMenuItem]?
 }
@@ -516,7 +523,12 @@ final class OverlayCanvasView: NSView {
     let hasPager = (state?.bubble != nil) && bubbleTotal > 1
     let bubbleCardH: CGFloat = hasPager ? 88 : 70
     let bubbleHeight: CGFloat = (state?.bubble != nil) ? (bubbleCardH + 6) : 0
-    let petArea = NSRect(x: 0, y: bubbleHeight, width: bounds.width, height: max(48, bounds.height - bubbleHeight))
+    let footerSpec = state?.footer
+    let hasFooter = (footerSpec != nil) && !(footerSpec?.primary.isEmpty ?? true)
+    let footerHasSecondary = hasFooter && !((footerSpec?.secondary ?? "").isEmpty)
+    let footerCardH: CGFloat = footerHasSecondary ? 38 : 22
+    let footerHeight: CGFloat = hasFooter ? (footerCardH + 10) : 0
+    let petArea = NSRect(x: 0, y: bubbleHeight, width: bounds.width, height: max(48, bounds.height - bubbleHeight - footerHeight))
 
     if let scene = scene {
       let vbW = max(1.0, scene.viewBox.width)
@@ -825,6 +837,168 @@ final class OverlayCanvasView: NSView {
       currentDismissRect = .zero
       currentPrevRect = .zero
       currentNextRect = .zero
+    }
+
+    if hasFooter, let footer = footerSpec {
+      let isActive = footer.tone == "active"
+      let pFont = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+      let sFont = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .medium)
+      let pMeasuredW = ceil((footer.primary as NSString).size(withAttributes: [.font: pFont]).width)
+      let secStr = footer.secondary ?? ""
+      let sMeasuredW = secStr.isEmpty ? 0.0 : ceil((secStr as NSString).size(withAttributes: [.font: sFont]).width)
+
+      let dotSize: CGFloat = 5.5
+      let dotGap: CGFloat = 5.0
+      let maxFooterW = max(132.0, bounds.width - 16.0)
+      let minFooterW = min(maxFooterW, 132.0)
+      let contentTargetW = max(pMeasuredW + dotSize + dotGap + 22.0, sMeasuredW + 28.0)
+      let fW = min(maxFooterW, max(minFooterW, contentTargetW))
+      let fX = (bounds.width - fW) / 2.0
+      let fY = max(0.0, bounds.height - footerCardH - 6.0)
+      let fRect = NSRect(x: fX, y: fY, width: fW, height: footerCardH)
+      let fPath = NSBezierPath(roundedRect: fRect, xRadius: 11, yRadius: 11)
+
+      // Soft drop shadow
+      ctx.saveGState()
+      let shadow = NSShadow()
+      shadow.shadowColor = NSColor(srgbRed: 0.02, green: 0.03, blue: 0.08, alpha: 0.45)
+      shadow.shadowOffset = NSSize(width: 0, height: -2)
+      shadow.shadowBlurRadius = 6
+      shadow.set()
+      NSColor(srgbRed: 0.09, green: 0.10, blue: 0.15, alpha: 0.90).setFill()
+      fPath.fill()
+      ctx.restoreGState()
+
+      // Subtle vertical dark glass gradient + top edge highlight
+      ctx.saveGState()
+      fPath.addClip()
+      if let cs = CGColorSpace(name: CGColorSpace.sRGB),
+         let cgGrad = CGGradient(
+           colorsSpace: cs,
+           colors: [
+             NSColor(srgbRed: 0.14, green: 0.15, blue: 0.22, alpha: 0.92).cgColor,
+             NSColor(srgbRed: 0.08, green: 0.09, blue: 0.14, alpha: 0.94).cgColor
+           ] as CFArray,
+           locations: [0.0, 1.0]
+         ) {
+        ctx.drawLinearGradient(
+          cgGrad,
+          start: CGPoint(x: fRect.midX, y: fRect.minY),
+          end: CGPoint(x: fRect.midX, y: fRect.maxY),
+          options: []
+        )
+      }
+      NSColor(white: 1.0, alpha: 0.12).setStroke()
+      let hlPath = NSBezierPath()
+      hlPath.move(to: NSPoint(x: fRect.minX + 10, y: fRect.minY + 0.75))
+      hlPath.line(to: NSPoint(x: fRect.maxX - 10, y: fRect.minY + 0.75))
+      hlPath.lineWidth = 0.75
+      hlPath.stroke()
+      ctx.restoreGState()
+
+      let borderColor = isActive
+        ? NSColor(srgbRed: 0.65, green: 0.55, blue: 0.98, alpha: 0.38)
+        : NSColor(white: 1.0, alpha: 0.14)
+      borderColor.setStroke()
+      fPath.lineWidth = 0.85
+      fPath.stroke()
+
+      // Row 1: status indicator dot + model name
+      let row1Y = fRect.minY + (footerHasSecondary ? 5.0 : 4.5)
+      let maxTextW = max(36.0, fRect.width - 20.0 - dotSize - dotGap)
+      let drawnTextW = min(maxTextW, pMeasuredW)
+      let row1W = dotSize + dotGap + drawnTextW
+      let row1X = fRect.minX + (fRect.width - row1W) / 2.0
+      let dotY = row1Y + (13.0 - dotSize) / 2.0
+      let dotRect = NSRect(x: row1X, y: dotY, width: dotSize, height: dotSize)
+
+      if isActive {
+        let pulse = 0.22 + 0.16 * sin(nowSec * 3.5)
+        let haloRect = dotRect.insetBy(dx: -2.2, dy: -2.2)
+        NSColor(srgbRed: 0.20, green: 0.83, blue: 0.60, alpha: pulse).setFill()
+        NSBezierPath(ovalIn: haloRect).fill()
+        NSColor(srgbRed: 0.20, green: 0.83, blue: 0.60, alpha: 1.0).setFill()
+      } else {
+        NSColor(srgbRed: 0.58, green: 0.64, blue: 0.72, alpha: 0.75).setFill()
+      }
+      NSBezierPath(ovalIn: dotRect).fill()
+
+      let pStyle = NSMutableParagraphStyle()
+      pStyle.alignment = .left
+      pStyle.lineBreakMode = .byTruncatingTail
+      let pAttrs: [NSAttributedString.Key: Any] = [
+        .font: pFont,
+        .foregroundColor: NSColor(srgbRed: 0.96, green: 0.97, blue: 0.99, alpha: 0.98),
+        .paragraphStyle: pStyle
+      ]
+      (footer.primary as NSString).draw(
+        in: NSRect(x: row1X + dotSize + dotGap, y: row1Y, width: maxTextW, height: 14),
+        withAttributes: pAttrs
+      )
+
+      // Row 2: working sessions | tok/s
+      if !secStr.isEmpty {
+        let row2Y = fRect.minY + 21.0
+        let parts = secStr.components(separatedBy: " · ")
+        let secBaseColor = NSColor(srgbRed: 0.72, green: 0.75, blue: 0.82, alpha: 0.92)
+        let leftColor = isActive
+          ? NSColor(srgbRed: 0.43, green: 0.91, blue: 0.72, alpha: 0.96)
+          : secBaseColor
+
+        if parts.count == 2 {
+          let leftStr = parts[0]
+          let rightStr = parts[1]
+          let leftW = ceil((leftStr as NSString).size(withAttributes: [.font: sFont]).width)
+          let rightW = ceil((rightStr as NSString).size(withAttributes: [.font: sFont]).width)
+          let divGap: CGFloat = 6.0
+          let totalSecW = leftW + rightW + divGap * 2 + 1.0
+
+          if totalSecW <= fRect.width - 14.0 {
+            let sx = fRect.minX + (fRect.width - totalSecW) / 2.0
+            let segStyle = NSMutableParagraphStyle()
+            segStyle.alignment = .left
+            segStyle.lineBreakMode = .byClipping
+
+            (leftStr as NSString).draw(
+              in: NSRect(x: sx, y: row2Y, width: leftW + 2.0, height: 13),
+              withAttributes: [.font: sFont, .foregroundColor: leftColor, .paragraphStyle: segStyle]
+            )
+
+            let divX = sx + leftW + divGap
+            NSColor(white: 1.0, alpha: 0.16).setStroke()
+            let divLine = NSBezierPath()
+            divLine.move(to: NSPoint(x: divX, y: row2Y + 2.0))
+            divLine.line(to: NSPoint(x: divX, y: row2Y + 10.5))
+            divLine.lineWidth = 0.8
+            divLine.stroke()
+
+            let hasNonZeroTps = isActive && !rightStr.hasPrefix("0 ")
+            let rightColor = hasNonZeroTps
+              ? NSColor(srgbRed: 0.77, green: 0.71, blue: 0.99, alpha: 1.0)
+              : secBaseColor
+            (rightStr as NSString).draw(
+              in: NSRect(x: divX + divGap + 1.0, y: row2Y, width: rightW + 2.0, height: 13),
+              withAttributes: [.font: sFont, .foregroundColor: rightColor, .paragraphStyle: segStyle]
+            )
+          } else {
+            let cStyle = NSMutableParagraphStyle()
+            cStyle.alignment = .center
+            cStyle.lineBreakMode = .byTruncatingTail
+            (secStr as NSString).draw(
+              in: NSRect(x: fRect.minX + 8, y: row2Y, width: fRect.width - 16, height: 13),
+              withAttributes: [.font: sFont, .foregroundColor: leftColor, .paragraphStyle: cStyle]
+            )
+          }
+        } else {
+          let cStyle = NSMutableParagraphStyle()
+          cStyle.alignment = .center
+          cStyle.lineBreakMode = .byTruncatingTail
+          (secStr as NSString).draw(
+            in: NSRect(x: fRect.minX + 8, y: row2Y, width: fRect.width - 16, height: 13),
+            withAttributes: [.font: sFont, .foregroundColor: leftColor, .paragraphStyle: cStyle]
+          )
+        }
+      }
     }
   }
 }

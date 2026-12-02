@@ -294,6 +294,7 @@ function sanitizeRuntimeState(patch = {}, prevState = {}) {
     scale: 1.0,
     flipX: false,
     statusPill: null,
+    footer: null,
     bubble: null,
     ...prevState,
     ...(isPlainObject(patch) ? patch : {})
@@ -320,6 +321,19 @@ function sanitizeRuntimeState(patch = {}, prevState = {}) {
       ? merged.statusPill.tone
       : 'neutral';
     statusPill = { text: truncateText(merged.statusPill.text, 28), tone };
+  }
+
+  let footer = null;
+  if (isPlainObject(merged.footer) && String(merged.footer.primary || '').trim()) {
+    const tone = ['neutral', 'active', 'warn', 'danger'].includes(merged.footer.tone)
+      ? merged.footer.tone
+      : 'neutral';
+    const secondary = String(merged.footer.secondary || '').trim();
+    footer = {
+      primary: truncateText(merged.footer.primary, 64),
+      ...(secondary ? { secondary: truncateText(secondary, 48) } : {}),
+      tone
+    };
   }
 
   let bubble = null;
@@ -366,6 +380,7 @@ function sanitizeRuntimeState(patch = {}, prevState = {}) {
     scale,
     flipX,
     statusPill,
+    footer,
     bubble,
     ...(contextMenu ? { contextMenu } : {})
   };

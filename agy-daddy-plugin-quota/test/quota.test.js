@@ -194,15 +194,61 @@ test('插件契约：主题门禁、isolated 隔离世界、统一 Popover 包�
   };
 
   const harness = createMockHostHarness({ onRpc });
+  const quotaStateWaiters = new Set();
   try {
     const { port, hostToken } = await harness.bridge.start(0);
     harness.rendererHost.configure({ bridgePort: port, hostToken });
 
     // 监听跨世界 state:quota.snapshot@1 广播（供 context 胶囊等消费）
     const observedQuotaStates = [];
+    const waitForCondition = async (predicate, { timeoutMs = 5000, intervalMs = 5, label = 'condition' } = {}) => {
+      const deadline = Date.now() + timeoutMs;
+      while (!predicate()) {
+        if (Date.now() >= deadline) {
+          throw new Error(`Timed out after ${timeoutMs}ms waiting for ${label}`);
+        }
+        await new Promise((r) => setTimeout(r, intervalMs));
+      }
+    };
+    const waitForQuotaState = (predicate, label = 'state:quota.snapshot@1', timeoutMs = 5000) => new Promise((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        quotaStateWaiters.delete(onState);
+        clearTimeout(timer);
+      };
+      const onState = (val) => {
+        if (settled) return;
+        let matched = false;
+        try {
+          matched = Boolean(predicate(val));
+        } catch (err) {
+          settled = true;
+          cleanup();
+          reject(err);
+          return;
+        }
+        if (matched) {
+          settled = true;
+          cleanup();
+          resolve(val);
+        }
+      };
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error(`Timed out after ${timeoutMs}ms waiting for ${label}`));
+      }, timeoutMs);
+      quotaStateWaiters.add(onState);
+    });
     await harness.rendererHost.mountPlugin('test.quota.obs', {
       mount(ctx) {
-        ctx.state.subscribe('state:quota.snapshot@1', (val) => observedQuotaStates.push(val));
+        ctx.state.subscribe('state:quota.snapshot@1', (val) => {
+          observedQuotaStates.push(val);
+          for (const waiter of Array.from(quotaStateWaiters)) {
+            waiter(val);
+          }
+        });
       }
     });
 
@@ -351,7 +397,13 @@ test('插件契约：主题门禁、isolated 隔离世界、统一 Popover 包�
     const addRuleBtn = ruleEditor.querySelector('[data-list-add="capsuleColorRules"]');
     assert.ok(addRuleBtn);
     addRuleBtn.click();
-    await new Promise((r) => setTimeout(r, 30));
+    await waitForCondition(
+      () =>
+        JSON.stringify(harness.getPluginSettings('agy-daddy.quota').capsuleColorRules) ===
+          JSON.stringify(['claude_weekly:remaining<=50:#3b82f6']) &&
+        quotaBtn.getAttribute('data-custom-color') === '#3b82f6',
+      { label: 'addRuleBtn click to persist rule and update topbar color' }
+    );
     assert.deepEqual(
       harness.getPluginSettings('agy-daddy.quota').capsuleColorRules,
       ['claude_weekly:remaining<=50:#3b82f6']
@@ -363,7 +415,12 @@ test('插件契约：主题门禁、isolated 隔离世界、统一 Popover 包�
     assert.ok(inlineThr);
     inlineThr.value = '48';
     inlineThr.dispatchEvent({ type: 'change' });
-    await new Promise((r) => setTimeout(r, 30));
+    await waitForCondition(
+      () =>
+        JSON.stringify(harness.getPluginSettings('agy-daddy.quota').capsuleColorRules) ===
+        JSON.stringify(['claude_weekly:remaining<=48:#3b82f6']),
+      { label: 'inline threshold change to persist updated rule' }
+    );
     assert.deepEqual(
       harness.getPluginSettings('agy-daddy.quota').capsuleColorRules,
       ['claude_weekly:remaining<=48:#3b82f6']
@@ -373,7 +430,13 @@ test('插件契约：主题门禁、isolated 隔离世界、统一 Popover 包�
     assert.ok(inlineColor);
     inlineColor.value = '#ec4899';
     inlineColor.dispatchEvent({ type: 'change' });
-    await new Promise((r) => setTimeout(r, 30));
+    await waitForCondition(
+      () =>
+        JSON.stringify(harness.getPluginSettings('agy-daddy.quota').capsuleColorRules) ===
+          JSON.stringify(['claude_weekly:remaining<=48:#ec4899']) &&
+        quotaBtn.getAttribute('data-custom-color') === '#ec4899',
+      { label: 'inline color change to persist updated rule and update topbar color' }
+    );
     assert.deepEqual(
       harness.getPluginSettings('agy-daddy.quota').capsuleColorRules,
       ['claude_weekly:remaining<=48:#ec4899']
@@ -383,7 +446,13 @@ test('插件契约：主题门禁、isolated 隔离世界、统一 Popover 包�
     const resetRulesBtn = shadowRoot.querySelector('[data-rule-reset="capsuleColorRules"]');
     assert.ok(resetRulesBtn);
     resetRulesBtn.click();
-    await new Promise((r) => setTimeout(r, 30));
+    await waitForCondition(
+      () =>
+        JSON.stringify(harness.getPluginSettings('agy-daddy.quota').capsuleColorRules) ===
+          JSON.stringify([...DEFAULT_CAPSULE_COLOR_RULES]) &&
+        quotaBtn.getAttribute('data-custom-color') === null,
+      { label: 'resetRulesBtn click to restore default rules and clear topbar color' }
+    );
     assert.deepEqual(
       harness.getPluginSettings('agy-daddy.quota').capsuleColorRules,
       [...DEFAULT_CAPSULE_COLOR_RULES]
@@ -417,8 +486,12 @@ test('插件契约：主题门禁、isolated 隔离世界、统一 Popover 包�
 
     const refreshBtn = quotaPanel.querySelector('button.ag-btn-primary');
     assert.ok(refreshBtn);
+    const refreshedPromise = waitForQuotaState(
+      (val) => val?.ultraSubTier === '20x',
+      'refreshBtn click to publish Ultra 20x snapshot'
+    );
     refreshBtn.click();
-    await new Promise((r) => setTimeout(r, 40));
+    await refreshedPromise;
     assert.match(quotaPanel.textContent, /Ultra 20x \(20x\)/);
 
     await harness.rendererHost.disposePlugin('test.quota.obs');
@@ -426,6 +499,7 @@ test('插件契约：主题门禁、isolated 隔离世界、统一 Popover 包�
     assert.equal(shadowRoot.querySelector('style[data-agy-style="agy-daddy.quota"]'), null);
     harness.assertCleanDispose('agy-daddy.quota');
   } finally {
+    quotaStateWaiters.clear();
     await harness.cleanup();
   }
 });

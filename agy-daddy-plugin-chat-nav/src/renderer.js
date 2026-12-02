@@ -699,6 +699,7 @@ async function mount(ctx, options = {}) {
     for (const d of dialogs) {
       if (!d) continue;
       if (dockEl && (d === dockEl || dockEl.contains?.(d))) continue;
+      if (String(d.tagName || '').toUpperCase() === 'DIALOG' && !d.open && !d.hasAttribute?.('open') && d.getAttribute?.('open') === null) continue;
       if (d.hidden || d.getAttribute?.('aria-hidden') === 'true') continue;
       if (d.closest?.('[hidden], [aria-hidden="true"]')) continue;
       if (typeof win?.getComputedStyle === 'function') {
@@ -715,7 +716,10 @@ async function mount(ctx, options = {}) {
   function syncDockDialogLayering() {
     const open = hasOpenDialog();
     if (dockEl) {
-      dockEl.setAttribute?.('data-under-dialog', open ? 'true' : 'false');
+      const nextVal = open ? 'true' : 'false';
+      if (dockEl.getAttribute?.('data-under-dialog') !== nextVal) {
+        dockEl.setAttribute?.('data-under-dialog', nextVal);
+      }
       if (open && exportMenuOpen) {
         setExportMenuOpen(false);
       }

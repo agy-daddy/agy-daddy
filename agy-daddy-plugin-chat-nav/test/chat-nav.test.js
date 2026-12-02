@@ -1967,3 +1967,134 @@ test('P1 chat-nav: 宿主共享观察模式下对已挂载但初始关闭的原�
     assert.equal(observers.every((o) => o.disconnected), true);
   }
 });
+
+test('P1 chat-nav: full renderer with default outline rail stops idle refreshes after initial stabilize', async () => {
+  const doc = createMockDocument();
+  doc.documentElement.setAttribute('data-agy-shared-dom-signal', '1');
+
+  const msgList = createMockElement('div', doc);
+  const turnUser = createMockElement('div', doc);
+  turnUser.setAttribute('data-testid', 'user-message');
+  turnUser.textContent = 'Explain observer batching';
+  const turnAgent = createMockElement('div', doc);
+  turnAgent.setAttribute('data-testid', 'agent-response');
+  const wrap = createMockElement('div', doc);
+  const nativeHeader = createMockElement('div', doc);
+  nativeHeader.className = 'code-header';
+  const langSpan = createMockElement('span', doc);
+  langSpan.textContent = 'javascript';
+  nativeHeader.appendChild(langSpan);
+  const pre = createMockElement('pre', doc);
+  const code = createMockElement('code', doc);
+  code.textContent = Array.from({ length: 40 }, (_, i) => `const line${i} = ${i};`).join('\n');
+  pre.appendChild(code);
+  wrap.appendChild(nativeHeader);
+  wrap.appendChild(pre);
+  turnAgent.appendChild(wrap);
+  msgList.appendChild(turnUser);
+  msgList.appendChild(turnAgent);
+  doc.body.appendChild(msgList);
+
+  let trackChildListWrites = 0;
+  let tracksNode = null;
+  const domSubscribers = new Set();
+  let emitFeedbackScheduled = false;
+  function recordTracksMutation() {
+    trackChildListWrites += 1;
+    if (!emitFeedbackScheduled) {
+      emitFeedbackScheduled = true;
+      setTimeout(() => {
+        emitFeedbackScheduled = false;
+        const payload = {
+          structural: true,
+          chat: false,
+          roots: [{ kind: 'structural', selector: '#agy-chat-outline-tracks', tag: 'div', id: 'agy-chat-outline-tracks' }],
+          seq: Date.now(),
+          ts: Date.now()
+        };
+        for (const cb of Array.from(domSubscribers)) cb(payload);
+      }, 15);
+    }
+  }
+
+  const origCreateEl = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const el = origCreateEl(tag);
+    const origAppend = typeof el.appendChild === 'function' ? el.appendChild.bind(el) : null;
+    if (origAppend) {
+      el.appendChild = (child) => {
+        const out = origAppend(child);
+        if (el.id === 'agy-chat-outline-tracks') {
+          tracksNode = el;
+          recordTracksMutation();
+        }
+        return out;
+      };
+    }
+    const origRemove = typeof el.removeChild === 'function' ? el.removeChild.bind(el) : null;
+    if (origRemove) {
+      el.removeChild = (child) => {
+        const out = origRemove(child);
+        if (el.id === 'agy-chat-outline-tracks') {
+          tracksNode = el;
+          recordTracksMutation();
+        }
+        return out;
+      };
+    }
+    if (String(tag).toLowerCase() === 'div') {
+      let currentHtml = '';
+      Object.defineProperty(el, 'innerHTML', {
+        configurable: true,
+        get() { return currentHtml; },
+        set(v) {
+          currentHtml = String(v ?? '');
+          if (el.id === 'agy-chat-outline-tracks') {
+            tracksNode = el;
+            if (currentHtml === '') el.childNodes.length = 0;
+            recordTracksMutation();
+          }
+        }
+      });
+    }
+    return el;
+  };
+
+  try {
+    await mountChatNav({
+      pluginId: 'agy-daddy.chat-nav',
+      hostVersion: '1.2.0',
+      hostDom: { getSessionId: () => 's-idle', isAssistantBusy: () => false },
+      anchors: {
+        query: (name) => (name === 'chat.scrollViewport' || name === 'chat.messageList' ? doc.body : null),
+        queryAll: () => [],
+        observe: () => () => {}
+      },
+      styles: { inject: () => () => {} },
+      services: { provide: () => () => {} },
+      state: { subscribe: () => () => {}, get: () => null },
+      events: {
+        on: (ev, cb) => {
+          if (ev === 'host:dom-mutated@1') domSubscribers.add(cb);
+          return () => domSubscribers.delete(cb);
+        },
+        emit: () => {}
+      },
+      settings: { get: () => ({ showOutlineRail: true, enableCodeBlockSticky: true, enableCodeBlockFold: true, codeFoldMinLines: 20 }), onChange: () => () => {} },
+      commands: { register: () => () => {} }
+    });
+
+    await new Promise((r) => setTimeout(r, 120));
+    assert.ok(tracksNode, 'Outline tracks element must be created');
+    assert.ok(trackChildListWrites > 0, 'Initial mount renders outline tracks');
+
+    trackChildListWrites = 0;
+    for (const cb of Array.from(domSubscribers)) {
+      cb({ structural: true, chat: true, roots: [{ kind: 'structural', selector: 'div', tag: 'div' }], seq: 99, ts: Date.now() });
+    }
+    await new Promise((r) => setTimeout(r, 350));
+    assert.equal(trackChildListWrites, 0, 'Full chat-nav renderer must produce 0 idle childList mutations on outline tracks');
+  } finally {
+    disposeChatNav();
+  }
+});

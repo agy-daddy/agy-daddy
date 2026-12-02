@@ -612,8 +612,17 @@ function createCodeBlockEnhancer(deps = {}) {
       || node.getAttribute('data-agy-code-collapsed-bar') === '1'
       || node.id === 'agy-chat-nav-float'
       || node.id === 'agy-chat-outline-rail'
+      || node.id === 'agy-chat-outline-tracks'
       || node.id === 'agy-chat-outline-popover'
     );
+  }
+
+  function isPluginOwnedRootInfo(rootInfo) {
+    const id = rootInfo && typeof rootInfo === 'object' ? String(rootInfo.id || '') : '';
+    return id === 'agy-chat-nav-float'
+      || id === 'agy-chat-outline-rail'
+      || id === 'agy-chat-outline-tracks'
+      || id === 'agy-chat-outline-popover';
   }
 
   function toggleAllLongBlocks(forceState) {
@@ -635,7 +644,10 @@ function createCodeBlockEnhancer(deps = {}) {
 
   function startObserver() {
     if (typeof subscribeDomMutation === 'function') {
-      stopDomMutationSub = subscribeDomMutation(() => {
+      stopDomMutationSub = subscribeDomMutation((info) => {
+        if (Array.isArray(info?.roots) && info.roots.length > 0 && info.roots.every((r) => isPluginOwnedRootInfo(r))) {
+          return;
+        }
         scheduleRefresh();
       });
       return;

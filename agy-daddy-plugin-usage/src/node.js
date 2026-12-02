@@ -22,6 +22,7 @@ const {
   LedgerManager
 } = require('./pricing-ledger');
 const { renderHeatmapSvg } = require('./heatmap-svg');
+const { normalizeColorScheme } = require('./color-schemes');
 const {
   resolveEarliestCallDate,
   runHistoryBackfill,
@@ -177,7 +178,8 @@ async function activate(host) {
       subscriptionPriceMode: saved.subscriptionPriceMode === 'custom' ? 'custom' : 'preset',
       actualPricePaid: Number.isFinite(Number(saved.actualPricePaid)) ? Math.max(0, Number(saved.actualPricePaid)) : 0,
       billingCycle: ['monthly', 'yearly', 'free'].includes(saved.billingCycle) ? saved.billingCycle : 'monthly',
-      currency: saved.currency === 'CNY' ? 'CNY' : 'USD'
+      currency: saved.currency === 'CNY' ? 'CNY' : 'USD',
+      colorScheme: normalizeColorScheme(saved.colorScheme)
     };
   }
 

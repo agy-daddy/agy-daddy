@@ -7,7 +7,8 @@ const MONTH_SHORT_EN = Object.freeze([
 
 const HISTORY_CHART_STYLES_CSS = `
 #agy-usage-panel .ag-usage-history-card {
-  gap: 8px;
+  gap: 5px;
+  min-width: 0;
 }
 
 #agy-usage-panel .ag-usage-history-head {
@@ -19,8 +20,16 @@ const HISTORY_CHART_STYLES_CSS = `
   min-width: 0;
 }
 
+#agy-usage-panel .ag-usage-history-title-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
 #agy-usage-panel .ag-usage-history-sub {
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--ag-text-muted);
   white-space: normal;
   overflow-wrap: anywhere;
@@ -36,13 +45,19 @@ const HISTORY_CHART_STYLES_CSS = `
   gap: 2px;
 }
 
+#agy-usage-panel .ag-usage-history-tabs .switch-pill-btn {
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 1.3;
+}
+
 #agy-usage-panel .ag-usage-history-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px 10px;
-  font-size: 10.5px;
+  gap: 4px 10px;
+  font-size: 11.5px;
   color: var(--ag-text-muted);
 }
 
@@ -106,13 +121,28 @@ const HISTORY_CHART_STYLES_CSS = `
   font-variant-numeric: tabular-nums;
 }
 
+#agy-usage-panel .ag-usage-history-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.24fr) minmax(0, 1fr);
+  gap: 8px;
+  align-items: stretch;
+  min-width: 0;
+}
+
 #agy-usage-panel .ag-usage-chart-wrap {
   position: relative;
   width: 100%;
-  padding: 6px 4px 4px;
-  border-radius: 10px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  padding: 5px 5px 3px;
+  border-radius: 8px;
   background: var(--ag-bg-subcard);
   box-sizing: border-box;
+}
+
+#agy-usage-panel .ag-usage-chart-stage {
+  width: 100%;
 }
 
 #agy-usage-panel .ag-usage-chart-stage svg {
@@ -134,15 +164,15 @@ const HISTORY_CHART_STYLES_CSS = `
 }
 
 #agy-usage-panel .agy-chart-axis-text {
-  font-size: 9px;
+  font-size: 10.5px;
   fill: var(--ag-text-muted, #8e8e98);
   font-variant-numeric: tabular-nums;
 }
 
 #agy-usage-panel .agy-chart-axis-cost {
-  font-size: 9px;
+  font-size: 10.5px;
   fill: var(--ag-ring-warn, #f59e0b);
-  opacity: 0.85;
+  opacity: 0.9;
   font-variant-numeric: tabular-nums;
 }
 
@@ -204,7 +234,7 @@ const HISTORY_CHART_STYLES_CSS = `
 }
 
 #agy-usage-panel .agy-chart-empty-text {
-  font-size: 10.5px;
+  font-size: 12px;
   fill: var(--ag-text-muted, #8e8e98);
 }
 
@@ -214,7 +244,7 @@ const HISTORY_CHART_STYLES_CSS = `
   left: 8px;
   z-index: 4;
   max-width: calc(100% - 16px);
-  padding: 6px 8px;
+  padding: 6px 9px;
   border-radius: 8px;
   background: var(--ag-bg-panel, #101010);
   border: 1px solid var(--ag-border-card, rgba(255, 255, 255, 0.14));
@@ -223,7 +253,7 @@ const HISTORY_CHART_STYLES_CSS = `
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 10.5px;
+  font-size: 11.5px;
   line-height: 1.38;
   color: var(--ag-text-primary);
   font-variant-numeric: tabular-nums;
@@ -250,26 +280,28 @@ const HISTORY_CHART_STYLES_CSS = `
 #agy-usage-panel .ag-usage-history-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  max-height: 168px;
+  gap: 1px;
+  max-height: 132px;
   overflow-y: auto;
   scrollbar-width: thin;
+  min-width: 0;
 }
 
 #agy-usage-panel .ag-usage-history-header,
 #agy-usage-panel .ag-usage-history-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr) minmax(0, 0.65fr) minmax(0, 0.85fr);
+  grid-template-columns: minmax(0, 1.32fr) minmax(0, 0.84fr) minmax(0, 0.56fr) minmax(0, 0.88fr);
   align-items: center;
-  gap: 6px;
-  padding: 3px 6px;
-  border-radius: 6px;
-  font-size: 11px;
+  gap: 5px;
+  padding: 2.5px 6px;
+  border-radius: 5px;
+  font-size: 12px;
+  line-height: 1.3;
   font-variant-numeric: tabular-nums;
 }
 
 #agy-usage-panel .ag-usage-history-header {
-  font-size: 10px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--ag-text-muted);
   padding-bottom: 2px;
@@ -304,12 +336,18 @@ const HISTORY_CHART_STYLES_CSS = `
 
 #agy-usage-panel .ag-usage-history-tag {
   flex-shrink: 0;
-  font-size: 9.5px;
+  font-size: 10.5px;
   font-weight: 500;
   padding: 0 4px;
   border-radius: 4px;
   background: var(--ag-bg-subtle-pill);
   color: var(--ag-text-primary);
+}
+
+@media (max-width: 720px) {
+  #agy-usage-panel .ag-usage-history-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 #agy-usage-panel .ag-usage-history-num {

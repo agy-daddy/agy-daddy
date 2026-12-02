@@ -176,6 +176,25 @@
       "options": ["USD", "CNY"],
       "label": { "zh-CN": "参考费用与回本展示币种", "en": "Display currency" },
       "description": { "zh-CN": "切换美元 (USD) 或人民币 (CNY) 折算显示各期参考费用与净省金额", "en": "Switch reference API cost and ROI savings display between USD and CNY" }
+    },
+    {
+      "key": "colorScheme",
+      "type": "enum",
+      "default": "default",
+      "group": { "zh-CN": "外观与配色", "en": "Appearance & Palette" },
+      "options": [
+        { "value": "default", "label": { "zh-CN": "默认配色（跟随宿主）", "en": "Default (Follow Host)" } },
+        { "value": "amethyst", "label": { "zh-CN": "星夜紫晶（深色）", "en": "Amethyst Night (Dark)" } },
+        { "value": "indigo", "label": { "zh-CN": "深空靛蓝（深色）", "en": "Deep Indigo (Dark)" } },
+        { "value": "amber", "label": { "zh-CN": "暖炭琥珀（深色）", "en": "Warm Amber (Dark)" } },
+        { "value": "paper", "label": { "zh-CN": "清雅浅白（浅色）", "en": "Clean Paper (Light)" } },
+        { "value": "slate-light", "label": { "zh-CN": "极简雾灰（浅色）", "en": "Minimal Slate (Light)" } }
+      ],
+      "label": { "zh-CN": "配色方案", "en": "Color scheme" },
+      "description": {
+        "zh-CN": "选择用量统计面板与导出分享图片的统一配色方案，默认跟随宿主当前主题配色",
+        "en": "Select a unified color scheme for both the usage panel and exported share images (defaults to host theme)"
+      }
     }
   ]
 }

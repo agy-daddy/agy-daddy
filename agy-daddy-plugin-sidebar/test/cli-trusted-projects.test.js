@@ -84,8 +84,8 @@ test('readCliTrustedProjects deduplicates symlinks, trailing slashes, and case v
     fs.symlinkSync(repoA, symlinkToA);
     fs.symlinkSync(missingDir, brokenSymlink);
 
-    const realA = fs.realpathSync(repoA);
-    const realB = fs.realpathSync(repoB);
+    const realA = workspaceOrg.canonicalizePath(repoA);
+    const realB = workspaceOrg.canonicalizePath(repoB);
 
     const settingsFile = path.join(tempRoot, 'settings.json');
     const rawSettings = JSON.stringify({
@@ -179,7 +179,7 @@ test('readCliTrustedProjects silently skips missing config, invalid JSON, and un
         workspaceOrg,
         settingsPath: settingsFile
       });
-      assert.deepEqual(result, [fs.realpathSync(openDir)]);
+      assert.deepEqual(result, [workspaceOrg.canonicalizePath(openDir)]);
     }
   } finally {
     try {

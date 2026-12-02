@@ -6571,6 +6571,16 @@
             break;
           }
         }
+        if (cur !== el && typeof cur.getAttribute === 'function') {
+          const curTid = String(cur.getAttribute('data-testid') || '').trim();
+          if (curTid) {
+            const tidSel = `${tag}[data-testid="${escapeCssAttrValue(curTid)}"]`;
+            if (isUniqueRootSelector(tidSel, cur)) {
+              segments.unshift(tidSel);
+              break;
+            }
+          }
+        }
         let seg = buildRootSelectorToken(cur);
         const parent = cur.parentElement;
         if (parent && parent.children) {
@@ -6581,10 +6591,6 @@
           }
         }
         segments.unshift(seg);
-        const candidate = segments.join(' > ');
-        if (isUniqueRootSelector(candidate, el)) {
-          return candidate;
-        }
         cur = parent;
         depth++;
       }
@@ -6600,9 +6606,15 @@
       while (cur) {
         if (cur.nodeType === undefined || cur.nodeType === 1) {
           if (cur.isConnected !== false) {
-            const sel = buildRootSelectorToken(cur);
-            if (isUniqueRootSelector(sel, cur) || cur === doc?.body || cur === doc?.documentElement) {
-              return { selector: sel, fallback: true };
+            const curId = cur.id ? String(cur.id).trim() : '';
+            const curTid = typeof cur.getAttribute === 'function' ? String(cur.getAttribute('data-testid') || '').trim() : '';
+            const curRole = typeof cur.getAttribute === 'function' ? String(cur.getAttribute('role') || '').trim() : '';
+            const isDocRoot = cur === doc?.body || cur === doc?.documentElement;
+            if (curId || curTid || curRole || isDocRoot) {
+              const sel = buildRootSelectorToken(cur);
+              if (isDocRoot || isUniqueRootSelector(sel, cur)) {
+                return { selector: sel, fallback: true };
+              }
             }
           }
         }
@@ -6623,10 +6635,11 @@
       const id = el.id ? String(el.id).trim() : '';
       const testId = typeof el.getAttribute === 'function' ? String(el.getAttribute('data-testid') || '').trim() : '';
       const role = typeof el.getAttribute === 'function' ? String(el.getAttribute('role') || '').trim() : '';
+      const hasIdent = Boolean(id || testId || role || tag === 'html' || tag === 'body');
       let selector = buildRootSelectorToken(el);
       let fallback = false;
       let locatorHint = '';
-      if (el.isConnected === false || !isUniqueRootSelector(selector, el)) {
+      if (el.isConnected === false || !hasIdent || !isUniqueRootSelector(selector, el)) {
         const disambiguated = buildDisambiguatedSelector(el);
         if (disambiguated) {
           selector = disambiguated;
@@ -6649,12 +6662,23 @@
     }
 
     function recordPendingMutationRoot(target, kind) {
-      if (observerPendingRoots.size >= MAX_SHARED_MUTATION_ROOTS) return;
-      const entry = describeSharedMutationRoot(target, kind);
-      const key = `${entry.kind}:${entry.selector}:${entry.targetSelector || ''}`;
-      if (!observerPendingRoots.has(key)) {
-        observerPendingRoots.set(key, entry);
+      let el = target;
+      if (el && el.nodeType === 3) {
+        el = el.parentElement || el.parentNode || null;
       }
+      if (!el || (el.nodeType !== undefined && el.nodeType !== 1)) {
+        el = doc?.documentElement || null;
+      }
+      if (!el) return;
+      const existing = observerPendingRoots.get(el);
+      if (existing) {
+        if (kind === 'structural' && existing !== 'structural') {
+          observerPendingRoots.set(el, 'structural');
+        }
+        return;
+      }
+      if (observerPendingRoots.size >= MAX_SHARED_MUTATION_ROOTS) return;
+      observerPendingRoots.set(el, kind);
     }
 
     function classifySharedMutationTarget(target) {
@@ -6688,7 +6712,29 @@
       const runStructural = observerPendingStructural;
       const runChat = observerPendingChat;
       const runAnchors = observerPendingAnchorCheck || runStructural;
-      const roots = Array.from(observerPendingRoots.values());
+      const isolatedSubscribers = hasIsolatedDomSubscribers();
+      const domMutSet = state.events.get('host:dom-mutated@1');
+      let hasMainWorldDomSubscribers = false;
+      if (domMutSet && domMutSet.size > 0) {
+        for (const item of domMutSet) {
+          if (item && !item.isIsolated && typeof item.fn === 'function') {
+            hasMainWorldDomSubscribers = true;
+            break;
+          }
+        }
+      }
+      const roots = [];
+      if ((runStructural || runChat || runAnchors) && (isolatedSubscribers || hasMainWorldDomSubscribers)) {
+        const seenRootKeys = new Set();
+        for (const [el, kind] of observerPendingRoots.entries()) {
+          const entry = describeSharedMutationRoot(el, kind);
+          const key = `${entry.kind}:${entry.selector}:${entry.targetSelector || ''}`;
+          if (!seenRootKeys.has(key)) {
+            seenRootKeys.add(key);
+            roots.push(entry);
+          }
+        }
+      }
       observerPendingRoots.clear();
       observerPendingStructural = false;
       observerPendingChat = false;
@@ -6722,11 +6768,10 @@
           seq: ++sharedDomMutationSeq,
           ts: lastObserverFlushAt
         };
-        if (hasIsolatedDomSubscribers()) {
+        if (isolatedSubscribers) {
           dispatchToIsolated({ event: 'dom.mutated', ...sigPayload });
         }
-        const domMutSet = state.events.get('host:dom-mutated@1');
-        if (domMutSet && domMutSet.size > 0) {
+        if (hasMainWorldDomSubscribers) {
           for (const item of Array.from(domMutSet)) {
             if (!item.isIsolated && typeof item.fn === 'function') {
               try { item.fn(sigPayload); } catch {}

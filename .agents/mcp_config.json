@@ -1,0 +1,29 @@
+{
+  "mcpServers": {
+    "agy-daddy-demo-mcp": {
+      "command": "node",
+      "args": [
+        "-e",
+        "console.log('demo mcp placeholder')"
+      ],
+      "env": {
+        "AGY_DEMO_MODE": "1"
+      },
+      "disabled": false,
+      "tools": {
+        "demo_ping": {
+          "eager": false,
+          "description": "示例工具：用于演示 MCP GUI 编辑、JSON 源码修改与常驻/按需策略切换"
+        },
+        "demo_info": {
+          "eager": false,
+          "description": "示例工具：返回当前演示配置元信息"
+        }
+      }
+    },
+    "dak-spanner": {
+      "disabled": true,
+      "workspaceOverride": true
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "workspaceOverrides": {
+    "mcp": {
+      "dak-spanner": {
+        "disabled": true,
+        "updatedAt": "2026-12-01T11:56:10.015Z"
+      }
+    }
+  }
+}

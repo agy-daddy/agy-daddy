@@ -223,7 +223,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-pet",
       "localRepo": "agy-daddy-plugin-pet",
-      "manifestSha512": "sha512-Zgxqqs8YRdR2ca0Pu3lXM9NNNe5ax9noHZo4/lAA0k49RrhLNJx7lGNYHIpKKrJ0+qhcOSfv76wDdPmYn7FSIQ=="
+      "manifestSha512": "sha512-LQxo0nCcP9yNWgar86wTUGvvwf2BYyfvPsMg3fLWPhjO+k89JKuciPfOpw34Fv6mlUCUbbc5VRyLlYhlk3BjBw=="
     },
     {
       "id": "agy-daddy.sidebar",

@@ -10,7 +10,7 @@ const {
   isValidActivationEvent
 } = require('./constants');
 const {
-  isSecretEnvVar,
+  isDisallowedWorkerEnvVar,
   isForbiddenFsPath,
   getCapabilityPolicy
 } = require('./capability-policy');
@@ -745,10 +745,10 @@ function evaluateTrustPolicy(manifest, trustLevel = 'T2', grantedPermissions = [
       denied.push(envCap);
       continue;
     }
-    if (isSecretEnvVar(varName) && trustLevel !== 'T0') {
+    if (isDisallowedWorkerEnvVar(varName) && trustLevel !== 'T0') {
       deniedEnv.push(varName);
       denied.push(envCap);
-      warnings.push(`SECRET_ENV_DENIED: 非 T0 插件禁止申请凭证类环境变量 ${varName}`);
+      warnings.push(`SECRET_ENV_DENIED: 非 T0 插件禁止申请凭证或高危运行时环境变量 ${varName}`);
       continue;
     }
     if (trustLevel === 'T0') {

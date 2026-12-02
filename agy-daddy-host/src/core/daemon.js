@@ -37,6 +37,7 @@ const {
 } = require('../contracts/manifest-validator');
 const {
   assertWorkerIpcAllowed,
+  assertHostCommandAllowed,
   buildPluginCapabilityReport
 } = require('../contracts/capability-policy');
 const {
@@ -967,6 +968,11 @@ class AgyDaddyDaemon extends EventEmitter {
       err.statusCode = 404;
       throw err;
     }
+    if (rec.pluginId === '__host__' || rec.commandId.startsWith('host.')) {
+      if (opts.callerPluginId && opts.callerPluginId !== '__host__') {
+        assertHostCommandAllowed(rec.commandId, opts.callerPermissions || [], opts.callerPluginId);
+      }
+    }
     const result = await rec.handler(...(Array.isArray(args) ? args : []));
     return result === undefined ? null : result;
   }
@@ -1142,7 +1148,11 @@ class AgyDaddyDaemon extends EventEmitter {
           return daemon.registerCommand(pluginId, commandId, handler);
         },
         execute(commandId, args = []) {
-          return daemon.executeCommand(commandId, args);
+          return daemon.executeCommand(commandId, args, {
+            callerPluginId: pluginId,
+            callerTrustLevel: trustPolicy?.trustLevel || 'T0',
+            callerPermissions: perms
+          });
         }
       },
       tray: daemon.trayManager.createScopedApi(pluginId, {
@@ -1164,12 +1174,16 @@ class AgyDaddyDaemon extends EventEmitter {
     const canonicalPluginDir = safeRealpath(pluginDir);
     const canonicalStateDir = safeRealpath(this.stateDir);
     const pluginDataDir = getPluginDataDir(pluginId, { ...this.options, stateDir: canonicalStateDir });
-    const workspaceRoots = [this.getWorkspaceRoot(), ...(Array.isArray(this.options.workspaceRoots) ? this.options.workspaceRoots : [])].filter(Boolean);
+    const workspaceRoots = [
+      ...(this.options.workspaceRoot ? [path.resolve(this.options.workspaceRoot)] : []),
+      ...(Array.isArray(this.options.workspaceRoots) ? this.options.workspaceRoots : [])
+    ].filter(Boolean);
     const envResult = buildWorkerEnv(process.env, {
       pluginId,
       hostDir: canonicalHostDir,
       trustLevel: trustPolicy?.trustLevel || 'T2',
-      grantedEnv: trustPolicy?.grantedEnv || []
+      grantedEnv: trustPolicy?.grantedEnv || [],
+      filterExistingPathDirs: true
     });
     const permResult = buildWorkerPermissionArgs({
       pluginDir: canonicalPluginDir,
@@ -1179,8 +1193,16 @@ class AgyDaddyDaemon extends EventEmitter {
       grantedFsPaths: trustPolicy?.grantedFsPaths || [],
       grantedEnv: trustPolicy?.grantedEnv || [],
       workspaceRoots,
-      sourceEnv: process.env
+      sourceEnv: envResult.env,
+      allowedFlags: this.options.allowedNodeEnvironmentFlags || process.allowedNodeEnvironmentFlags
     });
+    if (!permResult.supported || !permResult.flag) {
+      const permErr = new Error(
+        `PERMISSION_MODEL_UNSUPPORTED: Node runtime ${process.version} does not support --permission/--experimental-permission; refusing to start non-T0 worker for ${pluginId}`
+      );
+      permErr.code = 'PERMISSION_MODEL_UNSUPPORTED';
+      throw permErr;
+    }
     const isolationMeta = {
       permissionModel: permResult.flag || 'unsupported',
       envWhitelistActive: true,
@@ -1378,13 +1400,22 @@ class AgyDaddyDaemon extends EventEmitter {
             }
             reply(true);
           } else if (action === 'executeCommand') {
-            const res = await this.executeCommand(payload.commandId, payload.args || []);
+            const res = await this.executeCommand(payload.commandId, payload.args || [], {
+              callerPluginId: pluginId,
+              callerTrustLevel: trustPolicy.trustLevel || 'T2',
+              callerPermissions: perms
+            });
             reply(res);
           } else if (action === 'registerTrayMenuItem') {
             const hydrated = hydrateWorkerTrayDef(payload.def);
             const handle = this.trayManager.registerPluginMenuItem(pluginId, hydrated, {
               pluginDir,
-              executeCommand: (cmdId, args, opts) => this.executeCommand(cmdId, args, opts)
+              executeCommand: (cmdId, args, opts) => this.executeCommand(cmdId, args, {
+                ...(opts || {}),
+                callerPluginId: pluginId,
+                callerTrustLevel: trustPolicy.trustLevel || 'T2',
+                callerPermissions: perms
+              })
             });
             reply({ id: handle.id, fullId: handle.fullId });
           } else if (action === 'updateTrayMenuItem') {
@@ -1591,7 +1622,12 @@ class AgyDaddyDaemon extends EventEmitter {
       if (Array.isArray(manifest.contributes?.['tray.menu'])) {
         this.trayManager.registerManifestContributions(manifest.id, manifest, {
           pluginDir: record.installPath,
-          executeCommand: (cmdId, args, opts) => this.executeCommand(cmdId, args, opts)
+          executeCommand: (cmdId, args, cmdOpts) => this.executeCommand(cmdId, args, {
+            ...(cmdOpts || {}),
+            callerPluginId: manifest.id,
+            callerTrustLevel: trustPolicy.trustLevel || 'T2',
+            callerPermissions: trustPolicy.granted || []
+          })
         });
       }
 
@@ -2836,7 +2872,13 @@ class AgyDaddyDaemon extends EventEmitter {
       const commandId = String(body?.commandId || '').trim();
       if (!commandId) throw new Error('commandId is required');
       const args = Array.isArray(body?.args) ? body.args : [];
-      const result = await this.executeCommand(commandId, args, { pluginId: meta.pluginId });
+      const activeEntry = this.activePlugins.get(meta.pluginId);
+      const result = await this.executeCommand(commandId, args, {
+        pluginId: meta.pluginId,
+        callerPluginId: meta.pluginId,
+        callerTrustLevel: activeEntry?.trustPolicy?.trustLevel || 'T2',
+        callerPermissions: activeEntry?.trustPolicy?.granted || []
+      });
       return { ok: true, result };
     });
   }

@@ -49,7 +49,8 @@
     "dom:write",
     "rpc:read",
     "bridge:route",
-    "ui:desktop-overlay"
+    "ui:desktop-overlay",
+    "host:control"
   ],
   "contributes": {
     "desktop.overlay": {

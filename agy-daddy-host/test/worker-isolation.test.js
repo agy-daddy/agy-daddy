@@ -10,15 +10,19 @@ const { AgyDaddyDaemon } = require('../src/core/daemon');
 const { validateManifest, evaluateTrustPolicy } = require('../src/contracts/manifest-validator');
 const {
   isSecretEnvVar,
+  isDangerousRuntimeEnvVar,
+  isDisallowedWorkerEnvVar,
   isForbiddenFsPath,
   getCapabilityPolicy,
   assertWorkerIpcAllowed,
+  assertHostCommandAllowed,
   buildPluginCapabilityReport
 } = require('../src/contracts/capability-policy');
 const {
   buildWorkerEnv,
   buildWorkerPermissionArgs,
-  resolveNodePermissionFlag
+  resolveNodePermissionFlag,
+  safeRealpath
 } = require('../src/core/worker-isolation');
 const { renderPluginPermissionsSection, attachPluginPermissionsEnhancer } = require('../src/renderer/plugin-permissions-ui');
 const { renderDiagnosticsPageHtml } = require('../src/core/diagnostics-page');
@@ -292,7 +296,12 @@ test('Worker 实测隔离：env 白名单、禁止未授权文件读取与 spawn
     assert.equal(sbRes.value.cliSettingsEnv, cliSettingsPath);
     assert.equal(sbRes.value.hasGithubToken, false);
     assert.equal(sbRes.value.projects.length, 1);
-    assert.equal(fs.realpathSync(sbRes.value.projects[0]), fs.realpathSync(trustedProjectDir));
+    const actualProj = safeRealpath(sbRes.value.projects[0]);
+    const expectedProj = safeRealpath(trustedProjectDir);
+    assert.equal(
+      process.platform === 'win32' ? actualProj.toLowerCase() : actualProj,
+      process.platform === 'win32' ? expectedProj.toLowerCase() : expectedProj
+    );
     assert.equal(sbRes.value.spawnStatus, 0);
     assert.equal(sbRes.value.spawnStdout, 'spawn-ok');
 
@@ -349,9 +358,9 @@ test('UI 权限提示：渲染实际授予能力、强制 vs 声明边界与 T2 
     isolationReport: report
   });
   assert.ok(section.textContent.includes('T2 未审核'));
-  assert.ok(section.textContent.includes('worker (--permission)'));
-  assert.ok(section.textContent.includes('fs:user-files · 强制'));
-  assert.ok(section.textContent.includes('net:listen · 声明'));
+  assert.ok(section.textContent.includes('worker (--permission 已启用)'));
+  assert.ok(section.textContent.includes('fs:user-files · 已启用'));
+  assert.ok(section.textContent.includes('net:listen · 仅声明'));
   assert.ok(section.textContent.includes('DEMO_VAR'));
   assert.ok(section.textContent.includes('已强制隔离'));
   assert.ok(section.textContent.includes('未强制隔离'));
@@ -369,4 +378,254 @@ test('UI 权限提示：渲染实际授予能力、强制 vs 声明边界与 T2 
   const diagHtml = renderDiagnosticsPageHtml({ port: 19999, token: 'tok' });
   assert.ok(diagHtml.includes('权限与隔离'));
   assert.ok(diagHtml.includes('T2 未审核'));
+  assert.ok(diagHtml.includes('仅 fetch 校验'));
+  assert.ok(diagHtml.includes('未启动'));
+});
+
+test('Regression #1: 默认写权限仅限插件数据目录、收窄 hostDir、拒绝通配符/Windows/软链越权路径', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-iso-path-'));
+  try {
+    const homeDir = path.join(tmp, 'home');
+    const sshDir = path.join(homeDir, '.ssh');
+    const workspaceDir = path.join(tmp, 'workspace');
+    const hostDir = path.join(tmp, 'host');
+    const pluginDir = path.join(tmp, 'plugin');
+    const pluginDataDir = path.join(tmp, 'state', 'plugins', 'third.demo');
+    const exportDir = path.join(tmp, 'export');
+    fs.mkdirSync(sshDir, { recursive: true });
+    fs.mkdirSync(workspaceDir, { recursive: true });
+    fs.mkdirSync(path.join(hostDir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(hostDir, 'package.json'), '{"name":"host"}', 'utf8');
+    fs.mkdirSync(pluginDir, { recursive: true });
+    fs.mkdirSync(exportDir, { recursive: true });
+
+    const symlinkToSsh = path.join(tmp, 'alias-ssh');
+    let symlinkCreated = false;
+    try {
+      fs.symlinkSync(sshDir, symlinkToSsh, 'dir');
+      symlinkCreated = true;
+    } catch {}
+
+    // 禁止通配符、Windows 敏感路径、UNC/设备路径与 home 根
+    assert.equal(isForbiddenFsPath('/tmp/*'), true);
+    assert.equal(isForbiddenFsPath('C:\\Windows\\System32'), true);
+    assert.equal(isForbiddenFsPath('\\\\?\\C:\\Users'), true);
+    assert.equal(isForbiddenFsPath(homeDir, { homeDir }), true);
+    assert.equal(isForbiddenFsPath(path.dirname(homeDir), { homeDir }), true);
+
+    const permArgs = buildWorkerPermissionArgs({
+      pluginDir,
+      pluginDataDir,
+      hostDir,
+      grantedPermissions: ['fs:plugin-data', 'fs:user-files'],
+      grantedFsPaths: symlinkCreated ? [symlinkToSsh, '/tmp/wild*'] : ['/tmp/wild*'],
+      grantedEnv: ['AGY_DADDY_EXPORT_DIR'],
+      workspaceRoots: [workspaceDir],
+      sourceEnv: { AGY_DADDY_EXPORT_DIR: exportDir, PATH: '' },
+      homeDir,
+      allowedFlags: new Set(['--permission'])
+    });
+
+    // 写权限默认仅限 pluginDataDir，不包含 .agy-daddy、workspaceDir 或 exportDir
+    assert.equal(permArgs.fsWritePaths.includes(path.resolve(pluginDataDir)), true);
+    assert.equal(permArgs.fsWritePaths.some((p) => p.includes('.agy-daddy')), false);
+    assert.equal(permArgs.fsWritePaths.includes(path.resolve(workspaceDir)), false);
+    assert.equal(permArgs.fsWritePaths.includes(path.resolve(exportDir)), false);
+
+    // hostDir 仅开放 src 与 package.json，不开放整包根目录
+    assert.equal(permArgs.fsReadPaths.includes(path.resolve(hostDir)), false);
+    assert.equal(permArgs.fsReadPaths.includes(path.resolve(hostDir, 'src')), true);
+    assert.equal(permArgs.fsReadPaths.includes(path.resolve(hostDir, 'package.json')), true);
+
+    // 软链指向 .ssh 与通配符路径不得进入授权集
+    if (symlinkCreated) {
+      assert.equal(permArgs.fsReadPaths.includes(path.resolve(symlinkToSsh)), false);
+      assert.equal(permArgs.fsReadPaths.includes(safeRealpath(sshDir)), false);
+    }
+    assert.equal(permArgs.fsReadPaths.some((p) => p.includes('*')), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Regression #2: 不支持权限模型时拒绝启动非 T0 worker，UI 报告如实反映 pending/unsupported/net:outbound', async () => {
+  const pendingReport = buildPluginCapabilityReport(
+    { id: 'third.pending', permissions: ['fs:user-files', 'net:outbound:api.example.com', 'net:listen'] },
+    { trustLevel: 'T2', nodeIsolation: 'worker', granted: ['fs:plugin-data', 'fs:user-files', 'net:outbound:api.example.com', 'net:listen'] },
+    null
+  );
+  assert.equal(pendingReport.permissionModel, 'pending');
+  assert.equal(pendingReport.envWhitelistActive, false);
+  assert.equal(pendingReport.grantedCapabilities.find((c) => c.permission === 'fs:user-files').enforced, false);
+  assert.equal(pendingReport.grantedCapabilities.find((c) => c.permission === 'fs:user-files').enforcementLabel, '未启动');
+  assert.equal(pendingReport.grantedCapabilities.find((c) => c.permission === 'net:outbound:api.example.com').enforcementLabel, '仅 fetch 校验');
+  assert.equal(pendingReport.t2Warning.includes('已启用进程级隔离'), false);
+
+  const unsupportedReport = buildPluginCapabilityReport(
+    { id: 'third.unsup', permissions: ['fs:user-files', 'process:spawn'] },
+    { trustLevel: 'T2', nodeIsolation: 'worker', granted: ['fs:plugin-data', 'fs:user-files', 'process:spawn'] },
+    { permissionModel: 'unsupported', envWhitelistActive: false }
+  );
+  assert.equal(unsupportedReport.grantedCapabilities.find((c) => c.permission === 'fs:user-files').enforcementLabel, '未启用');
+  assert.equal(unsupportedReport.grantedCapabilities.find((c) => c.permission === 'process:spawn').enforced, false);
+  assert.equal(unsupportedReport.t2Warning.includes('已拒绝启动'), true);
+
+  const doc = createMockDocument();
+  const pendingSection = renderPluginPermissionsSection(doc, { id: 'third.pending', trustLevel: 'T2', isolationReport: pendingReport });
+  assert.ok(pendingSection.textContent.includes('worker (未启动)'));
+  assert.ok(pendingSection.textContent.includes('env 白名单（未启动）'));
+  assert.ok(pendingSection.textContent.includes('net:outbound:api.example.com · 仅 fetch 校验'));
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-iso-unsup-'));
+  try {
+    const dir = makeTempPlugin(tmp, 'third.noperm', { permissions: ['fs:plugin-data'] });
+    const daemon = new AgyDaddyDaemon({
+      stateDir: path.join(tmp, 'state'),
+      allowedNodeEnvironmentFlags: new Set(),
+      plugins: [{ id: 'third.noperm', installPath: dir, trustLevel: 'T2', grantedPermissions: ['fs:plugin-data'], enabled: true }]
+    });
+    await daemon.start();
+    const active = daemon.activePlugins.get('third.noperm');
+    assert.equal(active, undefined);
+    const diag = daemon.pluginErrors.get('third.noperm');
+    assert.ok(diag);
+    assert.ok(String(diag.message || '').includes('PERMISSION_MODEL_UNSUPPORTED'));
+    await daemon.stop();
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Regression #3: 宿主命令保留调用方身份并校验 host:control，普通跨插件命令仍可用', async () => {
+  assert.throws(() => assertHostCommandAllowed('host.focusWindow', [], 'third.nohost'), /PERMISSION_DENIED/);
+  assert.equal(assertHostCommandAllowed('host.focusWindow', ['host:control'], 'third.withhost'), 'host:control');
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-iso-ipc-'));
+  try {
+    const callerDeniedDir = makeTempPlugin(tmp, 'third.cmd-denied', {
+      permissions: ['fs:plugin-data'],
+      code: `
+        exports.activate = async (host) => {
+          host.services.provide('cmdDenied', {
+            callHost: async () => {
+              try {
+                await host.commands.execute('host.focusWindow', []);
+                return { ok: true };
+              } catch (err) {
+                return { ok: false, error: err.message, code: err.code || null };
+              }
+            },
+            callPeer: async () => host.commands.execute('peer.ping', ['hello'])
+          });
+        };
+      `
+    });
+    const callerAllowedDir = makeTempPlugin(tmp, 'third.cmd-allowed', {
+      permissions: ['fs:plugin-data', 'host:control'],
+      code: `
+        exports.activate = async (host) => {
+          host.services.provide('cmdAllowed', {
+            callHost: async () => host.commands.execute('host.focusWindow', [])
+          });
+        };
+      `
+    });
+    const peerDir = makeTempPlugin(tmp, 'third.peer', {
+      permissions: ['fs:plugin-data'],
+      code: `
+        exports.activate = async (host) => {
+          host.commands.register('peer.ping', (msg) => ({ pong: msg }));
+        };
+      `
+    });
+
+    const daemon = new AgyDaddyDaemon({
+      stateDir: path.join(tmp, 'state'),
+      plugins: [
+        { id: 'third.peer', installPath: peerDir, trustLevel: 'T2', grantedPermissions: ['fs:plugin-data'], enabled: true },
+        { id: 'third.cmd-denied', installPath: callerDeniedDir, trustLevel: 'T2', grantedPermissions: ['fs:plugin-data'], enabled: true },
+        { id: 'third.cmd-allowed', installPath: callerAllowedDir, trustLevel: 'T2', grantedPermissions: ['fs:plugin-data', 'host:control'], enabled: true }
+      ]
+    });
+    daemon.focusAntigravityWindow = async () => ({ ok: true, focused: true });
+    await daemon.start();
+
+    const deniedRes = await daemon.bus.callService('cmdDenied', 'callHost', []);
+    assert.equal(deniedRes.value.ok, false);
+    assert.ok(String(deniedRes.value.error).includes('PERMISSION_DENIED'));
+
+    const peerRes = await daemon.bus.callService('cmdDenied', 'callPeer', []);
+    assert.deepEqual(peerRes.value, { pong: 'hello' });
+
+    const allowedRes = await daemon.bus.callService('cmdAllowed', 'callHost', []);
+    assert.deepEqual(allowedRes.value, { ok: true, focused: true });
+
+    await daemon.stop();
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Regression #4 & #5: 剥离代理 URL 凭证、拦截危险运行时变量，过滤不存在的 PATH 目录使 remote T1 worker 正常启动', async () => {
+  assert.equal(isDangerousRuntimeEnvVar('NODE_OPTIONS'), true);
+  assert.equal(isDangerousRuntimeEnvVar('LD_PRELOAD'), true);
+  assert.equal(isDangerousRuntimeEnvVar('DYLD_INSERT_LIBRARIES'), true);
+  assert.equal(isDangerousRuntimeEnvVar('ELECTRON_RUN_AS_NODE'), true);
+  assert.equal(isDangerousRuntimeEnvVar('NODE_ENV'), false);
+  assert.equal(isDisallowedWorkerEnvVar('NODE_OPTIONS'), true);
+
+  const policy = evaluateTrustPolicy(
+    { id: 'third.badenv', publisher: 'third', env: ['NODE_OPTIONS', 'LD_PRELOAD'] },
+    'T2',
+    ['env:NODE_OPTIONS', 'env:LD_PRELOAD']
+  );
+  assert.equal(policy.allowed, false);
+  assert.ok(policy.denied.includes('env:NODE_OPTIONS'));
+  assert.ok(policy.denied.includes('env:LD_PRELOAD'));
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-iso-envpath-'));
+  const prevPath = process.env.PATH;
+  try {
+    const existingBin = path.join(tmp, 'bin');
+    fs.mkdirSync(existingBin, { recursive: true });
+    const missingBin = path.join(tmp, 'does-not-exist-dir');
+    const { env } = buildWorkerEnv({
+      PATH: [missingBin, existingBin].join(path.delimiter),
+      HTTP_PROXY: 'http://alice:s3cr3t@127.0.0.1:7890',
+      HTTPS_PROXY: 'https://bob:pw@proxy.local:8443/',
+      NODE_OPTIONS: '--require /tmp/evil.js',
+      DYLD_INSERT_LIBRARIES: '/tmp/evil.dylib',
+      ELECTRON_RUN_AS_NODE: '1'
+    }, {
+      pluginId: 'third.env',
+      trustLevel: 'T2',
+      grantedEnv: ['NODE_OPTIONS', 'DYLD_INSERT_LIBRARIES'],
+      filterExistingPathDirs: true
+    });
+    assert.equal(env.HTTP_PROXY, 'http://127.0.0.1:7890');
+    assert.equal(env.HTTPS_PROXY, 'https://proxy.local:8443/');
+    assert.equal(env.NODE_OPTIONS, undefined);
+    assert.equal(env.DYLD_INSERT_LIBRARIES, undefined);
+    assert.equal(env.ELECTRON_RUN_AS_NODE, undefined);
+    assert.equal(env.PATH, existingBin);
+
+    // 验证 remote 在 PATH 含不存在目录时以 T1 worker 正常启动（不因 cloudflared.js:27 探测报 ERR_ACCESS_DENIED）
+    process.env.PATH = [missingBin, prevPath].filter(Boolean).join(path.delimiter);
+    const remoteDir = path.resolve(__dirname, '..', '..', 'agy-daddy-plugin-remote');
+    const remoteManifest = JSON.parse(fs.readFileSync(path.join(remoteDir, 'agy-plugin.json'), 'utf8'));
+    const granted = [
+      ...(remoteManifest.permissions || []),
+      ...(remoteManifest.env || []).map((k) => `env:${k}`)
+    ];
+    const daemon = new AgyDaddyDaemon({
+      stateDir: path.join(tmp, 'state'),
+      plugins: [{ id: remoteManifest.id, installPath: remoteDir, trustLevel: 'T1', grantedPermissions: granted, enabled: true }]
+    });
+    await daemon.start();
+    assert.ok(daemon.activePlugins.has(remoteManifest.id), 'remote T1 worker should activate without ERR_ACCESS_DENIED');
+    await daemon.stop();
+  } finally {
+    process.env.PATH = prevPath;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

@@ -3,7 +3,20 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { isSecretEnvVar, isForbiddenFsPath } = require('../contracts/capability-policy');
+const {
+  isSecretEnvVar,
+  isDisallowedWorkerEnvVar,
+  isForbiddenFsPath
+} = require('../contracts/capability-policy');
+
+const PROXY_ENV_KEYS = Object.freeze(new Set([
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'ALL_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'all_proxy'
+]));
 
 const BASE_ENV_WHITELIST = Object.freeze(new Set([
   'PATH',
@@ -56,12 +69,60 @@ function isBaseEnvAllowed(key) {
   return BASE_ENV_PREFIXES.some((prefix) => key.startsWith(prefix));
 }
 
+function sanitizeProxyUrl(rawValue) {
+  const trimmed = String(rawValue || '').trim();
+  if (!trimmed) return null;
+  const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed);
+  try {
+    const parsed = new URL(hasScheme ? trimmed : `http://${trimmed}`);
+    if (!parsed.username && !parsed.password) {
+      return trimmed;
+    }
+    parsed.username = '';
+    parsed.password = '';
+    let formatted = parsed.toString();
+    if (!hasScheme) {
+      formatted = formatted.replace(/^http:\/\//i, '');
+    }
+    if (!trimmed.endsWith('/') && parsed.pathname === '/' && !parsed.search && !parsed.hash) {
+      formatted = formatted.replace(/\/$/, '');
+    }
+    return formatted;
+  } catch {
+    if (trimmed.includes('@')) return null;
+    return trimmed;
+  }
+}
+
+function isExistingDir(targetPath) {
+  try {
+    return fs.existsSync(targetPath) && fs.statSync(targetPath).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function sanitizePathEnv(rawPath, options = {}) {
+  const { homeDir = os.homedir(), filterExistingDirs = false } = options;
+  const parts = String(rawPath || '').split(path.delimiter).filter(Boolean);
+  const kept = [];
+  for (const dir of parts) {
+    const check = isPathSafeForPermission(dir, homeDir);
+    if (!check.ok) continue;
+    if (filterExistingDirs && !isExistingDir(check.real)) continue;
+    kept.push(dir);
+  }
+  return kept.join(path.delimiter);
+}
+
 function buildWorkerEnv(sourceEnv = process.env, options = {}) {
   const {
     pluginId = '',
     hostDir = '',
     trustLevel = 'T2',
-    grantedEnv = []
+    grantedEnv = [],
+    homeDir = os.homedir(),
+    filterExistingPathDirs = false
   } = options;
 
   const env = {};
@@ -72,21 +133,31 @@ function buildWorkerEnv(sourceEnv = process.env, options = {}) {
 
   for (const [key, val] of Object.entries(src)) {
     if (val === undefined) continue;
-    if (isSecretEnvVar(key)) {
-      blockedSecretKeys.push(key);
+    if (isDisallowedWorkerEnvVar(key)) {
+      if (isSecretEnvVar(key)) blockedSecretKeys.push(key);
       continue;
     }
     if (isBaseEnvAllowed(key) || allowedDeclared.has(key)) {
-      env[key] = String(val);
+      if (PROXY_ENV_KEYS.has(key)) {
+        const cleanProxy = sanitizeProxyUrl(val);
+        if (!cleanProxy) continue;
+        env[key] = cleanProxy;
+      } else if (key === 'PATH') {
+        env[key] = sanitizePathEnv(val, { homeDir, filterExistingDirs: Boolean(filterExistingPathDirs) });
+      } else {
+        env[key] = String(val);
+      }
       passedKeys.push(key);
     }
   }
 
-  // 若 T0 插件未来也走 worker，允许其声明的显式非基础变量；非 T0 绝不放行凭证类变量
+  // 若 T0 插件未来也走 worker，允许其声明的显式非基础变量；非 T0 绝不放行凭证或高危注入变量
   if (trustLevel === 'T0') {
     for (const varName of allowedDeclared) {
       if (Object.prototype.hasOwnProperty.call(src, varName) && src[varName] !== undefined) {
-        env[varName] = String(src[varName]);
+        env[varName] = PROXY_ENV_KEYS.has(varName)
+          ? (sanitizeProxyUrl(src[varName]) || '')
+          : String(src[varName]);
         if (!passedKeys.includes(varName)) passedKeys.push(varName);
       }
     }
@@ -124,11 +195,12 @@ function expandUserPath(rawPath, homeDir = os.homedir()) {
 function safeRealpath(rawPath) {
   if (!rawPath) return rawPath;
   const resolved = path.resolve(String(rawPath));
+  const nativeRealpath = fs.realpathSync.native || fs.realpathSync;
   try {
-    return fs.realpathSync(resolved);
+    return nativeRealpath(resolved);
   } catch {
     try {
-      const parentReal = fs.realpathSync(path.dirname(resolved));
+      const parentReal = nativeRealpath(path.dirname(resolved));
       return path.join(parentReal, path.basename(resolved));
     } catch {
       return resolved;
@@ -136,26 +208,36 @@ function safeRealpath(rawPath) {
   }
 }
 
-function addPathWithRealpath(targetSet, rawPath, homeDir = os.homedir()) {
+function isPathSafeForPermission(rawPath, homeDir = os.homedir()) {
+  if (isForbiddenFsPath(rawPath, { homeDir })) return { ok: false, resolved: '', real: '' };
   const expanded = expandUserPath(rawPath, homeDir);
-  if (!expanded) return;
+  if (!expanded || isForbiddenFsPath(expanded, { homeDir })) return { ok: false, resolved: '', real: '' };
   const resolved = path.resolve(expanded);
-  targetSet.add(resolved);
+  if (isForbiddenFsPath(resolved, { homeDir })) return { ok: false, resolved: '', real: '' };
   const real = safeRealpath(resolved);
-  if (real) targetSet.add(real);
+  if (isForbiddenFsPath(real, { homeDir })) return { ok: false, resolved: '', real: '' };
+  return { ok: true, resolved, real };
+}
+
+function addPathWithRealpath(targetSet, rawPath, homeDir = os.homedir()) {
+  const check = isPathSafeForPermission(rawPath, homeDir);
+  if (!check.ok) return false;
+  targetSet.add(check.resolved);
+  if (check.real) targetSet.add(check.real);
+  return true;
 }
 
 function collectCliTrustedWorkspaceDirs(settingsPath, homeDir) {
   if (!settingsPath) return [];
   try {
-    const resolved = path.resolve(expandUserPath(settingsPath, homeDir));
-    if (!fs.existsSync(resolved)) return [];
-    const parsed = JSON.parse(fs.readFileSync(resolved, 'utf8'));
+    const check = isPathSafeForPermission(settingsPath, homeDir);
+    if (!check.ok || !fs.existsSync(check.real)) return [];
+    const parsed = JSON.parse(fs.readFileSync(check.real, 'utf8'));
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.trustedWorkspaces)) {
       return [];
     }
     return parsed.trustedWorkspaces
-      .filter((item) => typeof item === 'string' && item.trim() && !isForbiddenFsPath(item));
+      .filter((item) => typeof item === 'string' && item.trim() && isPathSafeForPermission(item, homeDir).ok);
   } catch {
     return [];
   }
@@ -168,6 +250,7 @@ function buildWorkerPermissionArgs(options = {}) {
     hostDir,
     grantedPermissions = [],
     grantedFsPaths = [],
+    grantedFsWritePaths = [],
     grantedEnv = [],
     workspaceRoots = [],
     sourceEnv = process.env,
@@ -189,7 +272,15 @@ function buildWorkerPermissionArgs(options = {}) {
     addPathWithRealpath(fsWriteSet, pluginDataDir, homeDir);
   }
 
-  if (hostDir) addPathWithRealpath(fsReadSet, hostDir, homeDir);
+  if (hostDir) {
+    const resolvedHost = path.resolve(expandUserPath(hostDir, homeDir));
+    addPathWithRealpath(fsReadSet, path.join(resolvedHost, 'src'), homeDir);
+    addPathWithRealpath(fsReadSet, path.join(resolvedHost, 'package.json'), homeDir);
+    const hostNodeModules = path.join(resolvedHost, 'node_modules');
+    if (isExistingDir(hostNodeModules)) {
+      addPathWithRealpath(fsReadSet, hostNodeModules, homeDir);
+    }
+  }
   if (pluginDir) addPathWithRealpath(fsReadSet, pluginDir, homeDir);
 
   if (perms.has('fs:brain-read')) {
@@ -221,16 +312,14 @@ function buildWorkerPermissionArgs(options = {}) {
   }
 
   if (perms.has('fs:user-files')) {
-    addPathWithRealpath(fsReadSet, path.join(homeDir, '.agy-daddy'), homeDir);
-    addPathWithRealpath(fsWriteSet, path.join(homeDir, '.agy-daddy'), homeDir);
+    addPathWithRealpath(fsReadSet, path.join(homeDir, '.agy-daddy', 'session-org.json'), homeDir);
     for (const root of Array.isArray(workspaceRoots) ? workspaceRoots : []) {
       if (!root) continue;
       addPathWithRealpath(fsReadSet, root, homeDir);
-      addPathWithRealpath(fsWriteSet, root, homeDir);
     }
     for (const extraPath of Array.isArray(grantedFsPaths) ? grantedFsPaths : []) {
       if (!extraPath) continue;
-      addPathWithRealpath(fsReadSet, extraPath, homeDir);
+      if (!addPathWithRealpath(fsReadSet, extraPath, homeDir)) continue;
       const normExtra = String(extraPath).replace(/\\/g, '/');
       if (normExtra.endsWith('antigravity-cli/settings.json')) {
         for (const wsDir of collectCliTrustedWorkspaceDirs(extraPath, homeDir)) {
@@ -238,20 +327,25 @@ function buildWorkerPermissionArgs(options = {}) {
         }
       }
     }
+    for (const writePath of Array.isArray(grantedFsWritePaths) ? grantedFsWritePaths : []) {
+      if (!writePath) continue;
+      if (addPathWithRealpath(fsWriteSet, writePath, homeDir)) {
+        addPathWithRealpath(fsReadSet, writePath, homeDir);
+      }
+    }
     if (envSet.has('AGY_DADDY_CLI_SETTINGS_PATH') && sourceEnv?.AGY_DADDY_CLI_SETTINGS_PATH) {
       const cliSettingsPath = sourceEnv.AGY_DADDY_CLI_SETTINGS_PATH;
-      addPathWithRealpath(fsReadSet, cliSettingsPath, homeDir);
-      for (const wsDir of collectCliTrustedWorkspaceDirs(cliSettingsPath, homeDir)) {
-        addPathWithRealpath(fsReadSet, wsDir, homeDir);
+      if (addPathWithRealpath(fsReadSet, cliSettingsPath, homeDir)) {
+        for (const wsDir of collectCliTrustedWorkspaceDirs(cliSettingsPath, homeDir)) {
+          addPathWithRealpath(fsReadSet, wsDir, homeDir);
+        }
       }
     }
     if (envSet.has('AGY_DADDY_EXPORT_DIR') && sourceEnv?.AGY_DADDY_EXPORT_DIR) {
       addPathWithRealpath(fsReadSet, sourceEnv.AGY_DADDY_EXPORT_DIR, homeDir);
-      addPathWithRealpath(fsWriteSet, sourceEnv.AGY_DADDY_EXPORT_DIR, homeDir);
     }
     if (envSet.has('AGY_DADDY_GEMINI_CONFIG_DIR') && sourceEnv?.AGY_DADDY_GEMINI_CONFIG_DIR) {
       addPathWithRealpath(fsReadSet, sourceEnv.AGY_DADDY_GEMINI_CONFIG_DIR, homeDir);
-      addPathWithRealpath(fsWriteSet, sourceEnv.AGY_DADDY_GEMINI_CONFIG_DIR, homeDir);
     }
     if (envSet.has('AGY_DADDY_MCP_CACHE_DIR') && sourceEnv?.AGY_DADDY_MCP_CACHE_DIR) {
       addPathWithRealpath(fsReadSet, sourceEnv.AGY_DADDY_MCP_CACHE_DIR, homeDir);
@@ -262,11 +356,14 @@ function buildWorkerPermissionArgs(options = {}) {
   if (allowChildProcess) {
     const rawPath = String(sourceEnv?.PATH || '');
     for (const dir of rawPath.split(path.delimiter).filter(Boolean)) {
-      addPathWithRealpath(fsReadSet, dir, homeDir);
+      const check = isPathSafeForPermission(dir, homeDir);
+      if (check.ok && isExistingDir(check.real)) {
+        addPathWithRealpath(fsReadSet, dir, homeDir);
+      }
     }
     if (process.platform === 'darwin') {
-      addPathWithRealpath(fsReadSet, '/opt/homebrew/bin', homeDir);
-      addPathWithRealpath(fsReadSet, '/usr/local/bin', homeDir);
+      if (isExistingDir('/opt/homebrew/bin')) addPathWithRealpath(fsReadSet, '/opt/homebrew/bin', homeDir);
+      if (isExistingDir('/usr/local/bin')) addPathWithRealpath(fsReadSet, '/usr/local/bin', homeDir);
     }
   }
   const fsReadPaths = Array.from(fsReadSet);
@@ -299,10 +396,14 @@ function buildWorkerPermissionArgs(options = {}) {
 module.exports = {
   BASE_ENV_WHITELIST,
   BASE_ENV_PREFIXES,
+  PROXY_ENV_KEYS,
   isBaseEnvAllowed,
+  sanitizeProxyUrl,
+  sanitizePathEnv,
   buildWorkerEnv,
   resolveNodePermissionFlag,
   expandUserPath,
   safeRealpath,
+  isPathSafeForPermission,
   buildWorkerPermissionArgs
 };

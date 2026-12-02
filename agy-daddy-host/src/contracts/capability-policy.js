@@ -27,6 +27,38 @@ const SECRET_ENV_NAMES = Object.freeze(new Set([
 
 const SECRET_ENV_PATTERN = /(?:^|_)(?:TOKEN|SECRET|API_KEY|APIKEY|PRIVATE_KEY|PASSWORD|PASSWD|CREDENTIAL|CREDENTIALS|AUTH_KEY|ACCESS_KEY|CLIENT_SECRET)$/i;
 
+const DANGEROUS_RUNTIME_ENV_NAMES = Object.freeze(new Set([
+  'NODE_OPTIONS',
+  'NODE_EXTRA_CA_CERTS',
+  'NODE_REDIRECT_WARNINGS',
+  'NODE_PATH',
+  'NODE_REPL_HISTORY',
+  'NODE_TLS_REJECT_UNAUTHORIZED',
+  'NODE_V8_COVERAGE',
+  'NODE_DEBUG',
+  'NODE_INSPECT',
+  'ELECTRON_RUN_AS_NODE',
+  'ELECTRON_NO_ASAR',
+  'ELECTRON_ENABLE_LOGGING',
+  'UV_THREADPOOL_SIZE',
+  'LD_PRELOAD',
+  'LD_LIBRARY_PATH',
+  'LD_AUDIT',
+  'DYLD_INSERT_LIBRARIES',
+  'DYLD_LIBRARY_PATH',
+  'DYLD_FRAMEWORK_PATH',
+  'DYLD_FALLBACK_LIBRARY_PATH',
+  'BASH_ENV',
+  'ENV',
+  'ZDOTDIR',
+  'IFS',
+  'PYTHONPATH',
+  'PYTHONSTARTUP',
+  'PERL5OPT',
+  'RUBYOPT',
+  'JAVA_TOOL_OPTIONS'
+]));
+
 function isSecretEnvVar(name) {
   const key = String(name || '').trim();
   if (!key) return false;
@@ -34,27 +66,67 @@ function isSecretEnvVar(name) {
   return SECRET_ENV_PATTERN.test(key);
 }
 
+function isDangerousRuntimeEnvVar(name) {
+  const key = String(name || '').trim();
+  if (!key) return false;
+  const upper = key.toUpperCase();
+  if (DANGEROUS_RUNTIME_ENV_NAMES.has(upper)) return true;
+  if (upper.startsWith('LD_') || upper.startsWith('DYLD_')) return true;
+  if (upper.startsWith('NODE_') && upper !== 'NODE_ENV' && upper !== 'NODE_TEST_CONTEXT') return true;
+  return false;
+}
+
+function isDisallowedWorkerEnvVar(name) {
+  return isSecretEnvVar(name) || isDangerousRuntimeEnvVar(name);
+}
+
 const FORBIDDEN_FS_PATH_PATTERNS = Object.freeze([
   /^\/+$/,
   /^~\/?$/,
   /^[A-Za-z]:[\\/]?$/,
-  /(?:^|[\\/])\.ssh(?:$|[\\/])/i,
-  /(?:^|[\\/])\.aws(?:$|[\\/])/i,
-  /(?:^|[\\/])\.gnupg(?:$|[\\/])/i,
-  /(?:^|[\\/])\.kube(?:$|[\\/])/i,
-  /(?:^|[\\/])\.netrc$/i,
-  /(?:^|[\\/])\.npmrc$/i,
-  /^\/(?:private\/)?etc(?:$|[\\/])/i,
-  /^[A-Za-z]:[\\/]Windows(?:$|[\\/])/i
+  /^\/\//,
+  /(?:^|\/)\.ssh(?:$|\/)/i,
+  /(?:^|\/)\.aws(?:$|\/)/i,
+  /(?:^|\/)\.gnupg(?:$|\/)/i,
+  /(?:^|\/)\.kube(?:$|\/)/i,
+  /(?:^|\/)\.netrc$/i,
+  /(?:^|\/)\.npmrc$/i,
+  /^\/(?:private\/)?etc(?:$|\/)/i,
+  /^\/(?:proc|sys|dev)(?:$|\/)/i,
+  /^[A-Za-z]:\/Windows(?:$|\/)/i
 ]);
 
-function isForbiddenFsPath(rawPath) {
+function normalizeSlashPath(raw) {
+  const forward = String(raw || '').trim().replace(/\\/g, '/');
+  if (!forward) return '';
+  if (/^\/\/[?.]\//.test(forward) || forward.startsWith('//')) return forward;
+  const collapsed = forward.replace(/\/+/g, '/');
+  if (/^[A-Za-z]:\/?$/.test(collapsed)) {
+    return collapsed.length === 2 ? `${collapsed}/` : collapsed;
+  }
+  return collapsed.length > 1 ? collapsed.replace(/\/+$/, '') : collapsed;
+}
+
+function isForbiddenFsPath(rawPath, options = {}) {
   if (typeof rawPath !== 'string') return true;
   const trimmed = rawPath.trim();
-  if (!trimmed || trimmed.includes('\0')) return true;
-  const normalized = trimmed.replace(/\\/g, '/').replace(/\/+$/, '') || '/';
-  if (normalized.split('/').includes('..')) return true;
-  return FORBIDDEN_FS_PATH_PATTERNS.some((re) => re.test(normalized));
+  if (!trimmed || trimmed.includes('\0') || /[*?]/.test(trimmed)) return true;
+  if (/^\\\\[?.]\\/.test(trimmed) || trimmed.startsWith('\\\\') || trimmed.startsWith('//')) return true;
+  const normalized = normalizeSlashPath(trimmed);
+  if (!normalized || normalized.split('/').includes('..')) return true;
+  if (FORBIDDEN_FS_PATH_PATTERNS.some((re) => re.test(normalized))) return true;
+  if (options && options.homeDir) {
+    const normHome = normalizeSlashPath(options.homeDir);
+    if (normHome) {
+      const isWin = process.platform === 'win32' || /^[A-Za-z]:\//.test(normalized) || /^[A-Za-z]:\//.test(normHome);
+      const cmpPath = isWin ? normalized.toLowerCase() : normalized;
+      const cmpHome = isWin ? normHome.toLowerCase() : normHome;
+      if (cmpPath === cmpHome || cmpHome.startsWith(cmpPath === '/' ? '/' : `${cmpPath}/`)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 const CAPABILITY_POLICY_TABLE = Object.freeze({
@@ -128,7 +200,7 @@ const CAPABILITY_POLICY_TABLE = Object.freeze({
     access: 'write',
     trust: Object.freeze({ T0: 'auto', T1: 'warn-auto', T2: 'confirm' }),
     enforcement: 'enforced',
-    enforcementNote: 'Node --permission 仅开放工作区根目录及清单显式声明路径'
+    enforcementNote: '写权限默认仅限本插件数据目录；fs:user-files 仅开放显式配置的工作区与声明路径只读'
   }),
   'net:listen': Object.freeze({
     id: 'net:listen',
@@ -367,16 +439,35 @@ function getCapabilityPolicy(perm) {
   if (perm.startsWith('env:')) {
     const varName = perm.slice('env:'.length);
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(varName)) return null;
-    const secret = isSecretEnvVar(varName);
+    const disallowed = isDisallowedWorkerEnvVar(varName);
     return {
       ...CAPABILITY_POLICY_TABLE['env:*'],
       id: perm,
-      trust: secret
+      trust: disallowed
         ? Object.freeze({ T0: 'auto', T1: 'deny', T2: 'deny' })
         : CAPABILITY_POLICY_TABLE['env:*'].trust
     };
   }
   return null;
+}
+
+const HOST_COMMAND_REQUIRED_PERMISSIONS = Object.freeze({
+  'host.focusWindow': 'host:control',
+  'host.openSession': 'host:control',
+  'host.openPluginSettings': 'host:control'
+});
+
+function assertHostCommandAllowed(commandId, callerPermissions = [], callerPluginId = '') {
+  if (!callerPluginId || callerPluginId === '__host__') return null;
+  const required = HOST_COMMAND_REQUIRED_PERMISSIONS[commandId] || 'host:control';
+  const granted = Array.isArray(callerPermissions) ? callerPermissions : [];
+  if (!granted.includes(required)) {
+    const err = new Error(`PERMISSION_DENIED: plugin ${callerPluginId} lacks ${required} to execute host command ${commandId}`);
+    err.code = 'PERMISSION_DENIED';
+    err.statusCode = 403;
+    throw err;
+  }
+  return required;
 }
 
 function assertWorkerIpcAllowed(action, trustLevel = 'T2', grantedPermissions = []) {
@@ -405,6 +496,9 @@ function assertWorkerIpcAllowed(action, trustLevel = 'T2', grantedPermissions = 
 function buildPluginCapabilityReport(manifest, trustPolicy = {}, isolationMeta = null) {
   const trustLevel = trustPolicy.trustLevel || 'T2';
   const nodeIsolation = trustPolicy.nodeIsolation || (trustLevel === 'T0' ? 'in-process' : 'worker');
+  const permissionModel = isolationMeta?.permissionModel || (nodeIsolation === 'worker' ? 'pending' : 'in-process');
+  const permModelActive = nodeIsolation === 'worker' && permissionModel !== 'unsupported' && permissionModel !== 'pending';
+  const envWhitelistActive = nodeIsolation === 'worker' ? Boolean(isolationMeta?.envWhitelistActive) : false;
   const grantedList = Array.isArray(trustPolicy.granted) ? trustPolicy.granted : [];
   const grantedEnv = Array.isArray(trustPolicy.grantedEnv)
     ? trustPolicy.grantedEnv
@@ -413,37 +507,101 @@ function buildPluginCapabilityReport(manifest, trustPolicy = {}, isolationMeta =
   const grantedCapabilities = grantedList.map((perm) => {
     const policy = getCapabilityPolicy(perm);
     const baseEnforcement = policy ? policy.enforcement : 'declarative';
+    let enforcement = baseEnforcement;
     let enforced = baseEnforcement === 'enforced' || baseEnforcement === 'host-api-enforced';
+    let enforcementLabel = '仅声明';
+    let note = policy?.enforcementNote || '声明式权限';
+
     if (nodeIsolation === 'in-process' && (perm.startsWith('fs:') || perm === 'process:spawn' || perm.startsWith('env:'))) {
+      enforcement = 'in-process-trusted';
       enforced = false;
+      enforcementLabel = '主进程信任';
+      note = 'T0 官方插件在宿主进程内运行（无独立进程沙箱）';
+    } else if (nodeIsolation === 'in-process') {
+      enforcementLabel = baseEnforcement === 'host-api-enforced'
+        ? (perm.startsWith('net:outbound:') ? '仅 fetch 校验' : 'IPC 强制')
+        : '主进程信任';
+      note = baseEnforcement === 'host-api-enforced'
+        ? (policy?.enforcementNote || '宿主 API 门禁校验')
+        : 'T0 官方插件在宿主进程内运行（无独立进程沙箱）';
+    } else if (perm.startsWith('fs:') || perm === 'process:spawn') {
+      if (permModelActive) {
+        enforcement = 'enforced';
+        enforced = true;
+        enforcementLabel = '已启用';
+      } else if (permissionModel === 'pending') {
+        enforcement = 'pending';
+        enforced = false;
+        enforcementLabel = '未启动';
+        note = 'worker 尚未启动，Node --permission 隔离待启动后生效';
+      } else {
+        enforcement = 'unsupported';
+        enforced = false;
+        enforcementLabel = '未启用';
+        note = '当前运行时不支持 Node --permission，已拒绝启动非 T0 worker';
+      }
+    } else if (perm.startsWith('env:')) {
+      if (envWhitelistActive) {
+        enforcement = 'enforced';
+        enforced = true;
+        enforcementLabel = '已启用';
+      } else if (permissionModel === 'pending') {
+        enforcement = 'pending';
+        enforced = false;
+        enforcementLabel = '未启动';
+        note = 'worker 尚未启动，环境变量白名单待启动后生效';
+      } else {
+        enforcement = 'unsupported';
+        enforced = false;
+        enforcementLabel = '未启用';
+        note = '当前运行时隔离未启用，worker 未启动';
+      }
+    } else if (perm.startsWith('net:outbound:')) {
+      enforcement = 'host-api-enforced';
+      enforced = true;
+      enforcementLabel = '仅 fetch 校验';
+    } else if (baseEnforcement === 'host-api-enforced') {
+      enforcement = 'host-api-enforced';
+      enforced = true;
+      enforcementLabel = 'IPC 强制';
     }
+
     return {
       permission: perm,
       category: policy?.category || 'other',
       access: policy?.access || 'read',
-      enforcement: nodeIsolation === 'in-process' && baseEnforcement === 'enforced' ? 'in-process-trusted' : baseEnforcement,
+      enforcement,
+      enforcementLabel,
       enforced,
-      note: nodeIsolation === 'in-process'
-        ? 'T0 官方插件在宿主进程内运行（无独立进程沙箱）'
-        : (policy?.enforcementNote || '声明式权限')
+      note
     };
   });
 
   const enforcedItems = [];
   const nonEnforcedItems = [];
+  let t2Warning = null;
   if (nodeIsolation === 'worker') {
-    enforcedItems.push('环境变量白名单（已屏蔽 GITHUB_TOKEN / *_API_KEY 等凭证）');
-    if (isolationMeta?.permissionModel && isolationMeta.permissionModel !== 'unsupported') {
-      enforcedItems.push(`文件系统隔离（Node ${isolationMeta.permissionModel}）`);
+    enforcedItems.push('宿主 IPC 能力表与 RPC 白名单校验');
+    if (permModelActive) {
+      if (envWhitelistActive) {
+        enforcedItems.push('环境变量白名单（已屏蔽凭证与危险运行时注入变量）');
+      } else {
+        nonEnforcedItems.push('环境变量白名单未激活');
+      }
+      enforcedItems.push(`文件系统隔离（Node ${permissionModel}）`);
       enforcedItems.push(
         grantedList.includes('process:spawn')
           ? '子进程权限（已显式授权 --allow-child-process）'
           : '子进程禁止（Node --permission 拦截 spawn/exec）'
       );
+      t2Warning = 'T2 未审核插件已启用进程级隔离（env 白名单 + 文件系统 + spawn + IPC 能力表），但原始网络（net）与页面 DOM 仍为声明式权限，未强制限网。';
+    } else if (permissionModel === 'pending') {
+      nonEnforcedItems.push('worker 未启动（env 白名单与 Node --permission 文件/子进程隔离待启动后生效）');
+      t2Warning = 'T2 未审核插件当前未启动；启动后将启用进程级隔离（env 白名单 + 文件系统 + spawn + IPC 能力表），但原始网络（net）与页面 DOM 仍为声明式权限，未强制限网。';
     } else {
-      nonEnforcedItems.push('Node --permission 不可用或未启用，文件系统与子进程未进程级拦截');
+      nonEnforcedItems.push('当前运行时不支持 Node --permission，文件系统与子进程隔离未启用，宿主已拒绝启动非 T0 worker');
+      t2Warning = 'T2 未审核插件：当前运行时不支持 Node --permission，进程级隔离未启用，宿主已拒绝启动该插件的 worker。';
     }
-    enforcedItems.push('宿主 IPC 能力表与 RPC 白名单校验');
     nonEnforcedItems.push('原始网络出站/监听（Node 22/24 未进程级限网，仅 host.net.fetch 受 net:outbound:* 约束）');
     if (grantedList.some((p) => p.startsWith('dom:'))) {
       nonEnforcedItems.push('页面 DOM 读写（运行于浏览器隔离世界，无细粒度 DOM 拦截）');
@@ -457,29 +615,32 @@ function buildPluginCapabilityReport(manifest, trustPolicy = {}, isolationMeta =
     trustLevel,
     badge: trustPolicy.badge || (trustLevel === 'T2' ? '未审核' : (trustLevel === 'T1' ? '社区已审' : '官方')),
     nodeIsolation,
-    permissionModel: isolationMeta?.permissionModel || (nodeIsolation === 'worker' ? 'pending' : 'in-process'),
-    envWhitelistActive: nodeIsolation === 'worker' ? (isolationMeta ? Boolean(isolationMeta.envWhitelistActive) : true) : false,
+    permissionModel,
+    envWhitelistActive,
     grantedEnv,
     grantedFsPaths: Array.isArray(trustPolicy.grantedFsPaths) ? trustPolicy.grantedFsPaths : [],
     grantedCapabilities,
     enforcedSummary: enforcedItems,
     declarativeSummary: nonEnforcedItems,
-    t2Warning: trustLevel === 'T2'
-      ? 'T2 未审核插件已启用进程级隔离（env 白名单 + 文件系统 + spawn + IPC 能力表），但原始网络（net）与页面 DOM 仍为声明式权限，未强制限网。'
-      : null
+    t2Warning: trustLevel === 'T2' ? t2Warning : null
   };
 }
 
 module.exports = {
   SECRET_ENV_NAMES,
   SECRET_ENV_PATTERN,
+  DANGEROUS_RUNTIME_ENV_NAMES,
   FORBIDDEN_FS_PATH_PATTERNS,
   CAPABILITY_POLICY_TABLE,
   WORKER_IPC_CAPABILITY_TABLE,
+  HOST_COMMAND_REQUIRED_PERMISSIONS,
   isSecretEnvVar,
+  isDangerousRuntimeEnvVar,
+  isDisallowedWorkerEnvVar,
   isForbiddenFsPath,
   getCapabilityPolicy,
   assertWorkerIpcAllowed,
+  assertHostCommandAllowed,
   buildPluginCapabilityReport,
   _deps: { path, STATIC_PERMISSIONS, HIGH_RISK_PERMISSIONS, T1_RESTRICTED_PERMISSIONS }
 };

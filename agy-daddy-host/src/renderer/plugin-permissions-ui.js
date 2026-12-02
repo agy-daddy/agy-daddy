@@ -11,11 +11,21 @@
     const isolation = report?.nodeIsolation || plugin?.nodeIsolation || 'worker';
     const permModel = report?.permissionModel;
     if (isolation === 'in-process') return '宿主进程内 (in-process)';
-    if (permModel && permModel !== 'unsupported' && permModel !== 'pending') {
-      return `worker (${permModel})`;
-    }
+    if (permModel === 'pending' || !permModel) return 'worker (未启动)';
     if (permModel === 'unsupported') return 'worker (未启用 --permission)';
-    return 'worker (--permission)';
+    return `worker (${permModel} 已启用)`;
+  }
+
+  function resolveCapModeLabel(cap) {
+    if (cap?.enforcementLabel) return cap.enforcementLabel;
+    if (cap?.enforcement === 'enforced') return '已启用';
+    if (cap?.enforcement === 'pending') return '未启动';
+    if (cap?.enforcement === 'unsupported') return '未启用';
+    if (cap?.enforcement === 'host-api-enforced') {
+      return String(cap.permission || '').startsWith('net:outbound:') ? '仅 fetch 校验' : 'IPC 强制';
+    }
+    if (cap?.enforcement === 'in-process-trusted') return '主进程信任';
+    return '仅声明';
   }
 
   function renderPluginPermissionsSection(doc, plugin = {}) {
@@ -64,8 +74,16 @@
     if (report?.nodeIsolation === 'worker' || trustLevel !== 'T0') {
       const envChip = doc.createElement('span');
       envChip.className = 'ag-chip';
-      envChip.setAttribute('data-tone', 'accent');
-      envChip.textContent = 'env 白名单已启用';
+      if (report?.envWhitelistActive === true) {
+        envChip.setAttribute('data-tone', 'accent');
+        envChip.textContent = 'env 白名单已启用';
+      } else if (report?.permissionModel === 'pending' || !report?.permissionModel) {
+        envChip.setAttribute('data-tone', 'muted');
+        envChip.textContent = 'env 白名单（未启动）';
+      } else {
+        envChip.setAttribute('data-tone', 'warn');
+        envChip.textContent = 'env 白名单（未启用）';
+      }
       metaRow.appendChild(envChip);
     }
     info.appendChild(metaRow);
@@ -77,11 +95,7 @@
         const chip = doc.createElement('span');
         chip.className = 'ag-chip';
         chip.setAttribute('data-tone', cap.enforced ? 'accent' : 'muted');
-        const modeText = cap.enforcement === 'enforced'
-          ? '强制'
-          : (cap.enforcement === 'host-api-enforced'
-              ? (String(cap.permission).startsWith('net:outbound:') ? '仅 fetch 校验' : 'IPC 强制')
-              : (cap.enforcement === 'in-process-trusted' ? '主进程信任' : '声明'));
+        const modeText = resolveCapModeLabel(cap);
         chip.textContent = `${cap.permission} · ${modeText}`;
         if (cap.note) chip.setAttribute('title', cap.note);
         capTags.appendChild(chip);
@@ -103,11 +117,12 @@
       warnBox.setAttribute('style', 'margin-top:6px;padding:8px 10px;border-radius:8px;border:1px solid var(--ag-accent-border);background:var(--ag-accent-bg);');
       const enforcedList = Array.isArray(report?.enforcedSummary) && report.enforcedSummary.length > 0
         ? report.enforcedSummary.join('；')
-        : 'env 白名单（已屏蔽凭证）、文件系统读写范围、子进程 spawn、宿主 IPC 能力表';
+        : '宿主 IPC 能力表与 RPC 白名单校验';
       const nonEnforcedList = Array.isArray(report?.declarativeSummary) && report.declarativeSummary.length > 0
         ? report.declarativeSummary.join('；')
-        : '原始网络出站/监听（Node 22/24 未进程级限网）、页面 DOM 读写';
-      warnBox.textContent = `T2 未审核隔离边界 — 已强制隔离：${enforcedList}。未强制隔离（仅声明）：${nonEnforcedList}。`;
+        : 'worker 状态待确认，原始网络出站/监听与页面 DOM 读写为声明式权限';
+      const headline = report?.t2Warning || 'T2 未审核隔离边界';
+      warnBox.textContent = `${headline} — 已强制隔离：${enforcedList}。未强制隔离（仅声明/待启动）：${nonEnforcedList}。`;
       info.appendChild(warnBox);
     }
 

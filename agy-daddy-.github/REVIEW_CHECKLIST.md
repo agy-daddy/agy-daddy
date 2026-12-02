@@ -53,7 +53,7 @@ This checklist governs the security, isolation, compatibility, and quality revie
 
 - [ ] **Purple theme gate passed**: Static scan finds zero forbidden hardcoded colors (`#10b981`, `#34d399`, `#059669`, `#38bdf8`, `#7dd3fc`, `#0369a1`, `#0c4a6e`, `#fb923c`, `#c2410c`).
 - [ ] **Accent token contract followed**: Accent colors use `var(--ag-custom-token-accent, var(--ag-token-accent-default, #a78bfa))` and adapt seamlessly across light mode, dark mode, and all 5 preset highlight accents.
-- [ ] **Surface & anchor decoupling**: Extensions mount via `contributes` (`topbar.units`, `topbar.popovers`, `settings`, `settings.pages`, `commands`, `keybindings`, `locales`) or `ctx.surfaces.mount(...)` (`composer.quickActions`, `chat.search`, `chat.navButtons`, `remote.panels`, `remote.actions`) and reference only named anchors in `anchors.json` instead of brittle hardcoded class chains.
+- [ ] **Surface & anchor decoupling**: Extensions mount via `contributes` (`topbar.units`, `topbar.popovers`, `rightSidebar.entries`, `settings`, `settings.pages`, `commands`, `keybindings`, `locales`) or `ctx.surfaces.mount(...)` (`composer.quickActions`, `chat.search`, `chat.navButtons`, `remote.panels`, `remote.actions`) and reference only named anchors in `anchors.json` instead of brittle hardcoded class chains.
 
 ## 6. Versioning, Integrity & Compatibility
 

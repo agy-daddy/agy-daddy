@@ -6379,3 +6379,77 @@ test('includeCliTrustedProjects regressions: out-of-order bootstrap rejection, p
     fs.rmSync(tempRepos, { recursive: true, force: true });
   }
 });
+
+test('linked-worktree-only CLI trusted project preserves rename across subsequent bootstrap refreshes', async () => {
+  const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-cli-wt-rename-'));
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  const prevCliSettingsPath = process.env.AGY_DADDY_CLI_SETTINGS_PATH;
+  let harness = null;
+
+  try {
+    const { mainRepo, linkedWt } = initGitRepoWithWorktree(tempRepos);
+    const cliSettingsFile = path.join(tempRepos, 'cli-settings.json');
+    fs.writeFileSync(cliSettingsFile, JSON.stringify({
+      trustedWorkspaces: [linkedWt]
+    }), 'utf8');
+    process.env.AGY_DADDY_CLI_SETTINGS_PATH = cliSettingsFile;
+
+    const { doc, aside } = seedSidebarDocument([]);
+    harness = createMockHostHarness({
+      document: doc,
+      onRpc: (method) => {
+        if (method === 'GetAllCascadeTrajectories') return { trajectorySummaries: {} };
+        if (method === 'product.v1.ConversationService/ListConversations') return { conversations: [] };
+        return { ok: true };
+      }
+    });
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const token = harness.bridge.getPluginToken('agy-daddy.sidebar');
+    const callBridge = async (subPath, payload) => {
+      const resp = await fetch(`http://127.0.0.1:${harness.bridge.port}/plugins/agy-daddy.sidebar${subPath}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-AGY-Plugin-Token': token },
+        body: JSON.stringify(payload)
+      });
+      return resp.json();
+    };
+
+    const sr = (await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'))).shadowRoot;
+    await harness.updatePluginSettings('agy-daddy.sidebar', { includeCliTrustedProjects: true });
+
+    const bootInitial = await callBridge('/bootstrap', { includeCliTrustedProjects: true, refreshWorktrees: true });
+    assert.equal(bootInitial.ok, true);
+    const wtProject = bootInitial.projects.find((p) => p.rootPath === mainRepo || p.worktrees?.some((w) => w.path === linkedWt));
+    assert.ok(wtProject, 'Linked-worktree-only CLI project should appear after enabling includeCliTrustedProjects');
+    const projId = wtProject.id;
+
+    const renameRes = await callBridge('/org/project', {
+      action: 'update',
+      id: projId,
+      rootPath: wtProject.rootPath,
+      name: 'Renamed CLI worktree project'
+    });
+    assert.equal(renameRes.ok, true);
+
+    const bootAfter = await callBridge('/bootstrap', { includeCliTrustedProjects: true, refreshWorktrees: true });
+    assert.equal(bootAfter.ok, true);
+    const afterProj = bootAfter.projects.find((p) => p.id === projId);
+    assert.ok(afterProj, 'Renamed linked-worktree CLI project must remain discoverable on subsequent bootstrap');
+    assert.equal(afterProj.name, 'Renamed CLI worktree project');
+    await waitFor(() => {
+      const row = sr.querySelector(`[data-node-type="project"][data-project-id="${projId}"]`);
+      return Boolean(row && row.textContent.includes('Renamed CLI worktree project'));
+    });
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (prevCliSettingsPath === undefined) delete process.env.AGY_DADDY_CLI_SETTINGS_PATH;
+    else process.env.AGY_DADDY_CLI_SETTINGS_PATH = prevCliSettingsPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRepos, { recursive: true, force: true });
+  }
+});

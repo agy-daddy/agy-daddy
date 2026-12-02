@@ -780,3 +780,98 @@ test('cliTrustedProjects metadata is isolated from shared org.projects, migrates
     cleanupDir(tmp);
   }
 });
+
+test('materializeProjectInOrg promotion applies submitted name, icon, groupId, groupIds, and projectOrder on pinned CLI project', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ws-cli-promote-'));
+  try {
+    const orgPath = path.join(tmp, 'session-org.json');
+    const cliRepo = path.join(tmp, 'cli-promote-repo');
+    const cliUngroupRepo = path.join(tmp, 'cli-ungroup-repo');
+    fs.mkdirSync(cliRepo, { recursive: true });
+    fs.mkdirSync(cliUngroupRepo, { recursive: true });
+
+    const realCli = canonicalizePath(cliRepo);
+    const realUngroupCli = canonicalizePath(cliUngroupRepo);
+    const core = createSessionOrgCore({ orgPath, dbPath: null });
+
+    const origGrp = core.mutateGroup({ action: 'upsert', name: 'Original CLI group' }).group;
+    const targetGrp = core.mutateGroup({ action: 'upsert', name: 'Target Web group' }).group;
+
+    // Seed a pinned + grouped CLI project with an old custom name
+    assert.equal(core.togglePin({
+      type: 'project',
+      id: 'ws:cli-promote:1001',
+      rootPath: realCli,
+      projectName: 'Old CLI name',
+      source: 'cli-trusted',
+      pinned: true
+    }).ok, true);
+    assert.equal(core.mutateProject({
+      action: 'update',
+      id: 'ws:cli-promote:1001',
+      rootPath: realCli,
+      name: 'Old CLI name',
+      groupId: origGrp.id,
+      source: 'cli-trusted'
+    }).ok, true);
+
+    // Promote via materializeProjectInOrg inside mutateOrgAtomically (mirrors Web workspace-meta-store.createProject)
+    const promoted = core.mutateOrgAtomically((org) => {
+      org.projectOrder[origGrp.id] = { pinned: ['ws:cli-promote:1001'], normal: [] };
+      org.projectOrder[targetGrp.id] = { pinned: [], normal: [] };
+      const p = core.materializeProjectInOrg(org, {
+        id: 'proj_web_new_1',
+        name: 'Web Chosen Name',
+        icon: '🚀',
+        rootPath: realCli,
+        groupId: targetGrp.id,
+        source: 'local',
+        syncedFromApp: false
+      });
+      return { buildResult: () => p };
+    });
+
+    assert.equal(promoted.name, 'Web Chosen Name');
+    assert.equal(promoted.icon, '🚀');
+    assert.equal(promoted.groupId, targetGrp.id);
+    assert.equal(promoted.source, 'local');
+
+    const saved = core.loadPersistedOrg();
+    assert.equal(saved.cliTrustedProjects.some((p) => p.rootPath === realCli), false);
+    const savedProj = saved.projects.find((p) => p.rootPath === realCli);
+    assert.ok(savedProj);
+    assert.equal(savedProj.name, 'Web Chosen Name');
+    assert.equal(savedProj.groupId, targetGrp.id);
+    assert.equal(saved.projectGroupMap[savedProj.id], targetGrp.id);
+    assert.equal(saved.groups.find((g) => g.id === origGrp.id).projectIds.includes(savedProj.id), false);
+    assert.equal(saved.groups.find((g) => g.id === targetGrp.id).projectIds.includes(savedProj.id), true);
+    assert.equal(saved.projectOrder[origGrp.id].pinned.includes(savedProj.id), false);
+    assert.equal(saved.projectOrder[targetGrp.id].pinned.includes(savedProj.id), true);
+
+    // Also test promoting a grouped CLI project explicitly with groupId: null (ungrouped)
+    assert.equal(core.mutateProject({
+      action: 'update',
+      id: 'ws:cli-ungroup:1002',
+      rootPath: realUngroupCli,
+      name: 'Grouped CLI Old',
+      groupId: origGrp.id,
+      source: 'cli-trusted'
+    }).ok, true);
+    const ungrouped = core.mutateProject({
+      action: 'create',
+      rootPath: realUngroupCli,
+      name: 'Manual Ungrouped Name',
+      groupId: null
+    });
+    assert.equal(ungrouped.ok, true);
+    const savedAfterUngroup = core.loadPersistedOrg();
+    const promotedUngroup = savedAfterUngroup.projects.find((p) => p.rootPath === realUngroupCli);
+    assert.ok(promotedUngroup);
+    assert.equal(promotedUngroup.name, 'Manual Ungrouped Name');
+    assert.equal(promotedUngroup.groupId, null);
+    assert.equal(savedAfterUngroup.projectGroupMap[promotedUngroup.id], undefined);
+    assert.equal(savedAfterUngroup.groups.find((g) => g.id === origGrp.id).projectIds.includes(promotedUngroup.id), false);
+  } finally {
+    cleanupDir(tmp);
+  }
+});

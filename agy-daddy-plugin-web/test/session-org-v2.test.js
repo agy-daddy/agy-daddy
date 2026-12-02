@@ -358,3 +358,74 @@ test('Real-time archive & delete sync fires onExternalOrgChanged even after load
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Web createProject promoting a pinned CLI project applies explicit name and groupId', () => {
+  const tmpDir = makeTempDir('agy-org-web-cli-promote-');
+  try {
+    const orgPath = path.join(tmpDir, 'session-org.json');
+    const cliDir = path.join(tmpDir, 'cli-pinned-proj');
+    fs.mkdirSync(cliDir, { recursive: true });
+    const realCli = fs.realpathSync(cliDir);
+
+    const bridge = createSessionOrgBridge({ orgPath, pluginId: 'agy-daddy.web' });
+    const metaStore = createWorkspaceMetaStore({
+      storage: createMemoryStorage(),
+      sessionOrgBridge: bridge,
+      conversationDbPath: null,
+      sharedReadStatePath: null
+    });
+
+    const origGrp = metaStore.createGroup({ name: 'Original CLI group' }).group;
+    const webGrp = metaStore.createGroup({ name: 'Web Target group' }).group;
+
+    // Seed an existing pinned CLI-trusted project via shared bridge
+    assert.equal(bridge.togglePin({
+      type: 'project',
+      id: 'ws:cli-web-promote:1',
+      rootPath: realCli,
+      projectName: 'Old CLI name',
+      source: 'cli-trusted',
+      pinned: true
+    }).ok, true);
+    assert.equal(bridge.mutateProject({
+      action: 'update',
+      id: 'ws:cli-web-promote:1',
+      rootPath: realCli,
+      name: 'Old CLI name',
+      groupId: origGrp.id,
+      source: 'cli-trusted'
+    }).ok, true);
+
+    const beforeOrg = bridge.loadPersistedOrg();
+    assert.equal(beforeOrg.projects.some((p) => p.rootPath === realCli), false);
+    assert.equal(beforeOrg.cliTrustedProjects.some((p) => p.rootPath === realCli), true);
+
+    // Web user creates a manual project on the same path with new name & group
+    const created = metaStore.createProject({
+      name: 'Web Chosen Name',
+      rootPath: cliDir,
+      groupId: webGrp.id
+    });
+    assert.equal(created.ok, true);
+    assert.equal(created.project.name, 'Web Chosen Name');
+    assert.equal(created.project.groupId, webGrp.id);
+    assert.equal(created.project.source, 'local');
+
+    const listed = metaStore.listProjectsAndGroups([]);
+    const webProj = listed.projects.find((p) => p.id === created.project.id);
+    assert.ok(webProj);
+    assert.equal(webProj.name, 'Web Chosen Name');
+    assert.equal(webProj.groupId, webGrp.id);
+
+    const afterOrg = bridge.loadPersistedOrg();
+    assert.equal(afterOrg.cliTrustedProjects.some((p) => p.rootPath === realCli), false);
+    assert.equal(afterOrg.projects.some((p) => p.id === created.project.id && p.name === 'Web Chosen Name'), true);
+    assert.equal(afterOrg.projectGroupMap[created.project.id], webGrp.id);
+    assert.equal(afterOrg.groups.find((g) => g.id === origGrp.id).projectIds.includes(created.project.id), false);
+    assert.equal(afterOrg.groups.find((g) => g.id === webGrp.id).projectIds.includes(created.project.id), true);
+
+    bridge.dispose();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

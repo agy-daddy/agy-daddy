@@ -937,11 +937,33 @@ export class RemoteStoreController {
         scrubSwitchTicketFromUrl();
       }
     } else if (refreshed.token) {
+      let resolvedToken = refreshed.token;
+      if (!resolvedToken.startsWith('ags_') && typeof api.exchangeAuthToken === 'function') {
+        try {
+          const ex = await api.exchangeAuthToken(resolvedToken);
+          if (typeof ex?.sessionToken === 'string' && ex.sessionToken) {
+            resolvedToken = ex.sessionToken;
+            saveToken(resolvedToken);
+          }
+        } catch {}
+      }
       this.setState({
-        token: refreshed.token,
+        token: resolvedToken,
         activeSessionId: this.state.activeSessionId || refreshed.sessionId,
         enteredFromLanding: this.state.enteredFromLanding || refreshed.enteredFromLanding
       });
+    } else if (typeof api.checkAuthSession === 'function') {
+      try {
+        const sess = await api.checkAuthSession();
+        if (sess?.authenticated && typeof sess.sessionToken === 'string' && sess.sessionToken) {
+          saveToken(sess.sessionToken);
+          this.setState({
+            token: sess.sessionToken,
+            activeSessionId: this.state.activeSessionId || refreshed.sessionId,
+            enteredFromLanding: this.state.enteredFromLanding || refreshed.enteredFromLanding
+          });
+        }
+      } catch {}
     }
 
     if (typeof window !== 'undefined') {
@@ -1165,8 +1187,16 @@ export class RemoteStoreController {
   }
 
   public async submitManualToken(rawToken: string): Promise<void> {
-    const clean = rawToken.trim();
+    let clean = rawToken.trim();
     if (!clean) return;
+    if (!clean.startsWith('ags_') && typeof api.exchangeAuthToken === 'function') {
+      try {
+        const ex = await api.exchangeAuthToken(clean);
+        if (typeof ex?.sessionToken === 'string' && ex.sessionToken) {
+          clean = ex.sessionToken;
+        }
+      } catch {}
+    }
     this.pinSessionToken = '';
     this.sse?.setPinSession('');
     saveToken(clean);

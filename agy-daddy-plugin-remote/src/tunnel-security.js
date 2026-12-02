@@ -9,6 +9,8 @@ const PERMISSION_LEVELS = Object.freeze(['L0', 'L1', 'L2']);
 const PERMISSION_RANK = Object.freeze({ L0: 0, L1: 1, L2: 2 });
 const DEFAULT_CONFIRM_TTL_MS = 60 * 1000;
 const MAX_CONFIRM_TTL_MS = 60 * 1000;
+const DEFAULT_SESSION_TTL_DAYS = 7;
+const DEFAULT_SESSION_TTL_MS = DEFAULT_SESSION_TTL_DAYS * 24 * 60 * 60 * 1000;
 
 function normalizePermissionLevel(raw, allowRemoteWriteFallback = false) {
   if (typeof raw === 'string') {
@@ -135,9 +137,11 @@ function classifyRequestChannel(req, cfg = {}) {
 
   // 1. Cloudflare 隧道流量识别：仅信任来自本机回环的 cloudflared / 受信任本地代理请求
   if (fromLoopback) {
-    const proxyCheck = isTrustedProxyRequest(req, cfg);
-    if (proxyCheck.hasProxyHeader) {
-      return proxyCheck.trusted ? proxyCheck.channel : 'external';
+    if (cfg.proxySecret) {
+      const proxyCheck = isTrustedProxyRequest(req, cfg);
+      if (proxyCheck.hasProxyHeader) {
+        return proxyCheck.trusted ? proxyCheck.channel : 'external';
+      }
     }
     if (
       headers['cf-ray'] ||
@@ -292,6 +296,17 @@ function safeTokenEqual(provided, expected) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+function redactSensitiveText(input) {
+  let out = String(input ?? '');
+  if (!out) return out;
+  out = out.replace(/([?&](?:token|t|switch_ticket|pin_session|confirm)=)([^&#\s"']+)/gi, '$1[REDACTED]');
+  out = out.replace(/(authorization\s*[:=]\s*bearer\s+)([^\s,"';]+)/gi, '$1[REDACTED]');
+  out = out.replace(/((?:x-agy-token|x-agy-confirm|x-agy-pin-session|x-agy-proxy-secret)\s*[:=]\s*)([^\s,"';]+)/gi, '$1[REDACTED]');
+  out = out.replace(/(authorization\s*[:=]\s*)(?!bearer\b)([^\s,"';]+)/gi, '$1[REDACTED]');
+  out = out.replace(/(agy_remote_session=)([^;\s"']+)/gi, '$1[REDACTED]');
+  return out;
+}
+
 function generateConfirmCode() {
   return crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
 }
@@ -387,6 +402,8 @@ module.exports = {
   PERMISSION_RANK,
   DEFAULT_CONFIRM_TTL_MS,
   MAX_CONFIRM_TTL_MS,
+  DEFAULT_SESSION_TTL_DAYS,
+  DEFAULT_SESSION_TTL_MS,
   DEFAULT_CHANNELS,
   DEFAULT_REMOTE_DISPLAY_CONFIG,
   normalizePermissionLevel,
@@ -407,6 +424,7 @@ module.exports = {
   generatePairingToken,
   generateConfirmCode,
   safeTokenEqual,
+  redactSensitiveText,
   createConfirmToken,
   verifyConfirmToken,
   parseTailscaleServeHttpsUrl

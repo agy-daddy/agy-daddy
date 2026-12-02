@@ -2025,6 +2025,9 @@ function applyManagedSettingsToConfig(config, managed = {}, opts = {}) {
   if (Array.isArray(managed.modelFilterOrder)) {
     config.modelFilterOrder = sanitizeModelFilterOrder(managed.modelFilterOrder);
   }
+  if (typeof managed.sessionTtlDays === 'number' && Number.isFinite(managed.sessionTtlDays)) {
+    config.sessionTtlDays = Math.max(1, Math.min(90, Math.floor(managed.sessionTtlDays)));
+  }
   if (typeof managed.enablePushNotifications === 'boolean') {
     config.enablePushNotifications = managed.enablePushNotifications;
   }
@@ -2163,6 +2166,9 @@ async function activate(host) {
     modelUsageCounts: isPlainObject(existing.modelUsageCounts) ? { ...existing.modelUsageCounts } : {},
     enablePushNotifications: existing.enablePushNotifications !== false,
     enableAppBadge: existing.enableAppBadge !== false,
+    sessionTtlDays: Number.isFinite(Number(existing.sessionTtlDays))
+      ? Math.max(1, Math.min(90, Math.floor(Number(existing.sessionTtlDays))))
+      : 7,
     pinEnabled: existing.pinEnabled === true,
     pinSalt: typeof existing.pinSalt === 'string' ? existing.pinSalt : '',
     pinHash: typeof existing.pinHash === 'string' ? existing.pinHash : '',
@@ -2181,6 +2187,9 @@ async function activate(host) {
   const initApply = applyManagedSettingsToConfig(config, managedInit, { isInit: true });
   let tunnelConfigError = initApply.tunnelConfigError;
   let pinEpoch = 1;
+
+  const loadedSessions = host.storage.readJson('device-sessions.json', []);
+  const initialDeviceSessions = (loadedSessions.ok && Array.isArray(loadedSessions.data)) ? loadedSessions.data : [];
 
   function persistConfig() {
     config.updatedAt = new Date().toISOString();
@@ -3130,8 +3139,10 @@ async function activate(host) {
       enablePushNotifications: config.enablePushNotifications !== false,
       enableAppBadge: config.enableAppBadge !== false,
       pinEnabled: Boolean(config.pinEnabled && config.pinHash),
-      devicesCount: tracked.devices.length,
+      devicesCount: Math.max(tracked.devices.length, server ? server.listDeviceSessions().length : 0),
       clientsCount: tracked.clients.length,
+      deviceSessions: server ? server.listDeviceSessions() : [],
+      sessionTtlDays: config.sessionTtlDays || 7,
       pendingConfirmations: server ? server.listPendingConfirmations() : [],
       tokenPreview: `${config.token.slice(0, 6)}...${config.token.slice(-4)}`,
       pcWeb: {
@@ -4347,7 +4358,14 @@ async function activate(host) {
     workspaceBrowser,
     remoteProvisioner,
     onConfirmRequested: () => { publishStatus(); },
-    onConfirmUpdated: () => { publishStatus(); }
+    onConfirmUpdated: () => { publishStatus(); },
+    getSessionTtlMs: () => Math.max(1, Number(config.sessionTtlDays || 7)) * 24 * 60 * 60 * 1000,
+    initialDeviceSessions,
+    onSessionsChanged: (sessions) => {
+      try {
+        host.storage.writeJson('device-sessions.json', sessions);
+      } catch {}
+    }
   });
 
   if (
@@ -4635,7 +4653,14 @@ async function activate(host) {
       }
     },
     getDevices() {
-      return server ? server.getTrackedDevices() : { devices: [], clients: [] };
+      const tracked = server ? server.getTrackedDevices() : { devices: [], clients: [] };
+      const sessions = server ? server.listDeviceSessions() : [];
+      return { ...tracked, sessions };
+    },
+    revokeDevice(deviceId) {
+      const res = server ? server.revokeDeviceSession(deviceId) : { ok: false, error: 'SERVER_NOT_RUNNING', revoked: false };
+      const status = publishStatus();
+      return { ...res, status };
     },
     kickDevices() {
       server?.clearTrackedDevices();
@@ -4679,6 +4704,7 @@ async function activate(host) {
       authEpoch += 1;
       pinEpoch += 1;
       server?.clearPinSessions?.();
+      server?.clearDeviceSessions?.();
       config.token = generatePairingToken();
       config.confirmSecret = generatePairingToken();
       persistConfig();
@@ -4950,6 +4976,7 @@ async function activate(host) {
   const stopSyncPcWebChannelsRoute = await host.bridge.registerRoute('/sync-pc-web-channels', async () => await serviceMethods.syncPcWebChannels());
   const stopDevicesRoute = await host.bridge.registerRoute('/devices', async (body) => {
     if (body?.action === 'kick') return serviceMethods.kickDevices();
+    if (body?.action === 'revoke') return serviceMethods.revokeDevice(body?.deviceId);
     return serviceMethods.getDevices();
   });
   const stopRotateRoute = await host.bridge.registerRoute('/rotate-token', async () => serviceMethods.rotateToken());

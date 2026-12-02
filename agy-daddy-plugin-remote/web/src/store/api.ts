@@ -221,6 +221,7 @@ async function requestJson<T>(
       const res = await fetch(targetUrl, {
         ...fetchInit,
         headers: reqHeaders,
+        credentials: 'same-origin',
         cache: 'no-store',
         ...(controller ? { signal: controller.signal } : {})
       });
@@ -983,6 +984,7 @@ export const api = {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
+      credentials: 'same-origin',
       cache: 'no-store',
       signal: handlers.signal
     });
@@ -1085,6 +1087,31 @@ export const api = {
     requestJson<{ ok: boolean; cancelled?: boolean }>('/api/v1/side-chat/cancel', {
       method: 'POST',
       body: JSON.stringify({ requestId })
+    }),
+
+  exchangeAuthToken: (token: string) =>
+    requestJson<{
+      ok: boolean;
+      sessionToken?: string;
+      deviceId?: string;
+      expiresAt?: number;
+    }>('/api/v1/auth/exchange', {
+      method: 'POST',
+      skipAuth: true,
+      confirmable: false,
+      body: JSON.stringify({ token })
+    }),
+
+  checkAuthSession: () =>
+    requestJson<{
+      ok: boolean;
+      authenticated: boolean;
+      deviceId?: string;
+      expiresAt?: number;
+      sessionToken?: string;
+    }>('/api/v1/auth/session', {
+      skipAuth: true,
+      confirmable: false
     }),
 
   getConfirmStatus: (confirmId: string) =>

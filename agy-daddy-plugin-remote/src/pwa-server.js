@@ -8,6 +8,7 @@ const zlib = require('node:zlib');
 const {
   DEFAULT_CHANNELS,
   DEFAULT_CONFIRM_TTL_MS,
+  DEFAULT_SESSION_TTL_MS,
   classifyRequestChannel,
   isChannelAllowed,
   isLanIp,
@@ -17,7 +18,8 @@ const {
   generateConfirmCode,
   createConfirmToken,
   verifyConfirmToken,
-  safeTokenEqual
+  safeTokenEqual,
+  redactSensitiveText
 } = require('./tunnel-security');
 const { generatePwaHtml } = require('./pwa-html');
 const { generateTunnelLandingHtml } = require('./tunnel-landing-html');
@@ -91,6 +93,27 @@ const LEGACY_COMPAT_TEMPLATE = [
   '</template>'
 ].join('');
 
+const SESSION_COOKIE_NAME = 'agy_remote_session';
+
+function parseCookies(req) {
+  const raw = String(req?.headers?.cookie || '');
+  const out = {};
+  if (!raw) return out;
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
 function extractRequestToken(req, urlObj) {
   const authHeader = String(req.headers?.authorization || '');
   if (authHeader.toLowerCase().startsWith('bearer ')) {
@@ -99,6 +122,10 @@ function extractRequestToken(req, urlObj) {
   const headerToken = req.headers?.['x-agy-token'];
   if (typeof headerToken === 'string' && headerToken.trim()) {
     return headerToken.trim();
+  }
+  const cookies = parseCookies(req);
+  if (typeof cookies[SESSION_COOKIE_NAME] === 'string' && cookies[SESSION_COOKIE_NAME].trim()) {
+    return cookies[SESSION_COOKIE_NAME].trim();
   }
   return String(urlObj.searchParams.get('token') || urlObj.searchParams.get('t') || '').trim();
 }
@@ -319,6 +346,10 @@ class MobileRemoteServer {
     this.onPtyUpgrade = typeof options.onPtyUpgrade === 'function' ? options.onPtyUpgrade : null;
     this.onConfirmRequested = typeof options.onConfirmRequested === 'function' ? options.onConfirmRequested : null;
     this.onConfirmUpdated = typeof options.onConfirmUpdated === 'function' ? options.onConfirmUpdated : null;
+    this.getSessionTtlMs = typeof options.getSessionTtlMs === 'function'
+      ? options.getSessionTtlMs
+      : () => DEFAULT_SESSION_TTL_MS;
+    this.onSessionsChanged = typeof options.onSessionsChanged === 'function' ? options.onSessionsChanged : null;
 
     this.server = null;
     this.port = null;
@@ -331,6 +362,163 @@ class MobileRemoteServer {
     this.pinRateLimits = new Map();
     this.pendingConfirmations = new Map();
     this.usedConfirmNonces = new Map();
+    this.deviceSessions = new Map();
+
+    if (Array.isArray(options.initialDeviceSessions)) {
+      const now = Date.now();
+      for (const s of options.initialDeviceSessions) {
+        if (s && typeof s.token === 'string' && s.token && Number.isFinite(Number(s.expiresAt)) && Number(s.expiresAt) > now) {
+          this.deviceSessions.set(s.token, {
+            id: String(s.id || `dev_${crypto.randomBytes(8).toString('hex')}`),
+            token: s.token,
+            deviceHint: String(s.deviceHint || 'device'),
+            clientId: String(s.clientId || 'default'),
+            userAgent: String(s.userAgent || ''),
+            channel: String(s.channel || 'loopback'),
+            createdAt: Number(s.createdAt || now),
+            lastSeenAt: Number(s.lastSeenAt || now),
+            expiresAt: Number(s.expiresAt)
+          });
+        }
+      }
+    }
+  }
+
+  _resolveSessionTtlMs() {
+    const raw = Number(this.getSessionTtlMs?.());
+    if (!Number.isFinite(raw) || raw < 60_000) return DEFAULT_SESSION_TTL_MS;
+    return Math.min(90 * 24 * 60 * 60 * 1000, Math.floor(raw));
+  }
+
+  _buildDeviceSessionCookie(sessionToken, ttlMs, channel = 'loopback') {
+    const maxAgeSec = Math.max(60, Math.floor(Number(ttlMs || DEFAULT_SESSION_TTL_MS) / 1000));
+    const isHttpsChannel = channel === 'cloudflare' || channel === 'tailscale';
+    return `${SESSION_COOKIE_NAME}=${encodeURIComponent(sessionToken)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSec}${isHttpsChannel ? '; Secure' : ''}`;
+  }
+
+  _notifySessionsChanged(now = Date.now()) {
+    try {
+      this.onSessionsChanged?.(this.exportDeviceSessions(now));
+    } catch {}
+  }
+
+  _pruneExpiredDeviceSessions(now = Date.now()) {
+    let changed = false;
+    for (const [tok, sess] of this.deviceSessions.entries()) {
+      if (!sess || !Number.isFinite(Number(sess.expiresAt)) || now > Number(sess.expiresAt)) {
+        this.deviceSessions.delete(tok);
+        changed = true;
+      }
+    }
+    while (this.deviceSessions.size > 512) {
+      let oldestTok = null;
+      let oldestTs = Infinity;
+      for (const [tok, sess] of this.deviceSessions.entries()) {
+        const ts = Number(sess?.lastSeenAt || sess?.createdAt || 0);
+        if (ts < oldestTs) {
+          oldestTs = ts;
+          oldestTok = tok;
+        }
+      }
+      if (oldestTok === null) break;
+      this.deviceSessions.delete(oldestTok);
+      changed = true;
+    }
+    if (changed) {
+      this._notifySessionsChanged(now);
+    }
+    return changed;
+  }
+
+  issueDeviceSession(req, { channel = 'loopback', now = Date.now() } = {}) {
+    this._pruneExpiredDeviceSessions(now);
+    const ua = String(req?.headers?.['user-agent'] || '').trim();
+    const clientId = String(req?.headers?.['x-ag-client-id'] || '').trim() || 'default';
+    const rawHint = String(req?.headers?.['x-ag-device-hint'] || '').trim();
+    const deviceHint = rawHint || ua.slice(0, 80) || `device:${channel}`;
+    const id = `dev_${crypto.randomBytes(8).toString('hex')}`;
+    const token = `ags_${crypto.randomBytes(24).toString('hex')}`;
+    const ttlMs = this._resolveSessionTtlMs();
+    const expiresAt = now + ttlMs;
+    const entry = {
+      id,
+      token,
+      deviceHint,
+      clientId,
+      userAgent: ua.slice(0, 160),
+      channel: String(channel || 'loopback'),
+      createdAt: now,
+      lastSeenAt: now,
+      expiresAt
+    };
+    this.deviceSessions.set(token, entry);
+    this._notifySessionsChanged(now);
+    return { id, token, expiresAt, ttlMs, deviceHint, channel: entry.channel };
+  }
+
+  verifyDeviceSession(candidate, now = Date.now()) {
+    const clean = String(candidate || '').trim();
+    if (!clean) return null;
+    const entry = this.deviceSessions.get(clean);
+    if (!entry) return null;
+    if (!Number.isFinite(Number(entry.expiresAt)) || now > Number(entry.expiresAt)) {
+      this.deviceSessions.delete(clean);
+      this._notifySessionsChanged(now);
+      return null;
+    }
+    entry.lastSeenAt = now;
+    return entry;
+  }
+
+  revokeDeviceSession(deviceId) {
+    const cleanId = String(deviceId || '').trim();
+    if (!cleanId) return { ok: false, error: 'MISSING_DEVICE_ID', revoked: false };
+    let count = 0;
+    for (const [tok, sess] of this.deviceSessions.entries()) {
+      if (sess && sess.id === cleanId) {
+        this.deviceSessions.delete(tok);
+        count += 1;
+      }
+    }
+    if (count > 0) {
+      this._notifySessionsChanged();
+    }
+    return { ok: true, id: cleanId, revoked: count > 0 };
+  }
+
+  clearDeviceSessions() {
+    if (this.deviceSessions.size > 0) {
+      this.deviceSessions.clear();
+      this._notifySessionsChanged();
+    }
+  }
+
+  listDeviceSessions(now = Date.now()) {
+    this._pruneExpiredDeviceSessions(now);
+    const list = [];
+    for (const sess of this.deviceSessions.values()) {
+      list.push({
+        id: sess.id,
+        deviceHint: sess.deviceHint,
+        clientId: sess.clientId,
+        channel: sess.channel,
+        createdAt: sess.createdAt,
+        lastSeenAt: sess.lastSeenAt,
+        expiresAt: sess.expiresAt
+      });
+    }
+    list.sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
+    return list;
+  }
+
+  exportDeviceSessions(now = Date.now()) {
+    const list = [];
+    for (const sess of this.deviceSessions.values()) {
+      if (sess && Number.isFinite(Number(sess.expiresAt)) && Number(sess.expiresAt) > now) {
+        list.push({ ...sess });
+      }
+    }
+    return list;
   }
 
   recordClientVisit(req, channel) {
@@ -358,6 +546,7 @@ class MobileRemoteServer {
     this.devices.clear();
     this.clients.clear();
     this.clearPinSessions();
+    this.clearDeviceSessions();
   }
 
   clearPinSessions() {
@@ -374,7 +563,8 @@ class MobileRemoteServer {
         await this._handleRequest(req, res);
       } catch (err) {
         const code = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
-        sendJson(res, code, { ok: false, error: err?.code || err?.message || 'INTERNAL_ERROR' });
+        const safeErr = redactSensitiveText(err?.code || err?.message || 'INTERNAL_ERROR');
+        sendJson(res, code, { ok: false, error: safeErr });
       }
     });
 
@@ -460,13 +650,25 @@ class MobileRemoteServer {
     return true;
   }
 
+  _isAuthenticatedToken(provided, now = Date.now()) {
+    const clean = String(provided || '').trim();
+    if (!clean) return false;
+    if (this.verifyDeviceSession(clean, now)) return true;
+    return safeTokenEqual(clean, this.getToken());
+  }
+
   _authenticateTokenOnly(req, res, urlObj) {
     const provided = extractRequestToken(req, urlObj);
-    if (!safeTokenEqual(provided, this.getToken())) {
-      sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED' });
-      return null;
+    const sess = this.verifyDeviceSession(provided);
+    if (sess) {
+      req._deviceSession = sess;
+      return provided;
     }
-    return provided;
+    if (safeTokenEqual(provided, this.getToken())) {
+      return provided;
+    }
+    sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED' });
+    return null;
   }
 
   _authenticate(req, res, urlObj) {
@@ -727,8 +929,7 @@ class MobileRemoteServer {
     }
 
     const channel = classifyRequestChannel(req, {
-      tunnelHostname: this.getTunnelHostname(),
-      proxySecret: this.getProxySecret()
+      tunnelHostname: this.getTunnelHostname()
     });
     if (!isChannelAllowed(channel, this.getChannels())) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
@@ -737,7 +938,7 @@ class MobileRemoteServer {
     }
 
     const provided = extractRequestToken(req, urlObj);
-    if (!safeTokenEqual(provided, this.getToken())) {
+    if (!this._isAuthenticatedToken(provided)) {
       socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
@@ -1165,7 +1366,7 @@ class MobileRemoteServer {
     }
   }
 
-  async _handleRedeemSwitchTicket(req, res) {
+  async _handleRedeemSwitchTicket(req, res, channel = 'loopback') {
     const now = Date.now();
     if (!this._checkRedeemRateLimit(req, now)) {
       sendJson(res, 429, { ok: false, error: 'TOO_MANY_REQUESTS' });
@@ -1182,12 +1383,18 @@ class MobileRemoteServer {
       sendJson(res, 401, { ok: false, error: 'INVALID_OR_EXPIRED_TICKET' });
       return;
     }
+    const sess = this.issueDeviceSession(req, { channel, now });
+    const cookie = this._buildDeviceSessionCookie(sess.token, sess.ttlMs, channel);
     sendJson(res, 200, {
       ok: true,
-      authToken: this.getToken(),
+      authToken: sess.token,
+      deviceId: sess.id,
+      expiresAt: sess.expiresAt,
       sessionId: entry.sessionId ?? null,
       draftText: entry.draftText || '',
       targetChannel: entry.targetChannel || ''
+    }, {
+      'Set-Cookie': cookie
     });
   }
 
@@ -1198,8 +1405,7 @@ class MobileRemoteServer {
 
     // 后端逐通道 403 门禁检查
     const channel = classifyRequestChannel(req, {
-      tunnelHostname: this.getTunnelHostname(),
-      proxySecret: this.getProxySecret()
+      tunnelHostname: this.getTunnelHostname()
     });
     if (!isChannelAllowed(channel, this.getChannels())) {
       sendJson(res, 403, { ok: false, error: 'CHANNEL_DISABLED', channel });
@@ -1267,13 +1473,35 @@ class MobileRemoteServer {
         }
       }
 
+      // S5: URL ?token= / ?t= is strictly one-time bootstrap redemption -> issue per-device cookie & 302 redirect stripping token from URL
+      const urlQueryToken = String(urlObj.searchParams.get('token') || urlObj.searchParams.get('t') || '').trim();
+      if (urlQueryToken && this._isAuthenticatedToken(urlQueryToken)) {
+        const sess = this.verifyDeviceSession(urlQueryToken) || this.issueDeviceSession(req, { channel });
+        const ttlMs = Math.max(60_000, sess.expiresAt - Date.now());
+        const cookie = this._buildDeviceSessionCookie(sess.token, ttlMs, channel);
+        const cleanParams = new URLSearchParams(urlObj.searchParams.toString());
+        cleanParams.delete('token');
+        cleanParams.delete('t');
+        const nextSearch = cleanParams.toString();
+        const location = `${pathname}${nextSearch ? `?${nextSearch}` : ''}`;
+        res.writeHead(302, {
+          Location: location,
+          'Set-Cookie': cookie,
+          Vary: 'User-Agent, Sec-CH-UA-Mobile',
+          ...SECURITY_HEADERS,
+          'Cache-Control': 'private, no-store'
+        });
+        res.end();
+        return;
+      }
+
       const shouldShowLanding =
         (pathname === '/entry' && channelsCfg?.cloudflare === true) ||
         ((pathname === '/' || pathname === '/index.html') && channel === 'cloudflare' && channelsCfg?.cloudflare === true && !enterConsole);
 
       if (shouldShowLanding) {
         const provided = extractRequestToken(req, urlObj);
-        const authenticated = safeTokenEqual(provided, this.getToken());
+        const authenticated = this._isAuthenticatedToken(provided);
         const bundle = authenticated
           ? (this.getChannelEntries(provided, { req, channel }) || {})
           : (this.getChannelEntries('', { req, channel, unauthenticated: true }) || {});
@@ -1290,7 +1518,7 @@ class MobileRemoteServer {
         res.end(generateTunnelLandingHtml({
           version: '2.0.0',
           authenticated,
-          manifestToken: authenticated ? provided : '',
+          manifestToken: '',
           writeEnabled: Boolean(bundle.writeEnabled ?? this.isWriteEnabled()),
           tunnelMode: bundle.tunnelMode === 'named' ? 'named' : 'quick',
           currentChannel: channel,
@@ -1305,9 +1533,7 @@ class MobileRemoteServer {
         return;
       }
 
-      const consoleProvided = extractRequestToken(req, urlObj);
-      const consoleAuthToken = safeTokenEqual(consoleProvided, this.getToken()) ? consoleProvided : '';
-      if (this._tryServeStatic(res, method, '/index.html', { authToken: consoleAuthToken, varyUa: true })) {
+      if (this._tryServeStatic(res, method, '/index.html', { varyUa: true })) {
         return;
       }
 
@@ -1326,14 +1552,7 @@ class MobileRemoteServer {
 
     // Serve static Vite assets, sw.js, manifest.webmanifest, icon.svg
     if ((method === 'GET' || method === 'HEAD') && !pathname.startsWith('/api/') && !pathname.startsWith('/ws/')) {
-      const staticOpts = {};
-      if (pathname === '/manifest.webmanifest') {
-        const provided = extractRequestToken(req, urlObj);
-        if (safeTokenEqual(provided, this.getToken())) {
-          staticOpts.authToken = provided;
-        }
-      }
-      if (this._tryServeStatic(res, method, pathname, staticOpts)) {
+      if (this._tryServeStatic(res, method, pathname, {})) {
         return;
       }
     }
@@ -1390,7 +1609,7 @@ class MobileRemoteServer {
 
     if (method === 'GET' && pathname === '/api/devices') {
       if (!this._authenticate(req, res, urlObj)) return;
-      sendJson(res, 200, { ok: true, ...this.getTrackedDevices() });
+      sendJson(res, 200, { ok: true, ...this.getTrackedDevices(), sessions: this.listDeviceSessions() });
       return;
     }
 
@@ -1430,7 +1649,71 @@ class MobileRemoteServer {
 
     // 免 Bearer 跨协议一次性票据兑换（置于鉴权守卫前，内置 IP 限速与单次消费）
     if (method === 'POST' && pathname === '/api/v1/channels/redeem-ticket') {
-      await this._handleRedeemSwitchTicket(req, res);
+      await this._handleRedeemSwitchTicket(req, res, channel);
+      return;
+    }
+
+    // S5: 配对令牌兑换按设备过期会话令牌
+    if (method === 'POST' && pathname === '/api/v1/auth/exchange') {
+      const now = Date.now();
+      if (!this._checkRedeemRateLimit(req, now)) {
+        sendJson(res, 429, { ok: false, error: 'TOO_MANY_REQUESTS' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const provided = extractRequestToken(req, urlObj) || String(body?.token || '').trim();
+      const existing = this.verifyDeviceSession(provided, now);
+      if (existing) {
+        const cookie = this._buildDeviceSessionCookie(existing.token, Math.max(60_000, existing.expiresAt - now), channel);
+        sendJson(res, 200, {
+          ok: true,
+          sessionToken: existing.token,
+          deviceId: existing.id,
+          expiresAt: existing.expiresAt
+        }, { 'Set-Cookie': cookie });
+        return;
+      }
+      if (!safeTokenEqual(provided, this.getToken())) {
+        sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED' });
+        return;
+      }
+      const sess = this.issueDeviceSession(req, { channel, now });
+      const cookie = this._buildDeviceSessionCookie(sess.token, sess.ttlMs, channel);
+      sendJson(res, 200, {
+        ok: true,
+        sessionToken: sess.token,
+        deviceId: sess.id,
+        expiresAt: sess.expiresAt
+      }, { 'Set-Cookie': cookie });
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/v1/auth/session') {
+      const provided = extractRequestToken(req, urlObj);
+      const sess = this.verifyDeviceSession(provided);
+      if (sess) {
+        sendJson(res, 200, {
+          ok: true,
+          authenticated: true,
+          deviceId: sess.id,
+          expiresAt: sess.expiresAt,
+          sessionToken: sess.token
+        });
+        return;
+      }
+      if (safeTokenEqual(provided, this.getToken())) {
+        const issued = this.issueDeviceSession(req, { channel });
+        const cookie = this._buildDeviceSessionCookie(issued.token, issued.ttlMs, channel);
+        sendJson(res, 200, {
+          ok: true,
+          authenticated: true,
+          deviceId: issued.id,
+          expiresAt: issued.expiresAt,
+          sessionToken: issued.token
+        }, { 'Set-Cookie': cookie });
+        return;
+      }
+      sendJson(res, 200, { ok: true, authenticated: false });
       return;
     }
 

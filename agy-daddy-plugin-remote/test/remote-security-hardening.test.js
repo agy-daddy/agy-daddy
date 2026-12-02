@@ -283,3 +283,100 @@ test('S4: blocks all sensitive secret patterns (case-insensitive, symlink-aware)
     fs.rmSync(ws, { recursive: true, force: true });
   }
 });
+
+test('S5: URL token 302 redirect strips token, issues per-device expiring sessions, supports single-device revoke & full rotate, and redacts sensitive logs', async () => {
+  const redacted = remoteSec.redactSensitiveText(
+    'GET https://ag.example.com/?token=secret123&t=abc x-agy-token: mytok authorization: Bearer jwt_xyz Cookie: agy_remote_session=ags_999'
+  );
+  assert.equal(redacted.includes('secret123'), false);
+  assert.equal(redacted.includes('abc'), false);
+  assert.equal(redacted.includes('mytok'), false);
+  assert.equal(redacted.includes('jwt_xyz'), false);
+  assert.equal(redacted.includes('ags_999'), false);
+  assert.match(redacted, /token=\[REDACTED\]/);
+  assert.match(redacted, /x-agy-token: \[REDACTED\]/i);
+  assert.match(redacted, /Bearer \[REDACTED\]/i);
+
+  let pairingToken = 'pair-tok-'.padEnd(48, 'c');
+  let ttlMs = 7 * 24 * 60 * 60 * 1000;
+  const srv = new MobileRemoteServer({
+    port: 0,
+    staticDir: '',
+    getToken: () => pairingToken,
+    getSessionTtlMs: () => ttlMs,
+    getChannels: () => ({ loopback: true, cloudflare: true }),
+    v1Handlers: {
+      listSessions: async () => ({ ok: true, sessions: [] })
+    }
+  });
+  await srv.start();
+  try {
+    const base = `http://127.0.0.1:${srv.port}`;
+
+    // 1. Visiting /?token=<pairingToken>&enter=1 redirects 302 stripping token & setting HttpOnly cookie
+    const redir = await fetch(`${base}/?token=${pairingToken}&enter=1&session=s1`, { redirect: 'manual' });
+    assert.equal(redir.status, 302);
+    const location = redir.headers.get('location') || '';
+    assert.equal(location, '/?enter=1&session=s1');
+    assert.equal(location.includes(pairingToken), false);
+    const setCookie = redir.headers.get('set-cookie') || '';
+    assert.match(setCookie, /agy_remote_session=ags_/);
+    assert.match(setCookie, /HttpOnly/i);
+    const cookieHeader = setCookie.split(';')[0];
+
+    // Cookie authenticates API without URL or Bearer token
+    const sessCheck = await fetch(`${base}/api/v1/auth/session`, { headers: { Cookie: cookieHeader } });
+    assert.equal(sessCheck.status, 200);
+    const sessCheckJson = await sessCheck.json();
+    assert.equal(sessCheckJson.authenticated, true);
+    assert.ok(sessCheckJson.deviceId);
+
+    // 2. Two devices exchange pairing token -> distinct per-device session tokens
+    const exA = await fetch(`${base}/api/v1/auth/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-AG-Device-Hint': 'iPhone-A' },
+      body: JSON.stringify({ token: pairingToken })
+    });
+    assert.equal(exA.status, 200);
+    const devA = await exA.json();
+    assert.match(devA.sessionToken, /^ags_/);
+
+    const exB = await fetch(`${base}/api/v1/auth/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-AG-Device-Hint': 'iPad-B' },
+      body: JSON.stringify({ token: pairingToken })
+    });
+    assert.equal(exB.status, 200);
+    const devB = await exB.json();
+    assert.match(devB.sessionToken, /^ags_/);
+    assert.notEqual(devA.sessionToken, devB.sessionToken);
+    assert.notEqual(devA.deviceId, devB.deviceId);
+
+    // Host sees all issued devices
+    const listed = srv.listDeviceSessions();
+    assert.ok(listed.some((d) => d.id === devA.deviceId && d.deviceHint === 'iPhone-A'));
+    assert.ok(listed.some((d) => d.id === devB.deviceId && d.deviceHint === 'iPad-B'));
+
+    // Single-device revoke disconnects only device A; device B continues working
+    const revRes = srv.revokeDeviceSession(devA.deviceId);
+    assert.equal(revRes.ok, true);
+    assert.equal(revRes.revoked, true);
+
+    const probeA = await fetch(`${base}/api/v1/sessions`, { headers: { Authorization: `Bearer ${devA.sessionToken}` } });
+    assert.equal(probeA.status, 401);
+    const probeB = await fetch(`${base}/api/v1/sessions`, { headers: { Authorization: `Bearer ${devB.sessionToken}` } });
+    assert.equal(probeB.status, 200);
+
+    // Token rotation clears all device sessions
+    pairingToken = 'rotated-tok-'.padEnd(48, 'd');
+    srv.clearDeviceSessions();
+    const probeBAfterRotate = await fetch(`${base}/api/v1/sessions`, { headers: { Authorization: `Bearer ${devB.sessionToken}` } });
+    assert.equal(probeBAfterRotate.status, 401);
+
+    // Expired session rejected
+    const expiredSess = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'Expired-Dev' } }, { now: Date.now() - 10 * 24 * 60 * 60 * 1000 });
+    assert.equal(srv.verifyDeviceSession(expiredSess.token), null);
+  } finally {
+    await srv.stop();
+  }
+});

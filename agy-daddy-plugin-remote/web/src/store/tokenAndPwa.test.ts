@@ -86,14 +86,14 @@ describe('Token persistence, URL scrubbing, and reload reconnect', () => {
     document.head.appendChild(manifestLink);
     try {
       saveToken('tok_cached_123');
-      expect(manifestLink.getAttribute('href')).toBe('/manifest.webmanifest?t=tok_cached_123');
+      expect(manifestLink.getAttribute('href')).toBe('/manifest.webmanifest');
       window.history.replaceState(null, '', '/?enter=1&session=s1');
       const state = extractTokenAndScrubUrl();
       expect(state.token).toBe('tok_cached_123');
       expect(state.enteredFromLanding).toBe(true);
       expect(state.sessionId).toBe('s1');
       expect(window.location.search).toBe('?enter=1&session=s1');
-      expect(manifestLink.getAttribute('href')).toBe('/manifest.webmanifest?t=tok_cached_123');
+      expect(manifestLink.getAttribute('href')).toBe('/manifest.webmanifest');
       clearSavedToken();
       expect(manifestLink.getAttribute('href')).toBe('/manifest.webmanifest');
     } finally {

@@ -951,8 +951,13 @@ test('remote-v2 regressions (P01/P03/P05): presets sanitization, model catalog c
     assert.deepEqual(modelIds, ['M_CLAUDE', 'M_DUP_ENABLED']);
     assert.equal(bootRes.json.defaultModelId, 'M_CLAUDE');
 
-    // P05: /entry on loopback renders loopback copy + token scrub, and LAN landing omits Cloudflare copy
-    const entryLoopback = await httpRequest(`${st.url}/entry?t=${token}`);
+    // P05: /entry on loopback exchanges token via 302 + HttpOnly cookie and renders loopback copy, and LAN landing omits Cloudflare copy
+    const entryLoopbackRedir = await httpRequest(`${st.url}/entry?t=${token}`);
+    assert.equal(entryLoopbackRedir.status, 302);
+    assert.equal(entryLoopbackRedir.headers.location, '/entry');
+    const entryLoopback = await httpRequest(`${st.url}${entryLoopbackRedir.headers.location}`, {
+      headers: { Cookie: String(entryLoopbackRedir.headers['set-cookie']?.[0] || '').split(';')[0] }
+    });
     assert.equal(entryLoopback.status, 200);
     const entryBody = entryLoopback.text.split('<script>')[0];
     assert.match(entryBody, /已通过本机回环/);

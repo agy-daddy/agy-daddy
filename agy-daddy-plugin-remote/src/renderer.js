@@ -49,6 +49,10 @@ const REMOTE_PANEL_CSS = [
   '.ag-remote-meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--ag-border-subcard); }',
   '.ag-remote-meta-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--ag-text-muted); white-space: nowrap; }',
   '.ag-remote-meta-right { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }',
+  '.ag-remote-sessions-list { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--ag-border-subcard); }',
+  '.ag-remote-session-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--ag-text-secondary); }',
+  '.ag-remote-session-info { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+  '.ag-remote-revoke-btn { height: 22px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--ag-border-card); background: var(--ag-bg-subcard); color: var(--ag-text-primary); font-family: inherit; font-size: 10.5px; cursor: pointer; flex-shrink: 0; }',
   '@container (max-width: 339px) { .ag-remote-qr-stage { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 10px; } .ag-qr-box svg { width: 132px; height: 132px; } .ag-remote-qr-side { width: 100%; align-items: center; text-align: center; } .ag-remote-host-preview { align-self: center; } .ag-remote-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .ag-remote-meta-right { margin-left: 0; } }',
   '@container (max-width: 249px) { .ag-remote-actions { grid-template-columns: minmax(0, 1fr); } }',
   '@keyframes ag-remote-pulse { 0%, 100% { opacity: 0.5; } 50% { opacity: 1; } }',
@@ -870,6 +874,36 @@ async function mount(ctx) {
 
     metaRow.appendChild(metaRight);
     controlCard.appendChild(metaRow);
+
+    const sessions = Array.isArray(latestStatus.deviceSessions) ? latestStatus.deviceSessions : [];
+    if (sessions.length > 0) {
+      const sessList = buildEl(docRef, 'div', 'ag-remote-sessions-list');
+      sessList.setAttribute('data-remote-sessions-list', 'true');
+      for (const sess of sessions) {
+        const row = buildEl(docRef, 'div', 'ag-remote-session-row');
+        row.setAttribute('data-remote-device-session', String(sess.id || ''));
+        const info = buildEl(
+          docRef,
+          'span',
+          'ag-remote-session-info',
+          `${sess.deviceHint || sess.id} · ${CHANNEL_LABELS[sess.channel] || sess.channel || ''}`
+        );
+        const revokeBtn = buildEl(docRef, 'button', 'ag-remote-revoke-btn', '吊销');
+        revokeBtn.type = 'button';
+        revokeBtn.setAttribute('data-remote-revoke-device', String(sess.id || ''));
+        revokeBtn.addEventListener('click', () => {
+          revokeBtn.disabled = true;
+          void ctx.bridge.post('/devices', { action: 'revoke', deviceId: sess.id })
+            .then(() => refreshStatus(false))
+            .catch(() => { revokeBtn.disabled = false; });
+        });
+        row.appendChild(info);
+        row.appendChild(revokeBtn);
+        sessList.appendChild(row);
+      }
+      controlCard.appendChild(sessList);
+    }
+
     root.appendChild(controlCard);
 
     const pendingConfirms = Array.isArray(latestStatus.pendingConfirmations)

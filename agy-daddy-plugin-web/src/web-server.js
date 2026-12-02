@@ -205,6 +205,24 @@ function classifyDeleteRpcError(err) {
   };
 }
 
+function isSessionNotFoundError(errOrRes) {
+  if (!errOrRes || typeof errOrRes !== 'object') return false;
+  const code = String(errOrRes.code || errOrRes.error || '').trim().toUpperCase();
+  const statusCode = Number(errOrRes.statusCode ?? errOrRes.status ?? 0);
+  const message = String(errOrRes.message || errOrRes.error || '');
+  if (code === 'SESSION_NOT_FOUND') return true;
+  if (/unknown service|unknown method|unimplemented|not found.*method|method.*not allowed|rpc_method_blocked/i.test(message)) {
+    return false;
+  }
+  if (/conversation not found|trajectory not found|cascade not found|session not found|no such conversation|does not exist/i.test(message)) {
+    return true;
+  }
+  if (statusCode === 404) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Required permission tier per route for non-loopback channels.
  *   L0 read-only · L1 chat/session lifecycle · L2 workspace + host admin
@@ -3574,6 +3592,7 @@ class WebServer {
     this._sessionQueues.delete(sessionId);
     const entry = this._sessionPollers.get(sessionId);
     if (!entry) return;
+    entry.deleted = true;
     if (entry.timer) clearTimeout(entry.timer);
     entry.timer = null;
     entry.pending = false;
@@ -3832,6 +3851,56 @@ class WebServer {
     }
   }
 
+  _applySessionPollResult(sessionId, entry, res) {
+    if (res && res.ok === false) {
+      if (isSessionNotFoundError(res)) {
+        this._stopSessionPoller(sessionId);
+        return;
+      }
+      entry.consecutiveFailures += 1;
+      return;
+    }
+    entry.consecutiveFailures = 0;
+    let isRunningNow = this._isRunningStatus(entry.lastStatus);
+    if (res) {
+      isRunningNow = this._isRunningStatus(res.status);
+    }
+    if (res && (res.hasChanges || res.status !== entry.lastStatus)) {
+      const wasRunning = this._isRunningStatus(entry.lastStatus);
+      entry.lastStatus = res.status;
+      this.broadcast('session.delta', {
+        cascadeId: sessionId,
+        status: res.status,
+        totalSteps: res.totalSteps,
+        stepOffset: res.stepOffset,
+        events: res.events || []
+      }, { sessionId });
+      if (wasRunning && !isRunningNow && this.workspaceMetaStore) {
+        this.workspaceMetaStore.recordSessionCompletion?.(sessionId, { stepCount: res.totalSteps });
+        this.onReadStateChanged?.();
+        this.broadcast('state.patch', {
+          key: 'state:session.readState@1',
+          value: {
+            ...(this.workspaceMetaStore.getReadStateSnapshot?.() || {}),
+            completedSessionId: sessionId
+          }
+        });
+      }
+    }
+    if (!isRunningNow && this._sessionQueues.get(sessionId)?.length > 0) {
+      void this._dispatchNextQueuedMessage(sessionId);
+    }
+  }
+
+  _handleSessionPollError(sessionId, entry, err) {
+    if (this._sessionPollers.get(sessionId) !== entry) return;
+    if (isSessionNotFoundError(err)) {
+      this._stopSessionPoller(sessionId);
+      return;
+    }
+    entry.consecutiveFailures += 1;
+  }
+
   async _pollSessionDelta(sessionId) {
     const entry = this._sessionPollers.get(sessionId);
     if (!entry || typeof this.harnessAdapter?.pollDelta !== 'function') return;
@@ -3846,17 +3915,18 @@ class WebServer {
     entry.running = true;
     const existingInFlight = this._inFlightSessionPolls.get(sessionId);
     if (existingInFlight) {
-      entry.pending = true;
       try {
-        await existingInFlight;
-      } catch {
-        // Prior poller instance owns the failed attempt; this entry retries cleanly via pending.
+        const res = await existingInFlight;
+        if (this._sessionPollers.get(sessionId) === entry) {
+          this._applySessionPollResult(sessionId, entry, res);
+        }
+      } catch (err) {
+        this._handleSessionPollError(sessionId, entry, err);
       } finally {
         this._finalizeSessionPoll(sessionId, entry);
       }
       return;
     }
-    let isRunningNow = this._isRunningStatus(entry.lastStatus);
     let pollPromise;
     try {
       pollPromise = Promise.resolve(this.harnessAdapter.pollDelta(sessionId));
@@ -3872,44 +3942,29 @@ class WebServer {
     this._inFlightSessionPolls.set(sessionId, tracked);
     try {
       const res = await pollPromise;
-      if (this._sessionPollers.get(sessionId) !== entry) return;
-      if (res && res.ok === false) {
-        entry.consecutiveFailures += 1;
+      if (this._sessionPollers.get(sessionId) !== entry) {
+        if (
+          !entry.deleted &&
+          !this._sessionPollers.has(sessionId) &&
+          res &&
+          res.ok !== false &&
+          res.hasChanges &&
+          Array.isArray(res.events) &&
+          res.events.length > 0
+        ) {
+          this.broadcast('session.delta', {
+            cascadeId: sessionId,
+            status: res.status,
+            totalSteps: res.totalSteps,
+            stepOffset: res.stepOffset,
+            events: res.events
+          }, { sessionId });
+        }
         return;
       }
-      entry.consecutiveFailures = 0;
-      if (res) {
-        isRunningNow = this._isRunningStatus(res.status);
-      }
-      if (res && (res.hasChanges || res.status !== entry.lastStatus)) {
-        const wasRunning = this._isRunningStatus(entry.lastStatus);
-        entry.lastStatus = res.status;
-        this.broadcast('session.delta', {
-          cascadeId: sessionId,
-          status: res.status,
-          totalSteps: res.totalSteps,
-          stepOffset: res.stepOffset,
-          events: res.events || []
-        }, { sessionId });
-        if (wasRunning && !isRunningNow && this.workspaceMetaStore) {
-          this.workspaceMetaStore.recordSessionCompletion?.(sessionId, { stepCount: res.totalSteps });
-          this.onReadStateChanged?.();
-          this.broadcast('state.patch', {
-            key: 'state:session.readState@1',
-            value: {
-              ...(this.workspaceMetaStore.getReadStateSnapshot?.() || {}),
-              completedSessionId: sessionId
-            }
-          });
-        }
-      }
-      if (!isRunningNow && this._sessionQueues.get(sessionId)?.length > 0) {
-        void this._dispatchNextQueuedMessage(sessionId);
-      }
-    } catch {
-      if (this._sessionPollers.get(sessionId) === entry) {
-        entry.consecutiveFailures += 1;
-      }
+      this._applySessionPollResult(sessionId, entry, res);
+    } catch (err) {
+      this._handleSessionPollError(sessionId, entry, err);
     } finally {
       this._finalizeSessionPoll(sessionId, entry);
     }

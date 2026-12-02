@@ -581,11 +581,14 @@ describe('HUB-290 S4-2 Drawer Org, Drag-Sort, Archive/Delete & NewProject', () =
       expect(document.documentElement.dataset.agyDragging).toBeUndefined();
       fireEvent(window, new TouchEvent('touchend', makeTouchInit(100, 132)));
 
-      // 2) Hold 350ms with <8px displacement -> arms drag + vibrates + applies pickup bounce & shadow lift
+      // 2) Hold 350ms with <8px displacement -> arms drag + vibrates + clears stray selection + applies pickup bounce & shadow lift
+      const removeAllRanges = vi.fn();
+      vi.spyOn(window, 'getSelection').mockReturnValue({ removeAllRanges } as unknown as Selection);
       fireEvent.touchStart(projHeader, makeTouchInit(100, 120));
       await vi.advanceTimersByTimeAsync(360);
       expect(document.documentElement.dataset.agyDragging).toBe('1');
       expect(vibSpy).toHaveBeenCalledWith(15);
+      expect(removeAllRanges).toHaveBeenCalled();
       expect(pinnedProjEl.getAttribute('data-drag-armed')).toBe('1');
       expect(pinnedProjEl.classList.contains(leftDrawerStyles.rowArmed)).toBe(true);
 
@@ -946,6 +949,122 @@ describe('HUB-290 S4-2 Drawer Org, Drag-Sort, Archive/Delete & NewProject', () =
         expect.objectContaining({ icon: 'preset:terminal' })
       );
       expect(ctrl.getState().projects[0].icon).toBe('preset:terminal');
+    });
+
+    it('aligns LeftDrawer session actions (rename, unread toggle, copy, quick archive, inline archived section) and syncs deleted/archived state', async () => {
+      const onRenameSession = vi.fn().mockResolvedValue(true);
+      const onToggleSessionUnread = vi.fn().mockResolvedValue(true);
+      const onArchiveSession = vi.fn().mockResolvedValue(true);
+      const onShowToast = vi.fn();
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText },
+        configurable: true
+      });
+
+      const onLoadArchived = vi.fn();
+      const sMain = makeSession({ cascadeId: 's1', title: 'Alpha Session', projectId: 'p1', projectName: 'ProjA' });
+      const sArch = makeSession({ cascadeId: 's-arch', title: 'Archived Rocket', archived: true, projectId: 'p1', projectName: 'ProjA' });
+      const p1 = makeProject({ id: 'p1', name: 'ProjA' });
+
+      render(
+        <I18nProvider locale="en">
+          <ThemeProvider>
+            <LeftDrawer
+              sessions={[sMain]}
+              archivedList={[sArch]}
+              archivedCount={1}
+              activeSessionId="s1"
+              workspaces={[]}
+              groups={[]}
+              projects={[p1]}
+              pins={{ sessions: [], projects: [], groups: [] }}
+              channel="loopback"
+              permissionLevel="L2"
+              token="tok"
+              appearance="auto"
+              soundAlert={false}
+              vibrateAlert={false}
+              pushSubscribed={false}
+              pushBusy={false}
+              onSelectSession={vi.fn()}
+              onCreateSession={vi.fn(async () => {})}
+              onRenameSession={onRenameSession}
+              onToggleSessionUnread={onToggleSessionUnread}
+              onArchiveSession={onArchiveSession}
+              onLoadArchived={onLoadArchived}
+              onShowToast={onShowToast}
+              onCycleAppearance={vi.fn()}
+              onToggleSound={vi.fn()}
+              onToggleVibrate={vi.fn()}
+              onTogglePush={vi.fn()}
+              onTestPush={vi.fn()}
+              onClose={vi.fn()}
+            />
+          </ThemeProvider>
+        </I18nProvider>
+      );
+
+      // Quick archive button on session row
+      fireEvent.click(screen.getByTestId('quick-archive-session-s1'));
+      await waitFor(() => expect(onArchiveSession).toHaveBeenCalledWith('s1', true));
+
+      // Inline collapsible archived sessions section at bottom
+      fireEvent.click(screen.getByTestId('inline-archived-sessions-toggle'));
+      expect(onLoadArchived).toHaveBeenCalled();
+
+      // Open session action sheet -> rename, toggle unread, copy title/id
+      fireEvent.click(screen.getByTestId('session-more-s1'));
+      expect(screen.getByTestId('action-rename-session')).toBeTruthy();
+      expect(screen.getByTestId('action-toggle-unread-session')).toBeTruthy();
+      expect(screen.getByTestId('action-copy-session-title')).toBeTruthy();
+      expect(screen.getByTestId('action-copy-session-id')).toBeTruthy();
+
+      fireEvent.click(screen.getByTestId('action-toggle-unread-session'));
+      await waitFor(() => expect(onToggleSessionUnread).toHaveBeenCalledWith('s1', true));
+
+      fireEvent.click(screen.getByTestId('session-more-s1'));
+      fireEvent.click(screen.getByTestId('action-rename-session'));
+      fireEvent.input(screen.getByTestId('action-rename-input'), {
+        target: { value: 'Renamed From Drawer' }
+      });
+      fireEvent.click(screen.getByTestId('action-rename-confirm'));
+      await waitFor(() =>
+        expect(onRenameSession).toHaveBeenCalledWith('s1', 'Renamed From Drawer')
+      );
+
+      // Store applies archivedSessionIds & lastMutation=session.deleted immediately with no residue
+      const ctrl = new RemoteStoreController();
+      const s1 = makeSession({ cascadeId: 's-sync-1', title: 'Sync One' });
+      const s2 = makeSession({ cascadeId: 's-sync-2', title: 'Sync Two' });
+      (ctrl as unknown as { setState: (patch: Record<string, unknown>) => void }).setState({
+        sessions: [s1, s2],
+        archivedList: [],
+        archivedSessions: {},
+        archivedCount: 0,
+        activeSessionId: 's-sync-1'
+      });
+      (ctrl as unknown as { applyOrgSnapshot: (raw: Record<string, unknown>) => void }).applyOrgSnapshot({
+        revision: 2,
+        archivedSessionIds: ['s-sync-1'],
+        deletedSessionIds: [],
+        archivedCount: 1,
+        lastMutation: { type: 'session.archived', cascadeId: 's-sync-1', archived: true }
+      });
+      expect(ctrl.getState().sessions.map((s) => s.cascadeId)).toEqual(['s-sync-2']);
+      expect(ctrl.getState().archivedList.map((s) => s.cascadeId)).toEqual(['s-sync-1']);
+      expect(ctrl.getState().archivedCount).toBe(1);
+
+      (ctrl as unknown as { applyOrgSnapshot: (raw: Record<string, unknown>) => void }).applyOrgSnapshot({
+        revision: 3,
+        archivedSessionIds: [],
+        deletedSessionIds: [],
+        archivedCount: 0,
+        lastMutation: { type: 'session.deleted', cascadeId: 's-sync-1', mode: 'host_deleted' }
+      });
+      expect(ctrl.getState().sessions.map((s) => s.cascadeId)).toEqual(['s-sync-2']);
+      expect(ctrl.getState().archivedList).toEqual([]);
+      expect(ctrl.getState().archivedCount).toBe(0);
     });
   });
 });

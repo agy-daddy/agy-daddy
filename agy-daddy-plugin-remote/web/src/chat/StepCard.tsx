@@ -6,6 +6,7 @@ import {
   extractPlannerText,
   extractUserText,
   formatBasename,
+  isEventAwaitingApproval,
   isToolEvent,
   summarizeToolEvent
 } from './chatFilter';
@@ -308,7 +309,7 @@ function StepCardInner({
   const p = event.payload || {};
   const isUser = event.kind === 'user';
   const isOptimistic = isUser && p.optimistic === true;
-  const isPending = event.status === 'pending';
+  const isPending = isEventAwaitingApproval(event);
   const isGenerating = event.status === 'generating';
   const isRunning = event.status === 'running' || isGenerating;
   const isError = event.kind === 'error' || event.status === 'error';

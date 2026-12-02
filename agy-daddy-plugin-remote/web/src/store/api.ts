@@ -583,6 +583,27 @@ export const api = {
       }
     ),
 
+  renameSession: (cascadeId: string, title: string) =>
+    requestJson<{ ok: boolean; cascadeId: string; title: string }>(
+      `/api/v1/sessions/${encodeURIComponent(cascadeId)}/rename`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ title })
+      }
+    ),
+
+  markSessionRead: (
+    cascadeId: string,
+    payload: { lastReadStepCount?: number; lastReadAt?: string; unread?: boolean }
+  ) =>
+    requestJson<{ ok: boolean; cascadeId: string; unread?: boolean }>(
+      `/api/v1/sessions/${encodeURIComponent(cascadeId)}/read`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload)
+      }
+    ),
+
   deleteSession: (cascadeId: string, mode: 'auto' | 'local_hide' = 'auto') =>
     requestJson<DeleteSessionResponse>(
       `/api/v1/sessions/${encodeURIComponent(cascadeId)}?mode=${encodeURIComponent(mode)}`,
@@ -1041,6 +1062,136 @@ export const api = {
     }>('/api/v1/push/test', {
       method: 'POST',
       body: '{}'
+    }),
+
+  streamSideChatCompletion: async (
+    payload: {
+      prompt: string;
+      model?: string;
+      contextScope?: 'none' | 'session_summary';
+      sessionId?: string | null;
+      history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+    },
+    handlers: {
+      signal?: AbortSignal;
+      onMeta?: (meta: { requestId?: string; model?: string; label?: string }) => void;
+      onDelta?: (evt: { delta?: string }) => void;
+      onDone?: (evt: { requestId?: string; text?: string; model?: string }) => void;
+      onError?: (evt: { error?: string; message?: string }) => void;
+    },
+    extraConfirm?: string
+  ): Promise<void> => {
+    const path = '/api/v1/side-chat/completions';
+    const token = tokenProvider();
+    const pinSession = getPinSessionToken();
+    const headers = new Headers({
+      Accept: 'text/event-stream',
+      'Content-Type': 'application/json'
+    });
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    if (pinSession) headers.set('X-Agy-Pin-Session', pinSession);
+    headers.set('X-AG-Client-Id', getClientId());
+    headers.set('X-AG-Device-Hint', getDeviceHint());
+    const confirmTok = extraConfirm || getSessionConfirmToken();
+    if (confirmTok) headers.set('X-Agy-Confirm', confirmTok);
+
+    const res = await fetch(resolveApiUrl(path), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      cache: 'no-store',
+      signal: handlers.signal
+    });
+
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      let parsed: Record<string, unknown> = {};
+      try {
+        parsed = txt ? (JSON.parse(txt) as Record<string, unknown>) : {};
+      } catch {
+        parsed = {};
+      }
+      if (
+        res.status === 403 &&
+        parsed.error === 'CONFIRMATION_REQUIRED' &&
+        !extraConfirm
+      ) {
+        clearSessionConfirmToken();
+        const hint = typeof parsed.confirmHint === 'string' ? parsed.confirmHint : undefined;
+        const confirmed = await ensureCloudflareWriteAuthorized(hint);
+        if (confirmed) {
+          return api.streamSideChatCompletion(payload, handlers, confirmed);
+        }
+        const cancelErr = new Error('CONFIRMATION_CANCELLED') as ApiError;
+        cancelErr.status = 403;
+        cancelErr.code = 'CONFIRMATION_CANCELLED';
+        throw cancelErr;
+      }
+      const err = new Error(
+        typeof parsed.message === 'string'
+          ? parsed.message
+          : typeof parsed.error === 'string'
+            ? parsed.error
+            : `HTTP_${res.status}`
+      ) as ApiError;
+      err.status = res.status;
+      err.code = typeof parsed.error === 'string' ? parsed.error : `HTTP_${res.status}`;
+      throw err;
+    }
+
+    const processBlock = (rawBlock: string) => {
+      const lines = rawBlock.split('\n').filter((l) => l && !l.startsWith(':'));
+      if (lines.length === 0) return;
+      let eventName = 'message';
+      const dataLines: string[] = [];
+      for (const line of lines) {
+        if (line.startsWith('event:')) eventName = line.slice(6).trim();
+        else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+      }
+      const rawData = dataLines.join('\n');
+      if (!rawData) return;
+      let parsed: Record<string, unknown> = {};
+      try {
+        parsed = JSON.parse(rawData) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      if (eventName === 'meta') handlers.onMeta?.(parsed as { requestId?: string; model?: string; label?: string });
+      else if (eventName === 'delta') handlers.onDelta?.(parsed as { delta?: string });
+      else if (eventName === 'done') handlers.onDone?.(parsed as { requestId?: string; text?: string; model?: string });
+      else if (eventName === 'error') handlers.onError?.(parsed as { error?: string; message?: string });
+    };
+
+    if (!res.body || typeof res.body.getReader !== 'function') {
+      const fullText = await res.text();
+      for (const block of fullText.replace(/\r\n/g, '\n').split('\n\n')) {
+        if (block.trim()) processBlock(block);
+      }
+      return;
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+      let sep = buffer.indexOf('\n\n');
+      while (sep !== -1) {
+        const block = buffer.slice(0, sep);
+        buffer = buffer.slice(sep + 2);
+        if (block.trim()) processBlock(block);
+        sep = buffer.indexOf('\n\n');
+      }
+    }
+    if (buffer.trim()) processBlock(buffer);
+  },
+
+  cancelSideChat: (requestId: string) =>
+    requestJson<{ ok: boolean; cancelled?: boolean }>('/api/v1/side-chat/cancel', {
+      method: 'POST',
+      body: JSON.stringify({ requestId })
     }),
 
   pingLatency: async (probeUrl?: string, timeoutMs = 2200): Promise<number> => {

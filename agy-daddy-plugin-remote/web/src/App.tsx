@@ -3,6 +3,7 @@ import { Component, type ComponentChildren } from 'preact';
 import { memo } from 'preact/compat';
 import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
 import { ChangeReviewStrip } from './chat/ChangeReviewStrip';
+import { isEventAwaitingApproval } from './chat/chatFilter';
 import { ChatNavDock } from './chat/ChatNavDock';
 import { Composer } from './chat/Composer';
 import { PendingFloatingCard } from './chat/PendingFloatingCard';
@@ -182,6 +183,8 @@ const ConnectedLeftDrawer = memo(function ConnectedLeftDrawer() {
       }
       onShowToast={(msg) => remoteStore.showToast(msg)}
       onReorderOrg={(req) => remoteStore.reorderOrg(req)}
+      onRenameSession={(cascadeId, title) => remoteStore.renameSession(cascadeId, title)}
+      onToggleSessionUnread={(cascadeId, unread) => remoteStore.toggleSessionUnread(cascadeId, unread)}
       onArchiveSession={(cascadeId, archived) => remoteStore.archiveSession(cascadeId, archived)}
       onDeleteSession={(cascadeId, mode) => remoteStore.deleteSession(cascadeId, mode)}
       onLoadArchived={() => remoteStore.loadArchivedSessions()}
@@ -211,7 +214,11 @@ const ConnectedRightDrawer = memo(function ConnectedRightDrawer() {
     channel: st.bootstrap?.channel,
     permissionLevel: st.permissionLevel,
     token: st.token,
-    inspectTargetFile: st.inspectTargetFile
+    inspectTargetFile: st.inspectTargetFile,
+    models: st.models,
+    bootstrapModels: st.bootstrap?.models,
+    selectedModelId: st.selectedModelId,
+    sideChatDispatchReq: st.sideChatDispatchReq
   }));
 
   const activeCtx = useMemo(() => remoteStore.getActiveWorkspaceContext(), [
@@ -222,6 +229,11 @@ const ConnectedRightDrawer = memo(function ConnectedRightDrawer() {
     s.rightWorkspaceOverride,
     s.bootstrapWorkspaces
   ]);
+
+  const drawerModels = useMemo(
+    () => (s.models.length > 0 ? s.models : s.bootstrapModels || []),
+    [s.models, s.bootstrapModels]
+  );
 
   return (
     <RightDrawer
@@ -238,10 +250,14 @@ const ConnectedRightDrawer = memo(function ConnectedRightDrawer() {
       channel={s.channel}
       token={s.token}
       inspectTargetFile={s.inspectTargetFile}
+      models={drawerModels}
+      activeModelId={s.selectedModelId}
+      sideChatDispatchReq={s.sideChatDispatchReq}
       onSelectTab={(tab) => remoteStore.setRightTab(tab)}
       onResetOverride={() => remoteStore.setRightWorkspaceOverride(null)}
       onClose={() => remoteStore.setRightOpen(false)}
       onInjectQuote={(snippet) => remoteStore.injectQuoteToComposer(snippet)}
+      onInsertToComposer={(text) => remoteStore.insertTextFromSideChat(text)}
       onShowToast={(msg) => remoteStore.showToast(msg)}
       onRefreshDiffBadge={() => remoteStore.refreshDiffBadge()}
     />
@@ -340,7 +356,6 @@ const ConnectedVirtualChatList = memo(function ConnectedVirtualChatList({
     loadingSession: st.loadingSession,
     activeSessionId: st.activeSessionId,
     permissionLevel: st.permissionLevel,
-    queue: st.queue,
     hideSystemEvents: st.hideSystemEvents,
     thinkingExpandVersion: st.thinkingExpandVersion,
     thinkingExpandTarget: st.thinkingExpandTarget
@@ -366,11 +381,6 @@ const ConnectedVirtualChatList = memo(function ConnectedVirtualChatList({
       onViewDiffFile={(filePath) => remoteStore.openRightDrawerDiffForFile(filePath)}
       onApprove={(seq, decision) => remoteStore.approveStep(seq, decision)}
       onAnswer={(seq, answers) => remoteStore.answerStep(seq, answers)}
-      queue={s.queue}
-      onSteerQueueItem={(id) => remoteStore.steerQueuedMessage(id)}
-      onRemoveQueueItem={(id) => remoteStore.removeQueuedMessage(id)}
-      onEditQueueItem={(id) => remoteStore.editQueuedMessage(id)}
-      onRetryQueueItem={(id) => remoteStore.retryQueuedMessage(id)}
     />
   );
 });
@@ -491,10 +501,7 @@ const ConnectedPendingFloatingCard = memo(function ConnectedPendingFloatingCard(
   }));
 
   const pendingEvent = useMemo(
-    () =>
-      s.events.find(
-        (ev) => ev.status === 'pending' && ev.kind !== 'user' && ev.payload?.optimistic !== true
-      ) || null,
+    () => s.events.find((ev) => isEventAwaitingApproval(ev)) || null,
     [s.events]
   );
 
@@ -533,6 +540,7 @@ const ConnectedComposer = memo(function ConnectedComposer() {
       permissionLevel: st.permissionLevel,
       permissionInfo: st.permissionInfo,
       telemetry: st.telemetry,
+      activeSessionId: st.activeSessionId,
       queue: st.queue,
       running: statusUpper.includes('RUNNING')
     };
@@ -563,6 +571,7 @@ const ConnectedComposer = memo(function ConnectedComposer() {
       permissionLevel={s.permissionLevel}
       permissionInfo={s.permissionInfo}
       telemetry={s.telemetry}
+      activeSessionId={s.activeSessionId}
       queue={s.queue}
       running={s.running}
       voiceSupported={s.voiceSupported}
@@ -577,13 +586,14 @@ const ConnectedComposer = memo(function ConnectedComposer() {
       onOpenTelemetry={() => remoteStore.setActiveSheet('telemetry', 'context')}
       onCompact={() => remoteStore.compactActiveSession()}
       onChatModeChange={(mode) => remoteStore.setChatMode(mode)}
-      onDispatchModeChange={(mode) => remoteStore.setDispatchMode(mode)}
       onSend={(dm) => remoteStore.sendMessage(dm)}
       onCancel={() => remoteStore.cancelActiveSession()}
       onOptimize={() => remoteStore.optimizeComposerPrompt()}
-      onRemoveQueueItem={(id) => {
-        void remoteStore.removeQueuedMessage(id);
-      }}
+      onSteerQueueItem={(id) => remoteStore.steerQueuedMessage(id)}
+      onEditQueueItem={(id) => remoteStore.editQueuedMessage(id)}
+      onRetryQueueItem={(id) => remoteStore.retryQueuedMessage(id)}
+      onSendQueueToSideChat={(id) => remoteStore.sendQueuedToSideChat(id)}
+      onRemoveQueueItem={(id) => remoteStore.removeQueuedMessage(id)}
     />
   );
 });

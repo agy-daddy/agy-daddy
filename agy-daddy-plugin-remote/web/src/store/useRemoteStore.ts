@@ -203,6 +203,7 @@ export interface RemoteState {
   leftOpen: boolean;
   rightOpen: boolean;
   rightTab: RightTabId;
+  sideChatDispatchReq: { id: number; text: string; sessionId: string | null } | null;
   contextExpanded: boolean;
   activeSheet: ActiveSheetId;
   telemetryTab: 'context' | 'usage' | 'quota';
@@ -813,6 +814,7 @@ export class RemoteStoreController {
       leftOpen: false,
       rightOpen: false,
       rightTab: 'diff',
+      sideChatDispatchReq: null,
       contextExpanded: false,
       activeSheet: null,
       telemetryTab: 'context',
@@ -1454,6 +1456,9 @@ export class RemoteStoreController {
         : [];
       const composerSettings: ComposerSettingsDto = presetsRes?.settings
         ? {
+            ...(presetsRes.settings.dispatchMode === 'queue' || presetsRes.settings.dispatchMode === 'steer'
+              ? { dispatchMode: presetsRes.settings.dispatchMode }
+              : {}),
             showQuickBar: presetsRes.settings.showQuickBar !== false,
             ghostSuggest: presetsRes.settings.ghostSuggest !== false,
             showPromptOptimizer: presetsRes.settings.showPromptOptimizer !== false,
@@ -1491,6 +1496,7 @@ export class RemoteStoreController {
         quickPrompts,
         frequentPrompts,
         composerSettings,
+        ...(composerSettings.dispatchMode ? { dispatchMode: composerSettings.dispatchMode } : {}),
         rpcConnected: sessRes.rpcConnected !== false && boot.rpcConnected !== false,
         activeSessionId: targetId
       });
@@ -1584,13 +1590,51 @@ export class RemoteStoreController {
     const nextSessionOrder = src.sessionOrder
       ? normalizeSessionOrderMap(src.sessionOrder)
       : this.state.sessionOrder;
-    const nextArchivedMap = src.archivedSessions
-      ? normalizeArchivedMap(src.archivedSessions)
-      : this.state.archivedSessions;
+    const archivedIdList = Array.isArray(src.archivedSessionIds)
+      ? (src.archivedSessionIds as unknown[]).map((x) => String(x || '').trim()).filter(Boolean)
+      : null;
+    const deletedIdSet = new Set<string>(
+      Array.isArray(src.deletedSessionIds)
+        ? (src.deletedSessionIds as unknown[]).map((x) => String(x || '').trim()).filter(Boolean)
+        : []
+    );
+    const lastMutation =
+      src.lastMutation && typeof src.lastMutation === 'object'
+        ? (src.lastMutation as { type?: string; cascadeId?: string; archived?: boolean })
+        : null;
+    if (lastMutation?.type === 'session.deleted' && typeof lastMutation.cascadeId === 'string' && lastMutation.cascadeId.trim()) {
+      deletedIdSet.add(lastMutation.cascadeId.trim());
+    }
+
+    let nextArchivedMap: Record<string, ArchivedSessionMeta>;
+    if (src.archivedSessions) {
+      nextArchivedMap = normalizeArchivedMap(src.archivedSessions);
+    } else if (archivedIdList) {
+      const rebuilt: Record<string, ArchivedSessionMeta> = {};
+      for (const cid of archivedIdList) {
+        if (deletedIdSet.has(cid)) continue;
+        rebuilt[cid] = this.state.archivedSessions[cid] || {
+          archivedAt: typeof src.updatedAt === 'string' ? src.updatedAt : new Date().toISOString()
+        };
+      }
+      nextArchivedMap = rebuilt;
+    } else {
+      nextArchivedMap = { ...this.state.archivedSessions };
+      for (const cid of deletedIdSet) {
+        delete nextArchivedMap[cid];
+      }
+      if (lastMutation?.type === 'session.archived' && lastMutation.cascadeId) {
+        nextArchivedMap[lastMutation.cascadeId] = nextArchivedMap[lastMutation.cascadeId] || {
+          archivedAt: new Date().toISOString()
+        };
+      } else if (lastMutation?.type === 'session.unarchived' && lastMutation.cascadeId) {
+        delete nextArchivedMap[lastMutation.cascadeId];
+      }
+    }
     const nextArchivedCount =
       typeof src.archivedCount === 'number'
         ? src.archivedCount
-        : src.archivedSessions
+        : src.archivedSessions || archivedIdList
           ? Object.keys(nextArchivedMap).length
           : this.state.archivedCount;
     const nextRevision =
@@ -1600,14 +1644,33 @@ export class RemoteStoreController {
         ? src.defaultSessionPath
         : this.state.defaultSessionPath;
 
-    const remainingActive = this.state.sessions.filter((s) => !nextArchivedMap[s.cascadeId]);
+    const newlyArchivedFromActive: SessionSummary[] = [];
+    const remainingActive = this.state.sessions.filter((s) => {
+      if (deletedIdSet.has(s.cascadeId)) return false;
+      if (nextArchivedMap[s.cascadeId]) {
+        newlyArchivedFromActive.push({
+          ...s,
+          archived: true,
+          pinned: false,
+          archivedAt: nextArchivedMap[s.cascadeId]?.archivedAt || s.archivedAt || new Date().toISOString()
+        });
+        return false;
+      }
+      return true;
+    });
     const pinnedOrg = applyPinsToOrg(remainingActive, nextProjects, nextGroups, nextPins);
-    const nextArchivedList = this.state.archivedList
-      .filter((s) => Boolean(nextArchivedMap[s.cascadeId]))
-      .map((s) => ({ ...s, archived: true }));
+    const seenArchived = new Set<string>();
+    const nextArchivedList: SessionSummary[] = [];
+    for (const s of [...newlyArchivedFromActive, ...this.state.archivedList]) {
+      if (deletedIdSet.has(s.cascadeId)) continue;
+      if (!nextArchivedMap[s.cascadeId]) continue;
+      if (seenArchived.has(s.cascadeId)) continue;
+      seenArchived.add(s.cascadeId);
+      nextArchivedList.push({ ...s, archived: true });
+    }
 
     let nextActiveId = this.state.activeSessionId;
-    if (nextActiveId && nextArchivedMap[nextActiveId]) {
+    if (nextActiveId && (nextArchivedMap[nextActiveId] || deletedIdSet.has(nextActiveId))) {
       nextActiveId =
         resolveNextActiveSessionId(pinnedOrg.sessions, nextActiveId, nextActiveId) || '';
       syncSessionUrl(nextActiveId || null);
@@ -1672,11 +1735,18 @@ export class RemoteStoreController {
       const pinnedOrg = applyPinsToOrg(split.active, resolvedProjects, resolvedGroups, resolvedPins);
       saveSessionsCache(pinnedOrg.sessions).catch(() => {});
 
+      const prevSessions = this.state.sessions;
+      const prevArchivedList = this.state.archivedList;
       let nextActiveId = this.state.activeSessionId;
-      if (nextActiveId && !pinnedOrg.sessions.some((s) => s.cascadeId === nextActiveId)) {
+      const stillInActive = pinnedOrg.sessions.some((s) => s.cascadeId === nextActiveId);
+      const stillInArchived = (includeArchived ? split.archived : prevArchivedList).some(
+        (s) => s.cascadeId === nextActiveId
+      );
+      if (nextActiveId && !stillInActive && !stillInArchived) {
         nextActiveId = pinnedOrg.sessions[0]?.cascadeId || '';
         syncSessionUrl(nextActiveId || null);
       }
+      void prevSessions;
 
       this.setState({
         sessions: pinnedOrg.sessions,
@@ -2347,6 +2417,79 @@ export class RemoteStoreController {
     }
   }
 
+  public async renameSession(cascadeId: string, title: string): Promise<boolean> {
+    const cleanId = String(cascadeId || '').trim();
+    const cleanTitle = String(title || '').trim();
+    if (!cleanId || !cleanTitle) return false;
+    if (!this.ensureOrgWriteAllowed(false)) return false;
+
+    const prevSessions = this.state.sessions;
+    const prevArchived = this.state.archivedList;
+    const prevActive = this.state.activeSession;
+
+    this.setState({
+      sessions: prevSessions.map((s) =>
+        s.cascadeId === cleanId ? { ...s, title: cleanTitle } : s
+      ),
+      archivedList: prevArchived.map((s) =>
+        s.cascadeId === cleanId ? { ...s, title: cleanTitle } : s
+      ),
+      ...(prevActive && prevActive.cascadeId === cleanId
+        ? { activeSession: { ...prevActive, title: cleanTitle } }
+        : {})
+    });
+
+    try {
+      await api.renameSession(cleanId, cleanTitle);
+      return true;
+    } catch (err) {
+      this.setState({
+        sessions: prevSessions,
+        archivedList: prevArchived,
+        activeSession: prevActive
+      });
+      this.showToast(this.t('store.projectUpdateFailed', { msg: (err as Error).message }));
+      return false;
+    }
+  }
+
+  public async toggleSessionUnread(cascadeId: string, unread: boolean): Promise<boolean> {
+    const cleanId = String(cascadeId || '').trim();
+    if (!cleanId) return false;
+    if (!this.ensureOrgWriteAllowed(false)) return false;
+
+    const prevSessions = this.state.sessions;
+    const prevArchived = this.state.archivedList;
+    const target =
+      prevSessions.find((s) => s.cascadeId === cleanId) ||
+      prevArchived.find((s) => s.cascadeId === cleanId);
+
+    this.setState({
+      sessions: prevSessions.map((s) =>
+        s.cascadeId === cleanId ? { ...s, unread } : s
+      ),
+      archivedList: prevArchived.map((s) =>
+        s.cascadeId === cleanId ? { ...s, unread } : s
+      )
+    });
+
+    try {
+      await api.markSessionRead(cleanId, {
+        unread,
+        lastReadStepCount: target?.stepCount ?? 0,
+        lastReadAt: new Date().toISOString()
+      });
+      return true;
+    } catch (err) {
+      this.setState({
+        sessions: prevSessions,
+        archivedList: prevArchived
+      });
+      this.showToast(this.t('store.projectUpdateFailed', { msg: (err as Error).message }));
+      return false;
+    }
+  }
+
   public async deleteSession(
     cascadeId: string,
     mode: 'auto' | 'local_hide' = 'auto'
@@ -2577,14 +2720,38 @@ export class RemoteStoreController {
       loadDraft(cascadeId)
     ]);
 
+    const selectedSession =
+      this.state.sessions.find((s) => s.cascadeId === cascadeId) ||
+      this.state.archivedList.find((s) => s.cascadeId === cascadeId);
+    const shouldClearUnread = Boolean(selectedSession?.unread);
+
     this.setState({
       activeSessionId: cascadeId,
       activeSession: snap?.session ?? null,
       events: snap?.events ?? [],
       composerText: draft,
       leftOpen: false,
-      rightWorkspaceOverride: null
+      rightWorkspaceOverride: null,
+      ...(shouldClearUnread
+        ? {
+            sessions: this.state.sessions.map((s) =>
+              s.cascadeId === cascadeId ? { ...s, unread: false } : s
+            ),
+            archivedList: this.state.archivedList.map((s) =>
+              s.cascadeId === cascadeId ? { ...s, unread: false } : s
+            )
+          }
+        : {})
     });
+    if (shouldClearUnread && this.state.token && this.state.permissionLevel !== 'L0') {
+      void api
+        .markSessionRead(cascadeId, {
+          unread: false,
+          lastReadStepCount: selectedSession?.stepCount ?? 0,
+          lastReadAt: new Date().toISOString()
+        })
+        .catch(() => {});
+    }
 
     if (this.state.token) {
       this.sse?.connect(this.state.token, cascadeId);
@@ -3031,18 +3198,65 @@ export class RemoteStoreController {
       const raw = (val.settings && typeof val.settings === 'object'
         ? val.settings
         : val) as Record<string, unknown>;
+      const nextDispatch = raw.dispatchMode === 'queue' || raw.dispatchMode === 'steer'
+        ? raw.dispatchMode
+        : undefined;
       this.setState({
         composerSettings: {
+          ...(nextDispatch ? { dispatchMode: nextDispatch } : {}),
           showQuickBar: raw.showQuickBar !== false,
           ghostSuggest: raw.ghostSuggest !== false,
           showPromptOptimizer: raw.showPromptOptimizer !== false,
           ...(Number.isFinite(Number(raw.autoCompactThresholdTokens))
             ? { autoCompactThresholdTokens: Number(raw.autoCompactThresholdTokens) }
             : {})
-        }
+        },
+        ...(nextDispatch ? { dispatchMode: nextDispatch } : {})
       });
     } else if (key === 'state:session.org@1' && val) {
       this.applyOrgSnapshot(val, { skipIfDragging: true });
+      if (this.state.token && this.state.online && !this.isDraggingOrg) {
+        const incomingArchivedCount =
+          typeof val.archivedCount === 'number'
+            ? val.archivedCount
+            : Array.isArray(val.archivedSessionIds)
+              ? val.archivedSessionIds.length
+              : this.state.archivedCount;
+        const needArchived =
+          this.includeArchivedSynced ||
+          this.state.archivedList.length > 0 ||
+          incomingArchivedCount > 0;
+        void this.refreshSessionsAndOrg(needArchived);
+      }
+    } else if (key === 'state:session.readState@1' && val) {
+      const readMap =
+        val.sessions && typeof val.sessions === 'object'
+          ? (val.sessions as Record<string, { forceUnread?: boolean; lastReadStepCount?: number }>)
+          : val.sessionReadState && typeof val.sessionReadState === 'object'
+            ? (val.sessionReadState as Record<
+                string,
+                { forceUnread?: boolean; lastReadStepCount?: number }
+              >)
+            : null;
+      if (readMap) {
+        const applyUnread = (list: SessionSummary[]) =>
+          list.map((s) => {
+            const entry = readMap[s.cascadeId];
+            if (!entry || typeof entry !== 'object') return s;
+            const status = String(s.status || '').toUpperCase();
+            if (status.includes('RUNNING') || status.includes('GENERATING')) {
+              return s.unread ? { ...s, unread: false } : s;
+            }
+            if (typeof entry.forceUnread === 'boolean') {
+              return s.unread === entry.forceUnread ? s : { ...s, unread: entry.forceUnread };
+            }
+            return s;
+          });
+        this.setState({
+          sessions: applyUnread(this.state.sessions),
+          archivedList: applyUnread(this.state.archivedList)
+        });
+      }
     } else if (key === 'state:remote.notifications@1' && val) {
       const nextPush = val.enablePushNotifications !== false;
       const nextBadge = val.enableAppBadge !== false;
@@ -3064,9 +3278,40 @@ export class RemoteStoreController {
       this.pendingOrgRefresh = true;
       return;
     }
+    if (
+      payload.action === 'session.renamed' &&
+      typeof payload.cascadeId === 'string' &&
+      typeof payload.title === 'string' &&
+      payload.title.trim()
+    ) {
+      const cid = payload.cascadeId.trim();
+      const nextTitle = payload.title.trim();
+      this.setState({
+        sessions: this.state.sessions.map((s) =>
+          s.cascadeId === cid ? { ...s, title: nextTitle } : s
+        ),
+        archivedList: this.state.archivedList.map((s) =>
+          s.cascadeId === cid ? { ...s, title: nextTitle } : s
+        ),
+        ...(this.state.activeSession && this.state.activeSession.cascadeId === cid
+          ? { activeSession: { ...this.state.activeSession, title: nextTitle } }
+          : {})
+      });
+      return;
+    }
     this.applyOrgSnapshot(payload);
     if (this.state.token && this.state.online) {
-      void this.refreshSessionsAndOrg(this.includeArchivedSynced);
+      const incomingArchivedCount =
+        typeof payload.archivedCount === 'number'
+          ? payload.archivedCount
+          : Array.isArray(payload.archivedSessionIds)
+            ? payload.archivedSessionIds.length
+            : this.state.archivedCount;
+      const needArchived =
+        this.includeArchivedSynced ||
+        this.state.archivedList.length > 0 ||
+        incomingArchivedCount > 0;
+      void this.refreshSessionsAndOrg(needArchived);
     }
   }
 
@@ -3478,6 +3723,31 @@ export class RemoteStoreController {
     }
     await this.removeQueuedMessage(target.id);
     this.showToast(this.t('store.movedToEditor'));
+  }
+
+  public async sendQueuedToSideChat(id: string): Promise<void> {
+    const target = this.state.queue.find((q) => q.id === id || q.queueId === id);
+    if (!target || !target.text.trim()) return;
+    await this.removeQueuedMessage(target.id);
+    const nextId = (this.state.sideChatDispatchReq?.id ?? 0) + 1;
+    this.setState({
+      leftOpen: false,
+      rightTab: 'sideChat',
+      rightOpen: true,
+      sideChatDispatchReq: {
+        id: nextId,
+        text: target.text.trim(),
+        sessionId: target.sessionId || this.state.activeSessionId || null
+      }
+    });
+  }
+
+  public insertTextFromSideChat(text: string): void {
+    const clean = text.trim();
+    if (!clean) return;
+    const prev = this.state.composerText.trim();
+    this.setComposerText(prev ? `${prev}\n${clean}` : clean);
+    this.setState({ rightOpen: false });
   }
 
   public async retryQueuedMessage(id: string): Promise<void> {

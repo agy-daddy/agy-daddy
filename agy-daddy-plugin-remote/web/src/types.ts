@@ -5,7 +5,13 @@ export type DrawerSpeedId = 'fast' | 'normal' | 'slow' | 'off';
 export type SupportedLocale = 'en' | 'zh-CN' | 'zh-TW' | 'ja' | 'ko' | 'es' | 'pt' | 'fr' | 'ru' | 'it';
 export type ChatMode = 'chat' | 'plan';
 export type DispatchMode = 'steer' | 'queue';
-export type RightTabId = 'diff' | 'files' | 'git' | 'artifacts' | 'pty';
+export type RightTabId = 'diff' | 'files' | 'git' | 'artifacts' | 'pty' | 'sideChat';
+export type SideChatContextScope = 'none' | 'session_summary';
+export interface SideChatDispatchRequest {
+  id: number;
+  text: string;
+  sessionId: string | null;
+}
 export type PinKind = 'session' | 'project' | 'group';
 export type ActiveSheetId =
   | null
@@ -372,7 +378,9 @@ export interface ArchiveSessionResponse {
   ok: boolean;
   cascadeId: string;
   archived: boolean;
-  unpinned: boolean;
+  unpinned?: boolean;
+  alreadyRemovedOnHost?: boolean;
+  nativeSynced?: boolean;
   revision?: number;
   archivedCount?: number;
 }
@@ -812,6 +820,7 @@ export interface SessionSummary {
   pinnedAt?: string | null;
   archived?: boolean;
   archivedAt?: string | null;
+  unread?: boolean;
   parentConversationId?: string | null;
   nestingDepth?: number;
   agentName?: string | null;
@@ -874,6 +883,7 @@ export interface SessionEvent<TPayload extends Record<string, unknown> = Record<
   seq: number;
   kind: SessionEventKind;
   status: SessionEventStatus;
+  requiresApproval?: boolean;
   rawType: string;
   title?: string;
   payload: TPayload;
@@ -881,6 +891,7 @@ export interface SessionEvent<TPayload extends Record<string, unknown> = Record<
 
 export interface SessionDetail {
   cascadeId: string;
+  title?: string;
   trajectoryId?: string | null;
   status: string;
   numTotalSteps: number;
@@ -929,6 +940,7 @@ export interface ComposerQuickPrompt {
 }
 
 export interface ComposerSettingsDto {
+  dispatchMode?: DispatchMode;
   showQuickBar: boolean;
   ghostSuggest: boolean;
   showPromptOptimizer: boolean;

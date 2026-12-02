@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useI18n } from '../i18n';
-import type { PermissionLevel, QueuedMessage, SessionEvent } from '../types';
+import type { PermissionLevel, SessionEvent } from '../types';
 import { buildDisplayTimeline, type DisplayTimelineItem } from './chatFilter';
 import { StepCard } from './StepCard';
 import { ToolGroupCard } from './ToolGroupCard';
@@ -25,11 +25,6 @@ export interface VirtualChatListProps {
   onViewDiffFile?: (filePath: string) => void;
   onApprove?: (seq: number, decision: 'allow' | 'deny') => Promise<void> | void;
   onAnswer?: (seq: number, answers: unknown) => Promise<void> | void;
-  queue?: QueuedMessage[];
-  onSteerQueueItem?: (id: string) => Promise<void> | void;
-  onRemoveQueueItem?: (id: string) => Promise<void> | void;
-  onEditQueueItem?: (id: string) => void;
-  onRetryQueueItem?: (id: string) => Promise<void> | void;
 }
 
 const DEFAULT_ESTIMATED_HEIGHT = 112;
@@ -76,12 +71,7 @@ export function VirtualChatList({
   onInspectFile,
   onViewDiffFile,
   onApprove,
-  onAnswer,
-  queue,
-  onSteerQueueItem,
-  onRemoveQueueItem,
-  onEditQueueItem,
-  onRetryQueueItem
+  onAnswer
 }: VirtualChatListProps) {
   const { t } = useI18n();
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -91,7 +81,6 @@ export function VirtualChatList({
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(640);
   const [stickBottom, setStickBottom] = useState(true);
-  const [busyQueueIds, setBusyQueueIds] = useState<Record<string, boolean>>({});
   const [, setMeasureTick] = useState(0);
 
   const visibleEvents = useMemo(
@@ -100,15 +89,6 @@ export function VirtualChatList({
   );
 
   const displayItems = useMemo(() => buildDisplayTimeline(visibleEvents), [visibleEvents]);
-
-  const sessionQueue = useMemo(() => {
-    if (!Array.isArray(queue) || queue.length === 0) return [];
-    if (!activeSessionId) return queue;
-    return queue.filter((q) => {
-      const sid = q.sessionId || q.cascadeId || '';
-      return !sid || sid === activeSessionId;
-    });
-  }, [queue, activeSessionId]);
 
   const tailSignature = useMemo(() => getTailSignature(displayItems), [displayItems]);
 
@@ -162,12 +142,12 @@ export function VirtualChatList({
       if (rafId) cancelAnimationFrame(rafId);
       ro.disconnect();
     };
-  }, [displayItems.length === 0 && sessionQueue.length === 0]);
+  }, [displayItems.length === 0]);
 
   useEffect(() => {
     if (!stickBottom) return;
     pinToBottom();
-  }, [displayItems.length, tailSignature, sessionQueue.length, stickBottom, pinToBottom]);
+  }, [displayItems.length, tailSignature, stickBottom, pinToBottom]);
 
   useEffect(() => {
     if (!scrollBottomNonce) return;
@@ -282,24 +262,7 @@ export function VirtualChatList({
     };
   }, [displayItems, scrollTop, viewportHeight]);
 
-  const runQueueAction = useCallback(
-    async (id: string, fn?: (itemId: string) => Promise<void> | void) => {
-      if (!fn) return;
-      setBusyQueueIds((prev) => ({ ...prev, [id]: true }));
-      try {
-        await fn(id);
-      } finally {
-        setBusyQueueIds((prev) => {
-          const next = { ...prev };
-          delete next[id];
-          return next;
-        });
-      }
-    },
-    []
-  );
-
-  if (displayItems.length === 0 && sessionQueue.length === 0) {
+  if (displayItems.length === 0) {
     return (
       <div ref={scrollerRef} className={styles.scroller} data-testid="chat-scroller">
         <div className="ag-empty">
@@ -310,7 +273,6 @@ export function VirtualChatList({
   }
 
   const visibleSlice = displayItems.slice(layout.start, layout.end);
-  const isReadOnly = permissionLevel === 'L0';
 
   return (
     <div
@@ -362,109 +324,6 @@ export function VirtualChatList({
           <div style={{ height: `${layout.bottomPad}px` }} aria-hidden="true" />
         )}
 
-        {sessionQueue.length > 0 && (
-          <section
-            className={styles.queueSection}
-            data-testid="chat-queue-list"
-            aria-label={t('chat.queueRegion')}
-          >
-            {sessionQueue.map((q) => {
-              const isBusy = Boolean(busyQueueIds[q.id]) || q.status === 'sending';
-              const isFailed = q.status === 'failed';
-              return (
-                <article
-                  key={q.id}
-                  className={[styles.queuedCard, isFailed ? styles.queuedCardFailed : '']
-                    .filter(Boolean)
-                    .join(' ')}
-                  data-testid={`queued-msg-${q.id}`}
-                  data-status={q.status}
-                >
-                  <header className={styles.queuedHead}>
-                    <div className={styles.queuedHeadLeft}>
-                      <span
-                        className={[
-                          styles.queuedBadge,
-                          isFailed
-                            ? styles.queuedBadgeFailed
-                            : q.status === 'sending'
-                              ? styles.queuedBadgeSending
-                              : styles.queuedBadgeWaiting
-                        ].join(' ')}
-                      >
-                        {isFailed
-                          ? t('chat.queueFailed')
-                          : q.status === 'sending'
-                            ? t('chat.sending')
-                            : t('chat.queueQueued')}
-                      </span>
-                      {q.mode === 'plan' && <span className={styles.modeTag}>Plan</span>}
-                      {q.images && q.images.length > 0 && (
-                        <span className="ag-chip">
-                          {t('chat.imagesCount', { count: q.images.length })}
-                        </span>
-                      )}
-                    </div>
-                  </header>
-
-                  {q.text && <div className={styles.queuedText}>{q.text}</div>}
-
-                  {isFailed && q.error && <div className={styles.queuedError}>{q.error}</div>}
-
-                  <div className={styles.queuedActions}>
-                    {q.status === 'queued' && onSteerQueueItem && (
-                      <button
-                        type="button"
-                        className={`${styles.qBtn} ${styles.qBtnPrimary}`}
-                        disabled={isReadOnly || isBusy}
-                        onClick={() => runQueueAction(q.id, onSteerQueueItem)}
-                        data-testid={`queue-steer-${q.id}`}
-                      >
-                        {t('chat.steerNow')}
-                      </button>
-                    )}
-
-                    {isFailed && onRetryQueueItem && (
-                      <button
-                        type="button"
-                        className={`${styles.qBtn} ${styles.qBtnPrimary}`}
-                        disabled={isReadOnly || isBusy}
-                        onClick={() => runQueueAction(q.id, onRetryQueueItem)}
-                        data-testid={`queue-retry-${q.id}`}
-                      >
-                        {t('chat.retry')}
-                      </button>
-                    )}
-
-                    {q.status !== 'sending' && onEditQueueItem && (
-                      <button
-                        type="button"
-                        className={styles.qBtn}
-                        disabled={isBusy}
-                        onClick={() => onEditQueueItem(q.id)}
-                        data-testid={`queue-edit-${q.id}`}
-                      >
-                        {t('chat.edit')}
-                      </button>
-                    )}
-
-                    {q.status !== 'sending' && onRemoveQueueItem && (
-                      <button
-                        type="button"
-                        className={`${styles.qBtn} ${styles.qBtnDanger}`}
-                        disabled={isBusy}
-                        onClick={() => runQueueAction(q.id, onRemoveQueueItem)}
-                        data-testid={`queue-remove-${q.id}`}
-                      >
-                        {t('chat.withdraw')}
-                      </button>
-                    )}
-                  </div>
-                </article>
-              );
-            })}
-          </section>
-        )}
       </div>
 
       {!stickBottom && (

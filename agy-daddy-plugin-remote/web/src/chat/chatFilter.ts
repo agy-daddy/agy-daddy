@@ -170,6 +170,32 @@ export function isToolEvent(ev: SessionEvent): boolean {
   return TOOL_EVENT_KINDS.has(ev.kind);
 }
 
+export function isEventAwaitingApproval(ev: SessionEvent | null | undefined): boolean {
+  if (!ev || ev.status !== 'pending' || ev.kind === 'user' || ev.payload?.optimistic === true) {
+    return false;
+  }
+  if (typeof ev.requiresApproval === 'boolean') {
+    return ev.requiresApproval;
+  }
+  const completed = ev.payload?.completedInteractions;
+  if (Array.isArray(completed) && completed.length > 0) {
+    return false;
+  }
+  const req = ev.payload?.requestedInteraction;
+  if (req && typeof req === 'object' && Object.keys(req as Record<string, unknown>).length > 0) {
+    return true;
+  }
+  if (
+    ev.kind === 'tool_generic' ||
+    ev.kind === 'thinking_and_text' ||
+    ev.kind === 'system' ||
+    ev.kind === 'checkpoint'
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Returns true if an event is purely internal agent/swarm/subagent communication
  * or empty metadata-only noise that should be hidden from the user chat stream.
@@ -181,7 +207,7 @@ export function isInternalAgentEvent(ev: SessionEvent): boolean {
   if (!ev) return true;
 
   // Never hide interactive pending actions, real errors, or ask_question prompts.
-  if (ev.status === 'pending') return false;
+  if (isEventAwaitingApproval(ev)) return false;
   if (ev.kind === 'error' || ev.kind === 'ask_question') return false;
 
   const p = ev.payload || {};
@@ -261,7 +287,7 @@ function isThinkingOnlyBridge(ev: SessionEvent): boolean {
 }
 
 function isMergeableToolEvent(ev: SessionEvent): boolean {
-  return isToolEvent(ev) && ev.status !== 'pending';
+  return isToolEvent(ev) && !isEventAwaitingApproval(ev);
 }
 
 /**

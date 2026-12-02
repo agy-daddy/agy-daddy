@@ -64,3 +64,110 @@ test('S2: classifyRequestChannel blocks LAN/external header spoofing and matches
     'tailscale'
   );
 });
+
+const crypto = require('node:crypto');
+const { MobileRemoteServer } = require('../src/pwa-server');
+
+test('S3/F3: confirm tokens bind strictly to non-empty action, expire <=60s, are single-use, and never leak in 403 or /api/v1/confirm', async () => {
+  const secret = 'confirm-secret-s3-f3';
+  const now = 1_700_000_000_000;
+
+  // F3: empty action / empty act must be rejected and cannot mint wildcard tokens
+  assert.throws(() => remoteSec.createConfirmToken(secret, { action: '', now }), /CONFIRM_ACTION_REQUIRED/);
+  assert.throws(() => remoteSec.createConfirmToken(secret, { action: '   ', now }), /CONFIRM_ACTION_REQUIRED/);
+
+  const forgedEmptyActPayload = Buffer.from(JSON.stringify({ exp: now + 30_000, nonce: 'n1', act: '' }), 'utf8').toString('base64url');
+  const forgedSig = crypto.createHmac('sha256', secret).update(forgedEmptyActPayload).digest('base64url');
+  assert.equal(remoteSec.verifyConfirmToken(`${forgedEmptyActPayload}.${forgedSig}`, secret, { action: 'POST /api/v1/sessions', now }), false);
+
+  // TTL clamped to <= 60s
+  const longTtlTok = remoteSec.createConfirmToken(secret, { action: 'POST /api/v1/sessions', ttlMs: 999_999_999, now });
+  assert.equal(remoteSec.verifyConfirmToken(longTtlTok, secret, { action: 'POST /api/v1/sessions', now: now + 60_000 }), true);
+  assert.equal(remoteSec.verifyConfirmToken(longTtlTok, secret, { action: 'POST /api/v1/sessions', now: now + 60_001 }), false);
+
+  // Action mismatch rejected, empty verify action rejected
+  assert.equal(remoteSec.verifyConfirmToken(longTtlTok, secret, { action: '', now: now + 1000 }), false);
+  assert.equal(remoteSec.verifyConfirmToken(longTtlTok, secret, { action: 'DELETE /api/v1/sessions/1', now: now + 1000 }), false);
+
+  // HTTP server checks: 403 has no token, /api/v1/confirm disabled, code & token are single-use and action-bound
+  let created = 0;
+  const token = 's3-tok-'.padEnd(48, 'a');
+  const srv = new MobileRemoteServer({
+    port: 0,
+    staticDir: '',
+    getToken: () => token,
+    getConfirmSecret: () => secret,
+    getPermissionLevel: () => 'L1',
+    isWriteEnabled: () => true,
+    getChannels: () => ({ loopback: true, cloudflare: true }),
+    v1Handlers: {
+      createSession: async () => { created += 1; return { ok: true, created }; },
+      togglePin: async () => ({ ok: true, pinned: true })
+    }
+  });
+  await srv.start();
+  try {
+    const base = `http://127.0.0.1:${srv.port}`;
+    const cfHeaders = { Authorization: `Bearer ${token}`, 'cf-ray': 'ray-s3', 'Content-Type': 'application/json' };
+
+    // 1. Self-issue /api/v1/confirm must fail
+    const selfIssue = await fetch(`${base}/api/v1/confirm`, {
+      method: 'POST',
+      headers: cfHeaders,
+      body: JSON.stringify({ scope: 'session' })
+    });
+    assert.equal(selfIssue.status, 403);
+    const selfJson = await selfIssue.json();
+    assert.equal(selfJson.error, 'CONFIRM_SELF_ISSUE_DISABLED');
+    assert.equal(selfJson.confirmToken, undefined);
+    assert.equal(selfJson.sessionConfirmToken, undefined);
+
+    // 2. First write returns 403 without any token
+    const r1 = await fetch(`${base}/api/v1/sessions`, { method: 'POST', headers: cfHeaders, body: '{}' });
+    assert.equal(r1.status, 403);
+    const j1 = await r1.json();
+    assert.equal(j1.error, 'CONFIRMATION_REQUIRED');
+    assert.equal(j1.confirmToken, undefined);
+    assert.equal(j1.sessionConfirmToken, undefined);
+    assert.equal(j1.code, undefined);
+    assert.ok(j1.confirmId);
+
+    const pending = srv.listPendingConfirmations().find((p) => p.id === j1.confirmId);
+    assert.match(pending?.code || '', /^\d{6}$/);
+
+    // 3. Cannot use code for a different action
+    const wrongAction = await fetch(`${base}/api/v1/sessions/pin`, {
+      method: 'POST',
+      headers: { ...cfHeaders, 'X-Agy-Confirm': pending.code },
+      body: '{}'
+    });
+    assert.equal(wrongAction.status, 403);
+
+    // 4. Correct action + code succeeds once, replay fails
+    const r2 = await fetch(`${base}/api/v1/sessions`, {
+      method: 'POST',
+      headers: { ...cfHeaders, 'X-Agy-Confirm': pending.code },
+      body: '{}'
+    });
+    assert.equal(r2.status, 200);
+    assert.equal((await r2.json()).created, 1);
+
+    const r3 = await fetch(`${base}/api/v1/sessions`, {
+      method: 'POST',
+      headers: { ...cfHeaders, 'X-Agy-Confirm': pending.code },
+      body: '{}'
+    });
+    assert.equal(r3.status, 403);
+
+    // 5. Host deny clears pending request and status endpoint reports denied without token
+    const r4 = await fetch(`${base}/api/v1/sessions`, { method: 'POST', headers: cfHeaders, body: '{}' });
+    const j4 = await r4.json();
+    assert.equal(srv.decidePendingConfirmation(j4.confirmId, 'deny').status, 'denied');
+    const stDenied = await fetch(`${base}/api/v1/confirm/status?id=${encodeURIComponent(j4.confirmId)}`, { headers: cfHeaders });
+    const stDeniedJson = await stDenied.json();
+    assert.equal(stDeniedJson.status, 'denied');
+    assert.equal(stDeniedJson.confirmToken, undefined);
+  } finally {
+    await srv.stop();
+  }
+});

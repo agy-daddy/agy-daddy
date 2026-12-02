@@ -7,14 +7,14 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const {
   DEFAULT_CHANNELS,
-  SESSION_CONFIRM_ACTION,
-  SESSION_CONFIRM_TTL_MS,
+  DEFAULT_CONFIRM_TTL_MS,
   classifyRequestChannel,
   isChannelAllowed,
   isLanIp,
   isTailscaleIp,
   normalizePermissionLevel,
   isPermissionAtLeast,
+  generateConfirmCode,
   createConfirmToken,
   verifyConfirmToken,
   safeTokenEqual
@@ -317,6 +317,8 @@ class MobileRemoteServer {
       ? options.getPinConfig
       : () => ({ enabled: false, pinSalt: '', pinHash: '', pinEpoch: 0 });
     this.onPtyUpgrade = typeof options.onPtyUpgrade === 'function' ? options.onPtyUpgrade : null;
+    this.onConfirmRequested = typeof options.onConfirmRequested === 'function' ? options.onConfirmRequested : null;
+    this.onConfirmUpdated = typeof options.onConfirmUpdated === 'function' ? options.onConfirmUpdated : null;
 
     this.server = null;
     this.port = null;
@@ -327,6 +329,8 @@ class MobileRemoteServer {
     this.redeemRateLimits = new Map();
     this.pinSessions = new Map();
     this.pinRateLimits = new Map();
+    this.pendingConfirmations = new Map();
+    this.usedConfirmNonces = new Map();
   }
 
   recordClientVisit(req, channel) {
@@ -492,28 +496,216 @@ class MobileRemoteServer {
     return true;
   }
 
+  _pruneConfirmState(now = Date.now()) {
+    for (const [nonce, exp] of this.usedConfirmNonces.entries()) {
+      if (!Number.isFinite(Number(exp)) || now > Number(exp)) {
+        this.usedConfirmNonces.delete(nonce);
+      }
+    }
+    for (const [id, entry] of this.pendingConfirmations.entries()) {
+      if (!entry) {
+        this.pendingConfirmations.delete(id);
+        continue;
+      }
+      if (entry.status === 'pending' && now > entry.expiresAt) {
+        entry.status = 'expired';
+      }
+      if (now > entry.expiresAt + 60 * 1000) {
+        this.pendingConfirmations.delete(id);
+      }
+    }
+  }
+
+  _consumeConfirmNonce(nonce, exp, now = Date.now()) {
+    this._pruneConfirmState(now);
+    const cleanNonce = String(nonce || '').trim();
+    if (!cleanNonce || this.usedConfirmNonces.has(cleanNonce)) {
+      return false;
+    }
+    if (this.usedConfirmNonces.size >= 4096) {
+      const oldestKey = this.usedConfirmNonces.keys().next().value;
+      if (oldestKey !== undefined) this.usedConfirmNonces.delete(oldestKey);
+    }
+    const parsedExp = Number(exp);
+    this.usedConfirmNonces.set(
+      cleanNonce,
+      Number.isFinite(parsedExp) ? parsedExp : (now + DEFAULT_CONFIRM_TTL_MS)
+    );
+    return true;
+  }
+
+  _createPendingConfirmation({ action, channel = 'cloudflare', now = Date.now() }) {
+    this._pruneConfirmState(now);
+    if (this.pendingConfirmations.size >= 64) {
+      const oldestId = this.pendingConfirmations.keys().next().value;
+      if (oldestId !== undefined) this.pendingConfirmations.delete(oldestId);
+    }
+    const id = `cfm_${crypto.randomBytes(8).toString('hex')}`;
+    const code = generateConfirmCode();
+    const expiresAt = now + DEFAULT_CONFIRM_TTL_MS;
+    const entry = {
+      id,
+      code,
+      action: String(action || '').trim(),
+      channel: String(channel || 'cloudflare'),
+      createdAt: now,
+      expiresAt,
+      status: 'pending',
+      confirmToken: ''
+    };
+    this.pendingConfirmations.set(id, entry);
+    try {
+      this.onConfirmRequested?.({
+        id: entry.id,
+        code: entry.code,
+        action: entry.action,
+        channel: entry.channel,
+        createdAt: entry.createdAt,
+        expiresAt: entry.expiresAt,
+        status: entry.status
+      });
+    } catch {}
+    return entry;
+  }
+
+  listPendingConfirmations(now = Date.now()) {
+    this._pruneConfirmState(now);
+    const list = [];
+    for (const entry of this.pendingConfirmations.values()) {
+      if (entry.status === 'pending' && now <= entry.expiresAt) {
+        list.push({
+          id: entry.id,
+          code: entry.code,
+          action: entry.action,
+          channel: entry.channel,
+          createdAt: entry.createdAt,
+          expiresAt: entry.expiresAt,
+          status: entry.status
+        });
+      }
+    }
+    return list;
+  }
+
+  decidePendingConfirmation(confirmId, decision, now = Date.now()) {
+    this._pruneConfirmState(now);
+    const id = String(confirmId || '').trim();
+    const entry = id ? this.pendingConfirmations.get(id) : null;
+    if (!entry) {
+      return { ok: false, error: 'CONFIRM_NOT_FOUND' };
+    }
+    if (entry.status !== 'pending' || now > entry.expiresAt) {
+      if (entry.status === 'pending' && now > entry.expiresAt) {
+        entry.status = 'expired';
+      }
+      return { ok: false, error: 'CONFIRM_EXPIRED_OR_RESOLVED', status: entry.status };
+    }
+    const normalized = String(decision || '').trim().toLowerCase();
+    const approved = decision === true || normalized === 'approve' || normalized === 'approved' || normalized === 'allow';
+    if (approved) {
+      const secret = String(this.getConfirmSecret() || '');
+      const remainingMs = Math.max(1000, entry.expiresAt - now);
+      entry.status = 'approved';
+      entry.confirmToken = createConfirmToken(secret, {
+        action: entry.action,
+        ttlMs: remainingMs,
+        now
+      });
+    } else {
+      entry.status = 'denied';
+      entry.confirmToken = '';
+    }
+    try {
+      this.onConfirmUpdated?.({
+        id: entry.id,
+        action: entry.action,
+        channel: entry.channel,
+        status: entry.status,
+        expiresAt: entry.expiresAt
+      });
+    } catch {}
+    return {
+      ok: true,
+      id: entry.id,
+      action: entry.action,
+      status: entry.status,
+      expiresAt: entry.expiresAt
+    };
+  }
+
+  _consumeConfirmCredential(provided, action, now = Date.now()) {
+    const cleanProvided = String(provided || '').trim();
+    const cleanAction = String(action || '').trim();
+    if (!cleanProvided || !cleanAction) return false;
+    this._pruneConfirmState(now);
+
+    if (/^\d{6}$/.test(cleanProvided)) {
+      for (const entry of this.pendingConfirmations.values()) {
+        if (
+          entry.status === 'pending' &&
+          now <= entry.expiresAt &&
+          entry.action === cleanAction &&
+          safeTokenEqual(cleanProvided, entry.code)
+        ) {
+          entry.status = 'consumed';
+          entry.confirmToken = '';
+          try {
+            this.onConfirmUpdated?.({
+              id: entry.id,
+              action: entry.action,
+              channel: entry.channel,
+              status: entry.status,
+              expiresAt: entry.expiresAt
+            });
+          } catch {}
+          return true;
+        }
+      }
+      return false;
+    }
+
+    const secret = String(this.getConfirmSecret() || '');
+    const valid = verifyConfirmToken(cleanProvided, secret, {
+      action: cleanAction,
+      now,
+      consumeNonce: (nonce, exp) => this._consumeConfirmNonce(nonce, exp, now)
+    });
+    if (!valid) return false;
+
+    for (const entry of this.pendingConfirmations.values()) {
+      if (entry.status === 'approved' && entry.confirmToken && safeTokenEqual(cleanProvided, entry.confirmToken)) {
+        entry.status = 'consumed';
+        entry.confirmToken = '';
+        try {
+          this.onConfirmUpdated?.({
+            id: entry.id,
+            action: entry.action,
+            channel: entry.channel,
+            status: entry.status,
+            expiresAt: entry.expiresAt
+          });
+        } catch {}
+        break;
+      }
+    }
+    return true;
+  }
+
   _requireCloudflareConfirm(req, res, channel, action) {
     if (channel !== 'cloudflare') return true;
     const provided = String(req.headers?.['x-agy-confirm'] || '').trim();
-    const secret = String(this.getConfirmSecret() || '');
-    if (provided && verifyConfirmToken(provided, secret, { action, allowSession: true })) {
+    if (provided && this._consumeConfirmCredential(provided, action)) {
       return true;
     }
-    const confirmToken = createConfirmToken(secret, { action });
-    const sessionConfirmToken = createConfirmToken(secret, {
-      scope: 'session',
-      ttlMs: SESSION_CONFIRM_TTL_MS
-    });
+    const entry = this._createPendingConfirmation({ action, channel });
     sendJson(res, 403, {
       ok: false,
       error: 'CONFIRMATION_REQUIRED',
       channel,
       action,
-      confirmScope: 'session',
-      confirmHint: '当前通过 Cloudflare Tunnel 公网通道访问，授权本次浏览器会话后，会话内写操作将不再重复弹窗',
-      confirmToken,
-      sessionConfirmToken,
-      sessionConfirmExpiresAt: Date.now() + SESSION_CONFIRM_TTL_MS
+      confirmId: entry.id,
+      expiresAt: entry.expiresAt,
+      confirmHint: '当前通过 Cloudflare Tunnel 公网通道访问，请在宿主机查看一次性 6 位确认码或点击允许（60 秒内有效，仅限本次操作）'
     });
     return false;
   }
@@ -568,8 +760,7 @@ class MobileRemoteServer {
       const confirmHeader = String(
         req.headers?.['x-agy-confirm'] || urlObj.searchParams.get('confirm') || ''
       ).trim();
-      const secret = String(this.getConfirmSecret() || '');
-      if (!confirmHeader || !verifyConfirmToken(confirmHeader, secret, { action: '/ws/pty', allowSession: true })) {
+      if (!confirmHeader || !this._consumeConfirmCredential(confirmHeader, '/ws/pty')) {
         socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
         socket.destroy();
         return;
@@ -1380,37 +1571,52 @@ class MobileRemoteServer {
     }
 
     if (method === 'POST' && pathname === '/api/v1/confirm') {
+      sendJson(res, 403, {
+        ok: false,
+        error: 'CONFIRM_SELF_ISSUE_DISABLED',
+        message: 'Confirmation tokens can only be issued by host approval or host-displayed one-time code'
+      });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/v1/confirm/request') {
       if (!this._requirePermission(res, 'L1')) return;
       const body = await readJsonBody(req);
-      const scope = String(body.scope || '').trim().toLowerCase();
       const action = String(body.action || '').trim();
-      const secret = String(this.getConfirmSecret() || '');
-      if (scope === 'session' || action === SESSION_CONFIRM_ACTION) {
-        const sessionToken = createConfirmToken(secret, {
-          scope: 'session',
-          ttlMs: SESSION_CONFIRM_TTL_MS
-        });
-        sendJson(res, 200, {
-          ok: true,
-          scope: 'session',
-          action: SESSION_CONFIRM_ACTION,
-          confirmToken: sessionToken,
-          sessionConfirmToken: sessionToken,
-          expiresInMs: SESSION_CONFIRM_TTL_MS,
-          expiresAt: Date.now() + SESSION_CONFIRM_TTL_MS
-        });
-        return;
-      }
       if (!action) {
         sendJson(res, 400, { ok: false, error: 'MISSING_ACTION' });
         return;
       }
+      const entry = this._createPendingConfirmation({ action, channel });
       sendJson(res, 200, {
         ok: true,
-        action,
-        confirmToken: createConfirmToken(secret, { action }),
-        expiresInMs: 60_000
+        confirmId: entry.id,
+        action: entry.action,
+        expiresAt: entry.expiresAt
       });
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/v1/confirm/status') {
+      if (!this._requirePermission(res, 'L1')) return;
+      const confirmId = String(urlObj.searchParams.get('id') || '').trim();
+      this._pruneConfirmState();
+      const entry = confirmId ? this.pendingConfirmations.get(confirmId) : null;
+      if (!entry) {
+        sendJson(res, 404, { ok: false, error: 'CONFIRM_NOT_FOUND' });
+        return;
+      }
+      const payload = {
+        ok: true,
+        confirmId: entry.id,
+        action: entry.action,
+        status: entry.status,
+        expiresAt: entry.expiresAt
+      };
+      if (entry.status === 'approved' && entry.confirmToken) {
+        payload.confirmToken = entry.confirmToken;
+      }
+      sendJson(res, 200, payload);
       return;
     }
 

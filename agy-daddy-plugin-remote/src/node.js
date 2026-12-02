@@ -3132,6 +3132,7 @@ async function activate(host) {
       pinEnabled: Boolean(config.pinEnabled && config.pinHash),
       devicesCount: tracked.devices.length,
       clientsCount: tracked.clients.length,
+      pendingConfirmations: server ? server.listPendingConfirmations() : [],
       tokenPreview: `${config.token.slice(0, 6)}...${config.token.slice(-4)}`,
       pcWeb: {
         available: latestPcWeb.available,
@@ -4344,7 +4345,9 @@ async function activate(host) {
     }),
     mobileWorkspace,
     workspaceBrowser,
-    remoteProvisioner
+    remoteProvisioner,
+    onConfirmRequested: () => { publishStatus(); },
+    onConfirmUpdated: () => { publishStatus(); }
   });
 
   if (
@@ -4950,6 +4953,12 @@ async function activate(host) {
     return serviceMethods.getDevices();
   });
   const stopRotateRoute = await host.bridge.registerRoute('/rotate-token', async () => serviceMethods.rotateToken());
+  const stopConfirmDecisionRoute = await host.bridge.registerRoute('/confirm-decision', async (body) => {
+    if (!server) return { ok: false, error: 'SERVER_NOT_RUNNING' };
+    const res = server.decidePendingConfirmation(body?.id, body?.decision);
+    publishStatus();
+    return res;
+  });
   const stopChannelRoute = await host.bridge.registerRoute('/channel', async (body) => await serviceMethods.setChannelConfig(body || {}));
   const stopActionsRoute = await host.bridge.registerRoute('/actions', async () => ({
     ok: true,
@@ -5062,6 +5071,7 @@ async function activate(host) {
     stopSyncPcWebChannelsRoute,
     stopDevicesRoute,
     stopRotateRoute,
+    stopConfirmDecisionRoute,
     stopChannelRoute,
     stopActionsRoute,
     stopRotateCmd,

@@ -8,9 +8,7 @@ const LOOPBACK_ADDRESSES = Object.freeze(['127.0.0.1', '::1', 'localhost']);
 const PERMISSION_LEVELS = Object.freeze(['L0', 'L1', 'L2']);
 const PERMISSION_RANK = Object.freeze({ L0: 0, L1: 1, L2: 2 });
 const DEFAULT_CONFIRM_TTL_MS = 60 * 1000;
-const SESSION_CONFIRM_ACTION = 'CLOUDFLARE_WRITE_SESSION';
-const SESSION_CONFIRM_TTL_MS = 12 * 60 * 60 * 1000;
-const MAX_SESSION_CONFIRM_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_CONFIRM_TTL_MS = 60 * 1000;
 
 function normalizePermissionLevel(raw, allowRemoteWriteFallback = false) {
   if (typeof raw === 'string') {
@@ -294,27 +292,35 @@ function safeTokenEqual(provided, expected) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-function createConfirmToken(secret, { action = '', ttlMs, scope = 'action', now = Date.now() } = {}) {
+function generateConfirmCode() {
+  return crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
+}
+
+function createConfirmToken(secret, { action = '', ttlMs, now = Date.now() } = {}) {
   const key = String(secret || '');
   if (!key) {
     throw new Error('CONFIRM_SECRET_REQUIRED');
   }
-  const isSessionScope = scope === 'session' || String(action || '') === SESSION_CONFIRM_ACTION;
-  const fallbackTtl = isSessionScope ? SESSION_CONFIRM_TTL_MS : DEFAULT_CONFIRM_TTL_MS;
-  const maxTtl = isSessionScope ? MAX_SESSION_CONFIRM_TTL_MS : 5 * 60 * 1000;
-  const parsedTtl = Number.isFinite(Number(ttlMs)) ? Math.floor(Number(ttlMs)) : fallbackTtl;
-  const boundedTtl = Math.max(1000, Math.min(maxTtl, parsedTtl));
+  const cleanAction = typeof action === 'string' ? action.trim() : '';
+  if (!cleanAction) {
+    throw new Error('CONFIRM_ACTION_REQUIRED');
+  }
+  const parsedTtl = Number.isFinite(Number(ttlMs)) ? Math.floor(Number(ttlMs)) : DEFAULT_CONFIRM_TTL_MS;
+  const boundedTtl = Math.max(1000, Math.min(MAX_CONFIRM_TTL_MS, parsedTtl));
   const exp = Math.floor(Number(now)) + boundedTtl;
   const nonce = crypto.randomBytes(8).toString('hex');
-  const act = isSessionScope ? SESSION_CONFIRM_ACTION : (typeof action === 'string' ? action : '');
-  const payloadObj = isSessionScope ? { exp, nonce, act, scope: 'session' } : { exp, nonce, act };
+  const payloadObj = { exp, nonce, act: cleanAction };
   const payloadB64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
   const sig = crypto.createHmac('sha256', key).update(payloadB64).digest('base64url');
   return `${payloadB64}.${sig}`;
 }
 
-function verifyConfirmToken(token, secret, { action = '', allowSession = false, now = Date.now() } = {}) {
+function verifyConfirmToken(token, secret, { action = '', now = Date.now(), consumeNonce } = {}) {
   if (typeof token !== 'string' || typeof secret !== 'string' || !token || !secret) {
+    return false;
+  }
+  const cleanAction = typeof action === 'string' ? action.trim() : '';
+  if (!cleanAction) {
     return false;
   }
   const parts = token.trim().split('.');
@@ -338,15 +344,14 @@ function verifyConfirmToken(token, secret, { action = '', allowSession = false, 
   if (Number(now) > Number(payload.exp)) {
     return false;
   }
-  if (
-    allowSession === true &&
-    payload.scope === 'session' &&
-    String(payload.act || '') === SESSION_CONFIRM_ACTION
-  ) {
-    return true;
-  }
-  if (action && payload.act && String(payload.act) !== String(action)) {
+  if (typeof payload.nonce !== 'string' || !payload.nonce) {
     return false;
+  }
+  if (typeof payload.act !== 'string' || !payload.act.trim() || payload.act.trim() !== cleanAction) {
+    return false;
+  }
+  if (typeof consumeNonce === 'function') {
+    return Boolean(consumeNonce(payload.nonce, Number(payload.exp)));
   }
   return true;
 }
@@ -381,8 +386,7 @@ module.exports = {
   PERMISSION_LEVELS,
   PERMISSION_RANK,
   DEFAULT_CONFIRM_TTL_MS,
-  SESSION_CONFIRM_ACTION,
-  SESSION_CONFIRM_TTL_MS,
+  MAX_CONFIRM_TTL_MS,
   DEFAULT_CHANNELS,
   DEFAULT_REMOTE_DISPLAY_CONFIG,
   normalizePermissionLevel,
@@ -401,6 +405,7 @@ module.exports = {
   validateCloudflareTunnelToken,
   validateTunnelHostname,
   generatePairingToken,
+  generateConfirmCode,
   safeTokenEqual,
   createConfirmToken,
   verifyConfirmToken,

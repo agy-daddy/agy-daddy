@@ -1720,3 +1720,58 @@ test('显示层级不变量：自定义项增强中心各视图层 z-index 严�
   assert.ok(modalBackdropZ > pageShellZ && modalBackdropZ > chatNavMaxZ, `modal backdrop z-index (${modalBackdropZ}) must exceed pageShell (${pageShellZ}) and chat-nav max (${chatNavMaxZ})`);
   assert.ok(overlayZ > modalBackdropZ, `standalone overlay z-index (${overlayZ}) must exceed modal backdrop (${modalBackdropZ})`);
 });
+
+test('P1 customizations: capability negotiation falls back to subtree observer without data-agy-shared-dom-signal and uses shared signal with it', async () => {
+  const { mount: mountCustom, dispose: disposeCustom } = require('../src/renderer');
+  const observers = [];
+  const origMO = globalThis.MutationObserver;
+  class SpyMO {
+    constructor(cb) {
+      this.cb = cb;
+      this.observed = [];
+      observers.push(this);
+    }
+    observe(target, opts) { this.observed.push({ target, opts }); }
+    disconnect() {}
+  }
+  globalThis.MutationObserver = SpyMO;
+
+  const makeCtx = () => ({
+    pluginId: 'agy-daddy.customizations',
+    hostVersion: '1.2.0',
+    hostDom: { getSessionId: () => 's1' },
+    anchors: { query: () => null, queryAll: () => [], observe: () => () => {} },
+    styles: { inject: () => () => {} },
+    topbar: { registerUnit: () => () => {}, updateUnit: () => {}, setAvailable: () => {} },
+    rightSidebar: { registerEntry: () => ({ dispose: () => {} }) },
+    settingsPage: { register: () => () => {} },
+    services: { provide: () => () => {} },
+    state: { subscribe: () => () => {}, get: () => null, set: async () => {} },
+    events: { on: () => () => {}, emit: () => {} },
+    settings: { get: () => ({ viewMode: 'native' }), onChange: () => () => {} },
+    commands: { register: () => () => {} },
+    bridge: { post: async () => ({ ok: true }) }
+  });
+
+  try {
+    const docBase = createMockDocument();
+    globalThis.document = docBase;
+    await mountCustom(makeCtx());
+    const baseSubtree = observers.some((o) => o.observed.some((r) => r.opts?.subtree === true));
+    assert.equal(baseSubtree, true, 'Baseline host without shared capability flag must attach subtree:true MutationObserver');
+    disposeCustom();
+
+    observers.length = 0;
+    const docShared = createMockDocument();
+    docShared.documentElement.setAttribute('data-agy-shared-dom-signal', '1');
+    globalThis.document = docShared;
+    await mountCustom(makeCtx());
+    const sharedSubtree = observers.some((o) => o.observed.some((r) => r.opts?.subtree === true));
+    assert.equal(sharedSubtree, false, 'Shared signal host must NOT attach subtree:true MutationObserver');
+    disposeCustom();
+  } finally {
+    disposeCustom();
+    delete globalThis.document;
+    globalThis.MutationObserver = origMO;
+  }
+});

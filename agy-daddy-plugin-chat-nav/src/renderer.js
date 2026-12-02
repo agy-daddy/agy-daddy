@@ -1664,7 +1664,10 @@ async function mount(ctx, options = {}) {
     syncDockDialogLayering();
   });
 
-  const useHostSharedDom = Boolean(ctx?.hostVersion && typeof ctx?.events?.on === 'function');
+  const useHostSharedDom = Boolean(
+    typeof ctx?.events?.on === 'function'
+    && doc?.documentElement?.getAttribute?.('data-agy-shared-dom-signal') === '1'
+  );
   let overlayDomObserver = null;
   let stopOverlayDomSub = null;
   const dialogAttrObservers = new Map();

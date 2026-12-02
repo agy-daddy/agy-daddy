@@ -3001,6 +3001,7 @@ test('P2 composer: host shared mode refreshes ghost suggestion on new assistant 
   const { mount: mountComposer, dispose: disposeComposer } = require('../src/renderer');
 
   const doc = createMockDocument();
+  doc.documentElement.setAttribute('data-agy-shared-dom-signal', '1');
   const root = doc.querySelector('.surface-composer');
   const domListeners = new Set();
   let assistantBusy = false;
@@ -3078,5 +3079,101 @@ test('P2 composer: host shared mode refreshes ghost suggestion on new assistant 
     assert.equal(ghostTextEl.textContent, '确认，按推荐方案执行', 'Ghost suggestion must refresh once new assistant reply completes without context plugin');
   } finally {
     disposeComposer();
+  }
+});
+
+test('P2 composer: reused rootEl relocation moves quickBar/ghostBar and capability negotiation falls back on baseline host', async () => {
+  const { createMockDocument } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
+  const { mount: mountComposer, dispose: disposeComposer } = require('../src/renderer');
+
+  const doc = createMockDocument();
+  doc.documentElement.setAttribute('data-agy-shared-dom-signal', '1');
+  const containerA = createMockElement('div', doc);
+  const containerB = createMockElement('div', doc);
+  const existingRoot = doc.querySelector('.surface-composer');
+  existingRoot.remove();
+  containerA.appendChild(existingRoot);
+  doc.body.appendChild(containerA);
+  doc.body.appendChild(containerB);
+
+  let domMutatedCb = null;
+  const observers = [];
+  const origMO = globalThis.MutationObserver;
+  class SpyMO {
+    constructor(cb) {
+      this.cb = cb;
+      this.connected = false;
+      observers.push(this);
+    }
+    observe() { this.connected = true; }
+    disconnect() { this.connected = false; }
+  }
+  globalThis.MutationObserver = SpyMO;
+
+  const ctx = {
+    pluginId: 'agy-daddy.composer',
+    hostVersion: '1.2.0',
+    hostDom: {
+      getSessionId: () => 'sess-p2-reloc',
+      isAssistantBusy: () => false,
+      sendText: () => true
+    },
+    anchors: {
+      query: (name) => {
+        if (name === 'composer.root') return existingRoot;
+        if (name === 'composer.editor') return existingRoot.querySelector('[contenteditable="true"]');
+        if (name === 'composer.sendButton') return existingRoot.querySelector('[data-testid="input-send-button"]');
+        return null;
+      },
+      queryAll: () => [],
+      observe: () => () => {}
+    },
+    styles: { inject: () => () => {} },
+    services: { provide: () => () => {} },
+    state: { subscribe: () => () => {} },
+    events: {
+      on: (topic, fn) => {
+        if (topic === 'host:dom-mutated@1') domMutatedCb = fn;
+        return () => {};
+      }
+    },
+    settings: {
+      get: () => ({ showQuickBar: true, ghostSuggest: true, showPromptOptimizer: true }),
+      onChange: () => () => {}
+    },
+    bridge: { post: async () => ({}) }
+  };
+
+  try {
+    await mountComposer(ctx);
+    assert.equal(observers.length, 0, 'With data-agy-shared-dom-signal=1, composer must create 0 local MutationObservers');
+    assert.equal(typeof domMutatedCb, 'function');
+
+    const quickBar = doc.getElementById('agy-quick-capsule-bar');
+    const ghostBar = doc.getElementById('agy-next-step-ghost');
+    assert.equal(quickBar.parentElement, containerA);
+    assert.equal(ghostBar.parentElement, containerA);
+
+    // Reuse the SAME rootEl and move it to containerB
+    containerB.appendChild(existingRoot);
+    domMutatedCb({ structural: true, chat: false, roots: [{ kind: 'structural', selector: 'body', tag: 'body' }], seq: 1, ts: Date.now() });
+    await new Promise((r) => setTimeout(r, 160));
+
+    assert.equal(quickBar.parentElement, containerB, 'quickBar must follow reused rootEl to new parent container');
+    assert.equal(ghostBar.parentElement, containerB, 'ghostBar must follow reused rootEl to new parent container');
+    assert.ok(
+      containerB.children.indexOf(quickBar) < containerB.children.indexOf(existingRoot),
+      'quickBar must precede reused rootEl inside containerB'
+    );
+    disposeComposer();
+
+    // Baseline host (hostVersion 1.2.0 + events.on, NO capability attribute) must fall back to local MutationObserver
+    doc.documentElement.removeAttribute('data-agy-shared-dom-signal');
+    observers.length = 0;
+    await mountComposer(ctx);
+    assert.equal(observers.length, 1, 'Baseline host without data-agy-shared-dom-signal must attach local MutationObserver');
+  } finally {
+    disposeComposer();
+    globalThis.MutationObserver = origMO;
   }
 });

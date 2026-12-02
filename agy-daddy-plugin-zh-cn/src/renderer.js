@@ -325,6 +325,7 @@ function getElementDisplay(el) {
 function createDomTranslator(options = {}) {
   const doc = options.doc || globalThis.document;
   const origTextNodes = new WeakMap();
+  const rewrittenTextNodes = new Set();
   const origLeafEls = new WeakMap();
   const origAttrs = new WeakMap();
   const hiddenBrandEls = new WeakMap();
@@ -400,6 +401,7 @@ function createDomTranslator(options = {}) {
         const curOrig = rec && rec.translated === cur ? rec.orig : cur;
         if (curOrig !== entry.sourceText) continue;
         origTextNodes.set(entry.node, { orig: entry.sourceText, translated: cached.translated });
+        rewrittenTextNodes.add(entry.node);
         if (entry.node.nodeValue !== cached.translated) entry.node.nodeValue = cached.translated;
         count++;
       } else {
@@ -555,6 +557,7 @@ function createDomTranslator(options = {}) {
         if (cid && customTitles[cid] && isPrimaryConversationTitleTarget(tn, ownerEl)) {
           if (cur !== customTitles[cid]) {
             origTextNodes.set(tn, { orig: sourceText, translated: customTitles[cid] });
+            rewrittenTextNodes.add(tn);
             if (tn.nodeValue !== customTitles[cid]) tn.nodeValue = customTitles[cid];
             count++;
           }
@@ -566,6 +569,7 @@ function createDomTranslator(options = {}) {
         if (rec && cur !== rec.orig) {
           tn.nodeValue = rec.orig;
           origTextNodes.delete(tn);
+          rewrittenTextNodes.delete(tn);
           clearOrigText(ownerEl);
         }
         continue;
@@ -586,6 +590,7 @@ function createDomTranslator(options = {}) {
       });
       if (nextText !== sourceText) {
         origTextNodes.set(tn, { orig: sourceText, translated: nextText });
+        rewrittenTextNodes.add(tn);
         if (tn.nodeValue !== nextText) tn.nodeValue = nextText;
         if (ownerEl) {
           const nonEmptyTextKids = Array.from(ownerEl.childNodes || []).filter(
@@ -613,12 +618,14 @@ function createDomTranslator(options = {}) {
           const tail = sourceText.slice(sourceText.indexOf(trimmedSrc) + trimmedSrc.length);
           const fullNext = `${lead}${cached.translated}${tail}`;
           origTextNodes.set(tn, { orig: sourceText, translated: fullNext });
+          rewrittenTextNodes.add(tn);
           if (tn.nodeValue !== fullNext) tn.nodeValue = fullNext;
           count++;
         } else {
           if (rec && cur !== rec.orig) {
             tn.nodeValue = rec.orig;
             origTextNodes.delete(tn);
+            rewrittenTextNodes.delete(tn);
             clearOrigText(ownerEl);
           }
           if (!cached && !pendingTitleKeys.has(cacheKey)) {
@@ -628,6 +635,7 @@ function createDomTranslator(options = {}) {
       } else if (rec && cur !== rec.orig) {
         tn.nodeValue = rec.orig;
         origTextNodes.delete(tn);
+        rewrittenTextNodes.delete(tn);
         clearOrigText(ownerEl);
       }
     }
@@ -774,18 +782,13 @@ function createDomTranslator(options = {}) {
   }
 
   function restoreAll() {
-    if (doc) {
-      const root = doc.body || doc.documentElement;
-      if (root) {
-        const { textNodes } = collectLeafAndTextTargets(root);
-        for (const tn of textNodes) {
-          const rec = origTextNodes.get(tn);
-          if (rec && tn.nodeValue === rec.translated) tn.nodeValue = rec.orig;
-          if (rec) clearOrigText(tn.parentElement || tn.parentNode || null);
-          origTextNodes.delete(tn);
-        }
-      }
+    for (const tn of Array.from(rewrittenTextNodes)) {
+      const rec = origTextNodes.get(tn);
+      if (rec && tn.nodeValue === rec.translated) tn.nodeValue = rec.orig;
+      if (rec) clearOrigText(tn.parentElement || tn.parentNode || null);
+      origTextNodes.delete(tn);
     }
+    rewrittenTextNodes.clear();
     for (const el of Array.from(rewrittenEls)) {
       clearOrigText(el);
       const rec = origLeafEls.get(el);

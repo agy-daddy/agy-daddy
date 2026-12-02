@@ -4629,7 +4629,7 @@ async function mount(ctx) {
     }, 60);
   };
 
-  if (ctx?.hostVersion && typeof ctx?.events?.on === 'function') {
+  if (typeof ctx?.events?.on === 'function' && doc?.documentElement?.getAttribute?.('data-agy-shared-dom-signal') === '1') {
     const stopDomMutSub = ctx.events.on('host:dom-mutated@1', (info) => {
       if (info?.structural) scheduleDomSync();
     });

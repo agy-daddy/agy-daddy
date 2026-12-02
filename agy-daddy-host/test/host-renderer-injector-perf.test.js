@@ -1019,3 +1019,592 @@ test('P1 anchor-only isolated plugin: receives updates via shared observer witho
   await isoSandbox.__agyIsolatedDispose();
   await hostApi.dispose();
 });
+
+test('P1 production injectPluginIntoSession: anchor-only isolated plugin gets shared signal, serializable roots, and replacement callbacks', async () => {
+  const doc = createControllableDom();
+  attachEventTracker(doc);
+  const fakeTimers = createFakeTimerEnv();
+  let fakeNow = 30000;
+  const rafQueue = [];
+  const observerInstances = [];
+  const isoObserverInstances = [];
+
+  class SpyMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.connected = false;
+      this.observed = [];
+      observerInstances.push(this);
+    }
+    observe(target, opts) {
+      this.connected = true;
+      this.observed.push({ target, opts });
+    }
+    disconnect() { this.connected = false; }
+    trigger(records = []) { if (this.connected) this.cb(records); }
+  }
+
+  class IsoSpyMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.connected = false;
+      isoObserverInstances.push(this);
+    }
+    observe() { this.connected = true; }
+    disconnect() { this.connected = false; }
+  }
+
+  const sandbox = {
+    console,
+    setTimeout: fakeTimers.setTimeout,
+    clearTimeout: fakeTimers.clearTimeout,
+    setInterval: fakeTimers.setInterval,
+    clearInterval: fakeTimers.clearInterval,
+    Promise,
+    URL,
+    Date: { now: () => fakeNow },
+    Math,
+    JSON,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    Error,
+    RegExp,
+    Proxy,
+    document: doc,
+    navigator: { language: 'zh-CN' },
+    fetch: async () => ({ ok: true, status: 200, async text() { return '{"ok":true}'; } }),
+    requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
+    cancelAnimationFrame: () => {},
+    CustomEvent: class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
+    MutationObserver: SpyMutationObserver,
+    __AGY_DADDY_BOOT_OPTIONS__: {
+      document: doc,
+      bridgePort: 0,
+      hostToken: 'test-token',
+      xworldNonce: 'prod-p1',
+      anchorsRegistry: {
+        anchors: {
+          'chat.actionButtons': { versions: [{ selectors: ['[data-testid="agent-response"] [data-testid="p1-action-btn"]'] }] }
+        }
+      },
+      plugins: []
+    }
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.self = sandbox;
+
+  const bundle = fs.readFileSync(RENDERER_BUNDLE_PATH, 'utf8');
+  vm.runInNewContext(bundle, sandbox, { filename: 'host-renderer.js' });
+  const hostApi = sandbox.__AGYDaddyHost;
+
+  assert.equal(
+    doc.documentElement.getAttribute('data-agy-shared-dom-signal'),
+    '1',
+    'Host must advertise shared DOM signal capability on documentElement'
+  );
+
+  const mainDomEvents = [];
+  await hostApi.mountPlugin('test.roots-probe', {
+    mount(ctx) {
+      ctx.events.on('host:dom-mutated@1', (ev) => mainDomEvents.push(ev));
+    }
+  });
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-p1-prod-'));
+  try {
+    const rendererFile = path.join(tmpDir, 'renderer.js');
+    fs.writeFileSync(rendererFile, `
+      module.exports = {
+        mount(ctx) {
+          globalThis.__anchorHits = [];
+          globalThis.__stopAnchor = ctx.anchors.observe('chat.actionButtons', (el) => {
+            globalThis.__anchorHits.push(el);
+          });
+        }
+      };
+    `, 'utf8');
+
+    const isoSandbox = {
+      console,
+      setTimeout: fakeTimers.setTimeout,
+      clearTimeout: fakeTimers.clearTimeout,
+      setInterval: fakeTimers.setInterval,
+      clearInterval: fakeTimers.clearInterval,
+      Promise,
+      Date: { now: () => fakeNow },
+      Math,
+      JSON,
+      Map,
+      Set,
+      Array,
+      Object,
+      String,
+      Number,
+      Boolean,
+      Error,
+      RegExp,
+      Proxy,
+      document: doc,
+      fetch: async () => ({ ok: true, status: 200, async text() { return '{"ok":true}'; } }),
+      requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
+      CustomEvent: sandbox.CustomEvent,
+      MutationObserver: IsoSpyMutationObserver
+    };
+    isoSandbox.globalThis = isoSandbox;
+    isoSandbox.window = isoSandbox;
+
+    const injector = new CdpInjector({
+      bridgePort: 0,
+      getPluginSettings: () => ({}),
+      anchorsPath: path.join(HOST_ROOT, 'data', 'anchors.json')
+    });
+    const fakeSession = {
+      targetId: 't-prod-p1',
+      frameId: 'frame-1',
+      xworldChannelName: '__agy_xworld_prod-p1',
+      xworldNonce: 'prod-p1',
+      anchorsRegistry: {
+        anchors: {
+          'chat.actionButtons': { versions: [{ selectors: ['[data-testid="agent-response"] [data-testid="p1-action-btn"]'] }] }
+        }
+      },
+      mountedPlugins: new Map(),
+      mountErrors: new Map(),
+      client: {
+        async createIsolatedWorld() { return 101; },
+        async evaluate(code, opts = {}) {
+          if (opts.contextId === 101) {
+            return await vm.runInNewContext(code, isoSandbox, { filename: 'prod-anchor-only.js' });
+          }
+          return { ok: true };
+        }
+      }
+    };
+
+    const injectRes = await injector.injectPluginIntoSession(fakeSession, {
+      id: 'thirdparty.anchor-only',
+      manifest: { version: '1.0.0', renderer: 'renderer.js' },
+      record: { installPath: tmpDir },
+      trustPolicy: { world: 'isolated' },
+      pluginToken: 'tok-1',
+      settingsValues: {}
+    });
+    assert.equal(injectRes.ok, true);
+    assert.equal(isoObserverInstances.length, 0, 'Production injection must disable isolated anchor MutationObserver');
+
+    const subtreeObservers = observerInstances.filter((o) =>
+      o.observed.some((r) => r.opts && r.opts.subtree === true && r.opts.childList === true)
+    );
+    assert.equal(subtreeObservers.length, 1);
+    const sharedObs = subtreeObservers[0];
+
+    const resp = createMockElement('div', doc);
+    resp.setAttribute('data-testid', 'agent-response');
+    const btn1 = createMockElement('button', doc);
+    btn1.setAttribute('data-testid', 'p1-action-btn');
+    resp.appendChild(btn1);
+    doc.body.appendChild(resp);
+
+    sharedObs.trigger([{ type: 'childList', target: resp, addedNodes: [btn1] }]);
+    while (rafQueue.length > 0) rafQueue.shift()();
+
+    assert.equal(isoSandbox.__anchorHits.length, 1, 'Anchor-only isolated plugin must receive initial anchor add');
+    assert.ok(isoSandbox.__anchorHits[0] === btn1, 'Anchor callback must receive btn1');
+    assert.equal(mainDomEvents.length, 1);
+    assert.ok(
+      Array.isArray(mainDomEvents[0].roots)
+        && mainDomEvents[0].roots.some((r) => r && (r.testId === 'agent-response' || String(r.selector || '').includes('agent-response'))),
+      `Expected serializable roots to include agent-response, got ${JSON.stringify(mainDomEvents[0].roots)}`
+    );
+
+    // Replace anchor button
+    const btn2 = createMockElement('button', doc);
+    btn2.setAttribute('data-testid', 'p1-action-btn');
+    btn1.remove();
+    resp.appendChild(btn2);
+    fakeNow += 200;
+    sharedObs.trigger([{ type: 'childList', target: resp, addedNodes: [btn2], removedNodes: [btn1] }]);
+    fakeTimers.fireAllTimeouts();
+    while (rafQueue.length > 0) rafQueue.shift()();
+
+    assert.equal(isoSandbox.__anchorHits.length, 2, 'Anchor-only isolated plugin must receive anchor replacement');
+    assert.ok(isoSandbox.__anchorHits[1] === btn2, 'Anchor callback must receive btn2');
+
+    await isoSandbox.__agyIsolatedDispose();
+    await hostApi.dispose();
+    assert.equal(doc.documentElement.getAttribute('data-agy-shared-dom-signal'), null);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('P1 shared observer unbind-only: unbinding target stops its callbacks while control still receives anchor replacement', async () => {
+  const doc = createControllableDom();
+  attachEventTracker(doc);
+  const fakeTimers = createFakeTimerEnv();
+  let fakeNow = 40000;
+  const rafQueue = [];
+  const observerInstances = [];
+
+  class SpyMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.connected = false;
+      this.observed = [];
+      observerInstances.push(this);
+    }
+    observe(target, opts) {
+      this.connected = true;
+      this.observed.push({ target, opts });
+    }
+    disconnect() { this.connected = false; }
+    trigger(records = []) { if (this.connected) this.cb(records); }
+  }
+
+  class IsoSpyMutationObserver {
+    observe() {}
+    disconnect() {}
+  }
+
+  const sandbox = {
+    console,
+    setTimeout: fakeTimers.setTimeout,
+    clearTimeout: fakeTimers.clearTimeout,
+    setInterval: fakeTimers.setInterval,
+    clearInterval: fakeTimers.clearInterval,
+    Promise,
+    URL,
+    Date: { now: () => fakeNow },
+    Math,
+    JSON,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    Error,
+    RegExp,
+    Proxy,
+    document: doc,
+    navigator: { language: 'zh-CN' },
+    fetch: async () => ({ ok: true, status: 200, async text() { return '{"ok":true}'; } }),
+    requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
+    cancelAnimationFrame: () => {},
+    CustomEvent: class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
+    MutationObserver: SpyMutationObserver,
+    __AGY_DADDY_BOOT_OPTIONS__: {
+      document: doc,
+      bridgePort: 0,
+      hostToken: 'test-token',
+      xworldNonce: 'unbind-nonce',
+      anchorsRegistry: {
+        anchors: {
+          panelTarget: { versions: [{ selectors: ['[data-testid="unbind-panel"]'] }] }
+        }
+      },
+      plugins: []
+    }
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.self = sandbox;
+
+  vm.runInNewContext(fs.readFileSync(RENDERER_BUNDLE_PATH, 'utf8'), sandbox, { filename: 'host-renderer.js' });
+  const hostApi = sandbox.__AGYDaddyHost;
+
+  const mainDomEvents = [];
+  let stopMainDom = null;
+  const controlMainAnchors = [];
+  await hostApi.mountPlugin('test.unbind-main', {
+    mount(ctx) {
+      stopMainDom = ctx.events.on('host:dom-mutated@1', (ev) => mainDomEvents.push(ev));
+      ctx.anchors.observe('panelTarget', (el) => controlMainAnchors.push(el));
+    }
+  });
+
+  const isoScript = buildIsolatedWorldPluginScript('test.unbind-iso', `
+    module.exports = {
+      mount(ctx) {
+        globalThis.__unbindProbe = {
+          targetAnchors: [],
+          targetDoms: [],
+          controlAnchors: [],
+          stopTargetAnchor: ctx.anchors.observe('panelTarget', (el) => globalThis.__unbindProbe.targetAnchors.push(el)),
+          stopTargetDom: ctx.events.on('host:dom-mutated@1', (ev) => globalThis.__unbindProbe.targetDoms.push(ev)),
+          stopControlAnchor: ctx.anchors.observe('panelTarget', (el) => globalThis.__unbindProbe.controlAnchors.push(el))
+        };
+      }
+    };
+  `, {
+    xworldChannelName: '__agy_xworld_unbind-nonce',
+    xworldNonce: 'unbind-nonce',
+    useHostSharedObserver: true,
+    anchorsRegistry: {
+      anchors: {
+        panelTarget: { versions: [{ selectors: ['[data-testid="unbind-panel"]'] }] }
+      }
+    }
+  });
+
+  const isoSandbox = {
+    console,
+    setTimeout: fakeTimers.setTimeout,
+    clearTimeout: fakeTimers.clearTimeout,
+    setInterval: fakeTimers.setInterval,
+    clearInterval: fakeTimers.clearInterval,
+    Promise,
+    Date: { now: () => fakeNow },
+    Math,
+    JSON,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    Error,
+    RegExp,
+    Proxy,
+    document: doc,
+    fetch: async () => ({ ok: true, status: 200, async text() { return '{"ok":true}'; } }),
+    requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
+    CustomEvent: sandbox.CustomEvent,
+    MutationObserver: IsoSpyMutationObserver
+  };
+  isoSandbox.globalThis = isoSandbox;
+  isoSandbox.window = isoSandbox;
+  await vm.runInNewContext(isoScript, isoSandbox, { filename: 'unbind-iso.js' });
+
+  const sharedObs = observerInstances.find((o) => o.observed.some((r) => r.opts?.subtree && r.opts?.childList));
+  const panel1 = createMockElement('div', doc);
+  panel1.setAttribute('data-testid', 'unbind-panel');
+  doc.body.appendChild(panel1);
+  sharedObs.trigger([{ type: 'childList', target: doc.body, addedNodes: [panel1] }]);
+  while (rafQueue.length > 0) rafQueue.shift()();
+
+  const probe = isoSandbox.__unbindProbe;
+  assert.equal(probe.targetAnchors.length, 1);
+  assert.equal(probe.targetDoms.length, 1);
+  assert.equal(probe.controlAnchors.length, 1);
+  assert.equal(mainDomEvents.length, 1);
+  assert.equal(controlMainAnchors.length, 1);
+
+  // Unbind ONLY target listeners (without calling __agyIsolatedDispose)
+  stopMainDom();
+  probe.stopTargetAnchor();
+  probe.stopTargetDom();
+
+  // Replace observed anchor element
+  const panel2 = createMockElement('div', doc);
+  panel2.setAttribute('data-testid', 'unbind-panel');
+  panel1.remove();
+  doc.body.appendChild(panel2);
+  fakeNow += 200;
+  sharedObs.trigger([{ type: 'childList', target: doc.body, addedNodes: [panel2], removedNodes: [panel1] }]);
+  fakeTimers.fireAllTimeouts();
+  while (rafQueue.length > 0) rafQueue.shift()();
+
+  assert.equal(mainDomEvents.length, 1, 'Unbound main dom listener must receive 0 callbacks on anchor replacement');
+  assert.equal(probe.targetAnchors.length, 1, 'Unbound target anchor must receive 0 callbacks on replacement');
+  assert.equal(probe.targetDoms.length, 1, 'Unbound target dom listener must receive 0 callbacks on replacement');
+  assert.equal(probe.controlAnchors.length, 2, 'Control anchor in same page must receive replacement');
+  assert.ok(probe.controlAnchors[1] === panel2);
+  assert.ok(controlMainAnchors[1] === panel2);
+
+  await isoSandbox.__agyIsolatedDispose();
+  await hostApi.dispose();
+});
+
+test('P1 shared observer dispose-only: __agyIsolatedDispose stops isolated callbacks while control plugin keeps receiving anchor replacement', async () => {
+  const doc = createControllableDom();
+  attachEventTracker(doc);
+  const fakeTimers = createFakeTimerEnv();
+  let fakeNow = 50000;
+  const rafQueue = [];
+  const observerInstances = [];
+
+  class SpyMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.connected = false;
+      this.observed = [];
+      observerInstances.push(this);
+    }
+    observe(target, opts) {
+      this.connected = true;
+      this.observed.push({ target, opts });
+    }
+    disconnect() { this.connected = false; }
+    trigger(records = []) { if (this.connected) this.cb(records); }
+  }
+
+  class IsoSpyMutationObserver {
+    observe() {}
+    disconnect() {}
+  }
+
+  const sandbox = {
+    console,
+    setTimeout: fakeTimers.setTimeout,
+    clearTimeout: fakeTimers.clearTimeout,
+    setInterval: fakeTimers.setInterval,
+    clearInterval: fakeTimers.clearInterval,
+    Promise,
+    URL,
+    Date: { now: () => fakeNow },
+    Math,
+    JSON,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    Error,
+    RegExp,
+    Proxy,
+    document: doc,
+    navigator: { language: 'zh-CN' },
+    fetch: async () => ({ ok: true, status: 200, async text() { return '{"ok":true}'; } }),
+    requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
+    cancelAnimationFrame: () => {},
+    CustomEvent: class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
+    MutationObserver: SpyMutationObserver,
+    __AGY_DADDY_BOOT_OPTIONS__: {
+      document: doc,
+      bridgePort: 0,
+      hostToken: 'test-token',
+      xworldNonce: 'dispose-nonce',
+      anchorsRegistry: {
+        anchors: {
+          panelTarget: { versions: [{ selectors: ['[data-testid="dispose-panel"]'] }] }
+        }
+      },
+      plugins: []
+    }
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.self = sandbox;
+
+  vm.runInNewContext(fs.readFileSync(RENDERER_BUNDLE_PATH, 'utf8'), sandbox, { filename: 'host-renderer.js' });
+  const hostApi = sandbox.__AGYDaddyHost;
+
+  const makeIsoSandbox = () => {
+    const sb = {
+      console,
+      setTimeout: fakeTimers.setTimeout,
+      clearTimeout: fakeTimers.clearTimeout,
+      setInterval: fakeTimers.setInterval,
+      clearInterval: fakeTimers.clearInterval,
+      Promise,
+      Date: { now: () => fakeNow },
+      Math,
+      JSON,
+      Map,
+      Set,
+      Array,
+      Object,
+      String,
+      Number,
+      Boolean,
+      Error,
+      RegExp,
+      Proxy,
+      document: doc,
+      fetch: async () => ({ ok: true, status: 200, async text() { return '{"ok":true}'; } }),
+      requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
+      CustomEvent: sandbox.CustomEvent,
+      MutationObserver: IsoSpyMutationObserver
+    };
+    sb.globalThis = sb;
+    sb.window = sb;
+    return sb;
+  };
+
+  const targetIsoScript = buildIsolatedWorldPluginScript('test.dispose-target', `
+    module.exports = {
+      mount(ctx) {
+        globalThis.__probe = { anchors: [], doms: [] };
+        ctx.anchors.observe('panelTarget', (el) => globalThis.__probe.anchors.push(el));
+        ctx.events.on('host:dom-mutated@1', (ev) => globalThis.__probe.doms.push(ev));
+      }
+    };
+  `, {
+    xworldChannelName: '__agy_xworld_dispose-nonce',
+    xworldNonce: 'dispose-nonce',
+    useHostSharedObserver: true,
+    anchorsRegistry: {
+      anchors: {
+        panelTarget: { versions: [{ selectors: ['[data-testid="dispose-panel"]'] }] }
+      }
+    }
+  });
+
+  const controlIsoScript = buildIsolatedWorldPluginScript('test.dispose-control', `
+    module.exports = {
+      mount(ctx) {
+        globalThis.__probe = { anchors: [], doms: [] };
+        ctx.anchors.observe('panelTarget', (el) => globalThis.__probe.anchors.push(el));
+        ctx.events.on('host:dom-mutated@1', (ev) => globalThis.__probe.doms.push(ev));
+      }
+    };
+  `, {
+    xworldChannelName: '__agy_xworld_dispose-nonce',
+    xworldNonce: 'dispose-nonce',
+    useHostSharedObserver: true,
+    anchorsRegistry: {
+      anchors: {
+        panelTarget: { versions: [{ selectors: ['[data-testid="dispose-panel"]'] }] }
+      }
+    }
+  });
+
+  const targetSb = makeIsoSandbox();
+  const controlSb = makeIsoSandbox();
+  await vm.runInNewContext(targetIsoScript, targetSb, { filename: 'dispose-target.js' });
+  await vm.runInNewContext(controlIsoScript, controlSb, { filename: 'dispose-control.js' });
+
+  const sharedObs = observerInstances.find((o) => o.observed.some((r) => r.opts?.subtree && r.opts?.childList));
+  const panel1 = createMockElement('div', doc);
+  panel1.setAttribute('data-testid', 'dispose-panel');
+  doc.body.appendChild(panel1);
+  sharedObs.trigger([{ type: 'childList', target: doc.body, addedNodes: [panel1] }]);
+  while (rafQueue.length > 0) rafQueue.shift()();
+
+  assert.equal(targetSb.__probe.anchors.length, 1);
+  assert.equal(targetSb.__probe.doms.length, 1);
+  assert.equal(controlSb.__probe.anchors.length, 1);
+  assert.equal(controlSb.__probe.doms.length, 1);
+
+  // Dispose ONLY target isolated plugin (without calling stopAnchor/stopDom directly)
+  await targetSb.__agyIsolatedDispose();
+
+  const panel2 = createMockElement('div', doc);
+  panel2.setAttribute('data-testid', 'dispose-panel');
+  panel1.remove();
+  doc.body.appendChild(panel2);
+  fakeNow += 200;
+  sharedObs.trigger([{ type: 'childList', target: doc.body, addedNodes: [panel2], removedNodes: [panel1] }]);
+  fakeTimers.fireAllTimeouts();
+  while (rafQueue.length > 0) rafQueue.shift()();
+
+  assert.equal(targetSb.__probe.anchors.length, 1, 'Disposed target must receive 0 anchor callbacks on replacement');
+  assert.equal(targetSb.__probe.doms.length, 1, 'Disposed target must receive 0 dom.mutated callbacks on replacement');
+  assert.equal(controlSb.__probe.anchors.length, 2, 'Control plugin must still receive anchor replacement');
+  assert.ok(controlSb.__probe.anchors[1] === panel2);
+  assert.equal(controlSb.__probe.doms.length, 2, 'Control plugin must still receive dom.mutated');
+
+  await controlSb.__agyIsolatedDispose();
+  await hostApi.dispose();
+});

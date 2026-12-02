@@ -17827,6 +17827,7 @@
               if (item.isIsolated && item.pluginId === pid) { exists = true; break; }
             }
             if (!exists) set.add({ pluginId: pid, isIsolated: true, fn: null });
+            if (topic === 'host:dom-mutated@1') ensureSharedObserver();
             val = { ok: true };
           } else if (action === 'events.unsubscribe') {
             const topic = String(detail.topic || '');
@@ -19363,6 +19364,7 @@
         }
         lastTopbarChromeSignature = null;
         doc?.documentElement?.removeAttribute?.('data-agy-aux-compact');
+        doc?.documentElement?.removeAttribute?.('data-agy-shared-dom-signal');
         doc?.documentElement?.style?.removeProperty?.('--agy-aux-strip-pr');
         if (themeObserver) {
           try { themeObserver.disconnect(); } catch {}
@@ -19431,6 +19433,7 @@
     }
 
     if (doc && typeof doc.createElement === 'function') {
+      doc?.documentElement?.setAttribute?.('data-agy-shared-dom-signal', '1');
       ensureSharedObserver();
       evaluateSafeMode();
     }

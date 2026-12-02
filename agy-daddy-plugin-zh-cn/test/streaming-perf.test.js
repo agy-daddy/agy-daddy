@@ -480,3 +480,52 @@ test('P3 zh-cn: single nested subtree with 20 <pre> protected nodes respects fra
     else globalThis.cancelAnimationFrame = origCancelRaf;
   }
 });
+
+test('P3 zh-cn: restoreAll() restores translated Text node moved into agent-response while preserving host-overwritten values', () => {
+  const doc = createMockDocument([]);
+  const translator = createDomTranslator({ doc });
+
+  const uiSpan = createMockElement('span', doc);
+  const movedText = {
+    nodeType: 3,
+    nodeValue: 'Settings',
+    parentElement: uiSpan,
+    parentNode: uiSpan,
+    isConnected: true,
+    getAttribute: () => null
+  };
+  uiSpan.childNodes.push(movedText);
+  doc.body.appendChild(uiSpan);
+
+  const overwrittenSpan = createMockElement('span', doc);
+  const hostChangedText = {
+    nodeType: 3,
+    nodeValue: 'New Chat',
+    parentElement: overwrittenSpan,
+    parentNode: overwrittenSpan,
+    isConnected: true,
+    getAttribute: () => null
+  };
+  overwrittenSpan.childNodes.push(hostChangedText);
+  doc.body.appendChild(overwrittenSpan);
+
+  translator.applyTranslations({ lang: 'zh' });
+  assert.equal(movedText.nodeValue, '设置');
+  assert.equal(hostChangedText.nodeValue, '新建对话');
+
+  // Move translated Text node inside agent-response
+  const agentResp = createMockElement('div', doc);
+  agentResp.setAttribute('data-testid', 'agent-response');
+  doc.body.appendChild(agentResp);
+  uiSpan.childNodes.length = 0;
+  movedText.parentElement = agentResp;
+  movedText.parentNode = agentResp;
+  agentResp.childNodes.push(movedText);
+
+  // Host overwrites the second Text node
+  hostChangedText.nodeValue = 'Host Custom Label';
+
+  translator.restoreAll();
+  assert.equal(movedText.nodeValue, 'Settings', 'Text node moved into agent-response must still be restored from rewrite record');
+  assert.equal(hostChangedText.nodeValue, 'Host Custom Label', 'Host-overwritten Text node must NOT be clobbered on restoreAll()');
+});

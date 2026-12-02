@@ -2397,11 +2397,57 @@ async function mount(ctx, options = {}) {
     scanActionButtons();
   });
 
+  function isMountedBeforeRef(parent, node, ref) {
+    if (!parent || !node || node.isConnected === false || node.parentElement !== parent) return false;
+    if (ref && ref !== node) {
+      const kids = Array.from(parent.children || []);
+      const nIdx = kids.indexOf(node);
+      const rIdx = kids.indexOf(ref);
+      if (rIdx >= 0 && nIdx !== rIdx - 1) return false;
+    }
+    return true;
+  }
+
+  function resolvePromptOptimizerExpectedMount(rootEl) {
+    const footer = typeof rootEl?.querySelector === 'function'
+      ? rootEl.querySelector('.agy-composer-footer')
+      : null;
+    const sendBtn = ctx.anchors.query('composer.sendButton')
+      || (typeof rootEl?.querySelector === 'function'
+        ? rootEl.querySelector('[data-testid="input-send-button"], [data-testid="send-button"], .agy-send-button, button[aria-label*="Send"], button[aria-label*="发送"], [data-testid="input-cancel-button"]')
+        : null);
+    let mountParent = rootEl;
+    let mountRef = null;
+    if (footer) {
+      mountParent = footer.parentElement || rootEl;
+      mountRef = footer;
+    } else if (sendBtn && sendBtn.parentElement && sendBtn.parentElement !== rootEl) {
+      mountParent = sendBtn.parentElement.parentElement || rootEl;
+      mountRef = sendBtn.parentElement;
+    } else if (sendBtn && sendBtn.parentElement === rootEl) {
+      mountParent = rootEl;
+      mountRef = sendBtn;
+    }
+    return { mountParent, mountRef };
+  }
+
   function areComposerWidgetsConnected(currentRoot) {
     if (!currentRoot || currentRoot.isConnected === false || currentRoot !== mountedRootEl) return false;
-    if (settings.showPromptOptimizer !== false && (!optWrapEl || optWrapEl.isConnected === false || !optWrapEl.parentElement)) return false;
-    if (settings.showQuickBar && (!quickBarEl || quickBarEl.isConnected === false || !quickBarEl.parentElement)) return false;
-    if (settings.ghostSuggest && (!ghostEl || ghostEl.isConnected === false || !ghostEl.parentElement)) return false;
+    const expectedParent = currentRoot.parentElement || currentRoot;
+    const expectedQuickRef = currentRoot.parentElement ? currentRoot : (currentRoot.firstChild || null);
+    if (settings.showPromptOptimizer !== false) {
+      const { mountParent: expectedOptParent, mountRef: expectedOptRef } = resolvePromptOptimizerExpectedMount(currentRoot);
+      if (!isMountedBeforeRef(expectedOptParent, optWrapEl, expectedOptRef)) return false;
+    }
+    if (settings.showQuickBar && !isMountedBeforeRef(expectedParent, quickBarEl, expectedQuickRef)) {
+      return false;
+    }
+    if (settings.ghostSuggest) {
+      const expectedGhostRef = (quickBarEl && quickBarEl.parentElement === expectedParent)
+        ? quickBarEl
+        : expectedQuickRef;
+      if (!isMountedBeforeRef(expectedParent, ghostEl, expectedGhostRef)) return false;
+    }
     return true;
   }
 
@@ -2497,7 +2543,7 @@ async function mount(ctx, options = {}) {
 
   let domHealObserver = null;
   let stopDomMutatedSub = null;
-  if (ctx?.hostVersion && typeof ctx?.events?.on === 'function') {
+  if (typeof ctx?.events?.on === 'function' && doc?.documentElement?.getAttribute?.('data-agy-shared-dom-signal') === '1') {
     stopDomMutatedSub = ctx.events.on('host:dom-mutated@1', (info) => {
       handleDomMutationHeal(null, info);
     });

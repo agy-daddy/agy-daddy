@@ -518,3 +518,175 @@ test('side-channel & zero-input ghost sessions are excluded from visible session
     cleanupDir(tmp);
   }
 });
+
+test('setNodeCollapsed stays consistent across project aliases/merged IDs and archive returns archivedProjects map', async () => {
+  const url = require('node:url');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ws-org-collapse-'));
+  try {
+    const repo = path.join(tmp, 'repo-collapse');
+    fs.mkdirSync(repo, { recursive: true });
+    execFileSync('git', ['init', '-b', 'main'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo, stdio: 'ignore' });
+    fs.writeFileSync(path.join(repo, 'README.md'), '# hello\n', 'utf8');
+    execFileSync('git', ['add', '.'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: repo, stdio: 'ignore' });
+
+    const realRepo = fs.realpathSync.native(repo);
+    const repoUri = url.pathToFileURL(realRepo).href;
+
+    const runtime = createWorkspaceOrgRuntime();
+    const core = runtime.createSessionOrgCore({
+      orgPath: path.join(tmp, 'session-org.json'),
+      dbPath: path.join(tmp, 'missing.db'),
+      worktreeDiscovery: runtime.worktreeDiscovery
+    });
+
+    const created = core.mutateProject({
+      action: 'create',
+      name: 'Repo Collapse',
+      rootPath: realRepo,
+      workspaceUri: repoUri
+    });
+    assert.equal(created.ok, true);
+    const canonicalId = created.project.id;
+    const aliasId = (created.project.aliases || []).find((a) => a !== canonicalId);
+    assert.ok(aliasId, 'Persisted project must have at least one derived alias');
+
+    // Collapsing via alias ID must mark project collapsed and mirror collapsedNodes for canonical ID
+    const colRes = core.setNodeCollapsed({
+      nodeType: 'project',
+      id: aliasId,
+      rootPath: realRepo,
+      collapsed: true
+    });
+    assert.equal(colRes.ok, true);
+
+    const enrichedCollapsed = core.enrichSessionsAndOrg({ rpcSessions: [], includeArchived: false });
+    const projCollapsed = enrichedCollapsed.projects.find((p) => p.id === canonicalId);
+    assert.ok(projCollapsed);
+    assert.equal(projCollapsed.collapsed, true);
+    assert.equal(enrichedCollapsed.collapsedNodes.projects[canonicalId], true);
+
+    // Expanding via canonical ID must clear both canonical and alias keys
+    const expRes = core.setNodeCollapsed({
+      nodeType: 'project',
+      id: canonicalId,
+      aliasIds: [aliasId],
+      collapsed: false
+    });
+    assert.equal(expRes.ok, true);
+    assert.equal(expRes.collapsedNodes.projects[canonicalId], undefined);
+    assert.equal(expRes.collapsedNodes.projects[aliasId], undefined);
+
+    const enrichedExpanded = core.enrichSessionsAndOrg({ rpcSessions: [], includeArchived: false });
+    const projExpanded = enrichedExpanded.projects.find((p) => p.id === canonicalId);
+    assert.equal(projExpanded.collapsed, false);
+
+    // Archiving project must include archivedProjects map in mutation result for instant UI update
+    const archRes = core.mutateProject({
+      action: 'archive',
+      id: canonicalId,
+      archived: true,
+      rootPath: realRepo
+    });
+    assert.equal(archRes.ok, true);
+    assert.ok(archRes.archivedProjects && archRes.archivedProjects[canonicalId], 'Archive response must include archivedProjects map');
+  } finally {
+    cleanupDir(tmp);
+  }
+});
+
+test('includeCliSessions=false hides CLI sessions/projects by default, includeCliSessions=true merges RPC & DB CLI sessions with isCli and preview title fallback', async () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const url = require('node:url');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ws-org-cli-opt-'));
+  try {
+    const repo = path.join(tmp, 'my-repo');
+    const cliOnlyDir = path.join(tmp, 'cli-only-proj');
+    initGitRepo(repo, 'main');
+    fs.mkdirSync(cliOnlyDir, { recursive: true });
+    const realRepo = fs.realpathSync.native(repo);
+    const realCliOnly = fs.realpathSync.native(cliOnlyDir);
+    const repoUri = url.pathToFileURL(realRepo).href;
+    const cliOnlyUri = url.pathToFileURL(realCliOnly).href;
+
+    const dbPath = path.join(tmp, 'conversation_summaries.db');
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        preview TEXT NOT NULL DEFAULT '',
+        step_count INTEGER NOT NULL DEFAULT 0,
+        last_modified_time TEXT NOT NULL DEFAULT '',
+        workspace_uris TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL DEFAULT '',
+        project_id TEXT NOT NULL DEFAULT '',
+        agent_name TEXT NOT NULL DEFAULT '',
+        parent_conversation_id TEXT NOT NULL DEFAULT '',
+        nesting_depth INTEGER NOT NULL DEFAULT 0,
+        group_id TEXT NOT NULL DEFAULT ''
+      );
+    `);
+    db.prepare(`
+      INSERT INTO conversation_summaries (conversation_id, title, preview, step_count, last_modified_time, workspace_uris, status, source, project_id, agent_name)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('cid-desktop', 'Desktop Task', 'Desktop prompt', 4, '2026-12-01T10:00:00Z', JSON.stringify([repoUri]), 'CASCADE_RUN_STATUS_IDLE', '', '', '');
+    db.prepare(`
+      INSERT INTO conversation_summaries (conversation_id, title, preview, step_count, last_modified_time, workspace_uris, status, source, project_id, agent_name)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('cid-cli-db', '', 'Run CLI unit tests on my-repo', 6, '2026-12-01T11:00:00Z', JSON.stringify([repoUri]), 'CASCADE_RUN_STATUS_IDLE', 'CORTEX_TRAJECTORY_SOURCE_CLI', 'default-cli-project', '');
+    db.prepare(`
+      INSERT INTO conversation_summaries (conversation_id, title, preview, step_count, last_modified_time, workspace_uris, status, source, project_id, agent_name)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('cid-cli-only', 'CLI Standalone Project Run', 'Preview text', 3, '2026-12-01T11:30:00Z', JSON.stringify([cliOnlyUri]), 'CASCADE_RUN_STATUS_IDLE', 'CORTEX_TRAJECTORY_SOURCE_CLI', 'default-cli-project', '');
+    db.prepare(`
+      INSERT INTO conversation_summaries (conversation_id, title, preview, step_count, last_modified_time, workspace_uris, status, source, project_id, agent_name)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('cid-cli-sub', 'Hidden Subagent', '', 2, '2026-12-01T11:35:00Z', JSON.stringify([repoUri]), 'CASCADE_RUN_STATUS_IDLE', 'CORTEX_TRAJECTORY_SOURCE_CLI', 'default-cli-project', 'research');
+    db.close();
+
+    const runtime = createWorkspaceOrgRuntime();
+    const core = runtime.createSessionOrgCore({
+      orgPath: path.join(tmp, 'session-org.json'),
+      dbPath,
+      worktreeDiscovery: runtime.worktreeDiscovery
+    });
+
+    const rpcInput = [
+      { cascadeId: 'cid-desktop', title: 'Desktop Task', workspaceUri: repoUri, lastModifiedTime: '2026-12-01T10:00:00Z' },
+      { cascadeId: 'cid-cli-rpc', title: 'CLI RPC Session', workspaceUri: repoUri, source: 'CORTEX_TRAJECTORY_SOURCE_CLI', lastModifiedTime: '2026-12-01T12:00:00Z' }
+    ];
+
+    // Default (includeCliSessions: false) -> excludes both RPC CLI & DB CLI sessions and CLI-only roots
+    assert.equal(core.getKnownDbWorkspaceRoots().some((r) => r.includes('cli-only-proj')), false);
+    const offRes = core.enrichSessionsAndOrg({ rpcSessions: rpcInput, includeArchived: false });
+    assert.deepEqual(offRes.sessions.map((s) => s.cascadeId), ['cid-desktop']);
+    assert.equal(offRes.projects.some((p) => p.name === 'cli-only-proj'), false);
+    assert.equal(offRes.projects.find((p) => p.name === 'my-repo')?.sessionCount, 1);
+
+    // Enabled (includeCliSessions: true) -> includes RPC CLI + DB CLI (not subagent), marks isCli, uses preview fallback title
+    assert.equal(core.getKnownDbWorkspaceRoots({ includeCliSessions: true }).some((r) => r.includes('cli-only-proj')), true);
+    const onRes = core.enrichSessionsAndOrg({ rpcSessions: rpcInput, includeArchived: false, includeCliSessions: true });
+    const ids = onRes.sessions.map((s) => s.cascadeId);
+    assert.equal(ids.includes('cid-desktop'), true);
+    assert.equal(ids.includes('cid-cli-rpc'), true);
+    assert.equal(ids.includes('cid-cli-db'), true);
+    assert.equal(ids.includes('cid-cli-only'), true);
+    assert.equal(ids.includes('cid-cli-sub'), false, 'CLI subagents must stay hidden');
+
+    const desktopSes = onRes.sessions.find((s) => s.cascadeId === 'cid-desktop');
+    const cliDbSes = onRes.sessions.find((s) => s.cascadeId === 'cid-cli-db');
+    const cliRpcSes = onRes.sessions.find((s) => s.cascadeId === 'cid-cli-rpc');
+    assert.equal(desktopSes.isCli, false);
+    assert.equal(cliRpcSes.isCli, true);
+    assert.equal(cliDbSes.isCli, true);
+    assert.equal(cliDbSes.title, 'Run CLI unit tests on my-repo');
+    assert.equal(onRes.projects.find((p) => p.name === 'my-repo')?.sessionCount, 3);
+    assert.ok(onRes.projects.find((p) => p.name === 'cli-only-proj'), 'CLI-only project appears when includeCliSessions=true');
+  } finally {
+    cleanupDir(tmp);
+  }
+});

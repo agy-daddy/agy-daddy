@@ -286,3 +286,75 @@ test('HUB-319: group & project icons persist, sanitize, clear, and sync across s
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Real-time archive & delete sync fires onExternalOrgChanged even after loadPersistedOrg and preserves consistency across reload', () => {
+  const tmpDir = makeTempDir('agy-org-realtime-sync-');
+  try {
+    const orgPath = path.join(tmpDir, 'session-org.json');
+    const aEmitted = [];
+    const aExternal = [];
+    const bEmitted = [];
+    const bExternal = [];
+
+    const bridgeA = createSessionOrgBridge({
+      orgPath,
+      pluginId: 'agy-daddy.sidebar',
+      onOrgChanged: (_org, summary) => aEmitted.push(summary),
+      onExternalOrgChanged: (_org, summary) => aExternal.push(summary)
+    });
+    const bridgeB = createSessionOrgBridge({
+      orgPath,
+      pluginId: 'agy-daddy.web',
+      onOrgChanged: (_org, summary) => bEmitted.push(summary),
+      onExternalOrgChanged: (_org, summary) => bExternal.push(summary)
+    });
+
+    // 1. Bridge B archives a session -> Bridge A happens to call loadPersistedOrg() BEFORE bus signal arrives
+    const archRes = bridgeB.archiveSession('cid-sync-1', { archived: true, titleSnapshot: 'Sync Test 1' });
+    assert.equal(archRes.ok, true);
+    assert.equal(bEmitted.length, 1);
+    assert.equal(bEmitted[0].lastMutation?.type, 'session.archived');
+    assert.equal(bEmitted[0].lastMutation?.cascadeId, 'cid-sync-1');
+
+    // Simulate a concurrent poll reading disk before state:session.org@1 arrives on Bridge A
+    const polledOnA = bridgeA.loadPersistedOrg();
+    assert.ok(polledOnA.archivedSessions['cid-sync-1']);
+
+    // Now deliver bus signal to Bridge A: onExternalOrgChanged MUST STILL fire!
+    const syncedA = bridgeA.syncFromExternalSignal(bEmitted[0]);
+    assert.equal(syncedA, true);
+    assert.equal(aExternal.length, 1);
+    assert.equal(aExternal[0].lastMutation?.type, 'session.archived');
+    assert.ok(aExternal[0].archivedSessionIds.includes('cid-sync-1'));
+
+    // 2. Bridge A unarchives -> Bridge B receives external unarchive signal
+    const unarchRes = bridgeA.archiveSession('cid-sync-1', { archived: false });
+    assert.equal(unarchRes.ok, true);
+    assert.equal(aEmitted[0].lastMutation?.type, 'session.unarchived');
+    assert.equal(bridgeB.syncFromExternalSignal(aEmitted[0]), true);
+    assert.equal(bExternal[0].lastMutation?.type, 'session.unarchived');
+    assert.equal(bExternal[0].archivedSessionIds.includes('cid-sync-1'), false);
+
+    // 3. Bridge A deletes session (host_deleted) -> Bridge B receives lastMutation=session.deleted
+    const delRes = bridgeA.deleteSessionOrgRecord('cid-sync-1', { mode: 'host_deleted' });
+    assert.equal(delRes.ok, true);
+    const delSummary = aEmitted[aEmitted.length - 1];
+    assert.equal(delSummary.lastMutation?.type, 'session.deleted');
+    assert.equal(delSummary.lastMutation?.cascadeId, 'cid-sync-1');
+    assert.equal(bridgeB.syncFromExternalSignal(delSummary), true);
+    assert.equal(bExternal[bExternal.length - 1].lastMutation?.type, 'session.deleted');
+    assert.equal(bExternal[bExternal.length - 1].lastMutation?.cascadeId, 'cid-sync-1');
+
+    // 4. Reload from disk via a fresh bridge -> no stale archived entry or duplicate
+    const reloaded = createSessionOrgBridge({ orgPath, pluginId: 'agy-daddy.remote' });
+    const reloadedOrg = reloaded.getOrg({ includeArchived: true });
+    assert.equal(Boolean(reloadedOrg.archivedSessions?.['cid-sync-1']), false);
+    assert.equal(reloadedOrg.archivedCount, 0);
+
+    bridgeA.dispose();
+    bridgeB.dispose();
+    reloaded.dispose();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

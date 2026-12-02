@@ -127,8 +127,15 @@ export type SessionListResponse = SessionsListResponse;
 export interface MarkSessionReadResponse {
   ok: boolean;
   cascadeId: string;
+  unread?: boolean;
   lastReadAt: string;
   lastReadStepCount: number;
+}
+
+export interface RenameSessionResponse {
+  ok: boolean;
+  cascadeId: string;
+  title: string;
 }
 
 export interface CreateSessionRequest {
@@ -401,7 +408,9 @@ export interface ArchiveSessionResponse {
   ok: boolean;
   cascadeId: string;
   archived: boolean;
-  unpinned: boolean;
+  unpinned?: boolean;
+  alreadyRemovedOnHost?: boolean;
+  nativeSynced?: boolean;
   revision?: number;
   archivedCount?: number;
 }
@@ -735,6 +744,7 @@ export interface SessionEvent<TPayload extends Record<string, unknown> = Record<
   seq: number;
   kind: SessionEventKind;
   status: SessionEventStatus;
+  requiresApproval?: boolean;
   rawType: string;
   title?: string;
   payload: TPayload;
@@ -1616,11 +1626,14 @@ export interface ContextPluginSettingsSummary {
   compactPolicy?: 'remind' | 'idle_prompt' | 'cliff_auto' | 'idle_and_cliff' | string;
 }
 
-export interface TopbarPanelSlot<T = Record<string, unknown>> {
+export interface TopbarPanelSlot<
+  T = Record<string, unknown>,
+  S = Record<string, unknown>,
+> {
   available: boolean;
   source?: 'service' | 'state' | string;
   data?: T;
-  settings?: ContextPluginSettingsSummary;
+  settings?: S;
 }
 
 export interface TopbarPanels {
@@ -1644,6 +1657,7 @@ export interface ComposerQuickPrompt {
 }
 
 export interface ComposerSettings {
+  dispatchMode?: DispatchMode;
   quickPromptsEnabled?: boolean;
   quickPromptBarVisible?: boolean;
   arrowUpRecallLastSent?: boolean;
@@ -1673,10 +1687,14 @@ export interface RemoteStatusResponse {
   url?: string;
   pairingUrl?: string;
   qrSvg?: string;
+  urls?: Record<string, string>;
+  qrSvgs?: Record<string, string>;
   primaryChannel?: string;
   permissionLevel?: string;
   allowRemoteWrite?: boolean;
   channels?: Record<string, boolean>;
+  pcWeb?: { running?: boolean; primaryChannel?: string };
+  pinEnabled?: boolean;
   deviceCount?: number;
 }
 
@@ -1717,6 +1735,21 @@ export interface SwitchTicketResponse {
 export interface WebAuthResponse {
   ok: boolean;
   channel?: string;
+  pinRequired?: boolean;
+}
+
+export interface PinStatusResponse {
+  ok: boolean;
+  pinRequired: boolean;
+  pinVerified: boolean;
+  lockedUntilMs?: number | null;
+}
+
+export interface VerifyPinResponse {
+  ok: boolean;
+  pinRequired: boolean;
+  pinVerified: boolean;
+  pinSessionToken?: string;
 }
 
 export interface WebAccessStatusResponse {
@@ -1740,6 +1773,7 @@ export interface WebAccessStatusResponse {
   allowRemoteWrite?: boolean;
   tunnelHostname?: string;
   cloudflareState?: CloudflareStateInfo | null;
+  pinEnabled?: boolean;
   enableNotifications?: boolean;
 }
 
@@ -2033,6 +2067,11 @@ export interface PetBusState {
     primarySessionId: string | null;
     primarySessionTitle: string;
     watchedRunningCount: number;
+  };
+  metrics?: {
+    modelName: string | null;
+    workingSessionCount: number;
+    totalTps: number;
   };
   attention: {
     pendingApprovals: PetAttentionItem[];

@@ -379,7 +379,28 @@ export const SessionEventCard = React.memo(function SessionEventCard({
   const isOptimistic = isUser && Boolean((event.payload as UserEventPayload | undefined)?.optimistic);
   const isAssistant = event.kind === 'thinking_and_text';
   const isError = event.kind === 'error' || event.status === 'error';
-  const isPending = event.status === 'pending' && !isOptimistic;
+  const payloadObj =
+    event.payload && typeof event.payload === 'object'
+      ? (event.payload as Record<string, unknown>)
+      : null;
+  const hasCompletedInteractions =
+    Array.isArray(payloadObj?.completedInteractions) &&
+    payloadObj.completedInteractions.length > 0;
+  const hasRequestedInteraction =
+    Boolean(payloadObj?.requestedInteraction) &&
+    typeof payloadObj?.requestedInteraction === 'object' &&
+    Object.keys(payloadObj.requestedInteraction as Record<string, unknown>).length > 0;
+  const isPending =
+    event.status === 'pending' &&
+    !isOptimistic &&
+    !hasCompletedInteractions &&
+    (typeof event.requiresApproval === 'boolean'
+      ? event.requiresApproval
+      : hasRequestedInteraction ||
+        (event.kind !== 'tool_generic' &&
+          event.kind !== 'thinking_and_text' &&
+          event.kind !== 'system' &&
+          event.kind !== 'checkpoint'));
 
   const handleCopyPlainText = async (content: string) => {
     if (!content) return;

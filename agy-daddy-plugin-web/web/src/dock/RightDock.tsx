@@ -47,6 +47,7 @@ export interface RightDockProps {
   models?: ModelItem[];
   activeModelId?: string | null;
   onInsertToComposer?: (text: string) => void;
+  sideChatPromptRequest?: { id: number; text: string } | null;
   onGitMutated?: () => void;
 }
 
@@ -156,6 +157,7 @@ export function RightDock({
   models = [],
   activeModelId = null,
   onInsertToComposer,
+  sideChatPromptRequest = null,
   onGitMutated,
 }: RightDockProps) {
   const { t } = useI18n();
@@ -714,6 +716,7 @@ export function RightDock({
             permissionLevel={permissionLevel}
             activeSelectionContext={activeSelectionContext}
             onInsertToComposer={onInsertToComposer}
+            externalPromptRequest={sideChatPromptRequest}
           />
         </div>
       </div>

@@ -1178,6 +1178,41 @@ test('E7: getRemoteStatus aggregates remote snapshot/state, generates qrSvg, and
     assert.match(status.qrSvg, /<\/svg>$/);
   }
 
+  // 1b. Multi-channel urls & pcWeb pass-through + secondary QR generation
+  {
+    const { host } = createMockHost({
+      onService(serviceName, method) {
+        if (serviceName === 'remote' && method === 'getSnapshot') {
+          return {
+            ok: true,
+            value: {
+              ok: true,
+              permissionLevel: 'L1',
+              writeEnabled: true,
+              primaryChannel: 'cloudflare',
+              primaryUrl: 'https://demo.trycloudflare.com/?t=1',
+              channels: { cloudflare: true, lan: true, loopback: true },
+              urls: {
+                cloudflare: 'https://demo.trycloudflare.com/?t=1',
+                lan: 'http://192.168.1.50:18765/?t=1',
+              },
+              pcWeb: { enabled: true, running: true },
+            },
+          };
+        }
+        return { ok: false, unavailable: true, value: null };
+      },
+    });
+    const proxy = createHostProxy({ host });
+    const status = await proxy.getRemoteStatus();
+    assert.equal(status.ok, true);
+    assert.equal(status.available, true);
+    assert.deepEqual(status.pcWeb, { enabled: true, running: true });
+    assert.equal(status.urls.lan, 'http://192.168.1.50:18765/?t=1');
+    assert.match(status.qrSvgs.cloudflare, /^<svg\b/);
+    assert.match(status.qrSvgs.lan, /^<svg\b/);
+  }
+
   // 2. Absent remote service and state -> soft-degrades
   {
     const { host } = createMockHost({

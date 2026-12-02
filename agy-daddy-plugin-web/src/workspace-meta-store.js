@@ -327,7 +327,9 @@ function cloneReadStateMap(map) {
     if (!cid || !isPlainObject(entry)) continue;
     out[cid] = {
       lastReadAt: entry.lastReadAt,
-      lastReadStepCount: entry.lastReadStepCount
+      lastReadStepCount: entry.lastReadStepCount,
+      ...(typeof entry.forceUnread === 'boolean' ? { forceUnread: entry.forceUnread } : {}),
+      ...(typeof entry.updatedAt === 'string' && entry.updatedAt ? { updatedAt: entry.updatedAt } : {})
     };
   }
   return out;
@@ -382,10 +384,15 @@ function normalizeReadEntry(entry) {
   const hasValidAt = Number.isFinite(parsedMs);
   const rawStep = entry.lastReadStepCount;
   const hasValidStep = rawStep !== undefined && rawStep !== null && Number.isFinite(Number(rawStep));
-  if (!hasValidAt && !hasValidStep) return null;
+  const hasForceUnread = typeof entry.forceUnread === 'boolean';
+  const parsedUpdatedMs = typeof entry.updatedAt === 'string' ? Date.parse(entry.updatedAt) : NaN;
+  const hasValidUpdated = Number.isFinite(parsedUpdatedMs);
+  if (!hasValidAt && !hasValidStep && !hasForceUnread) return null;
   return {
     lastReadAt: hasValidAt ? new Date(parsedMs).toISOString() : new Date(0).toISOString(),
-    lastReadStepCount: hasValidStep ? Math.max(0, Math.floor(Number(rawStep))) : 0
+    lastReadStepCount: hasValidStep ? Math.max(0, Math.floor(Number(rawStep))) : 0,
+    ...(hasForceUnread ? { forceUnread: entry.forceUnread } : {}),
+    ...(hasValidUpdated ? { updatedAt: new Date(parsedUpdatedMs).toISOString() } : {})
   };
 }
 
@@ -399,9 +406,26 @@ function mergeReadEntries(existing, incoming) {
     Number.isFinite(existing.lastReadStepCount) ? existing.lastReadStepCount : 0,
     Number.isFinite(incoming.lastReadStepCount) ? incoming.lastReadStepCount : 0
   );
+  const existingUpdMs = toTimestampMs(existing.updatedAt || existing.lastReadAt);
+  const incomingUpdMs = toTimestampMs(incoming.updatedAt || incoming.lastReadAt);
+  const incomingHasForce = typeof incoming.forceUnread === 'boolean';
+  const existingHasForce = typeof existing.forceUnread === 'boolean';
+  let forceUnread;
+  if (incomingHasForce && existingHasForce) {
+    forceUnread = incomingUpdMs >= existingUpdMs ? incoming.forceUnread : existing.forceUnread;
+  } else if (incomingHasForce) {
+    forceUnread = incomingUpdMs >= existingUpdMs ? incoming.forceUnread : false;
+  } else if (existingHasForce) {
+    forceUnread = incomingUpdMs > existingUpdMs ? false : existing.forceUnread;
+  }
+  const latestUpdatedAt = incomingUpdMs >= existingUpdMs
+    ? (incoming.updatedAt || existing.updatedAt || undefined)
+    : (existing.updatedAt || incoming.updatedAt || undefined);
   return {
     lastReadAt: new Date(maxMs).toISOString(),
-    lastReadStepCount: maxStep
+    lastReadStepCount: maxStep,
+    ...(typeof forceUnread === 'boolean' ? { forceUnread } : {}),
+    ...(latestUpdatedAt ? { updatedAt: latestUpdatedAt } : {})
   };
 }
 
@@ -865,6 +889,7 @@ function createWorkspaceMetaStore({
         !prev
         || merged.lastReadAt !== prev.lastReadAt
         || merged.lastReadStepCount !== prev.lastReadStepCount
+        || Boolean(merged.forceUnread) !== Boolean(prev.forceUnread)
       ) {
         state.sessionReadState[cleanCid] = merged;
         changedCount += 1;
@@ -2066,19 +2091,40 @@ function createWorkspaceMetaStore({
     return { ok: true, cascadeId: cleanCid, ...entry };
   }
 
-  function markSessionRead(cascadeId, { lastReadAt, lastReadStepCount } = {}) {
+  function markSessionRead(cascadeId, { lastReadAt, lastReadStepCount, unread } = {}) {
     const cleanCid = typeof cascadeId === 'string' ? cascadeId.trim() : '';
     if (!cleanCid) {
       return { ok: false, statusCode: 400, error: 'INVALID_CASCADE_ID' };
     }
     syncSharedReadStateFromDisk();
 
+    const nowIso = new Date().toISOString();
+    const existing = state.sessionReadState[cleanCid] || null;
+    if (unread === true) {
+      const nextEntry = {
+        lastReadAt: existing?.lastReadAt || new Date(0).toISOString(),
+        lastReadStepCount: existing?.lastReadStepCount || 0,
+        forceUnread: true,
+        updatedAt: nowIso
+      };
+      state.sessionReadState[cleanCid] = nextEntry;
+      persist();
+      writeSharedReadStateToDisk();
+      return {
+        ok: true,
+        cascadeId: cleanCid,
+        unread: true,
+        lastReadAt: nextEntry.lastReadAt,
+        lastReadStepCount: nextEntry.lastReadStepCount,
+        readState: { ...nextEntry }
+      };
+    }
+
     const parsedMs = typeof lastReadAt === 'string' ? Date.parse(lastReadAt) : NaN;
     const resolvedReadAt = Number.isFinite(parsedMs)
       ? new Date(parsedMs).toISOString()
-      : new Date().toISOString();
+      : nowIso;
 
-    const existing = state.sessionReadState[cleanCid] || null;
     const hasExplicitStep = lastReadStepCount !== undefined
       && lastReadStepCount !== null
       && Number.isFinite(Number(lastReadStepCount));
@@ -2092,8 +2138,12 @@ function createWorkspaceMetaStore({
 
     const merged = mergeReadEntries(existing, {
       lastReadAt: resolvedReadAt,
-      lastReadStepCount: resolvedStep
+      lastReadStepCount: resolvedStep,
+      forceUnread: false,
+      updatedAt: nowIso
     });
+    merged.forceUnread = false;
+    merged.updatedAt = nowIso;
     state.sessionReadState[cleanCid] = merged;
     persist();
     writeSharedReadStateToDisk();
@@ -2101,6 +2151,7 @@ function createWorkspaceMetaStore({
     return {
       ok: true,
       cascadeId: cleanCid,
+      unread: false,
       lastReadAt: merged.lastReadAt,
       lastReadStepCount: merged.lastReadStepCount,
       readState: { ...merged }
@@ -2328,21 +2379,27 @@ function createWorkspaceMetaStore({
       );
       const readEntry = cid ? state.sessionReadState[cid] : null;
       let unread = false;
-      if (!isRunning && stepCount > 0 && !isInternalSession) {
-        if (readEntry) {
-          const readMs = toTimestampMs(readEntry.lastReadAt);
-          unread = (effectiveCompletedMs > readMs + 500) || (stepCount > (readEntry.lastReadStepCount || 0));
-        } else {
-          unread = effectiveCompletedMs > initMs + 500;
+      if (!isRunning && !isInternalSession) {
+        if (readEntry?.forceUnread) {
+          unread = true;
+        } else if (stepCount > 0) {
+          if (readEntry) {
+            const readMs = toTimestampMs(readEntry.lastReadAt);
+            unread = (effectiveCompletedMs > readMs + 500) || (stepCount > (readEntry.lastReadStepCount || 0));
+          } else {
+            unread = effectiveCompletedMs > initMs + 500;
+          }
         }
       }
 
-      const pinned = Boolean(cid && pinnedSet.has(cid));
+      const pinned = Boolean(cid && (pinnedSet.has(cid) || session.nativePinned));
       const pinnedAt = pinned
         ? (activeOrg.pinTimestamps?.sessions?.[cid] || activeOrg.updatedAt || null)
         : null;
       const archiveEntry = cid ? archivedMap[cid] : null;
-      const archived = Boolean(archiveEntry);
+      const archived = session.fromConversationService === true
+        ? Boolean(session.nativeArchived)
+        : Boolean(archiveEntry || session.nativeArchived);
       const sessionForAssignment = workspaceUri && !session.workspaceUri
         ? { ...session, workspaceUri }
         : session;
@@ -2391,7 +2448,7 @@ function createWorkspaceMetaStore({
         pinned,
         pinnedAt,
         archived,
-        ...(archived ? { archivedAt: archiveEntry.archivedAt } : {}),
+        ...(archived ? { archivedAt: archiveEntry?.archivedAt || session.lastModifiedTime || session.createdTime || null } : {}),
         projectId: resolved.projectId,
         projectName: resolved.projectName,
         groupId: (cid && activeOrg.sessionGroupMap?.[cid])
@@ -2537,10 +2594,14 @@ function createWorkspaceMetaStore({
       return toTimestampMs(b?.lastModifiedTime) - toTimestampMs(a?.lastModifiedTime);
     });
 
+    const archivedVisibleCount = enrichedAll.filter(
+      (item) => item && item.archived && (includeInternal || !item.isInternalSession)
+    ).length;
+
     return {
       sessions: visible,
       hiddenInternalCount,
-      archivedCount: Object.keys(archivedMap).length
+      archivedCount: Math.max(Object.keys(archivedMap).length, archivedVisibleCount)
     };
   }
 

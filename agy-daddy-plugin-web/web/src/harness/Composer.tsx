@@ -459,7 +459,6 @@ export function Composer({
   sessionKey,
   lastSentMessage = null,
   dispatchMode = 'steer',
-  onDispatchModeChange,
 }: ComposerProps) {
   const { locale, t } = useI18n();
   const shouldPersistDrafts = sessionKey !== undefined;
@@ -1426,41 +1425,6 @@ export function Composer({
           </div>
 
           <div className={styles.actions}>
-            {onDispatchModeChange && (
-              <div
-                className={styles.dispatchSwitch}
-                role="group"
-                aria-label={t('composer.dispatchModeLabel')}
-                data-testid="composer-dispatch-mode"
-              >
-                <button
-                  type="button"
-                  className={`${styles.dispatchBtn} ${
-                    dispatchMode === 'queue' ? styles.dispatchBtnActive : ''
-                  }`}
-                  onClick={() => onDispatchModeChange('queue')}
-                  disabled={disabled}
-                  aria-pressed={dispatchMode === 'queue'}
-                  title={t('composer.dispatchQueueHint')}
-                  data-testid="composer-dispatch-queue"
-                >
-                  {t('composer.dispatchQueue')}
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.dispatchBtn} ${
-                    dispatchMode === 'steer' ? styles.dispatchBtnActive : ''
-                  }`}
-                  onClick={() => onDispatchModeChange('steer')}
-                  disabled={disabled}
-                  aria-pressed={dispatchMode === 'steer'}
-                  title={t('composer.dispatchSteerHint')}
-                  data-testid="composer-dispatch-steer"
-                >
-                  {t('composer.dispatchSteer')}
-                </button>
-              </div>
-            )}
             {isRunning && (
               <button
                 type="button"

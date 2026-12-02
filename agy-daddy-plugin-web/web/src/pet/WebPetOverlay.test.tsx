@@ -290,4 +290,52 @@ describe('WebPetOverlay', () => {
       cascadeId: 'sess-2',
     });
   });
+
+  it('displays model name, active session count, and aggregated tokens/s under pet canvas and updates live', () => {
+    const longModel = 'Claude Opus 5.5 Ultra Reasoning Preview Edition (High Context)';
+    const { rerender } = render(
+      <I18nProvider defaultLocale="zh-CN">
+        <WebPetOverlay
+          petData={buildPetData({
+            metrics: {
+              modelName: longModel,
+              workingSessionCount: 3,
+              totalTps: 86.4,
+            },
+          })}
+          onSelectSession={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onRefreshPet={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+
+    const modelEl = screen.getByTestId('web-pet-model-name');
+    expect(modelEl).toHaveTextContent(longModel);
+    expect(modelEl).toHaveAttribute('title', longModel);
+    expect(screen.getByTestId('web-pet-working-sessions')).toHaveTextContent('工作中 3');
+    expect(screen.getByTestId('web-pet-total-tps')).toHaveTextContent('86.4 tok/s');
+
+    // Transition to idle and unavailable model -> shows placeholder and zeroes
+    rerender(
+      <I18nProvider defaultLocale="zh-CN">
+        <WebPetOverlay
+          petData={buildPetData({
+            metrics: {
+              modelName: null,
+              workingSessionCount: 0,
+              totalTps: 12,
+            },
+          })}
+          onSelectSession={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onRefreshPet={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByTestId('web-pet-model-name')).toHaveTextContent('未知模型');
+    expect(screen.getByTestId('web-pet-working-sessions')).toHaveTextContent('工作中 0');
+    expect(screen.getByTestId('web-pet-total-tps')).toHaveTextContent('0 tok/s');
+  });
 });

@@ -112,18 +112,50 @@ const STEP_STATUS_MAP = Object.freeze({
   CORTEX_STEP_STATUS_DONE: 'done',
   CORTEX_STEP_STATUS_GENERATING: 'generating',
   CORTEX_STEP_STATUS_RUNNING: 'running',
+  CORTEX_STEP_STATUS_WAITING: 'pending',
   CORTEX_STEP_STATUS_PENDING: 'pending',
   CORTEX_STEP_STATUS_ERROR: 'error',
+  CORTEX_STEP_STATUS_FAILED: 'error',
   CORTEX_STEP_STATUS_CANCELED: 'canceled',
   CORTEX_STEP_STATUS_CANCELLED: 'canceled',
+  CORTEX_STEP_STATUS_SKIPPED: 'canceled',
+  CORTEX_STEP_STATUS_CLEARED: 'canceled',
+  CORTEX_STEP_STATUS_UNSPECIFIED: 'canceled',
   done: 'done',
   generating: 'generating',
   running: 'running',
+  waiting: 'pending',
   pending: 'pending',
   error: 'error',
+  failed: 'error',
   canceled: 'canceled',
-  cancelled: 'canceled'
+  cancelled: 'canceled',
+  skipped: 'canceled',
+  cleared: 'canceled'
 });
+
+function hasActiveRequestedInteraction(step) {
+  if (!isPlainObject(step)) return false;
+  if (Array.isArray(step.completedInteractions) && step.completedInteractions.length > 0) {
+    return false;
+  }
+  const req = isPlainObject(step.requestedInteraction?.interaction)
+    ? step.requestedInteraction.interaction
+    : (isPlainObject(step.requestedInteraction) ? step.requestedInteraction : null);
+  return Boolean(req && Object.keys(req).length > 0);
+}
+
+function computeStepRequiresApproval(step, status, kind) {
+  if (status !== 'pending' || kind === 'user') return false;
+  if (Array.isArray(step?.completedInteractions) && step.completedInteractions.length > 0) {
+    return false;
+  }
+  if (hasActiveRequestedInteraction(step)) return true;
+  if (kind === 'ask_question' && Array.isArray(step?.askQuestion?.questions) && step.askQuestion.questions.length > 0) {
+    return true;
+  }
+  return false;
+}
 
 function isPlainObject(val) {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
@@ -561,15 +593,32 @@ function normalizeStepToSessionEvent(step, seq) {
   const status = normalizeStepStatus(safeStep.status);
   const mapper = STEP_TYPE_MAPPERS[rawType];
 
+  const attachInteractionMeta = (targetPayload) => {
+    if (!isPlainObject(targetPayload)) return targetPayload;
+    const out = { ...targetPayload };
+    if (isPlainObject(safeStep.requestedInteraction) && out.requestedInteraction === undefined) {
+      out.requestedInteraction = safeStep.requestedInteraction;
+    }
+    if (Array.isArray(safeStep.completedInteractions) && out.completedInteractions === undefined) {
+      out.completedInteractions = safeStep.completedInteractions;
+    }
+    if (isPlainObject(safeStep.sourceTrajectoryStepInfo) && out.sourceTrajectoryStepInfo === undefined) {
+      out.sourceTrajectoryStepInfo = safeStep.sourceTrajectoryStepInfo;
+    }
+    return out;
+  };
+
   if (mapper) {
     const rawPayload = isPlainObject(safeStep[mapper.field]) ? safeStep[mapper.field] : {};
-    const mappedPayload = mapper.map(rawPayload, safeStep);
+    const mappedPayload = attachInteractionMeta(mapper.map(rawPayload, safeStep));
+    const requiresApproval = computeStepRequiresApproval(safeStep, status, mapper.kind);
     if (mapper.kind === 'tool_generic') {
       const enriched = enrichToolGenericPayload(mappedPayload, rawType, safeStep.title);
       return {
         seq: resolvedSeq,
         kind: mapper.kind,
         status,
+        requiresApproval,
         rawType,
         ...(enriched.title ? { title: enriched.title } : {}),
         payload: enriched.payload
@@ -580,18 +629,20 @@ function normalizeStepToSessionEvent(step, seq) {
       seq: resolvedSeq,
       kind: mapper.kind,
       status,
+      requiresApproval,
       rawType,
       ...(title ? { title } : {}),
       payload: mappedPayload
     };
   }
 
-  const unknownPayload = buildUnknownStepPayload(safeStep);
+  const unknownPayload = attachInteractionMeta(buildUnknownStepPayload(safeStep));
   const enriched = enrichToolGenericPayload(unknownPayload, rawType, safeStep.title);
   return {
     seq: resolvedSeq,
     kind: 'tool_generic',
     status,
+    requiresApproval: computeStepRequiresApproval(safeStep, status, 'tool_generic'),
     rawType,
     ...(enriched.title ? { title: enriched.title } : {}),
     payload: enriched.payload
@@ -1597,8 +1648,9 @@ function createHarnessAdapter({
   const detailCache = new Map(); // cascadeId -> { fetchedAt, detail, rawSteps }
   const trajectoryIdByCascade = new Map(); // cascadeId -> trajectoryId
   const inflightDetails = new Map(); // cascadeId -> Promise
-  let inflightSessionsPromise = null;
-  let sessionsListCache = null; // { fetchedAt, sessions }
+  let inflightSessionsPromises = { active: null, archived: null };
+  let sessionsListCache = { active: null, archived: null }; // mode -> { fetchedAt, sessions }
+  let conversationServiceSupported = null;
   const modelCatalogCache = {
     variantMap: new Map(),
     idToFamily: new Map(),
@@ -1641,7 +1693,108 @@ function createHarnessAdapter({
   }
 
   function invalidateSessionsCache() {
-    sessionsListCache = null;
+    sessionsListCache.active = null;
+    sessionsListCache.archived = null;
+  }
+
+  function isConversationServiceUnsupportedError(msg = '') {
+    return /unknown service|unknown method|unimplemented|not found.*method|404.*product\.v1\.ConversationService|method.*not allowed|rpc_method_blocked/i.test(String(msg || ''));
+  }
+
+  function isConversationNotFoundError(msg = '') {
+    return /conversation not found|trajectory not found|cascade not found|not_found|no such conversation|does not exist/i.test(String(msg || ''));
+  }
+
+  async function callConversationServiceDetailed(method, payload = {}, opts = {}) {
+    if (conversationServiceSupported === false) {
+      return { ok: false, data: null, unsupported: true, notFound: false, errorMessage: 'CONVERSATION_SERVICE_UNSUPPORTED' };
+    }
+    try {
+      const res = await rpc.call(`product.v1.ConversationService/${method}`, payload, opts);
+      if (res && typeof res === 'object') {
+        conversationServiceSupported = true;
+        return { ok: true, data: res, unsupported: false, notFound: false, errorMessage: '' };
+      }
+      return { ok: false, data: null, unsupported: false, notFound: false, errorMessage: 'INVALID_RPC_RESPONSE' };
+    } catch (err) {
+      const msg = String(err?.message || '');
+      const notFound = isConversationNotFoundError(msg);
+      const unsupported = isConversationServiceUnsupportedError(msg);
+      if (unsupported) {
+        conversationServiceSupported = false;
+      } else if (notFound) {
+        conversationServiceSupported = true;
+      }
+      return { ok: false, data: null, unsupported, notFound, errorMessage: msg };
+    }
+  }
+
+  async function listNativeConversations({ includeArchived = false } = {}) {
+    if (conversationServiceSupported === false) return null;
+    const all = [];
+    const seen = new Set();
+    let pageToken = '';
+    for (let page = 0; page < 5; page += 1) {
+      const res = await callConversationServiceDetailed('ListConversations', {
+        pageSize: 100,
+        includeArchived: Boolean(includeArchived),
+        ...(pageToken ? { pageToken } : {})
+      }, { timeoutMs: 8000 });
+      if (!res.ok || !Array.isArray(res.data?.conversations)) {
+        return page === 0 ? null : all;
+      }
+      for (const conv of res.data.conversations) {
+        const id = String(conv?.id || '').trim();
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        all.push(conv);
+      }
+      if (!res.data.nextPageToken || res.data.conversations.length === 0) break;
+      pageToken = String(res.data.nextPageToken);
+    }
+    return all;
+  }
+
+  function mergeNativeConversationWithTrajectory(conv, traj) {
+    const cid = String(conv?.id || traj?.cascadeId || '').trim();
+    const runState = String(conv?.state?.runState || '').trim();
+    const nativeRunning = runState === 'RUN_STATE_RUNNING' || runState === 'RUN_STATE_CANCELLING';
+    const status = nativeRunning
+      ? 'CASCADE_RUN_STATUS_RUNNING'
+      : (traj?.status || 'CASCADE_RUN_STATUS_IDLE');
+    const annTitle = typeof conv?.annotations?.title === 'string' ? conv.annotations.title.trim() : '';
+    const stateSummary = typeof conv?.state?.summary === 'string' ? conv.state.summary.trim() : '';
+    const resolvedTitle = annTitle || traj?.title || stateSummary || '';
+    const resolvedSummary = stateSummary || traj?.summary || resolvedTitle;
+    const createdTime = conv?.metadata?.createTime || traj?.createdTime || null;
+    const lastModifiedTime = traj?.lastModifiedTime || conv?.state?.updateTime || createdTime || null;
+    const rootConversationId = (typeof conv?.metadata?.rootConversationId === 'string' && conv.metadata.rootConversationId.trim())
+      ? conv.metadata.rootConversationId.trim()
+      : (traj?.rootConversationId || null);
+    const parentConversationId = (typeof conv?.metadata?.parentConversationId === 'string' && conv.metadata.parentConversationId.trim())
+      ? conv.metadata.parentConversationId.trim()
+      : (traj?.parentConversationId || (rootConversationId && rootConversationId !== cid ? rootConversationId : null));
+    return {
+      ...(traj || {}),
+      cascadeId: cid,
+      title: resolvedTitle,
+      hasTitle: Boolean(resolvedTitle),
+      titleSource: annTitle ? 'title' : (traj?.titleSource || (resolvedTitle ? 'title' : 'none')),
+      summary: resolvedSummary,
+      status,
+      notFullyIdle: Boolean(traj?.notFullyIdle || nativeRunning),
+      stepCount: Number.isFinite(Number(traj?.stepCount)) ? Number(traj.stepCount) : 0,
+      createdTime,
+      lastModifiedTime,
+      ...(traj?.lastCompletedTime ? { lastCompletedTime: traj.lastCompletedTime } : {}),
+      ...(traj?.workspaceUri ? { workspaceUri: traj.workspaceUri } : {}),
+      ...(Array.isArray(traj?.workspaces) ? { workspaces: traj.workspaces } : {}),
+      ...(parentConversationId ? { parentConversationId } : {}),
+      ...(rootConversationId ? { rootConversationId } : {}),
+      nativePinned: Boolean(conv?.annotations?.pinned),
+      nativeArchived: Boolean(conv?.annotations?.archived),
+      fromConversationService: true
+    };
   }
 
   function hasApprovalStepData(step) {
@@ -1866,35 +2019,73 @@ function createHarnessAdapter({
   }
 
   return {
-    async listSessions({ limit = 50 } = {}) {
+    invalidateSessionsCache,
+
+    async listSessions({ limit = 50, includeArchived = false } = {}) {
       const useCache = !isTestModeEnv();
+      const cacheKey = includeArchived ? 'archived' : 'active';
       const nowMs = Date.now();
       let sessions = null;
-      if (useCache && sessionsListCache && (nowMs - sessionsListCache.fetchedAt) < DEFAULT_SESSIONS_CACHE_TTL_MS) {
-        sessions = sessionsListCache.sessions;
+      const cachedBucket = sessionsListCache[cacheKey];
+      if (useCache && cachedBucket && (nowMs - cachedBucket.fetchedAt) < DEFAULT_SESSIONS_CACHE_TTL_MS) {
+        sessions = cachedBucket.sessions;
       } else {
-        if (!inflightSessionsPromise) {
-          inflightSessionsPromise = Promise.resolve()
+        if (!inflightSessionsPromises[cacheKey]) {
+          inflightSessionsPromises[cacheKey] = Promise.resolve()
             .then(async () => {
-              const resp = await rpc.call('GetAllCascadeTrajectories', {});
+              const [trajOutcome, nativeConvs] = await Promise.all([
+                rpc.call('GetAllCascadeTrajectories', {}).then(
+                  (value) => ({ ok: true, value }),
+                  (err) => ({ ok: false, err })
+                ),
+                listNativeConversations({ includeArchived: Boolean(includeArchived) }).catch(() => null)
+              ]);
+              if (!trajOutcome.ok && !Array.isArray(nativeConvs)) {
+                throw trajOutcome.err;
+              }
+              const resp = trajOutcome.ok ? trajOutcome.value : null;
               const summaries = isPlainObject(resp?.trajectorySummaries) ? resp.trajectorySummaries : {};
-              const normalized = Object.entries(summaries)
-                .map(([cascadeId, item]) => normalizeSessionSummary(cascadeId, item))
-                .sort((a, b) => {
-                  const tb = Date.parse(b.lastModifiedTime || '') || 0;
-                  const ta = Date.parse(a.lastModifiedTime || '') || 0;
-                  return tb - ta;
-                });
+              const trajSessions = Object.entries(summaries)
+                .map(([cascadeId, item]) => normalizeSessionSummary(cascadeId, item));
+
+              let normalized;
+              if (Array.isArray(nativeConvs)) {
+                const trajById = new Map(trajSessions.map((t) => [t.cascadeId, t]));
+                const seenIds = new Set();
+                normalized = [];
+                for (const conv of nativeConvs) {
+                  const cid = String(conv?.id || '').trim();
+                  if (!cid || seenIds.has(cid)) continue;
+                  seenIds.add(cid);
+                  normalized.push(mergeNativeConversationWithTrajectory(conv, trajById.get(cid) || null));
+                }
+                for (const cid of createdCascadeIds) {
+                  if (seenIds.has(cid)) continue;
+                  const traj = trajById.get(cid);
+                  if (traj) {
+                    seenIds.add(cid);
+                    normalized.push(traj);
+                  }
+                }
+              } else {
+                normalized = trajSessions;
+              }
+
+              normalized.sort((a, b) => {
+                const tb = Date.parse(b.lastModifiedTime || '') || 0;
+                const ta = Date.parse(a.lastModifiedTime || '') || 0;
+                return tb - ta;
+              });
               if (useCache) {
-                sessionsListCache = { fetchedAt: Date.now(), sessions: normalized };
+                sessionsListCache[cacheKey] = { fetchedAt: Date.now(), sessions: normalized };
               }
               return normalized;
             })
             .finally(() => {
-              inflightSessionsPromise = null;
+              inflightSessionsPromises[cacheKey] = null;
             });
         }
-        sessions = await inflightSessionsPromise;
+        sessions = await inflightSessionsPromises[cacheKey];
       }
 
       const parsedLimit = Number(limit);
@@ -2299,22 +2490,130 @@ function createHarnessAdapter({
 
     async archiveSession(cascadeId, archived) {
       const id = assertCascadeId(cascadeId);
+      const wantArchived = Boolean(archived);
       invalidateSessionsCache();
-      await rpc.call('product.v1.ConversationService/UpdateConversation', {
+      const convRes = await callConversationServiceDetailed('UpdateConversation', {
         conversationId: id,
-        annotations: { archived: Boolean(archived) }
+        annotations: { archived: wantArchived }
       });
-      return { ok: true, cascadeId: id, archived: Boolean(archived) };
+      if (convRes.ok) {
+        return { ok: true, cascadeId: id, archived: wantArchived, nativeSynced: true };
+      }
+      if (convRes.notFound) {
+        sessionCursors.delete(id);
+        createdCascadeIds.delete(id);
+        invalidateDetailCache(id);
+        return {
+          ok: true,
+          cascadeId: id,
+          archived: wantArchived,
+          alreadyRemovedOnHost: true,
+          nativeSynced: true
+        };
+      }
+      if (convRes.unsupported) {
+        try {
+          await rpc.call('UpdateConversationAnnotations', {
+            cascadeId: id,
+            annotations: { archived: wantArchived }
+          });
+          return { ok: true, cascadeId: id, archived: wantArchived, nativeSynced: true };
+        } catch (fallbackErr) {
+          const fallbackMsg = String(fallbackErr?.message || '');
+          if (isConversationNotFoundError(fallbackMsg)) {
+            sessionCursors.delete(id);
+            createdCascadeIds.delete(id);
+            invalidateDetailCache(id);
+            return {
+              ok: true,
+              cascadeId: id,
+              archived: wantArchived,
+              alreadyRemovedOnHost: true,
+              nativeSynced: true
+            };
+          }
+          return { ok: true, cascadeId: id, archived: wantArchived, nativeSynced: false, unsupported: true };
+        }
+      }
+      throw createAdapterError(convRes.errorMessage || 'HOST_ARCHIVE_SYNC_FAILED', 503, 'HOST_ARCHIVE_SYNC_FAILED');
+    },
+
+    async renameSession(cascadeId, title) {
+      const id = assertCascadeId(cascadeId);
+      const cleanTitle = typeof title === 'string' ? title.trim() : '';
+      if (!cleanTitle || cleanTitle.length > 200) {
+        throw createAdapterError('Invalid session title', 400, 'INVALID_SESSION_TITLE');
+      }
+      let updated = false;
+      const convRes = await callConversationServiceDetailed('UpdateConversation', {
+        conversationId: id,
+        annotations: { title: cleanTitle }
+      });
+      if (convRes.ok) {
+        updated = true;
+      } else if (convRes.notFound) {
+        throw createAdapterError('Session not found', 404, 'SESSION_NOT_FOUND');
+      } else {
+        try {
+          await rpc.call('UpdateConversationAnnotations', {
+            cascadeId: id,
+            annotations: { title: cleanTitle }
+          });
+          updated = true;
+        } catch (fallbackErr) {
+          if (isConversationNotFoundError(fallbackErr?.message)) {
+            throw createAdapterError('Session not found', 404, 'SESSION_NOT_FOUND');
+          }
+        }
+      }
+      if (!updated) {
+        throw createAdapterError('Rename session unavailable on host', 503, 'RENAME_SESSION_UNAVAILABLE');
+      }
+      invalidateSessionsCache();
+      invalidateDetailCache(id);
+      return { ok: true, cascadeId: id, title: cleanTitle };
     },
 
     async deleteSession(cascadeId) {
       const id = assertCascadeId(cascadeId);
-      await rpc.call('DeleteCascadeTrajectory', { cascadeId: id });
+      let deletedOnHost = false;
+      let alreadyDeletedOnHost = false;
+      let lastErr = null;
+      const convDel = await callConversationServiceDetailed('DeleteConversation', { conversationId: id });
+      if (convDel.ok) {
+        deletedOnHost = true;
+      } else if (convDel.notFound) {
+        deletedOnHost = true;
+        alreadyDeletedOnHost = true;
+      } else {
+        if (convDel.errorMessage) {
+          lastErr = new Error(convDel.errorMessage);
+        }
+        try {
+          await rpc.call('DeleteCascadeTrajectory', { cascadeId: id });
+          deletedOnHost = true;
+        } catch (err) {
+          if (isConversationNotFoundError(err?.message)) {
+            deletedOnHost = true;
+            alreadyDeletedOnHost = true;
+          } else {
+            lastErr = err;
+          }
+        }
+      }
+      if (!deletedOnHost) {
+        throw lastErr || createAdapterError('Host session delete unavailable', 503, 'HOST_DELETE_UNAVAILABLE');
+      }
       sessionCursors.delete(id);
       createdCascadeIds.delete(id);
       invalidateDetailCache(id);
       invalidateSessionsCache();
-      return { ok: true, cascadeId: id, hostCleaned: true };
+      return {
+        ok: true,
+        cascadeId: id,
+        hostCleaned: true,
+        ...(alreadyDeletedOnHost ? { alreadyDeletedOnHost: true } : {})
+      };
     },
 
     async approveStep(cascadeId, stepIdx, decision = 'allow', payload = {}) {
@@ -2341,20 +2640,55 @@ function createHarnessAdapter({
         ? step.sourceTrajectoryStepInfo.stepIndex
         : (Number.isInteger(step?.stepIndex) ? step.stepIndex : idx);
 
+      if (isPlainObject(step)) {
+        const fetchedStatus = normalizeStepStatus(step.status);
+        const alreadyNonPending = fetchedStatus !== 'pending';
+        const alreadyAnswered = Array.isArray(step.completedInteractions) && step.completedInteractions.length > 0;
+        const missingInteraction = !hasActiveRequestedInteraction(step) && !isPlainObject(payload?.requestedInteraction);
+        if (alreadyNonPending || alreadyAnswered || missingInteraction) {
+          return {
+            ok: true,
+            supported: true,
+            alreadyResolved: true,
+            cascadeId: id,
+            stepIndex: resolvedStepIndex,
+            trajectoryId,
+            decision: allow ? 'allow' : 'deny'
+          };
+        }
+      }
+
       const { interactionType, body } = buildApprovalInteractionPayload({
         step,
         allow,
         payload
       });
 
-      await rpc.call('HandleCascadeUserInteraction', {
-        cascadeId: id,
-        interaction: {
-          trajectoryId,
-          stepIndex: resolvedStepIndex,
-          [interactionType]: body
+      try {
+        await rpc.call('HandleCascadeUserInteraction', {
+          cascadeId: id,
+          interaction: {
+            trajectoryId,
+            stepIndex: resolvedStepIndex,
+            [interactionType]: body
+          }
+        });
+      } catch (rpcErr) {
+        const msg = String(rpcErr?.message || '');
+        if (/no pending|already|not waiting|failed_precondition|invalid.*step|not awaiting/i.test(msg)) {
+          return {
+            ok: true,
+            supported: true,
+            alreadyResolved: true,
+            cascadeId: id,
+            stepIndex: resolvedStepIndex,
+            trajectoryId,
+            interactionType,
+            decision: allow ? 'allow' : 'deny'
+          };
         }
-      });
+        throw rpcErr;
+      }
 
       return {
         ok: true,

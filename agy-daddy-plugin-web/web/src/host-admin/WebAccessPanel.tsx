@@ -120,6 +120,12 @@ export function WebAccessPanel({ refreshToken = 0, className }: WebAccessPanelPr
                   : t('webAccess.loopbackOnlyHint')}
               </span>
             </span>
+            <span className={styles.summaryItem} data-testid="web-access-pin-status">
+              {t('webAccess.pinVerification')}:{' '}
+              <strong>
+                {status.pinEnabled ? t('webAccess.pinEnabled') : t('webAccess.pinDisabled')}
+              </strong>
+            </span>
           </div>
 
           {primaryEntryUrl && primaryChannelKey && CHANNEL_LABEL_KEY[primaryChannelKey] && (

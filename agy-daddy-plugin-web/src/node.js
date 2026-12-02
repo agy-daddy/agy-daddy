@@ -180,6 +180,7 @@ function buildPublicStatus(runtime) {
     allowRemoteWrite: access?.allowRemoteWrite || false,
     tunnelHostname: access?.tunnelHostname || '',
     cloudflareState: access?.cloudflareState || null,
+    pinEnabled: Boolean(access?.pinEnabled),
     enableNotifications,
     rpcConnected: Boolean(runtime.lastHubOrigin),
     hubOrigin: runtime.lastHubOrigin || null,
@@ -225,6 +226,7 @@ async function activate(host) {
       }
     },
     onExternalOrgChanged: (_org, summary) => {
+      runtime?.harnessAdapter?.invalidateSessionsCache?.();
       if (runtime && activeRuntime === runtime && runtime.webServer) {
         runtime.webServer.broadcast('state.patch', {
           key: 'state:session.org@1',
@@ -373,6 +375,7 @@ async function activate(host) {
     proxySecret: '',
     authEpoch: 1,
     tokenSource: 'local',
+    pinConfig: { enabled: false, pinSalt: '', pinHash: '', pinEpoch: 0 },
     legacyTunnelHostname: normalizeTunnelHostname(webConfig.legacyTunnelHostname || runtimeAccess.tunnelHostname),
     effectiveTunnelHostname: normalizeTunnelHostname(runtimeAccess.tunnelHostname || webConfig.legacyTunnelHostname),
     effectiveMountPath: '',
@@ -588,6 +591,15 @@ async function activate(host) {
         : runtime.localConfirmSecret;
       const nextProxySecret = typeof bundle.proxySecret === 'string' ? bundle.proxySecret : '';
       const nextEpoch = Number.isInteger(bundle.authEpoch) ? bundle.authEpoch : runtime.authEpoch;
+      const rawPin = bundle.pinConfig && typeof bundle.pinConfig === 'object' ? bundle.pinConfig : null;
+      const nextPinConfig = rawPin
+        ? {
+            enabled: Boolean(rawPin.enabled && rawPin.pinHash && rawPin.pinSalt),
+            pinSalt: typeof rawPin.pinSalt === 'string' ? rawPin.pinSalt : '',
+            pinHash: typeof rawPin.pinHash === 'string' ? rawPin.pinHash : '',
+            pinEpoch: Number.isFinite(Number(rawPin.pinEpoch)) ? Number(rawPin.pinEpoch) : 0
+          }
+        : { enabled: false, pinSalt: '', pinHash: '', pinEpoch: 0 };
       const shouldRotateRemote = runtime.tokenSource === 'remote' && (
         runtime.pairingToken !== nextToken ||
         runtime.authEpoch !== nextEpoch
@@ -599,6 +611,7 @@ async function activate(host) {
       runtime.proxySecret = nextProxySecret;
       runtime.authEpoch = nextEpoch;
       runtime.tokenSource = 'remote';
+      runtime.pinConfig = nextPinConfig;
 
       if (runtime.webServer) {
         runtime.webServer.setAuthMaterial({
@@ -607,21 +620,24 @@ async function activate(host) {
           proxySecret: nextProxySecret,
           authEpoch: nextEpoch,
           tokenSource: 'remote',
+          pinConfig: nextPinConfig,
           rotateRemoteSession: shouldRotateRemote
         });
         runtime.webServer.tunnelHostname = computed.tunnelHostname;
         runtime.webServer.cloudflareMountPath = computed.mountPath;
         runtime.webServer.cloudflareState = computed.state;
       }
-      if (tokenChanged) {
+      if (tokenChanged || shouldRotateRemote) {
         persistWebConfigToken(nextToken);
       }
-    } else {
+    } else if (remoteDeactivated || runtime.tokenSource !== 'remote') {
       const wasRemote = runtime.tokenSource === 'remote';
+      const emptyPinConfig = { enabled: false, pinSalt: '', pinHash: '', pinEpoch: 0 };
       runtime.pairingToken = runtime.localToken;
       runtime.confirmSecret = runtime.localConfirmSecret;
       runtime.proxySecret = '';
       runtime.tokenSource = 'local';
+      runtime.pinConfig = emptyPinConfig;
 
       if (runtime.webServer) {
         runtime.webServer.setAuthMaterial({
@@ -629,7 +645,8 @@ async function activate(host) {
           confirmSecret: runtime.localConfirmSecret,
           proxySecret: '',
           tokenSource: 'local',
-          rotateRemoteSession: wasRemote
+          pinConfig: emptyPinConfig,
+          rotateRemoteSession: wasRemote && remoteDeactivated
         });
         runtime.webServer.tunnelHostname = computed.tunnelHostname;
         runtime.webServer.cloudflareMountPath = computed.mountPath;
@@ -638,6 +655,12 @@ async function activate(host) {
       if (wasRemote) {
         persistWebConfigToken(runtime.localToken);
       }
+    } else if (runtime.webServer) {
+      // Transient remote service IPC miss while previously synced to remote:
+      // preserve existing pairingToken/remoteSessionSecret/pinConfig to avoid spurious 401 session lockouts.
+      runtime.webServer.tunnelHostname = computed.tunnelHostname;
+      runtime.webServer.cloudflareMountPath = computed.mountPath;
+      runtime.webServer.cloudflareState = computed.state;
     }
 
     if (runtime.webServer?.server) {
@@ -849,6 +872,8 @@ async function activate(host) {
     proxySecret: runtime.proxySecret,
     authEpoch: runtime.authEpoch,
     tokenSource: runtime.tokenSource,
+    pinConfig: runtime.pinConfig,
+    getPinConfig: () => runtime.pinConfig,
     pluginVersion: PLUGIN_VERSION,
     staticDir,
     harnessAdapter,
@@ -865,6 +890,16 @@ async function activate(host) {
     onReadStateChanged: () => {
       if (typeof host?.state?.set === 'function') {
         host.state.set('state:session.readState@1', workspaceMetaStore.getReadStateSnapshot());
+      }
+    },
+    onSessionRenamed: ({ cascadeId, title } = {}) => {
+      if (typeof host?.events?.emit === 'function') {
+        host.events.emit('session:renamed@1', {
+          cascadeId,
+          title,
+          publisher: 'agy-daddy.web',
+          updatedAt: new Date().toISOString()
+        });
       }
     },
     hostProxy: runtime.hostProxy,
@@ -903,7 +938,15 @@ async function activate(host) {
           }
           if (ev.topicOrKey === 'state:session.org@1') {
             if (ev.meta?.publisher !== 'agy-daddy.web') {
-              sessionOrgBridge.syncFromExternalSignal(ev.payload);
+              harnessAdapter.invalidateSessionsCache?.();
+              const synced = sessionOrgBridge.syncFromExternalSignal(ev.payload);
+              if (!synced && ev.payload && typeof ev.payload === 'object' && ev.payload.lastMutation) {
+                runtime.webServer.broadcast('state.patch', {
+                  key: 'state:session.org@1',
+                  value: ev.payload
+                });
+                runtime.webServer.broadcast('org.updated', ev.payload);
+              }
             }
             return;
           }
@@ -913,6 +956,13 @@ async function activate(host) {
             meta: ev.meta
           });
           return;
+        }
+        if (ev.topicOrKey === 'session:renamed@1') {
+          harnessAdapter.invalidateSessionsCache?.();
+          runtime.webServer.broadcast('org.updated', {
+            action: 'session.renamed',
+            ...(ev.payload && typeof ev.payload === 'object' ? ev.payload : {})
+          });
         }
         runtime.webServer.broadcast('host.event', {
           topic: ev.topicOrKey,
@@ -939,7 +989,10 @@ async function activate(host) {
         createSession: (opts = {}) => harnessAdapter.createSession(opts),
         sendMessage: (cascadeId, payload = {}) => harnessAdapter.sendMessage(cascadeId, payload),
         cancelSession: (cascadeId) => harnessAdapter.cancelSession(cascadeId),
+        archiveSession: (cascadeId, archived) => harnessAdapter.archiveSession(cascadeId, archived),
+        renameSession: (cascadeId, title) => harnessAdapter.renameSession(cascadeId, title),
         deleteSession: (cascadeId) => harnessAdapter.deleteSession(cascadeId),
+        invalidateSessionsCache: () => harnessAdapter.invalidateSessionsCache?.(),
         approveStep: (cascadeId, stepIdx, decision, payload = {}) =>
           harnessAdapter.approveStep(cascadeId, stepIdx, decision, payload),
         answerQuestion: (cascadeId, stepIdx, answers, payload = {}) =>

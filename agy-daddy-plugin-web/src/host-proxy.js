@@ -1308,6 +1308,30 @@ function createHostProxy({ host, commands } = {}) {
       }
     }
 
+    const channelUrls = {};
+    if (isPlainObject(merged.urls)) {
+      for (const chKey of ['cloudflare', 'tailscale', 'lan', 'bonjour', 'loopback']) {
+        if (typeof merged.urls[chKey] === 'string' && merged.urls[chKey].trim()) {
+          channelUrls[chKey] = merged.urls[chKey].trim();
+        }
+      }
+    }
+    const qrSvgs = {};
+    if (isPlainObject(merged.qrSvgs)) {
+      for (const [k, v] of Object.entries(merged.qrSvgs)) {
+        if (typeof v === 'string' && v.trim()) qrSvgs[k] = v.trim();
+      }
+    }
+    for (const [chKey, chUrl] of Object.entries(channelUrls)) {
+      if (!qrSvgs[chKey]) {
+        try {
+          qrSvgs[chKey] = generateQrSvg(chUrl, { width: 180, height: 180 });
+        } catch {
+          // Soft-ignore QR generation failures for secondary channels
+        }
+      }
+    }
+
     const port = Number.isInteger(merged.port) ? merged.port : null;
     const running = merged.running !== undefined
       ? Boolean(merged.running)
@@ -1327,6 +1351,8 @@ function createHostProxy({ host, commands } = {}) {
       ...(url ? { url } : {}),
       ...(pairingUrl ? { pairingUrl } : {}),
       ...(qrSvg ? { qrSvg } : {}),
+      ...(Object.keys(channelUrls).length > 0 ? { urls: channelUrls } : {}),
+      ...(Object.keys(qrSvgs).length > 0 ? { qrSvgs } : {}),
       ...(typeof merged.primaryChannel === 'string' && merged.primaryChannel
         ? { primaryChannel: merged.primaryChannel }
         : {}),
@@ -1335,6 +1361,8 @@ function createHostProxy({ host, commands } = {}) {
         : {}),
       ...(allowRemoteWrite !== undefined ? { allowRemoteWrite } : {}),
       ...(isPlainObject(merged.channels) ? { channels: merged.channels } : {}),
+      ...(isPlainObject(merged.pcWeb) ? { pcWeb: merged.pcWeb } : {}),
+      ...(typeof merged.pinEnabled === 'boolean' ? { pinEnabled: merged.pinEnabled } : {}),
       ...(deviceCount !== undefined ? { deviceCount } : {})
     };
   }
@@ -1543,6 +1571,18 @@ function localExportMarkdown(events = [], opts = {}) {
       builtins,
       custom
     };
+  }
+
+  function getComposerDispatchMode() {
+    if (!host?.state || typeof host.state.get !== 'function') return null;
+    try {
+      const snap = unwrapStateEntry(host.state.get('state:composer.settings@1'));
+      const raw = snap?.settings?.dispatchMode;
+      if (raw === 'queue' || raw === 'steer') return raw;
+    } catch {
+      // Ignore state lookup failures
+    }
+    return null;
   }
 
   async function optimizePrompt(rawText) {
@@ -2037,6 +2077,7 @@ function localExportMarkdown(events = [], opts = {}) {
     getTopbar,
     getRemoteStatus,
     getComposerState,
+    getComposerDispatchMode,
     optimizePrompt,
     exportSessionMarkdown,
     getArtifactPreviewers,

@@ -467,9 +467,8 @@ describe('Composer', () => {
     expect(textarea.value).toBe('');
   });
 
-  it('renders dispatch mode toggle and switches between queue and steer modes', () => {
+  it('moves dispatch mode control out of composer toolbar while respecting dispatchMode prop from plugin settings', () => {
     const onSend = vi.fn();
-    const onDispatchModeChange = vi.fn();
     const { rerender } = render(
       <I18nProvider defaultLocale="en">
         <Composer
@@ -477,19 +476,14 @@ describe('Composer', () => {
           onSend={onSend}
           isRunning={true}
           dispatchMode="queue"
-          onDispatchModeChange={onDispatchModeChange}
         />
       </I18nProvider>,
     );
 
-    const queueBtn = screen.getByTestId('composer-dispatch-queue');
-    const steerBtn = screen.getByTestId('composer-dispatch-steer');
-    expect(queueBtn).toHaveAttribute('aria-pressed', 'true');
-    expect(steerBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByTestId('composer-dispatch-mode')).toBeNull();
+    expect(screen.queryByTestId('composer-dispatch-queue')).toBeNull();
+    expect(screen.queryByTestId('composer-dispatch-steer')).toBeNull();
     expect(screen.getByTestId('composer-send-btn')).toHaveAttribute('aria-label', 'Add to queue');
-
-    fireEvent.click(steerBtn);
-    expect(onDispatchModeChange).toHaveBeenCalledWith('steer');
 
     rerender(
       <I18nProvider defaultLocale="en">
@@ -498,7 +492,6 @@ describe('Composer', () => {
           onSend={onSend}
           isRunning={true}
           dispatchMode="steer"
-          onDispatchModeChange={onDispatchModeChange}
         />
       </I18nProvider>,
     );

@@ -122,6 +122,37 @@ describe('WebAccessPanel', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('web-access-cf-notice')).toHaveTextContent('agy-daddy.remote');
+      expect(screen.getByTestId('web-access-pin-status')).toHaveTextContent('Disabled');
+    });
+  });
+
+  it('displays enabled PIN verification status when pinEnabled is true', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          running: true,
+          channel: 'loopback',
+          permissionLevel: 'L2',
+          allowRemoteWrite: true,
+          pinEnabled: true,
+          activeChannels: ['loopback'],
+          primaryChannel: 'loopback',
+          primaryUrl: 'http://127.0.0.1:18767/?token=tok_pin',
+          urls: { loopback: 'http://127.0.0.1:18767/?token=tok_pin' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    render(
+      <I18nProvider defaultLocale="en">
+        <WebAccessPanel />
+      </I18nProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('web-access-pin-status')).toHaveTextContent('Enabled');
     });
   });
 });

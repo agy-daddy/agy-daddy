@@ -21,6 +21,7 @@ export interface SideChatPanelProps {
   permissionLevel?: string;
   activeSelectionContext?: SideChatSelectionContext | null;
   onInsertToComposer?: (text: string) => void;
+  externalPromptRequest?: { id: number; text: string } | null;
 }
 
 export function SideChatPanel({
@@ -31,6 +32,7 @@ export function SideChatPanel({
   permissionLevel = 'L2',
   activeSelectionContext = null,
   onInsertToComposer,
+  externalPromptRequest = null,
 }: SideChatPanelProps) {
   const { t } = useI18n();
   const bucketKey = activeSessionId || '__global__';
@@ -48,6 +50,7 @@ export function SideChatPanel({
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const activeReqRef = useRef<string | null>(null);
+  const lastExternalPromptIdRef = useRef<number>(0);
 
   const messages = threadsByBucket[bucketKey] || [];
   const selectableModels = useMemo(() => models.filter((m) => !m.disabled), [models]);
@@ -74,8 +77,9 @@ export function SideChatPanel({
     }));
   };
 
-  const handleSend = () => {
-    const trimmed = prompt.trim();
+  const handleSend = (overrideText?: string) => {
+    const raw = typeof overrideText === 'string' ? overrideText : prompt;
+    const trimmed = raw.trim();
     if (!trimmed || streamingReqId || isL0Locked) return;
 
     const targetBucket = bucketKey;
@@ -92,7 +96,9 @@ export function SideChatPanel({
     activeReqRef.current = localReqId;
 
     setErrorMsg(null);
-    setPrompt('');
+    if (overrideText === undefined) {
+      setPrompt('');
+    }
     setStreamingReqId(localReqId);
 
     updateBucketMessages(targetBucket, (prev) => [
@@ -179,6 +185,20 @@ export function SideChatPanel({
       void apiClient.cancelSideChat(reqId).catch(() => {});
     }
   };
+
+  useEffect(() => {
+    if (!externalPromptRequest || externalPromptRequest.id === lastExternalPromptIdRef.current) {
+      return;
+    }
+    const clean = externalPromptRequest.text.trim();
+    if (!clean) return;
+    lastExternalPromptIdRef.current = externalPromptRequest.id;
+    if (isL0Locked || streamingReqId) {
+      setPrompt(clean);
+      return;
+    }
+    handleSend(clean);
+  }, [externalPromptRequest, isL0Locked, streamingReqId]);
 
   const handleKeyDown = (ev: KeyboardEvent<HTMLTextAreaElement>) => {
     if (ev.key === 'Enter' && !ev.shiftKey) {
@@ -341,7 +361,7 @@ export function SideChatPanel({
               type="button"
               className={styles.sendBtn}
               disabled={!prompt.trim() || isL0Locked}
-              onClick={handleSend}
+              onClick={() => handleSend()}
               data-testid="side-chat-send-btn"
             >
               {t('sideChat.send')}

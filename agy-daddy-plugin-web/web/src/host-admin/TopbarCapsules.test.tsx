@@ -432,4 +432,181 @@ describe('TopbarCapsules popovers & MobileQrPopover', () => {
     expect(usageBtn.title).toContain('用量');
     expect(quotaBtn.title).toContain('配额');
   });
+
+  it('supports native Usage 6-period dashboard, structured history, heatmap legend, colorScheme, and Share Image overlay', async () => {
+    const user = userEvent.setup();
+    renderTopbar({
+      panels: {
+        ...FULL_PANELS,
+        usage: {
+          available: true,
+          source: 'service',
+          settings: {
+            activePeriod: 'month',
+            colorScheme: 'amethyst',
+          },
+          data: {
+            currency: 'USD',
+            currencySymbol: '$',
+            ultraSubTier: 'ultra_20x',
+            sinceDate: '2026-01-01',
+            periods: {
+              today: { totalUsd: 1.25, totalTokens: 420_000, callsCount: 12, cachedTokens: 210_000, cacheHitRate: 50 },
+              currentCycle: { totalUsd: 5.5, totalTokens: 1_900_000, callsCount: 40, cachedTokens: 950_000, cacheHitRate: 50 },
+              week: { totalUsd: 8.4, totalTokens: 2_800_000, callsCount: 65, cachedTokens: 1_400_000, cacheHitRate: 50 },
+              month: {
+                totalUsd: 31.5,
+                totalTokens: 10_500_000,
+                callsCount: 240,
+                cachedTokens: 6_300_000,
+                cacheHitRate: 60,
+                byModel: {
+                  'claude-sonnet-4.5': { tokens: 7_000_000, costUSD: 21.0 },
+                  'gemini-3-pro': { tokens: 3_500_000, costUSD: 10.5 },
+                },
+              },
+              year: { totalUsd: 88.0, totalTokens: 29_000_000, callsCount: 700, cachedTokens: 17_400_000, cacheHitRate: 60 },
+              allTime: { totalUsd: 94.2, totalTokens: 31_400_000, callsCount: 820, cachedTokens: 19_000_000, cacheHitRate: 61 },
+              roiByPeriod: {
+                month: {
+                  estimatedApiUsd: 31.5,
+                  actualPaidUsd: 20,
+                  effectiveSavedUsd: 11.5,
+                  subscriptionCurrencySymbol: '$',
+                  subscriptionCurrency: 'USD',
+                  monthlyNative: 20,
+                  billingCycle: 'monthly',
+                },
+              },
+            },
+            history: {
+              daily: {
+                dimension: 'daily',
+                items: [
+                  { key: '2026-11-30', shortLabel: '11/30', label: '11-30', totalTokens: 300_000, totalUsd: 1.1, callsCount: 8 },
+                  { key: '2026-12-01', shortLabel: '12/01', label: '12-01', totalTokens: 620_000, totalUsd: 2.2, callsCount: 15, isCurrent: true },
+                ],
+              },
+              monthly: {
+                dimension: 'monthly',
+                items: [
+                  { key: '2026-11', shortLabel: 'Nov', label: '2026-11', totalTokens: 10_500_000, totalUsd: 31.5, callsCount: 240 },
+                ],
+              },
+            },
+            heatmap: {
+              days: Array.from({ length: 14 }, (_, idx) => ({
+                date: `2026-11-${String(idx + 1).padStart(2, '0')}`,
+                level: idx % 5,
+                tokens: (idx + 1) * 100_000,
+                costUsd: (idx + 1) * 0.4,
+                calls: idx + 1,
+              })),
+            },
+          },
+        },
+      },
+    });
+
+    await user.click(screen.getByText('Usage').closest('button')!);
+    const popover = screen.getByTestId('topbar-popover-usage');
+    expect(popover).toHaveAttribute('data-usage-color-scheme', 'amethyst');
+    expect(screen.getByTestId('usage-tab-month')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('usage-card-cycle')).toBeInTheDocument();
+    expect(screen.getByTestId('usage-card-year')).toBeInTheDocument();
+    expect(screen.getByTestId('usage-history-card')).toHaveTextContent('Historical Trend');
+    expect(screen.getByTestId('usage-heatmap-52w')).toBeInTheDocument();
+    expect(popover).toHaveTextContent('Active 14d (52w)');
+
+    await user.click(screen.getByTestId('usage-history-tab-daily'));
+    expect(screen.getByTestId('usage-history-card')).toHaveTextContent('12-01 · Now');
+
+    await user.click(screen.getByTestId('usage-share-btn'));
+    const overlay = await screen.findByTestId('usage-share-overlay');
+    expect(overlay).toHaveTextContent('Amethyst Night (Dark)');
+    await waitFor(() => {
+      expect(screen.getByTestId('usage-share-download')).not.toBeDisabled();
+    });
+    await user.click(screen.getByTestId('usage-share-close'));
+    expect(screen.queryByTestId('usage-share-overlay')).not.toBeInTheDocument();
+  });
+
+  it('renders Context native cards, metric guide, Quota bottleneck/backoff, and settings gear buttons', async () => {
+    const user = userEvent.setup();
+    const onOpenHostAdmin = vi.fn();
+    renderTopbar({
+      onOpenHostAdmin,
+      panels: {
+        ...FULL_PANELS,
+        quota: {
+          available: true,
+          source: 'service',
+          data: {
+            ...FULL_PANELS.quota!.data!,
+            backoff: { active: true },
+          },
+        },
+      },
+    });
+
+    await user.click(screen.getByText('Context').closest('button')!);
+    expect(screen.getByTestId('context-window-section')).toBeInTheDocument();
+    expect(screen.getByTestId('context-session-section')).toBeInTheDocument();
+    expect(screen.getByTestId('context-speed-section')).toBeInTheDocument();
+    expect(screen.getByTestId('context-metric-guide')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('popover-settings-context'));
+    expect(onOpenHostAdmin).toHaveBeenCalledWith('plugins', 'agy-daddy.context');
+
+    await user.click(screen.getByText('Quota').closest('button')!);
+    const quotaPopover = screen.getByTestId('topbar-popover-quota');
+    expect(screen.getByTestId('quota-bottleneck-chip')).toHaveTextContent('Min left 12%');
+    expect(screen.getByTestId('quota-backoff-chip')).toHaveTextContent('Backoff active');
+    const tones = Array.from(quotaPopover.querySelectorAll('[data-tone]')).map((el) =>
+      el.getAttribute('data-tone'),
+    );
+    expect(tones).toEqual(['ok', 'warn', 'danger']);
+  });
+
+  it('supports MobileQrPopover multi-channel switching, Open in Browser, and settings gear', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+    const onOpenHostAdmin = vi.fn();
+
+    renderTopbar({
+      onOpenHostAdmin,
+      remoteStatus: {
+        ...ONLINE_REMOTE,
+        urls: {
+          cloudflare: 'https://demo.trycloudflare.com/?token=abc',
+          lan: 'http://192.168.1.50:18765/?token=abc',
+        },
+        qrSvgs: {
+          cloudflare: SAMPLE_QR_SVG,
+          lan: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 25 25" width="160" height="160"><circle cx="12" cy="12" r="6" fill="#000"/></svg>',
+        },
+        pcWeb: { running: true, primaryChannel: 'cloudflare' },
+      },
+    });
+
+    await user.click(screen.getByTestId('topbar-custom-menu-btn'));
+    await user.click(screen.getByTestId('topbar-mobile-qr-btn'));
+
+    expect(screen.getByTestId('mobile-qr-popover')).toHaveTextContent('PC + Mobile');
+    await user.click(screen.getByTestId('mobile-channel-lan'));
+    await user.click(screen.getByTestId('mobile-qr-copy-btn'));
+    expect(writeText).toHaveBeenCalledWith('http://192.168.1.50:18765/?token=abc');
+
+    await user.click(screen.getByTestId('mobile-qr-open-btn'));
+    expect(openSpy).toHaveBeenCalledWith('http://192.168.1.50:18765/?token=abc', '_blank', 'noopener,noreferrer');
+
+    await user.click(screen.getByTestId('mobile-qr-settings-btn'));
+    expect(onOpenHostAdmin).toHaveBeenCalledWith('plugins', 'agy-daddy.remote');
+    openSpy.mockRestore();
+  });
 });

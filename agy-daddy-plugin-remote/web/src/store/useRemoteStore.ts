@@ -909,12 +909,16 @@ export class RemoteStoreController {
     });
   }
 
-  private async recoverCookieSession(): Promise<string> {
+  private async recoverCookieSession(
+    currentToken = '',
+    opts: { forceResetOrigin?: boolean } = {}
+  ): Promise<string> {
     if (typeof api.checkAuthSession !== 'function') return '';
     try {
       const localSess = await api.checkAuthSession({ sameOriginOnly: true });
       if (localSess?.authenticated && typeof localSess.sessionToken === 'string' && localSess.sessionToken) {
-        if (getApiBaseOrigin()) {
+        const isNewCookieSession = Boolean(opts.forceResetOrigin) || !currentToken || localSess.sessionToken !== currentToken;
+        if (isNewCookieSession && getApiBaseOrigin()) {
           setApiBaseOrigin('');
           this.setState({ apiBaseOrigin: '' });
         }
@@ -976,7 +980,7 @@ export class RemoteStoreController {
         } catch {}
       }
       if (!exchanged) {
-        const cookieToken = await this.recoverCookieSession();
+        const cookieToken = await this.recoverCookieSession(resolvedToken);
         if (cookieToken) {
           resolvedToken = cookieToken;
         }
@@ -987,7 +991,7 @@ export class RemoteStoreController {
         enteredFromLanding: this.state.enteredFromLanding || refreshed.enteredFromLanding
       });
     } else {
-      const cookieToken = await this.recoverCookieSession();
+      const cookieToken = await this.recoverCookieSession('');
       if (cookieToken) {
         this.setState({
           token: cookieToken,
@@ -1132,7 +1136,7 @@ export class RemoteStoreController {
     } catch (err) {
       const e = err as ApiError;
       if (e.status === 401 && e.code !== 'PIN_REQUIRED') {
-        const recovered = await this.recoverCookieSession();
+        const recovered = await this.recoverCookieSession(this.state.token, { forceResetOrigin: true });
         if (recovered && recovered !== this.state.token) {
           this.setState({ token: recovered });
           return await this.checkPinGateBeforeSync();

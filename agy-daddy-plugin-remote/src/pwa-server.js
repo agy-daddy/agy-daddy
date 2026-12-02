@@ -806,7 +806,11 @@ class MobileRemoteServer {
       this.sockets.add(socket);
       socket.on('error', () => {});
       socket.on('close', () => this.sockets.delete(socket));
-      this._handleUpgrade(req, socket, head);
+      Promise.resolve(this._handleUpgrade(req, socket, head)).catch(() => {
+        try {
+          socket.destroy();
+        } catch {}
+      });
     });
 
     await new Promise((resolve, reject) => {
@@ -1046,7 +1050,7 @@ class MobileRemoteServer {
     this.confirmAttemptLimits.delete(this._confirmAttemptKey(deviceId, action));
   }
 
-  _buildConfirmTargetBinding(action, { method = 'POST', pathname = '', urlObj = null, body = {}, isConfirmRequestEndpoint = false } = {}) {
+  async _buildConfirmTargetBinding(action, { method = 'POST', pathname = '', urlObj = null, body = {}, isConfirmRequestEndpoint = false } = {}) {
     const cleanAction = String(action || '').trim();
     const cleanPath = String(pathname || cleanAction || '').trim();
     const safeBody = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
@@ -1128,6 +1132,66 @@ class MobileRemoteServer {
       };
     }
 
+    if (cleanPath === '/api/v1/sessions' && String(method || '').toUpperCase() === 'POST') {
+      const targetSrc = isConfirmRequestEndpoint && safeBody.target && typeof safeBody.target === 'object'
+        ? safeBody.target
+        : safeBody;
+      if (typeof this.v1Handlers?.resolveCreateSessionTarget === 'function') {
+        const resolved = await this.v1Handlers.resolveCreateSessionTarget(targetSrc);
+        if (!resolved || resolved.ok === false) {
+          return {
+            ok: false,
+            statusCode: Number.isInteger(resolved?.statusCode) ? resolved.statusCode : 400,
+            error: resolved?.error || 'INVALID_SESSION_TARGET'
+          };
+        }
+        const target = {
+          kind: 'session.create',
+          workspacePath: String(resolved.workspacePath || ''),
+          workspaceUri: String(resolved.workspaceUri || ''),
+          projectId: String(resolved.projectId || ''),
+          worktreeId: String(resolved.worktreeId || ''),
+          bodyDigest: sha256Hex(canonicalJsonString(targetSrc))
+        };
+        const wsDisplay = target.workspacePath || target.workspaceUri || '默认工作区';
+        const titleHint = typeof targetSrc.title === 'string' && targetSrc.title.trim()
+          ? ` (${targetSrc.title.trim().slice(0, 32)})`
+          : '';
+        return {
+          ok: true,
+          target,
+          execParams: {
+            ...targetSrc,
+            ...(resolved.workspaceUri ? { workspaceUri: resolved.workspaceUri } : {}),
+            _resolvedTarget: resolved
+          },
+          targetHash: sha256Hex(canonicalJsonString({ action: cleanAction, target })).slice(0, 32),
+          targetSummary: `新建会话 @ ${wsDisplay}${titleHint}`
+        };
+      }
+      const target = {
+        kind: 'session.create',
+        method: 'POST',
+        pathname: cleanPath,
+        bodyDigest: sha256Hex(canonicalJsonString(targetSrc))
+      };
+      const wsHint = [
+        targetSrc.workspacePath,
+        targetSrc.workspaceUri,
+        targetSrc.cwd,
+        targetSrc.projectPath,
+        targetSrc.projectId
+      ].find((v) => typeof v === 'string' && v.trim());
+      return {
+        ok: true,
+        target,
+        targetHash: sha256Hex(canonicalJsonString({ action: cleanAction, target })).slice(0, 32),
+        targetSummary: wsHint
+          ? `新建会话 @ ${String(wsHint).trim().slice(0, 80)}`
+          : `新建会话 #${sha256Hex(canonicalJsonString(target)).slice(0, 8)}`
+      };
+    }
+
     if (cleanPath === '/api/v1/git/stage') {
       if (!Array.isArray(safeBody.paths) || safeBody.paths.length === 0) {
         return { ok: false, statusCode: 400, error: 'MISSING_STAGE_PATHS' };
@@ -1174,16 +1238,57 @@ class MobileRemoteServer {
     }
 
     if (cleanPath === '/api/v1/git/worktree') {
-      const normRoot = normalizeConfirmRoot(safeBody.root || '');
-      const wtAction = String(safeBody.action || '').trim().toLowerCase();
-      const wtPath = typeof safeBody.path === 'string' ? safeBody.path : '';
-      const branch = String(safeBody.branch || '').trim();
-      const target = { kind: 'git.worktree', root: normRoot, action: wtAction, path: wtPath, branch, createBranch: Boolean(safeBody.createBranch) };
+      const targetSrc = isConfirmRequestEndpoint && safeBody.target && typeof safeBody.target === 'object'
+        ? safeBody.target
+        : safeBody;
+      const rawWtAct = String(targetSrc.action || '').trim().toLowerCase();
+      if (this.mobileWorkspace && typeof this.mobileWorkspace.prepareWorktreeTarget === 'function' && rawWtAct !== 'switch') {
+        const prep = this.mobileWorkspace.prepareWorktreeTarget({
+          root: targetSrc.root,
+          action: targetSrc.action,
+          path: targetSrc.path,
+          branch: targetSrc.branch,
+          createBranch: Boolean(targetSrc.createBranch)
+        });
+        if (!prep.ok) {
+          return prep;
+        }
+        const target = {
+          kind: 'git.worktree',
+          root: prep.realRoot,
+          action: prep.action,
+          targetPath: prep.targetPath || '',
+          branch: prep.branch || '',
+          createBranch: Boolean(prep.createBranch)
+        };
+        const pathPart = prep.targetPath || prep.realRoot;
+        const branchPart = prep.branch ? ` [${prep.branch}]` : '';
+        return {
+          ok: true,
+          target,
+          execParams: {
+            root: prep.realRoot,
+            action: prep.action,
+            path: prep.targetPath || targetSrc.path,
+            branch: prep.branch,
+            createBranch: Boolean(prep.createBranch)
+          },
+          targetHash: sha256Hex(canonicalJsonString({ action: cleanAction, target })).slice(0, 32),
+          targetSummary: `Worktree ${prep.action} ${pathPart}${branchPart}`
+        };
+      }
+      const normRoot = normalizeConfirmRoot(targetSrc.root || '');
+      const wtAction = rawWtAct;
+      const wtPath = typeof targetSrc.path === 'string' ? targetSrc.path : '';
+      const branch = String(targetSrc.branch || '').trim();
+      const target = { kind: 'git.worktree', root: normRoot, action: wtAction, path: wtPath, branch, createBranch: Boolean(targetSrc.createBranch) };
+      const pathPart = wtPath || normRoot;
+      const branchPart = branch ? ` [${branch}]` : '';
       return {
         ok: true,
         target,
         targetHash: sha256Hex(canonicalJsonString({ action: cleanAction, target })).slice(0, 32),
-        targetSummary: `Worktree ${wtAction || 'op'} ${branch || wtPath || ''}`.trim()
+        targetSummary: `Worktree ${wtAction || 'op'} ${pathPart}${branchPart}`.trim()
       };
     }
 
@@ -1230,7 +1335,7 @@ class MobileRemoteServer {
       bodyDigest: sha256Hex(canonicalJsonString(targetPayload))
     };
     const hintParts = [];
-    for (const key of ['projectName', 'localDirName', 'name', 'id', 'sessionId', 'cascadeId', 'parentDir']) {
+    for (const key of ['projectName', 'localDirName', 'name', 'id', 'sessionId', 'cascadeId', 'parentDir', 'workspacePath', 'workspaceUri']) {
       if (typeof targetPayload[key] === 'string' && targetPayload[key].trim()) {
         hintParts.push(`${key}=${targetPayload[key].trim().slice(0, 36)}`);
       }
@@ -1522,8 +1627,12 @@ class MobileRemoteServer {
     return latest;
   }
 
-  async _requireCloudflareConfirm(req, res, channel, action, urlObj = null) {
-    if (channel !== 'cloudflare') return true;
+  async _requireCloudflareConfirm(req, res, channel, action, urlObjOrOpts = null) {
+    const isPlainOpts = urlObjOrOpts && typeof urlObjOrOpts === 'object' && ('urlObj' in urlObjOrOpts || 'minPermission' in urlObjOrOpts || 'requireWriteEnabled' in urlObjOrOpts);
+    const urlObj = isPlainOpts ? urlObjOrOpts.urlObj : urlObjOrOpts;
+    const minPermission = isPlainOpts ? urlObjOrOpts.minPermission : '';
+    const requireWriteEnabled = isPlainOpts ? Boolean(urlObjOrOpts.requireWriteEnabled) : false;
+
     const body = await readJsonBody(req);
     const now = Date.now();
     if (req._deviceSession?.token) {
@@ -1534,9 +1643,21 @@ class MobileRemoteServer {
       }
       req._deviceSession = liveSess;
     }
+    if (requireWriteEnabled && this.isWriteEnabled() !== true) {
+      sendJson(res, 403, {
+        ok: false,
+        error: 'REMOTE_WRITE_DISABLED',
+        message: 'Remote write actions are disabled by default'
+      });
+      return false;
+    }
+    if (minPermission && !this._requirePermission(res, minPermission)) {
+      return false;
+    }
+    if (channel !== 'cloudflare') return true;
     const deviceId = String(req._deviceSession?.id || '').trim();
     const parsedUrl = urlObj || new URL(req.url || '/', 'http://127.0.0.1');
-    const binding = this._buildConfirmTargetBinding(action, {
+    const binding = await this._buildConfirmTargetBinding(action, {
       method: req.method,
       pathname: parsedUrl.pathname,
       urlObj: parsedUrl,
@@ -1631,7 +1752,7 @@ class MobileRemoteServer {
     return false;
   }
 
-  _handleUpgrade(req, socket, head) {
+  async _handleUpgrade(req, socket, head) {
     let urlObj;
     try {
       urlObj = new URL(req.url || '/', 'http://127.0.0.1');
@@ -1683,7 +1804,7 @@ class MobileRemoteServer {
         req.headers?.['x-agy-confirm'] || urlObj.searchParams.get('confirm') || ''
       ).trim();
       const confirmId = String(req.headers?.['x-agy-confirm-id'] || urlObj.searchParams.get('confirmId') || '').trim();
-      const targetBinding = this._buildConfirmTargetBinding('/ws/pty', {
+      const targetBinding = await this._buildConfirmTargetBinding('/ws/pty', {
         method: 'GET',
         pathname: '/ws/pty',
         urlObj,
@@ -2439,7 +2560,7 @@ class MobileRemoteServer {
       const body = await readJsonBody(req);
       const act = String(body?.action || '').trim();
       const confirmAction = act ? `POST /api/action:${act}` : 'POST /api/action';
-      if (!(await this._requireCloudflareConfirm(req, res, channel, confirmAction, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, confirmAction, { urlObj, requireWriteEnabled: true }))) return;
       const result = await this.onAction(body, { clientId, channel });
       if (result && result.ok === false && Number.isInteger(result.statusCode)) {
         sendResult(res, result);
@@ -2470,12 +2591,12 @@ class MobileRemoteServer {
 
     // S5: 短期单次配对票据兑换按设备过期会话令牌
     if (method === 'POST' && pathname === '/api/v1/auth/exchange') {
-      const now = Date.now();
-      if (!this._checkRedeemRateLimit(req, now)) {
+      if (!this._checkRedeemRateLimit(req, Date.now())) {
         sendJson(res, 429, { ok: false, error: 'TOO_MANY_REQUESTS' });
         return;
       }
       const body = await readJsonBody(req);
+      const now = Date.now();
       const provided = String(body?.token || '').trim() || extractRequestToken(req, urlObj);
       const existing = this.verifyDeviceSession(provided, now);
       if (existing) {
@@ -2706,7 +2827,7 @@ class MobileRemoteServer {
         });
         return;
       }
-      const binding = this._buildConfirmTargetBinding(action, {
+      const binding = await this._buildConfirmTargetBinding(action, {
         method: 'POST',
         pathname: action.startsWith('/') ? action : pathname,
         urlObj,
@@ -2786,13 +2907,13 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/sessions') {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.createSession !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSIONS_UNAVAILABLE' });
         return;
       }
       const body = await readJsonBody(req);
-      const result = await h.createSession(body);
+      const result = await h.createSession(req._confirmedExecParams || body);
       sendResult(res, result);
       return;
     }
@@ -2813,7 +2934,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/sessions/pin') {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.togglePin !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSION_ORG_UNAVAILABLE' });
         return;
@@ -2826,7 +2947,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/sessions/groups') {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.mutateGroup !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSION_ORG_UNAVAILABLE' });
         return;
@@ -2839,7 +2960,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/sessions/org/reorder') {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.reorderOrg !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSION_ORG_UNAVAILABLE' });
         return;
@@ -2852,7 +2973,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/sessions/org/collapse') {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.setNodeCollapsed !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSION_ORG_UNAVAILABLE' });
         return;
@@ -2866,7 +2987,7 @@ class MobileRemoteServer {
     let match;
     if ((method === 'PUT' || method === 'PATCH') && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/project$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.assignSessionProject !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSION_ORG_UNAVAILABLE' });
         return;
@@ -2879,7 +3000,7 @@ class MobileRemoteServer {
     }
     if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/archive$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.archiveSession !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSION_ORG_UNAVAILABLE' });
         return;
@@ -2893,7 +3014,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/rename$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.renameSession !== 'function') {
         sendJson(res, 503, { ok: false, error: 'RENAME_SESSION_UNAVAILABLE' });
         return;
@@ -2907,7 +3028,7 @@ class MobileRemoteServer {
 
     if (method === 'PUT' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/read$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.markSessionRead !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSION_ORG_UNAVAILABLE' });
         return;
@@ -2921,7 +3042,7 @@ class MobileRemoteServer {
 
     if (method === 'DELETE' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)$/))) {
       if (!this._requirePermission(res, 'L2')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L2' }))) return;
       if (typeof h.deleteSession !== 'function') {
         sendJson(res, 503, {
           ok: false,
@@ -2952,7 +3073,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/workspace/mkdir') {
       if (!this._requirePermission(res, 'L2')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L2' }))) return;
       if (!this.workspaceBrowser) {
         sendJson(res, 503, { ok: false, error: 'WORKSPACE_BROWSER_UNAVAILABLE' });
         return;
@@ -2990,7 +3111,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/projects/remote-jobs') {
       if (!this._requirePermission(res, 'L2')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L2' }))) return;
       if (!this.remoteProvisioner) {
         sendJson(res, 503, { ok: false, error: 'REMOTE_PROVISIONER_UNAVAILABLE' });
         return;
@@ -3037,7 +3158,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/projects') {
       if (!this._requirePermission(res, 'L2')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L2' }))) return;
       if (typeof h.createProject !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSION_ORG_UNAVAILABLE' });
         return;
@@ -3049,7 +3170,7 @@ class MobileRemoteServer {
 
     if (method === 'PATCH' && (match = pathname.match(/^\/api\/v1\/projects\/([^/]+)$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.updateProject !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSION_ORG_UNAVAILABLE' });
         return;
@@ -3062,7 +3183,7 @@ class MobileRemoteServer {
 
     if (method === 'DELETE' && (match = pathname.match(/^\/api\/v1\/projects\/([^/]+)$/))) {
       if (!this._requirePermission(res, 'L2')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L2' }))) return;
       if (typeof h.deleteProject !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSION_ORG_UNAVAILABLE' });
         return;
@@ -3086,7 +3207,7 @@ class MobileRemoteServer {
 
     if (method === 'DELETE' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/queue\/([^/]+)$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       const id = decodeURIComponent(match[1]);
       const queueId = decodeURIComponent(match[2]);
       if (typeof h.removeQueuedMessage === 'function') {
@@ -3105,7 +3226,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/queue\/([^/]+)\/steer$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       const id = decodeURIComponent(match[1]);
       const queueId = decodeURIComponent(match[2]);
       await readJsonBody(req);
@@ -3140,7 +3261,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/messages$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.sendMessage !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSIONS_UNAVAILABLE' });
         return;
@@ -3160,7 +3281,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/compact$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, '/api/v1/sessions/compact', urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, '/api/v1/sessions/compact', { urlObj, minPermission: 'L1' }))) return;
       const id = decodeURIComponent(match[1]);
       const body = await readJsonBody(req);
       if (typeof h.compactSession === 'function') {
@@ -3179,7 +3300,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/cancel$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.cancelSession !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSIONS_UNAVAILABLE' });
         return;
@@ -3193,7 +3314,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/steps\/(\d+)\/approve$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.approveStep !== 'function') {
         sendJson(res, 503, { ok: false, error: 'APPROVAL_UNAVAILABLE' });
         return;
@@ -3208,7 +3329,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/steps\/(\d+)\/answer$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.answerStep !== 'function') {
         sendJson(res, 503, { ok: false, error: 'ANSWER_UNAVAILABLE' });
         return;
@@ -3244,7 +3365,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/composer/optimize') {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.optimizePrompt !== 'function') {
         sendJson(res, 503, { ok: false, error: 'COMPOSER_UNAVAILABLE' });
         return;
@@ -3257,7 +3378,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/side-chat/completions') {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (!this.sideChatService || typeof this.sideChatService.handleCompletionStream !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SIDE_CHAT_UNAVAILABLE' });
         return;
@@ -3281,7 +3402,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/orchestrator/thinking') {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.updateOrchestratorThinking !== 'function') {
         sendJson(res, 503, { ok: false, error: 'ORCHESTRATOR_CONFIG_UNAVAILABLE' });
         return;
@@ -3324,7 +3445,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/git/stage') {
       if (!this._requirePermission(res, 'L2')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, pathname, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, pathname, { urlObj, minPermission: 'L2' }))) return;
       if (!this.mobileWorkspace) {
         sendJson(res, 503, { ok: false, error: 'WORKSPACE_UNAVAILABLE' });
         return;
@@ -3341,7 +3462,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/git/commit') {
       if (!this._requirePermission(res, 'L2')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, pathname, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, pathname, { urlObj, minPermission: 'L2' }))) return;
       if (!this.mobileWorkspace) {
         sendJson(res, 503, { ok: false, error: 'WORKSPACE_UNAVAILABLE' });
         return;
@@ -3360,7 +3481,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/git/push') {
       if (!this._requirePermission(res, 'L2')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, pathname, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, pathname, { urlObj, minPermission: 'L2' }))) return;
       if (!this.mobileWorkspace) {
         sendJson(res, 503, { ok: false, error: 'WORKSPACE_UNAVAILABLE' });
         return;
@@ -3377,7 +3498,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/git/worktree') {
       if (!this._requirePermission(res, 'L2')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, pathname, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, pathname, { urlObj, minPermission: 'L2' }))) return;
       if (!this.mobileWorkspace) {
         sendJson(res, 503, { ok: false, error: 'WORKSPACE_UNAVAILABLE' });
         return;
@@ -3399,7 +3520,7 @@ class MobileRemoteServer {
         return;
       }
       const mappedAction = rawAction === 'create' ? 'add' : rawAction;
-      const result = await this.mobileWorkspace.gitWorktree({
+      const result = await this.mobileWorkspace.gitWorktree(req._confirmedExecParams || {
         root: body.root,
         action: mappedAction,
         path: body.path,
@@ -3446,7 +3567,7 @@ class MobileRemoteServer {
 
     if (method === 'PUT' && pathname === '/api/v1/fs/write') {
       if (!this._requirePermission(res, 'L2')) return;
-      if (!(await this._requireCloudflareConfirm(req, res, channel, pathname, urlObj))) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, pathname, { urlObj, minPermission: 'L2' }))) return;
       if (!this.mobileWorkspace) {
         sendJson(res, 503, { ok: false, error: 'WORKSPACE_UNAVAILABLE' });
         return;
@@ -3642,18 +3763,16 @@ class MobileRemoteServer {
 
     if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/tasks\/([^/]+)\/stop$/))) {
       const taskId = decodeURIComponent(match[1]);
-      if (taskId.startsWith('pty:')) {
-        if (!this._requirePermission(res, 'L2')) return;
-      } else {
-        if (!this._requirePermission(res, 'L1')) return;
-      }
-      if (!(await this._requireCloudflareConfirm(req, res, channel, '/api/v1/tasks/stop', urlObj))) return;
+      const requiredTaskPerm = taskId.startsWith('pty:') ? 'L2' : 'L1';
+      if (!this._requirePermission(res, requiredTaskPerm)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, '/api/v1/tasks/stop', { urlObj, minPermission: requiredTaskPerm }))) return;
       await readJsonBody(req);
+      const livePerm = this._resolvePermission();
       let result;
       if (typeof h.stopTask === 'function') {
-        result = await h.stopTask(taskId, { permissionLevel });
+        result = await h.stopTask(taskId, { permissionLevel: livePerm });
       } else if (this.taskManager) {
-        result = await this.taskManager.stopTask(taskId, permissionLevel);
+        result = await this.taskManager.stopTask(taskId, livePerm);
       } else {
         sendJson(res, 503, { ok: false, error: 'TASK_MANAGER_UNAVAILABLE' });
         return;

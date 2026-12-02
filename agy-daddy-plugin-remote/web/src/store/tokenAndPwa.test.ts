@@ -462,4 +462,70 @@ describe('Token persistence, URL scrubbing, and reload reconnect', () => {
     ctrl.destroy();
     clearSavedToken();
   });
+
+  it('RemoteStoreController.init preserves switched apiBaseOrigin on normal reload with same Cookie session', async () => {
+    setApiBaseOrigin('https://selected-channel.example.com');
+    window.localStorage.setItem('agy_remote_token', 'ags_active_session');
+    window.history.replaceState(null, '', '/?enter=1');
+
+    vi.stubGlobal(
+      'EventSource',
+      class MockEventSource {
+        addEventListener() {}
+        close() {}
+      }
+    );
+
+    const bootstrapUrls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === '/api/v1/auth/session') {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                ok: true,
+                authenticated: true,
+                deviceId: 'dev_active',
+                sessionToken: 'ags_active_session'
+              })
+          };
+        }
+        if (url.endsWith('/api/v1/bootstrap')) {
+          bootstrapUrls.push(url);
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                ok: true,
+                channel: 'tailscale',
+                permissionLevel: 'L1',
+                writeEnabled: true,
+                models: [{ id: 'g25', shortName: 'G2.5' }],
+                workspaces: ['/repo']
+              })
+          };
+        }
+        if (url.endsWith('/api/v1/sessions')) {
+          return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, sessions: [] }) };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+      })
+    );
+
+    const ctrl = new RemoteStoreController();
+    await ctrl.init();
+
+    expect(getApiBaseOrigin()).toBe('https://selected-channel.example.com');
+    expect(ctrl.getState().apiBaseOrigin).toBe('https://selected-channel.example.com');
+    expect(bootstrapUrls).toEqual(['https://selected-channel.example.com/api/v1/bootstrap']);
+    expect(ctrl.getState().token).toBe('ags_active_session');
+
+    ctrl.destroy();
+    clearSavedToken();
+  });
 });

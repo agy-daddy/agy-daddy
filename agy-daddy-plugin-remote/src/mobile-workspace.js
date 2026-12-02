@@ -1016,7 +1016,7 @@ function createMobileWorkspaceService({
     const diffBaseArgs = hasHeadRes.ok ? ['diff', 'HEAD'] : ['diff', '--cached'];
 
     const [diffRes, numstatRes, rawZRes, statusRes] = await Promise.all([
-      runGit(resolved.realRoot, ['-c', 'core.quotepath=false', ...diffBaseArgs, '--no-color', ...pathSpecArgs]),
+      runGit(resolved.realRoot, ['-c', 'core.quotepath=false', '-c', 'diff.noprefix=false', '-c', 'diff.mnemonicPrefix=false', ...diffBaseArgs, '--no-color', ...pathSpecArgs]),
       runGit(resolved.realRoot, ['-c', 'core.quotepath=false', ...diffBaseArgs, '--numstat', '-z', ...pathSpecArgs]),
       runGit(resolved.realRoot, ['-c', 'core.quotepath=false', ...diffBaseArgs, '--raw', '-z', ...pathSpecArgs]),
       runGit(resolved.realRoot, ['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '-z', ...pathSpecArgs])
@@ -1028,7 +1028,7 @@ function createMobileWorkspaceService({
     let rawZOk = Boolean(rawZRes.ok);
     if (!hasHeadRes.ok && !diffText) {
       const [unstaged, unstagedNum, unstagedRaw] = await Promise.all([
-        runGit(resolved.realRoot, ['-c', 'core.quotepath=false', 'diff', '--no-color', ...pathSpecArgs]),
+        runGit(resolved.realRoot, ['-c', 'core.quotepath=false', '-c', 'diff.noprefix=false', '-c', 'diff.mnemonicPrefix=false', 'diff', '--no-color', ...pathSpecArgs]),
         runGit(resolved.realRoot, ['-c', 'core.quotepath=false', 'diff', '--numstat', '-z', ...pathSpecArgs]),
         runGit(resolved.realRoot, ['-c', 'core.quotepath=false', 'diff', '--raw', '-z', ...pathSpecArgs])
       ]);
@@ -1315,27 +1315,37 @@ function createMobileWorkspaceService({
     return { ok: true, targetPath: target };
   }
 
-  async function gitWorktree({ root, action, path: wtPath, branch, createBranch = false } = {}) {
+  function prepareWorktreeTarget({ root, action, path: wtPath, branch, createBranch = false } = {}) {
     const rootRes = resolveRootOnly(root);
     if (!rootRes.ok) return rootRes;
 
     const rawAct = typeof action === 'string' ? action.trim().toLowerCase() : '';
     const act = rawAct === 'create' ? 'add' : rawAct;
-    if (act === 'list') {
-      return listWorktrees({ root: rootRes.realRoot });
+    if (act === 'list' || act === 'prune') {
+      return {
+        ok: true,
+        realRoot: rootRes.realRoot,
+        action: act,
+        targetPath: '',
+        branch: '',
+        createBranch: false
+      };
     }
-    if (act === 'prune') {
-      const pruneRes = await runGit(rootRes.realRoot, ['worktree', 'prune']);
-      if (!pruneRes.ok) {
-        return { ok: false, statusCode: 400, error: (pruneRes.stderr || 'GIT_WORKTREE_PRUNE_FAILED').trim() };
-      }
-      const listed = await listWorktrees({ root: rootRes.realRoot, refresh: true });
-      if (worktreeDiscovery && listed.ok) {
-        worktreeDiscovery.invalidate(rootRes.realRoot, { action: 'prune', worktrees: listed.worktrees || [] });
-      }
-      return listed.ok ? { ...listed, action: 'prune' } : listed;
+    if (act === 'switch') {
+      const resolvedSwitchPath = typeof wtPath === 'string' && wtPath.trim()
+        ? (() => {
+            try { return workspaceOrg.resolveRealPath(wtPath); } catch { return path.resolve(wtPath); }
+          })()
+        : '';
+      return {
+        ok: true,
+        realRoot: rootRes.realRoot,
+        action: 'switch',
+        targetPath: resolvedSwitchPath,
+        branch: '',
+        createBranch: false
+      };
     }
-
     if (act !== 'add' && act !== 'remove') {
       return { ok: false, statusCode: 400, error: 'INVALID_WORKTREE_ACTION' };
     }
@@ -1350,37 +1360,72 @@ function createMobileWorkspaceService({
     const targetCheck = resolveWorktreePath(rootRes, wtPath, { action: act, branch: cleanBranch });
     if (!targetCheck.ok) return targetCheck;
 
+    if (act === 'remove' && targetCheck.targetPath === rootRes.realRoot) {
+      return { ok: false, statusCode: 400, error: 'CANNOT_REMOVE_MAIN_WORKTREE' };
+    }
+
+    return {
+      ok: true,
+      realRoot: rootRes.realRoot,
+      action: act,
+      targetPath: targetCheck.targetPath,
+      isSibling: Boolean(targetCheck.isSibling),
+      branch: cleanBranch,
+      createBranch: Boolean(createBranch)
+    };
+  }
+
+  async function gitWorktree({ root, action, path: wtPath, branch, createBranch = false } = {}) {
+    const prep = prepareWorktreeTarget({ root, action, path: wtPath, branch, createBranch });
+    if (!prep.ok) return prep;
+
+    const act = prep.action;
+    if (act === 'list') {
+      return listWorktrees({ root: prep.realRoot });
+    }
+    if (act === 'prune') {
+      const pruneRes = await runGit(prep.realRoot, ['worktree', 'prune']);
+      if (!pruneRes.ok) {
+        return { ok: false, statusCode: 400, error: (pruneRes.stderr || 'GIT_WORKTREE_PRUNE_FAILED').trim() };
+      }
+      const listed = await listWorktrees({ root: prep.realRoot, refresh: true });
+      if (worktreeDiscovery && listed.ok) {
+        worktreeDiscovery.invalidate(prep.realRoot, { action: 'prune', worktrees: listed.worktrees || [] });
+      }
+      return listed.ok ? { ...listed, action: 'prune' } : listed;
+    }
+
+    const cleanBranch = prep.branch;
+    const targetPath = prep.targetPath;
+
     let gitArgs;
     if (act === 'add') {
       gitArgs = ['worktree', 'add'];
-      if (createBranch) {
+      if (prep.createBranch) {
         if (!cleanBranch) {
           return { ok: false, statusCode: 400, error: 'MISSING_BRANCH_NAME' };
         }
         gitArgs.push('-b', cleanBranch);
       }
-      gitArgs.push(targetCheck.targetPath);
-      if (!createBranch && cleanBranch) {
+      gitArgs.push(targetPath);
+      if (!prep.createBranch && cleanBranch) {
         gitArgs.push(cleanBranch);
       }
     } else {
-      if (targetCheck.targetPath === rootRes.realRoot) {
-        return { ok: false, statusCode: 400, error: 'CANNOT_REMOVE_MAIN_WORKTREE' };
-      }
-      const beforeList = await listWorktrees({ root: rootRes.realRoot, refresh: true });
+      const beforeList = await listWorktrees({ root: prep.realRoot, refresh: true });
       const matchingWt = beforeList.ok && Array.isArray(beforeList.worktrees)
-        ? beforeList.worktrees.find((w) => w.path === targetCheck.targetPath)
+        ? beforeList.worktrees.find((w) => w.path === targetPath)
         : null;
       if (matchingWt?.locked) {
         return { ok: false, statusCode: 409, error: 'WORKTREE_LOCKED' };
       }
-      if (typeof hasRunningSessionInPath === 'function' && await hasRunningSessionInPath(targetCheck.targetPath)) {
+      if (typeof hasRunningSessionInPath === 'function' && await hasRunningSessionInPath(targetPath)) {
         return { ok: false, statusCode: 409, error: 'WORKTREE_HAS_RUNNING_SESSION' };
       }
-      gitArgs = ['worktree', 'remove', targetCheck.targetPath];
+      gitArgs = ['worktree', 'remove', targetPath];
     }
 
-    const wtRes = await runGit(rootRes.realRoot, gitArgs);
+    const wtRes = await runGit(prep.realRoot, gitArgs);
     if (!wtRes.ok) {
       return {
         ok: false,
@@ -1389,18 +1434,18 @@ function createMobileWorkspaceService({
       };
     }
 
-    const listed = await listWorktrees({ root: rootRes.realRoot, refresh: true });
+    const listed = await listWorktrees({ root: prep.realRoot, refresh: true });
     if (worktreeDiscovery && listed.ok) {
-      worktreeDiscovery.invalidate(rootRes.realRoot, { action: act, worktrees: listed.worktrees || [] });
+      worktreeDiscovery.invalidate(prep.realRoot, { action: act, worktrees: listed.worktrees || [] });
     }
     if (listed.ok && act === 'add' && Array.isArray(listed.worktrees)) {
       for (const wt of listed.worktrees) {
-        if (wt.path === targetCheck.targetPath) {
+        if (wt.path === targetPath) {
           wt.allowed = true;
         }
       }
     }
-    return listed.ok ? { ...listed, action: act, targetPath: targetCheck.targetPath } : listed;
+    return listed.ok ? { ...listed, action: act, targetPath } : listed;
   }
 
   function validateSessionDir(sessionId) {
@@ -1535,6 +1580,7 @@ function createMobileWorkspaceService({
     gitStage,
     gitCommit,
     gitPush,
+    prepareWorktreeTarget,
     gitWorktree,
     listArtifacts,
     readArtifact

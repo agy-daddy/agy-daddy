@@ -3950,7 +3950,7 @@ async function activate(host) {
         };
       });
     },
-    async createSession(body = {}) {
+    async resolveCreateSessionTarget(body = {}) {
       const target = await workspaceOrg.resolveAndValidateSessionTarget(body, {
         getAllowedRoots: getEffectiveAllowedRoots,
         worktreeDiscovery,
@@ -3963,10 +3963,21 @@ async function activate(host) {
       if (!target.ok) {
         return { ok: false, statusCode: target.statusCode, error: target.error };
       }
+      return target;
+    },
+    async createSession(body = {}) {
+      const preResolved = body && typeof body === 'object' && body._resolvedTarget && body._resolvedTarget.ok
+        ? body._resolvedTarget
+        : null;
+      const target = preResolved || await this.resolveCreateSessionTarget(body);
+      if (!target.ok) {
+        return { ok: false, statusCode: target.statusCode, error: target.error };
+      }
       const nextBody = {
         ...(isPlainObject(body) ? body : {}),
         ...(target.workspaceUri ? { workspaceUri: target.workspaceUri } : {})
       };
+      delete nextBody._resolvedTarget;
       const created = await callHarness('createSession', [nextBody]);
       if (created?.ok !== false && created?.cascadeId) {
         if (target.worktreeId || target.workspacePath) {

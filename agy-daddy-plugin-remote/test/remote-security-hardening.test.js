@@ -1706,3 +1706,258 @@ test('Review3-4 & Review3-5 (S4): ordinary a/ b/ dirs preserve Git diff patches 
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test('Review4-1 (S3): createSession & worktree host confirm summaries expose and bind actual resolved execution targets', async () => {
+  const { execFileSync } = require('node:child_process');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-r4-target-'));
+  try {
+    const realRepo = fs.realpathSync(repo);
+    execFileSync('git', ['init'], { cwd: realRepo, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: realRepo, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: realRepo, stdio: 'ignore' });
+    fs.writeFileSync(path.join(realRepo, 'README.md'), '# base\n');
+    execFileSync('git', ['add', '-A'], { cwd: realRepo, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: realRepo, stdio: 'ignore' });
+
+    const wsSvc = createMobileWorkspaceService({ allowedRoots: [realRepo] });
+    const createdCalls = [];
+    const srv = new MobileRemoteServer({
+      port: 0,
+      staticDir: '',
+      getToken: () => 'tok-r4-target',
+      getConfirmSecret: () => 'sec-r4-target',
+      getPermissionLevel: () => 'L2',
+      isWriteEnabled: () => true,
+      getChannels: () => ({ loopback: true, cloudflare: true }),
+      mobileWorkspace: wsSvc,
+      v1Handlers: {
+        resolveCreateSessionTarget: async (body) => ({
+          ok: true,
+          workspacePath: body.projectId === 'proj-1' ? realRepo : '',
+          workspaceUri: `file://${realRepo}`,
+          projectId: body.projectId || '',
+          worktreeId: ''
+        }),
+        createSession: async (body) => {
+          createdCalls.push(body);
+          return { ok: true, cascadeId: 'cid-r4-1', workspaceUri: body.workspaceUri };
+        }
+      }
+    });
+    await srv.start();
+    try {
+      const base = `http://127.0.0.1:${srv.port}`;
+      const dev = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-r4-1' } }, { channel: 'cloudflare' });
+      const cf = { Authorization: `Bearer ${dev.token}`, 'cf-ray': 'ray-r4-1', 'Content-Type': 'application/json' };
+
+      // 1. POST /api/v1/sessions resolves projectId -> realRepo in targetSummary and passes _resolvedTarget to handler
+      const sChall = await fetch(`${base}/api/v1/sessions`, {
+        method: 'POST',
+        headers: cf,
+        body: JSON.stringify({ projectId: 'proj-1', title: 'Audit Task' })
+      });
+      assert.equal(sChall.status, 403);
+      const sChallJson = await sChall.json();
+      assert.equal(sChallJson.targetSummary.includes(realRepo), true);
+      assert.equal(srv.decidePendingConfirmation(sChallJson.confirmId, 'approve').ok, true);
+      const sSt = await (await fetch(`${base}/api/v1/confirm/status?id=${encodeURIComponent(sChallJson.confirmId)}`, { headers: cf })).json();
+      const sOk = await fetch(`${base}/api/v1/sessions`, {
+        method: 'POST',
+        headers: { ...cf, 'X-Agy-Confirm': sSt.confirmToken, 'X-Agy-Confirm-Id': sChallJson.confirmId },
+        body: JSON.stringify({ projectId: 'proj-1', title: 'Audit Task' })
+      });
+      assert.equal(sOk.status, 200);
+      assert.equal(createdCalls.length, 1);
+      assert.equal(createdCalls[0].workspaceUri, `file://${realRepo}`);
+      assert.equal(createdCalls[0]._resolvedTarget?.workspacePath, realRepo);
+
+      // 2. POST /api/v1/git/worktree (add & remove) includes BOTH resolved path AND branch in targetSummary
+      const wtRelPath = 'wt-feat';
+      const wtAbsPath = path.join(realRepo, wtRelPath);
+      const wtAddChall = await fetch(`${base}/api/v1/git/worktree`, {
+        method: 'POST',
+        headers: cf,
+        body: JSON.stringify({ root: realRepo, action: 'add', path: wtRelPath, branch: 'feat-r4', createBranch: true })
+      });
+      assert.equal(wtAddChall.status, 403);
+      const wtAddJson = await wtAddChall.json();
+      assert.equal(wtAddJson.targetSummary.includes(wtAbsPath), true);
+      assert.equal(wtAddJson.targetSummary.includes('feat-r4'), true);
+      assert.equal(srv.decidePendingConfirmation(wtAddJson.confirmId, 'approve').ok, true);
+      const wtAddSt = await (await fetch(`${base}/api/v1/confirm/status?id=${encodeURIComponent(wtAddJson.confirmId)}`, { headers: cf })).json();
+      const wtAddOk = await fetch(`${base}/api/v1/git/worktree`, {
+        method: 'POST',
+        headers: { ...cf, 'X-Agy-Confirm': wtAddSt.confirmToken, 'X-Agy-Confirm-Id': wtAddJson.confirmId },
+        body: JSON.stringify({ root: realRepo, action: 'add', path: wtRelPath, branch: 'feat-r4', createBranch: true })
+      });
+      assert.equal(wtAddOk.status, 200);
+      assert.equal(fs.existsSync(wtAbsPath), true);
+
+      const wtRmChall = await fetch(`${base}/api/v1/git/worktree`, {
+        method: 'POST',
+        headers: cf,
+        body: JSON.stringify({ root: realRepo, action: 'remove', path: wtRelPath, branch: 'feat-r4' })
+      });
+      assert.equal(wtRmChall.status, 403);
+      const wtRmJson = await wtRmChall.json();
+      assert.equal(wtRmJson.targetSummary.includes(wtAbsPath), true);
+      assert.equal(wtRmJson.targetSummary.includes('feat-r4'), true);
+      assert.equal(srv.decidePendingConfirmation(wtRmJson.confirmId, 'approve').ok, true);
+      const wtRmSt = await (await fetch(`${base}/api/v1/confirm/status?id=${encodeURIComponent(wtRmJson.confirmId)}`, { headers: cf })).json();
+      const wtRmOk = await fetch(`${base}/api/v1/git/worktree`, {
+        method: 'POST',
+        headers: { ...cf, 'X-Agy-Confirm': wtRmSt.confirmToken, 'X-Agy-Confirm-Id': wtRmJson.confirmId },
+        body: JSON.stringify({ root: realRepo, action: 'remove', path: wtRelPath, branch: 'feat-r4' })
+      });
+      assert.equal(wtRmOk.status, 200);
+      assert.equal(fs.existsSync(wtAbsPath), false);
+    } finally {
+      await srv.stop();
+    }
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('Review4-2 & Review4-3 (S3/S5): post-body live permission check blocks downgrade and auth/exchange checks post-body expiry', async () => {
+  const http = require('node:http');
+  const sendSlowBody = (url, method, headers, firstPart, secondPart, onHeadersSent) => new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const req = http.request({
+      hostname: u.hostname,
+      port: Number(u.port),
+      path: `${u.pathname}${u.search}`,
+      method,
+      headers: { ...headers, 'Content-Type': 'application/json' }
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        let json = {};
+        try { json = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch {}
+        resolve({ status: res.statusCode, json });
+      });
+    });
+    req.on('error', reject);
+    req.write(firstPart);
+    Promise.resolve(onHeadersSent?.()).then(
+      () => req.end(secondPart),
+      (err) => { req.destroy(err); reject(err); }
+    );
+  });
+
+  const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-r4-perm-'));
+  try {
+    const realWs = fs.realpathSync(wsDir);
+    const wsSvc = createMobileWorkspaceService({ allowedRoots: [realWs] });
+    let perm = 'L2';
+    const srv = new MobileRemoteServer({
+      port: 0,
+      staticDir: '',
+      getToken: () => 'tok-r4-perm',
+      getConfirmSecret: () => 'sec-r4-perm',
+      getPermissionLevel: () => perm,
+      isWriteEnabled: () => true,
+      getChannels: () => ({ loopback: true, cloudflare: true }),
+      mobileWorkspace: wsSvc
+    });
+    await srv.start();
+    try {
+      const base = `http://127.0.0.1:${srv.port}`;
+      const dev = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-r4-perm' } }, { channel: 'cloudflare' });
+      const cf = { Authorization: `Bearer ${dev.token}`, 'cf-ray': 'ray-r4-perm', 'Content-Type': 'application/json' };
+
+      // 1. Pre-approve PUT /api/v1/fs/write at L2
+      const chall = await (await fetch(`${base}/api/v1/fs/write`, {
+        method: 'PUT',
+        headers: cf,
+        body: JSON.stringify({ root: realWs, path: 'downgrade.txt', content: 'should-not-write' })
+      })).json();
+      srv.decidePendingConfirmation(chall.confirmId, 'approve');
+      const st = await (await fetch(`${base}/api/v1/confirm/status?id=${encodeURIComponent(chall.confirmId)}`, { headers: cf })).json();
+
+      // Send body slowly while host drops permission L2 -> L1 in flight
+      const bodyJson = JSON.stringify({ root: realWs, path: 'downgrade.txt', content: 'should-not-write' });
+      const cut = Math.floor(bodyJson.length / 2);
+      const downgradedRes = await sendSlowBody(
+        `${base}/api/v1/fs/write`,
+        'PUT',
+        { ...cf, 'X-Agy-Confirm': st.confirmToken, 'X-Agy-Confirm-Id': chall.confirmId },
+        bodyJson.slice(0, cut),
+        bodyJson.slice(cut),
+        async () => {
+          await new Promise((r) => setTimeout(r, 40));
+          perm = 'L1';
+        }
+      );
+      assert.equal(downgradedRes.status, 403);
+      assert.equal(downgradedRes.json.error, 'PERMISSION_DENIED');
+      assert.equal(fs.existsSync(path.join(realWs, 'downgrade.txt')), false);
+
+      // 2. Pairing ticket valid at headers arrival, expires while reading body on /api/v1/auth/exchange
+      const ticketObj = srv.issuePairingTicket({ ttlMs: 1000 });
+      const ticketEntry = srv.pairingTickets.get(ticketObj.ticket);
+      ticketEntry.expiresAt = Date.now() + 35;
+
+      const expiredExchange = await sendSlowBody(
+        `${base}/api/v1/auth/exchange`,
+        'POST',
+        {},
+        '{"token":',
+        `${JSON.stringify(ticketObj.ticket)}}`,
+        async () => {
+          await new Promise((r) => setTimeout(r, 85));
+        }
+      );
+      assert.equal(expiredExchange.status, 401);
+      assert.equal(expiredExchange.json.error, 'UNAUTHORIZED');
+    } finally {
+      await srv.stop();
+    }
+  } finally {
+    fs.rmSync(wsDir, { recursive: true, force: true });
+  }
+});
+
+test('Review4-4 (S4): Git diff preserves ordinary patches even with repo diff.noprefix=true or diff.mnemonicPrefix=true', async () => {
+  const { execFileSync } = require('node:child_process');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-r4-prefix-'));
+  try {
+    const realRepo = fs.realpathSync(repo);
+    execFileSync('git', ['init'], { cwd: realRepo, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: realRepo, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: realRepo, stdio: 'ignore' });
+
+    fs.mkdirSync(path.join(realRepo, 'a'), { recursive: true });
+    fs.writeFileSync(path.join(realRepo, 'app.js'), 'const v = 1;\n');
+    fs.writeFileSync(path.join(realRepo, 'a', 'notes.txt'), 'notes 1\n');
+    execFileSync('git', ['add', '-A'], { cwd: realRepo, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: realRepo, stdio: 'ignore' });
+
+    fs.writeFileSync(path.join(realRepo, 'app.js'), 'const v = 2;\n');
+    fs.writeFileSync(path.join(realRepo, 'a', 'notes.txt'), 'notes 2\n');
+    fs.writeFileSync(path.join(realRepo, '.env'), 'PREFIX_SECRET=leak\n');
+    execFileSync('git', ['add', '-A'], { cwd: realRepo, stdio: 'ignore' });
+
+    const wsSvc = createMobileWorkspaceService({ allowedRoots: [realRepo] });
+
+    for (const [cfgKey, cfgVal] of [['diff.noprefix', 'true'], ['diff.mnemonicPrefix', 'true']]) {
+      execFileSync('git', ['config', cfgKey, cfgVal], { cwd: realRepo, stdio: 'ignore' });
+      const allDiff = await wsSvc.getGitDiff({ root: realRepo });
+      assert.equal(allDiff.ok, true);
+      assert.equal(allDiff.files.some((f) => f.path === 'app.js'), true, `${cfgKey}: missing app.js in files`);
+      assert.equal(allDiff.files.some((f) => f.path === 'a/notes.txt'), true, `${cfgKey}: missing a/notes.txt in files`);
+      assert.match(allDiff.diffText, /const v = 2;/, `${cfgKey}: missing app.js patch`);
+      assert.match(allDiff.diffText, /notes 2/, `${cfgKey}: missing a/notes.txt patch`);
+      assert.equal(allDiff.diffText.includes('PREFIX_SECRET'), false, `${cfgKey}: leaked .env`);
+
+      const singleDiff = await wsSvc.getGitDiff({ root: realRepo, path: 'a/notes.txt' });
+      assert.equal(singleDiff.ok, true);
+      assert.match(singleDiff.diffText, /notes 2/, `${cfgKey}: missing single-file a/notes.txt patch`);
+
+      execFileSync('git', ['config', '--unset', cfgKey], { cwd: realRepo, stdio: 'ignore' });
+    }
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});

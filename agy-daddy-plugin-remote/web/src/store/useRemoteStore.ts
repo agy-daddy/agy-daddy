@@ -102,6 +102,7 @@ import { RemoteSseClient, type SseStatus } from './sse';
 import {
   clearSavedToken,
   extractTokenAndScrubUrl,
+  loadSavedToken,
   saveToken,
   scrubSwitchTicketFromUrl,
   syncSessionUrl
@@ -217,6 +218,7 @@ export interface RemoteState {
 }
 
 const PIN_ENABLED_HINT_KEY = 'agy_remote_pin_enabled';
+const PENDING_LOGOUT_KEY = 'agy_remote_pending_logout';
 
 function readBoolPref(key: string, fallback: boolean): boolean {
   try {
@@ -720,6 +722,7 @@ export class RemoteStoreController {
     return createTranslator(this.state.locale)(key, params);
   }
   private optimisticSeq = 0;
+  private authMutationSeq = 0;
   private pendingSwitchTicket = '';
 
   constructor() {
@@ -883,6 +886,17 @@ export class RemoteStoreController {
     currentToken = '',
     opts: { forceResetOrigin?: boolean } = {}
   ): Promise<string> {
+    if (readBoolPref(PENDING_LOGOUT_KEY, false)) {
+      if (typeof api.logoutAuthSession === 'function') {
+        try {
+          const res = await api.logoutAuthSession({ forceSameOrigin: true, skipAuth: true });
+          if (res?.ok !== false) {
+            removePref(PENDING_LOGOUT_KEY);
+          }
+        } catch {}
+      }
+      return '';
+    }
     if (typeof api.checkAuthSession !== 'function') return '';
     try {
       const localSess = await api.checkAuthSession({ sameOriginOnly: true });
@@ -920,9 +934,12 @@ export class RemoteStoreController {
       try {
         const redeemed = await api.redeemSwitchTicket(switchTicket);
         if (redeemed?.authToken) {
+          this.authMutationSeq += 1;
+          removePref(PENDING_LOGOUT_KEY);
           saveToken(redeemed.authToken);
           this.setState({
             token: redeemed.authToken,
+            authError: '',
             activeSessionId: redeemed.sessionId || this.state.activeSessionId || refreshed.sessionId,
             composerText: redeemed.draftText || this.state.composerText,
             enteredFromLanding: true
@@ -937,6 +954,8 @@ export class RemoteStoreController {
         scrubSwitchTicketFromUrl();
       }
     } else if (refreshed.token) {
+      this.authMutationSeq += 1;
+      removePref(PENDING_LOGOUT_KEY);
       let resolvedToken = refreshed.token;
       let exchanged = false;
       if (!resolvedToken.startsWith('ags_') && typeof api.exchangeAuthToken === 'function') {
@@ -957,14 +976,17 @@ export class RemoteStoreController {
       }
       this.setState({
         token: resolvedToken,
+        authError: '',
         activeSessionId: this.state.activeSessionId || refreshed.sessionId,
         enteredFromLanding: this.state.enteredFromLanding || refreshed.enteredFromLanding
       });
     } else {
       const cookieToken = await this.recoverCookieSession('');
       if (cookieToken) {
+        this.authMutationSeq += 1;
         this.setState({
           token: cookieToken,
+          authError: '',
           activeSessionId: this.state.activeSessionId || refreshed.sessionId,
           enteredFromLanding: this.state.enteredFromLanding || refreshed.enteredFromLanding
         });
@@ -1207,8 +1229,10 @@ export class RemoteStoreController {
         }
       } catch {}
     }
+    this.authMutationSeq += 1;
     this.pinSessionToken = '';
     this.sse?.setPinSession('');
+    removePref(PENDING_LOGOUT_KEY);
     saveToken(clean);
     this.setState({ token: clean, authError: '', pinError: '' });
     const canProceed = await this.checkPinGateBeforeSync();
@@ -1266,7 +1290,38 @@ export class RemoteStoreController {
   }
 
   public logoutToken(): void {
-    void api.logoutAuthSession?.().catch(() => {});
+    const hadToken = Boolean(this.state.token || loadSavedToken());
+    const seq = ++this.authMutationSeq;
+    if (hadToken) {
+      writeBoolPref(PENDING_LOGOUT_KEY, true);
+      const logoutReq = api.logoutAuthSession?.();
+      if (logoutReq && typeof logoutReq.then === 'function') {
+        void logoutReq.then(
+          (res) => {
+            if (res?.ok !== false) {
+              removePref(PENDING_LOGOUT_KEY);
+              return;
+            }
+            if (seq === this.authMutationSeq && !this.state.token) {
+              const msg = this.t('store.logoutFailed');
+              this.setState({ authError: msg });
+              this.showToast(msg);
+            }
+          },
+          () => {
+            if (seq === this.authMutationSeq && !this.state.token) {
+              const msg = this.t('store.logoutFailed');
+              this.setState({ authError: msg });
+              this.showToast(msg);
+            }
+          }
+        );
+      } else {
+        removePref(PENDING_LOGOUT_KEY);
+      }
+    } else {
+      removePref(PENDING_LOGOUT_KEY);
+    }
     clearSavedToken();
     clearSessionConfirmToken();
     removePref(PIN_ENABLED_HINT_KEY);

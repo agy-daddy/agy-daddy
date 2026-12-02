@@ -677,6 +677,7 @@ export interface I18nMessages {
   'store.l2ConfirmTitle': string;
   'store.l2ConfirmHint': string;
   'store.ticketExpired': string;
+  'store.logoutFailed': string;
   'store.authInvalid': string;
   'store.networkUnreachable': string;
   'store.connectFailed': string;

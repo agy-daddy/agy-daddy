@@ -1222,10 +1222,12 @@ export const api = {
       forceSameOrigin: Boolean(opts?.sameOriginOnly)
     }),
 
-  logoutAuthSession: () =>
+  logoutAuthSession: (opts?: { forceSameOrigin?: boolean; skipAuth?: boolean }) =>
     requestJson<{ ok: boolean; loggedOut?: boolean }>('/api/v1/auth/logout', {
       method: 'POST',
-      confirmable: false
+      confirmable: false,
+      skipAuth: Boolean(opts?.skipAuth),
+      forceSameOrigin: Boolean(opts?.forceSameOrigin)
     }),
 
   pingLatency: async (probeUrl?: string, timeoutMs = 2200): Promise<number> => {

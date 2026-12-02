@@ -528,4 +528,104 @@ describe('Token persistence, URL scrubbing, and reload reconnect', () => {
     ctrl.destroy();
     clearSavedToken();
   });
+
+  it('RemoteStoreController keeps signed-out state across reload when /api/v1/auth/logout fails', async () => {
+    window.localStorage.setItem('agy_remote_token', 'ags_logout_fail_1');
+    window.history.replaceState(null, '', '/?enter=1');
+
+    vi.stubGlobal(
+      'EventSource',
+      class MockEventSource {
+        addEventListener() {}
+        close() {}
+      }
+    );
+
+    let logoutAttempt = 0;
+    let bootstrapCount = 0;
+    let authSessionChecks = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const headers = new Headers(init?.headers);
+        if (url.endsWith('/api/v1/auth/logout')) {
+          logoutAttempt += 1;
+          if (logoutAttempt === 1) {
+            return {
+              ok: false,
+              status: 500,
+              text: async () => JSON.stringify({ ok: false, error: 'LOGOUT_UNAVAILABLE' })
+            };
+          }
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ ok: true, loggedOut: true })
+          };
+        }
+        if (url === '/api/v1/auth/session') {
+          authSessionChecks += 1;
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                ok: true,
+                authenticated: true,
+                deviceId: 'dev_still_cookie',
+                sessionToken: 'ags_still_valid_cookie'
+              })
+          };
+        }
+        if (url.endsWith('/api/v1/bootstrap')) {
+          bootstrapCount += 1;
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                ok: true,
+                channel: 'cloudflare',
+                permissionLevel: 'L1',
+                writeEnabled: true,
+                models: [{ id: 'g25', shortName: 'G2.5' }],
+                workspaces: ['/repo']
+              })
+          };
+        }
+        if (url.endsWith('/api/v1/sessions')) {
+          return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, sessions: [] }) };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, auth: headers.get('Authorization') || '' }) };
+      })
+    );
+
+    const ctrl1 = new RemoteStoreController();
+    ctrl1.logoutToken();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(ctrl1.getState().token).toBe('');
+    expect(ctrl1.getState().authError).not.toBe('');
+    expect(window.localStorage.getItem('agy_remote_pending_logout')).toBe('1');
+    ctrl1.destroy();
+
+    // Reload while server still had the old Cookie before retry revocation runs
+    const ctrl2 = new RemoteStoreController();
+    await ctrl2.init();
+
+    expect(logoutAttempt).toBe(2);
+    expect(authSessionChecks).toBe(0);
+    expect(bootstrapCount).toBe(0);
+    expect(ctrl2.getState().token).toBe('');
+    expect(window.localStorage.getItem('agy_remote_pending_logout')).toBeNull();
+
+    // Explicit sign-in works cleanly after logout completes
+    await ctrl2.submitManualToken('ags_relogin_after_logout');
+    expect(ctrl2.getState().token).toBe('ags_relogin_after_logout');
+    expect(bootstrapCount).toBe(1);
+
+    ctrl2.destroy();
+    clearSavedToken();
+  });
 });

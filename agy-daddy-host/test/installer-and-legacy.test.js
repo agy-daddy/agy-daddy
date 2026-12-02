@@ -7,8 +7,9 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 const { execFileSync } = require('node:child_process');
-const { createTarGzBuffer, extractTarGzToDir } = require('../src/core/tar');
+const { createTarGzBuffer, extractTarGzToDir, parseTarBuffer } = require('../src/core/tar');
 const {
   parsePluginSource,
   installPlugin,
@@ -156,6 +157,9 @@ test('安装器：local 软链、git 锁定 SHA 升级与回滚、npm sha512 校
     assert.equal(npmInstalled.plugin.id, 'third.npmdemo');
     assert.equal(npmInstalled.plugin.version, '2.0.0');
     assert.equal(npmInstalled.plugin.npmIntegrity, sha512);
+    assert.equal(npmInstalled.integrityVerified, true);
+    assert.equal(npmInstalled.plugin.integrityVerified, true);
+    assert.deepEqual(npmInstalled.warnings, []);
   } finally {
     if (npmServer) await new Promise((resolve) => npmServer.close(resolve));
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -556,4 +560,268 @@ test('parsePluginSource 支持解析 GitHub /tree/<ref>/<subpath> 浏览器地�
     () => parsePluginSource('https://github.com/agy-daddy/agy-daddy/tree/main/..%2Fescape'),
     /Invalid plugin subpath/
   );
+});
+
+function buildTarEntryBlocks(name, typeFlag, dataBuf = Buffer.alloc(0), linkName = '') {
+  const header = Buffer.alloc(512, 0);
+  header.write(String(name || '').slice(0, 100), 0, 'utf8');
+  header.write('0000644\0', 100, 'utf8');
+  header.write('0000000\0', 108, 'utf8');
+  header.write('0000000\0', 116, 'utf8');
+  header.write(dataBuf.length.toString(8).padStart(11, '0') + '\0', 124, 'utf8');
+  header.write('00000000000\0', 136, 'utf8');
+  header.fill(' ', 148, 156);
+  header.write(String(typeFlag || '0'), 156, 'utf8');
+  if (linkName) {
+    header.write(String(linkName).slice(0, 100), 157, 'utf8');
+  }
+  header.write('ustar\0', 257, 'utf8');
+  header.write('00', 263, 'utf8');
+  let sum = 0;
+  for (let i = 0; i < 512; i++) sum += header[i];
+  header.write(sum.toString(8).padStart(6, '0') + '\0 ', 148, 'utf8');
+  const rem = dataBuf.length % 512;
+  const pad = rem === 0 ? Buffer.alloc(0) : Buffer.alloc(512 - rem, 0);
+  return Buffer.concat([header, dataBuf, pad]);
+}
+
+function makePaxRecord(key, value) {
+  const body = `${key}=${value}\n`;
+  let len = Buffer.byteLength(body, 'utf8') + 2;
+  while (true) {
+    const candidate = `${len} ${body}`;
+    const actualLen = Buffer.byteLength(candidate, 'utf8');
+    if (actualLen === len) return Buffer.from(candidate, 'utf8');
+    len = actualLen;
+  }
+}
+
+test('F1: tar 解包支持 PAX x 长名（真实 tar --format=pax）、GNU L/K、全局 g 隔离、.. 拦截与链接跳过', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-tar-pax-'));
+  try {
+    // 1. 真实 tar --format=pax 生成包含 135 字符路径的归档作为 fixture，且验证不会污染后续条目
+    const paxStage = path.join(tmp, 'pax-stage');
+    const longRel = `src/${'n'.repeat(120)}.js`;
+    const archiveRel = `package/${longRel}`; // 135 字符
+    assert.equal(archiveRel.length, 135);
+    fs.mkdirSync(path.join(paxStage, 'package', 'src'), { recursive: true });
+    fs.writeFileSync(path.join(paxStage, archiveRel), 'module.exports = { long: true };\n');
+    fs.writeFileSync(path.join(paxStage, 'package', 'next.js'), 'module.exports = { next: true };\n');
+
+    const paxTgzPath = path.join(tmp, 'pax.tgz');
+    execFileSync('tar', ['--format=pax', '-czf', paxTgzPath, '-C', paxStage, archiveRel, 'package/next.js'], {
+      env: { ...process.env, COPYFILE_DISABLE: '1' }
+    });
+    const paxOut = path.join(tmp, 'pax-out');
+    const paxRes = extractTarGzToDir(fs.readFileSync(paxTgzPath), paxOut, { strip: 1 });
+    assert.equal(paxRes.extracted, 2);
+    assert.equal(fs.readFileSync(path.join(paxOut, longRel), 'utf8'), 'module.exports = { long: true };\n');
+    assert.equal(fs.readFileSync(path.join(paxOut, 'next.js'), 'utf8'), 'module.exports = { next: true };\n');
+
+    // 2. GNU L 长文件名与 GNU K 长链接名（链接条目仍不落盘）
+    const gnuLongRel = `gnu/${'g'.repeat(120)}.js`;
+    const gnuLongTarget = `targets/${'k'.repeat(120)}.js`;
+    const gnuTar = Buffer.concat([
+      buildTarEntryBlocks('././@LongLink', 'L', Buffer.from(`package/${gnuLongRel}\0`, 'utf8')),
+      buildTarEntryBlocks('package/truncated', '0', Buffer.from('gnu-ok', 'utf8')),
+      buildTarEntryBlocks('././@LongLink', 'K', Buffer.from(gnuLongTarget + '\0', 'utf8')),
+      buildTarEntryBlocks('package/sym.js', '2', Buffer.alloc(0), 'truncated-link'),
+      Buffer.alloc(1024, 0)
+    ]);
+    const parsedGnu = parseTarBuffer(gnuTar);
+    assert.equal(parsedGnu[0].name, `package/${gnuLongRel}`);
+    assert.equal(parsedGnu[1].linkname, gnuLongTarget);
+    const gnuOut = path.join(tmp, 'gnu-out');
+    const gnuRes = extractTarGzToDir(zlib.gzipSync(gnuTar), gnuOut, { strip: 1 });
+    assert.equal(gnuRes.extracted, 1);
+    assert.equal(fs.readFileSync(path.join(gnuOut, gnuLongRel), 'utf8'), 'gnu-ok');
+    assert.equal(fs.existsSync(path.join(gnuOut, 'sym.js')), false);
+
+    // 3. PAX x 声明的 path 含 .. 时必须被拒绝（即使 ustar 头是无害短名），且 PAX linkpath 的链接不落盘
+    const evilPaxTar = Buffer.concat([
+      buildTarEntryBlocks('package/PaxHeader', 'x', makePaxRecord('path', 'package/../../evil.js')),
+      buildTarEntryBlocks('package/safe.js', '0', Buffer.from('evil', 'utf8')),
+      Buffer.alloc(1024, 0)
+    ]);
+    assert.throws(
+      () => extractTarGzToDir(zlib.gzipSync(evilPaxTar), path.join(tmp, 'evil-out'), { strip: 1 }),
+      /Unsafe path traversal/
+    );
+
+    const paxSymTar = Buffer.concat([
+      buildTarEntryBlocks('package/PaxHeader', 'x', makePaxRecord('linkpath', '/etc/passwd')),
+      buildTarEntryBlocks('package/hardlink.js', '1', Buffer.alloc(0), 'placeholder'),
+      Buffer.alloc(1024, 0)
+    ]);
+    const parsedSym = parseTarBuffer(paxSymTar);
+    assert.equal(parsedSym[0].linkname, '/etc/passwd');
+    const symOut = path.join(tmp, 'sym-out');
+    const symRes = extractTarGzToDir(zlib.gzipSync(paxSymTar), symOut, { strip: 1 });
+    assert.equal(symRes.extracted, 0);
+    assert.equal(fs.existsSync(path.join(symOut, 'hardlink.js')), false);
+
+    // 4. PAX g 全局头里的 path 不影响后续条目
+    const globalPaxTar = Buffer.concat([
+      buildTarEntryBlocks('pax_global_header', 'g', makePaxRecord('path', 'package/hijacked.js')),
+      buildTarEntryBlocks('package/ok.js', '0', Buffer.from('ok', 'utf8')),
+      Buffer.alloc(1024, 0)
+    ]);
+    const gOut = path.join(tmp, 'g-out');
+    const gRes = extractTarGzToDir(zlib.gzipSync(globalPaxTar), gOut, { strip: 1 });
+    assert.equal(gRes.extracted, 1);
+    assert.equal(fs.readFileSync(path.join(gOut, 'ok.js'), 'utf8'), 'ok');
+    assert.equal(fs.existsSync(path.join(gOut, 'hijacked.js')), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('F2: 解压上限、tarball 下载上限与 npm integrity 缺失/非 sha512 警告和可配置拦截', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-f2-'));
+  const stateDir = path.join(tmp, 'state');
+  const pluginsDir = path.join(tmp, 'plugins');
+
+  // 1. gunzip 解压大小上限拦截
+  const bigTgz = createTarGzBuffer({
+    'agy-plugin.json': JSON.stringify({ ok: true }),
+    'big.txt': 'A'.repeat(4096)
+  });
+  assert.throws(
+    () => extractTarGzToDir(bigTgz, path.join(tmp, 'bomb-out'), { strip: 1, maxOutputLength: 1024 }),
+    (err) => err?.code === 'TARBALL_UNCOMPRESSED_TOO_LARGE' && /exceeds limit/.test(err.message)
+  );
+
+  // 2. npm tarball 下载大小上限与 integrity 缺失/sha1 警告
+  const manifestObj = {
+    schemaVersion: 1,
+    id: 'third.f2demo',
+    publisher: 'third',
+    version: '1.0.0',
+    displayName: 'F2 Demo',
+    engines: { agyDaddy: '^1.0.0' },
+    main: './index.js',
+    permissions: ['bridge:route']
+  };
+  const validTgz = createTarGzBuffer({
+    'package.json': JSON.stringify({ name: '@third/f2-demo', version: '1.0.0' }),
+    'agy-plugin.json': JSON.stringify(manifestObj),
+    'index.js': 'module.exports={activate(){}};'
+  });
+  const sha1Hex = crypto.createHash('sha1').update(validTgz).digest('hex');
+
+  let integrityMode = 'missing';
+  let streamWithoutContentLength = false;
+  let server = null;
+  try {
+    server = http.createServer((req, res) => {
+      const port = server.address().port;
+      if (req.url.includes('f2-demo') && !req.url.endsWith('.tgz')) {
+        const dist = { tarball: `http://127.0.0.1:${port}/pkg.tgz` };
+        if (integrityMode === 'sha1') {
+          dist.integrity = `sha1-${Buffer.from(sha1Hex, 'hex').toString('base64')}`;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          name: '@third/f2-demo',
+          versions: { '1.0.0': { dist } }
+        }));
+      } else if (req.url === '/pkg.tgz') {
+        if (streamWithoutContentLength) {
+          res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+          res.write(validTgz.subarray(0, 200));
+          res.end(validTgz.subarray(200));
+        } else {
+          res.writeHead(200, {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': String(validTgz.length)
+          });
+          res.end(validTgz);
+        }
+      } else {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port;
+    const regUrl = `http://127.0.0.1:${port}`;
+
+    // 2a. integrity 缺失：默认警告并允许安装，返回 integrityVerified: false
+    const warnedMissing = [];
+    const resMissing = await installPlugin('npm:@third/f2-demo@1.0.0', {
+      stateDir,
+      pluginsDir,
+      npmRegistryUrl: regUrl,
+      trustLevel: 'T2',
+      grantedPermissions: ['bridge:route'],
+      onWarning: (msg) => warnedMissing.push(msg)
+    });
+    assert.equal(resMissing.ok, true);
+    assert.equal(resMissing.integrityVerified, false);
+    assert.equal(resMissing.plugin.integrityVerified, false);
+    assert.equal(resMissing.warnings.length, 1);
+    assert.match(resMissing.warnings[0], /missing dist\.integrity/);
+    assert.deepEqual(warnedMissing, resMissing.warnings);
+
+    // 2b. 仅 sha1：同样警告并标记 integrityVerified: false
+    integrityMode = 'sha1';
+    const warnedSha1 = [];
+    const resSha1 = await installPlugin('npm:@third/f2-demo@1.0.0', {
+      stateDir,
+      pluginsDir,
+      npmRegistryUrl: regUrl,
+      trustLevel: 'T2',
+      grantedPermissions: ['bridge:route'],
+      onWarning: (msg) => warnedSha1.push(msg)
+    });
+    assert.equal(resSha1.integrityVerified, false);
+    assert.equal(resSha1.warnings.length, 1);
+    assert.match(resSha1.warnings[0], /unsupported integrity algorithm/);
+    assert.deepEqual(warnedSha1, resSha1.warnings);
+
+    // 2c. requireIntegrity: true 时拒绝安装
+    await assert.rejects(
+      () => installPlugin('npm:@third/f2-demo@1.0.0', {
+        stateDir,
+        pluginsDir,
+        npmRegistryUrl: regUrl,
+        trustLevel: 'T2',
+        grantedPermissions: ['bridge:route'],
+        requireIntegrity: true
+      }),
+      (err) => err?.code === 'NPM_INTEGRITY_REQUIRED'
+    );
+
+    // 2d. tarball 下载大小上限（Content-Length 与无 Content-Length 流式读取）
+    integrityMode = 'missing';
+    await assert.rejects(
+      () => installPlugin('npm:@third/f2-demo@1.0.0', {
+        stateDir,
+        pluginsDir,
+        npmRegistryUrl: regUrl,
+        trustLevel: 'T2',
+        grantedPermissions: ['bridge:route'],
+        maxTarballBytes: 128,
+        onWarning: () => {}
+      }),
+      (err) => err?.code === 'TARBALL_TOO_LARGE'
+    );
+
+    streamWithoutContentLength = true;
+    await assert.rejects(
+      () => installPlugin('npm:@third/f2-demo@1.0.0', {
+        stateDir,
+        pluginsDir,
+        npmRegistryUrl: regUrl,
+        trustLevel: 'T2',
+        grantedPermissions: ['bridge:route'],
+        maxTarballBytes: 128,
+        onWarning: () => {}
+      }),
+      (err) => err?.code === 'TARBALL_TOO_LARGE'
+    );
+  } finally {
+    if (server) await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

@@ -21,6 +21,8 @@ const {
   copyDirSync,
   moveDirSync,
   defaultGitRunner,
+  isGitShaRef,
+  checkoutGitShaRef,
   rollbackPlugin,
   sortPluginsByDependency
 } = require('./installer');
@@ -529,31 +531,20 @@ async function stagePluginCandidate({ rec, targetInfo, regEntry, pluginsDir, opt
       if (!options.gitRunner && isTestMode() && !isLoopbackOrLocalUrl(cloneUrl) && options.allowNetworkInTest !== true) {
         throw makeUpdateError('UPDATE_NETWORK_ERROR', `Test mode blocked git clone from ${redactUrl(cloneUrl)}`);
       }
-      const isShaRef = Boolean(targetInfo.candidateRef && /^[0-9a-f]{7,40}$/i.test(targetInfo.candidateRef));
-      const cloneArgs = ['clone', '--depth', '1'];
-      if (targetInfo.candidateRef && !isShaRef) {
-        cloneArgs.push('--branch', targetInfo.candidateRef);
-      }
-      cloneArgs.push('-c', 'core.autocrlf=false', '--', cloneUrl, stagingDir);
-      try {
-        gitRun(cloneArgs, undefined, boundCtx?.gitEnv);
-      } catch (cloneErr) {
-        if (isShaRef) {
-          try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch {}
-          fs.mkdirSync(stagingDir, { recursive: true });
-          gitRun(['init'], stagingDir, boundCtx?.gitEnv);
-          gitRun(['config', 'core.autocrlf', 'false'], stagingDir, boundCtx?.gitEnv);
-          gitRun(['remote', 'add', 'origin', '--', cloneUrl], stagingDir, boundCtx?.gitEnv);
-          gitRun(['fetch', '--depth', '1', 'origin', '--', targetInfo.candidateRef], stagingDir, boundCtx?.gitEnv);
-          gitRun(['checkout', 'FETCH_HEAD'], stagingDir, boundCtx?.gitEnv);
-        } else {
-          throw cloneErr;
+      if (isGitShaRef(targetInfo.candidateRef)) {
+        commitSha = checkoutGitShaRef(gitRun, cloneUrl, stagingDir, targetInfo.candidateRef, boundCtx?.gitEnv);
+      } else {
+        const cloneArgs = ['clone', '--depth', '1'];
+        if (targetInfo.candidateRef) {
+          cloneArgs.push('--branch', targetInfo.candidateRef);
         }
-      }
-      try {
-        commitSha = gitRun(['rev-parse', 'HEAD'], stagingDir, boundCtx?.gitEnv) || targetInfo.latestCommit || null;
-      } catch {
-        commitSha = targetInfo.latestCommit || null;
+        cloneArgs.push('-c', 'core.autocrlf=false', '--', cloneUrl, stagingDir);
+        gitRun(cloneArgs, undefined, boundCtx?.gitEnv);
+        try {
+          commitSha = gitRun(['rev-parse', 'HEAD'], stagingDir, boundCtx?.gitEnv) || targetInfo.latestCommit || null;
+        } catch {
+          commitSha = targetInfo.latestCommit || null;
+        }
       }
       const subpath = boundCtx?.subpath || rec.subpath || regEntry?.subpath || null;
       if (subpath) {

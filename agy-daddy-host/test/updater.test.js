@@ -1167,3 +1167,63 @@ test('Regression: Git/GitHub 旧 tag 或旧 Release 不误判更新，annotated 
   assert.equal(crlfRes.ok, true);
   assert.equal(readInstalledIndex({ stateDir }).plugins['third.designfix'].version, '0.3.1');
 });
+
+test('Regression: 插件更新的 candidateRef 为 SHA 时检出该提交而非默认分支 HEAD', async (t) => {
+  const root = makeTempDir(t, 'agy-upd-sha-');
+  const stateDir = path.join(root, 'state');
+  const pluginsDir = path.join(root, 'plugins');
+  const wrapperHost = path.join(root, 'wrapper-host');
+  fs.mkdirSync(wrapperHost, { recursive: true });
+  fs.writeFileSync(path.join(wrapperHost, 'package.json'), JSON.stringify({ name: '@agy-daddy/host', version: '1.1.8' }));
+  fs.writeFileSync(path.join(wrapperHost, '.install-meta.json'), JSON.stringify({ installMode: 'wrapper', wrapperVersion: '1.0.0' }));
+
+  const repoDir = path.join(root, 'sha-repo');
+  fs.mkdirSync(repoDir, { recursive: true });
+  execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir });
+  execFileSync('git', ['config', 'user.email', 'test@agy.local'], { cwd: repoDir });
+  execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repoDir });
+  const commitVersion = (version) => {
+    fs.writeFileSync(path.join(repoDir, 'agy-plugin.json'), JSON.stringify({
+      schemaVersion: 1,
+      id: 'third.updsha',
+      publisher: 'third',
+      version,
+      displayName: 'Update SHA',
+      engines: { agyDaddy: '^1.0.0' },
+      world: 'isolated',
+      main: './index.js',
+      permissions: []
+    }, null, 2));
+    fs.writeFileSync(path.join(repoDir, 'index.js'), `module.exports = { v: ${JSON.stringify(version)} };`);
+    execFileSync('git', ['add', '.'], { cwd: repoDir });
+    execFileSync('git', ['commit', '-m', `release ${version}`], { cwd: repoDir });
+    return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoDir, encoding: 'utf8' }).trim();
+  };
+
+  const shaV1 = commitVersion('1.0.0');
+  await installPlugin(`git:file://${repoDir}#main`, { stateDir, pluginsDir, trustLevel: 'T2' });
+  assert.equal(readInstalledIndex({ stateDir }).plugins['third.updsha'].commitSha, shaV1);
+  const shaV2 = commitVersion('1.1.0');
+  commitVersion('1.2.0');
+
+  const upd = await applyUpdates({
+    targets: ['third.updsha'],
+    checkResult: {
+      targets: {
+        'third.updsha': {
+          sourceKind: 'git',
+          sourceUrl: `file://${repoDir}`,
+          latestVersion: '1.1.0',
+          latestCommit: shaV2,
+          candidateRef: shaV2,
+          status: 'available'
+        }
+      }
+    }
+  }, { stateDir, pluginsDir, hostRoot: wrapperHost });
+  assert.equal(upd.ok, true, JSON.stringify(upd));
+  const rec = readInstalledIndex({ stateDir }).plugins['third.updsha'];
+  assert.equal(rec.commitSha, shaV2);
+  assert.equal(rec.version, '1.1.0');
+  assert.match(fs.readFileSync(path.join(rec.installPath, 'index.js'), 'utf8'), /"1\.1\.0"/);
+});

@@ -397,6 +397,41 @@ function defaultGitRunner(args, cwd, env) {
   }).trim();
 }
 
+function isGitShaRef(ref) {
+  return Boolean(ref && /^[0-9a-f]{7,40}$/i.test(ref));
+}
+
+function checkoutGitShaRef(gitRun, repoUrl, destDir, sha, env) {
+  try { fs.rmSync(destDir, { recursive: true, force: true }); } catch {}
+  fs.mkdirSync(destDir, { recursive: true });
+  gitRun(['init'], destDir, env);
+  gitRun(['config', 'core.autocrlf', 'false'], destDir, env);
+  gitRun(['config', 'core.eol', 'lf'], destDir, env);
+  gitRun(['remote', 'add', 'origin', '--', repoUrl], destDir, env);
+  let shallowFetched = true;
+  try {
+    gitRun(['fetch', '--depth', '1', 'origin', '--', sha], destDir, env);
+  } catch {
+    shallowFetched = false;
+  }
+  if (shallowFetched) {
+    gitRun(['checkout', '--detach', 'FETCH_HEAD'], destDir, env);
+  } else {
+    gitRun(['fetch', '--tags', 'origin'], destDir, env);
+    let resolved;
+    try {
+      resolved = String(gitRun(['rev-parse', '--verify', '--quiet', `${sha}^{commit}`], destDir, env) || '').trim();
+    } catch {}
+    if (!resolved) throw new Error(`Pinned git ref ${sha} was not found in the remote repository`);
+    gitRun(['checkout', '--detach', resolved], destDir, env);
+  }
+  const head = String(gitRun(['rev-parse', 'HEAD'], destDir, env) || '').trim();
+  if (!head.toLowerCase().startsWith(String(sha).toLowerCase())) {
+    throw new Error(`Pinned git ref ${sha} could not be checked out (HEAD is ${head || 'unknown'})`);
+  }
+  return head;
+}
+
 function encodeNpmPackagePath(packageName) {
   const pkg = String(packageName || '').trim();
   if (pkg.startsWith('@')) {
@@ -530,24 +565,19 @@ async function installPlugin(spec, options = {}) {
           }
         } catch {}
       }
-      const isShaRef = Boolean(effectiveRef && /^[0-9a-f]{7,40}$/i.test(effectiveRef));
+      const isShaRef = isGitShaRef(effectiveRef);
       const doClone = (targetUrl) => {
+        if (isShaRef) {
+          commitSha = checkoutGitShaRef(gitRun, targetUrl, stagingDir, effectiveRef, options.gitEnv);
+          return;
+        }
         const cloneArgs = ['clone', '--depth', '1'];
-        if (effectiveRef && !isShaRef) cloneArgs.push('--branch', effectiveRef);
+        if (effectiveRef) cloneArgs.push('--branch', effectiveRef);
         cloneArgs.push(...NO_EOL_CONVERSION_CLONE_ARGS, '--', targetUrl, stagingDir);
         try {
           gitRun(cloneArgs, undefined, options.gitEnv);
         } catch (cloneErr) {
-          if (isShaRef) {
-            try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch {}
-            fs.mkdirSync(stagingDir, { recursive: true });
-            gitRun(['init'], stagingDir, options.gitEnv);
-            gitRun(['config', 'core.autocrlf', 'false'], stagingDir, options.gitEnv);
-            gitRun(['config', 'core.eol', 'lf'], stagingDir, options.gitEnv);
-            gitRun(['remote', 'add', 'origin', '--', targetUrl], stagingDir, options.gitEnv);
-            gitRun(['fetch', '--depth', '1', 'origin', '--', effectiveRef], stagingDir, options.gitEnv);
-            gitRun(['checkout', 'FETCH_HEAD'], stagingDir, options.gitEnv);
-          } else if (effectiveRef && parsed.registryEntry) {
+          if (effectiveRef && parsed.registryEntry) {
             try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch {}
             gitRun(['clone', '--depth', '1', ...NO_EOL_CONVERSION_CLONE_ARGS, '--', targetUrl, stagingDir], undefined, options.gitEnv);
           } else {
@@ -565,7 +595,7 @@ async function installPlugin(spec, options = {}) {
           throw err;
         }
       }
-      commitSha = gitRun(['rev-parse', 'HEAD'], stagingDir, options.gitEnv);
+      if (!isShaRef) commitSha = gitRun(['rev-parse', 'HEAD'], stagingDir, options.gitEnv);
       if (effectiveSubpath) {
         const safeSubpath = assertSafeSubpath(effectiveSubpath);
         const resolvedSubdir = path.resolve(stagingDir, safeSubpath);
@@ -1289,6 +1319,8 @@ module.exports = {
   copyDirSync,
   moveDirSync,
   defaultGitRunner,
+  isGitShaRef,
+  checkoutGitShaRef,
   fetchNpmTarballToDir,
   backupForRollback,
   installPlugin,

@@ -557,6 +557,7 @@ class WebServer {
     this._sockets = new Set();
     this._sseClients = new Set();
     this._sessionPollers = new Map();
+    this._inFlightSessionPolls = new Map();
     this._pollerFocusSeq = 0;
     this._sessionQueues = new Map();
     this._queueDispatching = new Set();
@@ -1914,6 +1915,7 @@ class WebServer {
             } catch {}
           }
           await this.harnessAdapter.deleteSession(id);
+          this._stopSessionPoller(id);
           let revision = 0;
           if (orgProvider && typeof orgProvider.deleteSessionOrgRecord === 'function') {
             const cleanRes = orgProvider.deleteSessionOrgRecord(id, { mode: 'host_deleted' });
@@ -3567,6 +3569,18 @@ class WebServer {
     this._rebalanceSessionPollers();
   }
 
+  _stopSessionPoller(sessionId) {
+    if (!sessionId) return;
+    this._sessionQueues.delete(sessionId);
+    const entry = this._sessionPollers.get(sessionId);
+    if (!entry) return;
+    if (entry.timer) clearTimeout(entry.timer);
+    entry.timer = null;
+    entry.pending = false;
+    this._sessionPollers.delete(sessionId);
+    this._rebalanceSessionPollers();
+  }
+
   _listQueue(sessionId) {
     const id = typeof sessionId === 'string' ? sessionId.trim() : '';
     const queue = this._sessionQueues.get(id);
@@ -3798,6 +3812,26 @@ class WebServer {
     this._sessionPollers.clear();
   }
 
+  _finalizeSessionPoll(sessionId, entry) {
+    entry.running = false;
+    if (this._sessionPollers.get(sessionId) !== entry) return;
+    if (!this._shouldKeepSessionPoller(sessionId, entry)) {
+      if (entry.timer) clearTimeout(entry.timer);
+      entry.timer = null;
+      this._sessionPollers.delete(sessionId);
+      this._rebalanceSessionPollers();
+    } else if (entry.consecutiveFailures > 0) {
+      entry.pending = false;
+      this._rebalanceSessionPollers(sessionId);
+    } else if (entry.pending) {
+      entry.pending = false;
+      void this._pollSessionDelta(sessionId);
+      this._rebalanceSessionPollers();
+    } else {
+      this._rebalanceSessionPollers(sessionId);
+    }
+  }
+
   async _pollSessionDelta(sessionId) {
     const entry = this._sessionPollers.get(sessionId);
     if (!entry || typeof this.harnessAdapter?.pollDelta !== 'function') return;
@@ -3810,9 +3844,34 @@ class WebServer {
       entry.timer = null;
     }
     entry.running = true;
+    const existingInFlight = this._inFlightSessionPolls.get(sessionId);
+    if (existingInFlight) {
+      entry.pending = true;
+      try {
+        await existingInFlight;
+      } catch {
+        // Prior poller instance owns the failed attempt; this entry retries cleanly via pending.
+      } finally {
+        this._finalizeSessionPoll(sessionId, entry);
+      }
+      return;
+    }
     let isRunningNow = this._isRunningStatus(entry.lastStatus);
+    let pollPromise;
     try {
-      const res = await this.harnessAdapter.pollDelta(sessionId);
+      pollPromise = Promise.resolve(this.harnessAdapter.pollDelta(sessionId));
+    } catch (syncErr) {
+      pollPromise = Promise.reject(syncErr);
+    }
+    const tracked = pollPromise.finally(() => {
+      if (this._inFlightSessionPolls.get(sessionId) === tracked) {
+        this._inFlightSessionPolls.delete(sessionId);
+      }
+    });
+    tracked.catch(() => {});
+    this._inFlightSessionPolls.set(sessionId, tracked);
+    try {
+      const res = await pollPromise;
       if (this._sessionPollers.get(sessionId) !== entry) return;
       if (res && res.ok === false) {
         entry.consecutiveFailures += 1;
@@ -3848,26 +3907,11 @@ class WebServer {
         void this._dispatchNextQueuedMessage(sessionId);
       }
     } catch {
-      entry.consecutiveFailures += 1;
-    } finally {
-      entry.running = false;
       if (this._sessionPollers.get(sessionId) === entry) {
-        if (!this._shouldKeepSessionPoller(sessionId, entry)) {
-          if (entry.timer) clearTimeout(entry.timer);
-          entry.timer = null;
-          this._sessionPollers.delete(sessionId);
-          this._rebalanceSessionPollers();
-        } else if (entry.consecutiveFailures > 0) {
-          entry.pending = false;
-          this._rebalanceSessionPollers(sessionId);
-        } else if (entry.pending) {
-          entry.pending = false;
-          void this._pollSessionDelta(sessionId);
-          this._rebalanceSessionPollers();
-        } else {
-          this._rebalanceSessionPollers(sessionId);
-        }
+        entry.consecutiveFailures += 1;
       }
+    } finally {
+      this._finalizeSessionPoll(sessionId, entry);
     }
   }
 

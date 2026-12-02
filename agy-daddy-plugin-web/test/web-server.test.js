@@ -4076,3 +4076,183 @@ test('AGYD-19 Scheme C: writes update burst without re-ranking SSE focus order',
     await srv.stop();
   }
 });
+
+test('AGYD-19 Scheme C: deleting an unfocused running session stops polling immediately and ignores stale in-flight results', async () => {
+  const pairingToken = 'agyd19-delete-poller-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}` };
+  const deletedSessions = new Set();
+  const pollCalls = { 's-del': 0, 's-del-inflight': 0 };
+  let resolveInFlight;
+  const inFlightGate = new Promise((resolve) => { resolveInFlight = resolve; });
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    focusedDeltaPollIntervalMs: 50,
+    activeDeltaPollIntervalMs: 200,
+    idleDeltaPollIntervalMs: 400,
+    harnessAdapter: {
+      async pollDelta(sessionId) {
+        pollCalls[sessionId] = (pollCalls[sessionId] || 0) + 1;
+        if (deletedSessions.has(sessionId)) {
+          const err = new Error('HTTP 404: cascade not found');
+          err.statusCode = 404;
+          throw err;
+        }
+        if (sessionId === 's-del-inflight' && pollCalls[sessionId] === 2) {
+          await inFlightGate;
+        }
+        return {
+          ok: true,
+          cascadeId: sessionId,
+          status: 'CASCADE_RUN_STATUS_RUNNING',
+          totalSteps: 1,
+          stepOffset: 0,
+          events: [],
+          hasChanges: false
+        };
+      },
+      async listSessions() {
+        return {
+          sessions: [
+            { cascadeId: 's-del', status: 'CASCADE_RUN_STATUS_RUNNING' },
+            { cascadeId: 's-del-inflight', status: 'CASCADE_RUN_STATUS_RUNNING' }
+          ].filter((s) => !deletedSessions.has(s.cascadeId))
+        };
+      },
+      async cancelSession() {
+        return { ok: true };
+      },
+      async deleteSession(sessionId) {
+        deletedSessions.add(sessionId);
+        return { ok: true };
+      }
+    }
+  });
+
+  const info = await srv.start();
+  const baseUrl = `http://127.0.0.1:${info.port}`;
+  try {
+    // Case A: unfocused running session with pending timer is deleted -> poller removed and 0 further polls
+    const c1 = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-del`, authHeaders);
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(srv._sessionPollers.get('s-del')?.currentIntervalMs, 50);
+    c1.close();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(srv._sessionPollers.get('s-del')?.currentIntervalMs, 200);
+
+    const delRes1 = await httpRequest(`${baseUrl}/api/v1/sessions/s-del`, {
+      method: 'DELETE',
+      headers: authHeaders
+    });
+    assert.equal(delRes1.status, 200);
+    assert.equal(delRes1.json.hostCleaned, true);
+    assert.equal(srv._sessionPollers.has('s-del'), false);
+
+    const callsAfterDelete1 = pollCalls['s-del'];
+    await new Promise((r) => setTimeout(r, 450));
+    assert.equal(pollCalls['s-del'], callsAfterDelete1);
+
+    // Case B: unfocused running session with in-flight RPC is deleted -> stale RUNNING result does not re-arm poller
+    const c2 = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-del-inflight`, authHeaders);
+    await new Promise((r) => setTimeout(r, 25));
+    c2.close();
+    while (pollCalls['s-del-inflight'] < 2) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    const delRes2 = await httpRequest(`${baseUrl}/api/v1/sessions/s-del-inflight`, {
+      method: 'DELETE',
+      headers: authHeaders
+    });
+    assert.equal(delRes2.status, 200);
+    assert.equal(srv._sessionPollers.has('s-del-inflight'), false);
+
+    resolveInFlight();
+    await new Promise((r) => setTimeout(r, 250));
+    assert.equal(srv._sessionPollers.has('s-del-inflight'), false);
+    assert.equal(pollCalls['s-del-inflight'], 2);
+  } finally {
+    resolveInFlight?.();
+    await srv.stop();
+  }
+});
+
+test('AGYD-19 Scheme C: stop/start rebind preserves per-session in-flight guard without concurrent pollDelta RPCs', async () => {
+  const pairingToken = 'agyd19-rebind-guard-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}` };
+  let resolveFirstPoll;
+  const firstPollGate = new Promise((resolve) => { resolveFirstPoll = resolve; });
+  let calls = 0;
+  let inFlight = 0;
+  let maxInFlight = 0;
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    focusedDeltaPollIntervalMs: 50,
+    activeDeltaPollIntervalMs: 200,
+    idleDeltaPollIntervalMs: 400,
+    harnessAdapter: {
+      async pollDelta(sessionId) {
+        calls += 1;
+        const callIndex = calls;
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        try {
+          if (callIndex === 1) {
+            await firstPollGate;
+          }
+          return {
+            ok: true,
+            cascadeId: sessionId,
+            status: 'CASCADE_RUN_STATUS_RUNNING',
+            totalSteps: callIndex,
+            stepOffset: callIndex - 1,
+            events: [{ seq: callIndex - 1, kind: 'thinking_and_text', status: 'generating', payload: { text: `step-${callIndex}` } }],
+            hasChanges: true
+          };
+        } finally {
+          inFlight -= 1;
+        }
+      }
+    }
+  });
+
+  const info1 = await srv.start();
+  const baseUrl1 = `http://127.0.0.1:${info1.port}`;
+  try {
+    const c1 = await openSse(`${baseUrl1}/api/v1/stream?sessionId=s-rebind`, authHeaders);
+    while (inFlight < 1) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(calls, 1);
+    assert.equal(inFlight, 1);
+
+    // Simulate access-config rebind: stop() then start() on the same WebServer while poll #1 is still in flight
+    await srv.stop();
+    assert.equal(srv._sessionPollers.size, 0);
+    const info2 = await srv.start();
+    const baseUrl2 = `http://127.0.0.1:${info2.port}`;
+
+    // Re-subscribe before poll #1 resolves -> must wait for poll #1 rather than launching a concurrent poll #2
+    const c2 = await openSse(`${baseUrl2}/api/v1/stream?sessionId=s-rebind`, authHeaders);
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(calls, 1);
+    assert.equal(inFlight, 1);
+    assert.equal(maxInFlight, 1);
+
+    // Release poll #1 -> queued follow-up poll #2 runs sequentially and delivers to c2
+    resolveFirstPoll();
+    const ev = await c2.waitForEvent((e) => e.event === 'session.delta' && e.json?.totalSteps === 2);
+    assert.equal(ev.json.totalSteps, 2);
+    assert.ok(calls >= 2);
+    assert.equal(maxInFlight, 1);
+    c1.close();
+    c2.close();
+  } finally {
+    resolveFirstPoll?.();
+    await srv.stop();
+  }
+});

@@ -34,6 +34,7 @@ const {
   isolateResidentEnv,
   planAntigravityRestart,
   relaunchAntigravityWithCdp,
+  sanitizeHostAppLaunchEnv,
   checkAndPullGitUpdate
 } = require('./core/lifecycle');
 const { createLiveWatchdog } = require('./core/live-watchdog');
@@ -58,6 +59,7 @@ function openBrowserUrl(url) {
     const child = spawn(spec.bin, spec.args, {
       detached: true,
       stdio: 'ignore',
+      env: sanitizeHostAppLaunchEnv(process.env),
       windowsHide: Boolean(spec.windowsHide)
     });
     child.unref();

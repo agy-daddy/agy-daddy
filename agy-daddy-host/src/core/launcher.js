@@ -11,7 +11,7 @@ const { createLiveWatchdog, defaultSendSystemNotification } = require('./live-wa
 const { FAULT_CHANGED, UPGRADE_TAKEOVER_FAILED } = require('./health-snapshot');
 const { registerStandaloneDiagnostics } = require('./diagnostics-page');
 const { inspectAntigravityHostProcess, resolveActiveCdpTarget } = require('./cdp');
-const { findAntigravityApp, relaunchAntigravityWithCdp } = require('./lifecycle');
+const { findAntigravityApp, relaunchAntigravityWithCdp, sanitizeHostAppLaunchEnv } = require('./lifecycle');
 
 function readLauncherLock(stateDir = getStateDir()) {
   const lockPath = path.join(stateDir, 'launcher.lock');
@@ -21,7 +21,7 @@ function readLauncherLock(stateDir = getStateDir()) {
   return { running, pid: running ? pid : null, lock: lock || null, lockPath };
 }
 
-function defaultOpenBrowserUrl(url) {
+function defaultOpenBrowserUrl(url, options = {}) {
   try {
     const spec = process.platform === 'darwin'
       ? { bin: 'open', args: [url] }
@@ -31,6 +31,7 @@ function defaultOpenBrowserUrl(url) {
     const child = spawn(spec.bin, spec.args, {
       detached: true,
       stdio: 'ignore',
+      env: sanitizeHostAppLaunchEnv(options.env || process.env),
       windowsHide: Boolean(spec.windowsHide)
     });
     child.unref();
@@ -49,6 +50,7 @@ function createLauncherController(options = {}) {
 
   const spawnFn = options.spawnFn || spawn;
   const spawnSyncFn = options.spawnSyncFn || spawnSync;
+  const hasCustomSpawnSync = typeof options.spawnSyncFn === 'function';
   const inspectHostProcess = options.inspectHostProcess || (() => inspectAntigravityHostProcess({ platform, env }));
   const resolveCdpTarget = options.resolveCdpTarget || resolveActiveCdpTarget;
   const relaunchAntigravity = options.relaunchAntigravity || relaunchAntigravityWithCdp;
@@ -275,9 +277,14 @@ function createLauncherController(options = {}) {
     const hostProc = inspectHostProcess() || { running: false, pid: null, hasDebugSwitch: false };
 
     if (hostProc.running && hostProc.hasDebugSwitch) {
-      if (platform === 'darwin' && !isTestMode() && options.focusOnAlreadyRunning !== false) {
+      if (platform === 'darwin' && (!isTestMode() || hasCustomSpawnSync) && options.focusOnAlreadyRunning !== false) {
         try {
-          spawnSyncFn('open', ['-a', appPath], { encoding: 'utf8', timeout: 3000, stdio: 'ignore' });
+          spawnSyncFn('open', ['-a', appPath], {
+            encoding: 'utf8',
+            timeout: 3000,
+            stdio: 'ignore',
+            env: sanitizeHostAppLaunchEnv(env)
+          });
         } catch {}
       }
       const injectRes = options.skipInject ? { ok: true, skipped: true } : await daemon.injectActiveTargets({ resetCircuitOnLaunch: true });
@@ -303,10 +310,12 @@ function createLauncherController(options = {}) {
     }
 
     // Not running: launch enhanced instance directly with --remote-debugging-port=0 & plugin hooks
+    const launchEnv = sanitizeHostAppLaunchEnv(env, spec.env);
     if (platform === 'darwin') {
       const child = spawnFn('open', spec.macOpenArgs, {
         detached: true,
-        stdio: 'ignore'
+        stdio: 'ignore',
+        env: launchEnv
       });
       if (typeof child?.unref === 'function') child.unref();
     } else if (platform === 'win32') {
@@ -314,7 +323,7 @@ function createLauncherController(options = {}) {
       const child = spawnFn(exe, spec.args, {
         detached: true,
         stdio: 'ignore',
-        env: { ...env, ...spec.env },
+        env: launchEnv,
         windowsHide: false
       });
       if (typeof child?.unref === 'function') child.unref();
@@ -323,7 +332,7 @@ function createLauncherController(options = {}) {
       const child = spawnFn(bin, spec.args, {
         detached: true,
         stdio: 'ignore',
-        env: { ...env, ...spec.env }
+        env: launchEnv
       });
       if (typeof child?.unref === 'function') child.unref();
     }
@@ -340,9 +349,14 @@ function createLauncherController(options = {}) {
     }
     const res = await daemon.openPluginSettings({ tab: 'plugins' });
     if (res.ok && res.via === 'cdp') {
-      if (platform === 'darwin' && !isTestMode()) {
+      if (platform === 'darwin' && (!isTestMode() || hasCustomSpawnSync)) {
         try {
-          spawnSyncFn('open', ['-a', appPath], { encoding: 'utf8', timeout: 3000, stdio: 'ignore' });
+          spawnSyncFn('open', ['-a', appPath], {
+            encoding: 'utf8',
+            timeout: 3000,
+            stdio: 'ignore',
+            env: sanitizeHostAppLaunchEnv(env)
+          });
         } catch {}
       }
       return { ok: true, via: 'cdp', openedCount: res.openedCount };

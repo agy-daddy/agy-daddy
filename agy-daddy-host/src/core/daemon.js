@@ -3603,7 +3603,12 @@ class AgyDaddyDaemon extends EventEmitter {
     }
     const envHooks = await this.bus.runHooks('hostLaunchEnv', { appPath });
     for (const h of envHooks) {
-      if (h.result && typeof h.result === 'object') Object.assign(env, h.result);
+      if (h.result && typeof h.result === 'object') {
+        for (const [k, v] of Object.entries(h.result)) {
+          if (String(k).toUpperCase() === 'ELECTRON_RUN_AS_NODE') continue;
+          env[k] = v;
+        }
+      }
     }
     const envArgs = [];
     for (const [k, v] of Object.entries(env)) {

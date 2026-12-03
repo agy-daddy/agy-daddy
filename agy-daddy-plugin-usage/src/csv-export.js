@@ -11,8 +11,16 @@ const {
   calculateRequestApiCost
 } = require('./pricing-ledger');
 
+function sanitizeCsvFormulaCell(str) {
+  if (/^[=+\-@\t\r]/.test(str)) {
+    return `'${str}`;
+  }
+  return str;
+}
+
 function escapeCsvCell(value) {
-  const str = value === undefined || value === null ? '' : String(value);
+  const raw = value === undefined || value === null ? '' : String(value);
+  const str = typeof value === 'number' ? raw : sanitizeCsvFormulaCell(raw);
   if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

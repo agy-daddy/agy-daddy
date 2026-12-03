@@ -408,9 +408,17 @@ async function activate(host) {
       exchangeRate: cm.exchangeRate
     });
     const rec = reconcileBudgetAlerts(evaluation, budgetAlertState, nowMs);
-    if (!evaluation.active) {
+    if (!evaluation.active || evaluation.highestCrossedThreshold === null) {
       latestBudgetAlert = null;
-    } else if (rec.reset || (latestBudgetAlert && (latestBudgetAlert.periodKey !== evaluation.periodKey || latestBudgetAlert.metric !== evaluation.metric))) {
+    } else if (
+      rec.reset ||
+      (latestBudgetAlert && (
+        latestBudgetAlert.periodKey !== evaluation.periodKey ||
+        latestBudgetAlert.metric !== evaluation.metric ||
+        Number(latestBudgetAlert.threshold) > evaluation.highestCrossedThreshold ||
+        Number(latestBudgetAlert.limit) !== Number(evaluation.limit)
+      ))
+    ) {
       latestBudgetAlert = null;
     }
     if (rec.stateChanged) {

@@ -220,10 +220,15 @@ test('耗尽预测边界：零用量、数据不足、已耗尽、周期内耗�
   assert.equal(overForecast.daysRemaining, 0);
 });
 
-test('CSV 导出：UTF-8 BOM、表头、转义、按周期过滤与估算成本准确性', () => {
+test('CSV 导出：UTF-8 BOM、表头、转义、防公式注入、按周期过滤与估算成本准确性', () => {
   assert.equal(escapeCsvCell('plain'), 'plain');
   assert.equal(escapeCsvCell('a,b'), '"a,b"');
   assert.equal(escapeCsvCell('a"b'), '"a""b"');
+  assert.equal(escapeCsvCell('=CMD("calc")'), `"'=CMD(""calc"")"`);
+  assert.equal(escapeCsvCell('+1+1'), "'+1+1");
+  assert.equal(escapeCsvCell('-2+3'), "'-2+3");
+  assert.equal(escapeCsvCell('@SUM(A1:A2)'), "'@SUM(A1:A2)");
+  assert.equal(escapeCsvCell(-42), '-42');
 
   const nowMs = makeLocalMs(2026, 12, 3, 15, 0);
   const calls = [
@@ -353,10 +358,12 @@ test('端到端：低预算告警联动顶栏胶囊变色、toast 去重与关�
     dismissBtn.click();
     assert.equal(usagePanel.querySelector('[data-usage-budget-toast="true"]'), null);
 
-    // 调高上限至 $100：不再超限，但只有 1 天有效数据 -> 耗尽预测显示「数据不足」且胶囊恢复无告警色
+    // 调高上限至 $100：不再超限，activeAlert 清空（重挂载也不再弹窗）、耗尽预测显示「数据不足」且胶囊恢复无告警色
     await harness.updatePluginSettings('agy-daddy.usage', { budgetLimit: 100 });
     await new Promise((r) => setTimeout(r, 80));
     assert.equal(usageBtn.getAttribute('data-tone'), null);
+    const updatedSummary = await usageSvc.getSummary();
+    assert.equal(updatedSummary.budget.activeAlert, null);
     const forecastInsufficient = usagePanel.querySelector('[data-usage-budget-forecast="insufficient_data"]');
     assert.ok(forecastInsufficient, 'Expected insufficient_data forecast when activeDays < 2');
     assert.match(forecastInsufficient.textContent, /数据不足/);

@@ -52,7 +52,8 @@ test('S6: Web Push restricts endpoints to https + known push providers and requi
   await srv.start();
   try {
     const base = `http://127.0.0.1:${srv.port}`;
-    const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    const sessToken = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 's6-push-dev' } }).token;
+    const auth = { Authorization: `Bearer ${sessToken}`, 'Content-Type': 'application/json' };
     const validSub = { endpoint: 'https://fcm.googleapis.com/fcm/send/s6', keys };
 
     assert.equal((await fetch(`${base}/api/v1/push/subscribe`, { method: 'POST', headers: auth, body: JSON.stringify({ subscription: validSub }) })).status, 403);

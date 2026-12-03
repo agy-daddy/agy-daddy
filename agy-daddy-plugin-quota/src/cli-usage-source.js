@@ -150,15 +150,16 @@ function resolveHomeDir(env = process.env, platform = process.platform) {
 }
 
 function getAgyInstallDirectories(env = process.env, platform = process.platform) {
+  const pathImpl = platform === 'win32' ? path.win32 : path.posix;
   const homePath = resolveHomeDir(env, platform);
   const dirs = [];
   if (homePath) {
-    dirs.push(path.join(homePath, '.local', 'bin'));
+    dirs.push(pathImpl.join(homePath, '.local', 'bin'));
   }
   if (platform === 'win32') {
     const localAppData =
       readEnvCaseInsensitive(env, 'LOCALAPPDATA') ||
-      (homePath ? path.join(homePath, 'AppData', 'Local') : '');
+      (homePath ? path.win32.join(homePath, 'AppData', 'Local') : '');
     if (localAppData) {
       dirs.push(path.win32.join(localAppData, 'agy', 'bin'));
     }

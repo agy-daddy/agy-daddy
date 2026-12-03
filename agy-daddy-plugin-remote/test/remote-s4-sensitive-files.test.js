@@ -371,44 +371,66 @@ test('Review4-4 (S4): Git diff preserves ordinary patches even with repo diff.no
   }
 });
 
-test('S4 regression: Git diff keeps patches for filenames with quotes+emoji and trailing spaces while blocking .env', async () => {
+test('S4 regression: cross-platform Git diff keeps valid Unicode/emoji patches, blocks .env, and decodes quoted/trailing-space headers', async () => {
+  assert.equal(unquoteGitPath('"a/note \\"🚀\\".md"'), 'a/note "🚀".md');
+  assert.equal(unquoteGitPath('"a/note \\"\\360\\237\\232\\200\\".md"'), 'a/note "🚀".md');
+  assert.equal(unquoteGitPath('a/trailing .txt '), 'a/trailing .txt ');
+
+  const syntheticDiff = [
+    'diff --git "a/note \\"🚀\\".md" "b/note \\"🚀\\".md"',
+    '--- "a/note \\"🚀\\".md"',
+    '+++ "b/note \\"🚀\\".md"',
+    '@@ -1 +1 @@',
+    '+emoji-ok',
+    'diff --git a/trailing .txt  b/trailing .txt ',
+    '--- a/trailing .txt \t',
+    '+++ b/trailing .txt \t',
+    '@@ -1 +1 @@',
+    '+trailing-ok',
+    'diff --git a/.env b/.env',
+    '--- a/.env',
+    '+++ b/.env',
+    '@@ -1 +1 @@',
+    '+SECRET_HIDE=1',
+    ''
+  ].join('\n');
+  const filtered = filterSensitiveGitDiff(null, syntheticDiff, {
+    knownSafePaths: new Set(['note "🚀".md', 'trailing .txt ']),
+    knownSensitivePaths: new Set(['.env']),
+    requireKnownSafePaths: true
+  });
+  assert.match(filtered, /emoji-ok/);
+  assert.match(filtered, /trailing-ok/);
+  assert.equal(filtered.includes('SECRET_HIDE'), false);
+
   const { execFileSync } = require('node:child_process');
-  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-s4-valid-names-'));
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-s4-unicode-'));
   try {
     const realRepo = fs.realpathSync(repo);
     execFileSync('git', ['init'], { cwd: realRepo, stdio: 'ignore' });
     execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: realRepo, stdio: 'ignore' });
     execFileSync('git', ['config', 'user.name', 'Test'], { cwd: realRepo, stdio: 'ignore' });
 
-    const emojiQuoted = 'note "🚀".md';
-    const trailingSpace = 'trailing .txt ';
-    fs.writeFileSync(path.join(realRepo, emojiQuoted), 'base emoji\n');
-    fs.writeFileSync(path.join(realRepo, trailingSpace), 'base trailing\n');
+    const unicodeName = 'note-🚀-中文.md';
+    fs.writeFileSync(path.join(realRepo, unicodeName), 'base unicode\n');
     execFileSync('git', ['add', '-A'], { cwd: realRepo, stdio: 'ignore' });
     execFileSync('git', ['commit', '-m', 'init'], { cwd: realRepo, stdio: 'ignore' });
 
-    fs.writeFileSync(path.join(realRepo, emojiQuoted), 'updated emoji patch\n');
-    fs.writeFileSync(path.join(realRepo, trailingSpace), 'updated trailing space patch\n');
+    fs.writeFileSync(path.join(realRepo, unicodeName), 'updated unicode patch\n');
     fs.writeFileSync(path.join(realRepo, '.env'), 'SECRET_SHOULD_HIDE=1\n');
     execFileSync('git', ['add', '-A'], { cwd: realRepo, stdio: 'ignore' });
 
     const wsSvc = createMobileWorkspaceService({ allowedRoots: [realRepo] });
     const whole = await wsSvc.getGitDiff({ root: realRepo });
     assert.equal(whole.ok, true);
-    assert.equal(whole.files.some((f) => f.path === emojiQuoted), true);
-    assert.equal(whole.files.some((f) => f.path === trailingSpace), true);
+    assert.equal(whole.files.some((f) => f.path === unicodeName), true);
     assert.equal(whole.files.some((f) => f.path === '.env'), false);
-    assert.match(whole.diffText, /updated emoji patch/);
-    assert.match(whole.diffText, /updated trailing space patch/);
+    assert.match(whole.diffText, /updated unicode patch/);
     assert.equal(whole.diffText.includes('SECRET_SHOULD_HIDE'), false);
 
-    const singleEmoji = await wsSvc.getGitDiff({ root: realRepo, path: emojiQuoted });
-    assert.equal(singleEmoji.ok, true);
-    assert.match(singleEmoji.diffText, /updated emoji patch/);
-
-    const singleTrailing = await wsSvc.getGitDiff({ root: realRepo, path: trailingSpace });
-    assert.equal(singleTrailing.ok, true);
-    assert.match(singleTrailing.diffText, /updated trailing space patch/);
+    const singleUnicode = await wsSvc.getGitDiff({ root: realRepo, path: unicodeName });
+    assert.equal(singleUnicode.ok, true);
+    assert.match(singleUnicode.diffText, /updated unicode patch/);
 
     const envRes = await wsSvc.getGitDiff({ root: realRepo, path: '.env' });
     assert.equal(envRes.ok, false);
@@ -418,3 +440,55 @@ test('S4 regression: Git diff keeps patches for filenames with quotes+emoji and 
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test(
+  'S4 regression (POSIX): Git diff keeps patches for physical filenames with quotes+emoji and trailing spaces while blocking .env',
+  { skip: process.platform === 'win32' ? 'Windows NTFS forbids double quotes and strips trailing spaces in filenames' : false },
+  async () => {
+    const { execFileSync } = require('node:child_process');
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-s4-valid-names-'));
+    try {
+      const realRepo = fs.realpathSync(repo);
+      execFileSync('git', ['init'], { cwd: realRepo, stdio: 'ignore' });
+      execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: realRepo, stdio: 'ignore' });
+      execFileSync('git', ['config', 'user.name', 'Test'], { cwd: realRepo, stdio: 'ignore' });
+
+      const emojiQuoted = 'note "🚀".md';
+      const trailingSpace = 'trailing .txt ';
+      fs.writeFileSync(path.join(realRepo, emojiQuoted), 'base emoji\n');
+      fs.writeFileSync(path.join(realRepo, trailingSpace), 'base trailing\n');
+      execFileSync('git', ['add', '-A'], { cwd: realRepo, stdio: 'ignore' });
+      execFileSync('git', ['commit', '-m', 'init'], { cwd: realRepo, stdio: 'ignore' });
+
+      fs.writeFileSync(path.join(realRepo, emojiQuoted), 'updated emoji patch\n');
+      fs.writeFileSync(path.join(realRepo, trailingSpace), 'updated trailing space patch\n');
+      fs.writeFileSync(path.join(realRepo, '.env'), 'SECRET_SHOULD_HIDE=1\n');
+      execFileSync('git', ['add', '-A'], { cwd: realRepo, stdio: 'ignore' });
+
+      const wsSvc = createMobileWorkspaceService({ allowedRoots: [realRepo] });
+      const whole = await wsSvc.getGitDiff({ root: realRepo });
+      assert.equal(whole.ok, true);
+      assert.equal(whole.files.some((f) => f.path === emojiQuoted), true);
+      assert.equal(whole.files.some((f) => f.path === trailingSpace), true);
+      assert.equal(whole.files.some((f) => f.path === '.env'), false);
+      assert.match(whole.diffText, /updated emoji patch/);
+      assert.match(whole.diffText, /updated trailing space patch/);
+      assert.equal(whole.diffText.includes('SECRET_SHOULD_HIDE'), false);
+
+      const singleEmoji = await wsSvc.getGitDiff({ root: realRepo, path: emojiQuoted });
+      assert.equal(singleEmoji.ok, true);
+      assert.match(singleEmoji.diffText, /updated emoji patch/);
+
+      const singleTrailing = await wsSvc.getGitDiff({ root: realRepo, path: trailingSpace });
+      assert.equal(singleTrailing.ok, true);
+      assert.match(singleTrailing.diffText, /updated trailing space patch/);
+
+      const envRes = await wsSvc.getGitDiff({ root: realRepo, path: '.env' });
+      assert.equal(envRes.ok, false);
+      assert.equal(envRes.statusCode, 403);
+      assert.equal(envRes.error, 'SENSITIVE_FILE_BLOCKED');
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  }
+);

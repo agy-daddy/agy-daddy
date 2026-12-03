@@ -623,3 +623,115 @@ test('doc.hidden fallback, winRef focus/blur, and silent backoff expiry when hid
     renderer.dispose();
   }
 });
+
+test('opt-in confirmation dialog renders zh-CN and en required copy, accept switches to CLI, decline reverts to RPC, and sign-in hold stops auto-polling', async () => {
+  const zhDict = renderer.getLocaleDict('zh-CN');
+  const enDict = renderer.getLocaleDict('en');
+  assert.match(zhDict['cli.consent.body'], /非官方支持/);
+  assert.match(zhDict['cli.consent.body'], /本机登录的 agy 账号/);
+  assert.match(enDict['cli.consent.body'], /not officially supported/i);
+  assert.match(enDict['cli.consent.body'], /locally signed-in agy account/i);
+
+  function findByAttr(root, attr, val) {
+    if (!root || typeof root !== 'object') return null;
+    if (typeof root.getAttribute === 'function' && root.getAttribute(attr) === val) return root;
+    for (const child of root.children || []) {
+      const hit = findByAttr(child, attr, val);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  let consented = false;
+  let holdSignIn = false;
+  const settingsUpdates = [];
+  const baseNow = 1_700_000_000_000;
+
+  const env = createMountEnv({
+    nowMs: baseNow,
+    settings: { quotaUsageEnabled: true },
+    onBridgePost: (route, payload, now) => {
+      if (route === '/cli-consent') {
+        if (payload?.action === 'accept') {
+          consented = true;
+          return {
+            ok: true,
+            enabled: true,
+            consented: true,
+            pending: false,
+            consentedAt: now,
+            snapshot: createSnapshot(now, { source: 'cli', cliConsent: { enabled: true, consented: true, pending: false } })
+          };
+        }
+        if (payload?.action === 'decline') {
+          consented = false;
+          return {
+            ok: true,
+            enabled: false,
+            consented: false,
+            pending: false,
+            snapshot: createSnapshot(now, { source: 'rpc' })
+          };
+        }
+        return { ok: true, enabled: true, consented, pending: !consented };
+      }
+      if (holdSignIn) {
+        return createSnapshot(now, {
+          source: 'cli',
+          pools: [],
+          cliStatus: { state: 'sign_in_required', holdPolling: true, message: 'Sign in required' }
+        });
+      }
+      return createSnapshot(now, {
+        source: consented ? 'cli' : 'rpc',
+        cliConsent: { enabled: true, consented, pending: !consented }
+      });
+    }
+  });
+  env.ctx.settings.update = async (patch) => {
+    settingsUpdates.push(patch);
+  };
+
+  try {
+    await renderer.mount(env.ctx, { now: env.getNow, document: env.doc, window: env.win, locale: 'zh-CN' });
+    await new Promise((r) => setTimeout(r, 10));
+
+    // 1. Confirmation dialog shown before consent
+    const consentCard = findByAttr(env.panelNode, 'data-quota-cli-consent', 'true');
+    assert.ok(consentCard, 'Expected confirmation dialog card in popover');
+    assert.match(consentCard.textContent, /非官方支持/);
+    assert.match(consentCard.textContent, /本机登录的 agy 账号/);
+
+    // 2. Accept switches to CLI source and removes dialog
+    const acceptBtn = findByAttr(env.panelNode, 'data-quota-cli-accept', 'true');
+    assert.ok(acceptBtn);
+    acceptBtn.click();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(findByAttr(env.panelNode, 'data-quota-cli-consent', 'true'), null);
+    assert.ok(findByAttr(env.panelNode, 'data-quota-source', 'cli'));
+
+    // 3. Sign-in hold stops auto-polling until manual refresh
+    holdSignIn = true;
+    const snapHold = await env.ctx.bridge.post('/refresh', {});
+    env.emitState(snapHold);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(env.getActivePolls().length, 0, 'Auto polling must stop during sign-in hold');
+    assert.ok(findByAttr(env.panelNode, 'data-quota-cli-status', 'sign_in_required'));
+
+    // 4. Decline reverts setting and returns to RPC
+    consented = false;
+    holdSignIn = false;
+    env.emitSettings({ quotaUsageEnabled: false });
+    await new Promise((r) => setTimeout(r, 15));
+    env.emitSettings({ quotaUsageEnabled: true });
+    await new Promise((r) => setTimeout(r, 15));
+    const declineBtn = findByAttr(env.panelNode, 'data-quota-cli-decline', 'true');
+    assert.ok(declineBtn);
+    declineBtn.click();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.deepEqual(settingsUpdates, [{ quotaUsageEnabled: false }]);
+    assert.equal(findByAttr(env.panelNode, 'data-quota-source', 'cli'), null);
+  } finally {
+    renderer.dispose();
+  }
+});

@@ -1,4 +1,11 @@
 {
   "unit.loading": "额度 --",
-  "panel.title": "额度监控"
+  "panel.title": "额度监控",
+  "cli.consent.title": "确认启用 agy /usage CLI 数据源",
+  "cli.consent.body": "该功能属于非官方支持用法，将直接调用本机 agy CLI 并作用于本机登录的 agy 账号以读取配额。点击确认后才会启动子进程；关闭开关即可中止并切回默认 RPC。",
+  "cli.consent.accept": "确认启用",
+  "cli.consent.decline": "取消并切回 RPC",
+  "cli.badge.source": "CLI 数据源",
+  "cli.status.signInHold": "检测到需要登录 agy，已停止自动轮询；请先登录本机 agy 后手动点击刷新。",
+  "cli.status.circuitBreaker": "检测到 agy /usage 触发了计费对话轮次，本进程已自动熔断停止调用。"
 }

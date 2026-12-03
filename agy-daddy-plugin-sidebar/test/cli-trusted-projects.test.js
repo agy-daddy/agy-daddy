@@ -299,10 +299,64 @@ test('compilePathFilterRules matches path prefixes by segment, ~ expansion, wild
   const rootRules = compilePathFilterRules('/', opts);
   assert.equal(matchesPathFilterRules(rootRules, ['/anything/here'], { caseInsensitive: false }), true);
   const winRules = compilePathFilterRules('C:\\Work\\', opts);
+  assert.equal(winRules.length, 1, 'Windows drive rule must not gain a bogus POSIX cwd-resolved duplicate');
   assert.equal(matchesPathFilterRules(winRules, ['c:/work/repo'], { caseInsensitive: false }), true);
   assert.equal(matchesPathFilterRules(winRules, ['c:/workshop'], { caseInsensitive: false }), false);
   assert.deepEqual(compilePathFilterRules('', opts), []);
   assert.equal(matchesPathFilterRules([], ['/a'], opts), false);
+});
+
+test('compilePathFilterRules skips foreign-OS realpath resolution and preserves Windows drive roots', () => {
+  const seenResolved = [];
+  const winStyleOrg = {
+    normalizeLocalPath: (p) => {
+      seenResolved.push(p);
+      // Simulate Windows path.resolve prepending D: to leading-slash POSIX paths
+      if (/^\//.test(p) && !/^\/\//.test(p)) return `D:${p.replace(/\//g, '\\')}`;
+      return p.replace(/\//g, '\\');
+    },
+    canonicalizePath: (p) => p
+  };
+
+  // POSIX rules compiled on Windows must not call resolveRealPath and fabricate D:\... duplicates
+  const posixOnWin = compilePathFilterRules('/work/team; ~/Projects/demo; relative/dir; /src/**/repo-*; **/node_modules; /opt/a?c', {
+    homeDir: '/home/tester',
+    caseInsensitive: false,
+    platform: 'win32',
+    workspaceOrg: winStyleOrg
+  });
+  assert.equal(posixOnWin.length, 5, 'POSIX rules on win32 must not add synthetic drive-prefixed duplicates');
+  assert.deepEqual(seenResolved, [], 'foreign POSIX paths must not be passed to Windows realpath resolution');
+  assert.equal(matchesPathFilterRules(posixOnWin, ['d:/work/team'], { caseInsensitive: false }), false);
+
+  // Native Windows drive root and root-level wildcard must resolve C:/ (never drive-relative C:) without duplicates
+  const driveRootRules = compilePathFilterRules('C:\\; C:\\repo-*', {
+    homeDir: 'C:\\Users\\tester',
+    caseInsensitive: true,
+    platform: 'win32',
+    workspaceOrg: winStyleOrg
+  });
+  assert.equal(driveRootRules.length, 2);
+  assert.deepEqual(seenResolved, ['C:/', 'C:/']);
+  assert.equal(matchesPathFilterRules(driveRootRules, ['C:\\anything\\here'], { caseInsensitive: true }), true);
+  assert.equal(matchesPathFilterRules(driveRootRules, ['D:\\anything\\here'], { caseInsensitive: true }), false);
+
+  // Windows rule compiled on POSIX must not call POSIX path.resolve into cwd
+  const posixSeen = [];
+  const winOnPosix = compilePathFilterRules('C:\\Work\\', {
+    homeDir: '/home/tester',
+    caseInsensitive: false,
+    platform: 'darwin',
+    workspaceOrg: {
+      normalizeLocalPath: (p) => {
+        posixSeen.push(p);
+        return `/cwd/${p}`;
+      },
+      canonicalizePath: (p) => p
+    }
+  });
+  assert.equal(winOnPosix.length, 1);
+  assert.deepEqual(posixSeen, []);
 });
 
 test('readCliTrustedProjects applies allowlist/blocklist (blocklist wins, symlinks resolved) without touching settings', () => {

@@ -95,7 +95,8 @@ function globKeyToRegExp(key) {
 function compilePathFilterRules(raw, {
   workspaceOrg,
   homeDir = '',
-  caseInsensitive = IS_CASE_INSENSITIVE_FS
+  caseInsensitive = IS_CASE_INSENSITIVE_FS,
+  platform = process.platform
 } = {}) {
   const normalizeFn = typeof workspaceOrg?.normalizeLocalPath === 'function'
     ? workspaceOrg.normalizeLocalPath
@@ -125,18 +126,35 @@ function compilePathFilterRules(raw, {
       expanded = resolvedHome + expanded.slice(1);
     }
     const slashed = expanded.replace(/\\/g, '/');
-    const isAbsoluteLike = slashed.startsWith('/') || WINDOWS_DRIVE_PREFIX_RE.test(slashed);
+    const isWindowsDrive = WINDOWS_DRIVE_PREFIX_RE.test(slashed);
+    const isUncPath = /^\/\/[^/]+\/[^/]+/.test(slashed);
+    const isPosixAbsolute = slashed.startsWith('/');
+    const isAbsoluteLike = isPosixAbsolute || isWindowsDrive;
     if (!isAbsoluteLike && !slashed.startsWith('*')) continue;
     addKey(makeTrustedPathDedupKey(slashed, { caseInsensitive }));
     if (!isAbsoluteLike) continue;
+    const isNativeAbsolute = platform === 'win32'
+      ? (isWindowsDrive || isUncPath)
+      : (isPosixAbsolute && !isWindowsDrive);
+    if (!isNativeAbsolute) continue;
     const segments = slashed.split('/');
     const wildcardIdx = segments.findIndex((seg) => /[*?]/.test(seg));
-    const literalPrefix = wildcardIdx < 0 ? slashed : segments.slice(0, wildcardIdx).join('/');
+    let literalPrefix = wildcardIdx < 0 ? slashed : segments.slice(0, wildcardIdx).join('/');
+    if (/^[A-Za-z]:$/.test(literalPrefix)) {
+      literalPrefix += '/';
+    }
     if (!literalPrefix) continue;
     const realPrefix = resolveRealPath(literalPrefix);
     if (!realPrefix) continue;
     const suffix = wildcardIdx < 0 ? '' : `/${segments.slice(wildcardIdx).join('/')}`;
-    addKey(makeTrustedPathDedupKey(realPrefix.replace(/\\/g, '/').replace(/\/+$/, '') + suffix, { caseInsensitive }));
+    const realSlashed = realPrefix.replace(/\\/g, '/');
+    const trimmedReal = (realSlashed.length > 1 && !/^[A-Za-z]:\/$/.test(realSlashed))
+      ? realSlashed.replace(/\/+$/, '')
+      : realSlashed;
+    const combined = suffix
+      ? (trimmedReal.endsWith('/') ? `${trimmedReal}${suffix.slice(1)}` : `${trimmedReal}${suffix}`)
+      : trimmedReal;
+    addKey(makeTrustedPathDedupKey(combined, { caseInsensitive }));
   }
   return rules;
 }

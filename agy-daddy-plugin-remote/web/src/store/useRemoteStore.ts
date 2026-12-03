@@ -59,7 +59,7 @@ import type {
 import {
   api,
   type ApiError,
-  clearSessionConfirmToken,
+  type ConfirmRequestInfo,
   configureApiClient,
   getApiBaseOrigin,
   setApiBaseOrigin
@@ -856,7 +856,7 @@ export class RemoteStoreController {
 
     configureApiClient({
       getToken: () => this.state.token,
-      onConfirmRequired: (hint) => this.requestConfirm(hint),
+      onConfirmRequired: (info) => this.requestConfirm(info),
       getPinSession: () => this.pinSessionToken,
       onPinRequired: () => this.handlePinRequired()
     });
@@ -891,18 +891,48 @@ export class RemoteStoreController {
     this.setState({ toast: '', toastAction: null });
   }
 
-  private requestConfirm(hint: string): Promise<boolean> {
+  private requestConfirm(info: ConfirmRequestInfo): Promise<string> {
     return new Promise((resolve) => {
+      let settled = false;
+      let pollTimer: ReturnType<typeof setInterval> | null = null;
+      const finish = (credential: string) => {
+        if (settled) return;
+        settled = true;
+        if (pollTimer !== null) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+        this.setState({ confirmPrompt: null });
+        resolve(credential);
+      };
+
       this.setState({
         confirmPrompt: {
           title: this.t('store.l2ConfirmTitle'),
-          hint,
-          resolve: (confirmed: boolean) => {
-            this.setState({ confirmPrompt: null });
-            resolve(confirmed);
-          }
+          hint: info.hint,
+          action: info.action,
+          confirmId: info.confirmId,
+          expiresAt: info.expiresAt,
+          resolve: finish
         }
       });
+
+      if (info.confirmId) {
+        const confirmId = info.confirmId;
+        pollTimer = setInterval(async () => {
+          if (settled) return;
+          try {
+            const st = await api.getConfirmStatus(confirmId);
+            if (settled) return;
+            if (st.status === 'approved' && st.confirmToken) {
+              finish(st.confirmToken);
+            } else if (st.status === 'denied' || st.status === 'expired' || st.status === 'consumed') {
+              this.showToast(this.t('store.l2ConfirmDenied'));
+              finish('');
+            }
+          } catch {}
+        }, 1200);
+      }
     });
   }
 
@@ -1373,7 +1403,6 @@ export class RemoteStoreController {
       }
     }
     clearSavedToken();
-    clearSessionConfirmToken();
     removePref(PIN_ENABLED_HINT_KEY);
     this.pinSessionToken = '';
     this.sse?.disconnect();

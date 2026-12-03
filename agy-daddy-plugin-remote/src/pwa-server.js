@@ -8,14 +8,14 @@ const zlib = require('node:zlib');
 const {
   DEFAULT_CHANNELS,
   DEFAULT_SESSION_TTL_MS,
-  SESSION_CONFIRM_ACTION,
-  SESSION_CONFIRM_TTL_MS,
+  DEFAULT_CONFIRM_TTL_MS,
   classifyRequestChannel,
   isChannelAllowed,
   isLanIp,
   isTailscaleIp,
   normalizePermissionLevel,
   isPermissionAtLeast,
+  generateConfirmCode,
   createConfirmToken,
   verifyConfirmToken,
   safeTokenEqual,
@@ -30,7 +30,7 @@ const workspaceOrg = resolveWorkspaceOrg(null);
 const MAX_ACTION_BODY_BYTES = 15 * 1024 * 1024;
 const MAX_RATE_LIMIT_ENTRIES = 2048;
 const PING_GIF_BUFFER = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
-const FORBIDDEN_SECRET_KEYS = new Set(['pairingUrl', 'pairingToken', 'pcWeb']);
+const FORBIDDEN_SECRET_KEYS = new Set(['pairingUrl', 'pairingToken', 'pcWeb', 'pendingConfirmations']);
 const MOBILE_UA_RE = /\b(?:iPhone|iPod|Android|Mobile|Mobi|Phone|Windows Phone|IEMobile|BlackBerry|BB10|Opera Mini|Opera Mobi|HarmonyOS|OpenHarmony|Symbian|webOS)\b/i;
 const DESKTOP_UA_RE = /\b(?:Macintosh|Mac OS X|Windows NT|Windows|Win64|WOW64|X11|CrOS|Linux|Electron)\b/i;
 
@@ -245,8 +245,49 @@ function sendResult(res, result, defaultOkStatus = 200) {
   sendJson(res, status, { ok: true, data: result });
 }
 
+function canonicalizeJsonValue(value) {
+  if (value === null || value === undefined || typeof value !== 'object') {
+    return value;
+  }
+  if (Buffer.isBuffer(value)) {
+    return value.toString('base64');
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => canonicalizeJsonValue(item));
+  }
+  const out = {};
+  for (const key of Object.keys(value).sort()) {
+    const v = value[key];
+    if (v !== undefined) {
+      out[key] = canonicalizeJsonValue(v);
+    }
+  }
+  return out;
+}
+
+function canonicalJsonString(value) {
+  return JSON.stringify(canonicalizeJsonValue(value ?? null));
+}
+
+function sha256Hex(input) {
+  return crypto.createHash('sha256').update(input).digest('hex');
+}
+
+function normalizeConfirmRoot(rawRoot) {
+  const clean = String(rawRoot || '').trim();
+  if (!clean) return '';
+  try {
+    return workspaceOrg.resolveRealPath(clean);
+  } catch {
+    return path.resolve(clean);
+  }
+}
+
 function readJsonBody(req) {
-  return new Promise((resolve, reject) => {
+  if (req && req._parsedJsonBodyPromise) {
+    return req._parsedJsonBodyPromise;
+  }
+  const promise = new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
     let settled = false;
@@ -286,6 +327,10 @@ function readJsonBody(req) {
       }
     });
   });
+  if (req) {
+    req._parsedJsonBodyPromise = promise;
+  }
+  return promise;
 }
 
 function injectLegacyCompatHtml(html) {
@@ -349,6 +394,8 @@ class MobileRemoteServer {
       ? options.getSessionTtlMs
       : () => DEFAULT_SESSION_TTL_MS;
     this.onSessionsChanged = typeof options.onSessionsChanged === 'function' ? options.onSessionsChanged : null;
+    this.onConfirmRequested = typeof options.onConfirmRequested === 'function' ? options.onConfirmRequested : null;
+    this.onConfirmUpdated = typeof options.onConfirmUpdated === 'function' ? options.onConfirmUpdated : null;
 
     this.server = null;
     this.port = null;
@@ -363,6 +410,15 @@ class MobileRemoteServer {
       ? options.maxRateLimitEntries
       : MAX_RATE_LIMIT_ENTRIES;
     this.maintenanceTimer = null;
+    this.pendingConfirmations = new Map();
+    this.confirmAttemptLimits = new Map();
+    this.confirmMaxAttempts = Number.isInteger(options.confirmMaxAttempts) && options.confirmMaxAttempts > 0
+      ? options.confirmMaxAttempts
+      : 5;
+    this.confirmLockWindowMs = Number.isFinite(Number(options.confirmLockWindowMs)) && Number(options.confirmLockWindowMs) >= 1000
+      ? Number(options.confirmLockWindowMs)
+      : 5 * 60 * 1000;
+    this.usedConfirmNonces = new Map();
     this.deviceSessions = new Map();
     this.authGeneration = 0;
     this.pairingTickets = new Map();
@@ -752,7 +808,11 @@ class MobileRemoteServer {
       this.sockets.add(socket);
       socket.on('error', () => {});
       socket.on('close', () => this.sockets.delete(socket));
-      this._handleUpgrade(req, socket, head);
+      Promise.resolve(this._handleUpgrade(req, socket, head)).catch(() => {
+        try {
+          socket.destroy();
+        } catch {}
+      });
     });
 
     await new Promise((resolve, reject) => {
@@ -776,6 +836,7 @@ class MobileRemoteServer {
         const now = Date.now();
         this._pruneRateLimitMap(this.redeemRateLimits, now);
         this._pruneRateLimitMap(this.pinRateLimits, now);
+        this._pruneConfirmState(now);
       }, 30_000);
       this.maintenanceTimer.unref?.();
     }
@@ -789,7 +850,6 @@ class MobileRemoteServer {
       }, 30_000);
       this.sessionPruneTimer.unref?.();
     }
-
     return {
       host: this.host,
       port: this.port,
@@ -888,33 +948,850 @@ class MobileRemoteServer {
     return true;
   }
 
-  _requireCloudflareConfirm(req, res, channel, action) {
-    if (channel !== 'cloudflare') return true;
-    const provided = String(req.headers?.['x-agy-confirm'] || '').trim();
-    const secret = String(this.getConfirmSecret() || '');
-    if (provided && verifyConfirmToken(provided, secret, { action, allowSession: true })) {
-      return true;
+  _resolveConfirmDeviceId(req, urlObj = null) {
+    const sessId = String(req?._deviceSession?.id || '').trim();
+    if (sessId) return sessId;
+    const clientId = String(req?.headers?.['x-ag-client-id'] || urlObj?.searchParams?.get('clientId') || '').trim();
+    if (clientId) return `client_${clientId}`;
+    const parsedUrl = urlObj || (() => {
+      try { return new URL(req?.url || '/', 'http://127.0.0.1'); } catch { return new URL('/', 'http://127.0.0.1'); }
+    })();
+    const tok = extractRequestToken(req, parsedUrl);
+    const ip = String(req?.socket?.remoteAddress || req?.remoteAddress || '').trim();
+    return `tok_${sha256Hex(`${tok}|${ip}`).slice(0, 16)}`;
+  }
+
+  _pruneConfirmState(now = Date.now()) {
+    for (const [nonce, exp] of this.usedConfirmNonces.entries()) {
+      if (!Number.isFinite(Number(exp)) || now > Number(exp)) {
+        this.usedConfirmNonces.delete(nonce);
+      }
     }
-    const confirmToken = createConfirmToken(secret, { action });
-    const sessionConfirmToken = createConfirmToken(secret, {
-      scope: 'session',
-      ttlMs: SESSION_CONFIRM_TTL_MS
+    for (const [id, entry] of this.pendingConfirmations.entries()) {
+      if (!entry) {
+        this.pendingConfirmations.delete(id);
+        continue;
+      }
+      if (entry.status === 'pending' && now > entry.expiresAt) {
+        entry.status = 'expired';
+      }
+      if (now > entry.expiresAt + 60 * 1000) {
+        this.pendingConfirmations.delete(id);
+      }
+    }
+    for (const [k, bucket] of this.confirmAttemptLimits.entries()) {
+      if (!bucket) {
+        this.confirmAttemptLimits.delete(k);
+        continue;
+      }
+      if (bucket.lockedUntil > 0 && now >= bucket.lockedUntil) {
+        this.confirmAttemptLimits.delete(k);
+        continue;
+      }
+      if (!bucket.lockedUntil && now > Number(bucket.updatedAt || 0) + this.confirmLockWindowMs) {
+        this.confirmAttemptLimits.delete(k);
+      }
+    }
+  }
+
+  _confirmAttemptKey(deviceId = '', action = '') {
+    const dev = String(deviceId || '').trim() || 'anon';
+    const act = String(action || '').trim();
+    return `${dev}::${act}`;
+  }
+
+  _getConfirmLockState(deviceId = '', action = '', now = Date.now()) {
+    this._pruneConfirmState(now);
+    const key = this._confirmAttemptKey(deviceId, action);
+    const bucket = this.confirmAttemptLimits.get(key);
+    if (bucket && bucket.lockedUntil > now) {
+      return { locked: true, lockedUntil: bucket.lockedUntil, attempts: bucket.attempts, remainingAttempts: 0 };
+    }
+    if (!bucket && this.confirmAttemptLimits.size >= this.maxRateLimitEntries) {
+      return { locked: true, lockedUntil: now + this.confirmLockWindowMs, attempts: this.confirmMaxAttempts, remainingAttempts: 0 };
+    }
+    const attempts = bucket ? Number(bucket.attempts || 0) : 0;
+    return {
+      locked: false,
+      lockedUntil: 0,
+      attempts,
+      remainingAttempts: Math.max(0, this.confirmMaxAttempts - attempts)
+    };
+  }
+
+  _recordFailedConfirmAttempt(deviceId = '', action = '', now = Date.now()) {
+    this._pruneConfirmState(now);
+    const key = this._confirmAttemptKey(deviceId, action);
+    let bucket = this.confirmAttemptLimits.get(key);
+    if (!bucket) {
+      if (this.confirmAttemptLimits.size >= this.maxRateLimitEntries) {
+        return { locked: true, lockedUntil: now + this.confirmLockWindowMs, attempts: this.confirmMaxAttempts, remainingAttempts: 0 };
+      }
+      bucket = { attempts: 0, lockedUntil: 0, updatedAt: now };
+      this.confirmAttemptLimits.set(key, bucket);
+    }
+    if (bucket.lockedUntil > now) {
+      return { locked: true, lockedUntil: bucket.lockedUntil, attempts: bucket.attempts, remainingAttempts: 0 };
+    }
+    bucket.attempts += 1;
+    bucket.updatedAt = now;
+    if (bucket.attempts >= this.confirmMaxAttempts) {
+      bucket.lockedUntil = now + this.confirmLockWindowMs;
+      const cleanDev = String(deviceId || '').trim();
+      const cleanAct = String(action || '').trim();
+      for (const entry of this.pendingConfirmations.values()) {
+        if (!entry || entry.status !== 'pending') continue;
+        if (entry.action !== cleanAct) continue;
+        if ((entry.deviceId || '') !== cleanDev) continue;
+        entry.status = 'locked';
+        entry.confirmToken = '';
+        try {
+          this.onConfirmUpdated?.({
+            id: entry.id,
+            action: entry.action,
+            channel: entry.channel,
+            deviceId: entry.deviceId,
+            targetSummary: entry.targetSummary || '',
+            status: entry.status,
+            expiresAt: entry.expiresAt
+          });
+        } catch {}
+      }
+      return { locked: true, lockedUntil: bucket.lockedUntil, attempts: bucket.attempts, remainingAttempts: 0 };
+    }
+    return {
+      locked: false,
+      lockedUntil: 0,
+      attempts: bucket.attempts,
+      remainingAttempts: Math.max(0, this.confirmMaxAttempts - bucket.attempts)
+    };
+  }
+
+  _clearConfirmAttempts(deviceId = '', action = '') {
+    this.confirmAttemptLimits.delete(this._confirmAttemptKey(deviceId, action));
+  }
+
+  async _buildConfirmTargetBinding(action, { method = 'POST', pathname = '', urlObj = null, body = {}, isConfirmRequestEndpoint = false } = {}) {
+    const cleanAction = String(action || '').trim();
+    const cleanPath = String(pathname || cleanAction || '').trim();
+    const safeBody = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+
+    if (cleanAction === '/ws/pty' || cleanPath === '/ws/pty') {
+      const targetSrc = safeBody.target && typeof safeBody.target === 'object' ? safeBody.target : safeBody;
+      const rawCwd = String(urlObj?.searchParams?.get('cwd') || targetSrc.cwd || '').trim();
+      const normCwd = rawCwd ? normalizeConfirmRoot(rawCwd) : '';
+      const sessionId = String(urlObj?.searchParams?.get('sessionId') || targetSrc.sessionId || '').trim();
+      const target = { kind: 'ws.pty', cwd: normCwd, sessionId };
+      const targetSummary = `终端会话 ${normCwd ? path.basename(normCwd) || normCwd : 'workspace'}${sessionId ? ` (${sessionId})` : ''}`;
+      return {
+        ok: true,
+        target,
+        targetHash: sha256Hex(canonicalJsonString({ action: cleanAction, target })).slice(0, 32),
+        targetSummary
+      };
+    }
+
+    if (cleanPath === '/api/v1/fs/write') {
+      if (this.mobileWorkspace && typeof this.mobileWorkspace.prepareWriteTarget === 'function') {
+        const prep = this.mobileWorkspace.prepareWriteTarget({
+          root: safeBody.root,
+          path: safeBody.path,
+          content: safeBody.content
+        });
+        if (!prep.ok) {
+          return prep;
+        }
+        const target = {
+          kind: 'fs.write',
+          root: prep.realRoot,
+          path: prep.relPath,
+          bytes: prep.bytes,
+          contentSha256: sha256Hex(prep.contentBuf)
+        };
+        const rootLabel = path.basename(prep.realRoot) || prep.realRoot;
+        return {
+          ok: true,
+          target,
+          execParams: {
+            root: prep.realRoot,
+            path: prep.relPath,
+            content: prep.contentBuf
+          },
+          targetHash: sha256Hex(canonicalJsonString({ action: cleanAction, target })).slice(0, 32),
+          targetSummary: `写入文件 ${prep.relPath} (${prep.bytes} B · ${rootLabel})`
+        };
+      }
+      const rawPath = typeof safeBody.path === 'string' ? safeBody.path : '';
+      if (!rawPath || rawPath.includes('\0')) {
+        return { ok: false, statusCode: 400, error: 'INVALID_PATH' };
+      }
+      let contentBuf;
+      if (typeof safeBody.content === 'string') {
+        contentBuf = Buffer.from(safeBody.content, 'utf8');
+      } else if (Buffer.isBuffer(safeBody.content)) {
+        contentBuf = safeBody.content;
+      } else {
+        return { ok: false, statusCode: 400, error: 'INVALID_CONTENT' };
+      }
+      const normRoot = normalizeConfirmRoot(safeBody.root || '');
+      const target = {
+        kind: 'fs.write',
+        root: normRoot,
+        path: rawPath,
+        bytes: contentBuf.byteLength,
+        contentSha256: sha256Hex(contentBuf)
+      };
+      const rootLabel = normRoot ? (path.basename(normRoot) || normRoot) : 'workspace';
+      return {
+        ok: true,
+        target,
+        targetHash: sha256Hex(canonicalJsonString({ action: cleanAction, target })).slice(0, 32),
+        targetSummary: `写入文件 ${rawPath} (${contentBuf.byteLength} B · ${rootLabel})`
+      };
+    }
+
+    if (cleanPath === '/api/v1/sessions' && String(method || '').toUpperCase() === 'POST') {
+      const targetSrc = isConfirmRequestEndpoint && safeBody.target && typeof safeBody.target === 'object'
+        ? safeBody.target
+        : safeBody;
+      if (typeof this.v1Handlers?.resolveCreateSessionTarget === 'function') {
+        const resolved = await this.v1Handlers.resolveCreateSessionTarget(targetSrc);
+        if (!resolved || resolved.ok === false) {
+          return {
+            ok: false,
+            statusCode: Number.isInteger(resolved?.statusCode) ? resolved.statusCode : 400,
+            error: resolved?.error || 'INVALID_SESSION_TARGET'
+          };
+        }
+        const target = {
+          kind: 'session.create',
+          workspacePath: String(resolved.workspacePath || ''),
+          workspaceUri: String(resolved.workspaceUri || ''),
+          projectId: String(resolved.projectId || ''),
+          worktreeId: String(resolved.worktreeId || ''),
+          bodyDigest: sha256Hex(canonicalJsonString(targetSrc))
+        };
+        const wsDisplay = target.workspacePath || target.workspaceUri || '默认工作区';
+        const titleHint = typeof targetSrc.title === 'string' && targetSrc.title.trim()
+          ? ` (${targetSrc.title.trim().slice(0, 32)})`
+          : '';
+        const sanitizedBody = { ...targetSrc };
+        delete sanitizedBody._resolvedTarget;
+        return {
+          ok: true,
+          target,
+          execParams: {
+            body: sanitizedBody,
+            resolvedTarget: resolved
+          },
+          targetHash: sha256Hex(canonicalJsonString({ action: cleanAction, target })).slice(0, 32),
+          targetSummary: `新建会话 @ ${wsDisplay}${titleHint}`
+        };
+      }
+      const target = {
+        kind: 'session.create',
+        method: 'POST',
+        pathname: cleanPath,
+        bodyDigest: sha256Hex(canonicalJsonString(targetSrc))
+      };
+      const wsHint = [
+        targetSrc.workspacePath,
+        targetSrc.workspaceUri,
+        targetSrc.cwd,
+        targetSrc.projectPath,
+        targetSrc.projectId
+      ].find((v) => typeof v === 'string' && v.trim());
+      return {
+        ok: true,
+        target,
+        targetHash: sha256Hex(canonicalJsonString({ action: cleanAction, target })).slice(0, 32),
+        targetSummary: wsHint
+          ? `新建会话 @ ${String(wsHint).trim().slice(0, 80)}`
+          : `新建会话 #${sha256Hex(canonicalJsonString(target)).slice(0, 8)}`
+      };
+    }
+
+    if (cleanPath === '/api/v1/git/stage') {
+      if (!Array.isArray(safeBody.paths) || safeBody.paths.length === 0) {
+        return { ok: false, statusCode: 400, error: 'MISSING_STAGE_PATHS' };
+      }
+      const normRoot = normalizeConfirmRoot(safeBody.root || '');
+      const paths = safeBody.paths.map((p) => String(p ?? ''));
+      const unstage = Boolean(safeBody.unstage);
+      const target = { kind: 'git.stage', root: normRoot, unstage, paths };
+      const preview = paths.slice(0, 3).join(', ') + (paths.length > 3 ? ` 等 ${paths.length} 项` : '');
+      return {
+        ok: true,
+        target,
+        targetHash: sha256Hex(canonicalJsonString({ action: cleanAction, target })).slice(0, 32),
+        targetSummary: `${unstage ? '取消暂存' : 'Git 暂存'} ${preview}${normRoot ? ` · ${path.basename(normRoot) || normRoot}` : ''}`
+      };
+    }
+
+    if (cleanPath === '/api/v1/git/commit') {
+      const msg = typeof safeBody.message === 'string' ? safeBody.message.trim() : '';
+      if (!msg) {
+        return { ok: false, statusCode: 400, error: 'EMPTY_COMMIT_MESSAGE' };
+      }
+      const normRoot = normalizeConfirmRoot(safeBody.root || '');
+      const target = { kind: 'git.commit', root: normRoot, messageSha256: sha256Hex(msg) };
+      return {
+        ok: true,
+        target,
+        targetHash: sha256Hex(canonicalJsonString({ action: cleanAction, target })).slice(0, 32),
+        targetSummary: `Git 提交 ${normRoot ? `${path.basename(normRoot) || normRoot}: ` : ''}"${msg.slice(0, 48)}"`
+      };
+    }
+
+    if (cleanPath === '/api/v1/git/push') {
+      const normRoot = normalizeConfirmRoot(safeBody.root || '');
+      const remote = String(safeBody.remote || '').trim();
+      const branch = String(safeBody.branch || '').trim();
+      const target = { kind: 'git.push', root: normRoot, remote, branch };
+      return {
+        ok: true,
+        target,
+        targetHash: sha256Hex(canonicalJsonString({ action: cleanAction, target })).slice(0, 32),
+        targetSummary: `Git 推送 ${remote || 'origin'} ${branch || 'HEAD'}${normRoot ? ` · ${path.basename(normRoot) || normRoot}` : ''}`
+      };
+    }
+
+    if (cleanPath === '/api/v1/git/worktree') {
+      const targetSrc = isConfirmRequestEndpoint && safeBody.target && typeof safeBody.target === 'object'
+        ? safeBody.target
+        : safeBody;
+      const rawWtAct = String(targetSrc.action || '').trim().toLowerCase();
+      if (this.mobileWorkspace && typeof this.mobileWorkspace.prepareWorktreeTarget === 'function' && rawWtAct !== 'switch') {
+        const prep = this.mobileWorkspace.prepareWorktreeTarget({
+          root: targetSrc.root,
+          action: targetSrc.action,
+          path: targetSrc.path,
+          branch: targetSrc.branch,
+          createBranch: Boolean(targetSrc.createBranch)
+        });
+        if (!prep.ok) {
+          return prep;
+        }
+        const target = {
+          kind: 'git.worktree',
+          root: prep.realRoot,
+          action: prep.action,
+          targetPath: prep.targetPath || '',
+          branch: prep.branch || '',
+          createBranch: Boolean(prep.createBranch)
+        };
+        const pathPart = prep.targetPath || prep.realRoot;
+        const branchPart = prep.branch ? ` [${prep.branch}]` : '';
+        return {
+          ok: true,
+          target,
+          execParams: {
+            root: prep.realRoot,
+            action: prep.action,
+            path: prep.targetPath || targetSrc.path,
+            branch: prep.branch,
+            createBranch: Boolean(prep.createBranch)
+          },
+          targetHash: sha256Hex(canonicalJsonString({ action: cleanAction, target })).slice(0, 32),
+          targetSummary: `Worktree ${prep.action} ${pathPart}${branchPart}`
+        };
+      }
+      const normRoot = normalizeConfirmRoot(targetSrc.root || '');
+      const wtAction = rawWtAct;
+      const wtPath = typeof targetSrc.path === 'string' ? targetSrc.path : '';
+      const branch = String(targetSrc.branch || '').trim();
+      const target = { kind: 'git.worktree', root: normRoot, action: wtAction, path: wtPath, branch, createBranch: Boolean(targetSrc.createBranch) };
+      const pathPart = wtPath || normRoot;
+      const branchPart = branch ? ` [${branch}]` : '';
+      return {
+        ok: true,
+        target,
+        targetHash: sha256Hex(canonicalJsonString({ action: cleanAction, target })).slice(0, 32),
+        targetSummary: `Worktree ${wtAction || 'op'} ${pathPart}${branchPart}`.trim()
+      };
+    }
+
+    if (cleanPath.startsWith('/api/v1/tasks/') && cleanPath.endsWith('/stop')) {
+      const taskMatch = cleanPath.match(/^\/api\/v1\/tasks\/([^/]+)\/stop$/);
+      const taskId = taskMatch ? decodeURIComponent(taskMatch[1]) : '';
+      const target = { kind: 'tasks.stop', taskId };
+      return {
+        ok: true,
+        target,
+        targetHash: sha256Hex(canonicalJsonString({ action: cleanAction, target })).slice(0, 32),
+        targetSummary: `终止任务 ${taskId || ''}`.trim()
+      };
+    }
+
+    if (cleanPath === '/api/action') {
+      const act = String(safeBody.action || '').trim();
+      const sessionId = String(safeBody.sessionId || safeBody.cascadeId || '').trim();
+      const target = {
+        kind: 'legacy.action',
+        action: act,
+        sessionId,
+        bodyDigest: sha256Hex(canonicalJsonString(safeBody))
+      };
+      return {
+        ok: true,
+        target,
+        targetHash: sha256Hex(canonicalJsonString({ action: cleanAction, target })).slice(0, 32),
+        targetSummary: `动作 ${act || 'default'}${sessionId ? ` · ${sessionId.slice(0, 12)}` : ''}`
+      };
+    }
+
+    const queryEntries = urlObj
+      ? Array.from(urlObj.searchParams.entries()).sort((a, b) => (a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0])))
+      : [];
+    const targetPayload = isConfirmRequestEndpoint && safeBody.target && typeof safeBody.target === 'object'
+      ? safeBody.target
+      : safeBody;
+    const target = {
+      kind: 'generic',
+      method: String(method || '').toUpperCase(),
+      pathname: cleanPath,
+      query: queryEntries,
+      bodyDigest: sha256Hex(canonicalJsonString(targetPayload))
+    };
+    const hintParts = [];
+    for (const key of ['projectName', 'localDirName', 'name', 'id', 'sessionId', 'cascadeId', 'parentDir', 'workspacePath', 'workspaceUri']) {
+      if (typeof targetPayload[key] === 'string' && targetPayload[key].trim()) {
+        hintParts.push(`${key}=${targetPayload[key].trim().slice(0, 36)}`);
+      }
+    }
+    const summaryText = hintParts.length > 0
+      ? `${cleanAction} (${hintParts.slice(0, 2).join(', ')})`
+      : `${cleanAction} #${sha256Hex(canonicalJsonString(target)).slice(0, 8)}`;
+    return {
+      ok: true,
+      target,
+      targetHash: sha256Hex(canonicalJsonString({ action: cleanAction, target })).slice(0, 32),
+      targetSummary: summaryText
+    };
+  }
+
+  _consumeConfirmNonce(nonce, exp, now = Date.now()) {
+    this._pruneConfirmState(now);
+    const cleanNonce = String(nonce || '').trim();
+    if (!cleanNonce || this.usedConfirmNonces.has(cleanNonce)) {
+      return false;
+    }
+    if (this.usedConfirmNonces.size >= 4096) {
+      return false;
+    }
+    const parsedExp = Number(exp);
+    this.usedConfirmNonces.set(
+      cleanNonce,
+      Number.isFinite(parsedExp) ? parsedExp : (now + DEFAULT_CONFIRM_TTL_MS)
+    );
+    return true;
+  }
+
+  _createPendingConfirmation({ action, channel = 'cloudflare', deviceId = '', targetHash = '', targetSummary = '', now = Date.now() }) {
+    this._pruneConfirmState(now);
+    if (this.pendingConfirmations.size >= 64) {
+      let evictId;
+      for (const [k, v] of this.pendingConfirmations.entries()) {
+        if (!v || v.status !== 'pending' || now > v.expiresAt) {
+          evictId = k;
+          break;
+        }
+      }
+      if (evictId === undefined) {
+        evictId = this.pendingConfirmations.keys().next().value;
+      }
+      if (evictId !== undefined) this.pendingConfirmations.delete(evictId);
+    }
+    const id = `cfm_${crypto.randomBytes(8).toString('hex')}`;
+    const code = generateConfirmCode();
+    const expiresAt = now + DEFAULT_CONFIRM_TTL_MS;
+    const entry = {
+      id,
+      code,
+      action: String(action || '').trim(),
+      channel: String(channel || 'cloudflare'),
+      deviceId: String(deviceId || '').trim(),
+      targetHash: String(targetHash || '').trim(),
+      targetSummary: String(targetSummary || '').trim(),
+      attempts: 0,
+      maxAttempts: this.confirmMaxAttempts,
+      createdAt: now,
+      expiresAt,
+      status: 'pending',
+      confirmToken: ''
+    };
+    this.pendingConfirmations.set(id, entry);
+    try {
+      this.onConfirmRequested?.({
+        id: entry.id,
+        code: entry.code,
+        action: entry.action,
+        channel: entry.channel,
+        deviceId: entry.deviceId,
+        targetSummary: entry.targetSummary,
+        createdAt: entry.createdAt,
+        expiresAt: entry.expiresAt,
+        status: entry.status
+      });
+    } catch {}
+    return entry;
+  }
+
+  listPendingConfirmations(now = Date.now()) {
+    this._pruneConfirmState(now);
+    const list = [];
+    for (const entry of this.pendingConfirmations.values()) {
+      if (entry.status === 'pending' && now <= entry.expiresAt) {
+        list.push({
+          id: entry.id,
+          code: entry.code,
+          action: entry.action,
+          channel: entry.channel,
+          deviceId: entry.deviceId,
+          targetSummary: entry.targetSummary || '',
+          createdAt: entry.createdAt,
+          expiresAt: entry.expiresAt,
+          status: entry.status
+        });
+      }
+    }
+    return list;
+  }
+
+  decidePendingConfirmation(confirmId, decision, now = Date.now()) {
+    this._pruneConfirmState(now);
+    const id = String(confirmId || '').trim();
+    const entry = id ? this.pendingConfirmations.get(id) : null;
+    if (!entry) {
+      return { ok: false, error: 'CONFIRM_NOT_FOUND' };
+    }
+    if (entry.status !== 'pending' || now > entry.expiresAt) {
+      if (entry.status === 'pending' && now > entry.expiresAt) {
+        entry.status = 'expired';
+      }
+      return { ok: false, error: 'CONFIRM_EXPIRED_OR_RESOLVED', status: entry.status };
+    }
+    const normalized = String(decision || '').trim().toLowerCase();
+    const approved = decision === true || normalized === 'approve' || normalized === 'approved' || normalized === 'allow';
+    if (approved) {
+      const secret = String(this.getConfirmSecret() || '');
+      const remainingMs = Math.max(1000, entry.expiresAt - now);
+      entry.status = 'approved';
+      entry.confirmToken = createConfirmToken(secret, {
+        action: entry.action,
+        ttlMs: remainingMs,
+        now,
+        deviceId: entry.deviceId,
+        confirmId: entry.id,
+        targetHash: entry.targetHash
+      });
+    } else {
+      entry.status = 'denied';
+      entry.confirmToken = '';
+    }
+    try {
+      this.onConfirmUpdated?.({
+        id: entry.id,
+        action: entry.action,
+        channel: entry.channel,
+        deviceId: entry.deviceId,
+        targetSummary: entry.targetSummary || '',
+        status: entry.status,
+        expiresAt: entry.expiresAt
+      });
+    } catch {}
+    return {
+      ok: true,
+      id: entry.id,
+      action: entry.action,
+      targetSummary: entry.targetSummary || '',
+      status: entry.status,
+      expiresAt: entry.expiresAt
+    };
+  }
+
+  _consumeConfirmCredential(provided, action, { deviceId = '', confirmId = '', targetHash = '', now = Date.now() } = {}) {
+    const cleanProvided = String(provided || '').trim();
+    const cleanAction = String(action || '').trim();
+    const cleanDeviceId = String(deviceId || '').trim();
+    const cleanConfirmId = String(confirmId || '').trim();
+    const cleanTargetHash = String(targetHash || '').trim();
+    if (!cleanProvided || !cleanAction) return { ok: false, reason: 'INVALID_CONFIRM' };
+    this._pruneConfirmState(now);
+
+    const lockState = this._getConfirmLockState(cleanDeviceId, cleanAction, now);
+    if (lockState.locked) {
+      return { ok: false, reason: 'CONFIRM_ATTEMPTS_EXCEEDED', lockedUntil: lockState.lockedUntil };
+    }
+
+    if (!cleanConfirmId) {
+      return { ok: false, reason: 'CONFIRM_ID_REQUIRED' };
+    }
+
+    const entry = this.pendingConfirmations.get(cleanConfirmId);
+    if (!entry) {
+      return { ok: false, reason: 'CONFIRM_NOT_FOUND' };
+    }
+    if (entry.deviceId && entry.deviceId !== cleanDeviceId) {
+      return { ok: false, reason: 'CONFIRM_DEVICE_MISMATCH' };
+    }
+    if (entry.action !== cleanAction) {
+      return { ok: false, reason: 'CONFIRM_ACTION_MISMATCH' };
+    }
+    if (cleanTargetHash && entry.targetHash && entry.targetHash !== cleanTargetHash) {
+      return { ok: false, reason: 'CONFIRM_TARGET_MISMATCH' };
+    }
+
+    if (/^\d{6}$/.test(cleanProvided)) {
+      if (entry.status !== 'pending' || now > entry.expiresAt) {
+        return { ok: false, reason: 'CONFIRM_NOT_PENDING' };
+      }
+      if (safeTokenEqual(cleanProvided, entry.code)) {
+        entry.status = 'consumed';
+        entry.confirmToken = '';
+        this._clearConfirmAttempts(cleanDeviceId, cleanAction);
+        try {
+          this.onConfirmUpdated?.({
+            id: entry.id,
+            action: entry.action,
+            channel: entry.channel,
+            deviceId: entry.deviceId,
+            targetSummary: entry.targetSummary || '',
+            status: entry.status,
+            expiresAt: entry.expiresAt
+          });
+        } catch {}
+        return { ok: true, entry };
+      }
+
+      entry.attempts = Number(entry.attempts || 0) + 1;
+      const attemptRes = this._recordFailedConfirmAttempt(cleanDeviceId, cleanAction, now);
+      if (attemptRes.locked) {
+        return { ok: false, reason: 'CONFIRM_ATTEMPTS_EXCEEDED', lockedUntil: attemptRes.lockedUntil };
+      }
+      return {
+        ok: false,
+        reason: 'INVALID_CONFIRM_CODE',
+        remainingAttempts: attemptRes.remainingAttempts
+      };
+    }
+
+    if (entry.status !== 'approved' || now > entry.expiresAt || !entry.confirmToken || !safeTokenEqual(cleanProvided, entry.confirmToken)) {
+      return { ok: false, reason: 'CONFIRM_NOT_APPROVED' };
+    }
+
+    const secret = String(this.getConfirmSecret() || '');
+    const effectiveTargetHash = cleanTargetHash || entry.targetHash || '';
+    const valid = verifyConfirmToken(cleanProvided, secret, {
+      action: cleanAction,
+      now,
+      deviceId: cleanDeviceId,
+      confirmId: cleanConfirmId,
+      targetHash: effectiveTargetHash,
+      consumeNonce: (nonce, exp) => this._consumeConfirmNonce(nonce, exp, now)
+    });
+    if (!valid) return { ok: false, reason: 'INVALID_CONFIRM_TOKEN' };
+
+    entry.status = 'consumed';
+    entry.confirmToken = '';
+    this._clearConfirmAttempts(cleanDeviceId, cleanAction);
+    try {
+      this.onConfirmUpdated?.({
+        id: entry.id,
+        action: entry.action,
+        channel: entry.channel,
+        deviceId: entry.deviceId,
+        targetSummary: entry.targetSummary || '',
+        status: entry.status,
+        expiresAt: entry.expiresAt
+      });
+    } catch {}
+    return { ok: true, entry };
+  }
+
+  _findActivePendingConfirmation({ action, channel = 'cloudflare', deviceId = '', targetHash = '', confirmId = '', now = Date.now() }) {
+    this._pruneConfirmState(now);
+    const cleanAction = String(action || '').trim();
+    const cleanDeviceId = String(deviceId || '').trim();
+    const cleanTargetHash = String(targetHash || '').trim();
+    const cleanConfirmId = String(confirmId || '').trim();
+    if (cleanConfirmId) {
+      const byId = this.pendingConfirmations.get(cleanConfirmId);
+      if (
+        byId &&
+        (byId.status === 'pending' || byId.status === 'approved') &&
+        now <= byId.expiresAt &&
+        byId.action === cleanAction &&
+        byId.channel === channel &&
+        byId.deviceId === cleanDeviceId &&
+        (!cleanTargetHash || byId.targetHash === cleanTargetHash)
+      ) {
+        return byId;
+      }
+      return null;
+    }
+    let latest = null;
+    for (const entry of this.pendingConfirmations.values()) {
+      if (
+        entry.status === 'pending' &&
+        now <= entry.expiresAt &&
+        entry.action === cleanAction &&
+        entry.channel === channel &&
+        entry.deviceId === cleanDeviceId &&
+        (!cleanTargetHash || entry.targetHash === cleanTargetHash)
+      ) {
+        latest = entry;
+      }
+    }
+    return latest;
+  }
+
+  async _requireCloudflareConfirm(req, res, channel, action, urlObjOrOpts = null) {
+    const isPlainOpts = urlObjOrOpts && typeof urlObjOrOpts === 'object' && ('urlObj' in urlObjOrOpts || 'minPermission' in urlObjOrOpts || 'requireWriteEnabled' in urlObjOrOpts);
+    const urlObj = isPlainOpts ? urlObjOrOpts.urlObj : urlObjOrOpts;
+    const minPermission = isPlainOpts ? urlObjOrOpts.minPermission : '';
+    const requireWriteEnabled = isPlainOpts ? Boolean(urlObjOrOpts.requireWriteEnabled) : false;
+
+    const body = await readJsonBody(req);
+    const parsedUrl = urlObj || new URL(req.url || '/', 'http://127.0.0.1');
+    if (!this._authenticate(req, res, parsedUrl)) {
+      return false;
+    }
+    if (requireWriteEnabled && this.isWriteEnabled() !== true) {
+      sendJson(res, 403, {
+        ok: false,
+        error: 'REMOTE_WRITE_DISABLED',
+        message: 'Remote write actions are disabled by default'
+      });
+      return false;
+    }
+    if (minPermission && !this._requirePermission(res, minPermission)) {
+      return false;
+    }
+    if (channel !== 'cloudflare') return true;
+    const deviceId = this._resolveConfirmDeviceId(req, parsedUrl);
+    const binding = await this._buildConfirmTargetBinding(action, {
+      method: req.method,
+      pathname: parsedUrl.pathname,
+      urlObj: parsedUrl,
+      body
+    });
+    if (!binding.ok) {
+      sendJson(res, binding.statusCode || 400, { ok: false, error: binding.error || 'INVALID_REQUEST' });
+      return false;
+    }
+
+    // _buildConfirmTargetBinding 异步解析完成后，重采样时间并复核实时认证、写开关与权限级别
+    const now = Date.now();
+    if (!this._authenticate(req, res, parsedUrl)) {
+      return false;
+    }
+    if (req._deviceSession && typeof this.verifyDeviceSession === 'function') {
+      const liveToken = extractRequestToken(req, parsedUrl);
+      const liveSess = this.verifyDeviceSession(liveToken, now);
+      if (!liveSess || liveSess.id !== req._deviceSession.id) {
+        sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED' });
+        return false;
+      }
+      req._deviceSession = liveSess;
+    }
+    if (requireWriteEnabled && this.isWriteEnabled() !== true) {
+      sendJson(res, 403, {
+        ok: false,
+        error: 'REMOTE_WRITE_DISABLED',
+        message: 'Remote write actions are disabled by default'
+      });
+      return false;
+    }
+    if (minPermission && !this._requirePermission(res, minPermission)) {
+      return false;
+    }
+
+    const lockState = this._getConfirmLockState(deviceId, action, now);
+    if (lockState.locked) {
+      sendJson(res, 403, {
+        ok: false,
+        error: 'CONFIRM_ATTEMPTS_EXCEEDED',
+        channel,
+        action,
+        lockedUntil: lockState.lockedUntil
+      });
+      return false;
+    }
+
+    const confirmId = String(req.headers?.['x-agy-confirm-id'] || '').trim();
+    const provided = String(req.headers?.['x-agy-confirm'] || '').trim();
+    if (provided) {
+      const check = this._consumeConfirmCredential(provided, action, {
+        deviceId,
+        confirmId,
+        targetHash: binding.targetHash,
+        now
+      });
+      if (check.ok) {
+        if (binding.execParams) {
+          req._confirmedExecParams = binding.execParams;
+        }
+        return true;
+      }
+      if (check.reason === 'CONFIRM_ATTEMPTS_EXCEEDED') {
+        sendJson(res, 403, {
+          ok: false,
+          error: 'CONFIRM_ATTEMPTS_EXCEEDED',
+          channel,
+          action,
+          lockedUntil: check.lockedUntil
+        });
+        return false;
+      }
+      const existing = this._findActivePendingConfirmation({
+        action,
+        channel,
+        deviceId,
+        targetHash: binding.targetHash,
+        confirmId,
+        now
+      });
+      if (existing) {
+        const currentRemaining = check.remainingAttempts ?? this._getConfirmLockState(deviceId, action, now).remainingAttempts;
+        sendJson(res, 403, {
+          ok: false,
+          error: 'CONFIRMATION_REQUIRED',
+          reason: check.reason,
+          channel,
+          action,
+          confirmId: existing.id,
+          targetSummary: existing.targetSummary || binding.targetSummary,
+          expiresAt: existing.expiresAt,
+          remainingAttempts: currentRemaining,
+          confirmHint: '当前通过 Cloudflare Tunnel 公网通道访问，请在宿主机查看一次性 6 位确认码或点击允许（60 秒内有效，仅限本次操作）'
+        });
+        return false;
+      }
+    }
+    const entry = this._createPendingConfirmation({
+      action,
+      channel,
+      deviceId,
+      targetHash: binding.targetHash,
+      targetSummary: binding.targetSummary,
+      now
     });
     sendJson(res, 403, {
       ok: false,
       error: 'CONFIRMATION_REQUIRED',
       channel,
       action,
-      confirmScope: 'session',
-      confirmHint: '当前通过 Cloudflare Tunnel 公网通道访问，授权本次浏览器会话后，会话内写操作将不再重复弹窗',
-      confirmToken,
-      sessionConfirmToken,
-      sessionConfirmExpiresAt: Date.now() + SESSION_CONFIRM_TTL_MS
+      confirmId: entry.id,
+      targetSummary: entry.targetSummary,
+      expiresAt: entry.expiresAt,
+      remainingAttempts: lockState.remainingAttempts,
+      confirmHint: '当前通过 Cloudflare Tunnel 公网通道访问，请在宿主机查看一次性 6 位确认码或点击允许（60 秒内有效，仅限本次操作）'
     });
     return false;
   }
 
-  _handleUpgrade(req, socket, head) {
+  async _handleUpgrade(req, socket, head) {
     let urlObj;
     try {
       urlObj = new URL(req.url || '/', 'http://127.0.0.1');
@@ -947,6 +1824,7 @@ class MobileRemoteServer {
       socket.destroy();
       return;
     }
+    req._deviceSession = deviceSess;
 
     if (this._isPinRequired() && !this._isPinSessionValid(this._extractPinSession(req, urlObj))) {
       socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
@@ -965,8 +1843,19 @@ class MobileRemoteServer {
       const confirmHeader = String(
         req.headers?.['x-agy-confirm'] || urlObj.searchParams.get('confirm') || ''
       ).trim();
-      const secret = String(this.getConfirmSecret() || '');
-      if (!confirmHeader || !verifyConfirmToken(confirmHeader, secret, { action: '/ws/pty', allowSession: true })) {
+      const confirmId = String(req.headers?.['x-agy-confirm-id'] || urlObj.searchParams.get('confirmId') || '').trim();
+      const deviceId = this._resolveConfirmDeviceId(req, urlObj);
+      const targetBinding = await this._buildConfirmTargetBinding('/ws/pty', {
+        method: 'GET',
+        pathname: '/ws/pty',
+        urlObj,
+        body: {}
+      });
+      if (!confirmHeader || !this._consumeConfirmCredential(confirmHeader, '/ws/pty', {
+        deviceId,
+        confirmId,
+        targetHash: targetBinding.targetHash
+      }).ok) {
         socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
         socket.destroy();
         return;
@@ -1283,7 +2172,7 @@ class MobileRemoteServer {
       'Access-Control-Allow-Origin': origin,
       Vary: 'Origin',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-AG-Client-Id, X-AG-Device-Hint, X-Agy-Confirm, X-Agy-Token, X-Agy-Pin-Session, Last-Event-ID',
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-AG-Client-Id, X-AG-Device-Hint, X-Agy-Confirm, X-Agy-Confirm-Id, X-Agy-Token, X-Agy-Pin-Session, Last-Event-ID',
       'Access-Control-Max-Age': '600'
     };
     for (const [k, v] of Object.entries(headers)) {
@@ -1710,6 +2599,9 @@ class MobileRemoteServer {
         return;
       }
       const body = await readJsonBody(req);
+      const act = String(body?.action || '').trim();
+      const confirmAction = act ? `POST /api/action:${act}` : 'POST /api/action';
+      if (!(await this._requireCloudflareConfirm(req, res, channel, confirmAction, { urlObj, requireWriteEnabled: true }))) return;
       const result = await this.onAction(body, { clientId, channel });
       if (result && result.ok === false && Number.isInteger(result.statusCode)) {
         sendResult(res, result);
@@ -1960,37 +2852,90 @@ class MobileRemoteServer {
     }
 
     if (method === 'POST' && pathname === '/api/v1/confirm') {
+      sendJson(res, 403, {
+        ok: false,
+        error: 'CONFIRM_SELF_ISSUE_DISABLED',
+        message: 'Confirmation tokens can only be issued by host approval or host-displayed one-time code'
+      });
+      return;
+    }
+
+    if (method === 'POST' && pathname === '/api/v1/confirm/request') {
       if (!this._requirePermission(res, 'L1')) return;
       const body = await readJsonBody(req);
-      const scope = String(body.scope || '').trim().toLowerCase();
+      const now = Date.now();
       const action = String(body.action || '').trim();
-      const secret = String(this.getConfirmSecret() || '');
-      if (scope === 'session' || action === SESSION_CONFIRM_ACTION) {
-        const sessionToken = createConfirmToken(secret, {
-          scope: 'session',
-          ttlMs: SESSION_CONFIRM_TTL_MS
-        });
-        sendJson(res, 200, {
-          ok: true,
-          scope: 'session',
-          action: SESSION_CONFIRM_ACTION,
-          confirmToken: sessionToken,
-          sessionConfirmToken: sessionToken,
-          expiresInMs: SESSION_CONFIRM_TTL_MS,
-          expiresAt: Date.now() + SESSION_CONFIRM_TTL_MS
-        });
-        return;
-      }
       if (!action) {
         sendJson(res, 400, { ok: false, error: 'MISSING_ACTION' });
         return;
       }
+      const deviceId = this._resolveConfirmDeviceId(req, urlObj);
+      const lockState = this._getConfirmLockState(deviceId, action, now);
+      if (lockState.locked) {
+        sendJson(res, 403, {
+          ok: false,
+          error: 'CONFIRM_ATTEMPTS_EXCEEDED',
+          channel,
+          action,
+          lockedUntil: lockState.lockedUntil
+        });
+        return;
+      }
+      const binding = await this._buildConfirmTargetBinding(action, {
+        method: 'POST',
+        pathname: action.startsWith('/') ? action : pathname,
+        urlObj,
+        body,
+        isConfirmRequestEndpoint: true
+      });
+      if (!binding.ok) {
+        sendJson(res, binding.statusCode || 400, { ok: false, error: binding.error || 'INVALID_REQUEST' });
+        return;
+      }
+      const entry = this._createPendingConfirmation({
+        action,
+        channel,
+        deviceId,
+        targetHash: binding.targetHash,
+        targetSummary: binding.targetSummary,
+        now
+      });
       sendJson(res, 200, {
         ok: true,
-        action,
-        confirmToken: createConfirmToken(secret, { action }),
-        expiresInMs: 60_000
+        confirmId: entry.id,
+        action: entry.action,
+        targetSummary: entry.targetSummary,
+        expiresAt: entry.expiresAt
       });
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/v1/confirm/status') {
+      if (!this._requirePermission(res, 'L1')) return;
+      const confirmId = String(urlObj.searchParams.get('id') || '').trim();
+      this._pruneConfirmState();
+      const entry = confirmId ? this.pendingConfirmations.get(confirmId) : null;
+      if (!entry) {
+        sendJson(res, 404, { ok: false, error: 'CONFIRM_NOT_FOUND' });
+        return;
+      }
+      const reqDeviceId = this._resolveConfirmDeviceId(req, urlObj);
+      if (entry.deviceId && entry.deviceId !== reqDeviceId) {
+        sendJson(res, 403, { ok: false, error: 'CONFIRM_DEVICE_MISMATCH' });
+        return;
+      }
+      const payload = {
+        ok: true,
+        confirmId: entry.id,
+        action: entry.action,
+        targetSummary: entry.targetSummary || '',
+        status: entry.status,
+        expiresAt: entry.expiresAt
+      };
+      if (entry.status === 'approved' && entry.confirmToken) {
+        payload.confirmToken = entry.confirmToken;
+      }
+      sendJson(res, 200, payload);
       return;
     }
 
@@ -2016,13 +2961,24 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/sessions') {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.createSession !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSIONS_UNAVAILABLE' });
         return;
       }
       const body = await readJsonBody(req);
-      const result = await h.createSession(body);
+      const confirmed = req._confirmedExecParams;
+      if (confirmed && confirmed.body && typeof confirmed.body === 'object') {
+        const execBody = { ...confirmed.body };
+        delete execBody._resolvedTarget;
+        const execOpts = confirmed.resolvedTarget ? { resolvedTarget: confirmed.resolvedTarget } : {};
+        const result = await h.createSession(execBody, execOpts);
+        sendResult(res, result);
+        return;
+      }
+      const safeBody = body && typeof body === 'object' && !Array.isArray(body) ? { ...body } : {};
+      delete safeBody._resolvedTarget;
+      const result = await h.createSession(safeBody);
       sendResult(res, result);
       return;
     }
@@ -2043,7 +2999,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/sessions/pin') {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.togglePin !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSION_ORG_UNAVAILABLE' });
         return;
@@ -2056,7 +3012,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/sessions/groups') {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.mutateGroup !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSION_ORG_UNAVAILABLE' });
         return;
@@ -2069,7 +3025,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/sessions/org/reorder') {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.reorderOrg !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSION_ORG_UNAVAILABLE' });
         return;
@@ -2082,7 +3038,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/sessions/org/collapse') {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.setNodeCollapsed !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSION_ORG_UNAVAILABLE' });
         return;
@@ -2096,7 +3052,7 @@ class MobileRemoteServer {
     let match;
     if ((method === 'PUT' || method === 'PATCH') && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/project$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.assignSessionProject !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSION_ORG_UNAVAILABLE' });
         return;
@@ -2109,7 +3065,7 @@ class MobileRemoteServer {
     }
     if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/archive$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.archiveSession !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSION_ORG_UNAVAILABLE' });
         return;
@@ -2123,7 +3079,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/rename$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.renameSession !== 'function') {
         sendJson(res, 503, { ok: false, error: 'RENAME_SESSION_UNAVAILABLE' });
         return;
@@ -2137,7 +3093,7 @@ class MobileRemoteServer {
 
     if (method === 'PUT' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/read$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.markSessionRead !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSION_ORG_UNAVAILABLE' });
         return;
@@ -2151,7 +3107,7 @@ class MobileRemoteServer {
 
     if (method === 'DELETE' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)$/))) {
       if (!this._requirePermission(res, 'L2')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L2' }))) return;
       if (typeof h.deleteSession !== 'function') {
         sendJson(res, 503, {
           ok: false,
@@ -2182,7 +3138,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/workspace/mkdir') {
       if (!this._requirePermission(res, 'L2')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L2' }))) return;
       if (!this.workspaceBrowser) {
         sendJson(res, 503, { ok: false, error: 'WORKSPACE_BROWSER_UNAVAILABLE' });
         return;
@@ -2220,7 +3176,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/projects/remote-jobs') {
       if (!this._requirePermission(res, 'L2')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L2' }))) return;
       if (!this.remoteProvisioner) {
         sendJson(res, 503, { ok: false, error: 'REMOTE_PROVISIONER_UNAVAILABLE' });
         return;
@@ -2267,7 +3223,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/projects') {
       if (!this._requirePermission(res, 'L2')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L2' }))) return;
       if (typeof h.createProject !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSION_ORG_UNAVAILABLE' });
         return;
@@ -2279,7 +3235,7 @@ class MobileRemoteServer {
 
     if (method === 'PATCH' && (match = pathname.match(/^\/api\/v1\/projects\/([^/]+)$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.updateProject !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSION_ORG_UNAVAILABLE' });
         return;
@@ -2292,7 +3248,7 @@ class MobileRemoteServer {
 
     if (method === 'DELETE' && (match = pathname.match(/^\/api\/v1\/projects\/([^/]+)$/))) {
       if (!this._requirePermission(res, 'L2')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L2' }))) return;
       if (typeof h.deleteProject !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSION_ORG_UNAVAILABLE' });
         return;
@@ -2316,7 +3272,7 @@ class MobileRemoteServer {
 
     if (method === 'DELETE' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/queue\/([^/]+)$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       const id = decodeURIComponent(match[1]);
       const queueId = decodeURIComponent(match[2]);
       if (typeof h.removeQueuedMessage === 'function') {
@@ -2335,7 +3291,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/queue\/([^/]+)\/steer$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       const id = decodeURIComponent(match[1]);
       const queueId = decodeURIComponent(match[2]);
       await readJsonBody(req);
@@ -2370,7 +3326,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/messages$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.sendMessage !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSIONS_UNAVAILABLE' });
         return;
@@ -2390,7 +3346,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/compact$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, '/api/v1/sessions/compact')) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, '/api/v1/sessions/compact', { urlObj, minPermission: 'L1' }))) return;
       const id = decodeURIComponent(match[1]);
       const body = await readJsonBody(req);
       if (typeof h.compactSession === 'function') {
@@ -2409,7 +3365,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/cancel$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.cancelSession !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SESSIONS_UNAVAILABLE' });
         return;
@@ -2423,7 +3379,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/steps\/(\d+)\/approve$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.approveStep !== 'function') {
         sendJson(res, 503, { ok: false, error: 'APPROVAL_UNAVAILABLE' });
         return;
@@ -2438,7 +3394,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/steps\/(\d+)\/answer$/))) {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.answerStep !== 'function') {
         sendJson(res, 503, { ok: false, error: 'ANSWER_UNAVAILABLE' });
         return;
@@ -2474,7 +3430,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/composer/optimize') {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.optimizePrompt !== 'function') {
         sendJson(res, 503, { ok: false, error: 'COMPOSER_UNAVAILABLE' });
         return;
@@ -2487,7 +3443,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/side-chat/completions') {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (!this.sideChatService || typeof this.sideChatService.handleCompletionStream !== 'function') {
         sendJson(res, 503, { ok: false, error: 'SIDE_CHAT_UNAVAILABLE' });
         return;
@@ -2511,7 +3467,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/orchestrator/thinking') {
       if (!this._requirePermission(res, 'L1')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
       if (typeof h.updateOrchestratorThinking !== 'function') {
         sendJson(res, 503, { ok: false, error: 'ORCHESTRATOR_CONFIG_UNAVAILABLE' });
         return;
@@ -2554,7 +3510,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/git/stage') {
       if (!this._requirePermission(res, 'L2')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, pathname)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, pathname, { urlObj, minPermission: 'L2' }))) return;
       if (!this.mobileWorkspace) {
         sendJson(res, 503, { ok: false, error: 'WORKSPACE_UNAVAILABLE' });
         return;
@@ -2571,7 +3527,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/git/commit') {
       if (!this._requirePermission(res, 'L2')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, pathname)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, pathname, { urlObj, minPermission: 'L2' }))) return;
       if (!this.mobileWorkspace) {
         sendJson(res, 503, { ok: false, error: 'WORKSPACE_UNAVAILABLE' });
         return;
@@ -2590,7 +3546,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/git/push') {
       if (!this._requirePermission(res, 'L2')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, pathname)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, pathname, { urlObj, minPermission: 'L2' }))) return;
       if (!this.mobileWorkspace) {
         sendJson(res, 503, { ok: false, error: 'WORKSPACE_UNAVAILABLE' });
         return;
@@ -2607,7 +3563,7 @@ class MobileRemoteServer {
 
     if (method === 'POST' && pathname === '/api/v1/git/worktree') {
       if (!this._requirePermission(res, 'L2')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, pathname)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, pathname, { urlObj, minPermission: 'L2' }))) return;
       if (!this.mobileWorkspace) {
         sendJson(res, 503, { ok: false, error: 'WORKSPACE_UNAVAILABLE' });
         return;
@@ -2629,7 +3585,7 @@ class MobileRemoteServer {
         return;
       }
       const mappedAction = rawAction === 'create' ? 'add' : rawAction;
-      const result = await this.mobileWorkspace.gitWorktree({
+      const result = await this.mobileWorkspace.gitWorktree(req._confirmedExecParams || {
         root: body.root,
         action: mappedAction,
         path: body.path,
@@ -2676,17 +3632,18 @@ class MobileRemoteServer {
 
     if (method === 'PUT' && pathname === '/api/v1/fs/write') {
       if (!this._requirePermission(res, 'L2')) return;
-      if (!this._requireCloudflareConfirm(req, res, channel, pathname)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, pathname, { urlObj, minPermission: 'L2' }))) return;
       if (!this.mobileWorkspace) {
         sendJson(res, 503, { ok: false, error: 'WORKSPACE_UNAVAILABLE' });
         return;
       }
       const body = await readJsonBody(req);
-      const result = await this.mobileWorkspace.writeFile({
+      const execTarget = req._confirmedExecParams || {
         root: body.root,
         path: body.path,
         content: body.content
-      });
+      };
+      const result = await this.mobileWorkspace.writeFile(execTarget);
       sendResult(res, result);
       return;
     }
@@ -2871,26 +3828,24 @@ class MobileRemoteServer {
 
     if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/tasks\/([^/]+)\/stop$/))) {
       const taskId = decodeURIComponent(match[1]);
-      if (taskId.startsWith('pty:')) {
-        if (!this._requirePermission(res, 'L2')) return;
-      } else {
-        if (!this._requirePermission(res, 'L1')) return;
-      }
-      if (!this._requireCloudflareConfirm(req, res, channel, '/api/v1/tasks/stop')) return;
+      const requiredTaskPerm = taskId.startsWith('pty:') ? 'L2' : 'L1';
+      if (!this._requirePermission(res, requiredTaskPerm)) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, '/api/v1/tasks/stop', { urlObj, minPermission: requiredTaskPerm }))) return;
       await readJsonBody(req);
+      const livePerm = this._resolvePermission();
       let result;
       if (typeof h.stopTask === 'function') {
-        result = await h.stopTask(taskId, { permissionLevel });
+        result = await h.stopTask(taskId, { permissionLevel: livePerm });
       } else if (this.taskManager) {
-        result = await this.taskManager.stopTask(taskId, permissionLevel);
+        result = await this.taskManager.stopTask(taskId, livePerm);
       } else {
         sendJson(res, 503, { ok: false, error: 'TASK_MANAGER_UNAVAILABLE' });
         return;
       }
       if (result?.ok && !result.alreadyFinished && this.sseBroker) {
         const listRes = typeof h.listTasks === 'function'
-          ? await h.listTasks({ permissionLevel }).catch(() => null)
-          : (this.taskManager ? await this.taskManager.listTasks(permissionLevel).catch(() => null) : null);
+          ? await h.listTasks({ permissionLevel: livePerm }).catch(() => null)
+          : (this.taskManager ? await this.taskManager.listTasks(livePerm).catch(() => null) : null);
         this.sseBroker.emit('task.updated', {
           runningCount: listRes?.runningCount ?? 0,
           task: result.task

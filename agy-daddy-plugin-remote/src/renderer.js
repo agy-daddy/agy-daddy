@@ -59,6 +59,22 @@ const REMOTE_PANEL_CSS = [
   '@media (prefers-reduced-motion: reduce) { .ag-remote-status-dot, .ag-qr-placeholder { animation: none; } }'
 ].join('\n');
 
+const REMOTE_CONFIRM_OVERLAY_CSS = [
+  '.ag-remote-confirm-overlay { position: fixed; right: 18px; bottom: 18px; z-index: 2147483000; display: flex; flex-direction: column; gap: 8px; width: 320px; max-width: calc(100vw - 32px); pointer-events: none; }',
+  '.ag-remote-confirm-card { pointer-events: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 12px; background: var(--ag-bg-card, #18181b); border: 1px solid rgba(167, 139, 250, 0.45); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42); color: var(--ag-text-primary, #f4f4f5); font-family: inherit; }',
+  '.ag-remote-confirm-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }',
+  '.ag-remote-confirm-title { font-size: 12.5px; font-weight: 600; color: var(--ag-custom-token-accent, #a78bfa); }',
+  '.ag-remote-confirm-ttl { font-size: 11px; color: var(--ag-text-muted, #a1a1aa); font-variant-numeric: tabular-nums; }',
+  '.ag-remote-confirm-meta { font-size: 11px; color: var(--ag-text-secondary, #d4d4d8); word-break: break-all; }',
+  '.ag-remote-confirm-target { font-size: 11px; line-height: 1.35; padding: 5px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--ag-border-card, rgba(255, 255, 255, 0.08)); color: var(--ag-text-primary, #f4f4f5); word-break: break-all; }',
+  '.ag-remote-confirm-code-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border-radius: 8px; background: rgba(167, 139, 250, 0.12); border: 1px solid rgba(167, 139, 250, 0.28); }',
+  '.ag-remote-confirm-code-label { font-size: 11px; color: var(--ag-text-secondary, #d4d4d8); }',
+  '.ag-remote-confirm-code { font-size: 18px; font-weight: 700; letter-spacing: 0.18em; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; color: var(--ag-custom-token-accent, #a78bfa); }',
+  '.ag-remote-confirm-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }',
+  '.ag-remote-confirm-btn { height: 26px; padding: 0 11px; border-radius: 7px; border: 1px solid var(--ag-border-card, rgba(255, 255, 255, 0.12)); background: var(--ag-bg-subcard, rgba(255, 255, 255, 0.06)); color: var(--ag-text-primary, #f4f4f5); font-family: inherit; font-size: 11.5px; font-weight: 500; cursor: pointer; }',
+  '.ag-remote-confirm-btn-primary { background: var(--ag-custom-token-accent, #a78bfa); border-color: var(--ag-custom-token-accent, #a78bfa); color: #111115; font-weight: 600; }'
+].join('\n');
+
 const CHANNEL_PRIORITY = ['cloudflare', 'tailscale', 'lan', 'bonjour', 'loopback'];
 
 const CHANNEL_LABELS = Object.freeze({
@@ -334,6 +350,7 @@ async function mount(ctx) {
   let latestPairing = null;
   let initialLoading = true;
   let panelNode = null;
+  let confirmOverlayNode = null;
   let popover = null;
   let copyHintTimer = null;
   let entryOpenHintTimer = null;
@@ -345,6 +362,91 @@ async function mount(ctx) {
     scope: 'shadow',
     id: 'remote-panel-styles'
   });
+  const stopOverlayStyles = ctx.styles.inject(REMOTE_CONFIRM_OVERLAY_CSS, {
+    scope: 'document',
+    id: 'remote-confirm-overlay-styles'
+  });
+
+  function buildConfirmCard(docRef, item) {
+    const card = buildEl(docRef, 'div', 'ag-remote-confirm-card');
+    card.setAttribute('data-remote-confirm-id', String(item.id || ''));
+
+    const head = buildEl(docRef, 'div', 'ag-remote-confirm-head');
+    head.appendChild(buildEl(docRef, 'span', 'ag-remote-confirm-title', '公网写操作确认'));
+    const remainSec = Math.max(0, Math.ceil((Number(item.expiresAt || 0) - Date.now()) / 1000));
+    head.appendChild(buildEl(docRef, 'span', 'ag-remote-confirm-ttl', `${remainSec}s`));
+    card.appendChild(head);
+
+    card.appendChild(buildEl(docRef, 'div', 'ag-remote-confirm-meta', `${item.action || ''} · ${item.channel || 'cloudflare'}`));
+    if (item.targetSummary) {
+      const targetEl = buildEl(docRef, 'div', 'ag-remote-confirm-target', String(item.targetSummary));
+      targetEl.setAttribute('data-remote-confirm-target', String(item.targetSummary));
+      card.appendChild(targetEl);
+    }
+
+    const codeRow = buildEl(docRef, 'div', 'ag-remote-confirm-code-row');
+    codeRow.appendChild(buildEl(docRef, 'span', 'ag-remote-confirm-code-label', '一次性确认码'));
+    const codeEl = buildEl(docRef, 'span', 'ag-remote-confirm-code', String(item.code || '------'));
+    codeEl.setAttribute('data-remote-confirm-code', String(item.code || ''));
+    codeRow.appendChild(codeEl);
+    card.appendChild(codeRow);
+
+    const actions = buildEl(docRef, 'div', 'ag-remote-confirm-actions');
+    const denyBtn = buildEl(docRef, 'button', 'ag-remote-confirm-btn', '拒绝');
+    denyBtn.type = 'button';
+    denyBtn.setAttribute('data-remote-confirm-deny', String(item.id || ''));
+    denyBtn.addEventListener('click', () => {
+      denyBtn.disabled = true;
+      allowBtn.disabled = true;
+      void ctx.bridge.post('/confirm-decision', { id: item.id, decision: 'deny' })
+        .then(() => refreshStatus(false))
+        .catch(() => {});
+    });
+
+    const allowBtn = buildEl(docRef, 'button', 'ag-remote-confirm-btn ag-remote-confirm-btn-primary', '允许');
+    allowBtn.type = 'button';
+    allowBtn.setAttribute('data-remote-confirm-allow', String(item.id || ''));
+    allowBtn.addEventListener('click', () => {
+      denyBtn.disabled = true;
+      allowBtn.disabled = true;
+      void ctx.bridge.post('/confirm-decision', { id: item.id, decision: 'approve' })
+        .then(() => refreshStatus(false))
+        .catch(() => {});
+    });
+
+    actions.appendChild(denyBtn);
+    actions.appendChild(allowBtn);
+    card.appendChild(actions);
+    return card;
+  }
+
+  function renderConfirmOverlay() {
+    const docRef = ctx.document || globalThis.document;
+    const bodyRef = docRef?.body;
+    const pending = Array.isArray(latestStatus?.pendingConfirmations)
+      ? latestStatus.pendingConfirmations.filter((item) => item && item.status === 'pending' && Number(item.expiresAt || 0) > Date.now())
+      : [];
+    if (!docRef?.createElement || !bodyRef?.appendChild) return;
+
+    if (pending.length === 0) {
+      if (confirmOverlayNode) {
+        try { confirmOverlayNode.remove?.(); } catch {}
+        try { bodyRef.removeChild?.(confirmOverlayNode); } catch {}
+        confirmOverlayNode = null;
+      }
+      return;
+    }
+
+    if (!confirmOverlayNode) {
+      confirmOverlayNode = buildEl(docRef, 'div', 'ag-remote-confirm-overlay');
+      confirmOverlayNode.setAttribute('data-remote-confirm-overlay', 'true');
+      bodyRef.appendChild(confirmOverlayNode);
+    }
+    confirmOverlayNode.textContent = '';
+    for (const item of pending) {
+      confirmOverlayNode.appendChild(buildConfirmCard(docRef, item));
+    }
+  }
 
   async function refreshStatus(withPairing = false) {
     const seq = ++refreshSeq;
@@ -359,6 +461,7 @@ async function mount(ctx) {
       if (pair) latestPairing = pair;
       renderUnit();
       renderPanel();
+      renderConfirmOverlay();
       return st;
     } catch {
       if (seq === refreshSeq) initialLoading = false;
@@ -831,6 +934,18 @@ async function mount(ctx) {
 
     root.appendChild(controlCard);
 
+    const pendingConfirms = Array.isArray(latestStatus.pendingConfirmations)
+      ? latestStatus.pendingConfirmations.filter((item) => item && item.status === 'pending' && Number(item.expiresAt || 0) > Date.now())
+      : [];
+    if (pendingConfirms.length > 0) {
+      const confirmWrap = buildEl(docRef, 'div', 'ag-remote-confirm-list');
+      confirmWrap.setAttribute('data-remote-confirm-panel-list', 'true');
+      for (const item of pendingConfirms) {
+        confirmWrap.appendChild(buildConfirmCard(docRef, item));
+      }
+      root.appendChild(confirmWrap);
+    }
+
     panelNode.appendChild(root);
   }
 
@@ -839,9 +954,14 @@ async function mount(ctx) {
   }
 
   function renderUnit() {
+    const pendingCount = Array.isArray(latestStatus?.pendingConfirmations)
+      ? latestStatus.pendingConfirmations.filter((item) => item && item.status === 'pending' && Number(item.expiresAt || 0) > Date.now()).length
+      : 0;
     void ctx.topbar.updateUnit('remote', {
       label: formatUnitText(),
-      iconSvg: buildRemoteIconSvg()
+      iconSvg: buildRemoteIconSvg(),
+      badge: pendingCount > 0 ? String(pendingCount) : null,
+      tone: pendingCount > 0 ? 'warn' : null
     }).catch(() => {});
   }
 
@@ -906,6 +1026,7 @@ async function mount(ctx) {
     }
     renderUnit();
     renderPanel();
+    renderConfirmOverlay();
     if (primaryChanged || pcWebChanged) {
       void refreshStatus(true);
     }
@@ -919,12 +1040,19 @@ async function mount(ctx) {
 
   disposers.push(
     stopStyles,
+    stopOverlayStyles,
     stopUnit,
     stopSettingsSub,
     stopStateSub,
     stopWebStateSub,
     () => { clearTimeout(copyHintTimer); copyHintTimer = null; },
     () => { clearTimeout(entryOpenHintTimer); entryOpenHintTimer = null; },
+    () => {
+      if (confirmOverlayNode) {
+        try { confirmOverlayNode.remove?.(); } catch {}
+        confirmOverlayNode = null;
+      }
+    },
     () => { panelNode = null; },
     () => popover?.dispose?.()
   );

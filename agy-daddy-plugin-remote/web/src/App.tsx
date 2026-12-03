@@ -931,6 +931,11 @@ function AppInner() {
   }));
   const [manualToken, setManualToken] = useState('');
   const [pinInput, setPinInput] = useState('');
+  const [confirmCode, setConfirmCode] = useState('');
+
+  useEffect(() => {
+    setConfirmCode('');
+  }, [s.confirmPrompt?.confirmId, Boolean(s.confirmPrompt)]);
 
   useEffect(() => {
     remoteStore.init();
@@ -1123,28 +1128,57 @@ function AppInner() {
 
       {s.confirmPrompt && (
         <div className={styles.modalBackdrop} role="dialog" aria-modal="true">
-          <div className={styles.modalCard} data-testid="l2-confirm-modal">
+          <form
+            className={styles.modalCard}
+            data-testid="l2-confirm-modal"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const clean = confirmCode.trim();
+              if (/^\d{6}$/.test(clean)) {
+                s.confirmPrompt?.resolve(clean);
+              }
+            }}
+          >
             <strong style={{ fontSize: 15 }}>{s.confirmPrompt.title}</strong>
             <div style={{ fontSize: 12.5, color: 'var(--ag-secondary)' }}>
               {s.confirmPrompt.hint}
+            </div>
+            {s.confirmPrompt.action && (
+              <div style={{ fontSize: 11.5, color: 'var(--ag-muted)', fontFamily: 'monospace' }}>
+                {s.confirmPrompt.action}
+              </div>
+            )}
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              className="ag-input"
+              data-testid="l2-confirm-code-input"
+              placeholder={t('store.l2ConfirmCodePlaceholder')}
+              value={confirmCode}
+              onInput={(e) => setConfirmCode((e.target as HTMLInputElement).value.replace(/\D+/g, '').slice(0, 6))}
+              autoFocus
+            />
+            <div style={{ fontSize: 11.5, color: 'var(--ag-muted)' }}>
+              {t('store.l2ConfirmHostWait')}
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <button
                 type="button"
                 className="ag-pill-btn"
-                onClick={() => s.confirmPrompt?.resolve(false)}
+                onClick={() => s.confirmPrompt?.resolve('')}
               >
                 {t('common.cancel')}
               </button>
               <button
-                type="button"
+                type="submit"
                 className="ag-pill-btn ag-pill-btn-primary"
-                onClick={() => s.confirmPrompt?.resolve(true)}
+                disabled={!/^\d{6}$/.test(confirmCode.trim())}
               >
                 {t('common.confirm')}
               </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
 

@@ -1181,10 +1181,7 @@ class MobileRemoteServer {
           ok: true,
           target,
           execParams: {
-            body: {
-              ...sanitizedBody,
-              ...(resolved.workspaceUri ? { workspaceUri: resolved.workspaceUri } : {})
-            },
+            body: sanitizedBody,
             resolvedTarget: resolved
           },
           targetHash: sha256Hex(canonicalJsonString({ action: cleanAction, target })).slice(0, 32),

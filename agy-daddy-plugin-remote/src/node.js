@@ -681,16 +681,18 @@ function createSessionHandlers({
         : null;
       const sanitizedBody = isPlainObject(body) ? { ...body } : {};
       delete sanitizedBody._resolvedTarget;
-      let target = null;
-      if (preResolved) {
-        if (preResolved.needsDefaultDirCreate && preResolved.workspacePath) {
-          fs.mkdirSync(preResolved.workspacePath, { recursive: true });
+      let target = preResolved;
+      if (!preResolved || preResolved.needsDefaultDirCreate) {
+        const validated = await this.resolveCreateSessionTarget(sanitizedBody, { ensureDefaultDir: false });
+        if (!validated.ok) {
+          return { ok: false, statusCode: validated.statusCode, error: validated.error };
+        }
+        if (validated.needsDefaultDirCreate && validated.workspacePath) {
+          fs.mkdirSync(validated.workspacePath, { recursive: true });
           target = await this.resolveCreateSessionTarget(sanitizedBody, { ensureDefaultDir: true });
         } else {
-          target = preResolved;
+          target = validated;
         }
-      } else {
-        target = await this.resolveCreateSessionTarget(sanitizedBody, { ensureDefaultDir: true });
       }
       if (!target.ok) {
         return { ok: false, statusCode: target.statusCode, error: target.error };

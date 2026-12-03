@@ -695,7 +695,8 @@ test('Review4-1 (S3): createSession & worktree host confirm summaries expose and
         }),
         createSession: async (body, opts) => {
           createdCalls.push({ body, opts });
-          return { ok: true, cascadeId: 'cid-r4-1', workspaceUri: body.workspaceUri };
+          const effectiveUri = opts?.resolvedTarget?.workspaceUri || body.workspaceUri;
+          return { ok: true, cascadeId: 'cid-r4-1', workspaceUri: effectiveUri };
         }
       }
     });
@@ -721,8 +722,9 @@ test('Review4-1 (S3): createSession & worktree host confirm summaries expose and
       });
       assert.equal(sOk.status, 200);
       assert.equal(createdCalls.length, 1);
-      assert.equal(createdCalls[0].body.workspaceUri, `file://${realRepo}`);
+      assert.equal(createdCalls[0].body.workspaceUri, undefined);
       assert.equal(createdCalls[0].body._resolvedTarget, undefined);
+      assert.equal(createdCalls[0].opts?.resolvedTarget?.workspaceUri, `file://${realRepo}`);
       assert.equal(createdCalls[0].opts?.resolvedTarget?.workspacePath, realRepo);
 
       const wtRelPath = 'wt-feat';
@@ -1068,5 +1070,97 @@ test('S3 regression: pre-confirm resolveCreateSessionTarget never creates missin
     }
   } finally {
     fs.rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test('S3 regression: implicit defaultSessionPath outside allowedRoots succeeds after confirm without promoting to explicitTargetProvided', async () => {
+  const { createSessionHandlers } = require('../src/node');
+  const workspaceOrg = resolveWorkspaceOrg({});
+  const rootParent = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-s3-roots-'));
+  try {
+    const realParent = realpathNative(rootParent);
+    const projectRoot = path.join(realParent, 'project-root');
+    const outsideDefaultDir = path.join(realParent, 'outside-default-ws');
+    const explicitOutsideDir = path.join(realParent, 'explicit-outside');
+    fs.mkdirSync(projectRoot, { recursive: true });
+
+    const harnessCalls = [];
+    const handlers = createSessionHandlers({
+      workspaceOrg,
+      getAllowedRoots: () => [projectRoot],
+      sessionOrgStore: {
+        loadPersistedOrg: () => ({ defaultSessionPath: outsideDefaultDir, projects: [] }),
+        bindSessionWorkspace: () => {},
+        mutateOrgAtomically: (fn) => fn({ sessionProjectOverrides: {} })
+      },
+      callHarness: async (method, args) => {
+        harnessCalls.push({ method, args });
+        return { ok: true, cascadeId: 'cid-s3-implicit-ok' };
+      }
+    });
+
+    const token = 'tok-s3-implicit-'.padEnd(48, 'p');
+    const srv = new MobileRemoteServer({
+      port: 0,
+      staticDir: '',
+      getToken: () => token,
+      getConfirmSecret: () => 'sec-s3-implicit',
+      getPermissionLevel: () => 'L2',
+      isWriteEnabled: () => true,
+      getChannels: () => ({ loopback: true, cloudflare: true }),
+      v1Handlers: {
+        resolveCreateSessionTarget: (...args) => handlers.resolveCreateSessionTarget(...args),
+        createSession: (...args) => handlers.createSession(...args)
+      }
+    });
+    await srv.start();
+    try {
+      const base = `http://127.0.0.1:${srv.port}`;
+      const cfHdrs = {
+        Authorization: `Bearer ${token}`,
+        'X-AG-Client-Id': 'dev-s3-implicit',
+        'cf-ray': 'ray-s3-implicit',
+        'Content-Type': 'application/json'
+      };
+
+      // 1. Implicit defaultSessionPath outside projectRoot: pre-confirm does not create dir, post-confirm returns 200 (not 403)
+      const ch = await (await fetch(`${base}/api/v1/sessions`, {
+        method: 'POST',
+        headers: cfHdrs,
+        body: JSON.stringify({ title: 'Implicit Outside Default' })
+      })).json();
+      assert.equal(ch.error, 'CONFIRMATION_REQUIRED');
+      assert.equal(fs.existsSync(outsideDefaultDir), false);
+
+      srv.decidePendingConfirmation(ch.confirmId, 'approve');
+      const st = await (await fetch(`${base}/api/v1/confirm/status?id=${encodeURIComponent(ch.confirmId)}`, { headers: cfHdrs })).json();
+      assert.equal(fs.existsSync(outsideDefaultDir), false);
+
+      const okRes = await fetch(`${base}/api/v1/sessions`, {
+        method: 'POST',
+        headers: { ...cfHdrs, 'X-Agy-Confirm': st.confirmToken, 'X-Agy-Confirm-Id': ch.confirmId },
+        body: JSON.stringify({ title: 'Implicit Outside Default' })
+      });
+      assert.equal(okRes.status, 200);
+      const okJson = await okRes.json();
+      assert.equal(okJson.cascadeId, 'cid-s3-implicit-ok');
+      assert.equal(fs.existsSync(outsideDefaultDir), true);
+      assert.equal(harnessCalls.length, 1);
+
+      // 2. Explicit outside workspaceUri still fails 403 PATH_OUTSIDE_WORKSPACE without creating dir
+      const explicitRes = await fetch(`${base}/api/v1/sessions`, {
+        method: 'POST',
+        headers: cfHdrs,
+        body: JSON.stringify({ workspaceUri: explicitOutsideDir, title: 'Explicit Disallowed' })
+      });
+      assert.equal(explicitRes.status, 403);
+      assert.equal((await explicitRes.json()).error, 'PATH_OUTSIDE_WORKSPACE');
+      assert.equal(fs.existsSync(explicitOutsideDir), false);
+      assert.equal(harnessCalls.length, 1);
+    } finally {
+      await srv.stop();
+    }
+  } finally {
+    fs.rmSync(rootParent, { recursive: true, force: true });
   }
 });

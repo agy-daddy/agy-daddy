@@ -26,6 +26,7 @@ const { resolveWorkspaceOrg } = require('./session-org-store');
 const workspaceOrg = resolveWorkspaceOrg(null);
 
 const MAX_ACTION_BODY_BYTES = 15 * 1024 * 1024;
+const MAX_RATE_LIMIT_ENTRIES = 2048;
 const PING_GIF_BUFFER = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 const FORBIDDEN_SECRET_KEYS = new Set(['pairingUrl', 'pairingToken', 'pcWeb']);
 const MOBILE_UA_RE = /\b(?:iPhone|iPod|Android|Mobile|Mobi|Phone|Windows Phone|IEMobile|BlackBerry|BB10|Opera Mini|Opera Mobi|HarmonyOS|OpenHarmony|Symbian|webOS)\b/i;
@@ -327,6 +328,10 @@ class MobileRemoteServer {
     this.redeemRateLimits = new Map();
     this.pinSessions = new Map();
     this.pinRateLimits = new Map();
+    this.maxRateLimitEntries = Number.isInteger(options.maxRateLimitEntries) && options.maxRateLimitEntries > 0
+      ? options.maxRateLimitEntries
+      : MAX_RATE_LIMIT_ENTRIES;
+    this.maintenanceTimer = null;
   }
 
   recordClientVisit(req, channel) {
@@ -401,6 +406,15 @@ class MobileRemoteServer {
       this.server.once('listening', onListen);
       this.server.listen(this.requestedPort, this.host);
     });
+
+    if (!this.maintenanceTimer) {
+      this.maintenanceTimer = setInterval(() => {
+        const now = Date.now();
+        this._pruneRateLimitMap(this.redeemRateLimits, now);
+        this._pruneRateLimitMap(this.pinRateLimits, now);
+      }, 30_000);
+      this.maintenanceTimer.unref?.();
+    }
 
     return {
       host: this.host,
@@ -901,12 +915,41 @@ class MobileRemoteServer {
     }
   }
 
+  _pruneRateLimitMap(map, now = Date.now()) {
+    for (const [k, v] of map.entries()) {
+      if (!v || (now >= v.resetAt && (!v.lockedUntil || now >= v.lockedUntil))) {
+        map.delete(k);
+      }
+    }
+  }
+
+  _resolveRateLimitKey(req) {
+    const socketIp = String(req?.socket?.remoteAddress || req?.remoteAddress || '')
+      .replace(/^::ffff:/i, '')
+      .trim()
+      .toLowerCase();
+    if (socketIp === '127.0.0.1' || socketIp === '::1' || socketIp === 'localhost') {
+      const cfIp = String(req?.headers?.['cf-connecting-ip'] || '')
+        .split(',')[0]
+        .trim()
+        .toLowerCase();
+      if (cfIp) {
+        return `cf:${cfIp}`;
+      }
+    }
+    return socketIp || 'unknown';
+  }
+
   _checkRedeemRateLimit(req, now = Date.now()) {
-    const ip = String(req?.socket?.remoteAddress || req?.remoteAddress || 'unknown').replace(/^::ffff:/, '');
+    const ip = this._resolveRateLimitKey(req);
     const windowMs = 60 * 1000;
     const maxAttempts = 20;
+    this._pruneRateLimitMap(this.redeemRateLimits, now);
     const prev = this.redeemRateLimits.get(ip);
     if (!prev || now >= prev.resetAt) {
+      if (!prev && this.redeemRateLimits.size >= this.maxRateLimitEntries) {
+        return false;
+      }
       this.redeemRateLimits.set(ip, { count: 1, resetAt: now + windowMs });
       return true;
     }
@@ -918,13 +961,19 @@ class MobileRemoteServer {
   }
 
   _getClientIp(req) {
-    return String(req?.socket?.remoteAddress || req?.remoteAddress || 'unknown').replace(/^::ffff:/, '');
+    return this._resolveRateLimitKey(req);
   }
 
   _getPinLockStatus(req, now = Date.now()) {
     const ip = this._getClientIp(req);
+    this._pruneRateLimitMap(this.pinRateLimits, now);
     const prev = this.pinRateLimits.get(ip);
-    if (!prev) return { locked: false, lockedUntilMs: null, retryAfterSec: 0, remainingAttempts: 5 };
+    if (!prev) {
+      if (this.pinRateLimits.size >= this.maxRateLimitEntries) {
+        return { locked: true, lockedUntilMs: now + 60_000, retryAfterSec: 60, remainingAttempts: 0 };
+      }
+      return { locked: false, lockedUntilMs: null, retryAfterSec: 0, remainingAttempts: 5 };
+    }
     if (prev.lockedUntil && now < prev.lockedUntil) {
       const retryAfterSec = Math.max(1, Math.ceil((prev.lockedUntil - now) / 1000));
       return { locked: true, lockedUntilMs: prev.lockedUntil, retryAfterSec, remainingAttempts: 0 };
@@ -945,8 +994,12 @@ class MobileRemoteServer {
     const ip = this._getClientIp(req);
     const windowMs = 60 * 1000;
     const maxAttempts = 5;
+    this._pruneRateLimitMap(this.pinRateLimits, now);
     const prev = this.pinRateLimits.get(ip);
     if (!prev || now >= prev.resetAt) {
+      if (!prev && this.pinRateLimits.size >= this.maxRateLimitEntries) {
+        return { remainingAttempts: 0, lockedUntilMs: now + windowMs };
+      }
       const entry = { count: 1, resetAt: now + windowMs, lockedUntil: 0 };
       this.pinRateLimits.set(ip, entry);
       return { remainingAttempts: maxAttempts - 1, lockedUntilMs: null };
@@ -1283,9 +1336,30 @@ class MobileRemoteServer {
         return;
       }
       const body = await readJsonBody(req);
+      const verifyNow = Date.now();
+      const liveLock = this._getPinLockStatus(req, verifyNow);
+      if (liveLock.locked) {
+        sendJson(res, 429, {
+          ok: false,
+          error: 'PIN_RATE_LIMITED',
+          retryAfterSec: liveLock.retryAfterSec,
+          lockedUntilMs: liveLock.lockedUntilMs
+        });
+        return;
+      }
+      const liveCfg = this._getCurrentPinConfig();
+      if (!liveCfg.enabled) {
+        sendJson(res, 200, {
+          ok: true,
+          pinRequired: false,
+          pinVerified: true,
+          pinSessionToken: ''
+        });
+        return;
+      }
       const pin = typeof body?.pin === 'string' ? body.pin : '';
-      if (!this._verifyPinCandidate(pin, cfg)) {
-        const fail = this._recordPinFailure(req, now);
+      if (!this._verifyPinCandidate(pin, liveCfg)) {
+        const fail = this._recordPinFailure(req, verifyNow);
         sendJson(res, 401, {
           ok: false,
           error: 'INVALID_PIN',
@@ -1297,9 +1371,9 @@ class MobileRemoteServer {
       this.pinRateLimits.delete(this._getClientIp(req));
       const pinSessionToken = crypto.randomBytes(32).toString('hex');
       this.pinSessions.set(pinSessionToken, {
-        pinEpoch: cfg.pinEpoch,
-        createdAt: now,
-        lastUsedAt: now
+        pinEpoch: liveCfg.pinEpoch,
+        createdAt: verifyNow,
+        lastUsedAt: verifyNow
       });
       sendJson(res, 200, {
         ok: true,
@@ -2450,6 +2524,10 @@ class MobileRemoteServer {
   }
 
   async stop() {
+    if (this.maintenanceTimer) {
+      clearInterval(this.maintenanceTimer);
+      this.maintenanceTimer = null;
+    }
     if (!this.server) return;
     const srv = this.server;
     this.server = null;

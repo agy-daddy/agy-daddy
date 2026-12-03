@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { createRemoteProjectProvisioner } = require('./remote-project');
-const { readCliTrustedProjects } = require('./cli-trusted-projects');
+const { parsePathFilterList, readCliTrustedProjects } = require('./cli-trusted-projects');
 const zhCNLocale = require('../locales/zh-CN.json');
 const enUSLocale = require('../locales/en.json');
 
@@ -888,8 +888,8 @@ async function activate(host) {
   let lastSettingIncludeCli = Boolean(host?.settings?.get?.()?.includeCliSessions);
   let lastBootstrapCliTrustedSignature = null;
   const readCliTrustedFilterLists = (vals) => ({
-    allowlist: typeof vals?.cliTrustedProjectsAllowlist === 'string' ? vals.cliTrustedProjectsAllowlist.trim() : '',
-    blocklist: typeof vals?.cliTrustedProjectsBlocklist === 'string' ? vals.cliTrustedProjectsBlocklist.trim() : ''
+    allowlist: parsePathFilterList(vals?.cliTrustedProjectsAllowlist),
+    blocklist: parsePathFilterList(vals?.cliTrustedProjectsBlocklist)
   });
   const makeCliTrustedSignature = (include, lists) => JSON.stringify([Boolean(include), lists.allowlist, lists.blocklist]);
   let lastSettingCliTrustedSignature = (() => {
@@ -1611,11 +1611,11 @@ async function activate(host) {
       : Boolean(host?.settings?.get?.()?.includeCliTrustedProjects);
     const settingsCliFilterLists = readCliTrustedFilterLists(host?.settings?.get?.() || {});
     const cliTrustedFilterLists = {
-      allowlist: typeof body.cliTrustedProjectsAllowlist === 'string'
-        ? body.cliTrustedProjectsAllowlist.trim()
+      allowlist: (Array.isArray(body.cliTrustedProjectsAllowlist) || typeof body.cliTrustedProjectsAllowlist === 'string')
+        ? parsePathFilterList(body.cliTrustedProjectsAllowlist)
         : settingsCliFilterLists.allowlist,
-      blocklist: typeof body.cliTrustedProjectsBlocklist === 'string'
-        ? body.cliTrustedProjectsBlocklist.trim()
+      blocklist: (Array.isArray(body.cliTrustedProjectsBlocklist) || typeof body.cliTrustedProjectsBlocklist === 'string')
+        ? parsePathFilterList(body.cliTrustedProjectsBlocklist)
         : settingsCliFilterLists.blocklist
     };
     const cliTrustedSignature = makeCliTrustedSignature(includeCliTrustedProjects, cliTrustedFilterLists);
@@ -3030,6 +3030,32 @@ async function activate(host) {
           ? tNode(locale, 'probe.worktreePathRelativeOk', { path: res.normalized })
           : tNode(locale, 'probe.worktreePathAbsoluteOk', { path: res.normalized })
       };
+    }));
+
+    disposers.push(host.commands.register('sidebar.browse-cli-project-path', async (payload = {}) => {
+      const locale = resolveNodeLocale(payload, host);
+      const fieldKey = payload?.fieldKey === 'cliTrustedProjectsBlocklist'
+        ? 'cliTrustedProjectsBlocklist'
+        : 'cliTrustedProjectsAllowlist';
+      const values = isPlainObject(payload?.values) ? payload.values : (host?.settings?.get?.() || {});
+      let defaultPath = typeof payload?.defaultPath === 'string' ? payload.defaultPath.trim() : '';
+      if (!defaultPath) {
+        const entries = parsePathFilterList(values[fieldKey]);
+        for (let i = entries.length - 1; i >= 0; i -= 1) {
+          const entry = entries[i];
+          if (!/[*?]/.test(entry)) {
+            defaultPath = entry;
+            break;
+          }
+        }
+      }
+      const isEn = String(locale || '').toLowerCase().startsWith('en');
+      const title = typeof payload?.title === 'string' && payload.title.trim()
+        ? payload.title.trim()
+        : (fieldKey === 'cliTrustedProjectsBlocklist'
+          ? (isEn ? 'Select CLI Project Blocklist Folder' : '选择 CLI 项目黑名单目录')
+          : (isEn ? 'Select CLI Project Allowlist Folder' : '选择 CLI 项目白名单目录'));
+      return remoteProvisioner.pickLocalDirectory({ defaultPath, title });
     }));
   }
 

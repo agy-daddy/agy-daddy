@@ -6202,8 +6202,8 @@ test('includeCliTrustedProjects 黑白名单：设置变更后实时过滤 CLI �
     await harness.loadAndRunPlugin(PLUGIN_DIR);
 
     const initialSettings = harness.getPluginSettings('agy-daddy.sidebar');
-    assert.equal(initialSettings.cliTrustedProjectsAllowlist, '');
-    assert.equal(initialSettings.cliTrustedProjectsBlocklist, '');
+    assert.deepEqual(initialSettings.cliTrustedProjectsAllowlist, []);
+    assert.deepEqual(initialSettings.cliTrustedProjectsBlocklist, []);
 
     const sr = (await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'))).shadowRoot;
     const rowsByName = (name) =>
@@ -6220,23 +6220,54 @@ test('includeCliTrustedProjects 黑白名单：设置变更后实时过滤 CLI �
     assert.equal((await harness.updatePluginSettings('agy-daddy.sidebar', { includeCliTrustedProjects: true })).ok, true);
     assert.ok(await waitFor(() => { const v = visible(); return v.keep === 1 && v.secret === 1 && v.outside === 1; }), 'filter step 2 visible rows: ' + JSON.stringify(visible()));
 
-    // 2. 黑名单（含尾部斜杠）：命中项目实时隐藏，其余保留
-    assert.equal((await harness.updatePluginSettings('agy-daddy.sidebar', { cliTrustedProjectsBlocklist: `${cliSecretDir}/` })).ok, true);
+    // 2. 黑名单（列表格式，含尾部斜杠）：命中项目实时隐藏，其余保留
+    assert.equal((await harness.updatePluginSettings('agy-daddy.sidebar', { cliTrustedProjectsBlocklist: [`${cliSecretDir}/`] })).ok, true);
     assert.ok(await waitFor(() => { const v = visible(); return v.secret === 0 && v.keep === 1 && v.outside === 1; }), 'filter step 3 visible rows: ' + JSON.stringify(visible()));
 
     // 3. 白名单 + 黑名单：只保留白名单内且未被黑名单命中的项目；同时命中时黑名单优先
-    assert.equal((await harness.updatePluginSettings('agy-daddy.sidebar', { cliTrustedProjectsAllowlist: `${workDir}; relative/ignored` })).ok, true);
+    assert.equal((await harness.updatePluginSettings('agy-daddy.sidebar', { cliTrustedProjectsAllowlist: [workDir, 'relative/ignored'] })).ok, true);
     assert.ok(await waitFor(() => { const v = visible(); return v.keep === 1 && v.secret === 0 && v.outside === 0; }), 'filter step 4 visible rows: ' + JSON.stringify(visible()));
     // 桌面端会话所属项目即使不在白名单内也照常显示（名单只约束 CLI 信任项目的纳入）
     assert.equal(visible().desktop, 1);
 
-    // 4. 通配符黑名单
-    assert.equal((await harness.updatePluginSettings('agy-daddy.sidebar', { cliTrustedProjectsAllowlist: '', cliTrustedProjectsBlocklist: '**/cli-filter-*' })).ok, true);
+    // 4. 通配符黑名单（同时验证：即使桌面端目录本身也在黑名单里，桌面端会话项目照常显示）
+    assert.equal((await harness.updatePluginSettings('agy-daddy.sidebar', { cliTrustedProjectsAllowlist: [], cliTrustedProjectsBlocklist: ['**/cli-filter-*', desktopReal] })).ok, true);
     assert.ok(await waitFor(() => { const v = visible(); return v.keep === 0 && v.secret === 0 && v.outside === 0 && v.desktop === 1; }), 'filter step 5 visible rows: ' + JSON.stringify(visible()));
 
     // 5. 清空名单：恢复全部纳入
-    assert.equal((await harness.updatePluginSettings('agy-daddy.sidebar', { cliTrustedProjectsBlocklist: '' })).ok, true);
+    assert.equal((await harness.updatePluginSettings('agy-daddy.sidebar', { cliTrustedProjectsBlocklist: [] })).ok, true);
     assert.ok(await waitFor(() => { const v = visible(); return v.keep === 1 && v.secret === 1 && v.outside === 1; }), 'filter step 6 visible rows: ' + JSON.stringify(visible()));
+
+    // 6. 浏览目录命令（sidebar.browse-cli-project-path）：选择、取消、不可用错误均正常返回
+    const prevDialogRes = process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT;
+    try {
+      process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT = workDir;
+      const picked = await harness.executeCommand('sidebar.browse-cli-project-path', {
+        fieldKey: 'cliTrustedProjectsAllowlist',
+        values: { cliTrustedProjectsAllowlist: [] }
+      });
+      assert.equal(picked.ok, true);
+      assert.equal(picked.cancelled, false);
+      assert.equal(picked.path, workDir);
+
+      process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT = '__CANCEL__';
+      const cancelled = await harness.executeCommand('sidebar.browse-cli-project-path', {
+        fieldKey: 'cliTrustedProjectsBlocklist',
+        values: { cliTrustedProjectsBlocklist: [] }
+      });
+      assert.equal(cancelled.ok, true);
+      assert.equal(cancelled.cancelled, true);
+
+      process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT = '__UNAVAILABLE__';
+      const unavailable = await harness.executeCommand('sidebar.browse-cli-project-path', {
+        fieldKey: 'cliTrustedProjectsAllowlist'
+      });
+      assert.equal(unavailable.ok, false);
+      assert.equal(unavailable.error, 'NATIVE_PICKER_UNAVAILABLE');
+    } finally {
+      if (prevDialogRes === undefined) delete process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT;
+      else process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT = prevDialogRes;
+    }
 
     assert.equal(fs.readFileSync(cliSettingsFile, 'utf8'), rawCliSettings, 'CLI settings file must never be modified');
     for (const d of [cliKeepDir, cliSecretDir, cliOutsideDir]) assert.ok(fs.existsSync(d), 'Local directories must never be deleted');

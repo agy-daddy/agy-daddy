@@ -3487,6 +3487,117 @@ test('Settings UI: list 类型字段配置 browse 后渲染「浏览」按钮，
   }
 });
 
+test('Settings UI: list 字段支持多行批量粘贴（按行拆分、去重、跳过空行并校验 maxItems）', async () => {
+  const doc = createMockDocument();
+  const anchorsRegistry = buildFullAnchorsRegistry();
+  let currentSettings = { pathList: ['/repo/alpha'] };
+  const { fetchFn } = createMockBridgeFetch({
+    '/host/plugins/settings': async (body) => {
+      currentSettings = { ...currentSettings, ...(body.values || {}) };
+      return { ok: true, values: { ...currentSettings } };
+    }
+  });
+  const host = createHostRuntime({
+    document: doc,
+    window: { location: { href: 'https://127.0.0.1:51410/' } },
+    fetch: fetchFn,
+    bridgePort: 19999,
+    hostToken: 'tok-list-paste',
+    anchorsRegistry,
+    pluginMeta: {
+      'demo.paths': {
+        id: 'demo.paths',
+        displayName: '路径名单',
+        version: '1.0.0',
+        trustLevel: 'T0',
+        settingsSchema: {
+          title: '路径名单',
+          fields: [
+            {
+              key: 'pathList',
+              type: 'list',
+              maxItems: 4,
+              default: [],
+              label: '路径名单'
+            }
+          ]
+        },
+        settingsValues: { ...currentSettings }
+      }
+    }
+  });
+
+  try {
+    await host.openSettings({ tab: 'plugins', pluginId: 'demo.paths' });
+    await new Promise((r) => setTimeout(r, 20));
+    const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
+
+    // 1. 批量粘贴多行路径（含 Windows CRLF、空行与重复项）
+    const listInput = shadow.querySelector('[data-list-input="pathList"]');
+    assert.ok(listInput);
+    let prevented = false;
+    listInput.dispatchEvent({
+      type: 'paste',
+      target: listInput,
+      preventDefault: () => { prevented = true; },
+      clipboardData: {
+        getData: () => '  /repo/alpha \r\n\n /repo/beta \n/repo/gamma\r\n/repo/beta\n  '
+      }
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(prevented, true);
+    assert.deepEqual(host.getPluginSettings('demo.paths').pathList, ['/repo/alpha', '/repo/beta', '/repo/gamma']);
+    assert.match(shadow.querySelector('#agy-manage-toast').textContent, /已批量添加 2 条/);
+    assert.equal(shadow.querySelectorAll('[data-list-item^="pathList:"]').length, 3);
+
+    // 2. 单行粘贴不拦截，保留给输入框正常编辑
+    const listInput2 = shadow.querySelector('[data-list-input="pathList"]');
+    let singlePrevented = false;
+    listInput2.dispatchEvent({
+      type: 'paste',
+      target: listInput2,
+      preventDefault: () => { singlePrevented = true; },
+      clipboardData: {
+        getData: () => '/repo/single'
+      }
+    });
+    assert.equal(singlePrevented, false);
+
+    // 3. 粘贴全部已存在的路径时提示不重复添加
+    let dupPrevented = false;
+    listInput2.dispatchEvent({
+      type: 'paste',
+      target: listInput2,
+      preventDefault: () => { dupPrevented = true; },
+      clipboardData: {
+        getData: () => '/repo/alpha\n/repo/beta'
+      }
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(dupPrevented, true);
+    assert.deepEqual(host.getPluginSettings('demo.paths').pathList, ['/repo/alpha', '/repo/beta', '/repo/gamma']);
+    assert.match(shadow.querySelector('#agy-manage-toast').textContent, /均已存在/);
+
+    // 4. 超过 maxItems(4) 时触发校验错误，不写入超限条目
+    const listInput3 = shadow.querySelector('[data-list-input="pathList"]');
+    listInput3.dispatchEvent({
+      type: 'paste',
+      target: listInput3,
+      preventDefault: () => {},
+      clipboardData: {
+        getData: () => '/repo/delta\n/repo/epsilon'
+      }
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual(host.getPluginSettings('demo.paths').pathList, ['/repo/alpha', '/repo/beta', '/repo/gamma']);
+    const errEl = shadow.querySelector('[data-field-error="pathList"]');
+    assert.ok(errEl);
+    assert.match(errEl.textContent, /最多允许 4 项/);
+  } finally {
+    await host.dispose();
+  }
+});
+
 test('Settings UI: catalog-filter-sort 支持模型名称/维度过滤、重置筛选、多规则排序与显示/排序持久化', async () => {
   const { validateSettingsSchema } = require('../src/contracts/manifest-validator');
   const validSchema = validateSettingsSchema({

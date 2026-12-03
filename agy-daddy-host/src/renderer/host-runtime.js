@@ -15340,20 +15340,68 @@
               const addLbl = doc.createElement('span');
               addLbl.textContent = '添加';
               addBtn.appendChild(addLbl);
-              const handleAdd = () => {
-                const entry = String(addInput.value || '').trim();
-                if (!entry) return;
+              const commitListEntries = (rawText, { isBatchPaste = false } = {}) => {
+                const entries = String(rawText || '')
+                  .split(/\r?\n/)
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                if (entries.length === 0) return false;
                 state.listDrafts.set(draftKey, '');
-                if (arr.includes(entry)) {
-                  state.manageToast = { tone: 'info', spinning: false, text: '该条目已存在，无需重复添加' };
-                  renderSettingsBody();
-                  return;
+                addInput.value = '';
+                const existingSet = new Set(arr);
+                const added = [];
+                let duplicateCount = 0;
+                for (const entry of entries) {
+                  if (existingSet.has(entry)) {
+                    duplicateCount += 1;
+                    continue;
+                  }
+                  existingSet.add(entry);
+                  added.push(entry);
                 }
-                void commitFieldValue(field, [...arr, entry]);
+                if (added.length === 0) {
+                  state.manageToast = {
+                    tone: 'info',
+                    spinning: false,
+                    text: isBatchPaste ? '所粘贴条目均已存在，无需重复添加' : '该条目已存在，无需重复添加'
+                  };
+                  renderSettingsBody();
+                  return true;
+                }
+                const nextArr = [...arr, ...added];
+                void (async () => {
+                  await commitFieldValue(field, nextArr);
+                  if (isBatchPaste && !state.fieldErrors.get(`${p.id}:${field.key}`) && (added.length > 1 || duplicateCount > 0)) {
+                    state.manageToast = {
+                      tone: 'success',
+                      spinning: false,
+                      text: duplicateCount > 0
+                        ? `已批量添加 ${added.length} 条（忽略 ${duplicateCount} 条重复）`
+                        : `已批量添加 ${added.length} 条`
+                    };
+                    renderSettingsBody();
+                  }
+                })();
+                return true;
+              };
+              const handleAdd = () => {
+                commitListEntries(addInput.value, { isBatchPaste: false });
               };
               addBtn.addEventListener('click', handleAdd);
               addInput.addEventListener('keydown', (e) => {
                 if (e?.key === 'Enter') handleAdd();
+              });
+              addInput.addEventListener('paste', (e) => {
+                const pasted = e?.clipboardData?.getData?.('text/plain')
+                  ?? e?.clipboardData?.getData?.('text')
+                  ?? '';
+                if (!/[\r\n]/.test(pasted)) return;
+                e.preventDefault?.();
+                const curVal = String(addInput.value || '');
+                const selStart = typeof addInput.selectionStart === 'number' ? addInput.selectionStart : curVal.length;
+                const selEnd = typeof addInput.selectionEnd === 'number' ? addInput.selectionEnd : curVal.length;
+                const combined = curVal.slice(0, selStart) + pasted + curVal.slice(selEnd);
+                commitListEntries(combined, { isBatchPaste: true });
               });
 
               addRow.appendChild(addInput);

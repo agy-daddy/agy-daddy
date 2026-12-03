@@ -155,8 +155,8 @@
     },
     {
       "key": "cliTrustedProjectsAllowlist",
-      "type": "string",
-      "default": "",
+      "type": "list",
+      "default": [],
       "visibleWhen": {
         "key": "includeCliTrustedProjects",
         "equals": true
@@ -164,24 +164,31 @@
       "group": {
         "zh-CN": "排序与展示",
         "en": "Sorting & Display"
+      },
+      "browse": {
+        "command": "sidebar.browse-cli-project-path",
+        "label": {
+          "zh-CN": "浏览",
+          "en": "Browse"
+        }
       },
       "label": {
         "zh-CN": "CLI 项目白名单路径",
         "en": "CLI project allowlist paths"
       },
       "placeholder": {
-        "zh-CN": "留空表示不限制；多个路径用英文分号 ; 分隔，如 ~/Projects; /work/**/repo-*",
-        "en": "Leave blank for no restriction; separate paths with ;, e.g. ~/Projects; /work/**/repo-*"
+        "zh-CN": "输入路径或通配符（支持批量粘贴，每行一个路径），如 ~/Projects",
+        "en": "Enter a path or wildcard (paste multiple lines to batch add), e.g. ~/Projects"
       },
       "description": {
-        "zh-CN": "填写后，仅纳入位于这些路径（含其子目录）下的 CLI 信任项目。支持绝对路径、~ 开头的用户目录，以及 * / ** / ? 通配符；相对路径会被忽略。",
-        "en": "When set, only CLI trusted projects located at or under these paths are included. Supports absolute paths, ~ for the home directory, and * / ** / ? wildcards; relative paths are ignored."
+        "zh-CN": "留空表示不限制。可点击「浏览」选择目录、手动输入路径，或直接粘贴多行路径批量添加（每行一个路径）；支持绝对路径、~ 与 * / ** / ? 通配符，相对路径会被忽略。仅约束 CLI 信任项目的纳入，已有桌面端会话的目录照常显示。",
+        "en": "Leave blank for no restriction. Click Browse to pick a folder, enter a path, or paste multiple lines (one path per line) to batch add. Supports absolute paths, ~, and * / ** / ? wildcards; relative paths are ignored. Only applies to CLI trusted projects; directories with desktop sessions remain visible."
       }
     },
     {
       "key": "cliTrustedProjectsBlocklist",
-      "type": "string",
-      "default": "",
+      "type": "list",
+      "default": [],
       "visibleWhen": {
         "key": "includeCliTrustedProjects",
         "equals": true
@@ -190,17 +197,24 @@
         "zh-CN": "排序与展示",
         "en": "Sorting & Display"
       },
+      "browse": {
+        "command": "sidebar.browse-cli-project-path",
+        "label": {
+          "zh-CN": "浏览",
+          "en": "Browse"
+        }
+      },
       "label": {
         "zh-CN": "CLI 项目黑名单路径",
         "en": "CLI project blocklist paths"
       },
       "placeholder": {
-        "zh-CN": "多个路径用英文分号 ; 分隔，如 ~/Downloads; **/node_modules",
-        "en": "Separate paths with ;, e.g. ~/Downloads; **/node_modules"
+        "zh-CN": "输入路径或通配符（支持批量粘贴，每行一个路径），如 ~/Downloads",
+        "en": "Enter a path or wildcard (paste multiple lines to batch add), e.g. ~/Downloads"
       },
       "description": {
-        "zh-CN": "位于这些路径（含其子目录）下的 CLI 信任项目不会纳入侧边栏；与白名单同时命中时以黑名单为准。规则格式同白名单，修改后自动刷新，不修改 CLI 配置也不删除本地文件。",
-        "en": "CLI trusted projects located at or under these paths are excluded from the sidebar; the blocklist wins when a path also matches the allowlist. Same format as the allowlist; changes refresh automatically without modifying CLI config or local files."
+        "zh-CN": "位于这些路径（含其子目录）下的 CLI 信任项目不会纳入侧边栏；与白名单同时命中时以黑名单为准。可点击「浏览」选择目录、手动输入路径或批量粘贴（每行一个路径）；已有桌面端会话的目录照常显示，不受名单影响。",
+        "en": "CLI trusted projects located at or under these paths are excluded from the sidebar; the blocklist wins when a path also matches the allowlist. Click Browse, enter a path, or paste multiple lines (one per line). Directories with desktop sessions remain visible."
       }
     },
     {

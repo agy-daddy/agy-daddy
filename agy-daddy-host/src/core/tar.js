@@ -15,26 +15,22 @@ function parsePaxRecords(buf) {
   const records = Object.create(null);
   let pos = 0;
   while (pos < buf.length) {
-    const spaceIdx = buf.indexOf(0x20, pos);
-    if (spaceIdx === -1) break;
-    let validDigits = spaceIdx > pos;
-    for (let i = pos; i < spaceIdx; i++) {
-      if (buf[i] < 0x30 || buf[i] > 0x39) {
-        validDigits = false;
-        break;
-      }
+    let spaceIdx = pos;
+    while (spaceIdx < buf.length && buf[spaceIdx] >= 0x30 && buf[spaceIdx] <= 0x39) {
+      spaceIdx++;
     }
-    if (!validDigits) break;
+    if (spaceIdx === pos || spaceIdx >= buf.length || buf[spaceIdx] !== 0x20) break;
     const recLen = parseInt(buf.subarray(pos, spaceIdx).toString('ascii'), 10);
-    if (!Number.isFinite(recLen) || recLen <= spaceIdx - pos + 1 || pos + recLen > buf.length) {
+    if (!Number.isSafeInteger(recLen) || recLen <= spaceIdx - pos + 1 || pos + recLen > buf.length) {
       break;
     }
     const recEnd = pos + recLen;
-    const contentEnd = buf[recEnd - 1] === 0x0a ? recEnd - 1 : recEnd;
-    const eqIdx = buf.indexOf(0x3d, spaceIdx + 1);
-    if (eqIdx !== -1 && eqIdx < contentEnd) {
-      const key = buf.subarray(spaceIdx + 1, eqIdx).toString('utf8');
-      const value = buf.subarray(eqIdx + 1, contentEnd).toString('utf8');
+    if (buf[recEnd - 1] !== 0x0a) break;
+    const recordBody = buf.subarray(spaceIdx + 1, recEnd - 1);
+    const relEqIdx = recordBody.indexOf(0x3d);
+    if (relEqIdx > 0) {
+      const key = recordBody.subarray(0, relEqIdx).toString('utf8');
+      const value = recordBody.subarray(relEqIdx + 1).toString('utf8');
       records[key] = value;
     }
     pos = recEnd;

@@ -450,6 +450,13 @@ async function readResponseBufferWithLimit(resp, maxBytes) {
   const rawLen = resp?.headers?.get?.('content-length');
   const declaredLen = rawLen !== null && rawLen !== undefined && rawLen !== '' ? Number(rawLen) : NaN;
   if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+    if (resp?.body) {
+      if (typeof resp.body.cancel === 'function') {
+        try { await resp.body.cancel(); } catch {}
+      } else if (typeof resp.body.getReader === 'function') {
+        try { await resp.body.getReader().cancel(); } catch {}
+      }
+    }
     const err = new Error(`Tarball download size (${declaredLen} bytes) exceeds limit (${maxBytes} bytes)`);
     err.code = 'TARBALL_TOO_LARGE';
     throw err;

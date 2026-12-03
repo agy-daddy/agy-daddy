@@ -92,6 +92,8 @@ function getChannelLandingCopy(channel, tunnelMode) {
 
 function generateTunnelLandingHtml(options = {}) {
   const version = escapeHtml(options.version || '2.0.0');
+  const nonce = String(options.nonce || '').replace(/[^A-Za-z0-9+/=_-]/g, '');
+  const scriptNonceAttr = nonce ? ` nonce="${nonce}"` : '';
   const authenticated = options.authenticated === true;
   const writeEnabled = options.writeEnabled === true;
   const tunnelMode = options.tunnelMode === 'named' ? 'named' : 'quick';
@@ -511,7 +513,7 @@ function generateTunnelLandingHtml(options = {}) {
     </div>
   </div>
 
-  <script>
+  <script${scriptNonceAttr}>
     (function() {
       var SERVER_AUTHENTICATED = ${JSON.stringify(authenticated)};
       var TOKEN_KEY = 'agy_remote_token';

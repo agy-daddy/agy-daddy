@@ -50,19 +50,26 @@ function detectClientPlatform(req) {
   return 'unknown';
 }
 
+const STATIC_CSP_DIRECTIVES =
+  "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
 const SECURITY_HEADERS = Object.freeze({
-  'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss: http: https: http://127.0.0.1:* http://localhost:*; worker-src 'self'; frame-ancestors 'none'",
+  'Content-Security-Policy': STATIC_CSP_DIRECTIVES,
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'Cache-Control': 'no-store'
 });
 
 const LANDING_SECURITY_HEADERS = Object.freeze({
-  'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob: http: https:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss: http: https:; worker-src 'self'; frame-ancestors 'none'",
+  'Content-Security-Policy': STATIC_CSP_DIRECTIVES,
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'Cache-Control': 'no-store'
 });
+
+function isSafeHostHeader(host) {
+  return Boolean(host) && (/^[A-Za-z0-9.-]+(?::\d{1,5})?$/.test(host) || /^\[[0-9a-fA-F:]+\](?::\d{1,5})?$/.test(host));
+}
 
 const STATIC_MIME_TYPES = Object.freeze({
   '.html': 'text/html; charset=utf-8',
@@ -2024,7 +2031,9 @@ class MobileRemoteServer {
     };
 
     if (rawRel === 'index.html') {
+      const nonce = crypto.randomBytes(16).toString('base64');
       let html = injectLegacyCompatHtml(fs.readFileSync(realFile, 'utf8'));
+      html = html.replace(/<script(?![^>]*\bnonce=)([^>]*)>/gi, `<script nonce="${nonce}"$1>`);
       if (authToken) {
         const tokenizedManifestHref = `/manifest.webmanifest?t=${encodeURIComponent(authToken)}`;
         html = html.replace(
@@ -2032,14 +2041,17 @@ class MobileRemoteServer {
           `<link rel="manifest" href="${tokenizedManifestHref}"`
         );
       }
+      headers['Content-Security-Policy'] = this._buildPageCspHeader(res.req, {
+        nonce,
+        channel: opts?.channel || 'loopback',
+        isLanding: false
+      });
       if (opts?.varyUa) {
         headers.Vary = mergeVaryHeader(headers.Vary, 'User-Agent, Sec-CH-UA-Mobile');
       }
       const htmlBuf = Buffer.from(html, 'utf8');
       if (htmlBuf.byteLength >= GZIP_MIN_BYTES && acceptsGzip(res.req)) {
-        const gz = !authToken
-          ? getCachedGzip(`html:${realFile}:${stat.mtimeMs}:${stat.size}`, htmlBuf)
-          : zlib.gzipSync(htmlBuf, { level: 6 });
+        const gz = zlib.gzipSync(htmlBuf, { level: 6 });
         headers['Content-Encoding'] = 'gzip';
         headers['Content-Length'] = String(gz.byteLength);
         headers.Vary = mergeVaryHeader(headers.Vary, 'Accept-Encoding');
@@ -2103,6 +2115,80 @@ class MobileRemoteServer {
       res.end(buf);
     }
     return true;
+  }
+
+  _buildPageCspHeader(req, { nonce = '', channel = 'loopback', isLanding = false, entries = null } = {}) {
+    const cleanNonce = String(nonce || '').replace(/[^A-Za-z0-9+/=_-]/g, '');
+    const connectOrigins = new Set(["'self'"]);
+    const imgOrigins = new Set(["'self'", 'data:', 'blob:']);
+
+    const reqHost = String(req?.headers?.host || '').trim();
+    if (isSafeHostHeader(reqHost)) {
+      const isHttps =
+        channel === 'cloudflare' ||
+        String(req?.headers?.['x-forwarded-proto'] || '').toLowerCase().includes('https') ||
+        Boolean(req?.socket?.encrypted);
+      if (isHttps) {
+        connectOrigins.add(`wss://${reqHost}`);
+      } else {
+        connectOrigins.add(`ws://${reqHost}`);
+        connectOrigins.add(`wss://${reqHost}`);
+      }
+    }
+
+    const addOriginUrl = (rawCandidate, includeImg = false) => {
+      if (!rawCandidate || typeof rawCandidate !== 'string' || rawCandidate.startsWith('/')) return;
+      try {
+        const u = new URL(rawCandidate);
+        if (u.protocol === 'http:' || u.protocol === 'https:') {
+          connectOrigins.add(u.origin);
+          if (includeImg) imgOrigins.add(u.origin);
+        }
+      } catch {}
+    };
+
+    let resolvedEntries = Array.isArray(entries) ? entries : null;
+    if (!resolvedEntries) {
+      try {
+        const bundle = this.getChannelEntries(this.getToken(), { req, channel }) || {};
+        resolvedEntries = Array.isArray(bundle.entries) ? bundle.entries : [];
+      } catch {
+        resolvedEntries = [];
+      }
+    }
+    for (const ent of resolvedEntries) {
+      if (!ent || typeof ent !== 'object') continue;
+      addOriginUrl(ent.origin, isLanding);
+      addOriginUrl(ent.probeUrl, isLanding);
+      addOriginUrl(ent.fallbackProbeUrl, isLanding);
+      addOriginUrl(ent.enterUrl, false);
+      addOriginUrl(ent.httpEntryUrl, false);
+    }
+
+    if (!isLanding) {
+      addOriginUrl(this.getTunnelHostname(), false);
+      const channelsCfg = this.getChannels();
+      if (channelsCfg?.loopback === true && this.port) {
+        connectOrigins.add(`http://127.0.0.1:${this.port}`);
+        connectOrigins.add(`http://localhost:${this.port}`);
+        connectOrigins.add(`ws://127.0.0.1:${this.port}`);
+        connectOrigins.add(`ws://localhost:${this.port}`);
+      }
+    }
+
+    const scriptSrc = cleanNonce ? `'self' 'nonce-${cleanNonce}'` : "'self'";
+    return [
+      "default-src 'self'",
+      `img-src ${Array.from(imgOrigins).join(' ')}`,
+      "style-src 'self' 'unsafe-inline'",
+      `script-src ${scriptSrc}`,
+      `connect-src ${Array.from(connectOrigins).join(' ')}`,
+      "worker-src 'self'",
+      "object-src 'none'",
+      "base-uri 'none'",
+      "form-action 'self'",
+      "frame-ancestors 'none'"
+    ].join('; ');
   }
 
   _isAllowedCorsOrigin(origin, req, channel) {
@@ -2479,11 +2565,19 @@ class MobileRemoteServer {
         const bundle = authenticated
           ? (this.getChannelEntries(provided, { req, channel }) || {})
           : (this.getChannelEntries('', { req, channel, unauthenticated: true }) || {});
+        const landingEntries = authenticated && Array.isArray(bundle.entries) ? bundle.entries : [];
         const currentHost = String(req.headers?.host || '').trim();
+        const nonce = crypto.randomBytes(16).toString('base64');
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           Vary: 'User-Agent, Sec-CH-UA-Mobile',
-          ...LANDING_SECURITY_HEADERS
+          ...LANDING_SECURITY_HEADERS,
+          'Content-Security-Policy': this._buildPageCspHeader(req, {
+            nonce,
+            channel,
+            isLanding: true,
+            entries: landingEntries
+          })
         });
         if (method === 'HEAD') {
           res.end();
@@ -2491,13 +2585,14 @@ class MobileRemoteServer {
         }
         res.end(generateTunnelLandingHtml({
           version: '2.0.0',
+          nonce,
           authenticated,
           manifestToken: '',
           writeEnabled: Boolean(bundle.writeEnabled ?? this.isWriteEnabled()),
           tunnelMode: bundle.tunnelMode === 'named' ? 'named' : 'quick',
           currentChannel: channel,
           currentHost,
-          entries: authenticated ? (Array.isArray(bundle.entries) ? bundle.entries : []) : []
+          entries: landingEntries
         }));
         return;
       }
@@ -2507,20 +2602,22 @@ class MobileRemoteServer {
         return;
       }
 
-      if (this._tryServeStatic(res, method, '/index.html', { varyUa: true })) {
+      if (this._tryServeStatic(res, method, '/index.html', { varyUa: true, channel })) {
         return;
       }
 
+      const nonce = crypto.randomBytes(16).toString('base64');
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         Vary: 'User-Agent, Sec-CH-UA-Mobile',
-        ...SECURITY_HEADERS
+        ...SECURITY_HEADERS,
+        'Content-Security-Policy': this._buildPageCspHeader(req, { nonce, channel, isLanding: false })
       });
       if (method === 'HEAD') {
         res.end();
         return;
       }
-      res.end(generatePwaHtml({ version: '2.0.0' }));
+      res.end(generatePwaHtml({ version: '2.0.0', nonce }));
       return;
     }
 

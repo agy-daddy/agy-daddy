@@ -5,6 +5,7 @@ const {
   VALID_HISTORY_DIMENSIONS,
   normalizeHistoryDimension
 } = require('./pricing-ledger');
+const { normalizeBudgetSettings } = require('./budget-forecast');
 const { HEAT_LEVEL_VARS, HEATMAP_STYLES_CSS } = require('./heatmap-svg');
 const { HISTORY_CHART_STYLES_CSS, renderHistoryComboChartSvg } = require('./history-chart-svg');
 const {
@@ -40,6 +41,161 @@ const EMPTY_PERIOD_BUCKET = Object.freeze({
   cacheReadTokens: 0,
   byModel: {}
 });
+
+const BUDGET_CSV_STYLES_CSS = `
+#agy-usage-panel .ag-usage-budget-toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--ag-border-card);
+  background: var(--ag-bg-card);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+#agy-usage-panel .ag-usage-budget-toast[data-tone="warn"] {
+  border-color: var(--ag-ring-warn, #f59e0b);
+  background: rgba(245, 158, 11, 0.12);
+}
+
+#agy-usage-panel .ag-usage-budget-toast[data-tone="danger"] {
+  border-color: var(--ag-ring-danger, #ef4444);
+  background: rgba(239, 68, 68, 0.12);
+}
+
+#agy-usage-panel .ag-usage-budget-toast-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+#agy-usage-panel .ag-usage-budget-toast-title {
+  font-weight: 600;
+  color: var(--ag-text-primary);
+}
+
+#agy-usage-panel .ag-usage-budget-toast-text {
+  color: var(--ag-text-secondary, var(--ag-text-muted));
+}
+
+#agy-usage-panel .ag-usage-budget-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#agy-usage-panel .ag-usage-budget-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+#agy-usage-panel .ag-usage-budget-head-left {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#agy-usage-panel .ag-usage-budget-numbers {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ag-text-primary);
+}
+
+#agy-usage-panel .ag-usage-budget-track {
+  position: relative;
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--ag-bg-subtle, rgba(167, 139, 250, 0.12));
+  overflow: visible;
+}
+
+#agy-usage-panel .ag-usage-budget-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ag-custom-token-accent, #a78bfa);
+  transition: width 180ms ease;
+}
+
+#agy-usage-panel .ag-usage-budget-fill[data-tone="warn"] {
+  background: var(--ag-ring-warn, #f59e0b);
+}
+
+#agy-usage-panel .ag-usage-budget-fill[data-tone="danger"] {
+  background: var(--ag-ring-danger, #ef4444);
+}
+
+#agy-usage-panel .ag-usage-budget-tick {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 1.5px;
+  background: var(--ag-text-muted);
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+#agy-usage-panel .ag-usage-budget-forecast-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+#agy-usage-panel .ag-usage-budget-forecast {
+  color: var(--ag-text-primary);
+  font-weight: 500;
+}
+
+#agy-usage-panel .ag-usage-budget-method {
+  color: var(--ag-text-muted);
+  font-size: 11.5px;
+}
+
+#agy-usage-panel .ag-usage-csv-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--ag-border-card);
+  background: transparent;
+  color: var(--ag-text-primary);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+#agy-usage-panel .ag-usage-csv-btn:hover:not([disabled]) {
+  border-color: var(--ag-accent-border);
+}
+
+#agy-usage-panel .ag-usage-csv-btn[disabled] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+#agy-usage-panel .ag-usage-csv-status {
+  font-size: 12px;
+  color: var(--ag-text-muted);
+  margin-left: 6px;
+}
+`;
 
 const AUTO_LOCALE_LABELS = Object.freeze({
   'zh-CN': '自动',
@@ -156,6 +312,7 @@ function formatTierChipLabel(settings = {}, summary = null, locale = 'zh-CN') {
 
 function normalizeUsageSettings(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
+  const budgetCfg = normalizeBudgetSettings(src);
   return {
     activePeriod: normalizePeriodKey(src.activePeriod),
     includeIdeUsage: src.includeIdeUsage !== false,
@@ -167,7 +324,8 @@ function normalizeUsageSettings(raw = {}) {
     actualPricePaid: Number.isFinite(Number(src.actualPricePaid)) ? Math.max(0, Number(src.actualPricePaid)) : 0,
     billingCycle: ['monthly', 'yearly', 'free'].includes(src.billingCycle) ? src.billingCycle : 'monthly',
     currency: src.currency === 'CNY' ? 'CNY' : 'USD',
-    colorScheme: normalizeColorScheme(src.colorScheme)
+    colorScheme: normalizeColorScheme(src.colorScheme),
+    ...budgetCfg
   };
 }
 
@@ -278,6 +436,8 @@ async function mount(ctx) {
   let pinnedHistoryIdx = null;
   let sharePreviewState = null;
   let shareRenderSeq = 0;
+  let csvStatusState = { text: '', tone: '', busy: false };
+  const dismissedAlertIds = new Set();
   let unitNode = null;
   let panelNode = null;
   let popover = null;
@@ -290,6 +450,9 @@ async function mount(ctx) {
     : () => {};
   const stopShareCardStyles = typeof ctx.styles?.inject === 'function'
     ? ctx.styles.inject(SHARE_CARD_STYLES_CSS, { scope: 'shadow', id: 'usage-share-card-styles' })
+    : () => {};
+  const stopBudgetCsvStyles = typeof ctx.styles?.inject === 'function'
+    ? ctx.styles.inject(BUDGET_CSV_STYLES_CSS, { scope: 'shadow', id: 'usage-budget-csv-styles' })
     : () => {};
 
   function resolveActiveCurrency() {
@@ -305,6 +468,226 @@ async function mount(ctx) {
 
   function resolveTierLabel() {
     return formatTierChipLabel(settings, latestSummary, activeLocale);
+  }
+
+  function formatBudgetMetricValue(val, metric, currency) {
+    if (metric === 'tokens') {
+      return `${formatTokensCompact(val)} Tokens`;
+    }
+    const sym = currency === 'CNY' ? '¥' : '$';
+    return `${sym}${formatNumberWithCommas(Number(val) || 0, { decimals: 2 })}`;
+  }
+
+  function formatBudgetRateValue(rateVal, metric, currency) {
+    if (metric === 'tokens') {
+      return `${formatTokensCompact(rateVal)}`;
+    }
+    const sym = currency === 'CNY' ? '¥' : '$';
+    return `${sym}${formatNumberWithCommas(Number(rateVal) || 0, { decimals: 2 })}`;
+  }
+
+  function formatBudgetForecastParts(budget, currency) {
+    const forecast = budget?.forecast || null;
+    if (!forecast || forecast.status === 'disabled') return null;
+    const m = forecast.method || {};
+    const lookback = m.lookbackDays || settings.forecastLookbackDays || 7;
+    const activeDays = m.activeDays || 0;
+    const spanDays = m.sampleSpanDays || 0;
+    const rateText = formatBudgetRateValue(m.dailyRate || 0, budget.metric, currency);
+    const methodText = t(
+      activeLocale,
+      'budget.forecast.method',
+      '计算方法：近 {lookback} 天（有效 {active} 天 / 跨度 {span} 天）日均 {rate}/天，剩余预算 ÷ 日均速率'
+    )
+      .replace('{lookback}', String(lookback))
+      .replace('{active}', String(activeDays))
+      .replace('{span}', String(spanDays))
+      .replace('{rate}', rateText);
+
+    let summaryText = '';
+    if (forecast.status === 'exhausted') {
+      summaryText = t(activeLocale, 'budget.forecast.exhausted', '本周期预算已耗尽');
+    } else if (forecast.status === 'zero_usage') {
+      summaryText = t(activeLocale, 'budget.forecast.zeroUsage', '零用量（近 {days} 天无消耗）').replace('{days}', String(lookback));
+    } else if (forecast.status === 'insufficient_data') {
+      summaryText = t(activeLocale, 'budget.forecast.insufficientData', '数据不足');
+    } else if (forecast.status === 'will_exhaust') {
+      summaryText = t(activeLocale, 'budget.forecast.willExhaust', '预计 {date} 用完（约 {days} 天后）')
+        .replace('{date}', forecast.predictedExhaustDate || '--')
+        .replace('{days}', formatNumberWithCommas(forecast.daysRemaining ?? 0, { decimals: 1, trimTrailingZeros: true }));
+    } else {
+      summaryText = t(activeLocale, 'budget.forecast.withinBudget', '按当前速率本周期内不会耗尽（约 {days} 天余量）')
+        .replace('{days}', formatNumberWithCommas(forecast.daysRemaining ?? 0, { decimals: 1, trimTrailingZeros: true }));
+    }
+    return { status: forecast.status, summaryText, methodText };
+  }
+
+  function renderBudgetToast(docRef, budget, currency) {
+    const alert = budget?.activeAlert;
+    if (!alert || !budget?.active || dismissedAlertIds.has(alert.id)) return null;
+    const toast = buildEl(docRef, 'div', 'ag-usage-budget-toast');
+    toast.setAttribute('data-usage-budget-toast', 'true');
+    toast.setAttribute('data-budget-alert-id', alert.id);
+    toast.setAttribute('data-tone', alert.tone === 'danger' ? 'danger' : 'warn');
+    toast.setAttribute('role', 'status');
+
+    const main = buildEl(docRef, 'div', 'ag-usage-budget-toast-main');
+    const periodLabel = t(activeLocale, `budget.period.${alert.period}`, alert.period);
+    const metricLabel = t(activeLocale, `budget.metric.${alert.metric}`, alert.metric);
+    main.appendChild(buildEl(
+      docRef,
+      'div',
+      'ag-usage-budget-toast-title',
+      `${t(activeLocale, 'budget.toast.title', '预算阈值提醒')} · ${alert.threshold}%`
+    ));
+    const curText = formatBudgetMetricValue(alert.currentValue, alert.metric, alert.currency || currency);
+    const limText = formatBudgetMetricValue(alert.limit, alert.metric, alert.currency || currency);
+    const isZh = !activeLocale || String(activeLocale).toLowerCase().startsWith('zh');
+    const bodyMsg = isZh
+      ? `${periodLabel}${metricLabel}已达 ${curText} / ${limText}（${formatNumberWithCommas(alert.percent, { decimals: 1, trimTrailingZeros: true })}%），已跨过 ${alert.threshold}% 阈值。`
+      : `${periodLabel} ${metricLabel} reached ${curText} / ${limText} (${formatNumberWithCommas(alert.percent, { decimals: 1, trimTrailingZeros: true })}%), crossing the ${alert.threshold}% threshold.`;
+    main.appendChild(buildEl(docRef, 'div', 'ag-usage-budget-toast-text', bodyMsg));
+    toast.appendChild(main);
+
+    const dismissBtn = buildEl(docRef, 'button', 'ag-btn ag-usage-budget-toast-dismiss', t(activeLocale, 'budget.toast.dismiss', '关闭'));
+    dismissBtn.type = 'button';
+    dismissBtn.setAttribute('data-usage-budget-toast-dismiss', 'true');
+    dismissBtn.addEventListener('click', () => {
+      dismissedAlertIds.add(alert.id);
+      renderPanel();
+    });
+    toast.appendChild(dismissBtn);
+    return toast;
+  }
+
+  function renderBudgetCard(docRef, budget, currency) {
+    if (!budget || !budget.enabled) return null;
+    const card = buildEl(docRef, 'div', 'settings-card-box ag-usage-budget-card');
+    card.setAttribute('data-usage-budget-card', 'true');
+    card.setAttribute('data-budget-status', budget.tone || (budget.active ? 'normal' : 'unconfigured'));
+
+    const head = buildEl(docRef, 'div', 'ag-usage-budget-head');
+    const headLeft = buildEl(docRef, 'div', 'ag-usage-budget-head-left');
+    headLeft.appendChild(buildEl(docRef, 'div', 'ag-card-title', t(activeLocale, 'budget.title', '预算与耗尽预测')));
+
+    const periodLabel = t(activeLocale, `budget.period.${budget.period}`, budget.period);
+    const metricLabel = t(activeLocale, `budget.metric.${budget.metric}`, budget.metric);
+    const metaChip = buildEl(docRef, 'span', 'ag-chip', `${periodLabel} · ${metricLabel}`);
+    metaChip.setAttribute('data-tone', 'muted');
+    headLeft.appendChild(metaChip);
+
+    let statusText = t(activeLocale, 'budget.status.normal', '正常');
+    let statusTone = 'muted';
+    if (!budget.active) {
+      statusText = t(activeLocale, 'budget.status.unconfigured', '未设置上限');
+      statusTone = 'warn';
+    } else if (budget.tone === 'danger') {
+      statusText = t(activeLocale, 'budget.status.danger', '已超预算');
+      statusTone = 'danger';
+    } else if (budget.tone === 'warn') {
+      statusText = t(activeLocale, 'budget.status.warn', '已达预警阈值');
+      statusTone = 'warn';
+    }
+    const statusChip = buildEl(docRef, 'span', 'ag-chip', statusText);
+    statusChip.setAttribute('data-tone', statusTone);
+    statusChip.setAttribute('data-usage-budget-status-chip', 'true');
+    headLeft.appendChild(statusChip);
+    head.appendChild(headLeft);
+
+    const nums = buildEl(docRef, 'div', 'ag-usage-budget-numbers');
+    if (budget.active) {
+      const curText = formatBudgetMetricValue(budget.currentValue, budget.metric, budget.currency || currency);
+      const limText = formatBudgetMetricValue(budget.limit, budget.metric, budget.currency || currency);
+      nums.textContent = `${curText} / ${limText} (${formatNumberWithCommas(budget.percent, { decimals: 1, trimTrailingZeros: true })}%)`;
+    } else {
+      nums.textContent = formatBudgetMetricValue(budget.currentValue || 0, budget.metric, budget.currency || currency);
+    }
+    head.appendChild(nums);
+    card.appendChild(head);
+
+    if (budget.active) {
+      const track = buildEl(docRef, 'div', 'ag-usage-budget-track');
+      const fill = buildEl(docRef, 'div', 'ag-usage-budget-fill');
+      fill.style?.setProperty?.('width', `${Math.max(0, Math.min(100, Number(budget.percent) || 0))}%`);
+      if (budget.tone) fill.setAttribute('data-tone', budget.tone);
+      track.appendChild(fill);
+      for (const th of (Array.isArray(budget.thresholds) ? budget.thresholds : [])) {
+        if (th > 0 && th < 100) {
+          const tick = buildEl(docRef, 'span', 'ag-usage-budget-tick');
+          tick.style?.setProperty?.('left', `${th}%`);
+          tick.title = `${th}%`;
+          track.appendChild(tick);
+        }
+      }
+      card.appendChild(track);
+
+      const forecastParts = formatBudgetForecastParts(budget, budget.currency || currency);
+      if (forecastParts) {
+        const fWrap = buildEl(docRef, 'div', 'ag-usage-budget-forecast-row');
+        const fLine = buildEl(
+          docRef,
+          'div',
+          'ag-usage-budget-forecast',
+          `${t(activeLocale, 'budget.forecast.label', '耗尽预测')}: ${forecastParts.summaryText}`
+        );
+        fLine.setAttribute('data-usage-budget-forecast', forecastParts.status);
+        const mLine = buildEl(docRef, 'div', 'ag-usage-budget-method', forecastParts.methodText);
+        mLine.setAttribute('data-usage-budget-method', 'true');
+        fWrap.appendChild(fLine);
+        fWrap.appendChild(mLine);
+        card.appendChild(fWrap);
+      }
+    }
+
+    return card;
+  }
+
+  async function handleExportCsv() {
+    if (csvStatusState.busy) return;
+    const docRef = panelNode?.ownerDocument || globalThis.document;
+    csvStatusState = {
+      text: t(activeLocale, 'csv.exporting', '导出中...'),
+      tone: '',
+      busy: true
+    };
+    renderPanel();
+    try {
+      const currency = resolveActiveCurrency();
+      const res = await ctx.bridge.post('/export-csv', {
+        period: activePeriod,
+        currency,
+        locale: activeLocale
+      });
+      if (!res || typeof res.csv !== 'string') {
+        throw new Error('Invalid CSV response');
+      }
+      const blob = typeof globalThis.Blob === 'function'
+        ? new globalThis.Blob([res.csv], { type: 'text/csv;charset=utf-8' })
+        : null;
+      const dataUrl = `data:text/csv;charset=utf-8,${encodeURIComponent(res.csv)}`;
+      const ok = triggerFileDownload(docRef, {
+        blob,
+        dataUrl,
+        filename: res.filename || 'agy-usage.csv'
+      });
+      if (!ok) {
+        throw new Error('Download unavailable');
+      }
+      csvStatusState = {
+        text: res.rowCount > 0
+          ? `${t(activeLocale, 'csv.exported', '已导出 {rows} 条明细').replace('{rows}', String(res.rowCount))} (${res.filename})`
+          : t(activeLocale, 'csv.empty', '当前周期暂无可导出明细'),
+        tone: res.rowCount > 0 ? '' : 'warn',
+        busy: false
+      };
+    } catch {
+      csvStatusState = {
+        text: t(activeLocale, 'csv.error', 'CSV 导出失败'),
+        tone: 'warn',
+        busy: false
+      };
+    }
+    renderPanel();
   }
 
   function selectPeriod(nextPeriod) {
@@ -1022,6 +1405,10 @@ async function mount(ctx) {
           `历史回溯(${getHistoryDimensionRangeLabel(activeHistoryDim, activeLocale)}): ${formatTokensCompact(hSeries.totalTokens)} · ${formatCurrencyAmount(hSeries.totalUsd || 0, currency, rate, 2)}`
         );
       }
+      if (latestSummary.budget?.enabled) {
+        const fp = formatBudgetForecastParts(latestSummary.budget, currency);
+        lines.push(`预算: ${latestSummary.budget.percent || 0}%${fp ? ` · ${fp.summaryText}` : ''}`);
+      }
       panelNode.textContent = lines.join('\n');
       return;
     }
@@ -1108,6 +1495,11 @@ async function mount(ctx) {
       panelNode.appendChild(renderWeekMetaBar(docRef, periods.weekRange || null));
     }
 
+    const budgetToast = renderBudgetToast(docRef, latestSummary.budget, currency);
+    if (budgetToast) {
+      panelNode.appendChild(budgetToast);
+    }
+
     const bucket = resolvePeriodBucket(latestSummary, activePeriod);
 
     // 4 列横向 KPI 条
@@ -1161,6 +1553,11 @@ async function mount(ctx) {
       }
       sumCard.appendChild(pGrid);
       panelNode.appendChild(sumCard);
+    }
+
+    const budgetCard = renderBudgetCard(docRef, latestSummary.budget, currency);
+    if (budgetCard) {
+      panelNode.appendChild(budgetCard);
     }
 
     // 历史趋势与回溯 + 52 周用量热力图 同行并排展示
@@ -1261,7 +1658,7 @@ async function mount(ctx) {
       panelNode.appendChild(modCard);
     }
 
-    // 底部操作区：生成分享图片入口（包含在一屏展示范围内）
+    // 底部操作区：CSV 导出与生成分享图片入口（包含在一屏展示范围内）
     const footer = buildEl(docRef, 'div', 'ag-usage-footer');
     footer.setAttribute('data-usage-footer', 'true');
     const footerInfo = buildEl(docRef, 'div', 'ag-usage-footer-info');
@@ -1271,9 +1668,29 @@ async function mount(ctx) {
       'ag-usage-footer-hint',
       t(activeLocale, 'share.hint', '导出当前周期用量与计费分享卡片 (PNG)')
     ));
+    if (csvStatusState.text) {
+      const csvStatusEl = buildEl(docRef, 'span', 'ag-usage-csv-status', csvStatusState.text);
+      csvStatusEl.setAttribute('data-usage-csv-status', 'true');
+      if (csvStatusState.tone) csvStatusEl.setAttribute('data-tone', csvStatusState.tone);
+      footerInfo.appendChild(csvStatusEl);
+    }
     footer.appendChild(footerInfo);
 
     const footerActions = buildEl(docRef, 'div', 'ag-usage-footer-actions');
+    const csvBtn = buildEl(docRef, 'button', 'ag-usage-csv-btn');
+    csvBtn.type = 'button';
+    csvBtn.setAttribute('data-usage-export-csv', 'true');
+    if (csvStatusState.busy) csvBtn.disabled = true;
+    const csvIcon = buildEl(docRef, 'span', 'ag-svg-icon');
+    csvIcon.setAttribute('aria-hidden', 'true');
+    csvIcon.innerHTML = '<svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>';
+    csvBtn.appendChild(csvIcon);
+    csvBtn.appendChild(buildEl(docRef, 'span', '', t(activeLocale, 'csv.button', '导出 CSV')));
+    csvBtn.addEventListener('click', () => {
+      void handleExportCsv();
+    });
+    footerActions.appendChild(csvBtn);
+
     const shareBtn = buildEl(docRef, 'button', 'ag-usage-share-btn');
     shareBtn.type = 'button';
     shareBtn.setAttribute('data-usage-share-btn', 'true');
@@ -1297,14 +1714,26 @@ async function mount(ctx) {
   async function renderUnit() {
     const text = formatUnitText(latestSummary, activePeriod, activeLocale);
     const iconSvg = buildUsageIconSvg();
-    const title = `用量统计 (${getPeriodFullLabel(activePeriod, activeLocale)} · ${formatSourceScopeLabel(settings)})`;
+    const budget = latestSummary?.budget || null;
+    const tone = budget?.active ? (budget.tone || '') : '';
+    const budgetSuffix = budget?.active
+      ? ` · ${t(activeLocale, 'budget.title', '预算')}: ${formatNumberWithCommas(budget.percent || 0, { decimals: 1, trimTrailingZeros: true })}%`
+      : '';
+    const title = `用量统计 (${getPeriodFullLabel(activePeriod, activeLocale)} · ${formatSourceScopeLabel(settings)})${budgetSuffix}`;
     if (typeof ctx.topbar?.updateUnit === 'function') {
       try {
-        await ctx.topbar.updateUnit('tokens', { label: text, iconSvg, title });
+        await ctx.topbar.updateUnit('tokens', { label: text, iconSvg, title, tone });
         return;
       } catch {}
     }
     if (!unitNode) return;
+    if (tone) {
+      unitNode.setAttribute?.('data-tone', tone);
+      unitNode.setAttribute?.('data-risk', tone);
+    } else {
+      unitNode.removeAttribute?.('data-tone');
+      unitNode.removeAttribute?.('data-risk');
+    }
     const docRef = unitNode.ownerDocument || globalThis.document;
     if (docRef?.createElement) {
       unitNode.textContent = '';
@@ -1446,7 +1875,13 @@ async function mount(ctx) {
     'subscriptionPriceMode',
     'actualPricePaid',
     'billingCycle',
-    'currency'
+    'currency',
+    'budgetEnabled',
+    'budgetPeriod',
+    'budgetMetric',
+    'budgetLimit',
+    'budgetThresholds',
+    'forecastLookbackDays'
   ]);
 
   const stopSettingsSub = typeof ctx.settings?.onChange === 'function'
@@ -1511,7 +1946,8 @@ async function mount(ctx) {
     () => popover?.dispose(),
     stopHeatmapStyles,
     stopHistoryChartStyles,
-    stopShareCardStyles
+    stopShareCardStyles,
+    stopBudgetCsvStyles
   );
 }
 

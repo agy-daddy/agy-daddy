@@ -24,6 +24,13 @@ const {
 const { renderHeatmapSvg } = require('./heatmap-svg');
 const { normalizeColorScheme } = require('./color-schemes');
 const {
+  normalizeBudgetSettings,
+  evaluateBudgetStatus,
+  reconcileBudgetAlerts,
+  computeDepletionForecast
+} = require('./budget-forecast');
+const { buildUsageCsv } = require('./csv-export');
+const {
   resolveEarliestCallDate,
   runHistoryBackfill,
   repairLedgerFromTranscripts
@@ -64,6 +71,21 @@ function buildCycleWindowCacheKey(cw) {
 
 function buildBackfillCacheKey(bf = {}) {
   return `${bf.running ? 1 : 0}|${bf.totalConversations || 0}|${bf.scannedConversations || 0}|${bf.importedCalls || 0}|${bf.earliestDate || ''}`;
+}
+
+function buildBudgetCacheKey(settings = {}, alertState = null) {
+  const b = normalizeBudgetSettings(settings);
+  const notified = Array.isArray(alertState?.notifiedThresholds) ? alertState.notifiedThresholds.join(',') : '';
+  return [
+    b.budgetEnabled ? 1 : 0,
+    b.budgetPeriod,
+    b.budgetMetric,
+    b.budgetLimit,
+    b.thresholds.join(','),
+    b.forecastLookbackDays,
+    alertState?.periodKey || '',
+    notified
+  ].join('|');
 }
 
 function normalizePlanConfig(raw = {}) {
@@ -168,6 +190,7 @@ async function activate(host) {
 
   function loadSettings(src = null) {
     const saved = (src && typeof src === 'object' ? src : (typeof host.settings?.get === 'function' ? host.settings.get() : null)) || {};
+    const budgetCfg = normalizeBudgetSettings(saved);
     return {
       activePeriod: normalizePeriodKey(saved.activePeriod),
       includeIdeUsage: saved.includeIdeUsage !== false,
@@ -179,11 +202,17 @@ async function activate(host) {
       actualPricePaid: Number.isFinite(Number(saved.actualPricePaid)) ? Math.max(0, Number(saved.actualPricePaid)) : 0,
       billingCycle: ['monthly', 'yearly', 'free'].includes(saved.billingCycle) ? saved.billingCycle : 'monthly',
       currency: saved.currency === 'CNY' ? 'CNY' : 'USD',
-      colorScheme: normalizeColorScheme(saved.colorScheme)
+      colorScheme: normalizeColorScheme(saved.colorScheme),
+      ...budgetCfg
     };
   }
 
   let currentSettings = loadSettings();
+  let budgetAlertState = host.storage.readJson('budget-alert-state.json', null).data;
+  if (!budgetAlertState || typeof budgetAlertState !== 'object') {
+    budgetAlertState = null;
+  }
+  let latestBudgetAlert = null;
   const savedPlan = host.storage.readJson('custom-plan.json', {}).data || {};
   let detectedSub = {
     detectedTier: savedPlan.detectedTier || null,
@@ -371,6 +400,49 @@ async function activate(host) {
     return inflightCycleResolve;
   }
 
+  function evaluateAndSyncBudget(calls, nowMs) {
+    const cm = getCurrencyMeta(planData.currency);
+    const evaluation = evaluateBudgetStatus(calls, currentSettings, {
+      nowMs,
+      currency: cm.currency,
+      exchangeRate: cm.exchangeRate
+    });
+    const rec = reconcileBudgetAlerts(evaluation, budgetAlertState, nowMs);
+    if (!evaluation.active) {
+      latestBudgetAlert = null;
+    } else if (rec.reset || (latestBudgetAlert && (latestBudgetAlert.periodKey !== evaluation.periodKey || latestBudgetAlert.metric !== evaluation.metric))) {
+      latestBudgetAlert = null;
+    }
+    if (rec.stateChanged) {
+      budgetAlertState = rec.nextState;
+      try {
+        host.storage.writeJson('budget-alert-state.json', budgetAlertState);
+      } catch {}
+    }
+    if (rec.alertEvent) {
+      latestBudgetAlert = rec.alertEvent;
+      if (typeof host.events?.emit === 'function') {
+        try {
+          Promise.resolve(host.events.emit('usage:budget-alert@1', rec.alertEvent)).catch(() => {});
+        } catch {}
+      }
+    }
+    const forecast = computeDepletionForecast(calls, evaluation, currentSettings, {
+      nowMs,
+      currency: cm.currency,
+      exchangeRate: cm.exchangeRate
+    });
+    return {
+      ...evaluation,
+      notifiedThresholds: Array.isArray(budgetAlertState?.notifiedThresholds) && budgetAlertState?.periodKey === evaluation.periodKey && budgetAlertState?.metric === evaluation.metric
+        ? [...budgetAlertState.notifiedThresholds]
+        : [],
+      newlyTriggered: rec.newlyTriggered,
+      activeAlert: latestBudgetAlert ? { ...latestBudgetAlert } : null,
+      forecast
+    };
+  }
+
   function computeCachedSummary(nowMs, cycleWindow, opts = {}) {
     const localDateStr = formatLocalDateKey(nowMs);
     const cacheKey = [
@@ -382,6 +454,7 @@ async function activate(host) {
       buildPlanCacheHash(planData),
       buildCycleWindowCacheKey(cycleWindow),
       buildBackfillCacheKey(backfillStatus),
+      buildBudgetCacheKey(currentSettings, budgetAlertState),
       localDateStr
     ].join('#');
 
@@ -396,6 +469,7 @@ async function activate(host) {
     const base = decorateSummary(summarizeApiCost(calls));
     const periods = summarizeByPeriod(calls, nowMs, planData, { cycleWindow });
     const history = summarizeHistory(calls, nowMs, { cycleWindow: periods.cycleWindow });
+    const budget = evaluateAndSyncBudget(calls, nowMs);
     const earliestDate = resolveEarliestCallDate(calls) || backfillStatus.earliestDate;
     summaryRevisionCounter += 1;
     const summaryObj = {
@@ -403,6 +477,7 @@ async function activate(host) {
       revision: summaryRevisionCounter,
       periods,
       history,
+      budget,
       cycleWindow: periods.cycleWindow,
       corrupted: ledger.corrupted,
       ultraSubTier: planData.ultraSubTier,
@@ -634,6 +709,23 @@ async function activate(host) {
     getHeatmap(opts = {}) {
       return buildHeatmap52Weeks(getScopedCalls(), opts.nowMs || Date.now());
     },
+    exportCsv(opts = {}) {
+      const safeOpts = opts && typeof opts === 'object' ? opts : {};
+      const nowMs = safeOpts.nowMs || Date.now();
+      const cycleWindow = safeOpts.cycleWindow || getEffectiveCycleWindow(nowMs);
+      const periodKey = normalizePeriodKey(safeOpts.period || safeOpts.periodKey || currentSettings.activePeriod);
+      const currency = safeOpts.currency === 'CNY' ? 'CNY' : (safeOpts.currency === 'USD' ? 'USD' : planData.currency);
+      const cm = getCurrencyMeta(currency);
+      return buildUsageCsv(getScopedCalls(), {
+        nowMs,
+        periodKey,
+        cycleWindow,
+        currency: cm.currency,
+        exchangeRate: cm.exchangeRate,
+        locale: safeOpts.locale || 'zh-CN',
+        includeBom: safeOpts.includeBom !== false
+      });
+    },
     getHeatmapSvg(opts = {}) {
       const safeOpts = opts && typeof opts === 'object' ? opts : {};
       const nowMs = safeOpts.nowMs || Date.now();
@@ -782,6 +874,7 @@ async function activate(host) {
   const stopHeatRoute = await host.bridge.registerRoute('/heatmap', async (body) => usageService.getHeatmap(body || {}));
   const stopHeatSvgRoute = await host.bridge.registerRoute('/heatmap-svg', async (body) => usageService.getHeatmapSvg(body || {}));
   const stopPlanRoute = await host.bridge.registerRoute('/plan', async () => await subscriptionService.getPlan());
+  const stopExportCsvRoute = await host.bridge.registerRoute('/export-csv', async (body) => usageService.exportCsv(body || {}));
   const stopBackfillRoute = await host.bridge.registerRoute('/backfill', async (body) => await usageService.backfillHistory(body || {}));
   const stopRepairRoute = await host.bridge.registerRoute('/repair', async (body) => usageService.repairLedger(body || {}));
 
@@ -817,6 +910,7 @@ async function activate(host) {
     stopHeatRoute,
     stopHeatSvgRoute,
     stopPlanRoute,
+    stopExportCsvRoute,
     stopBackfillRoute,
     stopRepairRoute
   );

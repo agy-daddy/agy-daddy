@@ -630,7 +630,7 @@ test('remote-v2: L0/L1/L2 permission matrix, Cloudflare X-Agy-Confirm, zero pair
     const vapidRes = await httpRequest(`${st0.url}/api/v1/push/vapid-key`, { headers: auth });
     assert.equal(vapidRes.status, 200);
     assert.ok(vapidRes.json.publicKey.length > 20);
-    const sub = makeDummyP256Sub('https://push.example/sub/v2');
+    const sub = makeDummyP256Sub('https://fcm.googleapis.com/fcm/send/sub-v2');
     assert.equal((await httpRequest(`${st0.url}/api/v1/push/subscribe`, { method: 'POST', headers: auth, body: { subscription: sub } })).status, 200);
     const testPushRes = await httpRequest(`${st0.url}/api/v1/push/test`, { method: 'POST', headers: auth, body: {} });
     assert.equal(testPushRes.status, 200);

@@ -2566,6 +2566,8 @@ class MarketplaceSourceService {
           shadowedCount: 0,
           shadowedSources: [],
           installed: isInstalled,
+          installedVersion: instRec?.version || null,
+          enabled: instRec ? instRec.enabled !== false : null,
           installedFromSourceId: instSrcId,
           installedFromSourceName: instSrcId ? (sourceNameById.get(instSrcId) || instSrcId) : null
         };

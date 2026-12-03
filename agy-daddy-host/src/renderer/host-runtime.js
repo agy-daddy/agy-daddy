@@ -94,6 +94,56 @@
     { id: 'appearance', label: '外观' }
   ];
 
+  const DISCOVER_CATEGORY_LABELS = Object.freeze({
+    all: '全部分类',
+    productivity: '效率工具',
+    observability: '监控与用量',
+    network: '网络代理',
+    remote: '远程与 Web',
+    design: '设计创作',
+    appearance: '外观与伴侣',
+    localization: '多语言'
+  });
+
+  const DISCOVER_CATEGORY_ORDER = Object.freeze([
+    'productivity',
+    'observability',
+    'network',
+    'remote',
+    'design',
+    'appearance',
+    'localization'
+  ]);
+
+  function getCategoryLabel(cat) {
+    const key = String(cat || '').trim();
+    if (!key) return '';
+    return DISCOVER_CATEGORY_LABELS[key] || key;
+  }
+
+  function compareSemverLite(a, b) {
+    const parse = (raw) => {
+      const m = String(raw || '').trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/);
+      if (!m) return null;
+      return {
+        major: Number(m[1]),
+        minor: Number(m[2]),
+        patch: Number(m[3]),
+        pre: m[4] || ''
+      };
+    };
+    const pa = parse(a);
+    const pb = parse(b);
+    if (!pa || !pb) return 0;
+    if (pa.major !== pb.major) return pa.major > pb.major ? 1 : -1;
+    if (pa.minor !== pb.minor) return pa.minor > pb.minor ? 1 : -1;
+    if (pa.patch !== pb.patch) return pa.patch > pb.patch ? 1 : -1;
+    if (pa.pre === pb.pre) return 0;
+    if (!pa.pre) return 1;
+    if (!pb.pre) return -1;
+    return pa.pre > pb.pre ? 1 : -1;
+  }
+
   const SETTINGS_TAB_META = {
     plugins: {
       subtitle: '安装与发现插件、管理已安装扩展及查看运行诊断。',
@@ -241,7 +291,7 @@
   function normalizeTabId(tab) {
     if (!tab) return 'plugins';
     const raw = String(tab).toLowerCase();
-    if (raw === 'plugins' || raw === 'manage' || raw === 'general' || raw === 'diagnostics' || raw === 'health' || raw === 'marketplace') return 'plugins';
+    if (raw === 'plugins' || raw === 'manage' || raw === 'general' || raw === 'diagnostics' || raw === 'health' || raw === 'marketplace' || raw === 'discover') return 'plugins';
     if (raw === 'appearance' || raw === 'theme') return 'appearance';
     return 'plugins';
   }
@@ -666,6 +716,8 @@
       marketplaceSourcesOpen: false,
       marketplaceReturnView: 'plugins',
       marketplaceFilterSourceId: 'all',
+      marketplaceFilterCategory: 'all',
+      marketplaceFilterTrust: 'all',
       marketplaceSources: [],
       marketplaceEntriesBySource: new Map(),
       marketplacePartialErrors: [],
@@ -7056,6 +7108,10 @@
         state.proxyFallback = isPlainObject(data.proxyFallback) ? { ...data.proxyFallback } : null;
       }
       if (Array.isArray(data?.plugins)) {
+        const nextManagedIds = new Set(data.plugins.map((p) => p?.id).filter(Boolean));
+        if (typeof data?.uninstalled === 'string' && data.uninstalled && !nextManagedIds.has(data.uninstalled) && !state.pluginInstances.has(data.uninstalled)) {
+          state.pluginMeta.delete(data.uninstalled);
+        }
         state.managePlugins = data.plugins;
         if (isPlainObject(state.updatesStatus)) {
           const nextTargets = isPlainObject(state.updatesStatus.targets) ? { ...state.updatesStatus.targets } : {};
@@ -7899,6 +7955,9 @@
           confirmNativeDelete: true
         });
         if (state.disposed) return;
+        if (res?.ok !== false && !state.pluginInstances.has(pluginId)) {
+          state.pluginMeta.delete(pluginId);
+        }
         state.rendererErrors.delete(pluginId);
         state.repairPathDrafts.delete(pluginId);
         applyManagePayload(res);
@@ -9616,7 +9675,9 @@
     function matchesMarketplaceEntryQuery(entry, queryLower) {
       if (!queryLower) return true;
       const tagsText = Array.isArray(entry?.tags) ? entry.tags.join(' ') : '';
-      const hay = `${entry?.id || ''} ${entry?.shortName || ''} ${entry?.displayName || ''} ${entry?.description || ''} ${entry?.category || ''} ${tagsText}`.toLowerCase();
+      const permsText = Array.isArray(entry?.permissions) ? entry.permissions.join(' ') : '';
+      const catLabel = getCategoryLabel(entry?.category);
+      const hay = `${entry?.id || ''} ${entry?.shortName || ''} ${entry?.displayName || ''} ${entry?.description || ''} ${entry?.category || ''} ${catLabel} ${tagsText} ${permsText}`.toLowerCase();
       return hay.includes(queryLower);
     }
 
@@ -9633,6 +9694,13 @@
       permTitle.className = 'ag-sv-row-title';
       permTitle.textContent = `需要授权 (${pInfo.trustLevel})：${pInfo.spec}`;
       permBox.appendChild(permTitle);
+
+      if (Array.isArray(pInfo.warnings) && pInfo.warnings.length > 0) {
+        const warnDesc = doc.createElement('div');
+        warnDesc.className = 'ag-sv-row-desc';
+        warnDesc.textContent = pInfo.warnings.join('；');
+        permBox.appendChild(warnDesc);
+      }
 
       const permTags = doc.createElement('div');
       permTags.className = 'ag-channels-row';
@@ -9771,6 +9839,98 @@
       body.appendChild(section);
     }
 
+    function renderNativeUninstallConfirmBox(containerEl, opts = {}) {
+      const pending = state.managePendingNativeUninstall;
+      if (!pending) return;
+      if (opts.pluginId && pending.pluginId !== opts.pluginId) return;
+      const nInfo = pending.nativeInfo || opts.fallbackNativeInfo || {};
+      const confirmBox = doc.createElement('div');
+      confirmBox.id = 'agy-native-uninstall-confirm-box';
+      confirmBox.className = 'ag-native-uninstall-box';
+
+      const cTitle = doc.createElement('div');
+      cTitle.className = 'ag-sv-row-title';
+      cTitle.textContent = `确认卸载「${pending.displayName}」并删除原生扩展？`;
+      confirmBox.appendChild(cTitle);
+
+      const cDesc = doc.createElement('div');
+      cDesc.className = 'ag-sv-row-desc';
+      cDesc.textContent = nInfo.targetDir
+        ? `此操作将卸载插件并同步删除已注入的原生扩展目录与备份：${nInfo.targetDir}`
+        : '此操作将卸载插件并同步删除已注入的原生扩展产物。';
+      confirmBox.appendChild(cDesc);
+
+      const assetTags = doc.createElement('div');
+      assetTags.className = 'ag-channels-row';
+      const decl = nInfo.declared || {};
+      const synced = nInfo.syncedAssets || {};
+      const tagLabels = [];
+      if ((decl.rules?.length || 0) > 0 || (synced.rules?.length || 0) > 0) {
+        tagLabels.push(`Rules: ${(synced.rules?.length ? synced.rules : decl.rules).join(', ')}`);
+      }
+      if ((decl.skills?.length || 0) > 0 || (synced.skills?.length || 0) > 0) {
+        tagLabels.push(`Skills: ${(synced.skills?.length ? synced.skills : decl.skills).join(', ')}`);
+      }
+      if ((decl.mcp?.length || 0) > 0 || synced.mcp) {
+        tagLabels.push(`MCP Server: ${(decl.mcp?.length ? decl.mcp : ['mcp.json']).join(', ')}`);
+      }
+      if ((decl.hooks?.length || 0) > 0 || synced.hooks) {
+        tagLabels.push(`Hooks: ${(decl.hooks?.length ? decl.hooks : ['hooks.json']).join(', ')}`);
+      }
+      for (const lbl of tagLabels) {
+        const chip = doc.createElement('span');
+        chip.className = 'ag-chip';
+        chip.setAttribute('data-tone', 'danger');
+        chip.textContent = lbl;
+        assetTags.appendChild(chip);
+      }
+      if (tagLabels.length > 0) {
+        confirmBox.appendChild(assetTags);
+      }
+
+      const cActions = doc.createElement('div');
+      cActions.className = 'ag-panel-actions';
+      const confirmDelBtn = doc.createElement('button');
+      confirmDelBtn.type = 'button';
+      confirmDelBtn.id = 'agy-native-uninstall-confirm-btn';
+      confirmDelBtn.className = 'ag-btn ag-btn-danger';
+      confirmDelBtn.textContent = '确认删除并卸载';
+      confirmDelBtn.disabled = Boolean(state.manageBusyId);
+      confirmDelBtn.addEventListener('click', () => {
+        state.managePendingNativeUninstall = null;
+        void runManageAction(pending.pluginId, `正在卸载 ${pending.pluginId} 并清理原生扩展...`, async () => {
+          const res = await hostBridgePost('/host/plugins/uninstall', {
+            pluginId: pending.pluginId,
+            confirmNativeDelete: true
+          });
+          if (res?.ok !== false && !res?.needsNativeUninstallConfirm && !state.pluginInstances.has(pending.pluginId)) {
+            state.pluginMeta.delete(pending.pluginId);
+          }
+          applyManagePayload(res);
+          if (typeof opts.onAfterUninstall === 'function') {
+            opts.onAfterUninstall(pending.pluginId, res);
+          }
+          applyUninstallSuccessToast(pending.pluginId, res);
+        });
+      });
+
+      const cancelDelBtn = doc.createElement('button');
+      cancelDelBtn.type = 'button';
+      cancelDelBtn.id = 'agy-native-uninstall-cancel-btn';
+      cancelDelBtn.className = 'ag-btn';
+      cancelDelBtn.textContent = '取消';
+      cancelDelBtn.addEventListener('click', () => {
+        state.managePendingNativeUninstall = null;
+        state.manageToast = null;
+        renderSettingsBody();
+      });
+
+      cActions.appendChild(confirmDelBtn);
+      cActions.appendChild(cancelDelBtn);
+      confirmBox.appendChild(cActions);
+      containerEl.appendChild(confirmBox);
+    }
+
     function getMarketplaceEntries(installedItems, filterSourceId = 'all') {
       const installedById = new Map();
       for (const p of installedItems || []) {
@@ -9779,20 +9939,96 @@
         }
       }
 
+      const catalogMetaById = new Map();
+      for (const src of state.marketplaceSources || []) {
+        if (src?.enabled === false) continue;
+        const list = state.marketplaceEntriesBySource.get(src.id) || [];
+        for (const item of list) {
+          if (item?.id && !catalogMetaById.has(item.id)) {
+            catalogMetaById.set(item.id, item);
+          }
+        }
+      }
+
+      const enrichEntry = (base, inst, catMatch) => {
+        const isInstalled = Boolean(base.installed);
+        const installedVersion = isInstalled
+          ? (inst?.version || base.installedVersion || base.version || '1.0.0')
+          : null;
+        const catalogVersion = catMatch?.version || base.catalogVersion || (!isInstalled ? base.version : null) || null;
+        const updateInfo = isInstalled && inst ? getPluginUpdateInfo(inst) : null;
+        const pinned = Boolean(
+          inst?.pinned ||
+          base.pinned ||
+          updateInfo?.pinned ||
+          updateInfo?.blockReason === 'PLUGIN_PINNED'
+        );
+        const semverUpdate = Boolean(
+          isInstalled &&
+          installedVersion &&
+          catalogVersion &&
+          compareSemverLite(catalogVersion, installedVersion) > 0
+        );
+        const infoUpdate = Boolean(
+          isInstalled &&
+          updateInfo &&
+          isPluginBulkUpdatable(inst || base, updateInfo)
+        );
+        const hasAvailableUpdate = !pinned && (infoUpdate || semverUpdate);
+        const latestVersion = hasAvailableUpdate
+          ? (updateInfo?.latestVersion || updateInfo?.majorUpdateAvailable || catalogVersion || null)
+          : null;
+        const permissions = (Array.isArray(base.permissions) && base.permissions.length > 0)
+          ? base.permissions
+          : ((Array.isArray(catMatch?.permissions) && catMatch.permissions.length > 0)
+              ? catMatch.permissions
+              : (Array.isArray(inst?.permissions) ? inst.permissions : []));
+        const tags = (Array.isArray(base.tags) && base.tags.length > 0)
+          ? base.tags
+          : ((Array.isArray(catMatch?.tags) && catMatch.tags.length > 0)
+              ? catMatch.tags
+              : (Array.isArray(inst?.tags) ? inst.tags : []));
+
+        return {
+          ...base,
+          category: base.category || catMatch?.category || inst?.category || '',
+          icon: base.icon || catMatch?.icon || inst?.icon || '',
+          tags,
+          permissions,
+          installedVersion,
+          catalogVersion,
+          version: installedVersion || base.version || '1.0.0',
+          enabled: isInstalled ? (inst ? inst.enabled !== false : (typeof base.enabled === 'boolean' ? base.enabled : true)) : true,
+          hasNative: Boolean(inst?.hasNative || base.hasNative || catMatch?.hasNative),
+          nativeInfo: inst?.nativeInfo || null,
+          updateInfo,
+          pinned,
+          hasAvailableUpdate,
+          latestVersion,
+          installSpec: base.installSpec || catMatch?.installSpec || catMatch?.recommendedSpec || '',
+          recommendedSpec: base.recommendedSpec || catMatch?.recommendedSpec || catMatch?.installSpec || ''
+        };
+      };
+
       if (filterSourceId && filterSourceId !== 'all' && state.marketplaceEntriesBySource.has(filterSourceId)) {
         const srcMeta = state.marketplaceSources.find((s) => s.id === filterSourceId);
         const list = state.marketplaceEntriesBySource.get(filterSourceId) || [];
         return list.filter((cat) => Boolean(cat?.id)).map((cat) => {
-          const inst = installedById.get(cat.id);
+          const inst = installedById.get(cat.id) || null;
           const isInstalled = Boolean(cat.installed !== undefined ? cat.installed : inst);
           const installedFromSourceId = cat.installedFromSourceId || inst?.marketplaceSourceId || null;
-          return {
+          return enrichEntry({
             id: cat.id,
             shortName: cat.shortName || '',
             displayName: pickLocaleText(cat.displayName, cat.id),
             description: pickLocaleText(cat.description, cat.installSpec || cat.recommendedSpec || cat.id),
             version: cat.version || '1.0.0',
+            catalogVersion: cat.version || null,
+            installedVersion: cat.installedVersion || inst?.version || null,
+            enabled: typeof cat.enabled === 'boolean' ? cat.enabled : (inst ? inst.enabled !== false : null),
+            hasNative: Boolean(cat.hasNative || inst?.hasNative),
             category: cat.category || '',
+            icon: cat.icon || '',
             tags: Array.isArray(cat.tags) ? cat.tags : [],
             permissions: Array.isArray(cat.permissions) ? cat.permissions : [],
             trustLevel: cat.trustLevel || (cat.id.startsWith('agy-daddy.') ? 'T0' : 'T2'),
@@ -9812,7 +10048,7 @@
             installedFromSourceName: cat.installedFromSourceName || null,
             marketStats: state.marketStats.get(cat.id) || (isPlainObject(cat.marketStats) ? cat.marketStats : null),
             installed: isInstalled
-          };
+          }, inst, cat);
         });
       }
 
@@ -9821,13 +10057,15 @@
       for (const cat of state.manageCatalog || []) {
         if (!cat?.id || seen.has(cat.id)) continue;
         seen.add(cat.id);
-        entries.push({
+        entries.push(enrichEntry({
           id: cat.id,
           shortName: cat.shortName || '',
           displayName: pickLocaleText(cat.displayName, cat.id),
           description: pickLocaleText(cat.description, cat.installSpec || cat.recommendedSpec || cat.id),
           version: cat.version || '1.0.0',
+          catalogVersion: cat.version || null,
           category: cat.category || '',
+          icon: cat.icon || '',
           tags: Array.isArray(cat.tags) ? cat.tags : [],
           permissions: Array.isArray(cat.permissions) ? cat.permissions : [],
           trustLevel: cat.trustLevel || (cat.id.startsWith('agy-daddy.') ? 'T0' : 'T1'),
@@ -9847,46 +10085,51 @@
           installedFromSourceName: cat.installedFromSourceName || null,
           marketStats: state.marketStats.get(cat.id) || (isPlainObject(cat.marketStats) ? cat.marketStats : null),
           installed: false
-        });
+        }, null, catalogMetaById.get(cat.id) || cat));
       }
       for (const p of installedItems || []) {
         if (!p?.id || seen.has(p.id)) continue;
         seen.add(p.id);
+        const catMatch = catalogMetaById.get(p.id) || null;
         const inferredType = p.marketplaceSourceType
+          || catMatch?.sourceType
           || (p.id.startsWith('agy-daddy.') || p.sourceKind === 'bundled' ? 'official' : '');
-        entries.push({
+        entries.push(enrichEntry({
           id: p.id,
-          shortName: p.shortName || '',
-          displayName: p.displayName || p.id,
-          description: p.description || p.id,
+          shortName: p.shortName || catMatch?.shortName || '',
+          displayName: p.displayName || catMatch?.displayName || p.id,
+          description: p.description || catMatch?.description || p.id,
           version: p.version || '1.0.0',
-          category: p.category || '',
+          catalogVersion: catMatch?.version || null,
+          category: p.category || catMatch?.category || '',
+          icon: p.icon || catMatch?.icon || '',
           tags: Array.isArray(p.tags) ? p.tags : [],
           permissions: Array.isArray(p.permissions) ? p.permissions : [],
-          trustLevel: p.trustLevel || (p.id.startsWith('agy-daddy.') ? 'T0' : 'T1'),
-          recommendedSpec: '',
-          installSpec: '',
-          repo: p.repo || '',
-          npmPackage: p.npmPackage || '',
+          trustLevel: p.trustLevel || catMatch?.trustLevel || (p.id.startsWith('agy-daddy.') ? 'T0' : 'T1'),
+          recommendedSpec: catMatch?.recommendedSpec || catMatch?.installSpec || '',
+          installSpec: catMatch?.installSpec || catMatch?.recommendedSpec || '',
+          repo: p.repo || catMatch?.repo || '',
+          npmPackage: p.npmPackage || catMatch?.npmPackage || '',
           sourceKind: p.sourceKind || '',
           sourceSpec: p.sourceSpec || '',
-          sourceId: p.marketplaceSourceId || (inferredType === 'official' ? 'official' : ''),
-          sourceName: p.marketplaceSourceName || '',
+          sourceId: p.marketplaceSourceId || catMatch?.sourceId || (inferredType === 'official' ? 'official' : ''),
+          sourceName: p.marketplaceSourceName || catMatch?.sourceName || '',
           sourceType: inferredType,
-          privateSource: Boolean(p.privateSource),
+          privateSource: Boolean(p.privateSource || catMatch?.privateSource),
           shadowedCount: 0,
           shadowedSources: [],
           installedFromSourceId: p.marketplaceSourceId || null,
           installedFromSourceName: null,
           marketStats: state.marketStats.get(p.id) || (isPlainObject(p.marketStats) ? p.marketStats : null),
           installed: true
-        });
+        }, p, catMatch));
       }
       return entries;
     }
 
-    function renderMarketplaceCard(entry, hasBridge, triggerInstall) {
+    function renderMarketplaceCard(entry, hasBridge, triggerInstall, cardOpts = {}) {
       const msui = getMarketplaceSourcesUi();
+      const compact = Boolean(cardOpts.compact);
       const card = doc.createElement('div');
       card.className = 'ag-market-card';
       card.setAttribute(entry.installed ? 'data-market-installed-id' : 'data-catalog-id', entry.id);
@@ -9903,6 +10146,14 @@
 
       const badgeWrap = doc.createElement('div');
       badgeWrap.className = 'ag-plugin-actions';
+      if (entry.category) {
+        const catChip = doc.createElement('span');
+        catChip.className = 'ag-chip ag-market-category-chip';
+        catChip.setAttribute('data-category', entry.category);
+        catChip.setAttribute('data-tone', 'muted');
+        catChip.textContent = getCategoryLabel(entry.category);
+        badgeWrap.appendChild(catChip);
+      }
       if (entry.sourceType || entry.sourceName) {
         const srcChip = doc.createElement('span');
         srcChip.className = 'ag-chip ag-market-source-chip';
@@ -9919,7 +10170,7 @@
       const badge = doc.createElement('span');
       badge.className = 'agy-trust-badge';
       badge.setAttribute('data-trust', entry.trustLevel || 'T0');
-      badge.textContent = entry.trustLevel === 'T1' ? 'T1 社区' : (entry.trustLevel === 'T0' ? 'T0 官方' : 'T2');
+      badge.textContent = entry.trustLevel === 'T1' ? 'T1 社区' : (entry.trustLevel === 'T0' ? 'T0 官方' : 'T2 未审核');
       badgeWrap.appendChild(badge);
       titleRow.appendChild(badgeWrap);
       head.appendChild(titleRow);
@@ -9928,6 +10179,36 @@
       desc.className = 'ag-market-card-desc';
       desc.textContent = entry.description || entry.id;
       head.appendChild(desc);
+
+      const perms = Array.isArray(entry.permissions) ? entry.permissions : [];
+      const permsRow = doc.createElement('div');
+      permsRow.className = 'ag-market-card-perms';
+      permsRow.setAttribute('data-market-perms', entry.id);
+      if (perms.length === 0) {
+        const noPerm = doc.createElement('span');
+        noPerm.className = 'ag-chip ag-market-perm-chip';
+        noPerm.setAttribute('data-tone', 'muted');
+        noPerm.textContent = '无额外权限';
+        permsRow.appendChild(noPerm);
+      } else {
+        const visiblePerms = perms.slice(0, 4);
+        for (const perm of visiblePerms) {
+          const pChip = doc.createElement('span');
+          pChip.className = 'ag-chip ag-market-perm-chip';
+          pChip.setAttribute('data-tone', 'muted');
+          pChip.textContent = perm;
+          permsRow.appendChild(pChip);
+        }
+        if (perms.length > 4) {
+          const moreChip = doc.createElement('span');
+          moreChip.className = 'ag-chip ag-market-perm-chip';
+          moreChip.setAttribute('data-tone', 'muted');
+          moreChip.setAttribute('title', perms.join(', '));
+          moreChip.textContent = `+${perms.length - 4}`;
+          permsRow.appendChild(moreChip);
+        }
+      }
+      head.appendChild(permsRow);
 
       if (state.marketplaceFilterSourceId === 'all' && Number(entry.shadowedCount) > 0) {
         const conflictHint = doc.createElement('div');
@@ -10017,10 +10298,22 @@
 
       const foot = doc.createElement('div');
       foot.className = 'ag-market-card-foot';
+
+      const verWrap = doc.createElement('div');
+      verWrap.className = 'ag-market-card-ver-wrap';
       const idSpan = doc.createElement('span');
       idSpan.className = 'ag-market-card-id';
-      idSpan.textContent = `v${entry.version || '1.0.0'}`;
-      foot.appendChild(idSpan);
+      idSpan.textContent = `v${entry.installedVersion || entry.version || '1.0.0'}`;
+      verWrap.appendChild(idSpan);
+      if (entry.installed && entry.hasAvailableUpdate && entry.latestVersion) {
+        const updBadge = doc.createElement('span');
+        updBadge.className = 'ag-chip ag-market-update-badge';
+        updBadge.setAttribute('data-tone', 'warn');
+        updBadge.setAttribute('data-market-update-badge', entry.id);
+        updBadge.textContent = `可更新 v${entry.latestVersion}`;
+        verWrap.appendChild(updBadge);
+      }
+      foot.appendChild(verWrap);
 
       const isCrossSourceCandidate = Boolean(
         entry.installed &&
@@ -10029,12 +10322,115 @@
         entry.installedFromSourceId !== entry.sourceId
       );
 
+      const actionsWrap = doc.createElement('div');
+      actionsWrap.className = 'ag-market-card-actions';
+
       if (entry.installed && !isCrossSourceCandidate) {
+        if (entry.hasAvailableUpdate && !entry.pinned && hasBridge) {
+          const isUpgrading = state.manageBusyId === entry.id;
+          const upgBtn = doc.createElement('button');
+          upgBtn.type = 'button';
+          upgBtn.className = 'ag-btn ag-btn-primary';
+          upgBtn.setAttribute('data-market-upgrade', entry.id);
+          upgBtn.disabled = Boolean(state.manageBusyId) || !hasBridge;
+          if (isUpgrading) {
+            const sp = doc.createElement('span');
+            sp.className = 'ag-spinner';
+            upgBtn.appendChild(sp);
+          } else {
+            upgBtn.appendChild(createIconEl('download'));
+          }
+          const upgLbl = doc.createElement('span');
+          upgLbl.textContent = isUpgrading ? '更新中...' : '升级';
+          upgBtn.appendChild(upgLbl);
+          upgBtn.addEventListener('click', () => {
+            if (entry.updateInfo && isPluginBulkUpdatable(entry, entry.updateInfo)) {
+              applyUpdatesFromUi([entry.id]);
+            } else {
+              triggerInstall(entry.installSpec || entry.recommendedSpec || entry.shortName || entry.id, {
+                busyId: entry.id,
+                trustLevel: entry.trustLevel,
+                copy: state.manageCopyMode,
+                ...(entry.sourceId ? { sourceId: entry.sourceId } : {})
+              });
+            }
+          });
+          actionsWrap.appendChild(upgBtn);
+        }
+
+        if (hasBridge && !compact) {
+          const toggleLbl = doc.createElement('label');
+          toggleLbl.className = 'ag-toggle-label';
+          toggleLbl.setAttribute('title', entry.enabled !== false ? '点击停用插件' : '点击启用插件');
+          const toggleInput = doc.createElement('input');
+          toggleInput.type = 'checkbox';
+          toggleInput.setAttribute('data-market-toggle', entry.id);
+          toggleInput.setAttribute('aria-label', `${entry.enabled !== false ? '停用' : '启用'} ${entry.displayName || entry.id}`);
+          toggleInput.checked = entry.enabled !== false;
+          toggleInput.disabled = Boolean(state.manageBusyId);
+          toggleInput.addEventListener('change', () => {
+            togglePluginFromUi(entry.id, Boolean(toggleInput.checked));
+          });
+          toggleLbl.appendChild(toggleInput);
+          actionsWrap.appendChild(toggleLbl);
+
+          const confirmingUninstall = state.manageConfirmUninstallId === entry.id;
+          const unBtn = doc.createElement('button');
+          unBtn.type = 'button';
+          unBtn.className = 'ag-btn ag-btn-danger';
+          unBtn.setAttribute('data-market-uninstall', entry.id);
+          unBtn.disabled = Boolean(state.manageBusyId);
+          unBtn.textContent = confirmingUninstall ? '确认卸载?' : '卸载';
+          unBtn.addEventListener('click', () => {
+            if (entry.hasNative) {
+              state.manageConfirmUninstallId = null;
+              state.managePendingNativeUninstall = {
+                pluginId: entry.id,
+                displayName: entry.displayName || entry.id,
+                nativeInfo: entry.nativeInfo || null
+              };
+              state.manageToast = {
+                tone: 'warn',
+                spinning: false,
+                text: `插件 ${entry.displayName || entry.id} 包含原生扩展，请确认下方删除提示后再卸载`
+              };
+              renderSettingsBody();
+              return;
+            }
+            if (!confirmingUninstall) {
+              state.manageConfirmUninstallId = entry.id;
+              state.manageToast = { tone: 'warn', spinning: false, text: `再次点击「确认卸载?」将移除 ${entry.id}` };
+              renderSettingsBody();
+              return;
+            }
+            state.manageConfirmUninstallId = null;
+            state.managePendingNativeUninstall = null;
+            void runManageAction(entry.id, `正在卸载 ${entry.id}...`, async () => {
+              const res = await hostBridgePost('/host/plugins/uninstall', { pluginId: entry.id });
+              if (res?.needsNativeUninstallConfirm) {
+                state.managePendingNativeUninstall = {
+                  pluginId: entry.id,
+                  displayName: entry.displayName || entry.id,
+                  nativeInfo: res.nativeInfo || entry.nativeInfo || null
+                };
+                state.manageToast = { tone: 'warn', spinning: false, text: res.error || '请确认删除原生扩展' };
+                return;
+              }
+              if (res?.ok !== false && !state.pluginInstances.has(entry.id)) {
+                state.pluginMeta.delete(entry.id);
+              }
+              applyManagePayload(res);
+              applyUninstallSuccessToast(entry.id, res);
+            });
+          });
+          actionsWrap.appendChild(unBtn);
+        }
+
         const openBtn = doc.createElement('button');
         openBtn.type = 'button';
         openBtn.className = 'ag-btn';
         openBtn.setAttribute('data-market-open', entry.id);
-        openBtn.textContent = '已安装';
+        openBtn.textContent = compact ? '已安装' : '详情';
         openBtn.addEventListener('click', () => {
           state.marketplaceOpen = false;
           state.marketplaceSourcesOpen = false;
@@ -10044,7 +10440,7 @@
           state.managePendingNativeUninstall = null;
           renderSettingsBody();
         });
-        foot.appendChild(openBtn);
+        actionsWrap.appendChild(openBtn);
       } else {
         const addBtn = doc.createElement('button');
         addBtn.type = 'button';
@@ -10071,8 +10467,9 @@
             ...(entry.sourceId ? { sourceId: entry.sourceId } : {})
           });
         });
-        foot.appendChild(addBtn);
+        actionsWrap.appendChild(addBtn);
       }
+      foot.appendChild(actionsWrap);
       card.appendChild(foot);
       return card;
     }
@@ -10208,10 +10605,34 @@
       const triggerInstall = createInstallTrigger();
       const allItems = getCombinedPlugins();
       const marketEntries = getMarketplaceEntries(allItems, state.marketplaceFilterSourceId);
-      const filtered = queryLower
-        ? marketEntries.filter((e) => matchesMarketplaceEntryQuery(e, queryLower))
-        : marketEntries;
+
+      // 动态构建当前可用分类列表
+      const catSet = new Set();
+      for (const e of marketEntries) {
+        if (e.category) catSet.add(e.category);
+      }
+      const categories = Array.from(catSet).sort((a, b) => {
+        const ia = DISCOVER_CATEGORY_ORDER.indexOf(a);
+        const ib = DISCOVER_CATEGORY_ORDER.indexOf(b);
+        if (ia !== -1 && ib !== -1) return ia - ib;
+        if (ia !== -1) return -1;
+        if (ib !== -1) return 1;
+        return a.localeCompare(b);
+      });
+      if (state.marketplaceFilterCategory !== 'all' && !catSet.has(state.marketplaceFilterCategory)) {
+        state.marketplaceFilterCategory = 'all';
+      }
+
+      const activeCategory = state.marketplaceFilterCategory || 'all';
+      const activeTrust = state.marketplaceFilterTrust || 'all';
+      const filtered = marketEntries.filter((e) => {
+        if (activeCategory !== 'all' && e.category !== activeCategory) return false;
+        if (activeTrust !== 'all' && (e.trustLevel || 'T2') !== activeTrust) return false;
+        if (queryLower && !matchesMarketplaceEntryQuery(e, queryLower)) return false;
+        return true;
+      });
       const uninstalledCount = marketEntries.filter((e) => !e.installed).length;
+      const updatableCount = marketEntries.filter((e) => e.installed && e.hasAvailableUpdate).length;
       const allSourcesDisabled = state.marketplaceSources.length > 0
         && state.marketplaceSources.every((s) => s.enabled === false);
 
@@ -10227,6 +10648,8 @@
       backBtn.appendChild(backLbl);
       backBtn.addEventListener('click', () => {
         state.marketplaceOpen = false;
+        state.manageConfirmUninstallId = null;
+        state.managePendingNativeUninstall = null;
         renderSettingsBody();
       });
       crumb.appendChild(backBtn);
@@ -10246,10 +10669,10 @@
       identity.className = 'ag-sv-detail-identity';
       const titleEl = doc.createElement('h1');
       titleEl.className = 'ag-sv-detail-title';
-      titleEl.textContent = '插件市场';
+      titleEl.textContent = '插件市场 · Discover';
       const descEl = doc.createElement('div');
       descEl.className = 'ag-plugin-meta';
-      descEl.textContent = `共 ${marketEntries.length} 个插件 · ${uninstalledCount} 个待安装`;
+      descEl.textContent = `共 ${marketEntries.length} 个插件 · ${uninstalledCount} 个待安装${updatableCount > 0 ? ` · ${updatableCount} 个可更新` : ''}`;
       identity.appendChild(titleEl);
       identity.appendChild(descEl);
       headRow.appendChild(identity);
@@ -10272,6 +10695,27 @@
       marketActions.appendChild(sourcesBtn);
 
       if (hasBridge) {
+        const isCheckingUpdates = state.manageBusyId === '__check_plugins__' && state.manageBusyAction === 'check';
+        const chkUpdatesBtn = doc.createElement('button');
+        chkUpdatesBtn.type = 'button';
+        chkUpdatesBtn.id = 'agy-marketplace-check-updates-btn';
+        chkUpdatesBtn.className = 'ag-btn';
+        chkUpdatesBtn.disabled = Boolean(state.manageLoading || state.manageBusyId || state.marketplaceSyncingAll);
+        if (isCheckingUpdates) {
+          const sp = doc.createElement('span');
+          sp.className = 'ag-spinner';
+          chkUpdatesBtn.appendChild(sp);
+        } else {
+          chkUpdatesBtn.appendChild(createIconEl('refresh'));
+        }
+        const chkLbl = doc.createElement('span');
+        chkLbl.textContent = isCheckingUpdates ? '检查中...' : '检查更新';
+        chkUpdatesBtn.appendChild(chkLbl);
+        chkUpdatesBtn.addEventListener('click', () => {
+          checkUpdatesFromUi('plugins', '__check_plugins__');
+        });
+        marketActions.appendChild(chkUpdatesBtn);
+
         const refreshBtn = doc.createElement('button');
         refreshBtn.type = 'button';
         refreshBtn.id = 'agy-marketplace-refresh-btn';
@@ -10331,6 +10775,69 @@
         body.appendChild(filterBar);
       }
 
+      // 分类筛选栏（仅在存在分类元数据时显示）
+      if (categories.length > 0) {
+        const catBar = doc.createElement('div');
+        catBar.id = 'agy-marketplace-category-filter-bar';
+        catBar.className = 'ag-discover-filter-bar';
+        const catLbl = doc.createElement('span');
+        catLbl.className = 'ag-discover-filter-label';
+        catLbl.textContent = '分类';
+        catBar.appendChild(catLbl);
+
+        const catSeg = doc.createElement('div');
+        catSeg.className = 'ag-segmented';
+        for (const catId of ['all', ...categories]) {
+          const cBtn = doc.createElement('button');
+          cBtn.type = 'button';
+          const active = activeCategory === catId;
+          cBtn.className = active ? 'switch-pill-btn active' : 'switch-pill-btn';
+          cBtn.setAttribute('data-category-filter', catId);
+          cBtn.setAttribute('data-active', active ? 'true' : 'false');
+          cBtn.textContent = getCategoryLabel(catId);
+          cBtn.addEventListener('click', () => {
+            state.marketplaceFilterCategory = catId;
+            renderSettingsBody();
+          });
+          catSeg.appendChild(cBtn);
+        }
+        catBar.appendChild(catSeg);
+        body.appendChild(catBar);
+      }
+
+      // 信任等级筛选栏
+      const trustBar = doc.createElement('div');
+      trustBar.id = 'agy-marketplace-trust-filter-bar';
+      trustBar.className = 'ag-discover-filter-bar';
+      const trustLbl = doc.createElement('span');
+      trustLbl.className = 'ag-discover-filter-label';
+      trustLbl.textContent = '信任等级';
+      trustBar.appendChild(trustLbl);
+
+      const trustSeg = doc.createElement('div');
+      trustSeg.className = 'ag-segmented';
+      for (const tp of [
+        { id: 'all', label: '全部等级' },
+        { id: 'T0', label: 'T0 官方' },
+        { id: 'T1', label: 'T1 社区' },
+        { id: 'T2', label: 'T2 未审核' }
+      ]) {
+        const tBtn = doc.createElement('button');
+        tBtn.type = 'button';
+        const active = activeTrust === tp.id;
+        tBtn.className = active ? 'switch-pill-btn active' : 'switch-pill-btn';
+        tBtn.setAttribute('data-trust-filter', tp.id);
+        tBtn.setAttribute('data-active', active ? 'true' : 'false');
+        tBtn.textContent = tp.label;
+        tBtn.addEventListener('click', () => {
+          state.marketplaceFilterTrust = tp.id;
+          renderSettingsBody();
+        });
+        trustSeg.appendChild(tBtn);
+      }
+      trustBar.appendChild(trustSeg);
+      body.appendChild(trustBar);
+
       // 部分来源同步失败降级提示（统一浮动 toast 展示）
       if (Array.isArray(state.marketplacePartialErrors) && state.marketplacePartialErrors.length > 0) {
         const summaryText = state.marketplacePartialErrors
@@ -10358,13 +10865,16 @@
 
       renderCrossSourceConfirmBox(body, triggerInstall);
       renderPermissionConfirmBox(body, triggerInstall);
+      renderUpdateConfirmBox(body);
+      renderNativeUninstallConfirmBox(body);
 
+      const hasActiveFilters = activeCategory !== 'all' || activeTrust !== 'all' || Boolean(queryLower);
       if (filtered.length === 0) {
         const emptyCard = doc.createElement('div');
         emptyCard.className = 'settings-card-box';
         const empty = doc.createElement('div');
         empty.className = 'ag-sv-empty';
-        if (allSourcesDisabled && !queryLower) {
+        if (allSourcesDisabled && !hasActiveFilters) {
           empty.textContent = '当前未启用任何插件来源';
           emptyCard.appendChild(empty);
           const actWrap = doc.createElement('div');
@@ -10377,8 +10887,28 @@
           manageBtn.addEventListener('click', () => { void openMarketplaceSourcesView('marketplace'); });
           actWrap.appendChild(manageBtn);
           emptyCard.appendChild(actWrap);
+        } else if (hasActiveFilters) {
+          empty.textContent = queryLower
+            ? `未找到匹配「${state.settingsSearchQuery}」且符合当前筛选条件的市场插件`
+            : '当前分类或信任等级筛选下暂无市场插件';
+          emptyCard.appendChild(empty);
+          const actWrap = doc.createElement('div');
+          actWrap.className = 'ag-source-empty-actions';
+          const resetBtn = doc.createElement('button');
+          resetBtn.type = 'button';
+          resetBtn.id = 'agy-marketplace-reset-filters-btn';
+          resetBtn.className = 'ag-btn ag-btn-primary';
+          resetBtn.textContent = '重置筛选';
+          resetBtn.addEventListener('click', () => {
+            state.marketplaceFilterCategory = 'all';
+            state.marketplaceFilterTrust = 'all';
+            state.settingsSearchQuery = '';
+            renderSettingsBody();
+          });
+          actWrap.appendChild(resetBtn);
+          emptyCard.appendChild(actWrap);
         } else {
-          empty.textContent = queryLower ? `未找到匹配「${state.settingsSearchQuery}」的市场插件` : '暂无可展示的市场插件';
+          empty.textContent = '暂无可展示的市场插件';
           emptyCard.appendChild(empty);
         }
         body.appendChild(emptyCard);
@@ -10389,7 +10919,7 @@
       grid.id = 'agy-marketplace-full-grid';
       grid.className = 'ag-market-grid';
       for (const entry of filtered) {
-        grid.appendChild(renderMarketplaceCard(entry, hasBridge, triggerInstall));
+        grid.appendChild(renderMarketplaceCard(entry, hasBridge, triggerInstall, { compact: false }));
       }
       body.appendChild(grid);
     }
@@ -11304,7 +11834,7 @@
           const grid = doc.createElement('div');
           grid.className = 'ag-market-grid';
           for (const entry of filteredMarket.slice(0, 3)) {
-            grid.appendChild(renderMarketplaceCard(entry, hasBridge, triggerInstall));
+            grid.appendChild(renderMarketplaceCard(entry, hasBridge, triggerInstall, { compact: true }));
           }
           marketSection.appendChild(grid);
         }
@@ -11922,6 +12452,9 @@
                 state.manageToast = { tone: 'warn', spinning: false, text: res.error || '请确认删除原生扩展' };
                 return;
               }
+              if (res?.ok !== false && !state.pluginInstances.has(p.id)) {
+                state.pluginMeta.delete(p.id);
+              }
               applyManagePayload(res);
               state.selectedPluginId = null;
               applyUninstallSuccessToast(p.id, res);
@@ -11936,90 +12469,13 @@
       heroWrap.appendChild(headRow);
       body.appendChild(heroWrap);
 
-      if (state.managePendingNativeUninstall?.pluginId === p.id) {
-        const pending = state.managePendingNativeUninstall;
-        const nInfo = pending.nativeInfo || p.nativeInfo || {};
-        const confirmBox = doc.createElement('div');
-        confirmBox.id = 'agy-native-uninstall-confirm-box';
-        confirmBox.className = 'ag-native-uninstall-box';
-
-        const cTitle = doc.createElement('div');
-        cTitle.className = 'ag-sv-row-title';
-        cTitle.textContent = `确认卸载「${pending.displayName}」并删除原生扩展？`;
-        confirmBox.appendChild(cTitle);
-
-        const cDesc = doc.createElement('div');
-        cDesc.className = 'ag-sv-row-desc';
-        cDesc.textContent = nInfo.targetDir
-          ? `此操作将卸载插件并同步删除已注入的原生扩展目录与备份：${nInfo.targetDir}`
-          : '此操作将卸载插件并同步删除已注入的原生扩展产物。';
-        confirmBox.appendChild(cDesc);
-
-        const assetTags = doc.createElement('div');
-        assetTags.className = 'ag-channels-row';
-        const decl = nInfo.declared || {};
-        const synced = nInfo.syncedAssets || {};
-        const tagLabels = [];
-        if ((decl.rules?.length || 0) > 0 || (synced.rules?.length || 0) > 0) {
-          tagLabels.push(`Rules: ${(synced.rules?.length ? synced.rules : decl.rules).join(', ')}`);
+      renderNativeUninstallConfirmBox(body, {
+        pluginId: p.id,
+        fallbackNativeInfo: p.nativeInfo || null,
+        onAfterUninstall: () => {
+          state.selectedPluginId = null;
         }
-        if ((decl.skills?.length || 0) > 0 || (synced.skills?.length || 0) > 0) {
-          tagLabels.push(`Skills: ${(synced.skills?.length ? synced.skills : decl.skills).join(', ')}`);
-        }
-        if ((decl.mcp?.length || 0) > 0 || synced.mcp) {
-          tagLabels.push(`MCP Server: ${(decl.mcp?.length ? decl.mcp : ['mcp.json']).join(', ')}`);
-        }
-        if ((decl.hooks?.length || 0) > 0 || synced.hooks) {
-          tagLabels.push(`Hooks: ${(decl.hooks?.length ? decl.hooks : ['hooks.json']).join(', ')}`);
-        }
-        for (const lbl of tagLabels) {
-          const chip = doc.createElement('span');
-          chip.className = 'ag-chip';
-          chip.setAttribute('data-tone', 'danger');
-          chip.textContent = lbl;
-          assetTags.appendChild(chip);
-        }
-        if (tagLabels.length > 0) {
-          confirmBox.appendChild(assetTags);
-        }
-
-        const cActions = doc.createElement('div');
-        cActions.className = 'ag-panel-actions';
-        const confirmDelBtn = doc.createElement('button');
-        confirmDelBtn.type = 'button';
-        confirmDelBtn.id = 'agy-native-uninstall-confirm-btn';
-        confirmDelBtn.className = 'ag-btn ag-btn-danger';
-        confirmDelBtn.textContent = '确认删除并卸载';
-        confirmDelBtn.disabled = Boolean(state.manageBusyId);
-        confirmDelBtn.addEventListener('click', () => {
-          state.managePendingNativeUninstall = null;
-          void runManageAction(p.id, `正在卸载 ${p.id} 并清理原生扩展...`, async () => {
-            const res = await hostBridgePost('/host/plugins/uninstall', {
-              pluginId: p.id,
-              confirmNativeDelete: true
-            });
-            applyManagePayload(res);
-            state.selectedPluginId = null;
-            applyUninstallSuccessToast(p.id, res);
-          });
-        });
-
-        const cancelDelBtn = doc.createElement('button');
-        cancelDelBtn.type = 'button';
-        cancelDelBtn.id = 'agy-native-uninstall-cancel-btn';
-        cancelDelBtn.className = 'ag-btn';
-        cancelDelBtn.textContent = '取消';
-        cancelDelBtn.addEventListener('click', () => {
-          state.managePendingNativeUninstall = null;
-          state.manageToast = null;
-          renderSettingsBody();
-        });
-
-        cActions.appendChild(confirmDelBtn);
-        cActions.appendChild(cancelDelBtn);
-        confirmBox.appendChild(cActions);
-        body.appendChild(confirmBox);
-      }
+      });
 
       // 2. 运行状态与权限分组卡片
       const statusSection = createSectionBlock('运行状态与权限');
@@ -17681,6 +18137,8 @@
         state.focusPluginDiagnostics = null;
         state.marketplaceOpen = false;
         state.marketplaceSourcesOpen = false;
+        state.marketplaceFilterCategory = 'all';
+        state.marketplaceFilterTrust = 'all';
         state.hostUpdateOpen = false;
         state.manageConfirmUninstallId = null;
         state.managePendingNativeUninstall = null;
@@ -17698,7 +18156,7 @@
         state.marketplaceOpen = false;
         state.marketplaceSourcesOpen = false;
         state.hostUpdateOpen = false;
-      } else if (rawTab === 'marketplace') {
+      } else if (rawTab === 'marketplace' || rawTab === 'discover') {
         state.marketplaceOpen = true;
         state.marketplaceSourcesOpen = false;
         state.hostUpdateOpen = false;

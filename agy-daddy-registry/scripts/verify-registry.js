@@ -86,6 +86,49 @@ function verifyAnchorsMatrix() {
 }
 
 const SHA512_FORMAT_RE = /^sha512-[A-Za-z0-9+/=]{86,88}$/;
+const CATEGORY_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/i;
+
+function validateOptionalMetadata(entry) {
+  const id = entry?.id || '(unknown)';
+  if (entry.category !== undefined) {
+    assert.ok(
+      typeof entry.category === 'string' && CATEGORY_RE.test(entry.category.trim()),
+      `Registry entry ${id} has invalid category`
+    );
+  }
+  if (entry.icon !== undefined) {
+    assert.ok(
+      typeof entry.icon === 'string' && entry.icon.trim().length > 0 && entry.icon.length <= 256,
+      `Registry entry ${id} has invalid icon`
+    );
+    const trimmedIcon = entry.icon.trim();
+    assert.equal(trimmedIcon.includes('..'), false, `Registry entry ${id} icon must not contain '..'`);
+    assert.equal(
+      /^(?:javascript:|data:text\/html)/i.test(trimmedIcon),
+      false,
+      `Registry entry ${id} icon uses unsafe URI scheme`
+    );
+  }
+  if (entry.tags !== undefined) {
+    assert.equal(Array.isArray(entry.tags), true, `Registry entry ${id} tags must be an array`);
+    assert.ok(entry.tags.length <= 16, `Registry entry ${id} tags exceed max length 16`);
+    for (const tag of entry.tags) {
+      assert.ok(
+        typeof tag === 'string' && tag.trim().length > 0 && tag.length <= 32,
+        `Registry entry ${id} has invalid tag`
+      );
+    }
+  }
+  if (entry.permissions !== undefined) {
+    assert.equal(Array.isArray(entry.permissions), true, `Registry entry ${id} permissions must be an array`);
+    for (const perm of entry.permissions) {
+      assert.ok(
+        typeof perm === 'string' && perm.trim().length > 0,
+        `Registry entry ${id} has invalid permission`
+      );
+    }
+  }
+}
 
 function findExternalSiblingDir(workspaceRoot, entry, checkParentSibling = true) {
   const candidates = [];
@@ -120,6 +163,7 @@ function verifyRegistryAndMatrix(options = {}) {
 
   const hashResults = [];
   for (const entry of reg.plugins) {
+    validateOptionalMetadata(entry);
     if (entry.external === true) {
       assert.ok(typeof entry.id === 'string' && entry.id.trim().length > 0, 'External registry entry missing id');
       assert.match(String(entry.repo || ''), /^https:\/\/\S+/, `External registry entry ${entry.id} must use an https:// repo URL`);
@@ -171,4 +215,4 @@ if (require.main === module) {
   console.log(JSON.stringify(res, null, 2));
 }
 
-module.exports = { verifyAnchorsMatrix, verifyRegistryAndMatrix };
+module.exports = { verifyAnchorsMatrix, verifyRegistryAndMatrix, validateOptionalMetadata };

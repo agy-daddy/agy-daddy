@@ -430,9 +430,9 @@ test('动态弹出窗口（设置弹窗/切页）MutationObserver 自动增量�
     await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0', inProcessRenderer: true });
 
     const domObs = observerInstances.find((o) =>
-      o.observed.some((rec) => rec.opts && rec.opts.characterData === true && rec.opts.attributes === true)
+      o.observed.some((rec) => rec.opts && rec.opts.childList === true && rec.opts.attributes === true && !rec.opts.characterData)
     );
-    assert.ok(domObs, 'Expected MutationObserver watching childList/characterData/attributes');
+    assert.ok(domObs, 'Expected MutationObserver watching childList/attributes without characterData');
     const takeCountBefore = domObs.takeRecordsCalls;
 
     // 模拟点击「设置」后 React 动态插入原生设置弹窗（无需重载或切换语言）

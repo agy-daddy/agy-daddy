@@ -675,6 +675,7 @@ async function mount(ctx, options = {}) {
   }
 
   const OVERLAY_DIALOG_SELECTORS = '[role="dialog"], [role="alertdialog"], dialog[open], #agy-customizations-page-overlay, #agy-customizations-enhanced-root';
+  const OBSERVED_DIALOG_SELECTORS = '[role="dialog"], [role="alertdialog"], dialog, #agy-customizations-page-overlay, #agy-customizations-enhanced-root';
 
   function isOverlayLayerNode(node) {
     if (!node || typeof node !== 'object') return false;
@@ -698,6 +699,7 @@ async function mount(ctx, options = {}) {
     for (const d of dialogs) {
       if (!d) continue;
       if (dockEl && (d === dockEl || dockEl.contains?.(d))) continue;
+      if (String(d.tagName || '').toUpperCase() === 'DIALOG' && !d.open && !d.hasAttribute?.('open') && d.getAttribute?.('open') === null) continue;
       if (d.hidden || d.getAttribute?.('aria-hidden') === 'true') continue;
       if (d.closest?.('[hidden], [aria-hidden="true"]')) continue;
       if (typeof win?.getComputedStyle === 'function') {
@@ -714,7 +716,10 @@ async function mount(ctx, options = {}) {
   function syncDockDialogLayering() {
     const open = hasOpenDialog();
     if (dockEl) {
-      dockEl.setAttribute?.('data-under-dialog', open ? 'true' : 'false');
+      const nextVal = open ? 'true' : 'false';
+      if (dockEl.getAttribute?.('data-under-dialog') !== nextVal) {
+        dockEl.setAttribute?.('data-under-dialog', nextVal);
+      }
       if (open && exportMenuOpen) {
         setExportMenuOpen(false);
       }
@@ -1656,6 +1661,7 @@ async function mount(ctx, options = {}) {
   });
 
   const stopDialogObserver = ctx.anchors.observe('settings.dialog', () => {
+    syncDialogAttrObservers();
     syncDockDialogLayering();
   });
 
@@ -1663,9 +1669,70 @@ async function mount(ctx, options = {}) {
     syncDockDialogLayering();
   });
 
+  const useHostSharedDom = Boolean(
+    typeof ctx?.events?.on === 'function'
+    && doc?.documentElement?.getAttribute?.('data-agy-shared-dom-signal') === '1'
+  );
   let overlayDomObserver = null;
+  let stopOverlayDomSub = null;
+  const dialogAttrObservers = new Map();
   const MO = win?.MutationObserver || globalThis.MutationObserver;
-  if (typeof MO === 'function' && doc?.body) {
+
+  function syncDialogAttrObservers() {
+    if (!useHostSharedDom || typeof MO !== 'function' || typeof doc?.querySelectorAll !== 'function') return;
+    let activeDialogs = [];
+    try {
+      activeDialogs = Array.from(doc.querySelectorAll(OBSERVED_DIALOG_SELECTORS) || []);
+    } catch {
+      activeDialogs = [];
+    }
+    const activeSet = new Set(activeDialogs);
+    for (const [el, obs] of Array.from(dialogAttrObservers.entries())) {
+      if (!activeSet.has(el) || el.isConnected === false) {
+        try { obs.disconnect(); } catch {}
+        dialogAttrObservers.delete(el);
+      }
+    }
+    for (const el of activeDialogs) {
+      if (!el || dialogAttrObservers.has(el)) continue;
+      try {
+        const obs = new MO(() => {
+          syncDockDialogLayering();
+        });
+        obs.observe(el, {
+          attributes: true,
+          subtree: false,
+          childList: false,
+          attributeFilter: ['hidden', 'aria-hidden', 'open', 'style', 'class']
+        });
+        dialogAttrObservers.set(el, obs);
+      } catch {}
+    }
+  }
+
+  if (useHostSharedDom) {
+    stopOverlayDomSub = ctx.events.on('host:dom-mutated@1', (info) => {
+      if (info?.structural) {
+        syncDialogAttrObservers();
+        syncDockDialogLayering();
+      }
+    });
+    syncDialogAttrObservers();
+    if (typeof MO === 'function' && doc?.body) {
+      try {
+        overlayDomObserver = new MO(() => {
+          syncDockDialogLayering();
+        });
+        overlayDomObserver.observe(doc.body, {
+          attributes: true,
+          subtree: false,
+          attributeFilter: ['data-agy-custom-mode']
+        });
+      } catch {
+        overlayDomObserver = null;
+      }
+    }
+  } else if (typeof MO === 'function' && doc?.body) {
     try {
       const hasOverlayMatchInNode = (n) => {
         if (!n || typeof n !== 'object') return false;
@@ -1873,6 +1940,7 @@ async function mount(ctx, options = {}) {
     copyText: copyTextToClipboard,
     showToast: showDockToast,
     getSettings: () => settings,
+    subscribeDomMutation: useHostSharedDom ? (cb) => ctx.events.on('host:dom-mutated@1', cb) : null,
     onDomMutated: () => {
       outlineRail?.refresh?.();
     }
@@ -1963,11 +2031,16 @@ async function mount(ctx, options = {}) {
     stopFileHeaderObserver,
     stopDialogObserver,
     stopCustomizationsModeSub,
+    stopOverlayDomSub,
     () => {
       if (overlayDomObserver) {
         try { overlayDomObserver.disconnect(); } catch {}
         overlayDomObserver = null;
       }
+      for (const obs of dialogAttrObservers.values()) {
+        try { obs.disconnect(); } catch {}
+      }
+      dialogAttrObservers.clear();
     },
     stopSearchCloseSub,
     stopNavCmdSub,

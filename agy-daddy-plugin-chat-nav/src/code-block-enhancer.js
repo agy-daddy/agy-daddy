@@ -181,11 +181,13 @@ function createCodeBlockEnhancer(deps = {}) {
     copyText,
     showToast,
     getSettings,
-    onDomMutated
+    onDomMutated,
+    subscribeDomMutation
   } = deps;
 
   const trackedBlocks = new Map(); // preEl -> record
   let domObserver = null;
+  let stopDomMutationSub = null;
   let refreshTimer = null;
   let rafId = null;
   let onViewportScroll = null;
@@ -221,64 +223,105 @@ function createCodeBlockEnhancer(deps = {}) {
     return chatVp;
   }
 
+  function setAttrIfChanged(el, name, val) {
+    if (!el) return;
+    const next = String(val);
+    if (el.getAttribute?.(name) !== next) {
+      el.setAttribute?.(name, next);
+    }
+  }
+
+  function removeAttrIfPresent(el, name) {
+    if (!el) return;
+    if (typeof el.hasAttribute === 'function') {
+      if (el.hasAttribute(name)) el.removeAttribute?.(name);
+    } else if (el.getAttribute?.(name) != null) {
+      el.removeAttribute?.(name);
+    }
+  }
+
   function updateRecordUi(rec, cfg) {
     const { preEl, wrapEl, headerEl, isNativeHeader, foldBtn, collapsedBar, linesEl, lineCount, completed } = rec;
     const canFold = cfg.enableCodeBlockFold && completed && lineCount >= cfg.codeFoldMinLines;
     const isCollapsed = canFold && rec.collapsed;
+    const uiSig = `${cfg.enableCodeBlockSticky ? 1 : 0}|${isNativeHeader ? 1 : 0}|${canFold ? 1 : 0}|${isCollapsed ? 1 : 0}|${lineCount}`;
+    if (
+      rec._lastUiSig === uiSig
+      && (!wrapEl || wrapEl.isConnected !== false)
+      && (!headerEl || headerEl.isConnected !== false)
+      && (!foldBtn || foldBtn.isConnected !== false)
+    ) {
+      return;
+    }
 
     if (wrapEl) {
-      if (cfg.enableCodeBlockSticky) wrapEl.setAttribute?.('data-agy-code-wrap', '1');
-      else wrapEl.removeAttribute?.('data-agy-code-wrap');
-      if (isCollapsed) wrapEl.setAttribute?.('data-agy-code-collapsed', 'true');
-      else wrapEl.removeAttribute?.('data-agy-code-collapsed');
+      if (cfg.enableCodeBlockSticky) setAttrIfChanged(wrapEl, 'data-agy-code-wrap', '1');
+      else removeAttrIfPresent(wrapEl, 'data-agy-code-wrap');
+      if (isCollapsed) setAttrIfChanged(wrapEl, 'data-agy-code-collapsed', 'true');
+      else removeAttrIfPresent(wrapEl, 'data-agy-code-collapsed');
     }
 
     if (headerEl) {
       if (cfg.enableCodeBlockSticky) {
-        headerEl.setAttribute?.('data-agy-code-header', isNativeHeader ? 'native' : 'injected');
+        setAttrIfChanged(headerEl, 'data-agy-code-header', isNativeHeader ? 'native' : 'injected');
       } else if (isNativeHeader) {
-        headerEl.removeAttribute?.('data-agy-code-header');
+        removeAttrIfPresent(headerEl, 'data-agy-code-header');
       } else {
-        headerEl.setAttribute?.('data-agy-code-header', 'static');
+        setAttrIfChanged(headerEl, 'data-agy-code-header', 'static');
       }
-      headerEl.hidden = !isNativeHeader && !cfg.enableCodeBlockSticky && !canFold;
-      if (headerEl.hidden) headerEl.setAttribute?.('hidden', 'true');
-      else headerEl.removeAttribute?.('hidden');
+      const nextHeaderHidden = !isNativeHeader && !cfg.enableCodeBlockSticky && !canFold;
+      if (Boolean(headerEl.hidden) !== nextHeaderHidden) headerEl.hidden = nextHeaderHidden;
+      if (nextHeaderHidden) setAttrIfChanged(headerEl, 'hidden', 'true');
+      else removeAttrIfPresent(headerEl, 'hidden');
     }
 
     if (linesEl) {
-      linesEl.textContent = `${lineCount} 行`;
+      const nextLinesText = `${lineCount} 行`;
+      if (linesEl.textContent !== nextLinesText) {
+        linesEl.textContent = nextLinesText;
+      }
     }
 
     if (foldBtn) {
-      foldBtn.hidden = !canFold;
+      const nextFoldHidden = !canFold;
+      if (Boolean(foldBtn.hidden) !== nextFoldHidden) foldBtn.hidden = nextFoldHidden;
       if (!canFold) {
-        foldBtn.setAttribute?.('hidden', 'true');
+        setAttrIfChanged(foldBtn, 'hidden', 'true');
       } else {
-        foldBtn.removeAttribute?.('hidden');
-        foldBtn.setAttribute?.('aria-expanded', isCollapsed ? 'false' : 'true');
-        foldBtn.setAttribute?.('data-collapsed', isCollapsed ? 'true' : 'false');
+        removeAttrIfPresent(foldBtn, 'hidden');
+        setAttrIfChanged(foldBtn, 'aria-expanded', isCollapsed ? 'false' : 'true');
+        setAttrIfChanged(foldBtn, 'data-collapsed', isCollapsed ? 'true' : 'false');
         const label = isCollapsed ? `展开 (${lineCount} 行)` : '折叠';
-        foldBtn.setAttribute?.('title', isCollapsed ? `展开代码块 (${lineCount} 行)` : `折叠长代码块 (${lineCount} 行)`);
-        foldBtn.setAttribute?.('aria-label', label);
-        foldBtn.innerHTML = `${isCollapsed ? CODE_EXPAND_ICON : CODE_FOLD_ICON}<span>${label}</span>`;
+        setAttrIfChanged(foldBtn, 'title', isCollapsed ? `展开代码块 (${lineCount} 行)` : `折叠长代码块 (${lineCount} 行)`);
+        setAttrIfChanged(foldBtn, 'aria-label', label);
+        const foldHtmlSig = `${isCollapsed ? 1 : 0}:${lineCount}`;
+        if (rec._lastFoldSig !== foldHtmlSig) {
+          foldBtn.innerHTML = `${isCollapsed ? CODE_EXPAND_ICON : CODE_FOLD_ICON}<span>${label}</span>`;
+          rec._lastFoldSig = foldHtmlSig;
+        }
       }
     }
 
     if (isCollapsed) {
-      preEl.setAttribute?.('data-agy-code-collapsed', 'true');
+      setAttrIfChanged(preEl, 'data-agy-code-collapsed', 'true');
     } else {
-      preEl.removeAttribute?.('data-agy-code-collapsed');
+      removeAttrIfPresent(preEl, 'data-agy-code-collapsed');
     }
 
     if (collapsedBar) {
-      collapsedBar.hidden = !isCollapsed;
-      if (!isCollapsed) collapsedBar.setAttribute?.('hidden', 'true');
-      else {
-        collapsedBar.removeAttribute?.('hidden');
-        collapsedBar.textContent = `已折叠 ${lineCount} 行代码 · 点击展开`;
+      const nextCollapsedHidden = !isCollapsed;
+      if (Boolean(collapsedBar.hidden) !== nextCollapsedHidden) collapsedBar.hidden = nextCollapsedHidden;
+      if (!isCollapsed) {
+        setAttrIfChanged(collapsedBar, 'hidden', 'true');
+      } else {
+        removeAttrIfPresent(collapsedBar, 'hidden');
+        const nextCollapsedText = `已折叠 ${lineCount} 行代码 · 点击展开`;
+        if (collapsedBar.textContent !== nextCollapsedText) {
+          collapsedBar.textContent = nextCollapsedText;
+        }
       }
     }
+    rec._lastUiSig = uiSig;
   }
 
   function setRecordCollapsed(rec, nextCollapsed) {
@@ -569,8 +612,17 @@ function createCodeBlockEnhancer(deps = {}) {
       || node.getAttribute('data-agy-code-collapsed-bar') === '1'
       || node.id === 'agy-chat-nav-float'
       || node.id === 'agy-chat-outline-rail'
+      || node.id === 'agy-chat-outline-tracks'
       || node.id === 'agy-chat-outline-popover'
     );
+  }
+
+  function isPluginOwnedRootInfo(rootInfo) {
+    const id = rootInfo && typeof rootInfo === 'object' ? String(rootInfo.id || '') : '';
+    return id === 'agy-chat-nav-float'
+      || id === 'agy-chat-outline-rail'
+      || id === 'agy-chat-outline-tracks'
+      || id === 'agy-chat-outline-popover';
   }
 
   function toggleAllLongBlocks(forceState) {
@@ -591,6 +643,15 @@ function createCodeBlockEnhancer(deps = {}) {
   }
 
   function startObserver() {
+    if (typeof subscribeDomMutation === 'function') {
+      stopDomMutationSub = subscribeDomMutation((info) => {
+        if (Array.isArray(info?.roots) && info.roots.length > 0 && info.roots.every((r) => isPluginOwnedRootInfo(r))) {
+          return;
+        }
+        scheduleRefresh();
+      });
+      return;
+    }
     const MO = win?.MutationObserver || globalThis.MutationObserver;
     const root = doc?.body || doc?.documentElement;
     if (typeof MO !== 'function' || !root) return;
@@ -626,6 +687,10 @@ function createCodeBlockEnhancer(deps = {}) {
     if (domObserver) {
       try { domObserver.disconnect(); } catch {}
       domObserver = null;
+    }
+    if (typeof stopDomMutationSub === 'function') {
+      try { stopDomMutationSub(); } catch {}
+      stopDomMutationSub = null;
     }
     if (observedScrollEl && onViewportScroll) {
       try { observedScrollEl.removeEventListener?.('scroll', onViewportScroll); } catch {}

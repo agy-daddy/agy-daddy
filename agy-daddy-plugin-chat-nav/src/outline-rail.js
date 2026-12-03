@@ -174,6 +174,8 @@ function createOutlineRail(deps = {}) {
   let onVpScroll = null;
   let activeIndex = -1;
   let cachedItems = [];
+  let lastRenderedTicksSig = '';
+  let lastRenderedTickEls = [];
   let disposed = false;
 
   function isEnabled() {
@@ -217,6 +219,8 @@ function createOutlineRail(deps = {}) {
     filterBarEl = null;
     listEl = null;
     popoverOpen = false;
+    lastRenderedTicksSig = '';
+    lastRenderedTickEls = [];
   }
 
   function scrollToTargetElement(el, index) {
@@ -400,6 +404,17 @@ function createOutlineRail(deps = {}) {
 
   function renderRailTicks() {
     if (!tracksEl || !doc?.createElement) return;
+    const nextSig = cachedItems.map((item) => (
+      `${item.index}|${item.isKeyQuestion ? 1 : 0}|${item.codeCount > 0 ? 1 : 0}|${item.index === activeIndex ? 1 : 0}|${Math.round(item.ratio * 100)}|${item.title}`
+    )).join('\n');
+    const existingCount = Array.isArray(tracksEl.children)
+      ? tracksEl.children.length
+      : (tracksEl.children?.length ?? tracksEl.childNodes?.length ?? -1);
+    const sameEls = lastRenderedTickEls.length === cachedItems.length
+      && cachedItems.every((it, idx) => it.el === lastRenderedTickEls[idx]);
+    if (nextSig === lastRenderedTicksSig && sameEls && existingCount === cachedItems.length) {
+      return;
+    }
     clearChildren(tracksEl);
     for (const item of cachedItems) {
       const tick = doc.createElement('button');
@@ -420,6 +435,8 @@ function createOutlineRail(deps = {}) {
       });
       tracksEl.appendChild(tick);
     }
+    lastRenderedTicksSig = nextSig;
+    lastRenderedTickEls = cachedItems.map((it) => it.el);
   }
 
   function setPopoverOpen(open) {
@@ -509,18 +526,27 @@ function createOutlineRail(deps = {}) {
   function syncPosition() {
     if (!railEl) return false;
     const dialogOpen = typeof hasOpenDialog === 'function' ? hasOpenDialog() : false;
-    railEl.setAttribute?.('data-under-dialog', dialogOpen ? 'true' : 'false');
+    const nextDialogVal = dialogOpen ? 'true' : 'false';
+    if (railEl.getAttribute?.('data-under-dialog') !== nextDialogVal) {
+      railEl.setAttribute?.('data-under-dialog', nextDialogVal);
+    }
     if (dialogOpen && popoverOpen) {
       setPopoverOpen(false);
     }
 
     const empty = cachedItems.length === 0;
-    railEl.hidden = empty;
+    if (Boolean(railEl.hidden) !== empty) {
+      railEl.hidden = empty;
+    }
     if (empty) {
-      railEl.setAttribute?.('hidden', 'true');
+      if (railEl.getAttribute?.('hidden') !== 'true') {
+        railEl.setAttribute?.('hidden', 'true');
+      }
       return false;
     }
-    railEl.removeAttribute?.('hidden');
+    if (railEl.hasAttribute?.('hidden') || railEl.getAttribute?.('hidden') != null) {
+      railEl.removeAttribute?.('hidden');
+    }
 
     if (railEl.getAttribute?.('data-native-rail') === 'true') {
       return true;
@@ -569,6 +595,8 @@ function createOutlineRail(deps = {}) {
     disposed = true;
     teardown();
     cachedItems = [];
+    lastRenderedTicksSig = '';
+    lastRenderedTickEls = [];
     activeIndex = -1;
   }
 

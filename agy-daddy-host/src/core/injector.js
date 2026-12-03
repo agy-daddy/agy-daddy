@@ -168,6 +168,7 @@ function buildIsolatedWorldPluginScript(pluginId, rendererSource, options = {}) 
   const anchorsJson = JSON.stringify(options.anchorsRegistry || { anchors: {} });
   const hostVersionJson = JSON.stringify(options.hostVersion || HOST_PKG_VERSION);
   const initialSettingsJson = JSON.stringify(options.initialSettings && typeof options.initialSettings === 'object' ? options.initialSettings : {});
+  const useHostSharedObserverFlag = Boolean(options.useHostSharedObserver);
 
   return `(async function(){
 'use strict';
@@ -185,6 +186,7 @@ var privateToken = ${tokenJson};
 var anchorsRegistry = ${anchorsJson};
 var hostVersion = ${hostVersionJson};
 var currentSettings = ${initialSettingsJson};
+var useHostSharedObserver = ${useHostSharedObserverFlag};
 var doc = globalThis.document;
 var fetchFn = globalThis.fetch;
 
@@ -281,6 +283,7 @@ function queryAnchorAll(anchorName) {
 
 var anchorSubs = new Set();
 var sharedAnchorObserver = null;
+var hostDomSubscribed = false;
 var anchorFlushRafPending = false;
 var anchorFlushThrottleTimer = null;
 var lastAnchorFlushAt = 0;
@@ -336,6 +339,14 @@ function scheduleAnchorFlush() {
 }
 
 function ensureSharedAnchorObserver() {
+  if (useHostSharedObserver) {
+    if (!hostDomSubscribed && !disposed) {
+      hostDomSubscribed = true;
+      var op = sendToMain({ action: 'dom.subscribe', source: 'anchors' }).catch(function(){});
+      pendingSyncOps.push(op);
+    }
+    return;
+  }
   if (sharedAnchorObserver || typeof MutationObserver !== 'function' || !doc || !doc.documentElement) return;
   sharedAnchorObserver = new MutationObserver(function() {
     scheduleAnchorFlush();
@@ -345,6 +356,12 @@ function ensureSharedAnchorObserver() {
 }
 
 function teardownSharedAnchorObserver() {
+  if (useHostSharedObserver && hostDomSubscribed) {
+    hostDomSubscribed = false;
+    if (!disposed) {
+      void sendToMain({ action: 'dom.unsubscribe', source: 'anchors' }).catch(function(){});
+    }
+  }
   if (anchorFlushThrottleTimer !== null) {
     clearTimeout(anchorFlushThrottleTimer.id);
     localTimers.delete(anchorFlushThrottleTimer);
@@ -597,6 +614,35 @@ function onChannelMessage(ev) {
     if (subs) {
       Array.from(subs).forEach(function(sub) {
         syncSurfaceSub(sub, Boolean(detail.available), detail.selector || null);
+      });
+    }
+    return;
+  }
+  if (detail.event === 'dom.mutated') {
+    if (disposed) return;
+    if (anchorSubs.size > 0) {
+      flushAnchorSubs();
+    }
+    var domMutSet = eventHandlers.get('host:dom-mutated@1');
+    if (domMutSet && domMutSet.size > 0) {
+      var domMutPayload = {
+        structural: Boolean(detail.structural),
+        chat: Boolean(detail.chat),
+        roots: Array.isArray(detail.roots) ? detail.roots : [],
+        rootsTruncated: Boolean(detail.rootsTruncated),
+        seq: detail.seq,
+        ts: detail.ts
+      };
+      if (domMutPayload.rootsTruncated) {
+        if (Number.isFinite(Number(detail.omittedRootsCount))) {
+          domMutPayload.omittedRootsCount = Number(detail.omittedRootsCount);
+        }
+        if (Array.isArray(detail.overflowKinds)) {
+          domMutPayload.overflowKinds = detail.overflowKinds.slice();
+        }
+      }
+      Array.from(domMutSet).forEach(function(fn) {
+        try { fn(domMutPayload, { topic: 'host:dom-mutated@1' }); } catch {}
       });
     }
     return;
@@ -2579,7 +2625,8 @@ class CdpInjector extends EventEmitter {
         pluginToken: activeEntry.pluginToken || '',
         anchorsRegistry,
         hostVersion: HOST_PKG_VERSION,
-        initialSettings
+        initialSettings,
+        useHostSharedObserver: true
       });
       const evalRes = await session.client.evaluate(isoScript, { contextId });
       if (evalRes?.ok === false) throw new Error(evalRes.error || 'Renderer mount failed');

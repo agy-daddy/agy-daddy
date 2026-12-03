@@ -1615,3 +1615,486 @@ test('左侧会话导轨章节刻度、悬停大纲、关键提问筛选与 Alt+
     await harness.cleanup();
   }
 });
+
+test('P1 chat-nav: 宿主共享观察模式下对已有 alertdialog 保持局部属性观察，仅移除 aria-hidden 时立即让位', async () => {
+  const doc = createMockDocument([]);
+  doc.documentElement.setAttribute('data-agy-shared-dom-signal', '1');
+  const vp = createMockElement('div', doc);
+  vp.setAttribute('data-testid', 'autoscroll-viewport');
+  vp.getBoundingClientRect = () => ({ top: 40, bottom: 840, left: 260, right: 1000, width: 740, height: 800 });
+  const msg = createMockElement('div', doc);
+  msg.setAttribute('data-testid', 'user-message');
+  msg.textContent = '第一轮问题';
+  vp.appendChild(msg);
+  doc.body.appendChild(vp);
+
+  const alertDialog = createMockElement('div', doc);
+  alertDialog.setAttribute('role', 'alertdialog');
+  alertDialog.setAttribute('aria-hidden', 'true');
+  alertDialog.isConnected = true;
+  doc.body.appendChild(alertDialog);
+
+  const moRecords = [];
+  class SpyMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.target = null;
+      this.opts = null;
+      this.disconnected = false;
+      moRecords.push(this);
+    }
+    observe(target, opts) {
+      this.target = target;
+      this.opts = opts;
+    }
+    disconnect() {
+      this.disconnected = true;
+    }
+    trigger(records = []) {
+      if (!this.disconnected) this.cb(records);
+    }
+  }
+
+  const listeners = new Map();
+  const ctx = {
+    hostVersion: '2.0.0',
+    anchors: {
+      query: (n) => (n === 'chat.scrollViewport' ? vp : null),
+      queryAll: () => [],
+      observe: () => () => {}
+    },
+    events: {
+      emit: () => {},
+      on: (ev, fn) => {
+        if (!listeners.has(ev)) listeners.set(ev, new Set());
+        listeners.get(ev).add(fn);
+        return () => listeners.get(ev)?.delete(fn);
+      }
+    },
+    services: { provide: () => () => {} },
+    surfaces: { provide: () => () => {} },
+    styles: { inject: () => () => {} },
+    settings: {
+      get: () => ({ showFloatDock: true, showOutlineRail: false }),
+      onChange: () => () => {}
+    },
+    bridge: { post: async () => ({ ok: true }) }
+  };
+
+  try {
+    await mountChatNav(ctx, {
+      document: doc,
+      window: { innerWidth: 1400, innerHeight: 900, MutationObserver: SpyMutationObserver }
+    });
+    const dock = doc.getElementById('agy-chat-nav-float');
+    assert.ok(dock);
+    assert.equal(dock.getAttribute('data-under-dialog'), 'false');
+
+    const dialogObs = moRecords.find((o) => o.target === alertDialog);
+    assert.ok(dialogObs, 'Host-shared mode must attach a localized attribute observer on existing alertdialog');
+    assert.equal(dialogObs.opts.subtree, false, 'Dialog attribute observer must stay non-subtree');
+    assert.equal(dialogObs.opts.attributes, true);
+
+    // 无 childList 变更，仅移除 aria-hidden 属性
+    alertDialog.removeAttribute('aria-hidden');
+    dialogObs.trigger([{ type: 'attributes', target: alertDialog, attributeName: 'aria-hidden' }]);
+    assert.equal(dock.getAttribute('data-under-dialog'), 'true', 'Removing aria-hidden without childList mutation must set data-under-dialog=true');
+
+    // 重新加回 aria-hidden 应恢复 false
+    alertDialog.setAttribute('aria-hidden', 'true');
+    dialogObs.trigger([{ type: 'attributes', target: alertDialog, attributeName: 'aria-hidden' }]);
+    assert.equal(dock.getAttribute('data-under-dialog'), 'false');
+
+    // 通过 host:dom-mutated@1 新增的弹窗也应自动挂上局部属性观察器
+    const laterDialog = createMockElement('div', doc);
+    laterDialog.setAttribute('role', 'dialog');
+    laterDialog.hidden = true;
+    laterDialog.isConnected = true;
+    doc.body.appendChild(laterDialog);
+    for (const fn of listeners.get('host:dom-mutated@1') || []) {
+      fn({ structural: true, chat: false, roots: [{ kind: 'structural', selector: 'body', tag: 'body' }] });
+    }
+    const laterObs = moRecords.find((o) => o.target === laterDialog);
+    assert.ok(laterObs, 'Structural host:dom-mutated@1 must attach attribute observer to newly added dialogs');
+    laterDialog.hidden = false;
+    laterObs.trigger([{ type: 'attributes', target: laterDialog, attributeName: 'hidden' }]);
+    assert.equal(dock.getAttribute('data-under-dialog'), 'true');
+  } finally {
+    disposeChatNav();
+    assert.ok(moRecords.length >= 2);
+    assert.equal(moRecords.every((o) => o.disconnected), true, 'All localized dialog observers must disconnect on dispose');
+  }
+});
+
+test('P1 chat-nav: code-block-enhancer idle stability, mounted alertdialog hidden toggle, and baseline capability fallback', async () => {
+  const { createCodeBlockEnhancer } = require('../src/code-block-enhancer');
+  const doc = createMockDocument();
+  doc.documentElement.setAttribute('data-agy-shared-dom-signal', '1');
+
+  const wrap = createMockElement('div', doc);
+  const nativeHeader = createMockElement('div', doc);
+  nativeHeader.className = 'code-header';
+  const langSpan = createMockElement('span', doc);
+  langSpan.textContent = 'javascript';
+  nativeHeader.appendChild(langSpan);
+
+  const pre = createMockElement('pre', doc);
+  const code = createMockElement('code', doc);
+  code.textContent = Array.from({ length: 60 }, (_, i) => `const x${i} = ${i};`).join('\n');
+  pre.appendChild(code);
+  wrap.appendChild(nativeHeader);
+  wrap.appendChild(pre);
+  doc.body.appendChild(wrap);
+
+  let foldInnerHtmlWrites = 0;
+  const origCreateEl = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const el = origCreateEl(tag);
+    if (String(tag).toLowerCase() === 'button') {
+      let currentHtml = '';
+      Object.defineProperty(el, 'innerHTML', {
+        configurable: true,
+        get() { return currentHtml; },
+        set(v) {
+          if (el.getAttribute('data-agy-code-fold') === '1') {
+            foldInnerHtmlWrites += 1;
+          }
+          currentHtml = String(v ?? '');
+        }
+      });
+    }
+    return el;
+  };
+
+  let broadcastFn = null;
+  const enhancer = createCodeBlockEnhancer({
+    doc,
+    win: globalThis,
+    anchors: { query: () => doc.body, observe: () => () => {} },
+    hostDom: { isAssistantBusy: () => false },
+    copyText: () => {},
+    showToast: () => {},
+    getSettings: () => ({ enableCodeBlockSticky: true, enableCodeBlockFold: true, codeFoldMinLines: 20 }),
+    subscribeDomMutation: (cb) => { broadcastFn = cb; return () => { broadcastFn = null; }; }
+  });
+  enhancer.refresh();
+  const initialWrites = foldInnerHtmlWrites;
+  assert.equal(initialWrites, 1, 'Initial render writes foldBtn innerHTML once');
+
+  // Repeated broadcasts with unchanged DOM must not rewrite foldBtn.innerHTML
+  for (let i = 0; i < 6; i++) {
+    broadcastFn({ structural: true, chat: true, roots: [], seq: i + 1, ts: Date.now() });
+    await new Promise((r) => setTimeout(r, 80));
+  }
+  assert.equal(foldInnerHtmlWrites, initialWrites, 'Idle code block must perform 0 redundant innerHTML writes');
+  enhancer.dispose();
+
+  // 2) Mounted alertdialog hidden attribute toggle + baseline capability fallback
+  const observers = [];
+  const origMO = globalThis.MutationObserver;
+  class SpyMO {
+    constructor(cb) {
+      this.cb = cb;
+      this.connected = false;
+      this.observed = [];
+      observers.push(this);
+    }
+    observe(target, opts) {
+      this.connected = true;
+      this.observed.push({ target, opts });
+    }
+    disconnect() { this.connected = false; }
+    trigger(records = []) { if (this.connected) this.cb(records); }
+  }
+  globalThis.MutationObserver = SpyMO;
+
+  try {
+    const docShared = createMockDocument();
+    docShared.documentElement.setAttribute('data-agy-shared-dom-signal', '1');
+    const alertDialog = createMockElement('div', docShared);
+    alertDialog.setAttribute('role', 'alertdialog');
+    alertDialog.hidden = true;
+    alertDialog.setAttribute('hidden', 'true');
+    docShared.body.appendChild(alertDialog);
+
+    const makeChatNavCtx = (targetDoc) => ({
+      pluginId: 'agy-daddy.chat-nav',
+      hostVersion: '1.2.0',
+      hostDom: { getSessionId: () => 's1', isAssistantBusy: () => false },
+      anchors: {
+        query: (name) => (name === 'chat.scrollViewport' ? targetDoc.body : null),
+        queryAll: () => [],
+        observe: () => () => {}
+      },
+      styles: { inject: () => () => {} },
+      services: { provide: () => () => {} },
+      state: { subscribe: () => () => {}, get: () => null },
+      events: { on: () => () => {}, emit: () => {} },
+      settings: { get: () => ({ enableCodeBlockSticky: true, enableCodeBlockFold: true, codeFoldMinLines: 20 }), onChange: () => () => {} },
+      commands: { register: () => () => {} }
+    });
+
+    await mountChatNav(makeChatNavCtx(docShared));
+    const dockEl = docShared.getElementById('agy-chat-nav-float');
+    assert.ok(dockEl);
+    assert.equal(dockEl.getAttribute('data-under-dialog'), 'false');
+
+    const dialogObs = observers.find((o) => o.observed.some((r) => r.target === alertDialog));
+    assert.ok(dialogObs, 'Must attach attribute observer to mounted alertdialog under shared signal');
+    alertDialog.hidden = false;
+    alertDialog.removeAttribute('hidden');
+    dialogObs.trigger([{ type: 'attributes', target: alertDialog }]);
+    assert.equal(dockEl.getAttribute('data-under-dialog'), 'true', 'Dock must update data-under-dialog when mounted alertdialog unhides');
+
+    alertDialog.hidden = true;
+    alertDialog.setAttribute('hidden', 'true');
+    dialogObs.trigger([{ type: 'attributes', target: alertDialog }]);
+    assert.equal(dockEl.getAttribute('data-under-dialog'), 'false');
+    disposeChatNav();
+
+    // Baseline host (hostVersion: 1.2.0 + events.on, NO data-agy-shared-dom-signal) falls back to local MutationObserver
+    observers.length = 0;
+    const docBase = createMockDocument();
+    await mountChatNav(makeChatNavCtx(docBase));
+    const subtreeObs = observers.filter((o) => o.observed.some((r) => r.opts?.subtree === true && r.opts?.childList === true));
+    assert.ok(subtreeObs.length >= 2, 'Baseline host without capability attr must keep local subtree observers for overlay and codeBlockEnhancer');
+
+    const lateWrap = createMockElement('div', docBase);
+    const latePre = createMockElement('pre', docBase);
+    const lateCode = createMockElement('code', docBase);
+    lateCode.textContent = Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n');
+    latePre.appendChild(lateCode);
+    lateWrap.appendChild(latePre);
+    docBase.body.appendChild(lateWrap);
+
+    for (const o of subtreeObs) {
+      o.trigger([{ type: 'childList', target: docBase.body, addedNodes: [lateWrap], removedNodes: [] }]);
+    }
+    await new Promise((r) => setTimeout(r, 90));
+    assert.equal(latePre.getAttribute('data-agy-code-enhanced'), '1', 'Baseline host fallback must enhance newly inserted code block');
+    disposeChatNav();
+  } finally {
+    globalThis.MutationObserver = origMO;
+  }
+});
+
+test('P1 chat-nav: 宿主共享观察模式下对已挂载但初始关闭的原生 <dialog> 挂载局部观察，调用 show() 仅改变 open 时浮栏让位', async () => {
+  const doc = createMockDocument([]);
+  doc.documentElement.setAttribute('data-agy-shared-dom-signal', '1');
+  const vp = createMockElement('div', doc);
+  vp.setAttribute('data-testid', 'autoscroll-viewport');
+  vp.getBoundingClientRect = () => ({ top: 40, bottom: 840, left: 260, right: 1000, width: 740, height: 800 });
+  doc.body.appendChild(vp);
+
+  // 已挂载但尚未调用 show() 的原生 <dialog>（无 open 属性）
+  const closedDialog = createMockElement('dialog', doc);
+  closedDialog.isConnected = true;
+  doc.body.appendChild(closedDialog);
+
+  const observers = [];
+  class SpyMO {
+    constructor(cb) {
+      this.cb = cb;
+      this.target = null;
+      this.opts = null;
+      this.disconnected = false;
+      observers.push(this);
+    }
+    observe(target, opts) {
+      this.target = target;
+      this.opts = opts;
+    }
+    disconnect() {
+      this.disconnected = true;
+    }
+    trigger(records = []) {
+      if (!this.disconnected) this.cb(records);
+    }
+  }
+
+  const listeners = new Map();
+  const ctx = {
+    pluginId: 'agy-daddy.chat-nav',
+    hostVersion: '1.2.0',
+    anchors: {
+      query: (n) => (n === 'chat.scrollViewport' ? vp : null),
+      queryAll: () => [],
+      observe: () => () => {}
+    },
+    events: {
+      emit: () => {},
+      on: (ev, fn) => {
+        if (!listeners.has(ev)) listeners.set(ev, new Set());
+        listeners.get(ev).add(fn);
+        return () => listeners.get(ev)?.delete(fn);
+      }
+    },
+    services: { provide: () => () => {} },
+    surfaces: { provide: () => () => {} },
+    styles: { inject: () => () => {} },
+    settings: {
+      get: () => ({ showFloatDock: true, showOutlineRail: false }),
+      onChange: () => () => {}
+    },
+    bridge: { post: async () => ({ ok: true }) }
+  };
+
+  try {
+    await mountChatNav(ctx, {
+      document: doc,
+      window: { innerWidth: 1400, innerHeight: 900, MutationObserver: SpyMO }
+    });
+    const dock = doc.getElementById('agy-chat-nav-float');
+    assert.ok(dock);
+    assert.equal(dock.getAttribute('data-under-dialog'), 'false', 'Closed native <dialog> must not trigger yielding initially');
+
+    const nativeObs = observers.find((o) => o.target === closedDialog);
+    assert.ok(nativeObs, 'Host-shared mode must attach localized attribute observer to already-mounted closed <dialog>');
+    assert.equal(nativeObs.opts.subtree, false);
+    assert.ok(Array.isArray(nativeObs.opts.attributeFilter) && nativeObs.opts.attributeFilter.includes('open'));
+
+    // 模拟 dialog.show()：无 childList 变更，仅设置 open 属性
+    closedDialog.setAttribute('open', '');
+    nativeObs.trigger([{ type: 'attributes', target: closedDialog, attributeName: 'open' }]);
+    assert.equal(dock.getAttribute('data-under-dialog'), 'true', 'Setting open attribute on closed <dialog> must yield dock');
+
+    // 模拟 dialog.close()：仅移除 open 属性
+    closedDialog.removeAttribute('open');
+    nativeObs.trigger([{ type: 'attributes', target: closedDialog, attributeName: 'open' }]);
+    assert.equal(dock.getAttribute('data-under-dialog'), 'false', 'Removing open attribute must restore dock layering');
+  } finally {
+    disposeChatNav();
+    assert.equal(observers.every((o) => o.disconnected), true);
+  }
+});
+
+test('P1 chat-nav: full renderer with default outline rail stops idle refreshes after initial stabilize', async () => {
+  const doc = createMockDocument();
+  doc.documentElement.setAttribute('data-agy-shared-dom-signal', '1');
+
+  const msgList = createMockElement('div', doc);
+  const turnUser = createMockElement('div', doc);
+  turnUser.setAttribute('data-testid', 'user-message');
+  turnUser.textContent = 'Explain observer batching';
+  const turnAgent = createMockElement('div', doc);
+  turnAgent.setAttribute('data-testid', 'agent-response');
+  const wrap = createMockElement('div', doc);
+  const nativeHeader = createMockElement('div', doc);
+  nativeHeader.className = 'code-header';
+  const langSpan = createMockElement('span', doc);
+  langSpan.textContent = 'javascript';
+  nativeHeader.appendChild(langSpan);
+  const pre = createMockElement('pre', doc);
+  const code = createMockElement('code', doc);
+  code.textContent = Array.from({ length: 40 }, (_, i) => `const line${i} = ${i};`).join('\n');
+  pre.appendChild(code);
+  wrap.appendChild(nativeHeader);
+  wrap.appendChild(pre);
+  turnAgent.appendChild(wrap);
+  msgList.appendChild(turnUser);
+  msgList.appendChild(turnAgent);
+  doc.body.appendChild(msgList);
+
+  let trackChildListWrites = 0;
+  let tracksNode = null;
+  const domSubscribers = new Set();
+  let emitFeedbackScheduled = false;
+  function recordTracksMutation() {
+    trackChildListWrites += 1;
+    if (!emitFeedbackScheduled) {
+      emitFeedbackScheduled = true;
+      setTimeout(() => {
+        emitFeedbackScheduled = false;
+        const payload = {
+          structural: true,
+          chat: false,
+          roots: [{ kind: 'structural', selector: '#agy-chat-outline-tracks', tag: 'div', id: 'agy-chat-outline-tracks' }],
+          seq: Date.now(),
+          ts: Date.now()
+        };
+        for (const cb of Array.from(domSubscribers)) cb(payload);
+      }, 15);
+    }
+  }
+
+  const origCreateEl = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const el = origCreateEl(tag);
+    const origAppend = typeof el.appendChild === 'function' ? el.appendChild.bind(el) : null;
+    if (origAppend) {
+      el.appendChild = (child) => {
+        const out = origAppend(child);
+        if (el.id === 'agy-chat-outline-tracks') {
+          tracksNode = el;
+          recordTracksMutation();
+        }
+        return out;
+      };
+    }
+    const origRemove = typeof el.removeChild === 'function' ? el.removeChild.bind(el) : null;
+    if (origRemove) {
+      el.removeChild = (child) => {
+        const out = origRemove(child);
+        if (el.id === 'agy-chat-outline-tracks') {
+          tracksNode = el;
+          recordTracksMutation();
+        }
+        return out;
+      };
+    }
+    if (String(tag).toLowerCase() === 'div') {
+      let currentHtml = '';
+      Object.defineProperty(el, 'innerHTML', {
+        configurable: true,
+        get() { return currentHtml; },
+        set(v) {
+          currentHtml = String(v ?? '');
+          if (el.id === 'agy-chat-outline-tracks') {
+            tracksNode = el;
+            if (currentHtml === '') el.childNodes.length = 0;
+            recordTracksMutation();
+          }
+        }
+      });
+    }
+    return el;
+  };
+
+  try {
+    await mountChatNav({
+      pluginId: 'agy-daddy.chat-nav',
+      hostVersion: '1.2.0',
+      hostDom: { getSessionId: () => 's-idle', isAssistantBusy: () => false },
+      anchors: {
+        query: (name) => (name === 'chat.scrollViewport' || name === 'chat.messageList' ? doc.body : null),
+        queryAll: () => [],
+        observe: () => () => {}
+      },
+      styles: { inject: () => () => {} },
+      services: { provide: () => () => {} },
+      state: { subscribe: () => () => {}, get: () => null },
+      events: {
+        on: (ev, cb) => {
+          if (ev === 'host:dom-mutated@1') domSubscribers.add(cb);
+          return () => domSubscribers.delete(cb);
+        },
+        emit: () => {}
+      },
+      settings: { get: () => ({ showOutlineRail: true, enableCodeBlockSticky: true, enableCodeBlockFold: true, codeFoldMinLines: 20 }), onChange: () => () => {} },
+      commands: { register: () => () => {} }
+    });
+
+    await new Promise((r) => setTimeout(r, 120));
+    assert.ok(tracksNode, 'Outline tracks element must be created');
+    assert.ok(trackChildListWrites > 0, 'Initial mount renders outline tracks');
+
+    trackChildListWrites = 0;
+    for (const cb of Array.from(domSubscribers)) {
+      cb({ structural: true, chat: true, roots: [{ kind: 'structural', selector: 'div', tag: 'div' }], seq: 99, ts: Date.now() });
+    }
+    await new Promise((r) => setTimeout(r, 350));
+    assert.equal(trackChildListWrites, 0, 'Full chat-nav renderer must produce 0 idle childList mutations on outline tracks');
+  } finally {
+    disposeChatNav();
+  }
+});

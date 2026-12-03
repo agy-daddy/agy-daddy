@@ -2898,3 +2898,349 @@ test('空输入框按 ↑ 回填上一次发送的消息：设置开关、光标
     await harness.cleanup();
   }
 });
+
+test('P2 composer: continuous DOM mutations debounce to 1 redraw, connected widgets skip redraws, and disconnected bar heals once', async () => {
+  const { createMockDocument } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
+  const { mount: mountComposer, dispose: disposeComposer } = require('../src/renderer');
+
+  const doc = createMockDocument();
+  const root = doc.querySelector('.surface-composer');
+  const origQuerySelectorAll = doc.querySelectorAll.bind(doc);
+  let scanCount = 0;
+  doc.querySelectorAll = (sel) => {
+    if (sel === '[data-testid="agent-response"]') {
+      scanCount += 1;
+    }
+    return origQuerySelectorAll(sel);
+  };
+
+  const observers = [];
+  const origMO = globalThis.MutationObserver;
+  class SpyMO {
+    constructor(cb) {
+      this.cb = cb;
+      this.connected = false;
+      observers.push(this);
+    }
+    observe() { this.connected = true; }
+    disconnect() { this.connected = false; }
+    trigger(records = []) { if (this.connected) this.cb(records); }
+  }
+  globalThis.MutationObserver = SpyMO;
+
+  const ctx = {
+    pluginId: 'agy-daddy.composer',
+    hostDom: {
+      getSessionId: () => 'sess-p2',
+      isAssistantBusy: () => false,
+      sendText: () => true
+    },
+    anchors: {
+      query: (name) => {
+        if (name === 'composer.root') return root;
+        if (name === 'composer.editor') return doc.querySelector('[contenteditable="true"]');
+        if (name === 'composer.sendButton') return doc.querySelector('[data-testid="input-send-button"]');
+        return null;
+      },
+      queryAll: () => [],
+      observe: () => () => {}
+    },
+    styles: { inject: () => () => {} },
+    services: { provide: () => () => {} },
+    state: { subscribe: () => () => {} },
+    events: { on: () => () => {} },
+    settings: {
+      get: () => ({ showQuickBar: true, ghostSuggest: true, showPromptOptimizer: true }),
+      onChange: () => () => {}
+    },
+    bridge: { post: async () => ({}) }
+  };
+
+  try {
+    await mountComposer(ctx);
+    assert.equal(observers.length, 1, 'Standalone composer mount attaches 1 DOM heal observer');
+    const obs = observers[0];
+    const quickBar = doc.getElementById('agy-quick-capsule-bar');
+    assert.ok(quickBar, 'Quick bar must be mounted');
+
+    // 1) Connected widgets under the same composer root: streaming mutations trigger 0 redraws
+    const baselineScans = scanCount;
+    const chatNode = createMockElement('div', doc);
+    doc.body.appendChild(chatNode);
+    for (let i = 0; i < 5; i++) {
+      obs.trigger([{ type: 'childList', target: doc.body, addedNodes: [chatNode] }]);
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    await new Promise((r) => setTimeout(r, 160));
+    assert.equal(scanCount, baselineScans, 'Connected composer widgets must skip DOM heal redraws during streaming');
+
+    // 2) Disconnect quickBar and emit continuous mutations spaced 50ms apart (<120ms debounce):
+    //    true debounce must keep resetting the 120ms timer and redraw only ONCE after quiet!
+    quickBar.remove();
+    assert.equal(doc.getElementById('agy-quick-capsule-bar'), null);
+
+    obs.trigger([{ type: 'childList', target: doc.body }]);
+    await new Promise((r) => setTimeout(r, 70));
+    assert.equal(scanCount, baselineScans, 'First 70ms < 120ms must not fire yet');
+
+    obs.trigger([{ type: 'childList', target: doc.body }]);
+    await new Promise((r) => setTimeout(r, 70));
+    assert.equal(scanCount, baselineScans, 'True debounce must reset timer at 70ms and not fire at 140ms');
+
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(scanCount, baselineScans + 1, 'After 120ms quiet, quick bar must heal with exactly 1 redraw');
+    assert.ok(doc.getElementById('agy-quick-capsule-bar'), 'Quick bar must be re-mounted after healing');
+  } finally {
+    disposeComposer();
+    globalThis.MutationObserver = origMO;
+  }
+});
+
+test('P2 composer: host shared mode refreshes ghost suggestion on new assistant reply without context plugin, while skipping active streaming', async () => {
+  const { createMockDocument, createMockElement } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
+  const { mount: mountComposer, dispose: disposeComposer } = require('../src/renderer');
+
+  const doc = createMockDocument();
+  doc.documentElement.setAttribute('data-agy-shared-dom-signal', '1');
+  const root = doc.querySelector('.surface-composer');
+  const domListeners = new Set();
+  let assistantBusy = false;
+
+  const origQuerySelectorAll = doc.querySelectorAll.bind(doc);
+  let scanCount = 0;
+  doc.querySelectorAll = (sel) => {
+    if (sel === '[data-testid="agent-response"]') {
+      scanCount += 1;
+    }
+    return origQuerySelectorAll(sel);
+  };
+
+  const ctx = {
+    pluginId: 'agy-daddy.composer',
+    hostVersion: '2.0.0',
+    hostDom: {
+      getSessionId: () => 'sess-ghost',
+      isAssistantBusy: () => assistantBusy,
+      sendText: () => true
+    },
+    anchors: {
+      query: (name) => {
+        if (name === 'composer.root') return root;
+        if (name === 'composer.editor') return doc.querySelector('[contenteditable="true"]');
+        if (name === 'composer.sendButton') return doc.querySelector('[data-testid="input-send-button"]');
+        return null;
+      },
+      queryAll: () => [],
+      observe: () => () => {}
+    },
+    styles: { inject: () => () => {} },
+    services: { provide: () => () => {} },
+    state: { subscribe: () => () => {} },
+    events: {
+      on: (topic, fn) => {
+        if (topic === 'host:dom-mutated@1') domListeners.add(fn);
+        return () => domListeners.delete(fn);
+      }
+    },
+    settings: {
+      get: () => ({ showQuickBar: true, ghostSuggest: true, showPromptOptimizer: true }),
+      onChange: () => () => {}
+    },
+    bridge: { post: async () => ({}) }
+  };
+
+  try {
+    await mountComposer(ctx);
+    const ghostTextEl = doc.querySelector('#agy-next-step-ghost .agy-ns-text');
+    assert.ok(ghostTextEl, 'Ghost pill text element must exist');
+    const initialText = ghostTextEl.textContent;
+
+    // 1) Active streaming while composer widgets remain connected: 0 redraws and 0 extra scans
+    assistantBusy = true;
+    const agentResp = createMockElement('div', doc);
+    agentResp.setAttribute('data-testid', 'agent-response');
+    agentResp.textContent = '请确认是否按推荐方案执行';
+    doc.body.appendChild(agentResp);
+
+    const baselineScans = scanCount;
+    for (const fn of domListeners) {
+      fn({ structural: false, chat: true, roots: [{ kind: 'chat', selector: 'div[data-testid="agent-response"]', tag: 'div' }] });
+    }
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(scanCount, baselineScans, 'Active streaming must skip composer redraws and scans');
+    assert.equal(ghostTextEl.textContent, initialText, 'Ghost text must not churn mid-stream');
+
+    // 2) Streaming completes and host:dom-mutated@1 fires: ghost suggestion updates to confirmation prompt
+    assistantBusy = false;
+    for (const fn of domListeners) {
+      fn({ structural: false, chat: true, roots: [{ kind: 'chat', selector: 'div[data-testid="agent-response"]', tag: 'div' }] });
+    }
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(ghostTextEl.textContent, '确认，按推荐方案执行', 'Ghost suggestion must refresh once new assistant reply completes without context plugin');
+  } finally {
+    disposeComposer();
+  }
+});
+
+test('P2 composer: reused rootEl relocation moves quickBar/ghostBar and capability negotiation falls back on baseline host', async () => {
+  const { createMockDocument } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
+  const { mount: mountComposer, dispose: disposeComposer } = require('../src/renderer');
+
+  const doc = createMockDocument();
+  doc.documentElement.setAttribute('data-agy-shared-dom-signal', '1');
+  const containerA = createMockElement('div', doc);
+  const containerB = createMockElement('div', doc);
+  const existingRoot = doc.querySelector('.surface-composer');
+  existingRoot.remove();
+  containerA.appendChild(existingRoot);
+  doc.body.appendChild(containerA);
+  doc.body.appendChild(containerB);
+
+  let domMutatedCb = null;
+  const observers = [];
+  const origMO = globalThis.MutationObserver;
+  class SpyMO {
+    constructor(cb) {
+      this.cb = cb;
+      this.connected = false;
+      observers.push(this);
+    }
+    observe() { this.connected = true; }
+    disconnect() { this.connected = false; }
+  }
+  globalThis.MutationObserver = SpyMO;
+
+  const ctx = {
+    pluginId: 'agy-daddy.composer',
+    hostVersion: '1.2.0',
+    hostDom: {
+      getSessionId: () => 'sess-p2-reloc',
+      isAssistantBusy: () => false,
+      sendText: () => true
+    },
+    anchors: {
+      query: (name) => {
+        if (name === 'composer.root') return existingRoot;
+        if (name === 'composer.editor') return existingRoot.querySelector('[contenteditable="true"]');
+        if (name === 'composer.sendButton') return existingRoot.querySelector('[data-testid="input-send-button"]');
+        return null;
+      },
+      queryAll: () => [],
+      observe: () => () => {}
+    },
+    styles: { inject: () => () => {} },
+    services: { provide: () => () => {} },
+    state: { subscribe: () => () => {} },
+    events: {
+      on: (topic, fn) => {
+        if (topic === 'host:dom-mutated@1') domMutatedCb = fn;
+        return () => {};
+      }
+    },
+    settings: {
+      get: () => ({ showQuickBar: true, ghostSuggest: true, showPromptOptimizer: true }),
+      onChange: () => () => {}
+    },
+    bridge: { post: async () => ({}) }
+  };
+
+  try {
+    await mountComposer(ctx);
+    assert.equal(observers.length, 0, 'With data-agy-shared-dom-signal=1, composer must create 0 local MutationObservers');
+    assert.equal(typeof domMutatedCb, 'function');
+
+    const quickBar = doc.getElementById('agy-quick-capsule-bar');
+    const ghostBar = doc.getElementById('agy-next-step-ghost');
+    assert.equal(quickBar.parentElement, containerA);
+    assert.equal(ghostBar.parentElement, containerA);
+
+    // Reuse the SAME rootEl and move it to containerB
+    containerB.appendChild(existingRoot);
+    domMutatedCb({ structural: true, chat: false, roots: [{ kind: 'structural', selector: 'body', tag: 'body' }], seq: 1, ts: Date.now() });
+    await new Promise((r) => setTimeout(r, 160));
+
+    assert.equal(quickBar.parentElement, containerB, 'quickBar must follow reused rootEl to new parent container');
+    assert.equal(ghostBar.parentElement, containerB, 'ghostBar must follow reused rootEl to new parent container');
+    assert.ok(
+      containerB.children.indexOf(quickBar) < containerB.children.indexOf(existingRoot),
+      'quickBar must precede reused rootEl inside containerB'
+    );
+    disposeComposer();
+
+    // Baseline host (hostVersion 1.2.0 + events.on, NO capability attribute) must fall back to local MutationObserver
+    doc.documentElement.removeAttribute('data-agy-shared-dom-signal');
+    observers.length = 0;
+    await mountComposer(ctx);
+    assert.equal(observers.length, 1, 'Baseline host without data-agy-shared-dom-signal must attach local MutationObserver');
+  } finally {
+    disposeComposer();
+    globalThis.MutationObserver = origMO;
+  }
+});
+
+test('P2 composer: refreshes ghost suggestion when confirmation text is prepended >160 chars before an unchanged 170-char reply tail', async () => {
+  const { createMockDocument, createMockElement } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
+  const { mount: mountComposer, dispose: disposeComposer } = require('../src/renderer');
+
+  const doc = createMockDocument();
+  doc.documentElement.setAttribute('data-agy-shared-dom-signal', '1');
+  const root = doc.querySelector('.surface-composer');
+  let domMutatedCb = null;
+
+  const sameTail = '这是一段用于占位验证的末尾总结文本，用于验证最后超过一百七十个字符完全不变时前序内容变更仍触发刷新。'.repeat(4);
+  assert.ok(sameTail.length > 170);
+
+  const agentResp = createMockElement('div', doc);
+  agentResp.setAttribute('data-testid', 'agent-response');
+  agentResp.textContent = `初步分析完成。\n${sameTail}`;
+  doc.body.appendChild(agentResp);
+
+  const ctx = {
+    pluginId: 'agy-daddy.composer',
+    hostVersion: '1.2.0',
+    hostDom: {
+      getSessionId: () => 'sess-p2-700',
+      isAssistantBusy: () => false,
+      sendText: () => true
+    },
+    anchors: {
+      query: (name) => {
+        if (name === 'composer.root') return root;
+        if (name === 'composer.editor') return doc.querySelector('[contenteditable="true"]');
+        if (name === 'composer.sendButton') return doc.querySelector('[data-testid="input-send-button"]');
+        return null;
+      },
+      queryAll: () => [],
+      observe: () => () => {}
+    },
+    styles: { inject: () => () => {} },
+    services: { provide: () => () => {} },
+    state: { subscribe: () => () => {} },
+    events: {
+      on: (topic, fn) => {
+        if (topic === 'host:dom-mutated@1') domMutatedCb = fn;
+        return () => {};
+      }
+    },
+    settings: {
+      get: () => ({ showQuickBar: true, ghostSuggest: true, showPromptOptimizer: true }),
+      onChange: () => () => {}
+    },
+    bridge: { post: async () => ({}) }
+  };
+
+  try {
+    await mountComposer(ctx);
+    const ghostTextEl = doc.querySelector('#agy-next-step-ghost .agy-ns-text');
+    assert.ok(ghostTextEl);
+    assert.equal(ghostTextEl.textContent, '继续下一步');
+
+    // Keep the exact same 170+ char tail, prepend confirmation prompt inside the 700-char window
+    agentResp.textContent = `请确认是否按推荐方案执行。\n${sameTail}`;
+    domMutatedCb({ structural: false, chat: true, roots: [{ kind: 'chat', selector: 'div[data-testid="agent-response"]', tag: 'div' }], seq: 2, ts: Date.now() });
+    await new Promise((r) => setTimeout(r, 160));
+    assert.equal(ghostTextEl.textContent, '确认，按推荐方案执行', 'Ghost suggestion must refresh when confirmation arrives >160 chars before tail');
+  } finally {
+    disposeComposer();
+  }
+});

@@ -138,7 +138,11 @@ async function mount(ctx, options = {}) {
   let promptOptLoading = false;
   let isProgrammaticFill = false;
   let lastRenderSig = '';
+  let lastRenderedSignalKey = '';
+  let lastObservedBusy = Boolean(ctx.hostDom?.isAssistantBusy?.());
+  let mountedRootEl = null;
   let mutDebounceTimer = null;
+  const DOM_HEAL_DEBOUNCE_MS = 120;
   let slashConversionSeq = 0;
   let isDisposed = false;
   const slashConversionTimers = new Set();
@@ -2002,11 +2006,13 @@ async function mount(ctx, options = {}) {
     if (!doc?.createElement) return null;
     const targetRoot = rootEl || resolveComposerRoot();
     if (!targetRoot) {
+      mountedRootEl = null;
       teardownQuickBar();
       teardownGhostBar();
       teardownPromptOptimizer();
       return null;
     }
+    mountedRootEl = targetRoot;
 
     // 提示词优化按钮独立挂载在发送按钮上方，受 showPromptOptimizer 开关控制
     if (settings.showPromptOptimizer !== false) {
@@ -2022,6 +2028,7 @@ async function mount(ctx, options = {}) {
     }
 
     const signals = readContextSignals();
+    lastRenderedSignalKey = buildComposerSignalKey(signals);
     const effectiveContextSnap = resolveEffectiveContextSnap(signals);
 
     const nextCandidates = getGhostSuggestions(signals.lastAssistantText, {
@@ -2390,31 +2397,161 @@ async function mount(ctx, options = {}) {
     scanActionButtons();
   });
 
+  function isMountedBeforeRef(parent, node, ref) {
+    if (!parent || !node || node.isConnected === false || node.parentElement !== parent) return false;
+    if (ref && ref !== node) {
+      const kids = Array.from(parent.children || []);
+      const nIdx = kids.indexOf(node);
+      const rIdx = kids.indexOf(ref);
+      if (rIdx >= 0 && nIdx !== rIdx - 1) return false;
+    }
+    return true;
+  }
+
+  function resolvePromptOptimizerExpectedMount(rootEl) {
+    const footer = typeof rootEl?.querySelector === 'function'
+      ? rootEl.querySelector('.agy-composer-footer')
+      : null;
+    const sendBtn = ctx.anchors.query('composer.sendButton')
+      || (typeof rootEl?.querySelector === 'function'
+        ? rootEl.querySelector('[data-testid="input-send-button"], [data-testid="send-button"], .agy-send-button, button[aria-label*="Send"], button[aria-label*="发送"], [data-testid="input-cancel-button"]')
+        : null);
+    let mountParent = rootEl;
+    let mountRef = null;
+    if (footer) {
+      mountParent = footer.parentElement || rootEl;
+      mountRef = footer;
+    } else if (sendBtn && sendBtn.parentElement && sendBtn.parentElement !== rootEl) {
+      mountParent = sendBtn.parentElement.parentElement || rootEl;
+      mountRef = sendBtn.parentElement;
+    } else if (sendBtn && sendBtn.parentElement === rootEl) {
+      mountParent = rootEl;
+      mountRef = sendBtn;
+    }
+    return { mountParent, mountRef };
+  }
+
+  function areComposerWidgetsConnected(currentRoot) {
+    if (!currentRoot || currentRoot.isConnected === false || currentRoot !== mountedRootEl) return false;
+    const expectedParent = currentRoot.parentElement || currentRoot;
+    const expectedQuickRef = currentRoot.parentElement ? currentRoot : (currentRoot.firstChild || null);
+    if (settings.showPromptOptimizer !== false) {
+      const { mountParent: expectedOptParent, mountRef: expectedOptRef } = resolvePromptOptimizerExpectedMount(currentRoot);
+      if (!isMountedBeforeRef(expectedOptParent, optWrapEl, expectedOptRef)) return false;
+    }
+    if (settings.showQuickBar && !isMountedBeforeRef(expectedParent, quickBarEl, expectedQuickRef)) {
+      return false;
+    }
+    if (settings.ghostSuggest) {
+      const expectedGhostRef = (quickBarEl && quickBarEl.parentElement === expectedParent)
+        ? quickBarEl
+        : expectedQuickRef;
+      if (!isMountedBeforeRef(expectedParent, ghostEl, expectedGhostRef)) return false;
+    }
+    return true;
+  }
+
+  function buildComposerSignalKey(signals) {
+    if (!signals) return '';
+    const text = String(signals.lastAssistantText || '');
+    return `${signals.sessionId || ''}\0${signals.isNewChat ? 1 : 0}\0${signals.isAssistantBusy ? 1 : 0}\0${text.length}\0${text.slice(-800)}`;
+  }
+
+  function isChatTurnNodeOrContains(node) {
+    if (!node || typeof node !== 'object') return false;
+    if (typeof node.getAttribute === 'function') {
+      const tid = node.getAttribute('data-testid');
+      if (tid === 'agent-response' || tid === 'user-message') return true;
+    }
+    if (typeof node.querySelector === 'function') {
+      try {
+        if (node.querySelector('[data-testid="agent-response"], [data-testid="user-message"]')) return true;
+      } catch {}
+    }
+    return false;
+  }
+
+  function doesRecordTouchChatTurn(rec) {
+    if (!rec) return false;
+    let cur = rec.target?.nodeType === 3 ? (rec.target.parentElement || rec.target.parentNode || null) : rec.target;
+    while (cur) {
+      if (typeof cur.getAttribute === 'function') {
+        const tid = cur.getAttribute('data-testid');
+        if (tid === 'agent-response' || tid === 'user-message') return true;
+      }
+      cur = cur.parentElement || cur.parentNode || null;
+    }
+    for (const n of rec.addedNodes || []) {
+      if (isChatTurnNodeOrContains(n)) return true;
+    }
+    for (const n of rec.removedNodes || []) {
+      if (isChatTurnNodeOrContains(n)) return true;
+    }
+    return false;
+  }
+
+  function shouldRefreshConnectedComposer(records, info) {
+    const busyNow = Boolean(ctx.hostDom?.isAssistantBusy?.());
+    const busyFinished = lastObservedBusy && !busyNow;
+    lastObservedBusy = busyNow;
+    if (busyNow) return false;
+    const curSessionId = ctx.hostDom?.getSessionId?.() || '';
+    if (curSessionId !== lastSessionId) return true;
+    if (busyFinished) return true;
+    if (info && typeof info === 'object') {
+      return Boolean(info.chat || info.structural);
+    }
+    if (Array.isArray(records) && records.length > 0) {
+      return records.some((rec) => doesRecordTouchChatTurn(rec));
+    }
+    return false;
+  }
+
+  function handleDomMutationHeal(records, info = null) {
+    if (isDisposed) return;
+    if (pendingSentSubmission) {
+      flushPendingSentSubmission();
+    }
+    if (Array.isArray(records) && records.length > 0) {
+      const allSelfMutations = records.every((rec) => {
+        const t = rec?.target;
+        if (!t) return false;
+        return Boolean(optWrapEl?.contains?.(t) || quickBarEl?.contains?.(t) || ghostEl?.contains?.(t));
+      });
+      if (allSelfMutations) return;
+    }
+    const currentRoot = resolveComposerRoot();
+    if (areComposerWidgetsConnected(currentRoot) && !shouldRefreshConnectedComposer(records, info)) {
+      return;
+    }
+    if (mutDebounceTimer) {
+      clearTimeout(mutDebounceTimer);
+    }
+    mutDebounceTimer = setTimeout(() => {
+      mutDebounceTimer = null;
+      if (isDisposed) return;
+      const rootNow = resolveComposerRoot();
+      if (areComposerWidgetsConnected(rootNow)) {
+        if (Boolean(ctx.hostDom?.isAssistantBusy?.())) return;
+        const nextSignals = readContextSignals();
+        if (buildComposerSignalKey(nextSignals) === lastRenderedSignalKey) {
+          return;
+        }
+      }
+      renderQuickBar(rootNow);
+    }, DOM_HEAL_DEBOUNCE_MS);
+  }
+
   let domHealObserver = null;
-  if (typeof globalThis.MutationObserver === 'function' && doc?.body) {
+  let stopDomMutatedSub = null;
+  if (typeof ctx?.events?.on === 'function' && doc?.documentElement?.getAttribute?.('data-agy-shared-dom-signal') === '1') {
+    stopDomMutatedSub = ctx.events.on('host:dom-mutated@1', (info) => {
+      handleDomMutationHeal(null, info);
+    });
+  } else if (typeof globalThis.MutationObserver === 'function' && doc?.body) {
     try {
       domHealObserver = new globalThis.MutationObserver((records) => {
-        if (pendingSentSubmission) {
-          flushPendingSentSubmission();
-        }
-        const nodesReady = Boolean(
-          (settings.showPromptOptimizer === false || (optWrapEl && optWrapEl.isConnected !== false))
-          && (!settings.showQuickBar || (quickBarEl && quickBarEl.isConnected !== false))
-          && (!settings.ghostSuggest || (ghostEl && ghostEl.isConnected !== false))
-        );
-        if (nodesReady && Array.isArray(records) && records.length > 0) {
-          const allSelfMutations = records.every((rec) => {
-            const t = rec?.target;
-            if (!t) return false;
-            return Boolean(optWrapEl?.contains?.(t) || quickBarEl?.contains?.(t) || ghostEl?.contains?.(t));
-          });
-          if (allSelfMutations) return;
-        }
-        if (mutDebounceTimer) return;
-        mutDebounceTimer = setTimeout(() => {
-          mutDebounceTimer = null;
-          renderQuickBar(resolveComposerRoot());
-        }, 120);
+        handleDomMutationHeal(records);
       });
       domHealObserver.observe(doc.body, { childList: true, subtree: true });
     } catch {}
@@ -2531,6 +2668,7 @@ async function mount(ctx, options = {}) {
     stopComposerObs,
     stopEditorObs,
     stopActionObs,
+    stopDomMutatedSub,
     stopContextSub,
     stopComposerCmdSub,
     () => {
@@ -2549,6 +2687,7 @@ async function mount(ctx, options = {}) {
         clearTimeout(mutDebounceTimer);
         mutDebounceTimer = null;
       }
+      mountedRootEl = null;
       if (toastTimer) {
         clearTimeout(toastTimer);
         toastTimer = null;

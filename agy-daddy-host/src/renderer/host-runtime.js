@@ -756,6 +756,7 @@
       rendererErrors: new Map(),       // pluginId -> { message, at }
       metrics: new Map(),              // pluginId -> { mountMs, observerMs, timersCount, crashes }
       isolatedPlugins: new Set(),      // isolated-world pluginIds observed via xworld
+      isolatedAnchorPlugins: new Set(), // isolated-world pluginIds subscribed via ctx.anchors.observe
       safeModeViewOpen: false,
       settingsInjectionAttemptFailed: false,
       safeModePillPos: null,           // null | { left, top }
@@ -6460,8 +6461,262 @@
     let observerThrottleTimer = null;
     let lastObserverFlushAt = 0;
     let observerPendingStructural = false;
+    let observerPendingChat = false;
     let observerPendingAnchorCheck = false;
+    let sharedDomMutationSeq = 0;
     const OBSERVER_BURST_THROTTLE_MS = 150;
+    const MAX_SHARED_MUTATION_ROOTS = 16;
+    const observerPendingRoots = new Map();
+    let observerPendingRootsOverflowStructural = false;
+    let observerPendingRootsOverflowChat = false;
+    let observerPendingRootsOmittedCount = 0;
+    let observerPendingOverflowStructuralAncestor = null;
+    let observerPendingOverflowChatAncestor = null;
+
+    function findCommonConnectedAncestor(a, b) {
+      const fallback = doc?.body || doc?.documentElement || null;
+      if (!a || !b) return a || b || fallback;
+      if (a === b) return a;
+      const seen = new Set();
+      let cur = a;
+      while (cur) {
+        seen.add(cur);
+        cur = cur.parentElement || cur.parentNode || null;
+      }
+      cur = b;
+      while (cur) {
+        if (seen.has(cur) && cur.isConnected !== false) return cur;
+        cur = cur.parentElement || cur.parentNode || null;
+      }
+      return fallback;
+    }
+
+    function hasIsolatedDomSubscribers() {
+      if (state.isolatedAnchorPlugins.size > 0) return true;
+      const domMutSet = state.events.get('host:dom-mutated@1');
+      if (!domMutSet || domMutSet.size === 0) return false;
+      for (const item of domMutSet) {
+        if (item && item.isIsolated) return true;
+      }
+      return false;
+    }
+
+    function hasSharedMutationSubscribers() {
+      return state.anchorSubs.size > 0
+        || state.isolatedAnchorPlugins.size > 0
+        || (state.events.get('host:dom-mutated@1')?.size || 0) > 0;
+    }
+
+    function escapeCssIdent(value) {
+      const raw = String(value ?? '');
+      if (!raw) return '';
+      const nativeEscape = win?.CSS?.escape || globalThis.CSS?.escape;
+      if (typeof nativeEscape === 'function') {
+        try { return nativeEscape(raw); } catch {}
+      }
+      let out = '';
+      for (let i = 0; i < raw.length; i++) {
+        const ch = raw[i];
+        const code = raw.charCodeAt(i);
+        if (code === 0x0000) {
+          out += '\uFFFD';
+        } else if (
+          (code >= 0x0001 && code <= 0x001f) ||
+          code === 0x007f ||
+          (i === 0 && code >= 0x0030 && code <= 0x0039) ||
+          (i === 1 && code >= 0x0030 && code <= 0x0039 && raw.charCodeAt(0) === 0x002d)
+        ) {
+          out += `\\${code.toString(16)} `;
+        } else if (i === 0 && raw.length === 1 && ch === '-') {
+          out += '\\-';
+        } else if (
+          code >= 0x0080 ||
+          ch === '-' ||
+          ch === '_' ||
+          (code >= 0x0030 && code <= 0x0039) ||
+          (code >= 0x0041 && code <= 0x005a) ||
+          (code >= 0x0061 && code <= 0x007a)
+        ) {
+          out += ch;
+        } else {
+          out += `\\${ch}`;
+        }
+      }
+      return out;
+    }
+
+    function escapeCssAttrValue(value) {
+      return String(value ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    }
+
+    function buildRootSelectorToken(el) {
+      const tag = String(el?.tagName || el?.nodeName || 'div').toLowerCase();
+      const id = el?.id ? String(el.id).trim() : '';
+      const testId = typeof el?.getAttribute === 'function' ? String(el.getAttribute('data-testid') || '').trim() : '';
+      const role = typeof el?.getAttribute === 'function' ? String(el.getAttribute('role') || '').trim() : '';
+      if (id) return `#${escapeCssIdent(id)}`;
+      if (testId) return `${tag}[data-testid="${escapeCssAttrValue(testId)}"]`;
+      if (role) return `${tag}[role="${escapeCssAttrValue(role)}"]`;
+      return tag;
+    }
+
+    function queryAllSafe(selector) {
+      if (!doc || typeof doc.querySelectorAll !== 'function' || !selector) return null;
+      try {
+        return Array.from(doc.querySelectorAll(selector) || []);
+      } catch {
+        return null;
+      }
+    }
+
+    function isUniqueRootSelector(selector, targetEl) {
+      const matches = queryAllSafe(selector);
+      return Array.isArray(matches) && matches.length === 1 && matches[0] === targetEl;
+    }
+
+    function buildDisambiguatedSelector(el) {
+      if (!el || el.isConnected === false) return null;
+      const segments = [];
+      let cur = el;
+      let depth = 0;
+      while (cur && depth < 6) {
+        const tag = String(cur.tagName || cur.nodeName || '').toLowerCase();
+        if (!tag) break;
+        if (tag === 'html' || tag === 'body') {
+          segments.unshift(tag);
+          break;
+        }
+        const curId = cur.id ? String(cur.id).trim() : '';
+        if (curId) {
+          const idSel = `#${escapeCssIdent(curId)}`;
+          if (isUniqueRootSelector(idSel, cur)) {
+            segments.unshift(idSel);
+            break;
+          }
+        }
+        if (cur !== el && typeof cur.getAttribute === 'function') {
+          const curTid = String(cur.getAttribute('data-testid') || '').trim();
+          if (curTid) {
+            const tidSel = `${tag}[data-testid="${escapeCssAttrValue(curTid)}"]`;
+            if (isUniqueRootSelector(tidSel, cur)) {
+              segments.unshift(tidSel);
+              break;
+            }
+          }
+        }
+        let seg = buildRootSelectorToken(cur);
+        const parent = cur.parentElement;
+        if (parent && parent.children) {
+          const kids = Array.from(parent.children);
+          const idx = kids.indexOf(cur);
+          if (idx >= 0) {
+            seg = `${seg}:nth-child(${idx + 1})`;
+          }
+        }
+        segments.unshift(seg);
+        cur = parent;
+        depth++;
+      }
+      const finalCandidate = segments.join(' > ');
+      if (finalCandidate && isUniqueRootSelector(finalCandidate, el)) {
+        return finalCandidate;
+      }
+      return null;
+    }
+
+    function findFallbackAncestorEntry(el) {
+      let cur = el?.parentElement || el?.parentNode || null;
+      while (cur) {
+        if (cur.nodeType === undefined || cur.nodeType === 1) {
+          if (cur.isConnected !== false) {
+            const curId = cur.id ? String(cur.id).trim() : '';
+            const curTid = typeof cur.getAttribute === 'function' ? String(cur.getAttribute('data-testid') || '').trim() : '';
+            const curRole = typeof cur.getAttribute === 'function' ? String(cur.getAttribute('role') || '').trim() : '';
+            const isDocRoot = cur === doc?.body || cur === doc?.documentElement;
+            if (curId || curTid || curRole || isDocRoot) {
+              const sel = buildRootSelectorToken(cur);
+              if (isDocRoot || isUniqueRootSelector(sel, cur)) {
+                return { selector: sel, fallback: true };
+              }
+            }
+          }
+        }
+        cur = cur.parentElement || cur.parentNode || null;
+      }
+      return { selector: 'html', fallback: true };
+    }
+
+    function describeSharedMutationRoot(target, kind) {
+      let el = target;
+      if (el && el.nodeType === 3) {
+        el = el.parentElement || el.parentNode || null;
+      }
+      if (!el || (el.nodeType !== undefined && el.nodeType !== 1)) {
+        return { kind, selector: 'html', tag: 'html' };
+      }
+      const tag = String(el.tagName || el.nodeName || 'div').toLowerCase();
+      const id = el.id ? String(el.id).trim() : '';
+      const testId = typeof el.getAttribute === 'function' ? String(el.getAttribute('data-testid') || '').trim() : '';
+      const role = typeof el.getAttribute === 'function' ? String(el.getAttribute('role') || '').trim() : '';
+      const hasIdent = Boolean(id || testId || role || tag === 'html' || tag === 'body');
+      let selector = buildRootSelectorToken(el);
+      let fallback = false;
+      let locatorHint = '';
+      if (el.isConnected === false || !hasIdent || !isUniqueRootSelector(selector, el)) {
+        const disambiguated = buildDisambiguatedSelector(el);
+        if (disambiguated) {
+          selector = disambiguated;
+        } else {
+          const fb = findFallbackAncestorEntry(el);
+          locatorHint = selector;
+          selector = fb.selector;
+          fallback = true;
+        }
+      }
+      const entry = { kind, selector, tag };
+      if (id) entry.id = id;
+      if (testId) entry.testId = testId;
+      if (role) entry.role = role;
+      if (fallback) {
+        entry.fallback = true;
+        if (locatorHint) entry.targetSelector = locatorHint;
+      }
+      return entry;
+    }
+
+    function recordPendingMutationRoot(target, kind) {
+      let el = target;
+      if (el && el.nodeType === 3) {
+        el = el.parentElement || el.parentNode || null;
+      }
+      if (!el || (el.nodeType !== undefined && el.nodeType !== 1)) {
+        el = doc?.documentElement || null;
+      }
+      if (!el) return;
+      const existing = observerPendingRoots.get(el);
+      if (existing) {
+        if (kind === 'structural' && existing !== 'structural') {
+          observerPendingRoots.set(el, 'structural');
+        }
+        return;
+      }
+      if (observerPendingRoots.size >= MAX_SHARED_MUTATION_ROOTS) {
+        observerPendingRootsOmittedCount++;
+        if (kind === 'structural') {
+          observerPendingRootsOverflowStructural = true;
+          observerPendingOverflowStructuralAncestor = observerPendingOverflowStructuralAncestor
+            ? findCommonConnectedAncestor(observerPendingOverflowStructuralAncestor, el)
+            : el;
+        } else {
+          observerPendingRootsOverflowChat = true;
+          observerPendingOverflowChatAncestor = observerPendingOverflowChatAncestor
+            ? findCommonConnectedAncestor(observerPendingOverflowChatAncestor, el)
+            : el;
+        }
+        return;
+      }
+      observerPendingRoots.set(el, kind);
+    }
 
     function classifySharedMutationTarget(target) {
       let cur = target?.nodeType === 3 ? (target?.parentElement || target?.parentNode || null) : target;
@@ -6492,8 +6747,64 @@
       if (state.disposed) return;
       lastObserverFlushAt = Date.now();
       const runStructural = observerPendingStructural;
+      const runChat = observerPendingChat;
       const runAnchors = observerPendingAnchorCheck || runStructural;
+      const isolatedSubscribers = hasIsolatedDomSubscribers();
+      const domMutSet = state.events.get('host:dom-mutated@1');
+      let hasMainWorldDomSubscribers = false;
+      if (domMutSet && domMutSet.size > 0) {
+        for (const item of domMutSet) {
+          if (item && !item.isIsolated && typeof item.fn === 'function') {
+            hasMainWorldDomSubscribers = true;
+            break;
+          }
+        }
+      }
+      const overflowStructural = observerPendingRootsOverflowStructural;
+      const overflowChat = observerPendingRootsOverflowChat;
+      const omittedRootsCount = observerPendingRootsOmittedCount;
+      const overflowStructuralAncestor = observerPendingOverflowStructuralAncestor;
+      const overflowChatAncestor = observerPendingOverflowChatAncestor;
+      observerPendingRootsOverflowStructural = false;
+      observerPendingRootsOverflowChat = false;
+      observerPendingRootsOmittedCount = 0;
+      observerPendingOverflowStructuralAncestor = null;
+      observerPendingOverflowChatAncestor = null;
+      const rootsTruncated = omittedRootsCount > 0 || overflowStructural || overflowChat;
+      const roots = [];
+      if ((runStructural || runChat || runAnchors) && (isolatedSubscribers || hasMainWorldDomSubscribers)) {
+        const rootByKey = new Map();
+        const addResolvedRoot = (el, kind, isOverflow) => {
+          const entry = describeSharedMutationRoot(el, kind);
+          if (isOverflow) {
+            entry.overflow = true;
+            entry.fallback = true;
+          }
+          const key = `${entry.kind}:${entry.selector}:${entry.targetSelector || ''}`;
+          const prev = rootByKey.get(key);
+          if (prev) {
+            if (isOverflow) {
+              prev.overflow = true;
+              prev.fallback = true;
+            }
+          } else {
+            rootByKey.set(key, entry);
+            roots.push(entry);
+          }
+        };
+        for (const [el, kind] of observerPendingRoots.entries()) {
+          addResolvedRoot(el, kind, false);
+        }
+        if (overflowStructural) {
+          addResolvedRoot(overflowStructuralAncestor || doc?.documentElement || null, 'structural', true);
+        }
+        if (overflowChat) {
+          addResolvedRoot(overflowChatAncestor || doc?.documentElement || null, 'chat', true);
+        }
+      }
+      observerPendingRoots.clear();
       observerPendingStructural = false;
+      observerPendingChat = false;
       observerPendingAnchorCheck = false;
       if (runStructural) {
         syncNativeSettingsIntegration();
@@ -6516,6 +6827,33 @@
           }
         }
       }
+      if (runStructural || runChat || runAnchors) {
+        const sigPayload = {
+          structural: runStructural,
+          chat: runChat,
+          roots,
+          rootsTruncated,
+          seq: ++sharedDomMutationSeq,
+          ts: lastObserverFlushAt
+        };
+        if (rootsTruncated) {
+          sigPayload.omittedRootsCount = omittedRootsCount;
+          const overflowKinds = [];
+          if (overflowStructural) overflowKinds.push('structural');
+          if (overflowChat) overflowKinds.push('chat');
+          sigPayload.overflowKinds = overflowKinds;
+        }
+        if (isolatedSubscribers) {
+          dispatchToIsolated({ event: 'dom.mutated', ...sigPayload });
+        }
+        if (hasMainWorldDomSubscribers) {
+          for (const item of Array.from(domMutSet)) {
+            if (!item.isIsolated && typeof item.fn === 'function') {
+              try { item.fn(sigPayload); } catch {}
+            }
+          }
+        }
+      }
       if (runStructural) {
         evaluateSafeMode();
         scheduleRuntimeHealthReport();
@@ -6529,25 +6867,36 @@
         if (!Array.isArray(records) || records.length === 0) {
           observerPendingStructural = true;
           observerPendingAnchorCheck = true;
+          recordPendingMutationRoot(doc?.documentElement || null, 'structural');
         } else {
           for (const rec of records) {
             if (!rec || !rec.target) {
               observerPendingStructural = true;
               observerPendingAnchorCheck = true;
-              break;
+              recordPendingMutationRoot(doc?.documentElement || null, 'structural');
+              continue;
             }
             const kind = classifySharedMutationTarget(rec.target);
             if (kind === 'structural') {
               observerPendingStructural = true;
               observerPendingAnchorCheck = true;
-              break;
+              recordPendingMutationRoot(rec.target, 'structural');
+              continue;
             }
-            if (kind === 'chat' && state.anchorSubs.size > 0) {
-              observerPendingAnchorCheck = true;
+            if (kind === 'chat') {
+              observerPendingChat = true;
+              recordPendingMutationRoot(rec.target, 'chat');
+              if (state.anchorSubs.size > 0 || state.isolatedAnchorPlugins.size > 0) {
+                observerPendingAnchorCheck = true;
+              }
             }
           }
         }
-        if (!observerPendingStructural && !observerPendingAnchorCheck) return;
+        if (!observerPendingStructural && !((observerPendingAnchorCheck || observerPendingChat) && hasSharedMutationSubscribers())) {
+          observerPendingChat = false;
+          observerPendingAnchorCheck = false;
+          return;
+        }
         if (observerRafPending || observerThrottleTimer !== null) return;
         const elapsed = Date.now() - lastObserverFlushAt;
         if (elapsed >= OBSERVER_BURST_THROTTLE_MS) {
@@ -17715,6 +18064,13 @@
               tab: rawTab,
               pluginId: hasExplicitTarget ? (targetPid || null) : (targetPid || undefined)
             });
+          } else if (action === 'dom.subscribe') {
+            if (detail.pluginId) state.isolatedAnchorPlugins.add(String(detail.pluginId));
+            ensureSharedObserver();
+            val = { ok: true };
+          } else if (action === 'dom.unsubscribe') {
+            if (detail.pluginId) state.isolatedAnchorPlugins.delete(String(detail.pluginId));
+            val = { ok: true };
           } else if (action === 'events.emit') {
             val = { delivered: emitEventImpl(detail.topic, detail.payload) };
           } else if (action === 'events.subscribe') {
@@ -17727,6 +18083,7 @@
               if (item.isIsolated && item.pluginId === pid) { exists = true; break; }
             }
             if (!exists) set.add({ pluginId: pid, isIsolated: true, fn: null });
+            if (topic === 'host:dom-mutated@1') ensureSharedObserver();
             val = { ok: true };
           } else if (action === 'events.unsubscribe') {
             const topic = String(detail.topic || '');
@@ -17814,7 +18171,10 @@
           } else if (action === 'commands.execute') {
             val = await executeCommand(pid, detail.commandId, detail.args || []);
           } else if (action === 'plugin.dispose') {
-            if (detail.pluginId) state.isolatedPlugins.delete(String(detail.pluginId));
+            if (detail.pluginId) {
+              state.isolatedPlugins.delete(String(detail.pluginId));
+              state.isolatedAnchorPlugins.delete(String(detail.pluginId));
+            }
             await disposePlugin(detail.pluginId);
             val = { ok: true };
           } else {
@@ -18749,6 +19109,7 @@
       const inst = state.pluginInstances.get(pluginId);
       state.pluginInstances.delete(pluginId);
       state.isolatedPlugins.delete(pluginId);
+      state.isolatedAnchorPlugins.delete(pluginId);
       state.topbarSuppressedPlugins.delete(pluginId);
       if (inst && typeof inst.pluginObj?.dispose === 'function') {
         try { await inst.pluginObj.dispose(); } catch {}
@@ -19215,6 +19576,7 @@
         hostRetryTimers.clear();
         state.rendererErrors.clear();
         state.isolatedPlugins.clear();
+        state.isolatedAnchorPlugins.clear();
         teardownNativeSettingsMount();
         for (const id of Array.from(state.pluginInstances.keys())) {
           await disposePlugin(id);
@@ -19241,7 +19603,14 @@
         }
         observerRafPending = false;
         observerPendingStructural = false;
+        observerPendingChat = false;
         observerPendingAnchorCheck = false;
+        observerPendingRoots.clear();
+        observerPendingRootsOverflowStructural = false;
+        observerPendingRootsOverflowChat = false;
+        observerPendingRootsOmittedCount = 0;
+        observerPendingOverflowStructuralAncestor = null;
+        observerPendingOverflowChatAncestor = null;
         if (sharedObserver) {
           try { sharedObserver.disconnect(); } catch {}
           sharedObserver = null;
@@ -19257,6 +19626,7 @@
         }
         lastTopbarChromeSignature = null;
         doc?.documentElement?.removeAttribute?.('data-agy-aux-compact');
+        doc?.documentElement?.removeAttribute?.('data-agy-shared-dom-signal');
         doc?.documentElement?.style?.removeProperty?.('--agy-aux-strip-pr');
         if (themeObserver) {
           try { themeObserver.disconnect(); } catch {}
@@ -19325,6 +19695,7 @@
     }
 
     if (doc && typeof doc.createElement === 'function') {
+      doc?.documentElement?.setAttribute?.('data-agy-shared-dom-signal', '1');
       ensureSharedObserver();
       evaluateSafeMode();
     }

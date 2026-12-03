@@ -799,66 +799,6 @@ async function mount(ctx, options = {}) {
     setExportPngPopoverOpen(!pngPopoverOpen);
   }
 
-  async function renderSliceHtmlToPngBase64(sliceHtml, width = 900, estimatedHeightPx = 1200) {
-    const ImgCtor = win?.Image || globalThis.Image;
-    const BlobCtor = win?.Blob || globalThis.Blob;
-    const UrlApi = win?.URL || globalThis.URL;
-    if (typeof ImgCtor !== 'function' || typeof BlobCtor !== 'function' || typeof UrlApi?.createObjectURL !== 'function' || typeof doc?.createElement !== 'function') {
-      return null;
-    }
-    const probeCanvas = doc.createElement('canvas');
-    if (!probeCanvas || typeof probeCanvas.getContext !== 'function' || typeof probeCanvas.toDataURL !== 'function') {
-      return null;
-    }
-    const h = Math.max(320, Math.min(8000, Math.floor(Number(estimatedHeightPx) || 1200)));
-    const w = Math.max(480, Math.floor(Number(width) || 900));
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><foreignObject width="100%" height="100%">${sliceHtml}</foreignObject></svg>`;
-    const svgBlob = new BlobCtor([svg], { type: 'image/svg+xml;charset=utf-8' });
-    const url = UrlApi.createObjectURL(svgBlob);
-    return new Promise((resolve) => {
-      let settled = false;
-      const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        try { UrlApi.revokeObjectURL(url); } catch {}
-        resolve(null);
-      }, 5000);
-      const img = new ImgCtor();
-      img.onload = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        try {
-          probeCanvas.width = w;
-          probeCanvas.height = h;
-          const ctx2d = probeCanvas.getContext('2d');
-          if (!ctx2d) {
-            try { UrlApi.revokeObjectURL(url); } catch {}
-            resolve(null);
-            return;
-          }
-          ctx2d.fillStyle = '#ffffff';
-          ctx2d.fillRect(0, 0, w, h);
-          ctx2d.drawImage(img, 0, 0);
-          const dataUrl = probeCanvas.toDataURL('image/png');
-          try { UrlApi.revokeObjectURL(url); } catch {}
-          resolve(typeof dataUrl === 'string' && dataUrl.startsWith('data:image/png') ? dataUrl : null);
-        } catch {
-          try { UrlApi.revokeObjectURL(url); } catch {}
-          resolve(null);
-        }
-      };
-      img.onerror = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        try { UrlApi.revokeObjectURL(url); } catch {}
-        resolve(null);
-      };
-      img.src = url;
-    });
-  }
-
   async function exportLongImageWithOptions(exportOpts = {}) {
     if (exportLoading) return { ok: false, error: 'EXPORT_IN_PROGRESS' };
     setExportPngPopoverOpen(false);
@@ -878,37 +818,7 @@ async function mount(ctx, options = {}) {
         return { ok: false, error: 'NO_BRIDGE' };
       }
 
-      let preRenderedPngs;
-      if (Array.isArray(exportOpts.preRenderedPngs)) {
-        preRenderedPngs = exportOpts.preRenderedPngs;
-      } else {
-        try {
-          const plan = await ctx.bridge.post('/export-png-plan', {
-            cascadeId: cascadeId || undefined,
-            title: title || undefined,
-            domMessages,
-            startTurn,
-            endTurn,
-            expandThinking,
-            expandCodeBlocks
-          });
-          if (plan?.ok && Array.isArray(plan.slices) && plan.slices.length > 0) {
-            const rendered = [];
-            for (const sl of plan.slices) {
-              const dataUrl = await renderSliceHtmlToPngBase64(sl.html, sl.width, sl.estimatedHeightPx);
-              if (!dataUrl) {
-                rendered.length = 0;
-                break;
-              }
-              rendered.push(dataUrl);
-              await new Promise((r) => setTimeout(r, 0));
-            }
-            if (rendered.length === plan.slices.length) {
-              preRenderedPngs = rendered;
-            }
-          }
-        } catch {}
-      }
+      const preRenderedPngs = Array.isArray(exportOpts.preRenderedPngs) ? exportOpts.preRenderedPngs : undefined;
 
       const res = await ctx.bridge.post('/export-png', {
         saveBehavior,

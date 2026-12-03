@@ -116,7 +116,7 @@ function normalizeDomMessagesToSteps(domMessages = []) {
   const steps = [];
   for (const msg of domMessages) {
     if (!msg || typeof msg !== 'object') continue;
-    const text = String(msg.text || '').trim();
+    const text = String(msg.text ?? msg.content ?? '').trim();
     if (!text) continue;
     if (msg.role === 'user') {
       steps.push({ userInput: { userResponse: text } });
@@ -645,61 +645,205 @@ function buildMinimalPngBuffer(width = LONG_IMAGE_WIDTH, height = 320) {
   ]);
 }
 
+function paethPredictor(a, b, c) {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  if (pb <= pc) return b;
+  return c;
+}
+
+function inspectPngNonBackgroundRatio(pngBuf, opts = {}) {
+  if (!isValidPngBuffer(pngBuf)) {
+    return { valid: false, width: 0, height: 0, sampledPixels: 0, nonBgPixels: 0, ratio: 0 };
+  }
+  let offset = 8;
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = 0;
+  const idatChunks = [];
+  while (offset + 8 <= pngBuf.length) {
+    const len = pngBuf.readUInt32BE(offset);
+    const type = pngBuf.subarray(offset + 4, offset + 8).toString('ascii');
+    const dataStart = offset + 8;
+    const dataEnd = dataStart + len;
+    if (dataEnd + 4 > pngBuf.length) break;
+    const data = pngBuf.subarray(dataStart, dataEnd);
+    if (type === 'IHDR' && data.length >= 13) {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      bitDepth = data[8];
+      colorType = data[9];
+    } else if (type === 'IDAT') {
+      idatChunks.push(data);
+    } else if (type === 'IEND') {
+      break;
+    }
+    offset = dataEnd + 4;
+  }
+  if (!width || !height || bitDepth !== 8 || (colorType !== 2 && colorType !== 6) || idatChunks.length === 0) {
+    return { valid: false, width, height, sampledPixels: 0, nonBgPixels: 0, ratio: 0 };
+  }
+
+  const bpp = colorType === 6 ? 4 : 3;
+  const stride = width * bpp;
+  const raw = zlib.inflateSync(Buffer.concat(idatChunks));
+  if (raw.length < (stride + 1) * height) {
+    return { valid: false, width, height, sampledPixels: 0, nonBgPixels: 0, ratio: 0 };
+  }
+
+  const headerRows = Number.isFinite(Number(opts.skipTopRows)) ? Math.max(0, Math.floor(Number(opts.skipTopRows))) : 60;
+  const startY = Math.min(height, headerRows);
+  const stepX = Math.max(1, Math.floor(Number(opts.stepX) || 2));
+  const stepY = Math.max(1, Math.floor(Number(opts.stepY) || 2));
+  const bgColors = Array.isArray(opts.bgColors) ? opts.bgColors : [
+    [255, 255, 255],
+    [250, 250, 252],
+    [244, 244, 246],
+    [250, 249, 255],
+    [228, 228, 231]
+  ];
+  const tolerance = Number.isFinite(Number(opts.tolerance)) ? Number(opts.tolerance) : 14;
+
+  let prevRow = Buffer.alloc(stride);
+  let curRow = Buffer.alloc(stride);
+  let sampledPixels = 0;
+  let nonBgPixels = 0;
+
+  for (let y = 0; y < height; y++) {
+    const rowOffset = y * (stride + 1);
+    const filterType = raw[rowOffset];
+    for (let i = 0; i < stride; i++) {
+      const x = raw[rowOffset + 1 + i];
+      const a = i >= bpp ? curRow[i - bpp] : 0;
+      const b = prevRow[i];
+      const c = i >= bpp ? prevRow[i - bpp] : 0;
+      let val = x;
+      if (filterType === 1) val = (x + a) & 0xff;
+      else if (filterType === 2) val = (x + b) & 0xff;
+      else if (filterType === 3) val = (x + ((a + b) >> 1)) & 0xff;
+      else if (filterType === 4) val = (x + paethPredictor(a, b, c)) & 0xff;
+      curRow[i] = val;
+    }
+
+    if (y >= startY && (y - startY) % stepY === 0) {
+      for (let x = 0; x < width; x += stepX) {
+        const px = x * bpp;
+        const r = curRow[px];
+        const g = curRow[px + 1];
+        const b = curRow[px + 2];
+        sampledPixels++;
+        const isBg = bgColors.some(([br, bg, bb]) =>
+          Math.abs(r - br) <= tolerance && Math.abs(g - bg) <= tolerance && Math.abs(b - bb) <= tolerance
+        );
+        if (!isBg) nonBgPixels++;
+      }
+    }
+    const swap = prevRow;
+    prevRow = curRow;
+    curRow = swap;
+  }
+
+  return {
+    valid: true,
+    width,
+    height,
+    sampledPixels,
+    nonBgPixels,
+    ratio: sampledPixels > 0 ? nonBgPixels / sampledPixels : 0
+  };
+}
+
 async function renderHtmlToPngBuffer(html, opts = {}) {
   const width = Number.isFinite(Number(opts.width)) ? Math.max(480, Math.floor(Number(opts.width))) : LONG_IMAGE_WIDTH;
-  const height = Number.isFinite(Number(opts.height))
-    ? Math.max(320, Math.min(MAX_SLICE_HEIGHT_PX, Math.floor(Number(opts.height))))
+  const fallbackHeight = Number.isFinite(Number(opts.height))
+    ? Math.max(320, Math.min(16000, Math.floor(Number(opts.height))))
     : 1200;
 
-  if (typeof opts.pngRenderer === 'function') {
-    const customBuf = await opts.pngRenderer(html, opts);
-    return Buffer.isBuffer(customBuf) ? customBuf : Buffer.from(customBuf || '');
+  const customRenderer = typeof opts.pngRenderer === 'function'
+    ? opts.pngRenderer
+    : (isTestEnv() && typeof globalThis.__AGY_TEST_PNG_RENDERER__ === 'function' ? globalThis.__AGY_TEST_PNG_RENDERER__ : null);
+
+  if (customRenderer) {
+    const customBuf = await customRenderer(html, { ...opts, width, height: fallbackHeight });
+    const outBuf = Buffer.isBuffer(customBuf) ? customBuf : Buffer.from(customBuf || '');
+    if (!isValidPngBuffer(outBuf)) {
+      throw new Error('PNG_RENDER_FAILED: 自定义 PNG 渲染器未返回有效 PNG 数据');
+    }
+    return outBuf;
   }
 
   const preRendered = decodePreRenderedPng(opts.preRenderedPng);
   if (preRendered) return preRendered;
 
   if (!isTestEnv() && opts.allowSystemPng !== false) {
+    const chromeBin = findHeadlessChromeBinary(opts.chromeBin);
+    if (!chromeBin) {
+      throw new Error('PNG_RENDERER_UNAVAILABLE: 未找到可用的 Chrome/Edge/Chromium 无头浏览器，无法导出 PNG 长图（可安装 Chrome 或设置 AGY_DADDY_PDF_CHROME）');
+    }
+
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cnav-png-'));
     const tmpHtml = path.join(tmpDir, 'export.html');
+    const measureHtmlPath = path.join(tmpDir, 'measure.html');
     const tmpPng = path.join(tmpDir, 'export.png');
     try {
-      fs.writeFileSync(tmpHtml, String(html || ''), 'utf8');
-      const chromeBin = findHeadlessChromeBinary(opts.chromeBin);
-      if (chromeBin) {
-        const res = await runExecFile(chromeBin, [
+      const htmlStr = String(html || '');
+      fs.writeFileSync(tmpHtml, htmlStr, 'utf8');
+
+      let targetHeight = fallbackHeight;
+      try {
+        const measureScript = '<script>document.documentElement.setAttribute("data-card-height", String(Math.ceil((document.querySelector(".card-shell")||document.body).getBoundingClientRect().height)));</script></body>';
+        const measureHtml = htmlStr.includes('</body>') ? htmlStr.replace('</body>', measureScript) : `${htmlStr}${measureScript}`;
+        fs.writeFileSync(measureHtmlPath, measureHtml, 'utf8');
+        const domRes = await runExecFile(chromeBin, [
           '--headless=new',
           '--disable-gpu',
           '--no-sandbox',
-          '--hide-scrollbars',
-          `--window-size=${width},${height}`,
-          `--screenshot=${tmpPng}`,
-          pathToFileURL(tmpHtml).href
-        ], { timeout: 45000 });
+          `--window-size=${width},800`,
+          '--dump-dom',
+          pathToFileURL(measureHtmlPath).href
+        ], { timeout: 30000 });
+        if (domRes.ok && domRes.stdout) {
+          const match = domRes.stdout.match(/data-card-height="(\d+)"/);
+          if (match) {
+            targetHeight = Math.max(320, Math.min(16000, Number(match[1])));
+          }
+        }
+      } catch {}
+
+      const attempts = [
+        ['--headless=new', '--disable-gpu', '--no-sandbox', '--hide-scrollbars', `--window-size=${width},${targetHeight}`, `--screenshot=${tmpPng}`, pathToFileURL(tmpHtml).href],
+        ['--headless', '--disable-gpu', '--no-sandbox', '--hide-scrollbars', `--window-size=${width},${targetHeight}`, `--screenshot=${tmpPng}`, pathToFileURL(tmpHtml).href]
+      ];
+      let lastDetail = '';
+      for (const args of attempts) {
+        const res = await runExecFile(chromeBin, args, { timeout: 45000 });
         if (res.ok && fs.existsSync(tmpPng)) {
           const buf = fs.readFileSync(tmpPng);
-          if (isValidPngBuffer(buf)) return buf;
-        }
-        const legacyRes = await runExecFile(chromeBin, [
-          '--headless',
-          '--disable-gpu',
-          '--no-sandbox',
-          '--hide-scrollbars',
-          `--window-size=${width},${height}`,
-          `--screenshot=${tmpPng}`,
-          pathToFileURL(tmpHtml).href
-        ], { timeout: 45000 });
-        if (legacyRes.ok && fs.existsSync(tmpPng)) {
-          const buf = fs.readFileSync(tmpPng);
-          if (isValidPngBuffer(buf)) return buf;
+          if (isValidPngBuffer(buf)) {
+            const inspected = inspectPngNonBackgroundRatio(buf);
+            if (!inspected.valid || inspected.nonBgPixels > 0) {
+              return buf;
+            }
+            lastDetail = '无头浏览器截取结果为空白图像';
+          }
+        } else {
+          lastDetail = (res.stderr || res.error || '').trim();
         }
       }
-    } catch {} finally {
+      throw new Error(`PNG_RENDER_FAILED: 无头浏览器截屏失败${lastDetail ? `（${lastDetail.slice(0, 160)}）` : ''}`);
+    } finally {
       try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
     }
   }
 
-  return buildMinimalPngBuffer(width, height);
+  if (isTestEnv() && opts.allowStubPng === true) {
+    return buildMinimalPngBuffer(width, fallbackHeight);
+  }
+  throw new Error('PNG_RENDERER_UNAVAILABLE: 未检测到可用 PNG 渲染器，拒绝输出空白占位图');
 }
 
 function exportConversationHtml(steps = [], meta = {}) {
@@ -1228,6 +1372,7 @@ module.exports = {
   buildSliceFilePath,
   isValidPngBuffer,
   decodePreRenderedPng,
+  inspectPngNonBackgroundRatio,
   buildMinimalPngBuffer,
   renderHtmlToPngBuffer,
   buildMinimalPdfBuffer,

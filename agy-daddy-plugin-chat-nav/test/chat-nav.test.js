@@ -27,6 +27,7 @@ const {
   exportConversationLongImageHtml,
   buildSliceFilePath,
   isValidPngBuffer,
+  inspectPngNonBackgroundRatio,
   buildMinimalPngBuffer,
   renderHtmlToPngBuffer,
   buildMinimalPdfBuffer,
@@ -2175,13 +2176,71 @@ test('conversation-export 长图 PNG 分段、代码/思考块折叠及 Markdown
   assert.match(expandedHtml, /Thinking · 已展开/);
   assert.equal(expandedHtml.includes('已折叠 8 行'), false);
 
-  assert.equal(buildSliceFilePath('/tmp/chat.png', 0, 1), '/tmp/chat.png');
-  assert.equal(buildSliceFilePath('/tmp/chat.png', 1, 3), '/tmp/chat-part-2.png');
+  const samplePngBase = path.join(os.tmpdir(), 'chat.png');
+  assert.equal(buildSliceFilePath(samplePngBase, 0, 1), samplePngBase);
+  assert.equal(buildSliceFilePath(samplePngBase, 1, 3), path.join(os.tmpdir(), 'chat-part-2.png'));
 
-  const pngBuf = await renderHtmlToPngBuffer(foldedHtml, { width: 900, height: 600 });
+  const blankStub = buildMinimalPngBuffer(900, 320);
+  assert.equal(isValidPngBuffer(blankStub), true);
+  assert.equal(inspectPngNonBackgroundRatio(blankStub).nonBgPixels, 0);
+
+  await assert.rejects(
+    () => renderHtmlToPngBuffer(foldedHtml, { width: 900, height: 600 }),
+    /PNG_RENDERER_UNAVAILABLE/
+  );
+
+  const zlib = require('node:zlib');
+  const buildContentPng = (w, h) => {
+    const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(w, 0);
+    ihdr.writeUInt32BE(h, 4);
+    ihdr[8] = 8;
+    ihdr[9] = 2;
+    const stride = 1 + w * 3;
+    const raw = Buffer.alloc(stride * h, 255);
+    for (let y = 0; y < h; y++) {
+      raw[y * stride] = 0;
+      if (y >= 90 && y <= 260) {
+        for (let x = 80; x < w - 80; x++) {
+          const p = y * stride + 1 + x * 3;
+          raw[p] = 32;
+          raw[p + 1] = 32;
+          raw[p + 2] = 44;
+        }
+      }
+    }
+    const idat = zlib.deflateSync(raw);
+    const crc32 = (buf) => {
+      let c = 0xffffffff;
+      for (const b of buf) {
+        c ^= b;
+        for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      }
+      return (c ^ 0xffffffff) >>> 0;
+    };
+    const chunk = (t, d) => {
+      const tb = Buffer.from(t, 'ascii');
+      const lb = Buffer.alloc(4);
+      lb.writeUInt32BE(d.length, 0);
+      const cb = Buffer.alloc(4);
+      cb.writeUInt32BE(crc32(Buffer.concat([tb, d])), 0);
+      return Buffer.concat([lb, tb, d, cb]);
+    };
+    return Buffer.concat([pngSig, chunk('IHDR', ihdr), chunk('IDAT', idat), chunk('IEND', Buffer.alloc(0))]);
+  };
+
+  const pngBuf = await renderHtmlToPngBuffer(foldedHtml, {
+    width: 900,
+    height: 600,
+    pngRenderer: () => buildContentPng(900, 600)
+  });
   assert.equal(isValidPngBuffer(pngBuf), true);
   assert.equal(pngBuf.readUInt32BE(16), 900);
   assert.equal(pngBuf.readUInt32BE(20), 600);
+  const ratioInfo = inspectPngNonBackgroundRatio(pngBuf);
+  assert.equal(ratioInfo.valid, true);
+  assert.ok(ratioInfo.nonBgPixels > 0 && ratioInfo.ratio > 0.05, 'PNG body must contain non-background content pixels');
 });
 
 test('session-batch 原生 RPC 列表、批量归档/取消归档与强制二次确认删除（不删磁盘文件）', async () => {
@@ -2255,6 +2314,27 @@ test('session-batch 原生 RPC 列表、批量归档/取消归档与强制二次
   const fbDel = await batchDeleteSessions(fallbackRpc, ['fb-1'], { confirmed: true });
   assert.equal(fbDel.ok, true);
   assert.equal(fbDel.succeeded[0].method, 'DeleteCascadeTrajectory');
+
+  // ConversationService/ListConversations 返回空数组时也应回退 GetAllCascadeTrajectories
+  const emptyListRpc = {
+    async call(method) {
+      if (method === 'product.v1.ConversationService/ListConversations') {
+        return { conversations: [] };
+      }
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'traj-only-1': { summary: '仅 Trajectory 会话', lastModifiedTime: '2026-12-03T06:00:00Z' }
+          }
+        };
+      }
+      return { ok: true };
+    }
+  };
+  const emptyFallbackRes = await listSessions(emptyListRpc);
+  assert.equal(emptyFallbackRes.ok, true);
+  assert.equal(emptyFallbackRes.source, 'GetAllCascadeTrajectories');
+  assert.equal(emptyFallbackRes.sessions[0].cascadeId, 'traj-only-1');
 });
 
 test('浮栏长图 PNG/MD 弹层与批量归档/取消归档/二次确认删除全链路及零残留', async () => {
@@ -2269,8 +2349,56 @@ test('浮栏长图 PNG/MD 弹层与批量归档/取消归档/二次确认删除�
 
   const tmpExportDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cnav-png-e2e-'));
   const prevExportDir = process.env.AGY_DADDY_EXPORT_DIR;
+  const prevBrainDir = process.env.AGY_DADDY_BRAIN_DIR;
   const prevDlgRes = process.env.AGY_DADDY_TEST_SAVE_DIALOG_RESULT;
+  const prevTestPngRenderer = globalThis.__AGY_TEST_PNG_RENDERER__;
   process.env.AGY_DADDY_EXPORT_DIR = tmpExportDir;
+  process.env.AGY_DADDY_BRAIN_DIR = path.join(tmpExportDir, '__no_brain__');
+
+  const zlib = require('node:zlib');
+  let lastRenderedPngHtml = '';
+  globalThis.__AGY_TEST_PNG_RENDERER__ = (htmlInput, opts = {}) => {
+    lastRenderedPngHtml = String(htmlInput || '');
+    const w = opts.width || 900;
+    const h = 420;
+    const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(w, 0);
+    ihdr.writeUInt32BE(h, 4);
+    ihdr[8] = 8;
+    ihdr[9] = 2;
+    const stride = 1 + w * 3;
+    const raw = Buffer.alloc(stride * h, 255);
+    for (let y = 0; y < h; y++) {
+      raw[y * stride] = 0;
+      if (y >= 80 && y <= 240) {
+        for (let x = 60; x < w - 60; x++) {
+          const p = y * stride + 1 + x * 3;
+          raw[p] = 24;
+          raw[p + 1] = 24;
+          raw[p + 2] = 36;
+        }
+      }
+    }
+    const idat = zlib.deflateSync(raw);
+    const crc32 = (buf) => {
+      let c = 0xffffffff;
+      for (const b of buf) {
+        c ^= b;
+        for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      }
+      return (c ^ 0xffffffff) >>> 0;
+    };
+    const chunk = (t, d) => {
+      const tb = Buffer.from(t, 'ascii');
+      const lb = Buffer.alloc(4);
+      lb.writeUInt32BE(d.length, 0);
+      const cb = Buffer.alloc(4);
+      cb.writeUInt32BE(crc32(Buffer.concat([tb, d])), 0);
+      return Buffer.concat([lb, tb, d, cb]);
+    };
+    return Buffer.concat([pngSig, chunk('IHDR', ihdr), chunk('IDAT', idat), chunk('IEND', Buffer.alloc(0))]);
+  };
 
   const sessionMap = new Map([
     ['sess-1', { conversationId: 'sess-1', annotations: { title: '测试会话 A', archived: false }, lastModifiedTime: '2026-12-03T05:00:00Z' }],
@@ -2288,6 +2416,13 @@ test('浮栏长图 PNG/MD 弹层与批量归档/取消归档/二次确认删除�
       { tag: 'button', attr: 'data-testid', val: 'thinking-collapsible-trigger' }
     ],
     onRpc(method, body) {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'sess-1': { lastModifiedTime: '2026-12-03T05:00:00Z', summary: '测试会话 A' }
+          }
+        };
+      }
       if (method === 'product.v1.ConversationService/ListConversations') {
         return { conversations: Array.from(sessionMap.values()) };
       }
@@ -2325,7 +2460,7 @@ test('浮栏长图 PNG/MD 弹层与批量归档/取消归档/二次确认删除�
       exportSaveDir: tmpExportDir
     });
 
-    // 1. 长图弹层导出 PNG
+    // 1. 长图弹层导出 PNG（不依赖本机 brain 目录，校验内容像素与轮次）
     const pngToggleBtn = harness.mockDoc.getElementById('agy-nav-export-png');
     const pngPopover = harness.mockDoc.getElementById('agy-export-png-popover');
     assert.ok(pngToggleBtn);
@@ -2340,7 +2475,35 @@ test('浮栏长图 PNG/MD 弹层与批量归档/取消归档/二次确认删除�
     await waitUntil(() => !pngToggleBtn.disabled && fs.readdirSync(tmpExportDir).some((f) => f.endsWith('.png')));
     const pngFiles = fs.readdirSync(tmpExportDir).filter((f) => f.endsWith('.png'));
     assert.equal(pngFiles.length, 1);
-    assert.equal(isValidPngBuffer(fs.readFileSync(path.join(tmpExportDir, pngFiles[0]))), true);
+    const pngBytes = fs.readFileSync(path.join(tmpExportDir, pngFiles[0]));
+    assert.equal(isValidPngBuffer(pngBytes), true);
+    const pngRatio = inspectPngNonBackgroundRatio(pngBytes);
+    assert.equal(pngRatio.valid, true);
+    assert.ok(pngRatio.nonBgPixels > 0 && pngRatio.ratio > 0.05);
+    assert.match(lastRenderedPngHtml, /如何导出长图/);
+    assert.match(lastRenderedPngHtml, /Turns 1-2 \/ 4/);
+
+    // 1b. 零轮次与无可用 PNG 渲染器时必须明确失败，不得写空白文件
+    const chatNavNode = harness.bus.getServiceProxy('chat-nav-node');
+    const emptyErrRes = await chatNavNode.exportConversation({
+      format: 'md',
+      steps: [],
+      saveBehavior: 'direct',
+      outputDir: tmpExportDir
+    });
+    assert.equal(emptyErrRes.ok, false);
+    assert.equal(emptyErrRes.error, 'NO_SESSION_DATA');
+
+    delete globalThis.__AGY_TEST_PNG_RENDERER__;
+    const noRendererRes = await chatNavNode.exportConversation({
+      format: 'png',
+      cascadeId: 'sess-1',
+      saveBehavior: 'direct',
+      outputDir: tmpExportDir
+    });
+    assert.equal(noRendererRes.ok, false);
+    assert.match(String(noRendererRes.error || ''), /PNG_RENDERER_UNAVAILABLE/);
+    assert.equal(fs.readdirSync(tmpExportDir).filter((f) => f.endsWith('.png')).length, 1);
 
     // 2. 长图弹层旁路快捷导出 Markdown
     pngToggleBtn.click();
@@ -2405,13 +2568,17 @@ test('浮栏长图 PNG/MD 弹层与批量归档/取消归档/二次确认删除�
     assert.equal(sessionMap.has('sess-4'), true);
 
     // 5. 卸载零残留
-    await harness.cleanup();
+    await harness.unloadPlugin('agy-daddy.chat-nav');
     harness.assertCleanDispose('agy-daddy.chat-nav');
     assert.equal(harness.mockDoc.getElementById('agy-chat-nav-float'), null);
     assert.equal(harness.mockDoc.getElementById('agy-batch-sessions-panel'), null);
     assert.equal(harness.mockDoc.getElementById('agy-batch-delete-confirm-dialog'), null);
   } finally {
     await harness.cleanup().catch(() => {});
+    if (prevTestPngRenderer === undefined) delete globalThis.__AGY_TEST_PNG_RENDERER__;
+    else globalThis.__AGY_TEST_PNG_RENDERER__ = prevTestPngRenderer;
+    if (prevBrainDir === undefined) delete process.env.AGY_DADDY_BRAIN_DIR;
+    else process.env.AGY_DADDY_BRAIN_DIR = prevBrainDir;
     if (prevExportDir === undefined) delete process.env.AGY_DADDY_EXPORT_DIR;
     else process.env.AGY_DADDY_EXPORT_DIR = prevExportDir;
     if (prevDlgRes === undefined) delete process.env.AGY_DADDY_TEST_SAVE_DIALOG_RESULT;

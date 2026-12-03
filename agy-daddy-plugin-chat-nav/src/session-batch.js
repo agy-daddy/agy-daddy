@@ -51,24 +51,29 @@ async function listSessions(rpc, opts = {}) {
   let source = '';
   let lastError = '';
 
-  try {
-    const resp = await rpc.call('product.v1.ConversationService/ListConversations', {
-      pageSize: Number.isFinite(Number(opts.limit)) ? Math.max(1, Math.min(500, Math.floor(Number(opts.limit)))) : 200
-    });
-    const list = Array.isArray(resp?.conversations)
-      ? resp.conversations
-      : (Array.isArray(resp?.items) ? resp.items : null);
-    if (list) {
-      sessions = list
-        .map((item) => normalizeConversationRecord(item))
-        .filter(Boolean);
-      source = 'ConversationService';
+  const {
+    list = null,
+    convServiceEmpty = false
+  } = await (async () => {
+    try {
+      const resp = await rpc.call('product.v1.ConversationService/ListConversations', {
+        pageSize: Number.isFinite(Number(opts.limit)) ? Math.max(1, Math.min(500, Math.floor(Number(opts.limit)))) : 200
+      });
+      const arr = Array.isArray(resp?.conversations)
+        ? resp.conversations
+        : (Array.isArray(resp?.items) ? resp.items : null);
+      return { list: arr, convServiceEmpty: Array.isArray(arr) && arr.length === 0 };
+    } catch (err) {
+      lastError = String(err?.message || 'LIST_CONVERSATIONS_FAILED');
+      return { list: null, convServiceEmpty: false };
     }
-  } catch (err) {
-    lastError = String(err?.message || 'LIST_CONVERSATIONS_FAILED');
-    if (!isUnsupportedRpcError(err)) {
-      // Fallback to GetAllCascadeTrajectories if ConversationService fails
-    }
+  })();
+
+  if (list && list.length > 0) {
+    sessions = list
+      .map((item) => normalizeConversationRecord(item))
+      .filter(Boolean);
+    source = 'ConversationService';
   }
 
   if (!sessions) {
@@ -86,6 +91,11 @@ async function listSessions(rpc, opts = {}) {
     } catch (err) {
       lastError = String(err?.message || lastError || 'RPC_LIST_FAILED');
     }
+  }
+
+  if (!sessions && convServiceEmpty) {
+    sessions = [];
+    source = 'ConversationService';
   }
 
   if (!sessions) {

@@ -13,6 +13,7 @@ const {
   pickLatestCascadeId,
   buildExportFilename,
   normalizeDomMessagesToSteps,
+  extractConversationTurns,
   exportConversationMarkdown,
   exportConversationHtml,
   sliceStepsForLongImage,
@@ -148,6 +149,20 @@ async function activate(host) {
       maxSliceHeightPx: opts.maxSliceHeightPx,
       maxSlices: opts.maxSlices
     });
+    if (plan.totalTurns === 0 || plan.slices.every((sl) => !Array.isArray(sl.turns) || sl.turns.length === 0)) {
+      return {
+        ok: false,
+        error: 'NO_SESSION_DATA',
+        filePath: null,
+        filePaths: [],
+        bytesWritten: 0,
+        partCount: 0,
+        totalTurns: plan.totalTurns,
+        selectedRange: plan.selectedRange,
+        truncated: false,
+        warning: ''
+      };
+    }
     const totalSlices = plan.slices.length;
     const preRenderedList = Array.isArray(opts.preRenderedPngs) ? opts.preRenderedPngs : [];
     const filePaths = [];
@@ -163,14 +178,31 @@ async function activate(host) {
         totalTurns: plan.totalTurns,
         width: opts.width || LONG_IMAGE_WIDTH
       });
-      const pngBuf = await renderHtmlToPngBuffer(sliceHtml, {
-        width: opts.width || LONG_IMAGE_WIDTH,
-        height: Math.min(MAX_SLICE_HEIGHT_PX, slice.estimatedHeightPx + 80),
-        preRenderedPng: preRenderedList[i],
-        pngRenderer: opts.pngRenderer,
-        chromeBin: opts.chromeBin,
-        allowSystemPng: opts.allowSystemPng
-      });
+      let pngBuf;
+      try {
+        pngBuf = await renderHtmlToPngBuffer(sliceHtml, {
+          width: opts.width || LONG_IMAGE_WIDTH,
+          height: Math.min(MAX_SLICE_HEIGHT_PX, slice.estimatedHeightPx + 80),
+          preRenderedPng: preRenderedList[i],
+          pngRenderer: opts.pngRenderer,
+          chromeBin: opts.chromeBin,
+          allowSystemPng: opts.allowSystemPng,
+          allowStubPng: opts.allowStubPng
+        });
+      } catch (err) {
+        return {
+          ok: false,
+          error: err?.message || 'PNG_RENDER_FAILED',
+          filePath: filePaths[0] || null,
+          filePaths,
+          bytesWritten: totalBytes,
+          partCount: totalSlices,
+          totalTurns: plan.totalTurns,
+          selectedRange: plan.selectedRange,
+          truncated: plan.truncated,
+          warning: plan.warning
+        };
+      }
       if (targetPath) {
         const slicePath = buildSliceFilePath(targetPath, i, totalSlices);
         const writeRes = writeBinaryFileSafe(slicePath, pngBuf, { maxBytes: 16 * 1024 * 1024 });
@@ -264,6 +296,19 @@ async function activate(host) {
       const format = normalizeExportFormat(opts.format || 'md');
       const { cascadeId, steps } = await resolveConversationData(opts);
       const saveBehavior = resolveSaveBehavior(opts);
+      const extracted = extractConversationTurns(steps, opts);
+      if (extracted.turns.length === 0) {
+        return {
+          ok: false,
+          cancelled: false,
+          format,
+          saveBehavior,
+          cascadeId: cascadeId || null,
+          filePath: null,
+          totalTurns: extracted.totalTurns,
+          error: 'NO_SESSION_DATA'
+        };
+      }
 
       const defaultDir = resolveDefaultExportDir(opts.outputDir, current);
       const defaultName = buildExportFilename({ title: opts.title, cascadeId, format });
@@ -359,6 +404,22 @@ async function activate(host) {
       const formats = normalizeExportFormats(opts.formats || current.exportFormats);
       const { cascadeId, steps } = await resolveConversationData(opts);
       const saveBehavior = resolveSaveBehavior(opts);
+      const extracted = extractConversationTurns(steps, opts);
+      if (extracted.turns.length === 0) {
+        return {
+          ok: false,
+          cancelled: false,
+          formats,
+          saveBehavior,
+          cascadeId: cascadeId || null,
+          targetDir: null,
+          results: [],
+          succeeded: [],
+          failed: [],
+          totalTurns: extracted.totalTurns,
+          error: 'NO_SESSION_DATA'
+        };
+      }
       const defaultDir = resolveDefaultExportDir(opts.outputDir, current);
       const exportDate = opts.date instanceof Date ? opts.date : new Date();
 

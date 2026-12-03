@@ -550,6 +550,29 @@ async function mount(ctx) {
     return Math.min(18, Math.max(11, Math.round(n)));
   }
 
+  function normalizePathFilterList(raw) {
+    const items = Array.isArray(raw) ? raw : String(raw || '').split(/[;\r\n]+/);
+    const out = [];
+    const seen = new Set();
+    for (const item of items) {
+      if (typeof item !== 'string') continue;
+      const trimmed = item.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+    return out;
+  }
+
+  function sameStringList(a, b) {
+    if (a === b) return true;
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (a[i] !== b[i]) return false;
+    }
+    return true;
+  }
+
   let settings = {
     viewMode: ctx?.settings?.get?.()?.viewMode === 'native' ? 'native' : 'enhanced',
     autoExpandActiveWorktree: ctx?.settings?.get?.()?.autoExpandActiveWorktree !== false,
@@ -557,6 +580,8 @@ async function mount(ctx) {
     autoSortByLatestReply: Boolean(ctx?.settings?.get?.()?.autoSortByLatestReply),
     includeCliSessions: Boolean(ctx?.settings?.get?.()?.includeCliSessions),
     includeCliTrustedProjects: Boolean(ctx?.settings?.get?.()?.includeCliTrustedProjects),
+    cliTrustedProjectsAllowlist: normalizePathFilterList(ctx?.settings?.get?.()?.cliTrustedProjectsAllowlist),
+    cliTrustedProjectsBlocklist: normalizePathFilterList(ctx?.settings?.get?.()?.cliTrustedProjectsBlocklist),
     fontSize: normalizeFontSize(ctx?.settings?.get?.()?.fontSize),
     worktreeBasePath: String(ctx?.settings?.get?.()?.worktreeBasePath || '').trim()
   };
@@ -1433,12 +1458,16 @@ async function mount(ctx) {
     const reqEpoch = bootstrapSettingsEpoch;
     const reqIncludeCliSessions = settings.includeCliSessions;
     const reqIncludeCliTrustedProjects = settings.includeCliTrustedProjects;
+    const reqCliTrustedProjectsAllowlist = settings.cliTrustedProjectsAllowlist;
+    const reqCliTrustedProjectsBlocklist = settings.cliTrustedProjectsBlocklist;
     const isStaleResponse = () => (
       disposed
       || reqEpoch !== bootstrapSettingsEpoch
       || reqSeq < latestAppliedBootstrapSeq
       || reqIncludeCliSessions !== settings.includeCliSessions
       || reqIncludeCliTrustedProjects !== settings.includeCliTrustedProjects
+      || !sameStringList(reqCliTrustedProjectsAllowlist, settings.cliTrustedProjectsAllowlist)
+      || !sameStringList(reqCliTrustedProjectsBlocklist, settings.cliTrustedProjectsBlocklist)
     );
     const task = (async () => {
       try {
@@ -1446,6 +1475,8 @@ async function mount(ctx) {
           includeArchived: showArchived,
           includeCliSessions: reqIncludeCliSessions,
           includeCliTrustedProjects: reqIncludeCliTrustedProjects,
+          cliTrustedProjectsAllowlist: reqCliTrustedProjectsAllowlist,
+          cliTrustedProjectsBlocklist: reqCliTrustedProjectsBlocklist,
           refreshWorktrees: Boolean(opts.refreshWorktrees),
           ...(opts.skipWorktrees && !opts.refreshWorktrees ? { skipWorktrees: true } : {}),
           ...(opts.orgOnly ? { orgOnly: true } : {}),
@@ -9151,6 +9182,15 @@ async function mount(ctx) {
         if (typeof nextVals.includeCliTrustedProjects === 'boolean') {
           includeCliTrustedProjectsChanged = settings.includeCliTrustedProjects !== nextVals.includeCliTrustedProjects;
           settings.includeCliTrustedProjects = nextVals.includeCliTrustedProjects;
+        }
+        for (const listKey of ['cliTrustedProjectsAllowlist', 'cliTrustedProjectsBlocklist']) {
+          if (Array.isArray(nextVals[listKey]) || typeof nextVals[listKey] === 'string') {
+            const nextList = normalizePathFilterList(nextVals[listKey]);
+            if (!sameStringList(settings[listKey], nextList)) {
+              settings[listKey] = nextList;
+              includeCliTrustedProjectsChanged = true;
+            }
+          }
         }
         if (typeof nextVals.fontSize === 'number') {
           settings.fontSize = normalizeFontSize(nextVals.fontSize);

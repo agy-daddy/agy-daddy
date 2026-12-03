@@ -11,6 +11,9 @@ const {
   resolveCliSettingsPath,
   makeTrustedPathDedupKey,
   parseTrustedWorkspacesFromSettings,
+  parsePathFilterList,
+  compilePathFilterRules,
+  matchesPathFilterRules,
   readCliTrustedProjects
 } = require('../src/cli-trusted-projects');
 
@@ -254,6 +257,138 @@ test('readCliTrustedProjects silently skips missing config, invalid JSON, and un
     try {
       fs.chmodSync(noSearchDir, 0o755);
     } catch {}
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('parsePathFilterList splits on semicolons/newlines, trims, dedups, and accepts arrays', () => {
+  assert.deepEqual(parsePathFilterList(''), []);
+  assert.deepEqual(parsePathFilterList(undefined), []);
+  assert.deepEqual(
+    parsePathFilterList(' /a ; ;/b\n/a\r\n ~/c ;bad\0entry'),
+    ['/a', '/b', '~/c']
+  );
+  assert.deepEqual(parsePathFilterList(['/x', ' /y ', 1, '', '/x']), ['/x', '/y']);
+});
+
+test('compilePathFilterRules matches path prefixes by segment, ~ expansion, wildcards, and ignores relative entries', () => {
+  const opts = { homeDir: '/home/tester', caseInsensitive: false };
+  const rules = compilePathFilterRules('/work/team; ~/Projects/demo; relative/dir; /src/**/repo-*; **/node_modules; /opt/a?c', opts);
+  const hit = (p) => matchesPathFilterRules(rules, [p], { caseInsensitive: false });
+  assert.equal(rules.length, 5, 'relative entry must be ignored');
+  assert.equal(hit('/work/team'), true);
+  assert.equal(hit('/work/team/'), true);
+  assert.equal(hit('/work/team/app'), true);
+  assert.equal(hit('/work/teammate'), false, 'prefix must match whole path segments');
+  assert.equal(hit('/home/tester/Projects/demo/sub'), true);
+  assert.equal(hit('/home/tester/Projects/demo2'), false);
+  assert.equal(hit('/x/relative/dir'), false);
+  assert.equal(hit('/src/a/b/repo-one'), true);
+  assert.equal(hit('/src/repo-two/inner'), false, '** requires the separating slash before repo-*');
+  assert.equal(hit('/srcx/a/repo-one'), false);
+  assert.equal(hit('/any/where/node_modules/pkg'), true);
+  assert.equal(hit('/opt/abc'), true);
+  assert.equal(hit('/opt/abbc'), false);
+  assert.equal(hit('/elsewhere'), false);
+
+  const ciRules = compilePathFilterRules('/Users/Alice/Work', { homeDir: '/home/tester', caseInsensitive: true });
+  assert.equal(matchesPathFilterRules(ciRules, ['/users/alice/work/Repo'], { caseInsensitive: true }), true);
+  const csRules = compilePathFilterRules('/Users/Alice/Work', { homeDir: '/home/tester', caseInsensitive: false });
+  assert.equal(matchesPathFilterRules(csRules, ['/users/alice/work/Repo'], { caseInsensitive: false }), false);
+
+  const rootRules = compilePathFilterRules('/', opts);
+  assert.equal(matchesPathFilterRules(rootRules, ['/anything/here'], { caseInsensitive: false }), true);
+  const winRules = compilePathFilterRules('C:\\Work\\', opts);
+  assert.equal(winRules.length, 1, 'Windows drive rule must not gain a bogus POSIX cwd-resolved duplicate');
+  assert.equal(matchesPathFilterRules(winRules, ['c:/work/repo'], { caseInsensitive: false }), true);
+  assert.equal(matchesPathFilterRules(winRules, ['c:/workshop'], { caseInsensitive: false }), false);
+  assert.deepEqual(compilePathFilterRules('', opts), []);
+  assert.equal(matchesPathFilterRules([], ['/a'], opts), false);
+});
+
+test('compilePathFilterRules skips foreign-OS realpath resolution and preserves Windows drive roots', () => {
+  const seenResolved = [];
+  const winStyleOrg = {
+    normalizeLocalPath: (p) => {
+      seenResolved.push(p);
+      // Simulate Windows path.resolve prepending D: to leading-slash POSIX paths
+      if (/^\//.test(p) && !/^\/\//.test(p)) return `D:${p.replace(/\//g, '\\')}`;
+      return p.replace(/\//g, '\\');
+    },
+    canonicalizePath: (p) => p
+  };
+
+  // POSIX rules compiled on Windows must not call resolveRealPath and fabricate D:\... duplicates
+  const posixOnWin = compilePathFilterRules('/work/team; ~/Projects/demo; relative/dir; /src/**/repo-*; **/node_modules; /opt/a?c', {
+    homeDir: '/home/tester',
+    caseInsensitive: false,
+    platform: 'win32',
+    workspaceOrg: winStyleOrg
+  });
+  assert.equal(posixOnWin.length, 5, 'POSIX rules on win32 must not add synthetic drive-prefixed duplicates');
+  assert.deepEqual(seenResolved, [], 'foreign POSIX paths must not be passed to Windows realpath resolution');
+  assert.equal(matchesPathFilterRules(posixOnWin, ['d:/work/team'], { caseInsensitive: false }), false);
+
+  // Native Windows drive root and root-level wildcard must resolve C:/ (never drive-relative C:) without duplicates
+  const driveRootRules = compilePathFilterRules('C:\\; C:\\repo-*', {
+    homeDir: 'C:\\Users\\tester',
+    caseInsensitive: true,
+    platform: 'win32',
+    workspaceOrg: winStyleOrg
+  });
+  assert.equal(driveRootRules.length, 2);
+  assert.deepEqual(seenResolved, ['C:/', 'C:/']);
+  assert.equal(matchesPathFilterRules(driveRootRules, ['C:\\anything\\here'], { caseInsensitive: true }), true);
+  assert.equal(matchesPathFilterRules(driveRootRules, ['D:\\anything\\here'], { caseInsensitive: true }), false);
+
+  // Windows rule compiled on POSIX must not call POSIX path.resolve into cwd
+  const posixSeen = [];
+  const winOnPosix = compilePathFilterRules('C:\\Work\\', {
+    homeDir: '/home/tester',
+    caseInsensitive: false,
+    platform: 'darwin',
+    workspaceOrg: {
+      normalizeLocalPath: (p) => {
+        posixSeen.push(p);
+        return `/cwd/${p}`;
+      },
+      canonicalizePath: (p) => p
+    }
+  });
+  assert.equal(winOnPosix.length, 1);
+  assert.deepEqual(posixSeen, []);
+});
+
+test('readCliTrustedProjects applies allowlist/blocklist (blocklist wins, symlinks resolved) without touching settings', () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cli-trusted-filter-'));
+  try {
+    const allowedParent = path.join(tempRoot, 'allowed');
+    const repoA = path.join(allowedParent, 'repo-a');
+    const repoSecret = path.join(allowedParent, 'secret');
+    const repoOther = path.join(tempRoot, 'other', 'repo-o');
+    const linkToSecret = path.join(tempRoot, 'secret-link');
+    for (const d of [repoA, repoSecret, repoOther]) fs.mkdirSync(d, { recursive: true });
+    fs.symlinkSync(repoSecret, linkToSecret);
+    const realA = workspaceOrg.canonicalizePath(repoA);
+    const realSecret = workspaceOrg.canonicalizePath(repoSecret);
+    const realOther = workspaceOrg.canonicalizePath(repoOther);
+
+    const settingsFile = path.join(tempRoot, 'settings.json');
+    const rawSettings = JSON.stringify({ trustedWorkspaces: [repoA, linkToSecret, repoOther] });
+    fs.writeFileSync(settingsFile, rawSettings, 'utf8');
+    const read = (extra) => readCliTrustedProjects({ workspaceOrg, settingsPath: settingsFile, ...extra });
+
+    assert.deepEqual(read({}), [realA, realSecret, realOther]);
+    assert.deepEqual(read({ allowlist: '', blocklist: '  ' }), [realA, realSecret, realOther]);
+    assert.deepEqual(read({ allowlist: allowedParent }), [realA, realSecret]);
+    assert.deepEqual(read({ blocklist: repoSecret }), [realA, realOther], 'blocklist must match symlinked CLI entry by its real path');
+    assert.deepEqual(read({ blocklist: linkToSecret }), [realA, realOther], 'blocklist given as symlink must match the resolved project');
+    assert.deepEqual(read({ allowlist: allowedParent, blocklist: `${allowedParent}/sec*` }), [realA]);
+    assert.deepEqual(read({ allowlist: `${tempRoot}/nothing-here` }), []);
+    assert.deepEqual(read({ allowlist: 'relative/only' }), [realA, realSecret, realOther], 'only-invalid allowlist entries impose no restriction');
+    assert.deepEqual(read({ blocklist: '**/repo-*' }), [realSecret]);
+    assert.equal(fs.readFileSync(settingsFile, 'utf8'), rawSettings, 'CLI settings file must never be modified');
+  } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });

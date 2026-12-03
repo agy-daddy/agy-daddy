@@ -6142,6 +6142,145 @@ test('includeCliTrustedProjects 开关：默认关闭，开启后去重纳入 CL
   }
 });
 
+test('includeCliTrustedProjects 黑白名单：设置变更后实时过滤 CLI 信任项目，黑名单优先，不影响桌面端项目与 CLI 配置', async () => {
+  const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-cli-filter-'));
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  const prevCliSettingsPath = process.env.AGY_DADDY_CLI_SETTINGS_PATH;
+  let harness = null;
+
+  try {
+    const desktopDir = path.join(tempRepos, 'desktop-filter-repo');
+    const workDir = path.join(tempRepos, 'work');
+    const cliKeepDir = path.join(workDir, 'cli-filter-keep');
+    const cliSecretDir = path.join(workDir, 'cli-filter-secret');
+    const cliOutsideDir = path.join(tempRepos, 'outside', 'cli-filter-outside');
+    for (const d of [desktopDir, cliKeepDir, cliSecretDir, cliOutsideDir]) fs.mkdirSync(d, { recursive: true });
+    const desktopReal = realPath(desktopDir);
+
+    const cliSettingsFile = path.join(tempRepos, 'cli-settings.json');
+    const rawCliSettings = JSON.stringify({ trustedWorkspaces: [cliKeepDir, cliSecretDir, cliOutsideDir, desktopReal] });
+    fs.writeFileSync(cliSettingsFile, rawCliSettings, 'utf8');
+    process.env.AGY_DADDY_CLI_SETTINGS_PATH = cliSettingsFile;
+
+    const desktopUri = url.pathToFileURL(desktopReal).href;
+    const { doc, aside } = seedSidebarDocument([
+      { cascadeId: '55555555-5555-5555-5555-555555555555', title: 'Desktop Filter Session' }
+    ]);
+    harness = createMockHostHarness({
+      document: doc,
+      onRpc: (method) => {
+        if (method === 'GetAllCascadeTrajectories') {
+          return {
+            trajectorySummaries: {
+              '55555555-5555-5555-5555-555555555555': {
+                summary: 'Desktop Filter Session',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                source: 'CORTEX_TRAJECTORY_SOURCE_CASCADE_CLIENT',
+                stepCount: 2,
+                lastModifiedTime: '2026-12-01T10:00:00Z',
+                workspaces: [{ workspaceFolderAbsoluteUri: desktopUri }]
+              }
+            }
+          };
+        }
+        if (method === 'product.v1.ConversationService/ListConversations') {
+          return {
+            conversations: [{
+              id: '55555555-5555-5555-5555-555555555555',
+              annotations: { title: 'Desktop Filter Session' },
+              state: { runState: 'RUN_STATE_IDLE', updateTime: '2026-12-01T10:00:00Z' },
+              metadata: { createTime: '2026-12-01T09:50:00Z' }
+            }]
+          };
+        }
+        return { ok: true };
+      }
+    });
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const initialSettings = harness.getPluginSettings('agy-daddy.sidebar');
+    assert.deepEqual(initialSettings.cliTrustedProjectsAllowlist, []);
+    assert.deepEqual(initialSettings.cliTrustedProjectsBlocklist, []);
+
+    const sr = (await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'))).shadowRoot;
+    const rowsByName = (name) =>
+      Array.from(sr.querySelectorAll('[data-node-type="project"]')).filter((el) => el.textContent.includes(name));
+    const visible = () => ({
+      desktop: rowsByName('desktop-filter-repo').length,
+      keep: rowsByName('cli-filter-keep').length,
+      secret: rowsByName('cli-filter-secret').length,
+      outside: rowsByName('cli-filter-outside').length
+    });
+    assert.ok(await waitFor(() => visible().desktop === 1), 'filter step 1 visible rows: ' + JSON.stringify(visible()));
+
+    // 1. 开启纳入、未配置名单：全部 CLI 信任项目纳入
+    assert.equal((await harness.updatePluginSettings('agy-daddy.sidebar', { includeCliTrustedProjects: true })).ok, true);
+    assert.ok(await waitFor(() => { const v = visible(); return v.keep === 1 && v.secret === 1 && v.outside === 1; }), 'filter step 2 visible rows: ' + JSON.stringify(visible()));
+
+    // 2. 黑名单（列表格式，含尾部斜杠）：命中项目实时隐藏，其余保留
+    assert.equal((await harness.updatePluginSettings('agy-daddy.sidebar', { cliTrustedProjectsBlocklist: [`${cliSecretDir}/`] })).ok, true);
+    assert.ok(await waitFor(() => { const v = visible(); return v.secret === 0 && v.keep === 1 && v.outside === 1; }), 'filter step 3 visible rows: ' + JSON.stringify(visible()));
+
+    // 3. 白名单 + 黑名单：只保留白名单内且未被黑名单命中的项目；同时命中时黑名单优先
+    assert.equal((await harness.updatePluginSettings('agy-daddy.sidebar', { cliTrustedProjectsAllowlist: [workDir, 'relative/ignored'] })).ok, true);
+    assert.ok(await waitFor(() => { const v = visible(); return v.keep === 1 && v.secret === 0 && v.outside === 0; }), 'filter step 4 visible rows: ' + JSON.stringify(visible()));
+    // 桌面端会话所属项目即使不在白名单内也照常显示（名单只约束 CLI 信任项目的纳入）
+    assert.equal(visible().desktop, 1);
+
+    // 4. 通配符黑名单（同时验证：即使桌面端目录本身也在黑名单里，桌面端会话项目照常显示）
+    assert.equal((await harness.updatePluginSettings('agy-daddy.sidebar', { cliTrustedProjectsAllowlist: [], cliTrustedProjectsBlocklist: ['**/cli-filter-*', desktopReal] })).ok, true);
+    assert.ok(await waitFor(() => { const v = visible(); return v.keep === 0 && v.secret === 0 && v.outside === 0 && v.desktop === 1; }), 'filter step 5 visible rows: ' + JSON.stringify(visible()));
+
+    // 5. 清空名单：恢复全部纳入
+    assert.equal((await harness.updatePluginSettings('agy-daddy.sidebar', { cliTrustedProjectsBlocklist: [] })).ok, true);
+    assert.ok(await waitFor(() => { const v = visible(); return v.keep === 1 && v.secret === 1 && v.outside === 1; }), 'filter step 6 visible rows: ' + JSON.stringify(visible()));
+
+    // 6. 浏览目录命令（sidebar.browse-cli-project-path）：选择、取消、不可用错误均正常返回
+    const prevDialogRes = process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT;
+    try {
+      process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT = workDir;
+      const picked = await harness.executeCommand('sidebar.browse-cli-project-path', {
+        fieldKey: 'cliTrustedProjectsAllowlist',
+        values: { cliTrustedProjectsAllowlist: [] }
+      });
+      assert.equal(picked.ok, true);
+      assert.equal(picked.cancelled, false);
+      assert.equal(picked.path, workDir);
+
+      process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT = '__CANCEL__';
+      const cancelled = await harness.executeCommand('sidebar.browse-cli-project-path', {
+        fieldKey: 'cliTrustedProjectsBlocklist',
+        values: { cliTrustedProjectsBlocklist: [] }
+      });
+      assert.equal(cancelled.ok, true);
+      assert.equal(cancelled.cancelled, true);
+
+      process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT = '__UNAVAILABLE__';
+      const unavailable = await harness.executeCommand('sidebar.browse-cli-project-path', {
+        fieldKey: 'cliTrustedProjectsAllowlist'
+      });
+      assert.equal(unavailable.ok, false);
+      assert.equal(unavailable.error, 'NATIVE_PICKER_UNAVAILABLE');
+    } finally {
+      if (prevDialogRes === undefined) delete process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT;
+      else process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT = prevDialogRes;
+    }
+
+    assert.equal(fs.readFileSync(cliSettingsFile, 'utf8'), rawCliSettings, 'CLI settings file must never be modified');
+    for (const d of [cliKeepDir, cliSecretDir, cliOutsideDir]) assert.ok(fs.existsSync(d), 'Local directories must never be deleted');
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (prevCliSettingsPath === undefined) delete process.env.AGY_DADDY_CLI_SETTINGS_PATH;
+    else process.env.AGY_DADDY_CLI_SETTINGS_PATH = prevCliSettingsPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRepos, { recursive: true, force: true });
+  }
+});
+
 test('includeCliTrustedProjects regressions: out-of-order bootstrap rejection, pinned CLI hide/restore, and worktree write isolation', async () => {
   const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-cli-trusted-reg-'));
   const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;

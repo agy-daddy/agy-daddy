@@ -99,6 +99,13 @@
           "zh-CN": "校验新建工作树路径配置",
           "en": "Validate Worktree Base Path"
         }
+      },
+      {
+        "id": "sidebar.browse-cli-project-path",
+        "title": {
+          "zh-CN": "浏览选择 CLI 项目名单目录",
+          "en": "Browse CLI Project Filter Folder"
+        }
       }
     ],
     "locales": "./locales"

@@ -67,7 +67,8 @@ test('S4: blocks all sensitive secret patterns (case-insensitive, symlink-aware)
     try {
       const base = `http://127.0.0.1:${srv.port}`;
       const realWs = fs.realpathSync(ws);
-      const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+      const sessToken = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 's4-fs-dev' } }).token;
+      const auth = { Authorization: `Bearer ${sessToken}`, 'Content-Type': 'application/json' };
 
       // L0 read blocked for every sensitive pattern + symlink
       for (const rel of [...sensitiveFiles, 'public-link.txt', 'safe-ssh-dir/config']) {
@@ -172,7 +173,8 @@ test('Review-4 (S4): .env. boundary and /api/v1/git/diff blocks/strips sensitive
     try {
       const base = `http://127.0.0.1:${srv.port}`;
       const realRepo = fs.realpathSync(repo);
-      const auth = { Authorization: 'Bearer tok-s4-git' };
+      const sessToken = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 's4-git-dev' } }).token;
+      const auth = { Authorization: `Bearer ${sessToken}` };
 
       // Single-file diff for .env, .env., private.key, and (when present) symlink-to-env returns 403 on all platforms
       const singleChecks = ['.env', '.env.', 'private.key', ...(hasSymlink ? ['link-to-env.txt'] : [])];

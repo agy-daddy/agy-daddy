@@ -245,9 +245,17 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 
 async function requestJson<T>(
   path: string,
-  init: RequestInit & { confirmable?: boolean; skipAuth?: boolean; timeoutMs?: number } = {}
+  init: RequestInit & {
+    confirmable?: boolean;
+    skipAuth?: boolean;
+    timeoutMs?: number;
+    forceSameOrigin?: boolean;
+    originOverride?: string;
+    bearerToken?: string;
+  } = {}
 ): Promise<T> {
-  const token = init.skipAuth ? '' : tokenProvider();
+  const explicitBearer = typeof init.bearerToken === 'string' ? init.bearerToken.trim() : '';
+  const token = explicitBearer || (init.skipAuth ? '' : tokenProvider());
   const pinSession = init.skipAuth ? '' : getPinSessionToken();
   const headers = new Headers(init.headers || {});
   if (token) {
@@ -262,7 +270,12 @@ async function requestJson<T>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const targetUrl = resolveApiUrl(path);
+  const cleanOriginOverride = typeof init.originOverride === 'string'
+    ? init.originOverride.trim().replace(/\/+$/, '')
+    : '';
+  const targetUrl = cleanOriginOverride
+    ? (path.startsWith('/') ? `${cleanOriginOverride}${path}` : path)
+    : (init.forceSameOrigin ? path : resolveApiUrl(path));
   const timeoutMs =
     typeof init.timeoutMs === 'number' && init.timeoutMs > 0
       ? init.timeoutMs
@@ -273,7 +286,16 @@ async function requestJson<T>(
     if (extraConfirm) {
       reqHeaders.set('X-Agy-Confirm', extraConfirm);
     }
-    const { confirmable: _c, skipAuth: _s, timeoutMs: _t, signal: callerSignal, ...fetchInit } = init;
+    const {
+      confirmable: _c,
+      skipAuth: _s,
+      timeoutMs: _t,
+      forceSameOrigin: _f,
+      originOverride: _o,
+      bearerToken: _b,
+      signal: callerSignal,
+      ...fetchInit
+    } = init;
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     let timedOut = false;
     let timerId: ReturnType<typeof setTimeout> | null = null;
@@ -297,6 +319,7 @@ async function requestJson<T>(
       const res = await fetch(targetUrl, {
         ...fetchInit,
         headers: reqHeaders,
+        credentials: 'same-origin',
         cache: 'no-store',
         ...(controller ? { signal: controller.signal } : {})
       });
@@ -1099,6 +1122,7 @@ export const api = {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
+      credentials: 'same-origin',
       cache: 'no-store',
       signal: handlers.signal
     });
@@ -1192,6 +1216,47 @@ export const api = {
     requestJson<{ ok: boolean; cancelled?: boolean }>('/api/v1/side-chat/cancel', {
       method: 'POST',
       body: JSON.stringify({ requestId })
+    }),
+
+  exchangeAuthToken: (token: string) =>
+    requestJson<{
+      ok: boolean;
+      sessionToken?: string;
+      deviceId?: string;
+      expiresAt?: number;
+    }>('/api/v1/auth/exchange', {
+      method: 'POST',
+      skipAuth: true,
+      confirmable: false,
+      body: JSON.stringify({ token })
+    }),
+
+  checkAuthSession: (opts?: { sameOriginOnly?: boolean }) =>
+    requestJson<{
+      ok: boolean;
+      authenticated: boolean;
+      deviceId?: string;
+      expiresAt?: number;
+      sessionToken?: string;
+    }>('/api/v1/auth/session', {
+      skipAuth: true,
+      confirmable: false,
+      forceSameOrigin: Boolean(opts?.sameOriginOnly)
+    }),
+
+  logoutAuthSession: (opts?: {
+    forceSameOrigin?: boolean;
+    skipAuth?: boolean;
+    originOverride?: string;
+    bearerToken?: string;
+  }) =>
+    requestJson<{ ok: boolean; loggedOut?: boolean }>('/api/v1/auth/logout', {
+      method: 'POST',
+      confirmable: false,
+      skipAuth: Boolean(opts?.skipAuth),
+      forceSameOrigin: Boolean(opts?.forceSameOrigin),
+      originOverride: opts?.originOverride,
+      bearerToken: opts?.bearerToken
     }),
 
   pingLatency: async (probeUrl?: string, timeoutMs = 2200): Promise<number> => {

@@ -559,6 +559,7 @@ function createSseBroker(options = {}) {
   function handleStreamRequest(req, res, {
     sessionId = null,
     clientId = '',
+    deviceId = '',
     channel = 'loopback',
     permissionLevel = 'L0',
     lastEventId = undefined,
@@ -589,6 +590,7 @@ function createSseBroker(options = {}) {
       res,
       sessionId: cleanSessionId,
       clientId: String(clientId || ''),
+      deviceId: String(deviceId || '').trim(),
       channel: String(channel || 'loopback'),
       permissionLevel: String(permissionLevel || 'L0'),
       closed: false
@@ -760,6 +762,28 @@ function createSseBroker(options = {}) {
     return emit('telemetry.patch', tel);
   }
 
+  function closeClientsByDeviceId(deviceId) {
+    const cleanId = String(deviceId || '').trim();
+    if (!cleanId) return 0;
+    let count = 0;
+    for (const client of Array.from(clients)) {
+      if (client.deviceId === cleanId) {
+        cleanupClient(client);
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  function closeAllClients() {
+    let count = 0;
+    for (const client of Array.from(clients)) {
+      cleanupClient(client);
+      count += 1;
+    }
+    return count;
+  }
+
   function dispose() {
     if (disposed) return;
     disposed = true;
@@ -785,6 +809,8 @@ function createSseBroker(options = {}) {
 
   return {
     handleStreamRequest,
+    closeClientsByDeviceId,
+    closeAllClients,
     emit,
     emitTelemetryPatch,
     enqueueMessage,

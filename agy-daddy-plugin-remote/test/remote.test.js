@@ -207,6 +207,14 @@ test('插件契约：isolated 世界、统一 Popover 包壳与自带样式、�
     assert.ok(st.url.startsWith('http://127.0.0.1:'));
 
     const token1 = await remoteSvc.getPairingToken();
+    const ticket1 = (await remoteSvc.issuePairingTicket()).ticket;
+    const ex1 = await httpRequest(`${st.url}/api/v1/auth/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: { token: ticket1 }
+    });
+    assert.equal(ex1.status, 200);
+    const sessTok1 = ex1.json.sessionToken;
     const pair = await remoteSvc.getPairingBundle();
     assert.ok(pair.urls.loopback);
     assert.match(pair.qrSvg, /<svg/);
@@ -230,23 +238,24 @@ test('插件契约：isolated 世界、统一 Popover 包壳与自带样式、�
 
     // 未勾选通道 403 拦截（如伪造 Cloudflare Header 或 *.local）
     const blockedCf = await httpRequest(`${st.url}/api/snapshot`, {
-      headers: { Authorization: `Bearer ${token1}`, 'cf-ray': 'abc' }
+      headers: { Authorization: `Bearer ${sessTok1}`, 'cf-ray': 'abc' }
     });
     assert.equal(blockedCf.status, 403);
     assert.equal(blockedCf.json.error, 'CHANNEL_DISABLED');
 
     const blockedBonjour = await httpRequest(`${st.url}/api/snapshot`, {
-      headers: { Authorization: `Bearer ${token1}`, Host: 'mymac.local:18765' }
+      headers: { Authorization: `Bearer ${sessTok1}`, Host: 'mymac.local:18765' }
     });
     assert.equal(blockedBonjour.status, 403);
 
     // 无/错 token 返回 401；多浏览器 clientId 隔离 + 同 deviceHint 跨通道去重
     assert.equal((await httpRequest(`${st.url}/api/snapshot`)).status, 401);
+    assert.equal((await httpRequest(`${st.url}/api/snapshot`, { headers: { Authorization: `Bearer ${token1}` } })).status, 401);
     const snapA = await httpRequest(`${st.url}/api/snapshot`, {
-      headers: { Authorization: `Bearer ${token1}`, 'X-AG-Client-Id': 'tab-1', 'X-AG-Device-Hint': 'iphone-1' }
+      headers: { Authorization: `Bearer ${sessTok1}`, 'X-AG-Client-Id': 'tab-1', 'X-AG-Device-Hint': 'iphone-1' }
     });
     const snapB = await httpRequest(`${st.url}/api/snapshot`, {
-      headers: { Authorization: `Bearer ${token1}`, 'X-AG-Client-Id': 'tab-2', 'X-AG-Device-Hint': 'iphone-1' }
+      headers: { Authorization: `Bearer ${sessTok1}`, 'X-AG-Client-Id': 'tab-2', 'X-AG-Device-Hint': 'iphone-1' }
     });
     assert.equal(snapA.status, 200);
     assert.equal(snapA.json.clientId, 'tab-1');
@@ -258,7 +267,7 @@ test('插件契约：isolated 世界、统一 Popover 包壳与自带样式、�
     // 默认关闭写入时 POST /api/action 返回 403
     const writeBlocked = await httpRequest(`${st.url}/api/action`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${token1}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${sessTok1}`, 'Content-Type': 'application/json' },
       body: { action: 'pingAction' }
     });
     assert.equal(writeBlocked.status, 403);
@@ -284,7 +293,7 @@ test('插件契约：isolated 世界、统一 Popover 包壳与自带样式、�
     assert.ok(await waitUntil(() => shadow.querySelector('[data-unit-id="remote"]')?.textContent.trim() === '局域网'));
     assert.ok(await waitUntil(() => bodyEl.querySelector('[data-remote-primary-channel]')?.textContent === '局域网'));
     const allowedBonjour = await httpRequest(`${st.url}/api/snapshot`, {
-      headers: { Authorization: `Bearer ${token1}`, Host: 'mymac.local:18765' }
+      headers: { Authorization: `Bearer ${sessTok1}`, Host: 'mymac.local:18765' }
     });
     assert.equal(allowedBonjour.status, 200);
 
@@ -318,7 +327,7 @@ test('插件契约：isolated 世界、统一 Popover 包壳与自带样式、�
     const rotatedCmd = await harness.executeCommand('remote.rotate-token');
     assert.equal(rotatedCmd.ok, true);
     assert.notEqual(rotatedCmd.token, token1);
-    assert.equal((await httpRequest(`${st.url}/api/snapshot`, { headers: { Authorization: `Bearer ${token1}` } })).status, 401);
+    assert.equal((await httpRequest(`${st.url}/api/snapshot`, { headers: { Authorization: `Bearer ${sessTok1}` } })).status, 401);
 
     const statusCmd = await harness.executeCommand('remote.status');
     assert.equal(statusCmd.running, true);
@@ -360,8 +369,15 @@ test('插件契约：isolated 世界、统一 Popover 包壳与自带样式、�
     assert.equal(/\.local:\d+/.test(cfLandingUnauth.text), false, 'Unauthenticated landing must not leak .local host');
     for (const re of forbidden) assert.equal(re.test(cfLandingUnauth.text), false, `Landing HTML violated theme gate: ${re}`);
 
-    const cfLandingAuth = await httpRequest(`${st.url}/?t=${kicked.token}`, {
+    const landingTicket = (await remoteSvc.issuePairingTicket()).ticket;
+    const cfLandingRedir = await httpRequest(`${st.url}/?t=${landingTicket}`, {
       headers: { 'cf-ray': 'cf-landing-auth', Host: 'ag.example.com' }
+    });
+    assert.equal(cfLandingRedir.status, 302);
+    assert.equal(cfLandingRedir.headers.location, '/');
+    const cfSessionCookie = String(cfLandingRedir.headers['set-cookie']?.[0] || '').split(';')[0];
+    const cfLandingAuth = await httpRequest(`${st.url}${cfLandingRedir.headers.location}`, {
+      headers: { 'cf-ray': 'cf-landing-auth', Host: 'ag.example.com', Cookie: cfSessionCookie }
     });
     assert.equal(cfLandingAuth.status, 200);
     assert.match(cfLandingAuth.text, /id="agy-tunnel-landing"/);
@@ -386,8 +402,18 @@ test('插件契约：isolated 世界、统一 Popover 包壳与自带样式、�
     assert.equal(gifProbe.headers['access-control-allow-origin'], '*');
     assert.equal(gifProbe.headers['cross-origin-resource-policy'], 'cross-origin');
 
-    const cfEnterConsole = await httpRequest(`${st.url}/?t=${kicked.token}&enter=1`, {
+    const enterTicket = (await remoteSvc.issuePairingTicket()).ticket;
+    const cfEnterRedir = await httpRequest(`${st.url}/?t=${enterTicket}&enter=1`, {
       headers: { 'cf-ray': 'cf-landing-enter', Host: 'ag.example.com' }
+    });
+    assert.equal(cfEnterRedir.status, 302);
+    assert.equal(cfEnterRedir.headers.location, '/?enter=1');
+    const cfEnterConsole = await httpRequest(`${st.url}${cfEnterRedir.headers.location}`, {
+      headers: {
+        'cf-ray': 'cf-landing-enter',
+        Host: 'ag.example.com',
+        Cookie: String(cfEnterRedir.headers['set-cookie']?.[0] || '').split(';')[0]
+      }
     });
     assert.equal(cfEnterConsole.status, 200);
     assert.match(cfEnterConsole.text, /id="agy-remote-context-drawer"/);
@@ -397,7 +423,7 @@ test('插件契约：isolated 世界、统一 Popover 包壳与自带样式、�
 
     assert.equal((await httpRequest(`${st.url}/api/channels`)).status, 401);
     const channelsApiCf = await httpRequest(`${st.url}/api/channels`, {
-      headers: { Authorization: `Bearer ${kicked.token}`, 'cf-ray': 'cf-ch-api', Host: 'ag.example.com' }
+      headers: { Cookie: cfSessionCookie, 'cf-ray': 'cf-ch-api', Host: 'ag.example.com' }
     });
     assert.equal(channelsApiCf.status, 200);
     assert.equal(channelsApiCf.json.ok, true);
@@ -407,10 +433,12 @@ test('插件契约：isolated 世界、统一 Popover 包壳与自带样式、�
     );
     const bonjourEntryCf = channelsApiCf.json.entries.find((e) => e.key === 'bonjour');
     assert.ok(bonjourEntryCf.probeUrl.endsWith('/api/ping'));
-    assert.ok(bonjourEntryCf.httpEntryUrl.includes('/entry?t='));
+    assert.equal(bonjourEntryCf.httpEntryUrl.includes('/entry'), true);
+    assert.equal(channelsApiCf.text.includes(kicked.token), false);
+    assert.equal(channelsApiCf.text.includes('?t='), false);
 
     const channelsApiLocal = await httpRequest(`${st.url}/api/channels`, {
-      headers: { Authorization: `Bearer ${kicked.token}` }
+      headers: { Cookie: cfSessionCookie }
     });
     assert.equal(channelsApiLocal.status, 200);
     assert.deepEqual(
@@ -419,13 +447,25 @@ test('插件契约：isolated 世界、统一 Popover 包壳与自带样式、�
     );
     const cfEntryLocal = channelsApiLocal.json.entries.find((e) => e.key === 'cloudflare');
     assert.equal(cfEntryLocal.probeUrl, 'https://ag.example.com/api/ping');
-    assert.ok(cfEntryLocal.enterUrl.startsWith('https://ag.example.com/?t='));
+    assert.equal(cfEntryLocal.enterUrl, 'https://ag.example.com/?enter=1');
 
-    const explicitEntry = await httpRequest(`${st.url}/entry?t=${kicked.token}`);
+    const entryTicket = (await remoteSvc.issuePairingTicket()).ticket;
+    const explicitEntryRedir = await httpRequest(`${st.url}/entry?t=${entryTicket}`);
+    assert.equal(explicitEntryRedir.status, 302);
+    assert.equal(explicitEntryRedir.headers.location, '/entry');
+    const explicitEntry = await httpRequest(`${st.url}${explicitEntryRedir.headers.location}`, {
+      headers: { Cookie: String(explicitEntryRedir.headers['set-cookie']?.[0] || '').split(';')[0] }
+    });
     assert.equal(explicitEntry.status, 200);
     assert.match(explicitEntry.text, /id="agy-tunnel-landing"/);
 
-    const directLoopbackHome = await httpRequest(`${st.url}/?t=${kicked.token}`);
+    const loopbackTicket = (await remoteSvc.issuePairingTicket()).ticket;
+    const directLoopbackRedir = await httpRequest(`${st.url}/?t=${loopbackTicket}`);
+    assert.equal(directLoopbackRedir.status, 302);
+    assert.equal(directLoopbackRedir.headers.location, '/');
+    const directLoopbackHome = await httpRequest(`${st.url}${directLoopbackRedir.headers.location}`, {
+      headers: { Cookie: String(directLoopbackRedir.headers['set-cookie']?.[0] || '').split(';')[0] }
+    });
     assert.equal(directLoopbackHome.status, 200);
     assert.match(directLoopbackHome.text, /id="agy-remote-context-drawer"/);
     assert.equal(/id="agy-tunnel-landing"/.test(directLoopbackHome.text), false);
@@ -460,8 +500,16 @@ test('插件契约：isolated 世界、统一 Popover 包壳与自带样式、�
       getMobileSnapshot: () => ({ gemini: { percentText: '88%' }, claude: { percentText: '66%' } })
     }, { realm: 'node' });
 
+    const snapTicket = (await remoteSvc.issuePairingTicket()).ticket;
+    const snapEx = await httpRequest(`${st.url}/api/v1/auth/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: { token: snapTicket }
+    });
+    const kickedSessTok = snapEx.json.sessionToken;
+
     const snapFull = await httpRequest(`${st.url}/api/snapshot`, {
-      headers: { Authorization: `Bearer ${kicked.token}` }
+      headers: { Authorization: `Bearer ${kickedSessTok}` }
     });
     assert.equal(snapFull.status, 200);
     assert.equal(snapFull.json.panels.context.available, true);
@@ -479,7 +527,7 @@ test('插件契约：isolated 世界、统一 Popover 包壳与自带样式、�
 
     const writeAllowed = await httpRequest(`${st.url}/api/action`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${kicked.token}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${kickedSessTok}`, 'Content-Type': 'application/json' },
       body: { action: 'echo', payload: { msg: 'hello-mobile' } }
     });
     assert.equal(writeAllowed.status, 200);
@@ -593,7 +641,13 @@ test('PC Web 工作台入口卡片：未启动提示、上线同步、安全边�
     assert.equal(onlineOpenJson.url, 'http://127.0.0.1:18766/?token=pcweb_secret_tok');
 
     // Remote HTTP endpoints must never leak PC Web token or pcWeb object
-    const mobileToken = await remoteSvc.getPairingToken();
+    const { ticket: mobileTicket } = await remoteSvc.issuePairingTicket();
+    const mobileEx = await httpRequest(`${statusObj.url}/api/v1/auth/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: { token: mobileTicket }
+    });
+    const mobileToken = mobileEx.json.sessionToken;
     const remoteSnap = await httpRequest(`${statusObj.url}/api/snapshot`, {
       headers: { Authorization: `Bearer ${mobileToken}` }
     });
@@ -702,7 +756,13 @@ test('Remote popover layout: single channel badge, token-free host preview, runt
     // 2. Device connection updates devicesCount in metadata row
     const remoteSvc = harness.bus.getServiceProxy('remote');
     const st = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
+    const { ticket: popTicket } = await remoteSvc.issuePairingTicket();
+    const popEx = await httpRequest(`${st.url}/api/v1/auth/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: { token: popTicket }
+    });
+    const token = popEx.json.sessionToken;
     const snap = await httpRequest(`${st.url}/api/snapshot`, {
       headers: { Authorization: `Bearer ${token}`, 'X-AG-Client-Id': 'ui-tab-1', 'X-AG-Device-Hint': 'iphone-ui' }
     });

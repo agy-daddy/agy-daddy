@@ -102,6 +102,7 @@ import { RemoteSseClient, type SseStatus } from './sse';
 import {
   clearSavedToken,
   extractTokenAndScrubUrl,
+  loadSavedToken,
   saveToken,
   scrubSwitchTicketFromUrl,
   syncSessionUrl
@@ -217,6 +218,31 @@ export interface RemoteState {
 }
 
 const PIN_ENABLED_HINT_KEY = 'agy_remote_pin_enabled';
+const PENDING_LOGOUT_KEY = 'agy_remote_pending_logout';
+const PENDING_LOGOUT_TARGET_KEY = 'agy_remote_pending_logout_target';
+
+interface PendingLogoutTarget {
+  origin: string;
+  token: string;
+}
+
+function readPendingLogoutTarget(): PendingLogoutTarget | null {
+  const raw = readJsonPref<{ origin?: unknown; token?: unknown } | null>(PENDING_LOGOUT_TARGET_KEY, null);
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    origin: typeof raw.origin === 'string' ? raw.origin : '',
+    token: typeof raw.token === 'string' ? raw.token : ''
+  };
+}
+
+function writePendingLogoutTarget(target: PendingLogoutTarget): void {
+  writeJsonPref(PENDING_LOGOUT_TARGET_KEY, target);
+}
+
+function clearPendingLogoutState(): void {
+  removePref(PENDING_LOGOUT_KEY);
+  removePref(PENDING_LOGOUT_TARGET_KEY);
+}
 
 function readBoolPref(key: string, fallback: boolean): boolean {
   try {
@@ -720,6 +746,7 @@ export class RemoteStoreController {
     return createTranslator(this.state.locale)(key, params);
   }
   private optimisticSeq = 0;
+  private authMutationSeq = 0;
   private pendingSwitchTicket = '';
 
   constructor() {
@@ -879,6 +906,57 @@ export class RemoteStoreController {
     });
   }
 
+  private async recoverCookieSession(
+    currentToken = '',
+    opts: { forceResetOrigin?: boolean } = {}
+  ): Promise<string> {
+    if (readBoolPref(PENDING_LOGOUT_KEY, false)) {
+      if (typeof api.logoutAuthSession === 'function') {
+        const seqBefore = this.authMutationSeq;
+        const target = readPendingLogoutTarget() || { origin: '', token: '' };
+        try {
+          const res = await api.logoutAuthSession({
+            originOverride: target.origin || undefined,
+            forceSameOrigin: !target.origin,
+            bearerToken: target.token || undefined,
+            skipAuth: !target.token
+          });
+          if (res?.ok !== false && seqBefore === this.authMutationSeq) {
+            clearPendingLogoutState();
+            if (target.origin) {
+              void api.logoutAuthSession({ forceSameOrigin: true, skipAuth: true }).catch(() => {});
+            }
+          }
+        } catch {}
+      }
+      return '';
+    }
+    if (typeof api.checkAuthSession !== 'function') return '';
+    try {
+      const localSess = await api.checkAuthSession({ sameOriginOnly: true });
+      if (localSess?.authenticated && typeof localSess.sessionToken === 'string' && localSess.sessionToken) {
+        const isNewCookieSession = Boolean(opts.forceResetOrigin) || !currentToken || localSess.sessionToken !== currentToken;
+        if (isNewCookieSession && getApiBaseOrigin()) {
+          setApiBaseOrigin('');
+          this.setState({ apiBaseOrigin: '' });
+        }
+        saveToken(localSess.sessionToken);
+        return localSess.sessionToken;
+      }
+    } catch {}
+
+    if (getApiBaseOrigin()) {
+      try {
+        const crossSess = await api.checkAuthSession();
+        if (crossSess?.authenticated && typeof crossSess.sessionToken === 'string' && crossSess.sessionToken) {
+          saveToken(crossSess.sessionToken);
+          return crossSess.sessionToken;
+        }
+      } catch {}
+    }
+    return '';
+  }
+
   public async init(): Promise<void> {
     if (this.initialized) return;
     this.initialized = true;
@@ -890,9 +968,12 @@ export class RemoteStoreController {
       try {
         const redeemed = await api.redeemSwitchTicket(switchTicket);
         if (redeemed?.authToken) {
+          this.authMutationSeq += 1;
+          clearPendingLogoutState();
           saveToken(redeemed.authToken);
           this.setState({
             token: redeemed.authToken,
+            authError: '',
             activeSessionId: redeemed.sessionId || this.state.activeSessionId || refreshed.sessionId,
             composerText: redeemed.draftText || this.state.composerText,
             enteredFromLanding: true
@@ -907,11 +988,43 @@ export class RemoteStoreController {
         scrubSwitchTicketFromUrl();
       }
     } else if (refreshed.token) {
+      this.authMutationSeq += 1;
+      clearPendingLogoutState();
+      let resolvedToken = refreshed.token;
+      let exchanged = false;
+      if (!resolvedToken.startsWith('ags_') && typeof api.exchangeAuthToken === 'function') {
+        try {
+          const ex = await api.exchangeAuthToken(resolvedToken);
+          if (typeof ex?.sessionToken === 'string' && ex.sessionToken) {
+            resolvedToken = ex.sessionToken;
+            saveToken(resolvedToken);
+            exchanged = true;
+          }
+        } catch {}
+      }
+      if (!exchanged) {
+        const cookieToken = await this.recoverCookieSession(resolvedToken);
+        if (cookieToken) {
+          resolvedToken = cookieToken;
+        }
+      }
       this.setState({
-        token: refreshed.token,
+        token: resolvedToken,
+        authError: '',
         activeSessionId: this.state.activeSessionId || refreshed.sessionId,
         enteredFromLanding: this.state.enteredFromLanding || refreshed.enteredFromLanding
       });
+    } else {
+      const cookieToken = await this.recoverCookieSession('');
+      if (cookieToken) {
+        this.authMutationSeq += 1;
+        this.setState({
+          token: cookieToken,
+          authError: '',
+          activeSessionId: this.state.activeSessionId || refreshed.sessionId,
+          enteredFromLanding: this.state.enteredFromLanding || refreshed.enteredFromLanding
+        });
+      }
     }
 
     if (typeof window !== 'undefined') {
@@ -1049,6 +1162,11 @@ export class RemoteStoreController {
     } catch (err) {
       const e = err as ApiError;
       if (e.status === 401 && e.code !== 'PIN_REQUIRED') {
+        const recovered = await this.recoverCookieSession(this.state.token, { forceResetOrigin: true });
+        if (recovered && recovered !== this.state.token) {
+          this.setState({ token: recovered });
+          return await this.checkPinGateBeforeSync();
+        }
         this.setState({
           authError: this.t('store.authInvalid'),
           bootStatus: 'error',
@@ -1135,10 +1253,20 @@ export class RemoteStoreController {
   }
 
   public async submitManualToken(rawToken: string): Promise<void> {
-    const clean = rawToken.trim();
+    let clean = rawToken.trim();
     if (!clean) return;
+    if (!clean.startsWith('ags_') && typeof api.exchangeAuthToken === 'function') {
+      try {
+        const ex = await api.exchangeAuthToken(clean);
+        if (typeof ex?.sessionToken === 'string' && ex.sessionToken) {
+          clean = ex.sessionToken;
+        }
+      } catch {}
+    }
+    this.authMutationSeq += 1;
     this.pinSessionToken = '';
     this.sse?.setPinSession('');
+    clearPendingLogoutState();
     saveToken(clean);
     this.setState({ token: clean, authError: '', pinError: '' });
     const canProceed = await this.checkPinGateBeforeSync();
@@ -1196,6 +1324,54 @@ export class RemoteStoreController {
   }
 
   public logoutToken(): void {
+    const activeToken = (this.state.token || loadSavedToken()).trim();
+    const activeOrigin = getApiBaseOrigin() || '';
+    const hadPendingLogout = readBoolPref(PENDING_LOGOUT_KEY, false);
+    const savedTarget = readPendingLogoutTarget();
+    const seq = ++this.authMutationSeq;
+    if (activeToken || hadPendingLogout) {
+      const target: PendingLogoutTarget = activeToken
+        ? { origin: activeOrigin, token: activeToken }
+        : (savedTarget || { origin: activeOrigin, token: '' });
+      writeBoolPref(PENDING_LOGOUT_KEY, true);
+      writePendingLogoutTarget(target);
+      const logoutReq = api.logoutAuthSession?.({
+        originOverride: target.origin || undefined,
+        forceSameOrigin: !target.origin,
+        bearerToken: target.token || undefined,
+        skipAuth: !target.token
+      });
+      if (logoutReq && typeof logoutReq.then === 'function') {
+        void logoutReq.then(
+          (res) => {
+            if (seq !== this.authMutationSeq) {
+              return;
+            }
+            if (res?.ok !== false) {
+              clearPendingLogoutState();
+              if (target.origin) {
+                void api.logoutAuthSession?.({ forceSameOrigin: true, skipAuth: true }).catch(() => {});
+              }
+              return;
+            }
+            if (!this.state.token) {
+              const msg = this.t('store.logoutFailed');
+              this.setState({ authError: msg });
+              this.showToast(msg);
+            }
+          },
+          () => {
+            if (seq === this.authMutationSeq && !this.state.token) {
+              const msg = this.t('store.logoutFailed');
+              this.setState({ authError: msg });
+              this.showToast(msg);
+            }
+          }
+        );
+      } else if (seq === this.authMutationSeq) {
+        clearPendingLogoutState();
+      }
+    }
     clearSavedToken();
     clearSessionConfirmToken();
     removePref(PIN_ENABLED_HINT_KEY);

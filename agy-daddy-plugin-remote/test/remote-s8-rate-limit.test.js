@@ -91,6 +91,7 @@ test('S8 regression: /api/v1/auth/verify-pin re-checks live lock and capacity AF
     getPinConfig: () => ({ enabled: true, pinSalt, pinHash, pinEpoch: 1 })
   });
   await srv.start();
+  const sessToken = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 's8-pin-dev' } }).token;
 
   const sendSlowVerify = (port, headers, pinBody, onHeadersSent) => new Promise((resolve, reject) => {
     const raw = JSON.stringify(pinBody);
@@ -101,7 +102,7 @@ test('S8 regression: /api/v1/auth/verify-pin re-checks live lock and capacity AF
       path: '/api/v1/auth/verify-pin',
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${sessToken}`,
         'Content-Type': 'application/json',
         'Content-Length': Buffer.byteLength(raw),
         ...headers
@@ -133,7 +134,7 @@ test('S8 regression: /api/v1/auth/verify-pin re-checks live lock and capacity AF
           const r = await fetch(`${base}/api/v1/auth/verify-pin`, {
             method: 'POST',
             headers: {
-              Authorization: `Bearer ${token}`,
+              Authorization: `Bearer ${sessToken}`,
               'Content-Type': 'application/json',
               'cf-connecting-ip': '198.51.100.10'
             },
@@ -157,7 +158,7 @@ test('S8 regression: /api/v1/auth/verify-pin re-checks live lock and capacity AF
         const r = await fetch(`${base}/api/v1/auth/verify-pin`, {
           method: 'POST',
           headers: {
-            Authorization: `Bearer ${token}`,
+            Authorization: `Bearer ${sessToken}`,
             'Content-Type': 'application/json',
             'cf-connecting-ip': '198.51.100.20'
           },

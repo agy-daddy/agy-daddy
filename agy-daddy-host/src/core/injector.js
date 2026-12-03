@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const { EventEmitter } = require('events');
 const { resolveActiveCdpTarget, CdpClient } = require('./cdp');
 const { loadAnchorsRegistry, loadHealthAnchorsRegistry, buildResolvedAnchorsMap } = require('./anchors');
+const { createSvgSanitizer } = require('../renderer/svg-sanitizer');
 
 const DEFAULT_HOST_BUNDLE_PATH = path.resolve(__dirname, '..', '..', 'dist', 'host-renderer.js');
 const REDACTOR_SOURCE_CODE = fs.readFileSync(path.resolve(__dirname, 'redactor.js'), 'utf8').trim();
@@ -170,6 +171,7 @@ function buildIsolatedWorldPluginScript(pluginId, rendererSource, options = {}) 
   const hostVersionJson = JSON.stringify(options.hostVersion || HOST_PKG_VERSION);
   const initialSettingsJson = JSON.stringify(options.initialSettings && typeof options.initialSettings === 'object' ? options.initialSettings : {});
   const useHostSharedObserverFlag = Boolean(options.useHostSharedObserver);
+  const svgSanitizerSource = '(' + createSvgSanitizer.toString() + ')()';
 
   return `(async function(){
 'use strict';
@@ -188,6 +190,7 @@ var anchorsRegistry = ${anchorsJson};
 var hostVersion = ${hostVersionJson};
 var currentSettings = ${initialSettingsJson};
 var useHostSharedObserver = ${useHostSharedObserverFlag};
+var svgSanitizer = ${svgSanitizerSource};
 var doc = globalThis.document;
 var fetchFn = globalThis.fetch;
 
@@ -1238,13 +1241,7 @@ var ctx = {
       return false;
     }
     function sanitizeSvg(raw) {
-      if (typeof raw !== 'string') return '';
-      var trimmed = raw.trim();
-      if (!/^<svg\\b[\\s\\S]*<\\/svg>$/i.test(trimmed)) return '';
-      if (/<(?:script|iframe|object|embed|foreignObject|link|style)\\b/i.test(trimmed)) return '';
-      if (/\\bon[a-z]+\\s*=/i.test(trimmed)) return '';
-      if (/javascript\\s*:/i.test(trimmed)) return '';
-      return trimmed;
+      return svgSanitizer.sanitizeSvgMarkup(raw, { doc: doc });
     }
     function isValidHex(raw) {
       return typeof raw === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(raw.trim());
@@ -1512,13 +1509,7 @@ var ctx = {
       return false;
     }
     function sanitizeSvg(raw) {
-      if (typeof raw !== 'string') return '';
-      var trimmed = raw.trim();
-      if (!/^<svg\\b[\\s\\S]*<\\/svg>$/i.test(trimmed)) return '';
-      if (/<(?:script|iframe|object|embed|foreignObject|link|style)\\b/i.test(trimmed)) return '';
-      if (/\\bon[a-z]+\\s*=/i.test(trimmed)) return '';
-      if (/javascript\\s*:/i.test(trimmed)) return '';
-      return trimmed;
+      return svgSanitizer.sanitizeSvgMarkup(raw, { doc: doc });
     }
     function isValidHex(raw) {
       return typeof raw === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(raw.trim());

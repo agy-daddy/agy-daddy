@@ -156,18 +156,29 @@
     return null;
   }
 
+  function getSvgSanitizer() {
+    if (root && root.__AGYSvgSanitizer) return root.__AGYSvgSanitizer;
+    if (typeof require === 'function') {
+      try { return require('./svg-sanitizer'); } catch {}
+    }
+    return null;
+  }
+
   function isPlainObject(val) {
     return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
   }
 
   function sanitizeSvgMarkup(raw) {
-    if (typeof raw !== 'string') return '';
-    const trimmed = raw.trim();
-    if (!/^<svg\b[\s\S]*<\/svg>$/i.test(trimmed)) return '';
-    if (/<(?:script|iframe|object|embed|foreignObject|link|style)\b/i.test(trimmed)) return '';
-    if (/\bon[a-z]+\s*=/i.test(trimmed)) return '';
-    if (/javascript\s*:/i.test(trimmed)) return '';
-    return trimmed;
+    const sanitizer = getSvgSanitizer();
+    if (!sanitizer || typeof sanitizer.sanitizeSvgMarkup !== 'function') return '';
+    return sanitizer.sanitizeSvgMarkup(raw, { doc: root?.document });
+  }
+
+  function mountSafeSvg(containerEl, rawSvg, targetDoc = null) {
+    if (!containerEl) return false;
+    const sanitizer = getSvgSanitizer();
+    if (!sanitizer || typeof sanitizer.mountSafeSvg !== 'function') return false;
+    return sanitizer.mountSafeSvg(containerEl, rawSvg, targetDoc || containerEl.ownerDocument || root?.document);
   }
 
   function normalizeHexColor(raw) {
@@ -2898,8 +2909,9 @@
           if (seg.iconSvg) {
             const iconSpan = doc.createElement('span');
             iconSpan.className = 'ag-unit-icon';
-            iconSpan.innerHTML = seg.iconSvg;
-            segSpan.appendChild(iconSpan);
+            if (mountSafeSvg(iconSpan, seg.iconSvg)) {
+              segSpan.appendChild(iconSpan);
+            }
           }
           if (seg.text) {
             const lblSpan = doc.createElement('span');
@@ -2922,8 +2934,9 @@
         if (cleanSvg) {
           const iconSpan = doc.createElement('span');
           iconSpan.className = 'ag-unit-icon';
-          iconSpan.innerHTML = cleanSvg;
-          node.appendChild(iconSpan);
+          if (mountSafeSvg(iconSpan, cleanSvg)) {
+            node.appendChild(iconSpan);
+          }
         }
         if (labelText) {
           const lblSpan = doc.createElement('span');
@@ -3581,8 +3594,14 @@
       if (rec.iconSvg) {
         const iconSpan = doc.createElement('span');
         iconSpan.className = 'ag-right-entry-icon';
-        iconSpan.innerHTML = rec.iconSvg;
-        node.appendChild(iconSpan);
+        if (mountSafeSvg(iconSpan, rec.iconSvg)) {
+          node.appendChild(iconSpan);
+        } else {
+          const txtSpan = doc.createElement('span');
+          txtSpan.className = 'ag-right-entry-icon-text';
+          txtSpan.textContent = rec.icon || getRightSidebarEntryMonogram(labelText);
+          node.appendChild(txtSpan);
+        }
       } else {
         const txtSpan = doc.createElement('span');
         txtSpan.className = 'ag-right-entry-icon-text';
@@ -3634,8 +3653,7 @@
       }
       if (rightSidebarPanelIconEl) {
         clearElement(rightSidebarPanelIconEl);
-        if (rec.iconSvg) {
-          rightSidebarPanelIconEl.innerHTML = rec.iconSvg;
+        if (rec.iconSvg && mountSafeSvg(rightSidebarPanelIconEl, rec.iconSvg)) {
           setHidden(rightSidebarPanelIconEl, false);
         } else if (rec.icon) {
           rightSidebarPanelIconEl.textContent = rec.icon;
@@ -5000,8 +5018,9 @@
           if (btn.iconSvg) {
             const ic = doc.createElement('span');
             ic.className = 'ag-sp-btn-icon';
-            ic.innerHTML = btn.iconSvg;
-            btnEl.appendChild(ic);
+            if (mountSafeSvg(ic, btn.iconSvg)) {
+              btnEl.appendChild(ic);
+            }
           } else if (btn.icon) {
             const ic = doc.createElement('span');
             ic.className = 'ag-sp-btn-icon';
@@ -5066,8 +5085,9 @@
           if (rec.iconSvg || rec.icon) {
             const iconBox = doc.createElement('span');
             iconBox.className = 'ag-sp-icon';
-            if (rec.iconSvg) iconBox.innerHTML = rec.iconSvg;
-            else iconBox.textContent = rec.icon;
+            if (!(rec.iconSvg && mountSafeSvg(iconBox, rec.iconSvg))) {
+              if (rec.icon) iconBox.textContent = rec.icon;
+            }
             mainEl.appendChild(iconBox);
           }
 
@@ -9076,7 +9096,7 @@
       const span = doc.createElement('span');
       span.className = extraClass ? `ag-svg-icon ${extraClass}` : 'ag-svg-icon';
       span.setAttribute('aria-hidden', 'true');
-      span.innerHTML = UI_SVG_ICONS[name] || '';
+      mountSafeSvg(span, UI_SVG_ICONS[name] || '');
       return span;
     }
 

@@ -219,6 +219,30 @@ export interface RemoteState {
 
 const PIN_ENABLED_HINT_KEY = 'agy_remote_pin_enabled';
 const PENDING_LOGOUT_KEY = 'agy_remote_pending_logout';
+const PENDING_LOGOUT_TARGET_KEY = 'agy_remote_pending_logout_target';
+
+interface PendingLogoutTarget {
+  origin: string;
+  token: string;
+}
+
+function readPendingLogoutTarget(): PendingLogoutTarget | null {
+  const raw = readJsonPref<{ origin?: unknown; token?: unknown } | null>(PENDING_LOGOUT_TARGET_KEY, null);
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    origin: typeof raw.origin === 'string' ? raw.origin : '',
+    token: typeof raw.token === 'string' ? raw.token : ''
+  };
+}
+
+function writePendingLogoutTarget(target: PendingLogoutTarget): void {
+  writeJsonPref(PENDING_LOGOUT_TARGET_KEY, target);
+}
+
+function clearPendingLogoutState(): void {
+  removePref(PENDING_LOGOUT_KEY);
+  removePref(PENDING_LOGOUT_TARGET_KEY);
+}
 
 function readBoolPref(key: string, fallback: boolean): boolean {
   try {
@@ -889,10 +913,19 @@ export class RemoteStoreController {
     if (readBoolPref(PENDING_LOGOUT_KEY, false)) {
       if (typeof api.logoutAuthSession === 'function') {
         const seqBefore = this.authMutationSeq;
+        const target = readPendingLogoutTarget() || { origin: '', token: '' };
         try {
-          const res = await api.logoutAuthSession({ forceSameOrigin: true, skipAuth: true });
+          const res = await api.logoutAuthSession({
+            originOverride: target.origin || undefined,
+            forceSameOrigin: !target.origin,
+            bearerToken: target.token || undefined,
+            skipAuth: !target.token
+          });
           if (res?.ok !== false && seqBefore === this.authMutationSeq) {
-            removePref(PENDING_LOGOUT_KEY);
+            clearPendingLogoutState();
+            if (target.origin) {
+              void api.logoutAuthSession({ forceSameOrigin: true, skipAuth: true }).catch(() => {});
+            }
           }
         } catch {}
       }
@@ -936,7 +969,7 @@ export class RemoteStoreController {
         const redeemed = await api.redeemSwitchTicket(switchTicket);
         if (redeemed?.authToken) {
           this.authMutationSeq += 1;
-          removePref(PENDING_LOGOUT_KEY);
+          clearPendingLogoutState();
           saveToken(redeemed.authToken);
           this.setState({
             token: redeemed.authToken,
@@ -956,7 +989,7 @@ export class RemoteStoreController {
       }
     } else if (refreshed.token) {
       this.authMutationSeq += 1;
-      removePref(PENDING_LOGOUT_KEY);
+      clearPendingLogoutState();
       let resolvedToken = refreshed.token;
       let exchanged = false;
       if (!resolvedToken.startsWith('ags_') && typeof api.exchangeAuthToken === 'function') {
@@ -1233,7 +1266,7 @@ export class RemoteStoreController {
     this.authMutationSeq += 1;
     this.pinSessionToken = '';
     this.sse?.setPinSession('');
-    removePref(PENDING_LOGOUT_KEY);
+    clearPendingLogoutState();
     saveToken(clean);
     this.setState({ token: clean, authError: '', pinError: '' });
     const canProceed = await this.checkPinGateBeforeSync();
@@ -1291,14 +1324,23 @@ export class RemoteStoreController {
   }
 
   public logoutToken(): void {
-    const hadToken = Boolean(this.state.token || loadSavedToken());
+    const activeToken = (this.state.token || loadSavedToken()).trim();
+    const activeOrigin = getApiBaseOrigin() || '';
     const hadPendingLogout = readBoolPref(PENDING_LOGOUT_KEY, false);
+    const savedTarget = readPendingLogoutTarget();
     const seq = ++this.authMutationSeq;
-    if (hadToken || hadPendingLogout) {
+    if (activeToken || hadPendingLogout) {
+      const target: PendingLogoutTarget = activeToken
+        ? { origin: activeOrigin, token: activeToken }
+        : (savedTarget || { origin: activeOrigin, token: '' });
       writeBoolPref(PENDING_LOGOUT_KEY, true);
-      const logoutReq = hadToken
-        ? api.logoutAuthSession?.()
-        : api.logoutAuthSession?.({ forceSameOrigin: true, skipAuth: true });
+      writePendingLogoutTarget(target);
+      const logoutReq = api.logoutAuthSession?.({
+        originOverride: target.origin || undefined,
+        forceSameOrigin: !target.origin,
+        bearerToken: target.token || undefined,
+        skipAuth: !target.token
+      });
       if (logoutReq && typeof logoutReq.then === 'function') {
         void logoutReq.then(
           (res) => {
@@ -1306,7 +1348,10 @@ export class RemoteStoreController {
               return;
             }
             if (res?.ok !== false) {
-              removePref(PENDING_LOGOUT_KEY);
+              clearPendingLogoutState();
+              if (target.origin) {
+                void api.logoutAuthSession?.({ forceSameOrigin: true, skipAuth: true }).catch(() => {});
+              }
               return;
             }
             if (!this.state.token) {
@@ -1324,7 +1369,7 @@ export class RemoteStoreController {
           }
         );
       } else if (seq === this.authMutationSeq) {
-        removePref(PENDING_LOGOUT_KEY);
+        clearPendingLogoutState();
       }
     }
     clearSavedToken();

@@ -718,6 +718,113 @@ describe('Token persistence, URL scrubbing, and reload reconnect', () => {
 
     ctrl2.destroy();
     window.localStorage.removeItem('agy_remote_pending_logout');
+    window.localStorage.removeItem('agy_remote_pending_logout_target');
+    clearSavedToken();
+  });
+
+  it('RemoteStoreController retries cross-origin logout against selected channel with original bearer until target revokes', async () => {
+    setApiBaseOrigin('https://selected-channel.example.com');
+    window.localStorage.setItem('agy_remote_token', 'ags_cross_origin_1');
+    window.history.replaceState(null, '', '/?enter=1');
+
+    vi.stubGlobal(
+      'EventSource',
+      class MockEventSource {
+        addEventListener() {}
+        close() {}
+      }
+    );
+
+    const logoutAttempts: Array<{ url: string; auth: string }> = [];
+    let targetRevokeReady = false;
+    let bootstrapCount = 0;
+    let authSessionChecks = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const headers = new Headers(init?.headers);
+        if (url.endsWith('/api/v1/auth/logout')) {
+          const auth = headers.get('Authorization') || '';
+          logoutAttempts.push({ url, auth });
+          if (url.startsWith('https://selected-channel.example.com/')) {
+            if (!targetRevokeReady) {
+              throw new TypeError('network down to selected channel');
+            }
+            expect(auth).toBe('Bearer ags_cross_origin_1');
+            return {
+              ok: true,
+              status: 200,
+              text: async () => JSON.stringify({ ok: true, loggedOut: true })
+            };
+          }
+          // Page same-origin returns no-op 200 because the target session lives on selected-channel
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ ok: true, loggedOut: true })
+          };
+        }
+        if (url.includes('/api/v1/auth/session')) {
+          authSessionChecks += 1;
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                ok: true,
+                authenticated: true,
+                deviceId: 'dev_cross',
+                sessionToken: 'ags_page_origin_cookie'
+              })
+          };
+        }
+        if (url.endsWith('/api/v1/bootstrap')) {
+          bootstrapCount += 1;
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ ok: true, channel: 'tailscale', permissionLevel: 'L1', writeEnabled: true })
+          };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+      })
+    );
+
+    const ctrl1 = new RemoteStoreController();
+    ctrl1.logoutToken();
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Repeated logout while target channel fails must STILL target selected-channel with Bearer ags_cross_origin_1
+    ctrl1.logoutToken();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(window.localStorage.getItem('agy_remote_pending_logout')).toBe('1');
+    expect(logoutAttempts.filter((a) => a.url === 'https://selected-channel.example.com/api/v1/auth/logout' && a.auth === 'Bearer ags_cross_origin_1').length).toBe(2);
+    ctrl1.destroy();
+
+    // Reload while target channel still fails -> page same-origin no-op 200 must NOT clear pending logout
+    const ctrl2 = new RemoteStoreController();
+    await ctrl2.init();
+    expect(authSessionChecks).toBe(0);
+    expect(bootstrapCount).toBe(0);
+    expect(ctrl2.getState().token).toBe('');
+    expect(window.localStorage.getItem('agy_remote_pending_logout')).toBe('1');
+    ctrl2.destroy();
+
+    // Once target channel succeeds, reload revokes original session on selected-channel and clears pending state
+    targetRevokeReady = true;
+    const ctrl3 = new RemoteStoreController();
+    await ctrl3.init();
+    expect(logoutAttempts.some((a) => a.url === 'https://selected-channel.example.com/api/v1/auth/logout' && a.auth === 'Bearer ags_cross_origin_1')).toBe(true);
+    expect(authSessionChecks).toBe(0);
+    expect(bootstrapCount).toBe(0);
+    expect(ctrl3.getState().token).toBe('');
+    expect(window.localStorage.getItem('agy_remote_pending_logout')).toBeNull();
+    expect(window.localStorage.getItem('agy_remote_pending_logout_target')).toBeNull();
+
+    ctrl3.destroy();
+    setApiBaseOrigin('');
     clearSavedToken();
   });
 });

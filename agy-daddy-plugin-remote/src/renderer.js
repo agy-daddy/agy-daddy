@@ -160,6 +160,60 @@ function formatCompactHostLabel(rawUrl) {
   return clean.replace(/^https?:\/\//i, '');
 }
 
+function mountSafeQrSvg(containerEl, rawSvg, docRef) {
+  if (!containerEl || typeof rawSvg !== 'string') return;
+  const trimmed = rawSvg.trim();
+  if (!trimmed || !/^<svg\b[\s\S]*<\/svg>$/i.test(trimmed)) return;
+  const allowedTags = new Set(['svg', 'g', 'rect', 'path', 'circle', 'title']);
+  const allowedAttrs = new Set([
+    'xmlns', 'viewbox', 'width', 'height', 'shape-rendering', 'role', 'aria-label', 'aria-hidden',
+    'fill', 'stroke', 'stroke-width', 'x', 'y', 'rx', 'ry', 'd', 'cx', 'cy', 'r', 'transform', 'class', 'id'
+  ]);
+  const ParserCtor = docRef?.defaultView?.DOMParser || (typeof globalThis.DOMParser === 'function' ? globalThis.DOMParser : null);
+  if (typeof ParserCtor === 'function') {
+    let parsed;
+    try {
+      parsed = new ParserCtor().parseFromString(trimmed, 'image/svg+xml');
+    } catch {
+      return;
+    }
+    if (!parsed || !parsed.documentElement || parsed.getElementsByTagName('parsererror').length > 0) return;
+    if (String(parsed.documentElement.localName || '').toLowerCase() !== 'svg') return;
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const buildNode = (srcNode) => {
+      const tag = String(srcNode.localName || srcNode.tagName || '').toLowerCase();
+      if (!allowedTags.has(tag)) return null;
+      const out = typeof docRef?.createElementNS === 'function'
+        ? docRef.createElementNS(SVG_NS, tag)
+        : docRef.createElement(tag);
+      for (const attr of Array.from(srcNode.attributes || [])) {
+        const nameLower = String(attr.name || '').toLowerCase();
+        if (nameLower.startsWith('on') || nameLower === 'style' || nameLower.endsWith('href')) return null;
+        if (!allowedAttrs.has(nameLower)) continue;
+        if (nameLower === 'xmlns' && typeof docRef?.createElementNS === 'function') continue;
+        out.setAttribute(attr.name, attr.value);
+      }
+      for (const ch of Array.from(srcNode.childNodes || [])) {
+        if (ch.nodeType === 1) {
+          const built = buildNode(ch);
+          if (!built) return null;
+          out.appendChild(built);
+        }
+      }
+      return out;
+    };
+    const svgEl = buildNode(parsed.documentElement);
+    if (!svgEl) return;
+    containerEl.textContent = '';
+    containerEl.appendChild(svgEl);
+    return;
+  }
+  // 无 DOMParser 的 Node 单测兜底：严格校验为纯 QR SVG 后再写入
+  if (/<(?:script|foreignObject|iframe|object|embed|link|style|a|animate|set)\b/i.test(trimmed)) return;
+  if (/\bon[a-z]+\s*=|javascript\s*:|href\s*=|style\s*=/i.test(trimmed)) return;
+  containerEl.innerHTML = trimmed;
+}
+
 function buildExternalLinkIconSvg() {
   return '<svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
     + '<path d="M5.5 2.5H3a1.2 1.2 0 0 0-1.2 1.2V11A1.2 1.2 0 0 0 3 12.2h7.3a1.2 1.2 0 0 0 1.2-1.2V8.5"/>'
@@ -657,7 +711,7 @@ async function mount(ctx) {
       const qrBox = buildEl(docRef, 'div', 'ag-qr-box');
       qrBox.setAttribute('data-remote-entry-qr', 'true');
       qrBox.setAttribute('data-remote-mobile-qr', 'true');
-      qrBox.innerHTML = activeQrSvg;
+      mountSafeQrSvg(qrBox, activeQrSvg, docRef);
       qrStage.appendChild(qrBox);
     } else {
       const qrPlaceholderText = initialLoading

@@ -657,7 +657,7 @@ function paethPredictor(a, b, c) {
 
 function inspectPngNonBackgroundRatio(pngBuf, opts = {}) {
   if (!isValidPngBuffer(pngBuf)) {
-    return { valid: false, width: 0, height: 0, sampledPixels: 0, nonBgPixels: 0, ratio: 0 };
+    return { valid: false, reason: 'INVALID_PNG_SIGNATURE', width: 0, height: 0, sampledPixels: 0, nonBgPixels: 0, ratio: 0 };
   }
   let offset = 8;
   let width = 0;
@@ -685,18 +685,23 @@ function inspectPngNonBackgroundRatio(pngBuf, opts = {}) {
     offset = dataEnd + 4;
   }
   if (!width || !height || bitDepth !== 8 || (colorType !== 2 && colorType !== 6) || idatChunks.length === 0) {
-    return { valid: false, width, height, sampledPixels: 0, nonBgPixels: 0, ratio: 0 };
+    return { valid: false, reason: 'UNSUPPORTED_PNG_FORMAT', width, height, sampledPixels: 0, nonBgPixels: 0, ratio: 0 };
   }
 
   const bpp = colorType === 6 ? 4 : 3;
   const stride = width * bpp;
-  const raw = zlib.inflateSync(Buffer.concat(idatChunks));
+  let raw;
+  try {
+    raw = zlib.inflateSync(Buffer.concat(idatChunks));
+  } catch {
+    return { valid: false, reason: 'INFLATE_FAILED', width, height, sampledPixels: 0, nonBgPixels: 0, ratio: 0 };
+  }
   if (raw.length < (stride + 1) * height) {
-    return { valid: false, width, height, sampledPixels: 0, nonBgPixels: 0, ratio: 0 };
+    return { valid: false, reason: 'TRUNCATED_IMAGE_DATA', width, height, sampledPixels: 0, nonBgPixels: 0, ratio: 0 };
   }
 
   const headerRows = Number.isFinite(Number(opts.skipTopRows)) ? Math.max(0, Math.floor(Number(opts.skipTopRows))) : 60;
-  const startY = Math.min(height, headerRows);
+  const startY = height <= headerRows ? 0 : Math.min(height, headerRows);
   const stepX = Math.max(1, Math.floor(Number(opts.stepX) || 2));
   const stepY = Math.max(1, Math.floor(Number(opts.stepY) || 2));
   const bgColors = Array.isArray(opts.bgColors) ? opts.bgColors : [
@@ -757,6 +762,20 @@ function inspectPngNonBackgroundRatio(pngBuf, opts = {}) {
   };
 }
 
+function assertValidNonBlankPngBuffer(buf, opts = {}) {
+  if (!isValidPngBuffer(buf)) {
+    throw new Error('PNG_RENDER_FAILED: 无效 PNG 数据');
+  }
+  const inspected = inspectPngNonBackgroundRatio(buf, opts);
+  if (!inspected.valid) {
+    throw new Error(`PNG_RENDER_FAILED: PNG 像素校验未通过（${inspected.reason || '不支持的 PNG 格式或数据损坏'}）`);
+  }
+  if (inspected.nonBgPixels <= 0) {
+    throw new Error('PNG_RENDER_FAILED: PNG 渲染结果为空白图像');
+  }
+  return inspected;
+}
+
 async function renderHtmlToPngBuffer(html, opts = {}) {
   const width = Number.isFinite(Number(opts.width)) ? Math.max(480, Math.floor(Number(opts.width))) : LONG_IMAGE_WIDTH;
   const fallbackHeight = Number.isFinite(Number(opts.height))
@@ -770,16 +789,20 @@ async function renderHtmlToPngBuffer(html, opts = {}) {
   if (customRenderer) {
     const customBuf = await customRenderer(html, { ...opts, width, height: fallbackHeight });
     const outBuf = Buffer.isBuffer(customBuf) ? customBuf : Buffer.from(customBuf || '');
-    if (!isValidPngBuffer(outBuf)) {
-      throw new Error('PNG_RENDER_FAILED: 自定义 PNG 渲染器未返回有效 PNG 数据');
-    }
+    assertValidNonBlankPngBuffer(outBuf, opts);
     return outBuf;
   }
 
   const preRendered = decodePreRenderedPng(opts.preRenderedPng);
-  if (preRendered) return preRendered;
+  if (preRendered) {
+    assertValidNonBlankPngBuffer(preRendered, opts);
+    return preRendered;
+  }
 
-  if (!isTestEnv() && opts.allowSystemPng !== false) {
+  const execFn = typeof opts.execFileFn === 'function' ? opts.execFileFn : runExecFile;
+  const useSystemBrowser = (!isTestEnv() || typeof opts.execFileFn === 'function') && opts.allowSystemPng !== false;
+
+  if (useSystemBrowser) {
     const chromeBin = findHeadlessChromeBinary(opts.chromeBin);
     if (!chromeBin) {
       throw new Error('PNG_RENDERER_UNAVAILABLE: 未找到可用的 Chrome/Edge/Chromium 无头浏览器，无法导出 PNG 长图（可安装 Chrome 或设置 AGY_DADDY_PDF_CHROME）');
@@ -793,26 +816,39 @@ async function renderHtmlToPngBuffer(html, opts = {}) {
       const htmlStr = String(html || '');
       fs.writeFileSync(tmpHtml, htmlStr, 'utf8');
 
-      let targetHeight = fallbackHeight;
-      try {
-        const measureScript = '<script>document.documentElement.setAttribute("data-card-height", String(Math.ceil((document.querySelector(".card-shell")||document.body).getBoundingClientRect().height)));</script></body>';
-        const measureHtml = htmlStr.includes('</body>') ? htmlStr.replace('</body>', measureScript) : `${htmlStr}${measureScript}`;
-        fs.writeFileSync(measureHtmlPath, measureHtml, 'utf8');
-        const domRes = await runExecFile(chromeBin, [
-          '--headless=new',
+      const measureScript = '<script>document.documentElement.setAttribute("data-card-height", String(Math.ceil((document.querySelector(".card-shell")||document.body).getBoundingClientRect().height)));</script></body>';
+      const measureHtml = htmlStr.includes('</body>') ? htmlStr.replace('</body>', measureScript) : `${htmlStr}${measureScript}`;
+      fs.writeFileSync(measureHtmlPath, measureHtml, 'utf8');
+
+      const measureMaxBuffer = Number.isFinite(Number(opts.measureMaxBuffer)) && Number(opts.measureMaxBuffer) > 0
+        ? Math.floor(Number(opts.measureMaxBuffer))
+        : 32 * 1024 * 1024;
+      let targetHeight = 0;
+      let measureDetail = '';
+      for (const headlessFlag of ['--headless=new', '--headless']) {
+        const domRes = await execFn(chromeBin, [
+          headlessFlag,
           '--disable-gpu',
           '--no-sandbox',
           `--window-size=${width},800`,
           '--dump-dom',
           pathToFileURL(measureHtmlPath).href
-        ], { timeout: 30000 });
-        if (domRes.ok && domRes.stdout) {
-          const match = domRes.stdout.match(/data-card-height="(\d+)"/);
-          if (match) {
+        ], { timeout: 30000, maxBuffer: measureMaxBuffer });
+        if (domRes && domRes.ok && domRes.stdout) {
+          const match = String(domRes.stdout).match(/data-card-height="(\d+)"/);
+          if (match && Number(match[1]) > 0) {
             targetHeight = Math.max(320, Math.min(16000, Number(match[1])));
+            break;
           }
+          measureDetail = '未从 --dump-dom 输出读取到有效 data-card-height';
+        } else {
+          measureDetail = String(domRes?.stderr || domRes?.error || '无头浏览器执行失败').trim();
+          if (/maxBuffer/i.test(measureDetail)) break;
         }
-      } catch {}
+      }
+      if (!targetHeight) {
+        throw new Error(`PNG_HEIGHT_MEASURE_FAILED: 无法通过无头浏览器测量长图实际高度（${(measureDetail || '未知错误').slice(0, 160)}）`);
+      }
 
       const attempts = [
         ['--headless=new', '--disable-gpu', '--no-sandbox', '--hide-scrollbars', `--window-size=${width},${targetHeight}`, `--screenshot=${tmpPng}`, pathToFileURL(tmpHtml).href],
@@ -820,18 +856,17 @@ async function renderHtmlToPngBuffer(html, opts = {}) {
       ];
       let lastDetail = '';
       for (const args of attempts) {
-        const res = await runExecFile(chromeBin, args, { timeout: 45000 });
-        if (res.ok && fs.existsSync(tmpPng)) {
+        const res = await execFn(chromeBin, args, { timeout: 45000, maxBuffer: 16 * 1024 * 1024 });
+        if (res && res.ok && fs.existsSync(tmpPng)) {
           const buf = fs.readFileSync(tmpPng);
-          if (isValidPngBuffer(buf)) {
-            const inspected = inspectPngNonBackgroundRatio(buf);
-            if (!inspected.valid || inspected.nonBgPixels > 0) {
-              return buf;
-            }
-            lastDetail = '无头浏览器截取结果为空白图像';
+          try {
+            assertValidNonBlankPngBuffer(buf, opts);
+            return buf;
+          } catch (checkErr) {
+            lastDetail = checkErr.message;
           }
         } else {
-          lastDetail = (res.stderr || res.error || '').trim();
+          lastDetail = String(res?.stderr || res?.error || '').trim();
         }
       }
       throw new Error(`PNG_RENDER_FAILED: 无头浏览器截屏失败${lastDetail ? `（${lastDetail.slice(0, 160)}）` : ''}`);
@@ -1073,8 +1108,11 @@ function buildMinimalPdfBuffer(text = '', meta = {}) {
 }
 
 function runExecFile(cmd, args = [], opts = {}) {
+  const maxBuffer = Number.isFinite(Number(opts.maxBuffer)) && Number(opts.maxBuffer) > 0
+    ? Math.floor(Number(opts.maxBuffer))
+    : 16 * 1024 * 1024;
   return new Promise((resolve) => {
-    execFile(cmd, args, { timeout: opts.timeout || 60000, env: opts.env || process.env }, (err, stdout, stderr) => {
+    execFile(cmd, args, { timeout: opts.timeout || 60000, maxBuffer, env: opts.env || process.env }, (err, stdout, stderr) => {
       resolve({
         ok: !err,
         code: err?.code ?? 0,

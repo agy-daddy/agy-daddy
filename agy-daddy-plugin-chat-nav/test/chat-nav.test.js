@@ -2241,6 +2241,95 @@ test('conversation-export 长图 PNG 分段、代码/思考块折叠及 Markdown
   const ratioInfo = inspectPngNonBackgroundRatio(pngBuf);
   assert.equal(ratioInfo.valid, true);
   assert.ok(ratioInfo.nonBgPixels > 0 && ratioInfo.ratio > 0.05, 'PNG body must contain non-background content pixels');
+
+  // 不支持的 PNG 色彩类型（例如 8-bit 灰度 colorType=0）必须返回 valid:false 并在渲染校验时拒签
+  const buildUnsupportedGrayscalePng = (w, h) => {
+    const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(w, 0);
+    ihdr.writeUInt32BE(h, 4);
+    ihdr[8] = 8;
+    ihdr[9] = 0; // grayscale
+    const raw = Buffer.alloc((1 + w) * h, 128);
+    for (let y = 0; y < h; y++) raw[y * (1 + w)] = 0;
+    const idat = zlib.deflateSync(raw);
+    const crc32 = (buf) => {
+      let c = 0xffffffff;
+      for (const b of buf) {
+        c ^= b;
+        for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      }
+      return (c ^ 0xffffffff) >>> 0;
+    };
+    const chunk = (t, d) => {
+      const tb = Buffer.from(t, 'ascii');
+      const lb = Buffer.alloc(4);
+      lb.writeUInt32BE(d.length, 0);
+      const cb = Buffer.alloc(4);
+      cb.writeUInt32BE(crc32(Buffer.concat([tb, d])), 0);
+      return Buffer.concat([lb, tb, d, cb]);
+    };
+    return Buffer.concat([pngSig, chunk('IHDR', ihdr), chunk('IDAT', idat), chunk('IEND', Buffer.alloc(0))]);
+  };
+
+  const grayPng = buildUnsupportedGrayscalePng(900, 320);
+  const grayInspected = inspectPngNonBackgroundRatio(grayPng);
+  assert.equal(grayInspected.valid, false);
+  await assert.rejects(
+    () => renderHtmlToPngBuffer(foldedHtml, { width: 900, pngRenderer: () => grayPng }),
+    /PNG_RENDER_FAILED/
+  );
+
+  // 无头浏览器路径：校验 --dump-dom maxBuffer >= 32MB、测量失败显式报错，以及 valid:false 图像拒签
+  const dumpCalls = [];
+  const screenshotCalls = [];
+  const measuredPng = await renderHtmlToPngBuffer(foldedHtml, {
+    width: 900,
+    chromeBin: process.execPath,
+    execFileFn: async (_bin, args, execOpts) => {
+      if (args.includes('--dump-dom')) {
+        dumpCalls.push({ args, execOpts });
+        return { ok: true, stdout: '<html data-card-height="2450"><body>ok</body></html>', stderr: '' };
+      }
+      const shotArg = args.find((a) => a.startsWith('--screenshot='));
+      screenshotCalls.push({ args, execOpts });
+      fs.writeFileSync(shotArg.slice('--screenshot='.length), buildContentPng(900, 2450));
+      return { ok: true, stdout: '', stderr: '' };
+    }
+  });
+  assert.equal(isValidPngBuffer(measuredPng), true);
+  assert.ok(dumpCalls.length === 1 && dumpCalls[0].execOpts.maxBuffer >= 32 * 1024 * 1024);
+  assert.ok(screenshotCalls.some((c) => c.args.includes('--window-size=900,2450')));
+
+  await assert.rejects(
+    () => renderHtmlToPngBuffer(foldedHtml, {
+      width: 900,
+      chromeBin: process.execPath,
+      execFileFn: async (_bin, args) => {
+        if (args.includes('--dump-dom')) {
+          return { ok: false, error: 'stdout maxBuffer length exceeded', stderr: '' };
+        }
+        return { ok: true, stdout: '', stderr: '' };
+      }
+    }),
+    /PNG_HEIGHT_MEASURE_FAILED/
+  );
+
+  await assert.rejects(
+    () => renderHtmlToPngBuffer(foldedHtml, {
+      width: 900,
+      chromeBin: process.execPath,
+      execFileFn: async (_bin, args) => {
+        if (args.includes('--dump-dom')) {
+          return { ok: true, stdout: '<html data-card-height="420"><body>ok</body></html>', stderr: '' };
+        }
+        const shotArg = args.find((a) => a.startsWith('--screenshot='));
+        fs.writeFileSync(shotArg.slice('--screenshot='.length), grayPng);
+        return { ok: true, stdout: '', stderr: '' };
+      }
+    }),
+    /PNG_RENDER_FAILED/
+  );
 });
 
 test('session-batch 原生 RPC 列表、批量归档/取消归档与强制二次确认删除（不删磁盘文件）', async () => {

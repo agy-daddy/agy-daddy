@@ -12,6 +12,7 @@ const {
 } = require('./notification-channels');
 
 const MAX_RECENT_LOGS = 50;
+const MIN_SECRET_REDACT_LENGTH = 6;
 const CHANNEL_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const FIELD_TYPES = new Set(['string', 'number', 'boolean', 'enum', 'textarea']);
 
@@ -246,7 +247,7 @@ class NotificationManager {
         if (typeof rawVal !== 'string') continue;
         const val = rawVal.trim();
         if (!val) continue;
-        if (val.length >= 4) values.add(val);
+        if (val.length >= MIN_SECRET_REDACT_LENGTH) values.add(val);
         // 若是 JSON headers 字段，同时提取每个 header 的值以便彻底脱敏
         if (k === 'headers' || val.startsWith('{')) {
           try {
@@ -254,7 +255,7 @@ class NotificationManager {
             if (isPlainObject(parsed)) {
               for (const hv of Object.values(parsed)) {
                 const s = String(hv || '').trim();
-                if (s.length >= 4) values.add(s);
+                if (s.length >= MIN_SECRET_REDACT_LENGTH) values.add(s);
               }
             }
           } catch {}
@@ -268,10 +269,10 @@ class NotificationManager {
         if (typeof cfg[k] !== 'string' || !cfg[k].trim()) continue;
         try {
           const u = new URL(cfg[k].trim());
-          if (u.password && u.password.length >= 4) values.add(u.password);
+          if (u.password && u.password.length >= MIN_SECRET_REDACT_LENGTH) values.add(u.password);
           for (const paramKey of ['token', 't', 'access_token', 'auth', 'key', 'secret', 'password']) {
             const pv = u.searchParams.get(paramKey);
-            if (pv && pv.length >= 4) values.add(pv);
+            if (pv && pv.length >= MIN_SECRET_REDACT_LENGTH) values.add(pv);
           }
         } catch {}
       }
@@ -284,9 +285,9 @@ class NotificationManager {
     if (!out) return '';
     out = out.replace(/\b(https?:\/\/)[^\s/@]+@/gi, '$1***@');
     out = out.replace(/([?&](?:token|t|access_token|auth|key|secret|password)=)[^&\s]+/gi, '$1<REDACTED>');
-    out = out.replace(/\b((?:[\w-]*token|api[_-]?key|secret|password|authorization|x-gotify-key|x-agy-signature)\s*(?:=|:)\s*)(?:Bearer\s+)?[^\s,&;]+/gi, '$1<REDACTED>');
+    out = out.replace(/\b((?:[\w-]*token|api[_-]?key|device[_-]?key|secret|password|authorization|x-gotify-key|x-agy-signature)\s*(?:=|:)\s*)(?:Bearer\s+)?[^\s,&;]+/gi, '$1<REDACTED>');
     for (const sec of this.getAllSecretValues()) {
-      if (sec && sec.length >= 4) {
+      if (sec && sec.length >= MIN_SECRET_REDACT_LENGTH) {
         out = out.split(sec).join('<REDACTED>');
       }
     }
@@ -610,6 +611,7 @@ class NotificationManager {
 
 module.exports = {
   NotificationManager,
+  MIN_SECRET_REDACT_LENGTH,
   normalizeNotificationEvent,
   normalizeConfigSchema
 };

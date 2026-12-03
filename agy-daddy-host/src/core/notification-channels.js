@@ -147,13 +147,16 @@ function renderWebhookBody(event, templateStr) {
   return rendered;
 }
 
+const RESERVED_WEBHOOK_HEADERS = new Set(['content-type', 'x-agy-signature']);
+
 function parseWebhookHeaders(rawHeaders) {
   if (!rawHeaders) return {};
   if (typeof rawHeaders === 'object' && !Array.isArray(rawHeaders)) {
     const out = {};
     for (const [k, v] of Object.entries(rawHeaders)) {
-      if (k && v !== undefined && v !== null && String(v) !== '') {
-        out[String(k)] = String(v);
+      const normalizedKey = String(k || '').trim().toLowerCase();
+      if (normalizedKey && !/[\r\n:]/.test(normalizedKey) && v !== undefined && v !== null && String(v) !== '') {
+        out[normalizedKey] = String(v);
       }
     }
     return out;
@@ -166,8 +169,9 @@ function parseWebhookHeaders(rawHeaders) {
   }
   const out = {};
   for (const [k, v] of Object.entries(parsed)) {
-    if (k && v !== undefined && v !== null && String(v) !== '') {
-      out[String(k)] = String(v);
+    const normalizedKey = String(k || '').trim().toLowerCase();
+    if (normalizedKey && !/[\r\n:]/.test(normalizedKey) && v !== undefined && v !== null && String(v) !== '') {
+      out[normalizedKey] = String(v);
     }
   }
   return out;
@@ -396,10 +400,13 @@ function createBuiltInNotificationChannels(options = {}) {
         return { ok: false, error: `INVALID_TEMPLATE: ${err?.message || '模板渲染后不是合法 JSON'}` };
       }
 
-      const headers = {
-        ...customHeaders,
-        'content-type': 'application/json; charset=utf-8'
-      };
+      const headers = {};
+      for (const [k, v] of Object.entries(customHeaders)) {
+        const lowerKey = String(k || '').trim().toLowerCase();
+        if (!lowerKey || RESERVED_WEBHOOK_HEADERS.has(lowerKey)) continue;
+        headers[lowerKey] = v;
+      }
+      headers['content-type'] = 'application/json; charset=utf-8';
       const secret = typeof config.secret === 'string' ? config.secret.trim() : '';
       if (secret) {
         const sig = crypto.createHmac('sha256', secret).update(bodyText, 'utf8').digest('hex');

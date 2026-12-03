@@ -3165,7 +3165,11 @@ class AgyDaddyDaemon extends EventEmitter {
       });
     });
     this.bridge.registerHostRoute('/host/notifications/state', async () => {
-      return { ok: true, state: this.notificationManager.getSanitizedState() };
+      return {
+        ok: true,
+        state: this.notificationManager.getSanitizedState(),
+        monitorStatus: this.taskEventMonitor?.getStatus?.() || null
+      };
     });
     this.bridge.registerHostRoute('/host/notifications/config', async (body) => {
       return this.notificationManager.updateConfig(body || {});

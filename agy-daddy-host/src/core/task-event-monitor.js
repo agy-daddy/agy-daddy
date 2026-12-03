@@ -51,8 +51,11 @@ function pickSessionTitle(summary = {}, cascadeId = '') {
   return cascadeId ? `会话 ${cascadeId.slice(0, 8)}` : '未命名会话';
 }
 
-function inspectStepsForSignals(steps = []) {
+function inspectStepsForSignals(steps = [], startOffset = 0) {
   const list = Array.isArray(steps) ? steps : [];
+  const baseOffset = Number.isFinite(Number(startOffset)) && Number(startOffset) >= 0
+    ? Math.trunc(Number(startOffset))
+    : 0;
   let approval = null;
   let userReply = null;
   let error = null;
@@ -61,6 +64,7 @@ function inspectStepsForSignals(steps = []) {
   for (let i = 0; i < list.length; i++) {
     const step = list[i];
     if (!step || typeof step !== 'object') continue;
+    const globalIndex = baseOffset + i;
     const status = String(step.status || '').toUpperCase();
     const type = String(step.type || '').toUpperCase();
     const pending = isPendingStepStatus(status);
@@ -74,13 +78,13 @@ function inspectStepsForSignals(steps = []) {
           100
         );
         approval = {
-          stepIndex: i,
+          stepIndex: globalIndex,
           interactionType: matchedField,
           summary: hint ? `等待审批: ${hint}` : `等待审批 (${matchedField})`
         };
       } else if (req.askQuestion || req.userInput) {
         userReply = {
-          stepIndex: i,
+          stepIndex: globalIndex,
           summary: '等待用户回复'
         };
       }
@@ -92,7 +96,7 @@ function inspectStepsForSignals(steps = []) {
       (!Array.isArray(step.completedInteractions) || step.completedInteractions.length === 0)
     ) {
       userReply = {
-        stepIndex: i,
+        stepIndex: globalIndex,
         summary: '等待用户回复'
       };
     }
@@ -100,13 +104,13 @@ function inspectStepsForSignals(steps = []) {
     if (type === 'CORTEX_STEP_TYPE_ERROR_MESSAGE' || status.includes('ERROR')) {
       const errMsg = stripPlainText(step.errorMessage?.message || step.error || '', 120);
       error = {
-        stepIndex: i,
+        stepIndex: globalIndex,
         summary: errMsg || '会话执行异常'
       };
     }
 
     if (type === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE' && status.includes('DONE')) {
-      lastPlannerDoneIdx = i;
+      lastPlannerDoneIdx = globalIndex;
     }
   }
 
@@ -115,8 +119,24 @@ function inspectStepsForSignals(steps = []) {
     userReply,
     error,
     lastPlannerDoneIdx,
-    stepCount: list.length
+    stepCount: list.length,
+    startOffset: baseOffset
   };
+}
+
+async function mapWithConcurrency(items, concurrency, fn) {
+  const limit = Math.max(1, Number(concurrency) || 4);
+  const results = new Array(items.length);
+  let cursor = 0;
+  async function worker() {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      results[idx] = await fn(items[idx], idx);
+    }
+  }
+  const workers = Array.from({ length: Math.min(limit, items.length) }, () => worker());
+  await Promise.all(workers);
+  return results;
 }
 
 class TaskEventMonitor {
@@ -127,14 +147,36 @@ class TaskEventMonitor {
     this.pollIntervalMs = Number.isFinite(Number(options.pollIntervalMs)) && Number(options.pollIntervalMs) >= 200
       ? Number(options.pollIntervalMs)
       : 2000;
+    this.maxSeedStepFetches = Number.isFinite(Number(options.maxSeedStepFetches)) && Number(options.maxSeedStepFetches) >= 0
+      ? Math.trunc(Number(options.maxSeedStepFetches))
+      : 12;
+    this.stepFetchConcurrency = Number.isFinite(Number(options.stepFetchConcurrency)) && Number(options.stepFetchConcurrency) >= 1
+      ? Math.trunc(Number(options.stepFetchConcurrency))
+      : 4;
     this.maxDedupeEntries = 500;
     this.seeded = false;
     this.running = false;
     this._timer = null;
     this._polling = false;
-    this._sessionStates = new Map(); // cascadeId -> { status, stepCount, lastModifiedTime, approvalKey, userReplyKey, errorKey, lastPlannerDoneIdx }
+    this._sessionStates = new Map(); // cascadeId -> { status, stepCount, lastModifiedTime, approvalKey, userReplyKey, errorKey, lastPlannerDoneIdx, unseededSteps }
     this._emittedKeys = new Set();
     this._emittedOrder = [];
+    this.lastPollStatus = {
+      ok: true,
+      at: null,
+      error: null,
+      sessionCount: 0,
+      stepFetchFailures: 0
+    };
+  }
+
+  getStatus() {
+    return {
+      running: this.running,
+      seeded: this.seeded,
+      trackedSessions: this._sessionStates.size,
+      lastPoll: { ...this.lastPollStatus }
+    };
   }
 
   start() {
@@ -193,17 +235,36 @@ class TaskEventMonitor {
   }
 
   async _fetchTrajectorySteps(cascadeId, summary) {
-    if (!this.rpcTransport || typeof this.rpcTransport.call !== 'function') return [];
+    if (!this.rpcTransport || typeof this.rpcTransport.call !== 'function') {
+      return { ok: true, steps: [], startOffset: 0 };
+    }
     const total = Number(summary?.stepCount);
-    const body = Number.isFinite(total) && total > 40
-      ? { cascadeId, startIndex: Math.max(0, total - 40), endIndex: total }
+    const hasWindow = Number.isFinite(total) && total > 40;
+    const requestedStart = hasWindow ? Math.max(0, total - 40) : 0;
+    const body = hasWindow
+      ? { cascadeId, startIndex: requestedStart, endIndex: total }
       : { cascadeId };
     try {
       const resp = await this.rpcTransport.call('GetCascadeTrajectorySteps', body, { timeoutMs: 5000 });
-      if (Array.isArray(resp?.steps)) return resp.steps;
-      if (Array.isArray(resp?.trajectory?.steps)) return resp.trajectory.steps;
-    } catch {}
-    return [];
+      const steps = Array.isArray(resp?.steps)
+        ? resp.steps
+        : (Array.isArray(resp?.trajectory?.steps) ? resp.trajectory.steps : []);
+      let startOffset = 0;
+      if (Number.isFinite(Number(resp?.startIndex)) && Number(resp.startIndex) >= 0) {
+        startOffset = Math.trunc(Number(resp.startIndex));
+      } else if (hasWindow) {
+        // 若 RPC/mock 忽略 startIndex 返回全量数组，则起点仍为 0；否则使用窗口起始步号
+        startOffset = steps.length > (total - requestedStart) ? 0 : requestedStart;
+      }
+      return { ok: true, steps, startOffset };
+    } catch (err) {
+      return {
+        ok: false,
+        steps: [],
+        startOffset: 0,
+        error: String(err?.message || err || 'STEP_FETCH_FAILED')
+      };
+    }
   }
 
   async pollOnce() {
@@ -217,41 +278,86 @@ class TaskEventMonitor {
       const summaries = resp?.trajectorySummaries && typeof resp.trajectorySummaries === 'object'
         ? resp.trajectorySummaries
         : {};
-      const entries = Object.entries(summaries);
+      const validEntries = Object.entries(summaries)
+        .filter(([cascadeId, summary]) => Boolean(cascadeId && summary && typeof summary === 'object' && summary.isSubagent !== true));
 
-      for (const [cascadeId, summary] of entries) {
-        if (!cascadeId || !summary || typeof summary !== 'object') continue;
-        if (summary.isSubagent === true) continue;
+      const toFetch = [];
+      if (!this.seeded) {
+        const priority = [];
+        const idle = [];
+        for (const entry of validEntries) {
+          const [, summary] = entry;
+          const st = String(summary.status || 'CASCADE_RUN_STATUS_IDLE');
+          if (isRunningStatus(st) || isPendingStepStatus(st) || isErrorStatus(st)) {
+            priority.push(entry);
+          } else {
+            idle.push(entry);
+          }
+        }
+        idle.sort((a, b) => String(b[1]?.lastModifiedTime || '').localeCompare(String(a[1]?.lastModifiedTime || '')));
+        const idleBudget = Math.max(0, this.maxSeedStepFetches - priority.length);
+        toFetch.push(...priority, ...idle.slice(0, idleBudget));
+      } else {
+        for (const entry of validEntries) {
+          const [cascadeId, summary] = entry;
+          const prev = this._sessionStates.get(cascadeId) || null;
+          const rawStatus = String(summary.status || 'CASCADE_RUN_STATUS_IDLE');
+          const stepCount = Number(summary.stepCount || 0);
+          const lastModifiedTime = String(summary.lastModifiedTime || '');
+          const changed = !prev ||
+            prev.status !== rawStatus ||
+            prev.stepCount !== stepCount ||
+            prev.lastModifiedTime !== lastModifiedTime;
+          if (changed || isRunningStatus(rawStatus) || isPendingStepStatus(rawStatus)) {
+            toFetch.push(entry);
+          }
+        }
+      }
 
+      const fetchResults = new Map();
+      let stepFetchFailures = 0;
+      await mapWithConcurrency(toFetch, this.stepFetchConcurrency, async ([cascadeId, summary]) => {
+        const res = await this._fetchTrajectorySteps(cascadeId, summary);
+        if (!res.ok) stepFetchFailures++;
+        fetchResults.set(cascadeId, res);
+      });
+
+      for (const [cascadeId, summary] of validEntries) {
         const prev = this._sessionStates.get(cascadeId) || null;
         const rawStatus = String(summary.status || 'CASCADE_RUN_STATUS_IDLE');
         const stepCount = Number(summary.stepCount || 0);
         const lastModifiedTime = String(summary.lastModifiedTime || '');
         const title = pickSessionTitle(summary, cascadeId);
 
-        const changed = !prev ||
-          prev.status !== rawStatus ||
-          prev.stepCount !== stepCount ||
-          prev.lastModifiedTime !== lastModifiedTime;
+        const fetched = fetchResults.get(cascadeId) || null;
+        const signals = fetched?.ok ? inspectStepsForSignals(fetched.steps, fetched.startOffset) : null;
+        const fetchFailed = Boolean(fetched && !fetched.ok);
 
-        let signals = null;
-        if (!this.seeded || changed || isRunningStatus(rawStatus) || isPendingStepStatus(rawStatus)) {
-          const steps = await this._fetchTrajectorySteps(cascadeId, summary);
-          signals = inspectStepsForSignals(steps);
-        }
+        const nextApprovalKey = signals
+          ? (signals.approval ? `${signals.approval.stepIndex}:${signals.approval.interactionType}` : null)
+          : (prev?.approvalKey ?? null);
+        const nextUserReplyKey = signals
+          ? (signals.userReply ? `${signals.userReply.stepIndex}` : null)
+          : (prev?.userReplyKey ?? null);
+        const nextErrorKey = signals
+          ? (signals.error
+              ? `${signals.error.stepIndex}:${signals.error.summary}`
+              : (isErrorStatus(rawStatus) ? `status:${rawStatus}:${stepCount}` : null))
+          : (isErrorStatus(rawStatus) ? `status:${rawStatus}:${stepCount}` : (prev?.errorKey ?? null));
 
-        const nextApprovalKey = signals?.approval
-          ? `${signals.approval.stepIndex}:${signals.approval.interactionType}`
-          : null;
-        const nextUserReplyKey = signals?.userReply
-          ? `${signals.userReply.stepIndex}`
-          : null;
-        const nextErrorKey = signals?.error
-          ? `${signals.error.stepIndex}:${signals.error.summary}`
-          : (isErrorStatus(rawStatus) ? `status:${rawStatus}:${stepCount}` : null);
+        const isColdBaselineError = Boolean(
+          prev?.unseededSteps &&
+          signals?.error &&
+          signals.error.stepIndex < prev.stepCount
+        );
+        const isNewError = Boolean(
+          nextErrorKey &&
+          nextErrorKey !== prev?.errorKey &&
+          !isColdBaselineError
+        );
 
         if (this.seeded) {
-          if (nextApprovalKey && nextApprovalKey !== prev?.approvalKey) {
+          if (nextApprovalKey && nextApprovalKey !== prev?.approvalKey && signals?.approval) {
             const key = `${cascadeId}:waiting_approval:${nextApprovalKey}`;
             if (this._markDedupe(key)) {
               emitted.push(this.emitEvent({
@@ -264,7 +370,7 @@ class TaskEventMonitor {
             }
           }
 
-          if (nextUserReplyKey && nextUserReplyKey !== prev?.userReplyKey) {
+          if (nextUserReplyKey && nextUserReplyKey !== prev?.userReplyKey && signals?.userReply) {
             const key = `${cascadeId}:waiting_user_reply:${nextUserReplyKey}`;
             if (this._markDedupe(key)) {
               emitted.push(this.emitEvent({
@@ -276,7 +382,7 @@ class TaskEventMonitor {
             }
           }
 
-          if (nextErrorKey && nextErrorKey !== prev?.errorKey) {
+          if (isNewError) {
             const key = `${cascadeId}:error:${nextErrorKey}`;
             if (this._markDedupe(key)) {
               emitted.push(this.emitEvent({
@@ -288,15 +394,25 @@ class TaskEventMonitor {
             }
           }
 
-          const wasRunning = prev && isRunningStatus(prev.status);
+          const wasRunning = Boolean(prev && isRunningStatus(prev.status));
           const nowIdle = isIdleStatus(rawStatus);
+          const prevPlannerIdx = prev?.lastPlannerDoneIdx;
           const hasNewPlannerReply = Boolean(
             signals &&
             signals.lastPlannerDoneIdx >= 0 &&
-            (prev?.lastPlannerDoneIdx === undefined || signals.lastPlannerDoneIdx > prev.lastPlannerDoneIdx)
+            (prevPlannerIdx === undefined ||
+              (prevPlannerIdx === null
+                ? signals.lastPlannerDoneIdx >= (prev?.stepCount ?? 0)
+                : signals.lastPlannerDoneIdx > prevPlannerIdx))
           );
-          if (nowIdle && !nextApprovalKey && !nextUserReplyKey && !nextErrorKey && (wasRunning || (prev && hasNewPlannerReply))) {
-            const turnStamp = `${stepCount}:${signals?.lastPlannerDoneIdx ?? -1}`;
+          const suppressedByFreshError = Boolean(
+            isNewError &&
+            !hasNewPlannerReply &&
+            (!signals?.error || signals.error.stepIndex > signals.lastPlannerDoneIdx)
+          );
+
+          if (nowIdle && !nextApprovalKey && !nextUserReplyKey && !suppressedByFreshError && (wasRunning || (prev && hasNewPlannerReply))) {
+            const turnStamp = `${stepCount}:${signals?.lastPlannerDoneIdx ?? prevPlannerIdx ?? -1}`;
             const key = `${cascadeId}:turn_completed:${turnStamp}`;
             if (this._markDedupe(key)) {
               emitted.push(this.emitEvent({
@@ -309,6 +425,15 @@ class TaskEventMonitor {
           }
         }
 
+        let nextPlannerDoneIdx = prev?.lastPlannerDoneIdx ?? null;
+        if (signals) {
+          const base = typeof prev?.lastPlannerDoneIdx === 'number' ? prev.lastPlannerDoneIdx : -1;
+          nextPlannerDoneIdx = Math.max(base, signals.lastPlannerDoneIdx);
+        } else if (!this.seeded && !fetched && !fetchFailed) {
+          // 首次建基线跳过冷历史会话时标记为未拉步骤基线，避免后续跨轮询漏发或误报历史 error
+          nextPlannerDoneIdx = null;
+        }
+
         this._sessionStates.set(cascadeId, {
           status: rawStatus,
           stepCount,
@@ -316,15 +441,30 @@ class TaskEventMonitor {
           approvalKey: nextApprovalKey,
           userReplyKey: nextUserReplyKey,
           errorKey: nextErrorKey,
-          lastPlannerDoneIdx: signals?.lastPlannerDoneIdx ?? prev?.lastPlannerDoneIdx ?? -1
+          lastPlannerDoneIdx: nextPlannerDoneIdx,
+          unseededSteps: signals ? false : Boolean(prev?.unseededSteps || (!this.seeded && !fetched))
         });
       }
 
       if (!this.seeded) {
         this.seeded = true;
       }
+      this.lastPollStatus = {
+        ok: true,
+        at: new Date().toISOString(),
+        error: stepFetchFailures > 0 ? `STEP_FETCH_PARTIAL_FAILURE (${stepFetchFailures})` : null,
+        sessionCount: validEntries.length,
+        stepFetchFailures
+      };
       return emitted;
-    } catch {
+    } catch (err) {
+      this.lastPollStatus = {
+        ok: false,
+        at: new Date().toISOString(),
+        error: String(err?.message || err || 'RPC_POLL_FAILED'),
+        sessionCount: 0,
+        stepFetchFailures: 0
+      };
       return [];
     } finally {
       this._polling = false;

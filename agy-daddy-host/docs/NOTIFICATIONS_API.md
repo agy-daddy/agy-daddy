@@ -53,6 +53,8 @@ interface TaskNotificationEvent {
 
 若插件未授予 `notifications:channel`，调用 `host.notifications.registerChannel(...)` 将被宿主以 `PERMISSION_DENIED` 拒绝。
 
+> **权限说明**：内置通道（Bark / Gotify / Webhook）的 HTTP 请求均由宿主守护进程代发，使用内置通道或仅注册通道能力无需申请 `net:outbound:*`。只有当通道插件自身在 `send()` 内直接调用外部 API（例如下方的 `https://api.telegram.org`）时，才需要在清单中额外声明对应的 `net:outbound:<host>` 权限。
+
 在 `agy-plugin.json` 中声明示例：
 
 ```json

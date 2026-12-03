@@ -676,3 +676,224 @@ test('设置界面：通知 Tab 渲染全局开关、事件选择、内置通道
 
   host.dispose();
 });
+
+test('TaskEventMonitor 回归：历史 error 不压掉后续 turn_completed，>40 步滑窗不重复推送且跨轮询不漏报', async () => {
+  const createSlicedRpc = (sessions) => ({
+    async call(method, body) {
+      if (method === 'GetAllCascadeTrajectories') {
+        const trajectorySummaries = {};
+        for (const [id, s] of Object.entries(sessions)) {
+          trajectorySummaries[id] = { ...s.summary, stepCount: s.steps.length };
+        }
+        return { trajectorySummaries };
+      }
+      if (method === 'GetCascadeTrajectorySteps') {
+        const all = sessions[body.cascadeId]?.steps || [];
+        if (Number.isFinite(body.startIndex) && Number.isFinite(body.endIndex)) {
+          return { steps: all.slice(body.startIndex, body.endIndex) };
+        }
+        return { steps: all.slice() };
+      }
+      return {};
+    }
+  });
+
+  // 1. 历史 error（第 5 步）在短会话中不应压掉之后的 turn_completed
+  const shortSessions = {
+    's-hist-err': {
+      summary: { summary: '历史错误恢复', status: 'CASCADE_RUN_STATUS_IDLE', lastModifiedTime: '2026-12-03T10:00:00Z' },
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE' },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE' },
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE' },
+        { type: 'CORTEX_STEP_TYPE_RUN_COMMAND', status: 'CORTEX_STEP_STATUS_DONE' },
+        { type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE', status: 'CORTEX_STEP_STATUS_ERROR', errorMessage: { message: 'old-failure' } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE' }
+      ]
+    }
+  };
+  const m1 = new TaskEventMonitor({ rpcTransport: createSlicedRpc(shortSessions) });
+  assert.equal((await m1.pollOnce()).length, 0);
+
+  shortSessions['s-hist-err'].summary.status = 'CASCADE_RUN_STATUS_RUNNING';
+  shortSessions['s-hist-err'].summary.lastModifiedTime = '2026-12-03T10:01:00Z';
+  shortSessions['s-hist-err'].steps.push({ type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE' });
+  assert.deepEqual((await m1.pollOnce()).map((e) => e.type), []);
+
+  shortSessions['s-hist-err'].summary.status = 'CASCADE_RUN_STATUS_IDLE';
+  shortSessions['s-hist-err'].summary.lastModifiedTime = '2026-12-03T10:02:00Z';
+  shortSessions['s-hist-err'].steps.push({ type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE' });
+  const afterRetry = await m1.pollOnce();
+  assert.deepEqual(afterRetry.map((e) => e.type), ['turn_completed']);
+
+  // 2. >40 步滑窗：窗口右移时同一步全局步号不变，历史 error 不重复推送
+  const slidingSteps = Array.from({ length: 49 }, () => ({
+    type: 'CORTEX_STEP_TYPE_RUN_COMMAND',
+    status: 'CORTEX_STEP_STATUS_DONE'
+  }));
+  slidingSteps[45] = {
+    type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE',
+    status: 'CORTEX_STEP_STATUS_ERROR',
+    errorMessage: { message: 'boom-once' }
+  };
+  const longSessions = {
+    's-window': {
+      summary: { summary: '长会话滑窗', status: 'CASCADE_RUN_STATUS_IDLE', lastModifiedTime: '2026-12-03T11:00:00Z' },
+      steps: slidingSteps
+    }
+  };
+  const m2 = new TaskEventMonitor({ rpcTransport: createSlicedRpc(longSessions) });
+  assert.equal((await m2.pollOnce()).length, 0);
+
+  // 第 50 步 -> 第 51 步（窗口起点由 10 右移到 11），不应重推第 45 步的 boom-once
+  longSessions['s-window'].steps.push({ type: 'CORTEX_STEP_TYPE_RUN_COMMAND', status: 'CORTEX_STEP_STATUS_DONE' });
+  longSessions['s-window'].summary.lastModifiedTime = '2026-12-03T11:01:00Z';
+  assert.deepEqual((await m2.pollOnce()).map((e) => e.type), []);
+
+  longSessions['s-window'].steps.push({ type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE' });
+  longSessions['s-window'].summary.lastModifiedTime = '2026-12-03T11:02:00Z';
+  const crossPollEvents = await m2.pollOnce();
+  assert.deepEqual(crossPollEvents.map((e) => e.type), ['turn_completed']);
+
+  // 3. 对照：40 步建基线后跨轮询直接到 41 步 IDLE（未观察到 RUNNING），同样不漏报 turn_completed
+  const exact40 = Array.from({ length: 40 }, () => ({
+    type: 'CORTEX_STEP_TYPE_RUN_COMMAND',
+    status: 'CORTEX_STEP_STATUS_DONE'
+  }));
+  exact40[39] = { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE' };
+  const s41 = {
+    's-41': {
+      summary: { summary: '跨轮询41步', status: 'CASCADE_RUN_STATUS_IDLE', lastModifiedTime: '2026-12-03T12:00:00Z' },
+      steps: exact40
+    }
+  };
+  const m3 = new TaskEventMonitor({ rpcTransport: createSlicedRpc(s41) });
+  assert.equal((await m3.pollOnce()).length, 0);
+
+  s41['s-41'].steps.push({ type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE' });
+  s41['s-41'].summary.lastModifiedTime = '2026-12-03T12:01:00Z';
+  assert.deepEqual((await m3.pollOnce()).map((e) => e.type), ['turn_completed']);
+});
+
+test('TaskEventMonitor 稳定性：启动基线限流（不扇出全部冷会话）且 RPC 异常可观测', async () => {
+  const sessions = {};
+  for (let i = 0; i < 16; i++) {
+    sessions[`cold-${i}`] = {
+      summary: {
+        summary: `冷会话 ${i}`,
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        lastModifiedTime: `2026-12-03T0${Math.floor(i / 10)}:${String(i % 60).padStart(2, '0')}:00Z`
+      },
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE', status: 'CORTEX_STEP_STATUS_ERROR', errorMessage: { message: 'pre-seed-err' } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE' }
+      ]
+    };
+  }
+  let stepRpcCalls = 0;
+  let failAll = false;
+  const rpcTransport = {
+    async call(method, body) {
+      if (failAll) throw new Error('LS_UNAVAILABLE');
+      if (method === 'GetAllCascadeTrajectories') {
+        const trajectorySummaries = {};
+        for (const [id, s] of Object.entries(sessions)) {
+          trajectorySummaries[id] = { ...s.summary, stepCount: s.steps.length };
+        }
+        return { trajectorySummaries };
+      }
+      if (method === 'GetCascadeTrajectorySteps') {
+        stepRpcCalls++;
+        return { steps: sessions[body.cascadeId]?.steps || [] };
+      }
+      return {};
+    }
+  };
+
+  const monitor = new TaskEventMonitor({ rpcTransport, maxSeedStepFetches: 4 });
+  await monitor.pollOnce();
+  assert.equal(stepRpcCalls, 4);
+
+  // 未被首轮拉步骤的冷会话（cold-0）后续新增回复时，不应补报历史 error 且应发出 turn_completed
+  sessions['cold-0'].steps.push({ type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE' });
+  sessions['cold-0'].summary.lastModifiedTime = '2026-12-03T09:00:00Z';
+  const wakeEvents = await monitor.pollOnce();
+  assert.deepEqual(wakeEvents.map((e) => e.type), ['turn_completed']);
+
+  // RPC 故障时记录在 getStatus().lastPoll 中
+  failAll = true;
+  const errPoll = await monitor.pollOnce();
+  assert.deepEqual(errPoll, []);
+  const status = monitor.getStatus();
+  assert.equal(status.lastPoll.ok, false);
+  assert.match(status.lastPoll.error, /LS_UNAVAILABLE/);
+});
+
+test('Webhook 自定义 Headers 大小写冲突不拼接保留头，且短凭证脱敏阈值一致不误伤常规词', async () => {
+  const tmpDir = makeTempStateDir('agy-notify-hdr-');
+  const { server } = createMockNotifyServer({ quiet: true });
+  const wireRequests = [];
+  server.on('request', (req) => {
+    wireRequests.push({ url: req.url, headers: { ...req.headers } });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+
+  try {
+    const mgr = new NotificationManager({ stateDir: tmpDir });
+    const whSecret = 'whsec-clean-sign-1234';
+    mgr.updateConfig({
+      enabled: true,
+      channels: {
+        webhook: {
+          enabled: true,
+          config: {
+            url: `http://127.0.0.1:${port}/webhook`,
+            secret: whSecret,
+            headers: JSON.stringify({
+              'Content-Type': 'text/plain',
+              'X-Agy-Signature': 'bogus',
+              'X-Custom-Header': 'custom-val'
+            })
+          }
+        },
+        bark: {
+          enabled: false,
+          config: { serverUrl: 'http://127.0.0.1:1', deviceKey: 'test' }
+        }
+      }
+    });
+
+    const res = await mgr.dispatchEvent({
+      type: 'turn_completed',
+      sessionId: 'sess-hdr-1',
+      title: 'Header 测试'
+    });
+    assert.equal(res.ok, true);
+    assert.equal(wireRequests.length, 1);
+    assert.equal(wireRequests[0].headers['content-type'], 'application/json; charset=utf-8');
+    assert.match(wireRequests[0].headers['x-agy-signature'], /^sha256=[0-9a-f]{64}$/);
+    assert.equal(wireRequests[0].headers['x-agy-signature'].includes('bogus'), false);
+    assert.equal(wireRequests[0].headers['x-custom-header'], 'custom-val');
+
+    // 短词 "test" 不会在普通日志文本中被全局误伤，但上下文规则与结构字段仍脱敏
+    assert.equal(mgr.redactText('unit test completed cleanly'), 'unit test completed cleanly');
+    assert.equal(mgr.redactText('failed with X-Gotify-Key: test and ?token=test'), 'failed with X-Gotify-Key: <REDACTED> and ?token=<REDACTED>');
+    assert.equal(mgr.redactText(`leaked ${whSecret}`), 'leaked <REDACTED>');
+
+    const doctorOut = await runDoctor({ stateDir: tmpDir, skipCdp: true, skipAntigravity: true });
+    assert.equal(JSON.stringify(doctorOut).includes(whSecret), false);
+    const { sanitizeDiagnosticData } = require('../src/core/doctor');
+    const redactedObj = sanitizeDiagnosticData({
+      note: 'unit test completed cleanly',
+      deviceKey: 'test',
+      nested: 'url=https://x.com?token=test'
+    });
+    assert.equal(redactedObj.note, 'unit test completed cleanly');
+    assert.equal(redactedObj.deviceKey, '<REDACTED>');
+    assert.equal(redactedObj.nested, 'url=https://x.com?token=<REDACTED>');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -18,13 +18,27 @@ const {
   buildExportFilename,
   normalizeDomMessagesToSteps,
   pickLatestCascadeId,
+  normalizeExportFormat,
   normalizeExportFormats,
   ensureFileExtension,
+  closeUnclosedCodeFences,
+  extractConversationTurns,
+  sliceStepsForLongImage,
+  exportConversationLongImageHtml,
+  buildSliceFilePath,
+  isValidPngBuffer,
+  buildMinimalPngBuffer,
+  renderHtmlToPngBuffer,
   buildMinimalPdfBuffer,
   renderHtmlToPdfBuffer,
   openSaveFileDialog,
   openDirectoryDialog
 } = require('../src/conversation-export');
+const {
+  listSessions,
+  batchArchiveSessions,
+  batchDeleteSessions
+} = require('../src/session-batch');
 const { isSafeExternalUrl, mount: mountChatNav, dispose: disposeChatNav } = require('../src/renderer');
 const {
   countCodeLines,
@@ -2096,5 +2110,312 @@ test('P1 chat-nav: full renderer with default outline rail stops idle refreshes 
     assert.equal(trackChildListWrites, 0, 'Full chat-nav renderer must produce 0 idle childList mutations on outline tracks');
   } finally {
     disposeChatNav();
+  }
+});
+
+test('conversation-export 长图 PNG 分段、代码/思考块折叠及 Markdown 围栏/区间修复', async () => {
+  assert.equal(normalizeExportFormat('long-image'), 'png');
+  assert.deepEqual(normalizeExportFormats(['image', 'md', 'png']), ['png', 'md']);
+  assert.equal(closeUnclosedCodeFences('```js\nconst x = 1;'), '```js\nconst x = 1;\n```');
+
+  const stepsWithTool = [
+    { userInput: { userResponse: '第一问' } },
+    { toolCall: { name: 'read_file' } },
+    { plannerResponse: { thinking: '思考片段', response: '```ts\nconst a = 1;' } },
+    { userInput: { userResponse: '第二问' } },
+    { plannerResponse: { thinking: '', response: '第二答\n```js\n' + Array.from({ length: 16 }, (_, i) => `console.log(${i});`).join('\n') + '\n```' } }
+  ];
+
+  const extracted = extractConversationTurns(stepsWithTool, { startTurn: 2, endTurn: 4 });
+  assert.equal(extracted.totalTurns, 4);
+  assert.deepEqual(extracted.selectedRange, { start: 2, end: 4 });
+  assert.deepEqual(extracted.turns.map((t) => t.turnNumber), [2, 3, 4]);
+
+  const mdRange = exportConversationMarkdown(stepsWithTool, {
+    cascadeId: 'cid-md',
+    title: '区间测试',
+    startTurn: 1,
+    endTurn: 2,
+    expandThinking: true
+  });
+  assert.match(mdRange, /Turn Range: `1-2 \/ 4`/);
+  assert.match(mdRange, /<details open><summary>Thinking<\/summary>/);
+  assert.match(mdRange, /```ts\nconst a = 1;\n```/);
+  assert.equal(mdRange.includes('第二问'), false);
+
+  const plan = sliceStepsForLongImage(stepsWithTool, {
+    maxSliceHeightPx: 450,
+    maxSlices: 2,
+    expandCodeBlocks: false,
+    expandThinking: false
+  });
+  assert.equal(plan.slices.length, 2);
+  assert.equal(plan.truncated, true);
+  assert.match(plan.warning, /上限截取前 2 张长图/);
+
+  const foldedHtml = exportConversationLongImageHtml(extracted.turns, {
+    title: '长图折叠测试',
+    cascadeId: 'cid-png-1',
+    sliceIndex: 0,
+    totalSlices: 2,
+    totalTurns: 4,
+    expandThinking: false,
+    expandCodeBlocks: false
+  });
+  assert.match(foldedHtml, /xmlns="http:\/\/www\.w3\.org\/1999\/xhtml"/);
+  assert.match(foldedHtml, /Part 1\/2/);
+  assert.match(foldedHtml, /Thinking · 已折叠/);
+  assert.match(foldedHtml, /已折叠 8 行（共 16 行）/);
+
+  const expandedHtml = exportConversationLongImageHtml(extracted.turns, {
+    title: '长图展开测试',
+    expandThinking: true,
+    expandCodeBlocks: true
+  });
+  assert.match(expandedHtml, /Thinking · 已展开/);
+  assert.equal(expandedHtml.includes('已折叠 8 行'), false);
+
+  assert.equal(buildSliceFilePath('/tmp/chat.png', 0, 1), '/tmp/chat.png');
+  assert.equal(buildSliceFilePath('/tmp/chat.png', 1, 3), '/tmp/chat-part-2.png');
+
+  const pngBuf = await renderHtmlToPngBuffer(foldedHtml, { width: 900, height: 600 });
+  assert.equal(isValidPngBuffer(pngBuf), true);
+  assert.equal(pngBuf.readUInt32BE(16), 900);
+  assert.equal(pngBuf.readUInt32BE(20), 600);
+});
+
+test('session-batch 原生 RPC 列表、批量归档/取消归档与强制二次确认删除（不删磁盘文件）', async () => {
+  const calls = [];
+  const primaryRpc = {
+    async call(method, body) {
+      calls.push({ method, body });
+      if (method === 'product.v1.ConversationService/ListConversations') {
+        return {
+          conversations: [
+            { conversationId: 's-1', annotations: { title: '会话一', archived: false }, lastModifiedTime: '2026-12-03T01:00:00Z' },
+            { conversationId: 's-2', annotations: { title: '会话二', archived: true }, lastModifiedTime: '2026-12-03T02:00:00Z' },
+            { conversationId: 's-3', annotations: { title: '会话三', archived: false }, lastModifiedTime: '2026-12-03T03:00:00Z', status: 'RUNNING' }
+          ]
+        };
+      }
+      if (method === 'product.v1.ConversationService/UpdateConversation' && body.conversationId === 's-fail') {
+        throw new Error('UNKNOWN_ERROR');
+      }
+      return { ok: true };
+    }
+  };
+
+  const listed = await listSessions(primaryRpc, { filter: 'all' });
+  assert.equal(listed.ok, true);
+  assert.equal(listed.source, 'ConversationService');
+  assert.deepEqual(listed.sessions.map((s) => s.cascadeId), ['s-3', 's-2', 's-1']);
+
+  const archRes = await batchArchiveSessions(primaryRpc, ['s-1', 's-3', 's-fail'], { archived: true });
+  assert.equal(archRes.ok, true);
+  assert.equal(archRes.partial, true);
+  assert.equal(archRes.succeeded.length, 2);
+  assert.equal(archRes.failed.length, 1);
+
+  const unconfirmedDel = await batchDeleteSessions(primaryRpc, ['s-1'], { confirmed: false });
+  assert.equal(unconfirmedDel.ok, false);
+  assert.equal(unconfirmedDel.error, 'CONFIRMATION_REQUIRED');
+
+  const delRes = await batchDeleteSessions(primaryRpc, ['s-1', 's-3'], { confirmed: true, runningIds: ['s-3'] });
+  assert.equal(delRes.ok, true);
+  assert.equal(delRes.succeeded.length, 2);
+  assert.equal(calls.some((c) => c.method === 'CancelCascadeInvocation' && c.body.cascadeId === 's-3'), true);
+  assert.equal(calls.some((c) => c.method === 'product.v1.ConversationService/DeleteConversation' && c.body.conversationId === 's-1'), true);
+
+  const fallbackCalls = [];
+  const fallbackRpc = {
+    async call(method, body) {
+      fallbackCalls.push({ method, body });
+      if (method.startsWith('product.v1.ConversationService/')) {
+        throw new Error('404 product.v1.ConversationService unknown method');
+      }
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'fb-1': { summary: '回退会话', lastModifiedTime: '2026-12-03T04:00:00Z' }
+          }
+        };
+      }
+      return { ok: true };
+    }
+  };
+  const fbList = await listSessions(fallbackRpc);
+  assert.equal(fbList.ok, true);
+  assert.equal(fbList.source, 'GetAllCascadeTrajectories');
+  assert.equal(fbList.sessions[0].cascadeId, 'fb-1');
+
+  const fbArch = await batchArchiveSessions(fallbackRpc, ['fb-1'], { archived: true });
+  assert.equal(fbArch.ok, true);
+  assert.equal(fbArch.succeeded[0].method, 'UpdateConversationAnnotations');
+
+  const fbDel = await batchDeleteSessions(fallbackRpc, ['fb-1'], { confirmed: true });
+  assert.equal(fbDel.ok, true);
+  assert.equal(fbDel.succeeded[0].method, 'DeleteCascadeTrajectory');
+});
+
+test('浮栏长图 PNG/MD 弹层与批量归档/取消归档/二次确认删除全链路及零残留', async () => {
+  async function waitUntil(predicate, timeoutMs = 2500) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (predicate()) return;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    throw new Error('waitUntil timed out');
+  }
+
+  const tmpExportDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cnav-png-e2e-'));
+  const prevExportDir = process.env.AGY_DADDY_EXPORT_DIR;
+  const prevDlgRes = process.env.AGY_DADDY_TEST_SAVE_DIALOG_RESULT;
+  process.env.AGY_DADDY_EXPORT_DIR = tmpExportDir;
+
+  const sessionMap = new Map([
+    ['sess-1', { conversationId: 'sess-1', annotations: { title: '测试会话 A', archived: false }, lastModifiedTime: '2026-12-03T05:00:00Z' }],
+    ['sess-2', { conversationId: 'sess-2', annotations: { title: '测试会话 B', archived: false }, lastModifiedTime: '2026-12-03T04:00:00Z' }],
+    ['sess-3', { conversationId: 'sess-3', annotations: { title: '测试会话 C', archived: false }, lastModifiedTime: '2026-12-03T03:00:00Z' }],
+    ['sess-4', { conversationId: 'sess-4', annotations: { title: '保留会话 D', archived: false }, lastModifiedTime: '2026-12-03T02:00:00Z' }]
+  ]);
+  const deleteRpcCalls = [];
+
+  const harness = createMockHostHarness({
+    pageUrl: 'https://127.0.0.1:51410/cascade/sess-1',
+    seedAnchors: [
+      { tag: 'div', attr: 'data-testid', val: 'autoscroll-viewport' },
+      { tag: 'div', attr: 'data-testid', val: 'turn-cards-container' },
+      { tag: 'button', attr: 'data-testid', val: 'thinking-collapsible-trigger' }
+    ],
+    onRpc(method, body) {
+      if (method === 'product.v1.ConversationService/ListConversations') {
+        return { conversations: Array.from(sessionMap.values()) };
+      }
+      if (method === 'product.v1.ConversationService/UpdateConversation') {
+        const cur = sessionMap.get(body.conversationId);
+        if (cur) cur.annotations.archived = Boolean(body.annotations?.archived);
+        return { ok: true };
+      }
+      if (method === 'product.v1.ConversationService/DeleteConversation') {
+        deleteRpcCalls.push(body.conversationId);
+        sessionMap.delete(body.conversationId);
+        return { ok: true };
+      }
+      if (method === 'GetCascadeTrajectory') {
+        return {
+          steps: [
+            { userInput: { userResponse: '如何导出长图？' } },
+            { plannerResponse: { thinking: '整理代码段', response: '```js\nconsole.log("ok");\n```' } },
+            { userInput: { userResponse: '第三轮' } },
+            { plannerResponse: { thinking: '', response: '第四轮答复' } }
+          ]
+        };
+      }
+      return { ok: true };
+    }
+  });
+
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    await harness.updatePluginSettings('agy-daddy.chat-nav', {
+      exportSaveBehavior: 'direct',
+      exportSaveDir: tmpExportDir
+    });
+
+    // 1. 长图弹层导出 PNG
+    const pngToggleBtn = harness.mockDoc.getElementById('agy-nav-export-png');
+    const pngPopover = harness.mockDoc.getElementById('agy-export-png-popover');
+    assert.ok(pngToggleBtn);
+    assert.ok(pngPopover);
+    assert.equal(pngPopover.hidden, true);
+    pngToggleBtn.click();
+    assert.equal(pngPopover.hidden, false);
+
+    harness.mockDoc.getElementById('agy-png-range-start').value = '1';
+    harness.mockDoc.getElementById('agy-png-range-end').value = '2';
+    harness.mockDoc.getElementById('agy-png-confirm-btn').click();
+    await waitUntil(() => !pngToggleBtn.disabled && fs.readdirSync(tmpExportDir).some((f) => f.endsWith('.png')));
+    const pngFiles = fs.readdirSync(tmpExportDir).filter((f) => f.endsWith('.png'));
+    assert.equal(pngFiles.length, 1);
+    assert.equal(isValidPngBuffer(fs.readFileSync(path.join(tmpExportDir, pngFiles[0]))), true);
+
+    // 2. 长图弹层旁路快捷导出 Markdown
+    pngToggleBtn.click();
+    harness.mockDoc.getElementById('agy-png-range-start').value = '1';
+    harness.mockDoc.getElementById('agy-png-range-end').value = '2';
+    harness.mockDoc.getElementById('agy-png-export-md-btn').click();
+    await waitUntil(() => !pngToggleBtn.disabled && fs.readdirSync(tmpExportDir).some((f) => f.endsWith('.md')));
+    const mdFiles = fs.readdirSync(tmpExportDir).filter((f) => f.endsWith('.md'));
+    assert.equal(mdFiles.length, 1);
+    const mdText = fs.readFileSync(path.join(tmpExportDir, mdFiles[0]), 'utf8');
+    assert.match(mdText, /如何导出长图/);
+    assert.equal(mdText.includes('第三轮'), false);
+
+    // 3. 批量管理面板：多选 3 个会话 -> 批量归档 -> 切到已归档 -> 取消归档
+    const batchBtn = harness.mockDoc.getElementById('agy-nav-batch-manage');
+    assert.ok(batchBtn);
+    batchBtn.click();
+    const batchPanel = harness.mockDoc.getElementById('agy-batch-sessions-panel');
+    assert.ok(batchPanel);
+    assert.equal(batchPanel.hidden, false);
+
+    await waitUntil(() => harness.mockDoc.querySelectorAll('.agy-batch-row').length === 4);
+    for (const cid of ['sess-1', 'sess-2', 'sess-3']) {
+      const row = harness.mockDoc.querySelector(`.agy-batch-row[data-cascade-id="${cid}"]`);
+      assert.ok(row);
+      row.click();
+    }
+    assert.match(harness.mockDoc.getElementById('agy-batch-selected-count').textContent, /已选 3 项/);
+    harness.mockDoc.getElementById('agy-batch-archive-btn').click();
+    await waitUntil(() => sessionMap.get('sess-1').annotations.archived === true
+      && sessionMap.get('sess-3').annotations.archived === true
+      && harness.mockDoc.getElementById('agy-batch-selected-count').textContent === '已选 0 项');
+    assert.equal(sessionMap.get('sess-4').annotations.archived, false);
+
+    harness.mockDoc.getElementById('agy-batch-tab-archived').click();
+    await waitUntil(() => harness.mockDoc.querySelectorAll('.agy-batch-row').length === 3);
+    harness.mockDoc.getElementById('agy-batch-select-all').click();
+    await waitUntil(() => harness.mockDoc.getElementById('agy-batch-selected-count').textContent === '已选 3 项');
+    harness.mockDoc.getElementById('agy-batch-unarchive-btn').click();
+    await waitUntil(() => sessionMap.get('sess-1').annotations.archived === false
+      && sessionMap.get('sess-3').annotations.archived === false
+      && harness.mockDoc.getElementById('agy-batch-selected-count').textContent === '已选 0 项');
+
+    // 4. 批量删除：弹出二次确认框 -> 点击取消不删除 -> 再次点击确认删除
+    harness.mockDoc.getElementById('agy-batch-tab-active').click();
+    await waitUntil(() => harness.mockDoc.querySelectorAll('.agy-batch-row').length === 4);
+    harness.mockDoc.querySelector('.agy-batch-row[data-cascade-id="sess-3"]').click();
+    harness.mockDoc.getElementById('agy-batch-delete-btn').click();
+
+    const confirmDlg = harness.mockDoc.getElementById('agy-batch-delete-confirm-dialog');
+    assert.ok(confirmDlg);
+    assert.match(confirmDlg.textContent, /永久删除/);
+    harness.mockDoc.getElementById('agy-batch-delete-cancel').click();
+    assert.equal(harness.mockDoc.getElementById('agy-batch-delete-confirm-dialog'), null);
+    assert.equal(deleteRpcCalls.length, 0);
+    assert.equal(sessionMap.has('sess-3'), true);
+
+    harness.mockDoc.getElementById('agy-batch-delete-btn').click();
+    harness.mockDoc.getElementById('agy-batch-delete-confirm').click();
+    await waitUntil(() => !sessionMap.has('sess-3'));
+    assert.deepEqual(deleteRpcCalls, ['sess-3']);
+    assert.equal(sessionMap.has('sess-4'), true);
+
+    // 5. 卸载零残留
+    await harness.cleanup();
+    harness.assertCleanDispose('agy-daddy.chat-nav');
+    assert.equal(harness.mockDoc.getElementById('agy-chat-nav-float'), null);
+    assert.equal(harness.mockDoc.getElementById('agy-batch-sessions-panel'), null);
+    assert.equal(harness.mockDoc.getElementById('agy-batch-delete-confirm-dialog'), null);
+  } finally {
+    await harness.cleanup().catch(() => {});
+    if (prevExportDir === undefined) delete process.env.AGY_DADDY_EXPORT_DIR;
+    else process.env.AGY_DADDY_EXPORT_DIR = prevExportDir;
+    if (prevDlgRes === undefined) delete process.env.AGY_DADDY_TEST_SAVE_DIALOG_RESULT;
+    else process.env.AGY_DADDY_TEST_SAVE_DIALOG_RESULT = prevDlgRes;
+    fs.rmSync(tmpExportDir, { recursive: true, force: true });
   }
 });

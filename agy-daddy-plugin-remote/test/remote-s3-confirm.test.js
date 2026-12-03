@@ -165,7 +165,12 @@ test('Review-1 (S3): remote.status mobile command sanitizes host status across L
       assert.equal('pendingConfirmations' in mobJson.result, false, `${level}: must not expose pendingConfirmations`);
       assert.equal('tokenPreview' in mobJson.result, false, `${level}: must not expose tokenPreview`);
       assert.equal('pcWeb' in mobJson.result, false, `${level}: must not expose pcWeb`);
-      assert.equal(mobText.includes(secretCode), false, `${level}: must not leak 6-digit confirm code`);
+      assert.equal(typeof mobJson.result.updatedAt, 'number');
+      const mobTextWithoutTimestamp = JSON.stringify({
+        ...mobJson,
+        result: { ...mobJson.result, updatedAt: 0 }
+      });
+      assert.equal(mobTextWithoutTimestamp.includes(secretCode), false, `${level}: must not leak 6-digit confirm code`);
       assert.equal(mobJson.result.pendingConfirmationsCount >= 1, true);
     }
 

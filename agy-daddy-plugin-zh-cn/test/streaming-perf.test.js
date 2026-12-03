@@ -630,3 +630,163 @@ test('P3 zh-cn: 8-frame normal prose streaming triggers 0 document.querySelector
     else globalThis.cancelAnimationFrame = origCancelRaf;
   }
 });
+
+test('P3 zh-cn: wide subtree uses resumable cursor so lowering nodeBudget bounds first-frame enumeration and completes across frames', async () => {
+  function buildLinkedWideContainer(childCount) {
+    const doc = createMockDocument([]);
+    let enumeratedChildren = 0;
+    const rawChildren = [];
+    const container = {
+      nodeType: 1,
+      tagName: 'DIV',
+      nodeName: 'DIV',
+      isConnected: true,
+      parentNode: doc.body,
+      parentElement: doc.body,
+      nextSibling: null,
+      nextElementSibling: null,
+      getAttribute: () => null,
+      get firstChild() {
+        const first = rawChildren[0] || null;
+        if (first) enumeratedChildren++;
+        return first;
+      },
+      get firstElementChild() {
+        const first = rawChildren[0] || null;
+        if (first) enumeratedChildren++;
+        return first;
+      },
+      get childNodes() {
+        throw new Error('collectLeafAndTextTargets must not eagerly read childNodes when firstChild cursor exists');
+      },
+      get children() {
+        throw new Error('collectLeafAndTextTargets must not eagerly read children when firstElementChild cursor exists');
+      }
+    };
+    for (let i = 0; i < childCount; i++) {
+      const idx = i;
+      const item = {
+        nodeType: 1,
+        tagName: 'SPAN',
+        nodeName: 'SPAN',
+        isConnected: true,
+        parentNode: container,
+        parentElement: container,
+        firstChild: null,
+        firstElementChild: null,
+        nextSibling: null,
+        nextElementSibling: null,
+        textContent: 'Settings',
+        getAttribute: () => null,
+        setAttribute: () => {},
+        removeAttribute: () => {}
+      };
+      Object.defineProperty(item, 'nextSibling', {
+        enumerable: true,
+        get() {
+          const next = rawChildren[idx + 1] || null;
+          if (next) enumeratedChildren++;
+          return next;
+        }
+      });
+      Object.defineProperty(item, 'nextElementSibling', {
+        enumerable: true,
+        get() {
+          const next = rawChildren[idx + 1] || null;
+          if (next) enumeratedChildren++;
+          return next;
+        }
+      });
+      rawChildren.push(item);
+    }
+    return {
+      doc,
+      container,
+      rawChildren,
+      getEnumeratedCount: () => enumeratedChildren,
+      resetEnumeratedCount: () => { enumeratedChildren = 0; }
+    };
+  }
+
+  // 1) Compare nodeBudget=20 vs nodeBudget=5 on a 10,000-child container
+  const wide20 = buildLinkedWideContainer(10000);
+  const tr20 = createDomTranslator({ doc: wide20.doc });
+  const res20 = { visitedNodes: 0, deferredNodes: [], count: 0 };
+  tr20.applyTranslations({ lang: 'zh', nodeBudget: 20, _budgetResult: res20 }, wide20.container);
+  const enum20 = wide20.getEnumeratedCount();
+  assert.equal(res20.visitedNodes, 20);
+  assert.equal(res20.deferredNodes.length, 1, 'Suspended wide subtree must queue only the container cursor, not 9980 siblings');
+  assert.ok(enum20 <= 25, `Expected <= 25 child cursor steps for budget=20, got ${enum20}`);
+
+  const wide5 = buildLinkedWideContainer(10000);
+  const tr5 = createDomTranslator({ doc: wide5.doc });
+  const res5 = { visitedNodes: 0, deferredNodes: [], count: 0 };
+  tr5.applyTranslations({ lang: 'zh', nodeBudget: 5, _budgetResult: res5 }, wide5.container);
+  const enum5 = wide5.getEnumeratedCount();
+  assert.equal(res5.visitedNodes, 5);
+  assert.equal(res5.deferredNodes.length, 1, 'Suspended wide subtree must queue 1 cursor entry for budget=5');
+  assert.ok(enum5 <= 8, `Expected <= 8 child cursor steps for budget=5, got ${enum5}`);
+  assert.ok(enum5 < enum20, `Lowering budget (20 -> 5) must reduce enumerated nodes (${enum5} < ${enum20})`);
+
+  // 2) Resume across subsequent frames and verify every child translates exactly once
+  const wideResume = buildLinkedWideContainer(45);
+  const trResume = createDomTranslator({ doc: wideResume.doc });
+  let target = wideResume.container;
+  let frames = 0;
+  while (target && frames < 20) {
+    frames++;
+    const stepRes = { visitedNodes: 0, deferredNodes: [], count: 0 };
+    trResume.applyTranslations({ lang: 'zh', nodeBudget: 5, _budgetResult: stepRes }, target);
+    target = stepRes.deferredNodes[0] || null;
+  }
+  assert.equal(target, null, 'All 45 wide children must finish within 20 budget=5 frames');
+  assert.equal(
+    wideResume.rawChildren.filter((c) => c.textContent === '设置').length,
+    45,
+    'Resumed cursor traversal must translate all 45 wide children without missing or re-starting from index 0'
+  );
+
+  // 3) End-to-end mount + flushPendingMutations with frameNodeBudget=5 on a linked wide container
+  const wideMount = buildLinkedWideContainer(30);
+  const observers = [];
+  const origMO = globalThis.MutationObserver;
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancelRaf = globalThis.cancelAnimationFrame;
+  class SpyMO {
+    constructor(cb) { this.cb = cb; this.connected = false; this.observed = []; observers.push(this); }
+    observe(target, opts) { this.connected = true; this.observed.push({ target, opts }); }
+    disconnect() { this.connected = false; }
+    takeRecords() { return []; }
+    emit(records) { if (this.connected) this.cb(records); }
+  }
+  const rafQueue = [];
+  globalThis.MutationObserver = SpyMO;
+  globalThis.requestAnimationFrame = (fn) => { rafQueue.push(fn); return rafQueue.length; };
+  globalThis.cancelAnimationFrame = () => {};
+  try {
+    const ctx = createMinimalCtx(wideMount.doc, { lang: 'zh', thinkingTranslationMode: 'off' });
+    await mount(ctx, { frameNodeBudget: 5 });
+    const rootObs = observers.find((o) => o.observed.some((r) => r.target === wideMount.doc.documentElement || r.target === wideMount.doc.body));
+    assert.ok(rootObs);
+    wideMount.doc.body.appendChild(wideMount.container);
+    wideMount.resetEnumeratedCount();
+    rootObs.emit([{ type: 'childList', target: wideMount.doc.body, addedNodes: [wideMount.container] }]);
+    assert.equal(rafQueue.length, 1);
+    rafQueue.shift()();
+    assert.ok(wideMount.getEnumeratedCount() <= 8, `Frame 1 flushPendingMutations must enumerate <= 8 linked children, got ${wideMount.getEnumeratedCount()}`);
+    assert.equal(wideMount.rawChildren.filter((c) => c.textContent === '设置').length, 4, 'Frame 1 (budget=5) translates container + first 4 children');
+    let ticks = 0;
+    while (rafQueue.length > 0 && ticks < 15) {
+      rafQueue.shift()();
+      ticks++;
+    }
+    assert.equal(wideMount.rawChildren.filter((c) => c.textContent === '设置').length, 30, 'All 30 children finish across continuation RAF ticks');
+  } finally {
+    dispose();
+    globalThis.MutationObserver = origMO;
+    if (origRaf === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = origRaf;
+    if (origCancelRaf === undefined) delete globalThis.cancelAnimationFrame;
+    else globalThis.cancelAnimationFrame = origCancelRaf;
+  }
+});

@@ -339,6 +339,7 @@ function createDomTranslator(options = {}) {
   const hiddenBrandEls = new WeakMap();
   const rewrittenEls = new Set();
   const deferredChatScanNodes = new WeakSet();
+  let deferredScanCursors = new WeakMap();
   const remoteTitleCache = new Map(); // `${lang}::${cid}::${orig}` -> { translated, blocked }
   const pendingTitleKeys = new Set();
   const emptyCustomRules = new Map();
@@ -435,6 +436,34 @@ function createDomTranslator(options = {}) {
     return false;
   }
 
+  function supportsLinkedChildren(node) {
+    return Boolean(node && 'firstChild' in node && 'nextSibling' in node);
+  }
+
+  function supportsLinkedElementChildren(node) {
+    return Boolean(node && 'firstElementChild' in node && 'nextElementSibling' in node);
+  }
+
+  function hasChildNodesFast(node) {
+    if (!node) return false;
+    if (supportsLinkedChildren(node)) return Boolean(node.firstChild);
+    const raw = node.childNodes || node.children;
+    return Boolean(raw && raw.length > 0);
+  }
+
+  function createChildCursorFrame(parent, chatOnly) {
+    if (chatOnly) {
+      if (supportsLinkedElementChildren(parent)) {
+        return { kind: 'children', parent, nextNode: parent.firstElementChild || null, linked: true, chatOnly: true };
+      }
+      return { kind: 'children', parent, list: parent.children || [], index: 0, linked: false, chatOnly: true };
+    }
+    if (supportsLinkedChildren(parent)) {
+      return { kind: 'children', parent, nextNode: parent.firstChild || null, linked: true, chatOnly: false };
+    }
+    return { kind: 'children', parent, list: parent.childNodes || parent.children || [], index: 0, linked: false, chatOnly: false };
+  }
+
   function collectLeafAndTextTargets(root, maxNodes = Infinity, onThinkingTrigger = null) {
     const textNodes = [];
     const leafEls = [];
@@ -443,54 +472,75 @@ function createDomTranslator(options = {}) {
     let visitedNodes = 0;
     if (!root) return { textNodes, leafEls, allEls, visitedNodes, deferredNodes };
     if (hasEditableAncestor(root)) {
+      deferredScanCursors.delete(root);
       return { textNodes, leafEls, allEls, visitedNodes, deferredNodes };
     }
     const startChatOnly = deferredChatScanNodes.has(root);
     if (startChatOnly) deferredChatScanNodes.delete(root);
     if (!startChatOnly && !isThinkingNode(root) && isSkippedChatStreamRoot(root)) {
+      deferredScanCursors.delete(root);
       return { textNodes, leafEls, allEls, visitedNodes, deferredNodes };
     }
-    const stack = [{ node: root, chatOnly: startChatOnly }];
-    while (stack.length > 0) {
-      const item = stack.pop();
-      const node = item?.node;
-      if (!node) continue;
+    const isBounded = Number.isFinite(maxNodes);
+    const savedFrames = isBounded ? deferredScanCursors.get(root) : null;
+    if (deferredScanCursors.has(root)) deferredScanCursors.delete(root);
+    const frames = (savedFrames && savedFrames.length > 0)
+      ? savedFrames
+      : [{ kind: 'node', node: root, chatOnly: startChatOnly }];
+    while (frames.length > 0) {
       if (visitedNodes >= maxNodes) {
-        if (item.chatOnly) deferredChatScanNodes.add(node);
-        deferredNodes.push(node);
-        while (stack.length > 0) {
-          const rest = stack.pop();
-          if (rest && rest.node) {
-            if (rest.chatOnly) deferredChatScanNodes.add(rest.node);
-            deferredNodes.push(rest.node);
-          }
-        }
+        if (startChatOnly) deferredChatScanNodes.add(root);
+        if (isBounded) deferredScanCursors.set(root, frames);
+        deferredNodes.push(root);
         break;
       }
+      const top = frames[frames.length - 1];
+      if (!top) {
+        frames.pop();
+        continue;
+      }
+      if (top.kind === 'children') {
+        let child = null;
+        if (top.linked) {
+          child = top.nextNode;
+          if (!child || (child.parentNode && child.parentNode !== top.parent)) {
+            frames.pop();
+            continue;
+          }
+          top.nextNode = top.chatOnly ? (child.nextElementSibling || null) : (child.nextSibling || null);
+        } else {
+          if (top.index >= top.list.length) {
+            frames.pop();
+            continue;
+          }
+          child = top.list[top.index++];
+        }
+        if (child) {
+          frames.push({ kind: 'node', node: child, chatOnly: top.chatOnly });
+        }
+        continue;
+      }
+      frames.pop();
+      const node = top.node;
+      if (!node) continue;
       visitedNodes++;
       if (isProtectedContainer(node)) continue;
       if (onThinkingTrigger && isThinkingTriggerAttrNode(node)) {
         try { onThinkingTrigger(node); } catch {}
       }
-      if (item.chatOnly) {
+      if (top.chatOnly) {
         if (!isThinkingNode(node)) {
           if (node.nodeType === 3) continue;
           const chatTag = String(node.tagName || node.nodeName || '').toUpperCase();
           if (CHAT_PROSE_SKIP_TAGS.has(chatTag) || chatTag === 'INPUT' || chatTag === 'TEXTAREA' || isEditableElement(node)) {
             continue;
           }
-          const chatChildEls = Array.from(node.children || []);
-          for (let i = chatChildEls.length - 1; i >= 0; i--) {
-            stack.push({ node: chatChildEls[i], chatOnly: true });
-          }
+          frames.push(createChildCursorFrame(node, true));
           continue;
         }
       }
       if (isChatMessageContainer(node) && !isThinkingNode(node)) {
-        const childEls = Array.from(node.children || []);
-        for (let i = childEls.length - 1; i >= 0; i--) {
-          stack.push({ node: childEls[i], chatOnly: true });
-        }
+        frames.push(createChildCursorFrame(node, true));
         continue;
       }
       if (node.nodeType === 3) {
@@ -502,11 +552,12 @@ function createDomTranslator(options = {}) {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || isEditableElement(node)) {
         continue;
       }
-      const kids = Array.from(node.childNodes || node.children || []);
-      if (kids.length === 0 && typeof node.textContent === 'string' && node.textContent.trim()) {
-        leafEls.push(node);
+      if (!hasChildNodesFast(node)) {
+        if (typeof node.textContent === 'string' && node.textContent.trim()) {
+          leafEls.push(node);
+        }
       } else {
-        for (let i = kids.length - 1; i >= 0; i--) stack.push({ node: kids[i], chatOnly: false });
+        frames.push(createChildCursorFrame(node, false));
       }
     }
     return { textNodes, leafEls, allEls, visitedNodes, deferredNodes };
@@ -820,6 +871,7 @@ function createDomTranslator(options = {}) {
       }
     }
     rewrittenEls.clear();
+    deferredScanCursors = new WeakMap();
   }
 
   return {
@@ -1073,18 +1125,16 @@ async function mount(ctx, options = {}) {
       pendingNodes.clear();
       return;
     }
-    const nodes = Array.from(pendingNodes);
-    pendingNodes.clear();
-    const nodeSet = new Set(nodes);
-    const dedupedRoots = [];
-    for (const node of nodes) {
+    const batch = [];
+    const batchSet = new Set();
+    for (const node of pendingNodes) {
+      pendingNodes.delete(node);
       if (!node || node.isConnected === false) continue;
-      if (hasAncestorInSet(node, nodeSet)) continue;
-      dedupedRoots.push(node);
+      if (hasAncestorInSet(node, pendingNodes) || hasAncestorInSet(node, batchSet)) continue;
+      batch.push(node);
+      batchSet.add(node);
+      if (batch.length >= MAX_MUTATION_ROOTS_PER_TICK) break;
     }
-    const batch = dedupedRoots.slice(0, MAX_MUTATION_ROOTS_PER_TICK);
-    const remainingRoots = dedupedRoots.slice(MAX_MUTATION_ROOTS_PER_TICK);
-    for (const node of remainingRoots) pendingNodes.add(node);
 
     let budgetRemaining = frameNodeBudget;
     let touchedThinking = false;

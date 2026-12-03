@@ -1753,3 +1753,224 @@ test('P1 shared observer roots: escapes CSS identifiers (e.g. composer:footer) a
   stopMain();
   await hostApi.dispose();
 });
+
+test('P1 shared observer overflow: classifies remaining records after 16 roots and emits covering overflow roots in both orders', async () => {
+  const doc = createControllableDom();
+  attachEventTracker(doc);
+  const fakeTimers = createFakeTimerEnv();
+  let fakeNow = 50000;
+  const rafQueue = [];
+  const observers = [];
+
+  class SpyMO {
+    constructor(cb) {
+      this.cb = cb;
+      this.observed = [];
+      observers.push(this);
+    }
+    observe(target, opts) {
+      this.observed.push({ target, opts });
+    }
+    disconnect() {}
+    trigger(records = []) { this.cb(records); }
+  }
+
+  const sandbox = {
+    console,
+    setTimeout: fakeTimers.setTimeout,
+    clearTimeout: fakeTimers.clearTimeout,
+    setInterval: fakeTimers.setInterval,
+    clearInterval: fakeTimers.clearInterval,
+    Promise,
+    URL,
+    Date: { now: () => fakeNow },
+    Math,
+    JSON,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    Error,
+    RegExp,
+    Proxy,
+    document: doc,
+    navigator: { language: 'zh-CN' },
+    fetch: async () => ({ ok: true, status: 200, async text() { return '{"ok":true}'; } }),
+    requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
+    cancelAnimationFrame: () => {},
+    CustomEvent: class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
+    MutationObserver: SpyMO,
+    __AGY_DADDY_BOOT_OPTIONS__: {
+      document: doc,
+      bridgePort: 0,
+      hostToken: 'test-token',
+      xworldNonce: 'overflownonce',
+      plugins: []
+    }
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.self = sandbox;
+
+  vm.runInNewContext(fs.readFileSync(RENDERER_BUNDLE_PATH, 'utf8'), sandbox, { filename: 'host-renderer.js' });
+  const hostApi = sandbox.__AGYDaddyHost;
+
+  const mainEvents = [];
+  let stopMain = null;
+  await hostApi.mountPlugin('test.overflow-main', {
+    mount(ctx) {
+      stopMain = ctx.events.on('host:dom-mutated@1', (ev) => mainEvents.push(ev));
+    }
+  });
+
+  const isoSource = `
+    module.exports = {
+      mount(ctx) {
+        globalThis.__overflowIso = {
+          events: [],
+          stopDom: ctx.events.on('host:dom-mutated@1', (ev) => globalThis.__overflowIso.events.push(ev))
+        };
+      }
+    };
+  `;
+  const isoScript = buildIsolatedWorldPluginScript('test.overflow-iso', isoSource, {
+    xworldChannelName: '__agy_xworld_overflownonce',
+    xworldNonce: 'overflownonce',
+    useHostSharedObserver: true,
+    anchorsRegistry: { anchors: {} }
+  });
+  const isoSandbox = {
+    console,
+    setTimeout: fakeTimers.setTimeout,
+    clearTimeout: fakeTimers.clearTimeout,
+    setInterval: fakeTimers.setInterval,
+    clearInterval: fakeTimers.clearInterval,
+    Promise,
+    Date: { now: () => fakeNow },
+    Math,
+    JSON,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    Error,
+    RegExp,
+    Proxy,
+    document: doc,
+    fetch: async () => ({ ok: true, status: 200, async text() { return '{"ok":true}'; } }),
+    requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
+    CustomEvent: sandbox.CustomEvent,
+    MutationObserver: SpyMO
+  };
+  isoSandbox.globalThis = isoSandbox;
+  isoSandbox.window = isoSandbox;
+  await vm.runInNewContext(isoScript, isoSandbox, { filename: 'overflow-iso.js' });
+  const isoApi = isoSandbox.__overflowIso;
+
+  const sharedObs = observers.find((o) => o.observed.some((r) => r.opts?.subtree && r.opts?.childList));
+  assert.ok(sharedObs);
+
+  const uiContainer = createMockElement('section', doc);
+  uiContainer.id = 'ui-container';
+  doc.body.appendChild(uiContainer);
+
+  const uiRoots = [];
+  for (let i = 0; i < 16; i++) {
+    const el = createMockElement('div', doc);
+    el.id = `ui-root-${i}`;
+    uiContainer.appendChild(el);
+    uiRoots.push(el);
+  }
+  const newUiA = createMockElement('div', doc);
+  newUiA.id = 'new-ui';
+  uiContainer.appendChild(newUiA);
+  const newUiB = createMockElement('div', doc);
+  newUiB.id = 'new-ui-b';
+  uiContainer.appendChild(newUiB);
+
+  const chatBox = createMockElement('div', doc);
+  chatBox.setAttribute('data-testid', 'agent-response');
+  doc.body.appendChild(chatBox);
+  const chatRoots = [];
+  for (let i = 0; i < 17; i++) {
+    const p = createMockElement('p', doc);
+    p.id = `chat-p-${i}`;
+    chatBox.appendChild(p);
+    chatRoots.push(p);
+  }
+
+  // Order 1: 16 structural UI roots + 1 chat root in the same batch
+  sharedObs.trigger([
+    ...uiRoots.map((el) => ({ type: 'childList', target: el })),
+    { type: 'childList', target: chatRoots[0] }
+  ]);
+  while (rafQueue.length > 0) rafQueue.shift()();
+
+  assert.equal(mainEvents.length, 1);
+  assert.equal(isoApi.events.length, 1);
+  for (const ev of [mainEvents[0], isoApi.events[0]]) {
+    assert.equal(ev.structural, true);
+    assert.equal(ev.chat, true, 'Chat record after 16 structural roots must not be dropped');
+    assert.equal(ev.rootsTruncated, true);
+    assert.equal(ev.omittedRootsCount, 1);
+    assert.deepEqual(Array.from(ev.overflowKinds || []), ['chat']);
+    assert.ok(ev.roots.length <= 17);
+    const chatCovering = ev.roots.find((r) => r.kind === 'chat' && r.overflow === true);
+    assert.ok(chatCovering, `Expected overflow covering root for chat, got ${JSON.stringify(ev.roots)}`);
+    const resolvedChat = doc.querySelector(chatCovering.selector);
+    assert.ok(resolvedChat && (resolvedChat === chatRoots[0] || resolvedChat.contains?.(chatRoots[0]) || resolvedChat === doc.body));
+  }
+
+  // Order 2: 16 chat roots + 1 structural #new-ui root in the same batch
+  fakeNow += 200;
+  sharedObs.trigger([
+    ...chatRoots.slice(0, 16).map((el) => ({ type: 'childList', target: el })),
+    { type: 'childList', target: newUiA }
+  ]);
+  while (rafQueue.length > 0) rafQueue.shift()();
+
+  assert.equal(mainEvents.length, 2);
+  assert.equal(isoApi.events.length, 2);
+  for (const ev of [mainEvents[1], isoApi.events[1]]) {
+    assert.equal(ev.chat, true);
+    assert.equal(ev.structural, true, 'Structural record after 16 chat roots must be classified');
+    assert.equal(ev.rootsTruncated, true);
+    assert.equal(ev.omittedRootsCount, 1);
+    assert.deepEqual(Array.from(ev.overflowKinds || []), ['structural']);
+    assert.ok(ev.roots.length <= 17);
+    const structCovering = ev.roots.find((r) => r.kind === 'structural' && r.overflow === true);
+    assert.ok(structCovering, `Expected overflow covering root for structural, got ${JSON.stringify(ev.roots)}`);
+    const resolvedStruct = doc.querySelector(structCovering.selector);
+    assert.ok(resolvedStruct === newUiA || resolvedStruct === uiContainer);
+  }
+
+  // Order 3: 16 chat roots + multiple omitted structural nodes (#new-ui & #new-ui-b) -> covers via common ancestor #ui-container
+  fakeNow += 200;
+  sharedObs.trigger([
+    ...chatRoots.slice(0, 16).map((el) => ({ type: 'childList', target: el })),
+    { type: 'childList', target: newUiA },
+    { type: 'childList', target: newUiB }
+  ]);
+  while (rafQueue.length > 0) rafQueue.shift()();
+
+  assert.equal(mainEvents.length, 3);
+  assert.equal(isoApi.events.length, 3);
+  for (const ev of [mainEvents[2], isoApi.events[2]]) {
+    assert.equal(ev.rootsTruncated, true);
+    assert.equal(ev.omittedRootsCount, 2);
+    const structCovering = ev.roots.find((r) => r.kind === 'structural' && r.overflow === true);
+    assert.ok(structCovering);
+    assert.equal(doc.querySelector(structCovering.selector), uiContainer, 'Multiple omitted structural roots must resolve to common ancestor #ui-container');
+  }
+
+  stopMain();
+  isoApi.stopDom();
+  await isoSandbox.__agyIsolatedDispose();
+  await hostApi.dispose();
+});

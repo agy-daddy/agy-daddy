@@ -629,9 +629,18 @@ function onChannelMessage(ev) {
         structural: Boolean(detail.structural),
         chat: Boolean(detail.chat),
         roots: Array.isArray(detail.roots) ? detail.roots : [],
+        rootsTruncated: Boolean(detail.rootsTruncated),
         seq: detail.seq,
         ts: detail.ts
       };
+      if (domMutPayload.rootsTruncated) {
+        if (Number.isFinite(Number(detail.omittedRootsCount))) {
+          domMutPayload.omittedRootsCount = Number(detail.omittedRootsCount);
+        }
+        if (Array.isArray(detail.overflowKinds)) {
+          domMutPayload.overflowKinds = detail.overflowKinds.slice();
+        }
+      }
       Array.from(domMutSet).forEach(function(fn) {
         try { fn(domMutPayload, { topic: 'host:dom-mutated@1' }); } catch {}
       });

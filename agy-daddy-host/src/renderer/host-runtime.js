@@ -6467,6 +6467,29 @@
     const OBSERVER_BURST_THROTTLE_MS = 150;
     const MAX_SHARED_MUTATION_ROOTS = 16;
     const observerPendingRoots = new Map();
+    let observerPendingRootsOverflowStructural = false;
+    let observerPendingRootsOverflowChat = false;
+    let observerPendingRootsOmittedCount = 0;
+    let observerPendingOverflowStructuralAncestor = null;
+    let observerPendingOverflowChatAncestor = null;
+
+    function findCommonConnectedAncestor(a, b) {
+      const fallback = doc?.body || doc?.documentElement || null;
+      if (!a || !b) return a || b || fallback;
+      if (a === b) return a;
+      const seen = new Set();
+      let cur = a;
+      while (cur) {
+        seen.add(cur);
+        cur = cur.parentElement || cur.parentNode || null;
+      }
+      cur = b;
+      while (cur) {
+        if (seen.has(cur) && cur.isConnected !== false) return cur;
+        cur = cur.parentElement || cur.parentNode || null;
+      }
+      return fallback;
+    }
 
     function hasIsolatedDomSubscribers() {
       if (state.isolatedAnchorPlugins.size > 0) return true;
@@ -6677,7 +6700,21 @@
         }
         return;
       }
-      if (observerPendingRoots.size >= MAX_SHARED_MUTATION_ROOTS) return;
+      if (observerPendingRoots.size >= MAX_SHARED_MUTATION_ROOTS) {
+        observerPendingRootsOmittedCount++;
+        if (kind === 'structural') {
+          observerPendingRootsOverflowStructural = true;
+          observerPendingOverflowStructuralAncestor = observerPendingOverflowStructuralAncestor
+            ? findCommonConnectedAncestor(observerPendingOverflowStructuralAncestor, el)
+            : el;
+        } else {
+          observerPendingRootsOverflowChat = true;
+          observerPendingOverflowChatAncestor = observerPendingOverflowChatAncestor
+            ? findCommonConnectedAncestor(observerPendingOverflowChatAncestor, el)
+            : el;
+        }
+        return;
+      }
       observerPendingRoots.set(el, kind);
     }
 
@@ -6723,16 +6760,46 @@
           }
         }
       }
+      const overflowStructural = observerPendingRootsOverflowStructural;
+      const overflowChat = observerPendingRootsOverflowChat;
+      const omittedRootsCount = observerPendingRootsOmittedCount;
+      const overflowStructuralAncestor = observerPendingOverflowStructuralAncestor;
+      const overflowChatAncestor = observerPendingOverflowChatAncestor;
+      observerPendingRootsOverflowStructural = false;
+      observerPendingRootsOverflowChat = false;
+      observerPendingRootsOmittedCount = 0;
+      observerPendingOverflowStructuralAncestor = null;
+      observerPendingOverflowChatAncestor = null;
+      const rootsTruncated = omittedRootsCount > 0 || overflowStructural || overflowChat;
       const roots = [];
       if ((runStructural || runChat || runAnchors) && (isolatedSubscribers || hasMainWorldDomSubscribers)) {
-        const seenRootKeys = new Set();
-        for (const [el, kind] of observerPendingRoots.entries()) {
+        const rootByKey = new Map();
+        const addResolvedRoot = (el, kind, isOverflow) => {
           const entry = describeSharedMutationRoot(el, kind);
+          if (isOverflow) {
+            entry.overflow = true;
+            entry.fallback = true;
+          }
           const key = `${entry.kind}:${entry.selector}:${entry.targetSelector || ''}`;
-          if (!seenRootKeys.has(key)) {
-            seenRootKeys.add(key);
+          const prev = rootByKey.get(key);
+          if (prev) {
+            if (isOverflow) {
+              prev.overflow = true;
+              prev.fallback = true;
+            }
+          } else {
+            rootByKey.set(key, entry);
             roots.push(entry);
           }
+        };
+        for (const [el, kind] of observerPendingRoots.entries()) {
+          addResolvedRoot(el, kind, false);
+        }
+        if (overflowStructural) {
+          addResolvedRoot(overflowStructuralAncestor || doc?.documentElement || null, 'structural', true);
+        }
+        if (overflowChat) {
+          addResolvedRoot(overflowChatAncestor || doc?.documentElement || null, 'chat', true);
         }
       }
       observerPendingRoots.clear();
@@ -6765,9 +6832,17 @@
           structural: runStructural,
           chat: runChat,
           roots,
+          rootsTruncated,
           seq: ++sharedDomMutationSeq,
           ts: lastObserverFlushAt
         };
+        if (rootsTruncated) {
+          sigPayload.omittedRootsCount = omittedRootsCount;
+          const overflowKinds = [];
+          if (overflowStructural) overflowKinds.push('structural');
+          if (overflowChat) overflowKinds.push('chat');
+          sigPayload.overflowKinds = overflowKinds;
+        }
         if (isolatedSubscribers) {
           dispatchToIsolated({ event: 'dom.mutated', ...sigPayload });
         }
@@ -6799,14 +6874,13 @@
               observerPendingStructural = true;
               observerPendingAnchorCheck = true;
               recordPendingMutationRoot(doc?.documentElement || null, 'structural');
-              break;
+              continue;
             }
             const kind = classifySharedMutationTarget(rec.target);
             if (kind === 'structural') {
               observerPendingStructural = true;
               observerPendingAnchorCheck = true;
               recordPendingMutationRoot(rec.target, 'structural');
-              if (observerPendingRoots.size >= MAX_SHARED_MUTATION_ROOTS) break;
               continue;
             }
             if (kind === 'chat') {
@@ -19531,6 +19605,12 @@
         observerPendingStructural = false;
         observerPendingChat = false;
         observerPendingAnchorCheck = false;
+        observerPendingRoots.clear();
+        observerPendingRootsOverflowStructural = false;
+        observerPendingRootsOverflowChat = false;
+        observerPendingRootsOmittedCount = 0;
+        observerPendingOverflowStructuralAncestor = null;
+        observerPendingOverflowChatAncestor = null;
         if (sharedObserver) {
           try { sharedObserver.disconnect(); } catch {}
           sharedObserver = null;

@@ -50,8 +50,9 @@ test('S3/F3: confirm tokens bind strictly to non-empty action, expire <=60s, are
   await srv.start();
   try {
     const base = `http://127.0.0.1:${srv.port}`;
+    const sessToken = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 's3-dev' } }).token;
     const cfHeaders = {
-      Authorization: `Bearer ${token}`,
+      Authorization: `Bearer ${sessToken}`,
       'X-AG-Client-Id': 's3-dev',
       'cf-ray': 'ray-s3',
       'Content-Type': 'application/json'
@@ -130,8 +131,15 @@ test('Review-1 (S3): remote.status mobile command sanitizes host status across L
     const remoteSvc = harness.bus.getServiceProxy('remote');
     await harness.updatePluginSettings('agy-daddy.remote', { cloudflare: true, permissionLevel: 'L1', allowRemoteWrite: true });
     const st = await remoteSvc.getStatus();
-    const token = await remoteSvc.getPairingToken();
-    const auth = { Authorization: `Bearer ${token}`, 'X-AG-Client-Id': 'r1-dev', 'Content-Type': 'application/json' };
+    const { ticket } = await remoteSvc.issuePairingTicket();
+    const exRes = await fetch(`${st.url}/api/v1/auth/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: ticket })
+    });
+    assert.equal(exRes.status, 200);
+    const { sessionToken } = await exRes.json();
+    const auth = { Authorization: `Bearer ${sessionToken}`, 'X-AG-Client-Id': 'r1-dev', 'Content-Type': 'application/json' };
 
     const cfRes = await fetch(`${st.url}/api/v1/sessions`, {
       method: 'POST',
@@ -187,8 +195,10 @@ test('Review-2 & Review-3 (S3): legacy POST /api/action requires Cloudflare conf
   await srv.start();
   try {
     const base = `http://127.0.0.1:${srv.port}`;
-    const cfA = { Authorization: `Bearer ${token}`, 'X-AG-Client-Id': 'dev-A', 'cf-ray': 'ray-a', 'Content-Type': 'application/json' };
-    const cfB = { Authorization: `Bearer ${token}`, 'X-AG-Client-Id': 'dev-B', 'cf-ray': 'ray-b', 'Content-Type': 'application/json' };
+    const sessAToken = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-A' } }).token;
+    const sessBToken = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-B' } }).token;
+    const cfA = { Authorization: `Bearer ${sessAToken}`, 'X-AG-Client-Id': 'dev-A', 'cf-ray': 'ray-a', 'Content-Type': 'application/json' };
+    const cfB = { Authorization: `Bearer ${sessBToken}`, 'X-AG-Client-Id': 'dev-B', 'cf-ray': 'ray-b', 'Content-Type': 'application/json' };
 
     const leg1 = await fetch(`${base}/api/action`, {
       method: 'POST',
@@ -303,7 +313,8 @@ test('Review2-2 & Review2-3 (S3): confirmation binds exact target params, requir
     await srv.start();
     try {
       const base = `http://127.0.0.1:${srv.port}`;
-      const cfA = { Authorization: `Bearer ${token}`, 'X-AG-Client-Id': 'dev-t-A', 'cf-ray': 'ray-t-a', 'Content-Type': 'application/json' };
+      const sessAToken = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-t-A' } }).token;
+      const cfA = { Authorization: `Bearer ${sessAToken}`, 'X-AG-Client-Id': 'dev-t-A', 'cf-ray': 'ray-t-a', 'Content-Type': 'application/json' };
 
       const badWrite = await fetch(`${base}/api/v1/fs/write`, {
         method: 'PUT',
@@ -426,7 +437,8 @@ test('Review3-1 (S3): generic confirms ignore spoofed target/targetSummary and f
     await srv.start();
     try {
       const base = `http://127.0.0.1:${srv.port}`;
-      const cf = { Authorization: `Bearer ${token}`, 'X-AG-Client-Id': 'dev-r3-1', 'cf-ray': 'ray-r3-1', 'Content-Type': 'application/json' };
+      const sessToken = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-r3-1' } }).token;
+      const cf = { Authorization: `Bearer ${sessToken}`, 'X-AG-Client-Id': 'dev-r3-1', 'cf-ray': 'ray-r3-1', 'Content-Type': 'application/json' };
 
       const genChall = await fetch(`${base}/api/v1/sessions`, {
         method: 'POST',
@@ -564,7 +576,8 @@ test('Review3-2 (S3): expiry check samples time AFTER HTTP body read completes',
   await srv.start();
   try {
     const base = `http://127.0.0.1:${srv.port}`;
-    const cf = { Authorization: `Bearer ${token}`, 'X-AG-Client-Id': 'dev-timing', 'cf-ray': 'ray-timing' };
+    const sessToken = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-timing' } }).token;
+    const cf = { Authorization: `Bearer ${sessToken}`, 'X-AG-Client-Id': 'dev-timing', 'cf-ray': 'ray-timing' };
 
     const cChall = await (await fetch(`${base}/api/v1/sessions`, {
       method: 'POST',
@@ -625,8 +638,9 @@ test('Review3-3 (S3): CORS preflight allows X-Agy-Confirm-Id on trusted Origin a
     assert.equal(allowHdrs.includes('x-agy-confirm'), true);
     assert.equal(allowHdrs.includes('x-agy-confirm-id'), true);
 
+    const sessToken = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-cors' } }).token;
     const cfOriginHeaders = {
-      Authorization: `Bearer ${token}`,
+      Authorization: `Bearer ${sessToken}`,
       'X-AG-Client-Id': 'dev-cors',
       Origin: origin,
       'cf-ray': 'ray-cors-2',
@@ -703,7 +717,8 @@ test('Review4-1 (S3): createSession & worktree host confirm summaries expose and
     await srv.start();
     try {
       const base = `http://127.0.0.1:${srv.port}`;
-      const cf = { Authorization: `Bearer ${token}`, 'X-AG-Client-Id': 'dev-r4-1', 'cf-ray': 'ray-r4-1', 'Content-Type': 'application/json' };
+      const sessToken = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-r4-1' } }).token;
+      const cf = { Authorization: `Bearer ${sessToken}`, 'X-AG-Client-Id': 'dev-r4-1', 'cf-ray': 'ray-r4-1', 'Content-Type': 'application/json' };
 
       const sChall = await fetch(`${base}/api/v1/sessions`, {
         method: 'POST',
@@ -820,7 +835,8 @@ test('Review4-2 (S3): post-body live permission check blocks downgrade', async (
     await srv.start();
     try {
       const base = `http://127.0.0.1:${srv.port}`;
-      const cf = { Authorization: `Bearer ${token}`, 'X-AG-Client-Id': 'dev-r4-perm', 'cf-ray': 'ray-r4-perm', 'Content-Type': 'application/json' };
+      const sessToken = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-r4-perm' } }).token;
+      const cf = { Authorization: `Bearer ${sessToken}`, 'X-AG-Client-Id': 'dev-r4-perm', 'cf-ray': 'ray-r4-perm', 'Content-Type': 'application/json' };
 
       const chall = await (await fetch(`${base}/api/v1/fs/write`, {
         method: 'PUT',
@@ -903,7 +919,8 @@ test('S3 regression: rejects spoofed _resolvedTarget on createSession and re-che
     await srv.start();
     try {
       const base = `http://127.0.0.1:${srv.port}`;
-      const loopbackHdrs = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+      const sessToken = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-s3-recheck' } }).token;
+      const loopbackHdrs = { Authorization: `Bearer ${sessToken}`, 'Content-Type': 'application/json' };
       const cfHdrs = { ...loopbackHdrs, 'X-AG-Client-Id': 'dev-s3-recheck', 'cf-ray': 'ray-s3-recheck' };
 
       // 1. Non-CF/loopback caller spoofing _resolvedTarget cannot bypass workspace allowlist
@@ -1008,8 +1025,9 @@ test('S3 regression: pre-confirm resolveCreateSessionTarget never creates missin
     await srv.start();
     try {
       const base = `http://127.0.0.1:${srv.port}`;
+      const sessToken = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-s3-defdir' } }).token;
       const cfHdrs = {
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${sessToken}`,
         'X-AG-Client-Id': 'dev-s3-defdir',
         'cf-ray': 'ray-s3-defdir',
         'Content-Type': 'application/json'
@@ -1116,8 +1134,9 @@ test('S3 regression: implicit defaultSessionPath outside allowedRoots succeeds a
     await srv.start();
     try {
       const base = `http://127.0.0.1:${srv.port}`;
+      const sessToken = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'dev-s3-implicit' } }).token;
       const cfHdrs = {
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${sessToken}`,
         'X-AG-Client-Id': 'dev-s3-implicit',
         'cf-ray': 'ray-s3-implicit',
         'Content-Type': 'application/json'
@@ -1162,5 +1181,148 @@ test('S3 regression: implicit defaultSessionPath outside allowedRoots succeeds a
     }
   } finally {
     fs.rmSync(rootParent, { recursive: true, force: true });
+  }
+});
+
+test('S3 + S5 integration: real S5 device sessions bind HTTP and /ws/pty confirmation ownership even under spoofed X-AG-Client-Id', async () => {
+  const net = require('node:net');
+  const upgradeWs = (port, pathStr, extraHeaders = {}) => new Promise((resolve, reject) => {
+    const sock = net.connect(port, '127.0.0.1', () => {
+      const key = crypto.randomBytes(16).toString('base64');
+      const lines = [
+        `GET ${pathStr} HTTP/1.1`,
+        `Host: 127.0.0.1:${port}`,
+        'Upgrade: websocket',
+        'Connection: Upgrade',
+        `Sec-WebSocket-Key: ${key}`,
+        'Sec-WebSocket-Version: 13'
+      ];
+      for (const [k, v] of Object.entries(extraHeaders)) {
+        lines.push(`${k}: ${v}`);
+      }
+      lines.push('', '');
+      sock.write(lines.join('\r\n'));
+    });
+    let head = '';
+    sock.on('data', (chunk) => {
+      head += chunk.toString('utf8');
+      if (head.includes('\r\n\r\n')) {
+        const statusLine = head.split('\r\n')[0];
+        const code = Number(statusLine.split(' ')[1] || 0);
+        sock.destroy();
+        resolve(code);
+      }
+    });
+    sock.on('error', reject);
+  });
+
+  const srv = new MobileRemoteServer({
+    port: 0,
+    staticDir: '',
+    getToken: () => 'pair-s3-s5-ws-'.padEnd(48, 'z'),
+    getConfirmSecret: () => 'sec-s3-s5-ws',
+    getPermissionLevel: () => 'L2',
+    isWriteEnabled: () => true,
+    getChannels: () => ({ loopback: true, cloudflare: true }),
+    onPtyUpgrade: (_req, socket) => {
+      socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
+      socket.destroy();
+    },
+    v1Handlers: {
+      createSession: async (body) => ({ ok: true, title: body.title || 'ok' })
+    }
+  });
+  await srv.start();
+  try {
+    const base = `http://127.0.0.1:${srv.port}`;
+    const sessA = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'iphone-A', 'x-ag-client-id': 'shared-spoof-cid' } });
+    const sessB = srv.issueDeviceSession({ headers: { 'x-ag-device-hint': 'ipad-B', 'x-ag-client-id': 'shared-spoof-cid' } });
+    assert.notEqual(sessA.id, sessB.id);
+
+    const hdrsA = {
+      Authorization: `Bearer ${sessA.token}`,
+      'X-AG-Client-Id': 'shared-spoof-cid',
+      'cf-ray': 'ray-s5-a',
+      'Content-Type': 'application/json'
+    };
+    const hdrsB = {
+      Authorization: `Bearer ${sessB.token}`,
+      'X-AG-Client-Id': 'shared-spoof-cid',
+      'cf-ray': 'ray-s5-b',
+      'Content-Type': 'application/json'
+    };
+
+    // 1. HTTP confirmation owned by sessA.id; sessB with same X-AG-Client-Id is rejected
+    const httpChall = await (await fetch(`${base}/api/v1/sessions`, {
+      method: 'POST',
+      headers: hdrsA,
+      body: JSON.stringify({ title: 'S5-Bound-Session' })
+    })).json();
+    assert.equal(httpChall.error, 'CONFIRMATION_REQUIRED');
+    assert.equal(srv.pendingConfirmations.get(httpChall.confirmId).deviceId, sessA.id);
+    srv.decidePendingConfirmation(httpChall.confirmId, 'approve');
+
+    const pollSpoofB = await fetch(`${base}/api/v1/confirm/status?id=${encodeURIComponent(httpChall.confirmId)}`, { headers: hdrsB });
+    assert.equal(pollSpoofB.status, 403);
+    assert.equal((await pollSpoofB.json()).error, 'CONFIRM_DEVICE_MISMATCH');
+
+    const pollOwnA = await (await fetch(`${base}/api/v1/confirm/status?id=${encodeURIComponent(httpChall.confirmId)}`, { headers: hdrsA })).json();
+    assert.ok(pollOwnA.confirmToken);
+
+    const useSpoofB = await fetch(`${base}/api/v1/sessions`, {
+      method: 'POST',
+      headers: { ...hdrsB, 'X-Agy-Confirm': pollOwnA.confirmToken, 'X-Agy-Confirm-Id': httpChall.confirmId },
+      body: JSON.stringify({ title: 'S5-Bound-Session' })
+    });
+    assert.equal(useSpoofB.status, 403);
+
+    const useOwnA = await fetch(`${base}/api/v1/sessions`, {
+      method: 'POST',
+      headers: { ...hdrsA, 'X-Agy-Confirm': pollOwnA.confirmToken, 'X-Agy-Confirm-Id': httpChall.confirmId },
+      body: JSON.stringify({ title: 'S5-Bound-Session' })
+    });
+    assert.equal(useOwnA.status, 200);
+
+    // 2. /ws/pty confirmation owned by sessA.id; sessB with same X-AG-Client-Id is rejected
+    const ptyChall = await (await fetch(`${base}/api/v1/confirm/request`, {
+      method: 'POST',
+      headers: hdrsA,
+      body: JSON.stringify({ action: '/ws/pty', target: { action: '/ws/pty' } })
+    })).json();
+    assert.equal(ptyChall.ok, true);
+    assert.equal(srv.pendingConfirmations.get(ptyChall.confirmId).deviceId, sessA.id);
+    srv.decidePendingConfirmation(ptyChall.confirmId, 'approve');
+
+    const ptyStA = await (await fetch(`${base}/api/v1/confirm/status?id=${encodeURIComponent(ptyChall.confirmId)}`, { headers: hdrsA })).json();
+    assert.ok(ptyStA.confirmToken);
+
+    const ptySpoofB = await upgradeWs(srv.port, '/ws/pty', {
+      Authorization: `Bearer ${sessB.token}`,
+      'X-AG-Client-Id': 'shared-spoof-cid',
+      'cf-ray': 'ray-pty-b',
+      'X-Agy-Confirm': ptyStA.confirmToken,
+      'X-Agy-Confirm-Id': ptyChall.confirmId
+    });
+    assert.equal(ptySpoofB, 403);
+
+    const ptyOwnA = await upgradeWs(srv.port, '/ws/pty', {
+      Authorization: `Bearer ${sessA.token}`,
+      'X-AG-Client-Id': 'shared-spoof-cid',
+      'cf-ray': 'ray-pty-a',
+      'X-Agy-Confirm': ptyStA.confirmToken,
+      'X-Agy-Confirm-Id': ptyChall.confirmId
+    });
+    assert.equal(ptyOwnA, 101);
+
+    const ptyReplayA = await upgradeWs(srv.port, '/ws/pty', {
+      Authorization: `Bearer ${sessA.token}`,
+      'X-AG-Client-Id': 'shared-spoof-cid',
+      'cf-ray': 'ray-pty-a2',
+      'X-Agy-Confirm': ptyStA.confirmToken,
+      'X-Agy-Confirm-Id': ptyChall.confirmId
+    });
+    assert.equal(ptyReplayA, 403);
+  } finally {
+    await srv.stop();
   }
 });

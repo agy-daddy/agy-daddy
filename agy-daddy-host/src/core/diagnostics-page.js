@@ -25,6 +25,8 @@ function renderDiagnosticsPageHtml(options = {}) {
   const actionToken = typeof options.token === 'string' ? options.token : '';
   const canRelaunch = options.canRelaunch !== false;
   const initialHealth = options.initialHealth ? redactObject(options.initialHealth) : null;
+  const nonce = typeof options.nonce === 'string' ? options.nonce.trim() : '';
+  const scriptNonceAttr = nonce ? ` nonce="${escapeHtml(nonce)}"` : '';
 
   const bootstrapConfig = serializeJsonForScript({
     healthEndpoint: '/diagnostics/health',
@@ -285,7 +287,7 @@ function renderDiagnosticsPageHtml(options = {}) {
 
   <script id="agy-diag-config" type="application/json">${bootstrapConfig}</script>
   <script id="agy-initial-health" type="application/json">${initialJson}</script>
-  <script>
+  <script${scriptNonceAttr}>
   (() => {
     const cfgEl = document.getElementById('agy-diag-config');
     const initEl = document.getElementById('agy-initial-health');
@@ -653,7 +655,8 @@ function createDiagnosticsPageHandler(options = {}) {
       port: ctx.port || options.port || null,
       token: ctx.token || options.token || '',
       canRelaunch: ctx.canRelaunch ?? (typeof options.onRelaunch === 'function'),
-      initialHealth
+      initialHealth,
+      nonce: ctx.nonce || options.nonce || ''
     });
   };
 }

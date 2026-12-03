@@ -567,7 +567,24 @@ test('常驻 Daemon GET /diagnostics 脱离 Antigravity 可访问并完整消费
   const pageRes = await fetch(`${baseUrl}/diagnostics`);
   assert.equal(pageRes.status, 200);
   assert.match(pageRes.headers.get('content-type'), /^text\/html/);
+  const csp = pageRes.headers.get('content-security-policy') || '';
+  assert.ok(csp, 'Diagnostics HTML must include Content-Security-Policy header');
+  assert.doesNotMatch(csp, /script-src[^;]*'unsafe-inline'/);
+  const nonceMatch = csp.match(/script-src[^;]*'nonce-([^']+)'/);
+  assert.ok(nonceMatch, 'Diagnostics CSP must include script-src nonce');
+  assert.match(csp, /connect-src 'self'/);
+  assert.match(csp, /object-src 'none'/);
+  assert.match(csp, /base-uri 'none'/);
+  assert.match(csp, /form-action 'self'/);
+  assert.match(csp, /frame-ancestors 'none'/);
   const html = await pageRes.text();
+  assert.ok(html.includes(`<script nonce="${nonceMatch[1]}">`), 'Inline diagnostics script must carry matching CSP nonce');
+
+  const pageRes2 = await fetch(`${baseUrl}/diagnostics`, { method: 'HEAD' });
+  assert.equal(pageRes2.status, 200);
+  const csp2 = pageRes2.headers.get('content-security-policy') || '';
+  const nonceMatch2 = csp2.match(/script-src[^;]*'nonce-([^']+)'/);
+  assert.ok(nonceMatch2 && nonceMatch2[1] !== nonceMatch[1], 'Each request must issue a fresh CSP nonce');
 
   // Zero third-party runtime CDN/external dependencies
   assert.doesNotMatch(html, /<script[^>]+src=/i);

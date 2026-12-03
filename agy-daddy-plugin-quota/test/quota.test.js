@@ -193,6 +193,51 @@ test('插件契约：主题门禁、isolated 隔离世界、统一 Popover 包�
     return { userStatus: { cascadeModelConfigData: { clientModelConfigs: [] } } };
   };
 
+  const baseFetch = globalThis.fetch;
+  let inFlightSettingsSaves = 0;
+  let completedSettingsSaves = 0;
+  globalThis.fetch = async function trackedFetch(input, init) {
+    const rawUrl = typeof input === 'string' ? input : input?.url;
+    let isSettingsSave = false;
+    if (typeof rawUrl === 'string' && rawUrl.includes('/host/settings') && typeof init?.body === 'string') {
+      try {
+        const body = JSON.parse(init.body);
+        isSettingsSave = body?.action === 'update' || body?.action === 'save';
+      } catch {}
+    }
+    if (!isSettingsSave) {
+      return baseFetch.apply(this, arguments);
+    }
+    inFlightSettingsSaves += 1;
+    let settled = false;
+    const markSettled = () => {
+      if (settled) return;
+      settled = true;
+      inFlightSettingsSaves = Math.max(0, inFlightSettingsSaves - 1);
+      completedSettingsSaves += 1;
+    };
+    try {
+      const resp = await baseFetch.apply(this, arguments);
+      const origJson = typeof resp?.json === 'function' ? resp.json.bind(resp) : null;
+      if (!origJson) {
+        setImmediate(markSettled);
+        return resp;
+      }
+      resp.json = async () => {
+        try {
+          return await origJson();
+        } finally {
+          // Wait one macrotask turn so hostBridgePost -> updatePluginSettings -> commitFieldValue's final renderSettingsBody() completes.
+          setImmediate(markSettled);
+        }
+      };
+      return resp;
+    } catch (err) {
+      markSettled();
+      throw err;
+    }
+  };
+
   const harness = createMockHostHarness({ onRpc });
   const quotaStateWaiters = new Set();
   try {
@@ -396,13 +441,16 @@ test('插件契约：主题门禁、isolated 隔离世界、统一 Popover 包�
 
     const addRuleBtn = ruleEditor.querySelector('[data-list-add="capsuleColorRules"]');
     assert.ok(addRuleBtn);
+    const expectedAddSave = completedSettingsSaves + 1;
     addRuleBtn.click();
     await waitForCondition(
       () =>
+        completedSettingsSaves >= expectedAddSave &&
+        inFlightSettingsSaves === 0 &&
         JSON.stringify(harness.getPluginSettings('agy-daddy.quota').capsuleColorRules) ===
           JSON.stringify(['claude_weekly:remaining<=50:#3b82f6']) &&
         quotaBtn.getAttribute('data-custom-color') === '#3b82f6',
-      { label: 'addRuleBtn click to persist rule and update topbar color' }
+      { label: 'addRuleBtn click to persist rule, finish save response, and update topbar color' }
     );
     assert.deepEqual(
       harness.getPluginSettings('agy-daddy.quota').capsuleColorRules,
@@ -414,12 +462,15 @@ test('插件契约：主题门禁、isolated 隔离世界、统一 Popover 包�
     const inlineThr = shadowRoot.querySelector('[data-rule-item-threshold="capsuleColorRules:0"]');
     assert.ok(inlineThr);
     inlineThr.value = '48';
+    const expectedThrSave = completedSettingsSaves + 1;
     inlineThr.dispatchEvent({ type: 'change' });
     await waitForCondition(
       () =>
+        completedSettingsSaves >= expectedThrSave &&
+        inFlightSettingsSaves === 0 &&
         JSON.stringify(harness.getPluginSettings('agy-daddy.quota').capsuleColorRules) ===
-        JSON.stringify(['claude_weekly:remaining<=48:#3b82f6']),
-      { label: 'inline threshold change to persist updated rule' }
+          JSON.stringify(['claude_weekly:remaining<=48:#3b82f6']),
+      { label: 'inline threshold change to persist updated rule and finish save response' }
     );
     assert.deepEqual(
       harness.getPluginSettings('agy-daddy.quota').capsuleColorRules,
@@ -429,13 +480,16 @@ test('插件契约：主题门禁、isolated 隔离世界、统一 Popover 包�
     const inlineColor = shadowRoot.querySelector('[data-rule-item-color="capsuleColorRules:0"]');
     assert.ok(inlineColor);
     inlineColor.value = '#ec4899';
+    const expectedColorSave = completedSettingsSaves + 1;
     inlineColor.dispatchEvent({ type: 'change' });
     await waitForCondition(
       () =>
+        completedSettingsSaves >= expectedColorSave &&
+        inFlightSettingsSaves === 0 &&
         JSON.stringify(harness.getPluginSettings('agy-daddy.quota').capsuleColorRules) ===
           JSON.stringify(['claude_weekly:remaining<=48:#ec4899']) &&
         quotaBtn.getAttribute('data-custom-color') === '#ec4899',
-      { label: 'inline color change to persist updated rule and update topbar color' }
+      { label: 'inline color change to persist updated rule, finish save response, and update topbar color' }
     );
     assert.deepEqual(
       harness.getPluginSettings('agy-daddy.quota').capsuleColorRules,
@@ -445,13 +499,16 @@ test('插件契约：主题门禁、isolated 隔离世界、统一 Popover 包�
 
     const resetRulesBtn = shadowRoot.querySelector('[data-rule-reset="capsuleColorRules"]');
     assert.ok(resetRulesBtn);
+    const expectedResetSave = completedSettingsSaves + 1;
     resetRulesBtn.click();
     await waitForCondition(
       () =>
+        completedSettingsSaves >= expectedResetSave &&
+        inFlightSettingsSaves === 0 &&
         JSON.stringify(harness.getPluginSettings('agy-daddy.quota').capsuleColorRules) ===
           JSON.stringify([...DEFAULT_CAPSULE_COLOR_RULES]) &&
         quotaBtn.getAttribute('data-custom-color') === null,
-      { label: 'resetRulesBtn click to restore default rules and clear topbar color' }
+      { label: 'resetRulesBtn click to restore default rules, finish save response, and clear topbar color' }
     );
     assert.deepEqual(
       harness.getPluginSettings('agy-daddy.quota').capsuleColorRules,
@@ -499,6 +556,7 @@ test('插件契约：主题门禁、isolated 隔离世界、统一 Popover 包�
     assert.equal(shadowRoot.querySelector('style[data-agy-style="agy-daddy.quota"]'), null);
     harness.assertCleanDispose('agy-daddy.quota');
   } finally {
+    globalThis.fetch = baseFetch;
     quotaStateWaiters.clear();
     await harness.cleanup();
   }

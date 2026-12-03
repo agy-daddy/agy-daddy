@@ -9,6 +9,7 @@ const http = require('node:http');
 const url = require('node:url');
 
 const { WebServer, createWebServer, SECURITY_HEADERS, isLoopbackSameOrigin } = require('../src/web-server');
+const { createHarnessAdapter } = require('../src/harness-adapter');
 const { readAccessSettings } = require('../src/node');
 const { createWorkspaceMetaStore } = require('../src/workspace-meta-store');
 const { createWorkspaceService } = require('../src/workspace-service');
@@ -1950,29 +1951,36 @@ test('D21: adaptive dual-tier delta polling defaults, backward-compatible option
   // 1. Default split options and backward-compatible deltaPollIntervalMs semantics
   const defaultSrv = createWebServer({});
   assert.equal(defaultSrv.idleDeltaPollIntervalMs, 400);
-  assert.equal(defaultSrv.activeDeltaPollIntervalMs, 50);
+  assert.equal(defaultSrv.activeDeltaPollIntervalMs, 200);
+  assert.equal(defaultSrv.focusedDeltaPollIntervalMs, 50);
   assert.equal(defaultSrv.burstWindowMs, 2500);
+  assert.equal(defaultSrv.maxPollBackoffMs, 5000);
+  assert.equal(defaultSrv.maxActivePollSessions, 8);
   assert.equal(defaultSrv.deltaPollIntervalMs, 400);
 
   const disabledZeroSrv = createWebServer({ deltaPollIntervalMs: 0 });
   assert.equal(disabledZeroSrv.deltaPollIntervalMs, 0);
   assert.equal(disabledZeroSrv.idleDeltaPollIntervalMs, 0);
   assert.equal(disabledZeroSrv.activeDeltaPollIntervalMs, 0);
+  assert.equal(disabledZeroSrv.focusedDeltaPollIntervalMs, 0);
 
   const disabledFalseSrv = createWebServer({ deltaPollIntervalMs: false });
   assert.equal(disabledFalseSrv.deltaPollIntervalMs, 0);
   assert.equal(disabledFalseSrv.idleDeltaPollIntervalMs, 0);
   assert.equal(disabledFalseSrv.activeDeltaPollIntervalMs, 0);
+  assert.equal(disabledFalseSrv.focusedDeltaPollIntervalMs, 0);
 
   const customSlowSrv = createWebServer({ deltaPollIntervalMs: 250 });
   assert.equal(customSlowSrv.deltaPollIntervalMs, 250);
   assert.equal(customSlowSrv.idleDeltaPollIntervalMs, 250);
-  assert.equal(customSlowSrv.activeDeltaPollIntervalMs, 50);
+  assert.equal(customSlowSrv.activeDeltaPollIntervalMs, 200);
+  assert.equal(customSlowSrv.focusedDeltaPollIntervalMs, 50);
 
   const customFastSrv = createWebServer({ deltaPollIntervalMs: 35 });
   assert.equal(customFastSrv.deltaPollIntervalMs, 35);
   assert.equal(customFastSrv.idleDeltaPollIntervalMs, 35);
   assert.equal(customFastSrv.activeDeltaPollIntervalMs, 35);
+  assert.equal(customFastSrv.focusedDeltaPollIntervalMs, 35);
 
   // Disabled polling never starts pollers even on SSE connect or POST /messages
   const disabledCalls = [];
@@ -3335,4 +3343,1271 @@ test('PC-Web auth cookie persistence, duplicate agy_web_sid matching, and PIN ve
   } finally {
     await srv.stop();
   }
+});
+
+test('AGYD-19: chained setTimeout polling never re-enters while previous poll is in flight', async () => {
+  const pairingToken = 'agyd19-nonreentrant-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}` };
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let totalCalls = 0;
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    idleDeltaPollIntervalMs: 100,
+    activeDeltaPollIntervalMs: 30,
+    harnessAdapter: {
+      async pollDelta(sessionId) {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        totalCalls += 1;
+        try {
+          await new Promise((r) => setTimeout(r, 120));
+          return {
+            ok: true,
+            cascadeId: sessionId,
+            status: 'CASCADE_RUN_STATUS_RUNNING',
+            totalSteps: 1,
+            stepOffset: 0,
+            events: totalCalls === 1 ? [{ seq: 0, kind: 'user', status: 'done', payload: { text: 'slow' } }] : [],
+            hasChanges: totalCalls === 1
+          };
+        } finally {
+          inFlight -= 1;
+        }
+      }
+    }
+  });
+
+  const info = await srv.start();
+  const baseUrl = `http://127.0.0.1:${info.port}`;
+  try {
+    const client = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-chain`, authHeaders);
+    await new Promise((r) => setTimeout(r, 320));
+    assert.equal(maxInFlight, 1, `expected non-reentrant polling (maxInFlight=1), got ${maxInFlight}`);
+    // 120ms poll + 30ms delay = ~150ms per cycle => at most 3 calls in 320ms
+    assert.ok(totalCalls >= 2 && totalCalls <= 3, `expected 2-3 chained polls in 320ms, got ${totalCalls}`);
+    client.close();
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('AGYD-19: polling failures apply exponential backoff capped at maxPollBackoffMs and recover on success', async () => {
+  const pairingToken = 'agyd19-backoff-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}` };
+  let mode = 'throw'; // 'throw' | 'ok_false' | 'ok'
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    idleDeltaPollIntervalMs: 60,
+    activeDeltaPollIntervalMs: 30,
+    maxPollBackoffMs: 200,
+    harnessAdapter: {
+      async pollDelta(sessionId) {
+        if (mode === 'throw') {
+          throw new Error('RPC_DOWN');
+        }
+        if (mode === 'ok_false') {
+          return { ok: false, error: 'RPC_ERROR' };
+        }
+        return {
+          ok: true,
+          cascadeId: sessionId,
+          status: 'CASCADE_RUN_STATUS_RUNNING',
+          totalSteps: 1,
+          stepOffset: 0,
+          events: [{ seq: 0, kind: 'user', status: 'done', payload: { text: 'recovered' } }],
+          hasChanges: true
+        };
+      }
+    }
+  });
+
+  const info = await srv.start();
+  const baseUrl = `http://127.0.0.1:${info.port}`;
+  try {
+    // Prevent real timer from firing between assertions by testing direct _pollSessionDelta calls after initial SSE connect
+    const client = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-backoff`, authHeaders);
+    await new Promise((r) => setTimeout(r, 20));
+    const entry = srv._sessionPollers.get('s-backoff');
+    assert.ok(entry);
+    assert.equal(entry.consecutiveFailures, 1);
+    assert.equal(entry.currentIntervalMs, 120); // idle base 60 * 2^1
+
+    mode = 'ok_false';
+    await srv._pollSessionDelta('s-backoff');
+    assert.equal(entry.consecutiveFailures, 2);
+    assert.equal(entry.currentIntervalMs, 200); // min(200, 60 * 2^2 = 240)
+
+    await srv._pollSessionDelta('s-backoff');
+    assert.equal(entry.consecutiveFailures, 3);
+    assert.equal(entry.currentIntervalMs, 200); // stays capped at maxPollBackoffMs
+
+    mode = 'ok';
+    await srv._pollSessionDelta('s-backoff');
+    assert.equal(entry.consecutiveFailures, 0);
+    assert.equal(entry.currentIntervalMs, 30); // RUNNING session immediately restores to activeDeltaPollIntervalMs
+
+    client.close();
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('AGYD-19: maxActivePollSessions caps concurrent active pollers, prioritizes recent SSE focus, and demotes excess to idle', async () => {
+  const pairingToken = 'agyd19-cap-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}` };
+  const stepCounters = { s1: 1, s2: 1, s3: 1 };
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    idleDeltaPollIntervalMs: 300,
+    activeDeltaPollIntervalMs: 40,
+    maxActivePollSessions: 2,
+    harnessAdapter: {
+      async pollDelta(sessionId) {
+        const seq = stepCounters[sessionId]++;
+        return {
+          ok: true,
+          cascadeId: sessionId,
+          status: 'CASCADE_RUN_STATUS_RUNNING',
+          totalSteps: seq,
+          stepOffset: seq - 1,
+          events: [{ seq: seq - 1, kind: 'thinking_and_text', status: 'generating', payload: { text: `${sessionId}-${seq}` } }],
+          hasChanges: true
+        };
+      }
+    }
+  });
+
+  const info = await srv.start();
+  const baseUrl = `http://127.0.0.1:${info.port}`;
+  try {
+    const c1 = await openSse(`${baseUrl}/api/v1/stream?sessionId=s1`, authHeaders);
+    await c1.waitForEvent((e) => e.event === 'session.delta');
+    const c2 = await openSse(`${baseUrl}/api/v1/stream?sessionId=s2`, authHeaders);
+    await c2.waitForEvent((e) => e.event === 'session.delta');
+    const c3 = await openSse(`${baseUrl}/api/v1/stream?sessionId=s3`, authHeaders);
+    await c3.waitForEvent((e) => e.event === 'session.delta');
+
+    // Only 2 most recently focused SSE sessions (s2, s3) stay at active 40ms; s1 is demoted to idle 300ms (not dropped)
+    assert.equal(srv._sessionPollers.get('s1').currentIntervalMs, 300);
+    assert.equal(srv._sessionPollers.get('s2').currentIntervalMs, 40);
+    assert.equal(srv._sessionPollers.get('s3').currentIntervalMs, 40);
+
+    // Demoted s1 still receives delta events at idle cadence
+    const s1Before = c1.events.filter((e) => e.event === 'session.delta').length;
+    await c1.waitForEvent((e) => e.event === 'session.delta' && e.json?.totalSteps > s1Before, 1500);
+
+    // Re-focusing s1 via a new SSE client promotes s1 to active 40ms and demotes s2 to idle 300ms
+    const c1Focus = await openSse(`${baseUrl}/api/v1/stream?sessionId=s1`, authHeaders);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(srv._sessionPollers.get('s1').currentIntervalMs, 40);
+    assert.equal(srv._sessionPollers.get('s3').currentIntervalMs, 40);
+    assert.equal(srv._sessionPollers.get('s2').currentIntervalMs, 300);
+
+    // Closing s3 frees a focused slot, promotes s2 back to active 40ms, and demotes unfocused running s3 to idle 300ms
+    c3.close();
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(srv._sessionPollers.get('s3').currentIntervalMs, 300);
+    assert.equal(srv._sessionPollers.get('s1').currentIntervalMs, 40);
+    assert.equal(srv._sessionPollers.get('s2').currentIntervalMs, 40);
+
+    c1.close();
+    c1Focus.close();
+    c2.close();
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('AGYD-19: chained scheduler preserves POST /messages burst acceleration', async () => {
+  const pairingToken = 'agyd19-burst-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}`, 'Content-Type': 'application/json' };
+  let pollState = {
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    totalSteps: 1,
+    stepOffset: 0,
+    events: [{ seq: 0, kind: 'user', status: 'done', payload: { text: 'init' } }],
+    hasChanges: true
+  };
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    idleDeltaPollIntervalMs: 400,
+    activeDeltaPollIntervalMs: 200,
+    burstWindowMs: 280,
+    harnessAdapter: {
+      async pollDelta(sessionId) {
+        const out = {
+          ok: true,
+          cascadeId: sessionId,
+          status: pollState.status,
+          totalSteps: pollState.totalSteps,
+          stepOffset: pollState.stepOffset,
+          events: pollState.events,
+          hasChanges: pollState.hasChanges
+        };
+        pollState.hasChanges = false;
+        pollState.events = [];
+        return out;
+      },
+      async sendMessage(sessionId, body) {
+        pollState = {
+          status: 'CASCADE_RUN_STATUS_IDLE',
+          totalSteps: 2,
+          stepOffset: 1,
+          events: [{ seq: 1, kind: 'user', status: 'done', payload: { text: body.text } }],
+          hasChanges: true
+        };
+        return { ok: true, cascadeId: sessionId };
+      }
+    }
+  });
+
+  const info = await srv.start();
+  const baseUrl = `http://127.0.0.1:${info.port}`;
+  try {
+    const client = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-burst`, authHeaders);
+    await client.waitForEvent((e) => e.event === 'session.delta' && e.json?.totalSteps === 1);
+    const poller = srv._sessionPollers.get('s-burst');
+    assert.equal(poller.currentIntervalMs, 400);
+
+    const t0 = Date.now();
+    const res = await httpRequest(`${baseUrl}/api/v1/sessions/s-burst/messages`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: { text: 'burst-check' }
+    });
+    assert.equal(res.status, 200);
+    await client.waitForEvent((e) => e.event === 'session.delta' && e.json?.totalSteps === 2);
+    assert.ok(Date.now() - t0 <= 80);
+    assert.equal(poller.currentIntervalMs, 50);
+
+    // After burstWindowMs expires, next chained poll returns to idle 400ms
+    await new Promise((r) => setTimeout(r, 450));
+    assert.equal(poller.currentIntervalMs, 400);
+    client.close();
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('AGYD-19 Scheme C: focused running session polls at 50ms while unfocused running session polls at 200ms', async () => {
+  const pairingToken = 'agyd19-tier-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}` };
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    harnessAdapter: {
+      async pollDelta(sessionId) {
+        return {
+          ok: true,
+          cascadeId: sessionId,
+          status: 'CASCADE_RUN_STATUS_RUNNING',
+          totalSteps: 1,
+          stepOffset: 0,
+          events: [{ seq: 0, kind: 'thinking_and_text', status: 'generating', payload: { text: sessionId } }],
+          hasChanges: true
+        };
+      }
+    }
+  });
+
+  const info = await srv.start();
+  const baseUrl = `http://127.0.0.1:${info.port}`;
+  try {
+    const client = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-focused`, authHeaders);
+    await client.waitForEvent((e) => e.event === 'session.delta');
+
+    // Start an unfocused running session poller (no SSE client subscribed)
+    srv._ensureSessionPoller('s-unfocused');
+    await new Promise((r) => setTimeout(r, 25));
+
+    assert.equal(srv._sessionPollers.get('s-focused').currentIntervalMs, 50);
+    assert.equal(srv._sessionPollers.get('s-unfocused').currentIntervalMs, 200);
+    client.close();
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('AGYD-19 Scheme C: losing SSE focus drops to 200ms and regaining focus immediately upgrades to 50ms', async () => {
+  const pairingToken = 'agyd19-refocus-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}` };
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    focusedDeltaPollIntervalMs: 50,
+    activeDeltaPollIntervalMs: 200,
+    idleDeltaPollIntervalMs: 400,
+    harnessAdapter: {
+      async pollDelta(sessionId) {
+        return {
+          ok: true,
+          cascadeId: sessionId,
+          status: 'CASCADE_RUN_STATUS_RUNNING',
+          totalSteps: 1,
+          stepOffset: 0,
+          events: [{ seq: 0, kind: 'thinking_and_text', status: 'generating', payload: { text: sessionId } }],
+          hasChanges: true
+        };
+      },
+      async sendMessage(sessionId) {
+        return { ok: true, cascadeId: sessionId };
+      }
+    }
+  });
+
+  const info = await srv.start();
+  const baseUrl = `http://127.0.0.1:${info.port}`;
+  try {
+    // Enqueue a message so the poller stays alive while RUNNING even after SSE disconnects
+    srv._enqueueMessage('s-toggle', { text: 'queued' });
+    await new Promise((r) => setTimeout(r, 25));
+    const entry = srv._sessionPollers.get('s-toggle');
+    assert.ok(entry);
+    assert.equal(entry.currentIntervalMs, 200);
+
+    // Subscribe SSE -> immediately upgrades from 200ms to 50ms without waiting 200ms
+    const t0 = Date.now();
+    const c1 = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-toggle`, authHeaders);
+    await new Promise((r) => setTimeout(r, 15));
+    assert.ok(Date.now() - t0 < 100);
+    assert.equal(entry.currentIntervalMs, 50);
+
+    // Unsubscribe SSE -> drops back to 200ms
+    c1.close();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(entry.currentIntervalMs, 200);
+
+    // Re-subscribe SSE -> immediately upgrades back to 50ms without waiting for the 200ms timer
+    const t1 = Date.now();
+    const c2 = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-toggle`, authHeaders);
+    await new Promise((r) => setTimeout(r, 15));
+    assert.ok(Date.now() - t1 < 100);
+    assert.equal(entry.currentIntervalMs, 50);
+
+    c2.close();
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('AGYD-19 Scheme C: focused sessions exceeding maxActivePollSessions truncate by most recent focus and demote excess to idle', async () => {
+  const pairingToken = 'agyd19-focused-cap-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}` };
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    focusedDeltaPollIntervalMs: 50,
+    activeDeltaPollIntervalMs: 200,
+    idleDeltaPollIntervalMs: 400,
+    maxActivePollSessions: 2,
+    harnessAdapter: {
+      async pollDelta(sessionId) {
+        return {
+          ok: true,
+          cascadeId: sessionId,
+          status: 'CASCADE_RUN_STATUS_RUNNING',
+          totalSteps: 1,
+          stepOffset: 0,
+          events: [{ seq: 0, kind: 'thinking_and_text', status: 'generating', payload: { text: sessionId } }],
+          hasChanges: true
+        };
+      }
+    }
+  });
+
+  const info = await srv.start();
+  const baseUrl = `http://127.0.0.1:${info.port}`;
+  try {
+    const c1 = await openSse(`${baseUrl}/api/v1/stream?sessionId=f1`, authHeaders);
+    await c1.waitForEvent((e) => e.event === 'session.delta');
+    const c2 = await openSse(`${baseUrl}/api/v1/stream?sessionId=f2`, authHeaders);
+    await c2.waitForEvent((e) => e.event === 'session.delta');
+    const c3 = await openSse(`${baseUrl}/api/v1/stream?sessionId=f3`, authHeaders);
+    await c3.waitForEvent((e) => e.event === 'session.delta');
+
+    // Only 2 most recently focused sessions (f2, f3) poll at 50ms; oldest focused f1 demotes to idle 400ms
+    assert.equal(srv._sessionPollers.get('f1').currentIntervalMs, 400);
+    assert.equal(srv._sessionPollers.get('f2').currentIntervalMs, 50);
+    assert.equal(srv._sessionPollers.get('f3').currentIntervalMs, 50);
+
+    // Re-focusing f1 promotes f1 to 50ms and demotes f2 to idle 400ms
+    const c1Focus = await openSse(`${baseUrl}/api/v1/stream?sessionId=f1`, authHeaders);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(srv._sessionPollers.get('f1').currentIntervalMs, 50);
+    assert.equal(srv._sessionPollers.get('f3').currentIntervalMs, 50);
+    assert.equal(srv._sessionPollers.get('f2').currentIntervalMs, 400);
+
+    c1.close();
+    c1Focus.close();
+    c2.close();
+    c3.close();
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('AGYD-19 Scheme C: unfocused running session without queue keeps polling at 200ms/400ms and cleans up at terminal status', async () => {
+  const pairingToken = 'agyd19-disconnect-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}` };
+  let sessionStatus = 'CASCADE_RUN_STATUS_RUNNING';
+  let capStatus = 'CASCADE_RUN_STATUS_RUNNING';
+  let calls = 0;
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    focusedDeltaPollIntervalMs: 50,
+    activeDeltaPollIntervalMs: 200,
+    idleDeltaPollIntervalMs: 400,
+    maxActivePollSessions: 1,
+    harnessAdapter: {
+      async pollDelta(sessionId) {
+        calls += 1;
+        return {
+          ok: true,
+          cascadeId: sessionId,
+          status: sessionId === 's-cap' ? capStatus : sessionStatus,
+          totalSteps: 1,
+          stepOffset: 0,
+          events: [],
+          hasChanges: false
+        };
+      }
+    }
+  });
+
+  const info = await srv.start();
+  const baseUrl = `http://127.0.0.1:${info.port}`;
+  try {
+    const cMain = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-disconnect`, authHeaders);
+    await new Promise((r) => setTimeout(r, 25));
+    const entry = srv._sessionPollers.get('s-disconnect');
+    assert.ok(entry);
+    assert.equal(srv._sessionQueues.size, 0);
+    assert.equal(entry.currentIntervalMs, 50);
+
+    // Close last SSE without queue: RUNNING session stays alive at active 200ms and continues polling
+    cMain.close();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(srv._sseClients.size, 0);
+    assert.equal(entry.currentIntervalMs, 200);
+    const callsAfterClose = calls;
+    await new Promise((r) => setTimeout(r, 260));
+    assert.ok(calls > callsAfterClose, `expected continued polling after SSE close, got ${calls - callsAfterClose}`);
+
+    // While unfocused and running, adding a focused session occupying the single cap demotes s-disconnect to 400ms
+    const cCap = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-cap`, authHeaders);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(srv._sessionPollers.get('s-cap').currentIntervalMs, 50);
+    assert.equal(entry.currentIntervalMs, 400);
+    // When s-cap finishes (IDLE) and its SSE closes, s-cap is released and s-disconnect regains the 200ms active slot
+    capStatus = 'CASCADE_RUN_STATUS_IDLE';
+    cCap.close();
+    await new Promise((r) => setTimeout(r, 260));
+    assert.equal(srv._sessionPollers.has('s-cap'), false);
+    assert.equal(entry.currentIntervalMs, 200);
+
+    // Transitioning s-disconnect to IDLE with no SSE/queue releases the poller after poll settles
+    sessionStatus = 'CASCADE_RUN_STATUS_IDLE';
+    await new Promise((r) => setTimeout(r, 260));
+    assert.equal(srv._sessionPollers.has('s-disconnect'), false);
+    const callsAfterRelease = calls;
+    await new Promise((r) => setTimeout(r, 250));
+    assert.equal(calls, callsAfterRelease);
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('AGYD-19 Scheme C: fast SSE disconnect and reconnect preserves per-session in-flight guard', async () => {
+  const pairingToken = 'agyd19-reconnect-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}` };
+  let resolveFirstPoll;
+  const firstPollGate = new Promise((resolve) => { resolveFirstPoll = resolve; });
+  let pollIndex = 0;
+  let inFlight = 0;
+  let maxInFlight = 0;
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    focusedDeltaPollIntervalMs: 50,
+    activeDeltaPollIntervalMs: 200,
+    idleDeltaPollIntervalMs: 400,
+    harnessAdapter: {
+      async pollDelta(sessionId) {
+        pollIndex += 1;
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        try {
+          if (pollIndex === 1) {
+            await firstPollGate;
+          }
+          return {
+            ok: true,
+            cascadeId: sessionId,
+            status: 'CASCADE_RUN_STATUS_RUNNING',
+            totalSteps: pollIndex,
+            stepOffset: pollIndex - 1,
+            events: [{ seq: pollIndex - 1, kind: 'thinking_and_text', status: 'generating', payload: { text: `p-${pollIndex}` } }],
+            hasChanges: true
+          };
+        } finally {
+          inFlight -= 1;
+        }
+      }
+    }
+  });
+
+  const info = await srv.start();
+  const baseUrl = `http://127.0.0.1:${info.port}`;
+  try {
+    const c1 = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-reconnect`, authHeaders);
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(inFlight, 1);
+
+    // Disconnect while poll #1 is still in flight, then immediately reconnect
+    c1.close();
+    await new Promise((r) => setTimeout(r, 15));
+    const c2 = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-reconnect`, authHeaders);
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(maxInFlight, 1);
+    assert.equal(inFlight, 1);
+
+    resolveFirstPoll();
+    await c2.waitForEvent((e) => e.event === 'session.delta');
+    assert.equal(maxInFlight, 1);
+    c2.close();
+  } finally {
+    resolveFirstPoll?.();
+    await srv.stop();
+  }
+});
+
+test('AGYD-19 Scheme C: writes during backoff wait or in-flight failing RPC preserve backoff and recover after success', async () => {
+  const pairingToken = 'agyd19-write-backoff-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}`, 'Content-Type': 'application/json' };
+
+  for (const writeDuringInFlight of [false, true]) {
+    let calls = 0;
+    let failedAt = 0;
+    let retriedAt = 0;
+    let resolveInFlightFail;
+    const inFlightGate = new Promise((resolve) => { resolveInFlightFail = resolve; });
+
+    const srv = createWebServer({
+      host: '127.0.0.1',
+      port: 0,
+      pairingToken,
+      focusedDeltaPollIntervalMs: 50,
+      activeDeltaPollIntervalMs: 200,
+      idleDeltaPollIntervalMs: 400,
+      burstWindowMs: 400,
+      harnessAdapter: {
+        async pollDelta(sessionId) {
+          calls += 1;
+          if (calls === 2) {
+            if (writeDuringInFlight) {
+              await inFlightGate;
+            }
+            failedAt = performance.now();
+            return { ok: false, error: 'TRANSIENT_FAIL' };
+          }
+          if (calls === 3) {
+            retriedAt = performance.now();
+          }
+          return {
+            ok: true,
+            cascadeId: sessionId,
+            status: calls === 1 ? 'CASCADE_RUN_STATUS_RUNNING' : 'CASCADE_RUN_STATUS_IDLE',
+            totalSteps: calls,
+            stepOffset: calls - 1,
+            events: [{ seq: calls - 1, kind: 'user', status: 'done', payload: { text: `step-${calls}` } }],
+            hasChanges: true
+          };
+        },
+        async sendMessage(sessionId) {
+          return { ok: true, cascadeId: sessionId };
+        }
+      }
+    });
+
+    const info = await srv.start();
+    const baseUrl = `http://127.0.0.1:${info.port}`;
+    try {
+      const client = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-wb`, authHeaders);
+      const entry = srv._sessionPollers.get('s-wb');
+      assert.ok(entry);
+
+      if (writeDuringInFlight) {
+        while (calls < 2) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        const writeRes = await httpRequest(`${baseUrl}/api/v1/sessions/s-wb/messages`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: { dispatchMode: 'steer', text: 'write-inflight' }
+        });
+        assert.equal(writeRes.status, 200);
+        resolveInFlightFail();
+      } else {
+        while (entry.consecutiveFailures < 1) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        assert.equal(entry.currentIntervalMs, 100);
+        const writeRes = await httpRequest(`${baseUrl}/api/v1/sessions/s-wb/messages`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: { dispatchMode: 'steer', text: 'write-backoff' }
+        });
+        assert.equal(writeRes.status, 200);
+      }
+
+      while (retriedAt === 0) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      const retryGapMs = retriedAt - failedAt;
+      assert.ok(retryGapMs >= 80, `expected backoff retry >= 80ms (writeDuringInFlight=${writeDuringInFlight}), got ${retryGapMs.toFixed(2)}ms`);
+
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(entry.consecutiveFailures, 0);
+      assert.equal(entry.currentIntervalMs, 50);
+      client.close();
+    } finally {
+      resolveInFlightFail?.();
+      await srv.stop();
+    }
+  }
+});
+
+test('AGYD-19 Scheme C: writes update burst without re-ranking SSE focus order', async () => {
+  const pairingToken = 'agyd19-write-rank-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}`, 'Content-Type': 'application/json' };
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    focusedDeltaPollIntervalMs: 50,
+    activeDeltaPollIntervalMs: 200,
+    idleDeltaPollIntervalMs: 400,
+    maxActivePollSessions: 2,
+    harnessAdapter: {
+      async pollDelta(sessionId) {
+        return {
+          ok: true,
+          cascadeId: sessionId,
+          status: 'CASCADE_RUN_STATUS_RUNNING',
+          totalSteps: 1,
+          stepOffset: 0,
+          events: [{ seq: 0, kind: 'thinking_and_text', status: 'generating', payload: { text: sessionId } }],
+          hasChanges: true
+        };
+      },
+      async sendMessage(sessionId) {
+        return { ok: true, cascadeId: sessionId };
+      }
+    }
+  });
+
+  const info = await srv.start();
+  const baseUrl = `http://127.0.0.1:${info.port}`;
+  try {
+    const c1 = await openSse(`${baseUrl}/api/v1/stream?sessionId=f1`, authHeaders);
+    await c1.waitForEvent((e) => e.event === 'session.delta');
+    const c2 = await openSse(`${baseUrl}/api/v1/stream?sessionId=f2`, authHeaders);
+    await c2.waitForEvent((e) => e.event === 'session.delta');
+    const c3 = await openSse(`${baseUrl}/api/v1/stream?sessionId=f3`, authHeaders);
+    await c3.waitForEvent((e) => e.event === 'session.delta');
+
+    assert.equal(srv._sessionPollers.get('f1').currentIntervalMs, 400);
+    assert.equal(srv._sessionPollers.get('f2').currentIntervalMs, 50);
+    assert.equal(srv._sessionPollers.get('f3').currentIntervalMs, 50);
+
+    // Writing to oldest f1 without a new SSE client must update burstUntil without altering top-N focus ranking
+    const f1SeqBefore = srv._sessionPollers.get('f1').lastFocusedSeq;
+    const writeRes = await httpRequest(`${baseUrl}/api/v1/sessions/f1/messages`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: { dispatchMode: 'steer', text: 'nudge-oldest' }
+    });
+    assert.equal(writeRes.status, 200);
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(srv._sessionPollers.get('f1').lastFocusedSeq, f1SeqBefore);
+    assert.ok(srv._sessionPollers.get('f1').burstUntil > Date.now());
+    assert.equal(srv._sessionPollers.get('f1').currentIntervalMs, 400);
+    assert.equal(srv._sessionPollers.get('f2').currentIntervalMs, 50);
+    assert.equal(srv._sessionPollers.get('f3').currentIntervalMs, 50);
+
+    // Opening a new SSE client for f1 promotes f1 and demotes f2
+    const c1New = await openSse(`${baseUrl}/api/v1/stream?sessionId=f1`, authHeaders);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(srv._sessionPollers.get('f1').currentIntervalMs, 50);
+    assert.equal(srv._sessionPollers.get('f3').currentIntervalMs, 50);
+    assert.equal(srv._sessionPollers.get('f2').currentIntervalMs, 400);
+
+    c1.close();
+    c1New.close();
+    c2.close();
+    c3.close();
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('AGYD-19 Scheme C: deleting an unfocused running session stops polling immediately and ignores stale in-flight results', async () => {
+  const pairingToken = 'agyd19-delete-poller-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}` };
+  const deletedSessions = new Set();
+  const pollCalls = { 's-del': 0, 's-del-inflight': 0 };
+  let resolveInFlight;
+  const inFlightGate = new Promise((resolve) => { resolveInFlight = resolve; });
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    focusedDeltaPollIntervalMs: 50,
+    activeDeltaPollIntervalMs: 200,
+    idleDeltaPollIntervalMs: 400,
+    harnessAdapter: {
+      async pollDelta(sessionId) {
+        pollCalls[sessionId] = (pollCalls[sessionId] || 0) + 1;
+        if (deletedSessions.has(sessionId)) {
+          const err = new Error('HTTP 404: cascade not found');
+          err.statusCode = 404;
+          throw err;
+        }
+        if (sessionId === 's-del-inflight' && pollCalls[sessionId] === 2) {
+          await inFlightGate;
+        }
+        return {
+          ok: true,
+          cascadeId: sessionId,
+          status: 'CASCADE_RUN_STATUS_RUNNING',
+          totalSteps: 1,
+          stepOffset: 0,
+          events: [],
+          hasChanges: false
+        };
+      },
+      async listSessions() {
+        return {
+          sessions: [
+            { cascadeId: 's-del', status: 'CASCADE_RUN_STATUS_RUNNING' },
+            { cascadeId: 's-del-inflight', status: 'CASCADE_RUN_STATUS_RUNNING' }
+          ].filter((s) => !deletedSessions.has(s.cascadeId))
+        };
+      },
+      async cancelSession() {
+        return { ok: true };
+      },
+      async deleteSession(sessionId) {
+        deletedSessions.add(sessionId);
+        return { ok: true };
+      }
+    }
+  });
+
+  const info = await srv.start();
+  const baseUrl = `http://127.0.0.1:${info.port}`;
+  try {
+    // Case A: unfocused running session with pending timer is deleted -> poller removed and 0 further polls
+    const c1 = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-del`, authHeaders);
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(srv._sessionPollers.get('s-del')?.currentIntervalMs, 50);
+    c1.close();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(srv._sessionPollers.get('s-del')?.currentIntervalMs, 200);
+
+    const delRes1 = await httpRequest(`${baseUrl}/api/v1/sessions/s-del`, {
+      method: 'DELETE',
+      headers: authHeaders
+    });
+    assert.equal(delRes1.status, 200);
+    assert.equal(delRes1.json.hostCleaned, true);
+    assert.equal(srv._sessionPollers.has('s-del'), false);
+
+    const callsAfterDelete1 = pollCalls['s-del'];
+    await new Promise((r) => setTimeout(r, 450));
+    assert.equal(pollCalls['s-del'], callsAfterDelete1);
+
+    // Case B: unfocused running session with in-flight RPC is deleted -> stale RUNNING result does not re-arm poller
+    const c2 = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-del-inflight`, authHeaders);
+    await new Promise((r) => setTimeout(r, 25));
+    c2.close();
+    while (pollCalls['s-del-inflight'] < 2) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    const delRes2 = await httpRequest(`${baseUrl}/api/v1/sessions/s-del-inflight`, {
+      method: 'DELETE',
+      headers: authHeaders
+    });
+    assert.equal(delRes2.status, 200);
+    assert.equal(srv._sessionPollers.has('s-del-inflight'), false);
+
+    resolveInFlight();
+    await new Promise((r) => setTimeout(r, 250));
+    assert.equal(srv._sessionPollers.has('s-del-inflight'), false);
+    assert.equal(pollCalls['s-del-inflight'], 2);
+  } finally {
+    resolveInFlight?.();
+    await srv.stop();
+  }
+});
+
+test('AGYD-19 Scheme C: stop/start rebind preserves per-session in-flight guard without concurrent pollDelta RPCs', async () => {
+  const pairingToken = 'agyd19-rebind-guard-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}` };
+  let resolveFirstPoll;
+  const firstPollGate = new Promise((resolve) => { resolveFirstPoll = resolve; });
+  let calls = 0;
+  let inFlight = 0;
+  let maxInFlight = 0;
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    focusedDeltaPollIntervalMs: 50,
+    activeDeltaPollIntervalMs: 200,
+    idleDeltaPollIntervalMs: 400,
+    harnessAdapter: {
+      async pollDelta(sessionId) {
+        calls += 1;
+        const callIndex = calls;
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        try {
+          if (callIndex === 1) {
+            await firstPollGate;
+          }
+          return {
+            ok: true,
+            cascadeId: sessionId,
+            status: 'CASCADE_RUN_STATUS_RUNNING',
+            totalSteps: callIndex,
+            stepOffset: callIndex - 1,
+            events: [{ seq: callIndex - 1, kind: 'thinking_and_text', status: 'generating', payload: { text: `step-${callIndex}` } }],
+            hasChanges: true
+          };
+        } finally {
+          inFlight -= 1;
+        }
+      }
+    }
+  });
+
+  const info1 = await srv.start();
+  const baseUrl1 = `http://127.0.0.1:${info1.port}`;
+  try {
+    const c1 = await openSse(`${baseUrl1}/api/v1/stream?sessionId=s-rebind`, authHeaders);
+    while (inFlight < 1) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(calls, 1);
+    assert.equal(inFlight, 1);
+
+    // Simulate access-config rebind: stop() then start() on the same WebServer while poll #1 is still in flight
+    await srv.stop();
+    assert.equal(srv._sessionPollers.size, 0);
+    const info2 = await srv.start();
+    const baseUrl2 = `http://127.0.0.1:${info2.port}`;
+
+    // Re-subscribe before poll #1 resolves -> must wait for poll #1 rather than launching a concurrent poll #2
+    const c2 = await openSse(`${baseUrl2}/api/v1/stream?sessionId=s-rebind`, authHeaders);
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(calls, 1);
+    assert.equal(inFlight, 1);
+    assert.equal(maxInFlight, 1);
+
+    // Release poll #1 -> queued follow-up poll #2 runs sequentially and delivers to c2
+    resolveFirstPoll();
+    const ev = await c2.waitForEvent((e) => e.event === 'session.delta' && e.json?.totalSteps === 2);
+    assert.equal(ev.json.totalSteps, 2);
+    assert.ok(calls >= 2);
+    assert.equal(maxInFlight, 1);
+    c1.close();
+    c2.close();
+  } finally {
+    resolveFirstPoll?.();
+    await srv.stop();
+  }
+});
+
+test('AGYD-19 Scheme C: rebind preserves final reply delta across real harnessAdapter cursor and Last-Event-ID replay', async () => {
+  const pairingToken = 'agyd19-rebind-cursor-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}` };
+
+  async function runCase(settleBeforeReconnect) {
+    const sessionId = settleBeforeReconnect ? 's-rebind-settled' : 's-rebind-inflight';
+    const requestOffsets = [];
+    let callCount = 0;
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let resolveSecondPoll;
+    const secondPollGate = new Promise((resolve) => { resolveSecondPoll = resolve; });
+
+    const adapter = createHarnessAdapter({
+      rpc: {
+        async call(method, params) {
+          assert.equal(method, 'GetCascadeTrajectorySteps');
+          assert.equal(params.cascadeId, sessionId);
+          requestOffsets.push(params.stepOffset);
+          callCount += 1;
+          const idx = callCount;
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          try {
+            if (idx === 1) {
+              return {
+                status: 'CASCADE_RUN_STATUS_RUNNING',
+                numTotalSteps: 2,
+                steps: [
+                  { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE', userInput: { userResponse: 'hi' } },
+                  { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_GENERATING', plannerResponse: { response: 'partial' } }
+                ]
+              };
+            }
+            if (idx === 2) {
+              await secondPollGate;
+              return {
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                numTotalSteps: 2,
+                steps: [
+                  { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE', plannerResponse: { response: 'final-reply-preserved' } }
+                ]
+              };
+            }
+            return {
+              status: 'CASCADE_RUN_STATUS_IDLE',
+              numTotalSteps: 2,
+              steps: []
+            };
+          } finally {
+            inFlight -= 1;
+          }
+        }
+      }
+    });
+
+    const srv = createWebServer({
+      host: '127.0.0.1',
+      port: 0,
+      pairingToken,
+      focusedDeltaPollIntervalMs: 50,
+      activeDeltaPollIntervalMs: 200,
+      idleDeltaPollIntervalMs: 400,
+      harnessAdapter: adapter
+    });
+
+    const info1 = await srv.start();
+    const baseUrl1 = `http://127.0.0.1:${info1.port}`;
+    try {
+      const c1 = await openSse(`${baseUrl1}/api/v1/stream?sessionId=${encodeURIComponent(sessionId)}`, authHeaders);
+      const ev1 = await c1.waitForEvent((e) => e.event === 'session.delta');
+      assert.ok(ev1.id);
+
+      // Wait until poll #2 is in flight at stepOffset=1
+      while (callCount < 2 || inFlight < 1) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      assert.deepEqual(requestOffsets, [0, 1]);
+
+      // Close c1 and rebind on the same WebServer instance
+      c1.close();
+      await srv.stop();
+      const info2 = await srv.start();
+      const baseUrl2 = `http://127.0.0.1:${info2.port}`;
+
+      let c2;
+      if (settleBeforeReconnect) {
+        resolveSecondPoll();
+        while (inFlight > 0) {
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        await new Promise((r) => setTimeout(r, 10));
+        c2 = await openSse(`${baseUrl2}/api/v1/stream?sessionId=${encodeURIComponent(sessionId)}`, {
+          ...authHeaders,
+          'Last-Event-ID': ev1.id
+        });
+      } else {
+        c2 = await openSse(`${baseUrl2}/api/v1/stream?sessionId=${encodeURIComponent(sessionId)}`, {
+          ...authHeaders,
+          'Last-Event-ID': ev1.id
+        });
+        await new Promise((r) => setTimeout(r, 25));
+        assert.equal(maxInFlight, 1);
+        resolveSecondPoll();
+      }
+
+      const evFinal = await c2.waitForEvent(
+        (e) => e.event === 'session.delta' && e.json?.status === 'CASCADE_RUN_STATUS_IDLE'
+      );
+      assert.equal(maxInFlight, 1);
+      assert.ok(
+        Array.isArray(evFinal.json.events) &&
+          evFinal.json.events.some(
+            (ev) => ev.seq === 1 && ev.status === 'done' && ev.payload?.text === 'final-reply-preserved'
+          ),
+        `expected seq 1 final reply in reconnected SSE, got ${JSON.stringify(evFinal.json)}`
+      );
+      c2.close();
+    } finally {
+      resolveSecondPoll?.();
+      await srv.stop();
+    }
+  }
+
+  await runCase(false);
+  await runCase(true);
+});
+
+test('AGYD-19 Scheme C: shared-service delete triggers 404 poller cleanup while transient errors preserve backoff', async () => {
+  const pairingToken = 'agyd19-shared-delete-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}` };
+  const deletedSessions = new Set();
+  const pollCalls = { 's-shared-del': 0, 's-transient': 0 };
+
+  const adapter = createHarnessAdapter({
+    rpc: {
+      async call(method, params) {
+        if (method === 'product.v1.ConversationService/DeleteConversation' || method === 'DeleteCascadeTrajectory') {
+          const cid = params.conversationId || params.cascadeId;
+          deletedSessions.add(cid);
+          return {};
+        }
+        if (method === 'GetCascadeTrajectorySteps') {
+          const cid = params.cascadeId;
+          pollCalls[cid] = (pollCalls[cid] || 0) + 1;
+          if (deletedSessions.has(cid)) {
+            throw new Error('HTTP 404: cascade not found');
+          }
+          if (cid === 's-transient' && pollCalls[cid] >= 2) {
+            throw new Error('HTTP 503: upstream unavailable');
+          }
+          return {
+            status: 'CASCADE_RUN_STATUS_RUNNING',
+            numTotalSteps: 1,
+            steps: [
+              { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE', userInput: { userResponse: 'go' } }
+            ]
+          };
+        }
+        return {};
+      }
+    }
+  });
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    pairingToken,
+    focusedDeltaPollIntervalMs: 50,
+    activeDeltaPollIntervalMs: 200,
+    idleDeltaPollIntervalMs: 400,
+    maxPollBackoffMs: 5000,
+    harnessAdapter: adapter
+  });
+
+  const info = await srv.start();
+  const baseUrl = `http://127.0.0.1:${info.port}`;
+  try {
+    // 1. Unfocused running session deleted directly via shared adapter (bypassing Web DELETE route)
+    const cDel = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-shared-del`, authHeaders);
+    await cDel.waitForEvent((e) => e.event === 'session.delta');
+    cDel.close();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(srv._sessionPollers.get('s-shared-del')?.currentIntervalMs, 200);
+
+    const delRes = await adapter.deleteSession('s-shared-del');
+    assert.equal(delRes.hostCleaned, true);
+
+    // Next poll receives 404 -> poller is immediately removed and stops polling
+    await new Promise((r) => setTimeout(r, 260));
+    assert.equal(srv._sessionPollers.has('s-shared-del'), false);
+    const callsAfter404 = pollCalls['s-shared-del'];
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(pollCalls['s-shared-del'], callsAfter404);
+
+    // 2. Transient 503 error on another session keeps poller alive and applies exponential backoff
+    const cErr = await openSse(`${baseUrl}/api/v1/stream?sessionId=s-transient`, authHeaders);
+    await cErr.waitForEvent((e) => e.event === 'session.delta');
+    while ((srv._sessionPollers.get('s-transient')?.consecutiveFailures || 0) < 1) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    const errEntry = srv._sessionPollers.get('s-transient');
+    assert.ok(errEntry);
+    assert.ok(errEntry.consecutiveFailures >= 1);
+    assert.ok(errEntry.currentIntervalMs >= 100);
+    cErr.close();
+  } finally {
+    await srv.stop();
+  }
+});
+
+test('AGYD-19 Scheme C: deleting a session after rebind invalidates in-flight RPC so stale delta is neither broadcast nor replayed', async () => {
+  const pairingToken = 'agyd19-rebind-del-tok';
+  const authHeaders = { Authorization: `Bearer ${pairingToken}` };
+
+  async function runCase(withReplacementSse) {
+    const sessionId = withReplacementSse ? 's-rebind-del-sub' : 's-rebind-del-nosub';
+    const requestOffsets = [];
+    const deleted = new Set();
+    let callCount = 0;
+    let inFlight = 0;
+    let resolveSecondPoll;
+    const secondPollGate = new Promise((resolve) => { resolveSecondPoll = resolve; });
+
+    const adapter = createHarnessAdapter({
+      rpc: {
+        async call(method, params) {
+          if (method === 'product.v1.ConversationService/DeleteConversation' || method === 'DeleteCascadeTrajectory') {
+            deleted.add(params.conversationId || params.cascadeId);
+            return {};
+          }
+          if (method === 'ListAllTrajectories' || method === 'product.v1.ConversationService/ListConversations') {
+            return { trajectorySummaries: {}, conversations: [] };
+          }
+          if (method === 'GetCascadeTrajectorySteps') {
+            requestOffsets.push(params.stepOffset);
+            callCount += 1;
+            const idx = callCount;
+            inFlight += 1;
+            try {
+              if (idx === 1) {
+                return {
+                  status: 'CASCADE_RUN_STATUS_RUNNING',
+                  numTotalSteps: 2,
+                  steps: [
+                    { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE', userInput: { userResponse: 'hi' } },
+                    { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_GENERATING', plannerResponse: { response: 'partial' } }
+                  ]
+                };
+              }
+              if (idx === 2) {
+                await secondPollGate;
+                return {
+                  status: 'CASCADE_RUN_STATUS_IDLE',
+                  numTotalSteps: 2,
+                  steps: [
+                    { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE', plannerResponse: { response: 'stale-deleted-reply' } }
+                  ]
+                };
+              }
+              throw new Error('HTTP 404: cascade not found');
+            } finally {
+              inFlight -= 1;
+            }
+          }
+          return {};
+        }
+      }
+    });
+
+    const srv = createWebServer({
+      host: '127.0.0.1',
+      port: 0,
+      pairingToken,
+      focusedDeltaPollIntervalMs: 50,
+      activeDeltaPollIntervalMs: 200,
+      idleDeltaPollIntervalMs: 400,
+      harnessAdapter: adapter
+    });
+
+    const info1 = await srv.start();
+    const baseUrl1 = `http://127.0.0.1:${info1.port}`;
+    try {
+      const c1 = await openSse(`${baseUrl1}/api/v1/stream?sessionId=${encodeURIComponent(sessionId)}`, authHeaders);
+      const ev1 = await c1.waitForEvent((e) => e.event === 'session.delta');
+      assert.ok(ev1.id);
+
+      while (callCount < 2 || inFlight < 1) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      assert.deepEqual(requestOffsets, [0, 1]);
+
+      c1.close();
+      await srv.stop();
+      const info2 = await srv.start();
+      const baseUrl2 = `http://127.0.0.1:${info2.port}`;
+
+      const globalSse = await openSse(`${baseUrl2}/api/v1/stream`, authHeaders);
+      let replacementSse = null;
+      if (withReplacementSse) {
+        replacementSse = await openSse(`${baseUrl2}/api/v1/stream?sessionId=${encodeURIComponent(sessionId)}`, {
+          ...authHeaders,
+          'Last-Event-ID': ev1.id
+        });
+        await new Promise((r) => setTimeout(r, 20));
+      }
+
+      const delRes = await httpRequest(`${baseUrl2}/api/v1/sessions/${encodeURIComponent(sessionId)}`, {
+        method: 'DELETE',
+        headers: authHeaders
+      });
+      assert.equal(delRes.status, 200);
+      assert.equal(delRes.json.hostCleaned, true);
+
+      resolveSecondPoll();
+      while (inFlight > 0) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      await new Promise((r) => setTimeout(r, 50));
+
+      const hasStaleDelta = (events) =>
+        events.some(
+          (e) =>
+            e.event === 'session.delta' &&
+            e.json?.cascadeId === sessionId &&
+            Array.isArray(e.json?.events) &&
+            e.json.events.some((ev) => ev.payload?.text === 'stale-deleted-reply')
+        );
+
+      assert.equal(hasStaleDelta(globalSse.events), false);
+      if (replacementSse) {
+        assert.equal(hasStaleDelta(replacementSse.events), false);
+      }
+
+      const replaySse = await openSse(`${baseUrl2}/api/v1/stream?sessionId=${encodeURIComponent(sessionId)}`, {
+        ...authHeaders,
+        'Last-Event-ID': ev1.id
+      });
+      await new Promise((r) => setTimeout(r, 40));
+      assert.equal(hasStaleDelta(replaySse.events), false);
+
+      globalSse.close();
+      replacementSse?.close();
+      replaySse.close();
+    } finally {
+      resolveSecondPoll?.();
+      await srv.stop();
+    }
+  }
+
+  await runCase(false);
+  await runCase(true);
 });

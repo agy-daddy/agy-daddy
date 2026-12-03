@@ -42,8 +42,11 @@ const DEFAULT_MAX_BODY_BYTES = 4 * 1024 * 1024;
 const DEFAULT_RING_BUFFER_SIZE = 200;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 15000;
 const DEFAULT_IDLE_DELTA_POLL_INTERVAL_MS = 400;
-const DEFAULT_ACTIVE_DELTA_POLL_INTERVAL_MS = 50;
+const DEFAULT_ACTIVE_DELTA_POLL_INTERVAL_MS = 200;
+const DEFAULT_FOCUSED_DELTA_POLL_INTERVAL_MS = 50;
 const DEFAULT_BURST_WINDOW_MS = 2500;
+const DEFAULT_MAX_POLL_BACKOFF_MS = 5000;
+const DEFAULT_MAX_ACTIVE_POLL_SESSIONS = 8;
 const SWITCH_TICKET_TTL_MS = 60 * 1000;
 const SWITCH_TICKET_MAX_SIZE = 64;
 const AUTH_RATE_LIMIT_MAX_FAILS = 15;
@@ -200,6 +203,24 @@ function classifyDeleteRpcError(err) {
     reasonCode,
     message: err?.message || 'Host session delete unavailable'
   };
+}
+
+function isSessionNotFoundError(errOrRes) {
+  if (!errOrRes || typeof errOrRes !== 'object') return false;
+  const code = String(errOrRes.code || errOrRes.error || '').trim().toUpperCase();
+  const statusCode = Number(errOrRes.statusCode ?? errOrRes.status ?? 0);
+  const message = String(errOrRes.message || errOrRes.error || '');
+  if (code === 'SESSION_NOT_FOUND') return true;
+  if (/unknown service|unknown method|unimplemented|not found.*method|method.*not allowed|rpc_method_blocked/i.test(message)) {
+    return false;
+  }
+  if (/conversation not found|trajectory not found|cascade not found|session not found|no such conversation|does not exist/i.test(message)) {
+    return true;
+  }
+  if (statusCode === 404) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -489,6 +510,7 @@ class WebServer {
       this.deltaPollIntervalMs = 0;
       this.idleDeltaPollIntervalMs = 0;
       this.activeDeltaPollIntervalMs = 0;
+      this.focusedDeltaPollIntervalMs = 0;
     } else {
       let baseIdleMs = DEFAULT_IDLE_DELTA_POLL_INTERVAL_MS;
       if (options.idleDeltaPollIntervalMs !== undefined) {
@@ -513,10 +535,37 @@ class WebServer {
       } else {
         this.activeDeltaPollIntervalMs = Math.min(baseIdleMs, DEFAULT_ACTIVE_DELTA_POLL_INTERVAL_MS);
       }
+
+      if (this.activeDeltaPollIntervalMs <= 0) {
+        this.focusedDeltaPollIntervalMs = 0;
+      } else if (options.focusedDeltaPollIntervalMs !== undefined) {
+        const parsedFocused = Number(options.focusedDeltaPollIntervalMs);
+        const focusedVal = Number.isFinite(parsedFocused) && parsedFocused > 0
+          ? parsedFocused
+          : DEFAULT_FOCUSED_DELTA_POLL_INTERVAL_MS;
+        this.focusedDeltaPollIntervalMs = Math.min(this.activeDeltaPollIntervalMs, focusedVal);
+      } else {
+        this.focusedDeltaPollIntervalMs = Math.min(
+          this.activeDeltaPollIntervalMs,
+          DEFAULT_FOCUSED_DELTA_POLL_INTERVAL_MS
+        );
+      }
     }
 
     const parsedBurst = options.burstWindowMs === undefined ? DEFAULT_BURST_WINDOW_MS : Number(options.burstWindowMs);
     this.burstWindowMs = Number.isFinite(parsedBurst) && parsedBurst >= 0 ? parsedBurst : DEFAULT_BURST_WINDOW_MS;
+    const parsedMaxBackoff = options.maxPollBackoffMs === undefined
+      ? DEFAULT_MAX_POLL_BACKOFF_MS
+      : Number(options.maxPollBackoffMs);
+    this.maxPollBackoffMs = Number.isFinite(parsedMaxBackoff) && parsedMaxBackoff > 0
+      ? parsedMaxBackoff
+      : DEFAULT_MAX_POLL_BACKOFF_MS;
+    const parsedMaxActiveSessions = options.maxActivePollSessions === undefined
+      ? DEFAULT_MAX_ACTIVE_POLL_SESSIONS
+      : Number(options.maxActivePollSessions);
+    this.maxActivePollSessions = Number.isInteger(parsedMaxActiveSessions) && parsedMaxActiveSessions >= 0
+      ? parsedMaxActiveSessions
+      : DEFAULT_MAX_ACTIVE_POLL_SESSIONS;
     this.sessionDetailTimeoutMs = Number.isFinite(Number(options.sessionDetailTimeoutMs)) && Number(options.sessionDetailTimeoutMs) > 0
       ? Number(options.sessionDetailTimeoutMs)
       : 15000;
@@ -526,6 +575,8 @@ class WebServer {
     this._sockets = new Set();
     this._sseClients = new Set();
     this._sessionPollers = new Map();
+    this._inFlightSessionPolls = new Map();
+    this._pollerFocusSeq = 0;
     this._sessionQueues = new Map();
     this._queueDispatching = new Set();
     this._ringBuffer = [];
@@ -1882,6 +1933,7 @@ class WebServer {
             } catch {}
           }
           await this.harnessAdapter.deleteSession(id);
+          this._stopSessionPoller(id);
           let revision = 0;
           if (orgProvider && typeof orgProvider.deleteSessionOrgRecord === 'function') {
             const cleanRes = orgProvider.deleteSessionOrgRecord(id, { mode: 'host_deleted' });
@@ -3357,7 +3409,7 @@ class WebServer {
     const thisRef = this;
     this._sseClients.add(client);
     if (sessionId) {
-      this._ensureSessionPoller(sessionId);
+      this._ensureSessionPoller(sessionId, { touchFocus: true });
     }
 
     heartbeatTimer = setInterval(() => {
@@ -3374,60 +3426,182 @@ class WebServer {
     return typeof status === 'string' && /RUNNING|GENERATING/i.test(status);
   }
 
-  _syncSessionPollerInterval(sessionId, entry, isRunningNow = false) {
-    if (!entry || this._sessionPollers.get(sessionId) !== entry) return;
-    const inBurst = entry.burstUntil > 0 && Date.now() < entry.burstUntil;
-    const desiredMs = (isRunningNow || inBurst)
-      ? this.activeDeltaPollIntervalMs
+  _hasSseClientForSession(sessionId) {
+    for (const client of this._sseClients) {
+      if (client.sessionId === sessionId) return true;
+    }
+    return false;
+  }
+
+  _shouldKeepSessionPoller(sessionId, entry) {
+    if (!sessionId || !entry) return false;
+    if (this._hasSseClientForSession(sessionId)) return true;
+    const pendingQ = this._sessionQueues.get(sessionId);
+    if (pendingQ && pendingQ.length > 0) return true;
+    if (this._queueDispatching.has(sessionId)) return true;
+    if (this._isRunningStatus(entry.lastStatus)) return true;
+    return false;
+  }
+
+  _computeActivePollSessionIds(now = Date.now()) {
+    if (this.maxActivePollSessions <= 0) {
+      return new Set();
+    }
+    const candidates = [];
+    for (const [sid, entry] of this._sessionPollers.entries()) {
+      const inBurst = entry.burstUntil > 0 && now < entry.burstUntil;
+      if (this._isRunningStatus(entry.lastStatus) || inBurst) {
+        candidates.push({
+          sid,
+          hasSseClient: this._hasSseClientForSession(sid) ? 1 : 0,
+          lastFocusedSeq: entry.lastFocusedSeq || 0
+        });
+      }
+    }
+    if (candidates.length <= this.maxActivePollSessions) {
+      return new Set(candidates.map((c) => c.sid));
+    }
+    candidates.sort((a, b) => (
+      b.hasSseClient - a.hasSseClient ||
+      b.lastFocusedSeq - a.lastFocusedSeq
+    ));
+    return new Set(candidates.slice(0, this.maxActivePollSessions).map((c) => c.sid));
+  }
+
+  _computePollerDelayMs(entry, isActiveSlot, isFocused = false) {
+    const baseMs = isActiveSlot
+      ? (isFocused ? this.focusedDeltaPollIntervalMs : this.activeDeltaPollIntervalMs)
       : this.idleDeltaPollIntervalMs;
-    if (desiredMs <= 0) return;
-    if (entry.currentIntervalMs === desiredMs && entry.timer) return;
-    if (entry.timer) clearInterval(entry.timer);
-    entry.currentIntervalMs = desiredMs;
-    entry.timer = setInterval(() => {
+    if (baseMs <= 0) return 0;
+    if (entry.consecutiveFailures > 0) {
+      const exp = Math.min(entry.consecutiveFailures, 20);
+      const maxBackoff = Math.max(this.maxPollBackoffMs, baseMs);
+      return Math.min(maxBackoff, baseMs * (2 ** exp));
+    }
+    return baseMs;
+  }
+
+  _scheduleSessionPoller(sessionId, entry, delayMs, { forceReschedule = false } = {}) {
+    if (!entry || this._sessionPollers.get(sessionId) !== entry) return;
+    if (delayMs <= 0) {
+      if (entry.timer) clearTimeout(entry.timer);
+      entry.timer = null;
+      entry.currentIntervalMs = 0;
+      return;
+    }
+    if (!forceReschedule && entry.timer && entry.currentIntervalMs === delayMs) return;
+    if (entry.timer) clearTimeout(entry.timer);
+    entry.currentIntervalMs = delayMs;
+    entry.timer = setTimeout(() => {
+      if (this._sessionPollers.get(sessionId) !== entry) return;
+      entry.timer = null;
       void this._pollSessionDelta(sessionId);
-    }, desiredMs);
+    }, delayMs);
     entry.timer.unref?.();
   }
 
-  _ensureSessionPoller(sessionId) {
+  _rebalanceSessionPollers(forceSessionId = null) {
+    const now = Date.now();
+    const activeIds = this._computeActivePollSessionIds(now);
+    for (const [sid, entry] of this._sessionPollers.entries()) {
+      if (entry.running) continue;
+      if (entry.consecutiveFailures > 0 && entry.timer && sid !== forceSessionId) {
+        continue;
+      }
+      const isActiveSlot = activeIds.has(sid);
+      const isFocused = isActiveSlot && this._hasSseClientForSession(sid);
+      const delayMs = this._computePollerDelayMs(entry, isActiveSlot, isFocused);
+      this._scheduleSessionPoller(sid, entry, delayMs, {
+        forceReschedule: sid === forceSessionId || !entry.timer
+      });
+    }
+  }
+
+  _syncSessionPollerInterval(sessionId, entry, _isRunningNow = false) {
+    if (!entry || this._sessionPollers.get(sessionId) !== entry) return;
+    this._rebalanceSessionPollers(sessionId);
+  }
+
+  _ensureSessionPoller(sessionId, { touchFocus = false } = {}) {
     if (!sessionId || this.idleDeltaPollIntervalMs <= 0 || typeof this.harnessAdapter?.pollDelta !== 'function') {
       return;
     }
-    if (this._sessionPollers.has(sessionId)) return;
+    const existing = this._sessionPollers.get(sessionId);
+    if (existing) {
+      if (touchFocus) {
+        existing.lastFocusedSeq = ++this._pollerFocusSeq;
+        this._rebalanceSessionPollers();
+      }
+      return;
+    }
     const entry = {
       timer: null,
       running: false,
       lastStatus: undefined,
       pending: false,
       burstUntil: 0,
-      currentIntervalMs: 0
+      currentIntervalMs: 0,
+      consecutiveFailures: 0,
+      lastFocusedSeq: touchFocus ? ++this._pollerFocusSeq : 0
     };
     this._sessionPollers.set(sessionId, entry);
-    this._syncSessionPollerInterval(sessionId, entry, false);
     void this._pollSessionDelta(sessionId);
+    this._rebalanceSessionPollers();
   }
 
   _nudgeSessionPoller(sessionId) {
     const entry = this._sessionPollers.get(sessionId);
     if (!entry) return;
     entry.burstUntil = Date.now() + this.burstWindowMs;
-    this._syncSessionPollerInterval(sessionId, entry, this._isRunningStatus(entry.lastStatus));
+    if (entry.running) {
+      entry.pending = true;
+      this._rebalanceSessionPollers();
+      return;
+    }
+    if (entry.consecutiveFailures > 0) {
+      this._rebalanceSessionPollers();
+      return;
+    }
     void this._pollSessionDelta(sessionId);
+    this._rebalanceSessionPollers();
   }
 
   _maybeStopSessionPoller(sessionId) {
     if (!sessionId) return;
-    const pendingQ = this._sessionQueues.get(sessionId);
-    if (pendingQ && pendingQ.length > 0) return;
-    for (const client of this._sseClients) {
-      if (client.sessionId === sessionId) return;
+    const entry = this._sessionPollers.get(sessionId);
+    if (!entry) return;
+    if (this._shouldKeepSessionPoller(sessionId, entry)) {
+      this._rebalanceSessionPollers();
+      return;
+    }
+    if (entry.running) {
+      if (entry.timer) {
+        clearTimeout(entry.timer);
+        entry.timer = null;
+      }
+      return;
+    }
+    if (entry.timer) clearTimeout(entry.timer);
+    entry.timer = null;
+    this._sessionPollers.delete(sessionId);
+    this._rebalanceSessionPollers();
+  }
+
+  _stopSessionPoller(sessionId) {
+    if (!sessionId) return;
+    this._sessionQueues.delete(sessionId);
+    const inFlight = this._inFlightSessionPolls.get(sessionId);
+    if (inFlight) {
+      inFlight.invalidated = true;
     }
     const entry = this._sessionPollers.get(sessionId);
     if (!entry) return;
-    if (entry.timer) clearInterval(entry.timer);
+    entry.deleted = true;
+    if (entry.timer) clearTimeout(entry.timer);
     entry.timer = null;
+    entry.pending = false;
     this._sessionPollers.delete(sessionId);
+    this._rebalanceSessionPollers();
   }
 
   _listQueue(sessionId) {
@@ -3655,10 +3829,80 @@ class WebServer {
 
   _stopAllSessionPollers() {
     for (const entry of this._sessionPollers.values()) {
-      if (entry.timer) clearInterval(entry.timer);
+      if (entry.timer) clearTimeout(entry.timer);
       entry.timer = null;
     }
     this._sessionPollers.clear();
+  }
+
+  _finalizeSessionPoll(sessionId, entry) {
+    entry.running = false;
+    if (this._sessionPollers.get(sessionId) !== entry) return;
+    if (!this._shouldKeepSessionPoller(sessionId, entry)) {
+      if (entry.timer) clearTimeout(entry.timer);
+      entry.timer = null;
+      this._sessionPollers.delete(sessionId);
+      this._rebalanceSessionPollers();
+    } else if (entry.consecutiveFailures > 0) {
+      entry.pending = false;
+      this._rebalanceSessionPollers(sessionId);
+    } else if (entry.pending) {
+      entry.pending = false;
+      void this._pollSessionDelta(sessionId);
+      this._rebalanceSessionPollers();
+    } else {
+      this._rebalanceSessionPollers(sessionId);
+    }
+  }
+
+  _applySessionPollResult(sessionId, entry, res) {
+    if (res && res.ok === false) {
+      if (isSessionNotFoundError(res)) {
+        this._stopSessionPoller(sessionId);
+        return;
+      }
+      entry.consecutiveFailures += 1;
+      return;
+    }
+    entry.consecutiveFailures = 0;
+    let isRunningNow = this._isRunningStatus(entry.lastStatus);
+    if (res) {
+      isRunningNow = this._isRunningStatus(res.status);
+    }
+    if (res && (res.hasChanges || res.status !== entry.lastStatus)) {
+      const wasRunning = this._isRunningStatus(entry.lastStatus);
+      entry.lastStatus = res.status;
+      this.broadcast('session.delta', {
+        cascadeId: sessionId,
+        status: res.status,
+        totalSteps: res.totalSteps,
+        stepOffset: res.stepOffset,
+        events: res.events || []
+      }, { sessionId });
+      if (wasRunning && !isRunningNow && this.workspaceMetaStore) {
+        this.workspaceMetaStore.recordSessionCompletion?.(sessionId, { stepCount: res.totalSteps });
+        this.onReadStateChanged?.();
+        this.broadcast('state.patch', {
+          key: 'state:session.readState@1',
+          value: {
+            ...(this.workspaceMetaStore.getReadStateSnapshot?.() || {}),
+            completedSessionId: sessionId
+          }
+        });
+      }
+    }
+    if (!isRunningNow && this._sessionQueues.get(sessionId)?.length > 0) {
+      void this._dispatchNextQueuedMessage(sessionId);
+    }
+  }
+
+  _handleSessionPollError(sessionId, entry, err) {
+    if (this._sessionPollers.get(sessionId) !== entry) return;
+    if (isSessionNotFoundError(err)) {
+      this._stopSessionPoller(sessionId);
+      return;
+    }
+    entry.consecutiveFailures += 1;
   }
 
   async _pollSessionDelta(sessionId) {
@@ -3668,50 +3912,71 @@ class WebServer {
       entry.pending = true;
       return;
     }
+    if (entry.timer) {
+      clearTimeout(entry.timer);
+      entry.timer = null;
+    }
     entry.running = true;
-    let isRunningNow = this._isRunningStatus(entry.lastStatus);
+    const existingInFlight = this._inFlightSessionPolls.get(sessionId);
+    if (existingInFlight) {
+      try {
+        const res = await existingInFlight.promise;
+        if (existingInFlight.invalidated) return;
+        if (this._sessionPollers.get(sessionId) === entry) {
+          this._applySessionPollResult(sessionId, entry, res);
+        }
+      } catch (err) {
+        if (existingInFlight.invalidated) return;
+        this._handleSessionPollError(sessionId, entry, err);
+      } finally {
+        this._finalizeSessionPoll(sessionId, entry);
+      }
+      return;
+    }
+    let pollPromise;
     try {
-      const res = await this.harnessAdapter.pollDelta(sessionId);
-      if (this._sessionPollers.get(sessionId) !== entry) return;
-      if (res) {
-        isRunningNow = this._isRunningStatus(res.status);
+      pollPromise = Promise.resolve(this.harnessAdapter.pollDelta(sessionId));
+    } catch (syncErr) {
+      pollPromise = Promise.reject(syncErr);
+    }
+    const inFlightRecord = { promise: null, invalidated: false };
+    const tracked = pollPromise.finally(() => {
+      if (this._inFlightSessionPolls.get(sessionId) === inFlightRecord) {
+        this._inFlightSessionPolls.delete(sessionId);
       }
-      if (res && (res.hasChanges || res.status !== entry.lastStatus)) {
-        const wasRunning = this._isRunningStatus(entry.lastStatus);
-        entry.lastStatus = res.status;
-        this.broadcast('session.delta', {
-          cascadeId: sessionId,
-          status: res.status,
-          totalSteps: res.totalSteps,
-          stepOffset: res.stepOffset,
-          events: res.events || []
-        }, { sessionId });
-        if (wasRunning && !isRunningNow && this.workspaceMetaStore) {
-          this.workspaceMetaStore.recordSessionCompletion?.(sessionId, { stepCount: res.totalSteps });
-          this.onReadStateChanged?.();
-          this.broadcast('state.patch', {
-            key: 'state:session.readState@1',
-            value: {
-              ...(this.workspaceMetaStore.getReadStateSnapshot?.() || {}),
-              completedSessionId: sessionId
-            }
-          });
+    });
+    tracked.catch(() => {});
+    inFlightRecord.promise = tracked;
+    this._inFlightSessionPolls.set(sessionId, inFlightRecord);
+    try {
+      const res = await pollPromise;
+      if (inFlightRecord.invalidated) return;
+      if (this._sessionPollers.get(sessionId) !== entry) {
+        if (
+          !entry.deleted &&
+          !this._sessionPollers.has(sessionId) &&
+          res &&
+          res.ok !== false &&
+          res.hasChanges &&
+          Array.isArray(res.events) &&
+          res.events.length > 0
+        ) {
+          this.broadcast('session.delta', {
+            cascadeId: sessionId,
+            status: res.status,
+            totalSteps: res.totalSteps,
+            stepOffset: res.stepOffset,
+            events: res.events
+          }, { sessionId });
         }
+        return;
       }
-      if (!isRunningNow && this._sessionQueues.get(sessionId)?.length > 0) {
-        void this._dispatchNextQueuedMessage(sessionId);
-      }
-    } catch {
-      // Transient poll errors should not break future ticks.
+      this._applySessionPollResult(sessionId, entry, res);
+    } catch (err) {
+      if (inFlightRecord.invalidated) return;
+      this._handleSessionPollError(sessionId, entry, err);
     } finally {
-      entry.running = false;
-      if (this._sessionPollers.get(sessionId) === entry) {
-        this._syncSessionPollerInterval(sessionId, entry, isRunningNow);
-        if (entry.pending) {
-          entry.pending = false;
-          void this._pollSessionDelta(sessionId);
-        }
-      }
+      this._finalizeSessionPoll(sessionId, entry);
     }
   }
 

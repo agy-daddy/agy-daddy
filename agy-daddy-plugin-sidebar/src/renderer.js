@@ -557,6 +557,8 @@ async function mount(ctx) {
     autoSortByLatestReply: Boolean(ctx?.settings?.get?.()?.autoSortByLatestReply),
     includeCliSessions: Boolean(ctx?.settings?.get?.()?.includeCliSessions),
     includeCliTrustedProjects: Boolean(ctx?.settings?.get?.()?.includeCliTrustedProjects),
+    cliTrustedProjectsAllowlist: String(ctx?.settings?.get?.()?.cliTrustedProjectsAllowlist || '').trim(),
+    cliTrustedProjectsBlocklist: String(ctx?.settings?.get?.()?.cliTrustedProjectsBlocklist || '').trim(),
     fontSize: normalizeFontSize(ctx?.settings?.get?.()?.fontSize),
     worktreeBasePath: String(ctx?.settings?.get?.()?.worktreeBasePath || '').trim()
   };
@@ -1433,12 +1435,16 @@ async function mount(ctx) {
     const reqEpoch = bootstrapSettingsEpoch;
     const reqIncludeCliSessions = settings.includeCliSessions;
     const reqIncludeCliTrustedProjects = settings.includeCliTrustedProjects;
+    const reqCliTrustedProjectsAllowlist = settings.cliTrustedProjectsAllowlist;
+    const reqCliTrustedProjectsBlocklist = settings.cliTrustedProjectsBlocklist;
     const isStaleResponse = () => (
       disposed
       || reqEpoch !== bootstrapSettingsEpoch
       || reqSeq < latestAppliedBootstrapSeq
       || reqIncludeCliSessions !== settings.includeCliSessions
       || reqIncludeCliTrustedProjects !== settings.includeCliTrustedProjects
+      || reqCliTrustedProjectsAllowlist !== settings.cliTrustedProjectsAllowlist
+      || reqCliTrustedProjectsBlocklist !== settings.cliTrustedProjectsBlocklist
     );
     const task = (async () => {
       try {
@@ -1446,6 +1452,8 @@ async function mount(ctx) {
           includeArchived: showArchived,
           includeCliSessions: reqIncludeCliSessions,
           includeCliTrustedProjects: reqIncludeCliTrustedProjects,
+          cliTrustedProjectsAllowlist: reqCliTrustedProjectsAllowlist,
+          cliTrustedProjectsBlocklist: reqCliTrustedProjectsBlocklist,
           refreshWorktrees: Boolean(opts.refreshWorktrees),
           ...(opts.skipWorktrees && !opts.refreshWorktrees ? { skipWorktrees: true } : {}),
           ...(opts.orgOnly ? { orgOnly: true } : {}),
@@ -9151,6 +9159,15 @@ async function mount(ctx) {
         if (typeof nextVals.includeCliTrustedProjects === 'boolean') {
           includeCliTrustedProjectsChanged = settings.includeCliTrustedProjects !== nextVals.includeCliTrustedProjects;
           settings.includeCliTrustedProjects = nextVals.includeCliTrustedProjects;
+        }
+        for (const listKey of ['cliTrustedProjectsAllowlist', 'cliTrustedProjectsBlocklist']) {
+          if (typeof nextVals[listKey] === 'string') {
+            const nextList = nextVals[listKey].trim();
+            if (settings[listKey] !== nextList) {
+              settings[listKey] = nextList;
+              includeCliTrustedProjectsChanged = true;
+            }
+          }
         }
         if (typeof nextVals.fontSize === 'number') {
           settings.fontSize = normalizeFontSize(nextVals.fontSize);

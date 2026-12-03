@@ -886,8 +886,16 @@ async function activate(host) {
   let lastRpcIncludeArchived = false;
   let lastRpcIncludeCli = null;
   let lastSettingIncludeCli = Boolean(host?.settings?.get?.()?.includeCliSessions);
-  let lastBootstrapIncludeCliTrustedProjects = null;
-  let lastSettingIncludeCliTrustedProjects = Boolean(host?.settings?.get?.()?.includeCliTrustedProjects);
+  let lastBootstrapCliTrustedSignature = null;
+  const readCliTrustedFilterLists = (vals) => ({
+    allowlist: typeof vals?.cliTrustedProjectsAllowlist === 'string' ? vals.cliTrustedProjectsAllowlist.trim() : '',
+    blocklist: typeof vals?.cliTrustedProjectsBlocklist === 'string' ? vals.cliTrustedProjectsBlocklist.trim() : ''
+  });
+  const makeCliTrustedSignature = (include, lists) => JSON.stringify([Boolean(include), lists.allowlist, lists.blocklist]);
+  let lastSettingCliTrustedSignature = (() => {
+    const vals = host?.settings?.get?.() || {};
+    return makeCliTrustedSignature(vals.includeCliTrustedProjects, readCliTrustedFilterLists(vals));
+  })();
   let cachedPcWebUrl = null;
   let hasLoadedPcWebUrl = false;
   let cachedHostWindowWorkspace = null;
@@ -1601,6 +1609,16 @@ async function activate(host) {
     const includeCliTrustedProjects = typeof body.includeCliTrustedProjects === 'boolean'
       ? body.includeCliTrustedProjects
       : Boolean(host?.settings?.get?.()?.includeCliTrustedProjects);
+    const settingsCliFilterLists = readCliTrustedFilterLists(host?.settings?.get?.() || {});
+    const cliTrustedFilterLists = {
+      allowlist: typeof body.cliTrustedProjectsAllowlist === 'string'
+        ? body.cliTrustedProjectsAllowlist.trim()
+        : settingsCliFilterLists.allowlist,
+      blocklist: typeof body.cliTrustedProjectsBlocklist === 'string'
+        ? body.cliTrustedProjectsBlocklist.trim()
+        : settingsCliFilterLists.blocklist
+    };
+    const cliTrustedSignature = makeCliTrustedSignature(includeCliTrustedProjects, cliTrustedFilterLists);
     const refreshWorktrees = Boolean(body.refreshWorktrees);
     const orgOnlyRequested = Boolean(body.orgOnly);
     const skipWorktrees = (Boolean(body.skipWorktrees) || (orgOnlyRequested && externalOrgDirty)) && !refreshWorktrees;
@@ -1610,7 +1628,7 @@ async function activate(host) {
       && hasLoadedRpcSessions
       && (!includeArchived || lastRpcIncludeArchived)
       && (lastRpcIncludeCli === includeCliSessions)
-      && (lastBootstrapIncludeCliTrustedProjects === includeCliTrustedProjects);
+      && (lastBootstrapCliTrustedSignature === cliTrustedSignature);
 
     if (orgOnly) {
       syncLatestSessionsWithOrg(sessionOrgCore.loadPersistedOrg());
@@ -1624,7 +1642,7 @@ async function activate(host) {
     }
     const persisted = sessionOrgCore.loadPersistedOrg();
     const cliTrustedRoots = includeCliTrustedProjects
-      ? readCliTrustedProjects({ workspaceOrg })
+      ? readCliTrustedProjects({ workspaceOrg, ...cliTrustedFilterLists })
       : [];
     if (!orgOnly && !skipWorktrees) {
       const seedRoots = [];
@@ -1687,7 +1705,7 @@ async function activate(host) {
     }
 
     const allowedRoots = collectAllowedRoots(persisted, rpcRes.sessions);
-    lastBootstrapIncludeCliTrustedProjects = includeCliTrustedProjects;
+    lastBootstrapCliTrustedSignature = cliTrustedSignature;
     let enriched = sessionOrgCore.enrichSessionsAndOrg({
       rpcSessions: rpcRes.sessions,
       allowedRoots,
@@ -2834,10 +2852,13 @@ async function activate(host) {
           });
         } catch {}
       }
-      const nextIncludeCliTrustedProjects = Boolean(effectiveSettings.includeCliTrustedProjects);
-      if (nextIncludeCliTrustedProjects !== lastSettingIncludeCliTrustedProjects) {
-        lastSettingIncludeCliTrustedProjects = nextIncludeCliTrustedProjects;
-        lastBootstrapIncludeCliTrustedProjects = null;
+      const nextCliTrustedSignature = makeCliTrustedSignature(
+        effectiveSettings.includeCliTrustedProjects,
+        readCliTrustedFilterLists(effectiveSettings)
+      );
+      if (nextCliTrustedSignature !== lastSettingCliTrustedSignature) {
+        lastSettingCliTrustedSignature = nextCliTrustedSignature;
+        lastBootstrapCliTrustedSignature = null;
         try {
           host?.events?.emit?.('sidebar:org-updated@1', {
             revision: Date.now(),

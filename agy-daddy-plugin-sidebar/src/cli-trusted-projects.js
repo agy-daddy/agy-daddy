@@ -57,6 +57,99 @@ function parseTrustedWorkspacesFromSettings(rawContent) {
   return out;
 }
 
+function parsePathFilterList(raw) {
+  const items = Array.isArray(raw) ? raw : String(raw ?? '').split(/[;\r\n]+/);
+  const out = [];
+  const seen = new Set();
+  for (const item of items) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || trimmed.includes('\0') || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function globKeyToRegExp(key) {
+  const body = key.length > 1 && key.endsWith('/') ? key.slice(0, -1) : (key === '/' ? '' : key);
+  let src = '';
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i];
+    if (ch === '*') {
+      if (body[i + 1] === '*') {
+        src += '.*';
+        i += 1;
+      } else {
+        src += '[^/]*';
+      }
+    } else if (ch === '?') {
+      src += '[^/]';
+    } else {
+      src += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  return new RegExp(`^${src}(?:/.*)?$`);
+}
+
+function compilePathFilterRules(raw, {
+  workspaceOrg,
+  homeDir = '',
+  caseInsensitive = IS_CASE_INSENSITIVE_FS
+} = {}) {
+  const normalizeFn = typeof workspaceOrg?.normalizeLocalPath === 'function'
+    ? workspaceOrg.normalizeLocalPath
+    : (p) => path.resolve(String(p || '').trim());
+  const canonicalizeFn = typeof workspaceOrg?.canonicalizePath === 'function'
+    ? workspaceOrg.canonicalizePath
+    : (p) => p;
+  const resolvedHome = (typeof homeDir === 'string' && homeDir.trim()) ? homeDir.trim() : os.homedir();
+  const rules = [];
+  const seenKeys = new Set();
+  const addKey = (key) => {
+    if (!key || seenKeys.has(key)) return;
+    seenKeys.add(key);
+    rules.push(globKeyToRegExp(key));
+  };
+  const resolveRealPath = (literal) => {
+    try {
+      const norm = normalizeFn(literal);
+      return norm ? (canonicalizeFn(norm) || norm) : '';
+    } catch {
+      return '';
+    }
+  };
+  for (const entry of parsePathFilterList(raw)) {
+    let expanded = entry;
+    if (expanded === '~' || /^~[\\/]/.test(expanded)) {
+      expanded = resolvedHome + expanded.slice(1);
+    }
+    const slashed = expanded.replace(/\\/g, '/');
+    const isAbsoluteLike = slashed.startsWith('/') || WINDOWS_DRIVE_PREFIX_RE.test(slashed);
+    if (!isAbsoluteLike && !slashed.startsWith('*')) continue;
+    addKey(makeTrustedPathDedupKey(slashed, { caseInsensitive }));
+    if (!isAbsoluteLike) continue;
+    const segments = slashed.split('/');
+    const wildcardIdx = segments.findIndex((seg) => /[*?]/.test(seg));
+    const literalPrefix = wildcardIdx < 0 ? slashed : segments.slice(0, wildcardIdx).join('/');
+    if (!literalPrefix) continue;
+    const realPrefix = resolveRealPath(literalPrefix);
+    if (!realPrefix) continue;
+    const suffix = wildcardIdx < 0 ? '' : `/${segments.slice(wildcardIdx).join('/')}`;
+    addKey(makeTrustedPathDedupKey(realPrefix.replace(/\\/g, '/').replace(/\/+$/, '') + suffix, { caseInsensitive }));
+  }
+  return rules;
+}
+
+function matchesPathFilterRules(rules, candidatePaths, { caseInsensitive = IS_CASE_INSENSITIVE_FS } = {}) {
+  if (!Array.isArray(rules) || rules.length === 0) return false;
+  for (const candidate of candidatePaths) {
+    const key = makeTrustedPathDedupKey(candidate, { caseInsensitive });
+    if (key && rules.some((re) => re.test(key))) return true;
+  }
+  return false;
+}
+
 function isAccessibleDirectory(targetPath, fsImpl = fs) {
   if (!targetPath) return false;
   try {
@@ -96,7 +189,9 @@ function readCliTrustedProjects({
   homeDir = '',
   env = process.env,
   fsImpl = fs,
-  caseInsensitive = IS_CASE_INSENSITIVE_FS
+  caseInsensitive = IS_CASE_INSENSITIVE_FS,
+  allowlist = '',
+  blocklist = ''
 } = {}) {
   const targetSettingsPath = resolveCliSettingsPath({ settingsPath, homeDir, env });
   let rawContent;
@@ -122,6 +217,9 @@ function readCliTrustedProjects({
     ? workspaceOrg.isTempBridgeWorkspace
     : () => false;
 
+  const ruleOpts = { workspaceOrg, homeDir, caseInsensitive };
+  const allowRules = compilePathFilterRules(allowlist, ruleOpts);
+  const blockRules = compilePathFilterRules(blocklist, ruleOpts);
   const out = [];
   const seenKeys = new Set();
 
@@ -129,9 +227,12 @@ function readCliTrustedProjects({
     const norm = normalizeFn(raw);
     if (!norm) continue;
     if (isForbiddenFn(norm) || isTempBridgeFn(norm)) continue;
+    if (matchesPathFilterRules(blockRules, [norm], { caseInsensitive })) continue;
     if (!isAccessibleDirectory(norm, fsImpl)) continue;
     const canon = canonicalizeFn(norm) || norm;
     if (!canon || isForbiddenFn(canon) || isTempBridgeFn(canon)) continue;
+    if (matchesPathFilterRules(blockRules, [canon], { caseInsensitive })) continue;
+    if (allowRules.length > 0 && !matchesPathFilterRules(allowRules, [norm, canon], { caseInsensitive })) continue;
     const key = makeTrustedPathDedupKey(canon, { caseInsensitive });
     if (!key || seenKeys.has(key)) continue;
     seenKeys.add(key);
@@ -145,6 +246,9 @@ module.exports = {
   resolveCliSettingsPath,
   makeTrustedPathDedupKey,
   parseTrustedWorkspacesFromSettings,
+  parsePathFilterList,
+  compilePathFilterRules,
+  matchesPathFilterRules,
   isAccessibleDirectory,
   readCliTrustedProjects
 };

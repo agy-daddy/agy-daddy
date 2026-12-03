@@ -154,6 +154,56 @@
       }
     },
     {
+      "key": "cliTrustedProjectsAllowlist",
+      "type": "string",
+      "default": "",
+      "visibleWhen": {
+        "key": "includeCliTrustedProjects",
+        "equals": true
+      },
+      "group": {
+        "zh-CN": "排序与展示",
+        "en": "Sorting & Display"
+      },
+      "label": {
+        "zh-CN": "CLI 项目白名单路径",
+        "en": "CLI project allowlist paths"
+      },
+      "placeholder": {
+        "zh-CN": "留空表示不限制；多个路径用英文分号 ; 分隔，如 ~/Projects; /work/**/repo-*",
+        "en": "Leave blank for no restriction; separate paths with ;, e.g. ~/Projects; /work/**/repo-*"
+      },
+      "description": {
+        "zh-CN": "填写后，仅纳入位于这些路径（含其子目录）下的 CLI 信任项目。支持绝对路径、~ 开头的用户目录，以及 * / ** / ? 通配符；相对路径会被忽略。",
+        "en": "When set, only CLI trusted projects located at or under these paths are included. Supports absolute paths, ~ for the home directory, and * / ** / ? wildcards; relative paths are ignored."
+      }
+    },
+    {
+      "key": "cliTrustedProjectsBlocklist",
+      "type": "string",
+      "default": "",
+      "visibleWhen": {
+        "key": "includeCliTrustedProjects",
+        "equals": true
+      },
+      "group": {
+        "zh-CN": "排序与展示",
+        "en": "Sorting & Display"
+      },
+      "label": {
+        "zh-CN": "CLI 项目黑名单路径",
+        "en": "CLI project blocklist paths"
+      },
+      "placeholder": {
+        "zh-CN": "多个路径用英文分号 ; 分隔，如 ~/Downloads; **/node_modules",
+        "en": "Separate paths with ;, e.g. ~/Downloads; **/node_modules"
+      },
+      "description": {
+        "zh-CN": "位于这些路径（含其子目录）下的 CLI 信任项目不会纳入侧边栏；与白名单同时命中时以黑名单为准。规则格式同白名单，修改后自动刷新，不修改 CLI 配置也不删除本地文件。",
+        "en": "CLI trusted projects located at or under these paths are excluded from the sidebar; the blocklist wins when a path also matches the allowlist. Same format as the allowlist; changes refresh automatically without modifying CLI config or local files."
+      }
+    },
+    {
       "key": "fontSize",
       "type": "number",
       "control": "slider",

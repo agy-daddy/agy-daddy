@@ -70,6 +70,14 @@ function getMarketplaceCatalogCachePath(options = {}) {
   return path.join(getStateDir(options), 'marketplace-catalog-cache.json');
 }
 
+function getNotificationsConfigPath(options = {}) {
+  return path.join(getStateDir(options), 'notifications.json');
+}
+
+function getNotificationsSecretsPath(options = {}) {
+  return path.join(getStateDir(options), 'notifications-secrets.json');
+}
+
 function redactUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return '';
   try {
@@ -113,6 +121,8 @@ module.exports = {
   getMarketplaceSourcesPath,
   getMarketplaceSecretsPath,
   getMarketplaceCatalogCachePath,
+  getNotificationsConfigPath,
+  getNotificationsSecretsPath,
   redactUrl,
   isLoopbackOrLocalUrl
 };

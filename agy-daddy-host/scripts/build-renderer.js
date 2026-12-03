@@ -26,6 +26,9 @@ function buildHostRenderer() {
   const pluginPermissionsSrc = fs.existsSync(path.join(srcDir, 'plugin-permissions-ui.js'))
     ? fs.readFileSync(path.join(srcDir, 'plugin-permissions-ui.js'), 'utf8').trim()
     : '';
+  const notificationsUiSrc = fs.existsSync(path.join(srcDir, 'notifications-ui.js'))
+    ? fs.readFileSync(path.join(srcDir, 'notifications-ui.js'), 'utf8').trim()
+    : '';
   const runtime = fs.readFileSync(path.join(srcDir, 'host-runtime.js'), 'utf8').trim();
 
   const header = [
@@ -36,7 +39,7 @@ function buildHostRenderer() {
     `const __AGY_LIGHTDOM_CSS__ = ${JSON.stringify(lightDomCss)};`,
     ''
   ].join('\n');
-  const bundle = [header, themeSrc, marketplaceSourcesSrc, pluginPermissionsSrc, runtime].filter(Boolean).join('\n\n') + '\n';
+  const bundle = [header, themeSrc, marketplaceSourcesSrc, pluginPermissionsSrc, notificationsUiSrc, runtime].filter(Boolean).join('\n\n') + '\n';
 
   // 构建前严格语法编译验证
   new vm.Script(bundle, { filename: 'host-renderer.js' });

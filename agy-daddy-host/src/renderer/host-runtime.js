@@ -91,7 +91,8 @@
 
   const SETTINGS_SEGMENTS = [
     { id: 'plugins', label: '通用' },
-    { id: 'appearance', label: '外观' }
+    { id: 'appearance', label: '外观' },
+    { id: 'notifications', label: '通知' }
   ];
 
   const SETTINGS_TAB_META = {
@@ -102,6 +103,10 @@
     appearance: {
       subtitle: '配置入口显示、原生设置集成、顶栏胶囊上限与排列顺序。',
       searchPlaceholder: '筛选顶栏胶囊...'
+    },
+    notifications: {
+      subtitle: '配置任务状态通知事件、内置通道（Bark / Gotify / Webhook）与插件通知通道。',
+      searchPlaceholder: '筛选通知通道...'
     }
   };
 
@@ -139,6 +144,14 @@
     if (root && root.__AGYMarketplaceSourcesUI) return root.__AGYMarketplaceSourcesUI;
     if (typeof require === 'function') {
       try { return require('./marketplace-sources-ui'); } catch {}
+    }
+    return null;
+  }
+
+  function getNotificationsUi() {
+    if (root && root.__AGYNotificationsUI) return root.__AGYNotificationsUI;
+    if (typeof require === 'function') {
+      try { return require('./notifications-ui'); } catch {}
     }
     return null;
   }
@@ -243,6 +256,7 @@
     const raw = String(tab).toLowerCase();
     if (raw === 'plugins' || raw === 'manage' || raw === 'general' || raw === 'diagnostics' || raw === 'health' || raw === 'marketplace') return 'plugins';
     if (raw === 'appearance' || raw === 'theme') return 'appearance';
+    if (raw === 'notifications' || raw === 'notify') return 'notifications';
     return 'plugins';
   }
 
@@ -678,6 +692,13 @@
       managePendingCrossSource: null,
       hostUpdateOpen: false,
       diagnosticsExpanded: false,
+      notificationsState: null,
+      notificationsLoading: false,
+      notificationsLoaded: false,
+      notificationsBusyChannelId: null,
+      notificationsTestingChannelId: null,
+      notificationsDrafts: new Map(),
+      notificationsTestResults: new Map(),
       settingsSearchQuery: '',
       installDrawerOpen: false,
       settingsMode: 'closed', // 'closed' | 'native' | 'modal'
@@ -6231,6 +6252,8 @@
       renderSettingsView();
       if (state.activeSettingsTab === 'plugins' && hasBridgeAvailable() && !state.manageLoading) {
         void fetchManagePlugins();
+      } else if (state.activeSettingsTab === 'notifications' && hasBridgeAvailable() && !state.notificationsLoading) {
+        void fetchNotificationsState();
       }
       return true;
     }
@@ -9191,6 +9214,8 @@
           renderSettingsBody();
           if (seg.id === 'plugins' && hasBridgeAvailable()) {
             void fetchManagePlugins();
+          } else if (seg.id === 'notifications' && hasBridgeAvailable()) {
+            void fetchNotificationsState();
           }
         });
         segWrap.appendChild(btn);
@@ -16238,6 +16263,145 @@
       }
     }
 
+    async function fetchNotificationsState() {
+      if (!hasBridgeAvailable()) return null;
+      state.notificationsLoading = true;
+      if (state.settingsMode !== 'closed' && state.activeSettingsTab === 'notifications') {
+        renderSettingsBody();
+      }
+      try {
+        const res = await hostBridgePost('/host/notifications/state', {});
+        if (res && res.ok && res.state) {
+          state.notificationsState = res.state;
+          state.notificationsLoaded = true;
+          state.notificationsDrafts.clear();
+        }
+        return res;
+      } catch (err) {
+        state.manageToast = {
+          tone: 'error',
+          spinning: false,
+          text: `读取通知配置失败：${err?.message || String(err)}`
+        };
+        return null;
+      } finally {
+        state.notificationsLoading = false;
+        if (state.settingsMode !== 'closed' && state.activeSettingsTab === 'notifications') {
+          renderSettingsBody();
+        }
+      }
+    }
+
+    async function saveNotificationsConfig(payload) {
+      if (!hasBridgeAvailable()) return null;
+      const cid = payload?.channelId || null;
+      if (cid) state.notificationsBusyChannelId = cid;
+      renderSettingsBody();
+      try {
+        const res = await hostBridgePost('/host/notifications/config', payload || {});
+        if (res && res.ok && res.state) {
+          state.notificationsState = res.state;
+          state.notificationsLoaded = true;
+          if (cid) state.notificationsDrafts.delete(cid);
+          state.manageToast = { tone: 'info', spinning: false, text: '通知配置已保存' };
+        } else {
+          throw new Error(res?.error || 'SAVE_FAILED');
+        }
+        return res;
+      } catch (err) {
+        state.manageToast = {
+          tone: 'error',
+          spinning: false,
+          text: `保存通知配置失败：${err?.message || String(err)}`
+        };
+        return null;
+      } finally {
+        if (cid) state.notificationsBusyChannelId = null;
+        if (state.settingsMode !== 'closed' && state.activeSettingsTab === 'notifications') {
+          renderSettingsBody();
+        }
+      }
+    }
+
+    async function testNotificationChannel(channelId, draft) {
+      if (!hasBridgeAvailable()) return null;
+      state.notificationsTestingChannelId = channelId;
+      state.notificationsTestResults.delete(channelId);
+      renderSettingsBody();
+      try {
+        if (draft) {
+          const saveRes = await hostBridgePost('/host/notifications/config', {
+            channelId,
+            enabled: draft.enabled,
+            subscribedEvents: draft.subscribedEvents,
+            config: draft.config,
+            clearSecrets: draft.clearSecrets ? Array.from(draft.clearSecrets) : []
+          });
+          if (saveRes && saveRes.ok && saveRes.state) {
+            state.notificationsState = saveRes.state;
+            state.notificationsDrafts.delete(channelId);
+          }
+        }
+        const res = await hostBridgePost('/host/notifications/test', { channelId });
+        const ok = Boolean(res && res.ok);
+        const msg = ok
+          ? `测试通知发送成功 (${res.statusCode || 200}, ${res.durationMs || 0}ms)`
+          : `测试发送失败：${res?.error || '未知错误'}`;
+        state.notificationsTestResults.set(channelId, { ok, message: msg, at: Date.now() });
+        state.manageToast = { tone: ok ? 'info' : 'error', spinning: false, text: msg };
+        await fetchNotificationsState();
+        return res;
+      } catch (err) {
+        const msg = `测试发送失败：${err?.message || String(err)}`;
+        state.notificationsTestResults.set(channelId, { ok: false, message: msg, at: Date.now() });
+        state.manageToast = { tone: 'error', spinning: false, text: msg };
+        return null;
+      } finally {
+        state.notificationsTestingChannelId = null;
+        if (state.settingsMode !== 'closed' && state.activeSettingsTab === 'notifications') {
+          renderSettingsBody();
+        }
+      }
+    }
+
+    function renderNotificationsTab(body) {
+      const ui = getNotificationsUi();
+      if (!ui || typeof ui.renderNotificationsTab !== 'function') {
+        const card = doc.createElement('div');
+        card.className = 'settings-card-box';
+        card.textContent = '通知界面模块未加载。';
+        body.appendChild(card);
+        return;
+      }
+      ui.renderNotificationsTab({
+        doc,
+        body,
+        notificationState: state.notificationsState,
+        loading: state.notificationsLoading,
+        hasBridge: hasBridgeAvailable(),
+        busyChannelId: state.notificationsBusyChannelId,
+        testingChannelId: state.notificationsTestingChannelId,
+        testResults: state.notificationsTestResults,
+        drafts: state.notificationsDrafts,
+        searchQuery: state.settingsSearchQuery,
+        handlers: {
+          onRefresh: () => { void fetchNotificationsState(); },
+          onRender: () => { renderSettingsBody(); },
+          onSaveGlobal: (patch) => { void saveNotificationsConfig(patch); },
+          onSaveChannel: (channelId, draft) => {
+            void saveNotificationsConfig({
+              channelId,
+              enabled: draft?.enabled,
+              subscribedEvents: draft?.subscribedEvents,
+              config: draft?.config,
+              clearSecrets: draft?.clearSecrets ? Array.from(draft.clearSecrets) : []
+            });
+          },
+          onTestChannel: (channelId, draft) => { void testNotificationChannel(channelId, draft); }
+        }
+      });
+    }
+
     function renderAppearanceTab(body) {
       const queryLower = state.settingsSearchQuery.trim().toLowerCase();
 
@@ -17566,6 +17730,8 @@
       const viewOpts = { toastLayer, mountStickyBreadcrumb, breadcrumbContainer: stickyCrumbSlot };
       if (state.activeSettingsTab === 'appearance') {
         renderAppearanceTab(body);
+      } else if (state.activeSettingsTab === 'notifications') {
+        renderNotificationsTab(body);
       } else if (state.selectedPluginId) {
         renderPluginDetailView(body, state.selectedPluginId, viewOpts);
       } else if (state.marketplaceSourcesOpen) {
@@ -17626,6 +17792,8 @@
       renderSettingsView();
       if (state.activeSettingsTab === 'plugins' && hasBridgeAvailable() && !state.manageLoading) {
         void fetchManagePlugins();
+      } else if (state.activeSettingsTab === 'notifications' && hasBridgeAvailable() && !state.notificationsLoading) {
+        void fetchNotificationsState();
       }
       return true;
     }

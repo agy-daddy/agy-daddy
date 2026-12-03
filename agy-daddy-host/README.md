@@ -110,6 +110,7 @@ npm test
 
 - [右侧边栏入口扩展能力开发指南（`ctx.rightSidebar`）](./docs/RIGHT_SIDEBAR_API.md)
 - [原生设置页面注入能力开发指南（`ctx.settingsPage`）](./docs/SETTINGS_PAGE_API.md)
+- [任务通知底座与通道插件开发指南（`host.notifications`）](./docs/NOTIFICATIONS_API.md)
 - [SDK TypeScript API 声明（`sdk/index.d.ts`）](./sdk/index.d.ts)
 - [Agy-Daddy 总仓 README](../README.md)
 - [Agy-Daddy 中文主档](../agy-daddy-.github/README_zh.md)

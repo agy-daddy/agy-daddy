@@ -56,6 +56,7 @@ if (require.main === module) {
   const hookHandlers = new Map();
   const trayHandlers = new Map();
   const overlayInteractionHandlers = new Map();
+  const notificationChannelHandlers = new Map();
   const eventHandlers = new Map();
   const stateHandlers = new Map();
   const settingsListeners = new Set();
@@ -203,6 +204,33 @@ if (require.main === module) {
         for (const fn of Array.from(set)) {
           try { fn(msg.event); } catch {}
         }
+      }
+      return;
+    }
+
+    if (msg.type === 'notification-send') {
+      const entry = notificationChannelHandlers.get(msg.channelId);
+      try {
+        if (!entry) throw new Error(`Notification channel not found in worker: ${msg.channelId}`);
+        const fn = msg.isTest && typeof entry.test === 'function' ? entry.test : entry.send;
+        const result = await fn(msg.event, {
+          channelId: `${pluginId}:${msg.channelId}`,
+          localId: msg.channelId,
+          pluginId,
+          config: msg.config || {},
+          isTest: Boolean(msg.isTest)
+        });
+        sendParent({
+          type: 'notification-send-reply',
+          reqId: msg.reqId,
+          result: result === undefined ? { ok: true } : result
+        });
+      } catch (err) {
+        sendParent({
+          type: 'notification-send-reply',
+          reqId: msg.reqId,
+          error: err?.message || String(err)
+        });
       }
       return;
     }
@@ -436,6 +464,47 @@ if (require.main === module) {
           disposeAll: async () => {
             overlayInteractionHandlers.clear();
             return callParent('overlay:disposeAll', {});
+          }
+        },
+        notifications: {
+          async registerChannel(def) {
+            if (!def || typeof def !== 'object' || typeof def.id !== 'string' || !def.id.trim()) {
+              throw new Error('Notification channel id must be a non-empty string');
+            }
+            if (typeof def.send !== 'function') {
+              throw new Error(`Notification channel ${def.id} must provide a send function`);
+            }
+            const localId = def.id.trim();
+            notificationChannelHandlers.set(localId, {
+              send: def.send,
+              test: typeof def.test === 'function' ? def.test : null
+            });
+            try {
+              const res = await callParent('notifications:registerChannel', {
+                def: {
+                  id: localId,
+                  displayName: def.displayName,
+                  description: def.description,
+                  configSchema: def.configSchema,
+                  hasTest: typeof def.test === 'function'
+                }
+              });
+              return {
+                id: res?.id || localId,
+                fullId: res?.fullId || `${pluginId}:${localId}`,
+                dispose: () => hostProxy.notifications.unregisterChannel(localId)
+              };
+            } catch (err) {
+              notificationChannelHandlers.delete(localId);
+              throw err;
+            }
+          },
+          unregisterChannel(localId) {
+            notificationChannelHandlers.delete(localId);
+            return callParent('notifications:unregisterChannel', { localId });
+          },
+          listChannels() {
+            return callParent('notifications:listChannels', {});
           }
         }
       };

@@ -258,6 +258,14 @@ const CAPABILITY_POLICY_TABLE = Object.freeze({
     enforcement: 'host-api-enforced',
     enforcementNote: '宿主 IPC 覆盖层窗口门禁强制校验'
   }),
+  'notifications:channel': Object.freeze({
+    id: 'notifications:channel',
+    category: 'notifications',
+    access: 'write',
+    trust: Object.freeze({ T0: 'auto', T1: 'warn-auto', T2: 'confirm' }),
+    enforcement: 'host-api-enforced',
+    enforcementNote: '宿主通知底座通道注册门禁强制校验，需持有 notifications:channel 权限方可注册通知通道'
+  }),
   'env:*': Object.freeze({
     id: 'env:*',
     category: 'env',
@@ -427,6 +435,21 @@ const WORKER_IPC_CAPABILITY_TABLE = Object.freeze({
   unregisterHook: Object.freeze({
     access: 'control',
     requiredPermission: 'host:launch-args',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'notifications:registerChannel': Object.freeze({
+    access: 'write',
+    requiredPermission: 'notifications:channel',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'notifications:unregisterChannel': Object.freeze({
+    access: 'write',
+    requiredPermission: 'notifications:channel',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'notifications:listChannels': Object.freeze({
+    access: 'read',
+    requiredPermission: null,
     allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
   })
 });

@@ -1,0 +1,528 @@
+(function (root) {
+  'use strict';
+
+  function createSpinner(doc) {
+    const sp = doc.createElement('span');
+    sp.className = 'ag-spinner';
+    return sp;
+  }
+
+  function isPlainObj(v) {
+    return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+  }
+
+  function renderNotificationsTab(ctx) {
+    const {
+      doc,
+      body,
+      notificationState,
+      loading,
+      hasBridge,
+      busyChannelId,
+      testingChannelId,
+      testResults,
+      drafts,
+      searchQuery,
+      handlers
+    } = ctx;
+
+    const wrap = doc.createElement('div');
+    wrap.id = 'agy-notifications-panel';
+    wrap.className = 'ag-sv-stack';
+
+    const stateData = isPlainObj(notificationState) ? notificationState : {
+      enabled: true,
+      subscribedEvents: ['turn_completed', 'waiting_approval', 'waiting_user_reply', 'error'],
+      eventTypes: [
+        { id: 'turn_completed', label: '回合结束' },
+        { id: 'waiting_approval', label: '等待审批' },
+        { id: 'waiting_user_reply', label: '等待用户回复' },
+        { id: 'error', label: '执行出错' }
+      ],
+      channels: [],
+      recentLogs: []
+    };
+
+    const eventTypes = Array.isArray(stateData.eventTypes) ? stateData.eventTypes : [];
+    const globalEvents = Array.isArray(stateData.subscribedEvents) ? stateData.subscribedEvents : [];
+
+    // 1. 全局总开关与默认订阅事件
+    const globalCard = doc.createElement('div');
+    globalCard.id = 'agy-notify-global-card';
+    globalCard.className = 'settings-card-box';
+
+    const globalHeader = doc.createElement('div');
+    globalHeader.className = 'settings-pref-row';
+
+    const globalInfo = doc.createElement('div');
+    globalInfo.className = 'ag-sv-row-info';
+    const globalTitle = doc.createElement('span');
+    globalTitle.className = 'ag-sv-row-title';
+    globalTitle.textContent = '任务状态通知';
+    const globalDesc = doc.createElement('span');
+    globalDesc.className = 'ag-sv-row-desc';
+    globalDesc.textContent = '在会话回合结束、等待审批或等待用户回复时推送提醒（默认仅含会话标识与标题，不发送对话正文）。';
+    globalInfo.appendChild(globalTitle);
+    globalInfo.appendChild(globalDesc);
+    globalHeader.appendChild(globalInfo);
+
+    const headerActions = doc.createElement('div');
+    headerActions.className = 'ag-channels-row';
+
+    if (loading) {
+      const loadChip = doc.createElement('span');
+      loadChip.className = 'ag-chip';
+      loadChip.setAttribute('data-tone', 'muted');
+      loadChip.appendChild(createSpinner(doc));
+      const loadTxt = doc.createElement('span');
+      loadTxt.textContent = '加载配置中...';
+      loadChip.appendChild(loadTxt);
+      headerActions.appendChild(loadChip);
+    }
+
+    const globalToggleLbl = doc.createElement('label');
+    globalToggleLbl.className = 'ag-toggle-label';
+    const globalToggle = doc.createElement('input');
+    globalToggle.type = 'checkbox';
+    globalToggle.id = 'agy-notify-global-toggle';
+    globalToggle.checked = stateData.enabled !== false;
+    globalToggle.disabled = !hasBridge || loading;
+    globalToggle.addEventListener('change', () => {
+      handlers.onSaveGlobal({ enabled: Boolean(globalToggle.checked) });
+    });
+    const globalToggleTxt = doc.createElement('span');
+    globalToggleTxt.textContent = stateData.enabled !== false ? '已启用' : '已暂停';
+    globalToggleLbl.appendChild(globalToggle);
+    globalToggleLbl.appendChild(globalToggleTxt);
+    headerActions.appendChild(globalToggleLbl);
+
+    if (hasBridge) {
+      const refreshBtn = doc.createElement('button');
+      refreshBtn.type = 'button';
+      refreshBtn.id = 'agy-notify-refresh-btn';
+      refreshBtn.className = 'ag-btn';
+      refreshBtn.textContent = '刷新';
+      refreshBtn.disabled = loading;
+      refreshBtn.addEventListener('click', () => handlers.onRefresh());
+      headerActions.appendChild(refreshBtn);
+    }
+
+    globalHeader.appendChild(headerActions);
+    globalCard.appendChild(globalHeader);
+
+    // 订阅事件选择
+    const evRow = doc.createElement('div');
+    evRow.className = 'settings-pref-row';
+    const evInfo = doc.createElement('div');
+    evInfo.className = 'ag-sv-row-info';
+    const evTitle = doc.createElement('span');
+    evTitle.className = 'ag-sv-row-title';
+    evTitle.textContent = '默认订阅事件';
+    const evDesc = doc.createElement('span');
+    evDesc.className = 'ag-sv-row-desc';
+    evDesc.textContent = '未单独配置事件的通道将使用以下全局订阅规则。';
+    evInfo.appendChild(evTitle);
+    evInfo.appendChild(evDesc);
+    evRow.appendChild(evInfo);
+
+    const evChecks = doc.createElement('div');
+    evChecks.className = 'ag-channels-row';
+    for (const ev of eventTypes) {
+      const lbl = doc.createElement('label');
+      lbl.className = 'ag-toggle-label';
+      const cb = doc.createElement('input');
+      cb.type = 'checkbox';
+      cb.id = `agy-notify-event-${ev.id}`;
+      cb.checked = globalEvents.includes(ev.id);
+      cb.disabled = !hasBridge;
+      cb.addEventListener('change', () => {
+        const nextSet = new Set(globalEvents);
+        if (cb.checked) nextSet.add(ev.id);
+        else nextSet.delete(ev.id);
+        handlers.onSaveGlobal({ subscribedEvents: Array.from(nextSet) });
+      });
+      const span = doc.createElement('span');
+      span.textContent = ev.label;
+      lbl.appendChild(cb);
+      lbl.appendChild(span);
+      evChecks.appendChild(lbl);
+    }
+    evRow.appendChild(evChecks);
+    globalCard.appendChild(evRow);
+    wrap.appendChild(globalCard);
+
+    if (!hasBridge) {
+      const offlineCard = doc.createElement('div');
+      offlineCard.className = 'settings-card-box';
+      offlineCard.textContent = '守护进程 Bridge 未连接，请先启动 Agy-Daddy Live 服务后再管理通知通道。';
+      wrap.appendChild(offlineCard);
+      body.appendChild(wrap);
+      return;
+    }
+
+    // 2. 通道卡片列表
+    const channels = Array.isArray(stateData.channels) ? stateData.channels : [];
+    const q = String(searchQuery || '').trim().toLowerCase();
+    const filteredChannels = q
+      ? channels.filter((ch) => {
+          const hay = `${ch.id} ${ch.displayName || ''} ${ch.description || ''}`.toLowerCase();
+          return hay.includes(q);
+        })
+      : channels;
+
+    if (filteredChannels.length === 0) {
+      const emptyCard = doc.createElement('div');
+      emptyCard.className = 'settings-card-box';
+      emptyCard.textContent = channels.length === 0
+        ? '暂无可用通知通道。'
+        : '没有匹配筛选条件的通知通道。';
+      wrap.appendChild(emptyCard);
+    }
+
+    for (const ch of filteredChannels) {
+      const draft = drafts?.get(ch.id) || {
+        enabled: ch.enabled === true,
+        subscribedEvents: Array.isArray(ch.subscribedEvents) ? [...ch.subscribedEvents] : null,
+        config: { ...(ch.config || {}) },
+        clearSecrets: new Set()
+      };
+      if (!drafts?.has(ch.id) && drafts) {
+        drafts.set(ch.id, draft);
+      }
+
+      const card = doc.createElement('div');
+      card.id = `agy-notify-card-${ch.id}`;
+      card.className = 'settings-card-box';
+      card.setAttribute('data-channel-id', ch.id);
+
+      const topRow = doc.createElement('div');
+      topRow.className = 'settings-pref-row';
+
+      const info = doc.createElement('div');
+      info.className = 'ag-sv-row-info';
+      const titleLine = doc.createElement('div');
+      titleLine.className = 'ag-channels-row';
+      const titleSpan = doc.createElement('span');
+      titleSpan.className = 'ag-sv-row-title';
+      titleSpan.textContent = ch.displayName || ch.id;
+      titleLine.appendChild(titleSpan);
+
+      const kindChip = doc.createElement('span');
+      kindChip.className = 'ag-chip';
+      kindChip.setAttribute('data-tone', ch.builtIn ? 'accent' : 'muted');
+      kindChip.textContent = ch.builtIn ? '内置通道' : `插件 · ${ch.pluginId}`;
+      titleLine.appendChild(kindChip);
+
+      if (ch.lastStatus) {
+        const stChip = doc.createElement('span');
+        stChip.className = 'ag-chip';
+        stChip.setAttribute('data-tone', ch.lastStatus.ok ? 'accent' : 'danger');
+        stChip.textContent = ch.lastStatus.ok
+          ? `最近成功 (${ch.lastStatus.statusCode || 200})`
+          : `最近失败: ${ch.lastStatus.error || '未知错误'}`;
+        titleLine.appendChild(stChip);
+      }
+
+      info.appendChild(titleLine);
+      if (ch.description) {
+        const desc = doc.createElement('span');
+        desc.className = 'ag-sv-row-desc';
+        desc.textContent = ch.description;
+        info.appendChild(desc);
+      }
+      topRow.appendChild(info);
+
+      const enableLbl = doc.createElement('label');
+      enableLbl.className = 'ag-toggle-label';
+      const enableCb = doc.createElement('input');
+      enableCb.type = 'checkbox';
+      enableCb.id = `agy-notify-enable-${ch.id}`;
+      enableCb.checked = draft.enabled === true;
+      enableCb.addEventListener('change', () => {
+        draft.enabled = Boolean(enableCb.checked);
+      });
+      const enableTxt = doc.createElement('span');
+      enableTxt.textContent = '启用通道';
+      enableLbl.appendChild(enableCb);
+      enableLbl.appendChild(enableTxt);
+      topRow.appendChild(enableLbl);
+
+      card.appendChild(topRow);
+
+      // 配置字段表单
+      const fields = Array.isArray(ch.configSchema?.fields) ? ch.configSchema.fields : [];
+      for (const field of fields) {
+        const row = doc.createElement('div');
+        row.className = 'settings-pref-row';
+
+        const fInfo = doc.createElement('div');
+        fInfo.className = 'ag-sv-row-info';
+        const fLabel = doc.createElement('span');
+        fLabel.className = 'ag-sv-row-title';
+        fLabel.textContent = `${field.label || field.key}${field.required ? ' *' : ''}`;
+        fInfo.appendChild(fLabel);
+
+        if (field.secret) {
+          const hasSaved = Boolean(ch.secretState?.[field.key]);
+          const markedClear = draft.clearSecrets instanceof Set && draft.clearSecrets.has(field.key);
+          const secHint = doc.createElement('span');
+          secHint.className = 'ag-sv-row-desc';
+          secHint.textContent = markedClear
+            ? '将在保存时清除已存凭证'
+            : (hasSaved ? '已安全保存凭证（留空保持不变）' : '未配置凭证，保存后将只写脱敏存储');
+          fInfo.appendChild(secHint);
+        } else if (field.description) {
+          const fDesc = doc.createElement('span');
+          fDesc.className = 'ag-sv-row-desc';
+          fDesc.textContent = field.description;
+          fInfo.appendChild(fDesc);
+        }
+        row.appendChild(fInfo);
+
+        const controlWrap = doc.createElement('div');
+        controlWrap.className = 'ag-channels-row';
+        const inputId = `agy-notify-field-${ch.id}-${field.key}`;
+
+        if (field.type === 'boolean') {
+          const bLbl = doc.createElement('label');
+          bLbl.className = 'ag-toggle-label';
+          const bCb = doc.createElement('input');
+          bCb.type = 'checkbox';
+          bCb.id = inputId;
+          bCb.checked = Boolean(draft.config[field.key] ?? field.default);
+          bCb.addEventListener('change', () => {
+            draft.config[field.key] = Boolean(bCb.checked);
+          });
+          bLbl.appendChild(bCb);
+          controlWrap.appendChild(bLbl);
+        } else if (field.type === 'textarea') {
+          const ta = doc.createElement('textarea');
+          ta.id = inputId;
+          ta.className = 'settings-input';
+          ta.rows = 2;
+          ta.placeholder = field.secret && ch.secretState?.[field.key]
+            ? '已保存（留空保持不变，填写新值将覆盖）'
+            : (field.placeholder || '');
+          ta.value = field.secret
+            ? String(draft.config[field.key] || '')
+            : String(draft.config[field.key] ?? field.default ?? '');
+          ta.addEventListener('input', () => {
+            draft.config[field.key] = String(ta.value || '');
+            if (field.secret && ta.value && draft.clearSecrets instanceof Set) {
+              draft.clearSecrets.delete(field.key);
+            }
+          });
+          controlWrap.appendChild(ta);
+        } else if (field.type === 'enum' && Array.isArray(field.options)) {
+          const sel = doc.createElement('select');
+          sel.id = inputId;
+          sel.className = 'settings-input';
+          for (const opt of field.options) {
+            const optEl = doc.createElement('option');
+            optEl.value = opt.value;
+            optEl.textContent = opt.label;
+            sel.appendChild(optEl);
+          }
+          sel.value = String(draft.config[field.key] ?? field.default ?? '');
+          sel.addEventListener('change', () => {
+            draft.config[field.key] = String(sel.value || '');
+          });
+          controlWrap.appendChild(sel);
+        } else {
+          const inp = doc.createElement('input');
+          inp.id = inputId;
+          inp.className = 'settings-input';
+          inp.type = field.secret ? 'password' : (field.type === 'number' ? 'number' : 'text');
+          if (field.type === 'number') {
+            if (field.min !== undefined) inp.min = String(field.min);
+            if (field.max !== undefined) inp.max = String(field.max);
+          }
+          inp.placeholder = field.secret && ch.secretState?.[field.key]
+            ? '已保存（留空保持不变）'
+            : (field.placeholder || '');
+          inp.value = field.secret
+            ? String(draft.config[field.key] || '')
+            : String(draft.config[field.key] ?? field.default ?? '');
+          inp.addEventListener('input', () => {
+            draft.config[field.key] = field.type === 'number'
+              ? (inp.value === '' ? '' : Number(inp.value))
+              : String(inp.value || '');
+            if (field.secret && inp.value && draft.clearSecrets instanceof Set) {
+              draft.clearSecrets.delete(field.key);
+            }
+          });
+          controlWrap.appendChild(inp);
+        }
+
+        if (field.secret && ch.secretState?.[field.key]) {
+          const clrBtn = doc.createElement('button');
+          clrBtn.type = 'button';
+          clrBtn.className = 'ag-btn';
+          clrBtn.textContent = '清除';
+          clrBtn.addEventListener('click', () => {
+            draft.config[field.key] = '';
+            if (!(draft.clearSecrets instanceof Set)) draft.clearSecrets = new Set();
+            draft.clearSecrets.add(field.key);
+            handlers.onRender();
+          });
+          controlWrap.appendChild(clrBtn);
+        }
+
+        row.appendChild(controlWrap);
+        card.appendChild(row);
+      }
+
+      // 通道事件订阅（可选覆盖）
+      const chEvRow = doc.createElement('div');
+      chEvRow.className = 'settings-pref-row';
+      const chEvInfo = doc.createElement('div');
+      chEvInfo.className = 'ag-sv-row-info';
+      const chEvTitle = doc.createElement('span');
+      chEvTitle.className = 'ag-sv-row-title';
+      chEvTitle.textContent = '通道订阅事件';
+      chEvInfo.appendChild(chEvTitle);
+      chEvRow.appendChild(chEvInfo);
+
+      const chEvChecks = doc.createElement('div');
+      chEvChecks.className = 'ag-channels-row';
+      const activeChEvents = Array.isArray(draft.subscribedEvents) ? draft.subscribedEvents : globalEvents;
+      for (const ev of eventTypes) {
+        const lbl = doc.createElement('label');
+        lbl.className = 'ag-toggle-label';
+        const cb = doc.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = activeChEvents.includes(ev.id);
+        cb.addEventListener('change', () => {
+          const base = Array.isArray(draft.subscribedEvents) ? draft.subscribedEvents : globalEvents;
+          const nextSet = new Set(base);
+          if (cb.checked) nextSet.add(ev.id);
+          else nextSet.delete(ev.id);
+          draft.subscribedEvents = Array.from(nextSet);
+        });
+        const span = doc.createElement('span');
+        span.textContent = ev.label;
+        lbl.appendChild(cb);
+        lbl.appendChild(span);
+        chEvChecks.appendChild(lbl);
+      }
+      chEvRow.appendChild(chEvChecks);
+      card.appendChild(chEvRow);
+
+      // 保存与测试按钮行
+      const actionRow = doc.createElement('div');
+      actionRow.className = 'settings-pref-row';
+
+      const feedbackEl = doc.createElement('div');
+      feedbackEl.className = 'ag-channels-row';
+      const isBusy = busyChannelId === ch.id;
+      const isTesting = testingChannelId === ch.id;
+      const testRes = testResults?.get(ch.id);
+
+      if (isTesting) {
+        const busyChip = doc.createElement('span');
+        busyChip.className = 'ag-chip';
+        busyChip.setAttribute('data-tone', 'muted');
+        busyChip.appendChild(createSpinner(doc));
+        const txt = doc.createElement('span');
+        txt.textContent = '正在发送测试通知...';
+        busyChip.appendChild(txt);
+        feedbackEl.appendChild(busyChip);
+      } else if (testRes) {
+        const resChip = doc.createElement('span');
+        resChip.className = 'ag-chip';
+        resChip.setAttribute('data-tone', testRes.ok ? 'accent' : 'danger');
+        resChip.textContent = testRes.message;
+        feedbackEl.appendChild(resChip);
+      }
+      actionRow.appendChild(feedbackEl);
+
+      const btnGroup = doc.createElement('div');
+      btnGroup.className = 'ag-channels-row';
+
+      const saveBtn = doc.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.id = `agy-notify-save-${ch.id}`;
+      saveBtn.className = 'ag-btn ag-btn-primary';
+      saveBtn.disabled = isBusy || isTesting;
+      saveBtn.textContent = isBusy ? '保存中...' : '保存配置';
+      saveBtn.addEventListener('click', () => {
+        handlers.onSaveChannel(ch.id, draft);
+      });
+      btnGroup.appendChild(saveBtn);
+
+      const testBtn = doc.createElement('button');
+      testBtn.type = 'button';
+      testBtn.id = `agy-notify-test-${ch.id}`;
+      testBtn.className = 'ag-btn';
+      testBtn.disabled = isBusy || isTesting;
+      testBtn.textContent = isTesting ? '发送中...' : '发送测试通知';
+      testBtn.addEventListener('click', () => {
+        handlers.onTestChannel(ch.id, draft);
+      });
+      btnGroup.appendChild(testBtn);
+
+      actionRow.appendChild(btnGroup);
+      card.appendChild(actionRow);
+      wrap.appendChild(card);
+    }
+
+    // 3. 最近发送记录（脱敏）
+    const logs = Array.isArray(stateData.recentLogs) ? stateData.recentLogs : [];
+    const logsCard = doc.createElement('div');
+    logsCard.id = 'agy-notify-logs-card';
+    logsCard.className = 'settings-card-box';
+
+    const logsHeader = doc.createElement('div');
+    logsHeader.className = 'settings-pref-row';
+    const logsTitle = doc.createElement('span');
+    logsTitle.className = 'ag-sv-row-title';
+    logsTitle.textContent = `最近推送记录（已脱敏，共 ${logs.length} 条）`;
+    logsHeader.appendChild(logsTitle);
+    logsCard.appendChild(logsHeader);
+
+    if (logs.length === 0) {
+      const emptyLog = doc.createElement('div');
+      emptyLog.className = 'ag-sv-row-desc';
+      emptyLog.textContent = '暂无推送记录。';
+      logsCard.appendChild(emptyLog);
+    } else {
+      for (const item of logs.slice(0, 10)) {
+        const logRow = doc.createElement('div');
+        logRow.className = 'settings-pref-row';
+        const lInfo = doc.createElement('div');
+        lInfo.className = 'ag-sv-row-info';
+        const lTitle = doc.createElement('span');
+        lTitle.className = 'ag-sv-row-title';
+        lTitle.textContent = `${item.displayName || item.channelId} · ${item.eventType}`;
+        const lDesc = doc.createElement('span');
+        lDesc.className = 'ag-sv-row-desc';
+        lDesc.textContent = `${item.at || ''} ${item.summary ? `· ${item.summary}` : ''}${item.error ? ` · ${item.error}` : ''}`.trim();
+        lInfo.appendChild(lTitle);
+        lInfo.appendChild(lDesc);
+        logRow.appendChild(lInfo);
+
+        const chip = doc.createElement('span');
+        chip.className = 'ag-chip';
+        chip.setAttribute('data-tone', item.ok ? 'accent' : 'danger');
+        chip.textContent = item.ok ? `成功 (${item.statusCode || 200})` : '失败';
+        logRow.appendChild(chip);
+
+        logsCard.appendChild(logRow);
+      }
+    }
+    wrap.appendChild(logsCard);
+
+    body.appendChild(wrap);
+  }
+
+  const api = {
+    renderNotificationsTab
+  };
+
+  if (root && typeof root === 'object') {
+    root.__AGYNotificationsUI = api;
+  }
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

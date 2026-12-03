@@ -8,7 +8,8 @@ const {
   resolveCallTimestampMs,
   resolveCallDateStr,
   resolveCycleWindow,
-  calculateRequestApiCost
+  calculateRequestApiCost,
+  getCallTotalTokens
 } = require('./pricing-ledger');
 
 function sanitizeCsvFormulaCell(str) {
@@ -145,7 +146,7 @@ function buildUsageCsv(calls = [], options = {}) {
     const inTok = Math.max(0, Number(call?.inputTokens ?? call?.input ?? 0) || 0);
     const cacheTok = Math.max(0, Number(call?.cacheReadTokens ?? call?.cacheTokens ?? 0) || 0);
     const outTok = Math.max(0, Number(call?.outputTokens ?? 0) || 0);
-    const totalTok = inTok + cacheTok + outTok;
+    const totalTok = getCallTotalTokens(call);
 
     const costRes = calculateRequestApiCost(call);
     const usd = costRes.isPriced ? costRes.costUSD : Math.max(0, Number(call?.costUSD) || 0);

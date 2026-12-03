@@ -73,18 +73,15 @@ function buildBackfillCacheKey(bf = {}) {
   return `${bf.running ? 1 : 0}|${bf.totalConversations || 0}|${bf.scannedConversations || 0}|${bf.importedCalls || 0}|${bf.earliestDate || ''}`;
 }
 
-function buildBudgetCacheKey(settings = {}, alertState = null) {
+function buildBudgetCacheKey(settings = {}) {
   const b = normalizeBudgetSettings(settings);
-  const notified = Array.isArray(alertState?.notifiedThresholds) ? alertState.notifiedThresholds.join(',') : '';
   return [
     b.budgetEnabled ? 1 : 0,
     b.budgetPeriod,
     b.budgetMetric,
     b.budgetLimit,
     b.thresholds.join(','),
-    b.forecastLookbackDays,
-    alertState?.periodKey || '',
-    notified
+    b.forecastLookbackDays
   ].join('|');
 }
 
@@ -416,6 +413,7 @@ async function activate(host) {
         latestBudgetAlert.periodKey !== evaluation.periodKey ||
         latestBudgetAlert.metric !== evaluation.metric ||
         Number(latestBudgetAlert.threshold) > evaluation.highestCrossedThreshold ||
+        evaluation.percent < Number(latestBudgetAlert.threshold) ||
         Number(latestBudgetAlert.limit) !== Number(evaluation.limit)
       ))
     ) {
@@ -462,7 +460,7 @@ async function activate(host) {
       buildPlanCacheHash(planData),
       buildCycleWindowCacheKey(cycleWindow),
       buildBackfillCacheKey(backfillStatus),
-      buildBudgetCacheKey(currentSettings, budgetAlertState),
+      buildBudgetCacheKey(currentSettings),
       localDateStr
     ].join('#');
 

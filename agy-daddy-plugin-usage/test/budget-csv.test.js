@@ -282,6 +282,13 @@ test('CSV 导出：UTF-8 BOM、表头、转义、防公式注入、按周期过�
   assert.equal(allCny.rowCount, 2);
   const enLines = allCny.csv.slice(1).split('\r\n');
   assert.equal(enLines[0], 'Date,Session / Model,Session,Model,Input,Output,Cache Read,Total,Estimated Cost (CNY)');
+
+  // 仅有 totalTokens 字段时复用 getCallTotalTokens 口径
+  const totalOnlyCsv = buildUsageCsv(
+    [{ callId: 't-only', date: '2026-12-03', timestamp: nowMs, model: 'gemini-4-hydrogen', totalTokens: 4321, cascadeId: 'sess-t' }],
+    { nowMs, period: 'today', currency: 'USD', locale: 'zh-CN' }
+  );
+  assert.match(totalOnlyCsv.csv, /,0,0,0,4321,/);
 });
 
 test('端到端：低预算告警联动顶栏胶囊变色、toast 去重与关闭、预测卡片、/export-csv 路由与零残留 dispose', async () => {

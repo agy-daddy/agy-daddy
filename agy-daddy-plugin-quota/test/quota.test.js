@@ -1036,3 +1036,272 @@ test('P2-4: plugin-quota 快照核心字段未变化时跳过 latest-snapshot.js
     await deactivate();
   }
 });
+
+test('default disabled (quotaUsageEnabled=false) keeps v1.2.0 RPC behavior with zero agy spawn', async () => {
+  const { activate, deactivate } = require('../src/node');
+  let spawnCount = 0;
+  let cliFetchCount = 0;
+  const env = createNodeHostMock({
+    settings: {},
+    onRpc: async () => makeQuotaSummary(0.77, 1_700_000_000_000)
+  });
+  await activate(env.host, {
+    nowMs: 1_700_000_000_000,
+    spawnFn: () => {
+      spawnCount += 1;
+      throw new Error('spawn must not be called when quotaUsageEnabled is false');
+    },
+    cliUsageFetcher: async () => {
+      cliFetchCount += 1;
+      return { ok: true };
+    }
+  });
+  try {
+    const svc = env.getQuotaService();
+    const snap = await svc.getSnapshot({ nowMs: 1_700_000_000_000 });
+    assert.equal(snap.ok, true);
+    assert.equal(snap.source, 'rpc');
+    assert.equal(snap.gemini.percentText, '77%');
+    assert.equal(spawnCount, 0);
+    assert.equal(cliFetchCount, 0);
+    assert.equal(env.rpcCalls.length, 1);
+  } finally {
+    await deactivate();
+  }
+});
+
+test('opt-in consent flow: enabled without consent stays RPC, accept uses CLI, 403/429 reuses backoff, disable aborts & clears cache', async () => {
+  const { activate, deactivate } = require('../src/node');
+  const { verifyAgyVersion, clearCliCaches } = require('../src/cli-usage-source');
+  clearCliCaches();
+
+  const files = new Map();
+  let savedSettings = { quotaUsageEnabled: true };
+  const settingsSubs = new Set();
+  const routes = new Map();
+  let svc = null;
+  let rpcCount = 0;
+  let cliCount = 0;
+  let cliMode = 'ok';
+  let abortedSignals = 0;
+
+  const host = {
+    settings: {
+      get: () => ({ ...savedSettings }),
+      onChange: (fn) => { settingsSubs.add(fn); return () => settingsSubs.delete(fn); }
+    },
+    storage: {
+      readJson: async (file, fallback = null) => (files.has(file) ? files.get(file) : fallback),
+      writeJsonAsync: async (file, data) => { files.set(file, { data }); return { ok: true }; }
+    },
+    state: {
+      get: async () => null,
+      set: () => {},
+      subscribe: () => () => {}
+    },
+    rpc: {
+      call: async () => {
+        rpcCount += 1;
+        return makeQuotaSummary(0.81, 1_700_000_000_000);
+      }
+    },
+    services: {
+      provide: (_name, methods) => { svc = methods; return () => {}; },
+      call: async () => ({ ok: false })
+    },
+    bridge: {
+      registerRoute: async (route, handler) => {
+        routes.set(route, handler);
+        return () => routes.delete(route);
+      }
+    }
+  };
+
+  // Populate version cache to verify switch-off clears CLI caches
+  const vCacheMap = [];
+  await verifyAgyVersion('/mock/agy', {
+    statFn: async () => ({ isFile: () => true, dev: 1, ino: 99, size: 500, mtimeMs: 1234, ctimeMs: 1234 }),
+    runCommand: async () => {
+      vCacheMap.push('probe');
+      return { code: 0, stdout: '1.5.22', stderr: '', timedOut: false };
+    }
+  });
+  assert.equal(vCacheMap.length, 1);
+
+  await activate(host, {
+    nowMs: 1_700_000_000_000,
+    cliUsageFetcher: async ({ signal }) => {
+      cliCount += 1;
+      if (cliMode === 'hang') {
+        return await new Promise((resolve) => {
+          signal.addEventListener('abort', () => {
+            abortedSignals += 1;
+            resolve({ ok: false, aborted: true, failureKind: 'aborted', error: 'aborted' });
+          }, { once: true });
+        });
+      }
+      if (cliMode === '429') {
+        return { ok: false, status: 'error', failureKind: 'rate-limited', statusCode: 429, error: 'rate limited' };
+      }
+      return {
+        ok: true,
+        status: 'ok',
+        version: '1.5.22',
+        quotaSummaryRes: {
+          groups: [
+            {
+              groupId: 'gemini_main',
+              displayName: 'Gemini',
+              buckets: [{ id: 'g-5h', window: '5h', windowMinutes: 300, remainingFraction: 0.64, resetTime: '2026-12-03T15:00:00Z' }]
+            }
+          ]
+        }
+      };
+    }
+  });
+
+  try {
+    // 1. Enabled but unconsented -> must stay on RPC, 0 CLI calls
+    const beforeConsent = await svc.getSnapshot({ nowMs: 1_700_000_000_000 });
+    assert.equal(beforeConsent.source, 'rpc');
+    assert.equal(beforeConsent.cliConsent?.pending, true);
+    assert.equal(cliCount, 0);
+    assert.equal(rpcCount, 1);
+
+    // 2. Accept consent -> switches to CLI and records consent
+    const consentRoute = routes.get('/cli-consent');
+    const acceptRes = await consentRoute({ action: 'accept', nowMs: 1_700_000_010_000 });
+    assert.equal(acceptRes.consented, true);
+    assert.equal(acceptRes.snapshot.source, 'cli');
+    assert.equal(acceptRes.snapshot.gemini.percentText, '64%');
+    assert.equal(cliCount, 1);
+    assert.ok(files.get('cli-consent.json')?.data?.quotaUsageConsentAt > 0);
+
+    // 3. CLI 429 reuses exponential backoff
+    cliMode = '429';
+    const backoffSnap = await svc.refresh({ nowMs: 1_700_000_020_000 });
+    assert.equal(backoffSnap.backoff?.active, true);
+    assert.equal(backoffSnap.backoff?.statusCode, 429);
+    assert.equal(backoffSnap.source, 'cli');
+
+    // Clear backoff by advancing past backoff window & test hang abort on switch-off
+    cliMode = 'hang';
+    const hangPromise = svc.refresh({ nowMs: 1_700_000_300_000, force: true });
+    await new Promise((r) => setTimeout(r, 20));
+
+    savedSettings = { quotaUsageEnabled: false };
+    for (const fn of settingsSubs) fn(savedSettings);
+    await hangPromise;
+    assert.equal(abortedSignals, 1);
+    assert.equal(files.get('cli-consent.json')?.data?.quotaUsageConsentAt, null);
+
+    // Verify CLI version cache was cleared on switch-off
+    await verifyAgyVersion('/mock/agy', {
+      statFn: async () => ({ isFile: () => true, dev: 1, ino: 99, size: 500, mtimeMs: 1234, ctimeMs: 1234 }),
+      runCommand: async () => {
+        vCacheMap.push('probe2');
+        return { code: 0, stdout: '1.5.22', stderr: '', timedOut: false };
+      }
+    });
+    assert.equal(vCacheMap.length, 2, 'clearCliCaches must clear cached binary version on switch-off');
+
+    // Next snapshot returns to RPC
+    const backToRpc = await svc.getSnapshot({ nowMs: 1_700_000_301_000 });
+    assert.equal(backToRpc.source, 'rpc');
+    assert.equal(rpcCount, 2);
+  } finally {
+    await deactivate();
+  }
+});
+
+test('contract snapshot: state:quota.snapshot@1 and quota service v1.0.0 retain all v1.2.0 fields', async () => {
+  const { activate, deactivate } = require('../src/node');
+  const V120_SNAPSHOT_KEYS = [
+    'ok',
+    'ultraSubTier',
+    'quotaMultiplier',
+    'pools',
+    'gemini',
+    'claude',
+    'geminiWindows',
+    'claudeWindows',
+    'tightestFraction',
+    'tightestPercentText',
+    'highestUsedFraction',
+    'highestUsedPercentText',
+    'updatedAt',
+    'backoff'
+  ];
+  const V120_POOL_KEYS = [
+    'id',
+    'title',
+    'sharedGroupKey',
+    'buckets',
+    'primaryBucket',
+    'fiveHourBucket',
+    'weeklyBucket',
+    'tightestBucket',
+    'tightestFraction',
+    'tightestPercentText',
+    'highestUsedFraction',
+    'highestUsedPercentText'
+  ];
+  const V120_BUCKET_KEYS = [
+    'bucketId',
+    'windowKey',
+    'windowShort',
+    'windowLabel',
+    'remainingFraction',
+    'percentText',
+    'usedFraction',
+    'usedPercentText',
+    'isExhausted',
+    'fractionSource',
+    'hasResetTime',
+    'resetTimeIso',
+    'resetAtMs',
+    'resetTimeText',
+    'countdownText',
+    'countdownMs',
+    'isResetPassed'
+  ];
+  const V120_MOBILE_KEYS = [
+    'ultraSubTier',
+    'quotaMultiplier',
+    'gemini',
+    'claude',
+    'poolsCount',
+    'updatedAt',
+    'backoff'
+  ];
+
+  const env = createNodeHostMock({
+    onRpc: async () => makeQuotaSummary(0.75, 1_700_000_000_000)
+  });
+  await activate(env.host, { nowMs: 1_700_000_000_000 });
+  try {
+    const svc = env.getQuotaService();
+    assert.equal(typeof svc.getSnapshot, 'function');
+    assert.equal(typeof svc.refresh, 'function');
+    assert.equal(typeof svc.getMobileSnapshot, 'function');
+
+    const snap = await svc.getSnapshot({ nowMs: 1_700_000_000_000 });
+    for (const key of V120_SNAPSHOT_KEYS) {
+      assert.ok(Object.prototype.hasOwnProperty.call(snap, key), `Missing v1.2.0 snapshot key: ${key}`);
+    }
+    assert.ok(snap.pools.length > 0);
+    for (const key of V120_POOL_KEYS) {
+      assert.ok(Object.prototype.hasOwnProperty.call(snap.pools[0], key), `Missing v1.2.0 pool key: ${key}`);
+    }
+    for (const key of V120_BUCKET_KEYS) {
+      assert.ok(Object.prototype.hasOwnProperty.call(snap.pools[0].buckets[0], key), `Missing v1.2.0 bucket key: ${key}`);
+    }
+
+    const mobile = await svc.getMobileSnapshot({ nowMs: 1_700_000_000_000 });
+    for (const key of V120_MOBILE_KEYS) {
+      assert.ok(Object.prototype.hasOwnProperty.call(mobile, key), `Missing v1.2.0 mobile snapshot key: ${key}`);
+    }
+  } finally {
+    await deactivate();
+  }
+});

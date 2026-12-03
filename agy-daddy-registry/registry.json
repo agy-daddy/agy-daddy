@@ -101,12 +101,12 @@
       "layer": 3,
       "trustLevel": "T0",
       "defaultEnabled": true,
-      "version": "1.2.0",
+      "version": "1.3.0",
       "npmPackage": "@agy-daddy/plugin-quota",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-quota",
       "localRepo": "agy-daddy-plugin-quota",
-      "manifestSha512": "sha512-elCe3YjtoCc+ntw/PZy8okYkYpWVQPTRJe+JWBbRWFOAPd9nKmclPM6IiEDXOhWxAsEGpOKWjolUtDc75H5W0w=="
+      "manifestSha512": "sha512-7LZrZDTAaFFYkNWX6Cr+04QTUucAcarCmAt79unLGBueywgfDyysHMUsOUAzR+I0vTer5jvwgLm21VCU4IkYUw=="
     },
     {
       "id": "agy-daddy.composer",

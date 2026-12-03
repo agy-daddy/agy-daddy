@@ -36,6 +36,35 @@ function isolateResidentEnv(env = process.env) {
   return env;
 }
 
+const ELECTRON_RUN_AS_NODE_KEY = 'ELECTRON_RUN_AS_NODE';
+
+function stripElectronRunAsNodeEnv(envObj) {
+  if (!envObj || typeof envObj !== 'object') return envObj;
+  for (const key of Object.keys(envObj)) {
+    if (String(key).toUpperCase() === ELECTRON_RUN_AS_NODE_KEY) {
+      delete envObj[key];
+    }
+  }
+  return envObj;
+}
+
+/**
+ * 净化拉起宿主 GUI 应用时的子进程环境变量，剔除大小写变体的 ELECTRON_RUN_AS_NODE，
+ * 避免无独立 Node 回退场景下透传给 Antigravity/外部应用导致纯 Node 模式闪退。
+ */
+function sanitizeHostAppLaunchEnv(baseEnv = process.env, extraEnv = null) {
+  const next = { ...(baseEnv && typeof baseEnv === 'object' ? baseEnv : {}) };
+  stripElectronRunAsNodeEnv(next);
+  if (extraEnv && typeof extraEnv === 'object') {
+    for (const [key, value] of Object.entries(extraEnv)) {
+      if (value === undefined) continue;
+      if (String(key).toUpperCase() === ELECTRON_RUN_AS_NODE_KEY) continue;
+      next[key] = value;
+    }
+  }
+  return next;
+}
+
 const ISOLATE_SESSION_SHELL = [
   ...SESSION_ENV_KEYS.map((name) => 'if [ "${' + name + '+x}" ]; then '
     + SESSION_ENV_AUDIT + '="${' + SESSION_ENV_AUDIT + ':-},' + name + '"; fi'),
@@ -159,11 +188,12 @@ function generateWindowsLauncherBat(options = {}) {
       `if defined ${name} set "${SESSION_ENV_AUDIT}=%${SESSION_ENV_AUDIT}%,${name}"`,
       `set "${name}="`
     ]),
-    'set ELECTRON_RUN_AS_NODE=1',
+    'set "ELECTRON_RUN_AS_NODE="',
     proxyUrl ? `set HTTP_PROXY=${proxyUrl}\r\nset HTTPS_PROXY=${proxyUrl}` : 'rem no proxy override',
     mode === 'live'
       ? `start "" "${antigravityExe}" --remote-debugging-port=0`
       : `rem Antigravity enhanced launch command: "${antigravityExe}" --remote-debugging-port=0`,
+    'set ELECTRON_RUN_AS_NODE=1',
     `start "" /B "${antigravityExe}" "${binPath}" ${mode}${launchFlags}`
   ];
   return lines.join('\r\n') + '\r\n';
@@ -601,7 +631,7 @@ function planAntigravityRestart(options = {}) {
   const platform = options.platform || process.platform;
   const rawExtraArgs = Array.isArray(options.extraArgs) ? options.extraArgs : [];
   const filteredExtraArgs = rawExtraArgs.filter((arg) => !String(arg || '').startsWith('--remote-debugging-port'));
-  const proxyEnv = options.proxyEnv || {};
+  const proxyEnv = sanitizeHostAppLaunchEnv({}, options.proxyEnv || {});
 
   if (platform === 'darwin') {
     const appPath = findMacAntigravityApp({
@@ -611,6 +641,7 @@ function planAntigravityRestart(options = {}) {
     });
     const openArgs = [];
     for (const [k, v] of Object.entries(proxyEnv)) {
+      if (v === null) continue;
       openArgs.push('--env', `${k}=${v}`);
     }
     openArgs.push('-a', appPath, '--args', '--remote-debugging-port=0', ...filteredExtraArgs);
@@ -718,6 +749,7 @@ function defaultIsPidAlive(pid) {
 async function focusAntigravityAppWindow(options = {}) {
   const platform = options.platform || process.platform;
   const env = options.env || process.env;
+  const launchEnv = sanitizeHostAppLaunchEnv(env);
   const rawPid = Number(options.pid);
   const pid = Number.isInteger(rawPid) && rawPid > 0 ? rawPid : null;
   const appPath = options.appPath || findAntigravityApp({ platform, env });
@@ -739,11 +771,11 @@ async function focusAntigravityAppWindow(options = {}) {
   });
 
   if (platform === 'darwin') {
-    const openRes = await runExec('open', ['-a', appPath], { env });
+    const openRes = await runExec('open', ['-a', appPath], { env: launchEnv });
     if (openRes.ok) {
       return { ok: true, platform, via: 'open', appPath };
     }
-    const osaRes = await runExec('osascript', ['-e', 'tell application "Antigravity" to activate'], { env });
+    const osaRes = await runExec('osascript', ['-e', 'tell application "Antigravity" to activate'], { env: launchEnv });
     return {
       ok: osaRes.ok,
       platform,
@@ -767,7 +799,7 @@ async function focusAntigravityAppWindow(options = {}) {
       '  [void][AgyWin32Focus]::SetForegroundWindow($h);',
       '}'
     ].join(' ');
-    const winRes = await runExec('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', psScript], { env });
+    const winRes = await runExec('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', psScript], { env: launchEnv });
     return {
       ok: winRes.ok,
       platform,
@@ -779,10 +811,10 @@ async function focusAntigravityAppWindow(options = {}) {
 
   if (platform === 'linux') {
     if (pid) {
-      const xdoRes = await runExec('xdotool', ['search', '--pid', String(pid), 'windowactivate'], { env });
+      const xdoRes = await runExec('xdotool', ['search', '--pid', String(pid), 'windowactivate'], { env: launchEnv });
       if (xdoRes.ok) return { ok: true, platform, via: 'xdotool', pid };
     }
-    const wmRes = await runExec('wmctrl', ['-a', 'Antigravity'], { env });
+    const wmRes = await runExec('wmctrl', ['-a', 'Antigravity'], { env: launchEnv });
     return {
       ok: wmRes.ok,
       platform,
@@ -863,19 +895,23 @@ async function performAntigravityRelaunch(options) {
     }
     return killProcess(pid, 'SIGTERM');
   });
+  const spawnImpl = options.spawnFn || spawn;
+  const spawnSyncImpl = options.spawnSyncFn || spawnSync;
   const launchApp = options.launchApp || ((executable, args, planObj) => {
+    const launchEnv = sanitizeHostAppLaunchEnv(env, planObj && planObj.env);
     if (platform === 'darwin') {
-      return spawnSync(executable, args, {
+      return spawnSyncImpl(executable, args, {
         encoding: 'utf8',
         timeout: 5000,
-        stdio: ['ignore', 'pipe', 'pipe']
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: launchEnv
       });
     }
     try {
-      const child = spawn(executable, args, {
+      const child = spawnImpl(executable, args, {
         detached: true,
         stdio: 'ignore',
-        env: { ...env, ...((planObj && planObj.env) || {}) },
+        env: launchEnv,
         windowsHide: false
       });
       if (typeof child.unref === 'function') child.unref();
@@ -1053,6 +1089,7 @@ module.exports = {
   detectInsideAntigravitySession,
   inheritedSessionVars,
   isolateResidentEnv,
+  sanitizeHostAppLaunchEnv,
   planAntigravityRestart,
   findMacAntigravityApp,
   findAntigravityApp,

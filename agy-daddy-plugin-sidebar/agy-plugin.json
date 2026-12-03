@@ -61,6 +61,12 @@
     "fs:user-files",
     "process:spawn"
   ],
+  "env": [
+    "AGY_DADDY_CLI_SETTINGS_PATH"
+  ],
+  "fsPaths": [
+    "~/.gemini/antigravity-cli/settings.json"
+  ],
   "contributes": {
     "settings": {
       "schema": "./settings.schema.json"

@@ -16,7 +16,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-proxy",
       "localRepo": "agy-daddy-plugin-proxy",
-      "manifestSha512": "sha512-7KKsRvnDqvwIytgYLmGk9qWDd8rKkOj+BiqdOPYyAMHedwbX1NtYZNPsePIcjINEY6amjCnnEuJN6j4aXWuApw=="
+      "manifestSha512": "sha512-qYC5eyT9Mhn508jLBM3S+d5FNjDmPn9aPDE82N89K7xaR7WJN6q3tQUOK+dcwJdlmdav2tSxNtYKfs75fkRLoQ=="
     },
     {
       "id": "agy-daddy.zh-cn",
@@ -46,7 +46,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-cli",
       "localRepo": "agy-daddy-plugin-cli",
-      "manifestSha512": "sha512-+eutET/0oEaeWbQCdwD3FwP2FQ3ll0sj1zks7LQexFhNMZVfxuUrSmDBkZEVQIKL4cikWLz1fshVgCh6iSmRIA=="
+      "manifestSha512": "sha512-RcIiwlG4haK+ArhP+lfRKaPyfL6cyz1jJowC1dSDGsSoSSHvccdwgomkJLoXYLNATnghVkDdpzM+uA8p24xcLg=="
     },
     {
       "id": "agy-daddy.context",
@@ -76,7 +76,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-usage",
       "localRepo": "agy-daddy-plugin-usage",
-      "manifestSha512": "sha512-eArM6cSU3sz9kjxrfqjhk3jrQdjk+6ZzLehJv4UAiyZrbpgGiNCVlJo56OYtdEbdiEqFvQgawx0NSwIcdmJ/ww=="
+      "manifestSha512": "sha512-XBVetigOYZSQMKAsqwCkYgRjP48tKeNo5fD+cuNGfzU2Ql/DwD2n4Z54cHpAATUhUxOfilUyl42HIeuh1UpOIw=="
     },
     {
       "id": "agy-daddy.chat-nav",
@@ -91,7 +91,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-chat-nav",
       "localRepo": "agy-daddy-plugin-chat-nav",
-      "manifestSha512": "sha512-Zn4gnBUl/MeHnZ2rjLWblscg7crsUWlLFu+xIDtDQ83IT+ZDHolN6b89KElSTe0DsVF4zA7LXGxFjjuU2CAacw=="
+      "manifestSha512": "sha512-xfZfvocleh0v+7oxmcjphjYEfFagw4NzFFj1mEsuttbkNTN+v2Uv9Z/N3MZDX1IJtWh2gySg6WIHwgn0wSIo3g=="
     },
     {
       "id": "agy-daddy.quota",
@@ -121,7 +121,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-composer",
       "localRepo": "agy-daddy-plugin-composer",
-      "manifestSha512": "sha512-NsFEkXZvidAk4ZcFhfKqCH9xdI/1bIjD5zrXzAHy8RPS/2oSqlnvuVQJfX9i3hwFk59DYA9zXpt19HaY5s9Ydw=="
+      "manifestSha512": "sha512-qyi751ZCN9X77bBVsChm7sfx1Yxqu4wLBf148Vy4kSsCnIXfytdCFw1hvnKnbnJ79sIMrbWDsYuZC+T8P+T20g=="
     },
     {
       "id": "agy-daddy.remote",
@@ -136,7 +136,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-remote",
       "localRepo": "agy-daddy-plugin-remote",
-      "manifestSha512": "sha512-CpG7HJjBuDRowFQZpSt5gc6mIhn7blR8V3N4N+ie0v5TWIMGjWbZnGO/3J6me21UO46TI+PlxvRNBV3jvaxV4w=="
+      "manifestSha512": "sha512-EaL9YY1VMjrHUYMGM5tiXysK7Lvtqk4Y+1cNOpLW500JBnbnipjJutnENHfbG0lIsK7JxDl3QHiRiJir5C4g9A=="
     },
     {
       "id": "agy-daddy.web",
@@ -151,7 +151,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-web",
       "localRepo": "agy-daddy-plugin-web",
-      "manifestSha512": "sha512-kpx6t7s8sdUe/Q8KsArA4mObyTCqsGQAuGICR4uHaXh9crdvjAaLS2mlhm+bTOwIf7fBr/KhrbBJqXdhaVzW+g=="
+      "manifestSha512": "sha512-OuB6F0JvjTrK5Bn8cKMRYw4ig+61DLEQKazo0HGIwKzdNxsz5noyldzBOqsINCZRV1B3Ozp6I0inRldFoTQ5ug=="
     },
     {
       "id": "agy-daddy.theme",
@@ -223,7 +223,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-pet",
       "localRepo": "agy-daddy-plugin-pet",
-      "manifestSha512": "sha512-Zgxqqs8YRdR2ca0Pu3lXM9NNNe5ax9noHZo4/lAA0k49RrhLNJx7lGNYHIpKKrJ0+qhcOSfv76wDdPmYn7FSIQ=="
+      "manifestSha512": "sha512-LQxo0nCcP9yNWgar86wTUGvvwf2BYyfvPsMg3fLWPhjO+k89JKuciPfOpw34Fv6mlUCUbbc5VRyLlYhlk3BjBw=="
     },
     {
       "id": "agy-daddy.sidebar",
@@ -238,7 +238,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-sidebar",
       "localRepo": "agy-daddy-plugin-sidebar",
-      "manifestSha512": "sha512-rb/IvhpfRSNmUD9yyq22TrUFzGaaYaF1huDGJH1djyoDPfPAcr6xrN/796UbYRTNDE42ODhTyn26BBlUAgxyxQ=="
+      "manifestSha512": "sha512-HrXW21hMHxVUHiArEz/szxLd/LHTFSckPb0+eswDoXDmnHodm32ayxr9imFnmC3eUSRH5BJ4+62vUmqM/HK44w=="
     },
     {
       "id": "agy-daddy.viewer",
@@ -268,7 +268,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-customizations",
       "localRepo": "agy-daddy-plugin-customizations",
-      "manifestSha512": "sha512-HSK9fX4WI+nKSdwSjqPtYydVYq9eLHxI46+96e3q3uvq2I1/eVYHNf2xKcO/xXHho1abrpaD/bHA6+G5t3EXpg=="
+      "manifestSha512": "sha512-pH+k3z1l8bbXvZ6cI+X4xd/G30CDUfdCmIru36CIEtpLb9kzFSYr0+D2VUIksanXcXjMrr98DTUMOnQtGNt0UA=="
     }
   ]
 }

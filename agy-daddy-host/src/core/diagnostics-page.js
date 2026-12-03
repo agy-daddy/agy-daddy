@@ -497,7 +497,7 @@ function renderDiagnosticsPageHtml(options = {}) {
       const pluginsWrap = document.getElementById('plugins-wrap');
       clear(pluginsWrap);
       pluginsWrap.appendChild(makeTable(
-        ['插件', '启用', 'Node 激活态', 'Renderer 挂载态', '缺失锚点影响', '最近错误与堆栈'],
+        ['插件', '启用', 'Node 激活态', '权限与隔离', 'Renderer 挂载态', '缺失锚点影响', '最近错误与堆栈'],
         plugins.map((p) => {
           const errNode = el('div');
           if (p.lastError) errNode.appendChild(el('div', { className: 'kv-val', text: p.lastError }));
@@ -506,10 +506,55 @@ function renderDiagnosticsPageHtml(options = {}) {
           const nodeBadgeClass = p.nodeState === 'active' || p.nodeState === 'not_applicable'
             ? 'ok'
             : (p.nodeState === 'error' ? 'err' : 'warn');
+          const isoReport = p.isolationReport || null;
+          const trustLevel = isoReport?.trustLevel || p.trustLevel || 'T2';
+          const permNode = el('div');
+          const permModel = isoReport?.permissionModel;
+          const isoModeText = isoReport?.nodeIsolation === 'in-process'
+            ? 'in-process'
+            : (permModel === 'pending' || !permModel
+                ? 'worker (未启动)'
+                : (permModel === 'unsupported'
+                    ? 'worker (未启用 --permission)'
+                    : ('worker (' + permModel + ' 已启用)')));
+          permNode.appendChild(el('div', {}, [
+            el('span', { className: 'badge ' + (trustLevel === 'T2' ? 'warn' : 'info'), text: trustLevel + ' · ' + isoModeText })
+          ]));
+          const caps = Array.isArray(isoReport?.grantedCapabilities) ? isoReport.grantedCapabilities : [];
+          if (caps.length > 0) {
+            const capText = caps.map((c) => {
+              const label = c.enforcementLabel || (
+                c.enforcement === 'enforced'
+                  ? '已启用'
+                  : (c.enforcement === 'pending'
+                      ? '未启动'
+                      : (c.enforcement === 'unsupported'
+                          ? '未启用'
+                          : (c.enforcement === 'host-api-enforced'
+                              ? (String(c.permission || '').indexOf('net:outbound:') === 0 ? '仅 fetch 校验' : 'IPC 强制')
+                              : (c.enforcement === 'in-process-trusted' ? '主进程信任' : '仅声明'))))
+              );
+              return c.permission + '(' + label + ')';
+            }).join(', ');
+            permNode.appendChild(el('div', { className: 'subtitle mono', text: capText }));
+          }
+          if (Array.isArray(isoReport?.grantedEnv) && isoReport.grantedEnv.length > 0) {
+            permNode.appendChild(el('div', { className: 'subtitle mono', text: 'env: ' + isoReport.grantedEnv.join(', ') }));
+          }
+          if (isoReport?.refusalReason) {
+            permNode.appendChild(el('div', { className: 'subtitle', text: '拒绝启动: ' + isoReport.refusalReason }));
+          }
+          if (trustLevel === 'T2') {
+            permNode.appendChild(el('div', {
+              className: 'subtitle',
+              text: isoReport?.t2Warning || 'T2 未审核：按实测运行态展示隔离状态，原始 net 与 DOM 仅声明未强制限网'
+            }));
+          }
           return [
             el('div', {}, [el('div', { text: p.name || p.id }), el('div', { className: 'subtitle mono', text: p.id })]),
             p.enabled ? '是' : '否',
             el('span', { className: 'badge ' + nodeBadgeClass, text: p.nodeState || '—' }),
+            permNode,
             el('span', { className: 'badge ' + (p.rendererMounted ? 'ok' : (p.enabled ? 'warn' : 'info')), text: p.rendererMounted ? '已挂载' : '未挂载' }),
             { className: 'mono', text: Array.isArray(p.affectedByMissingAnchors) && p.affectedByMissingAnchors.length ? p.affectedByMissingAnchors.join(', ') : '—' },
             errNode

@@ -59,6 +59,11 @@
     "fs:brain-read",
     "fs:user-files"
   ],
+  "env": [
+    "AGY_DADDY_BRAIN_DIR",
+    "AGY_DADDY_EXPORT_DIR",
+    "AGY_DADDY_PDF_CHROME"
+  ],
   "contributes": {
     "settings": {
       "schema": "./settings.schema.json"

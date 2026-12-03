@@ -4,13 +4,16 @@ const {
   HOST_API_VERSION,
   TRUST_LEVELS,
   REALMS,
-  T1_RESTRICTED_PERMISSIONS,
   CONTRIBUTION_POINTS,
   SETTINGS_FIELD_TYPES,
   isValidPermission,
-  isHighRiskPermission,
   isValidActivationEvent
 } = require('./constants');
+const {
+  isDisallowedWorkerEnvVar,
+  isForbiddenFsPath,
+  getCapabilityPolicy
+} = require('./capability-policy');
 const { parseSemver, isValidRange, satisfies } = require('./semver');
 
 const ID_RE = /^[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9-]*$/;
@@ -169,6 +172,30 @@ function validateManifest(manifest, options = {}) {
     } else {
       for (const p of manifest.permissions) {
         if (!isValidPermission(p)) errors.push(`invalid permission: ${String(p)}`);
+      }
+    }
+  }
+
+  if (manifest.env !== undefined) {
+    if (!Array.isArray(manifest.env)) {
+      errors.push('env must be an array');
+    } else {
+      for (const envName of manifest.env) {
+        if (typeof envName !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(envName)) {
+          errors.push(`invalid env variable name: ${String(envName)}`);
+        }
+      }
+    }
+  }
+
+  if (manifest.fsPaths !== undefined) {
+    if (!Array.isArray(manifest.fsPaths)) {
+      errors.push('fsPaths must be an array');
+    } else {
+      for (const fsPath of manifest.fsPaths) {
+        if (typeof fsPath !== 'string' || !fsPath.trim() || fsPath.includes('\0') || fsPath.replace(/\\/g, '/').split('/').includes('..')) {
+          errors.push(`invalid fsPaths entry: ${String(fsPath)}`);
+        }
       }
     }
   }
@@ -673,36 +700,33 @@ function evaluateTrustPolicy(manifest, trustLevel = 'T2', grantedPermissions = [
     throw new Error(`Invalid trust level: ${trustLevel}`);
   }
   const declared = Array.isArray(manifest?.permissions) ? Array.from(new Set(manifest.permissions)) : [];
+  const declaredEnv = Array.isArray(manifest?.env) ? Array.from(new Set(manifest.env)) : [];
+  const declaredFsPaths = Array.isArray(manifest?.fsPaths) ? Array.from(new Set(manifest.fsPaths)) : [];
   const approvedSet = new Set(Array.isArray(grantedPermissions) ? grantedPermissions : []);
   const granted = ['fs:plugin-data'];
+  const grantedEnv = [];
+  const deniedEnv = [];
+  const grantedFsPaths = [];
   const needsConfirmation = [];
   const denied = [];
   const warnings = [];
 
   for (const perm of declared) {
     if (perm === 'fs:plugin-data') continue;
-    if (trustLevel === 'T0') {
+    const policy = getCapabilityPolicy(perm);
+    if (!policy) {
+      denied.push(perm);
+      continue;
+    }
+    const mode = policy.trust?.[trustLevel] || 'deny';
+    if (mode === 'auto') {
       granted.push(perm);
-      continue;
-    }
-    if (trustLevel === 'T1') {
-      if (T1_RESTRICTED_PERMISSIONS.includes(perm)) {
-        if (approvedSet.has(perm)) {
-          granted.push(perm);
-        } else {
-          needsConfirmation.push(perm);
-          denied.push(perm);
-        }
-      } else {
-        granted.push(perm);
-        if (isHighRiskPermission(perm) && !approvedSet.has(perm)) {
-          needsConfirmation.push(perm);
-        }
+    } else if (mode === 'warn-auto') {
+      granted.push(perm);
+      if (!approvedSet.has(perm)) {
+        needsConfirmation.push(perm);
       }
-      continue;
-    }
-    // T2: 所有高危权限必须由用户逐项明确确认
-    if (isHighRiskPermission(perm)) {
+    } else if (mode === 'confirm') {
       if (approvedSet.has(perm)) {
         granted.push(perm);
       } else {
@@ -710,7 +734,49 @@ function evaluateTrustPolicy(manifest, trustLevel = 'T2', grantedPermissions = [
         denied.push(perm);
       }
     } else {
-      granted.push(perm);
+      denied.push(perm);
+    }
+  }
+
+  for (const varName of declaredEnv) {
+    const envCap = `env:${varName}`;
+    if (typeof varName !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(varName)) {
+      deniedEnv.push(String(varName));
+      denied.push(envCap);
+      continue;
+    }
+    if (isDisallowedWorkerEnvVar(varName) && trustLevel !== 'T0') {
+      deniedEnv.push(varName);
+      denied.push(envCap);
+      warnings.push(`SECRET_ENV_DENIED: 非 T0 插件禁止申请凭证或高危运行时环境变量 ${varName}`);
+      continue;
+    }
+    if (trustLevel === 'T0') {
+      grantedEnv.push(varName);
+      continue;
+    }
+    if (approvedSet.has(envCap) || approvedSet.has(varName)) {
+      grantedEnv.push(varName);
+      granted.push(envCap);
+    } else {
+      needsConfirmation.push(envCap);
+      denied.push(envCap);
+      deniedEnv.push(varName);
+    }
+  }
+
+  for (const rawPath of declaredFsPaths) {
+    if (typeof rawPath !== 'string' || !rawPath.trim()) {
+      denied.push(`fs:path:${String(rawPath)}`);
+      continue;
+    }
+    if (trustLevel !== 'T0' && isForbiddenFsPath(rawPath)) {
+      denied.push(`fs:path:${rawPath}`);
+      warnings.push(`FORBIDDEN_FS_PATH: 非 T0 插件禁止申请敏感或宽泛路径 ${rawPath}`);
+      continue;
+    }
+    if (granted.includes('fs:user-files')) {
+      grantedFsPaths.push(rawPath.trim());
     }
   }
 
@@ -732,6 +798,9 @@ function evaluateTrustPolicy(manifest, trustLevel = 'T2', grantedPermissions = [
     trustLevel,
     badge: trustLevel === 'T2' ? '未审核' : (trustLevel === 'T1' ? '社区已审' : '官方'),
     granted: Array.from(new Set(granted)),
+    grantedEnv: Array.from(new Set(grantedEnv)),
+    deniedEnv: Array.from(new Set(deniedEnv)),
+    grantedFsPaths: Array.from(new Set(grantedFsPaths)),
     needsConfirmation: Array.from(new Set(needsConfirmation)),
     denied,
     world,

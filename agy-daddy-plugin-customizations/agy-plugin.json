@@ -63,6 +63,10 @@
     "process:spawn",
     "host:control"
   ],
+  "env": [
+    "AGY_DADDY_GEMINI_CONFIG_DIR",
+    "AGY_DADDY_MCP_CACHE_DIR"
+  ],
   "contributes": {
     "topbar.units": [
       {

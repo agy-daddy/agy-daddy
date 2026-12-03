@@ -1,10 +1,11 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { fork, spawn } = require('child_process');
 const { EventEmitter } = require('events');
-const { getStateDir, getPluginsDir, assertSafePluginId, getHostSettingsPath, isTestMode } = require('./paths');
+const { getStateDir, getPluginsDir, getPluginDataDir, assertSafePluginId, getHostSettingsPath, isTestMode } = require('./paths');
 const { PluginDataStore, safeReadJsonSync, safeWriteJsonSync, withFileLockSync } = require('./storage');
 const { FourRealmBus } = require('./bus');
 const { DynamicBridgeServer } = require('./bridge');
@@ -35,6 +36,18 @@ const {
   validateSettingsValues,
   redactWriteOnlySettings
 } = require('../contracts/manifest-validator');
+const {
+  assertWorkerIpcAllowed,
+  assertHostCommandAllowed,
+  buildPluginCapabilityReport
+} = require('../contracts/capability-policy');
+const {
+  buildWorkerEnv,
+  buildWorkerPermissionArgs,
+  getEnvValue,
+  isPathSafeForPermission,
+  safeRealpath
+} = require('./worker-isolation');
 const { createScopedNetFetch } = require('./plugin-worker');
 const { runDoctor, exportDiagnosticBundle, sanitizeHostHealth } = require('./doctor');
 const { inspectAntigravityHostProcess, destroyCdpAgents } = require('./cdp');
@@ -383,6 +396,46 @@ function resolvePluginSettingsWithDefaults(schema, rawValues = {}) {
   return fallback;
 }
 
+const RESTRICTED_EXTERNAL_WRITE_PATTERNS = Object.freeze([
+  /(?:^|\/)Library\/Launch(?:Agents|Daemons)(?:$|\/)/i,
+  /(?:^|\/)\.config(?:$|\/)/i,
+  /(?:^|\/)\.agy-daddy(?:$|\/)/i,
+  /^\/(?:usr\/local\/(?:bin|sbin)|opt\/homebrew\/(?:bin|sbin)|usr\/bin|bin|sbin|usr\/sbin)(?:$|\/)/i
+]);
+
+function normalizeForwardPath(p) {
+  return String(p || '').replace(/\\/g, '/').replace(/\/+$/, '') || '/';
+}
+
+function isPathInsideBase(candidatePath, basePath) {
+  const isWin = process.platform === 'win32';
+  const normCand = normalizeForwardPath(candidatePath);
+  const normBase = normalizeForwardPath(basePath);
+  const cmpCand = isWin ? normCand.toLowerCase() : normCand;
+  const cmpBase = isWin ? normBase.toLowerCase() : normBase;
+  if (cmpBase === '/') return true;
+  return cmpCand === cmpBase || cmpCand.startsWith(`${cmpBase}/`);
+}
+
+function isExternalWriteGrantPathSafe(rawPath, homeDir, stateDir) {
+  const check = isPathSafeForPermission(rawPath, homeDir);
+  if (!check.ok) return { ok: false, reason: 'FORBIDDEN_FS_PATH' };
+
+  const candidates = [check.resolved, check.real].filter(Boolean);
+  for (const cand of candidates) {
+    const norm = normalizeForwardPath(cand);
+    if (RESTRICTED_EXTERNAL_WRITE_PATTERNS.some((re) => re.test(norm))) {
+      return { ok: false, reason: 'RESTRICTED_SYSTEM_OR_CONFIG_PATH' };
+    }
+    if (stateDir) {
+      if (isPathInsideBase(cand, path.resolve(stateDir)) || isPathInsideBase(cand, safeRealpath(stateDir))) {
+        return { ok: false, reason: 'HOST_STATE_DIR_FORBIDDEN' };
+      }
+    }
+  }
+  return { ok: true, resolved: check.resolved, real: check.real };
+}
+
 function isPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
@@ -561,12 +614,20 @@ class AgyDaddyDaemon extends EventEmitter {
         else if (active) nodeState = 'active';
         else nodeState = diagnostic ? 'error' : 'inactive';
       }
+      const trustPolicy = active?.trustPolicy || (manifest
+        ? evaluateTrustPolicy(manifest, record?.trustLevel || 'T2', record?.grantedPermissions || [])
+        : { trustLevel: record?.trustLevel || 'T2', granted: record?.grantedPermissions || [] });
+      const isolationReport = manifest
+        ? buildPluginCapabilityReport(manifest, trustPolicy, this.resolvePluginIsolationMeta(id, active))
+        : null;
       return {
         id,
         name: this.pickLocaleText(manifest?.displayName, id),
         enabled,
         manifest,
         nodeState,
+        trustLevel: trustPolicy.trustLevel,
+        isolationReport,
         lastError: diagnostic?.message || active?.lastError || null,
         lastErrorStack: diagnostic?.stack || null,
         lastErrorAt: diagnostic?.at || null
@@ -880,6 +941,98 @@ class AgyDaddyDaemon extends EventEmitter {
     return { rendererNotified };
   }
 
+  getHostFsWriteGrantsPath() {
+    return path.join(this.stateDir, 'host-fs-write-grants.json');
+  }
+
+  getPluginApprovedWritePaths(pluginId) {
+    const safeId = assertSafePluginId(pluginId);
+    const grantsFile = this.getHostFsWriteGrantsPath();
+    const { data } = safeReadJsonSync(grantsFile, {}, { quarantineCorrupt: false });
+    const list = Array.isArray(data?.[safeId]) ? data[safeId] : [];
+    const homeDir = this.options.homeDir || os.homedir();
+    const out = [];
+    const seen = new Set();
+    for (const rawPath of list) {
+      const trimmed = typeof rawPath === 'string' ? rawPath.trim() : '';
+      if (!trimmed) continue;
+      const check = isExternalWriteGrantPathSafe(trimmed, homeDir, this.stateDir);
+      if (!check.ok) continue;
+      const normalized = check.resolved || check.real;
+      if (!seen.has(normalized)) {
+        seen.add(normalized);
+        out.push(normalized);
+      }
+    }
+    return out;
+  }
+
+  async setPluginApprovedWritePaths(pluginId, rawPaths = [], opts = {}) {
+    const safeId = assertSafePluginId(pluginId);
+    const homeDir = this.options.homeDir || os.homedir();
+    const inputList = Array.isArray(rawPaths) ? rawPaths : [];
+    const nextList = [];
+    const rejected = [];
+    const seen = new Set();
+    for (const rawPath of inputList) {
+      const trimmed = typeof rawPath === 'string' ? rawPath.trim() : '';
+      if (!trimmed) continue;
+      const check = isExternalWriteGrantPathSafe(trimmed, homeDir, this.stateDir);
+      if (!check.ok) {
+        rejected.push({ path: trimmed, reason: check.reason || 'FORBIDDEN_WRITE_PATH' });
+        continue;
+      }
+      const normalized = check.resolved || check.real;
+      if (!seen.has(normalized)) {
+        seen.add(normalized);
+        nextList.push(normalized);
+      }
+    }
+
+    if (opts.strict === true && rejected.length > 0) {
+      return {
+        ok: false,
+        error: 'FORBIDDEN_WRITE_PATH',
+        rejected
+      };
+    }
+
+    const grantsFile = this.getHostFsWriteGrantsPath();
+    const lockResult = withFileLockSync(grantsFile, () => {
+      const { data } = safeReadJsonSync(grantsFile, {}, { quarantineCorrupt: false });
+      const currentMap = isPlainObj(data) ? { ...data } : {};
+      const prevList = Array.isArray(currentMap[safeId]) ? currentMap[safeId] : [];
+      const changed = prevList.length !== nextList.length
+        || prevList.some((p, idx) => p !== nextList[idx]);
+      if (!changed) {
+        return { changed: false, paths: nextList };
+      }
+      if (nextList.length > 0) {
+        currentMap[safeId] = nextList;
+      } else {
+        delete currentMap[safeId];
+      }
+      const wr = safeWriteJsonSync(grantsFile, currentMap);
+      if (!wr.ok) {
+        throw new Error(wr.error || 'Failed to write host-fs-write-grants.json');
+      }
+      return { changed: true, paths: nextList };
+    });
+
+    const active = this.activePlugins.get(safeId);
+    let reloaded = false;
+    if (lockResult.changed && opts.reloadIfActive !== false && active?.workerHandle) {
+      await this.reloadPlugin(safeId);
+      reloaded = true;
+    }
+    return {
+      ok: true,
+      changed: lockResult.changed,
+      paths: lockResult.paths,
+      reloaded
+    };
+  }
+
   async updatePluginSettings(pluginId, patch = {}, opts = {}) {
     const safeId = assertSafePluginId(pluginId);
     const store = new PluginDataStore(safeId, this.options);
@@ -887,7 +1040,8 @@ class AgyDaddyDaemon extends EventEmitter {
       ? opts.schema
       : this.loadPluginSettingsSchema(safeId, opts.manifest || null, opts.installPath || null);
     const prevValues = this.getPluginSettings(safeId, { ...opts, schema });
-    const candidate = { ...prevValues, ...(isPlainObj(patch) ? patch : {}) };
+    const rawPatch = isPlainObj(patch) ? patch : {};
+    const candidate = { ...prevValues, ...rawPatch };
 
     let nextValues = candidate;
     if (schema) {
@@ -949,6 +1103,11 @@ class AgyDaddyDaemon extends EventEmitter {
       err.code = 'COMMAND_NOT_FOUND';
       err.statusCode = 404;
       throw err;
+    }
+    if (rec.pluginId === '__host__' || rec.commandId.startsWith('host.')) {
+      if (opts.callerPluginId && opts.callerPluginId !== '__host__') {
+        assertHostCommandAllowed(rec.commandId, opts.callerPermissions || [], opts.callerPluginId);
+      }
     }
     const result = await rec.handler(...(Array.isArray(args) ? args : []));
     return result === undefined ? null : result;
@@ -1125,7 +1284,11 @@ class AgyDaddyDaemon extends EventEmitter {
           return daemon.registerCommand(pluginId, commandId, handler);
         },
         execute(commandId, args = []) {
-          return daemon.executeCommand(commandId, args);
+          return daemon.executeCommand(commandId, args, {
+            callerPluginId: pluginId,
+            callerTrustLevel: trustPolicy?.trustLevel || 'T0',
+            callerPermissions: perms
+          });
         }
       },
       tray: daemon.trayManager.createScopedApi(pluginId, {
@@ -1140,11 +1303,88 @@ class AgyDaddyDaemon extends EventEmitter {
     };
   }
 
+  resolvePluginIsolationMeta(pluginId, activeEntry = null) {
+    if (activeEntry?.workerHandle?.isolationMeta) {
+      return activeEntry.workerHandle.isolationMeta;
+    }
+    const diag = this.pluginErrors.get(pluginId);
+    if (diag && (diag.code === 'PERMISSION_MODEL_UNSUPPORTED' || String(diag.message || '').includes('PERMISSION_MODEL_UNSUPPORTED'))) {
+      return {
+        permissionModel: 'unsupported',
+        envWhitelistActive: false,
+        refusalReason: diag.message || 'PERMISSION_MODEL_UNSUPPORTED'
+      };
+    }
+    return null;
+  }
+
   async spawnWorkerPlugin(pluginId, pluginDir, manifest, trustPolicy, bridgeTokenOverride = null) {
     const bridgeToken = bridgeTokenOverride || this.bridge.issuePluginToken(pluginId);
-    const worker = fork(WORKER_SCRIPT, [], {
+    const canonicalHostDir = safeRealpath(HOST_ROOT);
+    const canonicalWorkerScript = safeRealpath(WORKER_SCRIPT);
+    const canonicalPluginDir = safeRealpath(pluginDir);
+    const canonicalStateDir = safeRealpath(this.stateDir);
+    const pluginDataDir = getPluginDataDir(pluginId, { ...this.options, stateDir: canonicalStateDir });
+    const workspaceRoots = [
+      ...(this.options.workspaceRoot ? [path.resolve(this.options.workspaceRoot)] : []),
+      ...(Array.isArray(this.options.workspaceRoots) ? this.options.workspaceRoots : [])
+    ].filter(Boolean);
+    const settingsSchema = this.loadPluginSettingsSchema(pluginId, manifest, pluginDir);
+    const settingsValues = this.getPluginSettings(pluginId, { manifest, installPath: pluginDir, schema: settingsSchema });
+    const envResult = buildWorkerEnv(process.env, {
+      pluginId,
+      hostDir: canonicalHostDir,
+      trustLevel: trustPolicy?.trustLevel || 'T2',
+      grantedEnv: trustPolicy?.grantedEnv || [],
+      filterExistingPathDirs: true
+    });
+    const approvedWritePaths = [];
+    if ((trustPolicy?.granted || []).includes('fs:user-files')) {
+      const hostApprovedWritePaths = this.getPluginApprovedWritePaths(pluginId);
+      if (hostApprovedWritePaths.length > 0) {
+        approvedWritePaths.push(...hostApprovedWritePaths);
+      } else {
+        const grantedEnvList = Array.isArray(trustPolicy?.grantedEnv) ? trustPolicy.grantedEnv : [];
+        const hasExportEnv = process.platform === 'win32'
+          ? grantedEnvList.some((k) => String(k).toUpperCase() === 'AGY_DADDY_EXPORT_DIR')
+          : grantedEnvList.includes('AGY_DADDY_EXPORT_DIR');
+        if (hasExportEnv) {
+          const exportDir = getEnvValue(envResult.env, 'AGY_DADDY_EXPORT_DIR');
+          if (exportDir) approvedWritePaths.push(exportDir);
+        }
+      }
+    }
+    const permResult = buildWorkerPermissionArgs({
+      pluginDir: canonicalPluginDir,
+      pluginDataDir,
+      hostDir: canonicalHostDir,
+      grantedPermissions: trustPolicy?.granted || [],
+      grantedFsPaths: trustPolicy?.grantedFsPaths || [],
+      grantedFsWritePaths: approvedWritePaths,
+      grantedEnv: trustPolicy?.grantedEnv || [],
+      workspaceRoots,
+      sourceEnv: envResult.env,
+      allowedFlags: this.options.allowedNodeEnvironmentFlags || process.allowedNodeEnvironmentFlags
+    });
+    if (!permResult.supported || !permResult.flag) {
+      const permErr = new Error(
+        `PERMISSION_MODEL_UNSUPPORTED: Node runtime ${process.version} does not support --permission/--experimental-permission; refusing to start non-T0 worker for ${pluginId}`
+      );
+      permErr.code = 'PERMISSION_MODEL_UNSUPPORTED';
+      throw permErr;
+    }
+    const isolationMeta = {
+      permissionModel: permResult.flag || 'unsupported',
+      envWhitelistActive: true,
+      grantedEnv: trustPolicy?.grantedEnv || [],
+      fsReadPaths: permResult.fsReadPaths,
+      fsWritePaths: permResult.fsWritePaths,
+      allowChildProcess: permResult.allowChildProcess
+    };
+    const worker = fork(canonicalWorkerScript, [], {
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-      env: { ...process.env, AGY_DADDY_WORKER: '1', AGY_DADDY_PLUGIN_ID: pluginId, AGY_DADDY_HOST_DIR: HOST_ROOT }
+      env: envResult.env,
+      execArgv: permResult.execArgv
     });
     this._liveWorkers.add(worker);
     worker.once('exit', () => this._liveWorkers.delete(worker));
@@ -1152,7 +1392,9 @@ class AgyDaddyDaemon extends EventEmitter {
     const pendingBridge = new Map();
     const pendingService = new Map();
     const pendingCommand = new Map();
+    const pendingHook = new Map();
     const pendingTrayClick = new Map();
+    const workerHookDisposers = new Map();
     const workerOverlayHandles = new Map();
     let seq = 0;
 
@@ -1213,6 +1455,15 @@ class AgyDaddyDaemon extends EventEmitter {
         else p.resolve(msg.result);
         return;
       }
+      if (msg.type === 'hook-reply') {
+        const p = pendingHook.get(msg.reqId);
+        if (!p) return;
+        pendingHook.delete(msg.reqId);
+        clearTimeout(p.timer);
+        if (msg.error) p.reject(new Error(msg.error));
+        else p.resolve(msg.result);
+        return;
+      }
       if (msg.type === 'tray-click-reply') {
         const p = pendingTrayClick.get(msg.reqId);
         if (!p) return;
@@ -1233,6 +1484,7 @@ class AgyDaddyDaemon extends EventEmitter {
         try {
           const { action, payload } = msg;
           const perms = trustPolicy.granted || [];
+          assertWorkerIpcAllowed(action, trustPolicy.trustLevel || 'T2', perms);
           if (action === 'registerRoute') {
             if (!perms.includes('bridge:route')) throw new Error('Permission denied: bridge:route');
             const routeTimeoutMs = Math.max(1000, Math.min(60000, Number(payload?.timeoutMs) || 8000));
@@ -1329,13 +1581,22 @@ class AgyDaddyDaemon extends EventEmitter {
             }
             reply(true);
           } else if (action === 'executeCommand') {
-            const res = await this.executeCommand(payload.commandId, payload.args || []);
+            const res = await this.executeCommand(payload.commandId, payload.args || [], {
+              callerPluginId: pluginId,
+              callerTrustLevel: trustPolicy.trustLevel || 'T2',
+              callerPermissions: perms
+            });
             reply(res);
           } else if (action === 'registerTrayMenuItem') {
             const hydrated = hydrateWorkerTrayDef(payload.def);
             const handle = this.trayManager.registerPluginMenuItem(pluginId, hydrated, {
               pluginDir,
-              executeCommand: (cmdId, args, opts) => this.executeCommand(cmdId, args, opts)
+              executeCommand: (cmdId, args, opts) => this.executeCommand(cmdId, args, {
+                ...(opts || {}),
+                callerPluginId: pluginId,
+                callerTrustLevel: trustPolicy.trustLevel || 'T2',
+                callerPermissions: perms
+              })
             });
             reply({ id: handle.id, fullId: handle.fullId });
           } else if (action === 'updateTrayMenuItem') {
@@ -1399,17 +1660,46 @@ class AgyDaddyDaemon extends EventEmitter {
               });
             }
             reply(await this.bridge.invokeHostRoute(normalized, payload?.body || {}, { pluginId, via: 'host.control' }));
+          } else if (action === 'registerHook') {
+            const hookId = payload?.hookId;
+            const hookName = String(payload?.hookName || '').trim();
+            if (!hookName) throw new Error('hookName must be a non-empty string');
+            if ((hookName === 'hostLaunchArgs' || hookName === 'hostLaunchEnv') && !perms.includes('host:launch-args')) {
+              throw Object.assign(new Error(`HOOK_PERMISSION_DENIED: ${pluginId} requires host:launch-args`), {
+                code: 'HOOK_PERMISSION_DENIED'
+              });
+            }
+            const dispose = this.bus.registerHook(pluginId, hookName, (ctx) => {
+              const reqId = ++seq;
+              return new Promise((resolve, reject) => {
+                const timer = setTimeout(() => {
+                  pendingHook.delete(reqId);
+                  reject(new Error(`Worker hook timeout: ${hookName}`));
+                }, 5000);
+                pendingHook.set(reqId, { resolve, reject, timer });
+                worker.send({ type: 'hook-invoke', reqId, hookId, ctx });
+              });
+            });
+            if (hookId !== undefined && hookId !== null) {
+              workerHookDisposers.set(hookId, dispose);
+            }
+            reply(true);
+          } else if (action === 'unregisterHook') {
+            const dispose = workerHookDisposers.get(payload?.hookId);
+            if (typeof dispose === 'function') {
+              workerHookDisposers.delete(payload.hookId);
+              dispose();
+            }
+            reply(true);
           } else {
             throw new Error(`Unknown worker IPC action: ${action}`);
           }
         } catch (err) {
           reply(null, err?.message || String(err), err?.code || null);
         }
+      return;
       }
     });
-
-    const settingsSchema = this.loadPluginSettingsSchema(pluginId, manifest, pluginDir);
-    const settingsValues = this.getPluginSettings(pluginId, { manifest, installPath: pluginDir, schema: settingsSchema });
 
     try {
       await new Promise((resolve, reject) => {
@@ -1437,11 +1727,11 @@ class AgyDaddyDaemon extends EventEmitter {
         worker.send({
           type: 'init',
           pluginId,
-          pluginDir,
+          pluginDir: canonicalPluginDir,
           manifest,
           mainPath: manifest.main,
           grantedPermissions: trustPolicy.granted,
-          stateDir: this.stateDir,
+          stateDir: canonicalStateDir,
           bridgePort: this.bridge.port,
           pluginToken: bridgeToken,
           settingsSchema,
@@ -1464,11 +1754,17 @@ class AgyDaddyDaemon extends EventEmitter {
       for (const [, p] of pendingBridge) { clearTimeout(p.timer); p.reject(new Error('Worker exited')); }
       for (const [, p] of pendingService) { clearTimeout(p.timer); p.reject(new Error('Worker exited')); }
       for (const [, p] of pendingCommand) { clearTimeout(p.timer); p.reject(new Error('Worker exited')); }
+      for (const [, p] of pendingHook) { clearTimeout(p.timer); p.reject(new Error('Worker exited')); }
       for (const [, p] of pendingTrayClick) { clearTimeout(p.timer); p.reject(new Error('Worker exited')); }
+      for (const [, dispose] of workerHookDisposers) {
+        try { dispose(); } catch {}
+      }
       pendingBridge.clear();
       pendingService.clear();
       pendingCommand.clear();
+      pendingHook.clear();
       pendingTrayClick.clear();
+      workerHookDisposers.clear();
       if (this.running && !worker._intentionalStop) {
         this.recordPluginFailure(pluginId, new Error(`Worker crashed (code=${code}, signal=${signal})`));
         this.bus.disposePlugin(pluginId);
@@ -1482,7 +1778,7 @@ class AgyDaddyDaemon extends EventEmitter {
       }
     });
 
-    return { worker };
+    return { worker, isolationMeta };
   }
 
   clearPluginRequireCache(installPath) {
@@ -1542,7 +1838,12 @@ class AgyDaddyDaemon extends EventEmitter {
       if (Array.isArray(manifest.contributes?.['tray.menu'])) {
         this.trayManager.registerManifestContributions(manifest.id, manifest, {
           pluginDir: record.installPath,
-          executeCommand: (cmdId, args, opts) => this.executeCommand(cmdId, args, opts)
+          executeCommand: (cmdId, args, cmdOpts) => this.executeCommand(cmdId, args, {
+            ...(cmdOpts || {}),
+            callerPluginId: manifest.id,
+            callerTrustLevel: trustPolicy.trustLevel || 'T2',
+            callerPermissions: trustPolicy.granted || []
+          })
         });
       }
 
@@ -1701,7 +2002,8 @@ class AgyDaddyDaemon extends EventEmitter {
         npmPackage: item.npmPackage || '',
         sourceKind: item.sourceKind || '',
         sourceSpec: item.sourceSpec || '',
-        marketStats: item.marketStats || null
+        marketStats: item.marketStats || null,
+        isolationReport: item.isolationReport || null
       };
     }
     return meta;
@@ -1732,6 +2034,12 @@ class AgyDaddyDaemon extends EventEmitter {
           })
         : null;
       const installHealth = this.getPluginInstallHealth(rec);
+      const effectiveTrust = activeEntry?.trustPolicy || (manifest
+        ? evaluateTrustPolicy(manifest, rec.trustLevel || 'T2', rec.grantedPermissions || [])
+        : { trustLevel: rec.trustLevel || 'T2', granted: rec.grantedPermissions || [] });
+      const isolationReport = manifest
+        ? buildPluginCapabilityReport(manifest, effectiveTrust, this.resolvePluginIsolationMeta(rec.id, activeEntry))
+        : null;
       byId.set(rec.id, {
         id: rec.id,
         displayName: this.pickLocaleText(manifest?.displayName, rec.id),
@@ -1747,6 +2055,7 @@ class AgyDaddyDaemon extends EventEmitter {
         nativeInfo,
         hasRollback: fs.existsSync(rollbackDir),
         permissions: Array.isArray(rec.grantedPermissions) ? rec.grantedPermissions : (manifest?.permissions || []),
+        isolationReport,
         sourceKind: rec.sourceKind || 'local',
         sourceSpec: rec.sourceSpec || '',
         marketplaceSourceId: rec.marketplaceSourceId || null,
@@ -1805,6 +2114,7 @@ class AgyDaddyDaemon extends EventEmitter {
         nativeInfo,
         hasRollback: false,
         permissions: Array.isArray(entry.trustPolicy?.granted) ? entry.trustPolicy.granted : [],
+        isolationReport: buildPluginCapabilityReport(entry.manifest, entry.trustPolicy, this.resolvePluginIsolationMeta(id, entry)),
         sourceKind: entry.record?.sourceKind || 'memory',
         sourceSpec: entry.record?.sourceSpec || '',
         repo: regEntry?.repo || '',
@@ -2682,7 +2992,9 @@ class AgyDaddyDaemon extends EventEmitter {
       const action = String(body?.action || 'get').toLowerCase();
       const schema = this.loadPluginSettingsSchema(pluginId);
       if (action === 'update' || action === 'save') {
-        const res = await this.updatePluginSettings(pluginId, body?.values || body?.patch || {}, { schema });
+        const res = await this.updatePluginSettings(pluginId, body?.values || body?.patch || {}, {
+          schema
+        });
         if (!res?.ok) return res;
         const redacted = redactWriteOnlySettings(schema, res.values);
         const hasSecretState = Object.keys(redacted.secretState).length > 0;
@@ -2699,6 +3011,40 @@ class AgyDaddyDaemon extends EventEmitter {
         values: redacted.values,
         ...(hasSecretState ? { secretState: redacted.secretState } : {}),
         schema
+      };
+    });
+    this.bridge.registerHostRoute('/host/plugins/fs-write-grants', async (body, meta) => {
+      if (meta?.via === 'host.control') {
+        const err = new Error('PERMISSION_DENIED: host.control cannot modify fs write grants');
+        err.code = 'PERMISSION_DENIED';
+        err.statusCode = 403;
+        throw err;
+      }
+      const pluginId = String(body?.pluginId || '').trim();
+      if (!pluginId) throw new Error('pluginId is required');
+      const action = String(body?.action || 'get').toLowerCase();
+      if (action === 'set' || action === 'update') {
+        if (body?.confirm !== true) {
+          return { ok: false, error: 'CONFIRMATION_REQUIRED' };
+        }
+        const paths = Array.isArray(body?.paths) ? body.paths : [];
+        const res = await this.setPluginApprovedWritePaths(pluginId, paths, {
+          reloadIfActive: true,
+          strict: true
+        });
+        if (!res.ok) return res;
+        return {
+          ok: true,
+          pluginId,
+          changed: res.changed,
+          paths: res.paths,
+          reloaded: res.reloaded
+        };
+      }
+      return {
+        ok: true,
+        pluginId,
+        paths: this.getPluginApprovedWritePaths(pluginId)
       };
     });
     this.bridge.registerHostRoute('/host/commands/run', async (body) => {
@@ -2778,7 +3124,13 @@ class AgyDaddyDaemon extends EventEmitter {
       const commandId = String(body?.commandId || '').trim();
       if (!commandId) throw new Error('commandId is required');
       const args = Array.isArray(body?.args) ? body.args : [];
-      const result = await this.executeCommand(commandId, args, { pluginId: meta.pluginId });
+      const activeEntry = this.activePlugins.get(meta.pluginId);
+      const result = await this.executeCommand(commandId, args, {
+        pluginId: meta.pluginId,
+        callerPluginId: meta.pluginId,
+        callerTrustLevel: activeEntry?.trustPolicy?.trustLevel || 'T2',
+        callerPermissions: activeEntry?.trustPolicy?.granted || []
+      });
       return { ok: true, result };
     });
   }

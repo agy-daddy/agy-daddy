@@ -195,6 +195,89 @@
         "zh-CN": "选择用量统计面板与导出分享图片的统一配色方案，默认跟随宿主当前主题配色",
         "en": "Select a unified color scheme for both the usage panel and exported share images (defaults to host theme)"
       }
+    },
+    {
+      "key": "budgetEnabled",
+      "type": "boolean",
+      "default": false,
+      "group": { "zh-CN": "预算告警与耗尽预测", "en": "Budget Alerts & Depletion Forecast" },
+      "label": { "zh-CN": "启用预算阈值告警", "en": "Enable budget threshold alerts" },
+      "description": {
+        "zh-CN": "开启后按所选周期监控成本或 Token 预算，跨过阈值时插件内弹窗与顶栏胶囊变色提醒（同一周期同一阈值仅提醒一次）",
+        "en": "Monitor cost or token budget per period; triggers an in-plugin toast and topbar capsule color alert once per threshold per period"
+      }
+    },
+    {
+      "key": "budgetPeriod",
+      "type": "enum",
+      "default": "month",
+      "group": { "zh-CN": "预算告警与耗尽预测", "en": "Budget Alerts & Depletion Forecast" },
+      "options": [
+        { "value": "day", "label": { "zh-CN": "每日（自然日）", "en": "Daily" } },
+        { "value": "week", "label": { "zh-CN": "每周（自然周）", "en": "Weekly" } },
+        { "value": "month", "label": { "zh-CN": "每月（自然月）", "en": "Monthly" } }
+      ],
+      "label": { "zh-CN": "预算周期", "en": "Budget period" },
+      "description": {
+        "zh-CN": "设置预算统计与跨周期自动重置的时间窗口（每日 / 每周 / 每月）",
+        "en": "Time window for budget tracking and automatic reset (Daily / Weekly / Monthly)"
+      }
+    },
+    {
+      "key": "budgetMetric",
+      "type": "enum",
+      "default": "cost",
+      "group": { "zh-CN": "预算告警与耗尽预测", "en": "Budget Alerts & Depletion Forecast" },
+      "options": [
+        { "value": "cost", "label": { "zh-CN": "估算成本（跟随展示币种）", "en": "Estimated Cost (display currency)" } },
+        { "value": "tokens", "label": { "zh-CN": "Token 用量", "en": "Token Usage" } }
+      ],
+      "label": { "zh-CN": "预算指标", "en": "Budget metric" },
+      "description": {
+        "zh-CN": "选择按估算 API 成本（USD/CNY）或按总 Token 数控制预算",
+        "en": "Track budget against estimated API cost (USD/CNY) or total tokens"
+      }
+    },
+    {
+      "key": "budgetLimit",
+      "type": "number",
+      "min": 0,
+      "max": 1000000000000,
+      "default": 0,
+      "group": { "zh-CN": "预算告警与耗尽预测", "en": "Budget Alerts & Depletion Forecast" },
+      "placeholder": "100",
+      "label": { "zh-CN": "预算上限", "en": "Budget limit" },
+      "description": {
+        "zh-CN": "按上方所选指标填写预算上限（成本单位跟随展示币种，Token 填写完整整数如 10000000）；0 表示未配置上限",
+        "en": "Budget cap in selected metric (display currency for cost, integer tokens for token usage); 0 disables alert evaluation"
+      }
+    },
+    {
+      "key": "budgetThresholds",
+      "type": "string",
+      "default": "50, 80, 100",
+      "group": { "zh-CN": "预算告警与耗尽预测", "en": "Budget Alerts & Depletion Forecast" },
+      "placeholder": "50, 80, 100",
+      "label": { "zh-CN": "告警阈值（百分比，逗号分隔）", "en": "Alert thresholds (%, comma-separated)" },
+      "description": {
+        "zh-CN": "填写多个百分比阈值（如 50, 80, 100），跨过对应比例时触发一次告警",
+        "en": "Comma-separated percentage thresholds (e.g. 50, 80, 100) that trigger once per period when crossed"
+      }
+    },
+    {
+      "key": "forecastLookbackDays",
+      "type": "number",
+      "min": 1,
+      "max": 90,
+      "step": 1,
+      "default": 7,
+      "group": { "zh-CN": "预算告警与耗尽预测", "en": "Budget Alerts & Depletion Forecast" },
+      "placeholder": "7",
+      "label": { "zh-CN": "预测速率回溯天数 (N)", "en": "Forecast lookback days (N)" },
+      "description": {
+        "zh-CN": "基于近 N 天平均日速率预测本周期预算何时耗尽；有效数据不足 2 天时显示「数据不足」",
+        "en": "Lookback window (days) to estimate daily burn rate for budget depletion forecast; shows insufficient data when active days < 2"
+      }
     }
   ]
 }

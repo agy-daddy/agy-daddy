@@ -534,7 +534,10 @@ class MobileRemoteServer {
       return;
     }
 
-    const channel = classifyRequestChannel(req, { tunnelHostname: this.getTunnelHostname() });
+    const channel = classifyRequestChannel(req, {
+      tunnelHostname: this.getTunnelHostname(),
+      proxySecret: this.getProxySecret()
+    });
     if (!isChannelAllowed(channel, this.getChannels())) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy();
@@ -1003,7 +1006,10 @@ class MobileRemoteServer {
     const pathname = urlObj.pathname;
 
     // 后端逐通道 403 门禁检查
-    const channel = classifyRequestChannel(req, { tunnelHostname: this.getTunnelHostname() });
+    const channel = classifyRequestChannel(req, {
+      tunnelHostname: this.getTunnelHostname(),
+      proxySecret: this.getProxySecret()
+    });
     if (!isChannelAllowed(channel, this.getChannels())) {
       sendJson(res, 403, { ok: false, error: 'CHANNEL_DISABLED', channel });
       return;

@@ -127,13 +127,28 @@ test('MobileRemoteServer /pc reverse proxy: 302 slash canonicalization, header s
     await remoteServer.start();
     const base = remoteServer.getLocalUrl();
 
-    // 1. Loopback channel proxies /pc when allowed on both remote & target, injecting channel=loopback
-    const loopbackPc = await httpRequest(`${base}/pc/api/v1/echo?lb=1`, {
+    // 1. Forged x-agy-proxy-* headers over loopback without valid proxySecret are rejected as external (403)
+    const spoofedProxy = await httpRequest(`${base}/pc/api/v1/echo?lb=1`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'x-agy-proxy-evil': 'forged',
         'x-agy-proxy-secret': 'wrong'
+      },
+      body: { msg: 'loopback' }
+    });
+    assert.equal(spoofedProxy.status, 403);
+    assert.equal(spoofedProxy.json.error, 'CHANNEL_DISABLED');
+    assert.equal(spoofedProxy.json.channel, 'external');
+
+    // Trusted proxy headers on loopback strip x-agy-proxy-evil and inject canonical proxySecret
+    const loopbackPc = await httpRequest(`${base}/pc/api/v1/echo?lb=1`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-agy-proxy-channel': 'loopback',
+        'x-agy-proxy-secret': 'sec_proxy_123',
+        'x-agy-proxy-evil': 'forged'
       },
       body: { msg: 'loopback' }
     });
@@ -213,8 +228,8 @@ test('MobileRemoteServer /pc reverse proxy: 302 slash canonicalization, header s
     assert.equal(redirectRes.headers.location, '/pc/?token=tok_shared&session=s1');
     assert.equal(receivedHeaders.length, beforeCount);
 
-    // 3. /pc/ proxies HTML and strips spoofed x-agy-proxy-* headers while injecting trusted headers
-    const htmlRes = await httpRequest(`${base}/pc/`, {
+    // 3. Spoofed x-agy-proxy-* headers over Cloudflare/loopback are rejected 403; trusted proxy / clean Cloudflare headers proxy and strip extra x-agy-proxy-* headers
+    const spoofedHtml = await httpRequest(`${base}/pc/`, {
       headers: {
         'cf-ray': 'cf-2',
         Host: 'ag.example.com',
@@ -222,8 +237,31 @@ test('MobileRemoteServer /pc reverse proxy: 302 slash canonicalization, header s
         'x-agy-proxy-channel': 'loopback'
       }
     });
+    assert.equal(spoofedHtml.status, 403);
+    assert.equal(spoofedHtml.json.channel, 'external');
+
+    const htmlRes = await httpRequest(`${base}/pc/`, {
+      headers: {
+        'cf-ray': 'cf-2',
+        Host: 'ag.example.com'
+      }
+    });
     assert.equal(htmlRes.status, 200);
     assert.equal(htmlRes.text, '<html><body>PC-WEB-OK</body></html>');
+
+    const spoofedPost = await httpRequest(`${base}/pc/api/v1/echo?x=1`, {
+      method: 'POST',
+      headers: {
+        'cf-ray': 'cf-3',
+        Host: 'ag.example.com',
+        'Content-Type': 'application/json',
+        'x-agy-proxy-evil': 'forged',
+        'x-agy-proxy-secret': 'wrong'
+      },
+      body: { msg: 'hello' }
+    });
+    assert.equal(spoofedPost.status, 403);
+    assert.equal(spoofedPost.json.channel, 'external');
 
     const postRes = await httpRequest(`${base}/pc/api/v1/echo?x=1`, {
       method: 'POST',
@@ -232,7 +270,8 @@ test('MobileRemoteServer /pc reverse proxy: 302 slash canonicalization, header s
         Host: 'ag.example.com',
         'Content-Type': 'application/json',
         'x-agy-proxy-evil': 'forged',
-        'x-agy-proxy-secret': 'wrong'
+        'x-agy-proxy-channel': 'cloudflare',
+        'x-agy-proxy-secret': 'sec_proxy_123'
       },
       body: { msg: 'hello' }
     });

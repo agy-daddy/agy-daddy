@@ -44,13 +44,17 @@ function makeFakeChild({ code = 0, stdout = '', stderr = '', delayMs = 5, onKill
   child.stdout = new PassThrough();
   child.stderr = new PassThrough();
   child.killed = false;
-  let timer = setTimeout(() => {
-    if (stdout) child.stdout.write(stdout);
-    if (stderr) child.stderr.write(stderr);
-    child.stdout.end();
-    child.stderr.end();
-    child.emit('close', code, null);
-  }, delayMs);
+  let timer = null;
+  if (delayMs !== null) {
+    timer = setTimeout(() => {
+      if (stdout) child.stdout.write(stdout);
+      if (stderr) child.stderr.write(stderr);
+      child.stdout.end();
+      child.stderr.end();
+      child.emit('close', code, null);
+    }, delayMs);
+    timer.unref?.();
+  }
   child.kill = (sig = 'SIGTERM') => {
     child.killed = true;
     if (timer) {
@@ -91,7 +95,7 @@ test('remote workspace-browser & remote-provisioner: browse guards, injection bl
       if (bin === 'git' && args[0] === 'clone') {
         const target = args[args.length - 1];
         fs.mkdirSync(path.join(target, '.git'), { recursive: true });
-        return makeFakeChild({ code: 0, delayMs: 25 });
+        return makeFakeChild({ code: 0, delayMs: null });
       }
       if (bin === 'gh' && args[0] === '--version') {
         return makeFakeChild({ code: 0, stdout: 'gh version 2.50.0\n' });

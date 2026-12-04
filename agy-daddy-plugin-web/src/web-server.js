@@ -56,8 +56,12 @@ const SECURITY_HEADERS = Object.freeze({
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'Cache-Control': 'no-store',
-  'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' http: https:; frame-src 'self' blob: data:; object-src 'self' blob:; frame-ancestors 'none'"
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 });
+
+function isSafeHostHeader(host) {
+  return Boolean(host) && (/^[A-Za-z0-9.-]+(?::\d{1,5})?$/.test(host) || /^\[[0-9a-fA-F:]+\](?::\d{1,5})?$/.test(host));
+}
 
 const PING_CORS_HEADERS = Object.freeze({
   'Access-Control-Allow-Origin': '*',
@@ -3980,6 +3984,52 @@ class WebServer {
     }
   }
 
+  _buildHtmlCsp(req, nonce) {
+    const cleanNonce = String(nonce || '').replace(/[^A-Za-z0-9+/=_-]/g, '');
+    const connectOrigins = new Set(["'self'"]);
+    const reqHost = String(req?.headers?.host || '').trim();
+    if (isSafeHostHeader(reqHost)) {
+      const isHttps =
+        String(req?.headers?.['x-forwarded-proto'] || '').toLowerCase().includes('https') ||
+        String(req?.headers?.['x-agy-proxy-channel'] || '').trim().toLowerCase() === 'cloudflare' ||
+        Boolean(req?.socket?.encrypted);
+      if (isHttps) {
+        connectOrigins.add(`wss://${reqHost}`);
+      } else {
+        connectOrigins.add(`ws://${reqHost}`);
+        connectOrigins.add(`wss://${reqHost}`);
+      }
+    }
+    try {
+      const endpoints = this.getChannelEndpoints() || {};
+      for (const meta of Object.values(endpoints)) {
+        if (!meta || typeof meta !== 'object') continue;
+        for (const candidate of [meta.origin, meta.probeUrl, meta.url]) {
+          if (!candidate || typeof candidate !== 'string') continue;
+          try {
+            const u = new URL(candidate);
+            if (u.protocol === 'http:' || u.protocol === 'https:') {
+              connectOrigins.add(u.origin);
+            }
+          } catch {}
+        }
+      }
+    } catch {}
+    const scriptSrc = cleanNonce ? `'self' 'nonce-${cleanNonce}'` : "'self'";
+    return [
+      "default-src 'self'",
+      `script-src ${scriptSrc}`,
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: blob:",
+      `connect-src ${Array.from(connectOrigins).join(' ')}`,
+      "frame-src 'self' blob: data:",
+      "object-src 'none'",
+      "base-uri 'none'",
+      "form-action 'self'",
+      "frame-ancestors 'none'"
+    ].join('; ');
+  }
+
   _serveStatic(res, method, pathname) {
     if (!this.staticDir || !fs.existsSync(this.staticDir)) {
       sendJson(res, 404, { ok: false, error: 'NOT_FOUND' });
@@ -4035,14 +4085,26 @@ class WebServer {
     const relFromRoot = path.relative(realRoot, targetFile).split(path.sep).join('/');
     const isImmutableAsset = relFromRoot.startsWith('assets/');
     const stat = fs.statSync(targetFile);
-    const content = fs.readFileSync(targetFile);
+    let content = fs.readFileSync(targetFile);
     const headers = {
       'Content-Type': contentType,
       ...SECURITY_HEADERS,
       'Cache-Control': isImmutableAsset ? 'public, max-age=31536000, immutable' : 'no-store'
     };
+    const isHtml = ext === '.html';
+    if (isHtml) {
+      const nonce = crypto.randomBytes(16).toString('base64');
+      const htmlWithNonce = content.toString('utf8').replace(
+        /<script(?![^>]*\bnonce=)([^>]*)>/gi,
+        `<script nonce="${nonce}"$1>`
+      );
+      content = Buffer.from(htmlWithNonce, 'utf8');
+      headers['Content-Security-Policy'] = this._buildHtmlCsp(res.req, nonce);
+    }
     if (COMPRESSIBLE_STATIC_EXTS.has(ext) && content.byteLength >= GZIP_MIN_BYTES && acceptsGzip(res.req)) {
-      const gz = getCachedGzip(`web:${targetFile}:${stat.mtimeMs}:${stat.size}`, content);
+      const gz = isHtml
+        ? zlib.gzipSync(content, { level: 6 })
+        : getCachedGzip(`web:${targetFile}:${stat.mtimeMs}:${stat.size}`, content);
       headers['Content-Encoding'] = 'gzip';
       headers['Content-Length'] = String(gz.byteLength);
       headers.Vary = mergeVaryHeader(headers.Vary, 'Accept-Encoding');

@@ -584,10 +584,10 @@ test('D5: staticDir hosting with SPA fallback and JSON 404 for unknown /api/v1/*
   }
 });
 
-test('D6: CSP allows inline styles + safe same-origin frames/images and per-sessionId SSE delta pump emits changes and cleans up on disconnect/stop', async () => {
+test('D6: CSP tightens script/connect/object/base/form directives and per-sessionId SSE delta pump emits changes and cleans up on disconnect/stop', async () => {
   assert.equal(
     SECURITY_HEADERS['Content-Security-Policy'],
-    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' http: https:; frame-src 'self' blob: data:; object-src 'self' blob:; frame-ancestors 'none'"
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
   );
 
   const pairingToken = 'delta-pump-token-123';
@@ -2271,8 +2271,43 @@ test('D23: /api/v1/ping CORS/PNA headers, CSP connect-src, /pc proxy secret anti
   const bearer = { Authorization: 'Bearer pairing-secret-token-12345' };
 
   try {
-    // 1. CSP allows cross-origin connect-src probes
-    assert.match(SECURITY_HEADERS['Content-Security-Policy'], /connect-src 'self' http: https:/);
+    // 1. Static SECURITY_HEADERS disallow blanket http:/https: in connect-src and unsafe-inline in script-src
+    const staticCsp = SECURITY_HEADERS['Content-Security-Policy'];
+    assert.doesNotMatch(staticCsp, /script-src[^;]*'unsafe-inline'/);
+    assert.doesNotMatch(staticCsp, /connect-src[^;]*\bhttps?:/);
+    assert.match(staticCsp, /object-src 'none'/);
+    assert.match(staticCsp, /base-uri 'none'/);
+    assert.match(staticCsp, /form-action 'self'/);
+    assert.match(staticCsp, /frame-ancestors 'none'/);
+
+    // 1b. Dynamic HTML CSP emits per-request nonce and narrows connect-src to configured channel endpoints
+    const tmpStatic = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-web-csp-'));
+    const prevStaticDir = srv.staticDir;
+    srv.staticDir = tmpStatic;
+    try {
+      fs.writeFileSync(path.join(tmpStatic, 'index.html'), '<!doctype html><html><head><script>window.__ok=1;</script></head><body><div id="root"></div></body></html>');
+      const htmlRes1 = await httpRequest(`${base}/`);
+      const htmlRes2 = await httpRequest(`${base}/`);
+      assert.equal(htmlRes1.status, 200);
+      const csp1 = String(htmlRes1.headers['content-security-policy'] || '');
+      const csp2 = String(htmlRes2.headers['content-security-policy'] || '');
+      assert.doesNotMatch(csp1, /script-src[^;]*'unsafe-inline'/);
+      assert.doesNotMatch(csp1, /connect-src[^;]*\shttps?:(?:\s|;|$)/);
+      const nonce1 = csp1.match(/script-src 'self' 'nonce-([^']+)'/)?.[1];
+      const nonce2 = csp2.match(/script-src 'self' 'nonce-([^']+)'/)?.[1];
+      assert.ok(nonce1 && nonce2 && nonce1 !== nonce2, 'Each HTML response must carry a unique script nonce');
+      assert.ok(htmlRes1.text.includes(`<script nonce="${nonce1}">`), 'HTML inline script must receive matching nonce attribute');
+      assert.match(csp1, /connect-src 'self' /);
+      assert.match(csp1, /https:\/\/ag\.example\.com/);
+      assert.match(csp1, new RegExp(`ws://127\\.0\\.0\\.1:${info.port}`));
+      assert.match(csp1, /object-src 'none'/);
+      assert.match(csp1, /base-uri 'none'/);
+      assert.match(csp1, /form-action 'self'/);
+      assert.match(csp1, /frame-ancestors 'none'/);
+    } finally {
+      srv.staticDir = prevStaticDir;
+      fs.rmSync(tmpStatic, { recursive: true, force: true });
+    }
 
     // 2. Unauthenticated /api/v1/ping OPTIONS & GET with CORS + PNA and zero secrets
     const pingOpt = await httpRequest(`${base}/api/v1/ping`, { method: 'OPTIONS' });

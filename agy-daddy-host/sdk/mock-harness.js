@@ -94,6 +94,20 @@ function createMockElement(tagName, ownerDoc) {
       if (children.length > 0) return children.map((c) => c.outerHTML || c.textContent || '').join('');
       return rawHtml;
     },
+    get outerHTML() {
+      const tag = String(el.tagName || 'div').toLowerCase();
+      const attrPairs = [];
+      if (el.id && !attrs.has('id')) attrPairs.push(`id="${String(el.id).replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`);
+      if (el.className && !attrs.has('class')) attrPairs.push(`class="${String(el.className).replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`);
+      for (const [k, v] of attrs.entries()) {
+        attrPairs.push(`${k}="${String(v).replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`);
+      }
+      const attrStr = attrPairs.length ? ` ${attrPairs.join(' ')}` : '';
+      const inner = children.length > 0
+        ? el.innerHTML
+        : (rawHtml || (rawText ? String(rawText).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') : ''));
+      return `<${tag}${attrStr}>${inner}</${tag}>`;
+    },
     set innerHTML(v) {
       rawHtml = String(v ?? '');
       rawText = '';

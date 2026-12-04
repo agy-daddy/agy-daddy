@@ -30,6 +30,84 @@ const LOCALE_EN = require('../locales/en.json');
 
 let disposers = [];
 
+function mountSafeChartSvg(containerEl, rawSvg, docRef) {
+  if (!containerEl) return;
+  containerEl.textContent = '';
+  if (Array.isArray(containerEl.children)) containerEl.children.length = 0;
+  if (typeof rawSvg !== 'string') return;
+  const trimmed = rawSvg.trim();
+  if (!trimmed || !/^<svg\b[\s\S]*<\/svg>$/i.test(trimmed)) return;
+
+  const allowedTags = new Map([
+    ['svg', 'svg'], ['g', 'g'], ['path', 'path'], ['circle', 'circle'], ['ellipse', 'ellipse'],
+    ['rect', 'rect'], ['line', 'line'], ['polyline', 'polyline'], ['polygon', 'polygon'],
+    ['defs', 'defs'], ['lineargradient', 'linearGradient'], ['radialgradient', 'radialGradient'],
+    ['stop', 'stop'], ['title', 'title'], ['clippath', 'clipPath'], ['mask', 'mask'],
+    ['use', 'use'], ['text', 'text'], ['tspan', 'tspan']
+  ]);
+  const allowedAttrs = new Set([
+    'xmlns', 'viewbox', 'preserveaspectratio', 'width', 'height', 'x', 'y', 'x1', 'y1', 'x2', 'y2',
+    'cx', 'cy', 'r', 'rx', 'ry', 'dx', 'dy', 'd', 'points', 'offset', 'gradientunits',
+    'gradienttransform', 'spreadmethod', 'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width',
+    'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-opacity',
+    'opacity', 'color', 'stop-color', 'stop-opacity', 'clip-path', 'clip-rule', 'mask', 'transform',
+    'class', 'id', 'role', 'aria-hidden', 'aria-label', 'shape-rendering', 'font-family',
+    'font-size', 'font-weight', 'font-style', 'text-anchor', 'dominant-baseline', 'letter-spacing',
+    'href', 'xlink:href'
+  ]);
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const ParserCtor = docRef?.defaultView?.DOMParser || (typeof globalThis.DOMParser === 'function' ? globalThis.DOMParser : null);
+  if (typeof ParserCtor === 'function') {
+    let parsed;
+    try {
+      parsed = new ParserCtor().parseFromString(trimmed, 'image/svg+xml');
+    } catch {
+      return;
+    }
+    if (!parsed || !parsed.documentElement || parsed.getElementsByTagName('parsererror').length > 0) return;
+    if (String(parsed.documentElement.localName || '').toLowerCase() !== 'svg') return;
+    const buildNode = (srcNode) => {
+      const tag = allowedTags.get(String(srcNode.localName || srcNode.tagName || '').toLowerCase());
+      if (!tag) return null;
+      const out = typeof docRef?.createElementNS === 'function'
+        ? docRef.createElementNS(SVG_NS, tag)
+        : docRef.createElement(tag);
+      for (const attr of Array.from(srcNode.attributes || [])) {
+        const nameLower = String(attr.name || '').toLowerCase();
+        const val = String(attr.value ?? '');
+        if (nameLower.startsWith('on') || nameLower === 'style') return null;
+        if ((nameLower === 'href' || nameLower === 'xlink:href') && !/^#[A-Za-z_][A-Za-z0-9_.:-]*$/.test(val.trim())) {
+          return null;
+        }
+        if (!allowedAttrs.has(nameLower) && !/^data-[a-z0-9_-]+$/i.test(attr.name)) continue;
+        if (nameLower === 'xmlns' && typeof docRef?.createElementNS === 'function') continue;
+        out.setAttribute(attr.name, val);
+      }
+      const canHoldText = tag === 'title' || tag === 'text' || tag === 'tspan';
+      for (const ch of Array.from(srcNode.childNodes || [])) {
+        if (ch.nodeType === 1) {
+          const built = buildNode(ch);
+          if (!built) return null;
+          out.appendChild(built);
+        } else if (ch.nodeType === 3 && canHoldText && ch.nodeValue) {
+          if (typeof docRef?.createTextNode === 'function') {
+            out.appendChild(docRef.createTextNode(ch.nodeValue));
+          } else {
+            out.textContent = (out.textContent || '') + ch.nodeValue;
+          }
+        }
+      }
+      return out;
+    };
+    const svgEl = buildNode(parsed.documentElement);
+    if (svgEl) containerEl.appendChild(svgEl);
+    return;
+  }
+  if (/<(?:script|foreignObject|iframe|object|embed|link|style|a|animate|set)\b/i.test(trimmed)) return;
+  if (/\bon[a-z]+\s*=|javascript\s*:|style\s*=|(?:xlink:)?href\s*=\s*["']\s*(?!#)/i.test(trimmed)) return;
+  containerEl.innerHTML = trimmed;
+}
+
 const VALID_PERIOD_KEYS = Object.freeze(['currentCycle', 'today', 'week', 'month', 'year', 'allTime']);
 
 const EMPTY_PERIOD_BUCKET = Object.freeze({
@@ -877,7 +955,7 @@ async function mount(ctx) {
     chartStage.setAttribute('data-history-dim', dimKey);
     chartStage.setAttribute('data-history-count', String(items.length));
     chartStage.setAttribute('data-chart-svg', chartSvg);
-    chartStage.innerHTML = chartSvg;
+    mountSafeChartSvg(chartStage, chartSvg, docRef);
     chartWrap.appendChild(chartStage);
     histBody.appendChild(chartWrap);
 
@@ -1294,7 +1372,7 @@ async function mount(ctx) {
     } else {
       const svgWrap = buildEl(docRef, 'div', 'ag-usage-share-preview-svg');
       svgWrap.setAttribute('data-usage-share-svg', st.svg || '');
-      svgWrap.innerHTML = st.svg || '';
+      mountSafeChartSvg(svgWrap, st.svg || '', docRef);
       stage.appendChild(svgWrap);
     }
     overlay.appendChild(stage);
@@ -1581,7 +1659,7 @@ async function mount(ctx) {
       hmCard.appendChild(hmHead);
 
       const hmBox = buildEl(docRef, 'div', 'ag-heatmap-box');
-      hmBox.innerHTML = latestHeatmapSvg;
+      mountSafeChartSvg(hmBox, latestHeatmapSvg, docRef);
       hmCard.appendChild(hmBox);
 
       const parsedHm = parseHeatmapRectsFromSvg(latestHeatmapSvg);

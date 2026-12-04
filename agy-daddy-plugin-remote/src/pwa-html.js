@@ -2,6 +2,8 @@
 
 function generatePwaHtml(options = {}) {
   const version = options.version || '2.0.0';
+  const nonce = String(options.nonce || '').replace(/[^A-Za-z0-9+/=_-]/g, '');
+  const scriptNonceAttr = nonce ? ` nonce="${nonce}"` : '';
   return `<!doctype html>
 <html lang="zh-CN" data-appearance="auto" data-remote-version="${version}">
 <head>
@@ -381,7 +383,7 @@ function generatePwaHtml(options = {}) {
       </div>
     </section>
   </main>
-  <script>
+  <script${scriptNonceAttr}>
     (function(){
       var cidKey = 'agy_remote_client_id';
       var didKey = 'agy_remote_device_hint';

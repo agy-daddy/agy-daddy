@@ -296,7 +296,22 @@ function createCodeBlockEnhancer(deps = {}) {
         setAttrIfChanged(foldBtn, 'aria-label', label);
         const foldHtmlSig = `${isCollapsed ? 1 : 0}:${lineCount}`;
         if (rec._lastFoldSig !== foldHtmlSig) {
-          foldBtn.innerHTML = `${isCollapsed ? CODE_EXPAND_ICON : CODE_FOLD_ICON}<span>${label}</span>`;
+          const iconMarkup = isCollapsed ? CODE_EXPAND_ICON : CODE_FOLD_ICON;
+          if (rec._lastFoldIcon !== iconMarkup) {
+            foldBtn.innerHTML = iconMarkup;
+            rec._lastFoldIcon = iconMarkup;
+          }
+          let labelEl = rec._foldLabelEl;
+          if (!labelEl) {
+            labelEl = doc.createElement('span');
+            rec._foldLabelEl = labelEl;
+          }
+          if (labelEl.textContent !== label) {
+            labelEl.textContent = label;
+          }
+          if (labelEl.parentElement !== foldBtn) {
+            foldBtn.appendChild(labelEl);
+          }
           rec._lastFoldSig = foldHtmlSig;
         }
       }

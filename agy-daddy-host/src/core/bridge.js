@@ -53,11 +53,13 @@ class DynamicBridgeServer {
 
   async handleDiagnostics(req, res, pathname) {
     const host = `127.0.0.1:${this.port}`;
+    const baseCsp = "default-src 'none'; frame-ancestors 'none'";
     const headers = {
       'Cache-Control': 'no-store',
       'Cross-Origin-Resource-Policy': 'same-origin',
       'X-Content-Type-Options': 'nosniff',
-      'X-Frame-Options': 'DENY'
+      'X-Frame-Options': 'DENY',
+      'Content-Security-Policy': baseCsp
     };
     const isRelaunch = pathname === '/diagnostics/relaunch';
     if (req.socket.remoteAddress !== '127.0.0.1' || req.headers.host !== host ||
@@ -90,8 +92,8 @@ class DynamicBridgeServer {
       }
       return;
     }
-    if (req.method !== 'GET') {
-      res.writeHead(405, { ...headers, Allow: 'GET' }).end('Method Not Allowed');
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405, { ...headers, Allow: 'GET, HEAD' }).end('Method Not Allowed');
       return;
     }
     const isHealth = pathname === '/diagnostics/health';
@@ -101,16 +103,40 @@ class DynamicBridgeServer {
       return;
     }
     try {
+      const nonce = isHealth ? '' : crypto.randomBytes(16).toString('base64');
       const result = isHealth
         ? await handler()
         : await handler({
             token: this.diagnosticsToken,
             port: this.port,
-            canRelaunch: typeof this.diagnosticsRelaunch === 'function'
+            canRelaunch: typeof this.diagnosticsRelaunch === 'function',
+            nonce
           });
       const body = isHealth ? JSON.stringify(result) : String(result);
       const type = isHealth ? 'application/json' : 'text/html; charset=utf-8';
-      res.writeHead(200, { ...headers, 'Content-Type': type }).end(body);
+      const pageCsp = isHealth
+        ? baseCsp
+        : [
+            "default-src 'self'",
+            `script-src 'self' 'nonce-${nonce}'`,
+            "style-src 'self' 'unsafe-inline'",
+            "img-src 'self' data:",
+            "connect-src 'self'",
+            "object-src 'none'",
+            "base-uri 'none'",
+            "form-action 'self'",
+            "frame-ancestors 'none'"
+          ].join('; ');
+      res.writeHead(200, {
+        ...headers,
+        'Content-Type': type,
+        'Content-Security-Policy': pageCsp
+      });
+      if (req.method === 'HEAD') {
+        res.end();
+      } else {
+        res.end(body);
+      }
     } catch {
       res.writeHead(500, headers).end('Diagnostics unavailable');
     }

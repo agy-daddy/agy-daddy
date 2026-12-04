@@ -974,7 +974,7 @@ test('remote-v2 regressions (P01/P03/P05): presets sanitization, model catalog c
       headers: { Cookie: String(entryLoopbackRedir.headers['set-cookie']?.[0] || '').split(';')[0] }
     });
     assert.equal(entryLoopback.status, 200);
-    const entryBody = entryLoopback.text.split('<script>')[0];
+    const entryBody = entryLoopback.text.split(/<script\b/)[0];
     assert.match(entryBody, /已通过本机回环/);
     assert.match(entryBody, /本机回环/);
     assert.match(entryLoopback.text, /history\.replaceState/);

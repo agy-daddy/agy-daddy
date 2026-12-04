@@ -52,6 +52,8 @@ const SCP_GIT_RE = /^[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+:[a-zA-Z0-9._/-]+$/;
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/i;
 
+const { redact } = require('./redactor');
+
 function makeSourceError(code, message, extra = {}) {
   const err = new Error(message || code);
   err.code = code;
@@ -68,14 +70,10 @@ function pickLocaleText(val, fallback = '') {
 }
 
 function redactSecretsFromText(text, tokens = []) {
-  let out = String(text || '');
-  out = out.replace(/\b(https?:\/\/)[^\s/@]+@/gi, '$1***@');
-  for (const tok of tokens) {
-    if (typeof tok === 'string' && tok.length >= 4) {
-      out = out.split(tok).join('<REDACTED>');
-    }
-  }
-  return out;
+  return redact(String(text || ''), {
+    extraSecrets: Array.isArray(tokens) ? tokens : [],
+    minExtraSecretLength: 4
+  });
 }
 
 function makeDefaultOfficialSource(nowIso = new Date().toISOString()) {

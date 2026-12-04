@@ -72,6 +72,9 @@ agy-daddy plugin install --official
 
 # 3. 环境诊断与日常管理
 agy-daddy doctor --json       # 环境健康度与 14 锚点诊断
+agy-daddy audit --json        # 查看插件敏感能力使用审计日志
+agy-daddy logs --limit 50     # 查看已脱敏的宿主运行日志
+agy-daddy redact "sk-..."     # 本地敏感信息检测与脱敏
 agy-daddy live                # 启动后台守护进程并执行 CDP 热注入
 agy-daddy launcher            # 启动 Agy-Daddy Launcher 系统托盘与守护进程
 agy-daddy install-launcher    # 生成桌面启动器快捷方式
@@ -111,6 +114,7 @@ npm test
 - [右侧边栏入口扩展能力开发指南（`ctx.rightSidebar`）](./docs/RIGHT_SIDEBAR_API.md)
 - [原生设置页面注入能力开发指南（`ctx.settingsPage`）](./docs/SETTINGS_PAGE_API.md)
 - [任务通知底座与通道插件开发指南（`host.notifications`）](./docs/NOTIFICATIONS_API.md)
+- [敏感信息脱敏与能力审计底座指南（`redactor` / `audit`）](./docs/REDACTION_AND_AUDIT.md)
 - [SDK TypeScript API 声明（`sdk/index.d.ts`）](./sdk/index.d.ts)
 - [Agy-Daddy 总仓 README](../README.md)
 - [Agy-Daddy 中文主档](../agy-daddy-.github/README_zh.md)

@@ -5,6 +5,7 @@ const crypto = require('node:crypto');
 const { NOTIFICATION_EVENT_TYPES } = require('../contracts/constants');
 const { getNotificationsConfigPath, getNotificationsSecretsPath, redactUrl } = require('./paths');
 const { safeReadJsonSync, safeWriteJsonSync, withFileLockSync } = require('./storage');
+const { redact } = require('./redactor');
 const {
   NOTIFICATION_EVENT_LABELS,
   SUBSCRIBABLE_EVENT_TYPES,
@@ -281,17 +282,12 @@ class NotificationManager {
   }
 
   redactText(text) {
-    let out = String(text ?? '');
+    const out = String(text ?? '');
     if (!out) return '';
-    out = out.replace(/\b(https?:\/\/)[^\s/@]+@/gi, '$1***@');
-    out = out.replace(/([?&](?:token|t|access_token|auth|key|secret|password)=)[^&\s]+/gi, '$1<REDACTED>');
-    out = out.replace(/\b((?:[\w-]*token|api[_-]?key|device[_-]?key|secret|password|authorization|x-gotify-key|x-agy-signature)\s*(?:=|:)\s*)(?:Bearer\s+)?[^\s,&;]+/gi, '$1<REDACTED>');
-    for (const sec of this.getAllSecretValues()) {
-      if (sec && sec.length >= MIN_SECRET_REDACT_LENGTH) {
-        out = out.split(sec).join('<REDACTED>');
-      }
-    }
-    return out;
+    return redact(out, {
+      extraSecrets: this.getAllSecretValues(),
+      minExtraSecretLength: MIN_SECRET_REDACT_LENGTH
+    });
   }
 
   _getMergedChannelConfig(channelId, configDoc, secretsDoc) {

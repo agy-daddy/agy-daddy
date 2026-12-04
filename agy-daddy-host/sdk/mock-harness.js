@@ -24,6 +24,7 @@ const { bundlePluginRendererSource, buildIsolatedWorldPluginScript } = require('
 const { DEFAULT_HOST_SETTINGS, normalizeHostSettings, createScopedHostControl } = require('../src/core/daemon');
 const { TrayManager, MemoryTrayBackend } = require('../src/core/tray-manager');
 const { OverlayManager, MemoryOverlayBackend } = require('../src/core/overlay-manager');
+const { createRedactor } = require('../src/core/redactor');
 
 function matchSimpleSelector(el, sel) {
   if (!el || !sel) return false;
@@ -565,6 +566,7 @@ function createMockHostHarness(options = {}) {
         manifest,
         permissions: [...trust.granted],
         storage: store,
+        redactor: createRedactor(),
         bridge: {
           registerRoute: (subPath, handler) => bridge.registerPluginRoute(manifest.id, subPath, handler)
         },

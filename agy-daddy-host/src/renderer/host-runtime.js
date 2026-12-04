@@ -19290,7 +19290,25 @@
             }
             return { ok: Boolean(resp.ok), status: resp.status };
           }
-        }
+        },
+        redactor: (() => {
+          let mod = globalThis.__AGY_REDACTOR__ || null;
+          if (!mod && typeof require === 'function') {
+            try { mod = require('../core/redactor'); } catch {}
+          }
+          if (mod && typeof mod.createRedactor === 'function') {
+            return mod.createRedactor();
+          }
+          return {
+            detect: () => [],
+            redact: (text) => String(text ?? ''),
+            redactObject: (val) => val,
+            registerRule: () => () => {},
+            unregisterRule: () => false,
+            listRules: () => [],
+            create: () => null
+          };
+        })()
       };
     }
 

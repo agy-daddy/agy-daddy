@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const { fork, spawn } = require('child_process');
 const { EventEmitter } = require('events');
-const { getStateDir, getPluginsDir, getPluginDataDir, assertSafePluginId, getHostSettingsPath, getNotificationsSecretsPath, isTestMode } = require('./paths');
+const { getStateDir, getPluginsDir, getPluginDataDir, assertSafePluginId, getHostSettingsPath, getNotificationsSecretsPath, getRedactionRulesPath, isTestMode } = require('./paths');
 const { NotificationManager } = require('./notification-manager');
 const { TaskEventMonitor } = require('./task-event-monitor');
 const { PluginDataStore, safeReadJsonSync, safeWriteJsonSync, withFileLockSync } = require('./storage');
@@ -88,6 +88,14 @@ const {
   setPluginPinned,
   UpdateScheduler
 } = require('./updater');
+const { CapabilityAuditLogger } = require('./audit-log');
+const { HostLogger } = require('./host-logger');
+const { createRedactor } = require('./redactor');
+const {
+  loadUserRedactionRules,
+  addUserRedactionRule,
+  removeUserRedactionRule
+} = require('./redactor-config');
 
 const HOST_ROOT = path.resolve(__dirname, '..', '..');
 const WORKER_SCRIPT = path.resolve(__dirname, 'plugin-worker.js');
@@ -605,6 +613,20 @@ class AgyDaddyDaemon extends EventEmitter {
       stateDir: this.stateDir,
       daemon: this
     });
+    this.redactor = options.redactor || createRedactor({
+      rules: loadUserRedactionRules({ stateDir: this.stateDir })
+    });
+    this.pluginRedactorDisposers = new Map();
+    this.hostLogger = options.hostLogger || new HostLogger({
+      stateDir: this.stateDir,
+      redactor: this.redactor,
+      getExtraSecrets: () => this.collectKnownSecrets()
+    });
+    this.auditLogger = options.auditLogger || new CapabilityAuditLogger({
+      stateDir: this.stateDir,
+      redactor: this.redactor,
+      getExtraSecrets: () => this.collectKnownSecrets()
+    });
   }
 
   getHostHealthPlugins() {
@@ -659,20 +681,62 @@ class AgyDaddyDaemon extends EventEmitter {
     return snap;
   }
 
-  getDiagnosticHealth() {
+  collectKnownSecrets() {
     let sourceTokens = [];
     try {
       sourceTokens = this.marketplaceSources?.getAllSecretTokens?.() || [];
     } catch {}
-    const extraSecrets = [
-      this.bridge.hostToken,
-      ...(this.bridge.pluginTokens?.values() || []),
+    let rawGithubToken = '';
+    try {
+      rawGithubToken = this.getRawHostSettings()?.githubToken || '';
+    } catch {}
+    return [
+      this.bridge?.hostToken,
+      ...(this.bridge?.pluginTokens?.values() || []),
       ...sourceTokens,
       ...(this.notificationManager?.getAllSecretValues?.() || []),
+      ...(rawGithubToken ? [rawGithubToken] : []),
       ...(this.options.extraSecrets || [])
-    ];
+    ].filter((v) => typeof v === 'string' && v.trim().length > 0);
+  }
+
+  recordCapabilityAudit(pluginId, trustLevel = 'T2', entry = {}) {
+    if (!this.auditLogger || !entry || typeof entry !== 'object') return null;
+    return this.auditLogger.record({
+      ...entry,
+      pluginId: pluginId || entry.pluginId || 'unknown',
+      trustLevel: trustLevel || entry.trustLevel || 'T2'
+    });
+  }
+
+  createPluginRedactorApi(pluginId) {
+    const daemon = this;
+    if (!daemon.pluginRedactorDisposers.has(pluginId)) {
+      daemon.pluginRedactorDisposers.set(pluginId, new Set());
+    }
+    const disposerSet = daemon.pluginRedactorDisposers.get(pluginId);
+    return {
+      detect: (text, opts) => daemon.redactor.detect(text, opts),
+      redact: (text, opts) => daemon.redactor.redact(text, opts),
+      redactObject: (val, opts) => daemon.redactor.redactObject(val, opts),
+      listRules: (opts) => daemon.redactor.listRules(opts),
+      create: (opts) => daemon.redactor.create(opts),
+      registerRule(rule) {
+        const dispose = daemon.redactor.registerRule({ ...rule, source: `plugin:${pluginId}` });
+        disposerSet.add(dispose);
+        return () => {
+          disposerSet.delete(dispose);
+          dispose();
+        };
+      }
+    };
+  }
+
+  getDiagnosticHealth() {
+    const extraSecrets = this.collectKnownSecrets();
     return sanitizeHostHealth(this.getHostHealth(), {
       ...this.options,
+      redactor: this.redactor,
       extraSecrets
     });
   }
@@ -1132,7 +1196,13 @@ class AgyDaddyDaemon extends EventEmitter {
 
   recordPluginDiagnostic(pluginId, err, stage = 'activate') {
     const diag = classifyPluginError(err, stage);
+    const extraSecrets = this.collectKnownSecrets();
+    diag.message = this.redactor.redact(diag.message, { extraSecrets });
+    if (diag.stack) {
+      diag.stack = this.redactor.redact(diag.stack, { extraSecrets });
+    }
     this.pluginErrors.set(pluginId, diag);
+    this.hostLogger?.error('plugin', `${pluginId} (${stage}) [${diag.code}]: ${diag.message}`);
     return diag;
   }
 
@@ -1141,7 +1211,7 @@ class AgyDaddyDaemon extends EventEmitter {
   }
 
   recordPluginFailure(pluginId, err, stage = 'activate') {
-    this.recordPluginDiagnostic(pluginId, err, stage);
+    const diag = this.recordPluginDiagnostic(pluginId, err, stage);
     const now = Date.now();
     const list = (this.crashTracker.get(pluginId) || []).filter((ts) => now - ts <= this.crashWindowMs);
     list.push(now);
@@ -1152,7 +1222,7 @@ class AgyDaddyDaemon extends EventEmitter {
         pluginId,
         crashes: list.length,
         windowMs: this.crashWindowMs,
-        lastError: err?.message || String(err)
+        lastError: diag.message
       });
     }
     return { crashes: list.length, circuitOpen };
@@ -1213,10 +1283,12 @@ class AgyDaddyDaemon extends EventEmitter {
     if (!process.env.AGY_DADDY_HOST_DIR) {
       process.env.AGY_DADDY_HOST_DIR = HOST_ROOT;
     }
-    const store = new PluginDataStore(pluginId, this.options);
-    const perms = trustPolicy.granted || [];
     const daemon = this;
-    const rpcClient = createScopedRpcClient(pluginId, perms, this.rpcTransport);
+    const trustLevel = trustPolicy?.trustLevel || 'T0';
+    const perms = trustPolicy.granted || [];
+    const auditFn = (entry) => daemon.recordCapabilityAudit(pluginId, trustLevel, entry);
+    const store = new PluginDataStore(pluginId, { ...this.options, onAudit: auditFn });
+    const rpcClient = createScopedRpcClient(pluginId, perms, this.rpcTransport, { onAudit: auditFn });
     const installPath = record?.installPath || null;
 
     return {
@@ -1225,6 +1297,7 @@ class AgyDaddyDaemon extends EventEmitter {
       permissions: [...perms],
       storage: store,
       workspaceOrg: daemon.workspaceOrg,
+      redactor: daemon.createPluginRedactorApi(pluginId),
       bridge: {
         registerRoute(subPath, handler) {
           if (!perms.includes('bridge:route')) {
@@ -1253,18 +1326,41 @@ class AgyDaddyDaemon extends EventEmitter {
       hooks: {
         register(hookName, fn) {
           if ((hookName === 'hostLaunchArgs' || hookName === 'hostLaunchEnv') && !perms.includes('host:launch-args')) {
+            auditFn({
+              capability: 'host:launch-args',
+              action: 'registerHook',
+              target: String(hookName || ''),
+              outcome: 'denied',
+              errorCode: 'HOOK_PERMISSION_DENIED'
+            });
             throw new Error(`HOOK_PERMISSION_DENIED: ${pluginId} requires host:launch-args`);
+          }
+          if (hookName === 'hostLaunchArgs' || hookName === 'hostLaunchEnv') {
+            auditFn({
+              capability: 'host:launch-args',
+              action: 'registerHook',
+              target: String(hookName),
+              outcome: 'allowed'
+            });
           }
           return daemon.bus.registerHook(pluginId, hookName, fn);
         }
       },
       net: {
-        fetch: createScopedNetFetch(pluginId, perms, daemon.bus, daemon.options.fetch)
+        fetch: createScopedNetFetch(pluginId, perms, daemon.bus, daemon.options.fetch, auditFn)
       },
       control: createScopedHostControl(
         pluginId,
         perms,
-        (normalized, body) => daemon.bridge.invokeHostRoute(normalized, body, { pluginId, via: 'host.control' })
+        async (normalized, body) => {
+          auditFn({
+            capability: 'host:control',
+            action: 'invoke',
+            target: normalized,
+            outcome: 'allowed'
+          });
+          return await daemon.bridge.invokeHostRoute(normalized, body, { pluginId, via: 'host.control' });
+        }
       ),
       settings: {
         get() {
@@ -1313,13 +1409,67 @@ class AgyDaddyDaemon extends EventEmitter {
         recordFailure: (id, err) => daemon.recordPluginFailure(id, err),
         executeCommand: (cmdId, args, opts) => daemon.executeCommand(cmdId, args, opts)
       }),
-      overlay: daemon.overlayManager.createScopedApi(pluginId, {
-        pluginDir: installPath,
-        permissions: perms
-      }),
-      notifications: daemon.notificationManager.createScopedApi(pluginId, {
-        permissions: perms
-      })
+      overlay: (() => {
+        const scopedOverlay = daemon.overlayManager.createScopedApi(pluginId, {
+          pluginDir: installPath,
+          permissions: perms
+        });
+        return {
+          ...scopedOverlay,
+          async createWindow(def) {
+            try {
+              const h = await scopedOverlay.createWindow(def);
+              auditFn({
+                capability: 'ui:desktop-overlay',
+                action: 'createWindow',
+                target: h?.fullId || String(def?.id || ''),
+                outcome: 'allowed'
+              });
+              return h;
+            } catch (err) {
+              auditFn({
+                capability: 'ui:desktop-overlay',
+                action: 'createWindow',
+                target: String(def?.id || ''),
+                outcome: err?.code === 'PERMISSION_DENIED' ? 'denied' : 'failed',
+                errorCode: err?.code || 'OVERLAY_ERROR',
+                errorMessage: err?.message || String(err)
+              });
+              throw err;
+            }
+          }
+        };
+      })(),
+      notifications: (() => {
+        const scopedNotifications = daemon.notificationManager.createScopedApi(pluginId, {
+          permissions: perms
+        });
+        return {
+          ...scopedNotifications,
+          registerChannel(def) {
+            try {
+              const h = scopedNotifications.registerChannel(def);
+              auditFn({
+                capability: 'notifications:channel',
+                action: 'registerChannel',
+                target: h?.fullId || String(def?.id || ''),
+                outcome: 'allowed'
+              });
+              return h;
+            } catch (err) {
+              auditFn({
+                capability: 'notifications:channel',
+                action: 'registerChannel',
+                target: String(def?.id || ''),
+                outcome: err?.code === 'PERMISSION_DENIED' ? 'denied' : 'failed',
+                errorCode: err?.code || 'NOTIFICATION_ERROR',
+                errorMessage: err?.message || String(err)
+              });
+              throw err;
+            }
+          }
+        };
+      })()
     };
   }
 
@@ -1406,6 +1556,28 @@ class AgyDaddyDaemon extends EventEmitter {
       env: envResult.env,
       execArgv: permResult.execArgv
     });
+    const bindWorkerStreamLog = (stream, level) => {
+      if (!stream || typeof stream.on !== 'function') return;
+      let buf = '';
+      stream.on('data', (chunk) => {
+        buf += String(chunk || '');
+        const lines = buf.split(/\r?\n/);
+        buf = lines.pop() || '';
+        for (const line of lines) {
+          if (line.trim()) {
+            this.hostLogger?.log(level, `worker:${pluginId}`, line);
+          }
+        }
+      });
+      stream.on('end', () => {
+        if (buf.trim()) {
+          this.hostLogger?.log(level, `worker:${pluginId}`, buf.trim());
+          buf = '';
+        }
+      });
+    };
+    bindWorkerStreamLog(worker.stdout, 'info');
+    bindWorkerStreamLog(worker.stderr, 'warn');
     this._liveWorkers.add(worker);
     worker.once('exit', () => this._liveWorkers.delete(worker));
 
@@ -1503,6 +1675,10 @@ class AgyDaddyDaemon extends EventEmitter {
         else p.resolve(msg.result);
         return;
       }
+      if (msg.type === 'audit-record') {
+        this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', msg.entry || {});
+        return;
+      }
       if (msg.type === 'ipc-call') {
         const reply = (result, error = null, errorCode = null) => {
           if (worker.connected) {
@@ -1531,10 +1707,14 @@ class AgyDaddyDaemon extends EventEmitter {
             });
             reply(true);
           } else if (action === 'rpcGetOrigin') {
-            const rpc = createScopedRpcClient(pluginId, perms, this.rpcTransport);
+            const rpc = createScopedRpcClient(pluginId, perms, this.rpcTransport, {
+              onAudit: (entry) => this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', entry)
+            });
             reply(await rpc.getOrigin());
           } else if (action === 'rpcCall') {
-            const rpc = createScopedRpcClient(pluginId, perms, this.rpcTransport);
+            const rpc = createScopedRpcClient(pluginId, perms, this.rpcTransport, {
+              onAudit: (entry) => this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', entry)
+            });
             reply(await rpc.call(payload.method, payload.body, {
               timeoutMs: payload.timeoutMs,
               retryOnTimeout: payload.retryOnTimeout
@@ -1643,6 +1823,12 @@ class AgyDaddyDaemon extends EventEmitter {
               pluginDir,
               permissions: perms
             });
+            this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', {
+              capability: 'ui:desktop-overlay',
+              action: 'createWindow',
+              target: handle.fullId,
+              outcome: 'allowed'
+            });
             handle.onInteraction((ev) => {
               if (worker.connected) {
                 worker.send({ type: 'overlay-interaction', windowId: ev.windowId, event: ev });
@@ -1678,6 +1864,13 @@ class AgyDaddyDaemon extends EventEmitter {
             reply(true);
           } else if (action === 'hostControl') {
             if (!perms.includes('host:control')) {
+              this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', {
+                capability: 'host:control',
+                action: 'invoke',
+                target: String(payload?.routePath || ''),
+                outcome: 'denied',
+                errorCode: 'HOST_CONTROL_PERMISSION_DENIED'
+              });
               throw Object.assign(new Error(`HOST_CONTROL_PERMISSION_DENIED: ${pluginId} lacks host:control`), {
                 code: 'HOST_CONTROL_PERMISSION_DENIED'
               });
@@ -1685,18 +1878,46 @@ class AgyDaddyDaemon extends EventEmitter {
             const rawRoute = String(payload?.routePath || '').trim();
             const normalized = rawRoute.startsWith('/') ? rawRoute : `/${rawRoute}`;
             if (!HOST_CONTROL_ROUTE_ALLOWLIST.includes(normalized)) {
+              this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', {
+                capability: 'host:control',
+                action: 'invoke',
+                target: normalized,
+                outcome: 'denied',
+                errorCode: 'HOST_CONTROL_ROUTE_BLOCKED'
+              });
               throw Object.assign(new Error(`HOST_CONTROL_ROUTE_BLOCKED: ${pluginId} cannot invoke ${normalized}`), {
                 code: 'HOST_CONTROL_ROUTE_BLOCKED'
               });
             }
+            this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', {
+              capability: 'host:control',
+              action: 'invoke',
+              target: normalized,
+              outcome: 'allowed'
+            });
             reply(await this.bridge.invokeHostRoute(normalized, payload?.body || {}, { pluginId, via: 'host.control' }));
           } else if (action === 'registerHook') {
             const hookId = payload?.hookId;
             const hookName = String(payload?.hookName || '').trim();
             if (!hookName) throw new Error('hookName must be a non-empty string');
             if ((hookName === 'hostLaunchArgs' || hookName === 'hostLaunchEnv') && !perms.includes('host:launch-args')) {
+              this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', {
+                capability: 'host:launch-args',
+                action: 'registerHook',
+                target: hookName,
+                outcome: 'denied',
+                errorCode: 'HOOK_PERMISSION_DENIED'
+              });
               throw Object.assign(new Error(`HOOK_PERMISSION_DENIED: ${pluginId} requires host:launch-args`), {
                 code: 'HOOK_PERMISSION_DENIED'
+              });
+            }
+            if (hookName === 'hostLaunchArgs' || hookName === 'hostLaunchEnv') {
+              this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', {
+                capability: 'host:launch-args',
+                action: 'registerHook',
+                target: hookName,
+                outcome: 'allowed'
               });
             }
             const dispose = this.bus.registerHook(pluginId, hookName, (ctx) => {
@@ -1750,11 +1971,20 @@ class AgyDaddyDaemon extends EventEmitter {
               send: (event, ctx) => sendInWorker(event, ctx, false),
               ...(rawDef.hasTest ? { test: (event, ctx) => sendInWorker(event, ctx, true) } : {})
             });
+            this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', {
+              capability: 'notifications:channel',
+              action: 'registerChannel',
+              target: handle.fullId,
+              outcome: 'allowed'
+            });
             reply({ id: handle.id, fullId: handle.fullId });
           } else if (action === 'notifications:unregisterChannel') {
             reply(this.notificationManager.unregisterPluginChannel(pluginId, payload?.localId));
           } else if (action === 'notifications:listChannels') {
             reply(this.notificationManager.listChannels());
+          } else if (action === 'auditRecord') {
+            this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', payload || {});
+            reply(true);
           } else {
             throw new Error(`Unknown worker IPC action: ${action}`);
           }
@@ -1799,7 +2029,8 @@ class AgyDaddyDaemon extends EventEmitter {
           bridgePort: this.bridge.port,
           pluginToken: bridgeToken,
           settingsSchema,
-          settingsValues
+          settingsValues,
+          redactionRules: loadUserRedactionRules({ stateDir: canonicalStateDir })
         });
       });
     } catch (err) {
@@ -1985,6 +2216,13 @@ class AgyDaddyDaemon extends EventEmitter {
       } catch {}
     }
 
+    const redactorDisposers = this.pluginRedactorDisposers.get(pluginId);
+    if (redactorDisposers) {
+      for (const dispose of Array.from(redactorDisposers)) {
+        try { dispose(); } catch {}
+      }
+      this.pluginRedactorDisposers.delete(pluginId);
+    }
     this.bus.disposePlugin(pluginId);
     this.bridge.unregisterPluginRoutes(pluginId);
     this.unregisterPluginCommands(pluginId);
@@ -1992,6 +2230,7 @@ class AgyDaddyDaemon extends EventEmitter {
     this.notificationManager.unregisterPluginChannels(pluginId);
     await this.overlayManager.disposePluginWindows(pluginId).catch(() => {});
     this.settingsListeners.delete(pluginId);
+    this.hostLogger?.info('daemon', `Plugin deactivated: ${pluginId}`);
     return true;
   }
 
@@ -3102,6 +3341,12 @@ class AgyDaddyDaemon extends EventEmitter {
           strict: true
         });
         if (!res.ok) return res;
+        this.recordCapabilityAudit(pluginId, 'host', {
+          capability: 'fs:user-files',
+          action: 'setWriteGrants',
+          target: (res.paths || []).join(', '),
+          outcome: 'allowed'
+        });
         return {
           ok: true,
           pluginId,
@@ -3178,6 +3423,37 @@ class AgyDaddyDaemon extends EventEmitter {
       const channelId = String(body?.channelId || '').trim();
       if (!channelId) throw new Error('channelId is required');
       return await this.notificationManager.sendTest(channelId);
+    });
+    this.bridge.registerHostRoute('/host/audit/logs', async (body) => {
+      if (body?.stats === true) {
+        return this.auditLogger.stats();
+      }
+      return this.auditLogger.query(body || {});
+    });
+    this.bridge.registerHostRoute('/host/logs', async (body) => {
+      return this.hostLogger.readRecent(body || {});
+    });
+    this.bridge.registerHostRoute('/host/redactor/rules', async (body) => {
+      const action = String(body?.action || 'list').toLowerCase();
+      if (action === 'add' && body?.rule) {
+        const res = addUserRedactionRule(body.rule, { stateDir: this.stateDir });
+        this.redactor = createRedactor({ rules: res.rules });
+        if (this.auditLogger) this.auditLogger.redactor = this.redactor;
+        if (this.hostLogger) this.hostLogger.redactor = this.redactor;
+        return { ok: Boolean(res.ok), rules: this.redactor.listRules({ includePii: true }) };
+      }
+      if (action === 'remove' && body?.id) {
+        const res = removeUserRedactionRule(body.id, { stateDir: this.stateDir });
+        this.redactor = createRedactor({ rules: res.rules });
+        if (this.auditLogger) this.auditLogger.redactor = this.redactor;
+        if (this.hostLogger) this.hostLogger.redactor = this.redactor;
+        return { ok: Boolean(res.ok), removed: Boolean(res.removed), rules: this.redactor.listRules({ includePii: true }) };
+      }
+      return {
+        ok: true,
+        rulesPath: getRedactionRulesPath({ stateDir: this.stateDir }),
+        rules: this.redactor.listRules({ includePii: Boolean(body?.includePii) })
+      };
     });
 
     // 内置插件系统路由（按插件 Token 鉴权，无需声明 bridge:route 权限）
@@ -3781,6 +4057,10 @@ class AgyDaddyDaemon extends EventEmitter {
       if (!isTestMode() || this.options.enableTaskMonitor === true) {
         this.taskEventMonitor?.start?.();
       }
+      this.hostLogger?.info('daemon', `Daemon started on bridge :${bridgeInfo.port}`, {
+        pid: process.pid,
+        activePlugins: Array.from(this.activePlugins.keys())
+      });
 
       return { ...bridgeInfo, activationErrors };
     } catch (err) {
@@ -3790,6 +4070,7 @@ class AgyDaddyDaemon extends EventEmitter {
   }
 
   async stop() {
+    this.hostLogger?.info('daemon', 'Daemon stopping', { pid: process.pid });
     this.running = false;
     this.taskEventMonitor?.stop?.();
     this.updateScheduler?.stop?.();

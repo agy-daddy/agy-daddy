@@ -30,7 +30,15 @@ test('Plugin API v1 SDK 导出快照与 index.d.ts 契约锁定', () => {
     'createMockHostHarness',
     'createMockDocument',
     'createMockElement',
-    'createPluginScaffold'
+    'createPluginScaffold',
+    'BUILTIN_REDACTION_RULES',
+    'BUILTIN_RULE_SAMPLES',
+    'validateRedactionRule',
+    'createRedactor',
+    'detect',
+    'redact',
+    'redactObject',
+    'listRedactionRules'
   ];
   for (const key of expectedKeys) {
     assert.ok(sdk[key] !== undefined, `Missing SDK export: ${key}`);
@@ -58,7 +66,15 @@ test('Plugin API v1 SDK 导出快照与 index.d.ts 契约锁定', () => {
     'interface NotificationChannelDefinition',
     'interface NotificationChannelHandle',
     'interface TaskNotificationEvent',
+    'interface RedactionRule',
+    'interface RedactionMatch',
+    'interface RedactOptions',
+    'interface RedactorApi',
+    'interface CapabilityAuditEntry',
     'function createPluginScaffold',
+    'function detect',
+    'function redact',
+    'function createRedactor',
     'settings.dialog',
     'hostDom:',
     'rightSidebar:',
@@ -67,7 +83,8 @@ test('Plugin API v1 SDK 导出快照与 index.d.ts 契约锁定', () => {
     'styles:',
     'commands:',
     'overlay:',
-    'notifications:'
+    'notifications:',
+    'redactor:'
   ]) {
     assert.ok(dts.includes(sym), `index.d.ts missing declaration: ${sym}`);
   }

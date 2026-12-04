@@ -451,6 +451,11 @@ const WORKER_IPC_CAPABILITY_TABLE = Object.freeze({
     access: 'read',
     requiredPermission: null,
     allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  auditRecord: Object.freeze({
+    access: 'write',
+    requiredPermission: null,
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
   })
 });
 

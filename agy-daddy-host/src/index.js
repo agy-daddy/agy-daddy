@@ -23,5 +23,9 @@ module.exports = {
   daemon: require('./core/daemon'),
   lifecycle: require('./core/lifecycle'),
   trayManager: require('./core/tray-manager'),
-  launcher: require('./core/launcher')
+  launcher: require('./core/launcher'),
+  redactor: require('./core/redactor'),
+  redactorConfig: require('./core/redactor-config'),
+  auditLog: require('./core/audit-log'),
+  hostLogger: require('./core/host-logger')
 };

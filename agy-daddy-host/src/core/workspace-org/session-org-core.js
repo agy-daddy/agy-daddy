@@ -233,6 +233,7 @@ function createEmptyPersistedOrg() {
     worktreeTombstones: {},
     archivedSessions: {},
     archivedProjects: {},
+    restoredProjects: {},
     deletedSessions: {},
     deletedProjects: {},
     migrations: {
@@ -441,6 +442,19 @@ function sanitizePersistedOrg(raw) {
         archivedAt: typeof entry.archivedAt === 'string' && entry.archivedAt.trim() ? entry.archivedAt.trim() : nowIso,
         previousGroupId: prevGid
       };
+    }
+  }
+
+  if (isPlainObject(raw.restoredProjects)) {
+    for (const [pid, entry] of Object.entries(raw.restoredProjects)) {
+      const cleanPid = String(pid || '').trim();
+      if (!cleanPid) continue;
+      const restoredAt = typeof entry === 'string'
+        ? entry.trim()
+        : (isPlainObject(entry) && typeof entry.restoredAt === 'string' ? entry.restoredAt.trim() : '');
+      if (restoredAt && Number.isFinite(Date.parse(restoredAt))) {
+        base.restoredProjects[cleanPid] = { restoredAt };
+      }
     }
   }
 
@@ -1090,6 +1104,7 @@ function aggregateWorktreeProjects({
     let archived = Boolean(primary.archived);
     let archivedAt = primary.archivedAt || null;
     let previousGroupId = primary.previousGroupId || null;
+    let restoredAt = !archived ? (primary.restoredAt || null) : null;
     let aggSource = primary.source || 'local';
     let nativeProjectId = primary.nativeProjectId || (isNativeProjectUuid(primary.id) ? primary.id : null);
     let totalSessions = 0;
@@ -1112,6 +1127,9 @@ function aggregateWorktreeProjects({
         archived = true;
         archivedAt = mp.archivedAt || archivedAt;
         previousGroupId = mp.previousGroupId || previousGroupId;
+      }
+      if (mp.restoredAt && (!restoredAt || Date.parse(mp.restoredAt) > Date.parse(restoredAt))) {
+        restoredAt = mp.restoredAt;
       }
       if (aggSource === 'cli-trusted' && mp.source && mp.source !== 'cli-trusted') {
         aggSource = mp.source;
@@ -1167,6 +1185,7 @@ function aggregateWorktreeProjects({
       archived,
       source: aggSource,
       ...(archived ? { archivedAt, previousGroupId } : {}),
+      ...(!archived && restoredAt ? { restoredAt } : {}),
       ...(icon ? { icon } : {}),
       ...(nativeProjectId ? { nativeProjectId } : {}),
       sessionCount: totalSessions,
@@ -1749,6 +1768,7 @@ function createSessionOrgCore(options = {}) {
     const pinnedProjectsSet = new Set(org.pins.projects);
     const collapsedProjects = org.collapsedNodes?.projects || {};
     const archivedProjectsMap = isPlainObject(org.archivedProjects) ? org.archivedProjects : {};
+    const restoredProjectsMap = isPlainObject(org.restoredProjects) ? org.restoredProjects : {};
     const enrichedGroups = org.groups.map((g) => ({
       ...g,
       pinned: pinnedGroupsSet.has(g.id)
@@ -1758,12 +1778,18 @@ function createSessionOrgCore(options = {}) {
         || (Array.isArray(p.aliases) ? p.aliases.map((a) => archivedProjectsMap[a]).find(Boolean) : null)
         || null;
       const isArchived = Boolean(archEntry);
+      const restoredEntry = !isArchived
+        ? (restoredProjectsMap[p.id]
+          || (Array.isArray(p.aliases) ? p.aliases.map((a) => restoredProjectsMap[a]).find(Boolean) : null)
+          || null)
+        : null;
       return {
         ...p,
         groupId: isArchived ? null : (org.projectGroupMap[p.id] ?? p.groupId ?? null),
         pinned: isArchived ? false : pinnedProjectsSet.has(p.id),
         archived: isArchived,
         ...(isArchived ? { archivedAt: archEntry.archivedAt, previousGroupId: archEntry.previousGroupId || null } : {}),
+        ...(restoredEntry?.restoredAt ? { restoredAt: restoredEntry.restoredAt } : {}),
         collapsed: Boolean(collapsedProjects[p.id])
       };
     });
@@ -1797,7 +1823,8 @@ function createSessionOrgCore(options = {}) {
       worktreeTombstones: org.worktreeTombstones || {},
       archivedCount: Object.keys(org.archivedSessions || {}).length,
       archivedProjects: archivedProjectsMap,
-      archivedProjectCount: Object.keys(archivedProjectsMap).length
+      archivedProjectCount: Object.keys(archivedProjectsMap).length,
+      restoredProjects: restoredProjectsMap
     };
     if (includeArchived) {
       out.archivedSessions = org.archivedSessions;
@@ -2266,17 +2293,62 @@ function createSessionOrgCore(options = {}) {
           return { abort: true, result: { ok: false, statusCode: 404, error: 'PROJECT_NOT_FOUND' } };
         }
 
-        const allKeys = new Set([targetProj.id, ...(Array.isArray(targetProj.aliases) ? targetProj.aliases : [])]);
+        const allKeys = new Set([
+          targetProj.id,
+          ...(Array.isArray(targetProj.aliases) ? targetProj.aliases : []),
+          ...(targetProj.nativeProjectId ? [targetProj.nativeProjectId] : []),
+          ...(cleanId ? [cleanId] : []),
+          ...(typeof body.nativeProjectId === 'string' && body.nativeProjectId.trim() ? [body.nativeProjectId.trim()] : []),
+          ...(Array.isArray(body.mergedProjectIds) ? body.mergedProjectIds.map((id) => String(id || '').trim()).filter(Boolean) : [])
+        ]);
+        const targetNormPath = normalizeLocalPath(targetProj.rootPath || targetProj.uri || rawRoot || rawUri || '');
+        if (targetNormPath) {
+          for (const al of computeKnownAliasesForPath(targetNormPath)) allKeys.add(al);
+          const derived = deriveWorkspaceProjectId(targetNormPath);
+          if (derived) allKeys.add(derived);
+          if (worktreeDiscovery && typeof worktreeDiscovery.getCachedSnapshot === 'function') {
+            const snap = worktreeDiscovery.getCachedSnapshot(targetNormPath);
+            if (snap && snap.isGitRepo && Array.isArray(snap.worktrees)) {
+              const wtKeys = new Set(
+                snap.worktrees
+                  .map((w) => canonicalKey(canonicalizePath(w.path) || normalizeLocalPath(w.path)))
+                  .filter(Boolean)
+              );
+              const repoKey = canonicalKey(canonicalizePath(snap.repoRoot) || normalizeLocalPath(snap.repoRoot));
+              if (repoKey) wtKeys.add(repoKey);
+              for (const p of [...(org.projects || []), ...(org.cliTrustedProjects || [])]) {
+                const pKey = canonicalKey(canonicalizePath(p.rootPath || p.uri) || normalizeLocalPath(p.rootPath || p.uri));
+                if (!pKey || !wtKeys.has(pKey)) continue;
+                if (p.id) allKeys.add(p.id);
+                if (p.nativeProjectId) allKeys.add(p.nativeProjectId);
+                if (Array.isArray(p.aliases)) {
+                  for (const al of p.aliases) if (al) allKeys.add(al);
+                }
+                const pNorm = normalizeLocalPath(p.rootPath || p.uri || '');
+                if (pNorm) {
+                  for (const al of computeKnownAliasesForPath(pNorm)) allKeys.add(al);
+                  const pDerived = deriveWorkspaceProjectId(pNorm);
+                  if (pDerived) allKeys.add(pDerived);
+                }
+              }
+            }
+          }
+        }
         if (!isPlainObject(org.archivedProjects)) org.archivedProjects = {};
+        if (!isPlainObject(org.restoredProjects)) org.restoredProjects = {};
 
+        const nowIso = new Date().toISOString();
         if (wantArchived) {
           const prevGid = targetProj.groupId || org.projectGroupMap[targetProj.id] || null;
           const prevEntry = org.archivedProjects[targetProj.id]
             || Array.from(allKeys).map((k) => org.archivedProjects[k]).find(Boolean)
             || null;
-          for (const k of allKeys) delete org.archivedProjects[k];
+          for (const k of allKeys) {
+            delete org.archivedProjects[k];
+            delete org.restoredProjects[k];
+          }
           org.archivedProjects[targetProj.id] = {
-            archivedAt: prevEntry?.archivedAt || new Date().toISOString(),
+            archivedAt: prevEntry?.archivedAt || nowIso,
             previousGroupId: prevGid ?? prevEntry?.previousGroupId ?? null
           };
           org.pins.projects = org.pins.projects.filter((pid) => !allKeys.has(pid));
@@ -2297,7 +2369,11 @@ function createSessionOrgCore(options = {}) {
           const prevEntry = org.archivedProjects[targetProj.id]
             || Array.from(allKeys).map((k) => org.archivedProjects[k]).find(Boolean)
             || null;
-          for (const k of allKeys) delete org.archivedProjects[k];
+          for (const k of allKeys) {
+            delete org.archivedProjects[k];
+            delete org.restoredProjects[k];
+          }
+          org.restoredProjects[targetProj.id] = { restoredAt: nowIso };
 
           let nextGroupId = null;
           if (hasExplicitGroup) {
@@ -2330,9 +2406,14 @@ function createSessionOrgCore(options = {}) {
             id: targetProj.id,
             archived: wantArchived,
             groupId: targetProj.groupId || null,
-            project: { ...targetProj, archived: wantArchived },
+            project: {
+              ...targetProj,
+              archived: wantArchived,
+              ...(!wantArchived ? { restoredAt: saved.restoredProjects?.[targetProj.id]?.restoredAt || nowIso } : {})
+            },
             archivedProjects: saved.archivedProjects || {},
             archivedProjectCount: Object.keys(saved.archivedProjects || {}).length,
+            restoredProjects: saved.restoredProjects || {},
             revision: saved.revision
           })
         };
@@ -2377,6 +2458,9 @@ function createSessionOrgCore(options = {}) {
           delete org.collapsedNodes.projects[rid];
           if (isPlainObject(org.archivedProjects)) {
             delete org.archivedProjects[rid];
+          }
+          if (isPlainObject(org.restoredProjects)) {
+            delete org.restoredProjects[rid];
           }
         }
         for (const g of org.groups) {
@@ -3278,6 +3362,12 @@ function createSessionOrgCore(options = {}) {
         || (Array.isArray(pp.aliases) ? pp.aliases.map((a) => archivedProjectsMap[a]).find(Boolean) : null)
         || null;
       const isArchived = Boolean(archEntry);
+      const restoredProjectsMap = isPlainObject(persisted.restoredProjects) ? persisted.restoredProjects : {};
+      const restoredEntry = !isArchived
+        ? (restoredProjectsMap[pp.id]
+          || (Array.isArray(pp.aliases) ? pp.aliases.map((a) => restoredProjectsMap[a]).find(Boolean) : null)
+          || null)
+        : null;
       const gid = isArchived ? null : (groupByProject.get(pp.id) || pp.groupId || null);
       return {
         id: pp.id,
@@ -3291,6 +3381,7 @@ function createSessionOrgCore(options = {}) {
         pinned: isArchived ? false : pinnedProjects.has(pp.id),
         archived: isArchived,
         ...(isArchived ? { archivedAt: archEntry.archivedAt, previousGroupId: archEntry.previousGroupId || null } : {}),
+        ...(restoredEntry?.restoredAt ? { restoredAt: restoredEntry.restoredAt } : {}),
         source: forcedSource || pp.source || 'local',
         syncedFromApp: Boolean(pp.syncedFromApp),
         ...(pp.remote ? { remote: pp.remote } : {}),
@@ -3619,6 +3710,14 @@ function createSessionOrgCore(options = {}) {
         if (overridePid) {
           const mappedPid = projectIdByAlias.get(overridePid) || overridePid;
           proj = projectsById.get(mappedPid) || null;
+          if (!proj) {
+            const deferredPid = deferredCliProjectIdByAlias.get(overridePid) || overridePid;
+            const deferredHit = deferredCliProjectsById.get(deferredPid) || null;
+            if (deferredHit) {
+              activateProjectEntry(deferredHit);
+              proj = deferredHit;
+            }
+          }
         }
       } else if (!isSideQuestion && !isInternalGhost && !isHiddenCli && ((primaryWsUri && !isTempBridgeWorkspace(primaryWsUri)) || !isGenericDbProjectId(dbProjectId))) {
         const isRunningForProj = Boolean(s.isRunning || RUNNING_STATUS_RE.test(String(s.status || '')) || s.notFullyIdle);
@@ -3912,6 +4011,7 @@ function createSessionOrgCore(options = {}) {
       archivedCount: archivedIdsUnion.size,
       archivedProjects: archivedProjectsMap,
       archivedProjectCount: Object.keys(archivedProjectsMap).length,
+      restoredProjects: isPlainObject(persisted.restoredProjects) ? persisted.restoredProjects : {},
       ...(includeArchived ? { archivedSessions: archivedMap } : {}),
       defaultSessionPath: persisted.defaultSessionPath || path.join(os.homedir(), 'antigravity-workspace')
     };
@@ -3939,6 +4039,7 @@ function createSessionOrgCore(options = {}) {
         archivedCount: res.archivedCount,
         archivedProjects: res.archivedProjects || {},
         archivedProjectCount: res.archivedProjectCount || 0,
+        restoredProjects: res.restoredProjects || {},
         ...(opts?.includeArchived ? { archivedSessions: res.archivedSessions || {} } : {}),
         defaultSessionPath: res.defaultSessionPath
       };

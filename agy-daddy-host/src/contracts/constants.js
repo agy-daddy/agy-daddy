@@ -67,6 +67,8 @@ const RPC_READ_ALLOWLIST = Object.freeze([
   'GetModelResponse',
   'GetAvailableModels',
   'ListAvailableModels',
+  'ListProjects',
+  'ReadProjects',
   'GetCascadeModelConfigData',
   'GetPermissionSettings',
   'GetCapabilities',

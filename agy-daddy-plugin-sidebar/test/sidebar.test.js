@@ -6592,3 +6592,267 @@ test('linked-worktree-only CLI trusted project preserves rename across subsequen
     fs.rmSync(tempRepos, { recursive: true, force: true });
   }
 });
+
+test('restored project is skipped by runAutoArchiveSweep with RECENTLY_RESTORED until full interval elapses', async () => {
+  const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-restore-sweep-'));
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  let harness = null;
+
+  try {
+    const oldRepo = path.join(tempRepos, 'old-repo');
+    fs.mkdirSync(oldRepo, { recursive: true });
+    const realOldRepo = fs.realpathSync.native(oldRepo);
+    const oldUri = url.pathToFileURL(realOldRepo).href;
+
+    const { doc, aside } = seedSidebarDocument([]);
+    harness = createMockHostHarness({
+      document: doc,
+      onRpc: (method) => {
+        if (method === 'GetAllCascadeTrajectories') {
+          return {
+            trajectorySummaries: {
+              'ses-old-1': {
+                summary: 'Old session',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                lastModifiedTime: '2026-11-01T00:00:00Z',
+                workspaces: [{ workspaceFolderAbsoluteUri: oldUri }]
+              }
+            }
+          };
+        }
+        if (method === 'product.v1.ConversationService/ListConversations') {
+          return {
+            conversations: [{
+              id: 'ses-old-1',
+              metadata: { createTime: '2026-11-01T00:00:00Z' },
+              annotations: { title: 'Old session', pinned: false, archived: false },
+              state: { summary: 'Old session', runState: 'RUN_STATE_IDLE', updateTime: '2026-11-01T00:00:00Z' }
+            }]
+          };
+        }
+        return { ok: true };
+      }
+    });
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const token = harness.bridge.getPluginToken('agy-daddy.sidebar');
+    const callBridge = async (subPath, payload) => {
+      const resp = await fetch(`http://127.0.0.1:${harness.bridge.port}/plugins/agy-daddy.sidebar${subPath}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-AGY-Plugin-Token': token },
+        body: JSON.stringify(payload)
+      });
+      return resp.json();
+    };
+
+    await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'));
+    const createdOld = await callBridge('/org/project', {
+      action: 'create',
+      name: 'Old Repo',
+      rootPath: realOldRepo,
+      workspaceUri: oldUri
+    });
+    assert.equal(createdOld.ok, true);
+    const oldProj = createdOld.project;
+
+    const nowMs = Date.now();
+    const sweep1 = await callBridge('/org/auto-archive/run', {
+      force: true,
+      nowMs,
+      settings: { autoArchiveEnabled: true, autoArchiveIntervalDays: 7, autoArchiveOnlyCleanProjects: false }
+    });
+    assert.equal(sweep1.ok, true);
+    assert.ok(sweep1.archivedProjectIds.includes(oldProj.id), 'Expired project must be archived on first sweep');
+
+    const unarch = await callBridge('/org/project', {
+      action: 'unarchive',
+      id: oldProj.id,
+      archived: false,
+      rootPath: realOldRepo
+    });
+    assert.equal(unarch.ok, true);
+
+    const sweepAfterRestore = await callBridge('/org/auto-archive/run', {
+      force: true,
+      nowMs: nowMs + 1000,
+      settings: { autoArchiveEnabled: true, autoArchiveIntervalDays: 7, autoArchiveOnlyCleanProjects: false }
+    });
+    assert.equal(sweepAfterRestore.ok, true);
+    assert.equal(sweepAfterRestore.archivedProjectIds.length, 0);
+    assert.ok(
+      sweepAfterRestore.skippedProjects.some((s) => s.id === oldProj.id && s.reason === 'RECENTLY_RESTORED'),
+      'Restored project must be skipped with RECENTLY_RESTORED'
+    );
+
+    const sweepAfterInterval = await callBridge('/org/auto-archive/run', {
+      force: true,
+      nowMs: nowMs + 8 * 24 * 60 * 60 * 1000,
+      settings: { autoArchiveEnabled: true, autoArchiveIntervalDays: 7, autoArchiveOnlyCleanProjects: false }
+    });
+    assert.equal(sweepAfterInterval.ok, true);
+    assert.ok(
+      sweepAfterInterval.archivedProjectIds.includes(oldProj.id),
+      'Project must become eligible for auto-archive again after full interval elapses'
+    );
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRepos, { recursive: true, force: true });
+  }
+});
+
+test('linked worktree new session uses overrideWorkspaceUris without main nativeProjectId, ListProjects resolves zero-history UUID, and Cmd+Enter / project-selector sync work', async () => {
+  const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-new-session-'));
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  const prevCliSettingsPath = process.env.AGY_DADDY_CLI_SETTINGS_PATH;
+  let harness = null;
+
+  try {
+    const { mainRepo, linkedWt } = initGitRepoWithWorktree(tempRepos);
+    const zeroHistoryDir = path.join(tempRepos, 'zero-history-native');
+    fs.mkdirSync(zeroHistoryDir, { recursive: true });
+    const realZeroDir = fs.realpathSync.native(zeroHistoryDir);
+    const mainUri = url.pathToFileURL(mainRepo).href;
+    const linkedUri = url.pathToFileURL(linkedWt).href;
+    const zeroUri = url.pathToFileURL(realZeroDir).href;
+
+    const mainUuid = '11111111-1111-4111-8111-111111111111';
+    const zeroUuid = '22222222-2222-4222-8222-222222222222';
+
+    const cliSettingsFile = path.join(tempRepos, 'cli-settings.json');
+    fs.writeFileSync(cliSettingsFile, JSON.stringify({ trustedWorkspaces: [mainRepo] }), 'utf8');
+    process.env.AGY_DADDY_CLI_SETTINGS_PATH = cliSettingsFile;
+
+    const { doc, aside } = seedSidebarDocument([]);
+    const composerRoot = createMockElement('div', doc);
+    composerRoot.className = 'surface-composer';
+    const editorEl = createMockElement('div', doc);
+    editorEl.setAttribute('data-lexical-editor', 'true');
+    editorEl.setAttribute('contenteditable', 'true');
+    const sendBtnEl = createMockElement('button', doc);
+    sendBtnEl.setAttribute('data-testid', 'send-button');
+    composerRoot.appendChild(editorEl);
+    composerRoot.appendChild(sendBtnEl);
+    doc.body.appendChild(composerRoot);
+    const rpcCalls = [];
+    let failCreateConv = false;
+
+    harness = createMockHostHarness({
+      document: doc,
+      onRpc: (method, params) => {
+        rpcCalls.push({ method, params });
+        if (method === 'GetAllCascadeTrajectories') {
+          return {
+            trajectorySummaries: {
+              'ses-main-1': {
+                summary: 'Main session',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                lastModifiedTime: '2026-12-01T10:00:00Z',
+                workspaces: [{ workspaceFolderAbsoluteUri: mainUri }]
+              }
+            }
+          };
+        }
+        if (method === 'product.v1.ConversationService/ListConversations') {
+          return {
+            conversations: [{
+              id: 'ses-main-1',
+              metadata: { createTime: '2026-12-01T10:00:00Z', projectId: mainUuid },
+              annotations: { title: 'Main session', pinned: false, archived: false },
+              state: { summary: 'Main session', runState: 'RUN_STATE_IDLE', updateTime: '2026-12-01T10:00:00Z' }
+            }]
+          };
+        }
+        if (method === 'ListProjects') {
+          return {
+            projectResources: {
+              resources: [{ id: zeroUuid, folderUri: zeroUri }]
+            }
+          };
+        }
+        if (method === 'product.v1.ConversationService/CreateConversation') {
+          if (failCreateConv) throw new Error('CREATE_FAILED');
+          return { conversation: { id: `native-conv-${rpcCalls.length}` } };
+        }
+        if (method === 'StartCascade') {
+          return { cascadeId: `cascade-${rpcCalls.length}` };
+        }
+        if (method === 'SendUserCascadeMessage') {
+          return { ok: true };
+        }
+        return { ok: true };
+      }
+    });
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const token = harness.bridge.getPluginToken('agy-daddy.sidebar');
+    const callBridge = async (subPath, payload) => {
+      const resp = await fetch(`http://127.0.0.1:${harness.bridge.port}/plugins/agy-daddy.sidebar${subPath}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-AGY-Plugin-Token': token },
+        body: JSON.stringify(payload)
+      });
+      return resp.json();
+    };
+
+    const sr = (await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'))).shadowRoot;
+    await harness.updatePluginSettings('agy-daddy.sidebar', { includeCliTrustedProjects: true });
+
+    // 1. Zero-history native project resolves UUID via ListProjects and falls back to projectEnvConfig when CreateConversation fails
+    const zeroCreated = await callBridge('/org/project', {
+      action: 'create',
+      name: 'Zero History',
+      rootPath: realZeroDir,
+      workspaceUri: zeroUri
+    });
+    assert.equal(zeroCreated.ok, true);
+    failCreateConv = true;
+    const sesZero = await callBridge('/session/create', {
+      projectId: zeroCreated.project.id,
+      workspaceUri: zeroUri,
+      initialMessage: 'hello zero',
+      requireInitialMessage: true
+    });
+    assert.equal(sesZero.ok, true);
+    const zeroCascadeCall = rpcCalls.find((c) => c.method === 'StartCascade' && c.params?.projectEnvConfig?.projectId === zeroUuid);
+    assert.ok(zeroCascadeCall, 'StartCascade must receive projectEnvConfig with resolved ListProjects UUID');
+
+    // 2. Linked worktree new session via Cmd+Enter must NOT use mainUuid and must pass overrideWorkspaceUris
+    await waitFor(() => Array.from(sr.querySelectorAll('[data-node-type="worktree"]')).some((el) => !el.querySelector('.agy-sb-wt-home-icon')));
+    const wtRow = Array.from(sr.querySelectorAll('[data-node-type="worktree"]')).find((el) => !el.querySelector('.agy-sb-wt-home-icon'));
+    const wtBtn = wtRow.querySelector('button[data-action="new-worktree-session"]');
+    wtBtn.click();
+    await waitFor(() => sr.querySelector('[data-draft="true"]'));
+
+    editorEl.textContent = 'linked worktree cmd enter';
+    editorEl.dispatchEvent({ type: 'keydown', key: 'Enter', metaKey: true, shiftKey: false, altKey: false, ctrlKey: false, isComposing: false, target: editorEl });
+
+    await waitFor(() => rpcCalls.some((c) => c.method === 'StartCascade' && Array.isArray(c.params?.overrideWorkspaceUris) && c.params.overrideWorkspaceUris.includes(linkedUri)));
+    const wtCreateConv = rpcCalls.find((c) => c.method === 'product.v1.ConversationService/CreateConversation' && c.params?.projectId === mainUuid);
+    assert.equal(wtCreateConv, undefined, 'Linked worktree must never call CreateConversation with main repo nativeProjectId');
+
+    // 3. Native project selector item "无项目关联" cancels active draftSession
+    wtBtn.click();
+    await waitFor(() => sr.querySelector('[data-draft="true"]'));
+    const selectorItem = doc.createElement('button');
+    selectorItem.setAttribute('data-testid', 'project-selector-item');
+    selectorItem.textContent = '无项目关联';
+    doc.body.appendChild(selectorItem);
+    selectorItem.click();
+    await waitFor(() => !sr.querySelector('[data-draft="true"]'));
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (prevCliSettingsPath === undefined) delete process.env.AGY_DADDY_CLI_SETTINGS_PATH;
+    else process.env.AGY_DADDY_CLI_SETTINGS_PATH = prevCliSettingsPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRepos, { recursive: true, force: true });
+  }
+});

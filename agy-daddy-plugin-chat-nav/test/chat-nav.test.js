@@ -2338,6 +2338,7 @@ test('session-batch 原生 RPC 列表、批量归档/取消归档与强制二次
     async call(method, body) {
       calls.push({ method, body });
       if (method === 'product.v1.ConversationService/ListConversations') {
+        assert.equal(body?.includeArchived, true, 'ListConversations must request includeArchived: true');
         return {
           conversations: [
             { conversationId: 's-1', annotations: { title: '会话一', archived: false }, lastModifiedTime: '2026-12-03T01:00:00Z' },
@@ -2408,6 +2409,7 @@ test('session-batch 原生 RPC 列表、批量归档/取消归档与强制二次
   const emptyListRpc = {
     async call(method) {
       if (method === 'product.v1.ConversationService/ListConversations') {
+        assert.equal(body?.includeArchived, true, 'ListConversations must request includeArchived: true');
         return { conversations: [] };
       }
       if (method === 'GetAllCascadeTrajectories') {
@@ -2513,6 +2515,7 @@ test('浮栏长图 PNG/MD 弹层与批量归档/取消归档/二次确认删除�
         };
       }
       if (method === 'product.v1.ConversationService/ListConversations') {
+        assert.equal(body?.includeArchived, true, 'ListConversations must request includeArchived: true');
         return { conversations: Array.from(sessionMap.values()) };
       }
       if (method === 'product.v1.ConversationService/UpdateConversation') {

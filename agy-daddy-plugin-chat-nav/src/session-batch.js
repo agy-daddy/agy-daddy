@@ -57,7 +57,8 @@ async function listSessions(rpc, opts = {}) {
   } = await (async () => {
     try {
       const resp = await rpc.call('product.v1.ConversationService/ListConversations', {
-        pageSize: Number.isFinite(Number(opts.limit)) ? Math.max(1, Math.min(500, Math.floor(Number(opts.limit)))) : 200
+        pageSize: Number.isFinite(Number(opts.limit)) ? Math.max(1, Math.min(500, Math.floor(Number(opts.limit)))) : 200,
+        includeArchived: true
       });
       const arr = Array.isArray(resp?.conversations)
         ? resp.conversations

@@ -586,9 +586,9 @@ class MobileRemoteServer {
     }
   }
 
-  _terminateAllDeviceConnections() {
+  _terminateAllDeviceConnections({ notify = false } = {}) {
     try {
-      this.sseBroker?.closeAllClients?.();
+      this.sseBroker?.closeAllClients?.({ notify });
     } catch {}
     for (const [devId, ptySet] of Array.from(this.activePtySockets.entries())) {
       this.activePtySockets.delete(devId);
@@ -716,7 +716,7 @@ class MobileRemoteServer {
 
   clearDeviceSessions() {
     this.authGeneration += 1;
-    this._terminateAllDeviceConnections();
+    this._terminateAllDeviceConnections({ notify: true });
     this.clearPairingTickets();
     this._clearSwitchTickets();
     if (this.deviceSessions.size > 0) {

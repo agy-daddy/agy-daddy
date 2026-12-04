@@ -776,10 +776,12 @@ function createSseBroker(options = {}) {
     return count;
   }
 
-  function closeAllClients() {
+  function closeAllClients({ notify = false } = {}) {
     let count = 0;
     for (const client of Array.from(clients)) {
-      writeToClient(client, `event: auth.revoked\ndata: ${JSON.stringify({ reason: 'SESSIONS_CLEARED' })}\n\n`);
+      if (notify) {
+        writeToClient(client, `event: auth.revoked\ndata: ${JSON.stringify({ reason: 'SESSIONS_CLEARED' })}\n\n`);
+      }
       cleanupClient(client);
       count += 1;
     }

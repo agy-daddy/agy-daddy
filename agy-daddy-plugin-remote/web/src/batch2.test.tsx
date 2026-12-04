@@ -112,6 +112,45 @@ describe('AGYD-53 Batch 2 regressions (#5–#10)', () => {
     store.destroy();
   });
 
+  it('#6 P2 regression: clears stale draft when last active session is gone and connectAndSync falls back to another session', async () => {
+    window.localStorage.setItem('agy_remote_last_session_v1', JSON.stringify('gone-session'));
+    vi.spyOn(idb, 'loadDraft').mockImplementation(async (sid) =>
+      sid === 'gone-session' ? 'OLD DRAFT FROM DELETED SESSION' : ''
+    );
+    vi.spyOn(api, 'bootstrap').mockResolvedValue({
+      ok: true,
+      permissionLevel: 'L2',
+      writeEnabled: true,
+      rpcConnected: true,
+      models: []
+    } as any);
+    vi.spyOn(api, 'listSessions').mockResolvedValue({
+      ok: true,
+      rpcConnected: true,
+      sessions: [
+        { cascadeId: 'sess-1', title: 'S1', summary: '', status: 'IDLE', stepCount: 1, lastModifiedTime: '', workspaceUri: '', branchName: '' }
+      ]
+    } as any);
+    vi.spyOn(api, 'getSessionOrg').mockResolvedValue({ ok: true, groups: [], projects: [], pins: { groups: [], projects: [], sessions: [] } } as any);
+    vi.spyOn(api, 'getPresets').mockResolvedValue({ ok: true, presets: [], quickPrompts: [], frequentPrompts: [] } as any);
+    vi.spyOn(api, 'getSession').mockResolvedValue({ ok: true, session: { cascadeId: 'sess-1', numTotalSteps: 1 }, events: [] } as any);
+    vi.spyOn(api, 'listSessionQueue').mockResolvedValue({ ok: true, queue: [] } as any);
+    vi.spyOn(api, 'snapshotFallback').mockResolvedValue({ ok: true, panels: {} } as any);
+
+    const store = new RemoteStoreController();
+    (store as unknown as { setState: (p: Record<string, unknown>) => void }).setState({
+      token: 'tok-123',
+      activeSessionId: 'gone-session',
+      composerText: 'OLD DRAFT FROM DELETED SESSION'
+    });
+
+    await (store as unknown as { connectAndSync: () => Promise<void> }).connectAndSync();
+
+    expect(store.getState().activeSessionId).toBe('sess-1');
+    expect(store.getState().composerText).toBe('');
+    store.destroy();
+  });
+
   it('#7: syncs permissionLevel in real time on state.patch and logs out immediately on auth.revoked', () => {
     const store = new RemoteStoreController();
     (store as unknown as { setState: (p: Record<string, unknown>) => void }).setState({

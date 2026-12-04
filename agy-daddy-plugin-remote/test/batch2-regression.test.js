@@ -57,6 +57,31 @@ test('#7: closeClientsByDeviceId emits auth.revoked event before closing SSE str
   broker.dispose();
 });
 
+test('#7 P1 regression: closeAllClients() silent by default (stop path), emits auth.revoked only when notify=true', () => {
+  const broker = createSseBroker({ pollIntervalMs: 0, metaPollIntervalMs: 0, heartbeatIntervalMs: 0 });
+  const req1 = new EventEmitter();
+  req1.headers = {};
+  const res1 = createMockRes();
+  broker.handleStreamRequest(req1, res1, { deviceId: 'dev-silent', permissionLevel: 'L2' });
+
+  const closedSilent = broker.closeAllClients();
+  assert.equal(closedSilent, 1);
+  assert.equal(res1.writableEnded, true);
+  assert.doesNotMatch(res1.getOutput(), /auth\.revoked/);
+
+  const req2 = new EventEmitter();
+  req2.headers = {};
+  const res2 = createMockRes();
+  broker.handleStreamRequest(req2, res2, { deviceId: 'dev-notify', permissionLevel: 'L2' });
+
+  const closedNotify = broker.closeAllClients({ notify: true });
+  assert.equal(closedNotify, 1);
+  assert.equal(res2.writableEnded, true);
+  assert.match(res2.getOutput(), /event: auth\.revoked\ndata: \{"reason":"SESSIONS_CLEARED"\}/);
+
+  broker.dispose();
+});
+
 test('#9: workspace-browser and remote-project-provisioner share consistent Google Drive mount detection', async () => {
   const tmpRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'agyd53-gdrive-'));
   try {

@@ -1692,11 +1692,15 @@ export class RemoteStoreController {
       }
 
       let resolvedDraft = this.state.composerText;
-      if (targetId && (targetId !== prevActiveId || !resolvedDraft)) {
+      if (targetId && targetId !== prevActiveId) {
+        resolvedDraft = await loadDraft(targetId).catch(() => '');
+      } else if (targetId && !resolvedDraft) {
         const draftForTarget = await loadDraft(targetId).catch(() => '');
         if (draftForTarget) {
           resolvedDraft = draftForTarget;
         }
+      } else if (!targetId && prevActiveId) {
+        resolvedDraft = '';
       }
 
       this.setState({

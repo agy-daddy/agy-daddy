@@ -143,6 +143,10 @@ export interface I18nMessages {
   'menu.commands': string;
   'menu.runCommand': string;
   'menu.hostBoundaryNote': string;
+  'menu.logout': string;
+  'menu.logoutConfirm': string;
+  'menu.logoutConfirmHint': string;
+  'menu.logoutCancel': string;
 
   'tasks.title': string;
   'tasks.running': string;

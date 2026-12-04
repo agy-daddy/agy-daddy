@@ -2084,6 +2084,18 @@ function hashPinSecret(pin, saltHex) {
   return crypto.scryptSync(String(pin), Buffer.from(String(saltHex), 'hex'), 32).toString('hex');
 }
 
+function verifyPinSecret(pin, saltHex, expectedHashHex) {
+  if (!saltHex || !expectedHashHex) return false;
+  try {
+    const computed = Buffer.from(hashPinSecret(pin, saltHex), 'hex');
+    const expected = Buffer.from(String(expectedHashHex), 'hex');
+    if (computed.length === 0 || computed.length !== expected.length) return false;
+    return crypto.timingSafeEqual(computed, expected);
+  } catch {
+    return false;
+  }
+}
+
 function applyManagedSettingsToConfig(config, managed = {}, opts = {}) {
   if (!managed || typeof managed !== 'object') return { tunnelConfigError: '', syncBackPatch: {}, pinChanged: false };
   const isInit = opts.isInit === true;
@@ -2103,11 +2115,14 @@ function applyManagedSettingsToConfig(config, managed = {}, opts = {}) {
     if (rawPin) {
       const pinCheck = validateAccessPin(rawPin);
       if (pinCheck.ok) {
-        const nextSalt = crypto.randomBytes(16).toString('hex');
-        const nextHash = hashPinSecret(pinCheck.pin, nextSalt);
-        config.pinSalt = nextSalt;
-        config.pinHash = nextHash;
-        pinChanged = true;
+        const unchanged = verifyPinSecret(pinCheck.pin, config.pinSalt, config.pinHash);
+        if (!unchanged) {
+          const nextSalt = crypto.randomBytes(16).toString('hex');
+          const nextHash = hashPinSecret(pinCheck.pin, nextSalt);
+          config.pinSalt = nextSalt;
+          config.pinHash = nextHash;
+          pinChanged = true;
+        }
       }
     }
   }
@@ -2627,7 +2642,8 @@ async function activate(host) {
 
   const workspaceBrowser = createWorkspaceBrowser({
     getDefaultSessionPath: () => sessionOrgStore.loadPersistedOrg().defaultSessionPath || '',
-    getProjectRootPaths: () => (sessionOrgStore.loadPersistedOrg().projects || []).map((p) => p.rootPath)
+    getProjectRootPaths: () => (sessionOrgStore.loadPersistedOrg().projects || []).map((p) => p.rootPath),
+    getAllowedRoots: () => (Array.isArray(config.allowedRoots) ? config.allowedRoots : [])
   });
 
   const remoteProvisioner = createRemoteProjectProvisioner({

@@ -1172,7 +1172,7 @@ export interface DiagnosticsResponse {
 export interface SafeCommandItem {
   id: string;
   minLevel: PermissionLevel;
-  title: string;
+  title: string | Record<string, string>;
   allowed: boolean;
 }
 

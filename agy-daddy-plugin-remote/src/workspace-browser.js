@@ -326,12 +326,50 @@ function createWorkspaceBrowser(options = {}) {
   const getProjectRootPaths = typeof options.getProjectRootPaths === 'function'
     ? options.getProjectRootPaths
     : () => [];
+  const getAllowedRoots = typeof options.getAllowedRoots === 'function'
+    ? options.getAllowedRoots
+    : () => (Array.isArray(options.allowedRoots) ? options.allowedRoots : []);
   const gdriveScanRoots = options.gdriveScanRoots;
 
+  function resolveAllowedRoots() {
+    const raw = getAllowedRoots();
+    if (!Array.isArray(raw) || raw.length === 0) return [];
+    const seen = new Set();
+    const out = [];
+    for (const item of raw) {
+      const norm = normalizeLocalPath(item);
+      if (!norm) continue;
+      const real = safeRealpathSync(norm) || norm;
+      const key = IS_CASE_INSENSITIVE_FS ? real.toLowerCase() : real;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(real);
+    }
+    return out;
+  }
+
+  function isWithinAllowedRoots(targetRealPath, allowedRoots) {
+    if (!Array.isArray(allowedRoots) || allowedRoots.length === 0) return true;
+    return allowedRoots.some((root) => isSameOrInside(targetRealPath, root));
+  }
+
   async function browse({ path: rawPath, showHidden = false } = {}) {
-    const requestedRaw = typeof rawPath === 'string' && rawPath.trim()
+    const allowedRoots = resolveAllowedRoots();
+    let requestedRaw = typeof rawPath === 'string' && rawPath.trim()
       ? rawPath.trim()
-      : (getDefaultSessionPath() || os.homedir());
+      : '';
+    if (!requestedRaw) {
+      const defaultPath = getDefaultSessionPath();
+      if (allowedRoots.length > 0) {
+        const normDefault = defaultPath ? normalizeLocalPath(defaultPath) : '';
+        const realDefault = normDefault ? (safeRealpathSync(normDefault) || normDefault) : '';
+        requestedRaw = (realDefault && isWithinAllowedRoots(realDefault, allowedRoots))
+          ? realDefault
+          : allowedRoots[0];
+      } else {
+        requestedRaw = defaultPath || os.homedir();
+      }
+    }
 
     if (requestedRaw.includes('\0')) {
       return { ok: false, statusCode: 400, error: 'INVALID_PATH' };
@@ -370,6 +408,9 @@ function createWorkspaceBrowser(options = {}) {
 
     if (isForbiddenSystemRoot(resolvedReal)) {
       return { ok: false, statusCode: 403, error: 'FORBIDDEN_SYSTEM_ROOT' };
+    }
+    if (allowedRoots.length > 0 && !isWithinAllowedRoots(resolvedReal, allowedRoots)) {
+      return { ok: false, statusCode: 403, error: 'PATH_OUTSIDE_ALLOWED_ROOTS' };
     }
 
     let stat;
@@ -412,6 +453,7 @@ function createWorkspaceBrowser(options = {}) {
         try {
           const linkTargetReal = await withTimeout(fs.promises.realpath(entryPath), 400, 'SYMLINK_TIMEOUT');
           if (isForbiddenSystemRoot(linkTargetReal)) continue;
+          if (allowedRoots.length > 0 && !isWithinAllowedRoots(linkTargetReal, allowedRoots)) continue;
           const linkSt = await withTimeout(fs.promises.stat(linkTargetReal), 400, 'SYMLINK_TIMEOUT');
           isDir = linkSt.isDirectory();
         } catch {
@@ -439,15 +481,48 @@ function createWorkspaceBrowser(options = {}) {
     entries.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
 
     const rawParent = path.dirname(resolvedReal);
-    const parentPath = rawParent && rawParent !== resolvedReal && !isForbiddenSystemRoot(rawParent)
+    const parentPath = rawParent
+      && rawParent !== resolvedReal
+      && !isForbiddenSystemRoot(rawParent)
+      && (allowedRoots.length === 0 || isWithinAllowedRoots(rawParent, allowedRoots))
       ? rawParent
       : null;
 
-    const shortcuts = await detectShortcuts({
+    const rawShortcuts = await detectShortcuts({
       getDefaultSessionPath,
       getProjectRootPaths,
       gdriveScanRoots
     });
+    let shortcuts = rawShortcuts;
+    if (allowedRoots.length > 0) {
+      const filtered = rawShortcuts.filter((item) => {
+        const realItem = safeRealpathSync(item?.path) || normalizeLocalPath(item?.path);
+        return Boolean(realItem) && isWithinAllowedRoots(realItem, allowedRoots);
+      });
+      const existingKeys = new Set(
+        filtered.map((item) => {
+          const realItem = safeRealpathSync(item?.path) || normalizeLocalPath(item?.path);
+          return IS_CASE_INSENSITIVE_FS ? realItem.toLowerCase() : realItem;
+        })
+      );
+      for (const root of allowedRoots) {
+        const key = IS_CASE_INSENSITIVE_FS ? root.toLowerCase() : root;
+        if (existingKeys.has(key)) continue;
+        existingKeys.add(key);
+        filtered.push({
+          id: `allowed:${root}`,
+          label: path.basename(root) || root,
+          path: root,
+          kind: 'workspace'
+        });
+      }
+      shortcuts = filtered;
+    }
+
+    const rawBreadcrumbs = buildBreadcrumbs(resolvedReal);
+    const breadcrumbs = allowedRoots.length > 0
+      ? rawBreadcrumbs.filter((b) => isWithinAllowedRoots(b.path, allowedRoots))
+      : rawBreadcrumbs;
 
     return {
       ok: true,
@@ -456,13 +531,14 @@ function createWorkspaceBrowser(options = {}) {
       exists,
       willCreateRelative,
       parentPath,
-      breadcrumbs: buildBreadcrumbs(resolvedReal),
+      breadcrumbs,
       entries,
       shortcuts
     };
   }
 
   async function mkdir({ parentDir, name } = {}) {
+    const allowedRoots = resolveAllowedRoots();
     const cleanName = typeof name === 'string' ? name.trim() : '';
     if (
       !cleanName
@@ -493,6 +569,9 @@ function createWorkspaceBrowser(options = {}) {
     if (isForbiddenSystemRoot(realParent)) {
       return { ok: false, statusCode: 403, error: 'FORBIDDEN_SYSTEM_ROOT' };
     }
+    if (allowedRoots.length > 0 && !isWithinAllowedRoots(realParent, allowedRoots)) {
+      return { ok: false, statusCode: 403, error: 'PATH_OUTSIDE_ALLOWED_ROOTS' };
+    }
 
     let st;
     try {
@@ -507,6 +586,9 @@ function createWorkspaceBrowser(options = {}) {
     const targetDir = path.join(realParent, cleanName);
     if (isForbiddenSystemRoot(targetDir)) {
       return { ok: false, statusCode: 403, error: 'FORBIDDEN_SYSTEM_ROOT' };
+    }
+    if (allowedRoots.length > 0 && !isWithinAllowedRoots(targetDir, allowedRoots)) {
+      return { ok: false, statusCode: 403, error: 'PATH_OUTSIDE_ALLOWED_ROOTS' };
     }
     if (fs.existsSync(targetDir)) {
       return { ok: false, statusCode: 409, error: 'DIR_ALREADY_EXISTS', path: targetDir };

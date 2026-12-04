@@ -127,6 +127,10 @@ export const ZH_CN: I18nMessages = {
   'menu.commands': '安全命令',
   'menu.runCommand': '执行',
   'menu.hostBoundaryNote': '宿主机插件装卸、权限提升与守护进程重启受安全边界保护，仅限桌面端操作。',
+  'menu.logout': '退出登录 / 更换令牌',
+  'menu.logoutConfirm': '确认退出',
+  'menu.logoutConfirmHint': '将吊销当前设备会话并返回配对页，确定退出吗？',
+  'menu.logoutCancel': '取消',
 
   'tasks.title': '后台任务',
   'tasks.running': '运行中',
@@ -861,6 +865,10 @@ export const EN: I18nMessages = {
   'menu.commands': 'Safe Commands',
   'menu.runCommand': 'Run',
   'menu.hostBoundaryNote': 'Host plugin install/unload, permission elevation, and daemon restarts are restricted to desktop.',
+  'menu.logout': 'Sign Out / Switch Token',
+  'menu.logoutConfirm': 'Confirm Sign Out',
+  'menu.logoutConfirmHint': 'This will revoke this device session and return to the pairing screen. Continue?',
+  'menu.logoutCancel': 'Cancel',
 
   'tasks.title': 'Background Tasks',
   'tasks.running': 'Running',

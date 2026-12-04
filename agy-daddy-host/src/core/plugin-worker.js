@@ -177,9 +177,126 @@ function installWorkerCapabilityAuditors({ pluginDir = '', pluginDataDir = '', h
     ['writeFileSync', 'write'],
     ['appendFileSync', 'write'],
     ['rmSync', 'write'],
-    ['unlinkSync', 'write']
+    ['unlinkSync', 'write'],
+    ['copyFileSync', 'write'],
+    ['openSync', 'write']
   ]) {
     wrapSyncFs(name, action);
+  }
+
+  const wrapCallbackFs = (name, action) => {
+    const orig = fs[name];
+    if (typeof orig !== 'function') return;
+    fs[name] = function auditedFsCallback(filePath, ...rest) {
+      const targetStr = typeof filePath === 'string' ? filePath : (Buffer.isBuffer(filePath) ? filePath.toString('utf8') : '');
+      const skip = shouldSkipFs(targetStr, action);
+      const lastIdx = rest.length - 1;
+      const hasCb = lastIdx >= 0 && typeof rest[lastIdx] === 'function';
+      const args = [...rest];
+      if (!skip && hasCb) {
+        const origCb = args[lastIdx];
+        args[lastIdx] = function auditedCb(err, ...cbRest) {
+          if (err) {
+            safeEmit({
+              capability: classifyFsCapability(targetStr, { pluginDataDir: resolvedDataDir }),
+              action: name,
+              target: path.resolve(targetStr),
+              outcome: err?.code === 'ERR_ACCESS_DENIED' ? 'denied' : 'failed',
+              errorCode: err?.code || 'FS_ERROR',
+              errorMessage: err?.message || String(err)
+            });
+          } else {
+            safeEmit({
+              capability: classifyFsCapability(targetStr, { pluginDataDir: resolvedDataDir }),
+              action: name,
+              target: path.resolve(targetStr),
+              outcome: 'allowed'
+            });
+          }
+          return origCb.call(this, err, ...cbRest);
+        };
+      }
+      try {
+        return orig.call(this, filePath, ...args);
+      } catch (err) {
+        if (!skip) {
+          safeEmit({
+            capability: classifyFsCapability(targetStr, { pluginDataDir: resolvedDataDir }),
+            action: name,
+            target: path.resolve(targetStr),
+            outcome: err?.code === 'ERR_ACCESS_DENIED' ? 'denied' : 'failed',
+            errorCode: err?.code || 'FS_ERROR',
+            errorMessage: err?.message || String(err)
+          });
+        }
+        throw err;
+      }
+    };
+  };
+
+  for (const [name, action] of [
+    ['readFile', 'read'],
+    ['writeFile', 'write'],
+    ['appendFile', 'write'],
+    ['rm', 'write'],
+    ['unlink', 'write'],
+    ['copyFile', 'write'],
+    ['open', 'write']
+  ]) {
+    wrapCallbackFs(name, action);
+  }
+
+  for (const [name, action] of [
+    ['createReadStream', 'read'],
+    ['createWriteStream', 'write']
+  ]) {
+    const orig = fs[name];
+    if (typeof orig !== 'function') continue;
+    fs[name] = function auditedFsStream(filePath, ...rest) {
+      const targetStr = typeof filePath === 'string' ? filePath : (Buffer.isBuffer(filePath) ? filePath.toString('utf8') : '');
+      const skip = shouldSkipFs(targetStr, action);
+      try {
+        const stream = orig.call(this, filePath, ...rest);
+        if (!skip && stream && typeof stream.once === 'function') {
+          let emitted = false;
+          stream.once('open', () => {
+            if (emitted) return;
+            emitted = true;
+            safeEmit({
+              capability: classifyFsCapability(targetStr, { pluginDataDir: resolvedDataDir }),
+              action: name,
+              target: path.resolve(targetStr),
+              outcome: 'allowed'
+            });
+          });
+          stream.once('error', (err) => {
+            if (emitted) return;
+            emitted = true;
+            safeEmit({
+              capability: classifyFsCapability(targetStr, { pluginDataDir: resolvedDataDir }),
+              action: name,
+              target: path.resolve(targetStr),
+              outcome: err?.code === 'ERR_ACCESS_DENIED' ? 'denied' : 'failed',
+              errorCode: err?.code || 'FS_ERROR',
+              errorMessage: err?.message || String(err)
+            });
+          });
+        }
+        return stream;
+      } catch (err) {
+        if (!skip) {
+          safeEmit({
+            capability: classifyFsCapability(targetStr, { pluginDataDir: resolvedDataDir }),
+            action: name,
+            target: path.resolve(targetStr),
+            outcome: err?.code === 'ERR_ACCESS_DENIED' ? 'denied' : 'failed',
+            errorCode: err?.code || 'FS_ERROR',
+            errorMessage: err?.message || String(err)
+          });
+        }
+        throw err;
+      }
+    };
   }
 
   if (fs.promises) {
@@ -188,7 +305,9 @@ function installWorkerCapabilityAuditors({ pluginDir = '', pluginDataDir = '', h
       ['writeFile', 'write'],
       ['appendFile', 'write'],
       ['rm', 'write'],
-      ['unlink', 'write']
+      ['unlink', 'write'],
+      ['copyFile', 'write'],
+      ['open', 'write']
     ]) {
       const orig = fs.promises[name];
       if (typeof orig !== 'function') continue;

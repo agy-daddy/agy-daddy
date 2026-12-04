@@ -17,6 +17,7 @@ function serializeRuleForDisk(rawRule) {
     flags: compiled.pattern.flags,
     redactGroup: compiled.redactGroup,
     placeholder: compiled.placeholder,
+    ...(rawRule?.overrideBuiltins ? { overrideBuiltins: true } : {}),
     source: 'user'
   };
 }

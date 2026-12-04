@@ -21,7 +21,7 @@
   - `host.redactor.registerRule(rule)`（插件停用时自动清理）
   - `host.redactor.listRules(options)`
   - `host.redactor.create(options)`
-- **Isolated-World 渲染层插件**：直接调用 `ctx.redactor`（与 `host.redactor` 同构，同步本地执行，适合输入框发送前检测等低延迟场景）：
+- **Isolated-World 渲染层插件**：直接调用 `ctx.redactor`（与 `host.redactor` 共享相同 API 形态与内置规则，同步本地执行，适合输入框发送前检测等低延迟场景；**注意**：渲染层默认仅加载内置规则，不会自动同步宿主机 `<stateDir>/redaction-rules.json` 的用户持久规则，如需额外规则可调用 `ctx.redactor.registerRule(...)`）：
   - `ctx.redactor.detect(text, options)`
   - `ctx.redactor.redact(text, options)`
   - `ctx.redactor.listRules(options)`
@@ -83,7 +83,7 @@ interface RedactionMatch {
 | `github_token` | `secret` | 是 | `high` | GitHub Token（`ghp_` / `gho_` / `ghu_` / `ghs_` / `ghr_` / `github_pat_`） |
 | `aws_access_key` | `secret` | 是 | `high` | AWS Access Key ID（`AKIA...` / `ASIA...` 等） |
 | `jwt` | `secret` | 是 | `high` | 三段式 JWT（`eyJ...eyJ...sig`） |
-| `url_credentials` | `secret` | 是 | `high` | URL userinfo 凭证（`https://user:pass@host` 中的 `user:pass`） |
+| `url_credentials` | `secret` | 是 | `high` | URL userinfo 凭证（`https://user:pass@host` 与 `https://token@host`） |
 | `url_query_secret` | `secret` | 是 | `high` | URL Query 敏感参数（`token` / `api_key` / `secret` / `password` 等） |
 | `bearer_token` | `secret` | 是 | `high` | `Authorization: Bearer <token>` |
 | `generic_secret_assignment` | `secret` | 是 | `medium` | 通用 `key=` / `token=` / `secret=` / `password=` / `X-Gotify-Key:` 赋值（自动跳过布尔/占位值） |
@@ -102,10 +102,11 @@ interface RedactionRule {
   confidence?: 'high' | 'medium' | 'low';
   score?: number;             // 0..1
   description?: string;
-  pattern: RegExp | string;   // 正则或字符串（会自动补齐 g 标志，禁止匹配空串）
+  pattern: RegExp | string;   // 正则或字符串（<=512 字符，自动补齐 g 标志，禁止空匹配、回溯引用与嵌套量词 ReDoS 风险结构）
   flags?: string;             // pattern 为字符串时的正则标志
   redactGroup?: number;       // 仅替换指定捕获组（如 1），保留 key= 前缀
   placeholder?: string;       // 默认替换占位
+  overrideBuiltins?: boolean; // 显式允许覆盖同名内置规则（仅用户配置或独立 createRedactor 有效；插件共享注册禁止覆盖内置规则）
   requiresSubstring?: string; // 预检子串（用于大文本快速跳过）
   validator?: (matchedText: string, match: RegExpExecArray, fullText: string) => boolean;
 }
@@ -172,10 +173,12 @@ agy-daddy redact rules remove internal_api_key
 宿主机在能力边界处自动记录插件对以下敏感 capability 的使用（包含 `allowed`、`denied` 与 `failed` 结果）：
 
 - **网络外发**（`net:outbound:*`）：插件调用 `host.net.fetch(...)`（含被策略拦截的 `NET_PERMISSION_DENIED`）。
-- **文件读写**（`fs:plugin-data`、`fs:brain-read`、`fs:user-files`）：插件通过 `host.storage.writeJson` / `writeJsonAsync`、worker `fs` 读写（排除插件自身源码目录读取）、或宿主机 `/host/plugins/fs-write-grants` 授权变更。
+- **文件读写**（`fs:plugin-data`、`fs:brain-read`、`fs:user-files`）：插件通过 `host.storage.writeJson` / `writeJsonAsync`、宿主机 `/host/plugins/fs-write-grants` 授权变更，以及 worker 内受包装的 `fs` API（`readFileSync`/`writeFileSync`/`appendFileSync`/`rmSync`/`unlinkSync`/`copyFileSync`/`openSync`、对应 callback 版、`createReadStream`/`createWriteStream`、`fs.promises.*`，排除插件自身源码目录读取）。
 - **进程启动**（`process:spawn`）：worker 内调用 `child_process`（`spawn` / `spawnSync` / `exec` / `execSync` / `execFile` / `execFileSync` / `fork`），包含被 Node `--permission` 拦截的 `ERR_ACCESS_DENIED`。
 - **RPC 写操作与越权访问**（`rpc:write` / `rpc:read`）：调用 `RPC_WRITE_ALLOWLIST` 方法或触发 `RPC_PERMISSION_DENIED` / `RPC_METHOD_BLOCKED`。
 - **宿主控制、启动注入、通知通道、桌面覆盖层**（`host:control`、`host:launch-args`、`notifications:channel`、`ui:desktop-overlay`）。
+
+> **审计安全边界说明**：`net:outbound:*`、`rpc:*`、`host:*`、`notifications:channel`、`ui:desktop-overlay` 与 `host.storage.*` 由宿主机进程直接记录，属权威宿主侧记录；而 worker 内的 `fs` / `process:spawn` 审计属于进程内 best-effort 自上报（不是防篡改取证记录，硬隔离边界由 Node `--permission` 保障）。宿主机仅接受 worker 上报 `fs:*` 与 `process:spawn` 类型，并对单个插件施加 `60 条 / 10 秒` 速率上限，防止刷盘挤掉真实记录。
 
 ### 4.2 日志路径、格式与轮转上限
 

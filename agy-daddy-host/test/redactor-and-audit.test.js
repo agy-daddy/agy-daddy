@@ -416,3 +416,133 @@ test('文档示例代码可直接运行验证', async (t) => {
   assert.ok(parsed.masked.includes('<REDACTED:openai_api_key>'));
   assert.ok(parsed.masked.includes('<REDACTED:pii_email>'));
 });
+
+test('回归修复：单段 URL userinfo 脱敏（含 marketplace-sources 与 notification-manager）', () => {
+  const { redactSecretsFromText } = require('../src/core/marketplace-sources');
+  const { NotificationManager } = require('../src/core/notification-manager');
+
+  const sample = 'fatal: https://my-pat-token@git.example.com/org/repo.git';
+  const masked = redact(sample);
+  assert.equal(masked.includes('my-pat-token'), false);
+  assert.equal(masked, 'fatal: https://<REDACTED>@git.example.com/org/repo.git');
+
+  // 已脱敏的 ***@ 不应重复命中
+  assert.equal(detect('fatal: https://***@git.example.com/org/repo.git').length, 0);
+
+  if (typeof redactSecretsFromText === 'function') {
+    const mpMasked = redactSecretsFromText(sample);
+    assert.equal(mpMasked.includes('my-pat-token'), false);
+  }
+
+  const nm = new NotificationManager({ stateDir: os.tmpdir() });
+  const nmMasked = nm.redactText('webhook failed: https://my-pat-token@hooks.example.com/notify');
+  assert.equal(nmMasked.includes('my-pat-token'), false);
+  assert.ok(nmMasked.includes('https://<REDACTED>@hooks.example.com/notify'));
+});
+
+test('回归修复：禁止自定义/用户/插件规则默认覆盖内置规则 ID，且拦截 ReDoS 嵌套量词正则', () => {
+  const r = createRedactor();
+  // 1. 禁止默认覆盖内置规则 ID
+  assert.throws(
+    () => r.registerRule({ id: 'openai_api_key', pattern: /ZZZ_NEVER_MATCH_[0-9]{4}/g }),
+    /INVALID_REDACTION_RULE/
+  );
+  // 内置规则仍正常生效
+  assert.equal(r.detect('OPENAI=sk-proj-abcdefghijklmnopqrstuvwxyz0123456789').length, 1);
+
+  // 显式 overrideBuiltins: true 允许在独立实例上覆盖
+  const rOverride = createRedactor({ overrideBuiltins: true });
+  rOverride.registerRule({ id: 'openai_api_key', pattern: /ZZZ_NEVER_MATCH_[0-9]{4}/g, overrideBuiltins: true });
+  assert.equal(rOverride.detect('OPENAI=sk-proj-abcdefghijklmnopqrstuvwxyz0123456789').length, 0);
+
+  // 2. 拦截 ReDoS 嵌套量词正则（RegExp 与 string 均拦截）
+  assert.throws(
+    () => r.registerRule({ id: 'redos_regex', pattern: /(a+)+$/ }),
+    /INVALID_REDACTION_RULE/
+  );
+  assert.throws(
+    () => r.registerRule({ id: 'redos_string', pattern: '(a+)+$' }),
+    /INVALID_REDACTION_RULE/
+  );
+  assert.throws(
+    () => r.registerRule({ id: 'redos_backref', pattern: '(abc)\\1+' }),
+    /INVALID_REDACTION_RULE/
+  );
+
+  // 确认正常调用不会阻塞
+  const t0 = performance.now();
+  r.detect('a'.repeat(30) + '!');
+  assert.ok(performance.now() - t0 < 50);
+});
+
+test('回归修复：Worker callback fs.writeFile 被拒记录审计日志，且 daemon 限制 worker audit-record 伪造与高频刷盘', async (t) => {
+  const stateDir = makeTempDir(t);
+  const pluginDir = path.join(stateDir, 'cb-fs-plugin');
+  const forbiddenPath = path.join(os.tmpdir(), `agy-cb-deny-${Date.now()}.txt`);
+
+  writeTestPlugin(
+    pluginDir,
+    {
+      schemaVersion: 1,
+      id: 'third.cb-fs-audit',
+      publisher: 'third',
+      version: '1.0.0',
+      displayName: 'Callback FS Audit Test',
+      engines: { agyDaddy: '^1.0.0' },
+      main: './src/node.js',
+      world: 'isolated',
+      permissions: ['fs:plugin-data']
+    },
+    `'use strict';
+const fs = require('fs');
+module.exports = {
+  async activate(host) {
+    await host.commands.register('cbFs.test', async () => {
+      return await new Promise((resolve) => {
+        fs.writeFile(${JSON.stringify(forbiddenPath)}, 'x', (err) => {
+          resolve({ code: err ? err.code : null });
+        });
+      });
+    });
+  }
+};`
+  );
+
+  const daemon = new AgyDaddyDaemon({
+    stateDir,
+    plugins: [
+      {
+        id: 'third.cb-fs-audit',
+        version: '1.0.0',
+        trustLevel: 'T2',
+        enabled: true,
+        installPath: pluginDir,
+        grantedPermissions: ['fs:plugin-data']
+      }
+    ],
+    inspectHostProcess: () => ({ running: false, pid: null, hasDebugSwitch: false, version: '2.35.1' })
+  });
+
+  await daemon.start();
+  t.after(async () => {
+    await daemon.stop().catch(() => {});
+  });
+
+  // 1. callback fs.writeFile 被 Node --permission 拒绝时应记录审计日志
+  const res = await daemon.executeCommand('cbFs.test', []);
+  assert.equal(res.code, 'ERR_ACCESS_DENIED');
+  await new Promise((r) => setTimeout(r, 80));
+
+  const auditRes = readAuditLogs({ stateDir, pluginId: 'third.cb-fs-audit', limit: 20 });
+  assert.ok(
+    auditRes.items.some((e) => e.action === 'writeFile' && e.outcome === 'denied' && e.errorCode === 'ERR_ACCESS_DENIED'),
+    'fs.writeFile callback denied should be audited'
+  );
+
+  // 2. 插件共享 redactor 禁止覆盖内置规则（即便传入 overrideBuiltins: true）
+  const pluginRedactor = daemon.createPluginRedactorApi('third.cb-fs-audit');
+  assert.throws(
+    () => pluginRedactor.registerRule({ id: 'openai_api_key', pattern: /ZZZ_NEVER_MATCH_[0-9]{4}/g, overrideBuiltins: true }),
+    /INVALID_REDACTION_RULE/
+  );
+});

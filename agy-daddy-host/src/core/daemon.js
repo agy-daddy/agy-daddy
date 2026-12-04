@@ -722,7 +722,7 @@ class AgyDaddyDaemon extends EventEmitter {
       listRules: (opts) => daemon.redactor.listRules(opts),
       create: (opts) => daemon.redactor.create(opts),
       registerRule(rule) {
-        const dispose = daemon.redactor.registerRule({ ...rule, source: `plugin:${pluginId}` });
+        const dispose = daemon.redactor.registerRule({ ...rule, overrideBuiltins: false, source: `plugin:${pluginId}` });
         disposerSet.add(dispose);
         return () => {
           disposerSet.delete(dispose);
@@ -1676,7 +1676,27 @@ class AgyDaddyDaemon extends EventEmitter {
         return;
       }
       if (msg.type === 'audit-record') {
-        this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', msg.entry || {});
+        const entry = msg.entry && typeof msg.entry === 'object' ? msg.entry : {};
+        const cap = String(entry.capability || '');
+        if (!cap.startsWith('fs:') && cap !== 'process:spawn') {
+          return;
+        }
+        const now = Date.now();
+        if (!this._workerAuditRateMap) this._workerAuditRateMap = new Map();
+        let bucket = this._workerAuditRateMap.get(pluginId);
+        if (!bucket || now - bucket.windowStart >= 10000) {
+          bucket = { windowStart: now, count: 0, warned: false };
+          this._workerAuditRateMap.set(pluginId, bucket);
+        }
+        if (bucket.count >= 60) {
+          if (!bucket.warned) {
+            bucket.warned = true;
+            this.hostLogger?.warn('audit', `Worker audit-record rate limit exceeded for ${pluginId} (>60 / 10s); dropping excess entries`);
+          }
+          return;
+        }
+        bucket.count += 1;
+        this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', entry);
         return;
       }
       if (msg.type === 'ipc-call') {

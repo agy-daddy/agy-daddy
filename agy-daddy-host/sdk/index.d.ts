@@ -592,6 +592,7 @@ export interface RedactionRule {
   flags?: string;
   redactGroup?: number;
   placeholder?: string;
+  overrideBuiltins?: boolean;
   requiresSubstring?: string;
   validator?: (matchedText: string, match: RegExpExecArray, fullText: string) => boolean;
 }

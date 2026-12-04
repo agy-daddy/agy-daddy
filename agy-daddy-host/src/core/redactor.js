@@ -163,12 +163,12 @@
       category: 'secret',
       confidence: 'high',
       score: 0.95,
-      description: 'URL userinfo 凭证 (https://user:pass@host)',
+      description: 'URL userinfo 凭证 (https://user:pass@host 或 https://token@host)',
       requiresSubstring: '://',
-      pattern: /\bhttps?:\/\/([^:\s/@]+:[^@\s/@]+)@/gi,
+      pattern: /\bhttps?:\/\/([^:\s/@]+(?::[^@\s/@]+)?)@/gi,
       redactGroup: 1,
       validator(matched) {
-        return !isAlreadyRedactedValue(matched) && !matched.startsWith('***:');
+        return !isAlreadyRedactedValue(matched) && !matched.startsWith('***') && matched !== '***';
       }
     },
     {
@@ -329,7 +329,8 @@
     },
     url_credentials: {
       hits: [
-        'https://alice:s3cr3tPass@proxy.example.com:8443/path'
+        'https://alice:s3cr3tPass@proxy.example.com:8443/path',
+        'https://my-pat-token@git.example.com/org/repo.git'
       ],
       nonHits: [
         'https://proxy.example.com:8443/path',
@@ -399,27 +400,117 @@
     );
   }
 
-  function compileRulePattern(rawPattern, flags) {
-    if (rawPattern instanceof RegExp || isRegExpLike(rawPattern)) {
-      const f = rawPattern.flags.includes('g') ? rawPattern.flags : `${rawPattern.flags}g`;
-      return new RegExp(rawPattern.source, f);
-    }
-    if (typeof rawPattern === 'string' && rawPattern.length > 0) {
-      if (rawPattern.length > 512) {
-        throw new Error('INVALID_REDACTION_RULE: pattern exceeds 512 chars');
+  const BUILTIN_RULE_IDS = new Set(BUILTIN_REDACTION_RULES.map((r) => r.id));
+
+  function hasUnsafeNestedQuantifier(source) {
+    if (/\\[1-9]/.test(source)) return true;
+    const stack = [];
+    let inCharClass = false;
+    for (let i = 0; i < source.length; i += 1) {
+      const ch = source[i];
+      if (ch === '\\') {
+        i += 1;
+        continue;
       }
+      if (inCharClass) {
+        if (ch === ']') inCharClass = false;
+        continue;
+      }
+      if (ch === '[') {
+        inCharClass = true;
+        continue;
+      }
+      if (ch === '(') {
+        stack.push({ hasQuantifier: false, hasAlternation: false });
+        continue;
+      }
+      if (ch === '|' && stack.length > 0) {
+        stack[stack.length - 1].hasAlternation = true;
+        continue;
+      }
+      if (ch === ')') {
+        const frame = stack.pop();
+        if (!frame) continue;
+        let nextIdx = i + 1;
+        let groupIsQuantified = false;
+        if (nextIdx < source.length) {
+          const nextCh = source[nextIdx];
+          if (nextCh === '+' || nextCh === '*') {
+            groupIsQuantified = true;
+          } else if (nextCh === '{') {
+            const braceEnd = source.indexOf('}', nextIdx + 1);
+            if (braceEnd !== -1) {
+              const quantBody = source.slice(nextIdx + 1, braceEnd);
+              const m = /^(\d+)(?:,(\d*))?$/.exec(quantBody);
+              if (m) {
+                const min = Number(m[1]);
+                const max = m[2] === undefined ? min : (m[2] === '' ? Infinity : Number(m[2]));
+                if (max > 1 || max === Infinity) {
+                  groupIsQuantified = true;
+                }
+              }
+            }
+          }
+        }
+        if (groupIsQuantified && (frame.hasQuantifier || frame.hasAlternation)) {
+          return true;
+        }
+        if (stack.length > 0 && (frame.hasQuantifier || groupIsQuantified)) {
+          stack[stack.length - 1].hasQuantifier = true;
+        }
+        continue;
+      }
+      if (ch === '+' || ch === '*') {
+        if (stack.length > 0) stack[stack.length - 1].hasQuantifier = true;
+        continue;
+      }
+      if (ch === '{') {
+        const braceEnd = source.indexOf('}', i + 1);
+        if (braceEnd !== -1) {
+          const quantBody = source.slice(i + 1, braceEnd);
+          const m = /^(\d+)(?:,(\d*))?$/.exec(quantBody);
+          if (m) {
+            const min = Number(m[1]);
+            const max = m[2] === undefined ? min : (m[2] === '' ? Infinity : Number(m[2]));
+            if ((max > 1 || max === Infinity) && stack.length > 0) {
+              stack[stack.length - 1].hasQuantifier = true;
+            }
+            i = braceEnd;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  function compileRulePattern(rawPattern, flags, { skipSafetyCheck = false } = {}) {
+    let source = '';
+    let compiledFlags = '';
+    if (rawPattern instanceof RegExp || isRegExpLike(rawPattern)) {
+      source = rawPattern.source;
+      compiledFlags = rawPattern.flags.includes('g') ? rawPattern.flags : `${rawPattern.flags}g`;
+    } else if (typeof rawPattern === 'string' && rawPattern.length > 0) {
+      source = rawPattern;
       const rawFlags = typeof flags === 'string' ? flags : 'g';
       const cleanFlags = Array.from(new Set(rawFlags.split('').filter((ch) => 'gimsu'.includes(ch)))).join('');
-      const f = cleanFlags.includes('g') ? cleanFlags : `${cleanFlags}g`;
-      const compiled = new RegExp(rawPattern, f);
-      // Reject patterns that match empty string to avoid runaway loops
-      if (compiled.test('')) {
-        throw new Error('INVALID_REDACTION_RULE: pattern must not match empty string');
-      }
-      compiled.lastIndex = 0;
-      return compiled;
+      compiledFlags = cleanFlags.includes('g') ? cleanFlags : `${cleanFlags}g`;
+    } else {
+      throw new Error('INVALID_REDACTION_RULE: pattern must be a RegExp or non-empty string');
     }
-    throw new Error('INVALID_REDACTION_RULE: pattern must be a RegExp or non-empty string');
+    if (!skipSafetyCheck) {
+      if (source.length > 512) {
+        throw new Error('INVALID_REDACTION_RULE: pattern exceeds 512 chars');
+      }
+      if (hasUnsafeNestedQuantifier(source)) {
+        throw new Error('INVALID_REDACTION_RULE: unsafe regex pattern (nested quantifiers / ReDoS risk)');
+      }
+    }
+    const compiled = new RegExp(source, compiledFlags);
+    if (!skipSafetyCheck && compiled.test('')) {
+      throw new Error('INVALID_REDACTION_RULE: pattern must not match empty string');
+    }
+    compiled.lastIndex = 0;
+    return compiled;
   }
 
   function normalizeConfidence(rawConf, rawScore) {
@@ -431,7 +522,7 @@
     return { confidence, score };
   }
 
-  function validateRedactionRule(rawRule) {
+  function validateRedactionRule(rawRule, options = {}) {
     if (!rawRule || typeof rawRule !== 'object' || Array.isArray(rawRule)) {
       throw new Error('INVALID_REDACTION_RULE: rule must be an object');
     }
@@ -439,7 +530,12 @@
     if (!id || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(id)) {
       throw new Error(`INVALID_REDACTION_RULE: invalid rule id "${String(rawRule.id || '')}"`);
     }
-    const compiledPattern = compileRulePattern(rawRule.pattern, rawRule.flags);
+    const isBuiltinSource = rawRule.source === 'builtin';
+    const allowOverrideBuiltin = Boolean(options?.overrideBuiltins || rawRule.overrideBuiltins);
+    if (!isBuiltinSource && BUILTIN_RULE_IDS.has(id) && !allowOverrideBuiltin) {
+      throw new Error(`INVALID_REDACTION_RULE: rule id "${id}" conflicts with a built-in rule; pass overrideBuiltins: true to override explicitly`);
+    }
+    const compiledPattern = compileRulePattern(rawRule.pattern, rawRule.flags, { skipSafetyCheck: isBuiltinSource });
     const type = typeof rawRule.type === 'string' && rawRule.type.trim() ? rawRule.type.trim() : id;
     const category = rawRule.category === 'pii' || rawRule.category === 'custom' ? rawRule.category : 'secret';
     const { confidence, score } = normalizeConfidence(rawRule.confidence, rawRule.score);
@@ -705,8 +801,11 @@
       return walk(input);
     }
 
-    function registerRule(rawRule) {
-      const compiled = validateRedactionRule({ ...rawRule, source: rawRule?.source || 'plugin' });
+    function registerRule(rawRule, opts = {}) {
+      const compiled = validateRedactionRule(
+        { ...rawRule, source: rawRule?.source || 'plugin' },
+        { overrideBuiltins: Boolean(initOptions.overrideBuiltins || opts?.overrideBuiltins || rawRule?.overrideBuiltins) }
+      );
       registeredRules.set(compiled.id, compiled);
       return () => {
         if (registeredRules.get(compiled.id) === compiled) {

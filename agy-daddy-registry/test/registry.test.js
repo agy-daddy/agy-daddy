@@ -198,3 +198,83 @@ test('registry: external: true 支持无本地同级目录时的元数据/SHA-51
     fs.rmSync(tmpParent, { recursive: true, force: true });
   }
 });
+
+test('registry: 可选扩展字段（category/icon/tags/permissions）向后兼容旧版条目并拦截非法值', () => {
+  const baseReg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'registry.json'), 'utf8'));
+  const validSha = 'sha512-' + crypto.createHash('sha512').update('legacy-manifest').digest('base64');
+
+  // 1. 旧版条目（完全不含 category / icon / tags / permissions）应通过校验
+  const legacyRes = verifyRegistryAndMatrix({
+    workspaceRoot: MONOREPO_ROOT,
+    checkParentSibling: false,
+    registry: {
+      ...baseReg,
+      plugins: [
+        ...baseReg.plugins,
+        {
+          id: 'community.legacy-entry',
+          shortName: 'legacy-entry',
+          layer: 4,
+          trustLevel: 'T1',
+          external: true,
+          version: '0.1.0',
+          repo: 'https://github.com/example/legacy-entry.git',
+          ref: 'v0.1.0',
+          manifestSha512: validSha
+        }
+      ]
+    }
+  });
+  assert.equal(legacyRes.ok, true);
+  assert.ok(legacyRes.plugins.some((p) => p.id === 'community.legacy-entry'));
+
+  // 2. 合法的扩展元数据（category / icon / tags / permissions）应通过校验
+  const richRes = verifyRegistryAndMatrix({
+    workspaceRoot: MONOREPO_ROOT,
+    checkParentSibling: false,
+    registry: {
+      ...baseReg,
+      plugins: [
+        ...baseReg.plugins,
+        {
+          id: 'community.rich-entry',
+          shortName: 'rich-entry',
+          layer: 4,
+          category: 'productivity',
+          icon: './assets/icon.png',
+          tags: ['tools', 'helper'],
+          permissions: ['dom:read'],
+          trustLevel: 'T1',
+          external: true,
+          version: '0.2.0',
+          repo: 'https://github.com/example/rich-entry.git',
+          ref: 'v0.2.0',
+          manifestSha512: validSha
+        }
+      ]
+    }
+  });
+  assert.equal(richRes.ok, true);
+
+  // 3. 非法扩展元数据应被拦截
+  const makeBadReg = (patch) => ({
+    ...baseReg,
+    plugins: [
+      ...baseReg.plugins,
+      {
+        id: 'community.bad-meta',
+        trustLevel: 'T1',
+        external: true,
+        repo: 'https://github.com/example/bad-meta.git',
+        ref: 'v0.1.0',
+        manifestSha512: validSha,
+        ...patch
+      }
+    ]
+  });
+
+  assert.throws(() => verifyRegistryAndMatrix({ workspaceRoot: MONOREPO_ROOT, checkParentSibling: false, registry: makeBadReg({ category: 'bad category!' }) }), /invalid category/i);
+  assert.throws(() => verifyRegistryAndMatrix({ workspaceRoot: MONOREPO_ROOT, checkParentSibling: false, registry: makeBadReg({ icon: 'javascript:alert(1)' }) }), /unsafe URI scheme/i);
+  assert.throws(() => verifyRegistryAndMatrix({ workspaceRoot: MONOREPO_ROOT, checkParentSibling: false, registry: makeBadReg({ tags: 'not-an-array' }) }), /tags must be an array/i);
+  assert.throws(() => verifyRegistryAndMatrix({ workspaceRoot: MONOREPO_ROOT, checkParentSibling: false, registry: makeBadReg({ permissions: 'dom:read' }) }), /permissions must be an array/i);
+});

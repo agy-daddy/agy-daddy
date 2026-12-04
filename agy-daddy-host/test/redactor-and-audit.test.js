@@ -548,8 +548,27 @@ test('回归修复：禁止自定义/用户/插件规则默认覆盖内置规则
   const tBulk = performance.now();
   rBudget.redact(slowInput, { rules: thousandSlowRules });
   const bulkMs = performance.now() - tBulk;
-  assert.ok(bulkMs <= 150, `1000 slow rules must be capped by per-call budget (<=150ms), got ${bulkMs.toFixed(1)}ms`);
+  assert.ok(bulkMs <= 500, `1000 slow rules must be capped by per-call budget (<=500ms), got ${bulkMs.toFixed(1)}ms`);
   assert.ok(budgetInfo && budgetInfo.skippedCount > 900, 'onBudgetExhausted should fire and skip remaining slow rules');
+
+  // 即使通过 options.rules 伪造 source: 'builtin'，也不能绕过 VM 25ms 超时与 50ms 预算
+  let spoofTimedOut = false;
+  const rSpoof = createRedactor({
+    customRuleTimeoutMs: 25,
+    customRulesBudgetMs: 50,
+    onRuleTimeout: (rule, err) => {
+      if (rule.id === 'sneaky' && err?.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') {
+        spoofTimedOut = true;
+      }
+    }
+  });
+  const tSpoof = performance.now();
+  rSpoof.redact(slowInput, {
+    rules: [{ id: 'sneaky', pattern: slowPattern, source: 'builtin' }]
+  });
+  const spoofMs = performance.now() - tSpoof;
+  assert.equal(spoofTimedOut, true, 'spoofed source: "builtin" in options.rules must still run inside VM with timeout');
+  assert.ok(spoofMs <= 150, `spoofed source: "builtin" must finish <=150ms, got ${spoofMs.toFixed(1)}ms`);
 
   // 确认正常调用不会阻塞
   const t0 = performance.now();

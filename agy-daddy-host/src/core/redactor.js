@@ -599,7 +599,7 @@
     if (!id || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(id)) {
       throw new Error(`INVALID_REDACTION_RULE: invalid rule id "${String(rawRule.id || '')}"`);
     }
-    const isBuiltinSource = rawRule.source === 'builtin';
+    const isBuiltinSource = Boolean(options?._internalBuiltin);
     const allowOverrideBuiltin = Boolean(options?.overrideBuiltins || rawRule.overrideBuiltins);
     if (!isBuiltinSource && BUILTIN_RULE_IDS.has(id) && !allowOverrideBuiltin) {
       throw new Error(`INVALID_REDACTION_RULE: rule id "${id}" conflicts with a built-in rule; pass overrideBuiltins: true to override explicitly`);
@@ -609,6 +609,11 @@
     const category = rawRule.category === 'pii' || rawRule.category === 'custom' ? rawRule.category : 'secret';
     const { confidence, score } = normalizeConfidence(rawRule.confidence, rawRule.score);
     const redactGroup = Number.isInteger(rawRule.redactGroup) && rawRule.redactGroup >= 0 ? rawRule.redactGroup : 0;
+    const safeSource = isBuiltinSource
+      ? 'builtin'
+      : (typeof rawRule.source === 'string' && rawRule.source.trim() && rawRule.source.trim() !== 'builtin'
+        ? rawRule.source.trim()
+        : 'custom');
 
     return {
       id,
@@ -623,11 +628,12 @@
       placeholder: typeof rawRule.placeholder === 'string' && rawRule.placeholder ? rawRule.placeholder : DEFAULT_PLACEHOLDER,
       validator: typeof rawRule.validator === 'function' ? rawRule.validator : null,
       resolveSpan: typeof rawRule.resolveSpan === 'function' ? rawRule.resolveSpan : null,
-      source: typeof rawRule.source === 'string' ? rawRule.source : 'custom'
+      source: safeSource
     };
   }
 
-  const COMPILED_BUILTIN_RULES = BUILTIN_REDACTION_RULES.map((r) => validateRedactionRule({ ...r, source: 'builtin' }));
+  const COMPILED_BUILTIN_RULES = BUILTIN_REDACTION_RULES.map((r) => validateRedactionRule({ ...r, source: 'builtin' }, { _internalBuiltin: true }));
+  const COMPILED_BUILTIN_RULE_SET = new WeakSet(COMPILED_BUILTIN_RULES);
 
   function resolveActiveRules(baseRules, options = {}) {
     const includePii = Boolean(options.includePii || options.pii || (Array.isArray(options.categories) && options.categories.includes('pii')));
@@ -644,7 +650,7 @@
     }
     if (Array.isArray(options.rules)) {
       for (const raw of options.rules) {
-        const compiled = validateRedactionRule(raw);
+        const compiled = validateRedactionRule({ ...raw, source: 'configured' });
         merged.set(compiled.id, compiled);
       }
     }
@@ -745,7 +751,7 @@
         continue;
       }
       let rawMatches = [];
-      if (rule.source !== 'builtin' && CUSTOM_REGEX_VM_SCRIPT) {
+      if (!COMPILED_BUILTIN_RULE_SET.has(rule) && CUSTOM_REGEX_VM_SCRIPT) {
         if (customElapsedMs >= customRulesBudgetMs) {
           skippedCustomCount += 1;
           continue;

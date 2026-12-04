@@ -23,16 +23,21 @@ test('registry: Antigravity 2.32/2.33 x 15 锚点兼容矩阵与 anchors.json �
   assert.equal(fileViewerSelectors.includes('.group\\/file-row'), false, 'fileViewer.header must not match .group/file-row list items');
 });
 
-test('registry: 16 插件完整性 SHA-512（含 agy-daddy.theme、agy-daddy.design、agy-daddy.pet、agy-daddy.sidebar、agy-daddy.viewer 与 agy-daddy.customizations）与 Antigravity 2.32/2.33 x 15 锚点兼容矩阵', () => {
+test('registry: 17 插件完整性 SHA-512（含 T1 社区示例 community.telegram-notifier）与 Antigravity 2.32/2.33 x 15 锚点兼容矩阵', () => {
   const res = verifyRegistryAndMatrix();
   assert.equal(res.ok, true);
-  assert.equal(res.pluginsVerified, 16);
+  assert.equal(res.pluginsVerified, 17);
   const themeEntry = res.plugins.find((p) => p.id === 'agy-daddy.theme');
   assert.ok(themeEntry, 'agy-daddy.theme must be present in registry');
   const designEntry = res.plugins.find((p) => p.id === 'agy-daddy.design');
   assert.ok(designEntry, 'agy-daddy.design must be present in registry');
   assert.equal(designEntry.external, true);
   assert.equal(designEntry.trustLevel, 'T1');
+  const telegramEntry = res.plugins.find((p) => p.id === 'community.telegram-notifier');
+  assert.ok(telegramEntry, 'community.telegram-notifier must be present in registry');
+  assert.equal(telegramEntry.external, false);
+  assert.equal(telegramEntry.trustLevel, 'T1');
+  assert.equal(telegramEntry.shaVerified, true);
   const petEntry = res.plugins.find((p) => p.id === 'agy-daddy.pet');
   assert.ok(petEntry, 'agy-daddy.pet must be present in registry');
   const sidebarEntry = res.plugins.find((p) => p.id === 'agy-daddy.sidebar');

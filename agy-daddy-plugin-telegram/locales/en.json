@@ -1,0 +1,4 @@
+{
+  "channel.displayName": "Telegram Bot",
+  "channel.description": "Push task status notifications via Telegram Bot API (api.telegram.org). Sends only event type, session title, and timestamp without conversation body."
+}

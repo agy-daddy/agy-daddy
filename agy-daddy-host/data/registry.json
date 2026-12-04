@@ -227,6 +227,35 @@
       "subpath": "agy-daddy-plugin-customizations",
       "npmPackage": "@agy-daddy/plugin-customizations",
       "description": "原地替换原生自定义项页面或独立完整功能页：统一管理全局与工作区 .agents/ 下的 Skills、Rules、Hooks、MCP 与插件，20K Token 预算监控与 MCP 策略改写回滚"
+    },
+    {
+      "shortName": "telegram",
+      "id": "community.telegram-notifier",
+      "publisher": "community",
+      "name": "Telegram 通知通道",
+      "version": "1.0.0",
+      "layer": 4,
+      "category": "notifications",
+      "tags": [
+        "notifications",
+        "telegram",
+        "im",
+        "bot"
+      ],
+      "trustLevel": "T1",
+      "defaultEnabled": false,
+      "repo": "https://github.com/agy-daddy/agy-daddy.git",
+      "subpath": "agy-daddy-plugin-telegram",
+      "npmPackage": "@agy-daddy/plugin-telegram",
+      "engines": {
+        "agyDaddy": "^1.2.0"
+      },
+      "permissions": [
+        "notifications:channel",
+        "net:outbound:api.telegram.org"
+      ],
+      "manifestSha512": "sha512-tCWCF9VJ9BX0J7x0DncuZHzT/s7ykuSWt3D+Yt/Rb6VgKfJ8ekchtE6Ns5Mupl3YaKQzTEUxGaIQF0bwpBnjoQ==",
+      "description": "社区 T1 开放通知通道参考实现：通过 Telegram Bot API sendMessage 推送回合结束、等待审批与出错提醒（默认仅含事件类型、会话标题与时间，不含对话正文）"
     }
   ]
 }

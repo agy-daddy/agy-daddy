@@ -19,7 +19,7 @@
       "default": true,
       "group": { "zh-CN": "输入辅助", "en": "Editing Assistance" },
       "label": { "zh-CN": "快捷指令栏", "en": "Quick prompt bar" },
-      "description": { "zh-CN": "在输入框上方提供常用斜杠指令与提示词优化入口", "en": "Show quick commands and prompt optimizer above the composer" }
+      "description": { "zh-CN": "在输入框上方以自适应单行展示常用斜杠指令，超出可用宽度的条目自动折叠进右侧「更多」菜单", "en": "Show quick commands in an adaptive single row above the composer, collapsing overflow items into a right-side More menu" }
     },
     {
       "key": "ghostSuggest",
@@ -27,7 +27,7 @@
       "default": true,
       "group": { "zh-CN": "输入辅助", "en": "Editing Assistance" },
       "label": { "zh-CN": "感知提示", "en": "Contextual suggestions" },
-      "description": { "zh-CN": "在快捷栏最右侧根据上下文展示「感知提示」，支持 Tab / → 一键填入、↑ / ↓ 切换候选、Esc 隐藏", "en": "Show contextual suggestions on the right of the quick bar with Tab / → accept, ↑ / ↓ cycle, and Esc dismiss" }
+      "description": { "zh-CN": "在快捷栏上方以极简细条展示上下文下一步建议，支持 Tab / → 一键填入、↑ / ↓ 切换候选、Esc 隐藏", "en": "Show a lightweight contextual suggestion strip above the quick bar with Tab / → accept, ↑ / ↓ cycle, and Esc dismiss" }
     },
     {
       "key": "arrowUpRecallLastSent",

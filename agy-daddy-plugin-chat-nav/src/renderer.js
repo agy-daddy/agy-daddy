@@ -3,6 +3,22 @@
 const { CHAT_NAV_STYLES } = require('./styles');
 const { createCodeBlockEnhancer } = require('./code-block-enhancer');
 const { isEditableElement, createOutlineRail } = require('./outline-rail');
+const LOCALE_ZH = require('../locales/zh-CN.json');
+const LOCALE_EN = require('../locales/en.json');
+
+function createTranslator(doc) {
+  return function t(key, fallbackOrVars, maybeVars) {
+    const lang = String(doc?.documentElement?.lang || '').toLowerCase();
+    const dict = lang.startsWith('en') ? LOCALE_EN : LOCALE_ZH;
+    const fallback = typeof fallbackOrVars === 'string' ? fallbackOrVars : '';
+    const vars = (fallbackOrVars && typeof fallbackOrVars === 'object') ? fallbackOrVars : (maybeVars || {});
+    let text = dict[key] || LOCALE_ZH[key] || fallback || key;
+    for (const [k, v] of Object.entries(vars)) {
+      text = text.replaceAll(`{${k}}`, String(v));
+    }
+    return text;
+  };
+}
 
 const DEFAULT_SETTINGS = Object.freeze({
   showFloatDock: true,
@@ -132,6 +148,8 @@ function isSafeExternalUrl(rawUrl) {
 
 async function mount(ctx, options = {}) {
   let settings = normalizeRendererSettings(ctx.settings?.get?.() || {});
+  let revertModalBackdropEl = null;
+  let revertModalEscHandler = null;
 
   const stopStyles = ctx.styles?.inject?.(CHAT_NAV_STYLES, {
     scope: 'document',
@@ -144,6 +162,7 @@ async function mount(ctx, options = {}) {
     || ctx.anchors.query('sidebar.conversationRows')?.ownerDocument
     || globalThis.document;
   const win = options.window || (typeof globalThis.window !== 'undefined' ? globalThis.window : null);
+  const t = createTranslator(doc);
 
   const customButtons = new Map();
   const customButtonNodes = [];
@@ -1922,6 +1941,169 @@ async function mount(ctx, options = {}) {
 
   ensureDock();
 
+  function closeRevertConfirm() {
+    if (revertModalEscHandler && doc?.removeEventListener) {
+      try { doc.removeEventListener('keydown', revertModalEscHandler, true); } catch {}
+    }
+    revertModalEscHandler = null;
+    if (revertModalBackdropEl?.remove) {
+      revertModalBackdropEl.remove();
+    }
+    revertModalBackdropEl = null;
+    syncDockDialogLayering();
+  }
+
+  function openRevertConfirm(item) {
+    if (!doc?.createElement || !doc?.body || !item) return null;
+    closeRevertConfirm();
+
+    const backdrop = doc.createElement('div');
+    backdrop.id = 'agy-revert-confirm-backdrop';
+
+    const modal = doc.createElement('div');
+    modal.id = 'agy-revert-confirm-modal';
+    modal.setAttribute?.('role', 'alertdialog');
+    modal.setAttribute?.('aria-modal', 'true');
+    modal.setAttribute?.('aria-labelledby', 'agy-revert-modal-title');
+
+    const titleEl = doc.createElement('h3');
+    titleEl.id = 'agy-revert-modal-title';
+    titleEl.className = 'agy-revert-modal-title';
+    titleEl.textContent = t('revert.modalTitle', { index: item.index });
+    modal.appendChild(titleEl);
+
+    if (item.title) {
+      const previewEl = doc.createElement('div');
+      previewEl.className = 'agy-revert-modal-preview';
+      previewEl.textContent = `#${item.index} ${item.title}`;
+      modal.appendChild(previewEl);
+    }
+
+    const warnEl = doc.createElement('p');
+    warnEl.className = 'agy-revert-modal-warn';
+    warnEl.textContent = t('revert.irreversible');
+    modal.appendChild(warnEl);
+
+    const scopeEl = doc.createElement('p');
+    scopeEl.id = 'agy-revert-scope-text';
+    scopeEl.className = 'agy-revert-modal-scope';
+    scopeEl.textContent = t('revert.scopeBoth');
+    modal.appendChild(scopeEl);
+
+    const optLabel = doc.createElement('label');
+    optLabel.className = 'agy-revert-modal-option';
+    const optCheckbox = doc.createElement('input');
+    optCheckbox.type = 'checkbox';
+    optCheckbox.id = 'agy-revert-conversation-only';
+    optCheckbox.checked = false;
+    optCheckbox.addEventListener('change', () => {
+      scopeEl.textContent = optCheckbox.checked ? t('revert.scopeChatOnly') : t('revert.scopeBoth');
+    });
+    const optSpan = doc.createElement('span');
+    optSpan.textContent = t('revert.conversationOnlyLabel');
+    optLabel.appendChild(optCheckbox);
+    optLabel.appendChild(optSpan);
+    modal.appendChild(optLabel);
+
+    const errorEl = doc.createElement('div');
+    errorEl.id = 'agy-revert-error';
+    errorEl.className = 'agy-revert-modal-error';
+    errorEl.hidden = true;
+    errorEl.setAttribute?.('hidden', 'true');
+    modal.appendChild(errorEl);
+
+    const actionsEl = doc.createElement('div');
+    actionsEl.className = 'agy-revert-modal-actions';
+
+    const cancelBtn = doc.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.id = 'agy-revert-cancel-btn';
+    cancelBtn.className = 'agy-revert-modal-btn';
+    cancelBtn.textContent = t('revert.cancel');
+
+    const confirmBtn = doc.createElement('button');
+    confirmBtn.type = 'button';
+    confirmBtn.id = 'agy-revert-confirm-btn';
+    confirmBtn.className = 'agy-revert-modal-btn agy-revert-modal-btn-danger';
+    confirmBtn.textContent = t('revert.confirm');
+
+    let busy = false;
+    const onCancel = (e) => {
+      e?.stopPropagation?.();
+      if (busy) return;
+      closeRevertConfirm();
+    };
+    cancelBtn.addEventListener('click', onCancel);
+    backdrop.addEventListener('click', (e) => {
+      if (e?.target === backdrop) onCancel(e);
+    });
+
+    confirmBtn.addEventListener('click', async (e) => {
+      e?.stopPropagation?.();
+      if (busy) return;
+      busy = true;
+      cancelBtn.disabled = true;
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = t('revert.running');
+      errorEl.hidden = true;
+      errorEl.setAttribute?.('hidden', 'true');
+      errorEl.textContent = '';
+
+      let res = null;
+      try {
+        if (typeof ctx.bridge?.post !== 'function') {
+          res = { ok: false, error: 'BRIDGE_UNAVAILABLE' };
+        } else {
+          res = await ctx.bridge.post('/revert-turn', {
+            turnIndex: item.index,
+            conversationOnly: Boolean(optCheckbox.checked)
+          });
+        }
+      } catch (err) {
+        res = { ok: false, error: err?.message || String(err) };
+      }
+
+      if (res?.ok) {
+        closeRevertConfirm();
+        outlineRail?.refresh?.();
+        const revertedCount = Array.isArray(res.revertedUris) ? res.revertedUris.length : 0;
+        const msg = revertedCount > 0
+          ? t('revert.successFiles', { index: item.index, count: revertedCount })
+          : t('revert.success', { index: item.index });
+        showDockToast(msg, { durationMs: 3200 });
+        return;
+      }
+
+      busy = false;
+      cancelBtn.disabled = false;
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = t('revert.confirm');
+      const errMsg = t('revert.failed', { error: res?.error || res?.errorCode || 'Unknown error' });
+      errorEl.textContent = errMsg;
+      errorEl.hidden = false;
+      errorEl.removeAttribute?.('hidden');
+      showDockToast(errMsg, { tone: 'error', durationMs: 3600 });
+    });
+
+    actionsEl.appendChild(cancelBtn);
+    actionsEl.appendChild(confirmBtn);
+    modal.appendChild(actionsEl);
+    backdrop.appendChild(modal);
+    doc.body.appendChild(backdrop);
+    revertModalBackdropEl = backdrop;
+
+    revertModalEscHandler = (ev) => {
+      if (ev?.key === 'Escape' && !busy) {
+        ev.preventDefault?.();
+        ev.stopPropagation?.();
+        closeRevertConfirm();
+      }
+    };
+    doc?.addEventListener?.('keydown', revertModalEscHandler, true);
+    syncDockDialogLayering();
+    return modal;
+  }
+
   outlineRail = createOutlineRail({
     doc,
     win,
@@ -1929,7 +2111,9 @@ async function mount(ctx, options = {}) {
     findChatAreaElement,
     hasOpenDialog,
     scrollViewportTo,
-    getSettings: () => settings
+    getSettings: () => settings,
+    onRequestRevert: openRevertConfirm,
+    t
   });
 
   codeBlockEnhancer = createCodeBlockEnhancer({
@@ -1979,6 +2163,11 @@ async function mount(ctx, options = {}) {
     setOutlineOpen: (open) => outlineRail?.setPopoverOpen?.(open) ?? false,
     setOutlineFilter: (mode) => outlineRail?.setFilterMode?.(mode),
     getOutlineItems: () => outlineRail?.getOutlineItems?.() ?? [],
+    requestRevertTurn: (turnIndex) => {
+      const items = outlineRail?.getOutlineItems?.() ?? [];
+      const target = items.find((it) => it.index === turnIndex) || (Number.isInteger(turnIndex) ? { index: turnIndex, title: '' } : null);
+      return target ? openRevertConfirm(target) : null;
+    },
     getSettings: () => ({ ...settings }),
     registerNavButton(def) {
       if (!def?.id) throw new Error('registerNavButton requires id');
@@ -2052,6 +2241,7 @@ async function mount(ctx, options = {}) {
     () => win?.removeEventListener?.('resize', onWinResize),
     hideConvBadges,
     () => closeInlineEditor(false),
+    closeRevertConfirm,
     clearHighlights,
     () => { codeBlockEnhancer?.dispose?.(); codeBlockEnhancer = null; },
     () => { outlineRail?.dispose?.(); outlineRail = null; },

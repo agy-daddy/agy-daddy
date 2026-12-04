@@ -13,7 +13,8 @@ const HOST_ROOT = process.env.AGY_DADDY_HOST_DIR
 
 const { createMockHostHarness, createMockElement, createMockDocument } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
 const { readFileSafe, writeFileSafe, writeBinaryFileSafe, resolveSafeEditablePath } = require('../src/file-service');
-const { matchMessages, exportConversationMarkdown, exportConversationHtml } = require('../src/node');
+const { matchMessages, resolveStepIndexForTurn, exportConversationMarkdown, exportConversationHtml, activate: activateNode, deactivate: deactivateNode } = require('../src/node');
+const { createScopedRpcClient } = require(path.join(HOST_ROOT, 'src', 'core', 'rpc'));
 const {
   buildExportFilename,
   normalizeDomMessagesToSteps,
@@ -2096,5 +2097,166 @@ test('P1 chat-nav: full renderer with default outline rail stops idle refreshes 
     assert.equal(trackChildListWrites, 0, 'Full chat-nav renderer must produce 0 idle childList mutations on outline tracks');
   } finally {
     disposeChatNav();
+  }
+});
+
+test('AGYD-44: 回滚到此轮次参数传递、取消确认不调用、host 拒绝错误展示与 rpc:write 权限守卫', async () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'agy-plugin.json'), 'utf8'));
+  assert.ok((manifest.permissions || []).includes('rpc:write'), 'manifest must declare rpc:write');
+
+  // 1. resolveStepIndexForTurn 计算逻辑
+  const sampleSteps = [
+    { type: 'CORTEX_STEP_TYPE_USER_INPUT' },
+    { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE' },
+    { type: 'CORTEX_STEP_TYPE_CODE_ACTION' },
+    { type: 'CORTEX_STEP_TYPE_USER_INPUT' },
+    { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE' }
+  ];
+  assert.deepEqual(resolveStepIndexForTurn(sampleSteps, 1), { ok: true, stepIndex: 2 });
+  assert.equal(resolveStepIndexForTurn(sampleSteps, 2).errorCode, 'NOTHING_TO_REVERT');
+
+  // 2. 权限测试：未授予 rpc:write 时被 host 以 RPC_PERMISSION_DENIED 拒绝
+  const auditEvents = [];
+  const deniedClient = createScopedRpcClient(
+    'agy-daddy.chat-nav',
+    ['rpc:read'],
+    { getOrigin: () => 'https://127.0.0.1:0', call: async () => ({}) },
+    { onAudit: (ev) => auditEvents.push(ev) }
+  );
+  await assert.rejects(
+    () => deniedClient.call('RevertToCascadeStep', { cascadeId: 'c-1', stepIndex: 2, conversationOnly: false }),
+    /RPC_PERMISSION_DENIED/
+  );
+  assert.ok(auditEvents.some((e) => e.errorCode === 'RPC_PERMISSION_DENIED' && e.target === 'RevertToCascadeStep'));
+
+  // 3. Renderer + Node 联调：确认弹窗、取消不调用、确认传参正确、拒绝时展示可读错误
+  const rpcCalls = [];
+  let rpcShouldFail = false;
+  const routes = new Map();
+  let bridgePostCalls = [];
+
+  await activateNode({
+    settings: { get: () => ({}), onChange: () => () => {} },
+    state: { set: () => {}, get: () => null },
+    events: { emit: () => {}, on: () => () => {} },
+    commands: { register: async () => () => {} },
+    services: { provide: async () => () => {} },
+    bridge: {
+      registerRoute: async (routePath, handler) => {
+        routes.set(routePath, handler);
+        return () => routes.delete(routePath);
+      }
+    },
+    rpc: {
+      call: async (method, body) => {
+        rpcCalls.push({ method, body });
+        if (method === 'GetAllCascadeTrajectories') {
+          return { trajectorySummaries: { 'cid-test-1': { lastModifiedTime: '2026-12-04T00:00:00Z' } } };
+        }
+        if (method === 'GetCascadeTrajectory') {
+          return { trajectory: { steps: sampleSteps } };
+        }
+        if (method === 'RevertToCascadeStep') {
+          if (rpcShouldFail) {
+            throw new Error('RPC_PERMISSION_DENIED: agy-daddy.chat-nav cannot call write method RevertToCascadeStep');
+          }
+          return { metadata: { revertedUris: ['file:///tmp/demo/a.txt'] } };
+        }
+        return {};
+      }
+    }
+  });
+
+  const doc = createMockDocument();
+  const vp = createMockElement('div', doc);
+  vp.setAttribute('data-testid', 'autoscroll-viewport');
+  const turn1 = createMockElement('div', doc);
+  turn1.setAttribute('data-testid', 'user-message');
+  turn1.textContent = 'First turn prompt';
+  const turn2 = createMockElement('div', doc);
+  turn2.setAttribute('data-testid', 'user-message');
+  turn2.textContent = 'Second turn prompt';
+  vp.appendChild(turn1);
+  vp.appendChild(turn2);
+  doc.body.appendChild(vp);
+
+  try {
+    await mountChatNav({
+      pluginId: 'agy-daddy.chat-nav',
+      hostVersion: '1.2.0',
+      doc,
+      hostDom: { getSessionId: () => 'cid-test-1', isAssistantBusy: () => false },
+      anchors: {
+        query: (name) => (name === 'chat.scrollViewport' || name === 'chat.messageList' ? vp : null),
+        queryAll: () => [],
+        observe: () => () => {}
+      },
+      styles: { inject: () => () => {} },
+      services: { provide: () => () => {} },
+      state: { subscribe: () => () => {}, get: () => null },
+      events: { on: () => () => {}, emit: () => {} },
+      settings: { get: () => ({ showOutlineRail: true }), onChange: () => () => {} },
+      commands: { register: () => () => {} },
+      bridge: {
+        post: async (routePath, body) => {
+          bridgePostCalls.push({ routePath, body });
+          const handler = routes.get(routePath);
+          return handler ? handler(body) : { ok: false, error: 'NO_ROUTE' };
+        }
+      }
+    });
+
+    // 打开大纲并点击第 1 轮的回滚按钮
+    const rail = doc.getElementById('agy-chat-outline-rail');
+    assert.ok(rail);
+    rail.dispatchEvent({ type: 'mouseenter' });
+    const revertBtns = doc.querySelectorAll('.agy-outline-revert-btn');
+    assert.equal(revertBtns.length, 1, 'only turn 1 (< total turns) should show revert button');
+    revertBtns[0].dispatchEvent({ type: 'click', stopPropagation: () => {} });
+
+    // 校验二次确认弹窗内容
+    const modal = doc.getElementById('agy-revert-confirm-modal');
+    assert.ok(modal, 'confirmation modal should open');
+    assert.match(doc.getElementById('agy-revert-scope-text').textContent, /文件/);
+
+    // 3a. 点取消时不调用 RPC
+    doc.getElementById('agy-revert-cancel-btn').dispatchEvent({ type: 'click', stopPropagation: () => {} });
+    assert.equal(doc.getElementById('agy-revert-confirm-modal'), null);
+    assert.equal(bridgePostCalls.filter((c) => c.routePath === '/revert-turn').length, 0);
+    assert.equal(rpcCalls.filter((c) => c.method === 'RevertToCascadeStep').length, 0);
+
+    // 3b. 再次打开并勾选 conversationOnly，确认后验证参数
+    rail.dispatchEvent({ type: 'mouseenter' });
+    doc.querySelectorAll('.agy-outline-revert-btn')[0].dispatchEvent({ type: 'click', stopPropagation: () => {} });
+    const cb = doc.getElementById('agy-revert-conversation-only');
+    cb.checked = true;
+    cb.dispatchEvent({ type: 'change' });
+    assert.match(doc.getElementById('agy-revert-scope-text').textContent, /仅回退对话/);
+
+    doc.getElementById('agy-revert-confirm-btn').dispatchEvent({ type: 'click', stopPropagation: () => {} });
+    await new Promise((r) => setTimeout(r, 20));
+
+    const revCall = rpcCalls.find((c) => c.method === 'RevertToCascadeStep');
+    assert.ok(revCall, 'RevertToCascadeStep must be called on confirm');
+    assert.deepEqual(revCall.body, {
+      cascadeId: 'cid-test-1',
+      stepIndex: 2,
+      conversationOnly: true
+    });
+    assert.equal(doc.getElementById('agy-revert-confirm-modal'), null, 'modal closes on success');
+
+    // 3c. host 拒绝时的错误展示
+    rpcShouldFail = true;
+    rail.dispatchEvent({ type: 'mouseenter' });
+    doc.querySelectorAll('.agy-outline-revert-btn')[0].dispatchEvent({ type: 'click', stopPropagation: () => {} });
+    doc.getElementById('agy-revert-confirm-btn').dispatchEvent({ type: 'click', stopPropagation: () => {} });
+    await new Promise((r) => setTimeout(r, 20));
+
+    const errEl = doc.getElementById('agy-revert-error');
+    assert.ok(errEl && !errEl.hidden, 'error banner must be visible when host rejects');
+    assert.match(errEl.textContent, /RPC_PERMISSION_DENIED/);
+  } finally {
+    disposeChatNav();
+    await deactivateNode();
   }
 });

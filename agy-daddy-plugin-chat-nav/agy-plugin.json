@@ -54,6 +54,7 @@
     "dom:read",
     "dom:write",
     "rpc:read",
+    "rpc:write",
     "bridge:route",
     "process:spawn",
     "fs:brain-read",

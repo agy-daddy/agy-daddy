@@ -91,7 +91,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-chat-nav",
       "localRepo": "agy-daddy-plugin-chat-nav",
-      "manifestSha512": "sha512-xfZfvocleh0v+7oxmcjphjYEfFagw4NzFFj1mEsuttbkNTN+v2Uv9Z/N3MZDX1IJtWh2gySg6WIHwgn0wSIo3g=="
+      "manifestSha512": "sha512-ZvjFUFqav2qy2SHpvBoeLGtwk80sTfHQRKq/zmnnXmb0rG3RvNN15d25F3Mg6BMSnFSyYQVn8gpsT4edtLW25w=="
     },
     {
       "id": "agy-daddy.quota",

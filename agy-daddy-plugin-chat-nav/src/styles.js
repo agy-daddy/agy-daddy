@@ -760,6 +760,153 @@ pre[data-agy-code-collapsed="true"] {
   font-size: 11.5px;
   color: var(--ag-text-muted, #71717a);
 }
+
+.agy-outline-item-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.agy-outline-item-wrap .agy-outline-item {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.agy-outline-revert-btn {
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--ag-border-card, rgba(113, 113, 122, 0.25));
+  background: transparent;
+  color: var(--ag-text-secondary, #52525b);
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+  opacity: 0.72;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.agy-outline-item-wrap:hover .agy-outline-revert-btn,
+.agy-outline-revert-btn:focus-visible {
+  opacity: 1;
+}
+
+.agy-outline-revert-btn:hover {
+  background: var(--ag-bg-control-hover, rgba(239, 68, 68, 0.12));
+  color: var(--ag-ring-danger, #ef4444);
+  border-color: var(--ag-ring-danger, rgba(239, 68, 68, 0.45));
+}
+
+#agy-revert-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 24;
+  background: rgba(9, 9, 11, 0.48);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+#agy-revert-confirm-modal {
+  width: min(420px, 100%);
+  border-radius: 12px;
+  border: 1px solid var(--ag-border-card, rgba(113, 113, 122, 0.28));
+  background: var(--ag-bg-popover, #ffffff);
+  color: var(--ag-text-primary, #18181b);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+}
+
+.agy-revert-modal-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ag-text-primary, #18181b);
+}
+
+.agy-revert-modal-preview {
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: var(--ag-bg-control, rgba(113, 113, 122, 0.1));
+  color: var(--ag-text-secondary, #3f3f46);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agy-revert-modal-warn {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ag-ring-warn, #d97706);
+  font-weight: 500;
+}
+
+.agy-revert-modal-scope {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ag-text-secondary, #3f3f46);
+}
+
+.agy-revert-modal-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ag-text-primary, #18181b);
+  cursor: pointer;
+  user-select: none;
+}
+
+.agy-revert-modal-error {
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--ag-ring-danger, rgba(239, 68, 68, 0.45));
+  background: rgba(239, 68, 68, 0.1);
+  color: var(--ag-ring-danger, #dc2626);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.agy-revert-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.agy-revert-modal-btn {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ag-border-card, rgba(113, 113, 122, 0.28));
+  background: transparent;
+  color: var(--ag-text-primary, #18181b);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.agy-revert-modal-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.agy-revert-modal-btn-danger {
+  border-color: var(--ag-ring-danger, #dc2626);
+  background: var(--ag-ring-danger, #dc2626);
+  color: #ffffff;
+}
 `.trim();
 
 module.exports = {

@@ -37,6 +37,29 @@ const DEFAULT_SETTINGS = Object.freeze({
 
 let disposers = [];
 
+function resolveStepIndexForTurn(steps = [], turnIndex) {
+  if (!Number.isInteger(turnIndex) || turnIndex < 1) {
+    return { ok: false, errorCode: 'INVALID_TURN_INDEX', error: `无效的轮次序号: ${turnIndex}` };
+  }
+  const userInputIndices = [];
+  for (let i = 0; i < (Array.isArray(steps) ? steps.length : 0); i++) {
+    if (steps[i]?.type === 'CORTEX_STEP_TYPE_USER_INPUT') {
+      userInputIndices.push(i);
+    }
+  }
+  if (userInputIndices.length === 0 || turnIndex > userInputIndices.length) {
+    return { ok: false, errorCode: 'INVALID_TURN_INDEX', error: `轮次 #${turnIndex} 超出范围（共 ${userInputIndices.length} 轮）` };
+  }
+  if (turnIndex === userInputIndices.length) {
+    return { ok: false, errorCode: 'NOTHING_TO_REVERT', error: '已是最后一轮，无需回滚' };
+  }
+  const stepIndex = userInputIndices[turnIndex] - 1;
+  if (stepIndex < 0) {
+    return { ok: false, errorCode: 'INVALID_TURN_INDEX', error: `无法计算轮次 #${turnIndex} 的回滚步骤索引` };
+  }
+  return { ok: true, stepIndex };
+}
+
 function matchMessages(messages = [], query = '', options = {}) {
   const q = String(query || '').trim();
   if (!q) return { ok: true, matches: [], total: 0 };
@@ -374,6 +397,69 @@ async function activate(host) {
         title: opts.title || '选择默认导出保存文件夹',
         dirPickerFn: opts.dirPickerFn
       });
+    },
+    async revertToTurn(opts = {}) {
+      let cascadeId = typeof opts.cascadeId === 'string' ? opts.cascadeId.trim() : '';
+      if (!cascadeId) {
+        const resolved = await serviceMethods.getActiveSessionId(opts);
+        if (resolved?.ok && resolved.cascadeId) {
+          cascadeId = resolved.cascadeId;
+        }
+      }
+      if (!cascadeId) {
+        return { ok: false, errorCode: 'NO_SESSION_ID', error: '未检测到当前会话 ID' };
+      }
+
+      let stepIndex = Number.isInteger(opts.stepIndex) && opts.stepIndex >= 0 ? opts.stepIndex : -1;
+      if (stepIndex < 0) {
+        const turnIndex = Number(opts.turnIndex);
+        let steps = Array.isArray(opts.steps) ? opts.steps : null;
+        if (!steps) {
+          try {
+            const traj = await host.rpc.call('GetCascadeTrajectory', { cascadeId });
+            steps = traj?.steps || traj?.trajectory?.steps || [];
+          } catch (err) {
+            const msg = err?.message || String(err);
+            return {
+              ok: false,
+              errorCode: msg.includes('RPC_PERMISSION_DENIED') ? 'RPC_PERMISSION_DENIED' : 'TRAJECTORY_FETCH_FAILED',
+              error: msg
+            };
+          }
+        }
+        const resolvedStep = resolveStepIndexForTurn(steps, turnIndex);
+        if (!resolvedStep.ok) return resolvedStep;
+        stepIndex = resolvedStep.stepIndex;
+      }
+
+      const conversationOnly = Boolean(opts.conversationOnly);
+      try {
+        const resp = await host.rpc.call('RevertToCascadeStep', {
+          cascadeId,
+          stepIndex,
+          conversationOnly
+        });
+        const revertedUris = Array.isArray(resp?.metadata?.revertedUris)
+          ? resp.metadata.revertedUris
+          : [];
+        return {
+          ok: true,
+          cascadeId,
+          stepIndex,
+          conversationOnly,
+          revertedUris
+        };
+      } catch (err) {
+        const msg = err?.message || String(err);
+        return {
+          ok: false,
+          cascadeId,
+          stepIndex,
+          conversationOnly,
+          errorCode: msg.includes('RPC_PERMISSION_DENIED') ? 'RPC_PERMISSION_DENIED' : 'REVERT_FAILED',
+          error: msg
+        };
+      }
     }
   };
 
@@ -383,6 +469,7 @@ async function activate(host) {
   const stopExportMdRoute = await host.bridge.registerRoute('/export-md', async (body) => serviceMethods.exportConversation(body || {}), { timeoutMs: 120000 });
   const stopExportRoute = await host.bridge.registerRoute('/export', async (body) => serviceMethods.exportConversation(body || {}), { timeoutMs: 120000 });
   const stopExportAllRoute = await host.bridge.registerRoute('/export-all', async (body) => serviceMethods.exportConversationBatch(body || {}), { timeoutMs: 120000 });
+  const stopRevertRoute = await host.bridge.registerRoute('/revert-turn', async (body) => serviceMethods.revertToTurn(body || {}));
 
   const stopCmdTop = await host.commands.register('chat-nav.scroll-top', () => {
     host.events.emit('chat-nav:command@1', { command: 'scroll-top' });
@@ -456,6 +543,7 @@ async function activate(host) {
     stopExportMdRoute,
     stopExportRoute,
     stopExportAllRoute,
+    stopRevertRoute,
     stopCmdTop,
     stopCmdBottom,
     stopCmdExpand,
@@ -481,6 +569,7 @@ async function deactivate() {
 
 module.exports = {
   matchMessages,
+  resolveStepIndexForTurn,
   getDefaultBrainDir,
   listBrainSessions,
   exportConversationMarkdown,

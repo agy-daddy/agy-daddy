@@ -11,6 +11,7 @@ export interface SseClientCallbacks {
   onOrgUpdated?: (payload: Record<string, unknown>) => void;
   onWorktreeUpdated?: (payload: Record<string, unknown>) => void;
   onProjectJob?: (payload: Record<string, unknown>) => void;
+  onAuthRevoked?: (payload: Record<string, unknown>) => void;
 }
 
 export const SSE_BACKGROUND_SUSPEND_MS = 15_000;
@@ -181,6 +182,10 @@ export class RemoteSseClient {
     bind('org.updated', (d) => this.callbacks.onOrgUpdated?.(d));
     bind('worktree.updated', (d) => this.callbacks.onWorktreeUpdated?.(d));
     bind('project.job', (d) => this.callbacks.onProjectJob?.(d));
+    bind('auth.revoked', (d) => {
+      this.disconnect();
+      this.callbacks.onAuthRevoked?.(d);
+    });
 
     es.onerror = () => {
       if (this.destroyed || this.suspendedByVisibility) return;

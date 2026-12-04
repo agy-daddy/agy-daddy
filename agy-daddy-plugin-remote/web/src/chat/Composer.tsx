@@ -52,6 +52,7 @@ export interface ComposerProps {
   dispatchMode?: DispatchMode;
   permissionLevel: PermissionLevel;
   permissionInfo?: PermissionInfo | null;
+  bootstrapping?: boolean;
   running: boolean;
   voiceSupported: boolean;
   activeSessionId?: string;
@@ -218,6 +219,7 @@ export function Composer(props: ComposerProps) {
     dispatchMode = 'queue',
     permissionLevel,
     permissionInfo,
+    bootstrapping = false,
     running,
     voiceSupported,
     activeSessionId,
@@ -266,7 +268,8 @@ export function Composer(props: ComposerProps) {
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const quickBarRef = useRef<HTMLDivElement | null>(null);
 
-  const isReadOnly = permissionLevel === 'L0';
+  const isReadOnly = permissionLevel === 'L0' && !bootstrapping;
+  const isInputDisabled = isReadOnly || bootstrapping;
   const sessionQueue = useMemo(() => {
     if (!Array.isArray(queue) || queue.length === 0) return [];
     if (!activeSessionId) return queue;
@@ -455,7 +458,7 @@ export function Composer(props: ComposerProps) {
     };
   }, []);
 
-  // Close popovers when tapping outside composer
+  // Close popovers when tapping outside composer or pressing Escape
   useEffect(() => {
     if (!presetsOpen && !permOpen) return;
     const handlePointerDown = (e: PointerEvent) => {
@@ -464,8 +467,18 @@ export function Composer(props: ComposerProps) {
         setPermOpen(false);
       }
     };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPresetsOpen(false);
+        setPermOpen(false);
+      }
+    };
     document.addEventListener('pointerdown', handlePointerDown);
-    return () => document.removeEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, [presetsOpen, permOpen]);
 
   // Smooth auto-height starting from 3 lines (66px) up to 156px
@@ -502,6 +515,8 @@ export function Composer(props: ComposerProps) {
 
   const attemptSend = (overrideDispatch?: DispatchMode) => {
     if (!canSend) return;
+    setPresetsOpen(false);
+    setPermOpen(false);
     const risk = detectHighRiskPrompt(text);
     if (risk.risky) {
       setPendingHighRisk({ labels: risk.labels, overrideDispatch });
@@ -533,7 +548,7 @@ export function Composer(props: ComposerProps) {
     }
   };
 
-  const canSend = !isReadOnly && (text.trim().length > 0 || images.length > 0);
+  const canSend = !isInputDisabled && (text.trim().length > 0 || images.length > 0);
   const actionLabel = running && dispatchMode === 'queue' ? t('composer.enqueue') : t('composer.send');
 
   const permToneClass =
@@ -887,17 +902,19 @@ export function Composer(props: ComposerProps) {
           rows={3}
           className={styles.textarea}
           data-testid="composer-textarea"
-          disabled={isReadOnly}
+          disabled={isInputDisabled}
           placeholder={
-            isReadOnly
-              ? t('composer.placeholderReadOnly')
-              : running
-                ? dispatchMode === 'queue'
-                  ? t('composer.placeholderRunning')
-                  : t('composer.placeholderRunningSteer')
-                : chatMode === 'plan'
-                  ? t('composer.placeholderPlan')
-                  : t('composer.placeholder')
+            bootstrapping
+              ? t('topbar.connWarn')
+              : isReadOnly
+                ? t('composer.placeholderReadOnly')
+                : running
+                  ? dispatchMode === 'queue'
+                    ? t('composer.placeholderRunning')
+                    : t('composer.placeholderRunningSteer')
+                  : chatMode === 'plan'
+                    ? t('composer.placeholderPlan')
+                    : t('composer.placeholder')
           }
           value={text}
           onFocus={handleFocus}
@@ -912,9 +929,17 @@ export function Composer(props: ComposerProps) {
             if (val === '/') {
               setPermOpen(false);
               setPresetsOpen(true);
+            } else if (presetsOpen) {
+              setPresetsOpen(false);
             }
           }}
           onKeyDown={(e) => {
+            if (e.key === 'Escape' && (presetsOpen || permOpen)) {
+              e.preventDefault();
+              setPresetsOpen(false);
+              setPermOpen(false);
+              return;
+            }
             if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
               e.preventDefault();
               if (canSend) attemptSend();

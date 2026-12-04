@@ -737,6 +737,7 @@ export interface I18nMessages {
   'store.pushHostDisabled': string;
   'store.pushFailed': string;
   'store.testPushSent': string;
+  'store.testPushNoSubscribers': string;
   'store.testPushFailed': string;
   'store.selectSessionAction': string;
   'store.compactSent': string;

@@ -287,7 +287,7 @@ test('安全性与失败重试：Bot Token 永不泄露到报错/日志/诊断�
   assert.equal(res502.ok, true);
   assert.equal(attempts502, 2);
 
-  // 3. 网络异常（message 中故意带入完整 URL + token）不泄露 Token
+  // 3. 网络异常（message 中故意带入完整 URL + token，且 code 在 cause 上）不泄露 Token 且保留诊断码
   const resNetErr = await sendTelegramNotification(
     { type: 'turn_completed', title: '网络异常', timestamp: '2026-12-04T01:00:00Z' },
     { config: { botToken, chatId } },
@@ -295,23 +295,32 @@ test('安全性与失败重试：Bot Token 永不泄露到报错/日志/诊断�
       maxRetries: 0,
       fetch: async (url) => {
         const err = new Error(`connect failed to ${url}`);
-        err.code = 'ECONNREFUSED';
+        err.cause = Object.assign(new Error('denied'), { code: 'ERR_ACCESS_DENIED' });
         throw err;
       }
     }
   );
   assert.equal(resNetErr.ok, false);
   assert.equal(resNetErr.error.includes(botToken), false);
-  assert.match(resNetErr.error, /TELEGRAM_NETWORK_ERROR/);
+  assert.match(resNetErr.error, /TELEGRAM_NETWORK_ERROR \(ERR_ACCESS_DENIED\)/);
 
-  // 4. 权限拒绝：未授予 net:outbound:api.telegram.org 时 host.net.fetch 拦截
-  const deniedFetch = createScopedNetFetch('community.telegram-notifier', ['notifications:channel'], null, async () => ({ ok: true }));
+  // 4. 权限拒绝：未授予 net:outbound:api.telegram.org 时 host.net.fetch 拦截且不重试
+  let deniedAttempts = 0;
+  const rawDeniedFetch = createScopedNetFetch('community.telegram-notifier', ['notifications:channel'], null, async () => ({ ok: true }));
   const resDenied = await sendTelegramNotification(
     { type: 'turn_completed', title: '无外网权限', timestamp: '2026-12-04T01:00:00Z' },
     { config: { botToken, chatId } },
-    { maxRetries: 0, fetch: deniedFetch }
+    {
+      maxRetries: 2,
+      retryDelayMs: 5,
+      fetch: (...args) => {
+        deniedAttempts++;
+        return rawDeniedFetch(...args);
+      }
+    }
   );
   assert.equal(resDenied.ok, false);
+  assert.equal(deniedAttempts, 1);
   assert.match(resDenied.error, /NET_PERMISSION_DENIED/);
   assert.equal(resDenied.error.includes(botToken), false);
 

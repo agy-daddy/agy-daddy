@@ -48,8 +48,8 @@ Agy-Daddy 官方开放通知通道生态的 **Telegram Bot 通知通道插件**�
 # 方式 A：通过官方注册表短名安装（T1）
 agy-daddy plugin install telegram
 
-# 方式 B：本地源码目录安装/链接
-agy-daddy plugin install ./agy-daddy-plugin-telegram --grant notifications:channel,net:outbound:api.telegram.org
+# 方式 B：本地源码目录安装（显式指定 T1 社区已审信任等级）
+agy-daddy plugin install local:./agy-daddy-plugin-telegram --trust T1
 ```
 
 重启或启动 Agy-Daddy 守护进程后，打开 **Agy-Daddy 设置 → 通知**：

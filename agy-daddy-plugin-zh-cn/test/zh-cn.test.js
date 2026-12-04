@@ -1012,3 +1012,145 @@ test('回归：斜杠命令翻译时保留 data-agy-orig-text 原文标记，切
     await harness.cleanup();
   }
 });
+
+test('AGYD-58 回归：Antigravity 2.38 设置「环境」页、搜索框及新设置文案全 9 语翻译与还原', async () => {
+  const harness = createMockHostHarness({
+    seedAnchors: [{ tag: 'div', attr: 'data-testid', val: 'conversation-row-sidebar' }]
+  });
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port, hostToken: harness.bridge.hostToken });
+
+    const settingsDialog = createMockElement('div', harness.mockDoc);
+    settingsDialog.setAttribute('data-testid', 'settings-dialog');
+
+    const searchInput = createMockElement('input', harness.mockDoc);
+    searchInput.setAttribute('data-testid', 'settings-search-input');
+    searchInput.setAttribute('placeholder', 'Search settings');
+    searchInput.setAttribute('aria-label', 'Search settings');
+
+    const pageTitle = createMockElement('h2', harness.mockDoc);
+    pageTitle.textContent = 'Environment';
+
+    const pageSubtitle = createMockElement('p', harness.mockDoc);
+    pageSubtitle.textContent = 'Configure global network secrets and environment variables for your cloud environments.';
+
+    const netHeading = createMockElement('h3', harness.mockDoc);
+    netHeading.textContent = 'Network secrets';
+    const addSecretBtn = createMockElement('button', harness.mockDoc);
+    addSecretBtn.textContent = '+ Add secret';
+    const netDesc = createMockElement('p', harness.mockDoc);
+    netDesc.textContent = 'Never exposed inside your environment. Injected by the proxy only on requests to allowed hosts.';
+    const netEmpty = createMockElement('div', harness.mockDoc);
+    netEmpty.textContent = 'No global network secrets saved yet.';
+
+    const envHeading = createMockElement('h3', harness.mockDoc);
+    envHeading.textContent = 'Environment variables';
+    const addVarBtn = createMockElement('button', harness.mockDoc);
+    addVarBtn.textContent = '+ Add variable';
+    const envDesc = createMockElement('p', harness.mockDoc);
+    envDesc.textContent = 'Available directly inside your environment. Code running in the environment can read these values.';
+    const envEmpty = createMockElement('div', harness.mockDoc);
+    envEmpty.textContent = 'No global environment variables saved yet.';
+
+    const modalTitle = createMockElement('h3', harness.mockDoc);
+    modalTitle.textContent = 'Replace secret: OpenAI Key';
+    const searchEmptyPrefix = createMockElement('span', harness.mockDoc);
+    searchEmptyPrefix.textContent = 'No settings match “';
+    const apiKeyHeading = createMockElement('h3', harness.mockDoc);
+    apiKeyHeading.textContent = 'Gemini API Key';
+    const approvedSitesTitle = createMockElement('h3', harness.mockDoc);
+    approvedSitesTitle.textContent = 'Approved Sites';
+
+    for (const el of [
+      searchInput, pageTitle, pageSubtitle,
+      netHeading, addSecretBtn, netDesc, netEmpty,
+      envHeading, addVarBtn, envDesc, envEmpty,
+      modalTitle, searchEmptyPrefix, apiKeyHeading, approvedSitesTitle
+    ]) {
+      settingsDialog.appendChild(el);
+    }
+    harness.mockDoc.body.appendChild(settingsDialog);
+
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    // 默认简体中文全量生效
+    assert.equal(searchInput.getAttribute('placeholder'), '搜索设置');
+    assert.equal(searchInput.getAttribute('aria-label'), '搜索设置');
+    assert.equal(pageTitle.textContent, '环境');
+    assert.equal(pageSubtitle.textContent, '为您的云端环境配置全局网络密钥和环境变量。');
+    assert.equal(netHeading.textContent, '网络密钥');
+    assert.equal(addSecretBtn.textContent, '+ 添加密钥');
+    assert.equal(netDesc.textContent, '绝不会暴露在环境内部，仅在向允许的主机发起请求时由代理注入。');
+    assert.equal(netEmpty.textContent, '尚未保存任何全局网络密钥。');
+    assert.equal(envHeading.textContent, '环境变量配置');
+    assert.equal(addVarBtn.textContent, '+ 添加变量');
+    assert.equal(envDesc.textContent, '在环境内部直接可用，环境中运行的代码可以读取这些值。');
+    assert.equal(envEmpty.textContent, '尚未保存任何全局环境变量。');
+    assert.equal(modalTitle.textContent, '替换密钥：OpenAI Key');
+    assert.equal(searchEmptyPrefix.textContent, '没有匹配的设置：“');
+    assert.equal(apiKeyHeading.textContent, 'Gemini API 密钥');
+    assert.equal(approvedSitesTitle.textContent, '已批准站点');
+
+    // 动态切到日语验证无重启多语言切换
+    await harness.updatePluginSettings('agy-daddy.zh-cn', { lang: 'ja' });
+    assert.equal(searchInput.getAttribute('placeholder'), '設定を検索');
+    assert.equal(netHeading.textContent, 'ネットワークシークレット');
+    assert.equal(addSecretBtn.textContent, '+ シークレットを追加');
+    assert.equal(addVarBtn.textContent, '+ 変数を追加');
+    assert.equal(modalTitle.textContent, 'シークレットを置換: OpenAI Key');
+
+    // 切回英文彻底还原原文
+    await harness.updatePluginSettings('agy-daddy.zh-cn', { lang: 'en' });
+    assert.equal(searchInput.getAttribute('placeholder'), 'Search settings');
+    assert.equal(pageSubtitle.textContent, 'Configure global network secrets and environment variables for your cloud environments.');
+    assert.equal(netHeading.textContent, 'Network secrets');
+    assert.equal(addSecretBtn.textContent, '+ Add secret');
+    assert.equal(addVarBtn.textContent, '+ Add variable');
+    assert.equal(netEmpty.textContent, 'No global network secrets saved yet.');
+    assert.equal(envEmpty.textContent, 'No global environment variables saved yet.');
+    assert.equal(modalTitle.textContent, 'Replace secret: OpenAI Key');
+
+    // 验证全 9 非英文语言的代表性词条与正则模式均已生效
+    const targetLangs = ['zh', 'zh-TW', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it'];
+    const sampleInputs = [
+      'Search settings',
+      'Configure global network secrets and environment variables for your cloud environments.',
+      'Network secrets',
+      '+ Add secret',
+      '+ Add variable',
+      'Never exposed inside your environment. Injected by the proxy only on requests to allowed hosts.',
+      'No global network secrets saved yet.',
+      'Available directly inside your environment. Code running in the environment can read these values.',
+      'No global environment variables saved yet.',
+      'Approved Sites',
+      'Banked Resets',
+      'Terminal placement',
+      'Context and quota indicator',
+      'Hide name and email',
+      'Console Telemetry',
+      'Replace secret: API_TOKEN',
+      'Add environment variable: APP_ENV',
+      'No settings match “secrets”',
+      'Saved Gemini API key ending in 9f3a',
+      '3 banked resets',
+      'Environment variable "PATH" is reserved by the system and cannot be used. Choose a different key.',
+      'Change\u2026'
+    ];
+    for (const lang of targetLangs) {
+      for (const src of sampleInputs) {
+        const out = translateText(src, { lang });
+        assert.notEqual(out, src, `[${lang}] expected translation for: ${src}`);
+      }
+    }
+
+    // U+2026 省略号 Change…（下载位置选择目录）与 ASCII 三点 Change... 互不串扰
+    assert.equal(translateText('Change\u2026', { lang: 'zh' }), '浏览\u2026');
+    assert.equal(translateText('Change...', { lang: 'zh' }), '更改...');
+
+    await harness.unloadPlugin('agy-daddy.zh-cn');
+    harness.assertCleanDispose('agy-daddy.zh-cn');
+  } finally {
+    await harness.cleanup();
+  }
+});

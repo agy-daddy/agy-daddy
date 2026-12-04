@@ -4282,7 +4282,8 @@
     "Remove individual uploaded files or connected resources in Project Settings, or delete a project or conversation to remove its stored files.": "프로젝트 설정에서 개별 업로드 파일이나 연결된 리소스를 제거하거나, 프로젝트 또는 대화를 삭제해 저장된 파일을 삭제할 수 있습니다.",
     "Console Telemetry": "콘솔 원격 분석",
     "Print telemetry to the console": "콘솔에 원격 분석 출력",
-    "Logs each telemetry event to the browser's DevTools console as it fires, with the click or key that caused it. Stays on across reloads until you turn it off.": "각 원격 분석 이벤트가 발생할 때 원인 클릭 또는 키와 함께 브라우저 DevTools 콘솔에 기록합니다. 끌 때까지 새로고침 후에도 유지됩니다."
+    "Logs each telemetry event to the browser's DevTools console as it fires, with the click or key that caused it. Stays on across reloads until you turn it off.": "각 원격 분석 이벤트가 발생할 때 원인 클릭 또는 키와 함께 브라우저 DevTools 콘솔에 기록합니다. 끌 때까지 새로고침 후에도 유지됩니다.",
+    "Change…": "찾아보기…"
   },
   "patterns": [
     {

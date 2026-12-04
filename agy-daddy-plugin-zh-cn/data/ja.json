@@ -4282,7 +4282,8 @@
     "Remove individual uploaded files or connected resources in Project Settings, or delete a project or conversation to remove its stored files.": "プロジェクト設定で個別のアップロードファイルや接続済みリソースを削除するか、プロジェクトまたは会話を削除して保存済みファイルを消去できます。",
     "Console Telemetry": "コンソールテレメトリ",
     "Print telemetry to the console": "テレメトリをコンソールに出力",
-    "Logs each telemetry event to the browser's DevTools console as it fires, with the click or key that caused it. Stays on across reloads until you turn it off.": "各テレメトリイベントの発生時に、トリガーとなったクリックやキー操作と共にブラウザの DevTools コンソールへ出力します。オフにするまでリロード後も有効のままになります。"
+    "Logs each telemetry event to the browser's DevTools console as it fires, with the click or key that caused it. Stays on across reloads until you turn it off.": "各テレメトリイベントの発生時に、トリガーとなったクリックやキー操作と共にブラウザの DevTools コンソールへ出力します。オフにするまでリロード後も有効のままになります。",
+    "Change…": "閲覧…"
   },
   "patterns": [
     {

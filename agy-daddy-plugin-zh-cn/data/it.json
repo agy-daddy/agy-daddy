@@ -4282,7 +4282,8 @@
     "Remove individual uploaded files or connected resources in Project Settings, or delete a project or conversation to remove its stored files.": "Rimuovi singoli file caricati o risorse connesse nelle Impostazioni progetto, oppure elimina un progetto o una conversazione per rimuoverne i file.",
     "Console Telemetry": "Telemetria console",
     "Print telemetry to the console": "Stampa telemetria nella console",
-    "Logs each telemetry event to the browser's DevTools console as it fires, with the click or key that caused it. Stays on across reloads until you turn it off.": "Registra ogni evento di telemetria nella console DevTools del browser insieme al clic o tasto che lo ha generato. Resta attivo tra i ricaricamenti finché non lo disattivi."
+    "Logs each telemetry event to the browser's DevTools console as it fires, with the click or key that caused it. Stays on across reloads until you turn it off.": "Registra ogni evento di telemetria nella console DevTools del browser insieme al clic o tasto che lo ha generato. Resta attivo tra i ricaricamenti finché non lo disattivi.",
+    "Change…": "Sfoglia…"
   },
   "patterns": [
     {

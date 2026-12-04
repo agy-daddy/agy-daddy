@@ -4282,7 +4282,8 @@
     "Remove individual uploaded files or connected resources in Project Settings, or delete a project or conversation to remove its stored files.": "可在專案設定中移除單一上傳檔案或已連線資源，或刪除專案／對話以移除其儲存的檔案。",
     "Console Telemetry": "主控台遙測",
     "Print telemetry to the console": "將遙測日誌輸出至主控台",
-    "Logs each telemetry event to the browser's DevTools console as it fires, with the click or key that caused it. Stays on across reloads until you turn it off.": "在每個遙測事件觸發時將其及對應點擊／按鍵輸出到瀏覽器開發者工具主控台。除非手動關閉，重新整理後仍保持開啟。"
+    "Logs each telemetry event to the browser's DevTools console as it fires, with the click or key that caused it. Stays on across reloads until you turn it off.": "在每個遙測事件觸發時將其及對應點擊／按鍵輸出到瀏覽器開發者工具主控台。除非手動關閉，重新整理後仍保持開啟。",
+    "Change…": "瀏覽…"
   },
   "patterns": [
     {

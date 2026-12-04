@@ -1134,7 +1134,8 @@ test('AGYD-58 回归：Antigravity 2.38 设置「环境」页、搜索框及新�
       'No settings match “secrets”',
       'Saved Gemini API key ending in 9f3a',
       '3 banked resets',
-      'Environment variable "PATH" is reserved by the system and cannot be used. Choose a different key.'
+      'Environment variable "PATH" is reserved by the system and cannot be used. Choose a different key.',
+      'Change\u2026'
     ];
     for (const lang of targetLangs) {
       for (const src of sampleInputs) {
@@ -1142,6 +1143,10 @@ test('AGYD-58 回归：Antigravity 2.38 设置「环境」页、搜索框及新�
         assert.notEqual(out, src, `[${lang}] expected translation for: ${src}`);
       }
     }
+
+    // U+2026 省略号 Change…（下载位置选择目录）与 ASCII 三点 Change... 互不串扰
+    assert.equal(translateText('Change\u2026', { lang: 'zh' }), '浏览\u2026');
+    assert.equal(translateText('Change...', { lang: 'zh' }), '更改...');
 
     await harness.unloadPlugin('agy-daddy.zh-cn');
     harness.assertCleanDispose('agy-daddy.zh-cn');

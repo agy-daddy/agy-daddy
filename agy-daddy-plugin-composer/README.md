@@ -14,6 +14,7 @@ Agy-Daddy 官方 Layer 3 输入框增强与安全自动化插件：快捷指令�
 - **快捷指令胶囊栏**：在输入框上方挂载快捷输入项（如 `/compact`、`/plan`、`/goal`、`/reload` 等），并开放 `composer.quickActions` 插槽供第三方插件扩展。
 - **提示词一键优化与撤回**：根据 Google Cloud 提示工程规范改写用户草稿，消除口语模糊，保留关键路径与标识符，并支持一键撤销恢复草稿。
 - **Auto-Accept 与高危拦截守卫**：支持自动确认常规安全步骤，但内置 9 大类破坏性命令拦截规则（如 `rm -rf /`、`DROP DATABASE`、未授权修改全局凭据等），遇险立即报警拦截。
+- **发送前密钥 / Token 检测与一键脱敏**：点击发送或按回车前在本地调用宿主脱敏底座 `ctx.redactor` 扫描输入框文本，命中 API Key、Token、私钥等敏感信息时拦下发送并弹出掩码提示（不回显完整密钥），支持「一键脱敏后发送」「仅脱敏（可再编辑）」「仍然发送」「取消」，或配置为直接脱敏与白名单放行。
 - **安全默认值**：
   - `autoAccept: false`：自动批准步骤默认严格关闭；
   - `autoSummarizeFrequentPrompts: false`：历史高频词汇总默认关闭；
@@ -53,6 +54,9 @@ agy-daddy plugin install npm:@agy-daddy/plugin-composer
 | `optimizerShortcut` | `string` | `"Alt+Shift+O"` | 提示词优化快捷键：一键触发草稿优化的快捷键绑定 |
 | `optimizerPrompt` | `string` | *(内置长文本)* | 提示词优化指令模板：基于 Google Cloud 提示工程准则的改写系统指令模板 |
 | `autoAccept` | `boolean` | `false` | 自动批准安全步骤 (Auto-Accept)：默认关闭；启用后自动确认常规操作，但命中高危命令时仍会拦截提醒 |
+| `secretGuardEnabled` | `boolean` | `true` | 发送前密钥 / Token 检测：默认开启；发送前调用宿主 `ctx.redactor` 在本地检测敏感信息 |
+| `secretGuardAction` | `enum` | `"prompt"` | 命中敏感信息后的行为：`"prompt"`（拦下并提示确认）或 `"auto-redact"`（直接脱敏后发送） |
+| `secretGuardWhitelist` | `list` | `[]` | 密钥检测白名单：支持规则 ID 或长度 >= 4 的测试占位串，命中时跳过拦截 |
 
 ---
 

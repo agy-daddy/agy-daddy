@@ -1,4 +1,11 @@
 {
   "unit.loading": "Quota --",
-  "panel.title": "Quota Monitor"
+  "panel.title": "Quota Monitor",
+  "cli.consent.title": "Confirm agy /usage CLI Data Source",
+  "cli.consent.body": "This feature is not officially supported and runs the local agy CLI against your locally signed-in agy account to read quota. Subprocesses will only run after you confirm; disabling the switch returns to RPC.",
+  "cli.consent.accept": "Enable CLI Source",
+  "cli.consent.decline": "Cancel & Use RPC",
+  "cli.badge.source": "CLI Source",
+  "cli.status.signInHold": "agy sign-in required; auto-polling paused. Sign in locally and click Refresh manually.",
+  "cli.status.circuitBreaker": "agy /usage triggered a billed model turn; circuit breaker tripped for this process."
 }

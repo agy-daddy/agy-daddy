@@ -1,6 +1,7 @@
 'use strict';
 
 const { buildModelQuotaSnapshot, DEFAULT_CAPSULE_COLOR_RULES } = require('./quota-engine');
+const { fetchAgyUsage, clearCliCaches } = require('./cli-usage-source');
 
 const MIN_POLL_INTERVAL_MS = 30000;
 const DEFAULT_POLL_INTERVAL_MS = 60000;
@@ -16,6 +17,7 @@ const MAX_RETRY_AFTER_MS = 3600000;
 const RPC_TIMEOUT_MS = 8000;
 const STATE_KEY = 'state:quota.snapshot@1';
 const STORAGE_SNAPSHOT_FILE = 'latest-snapshot.json';
+const STORAGE_CONSENT_FILE = 'cli-consent.json';
 
 let disposers = [];
 
@@ -52,7 +54,8 @@ function normalizeQuotaSettings(raw = {}) {
     pollJitterPercent: normalizePollJitterPercent(src.pollJitterPercent),
     topbarCountdownMode,
     quotaDisplayMode: src.quotaDisplayMode === 'used' ? 'used' : 'remaining',
-    capsuleColorRules
+    capsuleColorRules,
+    quotaUsageEnabled: src.quotaUsageEnabled === true
   };
 }
 
@@ -160,7 +163,14 @@ async function activate(host, options = {}) {
   let latestSnapshot = null;
   let backoffState = null;
   let inflightRefresh = null;
+  let inflightSource = null;
   let lastPersistedSnapshotSig = '';
+  let cliConsentAt = null;
+  let cliSignInHold = false;
+  let cliSignInHoldMessage = '';
+  let activeCliAbortController = null;
+
+  const cliFetcher = typeof options.cliUsageFetcher === 'function' ? options.cliUsageFetcher : fetchAgyUsage;
 
   function buildQuotaPersistSignature(snapshot) {
     if (!snapshot || typeof snapshot !== 'object') return '';
@@ -188,6 +198,32 @@ async function activate(host, options = {}) {
     return true;
   }
 
+  async function readConsentState() {
+    if (typeof host.storage?.readJson !== 'function') return null;
+    try {
+      const res = await Promise.resolve(host.storage.readJson(STORAGE_CONSENT_FILE, null));
+      const payload = res && typeof res === 'object' && 'data' in res ? res.data : res;
+      if (!payload || typeof payload !== 'object') return null;
+      if (!Object.prototype.hasOwnProperty.call(payload, 'quotaUsageConsentAt')) return null;
+      const ts = Number(payload.quotaUsageConsentAt);
+      return Number.isFinite(ts) && ts > 0 ? ts : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function writeConsentState(consentedAt) {
+    if (disposed) return;
+    const payload = { quotaUsageConsentAt: consentedAt };
+    try {
+      if (typeof host.storage?.writeJsonAsync === 'function') {
+        await host.storage.writeJsonAsync(STORAGE_CONSENT_FILE, payload);
+      } else if (typeof host.storage?.writeJson === 'function') {
+        host.storage.writeJson(STORAGE_CONSENT_FILE, payload);
+      }
+    } catch {}
+  }
+
   function loadSettings() {
     const saved = (typeof host.settings?.get === 'function' ? host.settings.get() : null) || {};
     return normalizeQuotaSettings(saved);
@@ -195,23 +231,43 @@ async function activate(host, options = {}) {
 
   let currentSettings = loadSettings();
 
+  function getConsentMeta() {
+    if (!currentSettings.quotaUsageEnabled) {
+      return null;
+    }
+    return {
+      enabled: true,
+      consented: Boolean(cliConsentAt),
+      pending: !cliConsentAt,
+      consentedAt: cliConsentAt || null
+    };
+  }
+
+  function isCliActive() {
+    return Boolean(currentSettings.quotaUsageEnabled && cliConsentAt);
+  }
+
   function persistSnapshot(snapshot) {
     if (disposed) return Promise.resolve(false);
     try { host.state?.set?.(STATE_KEY, snapshot); } catch {}
     return persistSnapshotIfChanged(snapshot).catch(() => false);
   }
 
-  function buildBackoffSnapshot(nowMs) {
+  function buildBackoffSnapshot(nowMs, sourceOverride) {
     const base = isValidQuotaSnapshot(latestSnapshot)
       ? latestSnapshot
       : buildModelQuotaSnapshot({ nowMs });
-    return {
+    const next = {
       ...base,
+      source: sourceOverride || base.source || (isCliActive() ? 'cli' : 'rpc'),
       backoff: formatBackoffPayload(backoffState, nowMs)
     };
+    const consentMeta = getConsentMeta();
+    if (consentMeta) next.cliConsent = consentMeta;
+    return next;
   }
 
-  function enterBackoff(errInfo, nowMs) {
+  function enterBackoff(errInfo, nowMs, sourceOverride) {
     const consecutiveHits = (backoffState ? backoffState.consecutiveHits : 0) + 1;
     const baseMs = errInfo.statusCode === 403 ? BASE_403_BACKOFF_MS : BASE_429_BACKOFF_MS;
     const computedBackoffMs = Math.min(MAX_BACKOFF_MS, baseMs * Math.pow(2, consecutiveHits - 1));
@@ -228,7 +284,7 @@ async function activate(host, options = {}) {
       message: errInfo.message
     };
 
-    const nextSnapshot = buildBackoffSnapshot(nowMs);
+    const nextSnapshot = buildBackoffSnapshot(nowMs, sourceOverride);
     latestSnapshot = nextSnapshot;
     persistSnapshot(nextSnapshot);
     return nextSnapshot;
@@ -277,6 +333,15 @@ async function activate(host, options = {}) {
 
   // 冷启动被动水合（零主动 RPC）
   const initNowMs = getNowMs(options);
+  const storedConsentAt = await readConsentState();
+  if (storedConsentAt) {
+    if (currentSettings.quotaUsageEnabled) {
+      cliConsentAt = storedConsentAt;
+    } else {
+      await writeConsentState(null);
+    }
+  }
+
   const initialPassive = (await readStateSnapshot()) || (await readStorageSnapshot());
   if (initialPassive) {
     latestSnapshot = initialPassive;
@@ -304,71 +369,242 @@ async function activate(host, options = {}) {
     return Boolean(backoffState && nowMs < backoffState.backoffUntilMs);
   }
 
+  function abortInflightCli() {
+    if (activeCliAbortController) {
+      try { activeCliAbortController.abort(); } catch {}
+      activeCliAbortController = null;
+    }
+    if (inflightSource === 'cli') {
+      inflightRefresh = null;
+      inflightSource = null;
+    }
+  }
+
+  function clearCliRuntimeState({ clearConsent = false } = {}) {
+    abortInflightCli();
+    cliSignInHold = false;
+    cliSignInHoldMessage = '';
+    clearCliCaches();
+    if (clearConsent && cliConsentAt !== null) {
+      cliConsentAt = null;
+      void writeConsentState(null);
+    }
+    if (latestSnapshot?.source === 'cli') {
+      latestSnapshot = null;
+      backoffState = null;
+      lastPersistedSnapshotSig = '';
+    }
+  }
+
+  async function readUltraSubTier() {
+    try {
+      const subRes = await host.services.call('subscription', 'getUltraSubTier', [], { optional: true });
+      if (subRes?.ok && subRes.value) {
+        return subRes.value;
+      }
+    } catch {}
+    return null;
+  }
+
+  async function refreshViaCli(nowMs, opts = {}) {
+    if (cliSignInHold && !opts.force) {
+      const held = buildModelQuotaSnapshot({ nowMs });
+      held.backoff = null;
+      held.source = 'cli';
+      held.cliConsent = getConsentMeta();
+      held.cliStatus = {
+        state: 'sign_in_required',
+        holdPolling: true,
+        failureKind: 'missing-credentials',
+        message: cliSignInHoldMessage || 'Authentication required. Sign in with `agy` and refresh manually.'
+      };
+      return held;
+    }
+    if (opts.force) {
+      cliSignInHold = false;
+      cliSignInHoldMessage = '';
+    }
+
+    const controller = new AbortController();
+    activeCliAbortController = controller;
+
+    let cliRes;
+    try {
+      cliRes = await cliFetcher({
+        signal: controller.signal,
+        nowMs,
+        spawnFn: options.spawnFn,
+        env: options.cliEnv,
+        proxyEnv: options.proxyEnv,
+        platform: options.platform,
+        command: options.cliCommand,
+        runCommand: options.runCommand,
+        resolveCommand: options.resolveCommand,
+        resolveLoginShellPath: options.resolveLoginShellPath,
+        runShellCommand: options.runShellCommand,
+        statFn: options.statFn,
+        accessFn: options.accessFn,
+        timeoutMs: options.cliTimeoutMs,
+        maxOutputBytes: options.cliMaxOutputBytes,
+        unsupportedRuntimes: options.unsupportedRuntimes,
+        versionCache: options.versionCache
+      });
+    } finally {
+      if (activeCliAbortController === controller) {
+        activeCliAbortController = null;
+      }
+    }
+
+    if (disposed || controller.signal.aborted || !isCliActive()) {
+      return isValidQuotaSnapshot(latestSnapshot)
+        ? latestSnapshot
+        : buildModelQuotaSnapshot({ nowMs });
+    }
+
+    const ultraSubTier = await readUltraSubTier();
+
+    if (cliRes && cliRes.ok) {
+      cliSignInHold = false;
+      cliSignInHoldMessage = '';
+      const snapshot = buildModelQuotaSnapshot({
+        quotaSummaryRes: cliRes.quotaSummaryRes,
+        ultraSubTier,
+        nowMs
+      });
+      snapshot.backoff = null;
+      snapshot.source = 'cli';
+      snapshot.cliConsent = getConsentMeta();
+      snapshot.cliStatus = {
+        state: 'ok',
+        version: cliRes.version || null
+      };
+      backoffState = null;
+      latestSnapshot = snapshot;
+      await persistSnapshot(snapshot);
+      return snapshot;
+    }
+
+    if (cliRes?.statusCode === 403 || cliRes?.statusCode === 429) {
+      return enterBackoff({
+        statusCode: cliRes.statusCode,
+        reason: cliRes.statusCode === 429 ? 'RATE_LIMITED' : 'FORBIDDEN',
+        retryAfterMs: null,
+        message: String(cliRes.error || '').slice(0, 200)
+      }, nowMs, 'cli');
+    }
+
+    if (cliRes?.signInHold) {
+      cliSignInHold = true;
+      cliSignInHoldMessage = String(cliRes.error || '');
+      const snapshot = buildModelQuotaSnapshot({ ultraSubTier, nowMs });
+      snapshot.backoff = null;
+      snapshot.source = 'cli';
+      snapshot.cliConsent = getConsentMeta();
+      snapshot.cliStatus = {
+        state: 'sign_in_required',
+        holdPolling: true,
+        failureKind: cliRes.failureKind || 'missing-credentials',
+        message: cliSignInHoldMessage
+      };
+      backoffState = null;
+      latestSnapshot = snapshot;
+      await persistSnapshot(snapshot);
+      return snapshot;
+    }
+
+    const failureState = String(cliRes?.failureKind || 'error');
+    const snapshot = buildModelQuotaSnapshot({ ultraSubTier, nowMs });
+    snapshot.backoff = null;
+    snapshot.source = 'cli';
+    snapshot.cliConsent = getConsentMeta();
+    snapshot.cliStatus = {
+      state: failureState,
+      holdPolling: failureState === 'circuit-breaker',
+      failureKind: failureState,
+      version: cliRes?.version || null,
+      message: String(cliRes?.error || 'Antigravity CLI /usage failed.')
+    };
+    backoffState = null;
+    latestSnapshot = snapshot;
+    await persistSnapshot(snapshot);
+    return snapshot;
+  }
+
+  async function refreshViaRpc(nowMs) {
+    let quotaSummaryRes = null;
+    let userStatusRes = null;
+    const rpcOpts = { timeoutMs: RPC_TIMEOUT_MS, retryOnTimeout: false };
+
+    try {
+      quotaSummaryRes = await host.rpc.call('RetrieveUserQuotaSummary', {}, rpcOpts);
+    } catch (err) {
+      const backoffErr = classifyRpcBackoffError(err);
+      if (backoffErr) {
+        return enterBackoff(backoffErr, nowMs, 'rpc');
+      }
+    }
+
+    const hasGroups = Array.isArray(quotaSummaryRes?.groups) && quotaSummaryRes.groups.length > 0;
+    if (!hasGroups) {
+      try {
+        userStatusRes = await host.rpc.call(
+          'GetUserStatus',
+          { metadata: { ideName: 'antigravity', extensionName: 'antigravity' } },
+          rpcOpts
+        );
+      } catch (err) {
+        const backoffErr = classifyRpcBackoffError(err);
+        if (backoffErr) {
+          return enterBackoff(backoffErr, nowMs, 'rpc');
+        }
+      }
+    }
+
+    // 软消费可选 subscription 服务补齐 Ultra 子档（缺失时安全降级）
+    const ultraSubTier = await readUltraSubTier();
+
+    const snapshot = buildModelQuotaSnapshot({
+      userStatusRes,
+      quotaSummaryRes,
+      ultraSubTier,
+      nowMs
+    });
+    snapshot.backoff = null;
+    snapshot.source = 'rpc';
+    const consentMeta = getConsentMeta();
+    if (consentMeta) {
+      snapshot.cliConsent = consentMeta;
+    }
+    backoffState = null;
+    latestSnapshot = snapshot;
+    await persistSnapshot(snapshot);
+    return snapshot;
+  }
+
   async function refreshQuota(opts = {}) {
     const nowMs = getNowMs(opts);
     if (ensureActiveBackoff(nowMs)) {
       return buildBackoffSnapshot(nowMs);
     }
-    if (inflightRefresh) {
+    const useCli = !opts.forceRpc && isCliActive();
+    const targetSource = useCli ? 'cli' : 'rpc';
+    if (inflightRefresh && inflightSource === targetSource) {
       return inflightRefresh;
     }
 
-    inflightRefresh = (async () => {
-      let quotaSummaryRes = null;
-      let userStatusRes = null;
-      const rpcOpts = { timeoutMs: RPC_TIMEOUT_MS, retryOnTimeout: false };
-
-      try {
-        quotaSummaryRes = await host.rpc.call('RetrieveUserQuotaSummary', {}, rpcOpts);
-      } catch (err) {
-        const backoffErr = classifyRpcBackoffError(err);
-        if (backoffErr) {
-          return enterBackoff(backoffErr, nowMs);
-        }
-      }
-
-      const hasGroups = Array.isArray(quotaSummaryRes?.groups) && quotaSummaryRes.groups.length > 0;
-      if (!hasGroups) {
-        try {
-          userStatusRes = await host.rpc.call(
-            'GetUserStatus',
-            { metadata: { ideName: 'antigravity', extensionName: 'antigravity' } },
-            rpcOpts
-          );
-        } catch (err) {
-          const backoffErr = classifyRpcBackoffError(err);
-          if (backoffErr) {
-            return enterBackoff(backoffErr, nowMs);
-          }
-        }
-      }
-
-      // 软消费可选 subscription 服务补齐 Ultra 子档（缺失时安全降级）
-      let ultraSubTier = null;
-      try {
-        const subRes = await host.services.call('subscription', 'getUltraSubTier', [], { optional: true });
-        if (subRes?.ok && subRes.value) {
-          ultraSubTier = subRes.value;
-        }
-      } catch {}
-
-      const snapshot = buildModelQuotaSnapshot({
-        userStatusRes,
-        quotaSummaryRes,
-        ultraSubTier,
-        nowMs
-      });
-      snapshot.backoff = null;
-      backoffState = null;
-      latestSnapshot = snapshot;
-      await persistSnapshot(snapshot);
-      return snapshot;
+    const run = (async () => {
+      return useCli ? await refreshViaCli(nowMs, opts) : await refreshViaRpc(nowMs);
     })();
+    inflightRefresh = run;
+    inflightSource = targetSource;
 
     try {
-      return await inflightRefresh;
+      return await run;
     } finally {
-      inflightRefresh = null;
+      if (inflightRefresh === run) {
+        inflightRefresh = null;
+        inflightSource = null;
+      }
     }
   }
 
@@ -388,10 +624,12 @@ async function activate(host, options = {}) {
           }
         }
 
+        const expectedSource = isCliActive() ? 'cli' : 'rpc';
         const cacheWindowMs = getPassiveFreshWindowMs(currentSettings.pollIntervalMs, currentSettings.pollJitterPercent);
         if (
           isValidQuotaSnapshot(latestSnapshot) &&
           !latestSnapshot.backoff?.active &&
+          (!latestSnapshot.source || latestSnapshot.source === expectedSource) &&
           nowMs >= Number(latestSnapshot.updatedAt) &&
           nowMs - Number(latestSnapshot.updatedAt) < cacheWindowMs
         ) {
@@ -444,26 +682,106 @@ async function activate(host, options = {}) {
         updatedAt: snap.updatedAt,
         backoff: snap.backoff || null
       };
+    },
+    async getCliStatus() {
+      return {
+        ok: true,
+        enabled: currentSettings.quotaUsageEnabled,
+        consented: Boolean(cliConsentAt),
+        pending: Boolean(currentSettings.quotaUsageEnabled && !cliConsentAt),
+        consentedAt: cliConsentAt || null,
+        signInHold: cliSignInHold,
+        inflight: Boolean(inflightRefresh),
+        inflightSource,
+        source: latestSnapshot?.source || (isCliActive() ? 'cli' : 'rpc'),
+        cliStatus: latestSnapshot?.cliStatus || null
+      };
     }
   };
 
+  async function handleCliConsentRoute(body = {}) {
+    const action = String(body?.action || 'status').toLowerCase();
+    const nowMs = getNowMs(body);
+
+    if (action === 'accept') {
+      cliConsentAt = nowMs;
+      cliSignInHold = false;
+      cliSignInHoldMessage = '';
+      await writeConsentState(cliConsentAt);
+      const snapshot = isCliActive()
+        ? await refreshQuota({ nowMs, force: true })
+        : null;
+      return {
+        ok: true,
+        enabled: currentSettings.quotaUsageEnabled,
+        consented: true,
+        pending: false,
+        consentedAt: cliConsentAt,
+        ...(snapshot ? { snapshot } : {})
+      };
+    }
+
+    if (action === 'decline') {
+      clearCliRuntimeState({ clearConsent: true });
+      const snapshot = await refreshQuota({ nowMs, force: true, forceRpc: true });
+      return {
+        ok: true,
+        enabled: currentSettings.quotaUsageEnabled,
+        consented: false,
+        pending: false,
+        consentedAt: null,
+        snapshot
+      };
+    }
+
+    return {
+      ok: true,
+      enabled: currentSettings.quotaUsageEnabled,
+      consented: Boolean(cliConsentAt),
+      pending: Boolean(currentSettings.quotaUsageEnabled && !cliConsentAt),
+      consentedAt: cliConsentAt || null,
+      signInHold: cliSignInHold
+    };
+  }
+
   const stopSettingsSub = typeof host.settings?.onChange === 'function'
     ? host.settings.onChange((nextValues) => {
+        const prevEnabled = currentSettings.quotaUsageEnabled;
         currentSettings = normalizeQuotaSettings(nextValues);
+
+        if (!currentSettings.quotaUsageEnabled) {
+          if (prevEnabled || cliConsentAt !== null || activeCliAbortController || cliSignInHold || latestSnapshot?.source === 'cli') {
+            clearCliRuntimeState({ clearConsent: true });
+          }
+          return;
+        }
+
+        if (!prevEnabled && currentSettings.quotaUsageEnabled && !cliConsentAt && isValidQuotaSnapshot(latestSnapshot)) {
+          latestSnapshot = {
+            ...latestSnapshot,
+            cliConsent: getConsentMeta()
+          };
+          try { host.state?.set?.(STATE_KEY, latestSnapshot); } catch {}
+        }
       })
     : () => {};
 
   const stopSvc = host.services.provide('quota', serviceMethods, { realm: 'node', version: '1.0.0' });
   const stopSnapRoute = await host.bridge.registerRoute('/snapshot', async (body) => await serviceMethods.getSnapshot(body || {}));
   const stopRefreshRoute = await host.bridge.registerRoute('/refresh', async (body) => await serviceMethods.refresh(body || {}));
+  const stopConsentRoute = await host.bridge.registerRoute('/cli-consent', async (body) => await handleCliConsentRoute(body || {}));
 
   disposers.push(
-    () => { disposed = true; },
+    () => {
+      disposed = true;
+      abortInflightCli();
+    },
     stopStateSub,
     stopSettingsSub,
     stopSvc,
     stopSnapRoute,
-    stopRefreshRoute
+    stopRefreshRoute,
+    stopConsentRoute
   );
 }
 

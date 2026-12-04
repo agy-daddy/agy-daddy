@@ -280,6 +280,7 @@ function buildModelQuotaSnapshot(input = {}) {
       return {
         bucketId: b.bucketId || b.id || `bucket-${bIdx}`,
         ...wMeta,
+        ...(typeof b.windowMinutes === 'number' && Number.isFinite(b.windowMinutes) ? { windowMinutes: b.windowMinutes } : {}),
         remainingFraction: frac.fraction,
         percentText: formatQuotaPercentText(frac.fraction),
         usedFraction,

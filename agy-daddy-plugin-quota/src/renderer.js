@@ -7,6 +7,21 @@ const {
   DEFAULT_CAPSULE_COLOR_RULES,
   evaluateCapsuleColorRules
 } = require('./quota-engine');
+const LOCALE_ZH_CN = require('../locales/zh-CN.json');
+const LOCALE_EN = require('../locales/en.json');
+
+function getLocaleDict(locale = 'zh-CN') {
+  const raw = String(locale || 'zh-CN').trim().toLowerCase();
+  if (!raw || raw.startsWith('zh')) return LOCALE_ZH_CN;
+  return LOCALE_EN;
+}
+
+function t(locale, key, fallback = '') {
+  const dict = getLocaleDict(locale);
+  if (Object.prototype.hasOwnProperty.call(dict, key)) return dict[key];
+  if (Object.prototype.hasOwnProperty.call(LOCALE_ZH_CN, key)) return LOCALE_ZH_CN[key];
+  return fallback;
+}
 
 const MIN_POLL_INTERVAL_MS = 30000;
 const DEFAULT_POLL_INTERVAL_MS = 60000;
@@ -95,7 +110,11 @@ function isSameSnapshotState(a, b) {
     Number(a.backoff?.backoffUntilMs || 0) === Number(b.backoff?.backoffUntilMs || 0) &&
     Number(a.backoff?.triggeredAt || 0) === Number(b.backoff?.triggeredAt || 0) &&
     Number(a.backoff?.statusCode || 0) === Number(b.backoff?.statusCode || 0) &&
-    (a.ultraSubTier || null) === (b.ultraSubTier || null)
+    (a.ultraSubTier || null) === (b.ultraSubTier || null) &&
+    (a.source || 'rpc') === (b.source || 'rpc') &&
+    (a.cliStatus?.state || '') === (b.cliStatus?.state || '') &&
+    Boolean(a.cliStatus?.holdPolling) === Boolean(b.cliStatus?.holdPolling) &&
+    Boolean(a.cliConsent?.pending) === Boolean(b.cliConsent?.pending)
   );
 }
 
@@ -130,7 +149,8 @@ function normalizeQuotaSettings(raw = {}) {
     pollJitterPercent: normalizePollJitterPercent(src.pollJitterPercent),
     topbarCountdownMode,
     quotaDisplayMode: src.quotaDisplayMode === 'used' ? 'used' : 'remaining',
-    capsuleColorRules
+    capsuleColorRules,
+    quotaUsageEnabled: src.quotaUsageEnabled === true
   };
 }
 
@@ -213,6 +233,7 @@ async function mount(ctx, options = {}) {
 
   let settings = normalizeQuotaSettings(typeof ctx.settings?.get === 'function' ? ctx.settings.get() : {});
   let latestSnapshot = null;
+  let cliConsentStatus = null;
   let unitNode = null;
   let panelNode = null;
   let popover = null;
@@ -228,6 +249,95 @@ async function mount(ctx, options = {}) {
   let isPopoverOpen = false;
   let isDisposed = false;
   let activeRefreshPromise = null;
+  let consentActionPending = false;
+
+  function resolveActiveLocale() {
+    if (options.locale) return String(options.locale);
+    if (ctx.locale) return String(ctx.locale);
+    if (ctx.i18n?.locale) return String(ctx.i18n.locale);
+    if (docRef?.documentElement?.lang) return String(docRef.documentElement.lang);
+    if (globalThis.navigator?.language) return String(globalThis.navigator?.language);
+    return 'zh-CN';
+  }
+
+  function isCliConsentPending() {
+    if (!settings.quotaUsageEnabled) return false;
+    if (cliConsentStatus && typeof cliConsentStatus.pending === 'boolean') {
+      return cliConsentStatus.pending;
+    }
+    return Boolean(latestSnapshot?.cliConsent?.enabled && latestSnapshot?.cliConsent?.pending);
+  }
+
+  function isCliPollingHeld() {
+    return Boolean(settings.quotaUsageEnabled && latestSnapshot?.cliStatus?.holdPolling);
+  }
+
+  async function syncCliConsentStatus() {
+    if (isDisposed || !settings.quotaUsageEnabled || typeof ctx.bridge?.post !== 'function') {
+      cliConsentStatus = null;
+      return null;
+    }
+    try {
+      const res = await ctx.bridge.post('/cli-consent', { action: 'status' });
+      if (!isDisposed && res && typeof res === 'object') {
+        cliConsentStatus = res;
+        renderPanel();
+      }
+      return res;
+    } catch {
+      return null;
+    }
+  }
+
+  async function handleConsentDecision(action) {
+    if (isDisposed || consentActionPending || typeof ctx.bridge?.post !== 'function') return;
+    consentActionPending = true;
+    renderPanel();
+    try {
+      const res = await ctx.bridge.post('/cli-consent', { action, nowMs: nowFn() });
+      if (isDisposed) return;
+      if (action === 'accept') {
+        cliConsentStatus = {
+          enabled: true,
+          consented: Boolean(res?.consented !== false),
+          pending: false,
+          consentedAt: res?.consentedAt || nowFn()
+        };
+        if (res?.snapshot) {
+          latestSnapshot = res.snapshot;
+          syncBackoffState(res.snapshot);
+          await renderUnit();
+          if (!isDisposed) {
+            syncPollSchedule();
+            try { await ctx.state?.set?.(STATE_KEY_SNAPSHOT, res.snapshot); } catch {}
+          }
+        } else {
+          await refresh(true);
+        }
+      } else {
+        cliConsentStatus = { enabled: false, consented: false, pending: false };
+        if (typeof ctx.settings?.update === 'function') {
+          try { await Promise.resolve(ctx.settings.update({ quotaUsageEnabled: false })); } catch {}
+        }
+        settings = { ...settings, quotaUsageEnabled: false };
+        if (res?.snapshot) {
+          latestSnapshot = res.snapshot;
+          syncBackoffState(res.snapshot);
+          await renderUnit();
+          if (!isDisposed) {
+            syncPollSchedule();
+            try { await ctx.state?.set?.(STATE_KEY_SNAPSHOT, res.snapshot); } catch {}
+          }
+        } else {
+          await refresh(true);
+        }
+      }
+    } catch {
+    } finally {
+      consentActionPending = false;
+      if (!isDisposed) renderPanel();
+    }
+  }
 
   function stopPollLoop() {
     if (typeof stopPoll === 'function') {
@@ -282,16 +392,25 @@ async function mount(ctx, options = {}) {
     if (!panelNode) return;
     const isUsedMode = settings.quotaDisplayMode === 'used';
     const modeLabel = isUsedMode ? '已用' : '剩余';
+    const activeLocale = resolveActiveLocale();
+    const consentPending = isCliConsentPending();
     const panelDoc = panelNode.ownerDocument || docRef || globalThis.document;
     if (!panelDoc?.createElement) {
+      const lines = [];
+      if (consentPending) {
+        lines.push(`${t(activeLocale, 'cli.consent.title')}: ${t(activeLocale, 'cli.consent.body')}`);
+      }
       if (!latestSnapshot || !latestSnapshot.pools?.length) {
-        panelNode.textContent = latestSnapshot?.backoff?.active
-          ? `${formatBackoffChipText(latestSnapshot.backoff, nowFn())}\n暂无配额数据。`
-          : '暂无配额数据。';
+        if (latestSnapshot?.backoff?.active) lines.push(formatBackoffChipText(latestSnapshot.backoff, nowFn()));
+        if (latestSnapshot?.cliStatus?.message) lines.push(latestSnapshot.cliStatus.message);
+        if (!lines.length || (!latestSnapshot?.backoff?.active && !latestSnapshot?.cliStatus?.message)) {
+          lines.push('暂无配额数据。');
+        }
+        panelNode.textContent = lines.join('\n');
         return;
       }
-      const lines = [];
       if (latestSnapshot.backoff?.active) lines.push(formatBackoffChipText(latestSnapshot.backoff, nowFn()));
+      if (latestSnapshot.source === 'cli') lines.push(t(activeLocale, 'cli.badge.source'));
       if (latestSnapshot.ultraSubTier) lines.push(`订阅倍率: Ultra ${latestSnapshot.ultraSubTier} (${latestSnapshot.quotaMultiplier}x)`);
       const ovText = formatSummaryChipText(latestSnapshot.tightestFraction, latestSnapshot.tightestPercentText, latestSnapshot.highestUsedPercentText);
       if (ovText && ovText !== '--') lines.push(`短板总览: ${ovText}`);
@@ -320,6 +439,12 @@ async function mount(ctx, options = {}) {
       const tone = fractionTone(latestSnapshot.tightestFraction);
       if (tone !== 'ok') chip.setAttribute('data-tone', tone);
       chipsWrap.appendChild(chip);
+    }
+    if (latestSnapshot?.source === 'cli') {
+      const srcChip = buildEl(panelDoc, 'span', 'ag-chip', t(activeLocale, 'cli.badge.source', 'CLI 数据源'));
+      srcChip.setAttribute('data-tone', 'muted');
+      srcChip.setAttribute('data-quota-source', 'cli');
+      chipsWrap.appendChild(srcChip);
     }
     if (latestSnapshot?.ultraSubTier) {
       const tierChip = buildEl(panelDoc, 'span', 'ag-chip', `Ultra ${latestSnapshot.ultraSubTier} (${latestSnapshot.quotaMultiplier}x)`);
@@ -362,6 +487,54 @@ async function mount(ctx, options = {}) {
     actionsWrap.appendChild(refreshBtn);
     toolbar.appendChild(actionsWrap);
     panelNode.appendChild(toolbar);
+
+    if (consentPending) {
+      const consentCard = buildEl(panelDoc, 'div', 'settings-card-box');
+      consentCard.setAttribute('data-quota-cli-consent', 'true');
+      const consentHead = buildEl(panelDoc, 'div', 'ag-card-title');
+      consentHead.appendChild(buildEl(panelDoc, 'span', '', t(activeLocale, 'cli.consent.title')));
+      consentCard.appendChild(consentHead);
+      consentCard.appendChild(buildEl(panelDoc, 'div', 'ag-muted', t(activeLocale, 'cli.consent.body')));
+
+      const consentActions = buildEl(panelDoc, 'div', 'ag-channels-row');
+      const acceptBtn = buildEl(panelDoc, 'button', 'ag-btn ag-btn-primary', t(activeLocale, 'cli.consent.accept'));
+      acceptBtn.type = 'button';
+      acceptBtn.disabled = consentActionPending;
+      acceptBtn.setAttribute('data-quota-cli-accept', 'true');
+      acceptBtn.addEventListener('click', () => {
+        lastActivityAt = nowFn();
+        isIdle = false;
+        void handleConsentDecision('accept');
+      });
+
+      const declineBtn = buildEl(panelDoc, 'button', 'ag-btn', t(activeLocale, 'cli.consent.decline'));
+      declineBtn.type = 'button';
+      declineBtn.disabled = consentActionPending;
+      declineBtn.setAttribute('data-quota-cli-decline', 'true');
+      declineBtn.addEventListener('click', () => {
+        lastActivityAt = nowFn();
+        isIdle = false;
+        void handleConsentDecision('decline');
+      });
+
+      consentActions.appendChild(acceptBtn);
+      consentActions.appendChild(declineBtn);
+      consentCard.appendChild(consentActions);
+      panelNode.appendChild(consentCard);
+    }
+
+    if (latestSnapshot?.cliStatus && latestSnapshot.cliStatus.state && latestSnapshot.cliStatus.state !== 'ok') {
+      const statusCard = buildEl(panelDoc, 'div', 'settings-card-box');
+      statusCard.setAttribute('data-quota-cli-status', latestSnapshot.cliStatus.state);
+      let statusText = latestSnapshot.cliStatus.message || '';
+      if (latestSnapshot.cliStatus.state === 'sign_in_required') {
+        statusText = t(activeLocale, 'cli.status.signInHold', statusText);
+      } else if (latestSnapshot.cliStatus.state === 'circuit-breaker') {
+        statusText = t(activeLocale, 'cli.status.circuitBreaker', statusText);
+      }
+      statusCard.appendChild(buildEl(panelDoc, 'div', 'ag-muted', statusText));
+      panelNode.appendChild(statusCard);
+    }
 
     if (!latestSnapshot || !latestSnapshot.pools?.length) {
       const empty = buildEl(panelDoc, 'div', 'settings-card-box');
@@ -539,7 +712,7 @@ async function mount(ctx, options = {}) {
       stopPollLoop();
       return;
     }
-    if (isInBackoff(nowMs)) {
+    if (isInBackoff(nowMs) || isCliPollingHeld()) {
       stopPollLoop();
       return;
     }
@@ -555,7 +728,7 @@ async function mount(ctx, options = {}) {
       return;
     }
     const nowMs = nowFn();
-    if (isDocumentHidden(docRef) || isIdle || isUserIdle(nowMs) || isInBackoff(nowMs)) {
+    if (isDocumentHidden(docRef) || isIdle || isUserIdle(nowMs) || isInBackoff(nowMs) || isCliPollingHeld()) {
       if (!isDocumentHidden(docRef) && !isInBackoff(nowMs) && isUserIdle(nowMs)) {
         isIdle = true;
       }
@@ -594,7 +767,7 @@ async function mount(ctx, options = {}) {
       stopPollLoop();
       return;
     }
-    if (isInBackoff(nowMs)) {
+    if (isInBackoff(nowMs) || isCliPollingHeld()) {
       stopPollLoop();
       return;
     }
@@ -742,7 +915,16 @@ async function mount(ctx, options = {}) {
         if (isDisposed) return;
         const prevPoll = settings.pollIntervalMs;
         const prevJitter = settings.pollJitterPercent;
+        const prevCliEnabled = settings.quotaUsageEnabled;
         settings = normalizeQuotaSettings(nextValues);
+        if (prevCliEnabled && !settings.quotaUsageEnabled) {
+          cliConsentStatus = null;
+          if (latestSnapshot?.source === 'cli') {
+            void refresh(true);
+          }
+        } else if (!prevCliEnabled && settings.quotaUsageEnabled) {
+          void syncCliConsentStatus();
+        }
         void renderUnit();
         renderPanel();
         if (settings.pollIntervalMs !== prevPoll || settings.pollJitterPercent !== prevJitter) {
@@ -819,6 +1001,10 @@ async function mount(ctx, options = {}) {
   }
   if (isDisposed) return;
 
+  if (settings.quotaUsageEnabled) {
+    void syncCliConsentStatus();
+  }
+
   syncPollSchedule();
 }
 
@@ -842,6 +1028,8 @@ module.exports = {
   getPassiveFreshWindowMs,
   normalizeQuotaSettings,
   formatQuotaBadgeText,
+  getLocaleDict,
+  t,
   mount,
   dispose
 };

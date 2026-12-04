@@ -52,6 +52,14 @@
       "description": { "zh-CN": "切换顶栏胶囊与面板进度条显示「剩余额度」或「已使用额度」百分比", "en": "Switch topbar capsule and panel bars between remaining and used quota percentage" }
     },
     {
+      "key": "quotaUsageEnabled",
+      "type": "boolean",
+      "default": false,
+      "group": { "zh-CN": "数据源", "en": "Data Source" },
+      "label": { "zh-CN": "使用 agy /usage CLI 数据源（实验性）", "en": "Use agy /usage CLI data source (experimental)" },
+      "description": { "zh-CN": "默认关闭（使用本地 IDE RPC）。开启后需在顶栏配额浮窗中二次确认：属于非官方支持用法，将调用本机 agy CLI 并作用于本机登录的 agy 账号；关闭后立即中止 CLI 并切回 RPC", "en": "Disabled by default (uses local IDE RPC). When enabled, you must confirm in the quota popover: not officially supported and runs against your locally signed-in agy account; disabling immediately aborts CLI calls and returns to RPC" }
+    },
+    {
       "key": "capsuleColorRules",
       "type": "list",
       "maxItems": 20,

@@ -2,6 +2,14 @@
   "title": { "zh-CN": "上下文与实时速度", "en": "Context & Live Speed" },
   "fields": [
     {
+      "key": "showContextDisplay",
+      "type": "boolean",
+      "default": true,
+      "group": { "zh-CN": "显示位置与采样", "en": "Display & Sampling" },
+      "label": { "zh-CN": "显示上下文窗口与面板", "en": "Show context window & panel" },
+      "description": { "zh-CN": "默认开启；关闭后隐藏输入框下方及顶栏的上下文胶囊与详情面板，可与 Antigravity 官方上下文显示结合使用（后台采样、缓存断崖自动压缩、MCP 与跨插件状态仍保持运行）", "en": "Enabled by default; turn off to hide the context capsule and detail panel so it pairs cleanly with Antigravity's native context display (background telemetry, auto-compact, MCP, and cross-plugin state keep running)" }
+    },
+    {
       "key": "displayLocation",
       "type": "enum",
       "default": "composer",

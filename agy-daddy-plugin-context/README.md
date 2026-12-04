@@ -43,6 +43,7 @@ agy-daddy plugin install npm:@agy-daddy/plugin-context
 
 | Key | 类型 | 默认值 | 说明 |
 |---|---|---|---|
+| `showContextDisplay` | `boolean` | `true` | 显示上下文窗口与面板：默认开启；关闭后隐藏输入框下方及顶栏的上下文胶囊与详情面板，便于与 Antigravity 官方上下文显示结合使用（后台采样、缓存断崖自动压缩、MCP 与跨插件状态仍持续运行） |
 | `displayLocation` | `enum` | `"composer"` | 胶囊显示位置：二选一：`composer`（仅在输入框下方）或 `topbar`（仅在顶栏显示实时胶囊），点击就近弹出详情面板 |
 | `showSpeed` | `boolean` | `true` | 显示生成速度：在胶囊中实时显示流式估算速率 (~tok/s) 及完成后的精确速率 |
 | `showCost` | `boolean` | `true` | 显示会话参考成本：在胶囊与详情面板中展示当前会话预估 API 参考费用（需启用用量插件；未启用时自动隐藏） |

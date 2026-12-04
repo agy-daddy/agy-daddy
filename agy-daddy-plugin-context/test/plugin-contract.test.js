@@ -1409,3 +1409,123 @@ test('telemetry:mcp-tool-calls@1 增量采集 MCP 工具调用（支持 eager mc
     await harness.cleanup();
   }
 });
+
+test('AGYD-59：showContextDisplay 开关可关闭上下文窗口胶囊与面板（适配官方上下文显示），同时保持后台采样与状态广播', async () => {
+  const { createMockDocument, createMockElement } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
+  const doc = createMockDocument();
+  const userMsg = createMockElement('div', doc);
+  userMsg.setAttribute('data-testid', 'user-message');
+  userMsg.textContent = 'hello';
+  doc.body.appendChild(userMsg);
+  const cid = '11111111-2222-3333-4444-555555555555';
+  const stateUpdates = [];
+  const harness = createMockHostHarness({
+    document: doc,
+    pageUrl: `https://127.0.0.1:51410/cascade/${cid}`,
+    onRpc(method) {
+      if (method === 'GetAvailableModels') {
+        return { models: { 'claude-sonnet-4': { maxTokens: 200000 } } };
+      }
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            [cid]: {
+              summary: 'Hide display test',
+              status: 'CASCADE_RUN_STATUS_IDLE',
+              lastModifiedTime: '2026-12-04T06:00:00Z'
+            }
+          }
+        };
+      }
+      if (method === 'GetCascadeTrajectoryGeneratorMetadata') {
+        return {
+          generatorMetadata: [
+            {
+              stepIndices: [0],
+              createdAt: '2026-12-04T06:00:00Z',
+              chatModel: {
+                model: 'claude-sonnet-4',
+                usage: { responseId: 'hide-r1', inputTokens: 24000, cacheReadTokens: 36000, outputTokens: 800 },
+                chatStartMetadata: { contextWindowMetadata: { maxContextTokens: 200000 } }
+              }
+            }
+          ]
+        };
+      }
+      if (method === 'GetCascadeTrajectory') {
+        return {
+          steps: [
+            { status: 'CORTEX_STEP_STATUS_DONE', userInput: { userResponse: 'hello' } },
+            { status: 'CORTEX_STEP_STATUS_DONE', plannerResponse: { response: 'world' } }
+          ]
+        };
+      }
+      return {};
+    }
+  });
+
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    harness.bus.subscribeState('test-hide-ctx', 'state:context.snapshot@1', (val) => stateUpdates.push(val));
+
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    let ctxUi = null;
+    await harness.rendererHost.mountPlugin('test.ctx.ui.toggle', {
+      mount(ctx) {
+        ctxUi = ctx.services.get('context-ui');
+      }
+    });
+
+    // 1. 默认开启：输入框下方胶囊已挂载，面板可打开
+    const shadowRoot = doc.getElementById('agy-daddy-host').shadowRoot;
+    const findTopbarRing = () => Array.from(shadowRoot.querySelector('#agy-topbar-slots').children)
+      .find((c) => c.id === 'agy-unit-agy-daddy.context-ring') || null;
+    assert.ok(doc.getElementById('agy-pulse-context-wrap'));
+    const opened1 = await ctxUi.togglePanel(true);
+    assert.ok(opened1);
+    const outerPopover = shadowRoot.querySelector('[data-agy-popover="agy-daddy.context:context-panel"]');
+    assert.ok(outerPopover);
+    assert.equal(outerPopover.hidden, false);
+    assert.ok(shadowRoot.querySelector('#agy-context-panel'));
+
+    // 2. 关闭 showContextDisplay：输入框下方胶囊与顶栏单元均移除，面板关闭且禁止再次打开
+    await harness.updatePluginSettings('agy-daddy.context', { showContextDisplay: false });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(doc.getElementById('agy-pulse-context-wrap'), null);
+    assert.equal(findTopbarRing(), null);
+    assert.equal(outerPopover.hidden, true);
+    assert.equal(await ctxUi.togglePanel(true), false);
+    assert.equal(outerPopover.hidden, true);
+
+    // 切到 topbar 位置时仍保持隐藏（不会意外挂载顶栏胶囊）
+    await harness.updatePluginSettings('agy-daddy.context', { displayLocation: 'topbar', showContextDisplay: false });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(doc.getElementById('agy-pulse-context-wrap'), null);
+    assert.equal(findTopbarRing(), null);
+
+    // 3. 后台采样与状态广播在关闭显示期间持续正常工作
+    const rescanRes = await harness.bus.callService('context', 'rescan', [{ cascadeId: cid }]);
+    assert.equal(rescanRes.ok, true);
+    assert.equal(rescanRes.value.hasSession, true);
+    assert.equal(rescanRes.value.used, 60800);
+    assert.equal(rescanRes.value.showContextDisplay, false);
+    const lastState = stateUpdates[stateUpdates.length - 1];
+    assert.equal(lastState.showContextDisplay, false);
+    assert.equal(lastState.used, 60800);
+
+    // 4. 重新开启 showContextDisplay：立即按当前 displayLocation 恢复挂载且面板可打开
+    await harness.updatePluginSettings('agy-daddy.context', { showContextDisplay: true, displayLocation: 'composer' });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(doc.getElementById('agy-pulse-context-wrap'));
+    assert.ok(await ctxUi.togglePanel(true));
+    assert.equal(outerPopover.hidden, false);
+
+    await harness.rendererHost.disposePlugin('test.ctx.ui.toggle');
+    await harness.unloadPlugin('agy-daddy.context');
+    harness.assertCleanDispose('agy-daddy.context');
+  } finally {
+    await harness.cleanup();
+  }
+});

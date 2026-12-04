@@ -205,11 +205,13 @@ test('微内核契约 v2：isolated 世界、样式自注入、ctx.surfaces(comp
     assert.equal(undoBtn.hidden, true);
     assert.equal(optBtn.hidden, false);
 
-    // 3. 最右侧「感知提示」（含快捷键提示 Tab / → + ↑/↓ 切换 + Esc 隐藏 + Tab 填入）
+    // 3. 轻量感知提示细条（无冗余「感知提示」前缀，含 Tab 快捷键提示 + ↑/↓ 切换 + Esc 隐藏 + Tab 填入）
     editor.textContent = '';
     const ghostEl = harness.mockDoc.getElementById('agy-next-step-ghost');
-    assert.equal(ghostEl.querySelector('.agy-ns-prefix').textContent, '感知提示');
-    assert.equal(ghostEl.querySelector('.agy-ns-kbd').textContent, 'Tab / →');
+    assert.equal(ghostEl.getAttribute('aria-label'), '感知提示');
+    assert.equal(ghostEl.querySelector('.agy-ns-prefix'), null);
+    assert.equal(ghostEl.querySelector('.agy-ns-kbd').textContent, 'Tab');
+    assert.equal(ghostEl.querySelector('.agy-ns-cycle').textContent, '1/3 ▾');
     assert.equal(ghostEl.querySelector('.agy-ns-text').textContent, '先帮我梳理下当前任务并给出方案');
     assert.equal(ghostEl.getAttribute('data-full-suggestion'), '先帮我梳理下当前任务并给出方案');
     harness.mockDoc.dispatchEvent({ type: 'keydown', key: 'ArrowDown', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false });
@@ -2141,10 +2143,12 @@ test('跨插件状态广播与桌面端感知提示/Toast 互斥让位：state:c
     assert.equal(afterRemove.available, true);
     assert.equal(afterRemove.custom.some((c) => c.id === 'sync_test_1'), false);
 
-    // 校验独立行样式、防溢出省略规则与 data-toast-visible 状态切换
+    // 校验独立行轻量样式、防溢出省略规则、无横向滚动条与 data-toast-visible 状态切换
     const doc = harness.mockDoc;
     const styleEl = doc.head.querySelector('[data-agy-style="agy-daddy.composer"]');
-    assert.match(styleEl.textContent, /#agy-next-step-ghost\s*\{[\s\S]*?display:\s*flex;[\s\S]*?width:\s*100%;[\s\S]*?margin:\s*0 0 6px 0;/);
+    assert.match(styleEl.textContent, /#agy-quick-capsule-bar\s*\{[\s\S]*?overflow:\s*visible;/);
+    assert.doesNotMatch(styleEl.textContent, /#agy-quick-capsule-bar\s*\{[\s\S]*?overflow-x:\s*auto/);
+    assert.match(styleEl.textContent, /#agy-next-step-ghost\s*\{[\s\S]*?display:\s*flex;[\s\S]*?width:\s*100%;[\s\S]*?margin:\s*0 0 3px 0;/);
     assert.match(styleEl.textContent, /\.agy-ns-accept\s*\{[\s\S]*?min-width:\s*0;[\s\S]*?overflow:\s*hidden;/);
     assert.match(styleEl.textContent, /\.agy-ns-text\s*\{[\s\S]*?min-width:\s*0;[\s\S]*?overflow:\s*hidden;[\s\S]*?text-overflow:\s*ellipsis;/);
     assert.match(styleEl.textContent, /#agy-qcap-toast\s*\{[\s\S]*?margin-left:\s*auto;/);
@@ -3242,5 +3246,157 @@ test('P2 composer: refreshes ghost suggestion when confirmation text is prepende
     assert.equal(ghostTextEl.textContent, '确认，按推荐方案执行', 'Ghost suggestion must refresh when confirmation arrives >160 chars before tail');
   } finally {
     disposeComposer();
+  }
+});
+
+test('AGYD-59 A1+B1：自适应单行快捷栏溢出折叠进右侧「更多」浮层、无横向滚动条、动态建议优先进浮层与宽度变化重排', async () => {
+  const { computeQuickBarOverflowLayout, resolveContextualQuickItems } = require('../src/quick-prompts');
+
+  // 1. 纯算法校验：放得下不折叠、放不下保留完整项并生成 +N、preferOverflow 项置顶于溢出菜单且不挤占主行
+  const fitAll = computeQuickBarOverflowLayout({
+    containerWidth: 500,
+    items: [{ width: 80 }, { width: 80 }, { width: 80 }],
+    gap: 4,
+    moreButtonWidth: 50
+  });
+  assert.deepEqual(fitAll, { visibleIndices: [0, 1, 2], overflowIndices: [], showMore: false });
+
+  const overflowed = computeQuickBarOverflowLayout({
+    containerWidth: 300,
+    items: [{ width: 80 }, { width: 80 }, { width: 80 }, { width: 80 }, { width: 80 }],
+    gap: 4,
+    moreButtonWidth: 50
+  });
+  assert.equal(overflowed.showMore, true);
+  assert.deepEqual(overflowed.visibleIndices, [0, 1]);
+  assert.deepEqual(overflowed.overflowIndices, [2, 3, 4]);
+
+  const withPreferOverflow = computeQuickBarOverflowLayout({
+    containerWidth: 360,
+    items: [
+      { width: 70 },
+      { width: 70 },
+      { width: 70 },
+      { width: 70 },
+      { width: 70, preferOverflow: true }
+    ],
+    gap: 4,
+    moreButtonWidth: 50
+  });
+  assert.equal(withPreferOverflow.showMore, true);
+  assert.deepEqual(withPreferOverflow.visibleIndices, [0, 1, 2, 3]);
+  assert.deepEqual(withPreferOverflow.overflowIndices, [4]);
+
+  // 2. 用户自定义 >=6 项时，resolveContextualQuickItems 追加的非危急建议标记 preferOverflow
+  const denseBase = ['plan', 'goal', 'boost', 'swarm', 'learn', 'browser'].map((id) => ({
+    id,
+    label: id,
+    text: `/${id}`,
+    slash: id
+  }));
+  const ctxRes = resolveContextualQuickItems({
+    baseItems: denseBase,
+    isNewChat: true,
+    enabled: true
+  });
+  const suggested = ctxRes.find((i) => i.contextSuggested);
+  assert.ok(suggested);
+  assert.equal(suggested.preferOverflow, true);
+
+  // 3. 完整 isolated 渲染层集成：11 个快捷项在 420px 宽容器下自动折叠，+N 浮层打开/点击填入/Esc/外部点击关闭/扩宽重排
+  const { createMockDocument } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
+  const doc = createMockDocument();
+  const harness = createMockHostHarness({
+    document: doc,
+    pageUrl: 'https://127.0.0.1:51410/'
+  });
+
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    let composerApi = null;
+    await harness.rendererHost.mountPlugin('test.overflow', {
+      mount(ctx) {
+        composerApi = ctx.services.get('composer');
+      }
+    });
+
+    await harness.updatePluginSettings('agy-daddy.composer', {
+      contextAwareQuickItems: true,
+      quickItems: [
+        JSON.stringify({ id: 'c_cont', label: '继续', text: '继续' }),
+        'plan',
+        'grill-me',
+        'goal',
+        'boost',
+        'swarm',
+        'learn',
+        'browser',
+        JSON.stringify({ id: 'c_pr', label: '提交并合并 PR', text: '请提交并合并 PR' }),
+        JSON.stringify({ id: 'c_deploy', label: '部署到 Vercel', text: '请部署到 Vercel' })
+      ]
+    });
+
+    const quickBar = doc.getElementById('agy-quick-capsule-bar');
+    assert.ok(quickBar);
+    let simulatedBarWidth = 420;
+    quickBar.getBoundingClientRect = () => ({ width: simulatedBarWidth, height: 24, top: 400, bottom: 424, left: 20, right: 20 + simulatedBarWidth });
+    for (const ch of Array.from(quickBar.children)) {
+      if (String(ch.id || '').startsWith('agy-qcap-') && ch.id !== 'agy-qcap-toast') {
+        ch.offsetWidth = 86;
+      }
+    }
+
+    const layout1 = await composerApi.reflowQuickBar();
+    assert.equal(layout1.visibleCount, 4);
+    assert.ok(layout1.overflowCount >= 6);
+
+    const moreBtn = doc.getElementById('agy-quick-more-btn');
+    assert.ok(moreBtn, 'Expected overflow trigger #agy-quick-more-btn');
+    assert.equal(moreBtn.hidden, false);
+    assert.match(moreBtn.textContent, new RegExp(`\\+${layout1.overflowCount}`));
+    assert.equal(doc.getElementById('agy-qcap-c_deploy').getAttribute('data-overflow-hidden'), 'true');
+    assert.equal(doc.getElementById('agy-qcap-c_cont').getAttribute('data-overflow-hidden'), null);
+
+    // 点击 +N 展开浮层菜单，点击其中的「部署到 Vercel」填入输入框并自动关闭菜单
+    moreBtn.getBoundingClientRect = () => ({ width: 48, height: 22, top: 400, bottom: 422, left: 380, right: 428 });
+    moreBtn.click();
+    const menu = doc.getElementById('agy-qcap-more-menu');
+    assert.ok(menu);
+    assert.equal(menu.hidden, false);
+    assert.equal(moreBtn.getAttribute('aria-expanded'), 'true');
+    const menuItems = Array.from(menu.children);
+    assert.equal(menuItems.length, layout1.overflowCount);
+    const deployMenuItem = menuItems.find((el) => el.getAttribute('data-item-id') === 'c_deploy');
+    assert.ok(deployMenuItem);
+    deployMenuItem.click();
+    assert.equal(doc.querySelector('[contenteditable="true"]').textContent, '请部署到 Vercel');
+    assert.equal(menu.hidden, true);
+    assert.equal(moreBtn.getAttribute('aria-expanded'), 'false');
+
+    // 重新打开浮层后按 Escape 优先关闭浮层而不隐藏感知提示
+    doc.querySelector('[contenteditable="true"]').textContent = '';
+    moreBtn.click();
+    assert.equal(menu.hidden, false);
+    doc.dispatchEvent({ type: 'keydown', key: 'Escape', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false });
+    assert.equal(menu.hidden, true);
+    assert.equal(doc.getElementById('agy-next-step-ghost').hidden, false);
+
+    // 扩宽容器到 1600px 后重排：所有普通项恢复展示，+N 按钮自动隐藏移除
+    simulatedBarWidth = 1600;
+    await harness.updatePluginSettings('agy-daddy.composer', { contextAwareQuickItems: false });
+    const layout2 = await composerApi.reflowQuickBar();
+    assert.equal(layout2.overflowCount, 0);
+    assert.equal(doc.getElementById('agy-quick-more-btn'), null);
+    assert.equal(doc.getElementById('agy-qcap-c_deploy').getAttribute('data-overflow-hidden'), null);
+
+    await harness.rendererHost.disposePlugin('test.overflow');
+    await harness.unloadPlugin('agy-daddy.composer');
+    assert.equal(doc.getElementById('agy-qcap-more-menu'), null);
+    harness.assertCleanDispose('agy-daddy.composer');
+  } finally {
+    await harness.cleanup();
   }
 });

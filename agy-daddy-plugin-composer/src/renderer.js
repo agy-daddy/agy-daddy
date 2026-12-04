@@ -14,13 +14,16 @@ const {
   resolveConfiguredQuickItems,
   resolveContextualQuickItems,
   getGhostSuggestions,
-  optimizePromptText
+  optimizePromptText,
+  estimateQuickItemWidth,
+  computeQuickBarOverflowLayout
 } = require('./quick-prompts');
 
 const PROMPT_OPT_INTELLIGENT_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></svg>';
 const PROMPT_OPT_LOADING_SVG = '<svg class="agy-opt-spin" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-opacity="0.24" stroke-width="1.8"/><path d="M8 2.5A5.5 5.5 0 0 1 13.5 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
 const PROMPT_OPT_UNDO_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>';
 const PERCEPTION_SPARK_SVG = '<svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>';
+const CHEVRON_DOWN_SVG = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
 
 const QUICK_ITEM_ICONS = Object.freeze({
   compact: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="m14 10 7-7"/><path d="m3 21 7-7"/></svg>',
@@ -113,8 +116,14 @@ async function mount(ctx, options = {}) {
 
   const extraActions = new Map();
   let ownBarNodes = [];
+  let renderedQuickEntries = [];
   let quickBarEl = null;
   let quickBarHostParent = null;
+  let moreBtnEl = null;
+  let moreMenuEl = null;
+  let moreMenuOpen = false;
+  let quickBarResizeObserver = null;
+  let resizeReflowTimer = null;
   let revokeQuickActionsSurface = null;
   let ghostEl = null;
   let ghostAcceptBtn = null;
@@ -367,12 +376,45 @@ async function mount(ctx, options = {}) {
     floatToastEl = null;
   }
 
+  function closeMoreMenu() {
+    moreMenuOpen = false;
+    if (moreBtnEl) {
+      moreBtnEl.setAttribute?.('aria-expanded', 'false');
+    }
+    if (moreMenuEl) {
+      moreMenuEl.hidden = true;
+      moreMenuEl.setAttribute?.('hidden', 'true');
+      if (moreMenuEl.style) moreMenuEl.style.display = 'none';
+    }
+  }
+
+  function removeMoreMenu() {
+    closeMoreMenu();
+    if (moreMenuEl?.remove) moreMenuEl.remove();
+    moreMenuEl = null;
+  }
+
+  function disconnectQuickBarResizeObserver() {
+    if (resizeReflowTimer) {
+      clearTimeout(resizeReflowTimer);
+      resizeReflowTimer = null;
+    }
+    if (quickBarResizeObserver) {
+      try { quickBarResizeObserver.disconnect(); } catch {}
+      quickBarResizeObserver = null;
+    }
+  }
+
   function teardownQuickBar() {
     if (isDisposed && toastTimer) {
       clearTimeout(toastTimer);
       toastTimer = null;
       activeToastState = null;
     }
+    disconnectQuickBarResizeObserver();
+    removeMoreMenu();
+    renderedQuickEntries = [];
+    moreBtnEl = null;
     clearOwnBarNodes();
     if (typeof revokeQuickActionsSurface === 'function') {
       try { revokeQuickActionsSurface(); } catch {}
@@ -1140,7 +1182,7 @@ async function mount(ctx, options = {}) {
       if (cur.style?.display === 'none' || cur.style?.visibility === 'hidden') return false;
       cur = cur.parentElement || cur.parentNode || null;
     }
-    if (opt.closest?.('#agy-daddy-host, #agy-native-settings-mount, #agy-quick-capsule-bar, #agy-next-step-ghost, [data-agy-surface], [hidden], [aria-hidden="true"]')) {
+    if (opt.closest?.('#agy-daddy-host, #agy-native-settings-mount, #agy-quick-capsule-bar, #agy-qcap-more-menu, #agy-next-step-ghost, [data-agy-surface], [hidden], [aria-hidden="true"]')) {
       return false;
     }
     return true;
@@ -1512,7 +1554,7 @@ async function mount(ctx, options = {}) {
         ghostCycleBtn.hidden = false;
         ghostCycleBtn.removeAttribute?.('hidden');
         if (ghostCycleBtn.style) ghostCycleBtn.style.display = '';
-        ghostCycleBtn.textContent = `↓ ${(ghostIndex % ghostCandidates.length) + 1}/${ghostCandidates.length}`;
+        ghostCycleBtn.textContent = `${(ghostIndex % ghostCandidates.length) + 1}/${ghostCandidates.length} ▾`;
       } else {
         ghostCycleBtn.hidden = true;
         ghostCycleBtn.setAttribute?.('hidden', 'true');
@@ -1879,13 +1921,22 @@ async function mount(ctx, options = {}) {
       quickBarEl.addEventListener?.('mousedown', (e) => {
         e?.preventDefault?.();
       });
-      quickBarEl.addEventListener?.('wheel', (e) => {
-        if (!e || quickBarEl.scrollWidth <= quickBarEl.clientWidth) return;
-        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-          quickBarEl.scrollLeft += e.deltaY;
-          e.preventDefault?.();
-        }
-      }, { passive: false });
+    }
+
+    if (!quickBarResizeObserver && typeof globalThis.ResizeObserver === 'function' && quickBarEl) {
+      try {
+        quickBarResizeObserver = new globalThis.ResizeObserver(() => {
+          if (isDisposed || !quickBarEl) return;
+          if (resizeReflowTimer) clearTimeout(resizeReflowTimer);
+          resizeReflowTimer = setTimeout(() => {
+            resizeReflowTimer = null;
+            if (!isDisposed) updateQuickBarOverflowLayout();
+          }, 32);
+        });
+        quickBarResizeObserver.observe(quickBarEl);
+      } catch {
+        quickBarResizeObserver = null;
+      }
     }
 
     const children = Array.from(mountParent.children || []);
@@ -1946,16 +1997,12 @@ async function mount(ctx, options = {}) {
       const iconSpan = doc.createElement('span');
       iconSpan.className = 'agy-ns-icon';
       iconSpan.innerHTML = PERCEPTION_SPARK_SVG;
-      const prefixSpan = doc.createElement('span');
-      prefixSpan.className = 'agy-ns-prefix';
-      prefixSpan.textContent = '感知提示';
       ghostTextSpan = doc.createElement('span');
       ghostTextSpan.className = 'agy-ns-text';
       const kbdSpan = doc.createElement('span');
       kbdSpan.className = 'agy-ns-kbd';
-      kbdSpan.textContent = 'Tab / →';
+      kbdSpan.textContent = 'Tab';
       ghostAcceptBtn.appendChild(iconSpan);
-      ghostAcceptBtn.appendChild(prefixSpan);
       ghostAcceptBtn.appendChild(ghostTextSpan);
       ghostAcceptBtn.appendChild(kbdSpan);
       ghostAcceptBtn.addEventListener('mousedown', (e) => {
@@ -2091,10 +2138,15 @@ async function mount(ctx, options = {}) {
     lastRenderSig = sig;
 
     // 仅清理本插件自建节点，保留外部插件通过 ctx.surfaces.mount('composer.quickActions') 挂入的节点
+    closeMoreMenu();
+    renderedQuickEntries = [];
+    moreBtnEl = null;
     clearOwnBarNodes();
 
     for (const item of finalItems) {
       const displayLabel = formatQuickItemDisplayLabel(item.label, item) || String(item.label || item.id || '');
+      const iconSvg = resolveQuickItemIconSvg(item);
+      const tooltip = buildDualLineTooltip({ ...item, label: displayLabel }, effectiveContextSnap);
       const btn = doc.createElement('button');
       btn.type = 'button';
       btn.id = `agy-qcap-${item.id}`;
@@ -2104,30 +2156,44 @@ async function mount(ctx, options = {}) {
       btn.setAttribute?.('aria-label', displayLabel);
       if (item.contextSuggested) btn.setAttribute?.('data-context-suggested', 'true');
       if (item.risk) btn.setAttribute?.('data-risk', item.risk);
-      btn.setAttribute?.('title', buildDualLineTooltip({ ...item, label: displayLabel }, effectiveContextSnap));
+      btn.setAttribute?.('title', tooltip);
 
       const iconSpan = doc.createElement('span');
       iconSpan.className = 'agy-qcap-icon';
       iconSpan.setAttribute?.('aria-hidden', 'true');
-      iconSpan.innerHTML = resolveQuickItemIconSvg(item);
+      iconSpan.innerHTML = iconSvg;
       const labelSpan = doc.createElement('span');
       labelSpan.className = 'agy-qcap-label';
       labelSpan.textContent = displayLabel;
       btn.appendChild(iconSpan);
       btn.appendChild(labelSpan);
 
+      const onActivate = () => {
+        insertTextIntoComposer(item.text, item.autoSend === true, item);
+      };
       btn.addEventListener('mousedown', (e) => {
         e?.preventDefault?.();
         e?.stopPropagation?.();
       });
-      btn.addEventListener('click', () => {
-        insertTextIntoComposer(item.text, item.autoSend === true, item);
-      });
+      btn.addEventListener('click', onActivate);
       appendOwnNode(btn);
+      renderedQuickEntries.push({
+        id: item.id,
+        btn,
+        label: displayLabel,
+        iconSvg,
+        tooltip,
+        contextSuggested: Boolean(item.contextSuggested),
+        preferOverflow: Boolean(item.preferOverflow),
+        risk: item.risk || '',
+        measuredWidth: 0,
+        onActivate
+      });
     }
 
     for (const [id, act] of extraActions.entries()) {
       const displayLabel = formatQuickItemDisplayLabel(act.label || id, { id }) || String(act.label || id);
+      const iconSvg = QUICK_ITEM_ICONS.default;
       const btn = doc.createElement('button');
       btn.type = 'button';
       btn.id = `agy-qcap-ext-${id}`;
@@ -2138,22 +2204,55 @@ async function mount(ctx, options = {}) {
       const iconSpan = doc.createElement('span');
       iconSpan.className = 'agy-qcap-icon';
       iconSpan.setAttribute?.('aria-hidden', 'true');
-      iconSpan.innerHTML = QUICK_ITEM_ICONS.default;
+      iconSpan.innerHTML = iconSvg;
       const labelSpan = doc.createElement('span');
       labelSpan.className = 'agy-qcap-label';
       labelSpan.textContent = displayLabel;
       btn.appendChild(iconSpan);
       btn.appendChild(labelSpan);
 
+      const onActivate = () => {
+        try { act.onClick?.({ insertText: insertTextIntoComposer }); } catch {}
+      };
       btn.addEventListener('mousedown', (e) => {
         e?.preventDefault?.();
         e?.stopPropagation?.();
       });
-      btn.addEventListener('click', () => {
-        try { act.onClick?.({ insertText: insertTextIntoComposer }); } catch {}
-      });
+      btn.addEventListener('click', onActivate);
       appendOwnNode(btn);
+      renderedQuickEntries.push({
+        id: `ext-${id}`,
+        btn,
+        label: displayLabel,
+        iconSvg,
+        tooltip: displayLabel,
+        contextSuggested: false,
+        preferOverflow: false,
+        risk: '',
+        measuredWidth: 0,
+        onActivate
+      });
     }
+
+    moreBtnEl = doc.createElement('button');
+    moreBtnEl.type = 'button';
+    moreBtnEl.id = 'agy-quick-more-btn';
+    moreBtnEl.className = 'agy-qcap-btn agy-qcap-more-btn';
+    moreBtnEl.setAttribute?.('data-overflow-trigger', 'true');
+    moreBtnEl.setAttribute?.('aria-haspopup', 'menu');
+    moreBtnEl.setAttribute?.('aria-expanded', 'false');
+    moreBtnEl.hidden = true;
+    moreBtnEl.setAttribute?.('hidden', 'true');
+    if (moreBtnEl.style) moreBtnEl.style.display = 'none';
+    moreBtnEl.addEventListener('mousedown', (e) => {
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
+    });
+    moreBtnEl.addEventListener('click', (e) => {
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
+      toggleMoreMenu();
+    });
 
     toastEl = doc.createElement('span');
     toastEl.id = 'agy-qcap-toast';
@@ -2175,8 +2274,257 @@ async function mount(ctx, options = {}) {
       syncQuickBarToastVisible(false);
     }
 
+    updateQuickBarOverflowLayout();
     syncPromptOptimizerUI();
     return quickBarEl;
+  }
+
+  function measureElementWidth(el) {
+    if (!el) return 0;
+    const ow = Number(el.offsetWidth || 0);
+    if (Number.isFinite(ow) && ow > 0) return Math.ceil(ow);
+    if (typeof el.getBoundingClientRect === 'function') {
+      try {
+        const rect = el.getBoundingClientRect();
+        const rw = Number(rect?.width || 0);
+        if (Number.isFinite(rw) && rw > 0) return Math.ceil(rw);
+      } catch {}
+    }
+    return 0;
+  }
+
+  function measureQuickBarContainerWidth() {
+    if (!quickBarEl) return 0;
+    const cw = Number(quickBarEl.clientWidth || 0);
+    if (Number.isFinite(cw) && cw > 0) return Math.floor(cw);
+    if (typeof quickBarEl.getBoundingClientRect === 'function') {
+      try {
+        const rect = quickBarEl.getBoundingClientRect();
+        const rw = Number(rect?.width || 0);
+        if (Number.isFinite(rw) && rw > 0) return Math.floor(rw);
+      } catch {}
+    }
+    return 0;
+  }
+
+  function setEntryOverflowHidden(entry, isHidden) {
+    const btn = entry?.btn;
+    if (!btn) return;
+    if (isHidden) {
+      btn.setAttribute?.('data-overflow-hidden', 'true');
+      btn.hidden = true;
+      btn.setAttribute?.('hidden', 'true');
+      if (btn.style) btn.style.display = 'none';
+    } else {
+      btn.removeAttribute?.('data-overflow-hidden');
+      btn.hidden = false;
+      btn.removeAttribute?.('hidden');
+      if (btn.style) btn.style.display = '';
+    }
+  }
+
+  function ensureMoreMenuEl() {
+    if (!doc?.createElement) return null;
+    if (moreMenuEl && (!moreMenuEl.parentElement || moreMenuEl.isConnected === false)) {
+      moreMenuEl = null;
+    }
+    if (!moreMenuEl) {
+      if (typeof doc.querySelectorAll === 'function') {
+        for (const stale of Array.from(doc.querySelectorAll('#agy-qcap-more-menu') || [])) {
+          stale?.remove?.();
+        }
+      }
+      moreMenuEl = doc.createElement('div');
+      moreMenuEl.id = 'agy-qcap-more-menu';
+      moreMenuEl.setAttribute?.('role', 'menu');
+      moreMenuEl.setAttribute?.('aria-label', '更多快捷指令');
+      moreMenuEl.hidden = true;
+      moreMenuEl.setAttribute?.('hidden', 'true');
+      if (moreMenuEl.style) moreMenuEl.style.display = 'none';
+      moreMenuEl.addEventListener?.('mousedown', (e) => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+      });
+      const hostTarget = doc.body || quickBarHostParent || quickBarEl?.parentElement;
+      hostTarget?.appendChild?.(moreMenuEl);
+    }
+    return moreMenuEl;
+  }
+
+  function populateMoreMenu(overflowEntries) {
+    const menu = ensureMoreMenuEl();
+    if (!menu) return null;
+    menu.textContent = '';
+    for (const entry of overflowEntries) {
+      const mi = doc.createElement('button');
+      mi.type = 'button';
+      mi.className = 'agy-qcap-menu-item';
+      mi.setAttribute?.('role', 'menuitem');
+      mi.setAttribute?.('data-item-id', entry.id);
+      if (entry.contextSuggested) mi.setAttribute?.('data-context-suggested', 'true');
+      if (entry.risk) mi.setAttribute?.('data-risk', entry.risk);
+      if (entry.tooltip) mi.setAttribute?.('title', entry.tooltip);
+
+      const iconSpan = doc.createElement('span');
+      iconSpan.className = 'agy-qcap-icon';
+      iconSpan.setAttribute?.('aria-hidden', 'true');
+      iconSpan.innerHTML = entry.iconSvg;
+      const labelSpan = doc.createElement('span');
+      labelSpan.className = 'agy-qcap-label';
+      labelSpan.textContent = entry.label;
+      mi.appendChild(iconSpan);
+      mi.appendChild(labelSpan);
+
+      if (entry.contextSuggested) {
+        const badge = doc.createElement('span');
+        badge.className = 'agy-qcap-menu-badge';
+        badge.textContent = '推荐';
+        mi.appendChild(badge);
+      }
+
+      mi.addEventListener('mousedown', (e) => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+      });
+      mi.addEventListener('click', (e) => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        closeMoreMenu();
+        entry.onActivate?.();
+      });
+      menu.appendChild(mi);
+    }
+    return menu;
+  }
+
+  function positionMoreMenu() {
+    if (!moreMenuEl || !moreBtnEl || !moreMenuEl.style) return;
+    if (typeof moreBtnEl.getBoundingClientRect !== 'function') return;
+    try {
+      const rect = moreBtnEl.getBoundingClientRect();
+      if (!rect || (!rect.width && !rect.height)) return;
+      const winW = Number(globalThis.window?.innerWidth || 1280);
+      const winH = Number(globalThis.window?.innerHeight || 800);
+      const menuW = Math.max(172, Math.min(260, measureElementWidth(moreMenuEl) || 196));
+      const left = Math.max(8, Math.min(winW - menuW - 8, Math.round(rect.right - menuW)));
+      const bottomGap = Math.max(8, Math.round(winH - rect.top + 6));
+      moreMenuEl.style.left = `${left}px`;
+      if (rect.top >= 180) {
+        moreMenuEl.style.top = '';
+        moreMenuEl.style.bottom = `${bottomGap}px`;
+      } else {
+        moreMenuEl.style.bottom = '';
+        moreMenuEl.style.top = `${Math.round(rect.bottom + 6)}px`;
+      }
+    } catch {}
+  }
+
+  let currentOverflowEntries = [];
+
+  function toggleMoreMenu(forceOpen) {
+    if (!moreBtnEl || currentOverflowEntries.length === 0) {
+      closeMoreMenu();
+      return false;
+    }
+    const nextOpen = typeof forceOpen === 'boolean' ? forceOpen : !moreMenuOpen;
+    if (!nextOpen) {
+      closeMoreMenu();
+      return false;
+    }
+    const menu = populateMoreMenu(currentOverflowEntries);
+    if (!menu) return false;
+    moreMenuOpen = true;
+    moreBtnEl.setAttribute?.('aria-expanded', 'true');
+    menu.hidden = false;
+    menu.removeAttribute?.('hidden');
+    if (menu.style) menu.style.display = '';
+    positionMoreMenu();
+    return true;
+  }
+
+  function updateQuickBarOverflowLayout() {
+    if (!quickBarEl || !renderedQuickEntries.length) {
+      currentOverflowEntries = [];
+      closeMoreMenu();
+      if (moreBtnEl) {
+        moreBtnEl.hidden = true;
+        moreBtnEl.setAttribute?.('hidden', 'true');
+        if (moreBtnEl.style) moreBtnEl.style.display = 'none';
+      }
+      return { visibleCount: 0, overflowCount: 0 };
+    }
+
+    const containerWidth = measureQuickBarContainerWidth();
+    for (const entry of renderedQuickEntries) {
+      const liveW = measureElementWidth(entry.btn);
+      if (liveW > 0) entry.measuredWidth = liveW;
+    }
+
+    let reservedWidth = 4;
+    for (const ch of Array.from(quickBarEl.children || [])) {
+      if (!ownBarNodes.includes(ch)) {
+        const ew = measureElementWidth(ch);
+        if (ew > 0) reservedWidth += ew + 4;
+      }
+    }
+    if (toastEl && !toastEl.hidden) {
+      const tw = measureElementWidth(toastEl);
+      if (tw > 0) reservedWidth += tw + 4;
+    }
+
+    const layout = computeQuickBarOverflowLayout({
+      containerWidth,
+      items: renderedQuickEntries.map((entry) => ({
+        width: entry.measuredWidth || estimateQuickItemWidth(entry.label),
+        label: entry.label,
+        preferOverflow: entry.preferOverflow
+      })),
+      reservedWidth,
+      gap: 4,
+      moreButtonWidth: 50
+    });
+
+    const visibleSet = new Set(layout.visibleIndices);
+    renderedQuickEntries.forEach((entry, idx) => {
+      setEntryOverflowHidden(entry, !visibleSet.has(idx));
+    });
+
+    currentOverflowEntries = layout.overflowIndices.map((idx) => renderedQuickEntries[idx]).filter(Boolean);
+
+    if (moreBtnEl) {
+      if (layout.showMore && currentOverflowEntries.length > 0) {
+        const count = currentOverflowEntries.length;
+        if (moreBtnEl.parentElement !== quickBarEl) {
+          if (toastEl && toastEl.parentElement === quickBarEl && typeof quickBarEl.insertBefore === 'function') {
+            quickBarEl.insertBefore(moreBtnEl, toastEl);
+          } else {
+            appendOwnNode(moreBtnEl);
+          }
+          if (!ownBarNodes.includes(moreBtnEl)) ownBarNodes.push(moreBtnEl);
+        }
+        moreBtnEl.hidden = false;
+        moreBtnEl.removeAttribute?.('hidden');
+        if (moreBtnEl.style) moreBtnEl.style.display = '';
+        moreBtnEl.setAttribute?.('aria-label', `更多快捷指令（${count} 项）`);
+        moreBtnEl.setAttribute?.('title', `展开其余 ${count} 项快捷指令`);
+        moreBtnEl.innerHTML = `<span class="agy-qcap-label">+${count}</span><span class="agy-qcap-icon" aria-hidden="true">${CHEVRON_DOWN_SVG}</span>`;
+        if (moreMenuOpen) {
+          populateMoreMenu(currentOverflowEntries);
+          positionMoreMenu();
+        }
+      } else {
+        if (moreBtnEl.parentElement) moreBtnEl.remove?.();
+        moreBtnEl.hidden = true;
+        moreBtnEl.setAttribute?.('hidden', 'true');
+        if (moreBtnEl.style) moreBtnEl.style.display = 'none';
+        closeMoreMenu();
+      }
+    }
+
+    return {
+      visibleCount: layout.visibleIndices.length,
+      overflowCount: currentOverflowEntries.length
+    };
   }
 
   function evaluateActionApproval(buttonOrSelector, contextText) {
@@ -2248,6 +2596,12 @@ async function mount(ctx, options = {}) {
 
   const onDocKeyDown = (e) => {
     if (!e) return;
+    if (e.key === 'Escape' && moreMenuOpen) {
+      closeMoreMenu();
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      return;
+    }
     const shortcutSpec = typeof settings.optimizerShortcut === 'string' ? settings.optimizerShortcut.trim() : '';
     if (shortcutSpec && matchesShortcutEvent(e, shortcutSpec)) {
       const target = e.target;
@@ -2330,13 +2684,25 @@ async function mount(ctx, options = {}) {
   };
 
   const onDocClick = (e) => {
-    if (!e || !isSendButtonTarget(e.target)) return;
+    if (!e) return;
+    if (moreMenuOpen) {
+      const tgt = e.target;
+      const insideMenu = Boolean(moreMenuEl?.contains?.(tgt) || moreBtnEl?.contains?.(tgt));
+      if (!insideMenu) closeMoreMenu();
+    }
+    if (!isSendButtonTarget(e.target)) return;
     const ed = getComposerEditor();
     if (!ed) return;
     const textToSend = getComposerText(ed);
     if (textToSend.trim().length > 0) {
       beginPendingSentSubmission(textToSend);
     }
+  };
+
+  const onWindowResize = () => {
+    if (isDisposed || !quickBarEl) return;
+    if (moreMenuOpen) closeMoreMenu();
+    updateQuickBarOverflowLayout();
   };
 
   const onDocCompositionStart = () => {
@@ -2383,6 +2749,7 @@ async function mount(ctx, options = {}) {
   doc?.addEventListener?.('compositionstart', onDocCompositionStart, true);
   doc?.addEventListener?.('compositionend', onDocCompositionEnd, true);
   doc?.addEventListener?.('focus', onDocEditorSync, true);
+  globalThis.window?.addEventListener?.('resize', onWindowResize);
 
   const stopComposerObs = ctx.anchors.observe('composer.root', (el) => {
     if (el) renderQuickBar(resolveComposerRoot() || el);
@@ -2516,7 +2883,7 @@ async function mount(ctx, options = {}) {
       const allSelfMutations = records.every((rec) => {
         const t = rec?.target;
         if (!t) return false;
-        return Boolean(optWrapEl?.contains?.(t) || quickBarEl?.contains?.(t) || ghostEl?.contains?.(t));
+        return Boolean(optWrapEl?.contains?.(t) || quickBarEl?.contains?.(t) || ghostEl?.contains?.(t) || moreMenuEl?.contains?.(t));
       });
       if (allSelfMutations) return;
     }
@@ -2614,6 +2981,8 @@ async function mount(ctx, options = {}) {
     evaluateActionApproval,
     scanActionButtons,
     refreshQuickBar: () => Boolean(renderQuickBar(resolveComposerRoot(), true)),
+    reflowQuickBar: () => updateQuickBarOverflowLayout(),
+    toggleMoreMenu: (forceOpen) => toggleMoreMenu(forceOpen),
     async updateSettings(patch = {}) {
       settings = {
         ...settings,
@@ -2707,6 +3076,7 @@ async function mount(ctx, options = {}) {
     () => doc?.removeEventListener?.('compositionstart', onDocCompositionStart, true),
     () => doc?.removeEventListener?.('compositionend', onDocCompositionEnd, true),
     () => doc?.removeEventListener?.('focus', onDocEditorSync, true),
+    () => globalThis.window?.removeEventListener?.('resize', onWindowResize),
     teardownQuickBar,
     teardownGhostBar,
     teardownPromptOptimizer,

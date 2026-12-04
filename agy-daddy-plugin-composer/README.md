@@ -11,7 +11,7 @@ Agy-Daddy 官方 Layer 3 输入框增强与安全自动化插件：快捷指令�
 
 ## 核心功能与安全默认值
 
-- **快捷指令胶囊栏**：在输入框上方挂载快捷输入项（如 `/compact`、`/plan`、`/goal`、`/reload` 等），并开放 `composer.quickActions` 插槽供第三方插件扩展。
+- **快捷指令胶囊栏**：在输入框上方以自适应单行挂载快捷输入项（如 `/compact`、`/plan`、`/goal`、`/reload` 等），超出当前宽度的条目自动折叠进右侧 `+N` 弹出菜单（无横向滚动条、无截断），并开放 `composer.quickActions` 插槽供第三方插件扩展。
 - **提示词一键优化与撤回**：根据 Google Cloud 提示工程规范改写用户草稿，消除口语模糊，保留关键路径与标识符，并支持一键撤销恢复草稿。
 - **Auto-Accept 与高危拦截守卫**：支持自动确认常规安全步骤，但内置 9 大类破坏性命令拦截规则（如 `rm -rf /`、`DROP DATABASE`、未授权修改全局凭据等），遇险立即报警拦截。
 - **安全默认值**：
@@ -44,8 +44,8 @@ agy-daddy plugin install npm:@agy-daddy/plugin-composer
 
 | Key | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `showQuickBar` | `boolean` | `true` | 快捷指令栏：在输入框下方常驻显示快捷输入胶囊栏 |
-| `ghostSuggest` | `boolean` | `true` | 感知提示：根据当前会话状态，在输入框中提供下一步操作的淡灰色幽灵建议（按 Tab 键自动采纳） |
+| `showQuickBar` | `boolean` | `true` | 快捷指令栏：在输入框上方以自适应单行展示快捷输入按钮，超出可用宽度自动折叠进右侧「更多」浮层 |
+| `ghostSuggest` | `boolean` | `true` | 感知提示：在快捷栏上方以极简细条展示下一步上下文建议（按 Tab / → 一键填入，↑ / ↓ 切换，Esc 隐藏） |
 | `contextAwareQuickItems` | `boolean` | `true` | 上下文感知动态快捷条目：在错误时优先展示修复/排查建议，在超长会话时优先展示压缩提示 |
 | `autoSummarizeFrequentPrompts` | `boolean` | `false` | 自动总结历史高频手动发送词：定期分析历史会话并推荐将常用提示加入快捷栏 |
 | `quickItems` | `list` | `["compact","plan","goal","reload"]` | 快捷输入条目与显示顺序：配置快捷栏展示的指令标识符与先后顺序 |

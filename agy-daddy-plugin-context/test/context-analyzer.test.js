@@ -288,6 +288,7 @@ test('createStreamSpeedTracker 在流式生成期间输出估算 ~tok/s 并在�
 
 test('normalizeContextSettings 默认放输入框下方并兼容旧版配置迁移', () => {
   assert.deepEqual(normalizeContextSettings({}), {
+    showContextDisplay: true,
     displayLocation: 'composer',
     showSpeed: true,
     showCost: true,
@@ -298,6 +299,8 @@ test('normalizeContextSettings 默认放输入框下方并兼容旧版配置迁�
     autoCompactOnCacheDrop: false,
     autoCompactCooldownMs: 300000
   });
+  assert.equal(normalizeContextSettings({ showContextDisplay: false }).showContextDisplay, false);
+  assert.equal(normalizeContextSettings({ displayLocation: 'off' }).showContextDisplay, false);
   assert.equal(normalizeContextSettings({ showPulseCapsule: false }).displayLocation, 'topbar');
   assert.equal(normalizeContextSettings({ showSpeedInTopbar: false }).showSpeed, false);
   assert.equal(normalizeContextSettings({ showCost: false }).showCost, false);

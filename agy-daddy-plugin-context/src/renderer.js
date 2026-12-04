@@ -53,6 +53,7 @@ function formatStatusBadge(snap, liveSpeed = null) {
 
 function normalizeContextSettings(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
+  const showContextDisplay = src.showContextDisplay !== false && src.displayLocation !== 'off';
   let displayLocation = 'composer';
   if (src.displayLocation === 'topbar' || src.displayLocation === 'composer') {
     displayLocation = src.displayLocation;
@@ -70,6 +71,7 @@ function normalizeContextSettings(raw = {}) {
   const warnThreshold = String(src.warnThreshold ?? (src.warnThresholdTokens ? String(src.warnThresholdTokens) : '240K')).trim() || '240K';
   const cliffThreshold = String(src.cliffThreshold ?? (src.cliffThresholdTokens ? String(src.cliffThresholdTokens) : '328K')).trim() || '328K';
   return {
+    showContextDisplay,
     displayLocation,
     showSpeed,
     showCost,
@@ -319,6 +321,7 @@ async function mount(ctx) {
       alerts: [],
       referenceCost: null,
       usageServiceAvailable: null,
+      showContextDisplay: settings.showContextDisplay,
       displayLocation: settings.displayLocation,
       showSpeed: settings.showSpeed,
       showCost: settings.showCost,
@@ -820,7 +823,7 @@ async function mount(ctx) {
   }
 
   async function updateUnitDom(snap, liveSpeed = latestLiveSpeed) {
-    if (settings.displayLocation !== 'topbar' || !stopUnit) return;
+    if (!settings.showContextDisplay || settings.displayLocation !== 'topbar' || !stopUnit) return;
 
     const color = getRingAccentToken(snap?.percent || 0, {
       isCacheDrop: Boolean(snap?.cacheDropDetected),
@@ -907,10 +910,11 @@ async function mount(ctx) {
   const pulseController = createPulseCapsuleController({
     doc: globalThis.document,
     anchors: ctx.anchors,
-    enabled: settings.displayLocation === 'composer',
+    enabled: settings.showContextDisplay && settings.displayLocation === 'composer',
     showSpeed: settings.showSpeed,
     showCost: settings.showCost,
     onClick(btnEl) {
+      if (!settings.showContextDisplay) return;
       const anchorRect = extractAnchorRect(btnEl);
       popoverHandle?.toggle(undefined, { anchorRect, placement: 'top' });
     },
@@ -920,6 +924,17 @@ async function mount(ctx) {
   });
 
   function syncDisplayLocation() {
+    if (!settings.showContextDisplay) {
+      if (typeof stopUnit === 'function') {
+        try { stopUnit(); } catch {}
+        stopUnit = null;
+      }
+      unitNode = null;
+      ctx.topbar?.setAvailable?.(false);
+      pulseController.setEnabled(false);
+      popoverHandle?.toggle(false);
+      return;
+    }
     if (settings.displayLocation === 'topbar') {
       pulseController.setEnabled(false);
       ctx.topbar?.setAvailable?.(true);
@@ -935,6 +950,7 @@ async function mount(ctx) {
             unitNode = node;
           },
           onClick() {
+            if (!settings.showContextDisplay) return;
             popoverHandle?.toggle(undefined, { placement: 'bottom' });
           }
         });
@@ -958,6 +974,7 @@ async function mount(ctx) {
   }
 
   function syncActiveDisplays() {
+    if (!settings.showContextDisplay) return;
     if (settings.displayLocation === 'topbar') {
       void updateUnitDom(latestSnapshot, latestLiveSpeed);
     } else {
@@ -1150,7 +1167,7 @@ async function mount(ctx) {
     resetPollBackoff();
     const prevQuick = showQuickCompact;
     evaluateCompactState(latestSnapshot, { allowAutoTrigger: false });
-    if (prevQuick !== showQuickCompact && settings.displayLocation === 'composer') {
+    if (prevQuick !== showQuickCompact && settings.showContextDisplay && settings.displayLocation === 'composer') {
       pulseController.update(latestSnapshot, { showQuickCompact });
     }
   };
@@ -1159,11 +1176,18 @@ async function mount(ctx) {
   const stopSettingsSub = typeof ctx.settings?.onChange === 'function'
     ? ctx.settings.onChange((nextValues, changedKeys) => {
         const prevPoll = settings.pollIntervalMs;
+        const prevShowContextDisplay = settings.showContextDisplay;
         const prevLocation = settings.displayLocation;
         const prevShowCost = settings.showCost;
         settings = normalizeContextSettings(nextValues);
         const keys = Array.isArray(changedKeys) ? changedKeys : [];
-        if (settings.displayLocation !== prevLocation || keys.includes('displayLocation') || keys.includes('showPulseCapsule')) {
+        if (
+          settings.showContextDisplay !== prevShowContextDisplay
+          || settings.displayLocation !== prevLocation
+          || keys.includes('showContextDisplay')
+          || keys.includes('displayLocation')
+          || keys.includes('showPulseCapsule')
+        ) {
           popoverHandle?.toggle(false);
           syncDisplayLocation();
         }
@@ -1224,6 +1248,10 @@ async function mount(ctx) {
     },
     triggerCompact: (opts) => sendCompactSafely(opts),
     togglePanel(force, opts) {
+      if (!settings.showContextDisplay) {
+        popoverHandle?.toggle(false);
+        return false;
+      }
       let resolvedOpts = opts;
       if (!resolvedOpts && settings.displayLocation === 'composer') {
         const btn = docRefGlobal?.querySelector?.('[data-agy-context-capsule="1"]');

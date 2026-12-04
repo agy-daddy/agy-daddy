@@ -742,6 +742,7 @@ function resolveContextualQuickItems({
 
   const seenIds = new Set(working.map((it) => it.id));
   const extraSuggestions = [];
+  const shouldPreferOverflow = working.length >= 6;
   const addSuggestion = (id, reason) => {
     if (seenIds.has(id) || extraSuggestions.length >= 2) return;
     const preset = byPoolId.get(id);
@@ -752,6 +753,7 @@ function resolveContextualQuickItems({
       autoSend: preset.id === 'compact',
       builtin: true,
       contextSuggested: true,
+      preferOverflow: shouldPreferOverflow,
       contextReason: reason
     });
   };
@@ -945,6 +947,112 @@ function optimizePromptText(rawInput = '') {
   return clean;
 }
 
+function estimateQuickItemWidth(label = '') {
+  const s = String(label || '').trim();
+  let width = 26; // icon (12px) + gap (4px) + horizontal padding & border (~10px)
+  for (const ch of Array.from(s)) {
+    width += /[\u2E80-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/.test(ch) ? 11.5 : 6.8;
+  }
+  return Math.ceil(Math.max(44, width));
+}
+
+function computeQuickBarOverflowLayout({
+  containerWidth = 0,
+  items = [],
+  reservedWidth = 0,
+  gap = 4,
+  moreButtonWidth = 52
+} = {}) {
+  const list = Array.isArray(items) ? items : [];
+  const count = list.length;
+  if (count === 0) {
+    return { visibleIndices: [], overflowIndices: [], showMore: false };
+  }
+  const cw = Number(containerWidth);
+  if (!Number.isFinite(cw) || cw <= 0) {
+    return {
+      visibleIndices: list.map((_, idx) => idx),
+      overflowIndices: [],
+      showMore: false
+    };
+  }
+  const safeGap = Math.max(0, Number(gap) || 0);
+  const safeReserved = Math.max(0, Number(reservedWidth) || 0);
+  const safeMore = Math.max(32, Number(moreButtonWidth) || 52);
+  const widths = list.map((it) => {
+    const raw = typeof it === 'number' ? it : it?.width;
+    const w = Number(raw);
+    if (Number.isFinite(w) && w > 0) return w;
+    return estimateQuickItemWidth(typeof it === 'object' ? it?.label : '');
+  });
+
+  const availableTotal = Math.max(0, cw - safeReserved);
+  const preferredOverflow = new Set();
+  list.forEach((it, idx) => {
+    if (it && typeof it === 'object' && it.preferOverflow === true) {
+      preferredOverflow.add(idx);
+    }
+  });
+
+  if (preferredOverflow.size === 0) {
+    let totalNeeded = 0;
+    for (let i = 0; i < count; i++) {
+      totalNeeded += widths[i] + (i > 0 ? safeGap : 0);
+    }
+    if (totalNeeded <= availableTotal) {
+      return {
+        visibleIndices: list.map((_, idx) => idx),
+        overflowIndices: [],
+        showMore: false
+      };
+    }
+  }
+
+  const budgetForVisible = Math.max(0, availableTotal - safeMore - safeGap);
+  const visibleIndices = [];
+  const overflowIndices = [];
+  let used = 0;
+  let overflowStarted = false;
+
+  for (let i = 0; i < count; i++) {
+    if (preferredOverflow.has(i)) {
+      overflowIndices.push(i);
+      continue;
+    }
+    if (overflowStarted) {
+      overflowIndices.push(i);
+      continue;
+    }
+    const itemCost = widths[i] + (visibleIndices.length > 0 ? safeGap : 0);
+    if (visibleIndices.length === 0 || used + itemCost <= budgetForVisible) {
+      visibleIndices.push(i);
+      used += itemCost;
+    } else {
+      overflowStarted = true;
+      overflowIndices.push(i);
+    }
+  }
+
+  if (overflowIndices.length === 0) {
+    return {
+      visibleIndices,
+      overflowIndices: [],
+      showMore: false
+    };
+  }
+
+  const orderedOverflow = [
+    ...overflowIndices.filter((i) => preferredOverflow.has(i)),
+    ...overflowIndices.filter((i) => !preferredOverflow.has(i))
+  ];
+
+  return {
+    visibleIndices,
+    overflowIndices: orderedOverflow,
+    showMore: true
+  };
+}
+
 module.exports = {
   QUICK_PROMPT_GROUPS,
   BUILTIN_QUICK_POOL,
@@ -968,5 +1076,7 @@ module.exports = {
   hasUnnegatedError,
   selectOptimizerCandidates,
   getGhostSuggestions,
-  optimizePromptText
+  optimizePromptText,
+  estimateQuickItemWidth,
+  computeQuickBarOverflowLayout
 };

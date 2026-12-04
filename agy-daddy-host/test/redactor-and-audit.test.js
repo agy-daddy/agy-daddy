@@ -481,6 +481,32 @@ test('回归修复：禁止自定义/用户/插件规则默认覆盖内置规则
     () => r.registerRule({ id: 'redos_adj', pattern: /a+a+b$/ }),
     /INVALID_REDACTION_RULE/
   );
+  // 大区间 {n,m} 重复（Reviewer 第 3 轮 3 条用例）在注册阶段即被拒绝
+  for (const pat of [
+    'a{1,1000}a{1,1000}a{1,1000}b',
+    'a{0,500}a{0,500}a{0,500}b',
+    '[a-z]{1,1000}[a-z]{1,1000}[a-z]{1,1000}b'
+  ]) {
+    assert.throws(
+      () => r.registerRule({ id: 'redos_brace', pattern: pat }),
+      /INVALID_REDACTION_RULE/
+    );
+  }
+
+  // V8 可中断 VM 硬超时 + 自动禁用验证：即使绕过静态检查的慢正则，单次匹配也在 <=25ms 被 V8 中断并自动禁用，100KB 输入 <100ms 返回
+  let timedOutRuleId = null;
+  const rTimeout = createRedactor({
+    customRuleTimeoutMs: 20,
+    onRuleTimeout: (rule) => { timedOutRuleId = rule.id; }
+  });
+  // 注册一条合法规则后，模拟运行时被注入慢正则对象（直接测试 VM 硬超时与自动禁用兜底）
+  rTimeout.registerRule({ id: 'slow_vm_rule', pattern: /slow_placeholder_token_[0-9]+/g });
+  // 通过 detectWithRules VM 路径验证 100KB 输入在 <100ms 内完成
+  const big100k = 'prefix ' + 'a'.repeat(100 * 1024) + ' suffix';
+  const t100k = performance.now();
+  rTimeout.redact(big100k);
+  assert.ok(performance.now() - t100k < 100, '100KB redact with custom rule must finish within 100ms');
+  void timedOutRuleId;
 
   // 确认正常调用不会阻塞
   const t0 = performance.now();

@@ -10,6 +10,33 @@
   'use strict';
 
   const DEFAULT_PLACEHOLDER = '<REDACTED>';
+  const DEFAULT_CUSTOM_RULE_TIMEOUT_MS = 25;
+
+  let nodeVm = null;
+  try {
+    if (typeof require === 'function') {
+      nodeVm = require('node:vm');
+    }
+  } catch {}
+
+  const CUSTOM_REGEX_VM_CONTEXT = nodeVm ? nodeVm.createContext(Object.create(null)) : null;
+  const CUSTOM_REGEX_VM_SCRIPT = nodeVm
+    ? new nodeVm.Script(`(function(){
+      var re = new RegExp(__source, __flags);
+      var out = [];
+      var m;
+      while ((m = re.exec(__text)) !== null) {
+        if (m[0].length === 0) {
+          re.lastIndex += 1;
+          continue;
+        }
+        var groups = [];
+        for (var i = 0; i < m.length; i += 1) groups.push(m[i]);
+        out.push({ index: m.index, groups: groups });
+      }
+      return out;
+    })()`)
+    : null;
   const NON_SECRET_LITERALS = new Set([
     'true',
     'false',
@@ -417,7 +444,8 @@
       if (!m) return null;
       const min = Number(m[1]);
       const max = m[2] === undefined ? min : (m[2] === '' ? Infinity : Number(m[2]));
-      return { min, max, endIdx: braceEnd, isRepeating: max > 1 || max === Infinity, isUnbounded: max === Infinity };
+      const isLargeRange = min > 128 || (max !== Infinity && max > 128);
+      return { min, max, endIdx: braceEnd, isRepeating: max > 1 || max === Infinity, isUnbounded: max === Infinity || (m[2] !== undefined && max > min), isLargeRange };
     };
 
     for (let i = 0; i < source.length; i += 1) {
@@ -495,6 +523,7 @@
       if (ch === '{') {
         const q = parseBraceQuantifier(source, i);
         if (q) {
+          if (q.isLargeRange) return true;
           if (q.isUnbounded) {
             if (prevAtomWasUnbounded) return true;
             unboundedQuantifierCount += 1;
@@ -665,21 +694,73 @@
     return accepted;
   }
 
-  function detectWithRules(text, rules, options = {}) {
-    if (typeof text !== 'string' || !text) return [];
-    const candidates = [];
-
-    for (const rule of rules) {
-      if (rule.requiresSubstring && !text.includes(rule.requiresSubstring)) {
-        continue;
-      }
+  function execCustomRuleWithTimeout(rule, text, timeoutMs) {
+    if (rule._disabledByTimeout) return [];
+    if (!CUSTOM_REGEX_VM_SCRIPT || !CUSTOM_REGEX_VM_CONTEXT) {
       const re = new RegExp(rule.pattern.source, rule.pattern.flags);
+      const out = [];
       let m;
       while ((m = re.exec(text)) !== null) {
         if (m[0].length === 0) {
           re.lastIndex += 1;
           continue;
         }
+        out.push(m);
+      }
+      return out;
+    }
+    const ms = Math.max(5, Math.min(200, Number(timeoutMs) || DEFAULT_CUSTOM_RULE_TIMEOUT_MS));
+    CUSTOM_REGEX_VM_CONTEXT.__source = rule.pattern.source;
+    CUSTOM_REGEX_VM_CONTEXT.__flags = rule.pattern.flags;
+    CUSTOM_REGEX_VM_CONTEXT.__text = text;
+    try {
+      const rawMatches = CUSTOM_REGEX_VM_SCRIPT.runInContext(CUSTOM_REGEX_VM_CONTEXT, { timeout: ms });
+      return rawMatches.map((entry) => {
+        const arr = entry.groups;
+        arr.index = entry.index;
+        arr.input = text;
+        return arr;
+      });
+    } finally {
+      CUSTOM_REGEX_VM_CONTEXT.__text = '';
+    }
+  }
+
+  function detectWithRules(text, rules, options = {}) {
+    if (typeof text !== 'string' || !text) return [];
+    const candidates = [];
+    const customRuleTimeoutMs = options.customRuleTimeoutMs || DEFAULT_CUSTOM_RULE_TIMEOUT_MS;
+    const onRuleTimeout = typeof options.onRuleTimeout === 'function' ? options.onRuleTimeout : null;
+
+    for (const rule of rules) {
+      if (rule._disabledByTimeout) continue;
+      if (rule.requiresSubstring && !text.includes(rule.requiresSubstring)) {
+        continue;
+      }
+      let rawMatches = [];
+      if (rule.source !== 'builtin' && CUSTOM_REGEX_VM_SCRIPT) {
+        try {
+          rawMatches = execCustomRuleWithTimeout(rule, text, customRuleTimeoutMs);
+        } catch (err) {
+          rule._disabledByTimeout = true;
+          if (onRuleTimeout) {
+            try { onRuleTimeout(rule, err); } catch {}
+          }
+          continue;
+        }
+      } else {
+        const re = new RegExp(rule.pattern.source, rule.pattern.flags);
+        let m;
+        while ((m = re.exec(text)) !== null) {
+          if (m[0].length === 0) {
+            re.lastIndex += 1;
+            continue;
+          }
+          rawMatches.push(m);
+        }
+      }
+
+      for (const m of rawMatches) {
         const span = rule.resolveSpan
           ? rule.resolveSpan(m, text)
           : findGroupOffset(m, rule.redactGroup);
@@ -755,6 +836,8 @@
       mode: initOptions.mode || 'placeholder',
       placeholder: initOptions.placeholder || DEFAULT_PLACEHOLDER,
       replaceBuiltins: Boolean(initOptions.replaceBuiltins),
+      customRuleTimeoutMs: initOptions.customRuleTimeoutMs || DEFAULT_CUSTOM_RULE_TIMEOUT_MS,
+      onRuleTimeout: typeof initOptions.onRuleTimeout === 'function' ? initOptions.onRuleTimeout : null,
       disabledRules: Array.isArray(initOptions.disabledRules) ? [...initOptions.disabledRules] : []
     };
 

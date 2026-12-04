@@ -614,7 +614,22 @@ class AgyDaddyDaemon extends EventEmitter {
       daemon: this
     });
     this.redactor = options.redactor || createRedactor({
-      rules: loadUserRedactionRules({ stateDir: this.stateDir })
+      rules: loadUserRedactionRules({ stateDir: this.stateDir }),
+      customRuleTimeoutMs: 25,
+      onRuleTimeout: (rule) => {
+        const pluginId = typeof rule?.source === 'string' && rule.source.startsWith('plugin:')
+          ? rule.source.slice('plugin:'.length)
+          : 'host';
+        this.hostLogger?.warn('redactor', `Custom redaction rule "${rule?.id || 'unknown'}" exceeded 25ms timeout and was automatically disabled`);
+        this.recordCapabilityAudit(pluginId, 'T2', {
+          capability: 'host:redactor',
+          action: 'rule-timeout-disabled',
+          target: String(rule?.id || 'unknown'),
+          outcome: 'denied',
+          errorCode: 'REDACTION_RULE_TIMEOUT',
+          errorMessage: 'Custom redaction rule exceeded 25ms execution timeout and was auto-disabled'
+        });
+      }
     });
     this.pluginRedactorDisposers = new Map();
     this.hostLogger = options.hostLogger || new HostLogger({

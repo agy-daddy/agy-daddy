@@ -1,8 +1,12 @@
 'use strict';
 
 const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const childProcess = require('child_process');
 const { PluginDataStore } = require('./storage');
 const { createWorkspaceOrgRuntime } = require('./workspace-org');
+const { createRedactor } = require('./redactor');
 
 function matchOutboundDomain(hostname, permissions) {
   const host = String(hostname || '').toLowerCase();
@@ -21,8 +25,14 @@ function matchOutboundDomain(hostname, permissions) {
   return false;
 }
 
-function createScopedNetFetch(pluginId, permissions, bus = null, fetchImpl = globalThis.fetch) {
+function createScopedNetFetch(pluginId, permissions, bus = null, fetchImpl = globalThis.fetch, onAudit = null) {
   const perms = Array.isArray(permissions) ? permissions : [];
+  const emitAudit = async (entry) => {
+    if (typeof onAudit !== 'function') return;
+    try {
+      await onAudit(entry);
+    } catch {}
+  };
   return async function scopedFetch(urlStr, init = {}) {
     let parsed;
     try {
@@ -30,7 +40,17 @@ function createScopedNetFetch(pluginId, permissions, bus = null, fetchImpl = glo
     } catch {
       throw new Error(`Invalid URL: ${String(urlStr)}`);
     }
+    const method = String(init?.method || 'GET').toUpperCase();
+    const capability = `net:outbound:${parsed.hostname}`;
     if (!matchOutboundDomain(parsed.hostname, perms)) {
+      await emitAudit({
+        capability,
+        action: 'fetch',
+        target: parsed.href,
+        outcome: 'denied',
+        errorCode: 'NET_PERMISSION_DENIED',
+        detail: { method }
+      });
       throw new Error(`NET_PERMISSION_DENIED: ${pluginId} lacks net:outbound:${parsed.hostname}`);
     }
     if (typeof fetchImpl !== 'function') {
@@ -45,8 +65,322 @@ function createScopedNetFetch(pluginId, permissions, bus = null, fetchImpl = glo
         }
       } catch {}
     }
-    return fetchImpl(parsed.href, init);
+    const start = Date.now();
+    try {
+      const response = await fetchImpl(parsed.href, init);
+      await emitAudit({
+        capability,
+        action: 'fetch',
+        target: parsed.href,
+        outcome: 'allowed',
+        statusCode: typeof response?.status === 'number' ? response.status : null,
+        durationMs: Date.now() - start,
+        detail: { method }
+      });
+      return response;
+    } catch (err) {
+      await emitAudit({
+        capability,
+        action: 'fetch',
+        target: parsed.href,
+        outcome: 'failed',
+        durationMs: Date.now() - start,
+        errorCode: err?.code || err?.name || 'FETCH_ERROR',
+        errorMessage: err?.message || String(err),
+        detail: { method }
+      });
+      throw err;
+    }
   };
+}
+
+function classifyFsCapability(rawPath, { pluginDataDir = '', homeDir = os.homedir() } = {}) {
+  const p = typeof rawPath === 'string' ? path.resolve(rawPath) : '';
+  if (!p) return 'fs:user-files';
+  if (pluginDataDir && (p === pluginDataDir || p.startsWith(`${pluginDataDir}${path.sep}`))) {
+    return 'fs:plugin-data';
+  }
+  const brainBase = path.join(homeDir, '.gemini', 'antigravity');
+  if (p === brainBase || p.startsWith(`${brainBase}${path.sep}`) || p.includes(`${path.sep}Antigravity${path.sep}User${path.sep}globalStorage`)) {
+    return 'fs:brain-read';
+  }
+  return 'fs:user-files';
+}
+
+function installWorkerCapabilityAuditors({ pluginDir = '', pluginDataDir = '', hostDir = '', onAudit }) {
+  if (typeof onAudit !== 'function') return;
+  let auditing = false;
+  const safeEmit = (entry) => {
+    if (auditing) return;
+    auditing = true;
+    try {
+      onAudit(entry);
+    } catch {} finally {
+      auditing = false;
+    }
+  };
+
+  const resolvedPluginDir = pluginDir ? path.resolve(pluginDir) : '';
+  const resolvedHostDir = hostDir ? path.resolve(hostDir) : '';
+  const resolvedDataDir = pluginDataDir ? path.resolve(pluginDataDir) : '';
+
+  const shouldSkipFs = (rawPath, action) => {
+    if (typeof rawPath !== 'string' || !rawPath) return true;
+    const resolved = path.resolve(rawPath);
+    if (resolvedDataDir && (resolved === resolvedDataDir || resolved.startsWith(`${resolvedDataDir}${path.sep}`))) {
+      const base = path.basename(resolved);
+      if (base.endsWith('.lock') || (base.startsWith('.') && base.endsWith('.tmp'))) return true;
+      if (action === 'read') return true;
+    }
+    if (action === 'read') {
+      if (resolvedPluginDir && (resolved === resolvedPluginDir || resolved.startsWith(`${resolvedPluginDir}${path.sep}`))) return true;
+      if (resolvedHostDir && (resolved === resolvedHostDir || resolved.startsWith(`${resolvedHostDir}${path.sep}`))) return true;
+    }
+    return false;
+  };
+
+  const wrapSyncFs = (name, action) => {
+    const orig = fs[name];
+    if (typeof orig !== 'function') return;
+    fs[name] = function auditedFsSync(filePath, ...rest) {
+      const targetStr = typeof filePath === 'string' ? filePath : (Buffer.isBuffer(filePath) ? filePath.toString('utf8') : '');
+      const skip = shouldSkipFs(targetStr, action);
+      try {
+        const res = orig.call(this, filePath, ...rest);
+        if (!skip) {
+          safeEmit({
+            capability: classifyFsCapability(targetStr, { pluginDataDir: resolvedDataDir }),
+            action: name,
+            target: path.resolve(targetStr),
+            outcome: 'allowed'
+          });
+        }
+        return res;
+      } catch (err) {
+        if (!skip) {
+          safeEmit({
+            capability: classifyFsCapability(targetStr, { pluginDataDir: resolvedDataDir }),
+            action: name,
+            target: path.resolve(targetStr),
+            outcome: err?.code === 'ERR_ACCESS_DENIED' ? 'denied' : 'failed',
+            errorCode: err?.code || 'FS_ERROR',
+            errorMessage: err?.message || String(err)
+          });
+        }
+        throw err;
+      }
+    };
+  };
+
+  for (const [name, action] of [
+    ['readFileSync', 'read'],
+    ['writeFileSync', 'write'],
+    ['appendFileSync', 'write'],
+    ['rmSync', 'write'],
+    ['unlinkSync', 'write'],
+    ['copyFileSync', 'write'],
+    ['openSync', 'write']
+  ]) {
+    wrapSyncFs(name, action);
+  }
+
+  const wrapCallbackFs = (name, action) => {
+    const orig = fs[name];
+    if (typeof orig !== 'function') return;
+    fs[name] = function auditedFsCallback(filePath, ...rest) {
+      const targetStr = typeof filePath === 'string' ? filePath : (Buffer.isBuffer(filePath) ? filePath.toString('utf8') : '');
+      const skip = shouldSkipFs(targetStr, action);
+      const lastIdx = rest.length - 1;
+      const hasCb = lastIdx >= 0 && typeof rest[lastIdx] === 'function';
+      const args = [...rest];
+      if (!skip && hasCb) {
+        const origCb = args[lastIdx];
+        args[lastIdx] = function auditedCb(err, ...cbRest) {
+          if (err) {
+            safeEmit({
+              capability: classifyFsCapability(targetStr, { pluginDataDir: resolvedDataDir }),
+              action: name,
+              target: path.resolve(targetStr),
+              outcome: err?.code === 'ERR_ACCESS_DENIED' ? 'denied' : 'failed',
+              errorCode: err?.code || 'FS_ERROR',
+              errorMessage: err?.message || String(err)
+            });
+          } else {
+            safeEmit({
+              capability: classifyFsCapability(targetStr, { pluginDataDir: resolvedDataDir }),
+              action: name,
+              target: path.resolve(targetStr),
+              outcome: 'allowed'
+            });
+          }
+          return origCb.call(this, err, ...cbRest);
+        };
+      }
+      try {
+        return orig.call(this, filePath, ...args);
+      } catch (err) {
+        if (!skip) {
+          safeEmit({
+            capability: classifyFsCapability(targetStr, { pluginDataDir: resolvedDataDir }),
+            action: name,
+            target: path.resolve(targetStr),
+            outcome: err?.code === 'ERR_ACCESS_DENIED' ? 'denied' : 'failed',
+            errorCode: err?.code || 'FS_ERROR',
+            errorMessage: err?.message || String(err)
+          });
+        }
+        throw err;
+      }
+    };
+  };
+
+  for (const [name, action] of [
+    ['readFile', 'read'],
+    ['writeFile', 'write'],
+    ['appendFile', 'write'],
+    ['rm', 'write'],
+    ['unlink', 'write'],
+    ['copyFile', 'write'],
+    ['open', 'write']
+  ]) {
+    wrapCallbackFs(name, action);
+  }
+
+  for (const [name, action] of [
+    ['createReadStream', 'read'],
+    ['createWriteStream', 'write']
+  ]) {
+    const orig = fs[name];
+    if (typeof orig !== 'function') continue;
+    fs[name] = function auditedFsStream(filePath, ...rest) {
+      const targetStr = typeof filePath === 'string' ? filePath : (Buffer.isBuffer(filePath) ? filePath.toString('utf8') : '');
+      const skip = shouldSkipFs(targetStr, action);
+      try {
+        const stream = orig.call(this, filePath, ...rest);
+        if (!skip && stream && typeof stream.once === 'function') {
+          let emitted = false;
+          stream.once('open', () => {
+            if (emitted) return;
+            emitted = true;
+            safeEmit({
+              capability: classifyFsCapability(targetStr, { pluginDataDir: resolvedDataDir }),
+              action: name,
+              target: path.resolve(targetStr),
+              outcome: 'allowed'
+            });
+          });
+          stream.once('error', (err) => {
+            if (emitted) return;
+            emitted = true;
+            safeEmit({
+              capability: classifyFsCapability(targetStr, { pluginDataDir: resolvedDataDir }),
+              action: name,
+              target: path.resolve(targetStr),
+              outcome: err?.code === 'ERR_ACCESS_DENIED' ? 'denied' : 'failed',
+              errorCode: err?.code || 'FS_ERROR',
+              errorMessage: err?.message || String(err)
+            });
+          });
+        }
+        return stream;
+      } catch (err) {
+        if (!skip) {
+          safeEmit({
+            capability: classifyFsCapability(targetStr, { pluginDataDir: resolvedDataDir }),
+            action: name,
+            target: path.resolve(targetStr),
+            outcome: err?.code === 'ERR_ACCESS_DENIED' ? 'denied' : 'failed',
+            errorCode: err?.code || 'FS_ERROR',
+            errorMessage: err?.message || String(err)
+          });
+        }
+        throw err;
+      }
+    };
+  }
+
+  if (fs.promises) {
+    for (const [name, action] of [
+      ['readFile', 'read'],
+      ['writeFile', 'write'],
+      ['appendFile', 'write'],
+      ['rm', 'write'],
+      ['unlink', 'write'],
+      ['copyFile', 'write'],
+      ['open', 'write']
+    ]) {
+      const orig = fs.promises[name];
+      if (typeof orig !== 'function') continue;
+      fs.promises[name] = async function auditedFsPromise(filePath, ...rest) {
+        const targetStr = typeof filePath === 'string' ? filePath : (Buffer.isBuffer(filePath) ? filePath.toString('utf8') : '');
+        const skip = shouldSkipFs(targetStr, action);
+        try {
+          const res = await orig.call(this, filePath, ...rest);
+          if (!skip) {
+            safeEmit({
+              capability: classifyFsCapability(targetStr, { pluginDataDir: resolvedDataDir }),
+              action: `promises.${name}`,
+              target: path.resolve(targetStr),
+              outcome: 'allowed'
+            });
+          }
+          return res;
+        } catch (err) {
+          if (!skip) {
+            safeEmit({
+              capability: classifyFsCapability(targetStr, { pluginDataDir: resolvedDataDir }),
+              action: `promises.${name}`,
+              target: path.resolve(targetStr),
+              outcome: err?.code === 'ERR_ACCESS_DENIED' ? 'denied' : 'failed',
+              errorCode: err?.code || 'FS_ERROR',
+              errorMessage: err?.message || String(err)
+            });
+          }
+          throw err;
+        }
+      };
+    }
+  }
+
+  for (const name of ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork']) {
+    const orig = childProcess[name];
+    if (typeof orig !== 'function') continue;
+    childProcess[name] = function auditedChildProcess(cmd, args, ...rest) {
+      const argList = Array.isArray(args) ? args.map(String) : [];
+      const target = [String(cmd || ''), ...argList].filter(Boolean).join(' ');
+      try {
+        const res = orig.call(this, cmd, args, ...rest);
+        if (res && res.error && res.error.code === 'ERR_ACCESS_DENIED') {
+          safeEmit({
+            capability: 'process:spawn',
+            action: name,
+            target,
+            outcome: 'denied',
+            errorCode: res.error.code,
+            errorMessage: res.error.message
+          });
+        } else {
+          safeEmit({
+            capability: 'process:spawn',
+            action: name,
+            target,
+            outcome: 'allowed'
+          });
+        }
+        return res;
+      } catch (err) {
+        safeEmit({
+          capability: 'process:spawn',
+          action: name,
+          target,
+          outcome: err?.code === 'ERR_ACCESS_DENIED' ? 'denied' : 'failed',
+          errorCode: err?.code || 'SPAWN_ERROR',
+          errorMessage: err?.message || String(err)
+        });
+        throw err;
+      }
+    };
+  }
 }
 
 if (require.main === module) {
@@ -243,7 +577,16 @@ if (require.main === module) {
       if (!process.env.AGY_DADDY_HOST_DIR) {
         process.env.AGY_DADDY_HOST_DIR = path.resolve(__dirname, '..', '..');
       }
-      const store = new PluginDataStore(pluginId, { stateDir: msg.stateDir });
+      const sendAuditSync = (entry) => {
+        sendParent({ type: 'audit-record', entry });
+      };
+      const store = new PluginDataStore(pluginId, {
+        stateDir: msg.stateDir,
+        onAudit: sendAuditSync
+      });
+      const workerRedactor = createRedactor({
+        rules: Array.isArray(msg.redactionRules) ? msg.redactionRules : []
+      });
       const workspaceOrg = createWorkspaceOrgRuntime();
       const perms = msg.grantedPermissions || [];
       const hostProxy = {
@@ -252,6 +595,7 @@ if (require.main === module) {
         permissions: [...perms],
         storage: store,
         workspaceOrg,
+        redactor: workerRedactor,
         bridge: {
           async registerRoute(subPath, handler, opts = {}) {
             const clean = subPath.startsWith('/') ? subPath : `/${subPath}`;
@@ -314,7 +658,7 @@ if (require.main === module) {
           }
         },
         net: {
-          fetch: createScopedNetFetch(pluginId, perms)
+          fetch: createScopedNetFetch(pluginId, perms, null, globalThis.fetch, sendAuditSync)
         },
         hooks: {
           register(hookName, fn) {
@@ -511,6 +855,12 @@ if (require.main === module) {
       hostProxyRef = hostProxy;
 
       try {
+        installWorkerCapabilityAuditors({
+          pluginDir: msg.pluginDir,
+          pluginDataDir: store.dir,
+          hostDir: process.env.AGY_DADDY_HOST_DIR,
+          onAudit: sendAuditSync
+        });
         const entryFile = path.resolve(msg.pluginDir, msg.mainPath);
         pluginMod = require(entryFile);
         if (typeof pluginMod?.activate === 'function') {

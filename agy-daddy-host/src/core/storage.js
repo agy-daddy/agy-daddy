@@ -375,6 +375,22 @@ class PluginDataStore {
     this.pluginId = pluginId;
     this.dir = options.dir ? path.resolve(options.dir) : getPluginDataDir(pluginId, options);
     this.metaPath = path.join(this.dir, '.meta.json');
+    this.onAudit = typeof options.onAudit === 'function' ? options.onAudit : null;
+  }
+
+  _audit(action, target, res) {
+    if (!this.onAudit) return;
+    try {
+      const r = this.onAudit({
+        capability: 'fs:plugin-data',
+        action,
+        target,
+        outcome: res && res.ok === false ? 'failed' : 'allowed',
+        errorCode: res && res.code ? res.code : null,
+        errorMessage: res && res.ok === false ? (res.error || 'WRITE_FAILED') : null
+      });
+      if (r && typeof r.catch === 'function') r.catch(() => {});
+    } catch {}
   }
 
   ensureDir() {
@@ -400,12 +416,16 @@ class PluginDataStore {
   writeJson(relName, data, options = {}) {
     this.ensureDir();
     const target = this.resolveFile(relName);
-    return withFileLockSync(target, () => safeWriteJsonSync(target, data, options));
+    const res = withFileLockSync(target, () => safeWriteJsonSync(target, data, options));
+    this._audit('writeJson', target, res);
+    return res;
   }
 
   async writeJsonAsync(relName, data, options = {}) {
     const target = this.resolveFile(relName);
-    return enqueueAsyncFileWrite(target, () => safeWriteJsonAsync(target, data, options));
+    const res = await enqueueAsyncFileWrite(target, () => safeWriteJsonAsync(target, data, options));
+    this._audit('writeJsonAsync', target, res);
+    return res;
   }
 
   getDataVersion() {

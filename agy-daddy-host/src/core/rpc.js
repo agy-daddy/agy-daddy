@@ -275,32 +275,91 @@ function createRpcTransport(options = {}) {
   };
 }
 
-function createScopedRpcClient(pluginId, permissions = [], transport) {
+function createScopedRpcClient(pluginId, permissions = [], transport, options = {}) {
   const perms = new Set(Array.isArray(permissions) ? permissions : []);
   const canRead = perms.has('rpc:read');
   const canWrite = perms.has('rpc:write');
+  const onAudit = typeof options?.onAudit === 'function' ? options.onAudit : null;
+
+  const emitAudit = (entry) => {
+    if (!onAudit) return;
+    try {
+      const res = onAudit(entry);
+      if (res && typeof res.catch === 'function') res.catch(() => {});
+    } catch {}
+  };
 
   return {
     getOrigin() {
       if (!canRead && !canWrite) {
+        emitAudit({
+          capability: 'rpc:read',
+          action: 'getOrigin',
+          target: 'rpc:origin',
+          outcome: 'denied',
+          errorCode: 'RPC_PERMISSION_DENIED'
+        });
         throw new Error(`RPC_PERMISSION_DENIED: ${pluginId} lacks rpc:read/rpc:write`);
       }
       return transport.getOrigin();
     },
     async call(method, body = {}, opts = {}) {
       const m = String(method || '').trim();
+      const start = Date.now();
       if (RPC_READ_ALLOWLIST.includes(m)) {
         if (!canRead && !canWrite) {
+          emitAudit({
+            capability: 'rpc:read',
+            action: 'rpcCall',
+            target: m,
+            outcome: 'denied',
+            errorCode: 'RPC_PERMISSION_DENIED'
+          });
           throw new Error(`RPC_PERMISSION_DENIED: ${pluginId} cannot call read method ${m}`);
         }
         return transport.call(m, body, opts);
       }
       if (RPC_WRITE_ALLOWLIST.includes(m)) {
         if (!canWrite) {
+          emitAudit({
+            capability: 'rpc:write',
+            action: 'rpcCall',
+            target: m,
+            outcome: 'denied',
+            errorCode: 'RPC_PERMISSION_DENIED'
+          });
           throw new Error(`RPC_PERMISSION_DENIED: ${pluginId} requires rpc:write to call ${m}`);
         }
-        return transport.call(m, body, opts);
+        try {
+          const out = await transport.call(m, body, opts);
+          emitAudit({
+            capability: 'rpc:write',
+            action: 'rpcCall',
+            target: m,
+            outcome: 'allowed',
+            durationMs: Date.now() - start
+          });
+          return out;
+        } catch (err) {
+          emitAudit({
+            capability: 'rpc:write',
+            action: 'rpcCall',
+            target: m,
+            outcome: 'failed',
+            durationMs: Date.now() - start,
+            errorCode: err?.code || 'RPC_CALL_FAILED',
+            errorMessage: err?.message || String(err)
+          });
+          throw err;
+        }
       }
+      emitAudit({
+        capability: 'rpc:write',
+        action: 'rpcCall',
+        target: m,
+        outcome: 'denied',
+        errorCode: 'RPC_METHOD_BLOCKED'
+      });
       throw new Error(`RPC_METHOD_BLOCKED: ${m} is not in the LanguageServer allowlist`);
     }
   };

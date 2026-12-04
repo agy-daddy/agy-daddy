@@ -1,5 +1,7 @@
 'use strict';
 
+const { redactObject } = require('./redactor');
+
 function escapeHtml(value) {
   return String(value ?? '')
     .replaceAll('&', '&amp;')
@@ -22,7 +24,7 @@ function renderDiagnosticsPageHtml(options = {}) {
   const bridgePort = options.port || options.bridgePort || null;
   const actionToken = typeof options.token === 'string' ? options.token : '';
   const canRelaunch = options.canRelaunch !== false;
-  const initialHealth = options.initialHealth || null;
+  const initialHealth = options.initialHealth ? redactObject(options.initialHealth) : null;
 
   const bootstrapConfig = serializeJsonForScript({
     healthEndpoint: '/diagnostics/health',

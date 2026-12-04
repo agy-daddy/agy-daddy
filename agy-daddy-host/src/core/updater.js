@@ -44,6 +44,7 @@ const {
   getCachedUpdateStatus,
   checkUpdates
 } = require('./update-checker');
+const { redact } = require('./redactor');
 const { MarketplaceSourceService } = require('./marketplace-sources');
 
 const UPDATE_LOCK_FILENAME = 'update.lock';
@@ -149,12 +150,8 @@ function getUpdateHistoryPath(options = {}) {
 function sanitizeLogString(raw) {
   if (raw === null || raw === undefined) return raw;
   let s = String(raw);
-  s = s.replace(/\b(https?:\/\/)[^\s/@]+@/gi, '$1***@');
-  s = s.replace(/([?&](?:token|t|access_token|auth|key)=)[^&\s]+/gi, '$1<REDACTED>');
-  s = s.replace(/\bBearer\s+[A-Za-z0-9._\-+/=]+/gi, 'Bearer <REDACTED>');
   s = s.replace(/\b(?:ghp|gho|ghu|ghs|ghr|github_pat|npm)_[A-Za-z0-9_]+\b/g, '<REDACTED_TOKEN>');
-  s = s.replace(/\b((?:authorization|token|password|secret)\s*(?:=|:)\s*)[^\s,;]+/gi, '$1<REDACTED>');
-  return s;
+  return redact(s);
 }
 
 function sanitizeUpdateLogEntry(entry = {}) {

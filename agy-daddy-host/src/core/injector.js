@@ -8,6 +8,7 @@ const { resolveActiveCdpTarget, CdpClient } = require('./cdp');
 const { loadAnchorsRegistry, loadHealthAnchorsRegistry, buildResolvedAnchorsMap } = require('./anchors');
 
 const DEFAULT_HOST_BUNDLE_PATH = path.resolve(__dirname, '..', '..', 'dist', 'host-renderer.js');
+const REDACTOR_SOURCE_CODE = fs.readFileSync(path.resolve(__dirname, 'redactor.js'), 'utf8').trim();
 const HOST_PKG_VERSION = require('../../package.json').version;
 const hostBundleSourceCache = new Map(); // absPath -> { mtimeMs, size, source }
 const pluginRendererBundleCache = new Map(); // `${entryAbs}\0${rootAbs}` -> { deps: [{ fileAbs, mtimeMs, size }], source }
@@ -2193,7 +2194,14 @@ var ctx = {
       }
       return { ok: Boolean(resp.ok), status: resp.status };
     }
-  }
+  },
+  redactor: (function() {
+    var m = { exports: {} };
+    (function(module, exports) {
+${REDACTOR_SOURCE_CODE}
+    })(m, m.exports);
+    return m.exports && typeof m.exports.createRedactor === 'function' ? m.exports.createRedactor() : m.exports;
+  })()
 };
 
 var module = { exports: {} };

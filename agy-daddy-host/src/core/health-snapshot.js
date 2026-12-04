@@ -7,6 +7,7 @@ const { checkAnchorHealth, checkPluginAnchors, loadHealthAnchorsRegistry, resolv
 const { detectInsideAntigravitySession, inheritedSessionVars } = require('./lifecycle');
 const { makeHostRelaunchRecord, readHostHealthState, readHostRelaunch, writeHostHealthState } = require('./storage');
 const { parseSemver, compareSemver } = require('../contracts/semver');
+const { redact } = require('./redactor');
 
 const FAULT_CHANGED = 'host-health:fault-changed';
 const UPGRADE_TAKEOVER_FAILED = 'host-health:upgrade-takeover-failed';
@@ -87,8 +88,8 @@ function collectHealthObservations({ registry, version, sessions, plugins, now }
     return {
       ...plugin,
       rendererMounted: plugin.enabled && rendererStates.some(({ mounted }) => mounted),
-      lastError: latestError.error,
-      lastErrorStack: latestError.stack,
+      lastError: latestError.error ? redact(latestError.error) : null,
+      lastErrorStack: latestError.stack ? redact(latestError.stack) : null,
       affectedByMissingAnchors: missing
     };
   });
@@ -318,7 +319,15 @@ class HostHealth {
 
     const env = this.options.env || process.env;
     const persistedRelaunch = this.readCachedHostRelaunch();
-    const lastRelaunch = persistedRelaunch?.at > (this.lastRelaunch.at || '') ? persistedRelaunch : this.lastRelaunch;
+    const lastRelaunchRaw = persistedRelaunch?.at > (this.lastRelaunch.at || '') ? persistedRelaunch : this.lastRelaunch;
+    const lastRelaunch = {
+      ...lastRelaunchRaw,
+      reason: lastRelaunchRaw?.reason ? redact(lastRelaunchRaw.reason) : null
+    };
+    const sanitizedFault = {
+      ...this.fault,
+      reason: this.fault?.reason ? redact(this.fault.reason) : null
+    };
     return {
       ok: true,
       daemon: {
@@ -335,19 +344,22 @@ class HostHealth {
         version: host.version || null,
         lastInjectedVersion: this.history.lastInjectedVersion,
         hasDebugSwitch: Boolean(host.hasDebugSwitch),
-        lastRelaunch: { ...lastRelaunch },
-        upgradeEvents: this.history.upgradeEvents.map((event) => ({ ...event }))
+        lastRelaunch,
+        upgradeEvents: this.history.upgradeEvents.map((event) => ({
+          ...event,
+          reason: event?.reason ? redact(event.reason) : null
+        }))
       },
       cdp,
       injection: {
         injectedCount: sessions.length,
-        lastInjectError,
+        lastInjectError: lastInjectError ? redact(lastInjectError) : null,
         probeSource: observations.probeSource,
         antigravityVersion: version,
         anchors: observations.anchors
       },
       plugins: observations.plugins,
-      fault: { ...this.fault }
+      fault: sanitizedFault
     };
   }
 

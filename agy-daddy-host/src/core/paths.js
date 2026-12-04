@@ -78,6 +78,18 @@ function getNotificationsSecretsPath(options = {}) {
   return path.join(getStateDir(options), 'notifications-secrets.json');
 }
 
+function getRedactionRulesPath(options = {}) {
+  return path.join(getStateDir(options), 'redaction-rules.json');
+}
+
+function getAuditLogPath(options = {}) {
+  return path.join(getStateDir(options), 'logs', 'capability-audit.jsonl');
+}
+
+function getHostLogPath(options = {}) {
+  return path.join(getStateDir(options), 'logs', 'host.log');
+}
+
 function redactUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return '';
   try {
@@ -123,6 +135,9 @@ module.exports = {
   getMarketplaceCatalogCachePath,
   getNotificationsConfigPath,
   getNotificationsSecretsPath,
+  getRedactionRulesPath,
+  getAuditLogPath,
+  getHostLogPath,
   redactUrl,
   isLoopbackOrLocalUrl
 };

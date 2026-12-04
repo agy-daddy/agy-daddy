@@ -43,10 +43,14 @@ const { auditUpstreamsAndBaselines } = require('./core/upstreams');
 const { checkUpdates } = require('./core/update-checker');
 const { applyUpdates, rollbackUpdate, setPluginPinned } = require('./core/updater');
 const { MarketplaceSourceService } = require('./core/marketplace-sources');
+const { readAuditLogs, getAuditLogStats } = require('./core/audit-log');
+const { readHostLogs } = require('./core/host-logger');
+const { createRedactor } = require('./core/redactor');
+const { loadUserRedactionRules, addUserRedactionRule, removeUserRedactionRule } = require('./core/redactor-config');
 
 const BOOLEAN_FLAGS = new Set([
   'json', 'dry-run', 'force', 'yes', 'y', 'help', 'copy', 'once', 'skip-inject', 'skip-cdp', 'reset-token', 'no-open', 'no-auto-relaunch', 'replace', 'rollback-rules', 'no-native', 'tray', 'launch-app', 'dock-icon', 'no-takeover', 'official', 'check', 'rollback', 'allow-major', 'all', 'off',
-  'test', 'disabled', 'clear-token', 'token-stdin', 'up', 'down', 'refresh'
+  'test', 'disabled', 'clear-token', 'token-stdin', 'up', 'down', 'refresh', 'pii', 'stdin', 'stats'
 ]);
 
 function openBrowserUrl(url) {
@@ -350,6 +354,117 @@ async function main(argv = process.argv.slice(2)) {
       console.error(`❌ 重启失败 (${res.reason || 'UNKNOWN'}): ${res.message || res.error || ''}`);
     }
     if (!res.ok) process.exitCode = 1;
+    return;
+  }
+
+  if (cmd === 'audit') {
+    const sub = (positional[1] || 'list').toLowerCase();
+    if (sub === 'stats' || flags.stats) {
+      const stats = getAuditLogStats();
+      if (flags.json) {
+        console.log(JSON.stringify(stats, null, 2));
+      } else {
+        console.log(`审计日志: ${stats.logPath}`);
+        console.log(`- 文件数: ${stats.fileCount} (上限 ${stats.maxFiles + 1} 个 × ${stats.maxFileBytes} bytes), 总大小: ${stats.totalBytes} bytes, 总记录: ${stats.totalEntries}`);
+        console.log(`- 按结果: ${JSON.stringify(stats.countsByOutcome)}`);
+        console.log(`- 按分类: ${JSON.stringify(stats.countsByCategory)}`);
+        console.log(`- 按插件: ${JSON.stringify(stats.countsByPlugin)}`);
+      }
+      return;
+    }
+    const queryRes = readAuditLogs({
+      pluginId: typeof flags.plugin === 'string' ? flags.plugin : undefined,
+      capability: typeof flags.capability === 'string' ? flags.capability : undefined,
+      category: typeof flags.category === 'string' ? flags.category : undefined,
+      outcome: typeof flags.outcome === 'string' ? flags.outcome : undefined,
+      action: typeof flags.action === 'string' ? flags.action : undefined,
+      since: typeof flags.since === 'string' ? flags.since : undefined,
+      until: typeof flags.until === 'string' ? flags.until : undefined,
+      limit: flags.limit !== undefined ? Number(flags.limit) : 50,
+      offset: flags.offset !== undefined ? Number(flags.offset) : 0
+    });
+    if (flags.json) {
+      console.log(JSON.stringify(queryRes, null, 2));
+    } else if (queryRes.items.length === 0) {
+      console.log(`暂无匹配的审计记录 (${queryRes.logPath})`);
+    } else {
+      console.log(`审计记录 (${queryRes.items.length}/${queryRes.total}) — ${queryRes.logPath}`);
+      for (const item of queryRes.items) {
+        const statusPart = item.statusCode ? ` [${item.statusCode}]` : '';
+        const errPart = item.errorCode ? ` (${item.errorCode})` : '';
+        console.log(`  ${item.timestamp} | ${item.pluginId} (${item.trustLevel}) | ${item.capability} | ${item.action} | ${item.outcome}${statusPart}${errPart} | ${item.target}`);
+      }
+    }
+    return;
+  }
+
+  if (cmd === 'logs') {
+    const res = readHostLogs({
+      limit: flags.limit !== undefined ? Number(flags.limit) : 50,
+      level: typeof flags.level === 'string' ? flags.level : undefined,
+      source: typeof flags.source === 'string' ? flags.source : undefined
+    });
+    if (flags.json) {
+      console.log(JSON.stringify(res, null, 2));
+    } else if (res.lines.length === 0) {
+      console.log(`暂无宿主日志 (${res.logPath})`);
+    } else {
+      for (const line of res.lines) {
+        console.log(line);
+      }
+    }
+    return;
+  }
+
+  if (cmd === 'redact') {
+    const sub = (positional[1] || '').toLowerCase();
+    if (sub === 'rules') {
+      const action = (positional[2] || 'list').toLowerCase();
+      if (action === 'add') {
+        if (typeof flags.id !== 'string' || typeof flags.pattern !== 'string') {
+          throw new Error('Usage: agy-daddy redact rules add --id <id> --pattern <regex> [--flags g] [--category secret|pii|custom] [--confidence high|medium|low] [--redact-group <n>]');
+        }
+        const res = addUserRedactionRule({
+          id: flags.id,
+          pattern: flags.pattern,
+          flags: typeof flags.flags === 'string' ? flags.flags : 'g',
+          category: typeof flags.category === 'string' ? flags.category : 'secret',
+          confidence: typeof flags.confidence === 'string' ? flags.confidence : 'medium',
+          redactGroup: flags['redact-group'] !== undefined ? Number(flags['redact-group']) : 0,
+          description: typeof flags.description === 'string' ? flags.description : ''
+        });
+        console.log(JSON.stringify(res, null, 2));
+        return;
+      }
+      if (action === 'remove') {
+        const targetId = positional[3] || flags.id;
+        if (!targetId) throw new Error('Usage: agy-daddy redact rules remove <ruleId>');
+        const res = removeUserRedactionRule(targetId);
+        console.log(JSON.stringify(res, null, 2));
+        return;
+      }
+      const userRules = loadUserRedactionRules();
+      const redactor = createRedactor({ rules: userRules });
+      const rules = redactor.listRules({ includePii: Boolean(flags.pii) });
+      console.log(JSON.stringify({ ok: true, count: rules.length, rules }, null, 2));
+      return;
+    }
+
+    const inputText = flags.stdin
+      ? fs.readFileSync(0, 'utf8')
+      : positional.slice(1).join(' ');
+    const redactor = createRedactor({ rules: loadUserRedactionRules() });
+    const opts = {
+      includePii: Boolean(flags.pii),
+      mode: typeof flags.mode === 'string' ? flags.mode : 'placeholder'
+    };
+    const matches = redactor.detect(inputText, opts);
+    const redacted = redactor.redact(inputText, opts);
+    if (flags.json) {
+      console.log(JSON.stringify({ ok: true, hitCount: matches.length, matches, redacted }, null, 2));
+    } else {
+      console.log(redacted);
+    }
     return;
   }
 
@@ -1356,6 +1471,9 @@ async function main(argv = process.argv.slice(2)) {
 
 用法:
   agy-daddy doctor [--json] [--bundle <file>]         运行环境诊断 / 导出脱敏诊断包
+  agy-daddy audit [list|stats] [--plugin <id>] [--capability <cap>] [--outcome <o>] [--limit <n>] [--json]  查看插件敏感能力审计日志
+  agy-daddy logs [--limit <n>] [--level <lvl>] [--source <src>] [--json]  查看已脱敏的宿主日志
+  agy-daddy redact [rules|"<text>"] [--pii] [--mode placeholder|typed|partial|mask|hash] [--stdin] [--json]  本地敏感信息检测与脱敏
   agy-daddy status [--json]                           查看守护进程、CDP 与插件状态
   agy-daddy launcher [--launch-app] [--once] [--skip-inject] [--replace] [--json]  启动 Agy-Daddy Launcher 系统托盘与守护进程
   agy-daddy live [--once] [--skip-inject] [--no-auto-relaunch] [--replace] [--json]    启动守护进程并执行 CDP 热注入

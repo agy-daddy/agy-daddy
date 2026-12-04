@@ -15,6 +15,8 @@ const { detectHostInstallMode, readUpdateState, getCachedUpdateStatus } = requir
 const { readUpdateHistory } = require('./updater');
 const { MarketplaceSourceService } = require('./marketplace-sources');
 const { MIN_SECRET_REDACT_LENGTH } = require('./notification-manager');
+const { createRedactor, SENSITIVE_OBJECT_KEY_RE } = require('./redactor');
+const { loadUserRedactionRules } = require('./redactor-config');
 
 function collectNotificationSecretTokens(stateDir) {
   const { data } = safeReadJsonSync(getNotificationsSecretsPath({ stateDir }), null, { quarantineCorrupt: false });
@@ -60,7 +62,15 @@ function collectNotificationSecretTokens(stateDir) {
   return Array.from(tokens);
 }
 
-function sanitizeString(raw, homeDir, extraSecrets = []) {
+function createDoctorRedactor(options = {}) {
+  try {
+    return createRedactor({ rules: loadUserRedactionRules(options) });
+  } catch {
+    return createRedactor();
+  }
+}
+
+function sanitizeString(raw, homeDir, extraSecrets = [], redactorInstance = null) {
   let s = String(raw);
   const home = homeDir || os.homedir();
   const user = path.basename(home);
@@ -70,30 +80,26 @@ function sanitizeString(raw, homeDir, extraSecrets = []) {
   if (user && user.length >= 2) {
     s = s.replace(new RegExp(`(/Users/|/home/|\\\\Users\\\\)${user.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'g'), '$1<USER>');
   }
-  for (const sec of extraSecrets) {
-    if (sec && typeof sec === 'string' && sec.length >= MIN_SECRET_REDACT_LENGTH) {
-      s = s.split(sec).join('<REDACTED>');
-    }
-  }
+  const activeRedactor = redactorInstance || createRedactor();
+  s = activeRedactor.redact(s, {
+    extraSecrets,
+    minExtraSecretLength: MIN_SECRET_REDACT_LENGTH
+  });
   s = s.replace(/\b[0-9a-f]{48,64}\b/gi, '<REDACTED_HEX>');
-  s = s.replace(/\b(https?:\/\/)[^\s/@]+@/gi, '$1');
-  s = s.replace(/([?&](?:token|t|access_token|auth|key|secret|password)=)[^&\s]+/gi, '$1<REDACTED>');
-  s = s.replace(/\b((?:[\w-]*token|api[_-]?key|device[_-]?key|secret|password|authorization|x-gotify-key|x-agy-signature)\s*(?:=|:)\s*)(?:Bearer\s+)?[^\s,&;]+/gi, '$1<REDACTED>');
   return s;
 }
-
-const SENSITIVE_KEY_RE = /^(?:token|hostToken|csrfToken|secret|password|tunnelToken|authorization|cookie|deviceKey|device_key|appToken|botToken|apiKey|api_key)$/i;
 
 function sanitizeDiagnosticData(input, options = {}) {
   const homeDir = options.homeDir || os.homedir();
   const extraSecrets = Array.isArray(options.extraSecrets) ? options.extraSecrets : [];
+  const activeRedactor = options.redactor || createDoctorRedactor(options);
 
   function walk(val, key = '') {
-    if (key && SENSITIVE_KEY_RE.test(key)) {
+    if (key && SENSITIVE_OBJECT_KEY_RE.test(key)) {
       return val ? '<REDACTED>' : val;
     }
     if (typeof val === 'string') {
-      return sanitizeString(val, homeDir, extraSecrets);
+      return sanitizeString(val, homeDir, extraSecrets, activeRedactor);
     }
     if (Array.isArray(val)) {
       return val.map((item) => walk(item, ''));

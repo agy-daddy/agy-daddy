@@ -577,6 +577,116 @@ export interface NotificationChannelSummary {
   configSchema: NotificationChannelConfigSchema;
 }
 
+export type RedactionCategory = 'secret' | 'pii' | 'custom';
+export type RedactionConfidence = 'high' | 'medium' | 'low';
+export type RedactionMode = 'placeholder' | 'typed' | 'partial' | 'mask' | 'hash';
+
+export interface RedactionRule {
+  id: string;
+  type?: string;
+  category?: RedactionCategory;
+  confidence?: RedactionConfidence;
+  score?: number;
+  description?: string;
+  pattern: RegExp | string;
+  flags?: string;
+  redactGroup?: number;
+  placeholder?: string;
+  overrideBuiltins?: boolean;
+  requiresSubstring?: string;
+  validator?: (matchedText: string, match: RegExpExecArray, fullText: string) => boolean;
+}
+
+export interface RedactionRuleSummary {
+  id: string;
+  type: string;
+  category: RedactionCategory;
+  confidence: RedactionConfidence;
+  score: number;
+  description: string;
+  source: string;
+}
+
+export interface RedactionMatch {
+  ruleId: string;
+  type: string;
+  category: RedactionCategory;
+  start: number;
+  end: number;
+  length: number;
+  confidence: RedactionConfidence;
+  score: number;
+  matchPreview: string;
+}
+
+export interface RedactOptions {
+  includePii?: boolean;
+  pii?: boolean;
+  categories?: RedactionCategory[];
+  rules?: RedactionRule[];
+  replaceBuiltins?: boolean;
+  disabledRules?: string[];
+  extraSecrets?: string[];
+  minExtraSecretLength?: number;
+  mode?: RedactionMode;
+  placeholder?: string;
+  replacement?: string | ((rule: RedactionRuleSummary, rawMatch: string) => string);
+  sensitiveKeyPattern?: RegExp;
+}
+
+export interface RedactorApi {
+  detect(text: string, options?: RedactOptions): RedactionMatch[];
+  redact(text: string, options?: RedactOptions): string;
+  redactObject<T = unknown>(value: T, options?: RedactOptions): T;
+  registerRule(rule: RedactionRule): () => void;
+  unregisterRule(ruleId: string): boolean;
+  listRules(options?: RedactOptions): RedactionRuleSummary[];
+  create(options?: RedactOptions): RedactorApi;
+}
+
+export interface CapabilityAuditEntry {
+  id: string;
+  timestamp: string;
+  pluginId: string;
+  trustLevel: TrustLevel | 'host' | string;
+  capability: string;
+  category: 'net' | 'fs' | 'process' | 'rpc' | 'host' | 'notifications' | 'ui' | 'other';
+  action: string;
+  target: string;
+  outcome: 'allowed' | 'denied' | 'failed';
+  statusCode: number | null;
+  durationMs: number | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  detail?: Record<string, unknown>;
+  redacted: boolean;
+}
+
+export interface CapabilityAuditQuery {
+  pluginId?: string;
+  capability?: string;
+  category?: string;
+  outcome?: 'allowed' | 'denied' | 'failed';
+  action?: string;
+  since?: string;
+  until?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface CapabilityAuditStats {
+  ok: boolean;
+  logPath: string;
+  maxFileBytes: number;
+  maxFiles: number;
+  fileCount: number;
+  totalBytes: number;
+  totalEntries: number;
+  countsByOutcome: Record<string, number>;
+  countsByCategory: Record<string, number>;
+  countsByPlugin: Record<string, number>;
+}
+
 export interface AgyHostApi {
   pluginId: string;
   manifest: AgyPluginManifest;
@@ -643,6 +753,7 @@ export interface AgyHostApi {
     unregisterChannel(localId: string): boolean | Promise<boolean>;
     listChannels(): NotificationChannelSummary[] | Promise<NotificationChannelSummary[]>;
   };
+  redactor: RedactorApi;
 }
 
 export interface AgyRendererContext {
@@ -783,7 +894,17 @@ export interface AgyRendererContext {
   bridge: {
     post<T = unknown>(subPath: string, payload?: unknown): Promise<T>;
   };
+  redactor: RedactorApi;
 }
+
+export const BUILTIN_REDACTION_RULES: readonly RedactionRuleSummary[];
+export const BUILTIN_RULE_SAMPLES: Record<string, { hits: string[]; nonHits: string[] }>;
+export function validateRedactionRule(rule: RedactionRule): RedactionRule;
+export function createRedactor(options?: RedactOptions): RedactorApi;
+export function detect(text: string, options?: RedactOptions): RedactionMatch[];
+export function redact(text: string, options?: RedactOptions): string;
+export function redactObject<T = unknown>(value: T, options?: RedactOptions): T;
+export function listRedactionRules(options?: RedactOptions): RedactionRuleSummary[];
 
 export function createPluginScaffold(targetDir: string, options?: {
   id?: string;

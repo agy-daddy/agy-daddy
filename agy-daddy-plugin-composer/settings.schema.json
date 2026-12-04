@@ -200,6 +200,35 @@
       "group": { "zh-CN": "安全与自动化", "en": "Safety & Automation" },
       "label": { "zh-CN": "自动批准安全步骤 (Auto-Accept)", "en": "Auto-Accept safe steps" },
       "description": { "zh-CN": "默认关闭；启用后自动确认常规操作，但命中高危命令时仍会拦截提醒", "en": "Default OFF; confirms routine actions while blocking high-risk commands" }
+    },
+    {
+      "key": "secretGuardEnabled",
+      "type": "boolean",
+      "default": true,
+      "group": { "zh-CN": "安全与自动化", "en": "Safety & Automation" },
+      "label": { "zh-CN": "发送前密钥 / Token 检测", "en": "Pre-send secret / token guard" },
+      "description": { "zh-CN": "点击发送或按回车前在本地检测输入框中的 API Key、Token、私钥等敏感信息（使用宿主脱敏底座规则，不向外部发送文本）", "en": "Scan composer text locally before sending for API keys, tokens, and private keys using host redactor rules" }
+    },
+    {
+      "key": "secretGuardAction",
+      "type": "enum",
+      "default": "prompt",
+      "group": { "zh-CN": "安全与自动化", "en": "Safety & Automation" },
+      "options": [
+        { "value": "prompt", "label": { "zh-CN": "拦下并提示确认", "en": "Block and prompt" } },
+        { "value": "auto-redact", "label": { "zh-CN": "直接脱敏后发送", "en": "Auto-redact and send" } }
+      ],
+      "label": { "zh-CN": "命中敏感信息后的行为", "en": "Action when secrets are detected" },
+      "description": { "zh-CN": "「拦下并提示确认」会弹窗展示掩码命中项供选择一键脱敏/仍然发送/取消；「直接脱敏后发送」会自动替换为部分掩码后发出", "en": "Prompt shows masked matches with Redact & Send / Send Anyway / Cancel; Auto-redact replaces matches with partial masks before sending" }
+    },
+    {
+      "key": "secretGuardWhitelist",
+      "type": "list",
+      "maxItems": 50,
+      "default": [],
+      "group": { "zh-CN": "安全与自动化", "en": "Safety & Automation" },
+      "label": { "zh-CN": "密钥检测白名单", "en": "Secret guard whitelist" },
+      "description": { "zh-CN": "填写要放行的规则 ID（如 generic_secret_assignment）或测试用占位串（长度 >= 4）；命中的条目将跳过拦截", "en": "Rule IDs (e.g. generic_secret_assignment) or test literal substrings (length >= 4) to skip during pre-send scanning" }
     }
   ]
 }

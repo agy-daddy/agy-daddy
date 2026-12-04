@@ -3,6 +3,16 @@
 const { COMPOSER_STYLES } = require('./styles');
 const { shouldBlockAutoAccept } = require('./high-risk-guard');
 const {
+  DEFAULT_SECRET_GUARD_SETTINGS,
+  normalizeWhitelist,
+  normalizeSecretGuardAction,
+  scanDraftForSecrets
+} = require('./secret-guard');
+let LOCALE_ZH = null;
+let LOCALE_EN = null;
+try { LOCALE_ZH = require('../locales/zh-CN.json'); } catch {}
+try { LOCALE_EN = require('../locales/en.json'); } catch {}
+const {
   BUILTIN_QUICK_POOL,
   DEFAULT_QUICK_ITEMS,
   DEFAULT_OPTIMIZER_SHORTCUT,
@@ -63,7 +73,10 @@ const SCHEMA_SETTING_KEYS = Object.freeze([
   'showPromptOptimizer',
   'optimizerShortcut',
   'optimizerPrompt',
-  'autoAccept'
+  'autoAccept',
+  'secretGuardEnabled',
+  'secretGuardAction',
+  'secretGuardWhitelist'
 ]);
 
 const DEFAULT_SETTINGS = Object.freeze({
@@ -76,7 +89,8 @@ const DEFAULT_SETTINGS = Object.freeze({
   showPromptOptimizer: true,
   optimizerShortcut: DEFAULT_OPTIMIZER_SHORTCUT,
   optimizerPrompt: DEFAULT_OPTIMIZER_PROMPT,
-  autoAccept: false
+  autoAccept: false,
+  ...DEFAULT_SECRET_GUARD_SETTINGS
 });
 
 const MAX_SENT_MESSAGE_HISTORY = 20;
@@ -94,6 +108,9 @@ async function mount(ctx, options = {}) {
   // 安全不变式：默认关闭自动批准
   settings.dispatchMode = settings.dispatchMode === 'steer' ? 'steer' : 'queue';
   settings.autoAccept = settings.autoAccept === true;
+  settings.secretGuardEnabled = settings.secretGuardEnabled !== false;
+  settings.secretGuardAction = normalizeSecretGuardAction(settings.secretGuardAction);
+  settings.secretGuardWhitelist = normalizeWhitelist(settings.secretGuardWhitelist);
   settings.arrowUpRecallLastSent = settings.arrowUpRecallLastSent !== false;
   settings.contextAwareQuickItems = settings.contextAwareQuickItems !== false;
   settings.showPromptOptimizer = settings.showPromptOptimizer !== false;
@@ -147,6 +164,25 @@ async function mount(ctx, options = {}) {
   let promptOptLoading = false;
   let isProgrammaticFill = false;
   let lastRenderSig = '';
+  let secretGuardModalEl = null;
+  let bypassSecretGuardOnce = false;
+  let secretGuardRedacting = false;
+
+  function tSecret(key, vars = {}) {
+    let raw = '';
+    try {
+      const fromHost = ctx.i18n?.t?.(key, vars);
+      if (typeof fromHost === 'string' && fromHost && fromHost !== key) {
+        raw = fromHost;
+      }
+    } catch {}
+    if (!raw) {
+      const lang = String(ctx.i18n?.locale || doc?.documentElement?.lang || 'zh-CN').toLowerCase();
+      const dict = lang.startsWith('en') ? (LOCALE_EN || LOCALE_ZH) : (LOCALE_ZH || LOCALE_EN);
+      raw = (dict && typeof dict[key] === 'string') ? dict[key] : key;
+    }
+    return raw.replace(/\{(\w+)\}/g, (_, k) => (vars[k] !== undefined ? String(vars[k]) : ''));
+  }
   let lastRenderedSignalKey = '';
   let lastObservedBusy = Boolean(ctx.hostDom?.isAssistantBusy?.());
   let mountedRootEl = null;
@@ -2594,8 +2630,206 @@ async function mount(ctx, options = {}) {
     return results;
   }
 
+  function dismissSecretGuardDialog() {
+    if (secretGuardModalEl) {
+      try { secretGuardModalEl.remove?.(); } catch {}
+      secretGuardModalEl = null;
+    }
+  }
+
+  async function applyRedactedDraftAndMaybeSend(editor, maskedText, matchCount, autoSend) {
+    if (!editor || isDisposed || secretGuardRedacting) return false;
+    secretGuardRedacting = true;
+    try {
+      const applied = await replaceComposerTextAsync(editor, maskedText, { preferPaste: true });
+      if (!applied || isDisposed) {
+        showQuickToast(tSecret('secret.redactFailed'), { ms: 3200 });
+        return false;
+      }
+      if (autoSend) {
+        const afterText = getComposerText(editor);
+        const recheck = scanDraftForSecrets(afterText, ctx.redactor, {
+          whitelist: settings.secretGuardWhitelist
+        });
+        if (recheck.hasSecrets) {
+          showQuickToast(tSecret('secret.redactFailed'), { ms: 3200 });
+          return false;
+        }
+        bypassSecretGuardOnce = true;
+        let sent = false;
+        try {
+          sent = submitComposerIfPending(editor);
+        } finally {
+          bypassSecretGuardOnce = false;
+        }
+        showQuickToast(tSecret('secret.autoRedactedToast', { count: matchCount }), { ms: 2600 });
+        return sent;
+      }
+      try { editor.focus?.(); } catch {}
+      showQuickToast(tSecret('secret.redactedOnlyToast', { count: matchCount }), { ms: 3000 });
+      return true;
+    } finally {
+      secretGuardRedacting = false;
+    }
+  }
+
+  function showSecretGuardDialog(editor, scanResult) {
+    dismissSecretGuardDialog();
+    if (!doc || typeof doc.createElement !== 'function') return null;
+    const hostParent = doc.body || doc.documentElement;
+    if (!hostParent || typeof hostParent.appendChild !== 'function') return null;
+
+    const backdrop = doc.createElement('div');
+    backdrop.id = 'agy-secret-guard-backdrop';
+    backdrop.setAttribute('data-agy-secret-guard', '1');
+    backdrop.setAttribute('role', 'dialog');
+    backdrop.setAttribute('aria-modal', 'true');
+    backdrop.setAttribute('aria-label', tSecret('secret.title'));
+
+    const dialog = doc.createElement('div');
+    dialog.className = 'agy-secret-guard-dialog';
+
+    const header = doc.createElement('div');
+    header.className = 'agy-secret-guard-header';
+    header.textContent = `⚠ ${tSecret('secret.title')} (${scanResult.matches.length})`;
+    dialog.appendChild(header);
+
+    const subtitle = doc.createElement('p');
+    subtitle.className = 'agy-secret-guard-subtitle';
+    subtitle.textContent = tSecret('secret.subtitle');
+    dialog.appendChild(subtitle);
+
+    const list = doc.createElement('ul');
+    list.className = 'agy-secret-guard-list';
+    for (const m of scanResult.matches) {
+      const li = doc.createElement('li');
+      li.className = 'agy-secret-guard-item';
+      li.setAttribute('data-secret-rule', m.ruleId);
+
+      const meta = doc.createElement('div');
+      meta.className = 'agy-secret-guard-item-meta';
+
+      const ruleSpan = doc.createElement('span');
+      ruleSpan.className = 'agy-secret-guard-rule';
+      ruleSpan.textContent = m.ruleId;
+
+      const posSpan = doc.createElement('span');
+      posSpan.className = 'agy-secret-guard-pos';
+      posSpan.textContent = `第 ${m.line} 行第 ${m.col} 列 (${m.start}..${m.end})`;
+
+      meta.appendChild(ruleSpan);
+      meta.appendChild(posSpan);
+
+      const preview = doc.createElement('code');
+      preview.className = 'agy-secret-guard-preview';
+      preview.textContent = m.matchPreview;
+
+      li.appendChild(meta);
+      li.appendChild(preview);
+      list.appendChild(li);
+    }
+    dialog.appendChild(list);
+
+    const actions = doc.createElement('div');
+    actions.className = 'agy-secret-guard-actions';
+
+    const cancelBtn = doc.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'agy-secret-guard-btn';
+    cancelBtn.setAttribute('data-secret-action', 'cancel');
+    cancelBtn.textContent = tSecret('secret.cancel');
+    cancelBtn.addEventListener('click', () => {
+      dismissSecretGuardDialog();
+      try { editor?.focus?.(); } catch {}
+    });
+
+    const sendAnywayBtn = doc.createElement('button');
+    sendAnywayBtn.type = 'button';
+    sendAnywayBtn.className = 'agy-secret-guard-btn';
+    sendAnywayBtn.setAttribute('data-variant', 'danger');
+    sendAnywayBtn.setAttribute('data-secret-action', 'send-anyway');
+    sendAnywayBtn.textContent = tSecret('secret.sendAnyway');
+    sendAnywayBtn.addEventListener('click', () => {
+      dismissSecretGuardDialog();
+      bypassSecretGuardOnce = true;
+      try {
+        submitComposerIfPending(editor);
+      } finally {
+        bypassSecretGuardOnce = false;
+      }
+    });
+
+    const redactOnlyBtn = doc.createElement('button');
+    redactOnlyBtn.type = 'button';
+    redactOnlyBtn.className = 'agy-secret-guard-btn';
+    redactOnlyBtn.setAttribute('data-secret-action', 'redact-only');
+    redactOnlyBtn.textContent = tSecret('secret.redactOnly');
+    redactOnlyBtn.addEventListener('click', () => {
+      dismissSecretGuardDialog();
+      void applyRedactedDraftAndMaybeSend(editor, scanResult.maskedText, scanResult.matches.length, false);
+    });
+
+    const redactAndSendBtn = doc.createElement('button');
+    redactAndSendBtn.type = 'button';
+    redactAndSendBtn.className = 'agy-secret-guard-btn';
+    redactAndSendBtn.setAttribute('data-variant', 'primary');
+    redactAndSendBtn.setAttribute('data-secret-action', 'redact-and-send');
+    redactAndSendBtn.textContent = tSecret('secret.redactAndSend');
+    redactAndSendBtn.addEventListener('click', () => {
+      dismissSecretGuardDialog();
+      void applyRedactedDraftAndMaybeSend(editor, scanResult.maskedText, scanResult.matches.length, true);
+    });
+
+    actions.appendChild(cancelBtn);
+    actions.appendChild(sendAnywayBtn);
+    actions.appendChild(redactOnlyBtn);
+    actions.appendChild(redactAndSendBtn);
+    dialog.appendChild(actions);
+
+    backdrop.addEventListener('click', (ev) => {
+      if (ev.target === backdrop) {
+        dismissSecretGuardDialog();
+      }
+    });
+
+    backdrop.appendChild(dialog);
+    hostParent.appendChild(backdrop);
+    secretGuardModalEl = backdrop;
+    return backdrop;
+  }
+
+  function checkSecretGuardBeforeSend(e, editor, textToSend) {
+    if (!settings.secretGuardEnabled) return false;
+    if (bypassSecretGuardOnce) {
+      bypassSecretGuardOnce = false;
+      return false;
+    }
+    if (!textToSend || !textToSend.trim()) return false;
+    const scanResult = scanDraftForSecrets(textToSend, ctx.redactor, {
+      whitelist: settings.secretGuardWhitelist
+    });
+    if (!scanResult.hasSecrets) return false;
+
+    e?.preventDefault?.();
+    e?.stopPropagation?.();
+    e?.stopImmediatePropagation?.();
+
+    if (settings.secretGuardAction === 'auto-redact') {
+      void applyRedactedDraftAndMaybeSend(editor, scanResult.maskedText, scanResult.matches.length, true);
+    } else {
+      showSecretGuardDialog(editor, scanResult);
+    }
+    return true;
+  }
+
   const onDocKeyDown = (e) => {
     if (!e) return;
+    if (e.key === 'Escape' && secretGuardModalEl) {
+      dismissSecretGuardDialog();
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      return;
+    }
     if (e.key === 'Escape' && moreMenuOpen) {
       closeMoreMenu();
       e.preventDefault?.();
@@ -2630,6 +2864,9 @@ async function mount(ctx, options = {}) {
         if (ed && isEventAllowedForComposer(e, ed)) {
           const textToSend = getComposerText(ed);
           if (textToSend.trim().length > 0) {
+            if (checkSecretGuardBeforeSend(e, ed, textToSend)) {
+              return;
+            }
             beginPendingSentSubmission(textToSend);
           }
         }
@@ -2695,6 +2932,9 @@ async function mount(ctx, options = {}) {
     if (!ed) return;
     const textToSend = getComposerText(ed);
     if (textToSend.trim().length > 0) {
+      if (checkSecretGuardBeforeSend(e, ed, textToSend)) {
+        return;
+      }
       beginPendingSentSubmission(textToSend);
     }
   };
@@ -2883,7 +3123,7 @@ async function mount(ctx, options = {}) {
       const allSelfMutations = records.every((rec) => {
         const t = rec?.target;
         if (!t) return false;
-        return Boolean(optWrapEl?.contains?.(t) || quickBarEl?.contains?.(t) || ghostEl?.contains?.(t) || moreMenuEl?.contains?.(t));
+        return Boolean(optWrapEl?.contains?.(t) || quickBarEl?.contains?.(t) || ghostEl?.contains?.(t) || moreMenuEl?.contains?.(t) || secretGuardModalEl?.contains?.(t));
       });
       if (allSelfMutations) return;
     }
@@ -2947,6 +3187,15 @@ async function mount(ctx, options = {}) {
       ...settings,
       ...incoming,
       autoAccept: incoming.autoAccept !== undefined ? incoming.autoAccept === true : settings.autoAccept === true,
+      secretGuardEnabled: incoming.secretGuardEnabled !== undefined
+        ? incoming.secretGuardEnabled !== false
+        : settings.secretGuardEnabled !== false,
+      secretGuardAction: incoming.secretGuardAction !== undefined
+        ? normalizeSecretGuardAction(incoming.secretGuardAction)
+        : settings.secretGuardAction,
+      secretGuardWhitelist: incoming.secretGuardWhitelist !== undefined
+        ? normalizeWhitelist(incoming.secretGuardWhitelist)
+        : settings.secretGuardWhitelist,
       arrowUpRecallLastSent: incoming.arrowUpRecallLastSent !== undefined
         ? incoming.arrowUpRecallLastSent !== false
         : settings.arrowUpRecallLastSent !== false,
@@ -2980,6 +3229,10 @@ async function mount(ctx, options = {}) {
     cycleGhostSuggestion,
     evaluateActionApproval,
     scanActionButtons,
+    scanDraftForSecrets: (text) => scanDraftForSecrets(text, ctx.redactor, {
+      whitelist: settings.secretGuardWhitelist
+    }),
+    dismissSecretGuardDialog,
     refreshQuickBar: () => Boolean(renderQuickBar(resolveComposerRoot(), true)),
     reflowQuickBar: () => updateQuickBarOverflowLayout(),
     toggleMoreMenu: (forceOpen) => toggleMoreMenu(forceOpen),
@@ -2989,6 +3242,9 @@ async function mount(ctx, options = {}) {
         ...(patch && typeof patch === 'object' ? patch : {})
       };
       settings.autoAccept = settings.autoAccept === true;
+      settings.secretGuardEnabled = settings.secretGuardEnabled !== false;
+      settings.secretGuardAction = normalizeSecretGuardAction(settings.secretGuardAction);
+      settings.secretGuardWhitelist = normalizeWhitelist(settings.secretGuardWhitelist);
       settings.arrowUpRecallLastSent = settings.arrowUpRecallLastSent !== false;
       settings.contextAwareQuickItems = settings.contextAwareQuickItems !== false;
       settings.showPromptOptimizer = settings.showPromptOptimizer !== false;
@@ -3063,6 +3319,9 @@ async function mount(ctx, options = {}) {
       }
       activeToastState = null;
       removeFloatToast();
+      dismissSecretGuardDialog();
+      bypassSecretGuardOnce = false;
+      secretGuardRedacting = false;
       if (domHealObserver) {
         try { domHealObserver.disconnect(); } catch {}
         domHealObserver = null;

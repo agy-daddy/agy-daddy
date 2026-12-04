@@ -8,6 +8,10 @@ const {
   normalizeSecretGuardAction,
   scanDraftForSecrets
 } = require('./secret-guard');
+let LOCALE_ZH = null;
+let LOCALE_EN = null;
+try { LOCALE_ZH = require('../locales/zh-CN.json'); } catch {}
+try { LOCALE_EN = require('../locales/en.json'); } catch {}
 const {
   BUILTIN_QUICK_POOL,
   DEFAULT_QUICK_ITEMS,
@@ -153,6 +157,23 @@ async function mount(ctx, options = {}) {
   let lastRenderSig = '';
   let secretGuardModalEl = null;
   let bypassSecretGuardOnce = false;
+  let secretGuardRedacting = false;
+
+  function tSecret(key, vars = {}) {
+    let raw = '';
+    try {
+      const fromHost = ctx.i18n?.t?.(key, vars);
+      if (typeof fromHost === 'string' && fromHost && fromHost !== key) {
+        raw = fromHost;
+      }
+    } catch {}
+    if (!raw) {
+      const lang = String(ctx.i18n?.locale || doc?.documentElement?.lang || 'zh-CN').toLowerCase();
+      const dict = lang.startsWith('en') ? (LOCALE_EN || LOCALE_ZH) : (LOCALE_ZH || LOCALE_EN);
+      raw = (dict && typeof dict[key] === 'string') ? dict[key] : key;
+    }
+    return raw.replace(/\{(\w+)\}/g, (_, k) => (vars[k] !== undefined ? String(vars[k]) : ''));
+  }
   let lastRenderedSignalKey = '';
   let lastObservedBusy = Boolean(ctx.hostDom?.isAssistantBusy?.());
   let mountedRootEl = null;
@@ -2269,22 +2290,39 @@ async function mount(ctx, options = {}) {
   }
 
   async function applyRedactedDraftAndMaybeSend(editor, maskedText, matchCount, autoSend) {
-    if (!editor) return false;
-    await replaceComposerTextAsync(editor, maskedText);
-    if (autoSend) {
-      bypassSecretGuardOnce = true;
-      let sent = false;
-      try {
-        sent = submitComposerIfPending(editor);
-      } finally {
-        bypassSecretGuardOnce = false;
+    if (!editor || isDisposed || secretGuardRedacting) return false;
+    secretGuardRedacting = true;
+    try {
+      const applied = await replaceComposerTextAsync(editor, maskedText, { preferPaste: true });
+      if (!applied || isDisposed) {
+        showQuickToast(tSecret('secret.redactFailed'), { ms: 3200 });
+        return false;
       }
-      showQuickToast(`已脱敏 ${matchCount} 处敏感信息并发送`, { ms: 2600 });
-      return sent;
+      if (autoSend) {
+        const afterText = getComposerText(editor);
+        const recheck = scanDraftForSecrets(afterText, ctx.redactor, {
+          whitelist: settings.secretGuardWhitelist
+        });
+        if (recheck.hasSecrets) {
+          showQuickToast(tSecret('secret.redactFailed'), { ms: 3200 });
+          return false;
+        }
+        bypassSecretGuardOnce = true;
+        let sent = false;
+        try {
+          sent = submitComposerIfPending(editor);
+        } finally {
+          bypassSecretGuardOnce = false;
+        }
+        showQuickToast(tSecret('secret.autoRedactedToast', { count: matchCount }), { ms: 2600 });
+        return sent;
+      }
+      try { editor.focus?.(); } catch {}
+      showQuickToast(tSecret('secret.redactedOnlyToast', { count: matchCount }), { ms: 3000 });
+      return true;
+    } finally {
+      secretGuardRedacting = false;
     }
-    try { editor.focus?.(); } catch {}
-    showQuickToast(`已脱敏 ${matchCount} 处敏感信息，可继续编辑后发送`, { ms: 3000 });
-    return true;
   }
 
   function showSecretGuardDialog(editor, scanResult) {
@@ -2298,19 +2336,19 @@ async function mount(ctx, options = {}) {
     backdrop.setAttribute('data-agy-secret-guard', '1');
     backdrop.setAttribute('role', 'dialog');
     backdrop.setAttribute('aria-modal', 'true');
-    backdrop.setAttribute('aria-label', '检测到疑似密钥 / Token');
+    backdrop.setAttribute('aria-label', tSecret('secret.title'));
 
     const dialog = doc.createElement('div');
     dialog.className = 'agy-secret-guard-dialog';
 
     const header = doc.createElement('div');
     header.className = 'agy-secret-guard-header';
-    header.textContent = `⚠ 检测到 ${scanResult.matches.length} 处疑似密钥 / Token`;
+    header.textContent = `⚠ ${tSecret('secret.title')} (${scanResult.matches.length})`;
     dialog.appendChild(header);
 
     const subtitle = doc.createElement('p');
     subtitle.className = 'agy-secret-guard-subtitle';
-    subtitle.textContent = '发送前在本地检测到以下敏感信息（已掩码，不回显完整密钥）：';
+    subtitle.textContent = tSecret('secret.subtitle');
     dialog.appendChild(subtitle);
 
     const list = doc.createElement('ul');
@@ -2351,7 +2389,7 @@ async function mount(ctx, options = {}) {
     cancelBtn.type = 'button';
     cancelBtn.className = 'agy-secret-guard-btn';
     cancelBtn.setAttribute('data-secret-action', 'cancel');
-    cancelBtn.textContent = '取消';
+    cancelBtn.textContent = tSecret('secret.cancel');
     cancelBtn.addEventListener('click', () => {
       dismissSecretGuardDialog();
       try { editor?.focus?.(); } catch {}
@@ -2362,7 +2400,7 @@ async function mount(ctx, options = {}) {
     sendAnywayBtn.className = 'agy-secret-guard-btn';
     sendAnywayBtn.setAttribute('data-variant', 'danger');
     sendAnywayBtn.setAttribute('data-secret-action', 'send-anyway');
-    sendAnywayBtn.textContent = '仍然发送';
+    sendAnywayBtn.textContent = tSecret('secret.sendAnyway');
     sendAnywayBtn.addEventListener('click', () => {
       dismissSecretGuardDialog();
       bypassSecretGuardOnce = true;
@@ -2377,7 +2415,7 @@ async function mount(ctx, options = {}) {
     redactOnlyBtn.type = 'button';
     redactOnlyBtn.className = 'agy-secret-guard-btn';
     redactOnlyBtn.setAttribute('data-secret-action', 'redact-only');
-    redactOnlyBtn.textContent = '仅脱敏（可再编辑）';
+    redactOnlyBtn.textContent = tSecret('secret.redactOnly');
     redactOnlyBtn.addEventListener('click', () => {
       dismissSecretGuardDialog();
       void applyRedactedDraftAndMaybeSend(editor, scanResult.maskedText, scanResult.matches.length, false);
@@ -2388,7 +2426,7 @@ async function mount(ctx, options = {}) {
     redactAndSendBtn.className = 'agy-secret-guard-btn';
     redactAndSendBtn.setAttribute('data-variant', 'primary');
     redactAndSendBtn.setAttribute('data-secret-action', 'redact-and-send');
-    redactAndSendBtn.textContent = '一键脱敏后发送';
+    redactAndSendBtn.textContent = tSecret('secret.redactAndSend');
     redactAndSendBtn.addEventListener('click', () => {
       dismissSecretGuardDialog();
       void applyRedactedDraftAndMaybeSend(editor, scanResult.maskedText, scanResult.matches.length, true);
@@ -2914,6 +2952,7 @@ async function mount(ctx, options = {}) {
       removeFloatToast();
       dismissSecretGuardDialog();
       bypassSecretGuardOnce = false;
+      secretGuardRedacting = false;
       if (domHealObserver) {
         try { domHealObserver.disconnect(); } catch {}
         domHealObserver = null;

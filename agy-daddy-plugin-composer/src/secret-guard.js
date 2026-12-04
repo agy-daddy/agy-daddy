@@ -46,6 +46,30 @@ function computeLineCol(text, offset) {
   };
 }
 
+const PARTIAL_MASK_VALUE_RE = /^[A-Za-z0-9._-]{1,4}\*{3,4}[A-Za-z0-9._-]{1,4}$/;
+const URL_CRED_PARTIAL_MASK_RE = /^https?:\/\/[A-Za-z0-9._:-]{1,6}\*{3,4}[A-Za-z0-9._-]{1,4}@/i;
+
+function isAlreadyPartialMaskedSpan(rawSpan) {
+  if (typeof rawSpan !== 'string' || !rawSpan.includes('***')) return false;
+  const trimmed = rawSpan.trim();
+  if (PARTIAL_MASK_VALUE_RE.test(trimmed)) return true;
+  if (URL_CRED_PARTIAL_MASK_RE.test(trimmed)) return true;
+  // Assignment / header / query forms: KEY=sk-p***CDEF, Authorization: Bearer mySu***2345, token=supe***3456
+  const eqIdx = trimmed.indexOf('=');
+  if (eqIdx > 0) {
+    const val = trimmed.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, '');
+    if (PARTIAL_MASK_VALUE_RE.test(val)) return true;
+  }
+  const bearerMatch = trimmed.match(/^(?:Authorization\s*:\s*)?Bearer\s+(\S+)$/i);
+  if (bearerMatch && PARTIAL_MASK_VALUE_RE.test(bearerMatch[1])) return true;
+  const colonIdx = trimmed.indexOf(':');
+  if (colonIdx > 0 && !trimmed.includes('://')) {
+    const val = trimmed.slice(colonIdx + 1).trim().replace(/^["']|["']$/g, '');
+    if (PARTIAL_MASK_VALUE_RE.test(val)) return true;
+  }
+  return false;
+}
+
 function isMatchWhitelisted(text, match, whitelist) {
   if (!Array.isArray(whitelist) || whitelist.length === 0) return false;
   const ruleId = String(match?.ruleId || '').trim().toLowerCase();
@@ -133,6 +157,10 @@ function scanDraftForSecrets(text, redactor, options = {}) {
 
   for (const m of detected) {
     if (!m || typeof m.start !== 'number' || typeof m.end !== 'number') continue;
+    const rawSpan = source.slice(m.start, m.end);
+    if (isAlreadyPartialMaskedSpan(rawSpan)) {
+      continue;
+    }
     if (isMatchWhitelisted(source, m, whitelist)) {
       whitelistedCount += 1;
       continue;
@@ -176,6 +204,7 @@ module.exports = {
   normalizeWhitelist,
   normalizeSecretGuardAction,
   computeLineCol,
+  isAlreadyPartialMaskedSpan,
   isMatchWhitelisted,
   scanDraftForSecrets
 };

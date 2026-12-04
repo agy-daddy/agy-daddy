@@ -619,6 +619,65 @@ html[data-agy-theme="light"] #agy-next-step-ghost .agy-ns-cycle:hover {
 .agy-secret-guard-btn[data-variant="danger"]:hover {
   background: rgba(239, 68, 68, 0.16);
 }
+
+html[data-agy-theme="light"] #agy-secret-guard-backdrop {
+  background: rgba(15, 23, 42, 0.36);
+}
+
+html[data-agy-theme="light"] .agy-secret-guard-dialog {
+  background: #ffffff;
+  color: #18181b;
+  border-color: rgba(220, 38, 38, 0.35);
+  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.18);
+}
+
+html[data-agy-theme="light"] .agy-secret-guard-header {
+  color: #dc2626;
+}
+
+html[data-agy-theme="light"] .agy-secret-guard-subtitle,
+html[data-agy-theme="light"] .agy-secret-guard-pos {
+  color: #52525b;
+}
+
+html[data-agy-theme="light"] .agy-secret-guard-item {
+  border-color: rgba(220, 38, 38, 0.18);
+  background: rgba(239, 68, 68, 0.06);
+}
+
+html[data-agy-theme="light"] .agy-secret-guard-rule {
+  color: #18181b;
+}
+
+html[data-agy-theme="light"] .agy-secret-guard-preview {
+  background: rgba(220, 38, 38, 0.1);
+  color: #b91c1c;
+}
+
+html[data-agy-theme="light"] .agy-secret-guard-btn {
+  border-color: rgba(15, 23, 42, 0.16);
+  background: rgba(15, 23, 42, 0.04);
+  color: #18181b;
+}
+
+html[data-agy-theme="light"] .agy-secret-guard-btn:hover {
+  background: rgba(15, 23, 42, 0.09);
+}
+
+html[data-agy-theme="light"] .agy-secret-guard-btn[data-variant="primary"] {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+
+html[data-agy-theme="light"] .agy-secret-guard-btn[data-variant="danger"] {
+  border-color: rgba(220, 38, 38, 0.45);
+  color: #b91c1c;
+}
+
+html[data-agy-theme="light"] .agy-secret-guard-btn[data-variant="danger"]:hover {
+  background: rgba(220, 38, 38, 0.1);
+}
 `.trim();
 
 module.exports = {

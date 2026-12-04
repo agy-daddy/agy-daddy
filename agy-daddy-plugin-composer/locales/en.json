@@ -10,5 +10,6 @@
   "secret.sendAnyway": "Send Anyway",
   "secret.cancel": "Cancel",
   "secret.autoRedactedToast": "Auto-redacted {count} secret(s) before sending",
-  "secret.redactedOnlyToast": "Redacted {count} secret(s); you can edit before sending"
+  "secret.redactedOnlyToast": "Redacted {count} secret(s); you can edit before sending",
+  "secret.redactFailed": "Failed to redact draft; send aborted to protect raw secrets"
 }

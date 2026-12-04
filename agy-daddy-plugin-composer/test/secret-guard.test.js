@@ -210,3 +210,65 @@ test('secret-guard renderer: respects secretGuardEnabled=false, auto-redact mode
     await harness.cleanup();
   }
 });
+
+test('secret-guard regression: already partially-masked KEY=/URL/Bearer values do not re-trigger on second send, while long secrets containing *** still trigger', async () => {
+  const redactor = createRedactor();
+  const samples = [
+    `OPENAI_API_KEY=${FAKE_OPENAI_KEY}`,
+    'https://admin:supersecretpass@db.example.com',
+    'https://api.example.com/v1?token=supersecret123456',
+    'Authorization: Bearer mySuperSecretToken12345',
+    'SECRET_TOKEN=mySuperSecretValue12345'
+  ];
+
+  for (const sample of samples) {
+    const first = scanDraftForSecrets(sample, redactor);
+    assert.equal(first.hasSecrets, true, `expected first scan to detect secret in: ${sample}`);
+    const second = scanDraftForSecrets(first.maskedText, redactor);
+    assert.equal(second.hasSecrets, false, `expected masked text not to re-trigger: ${first.maskedText}`);
+  }
+
+  // A real long secret that happens to contain *** must NOT be exempted
+  const longWithStars = 'SECRET_TOKEN=mySuperSecret***Value1234567890abcdef';
+  const longRes = scanDraftForSecrets(longWithStars, redactor);
+  assert.equal(longRes.hasSecrets, true);
+
+  // Full renderer flow: KEY=fakeKey -> Redact Only -> edit -> Send passes cleanly
+  const harness = createMockHostHarness();
+  try {
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+    const doc = harness.mockDoc;
+    const editor = doc.querySelector('[contenteditable="true"]') || harness.rendererHost.anchors.query('composer.editor');
+    const sendBtn = doc.querySelector('[data-testid="input-send-button"], [data-testid="send-button"]') || harness.rendererHost.anchors.query('composer.sendButton');
+
+    let sentPayload = '';
+    sendBtn.addEventListener('click', (e) => {
+      if (e?.defaultPrevented) return;
+      sentPayload = editor.textContent;
+    });
+
+    editor.textContent = `Check OPENAI_API_KEY=${FAKE_OPENAI_KEY}`;
+    const firstClick = makeEvent('click', { target: sendBtn });
+    doc.dispatchEvent(firstClick);
+    assert.equal(firstClick.defaultPrevented, true);
+
+    const backdrop = doc.getElementById('agy-secret-guard-backdrop');
+    assert.ok(backdrop);
+    backdrop.querySelector('[data-secret-action="redact-only"]').click();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(doc.getElementById('agy-secret-guard-backdrop'), null);
+    assert.ok(!editor.textContent.includes(FAKE_OPENAI_KEY));
+
+    // User edits and clicks Send -> must NOT be blocked again
+    editor.textContent = `${editor.textContent} (edited)`;
+    const secondClick = makeEvent('click', { target: sendBtn });
+    doc.dispatchEvent(secondClick);
+    assert.equal(secondClick.defaultPrevented, false);
+    assert.equal(doc.getElementById('agy-secret-guard-backdrop'), null);
+    sendBtn.click();
+    assert.ok(sentPayload.includes('(edited)'));
+    assert.ok(!sentPayload.includes(FAKE_OPENAI_KEY));
+  } finally {
+    await harness.cleanup();
+  }
+});

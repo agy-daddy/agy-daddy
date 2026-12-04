@@ -10,5 +10,6 @@
   "secret.sendAnyway": "仍然发送",
   "secret.cancel": "取消",
   "secret.autoRedactedToast": "已自动脱敏 {count} 处敏感信息并发送",
-  "secret.redactedOnlyToast": "已脱敏 {count} 处敏感信息，可继续编辑后发送"
+  "secret.redactedOnlyToast": "已脱敏 {count} 处敏感信息，可继续编辑后发送",
+  "secret.redactFailed": "脱敏替换失败，已中止发送以防泄露明文密钥"
 }

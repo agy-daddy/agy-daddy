@@ -91,7 +91,7 @@ test('AGYD-52 #2: workspaceBrowser enforces allowedRoots for browse, mkdir, syml
     // Empty path falls back to allowedRoots[0] instead of outside defaultSessionPath or os.homedir()
     const defaultRes = await browser.browse({});
     assert.equal(defaultRes.ok, true);
-    assert.equal(defaultRes.resolvedPath, fs.realpathSync(allowedDir));
+    assert.equal(defaultRes.resolvedPath, await fs.promises.realpath(allowedDir));
     assert.equal(defaultRes.parentPath, null);
     // Symlink pointing outside allowedRoots must be hidden
     assert.equal(defaultRes.entries.some((e) => e.name === 'escape-link'), false);

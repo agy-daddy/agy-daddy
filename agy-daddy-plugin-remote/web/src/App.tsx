@@ -539,6 +539,7 @@ const ConnectedComposer = memo(function ConnectedComposer() {
       dispatchMode: st.dispatchMode,
       permissionLevel: st.permissionLevel,
       permissionInfo: st.permissionInfo,
+      bootstrapping: !st.bootstrap && st.bootStatus === 'loading',
       telemetry: st.telemetry,
       activeSessionId: st.activeSessionId,
       queue: st.queue,
@@ -570,6 +571,7 @@ const ConnectedComposer = memo(function ConnectedComposer() {
       dispatchMode={s.dispatchMode}
       permissionLevel={s.permissionLevel}
       permissionInfo={s.permissionInfo}
+      bootstrapping={s.bootstrapping}
       telemetry={s.telemetry}
       activeSessionId={s.activeSessionId}
       queue={s.queue}

@@ -675,7 +675,7 @@ export function NewProjectSheet({
                 disabled={checkingPreflight}
                 onClick={() => void loadPreflight()}
               >
-                {checkingPreflight ? t('newProject.checkingEnv') : t('newProject.recheckEnv')}
+                {t('newProject.recheckEnv')}
               </button>
             </div>
 
@@ -900,7 +900,7 @@ export function NewProjectSheet({
                 disabled={checkingPreflight}
                 onClick={() => void loadPreflight()}
               >
-                {checkingPreflight ? t('newProject.checkingEnv') : t('newProject.recheckEnv')}
+                {t('newProject.recheckEnv')}
               </button>
             </div>
 
@@ -1064,7 +1064,7 @@ export function NewProjectSheet({
               </div>
             )}
 
-            {(!gd || gd.tier === 'unavailable') && (
+            {!checkingPreflight && (!gd || gd.tier === 'unavailable') && (
               <div className={styles.card} data-testid="gdrive-unavailable-card">
                 <strong>{t('newProject.gdUnavailableTitle')}</strong>
                 <div className={styles.hint}>{t('newProject.gdUnavailableDesc')}</div>

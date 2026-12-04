@@ -5,7 +5,9 @@ const os = require('os');
 const path = require('path');
 const { fork, spawn } = require('child_process');
 const { EventEmitter } = require('events');
-const { getStateDir, getPluginsDir, getPluginDataDir, assertSafePluginId, getHostSettingsPath, isTestMode } = require('./paths');
+const { getStateDir, getPluginsDir, getPluginDataDir, assertSafePluginId, getHostSettingsPath, getNotificationsSecretsPath, isTestMode } = require('./paths');
+const { NotificationManager } = require('./notification-manager');
+const { TaskEventMonitor } = require('./task-event-monitor');
 const { PluginDataStore, safeReadJsonSync, safeWriteJsonSync, withFileLockSync } = require('./storage');
 const { FourRealmBus } = require('./bus');
 const { DynamicBridgeServer } = require('./bridge');
@@ -580,6 +582,20 @@ class AgyDaddyDaemon extends EventEmitter {
       stateDir: this.stateDir,
       ...(options.overlayOptions || {})
     });
+    this.notificationManager = options.notificationManager || new NotificationManager({
+      stateDir: this.stateDir,
+      fetch: options.notificationFetch || options.fetch,
+      timeoutMs: options.notificationTimeoutMs,
+      maxRetries: options.notificationMaxRetries,
+      retryDelayMs: options.notificationRetryDelayMs,
+      sendTimeoutMs: options.notificationSendTimeoutMs
+    });
+    this.taskEventMonitor = options.taskEventMonitor || new TaskEventMonitor({
+      rpcTransport: this.rpcTransport,
+      bus: this.bus,
+      notificationManager: this.notificationManager,
+      pollIntervalMs: options.taskMonitorPollIntervalMs
+    });
     this.running = false;
     this.lockAcquired = false;
     this.workspaceOrg = options.workspaceOrg || createWorkspaceOrgRuntime();
@@ -652,6 +668,7 @@ class AgyDaddyDaemon extends EventEmitter {
       this.bridge.hostToken,
       ...(this.bridge.pluginTokens?.values() || []),
       ...sourceTokens,
+      ...(this.notificationManager?.getAllSecretValues?.() || []),
       ...(this.options.extraSecrets || [])
     ];
     return sanitizeHostHealth(this.getHostHealth(), {
@@ -1299,6 +1316,9 @@ class AgyDaddyDaemon extends EventEmitter {
       overlay: daemon.overlayManager.createScopedApi(pluginId, {
         pluginDir: installPath,
         permissions: perms
+      }),
+      notifications: daemon.notificationManager.createScopedApi(pluginId, {
+        permissions: perms
       })
     };
   }
@@ -1394,6 +1414,7 @@ class AgyDaddyDaemon extends EventEmitter {
     const pendingCommand = new Map();
     const pendingHook = new Map();
     const pendingTrayClick = new Map();
+    const pendingNotificationSend = new Map();
     const workerHookDisposers = new Map();
     const workerOverlayHandles = new Map();
     let seq = 0;
@@ -1468,6 +1489,15 @@ class AgyDaddyDaemon extends EventEmitter {
         const p = pendingTrayClick.get(msg.reqId);
         if (!p) return;
         pendingTrayClick.delete(msg.reqId);
+        clearTimeout(p.timer);
+        if (msg.error) p.reject(new Error(msg.error));
+        else p.resolve(msg.result);
+        return;
+      }
+      if (msg.type === 'notification-send-reply') {
+        const p = pendingNotificationSend.get(msg.reqId);
+        if (!p) return;
+        pendingNotificationSend.delete(msg.reqId);
         clearTimeout(p.timer);
         if (msg.error) p.reject(new Error(msg.error));
         else p.resolve(msg.result);
@@ -1691,6 +1721,40 @@ class AgyDaddyDaemon extends EventEmitter {
               dispose();
             }
             reply(true);
+          } else if (action === 'notifications:registerChannel') {
+            const rawDef = payload?.def && typeof payload.def === 'object' ? payload.def : {};
+            const localId = String(rawDef.id || '').trim();
+            const sendInWorker = (event, ctx, isTestFlag) => {
+              const reqId = ++seq;
+              return new Promise((resolve, reject) => {
+                const timer = setTimeout(() => {
+                  pendingNotificationSend.delete(reqId);
+                  reject(new Error(`Worker notification send timeout: ${localId}`));
+                }, this.notificationManager.sendTimeoutMs || 10000);
+                pendingNotificationSend.set(reqId, { resolve, reject, timer });
+                worker.send({
+                  type: 'notification-send',
+                  reqId,
+                  channelId: localId,
+                  event,
+                  config: ctx?.config || {},
+                  isTest: Boolean(isTestFlag)
+                });
+              });
+            };
+            const handle = this.notificationManager.registerPluginChannel(pluginId, {
+              id: localId,
+              displayName: rawDef.displayName,
+              description: rawDef.description,
+              configSchema: rawDef.configSchema,
+              send: (event, ctx) => sendInWorker(event, ctx, false),
+              ...(rawDef.hasTest ? { test: (event, ctx) => sendInWorker(event, ctx, true) } : {})
+            });
+            reply({ id: handle.id, fullId: handle.fullId });
+          } else if (action === 'notifications:unregisterChannel') {
+            reply(this.notificationManager.unregisterPluginChannel(pluginId, payload?.localId));
+          } else if (action === 'notifications:listChannels') {
+            reply(this.notificationManager.listChannels());
           } else {
             throw new Error(`Unknown worker IPC action: ${action}`);
           }
@@ -1756,6 +1820,7 @@ class AgyDaddyDaemon extends EventEmitter {
       for (const [, p] of pendingCommand) { clearTimeout(p.timer); p.reject(new Error('Worker exited')); }
       for (const [, p] of pendingHook) { clearTimeout(p.timer); p.reject(new Error('Worker exited')); }
       for (const [, p] of pendingTrayClick) { clearTimeout(p.timer); p.reject(new Error('Worker exited')); }
+      for (const [, p] of pendingNotificationSend) { clearTimeout(p.timer); p.reject(new Error('Worker exited')); }
       for (const [, dispose] of workerHookDisposers) {
         try { dispose(); } catch {}
       }
@@ -1764,6 +1829,7 @@ class AgyDaddyDaemon extends EventEmitter {
       pendingCommand.clear();
       pendingHook.clear();
       pendingTrayClick.clear();
+      pendingNotificationSend.clear();
       workerHookDisposers.clear();
       if (this.running && !worker._intentionalStop) {
         this.recordPluginFailure(pluginId, new Error(`Worker crashed (code=${code}, signal=${signal})`));
@@ -1771,6 +1837,7 @@ class AgyDaddyDaemon extends EventEmitter {
         this.bridge.unregisterPluginRoutes(pluginId);
         this.unregisterPluginCommands(pluginId);
         this.trayManager.unregisterPluginItems(pluginId);
+        this.notificationManager.unregisterPluginChannels(pluginId);
         workerOverlayHandles.clear();
         void this.overlayManager.disposePluginWindows(pluginId).catch(() => {});
         this.settingsListeners.delete(pluginId);
@@ -1877,6 +1944,7 @@ class AgyDaddyDaemon extends EventEmitter {
       this.bridge.unregisterPluginRoutes(manifest.id);
       this.unregisterPluginCommands(manifest.id);
       this.trayManager.unregisterPluginItems(manifest.id);
+      this.notificationManager.unregisterPluginChannels(manifest.id);
       await this.overlayManager.disposePluginWindows(manifest.id).catch(() => {});
       this.settingsListeners.delete(manifest.id);
       throw err;
@@ -1921,6 +1989,7 @@ class AgyDaddyDaemon extends EventEmitter {
     this.bridge.unregisterPluginRoutes(pluginId);
     this.unregisterPluginCommands(pluginId);
     this.trayManager.unregisterPluginItems(pluginId);
+    this.notificationManager.unregisterPluginChannels(pluginId);
     await this.overlayManager.disposePluginWindows(pluginId).catch(() => {});
     this.settingsListeners.delete(pluginId);
     return true;
@@ -3095,6 +3164,21 @@ class AgyDaddyDaemon extends EventEmitter {
         pluginId: body?.pluginId
       });
     });
+    this.bridge.registerHostRoute('/host/notifications/state', async () => {
+      return {
+        ok: true,
+        state: this.notificationManager.getSanitizedState(),
+        monitorStatus: this.taskEventMonitor?.getStatus?.() || null
+      };
+    });
+    this.bridge.registerHostRoute('/host/notifications/config', async (body) => {
+      return this.notificationManager.updateConfig(body || {});
+    });
+    this.bridge.registerHostRoute('/host/notifications/test', async (body) => {
+      const channelId = String(body?.channelId || '').trim();
+      if (!channelId) throw new Error('channelId is required');
+      return await this.notificationManager.sendTest(channelId);
+    });
 
     // 内置插件系统路由（按插件 Token 鉴权，无需声明 bridge:route 权限）
     this.bridge.registerPluginSystemRoute('/__settings', async (body, meta) => {
@@ -3694,6 +3778,9 @@ class AgyDaddyDaemon extends EventEmitter {
 
       this.publishUpdatesState();
       this.updateScheduler?.start?.();
+      if (!isTestMode() || this.options.enableTaskMonitor === true) {
+        this.taskEventMonitor?.start?.();
+      }
 
       return { ...bridgeInfo, activationErrors };
     } catch (err) {
@@ -3704,6 +3791,7 @@ class AgyDaddyDaemon extends EventEmitter {
 
   async stop() {
     this.running = false;
+    this.taskEventMonitor?.stop?.();
     this.updateScheduler?.stop?.();
     if (this._activeUpdateWatchdogs instanceof Map) {
       for (const cleanup of Array.from(this._activeUpdateWatchdogs.values())) {

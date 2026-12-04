@@ -8,6 +8,14 @@ const REALMS = Object.freeze(['node', 'page-main', 'page-isolated', 'remote-clie
 
 const EVENT_KINDS = Object.freeze(['event', 'state', 'service']);
 
+const NOTIFICATION_EVENT_TYPES = Object.freeze([
+  'turn_completed',
+  'waiting_approval',
+  'waiting_user_reply',
+  'error',
+  'test'
+]);
+
 const STATIC_PERMISSIONS = Object.freeze([
   'dom:read',
   'dom:write',
@@ -23,7 +31,8 @@ const STATIC_PERMISSIONS = Object.freeze([
   'host:launch-args',
   'host:control',
   'native:install',
-  'ui:desktop-overlay'
+  'ui:desktop-overlay',
+  'notifications:channel'
 ]);
 
 const HIGH_RISK_PERMISSIONS = Object.freeze([
@@ -35,7 +44,8 @@ const HIGH_RISK_PERMISSIONS = Object.freeze([
   'fs:user-files',
   'net:listen',
   'native:install',
-  'ui:desktop-overlay'
+  'ui:desktop-overlay',
+  'notifications:channel'
 ]);
 
 // T1 社区已审默认不含以下权限，除非审查单独批准
@@ -100,6 +110,7 @@ const CONTRIBUTION_POINTS = Object.freeze([
   'chat.search',
   'remote.panels',
   'remote.actions',
+  'notifications.channels',
   'native',
   'locales'
 ]);
@@ -161,6 +172,7 @@ module.exports = {
   TRUST_LEVELS,
   REALMS,
   EVENT_KINDS,
+  NOTIFICATION_EVENT_TYPES,
   STATIC_PERMISSIONS,
   HIGH_RISK_PERMISSIONS,
   T1_RESTRICTED_PERMISSIONS,

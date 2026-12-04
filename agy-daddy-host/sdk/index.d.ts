@@ -34,7 +34,8 @@ export type Permission =
   | 'process:spawn'
   | 'host:launch-args'
   | 'native:install'
-  | 'ui:desktop-overlay';
+  | 'ui:desktop-overlay'
+  | 'notifications:channel';
 
 export interface LocalizedText {
   'zh-CN'?: string;
@@ -106,6 +107,7 @@ export interface AgyPluginManifest {
     'desktop.overlay'?: { id: string; defaultWidth?: number; defaultHeight?: number };
     settings?: { schema: string };
     'remote.panels'?: Array<{ id: string; service: string; title?: string }>;
+    'notifications.channels'?: Array<{ id: string; displayName?: string | LocalizedText }>;
     commands?: Array<{ id: string; title: string | LocalizedText }>;
     'chat.search'?: Array<{ id: string; title?: string | LocalizedText }>;
     locales?: string;
@@ -501,6 +503,80 @@ export interface ServiceCallResult<T = unknown> {
   error?: string;
 }
 
+export type NotificationEventType =
+  | 'turn_completed'
+  | 'waiting_approval'
+  | 'waiting_user_reply'
+  | 'error'
+  | 'test';
+
+export interface TaskNotificationEvent {
+  id: string;
+  type: NotificationEventType;
+  sessionId: string;
+  title: string;
+  timestamp: string;
+  summary?: string;
+  meta?: Record<string, unknown>;
+}
+
+export interface NotificationChannelFieldSchema {
+  key: string;
+  type: 'string' | 'number' | 'boolean' | 'enum' | 'textarea';
+  label: string;
+  secret?: boolean;
+  required?: boolean;
+  default?: unknown;
+  placeholder?: string;
+  description?: string;
+  min?: number;
+  max?: number;
+  options?: Array<string | { value: string; label: string }>;
+}
+
+export interface NotificationChannelConfigSchema {
+  fields: NotificationChannelFieldSchema[];
+}
+
+export interface NotificationSendContext {
+  channelId: string;
+  localId: string;
+  pluginId: string;
+  config: Record<string, unknown>;
+  isTest: boolean;
+}
+
+export interface NotificationSendResult {
+  ok: boolean;
+  statusCode?: number;
+  error?: string;
+}
+
+export interface NotificationChannelDefinition {
+  id: string;
+  displayName?: string;
+  description?: string;
+  configSchema: NotificationChannelConfigSchema;
+  send(event: TaskNotificationEvent, ctx: NotificationSendContext): Promise<NotificationSendResult | boolean | void> | NotificationSendResult | boolean | void;
+  test?(event: TaskNotificationEvent, ctx: NotificationSendContext): Promise<NotificationSendResult | boolean | void> | NotificationSendResult | boolean | void;
+}
+
+export interface NotificationChannelHandle {
+  id: string;
+  fullId: string;
+  dispose(): boolean | Promise<boolean>;
+}
+
+export interface NotificationChannelSummary {
+  id: string;
+  localId: string;
+  pluginId: string;
+  builtIn: boolean;
+  displayName: string;
+  description: string;
+  configSchema: NotificationChannelConfigSchema;
+}
+
 export interface AgyHostApi {
   pluginId: string;
   manifest: AgyPluginManifest;
@@ -561,6 +637,11 @@ export interface AgyHostApi {
     }): Promise<OverlayWindowHandle>;
     listWindows(): Array<{ id: string; fullId: string; visible: boolean; bounds: { x: number; y: number; width: number; height: number } }> | Promise<Array<{ id: string; fullId: string; visible: boolean; bounds: { x: number; y: number; width: number; height: number } }>>;
     disposeAll(): Promise<boolean>;
+  };
+  notifications: {
+    registerChannel(def: NotificationChannelDefinition): NotificationChannelHandle | Promise<NotificationChannelHandle>;
+    unregisterChannel(localId: string): boolean | Promise<boolean>;
+    listChannels(): NotificationChannelSummary[] | Promise<NotificationChannelSummary[]>;
   };
 }
 

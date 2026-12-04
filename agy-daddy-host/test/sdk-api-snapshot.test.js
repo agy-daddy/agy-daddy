@@ -16,6 +16,7 @@ test('Plugin API v1 SDK 导出快照与 index.d.ts 契约锁定', () => {
     'TRUST_LEVELS',
     'REALMS',
     'EVENT_KINDS',
+    'NOTIFICATION_EVENT_TYPES',
     'STATIC_PERMISSIONS',
     'HIGH_RISK_PERMISSIONS',
     'KNOWN_ANCHORS',
@@ -54,6 +55,9 @@ test('Plugin API v1 SDK 导出快照与 index.d.ts 契约锁定', () => {
     'interface SettingsPageInjectionInput',
     'interface SettingsPageInjectionHandle',
     'interface SettingsPageInjectionSnapshot',
+    'interface NotificationChannelDefinition',
+    'interface NotificationChannelHandle',
+    'interface TaskNotificationEvent',
     'function createPluginScaffold',
     'settings.dialog',
     'hostDom:',
@@ -62,7 +66,8 @@ test('Plugin API v1 SDK 导出快照与 index.d.ts 契约锁定', () => {
     'surfaces:',
     'styles:',
     'commands:',
-    'overlay:'
+    'overlay:',
+    'notifications:'
   ]) {
     assert.ok(dts.includes(sym), `index.d.ts missing declaration: ${sym}`);
   }

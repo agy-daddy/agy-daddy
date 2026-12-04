@@ -102,7 +102,7 @@ interface RedactionRule {
   confidence?: 'high' | 'medium' | 'low';
   score?: number;             // 0..1
   description?: string;
-  pattern: RegExp | string;   // 正则或字符串（<=512 字符，自动补齐 g 标志，禁止空匹配、回溯引用、嵌套量词、相邻/大区间 {n,m} 重复量词、超过 6 个可变重复量词以及带量词的交替分组；Node 宿主侧自定义正则在 V8 可中断 VM 上下文中执行并受 25ms 硬超时保护，超时自动禁用该规则并记审计）
+  pattern: RegExp | string;   // 正则或字符串（<=512 字符，自动补齐 g 标志，禁止空匹配、回溯引用、嵌套量词、相邻/大区间 {n,m} 重复量词、超过 6 个可变重复量词以及带量词的交替分组；按来源最多注册 32 条自定义规则；Node 宿主侧自定义正则在 V8 可中断 VM 上下文中执行并受单条 25ms 硬超时 + 单次调用 50ms 总预算保护，超时自动禁用并记审计）
   flags?: string;             // pattern 为字符串时的正则标志
   redactGroup?: number;       // 仅替换指定捕获组（如 1），保留 key= 前缀
   placeholder?: string;       // 默认替换占位

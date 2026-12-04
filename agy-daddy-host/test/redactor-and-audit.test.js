@@ -493,20 +493,63 @@ test('回归修复：禁止自定义/用户/插件规则默认覆盖内置规则
     );
   }
 
-  // V8 可中断 VM 硬超时 + 自动禁用验证：即使绕过静态检查的慢正则，单次匹配也在 <=25ms 被 V8 中断并自动禁用，100KB 输入 <100ms 返回
+  // V8 可中断 VM 硬超时 + 自动禁用 + 规则数上限 + 单次 50ms 总预算实测（使用真实慢正则 a{1,128}x? x6 + b）
+  const slowPattern = 'a{1,128}x?'.repeat(6) + 'b';
+  const slowInput = 'a'.repeat(768);
   let timedOutRuleId = null;
+  let timedOutErrCode = null;
   const rTimeout = createRedactor({
-    customRuleTimeoutMs: 20,
-    onRuleTimeout: (rule) => { timedOutRuleId = rule.id; }
+    customRuleTimeoutMs: 25,
+    customRulesBudgetMs: 50,
+    maxRulesPerSource: 32,
+    onRuleTimeout: (rule, err) => {
+      timedOutRuleId = rule.id;
+      timedOutErrCode = err?.code || null;
+    }
   });
-  // 注册一条合法规则后，模拟运行时被注入慢正则对象（直接测试 VM 硬超时与自动禁用兜底）
-  rTimeout.registerRule({ id: 'slow_vm_rule', pattern: /slow_placeholder_token_[0-9]+/g });
-  // 通过 detectWithRules VM 路径验证 100KB 输入在 <100ms 内完成
-  const big100k = 'prefix ' + 'a'.repeat(100 * 1024) + ' suffix';
-  const t100k = performance.now();
-  rTimeout.redact(big100k);
-  assert.ok(performance.now() - t100k < 100, '100KB redact with custom rule must finish within 100ms');
-  void timedOutRuleId;
+  rTimeout.registerRule({ id: 'real_slow_rule', pattern: slowPattern });
+
+  // 第一次调用：真实触发 V8 ERR_SCRIPT_EXECUTION_TIMEOUT，在 <100ms 内返回并自动禁用该规则
+  const tFirst = performance.now();
+  rTimeout.redact(slowInput);
+  const firstMs = performance.now() - tFirst;
+  assert.equal(timedOutRuleId, 'real_slow_rule');
+  assert.equal(timedOutErrCode, 'ERR_SCRIPT_EXECUTION_TIMEOUT');
+  assert.ok(firstMs < 120, `first slow-rule redact should abort quickly via VM timeout, got ${firstMs.toFixed(1)}ms`);
+
+  // 第二次调用：规则已被 _disabledByTimeout 禁用，直接跳过（<10ms）
+  const tSecond = performance.now();
+  rTimeout.redact(slowInput);
+  const secondMs = performance.now() - tSecond;
+  assert.ok(secondMs < 15, `disabled slow rule should not run again, got ${secondMs.toFixed(1)}ms`);
+
+  // 按来源限制最多 32 条自定义规则：第 33 条拒绝
+  const rCap = createRedactor({ maxRulesPerSource: 32 });
+  for (let i = 0; i < 32; i += 1) {
+    rCap.registerRule({ id: `src_rule_${i}`, pattern: slowPattern, source: 'plugin:third.evil' });
+  }
+  assert.throws(
+    () => rCap.registerRule({ id: 'src_rule_32', pattern: slowPattern, source: 'plugin:third.evil' }),
+    /INVALID_REDACTION_RULE/
+  );
+
+  // 即使一次性通过 options.rules 传入 1000 条慢规则，单次 50ms 总预算也保证 <=150ms 返回并触发 onBudgetExhausted
+  let budgetInfo = null;
+  const rBudget = createRedactor({
+    customRuleTimeoutMs: 25,
+    customRulesBudgetMs: 50,
+    onBudgetExhausted: (info) => { budgetInfo = info; }
+  });
+  const thousandSlowRules = Array.from({ length: 1000 }, (_, i) => ({
+    id: `bulk_slow_${i}`,
+    pattern: slowPattern,
+    source: `plugin:bulk-${i}`
+  }));
+  const tBulk = performance.now();
+  rBudget.redact(slowInput, { rules: thousandSlowRules });
+  const bulkMs = performance.now() - tBulk;
+  assert.ok(bulkMs <= 150, `1000 slow rules must be capped by per-call budget (<=150ms), got ${bulkMs.toFixed(1)}ms`);
+  assert.ok(budgetInfo && budgetInfo.skippedCount > 900, 'onBudgetExhausted should fire and skip remaining slow rules');
 
   // 确认正常调用不会阻塞
   const t0 = performance.now();

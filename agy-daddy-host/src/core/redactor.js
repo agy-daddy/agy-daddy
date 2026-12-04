@@ -11,6 +11,8 @@
 
   const DEFAULT_PLACEHOLDER = '<REDACTED>';
   const DEFAULT_CUSTOM_RULE_TIMEOUT_MS = 25;
+  const DEFAULT_CUSTOM_RULES_BUDGET_MS = 50;
+  const DEFAULT_MAX_RULES_PER_SOURCE = 32;
 
   let nodeVm = null;
   try {
@@ -730,7 +732,12 @@
     if (typeof text !== 'string' || !text) return [];
     const candidates = [];
     const customRuleTimeoutMs = options.customRuleTimeoutMs || DEFAULT_CUSTOM_RULE_TIMEOUT_MS;
+    const customRulesBudgetMs = Math.max(10, Number(options.customRulesBudgetMs) || DEFAULT_CUSTOM_RULES_BUDGET_MS);
     const onRuleTimeout = typeof options.onRuleTimeout === 'function' ? options.onRuleTimeout : null;
+    const onBudgetExhausted = typeof options.onBudgetExhausted === 'function' ? options.onBudgetExhausted : null;
+    let customElapsedMs = 0;
+    let budgetExhaustedNotified = false;
+    let skippedCustomCount = 0;
 
     for (const rule of rules) {
       if (rule._disabledByTimeout) continue;
@@ -739,15 +746,23 @@
       }
       let rawMatches = [];
       if (rule.source !== 'builtin' && CUSTOM_REGEX_VM_SCRIPT) {
+        if (customElapsedMs >= customRulesBudgetMs) {
+          skippedCustomCount += 1;
+          continue;
+        }
+        const remainingMs = Math.min(customRuleTimeoutMs, Math.max(5, Math.ceil(customRulesBudgetMs - customElapsedMs)));
+        const tStart = Date.now();
         try {
-          rawMatches = execCustomRuleWithTimeout(rule, text, customRuleTimeoutMs);
+          rawMatches = execCustomRuleWithTimeout(rule, text, remainingMs);
         } catch (err) {
           rule._disabledByTimeout = true;
           if (onRuleTimeout) {
             try { onRuleTimeout(rule, err); } catch {}
           }
+          customElapsedMs += Math.max(1, Date.now() - tStart);
           continue;
         }
+        customElapsedMs += Math.max(0, Date.now() - tStart);
       } else {
         const re = new RegExp(rule.pattern.source, rule.pattern.flags);
         let m;
@@ -782,6 +797,17 @@
           _raw: span.matchedText
         });
       }
+    }
+
+    if (skippedCustomCount > 0 && !budgetExhaustedNotified && onBudgetExhausted) {
+      budgetExhaustedNotified = true;
+      try {
+        onBudgetExhausted({
+          elapsedMs: customElapsedMs,
+          budgetMs: customRulesBudgetMs,
+          skippedCount: skippedCustomCount
+        });
+      } catch {}
     }
 
     const extraSecrets = Array.isArray(options.extraSecrets) ? options.extraSecrets : [];
@@ -837,7 +863,10 @@
       placeholder: initOptions.placeholder || DEFAULT_PLACEHOLDER,
       replaceBuiltins: Boolean(initOptions.replaceBuiltins),
       customRuleTimeoutMs: initOptions.customRuleTimeoutMs || DEFAULT_CUSTOM_RULE_TIMEOUT_MS,
+      customRulesBudgetMs: initOptions.customRulesBudgetMs || DEFAULT_CUSTOM_RULES_BUDGET_MS,
+      maxRulesPerSource: Math.max(1, Number(initOptions.maxRulesPerSource) || DEFAULT_MAX_RULES_PER_SOURCE),
       onRuleTimeout: typeof initOptions.onRuleTimeout === 'function' ? initOptions.onRuleTimeout : null,
+      onBudgetExhausted: typeof initOptions.onBudgetExhausted === 'function' ? initOptions.onBudgetExhausted : null,
       disabledRules: Array.isArray(initOptions.disabledRules) ? [...initOptions.disabledRules] : []
     };
 
@@ -927,6 +956,15 @@
         { ...rawRule, source: rawRule?.source || 'plugin' },
         { overrideBuiltins: Boolean(initOptions.overrideBuiltins || opts?.overrideBuiltins || rawRule?.overrideBuiltins) }
       );
+      if (!registeredRules.has(compiled.id)) {
+        let sameSourceCount = 0;
+        for (const existing of registeredRules.values()) {
+          if (existing.source === compiled.source) sameSourceCount += 1;
+        }
+        if (sameSourceCount >= baseDefaultOptions.maxRulesPerSource) {
+          throw new Error(`INVALID_REDACTION_RULE: source "${compiled.source}" exceeded max custom rule limit (${baseDefaultOptions.maxRulesPerSource})`);
+        }
+      }
       registeredRules.set(compiled.id, compiled);
       return () => {
         if (registeredRules.get(compiled.id) === compiled) {

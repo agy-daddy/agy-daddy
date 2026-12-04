@@ -616,6 +616,8 @@ class AgyDaddyDaemon extends EventEmitter {
     this.redactor = options.redactor || createRedactor({
       rules: loadUserRedactionRules({ stateDir: this.stateDir }),
       customRuleTimeoutMs: 25,
+      customRulesBudgetMs: 50,
+      maxRulesPerSource: 32,
       onRuleTimeout: (rule) => {
         const pluginId = typeof rule?.source === 'string' && rule.source.startsWith('plugin:')
           ? rule.source.slice('plugin:'.length)
@@ -628,6 +630,17 @@ class AgyDaddyDaemon extends EventEmitter {
           outcome: 'denied',
           errorCode: 'REDACTION_RULE_TIMEOUT',
           errorMessage: 'Custom redaction rule exceeded 25ms execution timeout and was auto-disabled'
+        });
+      },
+      onBudgetExhausted: (info) => {
+        this.hostLogger?.warn('redactor', `Custom redaction rules total budget (${info.budgetMs}ms) exhausted; skipped ${info.skippedCount} remaining rule(s)`);
+        this.recordCapabilityAudit('host', 'T0', {
+          capability: 'host:redactor',
+          action: 'redactor-budget-exhausted',
+          target: `skipped:${info.skippedCount}`,
+          outcome: 'denied',
+          errorCode: 'REDACTION_BUDGET_EXHAUSTED',
+          errorMessage: `Custom redaction rules exceeded ${info.budgetMs}ms per-call budget`
         });
       }
     });

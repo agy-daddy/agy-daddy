@@ -2,5 +2,13 @@
   "quick.compact": "/compact",
   "quick.plan": "/plan",
   "quick.grill": "/grill-me",
-  "risk.blocked": "High-risk command blocked from Auto-Accept"
+  "risk.blocked": "High-risk command blocked from Auto-Accept",
+  "secret.title": "Potential Secret / Token Detected",
+  "secret.subtitle": "Detected sensitive values locally before sending (masked; raw secrets are never echoed):",
+  "secret.redactAndSend": "Redact & Send",
+  "secret.redactOnly": "Redact Only (Edit)",
+  "secret.sendAnyway": "Send Anyway",
+  "secret.cancel": "Cancel",
+  "secret.autoRedactedToast": "Auto-redacted {count} secret(s) before sending",
+  "secret.redactedOnlyToast": "Redacted {count} secret(s); you can edit before sending"
 }

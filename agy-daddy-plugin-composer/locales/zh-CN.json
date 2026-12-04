@@ -2,5 +2,13 @@
   "quick.compact": "/compact 压缩",
   "quick.plan": "/plan 规划",
   "quick.grill": "/grill-me 追问对齐",
-  "risk.blocked": "命中高危命令，已阻止自动执行"
+  "risk.blocked": "命中高危命令，已阻止自动执行",
+  "secret.title": "检测到疑似密钥 / Token",
+  "secret.subtitle": "发送前在本地检测到以下敏感信息（已掩码，未回显明文）：",
+  "secret.redactAndSend": "一键脱敏后发送",
+  "secret.redactOnly": "仅脱敏（可再编辑）",
+  "secret.sendAnyway": "仍然发送",
+  "secret.cancel": "取消",
+  "secret.autoRedactedToast": "已自动脱敏 {count} 处敏感信息并发送",
+  "secret.redactedOnlyToast": "已脱敏 {count} 处敏感信息，可继续编辑后发送"
 }

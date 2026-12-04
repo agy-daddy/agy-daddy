@@ -1,0 +1,439 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+const { execFileSync } = require('node:child_process');
+
+const PLUGIN_ROOT = path.resolve(__dirname, '..');
+const HOST_ROOT = process.env.AGY_DADDY_HOST_DIR
+  ? path.resolve(process.env.AGY_DADDY_HOST_DIR)
+  : path.resolve(PLUGIN_ROOT, '..', 'agy-daddy-host');
+
+const { validateManifest, evaluateTrustPolicy } = require(path.join(HOST_ROOT, 'src', 'contracts', 'manifest-validator'));
+const { T1_RESTRICTED_PERMISSIONS } = require(path.join(HOST_ROOT, 'src', 'contracts', 'constants'));
+const { createScopedNetFetch } = require(path.join(HOST_ROOT, 'src', 'core', 'plugin-worker'));
+const { NotificationManager } = require(path.join(HOST_ROOT, 'src', 'core', 'notification-manager'));
+const { TaskEventMonitor } = require(path.join(HOST_ROOT, 'src', 'core', 'task-event-monitor'));
+const { AgyDaddyDaemon } = require(path.join(HOST_ROOT, 'src', 'core', 'daemon'));
+const { CdpInjector } = require(path.join(HOST_ROOT, 'src', 'core', 'injector'));
+const { runDoctor, exportDiagnosticBundle } = require(path.join(HOST_ROOT, 'src', 'core', 'doctor'));
+const { installPlugin, listInstalledPlugins, enablePlugin, disablePlugin, parsePluginSource } = require(path.join(HOST_ROOT, 'src', 'core', 'installer'));
+const { MarketplaceSourceService } = require(path.join(HOST_ROOT, 'src', 'core', 'marketplace-sources'));
+
+const {
+  TELEGRAM_API_ORIGIN,
+  formatTelegramMessage,
+  sendTelegramNotification,
+  activate,
+  deactivate
+} = require('../src/node');
+
+function makeTempDir(t, prefix = 'agy-telegram-test-') {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function startMockTelegramServer(t, handler) {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const rawBody = Buffer.concat(chunks).toString('utf8');
+      let json = null;
+      try {
+        json = rawBody ? JSON.parse(rawBody) : null;
+      } catch {}
+      const entry = {
+        method: req.method,
+        url: req.url,
+        headers: { ...req.headers },
+        rawBody,
+        json
+      };
+      requests.push(entry);
+      if (typeof handler === 'function') {
+        handler(entry, res);
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: true, result: { message_id: requests.length } }));
+    });
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      t.after(() => new Promise((done) => server.close(done)));
+      resolve({
+        server,
+        requests,
+        port: addr.port,
+        origin: `http://127.0.0.1:${addr.port}`
+      });
+    });
+  });
+}
+
+function createLocalRedirectFetch(mockOrigin) {
+  return async (urlStr, init) => {
+    const parsed = new URL(String(urlStr));
+    assert.equal(parsed.origin, TELEGRAM_API_ORIGIN);
+    const localUrl = `${mockOrigin}${parsed.pathname}${parsed.search}`;
+    return globalThis.fetch(localUrl, init);
+  };
+}
+
+test('Telegram 插件清单、T1 最小权限策略、零依赖与紫色主题门禁合规', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'package.json'), 'utf8'));
+  assert.equal(Object.keys(pkg.dependencies || {}).length, 0);
+  assert.equal(pkg.publishConfig?.access, 'public');
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'agy-plugin.json'), 'utf8'));
+  const mRes = validateManifest(manifest);
+  assert.equal(mRes.ok, true, mRes.errors.join('; '));
+  assert.equal(manifest.world, 'isolated');
+  assert.deepEqual(manifest.permissions, ['notifications:channel', 'net:outbound:api.telegram.org']);
+
+  for (const restricted of T1_RESTRICTED_PERMISSIONS) {
+    assert.equal(manifest.permissions.includes(restricted), false, `Must not request T1 restricted perm: ${restricted}`);
+  }
+
+  const t1Policy = evaluateTrustPolicy(manifest, 'T1', []);
+  assert.equal(t1Policy.allowed, true);
+  assert.equal(t1Policy.nodeIsolation, 'worker');
+  assert.ok(t1Policy.granted.includes('notifications:channel'));
+  assert.ok(t1Policy.granted.includes('net:outbound:api.telegram.org'));
+
+  const forbidden = [/#10b981/i, /#34d399/i, /#059669/i, /#38bdf8/i, /#7dd3fc/i, /#0369a1/i, /#0c4a6e/i, /#fb923c/i, /#c2410c/i];
+  const srcText = fs.readFileSync(path.join(PLUGIN_ROOT, 'src', 'node.js'), 'utf8');
+  assert.equal(srcText.includes('registerSection'), false);
+  for (const re of forbidden) {
+    assert.equal(re.test(srcText), false);
+  }
+});
+
+test('Mock Telegram API 端到端：回合结束事件触发 sendMessage，载荷含类型/标题/时间且不含对话正文', async (t) => {
+  const stateDir = makeTempDir(t, 'agy-tg-e2e-');
+  const mockTg = await startMockTelegramServer(t);
+  const botToken = '123456789:SECRET_TELEGRAM_TOKEN_ABC987';
+  const chatId = '-1001234567890';
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'agy-plugin.json'), 'utf8'));
+  const trust = evaluateTrustPolicy(manifest, 'T1', []);
+
+  const mgr = new NotificationManager({ stateDir });
+  const scopedFetch = createScopedNetFetch(
+    manifest.id,
+    trust.granted,
+    null,
+    createLocalRedirectFetch(mockTg.origin)
+  );
+  const hostStub = {
+    pluginId: manifest.id,
+    manifest,
+    permissions: trust.granted,
+    notifications: mgr.createScopedApi(manifest.id, { permissions: trust.granted }),
+    net: { fetch: scopedFetch }
+  };
+
+  await activate(hostStub, { retryDelayMs: 5 });
+  t.after(() => deactivate());
+
+  assert.ok(mgr.listChannels().some((c) => c.id === `${manifest.id}:telegram`));
+
+  mgr.updateConfig({
+    enabled: true,
+    subscribedEvents: ['turn_completed', 'waiting_approval', 'waiting_user_reply', 'error'],
+    channels: {
+      [`${manifest.id}:telegram`]: {
+        enabled: true,
+        config: {
+          botToken,
+          chatId,
+          disableNotification: true
+        }
+      }
+    }
+  });
+
+  // 模拟 TaskEventMonitor 轮询：先建基线，再从 RUNNING 转 IDLE 完成回合
+  const rpcState = {
+    summaries: {
+      'sess-tg-01': {
+        summary: '实现 Telegram 通知插件',
+        status: 'CASCADE_RUN_STATUS_RUNNING',
+        stepCount: 1,
+        lastModifiedTime: '2026-12-04T01:00:00Z'
+      }
+    },
+    steps: [
+      { type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE' }
+    ]
+  };
+
+  const monitor = new TaskEventMonitor({
+    rpcTransport: {
+      async call(method) {
+        if (method === 'GetAllCascadeTrajectories') {
+          return { trajectorySummaries: rpcState.summaries };
+        }
+        if (method === 'GetCascadeTrajectorySteps') {
+          return { steps: rpcState.steps };
+        }
+        return {};
+      }
+    },
+    notificationManager: mgr
+  });
+
+  assert.equal((await monitor.pollOnce()).length, 0);
+
+  rpcState.summaries['sess-tg-01'].status = 'CASCADE_RUN_STATUS_IDLE';
+  rpcState.summaries['sess-tg-01'].stepCount = 2;
+  rpcState.summaries['sess-tg-01'].lastModifiedTime = '2026-12-04T01:05:00Z';
+  rpcState.steps.push({
+    type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+    status: 'CORTEX_STEP_STATUS_DONE',
+    plannerResponse: { response: 'PRIVATE_CHAT_BODY_NEVER_SEND_TO_TELEGRAM' }
+  });
+
+  const events = await monitor.pollOnce();
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, 'turn_completed');
+
+  // TaskEventMonitor 异步派发通知，等待 mock 服务收到请求
+  for (let i = 0; i < 40 && mockTg.requests.length === 0; i++) {
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  assert.equal(mockTg.requests.length, 1);
+
+  const req = mockTg.requests[0];
+  assert.equal(req.method, 'POST');
+  assert.equal(req.url, `/bot${botToken}/sendMessage`);
+  assert.equal(req.json.chat_id, chatId);
+  assert.equal(req.json.disable_notification, true);
+  assert.match(req.json.text, /回合结束 \(turn_completed\)/);
+  assert.match(req.json.text, /会话: 实现 Telegram 通知插件/);
+  assert.match(req.json.text, /时间: \d{4}-\d{2}-\d{2}T/);
+  assert.equal(req.json.text.includes('PRIVATE_CHAT_BODY_NEVER_SEND_TO_TELEGRAM'), false);
+
+  // 发送测试通知走底座统一测试入口
+  const testRes = await mgr.sendTest(`${manifest.id}:telegram`);
+  assert.equal(testRes.ok, true);
+  assert.equal(testRes.statusCode, 200);
+  assert.equal(mockTg.requests.length, 2);
+  assert.match(mockTg.requests[1].json.text, /测试通知 \(test\)/);
+
+  // 确认 Bot Token 仅保存在 secrets 文件，不出现在配置、状态、日志与诊断报告
+  const cfgRaw = fs.readFileSync(path.join(stateDir, 'notifications.json'), 'utf8');
+  const secRaw = fs.readFileSync(path.join(stateDir, 'notifications-secrets.json'), 'utf8');
+  assert.equal(cfgRaw.includes(botToken), false);
+  assert.equal(secRaw.includes(botToken), true);
+
+  const stateJson = JSON.stringify(mgr.getSanitizedState());
+  assert.equal(stateJson.includes(botToken), false);
+  assert.equal(mgr.getSanitizedState().channels.find((c) => c.id === `${manifest.id}:telegram`).secretState.botToken, true);
+
+  // deactivate 注销通道
+  await deactivate();
+  assert.equal(mgr.listChannels().some((c) => c.id === `${manifest.id}:telegram`), false);
+});
+
+test('安全性与失败重试：Bot Token 永不泄露到报错/日志/诊断页，4xx 不重试而 5xx 有限重试', async (t) => {
+  const stateDir = makeTempDir(t, 'agy-tg-sec-');
+  const botToken = '99887766:SECRET_ERR_TOKEN_LEAK_GUARD';
+  const chatId = '55667788';
+
+  // 1. 401 Unauthorized 不重试且不泄露 Token
+  let attempts401 = 0;
+  const mock401 = await startMockTelegramServer(t, (_entry, res) => {
+    attempts401++;
+    res.writeHead(401, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, error_code: 401, description: `Unauthorized for bot${botToken}` }));
+  });
+  const res401 = await sendTelegramNotification(
+    { type: 'turn_completed', title: '测试会话', timestamp: '2026-12-04T01:00:00Z' },
+    { config: { botToken, chatId } },
+    { fetch: createLocalRedirectFetch(mock401.origin), maxRetries: 2, retryDelayMs: 5 }
+  );
+  assert.equal(res401.ok, false);
+  assert.equal(res401.statusCode, 401);
+  assert.equal(attempts401, 1);
+  assert.equal(res401.error.includes(botToken), false);
+  assert.match(res401.error, /<REDACTED>/);
+
+  // 2. 502 Bad Gateway 重试后成功
+  let attempts502 = 0;
+  const mock502 = await startMockTelegramServer(t, (_entry, res) => {
+    attempts502++;
+    if (attempts502 === 1) {
+      res.writeHead(502, { 'content-type': 'text/plain' });
+      res.end('bad gateway');
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: true }));
+  });
+  const res502 = await sendTelegramNotification(
+    { type: 'error', title: '构建失败', timestamp: '2026-12-04T01:00:00Z' },
+    { config: { botToken, chatId } },
+    { fetch: createLocalRedirectFetch(mock502.origin), maxRetries: 1, retryDelayMs: 5 }
+  );
+  assert.equal(res502.ok, true);
+  assert.equal(attempts502, 2);
+
+  // 3. 网络异常（message 中故意带入完整 URL + token）不泄露 Token
+  const resNetErr = await sendTelegramNotification(
+    { type: 'turn_completed', title: '网络异常', timestamp: '2026-12-04T01:00:00Z' },
+    { config: { botToken, chatId } },
+    {
+      maxRetries: 0,
+      fetch: async (url) => {
+        const err = new Error(`connect failed to ${url}`);
+        err.code = 'ECONNREFUSED';
+        throw err;
+      }
+    }
+  );
+  assert.equal(resNetErr.ok, false);
+  assert.equal(resNetErr.error.includes(botToken), false);
+  assert.match(resNetErr.error, /TELEGRAM_NETWORK_ERROR/);
+
+  // 4. 权限拒绝：未授予 net:outbound:api.telegram.org 时 host.net.fetch 拦截
+  const deniedFetch = createScopedNetFetch('community.telegram-notifier', ['notifications:channel'], null, async () => ({ ok: true }));
+  const resDenied = await sendTelegramNotification(
+    { type: 'turn_completed', title: '无外网权限', timestamp: '2026-12-04T01:00:00Z' },
+    { config: { botToken, chatId } },
+    { maxRetries: 0, fetch: deniedFetch }
+  );
+  assert.equal(resDenied.ok, false);
+  assert.match(resDenied.error, /NET_PERMISSION_DENIED/);
+  assert.equal(resDenied.error.includes(botToken), false);
+
+  // 5. 在真实 AgyDaddyDaemon + 诊断页 / doctor / 导出包中验证 Token 零明文
+  const daemon = new AgyDaddyDaemon({
+    stateDir,
+    plugins: [
+      {
+        id: 'community.telegram-notifier',
+        trustLevel: 'T1',
+        enabled: true,
+        installPath: PLUGIN_ROOT,
+        grantedPermissions: ['notifications:channel', 'net:outbound:api.telegram.org']
+      }
+    ],
+    injector: new CdpInjector({ stateDir, discoverTargets: async () => [] })
+  });
+
+  try {
+    const started = await daemon.start();
+    assert.ok(started.port > 0);
+    assert.ok(daemon.notificationManager.listChannels().some((c) => c.id === 'community.telegram-notifier:telegram'));
+
+    await daemon.bridge.invokeHostRoute('/host/notifications/config', {
+      enabled: true,
+      channels: {
+        'community.telegram-notifier:telegram': {
+          enabled: true,
+          config: { botToken, chatId }
+        }
+      }
+    });
+
+    // 记录一条包含敏感文本的故障日志，验证脱敏输出
+    daemon.notificationManager._recordLog({
+      at: new Date().toISOString(),
+      channelId: 'community.telegram-notifier:telegram',
+      displayName: 'Telegram Bot',
+      eventType: 'test',
+      sessionId: 'sess-diag',
+      summary: `token=${botToken}`,
+      ok: false,
+      statusCode: 401,
+      error: `https://api.telegram.org/bot${botToken}/sendMessage failed`,
+      durationMs: 5,
+      isTest: true
+    });
+
+    const diagHtml = await (await fetch(`http://127.0.0.1:${daemon.bridge.port}/diagnostics`)).text();
+    const diagHealth = await (await fetch(`http://127.0.0.1:${daemon.bridge.port}/diagnostics/health`)).text();
+    const doctorJson = JSON.stringify(await runDoctor({ stateDir, skipCdp: true, skipAntigravity: true }));
+    const bundlePath = path.join(stateDir, 'diag-bundle.json');
+    await exportDiagnosticBundle(bundlePath, { stateDir, skipCdp: true, skipAntigravity: true });
+    const bundleText = fs.readFileSync(bundlePath, 'utf8');
+
+    for (const [label, text] of [
+      ['/diagnostics', diagHtml],
+      ['/diagnostics/health', diagHealth],
+      ['doctor', doctorJson],
+      ['bundle', bundleText]
+    ]) {
+      assert.equal(text.includes(botToken), false, `${label} must not leak Bot Token`);
+    }
+  } finally {
+    await daemon.stop();
+  }
+});
+
+test('CLI / 安装器全链路：可通过注册表或本地路径安装、启用并运行在 T1 隔离 Worker', async (t) => {
+  const root = makeTempDir(t, 'agy-tg-cli-');
+  const stateDir = path.join(root, 'state');
+  const pluginsDir = path.join(root, 'plugins');
+  const regPath = path.resolve(PLUGIN_ROOT, '..', 'agy-daddy-registry', 'registry.json');
+
+  // 验证通过短名 'telegram' 从内置注册表解析为 T1 与正确 subpath
+  const parsedSource = parsePluginSource('telegram');
+  assert.equal(parsedSource.trustLevel, 'T1');
+  assert.equal(parsedSource.subpath, 'agy-daddy-plugin-telegram');
+
+  // 验证官方市场目录（Discover 离线兜底）包含 community.telegram-notifier (T1)
+  const marketSvc = new MarketplaceSourceService({ stateDir, workspaceRoot: root });
+  const snap = marketSvc.getCatalogSnapshot();
+  const catEntry = snap.catalog.find((p) => p.id === 'community.telegram-notifier');
+  assert.ok(catEntry, 'community.telegram-notifier should appear in marketplace catalog');
+  assert.equal(catEntry.trustLevel, 'T1');
+  assert.equal(catEntry.shortName, 'telegram');
+
+  // 使用本地插件目录以 T1 身份安装（验证 CLI 安装/启用/列表闭环，无需外网）
+  const installRes = await installPlugin(`local:${PLUGIN_ROOT}`, {
+    stateDir,
+    pluginsDir,
+    registryPath: regPath,
+    trustLevel: 'T1'
+  });
+  assert.equal(installRes.ok, true);
+  assert.equal(installRes.plugin.id, 'community.telegram-notifier');
+  assert.equal(installRes.plugin.trustLevel, 'T1');
+  assert.equal(installRes.plugin.nodeIsolation, 'worker');
+  assert.equal(installRes.plugin.enabled, true);
+
+  disablePlugin('community.telegram-notifier', { stateDir });
+  assert.equal(listInstalledPlugins({ stateDir }).find((p) => p.id === 'community.telegram-notifier').enabled, false);
+
+  enablePlugin('community.telegram-notifier', { stateDir });
+  assert.equal(listInstalledPlugins({ stateDir }).find((p) => p.id === 'community.telegram-notifier').enabled, true);
+
+  // 通过 host CLI 子进程验证 plugin list 输出
+  const cliBin = path.join(HOST_ROOT, 'bin', 'agy-daddy.js');
+  const cliOut = execFileSync(process.execPath, [cliBin, 'plugin', 'list'], {
+    env: {
+      ...process.env,
+      AGY_DADDY_STATE_DIR: stateDir,
+      AGY_DADDY_TEST_MODE: '1'
+    },
+    encoding: 'utf8'
+  });
+  const parsed = JSON.parse(cliOut);
+  assert.equal(parsed.ok, true);
+  assert.ok(parsed.plugins.some((p) => p.id === 'community.telegram-notifier' && p.trustLevel === 'T1' && p.enabled === true));
+
+  // 验证 formatTelegramMessage 对缺失字段的兜底格式
+  const formatted = formatTelegramMessage({ type: 'waiting_approval', sessionId: 'abcdef123456' });
+  assert.match(formatted, /等待审批 \(waiting_approval\)/);
+  assert.match(formatted, /会话: 会话 abcdef12/);
+});

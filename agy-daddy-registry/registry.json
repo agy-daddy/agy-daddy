@@ -269,6 +269,36 @@
       "subpath": "agy-daddy-plugin-customizations",
       "localRepo": "agy-daddy-plugin-customizations",
       "manifestSha512": "sha512-pH+k3z1l8bbXvZ6cI+X4xd/G30CDUfdCmIru36CIEtpLb9kzFSYr0+D2VUIksanXcXjMrr98DTUMOnQtGNt0UA=="
+    },
+    {
+      "id": "community.telegram-notifier",
+      "shortName": "telegram",
+      "publisher": "community",
+      "name": "Telegram 通知通道",
+      "description": "社区 T1 开放通知通道参考实现：通过 Telegram Bot API sendMessage 推送回合结束、等待审批与出错提醒（默认仅含事件类型、会话标题与时间，不含对话正文）",
+      "layer": 4,
+      "category": "notifications",
+      "tags": [
+        "notifications",
+        "telegram",
+        "im",
+        "bot"
+      ],
+      "trustLevel": "T1",
+      "defaultEnabled": false,
+      "version": "1.0.0",
+      "npmPackage": "@agy-daddy/plugin-telegram",
+      "repo": "https://github.com/agy-daddy/agy-daddy.git",
+      "subpath": "agy-daddy-plugin-telegram",
+      "localRepo": "agy-daddy-plugin-telegram",
+      "engines": {
+        "agyDaddy": "^1.2.0"
+      },
+      "permissions": [
+        "notifications:channel",
+        "net:outbound:api.telegram.org"
+      ],
+      "manifestSha512": "sha512-tCWCF9VJ9BX0J7x0DncuZHzT/s7ykuSWt3D+Yt/Rb6VgKfJ8ekchtE6Ns5Mupl3YaKQzTEUxGaIQF0bwpBnjoQ=="
     }
   ]
 }

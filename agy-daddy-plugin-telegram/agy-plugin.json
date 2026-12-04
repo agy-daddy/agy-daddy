@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "community.telegram-notifier",
+  "publisher": "community",
+  "version": "1.0.0",
+  "license": "MIT",
+  "displayName": {
+    "zh-CN": "Telegram 通知通道",
+    "en": "Telegram Notifier"
+  },
+  "description": {
+    "zh-CN": "通过 Telegram Bot API sendMessage 推送 Agy-Daddy 任务状态通知（仅含事件类型、会话标题与时间，默认不含对话正文）",
+    "en": "Push Agy-Daddy task status notifications via Telegram Bot API sendMessage (event type, session title, and timestamp only; no conversation body)"
+  },
+  "engines": {
+    "agyDaddy": "^1.2.0"
+  },
+  "main": "./src/node.js",
+  "world": "isolated",
+  "activationEvents": [
+    "onStartup"
+  ],
+  "permissions": [
+    "notifications:channel",
+    "net:outbound:api.telegram.org"
+  ],
+  "contributes": {
+    "notifications.channels": [
+      {
+        "id": "telegram",
+        "displayName": {
+          "zh-CN": "Telegram Bot",
+          "en": "Telegram Bot"
+        }
+      }
+    ],
+    "locales": "./locales"
+  }
+}

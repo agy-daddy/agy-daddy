@@ -233,7 +233,7 @@
       "id": "community.telegram-notifier",
       "publisher": "community",
       "name": "Telegram 通知通道",
-      "version": "1.0.0",
+      "version": "1.2.0",
       "layer": 4,
       "category": "notifications",
       "tags": [
@@ -254,7 +254,7 @@
         "notifications:channel",
         "net:outbound:api.telegram.org"
       ],
-      "manifestSha512": "sha512-tCWCF9VJ9BX0J7x0DncuZHzT/s7ykuSWt3D+Yt/Rb6VgKfJ8ekchtE6Ns5Mupl3YaKQzTEUxGaIQF0bwpBnjoQ==",
+      "manifestSha512": "sha512-BRB5yGmfEty71met1A3kFRxKRCxZexBBlDKPUSM9B3JxpgwQZ+OAQCIMDbXffYpWcsrWyQokt1ylNFfJG3Timw==",
       "description": "社区 T1 开放通知通道参考实现：通过 Telegram Bot API sendMessage 推送回合结束、等待审批与出错提醒（默认仅含事件类型、会话标题与时间，不含对话正文）"
     }
   ]

@@ -79,6 +79,11 @@ test('validateReleaseConsistency passes on current monorepo packages and catches
   assert.equal(okRes.ok, true);
   assert.equal(okRes.checked.length, 19);
 
+  const rootVersion = require(path.join(ROOT_DIR, 'package.json')).version;
+  const coordinatedRes = validateReleaseConsistency({ rootDir: ROOT_DIR, packages, expectedVersion: rootVersion });
+  assert.equal(coordinatedRes.ok, true, `Coordinated release version drift: ${coordinatedRes.errors.join('; ')}`);
+  assert.equal(coordinatedRes.checked.length, 19);
+
   const exactRes = validateReleaseConsistency({ rootDir: ROOT_DIR, packages: [packages[0]], expectedVersion: packages[0].version });
   assert.equal(exactRes.ok, true);
   assert.equal(exactRes.checked.length, 1);

@@ -211,13 +211,17 @@ async function sendTelegramNotification(event, ctx = {}, options = {}) {
     } catch (err) {
       if (timer) clearTimeout(timer);
       const isAbort = err?.name === 'AbortError';
-      const errCode = typeof err?.code === 'string' && err.code.trim() ? ` (${err.code.trim()})` : '';
+      const rawCode = typeof err?.code === 'string' && err.code.trim()
+        ? err.code.trim()
+        : (typeof err?.cause?.code === 'string' && err.cause.code.trim() ? err.cause.code.trim() : '');
+      const errCode = rawCode ? ` (${rawCode})` : '';
+      const isNetPermDenied = String(err?.message || '').startsWith('NET_PERMISSION_DENIED');
       lastFailureError = isAbort
         ? `TELEGRAM_TIMEOUT (${timeoutMs}ms)`
-        : (String(err?.message || '').startsWith('NET_PERMISSION_DENIED')
+        : (isNetPermDenied
             ? redactToken(err.message, botToken)
             : `TELEGRAM_NETWORK_ERROR${errCode}`);
-      if (attempt === maxRetries) {
+      if (isNetPermDenied || attempt === maxRetries) {
         return { ok: false, statusCode: 0, error: lastFailureError };
       }
     }
@@ -253,6 +257,11 @@ function createTelegramChannelDefinition(options = {}) {
 async function activate(host, options = {}) {
   if (!host?.notifications || typeof host.notifications.registerChannel !== 'function') {
     throw new Error('HOST_NOTIFICATIONS_UNAVAILABLE: 宿主未提供 host.notifications.registerChannel 接口');
+  }
+
+  if (activeHandle && typeof activeHandle.dispose === 'function') {
+    await activeHandle.dispose();
+    activeHandle = null;
   }
 
   const fetchImpl = options.fetch || (host?.net?.fetch ? (url, init) => host.net.fetch(url, init) : globalThis.fetch);

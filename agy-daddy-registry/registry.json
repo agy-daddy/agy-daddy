@@ -286,7 +286,7 @@
       ],
       "trustLevel": "T1",
       "defaultEnabled": false,
-      "version": "1.0.0",
+      "version": "1.2.0",
       "npmPackage": "@agy-daddy/plugin-telegram",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-telegram",
@@ -298,7 +298,7 @@
         "notifications:channel",
         "net:outbound:api.telegram.org"
       ],
-      "manifestSha512": "sha512-tCWCF9VJ9BX0J7x0DncuZHzT/s7ykuSWt3D+Yt/Rb6VgKfJ8ekchtE6Ns5Mupl3YaKQzTEUxGaIQF0bwpBnjoQ=="
+      "manifestSha512": "sha512-BRB5yGmfEty71met1A3kFRxKRCxZexBBlDKPUSM9B3JxpgwQZ+OAQCIMDbXffYpWcsrWyQokt1ylNFfJG3Timw=="
     }
   ]
 }

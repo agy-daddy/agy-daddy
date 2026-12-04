@@ -1529,3 +1529,225 @@ test('AGYD-59：showContextDisplay 开关可关闭上下文窗口胶囊与面板
     await harness.cleanup();
   }
 });
+
+test('AGYD-59：attachOfficialContextIndicator 独立开关挂接官方 [data-testid="context-usage-indicator"]，支持热切换、防冲突与卸载零残留', async () => {
+  const { createMockDocument, createMockElement } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
+  const doc = createMockDocument();
+
+  // 增强 doc 事件分发以还原真实浏览器 capture → target → bubble 阶段，并追踪监听器注册/移除计数
+  const docCapture = new Map();
+  const docBubble = new Map();
+  const origAdd = doc.addEventListener.bind(doc);
+  const origRemove = doc.removeEventListener.bind(doc);
+  doc.addEventListener = (type, fn, capture = false) => {
+    const bucket = capture ? docCapture : docBubble;
+    if (!bucket.has(type)) bucket.set(type, new Set());
+    bucket.get(type).add(fn);
+    return origAdd(type, fn, capture);
+  };
+  doc.removeEventListener = (type, fn, capture = false) => {
+    const bucket = capture ? docCapture : docBubble;
+    bucket.get(type)?.delete(fn);
+    return origRemove(type, fn, capture);
+  };
+
+  function dispatchRealEvent(type, targetEl, ancestorChain = []) {
+    let defaultPrevented = false;
+    let propagationStopped = false;
+    let immediateStopped = false;
+    const ev = {
+      type,
+      target: targetEl,
+      get defaultPrevented() { return defaultPrevented; },
+      preventDefault() { defaultPrevented = true; },
+      stopPropagation() { propagationStopped = true; },
+      stopImmediatePropagation() { propagationStopped = true; immediateStopped = true; }
+    };
+    for (const fn of Array.from(docCapture.get(type) || [])) {
+      fn(ev);
+      if (immediateStopped) break;
+    }
+    if (!propagationStopped) {
+      targetEl.dispatchEvent(ev);
+      for (const anc of ancestorChain) {
+        if (propagationStopped) break;
+        anc.dispatchEvent(ev);
+      }
+    }
+    if (!propagationStopped) {
+      for (const fn of Array.from(docBubble.get(type) || [])) {
+        fn(ev);
+        if (immediateStopped) break;
+      }
+    }
+    return ev;
+  }
+
+  const userMsg = createMockElement('div', doc);
+  userMsg.setAttribute('data-testid', 'user-message');
+  userMsg.textContent = 'hello';
+  doc.body.appendChild(userMsg);
+
+  // 模拟 Antigravity 2.38.0 实机探测到的官方上下文指示器 DOM 结构
+  const officialBtn = createMockElement('button', doc);
+  officialBtn.setAttribute('type', 'button');
+  officialBtn.setAttribute('data-testid', 'context-usage-indicator');
+  officialBtn.setAttribute('data-base-ui-click-trigger', '');
+  officialBtn.setAttribute('aria-haspopup', 'dialog');
+  officialBtn.setAttribute('aria-expanded', 'false');
+  officialBtn.setAttribute('aria-label', 'Context window 30% full');
+  officialBtn.getBoundingClientRect = () => ({ left: 688, top: 646, right: 716, bottom: 674, width: 28, height: 28 });
+  const officialSvg = createMockElement('svg', doc);
+  officialBtn.appendChild(officialSvg);
+  doc.body.appendChild(officialBtn);
+
+  let nativePopoverClicks = 0;
+  officialBtn.addEventListener('click', () => {
+    nativePopoverClicks += 1;
+  });
+
+  const cid = '22222222-3333-4444-5555-666666666666';
+  let usedInputTokens = 24000;
+  const harness = createMockHostHarness({
+    document: doc,
+    pageUrl: `https://127.0.0.1:51410/cascade/${cid}`,
+    onRpc(method) {
+      if (method === 'GetAvailableModels') {
+        return { models: { 'claude-sonnet-4': { maxTokens: 200000 } } };
+      }
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            [cid]: {
+              summary: 'Official indicator hook test',
+              status: 'CASCADE_RUN_STATUS_IDLE',
+              lastModifiedTime: '2026-12-04T10:00:00Z'
+            }
+          }
+        };
+      }
+      if (method === 'GetCascadeTrajectoryGeneratorMetadata') {
+        return {
+          generatorMetadata: [
+            {
+              stepIndices: [0],
+              createdAt: '2026-12-04T10:00:00Z',
+              chatModel: {
+                model: 'claude-sonnet-4',
+                usage: { responseId: `hook-${usedInputTokens}`, inputTokens: usedInputTokens, cacheReadTokens: 36000, outputTokens: 800 },
+                chatStartMetadata: { contextWindowMetadata: { maxContextTokens: 200000 } }
+              }
+            }
+          ]
+        };
+      }
+      if (method === 'GetCascadeTrajectory') {
+        return {
+          steps: [
+            { status: 'CORTEX_STEP_STATUS_DONE', userInput: { userResponse: 'hello' } },
+            { status: 'CORTEX_STEP_STATUS_DONE', plannerResponse: { response: 'world' } }
+          ]
+        };
+      }
+      return {};
+    }
+  });
+
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    const shadowRoot = doc.getElementById('agy-daddy-host').shadowRoot;
+    const outerPopover = shadowRoot.querySelector('[data-agy-popover="agy-daddy.context:context-panel"]');
+    assert.ok(outerPopover);
+
+    // 1. 默认态（showContextDisplay=true, attachOfficialContextIndicator=false）：
+    //    不挂载官方指示器 capture 监听，点击官方按钮仅走原生行为、不弹 agy-daddy 面板
+    const clickCaptureBaseline = (docCapture.get('click') || new Set()).size;
+    const mousedownCaptureBaseline = (docCapture.get('mousedown') || new Set()).size;
+    dispatchRealEvent('mousedown', officialSvg, [officialBtn]);
+    const evDefault = dispatchRealEvent('click', officialSvg, [officialBtn]);
+    assert.equal(nativePopoverClicks, 1);
+    assert.equal(evDefault.defaultPrevented, false);
+    assert.equal(outerPopover.hidden, true);
+
+    // 2. 关闭自绘胶囊 + 开启 attachOfficialContextIndicator：
+    //    自绘胶囊隐藏，点击官方指示器（含子 SVG + mousedown/click）打开 agy-daddy 面板且拦截原生弹窗
+    await harness.updatePluginSettings('agy-daddy.context', {
+      showContextDisplay: false,
+      attachOfficialContextIndicator: true
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(doc.getElementById('agy-pulse-context-wrap'), null);
+    assert.equal((docCapture.get('click') || new Set()).size, clickCaptureBaseline + 1);
+    assert.equal((docCapture.get('mousedown') || new Set()).size, mousedownCaptureBaseline + 1);
+
+    dispatchRealEvent('mousedown', officialSvg, [officialBtn]);
+    const evOpen = dispatchRealEvent('click', officialSvg, [officialBtn]);
+    assert.equal(nativePopoverClicks, 1, '开启挂接后应拦截官方原生 click，避免双弹窗冲突');
+    assert.equal(evOpen.defaultPrevented, true);
+    assert.equal(outerPopover.hidden, false);
+    assert.equal(outerPopover.getAttribute('data-placement'), 'top');
+    const panelEl = shadowRoot.querySelector('#agy-context-panel');
+    assert.ok(panelEl && panelEl.textContent.includes('60.8k'));
+
+    // 数据刷新时即使 showContextDisplay=false，挂接模式下面板内容仍实时更新
+    usedInputTokens = 54000;
+    let ctxUi = null;
+    await harness.rendererHost.mountPlugin('test.ctx.official.hook', {
+      mount(ctx) { ctxUi = ctx.services.get('context-ui'); }
+    });
+    await ctxUi.rescan();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(panelEl.textContent.includes('90.8k'), `期望面板刷新为 90.8k，实际: ${panelEl.textContent.slice(0, 120)}`);
+
+    // 再次点击官方指示器（完整 mousedown → click）应平稳关闭面板，不被 outside-mousedown 误关后重开
+    dispatchRealEvent('mousedown', officialSvg, [officialBtn]);
+    const evClose = dispatchRealEvent('click', officialSvg, [officialBtn]);
+    assert.equal(nativePopoverClicks, 1);
+    assert.equal(evClose.defaultPrevented, true);
+    assert.equal(outerPopover.hidden, true);
+
+    // 3. 热关闭 attachOfficialContextIndicator：立即卸载 capture 监听并恢复原生点击行为
+    dispatchRealEvent('mousedown', officialBtn, []);
+    dispatchRealEvent('click', officialBtn, []);
+    assert.equal(outerPopover.hidden, false);
+
+    await harness.updatePluginSettings('agy-daddy.context', {
+      showContextDisplay: false,
+      attachOfficialContextIndicator: false
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(outerPopover.hidden, true);
+    assert.equal((docCapture.get('click') || new Set()).size, clickCaptureBaseline);
+    assert.equal((docCapture.get('mousedown') || new Set()).size, mousedownCaptureBaseline);
+
+    dispatchRealEvent('mousedown', officialBtn, []);
+    const evRestored = dispatchRealEvent('click', officialBtn, []);
+    assert.equal(nativePopoverClicks, 2, '关闭挂接开关后应恢复触发官方原生点击');
+    assert.equal(evRestored.defaultPrevented, false);
+    assert.equal(outerPopover.hidden, true);
+
+    // 4. 两个开关同时开启后直接卸载插件：零监听器残留
+    await harness.updatePluginSettings('agy-daddy.context', {
+      showContextDisplay: true,
+      attachOfficialContextIndicator: true
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.ok(doc.getElementById('agy-pulse-context-wrap'));
+    assert.equal((docCapture.get('click') || new Set()).size, clickCaptureBaseline + 1);
+
+    await harness.rendererHost.disposePlugin('test.ctx.official.hook');
+    await harness.unloadPlugin('agy-daddy.context');
+    harness.assertCleanDispose('agy-daddy.context');
+    assert.equal((docCapture.get('click') || new Set()).size, clickCaptureBaseline);
+    assert.equal((docCapture.get('mousedown') || new Set()).size, mousedownCaptureBaseline);
+
+    const evAfterDispose = dispatchRealEvent('click', officialBtn, []);
+    assert.equal(nativePopoverClicks, 3);
+    assert.equal(evAfterDispose.defaultPrevented, false);
+  } finally {
+    await harness.cleanup();
+  }
+});

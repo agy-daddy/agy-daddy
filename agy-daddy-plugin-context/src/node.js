@@ -103,7 +103,7 @@ function computeTailFingerprint(gmRows, steps, settings, title, cascadeId, curre
   const tailSteps = steps.length > 0
     ? steps.slice(Math.max(0, steps.length - 2)).map(summarizeStepForFingerprint).join('||')
     : 'none';
-  const settingsSig = `${settings.showContextDisplay ? 1 : 0}|${settings.displayLocation}|${settings.showSpeed ? 1 : 0}|${settings.showCost ? 1 : 0}|${settings.warnThreshold}|${settings.cliffThreshold}|${settings.compactPolicy}|${settings.autoCompactOnCacheDrop ? 1 : 0}`;
+  const settingsSig = `${settings.showContextDisplay ? 1 : 0}|${settings.attachOfficialContextIndicator ? 1 : 0}|${settings.displayLocation}|${settings.showSpeed ? 1 : 0}|${settings.showCost ? 1 : 0}|${settings.warnThreshold}|${settings.cliffThreshold}|${settings.compactPolicy}|${settings.autoCompactOnCacheDrop ? 1 : 0}`;
   return `${gmRows.length}#${lastGmSig}#${steps.length}#${tailSteps}#${settingsSig}#${title || ''}#${currencyKey || ''}`;
 }
 
@@ -350,6 +350,7 @@ async function activate(host) {
   function loadSettings() {
     const saved = (typeof host.settings?.get === 'function' ? host.settings.get() : null) || {};
     const showContextDisplay = saved.showContextDisplay !== false && saved.displayLocation !== 'off';
+    const attachOfficialContextIndicator = saved.attachOfficialContextIndicator === true;
     let displayLocation = 'composer';
     if (saved.displayLocation === 'topbar' || saved.displayLocation === 'composer') {
       displayLocation = saved.displayLocation;
@@ -368,6 +369,7 @@ async function activate(host) {
     const cliffThreshold = String(saved.cliffThreshold ?? (saved.cliffThresholdTokens ? String(saved.cliffThresholdTokens) : '328K')).trim() || '328K';
     return {
       showContextDisplay,
+      attachOfficialContextIndicator,
       displayLocation,
       showSpeed,
       showCost,
@@ -407,6 +409,7 @@ async function activate(host) {
       referenceCost: null,
       usageServiceAvailable: usageAvailable,
       showContextDisplay: settings.showContextDisplay,
+      attachOfficialContextIndicator: settings.attachOfficialContextIndicator,
       displayLocation: settings.displayLocation,
       showSpeed: settings.showSpeed,
       showCost: settings.showCost,
@@ -423,6 +426,7 @@ async function activate(host) {
       latestSnapshot = {
         ...(latestSnapshot || buildEmptySnapshot(settings)),
         showContextDisplay: settings.showContextDisplay,
+        attachOfficialContextIndicator: settings.attachOfficialContextIndicator,
         displayLocation: settings.displayLocation,
         showSpeed: settings.showSpeed,
         showCost: settings.showCost,
@@ -444,6 +448,7 @@ async function activate(host) {
     latestSnapshot = {
       ...latestSnapshot,
       showContextDisplay: settings.showContextDisplay,
+      attachOfficialContextIndicator: settings.attachOfficialContextIndicator,
       displayLocation: settings.displayLocation,
       showSpeed: settings.showSpeed,
       showCost: settings.showCost,
@@ -784,6 +789,7 @@ async function activate(host) {
       usageServiceAvailable,
       alerts: [],
       showContextDisplay: settings.showContextDisplay,
+      attachOfficialContextIndicator: settings.attachOfficialContextIndicator,
       displayLocation: settings.displayLocation,
       showSpeed: settings.showSpeed,
       showCost: settings.showCost,
@@ -893,6 +899,7 @@ async function activate(host) {
         ...(latestSnapshot || {}),
         ...payload,
         showContextDisplay: payload.showContextDisplay ?? settings.showContextDisplay,
+        attachOfficialContextIndicator: payload.attachOfficialContextIndicator ?? settings.attachOfficialContextIndicator,
         displayLocation: payload.displayLocation ?? settings.displayLocation,
         showSpeed: payload.showSpeed ?? settings.showSpeed,
         showCost: payload.showCost ?? settings.showCost,

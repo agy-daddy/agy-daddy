@@ -51,9 +51,32 @@ function formatStatusBadge(snap, liveSpeed = null) {
   return STATUS_BADGE_MAP[status] || null;
 }
 
+const OFFICIAL_CONTEXT_INDICATOR_SELECTOR = '[data-testid="context-usage-indicator"]';
+
+function findOfficialContextIndicator(target) {
+  if (!target) return null;
+  const el = target.nodeType === 3 ? target.parentElement : target;
+  if (!el) return null;
+  if (typeof el.matches === 'function' && el.matches(OFFICIAL_CONTEXT_INDICATOR_SELECTOR)) {
+    return el;
+  }
+  if (typeof el.closest === 'function') {
+    return el.closest(OFFICIAL_CONTEXT_INDICATOR_SELECTOR);
+  }
+  let cur = el;
+  while (cur) {
+    if (typeof cur.getAttribute === 'function' && cur.getAttribute('data-testid') === 'context-usage-indicator') {
+      return cur;
+    }
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
 function normalizeContextSettings(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const showContextDisplay = src.showContextDisplay !== false && src.displayLocation !== 'off';
+  const attachOfficialContextIndicator = src.attachOfficialContextIndicator === true;
   let displayLocation = 'composer';
   if (src.displayLocation === 'topbar' || src.displayLocation === 'composer') {
     displayLocation = src.displayLocation;
@@ -72,6 +95,7 @@ function normalizeContextSettings(raw = {}) {
   const cliffThreshold = String(src.cliffThreshold ?? (src.cliffThresholdTokens ? String(src.cliffThresholdTokens) : '328K')).trim() || '328K';
   return {
     showContextDisplay,
+    attachOfficialContextIndicator,
     displayLocation,
     showSpeed,
     showCost,
@@ -322,6 +346,7 @@ async function mount(ctx) {
       referenceCost: null,
       usageServiceAvailable: null,
       showContextDisplay: settings.showContextDisplay,
+      attachOfficialContextIndicator: settings.attachOfficialContextIndicator,
       displayLocation: settings.displayLocation,
       showSpeed: settings.showSpeed,
       showCost: settings.showCost,
@@ -923,6 +948,45 @@ async function mount(ctx) {
     }
   });
 
+  function canOpenContextPanel() {
+    return Boolean(settings.showContextDisplay || settings.attachOfficialContextIndicator);
+  }
+
+  let officialHookAttached = false;
+
+  const onOfficialIndicatorMouseDown = (e) => {
+    if (!settings.attachOfficialContextIndicator) return;
+    const indicator = findOfficialContextIndicator(e?.target);
+    if (!indicator) return;
+    // Prevent host-runtime bubble-phase outside-mousedown handler from dismissing
+    // the panel before the subsequent click toggles its actual open/closed state.
+    e?.stopPropagation?.();
+  };
+
+  const onOfficialIndicatorClick = (e) => {
+    if (!settings.attachOfficialContextIndicator) return;
+    const indicator = findOfficialContextIndicator(e?.target);
+    if (!indicator) return;
+    e?.preventDefault?.();
+    e?.stopPropagation?.();
+    e?.stopImmediatePropagation?.();
+    const anchorRect = extractAnchorRect(indicator);
+    popoverHandle?.toggle(undefined, { anchorRect, placement: 'top' });
+  };
+
+  function syncOfficialIndicatorHook() {
+    const shouldAttach = Boolean(settings.attachOfficialContextIndicator);
+    if (shouldAttach && !officialHookAttached) {
+      docRefGlobal?.addEventListener?.('mousedown', onOfficialIndicatorMouseDown, true);
+      docRefGlobal?.addEventListener?.('click', onOfficialIndicatorClick, true);
+      officialHookAttached = true;
+    } else if (!shouldAttach && officialHookAttached) {
+      docRefGlobal?.removeEventListener?.('mousedown', onOfficialIndicatorMouseDown, true);
+      docRefGlobal?.removeEventListener?.('click', onOfficialIndicatorClick, true);
+      officialHookAttached = false;
+    }
+  }
+
   function syncDisplayLocation() {
     if (!settings.showContextDisplay) {
       if (typeof stopUnit === 'function') {
@@ -932,7 +996,9 @@ async function mount(ctx) {
       unitNode = null;
       ctx.topbar?.setAvailable?.(false);
       pulseController.setEnabled(false);
-      popoverHandle?.toggle(false);
+      if (!settings.attachOfficialContextIndicator) {
+        popoverHandle?.toggle(false);
+      }
       return;
     }
     if (settings.displayLocation === 'topbar') {
@@ -974,18 +1040,21 @@ async function mount(ctx) {
   }
 
   function syncActiveDisplays() {
-    if (!settings.showContextDisplay) return;
-    if (settings.displayLocation === 'topbar') {
-      void updateUnitDom(latestSnapshot, latestLiveSpeed);
-    } else {
-      pulseController.update(latestSnapshot, {
-        showSpeed: settings.showSpeed,
-        showCost: settings.showCost,
-        liveSpeed: latestLiveSpeed,
-        showQuickCompact
-      });
+    if (settings.showContextDisplay) {
+      if (settings.displayLocation === 'topbar') {
+        void updateUnitDom(latestSnapshot, latestLiveSpeed);
+      } else {
+        pulseController.update(latestSnapshot, {
+          showSpeed: settings.showSpeed,
+          showCost: settings.showCost,
+          liveSpeed: latestLiveSpeed,
+          showQuickCompact
+        });
+      }
     }
-    updatePanelDom(latestSnapshot, latestLiveSpeed);
+    if (canOpenContextPanel()) {
+      updatePanelDom(latestSnapshot, latestLiveSpeed);
+    }
   }
 
   function getLiveAssistantText() {
@@ -1177,10 +1246,20 @@ async function mount(ctx) {
     ? ctx.settings.onChange((nextValues, changedKeys) => {
         const prevPoll = settings.pollIntervalMs;
         const prevShowContextDisplay = settings.showContextDisplay;
+        const prevAttachOfficial = settings.attachOfficialContextIndicator;
         const prevLocation = settings.displayLocation;
         const prevShowCost = settings.showCost;
         settings = normalizeContextSettings(nextValues);
         const keys = Array.isArray(changedKeys) ? changedKeys : [];
+        if (
+          settings.attachOfficialContextIndicator !== prevAttachOfficial
+          || keys.includes('attachOfficialContextIndicator')
+        ) {
+          syncOfficialIndicatorHook();
+          if (!canOpenContextPanel()) {
+            popoverHandle?.toggle(false);
+          }
+        }
         if (
           settings.showContextDisplay !== prevShowContextDisplay
           || settings.displayLocation !== prevLocation
@@ -1188,7 +1267,9 @@ async function mount(ctx) {
           || keys.includes('displayLocation')
           || keys.includes('showPulseCapsule')
         ) {
-          popoverHandle?.toggle(false);
+          if (!canOpenContextPanel() || settings.displayLocation !== prevLocation || !settings.attachOfficialContextIndicator) {
+            popoverHandle?.toggle(false);
+          }
           syncDisplayLocation();
         }
         if (latestSnapshot && latestSnapshot.hasSession) {
@@ -1248,14 +1329,19 @@ async function mount(ctx) {
     },
     triggerCompact: (opts) => sendCompactSafely(opts),
     togglePanel(force, opts) {
-      if (!settings.showContextDisplay) {
+      if (!canOpenContextPanel()) {
         popoverHandle?.toggle(false);
         return false;
       }
       let resolvedOpts = opts;
-      if (!resolvedOpts && settings.displayLocation === 'composer') {
-        const btn = docRefGlobal?.querySelector?.('[data-agy-context-capsule="1"]');
-        resolvedOpts = { anchorRect: extractAnchorRect(btn), placement: 'top' };
+      if (!resolvedOpts) {
+        if (settings.showContextDisplay && settings.displayLocation === 'composer') {
+          const btn = docRefGlobal?.querySelector?.('[data-agy-context-capsule="1"]');
+          resolvedOpts = { anchorRect: extractAnchorRect(btn), placement: 'top' };
+        } else if (!settings.showContextDisplay && settings.attachOfficialContextIndicator) {
+          const officialBtn = docRefGlobal?.querySelector?.(OFFICIAL_CONTEXT_INDICATOR_SELECTOR);
+          resolvedOpts = { anchorRect: extractAnchorRect(officialBtn), placement: 'top' };
+        }
       }
       return popoverHandle?.toggle(force, resolvedOpts);
     },
@@ -1268,6 +1354,7 @@ async function mount(ctx) {
   if (initDomCtx.isNewEmptyChat) {
     resetToEmptySessionState(null);
   }
+  syncOfficialIndicatorHook();
   syncDisplayLocation();
   await refresh(false);
   startPollLoop();
@@ -1277,6 +1364,13 @@ async function mount(ctx) {
     () => { if (typeof stopPoll === 'function') stopPoll(); stopPoll = null; },
     () => { if (typeof stopLiveTick === 'function') stopLiveTick(); stopLiveTick = null; },
     () => docRefGlobal?.removeEventListener?.('input', onDocInput, true),
+    () => {
+      if (officialHookAttached) {
+        docRefGlobal?.removeEventListener?.('mousedown', onOfficialIndicatorMouseDown, true);
+        docRefGlobal?.removeEventListener?.('click', onOfficialIndicatorClick, true);
+        officialHookAttached = false;
+      }
+    },
     () => {
       for (const tid of Array.from(trackedTimers)) clearTimeout(tid);
       trackedTimers.clear();
@@ -1301,6 +1395,8 @@ function dispose() {
 }
 
 module.exports = {
+  OFFICIAL_CONTEXT_INDICATOR_SELECTOR,
+  findOfficialContextIndicator,
   normalizeContextSettings,
   formatStatusBadge,
   formatTopbarRingLabel,

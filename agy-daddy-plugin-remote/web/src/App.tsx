@@ -867,6 +867,7 @@ const ConnectedSheets = memo(function ConnectedSheets() {
           onOpenChannels={() => remoteStore.setActiveSheet('channels')}
           onOpenTasks={() => remoteStore.setActiveSheet('tasks')}
           onShowToast={(msg: string) => remoteStore.showToast(msg)}
+          onLogout={() => remoteStore.logoutToken()}
           onClose={closeSheet}
         />
       )}

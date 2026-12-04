@@ -38,7 +38,42 @@ export interface CustomMenuSheetProps {
   onOpenChannels: () => void;
   onOpenTasks: () => void;
   onShowToast: (msg: string) => void;
+  onLogout?: () => void;
   onClose: () => void;
+}
+
+export function resolveSafeCommandTitle(
+  cmd: Pick<SafeCommandItem, 'id' | 'title'>,
+  locale: SupportedLocale | string
+): string {
+  if (typeof cmd.title === 'string') {
+    const trimmed = cmd.title.trim();
+    return trimmed || cmd.id;
+  }
+  if (cmd.title && typeof cmd.title === 'object') {
+    const direct = cmd.title[locale];
+    if (typeof direct === 'string' && direct.trim()) return direct.trim();
+    const langPrefix = String(locale || '').split('-')[0];
+    if (langPrefix) {
+      const prefixDirect = cmd.title[langPrefix];
+      if (typeof prefixDirect === 'string' && prefixDirect.trim()) return prefixDirect.trim();
+      const matchedKey = Object.keys(cmd.title).find(
+        (k) => k.toLowerCase().startsWith(`${langPrefix.toLowerCase()}-`)
+      );
+      if (matchedKey && typeof cmd.title[matchedKey] === 'string' && cmd.title[matchedKey].trim()) {
+        return cmd.title[matchedKey].trim();
+      }
+    }
+    for (const fallbackKey of ['zh-CN', 'en']) {
+      const val = cmd.title[fallbackKey];
+      if (typeof val === 'string' && val.trim()) return val.trim();
+    }
+    const firstNonEmpty = Object.values(cmd.title).find(
+      (v): v is string => typeof v === 'string' && Boolean(v.trim())
+    );
+    if (firstNonEmpty) return firstNonEmpty.trim();
+  }
+  return cmd.id;
 }
 
 const COLOR_THEMES: Array<{ id: ColorThemeId; swatchCls: string }> = [
@@ -77,6 +112,7 @@ export function CustomMenuSheet({
   onOpenChannels,
   onOpenTasks,
   onShowToast,
+  onLogout,
   onClose
 }: CustomMenuSheetProps) {
   const { locale, setLocale, t } = useI18n();
@@ -84,6 +120,11 @@ export function CustomMenuSheet({
   const [diag, setDiag] = useState<DiagnosticsResponse | null>(null);
   const [commands, setCommands] = useState<SafeCommandItem[]>([]);
   const [runningCmdId, setRunningCmdId] = useState('');
+  const [confirmLogout, setConfirmLogout] = useState(false);
+
+  useEffect(() => {
+    if (!open) setConfirmLogout(false);
+  }, [open]);
 
   useEffect(() => {
     if (!open || !diagOpen) return;
@@ -324,7 +365,7 @@ export function CustomMenuSheet({
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     {commands.map((cmd) => (
                       <div key={cmd.id} className={styles.rowBetween}>
-                        <span style={{ fontSize: 12.5 }}>{cmd.title}</span>
+                        <span style={{ fontSize: 12.5 }}>{resolveSafeCommandTitle(cmd, locale)}</span>
                         <button
                           type="button"
                           className="ag-pill-btn"
@@ -344,6 +385,49 @@ export function CustomMenuSheet({
             </div>
           )}
         </div>
+
+        {onLogout && (
+          <div className={styles.card}>
+            {!confirmLogout ? (
+              <button
+                type="button"
+                className={styles.rowBtn}
+                onClick={() => setConfirmLogout(true)}
+                data-testid="menu-logout-btn"
+              >
+                <span>{t('menu.logout')}</span>
+                <span>→</span>
+              </button>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div className={styles.noteText}>{t('menu.logoutConfirmHint')}</div>
+                <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    className="ag-pill-btn"
+                    onClick={() => setConfirmLogout(false)}
+                    data-testid="menu-logout-cancel-btn"
+                  >
+                    {t('menu.logoutCancel')}
+                  </button>
+                  <button
+                    type="button"
+                    className="ag-pill-btn"
+                    data-tone="danger"
+                    onClick={() => {
+                      setConfirmLogout(false);
+                      onClose();
+                      onLogout();
+                    }}
+                    data-testid="menu-logout-confirm-btn"
+                  >
+                    {t('menu.logoutConfirm')}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </BottomSheet>
   );

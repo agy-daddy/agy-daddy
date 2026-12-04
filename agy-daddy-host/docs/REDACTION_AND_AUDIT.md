@@ -102,7 +102,7 @@ interface RedactionRule {
   confidence?: 'high' | 'medium' | 'low';
   score?: number;             // 0..1
   description?: string;
-  pattern: RegExp | string;   // 正则或字符串（<=512 字符，自动补齐 g 标志，禁止空匹配、回溯引用与嵌套量词 ReDoS 风险结构）
+  pattern: RegExp | string;   // 正则或字符串（<=512 字符，自动补齐 g 标志，禁止空匹配、回溯引用、嵌套量词、相邻无界量词、超过 6 个无界量词以及带量词的交替分组）
   flags?: string;             // pattern 为字符串时的正则标志
   redactGroup?: number;       // 仅替换指定捕获组（如 1），保留 key= 前缀
   placeholder?: string;       // 默认替换占位
@@ -178,7 +178,7 @@ agy-daddy redact rules remove internal_api_key
 - **RPC 写操作与越权访问**（`rpc:write` / `rpc:read`）：调用 `RPC_WRITE_ALLOWLIST` 方法或触发 `RPC_PERMISSION_DENIED` / `RPC_METHOD_BLOCKED`。
 - **宿主控制、启动注入、通知通道、桌面覆盖层**（`host:control`、`host:launch-args`、`notifications:channel`、`ui:desktop-overlay`）。
 
-> **审计安全边界说明**：`net:outbound:*`、`rpc:*`、`host:*`、`notifications:channel`、`ui:desktop-overlay` 与 `host.storage.*` 由宿主机进程直接记录，属权威宿主侧记录；而 worker 内的 `fs` / `process:spawn` 审计属于进程内 best-effort 自上报（不是防篡改取证记录，硬隔离边界由 Node `--permission` 保障）。宿主机仅接受 worker 上报 `fs:*` 与 `process:spawn` 类型，并对单个插件施加 `60 条 / 10 秒` 速率上限，防止刷盘挤掉真实记录。
+> **审计安全边界说明**：`rpc:*`、`host:*`、`notifications:channel`、`ui:desktop-overlay` 与主进程内 `host.storage.*` 由宿主机进程直接记录，属权威宿主侧记录；而 worker 内的 `fs` / `net:outbound:*` / `process:spawn` 审计属于进程内 best-effort 自上报（不是防篡改取证记录，硬隔离边界由 Node `--permission` 与宿主机能力门禁保障）。宿主机仅接受 worker 通过统一 `audit-record` 通道上报 `fs:*`、`net:outbound:*` 与 `process:spawn` 类型，并对单个插件施加 `60 条 / 10 秒` 速率上限，防止刷盘挤掉真实记录。
 
 ### 4.2 日志路径、格式与轮转上限
 

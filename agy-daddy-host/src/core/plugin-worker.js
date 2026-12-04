@@ -580,7 +580,6 @@ if (require.main === module) {
       const sendAuditSync = (entry) => {
         sendParent({ type: 'audit-record', entry });
       };
-      const sendAuditAsync = (entry) => callParent('auditRecord', entry).catch(() => {});
       const store = new PluginDataStore(pluginId, {
         stateDir: msg.stateDir,
         onAudit: sendAuditSync
@@ -659,7 +658,7 @@ if (require.main === module) {
           }
         },
         net: {
-          fetch: createScopedNetFetch(pluginId, perms, null, globalThis.fetch, sendAuditAsync)
+          fetch: createScopedNetFetch(pluginId, perms, null, globalThis.fetch, sendAuditSync)
         },
         hooks: {
           register(hookName, fn) {

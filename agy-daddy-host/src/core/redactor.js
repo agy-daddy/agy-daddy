@@ -406,14 +406,32 @@
     if (/\\[1-9]/.test(source)) return true;
     const stack = [];
     let inCharClass = false;
+    let prevAtomWasUnbounded = false;
+    let unboundedQuantifierCount = 0;
+
+    const parseBraceQuantifier = (str, startIdx) => {
+      const braceEnd = str.indexOf('}', startIdx + 1);
+      if (braceEnd === -1) return null;
+      const quantBody = str.slice(startIdx + 1, braceEnd);
+      const m = /^(\d+)(?:,(\d*))?$/.exec(quantBody);
+      if (!m) return null;
+      const min = Number(m[1]);
+      const max = m[2] === undefined ? min : (m[2] === '' ? Infinity : Number(m[2]));
+      return { min, max, endIdx: braceEnd, isRepeating: max > 1 || max === Infinity, isUnbounded: max === Infinity };
+    };
+
     for (let i = 0; i < source.length; i += 1) {
       const ch = source[i];
       if (ch === '\\') {
         i += 1;
+        prevAtomWasUnbounded = false;
         continue;
       }
       if (inCharClass) {
-        if (ch === ']') inCharClass = false;
+        if (ch === ']') {
+          inCharClass = false;
+          prevAtomWasUnbounded = false;
+        }
         continue;
       }
       if (ch === '[') {
@@ -421,34 +439,35 @@
         continue;
       }
       if (ch === '(') {
-        stack.push({ hasQuantifier: false, hasAlternation: false });
+        stack.push({ hasQuantifier: false, hasAlternation: false, prevAtomWasUnbounded });
+        prevAtomWasUnbounded = false;
         continue;
       }
       if (ch === '|' && stack.length > 0) {
         stack[stack.length - 1].hasAlternation = true;
+        prevAtomWasUnbounded = false;
+        continue;
+      }
+      if (ch === '|') {
+        prevAtomWasUnbounded = false;
         continue;
       }
       if (ch === ')') {
         const frame = stack.pop();
         if (!frame) continue;
-        let nextIdx = i + 1;
+        const nextIdx = i + 1;
         let groupIsQuantified = false;
+        let groupIsUnbounded = false;
         if (nextIdx < source.length) {
           const nextCh = source[nextIdx];
           if (nextCh === '+' || nextCh === '*') {
             groupIsQuantified = true;
+            groupIsUnbounded = true;
           } else if (nextCh === '{') {
-            const braceEnd = source.indexOf('}', nextIdx + 1);
-            if (braceEnd !== -1) {
-              const quantBody = source.slice(nextIdx + 1, braceEnd);
-              const m = /^(\d+)(?:,(\d*))?$/.exec(quantBody);
-              if (m) {
-                const min = Number(m[1]);
-                const max = m[2] === undefined ? min : (m[2] === '' ? Infinity : Number(m[2]));
-                if (max > 1 || max === Infinity) {
-                  groupIsQuantified = true;
-                }
-              }
+            const q = parseBraceQuantifier(source, nextIdx);
+            if (q && q.isRepeating) {
+              groupIsQuantified = true;
+              groupIsUnbounded = q.isUnbounded;
             }
           }
         }
@@ -458,26 +477,45 @@
         if (stack.length > 0 && (frame.hasQuantifier || groupIsQuantified)) {
           stack[stack.length - 1].hasQuantifier = true;
         }
+        prevAtomWasUnbounded = groupIsUnbounded;
         continue;
       }
       if (ch === '+' || ch === '*') {
+        if (prevAtomWasUnbounded) return true;
+        unboundedQuantifierCount += 1;
+        if (unboundedQuantifierCount > 6) return true;
         if (stack.length > 0) stack[stack.length - 1].hasQuantifier = true;
+        prevAtomWasUnbounded = true;
+        continue;
+      }
+      if (ch === '?') {
+        // Lazy modifier (+? / *?) keeps previous unbounded state; optional (?) resets it
         continue;
       }
       if (ch === '{') {
-        const braceEnd = source.indexOf('}', i + 1);
-        if (braceEnd !== -1) {
-          const quantBody = source.slice(i + 1, braceEnd);
-          const m = /^(\d+)(?:,(\d*))?$/.exec(quantBody);
-          if (m) {
-            const min = Number(m[1]);
-            const max = m[2] === undefined ? min : (m[2] === '' ? Infinity : Number(m[2]));
-            if ((max > 1 || max === Infinity) && stack.length > 0) {
-              stack[stack.length - 1].hasQuantifier = true;
-            }
-            i = braceEnd;
+        const q = parseBraceQuantifier(source, i);
+        if (q) {
+          if (q.isUnbounded) {
+            if (prevAtomWasUnbounded) return true;
+            unboundedQuantifierCount += 1;
+            if (unboundedQuantifierCount > 6) return true;
+            prevAtomWasUnbounded = true;
+          } else {
+            prevAtomWasUnbounded = false;
           }
+          if (q.isRepeating && stack.length > 0) {
+            stack[stack.length - 1].hasQuantifier = true;
+          }
+          i = q.endIdx;
+          continue;
         }
+      }
+      // Check if current literal atom is immediately followed by an unbounded quantifier
+      const nextCh = source[i + 1];
+      if (nextCh === '+' || nextCh === '*' || (nextCh === '{' && parseBraceQuantifier(source, i + 1)?.isUnbounded)) {
+        if (prevAtomWasUnbounded) return true;
+      } else {
+        prevAtomWasUnbounded = false;
       }
     }
     return false;

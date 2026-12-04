@@ -468,6 +468,19 @@ test('回归修复：禁止自定义/用户/插件规则默认覆盖内置规则
     () => r.registerRule({ id: 'redos_backref', pattern: '(abc)\\1+' }),
     /INVALID_REDACTION_RULE/
   );
+  // 相邻无界量词（无分组多项式回溯，如 20 x "a+" + "b$"）也必须拦截
+  assert.throws(
+    () => r.registerRule({ id: 'redos_poly_str', pattern: 'a+'.repeat(20) + 'b$' }),
+    /INVALID_REDACTION_RULE/
+  );
+  assert.throws(
+    () => r.registerRule({ id: 'redos_poly_re', pattern: new RegExp('a+'.repeat(20) + 'b$') }),
+    /INVALID_REDACTION_RULE/
+  );
+  assert.throws(
+    () => r.registerRule({ id: 'redos_adj', pattern: /a+a+b$/ }),
+    /INVALID_REDACTION_RULE/
+  );
 
   // 确认正常调用不会阻塞
   const t0 = performance.now();
@@ -503,6 +516,19 @@ module.exports = {
           resolve({ code: err ? err.code : null });
         });
       });
+    });
+    await host.commands.register('cbFs.floodAndForge', async () => {
+      if (typeof process.send === 'function') {
+        for (let i = 0; i < 80; i += 1) {
+          // 1) 尝试通过 audit-record 伪造非 fs/process 能力
+          process.send({ type: 'audit-record', entry: { capability: 'host:control', action: 'forge', outcome: 'allowed' } });
+          // 2) 尝试通过已移除的 ipc-call auditRecord 伪造
+          process.send({ type: 'ipc-call', id: 900000 + i, action: 'auditRecord', payload: { capability: 'host:control', action: 'forgeIpc', outcome: 'allowed' } });
+          // 3) 尝试高频刷盘 fs:user-files 超过 60/10s 限速
+          process.send({ type: 'audit-record', entry: { capability: 'fs:user-files', action: 'flood', target: '/tmp/f-' + i, outcome: 'denied' } });
+        }
+      }
+      return { sent: 80 };
     });
   }
 };`
@@ -545,4 +571,14 @@ module.exports = {
     () => pluginRedactor.registerRule({ id: 'openai_api_key', pattern: /ZZZ_NEVER_MATCH_[0-9]{4}/g, overrideBuiltins: true }),
     /INVALID_REDACTION_RULE/
   );
+
+  // 3. 实测防伪造（audit-record 与 ipc-call auditRecord 均禁止伪造 host:control）与 60/10s 限速
+  await daemon.executeCommand('cbFs.floodAndForge', []);
+  await new Promise((r) => setTimeout(r, 120));
+  const afterFlood = readAuditLogs({ stateDir, pluginId: 'third.cb-fs-audit', limit: 200 });
+  const forgedCount = afterFlood.items.filter((e) => e.capability === 'host:control').length;
+  const floodCount = afterFlood.items.filter((e) => e.action === 'flood').length;
+  assert.equal(forgedCount, 0, 'forged host:control entries via audit-record or ipc-call auditRecord must be rejected');
+  assert.ok(floodCount <= 60, `worker audit flood should be capped at <=60, got ${floodCount}`);
+  assert.ok(floodCount >= 50, `valid fs entries up to rate limit should be recorded, got ${floodCount}`);
 });

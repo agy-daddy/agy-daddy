@@ -1678,7 +1678,7 @@ class AgyDaddyDaemon extends EventEmitter {
       if (msg.type === 'audit-record') {
         const entry = msg.entry && typeof msg.entry === 'object' ? msg.entry : {};
         const cap = String(entry.capability || '');
-        if (!cap.startsWith('fs:') && cap !== 'process:spawn') {
+        if (!cap.startsWith('fs:') && !cap.startsWith('net:outbound:') && cap !== 'process:spawn') {
           return;
         }
         const now = Date.now();
@@ -2002,9 +2002,6 @@ class AgyDaddyDaemon extends EventEmitter {
             reply(this.notificationManager.unregisterPluginChannel(pluginId, payload?.localId));
           } else if (action === 'notifications:listChannels') {
             reply(this.notificationManager.listChannels());
-          } else if (action === 'auditRecord') {
-            this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', payload || {});
-            reply(true);
           } else {
             throw new Error(`Unknown worker IPC action: ${action}`);
           }

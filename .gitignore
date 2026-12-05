@@ -11,3 +11,6 @@ agy-daddy-diagnostic-bundle*.json
 agy-daddy-host/dist/
 .release-artifacts/
 .env.release.local
+docs-site/.vitepress/cache/
+docs-site/.vitepress/dist/
+docs-site/public/screenshots/

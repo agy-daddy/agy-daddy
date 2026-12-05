@@ -1,0 +1,47 @@
+:root {
+  --vp-c-brand-1: #7c3aed;
+  --vp-c-brand-2: #8b5cf6;
+  --vp-c-brand-3: #a78bfa;
+  --vp-c-brand-soft: rgba(167, 139, 250, 0.14);
+
+  --vp-home-hero-name-color: transparent;
+  --vp-home-hero-name-background: -webkit-linear-gradient(120deg, #7c3aed 20%, #a78bfa 80%);
+  --vp-home-hero-image-background-image: radial-gradient(circle, rgba(167, 139, 250, 0.25) 0%, transparent 70%);
+  --vp-home-hero-image-filter: blur(44px);
+}
+
+.dark {
+  --vp-c-brand-1: #a78bfa;
+  --vp-c-brand-2: #c4b5fd;
+  --vp-c-brand-3: #8b5cf6;
+  --vp-c-brand-soft: rgba(167, 139, 250, 0.16);
+}
+
+.vp-doc img {
+  border-radius: 10px;
+  border: 1px solid var(--vp-c-divider);
+  cursor: zoom-in;
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.vp-doc img:hover {
+  box-shadow: 0 8px 24px rgba(124, 58, 237, 0.14);
+}
+
+.medium-zoom-overlay {
+  z-index: 999 !important;
+  background: rgba(15, 13, 24, 0.86) !important;
+  backdrop-filter: blur(6px);
+}
+
+.medium-zoom-image--opened {
+  z-index: 1000 !important;
+  border-radius: 8px;
+}
+
+.mermaid {
+  display: flex;
+  justify-content: center;
+  margin: 1.5rem 0;
+  overflow-x: auto;
+}

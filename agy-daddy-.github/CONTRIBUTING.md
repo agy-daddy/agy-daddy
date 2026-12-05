@@ -13,7 +13,7 @@ This guide defines the engineering principles, local development setup, end-to-e
 1. [Core Engineering Principles](#1-core-engineering-principles)
 2. [Local Development Environment Setup](#2-local-development-environment-setup)
 3. [Contribution Workflow](#3-contribution-workflow)
-4. [Testing, Static Gates & Code Standards](#4-testing-static-gates--code-standards)
+4. [Testing, Static Gates, and Code Standards](#4-testing-static-gates-and-code-standards)
 5. [Submitting a Community Plugin (`T1`)](#5-submitting-a-community-plugin-t1)
 6. [Code of Conduct](#6-code-of-conduct)
 
@@ -193,7 +193,7 @@ All commits and PR titles must follow **[Conventional Commits](https://www.conve
 
 ---
 
-## 4. Testing, Static Gates & Code Standards
+## 4. Testing, Static Gates, and Code Standards
 
 ### 4.1 Verification Commands
 

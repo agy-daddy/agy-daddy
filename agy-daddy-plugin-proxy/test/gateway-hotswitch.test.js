@@ -477,13 +477,17 @@ test('LocalProxyGateway: 回环慢 HTTP POST 不受短 connect timeout 强杀，
   }
 });
 
-test('LocalProxyGateway: handleConnect 握手期间客户端触发 ECONNRESET 不崩溃且统计与清理正常', async () => {
+test('LocalProxyGateway: handleConnect 握手期间客户端触发 ECONNRESET 不崩溃且统计与清理正常', async (t) => {
   const target = createTargetHttpServer();
   const targetPort = await target.start();
 
   // 构造一个延迟响应的上游 CONNECT 服务，使 openTunnelSocket 在客户端断开前保持未完成状态
   let releaseUpstream;
-  const upstreamArrived = new Promise((resolve) => { releaseUpstream = resolve; });
+  let rejectUpstreamArrived;
+  const upstreamArrived = new Promise((resolve, reject) => {
+    releaseUpstream = resolve;
+    rejectUpstreamArrived = reject;
+  });
   let markUpstreamResponded;
   const upstreamResponded = new Promise((resolve) => { markUpstreamResponded = resolve; });
   const upSockets = new Set();
@@ -517,6 +521,18 @@ test('LocalProxyGateway: handleConnect 握手期间客户端触发 ECONNRESET �
   const onUncaught = (err) => uncaughtErrors.push(err);
   process.on('uncaughtException', onUncaught);
 
+  let cleanedUp = false;
+  const cleanupResources = async () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    process.off('uncaughtException', onUncaught);
+    await gw.stop();
+    for (const s of upSockets) try { s.destroy(); } catch {}
+    await new Promise((r) => slowUpstream.close(r));
+    await target.close();
+  };
+  t.after(cleanupResources);
+
   try {
     const st = await gw.start(0);
     const gwPort = st.port;
@@ -529,6 +545,9 @@ test('LocalProxyGateway: handleConnect 握手期间客户端触发 ECONNRESET �
     // 1. 客户端发起 CONNECT，在上游握手完成前通过 TCP RST 断开（触发真实 ECONNRESET）
     const clientSock = net.connect(gwPort, '127.0.0.1', () => {
       clientSock.write(`CONNECT 127.0.0.1:${targetPort} HTTP/1.1\r\nHost: 127.0.0.1:${targetPort}\r\n\r\n`);
+    });
+    clientSock.on('error', (err) => {
+      rejectUpstreamArrived(err);
     });
     await upstreamArrived;
     assert.ok(connectErrorListenerCount >= 1, 'handleConnect 入口应立即为 clientSocket 绑定 error 监听');
@@ -556,15 +575,11 @@ test('LocalProxyGateway: handleConnect 握手期间客户端触发 ECONNRESET �
     assert.equal(afterOk.tunnelStatus, 200);
     assert.match(afterOk.body, /\/after-econnreset/);
   } finally {
-    process.off('uncaughtException', onUncaught);
-    await gw.stop();
-    for (const s of upSockets) try { s.destroy(); } catch {}
-    await new Promise((r) => slowUpstream.close(r));
-    await target.close();
+    await cleanupResources();
   }
 });
 
-test('LocalProxyGateway: http server clientError 安全返回 400 且处理异常断开', async () => {
+test('LocalProxyGateway: http server clientError 安全返回 400 且处理异常断开', async (t) => {
   const target = createTargetHttpServer();
   const targetPort = await target.start();
   const gw = new LocalProxyGateway({ port: 0, mode: 'direct' });
@@ -572,6 +587,16 @@ test('LocalProxyGateway: http server clientError 安全返回 400 且处理异�
   const uncaughtErrors = [];
   const onUncaught = (err) => uncaughtErrors.push(err);
   process.on('uncaughtException', onUncaught);
+
+  let cleanedUp = false;
+  const cleanupResources = async () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    process.off('uncaughtException', onUncaught);
+    await gw.stop();
+    await target.close();
+  };
+  t.after(cleanupResources);
 
   try {
     const st = await gw.start(0);
@@ -591,7 +616,7 @@ test('LocalProxyGateway: http server clientError 安全返回 400 且处理异�
     assert.match(malformedResp, /^HTTP\/1\.1 400 Bad Request/);
 
     // 2. 发送半截请求后立即触发 TCP RST，验证触发 clientError(ECONNRESET) 不崩溃且清理连接
-    await new Promise((resolve) => {
+    await new Promise((resolve, reject) => {
       const sock = net.connect(gwPort, '127.0.0.1', () => {
         sock.write('GET /incomplete ');
         setTimeout(() => {
@@ -599,6 +624,7 @@ test('LocalProxyGateway: http server clientError 安全返回 400 且处理异�
           resolve();
         }, 15);
       });
+      sock.on('error', reject);
     });
 
     const deadline = Date.now() + 1000;
@@ -613,8 +639,6 @@ test('LocalProxyGateway: http server clientError 安全返回 400 且处理异�
     const rOk = await sendHttpViaGateway(gwPort, `http://127.0.0.1:${targetPort}/after-client-error`);
     assert.equal(rOk.statusCode, 200);
   } finally {
-    process.off('uncaughtException', onUncaught);
-    await gw.stop();
-    await target.close();
+    await cleanupResources();
   }
 });

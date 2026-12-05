@@ -3,7 +3,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
+
+const DEFAULT_TEST_TIMEOUT_MS = 180_000;
+const DEFAULT_KILL_GRACE_MS = 1_000;
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const HOST_DIR = path.join(ROOT_DIR, 'agy-daddy-host');
@@ -604,44 +607,153 @@ function runAnalyze() {
   }
 }
 
-function runTests() {
+function resolveTestTimeoutMs(rawValue = process.env.MONOREPO_TEST_TIMEOUT_MS) {
+  if (rawValue === undefined || rawValue === null || String(rawValue).trim() === '') {
+    return DEFAULT_TEST_TIMEOUT_MS;
+  }
+  const parsed = Number(rawValue);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new Error(`Invalid MONOREPO_TEST_TIMEOUT_MS: ${JSON.stringify(rawValue)} (expected positive number)`);
+  }
+  return Math.floor(parsed);
+}
+
+function killProcessTree(pid, signal = 'SIGTERM') {
+  if (!pid || pid <= 0) return;
+  if (process.platform === 'win32') {
+    const res = spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' });
+    if (res.status !== 0) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {}
+    }
+    return;
+  }
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    try {
+      process.kill(pid, signal);
+    } catch {}
+  }
+}
+
+function runCommandWithTimeout(command, args, {
+  cwd = ROOT_DIR,
+  env = process.env,
+  shell = false,
+  stdio = 'inherit',
+  timeoutMs = DEFAULT_TEST_TIMEOUT_MS,
+  killGraceMs = DEFAULT_KILL_GRACE_MS
+} = {}) {
+  return new Promise((resolve) => {
+    const startMs = Date.now();
+    const child = spawn(command, args, {
+      cwd,
+      env,
+      shell,
+      stdio,
+      detached: process.platform !== 'win32'
+    });
+
+    let settled = false;
+    let timedOut = false;
+    let timeoutTimer = null;
+    let graceTimer = null;
+
+    const cleanupTimers = () => {
+      if (timeoutTimer) {
+        clearTimeout(timeoutTimer);
+        timeoutTimer = null;
+      }
+      if (graceTimer) {
+        clearTimeout(graceTimer);
+        graceTimer = null;
+      }
+    };
+
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      cleanupTimers();
+      resolve({
+        ...result,
+        durationMs: Date.now() - startMs
+      });
+    };
+
+    timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      killProcessTree(child.pid, 'SIGTERM');
+      graceTimer = setTimeout(() => {
+        killProcessTree(child.pid, 'SIGKILL');
+      }, killGraceMs);
+      if (typeof graceTimer.unref === 'function') graceTimer.unref();
+    }, timeoutMs);
+    if (typeof timeoutTimer.unref === 'function') timeoutTimer.unref();
+
+    child.on('error', (err) => {
+      finish({ status: null, signal: null, timedOut, error: err });
+    });
+
+    child.on('close', (code, signal) => {
+      finish({ status: code, signal, timedOut, error: null });
+    });
+  });
+}
+
+async function runTests(options = {}) {
   console.log('=== [test] Running all package test suites ===');
-  const testDirs = [HOST_DIR, REGISTRY_DIR, ...listPluginDirs()];
+  const timeoutMs = options.timeoutMs !== undefined ? options.timeoutMs : resolveTestTimeoutMs();
+  const killGraceMs = options.killGraceMs !== undefined ? options.killGraceMs : DEFAULT_KILL_GRACE_MS;
+  const testDirs = Array.isArray(options.testDirs)
+    ? options.testDirs
+    : [HOST_DIR, REGISTRY_DIR, ...listPluginDirs()];
+  const scriptsTestDir = options.scriptsTestDir === undefined
+    ? path.join(ROOT_DIR, 'scripts', 'test')
+    : options.scriptsTestDir;
   const results = [];
 
   for (const dir of testDirs) {
     const label = path.basename(dir);
-    console.log(`\n--- Testing ${label} ---`);
-    const res = spawnSync('npm', ['test'], {
+    console.log(`\n--- Testing ${label} (timeout=${timeoutMs}ms) ---`);
+    const res = await runCommandWithTimeout('npm', ['test'], {
       cwd: dir,
       stdio: 'inherit',
       shell: process.platform === 'win32',
-      env: { ...process.env, AGY_DADDY_TEST_MODE: '1' }
+      env: { ...process.env, AGY_DADDY_TEST_MODE: '1' },
+      timeoutMs,
+      killGraceMs
     });
-    const ok = res.status === 0;
-    results.push({ label, ok, status: res.status });
-    if (!ok) {
+    const ok = !res.timedOut && res.status === 0;
+    results.push({ label, ok, status: res.status, timedOut: res.timedOut, timeoutMs });
+    if (res.timedOut) {
+      console.error(`✖ ${label} timed out after ${timeoutMs}ms`);
+    } else if (!ok) {
       console.error(`✖ ${label} failed with exit code ${res.status}`);
     }
   }
 
-  const scriptsTestDir = path.join(ROOT_DIR, 'scripts', 'test');
-  if (fs.existsSync(scriptsTestDir)) {
+  if (scriptsTestDir && fs.existsSync(scriptsTestDir)) {
     const scriptTests = fs.readdirSync(scriptsTestDir).filter((f) => f.endsWith('.test.js')).sort();
     if (scriptTests.length > 0) {
-      console.log('\n--- Testing scripts/test ---');
-      const res = spawnSync(
+      console.log(`\n--- Testing scripts/test (timeout=${timeoutMs}ms) ---`);
+      const res = await runCommandWithTimeout(
         process.execPath,
         ['--test', ...scriptTests.map((f) => path.join(scriptsTestDir, f))],
         {
           cwd: ROOT_DIR,
           stdio: 'inherit',
-          env: { ...process.env, AGY_DADDY_TEST_MODE: '1' }
+          env: { ...process.env, AGY_DADDY_TEST_MODE: '1' },
+          timeoutMs,
+          killGraceMs
         }
       );
-      const ok = res.status === 0;
-      results.push({ label: 'scripts/test', ok, status: res.status });
-      if (!ok) {
+      const ok = !res.timedOut && res.status === 0;
+      results.push({ label: 'scripts/test', ok, status: res.status, timedOut: res.timedOut, timeoutMs });
+      if (res.timedOut) {
+        console.error(`✖ scripts/test timed out after ${timeoutMs}ms`);
+      } else if (!ok) {
         console.error(`✖ scripts/test failed with exit code ${res.status}`);
       }
     }
@@ -649,7 +761,8 @@ function runTests() {
 
   console.log('\n=== [test] Summary ===');
   for (const r of results) {
-    console.log(`${r.ok ? '✔' : '✖'} ${r.label} (exit=${r.status})`);
+    const detail = r.timedOut ? `timed out after ${r.timeoutMs}ms` : `exit=${r.status}`;
+    console.log(`${r.ok ? '✔' : '✖'} ${r.label} (${detail})`);
   }
   const failed = results.filter((r) => !r.ok);
   console.log(`Total: ${results.length}, Passed: ${results.length - failed.length}, Failed: ${failed.length}`);
@@ -658,7 +771,7 @@ function runTests() {
   }
 }
 
-function main() {
+async function main() {
   const cmd = (process.argv[2] || '').trim();
   try {
     if (cmd === 'build') {
@@ -666,13 +779,13 @@ function main() {
     } else if (cmd === 'gates') {
       runGates();
     } else if (cmd === 'test') {
-      runTests();
+      await runTests();
     } else if (cmd === 'analyze') {
       runAnalyze();
     } else if (cmd === 'verify') {
       runBuild();
       runGates();
-      runTests();
+      await runTests();
     } else {
       console.error('Usage: node scripts/monorepo.js <build|gates|test|analyze|verify>');
       process.exitCode = 1;
@@ -684,13 +797,18 @@ function main() {
 }
 
 module.exports = {
+  DEFAULT_TEST_TIMEOUT_MS,
   stripJsComments,
   findSandboxEscapeViolations,
   extractSchemaFields,
   checkCredentialSchemaFields,
-  satisfiesMinNodeEngine
+  satisfiesMinNodeEngine,
+  resolveTestTimeoutMs,
+  killProcessTree,
+  runCommandWithTimeout,
+  runTests
 };
 
 if (require.main === module) {
-  main();
+  void main();
 }

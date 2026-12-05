@@ -29,6 +29,180 @@ function listPluginDirs() {
     .map((name) => path.join(ROOT_DIR, name));
 }
 
+const FORBIDDEN_ESCAPE_RULES = [
+  { name: 'window.__APP_CONFIG__', re: /\b(?:window|globalThis|self)\.__APP_CONFIG__\b|\b__APP_CONFIG__\b/ },
+  { name: '__reactFiber$', re: /__reactFiber\$/ },
+  { name: '__reactProps$', re: /__reactProps\$/ },
+  { name: 'electron import/require', re: /\brequire\s*\(\s*['"]electron['"]\s*\)|\bfrom\s+['"]electron['"]/ },
+  {
+    name: 'Electron ipcRenderer access',
+    re: /\b(?:window|globalThis|self|electron)\s*\.\s*ipcRenderer\b|\bipcRenderer\s*\.\s*(?:send|sendSync|sendTo|sendToHost|invoke|on|once|postMessage|removeListener|removeAllListeners)\s*\(/
+  }
+];
+
+const CREDENTIAL_FIELD_KEY_RE = /(?:token|secret|password|passphrase|api_?key|webhook_?secret|access_?pin|private_?key)/i;
+const SOURCE_CODE_EXTS = new Set(['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx']);
+
+function stripJsComments(source) {
+  let out = '';
+  let i = 0;
+  const n = source.length;
+  let state = 'code'; // code | sq | dq | tpl | line | block
+  while (i < n) {
+    const ch = source[i];
+    const next = i + 1 < n ? source[i + 1] : '';
+    if (state === 'code') {
+      if (ch === '/' && next === '/') {
+        state = 'line';
+        i += 2;
+        continue;
+      }
+      if (ch === '/' && next === '*') {
+        state = 'block';
+        i += 2;
+        continue;
+      }
+      if (ch === "'") state = 'sq';
+      else if (ch === '"') state = 'dq';
+      else if (ch === '`') state = 'tpl';
+      out += ch;
+      i += 1;
+    } else if (state === 'line') {
+      if (ch === '\n') {
+        out += '\n';
+        state = 'code';
+      }
+      i += 1;
+    } else if (state === 'block') {
+      if (ch === '*' && next === '/') {
+        state = 'code';
+        i += 2;
+      } else {
+        if (ch === '\n') out += '\n';
+        i += 1;
+      }
+    } else if (state === 'sq' || state === 'dq' || state === 'tpl') {
+      out += ch;
+      if (ch === '\\' && i + 1 < n) {
+        out += next;
+        i += 2;
+        continue;
+      }
+      if ((state === 'sq' && ch === "'") || (state === 'dq' && ch === '"') || (state === 'tpl' && ch === '`')) {
+        state = 'code';
+      }
+      i += 1;
+    }
+  }
+  return out;
+}
+
+function findSandboxEscapeViolations(source) {
+  const cleaned = stripJsComments(String(source || ''));
+  const hits = [];
+  for (const rule of FORBIDDEN_ESCAPE_RULES) {
+    if (rule.re.test(cleaned)) {
+      hits.push(rule.name);
+    }
+  }
+  return hits;
+}
+
+function extractSchemaFields(schemaObj) {
+  const fields = [];
+  if (Array.isArray(schemaObj?.fields)) {
+    for (const f of schemaObj.fields) {
+      if (f && typeof f === 'object' && typeof f.key === 'string') {
+        fields.push({
+          key: f.key,
+          type: f.type,
+          secret: f.secret,
+          writeOnly: f.writeOnly
+        });
+      }
+    }
+  }
+  if (schemaObj?.properties && typeof schemaObj.properties === 'object' && !Array.isArray(schemaObj.properties)) {
+    for (const [key, prop] of Object.entries(schemaObj.properties)) {
+      if (prop && typeof prop === 'object') {
+        fields.push({
+          key,
+          type: prop.type,
+          secret: prop.secret,
+          writeOnly: prop.writeOnly
+        });
+      }
+    }
+  }
+  return fields;
+}
+
+function checkCredentialSchemaFields(schemaObj) {
+  const checked = [];
+  const violations = [];
+  for (const field of extractSchemaFields(schemaObj)) {
+    const looksSensitive = field.type === 'string' && CREDENTIAL_FIELD_KEY_RE.test(field.key);
+    const explicitlyMarked = field.secret === true || field.writeOnly === true;
+    if (!looksSensitive && !explicitlyMarked) continue;
+    checked.push(field.key);
+    if (field.secret !== true || field.writeOnly !== true) {
+      violations.push(field.key);
+    }
+  }
+  return { checked, violations };
+}
+
+function parseSemverTuple(raw) {
+  const m = String(raw || '').trim().match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?$/);
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2] ?? 0), Number(m[3] ?? 0)];
+}
+
+function compareSemverTuple(a, b) {
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return 0;
+}
+
+function satisfiesMinNodeEngine(rangeSpec, minVersion = [22, 4, 0]) {
+  if (typeof rangeSpec !== 'string') return false;
+  const trimmed = rangeSpec.trim();
+  if (!trimmed || trimmed === '*' || /\bx\b/i.test(trimmed)) return false;
+
+  const branches = trimmed.split('||').map((b) => b.trim());
+  if (branches.length === 0 || branches.some((b) => !b)) return false;
+
+  for (const branch of branches) {
+    const tokens = branch.split(/\s+/).filter(Boolean);
+    let branchLower = null;
+
+    for (const token of tokens) {
+      const m = token.match(/^(>=|>|\^|~|=)?(\d+(?:\.\d+){0,2})$/);
+      if (m) {
+        const op = m[1] || '=';
+        const ver = parseSemverTuple(m[2]);
+        if (!ver) return false;
+        const effective = op === '>' ? [ver[0], ver[1], ver[2] + 1] : ver;
+        if (!branchLower || compareSemverTuple(effective, branchLower) > 0) {
+          branchLower = effective;
+        }
+        continue;
+      }
+      // Allow valid upper-bound comparators like <25.0.0 or <=24.9.0 alongside a lower bound
+      if (/^(<=|<)(\d+(?:\.\d+){0,2})$/.test(token)) {
+        continue;
+      }
+      return false;
+    }
+
+    if (!branchLower || compareSemverTuple(branchLower, minVersion) < 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function walkFiles(dir) {
   if (!fs.existsSync(dir)) return [];
   const results = [];
@@ -270,6 +444,84 @@ function runGates() {
     }
   }
   console.log(`✔ Release packaging compliance verified across ${publishableDirs.length} publishable packages`);
+
+  // 9. Package LICENSE presence & license field consistency (REVIEW_CHECKLIST §7.1)
+  for (const dir of publishableDirs) {
+    const rel = path.relative(ROOT_DIR, dir);
+    const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+    const licPath = path.join(dir, 'LICENSE');
+    if (!fs.existsSync(licPath) || !fs.readFileSync(licPath, 'utf8').trim()) {
+      throw new Error(`Missing or empty LICENSE file in ${rel}`);
+    }
+    if (!pkg.license || typeof pkg.license !== 'string' || !pkg.license.trim()) {
+      throw new Error(`Missing "license" field in ${rel}/package.json`);
+    }
+  }
+  console.log(`✔ LICENSE file & package.json license verified across ${publishableDirs.length} publishable packages`);
+
+  // 10. Isolated-world sandbox escape ban across isolated renderer & Web UI source files (REVIEW_CHECKLIST §3.2)
+  let escapeScanned = 0;
+  for (const dir of allPluginLikeDirs) {
+    const man = JSON.parse(fs.readFileSync(path.join(dir, 'agy-plugin.json'), 'utf8'));
+    if (!man.renderer) continue;
+    const mainAbs = man.main ? path.resolve(dir, man.main) : null;
+    for (const file of walkFiles(path.join(dir, 'src'))) {
+      if (!SOURCE_CODE_EXTS.has(path.extname(file))) continue;
+      if (mainAbs && path.resolve(file) === mainAbs) continue;
+      escapeScanned++;
+      const content = fs.readFileSync(file, 'utf8');
+      const hits = findSandboxEscapeViolations(content);
+      if (hits.length > 0) {
+        throw new Error(`Sandbox escape pattern (${hits.join(', ')}) found in ${path.relative(ROOT_DIR, file)}`);
+      }
+    }
+  }
+  for (const file of [...remoteWebSrcFiles, ...webUiSrcFiles]) {
+    if (!SOURCE_CODE_EXTS.has(path.extname(file))) continue;
+    escapeScanned++;
+    const content = fs.readFileSync(file, 'utf8');
+    const hits = findSandboxEscapeViolations(content);
+    if (hits.length > 0) {
+      throw new Error(`Sandbox escape pattern (${hits.join(', ')}) found in ${path.relative(ROOT_DIR, file)}`);
+    }
+  }
+  console.log(`✔ Isolated-world sandbox escape gate passed across ${escapeScanned} isolated renderer & Web UI source files`);
+
+  // 11. Credential redaction contract in settings.schema.json (REVIEW_CHECKLIST §2.4)
+  const credentialFieldsChecked = [];
+  for (const dir of allPluginLikeDirs) {
+    const relDir = path.relative(ROOT_DIR, dir);
+    const man = JSON.parse(fs.readFileSync(path.join(dir, 'agy-plugin.json'), 'utf8'));
+    const schemaRel = man.contributes?.settings?.schema;
+    const defaultSchemaPath = path.join(dir, 'settings.schema.json');
+    const schemaPath = schemaRel ? path.resolve(dir, schemaRel) : (fs.existsSync(defaultSchemaPath) ? defaultSchemaPath : null);
+    if (!schemaPath || !fs.existsSync(schemaPath)) continue;
+    const schemaObj = JSON.parse(fs.readFileSync(schemaPath, 'utf8'));
+    const { checked, violations } = checkCredentialSchemaFields(schemaObj);
+    for (const key of checked) {
+      credentialFieldsChecked.push(`${relDir}:${key}`);
+    }
+    if (violations.length > 0) {
+      throw new Error(`Credential field(s) "${violations.join(', ')}" in ${relDir}/settings.schema.json must set secret=true and writeOnly=true`);
+    }
+  }
+  console.log(`✔ Credential redaction contract verified (${credentialFieldsChecked.length} credential fields checked: ${credentialFieldsChecked.join(', ') || 'none'})`);
+
+  // 12. Web UI prebuilt bundle & engines.node semver gate
+  for (const webPlugin of ['agy-daddy-plugin-remote', 'agy-daddy-plugin-web']) {
+    const distHtml = path.join(ROOT_DIR, webPlugin, 'dist', 'web', 'index.html');
+    if (!fs.existsSync(distHtml) || fs.statSync(distHtml).size === 0) {
+      throw new Error(`Missing or empty prebuilt web bundle: ${webPlugin}/dist/web/index.html`);
+    }
+  }
+  for (const dir of packageDirs) {
+    const rel = path.relative(ROOT_DIR, dir) || 'package.json';
+    const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+    if (!satisfiesMinNodeEngine(pkg.engines?.node, [22, 4, 0])) {
+      throw new Error(`Package ${rel} must declare semver engines.node >=22.4.0 (got: ${JSON.stringify(pkg.engines?.node)})`);
+    }
+  }
+  console.log(`✔ Web UI prebuilt bundles & engines.node >=22.4.0 semver verified across ${packageDirs.length} packages`);
 }
 
 function formatKb(bytes) {
@@ -431,4 +683,14 @@ function main() {
   }
 }
 
-main();
+module.exports = {
+  stripJsComments,
+  findSandboxEscapeViolations,
+  extractSchemaFields,
+  checkCredentialSchemaFields,
+  satisfiesMinNodeEngine
+};
+
+if (require.main === module) {
+  main();
+}

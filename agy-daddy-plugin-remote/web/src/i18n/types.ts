@@ -586,6 +586,7 @@ export interface I18nMessages {
   'right.tabArtifacts': string;
   'right.tabPty': string;
   'right.tabSideChat': string;
+  'right.closeDrawer': string;
   'sideChat.isolationBadge': string;
   'sideChat.contextNone': string;
   'sideChat.contextSummary': string;
@@ -660,9 +661,39 @@ export interface I18nMessages {
   'git.wtPathPlaceholder': string;
   'git.wtBranchPlaceholder': string;
   'git.createWt': string;
+  'git.removeWt': string;
+  'git.confirmRemoveWt': string;
+  'git.wtRemoved': string;
+  'git.wtRemoveFailed': string;
+  'git.wtResolvedHint': string;
+  'git.wtInsideRepoWarn': string;
+  'git.push': string;
+  'git.stage': string;
+  'git.unstage': string;
+  'git.commit': string;
   'git.changesTitle': string;
   'git.noChanges': string;
   'git.commitPlaceholder': string;
+
+  'diag.label.rpc': string;
+  'diag.label.harness': string;
+  'diag.label.telemetry_services': string;
+  'diag.label.channels_tunnel': string;
+  'diag.label.workspace_roots': string;
+  'diag.label.push_sse': string;
+  'diag.detail.rpcConnected': string;
+  'diag.detail.rpcUnreachable': string;
+  'diag.detail.harnessOnline': string;
+  'diag.detail.harnessStandalone': string;
+  'diag.detail.telemetry': string;
+  'diag.detail.stateOk': string;
+  'diag.detail.stateOff': string;
+  'diag.detail.tunnelActive': string;
+  'diag.detail.channelsLocalActive': string;
+  'diag.detail.workspaceRoots': string;
+  'diag.detail.ssePushDisabled': string;
+  'diag.detail.sseVapidReady': string;
+  'diag.detail.sseReady': string;
 
   'artifacts.loadFailed': string;
   'artifacts.readFailed': string;

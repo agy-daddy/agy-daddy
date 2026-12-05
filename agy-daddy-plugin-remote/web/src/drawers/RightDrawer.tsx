@@ -152,14 +152,15 @@ export function RightDrawer(props: RightDrawerProps) {
         <button
           type="button"
           className={styles.closeBtn}
-          aria-label={t('topbar.rightDrawer')}
+          aria-label={t('right.closeDrawer')}
           onClick={onClose}
         >
           ✕
         </button>
       </div>
 
-      {(sandboxLabel || isOverrideRoot) && (
+      {(sandboxLabel || isOverrideRoot) &&
+        (activeTab !== 'pty' || isOverrideRoot || blockedByMissing) && (
         <div className={styles.sandboxBar} data-testid="right-drawer-sandbox-pill">
           <span className={styles.sandboxPath} title={rootPath || missingWorktreePath || ''}>
             {isOverrideRoot

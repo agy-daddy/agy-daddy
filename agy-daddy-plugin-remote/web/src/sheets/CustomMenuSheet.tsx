@@ -5,12 +5,14 @@ import { api } from '../store/api';
 import type {
   AppearanceMode,
   ColorThemeId,
+  DiagnosticsCheckItem,
   DiagnosticsResponse,
   DrawerSpeedId,
   PermissionLevel,
   SafeCommandItem,
   SupportedLocale
 } from '../types';
+import type { I18nKey } from '../i18n/types';
 import styles from './SheetCommon.module.css';
 
 export interface CustomMenuSheetProps {
@@ -40,6 +42,76 @@ export interface CustomMenuSheetProps {
   onShowToast: (msg: string) => void;
   onLogout?: () => void;
   onClose: () => void;
+}
+
+export function resolveDiagnosticLabel(
+  item: Pick<DiagnosticsCheckItem, 'id' | 'label'>,
+  t: (key: I18nKey, vars?: Record<string, string | number>) => string
+): string {
+  switch (item.id) {
+    case 'rpc':
+      return t('diag.label.rpc');
+    case 'harness':
+      return t('diag.label.harness');
+    case 'telemetry_services':
+      return t('diag.label.telemetry_services');
+    case 'channels_tunnel':
+      return t('diag.label.channels_tunnel');
+    case 'workspace_roots':
+      return t('diag.label.workspace_roots');
+    case 'push_sse':
+      return t('diag.label.push_sse');
+    default:
+      return item.label;
+  }
+}
+
+export function resolveDiagnosticDetail(
+  item: Pick<DiagnosticsCheckItem, 'id' | 'detail'>,
+  t: (key: I18nKey, vars?: Record<string, string | number>) => string
+): string {
+  const detail = String(item.detail || '');
+  switch (item.id) {
+    case 'rpc':
+      if (detail === 'Connected') return t('diag.detail.rpcConnected');
+      if (detail === 'RPC unreachable') return t('diag.detail.rpcUnreachable');
+      return detail;
+    case 'harness':
+      if (detail === 'web-harness online') return t('diag.detail.harnessOnline');
+      if (detail === 'Using standalone RPC adapter') return t('diag.detail.harnessStandalone');
+      return detail;
+    case 'telemetry_services': {
+      const m = /^context:(ok|off)\s+usage:(ok|off)\s+quota:(ok|off)$/.exec(detail);
+      if (m) {
+        return t('diag.detail.telemetry', {
+          context: m[1] === 'ok' ? t('diag.detail.stateOk') : t('diag.detail.stateOff'),
+          usage: m[2] === 'ok' ? t('diag.detail.stateOk') : t('diag.detail.stateOff'),
+          quota: m[3] === 'ok' ? t('diag.detail.stateOk') : t('diag.detail.stateOff')
+        });
+      }
+      return detail;
+    }
+    case 'channels_tunnel': {
+      if (detail === 'Local/LAN channels active') return t('diag.detail.channelsLocalActive');
+      const m = /^Tunnel active \(([^)]+)\)$/.exec(detail);
+      if (m) return t('diag.detail.tunnelActive', { mode: m[1] });
+      return detail;
+    }
+    case 'workspace_roots': {
+      const m = /^(\d+)\/(\d+) readable root\(s\)$/.exec(detail);
+      if (m) return t('diag.detail.workspaceRoots', { readable: m[1], total: m[2] });
+      return detail;
+    }
+    case 'push_sse':
+      if (detail === 'SSE ready (Web Push disabled in settings)') {
+        return t('diag.detail.ssePushDisabled');
+      }
+      if (detail === 'SSE + VAPID Push ready') return t('diag.detail.sseVapidReady');
+      if (detail === 'SSE ready') return t('diag.detail.sseReady');
+      return detail;
+    default:
+      return detail;
+  }
 }
 
 export function resolveSafeCommandTitle(
@@ -349,12 +421,12 @@ export function CustomMenuSheet({
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {(Array.isArray(diag?.checks) ? diag.checks : []).map((c) => (
                 <div key={c.id} className={styles.rowBetween}>
-                  <span style={{ fontSize: 12.5 }}>{c.label}</span>
+                  <span style={{ fontSize: 12.5 }}>{resolveDiagnosticLabel(c, t)}</span>
                   <span
                     className="ag-chip"
                     data-tone={c.status === 'ok' ? 'ok' : c.status === 'warn' ? 'warn' : 'danger'}
                   >
-                    {c.detail}
+                    {resolveDiagnosticDetail(c, t)}
                   </span>
                 </div>
               ))}

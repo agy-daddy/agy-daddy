@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LeftDrawer, type LeftDrawerProps } from './drawers/LeftDrawer';
 import { RightDrawer } from './drawers/RightDrawer';
 import { I18nProvider } from './i18n';
 import { SwipeDrawerShell } from './layout/SwipeDrawerShell';
@@ -7,6 +8,7 @@ import GitWorkbench, { resolveWorktreeInputPath } from './lazy/GitWorkbench';
 import WorktreeSheet from './lazy/WorktreeSheet';
 import { CustomMenuSheet } from './sheets/CustomMenuSheet';
 import { api } from './store/api';
+import { ThemeProvider } from './theme/ThemeProvider';
 
 describe('AGYD-54 (Batch 3 #11-#13): Remote UI details & accessibility', () => {
   beforeEach(() => {
@@ -292,5 +294,135 @@ describe('AGYD-54 (Batch 3 #11-#13): Remote UI details & accessibility', () => {
     );
     expect(leftDrawer.hasAttribute('inert')).toBe(false);
     expect(rightDrawer.hasAttribute('inert') || rightDrawer.inert).toBe(true);
+  });
+
+  it('#13b: real LeftDrawer -> lazy WorktreeSheet unmounts modal on Escape without closing LeftDrawer', async () => {
+    const onSetLeft = vi.fn();
+    const leftProps: LeftDrawerProps = {
+      sessions: [
+        {
+          cascadeId: 's1',
+          title: 'Session One',
+          summary: '',
+          status: 'IDLE',
+          needsAttention: false,
+          stepCount: 2,
+          lastModifiedTime: '2026-12-05T00:00:00Z',
+          workspaceUri: 'file:///ws/repo',
+          branchName: 'main',
+          projectId: 'proj-repo',
+          projectName: 'repo'
+        }
+      ],
+      archivedList: [],
+      archivedCount: 0,
+      activeSessionId: 's1',
+      workspaces: [{ uri: 'file:///ws/repo', name: 'repo', path: '/ws/repo' }],
+      groups: [],
+      projects: [
+        {
+          id: 'proj-repo',
+          name: 'repo',
+          uri: 'file:///ws/repo',
+          path: '/ws/repo',
+          repoRootPath: '/ws/repo',
+          groupId: null,
+          pinned: false,
+          branchName: 'main',
+          sessionCount: 1,
+          lastModifiedTime: '2026-12-05T00:00:00Z',
+          isMultiWorktree: false,
+          worktrees: []
+        }
+      ],
+      collapsedNodes: { projects: {}, worktrees: {} },
+      orgRevision: 1,
+      pins: { sessions: [], projects: [], groups: [] },
+      channel: 'loopback',
+      permissionLevel: 'L2',
+      token: 'tok',
+      appearance: 'auto',
+      soundAlert: false,
+      vibrateAlert: false,
+      pushSubscribed: false,
+      pushBusy: false,
+      onSelectSession: vi.fn(),
+      onCreateSession: vi.fn(async () => {}),
+      onTogglePin: vi.fn(async () => {}),
+      onCreateGroup: vi.fn(async () => {}),
+      onRenameGroup: vi.fn(async () => {}),
+      onDeleteGroup: vi.fn(async () => {}),
+      onToggleGroupCollapsed: vi.fn(async () => {}),
+      onToggleNodeCollapsed: vi.fn(async () => {}),
+      onAssignProjectGroup: vi.fn(async () => {}),
+      onAssignSessionProject: vi.fn(async () => true),
+      onRenameProject: vi.fn(async () => {}),
+      onRemoveProject: vi.fn(async () => {}),
+      onRefreshWorktrees: vi.fn(async () => {}),
+      onMutateWorktree: vi.fn(async () => true),
+      onOpenWorktreeInRightDrawer: vi.fn(),
+      onShowToast: vi.fn(),
+      onReorderOrg: vi.fn(async () => {}),
+      onArchiveSession: vi.fn(async () => true),
+      onDeleteSession: vi.fn(async () => ({ ok: true })),
+      onLoadArchived: vi.fn(async () => {}),
+      onOpenNewProject: vi.fn(),
+      onCycleAppearance: vi.fn(),
+      onToggleSound: vi.fn(),
+      onToggleVibrate: vi.fn(),
+      onTogglePush: vi.fn(),
+      onTestPush: vi.fn(),
+      onOpenChannels: vi.fn(),
+      onClose: vi.fn()
+    };
+
+    const renderShell = (orgRevision: number) => (
+      <I18nProvider locale="zh-CN">
+        <ThemeProvider>
+          <SwipeDrawerShell
+            leftOpen={true}
+            rightOpen={false}
+            onSetLeft={onSetLeft}
+            onSetRight={vi.fn()}
+            leftContent={<LeftDrawer {...leftProps} orgRevision={orgRevision} />}
+            rightContent={<div />}
+          >
+            <div>main</div>
+          </SwipeDrawerShell>
+        </ThemeProvider>
+      </I18nProvider>
+    );
+
+    const { rerender } = render(renderShell(1));
+
+    // 1) Open lazy WorktreeSheet from project '...' menu, press Escape on window
+    fireEvent.click(screen.getByTestId('project-more-proj-repo'));
+    fireEvent.click(screen.getByTestId('action-new-worktree'));
+    expect(await screen.findByTestId('worktree-create-modal')).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('worktree-create-modal')).toBeNull();
+    });
+    expect(onSetLeft).not.toHaveBeenCalled();
+
+    // 2) Re-open WorktreeSheet, trigger parent re-render, press Escape from focused input inside modal
+    fireEvent.click(screen.getByTestId('project-more-proj-repo'));
+    fireEvent.click(screen.getByTestId('action-new-worktree'));
+    expect(await screen.findByTestId('worktree-create-modal')).toBeTruthy();
+
+    rerender(renderShell(2));
+    const branchInput = screen.getByPlaceholderText('feat/my-branch');
+    fireEvent.keyDown(branchInput, { key: 'Escape', bubbles: true, cancelable: true });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('worktree-create-modal')).toBeNull();
+    });
+    expect(onSetLeft).not.toHaveBeenCalled();
+
+    // 3) Subsequent Escape after modal unmounts closes LeftDrawer normally
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onSetLeft).toHaveBeenCalledWith(false);
   });
 });

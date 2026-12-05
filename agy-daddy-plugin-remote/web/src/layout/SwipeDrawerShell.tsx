@@ -144,6 +144,8 @@ export function SwipeDrawerShell({
     if (!leftOpen && !rightOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
+        if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
         if (leftOpen) onSetLeft(false);
         if (rightOpen) onSetRight(false);
       }

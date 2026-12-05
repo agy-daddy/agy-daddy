@@ -811,7 +811,7 @@ export class RemoteStoreController {
       defaultSessionPath: '',
       rightWorkspaceOverride: null,
       latestJobEvent: null,
-      activeSessionId: urlInit.sessionId,
+      activeSessionId: urlInit.sessionId || readJsonPref<string>('agy_remote_last_session_v1', ''),
       activeSession: null,
       events: [],
       loadingSession: false,
@@ -1095,7 +1095,8 @@ export class RemoteStoreController {
       onTaskUpdated: (payload) => this.handleTaskUpdated(payload),
       onOrgUpdated: (payload) => this.handleOrgUpdated(payload),
       onWorktreeUpdated: (payload) => this.handleWorktreeUpdated(payload),
-      onProjectJob: (payload) => this.handleProjectJob(payload)
+      onProjectJob: (payload) => this.handleProjectJob(payload),
+      onAuthRevoked: () => this.handleAuthRevoked()
     });
 
     getActivePushSubscription()
@@ -1112,17 +1113,19 @@ export class RemoteStoreController {
   }
 
   private async hydrateCachesAndSync(): Promise<void> {
-    const [cachedSessions, cachedQueue, cachedDraft] = await Promise.all([
+    const [cachedSessions, cachedQueue] = await Promise.all([
       loadSessionsCache(),
-      loadQueue(),
-      loadDraft(this.state.activeSessionId)
+      loadQueue()
     ]);
 
     const initialSessionId =
       this.state.activeSessionId || (cachedSessions[0]?.cascadeId ?? '');
-    let cachedSnap = null;
+    const [cachedSnap, cachedDraft] = initialSessionId
+      ? await Promise.all([loadSessionSnapshot(initialSessionId), loadDraft(initialSessionId)])
+      : [null, ''];
+
     if (initialSessionId) {
-      cachedSnap = await loadSessionSnapshot(initialSessionId);
+      writeJsonPref('agy_remote_last_session_v1', initialSessionId);
     }
 
     this.setState({
@@ -1404,6 +1407,7 @@ export class RemoteStoreController {
     }
     clearSavedToken();
     removePref(PIN_ENABLED_HINT_KEY);
+    removePref('agy_remote_last_session_v1');
     this.pinSessionToken = '';
     this.sse?.disconnect();
     void flushDraftSave().catch(() => {});
@@ -1673,14 +1677,30 @@ export class RemoteStoreController {
           }
         : this.state.composerSettings;
 
+      const prevActiveId = this.state.activeSessionId;
       const targetId =
-        (this.state.activeSessionId &&
-          pinnedOrg.sessions.some((s) => s.cascadeId === this.state.activeSessionId) &&
-          this.state.activeSessionId) ||
+        (prevActiveId &&
+          pinnedOrg.sessions.some((s) => s.cascadeId === prevActiveId) &&
+          prevActiveId) ||
         pinnedOrg.sessions[0]?.cascadeId ||
         '';
-      if (this.state.activeSessionId && targetId !== this.state.activeSessionId) {
+      if (prevActiveId && targetId !== prevActiveId) {
         syncSessionUrl(targetId || null);
+      }
+      if (targetId) {
+        writeJsonPref('agy_remote_last_session_v1', targetId);
+      }
+
+      let resolvedDraft = this.state.composerText;
+      if (targetId && targetId !== prevActiveId) {
+        resolvedDraft = await loadDraft(targetId).catch(() => '');
+      } else if (targetId && !resolvedDraft) {
+        const draftForTarget = await loadDraft(targetId).catch(() => '');
+        if (draftForTarget) {
+          resolvedDraft = draftForTarget;
+        }
+      } else if (!targetId && prevActiveId) {
+        resolvedDraft = '';
       }
 
       this.setState({
@@ -1703,7 +1723,8 @@ export class RemoteStoreController {
         composerSettings,
         ...(composerSettings.dispatchMode ? { dispatchMode: composerSettings.dispatchMode } : {}),
         rpcConnected: sessRes.rpcConnected !== false && boot.rpcConnected !== false,
-        activeSessionId: targetId
+        activeSessionId: targetId,
+        composerText: resolvedDraft
       });
 
       if (targetId) {
@@ -2930,6 +2951,11 @@ export class RemoteStoreController {
       this.state.archivedList.find((s) => s.cascadeId === cascadeId);
     const shouldClearUnread = Boolean(selectedSession?.unread);
 
+    writeJsonPref('agy_remote_last_session_v1', cascadeId);
+
+    const isSelectedEmpty =
+      (snap?.events?.length ?? 0) === 0 && (selectedSession?.stepCount ?? 0) === 0;
+
     this.setState({
       activeSessionId: cascadeId,
       activeSession: snap?.session ?? null,
@@ -2937,6 +2963,14 @@ export class RemoteStoreController {
       composerText: draft,
       leftOpen: false,
       rightWorkspaceOverride: null,
+      ...(isSelectedEmpty
+        ? {
+            telemetry: {
+              ...this.state.telemetry,
+              context: { available: false, data: null }
+            }
+          }
+        : {}),
       ...(shouldClearUnread
         ? {
             sessions: this.state.sessions.map((s) =>
@@ -2981,10 +3015,20 @@ export class RemoteStoreController {
         inFlightOptimistic.length > 0
           ? mergeEvents(serverEvents, inFlightOptimistic)
           : serverEvents.slice().sort(compareSessionEvents);
+      const isLoadedEmpty =
+        events.length === 0 && Number(res.session?.numTotalSteps ?? 0) === 0;
       this.setState({
         activeSession: res.session || null,
         events,
-        loadingSession: false
+        loadingSession: false,
+        ...(isLoadedEmpty
+          ? {
+              telemetry: {
+                ...this.state.telemetry,
+                context: { available: false, data: null }
+              }
+            }
+          : {})
       });
       saveSessionSnapshot(
         cascadeId,
@@ -3367,9 +3411,45 @@ export class RemoteStoreController {
     this.setState({ sessions: nextSessions });
   }
 
+  private handleAuthRevoked(): void {
+    clearSavedToken();
+    removePref(PIN_ENABLED_HINT_KEY);
+    removePref('agy_remote_last_session_v1');
+    this.pinSessionToken = '';
+    this.sse?.disconnect();
+    this.setState({
+      token: '',
+      bootstrap: null,
+      authError: this.t('store.authInvalid'),
+      pinRequired: false,
+      pinVerified: true,
+      pinError: '',
+      pinBusy: false,
+      pinLockedUntilMs: null,
+      sseStatus: 'disconnected',
+      activeSessionId: '',
+      activeSession: null,
+      events: [],
+      sessions: [],
+      queue: [],
+      composerText: '',
+      composerImages: [],
+      ready: true,
+      bootStatus: 'idle',
+      bootError: ''
+    });
+  }
+
   private handleTelemetryPatch(payload: Record<string, unknown>): void {
     const panels = (payload.panels as TelemetryPanels | undefined) || (payload as TelemetryPanels);
     const merged: TelemetryPanels = { ...this.state.telemetry, ...panels };
+    const activeIsEmpty =
+      Boolean(this.state.activeSessionId) &&
+      this.state.events.length === 0 &&
+      Number(this.state.activeSession?.numTotalSteps ?? 0) === 0;
+    if (activeIsEmpty) {
+      merged.context = { available: false, data: null };
+    }
     if (this.pendingUserModelId && merged.context?.available && merged.context.data) {
       const chosen = this.state.models.find((m) => m.id === this.pendingUserModelId);
       merged.context = {
@@ -3390,7 +3470,29 @@ export class RemoteStoreController {
   private handleStatePatch(payload: Record<string, unknown>): void {
     const key = typeof payload.key === 'string' ? payload.key : '';
     const val = payload.value as Record<string, unknown> | undefined;
-    if (key === 'state:host.locale@1' && val) {
+    if (key === 'state:host.permission@1' && val) {
+      const rawPerm = String(val.permissionLevel || '').trim().toUpperCase();
+      const nextPerm: PermissionLevel =
+        rawPerm === 'L2' || rawPerm === 'L1' || rawPerm === 'L0'
+          ? (rawPerm as PermissionLevel)
+          : val.allowRemoteWrite === true
+            ? 'L1'
+            : 'L0';
+      const nextInfo = buildDefaultPermissionInfo(nextPerm, this.state.locale);
+      const nextBootstrap = this.state.bootstrap
+        ? {
+            ...this.state.bootstrap,
+            permissionLevel: nextPerm,
+            permissionInfo: nextInfo,
+            writeEnabled: nextPerm !== 'L0'
+          }
+        : null;
+      this.setState({
+        permissionLevel: nextPerm,
+        permissionInfo: nextInfo,
+        ...(nextBootstrap ? { bootstrap: nextBootstrap } : {})
+      });
+    } else if (key === 'state:host.locale@1' && val) {
       const nextLocale = normalizeLocale(val.bcp47 || val.locale || val.lang);
       if (nextLocale) {
         try {
@@ -4199,6 +4301,10 @@ export class RemoteStoreController {
       const res = await api.testPush();
       if (res?.disabled) {
         this.showToast(this.t('store.pushHostDisabled'));
+        return;
+      }
+      if (typeof res?.sent === 'number' && res.sent === 0) {
+        this.showToast(this.t('store.testPushNoSubscribers'));
         return;
       }
       this.showToast(this.t('store.testPushSent'));

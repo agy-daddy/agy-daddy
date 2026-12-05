@@ -1087,6 +1087,11 @@ exports.activate = async (host) => {
 
   // Case B: real T1 chat-nav switches approved export dir live via trusted /host/settings & revokes old dir
   const chatNavDir = path.resolve(__dirname, '..', '..', 'agy-daddy-plugin-chat-nav');
+  const chatNavManifest = JSON.parse(fs.readFileSync(path.join(chatNavDir, 'agy-plugin.json'), 'utf8'));
+  const chatNavGranted = [
+    ...(chatNavManifest.permissions || []),
+    ...(chatNavManifest.env || []).map((k) => `env:${k}`)
+  ];
   const prevExportEnv = process.env.AGY_DADDY_EXPORT_DIR;
   process.env.AGY_DADDY_EXPORT_DIR = exportFirst;
 
@@ -1103,18 +1108,7 @@ exports.activate = async (host) => {
       installPath: chatNavDir,
       enabled: true,
       trustLevel: 'T1',
-      grantedPermissions: [
-        'dom:read',
-        'dom:write',
-        'rpc:read',
-        'bridge:route',
-        'process:spawn',
-        'fs:brain-read',
-        'fs:user-files',
-        'env:AGY_DADDY_BRAIN_DIR',
-        'env:AGY_DADDY_EXPORT_DIR',
-        'env:AGY_DADDY_PDF_CHROME'
-      ]
+      grantedPermissions: chatNavGranted
     }]
   });
 

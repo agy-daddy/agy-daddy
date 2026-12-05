@@ -9,8 +9,8 @@
     "en": "Chat Navigation & Editor"
   },
   "description": {
-    "zh-CN": "右侧悬浮对话导航条、左侧章节导轨大纲、代码块吸顶与长代码智能折叠、Alt+↑/↓ 轮次跳转、对话关键词/正则全文检索、思考块锁定、复制会话 ID、多格式对话导出（MD/HTML/PDF）、内联文件编辑与安全外链",
-    "en": "Floating chat navigation dock, left chapter rail & hover outline, sticky/foldable code blocks, Alt+Up/Down turn shortcuts, keyword/regex search, thinking expand guard, copy session ID, multi-format export (MD/HTML/PDF), inline file editor, and safe external links"
+    "zh-CN": "右侧悬浮对话导航条、左侧章节导轨大纲、代码块吸顶与长代码智能折叠、Alt+↑/↓ 轮次跳转、对话关键词/正则全文检索、思考块锁定、复制会话 ID、多格式对话导出（MD/长图PNG/HTML/PDF）、批量会话归档与清理、内联文件编辑与安全外链",
+    "en": "Floating chat navigation dock, left chapter rail & hover outline, sticky/foldable code blocks, Alt+Up/Down turn shortcuts, keyword/regex search, thinking expand guard, copy session ID, multi-format export (MD/PNG/HTML/PDF), batch session archive/cleanup, inline file editor, and safe external links"
   },
   "engines": {
     "agyDaddy": "^1.0.0",
@@ -115,8 +115,15 @@
       {
         "id": "chat-nav.export",
         "title": {
-          "zh-CN": "导出当前对话 (MD/HTML/PDF)",
-          "en": "Export conversation (MD/HTML/PDF)"
+          "zh-CN": "导出当前对话 (MD/PNG/HTML/PDF)",
+          "en": "Export conversation (MD/PNG/HTML/PDF)"
+        }
+      },
+      {
+        "id": "chat-nav.export-png",
+        "title": {
+          "zh-CN": "导出当前对话为长图 (PNG)",
+          "en": "Export conversation as long image (PNG)"
         }
       },
       {
@@ -124,6 +131,34 @@
         "title": {
           "zh-CN": "批量导出当前对话为全部所选格式",
           "en": "Export conversation in all selected formats"
+        }
+      },
+      {
+        "id": "chat-nav.batch-manage",
+        "title": {
+          "zh-CN": "打开批量会话归档与清理面板",
+          "en": "Open batch session archive & cleanup panel"
+        }
+      },
+      {
+        "id": "chat-nav.batch-archive",
+        "title": {
+          "zh-CN": "批量归档指定会话",
+          "en": "Batch archive sessions"
+        }
+      },
+      {
+        "id": "chat-nav.batch-unarchive",
+        "title": {
+          "zh-CN": "批量取消归档指定会话",
+          "en": "Batch unarchive sessions"
+        }
+      },
+      {
+        "id": "chat-nav.batch-delete",
+        "title": {
+          "zh-CN": "批量删除指定会话（需二次确认）",
+          "en": "Batch delete sessions (confirmation required)"
         }
       },
       {

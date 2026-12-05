@@ -11,6 +11,19 @@
       "id": "agy-daddy.proxy",
       "name": "免重启网络代理网关",
       "layer": 1,
+      "category": "network",
+      "tags": [
+        "proxy",
+        "network",
+        "gateway"
+      ],
+      "permissions": [
+        "bridge:route",
+        "net:listen",
+        "net:outbound:*",
+        "host:launch-args",
+        "process:spawn"
+      ],
       "trustLevel": "T0",
       "defaultEnabled": true,
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -23,6 +36,20 @@
       "id": "agy-daddy.zh-cn",
       "name": "客户端多语言",
       "layer": 1,
+      "category": "localization",
+      "tags": [
+        "i18n",
+        "translate",
+        "zh-cn"
+      ],
+      "permissions": [
+        "dom:read",
+        "dom:write",
+        "rpc:read",
+        "bridge:route",
+        "process:spawn",
+        "net:outbound:*"
+      ],
       "trustLevel": "T0",
       "defaultEnabled": true,
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -35,6 +62,19 @@
       "id": "agy-daddy.cli",
       "name": "CLI 终端启动器",
       "layer": 1,
+      "category": "productivity",
+      "tags": [
+        "cli",
+        "terminal",
+        "tmux"
+      ],
+      "permissions": [
+        "dom:write",
+        "bridge:route",
+        "process:spawn",
+        "fs:brain-read",
+        "rpc:read"
+      ],
       "trustLevel": "T0",
       "defaultEnabled": true,
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -47,6 +87,20 @@
       "id": "agy-daddy.context",
       "name": "上下文与实时速度",
       "layer": 2,
+      "category": "observability",
+      "tags": [
+        "context",
+        "tokens",
+        "speed"
+      ],
+      "permissions": [
+        "dom:read",
+        "dom:write",
+        "rpc:read",
+        "fs:brain-read",
+        "bridge:route",
+        "native:install"
+      ],
       "trustLevel": "T0",
       "defaultEnabled": true,
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -59,6 +113,19 @@
       "id": "agy-daddy.usage",
       "name": "用量胶囊与面板",
       "layer": 2,
+      "category": "observability",
+      "tags": [
+        "usage",
+        "heatmap",
+        "cost"
+      ],
+      "permissions": [
+        "dom:write",
+        "rpc:read",
+        "bridge:route",
+        "fs:brain-read",
+        "native:install"
+      ],
       "trustLevel": "T0",
       "defaultEnabled": true,
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -71,6 +138,22 @@
       "id": "agy-daddy.chat-nav",
       "name": "对话栏增强",
       "layer": 2,
+      "category": "productivity",
+      "tags": [
+        "chat",
+        "search",
+        "export",
+        "navigation"
+      ],
+      "permissions": [
+        "dom:read",
+        "dom:write",
+        "rpc:read",
+        "bridge:route",
+        "process:spawn",
+        "fs:brain-read",
+        "fs:user-files"
+      ],
       "trustLevel": "T0",
       "defaultEnabled": true,
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -83,6 +166,18 @@
       "id": "agy-daddy.quota",
       "name": "额度监控",
       "layer": 3,
+      "category": "observability",
+      "tags": [
+        "quota",
+        "limits",
+        "countdown"
+      ],
+      "permissions": [
+        "dom:write",
+        "rpc:read",
+        "bridge:route",
+        "native:install"
+      ],
       "trustLevel": "T0",
       "defaultEnabled": true,
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -95,6 +190,21 @@
       "id": "agy-daddy.composer",
       "name": "输入框增强",
       "layer": 3,
+      "category": "productivity",
+      "tags": [
+        "composer",
+        "prompt",
+        "auto-accept"
+      ],
+      "permissions": [
+        "dom:read",
+        "dom:write",
+        "rpc:read",
+        "rpc:write",
+        "bridge:route",
+        "fs:brain-read",
+        "native:install"
+      ],
       "trustLevel": "T0",
       "defaultEnabled": true,
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -107,6 +217,23 @@
       "id": "agy-daddy.remote",
       "name": "远程访问",
       "layer": 4,
+      "category": "remote",
+      "tags": [
+        "remote",
+        "mobile",
+        "pwa",
+        "tunnel"
+      ],
+      "permissions": [
+        "dom:write",
+        "rpc:read",
+        "rpc:write",
+        "bridge:route",
+        "fs:brain-read",
+        "fs:user-files",
+        "net:listen",
+        "process:spawn"
+      ],
       "trustLevel": "T0",
       "defaultEnabled": true,
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -119,6 +246,21 @@
       "id": "agy-daddy.web",
       "name": "PC Web 工作台",
       "layer": 4,
+      "category": "remote",
+      "tags": [
+        "web",
+        "workbench",
+        "git"
+      ],
+      "permissions": [
+        "rpc:read",
+        "rpc:write",
+        "net:listen",
+        "fs:user-files",
+        "fs:brain-read",
+        "process:spawn",
+        "host:control"
+      ],
       "trustLevel": "T0",
       "defaultEnabled": true,
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -131,6 +273,16 @@
       "id": "agy-daddy.theme",
       "name": "视觉主题与光学定制",
       "layer": 3,
+      "category": "appearance",
+      "tags": [
+        "theme",
+        "visual",
+        "styles"
+      ],
+      "permissions": [
+        "dom:read",
+        "dom:write"
+      ],
       "trustLevel": "T0",
       "defaultEnabled": true,
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -185,6 +337,20 @@
       "id": "agy-daddy.pet",
       "name": "桌面与网页伴侣宠",
       "layer": 4,
+      "category": "appearance",
+      "tags": [
+        "pet",
+        "companion",
+        "overlay"
+      ],
+      "permissions": [
+        "dom:read",
+        "dom:write",
+        "rpc:read",
+        "bridge:route",
+        "ui:desktop-overlay",
+        "host:control"
+      ],
       "trustLevel": "T0",
       "defaultEnabled": true,
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -197,6 +363,21 @@
       "id": "agy-daddy.sidebar",
       "name": "侧边栏与多工作区增强",
       "layer": 2,
+      "category": "productivity",
+      "tags": [
+        "sidebar",
+        "workspace",
+        "worktree"
+      ],
+      "permissions": [
+        "dom:read",
+        "dom:write",
+        "rpc:read",
+        "rpc:write",
+        "bridge:route",
+        "fs:user-files",
+        "process:spawn"
+      ],
       "trustLevel": "T0",
       "defaultEnabled": true,
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -209,6 +390,23 @@
       "id": "agy-daddy.viewer",
       "name": "全能文件检视台",
       "layer": 2,
+      "category": "productivity",
+      "tags": [
+        "viewer",
+        "diff",
+        "preview",
+        "media"
+      ],
+      "permissions": [
+        "dom:read",
+        "dom:write",
+        "rpc:read",
+        "bridge:route",
+        "fs:plugin-data",
+        "fs:user-files",
+        "net:listen",
+        "process:spawn"
+      ],
       "trustLevel": "T0",
       "defaultEnabled": true,
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -221,6 +419,23 @@
       "id": "agy-daddy.customizations",
       "name": "自定义项增强中心",
       "layer": 2,
+      "category": "productivity",
+      "tags": [
+        "skills",
+        "rules",
+        "hooks",
+        "mcp"
+      ],
+      "permissions": [
+        "dom:read",
+        "dom:write",
+        "rpc:read",
+        "bridge:route",
+        "fs:plugin-data",
+        "fs:user-files",
+        "process:spawn",
+        "host:control"
+      ],
       "trustLevel": "T0",
       "defaultEnabled": true,
       "repo": "https://github.com/agy-daddy/agy-daddy.git",

@@ -768,6 +768,7 @@ function createSseBroker(options = {}) {
     let count = 0;
     for (const client of Array.from(clients)) {
       if (client.deviceId === cleanId) {
+        writeToClient(client, `event: auth.revoked\ndata: ${JSON.stringify({ reason: 'DEVICE_REVOKED', deviceId: cleanId })}\n\n`);
         cleanupClient(client);
         count += 1;
       }
@@ -775,9 +776,12 @@ function createSseBroker(options = {}) {
     return count;
   }
 
-  function closeAllClients() {
+  function closeAllClients({ notify = false } = {}) {
     let count = 0;
     for (const client of Array.from(clients)) {
+      if (notify) {
+        writeToClient(client, `event: auth.revoked\ndata: ${JSON.stringify({ reason: 'SESSIONS_CLEARED' })}\n\n`);
+      }
       cleanupClient(client);
       count += 1;
     }

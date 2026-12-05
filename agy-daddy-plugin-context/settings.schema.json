@@ -2,6 +2,22 @@
   "title": { "zh-CN": "上下文与实时速度", "en": "Context & Live Speed" },
   "fields": [
     {
+      "key": "showContextDisplay",
+      "type": "boolean",
+      "default": true,
+      "group": { "zh-CN": "显示位置与采样", "en": "Display & Sampling" },
+      "label": { "zh-CN": "显示上下文窗口与面板", "en": "Show context window & panel" },
+      "description": { "zh-CN": "默认开启；关闭后隐藏输入框下方及顶栏的自绘上下文胶囊（若同时关闭下方「点击官方上下文指示器打开详情面板」，详情面板亦关闭），可与 Antigravity 官方上下文显示结合使用（后台采样、缓存断崖自动压缩、MCP 与跨插件状态仍保持运行）", "en": "Enabled by default; turn off to hide the custom context capsule in the composer and topbar (detail panel also closes unless native indicator hook below is enabled), pairing cleanly with Antigravity's native context display while background telemetry, auto-compact, MCP, and cross-plugin state keep running" }
+    },
+    {
+      "key": "attachOfficialContextIndicator",
+      "type": "boolean",
+      "default": false,
+      "group": { "zh-CN": "显示位置与采样", "en": "Display & Sampling" },
+      "label": { "zh-CN": "点击官方上下文指示器打开详情面板", "en": "Open detail panel from native context indicator" },
+      "description": { "zh-CN": "独立开关，默认关闭；开启后点击 Antigravity 官方上下文指示器（需在官方「设置 → Appearance → Advanced Settings」开启 Context and quota indicator）将切换 agy-daddy 详情面板并拦截官方弹窗冲突，关闭自绘显示后亦可独立生效", "en": "Independent toggle (default OFF); when enabled, clicking Antigravity's native context indicator toggles the agy-daddy detail panel cleanly and suppresses the conflicting native popover, working even when the custom capsule is hidden" }
+    },
+    {
       "key": "displayLocation",
       "type": "enum",
       "default": "composer",

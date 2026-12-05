@@ -148,16 +148,18 @@ function TopBarStatusButton({
   const storeConn = useRemoteSelector((st) => ({
     online: st.online,
     sseStatus: st.sseStatus,
-    rpcConnected: st.rpcConnected
+    rpcConnected: st.rpcConnected,
+    bootStatus: st.bootStatus
   }));
   const online = onlineProp ?? storeConn.online;
   const sseStatus = sseStatusProp ?? storeConn.sseStatus;
   const rpcConnected = rpcConnectedProp ?? storeConn.rpcConnected;
+  const isBootstrapping = sseStatusProp === undefined && storeConn.bootStatus === 'loading';
 
   const connTone: 'ok' | 'warn' | 'danger' =
-    !online || sseStatus === 'disconnected'
+    !online || (sseStatus === 'disconnected' && !isBootstrapping)
       ? 'danger'
-      : sseStatus === 'connecting' || sseStatus === 'suspended' || !rpcConnected
+      : isBootstrapping || sseStatus === 'connecting' || sseStatus === 'suspended' || !rpcConnected
         ? 'warn'
         : 'ok';
   const connLabel =

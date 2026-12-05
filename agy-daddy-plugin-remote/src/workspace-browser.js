@@ -255,6 +255,45 @@ function computeCommonParent(pathsList) {
   return best;
 }
 
+async function discoverGoogleDriveMounts({ gdriveScanRoots, timeoutMs = MOUNT_PROBE_TIMEOUT_MS } = {}) {
+  const home = os.homedir();
+  const scanRoots = Array.isArray(gdriveScanRoots)
+    ? gdriveScanRoots
+    : [path.join(home, 'Library', 'CloudStorage'), '/Volumes', path.join(home, 'Google Drive')];
+
+  const found = [];
+  const seen = new Set();
+
+  for (const scanRoot of scanRoots) {
+    try {
+      if (!fs.existsSync(scanRoot)) continue;
+      if (path.basename(scanRoot) === 'Google Drive') {
+        const norm = normalizeLocalPath(scanRoot);
+        if (norm && !seen.has(norm)) {
+          seen.add(norm);
+          found.push({ label: 'Google Drive', path: norm });
+        }
+        continue;
+      }
+      const ents = await withTimeout(fs.promises.readdir(scanRoot, { withFileTypes: true }), timeoutMs, 'GDRIVE_PROBE_TIMEOUT');
+      for (const ent of ents) {
+        if (ent.name.startsWith('GoogleDrive-') || /^Google\s*Drive/i.test(ent.name)) {
+          const full = path.join(scanRoot, ent.name);
+          const norm = normalizeLocalPath(full);
+          if (norm && !seen.has(norm)) {
+            seen.add(norm);
+            found.push({ label: ent.name, path: norm });
+          }
+        }
+      }
+    } catch {
+      // Ignore slow/unavailable mount
+    }
+  }
+
+  return found;
+}
+
 async function detectShortcuts({ getDefaultSessionPath, getProjectRootPaths, gdriveScanRoots, timeoutMs = MOUNT_PROBE_TIMEOUT_MS } = {}) {
   const shortcuts = [];
   const seen = new Set();
@@ -288,26 +327,9 @@ async function detectShortcuts({ getDefaultSessionPath, getProjectRootPaths, gdr
   addShortcut('desktop', 'Desktop', path.join(home, 'Desktop'));
   addShortcut('documents', 'Documents', path.join(home, 'Documents'));
 
-  const scanRoots = Array.isArray(gdriveScanRoots)
-    ? gdriveScanRoots
-    : [path.join(home, 'Library', 'CloudStorage'), '/Volumes', path.join(home, 'Google Drive')];
-
-  for (const scanRoot of scanRoots) {
-    try {
-      if (!fs.existsSync(scanRoot)) continue;
-      if (path.basename(scanRoot) === 'Google Drive') {
-        addShortcut('gdrive', 'Google Drive', scanRoot);
-        continue;
-      }
-      const ents = await withTimeout(fs.promises.readdir(scanRoot, { withFileTypes: true }), timeoutMs, 'GDRIVE_PROBE_TIMEOUT');
-      for (const ent of ents) {
-        if (ent.name.startsWith('GoogleDrive-') || /^GoogleDrive/i.test(ent.name)) {
-          addShortcut('gdrive', ent.name, path.join(scanRoot, ent.name));
-        }
-      }
-    } catch {
-      // Ignore slow/unavailable mount
-    }
+  const gdriveMounts = await discoverGoogleDriveMounts({ gdriveScanRoots, timeoutMs });
+  for (const mount of gdriveMounts) {
+    addShortcut('gdrive', mount.label, mount.path);
   }
 
   return shortcuts;
@@ -621,6 +643,7 @@ function createWorkspaceBrowser(options = {}) {
 
 module.exports = {
   createWorkspaceBrowser,
+  discoverGoogleDriveMounts,
   normalizeLocalPath,
   isForbiddenSystemRoot,
   isSameOrInside

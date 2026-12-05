@@ -4,6 +4,8 @@ const os = require('os');
 const path = require('path');
 const { readFileSafe, writeFileSafe, writeBinaryFileSafe, expandHomePath } = require('./file-service');
 const {
+  LONG_IMAGE_WIDTH,
+  MAX_SLICE_HEIGHT_PX,
   normalizeExportFormat,
   normalizeExportFormats,
   getDefaultBrainDir,
@@ -11,12 +13,22 @@ const {
   pickLatestCascadeId,
   buildExportFilename,
   normalizeDomMessagesToSteps,
+  extractConversationTurns,
   exportConversationMarkdown,
   exportConversationHtml,
+  sliceStepsForLongImage,
+  exportConversationLongImageHtml,
+  buildSliceFilePath,
+  renderHtmlToPngBuffer,
   renderHtmlToPdfBuffer,
   openSaveFileDialog,
   openDirectoryDialog
 } = require('./conversation-export');
+const {
+  listSessions: listSessionsBatch,
+  batchArchiveSessions,
+  batchDeleteSessions
+} = require('./session-batch');
 
 const DEFAULT_SETTINGS = Object.freeze({
   showFloatDock: true,
@@ -151,7 +163,113 @@ async function activate(host) {
     return 'none';
   }
 
-  async function writeFormattedExport({ format, targetPath, markdown, html, meta, opts = {} }) {
+  async function exportLongImageSlices({ steps, targetPath, meta, opts = {} }) {
+    const plan = sliceStepsForLongImage(steps, {
+      startTurn: opts.startTurn,
+      endTurn: opts.endTurn,
+      expandThinking: meta.expandThinking,
+      expandCodeBlocks: meta.expandCodeBlocks,
+      maxSliceHeightPx: opts.maxSliceHeightPx,
+      maxSlices: opts.maxSlices
+    });
+    if (plan.totalTurns === 0 || plan.slices.every((sl) => !Array.isArray(sl.turns) || sl.turns.length === 0)) {
+      return {
+        ok: false,
+        error: 'NO_SESSION_DATA',
+        filePath: null,
+        filePaths: [],
+        bytesWritten: 0,
+        partCount: 0,
+        totalTurns: plan.totalTurns,
+        selectedRange: plan.selectedRange,
+        truncated: false,
+        warning: ''
+      };
+    }
+    const totalSlices = plan.slices.length;
+    const preRenderedList = Array.isArray(opts.preRenderedPngs) ? opts.preRenderedPngs : [];
+    const filePaths = [];
+    const sliceResults = [];
+    let totalBytes = 0;
+
+    for (let i = 0; i < totalSlices; i++) {
+      const slice = plan.slices[i];
+      const sliceHtml = exportConversationLongImageHtml(slice.turns, {
+        ...meta,
+        sliceIndex: i,
+        totalSlices,
+        totalTurns: plan.totalTurns,
+        width: opts.width || LONG_IMAGE_WIDTH
+      });
+      let pngBuf;
+      try {
+        pngBuf = await renderHtmlToPngBuffer(sliceHtml, {
+          width: opts.width || LONG_IMAGE_WIDTH,
+          height: Math.min(MAX_SLICE_HEIGHT_PX, slice.estimatedHeightPx + 80),
+          preRenderedPng: preRenderedList[i],
+          pngRenderer: opts.pngRenderer,
+          chromeBin: opts.chromeBin,
+          allowSystemPng: opts.allowSystemPng,
+          allowStubPng: opts.allowStubPng
+        });
+      } catch (err) {
+        return {
+          ok: false,
+          error: err?.message || 'PNG_RENDER_FAILED',
+          filePath: filePaths[0] || null,
+          filePaths,
+          bytesWritten: totalBytes,
+          partCount: totalSlices,
+          totalTurns: plan.totalTurns,
+          selectedRange: plan.selectedRange,
+          truncated: plan.truncated,
+          warning: plan.warning
+        };
+      }
+      if (targetPath) {
+        const slicePath = buildSliceFilePath(targetPath, i, totalSlices);
+        const writeRes = writeBinaryFileSafe(slicePath, pngBuf, { maxBytes: 16 * 1024 * 1024 });
+        if (!writeRes.ok) {
+          return {
+            ok: false,
+            error: writeRes.error || 'PNG 写入失败',
+            filePath: filePaths[0] || null,
+            filePaths,
+            bytesWritten: totalBytes,
+            partCount: totalSlices,
+            totalTurns: plan.totalTurns,
+            selectedRange: plan.selectedRange,
+            truncated: plan.truncated,
+            warning: plan.warning
+          };
+        }
+        filePaths.push(writeRes.path);
+        totalBytes += writeRes.bytesWritten || 0;
+        sliceResults.push({ sliceIndex: i, path: writeRes.path, bytesWritten: writeRes.bytesWritten });
+      } else {
+        sliceResults.push({ sliceIndex: i, bytesWritten: pngBuf.length });
+        totalBytes += pngBuf.length;
+      }
+    }
+
+    return {
+      ok: true,
+      filePath: filePaths[0] || null,
+      filePaths,
+      bytesWritten: totalBytes,
+      partCount: totalSlices,
+      totalTurns: plan.totalTurns,
+      selectedRange: plan.selectedRange,
+      truncated: plan.truncated,
+      warning: plan.warning,
+      slices: sliceResults
+    };
+  }
+
+  async function writeFormattedExport({ format, targetPath, markdown, html, steps, meta, opts = {} }) {
+    if (format === 'png') {
+      return exportLongImageSlices({ steps, targetPath, meta, opts });
+    }
     if (format === 'pdf') {
       const pdfBuf = await renderHtmlToPdfBuffer(html, {
         plainText: markdown,
@@ -201,6 +319,19 @@ async function activate(host) {
       const format = normalizeExportFormat(opts.format || 'md');
       const { cascadeId, steps } = await resolveConversationData(opts);
       const saveBehavior = resolveSaveBehavior(opts);
+      const extracted = extractConversationTurns(steps, opts);
+      if (extracted.turns.length === 0) {
+        return {
+          ok: false,
+          cancelled: false,
+          format,
+          saveBehavior,
+          cascadeId: cascadeId || null,
+          filePath: null,
+          totalTurns: extracted.totalTurns,
+          error: 'NO_SESSION_DATA'
+        };
+      }
 
       const defaultDir = resolveDefaultExportDir(opts.outputDir, current);
       const defaultName = buildExportFilename({ title: opts.title, cascadeId, format });
@@ -240,7 +371,12 @@ async function activate(host) {
         targetPath = path.join(defaultDir, defaultName);
       }
 
-      const meta = { ...opts, cascadeId };
+      const meta = {
+        ...opts,
+        cascadeId,
+        expandThinking: Boolean(opts.expandThinking),
+        expandCodeBlocks: opts.expandCodeBlocks !== false
+      };
       const markdown = exportConversationMarkdown(steps, meta);
       const result = {
         ok: true,
@@ -255,20 +391,29 @@ async function activate(host) {
         result.html = exportConversationHtml(steps, format === 'pdf' ? { ...meta, expandThinking: true } : meta);
       }
 
-      if (targetPath) {
+      if (targetPath || format === 'png') {
         const writeRes = await writeFormattedExport({
           format,
           targetPath,
           markdown,
           html: result.html,
+          steps,
           meta,
           opts
         });
-        result.filePath = writeRes.ok ? writeRes.path : null;
-        result.bytesWritten = writeRes.ok ? writeRes.bytesWritten : 0;
+        result.filePath = writeRes.ok ? (writeRes.filePath ?? writeRes.path ?? null) : null;
+        result.bytesWritten = writeRes.ok ? (writeRes.bytesWritten || 0) : 0;
+        if (format === 'png') {
+          result.filePaths = writeRes.filePaths || [];
+          result.partCount = writeRes.partCount || 0;
+          result.totalTurns = writeRes.totalTurns || 0;
+          result.selectedRange = writeRes.selectedRange || { start: 0, end: 0 };
+          result.truncated = Boolean(writeRes.truncated);
+          if (writeRes.warning) result.warning = writeRes.warning;
+        }
         if (!writeRes.ok) {
           result.saveError = writeRes.error;
-          if (format === 'pdf') {
+          if (format === 'pdf' || format === 'png') {
             result.ok = false;
             result.error = writeRes.error;
           }
@@ -282,6 +427,22 @@ async function activate(host) {
       const formats = normalizeExportFormats(opts.formats || current.exportFormats);
       const { cascadeId, steps } = await resolveConversationData(opts);
       const saveBehavior = resolveSaveBehavior(opts);
+      const extracted = extractConversationTurns(steps, opts);
+      if (extracted.turns.length === 0) {
+        return {
+          ok: false,
+          cancelled: false,
+          formats,
+          saveBehavior,
+          cascadeId: cascadeId || null,
+          targetDir: null,
+          results: [],
+          succeeded: [],
+          failed: [],
+          totalTurns: extracted.totalTurns,
+          error: 'NO_SESSION_DATA'
+        };
+      }
       const defaultDir = resolveDefaultExportDir(opts.outputDir, current);
       const exportDate = opts.date instanceof Date ? opts.date : new Date();
 
@@ -324,7 +485,13 @@ async function activate(host) {
         targetDir = defaultDir;
       }
 
-      const meta = { ...opts, cascadeId, date: exportDate };
+      const meta = {
+        ...opts,
+        cascadeId,
+        date: exportDate,
+        expandThinking: Boolean(opts.expandThinking),
+        expandCodeBlocks: opts.expandCodeBlocks !== false
+      };
       const markdown = exportConversationMarkdown(steps, meta);
       const html = formats.includes('html') ? exportConversationHtml(steps, meta) : undefined;
       const pdfHtml = formats.includes('pdf') ? exportConversationHtml(steps, { ...meta, expandThinking: true }) : undefined;
@@ -343,11 +510,20 @@ async function activate(host) {
               targetPath,
               markdown,
               html: fmt === 'pdf' ? pdfHtml : html,
+              steps,
               meta,
               opts
             });
             if (writeRes.ok) {
-              const item = { format: fmt, ok: true, filePath: writeRes.path, bytesWritten: writeRes.bytesWritten };
+              const item = {
+                format: fmt,
+                ok: true,
+                filePath: writeRes.filePath ?? writeRes.path,
+                bytesWritten: writeRes.bytesWritten,
+                ...(writeRes.filePaths ? { filePaths: writeRes.filePaths } : {}),
+                ...(writeRes.partCount ? { partCount: writeRes.partCount } : {}),
+                ...(writeRes.truncated ? { truncated: true, warning: writeRes.warning } : {})
+              };
               results.push(item);
               succeeded.push(item);
             } else {
@@ -387,6 +563,55 @@ async function activate(host) {
     },
     async exportMarkdown(opts = {}) {
       return serviceMethods.exportConversation({ ...opts, format: opts.format || 'md' });
+    },
+    async exportLongImage(opts = {}) {
+      return serviceMethods.exportConversation({ ...opts, format: 'png' });
+    },
+    async getLongImagePlan(opts = {}) {
+      const { cascadeId, steps } = await resolveConversationData(opts);
+      const plan = sliceStepsForLongImage(steps, {
+        startTurn: opts.startTurn,
+        endTurn: opts.endTurn,
+        expandThinking: Boolean(opts.expandThinking),
+        expandCodeBlocks: opts.expandCodeBlocks !== false,
+        maxSliceHeightPx: opts.maxSliceHeightPx,
+        maxSlices: opts.maxSlices
+      });
+      const width = Number.isFinite(Number(opts.width)) ? Math.max(480, Math.floor(Number(opts.width))) : LONG_IMAGE_WIDTH;
+      const slices = plan.slices.map((slice, i) => ({
+        sliceIndex: i,
+        turnCount: slice.turns.length,
+        estimatedHeightPx: slice.estimatedHeightPx,
+        width,
+        html: exportConversationLongImageHtml(slice.turns, {
+          ...opts,
+          cascadeId,
+          sliceIndex: i,
+          totalSlices: plan.slices.length,
+          totalTurns: plan.totalTurns,
+          width,
+          expandThinking: Boolean(opts.expandThinking),
+          expandCodeBlocks: opts.expandCodeBlocks !== false
+        })
+      }));
+      return {
+        ok: true,
+        cascadeId: cascadeId || null,
+        totalTurns: plan.totalTurns,
+        selectedRange: plan.selectedRange,
+        truncated: plan.truncated,
+        warning: plan.warning,
+        slices
+      };
+    },
+    async listSessions(opts = {}) {
+      return listSessionsBatch(host.rpc, opts);
+    },
+    async batchArchiveSessions(opts = {}) {
+      return batchArchiveSessions(host.rpc, opts?.cascadeIds, { archived: opts?.archived });
+    },
+    async batchDeleteSessions(opts = {}) {
+      return batchDeleteSessions(host.rpc, opts?.cascadeIds, opts);
     },
     async browseExportDir(opts = {}) {
       const current = readSettings();
@@ -470,6 +695,11 @@ async function activate(host) {
   const stopExportRoute = await host.bridge.registerRoute('/export', async (body) => serviceMethods.exportConversation(body || {}), { timeoutMs: 120000 });
   const stopExportAllRoute = await host.bridge.registerRoute('/export-all', async (body) => serviceMethods.exportConversationBatch(body || {}), { timeoutMs: 120000 });
   const stopRevertRoute = await host.bridge.registerRoute('/revert-turn', async (body) => serviceMethods.revertToTurn(body || {}));
+  const stopExportPngRoute = await host.bridge.registerRoute('/export-png', async (body) => serviceMethods.exportLongImage(body || {}), { timeoutMs: 120000 });
+  const stopExportPngPlanRoute = await host.bridge.registerRoute('/export-png-plan', async (body) => serviceMethods.getLongImagePlan(body || {}), { timeoutMs: 60000 });
+  const stopSessionsListRoute = await host.bridge.registerRoute('/sessions/list', async (body) => serviceMethods.listSessions(body || {}));
+  const stopSessionsArchiveRoute = await host.bridge.registerRoute('/sessions/batch-archive', async (body) => serviceMethods.batchArchiveSessions(body || {}));
+  const stopSessionsDeleteRoute = await host.bridge.registerRoute('/sessions/batch-delete', async (body) => serviceMethods.batchDeleteSessions(body || {}));
 
   const stopCmdTop = await host.commands.register('chat-nav.scroll-top', () => {
     host.events.emit('chat-nav:command@1', { command: 'scroll-top' });
@@ -532,6 +762,26 @@ async function activate(host) {
     host.events.emit('chat-nav:command@1', { command: 'turn-next' });
     return { ok: true, command: 'chat-nav.turn-next', action: 'turnNext' };
   });
+  const stopCmdExportPng = await host.commands.register('chat-nav.export-png', async (opts = {}) => {
+    if (opts && opts.openUi === true) {
+      host.events.emit('chat-nav:command@1', { command: 'export-png' });
+      return { ok: true, command: 'chat-nav.export-png', action: 'openExportPngPopover' };
+    }
+    return serviceMethods.exportLongImage(opts || {});
+  });
+  const stopCmdBatchManage = await host.commands.register('chat-nav.batch-manage', () => {
+    host.events.emit('chat-nav:command@1', { command: 'batch-manage' });
+    return { ok: true, command: 'chat-nav.batch-manage', action: 'batchManage' };
+  });
+  const stopCmdBatchArchive = await host.commands.register('chat-nav.batch-archive', async (opts = {}) => {
+    return serviceMethods.batchArchiveSessions({ ...(opts || {}), archived: true });
+  });
+  const stopCmdBatchUnarchive = await host.commands.register('chat-nav.batch-unarchive', async (opts = {}) => {
+    return serviceMethods.batchArchiveSessions({ ...(opts || {}), archived: false });
+  });
+  const stopCmdBatchDelete = await host.commands.register('chat-nav.batch-delete', async (opts = {}) => {
+    return serviceMethods.batchDeleteSessions(opts || {});
+  });
 
   disposers.push(
     stopSettings,
@@ -544,6 +794,11 @@ async function activate(host) {
     stopExportRoute,
     stopExportAllRoute,
     stopRevertRoute,
+    stopExportPngRoute,
+    stopExportPngPlanRoute,
+    stopSessionsListRoute,
+    stopSessionsArchiveRoute,
+    stopSessionsDeleteRoute,
     stopCmdTop,
     stopCmdBottom,
     stopCmdExpand,
@@ -556,7 +811,12 @@ async function activate(host) {
     stopCmdToggleOutline,
     stopCmdCollapseLongCode,
     stopCmdTurnPrev,
-    stopCmdTurnNext
+    stopCmdTurnNext,
+    stopCmdExportPng,
+    stopCmdBatchManage,
+    stopCmdBatchArchive,
+    stopCmdBatchUnarchive,
+    stopCmdBatchDelete
   );
 }
 
@@ -574,6 +834,11 @@ module.exports = {
   listBrainSessions,
   exportConversationMarkdown,
   exportConversationHtml,
+  sliceStepsForLongImage,
+  exportConversationLongImageHtml,
+  listSessionsBatch,
+  batchArchiveSessions,
+  batchDeleteSessions,
   activate,
   deactivate
 };

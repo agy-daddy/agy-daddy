@@ -4863,6 +4863,16 @@ async function activate(host) {
         allowRemoteWrite: config.allowRemoteWrite,
         permissionLevel: config.permissionLevel
       });
+      if (sseBroker) {
+        sseBroker.emit('state.patch', {
+          key: 'state:host.permission@1',
+          value: {
+            permissionLevel: config.permissionLevel,
+            allowRemoteWrite: config.allowRemoteWrite,
+            writeEnabled: isPermissionAtLeast(config.permissionLevel, 'L1')
+          }
+        });
+      }
       const status = publishStatus();
       return { ok: true, allowRemoteWrite: config.allowRemoteWrite, permissionLevel: config.permissionLevel, status };
     },
@@ -4874,6 +4884,16 @@ async function activate(host) {
         permissionLevel: config.permissionLevel,
         allowRemoteWrite: config.allowRemoteWrite
       });
+      if (sseBroker) {
+        sseBroker.emit('state.patch', {
+          key: 'state:host.permission@1',
+          value: {
+            permissionLevel: config.permissionLevel,
+            allowRemoteWrite: config.allowRemoteWrite,
+            writeEnabled: isPermissionAtLeast(config.permissionLevel, 'L1')
+          }
+        });
+      }
       const status = publishStatus();
       return { ok: true, permissionLevel: config.permissionLevel, allowRemoteWrite: config.allowRemoteWrite, status };
     },
@@ -4940,6 +4960,16 @@ async function activate(host) {
       }
       persistConfig();
       await syncManagedSettings(managedPatch);
+      if (sseBroker && (managedPatch.permissionLevel !== undefined || managedPatch.allowRemoteWrite !== undefined)) {
+        sseBroker.emit('state.patch', {
+          key: 'state:host.permission@1',
+          value: {
+            permissionLevel: config.permissionLevel,
+            allowRemoteWrite: config.allowRemoteWrite,
+            writeEnabled: isPermissionAtLeast(config.permissionLevel, 'L1')
+          }
+        });
+      }
       const status = publishStatus();
       return { ok: true, status };
     },

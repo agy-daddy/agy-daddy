@@ -7,6 +7,7 @@ const { spawn } = require('node:child_process');
 const crypto = require('node:crypto');
 
 const {
+  discoverGoogleDriveMounts,
   normalizeLocalPath,
   isForbiddenSystemRoot,
   isSameOrInside
@@ -297,57 +298,35 @@ function createRemoteProjectProvisioner(options = {}) {
   }
 
   async function probeGoogleDrive() {
-    const home = os.homedir();
-    const scanRoots = Array.isArray(gdriveScanRoots)
-      ? gdriveScanRoots
-      : [path.join(home, 'Library', 'CloudStorage'), '/Volumes', path.join(home, 'Google Drive')];
+    const discovered = await discoverGoogleDriveMounts({
+      gdriveScanRoots,
+      timeoutMs: MOUNT_PROBE_TIMEOUT_MS
+    });
 
     const mounts = [];
-    const seenPaths = new Set();
-
-    for (const scanRoot of scanRoots) {
+    for (const item of discovered) {
+      const norm = item.path;
+      let responsive = false;
+      let myDrivePath = norm;
       try {
-        if (!fs.existsSync(scanRoot)) continue;
-        const candidates = [];
-        if (path.basename(scanRoot) === 'Google Drive') {
-          candidates.push(scanRoot);
-        } else {
-          const ents = await withTimeout(fs.promises.readdir(scanRoot, { withFileTypes: true }), MOUNT_PROBE_TIMEOUT_MS, 'GDRIVE_SCAN_TIMEOUT');
-          for (const ent of ents) {
-            if (ent.name.startsWith('GoogleDrive-') || /^GoogleDrive/i.test(ent.name)) {
-              candidates.push(path.join(scanRoot, ent.name));
-            }
-          }
-        }
-        for (const rootPath of candidates) {
-          const norm = normalizeLocalPath(rootPath);
-          if (!norm || seenPaths.has(norm)) continue;
-          seenPaths.add(norm);
-          let responsive = false;
-          let myDrivePath = norm;
-          try {
-            const subEnts = await withTimeout(fs.promises.readdir(norm, { withFileTypes: true }), MOUNT_PROBE_TIMEOUT_MS, 'GDRIVE_MOUNT_TIMEOUT');
-            responsive = true;
-            const myDrive = subEnts.find((e) => e.isDirectory() && MY_DRIVE_DIR_NAMES.includes(e.name));
-            if (myDrive) {
-              myDrivePath = path.join(norm, myDrive.name);
-            }
-          } catch {
-            responsive = false;
-          }
-          const baseName = path.basename(norm);
-          const account = baseName.startsWith('GoogleDrive-') ? baseName.slice('GoogleDrive-'.length) : null;
-          mounts.push({
-            id: `gd_mount_${crypto.createHash('sha1').update(norm).digest('hex').slice(0, 8)}`,
-            account,
-            rootPath: norm,
-            myDrivePath,
-            responsive
-          });
+        const subEnts = await withTimeout(fs.promises.readdir(norm, { withFileTypes: true }), MOUNT_PROBE_TIMEOUT_MS, 'GDRIVE_MOUNT_TIMEOUT');
+        responsive = true;
+        const myDrive = subEnts.find((e) => e.isDirectory() && MY_DRIVE_DIR_NAMES.includes(e.name));
+        if (myDrive) {
+          myDrivePath = path.join(norm, myDrive.name);
         }
       } catch {
-        // Ignore inaccessible scan root
+        responsive = false;
       }
+      const baseName = path.basename(norm);
+      const account = baseName.startsWith('GoogleDrive-') ? baseName.slice('GoogleDrive-'.length) : null;
+      mounts.push({
+        id: `gd_mount_${crypto.createHash('sha1').update(norm).digest('hex').slice(0, 8)}`,
+        account,
+        rootPath: norm,
+        myDrivePath,
+        responsive
+      });
     }
 
     const rcloneRes = await runSpawnPromise(spawnFn, 'rclone', ['listremotes', '--long'], { timeoutMs: preflightTimeoutMs });

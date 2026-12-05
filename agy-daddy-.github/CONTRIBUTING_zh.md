@@ -4,7 +4,7 @@
 
 感谢你关注并参与 **Agy-Daddy**——面向 Google Antigravity 桌面端的零改包 Chrome DevTools Protocol（CDP）插件底座与开放插件生态。
 
-本文档明确了项目的核心工程原则、本地开发环境搭建、端到端贡献流程、测试与静态门禁规范、社区插件注册提交流程以及行为准则。
+本文档明确了项目的核心工程原则、本地开发环境搭建、端到端贡献流程、测试与静态门禁规范、社区插件注册提交流程以及行为准则。快速索引与发版工程说明另见 [`docs/guides/contributing.zh-CN.md`](../docs/guides/contributing.zh-CN.md) 与 [`docs/release-engineering.zh-CN.md`](../docs/release-engineering.zh-CN.md)。
 
 ---
 
@@ -31,7 +31,7 @@
    - 高危权限（`process:spawn`、`host:launch-args`、`host:control`、`rpc:write`、`fs:user-files`、`net:listen`、`native:install`、`net:outbound:<domain>`）仅在确有必要时申请，且须在文档中清晰说明用途。
    - 严禁在 `contributes` 中声明已废弃的 `"migrations"`，或调用已移除的 `registerSection` API。
 4. **声明式扩展与插槽解耦**：
-   - 优先使用声明式 `contributes`（`topbar.units`、`topbar.popovers`、`rightSidebar.entries`、`settings`、`settings.pages`、`commands`、`keybindings`、`locales`、`native`）与 `ctx.surfaces` 扩展插槽（`composer.quickActions`、`chat.search`、`chat.navButtons`、`remote.panels`、`remote.actions`），避免直接耦合宿主内部 DOM。详见 [`agy-daddy-host/docs/RIGHT_SIDEBAR_API.md`](../agy-daddy-host/docs/RIGHT_SIDEBAR_API.md)。
+   - 优先使用声明式 `contributes`（`topbar.units`、`topbar.popovers`、`rightSidebar.entries`、`settings`、`settings.pages`、`settingsPage.injections`、`commands`、`keybindings`、`locales`、`native`、`agents.adapters`）与 `ctx.surfaces` 扩展插槽（`composer.quickActions`、`chat.search`、`chat.navButtons`、`remote.panels`、`remote.actions`），避免直接耦合宿主内部 DOM。详见 [`docs/guides/plugin-development.zh-CN.md`](../docs/guides/plugin-development.zh-CN.md) 与 [`agy-daddy-host/docs/`](../agy-daddy-host/docs/)（`RIGHT_SIDEBAR_API.md`、`SETTINGS_PAGE_API.md`、`NOTIFICATIONS_API.md`、`REDACTION_AND_AUDIT.md`、`GIT_AND_GITHUB_API.md`、`EXTERNAL_AGENTS_API.md`）。
    - `@agy-daddy/host`（`src/renderer/`）必须保持纯净，严禁出现任何插件专属选择器、ID 或硬编码文案。
 5. **主题 Token 规范（紫色主题门禁）**：
    - 涉及强调色时必须使用底座主题 CSS 变量：
@@ -120,7 +120,7 @@ node -e '
 ### 第一步：Issue 讨论与 RFC 提案
 
 - **缺陷修复与常规改进**：先检索既有 Issue 和 Pull Request。若无相关讨论，请新建 Issue，清晰提供复现步骤、预期与实际行为，以及脱敏后的环境信息（`node -v`、操作系统、Antigravity 版本及脱敏的 `doctor --json` 输出）。
-- **底座 API、权限、锚点或插槽变更**：凡涉及 `@agy-daddy/host` 契约、权限模型、14 个具名 DOM 锚点或 `ctx.surfaces` 的架构级或破坏性变更，必须先按 [`rfcs/0000-template.md`](./rfcs/0000-template.md) 提交 RFC 提案。破坏性变更须保留至少一个次版本（`>= 1` minor release）的弃用过渡期并提供迁移路径。
+- **底座 API、权限、锚点或插槽变更**：凡涉及 `@agy-daddy/host` 契约、权限模型、15 个具名 DOM 锚点或 `ctx.surfaces` 的架构级或破坏性变更，必须先按 [`rfcs/0000-template.md`](./rfcs/0000-template.md) 提交 RFC 提案。破坏性变更须保留至少一个次版本（`>= 1` minor release）的弃用过渡期并提供迁移路径。
 
 ### 第二步：Fork 与分支命名规范
 
@@ -184,7 +184,7 @@ node -e '
      ```
    - 若修改了 DOM 锚点，确保 `agy-daddy-host/data/anchors.json` 与 `agy-daddy-registry/anchors.json` 保持字节完全一致。
 3. **运行全量本地校验**：在根目录执行 `npm run verify`，确认全部构建、门禁与测试无报错、无跳过。
-4. **填写 PR 模板**：按 [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md) 逐项填写变更说明与自检清单；涉及 UI 或 CLI 行为变更时附带截图或命令输出。
+4. **填写 PR 模板与视觉验证**：按 [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md) 逐项填写变更说明与自检清单并附命令输出；涉及 UI 改动时，一律在 `terminal-mac` 虚拟 Mac 中拍摄改动前后截图（禁止截取宿主机桌面，详见 `.agents/skills/vm-ui-verification/SKILL.md` 与 `AGENTS.md`）。
 5. **代码评审与合入**：
    - GitHub Actions（`.github/workflows/ci.yml`）会在 Node `22.x` 环境下自动执行 `npm run verify`。
    - 维护者将重点审查架构边界、权限声明、资源释放卫生及测试覆盖情况。
@@ -201,7 +201,7 @@ node -e '
 |---|---|---|
 | `npm run verify` | 依次执行 `build` + `gates` + `test`（与 CI 完全等价） | 每次提交 PR 前与最终修改完成后 |
 | `npm run build` | 构建 `agy-daddy-host/dist/host-renderer.js`（若存在 `web/node_modules` 则同步构建 Web UI） | 修改底座渲染层或插件前端源码后 |
-| `npm run verify:gates` | 执行全部 7 项静态与注册表完整性门禁 | 修改清单、Schema、锚点或样式后 |
+| `npm run verify:gates` | 执行全部 8 项静态、注册表与发布合规门禁 | 修改清单、Schema、锚点、`package.json` 或样式后 |
 | `npm test` | 在 `host`、`registry` 及全部插件包中运行 `npm test` | 日常迭代开发期间 |
 
 如需单独运行某个包的测试：
@@ -213,7 +213,7 @@ AGY_DADDY_TEST_MODE=1 node --test test/*.test.js
 
 ### 4.2 静态与注册表门禁明细（`scripts/monorepo.js`）
 
-执行 `npm run verify:gates` 会依次校验以下 7 项硬性门禁：
+执行 `npm run verify:gates` 会依次校验以下 8 项硬性门禁：
 
 1. **零第三方运行依赖校验**：检查根目录、底座、注册表及全部插件包的 `package.json` 中 `dependencies` 为空。
 2. **遗留产物清除校验**：确保已删除的遗留路径（`agy-daddy-host/plugins/legacy-suite`、`agy-daddy-host/src/core/migration.js`）未被重新引入。
@@ -221,7 +221,8 @@ AGY_DADDY_TEST_MODE=1 node --test test/*.test.js
 4. **插件紫色主题与废弃 API 门禁**：扫描所有插件 `src/` 目录（以及 `plugin-remote/web/src`、`plugin-web/web/src`），禁止引用已移除的 `registerSection` 及 9 个禁用硬编码色值。
 5. **纯净底座解耦与主题门禁**：确保 `agy-daddy-host/src/renderer/` 不包含任何插件专属选择器或禁用色值。
 6. **锚点文件一致性校验**：确认 `agy-daddy-host/data/anchors.json` 与 `agy-daddy-registry/anchors.json` 字节完全一致。
-7. **注册表完整性与夹具矩阵校验**：核对全部已注册插件的 `manifestSha512`，并在所有 Antigravity 版本夹具（`fixtures/antigravity-*.json`）上验证全部 14 个具名锚点均可命中。
+7. **注册表完整性与夹具矩阵校验**：核对全部已注册插件的 `manifestSha512`，并在所有 Antigravity 版本夹具（`fixtures/antigravity-*.json`）上验证全部 15 个具名锚点均可命中。
+8. **发布包合规门禁**：校验全部可发布包的 `publishConfig.access === "public"`、非空 `files` 白名单（剔除 `test/` 与 `web/src`），以及 `@agy-daddy/host` 的 `scripts.prepublishOnly`。
 
 ### 4.3 编码约定与测试要求
 

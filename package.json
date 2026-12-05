@@ -21,6 +21,9 @@
     "release:plan": "node scripts/release.js plan",
     "release:pack": "node scripts/release.js pack",
     "release:dry-run": "node scripts/release.js publish --dry-run",
-    "release:healthcheck": "node scripts/release.js healthcheck --mode local"
+    "release:healthcheck": "node scripts/release.js healthcheck --mode local",
+    "docs:dev": "npm --prefix docs-site run dev",
+    "docs:build": "npm --prefix docs-site run build",
+    "docs:preview": "npm --prefix docs-site run preview"
   }
 }

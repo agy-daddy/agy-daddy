@@ -1,0 +1,21 @@
+{
+  "name": "@agy-daddy/docs-site",
+  "private": true,
+  "version": "1.2.0",
+  "type": "module",
+  "description": "Bilingual VitePress documentation site for Agy-Daddy",
+  "scripts": {
+    "sync-assets": "node scripts/sync-assets.mjs",
+    "predev": "node scripts/sync-assets.mjs",
+    "prebuild": "node scripts/sync-assets.mjs",
+    "dev": "vitepress dev",
+    "build": "vitepress build",
+    "preview": "vitepress preview --port 4173 --host 127.0.0.1"
+  },
+  "devDependencies": {
+    "medium-zoom": "^1.1.0",
+    "mermaid": "^11.4.1",
+    "vitepress": "^1.6.3",
+    "vitepress-plugin-mermaid": "^2.0.17"
+  }
+}

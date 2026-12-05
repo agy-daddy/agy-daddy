@@ -64,6 +64,13 @@ host.agents.listAdapters(): Promise<ExternalAgentAdapterSummary[]> | ExternalAge
 - `ctx.emit({ type: 'text' | 'thinking' | 'tool' | 'status' | 'error', text?, status?, code? })`：向宿主面板推送流式输出
 - `ctx.spawn(command, args, { cwd?, env?, stdin?, onStdout?, onStderr?, onError?, onExit? })`：请求宿主托管派生外部 Agent CLI 子进程
 
+### 运行环境检测与安装指引（`runtimeCheck` / `installGuide`）
+
+适配器可在 `registerAdapter(def)` 中声明可选字段：
+
+- `runtimeCheck: { command, configBinPathKey? }`：宿主在 `/host/agents/state` 与 `listAdapters()` 时自动检测目标命令是否存在（优先读取插件设置中的 `configBinPathKey`，再回退 `command` 并在 `PATH` 中查找可执行文件）。
+- `installGuide: { title?, summary?, command?, steps?, docsUrl? }`：当检测结果为不可用时，「外部 Agent」面板会自动展示安装引导卡片、一键「复制安装命令」按钮、分步操作指引与「重新检测」按钮。
+
 ---
 
 ## 4. 参考实现与接入其他 Agent（Claude Code / Codex）

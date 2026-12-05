@@ -108,6 +108,37 @@ function activate(host) {
       contextHandoff: true
     },
     defaultTimeoutMs: 120000,
+    runtimeCheck: {
+      command: 'pi',
+      configBinPathKey: 'binPath'
+    },
+    installGuide: {
+      title: {
+        'zh-CN': '未检测到 pi CLI，请先安装',
+        en: 'pi CLI not detected — installation required'
+      },
+      summary: {
+        'zh-CN': '当前环境未找到可执行命令，请先在本机安装 Pi Coding Agent CLI，完成后点击「重新检测」。',
+        en: 'The pi CLI executable was not found in your environment. Install Pi Coding Agent CLI locally, then click Re-check.'
+      },
+      command: 'npm install -g @mariozechner/pi-coding-agent',
+      steps: {
+        'zh-CN': [
+          '打开本机「终端」应用（macOS：按 Command + 空格输入「终端」并回车；Windows：打开 PowerShell 或终端）。',
+          '点击上方「复制安装命令」，粘贴到终端并按回车执行安装。',
+          '安装完成后在终端运行 pi --version，若输出版本号即表示安装成功。',
+          '按 pi 文档在系统环境变量或 pi 本地配置中设置模型 API Key（若安装在自定义路径，可在「设置 → 插件设置 → Pi Agent 外部智能体」中填写 binPath 绝对路径）。',
+          '回到此面板点击「重新检测」，状态变为「已就绪」后即可发送任务。'
+        ],
+        en: [
+          'Open your local Terminal (macOS: Spotlight → Terminal; Windows: PowerShell or Windows Terminal).',
+          'Click Copy Install Command above, paste it into your terminal, and press Enter.',
+          'Run pi --version to verify that a version number is printed.',
+          'Configure your model API key in environment variables or pi config (or set an absolute binPath in Settings → Pi Agent Adapter).',
+          'Return to this panel and click Re-check; once Ready, you can send tasks.'
+        ]
+      }
+    },
 
     async sendMessage(ctx, input) {
       const cfg = ctx.config || {};
@@ -185,7 +216,7 @@ function activate(host) {
         }
         if (spawnError) {
           const msg = spawnError.code === 'ENOENT'
-            ? `未找到 pi CLI（${binPath}）。请先在本机安装 @mariozechner/pi-coding-agent。`
+            ? `未找到 pi CLI（${binPath}）。请先在终端执行 npm install -g @mariozechner/pi-coding-agent 完成安装（或在插件设置中配置 binPath 绝对路径），再点击「重新检测」。`
             : `启动 pi 失败：${spawnError.message || String(spawnError)}`;
           return { ok: false, error: msg };
         }

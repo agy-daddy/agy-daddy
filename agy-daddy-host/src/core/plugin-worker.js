@@ -992,6 +992,8 @@ if (require.main === module) {
                   description: def.description,
                   capabilities: def.capabilities,
                   defaultTimeoutMs: def.defaultTimeoutMs,
+                  runtimeCheck: def.runtimeCheck,
+                  installGuide: def.installGuide,
                   hasStartSession: typeof def.startSession === 'function',
                   hasCancelSession: typeof def.cancelSession === 'function',
                   hasStopSession: typeof def.stopSession === 'function'

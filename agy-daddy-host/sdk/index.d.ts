@@ -814,12 +814,34 @@ export interface ExternalAgentSessionContext {
   spawn(command: string, args?: string[], options?: ExternalAgentSpawnOptions): Promise<ExternalAgentProcessHandle> | ExternalAgentProcessHandle;
 }
 
+export interface ExternalAgentRuntimeCheck {
+  command: string;
+  configBinPathKey?: string;
+}
+
+export interface ExternalAgentInstallGuide {
+  title?: string | LocalizedText;
+  summary?: string | LocalizedText;
+  command?: string;
+  steps?: string[] | Record<string, string[]>;
+  docsUrl?: string;
+}
+
+export interface ExternalAgentAvailability {
+  checked: boolean;
+  available: boolean;
+  command: string;
+  resolvedPath: string | null;
+}
+
 export interface ExternalAgentAdapterDefinition {
   id: string;
   displayName?: string | LocalizedText;
   description?: string | LocalizedText;
   capabilities?: ExternalAgentAdapterCapabilities;
   defaultTimeoutMs?: number;
+  runtimeCheck?: ExternalAgentRuntimeCheck;
+  installGuide?: ExternalAgentInstallGuide;
   startSession?(ctx: ExternalAgentSessionContext, params?: { title?: string; contextItems?: ExternalAgentContextItem[] }): Promise<unknown> | unknown;
   sendMessage(
     ctx: ExternalAgentSessionContext,
@@ -843,6 +865,8 @@ export interface ExternalAgentAdapterSummary {
   description: string | LocalizedText;
   capabilities: ExternalAgentAdapterCapabilities;
   defaultTimeoutMs: number;
+  availability?: ExternalAgentAvailability;
+  installGuide?: ExternalAgentInstallGuide | null;
 }
 
 export interface ExternalAgentsHostApi {

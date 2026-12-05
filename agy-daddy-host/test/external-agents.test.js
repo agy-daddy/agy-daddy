@@ -2,7 +2,10 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { ExternalAgentManager, buildCombinedPrompt } = require('../src/core/external-agent-manager');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { ExternalAgentManager, buildCombinedPrompt, resolveBinaryAvailability } = require('../src/core/external-agent-manager');
 const { assertWorkerIpcAllowed, getCapabilityPolicy } = require('../src/contracts/capability-policy');
 const { createMockDocument, createMockElement } = require('../sdk/mock-harness');
 const { mountExternalAgentsPanel } = require('../src/renderer/external-agents-ui');
@@ -252,4 +255,125 @@ test('External Agents UI panel: context defaults to unchecked, streams output, a
 
   cleanup();
   host.dispose();
+});
+
+test('ExternalAgentManager runtimeCheck detects missing/present CLI via PATH and plugin config override', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ext-agent-bin-'));
+  const binName = process.platform === 'win32' ? 'fake-agent.cmd' : 'fake-agent';
+  const binFile = path.join(tmpDir, binName);
+  fs.writeFileSync(binFile, process.platform === 'win32' ? '@echo off\r\n' : '#!/bin/sh\necho ok\n', { mode: 0o755 });
+
+  try {
+    let liveConfig = {};
+    const mgr = new ExternalAgentManager({
+      checkEnv: { PATH: '' },
+      getPluginConfig: () => liveConfig
+    });
+    const scoped = mgr.createScopedApi('community.demo', { permissions: ['agents:adapter'] });
+    scoped.registerAdapter({
+      id: 'cli',
+      displayName: 'Demo CLI',
+      runtimeCheck: { command: 'fake-agent', configBinPathKey: 'binPath' },
+      installGuide: {
+        title: { 'zh-CN': '未检测到 Demo CLI' },
+        command: 'npm install -g demo-cli',
+        steps: { 'zh-CN': ['打开终端', '执行安装命令'] }
+      },
+      sendMessage: async () => ({ ok: true })
+    });
+
+    // Missing from PATH -> available: false
+    const missingList = mgr.listAdapters();
+    assert.equal(missingList.length, 1);
+    assert.equal(missingList[0].availability.checked, true);
+    assert.equal(missingList[0].availability.available, false);
+    assert.equal(missingList[0].availability.command, 'fake-agent');
+    assert.equal(missingList[0].installGuide.command, 'npm install -g demo-cli');
+
+    // Configured absolute binPath -> available: true
+    liveConfig = { binPath: binFile };
+    const configuredList = mgr.listAdapters();
+    assert.equal(configuredList[0].availability.available, true);
+    assert.equal(configuredList[0].availability.resolvedPath, binFile);
+
+    // Direct PATH resolution
+    const foundViaPath = resolveBinaryAvailability('fake-agent', {
+      env: { PATH: tmpDir, PATHEXT: '.CMD;.EXE' }
+    });
+    assert.equal(foundViaPath.available, true);
+    assert.ok(foundViaPath.resolvedPath);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('External Agents UI panel shows install guide when CLI is missing, copies command, and clears on recheck', async () => {
+  const doc = createMockDocument();
+  const bodyEl = createMockElement('div', doc);
+  let available = false;
+  let copiedText = '';
+  let fetchCalls = 0;
+
+  const makeAdapter = () => ({
+    id: 'demo',
+    fullId: 'community.demo:demo',
+    displayName: 'Demo CLI Agent',
+    availability: {
+      checked: true,
+      available,
+      command: 'demo-cli',
+      resolvedPath: available ? '/usr/local/bin/demo-cli' : null
+    },
+    installGuide: {
+      title: { 'zh-CN': '未检测到 demo-cli，请先安装' },
+      summary: { 'zh-CN': '请先完成安装后再点击重新检测。' },
+      command: 'npm install -g demo-cli',
+      steps: {
+        'zh-CN': ['打开终端', '粘贴并执行安装命令', '运行 demo-cli --version 验证']
+      }
+    }
+  });
+
+  const cleanup = mountExternalAgentsPanel(bodyEl, {
+    doc,
+    initialAdapters: [makeAdapter()],
+    async fetchState() {
+      fetchCalls += 1;
+      return { ok: true, adapters: [makeAdapter()], sessions: [] };
+    },
+    async copyText(text) {
+      copiedText = text;
+      return true;
+    }
+  });
+
+  // Initially missing -> install guide and warn badge are shown
+  const badge = bodyEl.querySelector('#agy-ext-agent-availability-badge');
+  assert.ok(badge);
+  assert.equal(badge.getAttribute('data-tone'), 'warn');
+  assert.match(badge.textContent, /未检测到 CLI/);
+
+  const guide = bodyEl.querySelector('#agy-ext-agent-install-guide');
+  assert.ok(guide, 'Install guide card must render when CLI is missing');
+  assert.equal(bodyEl.querySelector('#agy-ext-agent-install-cmd').textContent, 'npm install -g demo-cli');
+  assert.equal(bodyEl.querySelectorAll('#agy-ext-agent-install-steps li').length, 3);
+
+  // Click copy button
+  bodyEl.querySelector('#agy-ext-agent-copy-cmd-btn').click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(copiedText, 'npm install -g demo-cli');
+  assert.match(bodyEl.querySelector('#agy-ext-agent-copy-notice').textContent, /已复制安装命令/);
+
+  // Simulate user installing CLI and clicking recheck
+  available = true;
+  bodyEl.querySelector('#agy-ext-agent-recheck-btn').click();
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.equal(fetchCalls, 1);
+  assert.equal(bodyEl.querySelector('#agy-ext-agent-install-guide'), null, 'Install guide must disappear once CLI is ready');
+  const okBadge = bodyEl.querySelector('#agy-ext-agent-availability-badge');
+  assert.equal(okBadge.getAttribute('data-tone'), 'ok');
+  assert.match(okBadge.textContent, /已就绪/);
+
+  cleanup();
 });

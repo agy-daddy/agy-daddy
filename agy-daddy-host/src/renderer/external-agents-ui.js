@@ -39,6 +39,54 @@
     return fallback;
   }
 
+  function pickSteps(steps) {
+    if (Array.isArray(steps)) {
+      return steps.map((s) => String(s || '').trim()).filter(Boolean);
+    }
+    if (steps && typeof steps === 'object') {
+      const candidate = steps['zh-CN'] || steps.en || Object.values(steps).find((v) => Array.isArray(v));
+      if (Array.isArray(candidate)) {
+        return candidate.map((s) => String(s || '').trim()).filter(Boolean);
+      }
+    }
+    return [];
+  }
+
+  async function copyTextSafe(doc, text, customCopyFn) {
+    const payload = String(text || '');
+    if (!payload) return false;
+    if (typeof customCopyFn === 'function') {
+      try {
+        const ok = await customCopyFn(payload);
+        return ok !== false;
+      } catch {
+        return false;
+      }
+    }
+    try {
+      const nav = doc?.defaultView?.navigator || root?.navigator;
+      if (nav?.clipboard && typeof nav.clipboard.writeText === 'function') {
+        await nav.clipboard.writeText(payload);
+        return true;
+      }
+    } catch {}
+    try {
+      if (doc && typeof doc.createElement === 'function' && doc.body && typeof doc.execCommand === 'function') {
+        const ta = doc.createElement('textarea');
+        ta.value = payload;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        doc.body.appendChild(ta);
+        if (typeof ta.select === 'function') ta.select();
+        const ok = doc.execCommand('copy');
+        if (typeof ta.remove === 'function') ta.remove();
+        else if (typeof doc.body.removeChild === 'function') doc.body.removeChild(ta);
+        return Boolean(ok);
+      }
+    } catch {}
+    return false;
+  }
+
   function collectContextItemsFromDoc(doc) {
     if (!doc || typeof doc.querySelectorAll !== 'function') return [];
     const items = [];
@@ -87,6 +135,7 @@
       busy: false,
       error: '',
       backfillNotice: '',
+      installCopyNotice: '',
       pollTimer: null,
       lastSeq: 0,
       disposed: false
@@ -135,6 +184,7 @@
       if (typeof ctx.fetchState !== 'function') return;
       state.loading = true;
       state.error = '';
+      state.installCopyNotice = '';
       render();
       try {
         const res = await ctx.fetchState();
@@ -274,12 +324,149 @@
           state.selectedAdapterId = select.value;
           state.session = null;
           state.lastSeq = 0;
+          state.installCopyNotice = '';
           stopPolling();
           render();
         });
         adapterCard.appendChild(select);
       }
+
+      const selectedAdapter = state.adapters.find((a) => (a.fullId || a.id) === state.selectedAdapterId) || null;
+      const availability = selectedAdapter?.availability && typeof selectedAdapter.availability === 'object'
+        ? selectedAdapter.availability
+        : null;
+      const isUnavailable = Boolean(availability?.checked && availability.available === false);
+
+      if (availability?.checked) {
+        const statusRow = doc.createElement('div');
+        statusRow.className = 'ag-channels-row';
+        statusRow.style.marginTop = '6px';
+        statusRow.style.justifyContent = 'space-between';
+
+        const availChip = doc.createElement('span');
+        availChip.id = 'agy-ext-agent-availability-badge';
+        availChip.className = 'ag-chip';
+        availChip.setAttribute('data-tone', isUnavailable ? 'warn' : 'ok');
+        availChip.textContent = isUnavailable
+          ? `未检测到 CLI（${availability.command || 'unknown'}）`
+          : `已就绪${availability.command ? `（${availability.command}）` : ''}`;
+        if (availability.resolvedPath) {
+          availChip.title = availability.resolvedPath;
+        }
+        statusRow.appendChild(availChip);
+        adapterCard.appendChild(statusRow);
+      }
+
       wrap.appendChild(adapterCard);
+
+      if (isUnavailable) {
+        const guide = selectedAdapter?.installGuide && typeof selectedAdapter.installGuide === 'object'
+          ? selectedAdapter.installGuide
+          : {};
+        const checkedCmd = availability.command || selectedAdapter?.id || 'cli';
+        const guideCard = doc.createElement('div');
+        guideCard.id = 'agy-ext-agent-install-guide';
+        guideCard.className = 'settings-card-box';
+        guideCard.style.borderLeft = '3px solid var(--ag-ring-warn, #f59e0b)';
+
+        const guideHead = doc.createElement('div');
+        guideHead.className = 'ag-channels-row';
+        guideHead.style.justifyContent = 'space-between';
+
+        const guideTitle = doc.createElement('span');
+        guideTitle.id = 'agy-ext-agent-install-title';
+        guideTitle.className = 'ag-sv-row-title';
+        guideTitle.textContent = pickLabel(guide.title, `未检测到 ${checkedCmd} CLI，请先安装`);
+        guideHead.appendChild(guideTitle);
+
+        const recheckBtn = doc.createElement('button');
+        recheckBtn.type = 'button';
+        recheckBtn.id = 'agy-ext-agent-recheck-btn';
+        recheckBtn.className = 'ag-btn';
+        recheckBtn.textContent = state.loading ? '检测中...' : '重新检测';
+        recheckBtn.disabled = state.loading;
+        recheckBtn.addEventListener('click', () => { void refreshState(); });
+        guideHead.appendChild(recheckBtn);
+        guideCard.appendChild(guideHead);
+
+        const guideSummary = doc.createElement('div');
+        guideSummary.id = 'agy-ext-agent-install-summary';
+        guideSummary.className = 'ag-sv-row-desc';
+        guideSummary.style.marginTop = '4px';
+        guideSummary.textContent = pickLabel(
+          guide.summary,
+          `当前环境未找到可执行命令 ${checkedCmd}，请先按以下步骤在本机完成安装，然后点击「重新检测」。`
+        );
+        guideCard.appendChild(guideSummary);
+
+        if (typeof guide.command === 'string' && guide.command.trim()) {
+          const installCmd = guide.command.trim();
+          const cmdPre = doc.createElement('pre');
+          cmdPre.id = 'agy-ext-agent-install-cmd';
+          cmdPre.className = 'ag-code-block';
+          cmdPre.style.whiteSpace = 'pre-wrap';
+          cmdPre.style.wordBreak = 'break-all';
+          cmdPre.style.marginTop = '6px';
+          cmdPre.textContent = installCmd;
+          guideCard.appendChild(cmdPre);
+
+          const cmdActions = doc.createElement('div');
+          cmdActions.className = 'ag-channels-row';
+          cmdActions.style.marginTop = '6px';
+          const copyBtn = doc.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.id = 'agy-ext-agent-copy-cmd-btn';
+          copyBtn.className = 'ag-btn ag-btn-primary';
+          copyBtn.textContent = '复制安装命令';
+          copyBtn.addEventListener('click', () => {
+            void copyTextSafe(doc, installCmd, ctx.copyText).then((ok) => {
+              if (state.disposed) return;
+              state.installCopyNotice = ok
+                ? '已复制安装命令，请打开终端粘贴并回车执行'
+                : '自动复制失败，请手动选中上方命令复制';
+              render();
+            });
+          });
+          cmdActions.appendChild(copyBtn);
+          guideCard.appendChild(cmdActions);
+
+          if (state.installCopyNotice) {
+            const copyNotice = doc.createElement('div');
+            copyNotice.id = 'agy-ext-agent-copy-notice';
+            copyNotice.className = 'ag-sv-row-desc';
+            copyNotice.style.marginTop = '4px';
+            copyNotice.textContent = state.installCopyNotice;
+            guideCard.appendChild(copyNotice);
+          }
+        }
+
+        const steps = pickSteps(guide.steps);
+        if (steps.length > 0) {
+          const ol = doc.createElement('ol');
+          ol.id = 'agy-ext-agent-install-steps';
+          ol.className = 'ag-sv-row-desc';
+          ol.style.margin = '8px 0 0 18px';
+          ol.style.padding = '0';
+          ol.style.display = 'flex';
+          ol.style.flexDirection = 'column';
+          ol.style.gap = '4px';
+          for (const stepText of steps) {
+            const li = doc.createElement('li');
+            li.textContent = stepText;
+            ol.appendChild(li);
+          }
+          guideCard.appendChild(ol);
+        }
+
+        const checkedLine = doc.createElement('div');
+        checkedLine.id = 'agy-ext-agent-install-checked';
+        checkedLine.className = 'ag-sv-row-desc';
+        checkedLine.style.marginTop = '6px';
+        checkedLine.textContent = `当前检测命令：${checkedCmd}`;
+        guideCard.appendChild(checkedLine);
+
+        wrap.appendChild(guideCard);
+      }
 
       // 2. 上下文交接区（默认不含全部历史）
       const ctxCard = doc.createElement('div');

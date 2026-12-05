@@ -68,6 +68,10 @@ console.log(JSON.stringify({ type: 'message_update', assistantMessageEvent: { ty
   const pluginHandle = activate(host);
   assert.ok(registeredDef);
   assert.equal(registeredDef.id, 'pi');
+  assert.deepEqual(registeredDef.runtimeCheck, { command: 'pi', configBinPathKey: 'binPath' });
+  assert.equal(registeredDef.installGuide?.command, 'npm install -g @mariozechner/pi-coding-agent');
+  assert.ok(Array.isArray(registeredDef.installGuide?.steps?.['zh-CN']));
+  assert.ok(registeredDef.installGuide.steps['zh-CN'].length >= 3);
 
   const res = await registeredDef.sendMessage(
     {
@@ -99,6 +103,28 @@ console.log(JSON.stringify({ type: 'message_update', assistantMessageEvent: { ty
   assert.equal(res.ok, true);
   assert.equal(res.outputText, 'Streamed from pi');
   assert.deepEqual(emitted.map((e) => e.text).join(''), 'Streamed from pi');
+
+  // Verify ENOENT error message includes actionable install command
+  const missingRes = await registeredDef.sendMessage(
+    {
+      sessionId: 's2',
+      cwd: tmpDir,
+      config: { binPath: 'pi' },
+      signal: { aborted: false },
+      emit: () => {},
+      spawn(_cmd, _args, opts) {
+        opts.onError?.({ code: 'ENOENT', message: 'spawn pi ENOENT' });
+        return {
+          pid: null,
+          kill: () => false,
+          wait: async () => ({ code: null, signal: 'ENOENT' })
+        };
+      }
+    },
+    { prompt: 'hi', fullPrompt: 'hi' }
+  );
+  assert.equal(missingRes.ok, false);
+  assert.match(missingRes.error, /npm install -g @mariozechner\/pi-coding-agent/);
 
   pluginHandle.dispose();
   fs.rmSync(tmpDir, { recursive: true, force: true });

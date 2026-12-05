@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { isDisallowedWorkerEnvVar } = require('../contracts/capability-policy');
@@ -51,6 +52,133 @@ function buildCombinedPrompt(prompt, contextItems = []) {
   return `Selected Antigravity Context:\n${blocks.join('\n\n')}\n\nTask:\n${cleanPrompt}`;
 }
 
+function isExecutableFile(filePath, platform = process.platform) {
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) return false;
+    if (platform !== 'win32') {
+      fs.accessSync(filePath, fs.constants.X_OK);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveBinaryAvailability(command, options = {}) {
+  const cleanCmd = String(command || '').trim();
+  if (!cleanCmd || cleanCmd.includes('\0')) {
+    return { available: false, command: cleanCmd, resolvedPath: null };
+  }
+  const platform = options.platform || process.platform;
+  const env = options.env && typeof options.env === 'object' ? options.env : process.env;
+  const cwd = typeof options.cwd === 'string' && options.cwd.trim() ? options.cwd.trim() : process.cwd();
+  const pathExts = platform === 'win32'
+    ? String(env.PATHEXT || '.COM;.EXE;.BAT;.CMD')
+        .split(';')
+        .map((ext) => ext.trim())
+        .filter(Boolean)
+    : [''];
+
+  const buildCandidates = (basePath) => {
+    if (platform !== 'win32') return [basePath];
+    const hasExt = path.win32.extname(basePath).length > 0;
+    if (hasExt) return [basePath];
+    return [basePath, ...pathExts.map((ext) => `${basePath}${ext.toLowerCase()}`), ...pathExts.map((ext) => `${basePath}${ext}`)];
+  };
+
+  if (cleanCmd.includes('/') || cleanCmd.includes('\\') || path.isAbsolute(cleanCmd)) {
+    const abs = path.isAbsolute(cleanCmd) ? cleanCmd : path.resolve(cwd, cleanCmd);
+    for (const candidate of buildCandidates(abs)) {
+      if (isExecutableFile(candidate, platform)) {
+        return { available: true, command: cleanCmd, resolvedPath: candidate };
+      }
+    }
+    return { available: false, command: cleanCmd, resolvedPath: null };
+  }
+
+  const rawPath = String(env.PATH || env.Path || '');
+  const sep = platform === 'win32' ? ';' : ':';
+  const dirs = rawPath
+    .split(sep)
+    .map((d) => d.trim().replace(/^"+|"+$/g, ''))
+    .filter(Boolean);
+
+  for (const dir of dirs) {
+    const base = path.join(dir, cleanCmd);
+    for (const candidate of buildCandidates(base)) {
+      if (isExecutableFile(candidate, platform)) {
+        return { available: true, command: cleanCmd, resolvedPath: candidate };
+      }
+    }
+  }
+  return { available: false, command: cleanCmd, resolvedPath: null };
+}
+
+function sanitizeLocalizedStringOrMap(value) {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed || '';
+  }
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (typeof v === 'string' && v.trim()) {
+        out[String(k)] = v.trim();
+      }
+    }
+    return Object.keys(out).length > 0 ? out : '';
+  }
+  return '';
+}
+
+function sanitizeInstallSteps(steps) {
+  if (Array.isArray(steps)) {
+    return steps.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 12);
+  }
+  if (steps && typeof steps === 'object') {
+    const out = {};
+    for (const [lang, list] of Object.entries(steps)) {
+      if (!Array.isArray(list)) continue;
+      const cleaned = list.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 12);
+      if (cleaned.length > 0) out[String(lang)] = cleaned;
+    }
+    return Object.keys(out).length > 0 ? out : null;
+  }
+  return null;
+}
+
+function sanitizeRuntimeCheck(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const command = typeof raw.command === 'string' ? raw.command.trim() : '';
+  if (!command || command.includes('\0')) return null;
+  const configBinPathKey = typeof raw.configBinPathKey === 'string' ? raw.configBinPathKey.trim() : '';
+  return {
+    command,
+    ...(configBinPathKey ? { configBinPathKey } : {})
+  };
+}
+
+function sanitizeInstallGuide(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const title = sanitizeLocalizedStringOrMap(raw.title);
+  const summary = sanitizeLocalizedStringOrMap(raw.summary);
+  const command = typeof raw.command === 'string' ? raw.command.trim() : '';
+  const steps = sanitizeInstallSteps(raw.steps);
+  let docsUrl = '';
+  if (typeof raw.docsUrl === 'string' && /^https?:\/\/\S+$/i.test(raw.docsUrl.trim())) {
+    docsUrl = raw.docsUrl.trim();
+  }
+  if (!title && !summary && !command && !steps && !docsUrl) return null;
+  return {
+    ...(title ? { title } : {}),
+    ...(summary ? { summary } : {}),
+    ...(command ? { command } : {}),
+    ...(steps ? { steps } : {}),
+    ...(docsUrl ? { docsUrl } : {})
+  };
+}
+
 function killProcessGroup(procRec, signal = 'SIGTERM') {
   if (!procRec || procRec.exited) return false;
   const pid = procRec.pid;
@@ -83,6 +211,7 @@ class ExternalAgentManager {
     this.hostLogger = options.hostLogger || null;
     this.redactor = options.redactor || null;
     this.getPluginConfigFn = typeof options.getPluginConfig === 'function' ? options.getPluginConfig : null;
+    this.checkEnv = options.checkEnv && typeof options.checkEnv === 'object' ? options.checkEnv : null;
   }
 
   redactText(text) {
@@ -121,6 +250,8 @@ class ExternalAgentManager {
         contextHandoff: caps.contextHandoff !== false
       },
       defaultTimeoutMs: clampTimeoutMs(def.defaultTimeoutMs, this.defaultTimeoutMs),
+      runtimeCheck: sanitizeRuntimeCheck(def.runtimeCheck),
+      installGuide: sanitizeInstallGuide(def.installGuide),
       startSession: typeof def.startSession === 'function' ? def.startSession : null,
       sendMessage: def.sendMessage,
       cancelSession: typeof def.cancelSession === 'function' ? def.cancelSession : null,
@@ -175,6 +306,31 @@ class ExternalAgentManager {
     return removed;
   }
 
+  _checkAdapterAvailability(rec) {
+    if (!rec?.runtimeCheck) {
+      return {
+        checked: false,
+        available: true,
+        command: '',
+        resolvedPath: null
+      };
+    }
+    const cfg = this.getPluginConfigFn ? (this.getPluginConfigFn(rec.pluginId) || {}) : {};
+    const key = rec.runtimeCheck.configBinPathKey;
+    const configuredBin = key && typeof cfg[key] === 'string' && cfg[key].trim() ? cfg[key].trim() : '';
+    const effectiveCommand = configuredBin || rec.runtimeCheck.command;
+    const probe = resolveBinaryAvailability(effectiveCommand, {
+      env: this.checkEnv || process.env,
+      cwd: this.defaultCwd
+    });
+    return {
+      checked: true,
+      available: probe.available,
+      command: probe.command,
+      resolvedPath: probe.resolvedPath
+    };
+  }
+
   listAdapters() {
     return Array.from(this.adapters.values()).map((rec) => ({
       id: rec.id,
@@ -183,7 +339,9 @@ class ExternalAgentManager {
       displayName: rec.displayName,
       description: rec.description,
       capabilities: { ...rec.capabilities },
-      defaultTimeoutMs: rec.defaultTimeoutMs
+      defaultTimeoutMs: rec.defaultTimeoutMs,
+      availability: this._checkAdapterAvailability(rec),
+      installGuide: rec.installGuide ? { ...rec.installGuide } : null
     }));
   }
 
@@ -681,5 +839,6 @@ class ExternalAgentManager {
 module.exports = {
   ExternalAgentManager,
   buildCombinedPrompt,
-  clampTimeoutMs
+  clampTimeoutMs,
+  resolveBinaryAvailability
 };

@@ -2143,6 +2143,8 @@ class AgyDaddyDaemon extends EventEmitter {
               description: rawDef.description,
               capabilities: rawDef.capabilities,
               defaultTimeoutMs: rawDef.defaultTimeoutMs,
+              runtimeCheck: rawDef.runtimeCheck,
+              installGuide: rawDef.installGuide,
               ...(rawDef.hasStartSession ? { startSession: (ctx, p) => invokeInWorker('startSession', ctx, p) } : {}),
               sendMessage: (ctx, input) => invokeInWorker('sendMessage', ctx, input, (this.externalAgentManager.sessions.get(ctx.sessionId)?.timeoutMs || rawDef.defaultTimeoutMs || 120000) + 5000),
               ...(rawDef.hasCancelSession ? { cancelSession: (ctx) => invokeInWorker('cancelSession', ctx, {}) } : {}),

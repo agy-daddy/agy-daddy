@@ -266,6 +266,38 @@ const CAPABILITY_POLICY_TABLE = Object.freeze({
     enforcement: 'host-api-enforced',
     enforcementNote: '宿主通知底座通道注册门禁强制校验，需持有 notifications:channel 权限方可注册通知通道'
   }),
+  'git:read': Object.freeze({
+    id: 'git:read',
+    category: 'git',
+    access: 'read',
+    trust: Object.freeze({ T0: 'auto', T1: 'warn-auto', T2: 'confirm' }),
+    enforcement: 'host-api-enforced',
+    enforcementNote: '宿主 Git 底座只读接口门禁强制校验，需持有 git:read 权限方可读取工作区状态、diff 与恢复点'
+  }),
+  'git:write': Object.freeze({
+    id: 'git:write',
+    category: 'git',
+    access: 'write',
+    trust: Object.freeze({ T0: 'auto', T1: 'confirm', T2: 'confirm' }),
+    enforcement: 'host-api-enforced',
+    enforcementNote: '宿主 Git 底座写接口门禁强制校验，需持有 git:write 权限方可执行按 hunk/文件接受、回退与恢复点恢复'
+  }),
+  'github:read': Object.freeze({
+    id: 'github:read',
+    category: 'github',
+    access: 'read',
+    trust: Object.freeze({ T0: 'auto', T1: 'warn-auto', T2: 'confirm' }),
+    enforcement: 'host-api-enforced',
+    enforcementNote: '宿主 GitHub 连接只读接口门禁强制校验，需持有 github:read 权限方可读取 issue、PR 与 PR diff'
+  }),
+  'github:write': Object.freeze({
+    id: 'github:write',
+    category: 'github',
+    access: 'write',
+    trust: Object.freeze({ T0: 'auto', T1: 'confirm', T2: 'confirm' }),
+    enforcement: 'host-api-enforced',
+    enforcementNote: '宿主 GitHub 连接写接口门禁强制校验，需持有 github:write 权限方可执行 PR/issue 评论与审批'
+  }),
   'env:*': Object.freeze({
     id: 'env:*',
     category: 'env',
@@ -450,6 +482,86 @@ const WORKER_IPC_CAPABILITY_TABLE = Object.freeze({
   'notifications:listChannels': Object.freeze({
     access: 'read',
     requiredPermission: null,
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'git:status': Object.freeze({
+    access: 'read',
+    requiredPermission: 'git:read',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'git:changes': Object.freeze({
+    access: 'read',
+    requiredPermission: 'git:read',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'git:diff': Object.freeze({
+    access: 'read',
+    requiredPermission: 'git:read',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'git:listRecoveryPoints': Object.freeze({
+    access: 'read',
+    requiredPermission: 'git:read',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'git:accept': Object.freeze({
+    access: 'write',
+    requiredPermission: 'git:write',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'git:reject': Object.freeze({
+    access: 'write',
+    requiredPermission: 'git:write',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'git:restoreRecoveryPoint': Object.freeze({
+    access: 'write',
+    requiredPermission: 'git:write',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'github:repoInfo': Object.freeze({
+    access: 'read',
+    requiredPermission: 'github:read',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'github:listIssues': Object.freeze({
+    access: 'read',
+    requiredPermission: 'github:read',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'github:getIssue': Object.freeze({
+    access: 'read',
+    requiredPermission: 'github:read',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'github:listPulls': Object.freeze({
+    access: 'read',
+    requiredPermission: 'github:read',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'github:getPull': Object.freeze({
+    access: 'read',
+    requiredPermission: 'github:read',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'github:getPullDiff': Object.freeze({
+    access: 'read',
+    requiredPermission: 'github:read',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'github:commentIssue': Object.freeze({
+    access: 'write',
+    requiredPermission: 'github:write',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'github:commentPull': Object.freeze({
+    access: 'write',
+    requiredPermission: 'github:write',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'github:reviewPull': Object.freeze({
+    access: 'write',
+    requiredPermission: 'github:write',
     allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
   })
 });

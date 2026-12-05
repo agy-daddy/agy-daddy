@@ -850,6 +850,26 @@ if (require.main === module) {
           listChannels() {
             return callParent('notifications:listChannels', {});
           }
+        },
+        git: {
+          getStatus: (params = {}) => callParent('git:status', params || {}),
+          listChanges: (params = {}) => callParent('git:changes', params || {}),
+          getDiff: (params = {}) => callParent('git:diff', params || {}),
+          listRecoveryPoints: (params = {}) => callParent('git:listRecoveryPoints', params || {}),
+          accept: (params = {}) => callParent('git:accept', params || {}),
+          reject: (params = {}) => callParent('git:reject', params || {}),
+          restoreRecoveryPoint: (params = {}) => callParent('git:restoreRecoveryPoint', params || {})
+        },
+        github: {
+          getRepoInfo: (params = {}) => callParent('github:repoInfo', params || {}),
+          listIssues: (params = {}) => callParent('github:listIssues', params || {}),
+          getIssue: (params = {}) => callParent('github:getIssue', params || {}),
+          listPulls: (params = {}) => callParent('github:listPulls', params || {}),
+          getPull: (params = {}) => callParent('github:getPull', params || {}),
+          getPullDiff: (params = {}) => callParent('github:getPullDiff', params || {}),
+          commentIssue: (params = {}) => callParent('github:commentIssue', params || {}),
+          commentPull: (params = {}) => callParent('github:commentPull', params || {}),
+          reviewPull: (params = {}) => callParent('github:reviewPull', params || {})
         }
       };
       hostProxyRef = hostProxy;

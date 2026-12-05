@@ -347,7 +347,8 @@ async function mountDiffStage({
     hunkElements = [];
     currentHunkIdx = 0;
 
-    for (const hunk of (res.hunks || [])) {
+    for (let hunkIdx = 0; hunkIdx < (res.hunks || []).length; hunkIdx++) {
+      const hunk = res.hunks[hunkIdx];
       if (hunk.canExpandBefore && hunk.expandBeforeRange) {
         const count = Math.max(1, (hunk.expandBeforeRange.endLine - hunk.expandBeforeRange.startLine) + 1);
         const expandWrap = createEl(doc, 'div');
@@ -389,8 +390,43 @@ async function mountDiffStage({
 
       const hunkHeaderEl = createEl(doc, 'div', {
         className: 'agy-v-hunk-bar',
-        text: hunk.header
-      });
+        style: { display: 'flex', alignItems: 'center', gap: '8px' }
+      }, [
+        createEl(doc, 'span', { text: hunk.header, style: { flex: '1 1 auto' } }),
+        (scope === 'unstaged' || scope === 'head') ? createEl(doc, 'button', {
+          type: 'button',
+          className: 'agy-v-btn',
+          text: t('diff.acceptHunk'),
+          on: {
+            click: async () => {
+              const r = await ctx.bridge.post('/git/accept', {
+                repoPath: filePath,
+                filePath,
+                hunkIndex: hunkIdx,
+                hunkHeader: hunk.header
+              });
+              if (r?.ok) void loadAndRender();
+            }
+          }
+        }) : null,
+        (scope === 'unstaged' || scope === 'head') ? createEl(doc, 'button', {
+          type: 'button',
+          className: 'agy-v-btn',
+          text: t('diff.rejectHunk'),
+          on: {
+            click: async () => {
+              const r = await ctx.bridge.post('/git/reject', {
+                repoPath: filePath,
+                filePath,
+                hunkIndex: hunkIdx,
+                hunkHeader: hunk.header,
+                scope
+              });
+              if (r?.ok) void loadAndRender();
+            }
+          }
+        }) : null
+      ]);
       hunkElements.push(hunkHeaderEl);
       scrollEl.appendChild(hunkHeaderEl);
 
@@ -645,6 +681,7 @@ module.exports = {
   DRAWER_HOST_ID,
   appendTextWithWordSpans,
   buildSplitRows,
+  createUnifiedLineEl,
   mountDiffStage,
   createWorkspaceDiffDrawer
 };

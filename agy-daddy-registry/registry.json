@@ -442,7 +442,11 @@
         "fs:plugin-data",
         "fs:user-files",
         "net:listen",
-        "process:spawn"
+        "process:spawn",
+        "git:read",
+        "git:write",
+        "github:read",
+        "github:write"
       ],
       "trustLevel": "T0",
       "defaultEnabled": true,
@@ -451,7 +455,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-viewer",
       "localRepo": "agy-daddy-plugin-viewer",
-      "manifestSha512": "sha512-LDfJMxulJb8vjgQePJyDIpmGq1Rbnmev4rMxm9XVvsMQgwJ+7mTq/NVZmIZJvpnF091QxugYeX9+sxX3ED0LNQ=="
+      "manifestSha512": "sha512-byhx+k/Eesuya2PPSBlG1egckX7/4P3L++RaSGDOE5AJv7QqskWRl3OhkkCV/BQC6jPp5WLAMOHTr9GGJYuGrw=="
     },
     {
       "id": "agy-daddy.customizations",

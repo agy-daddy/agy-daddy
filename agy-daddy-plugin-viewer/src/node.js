@@ -316,6 +316,35 @@ async function activate(host) {
     return markersStore.saveMarkers(fp, body?.markers);
   }
 
+  async function resolveRepoPath(body = {}) {
+    const explicit = String(body?.repoPath || body?.rootHint || body?.filePath || '').trim();
+    if (explicit) return explicit;
+    const roots = await rootsResolver.resolveAllowedRoots({ settings: currentSettings, host });
+    return roots[0] || '';
+  }
+
+  function wrapGitCall(fn) {
+    return async (body = {}) => {
+      try {
+        const repoPath = await resolveRepoPath(body);
+        return await fn({ ...(body || {}), repoPath });
+      } catch (err) {
+        return { ok: false, errorCode: err?.code || 'GIT_ERROR', message: err?.message || String(err) };
+      }
+    };
+  }
+
+  function wrapGitHubCall(fn) {
+    return async (body = {}) => {
+      try {
+        const repoPath = await resolveRepoPath(body);
+        return await fn({ ...(body || {}), repoPath });
+      } catch (err) {
+        return { ok: false, errorCode: err?.code || 'GITHUB_ERROR', message: err?.message || String(err) };
+      }
+    };
+  }
+
   const serviceMethods = {
     inspectFile,
     issueTicket: issueGatewayTicket,
@@ -324,6 +353,22 @@ async function activate(host) {
     getFileDiff: (body = {}) => gitDiffService.getFileDiff({ ...(body || {}), settings: currentSettings, host }),
     getWorkspaceDiff: (body = {}) => gitDiffService.getWorkspaceChanges({ ...(body || {}), settings: currentSettings, host }),
     getDiffContext: (body = {}) => gitDiffService.getContextLines({ ...(body || {}), settings: currentSettings, host }),
+    gitStatus: wrapGitCall((p) => host.git.getStatus(p)),
+    gitChanges: wrapGitCall((p) => host.git.listChanges(p)),
+    gitDiff: wrapGitCall((p) => host.git.getDiff(p)),
+    gitAccept: wrapGitCall((p) => host.git.accept(p)),
+    gitReject: wrapGitCall((p) => host.git.reject(p)),
+    gitListRecoveryPoints: wrapGitCall((p) => host.git.listRecoveryPoints(p)),
+    gitRestoreRecoveryPoint: wrapGitCall((p) => host.git.restoreRecoveryPoint(p)),
+    githubRepoInfo: wrapGitHubCall((p) => host.github.getRepoInfo(p)),
+    githubListIssues: wrapGitHubCall((p) => host.github.listIssues(p)),
+    githubGetIssue: wrapGitHubCall((p) => host.github.getIssue(p)),
+    githubListPulls: wrapGitHubCall((p) => host.github.listPulls(p)),
+    githubGetPull: wrapGitHubCall((p) => host.github.getPull(p)),
+    githubGetPullDiff: wrapGitHubCall((p) => host.github.getPullDiff(p)),
+    githubCommentIssue: wrapGitHubCall((p) => host.github.commentIssue(p)),
+    githubCommentPull: wrapGitHubCall((p) => host.github.commentPull(p)),
+    githubReviewPull: wrapGitHubCall((p) => host.github.reviewPull(p)),
     getMarkers: getMarkersForFile,
     saveMarkers: saveMarkersForFile,
     async browseAllowedRoot(opts = {}) {
@@ -363,6 +408,22 @@ async function activate(host) {
     disposers.push(await host.bridge.registerRoute('/diff/file', (body) => serviceMethods.getFileDiff(body || {})));
     disposers.push(await host.bridge.registerRoute('/diff/workspace', (body) => serviceMethods.getWorkspaceDiff(body || {})));
     disposers.push(await host.bridge.registerRoute('/diff/context', (body) => serviceMethods.getDiffContext(body || {})));
+    disposers.push(await host.bridge.registerRoute('/git/status', (body) => serviceMethods.gitStatus(body || {})));
+    disposers.push(await host.bridge.registerRoute('/git/changes', (body) => serviceMethods.gitChanges(body || {})));
+    disposers.push(await host.bridge.registerRoute('/git/diff', (body) => serviceMethods.gitDiff(body || {})));
+    disposers.push(await host.bridge.registerRoute('/git/accept', (body) => serviceMethods.gitAccept(body || {})));
+    disposers.push(await host.bridge.registerRoute('/git/reject', (body) => serviceMethods.gitReject(body || {})));
+    disposers.push(await host.bridge.registerRoute('/git/recovery/list', (body) => serviceMethods.gitListRecoveryPoints(body || {})));
+    disposers.push(await host.bridge.registerRoute('/git/recovery/restore', (body) => serviceMethods.gitRestoreRecoveryPoint(body || {})));
+    disposers.push(await host.bridge.registerRoute('/github/repo', (body) => serviceMethods.githubRepoInfo(body || {})));
+    disposers.push(await host.bridge.registerRoute('/github/issues', (body) => serviceMethods.githubListIssues(body || {})));
+    disposers.push(await host.bridge.registerRoute('/github/issue', (body) => serviceMethods.githubGetIssue(body || {})));
+    disposers.push(await host.bridge.registerRoute('/github/pulls', (body) => serviceMethods.githubListPulls(body || {})));
+    disposers.push(await host.bridge.registerRoute('/github/pull', (body) => serviceMethods.githubGetPull(body || {})));
+    disposers.push(await host.bridge.registerRoute('/github/pull/diff', (body) => serviceMethods.githubGetPullDiff(body || {})));
+    disposers.push(await host.bridge.registerRoute('/github/issue/comment', (body) => serviceMethods.githubCommentIssue(body || {})));
+    disposers.push(await host.bridge.registerRoute('/github/pull/comment', (body) => serviceMethods.githubCommentPull(body || {})));
+    disposers.push(await host.bridge.registerRoute('/github/pull/review', (body) => serviceMethods.githubReviewPull(body || {})));
     disposers.push(await host.bridge.registerRoute('/markers/get', (body) => serviceMethods.getMarkers(body || {})));
     disposers.push(await host.bridge.registerRoute('/markers/save', (body) => serviceMethods.saveMarkers(body || {})));
   }

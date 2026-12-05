@@ -2096,8 +2096,16 @@ test('端到端：Node /history 路由、MCP history 输出、面板四维度切
 
     // 5. 切换展示币种为 CNY 与来源过滤（关闭 CLI）同步刷新图表和历史数据
     await harness.updatePluginSettings('agy-daddy.usage', { currency: 'CNY', includeCliUsage: false });
-    await new Promise((r) => setTimeout(r, 40));
-    usagePanel.querySelector('[data-usage-history-dim="daily"]').click();
+    {
+      const deadline = Date.now() + 3000;
+      while (Date.now() < deadline) {
+        usagePanel.querySelector('[data-usage-history-dim="daily"]').click();
+        const rows = usagePanel.querySelectorAll('[data-usage-history-row="true"]');
+        const r7 = rows.find((r) => r.getAttribute('data-history-idx') === '7');
+        if (r7 && /¥0\.00/.test(r7.textContent)) break;
+        await new Promise((r) => setTimeout(r, 15));
+      }
+    }
     const filteredDaily = expectHistoryDim('daily', 10);
     assert.match(filteredDaily.stage.getAttribute('data-chart-svg') || '', /data-currency="CNY"/);
     assert.match(filteredDaily.card.textContent, /¥10\.88/);

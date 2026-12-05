@@ -70,6 +70,7 @@ agy-daddy plugin install npm:@agy-daddy/plugin-chat-nav
 严格依据 `agy-plugin.json` 声明：
 
 - **Permissions**：`dom:read`、`dom:write`、`rpc:read`、`rpc:write`、`bridge:route`、`process:spawn`、`fs:brain-read`、`fs:user-files`
+  - **`rpc:write` 用途与风险说明**：仅用于在用户在左侧会话大纲点击「回滚到此轮次」并完成二次确认后，调用 Antigravity 原生 `RevertToCascadeStep` RPC。该操作不可逆，将截断目标轮次之后的所有对话步骤，并默认一并回退该轮次之后产生的工作区文件更改（可在确认弹窗勾选「仅回退对话」以保留工作区文件）。
 - **Requires Anchors**：
   - `chat.scrollViewport`：对话滚动视口锚点（用于精准顶底滚动与视口定位）
   - `chat.messageList`：消息列表容器锚点（用于检索高亮与消息遍历）

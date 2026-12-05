@@ -19,5 +19,18 @@
   "outline.title": "会话大纲",
   "outline.all": "全部",
   "outline.questions": "关键提问",
-  "outline.code": "含代码"
+  "outline.code": "含代码",
+  "revert.btn": "回滚",
+  "revert.btnTitle": "回滚到此轮次",
+  "revert.modalTitle": "确认回滚到第 #{index} 轮？",
+  "revert.irreversible": "此操作不可逆：将截断该轮次之后的所有对话步骤。",
+  "revert.scopeBoth": "同时回退该轮次之后的工作区文件更改（基于原生 RevertToCascadeStep）。",
+  "revert.scopeChatOnly": "仅回退对话记录，保留工作区文件当前状态。",
+  "revert.conversationOnlyLabel": "仅回退对话（保留工作区文件更改）",
+  "revert.cancel": "取消",
+  "revert.confirm": "确认回滚",
+  "revert.running": "正在回滚...",
+  "revert.success": "已回滚到第 #{index} 轮",
+  "revert.successFiles": "已回滚到第 #{index} 轮（还原 {count} 个文件）",
+  "revert.failed": "回滚失败：{error}"
 }

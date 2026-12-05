@@ -158,8 +158,11 @@ function createOutlineRail(deps = {}) {
     findChatAreaElement,
     hasOpenDialog,
     scrollViewportTo,
-    getSettings
+    getSettings,
+    onRequestRevert,
+    t
   } = deps;
+  const tr = typeof t === 'function' ? t : (k, fallback) => fallback || k;
 
   let railEl = null;
   let tracksEl = null;
@@ -353,6 +356,9 @@ function createOutlineRail(deps = {}) {
         return;
       }
       for (const item of filtered) {
+        const rowWrap = doc.createElement('div');
+        rowWrap.className = 'agy-outline-item-wrap';
+
         const row = doc.createElement('button');
         row.type = 'button';
         row.className = 'agy-outline-item';
@@ -381,7 +387,26 @@ function createOutlineRail(deps = {}) {
           e?.stopPropagation?.();
           scrollToTargetElement(item.el, item.index);
         });
-        listEl.appendChild(row);
+        rowWrap.appendChild(row);
+
+        if (typeof onRequestRevert === 'function' && item.index < allCount) {
+          const revertBtn = doc.createElement('button');
+          revertBtn.type = 'button';
+          revertBtn.className = 'agy-outline-revert-btn';
+          revertBtn.setAttribute?.('data-turn-index', String(item.index));
+          const btnTitle = tr('revert.btnTitle', '回滚到此轮次');
+          revertBtn.setAttribute?.('title', btnTitle);
+          revertBtn.setAttribute?.('aria-label', btnTitle);
+          revertBtn.textContent = tr('revert.btn', '回滚');
+          revertBtn.addEventListener('click', (e) => {
+            e?.stopPropagation?.();
+            setPopoverOpen(false);
+            onRequestRevert(item);
+          });
+          rowWrap.appendChild(revertBtn);
+        }
+
+        listEl.appendChild(rowWrap);
 
         if (filterMode === 'all' && Array.isArray(item.headings) && item.headings.length > 0) {
           for (const hd of item.headings) {

@@ -621,13 +621,12 @@ function resolveTestTimeoutMs(rawValue = process.env.MONOREPO_TEST_TIMEOUT_MS) {
 function killProcessTree(pid, signal = 'SIGTERM') {
   if (!pid || pid <= 0) return;
   if (process.platform === 'win32') {
-    if (signal === 'SIGKILL') {
-      spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' });
-      return;
+    const res = spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' });
+    if (res.status !== 0) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {}
     }
-    try {
-      process.kill(pid, signal);
-    } catch {}
     return;
   }
   try {

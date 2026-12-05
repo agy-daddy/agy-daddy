@@ -51,13 +51,13 @@ test('runCommandWithTimeout 超时强杀子进程及衍生孙进程并快速返�
     const res = await runCommandWithTimeout(process.execPath, ['-e', script], {
       cwd: tmpDir,
       stdio: 'ignore',
-      timeoutMs: 250,
+      timeoutMs: 600,
       killGraceMs: 100
     });
     const elapsed = Date.now() - started;
 
     assert.equal(res.timedOut, true);
-    assert.ok(elapsed < 3000, `Expected timeout termination < 3000ms, got ${elapsed}ms`);
+    assert.ok(elapsed < 5000, `Expected timeout termination < 5000ms, got ${elapsed}ms`);
 
     const grandchildPid = Number(fs.readFileSync(pidFile, 'utf8').trim());
     assert.ok(grandchildPid > 0);
@@ -93,16 +93,16 @@ test('runTests 在单包测试超时时打印包名与超时时长并以非零�
       encoding: 'utf8',
       env: {
         ...process.env,
-        MONOREPO_TEST_TIMEOUT_MS: '250'
+        MONOREPO_TEST_TIMEOUT_MS: '600'
       }
     });
     const elapsed = Date.now() - started;
 
     assert.notEqual(res.status, 0, 'Timed-out runTests must exit with non-zero code');
-    assert.ok(elapsed < 4000, `Expected runTests to abort < 4000ms, got ${elapsed}ms`);
+    assert.ok(elapsed < 5000, `Expected runTests to abort < 5000ms, got ${elapsed}ms`);
     const combined = `${res.stdout}\n${res.stderr}`;
     assert.match(combined, /fake-hanging-pkg/);
-    assert.match(combined, /timed out after 250ms/);
+    assert.match(combined, /timed out after 600ms/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

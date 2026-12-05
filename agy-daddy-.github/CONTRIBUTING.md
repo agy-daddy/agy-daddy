@@ -4,7 +4,7 @@ English | [简体中文](./CONTRIBUTING_zh.md)
 
 Thank you for your interest in contributing to **Agy-Daddy**, the zero-patch Chrome DevTools Protocol (CDP) plugin host and open plugin ecosystem for Google Antigravity Desktop.
 
-This guide defines the engineering principles, local development setup, end-to-end contribution workflow, testing and static gate standards, registry submission rules, and community Code of Conduct.
+This guide defines the engineering principles, local development setup, end-to-end contribution workflow, testing and static gate standards, registry submission rules, and community Code of Conduct. For a quick-start contributor index, see [`docs/guides/contributing.md`](../docs/guides/contributing.md) and [`docs/release-engineering.md`](../docs/release-engineering.md).
 
 ---
 
@@ -31,7 +31,7 @@ All contributions to `@agy-daddy/host`, official plugins, and `agy-daddy-registr
    - High-risk permissions (`process:spawn`, `host:launch-args`, `host:control`, `rpc:write`, `fs:user-files`, `net:listen`, `native:install`, `net:outbound:<domain>`) must only be requested when strictly necessary and clearly justified.
    - Plugins must not declare legacy `"migrations"` in `contributes` or call the removed `registerSection` API.
 4. **Declarative Contributions & Surface Decoupling**:
-   - Prefer declarative `contributes` (`topbar.units`, `topbar.popovers`, `rightSidebar.entries`, `settings`, `settings.pages`, `commands`, `keybindings`, `locales`, `native`) and `ctx.surfaces` extension slots (`composer.quickActions`, `chat.search`, `chat.navButtons`, `remote.panels`, `remote.actions`) over ad-hoc DOM queries. See [`agy-daddy-host/docs/RIGHT_SIDEBAR_API.md`](../agy-daddy-host/docs/RIGHT_SIDEBAR_API.md) for the right sidebar entry API.
+   - Prefer declarative `contributes` (`topbar.units`, `topbar.popovers`, `rightSidebar.entries`, `settings`, `settings.pages`, `settingsPage.injections`, `commands`, `keybindings`, `locales`, `native`, `agents.adapters`) and `ctx.surfaces` extension slots (`composer.quickActions`, `chat.search`, `chat.navButtons`, `remote.panels`, `remote.actions`) over ad-hoc DOM queries. See [`docs/guides/plugin-development.md`](../docs/guides/plugin-development.md) and [`agy-daddy-host/docs/`](../agy-daddy-host/docs/) (`RIGHT_SIDEBAR_API.md`, `SETTINGS_PAGE_API.md`, `NOTIFICATIONS_API.md`, `REDACTION_AND_AUDIT.md`, `GIT_AND_GITHUB_API.md`, `EXTERNAL_AGENTS_API.md`).
    - Keep `@agy-daddy/host` (`src/renderer/`) completely decoupled from plugin-specific selectors, IDs, or hardcoded labels.
 5. **Theme Token Discipline (Purple Theme Gate)**:
    - Always use host theme CSS tokens for accent styling:
@@ -120,7 +120,7 @@ node -e '
 ### Step 1: Issue Discussion & RFCs
 
 - **Bug Fixes & Small Improvements**: Search existing issues and pull requests first. If none exist, open an issue describing the reproduction steps, expected vs. actual behavior, and environment (`node -v`, OS, Antigravity version, and `doctor --json` output with sensitive data redacted).
-- **Host API, Permission, Anchor, or Surface Changes**: Before implementing breaking or architectural changes to `@agy-daddy/host` contracts, permissions, the 14 DOM anchors, or `ctx.surfaces`, open an RFC using [`rfcs/0000-template.md`](./rfcs/0000-template.md). Breaking changes require a deprecation window of at least one minor release (`>= 1` minor release) and a documented migration path.
+- **Host API, Permission, Anchor, or Surface Changes**: Before implementing breaking or architectural changes to `@agy-daddy/host` contracts, permissions, the 15 DOM anchors, or `ctx.surfaces`, open an RFC using [`rfcs/0000-template.md`](./rfcs/0000-template.md). Breaking changes require a deprecation window of at least one minor release (`>= 1` minor release) and a documented migration path.
 
 ### Step 2: Fork & Branch Naming
 
@@ -184,7 +184,7 @@ All commits and PR titles must follow **[Conventional Commits](https://www.conve
      ```
    - If you modified DOM anchors, ensure `agy-daddy-host/data/anchors.json` and `agy-daddy-registry/anchors.json` remain byte-identical.
 3. **Run Full Local Verification**: Run `npm run verify` and confirm zero errors or skipped assertions.
-4. **Complete the PR Template**: Fill out [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md), linking related issues/RFCs and attaching screenshots or CLI outputs for UI/behavior changes.
+4. **Complete the PR Template & Visual Evidence**: Fill out [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md), linking related issues/RFCs and attaching CLI outputs. For UI changes, capture before/after screenshots inside the `terminal-mac` virtual Mac (never the host desktop; see `.agents/skills/vm-ui-verification/SKILL.md` and `AGENTS.md`).
 5. **Code Review & Merge**:
    - GitHub Actions (`.github/workflows/ci.yml`) automatically runs `npm run verify` on Node `22.x`.
    - Maintainers review architecture alignment, permission scope, disposal hygiene, and test coverage.
@@ -201,7 +201,7 @@ All commits and PR titles must follow **[Conventional Commits](https://www.conve
 |---|---|---|
 | `npm run verify` | Runs `build` + `gates` + `test` (CI equivalent) | Before every PR and after final edits |
 | `npm run build` | Builds `agy-daddy-host/dist/host-renderer.js` (and `web/` UIs if `node_modules` exists) | After editing host renderer or web UI source |
-| `npm run verify:gates` | Runs all 7 static and registry integrity gates | After editing manifests, schemas, anchors, or CSS/UI |
+| `npm run verify:gates` | Runs all 8 static, registry, and release packaging gates | After editing manifests, schemas, anchors, `package.json`, or CSS/UI |
 | `npm test` | Runs `npm test` across `host`, `registry`, and all plugins | During iterative development |
 
 To run tests for a single package quickly:
@@ -213,7 +213,7 @@ AGY_DADDY_TEST_MODE=1 node --test test/*.test.js
 
 ### 4.2 Static & Registry Gates Reference (`scripts/monorepo.js`)
 
-The monorepo gate runner (`npm run verify:gates`) enforces 7 automated checks:
+The monorepo gate runner (`npm run verify:gates`) enforces 8 automated checks:
 
 1. **Zero Runtime Dependencies**: Verifies `dependencies` is absent or empty (`{}`) in `package.json` across the root, host, registry, and all plugins.
 2. **Removed Legacy Artifacts Check**: Ensures deleted legacy paths (`agy-daddy-host/plugins/legacy-suite`, `agy-daddy-host/src/core/migration.js`) are not reintroduced.
@@ -221,7 +221,8 @@ The monorepo gate runner (`npm run verify:gates`) enforces 7 automated checks:
 4. **Plugin Purple Theme & API Gate**: Scans all files under plugin `src/` (plus `plugin-remote/web/src` and `plugin-web/web/src`) for removed `registerSection` references and the 9 forbidden hex colors.
 5. **Host Renderer Decoupling & Theme Gate**: Ensures `agy-daddy-host/src/renderer/` contains no plugin-specific identifiers or forbidden hardcoded theme colors.
 6. **Anchors Parity Check**: Verifies `agy-daddy-host/data/anchors.json` and `agy-daddy-registry/anchors.json` are byte-identical.
-7. **Registry Integrity & Anchor Matrix**: Verifies every registered plugin's `manifestSha512` and validates all 14 named anchors against every Antigravity version fixture (`fixtures/antigravity-*.json`).
+7. **Registry Integrity & Anchor Matrix**: Verifies every registered plugin's `manifestSha512` and validates all 15 named anchors against every Antigravity version fixture (`fixtures/antigravity-*.json`).
+8. **Release Packaging Compliance**: Verifies `publishConfig.access === "public"`, non-empty `files` whitelist (no `test/` or `web/src`), and `scripts.prepublishOnly` on `@agy-daddy/host`.
 
 ### 4.3 Code Conventions & Plugin Testing Standards
 

@@ -1539,7 +1539,7 @@ async function activate(host) {
     }
   }
 
-  function collectAllowedRoots(persistedOrg, rpcSessions = []) {
+  function collectAllowedRoots(persistedOrg, rpcSessions = [], { includeCliTrustedProjects = false } = {}) {
     const seeds = [];
     const seen = new Set();
     const pushSeed = (raw) => {
@@ -1553,8 +1553,13 @@ async function activate(host) {
 
     if (persistedOrg?.defaultSessionPath) pushSeed(persistedOrg.defaultSessionPath);
     for (const proj of (persistedOrg?.projects || [])) {
-      if (proj?.source === 'cli-trusted') continue;
+      if (!includeCliTrustedProjects && proj?.source === 'cli-trusted') continue;
       pushSeed(proj.rootPath || proj.uri);
+    }
+    if (includeCliTrustedProjects) {
+      for (const proj of (persistedOrg?.cliTrustedProjects || [])) {
+        pushSeed(proj.rootPath || proj.uri);
+      }
     }
     for (const s of (Array.isArray(rpcSessions) ? rpcSessions : [])) {
       if (s?.workspaceUri) pushSeed(s.workspaceUri);
@@ -1902,8 +1907,61 @@ async function activate(host) {
     return out;
   }
 
+  const NATIVE_PROJECT_CACHE_TTL_MS = 30000;
+  let nativeProjectCacheUpdatedAt = 0;
+  const nativeProjectByPathKey = new Map();
+
+  async function resolveNativeProjectIdFromRpc(workspacePath = '', { forceRefresh = false } = {}) {
+    if (!host?.rpc || typeof host.rpc.call !== 'function') return null;
+    const normTarget = workspaceOrg.canonicalizePath(workspacePath) || workspaceOrg.normalizeLocalPath(workspacePath);
+    const targetKey = normTarget ? workspaceOrg.canonicalKey(normTarget) : '';
+    if (!targetKey) return null;
+
+    const now = Date.now();
+    const cacheFresh = nativeProjectCacheUpdatedAt > 0 && (now - nativeProjectCacheUpdatedAt) < NATIVE_PROJECT_CACHE_TTL_MS;
+    if (!forceRefresh && cacheFresh) {
+      return nativeProjectByPathKey.get(targetKey) || null;
+    }
+
+    const extractResources = (resp) => {
+      if (Array.isArray(resp?.projectResources?.resources)) return resp.projectResources.resources;
+      if (Array.isArray(resp?.resources)) return resp.resources;
+      return [];
+    };
+
+    let resources = [];
+    for (const method of ['ListProjects', 'ReadProjects']) {
+      try {
+        const resp = await host.rpc.call(method, {}, { timeoutMs: 5000 });
+        const list = extractResources(resp);
+        if (list.length > 0) {
+          resources = list;
+          break;
+        }
+      } catch {
+        // Fallback to ReadProjects if ListProjects is unavailable
+      }
+    }
+
+    if (resources.length > 0) {
+      nativeProjectByPathKey.clear();
+      for (const item of resources) {
+        const pid = String(item?.id || item?.projectId || '').trim();
+        const folderUri = String(item?.folderUri || item?.uri || item?.workspaceUri || '').trim();
+        if (!isUuidLike(pid) || !folderUri) continue;
+        const norm = workspaceOrg.canonicalizePath(folderUri) || workspaceOrg.normalizeLocalPath(folderUri);
+        const key = norm ? workspaceOrg.canonicalKey(norm) : '';
+        if (key && !nativeProjectByPathKey.has(key)) {
+          nativeProjectByPathKey.set(key, pid);
+        }
+      }
+      nativeProjectCacheUpdatedAt = Date.now();
+    }
+
+    return nativeProjectByPathKey.get(targetKey) || null;
+  }
+
   function findNativeProjectIdForTarget(body = {}, target = {}) {
-    if (isUuidLike(body.nativeProjectId)) return String(body.nativeProjectId).trim();
     const targetPathKey = target.workspacePath ? workspaceOrg.canonicalKey(target.workspacePath) : '';
     const matchedProj = latestEnrichedProjects.find(
       (p) => (target.projectId && (p.id === target.projectId || (Array.isArray(p.aliases) && p.aliases.includes(target.projectId)) || (Array.isArray(p.mergedProjectIds) && p.mergedProjectIds.includes(target.projectId))))
@@ -1920,15 +1978,25 @@ async function activate(host) {
             return { nativeProjectId: matchedWt.nativeProjectId, exactWorkspaceMatch: true };
           }
           if (!matchedWt.isMain && matchedProj.repoRootPath && workspaceOrg.canonicalKey(matchedProj.repoRootPath) !== targetPathKey) {
+            if (isUuidLike(body.nativeProjectId) && body.nativeProjectId !== matchedProj.nativeProjectId) {
+              return { nativeProjectId: String(body.nativeProjectId).trim(), exactWorkspaceMatch: true };
+            }
             return { nativeProjectId: null, exactWorkspaceMatch: false };
           }
         }
+      }
+      if (isUuidLike(body.nativeProjectId)) {
+        const projRootKey = matchedProj.repoRootPath ? workspaceOrg.canonicalKey(matchedProj.repoRootPath) : (matchedProj.rootPath ? workspaceOrg.canonicalKey(matchedProj.rootPath) : '');
+        const exactMatch = !targetPathKey || !projRootKey || targetPathKey === projRootKey || body.nativeProjectId !== matchedProj.nativeProjectId;
+        return { nativeProjectId: String(body.nativeProjectId).trim(), exactWorkspaceMatch: exactMatch };
       }
       if (isUuidLike(matchedProj.nativeProjectId)) {
         const projRootKey = matchedProj.repoRootPath ? workspaceOrg.canonicalKey(matchedProj.repoRootPath) : (matchedProj.rootPath ? workspaceOrg.canonicalKey(matchedProj.rootPath) : '');
         const exactMatch = !targetPathKey || !projRootKey || targetPathKey === projRootKey;
         return { nativeProjectId: matchedProj.nativeProjectId, exactWorkspaceMatch: exactMatch };
       }
+    } else if (isUuidLike(body.nativeProjectId)) {
+      return { nativeProjectId: String(body.nativeProjectId).trim(), exactWorkspaceMatch: true };
     }
     if (typeof sessionOrgCore.resolveNativeProjectId === 'function') {
       const resolved = sessionOrgCore.resolveNativeProjectId({
@@ -1945,13 +2013,18 @@ async function activate(host) {
   async function handleSessionCreate(body = {}) {
     const persisted = sessionOrgCore.loadPersistedOrg();
     const defaultSessionPath = persisted.defaultSessionPath || '';
+    const includeCliTrustedProjects = Boolean(host?.settings?.get?.()?.includeCliTrustedProjects);
     const target = await workspaceOrg.resolveAndValidateSessionTarget(body, {
-      getAllowedRoots: () => collectAllowedRoots(sessionOrgCore.loadPersistedOrg(), latestSessions),
+      getAllowedRoots: () => collectAllowedRoots(sessionOrgCore.loadPersistedOrg(), latestSessions, { includeCliTrustedProjects }),
       worktreeDiscovery,
       resolveProjectById: (pid, opts) => {
         const orgNow = sessionOrgCore.loadPersistedOrg();
         const found = orgNow.projects.find((p) => p.id === pid || (Array.isArray(p.aliases) && p.aliases.includes(pid)));
         if (found) return found;
+        if (includeCliTrustedProjects && Array.isArray(orgNow.cliTrustedProjects)) {
+          const foundCli = orgNow.cliTrustedProjects.find((p) => p.id === pid || (Array.isArray(p.aliases) && p.aliases.includes(pid)));
+          if (foundCli) return foundCli;
+        }
         const enrichedProj = latestEnrichedProjects.find(
           (p) => p.id === pid || (Array.isArray(p.aliases) && p.aliases.includes(pid)) || (Array.isArray(p.mergedProjectIds) && p.mergedProjectIds.includes(pid))
         );
@@ -1987,12 +2060,20 @@ async function activate(host) {
     ).trim() || DEFAULT_METADATA.locale;
 
     const nativeResolution = findNativeProjectIdForTarget(body, target);
-    const resolvedNativeProjectId = typeof nativeResolution === 'string'
+    let resolvedNativeProjectId = typeof nativeResolution === 'string'
       ? nativeResolution
       : nativeResolution?.nativeProjectId || null;
-    const exactWorkspaceMatch = typeof nativeResolution === 'string'
+    let exactWorkspaceMatch = typeof nativeResolution === 'string'
       ? true
       : Boolean(nativeResolution?.exactWorkspaceMatch);
+
+    if ((!resolvedNativeProjectId || !exactWorkspaceMatch) && target.workspacePath) {
+      const rpcNativeId = await resolveNativeProjectIdFromRpc(target.workspacePath);
+      if (isUuidLike(rpcNativeId)) {
+        resolvedNativeProjectId = rpcNativeId;
+        exactWorkspaceMatch = true;
+      }
+    }
 
     let createdCascadeId = '';
     let createdViaNative = false;
@@ -2011,7 +2092,18 @@ async function activate(host) {
       const rpcParams = {
         source: 'CORTEX_TRAJECTORY_SOURCE_CASCADE_CLIENT',
         metadata: { ...DEFAULT_METADATA, locale: sessionLocale },
-        ...(target.workspaceUri ? { workspaceUris: [target.workspaceUri] } : {})
+        ...(target.workspaceUri ? { workspaceUris: [target.workspaceUri] } : {}),
+        ...(target.workspaceUri && (!resolvedNativeProjectId || !exactWorkspaceMatch)
+          ? { overrideWorkspaceUris: [target.workspaceUri] }
+          : {}),
+        ...(resolvedNativeProjectId && exactWorkspaceMatch
+          ? {
+              projectEnvConfig: {
+                projectId: resolvedNativeProjectId,
+                defaultProjectEnvironment: {}
+              }
+            }
+          : {})
       };
       const resp = await host.rpc.call('StartCascade', rpcParams);
       if (!resp?.cascadeId) {
@@ -2761,6 +2853,11 @@ async function activate(host) {
           skippedProjects.push({ id: proj.id, reason: 'HAS_RUNNING_SESSION' });
           continue;
         }
+        const restoredMs = proj.restoredAt ? Date.parse(proj.restoredAt) : NaN;
+        if (Number.isFinite(restoredMs) && restoredMs > 0 && (nowMs - restoredMs) < intervalMs) {
+          skippedProjects.push({ id: proj.id, reason: 'RECENTLY_RESTORED', restoredAt: proj.restoredAt });
+          continue;
+        }
         const latestReplyMs = getProjectLatestReplyMs(proj, projSessions);
         if (latestReplyMs <= 0) {
           skippedProjects.push({ id: proj.id, reason: 'NO_REPLY_TIMESTAMP' });
@@ -2779,6 +2876,19 @@ async function activate(host) {
             skippedProjects.push({ id: proj.id, reason: gitCheck.reason || 'DIRTY_OR_UNMERGED', dir: gitCheck.dir || null });
             continue;
           }
+        }
+        const latestOrg = sessionOrgCore.loadPersistedOrg();
+        const latestRestoredMap = latestOrg?.restoredProjects || {};
+        const checkKeys = [
+          proj.id,
+          ...(Array.isArray(proj.aliases) ? proj.aliases : []),
+          ...(Array.isArray(proj.mergedProjectIds) ? proj.mergedProjectIds : [])
+        ];
+        const liveRestoredAt = checkKeys.map((k) => latestRestoredMap[k]?.restoredAt).find(Boolean) || null;
+        const liveRestoredMs = liveRestoredAt ? Date.parse(liveRestoredAt) : NaN;
+        if (Number.isFinite(liveRestoredMs) && liveRestoredMs > 0 && (nowMs - liveRestoredMs) < intervalMs) {
+          skippedProjects.push({ id: proj.id, reason: 'RECENTLY_RESTORED', restoredAt: liveRestoredAt });
+          continue;
         }
         const archRes = sessionOrgCore.mutateProject({
           action: 'archive',

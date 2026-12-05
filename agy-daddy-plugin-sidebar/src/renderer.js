@@ -2023,6 +2023,13 @@ async function mount(ctx) {
       } else {
         delete nextMap[projId];
         delete nextMap[resolvedId];
+        if (target?.nativeProjectId) delete nextMap[target.nativeProjectId];
+        if (Array.isArray(target?.aliases)) {
+          for (const al of target.aliases) delete nextMap[al];
+        }
+        if (Array.isArray(target?.mergedProjectIds)) {
+          for (const mid of target.mergedProjectIds) delete nextMap[mid];
+        }
       }
       orgState.archivedProjects = nextMap;
       orgState.archivedProjectCount = (!isOptimistic && optimisticArchiveProjects.size === 0 && Number.isFinite(Number(archRes?.archivedProjectCount)))
@@ -2037,12 +2044,14 @@ async function mount(ctx) {
         target.archivedAt = orgState.archivedProjects?.[resolvedId]?.archivedAt || target.archivedAt || new Date().toISOString();
         target.pinned = false;
         target.groupId = null;
+        delete target.restoredAt;
       } else {
         const nextGroupId = archRes
           ? (archRes.groupId ?? archRes.project?.groupId ?? null)
           : optimisticGroupId;
         target.groupId = nextGroupId;
         delete target.archivedAt;
+        target.restoredAt = archRes?.project?.restoredAt || new Date().toISOString();
         const destKey = nextGroupId || '__ungrouped__';
         const curBucket = orgState.projectOrder?.[destKey] || { pinned: [], normal: [] };
         const curNormal = Array.isArray(curBucket.normal) ? curBucket.normal.filter((id) => id !== target.id) : [];
@@ -2133,13 +2142,20 @@ async function mount(ctx) {
     };
     optimisticArchiveProjects.set(projId, optEntry);
 
+    const mergedIds = Array.isArray(targetProj?.mergedProjectIds)
+      ? targetProj.mergedProjectIds
+      : (Array.isArray(proj?.mergedProjectIds) ? proj.mergedProjectIds : undefined);
+    const nativePid = targetProj?.nativeProjectId || proj?.nativeProjectId || undefined;
+
     const reqPromise = ctx.bridge.post('/org/project', {
       action: wantArchived ? 'archive' : 'unarchive',
       id: projId,
       archived: wantArchived,
       rootPath: targetProj?.rootPath || proj?.rootPath || '',
       workspaceUri: targetProj?.uri || proj?.uri || '',
-      projectName: targetProj?.name || proj?.name || ''
+      projectName: targetProj?.name || proj?.name || '',
+      ...(mergedIds && mergedIds.length > 0 ? { mergedProjectIds: mergedIds } : {}),
+      ...(nativePid ? { nativeProjectId: nativePid } : {})
     });
 
     if (hasBrowserRaf) {
@@ -2159,6 +2175,9 @@ async function mount(ctx) {
           if (!curAnim || curAnim.opToken !== opToken) return;
           archivingProjectStates.delete(projId);
           optEntry.committed = true;
+          if (settledRes) {
+            optimisticArchiveProjects.delete(projId);
+          }
           applyLocalProjectArchiveResult(projId, wantArchived, settledRes, {
             isOptimistic: !settledRes,
             optimisticGroupId
@@ -2189,8 +2208,8 @@ async function mount(ctx) {
         const archRes = await reqPromise;
         if (archRes?.ok) {
           settledRes = archRes;
-          optimisticArchiveProjects.delete(projId);
           if (optEntry.committed) {
+            optimisticArchiveProjects.delete(projId);
             const prevGroupAfterCommit = orgState.projects.find((p) => p.id === projId)?.groupId || null;
             applyLocalProjectArchiveResult(projId, wantArchived, archRes, { isOptimistic: false });
             const nextGroupAfterServer = orgState.projects.find((p) => p.id === projId)?.groupId || null;
@@ -2861,10 +2880,48 @@ async function mount(ctx) {
       || null;
   }
 
+  function isVisibleDomEl(el) {
+    if (!el) return false;
+    if (el.disabled) return false;
+    if (el.getAttribute?.('aria-hidden') === 'true') return false;
+    if (el.style?.display === 'none' || el.style?.visibility === 'hidden') return false;
+    return true;
+  }
+
+  function getAllComposerEditorEls() {
+    const out = [];
+    const seen = new Set();
+    const push = (el) => {
+      if (!el || seen.has(el) || isInsideOwnSidebarUi(el)) return;
+      seen.add(el);
+      out.push(el);
+    };
+    const anchored = ctx?.anchors?.query?.('composer.editor');
+    if (anchored) push(anchored);
+    if (typeof doc?.querySelectorAll === 'function') {
+      try {
+        const list = doc.querySelectorAll('.surface-composer [data-lexical-editor="true"], .surface-composer [contenteditable="true"], [data-testid="agent-input-box"] [contenteditable="true"]');
+        for (const el of Array.from(list || [])) push(el);
+      } catch {}
+    }
+    if (out.length === 0) {
+      const single = doc?.querySelector?.('.surface-composer [data-lexical-editor="true"], .surface-composer [contenteditable="true"], [data-testid="agent-input-box"] [contenteditable="true"]');
+      if (single) push(single);
+    }
+    return out;
+  }
+
   function getComposerEditorEl() {
-    return ctx?.anchors?.query?.('composer.editor')
-      || doc?.querySelector?.('.surface-composer [data-lexical-editor="true"], .surface-composer [contenteditable="true"], [data-testid="agent-input-box"] [contenteditable="true"]')
-      || null;
+    const all = getAllComposerEditorEls();
+    if (all.length === 0) return null;
+    const active = doc?.activeElement;
+    if (active) {
+      const focused = all.find((el) => el === active || (typeof el.contains === 'function' && el.contains(active)));
+      if (focused) return focused;
+    }
+    return all.find((el) => isVisibleDomEl(el) && readNormalizedComposerText(el))
+      || all.find((el) => isVisibleDomEl(el))
+      || all[0];
   }
 
   function parseDataUrlImage(dataUrl) {
@@ -3055,10 +3112,33 @@ async function mount(ctx) {
     } catch {}
   }
 
+  function getAllComposerSendButtonEls() {
+    const out = [];
+    const seen = new Set();
+    const push = (el) => {
+      if (!el || seen.has(el) || isInsideOwnSidebarUi(el)) return;
+      seen.add(el);
+      out.push(el);
+    };
+    const anchored = ctx?.anchors?.query?.('composer.sendButton');
+    if (anchored) push(anchored);
+    const selectors = '.surface-composer [data-testid="input-send-button"], .surface-composer [data-testid="send-button"], [data-testid="input-send-button"], [data-testid="send-button"]';
+    if (typeof doc?.querySelectorAll === 'function') {
+      try {
+        for (const el of Array.from(doc.querySelectorAll(selectors) || [])) push(el);
+      } catch {}
+    }
+    if (out.length === 0) {
+      const single = doc?.querySelector?.(selectors);
+      if (single) push(single);
+    }
+    return out;
+  }
+
   function getComposerSendButtonEl() {
-    return ctx?.anchors?.query?.('composer.sendButton')
-      || doc?.querySelector?.('.surface-composer [data-testid="input-send-button"], .surface-composer [data-testid="send-button"], [data-testid="input-send-button"]')
-      || null;
+    const all = getAllComposerSendButtonEls();
+    if (all.length === 0) return null;
+    return all.find((el) => isVisibleDomEl(el)) || all[0];
   }
 
   function readComposerSelectedModelLabel() {
@@ -3721,13 +3801,94 @@ async function mount(ctx) {
     if (!draftSession || disposed) return;
 
     const localDisposers = [];
-    let boundEditor = null;
-    let boundSendBtn = null;
+    const boundEditors = new Set();
+    const boundSendBtns = new Set();
+    let nativeProjectSelectorOpenAt = 0;
+
+    const findMatchedEditorFromEvent = (ev) => {
+      const editors = getAllComposerEditorEls();
+      if (ev?.target) {
+        const hit = editors.find((ed) => ev.target === ed || (typeof ed.contains === 'function' && ed.contains(ev.target)));
+        if (hit) return hit;
+      }
+      return getComposerEditorEl();
+    };
+
+    const syncDraftFromNativeProjectSelectorEl = (itemEl) => {
+      if (!itemEl || !draftSession || draftSession.status !== 'draft') return false;
+      const rawText = String(itemEl.innerText || itemEl.textContent || itemEl.getAttribute?.('aria-label') || itemEl.getAttribute?.('title') || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const attrProjectId = String(itemEl.getAttribute?.('data-project-id') || '').trim();
+      const attrUri = String(itemEl.getAttribute?.('data-workspace-uri') || itemEl.getAttribute?.('data-uri') || '').trim();
+      const attrPath = String(itemEl.getAttribute?.('data-workspace-path') || itemEl.getAttribute?.('data-path') || '').trim();
+
+      if (/^(?:no\s+project|none|unassigned|new\s+workspace|无项目关联|无关联项目|无工作区|新建工作区)$/i.test(rawText)) {
+        cancelDraftSession();
+        return true;
+      }
+
+      const normAttrPath = normalizePathForCompare(attrPath || attrUri);
+      const matchedProj = orgState.projects.find((p) => {
+        if (attrProjectId && (
+          p.id === attrProjectId
+          || p.nativeProjectId === attrProjectId
+          || (Array.isArray(p.aliases) && p.aliases.includes(attrProjectId))
+          || (Array.isArray(p.mergedProjectIds) && p.mergedProjectIds.includes(attrProjectId))
+        )) {
+          return true;
+        }
+        if (normAttrPath) {
+          const pNorm = normalizePathForCompare(p.rootPath || p.path || p.uri || '');
+          if (pNorm && pNorm === normAttrPath) return true;
+        }
+        if (rawText && p.name && p.name.trim().toLowerCase() === rawText.toLowerCase()) {
+          return true;
+        }
+        return false;
+      }) || null;
+
+      if (matchedProj) {
+        clearDraftTransientExpansions(draftSession);
+        const nextPath = matchedProj.rootPath || matchedProj.path || '';
+        const nextUri = matchedProj.uri || (nextPath ? `file://${encodeURI(nextPath).replace(/%2F/g, '/')}` : '');
+        draftSession.projectId = matchedProj.id;
+        draftSession.nativeProjectId = matchedProj.nativeProjectId || null;
+        draftSession.projectName = matchedProj.name || '';
+        draftSession.worktreeId = null;
+        draftSession.worktreePath = nextPath;
+        draftSession.workspaceUri = nextUri;
+        draftSession.branch = '';
+        transientExpandedIds.add(`project:${matchedProj.id}`);
+        if (matchedProj.groupId) transientExpandedIds.add(`group:${matchedProj.groupId}`);
+        render();
+        return true;
+      }
+
+      if (normAttrPath || attrUri) {
+        clearDraftTransientExpansions(draftSession);
+        draftSession.projectId = null;
+        draftSession.nativeProjectId = attrProjectId || null;
+        draftSession.projectName = rawText || '';
+        draftSession.worktreeId = null;
+        draftSession.worktreePath = normAttrPath || '';
+        draftSession.workspaceUri = attrUri || (normAttrPath ? `file://${encodeURI(normAttrPath).replace(/%2F/g, '/')}` : '');
+        draftSession.branch = '';
+        render();
+        return true;
+      }
+
+      if (itemEl.matches?.('[data-testid="project-selector-item"]') || itemEl.closest?.('[data-testid="project-selector-item"]')) {
+        cancelDraftSession();
+        return true;
+      }
+      return false;
+    };
 
     const handleSendTrigger = (ev) => {
       if (disposed || !draftSession) return;
       if (ev && handledDraftEvents.has(ev)) return;
-      const editor = getComposerEditorEl();
+      const editor = findMatchedEditorFromEvent(ev);
       const text = readNormalizedComposerText(editor);
       if (!text && !hasPendingDraftImages()) return;
       if (ev) handledDraftEvents.add(ev);
@@ -3740,19 +3901,20 @@ async function mount(ctx) {
     const handleEditorKeyDown = (ev) => {
       if (disposed || !draftSession || !ev) return;
       if (handledDraftEvents.has(ev)) return;
-      if (ev.key !== 'Enter' || ev.shiftKey || ev.ctrlKey || ev.metaKey || ev.altKey || ev.isComposing) return;
-      const editor = getComposerEditorEl();
-      if (!editor) return;
-      if (ev.target && ev.target !== editor && typeof editor.contains === 'function' && !editor.contains(ev.target)) {
-        return;
-      }
-      const text = readNormalizedComposerText(editor);
+      if (ev.key !== 'Enter' || ev.shiftKey || ev.altKey || ev.isComposing) return;
+      const editors = getAllComposerEditorEls();
+      if (editors.length === 0) return;
+      const matchedEditor = ev.target
+        ? editors.find((ed) => ev.target === ed || (typeof ed.contains === 'function' && ed.contains(ev.target)))
+        : editors[0];
+      if (!matchedEditor) return;
+      const text = readNormalizedComposerText(matchedEditor);
       if (!text && !hasPendingDraftImages()) return;
       handledDraftEvents.add(ev);
       ev.preventDefault?.();
       ev.stopPropagation?.();
       ev.stopImmediatePropagation?.();
-      void commitDraftSession(text, { clearEditor: true, editorEl: editor });
+      void commitDraftSession(text, { clearEditor: true, editorEl: matchedEditor });
     };
 
     const handleComposerPasteCapture = (ev) => {
@@ -3788,36 +3950,70 @@ async function mount(ctx) {
 
     const handleDocClickCapture = (ev) => {
       if (disposed || !draftSession || !ev) return;
-      const sendBtn = getComposerSendButtonEl();
-      if (!sendBtn) return;
-      if (ev.target === sendBtn || (typeof sendBtn.contains === 'function' && sendBtn.contains(ev.target))) {
+      const targetEl = ev.target;
+      if (targetEl && !isInsideOwnSidebarUi(targetEl)) {
+        const triggerEl = typeof targetEl.closest === 'function'
+          ? targetEl.closest('[data-testid="project-selector-trigger"]')
+          : (targetEl.getAttribute?.('data-testid') === 'project-selector-trigger' ? targetEl : null);
+        if (triggerEl) {
+          nativeProjectSelectorOpenAt = Date.now();
+        } else {
+          const itemEl = typeof targetEl.closest === 'function'
+            ? (targetEl.closest('[data-testid="project-selector-item"]')
+              || ((Date.now() - nativeProjectSelectorOpenAt) < 15000 ? targetEl.closest('[role="menuitem"], [role="option"], [role="menuitemradio"]') : null))
+            : (targetEl.getAttribute?.('data-testid') === 'project-selector-item' ? targetEl : null);
+          if (itemEl) {
+            syncDraftFromNativeProjectSelectorEl(itemEl);
+            nativeProjectSelectorOpenAt = 0;
+            return;
+          }
+        }
+      }
+      const sendBtns = getAllComposerSendButtonEls();
+      const matchedSendBtn = sendBtns.find((btn) => targetEl === btn || (typeof btn.contains === 'function' && btn.contains(targetEl)));
+      if (matchedSendBtn) {
         handleSendTrigger(ev);
       }
     };
 
     const syncDirectBindings = () => {
-      const nextEditor = getComposerEditorEl();
-      if (nextEditor !== boundEditor) {
-        if (boundEditor?.removeEventListener) {
-          boundEditor.removeEventListener('keydown', handleEditorKeyDown, true);
-          boundEditor.removeEventListener('paste', handleComposerPasteCapture, true);
-          boundEditor.removeEventListener('drop', handleComposerDropCapture, true);
-        }
-        boundEditor = nextEditor;
-        if (boundEditor?.addEventListener) {
-          boundEditor.addEventListener('keydown', handleEditorKeyDown, true);
-          boundEditor.addEventListener('paste', handleComposerPasteCapture, true);
-          boundEditor.addEventListener('drop', handleComposerDropCapture, true);
+      const nextEditors = getAllComposerEditorEls();
+      for (const ed of Array.from(boundEditors)) {
+        if (!nextEditors.includes(ed)) {
+          if (ed?.removeEventListener) {
+            ed.removeEventListener('keydown', handleEditorKeyDown, true);
+            ed.removeEventListener('paste', handleComposerPasteCapture, true);
+            ed.removeEventListener('drop', handleComposerDropCapture, true);
+          }
+          boundEditors.delete(ed);
         }
       }
-      const nextSendBtn = getComposerSendButtonEl();
-      if (nextSendBtn !== boundSendBtn) {
-        if (boundSendBtn?.removeEventListener) {
-          boundSendBtn.removeEventListener('click', handleSendTrigger, true);
+      for (const ed of nextEditors) {
+        if (!boundEditors.has(ed)) {
+          if (ed?.addEventListener) {
+            ed.addEventListener('keydown', handleEditorKeyDown, true);
+            ed.addEventListener('paste', handleComposerPasteCapture, true);
+            ed.addEventListener('drop', handleComposerDropCapture, true);
+          }
+          boundEditors.add(ed);
         }
-        boundSendBtn = nextSendBtn;
-        if (boundSendBtn?.addEventListener) {
-          boundSendBtn.addEventListener('click', handleSendTrigger, true);
+      }
+
+      const nextSendBtns = getAllComposerSendButtonEls();
+      for (const btn of Array.from(boundSendBtns)) {
+        if (!nextSendBtns.includes(btn)) {
+          if (btn?.removeEventListener) {
+            btn.removeEventListener('click', handleSendTrigger, true);
+          }
+          boundSendBtns.delete(btn);
+        }
+      }
+      for (const btn of nextSendBtns) {
+        if (!boundSendBtns.has(btn)) {
+          if (btn?.addEventListener) {
+            btn.addEventListener('click', handleSendTrigger, true);
+          }
+          boundSendBtns.add(btn);
         }
       }
     };
@@ -3844,14 +4040,20 @@ async function mount(ctx) {
     }
 
     draftComposerCleanup = () => {
-      if (boundEditor?.removeEventListener) {
-        boundEditor.removeEventListener('keydown', handleEditorKeyDown, true);
-        boundEditor.removeEventListener('paste', handleComposerPasteCapture, true);
-        boundEditor.removeEventListener('drop', handleComposerDropCapture, true);
+      for (const ed of boundEditors) {
+        if (ed?.removeEventListener) {
+          ed.removeEventListener('keydown', handleEditorKeyDown, true);
+          ed.removeEventListener('paste', handleComposerPasteCapture, true);
+          ed.removeEventListener('drop', handleComposerDropCapture, true);
+        }
       }
-      if (boundSendBtn?.removeEventListener) {
-        boundSendBtn.removeEventListener('click', handleSendTrigger, true);
+      boundEditors.clear();
+      for (const btn of boundSendBtns) {
+        if (btn?.removeEventListener) {
+          btn.removeEventListener('click', handleSendTrigger, true);
+        }
       }
+      boundSendBtns.clear();
       for (const fn of localDisposers.splice(0).reverse()) {
         try { if (typeof fn === 'function') fn(); } catch {}
       }
@@ -4007,7 +4209,16 @@ async function mount(ctx) {
     const cleanWsUri = String(workspaceUri || '').trim()
       || (cleanWsPath ? `file://${encodeURI(cleanWsPath).replace(/%2F/g, '/')}` : '');
     const matchedProj = projectId ? orgState.projects.find((p) => p.id === projectId) : null;
-    const resolvedNativeProjectId = nativeProjectId || matchedProj?.nativeProjectId || null;
+    const matchedWt = (matchedProj && Array.isArray(matchedProj.worktrees) && (worktreeId || cleanWsPath))
+      ? matchedProj.worktrees.find((w) => (worktreeId && w.worktreeId === worktreeId) || (cleanWsPath && normalizePathForCompare(w.path) === normalizePathForCompare(cleanWsPath)))
+      : null;
+    const isLinkedWorktreeTarget = Boolean(
+      (matchedWt && !matchedWt.isMain)
+      || (cleanWsPath && matchedProj?.rootPath && normalizePathForCompare(cleanWsPath) !== normalizePathForCompare(matchedProj.rootPath))
+    );
+    const resolvedNativeProjectId = isLinkedWorktreeTarget
+      ? (nativeProjectId || matchedWt?.nativeProjectId || null)
+      : (nativeProjectId || matchedProj?.nativeProjectId || null);
 
     // Preserve ONLY genuine unsent composer drafts when creating a new conversation;
     // never carry over previously submitted message content or stale session history.
@@ -4459,13 +4670,19 @@ async function mount(ctx) {
       let effectiveFromGroupId = src.groupId || null;
 
       if (src.archived) {
+        const srcProj = orgState.projects.find((p) => p.id === src.id);
         const unarchRes = await ctx.bridge.post('/org/project', {
           action: 'unarchive',
           id: src.id,
           archived: false,
           groupId: destContainer === '__ungrouped__' ? null : destContainer,
-          rootPath: src.rootPath || '',
-          projectName: src.projectName || ''
+          rootPath: src.rootPath || srcProj?.rootPath || '',
+          workspaceUri: srcProj?.uri || '',
+          projectName: src.projectName || srcProj?.name || '',
+          ...(Array.isArray(srcProj?.mergedProjectIds) && srcProj.mergedProjectIds.length > 0
+            ? { mergedProjectIds: srcProj.mergedProjectIds }
+            : {}),
+          ...(srcProj?.nativeProjectId ? { nativeProjectId: srcProj.nativeProjectId } : {})
         });
         if (!unarchRes?.ok) {
           toastBanner = { tone: 'error', text: translateError(unarchRes?.error, 'error.archiveProjectFailed') };

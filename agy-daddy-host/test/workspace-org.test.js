@@ -885,3 +885,77 @@ test('materializeProjectInOrg promotion applies submitted name, icon, groupId, g
     cleanupDir(tmp);
   }
 });
+
+test('unarchive persists restoredAt, clears multi-worktree sibling archive keys, and activates deferred CLI projects via sessionProjectOverrides', async () => {
+  const url = require('node:url');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ws-org-restore-cli-'));
+  try {
+    const repo = path.join(tmp, 'wt-restore-repo');
+    const wtFeat = path.join(tmp, 'wt-restore-feat');
+    const cliRepo = path.join(tmp, 'cli-override-repo');
+    initGitRepo(repo, 'main');
+    execFileSync('git', ['worktree', 'add', '-b', 'feat/restore', wtFeat], { cwd: repo, stdio: 'ignore' });
+    fs.mkdirSync(cliRepo, { recursive: true });
+
+    const realRepo = fs.realpathSync.native(repo);
+    const realWtFeat = fs.realpathSync.native(wtFeat);
+    const realCliRepo = fs.realpathSync.native(cliRepo);
+    const repoUri = url.pathToFileURL(realRepo).href;
+    const wtUri = url.pathToFileURL(realWtFeat).href;
+
+    const runtime = createWorkspaceOrgRuntime();
+    const core = runtime.createSessionOrgCore({
+      orgPath: path.join(tmp, 'session-org.json'),
+      dbPath: path.join(tmp, 'missing.db'),
+      worktreeDiscovery: runtime.worktreeDiscovery
+    });
+    await runtime.worktreeDiscovery.warmRoots([realRepo, realWtFeat], { refresh: true, softTimeoutMs: 2000 });
+
+    const mainCreated = core.mutateProject({ action: 'create', name: 'Main WT', rootPath: realRepo, workspaceUri: repoUri });
+    const featCreated = core.mutateProject({ action: 'create', name: 'Feat WT', rootPath: realWtFeat, workspaceUri: wtUri });
+    assert.equal(mainCreated.ok, true);
+    assert.equal(featCreated.ok, true);
+
+    // Archive both sibling keys to simulate merged worktree archive state
+    assert.equal(core.mutateProject({ action: 'archive', id: mainCreated.project.id, archived: true, rootPath: realRepo }).ok, true);
+    assert.equal(core.mutateProject({ action: 'archive', id: featCreated.project.id, archived: true, rootPath: realWtFeat }).ok, true);
+
+    // Unarchive primary without explicitly passing sibling ID -> must clear all sibling worktree archive keys
+    const unarch = core.mutateProject({ action: 'unarchive', id: mainCreated.project.id, archived: false, rootPath: realRepo });
+    assert.equal(unarch.ok, true);
+    assert.ok(unarch.project.restoredAt, 'Unarchive must persist restoredAt');
+    assert.equal(Object.keys(unarch.archivedProjects).length, 0, 'All sibling worktree archive keys must be cleared');
+
+    const snap = core.enrichSessionsAndOrg({ rpcSessions: [], includeArchived: false });
+    const aggProj = snap.projects.find((p) => p.id === mainCreated.project.id);
+    assert.ok(aggProj);
+    assert.equal(aggProj.archived, false);
+    assert.ok(aggProj.restoredAt, 'Aggregated project must expose restoredAt');
+
+    // Deferred cli-trusted project hit by sessionProjectOverrides must be activated
+    const cliUpdate = core.mutateProject({
+      action: 'update',
+      id: 'ws:cli-deferred-1',
+      rootPath: realCliRepo,
+      name: 'Deferred CLI',
+      source: 'cli-trusted'
+    });
+    assert.equal(cliUpdate.ok, true);
+    core.mutateOrgAtomically((org) => {
+      org.sessionProjectOverrides['ses-cli-override'] = 'ws:cli-deferred-1';
+    });
+
+    const enrichedWithOverride = core.enrichSessionsAndOrg({
+      rpcSessions: [{ cascadeId: 'ses-cli-override', title: 'Overridden', stepCount: 1, lastModifiedTime: '2026-12-02T10:00:00Z' }],
+      includeArchived: false
+    });
+    assert.ok(
+      enrichedWithOverride.projects.some((p) => p.id === 'ws:cli-deferred-1'),
+      'Deferred CLI project referenced by sessionProjectOverrides must be activated'
+    );
+    const ses = enrichedWithOverride.sessions.find((s) => s.cascadeId === 'ses-cli-override');
+    assert.equal(ses?.projectId, 'ws:cli-deferred-1');
+  } finally {
+    cleanupDir(tmp);
+  }
+});

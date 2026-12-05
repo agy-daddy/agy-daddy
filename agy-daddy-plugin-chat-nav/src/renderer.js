@@ -23,6 +23,7 @@ const DEFAULT_SETTINGS = Object.freeze({
 
 const EXPORT_FORMAT_META = Object.freeze({
   md: { id: 'md', label: 'Markdown', ext: '.md' },
+  png: { id: 'png', label: '长图 PNG', ext: '.png' },
   html: { id: 'html', label: '网页 HTML', ext: '.html' },
   pdf: { id: 'pdf', label: 'PDF 文档', ext: '.pdf' }
 });
@@ -35,7 +36,10 @@ function normalizeExportFormats(raw) {
     let val = '';
     if (typeof item === 'string') val = item.trim();
     else if (item && typeof item === 'object') val = String(item.id || item.value || '').trim();
-    const norm = val.toLowerCase() === 'markdown' ? 'md' : val.toLowerCase();
+    const low = val.toLowerCase();
+    const norm = low === 'markdown'
+      ? 'md'
+      : ((low === 'image' || low === 'long-image' || low === 'longimage') ? 'png' : low);
     if (!EXPORT_FORMAT_META[norm] || seen.has(norm)) continue;
     seen.add(norm);
     out.push(norm);
@@ -110,7 +114,9 @@ const NAV_ICONS = Object.freeze({
   think: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>',
   search: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
   copyId: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
-  exportMd: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>'
+  exportMd: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+  exportPng: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>',
+  batchManage: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>'
 });
 
 let disposers = [];
@@ -162,6 +168,32 @@ async function mount(ctx, options = {}) {
   let exportBtnEl = null;
   let exportMenuEl = null;
   let exportMenuOpen = false;
+  let exportPngBtn = null;
+  let pngPopoverEl = null;
+  let pngPopoverOpen = false;
+  let pngRangeStartEl = null;
+  let pngRangeEndEl = null;
+  let pngExpandCodeEl = null;
+  let pngExpandThinkingEl = null;
+  let batchManageBtn = null;
+  let batchPanelEl = null;
+  let batchPanelOpen = false;
+  let batchFilter = 'active';
+  let batchSearchQuery = '';
+  let batchSessions = [];
+  const batchSelectedIds = new Set();
+  let batchLastClickedIdx = -1;
+  let batchListEl = null;
+  let batchStatusEl = null;
+  let batchSelectedCountEl = null;
+  let batchSelectAllEl = null;
+  let batchArchiveBtn = null;
+  let batchUnarchiveBtn = null;
+  let batchDeleteBtn = null;
+  let batchTabButtons = {};
+  let batchSearchInputEl = null;
+  let deleteConfirmDialogEl = null;
+  let batchLoading = false;
   let toastEl = null;
   let toastTimer = null;
   let copyFeedbackTimer = null;
@@ -460,12 +492,15 @@ async function mount(ctx, options = {}) {
 
   function setExportButtonLoading(loading) {
     exportLoading = Boolean(loading);
-    if (!exportBtnEl) return;
-    exportBtnEl.disabled = exportLoading;
-    if (exportLoading) {
-      exportBtnEl.setAttribute?.('data-loading', 'true');
-    } else {
-      exportBtnEl.removeAttribute?.('data-loading');
+    if (exportBtnEl) {
+      exportBtnEl.disabled = exportLoading;
+      if (exportLoading) exportBtnEl.setAttribute?.('data-loading', 'true');
+      else exportBtnEl.removeAttribute?.('data-loading');
+    }
+    if (exportPngBtn) {
+      exportPngBtn.disabled = exportLoading;
+      if (exportLoading) exportPngBtn.setAttribute?.('data-loading', 'true');
+      else exportPngBtn.removeAttribute?.('data-loading');
     }
   }
 
@@ -508,7 +543,11 @@ async function mount(ctx, options = {}) {
         cascadeId: cascadeId || undefined,
         title: title || undefined,
         domMessages,
-        outputDir
+        outputDir,
+        ...(exportOpts.startTurn !== undefined ? { startTurn: exportOpts.startTurn } : {}),
+        ...(exportOpts.endTurn !== undefined ? { endTurn: exportOpts.endTurn } : {}),
+        ...(exportOpts.expandThinking !== undefined ? { expandThinking: exportOpts.expandThinking } : {}),
+        ...(exportOpts.expandCodeBlocks !== undefined ? { expandCodeBlocks: exportOpts.expandCodeBlocks } : {})
       });
       if (res?.cancelled) {
         showDockToast('已取消导出', { durationMs: 2000 });
@@ -616,6 +655,665 @@ async function mount(ctx, options = {}) {
     } finally {
       setExportButtonLoading(false);
     }
+  }
+
+  function readPngOptionsFromPopover(overrides = {}) {
+    const rawStart = overrides.startTurn !== undefined ? overrides.startTurn : pngRangeStartEl?.value;
+    const rawEnd = overrides.endTurn !== undefined ? overrides.endTurn : pngRangeEndEl?.value;
+    const startNum = Number(rawStart);
+    const endNum = Number(rawEnd);
+    const startTurn = Number.isFinite(startNum) && startNum >= 1 ? Math.floor(startNum) : undefined;
+    const endTurn = Number.isFinite(endNum) && endNum >= 1 ? Math.floor(endNum) : undefined;
+    const expandCodeBlocks = overrides.expandCodeBlocks !== undefined
+      ? Boolean(overrides.expandCodeBlocks)
+      : (pngExpandCodeEl ? Boolean(pngExpandCodeEl.checked) : true);
+    const expandThinking = overrides.expandThinking !== undefined
+      ? Boolean(overrides.expandThinking)
+      : (pngExpandThinkingEl ? Boolean(pngExpandThinkingEl.checked) : false);
+    return { startTurn, endTurn, expandCodeBlocks, expandThinking };
+  }
+
+  function renderExportPngPopover() {
+    if (!pngPopoverEl || !doc?.createElement) return;
+    while (pngPopoverEl.children?.length > 0) {
+      const ch = pngPopoverEl.children[pngPopoverEl.children.length - 1];
+      if (ch?.remove) ch.remove();
+      else break;
+    }
+    if (Array.isArray(pngPopoverEl.children)) pngPopoverEl.children.length = 0;
+
+    const title = doc.createElement('div');
+    title.className = 'agy-png-popover-title';
+    title.textContent = '导出长图 / Markdown';
+    pngPopoverEl.appendChild(title);
+
+    const domCount = collectDomMessages().length;
+    const rangeRow = doc.createElement('div');
+    rangeRow.className = 'agy-png-range-row';
+    const rangeLbl = doc.createElement('span');
+    rangeLbl.textContent = '轮次范围';
+    const startInp = doc.createElement('input');
+    startInp.id = 'agy-png-range-start';
+    startInp.type = 'number';
+    startInp.min = '1';
+    startInp.placeholder = '1';
+    const sep = doc.createElement('span');
+    sep.textContent = '~';
+    const endInp = doc.createElement('input');
+    endInp.id = 'agy-png-range-end';
+    endInp.type = 'number';
+    endInp.min = '1';
+    endInp.placeholder = domCount > 0 ? String(domCount) : '全部';
+    rangeRow.appendChild(rangeLbl);
+    rangeRow.appendChild(startInp);
+    rangeRow.appendChild(sep);
+    rangeRow.appendChild(endInp);
+    pngPopoverEl.appendChild(rangeRow);
+    pngRangeStartEl = startInp;
+    pngRangeEndEl = endInp;
+
+    const codeLabel = doc.createElement('label');
+    codeLabel.className = 'agy-png-check-row';
+    const codeChk = doc.createElement('input');
+    codeChk.id = 'agy-png-expand-code';
+    codeChk.type = 'checkbox';
+    codeChk.checked = true;
+    const codeText = doc.createElement('span');
+    codeText.textContent = '展开长代码块（取消则折叠预览）';
+    codeLabel.appendChild(codeChk);
+    codeLabel.appendChild(codeText);
+    pngPopoverEl.appendChild(codeLabel);
+    pngExpandCodeEl = codeChk;
+
+    const thinkLabel = doc.createElement('label');
+    thinkLabel.className = 'agy-png-check-row';
+    const thinkChk = doc.createElement('input');
+    thinkChk.id = 'agy-png-expand-thinking';
+    thinkChk.type = 'checkbox';
+    thinkChk.checked = Boolean(settings.keepThinkingExpanded);
+    const thinkText = doc.createElement('span');
+    thinkText.textContent = '展开思考块内容';
+    thinkLabel.appendChild(thinkChk);
+    thinkLabel.appendChild(thinkText);
+    pngPopoverEl.appendChild(thinkLabel);
+    pngExpandThinkingEl = thinkChk;
+
+    const actions = doc.createElement('div');
+    actions.className = 'agy-png-actions';
+
+    const pngBtn = doc.createElement('button');
+    pngBtn.type = 'button';
+    pngBtn.id = 'agy-png-confirm-btn';
+    pngBtn.className = 'agy-btn-primary';
+    pngBtn.textContent = '导出长图 (.png)';
+    pngBtn.addEventListener('click', (e) => {
+      e?.stopPropagation?.();
+      setExportPngPopoverOpen(false);
+      void exportLongImageWithOptions();
+    });
+
+    const mdBtn = doc.createElement('button');
+    mdBtn.type = 'button';
+    mdBtn.id = 'agy-png-export-md-btn';
+    mdBtn.textContent = '导出 Markdown';
+    mdBtn.addEventListener('click', (e) => {
+      e?.stopPropagation?.();
+      const opts = readPngOptionsFromPopover();
+      setExportPngPopoverOpen(false);
+      void exportConversation({
+        format: 'md',
+        startTurn: opts.startTurn,
+        endTurn: opts.endTurn,
+        expandThinking: opts.expandThinking
+      });
+    });
+
+    actions.appendChild(pngBtn);
+    actions.appendChild(mdBtn);
+    pngPopoverEl.appendChild(actions);
+  }
+
+  function setExportPngPopoverOpen(open) {
+    const nextOpen = Boolean(open);
+    pngPopoverOpen = nextOpen;
+    if (nextOpen) {
+      if (exportMenuOpen) setExportMenuOpen(false);
+      if (searchOpen) setSearchOpen(false, { silent: true, reason: 'export-png' });
+      renderExportPngPopover();
+    }
+    if (pngPopoverEl) {
+      pngPopoverEl.hidden = !nextOpen;
+      if (nextOpen) pngPopoverEl.removeAttribute?.('hidden');
+      else pngPopoverEl.setAttribute?.('hidden', 'true');
+    }
+    if (exportPngBtn) {
+      exportPngBtn.setAttribute?.('aria-expanded', nextOpen ? 'true' : 'false');
+      exportPngBtn.setAttribute?.('data-active', nextOpen ? 'true' : 'false');
+    }
+    return pngPopoverOpen;
+  }
+
+  function handleExportPngButtonClick(e) {
+    e?.stopPropagation?.();
+    if (exportLoading) return;
+    setExportPngPopoverOpen(!pngPopoverOpen);
+  }
+
+  async function exportLongImageWithOptions(exportOpts = {}) {
+    if (exportLoading) return { ok: false, error: 'EXPORT_IN_PROGRESS' };
+    setExportPngPopoverOpen(false);
+    setExportMenuOpen(false);
+    const { startTurn, endTurn, expandCodeBlocks, expandThinking } = readPngOptionsFromPopover(exportOpts);
+    const saveBehaviorHint = (exportOpts.saveBehavior === 'dialog' || exportOpts.saveBehavior === 'direct' || exportOpts.saveBehavior === 'none')
+      ? exportOpts.saveBehavior
+      : (settings.exportSaveBehavior === 'direct' ? 'direct' : 'dialog');
+
+    setExportButtonLoading(true);
+    if (exportPngBtn) exportPngBtn.setAttribute?.('data-loading', 'true');
+    showDockToast(saveBehaviorHint === 'dialog' ? '正在准备长图保存…' : '正在生成会话长图…', { persistent: true });
+    try {
+      const { saveBehavior, cascadeId, domMessages, title, outputDir } = await collectExportRequestMeta(exportOpts);
+      if (typeof ctx.bridge?.post !== 'function') {
+        showDockToast('导出服务不可用', { tone: 'error', durationMs: 3200 });
+        return { ok: false, error: 'NO_BRIDGE' };
+      }
+
+      const preRenderedPngs = Array.isArray(exportOpts.preRenderedPngs) ? exportOpts.preRenderedPngs : undefined;
+
+      const res = await ctx.bridge.post('/export-png', {
+        saveBehavior,
+        cascadeId: cascadeId || undefined,
+        title: title || undefined,
+        domMessages,
+        outputDir,
+        startTurn,
+        endTurn,
+        expandThinking,
+        expandCodeBlocks,
+        ...(preRenderedPngs ? { preRenderedPngs } : {})
+      });
+      if (res?.cancelled) {
+        showDockToast('已取消导出', { durationMs: 2000 });
+        return { ok: true, cancelled: true, format: 'png' };
+      }
+      if (!res?.ok) {
+        const errMsg = String(res?.error || res?.saveError || '导出长图失败');
+        showDockToast(errMsg, { tone: 'error', durationMs: 3200 });
+        return { ok: false, error: errMsg };
+      }
+
+      const fileName = res.filePath ? String(res.filePath).split(/[\\/]/).pop() : '';
+      let toastMsg = res.partCount > 1
+        ? `已导出 ${res.partCount} 张长图：${fileName || 'PNG'}`
+        : (fileName ? `已导出长图：${fileName}` : '已导出会话长图');
+      if (res.warning) {
+        toastMsg = `${toastMsg}（${res.warning}）`;
+      }
+      showDockToast(toastMsg, { durationMs: res.warning ? 4600 : 3200 });
+
+      ctx.events?.emit?.('chat:conversation-exported@1', {
+        format: 'png',
+        saveBehavior,
+        cascadeId: res.cascadeId || cascadeId || null,
+        filePath: res.filePath || null,
+        filePaths: res.filePaths || [],
+        partCount: res.partCount || 1,
+        truncated: Boolean(res.truncated)
+      });
+      return res;
+    } catch (err) {
+      const errMsg = String(err?.message || '导出长图失败');
+      showDockToast(errMsg, { tone: 'error', durationMs: 3200 });
+      return { ok: false, error: errMsg };
+    } finally {
+      setExportButtonLoading(false);
+      if (exportPngBtn) exportPngBtn.removeAttribute?.('data-loading');
+    }
+  }
+
+  function getFilteredBatchSessions() {
+    const q = String(batchSearchQuery || '').trim().toLowerCase();
+    return batchSessions.filter((s) => {
+      if (batchFilter === 'active' && s.archived) return false;
+      if (batchFilter === 'archived' && !s.archived) return false;
+      if (q) {
+        const hay = `${s.title || ''} ${s.cascadeId || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function updateBatchToolbarState() {
+    const visible = getFilteredBatchSessions();
+    const visibleIds = visible.map((s) => s.cascadeId);
+    const selectedCount = batchSelectedIds.size;
+    if (batchSelectedCountEl) {
+      batchSelectedCountEl.textContent = `已选 ${selectedCount} 项`;
+    }
+    if (batchSelectAllEl) {
+      batchSelectAllEl.checked = visibleIds.length > 0 && visibleIds.every((id) => batchSelectedIds.has(id));
+    }
+    const disabled = batchLoading || selectedCount === 0;
+    if (batchArchiveBtn) batchArchiveBtn.disabled = disabled;
+    if (batchUnarchiveBtn) batchUnarchiveBtn.disabled = disabled;
+    if (batchDeleteBtn) batchDeleteBtn.disabled = disabled;
+    for (const [key, btn] of Object.entries(batchTabButtons)) {
+      btn?.setAttribute?.('data-active', batchFilter === key ? 'true' : 'false');
+    }
+  }
+
+  function renderBatchSessionRows() {
+    if (!batchListEl || !doc?.createElement) return;
+    while (batchListEl.children?.length > 0) {
+      const ch = batchListEl.children[batchListEl.children.length - 1];
+      if (ch?.remove) ch.remove();
+      else break;
+    }
+    if (Array.isArray(batchListEl.children)) batchListEl.children.length = 0;
+
+    const visible = getFilteredBatchSessions();
+    if (visible.length === 0) {
+      const empty = doc.createElement('div');
+      empty.className = 'agy-outline-empty';
+      empty.textContent = batchLoading ? '正在加载会话列表…' : '暂无匹配会话';
+      batchListEl.appendChild(empty);
+      updateBatchToolbarState();
+      return;
+    }
+
+    visible.forEach((sess, idx) => {
+      const row = doc.createElement('div');
+      row.className = 'agy-batch-row';
+      row.setAttribute?.('data-cascade-id', sess.cascadeId);
+      row.setAttribute?.('data-selected', batchSelectedIds.has(sess.cascadeId) ? 'true' : 'false');
+
+      const chk = doc.createElement('input');
+      chk.type = 'checkbox';
+      chk.className = 'agy-batch-row-checkbox';
+      chk.checked = batchSelectedIds.has(sess.cascadeId);
+      chk.setAttribute?.('data-cascade-id', sess.cascadeId);
+
+      const toggleRow = (shiftKey) => {
+        if (shiftKey && batchLastClickedIdx >= 0 && batchLastClickedIdx < visible.length) {
+          const lo = Math.min(batchLastClickedIdx, idx);
+          const hi = Math.max(batchLastClickedIdx, idx);
+          const shouldSelect = !batchSelectedIds.has(sess.cascadeId);
+          for (let k = lo; k <= hi; k++) {
+            const targetId = visible[k]?.cascadeId;
+            if (!targetId) continue;
+            if (shouldSelect) batchSelectedIds.add(targetId);
+            else batchSelectedIds.delete(targetId);
+          }
+        } else {
+          if (batchSelectedIds.has(sess.cascadeId)) batchSelectedIds.delete(sess.cascadeId);
+          else batchSelectedIds.add(sess.cascadeId);
+        }
+        batchLastClickedIdx = idx;
+        renderBatchSessionRows();
+      };
+
+      chk.addEventListener('click', (e) => {
+        e?.stopPropagation?.();
+        toggleRow(Boolean(e?.shiftKey));
+      });
+      row.addEventListener('click', (e) => {
+        toggleRow(Boolean(e?.shiftKey));
+      });
+
+      const titleSpan = doc.createElement('span');
+      titleSpan.className = 'agy-batch-row-title';
+      titleSpan.textContent = sess.title || sess.cascadeId;
+      titleSpan.setAttribute?.('title', `${sess.title || ''}\n${sess.cascadeId}`);
+
+      const badge = doc.createElement('span');
+      badge.className = 'agy-batch-row-badge';
+      badge.setAttribute?.('data-archived', sess.archived ? 'true' : 'false');
+      badge.textContent = sess.archived ? '已归档' : '活跃';
+
+      row.appendChild(chk);
+      row.appendChild(titleSpan);
+      row.appendChild(badge);
+      batchListEl.appendChild(row);
+    });
+    updateBatchToolbarState();
+  }
+
+  function closeDeleteConfirmDialog() {
+    if (deleteConfirmDialogEl?.remove) deleteConfirmDialogEl.remove();
+    deleteConfirmDialogEl = null;
+    syncDockDialogLayering();
+  }
+
+  function openDeleteConfirmDialog() {
+    const ids = Array.from(batchSelectedIds);
+    if (ids.length === 0 || !doc?.createElement) return null;
+    closeDeleteConfirmDialog();
+
+    const dlg = doc.createElement('div');
+    dlg.id = 'agy-batch-delete-confirm-dialog';
+    dlg.setAttribute?.('role', 'alertdialog');
+    dlg.setAttribute?.('aria-modal', 'true');
+
+    const titleEl = doc.createElement('div');
+    titleEl.className = 'agy-batch-confirm-title';
+    titleEl.textContent = `确认永久删除 ${ids.length} 个会话？`;
+    dlg.appendChild(titleEl);
+
+    const descEl = doc.createElement('div');
+    descEl.className = 'agy-batch-confirm-desc';
+    descEl.textContent = '将通过 Antigravity 原生接口永久删除所选会话，操作不可撤销，历史对话与上下文记录将无法恢复。';
+    dlg.appendChild(descEl);
+
+    const listEl = doc.createElement('ul');
+    listEl.className = 'agy-batch-confirm-list';
+    const byId = new Map(batchSessions.map((s) => [s.cascadeId, s]));
+    const previewIds = ids.slice(0, 10);
+    for (const id of previewIds) {
+      const li = doc.createElement('li');
+      const s = byId.get(id);
+      li.textContent = s?.title ? `${s.title} (${id.slice(0, 8)})` : id;
+      listEl.appendChild(li);
+    }
+    if (ids.length > previewIds.length) {
+      const moreLi = doc.createElement('li');
+      moreLi.textContent = `… 等共 ${ids.length} 个会话`;
+      listEl.appendChild(moreLi);
+    }
+    dlg.appendChild(listEl);
+
+    const actions = doc.createElement('div');
+    actions.className = 'agy-batch-confirm-actions';
+
+    const cancelBtn = doc.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.id = 'agy-batch-delete-cancel';
+    cancelBtn.textContent = '取消';
+    cancelBtn.addEventListener('click', () => {
+      closeDeleteConfirmDialog();
+    });
+
+    const confirmBtn = doc.createElement('button');
+    confirmBtn.type = 'button';
+    confirmBtn.id = 'agy-batch-delete-confirm';
+    confirmBtn.textContent = '确认永久删除';
+    confirmBtn.addEventListener('click', () => {
+      void performBatchDelete();
+    });
+
+    actions.appendChild(cancelBtn);
+    actions.appendChild(confirmBtn);
+    dlg.appendChild(actions);
+
+    const mountRoot = doc.body || doc.documentElement;
+    mountRoot?.appendChild?.(dlg);
+    deleteConfirmDialogEl = dlg;
+    syncDockDialogLayering();
+    return dlg;
+  }
+
+  async function refreshBatchSessions() {
+    if (typeof ctx.bridge?.post !== 'function') {
+      if (batchStatusEl) batchStatusEl.textContent = 'Bridge 不可用，无法读取会话列表';
+      return { ok: false, error: 'NO_BRIDGE', sessions: [] };
+    }
+    batchLoading = true;
+    if (batchStatusEl) batchStatusEl.textContent = '正在从 Antigravity 获取会话列表…';
+    renderBatchSessionRows();
+    try {
+      const res = await ctx.bridge.post('/sessions/list', { filter: 'all' });
+      if (!res?.ok) {
+        if (batchStatusEl) batchStatusEl.textContent = `获取会话列表失败：${res?.error || '未知错误'}`;
+        return res || { ok: false, sessions: [] };
+      }
+      batchSessions = Array.isArray(res.sessions) ? res.sessions : [];
+      const existingIds = new Set(batchSessions.map((s) => s.cascadeId));
+      for (const id of Array.from(batchSelectedIds)) {
+        if (!existingIds.has(id)) batchSelectedIds.delete(id);
+      }
+      if (batchStatusEl) {
+        batchStatusEl.textContent = `共 ${batchSessions.length} 个会话（数据源：${res.source || 'RPC'}）`;
+      }
+      return res;
+    } catch (err) {
+      if (batchStatusEl) batchStatusEl.textContent = `获取会话列表失败：${err?.message || '未知错误'}`;
+      return { ok: false, error: err?.message || 'LIST_FAILED', sessions: [] };
+    } finally {
+      batchLoading = false;
+      renderBatchSessionRows();
+    }
+  }
+
+  async function performBatchArchive(archived) {
+    const cascadeIds = Array.from(batchSelectedIds);
+    if (cascadeIds.length === 0 || typeof ctx.bridge?.post !== 'function') return { ok: false, error: 'EMPTY_SELECTION' };
+    batchLoading = true;
+    updateBatchToolbarState();
+    const actionLabel = archived ? '归档' : '取消归档';
+    if (batchStatusEl) batchStatusEl.textContent = `正在${actionLabel} ${cascadeIds.length} 个会话…`;
+    try {
+      const res = await ctx.bridge.post('/sessions/batch-archive', { cascadeIds, archived: Boolean(archived) });
+      const okCount = Array.isArray(res?.succeeded) ? res.succeeded.length : 0;
+      const failCount = Array.isArray(res?.failed) ? res.failed.length : 0;
+      if (res?.ok) {
+        const msg = failCount > 0
+          ? `已${actionLabel} ${okCount} 个会话，失败 ${failCount} 个`
+          : `已${actionLabel} ${okCount} 个会话`;
+        showDockToast(msg, { durationMs: 3000 });
+        batchSelectedIds.clear();
+        await refreshBatchSessions();
+        if (batchStatusEl) batchStatusEl.textContent = msg;
+      } else {
+        const errMsg = `批量${actionLabel}失败：${res?.error || 'RPC 调用失败'}`;
+        if (batchStatusEl) batchStatusEl.textContent = errMsg;
+        showDockToast(errMsg, { tone: 'error', durationMs: 3400 });
+      }
+      return res;
+    } finally {
+      batchLoading = false;
+      updateBatchToolbarState();
+    }
+  }
+
+  async function performBatchDelete() {
+    const cascadeIds = Array.from(batchSelectedIds);
+    closeDeleteConfirmDialog();
+    if (cascadeIds.length === 0 || typeof ctx.bridge?.post !== 'function') return { ok: false, error: 'EMPTY_SELECTION' };
+    batchLoading = true;
+    updateBatchToolbarState();
+    if (batchStatusEl) batchStatusEl.textContent = `正在永久删除 ${cascadeIds.length} 个会话…`;
+    const runningIds = batchSessions.filter((s) => s.isRunning && batchSelectedIds.has(s.cascadeId)).map((s) => s.cascadeId);
+    try {
+      const res = await ctx.bridge.post('/sessions/batch-delete', {
+        cascadeIds,
+        runningIds,
+        confirmed: true
+      });
+      const okCount = Array.isArray(res?.succeeded) ? res.succeeded.length : 0;
+      const failCount = Array.isArray(res?.failed) ? res.failed.length : 0;
+      if (res?.ok) {
+        const msg = failCount > 0
+          ? `已永久删除 ${okCount} 个会话，失败 ${failCount} 个`
+          : `已永久删除 ${okCount} 个会话`;
+        showDockToast(msg, { durationMs: 3200 });
+        batchSelectedIds.clear();
+        await refreshBatchSessions();
+        if (batchStatusEl) batchStatusEl.textContent = msg;
+      } else {
+        const errMsg = `批量删除失败：${res?.error || 'RPC 调用失败'}`;
+        if (batchStatusEl) batchStatusEl.textContent = errMsg;
+        showDockToast(errMsg, { tone: 'error', durationMs: 3400 });
+      }
+      return res;
+    } finally {
+      batchLoading = false;
+      updateBatchToolbarState();
+    }
+  }
+
+  function ensureBatchSessionsPanel() {
+    if (batchPanelEl || !doc?.createElement) return batchPanelEl;
+    const panel = doc.createElement('div');
+    panel.id = 'agy-batch-sessions-panel';
+    panel.setAttribute?.('role', 'dialog');
+    panel.setAttribute?.('aria-label', '批量管理会话');
+    panel.hidden = true;
+    panel.setAttribute?.('hidden', 'true');
+
+    const header = doc.createElement('div');
+    header.className = 'agy-batch-header';
+    const title = doc.createElement('div');
+    title.className = 'agy-batch-title';
+    title.textContent = '批量管理会话（归档 / 清理）';
+    const headerActions = doc.createElement('div');
+    headerActions.className = 'agy-batch-header-actions';
+    const refreshBtn = doc.createElement('button');
+    refreshBtn.type = 'button';
+    refreshBtn.id = 'agy-batch-refresh-btn';
+    refreshBtn.textContent = '刷新';
+    refreshBtn.addEventListener('click', () => { void refreshBatchSessions(); });
+    const closeBtn = doc.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.id = 'agy-batch-close-btn';
+    closeBtn.textContent = '关闭';
+    closeBtn.addEventListener('click', () => { setBatchPanelOpen(false); });
+    headerActions.appendChild(refreshBtn);
+    headerActions.appendChild(closeBtn);
+    header.appendChild(title);
+    header.appendChild(headerActions);
+    panel.appendChild(header);
+
+    const tabs = doc.createElement('div');
+    tabs.className = 'agy-batch-tabs';
+    batchTabButtons = {};
+    for (const [key, label] of [['active', '活跃'], ['archived', '已归档'], ['all', '全部']]) {
+      const tBtn = doc.createElement('button');
+      tBtn.type = 'button';
+      tBtn.id = `agy-batch-tab-${key}`;
+      tBtn.textContent = label;
+      tBtn.setAttribute?.('data-active', batchFilter === key ? 'true' : 'false');
+      tBtn.addEventListener('click', () => {
+        batchFilter = key;
+        batchLastClickedIdx = -1;
+        renderBatchSessionRows();
+      });
+      batchTabButtons[key] = tBtn;
+      tabs.appendChild(tBtn);
+    }
+    const searchInp = doc.createElement('input');
+    searchInp.id = 'agy-batch-search-input';
+    searchInp.type = 'text';
+    searchInp.placeholder = '筛选标题或 ID…';
+    searchInp.addEventListener('input', () => {
+      batchSearchQuery = searchInp.value || '';
+      renderBatchSessionRows();
+    });
+    batchSearchInputEl = searchInp;
+    tabs.appendChild(searchInp);
+    panel.appendChild(tabs);
+
+    const toolbar = doc.createElement('div');
+    toolbar.className = 'agy-batch-toolbar';
+    const selAllLbl = doc.createElement('label');
+    selAllLbl.className = 'agy-batch-select-all-label';
+    const selAllChk = doc.createElement('input');
+    selAllChk.type = 'checkbox';
+    selAllChk.id = 'agy-batch-select-all';
+    selAllChk.addEventListener('click', (e) => {
+      e?.stopPropagation?.();
+      const visible = getFilteredBatchSessions();
+      const allSelected = visible.length > 0 && visible.every((s) => batchSelectedIds.has(s.cascadeId));
+      if (allSelected) {
+        for (const s of visible) batchSelectedIds.delete(s.cascadeId);
+      } else {
+        for (const s of visible) batchSelectedIds.add(s.cascadeId);
+      }
+      renderBatchSessionRows();
+    });
+    const selAllTxt = doc.createElement('span');
+    selAllTxt.textContent = '全选当前';
+    selAllLbl.appendChild(selAllChk);
+    selAllLbl.appendChild(selAllTxt);
+    batchSelectAllEl = selAllChk;
+
+    const countSpan = doc.createElement('span');
+    countSpan.id = 'agy-batch-selected-count';
+    countSpan.textContent = '已选 0 项';
+    batchSelectedCountEl = countSpan;
+
+    const archBtn = doc.createElement('button');
+    archBtn.type = 'button';
+    archBtn.id = 'agy-batch-archive-btn';
+    archBtn.textContent = '批量归档';
+    archBtn.addEventListener('click', () => { void performBatchArchive(true); });
+    batchArchiveBtn = archBtn;
+
+    const unarchBtn = doc.createElement('button');
+    unarchBtn.type = 'button';
+    unarchBtn.id = 'agy-batch-unarchive-btn';
+    unarchBtn.textContent = '取消归档';
+    unarchBtn.addEventListener('click', () => { void performBatchArchive(false); });
+    batchUnarchiveBtn = unarchBtn;
+
+    const delBtn = doc.createElement('button');
+    delBtn.type = 'button';
+    delBtn.id = 'agy-batch-delete-btn';
+    delBtn.textContent = '批量删除';
+    delBtn.addEventListener('click', () => { openDeleteConfirmDialog(); });
+    batchDeleteBtn = delBtn;
+
+    toolbar.appendChild(selAllLbl);
+    toolbar.appendChild(countSpan);
+    toolbar.appendChild(archBtn);
+    toolbar.appendChild(unarchBtn);
+    toolbar.appendChild(delBtn);
+    panel.appendChild(toolbar);
+
+    const statusEl = doc.createElement('div');
+    statusEl.id = 'agy-batch-status-msg';
+    batchStatusEl = statusEl;
+    panel.appendChild(statusEl);
+
+    const listEl = doc.createElement('div');
+    listEl.id = 'agy-batch-session-list';
+    batchListEl = listEl;
+    panel.appendChild(listEl);
+
+    const mountRoot = doc.body || doc.documentElement;
+    mountRoot?.appendChild?.(panel);
+    batchPanelEl = panel;
+    return panel;
+  }
+
+  function setBatchPanelOpen(open) {
+    const nextOpen = Boolean(open);
+    if (nextOpen) {
+      ensureBatchSessionsPanel();
+      if (exportMenuOpen) setExportMenuOpen(false);
+      if (pngPopoverOpen) setExportPngPopoverOpen(false);
+    } else {
+      closeDeleteConfirmDialog();
+    }
+    batchPanelOpen = nextOpen;
+    if (batchPanelEl) {
+      batchPanelEl.hidden = !nextOpen;
+      if (nextOpen) batchPanelEl.removeAttribute?.('hidden');
+      else batchPanelEl.setAttribute?.('hidden', 'true');
+    }
+    if (batchManageBtn) {
+      batchManageBtn.setAttribute?.('aria-expanded', nextOpen ? 'true' : 'false');
+      batchManageBtn.setAttribute?.('data-active', nextOpen ? 'true' : 'false');
+    }
+    syncDockDialogLayering();
+    if (nextOpen) {
+      void refreshBatchSessions();
+    }
+    return batchPanelOpen;
+  }
+
+  function handleBatchManageButtonClick(e) {
+    e?.stopPropagation?.();
+    setBatchPanelOpen(!batchPanelOpen);
   }
 
   function getRect(el) {
@@ -1082,6 +1780,9 @@ async function mount(ctx, options = {}) {
     }
     if (searchBoxEl?.remove) searchBoxEl.remove();
     if (exportMenuEl?.remove) exportMenuEl.remove();
+    if (pngPopoverEl?.remove) pngPopoverEl.remove();
+    closeDeleteConfirmDialog();
+    if (batchPanelEl?.remove) batchPanelEl.remove();
     if (toastEl?.remove) toastEl.remove();
     if (dockEl?.remove) dockEl.remove();
     dockEl = null;
@@ -1098,6 +1799,27 @@ async function mount(ctx, options = {}) {
     exportBtnEl = null;
     exportMenuEl = null;
     exportMenuOpen = false;
+    exportPngBtn = null;
+    pngPopoverEl = null;
+    pngPopoverOpen = false;
+    pngRangeStartEl = null;
+    pngRangeEndEl = null;
+    pngExpandCodeEl = null;
+    pngExpandThinkingEl = null;
+    batchManageBtn = null;
+    batchPanelEl = null;
+    batchPanelOpen = false;
+    batchListEl = null;
+    batchStatusEl = null;
+    batchSelectedCountEl = null;
+    batchSelectAllEl = null;
+    batchArchiveBtn = null;
+    batchUnarchiveBtn = null;
+    batchDeleteBtn = null;
+    batchTabButtons = {};
+    batchSearchInputEl = null;
+    batchSelectedIds.clear();
+    batchSessions = [];
     toastEl = null;
     exportLoading = false;
     searchOpen = false;
@@ -1122,7 +1844,9 @@ async function mount(ctx, options = {}) {
       { id: 'bottom', icon: NAV_ICONS.bottom, title: '滚动到对话底部', fn: () => scrollBottom() },
       { id: 'think', icon: NAV_ICONS.think, title: '展开/收起思考过程', fn: () => toggleThinking() },
       { id: 'copy-id', icon: NAV_ICONS.copyId, title: '复制当前会话 ID', fn: () => { void copyConversationId(); } },
-      { id: 'export-md', icon: NAV_ICONS.exportMd, title: '导出对话', fn: handleExportButtonClick }
+      { id: 'export-md', icon: NAV_ICONS.exportMd, title: '导出对话', fn: handleExportButtonClick },
+      { id: 'export-png', icon: NAV_ICONS.exportPng, title: '导出长图 (PNG) / Markdown', fn: handleExportPngButtonClick },
+      { id: 'batch-manage', icon: NAV_ICONS.batchManage, title: '批量归档与清理会话', fn: handleBatchManageButtonClick }
     ];
     for (const act of actions) {
       const btn = doc.createElement('button');
@@ -1140,6 +1864,16 @@ async function mount(ctx, options = {}) {
       } else if (act.id === 'export-md') {
         exportBtnEl = btn;
         updateExportButtonMeta();
+      } else if (act.id === 'export-png') {
+        btn.setAttribute?.('aria-haspopup', 'dialog');
+        btn.setAttribute?.('aria-expanded', 'false');
+        btn.setAttribute?.('data-active', 'false');
+        exportPngBtn = btn;
+      } else if (act.id === 'batch-manage') {
+        btn.setAttribute?.('aria-haspopup', 'dialog');
+        btn.setAttribute?.('aria-expanded', 'false');
+        btn.setAttribute?.('data-active', 'false');
+        batchManageBtn = btn;
       }
       btn.addEventListener('click', act.fn);
       dockEl.appendChild(btn);
@@ -1196,6 +1930,14 @@ async function mount(ctx, options = {}) {
     exportMenuEl.setAttribute?.('hidden', 'true');
     renderExportFormatMenu();
     dockEl.appendChild(exportMenuEl);
+
+    pngPopoverEl = doc.createElement('div');
+    pngPopoverEl.id = 'agy-export-png-popover';
+    pngPopoverEl.setAttribute?.('role', 'dialog');
+    pngPopoverEl.setAttribute?.('aria-label', '导出长图 / Markdown');
+    pngPopoverEl.hidden = true;
+    pngPopoverEl.setAttribute?.('hidden', 'true');
+    dockEl.appendChild(pngPopoverEl);
 
     toastEl = doc.createElement('div');
     toastEl.id = 'agy-chat-nav-toast';
@@ -1796,6 +2538,8 @@ async function mount(ctx, options = {}) {
     else if (cmd === 'turn-next') stepTurn(1);
     else if (cmd === 'toggle-outline') outlineRail?.setPopoverOpen?.(!outlineRail.isPopoverOpen());
     else if (cmd === 'collapse-long-code') codeBlockEnhancer?.toggleAllLongBlocks?.();
+    else if (cmd === 'export-png') setExportPngPopoverOpen(true);
+    else if (cmd === 'batch-manage') setBatchPanelOpen(true);
   });
 
   const stopContextSub = ctx.state?.subscribe?.('state:context.snapshot@1', (snap) => {
@@ -1806,6 +2550,24 @@ async function mount(ctx, options = {}) {
 
   const onKeyDown = (e) => {
     if (!e) return;
+    if (e.key === 'Escape' && deleteConfirmDialogEl) {
+      closeDeleteConfirmDialog();
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      return;
+    }
+    if (e.key === 'Escape' && batchPanelOpen) {
+      setBatchPanelOpen(false);
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      return;
+    }
+    if (e.key === 'Escape' && pngPopoverOpen) {
+      setExportPngPopoverOpen(false);
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      return;
+    }
     if (e.key === 'Escape' && exportMenuOpen) {
       setExportMenuOpen(false);
       e.preventDefault?.();
@@ -1900,6 +2662,13 @@ async function mount(ctx, options = {}) {
         setExportMenuOpen(false);
       }
     }
+    if (pngPopoverOpen) {
+      const target = ev?.target;
+      const inPng = target && (target === pngPopoverEl || target === exportPngBtn || pngPopoverEl?.contains?.(target) || exportPngBtn?.contains?.(target));
+      if (!inPng) {
+        setExportPngPopoverOpen(false);
+      }
+    }
     if (!settings.enableCmdClickLinks) return;
     const isMod = Boolean(ev?.metaKey || ev?.ctrlKey);
     if (!isMod) return;
@@ -1970,7 +2739,11 @@ async function mount(ctx, options = {}) {
     copyConversationId,
     exportConversation,
     exportAllConversations,
+    exportLongImage: exportLongImageWithOptions,
     setExportMenuOpen,
+    setExportPngPopoverOpen,
+    setBatchPanelOpen,
+    refreshBatchSessions,
     getConfiguredExportFormats,
     refreshCodeBlocks: () => codeBlockEnhancer?.refresh?.() ?? 0,
     toggleAllLongCodeBlocks: (forceState) => codeBlockEnhancer?.toggleAllLongBlocks?.(forceState) ?? 0,

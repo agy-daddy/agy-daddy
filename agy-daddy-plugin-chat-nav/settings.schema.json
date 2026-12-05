@@ -113,11 +113,11 @@
     {
       "key": "exportFormats",
       "type": "list",
-      "maxItems": 3,
+      "maxItems": 4,
       "default": ["md"],
       "group": { "zh-CN": "对话导出", "en": "Conversation Export" },
       "label": { "zh-CN": "允许导出文件格式", "en": "Allowed export formats" },
-      "description": { "zh-CN": "支持 md、html、pdf；仅保留 1 项时点击导出直接保存，保留多项时先弹出格式选择", "en": "Supports md, html, pdf; single selection exports directly, multiple selection prompts format choice first" },
+      "description": { "zh-CN": "支持 md、png、html、pdf；仅保留 1 项时点击导出直接保存，保留多项时先弹出格式选择", "en": "Supports md, png, html, pdf; single selection exports directly, multiple selection prompts format choice first" },
       "itemEditor": {
         "kind": "ordered-preset-list",
         "allowCustom": false,
@@ -127,6 +127,12 @@
             "label": { "zh-CN": "Markdown (.md)", "en": "Markdown (.md)" },
             "tag": { "zh-CN": "纯文本", "en": "Plaintext" },
             "description": { "zh-CN": "导出为结构化 Markdown 文档并顺带复制到剪贴板", "en": "Export structured Markdown and copy to clipboard" }
+          },
+          {
+            "id": "png",
+            "label": { "zh-CN": "长图 (.png)", "en": "Long Image (.png)" },
+            "tag": { "zh-CN": "分享长图", "en": "Share Card" },
+            "description": { "zh-CN": "渲染当前会话或选定轮次区间为高清长图，超长自动分段", "en": "Render conversation or turn range as PNG share cards with auto slicing" }
           },
           {
             "id": "html",

@@ -1,11 +1,11 @@
 # @agy-daddy/plugin-chat-nav
 
-Agy-Daddy 官方 Layer 2 对话栏增强插件：右侧悬浮导航栏、思考块锁定、产物内联编辑、全文检索与多格式导出（MD/HTML/PDF）。
+Agy-Daddy 官方 Layer 2 对话栏增强插件：右侧悬浮导航栏、思考块锁定、产物内联编辑、全文检索、多格式导出（MD/长图PNG/HTML/PDF）及批量会话归档/清理。
 
 - **npm 包名**：`@agy-daddy/plugin-chat-nav`
 - **Layer 层级**：Layer 2（对话交互与导出层）
-- **信任等级**：官方 `T0`（声明 `dom:read`、`dom:write`、`rpc:read`、`bridge:route`、`process:spawn`、`fs:brain-read`、`fs:user-files` 权限）
-- **适用场景**：长会话快速顶底定位、思考块批量展开、代码产物内联直改、对话全文检索及归档导出。
+- **信任等级**：官方 `T0`（声明 `dom:read`、`dom:write`、`rpc:read`、`rpc:write`、`bridge:route`、`process:spawn`、`fs:brain-read`、`fs:user-files` 权限）
+- **适用场景**：长会话快速顶底定位、思考块批量展开、代码产物内联直改、对话全文检索、长图/Markdown 归档导出与多选批量会话清理。
 
 ---
 
@@ -17,7 +17,8 @@ Agy-Daddy 官方 Layer 2 对话栏增强插件：右侧悬浮导航栏、思考�
 - **Alt+↑/↓ 快捷轮次跳转**：在非编辑焦点下使用 `Alt+↑` / `Alt+↓` 快速定位上一轮或下一轮对话。
 - **产物文件头内联编辑**：在对话生成的代码块头部提供直接编辑并保存回工作区文件的能力。
 - **全文检索与高亮定位**：支持普通关键字与正则表达式模式，在多轮对话中精准跳转。
-- **多格式本地导出**：纯函数本地渲染 Markdown、HTML 与 PDF，零网络外传。
+- **多格式本地导出（含长图 PNG & Markdown）**：纯函数本地渲染 Markdown、PNG 长图、HTML 与 PDF，零网络外传。长图导出支持选定轮次区间、代码块展开/折叠预览、思考块展开/折叠状态，超长会话自动分段（单段上限 `8000px`，最多 12 段并提示区间分段），在 Node 侧通过无头浏览器实测布局高度并全页截图（渲染器不可用时返回明确错误，不静默输出空白图）；Markdown 导出自动闭合未闭合代码块围栏并连续编号有效轮次，在长图弹层内提供与长图并列的「导出 Markdown」快捷入口。
+- **批量会话归档与清理**：在浮栏中打开「批量管理会话」面板，支持按「活跃 / 已归档 / 全部」筛选、关键字过滤、Shift 连选、全选，调用 Antigravity 原生 RPC（`ConversationService/UpdateConversation`、`UpdateConversationAnnotations`、`ConversationService/DeleteConversation`、`DeleteCascadeTrajectory`）执行批量归档、取消归档与永久删除（不直接删除磁盘文件）；批量删除前强制弹出二次确认框并列出受影响会话与不可逆影响说明。
 - **安全默认值**：
   - `keepThinkingExpanded: false`：默认折叠思考块保持视窗清爽；
   - `exportSaveBehavior: "dialog"`：导出时默认弹窗确认保存路径，防止静默写入覆盖本地文件。
@@ -60,7 +61,7 @@ agy-daddy plugin install npm:@agy-daddy/plugin-chat-nav
 | `searchCaseSensitive` | `boolean` | `false` | 全文检索区分大小写：检索消息内容时是否严格匹配大小写 |
 | `exportSaveBehavior` | `enum` | `"dialog"` | 默认保存行为：`dialog`（每次弹出系统保存文件对话框）或 `auto`（静默自动保存至下方默认文件夹） |
 | `exportSaveDir` | `string` | `""` | 默认保存路径：自动保存时的目录路径；可手动输入或点击「选择」 |
-| `exportFormats` | `list` | `["md"]` | 允许导出文件格式：批量导出时支持的格式列表（可选 md, html, pdf） |
+| `exportFormats` | `list` | `["md"]` | 允许导出文件格式：批量导出时支持的格式列表（可选 md, png, html, pdf） |
 
 ---
 
@@ -68,7 +69,7 @@ agy-daddy plugin install npm:@agy-daddy/plugin-chat-nav
 
 严格依据 `agy-plugin.json` 声明：
 
-- **Permissions**：`dom:read`、`dom:write`、`rpc:read`、`bridge:route`、`process:spawn`、`fs:brain-read`、`fs:user-files`
+- **Permissions**：`dom:read`、`dom:write`、`rpc:read`、`rpc:write`、`bridge:route`、`process:spawn`、`fs:brain-read`、`fs:user-files`
 - **Requires Anchors**：
   - `chat.scrollViewport`：对话滚动视口锚点（用于精准顶底滚动与视口定位）
   - `chat.messageList`：消息列表容器锚点（用于检索高亮与消息遍历）
@@ -89,8 +90,13 @@ agy-daddy plugin install npm:@agy-daddy/plugin-chat-nav
   - `chat-nav.search`：执行对话全文检索
   - `chat-nav.copy-id`：复制当前会话 ID
   - `chat-nav.export-md`：导出当前对话为 Markdown
-  - `chat-nav.export`：导出当前对话 (MD/HTML/PDF)
+  - `chat-nav.export`：导出当前对话 (MD/PNG/HTML/PDF)
+  - `chat-nav.export-png`：导出当前对话为长图 (PNG)
   - `chat-nav.export-all`：批量导出当前对话为全部所选格式
+  - `chat-nav.batch-manage`：打开批量会话归档与清理面板
+  - `chat-nav.batch-archive`：批量归档指定会话
+  - `chat-nav.batch-unarchive`：批量取消归档指定会话
+  - `chat-nav.batch-delete`：批量删除指定会话（需二次确认）
   - `chat-nav.browseExportDir`：选择默认导出保存文件夹
   - `chat-nav.toggle-outline`：切换会话快速大纲
   - `chat-nav.collapse-long-code`：折叠或展开长代码块

@@ -4,11 +4,17 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const { execFile } = require('child_process');
 const { pathToFileURL } = require('url');
 const { expandHomePath } = require('./file-service');
 
-const EXPORT_FORMATS = Object.freeze(['md', 'html', 'pdf']);
+const EXPORT_FORMATS = Object.freeze(['md', 'png', 'html', 'pdf']);
+const LONG_IMAGE_WIDTH = 900;
+const MAX_SLICE_HEIGHT_PX = 8000;
+const MAX_SLICES = 12;
+const FOLDED_CODE_PREVIEW_LINES = 8;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 function isTestEnv() {
   return process.env.AGY_DADDY_TEST_MODE === '1' || process.env.NODE_ENV === 'test';
@@ -17,6 +23,7 @@ function isTestEnv() {
 function normalizeExportFormat(raw) {
   const s = String(raw || '').trim().toLowerCase();
   if (s === 'markdown') return 'md';
+  if (s === 'image' || s === 'long-image' || s === 'longimage') return 'png';
   if (EXPORT_FORMATS.includes(s)) return s;
   return 'md';
 }
@@ -29,7 +36,10 @@ function normalizeExportFormats(raw) {
     let val = '';
     if (typeof item === 'string') val = item.trim();
     else if (item && typeof item === 'object') val = String(item.id || item.value || '').trim();
-    const norm = val.toLowerCase() === 'markdown' ? 'md' : val.toLowerCase();
+    const low = val.toLowerCase();
+    const norm = low === 'markdown'
+      ? 'md'
+      : ((low === 'image' || low === 'long-image' || low === 'longimage') ? 'png' : low);
     if (!EXPORT_FORMATS.includes(norm) || seen.has(norm)) continue;
     seen.add(norm);
     out.push(norm);
@@ -106,7 +116,7 @@ function normalizeDomMessagesToSteps(domMessages = []) {
   const steps = [];
   for (const msg of domMessages) {
     if (!msg || typeof msg !== 'object') continue;
-    const text = String(msg.text || '').trim();
+    const text = String(msg.text ?? msg.content ?? '').trim();
     if (!text) continue;
     if (msg.role === 'user') {
       steps.push({ userInput: { userResponse: text } });
@@ -117,26 +127,84 @@ function normalizeDomMessagesToSteps(domMessages = []) {
   return steps;
 }
 
-function exportConversationMarkdown(steps = [], meta = {}) {
-  const title = String(meta.title || meta.cascadeId || 'Antigravity Conversation').trim();
-  const lines = [`# ${title}`, ''];
-  if (meta.cascadeId) lines.push(`- Session ID: \`${meta.cascadeId}\``);
-  if (meta.model) lines.push(`- Model: \`${meta.model}\``);
-  lines.push('');
+function closeUnclosedCodeFences(rawText) {
+  const src = String(rawText ?? '').replace(/\r\n/g, '\n');
+  if (!src) return '';
+  let inFence = false;
+  for (const line of src.split('\n')) {
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+    }
+  }
+  return inFence ? `${src}\n\`\`\`` : src;
+}
 
-  for (let i = 0; i < (Array.isArray(steps) ? steps.length : 0); i++) {
-    const s = steps[i] || {};
+function extractConversationTurns(steps = [], opts = {}) {
+  const allTurns = [];
+  for (const s of (Array.isArray(steps) ? steps : [])) {
+    if (!s || typeof s !== 'object') continue;
     if (s.userInput) {
       const text = s.userInput.userResponse || (s.userInput.items || []).map((it) => it.text || '').join('\n');
-      lines.push(`## Turn ${i + 1} · User`, '', String(text || '').trim(), '');
+      allTurns.push({
+        turnNumber: allTurns.length + 1,
+        role: 'user',
+        text: String(text || '').trim(),
+        thinking: '',
+        step: s
+      });
     } else if (s.plannerResponse) {
       const thinking = String(s.plannerResponse.thinking || '').trim();
       const resp = String(s.plannerResponse.modifiedResponse || s.plannerResponse.response || '').trim();
-      lines.push(`## Turn ${i + 1} · Assistant`, '');
-      if (thinking) {
-        lines.push('<details><summary>Thinking</summary>', '', thinking, '', '</details>', '');
+      allTurns.push({
+        turnNumber: allTurns.length + 1,
+        role: 'assistant',
+        text: resp,
+        thinking,
+        step: s
+      });
+    }
+  }
+  const totalTurns = allTurns.length;
+  if (totalTurns === 0) return { turns: [], totalTurns: 0, selectedRange: { start: 0, end: 0 } };
+  const rawStart = Number(opts.startTurn);
+  const rawEnd = Number(opts.endTurn);
+  let start = Number.isFinite(rawStart) && rawStart >= 1 ? Math.min(totalTurns, Math.floor(rawStart)) : 1;
+  let end = Number.isFinite(rawEnd) && rawEnd >= 1 ? Math.min(totalTurns, Math.floor(rawEnd)) : totalTurns;
+  if (start > end) {
+    const tmp = start;
+    start = end;
+    end = tmp;
+  }
+  return {
+    turns: allTurns.slice(start - 1, end),
+    totalTurns,
+    selectedRange: { start, end }
+  };
+}
+
+function exportConversationMarkdown(steps = [], meta = {}) {
+  const title = String(meta.title || meta.cascadeId || 'Antigravity Conversation').trim();
+  const { turns, totalTurns, selectedRange } = extractConversationTurns(steps, meta);
+  const includeThinking = meta.includeThinking !== false;
+  const expandThinking = Boolean(meta.expandThinking);
+  const lines = [`# ${title}`, ''];
+  if (meta.cascadeId) lines.push(`- Session ID: \`${meta.cascadeId}\``);
+  if (meta.model) lines.push(`- Model: \`${meta.model}\``);
+  if (totalTurns > 0 && (selectedRange.start > 1 || selectedRange.end < totalTurns)) {
+    lines.push(`- Turn Range: \`${selectedRange.start}-${selectedRange.end} / ${totalTurns}\``);
+  }
+  lines.push('');
+
+  for (const turn of turns) {
+    if (turn.role === 'user') {
+      lines.push(`## Turn ${turn.turnNumber} · User`, '', closeUnclosedCodeFences(turn.text), '');
+    } else if (turn.role === 'assistant') {
+      lines.push(`## Turn ${turn.turnNumber} · Assistant`, '');
+      if (includeThinking && turn.thinking) {
+        const detailsTag = expandThinking ? '<details open>' : '<details>';
+        lines.push(`${detailsTag}<summary>Thinking</summary>`, '', closeUnclosedCodeFences(turn.thinking), '', '</details>', '');
       }
-      if (resp) lines.push(resp, '');
+      if (turn.text) lines.push(closeUnclosedCodeFences(turn.text), '');
     }
   }
   return lines.join('\n').trim() + '\n';
@@ -175,9 +243,13 @@ function renderInlineMarkdownToHtml(rawLine) {
   return escaped;
 }
 
-function renderMarkdownBlockToHtml(markdownText) {
+function renderMarkdownBlockToHtml(markdownText, opts = {}) {
   const src = String(markdownText ?? '').replace(/\r\n/g, '\n');
   if (!src.trim()) return '';
+  const foldCode = opts.expandCodeBlocks === false;
+  const previewLimit = Number.isFinite(Number(opts.foldedCodePreviewLines))
+    ? Math.max(1, Math.floor(Number(opts.foldedCodePreviewLines)))
+    : FOLDED_CODE_PREVIEW_LINES;
   const lines = src.split('\n');
   const chunks = [];
   let inCodeFence = false;
@@ -194,6 +266,19 @@ function renderMarkdownBlockToHtml(markdownText) {
     listType = '';
   };
 
+  const pushCodeBlock = () => {
+    const langAttr = codeLang ? ` data-lang="${escapeHtml(codeLang)}"` : '';
+    if (foldCode && codeLines.length > previewLimit) {
+      const foldedCount = codeLines.length - previewLimit;
+      const preview = codeLines.slice(0, previewLimit).join('\n');
+      chunks.push(
+        `<pre class="code-folded"><code${langAttr}>${escapeHtml(preview)}\n… 已折叠 ${foldedCount} 行（共 ${codeLines.length} 行）</code></pre>`
+      );
+      return;
+    }
+    chunks.push(`<pre><code${langAttr}>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
+  };
+
   for (const line of lines) {
     const fenceMatch = line.match(/^```([a-zA-Z0-9_-]*)\s*$/);
     if (fenceMatch) {
@@ -203,8 +288,7 @@ function renderMarkdownBlockToHtml(markdownText) {
         codeLang = fenceMatch[1] || '';
         codeLines = [];
       } else {
-        const langAttr = codeLang ? ` data-lang="${escapeHtml(codeLang)}"` : '';
-        chunks.push(`<pre><code${langAttr}>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
+        pushCodeBlock();
         inCodeFence = false;
         codeLang = '';
         codeLines = [];
@@ -249,11 +333,552 @@ function renderMarkdownBlockToHtml(markdownText) {
   }
 
   if (inCodeFence) {
-    const langAttr = codeLang ? ` data-lang="${escapeHtml(codeLang)}"` : '';
-    chunks.push(`<pre><code${langAttr}>${escapeHtml(codeLines.join('\n'))}</code></pre>`);
+    pushCodeBlock();
   }
   flushList();
   return chunks.join('\n');
+}
+
+function estimateTurnHeightPx(turn, opts = {}) {
+  const expandThinking = Boolean(opts.expandThinking);
+  const expandCodeBlocks = opts.expandCodeBlocks !== false;
+  let height = 96;
+  const countTextHeight = (txt) => {
+    const str = String(txt || '').replace(/\r\n/g, '\n');
+    if (!str) return 0;
+    const lines = str.split('\n');
+    let total = 0;
+    let inFence = false;
+    let fenceLines = 0;
+    for (const line of lines) {
+      if (/^\s*```/.test(line)) {
+        if (!inFence) {
+          inFence = true;
+          fenceLines = 0;
+        } else {
+          const shownLines = expandCodeBlocks ? fenceLines : Math.min(fenceLines, FOLDED_CODE_PREVIEW_LINES + 1);
+          total += 28 + shownLines * 20;
+          inFence = false;
+        }
+        continue;
+      }
+      if (inFence) {
+        fenceLines += Math.max(1, Math.ceil(line.length / 78));
+      } else {
+        total += Math.max(1, Math.ceil(Math.max(1, line.length) / 56)) * 23;
+      }
+    }
+    if (inFence) {
+      const shownLines = expandCodeBlocks ? fenceLines : Math.min(fenceLines, FOLDED_CODE_PREVIEW_LINES + 1);
+      total += 28 + shownLines * 20;
+    }
+    return total;
+  };
+  height += countTextHeight(turn?.text || '');
+  if (turn?.thinking) {
+    height += expandThinking ? (48 + countTextHeight(turn.thinking)) : 42;
+  }
+  return height;
+}
+
+function sliceStepsForLongImage(steps = [], opts = {}) {
+  const maxSliceHeightPx = Number.isFinite(Number(opts.maxSliceHeightPx)) && Number(opts.maxSliceHeightPx) >= 400
+    ? Math.floor(Number(opts.maxSliceHeightPx))
+    : MAX_SLICE_HEIGHT_PX;
+  const maxSlices = Number.isFinite(Number(opts.maxSlices)) && Number(opts.maxSlices) >= 1
+    ? Math.floor(Number(opts.maxSlices))
+    : MAX_SLICES;
+  const { turns, totalTurns, selectedRange } = extractConversationTurns(steps, opts);
+  if (turns.length === 0) {
+    return {
+      slices: [{ sliceIndex: 0, turns: [], estimatedHeightPx: 320 }],
+      totalTurns,
+      selectedRange,
+      truncated: false,
+      warning: ''
+    };
+  }
+
+  const baseOverheadPx = 220;
+  const allSlices = [];
+  let currentTurns = [];
+  let currentHeight = baseOverheadPx;
+
+  for (const turn of turns) {
+    const turnHeight = estimateTurnHeightPx(turn, opts);
+    if (currentTurns.length > 0 && currentHeight + turnHeight > maxSliceHeightPx) {
+      allSlices.push({
+        sliceIndex: allSlices.length,
+        turns: currentTurns,
+        estimatedHeightPx: currentHeight
+      });
+      currentTurns = [];
+      currentHeight = baseOverheadPx;
+    }
+    currentTurns.push(turn);
+    currentHeight += turnHeight;
+  }
+  if (currentTurns.length > 0) {
+    allSlices.push({
+      sliceIndex: allSlices.length,
+      turns: currentTurns,
+      estimatedHeightPx: currentHeight
+    });
+  }
+
+  const truncated = allSlices.length > maxSlices;
+  const slices = truncated ? allSlices.slice(0, maxSlices) : allSlices;
+  const warning = truncated
+    ? `对话较长（共 ${allSlices.length} 段），已按上限截取前 ${maxSlices} 张长图，可通过轮次范围分段导出其余部分。`
+    : '';
+  return { slices, totalTurns, selectedRange, truncated, warning };
+}
+
+function exportConversationLongImageHtml(turns = [], meta = {}) {
+  const title = String(meta.title || meta.cascadeId || 'Antigravity Conversation').trim();
+  const expandThinking = Boolean(meta.expandThinking);
+  const expandCodeBlocks = meta.expandCodeBlocks !== false;
+  const sliceIndex = Number.isFinite(Number(meta.sliceIndex)) ? Math.max(0, Math.floor(Number(meta.sliceIndex))) : 0;
+  const totalSlices = Number.isFinite(Number(meta.totalSlices)) ? Math.max(1, Math.floor(Number(meta.totalSlices))) : 1;
+  const widthPx = Number.isFinite(Number(meta.width)) ? Math.max(480, Math.floor(Number(meta.width))) : LONG_IMAGE_WIDTH;
+  const exportedAt = (meta.date instanceof Date ? meta.date : new Date()).toISOString().slice(0, 19).replace('T', ' ');
+
+  const metaPills = [];
+  if (meta.cascadeId) {
+    const shortId = String(meta.cascadeId).length > 16 ? `${String(meta.cascadeId).slice(0, 12)}…` : String(meta.cascadeId);
+    metaPills.push(`<span class="meta-pill">Session <code>${escapeHtml(shortId)}</code></span>`);
+  }
+  if (turns.length > 0) {
+    const firstTurn = turns[0].turnNumber;
+    const lastTurn = turns[turns.length - 1].turnNumber;
+    const totalTurns = Number(meta.totalTurns) || lastTurn;
+    metaPills.push(`<span class="meta-pill">Turns ${firstTurn}-${lastTurn} / ${totalTurns}</span>`);
+  }
+  if (totalSlices > 1) {
+    metaPills.push(`<span class="meta-pill meta-pill-accent">Part ${sliceIndex + 1}/${totalSlices}</span>`);
+  }
+  metaPills.push(`<span class="meta-pill">${escapeHtml(exportedAt)}</span>`);
+
+  const turnHtml = [];
+  for (const turn of (Array.isArray(turns) ? turns : [])) {
+    if (!turn) continue;
+    if (turn.role === 'user') {
+      turnHtml.push(
+        `<section class="turn turn-user">` +
+        `<header class="turn-head"><span class="role-badge role-user">Turn ${turn.turnNumber} · User</span></header>` +
+        `<div class="turn-body">${renderMarkdownBlockToHtml(turn.text, { expandCodeBlocks })}</div>` +
+        `</section>`
+      );
+    } else if (turn.role === 'assistant') {
+      let thinkingBlock = '';
+      if (turn.thinking) {
+        if (expandThinking) {
+          thinkingBlock = `<div class="thinking-box thinking-expanded"><div class="thinking-label">Thinking · 已展开</div><div class="thinking-body">${renderMarkdownBlockToHtml(turn.thinking, { expandCodeBlocks })}</div></div>`;
+        } else {
+          thinkingBlock = `<div class="thinking-box thinking-collapsed"><span class="thinking-label">Thinking · 已折叠 (${turn.thinking.length} 字)</span></div>`;
+        }
+      }
+      turnHtml.push(
+        `<section class="turn turn-assistant">` +
+        `<header class="turn-head"><span class="role-badge role-assistant">Turn ${turn.turnNumber} · Assistant</span></header>` +
+        `${thinkingBlock}` +
+        `<div class="turn-body">${renderMarkdownBlockToHtml(turn.text, { expandCodeBlocks })}</div>` +
+        `</section>`
+      );
+    }
+  }
+
+  return `<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(title)}</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; width: ${widthPx}px; background: #f4f4f6; color: #18181b; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 14px; line-height: 1.65; }
+    .card-shell { width: ${widthPx}px; padding: 28px; background: linear-gradient(180deg, #faf9ff 0%, #f4f4f6 100%); }
+    .card { background: #ffffff; border: 1px solid #e4e4e7; border-radius: 16px; padding: 26px 28px; box-shadow: 0 10px 30px rgba(24, 24, 27, 0.08); }
+    .doc-header { padding-bottom: 16px; margin-bottom: 20px; border-bottom: 1px solid #e4e4e7; }
+    .doc-brand { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #7c3aed; margin-bottom: 6px; }
+    .doc-title { margin: 0 0 10px 0; font-size: 21px; font-weight: 700; color: #18181b; }
+    .doc-meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: 11.5px; color: #52525b; }
+    .meta-pill { padding: 3px 10px; border-radius: 999px; background: #f4f4f5; border: 1px solid #e4e4e7; }
+    .meta-pill-accent { background: rgba(167, 139, 250, 0.16); color: #6d28d9; border-color: rgba(167, 139, 250, 0.45); font-weight: 600; }
+    .turn { margin-bottom: 16px; padding: 15px 18px; border-radius: 12px; border: 1px solid #e4e4e7; background: #ffffff; }
+    .turn-user { background: #fafafa; border-left: 3px solid #a78bfa; }
+    .turn-head { margin-bottom: 8px; }
+    .role-badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #f4f4f5; color: #3f3f46; border: 1px solid #e4e4e7; }
+    .role-user { background: #7c3aed; color: #ffffff; border-color: #7c3aed; }
+    .turn-body p { margin: 0 0 9px 0; }
+    .turn-body p:last-child { margin-bottom: 0; }
+    .turn-body h1, .turn-body h2, .turn-body h3, .turn-body h4 { margin: 12px 0 6px 0; line-height: 1.35; }
+    .turn-body ul, .turn-body ol { margin: 6px 0 10px 0; padding-left: 22px; }
+    .turn-body blockquote { margin: 8px 0; padding: 6px 12px; border-left: 3px solid #a78bfa; color: #52525b; background: #faf9ff; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12.5px; padding: 1px 5px; border-radius: 5px; background: #f4f4f5; }
+    pre { margin: 10px 0; padding: 12px 14px; border-radius: 8px; background: #f4f4f5; border: 1px solid #e4e4e7; white-space: pre-wrap; word-break: break-word; }
+    pre.code-folded { border-style: dashed; border-color: #a78bfa; }
+    pre code { padding: 0; background: transparent; }
+    .thinking-box { margin: 8px 0 10px 0; padding: 8px 12px; border-radius: 8px; border: 1px dashed #d4d4d8; background: #fafafa; }
+    .thinking-label { font-size: 11.5px; font-weight: 600; color: #71717a; }
+    .thinking-body { margin-top: 6px; font-size: 13px; color: #52525b; }
+    .card-footer { margin-top: 18px; padding-top: 12px; border-top: 1px solid #e4e4e7; display: flex; justify-content: space-between; font-size: 11px; color: #71717a; }
+  </style>
+</head>
+<body>
+  <div class="card-shell">
+    <main class="card">
+      <header class="doc-header">
+        <div class="doc-brand">Antigravity · Conversation Snapshot</div>
+        <h1 class="doc-title">${escapeHtml(title)}</h1>
+        <div class="doc-meta">${metaPills.join('')}</div>
+      </header>
+      ${turnHtml.join('\n      ') || '<p style="color:#71717a;">(Empty conversation)</p>'}
+      <footer class="card-footer">
+        <span>Generated by @agy-daddy/plugin-chat-nav</span>
+        <span>${expandCodeBlocks ? '代码块已展开' : '长代码块已折叠'} · ${expandThinking ? '思考块已展开' : '思考块已折叠'}</span>
+      </footer>
+    </main>
+  </div>
+</body>
+</html>
+`;
+}
+
+function buildSliceFilePath(basePath, sliceIndex = 0, totalSlices = 1) {
+  const clean = ensureFileExtension(basePath, 'png');
+  if (!clean || totalSlices <= 1) return clean;
+  const parsed = path.parse(clean);
+  return path.join(parsed.dir, `${parsed.name}-part-${sliceIndex + 1}${parsed.ext || '.png'}`);
+}
+
+function isValidPngBuffer(buf) {
+  return Buffer.isBuffer(buf) && buf.length >= 24 && Buffer.compare(buf.subarray(0, 8), PNG_SIGNATURE) === 0;
+}
+
+function decodePreRenderedPng(raw) {
+  if (!raw) return null;
+  if (Buffer.isBuffer(raw)) return isValidPngBuffer(raw) ? raw : null;
+  if (typeof raw === 'string') {
+    const cleaned = raw.replace(/^data:image\/png;base64,/i, '').trim();
+    if (!cleaned) return null;
+    try {
+      const buf = Buffer.from(cleaned, 'base64');
+      return isValidPngBuffer(buf) ? buf : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+let crcTable = null;
+function crc32(buf) {
+  if (!crcTable) {
+    crcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) {
+        c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      }
+      crcTable[n] = c >>> 0;
+    }
+  }
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function makePngChunk(type, data) {
+  const typeBuf = Buffer.from(type, 'ascii');
+  const payload = Buffer.isBuffer(data) ? data : Buffer.alloc(0);
+  const lenBuf = Buffer.allocUnsafe(4);
+  lenBuf.writeUInt32BE(payload.length, 0);
+  const crcBuf = Buffer.allocUnsafe(4);
+  crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, payload])), 0);
+  return Buffer.concat([lenBuf, typeBuf, payload, crcBuf]);
+}
+
+function buildMinimalPngBuffer(width = LONG_IMAGE_WIDTH, height = 320) {
+  const w = Math.max(16, Math.min(2400, Math.floor(Number(width) || LONG_IMAGE_WIDTH)));
+  const h = Math.max(16, Math.min(MAX_SLICE_HEIGHT_PX, Math.floor(Number(height) || 320)));
+  const ihdr = Buffer.allocUnsafe(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  const stride = 1 + w * 3;
+  const raw = Buffer.allocUnsafe(stride * h);
+  for (let y = 0; y < h; y++) {
+    const rowStart = y * stride;
+    raw[rowStart] = 0;
+    const isHeaderBand = y < 56;
+    const isBorder = y === 0 || y === h - 1;
+    for (let x = 0; x < w; x++) {
+      const px = rowStart + 1 + x * 3;
+      if (isBorder || x === 0 || x === w - 1) {
+        raw[px] = 228;
+        raw[px + 1] = 228;
+        raw[px + 2] = 231;
+      } else if (isHeaderBand) {
+        raw[px] = 167;
+        raw[px + 1] = 139;
+        raw[px + 2] = 250;
+      } else {
+        raw[px] = 250;
+        raw[px + 1] = 250;
+        raw[px + 2] = 252;
+      }
+    }
+  }
+  const compressed = zlib.deflateSync(raw, { level: 6 });
+  return Buffer.concat([
+    PNG_SIGNATURE,
+    makePngChunk('IHDR', ihdr),
+    makePngChunk('IDAT', compressed),
+    makePngChunk('IEND', Buffer.alloc(0))
+  ]);
+}
+
+function paethPredictor(a, b, c) {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  if (pb <= pc) return b;
+  return c;
+}
+
+function inspectPngNonBackgroundRatio(pngBuf, opts = {}) {
+  if (!isValidPngBuffer(pngBuf)) {
+    return { valid: false, reason: 'INVALID_PNG_SIGNATURE', width: 0, height: 0, sampledPixels: 0, nonBgPixels: 0, ratio: 0 };
+  }
+  let offset = 8;
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = 0;
+  const idatChunks = [];
+  while (offset + 8 <= pngBuf.length) {
+    const len = pngBuf.readUInt32BE(offset);
+    const type = pngBuf.subarray(offset + 4, offset + 8).toString('ascii');
+    const dataStart = offset + 8;
+    const dataEnd = dataStart + len;
+    if (dataEnd + 4 > pngBuf.length) break;
+    const data = pngBuf.subarray(dataStart, dataEnd);
+    if (type === 'IHDR' && data.length >= 13) {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      bitDepth = data[8];
+      colorType = data[9];
+    } else if (type === 'IDAT') {
+      idatChunks.push(data);
+    } else if (type === 'IEND') {
+      break;
+    }
+    offset = dataEnd + 4;
+  }
+  if (!width || !height || bitDepth !== 8 || (colorType !== 2 && colorType !== 6) || idatChunks.length === 0) {
+    return { valid: false, reason: 'UNSUPPORTED_PNG_FORMAT', width, height, sampledPixels: 0, nonBgPixels: 0, ratio: 0 };
+  }
+
+  const bpp = colorType === 6 ? 4 : 3;
+  const stride = width * bpp;
+  let raw;
+  try {
+    raw = zlib.inflateSync(Buffer.concat(idatChunks));
+  } catch {
+    return { valid: false, reason: 'INFLATE_FAILED', width, height, sampledPixels: 0, nonBgPixels: 0, ratio: 0 };
+  }
+  if (raw.length < (stride + 1) * height) {
+    return { valid: false, reason: 'TRUNCATED_IMAGE_DATA', width, height, sampledPixels: 0, nonBgPixels: 0, ratio: 0 };
+  }
+
+  const headerRows = Number.isFinite(Number(opts.skipTopRows)) ? Math.max(0, Math.floor(Number(opts.skipTopRows))) : 60;
+  const startY = height <= headerRows ? 0 : Math.min(height, headerRows);
+  const stepX = Math.max(1, Math.floor(Number(opts.stepX) || 2));
+  const stepY = Math.max(1, Math.floor(Number(opts.stepY) || 2));
+  const bgColors = Array.isArray(opts.bgColors) ? opts.bgColors : [
+    [255, 255, 255],
+    [250, 250, 252],
+    [244, 244, 246],
+    [250, 249, 255],
+    [228, 228, 231]
+  ];
+  const tolerance = Number.isFinite(Number(opts.tolerance)) ? Number(opts.tolerance) : 14;
+
+  let prevRow = Buffer.alloc(stride);
+  let curRow = Buffer.alloc(stride);
+  let sampledPixels = 0;
+  let nonBgPixels = 0;
+
+  for (let y = 0; y < height; y++) {
+    const rowOffset = y * (stride + 1);
+    const filterType = raw[rowOffset];
+    for (let i = 0; i < stride; i++) {
+      const x = raw[rowOffset + 1 + i];
+      const a = i >= bpp ? curRow[i - bpp] : 0;
+      const b = prevRow[i];
+      const c = i >= bpp ? prevRow[i - bpp] : 0;
+      let val = x;
+      if (filterType === 1) val = (x + a) & 0xff;
+      else if (filterType === 2) val = (x + b) & 0xff;
+      else if (filterType === 3) val = (x + ((a + b) >> 1)) & 0xff;
+      else if (filterType === 4) val = (x + paethPredictor(a, b, c)) & 0xff;
+      curRow[i] = val;
+    }
+
+    if (y >= startY && (y - startY) % stepY === 0) {
+      for (let x = 0; x < width; x += stepX) {
+        const px = x * bpp;
+        const r = curRow[px];
+        const g = curRow[px + 1];
+        const b = curRow[px + 2];
+        sampledPixels++;
+        const isBg = bgColors.some(([br, bg, bb]) =>
+          Math.abs(r - br) <= tolerance && Math.abs(g - bg) <= tolerance && Math.abs(b - bb) <= tolerance
+        );
+        if (!isBg) nonBgPixels++;
+      }
+    }
+    const swap = prevRow;
+    prevRow = curRow;
+    curRow = swap;
+  }
+
+  return {
+    valid: true,
+    width,
+    height,
+    sampledPixels,
+    nonBgPixels,
+    ratio: sampledPixels > 0 ? nonBgPixels / sampledPixels : 0
+  };
+}
+
+function assertValidNonBlankPngBuffer(buf, opts = {}) {
+  if (!isValidPngBuffer(buf)) {
+    throw new Error('PNG_RENDER_FAILED: 无效 PNG 数据');
+  }
+  const inspected = inspectPngNonBackgroundRatio(buf, opts);
+  if (!inspected.valid) {
+    throw new Error(`PNG_RENDER_FAILED: PNG 像素校验未通过（${inspected.reason || '不支持的 PNG 格式或数据损坏'}）`);
+  }
+  if (inspected.nonBgPixels <= 0) {
+    throw new Error('PNG_RENDER_FAILED: PNG 渲染结果为空白图像');
+  }
+  return inspected;
+}
+
+async function renderHtmlToPngBuffer(html, opts = {}) {
+  const width = Number.isFinite(Number(opts.width)) ? Math.max(480, Math.floor(Number(opts.width))) : LONG_IMAGE_WIDTH;
+  const fallbackHeight = Number.isFinite(Number(opts.height))
+    ? Math.max(320, Math.min(16000, Math.floor(Number(opts.height))))
+    : 1200;
+
+  const customRenderer = typeof opts.pngRenderer === 'function'
+    ? opts.pngRenderer
+    : (isTestEnv() && typeof globalThis.__AGY_TEST_PNG_RENDERER__ === 'function' ? globalThis.__AGY_TEST_PNG_RENDERER__ : null);
+
+  if (customRenderer) {
+    const customBuf = await customRenderer(html, { ...opts, width, height: fallbackHeight });
+    const outBuf = Buffer.isBuffer(customBuf) ? customBuf : Buffer.from(customBuf || '');
+    assertValidNonBlankPngBuffer(outBuf, opts);
+    return outBuf;
+  }
+
+  const preRendered = decodePreRenderedPng(opts.preRenderedPng);
+  if (preRendered) {
+    assertValidNonBlankPngBuffer(preRendered, opts);
+    return preRendered;
+  }
+
+  const execFn = typeof opts.execFileFn === 'function' ? opts.execFileFn : runExecFile;
+  const useSystemBrowser = (!isTestEnv() || typeof opts.execFileFn === 'function') && opts.allowSystemPng !== false;
+
+  if (useSystemBrowser) {
+    const chromeBin = findHeadlessChromeBinary(opts.chromeBin);
+    if (!chromeBin) {
+      throw new Error('PNG_RENDERER_UNAVAILABLE: 未找到可用的 Chrome/Edge/Chromium 无头浏览器，无法导出 PNG 长图（可安装 Chrome 或设置 AGY_DADDY_PDF_CHROME）');
+    }
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cnav-png-'));
+    const tmpHtml = path.join(tmpDir, 'export.html');
+    const measureHtmlPath = path.join(tmpDir, 'measure.html');
+    const tmpPng = path.join(tmpDir, 'export.png');
+    try {
+      const htmlStr = String(html || '');
+      fs.writeFileSync(tmpHtml, htmlStr, 'utf8');
+
+      const measureScript = '<script>document.documentElement.setAttribute("data-card-height", String(Math.ceil((document.querySelector(".card-shell")||document.body).getBoundingClientRect().height)));</script></body>';
+      const measureHtml = htmlStr.includes('</body>') ? htmlStr.replace('</body>', measureScript) : `${htmlStr}${measureScript}`;
+      fs.writeFileSync(measureHtmlPath, measureHtml, 'utf8');
+
+      const measureMaxBuffer = Number.isFinite(Number(opts.measureMaxBuffer)) && Number(opts.measureMaxBuffer) > 0
+        ? Math.floor(Number(opts.measureMaxBuffer))
+        : 32 * 1024 * 1024;
+      let targetHeight = 0;
+      let measureDetail = '';
+      for (const headlessFlag of ['--headless=new', '--headless']) {
+        const domRes = await execFn(chromeBin, [
+          headlessFlag,
+          '--disable-gpu',
+          '--no-sandbox',
+          `--window-size=${width},800`,
+          '--dump-dom',
+          pathToFileURL(measureHtmlPath).href
+        ], { timeout: 30000, maxBuffer: measureMaxBuffer });
+        if (domRes && domRes.ok && domRes.stdout) {
+          const match = String(domRes.stdout).match(/data-card-height="(\d+)"/);
+          if (match && Number(match[1]) > 0) {
+            targetHeight = Math.max(320, Math.min(16000, Number(match[1])));
+            break;
+          }
+          measureDetail = '未从 --dump-dom 输出读取到有效 data-card-height';
+        } else {
+          measureDetail = String(domRes?.stderr || domRes?.error || '无头浏览器执行失败').trim();
+          if (/maxBuffer/i.test(measureDetail)) break;
+        }
+      }
+      if (!targetHeight) {
+        throw new Error(`PNG_HEIGHT_MEASURE_FAILED: 无法通过无头浏览器测量长图实际高度（${(measureDetail || '未知错误').slice(0, 160)}）`);
+      }
+
+      const attempts = [
+        ['--headless=new', '--disable-gpu', '--no-sandbox', '--hide-scrollbars', `--window-size=${width},${targetHeight}`, `--screenshot=${tmpPng}`, pathToFileURL(tmpHtml).href],
+        ['--headless', '--disable-gpu', '--no-sandbox', '--hide-scrollbars', `--window-size=${width},${targetHeight}`, `--screenshot=${tmpPng}`, pathToFileURL(tmpHtml).href]
+      ];
+      let lastDetail = '';
+      for (const args of attempts) {
+        const res = await execFn(chromeBin, args, { timeout: 45000, maxBuffer: 16 * 1024 * 1024 });
+        if (res && res.ok && fs.existsSync(tmpPng)) {
+          const buf = fs.readFileSync(tmpPng);
+          try {
+            assertValidNonBlankPngBuffer(buf, opts);
+            return buf;
+          } catch (checkErr) {
+            lastDetail = checkErr.message;
+          }
+        } else {
+          lastDetail = String(res?.stderr || res?.error || '').trim();
+        }
+      }
+      throw new Error(`PNG_RENDER_FAILED: 无头浏览器截屏失败${lastDetail ? `（${lastDetail.slice(0, 160)}）` : ''}`);
+    } finally {
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+    }
+  }
+
+  if (isTestEnv() && opts.allowStubPng === true) {
+    return buildMinimalPngBuffer(width, fallbackHeight);
+  }
+  throw new Error('PNG_RENDERER_UNAVAILABLE: 未检测到可用 PNG 渲染器，拒绝输出空白占位图');
 }
 
 function exportConversationHtml(steps = [], meta = {}) {
@@ -483,8 +1108,11 @@ function buildMinimalPdfBuffer(text = '', meta = {}) {
 }
 
 function runExecFile(cmd, args = [], opts = {}) {
+  const maxBuffer = Number.isFinite(Number(opts.maxBuffer)) && Number(opts.maxBuffer) > 0
+    ? Math.floor(Number(opts.maxBuffer))
+    : 16 * 1024 * 1024;
   return new Promise((resolve) => {
-    execFile(cmd, args, { timeout: opts.timeout || 60000, env: opts.env || process.env }, (err, stdout, stderr) => {
+    execFile(cmd, args, { timeout: opts.timeout || 60000, maxBuffer, env: opts.env || process.env }, (err, stdout, stderr) => {
       resolve({
         ok: !err,
         code: err?.code ?? 0,
@@ -632,6 +1260,7 @@ async function openSaveFileDialog(opts = {}) {
   if (platform === 'win32') {
     const filterMap = {
       md: 'Markdown (*.md)|*.md|All files (*.*)|*.*',
+      png: 'PNG Image (*.png)|*.png|All files (*.*)|*.*',
       html: 'HTML (*.html)|*.html|All files (*.*)|*.*',
       pdf: 'PDF (*.pdf)|*.pdf|All files (*.*)|*.*'
     };
@@ -758,6 +1387,10 @@ async function openDirectoryDialog(opts = {}) {
 
 module.exports = {
   EXPORT_FORMATS,
+  LONG_IMAGE_WIDTH,
+  MAX_SLICE_HEIGHT_PX,
+  MAX_SLICES,
+  FOLDED_CODE_PREVIEW_LINES,
   normalizeExportFormat,
   normalizeExportFormats,
   ensureFileExtension,
@@ -767,8 +1400,19 @@ module.exports = {
   sanitizeFilenamePart,
   buildExportFilename,
   normalizeDomMessagesToSteps,
+  closeUnclosedCodeFences,
+  extractConversationTurns,
   exportConversationMarkdown,
   exportConversationHtml,
+  estimateTurnHeightPx,
+  sliceStepsForLongImage,
+  exportConversationLongImageHtml,
+  buildSliceFilePath,
+  isValidPngBuffer,
+  decodePreRenderedPng,
+  inspectPngNonBackgroundRatio,
+  buildMinimalPngBuffer,
+  renderHtmlToPngBuffer,
   buildMinimalPdfBuffer,
   renderHtmlToPdfBuffer,
   openSaveFileDialog,

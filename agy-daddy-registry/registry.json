@@ -149,7 +149,7 @@
       "id": "agy-daddy.chat-nav",
       "shortName": "chat-nav",
       "name": "对话栏增强",
-      "description": "右侧悬浮导航（顶/底/上下轮/思考展开与防折叠）、对话全文/正则检索、复制会话 ID 与多格式对话导出（MD/HTML/PDF）、内联文件编辑器与 Cmd+外链",
+      "description": "右侧悬浮导航（顶/底/上下轮/思考展开与防折叠）、对话全文/正则检索、复制会话 ID 与多格式对话导出（MD/长图PNG/HTML/PDF）、批量会话归档与清理、内联文件编辑器与 Cmd+外链",
       "layer": 2,
       "category": "productivity",
       "tags": [
@@ -174,7 +174,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-chat-nav",
       "localRepo": "agy-daddy-plugin-chat-nav",
-      "manifestSha512": "sha512-xfZfvocleh0v+7oxmcjphjYEfFagw4NzFFj1mEsuttbkNTN+v2Uv9Z/N3MZDX1IJtWh2gySg6WIHwgn0wSIo3g=="
+      "manifestSha512": "sha512-wyiaPQW19E+Fa0hhEC+WOO98XtaM35AeRz36CeTQ5vQZ0zbu/u+/AYgVRbhVO0JgsFDybMmucTXdV5KS1ao45g=="
     },
     {
       "id": "agy-daddy.quota",

@@ -336,8 +336,8 @@ function publishRelease({
   const results = [];
   for (let idx = 0; idx < targets.length; idx++) {
     const item = targets[idx];
-    if (!dryRun && isVersionPublished(item.name, item.version, envConfig.npmRegistryUrl, execFn)) {
-      if (interactive) {
+    if (isVersionPublished(item.name, item.version, envConfig.npmRegistryUrl, execFn)) {
+      if (interactive || !dryRun) {
         console.error(`[publish] (${idx + 1}/${targets.length}) ${item.name}@${item.version} already published, skipping`);
       }
       results.push({

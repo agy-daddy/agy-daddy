@@ -111,8 +111,15 @@ test('publishRelease dry-run emits public access & dist-tag commands without mut
   assert.equal(res.dryRun, true);
   assert.equal(res.results.length, 1);
   assert.equal(res.results[0].status, 'dry-run');
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
   assert.deepEqual(calls[0].args, [
+    'view',
+    `@agy-daddy/host@${targets[0].version}`,
+    'version',
+    '--registry',
+    'https://registry.npmjs.org'
+  ]);
+  assert.deepEqual(calls[1].args, [
     'publish',
     '--access',
     'public',
@@ -122,6 +129,19 @@ test('publishRelease dry-run emits public access & dist-tag commands without mut
     'https://registry.npmjs.org',
     '--dry-run'
   ]);
+
+  const skippedRes = publishRelease({
+    rootDir: ROOT_DIR,
+    targets,
+    envConfig,
+    dryRun: true,
+    execFn: (cmd, args) => {
+      if (args[0] === 'view') return { status: 0, stdout: `${targets[0].version}\n`, stderr: '' };
+      throw new Error('should not invoke npm publish for already-published version');
+    }
+  });
+  assert.equal(skippedRes.results[0].status, 'skipped');
+  assert.equal(skippedRes.results[0].reason, 'already-published');
 });
 
 test('parseCliArgs and publishRelease support --interactive, --otp, and explicit --provenance', () => {
@@ -149,7 +169,8 @@ test('parseCliArgs and publishRelease support --interactive, --otp, and explicit
     }
   });
   assert.equal(res.results[0].status, 'dry-run');
-  assert.deepEqual(calls[0].args, [
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1].args, [
     'publish',
     '--access',
     'public',

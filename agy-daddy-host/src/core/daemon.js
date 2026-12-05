@@ -8,6 +8,8 @@ const { EventEmitter } = require('events');
 const { getStateDir, getPluginsDir, getPluginDataDir, assertSafePluginId, getHostSettingsPath, getNotificationsSecretsPath, getRedactionRulesPath, isTestMode } = require('./paths');
 const { NotificationManager } = require('./notification-manager');
 const { TaskEventMonitor } = require('./task-event-monitor');
+const { HostGitService } = require('./git-service');
+const { HostGitHubService } = require('./github-service');
 const { PluginDataStore, safeReadJsonSync, safeWriteJsonSync, withFileLockSync } = require('./storage');
 const { FourRealmBus } = require('./bus');
 const { DynamicBridgeServer } = require('./bridge');
@@ -654,6 +656,13 @@ class AgyDaddyDaemon extends EventEmitter {
       stateDir: this.stateDir,
       redactor: this.redactor,
       getExtraSecrets: () => this.collectKnownSecrets()
+    });
+    this.gitService = options.gitService || new HostGitService({
+      stateDir: this.stateDir,
+      redactor: this.redactor
+    });
+    this.githubService = options.githubService || new HostGitHubService({
+      redactor: this.redactor
     });
   }
 
@@ -1497,7 +1506,15 @@ class AgyDaddyDaemon extends EventEmitter {
             }
           }
         };
-      })()
+      })(),
+      git: daemon.gitService.createScopedApi(pluginId, {
+        permissions: perms,
+        auditFn
+      }),
+      github: daemon.githubService.createScopedApi(pluginId, {
+        permissions: perms,
+        auditFn
+      })
     };
   }
 
@@ -2030,6 +2047,46 @@ class AgyDaddyDaemon extends EventEmitter {
             reply(this.notificationManager.unregisterPluginChannel(pluginId, payload?.localId));
           } else if (action === 'notifications:listChannels') {
             reply(this.notificationManager.listChannels());
+          } else if (action.startsWith('git:')) {
+            const scopedGit = this.gitService.createScopedApi(pluginId, {
+              permissions: trustPolicy.granted || [],
+              auditFn: (entry) => this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', entry)
+            });
+            const gitMap = {
+              'git:status': 'getStatus',
+              'git:changes': 'listChanges',
+              'git:diff': 'getDiff',
+              'git:listRecoveryPoints': 'listRecoveryPoints',
+              'git:accept': 'accept',
+              'git:reject': 'reject',
+              'git:restoreRecoveryPoint': 'restoreRecoveryPoint'
+            };
+            const fnName = gitMap[action];
+            if (!fnName || typeof scopedGit[fnName] !== 'function') {
+              throw new Error(`Unknown git IPC action: ${action}`);
+            }
+            reply(await scopedGit[fnName](payload || {}));
+          } else if (action.startsWith('github:')) {
+            const scopedGithub = this.githubService.createScopedApi(pluginId, {
+              permissions: trustPolicy.granted || [],
+              auditFn: (entry) => this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', entry)
+            });
+            const ghMap = {
+              'github:repoInfo': 'getRepoInfo',
+              'github:listIssues': 'listIssues',
+              'github:getIssue': 'getIssue',
+              'github:listPulls': 'listPulls',
+              'github:getPull': 'getPull',
+              'github:getPullDiff': 'getPullDiff',
+              'github:commentIssue': 'commentIssue',
+              'github:commentPull': 'commentPull',
+              'github:reviewPull': 'reviewPull'
+            };
+            const fnName = ghMap[action];
+            if (!fnName || typeof scopedGithub[fnName] !== 'function') {
+              throw new Error(`Unknown github IPC action: ${action}`);
+            }
+            reply(await scopedGithub[fnName](payload || {}));
           } else {
             throw new Error(`Unknown worker IPC action: ${action}`);
           }

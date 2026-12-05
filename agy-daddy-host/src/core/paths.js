@@ -90,6 +90,10 @@ function getHostLogPath(options = {}) {
   return path.join(getStateDir(options), 'logs', 'host.log');
 }
 
+function getGitRecoveryDir(options = {}) {
+  return path.join(getStateDir(options), 'git-recovery');
+}
+
 function redactUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return '';
   try {
@@ -138,6 +142,7 @@ module.exports = {
   getRedactionRulesPath,
   getAuditLogPath,
   getHostLogPath,
+  getGitRecoveryDir,
   redactUrl,
   isLoopbackOrLocalUrl
 };

@@ -61,7 +61,11 @@
     "fs:plugin-data",
     "fs:user-files",
     "net:listen",
-    "process:spawn"
+    "process:spawn",
+    "git:read",
+    "git:write",
+    "github:read",
+    "github:write"
   ],
   "contributes": {
     "settings": {
@@ -95,6 +99,20 @@
           "zh-CN": "添加授权工作区根目录",
           "en": "Browse Allowed Workspace Root"
         }
+      }
+    ],
+    "rightSidebar.entries": [
+      {
+        "id": "git-review",
+        "label": {
+          "zh-CN": "Git 审批与 GitHub",
+          "en": "Git Review & GitHub"
+        },
+        "title": {
+          "zh-CN": "打开 Git Diff 审批与 GitHub Issue/PR 面板",
+          "en": "Open Git Diff Review & GitHub Issue/PR Panel"
+        },
+        "order": 40
       }
     ],
     "locales": "./locales"

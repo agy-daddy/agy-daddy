@@ -35,7 +35,11 @@ export type Permission =
   | 'host:launch-args'
   | 'native:install'
   | 'ui:desktop-overlay'
-  | 'notifications:channel';
+  | 'notifications:channel'
+  | 'git:read'
+  | 'git:write'
+  | 'github:read'
+  | 'github:write';
 
 export interface LocalizedText {
   'zh-CN'?: string;
@@ -650,7 +654,7 @@ export interface CapabilityAuditEntry {
   pluginId: string;
   trustLevel: TrustLevel | 'host' | string;
   capability: string;
-  category: 'net' | 'fs' | 'process' | 'rpc' | 'host' | 'notifications' | 'ui' | 'other';
+  category: 'net' | 'fs' | 'process' | 'rpc' | 'host' | 'notifications' | 'git' | 'github' | 'ui' | 'other';
   action: string;
   target: string;
   outcome: 'allowed' | 'denied' | 'failed';
@@ -754,6 +758,189 @@ export interface AgyHostApi {
     listChannels(): NotificationChannelSummary[] | Promise<NotificationChannelSummary[]>;
   };
   redactor: RedactorApi;
+  git: GitHostApi;
+  github: GitHubHostApi;
+}
+
+export interface GitDiffLine {
+  type: 'ctx' | 'add' | 'del' | 'meta';
+  oldLine: number | null;
+  newLine: number | null;
+  content: string;
+}
+
+export interface GitDiffHunk {
+  id: string;
+  index: number;
+  header: string;
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+  lines: GitDiffLine[];
+  patch: string;
+}
+
+export interface GitFileDiff {
+  diffHeader: string[];
+  oldPath: string;
+  newPath: string;
+  isNew: boolean;
+  isDeleted: boolean;
+  isBinary: boolean;
+  hunks: GitDiffHunk[];
+}
+
+export interface GitRecoveryPointSummary {
+  id: string;
+  createdAt: string;
+  restoredAt: string | null;
+  relPath: string;
+  mode: 'file' | 'hunk';
+  kind: 'patch' | 'untracked';
+  scope: 'unstaged' | 'staged' | 'head';
+  hunkHeader: string | null;
+  summary: string;
+}
+
+export interface GitHostApi {
+  getStatus(params: { repoPath: string }): Promise<{
+    ok: boolean;
+    isGitRepo: boolean;
+    repoRoot: string;
+    repoName: string;
+    branch: string;
+    headOid: string | null;
+    dirty: boolean;
+    counts: { total: number; staged: number; unstaged: number; untracked: number; conflicted: number };
+  }>;
+  listChanges(params: { repoPath: string; scope?: 'head' | 'unstaged' | 'staged' }): Promise<{
+    ok: boolean;
+    repoRoot: string;
+    repoName: string;
+    branch: string;
+    scope: string;
+    files: Array<{
+      relPath: string;
+      oldRelPath: string | null;
+      status: string;
+      stagedStatus: string;
+      unstagedStatus: string;
+      untracked: boolean;
+      conflicted: boolean;
+      additions: number;
+      deletions: number;
+      binary: boolean;
+    }>;
+  }>;
+  getDiff(params: { repoPath: string; filePath?: string; scope?: 'unstaged' | 'staged' | 'head'; contextLines?: number }): Promise<{
+    ok: boolean;
+    repoRoot: string;
+    repoName: string;
+    branch: string;
+    scope: string;
+    files: GitFileDiff[];
+  }>;
+  listRecoveryPoints(params: { repoPath: string }): Promise<{
+    ok: boolean;
+    repoRoot: string;
+    recoveryPoints: GitRecoveryPointSummary[];
+  }>;
+  accept(params: { repoPath: string; filePath: string; hunkIndex?: number; hunkHeader?: string; patch?: string }): Promise<{
+    ok: boolean;
+    accepted: boolean;
+    mode: 'file' | 'hunk';
+    relPath: string;
+    hunkIndex?: number | null;
+    hunkHeader?: string | null;
+  }>;
+  reject(params: { repoPath: string; filePath: string; hunkIndex?: number; hunkHeader?: string; scope?: 'unstaged' | 'staged' | 'head'; patch?: string; reason?: string }): Promise<{
+    ok: boolean;
+    reverted: boolean;
+    mode: 'file' | 'hunk';
+    relPath: string;
+    hunkIndex?: number | null;
+    hunkHeader?: string | null;
+    recoveryPoint: GitRecoveryPointSummary;
+  }>;
+  restoreRecoveryPoint(params: { repoPath: string; recoveryId: string }): Promise<{
+    ok: boolean;
+    restored: boolean;
+    recoveryId: string;
+    relPath: string;
+    restoredAt: string;
+  }>;
+}
+
+export interface GitHubIssueSummary {
+  number: number;
+  title: string;
+  state: string;
+  author?: { login?: string };
+  labels?: Array<{ name: string; color?: string }>;
+  createdAt?: string;
+  updatedAt?: string;
+  url: string;
+}
+
+export interface GitHubPullSummary {
+  number: number;
+  title: string;
+  state: string;
+  author?: { login?: string };
+  headRefName?: string;
+  baseRefName?: string;
+  isDraft?: boolean;
+  reviewDecision?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  url: string;
+}
+
+export interface GitHubHostApi {
+  getRepoInfo(params?: { repoPath?: string; repo?: string }): Promise<{
+    ok: boolean;
+    repo: { nameWithOwner: string; url: string; description?: string; defaultBranchRef?: { name: string }; isPrivate?: boolean };
+  }>;
+  listIssues(params?: { repoPath?: string; repo?: string; state?: 'open' | 'closed' | 'all'; limit?: number }): Promise<{
+    ok: boolean;
+    state: string;
+    issues: GitHubIssueSummary[];
+  }>;
+  getIssue(params: { repoPath?: string; repo?: string; number: number }): Promise<{
+    ok: boolean;
+    issue: GitHubIssueSummary & { body?: string; comments?: unknown[] };
+  }>;
+  listPulls(params?: { repoPath?: string; repo?: string; state?: 'open' | 'closed' | 'merged' | 'all'; limit?: number }): Promise<{
+    ok: boolean;
+    state: string;
+    pulls: GitHubPullSummary[];
+  }>;
+  getPull(params: { repoPath?: string; repo?: string; number: number }): Promise<{
+    ok: boolean;
+    pull: GitHubPullSummary & { body?: string; additions?: number; deletions?: number; changedFiles?: number; files?: unknown[]; comments?: unknown[]; reviews?: unknown[] };
+  }>;
+  getPullDiff(params: { repoPath?: string; repo?: string; number: number }): Promise<{
+    ok: boolean;
+    number: number;
+    rawDiff: string;
+    files: GitFileDiff[];
+  }>;
+  commentIssue(params: { repoPath?: string; repo?: string; number: number; body: string }): Promise<{
+    ok: boolean;
+    number: number;
+    url: string;
+  }>;
+  commentPull(params: { repoPath?: string; repo?: string; number: number; body: string }): Promise<{
+    ok: boolean;
+    number: number;
+    url: string;
+  }>;
+  reviewPull(params: { repoPath?: string; repo?: string; number: number; event: 'approve' | 'comment' | 'request_changes'; body?: string }): Promise<{
+    ok: boolean;
+    number: number;
+    event: string;
+  }>;
 }
 
 export interface AgyRendererContext {

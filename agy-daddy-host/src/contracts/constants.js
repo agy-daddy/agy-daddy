@@ -32,7 +32,11 @@ const STATIC_PERMISSIONS = Object.freeze([
   'host:control',
   'native:install',
   'ui:desktop-overlay',
-  'notifications:channel'
+  'notifications:channel',
+  'git:read',
+  'git:write',
+  'github:read',
+  'github:write'
 ]);
 
 const HIGH_RISK_PERMISSIONS = Object.freeze([
@@ -45,7 +49,9 @@ const HIGH_RISK_PERMISSIONS = Object.freeze([
   'net:listen',
   'native:install',
   'ui:desktop-overlay',
-  'notifications:channel'
+  'notifications:channel',
+  'git:write',
+  'github:write'
 ]);
 
 // T1 社区已审默认不含以下权限，除非审查单独批准

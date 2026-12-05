@@ -26,6 +26,8 @@ function inferCapabilityCategory(capability = '') {
   if (cap.startsWith('rpc:')) return 'rpc';
   if (cap.startsWith('host:')) return 'host';
   if (cap.startsWith('notifications:')) return 'notifications';
+  if (cap.startsWith('github:')) return 'github';
+  if (cap.startsWith('git:')) return 'git';
   if (cap.startsWith('ui:')) return 'ui';
   return 'other';
 }

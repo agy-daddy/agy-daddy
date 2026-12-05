@@ -405,7 +405,11 @@
         "fs:plugin-data",
         "fs:user-files",
         "net:listen",
-        "process:spawn"
+        "process:spawn",
+        "git:read",
+        "git:write",
+        "github:read",
+        "github:write"
       ],
       "trustLevel": "T0",
       "defaultEnabled": true,

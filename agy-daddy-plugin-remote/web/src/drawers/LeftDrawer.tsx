@@ -1,5 +1,5 @@
 import type { ComponentType } from 'preact';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { EntityIcon, EntityIconPicker } from '../components/EntityIcon';
 import {
   type DragItemMeta,
@@ -404,6 +404,24 @@ export function LeftDrawer({
       void onLoadArchived?.();
     }
   }, [statusFilter, onLoadArchived]);
+
+  const handleCloseWorktreeSheet = useCallback(() => {
+    setWorktreeSheetTarget(null);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!worktreeSheetTarget || LazyWorktreeSheet) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        setWorktreeSheetTarget(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [worktreeSheetTarget, LazyWorktreeSheet]);
 
   useEffect(() => {
     if (!worktreeSheetTarget || LazyWorktreeSheet) return;
@@ -3046,7 +3064,7 @@ export function LeftDrawer({
           repoName={worktreeSheetTarget.repoName}
           permissionLevel={permissionLevel}
           onSubmit={(payload) => onMutateWorktree(payload)}
-          onClose={() => setWorktreeSheetTarget(null)}
+          onClose={handleCloseWorktreeSheet}
         />
       )}
 

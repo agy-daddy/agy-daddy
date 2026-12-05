@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useI18n } from '../i18n';
 import type { PermissionLevel } from '../types';
 import styles from './lazy.module.css';
@@ -48,6 +48,8 @@ export default function WorktreeSheet({
   const [busy, setBusy] = useState(false);
 
   const prevInitRef = useRef({ open, repoRoot });
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (
@@ -61,6 +63,20 @@ export default function WorktreeSheet({
     }
     prevInitRef.current = { open, repoRoot };
   }, [open, repoRoot]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [open]);
 
   if (!open) return null;
 

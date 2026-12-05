@@ -128,9 +128,24 @@ export function SwipeDrawerShell({
   }, [leftOpen, rightOpen, showHint]);
 
   useEffect(() => {
+    if (leftRef.current) {
+      const el = leftRef.current as HTMLElement & { inert: boolean };
+      el.inert = !leftOpen;
+      if (leftOpen) el.removeAttribute('inert');
+    }
+    if (rightRef.current) {
+      const el = rightRef.current as HTMLElement & { inert: boolean };
+      el.inert = !rightOpen;
+      if (rightOpen) el.removeAttribute('inert');
+    }
+  }, [leftOpen, rightOpen]);
+
+  useEffect(() => {
     if (!leftOpen && !rightOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
+        if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
         if (leftOpen) onSetLeft(false);
         if (rightOpen) onSetRight(false);
       }
@@ -409,6 +424,7 @@ export function SwipeDrawerShell({
         ref={leftRef}
         className={`${styles.drawer} ${styles.left} ${leftOpen ? styles.leftOpen : ''}`}
         aria-hidden={!leftOpen}
+        inert={!leftOpen ? true : undefined}
         data-testid="left-drawer"
       >
         {leftContent}
@@ -418,6 +434,7 @@ export function SwipeDrawerShell({
         ref={rightRef}
         className={`${styles.drawer} ${styles.right} ${rightOpen ? styles.rightOpen : ''}`}
         aria-hidden={!rightOpen}
+        inert={!rightOpen ? true : undefined}
         data-testid="right-drawer"
       >
         {rightContent}

@@ -115,6 +115,7 @@ npm test
 - [原生设置页面注入能力开发指南（`ctx.settingsPage`）](./docs/SETTINGS_PAGE_API.md)
 - [任务通知底座与通道插件开发指南（`host.notifications`）](./docs/NOTIFICATIONS_API.md)
 - [本地 Git 审批与 GitHub 连接底座指南（`host.git` / `host.github`）](./docs/GIT_AND_GITHUB_API.md)
+- [多 Agent 连接底座指南（`host.agents`）](./docs/EXTERNAL_AGENTS_API.md)
 - [敏感信息脱敏与能力审计底座指南（`redactor` / `audit`）](./docs/REDACTION_AND_AUDIT.md)
 - [SDK TypeScript API 声明（`sdk/index.d.ts`）](./sdk/index.d.ts)
 - [Agy-Daddy 总仓 README](../README.md)

@@ -391,6 +391,9 @@ if (require.main === module) {
   const trayHandlers = new Map();
   const overlayInteractionHandlers = new Map();
   const notificationChannelHandlers = new Map();
+  const externalAgentAdapters = new Map();
+  const workerAgentProcesses = new Map();
+  const activeWorkerSessions = new Map();
   const eventHandlers = new Map();
   const stateHandlers = new Map();
   const settingsListeners = new Set();
@@ -564,6 +567,101 @@ if (require.main === module) {
           type: 'notification-send-reply',
           reqId: msg.reqId,
           error: err?.message || String(err)
+        });
+      }
+      return;
+    }
+
+    if (msg.type === 'agent-process-event') {
+      const proc = workerAgentProcesses.get(msg.processId);
+      if (!proc) return;
+      if (msg.event === 'stdout') {
+        try { proc.onStdout?.(msg.data); } catch {}
+      } else if (msg.event === 'stderr') {
+        try { proc.onStderr?.(msg.data); } catch {}
+      } else if (msg.event === 'error') {
+        try { proc.onError?.(msg.error); } catch {}
+      } else if (msg.event === 'exit') {
+        workerAgentProcesses.delete(msg.processId);
+        try { proc.onExit?.(msg.data); } catch {}
+        proc.resolveWait?.(msg.data || { code: null, signal: null });
+      }
+      return;
+    }
+
+    if (msg.type === 'agent-invoke') {
+      const adapter = externalAgentAdapters.get(msg.adapterId);
+      try {
+        if (!adapter) throw new Error(`External agent adapter not found in worker: ${msg.adapterId}`);
+        const sessionId = msg.sessionId;
+        let sessionState = activeWorkerSessions.get(sessionId);
+        if (!sessionState) {
+          sessionState = { aborted: false };
+          activeWorkerSessions.set(sessionId, sessionState);
+        }
+        if (msg.op === 'cancelSession' || msg.op === 'stopSession') {
+          sessionState.aborted = true;
+        } else if (msg.op === 'sendMessage' || msg.op === 'startSession') {
+          sessionState.aborted = false;
+        }
+        const ctx = {
+          sessionId,
+          adapterId: `${pluginId}:${msg.adapterId}`,
+          cwd: msg.cwd || process.cwd(),
+          config: msg.config || {},
+          signal: {
+            get aborted() {
+              return Boolean(sessionState.aborted);
+            }
+          },
+          emit(event) {
+            void callParent('agents:sessionEvent', { sessionId, event }).catch(() => {});
+          },
+          async spawn(command, args = [], opts = {}) {
+            const res = await callParent('agents:spawnProcess', {
+              sessionId,
+              command,
+              args: Array.isArray(args) ? args.map(String) : [],
+              cwd: opts?.cwd,
+              env: opts?.env,
+              stdin: opts?.stdin
+            });
+            const processId = res?.processId;
+            let resolveWait;
+            const waitPromise = new Promise((resolve) => {
+              resolveWait = resolve;
+            });
+            workerAgentProcesses.set(processId, {
+              onStdout: opts?.onStdout,
+              onStderr: opts?.onStderr,
+              onError: opts?.onError,
+              onExit: opts?.onExit,
+              resolveWait
+            });
+            return {
+              processId,
+              pid: res?.pid ?? null,
+              write: (data) => callParent('agents:killProcess', { processId, op: 'write', data }),
+              endStdin: () => callParent('agents:killProcess', { processId, op: 'endStdin' }),
+              kill: (signal = 'SIGTERM') => callParent('agents:killProcess', { processId, signal }),
+              wait: () => waitPromise
+            };
+          }
+        };
+        const fn = adapter[msg.op];
+        const result = typeof fn === 'function' ? await fn(ctx, msg.payload || {}) : undefined;
+        if (msg.op === 'stopSession') activeWorkerSessions.delete(sessionId);
+        sendParent({
+          type: 'agent-invoke-reply',
+          reqId: msg.reqId,
+          result: result === undefined ? { ok: true } : result
+        });
+      } catch (err) {
+        sendParent({
+          type: 'agent-invoke-reply',
+          reqId: msg.reqId,
+          error: err?.message || String(err),
+          code: err?.code || null
         });
       }
       return;
@@ -870,6 +968,54 @@ if (require.main === module) {
           commentIssue: (params = {}) => callParent('github:commentIssue', params || {}),
           commentPull: (params = {}) => callParent('github:commentPull', params || {}),
           reviewPull: (params = {}) => callParent('github:reviewPull', params || {})
+        },
+        agents: {
+          async registerAdapter(def) {
+            if (!def || typeof def !== 'object' || typeof def.id !== 'string' || !def.id.trim()) {
+              throw new Error('External agent adapter id must be a non-empty string');
+            }
+            if (typeof def.sendMessage !== 'function') {
+              throw new Error(`External agent adapter ${def.id} must provide a sendMessage function`);
+            }
+            const localId = def.id.trim();
+            externalAgentAdapters.set(localId, {
+              startSession: typeof def.startSession === 'function' ? def.startSession : null,
+              sendMessage: def.sendMessage,
+              cancelSession: typeof def.cancelSession === 'function' ? def.cancelSession : null,
+              stopSession: typeof def.stopSession === 'function' ? def.stopSession : null
+            });
+            try {
+              const res = await callParent('agents:registerAdapter', {
+                def: {
+                  id: localId,
+                  displayName: def.displayName,
+                  description: def.description,
+                  capabilities: def.capabilities,
+                  defaultTimeoutMs: def.defaultTimeoutMs,
+                  runtimeCheck: def.runtimeCheck,
+                  installGuide: def.installGuide,
+                  hasStartSession: typeof def.startSession === 'function',
+                  hasCancelSession: typeof def.cancelSession === 'function',
+                  hasStopSession: typeof def.stopSession === 'function'
+                }
+              });
+              return {
+                id: res?.id || localId,
+                fullId: res?.fullId || `${pluginId}:${localId}`,
+                dispose: () => hostProxy.agents.unregisterAdapter(localId)
+              };
+            } catch (err) {
+              externalAgentAdapters.delete(localId);
+              throw err;
+            }
+          },
+          unregisterAdapter(localId) {
+            externalAgentAdapters.delete(localId);
+            return callParent('agents:unregisterAdapter', { localId });
+          },
+          listAdapters() {
+            return callParent('agents:listAdapters', {});
+          }
         }
       };
       hostProxyRef = hostProxy;

@@ -8,6 +8,7 @@ const { EventEmitter } = require('events');
 const { getStateDir, getPluginsDir, getPluginDataDir, assertSafePluginId, getHostSettingsPath, getNotificationsSecretsPath, getRedactionRulesPath, isTestMode } = require('./paths');
 const { NotificationManager } = require('./notification-manager');
 const { TaskEventMonitor } = require('./task-event-monitor');
+const { ExternalAgentManager } = require('./external-agent-manager');
 const { HostGitService } = require('./git-service');
 const { HostGitHubService } = require('./github-service');
 const { PluginDataStore, safeReadJsonSync, safeWriteJsonSync, withFileLockSync } = require('./storage');
@@ -614,6 +615,11 @@ class AgyDaddyDaemon extends EventEmitter {
       ...options,
       stateDir: this.stateDir,
       daemon: this
+    });
+    this.externalAgentManager = options.externalAgentManager || new ExternalAgentManager({
+      defaultCwd: options.workspaceRoot || process.cwd(),
+      hostLogger: this.hostLogger,
+      getPluginConfig: (pId) => this.getPluginSettings(pId)
     });
     this.redactor = options.redactor || createRedactor({
       rules: loadUserRedactionRules({ stateDir: this.stateDir }),
@@ -1514,6 +1520,10 @@ class AgyDaddyDaemon extends EventEmitter {
       github: daemon.githubService.createScopedApi(pluginId, {
         permissions: perms,
         auditFn
+      }),
+      agents: daemon.externalAgentManager.createScopedApi(pluginId, {
+        permissions: perms,
+        auditFn
       })
     };
   }
@@ -1632,6 +1642,8 @@ class AgyDaddyDaemon extends EventEmitter {
     const pendingHook = new Map();
     const pendingTrayClick = new Map();
     const pendingNotificationSend = new Map();
+    const pendingAgentInvoke = new Map();
+    const workerSpawnedProcesses = new Map();
     const workerHookDisposers = new Map();
     const workerOverlayHandles = new Map();
     let seq = 0;
@@ -1718,6 +1730,20 @@ class AgyDaddyDaemon extends EventEmitter {
         clearTimeout(p.timer);
         if (msg.error) p.reject(new Error(msg.error));
         else p.resolve(msg.result);
+        return;
+      }
+      if (msg.type === 'agent-invoke-reply') {
+        const p = pendingAgentInvoke.get(msg.reqId);
+        if (!p) return;
+        pendingAgentInvoke.delete(msg.reqId);
+        clearTimeout(p.timer);
+        if (msg.error) {
+          const err = new Error(msg.error);
+          if (msg.code) err.code = msg.code;
+          p.reject(err);
+        } else {
+          p.resolve(msg.result);
+        }
         return;
       }
       if (msg.type === 'audit-record') {
@@ -2087,6 +2113,108 @@ class AgyDaddyDaemon extends EventEmitter {
               throw new Error(`Unknown github IPC action: ${action}`);
             }
             reply(await scopedGithub[fnName](payload || {}));
+          } else if (action === 'agents:registerAdapter') {
+            const rawDef = payload?.def && typeof payload.def === 'object' ? payload.def : {};
+            const localId = String(rawDef.id || '').trim();
+            const invokeInWorker = (op, ctx, extra = {}, timeoutMs = 15000) => {
+              const reqId = ++seq;
+              return new Promise((resolve, reject) => {
+                const limit = Math.max(5000, Number(timeoutMs) || 15000);
+                const timer = setTimeout(() => {
+                  pendingAgentInvoke.delete(reqId);
+                  reject(new Error(`Worker agent ${op} timeout: ${localId}`));
+                }, limit);
+                pendingAgentInvoke.set(reqId, { resolve, reject, timer });
+                worker.send({
+                  type: 'agent-invoke',
+                  reqId,
+                  op,
+                  adapterId: localId,
+                  sessionId: ctx?.sessionId,
+                  cwd: ctx?.cwd,
+                  config: ctx?.config || {},
+                  payload: extra
+                });
+              });
+            };
+            const handle = this.externalAgentManager.registerPluginAdapter(pluginId, {
+              id: localId,
+              displayName: rawDef.displayName,
+              description: rawDef.description,
+              capabilities: rawDef.capabilities,
+              defaultTimeoutMs: rawDef.defaultTimeoutMs,
+              runtimeCheck: rawDef.runtimeCheck,
+              installGuide: rawDef.installGuide,
+              ...(rawDef.hasStartSession ? { startSession: (ctx, p) => invokeInWorker('startSession', ctx, p) } : {}),
+              sendMessage: (ctx, input) => invokeInWorker('sendMessage', ctx, input, (this.externalAgentManager.sessions.get(ctx.sessionId)?.timeoutMs || rawDef.defaultTimeoutMs || 120000) + 5000),
+              ...(rawDef.hasCancelSession ? { cancelSession: (ctx) => invokeInWorker('cancelSession', ctx, {}) } : {}),
+              ...(rawDef.hasStopSession ? { stopSession: (ctx) => invokeInWorker('stopSession', ctx, {}) } : {})
+            });
+            this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', {
+              capability: 'agents:adapter',
+              action: 'registerAdapter',
+              target: handle.fullId,
+              outcome: 'allowed'
+            });
+            reply({ id: handle.id, fullId: handle.fullId });
+          } else if (action === 'agents:unregisterAdapter') {
+            reply(this.externalAgentManager.unregisterPluginAdapter(pluginId, payload?.localId));
+          } else if (action === 'agents:listAdapters') {
+            reply(this.externalAgentManager.listAdapters());
+          } else if (action === 'agents:sessionEvent') {
+            reply(this.externalAgentManager.pushSessionEvent(pluginId, payload?.sessionId, payload?.event));
+          } else if (action === 'agents:spawnProcess') {
+            let procHandle = null;
+            procHandle = this.externalAgentManager.spawnForSession(pluginId, payload?.sessionId, {
+              command: payload?.command,
+              args: payload?.args,
+              cwd: payload?.cwd,
+              env: payload?.env,
+              stdin: payload?.stdin,
+              onStdout: (chunk) => {
+                if (worker.connected && procHandle) {
+                  worker.send({ type: 'agent-process-event', processId: procHandle.processId, event: 'stdout', data: chunk });
+                }
+              },
+              onStderr: (chunk) => {
+                if (worker.connected && procHandle) {
+                  worker.send({ type: 'agent-process-event', processId: procHandle.processId, event: 'stderr', data: chunk });
+                }
+              },
+              onError: (err) => {
+                if (worker.connected && procHandle) {
+                  worker.send({
+                    type: 'agent-process-event',
+                    processId: procHandle.processId,
+                    event: 'error',
+                    error: { code: err?.code || 'SPAWN_ERROR', message: err?.message || String(err) }
+                  });
+                }
+              },
+              onExit: (info) => {
+                if (procHandle) workerSpawnedProcesses.delete(procHandle.processId);
+                if (worker.connected && procHandle) {
+                  worker.send({ type: 'agent-process-event', processId: procHandle.processId, event: 'exit', data: info });
+                }
+              }
+            });
+            workerSpawnedProcesses.set(procHandle.processId, procHandle);
+            this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', {
+              capability: 'agents:adapter',
+              action: 'spawnProcess',
+              target: String(payload?.command || ''),
+              outcome: 'allowed'
+            });
+            reply({ processId: procHandle.processId, pid: procHandle.pid });
+          } else if (action === 'agents:killProcess') {
+            const pHandle = workerSpawnedProcesses.get(payload?.processId);
+            if (payload?.op === 'write' && pHandle) {
+              reply(pHandle.write(payload?.data || ''));
+            } else if (payload?.op === 'endStdin' && pHandle) {
+              reply(pHandle.endStdin());
+            } else {
+              reply(this.externalAgentManager.killProcessById(pluginId, payload?.processId, payload?.signal || 'SIGTERM'));
+            }
           } else {
             throw new Error(`Unknown worker IPC action: ${action}`);
           }
@@ -2163,6 +2291,12 @@ class AgyDaddyDaemon extends EventEmitter {
       pendingHook.clear();
       pendingTrayClick.clear();
       pendingNotificationSend.clear();
+      for (const p of pendingAgentInvoke.values()) {
+        clearTimeout(p.timer);
+        p.reject(new Error('Worker exited'));
+      }
+      pendingAgentInvoke.clear();
+      workerSpawnedProcesses.clear();
       workerHookDisposers.clear();
       if (this.running && !worker._intentionalStop) {
         this.recordPluginFailure(pluginId, new Error(`Worker crashed (code=${code}, signal=${signal})`));
@@ -2171,6 +2305,7 @@ class AgyDaddyDaemon extends EventEmitter {
         this.unregisterPluginCommands(pluginId);
         this.trayManager.unregisterPluginItems(pluginId);
         this.notificationManager.unregisterPluginChannels(pluginId);
+        this.externalAgentManager.unregisterPluginAdapters(pluginId);
         workerOverlayHandles.clear();
         void this.overlayManager.disposePluginWindows(pluginId).catch(() => {});
         this.settingsListeners.delete(pluginId);
@@ -2278,6 +2413,7 @@ class AgyDaddyDaemon extends EventEmitter {
       this.unregisterPluginCommands(manifest.id);
       this.trayManager.unregisterPluginItems(manifest.id);
       this.notificationManager.unregisterPluginChannels(manifest.id);
+      this.externalAgentManager.unregisterPluginAdapters(manifest.id);
       await this.overlayManager.disposePluginWindows(manifest.id).catch(() => {});
       this.settingsListeners.delete(manifest.id);
       throw err;
@@ -2330,6 +2466,7 @@ class AgyDaddyDaemon extends EventEmitter {
     this.unregisterPluginCommands(pluginId);
     this.trayManager.unregisterPluginItems(pluginId);
     this.notificationManager.unregisterPluginChannels(pluginId);
+    this.externalAgentManager.unregisterPluginAdapters(pluginId);
     await this.overlayManager.disposePluginWindows(pluginId).catch(() => {});
     this.settingsListeners.delete(pluginId);
     this.hostLogger?.info('daemon', `Plugin deactivated: ${pluginId}`);
@@ -3526,6 +3663,39 @@ class AgyDaddyDaemon extends EventEmitter {
       if (!channelId) throw new Error('channelId is required');
       return await this.notificationManager.sendTest(channelId);
     });
+    this.bridge.registerHostRoute('/host/agents/state', async () => {
+      return {
+        ok: true,
+        adapters: this.externalAgentManager.listAdapters(),
+        sessions: this.externalAgentManager.listSessions()
+      };
+    });
+    this.bridge.registerHostRoute('/host/agents/session/start', async (body) => {
+      const session = await this.externalAgentManager.startSession(body || {});
+      return { ok: true, session };
+    });
+    this.bridge.registerHostRoute('/host/agents/session/send', async (body) => {
+      const session = await this.externalAgentManager.sendMessage(body || {});
+      return { ok: true, session };
+    });
+    this.bridge.registerHostRoute('/host/agents/session/poll', async (body) => {
+      const sessionId = String(body?.sessionId || '').trim();
+      if (!sessionId) throw new Error('sessionId is required');
+      return {
+        ok: true,
+        session: this.externalAgentManager.getSession(sessionId, { sinceSeq: body?.sinceSeq || 0 })
+      };
+    });
+    this.bridge.registerHostRoute('/host/agents/session/cancel', async (body) => {
+      const sessionId = String(body?.sessionId || '').trim();
+      if (!sessionId) throw new Error('sessionId is required');
+      return await this.externalAgentManager.cancelSession(sessionId);
+    });
+    this.bridge.registerHostRoute('/host/agents/session/stop', async (body) => {
+      const sessionId = String(body?.sessionId || '').trim();
+      if (!sessionId) throw new Error('sessionId is required');
+      return await this.externalAgentManager.stopSession(sessionId);
+    });
     this.bridge.registerHostRoute('/host/audit/logs', async (body) => {
       if (body?.stats === true) {
         return this.auditLogger.stats();
@@ -4190,6 +4360,7 @@ class AgyDaddyDaemon extends EventEmitter {
     for (const pluginId of Array.from(this.activePlugins.keys()).reverse()) {
       await this.deactivatePlugin(pluginId);
     }
+    try { await this.externalAgentManager.disposeAll(); } catch {}
     try { await this.overlayManager.dispose(); } catch {}
     await this.bridge.stop();
     try { this.rpcTransport?.destroy?.(); } catch {}

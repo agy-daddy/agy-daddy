@@ -36,7 +36,8 @@ const STATIC_PERMISSIONS = Object.freeze([
   'git:read',
   'git:write',
   'github:read',
-  'github:write'
+  'github:write',
+  'agents:adapter'
 ]);
 
 const HIGH_RISK_PERMISSIONS = Object.freeze([
@@ -51,7 +52,8 @@ const HIGH_RISK_PERMISSIONS = Object.freeze([
   'ui:desktop-overlay',
   'notifications:channel',
   'git:write',
-  'github:write'
+  'github:write',
+  'agents:adapter'
 ]);
 
 // T1 社区已审默认不含以下权限，除非审查单独批准
@@ -119,6 +121,7 @@ const CONTRIBUTION_POINTS = Object.freeze([
   'remote.panels',
   'remote.actions',
   'notifications.channels',
+  'agents.adapters',
   'native',
   'locales'
 ]);

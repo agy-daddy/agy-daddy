@@ -1,0 +1,4 @@
+{
+  "plugin.displayName": "Pi Agent Adapter",
+  "plugin.description": "Connect local pi coding agent CLI via the Agy-Daddy external agent host base"
+}

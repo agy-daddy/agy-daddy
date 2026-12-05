@@ -206,6 +206,14 @@
     return null;
   }
 
+  function getExternalAgentsUi() {
+    if (root && root.__AGYExternalAgentsUI) return root.__AGYExternalAgentsUI;
+    if (typeof require === 'function') {
+      try { return require('./external-agents-ui'); } catch {}
+    }
+    return null;
+  }
+
   function getSvgSanitizer() {
     if (root && root.__AGYSvgSanitizer) return root.__AGYSvgSanitizer;
     if (typeof require === 'function') {
@@ -1087,6 +1095,72 @@
       }
     }
 
+    function insertComposerText(text) {
+      const editor = queryAnchor('composer.editor');
+      if (!editor) return false;
+      const raw = String(text || '');
+      if (!raw) return false;
+      if (typeof editor.focus === 'function') {
+        try { editor.focus(); } catch {}
+      }
+      if (!doc || typeof doc.execCommand !== 'function') {
+        if ('textContent' in editor) {
+          editor.textContent = editor.textContent ? `${editor.textContent}\n${raw}` : raw;
+        }
+        return true;
+      }
+      let inserted = false;
+      try {
+        inserted = Boolean(doc.execCommand('insertText', false, raw));
+      } catch {}
+      if (!inserted && typeof globalThis.InputEvent === 'function') {
+        try {
+          editor.dispatchEvent?.(new globalThis.InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            inputType: 'insertText',
+            data: raw
+          }));
+          inserted = true;
+        } catch {}
+      }
+      if (!inserted && 'textContent' in editor) {
+        editor.textContent = editor.textContent ? `${editor.textContent}\n${raw}` : raw;
+        inserted = true;
+      }
+      return inserted;
+    }
+
+    function ensureBuiltInExternalAgentsEntry() {
+      const enabled = hasBridgeAvailable() || mergedOpts.enableExternalAgentsPanel === true;
+      if (!enabled) return false;
+      const key = '__host__:external-agents';
+      if (state.rightSidebarEntries.has(key)) return true;
+      const ui = getExternalAgentsUi();
+      if (!ui || typeof ui.mountExternalAgentsPanel !== 'function') return false;
+      registerRightSidebarEntryImpl('__host__', {
+        id: 'external-agents',
+        label: '外部 Agent',
+        title: '外部 Agent 面板',
+        panelTitle: '外部 Agent',
+        panelWidth: 420,
+        order: 90,
+        iconSvg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4"/><circle cx="9" cy="13" r="1"/><circle cx="15" cy="13" r="1"/><path d="M9 16.5h6"/></svg>',
+        render(panelBodyEl) {
+          return ui.mountExternalAgentsPanel(panelBodyEl, {
+            doc,
+            fetchState: () => hasBridgeAvailable() ? hostBridgePost('/host/agents/state', {}) : Promise.resolve({ ok: true, adapters: [], sessions: [] }),
+            sendMessage: (payload) => hasBridgeAvailable() ? hostBridgePost('/host/agents/session/send', payload) : Promise.reject(new Error('Bridge unavailable')),
+            pollSession: (sessionId, sinceSeq) => hasBridgeAvailable() ? hostBridgePost('/host/agents/session/poll', { sessionId, sinceSeq }) : Promise.resolve({ ok: false }),
+            cancelSession: (sessionId) => hasBridgeAvailable() ? hostBridgePost('/host/agents/session/cancel', { sessionId }) : Promise.resolve({ ok: false }),
+            stopSession: (sessionId) => hasBridgeAvailable() ? hostBridgePost('/host/agents/session/stop', { sessionId }) : Promise.resolve({ ok: false }),
+            onBackfillComposer: (text) => insertComposerText(text)
+          });
+        }
+      });
+      return true;
+    }
+
     function ensureDomShell() {
       if (!doc || typeof doc.createElement !== 'function') return null;
       if (hostEl && shadow) return shadow;
@@ -1352,7 +1426,7 @@
       rightSidebarPanelSettingsBtnEl.appendChild(createIconEl('settings'));
       rightSidebarPanelSettingsBtnEl.addEventListener('click', () => {
         const activeRec = activeRightSidebarEntryKey ? state.rightSidebarEntries.get(activeRightSidebarEntryKey) : null;
-        const targetPluginId = activeRec?.pluginId || null;
+        const targetPluginId = activeRec?.pluginId && activeRec.pluginId !== '__host__' ? activeRec.pluginId : null;
         closeRightSidebarPanel();
         closeAllPopovers(null);
         void openSettings({ tab: 'plugins', pluginId: targetPluginId });
@@ -20410,6 +20484,10 @@
       doc?.documentElement?.setAttribute?.('data-agy-shared-dom-signal', '1');
       ensureSharedObserver();
       evaluateSafeMode();
+      if (hasBridgeAvailable() || mergedOpts.enableExternalAgentsPanel === true) {
+        ensureDomShell();
+        ensureBuiltInExternalAgentsEntry();
+      }
     }
     startRuntimeHealthReporting();
 

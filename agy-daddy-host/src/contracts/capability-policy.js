@@ -298,6 +298,14 @@ const CAPABILITY_POLICY_TABLE = Object.freeze({
     enforcement: 'host-api-enforced',
     enforcementNote: '宿主 GitHub 连接写接口门禁强制校验，需持有 github:write 权限方可执行 PR/issue 评论与审批'
   }),
+  'agents:adapter': Object.freeze({
+    id: 'agents:adapter',
+    category: 'agents',
+    access: 'write',
+    trust: Object.freeze({ T0: 'auto', T1: 'warn-auto', T2: 'confirm' }),
+    enforcement: 'host-api-enforced',
+    enforcementNote: '宿主外部 Agent 底座适配器注册与托管进程门禁强制校验，需持有 agents:adapter 权限方可注册适配器与请求宿主托管子进程'
+  }),
   'env:*': Object.freeze({
     id: 'env:*',
     category: 'env',
@@ -562,6 +570,36 @@ const WORKER_IPC_CAPABILITY_TABLE = Object.freeze({
   'github:reviewPull': Object.freeze({
     access: 'write',
     requiredPermission: 'github:write',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'agents:registerAdapter': Object.freeze({
+    access: 'write',
+    requiredPermission: 'agents:adapter',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'agents:unregisterAdapter': Object.freeze({
+    access: 'write',
+    requiredPermission: 'agents:adapter',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'agents:listAdapters': Object.freeze({
+    access: 'read',
+    requiredPermission: null,
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'agents:sessionEvent': Object.freeze({
+    access: 'write',
+    requiredPermission: 'agents:adapter',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'agents:spawnProcess': Object.freeze({
+    access: 'exec',
+    requiredPermission: 'agents:adapter',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'agents:killProcess': Object.freeze({
+    access: 'exec',
+    requiredPermission: 'agents:adapter',
     allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
   })
 });

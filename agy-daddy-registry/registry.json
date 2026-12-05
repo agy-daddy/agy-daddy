@@ -518,6 +518,35 @@
         "net:outbound:api.telegram.org"
       ],
       "manifestSha512": "sha512-BRB5yGmfEty71met1A3kFRxKRCxZexBBlDKPUSM9B3JxpgwQZ+OAQCIMDbXffYpWcsrWyQokt1ylNFfJG3Timw=="
+    },
+    {
+      "id": "community.pi-agent",
+      "shortName": "pi-agent",
+      "publisher": "community",
+      "name": "Pi Agent 外部智能体",
+      "description": "社区 T1 外部 Agent 参考实现：通过宿主多 Agent 连接底座接入本地 pi coding agent CLI，支持流式输出、上下文交接、取消与超时清理",
+      "layer": 4,
+      "category": "agents",
+      "tags": [
+        "agents",
+        "pi-agent",
+        "cli",
+        "external-agent"
+      ],
+      "trustLevel": "T1",
+      "defaultEnabled": false,
+      "version": "1.2.0",
+      "npmPackage": "@agy-daddy/plugin-pi-agent",
+      "repo": "https://github.com/agy-daddy/agy-daddy.git",
+      "subpath": "agy-daddy-plugin-pi-agent",
+      "localRepo": "agy-daddy-plugin-pi-agent",
+      "engines": {
+        "agyDaddy": "^1.2.0"
+      },
+      "permissions": [
+        "agents:adapter"
+      ],
+      "manifestSha512": "sha512-CkBmOceoo115Fyn0vIuNlJPDsNT3pqgweNMChGnHGIHTbTkZ+PFfHK6X5FCRiB4Eh6Jl0pzjlztaX3FhZvmUtA=="
     }
   ]
 }

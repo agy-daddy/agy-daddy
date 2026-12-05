@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "id": "community.pi-agent",
+  "publisher": "community",
+  "version": "1.2.0",
+  "license": "MIT",
+  "displayName": {
+    "zh-CN": "Pi Agent 外部智能体",
+    "en": "Pi Agent Adapter"
+  },
+  "description": {
+    "zh-CN": "社区 T1 外部 Agent 参考实现：通过宿主多 Agent 连接底座接入本地 pi coding agent CLI，支持流式输出、上下文交接、取消与超时清理",
+    "en": "Community T1 external agent reference adapter connecting local pi coding agent CLI with streaming output, context handoff, cancellation, and timeout cleanup"
+  },
+  "engines": {
+    "agyDaddy": "^1.2.0"
+  },
+  "main": "./src/node.js",
+  "world": "isolated",
+  "activationEvents": [
+    "onStartup"
+  ],
+  "permissions": [
+    "agents:adapter"
+  ],
+  "contributes": {
+    "agents.adapters": [
+      {
+        "id": "pi",
+        "displayName": {
+          "zh-CN": "Pi Coding Agent",
+          "en": "Pi Coding Agent"
+        }
+      }
+    ],
+    "settings": [
+      {
+        "key": "binPath",
+        "type": "string",
+        "default": "pi",
+        "label": {
+          "zh-CN": "pi 可执行文件路径",
+          "en": "pi executable path"
+        }
+      },
+      {
+        "key": "model",
+        "type": "string",
+        "default": "",
+        "label": {
+          "zh-CN": "模型覆盖（可选，如 provider/model）",
+          "en": "Model override (optional)"
+        }
+      },
+      {
+        "key": "timeoutMs",
+        "type": "number",
+        "default": 120000,
+        "min": 5000,
+        "max": 1800000,
+        "label": {
+          "zh-CN": "单次任务超时时间（毫秒）",
+          "en": "Task timeout (ms)"
+        }
+      },
+      {
+        "key": "extraArgs",
+        "type": "string",
+        "default": "",
+        "label": {
+          "zh-CN": "附加 CLI 参数（可选）",
+          "en": "Extra CLI arguments (optional)"
+        }
+      }
+    ],
+    "locales": "./locales"
+  }
+}

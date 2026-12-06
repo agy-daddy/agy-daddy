@@ -31,9 +31,13 @@ const theme: Theme = {
   },
   setup() {
     const route = useRoute();
+    let zoom: ReturnType<typeof mediumZoom> | null = null;
     const initZoom = () => {
-      mediumZoom('.vp-doc img:not(.no-zoom), .agy-gallery-thumb img', {
-        background: 'rgba(15, 13, 24, 0.86)'
+      zoom?.close();
+      zoom?.detach();
+      zoom = mediumZoom('.vp-doc img:not(.no-zoom), .agy-gallery-thumb img', {
+        background: 'rgba(15, 13, 24, 0.86)',
+        margin: 16
       });
     };
 

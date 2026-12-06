@@ -18,6 +18,10 @@
 }
 
 .vp-doc img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
   border-radius: 10px;
   border: 1px solid var(--vp-c-divider);
   cursor: zoom-in;
@@ -37,6 +41,9 @@
 .medium-zoom-image--opened {
   z-index: 1000 !important;
   border-radius: 8px;
+  object-fit: contain;
+  max-width: 100vw;
+  max-height: 100dvh;
 }
 
 .mermaid {

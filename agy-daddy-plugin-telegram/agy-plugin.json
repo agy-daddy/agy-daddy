@@ -9,8 +9,8 @@
     "en": "Telegram Notifier"
   },
   "description": {
-    "zh-CN": "通过 Telegram Bot API sendMessage 推送 Agy-Daddy 任务状态通知（仅含事件类型、会话标题与时间，默认不含对话正文）",
-    "en": "Push Agy-Daddy task status notifications via Telegram Bot API sendMessage (event type, session title, and timestamp only; no conversation body)"
+    "zh-CN": "通过 Telegram Bot 推送任务状态通知（仅发送事件类型、会话标题与时间，默认不含对话正文）。",
+    "en": "Push task status notifications via Telegram Bot (sends event type, session title, and timestamp only; no conversation body)."
   },
   "engines": {
     "agyDaddy": "^1.2.0"

@@ -8,6 +8,10 @@
     "zh-CN": "PC Web 工作台",
     "en": "PC Web Harness"
   },
+  "description": {
+    "zh-CN": "独立浏览器端 PC 工作台，支持多会话对话、文件树、Git Diff、产物预览与内置终端。",
+    "en": "Standalone browser-based PC workbench with multi-session chat, file tree, Git diff, artifact preview, and integrated terminal."
+  },
   "engines": {
     "agyDaddy": "^1.0.0",
     "antigravity": ">=2.32.0"

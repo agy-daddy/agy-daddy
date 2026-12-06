@@ -9,8 +9,8 @@
       "type": "boolean",
       "default": true,
       "group": { "zh-CN": "通用", "en": "General" },
-      "label": { "zh-CN": "启用侧边栏增强", "en": "Enable Sidebar Enhancements" },
-      "description": { "zh-CN": "插件总开关；关闭后停止本地流式网关并完全恢复宿主原生侧边栏行为", "en": "Master switch; disables the local streaming gateway and restores native sidebar behavior when turned off" }
+      "label": { "zh-CN": "启用全能文件检视台", "en": "Enable Omni File Viewer" },
+      "description": { "zh-CN": "插件总开关；关闭后停止本地流式预览服务并恢复原生文件预览行为。", "en": "Master switch; stops the local streaming viewer service and restores native file preview behavior when turned off." }
     },
     {
       "key": "officialFirstDeferral",

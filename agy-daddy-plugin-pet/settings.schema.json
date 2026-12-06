@@ -47,22 +47,22 @@
       "default": "daddy-orb",
       "optionsCommand": "pet.listThemes",
       "options": [
-        { "value": "daddy-orb", "label": "紫晶脉冲灵 (Agy Pulse)" },
-        { "value": "abyssal-whale", "label": "深海算力鲸 (Abyssal Whale)" },
-        { "value": "sunny-sponge", "label": "阳光海绵块 (Sunny Sponge)" },
-        { "value": "nimble-mouse", "label": "机灵芝士鼠 (Nimble Mouse)" },
-        { "value": "aegis-visor", "label": "赤金机甲盔 (Aegis Visor)" },
-        { "value": "cyber-neko", "label": "霓虹义体猫 (Cyber Neko)" },
-        { "value": "arcade-chomp", "label": "街机像素豆 (Arcade Chomp)" },
-        { "value": "astro-shiba", "label": "星航柴犬 (Astro Shiba)" },
-        { "value": "vapor-dolphin", "label": "蒸汽波海豚 (Vapor Dolphin)" },
-        { "value": "cli-phantom", "label": "终端光标灵 (CLI Phantom)" },
-        { "value": "graffiti-cub", "label": "街头涂鸦熊 (Graffiti Cub)" },
-        { "value": "arcane-cat", "label": "奥术黑猫 (Arcane Cat)" }
+        { "value": "daddy-orb", "label": { "zh-CN": "紫晶脉冲灵", "en": "Agy Pulse" } },
+        { "value": "abyssal-whale", "label": { "zh-CN": "深海算力鲸", "en": "Abyssal Whale" } },
+        { "value": "sunny-sponge", "label": { "zh-CN": "阳光海绵块", "en": "Sunny Sponge" } },
+        { "value": "nimble-mouse", "label": { "zh-CN": "机灵芝士鼠", "en": "Nimble Mouse" } },
+        { "value": "aegis-visor", "label": { "zh-CN": "赤金机甲盔", "en": "Aegis Visor" } },
+        { "value": "cyber-neko", "label": { "zh-CN": "霓虹义体猫", "en": "Cyber Neko" } },
+        { "value": "arcade-chomp", "label": { "zh-CN": "街机像素豆", "en": "Arcade Chomp" } },
+        { "value": "astro-shiba", "label": { "zh-CN": "星航柴犬", "en": "Astro Shiba" } },
+        { "value": "vapor-dolphin", "label": { "zh-CN": "蒸汽波海豚", "en": "Vapor Dolphin" } },
+        { "value": "cli-phantom", "label": { "zh-CN": "终端光标灵", "en": "CLI Phantom" } },
+        { "value": "graffiti-cub", "label": { "zh-CN": "街头涂鸦熊", "en": "Graffiti Cub" } },
+        { "value": "arcane-cat", "label": { "zh-CN": "奥术黑猫", "en": "Arcane Cat" } }
       ],
       "group": { "zh-CN": "形象与动效", "en": "Theme & Motion" },
       "label": { "zh-CN": "桌宠主题", "en": "Pet theme" },
-      "description": { "zh-CN": "12 款内置 MIT 原创矢量主题及已导入的本地自定义形象", "en": "12 built-in MIT vector themes plus any locally imported custom packs" }
+      "description": { "zh-CN": "12 款内置原创矢量主题及已导入的本地自定义形象", "en": "12 built-in vector themes plus any locally imported custom packs" }
     },
     {
       "key": "petScale",
@@ -79,10 +79,10 @@
       "type": "enum",
       "default": "bottom-edge",
       "options": [
-        { "value": "bottom-edge", "label": "屏幕底部巡视" },
-        { "value": "screen-edges", "label": "屏幕边缘游走" },
-        { "value": "free-workarea", "label": "工作区自由漫步" },
-        { "value": "none", "label": "原地待命（不位移）" }
+        { "value": "bottom-edge", "label": { "zh-CN": "屏幕底部巡视", "en": "Patrol bottom edge" } },
+        { "value": "screen-edges", "label": { "zh-CN": "屏幕边缘游走", "en": "Roam screen edges" } },
+        { "value": "free-workarea", "label": { "zh-CN": "工作区自由漫步", "en": "Free roam in workarea" } },
+        { "value": "none", "label": { "zh-CN": "原地待命（不位移）", "en": "Stay in place" } }
       ],
       "group": { "zh-CN": "形象与动效", "en": "Theme & Motion" },
       "label": { "zh-CN": "游走模式", "en": "Roaming mode" },

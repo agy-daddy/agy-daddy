@@ -1474,15 +1474,15 @@ async function main(argv = process.argv.slice(2)) {
   agy-daddy audit [list|stats] [--plugin <id>] [--capability <cap>] [--outcome <o>] [--limit <n>] [--json]  查看插件敏感能力审计日志
   agy-daddy logs [--limit <n>] [--level <lvl>] [--source <src>] [--json]  查看已脱敏的宿主日志
   agy-daddy redact [rules|"<text>"] [--pii] [--mode placeholder|typed|partial|mask|hash] [--stdin] [--json]  本地敏感信息检测与脱敏
-  agy-daddy status [--json]                           查看守护进程、CDP 与插件状态
-  agy-daddy launcher [--launch-app] [--once] [--skip-inject] [--replace] [--json]  启动 Agy-Daddy Launcher 系统托盘与守护进程
-  agy-daddy live [--once] [--skip-inject] [--no-auto-relaunch] [--replace] [--json]    启动守护进程并执行 CDP 热注入
-  agy-daddy stop | restart | auto-on | auto-off       停止、自愈重启与开机自启管理
+  agy-daddy status [--json]                           查看守护进程、调试端口与插件状态
+  agy-daddy launcher [--launch-app] [--once] [--skip-inject] [--replace] [--json]  启动系统托盘与守护进程
+  agy-daddy live [--once] [--skip-inject] [--no-auto-relaunch] [--replace] [--json]    启动守护进程并注入插件
+  agy-daddy stop | restart | auto-on | auto-off       停止、重启守护进程与开机自启管理
   agy-daddy install-launcher [--dir <path>]           生成桌面端 Agy-Daddy Launcher 启动器与图标
   agy-daddy remote [--reset-token]                    查看手机远程链接或轮换配对令牌
   agy-daddy web [--port <n>] [--no-open] [--reset-token] 查看或打开 PC Web 工作台链接
-  agy-daddy update [--check] [--target all|host|registry|plugins|<id>] [--channel stable|next] [--source auto|npm|github] [--registry <url>] [--rollback] [--yes] [--dry-run] [--json]
-  agy-daddy upstreams [--json]                         追踪上游基线漂移
+  agy-daddy update [--check] [--target all|host|registry|plugins|<id>] [--channel stable|next] [--source auto|npm|github] [--registry <url>] [--rollback] [--yes] [--dry-run] [--json]  检查或执行版本更新
+  agy-daddy upstreams [--json]                         检查上游版本更新
   agy-daddy run <commandId>                           执行已安装插件贡献命令
   agy-daddy plugin list|install|check|update|pin|link|enable|disable|rollback|native|uninstall|audit
   agy-daddy plugin install --official [--tag latest|next] [--registry <url>]

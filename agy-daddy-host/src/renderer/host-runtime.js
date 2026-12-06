@@ -9482,7 +9482,7 @@
       const subtitleEl = rootEl.querySelector ? rootEl.querySelector('#agy-settings-page-subtitle') : null;
       if (subtitleEl) {
         subtitleEl.textContent = state.safeModeViewOpen && state.activeSettingsTab === 'plugins'
-          ? 'Safe Mode 诊断视图：统一展示故障摘要、14 锚点探活、插件健康与守护进程状态。'
+          ? '安全模式诊断视图：集中展示故障摘要、页面锚点状态、插件运行状态与守护进程信息。'
           : (SETTINGS_TAB_META[state.activeSettingsTab]?.subtitle || SETTINGS_TAB_META.plugins.subtitle);
       }
       const searchEl = rootEl.querySelector ? rootEl.querySelector('#agy-settings-search') : null;

@@ -9,8 +9,8 @@
     "en": "Visual Theme & Optics"
   },
   "description": {
-    "zh-CN": "独立视觉主题插件：默认零变动保持宿主原版外观，支持深空黑曜/暖炭玄岩/冷晶白/暖白画册光学预设、组件级样式自由定制与可选动效余晖开关",
-    "en": "Independent opt-in visual theme plugin: zero native UI changes by default, with optical presets, per-component style customization, and optional motion/afterglow controls"
+    "zh-CN": "独立视觉主题插件：默认保持原生外观，提供深浅色光学预设、组件级样式自定义与省电开关。",
+    "en": "Opt-in visual theme plugin: keeps native appearance by default, with light/dark optical presets, per-component styling, and power-save mode."
   },
   "engines": {
     "agyDaddy": "^1.0.0",

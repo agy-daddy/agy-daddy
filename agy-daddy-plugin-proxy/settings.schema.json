@@ -15,8 +15,8 @@
       "default": "direct",
       "group": { "zh-CN": "转发与网关", "en": "Gateway & Routing" },
       "options": [
-        { "value": "direct", "label": "直连 (DIRECT)" },
-        { "value": "upstream", "label": "上游代理 (Upstream)" }
+        { "value": "direct", "label": { "zh-CN": "直连 (DIRECT)", "en": "Direct" } },
+        { "value": "upstream", "label": { "zh-CN": "上游代理 (Upstream)", "en": "Upstream Proxy" } }
       ],
       "label": { "zh-CN": "转发模式", "en": "Forwarding mode" },
       "description": { "zh-CN": "选择直连出站或转发至下方配置的上游代理", "en": "Choose direct outbound or route via the configured upstream proxy" }

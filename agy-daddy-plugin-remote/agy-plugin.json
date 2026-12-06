@@ -9,8 +9,8 @@
     "en": "Remote Access"
   },
   "description": {
-    "zh-CN": "18765 手机极速 PWA 服务、四通道/Cloudflare 隧道与顶栏扫码浮窗",
-    "en": "Mobile PWA console on port 18765 with multi-channel/Cloudflare tunnels and topbar QR pairing popover"
+    "zh-CN": "手机远程控制台与扫码配对入口（默认端口 18765），支持局域网、Tailscale 与 Cloudflare 公网隧道。",
+    "en": "Mobile remote console and QR pairing (port 18765) over LAN, Tailscale, or Cloudflare Tunnel."
   },
   "engines": {
     "agyDaddy": "^1.0.0",

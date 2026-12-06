@@ -132,9 +132,13 @@ const items: GalleryItem[] = [
 }
 
 .agy-gallery-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  cursor: zoom-in;
   border: none;
   border-radius: 0;
 }

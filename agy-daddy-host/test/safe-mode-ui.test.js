@@ -444,20 +444,20 @@ test('Clicking Safe Mode pill opens independent 760x560 Shadow DOM modal and ren
     const composerRow = anchorsTable.querySelector('tr[data-anchor-name="composer.editor"]');
     assert.ok(composerRow);
     assert.equal(composerRow.getAttribute('data-anchor-status'), 'missing');
-    assert.match(composerRow.textContent, /MISSING/);
+    assert.match(composerRow.textContent, /缺失/);
     assert.match(composerRow.textContent, /agy-daddy\.demo/);
 
     const pluginsCard = shadow.querySelector('#agy-safe-mode-plugins-card');
-    assert.match(pluginsCard.textContent, /node: active/);
-    assert.match(pluginsCard.textContent, /renderer: unmounted/);
+    assert.match(pluginsCard.textContent, /后台：运行中/);
+    assert.match(pluginsCard.textContent, /界面：未挂载/);
     assert.match(pluginsCard.textContent, /Composer anchor missing/);
     assert.match(pluginsCard.textContent, /at mount \(\/plugins\/demo\/renderer\.js:12:9\)/);
 
     const sysCard = shadow.querySelector('#agy-safe-mode-system-card');
-    assert.match(sysCard.textContent, /PID 43210/);
+    assert.match(sysCard.textContent, /进程 43210/);
     assert.match(sysCard.textContent, /已隔离/);
     assert.match(sysCard.textContent, /v2\.35\.1/);
-    assert.match(sysCard.textContent, /hasDebugSwitch=true/);
+    assert.match(sysCard.textContent, /调试端口已开启/);
     assert.match(sysCard.textContent, /https:\/\/127\.0\.0\.1:51410\/conv-1/);
     assert.match(sysCard.textContent, /devtools:\/\/devtools\/bundled\/inspector\.html/);
     assert.match(sysCard.textContent, /unsupported_target_type/);

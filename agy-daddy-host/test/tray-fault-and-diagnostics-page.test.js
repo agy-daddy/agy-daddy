@@ -220,7 +220,7 @@ test('hideTrayIcon: true 下 5 类异常超过 5s 强显托盘图标、切告警
     },
     {
       code: 'injection_error',
-      expectedText: '宿内注入异常',
+      expectedText: '界面注入异常',
       trigger: () => {
         daemon.health.observe(runningHost, { port: 54320, targets: [target] });
         daemon.health.recordInjection({ targetId: target.id, error: 'renderer bootstrap crashed' });
@@ -667,4 +667,72 @@ test('常驻 Daemon GET /diagnostics 脱离 Antigravity 可访问并完整消费
   await flushMicrotasks(10);
   assert.equal(relaunchCalls.length, 1);
   assert.match(fakeDom.elements.get('action-status-text').textContent, /补参重启指令已执行/);
+});
+
+test('独立诊断页：初始实时刷新正常呈绿色，短暂断连切降级提示，恢复后重置为健康横幅', async () => {
+  const { renderDiagnosticsPageHtml } = require('../src/core/diagnostics-page');
+  const sampleHealth = {
+    daemon: { pid: 12345, bridgePort: 19999, startedAt: '2026-12-06T00:00:00Z', uptimeMs: 12000, inheritedSessionVars: [], hasSessionEnvPollution: false },
+    antigravity: { running: true, pid: 23456, version: '2.35.1', lastInjectedVersion: '2.35.1', hasDebugSwitch: true, upgradeEvents: [] },
+    cdp: { port: 54320, portsTried: [54320], reachable: true, targets: { total: 1, matched: [{ id: 'p1', type: 'page', title: 'Antigravity', url: 'https://127.0.0.1:54321/' }], filtered: [] } },
+    injection: { injectedCount: 1, probeSource: 'runtime', antigravityVersion: '2.35.1', lastInjectError: null, anchors: { total: 15, healthyCount: 15, missingCount: 0, items: [] } },
+    plugins: [{
+      id: 'agy-daddy.demo',
+      name: 'Demo',
+      enabled: true,
+      nodeState: 'active',
+      rendererMounted: true,
+      trustLevel: 'T0',
+      isolationReport: {
+        trustLevel: 'T0',
+        nodeIsolation: 'in-process',
+        grantedCapabilities: [{ permission: 'process:spawn', enforcement: 'in-process-trusted', enforced: true }]
+      }
+    }],
+    fault: { active: false, exceeded5s: false }
+  };
+
+  const html = renderDiagnosticsPageHtml({ port: 19999, token: 'tok', initialHealth: sampleHealth });
+  assert.doesNotMatch(html, /Daemon &amp; Launcher/);
+  assert.doesNotMatch(html, /\/json\/list/);
+  const fakeDom = createFakeDom(html);
+  let shouldFail = false;
+  const sandbox = {
+    document: fakeDom.document,
+    Node: fakeDom.FakeNode,
+    JSON,
+    Date,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    fetch: async () => {
+      if (shouldFail) throw new Error('Failed to fetch');
+      return { ok: true, status: 200, json: async () => sampleHealth };
+    }
+  };
+
+  vm.runInNewContext(fakeDom.scripts[0], sandbox);
+  await flushMicrotasks(8);
+
+  // 1. Live initial fetch succeeds -> green healthy banner, human-readable labels without raw jargon
+  assert.equal(fakeDom.elements.get('fault-banner').className, 'banner healthy');
+  assert.match(fakeDom.elements.get('fault-title').textContent, /运行健康/);
+  assert.doesNotMatch(fakeDom.elements.get('daemon-kv').textContent, /Daemon PID/);
+  assert.doesNotMatch(fakeDom.elements.get('injection-kv').textContent, /探活来源/);
+  assert.doesNotMatch(fakeDom.elements.get('plugins-wrap').textContent, /in-process|process:spawn/);
+  assert.match(fakeDom.elements.get('plugins-wrap').textContent, /底座内运行/);
+  assert.match(fakeDom.elements.get('plugins-wrap').textContent, /启动外部子进程/);
+
+  // 2. Subsequent refresh failure with cached snapshot -> warn banner (not contradictory fatal error)
+  shouldFail = true;
+  await fakeDom.elements.get('refresh-btn').click();
+  await flushMicrotasks(8);
+  assert.equal(fakeDom.elements.get('fault-banner').className, 'banner warn');
+  assert.match(fakeDom.elements.get('fault-title').textContent, /刷新健康状态失败，当前显示上次快照/);
+
+  // 3. Recovery -> banner cleanly resets back to healthy
+  shouldFail = false;
+  await fakeDom.elements.get('refresh-btn').click();
+  await flushMicrotasks(8);
+  assert.equal(fakeDom.elements.get('fault-banner').className, 'banner healthy');
+  assert.match(fakeDom.elements.get('fault-title').textContent, /运行健康/);
 });

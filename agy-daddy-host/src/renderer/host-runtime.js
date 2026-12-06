@@ -49,7 +49,7 @@
     HOST_API_INCOMPATIBLE: '新版本依赖更高版本的 @agy-daddy/host，请先升级底座。',
     DIRTY_WORKTREE: '当前源码目录存在未提交修改，已阻止自动拉取，请先提交或暂存。',
     UPDATE_LOCK_BUSY: '已有另一更新任务正在执行中，请稍后再试。',
-    UPDATE_ROLLBACK_TRIGGERED: '新版本启动探活异常，已自动回滚至上一稳定版本。',
+    UPDATE_ROLLBACK_TRIGGERED: '新版本启动检测异常，已自动回滚至上一稳定版本。',
     NO_ROLLBACK_SNAPSHOT: '未找到可用的历史备份快照，无法执行回滚。'
   };
 
@@ -151,7 +151,7 @@
 
   const SETTINGS_TAB_META = {
     plugins: {
-      subtitle: '安装与发现插件、管理已安装扩展及查看运行诊断。',
+      subtitle: '安装与发现插件、管理已安装插件与版本更新。',
       searchPlaceholder: '搜索插件或配置项...'
     },
     appearance: {
@@ -6257,7 +6257,7 @@
             state.hostHealth = res.hostHealth;
             state.hostHealthError = '';
           } else {
-            state.hostHealthError = res?.error || '无效的 hostHealth 响应';
+            state.hostHealthError = res?.error || '获取健康状态快照失败';
           }
           return state.hostHealth;
         } catch (err) {
@@ -7420,7 +7420,7 @@
       const localPath = plugin.installHealth?.symlinkTarget
         || (spec.startsWith('local:') ? spec.slice('local:'.length).trim() : '');
       if (localPath) {
-        chip.setAttribute('title', plugin.installHealth?.isSymlink ? `本地软链：${localPath}` : `本地目录：${localPath}`);
+        chip.setAttribute('title', plugin.installHealth?.isSymlink ? `本地链接：${localPath}` : `本地目录：${localPath}`);
       } else {
         chip.setAttribute('title', '本地安装');
       }
@@ -7456,7 +7456,7 @@
       if (isMissingPath) {
         const isBrokenLink = installHealth?.status === 'broken_symlink';
         const rawError = isBrokenLink && installHealth?.symlinkTarget
-          ? `软链目标已丢失：${installHealth.symlinkTarget}`
+          ? `本地链接目标已丢失：${installHealth.symlinkTarget}`
           : (p.health?.lastError || '插件安装目录已不存在（可能已被删除或移动）');
         const suggestion = bestRepair
           ? `检测到可用恢复源（${bestRepair.label}：${bestRepair.target}），可点击「一键修复」恢复路径并激活，也可手动指定本地目录或移除该失效记录。`
@@ -7874,8 +7874,8 @@
       }
 
       const reasons = [];
-      if (topbarMissing) reasons.push('顶栏挂载锚点 topbar.rightCluster 缺失');
-      if (settingsInjectionFailed) reasons.push('原生设置注入失败（settings.dialog / settings.nav 不可用）');
+      if (topbarMissing) reasons.push('未找到顶部操作栏入口位置');
+      if (settingsInjectionFailed) reasons.push('无法挂载到 Antigravity 原生设置页');
       if (pluginIssues.length > 0) {
         const names = pluginIssues.slice(0, 2).map((p) => p.displayName || p.id).join('、');
         reasons.push(`${pluginIssues.length} 个插件异常（${names}${pluginIssues.length > 2 ? ' 等' : ''}）`);
@@ -7934,7 +7934,7 @@
         labelText = `Agy ⚠️ ${next.pluginIssues.length} 插件异常`;
       }
 
-      const tipText = `Safe Mode：${next.reasons.join('；')}（点击打开独立诊断弹窗，可拖动调整位置）`;
+      const tipText = `安全模式：${next.reasons.join('；')}（点击打开独立诊断弹窗，可拖动调整位置）`;
       safeModePillBtnEl.setAttribute('title', tipText);
       safeModePillBtnEl.setAttribute('aria-label', tipText);
 
@@ -8439,7 +8439,7 @@
           state.manageToast = {
             tone: 'warn',
             spinning: false,
-            text: `${first.targetId} 升级后探活异常，已自动回滚至稳定版本（${formatUpdateErrorText(first.errorCode, first.errorMessage)}）`
+            text: `${first.targetId} 升级后检测异常，已自动回滚至稳定版本（${formatUpdateErrorText(first.errorCode, first.errorMessage)}）`
           };
         } else if (failed.length > 0 && succeeded.length === 0) {
           const first = failed[0];
@@ -9494,7 +9494,7 @@
       const subtitleEl = rootEl.querySelector ? rootEl.querySelector('#agy-settings-page-subtitle') : null;
       if (subtitleEl) {
         subtitleEl.textContent = state.safeModeViewOpen && state.activeSettingsTab === 'plugins'
-          ? 'Safe Mode 诊断视图：统一展示故障摘要、14 锚点探活、插件健康与守护进程状态。'
+          ? '安全模式诊断视图：集中展示异常摘要、页面锚点检测、插件健康与后台服务状态。'
           : (SETTINGS_TAB_META[state.activeSettingsTab]?.subtitle || SETTINGS_TAB_META.plugins.subtitle);
       }
       const searchEl = rootEl.querySelector ? rootEl.querySelector('#agy-settings-search') : null;
@@ -9920,7 +9920,7 @@
       installInput.type = 'text';
       installInput.id = 'agy-plugin-install-input';
       installInput.className = 'settings-input';
-      installInput.placeholder = '输入插件短名(如 design)、本地目录路径、github:作者/仓库 或 npm:包名';
+      installInput.placeholder = '插件名、本地路径、github:作者/仓库 或 npm:包名';
       installInput.setAttribute('aria-label', '插件来源地址');
       installInput.value = state.manageInstallSpec;
       installInput.addEventListener('input', () => { state.manageInstallSpec = installInput.value; });
@@ -9934,9 +9934,9 @@
       modeBtn.id = 'agy-install-mode-btn';
       modeBtn.className = 'ag-btn ag-install-mode-btn';
       modeBtn.setAttribute('title', state.manageCopyMode
-        ? '当前为复制安装，点击切换为本地软链'
-        : '当前为本地软链，点击切换为复制安装');
-      modeBtn.textContent = state.manageCopyMode ? '复制安装' : '本地软链';
+        ? '当前为复制安装（独立副本），点击切换为链接本地目录（开发调试用，实时同步）'
+        : '当前为链接本地目录（实时同步），点击切换为复制安装（独立副本）');
+      modeBtn.textContent = state.manageCopyMode ? '复制安装' : '链接目录';
       modeBtn.addEventListener('click', () => {
         state.manageCopyMode = !state.manageCopyMode;
         renderSettingsBody();
@@ -10626,7 +10626,7 @@
       return (specVal, extraOpts = {}) => {
         const spec = String(specVal || '').trim();
         if (!spec) {
-          state.manageToast = { tone: 'warn', spinning: false, text: '请输入插件目录路径、github: 或 npm: 地址' };
+          state.manageToast = { tone: 'warn', spinning: false, text: '请输入插件名、本地目录路径、github: 或 npm: 地址' };
           renderSettingsBody();
           return;
         }
@@ -10707,7 +10707,7 @@
               text: res?.hostRestartNotice?.message || `已安装 ${res.plugin?.id || spec}，需要重启 Antigravity 生效，不重启将无法使用`
             };
           } else {
-            state.manageToast = { tone: 'info', spinning: false, text: `已安装并热加载 ${res.plugin?.id || spec}` };
+            state.manageToast = { tone: 'info', spinning: false, text: `已安装并启用 ${res.plugin?.id || spec}` };
           }
         });
       };
@@ -12542,15 +12542,15 @@
         reloadBtn.disabled = Boolean(state.manageBusyId) || p.enabled === false;
         reloadBtn.appendChild(createIconEl('refresh'));
         const rlLbl = doc.createElement('span');
-        rlLbl.textContent = '重载';
+        rlLbl.textContent = '重新加载';
         reloadBtn.appendChild(rlLbl);
         reloadBtn.addEventListener('click', () => {
           state.manageConfirmUninstallId = null;
           state.managePendingNativeUninstall = null;
-          void runManageAction(p.id, `正在热重载 ${p.id}...`, async () => {
+          void runManageAction(p.id, `正在重新加载 ${p.id}...`, async () => {
             const res = await hostBridgePost('/host/reload', { pluginId: p.id });
             applyManagePayload(res);
-            state.manageToast = { tone: 'info', spinning: false, text: `已热重载 ${p.id}` };
+            state.manageToast = { tone: 'info', spinning: false, text: `已重新加载 ${p.id}` };
           });
         });
         rightCtrl.appendChild(reloadBtn);
@@ -12661,11 +12661,11 @@
       const enableDesc = doc.createElement('span');
       enableDesc.className = 'ag-sv-row-desc';
       if (issue?.isMissingPath) {
-        enableDesc.textContent = '插件目录或软链目标已丢失，修复路径后即可自动激活';
+        enableDesc.textContent = '插件目录或本地链接已丢失，修复路径后即可自动激活';
       } else if (p.enabled === false) {
         enableDesc.textContent = state.proxyFallback?.active && state.proxyFallback?.pluginId === p.id
           ? `当前已停用；本次会话已强制切换为 127.0.0.1:${state.proxyFallback.port} 直连兜底直到重启，下次启动不带 --proxy-server= 参数`
-          : '当前已停用，开启后立即热加载';
+          : '当前已停用，开启后立即生效';
       } else if (issue) {
         enableDesc.textContent = issue.circuitOpen
           ? '已触发熔断保护，请查看下方诊断并点击「解除熔断并激活」'
@@ -12822,7 +12822,7 @@
       srcDesc.className = 'ag-sv-row-desc';
       const sourceLabel = p.sourceKind === 'npm'
         ? 'npm'
-        : (p.sourceKind === 'github' ? 'GitHub' : (p.sourceKind === 'git' ? 'Git' : (p.sourceKind === 'local' ? '本地软链' : (p.sourceKind === 'bundled' ? '底座内置' : (p.sourceKind || '未知')))));
+        : (p.sourceKind === 'github' ? 'GitHub' : (p.sourceKind === 'git' ? 'Git' : (p.sourceKind === 'local' ? '本地链接' : (p.sourceKind === 'bundled' ? '底座内置' : (p.sourceKind || '未知')))));
       const trustHint = tLevel === 'T2'
         ? 'T2 第三方插件禁止静默自动更新'
         : (p.sourceKind === 'local' ? '本地源跳过自动覆盖' : '支持来源亲和更新检查');
@@ -12967,7 +12967,7 @@
         '插件诊断',
         issue
           ? '检测到该插件当前异常，请查看具体原因并尝试激活或修复。'
-          : '查看当前插件激活链路、运行世界与熔断健康度。'
+          : '查看当前插件激活状态、隔离模式与运行健康度。'
       );
       diagSection.id = 'agy-plugin-diagnostics-section';
       const diagCard = doc.createElement('div');
@@ -12993,7 +12993,7 @@
       } else {
         diagStatusDesc.textContent = p.enabled === false
           ? '插件当前处于已停用状态；如需使用请打开上方「启用插件」开关。'
-          : `世界=${p.world || 'isolated'} · 隔离=${p.nodeIsolation || 'in-process'} · mount=${metric.mountMs}ms · crashes=${crashes}`;
+          : `运行环境=${p.world === 'isolated' || !p.world ? '隔离沙箱' : p.world} · 进程隔离=${p.nodeIsolation === 'in-process' || !p.nodeIsolation ? '宿主内' : p.nodeIsolation} · 挂载=${metric.mountMs}ms · 崩溃=${crashes}`;
       }
       diagStatusInfo.appendChild(diagStatusTitle);
       diagStatusInfo.appendChild(diagStatusDesc);
@@ -17516,7 +17516,7 @@
       summaryRow.appendChild(sActions);
       diagCard.appendChild(summaryRow);
 
-      // 代码热载入与守护进程操作行
+      // 重新载入与后台服务操作行
       const reloadRow = doc.createElement('div');
       reloadRow.className = 'settings-pref-row';
       reloadRow.id = 'agy-diagnostics-reload-row';
@@ -17524,10 +17524,10 @@
       rInfo.className = 'ag-sv-row-info';
       const rTitle = doc.createElement('span');
       rTitle.className = 'ag-sv-row-title';
-      rTitle.textContent = '代码热载入与守护进程';
+      rTitle.textContent = '重新载入与后台服务';
       const rDesc = doc.createElement('span');
       rDesc.className = 'ag-sv-row-desc';
-      rDesc.textContent = '重新载入最新宿主界面与插件代码；改动核心守护进程后可重启进程。';
+      rDesc.textContent = '重新载入最新底座界面与插件代码；更新核心服务后可重启后台服务。';
       rInfo.appendChild(rTitle);
       rInfo.appendChild(rDesc);
 
@@ -17539,7 +17539,7 @@
       reloadAllBtn.id = 'agy-reload-all-btn';
       reloadAllBtn.className = 'ag-btn';
       reloadAllBtn.disabled = Boolean(state.manageBusyId) || !hasBridge;
-      reloadAllBtn.title = '重新构建并热载入最新宿主界面与所有已启用插件代码';
+      reloadAllBtn.title = '重新构建并加载最新底座界面与所有已启用插件';
       if (state.manageBusyId === '__diag_reload_all__') {
         const sp = doc.createElement('span');
         sp.className = 'ag-spinner';
@@ -17585,7 +17585,7 @@
       restartDaemonBtn.id = 'agy-restart-daemon-btn';
       restartDaemonBtn.className = 'ag-btn';
       restartDaemonBtn.disabled = Boolean(state.manageBusyId) || !hasBridge;
-      restartDaemonBtn.title = '重启后台守护进程以加载最新核心代码（将短暂重连 1–2 秒）';
+      restartDaemonBtn.title = '重启后台服务以加载最新核心代码（将短暂重连 1–2 秒）';
       if (state.manageBusyId === '__diag_restart_daemon__') {
         const sp = doc.createElement('span');
         sp.className = 'ag-spinner';
@@ -17594,10 +17594,10 @@
         restartDaemonBtn.appendChild(createIconEl('refresh'));
       }
       const restartDaemonLbl = doc.createElement('span');
-      restartDaemonLbl.textContent = state.manageBusyId === '__diag_restart_daemon__' ? '重启中...' : '重启守护进程';
+      restartDaemonLbl.textContent = state.manageBusyId === '__diag_restart_daemon__' ? '重启中...' : '重启后台服务';
       restartDaemonBtn.appendChild(restartDaemonLbl);
       restartDaemonBtn.addEventListener('click', () => {
-        void runManageAction('__diag_restart_daemon__', '正在重启守护进程以加载最新核心代码...', async () => {
+        void runManageAction('__diag_restart_daemon__', '正在重启后台服务以加载最新核心代码...', async () => {
           const res = await hostBridgePost('/host/daemon/restart', {
             rebuildRenderer: true,
             reason: 'diagnostics-ui'
@@ -17607,13 +17607,13 @@
             state.manageToast = {
               tone: 'info',
               spinning: false,
-              text: '测试模式已跳过守护进程重启'
+              text: '测试模式已跳过后台服务重启'
             };
           } else {
             state.manageToast = {
               tone: 'info',
               spinning: true,
-              text: '守护进程正在重启，界面将在 1–2 秒内自动重新载入...'
+              text: '后台服务正在重启，界面将在 1–2 秒内自动重新载入...'
             };
           }
         });
@@ -17954,8 +17954,8 @@
       summaryActions.appendChild(exitSafeViewBtn);
 
       const faultSection = createSectionBlock(
-        '故障摘要与升级事件',
-        '独立 Shadow DOM 诊断视图：聚合 daemon hostHealth 快照与宿内实时探活。',
+        '异常摘要与升级记录',
+        '独立诊断视图：汇总后台服务健康状态与页面实时检测结果。',
         summaryActions
       );
       faultSection.id = 'agy-safe-mode-diagnostics-view';
@@ -18001,10 +18001,10 @@
       const bDesc = doc.createElement('div');
       bDesc.className = 'ag-sm-banner-desc';
       const reasonParts = [];
-      if (fault?.reason) reasonParts.push(`Daemon: ${fault.reason}`);
-      if (safeStatus.reasons.length > 0) reasonParts.push(`宿内: ${safeStatus.reasons.join('；')}`);
+      if (fault?.reason) reasonParts.push(`后台服务：${fault.reason}`);
+      if (safeStatus.reasons.length > 0) reasonParts.push(`界面检测：${safeStatus.reasons.join('；')}`);
       if (fault?.since) reasonParts.push(`开始于 ${fault.since}`);
-      if (state.hostHealthError) reasonParts.push(`快照拉取失败: ${state.hostHealthError}`);
+      if (state.hostHealthError) reasonParts.push(`状态获取失败：${state.hostHealthError}`);
       bDesc.textContent = reasonParts.length > 0 ? reasonParts.join(' · ') : '所有核心锚点与插件均运行正常。';
       bannerMain.appendChild(bDesc);
 
@@ -18052,15 +18052,15 @@
       faultSection.appendChild(faultCard);
       body.appendChild(faultSection);
 
-      // 2. 14 锚点实时探活表
+      // 2. 页面锚点检测表
       const anchorRows = buildMergedAnchorRows(health, queryLower);
       const healthyAnchors = anchorRows.filter((r) => r.status === 'ok').length;
       const missingAnchorsCount = anchorRows.length - healthyAnchors;
-      const probeSourceLabel = health?.injection?.probeSource || 'runtime';
+      const probeSourceLabel = health?.injection?.probeSource === 'static' ? '静态配置' : '实时检测';
 
       const anchorSection = createSectionBlock(
-        `14 锚点实时探活表（命中 ${healthyAnchors}/${anchorRows.length} · 失效 ${missingAnchorsCount}）`,
-        `探活来源：${probeSourceLabel} · 逐项展示命中 selector（或 MISSING）与波及插件。`
+        `页面锚点检测（正常 ${healthyAnchors}/${anchorRows.length} · 缺失 ${missingAnchorsCount}）`,
+        `检测来源：${probeSourceLabel} · 逐项展示匹配规则与影响插件。`
       );
       const anchorCard = doc.createElement('div');
       anchorCard.className = 'settings-card-box';
@@ -18074,7 +18074,7 @@
 
       const thead = doc.createElement('thead');
       const headRow = doc.createElement('tr');
-      for (const colTitle of ['锚点', '状态', '命中 Selector', '波及插件']) {
+      for (const colTitle of ['锚点', '状态', '匹配规则', '影响插件']) {
         const th = doc.createElement('th');
         th.textContent = colTitle;
         headRow.appendChild(th);
@@ -18086,7 +18086,7 @@
       if (anchorRows.length === 0) {
         const tr = doc.createElement('tr');
         const td = doc.createElement('td');
-        td.textContent = '暂无锚点探活数据';
+        td.textContent = '暂无锚点检测数据';
         tr.appendChild(td);
         tbody.appendChild(tr);
       } else {
@@ -18103,12 +18103,12 @@
           const sChip = doc.createElement('span');
           sChip.className = 'ag-chip';
           sChip.setAttribute('data-tone', row.status === 'ok' ? 'accent' : 'danger');
-          sChip.textContent = row.status === 'ok' ? 'OK' : 'MISSING';
+          sChip.textContent = row.status === 'ok' ? '正常' : '缺失';
           tdStatus.appendChild(sChip);
 
           const tdSel = doc.createElement('td');
           tdSel.className = 'ag-sm-mono';
-          tdSel.textContent = row.matchedSelector || 'MISSING';
+          tdSel.textContent = row.matchedSelector || '未匹配';
 
           const tdAffected = doc.createElement('td');
           tdAffected.textContent = row.affectedPlugins.length > 0 ? row.affectedPlugins.join(', ') : '—';
@@ -18130,7 +18130,7 @@
       const pluginRows = buildMergedPluginHealthRows(health, queryLower);
       const pluginSection = createSectionBlock(
         `插件健康列表（${pluginRows.length}）`,
-        '展示每个插件的 node 激活态、renderer 挂载态、受缺失锚点影响情况与最近错误栈。'
+        '展示每个插件的后台服务状态、界面挂载状态、受缺失锚点影响情况与最近错误日志。'
       );
       const pluginCard = doc.createElement('div');
       pluginCard.className = 'settings-card-box';
@@ -18161,14 +18161,22 @@
 
           const chips = doc.createElement('div');
           chips.className = 'ag-plugin-actions';
+          const nodeStateLabels = {
+            active: '运行中',
+            not_applicable: '仅界面',
+            inactive: '未启动',
+            error: '异常',
+            starting: '启动中',
+            stopped: '已停止'
+          };
           const nodeChip = doc.createElement('span');
           nodeChip.className = 'ag-chip';
           nodeChip.setAttribute('data-tone', p.nodeState === 'error' || p.nodeState === 'inactive' ? 'danger' : (p.nodeState === 'active' ? 'accent' : 'muted'));
-          nodeChip.textContent = `node: ${p.nodeState}`;
+          nodeChip.textContent = `后台：${nodeStateLabels[p.nodeState] || p.nodeState}`;
           const renChip = doc.createElement('span');
           renChip.className = 'ag-chip';
           renChip.setAttribute('data-tone', p.rendererMounted ? 'accent' : (p.enabled ? 'warn' : 'muted'));
-          renChip.textContent = `renderer: ${p.rendererMounted ? 'mounted' : 'unmounted'}`;
+          renChip.textContent = `界面：${p.rendererMounted ? '已挂载' : '未挂载'}`;
           chips.appendChild(nodeChip);
           chips.appendChild(renChip);
 
@@ -18204,10 +18212,10 @@
       pluginSection.appendChild(pluginCard);
       body.appendChild(pluginSection);
 
-      // 4. Daemon / Antigravity / CDP 摘要
+      // 4. 后台服务 / Antigravity / 调试连接摘要
       const sysSection = createSectionBlock(
-        'Daemon / Antigravity / CDP 摘要',
-        '展示会话变量隔离状态、客户端版本与调试参数、CDP /json/list 目标匹配与过滤明细。'
+        '后台服务 / Antigravity / 调试连接摘要',
+        '展示环境变量隔离状态、客户端版本与调试端口开关、以及调试窗口连接明细。'
       );
       const sysCard = doc.createElement('div');
       sysCard.className = 'settings-card-box';
@@ -18219,15 +18227,15 @@
       const dInfo = health?.daemon;
       const envIsolationText = dInfo
         ? (dInfo.hasSessionEnvPollution
-          ? `存在污染 (${(dInfo.inheritedSessionVars || []).join(', ') || 'unknown'})`
-          : `已隔离（继承变量: ${(dInfo.inheritedSessionVars || []).length}）`)
-        : '未知（未连接 daemon）';
+          ? `存在异常（${(dInfo.inheritedSessionVars || []).join(', ') || '未知'}）`
+          : `已隔离（继承变量：${(dInfo.inheritedSessionVars || []).length}）`)
+        : '未知（未连接后台服务）';
       appendKvCardItem(
         kvGrid,
-        'Daemon & 会话变量隔离',
+        '后台服务与环境隔离',
         dInfo
-          ? `PID ${dInfo.pid ?? '—'} · 端口 ${dInfo.bridgePort ?? '—'} · ${envIsolationText}`
-          : `桥接端口 ${state.bridgePort || '—'} · ${envIsolationText}`
+          ? `进程 ${dInfo.pid ?? '—'} · 端口 ${dInfo.bridgePort ?? '—'} · ${envIsolationText}`
+          : `本地端口 ${state.bridgePort || '—'} · ${envIsolationText}`
       );
 
       const aInfo = health?.antigravity;
@@ -18235,7 +18243,7 @@
         kvGrid,
         'Antigravity 进程',
         aInfo
-          ? `v${aInfo.version || state.antigravityVersion} · PID ${aInfo.pid ?? '—'} · hasDebugSwitch=${String(Boolean(aInfo.hasDebugSwitch))} · ${aInfo.running ? '运行中' : '未运行'}`
+          ? `v${aInfo.version || state.antigravityVersion} · 进程 ${aInfo.pid ?? '—'} · 调试端口${aInfo.hasDebugSwitch ? '已开启' : '未开启'} · ${aInfo.running ? '运行中' : '未运行'}`
           : `v${state.antigravityVersion} · 暂无进程快照`
       );
 
@@ -18244,16 +18252,16 @@
       const filteredTargets = Array.isArray(cInfo?.targets?.filtered) ? cInfo.targets.filtered : [];
       appendKvCardItem(
         kvGrid,
-        'CDP 发现与 /json/list',
+        '调试连接（CDP）与窗口',
         cInfo
-          ? `端口 ${cInfo.port ?? '—'} · reachable=${String(Boolean(cInfo.reachable))} · 已匹配 ${matchedTargets.length} / 已过滤 ${filteredTargets.length}`
-          : '暂无 CDP 发现快照'
+          ? `端口 ${cInfo.port ?? '—'} · ${cInfo.reachable ? '已连通' : '无法连接'} · 已接入 ${matchedTargets.length} / 已忽略 ${filteredTargets.length}`
+          : '暂无调试连接快照'
       );
 
       appendKvCardItem(
         kvGrid,
-        '宿内注入与上次补参',
-        `injectedCount=${health?.injection?.injectedCount ?? 0} · lastRelaunch=${aInfo?.lastRelaunch?.status || '—'}${aInfo?.lastRelaunch?.reason ? ` (${aInfo.lastRelaunch.reason})` : ''}`
+        '界面注入与最近重启',
+        `已注入窗口 ${health?.injection?.injectedCount ?? 0} · 最近重启：${aInfo?.lastRelaunch?.status || '—'}${aInfo?.lastRelaunch?.reason ? `（${aInfo.lastRelaunch.reason}）` : ''}`
       );
 
       sysCard.appendChild(kvGrid);
@@ -18261,7 +18269,7 @@
       if (matchedTargets.length > 0 || filteredTargets.length > 0) {
         const cdpSub = doc.createElement('div');
         cdpSub.className = 'ag-diag-subhead';
-        cdpSub.textContent = `CDP 页面 URL 明细（已匹配 ${matchedTargets.length} · 被过滤 ${filteredTargets.length}）`;
+        cdpSub.textContent = `调试窗口地址明细（已接入 ${matchedTargets.length} · 已忽略 ${filteredTargets.length}）`;
         sysCard.appendChild(cdpSub);
 
         const cdpList = doc.createElement('div');
@@ -18280,7 +18288,7 @@
           const chip = doc.createElement('span');
           chip.className = 'ag-chip';
           chip.setAttribute('data-tone', 'accent');
-          chip.textContent = `已匹配 (${t.type || 'page'})`;
+          chip.textContent = `已接入 (${t.type || 'page'})`;
           head.appendChild(urlEl);
           head.appendChild(chip);
           item.appendChild(head);
@@ -18299,7 +18307,7 @@
           const chip = doc.createElement('span');
           chip.className = 'ag-chip';
           chip.setAttribute('data-tone', 'warn');
-          chip.textContent = `被过滤: ${f.filterReason}`;
+          chip.textContent = `已忽略：${f.filterReason}`;
           head.appendChild(urlEl);
           head.appendChild(chip);
           item.appendChild(head);

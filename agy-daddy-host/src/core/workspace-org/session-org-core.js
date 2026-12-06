@@ -49,9 +49,10 @@ function isCliSessionSource(source, projectId = '') {
   return pid === 'default-cli-project';
 }
 const LOCK_STALE_MS = 2000;
-const LOCK_RETRY_WAIT_MS = 15;
-const LOCK_TIMEOUT_MS = 500;
+const LOCK_RETRY_WAIT_MS = 10;
+const LOCK_TIMEOUT_MS = 10_000;
 const WATCH_DEBOUNCE_MS = 120;
+const TRANSIENT_FS_ERROR_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
 
 const SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
 
@@ -526,34 +527,58 @@ function acquireFileLockSync(lockPath) {
   const dir = path.dirname(lockPath);
   fs.mkdirSync(dir, { recursive: true });
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  const lockToken = `${process.pid}:${Date.now()}:${crypto.randomBytes(6).toString('hex')}`;
   while (true) {
     try {
       const fd = fs.openSync(lockPath, 'wx');
       try {
-        fs.writeSync(fd, JSON.stringify({ pid: process.pid, ts: Date.now() }), 0, 'utf8');
+        fs.writeSync(fd, JSON.stringify({ pid: process.pid, ts: Date.now(), token: lockToken }), 0, 'utf8');
       } finally {
         fs.closeSync(fd);
       }
-      return true;
+      return lockToken;
     } catch (err) {
-      if (err?.code !== 'EEXIST') throw err;
-      if (isLockStale(lockPath)) {
+      const code = err?.code;
+      if (code !== 'EEXIST' && !TRANSIENT_FS_ERROR_CODES.has(code)) throw err;
+      if (code === 'EEXIST' && isLockStale(lockPath)) {
         try {
           fs.unlinkSync(lockPath);
           continue;
         } catch {}
       }
       if (Date.now() >= deadline) {
-        try { fs.unlinkSync(lockPath); } catch {}
-        const fd = fs.openSync(lockPath, 'wx');
-        try {
-          fs.writeSync(fd, JSON.stringify({ pid: process.pid, ts: Date.now() }), 0, 'utf8');
-        } finally {
-          fs.closeSync(fd);
+        if (isLockStale(lockPath)) {
+          try { fs.unlinkSync(lockPath); } catch {}
+          continue;
         }
-        return true;
+        throw new Error(`Timed out acquiring file lock: ${lockPath}`);
       }
-      sleepSync(LOCK_RETRY_WAIT_MS);
+      sleepSync(LOCK_RETRY_WAIT_MS + Math.floor(Math.random() * 10));
+    }
+  }
+}
+
+function releaseFileLockSync(lockPath, lockToken) {
+  if (!lockPath) return;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      if (lockToken) {
+        const raw = fs.readFileSync(lockPath, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (parsed?.token && parsed.token !== lockToken) {
+          return;
+        }
+      }
+      fs.unlinkSync(lockPath);
+      return;
+    } catch (err) {
+      if (err?.code === 'ENOENT') return;
+      if (TRANSIENT_FS_ERROR_CODES.has(err?.code) && attempt < 5) {
+        sleepSync(10);
+        continue;
+      }
+      try { fs.unlinkSync(lockPath); } catch {}
+      return;
     }
   }
 }
@@ -569,7 +594,19 @@ function writeJsonAtomicSync(targetPath, data) {
   } finally {
     fs.closeSync(fd);
   }
-  fs.renameSync(tmp, targetPath);
+  for (let attempt = 0; attempt < 12; attempt++) {
+    try {
+      fs.renameSync(tmp, targetPath);
+      return;
+    } catch (err) {
+      if (TRANSIENT_FS_ERROR_CODES.has(err?.code) && attempt < 11) {
+        sleepSync(10 + attempt * 5);
+        continue;
+      }
+      try { fs.unlinkSync(tmp); } catch {}
+      throw err;
+    }
+  }
 }
 
 function buildOrgBusSummary(org, updatedBy, lastMutation = null) {
@@ -1264,11 +1301,18 @@ function createSessionOrgCore(options = {}) {
 
   function readDiskOrgRaw() {
     if (!orgPath || !fs.existsSync(orgPath)) return null;
-    try {
-      return JSON.parse(fs.readFileSync(orgPath, 'utf8'));
-    } catch {
-      return null;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      try {
+        return JSON.parse(fs.readFileSync(orgPath, 'utf8'));
+      } catch (err) {
+        if (TRANSIENT_FS_ERROR_CODES.has(err?.code) && attempt < 5) {
+          sleepSync(10);
+          continue;
+        }
+        return null;
+      }
     }
+    return null;
   }
 
   function loadPersistedOrg() {
@@ -1286,8 +1330,9 @@ function createSessionOrgCore(options = {}) {
   function mutateOrgAtomically(mutatorFn, opts = {}) {
     const updatedBy = opts.updatedBy || pluginId;
     const lockPath = orgPath ? `${orgPath}.lock` : null;
+    let lockToken = null;
     if (lockPath) {
-      acquireFileLockSync(lockPath);
+      lockToken = acquireFileLockSync(lockPath);
     }
     try {
       const latest = loadPersistedOrg();
@@ -1320,7 +1365,7 @@ function createSessionOrgCore(options = {}) {
       return { ok: true, org: clean, revision: clean.revision };
     } finally {
       if (lockPath) {
-        try { fs.unlinkSync(lockPath); } catch {}
+        releaseFileLockSync(lockPath, lockToken);
       }
     }
   }

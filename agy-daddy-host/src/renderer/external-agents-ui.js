@@ -306,7 +306,7 @@
         const emptyHint = doc.createElement('div');
         emptyHint.id = 'agy-ext-agent-empty';
         emptyHint.className = 'ag-sv-row-desc';
-        emptyHint.textContent = '暂无已注册的外部 Agent adapter。请在「插件管理」中启用 pi-agent 等外部 Agent 插件。';
+        emptyHint.textContent = '暂无可用的外部 Agent。请在「通用」设置中启用 pi-agent 等外部 Agent 插件。';
         adapterCard.appendChild(emptyHint);
       } else {
         const select = doc.createElement('select');
@@ -619,7 +619,7 @@
       backfillBtn.addEventListener('click', () => {
         if (!outputText.trim()) return;
         const ok = typeof ctx.onBackfillComposer === 'function' ? ctx.onBackfillComposer(outputText) : false;
-        state.backfillNotice = ok ? '已回填到 Antigravity 输入框' : '未找到输入框（composer.editor）';
+        state.backfillNotice = ok ? '已回填到 Antigravity 输入框' : '未找到 Antigravity 输入框，请先打开一个对话窗口';
         render();
       });
       outHead.appendChild(backfillBtn);

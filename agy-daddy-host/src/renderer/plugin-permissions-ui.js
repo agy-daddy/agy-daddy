@@ -7,24 +7,62 @@
     T2: 'T2 未审核'
   });
 
+  const PERMISSION_LABELS = Object.freeze({
+    'dom:read': '读取页面内容',
+    'dom:write': '修改页面界面',
+    'page:main-world': '访问主页面环境',
+    'rpc:read': '读取对话与状态',
+    'rpc:write': '修改对话与设置',
+    'bridge:route': '注册本地服务接口',
+    'fs:plugin-data': '读写插件数据目录',
+    'fs:brain-read': '只读会话记录目录',
+    'fs:user-files': '读取工作区文件',
+    'net:listen': '监听本地网络端口',
+    'net:outbound:*': '访问外部网络',
+    'process:spawn': '启动外部子进程',
+    'host:launch-args': '配置启动参数',
+    'host:control': '调用底座管理接口',
+    'native:install': '同步原生扩展配置',
+    'ui:desktop-overlay': '显示桌面悬浮窗口',
+    'notifications:channel': '注册通知通道',
+    'git:read': '读取 Git 状态',
+    'git:write': '执行 Git 变更操作',
+    'github:read': '读取 GitHub 信息',
+    'github:write': '提交 GitHub 操作',
+    'agents:adapter': '接入外部 Agent',
+    'env:*': '读取环境变量'
+  });
+
+  function formatPermissionLabel(perm) {
+    const p = String(perm || '');
+    if (PERMISSION_LABELS[p]) return PERMISSION_LABELS[p];
+    if (p.startsWith('net:outbound:')) return `访问外网（${p.slice('net:outbound:'.length)}）`;
+    if (p.startsWith('env:')) return `读取环境变量（${p.slice(4)}）`;
+    if (p.startsWith('fs:path:')) return `读取目录（${p.slice(8)}）`;
+    return p;
+  }
+
   function formatIsolationLabel(report, plugin) {
     const isolation = report?.nodeIsolation || plugin?.nodeIsolation || 'worker';
     const permModel = report?.permissionModel;
-    if (isolation === 'in-process') return '宿主进程内 (in-process)';
-    if (permModel === 'pending' || !permModel) return 'worker (未启动)';
-    if (permModel === 'unsupported') return 'worker (未启用 --permission)';
-    return `worker (${permModel} 已启用)`;
+    if (isolation === 'in-process') return '底座内运行';
+    if (permModel === 'pending' || !permModel) return '独立隔离进程（未启动）';
+    if (permModel === 'unsupported') return '独立隔离进程（未启用权限隔离）';
+    return '独立隔离进程（权限隔离已启用）';
   }
 
   function resolveCapModeLabel(cap) {
-    if (cap?.enforcementLabel) return cap.enforcementLabel;
-    if (cap?.enforcement === 'enforced') return '已启用';
+    const raw = String(cap?.enforcementLabel || '');
+    if (raw && raw !== 'IPC 强制' && raw !== '主进程信任' && raw !== '仅 fetch 校验') {
+      return raw;
+    }
+    if (cap?.enforcement === 'enforced') return '已隔离';
     if (cap?.enforcement === 'pending') return '未启动';
     if (cap?.enforcement === 'unsupported') return '未启用';
     if (cap?.enforcement === 'host-api-enforced') {
-      return String(cap.permission || '').startsWith('net:outbound:') ? '仅 fetch 校验' : 'IPC 强制';
+      return String(cap.permission || '').startsWith('net:outbound:') ? '仅网络请求校验' : '底座校验';
     }
-    if (cap?.enforcement === 'in-process-trusted') return '主进程信任';
+    if (cap?.enforcement === 'in-process-trusted') return '官方内置信任';
     return '仅声明';
   }
 
@@ -70,7 +108,7 @@
 
     const title = doc.createElement('span');
     title.className = 'ag-sv-row-title';
-    title.textContent = '实际授予能力与运行时隔离';
+    title.textContent = '权限与运行隔离';
     info.appendChild(title);
 
     const metaRow = doc.createElement('div');
@@ -93,13 +131,13 @@
       envChip.className = 'ag-chip';
       if (report?.envWhitelistActive === true) {
         envChip.setAttribute('data-tone', 'accent');
-        envChip.textContent = 'env 白名单已启用';
+        envChip.textContent = '环境变量白名单：已启用';
       } else if (report?.permissionModel === 'pending' || !report?.permissionModel) {
         envChip.setAttribute('data-tone', 'muted');
-        envChip.textContent = 'env 白名单（未启动）';
+        envChip.textContent = '环境变量白名单：未启动';
       } else {
         envChip.setAttribute('data-tone', 'warn');
-        envChip.textContent = 'env 白名单（未启用）';
+        envChip.textContent = '环境变量白名单：未启用';
       }
       metaRow.appendChild(envChip);
     }
@@ -113,8 +151,8 @@
         chip.className = 'ag-chip';
         chip.setAttribute('data-tone', cap.enforced ? 'accent' : 'muted');
         const modeText = resolveCapModeLabel(cap);
-        chip.textContent = `${cap.permission} · ${modeText}`;
-        if (cap.note) chip.setAttribute('title', cap.note);
+        chip.textContent = `${formatPermissionLabel(cap.permission)} · ${modeText}`;
+        chip.setAttribute('title', cap.note ? `${cap.permission}：${cap.note}` : String(cap.permission || ''));
         capTags.appendChild(chip);
       }
       info.appendChild(capTags);
@@ -142,11 +180,11 @@
       warnBox.setAttribute('style', 'margin-top:6px;padding:8px 10px;border-radius:8px;border:1px solid var(--ag-accent-border);background:var(--ag-accent-bg);');
       const enforcedList = Array.isArray(report?.enforcedSummary) && report.enforcedSummary.length > 0
         ? report.enforcedSummary.join('；')
-        : '宿主 IPC 能力表与 RPC 白名单校验';
+        : '宿主接口权限与白名单校验';
       const nonEnforcedList = Array.isArray(report?.declarativeSummary) && report.declarativeSummary.length > 0
         ? report.declarativeSummary.join('；')
-        : 'worker 状态待确认，原始网络出站/监听与页面 DOM 读写为声明式权限';
-      const headline = report?.t2Warning || 'T2 未审核隔离边界';
+        : '后台隔离状态待确认，网络访问与页面读写权限仅作声明登记';
+      const headline = report?.t2Warning || 'T2 未审核插件权限提示';
       warnBox.textContent = `${headline} — 已强制隔离：${enforcedList}。未强制隔离（仅声明/待启动）：${nonEnforcedList}。`;
       info.appendChild(warnBox);
     }

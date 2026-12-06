@@ -358,9 +358,9 @@ test('UI 权限提示：渲染实际授予能力、强制 vs 声明边界与 T2 
     isolationReport: report
   });
   assert.ok(section.textContent.includes('T2 未审核'));
-  assert.ok(section.textContent.includes('worker (--permission 已启用)'));
-  assert.ok(section.textContent.includes('fs:user-files · 已启用'));
-  assert.ok(section.textContent.includes('net:listen · 仅声明'));
+  assert.ok(section.textContent.includes('独立隔离进程（权限隔离已启用）'));
+  assert.ok(section.textContent.includes('读取工作区文件 · 已启用'));
+  assert.ok(section.textContent.includes('监听本地网络端口 · 仅声明'));
   assert.ok(section.textContent.includes('DEMO_VAR'));
   assert.ok(section.textContent.includes('已强制隔离'));
   assert.ok(section.textContent.includes('未强制隔离'));
@@ -403,7 +403,7 @@ test('UI 权限提示：渲染实际授予能力、强制 vs 声明边界与 T2 
   const diagHtml = renderDiagnosticsPageHtml({ port: 19999, token: 'tok' });
   assert.ok(diagHtml.includes('权限与隔离'));
   assert.ok(diagHtml.includes('T2 未审核'));
-  assert.ok(diagHtml.includes('仅 fetch 校验'));
+  assert.ok(diagHtml.includes('仅网络请求校验'));
   assert.ok(diagHtml.includes('未启动'));
 });
 
@@ -497,9 +497,9 @@ test('Regression #2: 不支持权限模型时拒绝启动非 T0 worker，UI 报�
 
   const doc = createMockDocument();
   const pendingSection = renderPluginPermissionsSection(doc, { id: 'third.pending', trustLevel: 'T2', isolationReport: pendingReport });
-  assert.ok(pendingSection.textContent.includes('worker (未启动)'));
-  assert.ok(pendingSection.textContent.includes('env 白名单（未启动）'));
-  assert.ok(pendingSection.textContent.includes('net:outbound:api.example.com · 仅 fetch 校验'));
+  assert.ok(pendingSection.textContent.includes('独立隔离进程（未启动）'));
+  assert.ok(pendingSection.textContent.includes('环境变量白名单：未启动'));
+  assert.ok(pendingSection.textContent.includes('访问外网（api.example.com） · 仅网络请求校验'));
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-iso-unsup-'));
   try {
@@ -804,15 +804,15 @@ test('Regression #8: 同一卡片随运行态变化重渲染，且 PERMISSION_MO
     trustLevel: 'T2',
     isolationReport: currentReport
   }));
-  assert.ok(card.querySelector('[data-agy-permissions-panel="1"]').textContent.includes('worker (--permission 已启用)'));
+  assert.ok(card.querySelector('[data-agy-permissions-panel="1"]').textContent.includes('独立隔离进程（权限隔离已启用）'));
   assert.equal(enhancer.enhanceNow(), 0);
 
   // 停用/未启动：--permission -> pending
   currentReport = buildPluginCapabilityReport({ id: 'third.live' }, trust, null);
   assert.equal(enhancer.enhanceNow(), 1);
   const pendingText = card.querySelector('[data-agy-permissions-panel="1"]').textContent;
-  assert.equal(pendingText.includes('worker (未启动)'), true);
-  assert.equal(pendingText.includes('worker (--permission 已启用)'), false);
+  assert.equal(pendingText.includes('独立隔离进程（未启动）'), true);
+  assert.equal(pendingText.includes('独立隔离进程（权限隔离已启用）'), false);
 
   // 不支持权限模型：pending -> unsupported（含拒绝原因）
   currentReport = buildPluginCapabilityReport({ id: 'third.live' }, trust, {
@@ -822,7 +822,7 @@ test('Regression #8: 同一卡片随运行态变化重渲染，且 PERMISSION_MO
   });
   assert.equal(enhancer.enhanceNow(), 1);
   const unsupText = card.querySelector('[data-agy-permissions-panel="1"]').textContent;
-  assert.equal(unsupText.includes('worker (未启用 --permission)'), true);
+  assert.equal(unsupText.includes('独立隔离进程（未启用权限隔离）'), true);
   assert.equal(unsupText.includes('PERMISSION_MODEL_UNSUPPORTED: test refusal'), true);
   enhancer.disconnect();
 

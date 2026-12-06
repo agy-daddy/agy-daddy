@@ -7,7 +7,7 @@
       "id": "agy-daddy.proxy",
       "shortName": "proxy",
       "name": "免重启网络代理网关",
-      "description": "本地固定转发网关 (127.0.0.1:18766)，支持免重启热切上游/直连/绕过规则与连通性分层探测",
+      "description": "本地固定转发网关 (127.0.0.1:18766)，支持免重启热切上游/直连/绕过规则与连通性探测",
       "layer": 1,
       "category": "network",
       "tags": [
@@ -35,7 +35,7 @@
       "id": "agy-daddy.zh-cn",
       "shortName": "zh-cn",
       "name": "客户端多语言",
-      "description": "10 语言界面全量词典与正则翻译（简/繁/日/韩/西/葡/法/俄/意/英）、无重启切换、思考与会话标题零 Token 翻译",
+      "description": "10 语言界面全量词典与正则翻译（简/繁/日/韩/西/葡/法/俄/意/英）、无重启切换、思维链多模转译（含 Antigravity 内置模型）与双语对照",
       "layer": 1,
       "category": "localization",
       "tags": [
@@ -92,7 +92,7 @@
       "id": "agy-daddy.context",
       "shortName": "context",
       "name": "上下文与实时速度",
-      "description": "当前对话实时状态面板与单点胶囊（上下文窗口、本对话累计 Token 与实时生成速度，顶栏或输入框下方二选一）",
+      "description": "实时显示当前对话的上下文窗口占用、累计 Token 与生成速度，可放在顶栏或输入框下方。",
       "layer": 2,
       "category": "observability",
       "tags": [
@@ -115,7 +115,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-context",
       "localRepo": "agy-daddy-plugin-context",
-      "manifestSha512": "sha512-kUg1/a2tCbefuGT7sAGZ1rNDQ9HT+npUNGh9dnp/cxMdn5CUDkUdQH0HnatSLmn4zfcgdDRwA5Fsz8iI3gK25A=="
+      "manifestSha512": "sha512-sYYDWJ6gaAx45YLOR4qoT/1JFnp6qrKNPFs0JZaR8QNzfsQ6CCd1nS+bDsRfPvsnjltlsu/t69vXHdLdOA9DuQ=="
     },
     {
       "id": "agy-daddy.usage",
@@ -149,7 +149,7 @@
       "id": "agy-daddy.chat-nav",
       "shortName": "chat-nav",
       "name": "对话栏增强",
-      "description": "右侧悬浮导航（顶/底/上下轮/思考展开与防折叠）、对话全文/正则检索、复制会话 ID 与多格式对话导出（MD/长图PNG/HTML/PDF）、批量会话归档与清理、内联文件编辑器与 Cmd+外链",
+      "description": "提供悬浮对话导航、大纲导轨、代码块折叠与吸顶、全文检索、多格式导出、批量会话归档及内联文件编辑。",
       "layer": 2,
       "category": "productivity",
       "tags": [
@@ -174,7 +174,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-chat-nav",
       "localRepo": "agy-daddy-plugin-chat-nav",
-      "manifestSha512": "sha512-wyiaPQW19E+Fa0hhEC+WOO98XtaM35AeRz36CeTQ5vQZ0zbu/u+/AYgVRbhVO0JgsFDybMmucTXdV5KS1ao45g=="
+      "manifestSha512": "sha512-tJV0sn/mz/OWOoePChhllvBODIMy11E6H0gsjH/KvOitPbto9d1ZlzzHjWP2iZFvqXayi+gacf/3g1tNBPi4fQ=="
     },
     {
       "id": "agy-daddy.quota",
@@ -207,7 +207,7 @@
       "id": "agy-daddy.composer",
       "shortName": "composer",
       "name": "输入框增强",
-      "description": "快捷提示词栏、幽灵追问补全、提示词优化与 Auto-Accept/高危预警",
+      "description": "输入框快捷指令栏、提示词一键优化与撤回、Tab 下一步幽灵建议与高危命令拦截",
       "layer": 3,
       "category": "productivity",
       "tags": [
@@ -237,7 +237,7 @@
       "id": "agy-daddy.remote",
       "shortName": "remote",
       "name": "远程访问",
-      "description": "18765 手机极速 PWA 服务、四通道/Cloudflare 隧道、多浏览器隔离与顶栏扫码浮窗",
+      "description": "手机远程控制台与扫码配对入口（默认端口 18765），支持局域网、Tailscale 与 Cloudflare 公网隧道。",
       "layer": 4,
       "category": "remote",
       "tags": [
@@ -263,13 +263,13 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-remote",
       "localRepo": "agy-daddy-plugin-remote",
-      "manifestSha512": "sha512-EaL9YY1VMjrHUYMGM5tiXysK7Lvtqk4Y+1cNOpLW500JBnbnipjJutnENHfbG0lIsK7JxDl3QHiRiJir5C4g9A=="
+      "manifestSha512": "sha512-tpugSe418PBpWGzAVUQH50POLa+ESv2TF95EV+9x/JZebJnBsuYzaCPCI3My7jEtxgklp8jmCWwlV4971wl66w=="
     },
     {
       "id": "agy-daddy.web",
       "shortName": "web",
       "name": "PC Web 工作台",
-      "description": "18767 本地安全 PC Web 桌面工作台：完整对话流、工作区文件树、Git Diff、Artifacts 与底座管理台",
+      "description": "独立浏览器端 PC 工作台，支持多会话对话、文件树、Git Diff、产物预览与内置终端。",
       "layer": 4,
       "category": "remote",
       "tags": [
@@ -293,13 +293,13 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-web",
       "localRepo": "agy-daddy-plugin-web",
-      "manifestSha512": "sha512-OuB6F0JvjTrK5Bn8cKMRYw4ig+61DLEQKazo0HGIwKzdNxsz5noyldzBOqsINCZRV1B3Ozp6I0inRldFoTQ5ug=="
+      "manifestSha512": "sha512-qkHwBG4lSooLouK/FxKwVGwDcYew5lRTL0LefnWO/gw1HtsFNunIT3o+e0Nz1m2JlaTxNY3k1MEKA0V+h4i20A=="
     },
     {
       "id": "agy-daddy.theme",
       "shortName": "theme",
       "name": "视觉主题与光学定制",
-      "description": "独立视觉主题插件：默认零变动保持宿主原生外观，支持光学预设、组件级样式自定义与可选动效余晖开关",
+      "description": "独立视觉主题插件：默认保持原生外观，提供深浅色光学预设、组件级样式自定义与省电开关。",
       "layer": 3,
       "category": "appearance",
       "tags": [
@@ -318,7 +318,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-theme",
       "localRepo": "agy-daddy-plugin-theme",
-      "manifestSha512": "sha512-Qh14vac04NrY1TOw5ikMS8qmxqjMmm/8crhLoquq/5pvsqT91s/m1LmeCcSjwqdT2u/VdEC1/RLo5d7brRcqvQ=="
+      "manifestSha512": "sha512-z1RCQsK90jDJKjWWbNV32nF3A6dhyTn370B5qzTVR2ioVIS+RhI2f4Ris5aNESD5k6M+c2ohXr665yeyqkKn3Q=="
     },
     {
       "id": "agy-daddy.design",
@@ -366,7 +366,7 @@
       "id": "agy-daddy.pet",
       "shortName": "pet",
       "name": "桌面与网页伴侣宠",
-      "description": "系统级透明置顶与 PC-Web 同步伴侣宠物：12 款 MIT 原创矢量主题、本地形象导入、Token 流速联动及多会话审阅提醒",
+      "description": "桌面置顶与 PC-Web 同步伴侣宠物，内置 12 款原创矢量主题，支持自定义形象导入、生成速度联动与多会话审阅提醒。",
       "layer": 4,
       "category": "appearance",
       "tags": [
@@ -389,13 +389,13 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-pet",
       "localRepo": "agy-daddy-plugin-pet",
-      "manifestSha512": "sha512-LQxo0nCcP9yNWgar86wTUGvvwf2BYyfvPsMg3fLWPhjO+k89JKuciPfOpw34Fv6mlUCUbbc5VRyLlYhlk3BjBw=="
+      "manifestSha512": "sha512-w6t47l5JuniQA80vCeQ14DSmSX+4SJoThbpaw1xcBBQWI+O5pkTSLVQp6pgyWLCpBwVJcwX1OE/pEvb+WGfktw=="
     },
     {
       "id": "agy-daddy.sidebar",
       "shortName": "sidebar",
       "name": "侧边栏与多工作区增强",
-      "description": "零侵入左侧边栏增强：项目分组、拖拽排序、Git 多 Worktree 子组聚合与会话沙盒强绑定",
+      "description": "左侧边栏增强：支持项目分组、拖拽排序、Git 多工作树聚合与工作区隔离。",
       "layer": 2,
       "category": "productivity",
       "tags": [
@@ -419,13 +419,13 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-sidebar",
       "localRepo": "agy-daddy-plugin-sidebar",
-      "manifestSha512": "sha512-PFuaVpD4d0Ie4+d7AHahvXIcvOx+mV1b8NN152CA0IYVog9SKJF6B968EQm/Wjo+hzoD17qpAg8JE+UyIJjt8g=="
+      "manifestSha512": "sha512-0H5lDxA55/PUlJKR6S8IM+WMwFOUn1NwCZpAP0iLcKBi0bh0h0HKc0Yw7N9Mao+guQsPum46Hgjgh1WbdSBVMQ=="
     },
     {
       "id": "agy-daddy.viewer",
       "shortName": "viewer",
       "name": "全能文件检视台",
-      "description": "本地 127.0.0.1 HTTP 206 流式检视台（超大音视频逐帧波形、大体积 CSV 虚拟表格、SVG 无损缩放、字体样张）与只读 Git 安全行内 Diff",
+      "description": "大文件流式预览台（音视频逐帧与波形打点、大体积 CSV 冻结表头与检索、SVG 无损缩放、字体样张）与工作区 Git 只读行内 Diff。",
       "layer": 2,
       "category": "productivity",
       "tags": [
@@ -455,13 +455,13 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-viewer",
       "localRepo": "agy-daddy-plugin-viewer",
-      "manifestSha512": "sha512-byhx+k/Eesuya2PPSBlG1egckX7/4P3L++RaSGDOE5AJv7QqskWRl3OhkkCV/BQC6jPp5WLAMOHTr9GGJYuGrw=="
+      "manifestSha512": "sha512-Nkir6hA6TVymT+GHwyXzLzq2pi9KjXq/7RJonTKYMhBFmvsJqKIf8UjmXJViz6CV7IGC9h8O68QnphSQekt53Q=="
     },
     {
       "id": "agy-daddy.customizations",
       "shortName": "customizations",
       "name": "自定义项增强中心",
-      "description": "原地替换原生自定义项页面或独立完整功能页：统一管理全局与工作区 .agents/ 下的 Skills、Rules、Hooks、MCP 与插件，20K Token 预算监控与 MCP 策略改写回滚",
+      "description": "统一管理全局与工作区的技能、规则、钩子、MCP 服务与插件，提供 20,000 Token 上下文预算监控与按需加载策略。",
       "layer": 2,
       "category": "productivity",
       "tags": [
@@ -487,14 +487,14 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-customizations",
       "localRepo": "agy-daddy-plugin-customizations",
-      "manifestSha512": "sha512-pH+k3z1l8bbXvZ6cI+X4xd/G30CDUfdCmIru36CIEtpLb9kzFSYr0+D2VUIksanXcXjMrr98DTUMOnQtGNt0UA=="
+      "manifestSha512": "sha512-lwo06M2nmZQnUTHReCzKMj6r86JEsRUtIy9jUgGXn+MYWgmD+T0a6EFb99U4A8w4XwEd6ME1bk+VbCJFu0T20g=="
     },
     {
       "id": "community.telegram-notifier",
       "shortName": "telegram",
       "publisher": "community",
       "name": "Telegram 通知通道",
-      "description": "社区 T1 开放通知通道参考实现：通过 Telegram Bot API sendMessage 推送回合结束、等待审批与出错提醒（默认仅含事件类型、会话标题与时间，不含对话正文）",
+      "description": "通过 Telegram Bot 推送任务状态通知（仅发送事件类型、会话标题与时间，默认不含对话正文）。",
       "layer": 4,
       "category": "notifications",
       "tags": [
@@ -517,14 +517,14 @@
         "notifications:channel",
         "net:outbound:api.telegram.org"
       ],
-      "manifestSha512": "sha512-BRB5yGmfEty71met1A3kFRxKRCxZexBBlDKPUSM9B3JxpgwQZ+OAQCIMDbXffYpWcsrWyQokt1ylNFfJG3Timw=="
+      "manifestSha512": "sha512-8pqtIOxBeUH53a0loBceOcHywNcDBFChFiVAonka5mkypPcrlivjV2yjaKLWykj+BFVlRFOrUrUFuDTM8nJyjA=="
     },
     {
       "id": "community.pi-agent",
       "shortName": "pi-agent",
       "publisher": "community",
       "name": "Pi Agent 外部智能体",
-      "description": "社区 T1 外部 Agent 参考实现：通过宿主多 Agent 连接底座接入本地 pi coding agent CLI，支持流式输出、上下文交接、取消与超时清理",
+      "description": "在外部 Agent 面板中接入本地 Pi Coding Agent CLI，支持流式输出、上下文交接、取消与超时清理。",
       "layer": 4,
       "category": "agents",
       "tags": [
@@ -546,7 +546,7 @@
       "permissions": [
         "agents:adapter"
       ],
-      "manifestSha512": "sha512-CkBmOceoo115Fyn0vIuNlJPDsNT3pqgweNMChGnHGIHTbTkZ+PFfHK6X5FCRiB4Eh6Jl0pzjlztaX3FhZvmUtA=="
+      "manifestSha512": "sha512-X6bSNIg6dLhXBnS6MLo1zpQNbjkrqMLNjZlyhsMP1jmv5WEwxUFoCR2draAIGjRQ9D45QejuQNmFThDT2GMRLg=="
     }
   ]
 }

@@ -242,7 +242,7 @@ function buildCapsuleSegments(snap, opts = {}) {
 
 function buildCapsuleTooltip(snap, opts = {}) {
   if (!snap || !snap.hasSession || snap.used === null) {
-    return '当前无活跃对话，点击打开实时监测面板';
+    return '当前无活跃对话，点击打开详情浮窗';
   }
   const su = snap.sessionUsage || {};
   const sessionTotal = su.totalTokens ?? snap.used;
@@ -260,15 +260,15 @@ function buildCapsuleTooltip(snap, opts = {}) {
     const costInfo = formatReferenceCost(snap.referenceCost);
     if (costInfo && costInfo.hasCost) {
       const partialNote = costInfo.partial ? ` · 含 ${costInfo.unpricedCount} 次未知模型` : '';
-      lines.push(`当前会话参考费用: ${costInfo.displayText} (${costInfo.currency} API 费率折算${partialNote})`);
+      lines.push(`本对话参考费用: ${costInfo.displayText} (${costInfo.currency} API 费率折算${partialNote})`);
     } else if (costInfo && costInfo.unpriced) {
-      lines.push('当前会话参考费用: -- (当前模型暂无公开单价)');
+      lines.push('本对话参考费用: -- (当前模型暂无公开单价)');
     }
   }
   if (Array.isArray(snap.alerts) && snap.alerts.length) {
     lines.push(`风险提示: ${snap.alerts.map((a) => a.message).join('；')}`);
   }
-  lines.push('点击展开详情面板与指标说明');
+  lines.push('点击展开详情浮窗');
   return lines.join('\n');
 }
 

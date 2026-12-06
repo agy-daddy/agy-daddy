@@ -9,8 +9,8 @@
     "en": "Context & Live Speed"
   },
   "description": {
-    "zh-CN": "当前对话实时状态面板与单点胶囊（上下文窗口、本对话累计 Token 与实时生成速度，顶栏或输入框下方二选一）",
-    "en": "Real-time current conversation monitor (context window, session tokens, live tok/s speed) with exclusive composer or topbar placement"
+    "zh-CN": "实时监测当前对话的上下文窗口、累计 Token 与生成速度，支持在输入框下方或顶栏显示胶囊及详情浮窗",
+    "en": "Real-time monitor for current conversation context window, token usage, and generation speed with capsule and detail popover"
   },
   "engines": {
     "agyDaddy": "^1.0.0",

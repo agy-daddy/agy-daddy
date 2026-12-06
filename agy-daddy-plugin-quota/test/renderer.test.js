@@ -425,14 +425,14 @@ test('403/429 backoff stops polling, renders chip/title, and probes once on expi
     // Topbar capsule text stays unchanged; title appends backoff indicator
     const lastUnit = env.unitUpdates[env.unitUpdates.length - 1];
     assert.match(lastUnit.label, /^G:80% · C:50% \(5H:.*W:.*\)$/);
-    assert.match(lastUnit.title, / · 退避中 \(HTTP 429\)$/);
+    assert.match(lastUnit.title, / · 请求受限 \(HTTP 429\)$/);
 
     // Popover chipsWrap contains warn chip with expected text
     const chipsWrap = env.panelNode.children[0].children[0];
-    const backoffChip = chipsWrap.children.find((c) => /请求退避中/.test(c.textContent));
+    const backoffChip = chipsWrap.children.find((c) => /请求受限/.test(c.textContent));
     assert.ok(backoffChip, 'expected backoff chip in Popover toolbar');
     assert.equal(backoffChip.getAttribute('data-tone'), 'warn');
-    assert.match(backoffChip.textContent, /^请求退避中 \(HTTP 429 · 约 \d+ 分钟后恢复\)$/);
+    assert.match(backoffChip.textContent, /^请求受限 \(HTTP 429 · 约 \d+ 分钟后重试\)$/);
 
     // Advance fake clock past backoffUntilMs and wait for single-shot probe timer
     phase = 'recovered';
@@ -443,9 +443,9 @@ test('403/429 backoff stops polling, renders chip/title, and probes once on expi
     assert.equal(env.getActivePolls().length, 1);
 
     const recoveredUnit = env.unitUpdates[env.unitUpdates.length - 1];
-    assert.doesNotMatch(recoveredUnit.title, /退避中/);
+    assert.doesNotMatch(recoveredUnit.title, /请求受限/);
     const recoveredChips = env.panelNode.children[0].children[0].children;
-    assert.equal(recoveredChips.some((c) => /请求退避中/.test(c.textContent)), false);
+    assert.equal(recoveredChips.some((c) => /请求受限/.test(c.textContent)), false);
   } finally {
     renderer.dispose();
   }

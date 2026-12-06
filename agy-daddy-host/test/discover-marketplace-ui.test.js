@@ -207,21 +207,60 @@ test('Discover 视图渲染分类、信任等级、声明权限、可更新标�
     await flushAsync();
     const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
 
-    // 1. 验证 Discover 视图标题、检查更新按钮、卡片信息（权限 + 分类 + 信任等级 + 版本 + 可更新标记）
+    // 1. 验证 Discover 视图标题、顶栏导航收敛、操作按钮语义与卡片信息（渐进式权限披露 + 分类 + 信任等级 + 版本 + 可更新标记）
     assert.ok(shadow.querySelector('#agy-marketplace-full-grid'));
     assert.match(shadow.querySelector('#agy-marketplace-header').textContent, /Discover/);
-    assert.ok(shadow.querySelector('#agy-marketplace-check-updates-btn'));
+    const tabBar = shadow.querySelector('#agy-settings-tab-bar');
+    assert.equal(Boolean(tabBar?.hidden || tabBar?.getAttribute?.('hidden') != null || tabBar?.style?.display === 'none'), true);
+
+    const chkBtn = shadow.querySelector('#agy-marketplace-check-updates-btn');
+    const refBtn = shadow.querySelector('#agy-marketplace-refresh-btn');
+    assert.ok(chkBtn);
+    assert.ok(refBtn);
+    assert.notEqual(
+      chkBtn.querySelector('svg')?.innerHTML,
+      refBtn.querySelector('svg')?.innerHTML,
+      '检查更新与刷新目录不应共用相同图标'
+    );
 
     const proxyCard = shadow.querySelector('[data-market-installed-id="agy-daddy.proxy"]');
     assert.ok(proxyCard);
+    assert.equal(proxyCard.querySelector('.ag-market-card-title').tagName.toLowerCase(), 'h3');
+    assert.equal(proxyCard.querySelector('.ag-market-card-title').textContent, '免重启网络代理网关');
+    assert.equal(proxyCard.querySelector('.ag-market-source-chip'), null, '官方源卡片不应重复显示来源徽章');
+    assert.equal(proxyCard.querySelector('.agy-trust-badge').textContent, 'T0 官方');
     assert.equal(proxyCard.querySelector('[data-market-update-badge="agy-daddy.proxy"]').textContent, '可更新 v1.3.0');
     assert.ok(proxyCard.querySelector('[data-market-upgrade="agy-daddy.proxy"]'));
     assert.ok(proxyCard.querySelector('[data-market-toggle="agy-daddy.proxy"]').checked);
     assert.ok(proxyCard.querySelector('[data-market-uninstall="agy-daddy.proxy"]'));
-    // 超过 4 项权限折叠为 +1
-    const proxyPermsText = proxyCard.querySelector('[data-market-perms="agy-daddy.proxy"]').textContent;
-    assert.match(proxyPermsText, /bridge:route/);
-    assert.match(proxyPermsText, /\+1/);
+
+    // 权限渐进式披露：默认折叠为摘要按钮，点击展开后显示具体权限项，再次点击收起
+    const proxyPermToggle = proxyCard.querySelector('[data-market-perms="agy-daddy.proxy"]');
+    const proxyPermDrawer = proxyCard.querySelector('.ag-market-perm-drawer');
+    const isDrawerHidden = (el) => Boolean(el?.hidden || el?.getAttribute?.('hidden') != null || el?.style?.display === 'none');
+    assert.equal(proxyPermToggle.textContent, '需 5 项权限 · 查看');
+    assert.equal(proxyPermToggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(isDrawerHidden(proxyPermDrawer), true);
+    proxyPermToggle.click();
+    assert.equal(proxyPermToggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(proxyPermToggle.textContent, '收起权限 (5)');
+    assert.equal(isDrawerHidden(proxyPermDrawer), false);
+    assert.match(proxyPermDrawer.textContent, /bridge:route/);
+    proxyPermToggle.click();
+    assert.equal(proxyPermToggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(isDrawerHidden(proxyPermDrawer), true);
+
+    // 官方源 T1 卡片也不应同时出现「官方」+「T1 社区」冲突标签
+    const designCard = shadow.querySelector('[data-catalog-id="agy-daddy.design"]');
+    assert.ok(designCard);
+    assert.equal(designCard.querySelector('.ag-market-source-chip'), null);
+    assert.equal(designCard.querySelector('.agy-trust-badge').textContent, 'T1 社区');
+
+    // 非官方来源卡片保留来源徽章 + 信任徽章
+    const t2Card = shadow.querySelector('[data-catalog-id="third.t2-helper"]');
+    assert.ok(t2Card);
+    assert.ok(t2Card.querySelector('.ag-market-source-chip'));
+    assert.equal(t2Card.querySelector('.agy-trust-badge').textContent, 'T2 未审核');
 
     // 旧版条目（无 category/permissions）正常渲染且显示「无额外权限」
     const legacyCard = shadow.querySelector('[data-catalog-id="community.legacy-catalog"]');
@@ -480,6 +519,71 @@ test('Discover 内一站式生命周期：T1/T2 权限确认安装 -> 启用/停
     assert.ok(calls.some((c) => c.path === '/host/plugins/toggle' && c.body.enabled === false));
     assert.ok(calls.some((c) => c.path === '/host/updates/apply'));
     assert.ok(calls.some((c) => c.path === '/host/plugins/uninstall' && c.body.confirmNativeDelete === true));
+  } finally {
+    await host.dispose();
+  }
+});
+
+test('registry.json 全部分类在 Discover 筛选栏均有中文映射且无裸露英文 key', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const registryPath = path.join(__dirname, '..', 'data', 'registry.json');
+  const registry = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+  const registryPlugins = Array.isArray(registry.plugins) ? registry.plugins : [];
+  const expectedCategories = Array.from(new Set(registryPlugins.map((p) => p.category).filter(Boolean)));
+  assert.ok(expectedCategories.length >= 9, `应至少包含 9 个分类，实际 ${expectedCategories.length}`);
+
+  const doc = createTestHostDoc();
+  const fetchFn = async (url) => {
+    const pathname = new URL(url).pathname;
+    if (pathname === '/host/plugins') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          plugins: [],
+          catalog: registryPlugins.map((p) => ({
+            ...p,
+            sourceId: 'official',
+            sourceName: 'Agy-Daddy 官方源',
+            sourceType: 'official'
+          })),
+          sources: [{ id: 'official', name: 'Agy-Daddy 官方源', type: 'official', enabled: true, priority: 0 }]
+        })
+      };
+    }
+    if (pathname === '/host/marketplace/sources') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          sources: [{ id: 'official', name: 'Agy-Daddy 官方源', type: 'official', enabled: true, priority: 0 }]
+        })
+      };
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  };
+
+  const host = createHostRuntime({
+    document: doc,
+    window: doc.defaultView,
+    bridgePort: 45453,
+    hostToken: 'tok-reg-cats',
+    fetch: fetchFn
+  });
+
+  try {
+    await host.openSettings({ tab: 'discover' });
+    await flushAsync();
+    const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
+    for (const cat of expectedCategories) {
+      const btn = shadow.querySelector(`[data-category-filter="${cat}"]`);
+      assert.ok(btn, `缺少分类按钮: ${cat}`);
+      assert.notEqual(btn.textContent.trim(), cat, `分类 ${cat} 仍显示裸英文 key`);
+      assert.match(btn.textContent, /[\u4e00-\u9fff]/, `分类 ${cat} 应包含中文标签`);
+    }
   } finally {
     await host.dispose();
   }

@@ -115,7 +115,7 @@ function buildHealthSummaryItem(health) {
     label: summaryLabel,
     enabled: true,
     isBuiltin: true,
-    tooltip: '查看 Daemon / Antigravity / CDP / 14 锚点 / 插件 5 段健康快照摘要',
+    tooltip: '查看守护进程、Antigravity、CDP、锚点与插件运行状态',
     submenu: [
       { id: 'host:health-daemon', type: 'normal', label: daemonLine, enabled: false },
       { id: 'host:health-antigravity', type: 'normal', label: agLine, enabled: false },
@@ -172,19 +172,19 @@ function computeHealthTraySignature(health) {
 const DEFAULT_TRAY_ITEMS = Object.freeze([
   Object.freeze({
     id: DEFAULT_TRAY_MENU_IDS.LAUNCH_ANTIGRAVITY,
-    label: 'antigravity增强版启动入口',
+    label: '启动 Antigravity 增强版',
     type: 'normal',
     group: 'primary',
     order: 100,
-    tooltip: '启动或切换至 Antigravity 增强版（自动注入 CDP 插件宿主）'
+    tooltip: '启动或切换至 Antigravity 增强版（自动加载插件）'
   }),
   Object.freeze({
     id: DEFAULT_TRAY_MENU_IDS.PLUGIN_SETTINGS,
-    label: '插件设置入口',
+    label: '插件与设置中心',
     type: 'normal',
     group: 'primary',
     order: 200,
-    tooltip: '打开 Agy-Daddy 插件管理与设置中心'
+    tooltip: '打开 Agy-Daddy 插件管理与设置'
   }),
   Object.freeze({
     id: DEFAULT_TRAY_MENU_IDS.RESTART_DAEMON,

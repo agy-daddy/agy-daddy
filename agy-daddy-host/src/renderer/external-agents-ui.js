@@ -306,7 +306,7 @@
         const emptyHint = doc.createElement('div');
         emptyHint.id = 'agy-ext-agent-empty';
         emptyHint.className = 'ag-sv-row-desc';
-        emptyHint.textContent = '暂无已注册的外部 Agent adapter。请在「插件管理」中启用 pi-agent 等外部 Agent 插件。';
+        emptyHint.textContent = '暂无已启用的外部 Agent 插件。请在「插件管理」中启用 Pi Agent 等外部 Agent 插件。';
         adapterCard.appendChild(emptyHint);
       } else {
         const select = doc.createElement('select');
@@ -619,7 +619,7 @@
       backfillBtn.addEventListener('click', () => {
         if (!outputText.trim()) return;
         const ok = typeof ctx.onBackfillComposer === 'function' ? ctx.onBackfillComposer(outputText) : false;
-        state.backfillNotice = ok ? '已回填到 Antigravity 输入框' : '未找到输入框（composer.editor）';
+        state.backfillNotice = ok ? '已回填到 Antigravity 输入框' : '未找到当前对话输入框';
         render();
       });
       outHead.appendChild(backfillBtn);
@@ -648,7 +648,7 @@
       pre.style.wordBreak = 'break-word';
       pre.style.maxHeight = '260px';
       pre.style.overflowY = 'auto';
-      pre.textContent = outputText || '（暂无输出）';
+      pre.textContent = outputText || '（暂无输出，发送任务后将在此实时显示）';
       outCard.appendChild(pre);
       wrap.appendChild(outCard);
     }

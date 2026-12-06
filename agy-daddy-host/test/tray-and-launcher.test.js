@@ -154,8 +154,8 @@ test('TrayManager：默认 4 项基础菜单、插件动态注册、排序权重
   await tray.start();
   const initialLabels = backend.lastPayload.items.filter((i) => i.type !== 'separator').map((i) => i.label);
   assert.deepEqual(initialLabels, [
-    'antigravity增强版启动入口',
-    '插件设置入口',
+    '启动 Antigravity 增强版',
+    '插件与设置中心',
     '重启守护进程',
     '退出'
   ]);

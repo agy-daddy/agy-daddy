@@ -24,7 +24,7 @@
   "revert.btnTitle": "回滚到此轮次",
   "revert.modalTitle": "确认回滚到第 #{index} 轮？",
   "revert.irreversible": "此操作不可逆：将截断该轮次之后的所有对话步骤。",
-  "revert.scopeBoth": "同时回退该轮次之后的工作区文件更改（基于原生 RevertToCascadeStep）。",
+  "revert.scopeBoth": "同时回退该轮次之后的工作区文件更改。",
   "revert.scopeChatOnly": "仅回退对话记录，保留工作区文件当前状态。",
   "revert.conversationOnlyLabel": "仅回退对话（保留工作区文件更改）",
   "revert.cancel": "取消",

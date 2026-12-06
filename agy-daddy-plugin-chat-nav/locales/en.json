@@ -24,7 +24,7 @@
   "revert.btnTitle": "Revert to this turn",
   "revert.modalTitle": "Revert to Turn #{index}?",
   "revert.irreversible": "This action is irreversible: all conversation steps after this turn will be truncated.",
-  "revert.scopeBoth": "Workspace file changes made after this turn will also be reverted (via native RevertToCascadeStep).",
+  "revert.scopeBoth": "Workspace file changes made after this turn will also be reverted.",
   "revert.scopeChatOnly": "Conversation only: workspace files will be kept as-is.",
   "revert.conversationOnlyLabel": "Conversation only (keep workspace file changes)",
   "revert.cancel": "Cancel",

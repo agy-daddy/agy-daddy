@@ -7,7 +7,7 @@
       "default": true,
       "group": { "zh-CN": "显示位置与采样", "en": "Display & Sampling" },
       "label": { "zh-CN": "显示上下文窗口与面板", "en": "Show context window & panel" },
-      "description": { "zh-CN": "默认开启；关闭后隐藏输入框下方及顶栏的自绘上下文胶囊（若同时关闭下方「点击官方上下文指示器打开详情面板」，详情面板亦关闭），可与 Antigravity 官方上下文显示结合使用（后台采样、缓存断崖自动压缩、MCP 与跨插件状态仍保持运行）", "en": "Enabled by default; turn off to hide the custom context capsule in the composer and topbar (detail panel also closes unless native indicator hook below is enabled), pairing cleanly with Antigravity's native context display while background telemetry, auto-compact, MCP, and cross-plugin state keep running" }
+      "description": { "zh-CN": "默认开启；关闭后隐藏自绘上下文胶囊。可与 Antigravity 原生上下文指示器搭配使用，后台采样与自动压缩仍会保持运行。", "en": "Enabled by default; turn off to hide the custom context capsule while keeping background sampling and auto-compaction active." }
     },
     {
       "key": "attachOfficialContextIndicator",
@@ -15,15 +15,15 @@
       "default": false,
       "group": { "zh-CN": "显示位置与采样", "en": "Display & Sampling" },
       "label": { "zh-CN": "点击官方上下文指示器打开详情面板", "en": "Open detail panel from native context indicator" },
-      "description": { "zh-CN": "独立开关，默认关闭；开启后点击 Antigravity 官方上下文指示器（需在官方「设置 → Appearance → Advanced Settings」开启 Context and quota indicator）将切换 agy-daddy 详情面板并拦截官方弹窗冲突，关闭自绘显示后亦可独立生效", "en": "Independent toggle (default OFF); when enabled, clicking Antigravity's native context indicator toggles the agy-daddy detail panel cleanly and suppresses the conflicting native popover, working even when the custom capsule is hidden" }
+      "description": { "zh-CN": "默认关闭；开启后点击 Antigravity 原生上下文指示器即可打开详情面板（需先在官方外观高级设置中开启该指示器）。", "en": "Default OFF; when enabled, clicking Antigravity's native context indicator opens the detail panel (requires enabling the native indicator in Appearance settings)." }
     },
     {
       "key": "displayLocation",
       "type": "enum",
       "default": "composer",
       "options": [
-        { "value": "composer", "label": "输入框下方" },
-        { "value": "topbar", "label": "顶栏" }
+        { "value": "composer", "label": { "zh-CN": "输入框下方", "en": "Below composer" } },
+        { "value": "topbar", "label": { "zh-CN": "顶栏", "en": "Topbar" } }
       ],
       "group": { "zh-CN": "显示位置与采样", "en": "Display & Sampling" },
       "label": { "zh-CN": "胶囊显示位置", "en": "Capsule position" },
@@ -62,7 +62,7 @@
       "type": "string",
       "default": "240K",
       "group": { "zh-CN": "缓存断崖与压缩", "en": "Cache Cliff & Compaction" },
-      "placeholder": "240K 或 50%",
+      "placeholder": { "zh-CN": "240K 或 50%", "en": "240K or 50%" },
       "label": { "zh-CN": "预警阈值", "en": "Warning threshold" },
       "description": { "zh-CN": "支持绝对值（如 240K / 240000）或窗口百分比（如 50%）；达到后胶囊变橙提醒", "en": "Supports absolute tokens (e.g. 240K / 240000) or window percentage (e.g. 50%)" }
     },
@@ -71,7 +71,7 @@
       "type": "string",
       "default": "328K",
       "group": { "zh-CN": "缓存断崖与压缩", "en": "Cache Cliff & Compaction" },
-      "placeholder": "328K 或 70%",
+      "placeholder": { "zh-CN": "328K 或 70%", "en": "328K or 70%" },
       "label": { "zh-CN": "断崖阈值", "en": "Critical cliff threshold" },
       "description": { "zh-CN": "支持绝对值（如 328K / 328000）或窗口百分比（如 70%）；达到后标记高风险断崖", "en": "Supports absolute tokens (e.g. 328K / 328000) or window percentage (e.g. 70%)" }
     },
@@ -80,14 +80,14 @@
       "type": "enum",
       "default": "remind",
       "options": [
-        { "value": "remind", "label": "仅提醒" },
-        { "value": "idle_prompt", "label": "仅预警快捷按钮" },
-        { "value": "cliff_auto", "label": "仅断崖自动压缩" },
-        { "value": "idle_and_cliff", "label": "预警快捷按钮 + 断崖自动压缩" }
+        { "value": "remind", "label": { "zh-CN": "仅提醒", "en": "Remind only" } },
+        { "value": "idle_prompt", "label": { "zh-CN": "预警时显示快捷压缩按钮", "en": "Quick compact button on warning" } },
+        { "value": "cliff_auto", "label": { "zh-CN": "达断崖时自动压缩", "en": "Auto-compact at cliff" } },
+        { "value": "idle_and_cliff", "label": { "zh-CN": "预警快捷按钮 + 断崖自动压缩", "en": "Quick button + auto-compact" } }
       ],
       "group": { "zh-CN": "缓存断崖与压缩", "en": "Cache Cliff & Compaction" },
       "label": { "zh-CN": "压缩触发策略", "en": "Compaction policy" },
-      "description": { "zh-CN": "支持四档自由组合：仅提醒；仅开 A（达预警且空闲无草稿时在胶囊旁显示一键压缩）；仅开 B（达断崖等本步结束自动发 /compact，不强杀生成中回复）；A+B 同时开启", "en": "Supports all 4 combinations: remind only; A only (quick compact button when warn & idle & empty); B only (auto-send /compact after turn finishes at cliff); or A+B combined" }
+      "description": { "zh-CN": "选择达到阈值后的处理方式：仅变色提醒；达到预警阈值且空闲时显示一键压缩按钮；达到断崖阈值后在当前回复结束时自动发送 /compact；或两者同时启用。", "en": "Choose how to handle threshold alerts: remind only; show a quick compact button when warned and idle; auto-send /compact after the turn finishes at the cliff; or enable both." }
     },
     {
       "key": "autoCompactOnCacheDrop",

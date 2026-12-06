@@ -32,7 +32,7 @@
   "kpi.tokensShort": "{count} Token",
   "action.install": "导入 / 安装",
   "action.refresh": "刷新",
-  "action.promote": "落位工作区",
+  "action.promote": "复制到工作区",
   "action.promoted": "已在工作区",
   "action.toGlobal": "迁至全局",
   "action.view": "查看",

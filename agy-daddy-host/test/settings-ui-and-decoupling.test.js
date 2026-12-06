@@ -3246,7 +3246,7 @@ test('运行与诊断：全量重新载入、重启守护进程、initialView �
     const restartCall = calls.find((c) => c.path === '/host/daemon/restart');
     assert.ok(restartCall);
     assert.equal(restartCall.body.rebuildRenderer, true);
-    assert.match(shadow.querySelector('#agy-manage-toast')?.textContent || '', /测试模式已跳过守护进程重启/);
+    assert.match(shadow.querySelector('#agy-manage-toast')?.textContent || '', /测试模式已跳过后台服务重启/);
 
     // 3. 验证 runManageAction 在请求未完成时宿主被 dispose() 不抛异常
     shadow.querySelector('#agy-diagnostics-detail-toggle').click();

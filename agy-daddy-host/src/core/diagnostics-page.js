@@ -238,7 +238,7 @@ function renderDiagnosticsPageHtml(options = {}) {
     <div class="grid-2">
       <section class="card" id="section-daemon">
         <div class="card-header">
-          <h2>1. Daemon &amp; Launcher</h2>
+          <h2>1. 后台服务与启动器</h2>
           <span class="badge info" id="daemon-badge">—</span>
         </div>
         <div class="kv-list" id="daemon-kv"></div>
@@ -250,26 +250,26 @@ function renderDiagnosticsPageHtml(options = {}) {
           <span class="badge info" id="ag-badge">—</span>
         </div>
         <div class="kv-list" id="ag-kv"></div>
-        <div class="subhead">版本升级事件 (upgradeEvents)</div>
+        <div class="subhead">近期版本升级记录</div>
         <div id="upgrade-events-wrap"></div>
       </section>
     </div>
 
     <section class="card" id="section-cdp">
       <div class="card-header">
-        <h2>3. CDP 端口与 /json/list 全量页面</h2>
+        <h2>3. 调试端口（CDP）与窗口页面</h2>
         <span class="badge info" id="cdp-badge">—</span>
       </div>
       <div class="kv-list" id="cdp-kv"></div>
-      <div class="subhead">已匹配目标 (matched)</div>
+      <div class="subhead">已接入窗口</div>
       <div id="cdp-matched-wrap"></div>
-      <div class="subhead">被过滤页面 (filtered)</div>
+      <div class="subhead">已忽略页面</div>
       <div id="cdp-filtered-wrap"></div>
     </section>
 
     <section class="card" id="section-injection">
       <div class="card-header">
-        <h2>4. 界面注入与 14 锚点检测</h2>
+        <h2>4. 界面注入与页面锚点检测</h2>
         <span class="badge info" id="injection-badge">—</span>
       </div>
       <div class="kv-list" id="injection-kv"></div>
@@ -295,7 +295,95 @@ function renderDiagnosticsPageHtml(options = {}) {
     let currentHealth = initEl && initEl.textContent ? JSON.parse(initEl.textContent) : null;
     let lastUpdatedAt = null;
     let refreshTimer = null;
+    let fetchInFlight = false;
     let relaunchBusy = false;
+
+    const TRUST_LABELS = {
+      T0: 'T0 官方',
+      T1: 'T1 社区',
+      T2: 'T2 未审核'
+    };
+
+    const FAULT_CODE_LABELS = {
+      missing_cdp_switch: '未开启调试端口',
+      relaunch_blocked_or_timeout: '自动重启受阻或超时',
+      cdp_zero_targets: '未发现可接入窗口',
+      injection_error: '界面注入异常',
+      core_anchor_missing: '核心页面锚点缺失'
+    };
+
+    const NODE_STATE_LABELS = {
+      active: '运行中',
+      not_applicable: '仅界面',
+      inactive: '未启动',
+      error: '异常',
+      starting: '启动中',
+      stopped: '已停止'
+    };
+
+    const PERMISSION_LABELS = {
+      'dom:read': '读取页面内容',
+      'dom:write': '修改页面界面',
+      'page:main-world': '访问主页面环境',
+      'rpc:read': '读取对话与状态',
+      'rpc:write': '修改对话与设置',
+      'bridge:route': '注册本地服务接口',
+      'fs:plugin-data': '读写插件数据目录',
+      'fs:brain-read': '只读会话记录目录',
+      'fs:user-files': '读取工作区文件',
+      'net:listen': '监听本地网络端口',
+      'net:outbound:*': '访问外部网络',
+      'process:spawn': '启动外部子进程',
+      'host:launch-args': '配置启动参数',
+      'host:control': '调用底座管理接口',
+      'native:install': '同步原生扩展配置',
+      'ui:desktop-overlay': '显示桌面悬浮窗口',
+      'notifications:channel': '注册通知通道',
+      'git:read': '读取 Git 状态',
+      'git:write': '执行 Git 变更操作',
+      'github:read': '读取 GitHub 信息',
+      'github:write': '提交 GitHub 操作',
+      'agents:adapter': '接入外部 Agent',
+      'env:*': '读取环境变量'
+    };
+
+    function formatProbeSource(source) {
+      if (source === 'runtime' || source === 'live') return '实时检测';
+      if (source === 'static') return '静态配置';
+      return source || '静态配置';
+    }
+
+    function formatPermissionLabel(perm) {
+      const p = String(perm || '');
+      if (PERMISSION_LABELS[p]) return PERMISSION_LABELS[p];
+      if (p.startsWith('net:outbound:')) return '访问外网（' + p.slice('net:outbound:'.length) + '）';
+      if (p.startsWith('env:')) return '读取环境变量（' + p.slice(4) + '）';
+      if (p.startsWith('fs:path:')) return '读取目录（' + p.slice(8) + '）';
+      return p;
+    }
+
+    function formatEnforcementLabel(cap) {
+      const raw = String(cap?.enforcementLabel || '');
+      if (raw && raw !== 'IPC 强制' && raw !== '主进程信任' && raw !== '仅 fetch 校验') {
+        return raw;
+      }
+      if (cap?.enforcement === 'enforced') return '已隔离';
+      if (cap?.enforcement === 'pending') return '未启动';
+      if (cap?.enforcement === 'unsupported') return '未启用';
+      if (cap?.enforcement === 'host-api-enforced') {
+        return String(cap?.permission || '').indexOf('net:outbound:') === 0 ? '仅网络请求校验' : '底座校验';
+      }
+      if (cap?.enforcement === 'in-process-trusted') return '官方内置信任';
+      return '仅声明';
+    }
+
+    function formatIsolationMode(isoReport) {
+      if (isoReport?.nodeIsolation === 'in-process') return '底座内运行';
+      const permModel = isoReport?.permissionModel;
+      if (permModel === 'pending' || !permModel) return '独立进程（未启动）';
+      if (permModel === 'unsupported') return '独立进程（未启用权限隔离）';
+      return '独立进程（权限隔离已启用）';
+    }
 
     const faultBanner = document.getElementById('fault-banner');
     const faultTitle = document.getElementById('fault-title');
@@ -369,56 +457,57 @@ function renderDiagnosticsPageHtml(options = {}) {
       // Fault Banner
       faultBanner.className = 'banner ' + (fault.active ? 'fault' : 'healthy');
       if (fault.active) {
-        faultTitle.textContent = '检测到宿主异常：' + (fault.code || 'unknown') + (fault.exceeded5s ? '（已持续 >5s，托盘强显已触发）' : '（未超过 5s 阈值）');
+        const faultLabel = FAULT_CODE_LABELS[fault.code] || fault.code || '未知异常';
+        faultTitle.textContent = '检测到运行异常：' + faultLabel + (fault.exceeded5s ? '（已持续超过 5 秒，已显示状态栏提醒）' : '（持续未满 5 秒）');
         faultMeta.textContent = [
           fault.reason || '',
-          fault.pid ? 'PID ' + fault.pid : '',
+          fault.pid ? '进程 ' + fault.pid : '',
           '持续 ' + formatMs(fault.durationMs),
           lastUpdatedAt ? '更新于 ' + lastUpdatedAt : ''
         ].filter(Boolean).join(' · ');
       } else {
         faultTitle.textContent = '运行健康（无活跃故障）';
         faultMeta.textContent = [
-          ag.running ? 'Antigravity ' + (ag.version || '') + ' (PID ' + (ag.pid || '—') + ')' : 'Antigravity 未运行',
-          '锚点 ' + (inj.anchors?.healthyCount ?? 0) + '/' + (inj.anchors?.total ?? 14),
+          ag.running ? 'Antigravity ' + (ag.version || '') + '（进程 ' + (ag.pid || '—') + '）' : 'Antigravity 未运行',
+          '锚点 ' + (inj.anchors?.healthyCount ?? 0) + '/' + (inj.anchors?.total ?? 15),
           lastUpdatedAt ? '更新于 ' + lastUpdatedAt : ''
         ].filter(Boolean).join(' · ');
       }
 
-      // 1. Daemon
+      // 1. 后台服务与启动器
       const daemonBadge = document.getElementById('daemon-badge');
       daemonBadge.className = 'badge ' + (d.hasSessionEnvPollution ? 'err' : 'ok');
-      daemonBadge.textContent = d.hasSessionEnvPollution ? '会话变量污染' : '环境已隔离';
+      daemonBadge.textContent = d.hasSessionEnvPollution ? '环境变量异常' : '环境已隔离';
       renderKv(document.getElementById('daemon-kv'), [
-        ['Daemon PID', d.pid],
-        ['Bridge 端口', d.bridgePort],
+        ['服务进程号', d.pid],
+        ['本地通信端口', d.bridgePort],
         ['启动时间', d.startedAt],
         ['运行时长', formatMs(d.uptimeMs)],
-        ['继承会话变量', Array.isArray(d.inheritedSessionVars) && d.inheritedSessionVars.length ? d.inheritedSessionVars.join(', ') : '无'],
-        ['当前污染状态', d.hasSessionEnvPollution ? '是 (检测到会话变量)' : '否']
+        ['继承的环境变量', Array.isArray(d.inheritedSessionVars) && d.inheritedSessionVars.length ? d.inheritedSessionVars.join(', ') : '无'],
+        ['环境变量状态', d.hasSessionEnvPollution ? '异常（检测到多余会话变量）' : '正常（已隔离）']
       ]);
 
       // 2. Antigravity
       const agBadge = document.getElementById('ag-badge');
       agBadge.className = 'badge ' + (!ag.running ? 'warn' : (ag.hasDebugSwitch ? 'ok' : 'err'));
-      agBadge.textContent = !ag.running ? '未运行' : (ag.hasDebugSwitch ? 'CDP 已开启' : '未开启 CDP');
+      agBadge.textContent = !ag.running ? '未运行' : (ag.hasDebugSwitch ? '调试端口已开启' : '未开启调试端口');
       const relaunch = ag.lastRelaunch || {};
       const relaunchText = relaunch.status
-        ? [relaunch.status, relaunch.reason, relaunch.blockedBy ? 'blockedBy=' + relaunch.blockedBy : '', relaunch.at].filter(Boolean).join(' · ')
+        ? [relaunch.status, relaunch.reason, relaunch.blockedBy ? '拦截原因：' + relaunch.blockedBy : '', relaunch.at].filter(Boolean).join(' · ')
         : '—';
       renderKv(document.getElementById('ag-kv'), [
         ['运行状态', ag.running ? '运行中' : '未运行'],
-        ['进程 PID', ag.pid],
+        ['进程号', ag.pid],
         ['当前版本', ag.version],
         ['上次成功注入版本', ag.lastInjectedVersion],
-        ['CDP 调试开关', ag.hasDebugSwitch ? 'true' : 'false'],
-        ['最近补参结果', relaunchText]
+        ['调试端口开关', ag.hasDebugSwitch ? '已开启' : '未开启'],
+        ['最近重启结果', relaunchText]
       ]);
       const upWrap = document.getElementById('upgrade-events-wrap');
       clear(upWrap);
       const upEvents = Array.isArray(ag.upgradeEvents) ? ag.upgradeEvents : [];
       upWrap.appendChild(makeTable(
-        ['时间', '版本变更', 'PID', '结果', '原因'],
+        ['时间', '版本变更', '进程号', '结果', '原因'],
         upEvents.map((ev) => [
           { className: 'mono', text: ev.at || '—' },
           { className: 'mono', text: (ev.fromVersion || '?') + ' → ' + (ev.toVersion || '?') },
@@ -426,7 +515,7 @@ function renderDiagnosticsPageHtml(options = {}) {
           el('span', { className: 'badge ' + (ev.outcome === 'succeeded' ? 'ok' : (ev.outcome === 'attempting' || ev.outcome === 'deferred' ? 'warn' : 'err')), text: ({ succeeded: '成功', failed: '失败', blocked: '已阻断', rolled_back: '已回滚', attempting: '尝试中', deferred: '已延后' }[ev.outcome] || ev.outcome || '—') }),
           { className: 'mono', text: ev.reason || '—' }
         ]),
-        '暂无版本升级事件'
+        '暂无版本升级记录'
       ));
 
       // 3. CDP
@@ -434,29 +523,29 @@ function renderDiagnosticsPageHtml(options = {}) {
       const filtered = Array.isArray(cdp.targets?.filtered) ? cdp.targets.filtered : [];
       const cdpBadge = document.getElementById('cdp-badge');
       cdpBadge.className = 'badge ' + (cdp.reachable && matched.length > 0 ? 'ok' : 'err');
-      cdpBadge.textContent = (cdp.reachable ? '端口可达' : '不可达') + ' · 匹配 ' + matched.length + ' / 过滤 ' + filtered.length;
+      cdpBadge.textContent = (cdp.reachable ? '端口已连通' : '无法连接') + ' · 已接入 ' + matched.length + ' / 已忽略 ' + filtered.length;
       renderKv(document.getElementById('cdp-kv'), [
-        ['CDP 端口', cdp.port],
-        ['已探测端口', Array.isArray(cdp.portsTried) && cdp.portsTried.length ? cdp.portsTried.join(', ') : '无'],
-        ['可达性', cdp.reachable ? 'true' : 'false'],
-        ['/json/list 总页数', cdp.targets?.total ?? (matched.length + filtered.length)]
+        ['调试端口（CDP）', cdp.port],
+        ['已检测端口', Array.isArray(cdp.portsTried) && cdp.portsTried.length ? cdp.portsTried.join(', ') : '无'],
+        ['连接状态', cdp.reachable ? '已连通' : '无法连接'],
+        ['发现页面总数', cdp.targets?.total ?? (matched.length + filtered.length)]
       ]);
       const matchedWrap = document.getElementById('cdp-matched-wrap');
       clear(matchedWrap);
       matchedWrap.appendChild(makeTable(
-        ['ID', 'Type', 'Title', 'URL'],
+        ['标识', '类型', '标题', '地址'],
         matched.map((t) => [
           { className: 'mono', text: t.id || '—' },
           { className: 'mono', text: t.type || '—' },
           t.title || '—',
           { className: 'mono', text: t.url || '—' }
         ]),
-        '无已匹配的 CDP 页面'
+        '暂无已接入的窗口页面'
       ));
       const filteredWrap = document.getElementById('cdp-filtered-wrap');
       clear(filteredWrap);
       filteredWrap.appendChild(makeTable(
-        ['ID', 'Type', 'Title', 'URL', '过滤原因'],
+        ['标识', '类型', '标题', '地址', '忽略原因'],
         filtered.map((t) => [
           { className: 'mono', text: t.id || '—' },
           { className: 'mono', text: t.type || '—' },
@@ -464,44 +553,44 @@ function renderDiagnosticsPageHtml(options = {}) {
           { className: 'mono', text: t.url || '—' },
           el('span', { className: 'badge warn', text: t.filterReason || '—' })
         ]),
-        '无被过滤的 CDP 页面'
+        '暂无已忽略的页面'
       ));
 
-      // 4. Injection & 14 Anchors
-      const anchors = inj.anchors || { total: 14, healthyCount: 0, missingCount: 14, items: [] };
+      // 4. 界面注入与页面锚点检测
+      const anchors = inj.anchors || { total: 15, healthyCount: 0, missingCount: 15, items: [] };
       const injBadge = document.getElementById('injection-badge');
       injBadge.className = 'badge ' + (inj.lastInjectError ? 'err' : (anchors.missingCount > 0 ? 'warn' : 'ok'));
-      injBadge.textContent = '锚点 ' + (anchors.healthyCount ?? 0) + '/' + (anchors.total ?? 14) + ' · ' + (inj.probeSource || 'static');
+      injBadge.textContent = '锚点 ' + (anchors.healthyCount ?? 0) + '/' + (anchors.total ?? 15) + ' · ' + formatProbeSource(inj.probeSource);
       renderKv(document.getElementById('injection-kv'), [
         ['已注入窗口数', inj.injectedCount],
-        ['探活来源', inj.probeSource],
-        ['目标 Antigravity 版本', inj.antigravityVersion],
+        ['检测来源', formatProbeSource(inj.probeSource)],
+        ['Antigravity 版本', inj.antigravityVersion],
         ['最近注入错误', inj.lastInjectError || '无']
       ]);
       const anchorsWrap = document.getElementById('anchors-wrap');
       clear(anchorsWrap);
       const anchorItems = Array.isArray(anchors.items) ? anchors.items : [];
       anchorsWrap.appendChild(makeTable(
-        ['锚点名称', '状态', '命中 Selector', '波及插件'],
+        ['锚点名称', '状态', '匹配规则', '影响插件'],
         anchorItems.map((a) => [
           { className: 'mono', text: a.name },
-          el('span', { className: 'badge ' + (a.status === 'ok' ? 'ok' : 'err'), text: a.status === 'ok' ? 'OK' : 'MISSING' }),
-          { className: 'mono', text: a.matchedSelector || 'MISSING' },
+          el('span', { className: 'badge ' + (a.status === 'ok' ? 'ok' : 'err'), text: a.status === 'ok' ? '正常' : '缺失' }),
+          { className: 'mono', text: a.matchedSelector || '未匹配' },
           { className: 'mono', text: Array.isArray(a.affectedPlugins) && a.affectedPlugins.length ? a.affectedPlugins.join(', ') : '—' }
         ]),
-        '暂无锚点数据'
+        '暂无锚点检测数据'
       ));
 
-      // 5. Plugins
+      // 5. 插件健康
       const mountedCount = plugins.filter((p) => p.rendererMounted).length;
       const errCount = plugins.filter((p) => p.lastError || p.nodeState === 'error').length;
       const pluginsBadge = document.getElementById('plugins-badge');
       pluginsBadge.className = 'badge ' + (errCount > 0 ? 'err' : 'ok');
-      pluginsBadge.textContent = plugins.length + ' 个插件 · 渲染挂载 ' + mountedCount + (errCount ? ' · 异常 ' + errCount : '');
+      pluginsBadge.textContent = plugins.length + ' 个插件 · 界面已挂载 ' + mountedCount + (errCount ? ' · 异常 ' + errCount : '');
       const pluginsWrap = document.getElementById('plugins-wrap');
       clear(pluginsWrap);
       pluginsWrap.appendChild(makeTable(
-        ['插件', '启用', 'Node 激活态', '权限与隔离', 'Renderer 挂载态', '缺失锚点影响', '最近错误与堆栈'],
+        ['插件', '启用', '后台服务', '权限与隔离', '界面挂载', '受缺失锚点影响', '最近错误'],
         plugins.map((p) => {
           const errNode = el('div');
           if (p.lastError) errNode.appendChild(el('div', { className: 'kv-val', text: p.lastError }));
@@ -512,52 +601,32 @@ function renderDiagnosticsPageHtml(options = {}) {
             : (p.nodeState === 'error' ? 'err' : 'warn');
           const isoReport = p.isolationReport || null;
           const trustLevel = isoReport?.trustLevel || p.trustLevel || 'T2';
+          const trustText = TRUST_LABELS[trustLevel] || trustLevel;
           const permNode = el('div');
-          const permModel = isoReport?.permissionModel;
-          const isoModeText = isoReport?.nodeIsolation === 'in-process'
-            ? 'in-process'
-            : (permModel === 'pending' || !permModel
-                ? 'worker (未启动)'
-                : (permModel === 'unsupported'
-                    ? 'worker (未启用 --permission)'
-                    : ('worker (' + permModel + ' 已启用)')));
           permNode.appendChild(el('div', {}, [
-            el('span', { className: 'badge ' + (trustLevel === 'T2' ? 'warn' : 'info'), text: trustLevel + ' · ' + isoModeText })
+            el('span', { className: 'badge ' + (trustLevel === 'T2' ? 'warn' : 'info'), text: trustText + ' · ' + formatIsolationMode(isoReport) })
           ]));
           const caps = Array.isArray(isoReport?.grantedCapabilities) ? isoReport.grantedCapabilities : [];
           if (caps.length > 0) {
-            const capText = caps.map((c) => {
-              const label = c.enforcementLabel || (
-                c.enforcement === 'enforced'
-                  ? '已启用'
-                  : (c.enforcement === 'pending'
-                      ? '未启动'
-                      : (c.enforcement === 'unsupported'
-                          ? '未启用'
-                          : (c.enforcement === 'host-api-enforced'
-                              ? (String(c.permission || '').indexOf('net:outbound:') === 0 ? '仅 fetch 校验' : 'IPC 强制')
-                              : (c.enforcement === 'in-process-trusted' ? '主进程信任' : '仅声明'))))
-              );
-              return c.permission + '(' + label + ')';
-            }).join(', ');
-            permNode.appendChild(el('div', { className: 'subtitle mono', text: capText }));
+            const capText = caps.map((c) => formatPermissionLabel(c.permission) + '（' + formatEnforcementLabel(c) + '）').join('、');
+            permNode.appendChild(el('div', { className: 'subtitle', text: capText }));
           }
           if (Array.isArray(isoReport?.grantedEnv) && isoReport.grantedEnv.length > 0) {
-            permNode.appendChild(el('div', { className: 'subtitle mono', text: 'env: ' + isoReport.grantedEnv.join(', ') }));
+            permNode.appendChild(el('div', { className: 'subtitle', text: '放行环境变量：' + isoReport.grantedEnv.join(', ') }));
           }
           if (isoReport?.refusalReason) {
-            permNode.appendChild(el('div', { className: 'subtitle', text: '拒绝启动: ' + isoReport.refusalReason }));
+            permNode.appendChild(el('div', { className: 'subtitle', text: '拒绝启动：' + isoReport.refusalReason }));
           }
           if (trustLevel === 'T2') {
             permNode.appendChild(el('div', {
               className: 'subtitle',
-              text: isoReport?.t2Warning || 'T2 未审核：按实测运行态展示隔离状态，原始 net 与 DOM 仅声明未强制限网'
+              text: isoReport?.t2Warning || 'T2 未审核：按实际运行状态展示隔离情况，网络与页面读写权限仅作声明登记'
             }));
           }
           return [
             el('div', {}, [el('div', { text: p.name || p.id }), el('div', { className: 'subtitle mono', text: p.id })]),
             p.enabled ? '是' : '否',
-            el('span', { className: 'badge ' + nodeBadgeClass, text: p.nodeState || '—' }),
+            el('span', { className: 'badge ' + nodeBadgeClass, text: NODE_STATE_LABELS[p.nodeState] || p.nodeState || '—' }),
             permNode,
             el('span', { className: 'badge ' + (p.rendererMounted ? 'ok' : (p.enabled ? 'warn' : 'info')), text: p.rendererMounted ? '已挂载' : '未挂载' }),
             { className: 'mono', text: Array.isArray(p.affectedByMissingAnchors) && p.affectedByMissingAnchors.length ? p.affectedByMissingAnchors.join(', ') : '—' },
@@ -569,6 +638,8 @@ function renderDiagnosticsPageHtml(options = {}) {
     }
 
     async function fetchHealth() {
+      if (fetchInFlight) return;
+      fetchInFlight = true;
       refreshBtn.disabled = true;
       try {
         const res = await fetch(cfg.healthEndpoint || '/diagnostics/health', { cache: 'no-store' });
@@ -577,10 +648,21 @@ function renderDiagnosticsPageHtml(options = {}) {
         lastUpdatedAt = new Date().toLocaleTimeString();
         renderSnapshot(currentHealth);
       } catch (err) {
-        faultBanner.className = 'banner fault';
-        faultTitle.textContent = '无法获取健康诊断数据 (/diagnostics/health)';
-        faultMeta.textContent = err && err.message ? err.message : String(err);
+        const errMsg = err && err.message ? err.message : String(err);
+        if (currentHealth) {
+          faultBanner.className = 'banner warn';
+          faultTitle.textContent = '刷新健康状态失败，当前显示上次快照';
+          faultMeta.textContent = [
+            lastUpdatedAt ? '上次更新 ' + lastUpdatedAt : '初始快照',
+            '请确认后台服务正在运行（' + errMsg + '）'
+          ].join(' · ');
+        } else {
+          faultBanner.className = 'banner fault';
+          faultTitle.textContent = '无法连接后台健康诊断服务';
+          faultMeta.textContent = '请确认 Agy-Daddy 后台服务正在运行（' + errMsg + '）';
+        }
       } finally {
+        fetchInFlight = false;
         refreshBtn.disabled = false;
       }
     }

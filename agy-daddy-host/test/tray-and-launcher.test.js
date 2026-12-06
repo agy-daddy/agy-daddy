@@ -156,7 +156,7 @@ test('TrayManager：默认 4 项基础菜单、插件动态注册、排序权重
   assert.deepEqual(initialLabels, [
     '启动 Antigravity 增强版',
     '打开 Agy-Daddy 设置',
-    '重启守护进程',
+    '重启后台服务',
     '退出'
   ]);
 

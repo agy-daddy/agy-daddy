@@ -73,7 +73,7 @@ function buildFaultStatusLabel(fault, health) {
     return `⚠️ Antigravity${ver} CDP 无匹配页面（总计 ${total}，过滤 ${filtered}）`;
   }
   if (code === 'injection_error') {
-    return `⚠️ Antigravity${ver} 宿内注入异常（${truncateTrayText(reason || '未知错误', 40)}）`;
+    return `⚠️ Antigravity${ver} 界面注入异常（${truncateTrayText(reason || '未知错误', 40)}）`;
   }
   if (code === 'core_anchor_missing') {
     return `⚠️ Antigravity${ver} 核心锚点失效（${truncateTrayText(reason || '未知锚点', 40)}）`;
@@ -101,13 +101,14 @@ function buildHealthSummaryItem(health) {
   const statusTag = fault.active ? (fault.exceeded5s ? '异常(>5s)' : '检测中') : '正常';
   const summaryLabel = `健康摘要：${statusTag} · 锚点 ${anchors.healthyCount ?? 0}/${anchors.total ?? 14} · 插件 ${mountedPlugins.length}/${enabledPlugins.length}`;
 
-  const daemonLine = `Daemon: PID ${d.pid ?? '—'} · Bridge :${d.bridgePort ?? '—'}${d.hasSessionEnvPollution ? ' · 会话污染' : ' · 环境已隔离'}`;
-  const agLine = `Antigravity: ${ag.running ? `PID ${ag.pid ?? '—'}` : '未运行'} · ${ag.version || '未知版本'} · CDP ${ag.hasDebugSwitch ? '已开' : '未开'}`;
+  const daemonLine = `后台服务：进程 ${d.pid ?? '—'} · 端口 :${d.bridgePort ?? '—'}${d.hasSessionEnvPollution ? ' · 环境异常' : ' · 环境已隔离'}`;
+  const agLine = `Antigravity：${ag.running ? `进程 ${ag.pid ?? '—'}` : '未运行'} · ${ag.version || '未知版本'} · 调试端口${ag.hasDebugSwitch ? '已开' : '未开'}`;
   const cdpMatched = cdp.targets?.matched?.length ?? 0;
   const cdpFiltered = cdp.targets?.filtered?.length ?? 0;
-  const cdpLine = `CDP: 端口 ${cdp.port ?? '—'} · ${cdp.reachable ? '可达' : '不可达'} · 匹配 ${cdpMatched}/过滤 ${cdpFiltered}`;
-  const injLine = `锚点探活(${inj.probeSource || 'static'}): ${anchors.healthyCount ?? 0}/${anchors.total ?? 14} 命中${missingNames.length ? ` · 缺失 ${truncateTrayText(missingNames.slice(0, 3).join(','), 32)}` : ''}`;
-  const plugLine = `插件(${plugins.length}): 启用 ${enabledPlugins.length} · 挂载 ${mountedPlugins.length}${erroredPlugins.length ? ` · 异常 ${erroredPlugins.length}` : ''}`;
+  const cdpLine = `调试连接：端口 ${cdp.port ?? '—'} · ${cdp.reachable ? '已连通' : '不可达'} · 已接入 ${cdpMatched} / 已忽略 ${cdpFiltered}`;
+  const probeLabel = inj.probeSource === 'runtime' || inj.probeSource === 'live' ? '实时' : '静态';
+  const injLine = `锚点检测（${probeLabel}）：${anchors.healthyCount ?? 0}/${anchors.total ?? 15} 正常${missingNames.length ? ` · 缺失 ${truncateTrayText(missingNames.slice(0, 3).join(','), 32)}` : ''}`;
+  const plugLine = `插件（${plugins.length}）：已启用 ${enabledPlugins.length} · 已挂载 ${mountedPlugins.length}${erroredPlugins.length ? ` · 异常 ${erroredPlugins.length}` : ''}`;
 
   return {
     id: FAULT_TRAY_MENU_IDS.HEALTH_SUMMARY,
@@ -115,7 +116,7 @@ function buildHealthSummaryItem(health) {
     label: summaryLabel,
     enabled: true,
     isBuiltin: true,
-    tooltip: '查看 Daemon / Antigravity / CDP / 14 锚点 / 插件 5 段健康快照摘要',
+    tooltip: '查看后台服务 / Antigravity / 调试连接 / 锚点检测 / 插件运行状态摘要',
     submenu: [
       { id: 'host:health-daemon', type: 'normal', label: daemonLine, enabled: false },
       { id: 'host:health-antigravity', type: 'normal', label: agLine, enabled: false },
@@ -176,7 +177,7 @@ const DEFAULT_TRAY_ITEMS = Object.freeze([
     type: 'normal',
     group: 'primary',
     order: 100,
-    tooltip: '启动或切换至 Antigravity 增强版（自动注入 CDP 插件宿主）'
+    tooltip: '启动或切换至 Antigravity 增强版（自动加载 Agy-Daddy 插件底座）'
   }),
   Object.freeze({
     id: DEFAULT_TRAY_MENU_IDS.PLUGIN_SETTINGS,
@@ -188,11 +189,11 @@ const DEFAULT_TRAY_ITEMS = Object.freeze([
   }),
   Object.freeze({
     id: DEFAULT_TRAY_MENU_IDS.RESTART_DAEMON,
-    label: '重启守护进程',
+    label: '重启后台服务',
     type: 'normal',
     group: 'lifecycle',
     order: 900,
-    tooltip: '平滑重启 Agy-Daddy 后台守护进程并重新连接插件'
+    tooltip: '重启 Agy-Daddy 后台服务并重新连接所有插件'
   }),
   Object.freeze({
     id: DEFAULT_TRAY_MENU_IDS.QUIT,
@@ -200,7 +201,7 @@ const DEFAULT_TRAY_ITEMS = Object.freeze([
     type: 'normal',
     group: 'lifecycle',
     order: 1000,
-    tooltip: '清理后台常驻进程并完全退出 Agy-Daddy Launcher'
+    tooltip: '停止后台服务并退出 Agy-Daddy Launcher'
   })
 ]);
 
@@ -1536,7 +1537,7 @@ class TrayManager {
             isBuiltin: true,
             order: 2,
             seq: 2,
-            tooltip: '使用 --remote-debugging-port=0 重启 Antigravity 并重新注入插件宿主'
+            tooltip: '开启调试端口并重启 Antigravity，以重新加载插件底座'
           },
           {
             id: FAULT_TRAY_MENU_IDS.OPEN_DIAGNOSTICS,
@@ -1546,7 +1547,7 @@ class TrayManager {
             isBuiltin: true,
             order: 3,
             seq: 3,
-            tooltip: '在系统默认浏览器中打开常驻 Daemon 独立诊断页（不依赖 Antigravity UI）'
+            tooltip: '在浏览器中打开 Agy-Daddy 独立健康诊断页（不依赖 Antigravity 界面）'
           }
         );
       }
@@ -1584,7 +1585,7 @@ class TrayManager {
             order: 250,
             seq: 50,
             isBuiltin: true,
-            tooltip: '在系统默认浏览器中打开常驻 Daemon 独立诊断页（不依赖 Antigravity UI）'
+            tooltip: '在浏览器中打开 Agy-Daddy 独立健康诊断页（不依赖 Antigravity 界面）'
           });
         }
         const summaryItem = buildHealthSummaryItem(this.hostHealth);

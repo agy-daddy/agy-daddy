@@ -222,6 +222,11 @@ test('Discover 视图渲染分类、信任等级、声明权限、可更新标�
     const proxyPermsText = proxyCard.querySelector('[data-market-perms="agy-daddy.proxy"]').textContent;
     assert.match(proxyPermsText, /bridge:route/);
     assert.match(proxyPermsText, /\+1/);
+    // T0 官方条目不重复渲染「官方」来源徽标（避免与「T0 官方」重复）
+    assert.equal(proxyCard.querySelector('.ag-market-source-chip'), null);
+    const designCard = shadow.querySelector('[data-catalog-id="agy-daddy.design"]');
+    assert.ok(designCard);
+    assert.ok(designCard.querySelector('.ag-market-source-chip'));
 
     // 旧版条目（无 category/permissions）正常渲染且显示「无额外权限」
     const legacyCard = shadow.querySelector('[data-catalog-id="community.legacy-catalog"]');

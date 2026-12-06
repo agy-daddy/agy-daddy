@@ -10273,7 +10273,9 @@
         catChip.textContent = getCategoryLabel(entry.category);
         badgeWrap.appendChild(catChip);
       }
-      if (entry.sourceType || entry.sourceName) {
+      const trustLevel = entry.trustLevel || 'T0';
+      const isRedundantOfficialChip = (entry.sourceType === 'official' || !entry.sourceType) && trustLevel === 'T0';
+      if ((entry.sourceType || entry.sourceName) && !isRedundantOfficialChip) {
         const srcChip = doc.createElement('span');
         srcChip.className = 'ag-chip ag-market-source-chip';
         srcChip.setAttribute('data-source-type', entry.sourceType || 'official');

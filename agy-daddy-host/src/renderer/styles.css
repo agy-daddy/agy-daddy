@@ -2563,42 +2563,51 @@
   flex-direction: column;
   justify-content: space-between;
   gap: 10px;
-  padding: 14px;
+  padding: 13px 14px;
   border-radius: 12px;
   background: var(--ag-bg-card);
   border: 1px solid var(--ag-border-card);
   min-width: 0;
-  transition: border-color 150ms var(--ag-ease-out), background-color 150ms var(--ag-ease-out);
+  transition: border-color 150ms var(--ag-ease-out), background-color 150ms var(--ag-ease-out), transform 150ms var(--ag-ease-out);
 }
 
 .ag-market-card:hover {
   border-color: var(--ag-accent-border);
   background: var(--ag-bg-row-hover);
+  transform: translateY(-1px);
 }
 
 .ag-market-card-head {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
 }
 
 .ag-market-card-title-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
   min-width: 0;
 }
 
 .ag-market-card-title {
+  margin: 0;
+  width: 100%;
   font-size: 13.5px;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1.35;
   color: var(--ag-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ag-market-card-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
 }
 
 .ag-market-card-desc {
@@ -2666,10 +2675,52 @@
 
 .ag-market-card-perms {
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  min-height: 18px;
+}
+
+.ag-market-perm-summary {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--ag-text-muted);
+}
+
+.ag-market-perm-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--ag-border-subcard);
+  background: var(--ag-bg-subcard);
+  color: var(--ag-text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: background-color 140ms var(--ag-ease-out), color 140ms var(--ag-ease-out), border-color 140ms var(--ag-ease-out);
+}
+
+.ag-market-perm-toggle:hover {
+  background: var(--ag-bg-control);
+  color: var(--ag-text-primary);
+  border-color: var(--ag-border-card);
+}
+
+.ag-market-perm-toggle:focus-visible {
+  outline: 2px solid var(--ag-focus-ring);
+  outline-offset: 2px;
+}
+
+.ag-market-perm-drawer {
+  display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
-  min-height: 20px;
+  width: 100%;
+  padding-top: 2px;
 }
 
 .ag-market-perm-chip {
@@ -3586,6 +3637,12 @@
   color: var(--ag-text-primary);
 }
 
+@media (max-width: 760px) {
+  .ag-market-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 560px) {
   .ag-anchor-grid,
   .ag-market-grid,
@@ -4465,26 +4522,84 @@
 }
 
 /* Marketplace multi-source filter, cards, management view & modal */
-.ag-source-filter-bar {
+.agy-settings-view[data-discover-view="true"] .ag-sv-topbar {
+  margin-bottom: 12px;
+  justify-content: flex-end;
+}
+
+.agy-settings-view[data-discover-view="true"] .ag-sv-body {
+  gap: 14px;
+}
+
+.ag-discover-filters-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 0;
+}
+
+.ag-discover-filter-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: 8px 16px;
 }
 
+.ag-source-filter-bar,
 .ag-discover-filter-bar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 10px;
+  gap: 6px 8px;
+  margin-bottom: 0;
 }
 
 .ag-discover-filter-label {
   font-size: 11.5px;
+  font-weight: 500;
   color: var(--ag-text-muted);
   flex-shrink: 0;
+}
+
+.agy-settings-view .ag-segmented.ag-discover-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.agy-settings-view .ag-discover-filter-pills .switch-pill-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--ag-border-subcard);
+  background: var(--ag-bg-subcard);
+  color: var(--ag-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.agy-settings-view .ag-discover-filter-pills .switch-pill-btn:hover {
+  background: var(--ag-bg-control);
+  color: var(--ag-text-primary);
+  border-color: var(--ag-border-card);
+}
+
+.agy-settings-view .ag-discover-filter-pills .switch-pill-btn.active {
+  background: var(--ag-bg-segmented-active);
+  color: var(--ag-text-primary);
+  border-color: var(--ag-accent-border);
+  font-weight: 600;
+}
+
+.agy-settings-view .switch-pill-btn:focus-visible {
+  outline: 2px solid var(--ag-focus-ring);
+  outline-offset: 2px;
 }
 
 .ag-market-source-chip {

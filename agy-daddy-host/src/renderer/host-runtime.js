@@ -103,6 +103,8 @@
     remote: '远程与 Web',
     design: '设计创作',
     appearance: '外观与伴侣',
+    agents: '智能体',
+    notifications: '通知渠道',
     localization: '多语言'
   });
 
@@ -113,6 +115,8 @@
     'remote',
     'design',
     'appearance',
+    'agents',
+    'notifications',
     'localization'
   ]);
 
@@ -9467,9 +9471,17 @@
       if (topbarEl) {
         setHidden(topbarEl, inPluginDetail && isNativeRoot);
       }
+      const inDiscoverDetail = state.activeSettingsTab === 'plugins'
+        && Boolean(state.marketplaceOpen)
+        && !inPluginDetail
+        && !inHostUpdateDetail
+        && !inSourcesDetail;
+      if (rootEl.setAttribute) {
+        rootEl.setAttribute('data-discover-view', inDiscoverDetail ? 'true' : 'false');
+      }
       const tabBarEl = rootEl.querySelector ? rootEl.querySelector('#agy-settings-tab-bar') : null;
       if (tabBarEl) {
-        setHidden(tabBarEl, inPluginDetail);
+        setHidden(tabBarEl, inDetail);
       }
       const searchWrapEl = rootEl.querySelector ? rootEl.querySelector('#agy-settings-search-wrap') : null;
       if (searchWrapEl) {
@@ -10258,13 +10270,15 @@
 
       const titleRow = doc.createElement('div');
       titleRow.className = 'ag-market-card-title-row';
-      const title = doc.createElement('span');
+      const title = doc.createElement('h3');
       title.className = 'ag-market-card-title';
       title.textContent = entry.displayName || entry.id;
+      title.setAttribute('title', entry.displayName || entry.id);
       titleRow.appendChild(title);
+      head.appendChild(titleRow);
 
       const badgeWrap = doc.createElement('div');
-      badgeWrap.className = 'ag-plugin-actions';
+      badgeWrap.className = 'ag-market-card-meta-row';
       if (entry.category) {
         const catChip = doc.createElement('span');
         catChip.className = 'ag-chip ag-market-category-chip';
@@ -10273,10 +10287,11 @@
         catChip.textContent = getCategoryLabel(entry.category);
         badgeWrap.appendChild(catChip);
       }
-      if (entry.sourceType || entry.sourceName) {
+      const isOfficialSource = entry.sourceType === 'official' || (!entry.sourceType && entry.sourceName === '官方源');
+      if (!isOfficialSource && (entry.sourceType || entry.sourceName)) {
         const srcChip = doc.createElement('span');
         srcChip.className = 'ag-chip ag-market-source-chip';
-        srcChip.setAttribute('data-source-type', entry.sourceType || 'official');
+        srcChip.setAttribute('data-source-type', entry.sourceType || 'custom');
         srcChip.textContent = entry.sourceType
           ? (msui ? msui.getSourceTypeLabel(entry.sourceType) : entry.sourceType)
           : entry.sourceName;
@@ -10290,9 +10305,11 @@
       badge.className = 'agy-trust-badge';
       badge.setAttribute('data-trust', entry.trustLevel || 'T0');
       badge.textContent = entry.trustLevel === 'T1' ? 'T1 社区' : (entry.trustLevel === 'T0' ? 'T0 官方' : 'T2 未审核');
+      if (entry.sourceName) {
+        badge.setAttribute('title', `来源：${entry.sourceName}`);
+      }
       badgeWrap.appendChild(badge);
-      titleRow.appendChild(badgeWrap);
-      head.appendChild(titleRow);
+      head.appendChild(badgeWrap);
 
       const desc = doc.createElement('div');
       desc.className = 'ag-market-card-desc';
@@ -10302,30 +10319,42 @@
       const perms = Array.isArray(entry.permissions) ? entry.permissions : [];
       const permsRow = doc.createElement('div');
       permsRow.className = 'ag-market-card-perms';
-      permsRow.setAttribute('data-market-perms', entry.id);
       if (perms.length === 0) {
         const noPerm = doc.createElement('span');
-        noPerm.className = 'ag-chip ag-market-perm-chip';
-        noPerm.setAttribute('data-tone', 'muted');
+        noPerm.className = 'ag-market-perm-summary';
+        noPerm.setAttribute('data-market-perms', entry.id);
         noPerm.textContent = '无额外权限';
         permsRow.appendChild(noPerm);
       } else {
-        const visiblePerms = perms.slice(0, 4);
-        for (const perm of visiblePerms) {
+        const permToggle = doc.createElement('button');
+        permToggle.type = 'button';
+        permToggle.className = 'ag-market-perm-toggle';
+        permToggle.setAttribute('data-market-perms', entry.id);
+        permToggle.setAttribute('aria-expanded', 'false');
+        permToggle.setAttribute('title', perms.join(', '));
+        permToggle.textContent = `需 ${perms.length} 项权限 · 查看`;
+
+        const permDrawer = doc.createElement('div');
+        permDrawer.className = 'ag-market-perm-drawer';
+        setHidden(permDrawer, true);
+        for (const perm of perms) {
           const pChip = doc.createElement('span');
           pChip.className = 'ag-chip ag-market-perm-chip';
           pChip.setAttribute('data-tone', 'muted');
           pChip.textContent = perm;
-          permsRow.appendChild(pChip);
+          permDrawer.appendChild(pChip);
         }
-        if (perms.length > 4) {
-          const moreChip = doc.createElement('span');
-          moreChip.className = 'ag-chip ag-market-perm-chip';
-          moreChip.setAttribute('data-tone', 'muted');
-          moreChip.setAttribute('title', perms.join(', '));
-          moreChip.textContent = `+${perms.length - 4}`;
-          permsRow.appendChild(moreChip);
-        }
+
+        permToggle.addEventListener('click', () => {
+          const expanded = permToggle.getAttribute('aria-expanded') === 'true';
+          const next = !expanded;
+          permToggle.setAttribute('aria-expanded', next ? 'true' : 'false');
+          permToggle.textContent = next ? `收起权限 (${perms.length})` : `需 ${perms.length} 项权限 · 查看`;
+          setHidden(permDrawer, !next);
+        });
+
+        permsRow.appendChild(permToggle);
+        permsRow.appendChild(permDrawer);
       }
       head.appendChild(permsRow);
 
@@ -10802,7 +10831,7 @@
       const sourcesBtn = doc.createElement('button');
       sourcesBtn.type = 'button';
       sourcesBtn.id = 'agy-marketplace-sources-btn';
-      sourcesBtn.className = 'ag-btn';
+      sourcesBtn.className = 'ag-btn ag-btn-ghost';
       sourcesBtn.disabled = Boolean(state.marketplaceSyncingAll);
       sourcesBtn.appendChild(createIconEl('settings'));
       const srcLbl = doc.createElement('span');
@@ -10825,7 +10854,7 @@
           sp.className = 'ag-spinner';
           chkUpdatesBtn.appendChild(sp);
         } else {
-          chkUpdatesBtn.appendChild(createIconEl('refresh'));
+          chkUpdatesBtn.appendChild(createIconEl('download'));
         }
         const chkLbl = doc.createElement('span');
         chkLbl.textContent = isCheckingUpdates ? '检查中...' : '检查更新';
@@ -10864,14 +10893,26 @@
       heroWrap.appendChild(headRow);
       body.appendChild(heroWrap);
 
+      const filtersShell = doc.createElement('div');
+      filtersShell.className = 'ag-discover-filters-shell';
+
+      const topFilterRow = doc.createElement('div');
+      topFilterRow.className = 'ag-discover-filter-row';
+
       // 来源筛选栏
       const enabledSources = state.marketplaceSources.filter((s) => s.enabled !== false);
       if (enabledSources.length > 0) {
         const filterBar = doc.createElement('div');
         filterBar.id = 'agy-marketplace-source-filter-bar';
         filterBar.className = 'ag-source-filter-bar';
+        filterBar.setAttribute('role', 'group');
+        filterBar.setAttribute('aria-label', '按来源筛选');
+        const srcFilterLbl = doc.createElement('span');
+        srcFilterLbl.className = 'ag-discover-filter-label';
+        srcFilterLbl.textContent = '来源';
+        filterBar.appendChild(srcFilterLbl);
         const seg = doc.createElement('div');
-        seg.className = 'ag-segmented';
+        seg.className = 'ag-segmented ag-discover-filter-pills';
         const pills = [{ id: 'all', label: '全部来源' }, ...enabledSources.map((s) => ({
           id: s.id,
           label: s.name || (s.id === 'official' ? '官方源' : s.id)
@@ -10883,6 +10924,7 @@
           pillBtn.className = active ? 'switch-pill-btn active' : 'switch-pill-btn';
           pillBtn.setAttribute('data-source-filter', p.id);
           pillBtn.setAttribute('data-active', active ? 'true' : 'false');
+          pillBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
           pillBtn.textContent = p.label;
           pillBtn.addEventListener('click', () => {
             state.marketplaceFilterSourceId = p.id;
@@ -10891,50 +10933,22 @@
           seg.appendChild(pillBtn);
         }
         filterBar.appendChild(seg);
-        body.appendChild(filterBar);
-      }
-
-      // 分类筛选栏（仅在存在分类元数据时显示）
-      if (categories.length > 0) {
-        const catBar = doc.createElement('div');
-        catBar.id = 'agy-marketplace-category-filter-bar';
-        catBar.className = 'ag-discover-filter-bar';
-        const catLbl = doc.createElement('span');
-        catLbl.className = 'ag-discover-filter-label';
-        catLbl.textContent = '分类';
-        catBar.appendChild(catLbl);
-
-        const catSeg = doc.createElement('div');
-        catSeg.className = 'ag-segmented';
-        for (const catId of ['all', ...categories]) {
-          const cBtn = doc.createElement('button');
-          cBtn.type = 'button';
-          const active = activeCategory === catId;
-          cBtn.className = active ? 'switch-pill-btn active' : 'switch-pill-btn';
-          cBtn.setAttribute('data-category-filter', catId);
-          cBtn.setAttribute('data-active', active ? 'true' : 'false');
-          cBtn.textContent = getCategoryLabel(catId);
-          cBtn.addEventListener('click', () => {
-            state.marketplaceFilterCategory = catId;
-            renderSettingsBody();
-          });
-          catSeg.appendChild(cBtn);
-        }
-        catBar.appendChild(catSeg);
-        body.appendChild(catBar);
+        topFilterRow.appendChild(filterBar);
       }
 
       // 信任等级筛选栏
       const trustBar = doc.createElement('div');
       trustBar.id = 'agy-marketplace-trust-filter-bar';
       trustBar.className = 'ag-discover-filter-bar';
+      trustBar.setAttribute('role', 'group');
+      trustBar.setAttribute('aria-label', '按信任等级筛选');
       const trustLbl = doc.createElement('span');
       trustLbl.className = 'ag-discover-filter-label';
       trustLbl.textContent = '信任等级';
       trustBar.appendChild(trustLbl);
 
       const trustSeg = doc.createElement('div');
-      trustSeg.className = 'ag-segmented';
+      trustSeg.className = 'ag-segmented ag-discover-filter-pills';
       for (const tp of [
         { id: 'all', label: '全部等级' },
         { id: 'T0', label: 'T0 官方' },
@@ -10947,6 +10961,7 @@
         tBtn.className = active ? 'switch-pill-btn active' : 'switch-pill-btn';
         tBtn.setAttribute('data-trust-filter', tp.id);
         tBtn.setAttribute('data-active', active ? 'true' : 'false');
+        tBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
         tBtn.textContent = tp.label;
         tBtn.addEventListener('click', () => {
           state.marketplaceFilterTrust = tp.id;
@@ -10955,7 +10970,42 @@
         trustSeg.appendChild(tBtn);
       }
       trustBar.appendChild(trustSeg);
-      body.appendChild(trustBar);
+      topFilterRow.appendChild(trustBar);
+      filtersShell.appendChild(topFilterRow);
+
+      // 分类筛选栏（仅在存在分类元数据时显示）
+      if (categories.length > 0) {
+        const catBar = doc.createElement('div');
+        catBar.id = 'agy-marketplace-category-filter-bar';
+        catBar.className = 'ag-discover-filter-bar';
+        catBar.setAttribute('role', 'group');
+        catBar.setAttribute('aria-label', '按分类筛选');
+        const catLbl = doc.createElement('span');
+        catLbl.className = 'ag-discover-filter-label';
+        catLbl.textContent = '分类';
+        catBar.appendChild(catLbl);
+
+        const catSeg = doc.createElement('div');
+        catSeg.className = 'ag-segmented ag-discover-filter-pills';
+        for (const catId of ['all', ...categories]) {
+          const cBtn = doc.createElement('button');
+          cBtn.type = 'button';
+          const active = activeCategory === catId;
+          cBtn.className = active ? 'switch-pill-btn active' : 'switch-pill-btn';
+          cBtn.setAttribute('data-category-filter', catId);
+          cBtn.setAttribute('data-active', active ? 'true' : 'false');
+          cBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+          cBtn.textContent = getCategoryLabel(catId);
+          cBtn.addEventListener('click', () => {
+            state.marketplaceFilterCategory = catId;
+            renderSettingsBody();
+          });
+          catSeg.appendChild(cBtn);
+        }
+        catBar.appendChild(catSeg);
+        filtersShell.appendChild(catBar);
+      }
+      body.appendChild(filtersShell);
 
       // 部分来源同步失败降级提示（统一浮动 toast 展示）
       if (Array.isArray(state.marketplacePartialErrors) && state.marketplacePartialErrors.length > 0) {

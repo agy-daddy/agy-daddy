@@ -515,7 +515,7 @@
 
       const targetDesc = doc.createElement('span');
       targetDesc.className = 'ag-sv-row-desc';
-      targetDesc.textContent = src.targetSummary || (src.builtIn ? 'agy-daddy/agy-daddy (agy-daddy-registry/registry.json · 离线兜底内置清单)' : src.id);
+      targetDesc.textContent = src.targetSummary || (src.builtIn ? 'agy-daddy/agy-daddy · 官方插件索引（离线时自动使用本地缓存）' : src.id);
       info.appendChild(targetDesc);
 
       if (src.enabled !== false && syncState.status === 'error' && syncState.errorMessage) {
@@ -678,7 +678,7 @@
     titleEl.textContent = isEdit ? '编辑插件来源' : '添加插件来源';
     const descEl = doc.createElement('p');
     descEl.className = 'ag-field-modal-desc';
-    descEl.textContent = '配置 GitHub、npm 或自定义 Git 插件仓库；认证凭据仅保存在本机后端。';
+    descEl.textContent = '配置 GitHub、npm 或自定义 Git 插件仓库；凭据仅保存在本机，不会上传。';
     titleWrap.appendChild(titleEl);
     titleWrap.appendChild(descEl);
 
@@ -774,7 +774,7 @@
 
     const tokenPlaceholder = isEdit && modalState.hasToken && !modalState.clearToken
       ? '已配置凭据，留空保持不变'
-      : '输入访问令牌（仅本机后端脱敏保存）';
+      : '输入访问令牌（仅保存在本机）';
 
     const buildClearTokenNode = () => {
       if (!isEdit || !modalState.hasToken) return null;
@@ -1058,7 +1058,7 @@
       } else if (curAuth === 'ssh') {
         const sshHint = doc.createElement('div');
         sshHint.className = 'ag-sv-row-desc';
-        sshHint.textContent = '将使用本机已配置的 SSH 密钥执行非交互式拉取（BatchMode=yes）。';
+        sshHint.textContent = '将使用本机已配置的 SSH 密钥自动拉取（不弹出密码提示）。';
         formCard.appendChild(sshHint);
       }
     }

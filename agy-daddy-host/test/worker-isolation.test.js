@@ -498,7 +498,7 @@ test('Regression #2: 不支持权限模型时拒绝启动非 T0 worker，UI 报�
   const doc = createMockDocument();
   const pendingSection = renderPluginPermissionsSection(doc, { id: 'third.pending', trustLevel: 'T2', isolationReport: pendingReport });
   assert.ok(pendingSection.textContent.includes('worker (未启动)'));
-  assert.ok(pendingSection.textContent.includes('env 白名单（未启动）'));
+  assert.ok(pendingSection.textContent.includes('环境变量白名单：未启动'));
   assert.ok(pendingSection.textContent.includes('net:outbound:api.example.com · 仅 fetch 校验'));
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-iso-unsup-'));

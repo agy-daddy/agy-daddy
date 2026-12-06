@@ -70,7 +70,7 @@
 
     const title = doc.createElement('span');
     title.className = 'ag-sv-row-title';
-    title.textContent = '实际授予能力与运行时隔离';
+    title.textContent = '权限与运行隔离';
     info.appendChild(title);
 
     const metaRow = doc.createElement('div');
@@ -93,13 +93,13 @@
       envChip.className = 'ag-chip';
       if (report?.envWhitelistActive === true) {
         envChip.setAttribute('data-tone', 'accent');
-        envChip.textContent = 'env 白名单已启用';
+        envChip.textContent = '环境变量白名单：已启用';
       } else if (report?.permissionModel === 'pending' || !report?.permissionModel) {
         envChip.setAttribute('data-tone', 'muted');
-        envChip.textContent = 'env 白名单（未启动）';
+        envChip.textContent = '环境变量白名单：未启动';
       } else {
         envChip.setAttribute('data-tone', 'warn');
-        envChip.textContent = 'env 白名单（未启用）';
+        envChip.textContent = '环境变量白名单：未启用';
       }
       metaRow.appendChild(envChip);
     }
@@ -142,11 +142,11 @@
       warnBox.setAttribute('style', 'margin-top:6px;padding:8px 10px;border-radius:8px;border:1px solid var(--ag-accent-border);background:var(--ag-accent-bg);');
       const enforcedList = Array.isArray(report?.enforcedSummary) && report.enforcedSummary.length > 0
         ? report.enforcedSummary.join('；')
-        : '宿主 IPC 能力表与 RPC 白名单校验';
+        : '宿主接口权限与白名单校验';
       const nonEnforcedList = Array.isArray(report?.declarativeSummary) && report.declarativeSummary.length > 0
         ? report.declarativeSummary.join('；')
-        : 'worker 状态待确认，原始网络出站/监听与页面 DOM 读写为声明式权限';
-      const headline = report?.t2Warning || 'T2 未审核隔离边界';
+        : '后台隔离状态待确认，网络访问与页面读写权限仅作声明登记';
+      const headline = report?.t2Warning || 'T2 未审核插件权限提示';
       warnBox.textContent = `${headline} — 已强制隔离：${enforcedList}。未强制隔离（仅声明/待启动）：${nonEnforcedList}。`;
       info.appendChild(warnBox);
     }

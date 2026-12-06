@@ -172,7 +172,7 @@ function computeHealthTraySignature(health) {
 const DEFAULT_TRAY_ITEMS = Object.freeze([
   Object.freeze({
     id: DEFAULT_TRAY_MENU_IDS.LAUNCH_ANTIGRAVITY,
-    label: 'antigravity增强版启动入口',
+    label: '启动 Antigravity 增强版',
     type: 'normal',
     group: 'primary',
     order: 100,
@@ -180,7 +180,7 @@ const DEFAULT_TRAY_ITEMS = Object.freeze([
   }),
   Object.freeze({
     id: DEFAULT_TRAY_MENU_IDS.PLUGIN_SETTINGS,
-    label: '插件设置入口',
+    label: '打开 Agy-Daddy 设置',
     type: 'normal',
     group: 'primary',
     order: 200,

@@ -687,7 +687,7 @@ test('已安装插件页与详情页仅为本地安装来源插件显示「本�
     assert.ok(localBadge);
     assert.equal(localBadge.textContent, '本地');
     assert.equal(localBadge.getAttribute('data-tone'), 'accent');
-    assert.equal(localBadge.getAttribute('title'), '本地软链：/dev/agy-daddy-plugin-pet');
+    assert.equal(localBadge.getAttribute('title'), '本地链接：/dev/agy-daddy-plugin-pet');
 
     assert.equal(shadow.querySelector('[data-plugin-local-badge="agy-daddy.npm-pkg"]'), null);
     assert.equal(shadow.querySelector('[data-plugin-local-badge="hubo1989.design"]'), null);

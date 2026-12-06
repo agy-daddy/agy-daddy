@@ -214,7 +214,7 @@ function renderDiagnosticsPageHtml(options = {}) {
     <header class="header">
       <div>
         <h1>Agy-Daddy 独立健康诊断面板</h1>
-        <div class="subtitle">常驻 Daemon 宿外直连 · 仅监听 127.0.0.1${bridgePort ? `:${escapeHtml(bridgePort)}` : ''} · 不依赖 Antigravity UI</div>
+        <div class="subtitle">独立健康诊断服务 · 仅本机可访问 127.0.0.1${bridgePort ? `:${escapeHtml(bridgePort)}` : ''} · 不依赖 Antigravity 界面</div>
       </div>
       <div class="actions">
         <button id="refresh-btn" type="button">手动刷新</button>
@@ -227,7 +227,7 @@ function renderDiagnosticsPageHtml(options = {}) {
     </header>
 
     <div id="fault-banner" class="banner info" role="status">
-      <div class="banner-title" id="fault-title">正在读取 hostHealth 快照...</div>
+      <div class="banner-title" id="fault-title">正在读取健康状态快照...</div>
       <div class="banner-meta" id="fault-meta"></div>
     </div>
 
@@ -269,7 +269,7 @@ function renderDiagnosticsPageHtml(options = {}) {
 
     <section class="card" id="section-injection">
       <div class="card-header">
-        <h2>4. 宿内注入与 14 锚点实时探活</h2>
+        <h2>4. 界面注入与 14 锚点检测</h2>
         <span class="badge info" id="injection-badge">—</span>
       </div>
       <div class="kv-list" id="injection-kv"></div>
@@ -278,7 +278,7 @@ function renderDiagnosticsPageHtml(options = {}) {
 
     <section class="card" id="section-plugins">
       <div class="card-header">
-        <h2>5. 插件健康 (Node 激活态 + Renderer 挂载态)</h2>
+        <h2>5. 插件健康（后台服务与界面挂载）</h2>
         <span class="badge info" id="plugins-badge">—</span>
       </div>
       <div id="plugins-wrap"></div>
@@ -578,7 +578,7 @@ function renderDiagnosticsPageHtml(options = {}) {
         renderSnapshot(currentHealth);
       } catch (err) {
         faultBanner.className = 'banner fault';
-        faultTitle.textContent = '无法获取 /diagnostics/health';
+        faultTitle.textContent = '无法获取健康诊断数据 (/diagnostics/health)';
         faultMeta.textContent = err && err.message ? err.message : String(err);
       } finally {
         refreshBtn.disabled = false;

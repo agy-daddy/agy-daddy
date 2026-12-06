@@ -9,8 +9,8 @@
     "en": "Hello Sample Plugin"
   },
   "description": {
-    "zh-CN": "Agy-Daddy 微内核 v2 内置模板插件（isolated 世界、全托管配置、声明式命令与样式自注入）",
-    "en": "Built-in Agy-Daddy microkernel v2 template plugin (isolated world, host-managed settings, commands, and scoped style injection)"
+    "zh-CN": "Agy-Daddy 插件开发模板，包含配置项、命令注册与样式隔离示例",
+    "en": "Agy-Daddy plugin template with settings schema, command registration, and scoped styles"
   },
   "engines": {
     "agyDaddy": "^1.0.0",

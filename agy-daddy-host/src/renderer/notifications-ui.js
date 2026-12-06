@@ -154,7 +154,7 @@
     if (!hasBridge) {
       const offlineCard = doc.createElement('div');
       offlineCard.className = 'settings-card-box';
-      offlineCard.textContent = '守护进程 Bridge 未连接，请先启动 Agy-Daddy Live 服务后再管理通知通道。';
+      offlineCard.textContent = '后台服务未连接，请先启动 Agy-Daddy 后再管理通知通道。';
       wrap.appendChild(offlineCard);
       body.appendChild(wrap);
       return;
@@ -269,7 +269,7 @@
           secHint.className = 'ag-sv-row-desc';
           secHint.textContent = markedClear
             ? '将在保存时清除已存凭证'
-            : (hasSaved ? '已安全保存凭证（留空保持不变）' : '未配置凭证，保存后将只写脱敏存储');
+            : (hasSaved ? '已安全保存凭证（留空保持不变）' : '未配置凭证，保存后仅本机安全存储');
           fInfo.appendChild(secHint);
         } else if (field.description) {
           const fDesc = doc.createElement('span');

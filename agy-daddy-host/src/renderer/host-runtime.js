@@ -151,7 +151,7 @@
 
   const SETTINGS_TAB_META = {
     plugins: {
-      subtitle: '安装与发现插件、管理已安装扩展及查看运行诊断。',
+      subtitle: '安装与发现插件、管理已安装插件与版本更新。',
       searchPlaceholder: '搜索插件或配置项...'
     },
     appearance: {
@@ -7420,7 +7420,7 @@
       const localPath = plugin.installHealth?.symlinkTarget
         || (spec.startsWith('local:') ? spec.slice('local:'.length).trim() : '');
       if (localPath) {
-        chip.setAttribute('title', plugin.installHealth?.isSymlink ? `本地软链：${localPath}` : `本地目录：${localPath}`);
+        chip.setAttribute('title', plugin.installHealth?.isSymlink ? `本地链接：${localPath}` : `本地目录：${localPath}`);
       } else {
         chip.setAttribute('title', '本地安装');
       }
@@ -7456,7 +7456,7 @@
       if (isMissingPath) {
         const isBrokenLink = installHealth?.status === 'broken_symlink';
         const rawError = isBrokenLink && installHealth?.symlinkTarget
-          ? `软链目标已丢失：${installHealth.symlinkTarget}`
+          ? `本地链接目标已丢失：${installHealth.symlinkTarget}`
           : (p.health?.lastError || '插件安装目录已不存在（可能已被删除或移动）');
         const suggestion = bestRepair
           ? `检测到可用恢复源（${bestRepair.label}：${bestRepair.target}），可点击「一键修复」恢复路径并激活，也可手动指定本地目录或移除该失效记录。`
@@ -9920,7 +9920,7 @@
       installInput.type = 'text';
       installInput.id = 'agy-plugin-install-input';
       installInput.className = 'settings-input';
-      installInput.placeholder = '输入插件短名(如 design)、本地目录路径、github:作者/仓库 或 npm:包名';
+      installInput.placeholder = '插件名、本地路径、github:作者/仓库 或 npm:包名';
       installInput.setAttribute('aria-label', '插件来源地址');
       installInput.value = state.manageInstallSpec;
       installInput.addEventListener('input', () => { state.manageInstallSpec = installInput.value; });
@@ -9934,9 +9934,9 @@
       modeBtn.id = 'agy-install-mode-btn';
       modeBtn.className = 'ag-btn ag-install-mode-btn';
       modeBtn.setAttribute('title', state.manageCopyMode
-        ? '当前为复制安装，点击切换为本地软链'
-        : '当前为本地软链，点击切换为复制安装');
-      modeBtn.textContent = state.manageCopyMode ? '复制安装' : '本地软链';
+        ? '当前为复制安装（独立副本），点击切换为链接本地目录（开发调试用，实时同步）'
+        : '当前为链接本地目录（实时同步），点击切换为复制安装（独立副本）');
+      modeBtn.textContent = state.manageCopyMode ? '复制安装' : '链接目录';
       modeBtn.addEventListener('click', () => {
         state.manageCopyMode = !state.manageCopyMode;
         renderSettingsBody();
@@ -10626,7 +10626,7 @@
       return (specVal, extraOpts = {}) => {
         const spec = String(specVal || '').trim();
         if (!spec) {
-          state.manageToast = { tone: 'warn', spinning: false, text: '请输入插件目录路径、github: 或 npm: 地址' };
+          state.manageToast = { tone: 'warn', spinning: false, text: '请输入插件名、本地目录路径、github: 或 npm: 地址' };
           renderSettingsBody();
           return;
         }
@@ -10707,7 +10707,7 @@
               text: res?.hostRestartNotice?.message || `已安装 ${res.plugin?.id || spec}，需要重启 Antigravity 生效，不重启将无法使用`
             };
           } else {
-            state.manageToast = { tone: 'info', spinning: false, text: `已安装并热加载 ${res.plugin?.id || spec}` };
+            state.manageToast = { tone: 'info', spinning: false, text: `已安装并启用 ${res.plugin?.id || spec}` };
           }
         });
       };
@@ -12542,15 +12542,15 @@
         reloadBtn.disabled = Boolean(state.manageBusyId) || p.enabled === false;
         reloadBtn.appendChild(createIconEl('refresh'));
         const rlLbl = doc.createElement('span');
-        rlLbl.textContent = '重载';
+        rlLbl.textContent = '重新加载';
         reloadBtn.appendChild(rlLbl);
         reloadBtn.addEventListener('click', () => {
           state.manageConfirmUninstallId = null;
           state.managePendingNativeUninstall = null;
-          void runManageAction(p.id, `正在热重载 ${p.id}...`, async () => {
+          void runManageAction(p.id, `正在重新加载 ${p.id}...`, async () => {
             const res = await hostBridgePost('/host/reload', { pluginId: p.id });
             applyManagePayload(res);
-            state.manageToast = { tone: 'info', spinning: false, text: `已热重载 ${p.id}` };
+            state.manageToast = { tone: 'info', spinning: false, text: `已重新加载 ${p.id}` };
           });
         });
         rightCtrl.appendChild(reloadBtn);
@@ -12661,11 +12661,11 @@
       const enableDesc = doc.createElement('span');
       enableDesc.className = 'ag-sv-row-desc';
       if (issue?.isMissingPath) {
-        enableDesc.textContent = '插件目录或软链目标已丢失，修复路径后即可自动激活';
+        enableDesc.textContent = '插件目录或本地链接已丢失，修复路径后即可自动激活';
       } else if (p.enabled === false) {
         enableDesc.textContent = state.proxyFallback?.active && state.proxyFallback?.pluginId === p.id
           ? `当前已停用；本次会话已强制切换为 127.0.0.1:${state.proxyFallback.port} 直连兜底直到重启，下次启动不带 --proxy-server= 参数`
-          : '当前已停用，开启后立即热加载';
+          : '当前已停用，开启后立即生效';
       } else if (issue) {
         enableDesc.textContent = issue.circuitOpen
           ? '已触发熔断保护，请查看下方诊断并点击「解除熔断并激活」'
@@ -12822,7 +12822,7 @@
       srcDesc.className = 'ag-sv-row-desc';
       const sourceLabel = p.sourceKind === 'npm'
         ? 'npm'
-        : (p.sourceKind === 'github' ? 'GitHub' : (p.sourceKind === 'git' ? 'Git' : (p.sourceKind === 'local' ? '本地软链' : (p.sourceKind === 'bundled' ? '底座内置' : (p.sourceKind || '未知')))));
+        : (p.sourceKind === 'github' ? 'GitHub' : (p.sourceKind === 'git' ? 'Git' : (p.sourceKind === 'local' ? '本地链接' : (p.sourceKind === 'bundled' ? '底座内置' : (p.sourceKind || '未知')))));
       const trustHint = tLevel === 'T2'
         ? 'T2 第三方插件禁止静默自动更新'
         : (p.sourceKind === 'local' ? '本地源跳过自动覆盖' : '支持来源亲和更新检查');
@@ -12967,7 +12967,7 @@
         '插件诊断',
         issue
           ? '检测到该插件当前异常，请查看具体原因并尝试激活或修复。'
-          : '查看当前插件激活链路、运行世界与熔断健康度。'
+          : '查看当前插件激活状态、隔离模式与运行健康度。'
       );
       diagSection.id = 'agy-plugin-diagnostics-section';
       const diagCard = doc.createElement('div');
@@ -12993,7 +12993,7 @@
       } else {
         diagStatusDesc.textContent = p.enabled === false
           ? '插件当前处于已停用状态；如需使用请打开上方「启用插件」开关。'
-          : `世界=${p.world || 'isolated'} · 隔离=${p.nodeIsolation || 'in-process'} · mount=${metric.mountMs}ms · crashes=${crashes}`;
+          : `运行环境=${p.world === 'isolated' || !p.world ? '隔离沙箱' : p.world} · 进程隔离=${p.nodeIsolation === 'in-process' || !p.nodeIsolation ? '宿主内' : p.nodeIsolation} · 挂载=${metric.mountMs}ms · 崩溃=${crashes}`;
       }
       diagStatusInfo.appendChild(diagStatusTitle);
       diagStatusInfo.appendChild(diagStatusDesc);
@@ -18130,7 +18130,7 @@
       const pluginRows = buildMergedPluginHealthRows(health, queryLower);
       const pluginSection = createSectionBlock(
         `插件健康列表（${pluginRows.length}）`,
-        '展示每个插件的 node 激活态、renderer 挂载态、受缺失锚点影响情况与最近错误栈。'
+        '展示每个插件的后台服务状态、界面挂载状态、受缺失锚点影响情况与最近错误日志。'
       );
       const pluginCard = doc.createElement('div');
       pluginCard.className = 'settings-card-box';

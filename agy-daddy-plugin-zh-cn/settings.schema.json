@@ -27,7 +27,7 @@
         { "value": "fr", "label": "Français (French)" },
         { "value": "ru", "label": "Русский (Russian)" },
         { "value": "it", "label": "Italiano (Italian)" },
-        { "value": "en", "label": "English (原文)" }
+        { "value": "en", "label": { "zh-CN": "English (原文)", "en": "English (Original)" } }
       ],
       "label": {
         "zh-CN": "界面语言",
@@ -52,9 +52,9 @@
       "default": "english",
       "group": { "zh-CN": "界面与品牌", "en": "Language & Branding" },
       "options": [
-        { "value": "english", "label": "保留 Antigravity 英文" },
-        { "value": "translated", "label": "显示当前语言本地化品牌标题" },
-        { "value": "hidden", "label": "隐藏品牌标题" }
+        { "value": "english", "label": { "zh-CN": "保留 Antigravity 英文", "en": "Keep English (Antigravity)" } },
+        { "value": "translated", "label": { "zh-CN": "显示当前语言本地化标题", "en": "Show Localized Title" } },
+        { "value": "hidden", "label": { "zh-CN": "隐藏品牌标题", "en": "Hide Brand Title" } }
       ],
       "label": { "zh-CN": "左上角品牌标题", "en": "Brand title display" },
       "description": { "zh-CN": "控制窗口左上角品牌标题的呈现（保留英文/本地化译名）或隐藏以节省顶栏空间", "en": "Control top-left brand label text (English / localized) or hide it to free topbar space" }
@@ -141,16 +141,16 @@
         {
           "value": "antigravity",
           "label": {
-            "zh-CN": "Antigravity 内置模型转译（调用宿主 RPC · 无需外部 Key）",
-            "zh-TW": "Antigravity 內置模型轉譯（呼叫宿主 RPC · 無需外部 Key）",
-            "ja": "Antigravity 内蔵モデル翻訳（ホスト RPC · 外部キー不要）",
-            "ko": "Antigravity 내장 모델 번역 (호스트 RPC · 외부 키 불필요)",
-            "es": "Modelo integrado de Antigravity (RPC del host)",
-            "pt": "Modelo integrado do Antigravity (RPC do host)",
-            "fr": "Modèle intégré Antigravity (RPC hôte)",
-            "ru": "Встроенная модель Antigravity (RPC хоста)",
-            "it": "Modello integrato Antigravity (RPC host)",
-            "en": "Antigravity Built-in Model (Host RPC, No External Key)"
+            "zh-CN": "Antigravity 内置模型转译（无需外部 Key）",
+            "zh-TW": "Antigravity 內置模型轉譯（無需外部 Key）",
+            "ja": "Antigravity 内蔵モデル翻訳（外部キー不要）",
+            "ko": "Antigravity 내장 모델 번역 (외부 키 불필요)",
+            "es": "Modelo integrado de Antigravity",
+            "pt": "Modelo integrado do Antigravity",
+            "fr": "Modèle intégré Antigravity",
+            "ru": "Встроенная модель Antigravity",
+            "it": "Modello integrato Antigravity",
+            "en": "Antigravity Built-in Model (No External Key)"
           }
         },
         {
@@ -182,8 +182,8 @@
         "en": "Thinking translation mode"
       },
       "description": {
-        "zh-CN": "默认关闭以保持原生思维链零干扰。可选「免配置机翻」（发送至 translate.googleapis.com，file:// 路径自动脱敏保护）、「Antigravity 内置模型」（通过宿主只读 RPC GetModelResponse 调用已登录模型）或「自定义 AI 模型流式转译」（发送至下方配置的 OpenAI 兼容端点，支持本地 Ollama / LM Studio）",
-        "en": "Default OFF to keep native CoT untouched. Choose 'free' (translate.googleapis.com with file:// URI protection), 'antigravity' (host RPC GetModelResponse using Antigravity's built-in logged-in model), or 'custom_api' (streaming OpenAI-compatible endpoint / local Ollama)."
+        "zh-CN": "默认关闭以保持原生思考过程不变。可选「免配置机翻」（Google Translate，自动保护本地文件路径）、「Antigravity 内置模型」（使用当前已登录模型）或「自定义 AI 模型」（OpenAI 兼容接口或本地 Ollama / LM Studio）。",
+        "en": "Default OFF to keep native thinking untouched. Choose Built-in Machine Translation (Google Translate with file:// protection), Antigravity Built-in Model (uses your signed-in model), or Custom OpenAI-Compatible API (cloud or local Ollama / LM Studio)."
       }
     },
     {
@@ -228,7 +228,7 @@
         { "value": "fr", "label": "Français (French)" },
         { "value": "ru", "label": "Русский (Russian)" },
         { "value": "it", "label": "Italiano (Italian)" },
-        { "value": "en", "label": "English (英文)" }
+        { "value": "en", "label": { "zh-CN": "English (英文)", "en": "English" } }
       ],
       "label": {
         "zh-CN": "思考转译目标语言",

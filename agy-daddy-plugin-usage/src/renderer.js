@@ -187,6 +187,7 @@ const BUDGET_CSV_STYLES_CSS = `
   gap: 6px;
   font-size: 12.5px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   color: var(--ag-text-primary);
 }
 
@@ -261,6 +262,17 @@ const BUDGET_CSV_STYLES_CSS = `
 
 #agy-usage-panel .ag-usage-csv-btn:hover:not([disabled]) {
   border-color: var(--ag-accent-border);
+}
+
+#agy-usage-panel .ag-usage-csv-btn:focus-visible {
+  outline: 2px solid var(--ag-focus-ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #agy-usage-panel .ag-usage-budget-fill {
+    transition: none;
+  }
 }
 
 #agy-usage-panel .ag-usage-csv-btn[disabled] {
@@ -509,6 +521,7 @@ async function mount(ctx) {
   let knownSummaryRevision = null;
   let knownHeatmapRevision = null;
   let popoverOpen = false;
+  let isManualRefreshing = false;
   let activePeriod = settings.activePeriod || 'allTime';
   let activeHistoryDim = mapPeriodToHistoryDimension(activePeriod, 'daily');
   let pinnedHistoryIdx = null;
@@ -685,6 +698,11 @@ async function mount(ctx) {
 
     if (budget.active) {
       const track = buildEl(docRef, 'div', 'ag-usage-budget-track');
+      track.setAttribute('role', 'progressbar');
+      track.setAttribute('aria-label', t(activeLocale, 'budget.title', '预算'));
+      track.setAttribute('aria-valuemin', '0');
+      track.setAttribute('aria-valuemax', '100');
+      track.setAttribute('aria-valuenow', String(Math.max(0, Math.min(100, Math.round(Number(budget.percent) || 0)))));
       const fill = buildEl(docRef, 'div', 'ag-usage-budget-fill');
       fill.style?.setProperty?.('width', `${Math.max(0, Math.min(100, Number(budget.percent) || 0))}%`);
       if (budget.tone) fill.setAttribute('data-tone', budget.tone);
@@ -888,6 +906,8 @@ async function mount(ctx) {
 
     // 4 维度切换器：按日 / 按周期 / 按周 / 按月
     const dimTabs = buildEl(docRef, 'div', 'ag-segmented ag-usage-history-tabs');
+    dimTabs.setAttribute('role', 'tablist');
+    dimTabs.setAttribute('aria-label', '历史回溯维度');
     for (const dId of VALID_HISTORY_DIMENSIONS) {
       const btn = buildEl(
         docRef,
@@ -896,6 +916,8 @@ async function mount(ctx) {
         getHistoryDimensionLabel(dId, activeLocale)
       );
       btn.type = 'button';
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', dimKey === dId ? 'true' : 'false');
       btn.setAttribute('data-usage-history-dim', dId);
       btn.addEventListener('click', () => {
         selectHistoryDimension(dId);
@@ -1327,6 +1349,9 @@ async function mount(ctx) {
         const maxRight = Math.max(12, Math.round(vw - rect.width - 12));
         outer.style.setProperty('right', `${maxRight}px`);
         outer.style.setProperty('left', 'auto');
+      } else if (rect.right > vw - 12) {
+        outer.style.setProperty('right', '12px');
+        outer.style.setProperty('left', 'auto');
       }
     } catch {}
   }
@@ -1495,6 +1520,7 @@ async function mount(ctx) {
     applyColorSchemeToPanel(panelNode, settings.colorScheme);
     if (sharePreviewState) {
       panelNode.setAttribute?.('data-share-open', 'true');
+      if (typeof panelNode.scrollTop === 'number') panelNode.scrollTop = 0;
     } else {
       panelNode.removeAttribute?.('data-share-open');
     }
@@ -1527,18 +1553,21 @@ async function mount(ctx) {
 
     const refreshBtn = buildEl(docRef, 'button', 'ag-btn ag-btn-primary');
     refreshBtn.type = 'button';
+    refreshBtn.disabled = isManualRefreshing;
+    refreshBtn.setAttribute('aria-busy', isManualRefreshing ? 'true' : 'false');
     const refreshIcon = buildEl(docRef, 'span', 'ag-svg-icon');
     refreshIcon.setAttribute('aria-hidden', 'true');
     refreshIcon.innerHTML = '<svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
     refreshBtn.appendChild(refreshIcon);
-    refreshBtn.appendChild(buildEl(docRef, 'span', '', '刷新'));
-    refreshBtn.addEventListener('click', () => { void refresh({ includeHeatmap: true }); });
+    refreshBtn.appendChild(buildEl(docRef, 'span', '', isManualRefreshing ? '刷新中...' : '刷新'));
+    refreshBtn.addEventListener('click', () => { void refresh({ includeHeatmap: true, manual: true }); });
     toolbar.appendChild(refreshBtn);
 
     if (!latestSummary) {
       panelNode.appendChild(toolbar);
       const empty = buildEl(docRef, 'div', 'settings-card-box');
-      empty.appendChild(buildEl(docRef, 'div', 'ag-muted', '暂无累计用量记录。'));
+      empty.appendChild(buildEl(docRef, 'div', 'ag-card-title', '暂无累计用量记录'));
+      empty.appendChild(buildEl(docRef, 'div', 'ag-muted', '发起任意对话或点击右上角「刷新」后将自动汇总用量与参考费用。'));
       panelNode.appendChild(empty);
       return;
     }
@@ -1548,6 +1577,8 @@ async function mount(ctx) {
     // 顶部一行整合：周期 Tab（左）+ 档位/币种/区域/来源/刷新（右）
     const topBar = buildEl(docRef, 'div', 'ag-usage-top-bar');
     const tabRow = buildEl(docRef, 'div', 'ag-segmented ag-usage-tabs');
+    tabRow.setAttribute('role', 'tablist');
+    tabRow.setAttribute('aria-label', '统计周期');
     for (const pId of ['today', 'currentCycle', 'week', 'month', 'year', 'allTime']) {
       const btn = buildEl(
         docRef,
@@ -1556,6 +1587,8 @@ async function mount(ctx) {
         getPeriodCompactLabel(pId, activeLocale, false)
       );
       btn.type = 'button';
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', activePeriod === pId ? 'true' : 'false');
       btn.setAttribute('data-usage-period', pId);
       btn.addEventListener('click', () => {
         selectPeriod(pId);
@@ -1726,6 +1759,11 @@ async function mount(ctx) {
         meta.appendChild(buildEl(docRef, 'span', 'ag-muted ag-usage-model-stat', `${formatTokensCompact(mStat?.tokens || 0)} · ${formatModelCostText(mStat)}`));
         row.appendChild(meta);
         const track = buildEl(docRef, 'div', 'ag-progress-track');
+        track.setAttribute('role', 'progressbar');
+        track.setAttribute('aria-label', `${displayName} 用量占比`);
+        track.setAttribute('aria-valuemin', '0');
+        track.setAttribute('aria-valuemax', '100');
+        track.setAttribute('aria-valuenow', String(pct));
         const fill = buildEl(docRef, 'div', 'ag-progress-fill');
         fill.style?.setProperty?.('width', `${pct}%`);
         track.appendChild(fill);
@@ -1825,7 +1863,11 @@ async function mount(ctx) {
     }
   }
 
-  async function refresh({ includeHeatmap = false } = {}) {
+  async function refresh({ includeHeatmap = false, manual = false } = {}) {
+    if (manual) {
+      isManualRefreshing = true;
+      renderPanel();
+    }
     try {
       const sumReq = knownSummaryRevision !== null ? { knownRevision: knownSummaryRevision } : {};
       const requests = [ctx.bridge.post('/summary', sumReq)];
@@ -1865,7 +1907,12 @@ async function mount(ctx) {
         await renderUnit();
         renderPanel();
       }
-    } catch {}
+    } catch {} finally {
+      if (manual) {
+        isManualRefreshing = false;
+        renderPanel();
+      }
+    }
   }
 
   const updateLocaleFromState = (val) => {

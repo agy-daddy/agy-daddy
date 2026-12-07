@@ -72,6 +72,11 @@ const SHARE_CARD_STYLES_CSS = `
   opacity: 0.9;
 }
 
+#agy-usage-panel .ag-usage-share-btn:focus-visible {
+  outline: 2px solid var(--ag-focus-ring);
+  outline-offset: 2px;
+}
+
 #agy-usage-panel .ag-usage-share-btn[disabled] {
   opacity: 0.55;
   cursor: not-allowed;
@@ -181,7 +186,7 @@ const SHARE_CARD_STYLES_CSS = `
 }
 
 #agy-usage-panel .ag-usage-share-status[data-tone="warn"] {
-  color: var(--ag-ring-warn, #f59e0b);
+  color: var(--ag-text-warn, #9a5400);
 }
 
 #agy-usage-panel .ag-usage-share-actions {
@@ -195,6 +200,12 @@ const SHARE_CARD_STYLES_CSS = `
   height: 30px;
   padding: 0 13px;
   font-size: 12.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #agy-usage-panel .ag-usage-share-btn {
+    transition: none;
+  }
 }
 `.trim();
 

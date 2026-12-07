@@ -245,6 +245,8 @@ async function mount(ctx) {
   let latestSnapshot = null;
   let latestLiveSpeed = null;
   let helpExpanded = false;
+  let attachmentsExpanded = false;
+  let isManualRefreshing = false;
   let showQuickCompact = false;
   let lastAutoCompactAt = 0;
   let isSendingCompact = false;
@@ -603,19 +605,24 @@ async function mount(ctx) {
 
     const rescanBtn = buildEl(docRef, 'button', 'ag-ctx-refresh');
     rescanBtn.type = 'button';
+    rescanBtn.disabled = isManualRefreshing;
+    rescanBtn.setAttribute('aria-busy', isManualRefreshing ? 'true' : 'false');
     rescanBtn.setAttribute('aria-label', '重新扫描');
     rescanBtn.setAttribute('title', '重新扫描当前对话');
     const rescanIcon = buildEl(docRef, 'span', 'ag-svg-icon');
     rescanIcon.setAttribute('aria-hidden', 'true');
     rescanIcon.innerHTML = REFRESH_ICON_SVG;
     rescanBtn.appendChild(rescanIcon);
-    rescanBtn.appendChild(buildEl(docRef, 'span', '', '刷新'));
+    rescanBtn.appendChild(buildEl(docRef, 'span', '', isManualRefreshing ? '刷新中...' : '刷新'));
     rescanBtn.addEventListener('click', () => { void refresh(true); });
     header.appendChild(rescanBtn);
     panelNode.appendChild(header);
 
     if (!snap || !snap.hasSession) {
-      panelNode.appendChild(buildEl(docRef, 'div', 'ag-ctx-empty', '当前无活跃对话，点击刷新开始采样'));
+      const emptyBox = buildEl(docRef, 'div', 'ag-ctx-empty');
+      emptyBox.appendChild(buildEl(docRef, 'div', 'ag-ctx-empty-title', '当前无活跃对话'));
+      emptyBox.appendChild(buildEl(docRef, 'div', 'ag-ctx-empty-hint', '发送一条消息或点击右上角「刷新」开始采样上下文占用与生成速度。'));
+      panelNode.appendChild(emptyBox);
       return;
     }
 
@@ -644,6 +651,11 @@ async function mount(ctx) {
     winSec.appendChild(heroRow);
 
     const track = buildEl(docRef, 'div', 'ag-ctx-track');
+    track.setAttribute('role', 'progressbar');
+    track.setAttribute('aria-label', '上下文窗口占用');
+    track.setAttribute('aria-valuemin', '0');
+    track.setAttribute('aria-valuemax', '100');
+    track.setAttribute('aria-valuenow', String(pct));
     const fill = buildEl(docRef, 'div', 'ag-ctx-fill');
     if (riskTone) fill.setAttribute('data-tone', riskTone);
     fill.style?.setProperty?.('width', `${pct}%`);
@@ -824,6 +836,29 @@ async function mount(ctx) {
       });
       gSec.appendChild(segTrack);
       gSec.appendChild(segLegend);
+      const attItems = Array.isArray(snap.attachments?.items) ? snap.attachments.items : [];
+      if (attItems.length > 0) {
+        const attDetails = buildEl(docRef, 'details', 'ag-ctx-help ag-ctx-att-details');
+        attDetails.open = attachmentsExpanded;
+        attDetails.addEventListener('toggle', () => {
+          attachmentsExpanded = Boolean(attDetails.open);
+        });
+        attDetails.appendChild(buildEl(docRef, 'summary', '', `附件明细 (${attItems.length})`));
+        const attList = buildEl(docRef, 'ul', 'ag-ctx-att-list');
+        for (const item of attItems.slice(0, 8)) {
+          const li = buildEl(docRef, 'li', 'ag-ctx-att-row');
+          const nameEl = buildEl(docRef, 'span', 'ag-ctx-att-name', item.name || 'unknown');
+          nameEl.setAttribute('title', item.name || 'unknown');
+          const metaText = item.status === 'measured'
+            ? `~${formatTokensShort(item.high || 0)}`
+            : (item.status === 'oversized' ? '超限未计入' : '未测量');
+          li.appendChild(nameEl);
+          li.appendChild(buildEl(docRef, 'span', 'ag-ctx-att-meta', metaText));
+          attList.appendChild(li);
+        }
+        attDetails.appendChild(attList);
+        gSec.appendChild(attDetails);
+      }
       panelNode.appendChild(gSec);
     }
 
@@ -925,6 +960,7 @@ async function mount(ctx) {
       updatePanelDom(latestSnapshot, latestLiveSpeed);
     },
     onToggle(open) {
+      pulseController.setExpanded?.(Boolean(open));
       if (open) {
         updatePanelDom(latestSnapshot, latestLiveSpeed);
         void refresh(false);
@@ -1144,6 +1180,10 @@ async function mount(ctx) {
 
   async function refresh(force = false) {
     const seq = ++refreshSeq;
+    if (force) {
+      isManualRefreshing = true;
+      updatePanelDom(latestSnapshot, latestLiveSpeed);
+    }
     try {
       const endpoint = force ? '/rescan' : '/snapshot';
       const domCtx = readDomSessionContext();
@@ -1186,6 +1226,11 @@ async function mount(ctx) {
       return snap;
     } catch {
       return null;
+    } finally {
+      if (force && seq === refreshSeq) {
+        isManualRefreshing = false;
+        updatePanelDom(latestSnapshot, latestLiveSpeed);
+      }
     }
   }
 

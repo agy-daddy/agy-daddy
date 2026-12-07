@@ -30,6 +30,8 @@ const PULSE_CAPSULE_CSS = `
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  min-height: 24px;
+  box-sizing: border-box;
   margin: 0;
   padding: 2px 9px;
   border-radius: 999px;
@@ -71,21 +73,23 @@ const PULSE_CAPSULE_CSS = `
 
 #agy-pulse-context-capsule[data-cache-risk="critical"] {
   border-color: rgba(239, 68, 68, 0.48);
-  color: var(--ag-ring-danger, #ef4444);
+  color: var(--ag-text-danger, #b42318);
 }
 
 #agy-pulse-compact-btn {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  height: 22px;
+  min-height: 24px;
+  box-sizing: border-box;
   padding: 0 8px;
   border-radius: 999px;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
   font-size: 11px;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
   background: rgba(245, 158, 11, 0.12);
-  color: var(--ag-ring-warn, #f59e0b);
+  color: var(--ag-text-warn, #9a5400);
   border: 1px solid rgba(245, 158, 11, 0.42);
   cursor: pointer;
   white-space: nowrap;
@@ -108,11 +112,21 @@ const PULSE_CAPSULE_CSS = `
 }
 
 .agy-pulse-seg[data-tone="warn"] {
-  color: var(--ag-ring-warn, #f59e0b);
+  color: var(--ag-text-warn, #9a5400);
 }
 
 .agy-pulse-seg[data-tone="danger"] {
-  color: var(--ag-ring-danger, #ef4444);
+  color: var(--ag-text-danger, #b42318);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #agy-pulse-context-capsule,
+  #agy-pulse-compact-btn {
+    transition: none;
+  }
+  #agy-pulse-context-capsule[data-streaming="true"] .agy-pulse-seg[data-kind="speed"] .agy-pulse-icon {
+    animation: none;
+  }
 }
 
 .agy-pulse-icon {
@@ -335,6 +349,10 @@ function createPulseCapsuleController(options = {}) {
     btn.setAttribute('data-streaming', stateOpts?.liveSpeed?.active ? 'true' : 'false');
     btn.setAttribute('data-dual-svg', svgMarkup);
     btn.setAttribute('title', buildCapsuleTooltip(snap, stateOpts));
+    const ariaSummary = (!snap || !snap.hasSession || snap.used === null)
+      ? '当前无活跃对话，点击展开上下文详情'
+      : `上下文窗口 ${snap.percent ?? 0}% (${formatTokensShort(snap.used)}/${formatTokensShort(snap.budget)})，点击展开详情`;
+    btn.setAttribute('aria-label', ariaSummary);
     if (btn.style && typeof btn.style.setProperty === 'function') {
       btn.style.setProperty('--agy-capsule-color', color);
     }
@@ -396,6 +414,7 @@ function createPulseCapsuleController(options = {}) {
       compactBtn.id = 'agy-pulse-compact-btn';
       compactBtn.setAttribute('data-agy-compact-quick', '1');
       compactBtn.setAttribute('title', '发送 /compact 压缩当前对话上下文');
+      compactBtn.setAttribute('aria-label', '发送 /compact 压缩当前对话上下文');
       compactBtn.hidden = true;
       compactBtn.setAttribute('hidden', 'true');
       const iconSpan = targetDoc.createElement('span');
@@ -485,6 +504,12 @@ function createPulseCapsuleController(options = {}) {
     },
     getMountedCount() {
       return mountedEntries.size;
+    },
+    setExpanded(isExpanded) {
+      const val = isExpanded ? 'true' : 'false';
+      for (const entry of mountedEntries) {
+        entry.btn?.setAttribute?.('aria-expanded', val);
+      }
     },
     dispose() {
       if (typeof stopObserve === 'function') stopObserve();

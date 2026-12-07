@@ -221,6 +221,7 @@
   "dialog.localBrowseShowHidden": "Hidden",
   "dialog.localBrowseEnter": "Open",
   "dialog.localPickerPrompt": "Select Local Project Folder",
+  "dialog.worktreeBasePickerPrompt": "Select Worktree Base Folder",
   "error.pickDirFallback": "System folder picker unavailable; switched to inline folder browser",
   "dialog.remotePullSubmit": "Pull & Create Project",
   "dialog.remoteJobRunning": "Pulling…",

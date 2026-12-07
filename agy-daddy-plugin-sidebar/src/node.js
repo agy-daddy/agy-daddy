@@ -336,6 +336,27 @@ function validateWorktreeBasePath(rawPath, workspaceOrg) {
   return { ok: true, isDefault: false, isRelative: true, normalized: normalizedRel };
 }
 
+function resolveWorktreeBrowseOptions(payload = {}, host = null, workspaceOrg = null) {
+  const locale = resolveNodeLocale(payload, host);
+  const values = isPlainObject(payload?.values) ? payload.values : (host?.settings?.get?.() || {});
+  const rawDefault = typeof payload?.defaultPath === 'string' && payload.defaultPath.trim()
+    ? payload.defaultPath.trim()
+    : (payload?.value !== undefined
+      ? payload.value
+      : (values.worktreeBasePath !== undefined ? values.worktreeBasePath : (host?.settings?.get?.()?.worktreeBasePath ?? '')));
+  let defaultPath = '';
+  if (typeof rawDefault === 'string' && rawDefault.trim() && isAbsoluteOrTildePath(rawDefault.trim())) {
+    const check = validateWorktreeBasePath(rawDefault.trim(), workspaceOrg);
+    if (check.ok && !check.isDefault && !check.isRelative) {
+      defaultPath = check.normalized;
+    }
+  }
+  const title = typeof payload?.title === 'string' && payload.title.trim()
+    ? payload.title.trim()
+    : tNode(locale, 'dialog.worktreeBasePickerPrompt');
+  return { locale, defaultPath, title };
+}
+
 function resolveWorktreeTarget({
   repoRoot,
   branch = '',
@@ -3142,6 +3163,11 @@ async function activate(host) {
       };
     }));
 
+    disposers.push(host.commands.register('sidebar.browse-worktree-path', async (payload = {}) => {
+      const { defaultPath, title } = resolveWorktreeBrowseOptions(payload, host, workspaceOrg);
+      return remoteProvisioner.pickLocalDirectory({ defaultPath, title });
+    }));
+
     disposers.push(host.commands.register('sidebar.browse-cli-project-path', async (payload = {}) => {
       const locale = resolveNodeLocale(payload, host);
       const fieldKey = payload?.fieldKey === 'cliTrustedProjectsBlocklist'
@@ -3208,6 +3234,7 @@ module.exports = {
   validateSafeGitArg,
   validateSafeRefToken,
   validateWorktreeBasePath,
+  resolveWorktreeBrowseOptions,
   resolveWorktreeTarget,
   extractModelCatalog,
   resolveModelFromCatalog,

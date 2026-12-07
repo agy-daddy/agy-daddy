@@ -9,8 +9,8 @@
     "en": "Customizations Center Pro"
   },
   "description": {
-    "zh-CN": "支持原地替换原生自定义项页面或打开独立完整功能页：统一管理全局与工作区 .agents/ 下的 Skills、Rules、Hooks、MCP 与插件，提供 20,000 Token 预算监控与 MCP Smart Lazy / Force Eager 策略改写与回滚",
-    "en": "In-place replacement for native Customizations or standalone full-page center: manage global & workspace .agents/ Skills, Rules, Hooks, MCP servers, and Plugins with 20,000 token budget telemetry and MCP Smart Lazy / Force Eager policy & rollback"
+    "zh-CN": "支持原地替换或独立打开自定义项管理页：统一管理全局与工作区 .agents/ 下的 Skills、Rules、Hooks、MCP 与插件，提供 20,000 Token 预算监控与 MCP 按需/常驻切换",
+    "en": "In-place replacement or standalone Customizations Center: manage global & workspace .agents/ Skills, Rules, Hooks, MCP servers, and Plugins with 20,000 token budget monitoring and Eager/Lazy switching"
   },
   "engines": {
     "agyDaddy": "^1.0.0",

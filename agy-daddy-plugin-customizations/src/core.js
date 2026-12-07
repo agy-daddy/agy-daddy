@@ -2813,7 +2813,7 @@ async function applyMcpPolicy(params = {}, options = {}) {
           ok: false,
           code: 'NO_TOOLS_DISCOVERED',
           serverName: sName,
-          error: `无法将「${sName}」切为常驻加载：当前配置未声明 tools（或 tools 为空），且本地 MCP 缓存与服务探测均未获取到工具列表${probeHint}。请点击「编辑」手动补充 tools，或在会话中触发一次该 MCP 连接后再重试。`
+          error: `无法将「${sName}」切为常驻加载：当前配置未声明 tools（或 tools 为空），且未获取到工具列表${probeHint}。请点击「编辑」手动补充工具名，或在对话中调用一次该 MCP 后再试。`
         };
       }
     }

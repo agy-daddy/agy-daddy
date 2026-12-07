@@ -783,7 +783,7 @@ test('renderer i18n: 中英文标题、上下文预算、技能/全局/软链标
     assert.match(sr.querySelector('[data-custom-type="skills"]').textContent, /^技能 \(\d+\)$/);
     const zhCard = sr.querySelector('[data-custom-card-id="global:skill:linked-skill"]');
     const zhBadges = zhCard.querySelectorAll('.cc-card-badges .cc-chip').map((el) => el.textContent);
-    assert.deepEqual(zhBadges, ['技能', '全局', '软链']);
+    assert.deepEqual(zhBadges, ['技能', '全局', '本地链接']);
 
     // Switch host locale state to en -> UI updates to English
     await harness.rendererHost.mountPlugin('test.locale.driver', {
@@ -796,7 +796,7 @@ test('renderer i18n: 中英文标题、上下文预算、技能/全局/软链标
     assert.match(sr.querySelector('[data-custom-type="skills"]').textContent, /^Skills \(\d+\)$/);
     const enCard = sr.querySelector('[data-custom-card-id="global:skill:linked-skill"]');
     const enBadges = enCard.querySelectorAll('.cc-card-badges .cc-chip').map((el) => el.textContent);
-    assert.deepEqual(enBadges, ['Skill', 'Global', 'Symlink']);
+    assert.deepEqual(enBadges, ['Skill', 'Global', 'Linked']);
 
     await harness.rendererHost.disposePlugin('test.locale.driver');
     await harness.unloadPlugin('agy-daddy.customizations');

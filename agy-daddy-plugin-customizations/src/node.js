@@ -212,7 +212,7 @@ async function activate(host) {
         return {
           ok: false,
           code: 'WORKSPACE_MARKET_UNSUPPORTED',
-          error: '自定义来源插件仅支持安装到「全局 Global」'
+          error: '自定义来源插件仅支持安装到「全局」'
         };
       }
       if (scope === 'global' && typeof host?.control?.invoke === 'function') {

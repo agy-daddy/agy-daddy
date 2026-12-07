@@ -272,6 +272,81 @@ test('Host Item 1: auto-update only shows host status/history/checks and exclude
   hostApi.dispose();
 });
 
+test('AGYD-90 Stage 1: 亮暗双主题 WCAG AA 语义色、表单 A11y、矮视口弹窗与诊断页响应式回归门禁', () => {
+  const css = fs.readFileSync(path.join(HOST_ROOT, 'src', 'renderer', 'styles.css'), 'utf8');
+  assert.match(css, /--ag-text-warn:\s*#fbbf24/);
+  assert.match(css, /--ag-text-danger:\s*#f87171/);
+  assert.match(css, /--ag-text-warn:\s*#9a5400/);
+  assert.match(css, /--ag-text-danger:\s*#b42318/);
+  assert.match(css, /\.ag-t2-warn-box\b/);
+  assert.match(css, /\.ag-ext-error-box\b/);
+  assert.match(css, /\.ag-source-input\[aria-invalid="true"\]/);
+  assert.match(css, /@media\s*\(max-height:\s*700px\),\s*\(max-width:\s*760px\)/);
+
+  const { renderNotificationsTab } = require(path.join(HOST_ROOT, 'src', 'renderer', 'notifications-ui.js'));
+  const nDoc = createEnhancedDom();
+  const nBody = nDoc.createElement('div');
+  renderNotificationsTab({
+    doc: nDoc,
+    body: nBody,
+    hasBridge: true,
+    loading: false,
+    drafts: new Map(),
+    notificationState: {
+      enabled: true,
+      subscribedEvents: ['turn_completed'],
+      eventTypes: [{ id: 'turn_completed', label: '回合结束' }],
+      channels: [{
+        id: 'webhook',
+        displayName: 'Webhook',
+        builtIn: true,
+        enabled: true,
+        configSchema: {
+          fields: [
+            { key: 'url', label: '地址', type: 'string', required: true },
+            { key: 'strict', label: '严格模式', type: 'boolean', default: false }
+          ]
+        }
+      }],
+      recentLogs: []
+    },
+    handlers: { onSaveGlobal: () => {}, onRefresh: () => {}, onSaveChannel: () => {}, onTestChannel: () => {}, onRender: () => {} }
+  });
+  assert.ok(nBody.querySelector('#agy-notify-global-toggle')?.getAttribute('aria-label'));
+  assert.ok(nBody.querySelector('#agy-notify-enable-webhook')?.getAttribute('aria-label'));
+  assert.equal(nBody.querySelector('label[for="agy-notify-field-webhook-url"]')?.tagName, 'LABEL');
+  assert.ok(nBody.querySelector('#agy-notify-field-webhook-strict')?.getAttribute('aria-label'));
+  assert.ok(nBody.querySelector('[aria-live="polite"]'));
+
+  const { renderMarketplaceSourceModal } = require(path.join(HOST_ROOT, 'src', 'renderer', 'marketplace-sources-ui.js'));
+  const mDoc = createEnhancedDom();
+  const mWrap = mDoc.createElement('div');
+  renderMarketplaceSourceModal({
+    doc: mDoc,
+    container: mWrap,
+    hasBridge: true,
+    modalState: {
+      mode: 'add',
+      type: 'github',
+      config: { repo: '' },
+      fieldErrors: { repo: '请填写 GitHub 仓库' },
+      formError: '提交失败'
+    },
+    handlers: {}
+  });
+  const repoInput = mWrap.querySelector('#agy-source-field-repo');
+  assert.equal(repoInput?.getAttribute('aria-invalid'), 'true');
+  assert.equal(repoInput?.getAttribute('aria-describedby'), 'agy-source-field-repo-error');
+  assert.equal(mWrap.querySelector('#agy-source-field-repo-error')?.getAttribute('role'), 'alert');
+  assert.equal(mWrap.querySelector('#agy-source-modal-form-error')?.getAttribute('role'), 'alert');
+
+  const { renderDiagnosticsPageHtml } = require(path.join(HOST_ROOT, 'src', 'core', 'diagnostics-page.js'));
+  const diagHtml = renderDiagnosticsPageHtml({ port: 39481, canRelaunch: true });
+  assert.match(diagHtml, /\.table-wrap\s*\{/);
+  assert.match(diagHtml, /prefers-reduced-motion:\s*reduce/);
+  assert.match(diagHtml, /:focus-visible/);
+});
+
 test('Host Item 2 & 3: restart/alert banners render in floating toast layer, back button sits in sticky header, and scroll positions stay isolated', async () => {
   const { hostApi, getModalShadow } = bootHostRenderer({
     hostRestartNotice: { required: true, reason: 'launch_args', message: '更新已完成，需要重启 Antigravity 才能生效' }
@@ -331,6 +406,81 @@ test('Host Item 2 & 3: restart/alert banners render in floating toast layer, bac
   hostApi.dispose();
 });
 
+test('AGYD-90 Stage 1: 亮暗双主题 WCAG AA 语义色、表单 A11y、矮视口弹窗与诊断页响应式回归门禁', () => {
+  const css = fs.readFileSync(path.join(HOST_ROOT, 'src', 'renderer', 'styles.css'), 'utf8');
+  assert.match(css, /--ag-text-warn:\s*#fbbf24/);
+  assert.match(css, /--ag-text-danger:\s*#f87171/);
+  assert.match(css, /--ag-text-warn:\s*#9a5400/);
+  assert.match(css, /--ag-text-danger:\s*#b42318/);
+  assert.match(css, /\.ag-t2-warn-box\b/);
+  assert.match(css, /\.ag-ext-error-box\b/);
+  assert.match(css, /\.ag-source-input\[aria-invalid="true"\]/);
+  assert.match(css, /@media\s*\(max-height:\s*700px\),\s*\(max-width:\s*760px\)/);
+
+  const { renderNotificationsTab } = require(path.join(HOST_ROOT, 'src', 'renderer', 'notifications-ui.js'));
+  const nDoc = createEnhancedDom();
+  const nBody = nDoc.createElement('div');
+  renderNotificationsTab({
+    doc: nDoc,
+    body: nBody,
+    hasBridge: true,
+    loading: false,
+    drafts: new Map(),
+    notificationState: {
+      enabled: true,
+      subscribedEvents: ['turn_completed'],
+      eventTypes: [{ id: 'turn_completed', label: '回合结束' }],
+      channels: [{
+        id: 'webhook',
+        displayName: 'Webhook',
+        builtIn: true,
+        enabled: true,
+        configSchema: {
+          fields: [
+            { key: 'url', label: '地址', type: 'string', required: true },
+            { key: 'strict', label: '严格模式', type: 'boolean', default: false }
+          ]
+        }
+      }],
+      recentLogs: []
+    },
+    handlers: { onSaveGlobal: () => {}, onRefresh: () => {}, onSaveChannel: () => {}, onTestChannel: () => {}, onRender: () => {} }
+  });
+  assert.ok(nBody.querySelector('#agy-notify-global-toggle')?.getAttribute('aria-label'));
+  assert.ok(nBody.querySelector('#agy-notify-enable-webhook')?.getAttribute('aria-label'));
+  assert.equal(nBody.querySelector('label[for="agy-notify-field-webhook-url"]')?.tagName, 'LABEL');
+  assert.ok(nBody.querySelector('#agy-notify-field-webhook-strict')?.getAttribute('aria-label'));
+  assert.ok(nBody.querySelector('[aria-live="polite"]'));
+
+  const { renderMarketplaceSourceModal } = require(path.join(HOST_ROOT, 'src', 'renderer', 'marketplace-sources-ui.js'));
+  const mDoc = createEnhancedDom();
+  const mWrap = mDoc.createElement('div');
+  renderMarketplaceSourceModal({
+    doc: mDoc,
+    container: mWrap,
+    hasBridge: true,
+    modalState: {
+      mode: 'add',
+      type: 'github',
+      config: { repo: '' },
+      fieldErrors: { repo: '请填写 GitHub 仓库' },
+      formError: '提交失败'
+    },
+    handlers: {}
+  });
+  const repoInput = mWrap.querySelector('#agy-source-field-repo');
+  assert.equal(repoInput?.getAttribute('aria-invalid'), 'true');
+  assert.equal(repoInput?.getAttribute('aria-describedby'), 'agy-source-field-repo-error');
+  assert.equal(mWrap.querySelector('#agy-source-field-repo-error')?.getAttribute('role'), 'alert');
+  assert.equal(mWrap.querySelector('#agy-source-modal-form-error')?.getAttribute('role'), 'alert');
+
+  const { renderDiagnosticsPageHtml } = require(path.join(HOST_ROOT, 'src', 'core', 'diagnostics-page.js'));
+  const diagHtml = renderDiagnosticsPageHtml({ port: 39481, canRelaunch: true });
+  assert.match(diagHtml, /\.table-wrap\s*\{/);
+  assert.match(diagHtml, /prefers-reduced-motion:\s*reduce/);
+  assert.match(diagHtml, /:focus-visible/);
+});
+
 test('Host Item 4: clicking top-right agy-daddy button (#agy-btn-settings) always lands on host home', async () => {
   const { hostApi, getModalShadow } = bootHostRenderer();
 
@@ -368,6 +518,81 @@ test('Host Item 4: clicking top-right agy-daddy button (#agy-btn-settings) alway
   assert.equal(stickySlot.querySelector('#agy-detail-back-btn'), null, 'Re-opening from top-right entry clears selected plugin');
 
   hostApi.dispose();
+});
+
+test('AGYD-90 Stage 1: 亮暗双主题 WCAG AA 语义色、表单 A11y、矮视口弹窗与诊断页响应式回归门禁', () => {
+  const css = fs.readFileSync(path.join(HOST_ROOT, 'src', 'renderer', 'styles.css'), 'utf8');
+  assert.match(css, /--ag-text-warn:\s*#fbbf24/);
+  assert.match(css, /--ag-text-danger:\s*#f87171/);
+  assert.match(css, /--ag-text-warn:\s*#9a5400/);
+  assert.match(css, /--ag-text-danger:\s*#b42318/);
+  assert.match(css, /\.ag-t2-warn-box\b/);
+  assert.match(css, /\.ag-ext-error-box\b/);
+  assert.match(css, /\.ag-source-input\[aria-invalid="true"\]/);
+  assert.match(css, /@media\s*\(max-height:\s*700px\),\s*\(max-width:\s*760px\)/);
+
+  const { renderNotificationsTab } = require(path.join(HOST_ROOT, 'src', 'renderer', 'notifications-ui.js'));
+  const nDoc = createEnhancedDom();
+  const nBody = nDoc.createElement('div');
+  renderNotificationsTab({
+    doc: nDoc,
+    body: nBody,
+    hasBridge: true,
+    loading: false,
+    drafts: new Map(),
+    notificationState: {
+      enabled: true,
+      subscribedEvents: ['turn_completed'],
+      eventTypes: [{ id: 'turn_completed', label: '回合结束' }],
+      channels: [{
+        id: 'webhook',
+        displayName: 'Webhook',
+        builtIn: true,
+        enabled: true,
+        configSchema: {
+          fields: [
+            { key: 'url', label: '地址', type: 'string', required: true },
+            { key: 'strict', label: '严格模式', type: 'boolean', default: false }
+          ]
+        }
+      }],
+      recentLogs: []
+    },
+    handlers: { onSaveGlobal: () => {}, onRefresh: () => {}, onSaveChannel: () => {}, onTestChannel: () => {}, onRender: () => {} }
+  });
+  assert.ok(nBody.querySelector('#agy-notify-global-toggle')?.getAttribute('aria-label'));
+  assert.ok(nBody.querySelector('#agy-notify-enable-webhook')?.getAttribute('aria-label'));
+  assert.equal(nBody.querySelector('label[for="agy-notify-field-webhook-url"]')?.tagName, 'LABEL');
+  assert.ok(nBody.querySelector('#agy-notify-field-webhook-strict')?.getAttribute('aria-label'));
+  assert.ok(nBody.querySelector('[aria-live="polite"]'));
+
+  const { renderMarketplaceSourceModal } = require(path.join(HOST_ROOT, 'src', 'renderer', 'marketplace-sources-ui.js'));
+  const mDoc = createEnhancedDom();
+  const mWrap = mDoc.createElement('div');
+  renderMarketplaceSourceModal({
+    doc: mDoc,
+    container: mWrap,
+    hasBridge: true,
+    modalState: {
+      mode: 'add',
+      type: 'github',
+      config: { repo: '' },
+      fieldErrors: { repo: '请填写 GitHub 仓库' },
+      formError: '提交失败'
+    },
+    handlers: {}
+  });
+  const repoInput = mWrap.querySelector('#agy-source-field-repo');
+  assert.equal(repoInput?.getAttribute('aria-invalid'), 'true');
+  assert.equal(repoInput?.getAttribute('aria-describedby'), 'agy-source-field-repo-error');
+  assert.equal(mWrap.querySelector('#agy-source-field-repo-error')?.getAttribute('role'), 'alert');
+  assert.equal(mWrap.querySelector('#agy-source-modal-form-error')?.getAttribute('role'), 'alert');
+
+  const { renderDiagnosticsPageHtml } = require(path.join(HOST_ROOT, 'src', 'core', 'diagnostics-page.js'));
+  const diagHtml = renderDiagnosticsPageHtml({ port: 39481, canRelaunch: true });
+  assert.match(diagHtml, /\.table-wrap\s*\{/);
+  assert.match(diagHtml, /prefers-reduced-motion:\s*reduce/);
+  assert.match(diagHtml, /:focus-visible/);
 });
 
 test('Host Toast Centering, Enum Switch Toggle & Localized Field Probe', async () => {
@@ -568,4 +793,79 @@ test('Host Toast Centering, Enum Switch Toggle & Localized Field Probe', async (
   assert.equal(savedPatches.some((p) => p.values?.fontSize === 13), true, 'Clicking reset restores default fontSize=13');
 
   hostApi.dispose();
+});
+
+test('AGYD-90 Stage 1: 亮暗双主题 WCAG AA 语义色、表单 A11y、矮视口弹窗与诊断页响应式回归门禁', () => {
+  const css = fs.readFileSync(path.join(HOST_ROOT, 'src', 'renderer', 'styles.css'), 'utf8');
+  assert.match(css, /--ag-text-warn:\s*#fbbf24/);
+  assert.match(css, /--ag-text-danger:\s*#f87171/);
+  assert.match(css, /--ag-text-warn:\s*#9a5400/);
+  assert.match(css, /--ag-text-danger:\s*#b42318/);
+  assert.match(css, /\.ag-t2-warn-box\b/);
+  assert.match(css, /\.ag-ext-error-box\b/);
+  assert.match(css, /\.ag-source-input\[aria-invalid="true"\]/);
+  assert.match(css, /@media\s*\(max-height:\s*700px\),\s*\(max-width:\s*760px\)/);
+
+  const { renderNotificationsTab } = require(path.join(HOST_ROOT, 'src', 'renderer', 'notifications-ui.js'));
+  const nDoc = createEnhancedDom();
+  const nBody = nDoc.createElement('div');
+  renderNotificationsTab({
+    doc: nDoc,
+    body: nBody,
+    hasBridge: true,
+    loading: false,
+    drafts: new Map(),
+    notificationState: {
+      enabled: true,
+      subscribedEvents: ['turn_completed'],
+      eventTypes: [{ id: 'turn_completed', label: '回合结束' }],
+      channels: [{
+        id: 'webhook',
+        displayName: 'Webhook',
+        builtIn: true,
+        enabled: true,
+        configSchema: {
+          fields: [
+            { key: 'url', label: '地址', type: 'string', required: true },
+            { key: 'strict', label: '严格模式', type: 'boolean', default: false }
+          ]
+        }
+      }],
+      recentLogs: []
+    },
+    handlers: { onSaveGlobal: () => {}, onRefresh: () => {}, onSaveChannel: () => {}, onTestChannel: () => {}, onRender: () => {} }
+  });
+  assert.ok(nBody.querySelector('#agy-notify-global-toggle')?.getAttribute('aria-label'));
+  assert.ok(nBody.querySelector('#agy-notify-enable-webhook')?.getAttribute('aria-label'));
+  assert.equal(nBody.querySelector('label[for="agy-notify-field-webhook-url"]')?.tagName, 'LABEL');
+  assert.ok(nBody.querySelector('#agy-notify-field-webhook-strict')?.getAttribute('aria-label'));
+  assert.ok(nBody.querySelector('[aria-live="polite"]'));
+
+  const { renderMarketplaceSourceModal } = require(path.join(HOST_ROOT, 'src', 'renderer', 'marketplace-sources-ui.js'));
+  const mDoc = createEnhancedDom();
+  const mWrap = mDoc.createElement('div');
+  renderMarketplaceSourceModal({
+    doc: mDoc,
+    container: mWrap,
+    hasBridge: true,
+    modalState: {
+      mode: 'add',
+      type: 'github',
+      config: { repo: '' },
+      fieldErrors: { repo: '请填写 GitHub 仓库' },
+      formError: '提交失败'
+    },
+    handlers: {}
+  });
+  const repoInput = mWrap.querySelector('#agy-source-field-repo');
+  assert.equal(repoInput?.getAttribute('aria-invalid'), 'true');
+  assert.equal(repoInput?.getAttribute('aria-describedby'), 'agy-source-field-repo-error');
+  assert.equal(mWrap.querySelector('#agy-source-field-repo-error')?.getAttribute('role'), 'alert');
+  assert.equal(mWrap.querySelector('#agy-source-modal-form-error')?.getAttribute('role'), 'alert');
+
+  const { renderDiagnosticsPageHtml } = require(path.join(HOST_ROOT, 'src', 'core', 'diagnostics-page.js'));
+  const diagHtml = renderDiagnosticsPageHtml({ port: 39481, canRelaunch: true });
+  assert.match(diagHtml, /\.table-wrap\s*\{/);
+  assert.match(diagHtml, /prefers-reduced-motion:\s*reduce/);
+  assert.match(diagHtml, /:focus-visible/);
 });

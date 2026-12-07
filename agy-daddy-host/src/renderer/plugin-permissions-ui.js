@@ -175,9 +175,9 @@
 
     if (trustLevel === 'T2') {
       const warnBox = doc.createElement('div');
-      warnBox.className = 'ag-sv-row-desc';
+      warnBox.className = 'ag-t2-warn-box';
       warnBox.setAttribute('data-agy-t2-warning', '1');
-      warnBox.setAttribute('style', 'margin-top:6px;padding:8px 10px;border-radius:8px;border:1px solid var(--ag-accent-border);background:var(--ag-accent-bg);');
+      warnBox.setAttribute('role', 'note');
       const enforcedList = Array.isArray(report?.enforcedSummary) && report.enforcedSummary.length > 0
         ? report.enforcedSummary.join('；')
         : '宿主接口权限与白名单校验';
@@ -185,7 +185,14 @@
         ? report.declarativeSummary.join('；')
         : '后台隔离状态待确认，网络访问与页面读写权限仅作声明登记';
       const headline = report?.t2Warning || 'T2 未审核插件权限提示';
-      warnBox.textContent = `${headline} — 已强制隔离：${enforcedList}。未强制隔离（仅声明/待启动）：${nonEnforcedList}。`;
+      const warnTitle = doc.createElement('div');
+      warnTitle.className = 'ag-t2-warn-title';
+      warnTitle.textContent = headline;
+      const warnBody = doc.createElement('div');
+      warnBody.className = 'ag-sv-row-desc';
+      warnBody.textContent = `已强制隔离：${enforcedList}。未强制隔离（仅声明/待启动）：${nonEnforcedList}。`;
+      warnBox.appendChild(warnTitle);
+      warnBox.appendChild(warnBody);
       info.appendChild(warnBox);
     }
 
@@ -360,6 +367,7 @@
 
   const api = {
     TRUST_BADGES,
+    formatPermissionLabel,
     formatIsolationLabel,
     renderPluginPermissionsSection,
     attachPluginPermissionsEnhancer

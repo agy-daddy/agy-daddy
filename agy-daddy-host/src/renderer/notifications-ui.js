@@ -85,6 +85,7 @@
     const globalToggle = doc.createElement('input');
     globalToggle.type = 'checkbox';
     globalToggle.id = 'agy-notify-global-toggle';
+    globalToggle.setAttribute('aria-label', '启用或暂停任务状态通知');
     globalToggle.checked = stateData.enabled !== false;
     globalToggle.disabled = !hasBridge || loading;
     globalToggle.addEventListener('change', () => {
@@ -237,6 +238,7 @@
       const enableCb = doc.createElement('input');
       enableCb.type = 'checkbox';
       enableCb.id = `agy-notify-enable-${ch.id}`;
+      enableCb.setAttribute('aria-label', `启用 ${ch.displayName || ch.id} 通道`);
       enableCb.checked = draft.enabled === true;
       enableCb.addEventListener('change', () => {
         draft.enabled = Boolean(enableCb.checked);
@@ -252,13 +254,15 @@
       // 配置字段表单
       const fields = Array.isArray(ch.configSchema?.fields) ? ch.configSchema.fields : [];
       for (const field of fields) {
+        const inputId = `agy-notify-field-${ch.id}-${field.key}`;
         const row = doc.createElement('div');
         row.className = 'settings-pref-row';
 
         const fInfo = doc.createElement('div');
         fInfo.className = 'ag-sv-row-info';
-        const fLabel = doc.createElement('span');
+        const fLabel = doc.createElement('label');
         fLabel.className = 'ag-sv-row-title';
+        fLabel.setAttribute('for', inputId);
         fLabel.textContent = `${field.label || field.key}${field.required ? ' *' : ''}`;
         fInfo.appendChild(fLabel);
 
@@ -281,7 +285,6 @@
 
         const controlWrap = doc.createElement('div');
         controlWrap.className = 'ag-channels-row';
-        const inputId = `agy-notify-field-${ch.id}-${field.key}`;
 
         if (field.type === 'boolean') {
           const bLbl = doc.createElement('label');
@@ -289,6 +292,7 @@
           const bCb = doc.createElement('input');
           bCb.type = 'checkbox';
           bCb.id = inputId;
+          bCb.setAttribute('aria-label', field.label || field.key);
           bCb.checked = Boolean(draft.config[field.key] ?? field.default);
           bCb.addEventListener('change', () => {
             draft.config[field.key] = Boolean(bCb.checked);
@@ -414,6 +418,7 @@
 
       const feedbackEl = doc.createElement('div');
       feedbackEl.className = 'ag-channels-row';
+      feedbackEl.setAttribute('aria-live', 'polite');
       const isBusy = busyChannelId === ch.id;
       const isTesting = testingChannelId === ch.id;
       const testRes = testResults?.get(ch.id);

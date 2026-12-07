@@ -118,16 +118,28 @@ function renderDiagnosticsPageHtml(options = {}) {
     border: 1px solid var(--border);
     background: var(--btn-sec-bg);
     color: var(--btn-sec-fg);
-    border-radius: 7px;
-    padding: 7px 12px;
+    border-radius: 999px;
+    padding: 7px 14px;
     font-size: 12px;
     font-weight: 500;
     cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+  }
+  button:hover:not(:disabled) {
+    background: var(--surface-muted);
   }
   button.primary {
     background: var(--btn-bg);
     color: var(--btn-fg);
     border-color: transparent;
+  }
+  button.primary:hover:not(:disabled) {
+    opacity: 0.88;
+  }
+  button:focus-visible,
+  input:focus-visible {
+    outline: 2px solid var(--info-fg);
+    outline-offset: 2px;
   }
   button:disabled { opacity: 0.55; cursor: not-allowed; }
   .toggle-label {
@@ -183,6 +195,7 @@ function renderDiagnosticsPageHtml(options = {}) {
   .badge.warn { background: var(--warn-bg); color: var(--warn-fg); }
   .badge.err { background: var(--err-bg); color: var(--err-fg); }
   .badge.info { background: var(--info-bg); color: var(--info-fg); }
+  .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
   table { width: 100%; border-collapse: collapse; font-size: 12px; }
   th, td {
     text-align: left;
@@ -194,6 +207,14 @@ function renderDiagnosticsPageHtml(options = {}) {
   td.mono, th.mono { font-family: var(--mono); font-size: 11px; word-break: break-word; }
   .subhead { font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 4px; }
   .empty { color: var(--muted); font-size: 12px; padding: 6px 0; }
+  @media (max-width: 640px) {
+    body { padding: 12px; }
+    .kv-list { grid-template-columns: 1fr; gap: 2px 0; }
+    .kv-key { margin-top: 4px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+  }
   pre.stack {
     margin: 4px 0 0;
     padding: 8px;
@@ -432,7 +453,7 @@ function renderDiagnosticsPageHtml(options = {}) {
         if (c && typeof c === 'object') return el('td', { className: c.className || '', text: c.text ?? '—' });
         return el('td', { text: c === null || c === undefined || c === '' ? '—' : String(c) });
       }))));
-      return el('table', {}, [thead, tbody]);
+      return el('div', { className: 'table-wrap' }, [el('table', {}, [thead, tbody])]);
     }
 
     function formatMs(ms) {

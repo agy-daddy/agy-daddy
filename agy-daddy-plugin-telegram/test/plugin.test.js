@@ -97,17 +97,30 @@ test('Telegram 插件清单、T1 最小权限策略、零依赖与紫色主题�
   const mRes = validateManifest(manifest);
   assert.equal(mRes.ok, true, mRes.errors.join('; '));
   assert.equal(manifest.world, 'isolated');
-  assert.deepEqual(manifest.permissions, ['notifications:channel', 'net:outbound:api.telegram.org']);
+  assert.deepEqual(manifest.permissions, [
+    'notifications:channel',
+    'net:outbound:api.telegram.org',
+    'rpc:read',
+    'rpc:write',
+    'fs:plugin-data',
+    'fs:user-files'
+  ]);
 
-  for (const restricted of T1_RESTRICTED_PERMISSIONS) {
-    assert.equal(manifest.permissions.includes(restricted), false, `Must not request T1 restricted perm: ${restricted}`);
-  }
+  // T1 默认不自动授予 rpc:write，需用户确认后才授予
+  const t1Default = evaluateTrustPolicy(manifest, 'T1', []);
+  assert.equal(t1Default.allowed, false);
+  assert.equal(t1Default.nodeIsolation, 'worker');
+  assert.ok(t1Default.granted.includes('notifications:channel'));
+  assert.ok(t1Default.granted.includes('net:outbound:api.telegram.org'));
+  assert.ok(t1Default.granted.includes('rpc:read'));
+  assert.ok(t1Default.granted.includes('fs:plugin-data'));
+  assert.ok(t1Default.granted.includes('fs:user-files'));
+  assert.equal(t1Default.granted.includes('rpc:write'), false);
+  assert.ok(t1Default.needsConfirmation.includes('rpc:write'));
 
-  const t1Policy = evaluateTrustPolicy(manifest, 'T1', []);
-  assert.equal(t1Policy.allowed, true);
-  assert.equal(t1Policy.nodeIsolation, 'worker');
-  assert.ok(t1Policy.granted.includes('notifications:channel'));
-  assert.ok(t1Policy.granted.includes('net:outbound:api.telegram.org'));
+  const t1Approved = evaluateTrustPolicy(manifest, 'T1', ['rpc:write']);
+  assert.equal(t1Approved.allowed, true);
+  assert.ok(t1Approved.granted.includes('rpc:write'));
 
   const forbidden = [/#10b981/i, /#34d399/i, /#059669/i, /#38bdf8/i, /#7dd3fc/i, /#0369a1/i, /#0c4a6e/i, /#fb923c/i, /#c2410c/i];
   const srcText = fs.readFileSync(path.join(PLUGIN_ROOT, 'src', 'node.js'), 'utf8');
@@ -333,7 +346,7 @@ test('安全性与失败重试：Bot Token 永不泄露到报错/日志/诊断�
         trustLevel: 'T1',
         enabled: true,
         installPath: PLUGIN_ROOT,
-        grantedPermissions: ['notifications:channel', 'net:outbound:api.telegram.org']
+        grantedPermissions: ['notifications:channel', 'net:outbound:api.telegram.org', 'rpc:write']
       }
     ],
     injector: new CdpInjector({ stateDir, discoverTargets: async () => [] })
@@ -408,12 +421,17 @@ test('CLI / 安装器全链路：可通过注册表或本地路径安装、启�
   assert.equal(catEntry.trustLevel, 'T1');
   assert.equal(catEntry.shortName, 'telegram');
 
-  // 使用本地插件目录以 T1 身份安装（验证 CLI 安装/启用/列表闭环，无需外网）
+  // 未确认 rpc:write 时安装被 T1 策略要求确认，确认后可正常安装
+  await assert.rejects(
+    () => installPlugin(`local:${PLUGIN_ROOT}`, { stateDir, pluginsDir, registryPath: regPath, trustLevel: 'T1' }),
+    (err) => err?.code === 'PERMISSION_CONFIRMATION_REQUIRED'
+  );
   const installRes = await installPlugin(`local:${PLUGIN_ROOT}`, {
     stateDir,
     pluginsDir,
     registryPath: regPath,
-    trustLevel: 'T1'
+    trustLevel: 'T1',
+    grantedPermissions: ['rpc:write']
   });
   assert.equal(installRes.ok, true);
   assert.equal(installRes.plugin.id, 'community.telegram-notifier');

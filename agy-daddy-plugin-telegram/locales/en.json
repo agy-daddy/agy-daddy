@@ -1,4 +1,4 @@
 {
   "channel.displayName": "Telegram Bot",
-  "channel.description": "Push task status notifications via Telegram Bot. Sends only event type, session title, and timestamp without conversation body."
+  "channel.description": "Push task status notifications and enable optional (opt-in, off by default) bidirectional Telegram Bot chat, media transfer, and tool approval."
 }

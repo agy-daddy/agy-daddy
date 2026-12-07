@@ -451,7 +451,7 @@
       "shortName": "telegram",
       "id": "community.telegram-notifier",
       "publisher": "community",
-      "name": "Telegram 通知通道",
+      "name": "Telegram Bot 双向通道",
       "version": "1.2.0",
       "layer": 4,
       "category": "notifications",
@@ -471,10 +471,14 @@
       },
       "permissions": [
         "notifications:channel",
-        "net:outbound:api.telegram.org"
+        "net:outbound:api.telegram.org",
+        "rpc:read",
+        "rpc:write",
+        "fs:plugin-data",
+        "fs:user-files"
       ],
-      "manifestSha512": "sha512-BRB5yGmfEty71met1A3kFRxKRCxZexBBlDKPUSM9B3JxpgwQZ+OAQCIMDbXffYpWcsrWyQokt1ylNFfJG3Timw==",
-      "description": "通过 Telegram Bot 推送任务状态通知（仅含事件类型、会话标题与时间，不含对话正文）"
+      "manifestSha512": "sha512-c8QisFJYnWX8I1UCqya3zZ7inH2UlqrsMzDR6JOUUQ2lFLYDgT/YNwjKIFWvdi51WKXx9Eu2tOXZ8Qjel0UAYg==",
+      "description": "通过 Telegram Bot 推送任务状态通知，并支持可选（默认关闭）的双向对话、流式回显、图片/文件收发与工具审批"
     },
     {
       "shortName": "pi-agent",

@@ -4646,3 +4646,94 @@ test('AGYD-19 Scheme C: deleting a session after rebind invalidates in-flight RP
   await runCase(false);
   await runCase(true);
 });
+
+test('AGYD-86: trusted /pc proxy remote-auth handoff issues agy_web_sid and respects PIN gate without 401 UNAUTHORIZED', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const crypto = require('node:crypto');
+  const tmpStaticDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agyd86-web-'));
+  fs.writeFileSync(path.join(tmpStaticDir, 'index.html'), '<!doctype html><html><body>ok</body></html>', 'utf8');
+
+  const proxySecret = 'proxy-secret-agyd86';
+  const pinSalt = 'salt-agyd86';
+  const pinHash = crypto.scryptSync('2468', pinSalt, 32).toString('hex');
+  let pinEnabled = false;
+
+  const srv = createWebServer({
+    host: '127.0.0.1',
+    port: 0,
+    staticDir: tmpStaticDir,
+    pairingToken: 'pairing-tok-agyd86',
+    proxySecret,
+    channels: { loopback: true, cloudflare: true },
+    tunnelHostname: 'https://ag.example.com',
+    getPinConfig: () => ({
+      enabled: pinEnabled,
+      pinSalt,
+      pinHash,
+      pinEpoch: 1
+    })
+  });
+
+  try {
+    await srv.start();
+    const baseUrl = srv.getLocalUrl();
+    const proxyHeaders = {
+      Host: 'ag.example.com',
+      'cf-ray': 'cf-agyd86',
+      'x-agy-proxy-source': 'agy-daddy-remote',
+      'x-agy-proxy-channel': 'cloudflare',
+      'x-agy-proxy-prefix': '/pc',
+      'x-agy-proxy-secret': proxySecret
+    };
+
+    // 1. Without x-agy-proxy-remote-auth, HTML response does NOT set agy_web_sid and API returns 401 UNAUTHORIZED
+    const unauthHtml = await httpRequest(`${baseUrl}/`, { headers: proxyHeaders });
+    assert.equal(unauthHtml.status, 200);
+    assert.equal(unauthHtml.headers['set-cookie'], undefined);
+    const unauthApi = await httpRequest(`${baseUrl}/api/v1/auth/pin-status`, { headers: proxyHeaders });
+    assert.equal(unauthApi.status, 401);
+    assert.equal(unauthApi.json.error, 'UNAUTHORIZED');
+
+    // 2. Spoofed proxySecret with x-agy-proxy-remote-auth: 1 is rejected with 403 CHANNEL_DISABLED
+    const spoofedApi = await httpRequest(`${baseUrl}/api/v1/auth/pin-status`, {
+      headers: {
+        ...proxyHeaders,
+        'x-agy-proxy-secret': 'wrong-secret',
+        'x-agy-proxy-remote-auth': '1'
+      }
+    });
+    assert.equal(spoofedApi.status, 403);
+
+    // 3. Trusted proxy with x-agy-proxy-remote-auth: 1 issues agy_web_sid (Path=/pc) on GET /
+    const authedHtml = await httpRequest(`${baseUrl}/`, {
+      headers: { ...proxyHeaders, 'x-agy-proxy-remote-auth': '1' }
+    });
+    assert.equal(authedHtml.status, 200);
+    const setCookieHeader = String(authedHtml.headers['set-cookie']?.[0] || '');
+    assert.match(setCookieHeader, /^agy_web_sid=/);
+    assert.match(setCookieHeader, /Path=\/pc/);
+    const webSidPair = setCookieHeader.split(';')[0];
+
+    // 4. With agy_web_sid and PIN disabled -> pin-status is 200 and protected endpoints succeed
+    const pinStatusNoPin = await httpRequest(`${baseUrl}/api/v1/auth/pin-status`, {
+      headers: { ...proxyHeaders, Cookie: webSidPair }
+    });
+    assert.equal(pinStatusNoPin.status, 200);
+    assert.equal(pinStatusNoPin.json.pinRequired, false);
+    assert.equal(pinStatusNoPin.json.pinVerified, true);
+
+    // 5. With PIN enabled -> protected endpoint returns 401 PIN_REQUIRED (NOT UNAUTHORIZED)
+    pinEnabled = true;
+    const protectedWithPin = await httpRequest(`${baseUrl}/api/v1/web/status`, {
+      headers: { ...proxyHeaders, Cookie: webSidPair }
+    });
+    assert.equal(protectedWithPin.status, 401);
+    assert.equal(protectedWithPin.json.error, 'PIN_REQUIRED');
+    assert.equal(protectedWithPin.json.pinRequired, true);
+  } finally {
+    await srv.stop();
+    fs.rmSync(tmpStaticDir, { recursive: true, force: true });
+  }
+});

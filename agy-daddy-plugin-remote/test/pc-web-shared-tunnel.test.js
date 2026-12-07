@@ -170,30 +170,57 @@ test('MobileRemoteServer /pc reverse proxy: 302 slash canonicalization, header s
     const iphoneUa = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
     const androidUa = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
 
-    const desktopLoopback = await httpRequest(`${base}/?t=tok_shared&session=s42`, {
+    const desktopTicket1 = remoteServer.issuePairingTicket().ticket;
+    const desktopLoopback = await httpRequest(`${base}/?t=${desktopTicket1}&session=s42`, {
       headers: { 'User-Agent': desktopUa }
     });
     assert.equal(desktopLoopback.status, 302);
-    assert.equal(desktopLoopback.headers.location, '/pc/?token=tok_shared&session=s42');
+    assert.equal(desktopLoopback.headers.location, '/pc/?session=s42');
     assert.match(String(desktopLoopback.headers.vary || ''), /User-Agent/i);
+    const desktopLoopbackCookie = String(desktopLoopback.headers['set-cookie']?.[0] || '').split(';')[0];
+    assert.ok(desktopLoopbackCookie.startsWith('agy_remote_session='), 'desktop ticket redemption must issue agy_remote_sid cookie');
 
-    const desktopCf = await httpRequest(`${base}/?t=tok_shared&session=s99`, {
+    // Following /pc/?session=s42 with the redeemed device cookie must forward x-agy-proxy-remote-auth: 1
+    const desktopLoopbackFollow = await httpRequest(`${base}${desktopLoopback.headers.location}`, {
+      headers: { 'User-Agent': desktopUa, Cookie: desktopLoopbackCookie }
+    });
+    assert.equal(desktopLoopbackFollow.status, 200);
+    assert.equal(receivedHeaders.at(-1).headers['x-agy-proxy-remote-auth'], '1');
+
+    const desktopTicket2 = remoteServer.issuePairingTicket().ticket;
+    const desktopCf = await httpRequest(`${base}/?t=${desktopTicket2}&session=s99`, {
       headers: { 'cf-ray': 'cf-ua-1', Host: 'ag.example.com', 'User-Agent': desktopUa }
     });
     assert.equal(desktopCf.status, 302);
-    assert.equal(desktopCf.headers.location, '/pc/?token=tok_shared&session=s99');
+    assert.equal(desktopCf.headers.location, '/pc/?session=s99');
+    const desktopCfCookie = String(desktopCf.headers['set-cookie']?.[0] || '').split(';')[0];
+    assert.ok(desktopCfCookie.startsWith('agy_remote_session='));
 
     const desktopNoToken = await httpRequest(`${base}/`, {
       headers: { 'User-Agent': desktopUa }
     });
     assert.equal(desktopNoToken.status, 302);
     assert.equal(desktopNoToken.headers.location, '/pc/');
+    const desktopNoTokenFollow = await httpRequest(`${base}/pc/`, {
+      headers: { 'User-Agent': desktopUa }
+    });
+    assert.equal(desktopNoTokenFollow.status, 200);
+    assert.equal(receivedHeaders.at(-1).headers['x-agy-proxy-remote-auth'], undefined);
 
     const desktopBadToken = await httpRequest(`${base}/?t=wrong_tok`, {
       headers: { 'User-Agent': desktopUa }
     });
     assert.equal(desktopBadToken.status, 302);
     assert.equal(desktopBadToken.headers.location, '/pc/');
+
+    // Direct /pc/?t=<pairingTicket> also redeems ticket, sets cookie, and strips ?t=
+    const directPcTicket = remoteServer.issuePairingTicket().ticket;
+    const directPcRedeem = await httpRequest(`${base}/pc/?t=${directPcTicket}&session=s77`, {
+      headers: { 'cf-ray': 'cf-ua-pc', Host: 'ag.example.com', 'User-Agent': desktopUa }
+    });
+    assert.equal(directPcRedeem.status, 302);
+    assert.equal(directPcRedeem.headers.location, '/pc/?session=s77');
+    assert.ok(String(directPcRedeem.headers['set-cookie']?.[0] || '').startsWith('agy_remote_session='));
 
     const mobileTicket1 = remoteServer.issuePairingTicket().ticket;
     const mobileIphoneRedir = await httpRequest(`${base}/?t=${mobileTicket1}`, {
@@ -231,11 +258,13 @@ test('MobileRemoteServer /pc reverse proxy: 302 slash canonicalization, header s
     });
     assert.equal(desktopForceMobile.status, 200);
 
-    const mobileForcePc = await httpRequest(`${base}/?t=tok_shared&view=pc`, {
+    const mobileForcePcTicket = remoteServer.issuePairingTicket().ticket;
+    const mobileForcePc = await httpRequest(`${base}/?t=${mobileForcePcTicket}&view=pc`, {
       headers: { 'User-Agent': iphoneUa }
     });
     assert.equal(mobileForcePc.status, 302);
-    assert.equal(mobileForcePc.headers.location, '/pc/?token=tok_shared');
+    assert.equal(mobileForcePc.headers.location, '/pc/');
+    assert.ok(String(mobileForcePc.headers['set-cookie']?.[0] || '').startsWith('agy_remote_session='));
 
     // 2. /pc without trailing slash redirects to /pc/ preserving query string without hitting upstream
     const beforeCount = receivedHeaders.length;

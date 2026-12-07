@@ -72,9 +72,22 @@ function readStoredLocale(): Locale | null {
   }
 }
 
-function detectInitialLocale(fallback: Locale = 'en'): Locale {
+export function detectInitialLocale(fallback: Locale = 'en'): Locale {
   const stored = readStoredLocale();
   if (stored) return stored;
+  if (typeof navigator !== 'undefined') {
+    const candidates: unknown[] = [];
+    if (Array.isArray(navigator.languages)) {
+      candidates.push(...navigator.languages);
+    }
+    if (navigator.language) {
+      candidates.push(navigator.language);
+    }
+    for (const candidate of candidates) {
+      const normalized = normalizeLocale(candidate);
+      if (normalized) return normalized;
+    }
+  }
   return fallback;
 }
 

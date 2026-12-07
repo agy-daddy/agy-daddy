@@ -1,4 +1,4 @@
 {
   "channel.displayName": "Telegram Bot",
-  "channel.description": "通过 Telegram Bot 推送任务状态通知，仅发送事件类型、会话标题与时间，不含对话正文。"
+  "channel.description": "通过 Telegram Bot 推送任务状态通知，并支持可选（默认关闭）的双向对话、图片/文件收发与工具审批。"
 }

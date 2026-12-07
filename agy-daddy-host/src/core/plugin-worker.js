@@ -391,6 +391,7 @@ if (require.main === module) {
   const trayHandlers = new Map();
   const overlayInteractionHandlers = new Map();
   const notificationChannelHandlers = new Map();
+  const notificationConfigHandlers = new Map();
   const externalAgentAdapters = new Map();
   const workerAgentProcesses = new Map();
   const activeWorkerSessions = new Map();
@@ -568,6 +569,16 @@ if (require.main === module) {
           reqId: msg.reqId,
           error: err?.message || String(err)
         });
+      }
+      return;
+    }
+
+    if (msg.type === 'notification-config-changed') {
+      const listeners = notificationConfigHandlers.get(msg.localId);
+      if (listeners) {
+        for (const fn of Array.from(listeners)) {
+          try { fn(msg.snapshot); } catch {}
+        }
       }
       return;
     }
@@ -947,6 +958,23 @@ if (require.main === module) {
           },
           listChannels() {
             return callParent('notifications:listChannels', {});
+          },
+          getChannelConfig(localId) {
+            return callParent('notifications:getChannelConfig', { localId });
+          },
+          async onChannelConfigChange(localId, handler) {
+            const cleanId = typeof localId === 'string' ? localId.trim() : '';
+            if (!cleanId) throw new Error('localId must be a non-empty string');
+            if (typeof handler !== 'function') throw new Error('handler must be a function');
+            if (!notificationConfigHandlers.has(cleanId)) {
+              notificationConfigHandlers.set(cleanId, new Set());
+              await callParent('notifications:subscribeChannelConfig', { localId: cleanId });
+            }
+            const set = notificationConfigHandlers.get(cleanId);
+            set.add(handler);
+            return () => {
+              set.delete(handler);
+            };
           }
         },
         git: {

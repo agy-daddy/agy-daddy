@@ -1,10 +1,18 @@
 'use strict';
 
-const TELEGRAM_API_ORIGIN = 'https://api.telegram.org';
-const DEFAULT_TIMEOUT_MS = 4000;
+const {
+  TELEGRAM_API_ORIGIN,
+  DEFAULT_TIMEOUT_MS,
+  BOT_TOKEN_RE,
+  isRetryableStatus,
+  redactToken,
+  splitTelegramMessage,
+  createTelegramClient
+} = require('./telegram-api');
+const { createBotRunner } = require('./bot-runner');
+
 const DEFAULT_MAX_RETRIES = 1;
 const DEFAULT_RETRY_DELAY_MS = 300;
-const BOT_TOKEN_RE = /^[a-zA-Z0-9:_-]{8,256}$/;
 
 const EVENT_TYPE_LABELS = Object.freeze({
   turn_completed: '回合结束',
@@ -21,9 +29,10 @@ const TELEGRAM_CHANNEL_SCHEMA = Object.freeze({
       type: 'string',
       label: 'Bot Token',
       secret: true,
+      writeOnly: true,
       required: true,
       placeholder: '123456789:ABCdefGHIjklMNOpqrSTUvwxYZ',
-      description: '从 @BotFather 获取的 Telegram Bot Token；仅用于向 api.telegram.org 发送通知，保存在本机安全凭据存储中。'
+      description: '从 @BotFather 获取的 Telegram Bot Token；仅用于向 api.telegram.org 通信，保存在本机隔离凭据存储（0o600）中。'
     },
     {
       key: 'chatId',
@@ -31,7 +40,7 @@ const TELEGRAM_CHANNEL_SCHEMA = Object.freeze({
       label: 'Chat ID',
       required: true,
       placeholder: '例如 123456789 或 -1001234567890',
-      description: '接收通知的私聊、群组或频道 Chat ID；仅发送事件类型、会话标题与时间（不含对话正文）。'
+      description: '接收单向任务通知的私聊、群组或频道 Chat ID（未开启双向 Bot 时仅发送事件类型、会话标题与时间，不含对话正文）。'
     },
     {
       key: 'disableNotification',
@@ -39,28 +48,74 @@ const TELEGRAM_CHANNEL_SCHEMA = Object.freeze({
       label: '静默推送（无提示音）',
       default: false,
       description: '开启后发送静音通知，Telegram 客户端不响铃或震动。'
+    },
+    {
+      key: 'botEnabled',
+      type: 'boolean',
+      label: '开启双向 Telegram Bot 对话（Opt-in）',
+      default: false,
+      description: '隐私告知：默认关闭。开启后将通过 api.telegram.org 长轮询接收指令，对话正文、图片/文件及工具审批内容将经由 https://api.telegram.org 传输，并需在插件权限中确认 rpc:write。'
+    },
+    {
+      key: 'allowedChatId',
+      type: 'string',
+      label: '双向对话白名单 Chat ID',
+      placeholder: '留空则复用上方 Chat ID 或使用首次私聊 /start 配对',
+      description: '仅允许该 Chat ID 与本地会话双向交互；非白名单聊天消息与审批回调一律忽略。'
+    },
+    {
+      key: 'allowedUserId',
+      type: 'string',
+      label: '双向对话白名单 User ID',
+      placeholder: '可选，Telegram 发送者数字 User ID',
+      description: '进一步锁定允许执行命令与审批的 Telegram 用户 ID。'
+    },
+    {
+      key: 'allowPairing',
+      type: 'boolean',
+      label: '允许首次私聊 /start 配对',
+      default: true,
+      description: '未配置白名单时，允许首个私聊发送 /start 的用户完成单用户配对绑定。'
+    },
+    {
+      key: 'streamingEnabled',
+      type: 'boolean',
+      label: '流式回显回复',
+      default: true,
+      description: '优先使用 sendMessageDraft 流式预览，不支持时自动降级为编辑消息原地更新。'
+    },
+    {
+      key: 'outboundFileAttachEnabled',
+      type: 'boolean',
+      label: '允许文件与图片双向回传',
+      default: true,
+      description: '支持入站图片/文件转发，以及通过 [[telegram-attach: <路径>]] 或 /get 回传白名单目录内的文件。'
+    },
+    {
+      key: 'allowedOutboxDirs',
+      type: 'string',
+      label: '允许出站读取的工作区目录',
+      placeholder: '例如 /Users/name/projects/my-app（多个用逗号分隔）',
+      description: '限制 /get 与附件标记可读取的目录范围；系统敏感目录（.ssh/.aws/.env 等）与符号链接逃逸始终被拦截。'
+    },
+    {
+      key: 'maxInboundFileMb',
+      type: 'number',
+      label: '入站文件大小上限（MB）',
+      default: 10,
+      min: 1,
+      max: 20,
+      description: '限制从 Telegram 下载到本地插件数据目录的单文件最大体积（Telegram Bot API 上限 20MB）。'
     }
   ]
 });
 
 let activeHandle = null;
+let activeRunner = null;
+let activeConfigUnsub = null;
 
 function defaultSleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function isRetryableStatus(status) {
-  return status === 429 || (status >= 500 && status <= 599);
-}
-
-function redactToken(text, botToken) {
-  let out = String(text ?? '');
-  if (!out) return '';
-  if (botToken) {
-    out = out.split(botToken).join('<REDACTED>');
-  }
-  out = out.replace(/\bbot[0-9A-Za-z:_-]{8,}/g, 'bot<REDACTED>');
-  return out;
 }
 
 /**
@@ -104,47 +159,6 @@ function validateTelegramConfig(rawConfig = {}) {
   };
 }
 
-async function readTelegramErrorDescription(res, botToken) {
-  if (!res || typeof res.text !== 'function') return '';
-  try {
-    const raw = await res.text();
-    if (!raw) return '';
-    try {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed.description === 'string' && parsed.description.trim()) {
-        return redactToken(parsed.description.trim().slice(0, 200), botToken);
-      }
-    } catch {}
-    return redactToken(String(raw).replace(/\s+/g, ' ').trim().slice(0, 200), botToken);
-  } catch {
-    return '';
-  }
-}
-
-async function parseTelegramSuccessResponse(res, botToken) {
-  if (!res || typeof res.text !== 'function') {
-    return { ok: true, statusCode: res?.status || 200 };
-  }
-  try {
-    const raw = await res.text();
-    if (!raw) return { ok: true, statusCode: res.status };
-    const parsed = JSON.parse(raw);
-    if (parsed && parsed.ok === false) {
-      const desc = typeof parsed.description === 'string' && parsed.description.trim()
-        ? redactToken(parsed.description.trim().slice(0, 200), botToken)
-        : 'Telegram API returned ok=false';
-      return {
-        ok: false,
-        statusCode: Number(parsed.error_code) || res.status || 400,
-        error: `TELEGRAM_API_ERROR: ${desc}`
-      };
-    }
-    return { ok: true, statusCode: res.status };
-  } catch {
-    return { ok: true, statusCode: res.status };
-  }
-}
-
 /**
  * Send a TaskNotificationEvent through Telegram Bot API sendMessage.
  * Never embeds botToken into returned errors or logs.
@@ -171,84 +185,35 @@ async function sendTelegramNotification(event, ctx = {}, options = {}) {
     : DEFAULT_RETRY_DELAY_MS;
   const sleepImpl = typeof options.sleepImpl === 'function' ? options.sleepImpl : defaultSleep;
 
-  const { botToken, chatId, disableNotification } = checked;
-  const endpoint = `${TELEGRAM_API_ORIGIN}/bot${botToken}/sendMessage`;
-  const payload = {
-    chat_id: chatId,
+  const client = createTelegramClient({
+    botToken: checked.botToken,
+    fetchImpl,
+    sleepImpl,
+    timeoutMs,
+    maxRetries,
+    retryDelayMs
+  });
+
+  const res = await client.sendMessage({
+    chatId: checked.chatId,
     text: formatTelegramMessage(event),
-    ...(disableNotification ? { disable_notification: true } : {})
-  };
+    disableNotification: checked.disableNotification
+  });
 
-  let lastResponse = null;
-  let lastFailureError = null;
-
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-    try {
-      const res = await fetchImpl(endpoint, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json; charset=utf-8' },
-        body: JSON.stringify(payload),
-        ...(controller ? { signal: controller.signal } : {})
-      });
-      if (timer) clearTimeout(timer);
-
-      if (res && res.ok) {
-        return await parseTelegramSuccessResponse(res, botToken);
-      }
-
-      lastResponse = res;
-      if (!res || !isRetryableStatus(res.status) || attempt === maxRetries) {
-        const snippet = await readTelegramErrorDescription(res, botToken);
-        const status = res?.status || 0;
-        return {
-          ok: false,
-          statusCode: status,
-          error: `TELEGRAM_HTTP_${status}${snippet ? `: ${snippet}` : ''}`
-        };
-      }
-    } catch (err) {
-      if (timer) clearTimeout(timer);
-      const isAbort = err?.name === 'AbortError';
-      const rawCode = typeof err?.code === 'string' && err.code.trim()
-        ? err.code.trim()
-        : (typeof err?.cause?.code === 'string' && err.cause.code.trim() ? err.cause.code.trim() : '');
-      const errCode = rawCode ? ` (${rawCode})` : '';
-      const isNetPermDenied = String(err?.message || '').startsWith('NET_PERMISSION_DENIED');
-      lastFailureError = isAbort
-        ? `TELEGRAM_TIMEOUT (${timeoutMs}ms)`
-        : (isNetPermDenied
-            ? redactToken(err.message, botToken)
-            : `TELEGRAM_NETWORK_ERROR${errCode}`);
-      if (isNetPermDenied || attempt === maxRetries) {
-        return { ok: false, statusCode: 0, error: lastFailureError };
-      }
-    }
-
-    const waitMs = retryDelayMs * (attempt + 1);
-    if (waitMs > 0) {
-      await sleepImpl(waitMs);
-    }
+  if (event?.type === 'waiting_approval' && ctx?.config?.botEnabled === true && activeRunner) {
+    void activeRunner.notifyWaitingApproval(event);
   }
 
-  if (lastResponse) {
-    const snippet = await readTelegramErrorDescription(lastResponse, botToken);
-    return {
-      ok: false,
-      statusCode: lastResponse.status || 0,
-      error: `TELEGRAM_HTTP_${lastResponse.status || 0}${snippet ? `: ${snippet}` : ''}`
-    };
-  }
-
-  return { ok: false, statusCode: 0, error: lastFailureError || 'TELEGRAM_REQUEST_FAILED' };
+  return res.ok
+    ? { ok: true, statusCode: res.statusCode || 200 }
+    : { ok: false, statusCode: res.statusCode || 0, error: res.error };
 }
 
 function createTelegramChannelDefinition(options = {}) {
   return {
     id: 'telegram',
     displayName: 'Telegram Bot',
-    description: '通过 Telegram Bot 推送任务状态通知，仅含事件类型、会话标题与时间，不含对话正文。',
+    description: '推送任务状态通知，并支持可选（默认关闭）的双向 Telegram Bot 对话、媒体收发与工具审批。',
     configSchema: TELEGRAM_CHANNEL_SCHEMA,
     send: (event, ctx) => sendTelegramNotification(event, ctx, options)
   };
@@ -259,10 +224,7 @@ async function activate(host, options = {}) {
     throw new Error('HOST_NOTIFICATIONS_UNAVAILABLE: 宿主未提供 host.notifications.registerChannel 接口');
   }
 
-  if (activeHandle && typeof activeHandle.dispose === 'function') {
-    await activeHandle.dispose();
-    activeHandle = null;
-  }
+  await deactivate();
 
   const fetchImpl = options.fetch || (host?.net?.fetch ? (url, init) => host.net.fetch(url, init) : globalThis.fetch);
   const channelDef = createTelegramChannelDefinition({
@@ -271,10 +233,48 @@ async function activate(host, options = {}) {
   });
 
   activeHandle = await host.notifications.registerChannel(channelDef);
+  activeRunner = createBotRunner({
+    host,
+    fetchImpl,
+    sleepImpl: options.sleepImpl,
+    pollTimeoutSec: options.pollTimeoutSec,
+    streamThrottleMs: options.streamThrottleMs,
+    mediaGroupDebounceMs: options.mediaGroupDebounceMs,
+    backoffBaseMs: options.backoffBaseMs,
+    turnMaxWaitMs: options.turnMaxWaitMs,
+    skipStartupDrain: options.skipStartupDrain
+  });
+
+  if (typeof host.notifications.getChannelConfig === 'function') {
+    try {
+      const snap = await host.notifications.getChannelConfig('telegram');
+      await activeRunner.applyConfig(snap);
+    } catch {}
+  }
+
+  if (typeof host.notifications.onChannelConfigChange === 'function') {
+    try {
+      const unsub = await host.notifications.onChannelConfigChange('telegram', (snap) => {
+        if (activeRunner) {
+          void activeRunner.applyConfig(snap);
+        }
+      });
+      activeConfigUnsub = typeof unsub === 'function' ? unsub : null;
+    } catch {}
+  }
+
   return activeHandle;
 }
 
 async function deactivate() {
+  if (typeof activeConfigUnsub === 'function') {
+    try { activeConfigUnsub(); } catch {}
+    activeConfigUnsub = null;
+  }
+  if (activeRunner) {
+    await activeRunner.stop();
+    activeRunner = null;
+  }
   if (activeHandle && typeof activeHandle.dispose === 'function') {
     await activeHandle.dispose();
   }
@@ -285,11 +285,15 @@ module.exports = {
   TELEGRAM_API_ORIGIN,
   TELEGRAM_CHANNEL_SCHEMA,
   EVENT_TYPE_LABELS,
+  isRetryableStatus,
   formatTelegramMessage,
   validateTelegramConfig,
   redactToken,
+  splitTelegramMessage,
   sendTelegramNotification,
   createTelegramChannelDefinition,
+  createBotRunner,
   activate,
-  deactivate
+  deactivate,
+  getActiveRunner: () => activeRunner
 };

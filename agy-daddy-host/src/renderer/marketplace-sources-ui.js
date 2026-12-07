@@ -623,14 +623,17 @@
     return view;
   }
 
-  function appendFieldError(doc, parent, fieldErrors, key) {
+  function appendFieldError(doc, parent, fieldErrors, key, errorId) {
     const msg = fieldErrors && fieldErrors[key];
-    if (!msg) return;
+    if (!msg) return null;
     const err = doc.createElement('div');
+    if (errorId) err.id = errorId;
     err.className = 'ag-field-error';
     err.setAttribute('data-field-error', key);
+    err.setAttribute('role', 'alert');
     err.textContent = msg;
     parent.appendChild(err);
+    return err;
   }
 
   function renderMarketplaceSourceModal(ctx) {
@@ -749,6 +752,10 @@
       input.value = value ?? '';
       input.placeholder = placeholder || '';
       input.disabled = locked;
+      if (errorKey && fieldErrors[errorKey]) {
+        input.setAttribute('aria-invalid', 'true');
+        input.setAttribute('aria-describedby', `${id}-error`);
+      }
       input.addEventListener('input', () => onInput?.(input.value));
       input.addEventListener('change', () => onInput?.(input.value));
       if (onBlur) {
@@ -757,7 +764,7 @@
       row.appendChild(lbl);
       row.appendChild(input);
       if (extraNode) row.appendChild(extraNode);
-      if (errorKey) appendFieldError(doc, row, fieldErrors, errorKey);
+      if (errorKey) appendFieldError(doc, row, fieldErrors, errorKey, `${id}-error`);
       return row;
     };
 
@@ -918,6 +925,10 @@
         pkgInput.placeholder = '每行或用逗号分隔一个包名，例如 @my-team/plugin-a, agy-plugin-b';
         pkgInput.value = Array.isArray(cfg.packages) ? cfg.packages.join('\n') : String(cfg.packages || '');
         pkgInput.disabled = locked;
+        if (fieldErrors.packages) {
+          pkgInput.setAttribute('aria-invalid', 'true');
+          pkgInput.setAttribute('aria-describedby', 'agy-source-field-packages-error');
+        }
         const syncPackages = () => {
           cfg.packages = pkgInput.value;
         };
@@ -926,7 +937,7 @@
         pkgInput.addEventListener('blur', () => handlers.onValidateField?.('packages'));
         pkgRow.appendChild(pkgLbl);
         pkgRow.appendChild(pkgInput);
-        appendFieldError(doc, pkgRow, fieldErrors, 'packages');
+        appendFieldError(doc, pkgRow, fieldErrors, 'packages', 'agy-source-field-packages-error');
         formCard.appendChild(pkgRow);
       } else {
         formCard.appendChild(makeTextRow({
@@ -1097,6 +1108,7 @@
       const testBox = doc.createElement('div');
       testBox.id = 'agy-source-modal-test-result';
       testBox.className = 'ag-source-test-result';
+      testBox.setAttribute('aria-live', 'polite');
       if (modalState.testing) {
         testBox.setAttribute('data-tone', 'info');
         testBox.appendChild(createSpinner(doc));
@@ -1127,6 +1139,7 @@
       formErr.id = 'agy-source-modal-form-error';
       formErr.className = 'ag-source-test-result';
       formErr.setAttribute('data-tone', 'error');
+      formErr.setAttribute('role', 'alert');
       formErr.textContent = modalState.formError;
       body.appendChild(formErr);
     }

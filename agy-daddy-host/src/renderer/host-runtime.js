@@ -9828,6 +9828,8 @@
       const permBox = doc.createElement('div');
       permBox.id = 'agy-perm-confirm-box';
       permBox.className = 'ag-perm-confirm-box';
+      permBox.setAttribute('role', 'alertdialog');
+      permBox.setAttribute('aria-label', `需要授权 (${pInfo.trustLevel})：${pInfo.spec}`);
       const permTitle = doc.createElement('div');
       permTitle.className = 'ag-sv-row-title';
       permTitle.textContent = `需要授权 (${pInfo.trustLevel})：${pInfo.spec}`;
@@ -9846,7 +9848,9 @@
         const chip = doc.createElement('span');
         chip.className = 'ag-chip';
         chip.setAttribute('data-tone', 'warn');
-        chip.textContent = perm;
+        const label = win?.__AGYPluginPermissionsUI?.formatPermissionLabel?.(perm);
+        chip.textContent = label && label !== perm ? `${label} (${perm})` : perm;
+        chip.setAttribute('title', perm);
         permTags.appendChild(chip);
       }
       permBox.appendChild(permTags);
@@ -9985,6 +9989,8 @@
       const confirmBox = doc.createElement('div');
       confirmBox.id = 'agy-native-uninstall-confirm-box';
       confirmBox.className = 'ag-native-uninstall-box';
+      confirmBox.setAttribute('role', 'alertdialog');
+      confirmBox.setAttribute('aria-label', `确认卸载「${pending.displayName}」并删除原生扩展`);
 
       const cTitle = doc.createElement('div');
       cTitle.className = 'ag-sv-row-title';

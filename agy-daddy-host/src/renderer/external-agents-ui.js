@@ -325,6 +325,7 @@
         const select = doc.createElement('select');
         select.id = 'agy-ext-agent-adapter';
         select.className = 'ag-select';
+        select.setAttribute('aria-label', '选择外部 Agent 运行时');
         for (const a of state.adapters) {
           const opt = doc.createElement('option');
           const value = a.fullId || a.id;
@@ -388,9 +389,7 @@
         if (!binPathKey || typeof ctx.saveBinPath !== 'function') return;
         const editorBox = doc.createElement('div');
         editorBox.id = 'agy-ext-agent-binpath-section';
-        editorBox.style.marginTop = '10px';
-        editorBox.style.paddingTop = '8px';
-        editorBox.style.borderTop = '1px solid var(--ag-border-subtle, rgba(255,255,255,0.08))';
+        editorBox.className = 'ag-ext-binpath-section';
 
         const lbl = doc.createElement('div');
         lbl.className = 'ag-sv-row-desc';
@@ -407,6 +406,7 @@
         pathInput.id = 'agy-ext-agent-binpath-input';
         pathInput.className = 'ag-input';
         pathInput.style.flex = '1';
+        pathInput.setAttribute('aria-label', '外部 Agent 可执行文件路径');
         pathInput.placeholder = `输入 ${availability?.command || 'pi'} 绝对路径（如 /opt/homebrew/bin/pi）`;
         pathInput.value = state.binPathDraft;
         pathInput.disabled = state.binPathSaving || state.binPathBrowsing;
@@ -494,16 +494,15 @@
         if (state.binPathError) {
           const errEl = doc.createElement('div');
           errEl.id = 'agy-ext-agent-binpath-error';
-          errEl.className = 'ag-sv-row-desc';
-          errEl.style.color = 'var(--ag-danger, #ef4444)';
-          errEl.style.marginTop = '4px';
+          errEl.className = 'ag-ext-error-box';
+          errEl.setAttribute('role', 'alert');
           errEl.textContent = state.binPathError;
           editorBox.appendChild(errEl);
         } else if (state.binPathNotice) {
           const okEl = doc.createElement('div');
           okEl.id = 'agy-ext-agent-binpath-notice';
-          okEl.className = 'ag-sv-row-desc';
-          okEl.style.marginTop = '4px';
+          okEl.className = 'ag-ext-notice-box';
+          okEl.setAttribute('aria-live', 'polite');
           okEl.textContent = state.binPathNotice;
           editorBox.appendChild(okEl);
         }
@@ -566,8 +565,7 @@
         const checkedCmd = availability.command || selectedAdapter?.id || 'cli';
         const guideCard = doc.createElement('div');
         guideCard.id = 'agy-ext-agent-install-guide';
-        guideCard.className = 'settings-card-box';
-        guideCard.style.borderLeft = '3px solid var(--ag-ring-warn, #f59e0b)';
+        guideCard.className = 'settings-card-box ag-ext-install-guide';
 
         const guideHead = doc.createElement('div');
         guideHead.className = 'ag-channels-row';
@@ -751,6 +749,7 @@
       textarea.id = 'agy-ext-agent-prompt';
       textarea.className = 'ag-input';
       textarea.rows = 3;
+      textarea.setAttribute('aria-label', '输入要交给外部 Agent 的任务');
       textarea.placeholder = '输入要交给外部 Agent 的任务...';
       textarea.value = state.prompt;
       textarea.addEventListener('input', () => {
@@ -830,7 +829,8 @@
       if (state.error || state.session?.error) {
         const errBox = doc.createElement('div');
         errBox.id = 'agy-ext-agent-error';
-        errBox.className = 'ag-sv-row-desc';
+        errBox.className = 'ag-ext-error-box';
+        errBox.setAttribute('role', 'alert');
         errBox.textContent = state.error || state.session?.error;
         outCard.appendChild(errBox);
       }
@@ -838,7 +838,8 @@
       if (state.backfillNotice) {
         const noticeBox = doc.createElement('div');
         noticeBox.id = 'agy-ext-agent-notice';
-        noticeBox.className = 'ag-sv-row-desc';
+        noticeBox.className = 'ag-ext-notice-box';
+        noticeBox.setAttribute('aria-live', 'polite');
         noticeBox.textContent = state.backfillNotice;
         outCard.appendChild(noticeBox);
       }

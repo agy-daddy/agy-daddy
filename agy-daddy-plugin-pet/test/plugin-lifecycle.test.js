@@ -480,7 +480,7 @@ test('agy-daddy.pet 底部指标：模型名回退解析、多工作中会话汇
     let overlayState = Array.from(harness.overlayManager.backend.states.values())[0];
     assert.deepEqual(overlayState?.footer, {
       primary: '未知模型',
-      secondary: '工作中 0 · 0 tok/s',
+      secondary: '运行中 0 · 0 tok/s',
       tone: 'neutral'
     });
 
@@ -553,7 +553,7 @@ test('agy-daddy.pet 底部指标：模型名回退解析、多工作中会话汇
     overlayState = Array.from(harness.overlayManager.backend.states.values())[0];
     assert.equal(overlayState?.footer?.primary, 'Claude Opus 5.5 (High)');
     assert.equal(overlayState?.footer?.tone, 'active');
-    assert.match(overlayState?.footer?.secondary || '', /^工作中 2 · \d+(\.\d+)? tok\/s$/);
+    assert.match(overlayState?.footer?.secondary || '', /^运行中 2 · \d+(\.\d+)? tok\/s$/);
 
     // 5. 所有会话恢复 IDLE 且 live busy=false -> 计数与速率归零
     summaryMode = 'all-idle';
@@ -575,7 +575,7 @@ test('agy-daddy.pet 底部指标：模型名回退解析、多工作中会话汇
     overlayState = Array.from(harness.overlayManager.backend.states.values())[0];
     assert.deepEqual(overlayState?.footer, {
       primary: 'Claude Opus 5.5 (High)',
-      secondary: '工作中 0 · 0 tok/s',
+      secondary: '运行中 0 · 0 tok/s',
       tone: 'neutral'
     });
 

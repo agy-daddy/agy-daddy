@@ -106,6 +106,13 @@
           "zh-CN": "浏览选择 CLI 项目名单目录",
           "en": "Browse CLI Project Filter Folder"
         }
+      },
+      {
+        "id": "sidebar.browse-worktree-path",
+        "title": {
+          "zh-CN": "浏览选择新建工作树路径",
+          "en": "Browse Worktree Base Path"
+        }
       }
     ],
     "locales": "./locales"

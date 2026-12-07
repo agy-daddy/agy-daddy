@@ -678,6 +678,20 @@ function findNativeInstalledAnchor(container) {
   return best ? { installedEl: best.installedEl, anchorEl: best.anchorEl } : null;
 }
 
+function findNativeHeaderTitle(container) {
+  if (!container || typeof container.querySelectorAll !== 'function') return null;
+  const headings = Array.from(container.querySelectorAll('h1, h2') || []);
+  for (const el of headings) {
+    if (!el || isInsideOwnElement(el)) continue;
+    if (el.hidden || el.getAttribute?.('aria-hidden') === 'true') continue;
+    if (typeof el.closest === 'function' && el.closest('[hidden], [aria-hidden="true"]')) continue;
+    const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!txt) continue;
+    return el;
+  }
+  return null;
+}
+
 function resolveThemeMode(themeStateVal, doc) {
   const payload = isPlainObject(themeStateVal) && 'value' in themeStateVal ? themeStateVal.value : themeStateVal;
   const eff = String(payload?.effectiveMode || payload?.mode || '').toLowerCase();
@@ -796,6 +810,12 @@ async function mount(ctx) {
   let nativeToggleWinResizeCleanup = null;
   let nativeTogglePositionRaf = null;
   let lastNativeTogglePosSig = null;
+  let nativeLayoutBaseline = null;
+  let isMeasuringNativeLayout = false;
+  let enhancedLayoutResizeObs = null;
+  let enhancedLayoutWinResizeCleanup = null;
+  let enhancedLayoutRaf = null;
+  let lastEnhancedLayoutSig = null;
   let pendingRedetectOnLoad = false;
 
   const stopHostCss = typeof ctx?.styles?.inject === 'function'
@@ -1042,6 +1062,198 @@ async function mount(ctx) {
     }
   }
 
+  function computeNativeSwitchGeometry(container, installedEl, anchorEl) {
+    if (
+      !container || !installedEl || !anchorEl
+      || typeof container.getBoundingClientRect !== 'function'
+      || typeof installedEl.getBoundingClientRect !== 'function'
+      || typeof anchorEl.getBoundingClientRect !== 'function'
+    ) {
+      return null;
+    }
+    const hostRect = container.getBoundingClientRect();
+    const installedRect = installedEl.getBoundingClientRect();
+    const anchorRect = anchorEl.getBoundingClientRect();
+    if (!hostRect || !installedRect || !anchorRect || hostRect.width <= 0 || installedRect.width <= 0 || installedRect.height <= 0) {
+      return null;
+    }
+    const useGroupRight = anchorRect.width > 0 && anchorRect.width <= 480 && anchorRect.height <= 64;
+    const rightEdge = useGroupRight ? Math.max(anchorRect.right, installedRect.right) : installedRect.right;
+    const centerY = installedRect.top + (installedRect.height / 2);
+    const scrollLeft = Number(container.scrollLeft) || 0;
+    const scrollTop = Number(container.scrollTop) || 0;
+    const gapPx = 10;
+    const switchW = Number(nativeToggleRootEl?.offsetWidth) > 0 ? Number(nativeToggleRootEl.offsetWidth) : 36;
+    const rawLeft = rightEdge - hostRect.left + scrollLeft + gapPx;
+    const clampedLeft = hostRect.width > switchW + 16
+      ? Math.max(8, Math.min(rawLeft, hostRect.width - switchW - 8))
+      : Math.max(8, rawLeft);
+    const leftPx = Math.round(clampedLeft);
+    const topPx = Math.round(centerY - hostRect.top + scrollTop);
+    const scrolledOut = installedRect.bottom <= hostRect.top + 4 || installedRect.top >= hostRect.bottom - 4;
+    const alignEnd = (hostRect.width - (leftPx + switchW / 2)) < 56;
+    return {
+      hostRect,
+      installedRect,
+      anchorRect,
+      switchW,
+      leftPx,
+      topPx,
+      scrolledOut,
+      alignEnd
+    };
+  }
+
+  function measureNativeLayoutBaseline(container) {
+    if (!container || isMeasuringNativeLayout) return null;
+    if (typeof container.getBoundingClientRect !== 'function') return null;
+    const hostRect = container.getBoundingClientRect();
+    if (!hostRect || hostRect.width <= 0) return null;
+
+    const hostWidth = Math.round(hostRect.width);
+    const wasEnhanced = container.getAttribute?.('data-agy-custom-mode') === 'enhanced';
+    if (wasEnhanced && nativeLayoutBaseline && Math.abs(nativeLayoutBaseline.hostWidth - hostWidth) <= 2) {
+      return nativeLayoutBaseline;
+    }
+
+    const prevEnhancedHidden = enhancedRootEl ? Boolean(enhancedRootEl.hidden) : false;
+    isMeasuringNativeLayout = true;
+    try {
+      if (wasEnhanced) {
+        container.setAttribute?.('data-agy-custom-mode', 'native');
+        if (enhancedRootEl) enhancedRootEl.hidden = true;
+      }
+
+      const titleEl = findNativeHeaderTitle(container);
+      const found = findNativeInstalledAnchor(container);
+      if (!titleEl || !found || !found.installedEl || !found.anchorEl) {
+        return nativeLayoutBaseline;
+      }
+      if (typeof titleEl.getBoundingClientRect !== 'function') {
+        return nativeLayoutBaseline;
+      }
+      const titleRect = titleEl.getBoundingClientRect();
+      const swGeom = computeNativeSwitchGeometry(container, found.installedEl, found.anchorEl);
+      if (!titleRect || titleRect.width <= 0 || !swGeom) {
+        return nativeLayoutBaseline;
+      }
+
+      const leftInset = Math.max(0, Math.round(titleRect.left - swGeom.hostRect.left));
+      const topInset = Math.max(0, Math.round(titleRect.top - swGeom.hostRect.top));
+      const titleHeight = Math.max(20, Math.round(titleRect.height));
+      const switchRightInHost = swGeom.leftPx + swGeom.switchW;
+      const rightInset = Math.max(0, Math.round(swGeom.hostRect.width - switchRightInHost));
+
+      nativeLayoutBaseline = {
+        hostWidth: Math.round(swGeom.hostRect.width),
+        leftInset,
+        rightInset,
+        topInset,
+        titleHeight,
+        switchCenterYInHost: swGeom.topPx
+      };
+      return nativeLayoutBaseline;
+    } finally {
+      if (wasEnhanced) {
+        container.setAttribute?.('data-agy-custom-mode', 'enhanced');
+        if (enhancedRootEl) enhancedRootEl.hidden = prevEnhancedHidden;
+      }
+      isMeasuringNativeLayout = false;
+    }
+  }
+
+  function teardownEnhancedLayoutListeners() {
+    if (enhancedLayoutRaf !== null && typeof cancelAnimationFrame === 'function') {
+      try { cancelAnimationFrame(enhancedLayoutRaf); } catch {}
+    }
+    enhancedLayoutRaf = null;
+    if (enhancedLayoutResizeObs) {
+      try { enhancedLayoutResizeObs.disconnect(); } catch {}
+      enhancedLayoutResizeObs = null;
+    }
+    if (enhancedLayoutWinResizeCleanup) {
+      try { enhancedLayoutWinResizeCleanup(); } catch {}
+      enhancedLayoutWinResizeCleanup = null;
+    }
+    lastEnhancedLayoutSig = null;
+  }
+
+  function applyEnhancedLayoutVars(container) {
+    if (!enhancedShadow || !container) return;
+    const shell = enhancedShadow.querySelector?.('[data-role="enhanced-mount"]');
+    if (!shell || !shell.style) return;
+
+    const baseline = measureNativeLayoutBaseline(container);
+    const scrollEl = enhancedShadow.querySelector?.('.cc-page-scroll');
+    const scrollbarW = scrollEl && typeof scrollEl.offsetWidth === 'number' && typeof scrollEl.clientWidth === 'number'
+      ? Math.max(0, Math.round(scrollEl.offsetWidth - scrollEl.clientWidth))
+      : 0;
+
+    if (!baseline) {
+      if (lastEnhancedLayoutSig !== `fallback|${scrollbarW}`) {
+        lastEnhancedLayoutSig = `fallback|${scrollbarW}`;
+        shell.removeAttribute?.('data-layout-aligned');
+        shell.style.removeProperty('--cc-align-pad-left');
+        shell.style.removeProperty('--cc-align-pad-right');
+        shell.style.removeProperty('--cc-align-pad-top');
+        shell.style.removeProperty('--cc-align-max-width');
+        shell.style.removeProperty('--cc-align-title-h');
+        shell.style.removeProperty('--cc-align-right-offset-y');
+        shell.style.setProperty('--cc-scrollbar-gutter', `${scrollbarW}px`);
+      }
+      return;
+    }
+
+    const expectedCenterY = baseline.topInset + Math.round(baseline.titleHeight / 2);
+    const rawOffsetY = baseline.switchCenterYInHost - expectedCenterY;
+    const offsetY = Math.max(-16, Math.min(16, rawOffsetY));
+    const sig = `${baseline.leftInset}|${baseline.rightInset}|${baseline.topInset}|${baseline.titleHeight}|${offsetY}|${scrollbarW}`;
+    if (sig === lastEnhancedLayoutSig) return;
+    lastEnhancedLayoutSig = sig;
+
+    shell.setAttribute?.('data-layout-aligned', 'native');
+    shell.style.setProperty('--cc-align-pad-left', `${baseline.leftInset}px`);
+    shell.style.setProperty('--cc-align-pad-right', `${baseline.rightInset}px`);
+    shell.style.setProperty('--cc-align-pad-top', `${baseline.topInset}px`);
+    shell.style.setProperty('--cc-align-max-width', 'none');
+    shell.style.setProperty('--cc-align-title-h', `${baseline.titleHeight}px`);
+    shell.style.setProperty('--cc-align-right-offset-y', `${offsetY}px`);
+    shell.style.setProperty('--cc-scrollbar-gutter', `${scrollbarW}px`);
+  }
+
+  function ensureEnhancedLayoutListeners(container) {
+    if (disposed || !container) return;
+    const scheduleSync = () => {
+      if (disposed || !nativeHostContainerEl || nativeHostContainerEl.getAttribute?.('data-agy-custom-mode') !== 'enhanced') {
+        return;
+      }
+      if (typeof requestAnimationFrame === 'function') {
+        if (enhancedLayoutRaf !== null) return;
+        enhancedLayoutRaf = requestAnimationFrame(() => {
+          enhancedLayoutRaf = null;
+          if (!disposed && nativeHostContainerEl && nativeHostContainerEl.getAttribute?.('data-agy-custom-mode') === 'enhanced') {
+            applyEnhancedLayoutVars(nativeHostContainerEl);
+          }
+        });
+      } else {
+        applyEnhancedLayoutVars(nativeHostContainerEl);
+      }
+    };
+
+    if (!enhancedLayoutResizeObs && typeof ResizeObserver === 'function') {
+      try {
+        enhancedLayoutResizeObs = new ResizeObserver(scheduleSync);
+        enhancedLayoutResizeObs.observe(container);
+      } catch {}
+    }
+    if (!enhancedLayoutWinResizeCleanup && typeof win?.addEventListener === 'function') {
+      win.addEventListener('resize', scheduleSync);
+      enhancedLayoutWinResizeCleanup = () => {
+        try { win.removeEventListener('resize', scheduleSync); } catch {}
+      };
+    }
+  }
+
   function syncNativeToggleAnchor(container) {
     if (disposed || !nativeToggleRootEl || !container || nativeToggleRootEl.hidden) {
       teardownNativeToggleAnchorListeners();
@@ -1058,39 +1270,13 @@ async function mount(ctx) {
     const { installedEl, anchorEl } = found;
     nativeToggleRootEl.setAttribute?.('data-anchor-target', 'installed');
 
-    const canMeasure = (
-      typeof container.getBoundingClientRect === 'function'
-      && typeof installedEl.getBoundingClientRect === 'function'
-      && typeof anchorEl.getBoundingClientRect === 'function'
-    );
-    if (!canMeasure) {
+    const swGeom = computeNativeSwitchGeometry(container, installedEl, anchorEl);
+    if (!swGeom) {
       nativeToggleRootEl.setAttribute?.('data-anchored', 'true');
       return;
     }
 
-    const hostRect = container.getBoundingClientRect();
-    const installedRect = installedEl.getBoundingClientRect();
-    const anchorRect = anchorEl.getBoundingClientRect();
-    if (!hostRect || !installedRect || !anchorRect || hostRect.width <= 0 || installedRect.width <= 0 || installedRect.height <= 0) {
-      nativeToggleRootEl.setAttribute?.('data-anchored', 'true');
-      return;
-    }
-
-    const useGroupRight = anchorRect.width > 0 && anchorRect.width <= 480 && anchorRect.height <= 64;
-    const rightEdge = useGroupRight ? Math.max(anchorRect.right, installedRect.right) : installedRect.right;
-    const centerY = installedRect.top + (installedRect.height / 2);
-    const scrollLeft = Number(container.scrollLeft) || 0;
-    const scrollTop = Number(container.scrollTop) || 0;
-    const gapPx = 10;
-    const switchW = Number(nativeToggleRootEl.offsetWidth) > 0 ? Number(nativeToggleRootEl.offsetWidth) : 36;
-    const rawLeft = rightEdge - hostRect.left + scrollLeft + gapPx;
-    const clampedLeft = hostRect.width > switchW + 16
-      ? Math.max(8, Math.min(rawLeft, hostRect.width - switchW - 8))
-      : Math.max(8, rawLeft);
-    const leftPx = Math.round(clampedLeft);
-    const topPx = Math.round(centerY - hostRect.top + scrollTop);
-    const scrolledOut = installedRect.bottom <= hostRect.top + 4 || installedRect.top >= hostRect.bottom - 4;
-    const alignEnd = (hostRect.width - (leftPx + switchW / 2)) < 56;
+    const { leftPx, topPx, scrolledOut, alignEnd } = swGeom;
 
     const posSig = `${leftPx}|${topPx}|${scrolledOut ? 1 : 0}|${alignEnd ? 'end' : 'center'}`;
     if (posSig !== lastNativeTogglePosSig) {
@@ -1161,6 +1347,8 @@ async function mount(ctx) {
 
   function detachNativeReplacement() {
     teardownNativeToggleAnchorListeners();
+    teardownEnhancedLayoutListeners();
+    nativeLayoutBaseline = null;
     if (nativeHostContainerEl) {
       try {
         nativeHostContainerEl.removeAttribute('data-agy-custom-host');
@@ -1350,6 +1538,8 @@ async function mount(ctx) {
       if (needsRender) {
         renderCenterInto(enhancedShadow, '[data-role="enhanced-mount"]', 'replace-native');
       }
+      applyEnhancedLayoutVars(container);
+      ensureEnhancedLayoutListeners(container);
       if (!state.loaded || enteringEnhanced) {
         if (state.loading) {
           if (enteringEnhanced && !state.workspacePath) pendingRedetectOnLoad = true;
@@ -1358,6 +1548,8 @@ async function mount(ctx) {
         }
       }
     } else {
+      teardownEnhancedLayoutListeners();
+      measureNativeLayoutBaseline(container);
       syncNativeToggleAnchor(container);
       if (prevMode !== 'native' && typeof requestAnimationFrame === 'function') {
         requestAnimationFrame(() => {
@@ -3854,6 +4046,32 @@ async function mount(ctx) {
     const hRight = doc.createElement('div');
     hRight.className = 'cc-header-right';
 
+    const installBtn = doc.createElement('button');
+    installBtn.type = 'button';
+    installBtn.id = 'agy-custom-open-install-btn';
+    installBtn.className = 'cc-btn cc-btn-primary';
+    installBtn.disabled = Boolean(state.busyId);
+    installBtn.appendChild(createIconEl(doc, ICONS.plus));
+    const installLbl = doc.createElement('span');
+    installLbl.textContent = t('action.install');
+    installBtn.appendChild(installLbl);
+    installBtn.addEventListener('click', () => handlers.onOpenInstallModal());
+    hRight.appendChild(installBtn);
+
+    if (hasBridge) {
+      const refreshBtn = doc.createElement('button');
+      refreshBtn.type = 'button';
+      refreshBtn.id = 'agy-custom-refresh-btn';
+      refreshBtn.className = 'cc-btn';
+      refreshBtn.disabled = Boolean(state.loading || state.busyId);
+      refreshBtn.appendChild(createIconEl(doc, ICONS.refresh));
+      const rLbl = doc.createElement('span');
+      rLbl.textContent = t('action.refresh');
+      refreshBtn.appendChild(rLbl);
+      refreshBtn.addEventListener('click', () => { void fetchScan({ forceRefresh: true }); });
+      hRight.appendChild(refreshBtn);
+    }
+
     if (hostMode === 'replace-native') {
       const switchWrap = doc.createElement('div');
       switchWrap.className = 'cc-header-switch-wrap';
@@ -3883,32 +4101,6 @@ async function mount(ctx) {
       switchWrap.appendChild(switchBtn);
       switchWrap.appendChild(tip);
       hRight.appendChild(switchWrap);
-    }
-
-    const installBtn = doc.createElement('button');
-    installBtn.type = 'button';
-    installBtn.id = 'agy-custom-open-install-btn';
-    installBtn.className = 'cc-btn cc-btn-primary';
-    installBtn.disabled = Boolean(state.busyId);
-    installBtn.appendChild(createIconEl(doc, ICONS.plus));
-    const installLbl = doc.createElement('span');
-    installLbl.textContent = t('action.install');
-    installBtn.appendChild(installLbl);
-    installBtn.addEventListener('click', () => handlers.onOpenInstallModal());
-    hRight.appendChild(installBtn);
-
-    if (hasBridge) {
-      const refreshBtn = doc.createElement('button');
-      refreshBtn.type = 'button';
-      refreshBtn.id = 'agy-custom-refresh-btn';
-      refreshBtn.className = 'cc-btn';
-      refreshBtn.disabled = Boolean(state.loading || state.busyId);
-      refreshBtn.appendChild(createIconEl(doc, ICONS.refresh));
-      const rLbl = doc.createElement('span');
-      rLbl.textContent = t('action.refresh');
-      refreshBtn.appendChild(rLbl);
-      refreshBtn.addEventListener('click', () => { void fetchScan({ forceRefresh: true }); });
-      hRight.appendChild(refreshBtn);
     }
 
     if (hostMode === 'standalone-page') {
@@ -4524,6 +4716,7 @@ async function mount(ctx) {
     syncNativeToggleSwitchVisual();
     if (state.nativeAttached && settings.viewMode === 'enhanced' && enhancedShadow) {
       renderCenterInto(enhancedShadow, '[data-role="enhanced-mount"]', 'replace-native');
+      if (nativeHostContainerEl) applyEnhancedLayoutVars(nativeHostContainerEl);
     } else if (state.nativeAttached && settings.viewMode === 'native' && nativeHostContainerEl) {
       syncNativeToggleAnchor(nativeHostContainerEl);
     }

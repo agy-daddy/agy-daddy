@@ -1775,3 +1775,147 @@ test('P1 customizations: capability negotiation falls back to subtree observer w
     globalThis.MutationObserver = origMO;
   }
 });
+
+test('renderer 布局对齐: 增强页与原生 /customizations 宽屏/窄屏几何基线、滚动条补偿及右侧切换开关顺序一致', async () => {
+  const { SHADOW_CSS } = require('../src/styles');
+  const fx = createTempFixture();
+  const prevGeminiDir = process.env.AGY_DADDY_GEMINI_CONFIG_DIR;
+  process.env.AGY_DADDY_GEMINI_CONFIG_DIR = fx.geminiConfigDir;
+
+  // CSS invariants: seamless header without full-width bottom border, stable scrollbar gutter, scoped narrow fallback
+  const headerCssMatch = SHADOW_CSS.match(/\.cc-page-header\s*\{([^}]+)\}/);
+  assert.ok(headerCssMatch, '.cc-page-header rule must exist in SHADOW_CSS');
+  assert.equal(/border-bottom\s*:/.test(headerCssMatch[1]), false, '.cc-page-header must not have full-width border-bottom');
+  const scrollCssMatch = SHADOW_CSS.match(/\.cc-page-scroll\s*\{([^}]+)\}/);
+  assert.ok(scrollCssMatch && /scrollbar-gutter\s*:\s*stable/.test(scrollCssMatch[1]), '.cc-page-scroll must declare scrollbar-gutter: stable');
+  assert.ok(SHADOW_CSS.includes('.cc-page-shell:not([data-layout-aligned="native"]) .cc-page-header'), 'narrow media query must not override aligned native padding');
+
+  let viewportMode = 'wide';
+  const doc = createMockDocument();
+  const origCreateElement = doc.createElement.bind(doc);
+  doc.createElement = (tag, opts) => {
+    const el = origCreateElement(tag, opts);
+    if (String(tag).toLowerCase() === 'div') {
+      Object.defineProperty(el, 'offsetWidth', {
+        configurable: true,
+        get() { return this.className === 'cc-page-scroll' && viewportMode === 'narrow' ? 680 : 0; }
+      });
+      Object.defineProperty(el, 'clientWidth', {
+        configurable: true,
+        get() { return this.className === 'cc-page-scroll' && viewportMode === 'narrow' ? 665 : 0; }
+      });
+    }
+    return el;
+  };
+  const mainPage = createMockElement('main', doc);
+  mainPage.setAttribute('data-testid', 'customizations-page');
+  mainPage.getBoundingClientRect = () => (
+    viewportMode === 'wide'
+      ? { left: 256, top: 40, right: 1456, bottom: 840, width: 1200, height: 800 }
+      : { left: 0, top: 40, right: 680, bottom: 760, width: 680, height: 720 }
+  );
+
+  const headerRow = createMockElement('div', doc);
+  const titleEl = createMockElement('h1', doc);
+  titleEl.textContent = '自定义扩展';
+  titleEl.getBoundingClientRect = () => (
+    viewportMode === 'wide'
+      ? { left: 416, top: 72, right: 516, bottom: 104, width: 100, height: 32 }
+      : { left: 24, top: 64, right: 124, bottom: 96, width: 100, height: 32 }
+  );
+
+  const segGroup = createMockElement('div', doc);
+  segGroup.className = 'inline-flex items-center rounded-full border';
+  segGroup.getBoundingClientRect = () => (
+    viewportMode === 'wide'
+      ? { left: 1090, top: 72, right: 1250, bottom: 104, width: 160, height: 32 }
+      : { left: 450, top: 64, right: 610, bottom: 96, width: 160, height: 32 }
+  );
+
+  const marketTab = createMockElement('button', doc);
+  marketTab.textContent = '插件市场';
+  marketTab.getBoundingClientRect = () => (
+    viewportMode === 'wide'
+      ? { left: 1092, top: 74, right: 1170, bottom: 102, width: 78, height: 28 }
+      : { left: 452, top: 66, right: 530, bottom: 94, width: 78, height: 28 }
+  );
+
+  const installedTab = createMockElement('button', doc);
+  installedTab.textContent = '已安装';
+  installedTab.getBoundingClientRect = () => (
+    viewportMode === 'wide'
+      ? { left: 1172, top: 74, right: 1248, bottom: 102, width: 76, height: 28 }
+      : { left: 532, top: 66, right: 608, bottom: 94, width: 76, height: 28 }
+  );
+
+  segGroup.appendChild(marketTab);
+  segGroup.appendChild(installedTab);
+  headerRow.appendChild(titleEl);
+  headerRow.appendChild(segGroup);
+  mainPage.appendChild(headerRow);
+  doc.body.appendChild(mainPage);
+
+  const harness = createMockHostHarness({
+    document: doc,
+    pageUrl: 'https://127.0.0.1:51410/customizations'
+  });
+
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR, { trustLevel: 'T0' });
+
+    const enhancedRoot = await waitFor(() => mainPage.querySelector('#agy-customizations-enhanced-root'));
+    const sr = enhancedRoot.shadowRoot;
+    await waitFor(() => sr.querySelector('#agy-custom-exit-enhanced-btn'));
+
+    // 1. Switch button must be the rightmost control in .cc-header-right
+    const hRight = sr.querySelector('.cc-header-right');
+    assert.ok(hRight && hRight.children.length >= 3, '.cc-header-right must contain install, refresh, and switch');
+    const lastRightChild = hRight.children[hRight.children.length - 1];
+    assert.equal(lastRightChild.getAttribute('data-role'), 'view-mode-switch', 'view-mode-switch must be the rightmost child of .cc-header-right');
+    assert.ok(lastRightChild.querySelector('#agy-custom-exit-enhanced-btn'), 'exit-enhanced switch must live in the rightmost slot');
+    assert.equal(hRight.children[0].id, 'agy-custom-open-install-btn');
+    assert.equal(hRight.children[1].id, 'agy-custom-refresh-btn');
+
+    // 2. Wide viewport (~1200px): enhanced shell CSS vars match native title left/top & switch right/cy
+    const shell = sr.querySelector('[data-role="enhanced-mount"]');
+    assert.equal(shell.getAttribute('data-layout-aligned'), 'native');
+    // native title left=416, host left=256 => pad-left = 160px; title top=72, host top=40 => pad-top = 32px
+    assert.equal(shell.style.getPropertyValue('--cc-align-pad-left'), '160px');
+    assert.equal(shell.style.getPropertyValue('--cc-align-pad-top'), '32px');
+    // native switch left = 1250 - 256 + 10 = 1004, switchW = 36 => rightInHost = 1040, hostW = 1200 => pad-right = 160px
+    assert.equal(shell.style.getPropertyValue('--cc-align-pad-right'), '160px');
+    assert.equal(shell.style.getPropertyValue('--cc-align-max-width'), 'none');
+    assert.equal(shell.style.getPropertyValue('--cc-align-title-h'), '32px');
+    assert.equal(shell.style.getPropertyValue('--cc-align-right-offset-y'), '0px');
+
+    // Switch to native and verify nativeToggleRootEl aligns to same right/cx/cy
+    sr.querySelector('#agy-custom-exit-enhanced-btn').click();
+    await waitFor(() => mainPage.getAttribute('data-agy-custom-mode') === 'native');
+    const toggleRoot = mainPage.querySelector('#agy-customizations-native-toggle-root');
+    assert.equal(toggleRoot.style.getPropertyValue('left'), '1004px');
+    assert.equal(toggleRoot.style.getPropertyValue('top'), '48px');
+
+    // 3. Narrow viewport (<=720px) + scrollbar gutter compensation
+    viewportMode = 'narrow';
+    toggleRoot.shadowRoot.querySelector('#agy-custom-enter-enhanced-btn').click();
+    await waitFor(() => mainPage.getAttribute('data-agy-custom-mode') === 'enhanced');
+    await waitFor(() => shell.style.getPropertyValue('--cc-scrollbar-gutter') === '15px');
+
+    // narrow: title left=24, host left=0 => 24px; title top=64, host top=40 => 24px;
+    // switch left = 610 - 0 + 10 = 620, rightInHost = 656, hostW = 680 => pad-right = 24px; scrollbar = 15px
+    assert.equal(shell.style.getPropertyValue('--cc-align-pad-left'), '24px');
+    assert.equal(shell.style.getPropertyValue('--cc-align-pad-top'), '24px');
+    assert.equal(shell.style.getPropertyValue('--cc-align-pad-right'), '24px');
+    assert.equal(shell.style.getPropertyValue('--cc-scrollbar-gutter'), '15px');
+
+    await harness.unloadPlugin('agy-daddy.customizations');
+    harness.assertCleanDispose('agy-daddy.customizations');
+  } finally {
+    if (prevGeminiDir === undefined) delete process.env.AGY_DADDY_GEMINI_CONFIG_DIR;
+    else process.env.AGY_DADDY_GEMINI_CONFIG_DIR = prevGeminiDir;
+    await harness.cleanup();
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});

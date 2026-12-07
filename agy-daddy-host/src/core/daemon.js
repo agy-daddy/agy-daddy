@@ -619,7 +619,8 @@ class AgyDaddyDaemon extends EventEmitter {
     this.externalAgentManager = options.externalAgentManager || new ExternalAgentManager({
       defaultCwd: options.workspaceRoot || process.cwd(),
       hostLogger: this.hostLogger,
-      getPluginConfig: (pId) => this.getPluginSettings(pId)
+      getPluginConfig: (pId) => this.getPluginSettings(pId),
+      browseExecutable: (opts) => this.browseExecutableFile(opts)
     });
     this.redactor = options.redactor || createRedactor({
       rules: loadUserRedactionRules({ stateDir: this.stateDir }),
@@ -2183,6 +2184,24 @@ class AgyDaddyDaemon extends EventEmitter {
             reply(this.externalAgentManager.unregisterPluginAdapter(pluginId, payload?.localId));
           } else if (action === 'agents:listAdapters') {
             reply(this.externalAgentManager.listAdapters());
+          } else if (action === 'agents:probeRuntime') {
+            const res = this.externalAgentManager.probeRuntime(payload || {});
+            this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', {
+              capability: 'agents:adapter',
+              action: 'probeRuntime',
+              target: String(payload?.binPath || payload?.command || ''),
+              outcome: 'allowed'
+            });
+            reply(res);
+          } else if (action === 'agents:browseExecutable') {
+            const res = await this.browseExecutableFile(payload || {});
+            this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', {
+              capability: 'agents:adapter',
+              action: 'browseExecutable',
+              target: 'executable',
+              outcome: 'allowed'
+            });
+            reply(res);
           } else if (action === 'agents:sessionEvent') {
             reply(this.externalAgentManager.pushSessionEvent(pluginId, payload?.sessionId, payload?.event));
           } else if (action === 'agents:spawnProcess') {
@@ -3696,6 +3715,9 @@ class AgyDaddyDaemon extends EventEmitter {
         sessions: this.externalAgentManager.listSessions()
       };
     });
+    this.bridge.registerHostRoute('/host/agents/browse', async (body) => {
+      return await this.browseExecutableFile(body || {});
+    });
     this.bridge.registerHostRoute('/host/agents/session/start', async (body) => {
       const session = await this.externalAgentManager.startSession(body || {});
       return { ok: true, session };
@@ -4365,6 +4387,54 @@ class AgyDaddyDaemon extends EventEmitter {
       await this.stop();
       throw err;
     }
+  }
+
+  async browseExecutableFile(opts = {}) {
+    if (typeof this.options.browseExecutableFn === 'function') {
+      return await this.options.browseExecutableFn(opts);
+    }
+    if (process.env.AGY_DADDY_TEST_MODE === '1') {
+      return { ok: true, cancelled: true, path: '' };
+    }
+    const { execFile } = require('node:child_process');
+    const runPicker = (cmd, args) => new Promise((resolve) => {
+      execFile(cmd, args, { timeout: 120000, encoding: 'utf8' }, (err, stdout) => {
+        if (err) {
+          resolve({ ok: false, stdout: '' });
+          return;
+        }
+        resolve({ ok: true, stdout: String(stdout || '') });
+      });
+    });
+    const platform = opts.platform || process.platform;
+    if (platform === 'darwin') {
+      const prompt = String(opts.prompt || '选择可执行文件').replace(/"/g, '\\"');
+      const res = await runPicker('osascript', [
+        '-e',
+        'tell current application to activate',
+        '-e',
+        `POSIX path of (choose file with prompt "${prompt}")`
+      ]);
+      if (!res.ok) return { ok: true, cancelled: true, path: '' };
+      const picked = res.stdout.trim().replace(/\/+$/, '');
+      return picked ? { ok: true, cancelled: false, path: picked } : { ok: true, cancelled: true, path: '' };
+    }
+    if (platform === 'win32') {
+      const psScript = [
+        'Add-Type -AssemblyName System.Windows.Forms',
+        '$f = New-Object System.Windows.Forms.OpenFileDialog',
+        '$f.Title = "Select Executable"',
+        'if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.FileName }'
+      ].join('; ');
+      const res = await runPicker('powershell.exe', ['-NoProfile', '-Command', psScript]);
+      const picked = res.ok ? res.stdout.trim() : '';
+      return picked ? { ok: true, cancelled: false, path: picked } : { ok: true, cancelled: true, path: '' };
+    }
+    const zen = await runPicker('zenity', ['--file-selection', '--title=Select Executable']);
+    if (zen.ok && zen.stdout.trim()) return { ok: true, cancelled: false, path: zen.stdout.trim() };
+    const kd = await runPicker('kdialog', ['--getopenfilename', '/usr/bin']);
+    if (kd.ok && kd.stdout.trim()) return { ok: true, cancelled: false, path: kd.stdout.trim() };
+    return { ok: false, error: '当前系统未检测到可用的文件选择对话框（zenity / kdialog）', path: '' };
   }
 
   async stop() {

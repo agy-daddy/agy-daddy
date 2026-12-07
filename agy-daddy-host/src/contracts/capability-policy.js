@@ -611,6 +611,16 @@ const WORKER_IPC_CAPABILITY_TABLE = Object.freeze({
     access: 'exec',
     requiredPermission: 'agents:adapter',
     allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'agents:probeRuntime': Object.freeze({
+    access: 'read',
+    requiredPermission: 'agents:adapter',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'agents:browseExecutable': Object.freeze({
+    access: 'read',
+    requiredPermission: 'agents:adapter',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
   })
 });
 

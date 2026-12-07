@@ -2,8 +2,10 @@
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
+const { parseSemver, compareSemver } = require('../contracts/semver');
 const { isDisallowedWorkerEnvVar } = require('../contracts/capability-policy');
 
 const ADAPTER_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
@@ -52,27 +54,136 @@ function buildCombinedPrompt(prompt, contextItems = []) {
   return `Selected Antigravity Context:\n${blocks.join('\n\n')}\n\nTask:\n${cleanPrompt}`;
 }
 
-function isExecutableFile(filePath, platform = process.platform) {
-  try {
-    const stat = fs.statSync(filePath);
-    if (!stat.isFile()) return false;
-    if (platform !== 'win32') {
-      fs.accessSync(filePath, fs.constants.X_OK);
-    }
-    return true;
-  } catch {
-    return false;
+function expandHomePath(rawPath, homeDir) {
+  const input = String(rawPath || '').trim();
+  if (!input || !homeDir) return input;
+  if (input === '~') return homeDir;
+  if (input.startsWith('~/') || input.startsWith('~\\')) {
+    return path.join(homeDir, input.slice(2));
   }
+  return input;
+}
+
+function inspectExecutablePath(filePath, platform = process.platform, fsImpl = fs) {
+  try {
+    const stat = fsImpl.statSync(filePath);
+    if (!stat.isFile()) return { ok: false, reason: 'not_a_file' };
+    if (platform !== 'win32') {
+      fsImpl.accessSync(filePath, fs.constants.X_OK);
+    }
+    return { ok: true, reason: null };
+  } catch (err) {
+    if (err && (err.code === 'EACCES' || err.code === 'EPERM')) {
+      return { ok: false, reason: 'not_executable' };
+    }
+    return { ok: false, reason: 'not_found' };
+  }
+}
+
+function listSemverSubdirs(baseDir, fsImpl = fs) {
+  if (!baseDir) return [];
+  try {
+    if (!fsImpl.existsSync(baseDir)) return [];
+    return fsImpl.readdirSync(baseDir, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => ({ dir: d.name, ver: parseSemver(d.name) }))
+      .filter((x) => x.ver)
+      .sort((a, b) => compareSemver(b.ver, a.ver))
+      .map((x) => x.dir);
+  } catch {
+    return [];
+  }
+}
+
+function listCommonAgentBinDirs(platform = process.platform, homeDir = os.homedir(), env = process.env, fsImpl = fs) {
+  const pathMod = platform === 'win32' ? path.win32 : path.posix;
+  const entries = [];
+  const seen = new Set();
+  const pushDir = (dir, source) => {
+    const clean = String(dir || '').trim();
+    if (!clean) return;
+    const key = platform === 'win32' ? clean.toLowerCase() : clean;
+    if (seen.has(key)) return;
+    seen.add(key);
+    entries.push({ dir: clean, source });
+  };
+
+  if (platform === 'win32') {
+    const appData = env.APPDATA || (homeDir ? pathMod.join(homeDir, 'AppData', 'Roaming') : '');
+    const localAppData = env.LOCALAPPDATA || (homeDir ? pathMod.join(homeDir, 'AppData', 'Local') : '');
+    if (appData) pushDir(pathMod.join(appData, 'npm'), 'npm-global');
+    if (localAppData) pushDir(pathMod.join(localAppData, 'pnpm'), 'pnpm');
+    if (localAppData) pushDir(pathMod.join(localAppData, 'Yarn', 'bin'), 'yarn');
+    if (localAppData) pushDir(pathMod.join(localAppData, 'Volta', 'bin'), 'volta');
+    if (homeDir) pushDir(pathMod.join(homeDir, '.volta', 'bin'), 'volta');
+    if (env.NVM_SYMLINK) pushDir(env.NVM_SYMLINK, 'nvm-windows');
+    const nvmHome = env.NVM_HOME || (appData ? pathMod.join(appData, 'nvm') : '');
+    for (const verDir of listSemverSubdirs(nvmHome, fsImpl)) {
+      pushDir(pathMod.join(nvmHome, verDir), 'nvm-windows');
+    }
+    for (const fnmBase of [appData, localAppData]) {
+      if (!fnmBase) continue;
+      const fnmDir = pathMod.join(fnmBase, 'fnm', 'node-versions');
+      for (const verDir of listSemverSubdirs(fnmDir, fsImpl)) {
+        pushDir(pathMod.join(fnmDir, verDir, 'installation'), 'fnm');
+      }
+    }
+    if (homeDir) {
+      pushDir(pathMod.join(homeDir, '.bun', 'bin'), 'bun');
+      pushDir(pathMod.join(homeDir, 'scoop', 'shims'), 'scoop');
+    }
+    if (env.npm_config_prefix) pushDir(env.npm_config_prefix, 'npm-prefix');
+    return entries;
+  }
+
+  if (platform === 'darwin') {
+    pushDir('/opt/homebrew/bin', 'homebrew');
+    pushDir('/usr/local/bin', 'usr-local');
+    pushDir('/opt/local/bin', 'macports');
+  } else {
+    if (homeDir) pushDir(pathMod.join(homeDir, '.local', 'bin'), 'local-bin');
+    pushDir('/usr/local/bin', 'usr-local');
+  }
+
+  if (homeDir) {
+    const nvmBase = pathMod.join(homeDir, '.nvm', 'versions', 'node');
+    for (const verDir of listSemverSubdirs(nvmBase, fsImpl)) {
+      pushDir(pathMod.join(nvmBase, verDir, 'bin'), 'nvm');
+    }
+    const fnmBase = pathMod.join(homeDir, '.fnm', 'node-versions');
+    for (const verDir of listSemverSubdirs(fnmBase, fsImpl)) {
+      pushDir(pathMod.join(fnmBase, verDir, 'installation', 'bin'), 'fnm');
+    }
+    pushDir(pathMod.join(homeDir, '.volta', 'bin'), 'volta');
+    pushDir(pathMod.join(homeDir, '.npm-global', 'bin'), 'npm-global');
+    if (platform === 'darwin') {
+      pushDir(pathMod.join(homeDir, '.local', 'bin'), 'local-bin');
+      pushDir(pathMod.join(homeDir, 'Library', 'pnpm'), 'pnpm');
+    }
+    pushDir(pathMod.join(homeDir, '.local', 'share', 'pnpm'), 'pnpm');
+    pushDir(pathMod.join(homeDir, '.bun', 'bin'), 'bun');
+    pushDir(pathMod.join(homeDir, '.yarn', 'bin'), 'yarn');
+    pushDir(pathMod.join(homeDir, '.config', 'yarn', 'global', 'node_modules', '.bin'), 'yarn');
+  }
+  if (env.npm_config_prefix) {
+    pushDir(pathMod.join(env.npm_config_prefix, 'bin'), 'npm-prefix');
+  }
+  return entries;
 }
 
 function resolveBinaryAvailability(command, options = {}) {
   const cleanCmd = String(command || '').trim();
   if (!cleanCmd || cleanCmd.includes('\0')) {
-    return { available: false, command: cleanCmd, resolvedPath: null };
+    return { available: false, command: cleanCmd, resolvedPath: null, source: null, reason: 'invalid_command' };
   }
   const platform = options.platform || process.platform;
   const env = options.env && typeof options.env === 'object' ? options.env : process.env;
+  const fsImpl = options.fsImpl || fs;
+  const homeDir = options.homeDir !== undefined
+    ? options.homeDir
+    : (env.HOME || env.USERPROFILE || os.homedir());
   const cwd = typeof options.cwd === 'string' && options.cwd.trim() ? options.cwd.trim() : process.cwd();
+  const pathMod = platform === 'win32' ? path.win32 : path.posix;
   const pathExts = platform === 'win32'
     ? String(env.PATHEXT || '.COM;.EXE;.BAT;.CMD')
         .split(';')
@@ -87,32 +198,59 @@ function resolveBinaryAvailability(command, options = {}) {
     return [basePath, ...pathExts.map((ext) => `${basePath}${ext.toLowerCase()}`), ...pathExts.map((ext) => `${basePath}${ext}`)];
   };
 
-  if (cleanCmd.includes('/') || cleanCmd.includes('\\') || path.isAbsolute(cleanCmd)) {
-    const abs = path.isAbsolute(cleanCmd) ? cleanCmd : path.resolve(cwd, cleanCmd);
+  const expandedCmd = expandHomePath(cleanCmd, homeDir);
+  const isExplicitPath = cleanCmd === '~' || cleanCmd.startsWith('~/') || cleanCmd.startsWith('~\\')
+    || expandedCmd.includes('/') || expandedCmd.includes('\\') || pathMod.isAbsolute(expandedCmd);
+
+  if (isExplicitPath) {
+    const abs = pathMod.isAbsolute(expandedCmd) ? expandedCmd : pathMod.resolve(cwd, expandedCmd);
+    let failureReason = 'not_found';
     for (const candidate of buildCandidates(abs)) {
-      if (isExecutableFile(candidate, platform)) {
-        return { available: true, command: cleanCmd, resolvedPath: candidate };
+      const check = inspectExecutablePath(candidate, platform, fsImpl);
+      if (check.ok) {
+        return { available: true, command: cleanCmd, resolvedPath: candidate, source: 'configured', reason: null };
       }
+      if (check.reason === 'not_executable') failureReason = 'not_executable';
+      else if (check.reason === 'not_a_file' && failureReason === 'not_found') failureReason = 'not_a_file';
     }
-    return { available: false, command: cleanCmd, resolvedPath: null };
+    return { available: false, command: cleanCmd, resolvedPath: null, source: null, reason: failureReason };
   }
 
   const rawPath = String(env.PATH || env.Path || '');
   const sep = platform === 'win32' ? ';' : ':';
-  const dirs = rawPath
+  const pathDirs = rawPath
     .split(sep)
     .map((d) => d.trim().replace(/^"+|"+$/g, ''))
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((dir) => ({ dir, source: 'path' }));
 
-  for (const dir of dirs) {
-    const base = path.join(dir, cleanCmd);
+  const commonDirs = options.skipCommonDirs
+    ? []
+    : (Array.isArray(options.extraDirs)
+        ? options.extraDirs.map((d) => (typeof d === 'string' ? { dir: d, source: 'common' } : d))
+        : listCommonAgentBinDirs(platform, homeDir, env, fsImpl));
+
+  const seenDirs = new Set();
+  const searchDirs = [];
+  for (const entry of [...pathDirs, ...commonDirs]) {
+    const dir = String(entry?.dir || '').trim();
+    if (!dir) continue;
+    const key = platform === 'win32' ? dir.toLowerCase() : dir;
+    if (seenDirs.has(key)) continue;
+    seenDirs.add(key);
+    searchDirs.push({ dir, source: entry.source || 'path' });
+  }
+
+  for (const entry of searchDirs) {
+    const base = pathMod.join(entry.dir, cleanCmd);
     for (const candidate of buildCandidates(base)) {
-      if (isExecutableFile(candidate, platform)) {
-        return { available: true, command: cleanCmd, resolvedPath: candidate };
+      const check = inspectExecutablePath(candidate, platform, fsImpl);
+      if (check.ok) {
+        return { available: true, command: cleanCmd, resolvedPath: candidate, source: entry.source, reason: null };
       }
     }
   }
-  return { available: false, command: cleanCmd, resolvedPath: null };
+  return { available: false, command: cleanCmd, resolvedPath: null, source: null, reason: 'command_not_found' };
 }
 
 function sanitizeLocalizedStringOrMap(value) {
@@ -212,6 +350,9 @@ class ExternalAgentManager {
     this.redactor = options.redactor || null;
     this.getPluginConfigFn = typeof options.getPluginConfig === 'function' ? options.getPluginConfig : null;
     this.checkEnv = options.checkEnv && typeof options.checkEnv === 'object' ? options.checkEnv : null;
+    this.checkHomeDir = options.checkHomeDir;
+    this.browseExecutableFn = typeof options.browseExecutable === 'function' ? options.browseExecutable : null;
+    this._versionCache = new Map();
   }
 
   redactText(text) {
@@ -312,22 +453,85 @@ class ExternalAgentManager {
         checked: false,
         available: true,
         command: '',
-        resolvedPath: null
+        resolvedPath: null,
+        source: null,
+        reason: null,
+        configBinPathKey: '',
+        configuredBinPath: ''
       };
     }
     const cfg = this.getPluginConfigFn ? (this.getPluginConfigFn(rec.pluginId) || {}) : {};
-    const key = rec.runtimeCheck.configBinPathKey;
+    const key = rec.runtimeCheck.configBinPathKey || '';
     const configuredBin = key && typeof cfg[key] === 'string' && cfg[key].trim() ? cfg[key].trim() : '';
     const effectiveCommand = configuredBin || rec.runtimeCheck.command;
     const probe = resolveBinaryAvailability(effectiveCommand, {
       env: this.checkEnv || process.env,
-      cwd: this.defaultCwd
+      cwd: this.defaultCwd,
+      homeDir: this.checkHomeDir
     });
     return {
       checked: true,
       available: probe.available,
       command: probe.command,
-      resolvedPath: probe.resolvedPath
+      resolvedPath: probe.resolvedPath,
+      source: probe.source || null,
+      reason: probe.reason || null,
+      configBinPathKey: key,
+      configuredBinPath: configuredBin
+    };
+  }
+
+  _probeBinaryVersion(resolvedPath, env = process.env) {
+    if (!resolvedPath) return null;
+    try {
+      const stat = fs.statSync(resolvedPath);
+      const cached = this._versionCache.get(resolvedPath);
+      if (cached && cached.mtimeMs === stat.mtimeMs) {
+        return cached.version;
+      }
+      const binDir = path.dirname(resolvedPath);
+      const sep = process.platform === 'win32' ? ';' : ':';
+      const curPath = String(env.PATH || env.Path || '');
+      const nextPath = curPath ? `${binDir}${sep}${curPath}` : binDir;
+      const out = execFileSync(resolvedPath, ['--version'], {
+        timeout: 1500,
+        encoding: 'utf8',
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...env, PATH: nextPath }
+      });
+      const firstLine = String(out || '').split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';
+      const version = firstLine ? firstLine.slice(0, 80) : null;
+      this._versionCache.set(resolvedPath, { mtimeMs: stat.mtimeMs, version });
+      return version;
+    } catch {
+      return null;
+    }
+  }
+
+  probeRuntime(options = {}) {
+    const binPath = typeof options.binPath === 'string' ? options.binPath.trim() : '';
+    const command = typeof options.command === 'string' ? options.command.trim() : '';
+    const effectiveCommand = binPath || command || 'pi';
+    const env = this.checkEnv || process.env;
+    const avail = resolveBinaryAvailability(effectiveCommand, {
+      env,
+      cwd: options.cwd || this.defaultCwd,
+      homeDir: this.checkHomeDir
+    });
+    const version = avail.available && options.includeVersion !== false
+      ? this._probeBinaryVersion(avail.resolvedPath, env)
+      : null;
+    return {
+      ok: true,
+      found: avail.available,
+      available: avail.available,
+      command: avail.command,
+      path: avail.resolvedPath || '',
+      resolvedPath: avail.resolvedPath,
+      source: avail.source || null,
+      reason: avail.reason || null,
+      version
     };
   }
 
@@ -423,8 +627,23 @@ class ExternalAgentManager {
     const cwd = typeof spec.cwd === 'string' && spec.cwd.trim() ? path.resolve(spec.cwd.trim()) : session.cwd;
     const envOverrides = sanitizeEnvOverrides(spec.env);
     const mergedEnv = { ...process.env, ...envOverrides };
+    const resolved = resolveBinaryAvailability(command, {
+      env: this.checkEnv ? { ...this.checkEnv, ...envOverrides } : mergedEnv,
+      cwd,
+      homeDir: this.checkHomeDir
+    });
+    const spawnCommand = resolved.available && resolved.resolvedPath ? resolved.resolvedPath : command;
+    if (resolved.available && resolved.resolvedPath) {
+      const binDir = path.dirname(resolved.resolvedPath);
+      const sep = process.platform === 'win32' ? ';' : ':';
+      const curPath = String(mergedEnv.PATH || mergedEnv.Path || '');
+      const parts = curPath.split(sep).filter(Boolean);
+      if (!parts.includes(binDir)) {
+        mergedEnv.PATH = curPath ? `${binDir}${sep}${curPath}` : binDir;
+      }
+    }
 
-    const child = spawn(command, args, {
+    const child = spawn(spawnCommand, args, {
       cwd,
       env: mergedEnv,
       detached: process.platform !== 'win32',
@@ -831,6 +1050,30 @@ class ExternalAgentManager {
       },
       listAdapters() {
         return mgr.listAdapters();
+      },
+      probeRuntime(opts = {}) {
+        assertPerm('probeRuntime', opts?.binPath || opts?.command || '');
+        const res = mgr.probeRuntime(opts);
+        auditFn({
+          capability: 'agents:adapter',
+          action: 'probeRuntime',
+          target: String(opts?.binPath || opts?.command || ''),
+          outcome: 'allowed'
+        });
+        return res;
+      },
+      async browseExecutable(opts = {}) {
+        assertPerm('browseExecutable', opts?.prompt || '');
+        auditFn({
+          capability: 'agents:adapter',
+          action: 'browseExecutable',
+          target: 'executable',
+          outcome: 'allowed'
+        });
+        if (mgr.browseExecutableFn) {
+          return await mgr.browseExecutableFn(opts);
+        }
+        return { ok: true, cancelled: true, path: '' };
       }
     };
   }

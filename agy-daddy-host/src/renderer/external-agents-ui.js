@@ -136,13 +136,25 @@
       error: '',
       backfillNotice: '',
       installCopyNotice: '',
+      binPathDraft: '',
+      binPathExpanded: false,
+      binPathSaving: false,
+      binPathBrowsing: false,
+      binPathError: '',
+      binPathNotice: '',
       pollTimer: null,
       lastSeq: 0,
       disposed: false
     };
 
+    function syncBinPathDraftFromSelected() {
+      const sel = state.adapters.find((a) => (a.fullId || a.id) === state.selectedAdapterId) || null;
+      state.binPathDraft = String(sel?.availability?.configuredBinPath || '');
+    }
+
     if (state.adapters.length > 0) {
       state.selectedAdapterId = state.adapters[0].fullId || state.adapters[0].id;
+      syncBinPathDraftFromSelected();
     }
 
     const wrap = doc.createElement('div');
@@ -193,6 +205,7 @@
         if (!state.selectedAdapterId || !state.adapters.some((a) => (a.fullId || a.id) === state.selectedAdapterId)) {
           state.selectedAdapterId = state.adapters[0] ? (state.adapters[0].fullId || state.adapters[0].id) : '';
         }
+        syncBinPathDraftFromSelected();
       } catch (err) {
         if (!state.disposed) state.error = err?.message || String(err);
       } finally {
@@ -325,6 +338,10 @@
           state.session = null;
           state.lastSeq = 0;
           state.installCopyNotice = '';
+          state.binPathExpanded = false;
+          state.binPathError = '';
+          state.binPathNotice = '';
+          syncBinPathDraftFromSelected();
           stopPolling();
           render();
         });
@@ -336,6 +353,163 @@
         ? selectedAdapter.availability
         : null;
       const isUnavailable = Boolean(availability?.checked && availability.available === false);
+      const binPathKey = String(availability?.configBinPathKey || '').trim();
+
+      async function saveAndRecheckBinPath(nextPath) {
+        if (!selectedAdapter || !binPathKey || typeof ctx.saveBinPath !== 'function' || state.binPathSaving) return;
+        const normalized = String(nextPath ?? '').trim();
+        state.binPathSaving = true;
+        state.binPathError = '';
+        state.binPathNotice = '';
+        render();
+        try {
+          const res = await ctx.saveBinPath(selectedAdapter, normalized);
+          if (state.disposed) return;
+          if (res && res.ok === false) {
+            state.binPathError = (Array.isArray(res.errors) && res.errors[0]) || res.error || '保存路径失败';
+            state.binPathSaving = false;
+            render();
+            return;
+          }
+          state.binPathDraft = normalized;
+          state.binPathNotice = normalized ? '已保存路径并重新检测' : '已恢复自动探测';
+          state.binPathSaving = false;
+          await refreshState();
+        } catch (err) {
+          if (!state.disposed) {
+            state.binPathError = err?.message || String(err);
+            state.binPathSaving = false;
+            render();
+          }
+        }
+      }
+
+      function renderBinPathEditor(container) {
+        if (!binPathKey || typeof ctx.saveBinPath !== 'function') return;
+        const editorBox = doc.createElement('div');
+        editorBox.id = 'agy-ext-agent-binpath-section';
+        editorBox.style.marginTop = '10px';
+        editorBox.style.paddingTop = '8px';
+        editorBox.style.borderTop = '1px solid var(--ag-border-subtle, rgba(255,255,255,0.08))';
+
+        const lbl = doc.createElement('div');
+        lbl.className = 'ag-sv-row-desc';
+        lbl.style.marginBottom = '4px';
+        lbl.textContent = '手动指定可执行文件路径（留空则自动探测）：';
+        editorBox.appendChild(lbl);
+
+        const inputRow = doc.createElement('div');
+        inputRow.className = 'ag-channels-row';
+        inputRow.style.gap = '6px';
+
+        const pathInput = doc.createElement('input');
+        pathInput.type = 'text';
+        pathInput.id = 'agy-ext-agent-binpath-input';
+        pathInput.className = 'ag-input';
+        pathInput.style.flex = '1';
+        pathInput.placeholder = `输入 ${availability?.command || 'pi'} 绝对路径（如 /opt/homebrew/bin/pi）`;
+        pathInput.value = state.binPathDraft;
+        pathInput.disabled = state.binPathSaving || state.binPathBrowsing;
+        pathInput.addEventListener('input', () => {
+          state.binPathDraft = pathInput.value;
+        });
+        pathInput.addEventListener('keydown', (e) => {
+          if (e?.key === 'Enter') {
+            void saveAndRecheckBinPath(pathInput.value);
+          }
+        });
+        inputRow.appendChild(pathInput);
+
+        if (typeof ctx.browseExecutable === 'function') {
+          const browseBtn = doc.createElement('button');
+          browseBtn.type = 'button';
+          browseBtn.id = 'agy-ext-agent-browse-btn';
+          browseBtn.className = 'ag-btn';
+          browseBtn.textContent = state.binPathBrowsing ? '选择中...' : '浏览选择';
+          browseBtn.disabled = state.binPathSaving || state.binPathBrowsing;
+          browseBtn.addEventListener('click', () => {
+            void (async () => {
+              state.binPathBrowsing = true;
+              state.binPathError = '';
+              render();
+              try {
+                const res = await ctx.browseExecutable({ prompt: `选择 ${availability?.command || 'CLI'} 可执行文件` });
+                if (state.disposed) return;
+                if (res && res.ok === false) {
+                  state.binPathError = res.error || '选择路径失败';
+                  state.binPathBrowsing = false;
+                  render();
+                  return;
+                }
+                if (res && !res.cancelled && typeof res.path === 'string' && res.path.trim()) {
+                  state.binPathDraft = res.path.trim();
+                  state.binPathBrowsing = false;
+                  await saveAndRecheckBinPath(state.binPathDraft);
+                  return;
+                }
+              } catch (err) {
+                if (!state.disposed) state.binPathError = err?.message || String(err);
+              } finally {
+                if (!state.disposed) {
+                  state.binPathBrowsing = false;
+                  render();
+                }
+              }
+            })();
+          });
+          inputRow.appendChild(browseBtn);
+        }
+        editorBox.appendChild(inputRow);
+
+        const btnRow = doc.createElement('div');
+        btnRow.className = 'ag-channels-row';
+        btnRow.style.gap = '6px';
+        btnRow.style.marginTop = '6px';
+
+        const saveBtn = doc.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.id = 'agy-ext-agent-save-binpath-btn';
+        saveBtn.className = 'ag-btn ag-btn-primary';
+        saveBtn.textContent = state.binPathSaving ? '保存中...' : '保存并重新检测';
+        saveBtn.disabled = state.binPathSaving || state.binPathBrowsing;
+        saveBtn.addEventListener('click', () => {
+          void saveAndRecheckBinPath(state.binPathDraft);
+        });
+        btnRow.appendChild(saveBtn);
+
+        if (state.binPathDraft.trim() || availability?.configuredBinPath) {
+          const clearBtn = doc.createElement('button');
+          clearBtn.type = 'button';
+          clearBtn.id = 'agy-ext-agent-clear-binpath-btn';
+          clearBtn.className = 'ag-btn';
+          clearBtn.textContent = '清空恢复自动探测';
+          clearBtn.disabled = state.binPathSaving || state.binPathBrowsing;
+          clearBtn.addEventListener('click', () => {
+            void saveAndRecheckBinPath('');
+          });
+          btnRow.appendChild(clearBtn);
+        }
+        editorBox.appendChild(btnRow);
+
+        if (state.binPathError) {
+          const errEl = doc.createElement('div');
+          errEl.id = 'agy-ext-agent-binpath-error';
+          errEl.className = 'ag-sv-row-desc';
+          errEl.style.color = 'var(--ag-danger, #ef4444)';
+          errEl.style.marginTop = '4px';
+          errEl.textContent = state.binPathError;
+          editorBox.appendChild(errEl);
+        } else if (state.binPathNotice) {
+          const okEl = doc.createElement('div');
+          okEl.id = 'agy-ext-agent-binpath-notice';
+          okEl.className = 'ag-sv-row-desc';
+          okEl.style.marginTop = '4px';
+          okEl.textContent = state.binPathNotice;
+          editorBox.appendChild(okEl);
+        }
+
+        container.appendChild(editorBox);
+      }
 
       if (availability?.checked) {
         const statusRow = doc.createElement('div');
@@ -354,7 +528,33 @@
           availChip.title = availability.resolvedPath;
         }
         statusRow.appendChild(availChip);
+
+        if (!isUnavailable && binPathKey && typeof ctx.saveBinPath === 'function') {
+          const editPathBtn = doc.createElement('button');
+          editPathBtn.type = 'button';
+          editPathBtn.id = 'agy-ext-agent-edit-binpath-btn';
+          editPathBtn.className = 'ag-btn';
+          editPathBtn.textContent = state.binPathExpanded ? '收起路径' : '修改路径';
+          editPathBtn.addEventListener('click', () => {
+            state.binPathExpanded = !state.binPathExpanded;
+            render();
+          });
+          statusRow.appendChild(editPathBtn);
+        }
         adapterCard.appendChild(statusRow);
+
+        if (!isUnavailable && availability.resolvedPath) {
+          const pathLine = doc.createElement('div');
+          pathLine.id = 'agy-ext-agent-resolved-path';
+          pathLine.className = 'ag-sv-row-desc';
+          pathLine.style.marginTop = '4px';
+          pathLine.style.wordBreak = 'break-all';
+          pathLine.textContent = `当前路径：${availability.resolvedPath}`;
+          adapterCard.appendChild(pathLine);
+        }
+        if (!isUnavailable && state.binPathExpanded) {
+          renderBinPathEditor(adapterCard);
+        }
       }
 
       wrap.appendChild(adapterCard);
@@ -464,6 +664,8 @@
         checkedLine.style.marginTop = '6px';
         checkedLine.textContent = `当前检测命令：${checkedCmd}`;
         guideCard.appendChild(checkedLine);
+
+        renderBinPathEditor(guideCard);
 
         wrap.appendChild(guideCard);
       }

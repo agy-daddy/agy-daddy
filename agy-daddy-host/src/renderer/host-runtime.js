@@ -1158,6 +1158,13 @@
             pollSession: (sessionId, sinceSeq) => hasBridgeAvailable() ? hostBridgePost('/host/agents/session/poll', { sessionId, sinceSeq }) : Promise.resolve({ ok: false }),
             cancelSession: (sessionId) => hasBridgeAvailable() ? hostBridgePost('/host/agents/session/cancel', { sessionId }) : Promise.resolve({ ok: false }),
             stopSession: (sessionId) => hasBridgeAvailable() ? hostBridgePost('/host/agents/session/stop', { sessionId }) : Promise.resolve({ ok: false }),
+            browseExecutable: (opts) => hasBridgeAvailable() ? hostBridgePost('/host/agents/browse', opts || {}) : Promise.resolve({ ok: false, error: 'Bridge unavailable' }),
+            saveBinPath: (adapter, binPath) => {
+              const pluginId = adapter?.pluginId;
+              const key = adapter?.availability?.configBinPathKey || 'binPath';
+              if (!pluginId) return Promise.resolve({ ok: false, errors: ['Missing pluginId'] });
+              return updatePluginSettings(pluginId, { [key]: String(binPath ?? '') });
+            },
             onBackfillComposer: (text) => insertComposerText(text)
           });
         }

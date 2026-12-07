@@ -1,0 +1,97 @@
+{
+  "title": {
+    "zh-CN": "Pi Agent 外部智能体",
+    "en": "Pi Agent Adapter"
+  },
+  "fields": [
+    {
+      "key": "binPath",
+      "type": "string",
+      "default": "",
+      "group": {
+        "zh-CN": "运行时环境",
+        "en": "Runtime Environment"
+      },
+      "placeholder": "pi（留空自动探测，或填写绝对路径）",
+      "label": {
+        "zh-CN": "pi 可执行文件路径",
+        "en": "pi executable path"
+      },
+      "description": {
+        "zh-CN": "留空时自动从系统 PATH 及常见 Node / 包管理器全局目录探测；如安装在自定义位置，请手动输入或点击「浏览选择」",
+        "en": "Auto-detected from PATH and common Node/package-manager directories when empty; enter a path or browse if installed elsewhere"
+      },
+      "probe": {
+        "command": "pi-agent.probeBinPath",
+        "autoFill": false,
+        "runOnOpen": true,
+        "buttonLabel": {
+          "zh-CN": "重新检测",
+          "en": "Re-check"
+        }
+      },
+      "browse": {
+        "command": "pi-agent.browseBinPath",
+        "label": {
+          "zh-CN": "浏览选择",
+          "en": "Browse"
+        }
+      }
+    },
+    {
+      "key": "model",
+      "type": "string",
+      "default": "",
+      "group": {
+        "zh-CN": "模型与参数",
+        "en": "Model & Options"
+      },
+      "placeholder": "anthropic/claude-sonnet-4-5",
+      "label": {
+        "zh-CN": "模型覆盖（可选，如 provider/model）",
+        "en": "Model override (optional, e.g. provider/model)"
+      },
+      "description": {
+        "zh-CN": "留空时沿用 pi CLI 默认模型配置",
+        "en": "Leave blank to use the default model configured in pi CLI"
+      }
+    },
+    {
+      "key": "timeoutMs",
+      "type": "number",
+      "default": 120000,
+      "min": 5000,
+      "max": 1800000,
+      "group": {
+        "zh-CN": "模型与参数",
+        "en": "Model & Options"
+      },
+      "label": {
+        "zh-CN": "单次任务超时时间（毫秒）",
+        "en": "Task timeout (ms)"
+      },
+      "description": {
+        "zh-CN": "单次调用 pi CLI 的最长等待时间（5000–1800000 毫秒）",
+        "en": "Maximum wait time per pi CLI invocation (5000–1800000 ms)"
+      }
+    },
+    {
+      "key": "extraArgs",
+      "type": "string",
+      "default": "",
+      "group": {
+        "zh-CN": "模型与参数",
+        "en": "Model & Options"
+      },
+      "placeholder": "--no-session",
+      "label": {
+        "zh-CN": "附加 CLI 参数（可选）",
+        "en": "Extra CLI arguments (optional)"
+      },
+      "description": {
+        "zh-CN": "追加传递给 pi CLI 的额外命令行参数，按空格拆分（支持引号）",
+        "en": "Additional CLI flags passed to pi, split by whitespace (quotes supported)"
+      }
+    }
+  ]
+}

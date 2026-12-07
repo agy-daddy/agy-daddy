@@ -89,8 +89,87 @@ function buildPiArgs(input = {}, config = {}) {
   return args;
 }
 
+function formatProbeResult(res, rawBinPath = '') {
+  const cleanBin = String(rawBinPath || '').trim();
+  if (res && res.found) {
+    const resolved = res.resolvedPath || res.path || cleanBin || 'pi';
+    const verSuffixZh = res.version ? `（${res.version}）` : '';
+    const verSuffixEn = res.version ? ` (${res.version})` : '';
+    return {
+      ok: true,
+      found: true,
+      path: resolved,
+      version: res.version || null,
+      message: {
+        'zh-CN': `已检测到：${resolved}${verSuffixZh}`,
+        en: `Detected: ${resolved}${verSuffixEn}`
+      }
+    };
+  }
+  const reason = res?.reason || 'command_not_found';
+  if (reason === 'not_found') {
+    return {
+      ok: true,
+      found: false,
+      path: '',
+      message: {
+        'zh-CN': `未找到指定路径：${cleanBin}。请确认路径正确，或运行 npm install -g @mariozechner/pi-coding-agent 安装。`,
+        en: `Executable not found at ${cleanBin}. Verify the path or run: npm install -g @mariozechner/pi-coding-agent`
+      }
+    };
+  }
+  if (reason === 'not_a_file') {
+    return {
+      ok: true,
+      found: false,
+      path: '',
+      message: {
+        'zh-CN': `指定路径不是可执行文件：${cleanBin}。请选择 pi 可执行文件。`,
+        en: `Path is not a file: ${cleanBin}. Please select the pi executable.`
+      }
+    };
+  }
+  if (reason === 'not_executable') {
+    return {
+      ok: true,
+      found: false,
+      path: '',
+      message: {
+        'zh-CN': `指定路径没有执行权限：${cleanBin}。请检查文件权限（chmod +x）或重新选择。`,
+        en: `Path is not executable: ${cleanBin}. Check file permissions (chmod +x) or select another file.`
+      }
+    };
+  }
+  return {
+    ok: true,
+    found: false,
+    path: '',
+    message: {
+      'zh-CN': '未检测到 pi CLI。请运行 npm install -g @mariozechner/pi-coding-agent 安装，或手动输入 / 点击「浏览选择」指定可执行文件路径。',
+      en: 'pi CLI not detected. Run npm install -g @mariozechner/pi-coding-agent, or enter/browse the executable path.'
+    }
+  };
+}
+
 function activate(host) {
   const activeProcesses = new Map();
+
+  const stopProbeCmd = host.commands?.register
+    ? host.commands.register('pi-agent.probeBinPath', async (opts = {}) => {
+        const values = opts?.values && typeof opts.values === 'object' ? opts.values : {};
+        const binPath = typeof opts?.binPath === 'string'
+          ? opts.binPath
+          : (typeof values.binPath === 'string' ? values.binPath : '');
+        const res = await host.agents.probeRuntime({ command: 'pi', binPath });
+        return formatProbeResult(res, binPath);
+      })
+    : () => {};
+
+  const stopBrowseCmd = host.commands?.register
+    ? host.commands.register('pi-agent.browseBinPath', async () => {
+        return await host.agents.browseExecutable({ prompt: '选择 pi 可执行文件' });
+      })
+    : () => {};
 
   const handle = host.agents.registerAdapter({
     id: 'pi',
@@ -257,6 +336,8 @@ function activate(host) {
         try { void proc.kill('SIGKILL'); } catch {}
       }
       activeProcesses.clear();
+      try { stopProbeCmd(); } catch {}
+      try { stopBrowseCmd(); } catch {}
       return handle.dispose();
     }
   };
@@ -267,5 +348,6 @@ module.exports = {
   buildPiArgs,
   splitCliArgs,
   extractTextFromPiJsonEvent,
-  extractFinalMessageText
+  extractFinalMessageText,
+  formatProbeResult
 };

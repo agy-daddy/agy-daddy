@@ -10,7 +10,7 @@
    ```bash
    npm install -g @mariozechner/pi-coding-agent
    ```
-   安装后确保终端中可执行 `pi --version`（或在插件设置 `binPath` 中填写绝对路径）。
+   安装后确保终端中可执行 `pi --version`（或在插件设置 / 外部 Agent 面板中填写 `binPath` 绝对路径，也支持点击「浏览选择」定位可执行文件）。
 2. **模型凭证由本机环境变量或 `pi` 自身配置提供**：
    - 本插件**不存储、不读取、不打印**任何 API Key。
    - 请在启动宿主前于系统环境变量或 `pi` 自有配置中完成鉴权。

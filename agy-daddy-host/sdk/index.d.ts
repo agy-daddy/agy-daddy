@@ -843,6 +843,42 @@ export interface ExternalAgentAvailability {
   available: boolean;
   command: string;
   resolvedPath: string | null;
+  source?: string | null;
+  reason?: string | null;
+  version?: string | null;
+  configBinPathKey?: string;
+  configuredBinPath?: string;
+}
+
+export interface ExternalAgentRuntimeProbeOptions {
+  command?: string;
+  binPath?: string;
+  cwd?: string;
+  includeVersion?: boolean;
+}
+
+export interface ExternalAgentRuntimeProbeResult {
+  ok: boolean;
+  found: boolean;
+  available: boolean;
+  command: string;
+  path: string;
+  resolvedPath: string | null;
+  source?: string | null;
+  reason?: string | null;
+  version?: string | null;
+}
+
+export interface ExternalAgentBrowseOptions {
+  prompt?: string;
+  defaultLocation?: string;
+}
+
+export interface ExternalAgentBrowseResult {
+  ok: boolean;
+  cancelled?: boolean;
+  path: string;
+  error?: string;
 }
 
 export interface ExternalAgentAdapterDefinition {
@@ -884,6 +920,8 @@ export interface ExternalAgentsHostApi {
   registerAdapter(def: ExternalAgentAdapterDefinition): ExternalAgentAdapterHandle | Promise<ExternalAgentAdapterHandle>;
   unregisterAdapter(localId: string): boolean | Promise<boolean>;
   listAdapters(): ExternalAgentAdapterSummary[] | Promise<ExternalAgentAdapterSummary[]>;
+  probeRuntime(options?: ExternalAgentRuntimeProbeOptions): Promise<ExternalAgentRuntimeProbeResult>;
+  browseExecutable(options?: ExternalAgentBrowseOptions): Promise<ExternalAgentBrowseResult>;
 }
 
 export interface GitDiffLine {

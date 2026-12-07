@@ -11,18 +11,79 @@ const {
   buildPiArgs,
   splitCliArgs,
   extractTextFromPiJsonEvent,
-  extractFinalMessageText
+  extractFinalMessageText,
+  formatProbeResult
 } = require('../src/node');
 
-test('manifest declares T1 isolated world and agents:adapter permission only', () => {
+test('manifest declares T1 isolated world, agents:adapter only, and valid settings.schema.json with probe/browse', () => {
   const manifest = JSON.parse(
     fs.readFileSync(path.join(__dirname, '..', 'agy-plugin.json'), 'utf8')
   );
   assert.equal(manifest.id, 'community.pi-agent');
   assert.equal(manifest.world, 'isolated');
   assert.deepEqual(manifest.permissions, ['agents:adapter']);
+  assert.deepEqual(manifest.contributes?.settings, { schema: './settings.schema.json' });
   assert.ok(Array.isArray(manifest.contributes?.['agents.adapters']));
   assert.equal(manifest.contributes['agents.adapters'][0].id, 'pi');
+
+  const schema = JSON.parse(
+    fs.readFileSync(path.join(__dirname, '..', 'settings.schema.json'), 'utf8')
+  );
+  const keys = schema.fields.map((f) => f.key);
+  assert.deepEqual(keys, ['binPath', 'model', 'timeoutMs', 'extraArgs']);
+  const binField = schema.fields.find((f) => f.key === 'binPath');
+  assert.equal(binField.probe?.command, 'pi-agent.probeBinPath');
+  assert.equal(binField.probe?.runOnOpen, true);
+  assert.equal(binField.browse?.command, 'pi-agent.browseBinPath');
+});
+
+test('probeBinPath and browseBinPath commands delegate to host.agents and format install hints', async () => {
+  const commands = new Map();
+  let probeReturn = { ok: true, found: false, reason: 'command_not_found', path: '' };
+  const host = {
+    commands: {
+      register(id, fn) {
+        commands.set(id, fn);
+        return () => commands.delete(id);
+      }
+    },
+    agents: {
+      registerAdapter(def) {
+        return { id: def.id, fullId: `community.pi-agent:${def.id}`, dispose: () => true };
+      },
+      async probeRuntime() {
+        return probeReturn;
+      },
+      async browseExecutable() {
+        return { ok: true, cancelled: false, path: '/opt/homebrew/bin/pi' };
+      }
+    }
+  };
+
+  const handle = activate(host);
+  assert.ok(commands.has('pi-agent.probeBinPath'));
+  assert.ok(commands.has('pi-agent.browseBinPath'));
+
+  const missing = await commands.get('pi-agent.probeBinPath')({ values: { binPath: '' } });
+  assert.equal(missing.found, false);
+  assert.match(missing.message['zh-CN'], /npm install -g @mariozechner\/pi-coding-agent/);
+
+  const noExec = formatProbeResult({ ok: true, found: false, reason: 'not_executable' }, '/tmp/pi');
+  assert.equal(noExec.found, false);
+  assert.match(noExec.message['zh-CN'], /没有执行权限/);
+
+  probeReturn = { ok: true, found: true, resolvedPath: '/opt/homebrew/bin/pi', version: '0.1.0' };
+  const ready = await commands.get('pi-agent.probeBinPath')({ values: { binPath: '' } });
+  assert.equal(ready.found, true);
+  assert.equal(ready.path, '/opt/homebrew/bin/pi');
+  assert.match(ready.message['zh-CN'], /0\.1\.0/);
+
+  const browsed = await commands.get('pi-agent.browseBinPath')({});
+  assert.equal(browsed.ok, true);
+  assert.equal(browsed.path, '/opt/homebrew/bin/pi');
+
+  handle.dispose();
+  assert.equal(commands.size, 0);
 });
 
 test('buildPiArgs and JSON event extractors handle streaming and fallback events', () => {

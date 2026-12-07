@@ -1,4 +1,4 @@
 {
   "plugin.displayName": "Pi Agent Adapter",
-  "plugin.description": "Connect local pi coding agent CLI via the Agy-Daddy external agent host base"
+  "plugin.description": "Connect local pi coding agent CLI with streaming output, context handoff, cancellation, and timeout cleanup"
 }

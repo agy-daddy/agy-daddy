@@ -293,7 +293,7 @@ async function activate(host) {
     const status = await serviceMethods.switchMode(mode);
     return {
       ...status,
-      message: status.mode === 'upstream' ? '已切换至上游代理转发' : '已切换至直连模式'
+      message: status.mode === 'upstream' ? '已切换至上游代理模式' : '已切换至直连模式'
     };
   });
 
@@ -301,7 +301,7 @@ async function activate(host) {
     const res = await serviceMethods.probe(opts || {});
     return {
       ...res,
-      message: res.ok ? '代理网关连通正常' : (res.error || '探测未通过')
+      message: res.ok ? '代理网关连通正常' : (res.error || '探测未通过，请检查上游代理地址与端口是否可用')
     };
   });
 

@@ -6,8 +6,8 @@
       "type": "boolean",
       "default": true,
       "group": { "zh-CN": "转发与网关", "en": "Gateway & Routing" },
-      "label": { "zh-CN": "本地固定转发网关", "en": "Local forwarding gateway" },
-      "description": { "zh-CN": "开启后统一经本地固定端口转发请求，切换上游无需重启客户端", "en": "Route traffic through a fixed local port so switching upstreams needs no restart" }
+      "label": { "zh-CN": "启用本地代理网关", "en": "Enable local proxy gateway" },
+      "description": { "zh-CN": "开启后统一通过本地端口转发请求，切换上游代理无需重启 Antigravity", "en": "Route traffic through a local proxy port so switching upstreams does not require restarting Antigravity" }
     },
     {
       "key": "mode",
@@ -15,11 +15,11 @@
       "default": "direct",
       "group": { "zh-CN": "转发与网关", "en": "Gateway & Routing" },
       "options": [
-        { "value": "direct", "label": "直连 (DIRECT)" },
-        { "value": "upstream", "label": "上游代理 (Upstream)" }
+        { "value": "direct", "label": { "zh-CN": "直连 (Direct)", "en": "Direct" } },
+        { "value": "upstream", "label": { "zh-CN": "上游代理 (Upstream)", "en": "Upstream Proxy" } }
       ],
       "label": { "zh-CN": "转发模式", "en": "Forwarding mode" },
-      "description": { "zh-CN": "选择直连出站或转发至下方配置的上游代理", "en": "Choose direct outbound or route via the configured upstream proxy" }
+      "description": { "zh-CN": "选择直接出站连接，或通过下方配置的上游代理转发", "en": "Choose direct outbound or route via the configured upstream proxy" }
     },
     {
       "key": "gatewayPort",
@@ -31,15 +31,15 @@
       "unit": { "zh-CN": "端口", "en": "port" },
       "placeholder": "18766",
       "label": { "zh-CN": "本地监听端口", "en": "Local gateway port" },
-      "description": { "zh-CN": "转发网关绑定于 127.0.0.1 的固定端口", "en": "Fixed loopback port bound on 127.0.0.1" }
+      "description": { "zh-CN": "本地代理网关在本机 127.0.0.1 监听的端口", "en": "Local loopback port bound on 127.0.0.1" }
     },
     {
       "key": "fallbackToDirectOnUpstreamError",
       "type": "boolean",
       "default": false,
       "group": { "zh-CN": "转发与网关", "en": "Gateway & Routing" },
-      "label": { "zh-CN": "上游异常时自动直连", "en": "Fallback to DIRECT on error" },
-      "description": { "zh-CN": "默认关闭，仅在严格需要可用性优先时开启", "en": "Disabled by default; falls back to direct connection when upstream fails" }
+      "label": { "zh-CN": "上游异常时自动直连", "en": "Fallback to Direct on upstream error" },
+      "description": { "zh-CN": "开启后，当上游代理不可用时自动改为直连出站（默认关闭）", "en": "Disabled by default; automatically falls back to direct connection when upstream fails" }
     },
     {
       "key": "upstreamUrl",

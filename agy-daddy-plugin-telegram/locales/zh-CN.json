@@ -1,4 +1,4 @@
 {
   "channel.displayName": "Telegram Bot",
-  "channel.description": "通过 Telegram Bot API (api.telegram.org) 推送任务事件通知，仅发送事件类型、会话标题与时间，不含对话正文。"
+  "channel.description": "通过 Telegram Bot 推送任务状态通知，仅发送事件类型、会话标题与时间，不含对话正文。"
 }

@@ -99,8 +99,8 @@ function activate(host) {
       en: 'Pi Coding Agent'
     },
     description: {
-      'zh-CN': '调用本机 pi coding agent CLI（需预先安装 pi 并配置环境变量）',
-      en: 'Invoke local pi coding agent CLI (requires pre-installed pi CLI and environment credentials)'
+      'zh-CN': '调用本机 pi coding agent CLI（需预先安装 pi 并配置模型 API Key）',
+      en: 'Invoke local pi coding agent CLI (requires pre-installed pi CLI and model API key)'
     },
     capabilities: {
       streaming: true,
@@ -127,7 +127,7 @@ function activate(host) {
           '打开本机「终端」应用（macOS：按 Command + 空格输入「终端」并回车；Windows：打开 PowerShell 或终端）。',
           '点击上方「复制安装命令」，粘贴到终端并按回车执行安装。',
           '安装完成后在终端运行 pi --version，若输出版本号即表示安装成功。',
-          '按 pi 文档在系统环境变量或 pi 本地配置中设置模型 API Key（若安装在自定义路径，可在「设置 → 插件设置 → Pi Agent 外部智能体」中填写 binPath 绝对路径）。',
+          '按 pi 文档在环境变量或 pi 配置中设置模型 API Key（如安装在自定义路径，可在「设置 → 插件 → Pi Agent 外部智能体」中填写 binPath 绝对路径）。',
           '回到此面板点击「重新检测」，状态变为「已就绪」后即可发送任务。'
         ],
         en: [

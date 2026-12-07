@@ -117,12 +117,12 @@
         "en": "MCP Strategy"
       },
       "label": {
-        "zh-CN": "切换 MCP 策略时自动探测工具清单",
-        "en": "Auto-probe stdio MCP tools on policy switch"
+        "zh-CN": "切换 MCP 策略时自动探测工具列表",
+        "en": "Auto-probe MCP tools on policy switch"
       },
       "description": {
-        "zh-CN": "开启后在切换 Force Eager / Smart Lazy 时会尝试启动 stdio MCP Server 并查询 tools/list 以获取更精确的 Schema 列表",
-        "en": "When enabled, probes stdio MCP servers via tools/list during Force Eager / Smart Lazy switches for accurate schema discovery"
+        "zh-CN": "开启后在切换常驻/按需加载时，会自动连接本地 MCP 服务获取工具列表以提升预算估算准确度",
+        "en": "When enabled, probes local MCP servers during Eager/Lazy switches to fetch accurate tool lists"
       }
     }
   ],

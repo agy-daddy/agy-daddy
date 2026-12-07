@@ -9,8 +9,8 @@
     "en": "Companion Pet"
   },
   "description": {
-    "zh-CN": "系统级透明置顶与 PC-Web 同步伴侣宠物：12 款 MIT 原创矢量主题、本地形象导入、Token 流速联动及多会话审阅提醒",
-    "en": "Always-on-top desktop & PC-Web companion pet with 12 MIT vector themes, custom pack import, live TPS motion, and approval/reply alerts"
+    "zh-CN": "桌面置顶与网页同步的伴侣宠物：内置 12 款矢量形象、支持本地形象导入、生成速率联动与多会话提醒",
+    "en": "Always-on-top desktop & PC-Web companion pet with 12 vector themes, custom pack import, live speed animation, and session alerts"
   },
   "engines": {
     "agyDaddy": "^1.2.0",

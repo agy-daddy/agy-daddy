@@ -20,7 +20,7 @@
 
   "error.pathOutOfBounds": "出于本地安全隔离策略，已拦截越界或非本地路径访问请求",
   "error.unresolvablePath": "无法解析受信任的工作区本地路径，请确认文件位于已授权工作区目录内",
-  "error.gatewayDisabled": "本地流式检视网关已禁用",
+  "error.gatewayDisabled": "本地文件检视服务已停用",
   "error.loadFailed": "检视器加载失败：{message}",
 
   "media.play": "播放",

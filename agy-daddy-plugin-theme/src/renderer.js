@@ -113,9 +113,9 @@ async function mount(ctx) {
     const status = doc.createElement('div');
     status.className = 'agy-theme-studio-status';
     if (!settings.enabled) {
-      status.textContent = '原生外观（零注入）';
+      status.textContent = '原生外观（未启用增强）';
     } else if (settings.powerSaveMode) {
-      status.textContent = '静默省电模式已开启';
+      status.textContent = '已开启静默省电模式';
     } else {
       const presetObj = OPTICAL_PRESETS[settings.preset];
       status.textContent = presetObj

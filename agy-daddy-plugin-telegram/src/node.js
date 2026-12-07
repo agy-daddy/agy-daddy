@@ -23,7 +23,7 @@ const TELEGRAM_CHANNEL_SCHEMA = Object.freeze({
       secret: true,
       required: true,
       placeholder: '123456789:ABCdefGHIjklMNOpqrSTUvwxYZ',
-      description: '从 @BotFather 获取的 Telegram Bot Token；仅在请求 api.telegram.org/bot<token>/sendMessage 时使用，保存在宿主隔离凭证文件中。'
+      description: '从 @BotFather 获取的 Telegram Bot Token；仅用于向 api.telegram.org 发送通知，保存在本机安全凭据存储中。'
     },
     {
       key: 'chatId',
@@ -31,14 +31,14 @@ const TELEGRAM_CHANNEL_SCHEMA = Object.freeze({
       label: 'Chat ID',
       required: true,
       placeholder: '例如 123456789 或 -1001234567890',
-      description: '接收通知的私聊、群组或频道 Chat ID；插件仅向该目标发送事件类型、会话标题与时间（不含对话正文）。'
+      description: '接收通知的私聊、群组或频道 Chat ID；仅发送事件类型、会话标题与时间（不含对话正文）。'
     },
     {
       key: 'disableNotification',
       type: 'boolean',
       label: '静默推送（无提示音）',
       default: false,
-      description: '开启后调用 Telegram sendMessage 时附带 disable_notification: true，消息静默送达。'
+      description: '开启后发送静音通知，Telegram 客户端不响铃或震动。'
     }
   ]
 });
@@ -88,13 +88,13 @@ function validateTelegramConfig(rawConfig = {}) {
   const botToken = String(rawConfig?.botToken ?? '').trim();
   const chatId = String(rawConfig?.chatId ?? '').trim();
   if (!botToken) {
-    return { ok: false, error: 'MISSING_CONFIG: 请配置 Telegram Bot Token' };
+    return { ok: false, error: 'MISSING_CONFIG: 请填写 Telegram Bot Token' };
   }
   if (!BOT_TOKEN_RE.test(botToken)) {
-    return { ok: false, error: 'INVALID_CONFIG: Bot Token 格式非法（仅允许字母、数字、冒号、下划线与连字符）' };
+    return { ok: false, error: 'INVALID_CONFIG: Bot Token 格式无效（请从 @BotFather 复制完整 Token）' };
   }
   if (!chatId) {
-    return { ok: false, error: 'MISSING_CONFIG: 请配置 Telegram Chat ID' };
+    return { ok: false, error: 'MISSING_CONFIG: 请填写 Telegram Chat ID' };
   }
   return {
     ok: true,
@@ -248,7 +248,7 @@ function createTelegramChannelDefinition(options = {}) {
   return {
     id: 'telegram',
     displayName: 'Telegram Bot',
-    description: '通过 Telegram Bot API (api.telegram.org) 推送任务状态通知，仅含事件类型、会话标题与时间，不含对话正文。',
+    description: '通过 Telegram Bot 推送任务状态通知，仅含事件类型、会话标题与时间，不含对话正文。',
     configSchema: TELEGRAM_CHANNEL_SCHEMA,
     send: (event, ctx) => sendTelegramNotification(event, ctx, options)
   };

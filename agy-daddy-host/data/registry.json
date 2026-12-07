@@ -29,7 +29,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-proxy",
       "npmPackage": "@agy-daddy/plugin-proxy",
-      "description": "本地固定转发网关 (127.0.0.1:18766)，支持免重启热切上游/直连/绕过规则与连通性分层探测"
+      "description": "本地网络代理网关，支持免重启热切上游代理、直连与绕过规则，并提供连通性探测"
     },
     {
       "shortName": "zh-cn",
@@ -288,7 +288,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-theme",
       "npmPackage": "@agy-daddy/plugin-theme",
-      "description": "独立视觉主题插件：默认零变动保持宿主原生外观，支持光学预设、组件级样式自定义与可选动效余晖开关"
+      "description": "独立视觉主题插件：默认保持宿主原生外观，支持深空黑曜/暖炭玄岩/冷晶白/暖白画册配色预设、组件级样式定制与省电模式"
     },
     {
       "shortName": "design",
@@ -356,7 +356,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-pet",
       "npmPackage": "@agy-daddy/plugin-pet",
-      "description": "系统级透明置顶与 PC-Web 同步伴侣宠物：12 款 MIT 原创矢量主题、本地形象导入、Token 流速联动及多会话审阅提醒"
+      "description": "桌面置顶与网页同步的伴侣宠物：内置 12 款矢量形象、支持本地形象导入、生成速率联动与多会话提醒"
     },
     {
       "shortName": "sidebar",
@@ -416,7 +416,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-viewer",
       "npmPackage": "@agy-daddy/plugin-viewer",
-      "description": "本地 127.0.0.1 HTTP 206 流式检视台（超大音视频逐帧波形、大体积 CSV 虚拟表格、SVG 无损缩放、字体样张）与只读 Git 安全行内 Diff"
+      "description": "大文件流式检视台与只读 Git 行内 Diff：支持超大音视频逐帧/打点、大体积 CSV 筛选、SVG 无损缩放与字体样张预览"
     },
     {
       "shortName": "customizations",
@@ -445,7 +445,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-customizations",
       "npmPackage": "@agy-daddy/plugin-customizations",
-      "description": "原地替换原生自定义项页面或独立完整功能页：统一管理全局与工作区 .agents/ 下的 Skills、Rules、Hooks、MCP 与插件，20K Token 预算监控与 MCP 策略改写回滚"
+      "description": "支持原地替换或独立打开自定义项管理页：统一管理全局与工作区 .agents/ 下的 Skills、Rules、Hooks、MCP 与插件，提供 20,000 Token 预算监控与 MCP 按需/常驻切换"
     },
     {
       "shortName": "telegram",
@@ -474,7 +474,7 @@
         "net:outbound:api.telegram.org"
       ],
       "manifestSha512": "sha512-BRB5yGmfEty71met1A3kFRxKRCxZexBBlDKPUSM9B3JxpgwQZ+OAQCIMDbXffYpWcsrWyQokt1ylNFfJG3Timw==",
-      "description": "社区 T1 开放通知通道参考实现：通过 Telegram Bot API sendMessage 推送回合结束、等待审批与出错提醒（默认仅含事件类型、会话标题与时间，不含对话正文）"
+      "description": "通过 Telegram Bot 推送任务状态通知（仅含事件类型、会话标题与时间，不含对话正文）"
     },
     {
       "shortName": "pi-agent",
@@ -502,7 +502,7 @@
         "agents:adapter"
       ],
       "manifestSha512": "sha512-CkBmOceoo115Fyn0vIuNlJPDsNT3pqgweNMChGnHGIHTbTkZ+PFfHK6X5FCRiB4Eh6Jl0pzjlztaX3FhZvmUtA==",
-      "description": "社区 T1 外部 Agent 参考实现：通过宿主多 Agent 连接底座接入本地 pi coding agent CLI，支持流式输出、上下文交接、取消与超时清理"
+      "description": "接入本地 pi coding agent CLI，支持流式输出、上下文交接、任务取消与超时清理"
     }
   ]
 }

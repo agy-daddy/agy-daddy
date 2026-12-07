@@ -40,7 +40,7 @@ async function mount(ctx) {
 
     statusNode = doc.createElement('div');
     statusNode.className = 'agy-hello-meta';
-    statusNode.textContent = 'Isolated World · Host-Managed Settings';
+    statusNode.textContent = '示例插件已就绪';
     card.appendChild(statusNode);
 
     const actions = doc.createElement('div');

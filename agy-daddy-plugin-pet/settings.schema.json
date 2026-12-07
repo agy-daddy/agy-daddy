@@ -30,7 +30,7 @@
       "visibleWhen": { "key": "displayMode", "equals": "__legacy__" },
       "group": { "zh-CN": "显示与载体", "en": "Display & Surfaces" },
       "label": { "zh-CN": "在系统桌面置顶显示", "en": "Show Always-on-Top on desktop" },
-      "description": { "zh-CN": "开启后使用原生轻量透明窗口在桌面最上层悬浮游走；关闭时立即释放子进程", "en": "Render a native lightweight transparent topmost window on desktop; exits immediately when off" }
+      "description": { "zh-CN": "开启后在系统桌面最上层显示透明悬浮桌宠；关闭时立即退出", "en": "Show a transparent floating pet window on top of your desktop; exits immediately when off" }
     },
     {
       "key": "webVisible",
@@ -47,22 +47,22 @@
       "default": "daddy-orb",
       "optionsCommand": "pet.listThemes",
       "options": [
-        { "value": "daddy-orb", "label": "紫晶脉冲灵 (Agy Pulse)" },
-        { "value": "abyssal-whale", "label": "深海算力鲸 (Abyssal Whale)" },
-        { "value": "sunny-sponge", "label": "阳光海绵块 (Sunny Sponge)" },
-        { "value": "nimble-mouse", "label": "机灵芝士鼠 (Nimble Mouse)" },
-        { "value": "aegis-visor", "label": "赤金机甲盔 (Aegis Visor)" },
-        { "value": "cyber-neko", "label": "霓虹义体猫 (Cyber Neko)" },
-        { "value": "arcade-chomp", "label": "街机像素豆 (Arcade Chomp)" },
-        { "value": "astro-shiba", "label": "星航柴犬 (Astro Shiba)" },
-        { "value": "vapor-dolphin", "label": "蒸汽波海豚 (Vapor Dolphin)" },
-        { "value": "cli-phantom", "label": "终端光标灵 (CLI Phantom)" },
-        { "value": "graffiti-cub", "label": "街头涂鸦熊 (Graffiti Cub)" },
-        { "value": "arcane-cat", "label": "奥术黑猫 (Arcane Cat)" }
+        { "value": "daddy-orb", "label": { "zh-CN": "紫晶脉冲灵", "en": "Agy Pulse" } },
+        { "value": "abyssal-whale", "label": { "zh-CN": "深海算力鲸", "en": "Abyssal Whale" } },
+        { "value": "sunny-sponge", "label": { "zh-CN": "阳光海绵块", "en": "Sunny Sponge" } },
+        { "value": "nimble-mouse", "label": { "zh-CN": "机灵芝士鼠", "en": "Nimble Mouse" } },
+        { "value": "aegis-visor", "label": { "zh-CN": "赤金机甲盔", "en": "Aegis Visor" } },
+        { "value": "cyber-neko", "label": { "zh-CN": "霓虹义体猫", "en": "Cyber Neko" } },
+        { "value": "arcade-chomp", "label": { "zh-CN": "街机像素豆", "en": "Arcade Chomp" } },
+        { "value": "astro-shiba", "label": { "zh-CN": "星航柴犬", "en": "Astro Shiba" } },
+        { "value": "vapor-dolphin", "label": { "zh-CN": "蒸汽波海豚", "en": "Vapor Dolphin" } },
+        { "value": "cli-phantom", "label": { "zh-CN": "终端光标灵", "en": "CLI Phantom" } },
+        { "value": "graffiti-cub", "label": { "zh-CN": "街头涂鸦熊", "en": "Graffiti Cub" } },
+        { "value": "arcane-cat", "label": { "zh-CN": "奥术黑猫", "en": "Arcane Cat" } }
       ],
       "group": { "zh-CN": "形象与动效", "en": "Theme & Motion" },
       "label": { "zh-CN": "桌宠主题", "en": "Pet theme" },
-      "description": { "zh-CN": "12 款内置 MIT 原创矢量主题及已导入的本地自定义形象", "en": "12 built-in MIT vector themes plus any locally imported custom packs" }
+      "description": { "zh-CN": "12 款内置矢量形象及已导入的本地自定义形象", "en": "12 built-in vector themes plus any locally imported custom packs" }
     },
     {
       "key": "petScale",
@@ -79,14 +79,14 @@
       "type": "enum",
       "default": "bottom-edge",
       "options": [
-        { "value": "bottom-edge", "label": "屏幕底部巡视" },
-        { "value": "screen-edges", "label": "屏幕边缘游走" },
-        { "value": "free-workarea", "label": "工作区自由漫步" },
-        { "value": "none", "label": "原地待命（不位移）" }
+        { "value": "bottom-edge", "label": { "zh-CN": "屏幕底部巡视", "en": "Bottom edge patrol" } },
+        { "value": "screen-edges", "label": { "zh-CN": "屏幕边缘游走", "en": "Screen edges" } },
+        { "value": "free-workarea", "label": { "zh-CN": "工作区自由漫步", "en": "Free workarea" } },
+        { "value": "none", "label": { "zh-CN": "原地待命（不移动）", "en": "Stay in place" } }
       ],
       "group": { "zh-CN": "形象与动效", "en": "Theme & Motion" },
       "label": { "zh-CN": "游走模式", "en": "Roaming mode" },
-      "description": { "zh-CN": "游走速率随实时 tokens/s 加快；悬停或出现待审批气泡时自动停稳防误点", "en": "Movement speed scales with live tokens/s; pauses on hover or pending approvals" }
+      "description": { "zh-CN": "移动速度随实时生成速率变化；悬停或有待处理提醒时自动停稳防误点", "en": "Movement speed scales with live generation speed; pauses on hover or pending alerts" }
     },
     {
       "key": "followCurrentSession",
@@ -94,7 +94,7 @@
       "default": true,
       "group": { "zh-CN": "会话监听与白名单", "en": "Session Watch & Whitelists" },
       "label": { "zh-CN": "跟随当前会话", "en": "Follow current session" },
-      "description": { "zh-CN": "优先绑定当前活跃焦点会话的流式流速与状态；闲置时自动回退后台运行中会话", "en": "Prioritize the active focused session for TPS & state, falling back to running background sessions when idle" }
+      "description": { "zh-CN": "优先跟随当前正在查看的会话；闲置时自动切换到后台运行中的会话", "en": "Prioritize the active focused session, falling back to running background sessions when idle" }
     },
     {
       "key": "excludeCurrentSession",
@@ -102,7 +102,7 @@
       "default": false,
       "group": { "zh-CN": "会话监听与白名单", "en": "Session Watch & Whitelists" },
       "label": { "zh-CN": "排除当前会话", "en": "Exclude current session" },
-      "description": { "zh-CN": "最高优过滤：仅盯防后台与其它会话，屏蔽眼前正在浏览的当前会话动态", "en": "Highest priority exclusion: ignore the currently focused session and watch only background conversations" }
+      "description": { "zh-CN": "开启后仅监听后台与其他会话，忽略当前正在查看的会话", "en": "Ignore the currently focused session and watch only background conversations" }
     },
     {
       "key": "projectWhitelist",

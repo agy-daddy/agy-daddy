@@ -1,4 +1,4 @@
 {
   "plugin.displayName": "Pi Agent 外部智能体",
-  "plugin.description": "通过宿主多 Agent 连接底座接入本地 pi coding agent CLI"
+  "plugin.description": "接入本地 pi coding agent CLI，支持流式输出、上下文交接、任务取消与超时清理"
 }

@@ -693,7 +693,7 @@ async function activate(host, options = {}) {
           : null,
         footer: {
           primary: petState.metrics.modelName || '未知模型',
-          secondary: `工作中 ${petState.metrics.workingSessionCount} · ${formatTpsValue(petState.metrics.totalTps)} tok/s`,
+          secondary: `运行中 ${petState.metrics.workingSessionCount} · ${formatTpsValue(petState.metrics.totalTps)} tok/s`,
           tone: petState.metrics.workingSessionCount > 0 ? 'active' : 'neutral'
         },
         contextMenu: [

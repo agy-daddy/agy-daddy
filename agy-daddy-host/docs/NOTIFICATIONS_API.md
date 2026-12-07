@@ -98,7 +98,14 @@ interface TaskNotificationEvent {
 host.notifications.registerChannel(def: NotificationChannelDefinition): Promise<NotificationChannelHandle> | NotificationChannelHandle
 host.notifications.unregisterChannel(localId: string): Promise<boolean> | boolean
 host.notifications.listChannels(): Promise<NotificationChannelSummary[]> | NotificationChannelSummary[]
+host.notifications.getChannelConfig(localId: string): Promise<NotificationChannelConfigSnapshot> | NotificationChannelConfigSnapshot
+host.notifications.onChannelConfigChange(
+  localId: string,
+  handler: (snapshot: NotificationChannelConfigSnapshot) => void
+): Promise<() => void> | (() => void)
 ```
+
+> `getChannelConfig` 与 `onChannelConfigChange` 严格按当前 `pluginId` 隔离，仅可读取与订阅本插件自身注册通道的配置与解密后凭证（需声明 `notifications:channel` 权限），适用于所有需要常驻连接或长轮询的 IM 通道插件。
 
 ### 4.1 `NotificationChannelDefinition`
 

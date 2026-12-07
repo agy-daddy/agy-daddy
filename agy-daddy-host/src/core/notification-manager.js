@@ -103,6 +103,7 @@ class NotificationManager {
     this.channels = new Map(); // id -> channelEntry
     this.channelStatuses = new Map(); // id -> { ok, statusCode, error, at, durationMs }
     this.recentLogs = [];
+    this._configChangeListeners = new Map(); // fullChannelId -> Set<fn>
     this.sendTimeoutMs = Number.isFinite(Number(options.sendTimeoutMs)) && Number(options.sendTimeoutMs) > 0
       ? Number(options.sendTimeoutMs)
       : 10000;
@@ -179,6 +180,41 @@ class NotificationManager {
     }));
   }
 
+  _resolvePluginChannelFullId(pluginId, localId) {
+    const pid = String(pluginId || '').trim();
+    const lid = String(localId || '').trim();
+    if (!pid) throw new Error('pluginId is required');
+    if (!lid || !CHANNEL_ID_RE.test(lid)) {
+      throw new Error(`INVALID_CHANNEL_ID: ${String(localId || '')}`);
+    }
+    return `${pid}:${lid}`;
+  }
+
+  getPluginChannelConfig(pluginId, localId) {
+    const fullId = this._resolvePluginChannelFullId(pluginId, localId);
+    const configDoc = this._readConfigFile();
+    const secretsDoc = this._readSecretsFile();
+    return this._getMergedChannelConfig(fullId, configDoc, secretsDoc);
+  }
+
+  onPluginChannelConfigChange(pluginId, localId, handler) {
+    const fullId = this._resolvePluginChannelFullId(pluginId, localId);
+    if (typeof handler !== 'function') {
+      throw new Error('handler must be a function');
+    }
+    if (!this._configChangeListeners.has(fullId)) {
+      this._configChangeListeners.set(fullId, new Set());
+    }
+    const listeners = this._configChangeListeners.get(fullId);
+    listeners.add(handler);
+    return () => {
+      listeners.delete(handler);
+      if (listeners.size === 0) {
+        this._configChangeListeners.delete(fullId);
+      }
+    };
+  }
+
   createScopedApi(pluginId, { permissions = [] } = {}) {
     const perms = Array.isArray(permissions) ? permissions : [];
     const assertPerm = (action) => {
@@ -201,6 +237,14 @@ class NotificationManager {
       },
       listChannels() {
         return manager.listChannels();
+      },
+      getChannelConfig(localId) {
+        assertPerm('getChannelConfig');
+        return manager.getPluginChannelConfig(pluginId, localId);
+      },
+      onChannelConfigChange(localId, handler) {
+        assertPerm('onChannelConfigChange');
+        return manager.onPluginChannelConfigChange(pluginId, localId, handler);
       }
     };
   }
@@ -389,11 +433,14 @@ class NotificationManager {
       configDoc.subscribedEvents = normalizeSubscribedEvents(patch.subscribedEvents, SUBSCRIBABLE_EVENT_TYPES);
     }
 
+    const updatedChannelIds = new Set();
+
     const applyChannelUpdate = (channelId, chPatch) => {
       const entry = this.channels.get(channelId);
       if (!entry) {
         throw new Error(`CHANNEL_NOT_FOUND: ${channelId}`);
       }
+      updatedChannelIds.add(channelId);
       const prevCfg = isPlainObject(configDoc.channels[channelId]) ? configDoc.channels[channelId] : {};
       const nextCfg = {
         enabled: prevCfg.enabled === true,
@@ -482,6 +529,17 @@ class NotificationManager {
     if (!cfgWrite.ok) throw new Error(cfgWrite.error || '写入通知配置失败');
     const secWrite = this._writeSecretsFile(secretsDoc);
     if (!secWrite.ok) throw new Error(secWrite.error || '写入通知凭证失败');
+
+    for (const channelId of updatedChannelIds) {
+      const listeners = this._configChangeListeners.get(channelId);
+      if (!listeners || listeners.size === 0) continue;
+      const snapshot = this._getMergedChannelConfig(channelId, configDoc, secretsDoc);
+      for (const fn of Array.from(listeners)) {
+        try {
+          fn(snapshot);
+        } catch {}
+      }
+    }
 
     return { ok: true, state: this.getSanitizedState() };
   }

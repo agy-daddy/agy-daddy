@@ -492,6 +492,16 @@ const WORKER_IPC_CAPABILITY_TABLE = Object.freeze({
     requiredPermission: null,
     allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
   }),
+  'notifications:getChannelConfig': Object.freeze({
+    access: 'read',
+    requiredPermission: 'notifications:channel',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'notifications:subscribeChannelConfig': Object.freeze({
+    access: 'read',
+    requiredPermission: 'notifications:channel',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
   'git:status': Object.freeze({
     access: 'read',
     requiredPermission: 'git:read',

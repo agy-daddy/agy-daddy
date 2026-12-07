@@ -897,3 +897,83 @@ test('Webhook 自定义 Headers 大小写冲突不拼接保留头，且短凭证
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('getChannelConfig 与 onChannelConfigChange 按 pluginId 严格隔离并支持配置/凭证实时订阅', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-notif-cfg-sub-'));
+  try {
+    const mgr = new NotificationManager({ stateDir: tmpDir });
+    const apiA = mgr.createScopedApi('plugin.alpha', { permissions: ['notifications:channel'] });
+    const apiB = mgr.createScopedApi('plugin.beta', { permissions: ['notifications:channel'] });
+    const apiNoPerm = mgr.createScopedApi('plugin.noperm', { permissions: [] });
+
+    apiA.registerChannel({
+      id: 'bot',
+      displayName: 'Alpha Bot',
+      configSchema: {
+        fields: [
+          { key: 'appSecret', type: 'string', label: 'Secret', secret: true },
+          { key: 'botEnabled', type: 'boolean', label: 'Enabled', default: false }
+        ]
+      },
+      send: async () => ({ ok: true })
+    });
+
+    apiB.registerChannel({
+      id: 'bot',
+      displayName: 'Beta Bot',
+      configSchema: {
+        fields: [
+          { key: 'appSecret', type: 'string', label: 'Secret', secret: true }
+        ]
+      },
+      send: async () => ({ ok: true })
+    });
+
+    // 无权限调用被拒绝
+    assert.throws(() => apiNoPerm.getChannelConfig('bot'), /PERMISSION_DENIED/);
+    assert.throws(() => apiNoPerm.onChannelConfigChange('bot', () => {}), /PERMISSION_DENIED/);
+
+    // 初始读取含默认值
+    const initA = apiA.getChannelConfig('bot');
+    assert.equal(initA.enabled, false);
+    assert.equal(initA.config.botEnabled, false);
+    assert.equal(initA.config.appSecret, undefined);
+
+    const eventsA = [];
+    const eventsB = [];
+    const unsubA = apiA.onChannelConfigChange('bot', (snap) => eventsA.push(snap));
+    const unsubB = apiB.onChannelConfigChange('bot', (snap) => eventsB.push(snap));
+
+    // 更新 alpha 不触发 beta
+    mgr.updateConfig({
+      channelId: 'plugin.alpha:bot',
+      enabled: true,
+      config: { appSecret: 'alpha-secret-123', botEnabled: true }
+    });
+    assert.equal(eventsA.length, 1);
+    assert.equal(eventsA[0].enabled, true);
+    assert.equal(eventsA[0].config.appSecret, 'alpha-secret-123');
+    assert.equal(eventsA[0].config.botEnabled, true);
+    assert.equal(eventsB.length, 0);
+
+    // 跨插件隔离：beta 读不到 alpha 的 secret
+    mgr.updateConfig({
+      channelId: 'plugin.beta:bot',
+      enabled: true,
+      config: { appSecret: 'beta-secret-456' }
+    });
+    assert.equal(apiA.getChannelConfig('bot').config.appSecret, 'alpha-secret-123');
+    assert.equal(apiB.getChannelConfig('bot').config.appSecret, 'beta-secret-456');
+    assert.equal(eventsB.length, 1);
+
+    unsubA();
+    unsubB();
+    mgr.updateConfig({
+      channelId: 'plugin.alpha:bot',
+      config: { botEnabled: false }
+    });
+    assert.equal(eventsA.length, 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

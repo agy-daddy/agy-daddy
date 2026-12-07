@@ -1645,6 +1645,7 @@ class AgyDaddyDaemon extends EventEmitter {
     const pendingAgentInvoke = new Map();
     const workerSpawnedProcesses = new Map();
     const workerHookDisposers = new Map();
+    const workerNotificationConfigDisposers = new Map();
     const workerOverlayHandles = new Map();
     let seq = 0;
 
@@ -2073,6 +2074,27 @@ class AgyDaddyDaemon extends EventEmitter {
             reply(this.notificationManager.unregisterPluginChannel(pluginId, payload?.localId));
           } else if (action === 'notifications:listChannels') {
             reply(this.notificationManager.listChannels());
+          } else if (action === 'notifications:getChannelConfig') {
+            const localId = String(payload?.localId || '').trim();
+            const snap = this.notificationManager.getPluginChannelConfig(pluginId, localId);
+            this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', {
+              capability: 'notifications:channel',
+              action: 'getChannelConfig',
+              target: `${pluginId}:${localId}`,
+              outcome: 'allowed'
+            });
+            reply(snap);
+          } else if (action === 'notifications:subscribeChannelConfig') {
+            const localId = String(payload?.localId || '').trim();
+            if (!workerNotificationConfigDisposers.has(localId)) {
+              const dispose = this.notificationManager.onPluginChannelConfigChange(pluginId, localId, (snapshot) => {
+                try {
+                  worker.send({ type: 'notification-config-changed', localId, snapshot });
+                } catch {}
+              });
+              workerNotificationConfigDisposers.set(localId, dispose);
+            }
+            reply(true);
           } else if (action.startsWith('git:')) {
             const scopedGit = this.gitService.createScopedApi(pluginId, {
               permissions: trustPolicy.granted || [],
@@ -2285,6 +2307,10 @@ class AgyDaddyDaemon extends EventEmitter {
       for (const [, dispose] of workerHookDisposers) {
         try { dispose(); } catch {}
       }
+      for (const [, dispose] of workerNotificationConfigDisposers) {
+        try { dispose(); } catch {}
+      }
+      workerNotificationConfigDisposers.clear();
       pendingBridge.clear();
       pendingService.clear();
       pendingCommand.clear();

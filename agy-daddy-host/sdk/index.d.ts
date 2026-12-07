@@ -582,6 +582,12 @@ export interface NotificationChannelSummary {
   configSchema: NotificationChannelConfigSchema;
 }
 
+export interface NotificationChannelConfigSnapshot {
+  enabled: boolean;
+  subscribedEvents: NotificationEventType[] | null;
+  config: Record<string, unknown>;
+}
+
 export type RedactionCategory = 'secret' | 'pii' | 'custom';
 export type RedactionConfidence = 'high' | 'medium' | 'low';
 export type RedactionMode = 'placeholder' | 'typed' | 'partial' | 'mask' | 'hash';
@@ -757,6 +763,11 @@ export interface AgyHostApi {
     registerChannel(def: NotificationChannelDefinition): NotificationChannelHandle | Promise<NotificationChannelHandle>;
     unregisterChannel(localId: string): boolean | Promise<boolean>;
     listChannels(): NotificationChannelSummary[] | Promise<NotificationChannelSummary[]>;
+    getChannelConfig(localId: string): NotificationChannelConfigSnapshot | Promise<NotificationChannelConfigSnapshot>;
+    onChannelConfigChange(
+      localId: string,
+      handler: (snapshot: NotificationChannelConfigSnapshot) => void
+    ): (() => void) | Promise<() => void>;
   };
   redactor: RedactorApi;
   git: GitHostApi;

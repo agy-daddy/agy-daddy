@@ -2,15 +2,17 @@
 
 > **Prerequisite**: Install **Google Antigravity Desktop** first.
 
-## 1. Zero-Node Cross-Platform Launcher Wrappers (Recommended)
+## 1. Zero-Node Cross-Platform Native Installers (Recommended)
 
-Download, extract, and launch — no Node.js or npm installation required. The wrappers automatically reuse Antigravity's built-in Electron runtime (`ELECTRON_RUN_AS_NODE=1`).
+Download and install — no Node.js or npm installation required. The launcher automatically reuses Antigravity's built-in Electron runtime (`ELECTRON_RUN_AS_NODE=1`).
 
 | Platform | Asset File | Direct Download |
 |---|---|---|
-| **macOS** (Universal 14+) | `agy-daddy-launcher-macos.zip` | [Download macOS ZIP](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-macos.zip) |
-| **Windows** (x64 / ARM64) | `agy-daddy-launcher-windows.zip` | [Download Windows ZIP](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-windows.zip) |
-| **Linux** (x64 / ARM64) | `agy-daddy-launcher-linux.tar.gz` | [Download Linux tar.gz](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-linux.tar.gz) |
+| **macOS** (Universal 14+) | `agy-daddy-launcher-macos.dmg` | [Download macOS DMG](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-macos.dmg) |
+| **Windows** (x64 / ARM64) | `agy-daddy-launcher-windows-setup.exe` | [Download Windows Setup](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-windows-setup.exe) |
+| **Linux** (Debian / Ubuntu / Mint) | `agy-daddy-launcher-linux.deb` | [Download Linux .deb](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-linux.deb) |
+| **Linux** (Fedora / RHEL / openSUSE) | `agy-daddy-launcher-linux.rpm` | [Download Linux .rpm](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-linux.rpm) |
+| **Linux** (Universal x86_64) | `agy-daddy-launcher-linux.AppImage` | [Download Linux AppImage](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-linux.AppImage) |
 | **SHA-256 Checksums** | `agy-daddy-wrappers-sha256sums.txt` | [Download SHA256SUMS](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-wrappers-sha256sums.txt) |
 
 Verify checksums after downloading:
@@ -20,12 +22,12 @@ Verify checksums after downloading:
 shasum -a 256 -c agy-daddy-wrappers-sha256sums.txt
 
 # Windows (PowerShell)
-Get-FileHash .\agy-daddy-launcher-windows.zip -Algorithm SHA256
+Get-FileHash .\agy-daddy-launcher-windows-setup.exe -Algorithm SHA256
 ```
 
-- **macOS**: Extract and open `Agy-Daddy Launcher.app` (or `Install & Launch.command` for terminal logs). If Gatekeeper blocks an unsigned archive, run `xattr -cr 'Agy-Daddy Launcher.app' 'Install & Launch.command'`.
-- **Windows**: Right-click → **Extract All**, then run `Agy-Daddy-Launcher.vbs` (silent tray) or `Agy-Daddy-Launcher.cmd` (console logs). Optional desktop shortcut: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Create-Desktop-Shortcut.ps1`.
-- **Linux**: `tar -xzf agy-daddy-launcher-linux.tar.gz`, `chmod +x agy-daddy-launcher.sh install-desktop-entry.sh && ./agy-daddy-launcher.sh`. Requires Python 3 + PyGObject + GTK 3 (`python3-gi`, `gir1.2-gtk-3.0`) for tray support.
+- **macOS**: Open the `.dmg` and drag `Agy-Daddy Launcher.app` into **Applications**. If Gatekeeper blocks an unsigned copy, right-click the app in Applications → **Open**, or run `xattr -cr '/Applications/Agy-Daddy Launcher.app'`. To uninstall, move `Agy-Daddy Launcher.app` to Trash.
+- **Windows**: Run `agy-daddy-launcher-windows-setup.exe` (installs per-user under `%LOCALAPPDATA%\AgyDaddy\Launcher` without administrator rights). If SmartScreen prompts, choose **More info** → **Run anyway**. Uninstall anytime via Windows **Apps & features**.
+- **Linux**: Install with `sudo apt install ./agy-daddy-launcher-linux.deb` or `sudo dnf install ./agy-daddy-launcher-linux.rpm`, then run `agy-daddy-launcher` (or launch from your application menu). On x86_64 you can also run `chmod +x agy-daddy-launcher-linux.AppImage && ./agy-daddy-launcher-linux.AppImage` (ARM64 Linux can use `.deb`, `.rpm`, or the one-click script below). Tray support requires Python 3 + PyGObject + GTK 3 (`python3-gi`, `gir1.2-gtk-3.0`).
 
 ---
 
@@ -121,6 +123,6 @@ agy-daddy audit stats
 | Symptom | Check & Fix |
 |---|---|
 | `CDP port not reachable` | Ensure Antigravity was launched via `agy-daddy live` / `agy-daddy launcher` (or with `--remote-debugging-port`), then run `agy-daddy doctor --json`. |
-| `Gatekeeper blocked launcher on macOS` | Run `xattr -cr 'Agy-Daddy Launcher.app' 'Install & Launch.command'` in the extracted folder. |
+| `Gatekeeper blocked launcher on macOS` | Run `xattr -cr '/Applications/Agy-Daddy Launcher.app'` or right-click → **Open**. |
 | `T1/T2 plugin capability blocked` | Open Settings → Agy-Daddy → Discover, review the requested permissions, and approve the capability prompt. |
 | `Pre-send redaction intercepted message` | Review the masked secret preview (e.g. `sk-***890`) in the composer modal, or test patterns locally with `agy-daddy redact "<text>" --json`. |

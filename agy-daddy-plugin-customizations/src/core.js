@@ -2503,6 +2503,7 @@ async function probeHttpMcpServerTools(serverDef, options = {}) {
   const postRpc = async (payload, sessionId) => {
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    if (typeof timer?.unref === 'function') timer.unref();
     try {
       const res = await fetch(endpoint, {
         method: 'POST',
@@ -2585,13 +2586,24 @@ function probeMcpServerTools(serverDef, options = {}) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      try { child.stdin?.destroy?.(); } catch {}
+      try { child.stdout?.destroy?.(); } catch {}
+      try { child.stderr?.destroy?.(); } catch {}
       try { child.kill(); } catch {}
+      if (typeof child.unref === 'function') {
+        try { child.unref(); } catch {}
+      }
+      const killTimer = setTimeout(() => {
+        try { child.kill('SIGKILL'); } catch {}
+      }, 200);
+      if (typeof killTimer?.unref === 'function') killTimer.unref();
       resolve(result);
     };
 
     const timer = setTimeout(() => {
       finish({ ok: false, error: `MCP probe timeout (${timeoutMs}ms)`, tools: [] });
     }, timeoutMs);
+    if (typeof timer?.unref === 'function') timer.unref();
 
     const handleFrame = (msg) => {
       if (!isPlainObj(msg)) return;

@@ -4752,10 +4752,12 @@ async function mount(ctx) {
       navTimerFast = null;
       if (!disposed) syncNativeReplacement();
     }, 30);
+    if (typeof navTimerFast?.unref === 'function') navTimerFast.unref();
     navTimerSlow = setTimeout(() => {
       navTimerSlow = null;
       if (!disposed) syncNativeReplacement();
     }, 180);
+    if (typeof navTimerSlow?.unref === 'function') navTimerSlow.unref();
   };
   const onKeyDown = (ev) => {
     if (disposed || ev?.key !== 'Escape') return;
@@ -4814,6 +4816,7 @@ async function mount(ctx) {
       }
       syncNativeReplacement();
     }, 60);
+    if (typeof mutTimer?.unref === 'function') mutTimer.unref();
   };
 
   if (typeof ctx?.events?.on === 'function' && doc?.documentElement?.getAttribute?.('data-agy-shared-dom-signal') === '1') {
@@ -4868,6 +4871,7 @@ async function mount(ctx) {
     syncTimer = setInterval(() => {
       if (!disposed) syncNativeReplacement();
     }, 1200);
+    if (typeof syncTimer?.unref === 'function') syncTimer.unref();
     activeDisposers.push(() => {
       clearInterval(syncTimer);
       syncTimer = null;

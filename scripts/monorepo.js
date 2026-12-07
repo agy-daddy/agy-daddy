@@ -3,10 +3,14 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
-const { spawn, spawnSync } = require('node:child_process');
+const { spawn, spawnSync, execFile } = require('node:child_process');
 
 const DEFAULT_TEST_TIMEOUT_MS = 180_000;
 const DEFAULT_KILL_GRACE_MS = 1_000;
+const DEFAULT_TEST_MAX_OLD_SPACE_MB = 2048;
+const DEFAULT_TEST_MAX_RSS_MB = 3072;
+const DEFAULT_TEST_CONCURRENCY = 4;
+const DEFAULT_RSS_POLL_INTERVAL_MS = 500;
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const HOST_DIR = path.join(ROOT_DIR, 'agy-daddy-host');
@@ -607,15 +611,100 @@ function runAnalyze() {
   }
 }
 
-function resolveTestTimeoutMs(rawValue = process.env.MONOREPO_TEST_TIMEOUT_MS) {
+function resolvePositiveIntEnv(rawValue, envName, defaultValue) {
   if (rawValue === undefined || rawValue === null || String(rawValue).trim() === '') {
-    return DEFAULT_TEST_TIMEOUT_MS;
+    return defaultValue;
   }
   const parsed = Number(rawValue);
   if (!Number.isFinite(parsed) || parsed <= 0) {
-    throw new Error(`Invalid MONOREPO_TEST_TIMEOUT_MS: ${JSON.stringify(rawValue)} (expected positive number)`);
+    throw new Error(`Invalid ${envName}: ${JSON.stringify(rawValue)} (expected positive number)`);
   }
   return Math.floor(parsed);
+}
+
+function resolveTestTimeoutMs(rawValue = process.env.MONOREPO_TEST_TIMEOUT_MS) {
+  return resolvePositiveIntEnv(rawValue, 'MONOREPO_TEST_TIMEOUT_MS', DEFAULT_TEST_TIMEOUT_MS);
+}
+
+function resolveFileTestTimeoutMs(rawValue = process.env.TEST_FILE_TIMEOUT_MS ?? process.env.MONOREPO_TEST_TIMEOUT_MS) {
+  const envName = process.env.TEST_FILE_TIMEOUT_MS !== undefined && String(process.env.TEST_FILE_TIMEOUT_MS).trim() !== ''
+    ? 'TEST_FILE_TIMEOUT_MS'
+    : 'MONOREPO_TEST_TIMEOUT_MS';
+  return resolvePositiveIntEnv(rawValue, envName, DEFAULT_TEST_TIMEOUT_MS);
+}
+
+function resolveTestMaxOldSpaceMb(rawValue = process.env.MONOREPO_TEST_MAX_OLD_SPACE_MB) {
+  return resolvePositiveIntEnv(rawValue, 'MONOREPO_TEST_MAX_OLD_SPACE_MB', DEFAULT_TEST_MAX_OLD_SPACE_MB);
+}
+
+function resolveTestMaxRssMb(rawValue = process.env.MONOREPO_TEST_MAX_RSS_MB) {
+  return resolvePositiveIntEnv(rawValue, 'MONOREPO_TEST_MAX_RSS_MB', DEFAULT_TEST_MAX_RSS_MB);
+}
+
+function resolveTestConcurrency(rawValue = process.env.MONOREPO_TEST_CONCURRENCY) {
+  return resolvePositiveIntEnv(rawValue, 'MONOREPO_TEST_CONCURRENCY', DEFAULT_TEST_CONCURRENCY);
+}
+
+function buildTestEnv(baseEnv = process.env, { maxOldSpaceMb = resolveTestMaxOldSpaceMb(baseEnv?.MONOREPO_TEST_MAX_OLD_SPACE_MB) } = {}) {
+  const existingNodeOpts = typeof baseEnv?.NODE_OPTIONS === 'string' ? baseEnv.NODE_OPTIONS.trim() : '';
+  const hasHeapFlag = /(?:^|\s)--max-old-space-size(?:=|\s|$)/.test(existingNodeOpts);
+  const nextNodeOpts = hasHeapFlag
+    ? existingNodeOpts
+    : [existingNodeOpts, `--max-old-space-size=${maxOldSpaceMb}`].filter(Boolean).join(' ');
+  const nextEnv = {
+    ...baseEnv,
+    AGY_DADDY_TEST_MODE: '1',
+    NODE_OPTIONS: nextNodeOpts
+  };
+  delete nextEnv.NODE_TEST_CONTEXT;
+  return nextEnv;
+}
+
+function getProcessTreeRssMb(rootPid) {
+  if (!rootPid || rootPid <= 0 || process.platform === 'win32') {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    execFile('ps', ['-eo', 'pid=,ppid=,pgid=,rss='], { timeout: 1000, maxBuffer: 1024 * 1024 }, (err, stdout) => {
+      if (err || !stdout) {
+        resolve(null);
+        return;
+      }
+      const rows = [];
+      for (const line of stdout.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const parts = trimmed.split(/\s+/);
+        if (parts.length < 4) continue;
+        const pid = Number(parts[0]);
+        const ppid = Number(parts[1]);
+        const pgid = Number(parts[2]);
+        const rssKb = Number(parts[3]);
+        if (!Number.isFinite(pid) || !Number.isFinite(ppid) || !Number.isFinite(pgid) || !Number.isFinite(rssKb)) continue;
+        rows.push({ pid, ppid, pgid, rssKb });
+      }
+      const treePids = new Set([rootPid]);
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const r of rows) {
+          if (!treePids.has(r.pid) && (r.pgid === rootPid || treePids.has(r.ppid))) {
+            treePids.add(r.pid);
+            changed = true;
+          }
+        }
+      }
+      let totalKb = 0;
+      let matched = false;
+      for (const r of rows) {
+        if (treePids.has(r.pid)) {
+          totalKb += r.rssKb;
+          matched = true;
+        }
+      }
+      resolve(matched ? totalKb / 1024 : null);
+    });
+  });
 }
 
 function killProcessTree(pid, signal = 'SIGTERM') {
@@ -644,7 +733,9 @@ function runCommandWithTimeout(command, args, {
   shell = false,
   stdio = 'inherit',
   timeoutMs = DEFAULT_TEST_TIMEOUT_MS,
-  killGraceMs = DEFAULT_KILL_GRACE_MS
+  killGraceMs = DEFAULT_KILL_GRACE_MS,
+  maxRssMb = null,
+  rssPollIntervalMs = DEFAULT_RSS_POLL_INTERVAL_MS
 } = {}) {
   return new Promise((resolve) => {
     const startMs = Date.now();
@@ -658,8 +749,13 @@ function runCommandWithTimeout(command, args, {
 
     let settled = false;
     let timedOut = false;
+    let memoryExceeded = false;
+    let peakRssMb = 0;
+    let pollingRss = false;
     let timeoutTimer = null;
     let graceTimer = null;
+    let rssTimer = null;
+    const effectiveMaxRssMb = Number.isFinite(maxRssMb) && maxRssMb > 0 ? maxRssMb : null;
 
     const cleanupTimers = () => {
       if (timeoutTimer) {
@@ -670,6 +766,18 @@ function runCommandWithTimeout(command, args, {
         clearTimeout(graceTimer);
         graceTimer = null;
       }
+      if (rssTimer) {
+        clearInterval(rssTimer);
+        rssTimer = null;
+      }
+    };
+
+    const triggerKill = () => {
+      killProcessTree(child.pid, 'SIGTERM');
+      graceTimer = setTimeout(() => {
+        killProcessTree(child.pid, 'SIGKILL');
+      }, killGraceMs);
+      if (typeof graceTimer.unref === 'function') graceTimer.unref();
     };
 
     const finish = (result) => {
@@ -678,19 +786,39 @@ function runCommandWithTimeout(command, args, {
       cleanupTimers();
       resolve({
         ...result,
+        memoryExceeded,
+        peakRssMb: Math.round(peakRssMb * 10) / 10,
+        maxRssMb: effectiveMaxRssMb,
         durationMs: Date.now() - startMs
       });
     };
 
     timeoutTimer = setTimeout(() => {
       timedOut = true;
-      killProcessTree(child.pid, 'SIGTERM');
-      graceTimer = setTimeout(() => {
-        killProcessTree(child.pid, 'SIGKILL');
-      }, killGraceMs);
-      if (typeof graceTimer.unref === 'function') graceTimer.unref();
+      triggerKill();
     }, timeoutMs);
     if (typeof timeoutTimer.unref === 'function') timeoutTimer.unref();
+
+    if (effectiveMaxRssMb !== null) {
+      const intervalMs = Math.max(25, Number(rssPollIntervalMs) || DEFAULT_RSS_POLL_INTERVAL_MS);
+      rssTimer = setInterval(async () => {
+        if (pollingRss || settled || timedOut || memoryExceeded) return;
+        pollingRss = true;
+        try {
+          const rssMb = await getProcessTreeRssMb(child.pid);
+          if (rssMb !== null) {
+            if (rssMb > peakRssMb) peakRssMb = rssMb;
+            if (rssMb > effectiveMaxRssMb && !settled && !timedOut && !memoryExceeded) {
+              memoryExceeded = true;
+              triggerKill();
+            }
+          }
+        } finally {
+          pollingRss = false;
+        }
+      }, intervalMs);
+      if (typeof rssTimer.unref === 'function') rssTimer.unref();
+    }
 
     child.on('error', (err) => {
       finish({ status: null, signal: null, timedOut, error: err });
@@ -703,65 +831,141 @@ function runCommandWithTimeout(command, args, {
 }
 
 async function runTests(options = {}) {
-  console.log('=== [test] Running all package test suites ===');
+  console.log('=== [test] Running package/target test suites ===');
   const timeoutMs = options.timeoutMs !== undefined ? options.timeoutMs : resolveTestTimeoutMs();
+  const fileTimeoutMs = options.timeoutMs !== undefined ? options.timeoutMs : resolveFileTestTimeoutMs();
   const killGraceMs = options.killGraceMs !== undefined ? options.killGraceMs : DEFAULT_KILL_GRACE_MS;
-  const testDirs = Array.isArray(options.testDirs)
-    ? options.testDirs
-    : [HOST_DIR, REGISTRY_DIR, ...listPluginDirs()];
-  const scriptsTestDir = options.scriptsTestDir === undefined
-    ? path.join(ROOT_DIR, 'scripts', 'test')
-    : options.scriptsTestDir;
+  const maxOldSpaceMb = options.maxOldSpaceMb !== undefined ? options.maxOldSpaceMb : resolveTestMaxOldSpaceMb();
+  const maxRssMb = options.maxRssMb !== undefined ? options.maxRssMb : resolveTestMaxRssMb();
+  const concurrency = options.concurrency !== undefined ? options.concurrency : resolveTestConcurrency();
+  const rssPollIntervalMs = options.rssPollIntervalMs !== undefined ? options.rssPollIntervalMs : DEFAULT_RSS_POLL_INTERVAL_MS;
+  const testEnv = buildTestEnv(process.env, { maxOldSpaceMb });
   const results = [];
 
-  for (const dir of testDirs) {
-    const label = path.basename(dir);
-    console.log(`\n--- Testing ${label} (timeout=${timeoutMs}ms) ---`);
-    const res = await runCommandWithTimeout('npm', ['test'], {
-      cwd: dir,
-      stdio: 'inherit',
-      shell: process.platform === 'win32',
-      env: { ...process.env, AGY_DADDY_TEST_MODE: '1' },
-      timeoutMs,
-      killGraceMs
+  const recordResult = (label, res, effectiveTimeoutMs) => {
+    const ok = !res.timedOut && !res.memoryExceeded && res.status === 0;
+    results.push({
+      label,
+      ok,
+      status: res.status,
+      timedOut: res.timedOut,
+      memoryExceeded: res.memoryExceeded,
+      peakRssMb: res.peakRssMb,
+      maxRssMb: res.maxRssMb,
+      timeoutMs: effectiveTimeoutMs
     });
-    const ok = !res.timedOut && res.status === 0;
-    results.push({ label, ok, status: res.status, timedOut: res.timedOut, timeoutMs });
     if (res.timedOut) {
-      console.error(`✖ ${label} timed out after ${timeoutMs}ms`);
+      console.error(`✖ ${label} timed out after ${effectiveTimeoutMs}ms`);
+    } else if (res.memoryExceeded) {
+      console.error(`✖ ${label} exceeded RSS memory limit (${res.peakRssMb}MB > ${res.maxRssMb}MB)`);
     } else if (!ok) {
       console.error(`✖ ${label} failed with exit code ${res.status}`);
     }
-  }
+  };
 
-  if (scriptsTestDir && fs.existsSync(scriptsTestDir)) {
-    const scriptTests = fs.readdirSync(scriptsTestDir).filter((f) => f.endsWith('.test.js')).sort();
-    if (scriptTests.length > 0) {
-      console.log(`\n--- Testing scripts/test (timeout=${timeoutMs}ms) ---`);
+  const targets = Array.isArray(options.targets) ? options.targets.filter(Boolean) : [];
+  if (targets.length > 0) {
+    const fileTargets = [];
+    const dirTargets = [];
+    for (const rawTarget of targets) {
+      const absTarget = path.isAbsolute(rawTarget) ? rawTarget : path.resolve(ROOT_DIR, rawTarget);
+      if (!fs.existsSync(absTarget)) {
+        throw new Error(`Test target not found: ${rawTarget}`);
+      }
+      const stat = fs.statSync(absTarget);
+      if (stat.isDirectory()) {
+        dirTargets.push(absTarget);
+      } else {
+        fileTargets.push(absTarget);
+      }
+    }
+
+    for (const dir of dirTargets) {
+      const label = path.relative(ROOT_DIR, dir) || path.basename(dir);
+      console.log(`\n--- Testing ${label} (timeout=${timeoutMs}ms, maxOldSpace=${maxOldSpaceMb}MB, maxRss=${maxRssMb}MB) ---`);
+      const res = await runCommandWithTimeout('npm', ['test'], {
+        cwd: dir,
+        stdio: 'inherit',
+        shell: process.platform === 'win32',
+        env: testEnv,
+        timeoutMs,
+        killGraceMs,
+        maxRssMb,
+        rssPollIntervalMs
+      });
+      recordResult(label, res, timeoutMs);
+    }
+
+    for (const filePath of fileTargets) {
+      const label = path.relative(ROOT_DIR, filePath);
+      const extraArgs = Array.isArray(options.nodeTestArgs) ? options.nodeTestArgs : [];
+      console.log(`\n--- Testing ${label} (timeout=${fileTimeoutMs}ms, concurrency=${concurrency}, maxOldSpace=${maxOldSpaceMb}MB, maxRss=${maxRssMb}MB) ---`);
       const res = await runCommandWithTimeout(
         process.execPath,
-        ['--test', ...scriptTests.map((f) => path.join(scriptsTestDir, f))],
+        ['--test', `--test-concurrency=${concurrency}`, ...extraArgs, filePath],
         {
           cwd: ROOT_DIR,
           stdio: 'inherit',
-          env: { ...process.env, AGY_DADDY_TEST_MODE: '1' },
-          timeoutMs,
-          killGraceMs
+          env: testEnv,
+          timeoutMs: fileTimeoutMs,
+          killGraceMs,
+          maxRssMb,
+          rssPollIntervalMs
         }
       );
-      const ok = !res.timedOut && res.status === 0;
-      results.push({ label: 'scripts/test', ok, status: res.status, timedOut: res.timedOut, timeoutMs });
-      if (res.timedOut) {
-        console.error(`✖ scripts/test timed out after ${timeoutMs}ms`);
-      } else if (!ok) {
-        console.error(`✖ scripts/test failed with exit code ${res.status}`);
+      recordResult(label, res, fileTimeoutMs);
+    }
+  } else {
+    const testDirs = Array.isArray(options.testDirs)
+      ? options.testDirs
+      : [HOST_DIR, REGISTRY_DIR, ...listPluginDirs()];
+    const scriptsTestDir = options.scriptsTestDir === undefined
+      ? path.join(ROOT_DIR, 'scripts', 'test')
+      : options.scriptsTestDir;
+
+    for (const dir of testDirs) {
+      const label = path.basename(dir);
+      console.log(`\n--- Testing ${label} (timeout=${timeoutMs}ms, maxOldSpace=${maxOldSpaceMb}MB, maxRss=${maxRssMb}MB) ---`);
+      const res = await runCommandWithTimeout('npm', ['test'], {
+        cwd: dir,
+        stdio: 'inherit',
+        shell: process.platform === 'win32',
+        env: testEnv,
+        timeoutMs,
+        killGraceMs,
+        maxRssMb,
+        rssPollIntervalMs
+      });
+      recordResult(label, res, timeoutMs);
+    }
+
+    if (scriptsTestDir && fs.existsSync(scriptsTestDir)) {
+      const scriptTests = fs.readdirSync(scriptsTestDir).filter((f) => f.endsWith('.test.js')).sort();
+      if (scriptTests.length > 0) {
+        console.log(`\n--- Testing scripts/test (timeout=${timeoutMs}ms, concurrency=${concurrency}, maxOldSpace=${maxOldSpaceMb}MB, maxRss=${maxRssMb}MB) ---`);
+        const res = await runCommandWithTimeout(
+          process.execPath,
+          ['--test', `--test-concurrency=${concurrency}`, ...scriptTests.map((f) => path.join(scriptsTestDir, f))],
+          {
+            cwd: ROOT_DIR,
+            stdio: 'inherit',
+            env: testEnv,
+            timeoutMs,
+            killGraceMs,
+            maxRssMb,
+            rssPollIntervalMs
+          }
+        );
+        recordResult('scripts/test', res, timeoutMs);
       }
     }
   }
 
   console.log('\n=== [test] Summary ===');
   for (const r of results) {
-    const detail = r.timedOut ? `timed out after ${r.timeoutMs}ms` : `exit=${r.status}`;
+    let detail = `exit=${r.status}`;
+    if (r.timedOut) detail = `timed out after ${r.timeoutMs}ms`;
+    else if (r.memoryExceeded) detail = `exceeded RSS ${r.peakRssMb}MB > ${r.maxRssMb}MB`;
     console.log(`${r.ok ? '✔' : '✖'} ${r.label} (${detail})`);
   }
   const failed = results.filter((r) => !r.ok);
@@ -773,13 +977,20 @@ async function runTests(options = {}) {
 
 async function main() {
   const cmd = (process.argv[2] || '').trim();
+  const extraArgs = process.argv.slice(3);
   try {
     if (cmd === 'build') {
       runBuild();
     } else if (cmd === 'gates') {
       runGates();
-    } else if (cmd === 'test') {
-      await runTests();
+    } else if (cmd === 'test' || cmd === 'test-target') {
+      const targets = [];
+      const nodeTestArgs = [];
+      for (const arg of extraArgs) {
+        if (arg.startsWith('--test-name-pattern=')) nodeTestArgs.push(arg);
+        else if (arg !== '--') targets.push(arg);
+      }
+      await runTests({ targets, nodeTestArgs });
     } else if (cmd === 'analyze') {
       runAnalyze();
     } else if (cmd === 'verify') {
@@ -787,7 +998,7 @@ async function main() {
       runGates();
       await runTests();
     } else {
-      console.error('Usage: node scripts/monorepo.js <build|gates|test|analyze|verify>');
+      console.error('Usage: node scripts/monorepo.js <build|gates|test|test-target|analyze|verify> [target...]');
       process.exitCode = 1;
     }
   } catch (err) {
@@ -798,12 +1009,21 @@ async function main() {
 
 module.exports = {
   DEFAULT_TEST_TIMEOUT_MS,
+  DEFAULT_TEST_MAX_OLD_SPACE_MB,
+  DEFAULT_TEST_MAX_RSS_MB,
+  DEFAULT_TEST_CONCURRENCY,
   stripJsComments,
   findSandboxEscapeViolations,
   extractSchemaFields,
   checkCredentialSchemaFields,
   satisfiesMinNodeEngine,
   resolveTestTimeoutMs,
+  resolveFileTestTimeoutMs,
+  resolveTestMaxOldSpaceMb,
+  resolveTestMaxRssMb,
+  resolveTestConcurrency,
+  buildTestEnv,
+  getProcessTreeRssMb,
   killProcessTree,
   runCommandWithTimeout,
   runTests

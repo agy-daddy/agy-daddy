@@ -20,7 +20,7 @@
 
   "error.pathOutOfBounds": "Blocked out-of-bounds or non-local path access under local security isolation",
   "error.unresolvablePath": "Unable to resolve a trusted workspace file path; ensure the file is inside an allowed root",
-  "error.gatewayDisabled": "Local streaming gateway is disabled",
+  "error.gatewayDisabled": "Local file streaming service is disabled",
   "error.loadFailed": "Viewer failed to load: {message}",
 
   "media.play": "Play",

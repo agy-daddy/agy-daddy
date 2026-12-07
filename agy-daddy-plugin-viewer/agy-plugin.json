@@ -9,8 +9,8 @@
     "en": "Omni File Viewer & Diff"
   },
   "description": {
-    "zh-CN": "本地 127.0.0.1 HTTP 206 大文件流式检视台（超大音视频逐帧与波形打点、大体积 CSV 冻结表头与检索、SVG 无损缩放、字体样张）与只读 Git 安全行内 Diff",
-    "en": "Local 127.0.0.1 HTTP 206 streaming Omni Viewer (large media frame-step & waveform markers, virtualized CSV/TSV, lossless SVG canvas, font specimens) and read-only Git inline diff"
+    "zh-CN": "大文件流式检视台与只读 Git 行内 Diff：支持超大音视频逐帧/打点、大体积 CSV 筛选、SVG 无损缩放与字体样张预览",
+    "en": "Streaming Omni Viewer and read-only Git inline diff: large media frame-step & cue markers, virtualized CSV/TSV, lossless SVG canvas, and font specimens"
   },
   "engines": {
     "agyDaddy": "^1.0.0",

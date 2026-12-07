@@ -28,9 +28,33 @@ description: "在 terminal-mac 虚拟 Mac 里运行 Antigravity + agy-daddy 并�
 
 外置盘 `/Volumes/external` 没挂载时虚拟机无法启动，按规则 2 处理。
 
-## 流程
+## 流程（加锁 → 预检 → 清场 → 截图 → 恢复与解锁）
 
-1. **确认状态。** `terminal-mac status </dev/null`。`stopped` 就 `terminal-mac start </dev/null`，然后每 10 秒跑一次 `terminal-mac action status </dev/null`，直到 `accessibility` 和 `screenRecording` 都是 `true`。超过 3 分钟仍超时，按规则 2 处理。
+所有虚拟 Mac 视觉验证必须使用仓库内辅助脚本 `.agents/skills/vm-ui-verification/scripts/vm-ui.js` 按以下标准链路执行，禁止跳过加锁与预检直接操作 `terminal-mac`：
+
+0. **一键托管执行（推荐）**：
+   ```bash
+   node .agents/skills/vm-ui-verification/scripts/vm-ui.js run --owner <agent> --issue <AGYD-xx> --cmd "<你的验证与截图脚本>"
+   ```
+   该命令自动串联「加锁 → 预检 → 清场（暂关 `agy-daddy.pet`）→ 执行任务 → `finally`/信号恢复插件并清理共享临时脚本 → 解锁」。
+
+   若需分步手动执行，必须使用 `trap` 兜底恢复与解锁：
+   ```bash
+   VM_UI="node .agents/skills/vm-ui-verification/scripts/vm-ui.js"
+   $VM_UI lock --owner <agent> --issue <AGYD-xx> --wait-ms 60000
+   trap '$VM_UI restore || true; $VM_UI unlock --owner <agent> --force || true' EXIT INT TERM
+   $VM_UI preflight
+   $VM_UI prepare-clean --plugins agy-daddy.pet
+   ```
+
+   **失败退出处置规则**：
+   - 退出码 `2`（`LOCK_BUSY`）：打印当前持锁者与已持锁时长；等待或排查超时锁（默认 TTL 25 分钟，超期自动安全接管；确认无并发任务后才可用 `unlock --force`）。
+   - 退出码 `10`（`VM_NOT_RUNNING`）：先 `terminal-mac start </dev/null` 并轮询 `preflight`；超过 3 分钟仍未就绪按规则 2 停下来问。
+   - 退出码 `11`（`GUEST_UNRESPONSIVE`）：`TerminalMacGuest` 无响应，按规则 2 停止视觉验证并记录报错。
+   - 退出码 `12` / `13`（`TCC_SCREEN_RECORDING_DENIED` / `TCC_ACCESSIBILITY_DENIED`）：禁止绕过 TCC 弹窗，按规则 2 停下来在任务上请 Hubert 于虚拟机内放行权限。
+   - 退出码 `14`（`SCREENSHOT_PROBE_FAILED`）：只读试拍失败，检查共享目录/显示器状态，按规则 2 处理。
+
+1. **确认状态与预检。** 若尚未通过 `vm-ui.js preflight`，可先 `terminal-mac status </dev/null`，`stopped` 就 `terminal-mac start </dev/null`，再执行 `node .agents/skills/vm-ui-verification/scripts/vm-ui.js preflight` 直到返回 `ok: true`。超过 3 分钟仍超时，按规则 2 处理。
 2. **把要验证的代码放进共享目录**（宿主执行）：
    - main：`git -C /Volumes/external/terminal-mac/share/agy-daddy fetch origin && git -C /Volumes/external/terminal-mac/share/agy-daddy checkout --detach origin/main`
    - 某个 PR：`git -C /Volumes/external/terminal-mac/share/agy-daddy fetch origin pull/<N>/head:pr-<N> && git -C /Volumes/external/terminal-mac/share/agy-daddy checkout pr-<N>`
@@ -45,7 +69,12 @@ description: "在 terminal-mac 虚拟 Mac 里运行 Antigravity + agy-daddy 并�
    terminal-mac action screenshot --output /Volumes/external/terminal-mac/evidence/<任务或PR>/<before|after>-<描述>.png </dev/null
    ```
    截完要打开图片自己看一遍：内容对不对、有没有系统弹窗遮挡、有没有个人信息（规则 4）。改动前后各截一张，画面条件保持一致（同一窗口大小、同一页面）。
-6. **交付。** 把图片附到 PR 和 Multica 任务上（`multica issue comment add --attachment` 只接受工作目录内的文件，先复制进来）。附图时写明截图时间和对应的提交。
+6. **恢复与解锁。** 截图结束后立即执行恢复与释放锁（使用 `vm-ui.js run` 或 `trap` 时会自动执行），确保虚拟机内 `agy-daddy.pet` 等浮窗插件恢复原状态、共享目录临时脚本已清理、VM 互斥锁已释放：
+   ```bash
+   node .agents/skills/vm-ui-verification/scripts/vm-ui.js restore
+   node .agents/skills/vm-ui-verification/scripts/vm-ui.js unlock --owner <agent>
+   ```
+7. **交付。** 把图片附到 PR 和 Multica 任务上（`multica issue comment add --attachment` 只接受工作目录内的文件，先复制进来）。附图时写明截图时间和对应的提交。
 
 ## 已知问题与处理
 

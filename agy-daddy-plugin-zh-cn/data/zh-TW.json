@@ -4283,7 +4283,11 @@
     "Console Telemetry": "主控台遙測",
     "Print telemetry to the console": "將遙測日誌輸出至主控台",
     "Logs each telemetry event to the browser's DevTools console as it fires, with the click or key that caused it. Stays on across reloads until you turn it off.": "在每個遙測事件觸發時將其及對應點擊／按鍵輸出到瀏覽器開發者工具主控台。除非手動關閉，重新整理後仍保持開啟。",
-    "Change…": "瀏覽…"
+    "Change…": "瀏覽…",
+    "Key": "鍵名",
+    "Value": "值",
+    "Type": "類型",
+    "e.g. Api-Token": "例如：Api-Token"
   },
   "patterns": [
     {

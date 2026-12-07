@@ -4283,7 +4283,11 @@
     "Console Telemetry": "Télémétrie de la console",
     "Print telemetry to the console": "Afficher la télémétrie dans la console",
     "Logs each telemetry event to the browser's DevTools console as it fires, with the click or key that caused it. Stays on across reloads until you turn it off.": "Journalise chaque événement de télémétrie dans la console DevTools avec le clic ou la touche associée. Reste activé après rechargement jusqu’à désactivation.",
-    "Change…": "Parcourir…"
+    "Change…": "Parcourir…",
+    "Key": "Clé",
+    "Value": "Valeur",
+    "Type": "Type",
+    "e.g. Api-Token": "ex. : Api-Token"
   },
   "patterns": [
     {

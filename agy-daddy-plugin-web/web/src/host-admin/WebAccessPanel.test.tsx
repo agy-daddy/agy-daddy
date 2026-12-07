@@ -121,7 +121,7 @@ describe('WebAccessPanel', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId('web-access-cf-notice')).toHaveTextContent('agy-daddy.remote');
+      expect(screen.getByTestId('web-access-cf-notice')).toHaveTextContent('Remote Access plugin is not running');
       expect(screen.getByTestId('web-access-pin-status')).toHaveTextContent('Disabled');
     });
   });

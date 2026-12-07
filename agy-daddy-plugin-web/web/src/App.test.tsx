@@ -675,7 +675,7 @@ describe('App optimistic send flow', () => {
         expect(screen.getByTestId('auth-unlock-card')).toBeInTheDocument();
       });
       // HostAdminModal also initializes open on /pc/settings (loaded via React.lazy)
-      expect(await screen.findByRole('dialog', { name: /Host Admin/i })).toBeInTheDocument();
+      expect(await screen.findByRole('dialog', { name: /Host Manager/i })).toBeInTheDocument();
 
       fireEvent.change(screen.getByTestId('auth-unlock-token-input'), {
         target: { value: 'shared-tok-xyz' },

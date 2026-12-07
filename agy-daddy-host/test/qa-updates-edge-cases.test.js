@@ -415,10 +415,29 @@ test('QA-INT-04: 真实 release-manifest.json（dir/tarball/sha512）下 GitHub 
   execFileSync('git', ['add', '.'], { cwd: pluginRepo });
   execFileSync('git', ['commit', '-m', 'v1.1.1'], { cwd: pluginRepo });
   quotaMan.version = '1.2.0';
-  fs.writeFileSync(path.join(pluginRepo, 'agy-daddy-plugin-quota', 'agy-plugin.json'), JSON.stringify(quotaMan));
+  const quotaManV2Raw = JSON.stringify(quotaMan);
+  fs.writeFileSync(path.join(pluginRepo, 'agy-daddy-plugin-quota', 'agy-plugin.json'), quotaManV2Raw);
   execFileSync('git', ['add', '.'], { cwd: pluginRepo });
   execFileSync('git', ['commit', '-m', 'v1.2.0'], { cwd: pluginRepo });
   execFileSync('git', ['tag', 'v1.2.0'], { cwd: pluginRepo });
+
+  const fixtureRegistryPath = path.join(root, 'registry.json');
+  fs.writeFileSync(fixtureRegistryPath, JSON.stringify({
+    schemaVersion: 1,
+    organization: 'agy-daddy',
+    plugins: [
+      {
+        id: 'agy-daddy.quota',
+        shortName: 'quota',
+        trustLevel: 'T0',
+        version: '1.2.0',
+        npmPackage: '@agy-daddy/plugin-quota',
+        repo: 'https://github.com/agy-daddy/agy-daddy.git',
+        subpath: 'agy-daddy-plugin-quota',
+        manifestSha512: sha512Integrity(Buffer.from(quotaManV2Raw, 'utf8'))
+      }
+    ]
+  }));
 
   await installPlugin(`git:file://${pluginRepo}#main:agy-daddy-plugin-quota`, { stateDir, pluginsDir, trustLevel: 'T0' });
   const idxPath = path.join(stateDir, 'installed-plugins.json');
@@ -473,7 +492,7 @@ test('QA-INT-04: 真实 release-manifest.json（dir/tarball/sha512）下 GitHub 
 
   // A. Monorepo GitHub source archive fallback (builds host-renderer.js + extracts registry + upgrades T0 plugin)
   const chkFallback = await checkUpdates({
-    stateDir, pluginsDir, hostRoot: hostInstallDir,
+    stateDir, pluginsDir, hostRoot: hostInstallDir, registryPath: fixtureRegistryPath,
     targets: ['host', 'registry', 'agy-daddy.quota'],
     sourcePreference: 'github', installMode: 'wrapper', writable: true, fetch: mockFetch, forceRefresh: true
   });
@@ -490,7 +509,7 @@ test('QA-INT-04: 真实 release-manifest.json（dir/tarball/sha512）下 GitHub 
   assert.equal(fs.existsSync(path.join(hostInstallDir, 'dist', 'host-renderer.js')), true);
 
   const applyRegAndPlugin = await applyUpdates({ targets: ['registry', 'agy-daddy.quota'], checkResult: chkFallback }, {
-    stateDir, pluginsDir, hostRoot: hostInstallDir, fetch: mockFetch,
+    stateDir, pluginsDir, hostRoot: hostInstallDir, registryPath: fixtureRegistryPath, fetch: mockFetch,
     gitRunner: (args) => {
       if (args[0] === 'clone') {
         const dest = args[args.length - 1];

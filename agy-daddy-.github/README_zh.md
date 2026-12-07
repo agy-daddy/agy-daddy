@@ -12,7 +12,7 @@ Agy-Daddy 无需修改 `app.asar` 或任何应用二进制文件即可扩展 Ant
 
 - **100% 零改包 CDP 架构**：通过 Chrome DevTools Protocol 从外部非侵入式挂载，不修改 `app.asar` 或应用二进制文件，Antigravity 客户端版本升级零破坏风险。
 - **免装 Node.js 开箱即用**：提供三平台启动包装器与一键安装脚本，自动复用 Antigravity 内置 Electron 运行时（`ELECTRON_RUN_AS_NODE=1`）完成 `@agy-daddy/host` 与官方插件部署。
-- **15 个官方 `T0` 插件 + 3 个已审 `T1` 插件**：覆盖 4 层架构的全链路生产力矩阵——免重启代理网关、10 语言本地化、终端启动器、上下文与用量遥测、模型配额监控、对话导航与多格式导出、全能文件检视台与 Git Diff 审批、自定义项增强中心、输入框快捷操作与密钥脱敏、视觉主题、桌面伴侣宠、PC Web 工作台、移动端远程 PWA，以及 `T1` 插件（`agy-daddy.design`、`community.telegram-notifier`、`community.pi-agent`）。
+- **15 个官方 `T0` 插件 + 3 个已审 `T1` 插件**：覆盖 4 层架构的全链路生产力矩阵——免重启代理网关、10 语言本地化、终端启动器、上下文与用量遥测、模型配额监控、对话导航与多格式导出、全能文件检视台与 Git Diff 审批、原生插件增强视图、输入框快捷操作与密钥脱敏、视觉主题、桌面伴侣宠、PC Web 工作台、移动端远程 PWA，以及 `T1` 插件（`agy-daddy.design`、`community.telegram-notifier`、`community.pi-agent`）。
 - **宿主内 Discover 插件市场与三层信任治理（`T0`/`T1`/`T2`）**：支持在 Antigravity 内或通过 CLI 浏览、筛选、安装、升级、固定版本与审计插件，配合 `isolated` 隔离世界沙箱、Node `--permission` 权限沙箱与敏感能力审计日志。
 - **v1.2.0 开放底座能力**：提供声明式 `rightSidebar.entries`、原生 `settingsPage.injections`、`host.notifications` 通知通道、发送前密钥脱敏 `redactor` 与 `audit`、`host.git` / `host.github` Hunk 级审批与自动恢复点，以及 `host.agents` 外接 CLI Agent 底座（`community.pi-agent`）。
 - **PC Web + 手机 Remote PWA 双端协同**：既可在桌面浏览器使用完整 PC Web 工作台（`@agy-daddy/plugin-web`），也可通过手机 PWA（`@agy-daddy/plugin-remote`）结合 Cloudflare Tunnel 随时远程接管。
@@ -60,8 +60,8 @@ flowchart TB
 | 统一顶栏与配额 Popover | 宿主内 Discover 插件市场 |
 |:---:|:---:|
 | [![统一顶栏与 Popover](../docs/assets/screenshots/topbar-and-popover.png)](../docs/assets/screenshots/topbar-and-popover.png)<br><sub>**统一顶栏与 Popover**：Shadow DOM 遥测胶囊（`usage`、`quota`、`cli`、`proxy`、`customizations`）与实时配额倒计时。</sub> | [![Discover 插件市场](../docs/assets/screenshots/discover-marketplace.png)](../docs/assets/screenshots/discover-marketplace.png)<br><sub>**Discover 插件市场**：浏览官方与社区源，按分类或信任等级（`T0`/`T1`/`T2`）筛选并一键安装管理。</sub> |
-| **自定义项增强中心（20K 预算）** | **右侧栏：Git Diff 审批与 GitHub 视图** |
-| [![自定义项增强中心](../docs/assets/screenshots/customizations-center.png)](../docs/assets/screenshots/customizations-center.png)<br><sub>**自定义项增强中心（`@agy-daddy/plugin-customizations`）**：统一管理全局与工作区 `.agents/` 下的 Skills、Rules、Hooks、MCP 与 20K 上下文预算。</sub> | [![右侧栏 Git Diff 审批](../docs/assets/screenshots/right-sidebar-git-review.png)](../docs/assets/screenshots/right-sidebar-git-review.png)<br><sub>**Git Diff 审批（`@agy-daddy/plugin-viewer`）**：文件与 Hunk 级 Accept/Revert（自动保存恢复点）及 GitHub Issue/PR 视图。</sub> |
+| **原生插件增强视图（20K 预算）** | **右侧栏：Git Diff 审批与 GitHub 视图** |
+| [![原生插件增强视图](../docs/assets/screenshots/customizations-center.png)](../docs/assets/screenshots/customizations-center.png)<br><sub>**原生插件增强视图（`@agy-daddy/plugin-customizations`）**：统一管理全局与工作区 `.agents/` 下的 Skills、Rules、Hooks、MCP 与 20K 上下文预算。</sub> | [![右侧栏 Git Diff 审批](../docs/assets/screenshots/right-sidebar-git-review.png)](../docs/assets/screenshots/right-sidebar-git-review.png)<br><sub>**Git Diff 审批（`@agy-daddy/plugin-viewer`）**：文件与 Hunk 级 Accept/Revert（自动保存恢复点）及 GitHub Issue/PR 视图。</sub> |
 | **右侧栏：外部 Agent（`pi-agent`）** | **原生设置中心与通知通道** |
 | [![右侧栏外部 Agent](../docs/assets/screenshots/right-sidebar-external-agent.png)](../docs/assets/screenshots/right-sidebar-external-agent.png)<br><sub>**外部 Agent（`community.pi-agent`）**：通过 `host.agents` 接入本地 CLI Agent，支持环境检测、安装引导与上下文交接。</sub> | [![设置中心](../docs/assets/screenshots/settings-center.png)](../docs/assets/screenshots/settings-center.png)<br><sub>**原生设置中心融合**：在 Antigravity 设置弹窗内渲染声明式插件配置、通知通道开关与脱敏凭证存储。</sub> |
 | **会话导航与发送前密钥脱敏** | **增强侧边栏与桌面伴侣宠** |
@@ -164,7 +164,7 @@ agy-daddy launcher
 | Layer 2 | `agy-daddy.chat-nav` | [`@agy-daddy/plugin-chat-nav`](../agy-daddy-plugin-chat-nav/README.md) | 右侧悬浮轮次导航、对话全文/正则检索、多格式导出（MD/PNG/HTML/PDF）、批量归档与内联文件编辑器 |
 | Layer 2 | `agy-daddy.sidebar` | [`@agy-daddy/plugin-sidebar`](../agy-daddy-plugin-sidebar/README.md) | 零侵入左侧边栏增强：项目分组、拖拽排序、Git 多 Worktree 子组聚合与会话沙盒强绑定 |
 | Layer 2 | `agy-daddy.viewer` | [`@agy-daddy/plugin-viewer`](../agy-daddy-plugin-viewer/README.md) | 本地 HTTP 206 全能文件检视台（音视频波形、虚拟化 CSV/TSV、SVG、字体）与右侧栏 Git Diff 审批 + GitHub 视图 |
-| Layer 2 | `agy-daddy.customizations` | [`@agy-daddy/plugin-customizations`](../agy-daddy-plugin-customizations/README.md) | 自定义项增强中心：统一管理全局与工作区 `.agents/` 下的 Skills、Rules、Hooks、MCP 与 20K Token 预算监控 |
+| Layer 2 | `agy-daddy.customizations` | [`@agy-daddy/plugin-customizations`](../agy-daddy-plugin-customizations/README.md) | 原生插件增强视图：统一管理全局与工作区 `.agents/` 下的 Skills、Rules、Hooks、MCP 与 20K Token 预算监控 |
 | Layer 3 | `agy-daddy.quota` | [`@agy-daddy/plugin-quota`](../agy-daddy-plugin-quota/README.md) | 顶栏 Gemini / Claude 配额双池胶囊与 5h/周倒计时详情浮窗（顶栏 `quota` 胶囊） |
 | Layer 3 | `agy-daddy.composer` | [`@agy-daddy/plugin-composer`](../agy-daddy-plugin-composer/README.md) | 快捷提示词栏、幽灵追问补全、提示词优化、Auto-Accept 与发送前密钥脱敏拦截 |
 | Layer 3 | `agy-daddy.theme` | [`@agy-daddy/plugin-theme`](../agy-daddy-plugin-theme/README.md) | 独立视觉主题插件：默认零变动保持原生外观，支持光学预设、组件级样式自定义与可选动效余晖 |

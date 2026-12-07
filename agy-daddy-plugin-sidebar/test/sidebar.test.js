@@ -3169,7 +3169,8 @@ test('nav entries: restores Customizations (个性化) and Automations (自动�
   navWrap.setAttribute('data-testid', 'sidebar-navigation-items');
   const nativeCustomBtn = createMockElement('a', doc);
   nativeCustomBtn.setAttribute('href', '/customizations');
-  nativeCustomBtn.textContent = 'Customizations';
+  nativeCustomBtn.setAttribute('data-testid', 'plugins-button');
+  nativeCustomBtn.textContent = '插件';
   let customClicks = 0;
   nativeCustomBtn.addEventListener('click', () => { customClicks += 1; });
 
@@ -3214,7 +3215,7 @@ test('nav entries: restores Customizations (个性化) and Automations (自动�
       ['open-customizations', 'open-automations'],
       'Navigation entries must render Customizations then Automations in order'
     );
-    assert.equal(navButtons[0].textContent.trim(), '个性化');
+    assert.equal(navButtons[0].textContent.trim(), '插件');
     assert.equal(navButtons[1].textContent.trim(), '自动化');
 
     // Clicking triggers native sidebar navigation links
@@ -3233,7 +3234,7 @@ test('nav entries: restores Customizations (个性化) and Automations (自动�
         ctx.state.set('state:host.locale@1', { lang: 'en', bcp47: 'en', locale: 'en' });
       }
     });
-    await waitFor(() => navButtons[0].textContent.trim() === 'Customizations');
+    await waitFor(() => navButtons[0].textContent.trim() === 'Plugins');
     assert.equal(navButtons[1].textContent.trim(), 'Automations');
     await harness.rendererHost.disposePlugin('test.nav.locale');
 

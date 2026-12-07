@@ -9,7 +9,7 @@ const DEFAULT_WARN_RATIO = 0.8;
 const ENHANCED_ROOT_ID = 'agy-customizations-enhanced-root';
 const NATIVE_TOGGLE_ROOT_ID = 'agy-customizations-native-toggle-root';
 const STANDALONE_OVERLAY_ID = 'agy-customizations-page-overlay';
-const CUSTOMIZATIONS_PATH_RE = /^\/(?:customizations?|personalization)(?:\/|$)/i;
+const CUSTOMIZATIONS_PATH_RE = /^\/(?:customizations?|personalization|plugins?)(?:\/|$)/i;
 
 const ICONS = Object.freeze({
   layers: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
@@ -444,12 +444,12 @@ function isCustomizationsRouteActive(win, doc) {
   if (!doc || typeof doc.querySelector !== 'function') return false;
 
   const explicitMarker = doc.querySelector(
-    '[data-testid="customizations-page"], [data-testid="customization-page"], [data-testid="customizations-view"], [data-testid="personalization-page"]'
+    '[data-testid="customizations-page"], [data-testid="customization-page"], [data-testid="customizations-view"], [data-testid="personalization-page"], [data-testid="plugins-page"], [data-testid="plugin-page"], [data-testid="plugins-view"], [data-testid="plugins-tab-browse"], [data-testid="plugins-tab-installed"]'
   );
   if (explicitMarker && !isInsideOwnElement(explicitMarker)) return true;
 
   const activeNav = doc.querySelector(
-    '[data-testid="sidebar-navigation-items"] a[href*="/customizations"][aria-current="page"], [data-testid="sidebar-navigation-items"] a[href*="/personalization"][aria-current="page"], [data-testid="sidebar-navigation-items"] [data-active="true"][data-testid*="customiz"]'
+    '[data-testid="sidebar-navigation-items"] a[href*="/customizations"][aria-current="page"], [data-testid="sidebar-navigation-items"] a[href*="/personalization"][aria-current="page"], [data-testid="sidebar-navigation-items"] a[href*="/plugins"][aria-current="page"], [data-testid="sidebar-navigation-items"] [data-active="true"][data-testid*="customiz"], [data-testid="sidebar-navigation-items"] [data-active="true"][data-testid*="plugin"]'
   );
   if (activeNav && !isInsideOwnElement(activeNav)) return true;
 
@@ -492,6 +492,9 @@ function findNativeCustomizationsContainer(doc) {
     '[data-testid="customization-page"]',
     '[data-testid="customizations-view"]',
     '[data-testid="personalization-page"]',
+    '[data-testid="plugins-page"]',
+    '[data-testid="plugin-page"]',
+    '[data-testid="plugins-view"]',
     '[data-testid="main-content"]'
   ];
   for (const sel of explicitSelectors) {
@@ -569,9 +572,9 @@ function findNativeCustomizationsNavTrigger(doc) {
   const sidebar = doc.querySelector?.('aside[data-testid="sidebar-panel"]');
   if (sidebar && !scopes.includes(sidebar)) scopes.push(sidebar);
 
-  const testIdRe = /(?:customiz|personaliz)/i;
-  const hrefRe = /\/(?:customizations?|personalization)(?:[/?#]|$)/i;
-  const labelRe = /^(?:customizations?|personalization|个性化|自定义扩展|自定义)$/i;
+  const testIdRe = /(?:customiz|personaliz|plugin)/i;
+  const hrefRe = /\/(?:customizations?|personalization|plugins?)(?:[/?#]|$)/i;
+  const labelRe = /^(?:customizations?|personalization|plugins?|插件|个性化|自定义扩展|自定义)$/i;
 
   for (const scope of scopes) {
     const els = Array.from(scope.querySelectorAll('a, button, [role="link"], [role="button"], [data-testid]') || []);
@@ -583,8 +586,9 @@ function findNativeCustomizationsNavTrigger(doc) {
       const href = String(el.getAttribute?.('href') || '').trim();
       if (href && hrefRe.test(href)) return el;
       const aria = String(el.getAttribute?.('aria-label') || '').trim();
+      const titleAttr = String(el.getAttribute?.('title') || '').trim();
       const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
-      if ((aria && labelRe.test(aria)) || (txt && labelRe.test(txt))) return el;
+      if ((aria && labelRe.test(aria)) || (titleAttr && labelRe.test(titleAttr)) || (txt && labelRe.test(txt))) return el;
     }
   }
   return null;
@@ -676,6 +680,44 @@ function findNativeInstalledAnchor(container) {
   }
 
   return best ? { installedEl: best.installedEl, anchorEl: best.anchorEl } : null;
+}
+
+function findNativeMarketplaceTab(container, doc) {
+  const scopes = [];
+  if (container && typeof container.querySelectorAll === 'function') scopes.push(container);
+  if (doc && doc !== container && typeof doc.querySelectorAll === 'function') scopes.push(doc);
+
+  const labelRe = /^(?:插件市场|市场|marketplace|discover|browse)$/i;
+  const isVisible = (el) => {
+    if (!el || isInsideOwnElement(el)) return false;
+    if (el.hidden || el.getAttribute?.('aria-hidden') === 'true') return false;
+    if (typeof el.closest === 'function' && el.closest('[hidden], [aria-hidden="true"]')) return false;
+    return true;
+  };
+  const hasNestedInteractive = (el) => {
+    if (typeof el?.querySelector !== 'function') return false;
+    return Boolean(el.querySelector('button, [role="tab"], [role="radio"], [role="button"], a'));
+  };
+
+  for (const scope of scopes) {
+    const candidates = Array.from(
+      scope.querySelectorAll('[data-testid="plugins-tab-browse"], a, button, [role="tab"], [role="radio"], [role="option"], [role="button"]') || []
+    );
+    for (const el of candidates) {
+      if (!isVisible(el)) continue;
+      if (el.getAttribute?.('data-testid') === 'plugins-tab-browse') return el;
+    }
+    for (const el of candidates) {
+      if (!isVisible(el) || hasNestedInteractive(el)) continue;
+      const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+      const aria = String(el.getAttribute?.('aria-label') || '').replace(/\s+/g, ' ').trim();
+      const titleAttr = String(el.getAttribute?.('title') || '').replace(/\s+/g, ' ').trim();
+      if ((txt && labelRe.test(txt)) || (aria && labelRe.test(aria)) || (titleAttr && labelRe.test(titleAttr))) {
+        return el;
+      }
+    }
+  }
+  return null;
 }
 
 function findNativeHeaderTitle(container) {
@@ -781,8 +823,6 @@ async function mount(ctx) {
     viewerModal: null,
     mcpEditorModal: null,
     mcpDetailsModal: null,
-    marketCatalog: [],
-    marketCatalogLoaded: false,
     standaloneOpen: false,
     nativeAttached: false
   };
@@ -892,21 +932,6 @@ async function mount(ctx) {
       }
     }
     return state;
-  }
-
-  async function fetchMarketCatalog() {
-    if (typeof ctx?.bridge?.post !== 'function') return [];
-    try {
-      const res = await ctx.bridge.post('/market/catalog', {});
-      state.marketCatalog = Array.isArray(res?.catalog) ? res.catalog : [];
-      state.marketCatalogLoaded = true;
-      renderAll();
-      return state.marketCatalog;
-    } catch {
-      state.marketCatalog = [];
-      state.marketCatalogLoaded = true;
-      return [];
-    }
   }
 
   async function runAction(busyId, pendingMsg, fn) {
@@ -1665,6 +1690,77 @@ async function mount(ctx) {
     return { ok: true, mode: forceStandalone ? 'standalone-page' : 'standalone-fallback' };
   }
 
+  async function openNativeMarketplace() {
+    if (disposed) return { ok: false, error: 'DISPOSED' };
+    state.installModal = null;
+    renderAll();
+
+    if (state.standaloneOpen || settings.displayMode === 'standalone-page') {
+      state.standaloneOpen = false;
+      if (standaloneOverlayEl) standaloneOverlayEl.hidden = true;
+    }
+
+    if (!isCustomizationsRouteActive(win, doc) || !findNativeCustomizationsContainer(doc)) {
+      const trigger = findNativeCustomizationsNavTrigger(doc);
+      if (trigger && typeof trigger.click === 'function') {
+        try { trigger.click(); } catch {}
+      } else if (typeof ctx?.hostDom?.navigatePath === 'function') {
+        try { await ctx.hostDom.navigatePath('/customizations'); } catch {}
+      }
+    }
+
+    await setViewMode('native');
+
+    const clickTab = () => {
+      const container = nativeHostContainerEl || findNativeCustomizationsContainer(doc);
+      const tab = findNativeMarketplaceTab(container, doc);
+      if (!tab) return false;
+      if (typeof tab.click === 'function') {
+        tab.click();
+        return true;
+      }
+      if (typeof tab.dispatchEvent === 'function' && typeof win?.MouseEvent === 'function') {
+        tab.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+        return true;
+      }
+      return false;
+    };
+
+    let clicked = clickTab();
+    if (!clicked) {
+      const deadline = Date.now() + 400;
+      while (Date.now() < deadline && !disposed) {
+        await new Promise((r) => setTimeout(r, 30));
+        if (clickTab()) {
+          clicked = true;
+          break;
+        }
+      }
+    }
+
+    if (clicked) {
+      state.toast = { tone: 'info', text: t('toast.switchedToNativeMarket') };
+      renderAll();
+      return { ok: true, mode: 'native-marketplace' };
+    }
+
+    let deeplinkTriggered = false;
+    if (typeof ctx?.hostDom?.openExternal === 'function') {
+      try {
+        await ctx.hostDom.openExternal('antigravity://customizations/marketplaces');
+        deeplinkTriggered = true;
+      } catch {}
+    } else if (typeof win?.open === 'function') {
+      try {
+        win.open('antigravity://customizations/marketplaces', '_self');
+        deeplinkTriggered = true;
+      } catch {}
+    }
+    state.toast = { tone: 'info', text: t('toast.nativeMarketFallback') };
+    renderAll();
+    return { ok: true, mode: deeplinkTriggered ? 'deeplink-fallback' : 'toast-fallback' };
+  }
+
   function closeCenter() {
     state.standaloneOpen = false;
     state.installModal = null;
@@ -2084,13 +2180,12 @@ async function mount(ctx) {
           spec: '',
           kind: state.typeFilter !== 'all' && ['skills', 'rules', 'plugins'].includes(state.typeFilter) ? state.typeFilter : 'auto',
           scope: state.scopeFilter === 'workspace' ? 'workspace' : 'global',
-          copy: true,
-          marketQuery: ''
+          copy: true
         };
-        if (!state.marketCatalogLoaded) {
-          void fetchMarketCatalog();
-        }
         renderAll();
+      },
+      onOpenNativeMarketplace() {
+        return openNativeMarketplace();
       },
       onInstallLocal() {
         const modal = state.installModal;
@@ -2122,40 +2217,6 @@ async function mount(ctx) {
             tone: 'info',
             text: t('toast.importedTo', { target: scope === 'workspace' ? t('modal.scopeWorkspace') : t('modal.scopeGlobal') })
           };
-        });
-      },
-      onInstallMarket(entry) {
-        const modal = state.installModal;
-        const scope = modal?.scope || 'global';
-        const source = entry.installSpec || entry.recommendedSpec || entry.npmPackage || entry.id;
-        const isRemoteCustom = Boolean(
-          (entry.sourceId && entry.sourceId !== 'official')
-          || (entry.sourceType && entry.sourceType !== 'official' && !String(source).startsWith('local:'))
-        );
-        if (scope === 'workspace' && isRemoteCustom) {
-          state.installModal = null;
-          state.toast = { tone: 'warn', text: t('toast.customSourceGlobalOnly') };
-          renderAll();
-          return;
-        }
-        state.installModal = null;
-        void runAction(entry.id, `正在从市场安装 ${entry.displayName || entry.name || entry.id}...`, async () => {
-          const res = await ctx.bridge.post('/install', {
-            mode: 'market',
-            source,
-            pluginId: entry.id,
-            trustLevel: entry.trustLevel,
-            sourceId: entry.sourceId,
-            isRemoteCustom,
-            scope,
-            copy: true,
-            ...wsOpt
-          });
-          if (res?.ok === false) throw new Error(res.error || res.code || 'Market install failed');
-          if (res?.payload || Array.isArray(res?.items)) {
-            applyPayload(res.payload || res);
-          }
-          state.toast = { tone: 'info', text: `已安装 ${entry.displayName || entry.name || entry.id}` };
         });
       }
     };
@@ -2865,6 +2926,10 @@ async function mount(ctx) {
       btn.setAttribute('data-active', active ? 'true' : 'false');
       btn.textContent = tabOpt.label;
       btn.addEventListener('click', () => {
+        if (tabOpt.id === 'market') {
+          void handlers.onOpenNativeMarketplace();
+          return;
+        }
         modal.tab = tabOpt.id;
         renderAll();
       });
@@ -2963,77 +3028,6 @@ async function mount(ctx) {
       card.appendChild(modeRow);
 
       body.appendChild(card);
-    } else {
-      const mSearch = doc.createElement('input');
-      mSearch.type = 'text';
-      mSearch.id = 'agy-custom-market-search';
-      mSearch.className = 'cc-input';
-      mSearch.placeholder = t('modal.marketSearchPlaceholder');
-      mSearch.value = modal.marketQuery || '';
-      mSearch.addEventListener('input', () => {
-        modal.marketQuery = String(mSearch.value || '');
-        renderAll();
-      });
-      body.appendChild(mSearch);
-
-      const q = String(modal.marketQuery || '').trim().toLowerCase();
-      const filtered = state.marketCatalog.filter((entry) => {
-        if (!entry) return false;
-        if (!q) return true;
-        return `${entry.id} ${entry.displayName || ''} ${entry.name || ''} ${entry.description || ''}`.toLowerCase().includes(q);
-      });
-
-      const list = doc.createElement('div');
-      list.className = 'cc-market-list';
-      if (filtered.length === 0) {
-        const empty = doc.createElement('div');
-        empty.className = 'cc-empty-box';
-        empty.textContent = t('modal.marketEmpty');
-        list.appendChild(empty);
-      } else {
-        for (const entry of filtered) {
-          const row = doc.createElement('div');
-          row.className = 'cc-market-row';
-          row.setAttribute('data-custom-market-item', entry.id);
-
-          const info = doc.createElement('div');
-          info.className = 'cc-form-col';
-          const tLine = doc.createElement('div');
-          tLine.className = 'cc-title-line';
-          const marketTitle = entry.displayName || entry.name || entry.id;
-          const name = doc.createElement('span');
-          name.className = 'cc-card-title';
-          name.textContent = marketTitle;
-          name.setAttribute('title', marketTitle);
-          tLine.appendChild(name);
-          if (entry.sourceType || entry.sourceName) {
-            const chip = doc.createElement('span');
-            chip.className = 'cc-chip';
-            chip.textContent = entry.sourceName || entry.sourceType;
-            tLine.appendChild(chip);
-          }
-          const desc = doc.createElement('span');
-          desc.className = 'cc-section-desc';
-          desc.textContent = entry.description || entry.id;
-          info.appendChild(tLine);
-          info.appendChild(desc);
-
-          const actBtn = doc.createElement('button');
-          actBtn.type = 'button';
-          actBtn.className = entry.installed ? 'cc-btn' : 'cc-btn cc-btn-primary';
-          actBtn.setAttribute('data-custom-market-install', entry.id);
-          actBtn.disabled = Boolean(state.busyId) || !hasBridge;
-          actBtn.textContent = entry.installed
-            ? (modal.scope === 'workspace' ? t('modal.marketInstallToWorkspace') : t('modal.marketInstalled'))
-            : (modal.scope === 'workspace' ? t('modal.marketInstallToWorkspace') : t('modal.marketInstall'));
-          actBtn.addEventListener('click', () => handlers.onInstallMarket(entry));
-
-          row.appendChild(info);
-          row.appendChild(actBtn);
-          list.appendChild(row);
-        }
-      }
-      body.appendChild(list);
     }
 
     dialog.appendChild(body);
@@ -3072,7 +3066,7 @@ async function mount(ctx) {
     footer.appendChild(fRight);
     dialog.appendChild(footer);
 
-    if (activeId === 'agy-custom-install-spec' || activeId === 'agy-custom-market-search') {
+    if (activeId === 'agy-custom-install-spec') {
       const nextInput = dialog.querySelector?.(`#${activeId}`);
       if (nextInput && typeof nextInput.focus === 'function') {
         try {
@@ -5066,5 +5060,7 @@ module.exports = {
   getTypeCounts,
   isCustomizationsRouteActive,
   findNativeCustomizationsContainer,
-  findNativeInstalledAnchor
+  findNativeCustomizationsNavTrigger,
+  findNativeInstalledAnchor,
+  findNativeMarketplaceTab
 };

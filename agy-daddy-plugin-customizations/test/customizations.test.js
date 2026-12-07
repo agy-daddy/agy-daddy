@@ -31,6 +31,7 @@ const {
   createMockElement
 } = require(path.join(HOST_DIR, 'sdk', 'mock-harness'));
 const { bundlePluginRendererSource } = require(path.join(HOST_DIR, 'src', 'core', 'injector'));
+const renderer = require('../src/renderer');
 
 function createTempFixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-plugin-custom-'));
@@ -297,12 +298,23 @@ test('plugin E2E: 原地替换原生 /customizations、切回原生/切回增强
   mainPage.setAttribute('data-testid', 'customizations-page');
   const nativeTitle = createMockElement('h1', doc);
   nativeTitle.textContent = 'Native Antigravity Customizations';
+  const nativeMarketTab = createMockElement('a', doc);
+  nativeMarketTab.setAttribute('data-testid', 'plugins-tab-browse');
+  nativeMarketTab.setAttribute('href', '/customizations');
+  nativeMarketTab.textContent = '插件市场';
+  let nativeMarketClicks = 0;
+  nativeMarketTab.addEventListener('click', () => {
+    nativeMarketClicks += 1;
+    nativeMarketTab.setAttribute('aria-selected', 'true');
+  });
   mainPage.appendChild(nativeTitle);
+  mainPage.appendChild(nativeMarketTab);
 
   layout.appendChild(aside);
   layout.appendChild(mainPage);
   doc.body.appendChild(layout);
 
+  let hostPluginsCalls = 0;
   const harness = createMockHostHarness({
     document: doc,
     pageUrl: 'https://127.0.0.1:51410/customizations',
@@ -322,19 +334,8 @@ test('plugin E2E: 原地替换原生 /customizations、切回原生/切回增强
     },
     onHostControl: async (routePath, body) => {
       if (routePath === '/host/plugins') {
-        return {
-          ok: true,
-          catalog: [
-            {
-              id: 'agy-daddy.sample-market',
-              displayName: 'Sample Market Plugin',
-              description: 'Demo market entry',
-              sourceId: 'official',
-              sourceType: 'official',
-              installSpec: '@agy-daddy/plugin-sample'
-            }
-          ]
-        };
+        hostPluginsCalls += 1;
+        return { ok: true, catalog: [] };
       }
       return { ok: true, routePath, body };
     }
@@ -396,14 +397,18 @@ test('plugin E2E: 原地替换原生 /customizations、切回原生/切回增强
     assert.equal(enhancedRoot.hidden, false);
     assert.equal(togglePillRoot.hidden, true);
 
-    // 4b. Open Import/Install modal (local + market tabs) & verify market catalog loads
+    // 4b. Open Import/Install modal & verify Option A: clicking Marketplace tab closes modal, switches to native view & clicks native Marketplace tab without calling /host/plugins
     sr.querySelector('#agy-custom-open-install-btn').click();
     assert.ok(sr.querySelector('#agy-custom-install-modal'));
     sr.querySelector('[data-install-tab="market"]').click();
-    const marketRow = await waitFor(() => sr.querySelector('[data-custom-market-item="agy-daddy.sample-market"]'));
-    assert.ok(marketRow, 'Market catalog item should render in install modal');
-    sr.querySelector('#agy-custom-install-close').click();
-    assert.equal(sr.querySelector('#agy-custom-install-modal'), null);
+    await waitFor(() => mainPage.getAttribute('data-agy-custom-mode') === 'native' && nativeMarketClicks === 1);
+    assert.equal(sr.querySelector('#agy-custom-install-modal'), null, 'Install modal must close when switching to native Marketplace');
+    assert.equal(enhancedRoot.hidden, true, 'Enhanced overlay must hide in native view');
+    assert.equal(togglePillRoot.hidden, false, 'Top-right native/enhanced toggle must remain visible');
+    assert.equal(nativeMarketClicks, 1, 'Native Marketplace tab must be clicked');
+    assert.equal(hostPluginsCalls, 0, 'Must NOT call /host/plugins when opening Marketplace');
+    togglePillRoot.shadowRoot.querySelector('#agy-custom-enter-enhanced-btn').click();
+    await waitFor(() => mainPage.getAttribute('data-agy-custom-mode') === 'enhanced');
 
     // 4c. Topbar capsule & popover registered and interactive
     const hostShadow = doc.getElementById('agy-daddy-host')?.shadowRoot;
@@ -607,15 +612,14 @@ test('renderer 回归: 重复 syncNative 与弹窗内部状态更新不得销毁
     assert.equal(sr.querySelector('#agy-custom-install-modal-backdrop'), initialBackdrop, 'syncNative must not recreate modal backdrop');
     assert.equal(sr.querySelector('#agy-custom-install-modal'), initialDialog, 'syncNative must not recreate modal dialog');
 
-    // Switching tabs & scope inside modal must reuse modal shell (no cc-dialog-in replay flicker)
-    sr.querySelector('[data-install-tab="market"]').click();
-    await waitFor(() => sr.querySelector('[data-custom-market-item="agy-daddy.sample-market"]'));
-    assert.equal(sr.querySelector('#agy-custom-install-modal-backdrop'), initialBackdrop, 'Tab switch must reuse backdrop');
-    assert.equal(sr.querySelector('#agy-custom-install-modal'), initialDialog, 'Tab switch must reuse dialog');
-
+    // Switching scope inside modal must reuse modal shell (no cc-dialog-in replay flicker)
     sr.querySelector('[data-install-scope="workspace"]').click();
     assert.equal(sr.querySelector('#agy-custom-install-modal-backdrop'), initialBackdrop, 'Scope switch must reuse backdrop');
     assert.equal(sr.querySelector('#agy-custom-install-modal'), initialDialog, 'Scope switch must reuse dialog');
+
+    sr.querySelector('[data-install-scope="global"]').click();
+    assert.equal(sr.querySelector('#agy-custom-install-modal-backdrop'), initialBackdrop, 'Scope switch back must reuse backdrop');
+    assert.equal(sr.querySelector('#agy-custom-install-modal'), initialDialog, 'Scope switch back must reuse dialog');
 
     // Closing modal removes backdrop cleanly, reopening works
     sr.querySelector('#agy-custom-install-close').click();
@@ -1665,7 +1669,7 @@ test('E2E 原生设置「管理项目文件夹与设置」页注入跳转入口�
     );
     assert.ok(injectedHost, 'Project settings page must contain injected customizations entry');
     assert.equal(column.children.indexOf(injectedHost), column.children.indexOf(header) + 1);
-    assert.equal(injectedHost.shadowRoot.querySelector('.ag-sp-title')?.textContent, '增强自定义选项视图');
+    assert.equal(injectedHost.shadowRoot.querySelector('.ag-sp-title')?.textContent, '原生插件增强视图');
 
     const jumpBtn = injectedHost.shadowRoot.querySelector('[data-agy-settings-btn="open-enhanced"]');
     assert.ok(jumpBtn, 'Injected entry must expose primary jump button');
@@ -1913,6 +1917,131 @@ test('renderer 布局对齐: 增强页与原生 /customizations 宽屏/窄屏几
     await harness.unloadPlugin('agy-daddy.customizations');
     harness.assertCleanDispose('agy-daddy.customizations');
   } finally {
+    if (prevGeminiDir === undefined) delete process.env.AGY_DADDY_GEMINI_CONFIG_DIR;
+    else process.env.AGY_DADDY_GEMINI_CONFIG_DIR = prevGeminiDir;
+    await harness.cleanup();
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('改名与元数据契约：原生插件增强视图命名、locales 一致性与内部 ID 保留', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'agy-plugin.json'), 'utf8'));
+  const schema = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'settings.schema.json'), 'utf8'));
+  const zh = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'locales/zh-CN.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'locales/en.json'), 'utf8'));
+
+  assert.equal(manifest.id, 'agy-daddy.customizations');
+  assert.equal(manifest.version, '1.2.0');
+  assert.equal(manifest.displayName['zh-CN'], '原生插件增强视图');
+  assert.equal(manifest.displayName.en, 'Native Plugins Enhanced View');
+  assert.equal(manifest.contributes['settingsPage.injections'][0].title['zh-CN'], '原生插件增强视图');
+  assert.equal(manifest.contributes['settingsPage.injections'][0].title.en, 'Native Plugins Enhanced View');
+  assert.equal(manifest.contributes.commands[0].id, 'customizations.openCenter');
+  assert.equal(manifest.contributes.commands[0].title['zh-CN'], '打开原生插件增强视图');
+  assert.equal(manifest.contributes.commands[0].title.en, 'Open Native Plugins Enhanced View');
+
+  assert.equal(schema.title['zh-CN'], '原生插件增强视图');
+  assert.equal(schema.title.en, 'Native Plugins Enhanced View');
+  assert.deepEqual(schema.fields.map((f) => f.key), [
+    'displayMode',
+    'viewMode',
+    'showTopbarUnit',
+    'tokenBudget',
+    'autoProbeMcpTools'
+  ]);
+  assert.equal(schema.actions[0].label['zh-CN'], '打开原生插件增强视图');
+  assert.equal(schema.actions[0].label.en, 'Open Native Plugins Enhanced View');
+
+  assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort(), 'zh-CN and en locale keys must match exactly');
+  for (const [k, v] of Object.entries(zh)) {
+    assert.ok(typeof v === 'string' && v.trim().length > 0, `zh-CN key ${k} must be non-empty`);
+  }
+  for (const [k, v] of Object.entries(en)) {
+    assert.ok(typeof v === 'string' && v.trim().length > 0, `en key ${k} must be non-empty`);
+  }
+  assert.equal(zh['settingsEntry.title'], '原生插件增强视图');
+  assert.equal(en['settingsEntry.title'], 'Native Plugins Enhanced View');
+});
+
+test('原生「插件 / Plugins」入口与路由双兼容：/plugins、plugins-button 与旧版 /customizations 均可识别', () => {
+  const doc = createMockDocument();
+  const win = { location: { pathname: '/plugins' } };
+  assert.equal(renderer.isCustomizationsRouteActive(win, doc), true);
+
+  const docLegacy = createMockDocument();
+  assert.equal(renderer.isCustomizationsRouteActive({ location: { pathname: '/customizations/installed' } }, docLegacy), true);
+
+  // Real Antigravity 2.36 sidebar trigger: <a href="/customizations" data-testid="plugins-button">插件</a>
+  const navDoc = createMockDocument('https://127.0.0.1:51410/');
+  const nav = createMockElement('div', navDoc);
+  nav.setAttribute('data-testid', 'sidebar-navigation-items');
+  const pluginsBtn = createMockElement('a', navDoc);
+  pluginsBtn.setAttribute('data-testid', 'plugins-button');
+  pluginsBtn.setAttribute('href', '/customizations');
+  pluginsBtn.textContent = '插件';
+  nav.appendChild(pluginsBtn);
+  navDoc.body.appendChild(nav);
+  assert.equal(renderer.findNativeCustomizationsNavTrigger(navDoc), pluginsBtn);
+
+  // English /plugins trigger without testid
+  const enDoc = createMockDocument('https://127.0.0.1:51410/');
+  const enNav = createMockElement('div', enDoc);
+  enNav.setAttribute('data-testid', 'sidebar-navigation-items');
+  const enPluginsBtn = createMockElement('button', enDoc);
+  enPluginsBtn.setAttribute('aria-label', 'Plugins');
+  enPluginsBtn.textContent = 'Plugins';
+  enNav.appendChild(enPluginsBtn);
+  enDoc.body.appendChild(enNav);
+  assert.equal(renderer.findNativeCustomizationsNavTrigger(enDoc), enPluginsBtn);
+});
+
+test('方案 A 兜底：standalone-page 模式下点击「从市场安装」关闭浮层并触发 deeplink/提示兜底', async () => {
+  const fx = createTempFixture();
+  const prevGeminiDir = process.env.AGY_DADDY_GEMINI_CONFIG_DIR;
+  process.env.AGY_DADDY_GEMINI_CONFIG_DIR = fx.geminiConfigDir;
+
+  const doc = createMockDocument();
+  const harness = createMockHostHarness({
+    document: doc,
+    pageUrl: 'https://127.0.0.1:51410/chat',
+    onRpc: (method) => (method === 'GetWorkspaceInfos'
+      ? { workspaceInfos: [{ workspaceUri: `file://${fx.workspaceRoot}` }] }
+      : { ok: true })
+  });
+
+  let mountedDriver = false;
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR, {
+      trustLevel: 'T0',
+      settings: { displayMode: 'standalone-page' }
+    });
+
+    await harness.rendererHost.mountPlugin('test.standalone.market', {
+      async mount(ctx) {
+        await ctx.services.call('customizations', 'openCenter', [{ standalone: true }]);
+      }
+    });
+    mountedDriver = true;
+
+    const overlay = await waitFor(() => doc.querySelector('#agy-customizations-page-overlay'));
+    const sr = overlay.shadowRoot;
+    await waitFor(() => sr.querySelector('#agy-custom-open-install-btn'));
+    sr.querySelector('#agy-custom-open-install-btn').click();
+    assert.ok(sr.querySelector('#agy-custom-install-modal'));
+
+    sr.querySelector('[data-install-tab="market"]').click();
+    await waitFor(() => overlay.hidden === true && sr.querySelector('#agy-custom-install-modal') === null);
+    assert.equal(overlay.hidden, true, 'Standalone overlay must hide when switching to native Marketplace');
+    assert.equal(sr.querySelector('#agy-custom-install-modal'), null, 'Install modal must close');
+
+    await harness.unloadPlugin('agy-daddy.customizations');
+    harness.assertCleanDispose('agy-daddy.customizations');
+  } finally {
+    if (mountedDriver) {
+      try { await harness.rendererHost.disposePlugin('test.standalone.market'); } catch {}
+    }
     if (prevGeminiDir === undefined) delete process.env.AGY_DADDY_GEMINI_CONFIG_DIR;
     else process.env.AGY_DADDY_GEMINI_CONFIG_DIR = prevGeminiDir;
     await harness.cleanup();

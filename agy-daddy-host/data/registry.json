@@ -574,10 +574,10 @@
     {
       "id": "agy-daddy.customizations",
       "shortName": "customizations",
-      "name": "自定义项增强中心",
+      "name": "原生插件增强视图",
       "description": {
-        "zh-CN": "支持原地替换或独立打开自定义项管理页：统一管理全局与工作区 .agents/ 下的 Skills、Rules、Hooks、MCP 与插件，提供 20,000 Token 预算监控与 MCP 按需/常驻切换",
-        "en": "In-place replacement or standalone Customizations Center: manage global & workspace .agents/ Skills, Rules, Hooks, MCP servers, and Plugins with 20,000 token budget monitoring and Eager/Lazy switching"
+        "zh-CN": "支持原地替换或独立打开原生插件增强视图：统一管理全局与工作区 .agents/ 下的 Skills、Rules、Hooks、MCP 与插件，提供 20,000 Token 预算监控与 MCP 按需/常驻切换",
+        "en": "In-place replacement or standalone Native Plugins Enhanced View: manage global & workspace .agents/ Skills, Rules, Hooks, MCP servers, and Plugins with 20,000 token budget monitoring and Eager/Lazy switching"
       },
       "layer": 2,
       "category": "productivity",
@@ -604,10 +604,10 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-customizations",
       "localRepo": "agy-daddy-plugin-customizations",
-      "manifestSha512": "sha512-bLOKB3CW5Ph6HO9dVj0N3pDIRycxt/usBa7MZz48Hyo39X07EcRaWtFI7M2gwSBKgGFTNpjvIH+jnLVkQURuIg==",
+      "manifestSha512": "sha512-Y0D+PBhOi1Ox1QaHWWMwOjrgTJ07/tZKmtM2OUflesto0wUkqJ6AjRnYNgN77nnEgFPQKoaPGqcYsoErlsAGKA==",
       "displayName": {
-        "zh-CN": "自定义项增强中心",
-        "en": "Customizations Center Pro"
+        "zh-CN": "原生插件增强视图",
+        "en": "Native Plugins Enhanced View"
       }
     },
     {

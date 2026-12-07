@@ -108,8 +108,8 @@
         "zh-CN": "Cloudflare Tunnel 通道"
       },
       "description": {
-        "en": "Automatically shares the Cloudflare Tunnel and pairing token managed by Remote Access (agy-daddy.remote) under /pc/, with no separate hostname or second cloudflared needed; writes on this channel always require confirmation.",
-        "zh-CN": "开启后自动复用「远程访问 (agy-daddy.remote)」托管的 Cloudflare 隧道与配对令牌（公网入口为 <隧道域名>/pc/），无需单独配置域名或另起 cloudflared；该通道写操作始终需要二次确认。"
+        "en": "Automatically shares the Cloudflare Tunnel and pairing token managed by the Remote Access plugin under /pc/, with no separate domain needed; writes on this channel always require confirmation.",
+        "zh-CN": "开启后自动共用「远程访问」插件托管的 Cloudflare 隧道与配对令牌（公网入口为 <隧道域名>/pc/），无需单独配置域名；该通道写操作始终需要二次确认。"
       }
     },
     {
@@ -127,7 +127,7 @@
         },
         {
           "value": "L2",
-          "label": { "en": "L2 · Full workspace & host admin", "zh-CN": "L2 · 工作区与宿主管理" }
+          "label": { "en": "L2 · Full workspace & host admin", "zh-CN": "L2 · 工作区与底座管理" }
         }
       ],
       "label": {
@@ -135,8 +135,8 @@
         "zh-CN": "非回环通道权限级别"
       },
       "description": {
-        "en": "Applies to lan/tailscale/bonjour/cloudflare only; loopback always stays full read/write. L0 = read + stream, L1 = + sessions/chat, L2 = + file write, Git, plugin and host settings.",
-        "zh-CN": "仅作用于 lan/tailscale/bonjour/cloudflare，本机回环始终全读写。L0 = 只读 + 流式；L1 = 增加会话与对话；L2 = 增加文件写入、Git、插件与宿主设置。"
+        "en": "Applies to LAN/Tailscale/Bonjour/Cloudflare only; loopback always stays full read/write. L0 = read + stream, L1 = + sessions/chat, L2 = + file write, Git, plugin and host settings.",
+        "zh-CN": "仅作用于局域网/Tailscale/Bonjour/Cloudflare 通道，本机回环始终全读写。L0 = 只读 + 流式；L1 = 增加会话与对话；L2 = 增加文件写入、Git、插件与底座设置。"
       }
     },
     {

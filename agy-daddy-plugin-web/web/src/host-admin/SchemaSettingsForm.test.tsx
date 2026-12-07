@@ -538,7 +538,7 @@ describe('TopbarCapsules & HostAdminModal (Modules 2 & 5)', () => {
     await user.click(screen.getByTestId('admin-tab-appearance'));
     const appearanceSelect = screen.getByTestId('appearance-locale-select') as HTMLSelectElement;
     expect(appearanceSelect.options).toHaveLength(10);
-    expect(screen.getByText('Synced with Host')).toBeInTheDocument();
+    expect(screen.getByText('Synced with Desktop')).toBeInTheDocument();
 
     const putCountBefore = fetchMock.mock.calls.filter(([, i]) => i?.method === 'PUT').length;
     await user.selectOptions(appearanceSelect, 'fr');

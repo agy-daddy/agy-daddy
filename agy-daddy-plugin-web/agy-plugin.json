@@ -8,6 +8,10 @@
     "zh-CN": "PC Web 工作台",
     "en": "PC Web Harness"
   },
+  "description": {
+    "zh-CN": "18767 本地 PC Web 桌面工作台：完整对话流、工作区文件树、Git Diff、产物预览与底座管理台",
+    "en": "Local PC Web workbench on port 18767 with live chat stream, workspace file tree, Git diff, artifact preview, and host manager"
+  },
   "engines": {
     "agyDaddy": "^1.0.0",
     "antigravity": ">=2.32.0"

@@ -679,3 +679,100 @@ test('构建产物 dist/host-renderer.js 可在隔离 VM 上下文编译并暴�
   assert.ok(ctx.__AGYDaddyHost);
   await ctx.__AGYDaddyHost.dispose();
 });
+
+test('弹窗视口/容器高度约束与滚动布局回归测试 (AGYD-81)', () => {
+  const cssPath = path.join(HOST_ROOT, 'src', 'renderer', 'styles.css');
+  const css = fs.readFileSync(cssPath, 'utf8');
+
+  const extractBlock = (selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = css.match(new RegExp(`${escaped}\\s*\\{([\\s\\S]*?)\\}`, 'm'));
+    assert.ok(match, `missing CSS rule for ${selector}`);
+    return match[1];
+  };
+
+  for (const backdropSel of ['.ag-modal-backdrop', '.ag-field-modal-backdrop']) {
+    const block = extractBlock(backdropSel);
+    assert.match(block, /box-sizing:\s*border-box/);
+    assert.match(block, /overflow:\s*hidden/);
+    assert.match(block, /overscroll-behavior:\s*contain/);
+  }
+
+  for (const dialogSel of ['.ag-modal-dialog', '.ag-field-modal-dialog', '.ag-source-modal-dialog']) {
+    const block = extractBlock(dialogSel);
+    assert.match(block, /max-width:\s*100%/);
+    assert.match(block, /max-height:\s*100%/);
+    assert.match(block, /min-height:\s*0/);
+    assert.doesNotMatch(block, /100vh|100vw/);
+  }
+
+  const bodyBlock = extractBlock('.ag-field-modal-body');
+  assert.match(bodyBlock, /flex:\s*1\s+1\s+auto/);
+  assert.match(bodyBlock, /min-height:\s*0/);
+  assert.match(bodyBlock, /overflow-y:\s*auto/);
+  assert.match(bodyBlock, /overscroll-behavior:\s*contain/);
+
+  const sourceBodyChildBlock = extractBlock('.ag-source-modal-body > *');
+  assert.match(sourceBodyChildBlock, /flex-shrink:\s*0/);
+
+  // 验证三种页签与编辑态均具备固定 Header + 可滚动 Body + 固定 Footer 结构
+  const bundlePath = path.join(HOST_ROOT, 'dist', 'host-renderer.js');
+  const code = fs.readFileSync(bundlePath, 'utf8');
+  const doc = createMockDocument();
+  const ctx = vm.createContext({
+    document: doc,
+    location: { href: 'https://127.0.0.1:51410/' },
+    URL,
+    console,
+    Math,
+    Date,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval
+  });
+  ctx.window = ctx;
+  ctx.globalThis = ctx;
+  ctx.self = ctx;
+  new vm.Script(code, { filename: 'host-renderer.js' }).runInContext(ctx);
+  const msui = ctx.__AGYMarketplaceSourcesUI;
+
+  try {
+    for (const [type, mode] of [['github', 'create'], ['npm', 'create'], ['git', 'create'], ['github', 'edit']]) {
+      const container = doc.createElement('div');
+      msui.renderMarketplaceSourceModal({
+        doc,
+        container,
+        modalState: {
+          mode,
+          type,
+          name: '',
+          enabled: true,
+          token: '',
+          hasToken: mode === 'edit',
+          clearToken: false,
+          config: type === 'npm'
+            ? { registryUrl: 'https://registry.npmjs.org', discoverMode: 'packages', packages: '@demo/a' }
+            : (type === 'git' ? { repoUrl: 'https://gitlab.com/org/repo.git', authType: 'token' } : { repo: '' }),
+          fieldErrors: { repo: 'invalid' },
+          formError: 'check fields',
+          testResult: { ok: false, error: 'timeout' },
+          testing: false,
+          saving: false
+        },
+        hasBridge: true,
+        handlers: {}
+      });
+      const dialog = container.querySelector('#agy-marketplace-source-modal');
+      assert.ok(dialog, `${type}/${mode}: missing dialog`);
+      assert.ok(dialog.querySelector('.ag-field-modal-header'), `${type}/${mode}: missing header`);
+      assert.ok(dialog.querySelector('.ag-field-modal-body.ag-source-modal-body'), `${type}/${mode}: missing scrollable body`);
+      assert.ok(dialog.querySelector('.ag-field-modal-footer'), `${type}/${mode}: missing footer`);
+      assert.ok(dialog.querySelector('#agy-source-modal-close'), `${type}/${mode}: missing close btn`);
+      assert.ok(dialog.querySelector('#agy-source-modal-save-btn'), `${type}/${mode}: missing save btn`);
+      assert.ok(dialog.querySelector('#agy-source-field-enabled'), `${type}/${mode}: missing enabled toggle`);
+    }
+  } finally {
+    void ctx.__AGYDaddyHost?.dispose?.();
+  }
+});

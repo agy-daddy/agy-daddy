@@ -1509,4 +1509,23 @@ describe('App optimistic send flow', () => {
       expect(screen.queryByTestId('pin-gate-card')).toBeNull();
     });
   });
+
+  it('allows switching locale directly inside auth-unlock-card and persists selection', async () => {
+    mocks.getHealth.mockRejectedValueOnce(new ApiError('UNAUTHORIZED', 401, 'UNAUTHORIZED'));
+    mocks.listSessions.mockRejectedValueOnce(new ApiError('UNAUTHORIZED', 401, 'UNAUTHORIZED'));
+
+    renderApp();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-unlock-card')).toBeInTheDocument();
+    });
+
+    const select = screen.getByTestId('auth-unlock-locale-select') as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: 'zh-CN' } });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-unlock-card')).toHaveTextContent('会话未授权 · 请输入配对 Token');
+    });
+    expect(window.localStorage.getItem('agy.web.locale')).toBe('zh-CN');
+  });
 });

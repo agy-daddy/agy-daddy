@@ -1028,7 +1028,18 @@ class WebServer {
     await new Promise((resolve) => srv.close(() => resolve()));
   }
 
-  _authenticateApiRequest(req, channel = 'loopback') {
+  _hasValidSessionCookie(req, channel = 'loopback') {
+    const sidValues = parseCookieValues(req.headers?.cookie, 'agy_web_sid');
+    const expectedSecret = channel === 'loopback' ? this.loopbackSessionSecret : this.remoteSessionSecret;
+    for (const sidVal of sidValues) {
+      if (safeTokenEqual(sidVal, expectedSecret)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  _authenticateApiRequest(req, channel = 'loopback', proxyInfo = null) {
     const authHeader = String(req.headers?.authorization || '');
     if (authHeader.toLowerCase().startsWith('bearer ')) {
       const token = authHeader.slice(7).trim();
@@ -1038,12 +1049,16 @@ class WebServer {
       return { ok: false };
     }
 
-    const sidValues = parseCookieValues(req.headers?.cookie, 'agy_web_sid');
-    const expectedSecret = channel === 'loopback' ? this.loopbackSessionSecret : this.remoteSessionSecret;
-    for (const sidVal of sidValues) {
-      if (safeTokenEqual(sidVal, expectedSecret)) {
-        return { ok: true, mode: 'cookie' };
-      }
+    if (this._hasValidSessionCookie(req, channel)) {
+      return { ok: true, mode: 'cookie' };
+    }
+
+    if (
+      proxyInfo?.trusted &&
+      proxyInfo.prefix === '/pc' &&
+      req.headers?.['x-agy-proxy-remote-auth'] === '1'
+    ) {
+      return { ok: true, mode: 'cookie' };
     }
     return { ok: false };
   }
@@ -1209,7 +1224,7 @@ class WebServer {
       }
 
       if (pathname === '/api' || pathname.startsWith('/api/')) {
-        const auth = this._authenticateApiRequest(req, channel);
+        const auth = this._authenticateApiRequest(req, channel, proxyInfo);
         if (!auth.ok) {
           sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED' });
           return;
@@ -1299,7 +1314,14 @@ class WebServer {
       }
 
       if (method === 'GET' || method === 'HEAD') {
-        this._serveStatic(res, method, pathname);
+        const extraHeaders =
+          proxyInfo.trusted &&
+          proxyPrefix === '/pc' &&
+          req.headers?.['x-agy-proxy-remote-auth'] === '1' &&
+          !this._hasValidSessionCookie(req, channel)
+            ? { 'Set-Cookie': this._buildSessionCookie(channel, proxyPrefix) }
+            : {};
+        this._serveStatic(res, method, pathname, extraHeaders);
         return;
       }
 
@@ -4030,7 +4052,7 @@ class WebServer {
     ].join('; ');
   }
 
-  _serveStatic(res, method, pathname) {
+  _serveStatic(res, method, pathname, extraHeaders = {}) {
     if (!this.staticDir || !fs.existsSync(this.staticDir)) {
       sendJson(res, 404, { ok: false, error: 'NOT_FOUND' });
       return;
@@ -4100,6 +4122,7 @@ class WebServer {
       );
       content = Buffer.from(htmlWithNonce, 'utf8');
       headers['Content-Security-Policy'] = this._buildHtmlCsp(res.req, nonce);
+      Object.assign(headers, extraHeaders);
     }
     if (COMPRESSIBLE_STATIC_EXTS.has(ext) && content.byteLength >= GZIP_MIN_BYTES && acceptsGzip(res.req)) {
       const gz = isHtml

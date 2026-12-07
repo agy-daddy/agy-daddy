@@ -81,9 +81,11 @@ Download, extract, and launch—no Node.js or npm needed.
 
 | Platform | Asset File | Direct Download |
 |---|---|---|
-| **macOS** (Universal 14+) | `agy-daddy-launcher-macos.zip` | [Download macOS ZIP](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-macos.zip) |
-| **Windows** (x64 / ARM64) | `agy-daddy-launcher-windows.zip` | [Download Windows ZIP](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-windows.zip) |
-| **Linux** (x64 / ARM64) | `agy-daddy-launcher-linux.tar.gz` | [Download Linux tar.gz](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-linux.tar.gz) |
+| **macOS** (Universal 14+) | `agy-daddy-launcher-macos.dmg` | [Download macOS DMG](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-macos.dmg) |
+| **Windows** (x64 / ARM64) | `agy-daddy-launcher-windows-setup.exe` | [Download Windows Setup](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-windows-setup.exe) |
+| **Linux** (Debian / Ubuntu / Mint) | `agy-daddy-launcher-linux.deb` | [Download Linux .deb](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-linux.deb) |
+| **Linux** (Fedora / RHEL / openSUSE) | `agy-daddy-launcher-linux.rpm` | [Download Linux .rpm](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-linux.rpm) |
+| **Linux** (Universal x86_64) | `agy-daddy-launcher-linux.AppImage` | [Download Linux AppImage](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-linux.AppImage) |
 | **SHA-256 Checksums** | `agy-daddy-wrappers-sha256sums.txt` | [Download SHA256SUMS](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-wrappers-sha256sums.txt) |
 
 Verify checksums after downloading:
@@ -93,12 +95,12 @@ Verify checksums after downloading:
 shasum -a 256 -c agy-daddy-wrappers-sha256sums.txt
 
 # Windows (PowerShell)
-Get-FileHash .\agy-daddy-launcher-windows.zip -Algorithm SHA256
+Get-FileHash .\agy-daddy-launcher-windows-setup.exe -Algorithm SHA256
 ```
 
-- **macOS**: Extract and open `Agy-Daddy Launcher.app` (or `Install & Launch.command` for terminal logs). If Gatekeeper blocks an unsigned archive, run `xattr -cr 'Agy-Daddy Launcher.app' 'Install & Launch.command'`.
-- **Windows**: Right-click → **Extract All**, then run `Agy-Daddy-Launcher.vbs` (silent tray) or `Agy-Daddy-Launcher.cmd` (console logs). Optional desktop shortcut: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Create-Desktop-Shortcut.ps1`.
-- **Linux**: `tar -xzf agy-daddy-launcher-linux.tar.gz`, `chmod +x agy-daddy-launcher.sh install-desktop-entry.sh && ./agy-daddy-launcher.sh`. Requires Python 3 + PyGObject + GTK 3 (`python3-gi`, `gir1.2-gtk-3.0`) for tray support.
+- **macOS**: Open the `.dmg` and drag `Agy-Daddy Launcher.app` into **Applications**. If Gatekeeper blocks an unsigned copy, right-click the app in Applications → **Open**, or run `xattr -cr '/Applications/Agy-Daddy Launcher.app'`.
+- **Windows**: Run `agy-daddy-launcher-windows-setup.exe` (no administrator rights required). If SmartScreen prompts, choose **More info** → **Run anyway**. Uninstall anytime from Windows **Apps & features**.
+- **Linux**: Install via `sudo apt install ./agy-daddy-launcher-linux.deb` or `sudo dnf install ./agy-daddy-launcher-linux.rpm`, then run `agy-daddy-launcher` (or launch from your application menu). On x86_64 you can also run `chmod +x agy-daddy-launcher-linux.AppImage && ./agy-daddy-launcher-linux.AppImage` (ARM64 Linux can use `.deb`, `.rpm`, or the one-click script below). Tray support requires Python 3 + PyGObject + GTK 3 (`python3-gi`, `gir1.2-gtk-3.0`).
 
 ### Option 2: One-Click Script Install (Zero Node.js Required)
 

@@ -49,10 +49,10 @@
       "default": false,
       "visibleWhen": { "key": "enabled", "equals": true },
       "group": { "zh-CN": "基础与光学预设", "en": "General & Optical Presets" },
-      "label": { "zh-CN": "同步美化 Agy-Daddy 宿主胶囊", "en": "Sync theme tokens to Agy-Daddy capsules" },
+      "label": { "zh-CN": "同步美化 Agy-Daddy 顶栏胶囊", "en": "Sync theme tokens to Agy-Daddy capsules" },
       "description": {
-        "zh-CN": "开启后将当前光学预设的表面与文字颜色同步至 Agy-Daddy Shadow DOM 胶囊与弹窗",
-        "en": "Optionally propagate active optical tokens into Agy-Daddy Shadow DOM capsules and popovers"
+        "zh-CN": "开启后将当前配色预设同步至 Agy-Daddy 顶栏胶囊与浮窗",
+        "en": "Propagate active theme colors to Agy-Daddy capsules and popovers"
       }
     },
     {
@@ -61,7 +61,7 @@
       "default": "",
       "visibleWhen": { "key": "enabled", "equals": true },
       "group": { "zh-CN": "对话气泡", "en": "Message Bubbles" },
-      "placeholder": "留空跟随预设/原生，例如 #1c2436",
+      "placeholder": { "zh-CN": "留空跟随预设/原生，例如 #1c2436", "en": "Leave blank to follow preset/native, e.g. #1c2436" },
       "options": [
         { "value": "", "label": { "zh-CN": "跟随预设 / 原生", "en": "Follow Preset / Native" } },
         { "value": "#1c2436", "label": { "zh-CN": "深空蓝灰 (#1c2436)", "en": "Obsidian Slate (#1c2436)" } },
@@ -81,7 +81,7 @@
       "default": "",
       "visibleWhen": { "key": "enabled", "equals": true },
       "group": { "zh-CN": "对话气泡", "en": "Message Bubbles" },
-      "placeholder": "留空跟随预设/原生，例如 rgba(148, 163, 184, 0.22)",
+      "placeholder": { "zh-CN": "留空跟随预设/原生，例如 rgba(148, 163, 184, 0.22)", "en": "Leave blank to follow preset/native, e.g. rgba(148, 163, 184, 0.22)" },
       "options": [
         { "value": "", "label": { "zh-CN": "跟随预设 / 原生", "en": "Follow Preset / Native" } },
         { "value": "rgba(148, 163, 184, 0.24)", "label": { "zh-CN": "冷银高光线", "en": "Silver Hairline" } },
@@ -113,7 +113,7 @@
       "default": "",
       "visibleWhen": { "key": "enabled", "equals": true },
       "group": { "zh-CN": "对话气泡", "en": "Message Bubbles" },
-      "placeholder": "留空跟随预设/原生",
+      "placeholder": { "zh-CN": "留空跟随预设/原生", "en": "Leave blank to follow preset/native" },
       "options": [
         { "value": "", "label": { "zh-CN": "跟随预设 / 原生", "en": "Follow Preset / Native" } },
         { "value": "#121722", "label": { "zh-CN": "深空曜面 (#121722)", "en": "Obsidian Surface (#121722)" } },
@@ -129,7 +129,7 @@
       "default": "",
       "visibleWhen": { "key": "enabled", "equals": true },
       "group": { "zh-CN": "对话气泡", "en": "Message Bubbles" },
-      "placeholder": "留空跟随预设/原生",
+      "placeholder": { "zh-CN": "留空跟随预设/原生", "en": "Leave blank to follow preset/native" },
       "options": [
         { "value": "", "label": { "zh-CN": "跟随预设 / 原生", "en": "Follow Preset / Native" } },
         { "value": "rgba(148, 163, 184, 0.14)", "label": { "zh-CN": "轻柔冷灰框", "en": "Subtle Slate Border" } },
@@ -175,7 +175,7 @@
       "default": "",
       "visibleWhen": { "key": "enabled", "equals": true },
       "group": { "zh-CN": "代码块与语法高亮", "en": "Code Blocks & Syntax" },
-      "placeholder": "留空跟随代码主题/原生",
+      "placeholder": { "zh-CN": "留空跟随代码主题/原生", "en": "Leave blank to follow code theme/native" },
       "options": [
         { "value": "", "label": { "zh-CN": "跟随代码主题 / 原生", "en": "Follow Code Theme / Native" } },
         { "value": "#0d1118", "label": { "zh-CN": "深空曜黑 (#0d1118)", "en": "Deep Obsidian (#0d1118)" } },
@@ -191,7 +191,7 @@
       "default": "",
       "visibleWhen": { "key": "enabled", "equals": true },
       "group": { "zh-CN": "代码块与语法高亮", "en": "Code Blocks & Syntax" },
-      "placeholder": "留空跟随代码主题/原生",
+      "placeholder": { "zh-CN": "留空跟随代码主题/原生", "en": "Leave blank to follow code theme/native" },
       "options": [
         { "value": "", "label": { "zh-CN": "跟随代码主题 / 原生", "en": "Follow Code Theme / Native" } },
         { "value": "rgba(148, 163, 184, 0.18)", "label": { "zh-CN": "冷银细线框", "en": "Cool Silver Border" } },
@@ -217,39 +217,39 @@
       "type": "string",
       "default": "",
       "visibleWhen": { "key": "enabled", "equals": true },
-      "group": { "zh-CN": "终端凹槽与 Artifact 卡片", "en": "Terminal Well & Artifact Cards" },
-      "placeholder": "留空跟随预设/原生",
+      "group": { "zh-CN": "终端区域与 Artifact 卡片", "en": "Terminal Area & Artifact Cards" },
+      "placeholder": { "zh-CN": "留空跟随预设/原生", "en": "Leave blank to follow preset/native" },
       "options": [
         { "value": "", "label": { "zh-CN": "跟随预设 / 原生", "en": "Follow Preset / Native" } },
-        { "value": "#090c11", "label": { "zh-CN": "深邃黑井 (#090c11)", "en": "Deep Well (#090c11)" } },
-        { "value": "#0f0d0b", "label": { "zh-CN": "暖黑凹槽 (#0f0d0b)", "en": "Basalt Well (#0f0d0b)" } },
-        { "value": "#e9eef5", "label": { "zh-CN": "冷晶浅槽 (#e9eef5)", "en": "Crystal Well (#e9eef5)" } },
-        { "value": "#ede6da", "label": { "zh-CN": "暖纸凹槽 (#ede6da)", "en": "Paper Well (#ede6da)" } }
+        { "value": "#090c11", "label": { "zh-CN": "深邃黑 (#090c11)", "en": "Deep Dark (#090c11)" } },
+        { "value": "#0f0d0b", "label": { "zh-CN": "暖炭黑 (#0f0d0b)", "en": "Warm Charcoal (#0f0d0b)" } },
+        { "value": "#e9eef5", "label": { "zh-CN": "冷晶浅灰 (#e9eef5)", "en": "Cool Slate (#e9eef5)" } },
+        { "value": "#ede6da", "label": { "zh-CN": "暖白纸感 (#ede6da)", "en": "Warm Paper (#ede6da)" } }
       ],
-      "label": { "zh-CN": "终端凹槽背景色", "en": "Terminal well background" }
+      "label": { "zh-CN": "终端区域背景色", "en": "Terminal area background" }
     },
     {
       "key": "terminalWellBorder",
       "type": "string",
       "default": "",
       "visibleWhen": { "key": "enabled", "equals": true },
-      "group": { "zh-CN": "终端凹槽与 Artifact 卡片", "en": "Terminal Well & Artifact Cards" },
-      "placeholder": "留空跟随预设/原生",
-      "label": { "zh-CN": "终端凹槽边框", "en": "Terminal well border" }
+      "group": { "zh-CN": "终端区域与 Artifact 卡片", "en": "Terminal Area & Artifact Cards" },
+      "placeholder": { "zh-CN": "留空跟随预设/原生", "en": "Leave blank to follow preset/native" },
+      "label": { "zh-CN": "终端区域边框", "en": "Terminal area border" }
     },
     {
       "key": "terminalWellDepth",
       "type": "enum",
       "default": "native",
       "visibleWhen": { "key": "enabled", "equals": true },
-      "group": { "zh-CN": "终端凹槽与 Artifact 卡片", "en": "Terminal Well & Artifact Cards" },
+      "group": { "zh-CN": "终端区域与 Artifact 卡片", "en": "Terminal Area & Artifact Cards" },
       "options": [
         { "value": "native", "label": { "zh-CN": "宿主原生", "en": "Native" } },
-        { "value": "recessed", "label": { "zh-CN": "深凹光学内阴影", "en": "Recessed Inner Shadow" } },
-        { "value": "subtle", "label": { "zh-CN": "柔和浅凹", "en": "Subtle Inset" } },
+        { "value": "recessed", "label": { "zh-CN": "内阴影立体", "en": "Recessed Inner Shadow" } },
+        { "value": "subtle", "label": { "zh-CN": "柔和浅框", "en": "Subtle Inset" } },
         { "value": "flat", "label": { "zh-CN": "极简扁平", "en": "Flat" } }
       ],
-      "label": { "zh-CN": "终端凹槽质感", "en": "Terminal well depth style" }
+      "label": { "zh-CN": "终端区域质感", "en": "Terminal area depth style" }
     },
     {
       "key": "artifactRadius",
@@ -259,7 +259,7 @@
       "default": 0,
       "unit": "px",
       "visibleWhen": { "key": "enabled", "equals": true },
-      "group": { "zh-CN": "终端凹槽与 Artifact 卡片", "en": "Terminal Well & Artifact Cards" },
+      "group": { "zh-CN": "终端区域与 Artifact 卡片", "en": "Terminal Area & Artifact Cards" },
       "placeholder": "0",
       "label": { "zh-CN": "Artifact 卡片圆角", "en": "Artifact card radius" }
     },
@@ -268,8 +268,8 @@
       "type": "string",
       "default": "",
       "visibleWhen": { "key": "enabled", "equals": true },
-      "group": { "zh-CN": "终端凹槽与 Artifact 卡片", "en": "Terminal Well & Artifact Cards" },
-      "placeholder": "留空跟随预设/原生",
+      "group": { "zh-CN": "终端区域与 Artifact 卡片", "en": "Terminal Area & Artifact Cards" },
+      "placeholder": { "zh-CN": "留空跟随预设/原生", "en": "Leave blank to follow preset/native" },
       "options": [
         { "value": "", "label": { "zh-CN": "跟随预设 / 原生", "en": "Follow Preset / Native" } },
         { "value": "rgba(148, 163, 184, 0.28)", "label": { "zh-CN": "冷银切面高光", "en": "Silver Facet Highlight" } },
@@ -284,7 +284,7 @@
       "default": "",
       "visibleWhen": { "key": "enabled", "equals": true },
       "group": { "zh-CN": "顶栏、底栏与按钮", "en": "Topbar, Composer & Buttons" },
-      "placeholder": "留空跟随预设/原生",
+      "placeholder": { "zh-CN": "留空跟随预设/原生", "en": "Leave blank to follow preset/native" },
       "label": { "zh-CN": "顶栏背景色", "en": "Topbar background" }
     },
     {
@@ -293,7 +293,7 @@
       "default": "",
       "visibleWhen": { "key": "enabled", "equals": true },
       "group": { "zh-CN": "顶栏、底栏与按钮", "en": "Topbar, Composer & Buttons" },
-      "placeholder": "留空跟随预设/原生",
+      "placeholder": { "zh-CN": "留空跟随预设/原生", "en": "Leave blank to follow preset/native" },
       "label": { "zh-CN": "底部输入框容器背景", "en": "Composer bar background" }
     },
     {
@@ -314,7 +314,7 @@
       "default": "",
       "visibleWhen": { "key": "enabled", "equals": true },
       "group": { "zh-CN": "顶栏、底栏与按钮", "en": "Topbar, Composer & Buttons" },
-      "placeholder": "留空跟随预设/原生，例如 #2563eb",
+      "placeholder": { "zh-CN": "留空跟随预设/原生，例如 #2563eb", "en": "Leave blank to follow preset/native, e.g. #2563eb" },
       "options": [
         { "value": "", "label": { "zh-CN": "跟随预设 / 原生", "en": "Follow Preset / Native" } },
         { "value": "#60a5fa", "label": { "zh-CN": "冰川蓝 (#60a5fa)", "en": "Arctic Blue (#60a5fa)" } },
@@ -357,7 +357,7 @@
       "group": { "zh-CN": "动效、余晖与省电模式", "en": "Motion, Afterglow & Power Save" },
       "label": { "zh-CN": "阻尼弹簧动效", "en": "Damped spring motion" },
       "description": {
-        "zh-CN": "为气泡、卡片与交互按钮启用顺滑的二阶阻尼弹性过渡曲线（静默省电模式下自动抑制）",
+        "zh-CN": "为气泡、卡片与按钮启用顺滑的弹性过渡动画（省电模式下自动关闭）",
         "en": "Enable smooth spring-eased transitions for bubbles, cards, and buttons (suppressed in power-save mode)"
       }
     },

@@ -33,46 +33,9 @@
         }
       }
     ],
-    "settings": [
-      {
-        "key": "binPath",
-        "type": "string",
-        "default": "pi",
-        "label": {
-          "zh-CN": "pi 可执行文件路径",
-          "en": "pi executable path"
-        }
-      },
-      {
-        "key": "model",
-        "type": "string",
-        "default": "",
-        "label": {
-          "zh-CN": "模型覆盖（可选，如 provider/model）",
-          "en": "Model override (optional)"
-        }
-      },
-      {
-        "key": "timeoutMs",
-        "type": "number",
-        "default": 120000,
-        "min": 5000,
-        "max": 1800000,
-        "label": {
-          "zh-CN": "单次任务超时时间（毫秒）",
-          "en": "Task timeout (ms)"
-        }
-      },
-      {
-        "key": "extraArgs",
-        "type": "string",
-        "default": "",
-        "label": {
-          "zh-CN": "附加 CLI 参数（可选）",
-          "en": "Extra CLI arguments (optional)"
-        }
-      }
-    ],
+    "settings": {
+      "schema": "./settings.schema.json"
+    },
     "locales": "./locales"
   }
 }

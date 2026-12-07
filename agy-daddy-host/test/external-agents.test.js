@@ -377,3 +377,198 @@ test('External Agents UI panel shows install guide when CLI is missing, copies c
 
   cleanup();
 });
+
+test('resolveBinaryAvailability expands ~, reports failure reasons, and probes nvm/volta/npm-global when PATH is empty', () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ext-home-'));
+  const nvmBinDir = path.join(tmpHome, '.nvm', 'versions', 'node', 'v22.12.0', 'bin');
+  const voltaBinDir = path.join(tmpHome, '.volta', 'bin');
+  fs.mkdirSync(nvmBinDir, { recursive: true });
+  fs.mkdirSync(voltaBinDir, { recursive: true });
+
+  const binName = process.platform === 'win32' ? 'pi.cmd' : 'pi';
+  const nvmPi = path.join(nvmBinDir, binName);
+  fs.writeFileSync(nvmPi, process.platform === 'win32' ? '@echo off\r\n' : '#!/bin/sh\necho 1.0.0\n', { mode: 0o755 });
+
+  const nonExecFile = path.join(tmpHome, 'not-exec-pi');
+  fs.writeFileSync(nonExecFile, '#!/bin/sh\necho no\n', { mode: 0o644 });
+
+  try {
+    if (process.platform !== 'win32') {
+      // Bare command with empty PATH finds ~/.nvm/versions/node/*/bin/pi
+      const foundNvm = resolveBinaryAvailability('pi', {
+        platform: 'darwin',
+        env: { PATH: '' },
+        homeDir: tmpHome
+      });
+      assert.equal(foundNvm.available, true);
+      assert.equal(foundNvm.resolvedPath, nvmPi);
+      assert.equal(foundNvm.source, 'nvm');
+
+      // ~ expansion works for configured binPath
+      const tildeFound = resolveBinaryAvailability('~/.nvm/versions/node/v22.12.0/bin/pi', {
+        platform: 'darwin',
+        env: { PATH: '' },
+        homeDir: tmpHome
+      });
+      assert.equal(tildeFound.available, true);
+      assert.equal(tildeFound.resolvedPath, nvmPi);
+      assert.equal(tildeFound.source, 'configured');
+
+      // Explicit path failure reasons
+      const missingPath = resolveBinaryAvailability('~/does-not-exist/pi', {
+        platform: 'darwin',
+        env: { PATH: '' },
+        homeDir: tmpHome
+      });
+      assert.equal(missingPath.available, false);
+      assert.equal(missingPath.reason, 'not_found');
+
+      const dirPath = resolveBinaryAvailability(nvmBinDir, {
+        platform: 'darwin',
+        env: { PATH: '' },
+        homeDir: tmpHome
+      });
+      assert.equal(dirPath.available, false);
+      assert.equal(dirPath.reason, 'not_a_file');
+
+      const noExec = resolveBinaryAvailability(nonExecFile, {
+        platform: 'darwin',
+        env: { PATH: '' },
+        homeDir: tmpHome
+      });
+      assert.equal(noExec.available, false);
+      assert.equal(noExec.reason, 'not_executable');
+    }
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test('ExternalAgentManager spawnForSession resolves bare command from common dirs and gates probeRuntime/browseExecutable', async () => {
+  assert.throws(() => assertWorkerIpcAllowed('agents:probeRuntime', 'T1', ['dom:read']), /PERMISSION_DENIED/);
+  assert.throws(() => assertWorkerIpcAllowed('agents:browseExecutable', 'T1', ['dom:read']), /PERMISSION_DENIED/);
+  assert.doesNotThrow(() => assertWorkerIpcAllowed('agents:probeRuntime', 'T1', ['agents:adapter']));
+  assert.doesNotThrow(() => assertWorkerIpcAllowed('agents:browseExecutable', 'T1', ['agents:adapter']));
+
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ext-spawn-'));
+  const nvmBinDir = path.join(tmpHome, '.nvm', 'versions', 'node', 'v22.12.0', 'bin');
+  fs.mkdirSync(nvmBinDir, { recursive: true });
+  const fakeCmdName = process.platform === 'win32' ? 'fake-pi-cli.cmd' : 'fake-pi-cli';
+  const fakeCmdPath = path.join(nvmBinDir, fakeCmdName);
+  fs.writeFileSync(
+    fakeCmdPath,
+    process.platform === 'win32' ? '@echo off\r\necho spawned-ok\r\n' : '#!/bin/sh\necho spawned-ok\n',
+    { mode: 0o755 }
+  );
+
+  try {
+    const mgr = new ExternalAgentManager({
+      checkEnv: { PATH: '' },
+      checkHomeDir: tmpHome,
+      browseExecutable: async () => ({ ok: true, cancelled: false, path: fakeCmdPath })
+    });
+
+    const denied = mgr.createScopedApi('community.no-perm', { permissions: ['dom:read'] });
+    assert.throws(() => denied.probeRuntime({ command: 'fake-pi-cli' }), /PERMISSION_DENIED/);
+    await assert.rejects(() => denied.browseExecutable({}), /PERMISSION_DENIED/);
+
+    const scoped = mgr.createScopedApi('community.pi-agent', { permissions: ['agents:adapter'] });
+    if (process.platform !== 'win32') {
+      const probe = scoped.probeRuntime({ command: 'fake-pi-cli', includeVersion: false });
+      assert.equal(probe.found, true);
+      assert.equal(probe.resolvedPath, fakeCmdPath);
+
+      const browse = await scoped.browseExecutable({});
+      assert.equal(browse.ok, true);
+      assert.equal(browse.path, fakeCmdPath);
+
+      scoped.registerAdapter({
+        id: 'fake-pi',
+        async sendMessage(ctx) {
+          const proc = await ctx.spawn('fake-pi-cli', [], {});
+          let out = '';
+          const p = await mgr.spawnForSession('community.pi-agent', ctx.sessionId, {
+            command: 'fake-pi-cli',
+            onStdout: (chunk) => { out += chunk; }
+          });
+          await proc.wait();
+          await p.wait();
+          return { ok: true, outputText: out.trim() };
+        }
+      });
+
+      const session = await mgr.sendMessage({
+        adapterId: 'community.pi-agent:fake-pi',
+        prompt: 'hello'
+      });
+      assert.equal(session.status, 'completed');
+      assert.match(session.outputText, /spawned-ok/);
+    }
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test('External Agents UI panel supports in-panel binPath save, browse, and clear to auto-detect', async () => {
+  const doc = createMockDocument();
+  const bodyEl = createMockElement('div', doc);
+  let configuredBinPath = '';
+  let available = false;
+
+  const makeAdapter = () => ({
+    id: 'pi',
+    fullId: 'community.pi-agent:pi',
+    pluginId: 'community.pi-agent',
+    displayName: 'Pi Coding Agent',
+    availability: {
+      checked: true,
+      available,
+      command: configuredBinPath || 'pi',
+      resolvedPath: available ? (configuredBinPath || '/opt/homebrew/bin/pi') : null,
+      configBinPathKey: 'binPath',
+      configuredBinPath
+    },
+    installGuide: {
+      title: { 'zh-CN': '未检测到 pi CLI，请先安装' },
+      command: 'npm install -g @mariozechner/pi-coding-agent'
+    }
+  });
+
+  const cleanup = mountExternalAgentsPanel(bodyEl, {
+    doc,
+    initialAdapters: [makeAdapter()],
+    async fetchState() {
+      return { ok: true, adapters: [makeAdapter()], sessions: [] };
+    },
+    async browseExecutable() {
+      return { ok: true, cancelled: false, path: '/custom/bin/pi' };
+    },
+    async saveBinPath(_adapter, nextPath) {
+      configuredBinPath = nextPath;
+      available = nextPath === '/custom/bin/pi';
+      return { ok: true };
+    }
+  });
+
+  // Missing state renders manual binPath input + browse + save buttons inside install guide
+  const input = bodyEl.querySelector('#agy-ext-agent-binpath-input');
+  assert.ok(input, 'In-panel binPath input should render when unavailable');
+  assert.ok(bodyEl.querySelector('#agy-ext-agent-browse-btn'), 'In-panel browse button should render');
+  assert.ok(bodyEl.querySelector('#agy-ext-agent-save-binpath-btn'), 'In-panel save button should render');
+
+  // Click browse -> saves /custom/bin/pi and transitions to Ready
+  await bodyEl.querySelector('#agy-ext-agent-browse-btn').click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(configuredBinPath, '/custom/bin/pi');
+  assert.equal(bodyEl.querySelector('#agy-ext-agent-install-guide'), null);
+  assert.match(bodyEl.querySelector('#agy-ext-agent-resolved-path').textContent, /\/custom\/bin\/pi/);
+
+  // Expand edit path and clear to restore auto-detection
+  bodyEl.querySelector('#agy-ext-agent-edit-binpath-btn').click();
+  await bodyEl.querySelector('#agy-ext-agent-clear-binpath-btn').click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(configuredBinPath, '');
+  assert.ok(bodyEl.querySelector('#agy-ext-agent-install-guide'));
+
+  cleanup();
+});

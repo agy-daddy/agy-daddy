@@ -1043,6 +1043,12 @@ if (require.main === module) {
           },
           listAdapters() {
             return callParent('agents:listAdapters', {});
+          },
+          probeRuntime(opts = {}) {
+            return callParent('agents:probeRuntime', opts || {});
+          },
+          browseExecutable(opts = {}) {
+            return callParent('agents:browseExecutable', opts || {});
           }
         }
       };

@@ -681,7 +681,7 @@
       "permissions": [
         "agents:adapter"
       ],
-      "manifestSha512": "sha512-oBeCEyqaGmApQzQrmr4Oc+4YWD6gRN5UXCAf2bjiFc+yDwKgvYTTY06gfSwJSDxhDoKYw866cdriD/Eay2FgSQ==",
+      "manifestSha512": "sha512-KU6LMCeqv29aeKFNv1+PmzCszTFYU5Kg4r0UuxI+OCYEmx0UmX1YDEMBHk7uMC9QRYzkbZ0zX8sWMBAvpzt4qw==",
       "displayName": {
         "zh-CN": "Pi Agent 外部智能体",
         "en": "Pi Agent Adapter"

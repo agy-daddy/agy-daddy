@@ -27,6 +27,7 @@
 
 ## UI 验证与截图
 - UI 截图与图形界面操作一律在 `terminal-mac` 虚拟 Mac 中完成，禁止截取或操作宿主桌面。完整流程与已知问题见 `.agents/skills/vm-ui-verification/SKILL.md`，动手前先读。
+- 操作 `terminal-mac` 前**必须**先通过 `.agents/skills/vm-ui-verification/scripts/vm-ui.js` 完成 **加锁（`lock`）→ 健康/TCC 预检（`preflight`）→ 截图前清场（`prepare-clean`，暂关 `agy-daddy.pet`）**，并在 `trap`/`finally` 中执行 `restore` 与 `unlock`（或直接使用 `vm-ui.js run` 托管）；锁被占或预检非零退出时禁止强行并发或触碰宿主桌面。
 - 虚拟机不可用时停止视觉验证，在任务上说明现象并询问 Hubert 是否改到宿主机操作；得到明确同意前不触碰宿主桌面。
 - 未取得虚拟机截图的改动，报告中写明“未做视觉验证”及原因；截图用作证据前须确认不含个人信息。
 - **必测状态清单**：涉及 UI 的改动禁止只拍默认主页面，须按改动范围覆盖：全部关联二级弹窗与 Tab、亮/暗双主题、常规视口（`1280×800`）及矮/窄视口（弹窗必测 `1024×680`，响应式/移动端必测 `390×844`）。

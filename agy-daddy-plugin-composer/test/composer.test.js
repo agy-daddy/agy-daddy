@@ -21,6 +21,15 @@ const {
   optimizePromptText
 } = require('../src/quick-prompts');
 
+async function waitUntil(pred, timeoutMs = 2000, intervalMs = 10) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (pred()) return true;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  return Boolean(pred());
+}
+
 test('全量 12 项快捷指令池、快模型候选筛选与高危命令 9 类规则', () => {
   assert.equal(BUILTIN_QUICK_POOL.length, 12);
   assert.deepEqual(QUICK_PROMPT_GROUPS.map((g) => g.id), ['daily', 'heavy', 'tools']);
@@ -190,7 +199,7 @@ test('微内核契约 v2：isolated 世界、样式自注入、ctx.surfaces(comp
     editor.textContent = '修一下代理';
     harness.mockDoc.dispatchEvent({ type: 'input', target: editor });
     optBtn.click();
-    await new Promise((r) => setTimeout(r, 40));
+    await waitUntil(() => /请先定位代理配置/.test(editor.textContent));
     assert.match(editor.textContent, /请先定位代理配置/);
     const modelCall = rpcCalls.find((c) => c.method === 'GetModelResponse');
     assert.ok(modelCall);
@@ -460,7 +469,7 @@ test('新建未发送对话即展示快捷栏（无 UUID / 无 .surface-composer
     assert.equal(optBtn.disabled, false);
 
     optBtn.click();
-    await new Promise((r) => setTimeout(r, 40));
+    await waitUntil(() => welcomeEditor.textContent === '优化后的新建对话首次草稿');
     assert.equal(welcomeEditor.textContent, '优化后的新建对话首次草稿');
     assert.equal(rpcCalls.some((c) => c.method === 'GetModelResponse'), true);
 
@@ -536,7 +545,7 @@ test('提示词优化：多模型回退、斜杠前缀保留、自定义提示�
     const optBtn = harness.mockDoc.getElementById('agy-prompt-opt-btn');
     const undoBtn = harness.mockDoc.getElementById('agy-prompt-undo-btn');
     optBtn.click();
-    await new Promise((r) => setTimeout(r, 40));
+    await waitUntil(() => editor.textContent === '/plan 优化后任务：先定位根因再修复');
     assert.deepEqual(seenModels.slice(0, 2), ['FLASH_LOW', 'CLAUDE_LOW']);
     assert.equal(editor.textContent, '/plan 优化后任务：先定位根因再修复');
     assert.equal(optBtn.hidden, true);
@@ -550,8 +559,9 @@ test('提示词优化：多模型回退、斜杠前缀保留、自定义提示�
     harness.mockDoc.dispatchEvent({ type: 'input', target: editor });
     assert.equal(undoBtn.hidden, true);
     assert.equal(optBtn.hidden, false);
+    const prevPromptsLen1 = seenPrompts.length;
     optBtn.click();
-    await new Promise((r) => setTimeout(r, 40));
+    await waitUntil(() => seenPrompts.length > prevPromptsLen1 && undoBtn.hidden === false);
     assert.match(seenPrompts[seenPrompts.length - 1], /^CUSTOM_TEMPLATE_V1:\n重构列表渲染$/);
     assert.equal(undoBtn.hidden, false);
     assert.equal(optBtn.hidden, true);
@@ -561,8 +571,9 @@ test('提示词优化：多模型回退、斜杠前缀保留、自定义提示�
     });
     editor.textContent = '补充单测';
     harness.mockDoc.dispatchEvent({ type: 'input', target: editor });
+    const prevPromptsLen2 = seenPrompts.length;
     harness.mockDoc.getElementById('agy-prompt-opt-btn').click();
-    await new Promise((r) => setTimeout(r, 40));
+    await waitUntil(() => seenPrompts.length > prevPromptsLen2);
     assert.match(seenPrompts[seenPrompts.length - 1], /CUSTOM_NO_PLACEHOLDER[\s\S]*<draft>\n补充单测\n<\/draft>/);
 
     // 3. 全部模型失败 -> 仅在优化按钮旁显示错误状态且不篡改原草稿（不在快捷栏重复弹出）
@@ -570,9 +581,9 @@ test('提示词优化：多模型回退、斜杠前缀保留、自定义提示�
     editor.textContent = '保持原样草稿';
     harness.mockDoc.dispatchEvent({ type: 'input', target: editor });
     harness.mockDoc.getElementById('agy-prompt-opt-btn').click();
-    await new Promise((r) => setTimeout(r, 40));
-    assert.equal(editor.textContent, '保持原样草稿');
     const optStatus = harness.mockDoc.getElementById('agy-prompt-opt-status');
+    await waitUntil(() => optStatus.hidden === false && optStatus.getAttribute('data-tone') === 'error');
+    assert.equal(editor.textContent, '保持原样草稿');
     assert.equal(optStatus.hidden, false);
     assert.equal(optStatus.getAttribute('data-tone'), 'error');
     assert.match(optStatus.textContent, /429/);
@@ -714,7 +725,11 @@ test('禁止重复点击优化（请求进行中锁死）与否定词不误判�
 
     // 连续触发两次优化：第二次必须被拦截，GetModelResponse 仅发起 1 次
     const p1 = composerApi.optimizePrompt();
-    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(
+      await waitUntil(() => modelCallCount >= 1 && typeof resolveSlowRpc === 'function' && optBtn.disabled === true),
+      true,
+      'optimizePrompt should reach GetModelResponse and lock button before deduplication check'
+    );
     assert.equal(optBtn.disabled, true);
     assert.equal(optBtn.getAttribute('data-loading'), 'true');
     const p2 = await composerApi.optimizePrompt();
@@ -801,7 +816,7 @@ test('支持显示入口开关 showPromptOptimizer、默认及自定义快捷键
       preventDefault() { prevented = true; },
       stopPropagation() {}
     });
-    await new Promise((r) => setTimeout(r, 30));
+    await waitUntil(() => editor.textContent === '快捷键优化完成文本');
     assert.equal(prevented, true);
     assert.equal(editor.textContent, '快捷键优化完成文本');
 
@@ -869,7 +884,7 @@ test('支持显示入口开关 showPromptOptimizer、默认及自定义快捷键
       preventDefault() {},
       stopPropagation() {}
     });
-    await new Promise((r) => setTimeout(r, 30));
+    await waitUntil(() => editor.textContent === '快捷键优化完成文本');
     assert.equal(editor.textContent, '快捷键优化完成文本');
 
     // 5. 清空快捷键禁用，恢复入口显示开关后按钮重新出现
@@ -1027,7 +1042,11 @@ test('优化加载中动画稳定不重置、Key-Value 名称与实际命令分�
     editor.textContent = '需要优化的草稿';
     harness.mockDoc.dispatchEvent({ type: 'input', target: editor });
     const optPromise = composerApi.optimizePrompt();
-    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(
+      await waitUntil(() => typeof resolveSlowOpt === 'function' && optBtn.getAttribute('data-loading') === 'true'),
+      true,
+      'optimizePrompt should enter loading state and invoke GetModelResponse'
+    );
     assert.equal(optBtn.getAttribute('data-loading'), 'true');
     assert.equal(optBtn.getAttribute('data-icon-state'), 'loading');
     assert.match(optBtn.innerHTML, /<svg[^>]*class="agy-opt-spin"/);
@@ -1913,11 +1932,10 @@ test('回归：提示词优化失败时气泡不被感知提示遮挡、按钮�
     editor.textContent = '帮我优化这段提示词';
     doc.dispatchEvent({ type: 'input', target: editor });
     doc.getElementById('agy-prompt-opt-btn').click();
-    await new Promise((r) => setTimeout(r, 40));
-
     const optBtn = doc.getElementById('agy-prompt-opt-btn');
     const optStatus = doc.getElementById('agy-prompt-opt-status');
     const qcapToast = doc.getElementById('agy-qcap-toast');
+    await waitUntil(() => optBtn.getAttribute('data-error') === 'true' && optStatus.hidden === false);
     assert.equal(optBtn.getAttribute('data-error'), 'true');
     assert.equal(optStatus.hidden, false);
     assert.equal(optStatus.getAttribute('data-tone'), 'error');
@@ -1945,7 +1963,7 @@ test('回归：提示词优化失败时气泡不被感知提示遮挡、按钮�
     await composerApi.updateSettings({ showQuickBar: false });
     assert.equal(doc.getElementById('agy-quick-capsule-bar'), null);
     doc.getElementById('agy-prompt-opt-btn').click();
-    await new Promise((r) => setTimeout(r, 40));
+    await waitUntil(() => optStatus.hidden === false && optStatus.getAttribute('data-tone') === 'error');
     assert.equal(optStatus.hidden, false);
     assert.equal(optStatus.getAttribute('data-tone'), 'error');
     assert.match(optStatus.textContent, /429/);
@@ -1963,7 +1981,10 @@ test('回归：提示词优化失败时气泡不被感知提示遮挡、按钮�
       preventDefault() {},
       stopPropagation() {}
     });
-    await new Promise((r) => setTimeout(r, 40));
+    await waitUntil(() => {
+      const t = doc.getElementById('agy-qcap-toast');
+      return Boolean(t && t.hidden === false && t.getAttribute('data-tone') === 'error');
+    });
     const quickOnlyToast = doc.getElementById('agy-qcap-toast');
     assert.equal(quickOnlyToast.hidden, false);
     assert.equal(quickOnlyToast.getAttribute('data-tone'), 'error');
@@ -1984,7 +2005,10 @@ test('回归：提示词优化失败时气泡不被感知提示遮挡、按钮�
       preventDefault() {},
       stopPropagation() {}
     });
-    await new Promise((r) => setTimeout(r, 40));
+    await waitUntil(() => {
+      const t = doc.getElementById('agy-composer-float-toast');
+      return Boolean(t && t.hidden === false && /提示词优化超时/.test(t.textContent));
+    });
 
     const floatToast = doc.getElementById('agy-composer-float-toast');
     assert.ok(floatToast, '纯快捷键模式失败应渲染 #agy-composer-float-toast');

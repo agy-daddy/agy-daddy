@@ -441,55 +441,68 @@ test('pty-bridge: RFC 6455 framing (7/16/64-bit, fragmentation, ping/pong), live
 
     // 3. Live python3 PTY echo, resize, and 64KB ring buffer replay (POSIX pty/termios)
     if (process.platform !== 'win32') {
-      const sessionId = 'pty-test-1';
-      const ptyClient1 = await connectRawWs(ptyPort, `/ws/pty?sessionId=${sessionId}&cols=80&rows=24`);
-      let termText1 = '';
-      ptyClient1.onFrame((f) => {
-        if (f.opcode === 0x1 || f.opcode === 0x2) {
-          termText1 += f.payload.toString('utf8');
-        }
-      });
+      // Avoid inheriting heavy host interactive shells (e.g. zsh + ~/.zshrc + starship)
+      // whose startup can stall >10s under full-monorepo parallel test load.
+      const prevShell = process.env.SHELL;
+      if (fs.existsSync('/bin/sh')) {
+        process.env.SHELL = '/bin/sh';
+      }
+      try {
+        const sessionId = 'pty-test-1';
+        const ptyClient1 = await connectRawWs(ptyPort, `/ws/pty?sessionId=${sessionId}&cols=80&rows=24`);
+        let termText1 = '';
+        ptyClient1.onFrame((f) => {
+          if (f.opcode === 0x1 || f.opcode === 0x2) {
+            termText1 += f.payload.toString('utf8');
+          }
+        });
 
-      ptyClient1.sendMaskedText('echo PTY_ECHO_CHECK_99\n');
-      assert.equal(await waitUntil(() => termText1.includes('PTY_ECHO_CHECK_99'), 10000), true);
+        // Use printf format substitution so the marker only appears after the shell actually executes it
+        // (cannot false-pass on kernel PTY line-discipline input ECHO alone).
+        ptyClient1.sendMaskedText("printf 'PTY_ECHO_%s\\n' CHECK_99\n");
+        assert.equal(await waitUntil(() => termText1.includes('PTY_ECHO_CHECK_99'), 10000), true);
 
-      ptyClient1.sendMaskedText(JSON.stringify({ type: 'resize', cols: 117, rows: 39 }));
-      let nextSizeProbeAt = 0;
-      const resized = await waitUntil(() => {
-        if (termText1.includes('39 117')) return true;
-        const now = Date.now();
-        if (now >= nextSizeProbeAt) {
-          nextSizeProbeAt = now + 120;
-          ptyClient1.sendMaskedText('stty size\n');
-        }
-        return false;
-      }, 10000);
-      assert.equal(resized, true);
+        ptyClient1.sendMaskedText(JSON.stringify({ type: 'resize', cols: 117, rows: 39 }));
+        let nextSizeProbeAt = 0;
+        const resized = await waitUntil(() => {
+          if (termText1.includes('39 117')) return true;
+          const now = Date.now();
+          if (now >= nextSizeProbeAt) {
+            nextSizeProbeAt = now + 200;
+            ptyClient1.sendMaskedText('stty size\n');
+          }
+          return false;
+        }, 10000);
+        assert.equal(resized, true);
 
-      // Verify 64KB ring buffer caps at exactly 65536 bytes while retaining tail
-      const sessionObj = ptyMgr.getOrCreateSession({ sessionId }).session;
-      const bigPayload = 'A'.repeat(70000) + 'TAIL_MARKER_64K';
-      sessionObj.ring.push(Buffer.from(bigPayload, 'utf8'));
-      const snap = sessionObj.getReplayBuffer();
-      assert.equal(snap.length, RING_BUFFER_BYTES);
-      assert.ok(snap.toString('utf8').endsWith('TAIL_MARKER_64K'));
+        // Verify 64KB ring buffer caps at exactly 65536 bytes while retaining tail
+        const sessionObj = ptyMgr.getOrCreateSession({ sessionId }).session;
+        const bigPayload = 'A'.repeat(70000) + 'TAIL_MARKER_64K';
+        sessionObj.ring.push(Buffer.from(bigPayload, 'utf8'));
+        const snap = sessionObj.getReplayBuffer();
+        assert.equal(snap.length, RING_BUFFER_BYTES);
+        assert.ok(snap.toString('utf8').endsWith('TAIL_MARKER_64K'));
 
-      // Disconnect client1 and reconnect client2 to confirm replay
-      ptyClient1.sendClose(1000, 'detach');
-      await waitUntil(() => ptyClient1.socket.destroyed || ptyClient1.socket.writableEnded, 1000);
-      ptyClient1.closeNow();
+        // Disconnect client1 and reconnect client2 to confirm replay
+        ptyClient1.sendClose(1000, 'detach');
+        await waitUntil(() => ptyClient1.socket.destroyed || ptyClient1.socket.writableEnded, 1000);
+        ptyClient1.closeNow();
 
-      const ptyClient2 = await connectRawWs(ptyPort, `/ws/pty?sessionId=${sessionId}`);
-      let termText2 = '';
-      ptyClient2.onFrame((f) => {
-        if (f.opcode === 0x1 || f.opcode === 0x2) {
-          termText2 += f.payload.toString('utf8');
-        }
-      });
-      assert.equal(await waitUntil(() => termText2.includes('TAIL_MARKER_64K'), 10000), true);
-      ptyClient2.closeNow();
+        const ptyClient2 = await connectRawWs(ptyPort, `/ws/pty?sessionId=${sessionId}`);
+        let termText2 = '';
+        ptyClient2.onFrame((f) => {
+          if (f.opcode === 0x1 || f.opcode === 0x2) {
+            termText2 += f.payload.toString('utf8');
+          }
+        });
+        assert.equal(await waitUntil(() => termText2.includes('TAIL_MARKER_64K'), 10000), true);
+        ptyClient2.closeNow();
 
-      assert.equal(ptyMgr.listSessions().length, 1);
+        assert.equal(ptyMgr.listSessions().length, 1);
+      } finally {
+        if (prevShell === undefined) delete process.env.SHELL;
+        else process.env.SHELL = prevShell;
+      }
     }
   } finally {
     ptyMgr.disposeAll();

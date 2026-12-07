@@ -14,7 +14,7 @@
       "type": "boolean",
       "default": true,
       "label": { "zh-CN": "显示顶栏示例胶囊", "en": "Show topbar sample badge" },
-      "description": { "zh-CN": "在顶栏右侧集群挂载示例状态胶囊入口", "en": "Mount the sample capsule inside the topbar right cluster" }
+      "description": { "zh-CN": "在顶栏右侧显示示例状态胶囊", "en": "Show the sample status capsule on the right side of the topbar" }
     }
   ],
   "actions": [

@@ -9,8 +9,8 @@
     "en": "Hello Sample Plugin"
   },
   "description": {
-    "zh-CN": "Agy-Daddy 微内核 v2 官方示例插件（isolated 世界、全托管配置、声明式命令与样式自注入）",
-    "en": "Official Agy-Daddy microkernel v2 starter plugin (isolated world, host-managed settings, commands, and scoped style injection)"
+    "zh-CN": "Agy-Daddy 插件开发模板，包含配置项、命令注册与样式隔离示例",
+    "en": "Starter template for Agy-Daddy plugins with managed settings, commands, and scoped styles"
   },
   "engines": {
     "agyDaddy": "^1.0.0",

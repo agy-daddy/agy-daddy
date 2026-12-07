@@ -532,19 +532,18 @@ select:focus-visible {
 
 .cc-page-header {
   width: 100%;
-  padding: 18px 32px 14px;
-  border-bottom: 1px solid var(--cc-border);
+  padding: var(--cc-align-pad-top, 28px) var(--cc-align-pad-right, 32px) 12px var(--cc-align-pad-left, 32px);
   background: var(--cc-bg);
   flex-shrink: 0;
 }
 
 .cc-header-inner {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px 16px;
-  max-width: 1120px;
+  max-width: var(--cc-align-max-width, 896px);
   margin: 0 auto;
   width: 100%;
 }
@@ -588,6 +587,8 @@ select:focus-visible {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  min-height: var(--cc-align-title-h, 28px);
+  transform: translateY(var(--cc-align-right-offset-y, 0px));
   flex-shrink: 0;
 }
 
@@ -595,24 +596,25 @@ select:focus-visible {
   flex: 1 1 0%;
   min-height: 0;
   overflow-y: auto;
-  padding: 20px 32px 36px;
+  scrollbar-gutter: stable;
+  padding: 12px calc(max(0px, var(--cc-align-pad-right, 32px) - var(--cc-scrollbar-gutter, 0px))) 36px var(--cc-align-pad-left, 32px);
 }
 
 .cc-page-inner {
   display: flex;
   flex-direction: column;
   gap: 20px;
-  max-width: 1120px;
+  max-width: var(--cc-align-max-width, 896px);
   margin: 0 auto;
   width: 100%;
 }
 
 @media (max-width: 720px) {
-  .cc-page-header {
-    padding: 14px 18px 12px;
+  .cc-page-shell:not([data-layout-aligned="native"]) .cc-page-header {
+    padding: 16px 18px 10px;
   }
-  .cc-page-scroll {
-    padding: 16px 18px 28px;
+  .cc-page-shell:not([data-layout-aligned="native"]) .cc-page-scroll {
+    padding: 12px 18px 28px;
   }
 }
 
@@ -1562,8 +1564,9 @@ select:focus-visible {
 .cc-header-switch-tooltip {
   position: absolute;
   top: calc(100% + 8px);
-  left: 50%;
-  transform: translateX(-50%) translateY(-2px);
+  right: 0;
+  left: auto;
+  transform: translateY(-2px);
   padding: 4px 8px;
   border-radius: 6px;
   background: var(--cc-card);
@@ -1584,7 +1587,7 @@ select:focus-visible {
 .cc-header-switch:focus-visible + .cc-header-switch-tooltip {
   opacity: 1;
   visibility: visible;
-  transform: translateX(-50%) translateY(0);
+  transform: translateY(0);
 }
 
 /* Workspace context banner shown only under Workspace scope */

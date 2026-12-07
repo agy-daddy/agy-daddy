@@ -9,8 +9,8 @@
     "en": "CLI Terminal Launcher"
   },
   "description": {
-    "zh-CN": "顶栏 CLI 胶囊与多平台/多复用器（Rex/WezTerm/tmux）终端一键启动",
-    "en": "Topbar CLI capsule and one-click terminal launcher across Rex, WezTerm, tmux, and system shells"
+    "zh-CN": "顶栏 CLI 胶囊与一键终端启动器，支持 Rex、WezTerm、tmux 及系统终端",
+    "en": "Topbar CLI capsule and one-click terminal launcher for Rex, WezTerm, tmux, and system shells"
   },
   "engines": {
     "agyDaddy": "^1.0.0",

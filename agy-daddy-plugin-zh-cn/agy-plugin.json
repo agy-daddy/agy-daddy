@@ -17,7 +17,7 @@
     "en": "Client Multi-Language Localization"
   },
   "description": {
-    "zh-CN": "10 语言界面全量词典与正则翻译（简/繁/日/韩/西/葡/法/俄/意/英）、无重启切换、思维链多模转译（含 Antigravity 内置模型）与双语对照",
+    "zh-CN": "支持 10 种语言无重启切换与思考过程多模式翻译，提供双语对照显示",
     "zh-TW": "10 語言介面全量詞典與正則翻譯（簡/繁/日/韓/西/葡/法/俄/義/英）、免重啟切換、思維鏈多模轉譯（含 Antigravity 內置模型）與雙語對照",
     "ja": "10言語対応のUI辞書・正規表現ローカライズ、再起動不要の切替、Antigravity内蔵モデル含む思考プロセス多モード翻訳・対訳表示",
     "ko": "10개 언어 UI 사전·정규식 현지화, 재시작 없는 전환, Antigravity 내장 모델 포함 사고 과정(CoT) 다중 모드 번역 및 대조 표시",
@@ -26,7 +26,7 @@
     "fr": "Localisation d'interface en 10 langues, bascule sans redémarrage et traduction CoT multimode (modèle Antigravity intégré inclus) bilingue",
     "ru": "Локализация интерфейса на 10 языках, переключение без перезапуска и многорежимный перевод CoT (включая встроенную модель Antigravity)",
     "it": "Localizzazione interfaccia in 10 lingue, cambio senza riavvio e traduzione CoT multimodale (incluso modello integrato Antigravity) bilingue",
-    "en": "10-language UI dictionary/regex localization, zero-restart switching, and multi-mode Chain-of-Thought translation (including built-in Antigravity RPC models)"
+    "en": "10-language UI localization with instant switching and bilingual Chain-of-Thought translation"
   },
   "engines": {
     "agyDaddy": "^1.0.0",

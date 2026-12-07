@@ -173,7 +173,7 @@ function formatAttachmentMeta(attachments) {
 
 function renderPanelHtml(snapshot, onRescan, liveSpeed = null, opts = {}) {
   if (!snapshot || !snapshot.hasSession) {
-    return '暂无活跃 Antigravity 会话，点击刷新以采样。';
+    return '当前无活跃对话，点击刷新开始采样';
   }
   const su = snapshot.sessionUsage || {};
   const sessionTotal = su.totalTokens ?? snapshot.used ?? 0;
@@ -197,7 +197,7 @@ function renderPanelHtml(snapshot, onRescan, liveSpeed = null, opts = {}) {
     }
   }
   lines.push(
-    `生成速度: ${speedText} · 纯吐字 ${snapshot.speed?.streamingTps ?? '--'} tok/s · TTFT ${liveSpeed?.active ? (liveSpeed.ttft ?? '--') : (snapshot.speed?.ttft ?? '--')}s`,
+    `生成速度: ${speedText} · 纯流式 ${snapshot.speed?.streamingTps ?? '--'} tok/s · TTFT ${liveSpeed?.active ? (liveSpeed.ttft ?? '--') : (snapshot.speed?.ttft ?? '--')}s`,
     formatAttachmentMeta(snapshot.attachments)
   );
   const groups = buildSortedGroups(snapshot.groups);
@@ -590,7 +590,7 @@ async function mount(ctx) {
     // 1. Header: 模型名 + 仅在异常/流式时出现的状态标签 + 安静幽灵刷新按钮
     const header = buildEl(docRef, 'div', 'ag-ctx-header');
     const modelWrap = buildEl(docRef, 'div', 'ag-ctx-model-wrap');
-    modelWrap.appendChild(buildEl(docRef, 'span', 'ag-ctx-model', snap?.hasSession ? (snap.model || 'Unknown') : '等待会话采样'));
+    modelWrap.appendChild(buildEl(docRef, 'span', 'ag-ctx-model', snap?.hasSession ? (snap.model || 'Unknown') : '等待对话采样'));
     if (snap?.hasSession) {
       const badge = formatStatusBadge(snap, liveSpeed);
       if (badge) {
@@ -604,7 +604,7 @@ async function mount(ctx) {
     const rescanBtn = buildEl(docRef, 'button', 'ag-ctx-refresh');
     rescanBtn.type = 'button';
     rescanBtn.setAttribute('aria-label', '重新扫描');
-    rescanBtn.setAttribute('title', '重新扫描当前会话');
+    rescanBtn.setAttribute('title', '重新扫描当前对话');
     const rescanIcon = buildEl(docRef, 'span', 'ag-svg-icon');
     rescanIcon.setAttribute('aria-hidden', 'true');
     rescanIcon.innerHTML = REFRESH_ICON_SVG;
@@ -615,7 +615,7 @@ async function mount(ctx) {
     panelNode.appendChild(header);
 
     if (!snap || !snap.hasSession) {
-      panelNode.appendChild(buildEl(docRef, 'div', 'ag-ctx-empty', '暂无活跃 Antigravity 会话，点击刷新以采样。'));
+      panelNode.appendChild(buildEl(docRef, 'div', 'ag-ctx-empty', '当前无活跃对话，点击刷新开始采样'));
       return;
     }
 
@@ -714,7 +714,7 @@ async function mount(ctx) {
 
     const sessSub = buildEl(docRef, 'div', 'ag-ctx-subline');
     sessSub.appendChild(buildEl(docRef, 'span', '', `思考 ${formatTokensShort(su.thinkingTokens || 0)} · 回答 ${formatTokensShort(su.responseTokens ?? su.outputTokens ?? 0)}`));
-    sessSub.appendChild(buildEl(docRef, 'span', '', '独立于顶栏用量'));
+    sessSub.appendChild(buildEl(docRef, 'span', '', '仅统计本对话'));
     sessSec.appendChild(sessSub);
 
     if (settings.showCost && snap.showCost !== false) {
@@ -777,7 +777,7 @@ async function mount(ctx) {
 
     speedSec.appendChild(renderMetricRow(docRef, [
       { label: '总速率', value: activeTpsVal },
-      { label: '纯吐字', value: pureStreamVal },
+      { label: '纯流式', value: pureStreamVal },
       { label: '首字', value: ttftVal },
       { label: '均速', value: avgVal }
     ]));
@@ -789,7 +789,7 @@ async function mount(ctx) {
     const speedSub = buildEl(docRef, 'div', 'ag-ctx-subline');
     speedSub.appendChild(buildEl(docRef, 'span', '', `本步 ${stepOut} · ${stepDur}s`));
     if (su.avgStreamingTps) {
-      speedSub.appendChild(buildEl(docRef, 'span', '', `纯吐字均速 ${su.avgStreamingTps}/s`));
+      speedSub.appendChild(buildEl(docRef, 'span', '', `纯流式均速 ${su.avgStreamingTps}/s`));
     }
     speedSec.appendChild(speedSub);
     panelNode.appendChild(speedSec);
@@ -839,7 +839,7 @@ async function mount(ctx) {
       '上下文窗口：单次请求的记忆容量（外环=占用、内环=缓存命中），刻度线为预警/断崖阈值，建议超 240K 时执行 /compact。',
       '本对话累计：仅汇总当前对话全轮次模型消耗，与顶栏「用量」的跨会话历史总账相互独立。',
       '参考费用：联动「用量」插件按当前币种与模型 API 公开费率估算本对话花费（未启用用量插件或关闭开关时自动隐藏）。',
-      '生成速度：总速率含首字等待 (TTFT)，纯吐字仅计流式输出阶段；生成中带 ~ 为实时估算，完成后切回实测值。'
+      '生成速度：总速率含首字等待 (TTFT)，纯流式仅计流式输出阶段；生成中带 ~ 为实时估算，完成后切回实测值。'
     ]) {
       helpList.appendChild(buildEl(docRef, 'li', '', tip));
     }

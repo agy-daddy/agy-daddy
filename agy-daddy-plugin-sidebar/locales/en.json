@@ -86,7 +86,7 @@
   "confirm.removeWorktree": "Remove worktree \"{label}\"? The Git branch will be kept.",
   "confirm.deleteProject": "Remove project \"{name}\" from the sidebar? Local files on disk will not be deleted.",
   "toast.copiedProjectName": "Copied project name: {name}",
-  "guidance.crossWorkspace": "This session is sandboxed to {worktreePath} (current native window: {windowPath})",
+  "guidance.crossWorkspace": "This session belongs to workspace {worktreePath} (current window: {windowPath})",
   "guidance.unknownWindow": "Unknown window",
   "aria.sidebar": "Workspace sidebar",
   "aria.search": "Search workspaces and sessions",

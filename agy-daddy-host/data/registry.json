@@ -55,7 +55,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-zh-cn",
       "npmPackage": "@agy-daddy/plugin-zh-cn",
-      "description": "10 语言界面全量词典与正则翻译（简/繁/日/韩/西/葡/法/俄/意/英）、无重启切换、思考与会话标题零 Token 翻译"
+      "description": "支持 10 种语言无重启切换与思考过程多模式翻译，提供双语对照显示"
     },
     {
       "shortName": "cli",
@@ -80,7 +80,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-cli",
       "npmPackage": "@agy-daddy/plugin-cli",
-      "description": "顶栏 CLI 胶囊与多平台/多复用器（Rex/WezTerm/tmux）终端一键启动"
+      "description": "顶栏 CLI 胶囊与一键终端启动器，支持 Rex、WezTerm、tmux 及系统终端"
     },
     {
       "shortName": "context",
@@ -106,7 +106,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-context",
       "npmPackage": "@agy-daddy/plugin-context",
-      "description": "当前对话实时状态面板与单点胶囊（上下文窗口、本对话累计 Token 与实时生成速度，顶栏或输入框下方二选一）"
+      "description": "实时监测当前对话的上下文窗口、累计 Token 与生成速度，支持在输入框下方或顶栏显示胶囊及详情浮窗"
     },
     {
       "shortName": "usage",
@@ -159,7 +159,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-chat-nav",
       "npmPackage": "@agy-daddy/plugin-chat-nav",
-      "description": "右侧悬浮导航（顶/底/上下轮/思考展开与防折叠）、对话全文/正则检索、复制会话 ID 与多格式对话导出（MD/HTML/PDF）、内联文件编辑器与 Cmd+外链"
+      "description": "对话大纲与轮次导航、代码块折叠、全文检索、多格式导出及批量会话管理"
     },
     {
       "shortName": "quota",
@@ -210,7 +210,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-composer",
       "npmPackage": "@agy-daddy/plugin-composer",
-      "description": "快捷提示词栏、幽灵追问补全、提示词优化与 Auto-Accept/高危预警"
+      "description": "输入框快捷指令栏、提示词一键优化与撤回、Tab 下一步幽灵建议与高危命令拦截"
     },
     {
       "shortName": "remote",
@@ -383,7 +383,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-sidebar",
       "npmPackage": "@agy-daddy/plugin-sidebar",
-      "description": "零侵入左侧边栏增强：项目分组、拖拽排序、Git 多 Worktree 子组聚合与会话沙盒强绑定"
+      "description": "左侧边栏增强：项目分组、拖拽排序、Git 工作树聚合与工作区对话隔离"
     },
     {
       "shortName": "viewer",

@@ -1,5 +1,5 @@
 {
-  "title": { "zh-CN": "输入框增强与安全自动化", "en": "Composer Enhancements" },
+  "title": { "zh-CN": "输入框增强", "en": "Composer Enhancements" },
   "fields": [
     {
       "key": "dispatchMode",
@@ -43,7 +43,7 @@
       "default": true,
       "group": { "zh-CN": "输入辅助", "en": "Editing Assistance" },
       "label": { "zh-CN": "上下文感知动态快捷条目", "en": "Context-aware quick items" },
-      "description": { "zh-CN": "零 Token 本地信号感知（新建对话、上下文水位、生成中、报错/网页/完成回复），在不打乱自定义顺序的前提下动态补充或高亮最相关快捷按钮", "en": "Uses zero-token local signals (new chat, context risk, busy state, reply keywords) to adapt quick buttons without scrambling your custom order" }
+      "description": { "zh-CN": "根据当前对话状态（新建、上下文水位、生成中、报错等）动态补充或高亮相关快捷按钮，不消耗额外 Token", "en": "Uses zero-token local signals (new chat, context risk, busy state, reply keywords) to adapt quick buttons without scrambling your custom order" }
     },
     {
       "key": "autoSummarizeFrequentPrompts",
@@ -51,7 +51,7 @@
       "default": false,
       "group": { "zh-CN": "快捷输入栏", "en": "Quick Input Bar" },
       "label": { "zh-CN": "自动总结历史高频手动发送词", "en": "Auto-summarize frequent manual prompts" },
-      "description": { "zh-CN": "开启后允许调用快速模型分析全部历史会话中的手动发送记录，自动提炼高频指令到下方可添加列表中（也可随时点击下方「手动总结高频手动发送词」按钮立即生成）", "en": "Allow calling a fast LLM to analyze manual prompts across all historical sessions and populate addable Key-Value items below" }
+      "description": { "zh-CN": "开启后自动分析历史对话中的常用发送词，提炼为快捷条目（也可随时点击下方按钮手动总结）", "en": "Allow calling a fast LLM to analyze manual prompts across all historical sessions and populate addable items below" }
     },
     {
       "key": "quickItems",
@@ -60,19 +60,19 @@
       "default": ["compact", "plan", "goal", "reload"],
       "group": { "zh-CN": "快捷输入栏", "en": "Quick Input Bar" },
       "label": { "zh-CN": "快捷输入条目与显示顺序", "en": "Quick input items & order" },
-      "description": { "zh-CN": "自定义输入框上方展示的快捷按钮及其排列顺序；UI 展示名称，点击后向输入框填充对应命令。可从预设池或历史高频总结添加、调整顺序或新建条目", "en": "Customize quick buttons above the composer (Key-Value: UI shows label, clicking fills actual command)" },
+      "description": { "zh-CN": "自定义输入框上方的快捷按钮与顺序；按钮显示名称，点击后向输入框填入对应指令", "en": "Customize quick buttons above the composer (button shows label, clicking fills command)" },
       "itemEditor": {
         "kind": "ordered-preset-list",
         "allowCustom": true,
         "labelPlaceholder": { "zh-CN": "UI 显示名称（如 提交 PR）", "en": "UI display label (e.g. Create PR)" },
         "textPlaceholder": { "zh-CN": "实际填充命令或提示词（如 请运行测试并提交 PR）", "en": "Actual command or prompt to fill..." },
         "dynamicPresetsCommand": "composer.listFrequentPrompts",
-        "dynamicPoolTitle": { "zh-CN": "历史高频手动发送词（模型分析提炼，点击添加到上方，UI 仅显示名称）：", "en": "Frequent manual prompts (AI-summarized; click to add):" },
-        "dynamicEmptyHint": { "zh-CN": "暂无已提炼的高频词，点击右侧按钮立即分析全部历史会话", "en": "No summarized frequent prompts yet; click the button on the right to analyze sessions" },
+        "dynamicPoolTitle": { "zh-CN": "历史高频发送词（点击添加到上方）：", "en": "Frequent manual prompts (AI-summarized; click to add):" },
+        "dynamicEmptyHint": { "zh-CN": "暂无已提炼的高频词，点击右侧按钮立即分析历史对话", "en": "No summarized frequent prompts yet; click the button on the right to analyze sessions" },
         "dynamicAction": {
           "id": "summarize-frequent",
           "command": "composer.summarizeFrequentPrompts",
-          "label": { "zh-CN": "手动总结高频手动发送词", "en": "Summarize Frequent Prompts" }
+          "label": { "zh-CN": "立即总结高频发送词", "en": "Summarize Frequent Prompts" }
         },
         "presets": [
           {
@@ -207,7 +207,7 @@
       "default": true,
       "group": { "zh-CN": "安全与自动化", "en": "Safety & Automation" },
       "label": { "zh-CN": "发送前密钥 / Token 检测", "en": "Pre-send secret / token guard" },
-      "description": { "zh-CN": "点击发送或按回车前在本地检测输入框中的 API Key、Token、私钥等敏感信息（使用宿主脱敏底座规则，不向外部发送文本）", "en": "Scan composer text locally before sending for API keys, tokens, and private keys using host redactor rules" }
+      "description": { "zh-CN": "发送前在本地检测 API Key、Token、私钥等敏感信息，不向外部发送文本", "en": "Scan composer text locally before sending for API keys, tokens, and private keys without sending text externally" }
     },
     {
       "key": "secretGuardAction",
@@ -219,7 +219,7 @@
         { "value": "auto-redact", "label": { "zh-CN": "直接脱敏后发送", "en": "Auto-redact and send" } }
       ],
       "label": { "zh-CN": "命中敏感信息后的行为", "en": "Action when secrets are detected" },
-      "description": { "zh-CN": "「拦下并提示确认」会弹窗展示掩码命中项供选择一键脱敏/仍然发送/取消；「直接脱敏后发送」会自动替换为部分掩码后发出", "en": "Prompt shows masked matches with Redact & Send / Send Anyway / Cancel; Auto-redact replaces matches with partial masks before sending" }
+      "description": { "zh-CN": "「拦下并提示确认」会弹窗展示已遮掩的命中项；「直接脱敏后发送」会自动遮掩敏感部分后发出", "en": "Prompt shows masked matches with Redact & Send / Send Anyway / Cancel; Auto-redact replaces matches with partial masks before sending" }
     },
     {
       "key": "secretGuardWhitelist",

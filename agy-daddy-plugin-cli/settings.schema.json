@@ -7,7 +7,7 @@
       "default": "auto",
       "group": { "zh-CN": "终端环境", "en": "Terminal Environment" },
       "options": [
-        { "value": "auto", "label": "自动探测" },
+        { "value": "auto", "label": { "zh-CN": "自动探测", "en": "Auto-detect" } },
         { "value": "terminal", "label": "macOS Terminal.app" },
         { "value": "iterm2", "label": "iTerm2" },
         { "value": "ghostty", "label": "Ghostty" },

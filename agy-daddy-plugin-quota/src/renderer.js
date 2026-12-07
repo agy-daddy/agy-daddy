@@ -131,7 +131,7 @@ function formatBackoffChipText(backoff, nowMs) {
   const hasUntil = Number.isFinite(untilMs) && untilMs > 0;
   const rawRemainMs = hasUntil ? untilMs - nowMs : Number(backoff?.retryAfterMs || 0);
   const mins = Math.max(1, Math.ceil(Math.max(0, rawRemainMs) / 60000));
-  return `请求退避中 (HTTP ${statusCode} · 约 ${mins} 分钟后恢复)`;
+  return `请求受限 (HTTP ${statusCode} · 约 ${mins} 分钟后重试)`;
 }
 
 function normalizeQuotaSettings(raw = {}) {
@@ -413,7 +413,7 @@ async function mount(ctx, options = {}) {
       if (latestSnapshot.source === 'cli') lines.push(t(activeLocale, 'cli.badge.source'));
       if (latestSnapshot.ultraSubTier) lines.push(`订阅倍率: Ultra ${latestSnapshot.ultraSubTier} (${latestSnapshot.quotaMultiplier}x)`);
       const ovText = formatSummaryChipText(latestSnapshot.tightestFraction, latestSnapshot.tightestPercentText, latestSnapshot.highestUsedPercentText);
-      if (ovText && ovText !== '--') lines.push(`短板总览: ${ovText}`);
+      if (ovText && ovText !== '--') lines.push(`最低可用: ${ovText}`);
       for (const p of latestSnapshot.pools) {
         const fiveTxt = p.fiveHourBucket ? `5h ${modeLabel}:${formatPoolStatText(p.fiveHourBucket, settings.quotaDisplayMode)}` : '';
         const wkTxt = p.weeklyBucket ? `每周 ${modeLabel}:${formatPoolStatText(p.weeklyBucket, settings.quotaDisplayMode)}` : '';
@@ -435,7 +435,7 @@ async function mount(ctx, options = {}) {
       latestSnapshot?.highestUsedPercentText
     );
     if (latestSnapshot && overviewChipText && overviewChipText !== '--') {
-      const chip = buildEl(panelDoc, 'span', 'ag-chip', `短板总览: ${overviewChipText}`);
+      const chip = buildEl(panelDoc, 'span', 'ag-chip', `最低可用: ${overviewChipText}`);
       const tone = fractionTone(latestSnapshot.tightestFraction);
       if (tone !== 'ok') chip.setAttribute('data-tone', tone);
       chipsWrap.appendChild(chip);
@@ -607,7 +607,7 @@ async function mount(ctx, options = {}) {
       : baseTitle;
     if (latestSnapshot?.backoff?.active) {
       const statusCode = Number(latestSnapshot.backoff.statusCode || 429);
-      title = `${title} · 退避中 (HTTP ${statusCode})`;
+      title = `${title} · 请求受限 (HTTP ${statusCode})`;
     }
 
     if (typeof ctx.topbar?.updateUnit === 'function') {

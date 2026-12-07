@@ -969,13 +969,13 @@ async function mount(ctx, options = {}) {
     if (!raw) {
       message = '提示词优化失败，请重试';
     } else if (/Forbidden token|Forbidden origin/i.test(raw)) {
-      message = '底座桥接鉴权已过期，请重载插件或刷新窗口';
+      message = '后台连接已过期，请重新加载插件或刷新窗口';
     } else if (/Route not found/i.test(raw)) {
-      message = '提示词优化路由未注册，请重载插件';
+      message = '提示词优化服务未就绪，请重新加载插件';
     } else if (fromBridgeTransport && /Bridge unavailable|Failed to fetch|ECONNREFUSED|NetworkError/i.test(raw)) {
-      message = '底座桥接服务不可用，请确认 Agy-Daddy 已运行';
+      message = '后台服务未连接，请先启动 Agy-Daddy';
     } else if (!fromBridgeTransport && /Unable to resolve LanguageServer RPC credentials|ECONNREFUSED|ECONNRESET|socket hang up/i.test(raw)) {
-      message = '未能连接 Antigravity 语言服务，请确认已登录并重试';
+      message = '无法连接 Antigravity 服务，请确认已登录并重试';
     } else if (/HTTP 401|HTTP 403/i.test(raw)) {
       message = 'Antigravity 登录态已失效，请重新登录后重试';
     } else if (/ROUTE_TIMEOUT|\bETIMEDOUT\b|timeout|HTTP 502|HTTP 504/i.test(raw)) {

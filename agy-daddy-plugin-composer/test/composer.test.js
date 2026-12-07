@@ -2056,8 +2056,8 @@ test('回归：区分后端 RPC ECONNREFUSED、真桥接传输失败与桥接鉴
     doc.getElementById('agy-prompt-opt-btn').click();
     await new Promise((r) => setTimeout(r, 30));
     const statusText = doc.getElementById('agy-prompt-opt-status').textContent;
-    assert.match(statusText, /未能连接 Antigravity 语言服务/);
-    assert.doesNotMatch(statusText, /底座桥接服务不可用/);
+    assert.match(statusText, /无法连接 Antigravity 服务/);
+    assert.doesNotMatch(statusText, /后台服务未连接/);
     assert.equal(doc.getElementById('agy-qcap-toast').hidden, true);
     dispose();
   }
@@ -2075,7 +2075,7 @@ test('回归：区分后端 RPC ECONNREFUSED、真桥接传输失败与桥接鉴
     await mount(ctx, { document: doc });
     doc.getElementById('agy-prompt-opt-btn').click();
     await new Promise((r) => setTimeout(r, 30));
-    assert.match(doc.getElementById('agy-prompt-opt-status').textContent, /底座桥接服务不可用/);
+    assert.match(doc.getElementById('agy-prompt-opt-status').textContent, /后台服务未连接/);
     assert.equal(doc.getElementById('agy-qcap-toast').hidden, true);
     dispose();
   }
@@ -2093,7 +2093,7 @@ test('回归：区分后端 RPC ECONNREFUSED、真桥接传输失败与桥接鉴
     await mount(ctx, { document: doc });
     doc.getElementById('agy-prompt-opt-btn').click();
     await new Promise((r) => setTimeout(r, 30));
-    assert.match(doc.getElementById('agy-prompt-opt-status').textContent, /底座桥接鉴权已过期/);
+    assert.match(doc.getElementById('agy-prompt-opt-status').textContent, /后台连接已过期/);
     assert.equal(doc.getElementById('agy-qcap-toast').hidden, true);
     dispose();
   }

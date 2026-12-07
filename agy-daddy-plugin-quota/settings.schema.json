@@ -11,7 +11,7 @@
       "unit": { "zh-CN": "毫秒", "en": "ms" },
       "placeholder": "60000",
       "label": { "zh-CN": "配额自动刷新间隔", "en": "Quota refresh interval" },
-      "description": { "zh-CN": "后台拉取本地 Antigravity 配额快照的基础时间间隔（30,000–3,600,000 ms，即 30 秒至 60 分钟；窗口隐藏或空闲时自动暂停）", "en": "Base polling cadence for refreshing local Antigravity quota snapshots (30,000–3,600,000 ms, i.e. 30s–60m; auto-paused when hidden or idle)" }
+      "description": { "zh-CN": "后台自动刷新配额的时间间隔（30 秒至 60 分钟；窗口隐藏或空闲时自动暂停）", "en": "Base polling interval for refreshing quota snapshots (30s–60m; auto-paused when hidden or idle)" }
     },
     {
       "key": "pollJitterPercent",
@@ -23,7 +23,7 @@
       "unit": { "zh-CN": "%", "en": "%" },
       "placeholder": "20",
       "label": { "zh-CN": "轮询随机偏移量 (±%)", "en": "Polling random jitter (±%)" },
-      "description": { "zh-CN": "每次自动刷新在基础间隔上叠加 ±0%–±50% 随机偏移（默认 ±20%），打散固定周期探测特征；设为 0 则关闭随机偏移", "en": "Adds a random ±0%–±50% offset to each polling interval (default ±20%) to avoid fixed-cadence probes; set 0 to disable" }
+      "description": { "zh-CN": "每次刷新在基础间隔上增加 ±0%–±50% 随机偏移，避免固定周期请求；设为 0 关闭", "en": "Adds a random ±0%–±50% offset to each polling interval to avoid fixed-cadence requests; set 0 to disable" }
     },
     {
       "key": "topbarCountdownMode",
@@ -57,7 +57,7 @@
       "default": false,
       "group": { "zh-CN": "数据源", "en": "Data Source" },
       "label": { "zh-CN": "使用 agy /usage CLI 数据源（实验性）", "en": "Use agy /usage CLI data source (experimental)" },
-      "description": { "zh-CN": "默认关闭（使用本地 IDE RPC）。开启后需在顶栏配额浮窗中二次确认：属于非官方支持用法，将调用本机 agy CLI 并作用于本机登录的 agy 账号；关闭后立即中止 CLI 并切回 RPC", "en": "Disabled by default (uses local IDE RPC). When enabled, you must confirm in the quota popover: not officially supported and runs against your locally signed-in agy account; disabling immediately aborts CLI calls and returns to RPC" }
+      "description": { "zh-CN": "默认关闭（使用本地接口）。开启后需在配额浮窗中确认：将调用本机 agy CLI 读取当前登录账号的配额；关闭后立即切回本地接口", "en": "Disabled by default (uses local API). When enabled, you must confirm in the quota popover: runs local agy CLI against your signed-in account; disabling immediately returns to local API" }
     },
     {
       "key": "capsuleColorRules",

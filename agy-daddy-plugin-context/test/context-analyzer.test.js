@@ -482,7 +482,7 @@ test('formatReferenceCost 与 collectSessionGeneratorCalls 正确格式化 USD/C
   assert.equal(segsWithCost.map((s) => s.kind).join(','), 'window,session,cost,speed');
   assert.equal(segsWithCost[2].text, '$0.05');
   assert.match(formatTopbarRingLabel(snapWithCost, true, null, true), /\$0\.05/);
-  assert.match(buildCapsuleTooltip(snapWithCost, { showCost: true }), /当前会话参考费用: \$0\.05/);
+  assert.match(buildCapsuleTooltip(snapWithCost, { showCost: true }), /本对话参考费用: \$0\.05/);
   assert.match(renderPanelHtml(snapWithCost, null, null, { showCost: true }), /参考费用: \$0\.05/);
 
   const segsHiddenCost = buildCapsuleSegments(snapWithCost, { showSpeed: true, showCost: false });

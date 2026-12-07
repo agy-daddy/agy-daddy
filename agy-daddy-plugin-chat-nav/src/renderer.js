@@ -1073,7 +1073,7 @@ async function mount(ctx, options = {}) {
 
   async function refreshBatchSessions() {
     if (typeof ctx.bridge?.post !== 'function') {
-      if (batchStatusEl) batchStatusEl.textContent = 'Bridge 不可用，无法读取会话列表';
+      if (batchStatusEl) batchStatusEl.textContent = '后台服务未连接，无法读取会话列表';
       return { ok: false, error: 'NO_BRIDGE', sessions: [] };
     }
     batchLoading = true;
@@ -1091,7 +1091,7 @@ async function mount(ctx, options = {}) {
         if (!existingIds.has(id)) batchSelectedIds.delete(id);
       }
       if (batchStatusEl) {
-        batchStatusEl.textContent = `共 ${batchSessions.length} 个会话（数据源：${res.source || 'RPC'}）`;
+        batchStatusEl.textContent = `共 ${batchSessions.length} 个会话`;
       }
       return res;
     } catch (err) {
@@ -1123,7 +1123,7 @@ async function mount(ctx, options = {}) {
         await refreshBatchSessions();
         if (batchStatusEl) batchStatusEl.textContent = msg;
       } else {
-        const errMsg = `批量${actionLabel}失败：${res?.error || 'RPC 调用失败'}`;
+        const errMsg = `批量${actionLabel}失败：${res?.error || '请求失败'}`;
         if (batchStatusEl) batchStatusEl.textContent = errMsg;
         showDockToast(errMsg, { tone: 'error', durationMs: 3400 });
       }
@@ -1159,7 +1159,7 @@ async function mount(ctx, options = {}) {
         await refreshBatchSessions();
         if (batchStatusEl) batchStatusEl.textContent = msg;
       } else {
-        const errMsg = `批量删除失败：${res?.error || 'RPC 调用失败'}`;
+        const errMsg = `批量删除失败：${res?.error || '请求失败'}`;
         if (batchStatusEl) batchStatusEl.textContent = errMsg;
         showDockToast(errMsg, { tone: 'error', durationMs: 3400 });
       }

@@ -7,7 +7,10 @@
       "id": "agy-daddy.proxy",
       "shortName": "proxy",
       "name": "免重启网络代理网关",
-      "description": "本地固定转发网关 (127.0.0.1:18766)，支持免重启热切上游/直连/绕过规则与连通性分层探测",
+      "description": {
+        "zh-CN": "本地网络代理网关，支持免重启热切上游代理、直连与绕过规则，并提供连通性探测",
+        "en": "Local proxy gateway with hot-switch between upstream proxy, direct connection, and bypass rules, plus connectivity probing"
+      },
       "layer": 1,
       "category": "network",
       "tags": [
@@ -29,7 +32,11 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-proxy",
       "localRepo": "agy-daddy-plugin-proxy",
-      "manifestSha512": "sha512-qYC5eyT9Mhn508jLBM3S+d5FNjDmPn9aPDE82N89K7xaR7WJN6q3tQUOK+dcwJdlmdav2tSxNtYKfs75fkRLoQ=="
+      "manifestSha512": "sha512-xpS4gz1jFfwtZwRHPXimNN7Wl/wso40rjS71SCEBrXg1QyX9iB7J01TqtGjmS2UuffgzXmgt0j4dJb3nICDx1w==",
+      "displayName": {
+        "zh-CN": "免重启网络代理网关",
+        "en": "Hot-Switch Proxy Gateway"
+      }
     },
     {
       "id": "agy-daddy.zh-cn",
@@ -364,7 +371,10 @@
       "id": "agy-daddy.theme",
       "shortName": "theme",
       "name": "视觉主题与光学定制",
-      "description": "独立视觉主题插件：默认零变动保持宿主原生外观，支持光学预设、组件级样式自定义与可选动效余晖开关",
+      "description": {
+        "zh-CN": "独立视觉主题插件：默认保持宿主原生外观，支持深空黑曜/暖炭玄岩/冷晶白/暖白画册配色预设、组件级样式定制与省电模式",
+        "en": "Independent opt-in visual theme plugin: keeps native UI untouched by default, with optical presets, per-component customization, and power-save mode"
+      },
       "layer": 3,
       "category": "appearance",
       "tags": [
@@ -383,7 +393,11 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-theme",
       "localRepo": "agy-daddy-plugin-theme",
-      "manifestSha512": "sha512-Qh14vac04NrY1TOw5ikMS8qmxqjMmm/8crhLoquq/5pvsqT91s/m1LmeCcSjwqdT2u/VdEC1/RLo5d7brRcqvQ=="
+      "manifestSha512": "sha512-hhJ9wi0Atl7t39Ic9novgWvE/qsY7F38ZNTF4FziuJhyYgqa11rFSUtGWmVI2snLyzRM4BuiwrVR1nAwHKUl7w==",
+      "displayName": {
+        "zh-CN": "视觉主题与光学定制",
+        "en": "Visual Theme & Optics"
+      }
     },
     {
       "id": "agy-daddy.design",
@@ -431,7 +445,10 @@
       "id": "agy-daddy.pet",
       "shortName": "pet",
       "name": "桌面与网页伴侣宠",
-      "description": "系统级透明置顶与 PC-Web 同步伴侣宠物：12 款 MIT 原创矢量主题、本地形象导入、Token 流速联动及多会话审阅提醒",
+      "description": {
+        "zh-CN": "桌面置顶与网页同步的伴侣宠物：内置 12 款矢量形象、支持本地形象导入、生成速率联动与多会话提醒",
+        "en": "Always-on-top desktop & PC-Web companion pet with 12 vector themes, custom pack import, live speed animation, and session alerts"
+      },
       "layer": 4,
       "category": "appearance",
       "tags": [
@@ -454,7 +471,11 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-pet",
       "localRepo": "agy-daddy-plugin-pet",
-      "manifestSha512": "sha512-LQxo0nCcP9yNWgar86wTUGvvwf2BYyfvPsMg3fLWPhjO+k89JKuciPfOpw34Fv6mlUCUbbc5VRyLlYhlk3BjBw=="
+      "manifestSha512": "sha512-1Ucd0cdSV2E+BcSxW5hqaGo9nKA3xSqDTqArDQFxmMmfOzq4ioAWdcnzvqBFpWP4z6RQ3WKuw/dXoInRNM6S3w==",
+      "displayName": {
+        "zh-CN": "桌面与网页伴侣宠",
+        "en": "Companion Pet"
+      }
     },
     {
       "id": "agy-daddy.sidebar",
@@ -497,7 +518,10 @@
       "id": "agy-daddy.viewer",
       "shortName": "viewer",
       "name": "全能文件检视台",
-      "description": "本地 127.0.0.1 HTTP 206 流式检视台（超大音视频逐帧波形、大体积 CSV 虚拟表格、SVG 无损缩放、字体样张）与只读 Git 安全行内 Diff",
+      "description": {
+        "zh-CN": "大文件流式检视台与只读 Git 行内 Diff：支持超大音视频逐帧/打点、大体积 CSV 筛选、SVG 无损缩放与字体样张预览",
+        "en": "Streaming Omni Viewer and read-only Git inline diff: large media frame-step & cue markers, virtualized CSV/TSV, lossless SVG canvas, and font specimens"
+      },
       "layer": 2,
       "category": "productivity",
       "tags": [
@@ -527,13 +551,20 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-viewer",
       "localRepo": "agy-daddy-plugin-viewer",
-      "manifestSha512": "sha512-byhx+k/Eesuya2PPSBlG1egckX7/4P3L++RaSGDOE5AJv7QqskWRl3OhkkCV/BQC6jPp5WLAMOHTr9GGJYuGrw=="
+      "manifestSha512": "sha512-VSS9perx41LOt/Arp3XSeFLV9pz0ovKpKDad7VyLNXRcxqQIGO3PDfsbOi/Szua39yAILYULFoamdTfo9aWHFg==",
+      "displayName": {
+        "zh-CN": "全能文件检视台",
+        "en": "Omni File Viewer & Diff"
+      }
     },
     {
       "id": "agy-daddy.customizations",
       "shortName": "customizations",
       "name": "自定义项增强中心",
-      "description": "原地替换原生自定义项页面或独立完整功能页：统一管理全局与工作区 .agents/ 下的 Skills、Rules、Hooks、MCP 与插件，20K Token 预算监控与 MCP 策略改写回滚",
+      "description": {
+        "zh-CN": "支持原地替换或独立打开自定义项管理页：统一管理全局与工作区 .agents/ 下的 Skills、Rules、Hooks、MCP 与插件，提供 20,000 Token 预算监控与 MCP 按需/常驻切换",
+        "en": "In-place replacement or standalone Customizations Center: manage global & workspace .agents/ Skills, Rules, Hooks, MCP servers, and Plugins with 20,000 token budget monitoring and Eager/Lazy switching"
+      },
       "layer": 2,
       "category": "productivity",
       "tags": [
@@ -559,14 +590,21 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-customizations",
       "localRepo": "agy-daddy-plugin-customizations",
-      "manifestSha512": "sha512-pH+k3z1l8bbXvZ6cI+X4xd/G30CDUfdCmIru36CIEtpLb9kzFSYr0+D2VUIksanXcXjMrr98DTUMOnQtGNt0UA=="
+      "manifestSha512": "sha512-bLOKB3CW5Ph6HO9dVj0N3pDIRycxt/usBa7MZz48Hyo39X07EcRaWtFI7M2gwSBKgGFTNpjvIH+jnLVkQURuIg==",
+      "displayName": {
+        "zh-CN": "自定义项增强中心",
+        "en": "Customizations Center Pro"
+      }
     },
     {
       "id": "community.telegram-notifier",
       "shortName": "telegram",
       "publisher": "community",
       "name": "Telegram 通知通道",
-      "description": "社区 T1 开放通知通道参考实现：通过 Telegram Bot API sendMessage 推送回合结束、等待审批与出错提醒（默认仅含事件类型、会话标题与时间，不含对话正文）",
+      "description": {
+        "zh-CN": "通过 Telegram Bot 推送任务状态通知（仅含事件类型、会话标题与时间，不含对话正文）",
+        "en": "Push task status notifications via Telegram Bot (event type, session title, and timestamp only; no conversation body)"
+      },
       "layer": 4,
       "category": "notifications",
       "tags": [
@@ -589,14 +627,21 @@
         "notifications:channel",
         "net:outbound:api.telegram.org"
       ],
-      "manifestSha512": "sha512-BRB5yGmfEty71met1A3kFRxKRCxZexBBlDKPUSM9B3JxpgwQZ+OAQCIMDbXffYpWcsrWyQokt1ylNFfJG3Timw=="
+      "manifestSha512": "sha512-fOASbCesi+f/D5QMPxJsABy/6udCSxTTBmZiTDTvh+8GXHzBZJMloll31kbJZop8h2ysWyppegMpkX9MOcvnPw==",
+      "displayName": {
+        "zh-CN": "Telegram 通知通道",
+        "en": "Telegram Notifier"
+      }
     },
     {
       "id": "community.pi-agent",
       "shortName": "pi-agent",
       "publisher": "community",
       "name": "Pi Agent 外部智能体",
-      "description": "社区 T1 外部 Agent 参考实现：通过宿主多 Agent 连接底座接入本地 pi coding agent CLI，支持流式输出、上下文交接、取消与超时清理",
+      "description": {
+        "zh-CN": "接入本地 pi coding agent CLI，支持流式输出、上下文交接、任务取消与超时清理",
+        "en": "Connect local pi coding agent CLI with streaming output, context handoff, cancellation, and timeout cleanup"
+      },
       "layer": 4,
       "category": "agents",
       "tags": [
@@ -618,7 +663,11 @@
       "permissions": [
         "agents:adapter"
       ],
-      "manifestSha512": "sha512-CkBmOceoo115Fyn0vIuNlJPDsNT3pqgweNMChGnHGIHTbTkZ+PFfHK6X5FCRiB4Eh6Jl0pzjlztaX3FhZvmUtA=="
+      "manifestSha512": "sha512-oBeCEyqaGmApQzQrmr4Oc+4YWD6gRN5UXCAf2bjiFc+yDwKgvYTTY06gfSwJSDxhDoKYw866cdriD/Eay2FgSQ==",
+      "displayName": {
+        "zh-CN": "Pi Agent 外部智能体",
+        "en": "Pi Agent Adapter"
+      }
     }
   ]
 }

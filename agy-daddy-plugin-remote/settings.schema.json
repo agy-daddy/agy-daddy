@@ -12,7 +12,7 @@
         { "value": "L2", "label": { "zh-CN": "L2 工作区写 · Git · PTY 终端", "en": "L2 Workspace Write · Git · PTY" } }
       ],
       "label": { "zh-CN": "远程权限级别", "en": "Remote Permission Level" },
-      "description": { "zh-CN": "L0 只读监控；L1 允许发消息、排队插话与审批；L2 解锁文件写、Git 提交推送与交互式 PTY 终端（仅限宿主机本地开启）", "en": "L0 read-only; L1 enables chat, queue/steer, and approvals; L2 unlocks file writes, Git, and PTY terminal (host-only)" }
+      "description": { "zh-CN": "L0 只读监控；L1 允许发消息、排队插话与审批；L2 解锁文件写、Git 提交推送与交互式终端（仅限桌面端开启）", "en": "L0 read-only; L1 enables chat, queue/steer, and approvals; L2 unlocks file writes, Git, and interactive terminal (desktop-only)" }
     },
     {
       "key": "allowRemoteWrite",
@@ -20,7 +20,7 @@
       "default": false,
       "group": { "zh-CN": "安全与控制权限", "en": "Security & Permissions" },
       "label": { "zh-CN": "允许远程写操作", "en": "Allow remote write actions" },
-      "description": { "zh-CN": "向后兼容开关：与 L1/L2 权限联动（关闭对应 L0 只读，开启对应 L1 对话与审批）", "en": "Backwards-compatible toggle synced with permissionLevel (OFF = L0, ON = L1+)" }
+      "description": { "zh-CN": "快捷权限开关：与远程权限级别联动（关闭对应 L0 只读监控，开启对应 L1 对话与审批）", "en": "Quick permission toggle synced with Remote Permission Level (OFF = L0 read-only, ON = L1 chat & approvals)" }
     },
     {
       "key": "allowedRoots",
@@ -50,7 +50,7 @@
       "secret": true,
       "writeOnly": true,
       "visibleWhen": { "key": "pinEnabled", "equals": true },
-      "placeholder": "4–32 位数字或字符",
+      "placeholder": { "zh-CN": "4–32 位数字或字符", "en": "4–32 digits or characters" },
       "group": { "zh-CN": "安全与控制权限", "en": "Security & Permissions" },
       "label": { "zh-CN": "远程访问 PIN 码", "en": "Remote Access PIN" },
       "description": { "zh-CN": "仅写保存且哈希存储，不回显明文；留空保持已保存 PIN 不变", "en": "Write-only and stored hashed (never echoed); leave blank to keep existing PIN" }
@@ -260,7 +260,7 @@
       "secret": true,
       "writeOnly": true,
       "group": { "zh-CN": "公网穿透", "en": "Public Tunnel" },
-      "placeholder": "eyJhIjoi... 或粘贴 cloudflared service install <token>",
+      "placeholder": { "zh-CN": "eyJhIjoi... 或粘贴 cloudflared service install <token>", "en": "eyJhIjoi... or paste cloudflared service install <token>" },
       "visibleWhen": { "key": "tunnelMode", "equals": "named" },
       "label": { "zh-CN": "Cloudflare Tunnel Token", "en": "Cloudflare Tunnel Token" },
       "description": { "zh-CN": "仅写保存，保存后不再回显明文；粘贴 Connector Token 或完整 cloudflared service install 命令，自动提取并校验", "en": "Write-only secret (never echoed after saving); paste Connector Token or full cloudflared install command" },

@@ -31,7 +31,17 @@ jobs:
         with:
           node-version: '22.x'
 
-      - name: Run full monorepo build, 8 static/registry gates, and tests
+      - name: Install Linux packaging tools (rpm, appimagetool)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm
+          curl -fsSL -o /tmp/appimagetool "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  /tmp/appimagetool" | sha256sum -c -
+          chmod +x /tmp/appimagetool
+          sudo mv /tmp/appimagetool /usr/local/bin/appimagetool
+
+      - name: Run full monorepo build, 12 static/registry gates, and tests
         run: npm run verify
 
       - name: Analyze bundle sizes and npm tarball contents

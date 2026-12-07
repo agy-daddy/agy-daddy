@@ -1880,6 +1880,9 @@ test('Sidebar Item 7: worktreeBasePath setting, validation probe & relative/abso
   const schema = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'settings.schema.json'), 'utf8'));
   const wtField = (schema.fields || []).find((f) => f.key === 'worktreeBasePath');
   assert.ok(wtField && wtField.probe?.command === 'sidebar.validate-worktree-path', 'worktreeBasePath schema field & probe registered');
+  assert.equal(wtField.browse?.command, 'sidebar.browse-worktree-path', 'worktreeBasePath schema browse command registered');
+  assert.equal(wtField.browse?.label?.['zh-CN'], '浏览选择');
+  assert.equal(wtField.browse?.label?.en, 'Browse');
 
   const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-wtpath-'));
   const customAbsDir = path.join(tempRepos, 'abs-wt-store');
@@ -6854,5 +6857,100 @@ test('linked worktree new session uses overrideWorkspaceUris without main native
     else process.env.AGY_DADDY_CLI_SETTINGS_PATH = prevCliSettingsPath;
     if (harness) await harness.cleanup();
     fs.rmSync(tempRepos, { recursive: true, force: true });
+  }
+});
+
+test('sidebar.browse-worktree-path: defaultPath resolution (abs/~/relative/empty/forbidden), i18n title, pick/cancel/unavailable & probe linkage', async () => {
+  const { resolveWorktreeBrowseOptions } = require(path.join(PLUGIN_DIR, 'src', 'node'));
+  const workspaceOrg = require(path.join(HOST_ROOT, 'src', 'core', 'workspace-org'));
+  const zhLocale = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'locales', 'zh-CN.json'), 'utf8'));
+  const enLocale = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'locales', 'en.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'agy-plugin.json'), 'utf8'));
+  const browseCmdDecl = (manifest.contributes?.commands || []).find((c) => c.id === 'sidebar.browse-worktree-path');
+  assert.ok(browseCmdDecl && browseCmdDecl.title?.['zh-CN'] && browseCmdDecl.title?.en, 'manifest declares sidebar.browse-worktree-path with bilingual title');
+
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-wt-browse-'));
+  const absTarget = path.join(tempRoot, 'wt-store');
+  fs.mkdirSync(absTarget, { recursive: true });
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  let harness = null;
+
+  try {
+    // 1. Unit checks for defaultPath & locale-aware title
+    const absOpt = resolveWorktreeBrowseOptions({ values: { worktreeBasePath: absTarget }, locale: 'zh-CN' }, null, workspaceOrg);
+    assert.equal(absOpt.defaultPath, path.resolve(absTarget));
+    assert.equal(absOpt.title, zhLocale['dialog.worktreeBasePickerPrompt']);
+
+    const tildeOpt = resolveWorktreeBrowseOptions({ values: { worktreeBasePath: '~/my-wt-base' }, locale: 'en' }, null, workspaceOrg);
+    assert.equal(tildeOpt.defaultPath, path.join(os.homedir(), 'my-wt-base'));
+    assert.equal(tildeOpt.title, enLocale['dialog.worktreeBasePickerPrompt']);
+
+    const relOpt = resolveWorktreeBrowseOptions({ values: { worktreeBasePath: '.worktrees' }, locale: 'zh-CN' }, null, workspaceOrg);
+    assert.equal(relOpt.defaultPath, '', 'Relative worktreeBasePath must fall back to empty defaultPath');
+
+    const emptyOpt = resolveWorktreeBrowseOptions({ values: { worktreeBasePath: '' }, locale: 'en' }, null, workspaceOrg);
+    assert.equal(emptyOpt.defaultPath, '');
+
+    const forbiddenOpt = resolveWorktreeBrowseOptions({ values: { worktreeBasePath: '/etc' }, locale: 'en' }, null, workspaceOrg);
+    assert.equal(forbiddenOpt.defaultPath, '', 'Forbidden system root must fall back to empty defaultPath');
+
+    // 2. End-to-end command execution via harness: pick -> save -> validate probe, cancel, unavailable
+    const { doc } = seedSidebarDocument([{ cascadeId: 'wt-browse-1', title: 'WT Browse' }]);
+    harness = createMockHostHarness({
+      document: doc,
+      onRpc: () => ({ trajectorySummaries: {} })
+    });
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const prevDialogRes = process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT;
+    try {
+      process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT = absTarget;
+      const picked = await harness.executeCommand('sidebar.browse-worktree-path', {
+        fieldKey: 'worktreeBasePath',
+        values: { worktreeBasePath: '.worktrees' },
+        locale: 'zh-CN'
+      });
+      assert.equal(picked.ok, true);
+      assert.equal(picked.cancelled, false);
+      assert.equal(picked.path, path.resolve(absTarget));
+
+      const saved = await harness.updatePluginSettings('agy-daddy.sidebar', { worktreeBasePath: picked.path });
+      assert.equal(saved.ok, true);
+      const probed = await harness.executeCommand('sidebar.validate-worktree-path', {
+        value: picked.path,
+        locale: 'zh-CN'
+      });
+      assert.equal(probed.found, true);
+      assert.equal(probed.path, path.resolve(absTarget));
+      assert.match(probed.message, /绝对路径校验通过/);
+
+      process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT = '__CANCEL__';
+      const cancelled = await harness.executeCommand('sidebar.browse-worktree-path', {
+        fieldKey: 'worktreeBasePath',
+        values: { worktreeBasePath: picked.path },
+        locale: 'en'
+      });
+      assert.equal(cancelled.ok, true);
+      assert.equal(cancelled.cancelled, true);
+
+      process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT = '__UNAVAILABLE__';
+      const unavailable = await harness.executeCommand('sidebar.browse-worktree-path', {
+        fieldKey: 'worktreeBasePath',
+        values: { worktreeBasePath: '' }
+      });
+      assert.equal(unavailable.ok, false);
+      assert.equal(unavailable.error, 'NATIVE_PICKER_UNAVAILABLE');
+    } finally {
+      if (prevDialogRes === undefined) delete process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT;
+      else process.env.AGY_DADDY_TEST_DIR_DIALOG_RESULT = prevDialogRes;
+    }
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });

@@ -1095,6 +1095,9 @@
   align-items: center;
   justify-content: center;
   padding: 20px;
+  box-sizing: border-box;
+  overflow: hidden;
+  overscroll-behavior: contain;
   background: rgba(0, 0, 0, 0.52);
   backdrop-filter: blur(4px);
   -webkit-app-region: no-drag;
@@ -1107,8 +1110,9 @@
 .ag-modal-dialog {
   width: 780px;
   height: 580px;
-  max-width: calc(100vw - 32px);
-  max-height: calc(100vh - 32px);
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -3708,6 +3712,9 @@
   align-items: center;
   justify-content: center;
   padding: 20px;
+  box-sizing: border-box;
+  overflow: hidden;
+  overscroll-behavior: contain;
   background: rgba(0, 0, 0, 0.56);
   backdrop-filter: blur(4px);
   -webkit-app-region: no-drag;
@@ -3716,8 +3723,9 @@
 .ag-field-modal-dialog {
   width: 720px;
   height: 580px;
-  max-width: calc(100vw - 32px);
-  max-height: calc(100vh - 32px);
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -3769,7 +3777,9 @@
 .ag-field-modal-body {
   flex: 1 1 auto;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 16px 20px;
   display: flex;
   flex-direction: column;
@@ -4643,11 +4653,17 @@
 .ag-source-modal-dialog {
   width: 680px;
   height: auto;
-  max-height: calc(100vh - 40px);
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
 }
 
 .ag-source-modal-body {
   gap: 12px;
+}
+
+.ag-source-modal-body > * {
+  flex-shrink: 0;
 }
 
 .ag-source-type-bar {

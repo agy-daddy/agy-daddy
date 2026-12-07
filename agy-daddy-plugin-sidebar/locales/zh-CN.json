@@ -221,6 +221,7 @@
   "dialog.localBrowseShowHidden": "隐藏目录",
   "dialog.localBrowseEnter": "进入",
   "dialog.localPickerPrompt": "选择本地项目文件夹",
+  "dialog.worktreeBasePickerPrompt": "选择工作树基准目录",
   "error.pickDirFallback": "系统文件夹选择器不可用，已切换为内置目录浏览",
   "dialog.remotePullSubmit": "拉取并创建项目",
   "dialog.remoteJobRunning": "正在拉取…",

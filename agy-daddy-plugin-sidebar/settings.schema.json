@@ -100,6 +100,13 @@
           "zh-CN": "校验路径",
           "en": "Validate Path"
         }
+      },
+      "browse": {
+        "command": "sidebar.browse-worktree-path",
+        "label": {
+          "zh-CN": "浏览选择",
+          "en": "Browse"
+        }
       }
     },
     {

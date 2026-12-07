@@ -309,7 +309,10 @@
       "id": "agy-daddy.remote",
       "shortName": "remote",
       "name": "远程访问",
-      "description": "18765 手机极速 PWA 服务、四通道/Cloudflare 隧道、多浏览器隔离与顶栏扫码浮窗",
+      "description": {
+        "zh-CN": "18765 手机极速 PWA 服务、四通道/Cloudflare 隧道与顶栏扫码浮窗",
+        "en": "Mobile PWA console on port 18765 with multi-channel/Cloudflare tunnels and topbar QR pairing popover"
+      },
       "layer": 4,
       "category": "remote",
       "tags": [
@@ -335,13 +338,20 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-remote",
       "localRepo": "agy-daddy-plugin-remote",
-      "manifestSha512": "sha512-EaL9YY1VMjrHUYMGM5tiXysK7Lvtqk4Y+1cNOpLW500JBnbnipjJutnENHfbG0lIsK7JxDl3QHiRiJir5C4g9A=="
+      "manifestSha512": "sha512-EaL9YY1VMjrHUYMGM5tiXysK7Lvtqk4Y+1cNOpLW500JBnbnipjJutnENHfbG0lIsK7JxDl3QHiRiJir5C4g9A==",
+      "displayName": {
+        "zh-CN": "远程访问",
+        "en": "Remote Access"
+      }
     },
     {
       "id": "agy-daddy.web",
       "shortName": "web",
       "name": "PC Web 工作台",
-      "description": "18767 本地安全 PC Web 桌面工作台：完整对话流、工作区文件树、Git Diff、Artifacts 与底座管理台",
+      "description": {
+        "zh-CN": "18767 本地 PC Web 桌面工作台：完整对话流、工作区文件树、Git Diff、产物预览与底座管理台",
+        "en": "Local PC Web workbench on port 18767 with live chat stream, workspace file tree, Git diff, artifact preview, and host manager"
+      },
       "layer": 4,
       "category": "remote",
       "tags": [
@@ -365,7 +375,11 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-web",
       "localRepo": "agy-daddy-plugin-web",
-      "manifestSha512": "sha512-OuB6F0JvjTrK5Bn8cKMRYw4ig+61DLEQKazo0HGIwKzdNxsz5noyldzBOqsINCZRV1B3Ozp6I0inRldFoTQ5ug=="
+      "manifestSha512": "sha512-NrmGLJKadmpvWfTK4PTTAD61cwy67fxaRcg1jX27UxuhnbXJUd6me01yyTNeOZ3ZdUe60SlXJnkktU1BZzZDCg==",
+      "displayName": {
+        "zh-CN": "PC Web 工作台",
+        "en": "PC Web Harness"
+      }
     },
     {
       "id": "agy-daddy.theme",
@@ -508,7 +522,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-sidebar",
       "localRepo": "agy-daddy-plugin-sidebar",
-      "manifestSha512": "sha512-2NxuFGlRubKDZKES422nbH8K9MSMD3UMds/KEB8IMIwUSsKTKbiotT/PwJ60uqg8wrwgwwQ1kZ4iZTUOsBLcCQ==",
+      "manifestSha512": "sha512-BucZwDgtUjjY2fIHYwvQZMOjHOc1axYpR8OEpSQn9ic1vh84zBpd6/i1w/xBsURGxTmxctNRFnT88bjQtH6DAg==",
       "displayName": {
         "zh-CN": "侧边栏与多工作区增强",
         "en": "Sidebar & Worktree Organizer"

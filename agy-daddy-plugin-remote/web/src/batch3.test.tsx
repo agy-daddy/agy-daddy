@@ -208,8 +208,8 @@ describe('AGYD-54 (Batch 3 #11-#13): Remote UI details & accessibility', () => {
 
     await waitFor(() => {
       expect(screen.getByText('已连接')).toBeTruthy();
-      expect(screen.getByText('会话 Harness')).toBeTruthy();
-      expect(screen.getByText('使用独立 RPC 适配器')).toBeTruthy();
+      expect(screen.getByText('工作台服务')).toBeTruthy();
+      expect(screen.getByText('使用独立会话适配器')).toBeTruthy();
       expect(screen.getByText('遥测服务')).toBeTruthy();
       expect(screen.getByText('上下文:正常 用量:正常 配额:关闭')).toBeTruthy();
       expect(screen.getByText('通道与隧道')).toBeTruthy();

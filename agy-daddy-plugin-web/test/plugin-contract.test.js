@@ -878,7 +878,7 @@ test('settings.schema.json removes redundant locale and tunnelHostname fields wh
   });
   assert.equal(typeof byKey.enableNotifications.description['zh-CN'], 'string');
   assert.equal(typeof byKey.enableNotifications.description.en, 'string');
-  assert.match(byKey.cloudflare.description['zh-CN'], /agy-daddy\.remote/);
+  assert.match(byKey.cloudflare.description['zh-CN'], /远程访问/);
   assert.match(byKey.cloudflare.description['zh-CN'], /\/pc\//);
 });
 

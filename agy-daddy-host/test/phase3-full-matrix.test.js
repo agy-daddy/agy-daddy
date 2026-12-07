@@ -6,7 +6,20 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
+const net = require('node:net');
 const { AgyDaddyDaemon } = require('../src/core/daemon');
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+  });
+}
 
 const HOST_ROOT = path.resolve(__dirname, '..');
 const WORKSPACE_ROOT = path.resolve(HOST_ROOT, '..');
@@ -143,6 +156,10 @@ test('Phase 3 Full Matrix: 全 9 官方仓全员 Isolated 拓扑启动 + 全托�
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-phase3-full-'));
   const stateDir = path.join(root, 'state');
   fs.mkdirSync(stateDir, { recursive: true });
+  const proxyGatewayPort = await getFreePort();
+  const proxyDataDir = path.join(stateDir, 'plugins-data', 'agy-daddy.proxy');
+  fs.mkdirSync(proxyDataDir, { recursive: true });
+  fs.writeFileSync(path.join(proxyDataDir, 'settings.json'), JSON.stringify({ gatewayPort: proxyGatewayPort }), 'utf8');
 
   // 故意逆序传入 9 个官方插件以验证宿主拓扑激活顺序
   const pluginSpecs = ALL_OFFICIAL_PLUGINS.slice().reverse().map((p) => ({
@@ -186,7 +203,8 @@ test('Phase 3 Full Matrix: 全 9 官方仓全员 Isolated 拓扑启动 + 全托�
     assert.equal(usageSum.totalTokens, 10300);
 
     const quotaSvc = daemon.bus.getServiceProxy('quota');
-    await quotaSvc.getSnapshot();
+    // 等待启动期可能触发的首轮被动刷新落盘完成，避免与后续显式 refresh() 发生 inflight 合并竞态
+    await quotaSvc.getSnapshot({ force: true });
 
     // 通过底座全托管设置将 usage 切到 5x 并联动 quota
     const usageUpd = await daemon.updatePluginSettings('agy-daddy.usage', { ultraSubTier: '5x' });

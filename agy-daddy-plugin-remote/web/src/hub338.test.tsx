@@ -727,7 +727,7 @@ describe('HUB-338 Stage 4C PWA Collapse Sync, Worktree Subgroups & PTY Isolation
 
     fireEvent.click(screen.getByTestId('left-filter-more-btn'));
     const filterMenu = screen.getByTestId('left-filter-menu');
-    const groupBar = filterMenu.querySelector('[role="group"][aria-label="Filter by host group"]');
+    const groupBar = filterMenu.querySelector('[role="group"][aria-label="Filter by group"]');
     expect(groupBar).toBeTruthy();
     const pills = Array.from(groupBar?.querySelectorAll('button') ?? []);
     expect(pills.length).toBeGreaterThanOrEqual(2);

@@ -2,15 +2,17 @@
 
 > **前置条件**：本机已安装 **Google Antigravity 桌面端**。
 
-## 1. 三平台启动包装器（免装 Node.js / npm，推荐）
+## 1. 三平台原生安装包（免装 Node.js / npm，推荐）
 
-下载解压即可运行，无需预先安装 Node.js 或 npm。包装器会自动复用 Antigravity 内置的 Electron 运行时（`ELECTRON_RUN_AS_NODE=1`）。
+下载安装即可运行，无需预先安装 Node.js 或 npm。启动器会自动复用 Antigravity 内置的 Electron 运行时（`ELECTRON_RUN_AS_NODE=1`）。
 
 | 平台 | 资产文件名 | 下载直链 |
 |---|---|---|
-| **macOS**（Universal 14+） | `agy-daddy-launcher-macos.zip` | [下载 macOS ZIP](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-macos.zip) |
-| **Windows**（x64 / ARM64） | `agy-daddy-launcher-windows.zip` | [下载 Windows ZIP](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-windows.zip) |
-| **Linux**（x64 / ARM64） | `agy-daddy-launcher-linux.tar.gz` | [下载 Linux tar.gz](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-linux.tar.gz) |
+| **macOS**（Universal 14+） | `agy-daddy-launcher-macos.dmg` | [下载 macOS DMG](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-macos.dmg) |
+| **Windows**（x64 / ARM64） | `agy-daddy-launcher-windows-setup.exe` | [下载 Windows 安装程序](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-windows-setup.exe) |
+| **Linux**（Debian / Ubuntu / Mint） | `agy-daddy-launcher-linux.deb` | [下载 Linux .deb](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-linux.deb) |
+| **Linux**（Fedora / RHEL / openSUSE） | `agy-daddy-launcher-linux.rpm` | [下载 Linux .rpm](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-linux.rpm) |
+| **Linux**（通用 x86_64） | `agy-daddy-launcher-linux.AppImage` | [下载 Linux AppImage](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-linux.AppImage) |
 | **SHA-256 校验清单** | `agy-daddy-wrappers-sha256sums.txt` | [下载 SHA256SUMS](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-wrappers-sha256sums.txt) |
 
 校验安装包完整性：
@@ -20,12 +22,12 @@
 shasum -a 256 -c agy-daddy-wrappers-sha256sums.txt
 
 # Windows (PowerShell)
-Get-FileHash .\agy-daddy-launcher-windows.zip -Algorithm SHA256
+Get-FileHash .\agy-daddy-launcher-windows-setup.exe -Algorithm SHA256
 ```
 
-- **macOS**：解压后打开 `Agy-Daddy Launcher.app`（或双击 `Install & Launch.command` 查看终端日志）。若 Gatekeeper 拦截未签名包，在解压目录运行 `xattr -cr 'Agy-Daddy Launcher.app' 'Install & Launch.command'`。
-- **Windows**：右键「**全部解压缩**」，运行 `Agy-Daddy-Launcher.vbs`（静默托盘）或 `Agy-Daddy-Launcher.cmd`（控制台日志）。可选创建桌面快捷方式：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Create-Desktop-Shortcut.ps1`。
-- **Linux**：`tar -xzf agy-daddy-launcher-linux.tar.gz`，执行 `chmod +x agy-daddy-launcher.sh install-desktop-entry.sh && ./agy-daddy-launcher.sh`。托盘功能需 Python 3 + PyGObject + GTK 3（如 `python3-gi`、`gir1.2-gtk-3.0`）。
+- **macOS**：打开 `.dmg` 并将 `Agy-Daddy Launcher.app` 拖入 **Applications（应用程序）**。若 Gatekeeper 拦截未签名应用，请在应用程序中右键 →「打开」，或执行 `xattr -cr '/Applications/Agy-Daddy Launcher.app'`；卸载时将应用移至废纸篓即可。
+- **Windows**：运行 `agy-daddy-launcher-windows-setup.exe`（免管理员安装到 `%LOCALAPPDATA%\AgyDaddy\Launcher`），自动创建开始菜单与桌面快捷方式。若 SmartScreen 提示，点击「更多信息」→「仍要运行」；卸载可在「应用和功能」中完成。
+- **Linux**：使用 `sudo apt install ./agy-daddy-launcher-linux.deb` 或 `sudo dnf install ./agy-daddy-launcher-linux.rpm` 安装后执行 `agy-daddy-launcher`（或从应用菜单启动）；x86_64 也可运行 `chmod +x agy-daddy-launcher-linux.AppImage && ./agy-daddy-launcher-linux.AppImage`（ARM64 Linux 可用 `.deb` / `.rpm` 或下方一键脚本）。托盘功能需 Python 3 + PyGObject + GTK 3（如 `python3-gi`、`gir1.2-gtk-3.0`）。
 
 ---
 
@@ -121,6 +123,6 @@ agy-daddy audit stats
 | 现象 | 排查与处理 |
 |---|---|
 | `CDP port not reachable` | 确认通过 `agy-daddy live` / `agy-daddy launcher` 启动了 Antigravity，再执行 `agy-daddy doctor --json` 诊断端口状态。 |
-| `macOS Gatekeeper 拦截` | 在解压目录执行 `xattr -cr 'Agy-Daddy Launcher.app' 'Install & Launch.command'` 解除隔离属性。 |
+| `macOS Gatekeeper 拦截` | 在应用程序目录执行 `xattr -cr '/Applications/Agy-Daddy Launcher.app'` 或右键 → **打开**。 |
 | `T1/T2 插件能力被拦截` | 打开「设置 → Agy-Daddy → Discover」，查看并批准对应插件请求的敏感权限。 |
 | `发送前被脱敏弹窗拦截` | 在弹窗中核对脱敏预览（如 `sk-***890`），或使用 `agy-daddy redact "<text>" --json` 在本地测试脱敏规则。 |

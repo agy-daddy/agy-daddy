@@ -755,6 +755,9 @@ function translateBrandTitle(raw, brandTitle = BRAND_TITLE_MODES.ENGLISH, lang =
   return trimmed;
 }
 
+// 短标识符词条仅允许精确大小写匹配，防止误翻代码片段、JSON 键或环境变量中的 KEY / VALUE / key / value / TYPE / type
+const CASE_SENSITIVE_EXACT_KEYS = new Set(['key', 'value', 'type']);
+
 function translateText(raw, options = {}) {
   const input = String(raw ?? '');
   const trimmed = input.trim();
@@ -811,10 +814,10 @@ function translateText(raw, options = {}) {
     translated = dict.exactMap.get('plan');
   }
 
-  // 4. 精确词典（先精确大小写命中，再大小写不敏感命中）
+  // 4. 精确词典（先精确大小写命中，再大小写不敏感命中；短标识符词条仅精确大小写命中）
   if (translated === null && dict.exactMap.has(trimmed)) {
     translated = dict.exactMap.get(trimmed);
-  } else if (translated === null && dict.exactLowerMap.has(lower)) {
+  } else if (translated === null && !CASE_SENSITIVE_EXACT_KEYS.has(lower) && dict.exactLowerMap.has(lower)) {
     translated = dict.exactLowerMap.get(lower);
   }
 

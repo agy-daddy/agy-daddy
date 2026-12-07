@@ -58,11 +58,13 @@
 - **双触发机制**：
   - **Tag 驱动**：推送协调全量 tag `vX.Y.Z`（含 `-rc.N` 自动路由到 `staging`）或单包 tag `host@X.Y.Z`、`plugin-<name>@X.Y.Z`、`registry@X.Y.Z`。
   - **手动演练/发布 (`workflow_dispatch`)**：可选 `staging` / `production`、`target`（`all` 或指定包/tag），默认 `dry_run: true` 防误操作。
-- **4 阶段流水线**：
+- **多平台流水线**：
   1. `preflight-verify`：Web UI 构建校验 + `npm run verify` + `scripts/release.js plan` 版本与 `registry.json` SHA-512 一致性检查。
-  2. `pack-snapshot`：运行 `scripts/release.js pack` 生成全部 `.tgz` 与带 `sha512` 校验和的 `release-manifest.json`，上传为 30 天保留期的 GitHub Artifact 快照。
-  3. `publish-npm`：绑定单一 GitHub Environment `npm-release` 与 `id-token: write`，确保 `npm >= 11.5.1` 并剥离 `NODE_AUTH_TOKEN` / `NPM_TOKEN`，以纯 OIDC Trusted Publishing 幂等跳过已存在版本并执行 `npm publish --access public --tag <distTag>`（自动生成 Provenance）。
-  4. `post-release-verify`：执行本地与远端 npm 元数据健康检查；Tag 正式发布成功后自动创建 GitHub Release 并附带 `release-manifest.json`。
+  2. `pack-snapshot`（`macos-latest`）：运行 `scripts/release.js pack` 生成全部 `.tgz` 与 `release-manifest.json`，预编译 macOS 通用架构托盘 helper，并通过 `npm run build:wrappers -- --platform macos` 构建 `agy-daddy-launcher-macos.dmg`。
+  3. `pack-windows-wrapper`（`windows-latest`）：通过 Inno Setup（`ISCC.exe`）构建 `agy-daddy-launcher-windows-setup.exe`。
+  4. `pack-linux-wrappers`（`ubuntu-latest`）：构建 `agy-daddy-launcher-linux.deb`、`agy-daddy-launcher-linux.rpm` 与 `agy-daddy-launcher-linux.AppImage`（使用经 SHA-256 校验的固定版本 `appimagetool` `1.9.1`）。
+  5. `publish-npm`：绑定单一 GitHub Environment `npm-release` 与 `id-token: write`，确保 `npm >= 11.5.1` 并剥离 `NODE_AUTH_TOKEN` / `NPM_TOKEN`，以纯 OIDC Trusted Publishing 幂等跳过已存在版本并执行 `npm publish --access public --tag <distTag>`（自动生成 Provenance）。
+  6. `post-release-verify`：汇聚三平台原生安装包并生成校验 `agy-daddy-wrappers-sha256sums.txt`（`node scripts/build-wrappers.js --checksums-only`），执行本地与远端 npm 元数据健康检查；Tag 正式发布成功后自动创建 GitHub Release 并附带 `release-manifest.json`、5 个原生安装包与 `agy-daddy-wrappers-sha256sums.txt`。
 
 ### 3.3 首版交互式 2FA 发布与 Trusted Publishing 绑定
 

@@ -889,7 +889,7 @@ async function mount(ctx) {
 
     const controlRow = buildEl(docRef, 'div', 'ag-remote-control-row');
     const controlLabelWrap = buildEl(docRef, 'div', 'ag-remote-control-label');
-    controlLabelWrap.appendChild(buildEl(docRef, 'span', 'ag-remote-section-label', '访问权限'));
+    controlLabelWrap.appendChild(buildEl(docRef, 'span', 'ag-remote-section-label', '权限级别'));
     const permChip = buildEl(docRef, 'span', 'ag-chip', PERMISSION_BADGE_LABELS[permLevel] || permLevel);
     permChip.setAttribute('data-remote-permission-badge', permLevel);
     if (permLevel === 'L0') permChip.setAttribute('data-tone', 'muted');
@@ -970,7 +970,7 @@ async function mount(ctx) {
           'ag-remote-session-info',
           `${sess.deviceHint || sess.id} · ${CHANNEL_LABELS[sess.channel] || sess.channel || ''}`
         );
-        const revokeBtn = buildEl(docRef, 'button', 'ag-remote-revoke-btn', '吊销');
+        const revokeBtn = buildEl(docRef, 'button', 'ag-remote-revoke-btn', '断开');
         revokeBtn.type = 'button';
         revokeBtn.setAttribute('data-remote-revoke-device', String(sess.id || ''));
         revokeBtn.addEventListener('click', () => {

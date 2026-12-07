@@ -5,12 +5,12 @@
   "version": "1.2.0",
   "license": "MIT",
   "displayName": {
-    "zh-CN": "自定义项增强中心",
-    "en": "Customizations Center Pro"
+    "zh-CN": "原生插件增强视图",
+    "en": "Native Plugins Enhanced View"
   },
   "description": {
-    "zh-CN": "支持原地替换或独立打开自定义项管理页：统一管理全局与工作区 .agents/ 下的 Skills、Rules、Hooks、MCP 与插件，提供 20,000 Token 预算监控与 MCP 按需/常驻切换",
-    "en": "In-place replacement or standalone Customizations Center: manage global & workspace .agents/ Skills, Rules, Hooks, MCP servers, and Plugins with 20,000 token budget monitoring and Eager/Lazy switching"
+    "zh-CN": "支持原地替换或独立打开原生插件增强视图：统一管理全局与工作区 .agents/ 下的 Skills、Rules、Hooks、MCP 与插件，提供 20,000 Token 预算监控与 MCP 按需/常驻切换",
+    "en": "In-place replacement or standalone Native Plugins Enhanced View: manage global & workspace .agents/ Skills, Rules, Hooks, MCP servers, and Plugins with 20,000 token budget monitoring and Eager/Lazy switching"
   },
   "engines": {
     "agyDaddy": "^1.0.0",
@@ -85,8 +85,8 @@
         "id": "project-customizations-entry",
         "page": "project",
         "title": {
-          "zh-CN": "增强自定义选项视图",
-          "en": "Enhanced Customizations View"
+          "zh-CN": "原生插件增强视图",
+          "en": "Native Plugins Enhanced View"
         },
         "order": 20
       }
@@ -98,15 +98,15 @@
       {
         "id": "customizations.openCenter",
         "title": {
-          "zh-CN": "打开自定义项增强中心",
-          "en": "Open Customizations Center"
+          "zh-CN": "打开原生插件增强视图",
+          "en": "Open Native Plugins Enhanced View"
         }
       },
       {
         "id": "customizations.toggleViewMode",
         "title": {
-          "zh-CN": "切换增强 / 原生自定义项视图",
-          "en": "Toggle Enhanced / Native Customizations View"
+          "zh-CN": "切换增强 / 原生插件视图",
+          "en": "Toggle Enhanced / Native Plugins View"
         }
       },
       {

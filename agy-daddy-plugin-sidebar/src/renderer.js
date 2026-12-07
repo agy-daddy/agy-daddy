@@ -3695,10 +3695,10 @@ async function mount(ctx) {
     const isAutomations = kind === 'automations';
     if (!isCustomizations && !isAutomations) return null;
 
-    const testIdRe = isCustomizations ? /(?:customiz|personaliz)/i : /automation/i;
-    const hrefRe = isCustomizations ? /\/(?:customizations?|personalization)(?:[/?#]|$)/i : /\/automations?(?:[/?#]|$)/i;
+    const testIdRe = isCustomizations ? /(?:customiz|personaliz|plugin)/i : /automation/i;
+    const hrefRe = isCustomizations ? /\/(?:customizations?|personalization|plugins?)(?:[/?#]|$)/i : /\/automations?(?:[/?#]|$)/i;
     const labelRe = isCustomizations
-      ? /^(?:customizations?|personalization|个性化|自定义扩展|自定义)$/i
+      ? /^(?:customizations?|personalization|plugins?|插件|个性化|自定义扩展|自定义)$/i
       : /^(?:automations?|自动化)$/i;
 
     const isInsideOwnPluginRoot = (el) => {

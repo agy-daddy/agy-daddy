@@ -1,7 +1,7 @@
 {
   "title": {
-    "zh-CN": "自定义项增强中心",
-    "en": "Customizations Center Pro"
+    "zh-CN": "原生插件增强视图",
+    "en": "Native Plugins Enhanced View"
   },
   "fields": [
     {
@@ -33,8 +33,8 @@
         "en": "Customizations display mode"
       },
       "description": {
-        "zh-CN": "「替换原生自定义项」会在进入原生自定义项页面时原地呈现全部增强功能（支持一键切回原生，找不到原生容器时自动降级为独立页）；「独立完整功能页」保留原生页面不动，以全屏浮层打开增强中心",
-        "en": "Replace Native Page renders all enhanced features directly inside Antigravity's native /customizations page (with one-click native switch and automatic fallback); Standalone Full Page keeps native UI untouched and opens a dedicated full-page overlay"
+        "zh-CN": "「替换原生自定义项」会在进入原生插件/自定义项页面时原地呈现全部增强功能（支持一键切回原生，找不到原生容器时自动降级为独立页）；「独立完整功能页」保留原生页面不动，以全屏浮层打开原生插件增强视图",
+        "en": "Replace Native Page renders all enhanced features directly inside Antigravity's native /customizations or /plugins page (with one-click native switch and automatic fallback); Standalone Full Page keeps native UI untouched and opens Native Plugins Enhanced View as a full-page overlay"
       },
       "control": "switch"
     },
@@ -67,8 +67,8 @@
         "en": "Default view when replacing native page"
       },
       "description": {
-        "zh-CN": "在替换原生模式下，控制默认显示增强中心还是原生自定义项（页面右上角随时可切换）",
-        "en": "In replace-native mode, choose whether to show the enhanced view or native view by default (always switchable in the page header)"
+        "zh-CN": "在替换原生模式下，控制默认显示原生插件增强视图还是原生视图（页面右上角随时可切换）",
+        "en": "In replace-native mode, choose whether to show Native Plugins Enhanced View or native view by default (always switchable in the page header)"
       },
       "control": "switch"
     },
@@ -131,8 +131,8 @@
       "id": "open-customizations-center",
       "command": "customizations.openCenter",
       "label": {
-        "zh-CN": "打开自定义项增强中心",
-        "en": "Open Customizations Center"
+        "zh-CN": "打开原生插件增强视图",
+        "en": "Open Native Plugins Enhanced View"
       }
     }
   ]

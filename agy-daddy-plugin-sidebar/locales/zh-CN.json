@@ -138,7 +138,7 @@
   "action.enterEnhanced": "进入增强视图",
   "action.switchToNative": "切换为原生视图",
   "action.switchToEnhanced": "切换为增强视图",
-  "nav.customizations": "个性化",
+  "nav.customizations": "插件",
   "nav.automations": "自动化",
   "error.nativeEntryUnavailable": "当前原生侧边栏未找到「{name}」入口",
   "action.archiveProject": "归档项目",

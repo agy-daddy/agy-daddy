@@ -138,7 +138,7 @@
   "action.enterEnhanced": "Enter Enhanced View",
   "action.switchToNative": "Switch to Native View",
   "action.switchToEnhanced": "Switch to Enhanced View",
-  "nav.customizations": "Customizations",
+  "nav.customizations": "Plugins",
   "nav.automations": "Automations",
   "error.nativeEntryUnavailable": "Native sidebar entry \"{name}\" is unavailable",
   "action.archiveProject": "Archive Project",

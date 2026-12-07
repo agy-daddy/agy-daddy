@@ -202,6 +202,8 @@ async function activate(host) {
     const opts = await resolveOptionsWithWorkspace(host, body || {});
     const req = body || {};
 
+    // Legacy compatibility for plugin-web (/api/v1/customizations/market/catalog);
+    // customizations renderer UI now switches directly to native Antigravity Marketplace (Option A).
     if (req.mode === 'market') {
       const scope = String(req.scope || 'global').trim().toLowerCase();
       const spec = String(req.source || req.spec || req.pluginId || '').trim();
@@ -396,6 +398,7 @@ async function activate(host) {
     return revealCustomizationPath(targetBody, opts);
   };
 
+  // Legacy compatibility for plugin-web; customizations renderer UI no longer calls /market/catalog.
   const handleMarketCatalog = async () => {
     if (typeof host?.control?.invoke !== 'function') {
       return { ok: true, catalog: [], available: false };

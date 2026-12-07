@@ -251,15 +251,16 @@ test('Mock Telegram Bot API E2E：配对、鉴权、流式降级、分段、排�
             }
           }, 180);
         } else {
+          const respStep = {
+            type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+            status: 'CORTEX_STEP_STATUS_DONE',
+            plannerResponse: { response: '第一段流式' }
+          };
           setTimeout(() => {
-            steps.push({
-              type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
-              status: 'CORTEX_STEP_STATUS_DONE',
-              plannerResponse: { response: '第一段流式' }
-            });
+            steps.push(respStep);
           }, 25);
           setTimeout(() => {
-            steps[steps.length - 1].plannerResponse.response = `收到回复！\n[[telegram-attach: ${outImgPath}]]`;
+            respStep.plannerResponse.response = `收到回复！\n[[telegram-attach: ${outImgPath}]]`;
             rpcState.summaries[cid].status = 'CASCADE_RUN_STATUS_IDLE';
             rpcState.summaries[cid].stepCount = steps.length;
           }, 80);

@@ -4283,7 +4283,11 @@
     "Console Telemetry": "コンソールテレメトリ",
     "Print telemetry to the console": "テレメトリをコンソールに出力",
     "Logs each telemetry event to the browser's DevTools console as it fires, with the click or key that caused it. Stays on across reloads until you turn it off.": "各テレメトリイベントの発生時に、トリガーとなったクリックやキー操作と共にブラウザの DevTools コンソールへ出力します。オフにするまでリロード後も有効のままになります。",
-    "Change…": "閲覧…"
+    "Change…": "閲覧…",
+    "Key": "キー",
+    "Value": "値",
+    "Type": "種類",
+    "e.g. Api-Token": "例: Api-Token"
   },
   "patterns": [
     {

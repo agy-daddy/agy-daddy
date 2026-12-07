@@ -1154,3 +1154,147 @@ test('AGYD-58 回归：Antigravity 2.38 设置「环境」页、搜索框及新�
     await harness.cleanup();
   }
 });
+
+test('Environment credential modals (Add Network Secret / Add Environment Variable) translate completely and guard short identifiers', async () => {
+  const { translateText } = require('../src/dictionary');
+
+  // 1. 全 9 语核心弹窗文案覆盖（含截图遗漏项 Key / Value / Type / e.g. Api-Token）
+  const targetLangs = ['zh', 'zh-TW', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it'];
+  const modalKeys = [
+    'Add Network Secret',
+    'Never exposed inside your environment. The proxy injects this secret only on requests to allowed hosts.',
+    'Save Secret',
+    'Add Environment Variable',
+    'Code in the environment can read this value directly. Use Network Secrets for API keys instead.',
+    'Key',
+    'Value',
+    'Save Variable',
+    'e.g. Api-Token'
+  ];
+  for (const lang of targetLangs) {
+    for (const src of modalKeys) {
+      const out = translateText(src, { lang });
+      assert.notEqual(out, src, `[${lang}] expected translation for modal key: ${src}`);
+    }
+  }
+  assert.equal(translateText('Type', { lang: 'zh' }), '类型');
+  assert.equal(translateText('Type', { lang: 'ja' }), '種類');
+
+  // 2. 短词与专有名词/占位符防误伤：仅精确 Title Case 命中，不误翻 KEY/key/VALUE/value/TYPE/type、环境变量示例或 Bearer/Basic
+  const preservedInputs = [
+    'KEY',
+    'key',
+    'VALUE',
+    'value',
+    'TYPE',
+    'type',
+    'KEY=VALUE',
+    'MY_API_KEY',
+    'APP_ENV',
+    'Bearer',
+    'Basic'
+  ];
+  for (const lang of targetLangs) {
+    for (const raw of preservedInputs) {
+      assert.equal(translateText(raw, { lang }), raw, `[${lang}] should preserve ${raw}`);
+    }
+  }
+
+  // 3. Mock DOM 完整复现「添加网络密钥」与「添加环境变量」两个弹窗结构（含保护容器）
+  const harness = createMockHostHarness();
+  try {
+    const secretModal = createMockElement('div', harness.mockDoc);
+    secretModal.setAttribute('data-testid', 'credential-modal');
+    const secretTitle = createMockElement('h2', harness.mockDoc);
+    secretTitle.textContent = 'Add Network Secret';
+    const secretDesc = createMockElement('p', harness.mockDoc);
+    secretDesc.textContent = 'Never exposed inside your environment. The proxy injects this secret only on requests to allowed hosts.';
+    const secretEnvLabel = createMockElement('label', harness.mockDoc);
+    secretEnvLabel.textContent = 'Placeholder env var';
+    const secretEnvInput = createMockElement('input', harness.mockDoc);
+    secretEnvInput.setAttribute('placeholder', 'MY_API_KEY');
+    const secretAuthLabel = createMockElement('label', harness.mockDoc);
+    secretAuthLabel.textContent = 'Auth format';
+    const secretAuthValue = createMockElement('span', harness.mockDoc);
+    secretAuthValue.textContent = 'Bearer';
+    const secretPrefixInput = createMockElement('input', harness.mockDoc);
+    secretPrefixInput.setAttribute('placeholder', 'e.g. Api-Token ');
+    const secretCancelBtn = createMockElement('button', harness.mockDoc);
+    secretCancelBtn.textContent = 'Cancel';
+    const secretSaveBtn = createMockElement('button', harness.mockDoc);
+    secretSaveBtn.textContent = 'Save Secret';
+    for (const el of [secretTitle, secretDesc, secretEnvLabel, secretEnvInput, secretAuthLabel, secretAuthValue, secretPrefixInput, secretCancelBtn, secretSaveBtn]) {
+      secretModal.appendChild(el);
+    }
+
+    const varModal = createMockElement('div', harness.mockDoc);
+    varModal.setAttribute('data-testid', 'credential-modal');
+    const varTitle = createMockElement('h2', harness.mockDoc);
+    varTitle.textContent = 'Add Environment Variable';
+    const varDesc = createMockElement('p', harness.mockDoc);
+    varDesc.textContent = 'Code in the environment can read this value directly. Use Network Secrets for API keys instead.';
+    const varTypeLabel = createMockElement('label', harness.mockDoc);
+    varTypeLabel.textContent = 'Type';
+    const varNameLabel = createMockElement('label', harness.mockDoc);
+    varNameLabel.textContent = 'Name';
+    const varKeyLabel = createMockElement('label', harness.mockDoc);
+    varKeyLabel.textContent = 'Key';
+    const varKeyInput = createMockElement('input', harness.mockDoc);
+    varKeyInput.setAttribute('placeholder', 'APP_ENV');
+    const varValueLabel = createMockElement('label', harness.mockDoc);
+    varValueLabel.textContent = 'Value';
+    const varValueTextarea = createMockElement('textarea', harness.mockDoc);
+    varValueTextarea.setAttribute('placeholder', 'Enter value (hidden after saving; multiline supported)');
+    const varCodeSample = createMockElement('code', harness.mockDoc);
+    varCodeSample.textContent = 'Key';
+    const varPreSample = createMockElement('pre', harness.mockDoc);
+    varPreSample.textContent = 'Value';
+    const varSaveBtn = createMockElement('button', harness.mockDoc);
+    varSaveBtn.textContent = 'Save Variable';
+    for (const el of [varTitle, varDesc, varTypeLabel, varNameLabel, varKeyLabel, varKeyInput, varValueLabel, varValueTextarea, varCodeSample, varPreSample, varSaveBtn]) {
+      varModal.appendChild(el);
+    }
+
+    harness.mockDoc.body.appendChild(secretModal);
+    harness.mockDoc.body.appendChild(varModal);
+
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    // 简体中文断言
+    assert.equal(secretTitle.textContent, '添加网络密钥');
+    assert.equal(secretDesc.textContent, '绝不会暴露在环境内部，代理仅在向允许的主机发起请求时注入此密钥。');
+    assert.equal(secretEnvLabel.textContent, '占位环境变量');
+    assert.equal(secretEnvInput.getAttribute('placeholder'), 'MY_API_KEY');
+    assert.equal(secretAuthLabel.textContent, '认证格式');
+    assert.equal(secretAuthValue.textContent, 'Bearer');
+    assert.equal(secretPrefixInput.getAttribute('placeholder'), '例如：Api-Token ');
+    assert.equal(secretCancelBtn.textContent, '取消');
+    assert.equal(secretSaveBtn.textContent, '保存密钥');
+
+    assert.equal(varTitle.textContent, '添加环境变量');
+    assert.equal(varDesc.textContent, '环境中的代码可直接读取此值。API 密钥请改用网络密钥。');
+    assert.equal(varTypeLabel.textContent, '类型');
+    assert.equal(varNameLabel.textContent, '名称');
+    assert.equal(varKeyLabel.textContent, '键名');
+    assert.equal(varKeyInput.getAttribute('placeholder'), 'APP_ENV');
+    assert.equal(varValueLabel.textContent, '值');
+    assert.equal(varValueTextarea.getAttribute('placeholder'), '输入值（保存后隐藏；支持多行）');
+    assert.equal(varCodeSample.textContent, 'Key');
+    assert.equal(varPreSample.textContent, 'Value');
+    assert.equal(varSaveBtn.textContent, '保存变量');
+
+    // 切回英文彻底还原
+    await harness.updatePluginSettings('agy-daddy.zh-cn', { lang: 'en' });
+    assert.equal(secretTitle.textContent, 'Add Network Secret');
+    assert.equal(secretSaveBtn.textContent, 'Save Secret');
+    assert.equal(varTitle.textContent, 'Add Environment Variable');
+    assert.equal(varKeyLabel.textContent, 'Key');
+    assert.equal(varValueLabel.textContent, 'Value');
+    assert.equal(varSaveBtn.textContent, 'Save Variable');
+
+    await harness.unloadPlugin('agy-daddy.zh-cn');
+    harness.assertCleanDispose('agy-daddy.zh-cn');
+  } finally {
+    await harness.cleanup();
+  }
+});

@@ -4283,7 +4283,11 @@
     "Console Telemetry": "Телеметрия консоли",
     "Print telemetry to the console": "Выводить телеметрию в консоль",
     "Logs each telemetry event to the browser's DevTools console as it fires, with the click or key that caused it. Stays on across reloads until you turn it off.": "Записывает каждое событие телеметрии в консоль DevTools браузера вместе с вызвавшим его кликом или клавишей. Остаётся включённым после перезагрузки до отключения.",
-    "Change…": "Обзор…"
+    "Change…": "Обзор…",
+    "Key": "Ключ",
+    "Value": "Значение",
+    "Type": "Тип",
+    "e.g. Api-Token": "напр., Api-Token"
   },
   "patterns": [
     {

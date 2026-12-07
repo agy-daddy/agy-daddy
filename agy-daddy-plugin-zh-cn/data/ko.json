@@ -4283,7 +4283,11 @@
     "Console Telemetry": "콘솔 원격 분석",
     "Print telemetry to the console": "콘솔에 원격 분석 출력",
     "Logs each telemetry event to the browser's DevTools console as it fires, with the click or key that caused it. Stays on across reloads until you turn it off.": "각 원격 분석 이벤트가 발생할 때 원인 클릭 또는 키와 함께 브라우저 DevTools 콘솔에 기록합니다. 끌 때까지 새로고침 후에도 유지됩니다.",
-    "Change…": "찾아보기…"
+    "Change…": "찾아보기…",
+    "Key": "키",
+    "Value": "값",
+    "Type": "유형",
+    "e.g. Api-Token": "예: Api-Token"
   },
   "patterns": [
     {

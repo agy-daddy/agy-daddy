@@ -428,11 +428,31 @@
   gap: 12px;
 }
 
+.authUnlockHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
 .authUnlockTitle {
   margin: 0;
   font-size: var(--text-md);
   font-weight: 600;
   color: var(--text-primary);
+  line-height: 1.35;
+}
+
+.authUnlockLocaleSelect {
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  cursor: pointer;
 }
 
 .authUnlockDesc {

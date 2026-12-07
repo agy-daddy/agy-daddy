@@ -157,26 +157,32 @@ test('E2E: remote + web shared Cloudflare tunnel (/pc proxy), unified token rota
     const desktopUa = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36';
     const iphoneUa = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Version/17.4 Mobile/15E148 Safari/604.1';
 
-    const desktopCfEntry = await httpRequest(`${remoteBase}/?t=${sharedToken}&session=sess-e2e`, {
+    const desktopCfTicket = (await remoteSvc.issuePairingTicket()).ticket;
+    const desktopCfEntry = await httpRequest(`${remoteBase}/?t=${desktopCfTicket}&session=sess-e2e`, {
       headers: { ...cfHeaders, 'User-Agent': desktopUa }
     });
     assert.equal(desktopCfEntry.status, 302);
-    assert.equal(desktopCfEntry.headers.location, `/pc/?token=${sharedToken}&session=sess-e2e`);
+    assert.equal(desktopCfEntry.headers.location, '/pc/?session=sess-e2e');
+    const desktopCfCookie = String(desktopCfEntry.headers['set-cookie']?.[0] || '').split(';')[0];
+    assert.match(desktopCfCookie, /^agy_remote_session=ags_/);
 
-    const desktopLocalEntry = await httpRequest(`${remoteBase}/?t=${sharedToken}`, {
+    const desktopLocalTicket = (await remoteSvc.issuePairingTicket()).ticket;
+    const desktopLocalEntry = await httpRequest(`${remoteBase}/?t=${desktopLocalTicket}`, {
       headers: { 'User-Agent': desktopUa }
     });
     assert.equal(desktopLocalEntry.status, 302);
-    assert.equal(desktopLocalEntry.headers.location, `/pc/?token=${sharedToken}`);
+    assert.equal(desktopLocalEntry.headers.location, '/pc/');
+    const desktopLocalRemoteCookie = String(desktopLocalEntry.headers['set-cookie']?.[0] || '').split(';')[0];
+    assert.match(desktopLocalRemoteCookie, /^agy_remote_session=ags_/);
 
     const desktopLocalLogin = await httpRequest(`${remoteBase}${desktopLocalEntry.headers.location}`, {
-      headers: { 'User-Agent': desktopUa }
+      headers: { 'User-Agent': desktopUa, Cookie: desktopLocalRemoteCookie }
     });
-    assert.equal(desktopLocalLogin.status, 302);
-    assert.equal(desktopLocalLogin.headers.location, '/pc/');
-    const desktopLocalCookie = String(desktopLocalLogin.headers['set-cookie'] || '').split(';')[0];
+    assert.equal(desktopLocalLogin.status, 200);
+    const desktopLocalWebCookie = String(desktopLocalLogin.headers['set-cookie']?.[0] || '').split(';')[0];
+    assert.match(desktopLocalWebCookie, /^agy_web_sid=/);
     const desktopLocalStatus = await httpRequest(`${remoteBase}/pc/api/v1/web/status`, {
-      headers: { Cookie: desktopLocalCookie, 'User-Agent': desktopUa }
+      headers: { Cookie: `${desktopLocalRemoteCookie}; ${desktopLocalWebCookie}`, 'User-Agent': desktopUa }
     });
     assert.equal(desktopLocalStatus.status, 200);
     assert.equal(desktopLocalStatus.json.channel, 'loopback');

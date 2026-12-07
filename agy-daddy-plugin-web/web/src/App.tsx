@@ -18,7 +18,7 @@ import {
   type HostAdminTab,
 } from './host-admin/TopbarCapsules';
 import { WriteConfirmModal } from './host-admin/WriteConfirmModal';
-import { formatSessionTitle, useI18n, type TranslateFn } from './i18n';
+import { formatSessionTitle, normalizeLocale, useI18n, type TranslateFn } from './i18n';
 import { ThreeColumnShell } from './layout/ThreeColumnShell';
 import {
   createNotificationManager,
@@ -541,7 +541,7 @@ function formatErrorMessage(err: unknown, fallback: string, t: TranslateFn): str
 }
 
 export function App() {
-  const { syncHostLocale, t } = useI18n();
+  const { locale, supportedLanguages, setLocale, syncHostLocale, t } = useI18n();
   const { hydrateFromSettings } = useTheme();
   const tRef = useRef<TranslateFn>(t);
   tRef.current = t;
@@ -4222,7 +4222,22 @@ export function App() {
                 });
             }}
           >
-            <h2 className={styles.authUnlockTitle}>{t('authUnlock.title')}</h2>
+            <div className={styles.authUnlockHeader}>
+              <h2 className={styles.authUnlockTitle}>{t('authUnlock.title')}</h2>
+              <select
+                className={styles.authUnlockLocaleSelect}
+                value={locale}
+                onChange={(ev) => setLocale(normalizeLocale(ev.target.value) || 'en')}
+                aria-label={t('menu.language')}
+                data-testid="auth-unlock-locale-select"
+              >
+                {supportedLanguages.map((lang) => (
+                  <option key={lang.bcp47} value={lang.bcp47}>
+                    {lang.nativeName}
+                  </option>
+                ))}
+              </select>
+            </div>
             <p className={styles.authUnlockDesc}>{t('authUnlock.description')}</p>
             <input
               type="password"
@@ -4312,7 +4327,22 @@ export function App() {
                 });
             }}
           >
-            <h2 className={styles.authUnlockTitle}>{t('pinGate.title')}</h2>
+            <div className={styles.authUnlockHeader}>
+              <h2 className={styles.authUnlockTitle}>{t('pinGate.title')}</h2>
+              <select
+                className={styles.authUnlockLocaleSelect}
+                value={locale}
+                onChange={(ev) => setLocale(normalizeLocale(ev.target.value) || 'en')}
+                aria-label={t('menu.language')}
+                data-testid="pin-gate-locale-select"
+              >
+                {supportedLanguages.map((lang) => (
+                  <option key={lang.bcp47} value={lang.bcp47}>
+                    {lang.nativeName}
+                  </option>
+                ))}
+              </select>
+            </div>
             <p className={styles.authUnlockDesc}>{t('pinGate.description')}</p>
             <input
               type="password"

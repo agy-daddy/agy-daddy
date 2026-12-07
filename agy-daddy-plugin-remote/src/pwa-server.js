@@ -1914,6 +1914,34 @@ class MobileRemoteServer {
       return;
     }
 
+    if ((method === 'GET' || method === 'HEAD') && (urlObj.pathname === '/pc' || urlObj.pathname === '/pc/')) {
+      const urlQueryToken = String(urlObj.searchParams.get('token') || urlObj.searchParams.get('t') || '').trim();
+      if (urlQueryToken) {
+        const now = Date.now();
+        if (!this._checkRedeemRateLimit(req, now)) {
+          sendJson(res, 429, { ok: false, error: 'TOO_MANY_REQUESTS' });
+          return;
+        }
+        if (this.consumePairingTicket(urlQueryToken, now)) {
+          const sess = this.issueDeviceSession(req, { channel, now });
+          const ttlMs = Math.max(60_000, sess.expiresAt - now);
+          const cookie = this._buildDeviceSessionCookie(sess.token, ttlMs, channel, req);
+          const cleanParams = new URLSearchParams(urlObj.searchParams.toString());
+          cleanParams.delete('token');
+          cleanParams.delete('t');
+          const nextSearch = cleanParams.toString();
+          res.writeHead(302, {
+            Location: nextSearch ? `/pc/?${nextSearch}` : '/pc/',
+            'Set-Cookie': cookie,
+            ...SECURITY_HEADERS,
+            'Cache-Control': 'private, no-store'
+          });
+          res.end();
+          return;
+        }
+      }
+    }
+
     if (urlObj.pathname === '/pc') {
       res.writeHead(302, {
         Location: `/pc/${urlObj.search || ''}`,
@@ -1936,6 +1964,10 @@ class MobileRemoteServer {
     forwardHeaders['x-agy-proxy-channel'] = channel;
     forwardHeaders['x-agy-proxy-prefix'] = '/pc';
     forwardHeaders['x-agy-proxy-secret'] = String(this.getProxySecret() || '');
+    const provided = extractRequestToken(req, urlObj);
+    if (this._isAuthenticatedToken(provided)) {
+      forwardHeaders['x-agy-proxy-remote-auth'] = '1';
+    }
 
     req.setTimeout?.(0);
     res.setTimeout?.(0);
@@ -2494,37 +2526,16 @@ class MobileRemoteServer {
         urlObj.searchParams.get('stay') === '1' ||
         urlObj.searchParams.get('channels') === '1';
       const viewParam = String(urlObj.searchParams.get('view') || urlObj.searchParams.get('client') || '').trim().toLowerCase();
-
-      if ((pathname === '/' || pathname === '/index.html') && !stayLanding) {
-        const platform = viewParam === 'pc'
-          ? 'desktop'
-          : (viewParam === 'mobile' ? 'mobile' : detectClientPlatform(req));
-        const shouldDispatchPc = viewParam === 'pc' || (platform === 'desktop' && !enterConsole);
-        if (shouldDispatchPc) {
-          const target = this.getPcWebProxyTarget();
-          const pcAccess = this._isPcWebChannelAllowed(target, channel);
-          if (pcAccess.ok) {
-            const nextParams = new URLSearchParams();
-            const provided = extractRequestToken(req, urlObj);
-            if (provided && safeTokenEqual(provided, this.getToken())) {
-              nextParams.set('token', provided);
-            }
-            const sessionId = String(urlObj.searchParams.get('session') || '').trim();
-            if (sessionId) {
-              nextParams.set('session', sessionId);
-            }
-            const qs = nextParams.toString();
-            res.writeHead(302, {
-              Location: qs ? `/pc/?${qs}` : '/pc/',
-              Vary: 'User-Agent, Sec-CH-UA-Mobile',
-              ...SECURITY_HEADERS,
-              'Cache-Control': 'private, no-store'
-            });
-            res.end();
-            return;
-          }
-        }
-      }
+      const platform = viewParam === 'pc'
+        ? 'desktop'
+        : (viewParam === 'mobile' ? 'mobile' : detectClientPlatform(req));
+      const shouldDispatchPc =
+        (pathname === '/' || pathname === '/index.html') &&
+        !stayLanding &&
+        (viewParam === 'pc' || (platform === 'desktop' && !enterConsole));
+      const pcAccess = shouldDispatchPc
+        ? this._isPcWebChannelAllowed(this.getPcWebProxyTarget(), channel)
+        : { ok: false };
 
       // S5: URL ?token= / ?t= is strictly one-time short-lived pairing ticket redemption -> issue per-device cookie & 302 redirect stripping token from URL
       const urlQueryToken = String(urlObj.searchParams.get('token') || urlObj.searchParams.get('t') || '').trim();
@@ -2538,11 +2549,20 @@ class MobileRemoteServer {
           const sess = this.issueDeviceSession(req, { channel, now });
           const ttlMs = Math.max(60_000, sess.expiresAt - now);
           const cookie = this._buildDeviceSessionCookie(sess.token, ttlMs, channel, req);
-          const cleanParams = new URLSearchParams(urlObj.searchParams.toString());
-          cleanParams.delete('token');
-          cleanParams.delete('t');
-          const nextSearch = cleanParams.toString();
-          const location = `${pathname}${nextSearch ? `?${nextSearch}` : ''}`;
+          let location;
+          if (shouldDispatchPc && pcAccess.ok) {
+            const pcParams = new URLSearchParams();
+            const sessionId = String(urlObj.searchParams.get('session') || '').trim();
+            if (sessionId) pcParams.set('session', sessionId);
+            const qs = pcParams.toString();
+            location = qs ? `/pc/?${qs}` : '/pc/';
+          } else {
+            const cleanParams = new URLSearchParams(urlObj.searchParams.toString());
+            cleanParams.delete('token');
+            cleanParams.delete('t');
+            const nextSearch = cleanParams.toString();
+            location = `${pathname}${nextSearch ? `?${nextSearch}` : ''}`;
+          }
           res.writeHead(302, {
             Location: location,
             'Set-Cookie': cookie,
@@ -2553,6 +2573,23 @@ class MobileRemoteServer {
           res.end();
           return;
         }
+      }
+
+      if (shouldDispatchPc && pcAccess.ok) {
+        const nextParams = new URLSearchParams();
+        const sessionId = String(urlObj.searchParams.get('session') || '').trim();
+        if (sessionId) {
+          nextParams.set('session', sessionId);
+        }
+        const qs = nextParams.toString();
+        res.writeHead(302, {
+          Location: qs ? `/pc/?${qs}` : '/pc/',
+          Vary: 'User-Agent, Sec-CH-UA-Mobile',
+          ...SECURITY_HEADERS,
+          'Cache-Control': 'private, no-store'
+        });
+        res.end();
+        return;
       }
 
       const shouldShowLanding =

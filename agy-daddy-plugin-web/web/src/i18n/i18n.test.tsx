@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionSummary } from '../types';
 import {
   createTranslator,
+  detectInitialLocale,
   formatSessionTitle,
   I18nProvider,
   LOCALE_STORAGE_KEY,
@@ -489,5 +490,61 @@ describe('I18nProvider & formatSessionTitle', () => {
     expect(createTranslator('zh-TW')('dock.tab.sideChat')).toBe('旁路對話');
     expect(createTranslator('ja')('dock.tab.sideChat')).toBe('サイドチャット');
     expect(createTranslator('ko')('dock.tab.sideChat')).toBe('사이드 대화');
+  });
+
+  it('detects browser locale when localStorage is empty and translates authUnlock/pinGate across all 10 locales', () => {
+    const origLanguages = navigator.languages;
+    const origLanguage = navigator.language;
+    try {
+      window.localStorage.removeItem(LOCALE_STORAGE_KEY);
+      Object.defineProperty(navigator, 'languages', { value: ['zh-CN', 'en-US'], configurable: true });
+      Object.defineProperty(navigator, 'language', { value: 'en-US', configurable: true });
+      expect(detectInitialLocale()).toBe('zh-CN');
+
+      Object.defineProperty(navigator, 'languages', { value: ['ja-JP'], configurable: true });
+      expect(detectInitialLocale()).toBe('ja');
+
+      Object.defineProperty(navigator, 'languages', { value: [], configurable: true });
+      Object.defineProperty(navigator, 'language', { value: 'zh-TW', configurable: true });
+      expect(detectInitialLocale()).toBe('zh-TW');
+
+      Object.defineProperty(navigator, 'language', { value: 'xx-UNKNOWN', configurable: true });
+      expect(detectInitialLocale('en')).toBe('en');
+    } finally {
+      Object.defineProperty(navigator, 'languages', { value: origLanguages, configurable: true });
+      Object.defineProperty(navigator, 'language', { value: origLanguage, configurable: true });
+    }
+
+    const LOCK_KEYS: I18nKey[] = [
+      'authUnlock.title',
+      'authUnlock.description',
+      'authUnlock.placeholder',
+      'authUnlock.submit',
+      'authUnlock.submitting',
+      'authUnlock.invalid',
+      'pinGate.title',
+      'pinGate.description',
+      'pinGate.placeholder',
+      'pinGate.submit',
+      'pinGate.submitting',
+      'pinGate.invalid',
+      'pinGate.invalidWithRemaining',
+      'pinGate.rateLimited',
+    ];
+    const ALL_LOCALES: Locale[] = ['en', 'zh-CN', 'zh-TW', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it'];
+    const tEn = createTranslator('en');
+    for (const loc of ALL_LOCALES) {
+      const tLoc = createTranslator(loc);
+      for (const key of LOCK_KEYS) {
+        const rendered = tLoc(key, { count: 3, seconds: 45 });
+        expect(rendered, `${loc} missing ${key}`).toBeTruthy();
+        expect(rendered, `${loc} leaked raw key ${key}`).not.toBe(key);
+        if (loc !== 'en') {
+          expect(rendered, `${loc} fell back to English for ${key}`).not.toBe(tEn(key, { count: 3, seconds: 45 }));
+        }
+      }
+      expect(tLoc('pinGate.invalidWithRemaining', { count: 3 })).toContain('3');
+      expect(tLoc('pinGate.rateLimited', { seconds: 45 })).toContain('45');
+    }
   });
 });

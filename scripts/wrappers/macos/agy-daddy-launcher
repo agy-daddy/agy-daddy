@@ -23,7 +23,7 @@ fi
 
 /usr/bin/osascript - "$log" <<'APPLESCRIPT' || true
 on run argv
-  display alert "Agy-Daddy Launcher could not start" message ("Open Install & Launch.command to see the error, or check " & item 1 of argv & ".") as critical
+  display alert "Agy-Daddy Launcher could not start" message ("Run '/Applications/Agy-Daddy Launcher.app/Contents/MacOS/agy-daddy-launcher' --terminal in Terminal to see the error, or check " & item 1 of argv & ".") as critical
 end run
 APPLESCRIPT
 exit "$status"

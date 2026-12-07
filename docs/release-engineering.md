@@ -58,20 +58,24 @@ All release-related environment variable templates are defined in the root [`.en
 - **Dual Trigger Mechanism**:
   - **Tag-Driven**: Pushing coordinated full-release tags `vX.Y.Z` (with `-rc.N` automatically routed to `staging`) or single-package tags `host@X.Y.Z`, `plugin-<name>@X.Y.Z`, `registry@X.Y.Z`.
   - **Manual Run/Rehearsal (`workflow_dispatch`)**: Selectable `staging` / `production`, target scope (`all` or specific package/tag), defaulting to `dry_run: true` to prevent accidental execution.
-- **4-Stage Pipeline**:
+- **Multi-Platform Pipeline**:
   1. `preflight-verify`: Web UI build validation + `npm run verify` + `scripts/release.js plan` version and `registry.json` SHA-512 consistency checks.
-  2. `pack-snapshot`: Runs `scripts/release.js pack` to generate target `.tgz` archives and `release-manifest.json` containing `sha512` checksums. Precompiles the universal-architecture macOS native tray helper on a macOS runner and runs `npm run build:wrappers` (including on manual `dry_run` dispatches). Uploads the `release-snapshot` GitHub Artifact retained for 30 days, with launcher wrappers placed under `wrappers/`.
-  3. `publish-npm`: Binds to the single GitHub Environment `npm-release` with `id-token: write`, verifies `npm >= 11.5.1`, strips `NODE_AUTH_TOKEN` / `NPM_TOKEN`, and performs idempotent publishing with `npm publish --access public --tag <distTag>` via pure OIDC Trusted Publishing (automatically generating Provenance).
-  4. `post-release-verify`: Executes local and remote npm metadata health checks and verifies launcher wrapper SHA-256 checksums. Upon successful tag-based release, automatically creates a GitHub Release (marked as `--prerelease` for `staging` pre-release tags using the `next` npm channel, or standard release for `latest`), uploading `release-manifest.json` and the four wrapper assets below:
+  2. `pack-snapshot` (`macos-latest`): Runs `scripts/release.js pack` to generate target `.tgz` archives and `release-manifest.json`, precompiles the universal-architecture macOS native tray helper, and builds `agy-daddy-launcher-macos.dmg` via `npm run build:wrappers -- --platform macos`.
+  3. `pack-windows-wrapper` (`windows-latest`): Builds `agy-daddy-launcher-windows-setup.exe` with Inno Setup (`ISCC.exe`) via `npm run build:wrappers -- --platform windows`.
+  4. `pack-linux-wrappers` (`ubuntu-latest`): Builds `agy-daddy-launcher-linux.deb`, `agy-daddy-launcher-linux.rpm`, and `agy-daddy-launcher-linux.AppImage` (using pinned `appimagetool` `1.9.1` verified by SHA-256) via `npm run build:wrappers -- --platform linux`.
+  5. `publish-npm`: Binds to the single GitHub Environment `npm-release` with `id-token: write`, verifies `npm >= 11.5.1`, strips `NODE_AUTH_TOKEN` / `NPM_TOKEN`, and performs idempotent publishing with `npm publish --access public --tag <distTag>` via pure OIDC Trusted Publishing (automatically generating Provenance).
+  6. `post-release-verify`: Merges all three platform installer artifacts, generates and verifies `agy-daddy-wrappers-sha256sums.txt` (`node scripts/build-wrappers.js --checksums-only`), executes local and remote npm metadata health checks, and on tag pushes creates a GitHub Release uploading `release-manifest.json` and the six wrapper assets below:
 
 | Release Asset | Purpose |
 |---|---|
-| `agy-daddy-launcher-macos.zip` | macOS `.app` bundle and Terminal `.command` launch entry |
-| `agy-daddy-launcher-windows.zip` | Windows hidden-window (`.vbs`) and console (`.cmd`) launch entries |
-| `agy-daddy-launcher-linux.tar.gz` | Linux launch script and desktop menu entry installer |
-| `agy-daddy-wrappers-sha256sums.txt` | SHA-256 checksum manifest for the three wrapper archives |
+| `agy-daddy-launcher-macos.dmg` | macOS disk image with `Agy-Daddy Launcher.app` and `/Applications` symlink |
+| `agy-daddy-launcher-windows-setup.exe` | Windows Inno Setup user-level installer (`{localappdata}\AgyDaddy\Launcher`) |
+| `agy-daddy-launcher-linux.deb` | Debian / Ubuntu / Mint native `.deb` package (`Architecture: all`) |
+| `agy-daddy-launcher-linux.rpm` | Fedora / RHEL / openSUSE native `.rpm` package (`BuildArch: noarch`) |
+| `agy-daddy-launcher-linux.AppImage` | Universal x86_64 AppImage (`APPIMAGE_EXTRACT_AND_RUN=1` compatible) |
+| `agy-daddy-wrappers-sha256sums.txt` | SHA-256 checksum manifest for all five native installers |
 
-Running `npm run build:wrappers` locally writes the four assets to `.release-artifacts/wrappers/`. Extraction tests use system `tar` and `unzip` (or `tar.exe` and PowerShell on Windows). On macOS, run `bash scripts/wrappers/macos/prepare-tray.sh ".release-artifacts/macos-tray/Agy-Daddy Tray.app"` first and pass `-- --macos-tray ".release-artifacts/macos-tray/Agy-Daddy Tray.app"` to match the release pipeline's bundled tray helper layout; if the installed Host's Swift source hash differs from the bundled helper, the Host falls back to compiling the helper locally.
+Running `npm run build:wrappers` locally builds the native installer(s) for the current OS under `.release-artifacts/wrappers/` (pass `--checksums-only` after collecting all five installers to generate the unified `agy-daddy-wrappers-sha256sums.txt`). On macOS, run `bash scripts/wrappers/macos/prepare-tray.sh ".release-artifacts/macos-tray/Agy-Daddy Tray.app"` first and pass `-- --macos-tray ".release-artifacts/macos-tray/Agy-Daddy Tray.app"` to match the release pipeline's bundled tray helper layout; if the installed Host's Swift source hash differs from the bundled helper, the Host falls back to compiling the helper locally.
 
 ### 3.3 Initial Interactive 2FA Release & Trusted Publishing Binding
 

@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 
@@ -267,5 +268,58 @@ test('checkNpmHealth verifies dist-tag and integrity against local mock registry
     assert.match(failHealth.rollbackHints[0], /scripts\/release\.js rollback/);
   } finally {
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+function parseWorkflowJobs(yamlText) {
+  const jobsSectionIdx = yamlText.search(/^jobs:\s*$/m);
+  assert.notEqual(jobsSectionIdx, -1, 'Expected top-level jobs: section in workflow');
+  const jobsBody = yamlText.slice(jobsSectionIdx);
+  const jobMatches = [...jobsBody.matchAll(/^  ([a-zA-Z0-9_-]+):\s*$/gm)];
+  return jobMatches.map((match, idx) => {
+    const start = match.index;
+    const end = idx + 1 < jobMatches.length ? jobMatches[idx + 1].index : jobsBody.length;
+    return {
+      name: match[1],
+      body: jobsBody.slice(start, end)
+    };
+  });
+}
+
+test('release.yml installs rpm and checksum-verified appimagetool in every Linux job running verify or Linux wrappers', () => {
+  const releaseYaml = fs.readFileSync(path.join(ROOT_DIR, '.github', 'workflows', 'release.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const ciYaml = fs.readFileSync(path.join(ROOT_DIR, '.github', 'workflows', 'ci.yml'), 'utf8').replace(/\r\n/g, '\n');
+
+  const ciAppImageMatch = ciYaml.match(/https:\/\/github\.com\/AppImage\/appimagetool\/releases\/download\/[^\s"]+/);
+  const ciShaMatch = ciYaml.match(/echo "([0-9a-f]{64})  \/tmp\/appimagetool" \| sha256sum -c -/);
+  assert.ok(ciAppImageMatch, 'Expected pinned appimagetool URL in ci.yml');
+  assert.ok(ciShaMatch, 'Expected appimagetool SHA-256 verification in ci.yml');
+
+  const jobs = parseWorkflowJobs(releaseYaml);
+  const linuxJobsRequiringTools = jobs.filter((job) => {
+    const runsOnLinux = /^\s+runs-on:\s*ubuntu-/m.test(job.body);
+    const needsLinuxPackaging = /\bnpm run verify\b|--platform\s+linux\b/.test(job.body);
+    return runsOnLinux && needsLinuxPackaging;
+  });
+
+  const matchedNames = linuxJobsRequiringTools.map((j) => j.name);
+  assert.ok(matchedNames.includes('preflight-verify'), 'Expected preflight-verify to be checked');
+  assert.ok(matchedNames.includes('pack-linux-wrappers'), 'Expected pack-linux-wrappers to be checked');
+
+  for (const job of linuxJobsRequiringTools) {
+    const rpmInstallIdx = job.body.search(/apt-get install[^\n]*\brpm\b/);
+    const appImageUrlIdx = job.body.indexOf(ciAppImageMatch[0]);
+    const appImageShaIdx = job.body.indexOf(`${ciShaMatch[1]}  /tmp/appimagetool`);
+    const appImageMoveIdx = job.body.indexOf('/usr/local/bin/appimagetool');
+    const triggerIdx = job.body.search(/\bnpm run verify\b|--platform\s+linux\b/);
+
+    assert.notEqual(rpmInstallIdx, -1, `release.yml job "${job.name}" must install rpm`);
+    assert.notEqual(appImageUrlIdx, -1, `release.yml job "${job.name}" must fetch pinned appimagetool matching ci.yml`);
+    assert.notEqual(appImageShaIdx, -1, `release.yml job "${job.name}" must verify appimagetool SHA-256 matching ci.yml`);
+    assert.notEqual(appImageMoveIdx, -1, `release.yml job "${job.name}" must install /usr/local/bin/appimagetool`);
+    assert.ok(
+      rpmInstallIdx < triggerIdx && appImageMoveIdx < triggerIdx,
+      `release.yml job "${job.name}" must install rpm and appimagetool before running verify/linux wrapper build`
+    );
   }
 });

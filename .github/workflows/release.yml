@@ -75,6 +75,15 @@ jobs:
             (cd "$dir" && npm ci && npm run typecheck && npm test && npm run build)
           done
 
+      - name: Install Linux packaging tools (rpm, appimagetool)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm
+          curl -fsSL -o /tmp/appimagetool "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  /tmp/appimagetool" | sha256sum -c -
+          chmod +x /tmp/appimagetool
+          sudo mv /tmp/appimagetool /usr/local/bin/appimagetool
+
       - name: Run full monorepo verification
         run: npm run verify
 
@@ -103,7 +112,7 @@ jobs:
             --out-dir ".release-artifacts/snapshot" \
             --skip-verify
 
-      - name: Build three launcher downloads
+      - name: Build macOS DMG launcher
         env:
           RELEASE_CHANNEL: ${{ needs.preflight-verify.outputs.environment }}
         run: |
@@ -111,7 +120,7 @@ jobs:
           if [ "$RELEASE_CHANNEL" = staging ]; then npm_tag=next; fi
           native_tray=".release-artifacts/macos-tray/Agy-Daddy Tray.app"
           bash scripts/wrappers/macos/prepare-tray.sh "$native_tray"
-          npm run build:wrappers -- --tag "$npm_tag" --macos-tray "$native_tray" \
+          npm run build:wrappers -- --platform macos --tag "$npm_tag" --macos-tray "$native_tray" \
             --out-dir ".release-artifacts/snapshot/wrappers"
 
       - name: Upload release snapshot artifacts
@@ -119,6 +128,79 @@ jobs:
         with:
           name: release-snapshot
           path: .release-artifacts/snapshot/
+          if-no-files-found: error
+          retention-days: 30
+
+  pack-windows-wrapper:
+    name: Pack Windows Setup Installer
+    needs: preflight-verify
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.x'
+
+      - name: Build Windows Inno Setup installer
+        shell: bash
+        env:
+          RELEASE_CHANNEL: ${{ needs.preflight-verify.outputs.environment }}
+        run: |
+          npm_tag=latest
+          if [ "$RELEASE_CHANNEL" = staging ]; then npm_tag=next; fi
+          npm run build:wrappers -- --platform windows --tag "$npm_tag" \
+            --out-dir ".release-artifacts/wrappers-windows"
+
+      - name: Upload Windows wrapper artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wrapper-windows
+          path: .release-artifacts/wrappers-windows/agy-daddy-launcher-windows-setup.exe
+          if-no-files-found: error
+          retention-days: 30
+
+  pack-linux-wrappers:
+    name: Pack Linux Native Installers (.deb, .rpm, .AppImage)
+    needs: preflight-verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.x'
+
+      - name: Install Linux packaging tools (rpm, appimagetool)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm
+          curl -fsSL -o /tmp/appimagetool "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  /tmp/appimagetool" | sha256sum -c -
+          chmod +x /tmp/appimagetool
+          sudo mv /tmp/appimagetool /usr/local/bin/appimagetool
+
+      - name: Build Linux installers (.deb, .rpm, .AppImage)
+        env:
+          RELEASE_CHANNEL: ${{ needs.preflight-verify.outputs.environment }}
+        run: |
+          npm_tag=latest
+          if [ "$RELEASE_CHANNEL" = staging ]; then npm_tag=next; fi
+          npm run build:wrappers -- --platform linux --tag "$npm_tag" \
+            --out-dir ".release-artifacts/wrappers-linux"
+
+      - name: Upload Linux wrapper artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: wrapper-linux
+          path: |
+            .release-artifacts/wrappers-linux/agy-daddy-launcher-linux.deb
+            .release-artifacts/wrappers-linux/agy-daddy-launcher-linux.rpm
+            .release-artifacts/wrappers-linux/agy-daddy-launcher-linux.AppImage
           if-no-files-found: error
           retention-days: 30
 
@@ -174,7 +256,7 @@ jobs:
 
   post-release-verify:
     name: Post-Release Healthcheck & GitHub Release
-    needs: [preflight-verify, publish-npm]
+    needs: [preflight-verify, publish-npm, pack-snapshot, pack-windows-wrapper, pack-linux-wrappers]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -193,14 +275,27 @@ jobs:
           name: release-snapshot
           path: .release-artifacts/snapshot/
 
+      - name: Download Windows wrapper artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: wrapper-windows
+          path: .release-artifacts/snapshot/wrappers/
+
+      - name: Download Linux wrapper artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: wrapper-linux
+          path: .release-artifacts/snapshot/wrappers/
+
       - name: Verify local bundle & doctor healthcheck
         run: |
           npm run build
           node scripts/release.js healthcheck --mode local
 
-      - name: Verify downloaded launcher checksums
-        working-directory: .release-artifacts/snapshot/wrappers
-        run: sha256sum -c agy-daddy-wrappers-sha256sums.txt
+      - name: Generate and verify unified launcher checksums
+        run: |
+          node scripts/build-wrappers.js --checksums-only --out-dir .release-artifacts/snapshot/wrappers
+          (cd .release-artifacts/snapshot/wrappers && sha256sum -c agy-daddy-wrappers-sha256sums.txt)
 
       - name: Verify npm registry healthcheck
         if: needs.preflight-verify.outputs.dry_run != 'true'
@@ -223,9 +318,11 @@ jobs:
           wrapper_dir=".release-artifacts/snapshot/wrappers"
           gh release create "${GITHUB_REF_NAME}" \
             .release-artifacts/snapshot/release-manifest.json \
-            "$wrapper_dir/agy-daddy-launcher-macos.zip" \
-            "$wrapper_dir/agy-daddy-launcher-windows.zip" \
-            "$wrapper_dir/agy-daddy-launcher-linux.tar.gz" \
+            "$wrapper_dir/agy-daddy-launcher-macos.dmg" \
+            "$wrapper_dir/agy-daddy-launcher-windows-setup.exe" \
+            "$wrapper_dir/agy-daddy-launcher-linux.deb" \
+            "$wrapper_dir/agy-daddy-launcher-linux.rpm" \
+            "$wrapper_dir/agy-daddy-launcher-linux.AppImage" \
             "$wrapper_dir/agy-daddy-wrappers-sha256sums.txt" \
             --title "${GITHUB_REF_NAME}" \
             --generate-notes "${release_flags[@]}"

@@ -27,17 +27,17 @@ Agy-Daddy Host 是 Agy-Daddy 插件体系的核心运行时底座，通过 Chrom
 
 | 平台 / 用途 | 资产文件名 | 固定下载直链 |
 |---|---|---|
-| **macOS 包装器**（Universal 14+） | `agy-daddy-launcher-macos.zip` | [下载 macOS ZIP](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-macos.zip) |
-| **Windows 包装器**（x64 / ARM64） | `agy-daddy-launcher-windows.zip` | [下载 Windows ZIP](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-windows.zip) |
-| **Linux 包装器**（x64 / ARM64） | `agy-daddy-launcher-linux.tar.gz` | [下载 Linux tar.gz](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-linux.tar.gz) |
+| **macOS 安装包**（Universal 14+） | `agy-daddy-launcher-macos.dmg` | [下载 macOS DMG](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-macos.dmg) |
+| **Windows 安装包**（x64 / ARM64） | `agy-daddy-launcher-windows-setup.exe` | [下载 Windows 安装程序](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-windows-setup.exe) |
+| **Linux 安装包**（Debian / Ubuntu） | `agy-daddy-launcher-linux.deb` | [下载 Linux .deb](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-linux.deb) |
+| **Linux 安装包**（Fedora / RHEL） | `agy-daddy-launcher-linux.rpm` | [下载 Linux .rpm](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-linux.rpm) |
+| **Linux 免安装包**（x86_64） | `agy-daddy-launcher-linux.AppImage` | [下载 Linux AppImage](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-linux.AppImage) |
 | **SHA-256 校验和** | `agy-daddy-wrappers-sha256sums.txt` | [下载 SHA256SUMS](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-wrappers-sha256sums.txt) |
 
-> **提示**：上述固定直链将在下一个包含包装器的正式版本 tag（如 `v1.1.1`）发布后正式生效。
->
 > **首次运行简要说明**：
-> - **macOS**：解压后双击 `Agy-Daddy Launcher.app` 静默启动，或双击 `Install & Launch.command` 查看终端安装进度。若遇 Gatekeeper 拦截，在解压目录运行 `xattr -cr 'Agy-Daddy Launcher.app' 'Install & Launch.command'`。
-> - **Windows**：右键压缩包选择「全部解压缩」，双击 `Agy-Daddy-Launcher.vbs` 无黑框启动，或双击 `Agy-Daddy-Launcher.cmd` 查看控制台日志。遇 SmartScreen 提示点击「更多信息」&rarr;「仍要运行」。
-> - **Linux**：解压后在终端执行 `chmod +x agy-daddy-launcher.sh install-desktop-entry.sh && ./agy-daddy-launcher.sh`。托盘需预装 Python 3 与 PyGObject + GTK 3（如 `python3-gi` 与 `gir1.2-gtk-3.0`）。
+> - **macOS**：打开 `.dmg` 将 `Agy-Daddy Launcher.app` 拖入「应用程序」后双击启动。若遇 Gatekeeper 拦截，右键选择「打开」或执行 `xattr -cr '/Applications/Agy-Daddy Launcher.app'`。
+> - **Windows**：运行 `agy-daddy-launcher-windows-setup.exe` 完成免管理员安装并从开始菜单/桌面启动。遇 SmartScreen 提示点击「更多信息」&rarr;「仍要运行」。
+> - **Linux**：使用 `sudo apt install ./agy-daddy-launcher-linux.deb` 或 `sudo dnf install ./agy-daddy-launcher-linux.rpm` 安装后执行 `agy-daddy-launcher`；x86_64 也可直接运行 `chmod +x agy-daddy-launcher-linux.AppImage && ./agy-daddy-launcher-linux.AppImage`（ARM64 Linux 可使用 `.deb` / `.rpm` 或一键脚本）。托盘需预装 Python 3 与 PyGObject + GTK 3（如 `python3-gi` 与 `gir1.2-gtk-3.0`）。
 
 ---
 

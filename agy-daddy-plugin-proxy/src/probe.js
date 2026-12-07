@@ -20,7 +20,7 @@ function probeTcp(host, port, timeoutMs = 2500) {
       try { socket.destroy(); } catch {}
       resolve({ ...res, latencyMs: Date.now() - t0 });
     };
-    const timer = setTimeout(() => done({ ok: false, error: 'TCP timeout' }), timeoutMs);
+    const timer = setTimeout(() => done({ ok: false, error: 'TCP connection timeout' }), timeoutMs);
     socket.once('connect', () => done({ ok: true }));
     socket.once('error', (err) => done({ ok: false, error: err?.message || 'TCP error' }));
   });
@@ -84,7 +84,7 @@ async function probeConnectivity(options = {}) {
   const gatewayPort = Number(options.gatewayPort || config.gatewayPort || 0);
   const gatewayTcp = gatewayPort > 0
     ? await probeTcp('127.0.0.1', gatewayPort, timeoutMs)
-    : { ok: false, skipped: true, error: 'Gateway not listening' };
+    : { ok: false, skipped: true, error: 'Local proxy gateway is not listening' };
 
   let upstreamTcp = { ok: true, skipped: true };
   if (mode === 'upstream') {

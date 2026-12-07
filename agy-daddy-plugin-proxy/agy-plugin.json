@@ -9,8 +9,8 @@
     "en": "Hot-Switch Proxy Gateway"
   },
   "description": {
-    "zh-CN": "本地固定转发网关 (127.0.0.1:18766)，支持免重启热切上游/直连/绕过规则与连通性探测",
-    "en": "Local forwarding gateway (127.0.0.1:18766) with hot-switch upstream/direct rules and layered connectivity probing"
+    "zh-CN": "本地网络代理网关，支持免重启热切上游代理、直连与绕过规则，并提供连通性探测",
+    "en": "Local proxy gateway with hot-switch between upstream proxy, direct connection, and bypass rules, plus connectivity probing"
   },
   "engines": {
     "agyDaddy": "^1.0.0",

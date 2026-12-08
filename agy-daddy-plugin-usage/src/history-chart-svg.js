@@ -171,8 +171,8 @@ const HISTORY_CHART_STYLES_CSS = `
 
 #agy-usage-panel .agy-chart-axis-cost {
   font-size: 10.5px;
-  fill: var(--ag-ring-warn, #f59e0b);
-  opacity: 0.9;
+  fill: var(--ag-text-warn, #9a5400);
+  opacity: 1;
   font-variant-numeric: tabular-nums;
 }
 
@@ -222,6 +222,14 @@ const HISTORY_CHART_STYLES_CSS = `
   opacity: 0;
   pointer-events: none;
   transition: opacity 100ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #agy-usage-panel .agy-chart-bar,
+  #agy-usage-panel .agy-chart-dot,
+  #agy-usage-panel .agy-chart-guide {
+    transition: none;
+  }
 }
 
 #agy-usage-panel .agy-chart-guide.is-active {

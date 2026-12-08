@@ -222,6 +222,92 @@ function buildEl(docRef, tag, cls, text) {
   return el;
 }
 
+const QUOTA_PANEL_CSS = `
+#agy-quota-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+#agy-quota-panel .ag-quota-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+#agy-quota-panel .ag-quota-toolbar .ag-channels-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+#agy-quota-panel .ag-bar-meta,
+#agy-quota-panel .ag-chip {
+  font-variant-numeric: tabular-nums;
+}
+
+#agy-quota-panel .ag-chip[data-tone="warn"] {
+  color: var(--ag-text-warn, #9a5400);
+}
+
+#agy-quota-panel .ag-chip[data-tone="danger"] {
+  color: var(--ag-text-danger, #b42318);
+}
+
+#agy-quota-panel .ag-quota-status-card {
+  gap: 4px;
+}
+
+#agy-quota-panel .ag-quota-status-card[data-tone="warn"] {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+#agy-quota-panel .ag-quota-status-card[data-tone="danger"] {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+#agy-quota-panel .ag-quota-status-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ag-text-primary);
+}
+
+#agy-quota-panel .ag-quota-status-card[data-tone="warn"] .ag-quota-status-title {
+  color: var(--ag-text-warn, #9a5400);
+}
+
+#agy-quota-panel .ag-quota-status-card[data-tone="danger"] .ag-quota-status-title {
+  color: var(--ag-text-danger, #b42318);
+}
+
+#agy-quota-panel .ag-quota-status-desc {
+  font-size: 11.5px;
+  color: var(--ag-text-secondary);
+  line-height: 1.45;
+}
+
+#agy-quota-panel .ag-quota-empty {
+  gap: 4px;
+}
+
+#agy-quota-panel .ag-btn[aria-busy="true"] {
+  cursor: wait;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #agy-quota-panel .ag-btn,
+  #agy-quota-panel .ag-progress-fill {
+    transition: none;
+  }
+}
+`.trim();
+
 async function mount(ctx, options = {}) {
   dispose();
 
@@ -250,6 +336,15 @@ async function mount(ctx, options = {}) {
   let isDisposed = false;
   let activeRefreshPromise = null;
   let consentActionPending = false;
+  let isManualRefreshing = false;
+  let lastRefreshError = '';
+
+  const stopQuotaStyles = typeof ctx.styles?.inject === 'function'
+    ? ctx.styles.inject(QUOTA_PANEL_CSS, { scope: 'shadow', id: 'quota-panel-styles' })
+    : null;
+  if (typeof stopQuotaStyles === 'function') {
+    disposers.push(stopQuotaStyles);
+  }
 
   function resolveActiveLocale() {
     if (options.locale) return String(options.locale);
@@ -427,7 +522,7 @@ async function mount(ctx, options = {}) {
     panelNode.textContent = '';
 
     // 宿主已统一包壳（标题 + ⚙ + ✕），内容区仅渲染状态操作栏与配额池卡片
-    const toolbar = buildEl(panelDoc, 'div', 'ag-bar-meta');
+    const toolbar = buildEl(panelDoc, 'div', 'ag-bar-meta ag-quota-toolbar');
     const chipsWrap = buildEl(panelDoc, 'div', 'ag-channels-row');
     const overviewChipText = formatSummaryChipText(
       latestSnapshot?.tightestFraction,
@@ -474,11 +569,13 @@ async function mount(ctx, options = {}) {
 
     const refreshBtn = buildEl(panelDoc, 'button', 'ag-btn ag-btn-primary');
     refreshBtn.type = 'button';
+    refreshBtn.disabled = isManualRefreshing;
+    refreshBtn.setAttribute('aria-busy', isManualRefreshing ? 'true' : 'false');
     const refreshIcon = buildEl(panelDoc, 'span', 'ag-svg-icon');
     refreshIcon.setAttribute('aria-hidden', 'true');
     refreshIcon.innerHTML = '<svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
     refreshBtn.appendChild(refreshIcon);
-    refreshBtn.appendChild(buildEl(panelDoc, 'span', '', '刷新'));
+    refreshBtn.appendChild(buildEl(panelDoc, 'span', '', isManualRefreshing ? '刷新中...' : '刷新'));
     refreshBtn.addEventListener('click', () => {
       lastActivityAt = nowFn();
       isIdle = false;
@@ -487,6 +584,15 @@ async function mount(ctx, options = {}) {
     actionsWrap.appendChild(refreshBtn);
     toolbar.appendChild(actionsWrap);
     panelNode.appendChild(toolbar);
+
+    if (lastRefreshError) {
+      const errCard = buildEl(panelDoc, 'div', 'settings-card-box ag-quota-status-card');
+      errCard.setAttribute('data-tone', 'danger');
+      errCard.setAttribute('role', 'alert');
+      errCard.appendChild(buildEl(panelDoc, 'div', 'ag-quota-status-title', '配额刷新失败'));
+      errCard.appendChild(buildEl(panelDoc, 'div', 'ag-quota-status-desc', `${lastRefreshError}，请稍后点击右上角「刷新」重试。`));
+      panelNode.appendChild(errCard);
+    }
 
     if (consentPending) {
       const consentCard = buildEl(panelDoc, 'div', 'settings-card-box');
@@ -524,21 +630,25 @@ async function mount(ctx, options = {}) {
     }
 
     if (latestSnapshot?.cliStatus && latestSnapshot.cliStatus.state && latestSnapshot.cliStatus.state !== 'ok') {
-      const statusCard = buildEl(panelDoc, 'div', 'settings-card-box');
+      const statusCard = buildEl(panelDoc, 'div', 'settings-card-box ag-quota-status-card');
       statusCard.setAttribute('data-quota-cli-status', latestSnapshot.cliStatus.state);
+      const isDangerStatus = latestSnapshot.cliStatus.state === 'circuit-breaker' || latestSnapshot.cliStatus.state === 'error';
+      statusCard.setAttribute('data-tone', isDangerStatus ? 'danger' : 'warn');
       let statusText = latestSnapshot.cliStatus.message || '';
       if (latestSnapshot.cliStatus.state === 'sign_in_required') {
         statusText = t(activeLocale, 'cli.status.signInHold', statusText);
       } else if (latestSnapshot.cliStatus.state === 'circuit-breaker') {
         statusText = t(activeLocale, 'cli.status.circuitBreaker', statusText);
       }
-      statusCard.appendChild(buildEl(panelDoc, 'div', 'ag-muted', statusText));
+      statusCard.appendChild(buildEl(panelDoc, 'div', 'ag-quota-status-title', isDangerStatus ? '配额源异常' : '配额源提示'));
+      statusCard.appendChild(buildEl(panelDoc, 'div', 'ag-quota-status-desc', statusText));
       panelNode.appendChild(statusCard);
     }
 
     if (!latestSnapshot || !latestSnapshot.pools?.length) {
-      const empty = buildEl(panelDoc, 'div', 'settings-card-box');
-      empty.appendChild(buildEl(panelDoc, 'div', 'ag-muted', '暂无配额数据。'));
+      const empty = buildEl(panelDoc, 'div', 'settings-card-box ag-quota-empty');
+      empty.appendChild(buildEl(panelDoc, 'div', 'ag-card-title', '暂无配额数据'));
+      empty.appendChild(buildEl(panelDoc, 'div', 'ag-muted', '请确认 Antigravity 登录状态正常，或点击右上角「刷新」重新拉取。'));
       panelNode.appendChild(empty);
       return;
     }
@@ -576,6 +686,11 @@ async function mount(ctx, options = {}) {
         barRow.appendChild(meta);
 
         const track = buildEl(panelDoc, 'div', 'ag-progress-track');
+        track.setAttribute('role', 'progressbar');
+        track.setAttribute('aria-label', `${p.title} ${r.prefix}`);
+        track.setAttribute('aria-valuemin', '0');
+        track.setAttribute('aria-valuemax', '100');
+        track.setAttribute('aria-valuenow', String(pctNum));
         const fill = buildEl(panelDoc, 'div', 'ag-progress-fill');
         const bTone = fractionTone(b.remainingFraction);
         if (bTone !== 'ok') fill.setAttribute('data-tone', bTone);
@@ -842,11 +957,17 @@ async function mount(ctx, options = {}) {
     if (!force && activeRefreshPromise) {
       return activeRefreshPromise;
     }
+    if (force) {
+      isManualRefreshing = true;
+      lastRefreshError = '';
+      renderPanel();
+    }
     const run = (async () => {
       try {
         const snap = await ctx.bridge.post(force ? '/refresh' : '/snapshot', {});
         if (isDisposed) return null;
         if (snap) {
+          lastRefreshError = '';
           latestSnapshot = snap;
           syncBackoffState(snap);
           await renderUnit();
@@ -856,9 +977,17 @@ async function mount(ctx, options = {}) {
           try { await ctx.state?.set?.(STATE_KEY_SNAPSHOT, snap); } catch {}
         }
         return snap;
-      } catch {
+      } catch (err) {
+        if (force && !isDisposed) {
+          lastRefreshError = err?.message ? String(err.message) : '请求失败';
+          renderPanel();
+        }
         return null;
       } finally {
+        if (force && !isDisposed) {
+          isManualRefreshing = false;
+          renderPanel();
+        }
         if (activeRefreshPromise === run) {
           activeRefreshPromise = null;
         }

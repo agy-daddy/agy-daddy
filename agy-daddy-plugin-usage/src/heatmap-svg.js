@@ -62,6 +62,11 @@ const HEATMAP_STYLES_CSS = `
   line-height: 1.35;
 }
 
+#agy-usage-panel .switch-pill-btn:focus-visible {
+  outline: 2px solid var(--ag-focus-ring);
+  outline-offset: 1px;
+}
+
 #agy-usage-panel .ag-usage-toolbar {
   display: flex;
   align-items: center;
@@ -112,6 +117,7 @@ const HEATMAP_STYLES_CSS = `
 
 #agy-usage-panel .ag-kpi-value {
   font-size: 16.5px;
+  font-variant-numeric: tabular-nums;
   line-height: 1.25;
   overflow-wrap: anywhere;
 }
@@ -154,6 +160,7 @@ const HEATMAP_STYLES_CSS = `
 
 #agy-usage-panel .ag-usage-period-grid .ag-panel-mini-value {
   font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
   line-height: 1.25;
 }
 
@@ -332,6 +339,7 @@ const HEATMAP_STYLES_CSS = `
   flex-shrink: 0;
   white-space: nowrap;
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 @media (max-width: 900px) {

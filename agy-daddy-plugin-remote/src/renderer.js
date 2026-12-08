@@ -52,15 +52,17 @@ const REMOTE_PANEL_CSS = [
   '.ag-remote-sessions-list { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--ag-border-subcard); }',
   '.ag-remote-session-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--ag-text-secondary); }',
   '.ag-remote-session-info { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
-  '.ag-remote-revoke-btn { height: 22px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--ag-border-card); background: var(--ag-bg-subcard); color: var(--ag-text-primary); font-family: inherit; font-size: 10.5px; cursor: pointer; flex-shrink: 0; }',
+  '.ag-remote-revoke-btn { height: 22px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--ag-border-card); background: var(--ag-bg-subcard); color: var(--ag-text-primary); font-family: inherit; font-size: 10.5px; cursor: pointer; flex-shrink: 0; transition: background-color 150ms var(--ag-ease-out), border-color 150ms var(--ag-ease-out); }',
+  '.ag-remote-revoke-btn:hover { background: var(--ag-bg-control-hover); border-color: var(--ag-accent-border); }',
+  '.ag-remote-revoke-btn:focus-visible { outline: 2px solid var(--ag-focus-ring); outline-offset: 1px; }',
   '@container (max-width: 339px) { .ag-remote-qr-stage { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 10px; } .ag-qr-box svg { width: 132px; height: 132px; } .ag-remote-qr-side { width: 100%; align-items: center; text-align: center; } .ag-remote-host-preview { align-self: center; } .ag-remote-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .ag-remote-meta-right { margin-left: 0; } }',
   '@container (max-width: 249px) { .ag-remote-actions { grid-template-columns: minmax(0, 1fr); } }',
   '@keyframes ag-remote-pulse { 0%, 100% { opacity: 0.5; } 50% { opacity: 1; } }',
-  '@media (prefers-reduced-motion: reduce) { .ag-remote-status-dot, .ag-qr-placeholder { animation: none; } }'
+  '@media (prefers-reduced-motion: reduce) { .ag-remote-status-dot, .ag-qr-placeholder { animation: none; } .ag-remote-channel-btn, .ag-remote-mode-btn, .ag-remote-revoke-btn { transition: none; } }'
 ].join('\n');
 
 const REMOTE_CONFIRM_OVERLAY_CSS = [
-  '.ag-remote-confirm-overlay { position: fixed; right: 18px; bottom: 18px; z-index: 2147483000; display: flex; flex-direction: column; gap: 8px; width: 320px; max-width: calc(100vw - 32px); pointer-events: none; }',
+  '.ag-remote-confirm-overlay { position: fixed; right: 18px; bottom: 18px; z-index: 2147483000; display: flex; flex-direction: column; gap: 8px; width: 320px; max-width: calc(100vw - 32px); max-height: calc(100vh - 36px); overflow-y: auto; pointer-events: none; }',
   '.ag-remote-confirm-card { pointer-events: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 12px; background: var(--ag-bg-card, #18181b); border: 1px solid rgba(167, 139, 250, 0.45); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42); color: var(--ag-text-primary, #f4f4f5); font-family: inherit; }',
   '.ag-remote-confirm-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }',
   '.ag-remote-confirm-title { font-size: 12.5px; font-weight: 600; color: var(--ag-custom-token-accent, #a78bfa); }',
@@ -71,8 +73,12 @@ const REMOTE_CONFIRM_OVERLAY_CSS = [
   '.ag-remote-confirm-code-label { font-size: 11px; color: var(--ag-text-secondary, #d4d4d8); }',
   '.ag-remote-confirm-code { font-size: 18px; font-weight: 700; letter-spacing: 0.18em; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; color: var(--ag-custom-token-accent, #a78bfa); }',
   '.ag-remote-confirm-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }',
-  '.ag-remote-confirm-btn { height: 26px; padding: 0 11px; border-radius: 7px; border: 1px solid var(--ag-border-card, rgba(255, 255, 255, 0.12)); background: var(--ag-bg-subcard, rgba(255, 255, 255, 0.06)); color: var(--ag-text-primary, #f4f4f5); font-family: inherit; font-size: 11.5px; font-weight: 500; cursor: pointer; }',
-  '.ag-remote-confirm-btn-primary { background: var(--ag-custom-token-accent, #a78bfa); border-color: var(--ag-custom-token-accent, #a78bfa); color: #111115; font-weight: 600; }'
+  '.ag-remote-confirm-btn { height: 28px; padding: 0 11px; border-radius: 7px; border: 1px solid var(--ag-border-card, rgba(255, 255, 255, 0.12)); background: var(--ag-bg-subcard, rgba(255, 255, 255, 0.06)); color: var(--ag-text-primary, #f4f4f5); font-family: inherit; font-size: 11.5px; font-weight: 500; cursor: pointer; transition: background-color 140ms var(--ag-ease-out), border-color 140ms var(--ag-ease-out), opacity 140ms var(--ag-ease-out); }',
+  '.ag-remote-confirm-btn:hover:not(:disabled) { background: var(--ag-bg-control-hover, rgba(255, 255, 255, 0.13)); }',
+  '.ag-remote-confirm-btn:focus-visible { outline: 2px solid var(--ag-focus-ring, rgba(228, 228, 231, 0.45)); outline-offset: 1px; }',
+  '.ag-remote-confirm-btn-primary { background: var(--ag-custom-token-accent, #a78bfa); border-color: var(--ag-custom-token-accent, #a78bfa); color: #111115; font-weight: 600; }',
+  '.ag-remote-confirm-btn-primary:hover:not(:disabled) { opacity: 0.92; background: var(--ag-custom-token-accent, #a78bfa); }',
+  '@media (prefers-reduced-motion: reduce) { .ag-remote-confirm-btn { transition: none; } }'
 ].join('\n');
 
 const CHANNEL_PRIORITY = ['cloudflare', 'tailscale', 'lan', 'bonjour', 'loopback'];

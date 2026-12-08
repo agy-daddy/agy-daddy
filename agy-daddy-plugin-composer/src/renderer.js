@@ -2795,6 +2795,7 @@ async function mount(ctx, options = {}) {
     backdrop.appendChild(dialog);
     hostParent.appendChild(backdrop);
     secretGuardModalEl = backdrop;
+    try { redactAndSendBtn?.focus?.(); } catch {}
     return backdrop;
   }
 
@@ -2826,6 +2827,7 @@ async function mount(ctx, options = {}) {
     if (!e) return;
     if (e.key === 'Escape' && secretGuardModalEl) {
       dismissSecretGuardDialog();
+      try { findComposerEditor()?.focus?.(); } catch {}
       e.preventDefault?.();
       e.stopPropagation?.();
       return;

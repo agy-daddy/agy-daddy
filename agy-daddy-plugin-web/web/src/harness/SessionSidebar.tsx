@@ -7,6 +7,7 @@ import {
   type TranslateFn,
 } from '../i18n';
 import type {
+  ApprovalRecord,
   CollapsedNodesState,
   GitWorktreeMutationRequest,
   GitWorktreesResponse,
@@ -16,6 +17,7 @@ import type {
   SessionOrderMap,
   SessionSummary,
   WorktreeDto,
+  WorktreeSessionEntry,
   ZoneOrder,
 } from '../types';
 import {
@@ -127,6 +129,8 @@ export interface SessionSidebarProps {
   onToggleSessionUnread?: (session: SessionSummary, nextUnread: boolean) => Promise<void> | void;
   onRenameSession?: (session: SessionSummary, title: string) => Promise<void> | void;
   onLoadArchivedSessions?: () => Promise<void> | void;
+  worktreeSessions?: WorktreeSessionEntry[];
+  approvals?: ApprovalRecord[];
 }
 
 function parseTimestamp(iso: string | null | undefined): number {
@@ -1074,6 +1078,8 @@ interface ProjectTreeItemProps {
   sessions: SessionSummary[];
   worktrees: WorktreeDto[];
   worktreeSessionsMap: Map<string, SessionSummary[]>;
+  exposureByWorktreeKey?: Map<string, WorktreeSessionEntry>;
+  pendingApprovalCountByWorktreeKey?: Map<string, number>;
   totalSessionCount: number;
   runningCount?: number;
   unreadCount?: number;
@@ -1152,6 +1158,8 @@ const ProjectTreeItem = React.memo(function ProjectTreeItem({
   sessions,
   worktrees,
   worktreeSessionsMap,
+  exposureByWorktreeKey,
+  pendingApprovalCountByWorktreeKey,
   totalSessionCount,
   runningCount = 0,
   unreadCount = 0,
@@ -1201,7 +1209,10 @@ const ProjectTreeItem = React.memo(function ProjectTreeItem({
   const syncedFromApp = isSyncedAppProject(project);
   const isPinned = project.pinned === true;
   const isArchived = project.archived === true;
-  const isMultiWorktree = Boolean(project.isMultiWorktree && worktrees.length > 0);
+  const isMultiWorktree = Boolean(
+    worktrees.length > 0 &&
+      (project.isMultiWorktree || worktrees.length > 1 || (exposureByWorktreeKey?.size ?? 0) > 0),
+  );
   const defaultWorktree = isMultiWorktree ? pickDefaultWorktreeForProject(project) : null;
   const canCreateDefaultSession =
     !creating &&
@@ -1878,30 +1889,35 @@ const ProjectTreeItem = React.memo(function ProjectTreeItem({
           className={styles.worktreeSubgroupList}
           data-testid={`project-worktrees-${project.id}`}
         >
-          {worktrees.map((wt) => (
-            <WorktreeSubgroupItem
-              key={wt.worktreeId}
-              project={project}
-              worktree={wt}
-              sessions={worktreeSessionsMap.get(wt.worktreeId) ?? []}
-              isExpanded={isWorktreeExpanded(wt)}
-              isActiveWorktree={activeWorktreeId === wt.worktreeId}
-              isMenuOpen={openActionWorktreeId === wt.worktreeId}
-              creating={creating}
-              canMutateOrg={canMutateOrg}
-              canAdminWorkspace={canAdminWorkspace}
-              isL0={isL0}
-              t={t}
-              onToggleExpand={() => onToggleWorktreeExpanded(wt)}
-              onToggleMenu={onToggleWorktreeMenu}
-              onCreateSession={onCreateSession}
-              onOpenWorktreeTerminal={onOpenWorktreeTerminal}
-              onOpenWorktreeDiff={onOpenWorktreeDiff}
-              onRequestRemoveWorktree={onRequestRemoveWorktree}
-              onPruneWorktrees={onPruneWorktrees}
-              renderSessionRow={renderSessionRow}
-            />
-          ))}
+          {worktrees.map((wt) => {
+            const wtKey = toClientCompareKey(wt.path);
+            return (
+              <WorktreeSubgroupItem
+                key={wt.worktreeId}
+                project={project}
+                worktree={wt}
+                sessions={worktreeSessionsMap.get(wt.worktreeId) ?? []}
+                exposureEntry={exposureByWorktreeKey?.get(wtKey) ?? null}
+                pendingApprovalsCount={pendingApprovalCountByWorktreeKey?.get(wtKey) ?? 0}
+                isExpanded={isWorktreeExpanded(wt)}
+                isActiveWorktree={activeWorktreeId === wt.worktreeId}
+                isMenuOpen={openActionWorktreeId === wt.worktreeId}
+                creating={creating}
+                canMutateOrg={canMutateOrg}
+                canAdminWorkspace={canAdminWorkspace}
+                isL0={isL0}
+                t={t}
+                onToggleExpand={() => onToggleWorktreeExpanded(wt)}
+                onToggleMenu={onToggleWorktreeMenu}
+                onCreateSession={onCreateSession}
+                onOpenWorktreeTerminal={onOpenWorktreeTerminal}
+                onOpenWorktreeDiff={onOpenWorktreeDiff}
+                onRequestRemoveWorktree={onRequestRemoveWorktree}
+                onPruneWorktrees={onPruneWorktrees}
+                renderSessionRow={renderSessionRow}
+              />
+            );
+          })}
         </div>
       )}
 
@@ -1993,6 +2009,8 @@ export const SessionSidebar = React.memo(function SessionSidebar({
   onToggleSessionUnread,
   onRenameSession,
   onLoadArchivedSessions,
+  worktreeSessions = [],
+  approvals = [],
 }: SessionSidebarProps) {
   const { locale, t } = useI18n();
   const [internalQuery, setInternalQuery] = useState('');
@@ -3024,7 +3042,58 @@ export const SessionSidebar = React.memo(function SessionSidebar({
   ) => {
     if (!shouldRenderProject(proj)) return null;
     const projSessions = regularByProject.get(proj.id) ?? [];
-    const projWorktrees = proj.isMultiWorktree && Array.isArray(proj.worktrees) ? proj.worktrees : [];
+    const baseWorktrees = proj.isMultiWorktree && Array.isArray(proj.worktrees) ? proj.worktrees : [];
+    const projRootKey = toClientCompareKey(proj.rootPath || '');
+    const matchingExposureEntries = worktreeSessions.filter((entry) => {
+      const entryRepoKey = toClientCompareKey(entry.repoRoot || '');
+      return Boolean(projRootKey && entryRepoKey && entryRepoKey === projRootKey);
+    });
+    const exposureByWorktreeKey = new Map<string, WorktreeSessionEntry>();
+    for (const entry of matchingExposureEntries) {
+      const wtKey = toClientCompareKey(entry.worktreePath);
+      if (wtKey) exposureByWorktreeKey.set(wtKey, entry);
+    }
+    const pendingApprovalCountByWorktreeKey = new Map<string, number>();
+    for (const apr of approvals) {
+      if (apr.status !== 'pending' || !apr.worktreePath) continue;
+      const aprKey = toClientCompareKey(apr.worktreePath);
+      if (aprKey) {
+        pendingApprovalCountByWorktreeKey.set(
+          aprKey,
+          (pendingApprovalCountByWorktreeKey.get(aprKey) ?? 0) + 1,
+        );
+      }
+    }
+    const existingWtKeys = new Set(baseWorktrees.map((w) => toClientCompareKey(w.path)));
+    const syntheticWorktrees: WorktreeDto[] = [];
+    for (const entry of matchingExposureEntries) {
+      const wtKey = toClientCompareKey(entry.worktreePath);
+      if (!wtKey || existingWtKeys.has(wtKey)) continue;
+      existingWtKeys.add(wtKey);
+      const leaf = entry.worktreePath.split(/[\\/]/).filter(Boolean).pop() || entry.worktreePath;
+      syntheticWorktrees.push({
+        worktreeId: entry.id || `wt:${wtKey}`,
+        path: entry.worktreePath,
+        canonicalKey: wtKey,
+        uri: toWorkspaceUri(entry.worktreePath) || `file://${entry.worktreePath}`,
+        displaySubpath: entry.isMainWorktree ? 'Main' : leaf,
+        head: '',
+        headShort: '',
+        branch: entry.branch || '',
+        displayLabel: entry.branch || leaf,
+        isMain: Boolean(entry.isMainWorktree),
+        bare: false,
+        detached: false,
+        locked: false,
+        prunable: false,
+        exists: true,
+        status: 'ready',
+        collapsed: false,
+        allowed: true,
+        sessionCount: entry.sessionCount ?? 0,
+      });
+    }
+    const projWorktrees = [...baseWorktrees, ...syntheticWorktrees];
     const wtMap = worktreeSessionsByProject.get(proj.id) ?? new Map<string, SessionSummary[]>();
     const activity = projectActivityById.get(proj.id);
     const totalSessionCount = Math.max(
@@ -3119,6 +3188,8 @@ export const SessionSidebar = React.memo(function SessionSidebar({
         sessions={projSessions}
         worktrees={visibleWorktrees}
         worktreeSessionsMap={wtMap}
+        exposureByWorktreeKey={exposureByWorktreeKey}
+        pendingApprovalCountByWorktreeKey={pendingApprovalCountByWorktreeKey}
         totalSessionCount={totalSessionCount}
         runningCount={activity?.runningCount ?? 0}
         unreadCount={activity?.unreadCount ?? 0}

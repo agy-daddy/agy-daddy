@@ -1,6 +1,12 @@
 import React, { useState } from 'react';
 import type { TranslateFn } from '../i18n';
-import type { ProjectItem, SessionSummary, WorktreeDto } from '../types';
+import type {
+  ProjectItem,
+  SessionSummary,
+  WorktreeDto,
+  WorktreeExposureStatus,
+  WorktreeSessionEntry,
+} from '../types';
 import type { DndZone } from './useSidebarDragSort';
 import styles from './SessionSidebar.module.css';
 
@@ -73,10 +79,45 @@ function DotsGlyph() {
   );
 }
 
+export function computeWorktreeRingStatus({
+  sessions,
+  exposureEntry,
+  pendingApprovalsCount = 0,
+}: {
+  sessions: SessionSummary[];
+  exposureEntry?: WorktreeSessionEntry | null;
+  pendingApprovalsCount?: number;
+}): WorktreeExposureStatus {
+  const hasApproval =
+    pendingApprovalsCount > 0 ||
+    exposureEntry?.status === 'needs_approval' ||
+    (exposureEntry?.pendingApprovalIds?.length ?? 0) > 0;
+  if (hasApproval) return 'needs_approval';
+
+  const hasRunning =
+    exposureEntry?.status === 'running' ||
+    sessions.some(
+      (s) => s.isRunning === true || /RUNNING|GENERATING/i.test(String(s.status || '')),
+    );
+  if (hasRunning) return 'running';
+
+  const hasError =
+    exposureEntry?.status === 'error' ||
+    sessions.some((s) => /ERROR|FAILED/i.test(String(s.status || '')));
+  if (hasError) return 'error';
+
+  const hasDone = exposureEntry?.status === 'done' || sessions.some((s) => s.unread === true);
+  if (hasDone) return 'done';
+
+  return 'idle';
+}
+
 export interface WorktreeSubgroupItemProps {
   project: ProjectItem;
   worktree: WorktreeDto;
   sessions: SessionSummary[];
+  exposureEntry?: WorktreeSessionEntry | null;
+  pendingApprovalsCount?: number;
   isExpanded: boolean;
   isActiveWorktree: boolean;
   isMenuOpen: boolean;
@@ -110,6 +151,8 @@ export const WorktreeSubgroupItem = React.memo(function WorktreeSubgroupItem({
   project,
   worktree,
   sessions,
+  exposureEntry = null,
+  pendingApprovalsCount = 0,
   isExpanded,
   isActiveWorktree,
   isMenuOpen,
@@ -139,13 +182,28 @@ export const WorktreeSubgroupItem = React.memo(function WorktreeSubgroupItem({
       s.isRunning === true || /RUNNING|GENERATING/i.test(String(s.status || ''));
     return acc + (running ? 1 : 0);
   }, 0);
-  const unreadCount = sessions.reduce((acc, s) => {
-    const running =
-      s.isRunning === true || /RUNNING|GENERATING/i.test(String(s.status || ''));
-    return acc + (!running && s.unread === true ? 1 : 0);
-  }, 0);
   const hasRunning = runningCount > 0;
-  const displayCount = Math.max(sessions.length, worktree.sessionCount ?? 0);
+  const ringStatus = computeWorktreeRingStatus({
+    sessions,
+    exposureEntry,
+    pendingApprovalsCount,
+  });
+  const ringStatusLabel =
+    ringStatus === 'needs_approval'
+      ? t('worktree.statusNeedsApproval')
+      : ringStatus === 'running'
+        ? t('worktree.statusRunning')
+        : ringStatus === 'error'
+          ? t('worktree.statusError')
+          : ringStatus === 'done'
+            ? t('worktree.statusDone')
+            : t('worktree.statusIdle');
+  const isExternalAgent = exposureEntry?.agentSource === 'external';
+  const displayCount = Math.max(
+    sessions.length,
+    worktree.sessionCount ?? 0,
+    exposureEntry?.sessionCount ?? 0,
+  );
 
   const localizedSubpath =
     worktree.displaySubpath === 'Main' ? t('worktree.mainTag') : worktree.displaySubpath;
@@ -191,7 +249,12 @@ export const WorktreeSubgroupItem = React.memo(function WorktreeSubgroupItem({
       <div
         className={`${styles.worktreeHeader} ${isActiveWorktree ? styles.worktreeHeaderActive : ''}`}
         data-testid={`worktree-header-${worktree.worktreeId}`}
-        onClick={() => onToggleExpand(worktree.worktreeId)}
+        onClick={() => {
+          onToggleExpand(worktree.worktreeId);
+          if (!isMissing && !isBare) {
+            onOpenWorktreeDiff?.(worktree.path);
+          }
+        }}
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -206,6 +269,9 @@ export const WorktreeSubgroupItem = React.memo(function WorktreeSubgroupItem({
           onClick={(e) => {
             e.stopPropagation();
             onToggleExpand(worktree.worktreeId);
+            if (!isMissing && !isBare) {
+              onOpenWorktreeDiff?.(worktree.path);
+            }
           }}
         >
           <ChevronSmallGlyph expanded={isExpanded} />
@@ -242,24 +308,25 @@ export const WorktreeSubgroupItem = React.memo(function WorktreeSubgroupItem({
                   {t('worktree.missingTag')}
                 </span>
               )}
+              {isExternalAgent && (
+                <span
+                  className={styles.worktreeTag}
+                  data-testid={`worktree-external-badge-${worktree.worktreeId}`}
+                >
+                  {t('worktree.externalAgentTag')}
+                </span>
+              )}
             </span>
             <span className={styles.worktreeSubpath}>{localizedSubpath}</span>
           </span>
           <span className={styles.worktreeMeta}>
-            {runningCount > 0 && (
-              <span
-                className={styles.projectRunningDot}
-                title={t('sidebar.filterRunning')}
-                aria-label={t('sidebar.filterRunning')}
-              />
-            )}
-            {runningCount === 0 && unreadCount > 0 && (
-              <span
-                className={styles.projectUnreadDot}
-                title={t('sidebar.unreadBadge')}
-                aria-label={t('sidebar.unreadBadge')}
-              />
-            )}
+            <span
+              className={`${styles.worktreeStatusRing} ${styles[`worktreeStatusRing_${ringStatus}`]}`}
+              data-testid={`worktree-status-ring-${worktree.worktreeId}`}
+              data-ring-status={ringStatus}
+              title={ringStatusLabel}
+              aria-label={ringStatusLabel}
+            />
             <span
               className={styles.worktreeSessionCount}
               data-testid={`worktree-session-count-${worktree.worktreeId}`}

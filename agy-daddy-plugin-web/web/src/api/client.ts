@@ -2,6 +2,7 @@ import type {
   AccessChannel,
   AnswerQuestionRequest,
   AnswerQuestionResponse,
+  ApprovalsListResponse,
   ApproveStepRequest,
   ApproveStepResponse,
   ArchiveSessionRequest,
@@ -82,6 +83,8 @@ import type {
   RemoteProvisionJob,
   RemoteStatusResponse,
   RemoveQueueResponse,
+  ResolveApprovalRequest,
+  ResolveApprovalResponse,
   RunCommandRequest,
   RunCommandResponse,
   SendMessageRequest,
@@ -127,6 +130,7 @@ import type {
   WebAuthResponse,
   WorkspaceBrowseResponse,
   WorkspaceMkdirResponse,
+  WorktreeSessionsResponse,
 } from '../types';
 
 export function getAppBasePrefix(
@@ -182,6 +186,60 @@ let pendingSessionConfirmPromise: Promise<string | null> | null = null;
 function getSessionConfirmStorageKey(): string {
   const prefix = getAppBasePrefix() || '/';
   return `agy_web_cf_write_session_confirm:${prefix}`;
+}
+
+export function listApprovals(
+  opts?: { status?: string; sessionId?: string; worktreePath?: string; limit?: number },
+  signal?: AbortSignal,
+): Promise<ApprovalsListResponse> {
+  const qs = buildQuery({
+    status: opts?.status,
+    sessionId: opts?.sessionId,
+    worktreePath: opts?.worktreePath,
+    limit: opts?.limit,
+  });
+  return apiRequest<ApprovalsListResponse>(`/api/v1/approvals${qs}`, { signal });
+}
+
+export async function resolveApproval(
+  approvalId: string,
+  req: ResolveApprovalRequest,
+): Promise<ResolveApprovalResponse> {
+  try {
+    return await apiRequest<ResolveApprovalResponse>(
+      `/api/v1/approvals/${encodeURIComponent(approvalId)}/resolve`,
+      {
+        method: 'POST',
+        body: req,
+      },
+    );
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 409) {
+      const data = err.payload as Record<string, unknown> | undefined;
+      if (data?.error === 'APPROVAL_ALREADY_RESOLVED' || data?.alreadyResolved === true) {
+        return {
+          ok: true,
+          alreadyResolved: true,
+          record: (data.record as ResolveApprovalResponse['record']) ?? null,
+          error: 'APPROVAL_ALREADY_RESOLVED',
+        };
+      }
+    }
+    throw err;
+  }
+}
+
+export function listWorktreeSessions(
+  opts?: { repoRoot?: string; worktreePath?: string; status?: string; refresh?: boolean },
+  signal?: AbortSignal,
+): Promise<WorktreeSessionsResponse> {
+  const qs = buildQuery({
+    repoRoot: opts?.repoRoot,
+    worktreePath: opts?.worktreePath,
+    status: opts?.status,
+    refresh: opts?.refresh ? '1' : undefined,
+  });
+  return apiRequest<WorktreeSessionsResponse>(`/api/v1/worktree-sessions${qs}`, { signal });
 }
 
 export function getSessionConfirmToken(): string {
@@ -2104,6 +2162,9 @@ export const apiClient = {
   saveMcpConfig,
   listMcpBackups,
   rollbackMcpConfig,
+  listApprovals,
+  resolveApproval,
+  listWorktreeSessions,
   getSessionConfirmToken,
   clearSessionConfirmToken,
   setConfirmWriteHandler,

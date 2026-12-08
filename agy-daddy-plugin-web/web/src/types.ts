@@ -2196,3 +2196,83 @@ export interface CustomizationMcpBackupsResponse {
   }>;
   error?: string;
 }
+
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'cancelled';
+export type ApprovalRiskLevel = 'low' | 'medium' | 'high' | 'critical';
+
+export interface ApprovalResolution {
+  decision: 'approved' | 'rejected' | 'expired' | 'cancelled';
+  actor: string;
+  channel: string;
+  reason?: string;
+}
+
+export interface ApprovalRecord {
+  approvalId: string;
+  actionType: string;
+  riskLevel: ApprovalRiskLevel;
+  title: string;
+  summary: string;
+  payload: Record<string, unknown>;
+  requesterPluginId: string;
+  worktreePath: string | null;
+  sessionId: string | null;
+  status: ApprovalStatus;
+  createdAt: string;
+  expiresAt: string;
+  resolvedAt: string | null;
+  resolution: ApprovalResolution | null;
+}
+
+export interface ApprovalsListResponse {
+  ok: boolean;
+  available?: boolean;
+  items: ApprovalRecord[];
+  pendingCount: number;
+  updatedAt?: string;
+}
+
+export interface ResolveApprovalRequest {
+  decision: 'approved' | 'rejected';
+  reason?: string;
+  actor?: string;
+}
+
+export interface ResolveApprovalResponse {
+  ok: boolean;
+  alreadyResolved?: boolean;
+  record: ApprovalRecord | null;
+  error?: string;
+}
+
+export type WorktreeExposureStatus = 'needs_approval' | 'running' | 'error' | 'done' | 'idle';
+
+export interface WorktreeSessionEntry {
+  id: string;
+  repoRoot: string;
+  worktreePath: string;
+  branch?: string;
+  isMainWorktree?: boolean;
+  agentSource?: 'internal' | 'external' | string;
+  adapterId?: string;
+  sessionId?: string | null;
+  sessionCount?: number;
+  status: WorktreeExposureStatus;
+  pendingApprovalIds?: string[];
+  recoveryPointId?: string;
+  updatedAt?: string;
+}
+
+export interface WorktreeSessionsResponse {
+  ok?: boolean;
+  available?: boolean;
+  exposure?: {
+    enabled: boolean;
+    mode: 'all' | 'whitelist' | 'blacklist' | string;
+    includePaths: string[];
+    excludePaths: string[];
+  };
+  items: WorktreeSessionEntry[];
+  count: number;
+  updatedAt?: string;
+}

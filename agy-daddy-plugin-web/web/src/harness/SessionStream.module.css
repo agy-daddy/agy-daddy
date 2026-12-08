@@ -266,3 +266,10 @@
   border-color: var(--border-default);
   color: var(--text-secondary);
 }
+
+.inlineApprovalsStack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 10px 0 4px;
+}

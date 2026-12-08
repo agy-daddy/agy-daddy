@@ -11,6 +11,7 @@ import {
   SessionStream,
   type ChatSearchState,
 } from './harness';
+import { ApprovalCenterDrawer } from './harness/ApprovalCenterDrawer';
 import { resolveNextActiveSessionId } from './harness/useSidebarDragSort';
 import {
   TopbarCapsules,
@@ -30,6 +31,7 @@ import {
 } from './notifications/notificationManager';
 import { useTheme } from './theme/ThemeProvider';
 import type {
+  ApprovalRecord,
   BackgroundTaskStatus,
   BackgroundTasksListResponse,
   CollapsedNodesState,
@@ -65,6 +67,7 @@ import type {
   UpdateProjectRequest,
   UserEventPayload,
   WebAccessStatusResponse,
+  WorktreeSessionEntry,
   ZoneOrder,
 } from './types';
 import styles from './App.module.css';
@@ -633,6 +636,12 @@ export function App() {
   const [pinError, setPinError] = useState<string | null>(null);
   const [bootstrapNonce, setBootstrapNonce] = useState<number>(0);
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
+  const [approvals, setApprovals] = useState<ApprovalRecord[]>([]);
+  const [alreadyResolvedApprovalIds, setAlreadyResolvedApprovalIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [approvalDrawerOpen, setApprovalDrawerOpen] = useState<boolean>(false);
+  const [worktreeSessions, setWorktreeSessions] = useState<WorktreeSessionEntry[]>([]);
 
   const [thinkingExpandOverride, setThinkingExpandOverride] = useState<boolean | null>(null);
   const [chatSearchState, setChatSearchState] = useState<ChatSearchState | null>(null);
@@ -1410,6 +1419,28 @@ export function App() {
         .catch(() => {});
     }
 
+    if (typeof apiClient.listApprovals === 'function') {
+      void apiClient
+        .listApprovals()
+        .then((res) => {
+          if (!cancelled && Array.isArray(res?.items)) {
+            setApprovals(res.items);
+          }
+        })
+        .catch(() => {});
+    }
+
+    if (typeof apiClient.listWorktreeSessions === 'function') {
+      void apiClient
+        .listWorktreeSessions()
+        .then((res) => {
+          if (!cancelled && Array.isArray(res?.items)) {
+            setWorktreeSessions(res.items);
+          }
+        })
+        .catch(() => {});
+    }
+
     return () => {
       cancelled = true;
     };
@@ -1495,6 +1526,22 @@ export function App() {
     const unsubscribe = apiClient.subscribeSessionStream(activeSessionId, {
       onOpen: () => {
         setConnectionStatus('connected');
+        if (typeof apiClient.listApprovals === 'function') {
+          void apiClient
+            .listApprovals()
+            .then((res) => {
+              if (Array.isArray(res?.items)) setApprovals(res.items);
+            })
+            .catch(() => {});
+        }
+        if (typeof apiClient.listWorktreeSessions === 'function') {
+          void apiClient
+            .listWorktreeSessions()
+            .then((res) => {
+              if (Array.isArray(res?.items)) setWorktreeSessions(res.items);
+            })
+            .catch(() => {});
+        }
       },
       onError: () => {
         setConnectionStatus('reconnecting');
@@ -1637,6 +1684,35 @@ export function App() {
       },
       onProjectJob: (job) => {
         setLatestProjectJob(job);
+      },
+      onHostEvent: (ev) => {
+        if (ev.topic === 'host:approval-requested@1' || ev.topic === 'host:approval-resolved@1') {
+          const rec =
+            ev.payload && typeof ev.payload === 'object'
+              ? (ev.payload as unknown as ApprovalRecord)
+              : null;
+          if (rec?.approvalId) {
+            setApprovals((prev) => {
+              const idx = prev.findIndex((item) => item.approvalId === rec.approvalId);
+              if (idx >= 0) {
+                const next = [...prev];
+                next[idx] = rec;
+                return next;
+              }
+              return [rec, ...prev];
+            });
+          }
+          return;
+        }
+        if (ev.topic === 'host:worktree-sessions-changed@1') {
+          const val =
+            ev.payload && typeof ev.payload === 'object'
+              ? (ev.payload as Record<string, unknown>)
+              : null;
+          if (Array.isArray(val?.items)) {
+            setWorktreeSessions(val.items as WorktreeSessionEntry[]);
+          }
+        }
       },
       onStatePatch: (patch) => {
         if (patch.key === 'state:host.locale@1' || patch.key === 'state:zh-cn.lang@1') {
@@ -1867,6 +1943,27 @@ export function App() {
             if (needsSceneRefresh) {
               void refreshPet();
             }
+          }
+          return;
+        }
+        if (patch.key === 'state:host.approvals@1') {
+          if (typeof apiClient.listApprovals === 'function') {
+            void apiClient
+              .listApprovals()
+              .then((res) => {
+                if (Array.isArray(res?.items)) setApprovals(res.items);
+              })
+              .catch(() => {});
+          }
+          return;
+        }
+        if (patch.key === 'state:host.worktree-sessions@1') {
+          const valObj =
+            patch.value && typeof patch.value === 'object'
+              ? (patch.value as Record<string, unknown>)
+              : null;
+          if (Array.isArray(valObj?.items)) {
+            setWorktreeSessions(valObj.items as WorktreeSessionEntry[]);
           }
           return;
         }
@@ -3059,6 +3156,50 @@ export function App() {
     setDockWorkspaceRoot(worktreePath);
   }, []);
 
+  const handleResolveApproval = useCallback(
+    async (approvalId: string, decision: 'approved' | 'rejected', reason?: string) => {
+      const res = await apiClient.resolveApproval(approvalId, { decision, reason });
+      if (res.record) {
+        const updated = res.record;
+        setApprovals((prev) => {
+          const idx = prev.findIndex((item) => item.approvalId === updated.approvalId);
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = updated;
+            return next;
+          }
+          return [updated, ...prev];
+        });
+      }
+      if (res.alreadyResolved) {
+        setAlreadyResolvedApprovalIds((prev) => new Set([...prev, approvalId]));
+      }
+    },
+    [],
+  );
+
+  const canRespondApprovals =
+    !webAccessStatus ||
+    webAccessStatus.channel === 'loopback' ||
+    webAccessStatus.permissionLevel === 'L2';
+
+  const pendingApprovalCount = useMemo(
+    () => approvals.filter((item) => item.status === 'pending').length,
+    [approvals],
+  );
+
+  const sessionApprovals = useMemo(() => {
+    const activeWtNorm = (activeWorkspaceRoot || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    return approvals.filter((item) => {
+      if (activeSessionId && item.sessionId === activeSessionId) return true;
+      if (!item.sessionId && item.worktreePath && activeWtNorm) {
+        const itemWtNorm = item.worktreePath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+        return itemWtNorm === activeWtNorm;
+      }
+      return false;
+    });
+  }, [approvals, activeSessionId, activeWorkspaceRoot]);
+
   const handleAuthorizeRoot = useCallback(
     async (root: string) => {
       await apiClient.authorizeWorkspaceRoot(root);
@@ -3606,6 +3747,8 @@ export function App() {
                 activeSessionId ? () => void loadSessionDetail(activeSessionId) : undefined
               }
               onOpenDiffReview={() => handleReviewDiff()}
+              pendingApprovalCount={pendingApprovalCount}
+              onOpenApprovals={() => setApprovalDrawerOpen(true)}
               onPluginsChanged={handlePluginsChanged}
               onRefreshTopbar={() => void refreshTopbar()}
               onRefreshRemote={() => void refreshRemoteStatus()}
@@ -3675,6 +3818,8 @@ export function App() {
             onToggleSessionUnread={handleToggleSessionUnread}
             onRenameSession={handleRenameSession}
             onLoadArchivedSessions={() => void refreshArchivedSessions()}
+            worktreeSessions={worktreeSessions}
+            approvals={approvals}
           />
         }
         sidebarCollapsedContent={
@@ -3788,6 +3933,12 @@ export function App() {
                   sessionId={activeSessionId}
                   loading={detailLoading}
                   error={detailError}
+                  approvals={sessionApprovals}
+                  canRespondApprovals={canRespondApprovals}
+                  permissionLevel={webAccessStatus?.permissionLevel || 'L2'}
+                  alreadyResolvedApprovalIds={alreadyResolvedApprovalIds}
+                  onResolveApproval={handleResolveApproval}
+                  onViewApprovalDiff={handleOpenWorktreeDiff}
                   emptyTitle={
                     activeSessionId ? t('session.emptyTitleNoSteps') : t('session.emptyTitleNoSession')
                   }
@@ -4400,6 +4551,23 @@ export function App() {
           />
         </Suspense>
       )}
+      <ApprovalCenterDrawer
+        open={approvalDrawerOpen}
+        approvals={approvals}
+        canRespond={canRespondApprovals}
+        permissionLevel={webAccessStatus?.permissionLevel || 'L2'}
+        alreadyResolvedIds={alreadyResolvedApprovalIds}
+        onClose={() => setApprovalDrawerOpen(false)}
+        onResolve={handleResolveApproval}
+        onJumpToSession={(sid, wtPath) => {
+          if (sid) {
+            handleSelectSession(sid);
+          } else if (wtPath) {
+            handleOpenWorktreeDiff(wtPath);
+          }
+        }}
+        onViewDiff={handleOpenWorktreeDiff}
+      />
     </>
   );
 }

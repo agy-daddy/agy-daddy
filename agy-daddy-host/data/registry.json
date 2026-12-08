@@ -366,7 +366,8 @@
         "fs:user-files",
         "fs:brain-read",
         "process:spawn",
-        "host:control"
+        "host:control",
+        "approvals:respond"
       ],
       "trustLevel": "T0",
       "defaultEnabled": true,
@@ -375,7 +376,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-web",
       "localRepo": "agy-daddy-plugin-web",
-      "manifestSha512": "sha512-NrmGLJKadmpvWfTK4PTTAD61cwy67fxaRcg1jX27UxuhnbXJUd6me01yyTNeOZ3ZdUe60SlXJnkktU1BZzZDCg==",
+      "manifestSha512": "sha512-mZVNG9/p2AWv9GFMeClE5TBAXixplK1J0Jpi1eMho0vtxhbjSogzuU878mY4oCkdElSNsP7W18AVvI1emyFyBg==",
       "displayName": {
         "zh-CN": "PC Web 工作台",
         "en": "PC Web Harness"

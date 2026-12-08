@@ -981,6 +981,61 @@
   flex-shrink: 0;
 }
 
+.worktreeStatusRing {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid var(--text-muted);
+  background: transparent;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+.worktreeStatusRing_needs_approval {
+  border-color: var(--status-warning, #d97706);
+  background: color-mix(in srgb, var(--status-warning, #d97706) 28%, transparent);
+  animation: worktreeRingPulse 1.8s ease-in-out infinite;
+}
+
+.worktreeStatusRing_running {
+  border-color: var(--status-success, #16a34a);
+  background: color-mix(in srgb, var(--status-success, #16a34a) 22%, transparent);
+  animation: worktreeRingPulse 2.2s ease-in-out infinite;
+}
+
+.worktreeStatusRing_error {
+  border-color: var(--status-danger, #dc2626);
+  background: color-mix(in srgb, var(--status-danger, #dc2626) 24%, transparent);
+}
+
+.worktreeStatusRing_done {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.worktreeStatusRing_idle {
+  border-color: var(--border-strong, var(--text-muted));
+  opacity: 0.65;
+}
+
+@keyframes worktreeRingPulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.14);
+    opacity: 0.72;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .worktreeStatusRing_needs_approval,
+  .worktreeStatusRing_running {
+    animation: none;
+  }
+}
+
 .emptyProjectRow {
   display: flex;
   align-items: center;

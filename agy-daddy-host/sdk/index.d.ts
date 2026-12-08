@@ -1315,6 +1315,48 @@ export interface GitHubHostApi {
     number: number;
     event: string;
   }>;
+  getPullChecks(params: { repoPath?: string; repo?: string; number: number }): Promise<{
+    ok: boolean;
+    number: number;
+    overallState: 'passing' | 'failing' | 'pending' | 'none';
+    summary: { total: number; passed: number; failed: number; pending: number; skipped: number };
+    checks: unknown[];
+  }>;
+  listWorkflowRuns(params?: { repoPath?: string; repo?: string; branch?: string; workflow?: string; status?: string; limit?: number }): Promise<{
+    ok: boolean;
+    runs: unknown[];
+  }>;
+  listReleases(params?: { repoPath?: string; repo?: string; limit?: number; excludeDrafts?: boolean; excludePreReleases?: boolean }): Promise<{
+    ok: boolean;
+    releases: unknown[];
+  }>;
+  createIssue(params: { repoPath?: string; repo?: string; title: string; body?: string; labels?: string[]; assignees?: string[] }): Promise<{
+    ok: boolean;
+    url: string;
+    number?: number;
+  }>;
+  updateIssue(params: { repoPath?: string; repo?: string; number: number; title?: string; body?: string; state?: 'open' | 'closed'; stateReason?: 'completed' | 'not_planned'; addLabels?: string[]; removeLabels?: string[]; addAssignees?: string[]; removeAssignees?: string[] }): Promise<{
+    ok: boolean;
+    number: number;
+    state?: string;
+    updated: boolean;
+  }>;
+  createPull(params: { repoPath?: string; repo?: string; title: string; body?: string; base?: string; head?: string; draft?: boolean; closesIssues?: number | number[] }): Promise<{
+    ok: boolean;
+    url: string;
+    draft: boolean;
+    number?: number;
+  }>;
+  mergePull(params: { repoPath?: string; repo?: string; number: number; mergeMethod?: 'merge' | 'squash' | 'rebase'; deleteBranch?: boolean; commitTitle?: string; commitBody?: string; approvalTimeoutMs?: number; sessionId?: string }): Promise<{
+    ok: boolean;
+    merged: boolean;
+    number: number;
+    mergeMethod: 'merge' | 'squash' | 'rebase';
+    approvalId: string;
+    baseBranch: string;
+    ciState: { overallState: string; summary: { total: number; passed: number; failed: number; pending: number; skipped: number } };
+    output: string;
+  }>;
 }
 
 export interface AgyRendererContext {

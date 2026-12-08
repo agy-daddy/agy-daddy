@@ -99,6 +99,13 @@ test('Plugin API v1 SDK 导出快照与 index.d.ts 契约锁定', () => {
     'listWorktrees(',
     'createWorktree(',
     'removeWorktree(',
+    'getPullChecks(',
+    'listWorkflowRuns(',
+    'listReleases(',
+    'createIssue(',
+    'updateIssue(',
+    'createPull(',
+    'mergePull(',
     "'approvals:request'",
     "'approvals:respond'"
   ]) {

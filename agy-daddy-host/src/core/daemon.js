@@ -679,7 +679,9 @@ class AgyDaddyDaemon extends EventEmitter {
       getExtraSecrets: () => this.collectKnownSecrets()
     });
     this.githubService = options.githubService || new HostGitHubService({
-      redactor: this.redactor
+      redactor: this.redactor,
+      approvalQueue: this.approvalQueue,
+      getExtraSecrets: () => this.collectKnownSecrets()
     });
   }
 
@@ -2151,9 +2153,16 @@ class AgyDaddyDaemon extends EventEmitter {
               'github:listPulls': 'listPulls',
               'github:getPull': 'getPull',
               'github:getPullDiff': 'getPullDiff',
+              'github:getPullChecks': 'getPullChecks',
+              'github:listWorkflowRuns': 'listWorkflowRuns',
+              'github:listReleases': 'listReleases',
               'github:commentIssue': 'commentIssue',
               'github:commentPull': 'commentPull',
-              'github:reviewPull': 'reviewPull'
+              'github:reviewPull': 'reviewPull',
+              'github:createIssue': 'createIssue',
+              'github:updateIssue': 'updateIssue',
+              'github:createPull': 'createPull',
+              'github:mergePull': 'mergePull'
             };
             const fnName = ghMap[action];
             if (!fnName || typeof scopedGithub[fnName] !== 'function') {

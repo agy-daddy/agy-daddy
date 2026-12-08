@@ -8,10 +8,14 @@
   padding: 20px;
   background: var(--backdrop-scrim);
   backdrop-filter: blur(6px);
+  overscroll-behavior: contain;
 }
 
 .dialog {
   width: min(440px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 14px;

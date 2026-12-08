@@ -40,6 +40,7 @@ describe('WriteConfirmModal', () => {
 
     const dialog = screen.getByTestId('cloudflare-confirm-modal');
     expect(dialog).toBeInTheDocument();
+    expect(screen.getByTestId('cloudflare-confirm-cancel')).toHaveFocus();
     expect(screen.getByTestId('cloudflare-confirm-action')).toHaveTextContent(
       'PUT /api/v1/fs/write',
     );

@@ -8,6 +8,7 @@
   padding: 20px;
   background: var(--backdrop-scrim);
   backdrop-filter: blur(6px);
+  overscroll-behavior: contain;
 }
 
 .dialog {
@@ -21,6 +22,7 @@
   box-shadow: var(--shadow-lg);
   color: var(--text-primary);
   overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 .header {
@@ -137,6 +139,12 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+
+@media (max-width: 600px) {
+  .fieldGrid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .field {

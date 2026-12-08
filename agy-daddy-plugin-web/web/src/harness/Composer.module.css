@@ -120,6 +120,12 @@
   animation: agy-compact-pulse 2s infinite;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .quickPillAlert {
+    animation: none;
+  }
+}
+
 .compactNotice {
   font-size: var(--text-xs);
   color: var(--status-warning);

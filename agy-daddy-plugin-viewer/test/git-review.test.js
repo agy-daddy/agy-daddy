@@ -13,6 +13,7 @@ const { ApprovalQueue, APPROVAL_BUS_TOPICS } = require('../../agy-daddy-host/src
 const { HostGitService } = require('../../agy-daddy-host/src/core/git-service');
 const { activate, deactivate } = require('../src/node');
 const { mountGitReviewPanel } = require('../src/ui/git-review-panel');
+const { createGitDeliveryBar } = require('../src/ui/git-delivery-bar');
 
 function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -368,4 +369,125 @@ test('mountGitReviewPanel: 4B 移除 GitHub Tab、支持 Unstaged/Staged 切换�
   assert.ok(!bridgeCalls.some((c) => c.route === '/github/pulls'));
 
   dispose();
+});
+
+test('createGitDeliveryBar: PR 降级引导复制命令与创建成功后复制 PR 链接均写入目标文本', async () => {
+  const doc = createMockDocument();
+  const copiedTexts = [];
+  const notices = [];
+  let failClipboard = false;
+  let prMode = 'auth_error';
+
+  const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    writable: true,
+    value: {
+      clipboard: {
+        writeText: async (text) => {
+          if (failClipboard) throw new Error('clipboard denied');
+          copiedTexts.push(text);
+        }
+      }
+    }
+  });
+
+  const ctx = {
+    settings: { open: () => {} },
+    bridge: {
+      post: async (route) => {
+        if (route === '/git/delivery-state') {
+          return {
+            ok: true,
+            repoRoot: '/tmp/repo',
+            branch: 'feat/AGYD-132',
+            counts: { total: 1, staged: 1, unstaged: 0, untracked: 0, conflicted: 0 },
+            upstream: 'origin/feat/AGYD-132',
+            hasUpstream: true,
+            ahead: 1,
+            behind: 0,
+            hasGithubRemote: true,
+            githubBaseUrl: 'https://github.com/agy-daddy/agy-daddy',
+            lastCommitSubject: 'feat(plugin-viewer): fix clipboard copy',
+            branches: [{ name: 'main', current: false, remote: false }]
+          };
+        }
+        if (route === '/github/pull/create') {
+          if (prMode === 'auth_error') {
+            return { ok: false, errorCode: 'GH_AUTH_REQUIRED', message: 'gh not authenticated' };
+          }
+          return { ok: true, number: 204, url: 'https://github.com/agy-daddy/agy-daddy/pull/204' };
+        }
+        return { ok: true };
+      }
+    }
+  };
+
+  const t = (k) => k;
+  const bar = createGitDeliveryBar({
+    ctx,
+    doc,
+    t,
+    getRepoPath: () => '/tmp/repo',
+    onNotice: (text) => notices.push(text)
+  });
+
+  const flush = () => new Promise((r) => setTimeout(r, 20));
+  const findBtn = (label) => bar.element.querySelectorAll('button').find((b) => b.textContent === label);
+
+  try {
+    await flush();
+
+    // Open PR form (auto-prefills prTitle from lastCommitSubject)
+    const openPrBtn = findBtn('delivery.createPrBtn');
+    assert.ok(openPrBtn, 'createPrBtn should render');
+    openPrBtn.click();
+    await flush();
+
+    // 1. Trigger GH_AUTH_REQUIRED and click copy `gh auth login`
+    const submitPrBtn = findBtn('delivery.prSubmitBtn');
+    assert.ok(submitPrBtn, 'prSubmitBtn should render');
+    submitPrBtn.click();
+    await flush();
+
+    const copyCmdBtn = findBtn('delivery.prAuthCopyCmd');
+    assert.ok(copyCmdBtn, 'prAuthCopyCmd button should render in auth fallback guide');
+    copyCmdBtn.click();
+    await flush();
+
+    assert.deepEqual(copiedTexts, ['gh auth login']);
+    assert.equal(notices.filter((n) => n === 'common.copied').length, 1);
+
+    // 2. Succeed creating PR and click copy PR link
+    prMode = 'success';
+    const submitPrBtn2 = findBtn('delivery.prSubmitBtn');
+    assert.ok(submitPrBtn2, 'prSubmitBtn should still render after auth error');
+    submitPrBtn2.click();
+    await flush();
+
+    const copyLinkBtn = findBtn('delivery.prCopyLink');
+    assert.ok(copyLinkBtn, 'prCopyLink button should render after PR creation');
+    copyLinkBtn.click();
+    await flush();
+
+    assert.deepEqual(copiedTexts, [
+      'gh auth login',
+      'https://github.com/agy-daddy/agy-daddy/pull/204'
+    ]);
+    assert.equal(notices.filter((n) => n === 'common.copied').length, 2);
+
+    // 3. When clipboard write fails, do not report common.copied
+    failClipboard = true;
+    const copyLinkBtn2 = findBtn('delivery.prCopyLink');
+    copyLinkBtn2.click();
+    await flush();
+    assert.equal(notices.filter((n) => n === 'common.copied').length, 2);
+  } finally {
+    bar.dispose();
+    if (origNavDesc) {
+      Object.defineProperty(globalThis, 'navigator', origNavDesc);
+    } else {
+      delete globalThis.navigator;
+    }
+  }
 });

@@ -381,9 +381,11 @@ function createGitDeliveryBar({
           text: t('delivery.prAuthCopyCmd'),
           on: {
             click: async () => {
-              await copyText(doc, 'gh auth login');
-              setBanner('success', t('common.copied'));
-              render();
+              const copied = await copyText('gh auth login');
+              if (copied) {
+                setBanner('success', t('common.copied'));
+                render();
+              }
             }
           }
         }),
@@ -541,7 +543,15 @@ function createGitDeliveryBar({
             type: 'button',
             className: 'agy-v-delivery-btn',
             text: t('delivery.prCopyLink'),
-            on: { click: () => void copyText(doc, createdPr.url) }
+            on: {
+              click: async () => {
+                const copied = await copyText(createdPr.url);
+                if (copied) {
+                  setBanner('success', t('common.copied'));
+                  render();
+                }
+              }
+            }
           })
         ]) : null
       ]) : null,

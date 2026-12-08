@@ -642,10 +642,11 @@
         "net:outbound:api.telegram.org",
         "rpc:read",
         "rpc:write",
+        "approvals:respond",
         "fs:plugin-data",
         "fs:user-files"
       ],
-      "manifestSha512": "sha512-c8QisFJYnWX8I1UCqya3zZ7inH2UlqrsMzDR6JOUUQ2lFLYDgT/YNwjKIFWvdi51WKXx9Eu2tOXZ8Qjel0UAYg==",
+      "manifestSha512": "sha512-FnUwURyXd3iolyNfjUStYwjzseDN58PQkpQX/Gi+5u7FKGYHeRcFkFd8nCPQjAKrEeY6ZEwK2/Q/xdmUZgieHA==",
       "displayName": {
         "zh-CN": "Telegram Bot 双向通道",
         "en": "Telegram Bot & Notifier"

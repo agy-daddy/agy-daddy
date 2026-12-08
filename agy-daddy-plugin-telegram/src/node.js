@@ -54,7 +54,7 @@ const TELEGRAM_CHANNEL_SCHEMA = Object.freeze({
       type: 'boolean',
       label: '开启双向 Telegram Bot 对话（Opt-in）',
       default: false,
-      description: '隐私告知：默认关闭。开启后将通过 api.telegram.org 长轮询接收指令，对话正文、图片/文件及工具审批内容将经由 https://api.telegram.org 传输，并需在插件权限中确认 rpc:write。'
+      description: '隐私告知：默认关闭。开启后将通过 api.telegram.org 长轮询接收指令，对话正文、图片/文件及脱敏后的工具/写门禁审批摘要将经由 https://api.telegram.org 传输，并需在插件权限中确认 rpc:write 与 approvals:respond。'
     },
     {
       key: 'allowedChatId',
@@ -167,6 +167,12 @@ async function sendTelegramNotification(event, ctx = {}, options = {}) {
   const checked = validateTelegramConfig(ctx?.config || {});
   if (!checked.ok) {
     return { ok: false, error: checked.error };
+  }
+
+  const botEnabled = ctx?.config?.botEnabled === true;
+  const hasApprovalId = typeof event?.meta?.approvalId === 'string' && event.meta.approvalId.trim().length > 0;
+  if (botEnabled && hasApprovalId) {
+    return { ok: true, skipped: true, reason: 'handled_by_bot_runner' };
   }
 
   const fetchImpl = options.fetch || globalThis.fetch;

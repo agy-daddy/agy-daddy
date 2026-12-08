@@ -22,11 +22,11 @@ const {
   findPendingApproval,
   createRpcBridge
 } = require('./rpc-bridge');
+const { createApprovalManager } = require('./approval-handler');
 
 const STATE_FILE_NAME = 'telegram-bot-state.json';
 const ATTACH_TAG_RE = /\[\[telegram-attach:\s*([^\]]+?)\s*\]\]/gi;
 const MAX_ATTACH_PER_TURN = 10;
-const APPROVAL_TTL_MS = 30 * 60 * 1000;
 
 function sleepWithSignal(ms, signal) {
   if (ms <= 0) return Promise.resolve();
@@ -81,14 +81,12 @@ function createBotRunner({
   let client = null;
   let draftSupported = true;
   let draftSeq = 1;
-  let approvalSeq = 0;
 
   let activeTurn = null;
   const followUpQueue = [];
   let drainingQueue = false;
 
-  const pendingApprovals = new Map(); // approvalId -> entry
-  const sentApprovalKeys = new Set(); // `${cascadeId}:${stepIndex}`
+  const eventUnsubs = [];
   const mediaGroupBuffers = new Map(); // mediaGroupId -> { timer, messages }
 
   const rpcBridge = createRpcBridge(host?.rpc);
@@ -186,40 +184,23 @@ function createBotRunner({
     return res;
   }
 
+  function getTargetChatId() {
+    return String(
+      currentConfig?.allowedChatId || currentConfig?.chatId || memState.pairedChatId || ''
+    ).trim();
+  }
+
+  const approvalManager = createApprovalManager({
+    host,
+    getClient: () => client,
+    getConfig: () => currentConfig,
+    getTargetChatId,
+    sendSafeText: (chatId, text, opts) => sendSafeText(chatId, text, opts),
+    onLog: log
+  });
+
   async function sendApprovalPrompt(chatId, approval) {
-    if (!client || !approval) return;
-    const dedupeKey = `${approval.cascadeId}:${approval.stepIndex}`;
-    if (sentApprovalKeys.has(dedupeKey)) return;
-    sentApprovalKeys.add(dedupeKey);
-
-    const approvalId = `ap_${++approvalSeq}`;
-    pendingApprovals.set(approvalId, {
-      id: approvalId,
-      cascadeId: approval.cascadeId,
-      trajectoryId: approval.trajectoryId || approval.cascadeId,
-      stepIndex: approval.stepIndex,
-      summary: approval.summary || '工具操作需要审批',
-      resolved: false,
-      createdAt: Date.now()
-    });
-
-    const promptText = [
-      '⚠️ [Agy-Daddy] 工具审批请求',
-      `会话: ${approval.cascadeId.slice(0, 8)}`,
-      `操作: ${approval.summary || '需要确认'}`
-    ].join('\n');
-
-    await client.sendMessage({
-      chatId,
-      text: promptText,
-      disableNotification: currentConfig?.disableNotification === true,
-      replyMarkup: {
-        inline_keyboard: [[
-          { text: '✅ 批准 / Approve', callback_data: `approve:${approvalId}` },
-          { text: '❌ 拒绝 / Reject', callback_data: `reject:${approvalId}` }
-        ]]
-      }
-    });
+    return approvalManager.handleNativeApprovalRequested(chatId, approval);
   }
 
   async function resolveBoundSession() {
@@ -397,6 +378,7 @@ function createBotRunner({
         }
 
         const pendingApproval = findPendingApproval(state.steps, cascadeId);
+        await approvalManager.reconcileNativeApprovals(cascadeId, pendingApproval);
         if (pendingApproval) {
           await sendApprovalPrompt(chatId, pendingApproval);
         }
@@ -740,46 +722,7 @@ function createBotRunner({
       return;
     }
 
-    const data = String(cq.data || '');
-    const m = data.match(/^(approve|reject):(.+)$/);
-    if (!m) {
-      await client.answerCallbackQuery({ callbackQueryId: cq.id, text: '未知操作' });
-      return;
-    }
-
-    const decision = m[1] === 'approve' ? 'allow' : 'deny';
-    const approvalId = m[2];
-    const entry = pendingApprovals.get(approvalId);
-    const expired = !entry || entry.resolved || (Date.now() - entry.createdAt > APPROVAL_TTL_MS);
-
-    if (expired) {
-      await client.answerCallbackQuery({ callbackQueryId: cq.id, text: '该审批已处理或已过期' });
-      return;
-    }
-
-    entry.resolved = true;
-    try {
-      const res = await rpcBridge.submitApproval(entry.cascadeId, entry.stepIndex, decision, {
-        trajectoryId: entry.trajectoryId
-      });
-      const label = res.alreadyResolved
-        ? 'ℹ️ 该审批已在其他端处理'
-        : (decision === 'allow' ? '✅ 已批准' : '❌ 已拒绝');
-      await client.answerCallbackQuery({ callbackQueryId: cq.id, text: label });
-      if (cq.message?.message_id) {
-        const baseText = cq.message.text || entry.summary;
-        await client.editMessageText({
-          chatId,
-          messageId: cq.message.message_id,
-          text: `${baseText}\n\n审批结果: ${label}`,
-          replyMarkup: { inline_keyboard: [] }
-        });
-      }
-    } catch (err) {
-      entry.resolved = false;
-      await client.answerCallbackQuery({ callbackQueryId: cq.id, text: '审批提交失败', showAlert: true });
-      await sendSafeText(chatId, `❌ 审批提交失败: ${formatRpcError(err)}`);
-    }
+    await approvalManager.handleCallbackQuery(cq, { rpcBridge, formatRpcError });
   }
 
   async function handleUpdate(update) {
@@ -881,12 +824,43 @@ function createBotRunner({
     draftSupported = true;
     running = true;
     pollController = new AbortController();
+    if (host?.events && typeof host.events.on === 'function') {
+      try {
+        const unsubReq = await host.events.on('host:approval-requested@1', (payload) => {
+          void approvalManager.handleHostApprovalRequested(payload);
+        });
+        if (running && typeof unsubReq === 'function') {
+          eventUnsubs.push(unsubReq);
+        } else if (typeof unsubReq === 'function') {
+          try { unsubReq(); } catch {}
+        }
+
+        const unsubRes = await host.events.on('host:approval-resolved@1', (payload) => {
+          void approvalManager.handleHostApprovalResolved(payload);
+        });
+        if (running && typeof unsubRes === 'function') {
+          eventUnsubs.push(unsubRes);
+        } else if (typeof unsubRes === 'function') {
+          try { unsubRes(); } catch {}
+        }
+      } catch (err) {
+        log('warn', `订阅 host:approval 事件失败: ${err?.message || err}`);
+      }
+    }
+    if (running) {
+      void approvalManager.syncPendingHostApprovals();
+    }
     pollPromise = pollLoop(pollController.signal);
     return { started: true };
   }
 
   async function stop() {
     running = false;
+    while (eventUnsubs.length > 0) {
+      const unsub = eventUnsubs.pop();
+      try { unsub(); } catch {}
+    }
+    approvalManager.clearAll();
     for (const buf of mediaGroupBuffers.values()) {
       if (buf.timer) clearTimeout(buf.timer);
     }
@@ -925,9 +899,7 @@ function createBotRunner({
 
   async function notifyWaitingApproval(event = {}) {
     if (!running || !client || currentConfig?.botEnabled !== true) return false;
-    const chatId = String(
-      currentConfig?.allowedChatId || currentConfig?.chatId || memState.pairedChatId || ''
-    ).trim();
+    const chatId = getTargetChatId();
     if (!chatId || !event.sessionId) return false;
     try {
       const st = await rpcBridge.getSessionState(event.sessionId);

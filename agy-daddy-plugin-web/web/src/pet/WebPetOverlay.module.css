@@ -103,7 +103,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .importantDot {
+  .importantDot,
+  .petStatusDotActive {
     animation: none;
   }
 }

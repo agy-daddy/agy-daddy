@@ -121,7 +121,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .quickPillAlert {
+  .quickPillAlert,
+  .spinIcon {
     animation: none;
   }
 }

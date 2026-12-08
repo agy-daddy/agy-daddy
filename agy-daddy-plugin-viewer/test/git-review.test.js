@@ -44,6 +44,8 @@ test('viewer node.js: /git/commit(stagedOnly), /git/push(ApprovalQueue), /git/de
     execFileSync('git', ['init', '--bare', bareDir], { encoding: 'utf8' });
     fs.mkdirSync(repoDir, { recursive: true });
     runGit(repoDir, ['init', '-b', 'main']);
+    runGit(repoDir, ['config', 'user.name', 'Test']);
+    runGit(repoDir, ['config', 'user.email', 'test@example.com']);
     fs.writeFileSync(path.join(repoDir, 'a.txt'), 'line1\nline2\n', 'utf8');
     fs.writeFileSync(path.join(repoDir, 'b.txt'), 'b1\n', 'utf8');
     runGit(repoDir, ['add', 'a.txt', 'b.txt']);

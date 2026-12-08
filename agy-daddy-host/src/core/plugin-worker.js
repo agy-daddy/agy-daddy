@@ -657,6 +657,9 @@ if (require.main === module) {
               kill: (signal = 'SIGTERM') => callParent('agents:killProcess', { processId, signal }),
               wait: () => waitPromise
             };
+          },
+          runAcp(spec = {}, turnOverrides = {}) {
+            return callParent('agents:runAcp', { sessionId, spec, turnOverrides }, (spec?.turnTimeoutMs || spec?.requestTimeoutMs || 120000) + 10000);
           }
         };
         const fn = adapter[msg.op];
@@ -1086,6 +1089,36 @@ if (require.main === module) {
           },
           browseExecutable(opts = {}) {
             return callParent('agents:browseExecutable', opts || {});
+          },
+          startSession(params = {}) {
+            return callParent('agents:startSession', params || {});
+          },
+          sendMessage(params = {}) {
+            return callParent('agents:sendMessage', params || {}, (Number(params?.timeoutMs) || 120000) + 10000);
+          },
+          getSession(sessionId, options = {}) {
+            return callParent('agents:getSession', { sessionId, options });
+          },
+          listSessions() {
+            return callParent('agents:listSessions', {});
+          },
+          cancelSession(sessionId) {
+            return callParent('agents:cancelSession', { sessionId });
+          },
+          stopSession(sessionId) {
+            return callParent('agents:stopSession', { sessionId });
+          },
+          grantSessionPermission(sessionId, grant = {}, actor = {}) {
+            return callParent('agents:grantSessionPermission', { sessionId, grant, actor });
+          },
+          getSessionHandoff(sessionId) {
+            return callParent('agents:getSessionHandoff', { sessionId });
+          },
+          getHandoffHistory(filters = {}) {
+            return callParent('agents:getHandoffHistory', filters || {});
+          },
+          listWslDistros(opts = {}) {
+            return callParent('agents:listWslDistros', opts || {});
           }
         },
         workspace: {

@@ -9,9 +9,11 @@ const STUDIO_POPOVER_STYLES = `
   flex-direction: column;
   gap: 10px;
   min-width: 248px;
+  max-width: 100%;
 }
 .agy-theme-studio-status {
   font-size: 11.5px;
+  line-height: 1.4;
   color: var(--ag-text-muted, #71717a);
 }
 .agy-theme-preset-grid {
@@ -24,14 +26,25 @@ const STUDIO_POPOVER_STYLES = `
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  min-height: 32px;
   padding: 6px 8px;
   border-radius: 7px;
   border: 1px solid var(--ag-border-card, rgba(161, 161, 170, 0.2));
   background: var(--ag-bg-subcard, rgba(161, 161, 170, 0.06));
   color: var(--ag-text-primary, inherit);
   font-size: 11.5px;
+  line-height: 1.3;
   cursor: pointer;
   text-align: left;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.agy-theme-preset-btn:hover {
+  background: var(--ag-bg-control-hover, rgba(161, 161, 170, 0.14));
+  border-color: var(--ag-accent-border, rgba(161, 161, 170, 0.35));
+}
+.agy-theme-preset-btn:focus-visible {
+  outline: 2px solid var(--ag-focus-ring, rgba(167, 139, 250, 0.6));
+  outline-offset: 2px;
 }
 .agy-theme-preset-btn[data-active="true"] {
   border-color: var(--ag-effective-accent, currentColor);
@@ -39,18 +52,26 @@ const STUDIO_POPOVER_STYLES = `
   font-weight: 600;
 }
 .agy-theme-swatch {
-  width: 10px;
-  height: 10px;
+  width: 11px;
+  height: 11px;
   border-radius: 999px;
-  border: 1px solid rgba(128, 128, 128, 0.35);
+  border: 1px solid var(--ag-border-panel, rgba(161, 161, 170, 0.38));
   flex-shrink: 0;
+}
+.agy-theme-swatch[data-swatch-native="true"] {
+  background: linear-gradient(135deg, rgba(161, 161, 170, 0.28) 50%, transparent 50%) !important;
 }
 .agy-theme-studio-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding-top: 4px;
+  padding-top: 6px;
   border-top: 1px solid var(--ag-border-panel, rgba(161, 161, 170, 0.14));
+}
+@media (prefers-reduced-motion: reduce) {
+  .agy-theme-preset-btn {
+    transition: none;
+  }
 }
 `;
 
@@ -138,14 +159,20 @@ async function mount(ctx) {
       const btn = doc.createElement('button');
       btn.type = 'button';
       btn.className = 'agy-theme-preset-btn';
+      const isActive = settings.preset === item.id;
       btn.setAttribute('data-theme-preset', item.id);
-      btn.setAttribute('data-active', settings.preset === item.id ? 'true' : 'false');
+      btn.setAttribute('data-active', isActive ? 'true' : 'false');
+      btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
       const lbl = doc.createElement('span');
       lbl.textContent = item.label;
       btn.appendChild(lbl);
       const sw = doc.createElement('span');
       sw.className = 'agy-theme-swatch';
-      sw.style?.setProperty?.('background', item.swatch);
+      if (item.id === 'native') {
+        sw.setAttribute('data-swatch-native', 'true');
+      } else {
+        sw.style?.setProperty?.('background', item.swatch);
+      }
       btn.appendChild(sw);
       btn.addEventListener('click', () => {
         void ctx.commands?.execute?.('theme.set-preset', [item.id]).catch(() => {});

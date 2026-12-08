@@ -17,7 +17,7 @@ const HELLO_TEMPLATE_STYLES = `
 .agy-hello-greeting {
   font-size: 13.5px;
   font-weight: 600;
-  color: var(--ag-custom-token-accent, var(--ag-text-primary, #18181b));
+  color: var(--ag-custom-token-accent, var(--ag-text-primary, #ececef));
 }
 
 .agy-hello-meta {

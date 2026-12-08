@@ -665,19 +665,21 @@ class AgyDaddyDaemon extends EventEmitter {
       redactor: this.redactor,
       getExtraSecrets: () => this.collectKnownSecrets()
     });
-    this.gitService = options.gitService || new HostGitService({
-      stateDir: this.stateDir,
-      redactor: this.redactor
-    });
-    this.githubService = options.githubService || new HostGitHubService({
-      redactor: this.redactor
-    });
     this.approvalQueue = options.approvalQueue || new ApprovalQueue({
       bus: this.bus,
       notificationManager: this.notificationManager,
       auditLogger: this.auditLogger,
       redactor: this.redactor,
       getExtraSecrets: () => this.collectKnownSecrets()
+    });
+    this.gitService = options.gitService || new HostGitService({
+      stateDir: this.stateDir,
+      redactor: this.redactor,
+      approvalQueue: this.approvalQueue,
+      getExtraSecrets: () => this.collectKnownSecrets()
+    });
+    this.githubService = options.githubService || new HostGitHubService({
+      redactor: this.redactor
     });
   }
 
@@ -2121,7 +2123,16 @@ class AgyDaddyDaemon extends EventEmitter {
               'git:listRecoveryPoints': 'listRecoveryPoints',
               'git:accept': 'accept',
               'git:reject': 'reject',
-              'git:restoreRecoveryPoint': 'restoreRecoveryPoint'
+              'git:restoreRecoveryPoint': 'restoreRecoveryPoint',
+              'git:listBranches': 'listBranches',
+              'git:createBranch': 'createBranch',
+              'git:checkoutBranch': 'checkoutBranch',
+              'git:commit': 'commit',
+              'git:push': 'push',
+              'git:merge': 'merge',
+              'git:listWorktrees': 'listWorktrees',
+              'git:createWorktree': 'createWorktree',
+              'git:removeWorktree': 'removeWorktree'
             };
             const fnName = gitMap[action];
             if (!fnName || typeof scopedGit[fnName] !== 'function') {

@@ -90,6 +90,15 @@ test('Plugin API v1 SDK 导出快照与 index.d.ts 契约锁定', () => {
     'notifications:',
     'redactor:',
     'approvals:',
+    'listBranches(',
+    'createBranch(',
+    'checkoutBranch(',
+    'commit(',
+    'push(',
+    'merge(',
+    'listWorktrees(',
+    'createWorktree(',
+    'removeWorktree(',
     "'approvals:request'",
     "'approvals:respond'"
   ]) {

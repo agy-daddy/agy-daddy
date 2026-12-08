@@ -1,11 +1,15 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFile, spawn } = require('node:child_process');
 const { getGitRecoveryDir } = require('./paths');
 const { createRedactor } = require('./redactor');
+const { isForbiddenFsPath } = require('../contracts/capability-policy');
+const { parseWorktreePorcelain } = require('./workspace-org/worktree-discovery');
+const { canonicalKey } = require('./workspace-org/path-canonicalizer');
 
 const GIT_TIMEOUT_MS = 15_000;
 const GIT_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
@@ -117,9 +121,12 @@ function execGitWithStdin(cwd, args = [], stdinText = '', options = {}) {
   });
 }
 
-function makeError(code, message) {
+function makeError(code, message, extra = {}) {
   const err = new Error(message);
   err.code = code;
+  if (extra && typeof extra === 'object') {
+    Object.assign(err, extra);
+  }
   return err;
 }
 
@@ -379,10 +386,139 @@ class HostGitService {
       ? path.resolve(options.recoveryDir)
       : getGitRecoveryDir(options);
     this.redactor = options.redactor || createRedactor();
+    this.approvalQueue = options.approvalQueue || null;
+    this.getExtraSecrets = typeof options.getExtraSecrets === 'function' ? options.getExtraSecrets : (() => []);
+  }
+
+  _collectSecrets() {
+    try {
+      const vals = this.getExtraSecrets();
+      return Array.isArray(vals) ? vals : [];
+    } catch {
+      return [];
+    }
   }
 
   _redactText(text) {
-    return this.redactor.redact(String(text || ''));
+    return this.redactor.redact(String(text || ''), { extraSecrets: this._collectSecrets() });
+  }
+
+  _assertSafeRefArg(raw, label = 'ref') {
+    const val = typeof raw === 'string' ? raw.trim() : '';
+    if (!val || val.includes('\0') || /[\r\n]/.test(val)) {
+      throw makeError('GIT_INVALID_REF', `Invalid ${label}`);
+    }
+    if (val.startsWith('-')) {
+      throw makeError('GIT_INVALID_REF', `Invalid ${label}: leading dash is not allowed`);
+    }
+    return val;
+  }
+
+  async _assertValidBranchName(repoRoot, rawBranch, label = 'branchName') {
+    const branch = this._assertSafeRefArg(rawBranch, label);
+    const checkRes = await execGit(repoRoot, ['check-ref-format', '--branch', branch]);
+    if (!checkRes.ok) {
+      throw makeError('GIT_INVALID_REF', `Invalid branch name: ${branch}`);
+    }
+    return branch;
+  }
+
+  _resolveSafeWorktreePath(repoRoot, rawWorktreePath) {
+    if (typeof rawWorktreePath !== 'string') {
+      throw makeError('GIT_INVALID_PATH', 'worktreePath must be a string');
+    }
+    const raw = rawWorktreePath.trim();
+    if (!raw || raw.includes('\0') || /[\r\n]/.test(raw)) {
+      throw makeError('GIT_INVALID_PATH', 'Invalid worktreePath');
+    }
+    const normalizedSegments = raw.replace(/\\/g, '/').split('/');
+    if (normalizedSegments.includes('..')) {
+      throw makeError('GIT_PATH_ESCAPE', `worktreePath contains path traversal: ${raw}`);
+    }
+    const homeDir = os.homedir();
+    if (isForbiddenFsPath(raw, { homeDir })) {
+      throw makeError('GIT_FORBIDDEN_PATH', `worktreePath points to a forbidden path: ${raw}`);
+    }
+    const resolved = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(repoRoot, raw);
+    if (isForbiddenFsPath(resolved, { homeDir })) {
+      throw makeError('GIT_FORBIDDEN_PATH', `worktreePath points to a forbidden path: ${resolved}`);
+    }
+
+    // Resolve the deepest existing ancestor to guard against symlink escapes into forbidden paths.
+    let probe = resolved;
+    const tailParts = [];
+    while (!fs.existsSync(probe)) {
+      const parent = path.dirname(probe);
+      if (parent === probe) break;
+      tailParts.unshift(path.basename(probe));
+      probe = parent;
+    }
+    let canonicalTarget = resolved;
+    try {
+      const realBase = fs.realpathSync(probe);
+      canonicalTarget = tailParts.length > 0 ? path.join(realBase, ...tailParts) : realBase;
+    } catch {}
+    if (isForbiddenFsPath(canonicalTarget, { homeDir })) {
+      throw makeError('GIT_FORBIDDEN_PATH', `worktreePath symlink target is forbidden: ${canonicalTarget}`);
+    }
+    return canonicalTarget;
+  }
+
+  async _requireApproval({
+    actionType,
+    riskLevel = 'high',
+    title,
+    summary,
+    payload = {},
+    worktreePath = null,
+    sessionId = null,
+    requesterPluginId = 'host',
+    approvalTimeoutMs = null
+  }) {
+    if (!this.approvalQueue || typeof this.approvalQueue.requestAndWait !== 'function') {
+      throw makeError(
+        'APPROVAL_QUEUE_UNAVAILABLE',
+        'ApprovalQueue is required for destructive or remote git write operations'
+      );
+    }
+    const input = {
+      actionType,
+      riskLevel,
+      title,
+      summary,
+      payload,
+      ...(worktreePath ? { worktreePath } : {}),
+      ...(sessionId ? { sessionId } : {}),
+      ...(Number.isFinite(Number(approvalTimeoutMs)) && Number(approvalTimeoutMs) > 0
+        ? { ttlMs: Math.floor(Number(approvalTimeoutMs)) }
+        : {})
+    };
+    const record = await this.approvalQueue.requestAndWait(input, {
+      requesterPluginId: requesterPluginId || 'host'
+    });
+    if (record?.status === 'approved') {
+      return record;
+    }
+    if (record?.status === 'expired') {
+      throw makeError('APPROVAL_EXPIRED', record.resolution?.reason || 'Approval expired (fail-closed)', {
+        approvalId: record.approvalId,
+        approvalStatus: record.status
+      });
+    }
+    if (record?.status === 'cancelled') {
+      throw makeError('APPROVAL_CANCELLED', record.resolution?.reason || 'Approval cancelled', {
+        approvalId: record.approvalId,
+        approvalStatus: record.status
+      });
+    }
+    throw makeError(
+      'APPROVAL_REJECTED',
+      record?.resolution?.reason || `Approval ${record?.status || 'rejected'} for ${actionType}`,
+      {
+        approvalId: record?.approvalId || null,
+        approvalStatus: record?.status || 'rejected'
+      }
+    );
   }
 
   async _resolveRepoContext(rawRepoPath) {
@@ -891,6 +1027,520 @@ class HostGitService {
     };
   }
 
+  async listBranches(params = {}) {
+    const repoCtx = await this._resolveRepoContext(params.repoPath);
+    const includeRemote = Boolean(params.includeRemote);
+    const refs = includeRemote ? ['refs/heads', 'refs/remotes'] : ['refs/heads'];
+    const fmt = '%(HEAD)%09%(refname:short)%09%(refname)%09%(objectname:short)%09%(upstream:short)%09%(upstream:track)';
+    const res = await execGit(repoCtx.repoRoot, ['for-each-ref', `--format=${fmt}`, ...refs]);
+    if (!res.ok) {
+      throw makeError('GIT_COMMAND_FAILED', this._redactText(res.stderr));
+    }
+    const lines = res.stdout.toString('utf8').split(/\r?\n/).filter(Boolean);
+    const branches = [];
+    for (const line of lines) {
+      const [headMark, name, fullRef, headOid, upstream, track] = line.split('\t');
+      if (!name) continue;
+      branches.push({
+        name,
+        current: headMark === '*',
+        headOid: headOid || '',
+        upstream: upstream || null,
+        track: track || null,
+        remote: String(fullRef || '').startsWith('refs/remotes/')
+      });
+    }
+    return {
+      ok: true,
+      ...repoCtx,
+      currentBranch: repoCtx.branch,
+      branches
+    };
+  }
+
+  async createBranch(params = {}) {
+    const repoCtx = await this._resolveRepoContext(params.repoPath);
+    const branchName = await this._assertValidBranchName(repoCtx.repoRoot, params.branchName, 'branchName');
+    const startPoint = params.startPoint ? this._assertSafeRefArg(params.startPoint, 'startPoint') : null;
+    const checkout = Boolean(params.checkout);
+
+    const recoveryPoint = this._saveRecoveryPoint(repoCtx, {
+      relPath: '.',
+      mode: 'branch',
+      kind: 'branch-create',
+      scope: 'head',
+      branchName,
+      startPoint,
+      summary: `Create branch ${branchName}${checkout ? ' (checkout)' : ''}`
+    });
+
+    const args = checkout
+      ? ['checkout', '-b', branchName, ...(startPoint ? [startPoint] : [])]
+      : ['branch', branchName, ...(startPoint ? [startPoint] : [])];
+    const res = await execGit(repoCtx.repoRoot, args);
+    if (!res.ok) {
+      throw makeError('GIT_COMMAND_FAILED', this._redactText(res.stderr));
+    }
+    const headRes = await execGit(repoCtx.repoRoot, ['rev-parse', '--verify', branchName]);
+    const headOid = headRes.ok ? headRes.stdout.toString('utf8').trim() : repoCtx.headOid;
+
+    return {
+      ok: true,
+      created: true,
+      branch: branchName,
+      checkedOut: checkout,
+      headOid,
+      recoveryPointId: recoveryPoint.id,
+      recoveryPoint
+    };
+  }
+
+  async checkoutBranch(params = {}) {
+    const repoCtx = await this._resolveRepoContext(params.repoPath);
+    const branchName = await this._assertValidBranchName(repoCtx.repoRoot, params.branchName, 'branchName');
+    const create = Boolean(params.create);
+    const startPoint = params.startPoint ? this._assertSafeRefArg(params.startPoint, 'startPoint') : null;
+
+    const recoveryPoint = this._saveRecoveryPoint(repoCtx, {
+      relPath: '.',
+      mode: 'branch',
+      kind: 'branch-checkout',
+      scope: 'head',
+      fromBranch: repoCtx.branch,
+      toBranch: branchName,
+      summary: `Checkout branch ${branchName} from ${repoCtx.branch}`
+    });
+
+    const args = create
+      ? ['checkout', '-b', branchName, ...(startPoint ? [startPoint] : [])]
+      : ['checkout', branchName];
+    const res = await execGit(repoCtx.repoRoot, args);
+    if (!res.ok) {
+      throw makeError('GIT_COMMAND_FAILED', this._redactText(res.stderr));
+    }
+    const headRes = await execGit(repoCtx.repoRoot, ['rev-parse', '--verify', 'HEAD']);
+    const headOid = headRes.ok ? headRes.stdout.toString('utf8').trim() : repoCtx.headOid;
+
+    return {
+      ok: true,
+      checkedOut: true,
+      branch: branchName,
+      previousBranch: repoCtx.branch,
+      headOid,
+      recoveryPointId: recoveryPoint.id,
+      recoveryPoint
+    };
+  }
+
+  async commit(params = {}) {
+    if (params.amend === true || params.noVerify === true) {
+      throw makeError('GIT_UNSAFE_OPTION', 'amend and noVerify bypass options are prohibited');
+    }
+    const repoCtx = await this._resolveRepoContext(params.repoPath);
+    const message = typeof params.message === 'string' ? params.message.trim() : '';
+    if (!message) {
+      throw makeError('GIT_INVALID_COMMIT_MESSAGE', 'Commit message is required');
+    }
+
+    const stagedOnly = Boolean(params.stagedOnly);
+    const rawPaths = Array.isArray(params.paths) ? params.paths : null;
+    let relPaths = null;
+    if (rawPaths && rawPaths.length > 0) {
+      relPaths = rawPaths.map((p) => this._resolveSafeRelPath(repoCtx.repoRoot, p).relPath);
+    }
+
+    const recoveryPoint = this._saveRecoveryPoint(repoCtx, {
+      relPath: '.',
+      mode: 'commit',
+      kind: 'commit',
+      scope: stagedOnly ? 'staged' : 'head',
+      paths: relPaths,
+      summary: `Commit on ${repoCtx.branch}: ${message.slice(0, 80)}`
+    });
+
+    if (relPaths) {
+      const addRes = await execGit(repoCtx.repoRoot, ['add', '-A', '--', ...relPaths]);
+      if (!addRes.ok) {
+        throw makeError('GIT_COMMAND_FAILED', this._redactText(addRes.stderr));
+      }
+      const commitRes = await execGit(repoCtx.repoRoot, ['commit', '-m', message, '--', ...relPaths]);
+      if (!commitRes.ok) {
+        const errMsg = this._redactText(commitRes.stderr || commitRes.stdout.toString('utf8'));
+        const code = /nothing to commit|no changes added/i.test(errMsg) ? 'GIT_NOTHING_TO_COMMIT' : 'GIT_COMMAND_FAILED';
+        throw makeError(code, errMsg);
+      }
+    } else {
+      if (!stagedOnly) {
+        const addRes = await execGit(repoCtx.repoRoot, ['add', '-A']);
+        if (!addRes.ok) {
+          throw makeError('GIT_COMMAND_FAILED', this._redactText(addRes.stderr));
+        }
+      }
+      const commitRes = await execGit(repoCtx.repoRoot, ['commit', '-m', message]);
+      if (!commitRes.ok) {
+        const errMsg = this._redactText(commitRes.stderr || commitRes.stdout.toString('utf8'));
+        const code = /nothing to commit|no changes added/i.test(errMsg) ? 'GIT_NOTHING_TO_COMMIT' : 'GIT_COMMAND_FAILED';
+        throw makeError(code, errMsg);
+      }
+    }
+
+    const headRes = await execGit(repoCtx.repoRoot, ['rev-parse', '--verify', 'HEAD']);
+    const commitOid = headRes.ok ? headRes.stdout.toString('utf8').trim() : null;
+
+    return {
+      ok: true,
+      committed: true,
+      commitOid,
+      branch: repoCtx.branch,
+      message,
+      recoveryPointId: recoveryPoint.id,
+      recoveryPoint
+    };
+  }
+
+  async push(params = {}, context = {}) {
+    const repoCtx = await this._resolveRepoContext(params.repoPath);
+    const remote = this._assertSafeRefArg(params.remote || 'origin', 'remote');
+    const branch = await this._assertValidBranchName(
+      repoCtx.repoRoot,
+      params.branch || repoCtx.branch,
+      'branch'
+    );
+    if (branch === 'HEAD') {
+      throw makeError('GIT_DETACHED_HEAD', 'Cannot push detached HEAD without an explicit branch');
+    }
+    const force = Boolean(params.force);
+    const forceWithLease = !force && Boolean(params.forceWithLease);
+    const setUpstream = Boolean(params.setUpstream);
+
+    const riskLevel = force ? 'critical' : 'high';
+    const riskTag = force ? '[FORCE PUSH - HISTORY REWRITE] ' : (forceWithLease ? '[FORCE-WITH-LEASE] ' : '');
+
+    const approval = await this._requireApproval({
+      actionType: 'git.push',
+      riskLevel,
+      title: `${riskTag}Push ${branch} to ${remote}`,
+      summary: `${riskTag}Push branch "${branch}" (${repoCtx.headOid ? repoCtx.headOid.slice(0, 7) : 'HEAD'}) to remote "${remote}"`,
+      payload: {
+        repoRoot: repoCtx.repoRoot,
+        remote,
+        branch,
+        headOid: repoCtx.headOid,
+        force,
+        forceWithLease,
+        setUpstream
+      },
+      worktreePath: repoCtx.repoRoot,
+      sessionId: params.sessionId || null,
+      requesterPluginId: context.requesterPluginId || 'host',
+      approvalTimeoutMs: params.approvalTimeoutMs
+    });
+
+    const recoveryPoint = this._saveRecoveryPoint(repoCtx, {
+      relPath: '.',
+      mode: 'push',
+      kind: 'push',
+      scope: 'head',
+      remote,
+      branch,
+      force,
+      forceWithLease,
+      approvalId: approval.approvalId,
+      summary: `Push ${branch} -> ${remote}`
+    });
+
+    const args = [];
+    if (this.options.allowFileProtocol === true) {
+      args.push('-c', 'protocol.file.allow=always');
+    }
+    args.push('push');
+    if (setUpstream) args.push('-u');
+    if (force) args.push('--force');
+    else if (forceWithLease) args.push('--force-with-lease');
+    args.push(remote, branch);
+
+    const pushRes = await execGit(repoCtx.repoRoot, args, { timeoutMs: 60_000 });
+    if (!pushRes.ok) {
+      throw makeError('GIT_COMMAND_FAILED', this._redactText(pushRes.stderr));
+    }
+
+    return {
+      ok: true,
+      pushed: true,
+      remote,
+      branch,
+      force,
+      forceWithLease,
+      approvalId: approval.approvalId,
+      recoveryPointId: recoveryPoint.id,
+      recoveryPoint
+    };
+  }
+
+  async merge(params = {}, context = {}) {
+    const repoCtx = await this._resolveRepoContext(params.repoPath);
+    const sourceBranch = this._assertSafeRefArg(params.sourceBranch || params.branch, 'sourceBranch');
+    const noFf = Boolean(params.noFf);
+    const squash = Boolean(params.squash);
+    const abortOnConflict = Boolean(params.abortOnConflict);
+
+    const approval = await this._requireApproval({
+      actionType: 'git.merge',
+      riskLevel: 'high',
+      title: `Merge ${sourceBranch} into ${repoCtx.branch}`,
+      summary: `Merge "${sourceBranch}" into current branch "${repoCtx.branch}" at ${repoCtx.repoRoot}`,
+      payload: {
+        repoRoot: repoCtx.repoRoot,
+        sourceBranch,
+        targetBranch: repoCtx.branch,
+        headOid: repoCtx.headOid,
+        noFf,
+        squash
+      },
+      worktreePath: repoCtx.repoRoot,
+      sessionId: params.sessionId || null,
+      requesterPluginId: context.requesterPluginId || 'host',
+      approvalTimeoutMs: params.approvalTimeoutMs
+    });
+
+    const recoveryPoint = this._saveRecoveryPoint(repoCtx, {
+      relPath: '.',
+      mode: 'merge',
+      kind: 'merge',
+      scope: 'head',
+      sourceBranch,
+      targetBranch: repoCtx.branch,
+      approvalId: approval.approvalId,
+      summary: `Merge ${sourceBranch} into ${repoCtx.branch}`
+    });
+
+    const args = ['merge', '--no-edit'];
+    if (noFf) args.push('--no-ff');
+    if (squash) args.push('--squash');
+    args.push(sourceBranch);
+
+    const mergeRes = await execGit(repoCtx.repoRoot, args);
+    if (!mergeRes.ok) {
+      const conflictRes = await execGit(repoCtx.repoRoot, ['diff', '--name-only', '--diff-filter=U', '-z']);
+      const conflictFiles = conflictRes.ok
+        ? conflictRes.stdout.toString('utf8').split('\0').filter(Boolean)
+        : [];
+      if (conflictFiles.length > 0) {
+        if (abortOnConflict) {
+          await execGit(repoCtx.repoRoot, ['merge', '--abort']);
+        }
+        throw makeError(
+          'GIT_MERGE_CONFLICT',
+          `Merge conflict merging ${sourceBranch} into ${repoCtx.branch}: ${conflictFiles.join(', ')}`,
+          {
+            conflicts: conflictFiles,
+            sourceBranch,
+            targetBranch: repoCtx.branch,
+            aborted: abortOnConflict,
+            approvalId: approval.approvalId,
+            recoveryPointId: recoveryPoint.id
+          }
+        );
+      }
+      throw makeError('GIT_COMMAND_FAILED', this._redactText(mergeRes.stderr || mergeRes.stdout.toString('utf8')));
+    }
+
+    const headRes = await execGit(repoCtx.repoRoot, ['rev-parse', '--verify', 'HEAD']);
+    const headOid = headRes.ok ? headRes.stdout.toString('utf8').trim() : repoCtx.headOid;
+
+    return {
+      ok: true,
+      merged: true,
+      sourceBranch,
+      targetBranch: repoCtx.branch,
+      headOid,
+      approvalId: approval.approvalId,
+      recoveryPointId: recoveryPoint.id,
+      recoveryPoint
+    };
+  }
+
+  async listWorktrees(params = {}) {
+    const repoCtx = await this._resolveRepoContext(params.repoPath);
+    const res = await execGit(repoCtx.repoRoot, ['worktree', 'list', '--porcelain']);
+    if (!res.ok) {
+      throw makeError('GIT_COMMAND_FAILED', this._redactText(res.stderr));
+    }
+    const worktrees = parseWorktreePorcelain(res.stdout.toString('utf8'), repoCtx.repoRoot);
+    return {
+      ok: true,
+      ...repoCtx,
+      worktrees
+    };
+  }
+
+  async createWorktree(params = {}) {
+    const repoCtx = await this._resolveRepoContext(params.repoPath);
+    const targetPath = this._resolveSafeWorktreePath(repoCtx.repoRoot, params.worktreePath);
+    if (canonicalKey(targetPath) === canonicalKey(repoCtx.repoRoot)) {
+      throw makeError('GIT_FORBIDDEN_PATH', 'worktreePath cannot be the main repository root');
+    }
+
+    const detach = Boolean(params.detach);
+    const createBranch = Boolean(params.createBranch);
+    const branch = params.branch ? await this._assertValidBranchName(repoCtx.repoRoot, params.branch, 'branch') : null;
+    const startPoint = params.startPoint ? this._assertSafeRefArg(params.startPoint, 'startPoint') : null;
+    if (!branch && !detach) {
+      throw makeError('GIT_INVALID_REF', 'branch is required unless detach is true');
+    }
+
+    const recoveryPoint = this._saveRecoveryPoint(repoCtx, {
+      relPath: '.',
+      mode: 'worktree',
+      kind: 'worktree-create',
+      scope: 'head',
+      worktreePath: targetPath,
+      branch,
+      summary: `Create worktree at ${targetPath}${branch ? ` (${branch})` : ''}`
+    });
+
+    const args = ['worktree', 'add'];
+    if (detach) {
+      args.push('--detach', targetPath, ...(startPoint ? [startPoint] : []));
+    } else if (createBranch) {
+      args.push('-b', branch, targetPath, ...(startPoint ? [startPoint] : []));
+    } else {
+      args.push(targetPath, branch);
+    }
+
+    const res = await execGit(repoCtx.repoRoot, args);
+    if (!res.ok) {
+      throw makeError('GIT_COMMAND_FAILED', this._redactText(res.stderr));
+    }
+
+    let finalPath = targetPath;
+    try {
+      finalPath = fs.realpathSync(targetPath);
+    } catch {}
+
+    return {
+      ok: true,
+      created: true,
+      worktreePath: finalPath,
+      branch,
+      recoveryPointId: recoveryPoint.id,
+      recoveryPoint
+    };
+  }
+
+  async removeWorktree(params = {}, context = {}) {
+    const repoCtx = await this._resolveRepoContext(params.repoPath);
+    const targetPath = this._resolveSafeWorktreePath(repoCtx.repoRoot, params.worktreePath);
+    if (canonicalKey(targetPath) === canonicalKey(repoCtx.repoRoot)) {
+      throw makeError('GIT_FORBIDDEN_PATH', 'Cannot remove the main repository worktree');
+    }
+
+    const listRes = await execGit(repoCtx.repoRoot, ['worktree', 'list', '--porcelain']);
+    if (!listRes.ok) {
+      throw makeError('GIT_COMMAND_FAILED', this._redactText(listRes.stderr));
+    }
+    const worktrees = parseWorktreePorcelain(listRes.stdout.toString('utf8'), repoCtx.repoRoot);
+    const targetKey = canonicalKey(targetPath);
+    const matched = worktrees.find((wt) => wt.canonicalKey === targetKey);
+    if (matched && matched.isMain) {
+      throw makeError('GIT_FORBIDDEN_PATH', 'Cannot remove the main repository worktree');
+    }
+
+    // Probe dirty / unpushed state before requesting approval.
+    let uncommittedCount = 0;
+    let unpushedCount = 0;
+    if (fs.existsSync(targetPath)) {
+      const stRes = await execGit(targetPath, ['status', '--porcelain=v1', '-z', '-uall']);
+      if (stRes.ok) {
+        uncommittedCount = parsePorcelainStatusZ(stRes.stdout).length;
+      }
+      const unpushedRes = await execGit(targetPath, ['rev-list', '@{u}..HEAD', '--count']);
+      if (unpushedRes.ok) {
+        unpushedCount = Number.parseInt(unpushedRes.stdout.toString('utf8').trim(), 10) || 0;
+      }
+    }
+    const dirty = uncommittedCount > 0;
+    const force = Boolean(params.force);
+
+    if (dirty && !force) {
+      throw makeError(
+        'GIT_WORKTREE_DIRTY',
+        `Worktree has ${uncommittedCount} uncommitted change(s); force confirmation is required`,
+        {
+          worktreePath: targetPath,
+          uncommittedCount,
+          unpushedCount
+        }
+      );
+    }
+
+    const warnings = [];
+    if (uncommittedCount > 0) warnings.push(`${uncommittedCount} uncommitted change(s)`);
+    if (unpushedCount > 0) warnings.push(`${unpushedCount} unpushed commit(s)`);
+    const warningNote = warnings.length > 0 ? ` [WARNING: ${warnings.join(', ')}]` : '';
+
+    const approval = await this._requireApproval({
+      actionType: 'git.removeWorktree',
+      riskLevel: force || dirty ? 'critical' : 'high',
+      title: `${force ? '[FORCE] ' : ''}Remove worktree ${path.basename(targetPath)}`,
+      summary: `Remove worktree "${targetPath}"${warningNote}`,
+      payload: {
+        repoRoot: repoCtx.repoRoot,
+        worktreePath: targetPath,
+        branch: matched?.branch || null,
+        force,
+        dirty,
+        uncommittedCount,
+        unpushedCount
+      },
+      worktreePath: targetPath,
+      sessionId: params.sessionId || null,
+      requesterPluginId: context.requesterPluginId || 'host',
+      approvalTimeoutMs: params.approvalTimeoutMs
+    });
+
+    const recoveryPoint = this._saveRecoveryPoint(repoCtx, {
+      relPath: '.',
+      mode: 'worktree',
+      kind: 'worktree-remove',
+      scope: 'head',
+      worktreePath: targetPath,
+      branch: matched?.branch || null,
+      force,
+      uncommittedCount,
+      unpushedCount,
+      approvalId: approval.approvalId,
+      summary: `Remove worktree ${targetPath}`
+    });
+
+    const args = ['worktree', 'remove'];
+    if (force) args.push('--force');
+    args.push(targetPath);
+
+    const rmRes = await execGit(repoCtx.repoRoot, args);
+    if (!rmRes.ok) {
+      const errMsg = this._redactText(rmRes.stderr);
+      const code = /contains modified or untracked files/i.test(errMsg)
+        ? 'GIT_WORKTREE_DIRTY'
+        : 'GIT_COMMAND_FAILED';
+      throw makeError(code, errMsg, {
+        worktreePath: targetPath,
+        uncommittedCount,
+        unpushedCount
+      });
+    }
+
+    return {
+      ok: true,
+      removed: true,
+      worktreePath: targetPath,
+      force,
+      approvalId: approval.approvalId,
+      recoveryPointId: recoveryPoint.id,
+      recoveryPoint
+    };
+  }
+
   createScopedApi(pluginId, { permissions = [], auditFn = () => {} } = {}) {
     const perms = Array.isArray(permissions) ? permissions : [];
     const check = async (capability, action, target, fn) => {
@@ -931,9 +1581,18 @@ class HostGitService {
       listChanges: (params) => check('git:read', 'changes', params?.repoPath, () => this.listChanges(params)),
       getDiff: (params) => check('git:read', 'diff', params?.filePath || params?.repoPath, () => this.getDiff(params)),
       listRecoveryPoints: (params) => check('git:read', 'listRecoveryPoints', params?.repoPath, () => this.listRecoveryPoints(params)),
+      listBranches: (params) => check('git:read', 'listBranches', params?.repoPath, () => this.listBranches(params)),
+      listWorktrees: (params) => check('git:read', 'listWorktrees', params?.repoPath, () => this.listWorktrees(params)),
       accept: (params) => check('git:write', 'accept', params?.filePath || params?.repoPath, () => this.accept(params)),
       reject: (params) => check('git:write', 'reject', params?.filePath || params?.repoPath, () => this.reject(params)),
-      restoreRecoveryPoint: (params) => check('git:write', 'restoreRecoveryPoint', params?.recoveryId, () => this.restoreRecoveryPoint(params))
+      restoreRecoveryPoint: (params) => check('git:write', 'restoreRecoveryPoint', params?.recoveryId, () => this.restoreRecoveryPoint(params)),
+      createBranch: (params) => check('git:write', 'createBranch', params?.branchName || params?.repoPath, () => this.createBranch(params)),
+      checkoutBranch: (params) => check('git:write', 'checkoutBranch', params?.branchName || params?.repoPath, () => this.checkoutBranch(params)),
+      commit: (params) => check('git:write', 'commit', params?.repoPath, () => this.commit(params)),
+      push: (params) => check('git:write', 'push', params?.branch || params?.repoPath, () => this.push(params, { requesterPluginId: pluginId })),
+      merge: (params) => check('git:write', 'merge', params?.sourceBranch || params?.repoPath, () => this.merge(params, { requesterPluginId: pluginId })),
+      createWorktree: (params) => check('git:write', 'createWorktree', params?.worktreePath || params?.repoPath, () => this.createWorktree(params)),
+      removeWorktree: (params) => check('git:write', 'removeWorktree', params?.worktreePath || params?.repoPath, () => this.removeWorktree(params, { requesterPluginId: pluginId }))
     };
   }
 }

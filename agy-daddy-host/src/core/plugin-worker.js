@@ -984,7 +984,16 @@ if (require.main === module) {
           listRecoveryPoints: (params = {}) => callParent('git:listRecoveryPoints', params || {}),
           accept: (params = {}) => callParent('git:accept', params || {}),
           reject: (params = {}) => callParent('git:reject', params || {}),
-          restoreRecoveryPoint: (params = {}) => callParent('git:restoreRecoveryPoint', params || {})
+          restoreRecoveryPoint: (params = {}) => callParent('git:restoreRecoveryPoint', params || {}),
+          listBranches: (params = {}) => callParent('git:listBranches', params || {}),
+          createBranch: (params = {}) => callParent('git:createBranch', params || {}),
+          checkoutBranch: (params = {}) => callParent('git:checkoutBranch', params || {}),
+          commit: (params = {}) => callParent('git:commit', params || {}),
+          push: (params = {}) => callParent('git:push', params || {}),
+          merge: (params = {}) => callParent('git:merge', params || {}),
+          listWorktrees: (params = {}) => callParent('git:listWorktrees', params || {}),
+          createWorktree: (params = {}) => callParent('git:createWorktree', params || {}),
+          removeWorktree: (params = {}) => callParent('git:removeWorktree', params || {})
         },
         github: {
           getRepoInfo: (params = {}) => callParent('github:repoInfo', params || {}),

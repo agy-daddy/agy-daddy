@@ -103,6 +103,7 @@ test('Plugin API v1 SDK 导出快照与 index.d.ts 契约锁定', () => {
     'workspace:',
     'listWorktreeSessions(',
     'getWorktreeExposureConfig(',
+    'setWorktreeExposureConfig(',
     'listBranches(',
     'createBranch(',
     'checkoutBranch(',

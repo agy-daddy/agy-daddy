@@ -844,7 +844,9 @@
 .ag-channels-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
 }
 
 .settings-pref-row {
@@ -1651,6 +1653,7 @@
   -webkit-appearance: none;
   height: 32px;
   min-width: 112px;
+  max-width: 100%;
   padding: 0 32px 0 14px;
   border-radius: 999px;
   border: none;
@@ -1661,6 +1664,7 @@
   background-size: 14px 14px;
   font-size: 13px;
   font-weight: 500;
+  text-overflow: ellipsis;
   cursor: pointer;
 }
 
@@ -2123,6 +2127,11 @@
   background: transparent;
 }
 
+.agy-settings-view .settings-pref-row {
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
 .ag-field-row {
   flex-direction: column;
   align-items: stretch;
@@ -2173,15 +2182,16 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 10px 16px;
 }
 
 .ag-field-info {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  min-width: 0;
-  flex: 1 1 auto;
+  min-width: 180px;
+  flex: 1 1 220px;
 }
 
 .ag-field-label {
@@ -2900,6 +2910,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
+  flex-wrap: wrap;
   flex-shrink: 0;
 }
 
@@ -2907,7 +2919,49 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
+  flex-wrap: wrap;
   flex-shrink: 0;
+}
+
+.agy-settings-view .ag-secret-input-wrap input.settings-input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.ag-action-result-banner {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ag-border-subcard);
+  background: var(--ag-bg-subcard);
+  color: var(--ag-text-primary);
+  font-size: 12px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.ag-action-result-banner[data-tone="ok"] {
+  border-color: var(--ag-accent-border);
+  background: var(--ag-accent-bg);
+}
+
+.ag-action-result-banner[data-tone="error"] {
+  border-color: rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.08);
+  color: var(--ag-text-danger, #f87171);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agy-settings-view .ag-btn,
+  .agy-settings-view input.settings-input,
+  .agy-settings-view .ag-toggle-label input[type="checkbox"],
+  .agy-settings-view .ag-toggle-label input[type="checkbox"]::after,
+  .ag-combobox-toggle,
+  .ag-combobox-toggle svg,
+  .ag-combobox-option {
+    transition: none !important;
+  }
 }
 
 .ag-field-label-row {

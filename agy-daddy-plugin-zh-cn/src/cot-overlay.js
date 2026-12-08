@@ -22,7 +22,7 @@ const COT_OVERLAY_STYLES = `
   background: var(--ag-bg-panel, rgba(127, 127, 127, 0.08));
   border: 1px solid var(--ag-border-panel, rgba(127, 127, 127, 0.22));
   color: var(--ag-text-primary, inherit);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  font-family: var(--ag-font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif);
   font-size: 12.5px;
   line-height: 1.55;
   contain: layout style;
@@ -32,7 +32,8 @@ const COT_OVERLAY_STYLES = `
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   margin-bottom: 6px;
   padding-bottom: 6px;
   border-bottom: 1px solid var(--ag-border-panel, rgba(127, 127, 127, 0.16));
@@ -73,7 +74,7 @@ const COT_OVERLAY_STYLES = `
 }
 
 .agy-cot-btn {
-  padding: 2px 8px;
+  padding: 3px 9px;
   border-radius: 6px;
   border: 1px solid var(--ag-border-panel, rgba(127, 127, 127, 0.24));
   background: transparent;
@@ -82,11 +83,24 @@ const COT_OVERLAY_STYLES = `
   font-weight: 500;
   cursor: pointer;
   line-height: 1.4;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 .agy-cot-btn:hover {
   background: var(--ag-bg-control-hover, rgba(127, 127, 127, 0.14));
   color: var(--ag-text-primary, inherit);
+}
+
+.agy-cot-btn:focus-visible,
+.agy-cot-file-link:focus-visible {
+  outline: 2px solid var(--ag-focus-ring, rgba(167, 139, 250, 0.6));
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agy-cot-btn {
+    transition: none;
+  }
 }
 
 .agy-cot-body {
@@ -513,6 +527,8 @@ function createCotOverlayController(options = {}) {
     rec.toggleBtn.textContent = displayMode === THINKING_DISPLAY_MODES.TRANSLATED
       ? labels.switchToBilingual
       : labels.switchToTranslated;
+    rec.toggleBtn.setAttribute('aria-pressed', displayMode === THINKING_DISPLAY_MODES.TRANSLATED ? 'true' : 'false');
+    rec.toggleBtn.setAttribute('aria-label', rec.toggleBtn.textContent);
 
     const hasStreaming = rec.segments.some((s) => s.status === 'streaming');
     const hasError = rec.segments.some((s) => s.status === 'error');

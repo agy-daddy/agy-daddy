@@ -158,9 +158,10 @@ class TaskEventMonitor {
     this.running = false;
     this._timer = null;
     this._polling = false;
-    this._sessionStates = new Map(); // cascadeId -> { status, stepCount, lastModifiedTime, approvalKey, userReplyKey, errorKey, lastPlannerDoneIdx, unseededSteps }
+    this._sessionStates = new Map(); // cascadeId -> { status, stepCount, lastModifiedTime, approvalKey, userReplyKey, errorKey, lastPlannerDoneIdx, unseededSteps, title, workspaceUris }
     this._emittedKeys = new Set();
     this._emittedOrder = [];
+    this._sessionUpdateListeners = new Set();
     this.lastPollStatus = {
       ok: true,
       at: null,
@@ -177,6 +178,43 @@ class TaskEventMonitor {
       trackedSessions: this._sessionStates.size,
       lastPoll: { ...this.lastPollStatus }
     };
+  }
+
+  onSessionsUpdated(fn) {
+    if (typeof fn !== 'function') return () => {};
+    this._sessionUpdateListeners.add(fn);
+    return () => {
+      this._sessionUpdateListeners.delete(fn);
+    };
+  }
+
+  getSessionStates() {
+    const out = [];
+    for (const [sessionId, state] of this._sessionStates.entries()) {
+      out.push({
+        sessionId,
+        status: state.status,
+        rawStatus: state.status,
+        stepCount: state.stepCount,
+        lastModifiedTime: state.lastModifiedTime,
+        approvalKey: state.approvalKey,
+        userReplyKey: state.userReplyKey,
+        errorKey: state.errorKey,
+        lastPlannerDoneIdx: state.lastPlannerDoneIdx,
+        title: state.title || '',
+        workspaceUris: Array.isArray(state.workspaceUris) ? [...state.workspaceUris] : []
+      });
+    }
+    return out;
+  }
+
+  _notifySessionsUpdated(summary) {
+    if (this._sessionUpdateListeners.size === 0) return;
+    for (const fn of Array.from(this._sessionUpdateListeners)) {
+      try {
+        fn(summary);
+      } catch {}
+    }
   }
 
   start() {
@@ -322,12 +360,28 @@ class TaskEventMonitor {
         fetchResults.set(cascadeId, res);
       });
 
+      let statesChanged = false;
+      const seenIds = new Set();
       for (const [cascadeId, summary] of validEntries) {
+        seenIds.add(cascadeId);
         const prev = this._sessionStates.get(cascadeId) || null;
         const rawStatus = String(summary.status || 'CASCADE_RUN_STATUS_IDLE');
         const stepCount = Number(summary.stepCount || 0);
         const lastModifiedTime = String(summary.lastModifiedTime || '');
         const title = pickSessionTitle(summary, cascadeId);
+        const workspaceUris = [];
+        if (Array.isArray(summary.workspaces)) {
+          for (const w of summary.workspaces) {
+            const u = w?.workspaceFolderAbsoluteUri || w?.workspaceUri || '';
+            if (typeof u === 'string' && u.trim()) workspaceUris.push(u.trim());
+          }
+        }
+        if (typeof summary.workspaceUri === 'string' && summary.workspaceUri.trim()) {
+          workspaceUris.push(summary.workspaceUri.trim());
+        }
+        if (typeof summary.workspacePath === 'string' && summary.workspacePath.trim()) {
+          workspaceUris.push(summary.workspacePath.trim());
+        }
 
         const fetched = fetchResults.get(cascadeId) || null;
         const signals = fetched?.ok ? inspectStepsForSignals(fetched.steps, fetched.startOffset) : null;
@@ -434,7 +488,7 @@ class TaskEventMonitor {
           nextPlannerDoneIdx = null;
         }
 
-        this._sessionStates.set(cascadeId, {
+        const nextState = {
           status: rawStatus,
           stepCount,
           lastModifiedTime,
@@ -442,12 +496,35 @@ class TaskEventMonitor {
           userReplyKey: nextUserReplyKey,
           errorKey: nextErrorKey,
           lastPlannerDoneIdx: nextPlannerDoneIdx,
-          unseededSteps: signals ? false : Boolean(prev?.unseededSteps || (!this.seeded && !fetched))
-        });
+          unseededSteps: signals ? false : Boolean(prev?.unseededSteps || (!this.seeded && !fetched)),
+          title,
+          workspaceUris: Array.from(new Set(workspaceUris))
+        };
+        if (
+          !prev ||
+          prev.status !== nextState.status ||
+          prev.approvalKey !== nextState.approvalKey ||
+          prev.errorKey !== nextState.errorKey ||
+          prev.lastPlannerDoneIdx !== nextState.lastPlannerDoneIdx ||
+          JSON.stringify(prev.workspaceUris || []) !== JSON.stringify(nextState.workspaceUris)
+        ) {
+          statesChanged = true;
+        }
+        this._sessionStates.set(cascadeId, nextState);
+      }
+
+      for (const existingId of Array.from(this._sessionStates.keys())) {
+        if (!seenIds.has(existingId)) {
+          this._sessionStates.delete(existingId);
+          statesChanged = true;
+        }
       }
 
       if (!this.seeded) {
         this.seeded = true;
+      }
+      if (statesChanged || emitted.length > 0) {
+        this._notifySessionsUpdated({ sessionCount: validEntries.length, emittedCount: emitted.length });
       }
       this.lastPollStatus = {
         ok: true,

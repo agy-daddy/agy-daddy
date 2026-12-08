@@ -27,6 +27,7 @@ const { createWebPushManager } = require('./web-push');
 const { createPtyManager } = require('./pty-bridge');
 const { createTaskManager } = require('./task-manager');
 const { createMobileWorkspaceService } = require('./mobile-workspace');
+const { enrichApprovalRecord } = require('./approval-helpers');
 let createSideChatService = null;
 try {
   ({ createSideChatService } = require('../../agy-daddy-plugin-web/src/side-chat-service'));
@@ -4489,6 +4490,15 @@ async function activate(host) {
       pinHash: config.pinHash || '',
       pinEpoch
     }),
+    verifyPinSecret: (pin, cfg) => verifyPinSecret(pin, cfg.pinSalt, cfg.pinHash),
+    approvalsService: host.approvals
+      ? {
+          list: (filters) => host.approvals.list(filters),
+          get: (approvalId) => host.approvals.get(approvalId),
+          resolve: (approvalId, input) => host.approvals.resolve(approvalId, input)
+        }
+      : null,
+    getWorktreeSessions: () => latestWorktreeSessions,
     mobileWorkspace,
     workspaceBrowser,
     remoteProvisioner,
@@ -5134,6 +5144,50 @@ async function activate(host) {
       ...payload
     });
   });
+
+  let latestWorktreeSessions = unwrapStateEntry(host.state?.get?.('state:host.worktree-sessions@1'));
+  const stopWorktreeSessionsSub = host.state?.subscribe?.('state:host.worktree-sessions@1', (rawVal) => {
+    latestWorktreeSessions = unwrapStateEntry(rawVal);
+  });
+  const stopApprovalsStateSub = host.state?.subscribe?.('state:host.approvals@1', (rawVal) => {
+    sseBroker.emit('state.patch', {
+      key: 'state:host.approvals@1',
+      value: unwrapStateEntry(rawVal)
+    });
+  });
+  const stopApprovalRequestedSub = host.events?.on?.('host:approval-requested@1', (payload) => {
+    if (!isPlainObject(payload)) return;
+    const enriched = enrichApprovalRecord(payload, latestWorktreeSessions);
+    sseBroker.emit('approval.requested', { approval: enriched });
+    if (config.enablePushNotifications !== false) {
+      const badgeEnabled = config.enableAppBadge !== false;
+      void Promise.resolve(
+        host.approvals?.list?.({ status: 'pending' })
+      ).then((list) => {
+        const pendingCount = Array.isArray(list) ? list.length : 1;
+        const badgeCount = badgeEnabled ? Math.max(1, pendingCount) : 0;
+        return webPush.sendNotification({
+          type: 'host_approval',
+          approvalId: enriched.approvalId,
+          actionType: enriched.actionType,
+          riskLevel: enriched.riskLevel,
+          isCritical: Boolean(enriched.isCritical),
+          sessionId: enriched.sessionId || '',
+          title: enriched.title || enriched.actionType || '高危操作审批',
+          body: enriched.summary || `${enriched.actionType || 'action'} (${enriched.riskLevel || 'high'})`,
+          tag: `agy-approval-${enriched.approvalId}`,
+          badgeEnabled,
+          badgeCount,
+          unreadCount: badgeCount
+        });
+      }).catch(() => {});
+    }
+  });
+  const stopApprovalResolvedSub = host.events?.on?.('host:approval-resolved@1', (payload) => {
+    if (!isPlainObject(payload)) return;
+    const enriched = enrichApprovalRecord(payload, latestWorktreeSessions);
+    sseBroker.emit('approval.resolved', { approval: enriched });
+  });
   const stopStatusRoute = await host.bridge.registerRoute('/status', async () => {
     await refreshPcWebStatus();
     return serviceMethods.getStatus();
@@ -5254,6 +5308,10 @@ async function activate(host) {
     stopOrgStateSub,
     stopReadStateSub,
     stopSessionRenamedSub,
+    stopWorktreeSessionsSub,
+    stopApprovalsStateSub,
+    stopApprovalRequestedSub,
+    stopApprovalResolvedSub,
     stopWorktreeSub,
     () => { sessionOrgStore.dispose(); },
     () => { remoteProvisioner.dispose(); },

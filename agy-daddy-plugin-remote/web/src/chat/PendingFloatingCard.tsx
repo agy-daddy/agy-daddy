@@ -1,6 +1,7 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { type TranslateFn, useI18n } from '../i18n';
-import type { PermissionLevel, SessionEvent } from '../types';
+import { formatApprovalCountdown, isCriticalHostApproval } from '../store/approvalUtils';
+import type { HostApprovalRecord, PermissionLevel, SessionEvent } from '../types';
 import { summarizeToolEvent } from './chatFilter';
 import styles from './PendingFloatingCard.module.css';
 
@@ -10,6 +11,8 @@ export interface PendingFloatingCardProps {
   onApprove: (seq: number, decision: 'allow' | 'deny') => Promise<void>;
   onAnswer: (seq: number, answers: unknown) => Promise<void>;
   onJumpToStep?: (seq: number) => void;
+  hostApprovals?: HostApprovalRecord[];
+  onOpenHostApproval?: (approvalId: string) => void;
 }
 
 function getPendingPreview(ev: SessionEvent, t: TranslateFn): string {
@@ -48,10 +51,78 @@ export function PendingFloatingCard({
   pendingEvent,
   permissionLevel,
   onApprove,
-  onJumpToStep
+  onJumpToStep,
+  hostApprovals = [],
+  onOpenHostApproval
 }: PendingFloatingCardProps) {
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const activeHostApproval = hostApprovals.length > 0 ? hostApprovals[0] : null;
+
+  useEffect(() => {
+    if (!activeHostApproval) return undefined;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [activeHostApproval?.approvalId]);
+
+  if (activeHostApproval) {
+    const isCritical = isCriticalHostApproval(activeHostApproval);
+    const countdown = formatApprovalCountdown(activeHostApproval.expiresAt, nowMs);
+    const isReadOnly = permissionLevel === 'L0';
+    return (
+      <div
+        className={`${styles.floatBar} ${isCritical ? styles.floatBarCritical : ''}`}
+        data-testid="host-approval-floating-card"
+        role="region"
+        aria-label={t('hostApproval.sheetTitle')}
+      >
+        <button
+          type="button"
+          className={styles.infoBtn}
+          onClick={() => onOpenHostApproval?.(activeHostApproval.approvalId)}
+          data-testid="host-approval-floating-open"
+        >
+          <span
+            className={`${styles.pulseDot} ${isCritical ? styles.pulseDotCritical : ''}`}
+            aria-hidden="true"
+          />
+          <div className={styles.infoText}>
+            <div className={styles.headLine}>
+              <span className={`${styles.riskPill} ${isCritical ? styles.riskPillCritical : styles.riskPillHigh}`}>
+                {isCritical ? t('hostApproval.criticalBadge') : t('hostApproval.highBadge')}
+              </span>
+              <span className={styles.actionTag}>{activeHostApproval.actionType}</span>
+              <span
+                className={`${styles.countdown} ${countdown.expiringSoon ? styles.countdownSoon : ''}`}
+                data-testid="host-approval-floating-countdown"
+              >
+                {countdown.expired ? t('hostApproval.expiredTag') : countdown.label}
+              </span>
+              <span className={styles.queueCount} data-testid="host-approval-queue-count">
+                1 / {hostApprovals.length}
+              </span>
+              {isReadOnly && <span className={styles.roBadge}>{t('pending.readOnlyBadge')}</span>}
+            </div>
+            <div className={styles.preview}>{activeHostApproval.title}</div>
+          </div>
+        </button>
+
+        <div className={styles.actions}>
+          <button
+            type="button"
+            className={`${styles.compactBtn} ${isCritical ? styles.reviewBtnCritical : styles.allowBtn}`}
+            onClick={() => onOpenHostApproval?.(activeHostApproval.approvalId)}
+            data-testid="host-approval-review-btn"
+          >
+            {t('hostApproval.reviewBtn')}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (!pendingEvent) return null;
 

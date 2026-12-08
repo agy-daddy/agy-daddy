@@ -643,6 +643,41 @@ const WORKER_IPC_CAPABILITY_TABLE = Object.freeze({
     requiredPermission: 'github:write',
     allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
   }),
+  'github:getPullChecks': Object.freeze({
+    access: 'read',
+    requiredPermission: 'github:read',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'github:listWorkflowRuns': Object.freeze({
+    access: 'read',
+    requiredPermission: 'github:read',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'github:listReleases': Object.freeze({
+    access: 'read',
+    requiredPermission: 'github:read',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'github:createIssue': Object.freeze({
+    access: 'write',
+    requiredPermission: 'github:write',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'github:updateIssue': Object.freeze({
+    access: 'write',
+    requiredPermission: 'github:write',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'github:createPull': Object.freeze({
+    access: 'write',
+    requiredPermission: 'github:write',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'github:mergePull': Object.freeze({
+    access: 'write',
+    requiredPermission: 'github:write',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
   'agents:registerAdapter': Object.freeze({
     access: 'write',
     requiredPermission: 'agents:adapter',
@@ -683,6 +718,61 @@ const WORKER_IPC_CAPABILITY_TABLE = Object.freeze({
     requiredPermission: 'agents:adapter',
     allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
   }),
+  'agents:runAcp': Object.freeze({
+    access: 'exec',
+    requiredPermission: 'agents:adapter',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'agents:startSession': Object.freeze({
+    access: 'write',
+    requiredPermission: 'agents:adapter',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'agents:sendMessage': Object.freeze({
+    access: 'write',
+    requiredPermission: 'agents:adapter',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'agents:getSession': Object.freeze({
+    access: 'read',
+    requiredPermission: null,
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'agents:listSessions': Object.freeze({
+    access: 'read',
+    requiredPermission: null,
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'agents:cancelSession': Object.freeze({
+    access: 'write',
+    requiredPermission: 'agents:adapter',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'agents:stopSession': Object.freeze({
+    access: 'write',
+    requiredPermission: 'agents:adapter',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'agents:grantSessionPermission': Object.freeze({
+    access: 'write',
+    requiredPermission: 'agents:adapter',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'agents:getSessionHandoff': Object.freeze({
+    access: 'read',
+    requiredPermission: null,
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'agents:getHandoffHistory': Object.freeze({
+    access: 'read',
+    requiredPermission: null,
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'agents:listWslDistros': Object.freeze({
+    access: 'read',
+    requiredPermission: 'agents:adapter',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
   'approvals:request': Object.freeze({
     access: 'write',
     requiredPermission: 'approvals:request',
@@ -714,6 +804,16 @@ const WORKER_IPC_CAPABILITY_TABLE = Object.freeze({
     allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
   }),
   'approvals:list': Object.freeze({
+    access: 'read',
+    requiredPermission: null,
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'workspace:listWorktreeSessions': Object.freeze({
+    access: 'read',
+    requiredPermission: null,
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'workspace:getWorktreeExposureConfig': Object.freeze({
     access: 'read',
     requiredPermission: null,
     allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])

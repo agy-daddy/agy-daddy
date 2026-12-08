@@ -299,7 +299,7 @@ function redactSensitiveText(input) {
   if (!out) return out;
   out = out.replace(/(^|[?&\s,;(\[{'"`])((?:token|t|switch_ticket|pin_session|confirm)=)([^&#\s"'`,;\])}]+)/gi, '$1$2[REDACTED]');
   out = out.replace(/("(?:authorization)"\s*:\s*"bearer\s+)([^"]+)(")/gi, '$1[REDACTED]$3');
-  out = out.replace(/("(?:authorization|x-agy-token|x-agy-confirm|x-agy-pin-session|x-agy-proxy-secret)"\s*:\s*")([^"]+)(")/gi, '$1[REDACTED]$3');
+  out = out.replace(/("(?:authorization|x-agy-token|x-agy-confirm|x-agy-pin-session|x-agy-proxy-secret|pin|resolveNonce)"\s*:\s*")([^"]+)(")/gi, '$1[REDACTED]$3');
   out = out.replace(/("(?:cookie)"\s*:\s*"[^"]*?agy_remote_session=)([^;"\s]+)([^"]*")/gi, '$1[REDACTED]$3');
   out = out.replace(/(authorization\s*[:=]\s*bearer\s+)([^\s,"';\]}]+)/gi, '$1[REDACTED]');
   out = out.replace(/((?:x-agy-token|x-agy-confirm|x-agy-pin-session|x-agy-proxy-secret)\s*[:=]\s*)([^\s,"';\]}]+)/gi, '$1[REDACTED]');

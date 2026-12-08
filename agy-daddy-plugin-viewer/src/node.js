@@ -8,6 +8,9 @@ const {
   SERVICE_NODE_NAME,
   STATE_GATEWAY_KEY,
   EVENT_DIFF_OPENED,
+  EVENT_AGENT_HANDOFF_COMPLETED,
+  EVENT_ARTIFACT_CARD,
+  EVENT_ARTIFACT_RESULT_ARCHIVED,
   DEFAULT_SETTINGS,
   ERROR_CODES,
   classifyExtension,
@@ -19,6 +22,7 @@ const { inspectCsvHeaderSample, createCsvEngine } = require('./csv-engine');
 const { createGatewayServer } = require('./gateway-server');
 const { createGitDiffService } = require('./git-diff-service');
 const { computeFileFingerprint, createMarkersStore } = require('./markers-store');
+const { createArtifactResultsStore } = require('./artifact-results-store');
 
 function isTestMode() {
   return (
@@ -142,6 +146,9 @@ async function activate(host) {
   const rootsResolver = createWorkspaceRootsResolver();
   const csvEngine = createCsvEngine();
   const markersStore = createMarkersStore(host?.storage);
+  const artifactResultsStore = createArtifactResultsStore(host?.storage, {
+    redactor: host?.redactor || null
+  });
 
   const publishGatewayState = (statusObj) => {
     try {
@@ -371,6 +378,13 @@ async function activate(host) {
     githubReviewPull: wrapGitHubCall((p) => host.github.reviewPull(p)),
     getMarkers: getMarkersForFile,
     saveMarkers: saveMarkersForFile,
+    saveArtifactResult: (body = {}) => {
+      const envelope = body?.envelope && typeof body.envelope === 'object' ? body.envelope : body;
+      return artifactResultsStore.saveResult(envelope);
+    },
+    listArtifactResults: (body = {}) => artifactResultsStore.listResults(body || {}),
+    getArtifactResult: (body = {}) => artifactResultsStore.getResult(body?.id || body?.runId || ''),
+    deleteArtifactResult: (body = {}) => artifactResultsStore.deleteResult(body?.id || body?.runId || ''),
     async browseAllowedRoot(opts = {}) {
       const valueRoots = Array.isArray(opts?.values?.allowedRoots) ? opts.values.allowedRoots : [];
       const existing = valueRoots.length > 0
@@ -426,6 +440,33 @@ async function activate(host) {
     disposers.push(await host.bridge.registerRoute('/github/pull/review', (body) => serviceMethods.githubReviewPull(body || {})));
     disposers.push(await host.bridge.registerRoute('/markers/get', (body) => serviceMethods.getMarkers(body || {})));
     disposers.push(await host.bridge.registerRoute('/markers/save', (body) => serviceMethods.saveMarkers(body || {})));
+    disposers.push(await host.bridge.registerRoute('/artifact-results/save', (body) => serviceMethods.saveArtifactResult(body || {})));
+    disposers.push(await host.bridge.registerRoute('/artifact-results/list', (body) => serviceMethods.listArtifactResults(body || {})));
+    disposers.push(await host.bridge.registerRoute('/artifact-results/get', (body) => serviceMethods.getArtifactResult(body || {})));
+    disposers.push(await host.bridge.registerRoute('/artifact-results/delete', (body) => serviceMethods.deleteArtifactResult(body || {})));
+  }
+
+  if (host?.events?.on) {
+    const handleIncomingArtifactEvent = (eventTopic, payload) => {
+      if (!payload || typeof payload !== 'object') return;
+      const envelope = (payload.envelope && typeof payload.envelope === 'object')
+        ? payload.envelope
+        : (payload.handoff && typeof payload.handoff === 'object')
+          ? payload.handoff
+          : payload;
+      const res = artifactResultsStore.saveResult(envelope);
+      if (res?.ok && res.entry) {
+        try {
+          host?.events?.emit?.(EVENT_ARTIFACT_RESULT_ARCHIVED, {
+            id: res.entry.id,
+            sourceEvent: eventTopic,
+            summary: res.summary
+          });
+        } catch {}
+      }
+    };
+    disposers.push(host.events.on(EVENT_AGENT_HANDOFF_COMPLETED, (payload) => handleIncomingArtifactEvent(EVENT_AGENT_HANDOFF_COMPLETED, payload)));
+    disposers.push(host.events.on(EVENT_ARTIFACT_CARD, (payload) => handleIncomingArtifactEvent(EVENT_ARTIFACT_CARD, payload)));
   }
 
   if (host?.commands?.register) {

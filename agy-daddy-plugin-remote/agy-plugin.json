@@ -73,7 +73,8 @@
     "fs:brain-read",
     "fs:user-files",
     "net:listen",
-    "process:spawn"
+    "process:spawn",
+    "approvals:respond"
   ],
   "env": [
     "AGY_APP_CONFIG_PATH",

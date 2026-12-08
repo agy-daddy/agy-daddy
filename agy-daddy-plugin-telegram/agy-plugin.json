@@ -25,6 +25,7 @@
     "net:outbound:api.telegram.org",
     "rpc:read",
     "rpc:write",
+    "approvals:respond",
     "fs:plugin-data",
     "fs:user-files"
   ],

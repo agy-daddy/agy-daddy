@@ -102,11 +102,12 @@ test('Telegram 插件清单、T1 最小权限策略、零依赖与紫色主题�
     'net:outbound:api.telegram.org',
     'rpc:read',
     'rpc:write',
+    'approvals:respond',
     'fs:plugin-data',
     'fs:user-files'
   ]);
 
-  // T1 默认不自动授予 rpc:write，需用户确认后才授予
+  // T1 默认不自动授予 rpc:write，且 approvals:respond 需用户确认后才授予
   const t1Default = evaluateTrustPolicy(manifest, 'T1', []);
   assert.equal(t1Default.allowed, false);
   assert.equal(t1Default.nodeIsolation, 'worker');
@@ -117,10 +118,12 @@ test('Telegram 插件清单、T1 最小权限策略、零依赖与紫色主题�
   assert.ok(t1Default.granted.includes('fs:user-files'));
   assert.equal(t1Default.granted.includes('rpc:write'), false);
   assert.ok(t1Default.needsConfirmation.includes('rpc:write'));
+  assert.ok(t1Default.needsConfirmation.includes('approvals:respond'));
 
-  const t1Approved = evaluateTrustPolicy(manifest, 'T1', ['rpc:write']);
+  const t1Approved = evaluateTrustPolicy(manifest, 'T1', ['rpc:write', 'approvals:respond']);
   assert.equal(t1Approved.allowed, true);
   assert.ok(t1Approved.granted.includes('rpc:write'));
+  assert.ok(t1Approved.granted.includes('approvals:respond'));
 
   const forbidden = [/#10b981/i, /#34d399/i, /#059669/i, /#38bdf8/i, /#7dd3fc/i, /#0369a1/i, /#0c4a6e/i, /#fb923c/i, /#c2410c/i];
   const srcText = fs.readFileSync(path.join(PLUGIN_ROOT, 'src', 'node.js'), 'utf8');
@@ -346,7 +349,7 @@ test('安全性与失败重试：Bot Token 永不泄露到报错/日志/诊断�
         trustLevel: 'T1',
         enabled: true,
         installPath: PLUGIN_ROOT,
-        grantedPermissions: ['notifications:channel', 'net:outbound:api.telegram.org', 'rpc:write']
+        grantedPermissions: ['notifications:channel', 'net:outbound:api.telegram.org', 'rpc:write', 'approvals:respond']
       }
     ],
     injector: new CdpInjector({ stateDir, discoverTargets: async () => [] })
@@ -431,7 +434,7 @@ test('CLI / 安装器全链路：可通过注册表或本地路径安装、启�
     pluginsDir,
     registryPath: regPath,
     trustLevel: 'T1',
-    grantedPermissions: ['rpc:write']
+    grantedPermissions: ['rpc:write', 'approvals:respond']
   });
   assert.equal(installRes.ok, true);
   assert.equal(installRes.plugin.id, 'community.telegram-notifier');

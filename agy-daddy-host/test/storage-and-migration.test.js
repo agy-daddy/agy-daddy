@@ -106,7 +106,13 @@ test('彻底移除历史迁移包袱且 host-settings.json 归一化与持久化
       updateCheckInterval: '6h',
       updateSourcePreference: 'auto',
       npmRegistryUrl: '',
-      githubToken: ''
+      githubToken: '',
+      worktreeExposure: {
+        enabled: true,
+        mode: 'all',
+        includePaths: [],
+        excludePaths: []
+      }
     });
 
     const toggledOff = normalizeHostSettings(

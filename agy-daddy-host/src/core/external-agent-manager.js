@@ -7,6 +7,7 @@ const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 const { parseSemver, compareSemver } = require('../contracts/semver');
 const { isDisallowedWorkerEnvVar } = require('../contracts/capability-policy');
+const { AcpClient } = require('./acp-client');
 
 const ADAPTER_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const DEFAULT_TIMEOUT_MS = 120000;
@@ -109,10 +110,16 @@ function listCommonAgentBinDirs(platform = process.platform, homeDir = os.homedi
   };
 
   if (platform === 'win32') {
+    const userProfile = env.USERPROFILE || homeDir || '';
     const appData = env.APPDATA || (homeDir ? pathMod.join(homeDir, 'AppData', 'Roaming') : '');
     const localAppData = env.LOCALAPPDATA || (homeDir ? pathMod.join(homeDir, 'AppData', 'Local') : '');
+    const programData = env.ProgramData || env.PROGRAMDATA || 'C:\\ProgramData';
+    if (userProfile) pushDir(pathMod.join(userProfile, '.local', 'bin'), 'local-bin');
+    if (localAppData) pushDir(pathMod.join(localAppData, 'Microsoft', 'WinGet', 'Links'), 'winget');
+    if (programData) pushDir(pathMod.join(programData, 'chocolatey', 'bin'), 'chocolatey');
     if (appData) pushDir(pathMod.join(appData, 'npm'), 'npm-global');
     if (localAppData) pushDir(pathMod.join(localAppData, 'pnpm'), 'pnpm');
+    if (env.PNPM_HOME) pushDir(env.PNPM_HOME, 'pnpm');
     if (localAppData) pushDir(pathMod.join(localAppData, 'Yarn', 'bin'), 'yarn');
     if (localAppData) pushDir(pathMod.join(localAppData, 'Volta', 'bin'), 'volta');
     if (homeDir) pushDir(pathMod.join(homeDir, '.volta', 'bin'), 'volta');
@@ -128,8 +135,11 @@ function listCommonAgentBinDirs(platform = process.platform, homeDir = os.homedi
         pushDir(pathMod.join(fnmDir, verDir, 'installation'), 'fnm');
       }
     }
+    if (env.BUN_INSTALL) pushDir(pathMod.join(env.BUN_INSTALL, 'bin'), 'bun');
     if (homeDir) {
       pushDir(pathMod.join(homeDir, '.bun', 'bin'), 'bun');
+      pushDir(pathMod.join(homeDir, '.local', 'share', 'mise', 'shims'), 'mise');
+      pushDir(pathMod.join(homeDir, '.asdf', 'shims'), 'asdf');
       pushDir(pathMod.join(homeDir, 'scoop', 'shims'), 'scoop');
     }
     if (env.npm_config_prefix) pushDir(env.npm_config_prefix, 'npm-prefix');
@@ -142,8 +152,12 @@ function listCommonAgentBinDirs(platform = process.platform, homeDir = os.homedi
     pushDir('/opt/local/bin', 'macports');
   } else {
     if (homeDir) pushDir(pathMod.join(homeDir, '.local', 'bin'), 'local-bin');
+    pushDir('/home/linuxbrew/.linuxbrew/bin', 'linuxbrew');
     pushDir('/usr/local/bin', 'usr-local');
   }
+
+  if (env.BUN_INSTALL) pushDir(pathMod.join(env.BUN_INSTALL, 'bin'), 'bun');
+  if (env.PNPM_HOME) pushDir(env.PNPM_HOME, 'pnpm');
 
   if (homeDir) {
     const nvmBase = pathMod.join(homeDir, '.nvm', 'versions', 'node');
@@ -162,6 +176,8 @@ function listCommonAgentBinDirs(platform = process.platform, homeDir = os.homedi
     }
     pushDir(pathMod.join(homeDir, '.local', 'share', 'pnpm'), 'pnpm');
     pushDir(pathMod.join(homeDir, '.bun', 'bin'), 'bun');
+    pushDir(pathMod.join(homeDir, '.local', 'share', 'mise', 'shims'), 'mise');
+    pushDir(pathMod.join(homeDir, '.asdf', 'shims'), 'asdf');
     pushDir(pathMod.join(homeDir, '.yarn', 'bin'), 'yarn');
     pushDir(pathMod.join(homeDir, '.config', 'yarn', 'global', 'node_modules', '.bin'), 'yarn');
   }
@@ -169,6 +185,81 @@ function listCommonAgentBinDirs(platform = process.platform, homeDir = os.homedi
     pushDir(pathMod.join(env.npm_config_prefix, 'bin'), 'npm-prefix');
   }
   return entries;
+}
+
+function isRunningInWsl(env = process.env, fsImpl = fs) {
+  if (env && (env.WSL_DISTRO_NAME || env.WSL_INTEROP)) return true;
+  try {
+    const procVersion = fsImpl.readFileSync('/proc/version', 'utf8');
+    return /microsoft/i.test(procVersion);
+  } catch {
+    return false;
+  }
+}
+
+function isWindowsMountExecutableInWsl(filePath) {
+  return /^\/mnt\/[a-zA-Z]\/.*\.exe$/i.test(String(filePath || '').trim());
+}
+
+function windowsToWslPath(winPath) {
+  const raw = String(winPath || '').trim();
+  if (!raw) return '';
+  const uncMatch = raw.match(/^\\\\(?:wsl\$|wsl\.localhost)\\[^\\]+(.*)$/i);
+  if (uncMatch) {
+    const rest = (uncMatch[1] || '/').replace(/\\/g, '/');
+    return rest.startsWith('/') ? rest : `/${rest}`;
+  }
+  const driveMatch = raw.match(/^([a-zA-Z]):[\\/](.*)$/);
+  if (driveMatch) {
+    const drive = driveMatch[1].toLowerCase();
+    const rest = driveMatch[2].replace(/\\/g, '/').replace(/^\/+/, '');
+    return rest ? `/mnt/${drive}/${rest}` : `/mnt/${drive}`;
+  }
+  return raw.replace(/\\/g, '/');
+}
+
+function wslToWindowsPath(wslPath, distro = 'Ubuntu', options = {}) {
+  const raw = String(wslPath || '').trim();
+  if (!raw) return '';
+  const mntMatch = raw.match(/^\/mnt\/([a-zA-Z])(?:\/(.*))?$/);
+  if (mntMatch) {
+    const drive = mntMatch[1].toUpperCase();
+    const rest = (mntMatch[2] || '').replace(/\//g, '\\');
+    return rest ? `${drive}:\\${rest}` : `${drive}:\\`;
+  }
+  if (raw.startsWith('/')) {
+    const prefix = options.uncPrefix || '\\\\wsl.localhost';
+    const cleanDistro = String(distro || 'Ubuntu').trim() || 'Ubuntu';
+    const rest = raw.replace(/\//g, '\\');
+    return `${prefix}\\${cleanDistro}${rest}`;
+  }
+  return raw;
+}
+
+function listWslDistros(options = {}) {
+  const execImpl = options.execFileSync || execFileSync;
+  try {
+    const buf = execImpl('wsl.exe', ['-l', '-q'], {
+      timeout: Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 2000,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    const rawStr = Buffer.isBuffer(buf)
+      ? (buf.includes(0) ? buf.toString('utf16le') : buf.toString('utf8'))
+      : String(buf || '');
+    const distros = rawStr
+      .replace(/\0/g, '')
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    return { ok: true, distros };
+  } catch (err) {
+    return {
+      ok: false,
+      distros: [],
+      reason: err?.code === 'ENOENT' ? 'wsl_not_found' : 'wsl_probe_failed'
+    };
+  }
 }
 
 function resolveBinaryAvailability(command, options = {}) {
@@ -244,6 +335,12 @@ function resolveBinaryAvailability(command, options = {}) {
   for (const entry of searchDirs) {
     const base = pathMod.join(entry.dir, cleanCmd);
     for (const candidate of buildCandidates(base)) {
+      if (platform === 'linux'
+        && options.filterWslWindowsExe !== false
+        && (options.isWsl ?? isRunningInWsl(env, fsImpl))
+        && isWindowsMountExecutableInWsl(candidate)) {
+        continue;
+      }
       const check = inspectExecutablePath(candidate, platform, fsImpl);
       if (check.ok) {
         return { available: true, command: cleanCmd, resolvedPath: candidate, source: entry.source, reason: null };
@@ -348,11 +445,38 @@ class ExternalAgentManager {
       : KILL_GRACE_MS;
     this.hostLogger = options.hostLogger || null;
     this.redactor = options.redactor || null;
+    this.gitService = options.gitService || null;
+    this.approvalQueue = options.approvalQueue || null;
+    this.worktreeSessionRegistry = options.worktreeSessionRegistry || null;
+    this.storage = options.storage || null;
+    this.stateDir = options.stateDir || null;
+    this.bus = options.bus || null;
+    this.auditLogger = options.auditLogger || null;
     this.getPluginConfigFn = typeof options.getPluginConfig === 'function' ? options.getPluginConfig : null;
     this.checkEnv = options.checkEnv && typeof options.checkEnv === 'object' ? options.checkEnv : null;
     this.checkHomeDir = options.checkHomeDir;
     this.browseExecutableFn = typeof options.browseExecutable === 'function' ? options.browseExecutable : null;
     this._versionCache = new Map();
+    this._sessionChangeListeners = new Set();
+    this.handoffHistory = this._loadHandoffHistory();
+  }
+
+  onSessionChanged(fn) {
+    if (typeof fn !== 'function') return () => {};
+    this._sessionChangeListeners.add(fn);
+    return () => {
+      this._sessionChangeListeners.delete(fn);
+    };
+  }
+
+  _notifySessionChanged(session, reason = 'updated') {
+    if (this._sessionChangeListeners.size === 0 || !session) return;
+    const snapshot = this.serializeSession(session);
+    for (const fn of Array.from(this._sessionChangeListeners)) {
+      try {
+        fn({ reason, session: snapshot });
+      } catch {}
+    }
   }
 
   redactText(text) {
@@ -363,6 +487,73 @@ class ExternalAgentManager {
       } catch {}
     }
     return raw;
+  }
+
+  _redactDeep(value) {
+    if (typeof value === 'string') return this.redactText(value);
+    if (Array.isArray(value)) return value.map((item) => this._redactDeep(item));
+    if (value && typeof value === 'object') {
+      if (this.redactor && typeof this.redactor.redactObject === 'function') {
+        try {
+          return this.redactor.redactObject(value);
+        } catch {}
+      }
+      const out = {};
+      for (const [k, v] of Object.entries(value)) {
+        out[k] = this._redactDeep(v);
+      }
+      return out;
+    }
+    return value;
+  }
+
+  _handoffHistoryPath() {
+    if (!this.stateDir) return null;
+    return path.join(this.stateDir, 'external-agent-handoffs.json');
+  }
+
+  _loadHandoffHistory() {
+    const filePath = this._handoffHistoryPath();
+    if (!filePath) return [];
+    try {
+      if (!fs.existsSync(filePath)) return [];
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      return Array.isArray(parsed) ? parsed.slice(-200) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  _saveHandoffRecord(record) {
+    const redacted = this._redactDeep(record);
+    this.handoffHistory.push(redacted);
+    if (this.handoffHistory.length > 200) {
+      this.handoffHistory.splice(0, this.handoffHistory.length - 200);
+    }
+    const filePath = this._handoffHistoryPath();
+    if (filePath) {
+      try {
+        fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+        fs.writeFileSync(filePath, JSON.stringify(this.handoffHistory, null, 2), { encoding: 'utf8', mode: 0o600 });
+      } catch {}
+    }
+    return redacted;
+  }
+
+  _recordAudit(entry = {}) {
+    if (!this.auditLogger || typeof this.auditLogger.record !== 'function') return;
+    try {
+      this.auditLogger.record({
+        pluginId: entry.pluginId || 'host',
+        trustLevel: entry.trustLevel || 'T0',
+        capability: entry.capability || 'agents:adapter',
+        category: 'agents',
+        action: entry.action || 'unknown',
+        target: String(entry.target || ''),
+        outcome: entry.outcome || 'allowed',
+        ...(entry.detail ? { detail: this._redactDeep(entry.detail) } : {})
+      });
+    } catch {}
   }
 
   registerPluginAdapter(pluginId, def = {}) {
@@ -388,7 +579,9 @@ class ExternalAgentManager {
       capabilities: {
         streaming: caps.streaming !== false,
         cancel: caps.cancel !== false,
-        contextHandoff: caps.contextHandoff !== false
+        contextHandoff: caps.contextHandoff !== false,
+        acp: caps.acp === true,
+        handoff: caps.handoff === true
       },
       defaultTimeoutMs: clampTimeoutMs(def.defaultTimeoutMs, this.defaultTimeoutMs),
       runtimeCheck: sanitizeRuntimeCheck(def.runtimeCheck),
@@ -581,8 +774,117 @@ class ExternalAgentManager {
           args,
           ...(opts && typeof opts === 'object' ? opts : {})
         });
+      },
+      runAcp(spec = {}, turnOverrides = {}) {
+        return mgr.runAcpForSession(adapter.pluginId, session.sessionId, spec, turnOverrides);
       }
     };
+  }
+
+  async runAcpForSession(pluginId, sessionId, spec = {}, turnOverrides = {}) {
+    const session = this.sessions.get(String(sessionId || ''));
+    if (!session || session.pluginId !== pluginId) {
+      throw makeError('SESSION_NOT_FOUND', `Session not found for plugin ${pluginId}: ${sessionId}`);
+    }
+    const client = new AcpClient({
+      spawnProcess: (command, args, opts) => this.spawnForSession(pluginId, sessionId, {
+        command,
+        args,
+        cwd: opts?.cwd || session.worktreePath || session.cwd,
+        env: spec.env || opts?.env,
+        onStdout: opts?.onStdout,
+        onStderr: opts?.onStderr,
+        onError: opts?.onError,
+        onExit: opts?.onExit
+      }),
+      worktreePath: spec.cwd || session.worktreePath || session.cwd,
+      repoRoot: session.repoRoot || session.worktreePath || session.cwd,
+      sessionId: session.sessionId,
+      pluginId,
+      approvalQueue: this.approvalQueue,
+      getSessionGrant: () => session.sessionGrant || {},
+      onEvent: (evt) => {
+        this.pushSessionEvent(pluginId, session.sessionId, evt);
+        if (evt?.type === 'tool' || evt?.type === 'status') {
+          this._notifySessionChanged(session, 'heartbeat');
+        }
+      },
+      redactText: (t) => this.redactText(t),
+      auditFn: (entry) => this._recordAudit({ ...entry, pluginId }),
+      requestTimeoutMs: spec.requestTimeoutMs || session.timeoutMs,
+      approvalTimeoutMs: spec.approvalTimeoutMs || 60000
+    });
+
+    const acpRes = await client.runTurn({
+      command: spec.command,
+      args: Array.isArray(spec.args) ? spec.args : [],
+      env: spec.env,
+      prompt: turnOverrides.prompt ?? spec.prompt ?? session._activeTurnPrompt ?? '',
+      handoffEnvelope: turnOverrides.handoffEnvelope ?? spec.handoffEnvelope ?? session._activeHandoffEnvelope ?? null,
+      providerSessionId: turnOverrides.providerSessionId ?? spec.providerSessionId ?? session.providerSessionId ?? null,
+      mode: turnOverrides.mode ?? spec.mode,
+      configOptions: turnOverrides.configOptions ?? spec.configOptions,
+      turnTimeoutMs: spec.turnTimeoutMs || session.timeoutMs,
+      skipNudge: Boolean(spec.skipNudge)
+    });
+
+    if (acpRes.providerSessionId) {
+      session.providerSessionId = acpRes.providerSessionId;
+    }
+    session._lastAcpResult = acpRes;
+    return acpRes;
+  }
+
+  grantSessionPermission(sessionId, grant = {}, actor = {}) {
+    const session = this.sessions.get(String(sessionId || ''));
+    if (!session) throw makeError('SESSION_NOT_FOUND', `Session not found: ${sessionId}`);
+    if (['completed', 'cancelled', 'timed_out', 'error', 'stopped'].includes(session.status)) {
+      throw makeError('SESSION_ENDED', `Cannot grant permission on ended session ${sessionId} (${session.status})`);
+    }
+    const allowMainWorkspace = Boolean(grant.allowMainWorkspace);
+    const bypassPermissions = Boolean(grant.bypassPermissions);
+    if (!allowMainWorkspace && !bypassPermissions) {
+      throw makeError('INVALID_GRANT', 'At least one of allowMainWorkspace or bypassPermissions must be true');
+    }
+    const now = new Date().toISOString();
+    session.sessionGrant = {
+      allowMainWorkspace,
+      bypassPermissions,
+      grantedAt: now,
+      grantedBy: typeof actor.actor === 'string' && actor.actor.trim() ? actor.actor.trim() : 'user',
+      reason: typeof grant.reason === 'string' ? this.redactText(grant.reason.trim()) : '',
+      recoveryPointId: session.recoveryPointId || null
+    };
+    this._recordAudit({
+      pluginId: session.pluginId || 'host',
+      action: 'grantSessionPermission',
+      target: session.sessionId,
+      outcome: 'allowed',
+      detail: {
+        sessionId: session.sessionId,
+        worktreePath: session.worktreePath || session.cwd,
+        recoveryPointId: session.recoveryPointId || null,
+        grant: session.sessionGrant
+      }
+    });
+    this._notifySessionChanged(session, 'permission_granted');
+    return { ok: true, sessionId: session.sessionId, sessionGrant: { ...session.sessionGrant } };
+  }
+
+  revokeSessionPermission(sessionId) {
+    const session = this.sessions.get(String(sessionId || ''));
+    if (!session) return false;
+    if (!session.sessionGrant) return false;
+    session.sessionGrant = null;
+    this._recordAudit({
+      pluginId: session.pluginId || 'host',
+      action: 'revokeSessionPermission',
+      target: session.sessionId,
+      outcome: 'allowed',
+      detail: { sessionId: session.sessionId }
+    });
+    this._notifySessionChanged(session, 'permission_revoked');
+    return true;
   }
 
   _clearSessionTimer(session) {
@@ -776,17 +1078,174 @@ class ExternalAgentManager {
     return true;
   }
 
+  async _bindGitStateForSession(session, params = {}) {
+    if (!this.gitService) return;
+    const targetPath = session.worktreePath || session.cwd;
+    if (!targetPath) return;
+    try {
+      const st = await this.gitService.getStatus({ repoPath: targetPath });
+      if (st && st.ok) {
+        if (!session.baseSha && st.headOid) session.baseSha = st.headOid;
+        if (!session.headSha && st.headOid) session.headSha = st.headOid;
+        if (!session.branch && st.branch) session.branch = st.branch;
+        if (!session.repoRoot && st.repoRoot) session.repoRoot = st.repoRoot;
+        if (!session.recoveryPointId && typeof this.gitService.createRecoveryPoint === 'function') {
+          const rp = await this.gitService.createRecoveryPoint({
+            repoPath: targetPath,
+            sessionId: session.sessionId,
+            summary: `Pre-handoff checkpoint for ${session.adapterId}`
+          });
+          if (rp && rp.id) session.recoveryPointId = rp.id;
+        }
+      }
+    } catch {}
+  }
+
+  _buildHandoffEnvelope(session, params = {}, runId, turnBaseSha, deltaFromSha) {
+    const rawItems = Array.isArray(params.selectedContext)
+      ? params.selectedContext
+      : (Array.isArray(params.contextItems) ? params.contextItems : []);
+    const selectedContext = rawItems
+      .filter((item) => item && typeof item.text === 'string' && item.text.trim())
+      .map((item, idx) => ({
+        id: item.id || `ctx_${idx + 1}`,
+        role: String(item.role || 'context').trim(),
+        label: String(item.label || `#${idx + 1}`).trim(),
+        text: this.redactText(item.text.trim())
+      }));
+    const constraints = Array.isArray(params.constraints)
+      ? params.constraints.map((c) => String(c || '').trim()).filter(Boolean)
+      : [];
+    return {
+      handoffVersion: 1,
+      runId,
+      taskGoal: this.redactText(String(params.taskGoal || params.prompt || '').trim()),
+      selectedContext,
+      repoRoot: session.repoRoot || session.cwd,
+      worktreePath: session.worktreePath || session.cwd,
+      branch: session.branch || null,
+      baseSha: turnBaseSha || session.baseSha || null,
+      constraints,
+      expectedDeliverable: typeof params.expectedDeliverable === 'string' ? params.expectedDeliverable.trim() : '',
+      ...(deltaFromSha ? { deltaFromSha } : {})
+    };
+  }
+
+  async _finalizeHandoffRecord(session, adapter, runId, turnBaseSha, adapterResult) {
+    const acpRes = session._lastAcpResult || null;
+    const semantic = acpRes?.handoffReport || adapterResult?.handoffReport || null;
+    const providerSessionId = acpRes?.providerSessionId || adapterResult?.providerSessionId || session.providerSessionId || null;
+    if (providerSessionId) session.providerSessionId = providerSessionId;
+
+    let changedFiles = [];
+    let diffStat = { filesChanged: 0, additions: 0, deletions: 0, summary: '0 file(s) changed, +0 -0' };
+    let headSha = session.headSha || turnBaseSha || null;
+    let branch = session.branch || null;
+    const wtPath = session.worktreePath || session.cwd;
+
+    if (this.gitService && wtPath) {
+      try {
+        if (typeof this.gitService.measureDiffSinceBase === 'function') {
+          const measured = await this.gitService.measureDiffSinceBase({
+            repoPath: wtPath,
+            baseSha: turnBaseSha || session.baseSha
+          });
+          if (measured && measured.ok) {
+            changedFiles = measured.changedFiles || [];
+            diffStat = measured.diffStat || diffStat;
+            headSha = measured.headSha || headSha;
+            branch = measured.branch || branch;
+          }
+        } else {
+          const st = await this.gitService.getStatus({ repoPath: wtPath });
+          const ch = await this.gitService.listChanges({ repoPath: wtPath, scope: 'head' });
+          changedFiles = (ch?.files || []).map((f) => f.relPath);
+          const additions = (ch?.files || []).reduce((acc, f) => acc + (Number(f.additions) || 0), 0);
+          const deletions = (ch?.files || []).reduce((acc, f) => acc + (Number(f.deletions) || 0), 0);
+          diffStat = {
+            filesChanged: changedFiles.length,
+            additions,
+            deletions,
+            summary: `${changedFiles.length} file(s) changed, +${additions} -${deletions}`
+          };
+          headSha = st?.headOid || headSha;
+          branch = st?.branch || branch;
+        }
+      } catch {}
+    }
+
+    session.headSha = headSha;
+    if (branch) session.branch = branch;
+
+    const fallbackText = this.redactText(
+      acpRes?.lastAssistantText || session.outputText || session.error || ''
+    ).trim();
+    const inferredStatus = session.status === 'completed'
+      ? 'completed'
+      : (session.status === 'cancelled' || session.status === 'timed_out' ? 'blocked' : 'partial');
+
+    const record = this._saveHandoffRecord({
+      runId,
+      sessionId: session.sessionId,
+      adapterId: adapter.fullId,
+      status: semantic?.status || inferredStatus,
+      summary: semantic?.summary || fallbackText || `Session ${session.status}`,
+      verification: semantic?.verification || [],
+      remainingRisks: semantic?.remainingRisks || [],
+      followUpSuggestions: semantic?.followUpSuggestions || [],
+      changedFiles,
+      diffStat,
+      worktreePath: session.worktreePath || session.cwd,
+      branch,
+      baseSha: turnBaseSha || session.baseSha || null,
+      headSha,
+      recoveryPointId: session.recoveryPointId || null,
+      ...(providerSessionId ? { providerSessionId } : {}),
+      artifacts: semantic?.artifacts || [],
+      fallbackUsed: !semantic,
+      usedNudge: Boolean(acpRes?.usedNudge),
+      createdAt: new Date().toISOString()
+    });
+
+    session.lastHandoff = record;
+    if (this.bus && typeof this.bus.emitEvent === 'function') {
+      try {
+        this.bus.emitEvent('host', 'host:agent-handoff-completed@1', record);
+      } catch {}
+    }
+    return record;
+  }
+
   async startSession(params = {}) {
     const adapter = this.resolveAdapter(params.adapterId);
     const sessionId = crypto.randomUUID();
     const now = new Date().toISOString();
+    const worktreePath = typeof params.worktreePath === 'string' && params.worktreePath.trim()
+      ? path.resolve(params.worktreePath.trim())
+      : null;
+    const cwd = typeof params.cwd === 'string' && params.cwd.trim()
+      ? path.resolve(params.cwd.trim())
+      : (worktreePath || this.defaultCwd);
     const session = {
       sessionId,
       adapterId: adapter.fullId,
       adapterLocalId: adapter.id,
       pluginId: adapter.pluginId,
       title: String(params.title || adapter.displayName?.['zh-CN'] || adapter.displayName || adapter.id),
-      cwd: typeof params.cwd === 'string' && params.cwd.trim() ? path.resolve(params.cwd.trim()) : this.defaultCwd,
+      cwd,
+      worktreePath,
+      repoRoot: typeof params.repoRoot === 'string' && params.repoRoot.trim()
+        ? path.resolve(params.repoRoot.trim())
+        : cwd,
+      branch: typeof params.branch === 'string' && params.branch.trim() ? params.branch.trim() : null,
+      issueRef: typeof params.issueRef === 'string' && params.issueRef.trim() ? params.issueRef.trim() : null,
+      baseSha: typeof params.baseSha === 'string' && params.baseSha.trim() ? params.baseSha.trim() : null,
+      headSha: typeof params.headSha === 'string' && params.headSha.trim() ? params.headSha.trim() : null,
+      recoveryPointId: typeof params.recoveryPointId === 'string' && params.recoveryPointId.trim() ? params.recoveryPointId.trim() : null,
+      providerSessionId: typeof params.providerSessionId === 'string' && params.providerSessionId.trim() ? params.providerSessionId.trim() : null,
+      sessionGrant: null,
+      lastHandoff: null,
+      runCount: 0,
       status: 'idle',
       createdAt: now,
       updatedAt: now,
@@ -800,13 +1259,21 @@ class ExternalAgentManager {
       aborted: false
     };
     this.sessions.set(sessionId, session);
+    await this._bindGitStateForSession(session, params);
     if (adapter.startSession) {
       const ctx = this._buildSessionContext(session, adapter);
       await adapter.startSession(ctx, {
         title: session.title,
+        worktreePath: session.worktreePath,
+        branch: session.branch,
+        issueRef: session.issueRef,
+        baseSha: session.baseSha,
+        recoveryPointId: session.recoveryPointId,
+        providerSessionId: session.providerSessionId,
         contextItems: Array.isArray(params.contextItems) ? params.contextItems : []
       });
     }
+    this._notifySessionChanged(session, 'started');
     return this.serializeSession(session);
   }
 
@@ -818,9 +1285,31 @@ class ExternalAgentManager {
         adapterId: params.adapterId,
         title: params.title,
         cwd: params.cwd,
+        worktreePath: params.worktreePath,
+        repoRoot: params.repoRoot,
+        branch: params.branch,
+        issueRef: params.issueRef,
+        baseSha: params.baseSha,
+        recoveryPointId: params.recoveryPointId,
+        providerSessionId: params.providerSessionId,
         timeoutMs: params.timeoutMs
       });
       session = this.sessions.get(started.sessionId);
+    } else {
+      if (typeof params.worktreePath === 'string' && params.worktreePath.trim() && !session.worktreePath) {
+        session.worktreePath = path.resolve(params.worktreePath.trim());
+        session.cwd = session.worktreePath;
+      }
+      if (typeof params.branch === 'string' && params.branch.trim() && !session.branch) {
+        session.branch = params.branch.trim();
+      }
+      if (typeof params.issueRef === 'string' && params.issueRef.trim()) {
+        session.issueRef = params.issueRef.trim();
+      }
+      if (typeof params.providerSessionId === 'string' && params.providerSessionId.trim()) {
+        session.providerSessionId = params.providerSessionId.trim();
+      }
+      await this._bindGitStateForSession(session, params);
     }
     adapter = this.resolveAdapter(session.adapterId);
     if (session.status === 'running') {
@@ -830,6 +1319,16 @@ class ExternalAgentManager {
     const prompt = String(params.prompt || '');
     const contextItems = Array.isArray(params.contextItems) ? params.contextItems : [];
     const fullPrompt = buildCombinedPrompt(prompt, contextItems);
+    const runId = crypto.randomUUID();
+    const isContinuation = session.runCount > 0;
+    const deltaFromSha = isContinuation ? (session.headSha || session.baseSha || null) : (params.deltaFromSha || null);
+    const turnBaseSha = deltaFromSha || session.baseSha || null;
+    session.runCount += 1;
+
+    const handoffEnvelope = this._buildHandoffEnvelope(session, params, runId, turnBaseSha, deltaFromSha);
+    session._activeTurnPrompt = prompt;
+    session._activeHandoffEnvelope = handoffEnvelope;
+    session._lastAcpResult = null;
 
     this._clearSessionTimer(session);
     session.aborted = false;
@@ -841,6 +1340,7 @@ class ExternalAgentManager {
       type: 'status',
       status: 'running'
     });
+    this._notifySessionChanged(session, 'running');
 
     session.timer = setTimeout(() => {
       session.timer = null;
@@ -848,12 +1348,14 @@ class ExternalAgentManager {
       session.aborted = true;
       session.status = 'timed_out';
       session.error = `Timed out after ${session.timeoutMs}ms`;
+      session.sessionGrant = null;
       this._killSessionProcesses(session, 'SIGTERM');
       this.pushSessionEvent(adapter.pluginId, session.sessionId, {
         type: 'error',
         code: 'ETIMEDOUT',
         text: session.error
       });
+      this._notifySessionChanged(session, 'timed_out');
       if (adapter.cancelSession) {
         void Promise.resolve(adapter.cancelSession(this._buildSessionContext(session, adapter))).catch(() => {});
       }
@@ -861,22 +1363,31 @@ class ExternalAgentManager {
     session.timer.unref?.();
 
     const ctx = this._buildSessionContext(session, adapter);
+    let adapterResult = null;
     try {
-      const result = await adapter.sendMessage(ctx, { prompt, contextItems, fullPrompt });
+      adapterResult = await adapter.sendMessage(ctx, {
+        prompt,
+        contextItems,
+        fullPrompt,
+        handoffEnvelope,
+        providerSessionId: session.providerSessionId,
+        mode: params.mode,
+        configOptions: params.configOptions
+      });
       this._clearSessionTimer(session);
       if (session.status === 'running') {
-        if (result && result.ok === false) {
+        if (adapterResult && adapterResult.ok === false) {
           session.status = 'error';
-          session.error = this.redactText(result.error || 'Adapter returned failure');
+          session.error = this.redactText(adapterResult.error || 'Adapter returned failure');
           this.pushSessionEvent(adapter.pluginId, session.sessionId, {
             type: 'error',
             text: session.error
           });
         } else {
-          if (result && typeof result.outputText === 'string' && result.outputText && !session.outputText) {
+          if (adapterResult && typeof adapterResult.outputText === 'string' && adapterResult.outputText && !session.outputText) {
             this.pushSessionEvent(adapter.pluginId, session.sessionId, {
               type: 'text',
-              text: result.outputText
+              text: adapterResult.outputText
             });
           }
           session.status = 'completed';
@@ -899,6 +1410,13 @@ class ExternalAgentManager {
       }
     } finally {
       this._clearSessionTimer(session);
+      session.sessionGrant = null;
+      session._activeTurnPrompt = null;
+      session._activeHandoffEnvelope = null;
+      if (session.worktreePath || session._lastAcpResult || adapterResult?.handoffReport || adapter.capabilities?.handoff || adapter.capabilities?.acp) {
+        await this._finalizeHandoffRecord(session, adapter, runId, turnBaseSha, adapterResult);
+      }
+      this._notifySessionChanged(session, session.status);
     }
 
     return this.serializeSession(session);
@@ -909,6 +1427,7 @@ class ExternalAgentManager {
     if (!session) throw makeError('SESSION_NOT_FOUND', `Session not found: ${sessionId}`);
     this._clearSessionTimer(session);
     session.aborted = true;
+    session.sessionGrant = null;
     const killed = this._killSessionProcesses(session, 'SIGTERM');
     if (session.status === 'running' || session.status === 'idle') {
       session.status = 'cancelled';
@@ -923,6 +1442,7 @@ class ExternalAgentManager {
         await adapter.cancelSession(this._buildSessionContext(session, adapter));
       } catch {}
     }
+    this._notifySessionChanged(session, 'cancelled');
     return {
       ok: true,
       killedProcesses: killed,
@@ -935,6 +1455,7 @@ class ExternalAgentManager {
     if (!session) throw makeError('SESSION_NOT_FOUND', `Session not found: ${sessionId}`);
     this._clearSessionTimer(session);
     session.aborted = true;
+    session.sessionGrant = null;
     const killed = this._killSessionProcesses(session, 'SIGTERM');
     session.status = 'stopped';
     this.pushSessionEvent(session.pluginId, session.sessionId, {
@@ -947,6 +1468,7 @@ class ExternalAgentManager {
         await adapter.stopSession(this._buildSessionContext(session, adapter));
       } catch {}
     }
+    this._notifySessionChanged(session, 'stopped');
     return {
       ok: true,
       killedProcesses: killed,
@@ -974,6 +1496,25 @@ class ExternalAgentManager {
       .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
   }
 
+  getHandoffHistory(filters = {}) {
+    let list = this.handoffHistory.slice();
+    if (filters.sessionId) {
+      list = list.filter((h) => h.sessionId === String(filters.sessionId));
+    }
+    if (filters.worktreePath) {
+      const target = path.resolve(String(filters.worktreePath));
+      list = list.filter((h) => h.worktreePath === target);
+    }
+    const limit = Number(filters.limit) > 0 ? Math.min(200, Number(filters.limit)) : 50;
+    return list.slice(-limit).reverse();
+  }
+
+  getSessionHandoff(sessionId) {
+    const session = this.sessions.get(String(sessionId || ''));
+    if (!session) throw makeError('SESSION_NOT_FOUND', `Session not found: ${sessionId}`);
+    return session.lastHandoff || null;
+  }
+
   serializeSession(session) {
     return {
       sessionId: session.sessionId,
@@ -982,6 +1523,16 @@ class ExternalAgentManager {
       pluginId: session.pluginId,
       title: session.title,
       cwd: session.cwd,
+      worktreePath: session.worktreePath || null,
+      repoRoot: session.repoRoot || null,
+      branch: session.branch || null,
+      issueRef: session.issueRef || null,
+      baseSha: session.baseSha || null,
+      headSha: session.headSha || null,
+      recoveryPointId: session.recoveryPointId || null,
+      providerSessionId: session.providerSessionId || null,
+      hasSessionGrant: Boolean(session.sessionGrant),
+      lastHandoff: session.lastHandoff || null,
       status: session.status,
       createdAt: session.createdAt,
       updatedAt: session.updatedAt,
@@ -996,10 +1547,12 @@ class ExternalAgentManager {
     for (const session of this.sessions.values()) {
       this._clearSessionTimer(session);
       session.aborted = true;
+      session.sessionGrant = null;
       if (!['completed', 'cancelled', 'timed_out', 'error', 'stopped'].includes(session.status)) {
         session.status = 'stopped';
       }
       this._killSessionProcesses(session, 'SIGKILL');
+      this._notifySessionChanged(session, 'disposed');
     }
     for (const procRec of Array.from(this.allProcesses.values())) {
       if (procRec.killEscalationTimer) {
@@ -1074,6 +1627,42 @@ class ExternalAgentManager {
           return await mgr.browseExecutableFn(opts);
         }
         return { ok: true, cancelled: true, path: '' };
+      },
+      startSession(params = {}) {
+        assertPerm('startSession', params?.adapterId || '');
+        return mgr.startSession(params);
+      },
+      sendMessage(params = {}) {
+        assertPerm('sendMessage', params?.sessionId || params?.adapterId || '');
+        return mgr.sendMessage(params);
+      },
+      getSession(sessionId, opts = {}) {
+        return mgr.getSession(sessionId, opts);
+      },
+      listSessions() {
+        return mgr.listSessions();
+      },
+      cancelSession(sessionId) {
+        assertPerm('cancelSession', sessionId);
+        return mgr.cancelSession(sessionId);
+      },
+      stopSession(sessionId) {
+        assertPerm('stopSession', sessionId);
+        return mgr.stopSession(sessionId);
+      },
+      grantSessionPermission(sessionId, grant = {}, actor = {}) {
+        assertPerm('grantSessionPermission', sessionId);
+        return mgr.grantSessionPermission(sessionId, grant, actor);
+      },
+      getSessionHandoff(sessionId) {
+        return mgr.getSessionHandoff(sessionId);
+      },
+      getHandoffHistory(filters = {}) {
+        return mgr.getHandoffHistory(filters);
+      },
+      listWslDistros(opts = {}) {
+        assertPerm('listWslDistros', 'wsl');
+        return listWslDistros(opts);
       }
     };
   }
@@ -1083,5 +1672,11 @@ module.exports = {
   ExternalAgentManager,
   buildCombinedPrompt,
   clampTimeoutMs,
-  resolveBinaryAvailability
+  isRunningInWsl,
+  isWindowsMountExecutableInWsl,
+  listCommonAgentBinDirs,
+  listWslDistros,
+  resolveBinaryAvailability,
+  windowsToWslPath,
+  wslToWindowsPath
 };

@@ -40,7 +40,8 @@
     },
     "events": [
       "viewer:viewer-mode-changed@1",
-      "viewer:diff-opened@1"
+      "viewer:diff-opened@1",
+      "viewer:artifact-result-archived@1"
     ],
     "states": [
       "state:viewer.gateway@1"
@@ -113,6 +114,18 @@
           "en": "Open Git Diff Review & GitHub Issue/PR Panel"
         },
         "order": 40
+      },
+      {
+        "id": "artifact-results",
+        "label": {
+          "zh-CN": "Artifact 结果",
+          "en": "Artifact Results"
+        },
+        "title": {
+          "zh-CN": "打开 Handoff / 工具结果右侧分屏阅读器",
+          "en": "Open Handoff / Tool Result Reader"
+        },
+        "order": 42
       }
     ],
     "locales": "./locales"

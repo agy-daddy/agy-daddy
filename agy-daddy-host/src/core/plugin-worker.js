@@ -657,6 +657,9 @@ if (require.main === module) {
               kill: (signal = 'SIGTERM') => callParent('agents:killProcess', { processId, signal }),
               wait: () => waitPromise
             };
+          },
+          runAcp(spec = {}, turnOverrides = {}) {
+            return callParent('agents:runAcp', { sessionId, spec, turnOverrides }, (spec?.turnTimeoutMs || spec?.requestTimeoutMs || 120000) + 10000);
           }
         };
         const fn = adapter[msg.op];
@@ -1002,9 +1005,20 @@ if (require.main === module) {
           listPulls: (params = {}) => callParent('github:listPulls', params || {}),
           getPull: (params = {}) => callParent('github:getPull', params || {}),
           getPullDiff: (params = {}) => callParent('github:getPullDiff', params || {}),
+          getPullChecks: (params = {}) => callParent('github:getPullChecks', params || {}),
+          listWorkflowRuns: (params = {}) => callParent('github:listWorkflowRuns', params || {}),
+          listReleases: (params = {}) => callParent('github:listReleases', params || {}),
           commentIssue: (params = {}) => callParent('github:commentIssue', params || {}),
           commentPull: (params = {}) => callParent('github:commentPull', params || {}),
-          reviewPull: (params = {}) => callParent('github:reviewPull', params || {})
+          reviewPull: (params = {}) => callParent('github:reviewPull', params || {}),
+          createIssue: (params = {}) => callParent('github:createIssue', params || {}),
+          updateIssue: (params = {}) => callParent('github:updateIssue', params || {}),
+          createPull: (params = {}) => callParent('github:createPull', params || {}),
+          mergePull: (params = {}) => callParent(
+            'github:mergePull',
+            params || {},
+            Number(params?.approvalTimeoutMs) > 0 ? Number(params.approvalTimeoutMs) + 2000 : 60000
+          )
         },
         approvals: {
           request: (input = {}) => callParent('approvals:request', input || {}),
@@ -1075,7 +1089,41 @@ if (require.main === module) {
           },
           browseExecutable(opts = {}) {
             return callParent('agents:browseExecutable', opts || {});
+          },
+          startSession(params = {}) {
+            return callParent('agents:startSession', params || {});
+          },
+          sendMessage(params = {}) {
+            return callParent('agents:sendMessage', params || {}, (Number(params?.timeoutMs) || 120000) + 10000);
+          },
+          getSession(sessionId, options = {}) {
+            return callParent('agents:getSession', { sessionId, options });
+          },
+          listSessions() {
+            return callParent('agents:listSessions', {});
+          },
+          cancelSession(sessionId) {
+            return callParent('agents:cancelSession', { sessionId });
+          },
+          stopSession(sessionId) {
+            return callParent('agents:stopSession', { sessionId });
+          },
+          grantSessionPermission(sessionId, grant = {}, actor = {}) {
+            return callParent('agents:grantSessionPermission', { sessionId, grant, actor });
+          },
+          getSessionHandoff(sessionId) {
+            return callParent('agents:getSessionHandoff', { sessionId });
+          },
+          getHandoffHistory(filters = {}) {
+            return callParent('agents:getHandoffHistory', filters || {});
+          },
+          listWslDistros(opts = {}) {
+            return callParent('agents:listWslDistros', opts || {});
           }
+        },
+        workspace: {
+          listWorktreeSessions: (filters = {}) => callParent('workspace:listWorktreeSessions', filters || {}),
+          getWorktreeExposureConfig: () => callParent('workspace:getWorktreeExposureConfig', {})
         }
       };
       hostProxyRef = hostProxy;

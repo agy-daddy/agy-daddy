@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const pathCanonicalizer = require('./path-canonicalizer');
 const worktreeDiscoveryMod = require('./worktree-discovery');
 const sessionOrgCoreMod = require('./session-org-core');
+const worktreeSessionRegistryMod = require('./worktree-session-registry');
 
 /**
  * Validates and resolves a target workspace/worktree for session creation (`StartCascade`),
@@ -146,6 +147,7 @@ function createWorkspaceOrgRuntime(options = {}) {
     ...pathCanonicalizer,
     ...worktreeDiscoveryMod,
     ...sessionOrgCoreMod,
+    ...worktreeSessionRegistryMod,
     worktreeDiscovery,
     resolveAndValidateSessionTarget
   };
@@ -155,6 +157,7 @@ module.exports = {
   ...pathCanonicalizer,
   ...worktreeDiscoveryMod,
   ...sessionOrgCoreMod,
+  ...worktreeSessionRegistryMod,
   resolveAndValidateSessionTarget,
   createWorkspaceOrgRuntime
 };

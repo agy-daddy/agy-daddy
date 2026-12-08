@@ -18,9 +18,6 @@ hero:
     - theme: alt
       text: 插件开发指南
       link: /zh/dev/quick-start
-    - theme: alt
-      text: GitHub 仓库
-      link: https://github.com/agy-daddy/agy-daddy
 
 features:
   - icon: 🛡️

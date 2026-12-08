@@ -941,38 +941,53 @@ function AppInner() {
   }, [s.confirmPrompt?.confirmId, Boolean(s.confirmPrompt)]);
 
   useEffect(() => {
+    if (!s.confirmPrompt) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        s.confirmPrompt?.resolve('');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [s.confirmPrompt]);
+
+  useEffect(() => {
     remoteStore.init();
   }, []);
 
   if (!s.token || s.authError) {
     return (
       <div className="ag-shell">
-        <form
-          className={styles.authCard}
-          onSubmit={(e) => {
-            e.preventDefault();
-            remoteStore.submitManualToken(manualToken);
-          }}
-        >
-          <strong style={{ fontSize: 16 }}>{t('app.title')}</strong>
-          <div style={{ fontSize: 12.5, color: 'var(--ag-secondary)' }}>
-            {s.authError || t('app.authPrompt')}
-          </div>
-          <input
-            type="password"
-            className="ag-input"
-            placeholder={t('app.tokenPlaceholder')}
-            value={manualToken}
-            onInput={(e) => setManualToken((e.target as HTMLInputElement).value)}
-          />
-          <button
-            type="submit"
-            className="ag-pill-btn ag-pill-btn-primary"
-            style={{ minHeight: 44 }}
+        <main className={styles.authWrap}>
+          <form
+            className={styles.authCard}
+            onSubmit={(e) => {
+              e.preventDefault();
+              remoteStore.submitManualToken(manualToken);
+            }}
           >
-            {t('app.connect')}
-          </button>
-        </form>
+            <h1 className={styles.authTitle}>{t('app.title')}</h1>
+            <div style={{ fontSize: 12.5, color: 'var(--ag-secondary)' }}>
+              {s.authError || t('app.authPrompt')}
+            </div>
+            <input
+              type="password"
+              className="ag-input"
+              aria-label={t('app.tokenPlaceholder')}
+              placeholder={t('app.tokenPlaceholder')}
+              value={manualToken}
+              onInput={(e) => setManualToken((e.target as HTMLInputElement).value)}
+            />
+            <button
+              type="submit"
+              className="ag-pill-btn ag-pill-btn-primary"
+              style={{ minHeight: 44 }}
+            >
+              {t('app.connect')}
+            </button>
+          </form>
+        </main>
       </div>
     );
   }
@@ -980,64 +995,67 @@ function AppInner() {
   if (s.pinRequired && !s.pinVerified) {
     return (
       <div className="ag-shell">
-        <form
-          className={styles.authCard}
-          data-testid="pin-gate-card"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void remoteStore.verifyPin(pinInput).then((ok) => {
-              if (ok) setPinInput('');
-            });
-          }}
-        >
-          <strong style={{ fontSize: 16 }}>{t('pin.title')}</strong>
-          <div style={{ fontSize: 12.5, color: 'var(--ag-secondary)' }}>
-            {t('pin.prompt')}
-          </div>
-          <input
-            type="password"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            className="ag-input"
-            data-testid="pin-input"
-            placeholder={t('pin.placeholder')}
-            value={pinInput}
-            disabled={s.pinBusy}
-            onInput={(e) => setPinInput((e.target as HTMLInputElement).value)}
-          />
-          {s.pinError && (
-            <div
-              role="alert"
-              data-testid="pin-error"
-              style={{ fontSize: 12.5, color: 'var(--ag-danger)' }}
-            >
-              {s.pinError}
+        <main className={styles.authWrap}>
+          <form
+            className={styles.authCard}
+            data-testid="pin-gate-card"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void remoteStore.verifyPin(pinInput).then((ok) => {
+                if (ok) setPinInput('');
+              });
+            }}
+          >
+            <h1 className={styles.authTitle}>{t('pin.title')}</h1>
+            <div style={{ fontSize: 12.5, color: 'var(--ag-secondary)' }}>
+              {t('pin.prompt')}
             </div>
-          )}
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button
-              type="submit"
-              className="ag-pill-btn ag-pill-btn-primary"
-              style={{ flex: 1, minHeight: 44 }}
-              disabled={s.pinBusy || !pinInput.trim()}
-              data-testid="pin-submit-btn"
-            >
-              {s.pinBusy ? t('pin.unlocking') : t('pin.unlock')}
-            </button>
-            <button
-              type="button"
-              className="ag-pill-btn"
-              style={{ minHeight: 44 }}
-              data-testid="pin-switch-token-btn"
-              onClick={() => {
-                setPinInput('');
-                remoteStore.logoutToken();
-              }}
-            >
-              {t('pin.switchToken')}
-            </button>
-          </div>
-        </form>
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              className="ag-input"
+              data-testid="pin-input"
+              aria-label={t('pin.placeholder')}
+              placeholder={t('pin.placeholder')}
+              value={pinInput}
+              disabled={s.pinBusy}
+              onInput={(e) => setPinInput((e.target as HTMLInputElement).value)}
+            />
+            {s.pinError && (
+              <div
+                role="alert"
+                data-testid="pin-error"
+                style={{ fontSize: 12.5, color: 'var(--ag-danger)' }}
+              >
+                {s.pinError}
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="submit"
+                className="ag-pill-btn ag-pill-btn-primary"
+                style={{ flex: 1, minHeight: 44 }}
+                disabled={s.pinBusy || !pinInput.trim()}
+                data-testid="pin-submit-btn"
+              >
+                {s.pinBusy ? t('pin.unlocking') : t('pin.unlock')}
+              </button>
+              <button
+                type="button"
+                className="ag-pill-btn"
+                style={{ minHeight: 44 }}
+                data-testid="pin-switch-token-btn"
+                onClick={() => {
+                  setPinInput('');
+                  remoteStore.logoutToken();
+                }}
+              >
+                {t('pin.switchToken')}
+              </button>
+            </div>
+          </form>
+        </main>
       </div>
     );
   }
@@ -1092,7 +1110,7 @@ function AppInner() {
               <button
                 type="button"
                 className="ag-pill-btn ag-pill-btn-primary"
-                style={{ minHeight: 40 }}
+                style={{ minHeight: 44 }}
                 data-testid="remote-boot-retry"
                 onClick={() => void remoteStore.retryConnect()}
               >
@@ -1101,7 +1119,7 @@ function AppInner() {
               <button
                 type="button"
                 className="ag-pill-btn"
-                style={{ minHeight: 40 }}
+                style={{ minHeight: 44 }}
                 onClick={() => remoteStore.logoutToken()}
               >
                 {t('app.connect')}
@@ -1130,7 +1148,12 @@ function AppInner() {
       <ConnectedSheets />
 
       {s.confirmPrompt && (
-        <div className={styles.modalBackdrop} role="dialog" aria-modal="true">
+        <div
+          className={styles.modalBackdrop}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="l2-confirm-title"
+        >
           <form
             className={styles.modalCard}
             data-testid="l2-confirm-modal"
@@ -1142,12 +1165,12 @@ function AppInner() {
               }
             }}
           >
-            <strong style={{ fontSize: 15 }}>{s.confirmPrompt.title}</strong>
+            <strong id="l2-confirm-title" style={{ fontSize: 15 }}>{s.confirmPrompt.title}</strong>
             <div style={{ fontSize: 12.5, color: 'var(--ag-secondary)' }}>
               {s.confirmPrompt.hint}
             </div>
             {s.confirmPrompt.action && (
-              <div style={{ fontSize: 11.5, color: 'var(--ag-muted)', fontFamily: 'monospace' }}>
+              <div style={{ fontSize: 11.5, color: 'var(--ag-muted)', fontFamily: 'var(--ag-font-mono)' }}>
                 {s.confirmPrompt.action}
               </div>
             )}
@@ -1157,6 +1180,7 @@ function AppInner() {
               maxLength={6}
               className="ag-input"
               data-testid="l2-confirm-code-input"
+              aria-label={t('store.l2ConfirmCodePlaceholder')}
               placeholder={t('store.l2ConfirmCodePlaceholder')}
               value={confirmCode}
               onInput={(e) => setConfirmCode((e.target as HTMLInputElement).value.replace(/\D+/g, '').slice(0, 6))}

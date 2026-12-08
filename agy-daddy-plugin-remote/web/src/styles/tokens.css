@@ -36,10 +36,12 @@
 
   /* Semantic status & diff colors */
   --ag-ok: #22c55e;
+  --ag-ok-text: #4ade80;
   --ag-ok-soft: rgba(34, 197, 94, 0.14);
   --ag-ok-border: rgba(34, 197, 94, 0.34);
 
   --ag-warn: #fbbf24;
+  --ag-warn-text: #fbbf24;
   --ag-warn-soft: rgba(251, 191, 36, 0.14);
   --ag-warn-border: rgba(251, 191, 36, 0.34);
 
@@ -132,10 +134,12 @@
   --ag-on-accent: #ffffff;
 
   --ag-ok: #16a34a;
+  --ag-ok-text: #15803d;
   --ag-ok-soft: rgba(22, 163, 74, 0.11);
   --ag-ok-border: rgba(22, 163, 74, 0.28);
 
   --ag-warn: #d97706;
+  --ag-warn-text: #b45309;
   --ag-warn-soft: rgba(217, 119, 6, 0.12);
   --ag-warn-border: rgba(217, 119, 6, 0.3);
 
@@ -199,10 +203,12 @@
     --ag-on-accent: #ffffff;
 
     --ag-ok: #16a34a;
+    --ag-ok-text: #15803d;
     --ag-ok-soft: rgba(22, 163, 74, 0.11);
     --ag-ok-border: rgba(22, 163, 74, 0.28);
 
     --ag-warn: #d97706;
+    --ag-warn-text: #b45309;
     --ag-warn-soft: rgba(217, 119, 6, 0.12);
     --ag-warn-border: rgba(217, 119, 6, 0.3);
 

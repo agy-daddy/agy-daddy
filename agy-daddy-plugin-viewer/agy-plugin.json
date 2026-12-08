@@ -9,8 +9,8 @@
     "en": "Omni File Viewer & Diff"
   },
   "description": {
-    "zh-CN": "大文件流式检视台与只读 Git 行内 Diff：支持超大音视频逐帧/打点、大体积 CSV 筛选、SVG 无损缩放与字体样张预览",
-    "en": "Streaming Omni Viewer and read-only Git inline diff: large media frame-step & cue markers, virtualized CSV/TSV, lossless SVG canvas, and font specimens"
+    "zh-CN": "大文件流式检视台与 Git 行内 Diff 审查交付：支持超大音视频逐帧/打点、大体积 CSV 筛选、SVG 无损缩放、字体样张预览与本地审查后快捷提交/推送/创建 PR",
+    "en": "Streaming Omni Viewer and Git inline diff review & delivery: large media frame-step & cue markers, virtualized CSV/TSV, lossless SVG canvas, font specimens, and quick Commit/Push/PR"
   },
   "engines": {
     "agyDaddy": "^1.0.0",
@@ -49,6 +49,14 @@
   },
   "consumes": {
     "context": {
+      "version": "^1.0.0",
+      "optional": true
+    },
+    "github": {
+      "version": "^1.0.0",
+      "optional": true
+    },
+    "quota": {
       "version": "^1.0.0",
       "optional": true
     }
@@ -105,12 +113,12 @@
       {
         "id": "git-review",
         "label": {
-          "zh-CN": "Git 审批与 GitHub",
-          "en": "Git Review & GitHub"
+          "zh-CN": "Git 变更审查",
+          "en": "Git Review"
         },
         "title": {
-          "zh-CN": "打开 Git Diff 审批与 GitHub Issue/PR 面板",
-          "en": "Open Git Diff Review & GitHub Issue/PR Panel"
+          "zh-CN": "打开 Git 变更审查与快捷交付面板",
+          "en": "Open Git Review & Quick Delivery Panel"
         },
         "order": 40
       }

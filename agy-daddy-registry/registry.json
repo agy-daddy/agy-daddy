@@ -533,8 +533,8 @@
       "shortName": "viewer",
       "name": "全能文件检视台",
       "description": {
-        "zh-CN": "大文件流式检视台与只读 Git 行内 Diff：支持超大音视频逐帧/打点、大体积 CSV 筛选、SVG 无损缩放与字体样张预览",
-        "en": "Streaming Omni Viewer and read-only Git inline diff: large media frame-step & cue markers, virtualized CSV/TSV, lossless SVG canvas, and font specimens"
+        "zh-CN": "大文件流式检视台与 Git 行内 Diff 审查交付：支持超大音视频逐帧/打点、大体积 CSV 筛选、SVG 无损缩放、字体样张预览与本地审查后快捷提交/推送/创建 PR",
+        "en": "Streaming Omni Viewer and Git inline diff review & delivery: large media frame-step & cue markers, virtualized CSV/TSV, lossless SVG canvas, font specimens, and quick Commit/Push/PR"
       },
       "layer": 2,
       "category": "productivity",
@@ -565,7 +565,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-viewer",
       "localRepo": "agy-daddy-plugin-viewer",
-      "manifestSha512": "sha512-VSS9perx41LOt/Arp3XSeFLV9pz0ovKpKDad7VyLNXRcxqQIGO3PDfsbOi/Szua39yAILYULFoamdTfo9aWHFg==",
+      "manifestSha512": "sha512-lkbFGM57vgNtsp2w5/55ZEA18jqFnyQQo8k17aaRI7Wnxro1dtdqffe0a5P3NioKHnvTCKtYP9HK9baStm7u9Q==",
       "displayName": {
         "zh-CN": "全能文件检视台",
         "en": "Omni File Viewer & Diff"

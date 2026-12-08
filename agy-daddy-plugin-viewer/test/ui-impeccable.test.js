@@ -278,3 +278,226 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
     await browser.close();
   }
 });
+
+test('viewer git-delivery-bar satisfies <=40px bar, no overflow, and form bounds across 1280x800 & 1024x680 light/dark', async (t) => {
+  const pw = loadPlaywright();
+  if (!pw) {
+    if (process.env.AGY_REQUIRE_PLAYWRIGHT === '1') {
+      assert.fail('Playwright is required when AGY_REQUIRE_PLAYWRIGHT=1');
+    }
+    t.skip('Playwright not installed in this environment');
+    return;
+  }
+
+  const bundledCode = bundlePluginRendererSource(RENDERER_PATH);
+  const browser = await pw.chromium.launch({ headless: true });
+  try {
+    const viewports = [
+      { width: 1280, height: 800 },
+      { width: 1024, height: 680 }
+    ];
+    const themes = ['light', 'dark'];
+
+    for (const vp of viewports) {
+      for (const theme of themes) {
+        const context = await browser.newContext({ viewport: vp });
+        const page = await context.newPage();
+        try {
+          await page.setContent(`<!doctype html>
+<html lang="zh-CN" data-agy-theme="${theme}">
+<head><meta charset="utf-8"><style>
+:root {
+  --ag-bg-panel: ${theme === 'light' ? '#ffffff' : '#101012'};
+  --ag-bg-card: ${theme === 'light' ? '#f8fafc' : '#18181b'};
+  --ag-bg-subcard: ${theme === 'light' ? 'rgba(15,23,42,0.05)' : 'rgba(161,161,170,0.09)'};
+  --ag-bg-input: ${theme === 'light' ? '#ffffff' : 'rgba(255,255,255,0.06)'};
+  --ag-text-primary: ${theme === 'light' ? '#0f172a' : '#f4f4f5'};
+  --ag-text-secondary: ${theme === 'light' ? '#475569' : '#a1a1aa'};
+  --ag-border-card: ${theme === 'light' ? 'rgba(15,23,42,0.14)' : 'rgba(161,161,170,0.22)'};
+  --ag-effective-accent: ${theme === 'light' ? '#7c3aed' : '#a78bfa'};
+  --ag-accent-bg: ${theme === 'light' ? 'rgba(124,58,237,0.10)' : 'rgba(167,139,250,0.16)'};
+  --ag-text-success: ${theme === 'light' ? '#15803d' : '#4ade80'};
+  --ag-text-danger: ${theme === 'light' ? '#dc2626' : '#f87171'};
+  --ag-ring-warn: ${theme === 'light' ? '#d97706' : '#f59e0b'};
+  --ag-ring-danger: ${theme === 'light' ? '#dc2626' : '#ef4444'};
+}
+html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; }
+.layout { display: flex; width: 100%; height: 100%; }
+.main-col { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; height: 100%; }
+.file-header { display: flex; align-items: center; gap: 8px; padding: 8px 14px; }
+.file-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.right-sidebar { width: 420px; flex-shrink: 0; height: 100%; border-left: 1px solid var(--ag-border-card); display: flex; flex-direction: column; }
+</style></head>
+<body>
+  <div class="layout">
+    <div class="main-col">
+      <div id="fv-header" class="file-header" data-file-path="/workspace/demo/sample.ts">
+        <span>sample.ts</span>
+      </div>
+      <div id="fv-body" class="file-body"></div>
+    </div>
+    <div id="rs-body" class="right-sidebar"></div>
+  </div>
+</body>
+</html>`);
+
+          const metrics = await page.evaluate(async ({ code, vpWidth, vpHeight }) => {
+            const headerEl = document.getElementById('fv-header');
+            const rsBody = document.getElementById('rs-body');
+            let viewerService = null;
+            let sidebarEntry = null;
+
+            const ctx = {
+              settings: {
+                get: () => ({ enabled: true, showHeaderSwitchButton: true, enableGitDiff: true }),
+                onChange: () => () => {}
+              },
+              events: { on: () => () => {}, emit: async () => {} },
+              services: { provide: (_n, api) => { viewerService = api; return () => {}; } },
+              rightSidebar: {
+                registerEntry: (entry) => {
+                  sidebarEntry = entry;
+                  return { dispose: () => {} };
+                }
+              },
+              anchors: {
+                query: (n) => n === 'fileViewer.header' ? headerEl : null,
+                observe: (n, cb) => { if (n === 'fileViewer.header') cb(headerEl); return () => {}; }
+              },
+              bridge: {
+                post: async (route) => {
+                  if (route === '/file/inspect') {
+                    return { authorized: true, exists: true, filePath: '/workspace/demo/sample.ts', category: 'other', ext: '.ts', gitChanged: true, gitStats: { additions: 3, deletions: 1 } };
+                  }
+                  if (route === '/diff/file' || route === '/git/diff') {
+                    return {
+                      ok: true, state: 'OK', repoName: 'agy-daddy', branch: 'feat/AGYD-132-very-long-branch-name', status: 'M',
+                      relPath: 'src/a.ts', stats: { additions: 1, deletions: 1 },
+                      files: [{
+                        relPath: 'src/a.ts',
+                        hunks: [{
+                          header: '@@ -1,1 +1,2 @@',
+                          lines: [
+                            { type: 'del', oldLine: 1, newLine: null, content: 'const a = 1;' },
+                            { type: 'add', oldLine: null, newLine: 1, content: 'const a = 2;' }
+                          ]
+                        }]
+                      }],
+                      hunks: [{
+                        header: '@@ -1,1 +1,2 @@',
+                        lines: [
+                          { type: 'del', oldLine: 1, newLine: null, content: 'const a = 1;' },
+                          { type: 'add', oldLine: null, newLine: 1, content: 'const a = 2;' }
+                        ]
+                      }]
+                    };
+                  }
+                  if (route === '/diff/workspace') {
+                    return {
+                      ok: true, isGitRepo: true, repoRoot: '/workspace/demo', repoName: 'agy-daddy', branch: 'feat/AGYD-132-very-long-branch-name',
+                      files: [{ filePath: '/workspace/demo/src/a.ts', relPath: 'src/a.ts', status: 'M', additions: 1, deletions: 1 }]
+                    };
+                  }
+                  if (route === '/git/changes') {
+                    return {
+                      ok: true, repoRoot: '/workspace/demo', repoName: 'agy-daddy', branch: 'feat/AGYD-132-very-long-branch-name',
+                      files: [{ relPath: 'src/a.ts', status: 'M' }]
+                    };
+                  }
+                  if (route === '/git/recovery/list') {
+                    return { ok: true, recoveryPoints: [] };
+                  }
+                  if (route === '/git/delivery-state') {
+                    return {
+                      ok: true, repoRoot: '/workspace/demo', branch: 'feat/AGYD-132-very-long-branch-name',
+                      counts: { total: 1, staged: 1, unstaged: 1, untracked: 0, conflicted: 0 },
+                      upstream: 'origin/feat/AGYD-132', hasUpstream: true, ahead: 1, behind: 0,
+                      hasGithubRemote: true, githubBaseUrl: 'https://github.com/agy-daddy/agy-daddy',
+                      lastCommitSubject: 'feat(viewer): initial',
+                      branches: [{ name: 'main', current: false, remote: false }]
+                    };
+                  }
+                  return { ok: true };
+                }
+              }
+            };
+
+            const mod = { exports: {} };
+            (new Function('module', 'exports', code))(mod, mod.exports);
+            await mod.exports.mount(ctx);
+            await new Promise((r) => setTimeout(r, 60));
+
+            // 1. Single-file diff must NOT mount git-delivery-bar
+            await viewerService.openFileDiff();
+            await new Promise((r) => setTimeout(r, 80));
+            const stageSr = document.getElementById('agy-viewer-stage-host')?.shadowRoot;
+            const stageDeliveryBars = stageSr?.querySelectorAll('[data-testid="git-delivery-bar"]').length || 0;
+
+            // 2. Mount right sidebar review panel (420px compact)
+            const disposeSidebar = sidebarEntry.render(rsBody);
+            await new Promise((r) => setTimeout(r, 80));
+            const rsBar = rsBody.querySelector('[data-testid="git-delivery-bar"] .agy-v-delivery-bar');
+            const rsBarRect = rsBar?.getBoundingClientRect();
+            const rsOverflowBtn = rsBody.querySelector('[aria-haspopup="menu"]');
+            const rsHasGithubTab = rsBody.textContent.includes('GitHub');
+
+            // 3. Open workspace diff drawer
+            await viewerService.openDiffDrawer();
+            await new Promise((r) => setTimeout(r, 100));
+            const drawerSr = document.getElementById('agy-viewer-drawer-host')?.shadowRoot;
+            const drawerBar = drawerSr?.querySelector('.agy-v-delivery-bar');
+            const drawerBarRect = drawerBar?.getBoundingClientRect();
+            const diffPane = drawerSr?.querySelector('.agy-v-stage-root');
+            const diffPaneRect = diffPane?.getBoundingClientRect();
+
+            // Expand commit form inside drawer
+            const commitToggle = Array.from(drawerSr?.querySelectorAll('.agy-v-delivery-btn') || []).find((b) => b.textContent === '提交' || b.textContent === 'Commit');
+            commitToggle?.click();
+            await new Promise((r) => setTimeout(r, 30));
+            const commitForm = drawerSr?.querySelector('[data-testid="git-commit-form"]');
+            const commitFormRect = commitForm?.getBoundingClientRect();
+
+            // Expand PR form inside drawer
+            const prToggle = Array.from(drawerSr?.querySelectorAll('.agy-v-delivery-btn') || []).find((b) => b.textContent === '创建 PR' || b.textContent === 'Create PR');
+            prToggle?.click();
+            await new Promise((r) => setTimeout(r, 30));
+            const prForm = drawerSr?.querySelector('[data-testid="git-pr-form"]');
+            const prFormRect = prForm?.getBoundingClientRect();
+
+            disposeSidebar();
+
+            return {
+              stageDeliveryBars,
+              rsHasGithubTab,
+              rsHasOverflowMenu: Boolean(rsOverflowBtn),
+              rsBarHeight: rsBarRect?.height || 0,
+              rsBarBottomOk: Boolean(rsBarRect && rsBarRect.bottom <= vpHeight + 1),
+              drawerBarHeight: drawerBarRect?.height || 0,
+              drawerBarBottomOk: Boolean(drawerBarRect && drawerBarRect.bottom <= vpHeight + 1),
+              diffPaneHeight: diffPaneRect?.height || 0,
+              commitFormOk: Boolean(commitFormRect && commitFormRect.top >= 0 && commitFormRect.bottom <= vpHeight + 1),
+              prFormOk: Boolean(prFormRect && prFormRect.top >= 0 && prFormRect.bottom <= vpHeight + 1),
+              docOverflow: document.documentElement.scrollWidth > window.innerWidth
+            };
+          }, { code: bundledCode, vpWidth: vp.width, vpHeight: vp.height });
+
+          assert.equal(metrics.stageDeliveryBars, 0, 'mountDiffStage must not mount delivery bar');
+          assert.equal(metrics.rsHasGithubTab, false, 'Right sidebar must not have GitHub tab');
+          assert.equal(metrics.rsHasOverflowMenu, true, 'Narrow 420px sidebar collapses secondary actions to overflow menu');
+          assert.ok(metrics.rsBarHeight > 0 && metrics.rsBarHeight <= 40, `Sidebar delivery bar height ${metrics.rsBarHeight} <= 40px`);
+          assert.equal(metrics.rsBarBottomOk, true, 'Sidebar delivery bar within viewport');
+          assert.ok(metrics.drawerBarHeight > 0 && metrics.drawerBarHeight <= 40, `Drawer delivery bar height ${metrics.drawerBarHeight} <= 40px`);
+          assert.equal(metrics.drawerBarBottomOk, true, 'Drawer delivery bar within viewport');
+          assert.ok(metrics.diffPaneHeight >= 100, `Diff pane height ${metrics.diffPaneHeight} not squeezed`);
+          assert.equal(metrics.commitFormOk, true, 'Commit form within viewport bounds');
+          assert.equal(metrics.prFormOk, true, 'PR form within viewport bounds');
+          assert.equal(metrics.docOverflow, false, `${vp.width}x${vp.height} ${theme}: no horizontal overflow`);
+        } finally {
+          await context.close();
+        }
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});

@@ -17,8 +17,15 @@ const { validatePathAccess } = require('./path-guard');
 const { createWorkspaceRootsResolver } = require('./workspace-roots');
 const { inspectCsvHeaderSample, createCsvEngine } = require('./csv-engine');
 const { createGatewayServer } = require('./gateway-server');
-const { createGitDiffService } = require('./git-diff-service');
+const { createGitDiffService, probeRepoDeliveryMeta } = require('./git-diff-service');
 const { computeFileFingerprint, createMarkersStore } = require('./markers-store');
+const {
+  generateLocalCommitDraft,
+  buildCommitMessagePrompt,
+  cleanCommitMessageOutput,
+  buildCommitModelCandidates,
+  selectCommitModelCandidates
+} = require('./commit-message');
 
 function isTestMode() {
   return (
@@ -340,10 +347,264 @@ async function activate(host) {
         const repoPath = await resolveRepoPath(body);
         return await fn({ ...(body || {}), repoPath });
       } catch (err) {
-        return { ok: false, errorCode: err?.code || 'GITHUB_ERROR', message: err?.message || String(err) };
+        return { ok: false, errorCode: err?.code || err?.errorCode || 'GITHUB_ERROR', message: err?.message || String(err) };
       }
     };
   }
+
+  let modelCache = { candidates: [], fetchedAt: 0 };
+
+  async function resolveFastModelCandidates(opts = {}) {
+    let candidates = [];
+    if (!opts.forceRefreshModels && modelCache.candidates.length > 0 && (Date.now() - modelCache.fetchedAt) < 60000) {
+      candidates = modelCache.candidates;
+    }
+
+    if (candidates.length === 0 && !Array.isArray(opts.availableModels) && typeof host?.rpc?.call === 'function') {
+      try {
+        const userStatus = await host.rpc.call('GetUserStatus', {}, { timeoutMs: 8000 });
+        const cfgData = userStatus?.userStatus?.cascadeModelConfigData || userStatus?.cascadeModelConfigData || null;
+        const built = buildCommitModelCandidates(cfgData);
+        if (built.length > 0) {
+          candidates = built;
+          modelCache = { candidates: built, fetchedAt: Date.now() };
+        }
+      } catch {}
+    }
+
+    if (candidates.length === 0) {
+      let availableModels = Array.isArray(opts.availableModels) ? opts.availableModels : [];
+      if (availableModels.length === 0 && typeof host?.rpc?.call === 'function') {
+        try {
+          const res = await host.rpc.call('GetAvailableModels', { forceRefresh: false }, { timeoutMs: 8000 });
+          availableModels = res?.response?.models || res?.models || [];
+        } catch {}
+      }
+      let quotaSnap = opts.quotaSnapshot || null;
+      if (!quotaSnap && typeof host?.services?.call === 'function') {
+        try {
+          const qRes = await host.services.call('quota', 'getSnapshot', [], { optional: true });
+          if (qRes?.ok) quotaSnap = qRes.value;
+        } catch {}
+      }
+      candidates = selectCommitModelCandidates(availableModels, quotaSnap);
+    }
+
+    return candidates;
+  }
+
+  function formatDiffPayloadToText(diffRes) {
+    if (!diffRes || !Array.isArray(diffRes.files)) return '';
+    const chunks = [];
+    for (const f of diffRes.files) {
+      chunks.push(`--- a/${f.relPath || f.path || ''}`);
+      chunks.push(`+++ b/${f.relPath || f.path || ''}`);
+      for (const h of (f.hunks || [])) {
+        if (h.header) chunks.push(h.header);
+        for (const ln of (h.lines || [])) {
+          const prefix = ln.type === 'add' ? '+' : (ln.type === 'del' ? '-' : ' ');
+          chunks.push(`${prefix}${ln.content ?? ''}`);
+        }
+      }
+    }
+    return chunks.join('\n');
+  }
+
+  function parseTrackCounts(track = '') {
+    const s = String(track || '');
+    const aheadMatch = s.match(/ahead\s+(\d+)/i);
+    const behindMatch = s.match(/behind\s+(\d+)/i);
+    return {
+      ahead: aheadMatch ? Number(aheadMatch[1]) : 0,
+      behind: behindMatch ? Number(behindMatch[1]) : 0
+    };
+  }
+
+  const gitDeliveryState = wrapGitCall(async (p) => {
+    const [statusRes, branchesRes] = await Promise.all([
+      host.git.getStatus({ repoPath: p.repoPath }),
+      typeof host.git.listBranches === 'function'
+        ? host.git.listBranches({ repoPath: p.repoPath, includeRemote: Boolean(p.includeRemote) }).catch(() => null)
+        : Promise.resolve(null)
+    ]);
+    const meta = await probeRepoDeliveryMeta(statusRes.repoRoot);
+    const branchList = Array.isArray(branchesRes?.branches) ? branchesRes.branches : [];
+    const currentEntry = branchList.find((b) => b.current || b.name === statusRes.branch) || null;
+    const upstream = currentEntry?.upstream || null;
+    const { ahead, behind } = parseTrackCounts(currentEntry?.track || '');
+    return {
+      ...statusRes,
+      upstream,
+      hasUpstream: Boolean(upstream),
+      ahead,
+      behind,
+      branches: branchList.map((b) => ({ name: b.name, current: b.current, upstream: b.upstream, remote: b.remote })),
+      ...meta
+    };
+  });
+
+  const gitCommit = wrapGitCall(async (p) => {
+    if (p.amend === true || p.noVerify === true) {
+      return { ok: false, errorCode: 'GIT_UNSAFE_OPTION', message: 'amend and noVerify options are prohibited' };
+    }
+    return await host.git.commit({
+      repoPath: p.repoPath,
+      message: p.message,
+      stagedOnly: true
+    });
+  });
+
+  const gitPush = wrapGitCall(async (p) => {
+    return await host.git.push({
+      repoPath: p.repoPath,
+      remote: p.remote || 'origin',
+      branch: p.branch,
+      setUpstream: Boolean(p.setUpstream),
+      approvalTimeoutMs: p.approvalTimeoutMs,
+      sessionId: p.sessionId
+    });
+  });
+
+  const gitBranches = wrapGitCall((p) => host.git.listBranches(p));
+
+  const generateCommitMessage = wrapGitCall(async (p) => {
+    const [statusRes, changesRes] = await Promise.all([
+      host.git.getStatus({ repoPath: p.repoPath }),
+      host.git.listChanges({ repoPath: p.repoPath, scope: 'staged' })
+    ]);
+    const files = Array.isArray(changesRes?.files) ? changesRes.files : [];
+    if (files.length === 0) {
+      return {
+        ok: false,
+        errorCode: 'GIT_NOTHING_TO_COMMIT',
+        message: 'No staged changes to generate commit message for'
+      };
+    }
+    const branch = statusRes?.branch || '';
+    const localDraft = generateLocalCommitDraft({ files, branch, type: p.type });
+    if (p.mode === 'local') {
+      return { ok: true, source: 'local', ...localDraft };
+    }
+
+    if (typeof host?.rpc?.call !== 'function') {
+      return { ok: true, source: 'local-fallback', ...localDraft, attempts: [] };
+    }
+
+    const diffRes = await host.git.getDiff({ repoPath: p.repoPath, scope: 'staged', contextLines: 2 }).catch(() => null);
+    const diffText = formatDiffPayloadToText(diffRes);
+    const prompt = buildCommitMessagePrompt({
+      files,
+      branch,
+      diffText,
+      preferredType: p.type
+    });
+
+    const startedAt = Date.now();
+    const overallBudgetMs = Number(p.overallTimeoutMs) > 0 ? Number(p.overallTimeoutMs) : 30000;
+    const attemptTimeoutMs = Number(p.attemptTimeoutMs) > 0 ? Number(p.attemptTimeoutMs) : 15000;
+    const candidates = await resolveFastModelCandidates(p);
+    const attempts = [];
+
+    for (const cand of candidates.slice(0, 4)) {
+      const remainingMs = overallBudgetMs - (Date.now() - startedAt);
+      if (remainingMs <= 500) break;
+      const modelEnum = String(cand?.model || '').trim();
+      if (!modelEnum) continue;
+      const callTimeoutMs = Math.max(1, Math.min(attemptTimeoutMs, remainingMs));
+      try {
+        const resPayload = await host.rpc.call(
+          'GetModelResponse',
+          { prompt, model: modelEnum },
+          { timeoutMs: callTimeoutMs, retryOnTimeout: false }
+        );
+        const rawResp = resPayload?.response ?? resPayload?.text ?? '';
+        const cleaned = cleanCommitMessageOutput(rawResp);
+        if (!cleaned) {
+          const emptyErr = new Error('Model returned empty or non-conventional commit message');
+          emptyErr.status = 200;
+          throw emptyErr;
+        }
+        const [subjectLine, ...rest] = cleaned.split('\n');
+        const typeMatch = subjectLine.match(/^([a-z]+)/i);
+        return {
+          ok: true,
+          source: 'llm',
+          type: typeMatch ? typeMatch[1].toLowerCase() : localDraft.type,
+          subject: subjectLine.trim(),
+          body: rest.join('\n').trim(),
+          message: cleaned,
+          model: modelEnum,
+          label: cand.label || modelEnum,
+          attempts
+        };
+      } catch (err) {
+        const msg = String(err?.message || 'failed');
+        const statusMatch = msg.match(/\bHTTP\s+(\d{3})\b/i);
+        const status = Number(err?.status || (statusMatch ? statusMatch[1] : 0));
+        attempts.push({ model: modelEnum, label: cand.label || modelEnum, status, error: msg });
+        if (status === 401 || status === 403) break;
+      }
+    }
+
+    return {
+      ok: true,
+      source: 'local-fallback',
+      ...localDraft,
+      attempts
+    };
+  });
+
+  const githubCreatePull = wrapGitHubCall(async (p) => {
+    const pullParams = {
+      repoPath: p.repoPath,
+      title: p.title,
+      body: p.body || '',
+      ...(p.base ? { base: p.base } : {}),
+      ...(p.head ? { head: p.head } : {}),
+      draft: Boolean(p.draft)
+    };
+
+    if (typeof host?.services?.call === 'function') {
+      try {
+        const svcRes = await host.services.call('github', 'createPull', [pullParams], { optional: true });
+        const unavailable = !svcRes
+          || svcRes.skipped === true
+          || svcRes.errorCode === 'SERVICE_NOT_FOUND'
+          || svcRes.error === 'SERVICE_NOT_FOUND'
+          || svcRes.reason === 'SERVICE_NOT_FOUND';
+        if (!unavailable) {
+          const inner = (svcRes && typeof svcRes === 'object' && 'value' in svcRes) ? svcRes.value : svcRes;
+          if (inner && inner.ok) {
+            return { ...inner, via: 'plugin:github' };
+          }
+          if (svcRes.ok === false) {
+            return {
+              ok: false,
+              errorCode: svcRes.errorCode || inner?.errorCode || 'GITHUB_ERROR',
+              message: svcRes.message || inner?.message || 'Create PR failed',
+              via: 'plugin:github'
+            };
+          }
+          if (inner && inner.ok === false) {
+            return { ...inner, via: 'plugin:github' };
+          }
+        }
+      } catch (err) {
+        const code = err?.code || err?.errorCode || '';
+        if (code !== 'SERVICE_NOT_FOUND') {
+          return {
+            ok: false,
+            errorCode: code || 'GITHUB_ERROR',
+            message: err?.message || String(err),
+            via: 'plugin:github'
+          };
+        }
+      }
+    }
+
+    const res = await host.github.createPull(pullParams);
+    return { ...res, via: 'host:github' };
+  });
 
   const serviceMethods = {
     inspectFile,
@@ -354,21 +615,19 @@ async function activate(host) {
     getWorkspaceDiff: (body = {}) => gitDiffService.getWorkspaceChanges({ ...(body || {}), settings: currentSettings, host }),
     getDiffContext: (body = {}) => gitDiffService.getContextLines({ ...(body || {}), settings: currentSettings, host }),
     gitStatus: wrapGitCall((p) => host.git.getStatus(p)),
+    gitDeliveryState,
     gitChanges: wrapGitCall((p) => host.git.listChanges(p)),
     gitDiff: wrapGitCall((p) => host.git.getDiff(p)),
     gitAccept: wrapGitCall((p) => host.git.accept(p)),
     gitReject: wrapGitCall((p) => host.git.reject(p)),
+    gitCommit,
+    gitPush,
+    gitBranches,
+    generateCommitMessage,
     gitListRecoveryPoints: wrapGitCall((p) => host.git.listRecoveryPoints(p)),
     gitRestoreRecoveryPoint: wrapGitCall((p) => host.git.restoreRecoveryPoint(p)),
     githubRepoInfo: wrapGitHubCall((p) => host.github.getRepoInfo(p)),
-    githubListIssues: wrapGitHubCall((p) => host.github.listIssues(p)),
-    githubGetIssue: wrapGitHubCall((p) => host.github.getIssue(p)),
-    githubListPulls: wrapGitHubCall((p) => host.github.listPulls(p)),
-    githubGetPull: wrapGitHubCall((p) => host.github.getPull(p)),
-    githubGetPullDiff: wrapGitHubCall((p) => host.github.getPullDiff(p)),
-    githubCommentIssue: wrapGitHubCall((p) => host.github.commentIssue(p)),
-    githubCommentPull: wrapGitHubCall((p) => host.github.commentPull(p)),
-    githubReviewPull: wrapGitHubCall((p) => host.github.reviewPull(p)),
+    githubCreatePull,
     getMarkers: getMarkersForFile,
     saveMarkers: saveMarkersForFile,
     async browseAllowedRoot(opts = {}) {
@@ -409,21 +668,19 @@ async function activate(host) {
     disposers.push(await host.bridge.registerRoute('/diff/workspace', (body) => serviceMethods.getWorkspaceDiff(body || {})));
     disposers.push(await host.bridge.registerRoute('/diff/context', (body) => serviceMethods.getDiffContext(body || {})));
     disposers.push(await host.bridge.registerRoute('/git/status', (body) => serviceMethods.gitStatus(body || {})));
+    disposers.push(await host.bridge.registerRoute('/git/delivery-state', (body) => serviceMethods.gitDeliveryState(body || {})));
     disposers.push(await host.bridge.registerRoute('/git/changes', (body) => serviceMethods.gitChanges(body || {})));
     disposers.push(await host.bridge.registerRoute('/git/diff', (body) => serviceMethods.gitDiff(body || {})));
     disposers.push(await host.bridge.registerRoute('/git/accept', (body) => serviceMethods.gitAccept(body || {})));
     disposers.push(await host.bridge.registerRoute('/git/reject', (body) => serviceMethods.gitReject(body || {})));
+    disposers.push(await host.bridge.registerRoute('/git/commit', (body) => serviceMethods.gitCommit(body || {})));
+    disposers.push(await host.bridge.registerRoute('/git/push', (body) => serviceMethods.gitPush(body || {})));
+    disposers.push(await host.bridge.registerRoute('/git/branches', (body) => serviceMethods.gitBranches(body || {})));
+    disposers.push(await host.bridge.registerRoute('/git/commit-message/generate', (body) => serviceMethods.generateCommitMessage(body || {})));
     disposers.push(await host.bridge.registerRoute('/git/recovery/list', (body) => serviceMethods.gitListRecoveryPoints(body || {})));
     disposers.push(await host.bridge.registerRoute('/git/recovery/restore', (body) => serviceMethods.gitRestoreRecoveryPoint(body || {})));
     disposers.push(await host.bridge.registerRoute('/github/repo', (body) => serviceMethods.githubRepoInfo(body || {})));
-    disposers.push(await host.bridge.registerRoute('/github/issues', (body) => serviceMethods.githubListIssues(body || {})));
-    disposers.push(await host.bridge.registerRoute('/github/issue', (body) => serviceMethods.githubGetIssue(body || {})));
-    disposers.push(await host.bridge.registerRoute('/github/pulls', (body) => serviceMethods.githubListPulls(body || {})));
-    disposers.push(await host.bridge.registerRoute('/github/pull', (body) => serviceMethods.githubGetPull(body || {})));
-    disposers.push(await host.bridge.registerRoute('/github/pull/diff', (body) => serviceMethods.githubGetPullDiff(body || {})));
-    disposers.push(await host.bridge.registerRoute('/github/issue/comment', (body) => serviceMethods.githubCommentIssue(body || {})));
-    disposers.push(await host.bridge.registerRoute('/github/pull/comment', (body) => serviceMethods.githubCommentPull(body || {})));
-    disposers.push(await host.bridge.registerRoute('/github/pull/review', (body) => serviceMethods.githubReviewPull(body || {})));
+    disposers.push(await host.bridge.registerRoute('/github/pull/create', (body) => serviceMethods.githubCreatePull(body || {})));
     disposers.push(await host.bridge.registerRoute('/markers/get', (body) => serviceMethods.getMarkers(body || {})));
     disposers.push(await host.bridge.registerRoute('/markers/save', (body) => serviceMethods.saveMarkers(body || {})));
   }

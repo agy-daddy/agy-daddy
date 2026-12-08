@@ -50,6 +50,10 @@ test('approvals UI styles enforce focus-visible, reduced-motion, overscroll cont
   }
   assert.match(MODAL_STYLES, /overscroll-behavior:\s*contain/);
   assert.match(DRAWER_STYLES, /overscroll-behavior:\s*contain/);
+  // Isolated drawer Shadow DOM must include shared badge & button styles to prevent badge wrapping or unstyled controls
+  for (const selector of [/\.agy-a-badge\b/, /\.agy-a-close-btn\b/, /\.agy-a-btn-secondary\b/, /\.agy-a-btn-approve\b/, /\.agy-a-inline-actions\b/]) {
+    assert.match(DRAWER_STYLES, selector);
+  }
 });
 
 test('approvals UI satisfies Playwright real-browser geometry, interaction, diff/minibar, recovery, and cross-device sync across 1280x800 and 1024x680', async (t) => {

@@ -40,7 +40,9 @@ export type Permission =
   | 'git:write'
   | 'github:read'
   | 'github:write'
-  | 'agents:adapter';
+  | 'agents:adapter'
+  | 'approvals:request'
+  | 'approvals:respond';
 
 export interface LocalizedText {
   'zh-CN'?: string;
@@ -661,7 +663,7 @@ export interface CapabilityAuditEntry {
   pluginId: string;
   trustLevel: TrustLevel | 'host' | string;
   capability: string;
-  category: 'net' | 'fs' | 'process' | 'rpc' | 'host' | 'notifications' | 'git' | 'github' | 'ui' | 'other';
+  category: 'net' | 'fs' | 'process' | 'rpc' | 'host' | 'notifications' | 'git' | 'github' | 'approvals' | 'ui' | 'other';
   action: string;
   target: string;
   outcome: 'allowed' | 'denied' | 'failed';
@@ -773,6 +775,78 @@ export interface AgyHostApi {
   git: GitHostApi;
   github: GitHubHostApi;
   agents: ExternalAgentsHostApi;
+  approvals: ApprovalsHostApi;
+}
+
+export type ApprovalRiskLevel = 'low' | 'medium' | 'high' | 'critical';
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'cancelled';
+export type ApprovalDecision = 'approved' | 'rejected';
+
+export interface ApprovalRequestInput {
+  actionType: string;
+  riskLevel?: ApprovalRiskLevel;
+  title?: string;
+  summary?: string;
+  payload?: Record<string, unknown>;
+  worktreePath?: string | null;
+  sessionId?: string | null;
+  ttlMs?: number;
+}
+
+export interface ApprovalResolution {
+  decision: 'approved' | 'rejected' | 'expired' | 'cancelled';
+  actor: string;
+  channel: string;
+  reason?: string;
+}
+
+export interface ApprovalRecord {
+  approvalId: string;
+  actionType: string;
+  riskLevel: ApprovalRiskLevel;
+  title: string;
+  summary: string;
+  payload: Record<string, unknown>;
+  requesterPluginId: string;
+  worktreePath: string | null;
+  sessionId: string | null;
+  status: ApprovalStatus;
+  createdAt: string;
+  expiresAt: string;
+  resolvedAt: string | null;
+  resolution: ApprovalResolution | null;
+}
+
+export interface ApprovalResolveInput {
+  decision: ApprovalDecision;
+  actor?: string;
+  channel?: string;
+  reason?: string;
+}
+
+export interface ApprovalCancelInput {
+  actor?: string;
+  channel?: string;
+  reason?: string;
+}
+
+export interface ApprovalListFilters {
+  status?: ApprovalStatus;
+  actionType?: string;
+  requesterPluginId?: string;
+  sessionId?: string;
+  worktreePath?: string;
+  limit?: number;
+}
+
+export interface ApprovalsHostApi {
+  request(input: ApprovalRequestInput): ApprovalRecord | Promise<ApprovalRecord>;
+  waitForDecision(approvalId: string, options?: { signal?: AbortSignal }): Promise<ApprovalRecord>;
+  requestAndWait(input: ApprovalRequestInput, options?: { signal?: AbortSignal }): Promise<ApprovalRecord>;
+  resolve(approvalId: string, input: ApprovalResolveInput): ApprovalRecord | Promise<ApprovalRecord>;
+  cancel(approvalId: string, input?: ApprovalCancelInput): ApprovalRecord | Promise<ApprovalRecord>;
+  get(approvalId: string): ApprovalRecord | null | Promise<ApprovalRecord | null>;
+  list(filters?: ApprovalListFilters): ApprovalRecord[] | Promise<ApprovalRecord[]>;
 }
 
 export interface ExternalAgentAdapterCapabilities {

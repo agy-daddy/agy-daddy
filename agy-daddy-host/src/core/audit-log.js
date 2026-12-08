@@ -28,6 +28,7 @@ function inferCapabilityCategory(capability = '') {
   if (cap.startsWith('notifications:')) return 'notifications';
   if (cap.startsWith('github:')) return 'github';
   if (cap.startsWith('git:')) return 'git';
+  if (cap.startsWith('approvals:')) return 'approvals';
   if (cap.startsWith('ui:')) return 'ui';
   return 'other';
 }

@@ -6,31 +6,18 @@ const enUS = require('../locales/en.json');
 const SECTION_ID = 'agy-github-settings-section';
 const STYLE_ID = 'agy-github-settings-style';
 const PLUGIN_ID = 'agy-daddy.github';
+const HOST_SELECTORS = ['#agy-native-settings-mount', '#agy-daddy-host'];
 
 const SCOPED_CSS = `
 #${SECTION_ID} {
-  margin-top: 16px;
+  margin-top: 0;
 }
 #${SECTION_ID} .ag-gh-card {
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-#${SECTION_ID} .ag-gh-header {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-#${SECTION_ID} .ag-gh-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ag-text-primary, inherit);
-}
-#${SECTION_ID} .ag-gh-sub {
-  font-size: 12px;
-  color: var(--ag-text-muted, #888);
-  line-height: 1.45;
+  box-sizing: border-box;
 }
 #${SECTION_ID} .ag-gh-row {
   display: flex;
@@ -39,41 +26,46 @@ const SCOPED_CSS = `
   justify-content: space-between;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--ag-border, rgba(167, 139, 250, 0.22));
-  background: var(--ag-surface-subtle, rgba(167, 139, 250, 0.04));
+  border-radius: 10px;
+  border: 1px solid var(--ag-border-subcard, rgba(128, 128, 128, 0.22));
+  background: var(--ag-bg-subcard, rgba(128, 128, 128, 0.05));
+  min-width: 0;
+  box-sizing: border-box;
 }
 #${SECTION_ID} .ag-gh-row-meta {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
   flex: 1 1 220px;
 }
 #${SECTION_ID} .ag-gh-row-title {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--ag-text-primary, inherit);
-  word-break: break-all;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 #${SECTION_ID} .ag-gh-row-detail {
-  font-size: 11.5px;
-  color: var(--ag-text-muted, #888);
+  font-size: 12px;
+  color: var(--ag-text-muted, #8e8e98);
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
+  line-height: 1.45;
 }
 #${SECTION_ID} .ag-gh-badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 500;
-  border: 1px solid var(--ag-custom-token-accent, #a78bfa);
-  color: var(--ag-custom-token-accent, #a78bfa);
-  background: rgba(167, 139, 250, 0.1);
+  border: 1px solid var(--ag-accent-border, rgba(128, 128, 128, 0.28));
+  color: var(--ag-text-primary, inherit);
+  background: var(--ag-bg-subtle-pill, rgba(128, 128, 128, 0.1));
+  white-space: nowrap;
 }
 #${SECTION_ID} .ag-gh-actions {
   display: flex;
@@ -83,70 +75,92 @@ const SCOPED_CSS = `
 }
 #${SECTION_ID} .ag-gh-form {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 10px 12px;
   padding: 12px;
-  border-radius: 8px;
-  border: 1px solid var(--ag-border, rgba(167, 139, 250, 0.22));
+  border-radius: 10px;
+  border: 1px solid var(--ag-border-subcard, rgba(128, 128, 128, 0.22));
+  background: var(--ag-bg-subcard, rgba(128, 128, 128, 0.04));
+  box-sizing: border-box;
 }
 #${SECTION_ID} .ag-gh-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
+  min-width: 0;
 }
 #${SECTION_ID} .ag-gh-field-full {
   grid-column: 1 / -1;
 }
 #${SECTION_ID} .ag-gh-label {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
-  color: var(--ag-text-primary, inherit);
+  color: var(--ag-text-secondary, inherit);
 }
 #${SECTION_ID} .ag-gh-input,
 #${SECTION_ID} .ag-gh-select {
   width: 100%;
+  min-width: 0;
   box-sizing: border-box;
-  padding: 6px 9px;
-  border-radius: 6px;
-  border: 1px solid var(--ag-border, rgba(128, 128, 128, 0.3));
-  background: var(--ag-input-bg, transparent);
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ag-accent-border, rgba(128, 128, 128, 0.28));
+  background: var(--ag-bg-input, transparent);
   color: var(--ag-text-primary, inherit);
-  font-size: 12px;
+  font-size: 12.5px;
+  font-family: inherit;
+}
+#${SECTION_ID} .ag-gh-input::placeholder {
+  color: var(--ag-text-muted, #8e8e98);
 }
 #${SECTION_ID} .ag-gh-input:focus,
 #${SECTION_ID} .ag-gh-select:focus {
-  outline: 1.5px solid var(--ag-custom-token-accent, #a78bfa);
-  border-color: var(--ag-custom-token-accent, #a78bfa);
+  outline: 2px solid var(--ag-focus-ring, rgba(128, 128, 128, 0.4));
+  outline-offset: 1px;
+  border-color: var(--ag-effective-accent, currentColor);
 }
 #${SECTION_ID} .ag-gh-feedback {
   font-size: 12px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  border: 1px solid var(--ag-custom-token-accent, #a78bfa);
-  background: rgba(167, 139, 250, 0.08);
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--ag-accent-border, rgba(128, 128, 128, 0.28));
+  background: var(--ag-accent-bg, rgba(128, 128, 128, 0.08));
   color: var(--ag-text-primary, inherit);
-  line-height: 1.45;
+  line-height: 1.5;
   word-break: break-word;
 }
 #${SECTION_ID} .ag-gh-feedback[data-tone="error"] {
-  border-color: var(--ag-danger, #ef4444);
-  background: rgba(239, 68, 68, 0.08);
+  border-color: var(--ag-ring-danger, #ef4444);
+  background: rgba(239, 68, 68, 0.1);
+  color: var(--ag-text-danger, #f87171);
 }
 #${SECTION_ID} .ag-gh-inline-secret {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
+  width: 100%;
 }
 #${SECTION_ID} .ag-gh-inline-secret .ag-gh-input {
-  flex: 1 1 180px;
+  flex: 1 1 200px;
 }
 `;
+
+function extractLocaleFromState(val) {
+  if (!val) return '';
+  if (typeof val === 'string') return val.trim();
+  const obj = val && typeof val.value === 'object' && val.value !== null ? val.value : val;
+  if (!obj || typeof obj !== 'object') return '';
+  return String(obj.bcp47 || obj.locale || obj.lang || '').trim();
+}
+
+let cachedHostLocale = '';
 
 function pickLang(ctx) {
   const docLang = typeof document !== 'undefined' ? (document.documentElement?.lang || '') : '';
   const navLang = typeof navigator !== 'undefined' ? (navigator.language || '') : '';
-  const raw = String(ctx?.locale || docLang || navLang || 'zh-CN').toLowerCase();
+  const raw = String(ctx?.locale || cachedHostLocale || docLang || navLang || 'zh-CN').toLowerCase();
   return raw.startsWith('en') ? 'en' : 'zh-CN';
 }
 
@@ -158,10 +172,37 @@ function createTranslator(ctx) {
   };
 }
 
+async function callBridge(ctx, subPath, payload = {}) {
+  if (ctx?.bridge && typeof ctx.bridge.post === 'function') {
+    return await ctx.bridge.post(subPath, payload);
+  }
+  if (subPath === '/config' && ctx?.bridge && typeof ctx.bridge.get === 'function') {
+    return await ctx.bridge.get(subPath);
+  }
+  throw new Error('Bridge unavailable');
+}
+
+function findAncestorSection(node) {
+  if (!node) return null;
+  if (typeof node.closest === 'function') {
+    return node.closest('.ag-sv-section') || node;
+  }
+  let cur = node;
+  while (cur) {
+    if (String(cur.className || '').split(/\s+/).includes('ag-sv-section')) {
+      return cur;
+    }
+    cur = cur.parentNode || null;
+  }
+  return node;
+}
+
 function mountGithubSettingsSection(shadowRoot, ctx) {
   if (!shadowRoot) return null;
   const detailHeader = shadowRoot.querySelector?.(`#agy-plugin-detail-header[data-detail-plugin-id="${PLUGIN_ID}"]`);
-  const viewRoot = shadowRoot.querySelector?.('#agy-native-settings-root') || shadowRoot;
+  const viewRoot = shadowRoot.querySelector?.('#agy-native-settings-root')
+    || shadowRoot.querySelector?.('.ag-sv-body')
+    || shadowRoot;
   if (!detailHeader) {
     const stale = shadowRoot.querySelector?.(`#${SECTION_ID}`);
     if (stale && stale.parentNode) stale.parentNode.removeChild(stale);
@@ -184,39 +225,45 @@ function mountGithubSettingsSection(shadowRoot, ctx) {
   sectionEl.id = SECTION_ID;
   sectionEl.className = 'ag-sv-section';
 
+  const makeEmptyDraft = () => ({
+    id: '',
+    repoPath: '',
+    repo: '',
+    mode: 'gh',
+    patSource: 'keychain',
+    envVar: 'GITHUB_TOKEN',
+    pat: ''
+  });
+
   const state = {
     loading: true,
     config: null,
     feedback: null,
-    draft: {
-      id: '',
-      repoPath: '',
-      repo: '',
-      mode: 'gh',
-      patSource: 'keychain',
-      envVar: 'GITHUB_TOKEN',
-      pat: ''
-    },
+    draft: makeEmptyDraft(),
     defaultPatInput: ''
   };
 
   const render = () => {
+    if (typeof document === 'undefined' || !sectionEl.parentNode) return;
     sectionEl.innerHTML = '';
+
+    const head = document.createElement('div');
+    head.className = 'ag-sv-section-head';
+    const heading = document.createElement('div');
+    heading.className = 'ag-sv-section-heading';
+    const titleEl = document.createElement('h2');
+    titleEl.className = 'ag-sv-section-title';
+    titleEl.textContent = t('section.title');
+    const subEl = document.createElement('p');
+    subEl.className = 'ag-sv-section-desc';
+    subEl.textContent = t('section.subtitle');
+    heading.appendChild(titleEl);
+    heading.appendChild(subEl);
+    head.appendChild(heading);
+    sectionEl.appendChild(head);
 
     const card = document.createElement('div');
     card.className = 'settings-card-box ag-gh-card';
-
-    const header = document.createElement('div');
-    header.className = 'ag-gh-header';
-    const titleEl = document.createElement('div');
-    titleEl.className = 'ag-gh-title';
-    titleEl.textContent = t('section.title');
-    const subEl = document.createElement('div');
-    subEl.className = 'ag-gh-sub';
-    subEl.textContent = t('section.subtitle');
-    header.appendChild(titleEl);
-    header.appendChild(subEl);
-    card.appendChild(header);
 
     // Global default Keychain PAT box
     const defCfg = state.config?.defaultConfig || { mode: 'gh', patSource: 'keychain', hasKeychainSecret: false };
@@ -308,11 +355,11 @@ function mountGithubSettingsSection(shadowRoot, ctx) {
         const modeBadge = document.createElement('span');
         modeBadge.className = 'ag-gh-badge';
         if (proj.mode === 'gh') {
-          modeBadge.textContent = 'gh CLI';
+          modeBadge.textContent = t('project.badgeGh');
         } else if (proj.patSource === 'env') {
-          modeBadge.textContent = `PAT · Env (${proj.envVar || 'GITHUB_TOKEN'})`;
+          modeBadge.textContent = `${t('project.badgePatEnv')} (${proj.envVar || 'GITHUB_TOKEN'})`;
         } else {
-          modeBadge.textContent = `PAT · Keychain (${proj.hasKeychainSecret ? t('default.keychainConfigured') : t('default.keychainEmpty')})`;
+          modeBadge.textContent = `${t('project.badgePatKeychain')} (${proj.hasKeychainSecret ? t('default.keychainConfigured') : t('default.keychainEmpty')})`;
         }
         detail.appendChild(modeBadge);
         if (proj.repo && proj.repoPath) {
@@ -339,7 +386,10 @@ function mountGithubSettingsSection(shadowRoot, ctx) {
         const editBtn = document.createElement('button');
         editBtn.type = 'button';
         editBtn.className = 'ag-btn';
-        editBtn.textContent = proj.mode === 'pat' && proj.patSource === 'keychain' ? t('project.savePatBtn') : 'Edit';
+        editBtn.setAttribute('data-gh-edit-project', proj.id);
+        editBtn.textContent = proj.mode === 'pat' && proj.patSource === 'keychain'
+          ? t('project.savePatBtn')
+          : t('project.editBtn');
         editBtn.addEventListener('click', () => {
           state.draft = {
             id: proj.id,
@@ -355,7 +405,7 @@ function mountGithubSettingsSection(shadowRoot, ctx) {
 
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
-        delBtn.className = 'ag-btn';
+        delBtn.className = 'ag-btn ag-btn-danger';
         delBtn.setAttribute('data-gh-delete-project', proj.id);
         delBtn.textContent = t('project.deleteBtn');
         delBtn.addEventListener('click', () => {
@@ -501,6 +551,20 @@ function mountGithubSettingsSection(shadowRoot, ctx) {
 
     formActions.appendChild(saveBtn);
     formActions.appendChild(testDraftBtn);
+
+    if (state.draft.id) {
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'ag-btn';
+      cancelBtn.setAttribute('data-gh-cancel-edit', 'true');
+      cancelBtn.textContent = t('project.cancelEditBtn');
+      cancelBtn.addEventListener('click', () => {
+        state.draft = makeEmptyDraft();
+        render();
+      });
+      formActions.appendChild(cancelBtn);
+    }
+
     form.appendChild(formActions);
     card.appendChild(form);
 
@@ -518,7 +582,7 @@ function mountGithubSettingsSection(shadowRoot, ctx) {
 
   const loadConfig = async () => {
     try {
-      const res = await ctx?.bridge?.get?.('/config');
+      const res = await callBridge(ctx, '/config', {});
       if (res && res.ok) {
         state.config = res;
       }
@@ -535,10 +599,14 @@ function mountGithubSettingsSection(shadowRoot, ctx) {
       return;
     }
     try {
-      const res = await ctx.bridge.post('/keychain/set', { projectId, pat: cleanPat });
-      if (res?.ok) state.config = res;
-      if (typeof onClearInput === 'function') onClearInput();
-      state.feedback = { tone: 'info', text: t('status.keychainSaved') };
+      const res = await callBridge(ctx, '/keychain/set', { projectId, pat: cleanPat });
+      if (!res || res.ok === false) {
+        state.feedback = { tone: 'error', text: res?.error || res?.hint || 'KEYCHAIN_ERROR' };
+      } else {
+        state.config = res;
+        if (typeof onClearInput === 'function') onClearInput();
+        state.feedback = { tone: 'info', text: t('status.keychainSaved') };
+      }
     } catch (err) {
       state.feedback = { tone: 'error', text: err?.message || String(err) };
     }
@@ -547,9 +615,13 @@ function mountGithubSettingsSection(shadowRoot, ctx) {
 
   const handleClearKeychain = async (projectId) => {
     try {
-      const res = await ctx.bridge.post('/keychain/clear', { projectId });
-      if (res?.ok) state.config = res;
-      state.feedback = { tone: 'info', text: t('status.keychainCleared') };
+      const res = await callBridge(ctx, '/keychain/clear', { projectId });
+      if (!res || res.ok === false) {
+        state.feedback = { tone: 'error', text: res?.error || res?.hint || 'KEYCHAIN_ERROR' };
+      } else {
+        state.config = res;
+        state.feedback = { tone: 'info', text: t('status.keychainCleared') };
+      }
     } catch (err) {
       state.feedback = { tone: 'error', text: err?.message || String(err) };
     }
@@ -563,7 +635,7 @@ function mountGithubSettingsSection(shadowRoot, ctx) {
       return;
     }
     try {
-      const res = await ctx.bridge.post('/projects/save', {
+      const res = await callBridge(ctx, '/projects/save', {
         ...(state.draft.id ? { id: state.draft.id } : {}),
         repoPath: state.draft.repoPath.trim(),
         repo: state.draft.repo.trim(),
@@ -572,17 +644,13 @@ function mountGithubSettingsSection(shadowRoot, ctx) {
         envVar: state.draft.envVar.trim() || 'GITHUB_TOKEN',
         ...(state.draft.pat.trim() ? { pat: state.draft.pat.trim() } : {})
       });
-      if (res?.ok) state.config = res;
-      state.draft = {
-        id: '',
-        repoPath: '',
-        repo: '',
-        mode: 'gh',
-        patSource: 'keychain',
-        envVar: 'GITHUB_TOKEN',
-        pat: ''
-      };
-      state.feedback = { tone: 'info', text: t('status.saved') };
+      if (!res || res.ok === false) {
+        state.feedback = { tone: 'error', text: res?.error || res?.hint || 'SAVE_FAILED' };
+      } else {
+        state.config = res;
+        state.draft = makeEmptyDraft();
+        state.feedback = { tone: 'info', text: t('status.saved') };
+      }
     } catch (err) {
       state.feedback = { tone: 'error', text: err?.message || String(err) };
     }
@@ -591,9 +659,13 @@ function mountGithubSettingsSection(shadowRoot, ctx) {
 
   const handleDeleteProject = async (id) => {
     try {
-      const res = await ctx.bridge.post('/projects/delete', { id });
-      if (res?.ok) state.config = res;
-      state.feedback = { tone: 'info', text: t('status.deleted') };
+      const res = await callBridge(ctx, '/projects/delete', { id });
+      if (!res || res.ok === false) {
+        state.feedback = { tone: 'error', text: res?.error || res?.hint || 'DELETE_FAILED' };
+      } else {
+        state.config = res;
+        state.feedback = { tone: 'info', text: t('status.deleted') };
+      }
     } catch (err) {
       state.feedback = { tone: 'error', text: err?.message || String(err) };
     }
@@ -604,7 +676,7 @@ function mountGithubSettingsSection(shadowRoot, ctx) {
     state.feedback = { tone: 'info', text: t('status.testing') };
     render();
     try {
-      const res = await ctx.bridge.post('/test-auth', { repoPath, repo });
+      const res = await callBridge(ctx, '/test-auth', { repoPath, repo });
       if (res?.ready) {
         const scopeText = Array.isArray(res.scopes) && res.scopes.length > 0
           ? ` | ${t('status.scopes')}: ${res.scopes.join(', ')}`
@@ -617,7 +689,7 @@ function mountGithubSettingsSection(shadowRoot, ctx) {
         const dockHint = res?.errorCode === 'PAT_MISSING' && res?.source === 'env' ? ` ${t('hint.dockEnv')}` : '';
         state.feedback = {
           tone: 'error',
-          text: `${t('status.notReady')} [${res?.errorCode || 'ERROR'}]: ${res?.hint || ''}${dockHint}`
+          text: `${t('status.notReady')} [${res?.errorCode || 'ERROR'}]: ${res?.hint || res?.error || ''}${dockHint}`
         };
       }
     } catch (err) {
@@ -628,39 +700,68 @@ function mountGithubSettingsSection(shadowRoot, ctx) {
 
   const formNode = shadowRoot.querySelector?.('#agy-plugin-detail-form');
   const actionsNode = shadowRoot.querySelector?.('#agy-plugin-detail-actions');
-  if (actionsNode && actionsNode.parentNode) {
-    actionsNode.parentNode.insertBefore(sectionEl, actionsNode);
-  } else if (formNode && formNode.parentNode) {
-    formNode.parentNode.insertBefore(sectionEl, formNode.nextSibling);
+  const actionsAnchor = findAncestorSection(actionsNode);
+  const formAnchor = findAncestorSection(formNode);
+  if (actionsAnchor && actionsAnchor.parentNode) {
+    actionsAnchor.parentNode.insertBefore(sectionEl, actionsAnchor);
+  } else if (formAnchor && formAnchor.parentNode) {
+    formAnchor.parentNode.insertBefore(sectionEl, formAnchor.nextSibling || null);
   } else {
     viewRoot.appendChild(sectionEl);
   }
 
+  sectionEl.__agyGithubRerender = render;
   render();
   void loadConfig();
   return sectionEl;
 }
 
-function activate(ctx) {
-  if (typeof document === 'undefined') return () => {};
+let activeCleanup = null;
 
-  let shadowObserver = null;
-  let observedShadow = null;
+function dispose() {
+  if (typeof activeCleanup === 'function') {
+    const fn = activeCleanup;
+    activeCleanup = null;
+    try { fn(); } catch {}
+  }
+}
 
-  const sync = () => {
-    const mountHost = document.querySelector('#agy-native-settings-mount');
-    const sr = mountHost?.shadowRoot || null;
-    if (sr && sr !== observedShadow) {
-      if (shadowObserver) shadowObserver.disconnect();
-      observedShadow = sr;
-      if (typeof MutationObserver === 'function') {
-        shadowObserver = new MutationObserver(() => {
-          mountGithubSettingsSection(sr, ctx);
-        });
-        shadowObserver.observe(sr, { childList: true, subtree: true });
+function mount(ctx) {
+  dispose();
+  if (typeof document === 'undefined') {
+    activeCleanup = () => {};
+    return activeCleanup;
+  }
+
+  const shadowObservers = new Map();
+
+  const getCandidateShadowRoots = () => {
+    const roots = [];
+    for (const sel of HOST_SELECTORS) {
+      const hostEl = document.querySelector?.(sel);
+      if (hostEl?.shadowRoot && !roots.includes(hostEl.shadowRoot)) {
+        roots.push(hostEl.shadowRoot);
       }
     }
-    if (sr) {
+    return roots;
+  };
+
+  const sync = () => {
+    const activeRoots = getCandidateShadowRoots();
+    for (const [sr, obs] of Array.from(shadowObservers.entries())) {
+      if (!activeRoots.includes(sr)) {
+        try { obs.disconnect(); } catch {}
+        shadowObservers.delete(sr);
+      }
+    }
+    for (const sr of activeRoots) {
+      if (!shadowObservers.has(sr) && typeof MutationObserver === 'function') {
+        const obs = new MutationObserver(() => {
+          mountGithubSettingsSection(sr, ctx);
+        });
+        obs.observe(sr, { childList: true, subtree: true });
+        shadowObservers.set(sr, obs);
+      }
       mountGithubSettingsSection(sr, ctx);
     }
   };
@@ -672,21 +773,72 @@ function activate(ctx) {
     });
     docObserver.observe(document.body, { childList: true, subtree: true });
   }
+
+  let stopLocaleSub = null;
+  let disposedFlag = false;
+  const applyLocaleValue = (val) => {
+    if (disposedFlag) return;
+    const next = extractLocaleFromState(val);
+    if (!next || next === cachedHostLocale) return;
+    cachedHostLocale = next;
+    for (const sr of getCandidateShadowRoots()) {
+      const sec = sr.querySelector?.(`#${SECTION_ID}`);
+      if (sec && typeof sec.__agyGithubRerender === 'function') {
+        sec.__agyGithubRerender();
+      }
+    }
+  };
+  if (ctx?.state && typeof ctx.state.get === 'function') {
+    try {
+      Promise.resolve(ctx.state.get('state:host.locale@1')).then(applyLocaleValue).catch(() => {});
+    } catch {}
+  }
+  if (ctx?.state && typeof ctx.state.subscribe === 'function') {
+    try {
+      stopLocaleSub = ctx.state.subscribe('state:host.locale@1', applyLocaleValue);
+    } catch {}
+  }
+
   sync();
 
-  return () => {
-    if (docObserver) docObserver.disconnect();
-    if (shadowObserver) shadowObserver.disconnect();
-    const mountHost = document.querySelector('#agy-native-settings-mount');
-    const stale = mountHost?.shadowRoot?.querySelector?.(`#${SECTION_ID}`);
-    if (stale && stale.parentNode) stale.parentNode.removeChild(stale);
+  const cleanup = () => {
+    disposedFlag = true;
+    cachedHostLocale = '';
+    if (docObserver) {
+      try { docObserver.disconnect(); } catch {}
+      docObserver = null;
+    }
+    for (const obs of shadowObservers.values()) {
+      try { obs.disconnect(); } catch {}
+    }
+    shadowObservers.clear();
+    if (typeof stopLocaleSub === 'function') {
+      try { stopLocaleSub(); } catch {}
+      stopLocaleSub = null;
+    }
+    for (const sr of getCandidateShadowRoots()) {
+      const stale = sr.querySelector?.(`#${SECTION_ID}`);
+      if (stale && stale.parentNode) stale.parentNode.removeChild(stale);
+      const staleStyle = sr.querySelector?.(`#${STYLE_ID}`);
+      if (staleStyle && staleStyle.parentNode) staleStyle.parentNode.removeChild(staleStyle);
+    }
   };
+
+  activeCleanup = cleanup;
+  return cleanup;
+}
+
+function activate(ctx) {
+  return mount(ctx);
 }
 
 module.exports = {
   SECTION_ID,
+  STYLE_ID,
   PLUGIN_ID,
   SCOPED_CSS,
   mountGithubSettingsSection,
+  mount,
+  dispose,
   activate
 };

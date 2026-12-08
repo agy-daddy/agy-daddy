@@ -369,7 +369,7 @@ test('installer supports Windows local paths, npm dist-tags, and plugin install 
         }
       }
     );
-    // Uses default registry (15 internal official plugins against mock server returning 404 -> ok:false, exit 1)
+    // Uses default registry (16 internal official plugins against mock server returning 404 -> ok:false, exit 1)
     assert.equal(cliRes.status, 1);
     const parsedCli = JSON.parse(cliRes.stdout);
     assert.equal(parsedCli.ok, false);

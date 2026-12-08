@@ -3,6 +3,16 @@
 const { COMPOSER_STYLES } = require('./styles');
 const { shouldBlockAutoAccept } = require('./high-risk-guard');
 const {
+  parseExternalAgentMention,
+  resolveAdapterLocalizedText,
+  filterExternalAdapters,
+  stripMentionTokenFromText,
+  normalizeHandoffEnvelope,
+  buildDelegationReferenceText,
+  computeActionFingerprint,
+  verifyApprovalReplay
+} = require('./external-agent');
+const {
   DEFAULT_SECRET_GUARD_SETTINGS,
   normalizeWhitelist,
   normalizeSecretGuardAction,
@@ -48,6 +58,7 @@ const QUICK_ITEM_ICONS = Object.freeze({
   browser: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/></svg>',
   schedule: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
   reload: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>',
+  externalAgent: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="3"/><path d="M9 11h.01"/><path d="M15 11h.01"/><path d="M12 2v4"/></svg>',
   slash: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
   default: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/></svg>'
 });
@@ -74,6 +85,8 @@ const SCHEMA_SETTING_KEYS = Object.freeze([
   'optimizerShortcut',
   'optimizerPrompt',
   'autoAccept',
+  'pushHighRiskToApprovalQueue',
+  'pushHighRiskWithoutAutoAccept',
   'secretGuardEnabled',
   'secretGuardAction',
   'secretGuardWhitelist'
@@ -90,6 +103,8 @@ const DEFAULT_SETTINGS = Object.freeze({
   optimizerShortcut: DEFAULT_OPTIMIZER_SHORTCUT,
   optimizerPrompt: DEFAULT_OPTIMIZER_PROMPT,
   autoAccept: false,
+  pushHighRiskToApprovalQueue: true,
+  pushHighRiskWithoutAutoAccept: false,
   ...DEFAULT_SECRET_GUARD_SETTINGS
 });
 
@@ -108,6 +123,8 @@ async function mount(ctx, options = {}) {
   // 安全不变式：默认关闭自动批准
   settings.dispatchMode = settings.dispatchMode === 'steer' ? 'steer' : 'queue';
   settings.autoAccept = settings.autoAccept === true;
+  settings.pushHighRiskToApprovalQueue = settings.pushHighRiskToApprovalQueue !== false;
+  settings.pushHighRiskWithoutAutoAccept = settings.pushHighRiskWithoutAutoAccept === true;
   settings.secretGuardEnabled = settings.secretGuardEnabled !== false;
   settings.secretGuardAction = normalizeSecretGuardAction(settings.secretGuardAction);
   settings.secretGuardWhitelist = normalizeWhitelist(settings.secretGuardWhitelist);
@@ -2270,6 +2287,43 @@ async function mount(ctx, options = {}) {
       });
     }
 
+    {
+      const extBtnLabel = '外部 Agent';
+      const extBtn = doc.createElement('button');
+      extBtn.type = 'button';
+      extBtn.id = 'agy-ext-agent-btn';
+      extBtn.className = 'agy-ext-agent-trigger';
+      extBtn.setAttribute?.('data-quick-id', 'external-agent');
+      extBtn.setAttribute?.('data-kind', 'external-agent');
+      extBtn.setAttribute?.('aria-label', extBtnLabel);
+      extBtn.setAttribute?.('aria-haspopup', 'listbox');
+      extBtn.setAttribute?.('aria-expanded', extAgentMenuOpen ? 'true' : 'false');
+      extBtn.setAttribute?.('title', '单跳委派外部 CLI Agent (#pi / #claude / #codex)');
+      const iconSpan = doc.createElement('span');
+      iconSpan.className = 'agy-qcap-icon';
+      iconSpan.setAttribute?.('aria-hidden', 'true');
+      iconSpan.innerHTML = QUICK_ITEM_ICONS.externalAgent;
+      const labelSpan = doc.createElement('span');
+      labelSpan.className = 'agy-qcap-label';
+      labelSpan.textContent = extBtnLabel;
+      extBtn.appendChild(iconSpan);
+      extBtn.appendChild(labelSpan);
+      const onExtActivate = () => {
+        void toggleExternalAgentMenu();
+      };
+      extBtn.addEventListener('mousedown', (e) => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+      });
+      extBtn.addEventListener('click', (e) => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+        onExtActivate();
+      });
+      extAgentBtnEl = extBtn;
+      appendOwnNode(extBtn);
+    }
+
     moreBtnEl = doc.createElement('button');
     moreBtnEl.type = 'button';
     moreBtnEl.id = 'agy-quick-more-btn';
@@ -2563,6 +2617,598 @@ async function mount(ctx, options = {}) {
     };
   }
 
+  let extAgentAdapters = Array.isArray(options.externalAdapters) ? [...options.externalAdapters] : [];
+  let extAgentAdaptersLoaded = Array.isArray(options.externalAdapters);
+  let extAgentMenuEl = null;
+  let extAgentBtnEl = null;
+  let extAgentMenuOpen = false;
+  let extAgentMenuMode = 'gui'; // 'gui' | 'mention'
+  let extAgentActiveIndex = 0;
+  let extAgentActiveMention = null;
+  let extAgentGuideId = '';
+  let selectedExternalAgent = null;
+  let activeDelegationRun = null;
+  let delegationBarEl = null;
+  let worktreeMode = 'new'; // 'new' | 'current' | 'existing'
+  let selectedWorktreePath = '';
+  let cachedWorktrees = [];
+  let worktreeDirty = false;
+  let handoffCards = [];
+  let handoffContainerEl = null;
+  let handoffLoadedForSession = '';
+  const pendingApprovalEntries = new Map();
+  const hookedNativeButtons = typeof WeakSet === 'function' ? new WeakSet() : null;
+
+  function resolveCurrentChatSessionId() {
+    return String(ctx.hostDom?.getSessionId?.() || '').trim();
+  }
+
+  async function refreshExternalAdapters(force = false) {
+    if (Array.isArray(options.externalAdapters) && !force) {
+      extAgentAdapters = [...options.externalAdapters];
+      extAgentAdaptersLoaded = true;
+      return extAgentAdapters;
+    }
+    if (extAgentAdaptersLoaded && !force && extAgentAdapters.length > 0) {
+      return extAgentAdapters;
+    }
+    if (typeof ctx.bridge?.post === 'function') {
+      try {
+        const res = await ctx.bridge.post('/external-agents', { action: 'listAdapters' });
+        if (res?.ok && Array.isArray(res.adapters)) {
+          extAgentAdapters = res.adapters;
+          extAgentAdaptersLoaded = true;
+        }
+      } catch {}
+    }
+    return extAgentAdapters;
+  }
+
+  async function refreshWorktreeSnapshot() {
+    if (typeof ctx.bridge?.post !== 'function') return;
+    try {
+      const res = await ctx.bridge.post('/worktrees', { action: 'list' });
+      if (res?.ok) {
+        cachedWorktrees = Array.isArray(res.worktrees) ? res.worktrees : [];
+        worktreeDirty = Boolean(res.dirty);
+        renderDelegationBar();
+      }
+    } catch {}
+  }
+
+  function closeExternalAgentMenu() {
+    extAgentMenuOpen = false;
+    extAgentActiveMention = null;
+    extAgentGuideId = '';
+    extAgentBtnEl?.setAttribute?.('aria-expanded', 'false');
+    if (extAgentMenuEl) {
+      try { extAgentMenuEl.remove?.(); } catch {}
+      extAgentMenuEl = null;
+    }
+  }
+
+  function renderDelegationBar() {
+    const rootEl = resolveComposerRoot();
+    if (!selectedExternalAgent && !activeDelegationRun) {
+      if (delegationBarEl) {
+        try { delegationBarEl.remove?.(); } catch {}
+        delegationBarEl = null;
+      }
+      return;
+    }
+    if (!doc?.createElement || !rootEl) return;
+    const mountParent = rootEl.parentElement || rootEl;
+    const mountRef = (quickBarEl && quickBarEl.parentElement === mountParent)
+      ? quickBarEl
+      : (rootEl.parentElement ? rootEl : (rootEl.firstChild || null));
+
+    if (!delegationBarEl || delegationBarEl.isConnected === false) {
+      delegationBarEl = doc.createElement('div');
+      delegationBarEl.id = 'agy-delegation-bar';
+      delegationBarEl.setAttribute?.('role', 'region');
+      delegationBarEl.setAttribute?.('aria-label', '外部 Agent 委派确认条');
+    }
+    delegationBarEl.innerHTML = '';
+
+    if (activeDelegationRun) {
+      const left = doc.createElement('div');
+      left.className = 'agy-del-left';
+      const pill = doc.createElement('span');
+      pill.className = 'agy-del-agent-pill';
+      pill.textContent = `@${activeDelegationRun.adapterId}`;
+      const statusText = doc.createElement('span');
+      statusText.textContent = `运行中 · ${activeDelegationRun.branch || activeDelegationRun.worktreePath || '隔离 Worktree'}`;
+      left.appendChild(pill);
+      left.appendChild(statusText);
+      delegationBarEl.appendChild(left);
+
+      const cancelBtn = doc.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'agy-del-btn';
+      cancelBtn.textContent = '取消委派';
+      cancelBtn.addEventListener('click', () => {
+        const sid = activeDelegationRun?.sessionId;
+        if (sid && typeof ctx.bridge?.post === 'function') {
+          void ctx.bridge.post('/external-agents', { action: 'cancelDelegation', sessionId: sid }).catch(() => {});
+        }
+        activeDelegationRun = null;
+        renderDelegationBar();
+      });
+      delegationBarEl.appendChild(cancelBtn);
+    } else if (selectedExternalAgent) {
+      const left = doc.createElement('div');
+      left.className = 'agy-del-left';
+
+      const pill = doc.createElement('span');
+      pill.className = 'agy-del-agent-pill';
+      const agentLabel = resolveAdapterLocalizedText(selectedExternalAgent.displayName) || selectedExternalAgent.id;
+      pill.textContent = `#${selectedExternalAgent.id} · ${agentLabel}`;
+      left.appendChild(pill);
+
+      const wtSelect = doc.createElement('select');
+      wtSelect.className = 'agy-del-select';
+      wtSelect.setAttribute?.('aria-label', '选择目标 Worktree');
+
+      const optNew = doc.createElement('option');
+      optNew.value = 'new';
+      optNew.textContent = '新建隔离 Worktree（推荐）';
+      wtSelect.appendChild(optNew);
+
+      const optCur = doc.createElement('option');
+      optCur.value = 'current';
+      optCur.textContent = '复用当前 Worktree';
+      wtSelect.appendChild(optCur);
+
+      for (const wt of cachedWorktrees) {
+        if (!wt?.path) continue;
+        const opt = doc.createElement('option');
+        opt.value = `existing:${wt.path}`;
+        opt.textContent = `已有: ${wt.branch || wt.displayLabel || wt.path}`;
+        wtSelect.appendChild(opt);
+      }
+
+      wtSelect.value = worktreeMode === 'existing' && selectedWorktreePath
+        ? `existing:${selectedWorktreePath}`
+        : worktreeMode;
+
+      wtSelect.addEventListener('change', () => {
+        const val = String(wtSelect.value || 'new');
+        if (val.startsWith('existing:')) {
+          worktreeMode = 'existing';
+          selectedWorktreePath = val.slice('existing:'.length);
+        } else {
+          worktreeMode = val === 'current' ? 'current' : 'new';
+          selectedWorktreePath = '';
+        }
+        renderDelegationBar();
+      });
+      left.appendChild(wtSelect);
+
+      if (worktreeMode !== 'new' && worktreeDirty) {
+        const dirtyHint = doc.createElement('span');
+        dirtyHint.className = 'agy-del-dirty-hint';
+        dirtyHint.textContent = '工作区有未提交改动（启动前将记录 RecoveryPoint）';
+        left.appendChild(dirtyHint);
+      }
+
+      delegationBarEl.appendChild(left);
+
+      const cancelBtn = doc.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'agy-del-btn';
+      cancelBtn.textContent = '切回主对话';
+      cancelBtn.addEventListener('click', () => {
+        selectedExternalAgent = null;
+        renderDelegationBar();
+      });
+      delegationBarEl.appendChild(cancelBtn);
+    }
+
+    if (delegationBarEl.parentElement !== mountParent) {
+      if (mountRef && typeof mountParent.insertBefore === 'function') {
+        mountParent.insertBefore(delegationBarEl, mountRef);
+      } else {
+        mountParent.appendChild(delegationBarEl);
+      }
+    }
+  }
+
+  function selectExternalAgent(adapter, mention = null) {
+    if (!adapter || adapter.availability?.available === false) {
+      extAgentGuideId = extAgentGuideId === adapter?.id ? '' : String(adapter?.id || '');
+      renderExternalAgentMenu();
+      return false;
+    }
+    const ed = getComposerEditor();
+    if (ed && mention) {
+      const curText = getComposerText(ed);
+      const nextText = stripMentionTokenFromText(curText, mention);
+      void replaceComposerTextAsync(ed, nextText, { preferPaste: false });
+    }
+    selectedExternalAgent = adapter;
+    worktreeMode = 'new';
+    selectedWorktreePath = '';
+    closeExternalAgentMenu();
+    renderDelegationBar();
+    void refreshWorktreeSnapshot();
+    try { ed?.focus?.(); } catch {}
+    return true;
+  }
+
+  function getFilteredExternalAdapters() {
+    const query = extAgentActiveMention ? extAgentActiveMention.query : '';
+    return filterExternalAdapters(extAgentAdapters, query);
+  }
+
+  function renderExternalAgentMenu() {
+    const mountHost = quickBarEl || resolveComposerRoot();
+    if (!extAgentMenuOpen || !doc?.createElement || !mountHost) {
+      if (extAgentMenuEl) {
+        try { extAgentMenuEl.remove?.(); } catch {}
+        extAgentMenuEl = null;
+      }
+      return;
+    }
+    const items = getFilteredExternalAdapters();
+    if (extAgentMenuMode === 'mention' && items.length === 0) {
+      closeExternalAgentMenu();
+      return;
+    }
+
+    if (!extAgentMenuEl || extAgentMenuEl.isConnected === false) {
+      extAgentMenuEl = doc.createElement('div');
+      extAgentMenuEl.id = 'agy-ext-agent-menu';
+      extAgentMenuEl.setAttribute?.('role', 'listbox');
+      extAgentMenuEl.setAttribute?.('aria-label', '外部 CLI Agent 列表');
+      extAgentMenuEl.addEventListener?.('mousedown', (e) => {
+        e?.preventDefault?.();
+        e?.stopPropagation?.();
+      });
+    }
+    extAgentMenuEl.innerHTML = '';
+
+    const header = doc.createElement('div');
+    header.className = 'agy-ext-menu-header';
+    const titleSpan = doc.createElement('span');
+    titleSpan.textContent = '外部 CLI Agent（单跳委派）';
+    const hintSpan = doc.createElement('span');
+    hintSpan.textContent = '↑↓ 选择 · Enter 确认 · Esc 关闭';
+    header.appendChild(titleSpan);
+    header.appendChild(hintSpan);
+    extAgentMenuEl.appendChild(header);
+
+    if (items.length === 0) {
+      const empty = doc.createElement('div');
+      empty.className = 'agy-ext-menu-desc';
+      empty.style.padding = '8px';
+      empty.textContent = '未检测到已注册的外部 Agent 适配器';
+      extAgentMenuEl.appendChild(empty);
+    } else {
+      if (extAgentActiveIndex >= items.length) extAgentActiveIndex = 0;
+      if (extAgentActiveIndex < 0) extAgentActiveIndex = items.length - 1;
+
+      items.forEach((adapter, idx) => {
+        const available = adapter?.availability?.available !== false;
+        const btn = doc.createElement('button');
+        btn.type = 'button';
+        btn.className = 'agy-ext-menu-item';
+        btn.setAttribute?.('role', 'option');
+        btn.setAttribute?.('data-adapter-id', String(adapter.id || ''));
+        btn.setAttribute?.('data-available', available ? 'true' : 'false');
+        btn.setAttribute?.('data-active', idx === extAgentActiveIndex ? 'true' : 'false');
+
+        const main = doc.createElement('div');
+        main.className = 'agy-ext-menu-item-main';
+        const titleRow = doc.createElement('div');
+        titleRow.className = 'agy-ext-menu-title';
+        const nameEl = doc.createElement('span');
+        nameEl.textContent = resolveAdapterLocalizedText(adapter.displayName) || adapter.id;
+        const idEl = doc.createElement('span');
+        idEl.className = 'agy-ext-menu-id';
+        idEl.textContent = `#${adapter.id}`;
+        titleRow.appendChild(nameEl);
+        titleRow.appendChild(idEl);
+
+        const descEl = doc.createElement('div');
+        descEl.className = 'agy-ext-menu-desc';
+        descEl.textContent = available
+          ? (resolveAdapterLocalizedText(adapter.description) || '点击进入隔离 Worktree 委派确认')
+          : (adapter.availability?.reason || '未检测到可执行文件，点击查看安装指引');
+
+        main.appendChild(titleRow);
+        main.appendChild(descEl);
+        btn.appendChild(main);
+
+        const badge = doc.createElement('span');
+        badge.className = 'agy-ext-menu-badge';
+        badge.textContent = available ? '可用' : '未安装';
+        btn.appendChild(badge);
+
+        btn.addEventListener('click', (e) => {
+          e?.preventDefault?.();
+          e?.stopPropagation?.();
+          extAgentActiveIndex = idx;
+          selectExternalAgent(adapter, extAgentActiveMention);
+        });
+        extAgentMenuEl.appendChild(btn);
+
+        if (!available && extAgentGuideId === adapter.id && adapter.installGuide) {
+          const guide = doc.createElement('div');
+          guide.className = 'agy-ext-menu-guide';
+          const gTitle = doc.createElement('div');
+          gTitle.textContent = resolveAdapterLocalizedText(adapter.installGuide.title) || '安装指引';
+          guide.appendChild(gTitle);
+          if (adapter.installGuide.command) {
+            const codeEl = doc.createElement('code');
+            codeEl.textContent = adapter.installGuide.command;
+            guide.appendChild(codeEl);
+          }
+          const probeBtn = doc.createElement('button');
+          probeBtn.type = 'button';
+          probeBtn.className = 'agy-del-btn';
+          probeBtn.style.marginTop = '6px';
+          probeBtn.textContent = '重新检测';
+          probeBtn.addEventListener('click', () => {
+            void refreshExternalAdapters(true).then(() => renderExternalAgentMenu());
+          });
+          guide.appendChild(probeBtn);
+          extAgentMenuEl.appendChild(guide);
+        }
+      });
+    }
+
+    if (extAgentMenuEl.parentElement !== mountHost) {
+      mountHost.appendChild(extAgentMenuEl);
+    }
+  }
+
+  async function toggleExternalAgentMenu(forceOpen) {
+    const nextOpen = typeof forceOpen === 'boolean' ? forceOpen : !extAgentMenuOpen;
+    if (!nextOpen) {
+      closeExternalAgentMenu();
+      return false;
+    }
+    extAgentMenuMode = 'gui';
+    extAgentActiveMention = null;
+    extAgentActiveIndex = 0;
+    extAgentMenuOpen = true;
+    extAgentBtnEl?.setAttribute?.('aria-expanded', 'true');
+    await refreshExternalAdapters(false);
+    renderExternalAgentMenu();
+    return true;
+  }
+
+  async function dispatchExternalDelegation(promptText) {
+    const adapter = selectedExternalAgent;
+    const text = String(promptText || '').trim();
+    if (!adapter || !text || typeof ctx.bridge?.post !== 'function') return false;
+    const chatSessionId = resolveCurrentChatSessionId();
+    const res = await ctx.bridge.post('/external-agents', {
+      action: 'startDelegation',
+      adapterId: adapter.fullId || adapter.id,
+      prompt: text,
+      worktreeMode,
+      worktreePath: worktreeMode === 'existing' ? selectedWorktreePath : undefined,
+      chatSessionId,
+      title: `${adapter.id}: ${text.slice(0, 48)}`
+    });
+    if (!res?.ok) {
+      showQuickToast(res?.error || '外部 Agent 委派启动失败', { tone: 'error', ms: 3200 });
+      return false;
+    }
+    activeDelegationRun = {
+      sessionId: res.sessionId,
+      adapterId: adapter.id,
+      worktreePath: res.worktreePath,
+      branch: res.branch
+    };
+    selectedExternalAgent = null;
+    const ed = getComposerEditor();
+    if (ed) {
+      void replaceComposerTextAsync(ed, '', { preferPaste: false });
+    }
+    renderDelegationBar();
+    return true;
+  }
+
+  function syncExternalAgentMentionFromEditor(editor) {
+    if (!editor || isProgrammaticFill) return;
+    const text = getComposerText(editor);
+    const mention = parseExternalAgentMention(text, extAgentAdapters);
+    if (mention) {
+      extAgentMenuMode = 'mention';
+      extAgentActiveMention = mention;
+      extAgentMenuOpen = true;
+      extAgentActiveIndex = 0;
+      if (!extAgentAdaptersLoaded) {
+        void refreshExternalAdapters(false).then(() => renderExternalAgentMenu());
+      }
+      renderExternalAgentMenu();
+    } else if (extAgentMenuOpen && extAgentMenuMode === 'mention') {
+      closeExternalAgentMenu();
+    }
+  }
+
+  function renderSingleHandoffCard(card) {
+    const el = doc.createElement('div');
+    el.className = 'agy-handoff-card';
+    el.setAttribute?.('data-agy-handoff-run-id', card.runId);
+    el.setAttribute?.('data-status', card.status || 'completed');
+
+    const head = doc.createElement('div');
+    head.className = 'agy-handoff-card-head';
+    const titleWrap = doc.createElement('div');
+    titleWrap.className = 'agy-handoff-card-title';
+    const titleText = doc.createElement('span');
+    titleText.textContent = card.title || '外部 Agent Handoff 结果';
+    const agentBadge = doc.createElement('span');
+    agentBadge.className = 'agy-handoff-badge';
+    agentBadge.textContent = card.adapterId || 'agent';
+    const statusBadge = doc.createElement('span');
+    statusBadge.className = 'agy-handoff-badge';
+    statusBadge.textContent = card.status || 'completed';
+    titleWrap.appendChild(titleText);
+    titleWrap.appendChild(agentBadge);
+    titleWrap.appendChild(statusBadge);
+    head.appendChild(titleWrap);
+    el.appendChild(head);
+
+    if (card.summary) {
+      const sum = doc.createElement('div');
+      sum.className = 'agy-handoff-summary';
+      sum.textContent = card.summary;
+      el.appendChild(sum);
+    }
+
+    const meta = doc.createElement('div');
+    meta.className = 'agy-handoff-meta';
+    const statsSpan = doc.createElement('span');
+    const fileCount = card.diffStat?.filesChanged ?? card.changedFiles?.length ?? 0;
+    const diffText = card.diffStat?.summary || `${fileCount} 个变更文件`;
+    statsSpan.textContent = `${diffText}${card.branch ? ` · ${card.branch}` : ''}`;
+    meta.appendChild(statsSpan);
+
+    const actions = doc.createElement('div');
+    actions.className = 'agy-handoff-actions';
+
+    const openBtn = doc.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'agy-handoff-btn';
+    openBtn.setAttribute?.('data-variant', 'primary');
+    openBtn.setAttribute?.('data-handoff-action', 'open');
+    openBtn.textContent = 'Open';
+    openBtn.addEventListener('click', async () => {
+      let opened = false;
+      try {
+        const viewerSvc = ctx.services?.get?.('viewer');
+        if (viewerSvc && typeof viewerSvc.openArtifactResult === 'function') {
+          await viewerSvc.openArtifactResult(card);
+          opened = true;
+        } else if (typeof ctx.services?.call === 'function') {
+          const res = await ctx.services.call('viewer', 'openArtifactResult', [card], { optional: true });
+          if (res?.ok !== false && res !== null && res !== undefined) opened = true;
+        }
+      } catch {}
+      if (!opened) {
+        let fallback = el.querySelector?.('.agy-handoff-fallback');
+        if (fallback) {
+          fallback.remove?.();
+        } else {
+          fallback = doc.createElement('div');
+          fallback.className = 'agy-handoff-fallback';
+          const parts = [];
+          if (card.summary) parts.push(`摘要: ${card.summary}`);
+          if (card.changedFiles?.length) parts.push(`文件: ${card.changedFiles.join(', ')}`);
+          if (card.remainingRisks?.length) parts.push(`风险: ${card.remainingRisks.join('; ')}`);
+          parts.push('提示: 安装或启用 agy-daddy.viewer 可在右侧分屏阅读完整报告与 Git Diff');
+          fallback.textContent = parts.join('\n');
+          el.appendChild(fallback);
+        }
+      }
+    });
+
+    const refBtn = doc.createElement('button');
+    refBtn.type = 'button';
+    refBtn.className = 'agy-handoff-btn';
+    refBtn.setAttribute?.('data-handoff-action', 'reference');
+    refBtn.textContent = '引用精简摘要';
+    refBtn.addEventListener('click', () => {
+      const brief = buildDelegationReferenceText(card);
+      insertTextIntoComposer(brief, false);
+    });
+
+    actions.appendChild(openBtn);
+    actions.appendChild(refBtn);
+    meta.appendChild(actions);
+    el.appendChild(meta);
+    return el;
+  }
+
+  function syncHandoffCardsInDom() {
+    if (isDisposed || !doc?.createElement) return;
+    const msgList = ctx.anchors.query('chat.messageList');
+    if (!msgList) return;
+    const currentSid = resolveCurrentChatSessionId();
+
+    const visibleCards = [];
+    const seenRunIds = new Set();
+    for (const card of handoffCards) {
+      if (!card?.runId || seenRunIds.has(card.runId)) continue;
+      if (currentSid && card.chatSessionId && card.chatSessionId !== currentSid) continue;
+      if (currentSid && !card.chatSessionId && card.sessionId && card.sessionId !== currentSid) continue;
+      seenRunIds.add(card.runId);
+      visibleCards.push(card);
+    }
+
+    if (visibleCards.length === 0) {
+      if (handoffContainerEl) {
+        try { handoffContainerEl.remove?.(); } catch {}
+        handoffContainerEl = null;
+      }
+      return;
+    }
+
+    if (!handoffContainerEl || handoffContainerEl.parentElement !== msgList || handoffContainerEl.isConnected === false) {
+      if (handoffContainerEl) {
+        try { handoffContainerEl.remove?.(); } catch {}
+      }
+      handoffContainerEl = doc.createElement('div');
+      handoffContainerEl.className = 'agy-handoff-cards-container';
+      msgList.appendChild(handoffContainerEl);
+    }
+    handoffContainerEl.setAttribute?.('data-agy-session-id', currentSid);
+    handoffContainerEl.innerHTML = '';
+    for (const card of visibleCards) {
+      handoffContainerEl.appendChild(renderSingleHandoffCard(card));
+    }
+  }
+
+  function upsertLocalHandoffCard(raw) {
+    const card = normalizeHandoffEnvelope(raw);
+    if (!card) return;
+    if (!card.chatSessionId && activeDelegationRun?.sessionId === card.sessionId) {
+      card.chatSessionId = resolveCurrentChatSessionId();
+    }
+    if (activeDelegationRun?.sessionId === card.sessionId) {
+      activeDelegationRun = null;
+      renderDelegationBar();
+    }
+    handoffCards = [card, ...handoffCards.filter((c) => c.runId !== card.runId)].slice(0, 50);
+    syncHandoffCardsInDom();
+  }
+
+  async function loadHandoffCardsForCurrentSession() {
+    const sid = resolveCurrentChatSessionId();
+    if (sid === handoffLoadedForSession) return;
+    handoffLoadedForSession = sid;
+    if (typeof ctx.bridge?.post === 'function') {
+      try {
+        const res = await ctx.bridge.post('/handoff-cards', { action: 'list', chatSessionId: sid });
+        if (res?.ok && Array.isArray(res.items)) {
+          handoffCards = res.items;
+        }
+      } catch {}
+    }
+    syncHandoffCardsInDom();
+  }
+
+  function checkPendingApprovalButtonsConnected() {
+    for (const [dedupeKey, entry] of pendingApprovalEntries.entries()) {
+      if (!entry.buttonEl || entry.buttonEl.isConnected === false) {
+        pendingApprovalEntries.delete(dedupeKey);
+        if (!entry.replaying && !entry.cancelled && typeof ctx.bridge?.post === 'function') {
+          entry.cancelled = true;
+          void ctx.bridge.post('/high-risk-approval', {
+            action: 'cancel',
+            approvalId: entry.approvalId,
+            sessionId: entry.sessionId,
+            fingerprint: entry.fingerprint
+          }).catch(() => {});
+        }
+      }
+    }
+  }
+
   function evaluateActionApproval(buttonOrSelector, contextText) {
     const buttonEl = typeof buttonOrSelector === 'string'
       ? doc?.querySelector?.(buttonOrSelector)
@@ -2579,6 +3225,84 @@ async function mount(ctx, options = {}) {
       if (!buttonEl || prevRisk !== joinedLabels) {
         ctx.events.emit('composer:high-risk-detected@1', { labels: check.labels });
       }
+
+      const shouldPush = (settings.autoAccept && settings.pushHighRiskToApprovalQueue !== false)
+        || (!settings.autoAccept && settings.pushHighRiskWithoutAutoAccept === true);
+
+      if (shouldPush && buttonEl && typeof ctx.bridge?.post === 'function') {
+        const reqSessionId = resolveCurrentChatSessionId();
+        const btnText = String(buttonEl.textContent || '').trim();
+        const fingerprint = computeActionFingerprint(reqSessionId, btnText, contextText);
+        const dedupeKey = `${reqSessionId}::${fingerprint}`;
+
+        if (!pendingApprovalEntries.has(dedupeKey)) {
+          const entry = {
+            sessionId: reqSessionId,
+            fingerprint,
+            buttonEl,
+            contextText: String(contextText || ''),
+            approvalId: null,
+            replaying: false,
+            cancelled: false
+          };
+          pendingApprovalEntries.set(dedupeKey, entry);
+
+          if (!hookedNativeButtons || !hookedNativeButtons.has(buttonEl)) {
+            hookedNativeButtons?.add?.(buttonEl);
+            buttonEl.addEventListener?.('click', () => {
+              if (entry.replaying || entry.cancelled) return;
+              entry.cancelled = true;
+              pendingApprovalEntries.delete(dedupeKey);
+              void ctx.bridge.post('/high-risk-approval', {
+                action: 'cancel',
+                approvalId: entry.approvalId,
+                sessionId: entry.sessionId,
+                fingerprint: entry.fingerprint
+              }).catch(() => {});
+            });
+          }
+
+          void ctx.bridge.post('/high-risk-approval', {
+            action: 'request',
+            sessionId: reqSessionId,
+            fingerprint,
+            labels: check.labels,
+            commandSummary: contextText,
+            title: `高危命令审批 (${joinedLabels})`
+          }).then((res) => {
+            pendingApprovalEntries.delete(dedupeKey);
+            const record = res?.record;
+            if (!res?.ok || !record) return;
+            entry.approvalId = record.approvalId || entry.approvalId;
+            if (entry.cancelled) return;
+            if (record.status === 'approved') {
+              const verify = verifyApprovalReplay({
+                requestedSessionId: reqSessionId,
+                currentSessionId: resolveCurrentChatSessionId(),
+                buttonEl,
+                requestedContextText: entry.contextText,
+                currentContextText: extractActionContextText(buttonEl)
+              });
+              if (verify.ok) {
+                entry.replaying = true;
+                try { buttonEl.click(); } finally { entry.replaying = false; }
+                const ch = record.resolution?.channel || '远程';
+                showQuickToast(`已由 ${ch} 端批准执行`, { ms: 2800 });
+              } else {
+                showQuickToast(`审批安全校验未通过 (${verify.reason})，已中止执行`, { tone: 'error', ms: 3500 });
+              }
+            } else if (record.status === 'rejected' || record.status === 'expired') {
+              showQuickToast(
+                record.status === 'rejected' ? '高危操作审批已拒绝，保持拦截' : '高危操作审批已超时，保持拦截',
+                { ms: 3200 }
+              );
+            }
+          }).catch(() => {
+            pendingApprovalEntries.delete(dedupeKey);
+          });
+        }
+      }
+
       return { executed: false, blocked: true, labels: check.labels };
     }
     if (!settings.autoAccept) {
@@ -2619,6 +3343,7 @@ async function mount(ctx, options = {}) {
   }
 
   function scanActionButtons() {
+    checkPendingApprovalButtonsConnected();
     const btns = ctx.anchors.queryAll('chat.actionButtons');
     const results = [];
     for (const btn of btns) {
@@ -2832,6 +3557,36 @@ async function mount(ctx, options = {}) {
       e.stopPropagation?.();
       return;
     }
+    if (extAgentMenuOpen) {
+      const items = getFilteredExternalAdapters();
+      if (e.key === 'Escape') {
+        closeExternalAgentMenu();
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        return;
+      }
+      if (e.key === 'ArrowDown' && items.length > 0) {
+        extAgentActiveIndex = (extAgentActiveIndex + 1) % items.length;
+        renderExternalAgentMenu();
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        return;
+      }
+      if (e.key === 'ArrowUp' && items.length > 0) {
+        extAgentActiveIndex = (extAgentActiveIndex - 1 + items.length) % items.length;
+        renderExternalAgentMenu();
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        return;
+      }
+      if ((e.key === 'Enter' || e.key === 'Tab') && items.length > 0 && !e.shiftKey) {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        e.stopImmediatePropagation?.();
+        selectExternalAgent(items[extAgentActiveIndex], extAgentActiveMention);
+        return;
+      }
+    }
     if (e.key === 'Escape' && moreMenuOpen) {
       closeMoreMenu();
       e.preventDefault?.();
@@ -2867,6 +3622,13 @@ async function mount(ctx, options = {}) {
           const textToSend = getComposerText(ed);
           if (textToSend.trim().length > 0) {
             if (checkSecretGuardBeforeSend(e, ed, textToSend)) {
+              return;
+            }
+            if (selectedExternalAgent) {
+              e.preventDefault?.();
+              e.stopPropagation?.();
+              e.stopImmediatePropagation?.();
+              void dispatchExternalDelegation(textToSend);
               return;
             }
             beginPendingSentSubmission(textToSend);
@@ -2929,12 +3691,24 @@ async function mount(ctx, options = {}) {
       const insideMenu = Boolean(moreMenuEl?.contains?.(tgt) || moreBtnEl?.contains?.(tgt));
       if (!insideMenu) closeMoreMenu();
     }
+    if (extAgentMenuOpen) {
+      const tgt = e.target;
+      const insideExt = Boolean(extAgentMenuEl?.contains?.(tgt) || extAgentBtnEl?.contains?.(tgt));
+      if (!insideExt) closeExternalAgentMenu();
+    }
     if (!isSendButtonTarget(e.target)) return;
     const ed = getComposerEditor();
     if (!ed) return;
     const textToSend = getComposerText(ed);
     if (textToSend.trim().length > 0) {
       if (checkSecretGuardBeforeSend(e, ed, textToSend)) {
+        return;
+      }
+      if (selectedExternalAgent) {
+        e.preventDefault?.();
+        e.stopPropagation?.();
+        e.stopImmediatePropagation?.();
+        void dispatchExternalDelegation(textToSend);
         return;
       }
       beginPendingSentSubmission(textToSend);
@@ -2968,6 +3742,7 @@ async function mount(ctx, options = {}) {
     }
     optBtnEl?.removeAttribute?.('data-error');
     syncPromptOptimizerUI();
+    syncExternalAgentMentionFromEditor(ed);
   };
 
   const onDocEditorSync = () => {
@@ -3004,6 +3779,11 @@ async function mount(ctx, options = {}) {
 
   const stopActionObs = ctx.anchors.observe('chat.actionButtons', () => {
     scanActionButtons();
+  });
+
+  const stopMsgListObs = ctx.anchors.observe('chat.messageList', () => {
+    void loadHandoffCardsForCurrentSession();
+    syncHandoffCardsInDom();
   });
 
   function isMountedBeforeRef(parent, node, ref) {
@@ -3125,10 +3905,12 @@ async function mount(ctx, options = {}) {
       const allSelfMutations = records.every((rec) => {
         const t = rec?.target;
         if (!t) return false;
-        return Boolean(optWrapEl?.contains?.(t) || quickBarEl?.contains?.(t) || ghostEl?.contains?.(t) || moreMenuEl?.contains?.(t) || secretGuardModalEl?.contains?.(t));
+        return Boolean(optWrapEl?.contains?.(t) || quickBarEl?.contains?.(t) || ghostEl?.contains?.(t) || moreMenuEl?.contains?.(t) || secretGuardModalEl?.contains?.(t) || extAgentMenuEl?.contains?.(t) || delegationBarEl?.contains?.(t) || handoffContainerEl?.contains?.(t));
       });
       if (allSelfMutations) return;
     }
+    checkPendingApprovalButtonsConnected();
+    syncHandoffCardsInDom();
     const currentRoot = resolveComposerRoot();
     if (areComposerWidgetsConnected(currentRoot) && !shouldRefreshConnectedComposer(records, info)) {
       return;
@@ -3183,12 +3965,25 @@ async function mount(ctx, options = {}) {
     });
   });
 
+  const stopHandoffEventSub = ctx.events?.on?.('host:agent-handoff-completed@1', (payload) => {
+    upsertLocalHandoffCard(payload);
+  });
+  const stopHandoffUpdatedSub = ctx.events?.on?.('composer:handoff-card-updated@1', (payload) => {
+    if (payload?.card) upsertLocalHandoffCard(payload.card);
+  });
+
   const stopSettings = ctx.settings?.onChange?.((nextValues) => {
     const incoming = nextValues && typeof nextValues === 'object' ? nextValues : {};
     settings = {
       ...settings,
       ...incoming,
       autoAccept: incoming.autoAccept !== undefined ? incoming.autoAccept === true : settings.autoAccept === true,
+      pushHighRiskToApprovalQueue: incoming.pushHighRiskToApprovalQueue !== undefined
+        ? incoming.pushHighRiskToApprovalQueue !== false
+        : settings.pushHighRiskToApprovalQueue !== false,
+      pushHighRiskWithoutAutoAccept: incoming.pushHighRiskWithoutAutoAccept !== undefined
+        ? incoming.pushHighRiskWithoutAutoAccept === true
+        : settings.pushHighRiskWithoutAutoAccept === true,
       secretGuardEnabled: incoming.secretGuardEnabled !== undefined
         ? incoming.secretGuardEnabled !== false
         : settings.secretGuardEnabled !== false,
@@ -3238,12 +4033,19 @@ async function mount(ctx, options = {}) {
     refreshQuickBar: () => Boolean(renderQuickBar(resolveComposerRoot(), true)),
     reflowQuickBar: () => updateQuickBarOverflowLayout(),
     toggleMoreMenu: (forceOpen) => toggleMoreMenu(forceOpen),
+    toggleExternalAgentMenu: (forceOpen) => toggleExternalAgentMenu(forceOpen),
+    insertReferenceText(text) {
+      const ok = insertTextIntoComposer(String(text || ''), false);
+      return { ok: Boolean(ok) };
+    },
     async updateSettings(patch = {}) {
       settings = {
         ...settings,
         ...(patch && typeof patch === 'object' ? patch : {})
       };
       settings.autoAccept = settings.autoAccept === true;
+      settings.pushHighRiskToApprovalQueue = settings.pushHighRiskToApprovalQueue !== false;
+      settings.pushHighRiskWithoutAutoAccept = settings.pushHighRiskWithoutAutoAccept === true;
       settings.secretGuardEnabled = settings.secretGuardEnabled !== false;
       settings.secretGuardAction = normalizeSecretGuardAction(settings.secretGuardAction);
       settings.secretGuardWhitelist = normalizeWhitelist(settings.secretGuardWhitelist);
@@ -3295,6 +4097,9 @@ async function mount(ctx, options = {}) {
     stopComposerObs,
     stopEditorObs,
     stopActionObs,
+    stopMsgListObs,
+    stopHandoffEventSub,
+    stopHandoffUpdatedSub,
     stopDomMutatedSub,
     stopContextSub,
     stopComposerCmdSub,
@@ -3322,6 +4127,18 @@ async function mount(ctx, options = {}) {
       activeToastState = null;
       removeFloatToast();
       dismissSecretGuardDialog();
+      closeExternalAgentMenu();
+      selectedExternalAgent = null;
+      activeDelegationRun = null;
+      if (delegationBarEl) {
+        try { delegationBarEl.remove?.(); } catch {}
+        delegationBarEl = null;
+      }
+      if (handoffContainerEl) {
+        try { handoffContainerEl.remove?.(); } catch {}
+        handoffContainerEl = null;
+      }
+      pendingApprovalEntries.clear();
       bypassSecretGuardOnce = false;
       secretGuardRedacting = false;
       if (domHealObserver) {

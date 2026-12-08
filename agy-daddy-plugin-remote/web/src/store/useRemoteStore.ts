@@ -30,6 +30,8 @@ import type {
   ConfirmPromptState,
   DispatchMode,
   DrawerSpeedId,
+  HostApprovalPolicy,
+  HostApprovalRecord,
   HostProject,
   ImageAttachment,
   ModelPickerGroup,
@@ -99,6 +101,7 @@ import {
   unsubscribeWebPush
 } from './push';
 import { RemoteSseClient, type SseStatus } from './sse';
+import { filterPendingHostApprovals, sortHostApprovals } from './approvalUtils';
 import {
   clearSavedToken,
   extractTokenAndScrubUrl,
@@ -215,6 +218,9 @@ export interface RemoteState {
   toast: string;
   toastAction: ToastAction | null;
   inspectTargetFile: string;
+  hostApprovals: HostApprovalRecord[];
+  hostApprovalPolicy: HostApprovalPolicy | null;
+  activeHostApprovalId: string | null;
 }
 
 const PIN_ENABLED_HINT_KEY = 'agy_remote_pin_enabled';
@@ -748,10 +754,24 @@ export class RemoteStoreController {
   private optimisticSeq = 0;
   private authMutationSeq = 0;
   private pendingSwitchTicket = '';
+  private pendingDeepLinkApprovalId = '';
 
   constructor() {
     const urlInit = extractTokenAndScrubUrl();
     this.pendingSwitchTicket = urlInit.switchTicket;
+    if (typeof window !== 'undefined') {
+      try {
+        const curParams = new URLSearchParams(window.location.search);
+        const deepApprovalId = String(curParams.get('approvalId') || '').trim();
+        if (deepApprovalId) {
+          this.pendingDeepLinkApprovalId = deepApprovalId;
+          curParams.delete('approvalId');
+          const nextQs = curParams.toString();
+          const nextUrl = `${window.location.pathname}${nextQs ? `?${nextQs}` : ''}${window.location.hash || ''}`;
+          window.history.replaceState({}, '', nextUrl);
+        }
+      } catch {}
+    }
     const appearance = readAppearance();
     applyAppearance(appearance);
     let colorTheme: ColorThemeId = 'monochrome';
@@ -851,7 +871,10 @@ export class RemoteStoreController {
       confirmPrompt: null,
       toast: '',
       toastAction: null,
-      inspectTargetFile: ''
+      inspectTargetFile: '',
+      hostApprovals: [],
+      hostApprovalPolicy: null,
+      activeHostApprovalId: null
     };
 
     configureApiClient({
@@ -1076,6 +1099,13 @@ export class RemoteStoreController {
             this.unreadAttentionIds.delete(data.sessionId);
             void clearAppBadgeSafe();
             this.selectSession(data.sessionId);
+          } else if (data?.type === 'NAVIGATE_APPROVAL' && (data as { approvalId?: string }).approvalId) {
+            const aid = String((data as { approvalId?: string }).approvalId || '').trim();
+            if (aid) {
+              void clearAppBadgeSafe();
+              this.openHostApproval(aid);
+              void this.refreshHostApprovals();
+            }
           }
         });
       }
@@ -1086,7 +1116,13 @@ export class RemoteStoreController {
     }
 
     this.sse = new RemoteSseClient({
-      onStatusChange: (sseStatus) => this.setState({ sseStatus }),
+      onStatusChange: (sseStatus) => {
+        const prevStatus = this.state.sseStatus;
+        this.setState({ sseStatus });
+        if (sseStatus === 'connected' && prevStatus !== 'connected') {
+          void this.refreshHostApprovals();
+        }
+      },
       onSessionDelta: (payload) => this.handleSessionDelta(payload),
       onAttentionUpdate: (payload) => this.handleAttentionUpdate(payload),
       onTelemetryPatch: (payload) => this.handleTelemetryPatch(payload),
@@ -1096,6 +1132,8 @@ export class RemoteStoreController {
       onOrgUpdated: (payload) => this.handleOrgUpdated(payload),
       onWorktreeUpdated: (payload) => this.handleWorktreeUpdated(payload),
       onProjectJob: (payload) => this.handleProjectJob(payload),
+      onApprovalRequested: (payload) => this.handleHostApprovalRequested(payload),
+      onApprovalResolved: (payload) => this.handleHostApprovalResolved(payload),
       onAuthRevoked: () => this.handleAuthRevoked()
     });
 
@@ -1256,6 +1294,9 @@ export class RemoteStoreController {
       try {
         navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_APP_BADGE' });
       } catch {}
+    }
+    if (this.state.token && this.state.pinVerified) {
+      void this.refreshHostApprovals();
     }
   };
 
@@ -1561,6 +1602,7 @@ export class RemoteStoreController {
           this.syncAppBadge();
         }
       }
+      void this.refreshHostApprovals();
 
       const hasBootSessions = Array.isArray(boot.sessions) && !this.includeArchivedSynced;
       const [sessRes, presetsRes] = await Promise.all([
@@ -4450,6 +4492,185 @@ export class RemoteStoreController {
     const nextUrl = `${entry.origin.replace(/\/+$/, '')}/?enter=1&switch_ticket=${encodeURIComponent(res.ticket)}`;
     if (typeof window !== 'undefined') {
       window.location.assign(nextUrl);
+    }
+  }
+  public async refreshHostApprovals(): Promise<void> {
+    if (!this.state.token) return;
+    try {
+      const res = await api.listApprovals('pending');
+      const nowMs = Date.now();
+      const filtered = sortHostApprovals(filterPendingHostApprovals(res.approvals || [], nowMs), nowMs);
+      const activeId = this.state.activeHostApprovalId;
+      const activeStillPending = activeId ? filtered.some((item) => item.approvalId === activeId) : false;
+      const nextActiveId = this.pendingDeepLinkApprovalId && filtered.some((item) => item.approvalId === this.pendingDeepLinkApprovalId)
+        ? this.pendingDeepLinkApprovalId
+        : (activeStillPending ? activeId : null);
+      if (this.pendingDeepLinkApprovalId) {
+        this.pendingDeepLinkApprovalId = '';
+      }
+      this.setState({
+        hostApprovals: filtered,
+        hostApprovalPolicy: res.policy ?? this.state.hostApprovalPolicy,
+        activeHostApprovalId: nextActiveId
+      });
+    } catch {}
+  }
+
+  public openHostApproval(approvalId: string): void {
+    const clean = String(approvalId || '').trim();
+    if (!clean) return;
+    this.setState({ activeHostApprovalId: clean });
+  }
+
+  public closeHostApproval(): void {
+    this.setState({ activeHostApprovalId: null });
+  }
+
+  private handleHostApprovalRequested(payload: Record<string, unknown>): void {
+    const raw = (payload.approval && typeof payload.approval === 'object'
+      ? payload.approval
+      : payload) as HostApprovalRecord;
+    if (!raw || typeof raw.approvalId !== 'string' || !raw.approvalId) return;
+    const nowMs = Date.now();
+    const merged = filterPendingHostApprovals(
+      [...this.state.hostApprovals.filter((a) => a.approvalId !== raw.approvalId), raw],
+      nowMs
+    );
+    this.setState({ hostApprovals: sortHostApprovals(merged, nowMs) });
+  }
+
+  private handleHostApprovalResolved(payload: Record<string, unknown>): void {
+    const raw = (payload.approval && typeof payload.approval === 'object'
+      ? payload.approval
+      : payload) as HostApprovalRecord;
+    const resolvedId = String(raw?.approvalId || '').trim();
+    if (!resolvedId) return;
+    const nextList = this.state.hostApprovals.filter((a) => a.approvalId !== resolvedId);
+    const wasActive = this.state.activeHostApprovalId === resolvedId;
+    this.setState({
+      hostApprovals: nextList,
+      ...(wasActive ? { activeHostApprovalId: null } : {})
+    });
+    if (wasActive) {
+      const channel = raw?.resolution?.channel ? String(raw.resolution.channel) : '';
+      const msg = raw?.status === 'expired'
+        ? this.t('hostApproval.expiredNotice')
+        : channel
+          ? this.t('hostApproval.resolvedByChannel', { channel })
+          : this.t('hostApproval.alreadyResolved');
+      this.showToast(msg);
+    }
+  }
+
+  public async preflightHostApproval(
+    approvalId: string,
+    decision: 'approved' | 'rejected'
+  ): Promise<{
+    canResolve: boolean;
+    resolveNonce?: string;
+    requireStepUpPin?: boolean;
+    approval?: HostApprovalRecord;
+    policy?: HostApprovalPolicy;
+    notice?: string;
+  }> {
+    try {
+      const res = await api.getApprovalDetail(approvalId, decision);
+      const approval = res.approval;
+      const nowMs = Date.now();
+      const expired = Boolean(res.expired) || (
+        approval.status === 'pending' &&
+        Boolean(approval.expiresAt) &&
+        new Date(approval.expiresAt).getTime() <= nowMs
+      );
+      if (approval.status !== 'pending' || expired) {
+        const nextList = this.state.hostApprovals.filter((a) => a.approvalId !== approvalId);
+        this.setState({
+          hostApprovals: nextList,
+          activeHostApprovalId: null
+        });
+        const channel = approval.resolution?.channel ? String(approval.resolution.channel) : '';
+        const notice = expired || approval.status === 'expired'
+          ? this.t('hostApproval.expiredNotice')
+          : channel
+            ? this.t('hostApproval.resolvedByChannel', { channel })
+            : this.t('hostApproval.alreadyResolved');
+        this.showToast(notice);
+        return { canResolve: false, approval, notice };
+      }
+      if (res.policy) {
+        this.setState({ hostApprovalPolicy: res.policy });
+      }
+      return {
+        canResolve: res.canResolve,
+        resolveNonce: res.resolveNonce,
+        requireStepUpPin: res.requireStepUpPin,
+        approval,
+        policy: res.policy
+      };
+    } catch (err) {
+      const e = err as ApiError;
+      if (e.code === 'APPROVAL_NOT_FOUND') {
+        this.setState({
+          hostApprovals: this.state.hostApprovals.filter((a) => a.approvalId !== approvalId),
+          activeHostApprovalId: null
+        });
+        const notice = this.t('hostApproval.alreadyResolved');
+        this.showToast(notice);
+        return { canResolve: false, notice };
+      }
+      throw err;
+    }
+  }
+
+  public async resolveHostApproval(
+    approvalId: string,
+    payload: {
+      decision: 'approved' | 'rejected';
+      resolveNonce: string;
+      reason?: string;
+      pin?: string;
+    }
+  ): Promise<{ ok: boolean; error?: string; remainingAttempts?: number }> {
+    try {
+      const res = await api.resolveApproval(approvalId, payload);
+      const nextList = this.state.hostApprovals.filter((a) => a.approvalId !== approvalId);
+      this.setState({
+        hostApprovals: nextList,
+        activeHostApprovalId: null
+      });
+      this.showToast(
+        res.approval.status === 'approved'
+          ? this.t('hostApproval.approvedToast')
+          : this.t('hostApproval.rejectedToast')
+      );
+      return { ok: true };
+    } catch (err) {
+      const e = err as ApiError;
+      if (e.code === 'APPROVAL_ALREADY_RESOLVED' || e.code === 'APPROVAL_NOT_PENDING') {
+        const data = (e.data || {}) as {
+          currentStatus?: string;
+          resolution?: { channel?: string } | null;
+        };
+        const nextList = this.state.hostApprovals.filter((a) => a.approvalId !== approvalId);
+        this.setState({
+          hostApprovals: nextList,
+          activeHostApprovalId: null
+        });
+        const channel = data.resolution?.channel ? String(data.resolution.channel) : '';
+        const notice = data.currentStatus === 'expired'
+          ? this.t('hostApproval.expiredNotice')
+          : channel
+            ? this.t('hostApproval.resolvedByChannel', { channel })
+            : this.t('hostApproval.alreadyResolved');
+        this.showToast(notice);
+        return { ok: false, error: e.code };
+      }
+      const errData = (e.data || {}) as { remainingAttempts?: number };
+      return {
+        ok: false,
+        error: e.code || 'APPROVAL_RESOLVE_FAILED',
+        remainingAttempts: errData.remainingAttempts
+      };
     }
   }
 }

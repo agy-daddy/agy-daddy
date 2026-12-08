@@ -494,7 +494,7 @@ test('Mock Telegram Bot API E2E：配对、鉴权、流式降级、分段、排�
       data: approveCbData
     }
   });
-  assert.ok(await waitUntil(() => mockTg.sentRequests.some((r) => r.method === 'answerCallbackQuery' && r.json?.callback_query_id === 'cq-approve-dup' && /已处理或已过期/.test(r.json?.text || ''))));
+  assert.ok(await waitUntil(() => mockTg.sentRequests.some((r) => r.method === 'answerCallbackQuery' && r.json?.callback_query_id === 'cq-approve-dup' && /已处理或已失效/.test(r.json?.text || ''))));
 
   // 11. /get 越权路径拦截验证
   mockTg.pushUpdate({

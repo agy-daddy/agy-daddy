@@ -292,10 +292,14 @@
           const bCb = doc.createElement('input');
           bCb.type = 'checkbox';
           bCb.id = inputId;
+          bCb.setAttribute('role', 'switch');
           bCb.setAttribute('aria-label', field.label || field.key);
           bCb.checked = Boolean(draft.config[field.key] ?? field.default);
+          bCb.setAttribute('aria-checked', bCb.checked ? 'true' : 'false');
           bCb.addEventListener('change', () => {
-            draft.config[field.key] = Boolean(bCb.checked);
+            const nextVal = Boolean(bCb.checked);
+            bCb.setAttribute('aria-checked', nextVal ? 'true' : 'false');
+            draft.config[field.key] = nextVal;
           });
           bLbl.appendChild(bCb);
           controlWrap.appendChild(bLbl);
@@ -355,7 +359,29 @@
               draft.clearSecrets.delete(field.key);
             }
           });
-          controlWrap.appendChild(inp);
+          if (field.secret) {
+            const secretWrap = doc.createElement('div');
+            secretWrap.className = 'ag-secret-input-wrap';
+            secretWrap.appendChild(inp);
+            const revealBtn = doc.createElement('button');
+            revealBtn.type = 'button';
+            revealBtn.className = 'ag-btn';
+            revealBtn.setAttribute('data-secret-toggle', field.key);
+            revealBtn.setAttribute('aria-pressed', 'false');
+            revealBtn.setAttribute('aria-label', `显示 ${field.label || field.key}`);
+            revealBtn.textContent = '显示';
+            revealBtn.addEventListener('click', () => {
+              const nextReveal = inp.type === 'password';
+              inp.type = nextReveal ? 'text' : 'password';
+              revealBtn.textContent = nextReveal ? '隐藏' : '显示';
+              revealBtn.setAttribute('aria-pressed', nextReveal ? 'true' : 'false');
+              revealBtn.setAttribute('aria-label', `${nextReveal ? '隐藏' : '显示'} ${field.label || field.key}`);
+            });
+            secretWrap.appendChild(revealBtn);
+            controlWrap.appendChild(secretWrap);
+          } else {
+            controlWrap.appendChild(inp);
+          }
         }
 
         if (field.secret && ch.secretState?.[field.key]) {

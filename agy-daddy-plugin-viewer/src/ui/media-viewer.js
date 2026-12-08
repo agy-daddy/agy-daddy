@@ -41,6 +41,19 @@ function downsampleAudioBuffer(audioBuffer, buckets = WAVEFORM_BUCKETS) {
   return peaks;
 }
 
+function resolveWaveformColors(canvas) {
+  let playedColor = 'rgba(167, 139, 250, 0.9)';
+  let unplayedColor = 'rgba(161, 161, 170, 0.35)';
+  try {
+    const cs = globalThis.getComputedStyle?.(canvas);
+    const accent = cs?.getPropertyValue?.('--ag-effective-accent')?.trim();
+    const muted = cs?.getPropertyValue?.('--ag-text-muted')?.trim();
+    if (accent) playedColor = accent;
+    if (muted) unplayedColor = muted;
+  } catch {}
+  return { playedColor, unplayedColor };
+}
+
 function drawWaveformCanvas(canvas, peaks, progressRatio, markers = []) {
   if (!canvas || typeof canvas.getContext !== 'function') return;
   const ctx2d = canvas.getContext('2d');
@@ -48,13 +61,14 @@ function drawWaveformCanvas(canvas, peaks, progressRatio, markers = []) {
   const width = canvas.width || 600;
   const height = canvas.height || 64;
   ctx2d.clearRect(0, 0, width, height);
+  const { playedColor, unplayedColor } = resolveWaveformColors(canvas);
 
   if (!Array.isArray(peaks) || peaks.length === 0) {
     // Draw flat baseline when waveform decode is skipped/unavailable
-    ctx2d.fillStyle = 'rgba(161, 161, 170, 0.28)';
+    ctx2d.fillStyle = unplayedColor;
     ctx2d.fillRect(0, Math.floor(height / 2) - 1, width, 2);
     if (progressRatio > 0) {
-      ctx2d.fillStyle = 'rgba(228, 228, 231, 0.75)';
+      ctx2d.fillStyle = playedColor;
       ctx2d.fillRect(0, Math.floor(height / 2) - 2, Math.floor(width * Math.min(1, progressRatio)), 4);
     }
     return;
@@ -68,7 +82,7 @@ function drawWaveformCanvas(canvas, peaks, progressRatio, markers = []) {
     const barH = Math.max(2, amp * (height - 8));
     const x = i * barWidth;
     const played = (i / peaks.length) <= progressRatio;
-    ctx2d.fillStyle = played ? 'rgba(228, 228, 231, 0.85)' : 'rgba(161, 161, 170, 0.35)';
+    ctx2d.fillStyle = played ? playedColor : unplayedColor;
     ctx2d.fillRect(x, midY - barH / 2, Math.max(1, barWidth - 1), barH);
   }
 }
@@ -181,9 +195,9 @@ async function mountMediaViewer({
 
   const seekInput = createEl(doc, 'input', {
     type: 'range',
-    className: 'agy-v-input',
+    className: 'agy-v-range',
     value: '0',
-    attrs: { min: '0', max: '1000', step: '1' },
+    attrs: { min: '0', max: '1000', step: '1', 'aria-label': t('media.play') },
     style: { flex: '1 1 160px', padding: '0' },
     on: {
       input: (e) => {
@@ -354,7 +368,9 @@ async function mountMediaViewer({
 
   function syncABButtons() {
     setABtn.setAttribute('data-active', loopA !== null ? 'true' : 'false');
+    setABtn.setAttribute('aria-pressed', loopA !== null ? 'true' : 'false');
     setBBtn.setAttribute('data-active', loopB !== null ? 'true' : 'false');
+    setBBtn.setAttribute('aria-pressed', loopB !== null ? 'true' : 'false');
     clearABBtn.textContent = abLoopActive ? t('media.abLoopOn') : t('media.clearAB');
   }
 

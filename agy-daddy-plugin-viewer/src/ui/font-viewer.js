@@ -93,7 +93,8 @@ async function mountFontViewer({
   let sampleText = String(settings?.fontSampleText || '').trim() || t('font.defaultSample');
   let customSize = 28;
   let lineHeight = 1.4;
-  let backdrop = 'dark';
+  const hostTheme = doc?.documentElement?.getAttribute?.('data-agy-theme');
+  let backdrop = hostTheme === 'light' ? 'light' : 'dark';
   let glyphGridOpen = false;
 
   const formatLabel = String(fileMeta.ext || '').replace(/^\./, '').toUpperCase() || 'FONT';
@@ -103,6 +104,7 @@ async function mountFontViewer({
     className: 'agy-v-input',
     value: settings?.fontSampleText || '',
     placeholder: t('font.samplePlaceholder'),
+    attrs: { 'aria-label': t('font.samplePlaceholder') },
     style: { flex: '1 1 220px' },
     on: {
       input: (e) => {
@@ -116,12 +118,15 @@ async function mountFontViewer({
   const sizeLabel = createEl(doc, 'span', { className: 'agy-v-badge', text: t('font.sizeLabel', { size: customSize }) });
   const sizeSlider = createEl(doc, 'input', {
     type: 'range',
+    className: 'agy-v-range',
     value: String(customSize),
-    attrs: { min: '12', max: '96', step: '1' },
+    attrs: { min: '12', max: '96', step: '1', 'aria-label': t('font.sizeLabel', { size: customSize }) },
     on: {
       input: (e) => {
         customSize = Number.parseInt(e.target.value, 10) || 28;
-        sizeLabel.textContent = t('font.sizeLabel', { size: customSize });
+        const label = t('font.sizeLabel', { size: customSize });
+        sizeLabel.textContent = label;
+        sizeSlider.setAttribute?.('aria-label', label);
         renderPreview();
       }
     }
@@ -130,12 +135,15 @@ async function mountFontViewer({
   const lhLabel = createEl(doc, 'span', { className: 'agy-v-badge', text: t('font.lineHeightLabel', { lh: lineHeight.toFixed(1) }) });
   const lhSlider = createEl(doc, 'input', {
     type: 'range',
+    className: 'agy-v-range',
     value: String(lineHeight),
-    attrs: { min: '1.0', max: '2.2', step: '0.1' },
+    attrs: { min: '1.0', max: '2.2', step: '0.1', 'aria-label': t('font.lineHeightLabel', { lh: lineHeight.toFixed(1) }) },
     on: {
       input: (e) => {
         lineHeight = Number.parseFloat(e.target.value) || 1.4;
-        lhLabel.textContent = t('font.lineHeightLabel', { lh: lineHeight.toFixed(1) });
+        const label = t('font.lineHeightLabel', { lh: lineHeight.toFixed(1) });
+        lhLabel.textContent = label;
+        lhSlider.setAttribute?.('aria-label', label);
         renderPreview();
       }
     }
@@ -144,12 +152,14 @@ async function mountFontViewer({
   const backdropBtn = createEl(doc, 'button', {
     type: 'button',
     className: 'agy-v-btn',
-    text: t('font.themeLight'),
+    text: backdrop === 'dark' ? t('font.themeLight') : t('font.themeDark'),
+    attrs: { 'aria-pressed': backdrop === 'light' ? 'true' : 'false' },
     on: {
       click: () => {
         backdrop = backdrop === 'dark' ? 'light' : 'dark';
         bodyEl.setAttribute('data-backdrop', backdrop);
         backdropBtn.textContent = backdrop === 'dark' ? t('font.themeLight') : t('font.themeDark');
+        backdropBtn.setAttribute('aria-pressed', backdrop === 'light' ? 'true' : 'false');
       }
     }
   });
@@ -158,11 +168,12 @@ async function mountFontViewer({
     type: 'button',
     className: 'agy-v-btn',
     text: t('font.glyphGridToggle'),
-    attrs: { 'data-active': 'false' },
+    attrs: { 'data-active': 'false', 'aria-pressed': 'false' },
     on: {
       click: () => {
         glyphGridOpen = !glyphGridOpen;
         glyphToggleBtn.setAttribute('data-active', glyphGridOpen ? 'true' : 'false');
+        glyphToggleBtn.setAttribute('aria-pressed', glyphGridOpen ? 'true' : 'false');
         glyphGridEl.style.display = glyphGridOpen ? 'grid' : 'none';
       }
     }
@@ -185,7 +196,7 @@ async function mountFontViewer({
     })
   ]);
 
-  const controlsBar = createEl(doc, 'div', { className: 'agy-v-toolbar' }, [
+  const controlsBar = createEl(doc, 'div', { className: 'agy-v-toolbar agy-v-toolbar-sub' }, [
     sampleInput,
     sizeLabel,
     sizeSlider,

@@ -129,6 +129,7 @@ async function mountCsvViewer({
 
   const delimSelect = createEl(doc, 'select', {
     className: 'agy-v-select',
+    attrs: { 'aria-label': t('csv.delimiter.auto') },
     on: {
       change: (e) => {
         delimiter = e.target.value || 'auto';
@@ -155,6 +156,7 @@ async function mountCsvViewer({
 
   const colSelect = createEl(doc, 'select', {
     className: 'agy-v-select',
+    attrs: { 'aria-label': t('csv.allColumns') },
     on: {
       change: (e) => {
         searchCol = Number.parseInt(e.target.value, 10);
@@ -167,6 +169,7 @@ async function mountCsvViewer({
     type: 'text',
     className: 'agy-v-input',
     placeholder: t('csv.searchPlaceholder'),
+    attrs: { 'aria-label': t('csv.searchPlaceholder') },
     style: { width: '160px' },
     on: {
       input: (e) => {
@@ -226,7 +229,7 @@ async function mountCsvViewer({
     statusBadge,
     encodingBadge,
     delimSelect,
-    createEl(doc, 'label', { style: { display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px' } }, [
+    createEl(doc, 'label', { className: 'agy-v-label-check' }, [
       headerCheckbox,
       t('csv.firstRowHeader')
     ]),
@@ -239,14 +242,14 @@ async function mountCsvViewer({
     })
   ]);
 
-  const toolbarFilter = createEl(doc, 'div', { className: 'agy-v-toolbar' }, [
+  const toolbarFilter = createEl(doc, 'div', { className: 'agy-v-toolbar agy-v-toolbar-sub' }, [
     colSelect,
     searchInput,
-    createEl(doc, 'label', { style: { display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '11px' } }, [
+    createEl(doc, 'label', { className: 'agy-v-label-check' }, [
       caseCheckbox,
       t('csv.caseSensitive')
     ]),
-    createEl(doc, 'label', { style: { display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '11px' } }, [
+    createEl(doc, 'label', { className: 'agy-v-label-check' }, [
       regexCheckbox,
       t('csv.regex')
     ]),
@@ -361,9 +364,21 @@ async function mountCsvViewer({
       }
     });
 
-    cellPopoverEl = createEl(doc, 'div', { className: 'agy-v-popover' }, [
+    const detailTitle = t('csv.cellDetailTitle', { row: rowNumber, col: colName });
+    cellPopoverEl = createEl(doc, 'div', {
+      className: 'agy-v-popover',
+      attrs: { role: 'dialog', 'aria-modal': 'false', 'aria-label': detailTitle, tabindex: '-1' },
+      on: {
+        keydown: (e) => {
+          if (e?.key === 'Escape') {
+            e.stopPropagation?.();
+            closeCellPopover();
+          }
+        }
+      }
+    }, [
       createEl(doc, 'div', { className: 'agy-v-toolbar' }, [
-        createEl(doc, 'span', { className: 'agy-v-badge', text: t('csv.cellDetailTitle', { row: rowNumber, col: colName }) }),
+        createEl(doc, 'span', { className: 'agy-v-badge', text: detailTitle }),
         createEl(doc, 'div', { className: 'agy-v-toolbar-spacer' }),
         copyBtn,
         createEl(doc, 'button', {
@@ -441,7 +456,7 @@ async function mountCsvViewer({
         void fetchChunk(Math.floor(i / chunkSize));
         rowObj = { rowNumber: i + 1, cells: [], truncatedCols: [] };
       }
-      const tr = createEl(doc, 'tr', { attrs: { 'data-row-number': String(rowObj.rowNumber) } });
+      const tr = createEl(doc, 'tr', { className: 'agy-v-csv-row', attrs: { 'data-row-number': String(rowObj.rowNumber) } });
       tr.appendChild(createEl(doc, 'td', {
         className: 'agy-v-csv-td agy-v-csv-rownum',
         text: String(rowObj.rowNumber)

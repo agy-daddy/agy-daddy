@@ -141,15 +141,23 @@ async function copyText(text) {
 }
 
 function renderStatusCard(doc, { title, desc, danger = false, actions = [] }) {
-  const actionEls = actions.map((act) => createEl(doc, 'button', {
+  const actionEls = actions.map((act, idx) => createEl(doc, 'button', {
     type: 'button',
-    className: 'agy-v-btn',
+    className: (act.primary ?? idx === 0) ? 'agy-v-btn agy-v-btn-primary' : 'agy-v-btn',
     text: act.label,
     attrs: act.id ? { 'data-action-id': act.id } : {},
     on: { click: act.onClick }
   }));
   return createEl(doc, 'div', { className: 'agy-v-card-center' }, [
-    createEl(doc, 'div', { className: danger ? 'agy-v-card agy-v-card-danger' : 'agy-v-card' }, [
+    createEl(doc, 'div', {
+      className: danger ? 'agy-v-card agy-v-card-danger' : 'agy-v-card',
+      attrs: { role: danger ? 'alert' : 'status' }
+    }, [
+      createEl(doc, 'div', {
+        className: 'agy-v-card-icon',
+        text: danger ? '!' : 'i',
+        attrs: { 'aria-hidden': 'true' }
+      }),
       createEl(doc, 'div', { className: 'agy-v-card-title', text: title }),
       desc ? createEl(doc, 'div', { className: 'agy-v-card-desc', text: desc }) : null,
       actionEls.length > 0 ? createEl(doc, 'div', { className: 'agy-v-card-actions' }, actionEls) : null

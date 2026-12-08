@@ -44,17 +44,20 @@ function mountGitReviewPanel({ ctx, doc, t, panelBodyEl, getRepoHint }) {
 
     // Tab bar
     const tabBar = createEl(doc, 'div', {
-      style: { display: 'flex', gap: '6px', borderBottom: '1px solid rgba(128,128,128,0.25)', paddingBottom: '8px' }
+      attrs: { role: 'tablist' },
+      style: { display: 'flex', gap: '6px', borderBottom: '1px solid var(--ag-border-card, rgba(161,161,170,0.22))', paddingBottom: '8px' }
     }, [
       createEl(doc, 'button', {
         type: 'button',
         text: t('review.tabDiff'),
+        attrs: { role: 'tab', 'aria-selected': activeTab === 'diff' ? 'true' : 'false' },
         style: tabBtnStyle(activeTab === 'diff'),
         on: { click: () => { activeTab = 'diff'; pendingConfirm = null; void render(); } }
       }),
       createEl(doc, 'button', {
         type: 'button',
         text: t('review.tabGitHub'),
+        attrs: { role: 'tab', 'aria-selected': activeTab === 'github' ? 'true' : 'false' },
         style: tabBtnStyle(activeTab === 'github'),
         on: { click: () => { activeTab = 'github'; pendingConfirm = null; void render(); } }
       }),
@@ -71,12 +74,13 @@ function mountGitReviewPanel({ ctx, doc, t, panelBodyEl, getRepoHint }) {
     if (statusMessage) {
       wrap.appendChild(createEl(doc, 'div', {
         text: statusMessage,
+        attrs: { role: statusIsError ? 'alert' : 'status' },
         style: {
           padding: '6px 8px',
           borderRadius: '6px',
           fontSize: '11px',
-          background: statusIsError ? 'rgba(239,68,68,0.15)' : 'rgba(34,197,94,0.15)',
-          border: `1px solid ${statusIsError ? 'rgba(239,68,68,0.4)' : 'rgba(34,197,94,0.4)'}`
+          background: statusIsError ? 'rgba(239,68,68,0.14)' : 'rgba(34,197,94,0.14)',
+          border: `1px solid ${statusIsError ? 'var(--ag-ring-danger, rgba(239,68,68,0.45))' : 'var(--ag-text-success, rgba(34,197,94,0.45))'}`
         }
       }));
     }
@@ -173,8 +177,8 @@ function mountGitReviewPanel({ ctx, doc, t, panelBodyEl, getRepoHint }) {
             padding: '4px 6px',
             borderRadius: '6px',
             cursor: 'pointer',
-            background: isSel ? 'rgba(59,130,246,0.16)' : 'rgba(128,128,128,0.08)',
-            border: `1px solid ${isSel ? 'rgba(59,130,246,0.45)' : 'transparent'}`
+            background: isSel ? 'var(--ag-accent-bg, rgba(167,139,250,0.16))' : 'var(--ag-bg-subcard, rgba(161,161,170,0.08))',
+            border: `1px solid ${isSel ? 'var(--ag-effective-accent, #a78bfa)' : 'transparent'}`
           },
           on: { click: () => { selectedFile = f.relPath; void render(); } }
         }, [
@@ -334,7 +338,7 @@ function mountGitReviewPanel({ ctx, doc, t, panelBodyEl, getRepoHint }) {
     const repoRes = await ctx.bridge.post('/github/repo', repoBase).catch((e) => ({ ok: false, message: e.message }));
     if (!repoRes?.ok) {
       container.appendChild(renderStatusCard(doc, {
-        title: repoRes?.errorCode === 'GH_AUTH_REQUIRED' ? 'gh CLI 未登录' : t('error.loadFailed', { message: repoRes?.message || 'GITHUB_ERROR' }),
+        title: repoRes?.errorCode === 'GH_AUTH_REQUIRED' ? t('review.ghAuthRequired') : t('error.loadFailed', { message: repoRes?.message || 'GITHUB_ERROR' }),
         desc: repoRes?.message || '',
         actions: [{ label: t('common.refresh'), onClick: () => void render() }]
       }));
@@ -388,10 +392,10 @@ function mountGitReviewPanel({ ctx, doc, t, panelBodyEl, getRepoHint }) {
             style: { padding: '8px', borderRadius: '6px', border: '1px solid rgba(128,128,128,0.25)', display: 'flex', flexDirection: 'column', gap: '6px' }
           });
           if (detailRes?.ok && detailRes.pull) {
-            detailBox.appendChild(createEl(doc, 'div', { text: detailRes.pull.body || '(No description)', style: { whiteSpace: 'pre-wrap', maxHeight: '120px', overflowY: 'auto' } }));
+            detailBox.appendChild(createEl(doc, 'div', { text: detailRes.pull.body || t('review.noDescription'), style: { whiteSpace: 'pre-wrap', maxHeight: '120px', overflowY: 'auto' } }));
           }
           if (prDiffRes?.ok && Array.isArray(prDiffRes.files)) {
-            detailBox.appendChild(createEl(doc, 'div', { text: `Changed files: ${prDiffRes.files.length}`, style: { fontWeight: '600' } }));
+            detailBox.appendChild(createEl(doc, 'div', { text: t('review.changedFilesCount', { count: prDiffRes.files.length }), style: { fontWeight: '600' } }));
           }
           const commentInput = createEl(doc, 'textarea', {
             placeholder: t('review.commentPlaceholder'),
@@ -411,7 +415,7 @@ function mountGitReviewPanel({ ctx, doc, t, panelBodyEl, getRepoHint }) {
                     label: `PR #${pr.number} Comment`,
                     onConfirm: async () => {
                       const r = await ctx.bridge.post('/github/pull/comment', { ...repoBase, number: pr.number, body });
-                      setNotice(r?.ok ? `Commented on PR #${pr.number}` : (r?.message || 'Failed'), !r?.ok);
+                      setNotice(r?.ok ? t('review.commentSuccess', { number: pr.number }) : (r?.message || t('review.actionFailed')), !r?.ok);
                       void render();
                     }
                   };
@@ -430,7 +434,7 @@ function mountGitReviewPanel({ ctx, doc, t, panelBodyEl, getRepoHint }) {
                     label: `Approve PR #${pr.number}`,
                     onConfirm: async () => {
                       const r = await ctx.bridge.post('/github/pull/review', { ...repoBase, number: pr.number, event: 'approve', body });
-                      setNotice(r?.ok ? `Approved PR #${pr.number}` : (r?.message || 'Failed'), !r?.ok);
+                      setNotice(r?.ok ? t('review.approveSuccess', { number: pr.number }) : (r?.message || t('review.actionFailed')), !r?.ok);
                       void render();
                     }
                   };
@@ -449,7 +453,7 @@ function mountGitReviewPanel({ ctx, doc, t, panelBodyEl, getRepoHint }) {
                     label: `Request Changes on PR #${pr.number}`,
                     onConfirm: async () => {
                       const r = await ctx.bridge.post('/github/pull/review', { ...repoBase, number: pr.number, event: 'request_changes', body: body || 'Requested changes' });
-                      setNotice(r?.ok ? `Requested changes on PR #${pr.number}` : (r?.message || 'Failed'), !r?.ok);
+                      setNotice(r?.ok ? t('review.requestChangesSuccess', { number: pr.number }) : (r?.message || t('review.actionFailed')), !r?.ok);
                       void render();
                     }
                   };
@@ -487,7 +491,7 @@ function mountGitReviewPanel({ ctx, doc, t, panelBodyEl, getRepoHint }) {
             style: { padding: '8px', borderRadius: '6px', border: '1px solid rgba(128,128,128,0.25)', display: 'flex', flexDirection: 'column', gap: '6px' }
           });
           if (detailRes?.ok && detailRes.issue) {
-            detailBox.appendChild(createEl(doc, 'div', { text: detailRes.issue.body || '(No description)', style: { whiteSpace: 'pre-wrap', maxHeight: '120px', overflowY: 'auto' } }));
+            detailBox.appendChild(createEl(doc, 'div', { text: detailRes.issue.body || t('review.noDescription'), style: { whiteSpace: 'pre-wrap', maxHeight: '120px', overflowY: 'auto' } }));
           }
           const commentInput = createEl(doc, 'textarea', {
             placeholder: t('review.commentPlaceholder'),
@@ -506,7 +510,7 @@ function mountGitReviewPanel({ ctx, doc, t, panelBodyEl, getRepoHint }) {
                   label: `Issue #${issue.number} Comment`,
                   onConfirm: async () => {
                     const r = await ctx.bridge.post('/github/issue/comment', { ...repoBase, number: issue.number, body });
-                    setNotice(r?.ok ? `Commented on Issue #${issue.number}` : (r?.message || 'Failed'), !r?.ok);
+                    setNotice(r?.ok ? t('review.commentSuccess', { number: issue.number }) : (r?.message || t('review.actionFailed')), !r?.ok);
                     void render();
                   }
                 };
@@ -531,27 +535,31 @@ function tabBtnStyle(active) {
   return {
     padding: '4px 10px',
     borderRadius: '6px',
-    border: '1px solid rgba(128,128,128,0.3)',
-    background: active ? 'rgba(59,130,246,0.2)' : 'transparent',
+    border: `1px solid ${active ? 'var(--ag-effective-accent, #a78bfa)' : 'var(--ag-border-card, rgba(161,161,170,0.28))'}`,
+    background: active ? 'var(--ag-accent-bg, rgba(167,139,250,0.16))' : 'transparent',
     color: 'inherit',
     cursor: 'pointer',
     fontSize: '12px',
-    fontWeight: active ? '600' : '400'
+    fontWeight: active ? '600' : '500'
   };
 }
 
 function smallBtnStyle(tone = '') {
   const bg = tone === 'accent'
-    ? 'rgba(59,130,246,0.2)'
-    : (tone === 'danger' ? 'rgba(239,68,68,0.2)' : 'rgba(128,128,128,0.14)');
+    ? 'var(--ag-accent-bg, rgba(167,139,250,0.16))'
+    : (tone === 'danger' ? 'rgba(239,68,68,0.16)' : 'var(--ag-bg-subcard, rgba(161,161,170,0.12))');
+  const borderColor = tone === 'accent'
+    ? 'var(--ag-effective-accent, #a78bfa)'
+    : (tone === 'danger' ? 'var(--ag-ring-danger, #ef4444)' : 'var(--ag-border-card, rgba(161,161,170,0.28))');
   return {
-    padding: '2px 7px',
+    padding: '2px 8px',
     borderRadius: '5px',
-    border: '1px solid rgba(128,128,128,0.3)',
+    border: `1px solid ${borderColor}`,
     background: bg,
     color: 'inherit',
     cursor: 'pointer',
-    fontSize: '11px'
+    fontSize: '11px',
+    fontWeight: tone ? '600' : '500'
   };
 }
 

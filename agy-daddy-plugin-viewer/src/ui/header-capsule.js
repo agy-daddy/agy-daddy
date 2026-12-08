@@ -69,7 +69,7 @@ function createHeaderCapsule({ doc, t, onAction }) {
           className: 'agy-v-pill-btn',
           text: t('capsule.native'),
           title: t('capsule.nativeTitle'),
-          attrs: { 'data-viewer-action': 'native', 'data-active': 'false' },
+          attrs: { 'data-viewer-action': 'native', 'data-active': 'false', 'aria-pressed': 'false' },
           on: { click: () => onAction?.('native') }
         }));
       } else {
@@ -79,7 +79,7 @@ function createHeaderCapsule({ doc, t, onAction }) {
           className: 'agy-v-pill-btn',
           text: t('capsule.omni'),
           title: t('capsule.omniTitle'),
-          attrs: { 'data-viewer-action': 'omni', 'data-active': 'false' },
+          attrs: { 'data-viewer-action': 'omni', 'data-active': 'false', 'aria-pressed': 'false' },
           on: { click: () => onAction?.('omni') }
         }));
       }
@@ -90,7 +90,7 @@ function createHeaderCapsule({ doc, t, onAction }) {
         className: 'agy-v-pill-btn',
         text: t('capsule.native'),
         title: t('capsule.nativeTitle'),
-        attrs: { 'data-viewer-action': 'native', 'data-active': 'false' },
+        attrs: { 'data-viewer-action': 'native', 'data-active': 'false', 'aria-pressed': 'false' },
         on: { click: () => onAction?.('native') }
       }));
     }
@@ -103,7 +103,8 @@ function createHeaderCapsule({ doc, t, onAction }) {
         title: t('capsule.diffTitle'),
         attrs: {
           'data-viewer-action': 'diff',
-          'data-active': mode === 'diff' ? 'true' : 'false'
+          'data-active': mode === 'diff' ? 'true' : 'false',
+          'aria-pressed': mode === 'diff' ? 'true' : 'false'
         },
         on: { click: () => onAction?.(mode === 'diff' ? 'native' : 'diff') }
       }, [

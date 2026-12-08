@@ -141,5 +141,12 @@
   "review.requestChanges": "Request Changes",
   "review.confirmAction": "Confirm GitHub write action: {action}?",
   "review.confirmBtn": "Confirm",
-  "review.cancelBtn": "Cancel"
+  "review.cancelBtn": "Cancel",
+  "review.ghAuthRequired": "gh CLI not authenticated",
+  "review.noDescription": "(No description)",
+  "review.changedFilesCount": "Changed files: {count}",
+  "review.commentSuccess": "Commented on #{number}",
+  "review.approveSuccess": "Approved PR #{number}",
+  "review.requestChangesSuccess": "Requested changes on PR #{number}",
+  "review.actionFailed": "Action failed"
 }

@@ -553,6 +553,51 @@ const WORKER_IPC_CAPABILITY_TABLE = Object.freeze({
     requiredPermission: 'git:write',
     allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
   }),
+  'git:listBranches': Object.freeze({
+    access: 'read',
+    requiredPermission: 'git:read',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'git:createBranch': Object.freeze({
+    access: 'write',
+    requiredPermission: 'git:write',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'git:checkoutBranch': Object.freeze({
+    access: 'write',
+    requiredPermission: 'git:write',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'git:commit': Object.freeze({
+    access: 'write',
+    requiredPermission: 'git:write',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'git:push': Object.freeze({
+    access: 'write',
+    requiredPermission: 'git:write',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'git:merge': Object.freeze({
+    access: 'write',
+    requiredPermission: 'git:write',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'git:listWorktrees': Object.freeze({
+    access: 'read',
+    requiredPermission: 'git:read',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'git:createWorktree': Object.freeze({
+    access: 'write',
+    requiredPermission: 'git:write',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'git:removeWorktree': Object.freeze({
+    access: 'write',
+    requiredPermission: 'git:write',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
   'github:repoInfo': Object.freeze({
     access: 'read',
     requiredPermission: 'github:read',

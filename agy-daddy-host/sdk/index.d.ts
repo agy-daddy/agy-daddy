@@ -1099,12 +1099,150 @@ export interface GitHostApi {
     hunkHeader?: string | null;
     recoveryPoint: GitRecoveryPointSummary;
   }>;
-  restoreRecoveryPoint(params: { repoPath: string; recoveryId: string }): Promise<{
+  restoreRecoveryPoint(params: { repoPath: string; recoveryId: string; sessionId?: string; approvalTimeoutMs?: number }): Promise<{
     ok: boolean;
     restored: boolean;
     recoveryId: string;
+    kind?: string;
     relPath: string;
     restoredAt: string;
+    branch?: string | null;
+    headOid?: string | null;
+    worktreePath?: string;
+    approvalId?: string;
+  }>;
+  listBranches(params: { repoPath: string; includeRemote?: boolean }): Promise<{
+    ok: boolean;
+    repoRoot: string;
+    currentBranch: string;
+    branches: Array<{
+      name: string;
+      current: boolean;
+      headOid: string;
+      upstream: string | null;
+      track: string | null;
+      remote: boolean;
+    }>;
+  }>;
+  createBranch(params: { repoPath: string; branchName: string; startPoint?: string; checkout?: boolean }): Promise<{
+    ok: boolean;
+    created: boolean;
+    branch: string;
+    checkedOut: boolean;
+    headOid: string | null;
+    recoveryPointId: string;
+    recoveryPoint: GitRecoveryPointSummary;
+  }>;
+  checkoutBranch(params: { repoPath: string; branchName: string; create?: boolean; startPoint?: string }): Promise<{
+    ok: boolean;
+    checkedOut: boolean;
+    branch: string;
+    previousBranch: string;
+    headOid: string | null;
+    recoveryPointId: string;
+    recoveryPoint: GitRecoveryPointSummary;
+  }>;
+  commit(params: { repoPath: string; message: string; stagedOnly?: boolean; paths?: string[] }): Promise<{
+    ok: boolean;
+    committed: boolean;
+    commitOid: string | null;
+    branch: string;
+    message: string;
+    recoveryPointId: string;
+    recoveryPoint: GitRecoveryPointSummary;
+  }>;
+  push(params: {
+    repoPath: string;
+    remote?: string;
+    branch?: string;
+    force?: boolean;
+    forceWithLease?: boolean;
+    setUpstream?: boolean;
+    sessionId?: string;
+    approvalTimeoutMs?: number;
+  }): Promise<{
+    ok: boolean;
+    pushed: boolean;
+    remote: string;
+    branch: string;
+    force: boolean;
+    forceWithLease: boolean;
+    approvalId: string;
+    recoveryPointId: string;
+    recoveryPoint: GitRecoveryPointSummary;
+  }>;
+  merge(params: {
+    repoPath: string;
+    sourceBranch: string;
+    noFf?: boolean;
+    squash?: boolean;
+    abortOnConflict?: boolean;
+    sessionId?: string;
+    approvalTimeoutMs?: number;
+  }): Promise<{
+    ok: boolean;
+    merged: boolean;
+    sourceBranch: string;
+    targetBranch: string;
+    headOid: string | null;
+    approvalId: string;
+    recoveryPointId: string;
+    recoveryPoint: GitRecoveryPointSummary;
+  }>;
+  listWorktrees(params: { repoPath: string }): Promise<{
+    ok: boolean;
+    repoRoot: string;
+    worktrees: Array<{
+      worktreeId: string;
+      path: string;
+      canonicalKey: string;
+      uri: string;
+      displaySubpath: string;
+      head: string;
+      headShort: string;
+      branch: string;
+      displayLabel: string;
+      isMain: boolean;
+      bare: boolean;
+      detached: boolean;
+      locked: boolean;
+      prunable: boolean;
+      exists: boolean;
+      status: string;
+      collapsed: boolean;
+      allowed: boolean;
+      isCurrent: boolean;
+    }>;
+  }>;
+  createWorktree(params: {
+    repoPath: string;
+    worktreePath: string;
+    branch?: string;
+    createBranch?: boolean;
+    startPoint?: string;
+    detach?: boolean;
+  }): Promise<{
+    ok: boolean;
+    created: boolean;
+    worktreePath: string;
+    branch: string | null;
+    recoveryPointId: string;
+    recoveryPoint: GitRecoveryPointSummary;
+  }>;
+  removeWorktree(params: {
+    repoPath: string;
+    worktreePath: string;
+    force?: boolean;
+    sessionId?: string;
+    approvalTimeoutMs?: number;
+  }): Promise<{
+    ok: boolean;
+    removed: boolean;
+    worktreePath: string;
+    force: boolean;
+    approvalId: string;
+    recoveryPointId: string;
+    recoveryPoint: GitRecoveryPointSummary;
   }>;
 }
 

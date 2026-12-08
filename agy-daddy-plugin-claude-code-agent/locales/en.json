@@ -1,0 +1,4 @@
+{
+  "plugin.displayName": "Claude Code Agent Adapter",
+  "plugin.description": "Connect local or WSL Claude Code CLI via ACP bridge with full runtime/WSL probing, redacted auth diagnostics, Worktree permission guard, and zero-disk handoff"
+}

@@ -1099,12 +1099,17 @@ export interface GitHostApi {
     hunkHeader?: string | null;
     recoveryPoint: GitRecoveryPointSummary;
   }>;
-  restoreRecoveryPoint(params: { repoPath: string; recoveryId: string }): Promise<{
+  restoreRecoveryPoint(params: { repoPath: string; recoveryId: string; sessionId?: string; approvalTimeoutMs?: number }): Promise<{
     ok: boolean;
     restored: boolean;
     recoveryId: string;
+    kind?: string;
     relPath: string;
     restoredAt: string;
+    branch?: string | null;
+    headOid?: string | null;
+    worktreePath?: string;
+    approvalId?: string;
   }>;
   listBranches(params: { repoPath: string; includeRemote?: boolean }): Promise<{
     ok: boolean;

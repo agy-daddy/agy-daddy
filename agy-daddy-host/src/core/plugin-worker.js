@@ -997,6 +997,23 @@ if (require.main === module) {
           commentPull: (params = {}) => callParent('github:commentPull', params || {}),
           reviewPull: (params = {}) => callParent('github:reviewPull', params || {})
         },
+        approvals: {
+          request: (input = {}) => callParent('approvals:request', input || {}),
+          waitForDecision: (approvalId, options = {}) => callParent(
+            'approvals:waitForDecision',
+            { approvalId, options: {} },
+            options?.timeoutMs || 60000
+          ),
+          requestAndWait: (input = {}, options = {}) => callParent(
+            'approvals:requestAndWait',
+            { input: input || {}, options: {} },
+            options?.timeoutMs || (Number(input?.ttlMs) > 0 ? Number(input.ttlMs) + 2000 : 60000)
+          ),
+          resolve: (approvalId, input = {}) => callParent('approvals:resolve', { approvalId, input: input || {} }),
+          cancel: (approvalId, input = {}) => callParent('approvals:cancel', { approvalId, input: input || {} }),
+          get: (approvalId) => callParent('approvals:get', { approvalId }),
+          list: (filters = {}) => callParent('approvals:list', filters || {})
+        },
         agents: {
           async registerAdapter(def) {
             if (!def || typeof def !== 'object' || typeof def.id !== 'string' || !def.id.trim()) {

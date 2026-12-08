@@ -11,6 +11,7 @@ const { TaskEventMonitor } = require('./task-event-monitor');
 const { ExternalAgentManager } = require('./external-agent-manager');
 const { HostGitService } = require('./git-service');
 const { HostGitHubService } = require('./github-service');
+const { ApprovalQueue } = require('./approval-queue');
 const { PluginDataStore, safeReadJsonSync, safeWriteJsonSync, withFileLockSync } = require('./storage');
 const { FourRealmBus } = require('./bus');
 const { DynamicBridgeServer } = require('./bridge');
@@ -670,6 +671,13 @@ class AgyDaddyDaemon extends EventEmitter {
     });
     this.githubService = options.githubService || new HostGitHubService({
       redactor: this.redactor
+    });
+    this.approvalQueue = options.approvalQueue || new ApprovalQueue({
+      bus: this.bus,
+      notificationManager: this.notificationManager,
+      auditLogger: this.auditLogger,
+      redactor: this.redactor,
+      getExtraSecrets: () => this.collectKnownSecrets()
     });
   }
 
@@ -1525,6 +1533,11 @@ class AgyDaddyDaemon extends EventEmitter {
       agents: daemon.externalAgentManager.createScopedApi(pluginId, {
         permissions: perms,
         auditFn
+      }),
+      approvals: daemon.approvalQueue.createScopedApi(pluginId, {
+        permissions: perms,
+        trustLevel,
+        auditFn
       })
     };
   }
@@ -2136,6 +2149,29 @@ class AgyDaddyDaemon extends EventEmitter {
               throw new Error(`Unknown github IPC action: ${action}`);
             }
             reply(await scopedGithub[fnName](payload || {}));
+          } else if (action.startsWith('approvals:')) {
+            const scopedApprovals = this.approvalQueue.createScopedApi(pluginId, {
+              permissions: trustPolicy.granted || [],
+              trustLevel: trustPolicy.trustLevel || 'T2',
+              auditFn: (entry) => this.recordCapabilityAudit(pluginId, trustPolicy.trustLevel || 'T2', entry)
+            });
+            if (action === 'approvals:request') {
+              reply(scopedApprovals.request(payload || {}));
+            } else if (action === 'approvals:waitForDecision') {
+              reply(await scopedApprovals.waitForDecision(payload?.approvalId, payload?.options || {}));
+            } else if (action === 'approvals:requestAndWait') {
+              reply(await scopedApprovals.requestAndWait(payload?.input || {}, payload?.options || {}));
+            } else if (action === 'approvals:resolve') {
+              reply(scopedApprovals.resolve(payload?.approvalId, payload?.input || {}));
+            } else if (action === 'approvals:cancel') {
+              reply(scopedApprovals.cancel(payload?.approvalId, payload?.input || {}));
+            } else if (action === 'approvals:get') {
+              reply(scopedApprovals.get(payload?.approvalId));
+            } else if (action === 'approvals:list') {
+              reply(scopedApprovals.list(payload || {}));
+            } else {
+              throw new Error(`Unknown approvals IPC action: ${action}`);
+            }
           } else if (action === 'agents:registerAdapter') {
             const rawDef = payload?.def && typeof payload.def === 'object' ? payload.def : {};
             const localId = String(rawDef.id || '').trim();
@@ -4457,6 +4493,7 @@ class AgyDaddyDaemon extends EventEmitter {
       await this.deactivatePlugin(pluginId);
     }
     try { await this.externalAgentManager.disposeAll(); } catch {}
+    try { this.approvalQueue?.dispose?.(); } catch {}
     try { await this.overlayManager.dispose(); } catch {}
     await this.bridge.stop();
     try { this.rpcTransport?.destroy?.(); } catch {}

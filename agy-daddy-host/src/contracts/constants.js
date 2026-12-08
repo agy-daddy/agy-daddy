@@ -37,7 +37,9 @@ const STATIC_PERMISSIONS = Object.freeze([
   'git:write',
   'github:read',
   'github:write',
-  'agents:adapter'
+  'agents:adapter',
+  'approvals:request',
+  'approvals:respond'
 ]);
 
 const HIGH_RISK_PERMISSIONS = Object.freeze([
@@ -53,7 +55,8 @@ const HIGH_RISK_PERMISSIONS = Object.freeze([
   'notifications:channel',
   'git:write',
   'github:write',
-  'agents:adapter'
+  'agents:adapter',
+  'approvals:respond'
 ]);
 
 // T1 社区已审默认不含以下权限，除非审查单独批准

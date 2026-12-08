@@ -306,6 +306,22 @@ const CAPABILITY_POLICY_TABLE = Object.freeze({
     enforcement: 'host-api-enforced',
     enforcementNote: '宿主外部 Agent 底座适配器注册与托管进程门禁强制校验，需持有 agents:adapter 权限方可注册适配器与请求宿主托管子进程'
   }),
+  'approvals:request': Object.freeze({
+    id: 'approvals:request',
+    category: 'approvals',
+    access: 'write',
+    trust: Object.freeze({ T0: 'auto', T1: 'warn-auto', T2: 'confirm' }),
+    enforcement: 'host-api-enforced',
+    enforcementNote: '宿主审批队列申请门禁强制校验，需持有 approvals:request 权限方可发起高危动作审批请求'
+  }),
+  'approvals:respond': Object.freeze({
+    id: 'approvals:respond',
+    category: 'approvals',
+    access: 'control',
+    trust: Object.freeze({ T0: 'auto', T1: 'confirm', T2: 'confirm' }),
+    enforcement: 'host-api-enforced',
+    enforcementNote: '宿主审批队列决议门禁强制校验，需持有 approvals:respond 权限方可执行批准或拒绝'
+  }),
   'env:*': Object.freeze({
     id: 'env:*',
     category: 'env',
@@ -620,6 +636,41 @@ const WORKER_IPC_CAPABILITY_TABLE = Object.freeze({
   'agents:browseExecutable': Object.freeze({
     access: 'read',
     requiredPermission: 'agents:adapter',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'approvals:request': Object.freeze({
+    access: 'write',
+    requiredPermission: 'approvals:request',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'approvals:requestAndWait': Object.freeze({
+    access: 'write',
+    requiredPermission: 'approvals:request',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'approvals:waitForDecision': Object.freeze({
+    access: 'read',
+    requiredPermission: null,
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'approvals:resolve': Object.freeze({
+    access: 'write',
+    requiredPermission: 'approvals:respond',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'approvals:cancel': Object.freeze({
+    access: 'write',
+    requiredPermission: null,
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'approvals:get': Object.freeze({
+    access: 'read',
+    requiredPermission: null,
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'approvals:list': Object.freeze({
+    access: 'read',
+    requiredPermission: null,
     allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
   })
 });

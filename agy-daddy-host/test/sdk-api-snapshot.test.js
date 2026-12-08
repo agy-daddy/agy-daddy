@@ -71,6 +71,10 @@ test('Plugin API v1 SDK 导出快照与 index.d.ts 契约锁定', () => {
     'interface RedactOptions',
     'interface RedactorApi',
     'interface CapabilityAuditEntry',
+    'interface ApprovalRequestInput',
+    'interface ApprovalRecord',
+    'interface ApprovalResolveInput',
+    'interface ApprovalsHostApi',
     'function createPluginScaffold',
     'function detect',
     'function redact',
@@ -84,7 +88,10 @@ test('Plugin API v1 SDK 导出快照与 index.d.ts 契约锁定', () => {
     'commands:',
     'overlay:',
     'notifications:',
-    'redactor:'
+    'redactor:',
+    'approvals:',
+    "'approvals:request'",
+    "'approvals:respond'"
   ]) {
     assert.ok(dts.includes(sym), `index.d.ts missing declaration: ${sym}`);
   }

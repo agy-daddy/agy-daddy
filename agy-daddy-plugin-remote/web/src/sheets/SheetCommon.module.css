@@ -197,7 +197,7 @@
   line-height: 1.45;
   border: 1px solid var(--ag-warn-border);
   background: var(--ag-warn-soft);
-  color: var(--ag-warn);
+  color: var(--ag-warn-text, var(--ag-warn));
 }
 
 .alertCritical {

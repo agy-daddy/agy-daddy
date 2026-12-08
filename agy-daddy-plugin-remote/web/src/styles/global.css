@@ -176,7 +176,7 @@ a {
 .ag-chip[data-tone="warn"] {
   background: var(--ag-warn-soft);
   border-color: var(--ag-warn-border);
-  color: var(--ag-warn);
+  color: var(--ag-warn-text, var(--ag-warn));
 }
 
 .ag-chip[data-tone="danger"] {
@@ -188,7 +188,7 @@ a {
 .ag-chip[data-tone="ok"] {
   background: var(--ag-ok-soft);
   border-color: var(--ag-ok-border);
-  color: var(--ag-ok);
+  color: var(--ag-ok-text, var(--ag-ok));
 }
 
 .ag-chip[data-tone="accent"] {

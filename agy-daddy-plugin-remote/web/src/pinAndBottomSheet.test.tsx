@@ -54,6 +54,8 @@ describe('BottomSheet animation & touch close resilience', () => {
     const dialog = screen.getByTestId('test-sheet');
     const sheetEl = dialog.firstElementChild as HTMLElement;
     const closeBtn = screen.getByTestId('test-sheet-close');
+    const titleEl = screen.getByRole('heading', { name: '设置与工具' });
+    expect(dialog.getAttribute('aria-labelledby')).toBe(titleEl.id);
 
     // Initial mount sets data-entering when duration > 0
     expect(sheetEl.dataset.entering).toBe('1');
@@ -167,10 +169,13 @@ describe('Remote Access PIN lock gate', () => {
 
     // PIN gate appears and bootstrap has NOT been called yet
     expect(await screen.findByTestId('pin-gate-card')).toBeInTheDocument();
+    expect(screen.getByRole('main')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
     expect(bootstrapCalls).toBe(0);
 
     // Wrong PIN displays remaining attempts
     const pinInput = screen.getByTestId('pin-input') as HTMLInputElement;
+    expect(pinInput.getAttribute('aria-label')).toBeTruthy();
     fireEvent.input(pinInput, { target: { value: '0000' } });
     fireEvent.click(screen.getByTestId('pin-submit-btn'));
     expect(await screen.findByTestId('pin-error')).toBeInTheDocument();

@@ -1,5 +1,5 @@
 import type { ComponentChildren } from 'preact';
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useId, useRef } from 'preact/hooks';
 import { useI18n } from '../i18n';
 import styles from './BottomSheet.module.css';
 
@@ -29,6 +29,7 @@ export function BottomSheet({
   children
 }: BottomSheetProps) {
   const { t } = useI18n();
+  const titleId = useId();
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -237,7 +238,8 @@ export function BottomSheet({
       data-hscroll="1"
       role="dialog"
       aria-modal="true"
-      aria-label={ariaLabel || title}
+      aria-label={ariaLabel || undefined}
+      aria-labelledby={ariaLabel ? undefined : titleId}
       data-testid={testId}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -256,7 +258,7 @@ export function BottomSheet({
           <div className={styles.headerLeft}>
             {headerLeft}
             <div className={styles.titleGroup}>
-              <h2 className={styles.title}>{title}</h2>
+              <h2 id={titleId} className={styles.title}>{title}</h2>
               {subtitle && <span className={styles.subtitle}>{subtitle}</span>}
             </div>
           </div>

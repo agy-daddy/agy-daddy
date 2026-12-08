@@ -18,6 +18,7 @@ const HOST_TOGGLE_CSS = `
   display: none !important;
 }
 #agy-customizations-enhanced-root {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1 1 0%;
@@ -402,9 +403,9 @@ const SHADOW_CSS = `
   --cc-card-border: var(--card-border, rgba(255, 255, 255, 0.10));
   --cc-border-hover: rgba(255, 255, 255, 0.18);
   --cc-text: var(--foreground, #cccccc);
-  --cc-text-secondary: var(--secondary-foreground, #9d9d9d);
-  --cc-text-muted: var(--muted-foreground, #6e6e6e);
-  --cc-placeholder: var(--placeholder, #52525b);
+  --cc-text-secondary: var(--secondary-foreground, #a1a1aa);
+  --cc-text-muted: var(--muted-foreground, #8e8e93);
+  --cc-placeholder: var(--placeholder, #71717a);
   --cc-primary: var(--primary, #007acc);
   --cc-primary-fg: var(--primary-foreground, #ffffff);
   --cc-seg-active-bg: rgba(255, 255, 255, 0.12);
@@ -451,8 +452,8 @@ const SHADOW_CSS = `
   --cc-border-hover: rgba(10, 10, 12, 0.16);
   --cc-text: var(--foreground, #0a0a0c);
   --cc-text-secondary: var(--secondary-foreground, #3f3f46);
-  --cc-text-muted: var(--muted-foreground, #71717a);
-  --cc-placeholder: var(--placeholder, #8e8e95);
+  --cc-text-muted: var(--muted-foreground, #52525b);
+  --cc-placeholder: var(--placeholder, #6e6e77);
   --cc-primary: var(--primary, #2f75c3);
   --cc-primary-fg: var(--primary-foreground, #ffffff);
   --cc-seg-active-bg: var(--background, #ffffff);
@@ -461,12 +462,12 @@ const SHADOW_CSS = `
   --cc-switch-thumb: #ffffff;
   --cc-card-hover-shadow: 0 4px 12px -4px rgba(16, 24, 40, 0.08), 0 1px 2px rgba(16, 24, 40, 0.04);
   --cc-dialog-shadow: 0 20px 56px rgba(10, 10, 12, 0.18), 0 2px 8px rgba(10, 10, 12, 0.06);
-  --cc-warn: var(--warning, #ac830b);
-  --cc-warn-bg: rgba(172, 131, 11, 0.08);
-  --cc-warn-border: rgba(172, 131, 11, 0.22);
-  --cc-danger: var(--error, #f05151);
-  --cc-danger-bg: rgba(240, 81, 81, 0.08);
-  --cc-danger-border: rgba(240, 81, 81, 0.24);
+  --cc-warn: var(--warning, #946800);
+  --cc-warn-bg: rgba(148, 104, 0, 0.08);
+  --cc-warn-border: rgba(148, 104, 0, 0.24);
+  --cc-danger: var(--error, #dc2626);
+  --cc-danger-bg: rgba(220, 38, 38, 0.08);
+  --cc-danger-border: rgba(220, 38, 38, 0.24);
 }
 
 * {
@@ -475,7 +476,9 @@ const SHADOW_CSS = `
 
 button:focus-visible,
 input:focus-visible,
-select:focus-visible {
+select:focus-visible,
+textarea:focus-visible,
+a:focus-visible {
   outline: 2px solid var(--cc-focus-ring);
   outline-offset: 2px;
 }
@@ -489,6 +492,7 @@ select:focus-visible {
   padding: 20px;
   background: var(--scrim, rgba(10, 10, 12, 0.28));
   backdrop-filter: blur(4px);
+  overscroll-behavior: contain;
 }
 
 .cc-overlay-dialog {
@@ -503,6 +507,7 @@ select:focus-visible {
   border: 1px solid var(--cc-card-border);
   box-shadow: var(--cc-dialog-shadow);
   overflow: hidden;
+  overscroll-behavior: contain;
   animation: cc-dialog-in 180ms var(--cc-ease-expo);
 }
 
@@ -1066,7 +1071,7 @@ select:focus-visible {
 
 .cc-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(310px, 100%), 1fr));
   gap: 12px;
 }
 
@@ -1369,13 +1374,20 @@ select:focus-visible {
 .cc-empty-box {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
   padding: 28px 18px;
   text-align: center;
 }
+.cc-empty-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
 
 .cc-modal-backdrop {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 60;
   display: flex;
@@ -1384,17 +1396,19 @@ select:focus-visible {
   padding: 16px;
   background: var(--scrim, rgba(10, 10, 12, 0.28));
   backdrop-filter: blur(4px);
+  overscroll-behavior: contain;
 }
 .cc-modal-dialog {
   display: flex;
   flex-direction: column;
   width: min(620px, 100%);
-  max-height: calc(100vh - 48px);
+  max-height: min(100%, calc(100vh - 48px));
   border-radius: var(--cc-radius-dialog);
   background: var(--cc-bg);
   border: 1px solid var(--cc-card-border);
   box-shadow: var(--cc-dialog-shadow);
   overflow: hidden;
+  overscroll-behavior: contain;
   animation: cc-dialog-in 180ms var(--cc-ease-expo);
 }
 .cc-modal-header {
@@ -1404,6 +1418,7 @@ select:focus-visible {
   gap: 12px;
   padding: 16px 20px;
   border-bottom: 1px solid var(--cc-border);
+  flex-shrink: 0;
 }
 .cc-modal-title {
   margin: 0;
@@ -1419,9 +1434,12 @@ select:focus-visible {
 .cc-modal-body {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
   gap: 12px;
   padding: 16px 20px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .cc-modal-controls {
   display: flex;
@@ -1470,6 +1488,17 @@ select:focus-visible {
   gap: 10px;
   padding: 12px 20px;
   border-top: 1px solid var(--cc-border);
+  flex-shrink: 0;
+}
+.cc-modal-footer > .cc-section-desc {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cc-modal-footer > .cc-foot-actions {
+  flex-shrink: 0;
 }
 
 .cc-native-pill-btn {
@@ -1740,6 +1769,37 @@ select:focus-visible {
   gap: 8px;
   flex-shrink: 0;
 }
+@media (max-width: 560px) {
+  .cc-kv-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .cc-kv-row > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cc-overlay-dialog,
+  .cc-modal-dialog,
+  .cc-spinner {
+    animation: none !important;
+  }
+  .cc-progress-fill,
+  .cc-input,
+  .cc-seg-btn,
+  .cc-filter-chip,
+  .cc-btn,
+  .cc-btn-tooltip,
+  .cc-icon-btn,
+  .cc-asset-card,
+  .cc-toggle input[type="checkbox"],
+  .cc-toggle input[type="checkbox"]::after,
+  .cc-native-pill-btn,
+  .cc-header-switch,
+  .cc-header-switch-thumb,
+  .cc-header-switch-tooltip {
+    transition: none !important;
+  }
+}
 `;
 
 /**
@@ -1895,6 +1955,14 @@ const NATIVE_TOGGLE_SHADOW_CSS = `
 :host([data-tooltip-align="end"]) .cc-native-switch-wrap:hover .cc-native-switch-tooltip,
 :host([data-tooltip-align="end"]) .cc-native-switch:focus-visible + .cc-native-switch-tooltip {
   transform: translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cc-native-switch,
+  .cc-native-switch-thumb,
+  .cc-native-switch-tooltip {
+    transition: none !important;
+  }
 }
 `;
 

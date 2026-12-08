@@ -650,6 +650,7 @@ html[data-agy-theme="light"] #agy-next-step-ghost .agy-ns-cycle:hover {
   font-weight: 600;
   font-size: 14px;
   color: var(--ag-ring-danger, #ef4444);
+  flex-shrink: 0;
 }
 
 .agy-secret-guard-subtitle {
@@ -657,6 +658,7 @@ html[data-agy-theme="light"] #agy-next-step-ghost .agy-ns-cycle:hover {
   font-size: 12px;
   line-height: 1.45;
   color: var(--ag-text-muted, var(--muted-foreground, #a1a1aa));
+  flex-shrink: 0;
 }
 
 .agy-secret-guard-list {
@@ -666,6 +668,8 @@ html[data-agy-theme="light"] #agy-next-step-ghost .agy-ns-cycle:hover {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  flex: 1 1 auto;
+  min-height: 0;
   max-height: 220px;
   overflow-y: auto;
 }
@@ -716,6 +720,7 @@ html[data-agy-theme="light"] #agy-next-step-ghost .agy-ns-cycle:hover {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 4px;
+  flex-shrink: 0;
 }
 
 .agy-secret-guard-btn {

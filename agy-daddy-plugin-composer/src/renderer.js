@@ -2827,7 +2827,7 @@ async function mount(ctx, options = {}) {
     if (!e) return;
     if (e.key === 'Escape' && secretGuardModalEl) {
       dismissSecretGuardDialog();
-      try { findComposerEditor()?.focus?.(); } catch {}
+      try { getComposerEditor()?.focus?.(); } catch {}
       e.preventDefault?.();
       e.stopPropagation?.();
       return;

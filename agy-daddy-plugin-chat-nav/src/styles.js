@@ -885,6 +885,7 @@ pre[data-agy-code-collapsed="true"] {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .agy-batch-title {
@@ -987,6 +988,8 @@ pre[data-agy-code-collapsed="true"] {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   max-height: 360px;
   padding-right: 2px;
@@ -1075,6 +1078,8 @@ html[data-agy-theme="light"] .agy-batch-row-badge[data-archived="true"] {
   border-radius: 8px;
   background: var(--ag-bg-control, rgba(15, 23, 42, 0.04));
   font-size: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
   max-height: 160px;
   overflow-y: auto;
 }
@@ -1083,6 +1088,7 @@ html[data-agy-theme="light"] .agy-batch-row-badge[data-archived="true"] {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .agy-batch-confirm-actions button {
@@ -1235,6 +1241,7 @@ html[data-agy-theme="light"] .agy-batch-row-badge[data-archived="true"] {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 4px;
+  flex-shrink: 0;
 }
 
 .agy-revert-modal-btn {

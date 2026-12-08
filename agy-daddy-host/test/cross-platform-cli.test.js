@@ -373,8 +373,8 @@ test('installer supports Windows local paths, npm dist-tags, and plugin install 
     assert.equal(cliRes.status, 1);
     const parsedCli = JSON.parse(cliRes.stdout);
     assert.equal(parsedCli.ok, false);
-    assert.equal(parsedCli.total, 15);
-    assert.equal(parsedCli.failedCount, 15);
+    assert.equal(parsedCli.total, 16);
+    assert.equal(parsedCli.failedCount, 16);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tmp, { recursive: true, force: true });

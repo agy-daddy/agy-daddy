@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "id": "agy-daddy.github",
+  "publisher": "agy-daddy",
+  "version": "1.2.0",
+  "license": "MIT",
+  "displayName": {
+    "zh-CN": "GitHub 认证与服务连接层",
+    "en": "GitHub Auth & Service Connector"
+  },
+  "description": {
+    "zh-CN": "按项目支持 gh CLI 与 PAT（系统钥匙串 / 环境变量）双模认证，并向其他插件提供标准化 github v1 Service 与高危合并审批门禁",
+    "en": "Per-project dual-mode GitHub auth (gh CLI or PAT via Keychain/Env) with standardized github v1 service and merge approval gating"
+  },
+  "engines": {
+    "agyDaddy": "^1.0.0",
+    "antigravity": ">=2.32.0"
+  },
+  "main": "./src/node.js",
+  "renderer": "./src/renderer.js",
+  "world": "isolated",
+  "activationEvents": [
+    "onStartup"
+  ],
+  "provides": {
+    "services": {
+      "github": {
+        "version": "1.0.0",
+        "realm": "node"
+      }
+    },
+    "events": [
+      "github:auth-changed@1"
+    ],
+    "states": [
+      "state:github.status@1"
+    ]
+  },
+  "permissions": [
+    "github:read",
+    "github:write",
+    "approvals:request",
+    "net:outbound:api.github.com",
+    "process:spawn",
+    "fs:plugin-data",
+    "bridge:route",
+    "dom:read",
+    "dom:write"
+  ],
+  "contributes": {
+    "settings": {
+      "schema": "./settings.schema.json"
+    },
+    "commands": [
+      {
+        "id": "github.test-auth",
+        "title": {
+          "zh-CN": "测试默认 GitHub 连通性",
+          "en": "Test Default GitHub Connectivity"
+        }
+      }
+    ],
+    "locales": "./locales"
+  }
+}

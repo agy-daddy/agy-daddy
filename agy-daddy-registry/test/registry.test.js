@@ -26,7 +26,7 @@ test('registry: Antigravity 2.32/2.33 x 15 锚点兼容矩阵与 anchors.json �
 test('registry: 18 插件完整性 SHA-512（含 T1 社区示例 community.telegram-notifier 与 community.pi-agent）与 Antigravity 2.32/2.33 x 15 锚点兼容矩阵', () => {
   const res = verifyRegistryAndMatrix();
   assert.equal(res.ok, true);
-  assert.equal(res.pluginsVerified, 18);
+  assert.equal(res.pluginsVerified, 19);
   const piAgentEntry = res.plugins.find((p) => p.id === 'community.pi-agent');
   assert.ok(piAgentEntry, 'community.pi-agent must be present in registry');
   assert.equal(piAgentEntry.external, false);

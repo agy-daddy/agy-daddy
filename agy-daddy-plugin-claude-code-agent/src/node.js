@@ -1,6 +1,7 @@
 'use strict';
 
 const {
+  isWindowsBatchFile,
   listWslDistros,
   probeAcpBridge,
   probeClaudeRuntime,
@@ -186,7 +187,8 @@ function buildAcpLaunchSpec(opts = {}) {
     env.ANTHROPIC_MODEL = model;
   }
 
-  if (runtimeRes.target === 'wsl' && process.platform === 'win32') {
+  const platform = opts.platform || process.platform;
+  if (runtimeRes.target === 'wsl' && platform === 'win32') {
     const wslCwd = windowsToWslPath(cwd) || '.';
     const wslArgs = [];
     if (runtimeRes.wslDistro) {
@@ -209,18 +211,25 @@ function buildAcpLaunchSpec(opts = {}) {
     };
   }
 
-  if (bridgeRes.found && bridgeRes.resolvedPath) {
+  const rawCommand = (bridgeRes.found && bridgeRes.resolvedPath)
+    ? bridgeRes.resolvedPath
+    : (bridgeRes.npxPath || 'npx');
+  const rawArgs = (bridgeRes.found && bridgeRes.resolvedPath)
+    ? []
+    : ['-y', ACP_BRIDGE_PKG];
+
+  if (platform === 'win32' && isWindowsBatchFile(rawCommand)) {
     return {
-      command: bridgeRes.resolvedPath,
-      args: [],
+      command: process.env.ComSpec || 'cmd.exe',
+      args: ['/d', '/c', rawCommand, ...rawArgs],
       env,
       cwd
     };
   }
 
   return {
-    command: bridgeRes.npxPath || 'npx',
-    args: ['-y', ACP_BRIDGE_PKG],
+    command: rawCommand,
+    args: rawArgs,
     env,
     cwd
   };

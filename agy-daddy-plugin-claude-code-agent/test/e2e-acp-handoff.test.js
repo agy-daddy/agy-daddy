@@ -32,27 +32,38 @@ function createTempGitRepoWithWorktree() {
 function writeFakeClaudeAndBridge(tmpDir) {
   const binDir = path.join(tmpDir, 'bin');
   fs.mkdirSync(binDir, { recursive: true });
+  const isWin = process.platform === 'win32';
 
-  const claudeBin = path.join(binDir, 'claude');
+  const claudeJs = path.join(binDir, 'claude-mock.js');
+  fs.writeFileSync(
+    claudeJs,
+    `'use strict';
+const args = process.argv.slice(2);
+if (args[0] === '--version') {
+  console.log('2.1.5 (Claude Code)');
+  process.exit(0);
+}
+if (args[0] === 'auth' && args[1] === 'status') {
+  console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', subscriptionType: 'max' }));
+  process.exit(0);
+}
+process.exit(0);
+`,
+    'utf8'
+  );
+
+  const claudeBin = path.join(binDir, isWin ? 'claude.cmd' : 'claude');
   fs.writeFileSync(
     claudeBin,
-    `#!/bin/sh
-if [ "$1" = "--version" ]; then
-  echo "2.1.5 (Claude Code)"
-  exit 0
-fi
-if [ "$1" = "auth" ] && [ "$2" = "status" ]; then
-  echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max"}'
-  exit 0
-fi
-exit 0
-`,
+    isWin
+      ? `@echo off\r\n"${process.execPath}" "${claudeJs}" %*\r\n`
+      : `#!/bin/sh\nexec "${process.execPath}" "${claudeJs}" "$@"\n`,
     { mode: 0o755 }
   );
 
-  const bridgeBin = path.join(binDir, 'claude-agent-acp');
-  const bridgeJs = `#!/usr/bin/env node
-'use strict';
+  const bridgeJsPath = path.join(binDir, 'claude-agent-acp-mock.js');
+  const bridgeBin = path.join(binDir, isWin ? 'claude-agent-acp.cmd' : 'claude-agent-acp');
+  const bridgeJs = `'use strict';
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
@@ -120,6 +131,9 @@ function callHttpMcp(args) {
 }
 
 const rl = readline.createInterface({ input: process.stdin });
+rl.on('close', () => {
+  process.exit(0);
+});
 rl.on('line', async (line) => {
   if (!line.trim()) return;
   let msg;
@@ -231,7 +245,14 @@ rl.on('line', async (line) => {
   }
 });
 `;
-  fs.writeFileSync(bridgeBin, bridgeJs, { mode: 0o755 });
+  fs.writeFileSync(bridgeJsPath, bridgeJs, 'utf8');
+  fs.writeFileSync(
+    bridgeBin,
+    isWin
+      ? `@echo off\r\n"${process.execPath}" "${bridgeJsPath}" %*\r\n`
+      : `#!/bin/sh\nexec "${process.execPath}" "${bridgeJsPath}" "$@"\n`,
+    { mode: 0o755 }
+  );
   return { claudeBin, bridgeBin };
 }
 

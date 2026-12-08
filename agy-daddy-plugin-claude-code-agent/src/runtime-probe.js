@@ -15,6 +15,10 @@ function expandHomePath(rawPath, homeDir = os.homedir()) {
   return input;
 }
 
+function isWindowsBatchFile(filePath) {
+  return /\.(?:cmd|bat)$/i.test(String(filePath || '').trim());
+}
+
 function inspectExecutablePath(candidatePath, platform = process.platform, fsImpl = fs) {
   try {
     const stat = fsImpl.statSync(candidatePath);
@@ -337,12 +341,16 @@ function probeBinaryVersion(resolvedPath, options = {}) {
   if (!resolvedPath) return null;
   const execImpl = options.execFileSync || execFileSync;
   const env = options.env || process.env;
+  const platform = options.platform || process.platform;
   try {
     const binDir = path.dirname(resolvedPath);
-    const sep = (options.platform || process.platform) === 'win32' ? ';' : ':';
+    const sep = platform === 'win32' ? ';' : ':';
     const curPath = String(env.PATH || env.Path || '');
     const nextPath = curPath ? `${binDir}${sep}${curPath}` : binDir;
-    const out = execImpl(resolvedPath, ['--version'], {
+    const isWinBatch = platform === 'win32' && isWindowsBatchFile(resolvedPath);
+    const execCmd = isWinBatch ? (env.ComSpec || 'cmd.exe') : resolvedPath;
+    const execArgs = isWinBatch ? ['/d', '/c', resolvedPath, '--version'] : ['--version'];
+    const out = execImpl(execCmd, execArgs, {
       timeout: 3000,
       encoding: 'utf8',
       windowsHide: true,
@@ -569,6 +577,7 @@ function probeAcpBridge(options = {}) {
 
 module.exports = {
   expandHomePath,
+  isWindowsBatchFile,
   inspectExecutablePath,
   isRunningInWsl,
   isWindowsMountExecutableInWsl,

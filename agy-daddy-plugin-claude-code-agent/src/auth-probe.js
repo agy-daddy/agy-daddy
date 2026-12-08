@@ -4,7 +4,7 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { expandHomePath } = require('./runtime-probe');
+const { expandHomePath, isWindowsBatchFile } = require('./runtime-probe');
 
 const SECRET_PATTERNS = [
   /\bsk-ant-[A-Za-z0-9_-]{8,}\b/g,
@@ -117,7 +117,11 @@ function runClaudeAuthStatusProbe(options = {}) {
       });
     } else {
       const env = options.env || process.env;
-      stdout = execImpl(claudePath, ['auth', 'status'], {
+      const platform = options.platform || process.platform;
+      const isWinBatch = platform === 'win32' && isWindowsBatchFile(claudePath);
+      const execCmd = isWinBatch ? (env.ComSpec || 'cmd.exe') : claudePath;
+      const execArgs = isWinBatch ? ['/d', '/c', claudePath, 'auth', 'status'] : ['auth', 'status'];
+      stdout = execImpl(execCmd, execArgs, {
         timeout: timeoutMs,
         encoding: 'utf8',
         windowsHide: true,

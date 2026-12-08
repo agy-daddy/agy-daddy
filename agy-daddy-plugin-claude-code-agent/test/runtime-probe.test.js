@@ -208,14 +208,17 @@ test('Windows <-> WSL path conversion and listWslDistros UTF-16LE parsing + NTFS
 
 test('probeAcpBridge detects local binary or npx fallback', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-bridge-probe-'));
+  const platform = process.platform;
+  const isWin = platform === 'win32';
+  const ext = isWin ? '.cmd' : '';
   try {
-    const fakeBridge = path.join(tmpDir, 'claude-agent-acp');
-    const fakeNpx = path.join(tmpDir, 'npx');
-    fs.writeFileSync(fakeBridge, '#!/bin/sh\necho "0.115.1"\n', { mode: 0o755 });
-    fs.writeFileSync(fakeNpx, '#!/bin/sh\necho "10.0.0"\n', { mode: 0o755 });
+    const fakeBridge = path.join(tmpDir, `claude-agent-acp${ext}`);
+    const fakeNpx = path.join(tmpDir, `npx${ext}`);
+    fs.writeFileSync(fakeBridge, isWin ? '@echo off\r\necho 0.115.1\r\n' : '#!/bin/sh\necho "0.115.1"\n', { mode: 0o755 });
+    fs.writeFileSync(fakeNpx, isWin ? '@echo off\r\necho 10.0.0\r\n' : '#!/bin/sh\necho "10.0.0"\n', { mode: 0o755 });
 
     const localRes = probeAcpBridge({
-      platform: 'darwin',
+      platform,
       env: { PATH: tmpDir },
       includeVersion: false
     });
@@ -224,7 +227,7 @@ test('probeAcpBridge detects local binary or npx fallback', () => {
 
     fs.unlinkSync(fakeBridge);
     const npxRes = probeAcpBridge({
-      platform: 'darwin',
+      platform,
       env: { PATH: tmpDir },
       allowNpxBridge: true,
       includeVersion: false
@@ -234,7 +237,7 @@ test('probeAcpBridge detects local binary or npx fallback', () => {
     assert.equal(npxRes.npxPath, fakeNpx);
 
     const disabledRes = probeAcpBridge({
-      platform: 'darwin',
+      platform,
       env: { PATH: tmpDir },
       allowNpxBridge: false,
       includeVersion: false

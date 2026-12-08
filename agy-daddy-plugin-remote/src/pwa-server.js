@@ -24,6 +24,7 @@ const {
 const { generatePwaHtml } = require('./pwa-html');
 const { generateTunnelLandingHtml } = require('./tunnel-landing-html');
 const { resolveWorkspaceOrg } = require('./session-org-store');
+const { isCriticalApproval, enrichApprovalRecord } = require('./approval-helpers');
 
 const workspaceOrg = resolveWorkspaceOrg(null);
 
@@ -396,6 +397,9 @@ class MobileRemoteServer {
     this.getPinConfig = typeof options.getPinConfig === 'function'
       ? options.getPinConfig
       : () => ({ enabled: false, pinSalt: '', pinHash: '', pinEpoch: 0 });
+    this.verifyPinSecret = typeof options.verifyPinSecret === 'function' ? options.verifyPinSecret : null;
+    this.approvalsService = options.approvalsService || null;
+    this.getWorktreeSessions = typeof options.getWorktreeSessions === 'function' ? options.getWorktreeSessions : () => null;
     this.onPtyUpgrade = typeof options.onPtyUpgrade === 'function' ? options.onPtyUpgrade : null;
     this.getSessionTtlMs = typeof options.getSessionTtlMs === 'function'
       ? options.getSessionTtlMs
@@ -1798,6 +1802,284 @@ class MobileRemoteServer {
     return false;
   }
 
+  _buildApprovalPolicy(channel, permissionLevel) {
+    const pinCfg = this._getCurrentPinConfig();
+    const isCloudflare = channel === 'cloudflare';
+    const hasL2 = isPermissionAtLeast(permissionLevel, 'L2');
+    const cloudflarePinRequired = isCloudflare && !pinCfg.enabled;
+    return {
+      permissionLevel,
+      canRespond: hasL2 && !cloudflarePinRequired,
+      channel,
+      pinEnabled: pinCfg.enabled,
+      cloudflarePinRequired,
+      stepUpPinForCritical: isCloudflare && pinCfg.enabled
+    };
+  }
+
+  _issueApprovalResolveNonce(approvalId, decision, deviceId) {
+    const secret = String(this.getConfirmSecret?.() || this.getToken?.() || 'agy-remote-confirm');
+    return createConfirmToken(secret, {
+      action: `approval.resolve:${decision}`,
+      ttlMs: DEFAULT_CONFIRM_TTL_MS,
+      deviceId,
+      confirmId: approvalId
+    });
+  }
+
+  _isNonceUnused(token) {
+    try {
+      const payloadB64 = String(token || '').trim().split('.')[0] || '';
+      if (!payloadB64) return false;
+      const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+      const nonce = typeof payload?.nonce === 'string' ? payload.nonce.trim() : '';
+      return Boolean(nonce) && !this.usedConfirmNonces.has(nonce);
+    } catch {
+      return false;
+    }
+  }
+
+  async _handleApprovalsRoute(req, res, urlObj, channel, permissionLevel, pathname, method) {
+    const policy = this._buildApprovalPolicy(channel, permissionLevel);
+    const worktreeSessions = this.getWorktreeSessions?.() || null;
+
+    if (method === 'GET' && pathname === '/api/v1/approvals') {
+      if (!this.approvalsService) {
+        sendJson(res, 200, { ok: true, approvals: [], unavailable: true, policy });
+        return true;
+      }
+      const statusFilter = String(urlObj.searchParams.get('status') || '').trim();
+      const rawList = await Promise.resolve(
+        this.approvalsService.list(statusFilter ? { status: statusFilter } : {})
+      );
+      const nowMs = Date.now();
+      const items = (Array.isArray(rawList) ? rawList : [])
+        .filter((rec) => {
+          if (!rec || typeof rec !== 'object') return false;
+          if (statusFilter === 'pending') {
+            if (rec.status !== 'pending') return false;
+            const expMs = rec.expiresAt ? new Date(rec.expiresAt).getTime() : NaN;
+            if (Number.isFinite(expMs) && expMs <= nowMs) return false;
+          }
+          return true;
+        })
+        .map((rec) => enrichApprovalRecord(rec, worktreeSessions));
+      sendJson(res, 200, { ok: true, approvals: items, policy });
+      return true;
+    }
+
+    const match = pathname.match(/^\/api\/v1\/approvals\/([^/]+?)(\/resolve)?$/);
+    if (!match) return false;
+
+    let approvalId = '';
+    try {
+      approvalId = decodeURIComponent(match[1]).trim();
+    } catch {
+      sendJson(res, 400, { ok: false, error: 'INVALID_APPROVAL_ID' });
+      return true;
+    }
+    if (!approvalId) {
+      sendJson(res, 400, { ok: false, error: 'INVALID_APPROVAL_ID' });
+      return true;
+    }
+
+    const isResolve = Boolean(match[2]);
+
+    if (!isResolve && method === 'GET') {
+      if (!this.approvalsService) {
+        sendJson(res, 503, { ok: false, error: 'APPROVALS_UNAVAILABLE' });
+        return true;
+      }
+      const record = await Promise.resolve(this.approvalsService.get(approvalId));
+      if (!record) {
+        sendJson(res, 404, { ok: false, error: 'APPROVAL_NOT_FOUND', approvalId });
+        return true;
+      }
+      const enriched = enrichApprovalRecord(record, worktreeSessions);
+      const nowMs = Date.now();
+      const expMs = enriched.expiresAt ? new Date(enriched.expiresAt).getTime() : NaN;
+      const expired = enriched.status === 'pending' && Number.isFinite(expMs) && expMs <= nowMs;
+      const isPending = enriched.status === 'pending' && !expired;
+      const canResolve = isPending && policy.canRespond;
+
+      const decisionParam = String(urlObj.searchParams.get('decision') || '').trim();
+      let resolveNonce = '';
+      if (canResolve && (decisionParam === 'approved' || decisionParam === 'rejected')) {
+        const deviceId = this._resolveConfirmDeviceId(req, urlObj);
+        resolveNonce = this._issueApprovalResolveNonce(approvalId, decisionParam, deviceId);
+      }
+
+      sendJson(res, 200, {
+        ok: true,
+        approval: enriched,
+        canResolve,
+        expired,
+        requireStepUpPin: channel === 'cloudflare' && Boolean(enriched.isCritical),
+        policy,
+        ...(resolveNonce ? { resolveNonce } : {})
+      });
+      return true;
+    }
+
+    if (isResolve && method === 'POST') {
+      if (!this._requirePermission(res, 'L2')) return true;
+      if (!this.approvalsService) {
+        sendJson(res, 503, { ok: false, error: 'APPROVALS_UNAVAILABLE' });
+        return true;
+      }
+
+      const body = await readJsonBody(req);
+      const decision = typeof body?.decision === 'string' ? body.decision.trim() : '';
+      if (decision !== 'approved' && decision !== 'rejected') {
+        sendJson(res, 400, { ok: false, error: 'INVALID_APPROVAL_DECISION' });
+        return true;
+      }
+
+      const pinCfg = this._getCurrentPinConfig();
+      if (channel === 'cloudflare' && !pinCfg.enabled) {
+        sendJson(res, 403, {
+          ok: false,
+          error: 'CLOUDFLARE_PIN_REQUIRED',
+          message: 'Cloudflare 公网通道需先在宿主机开启远程访问 PIN 后方可执行审批'
+        });
+        return true;
+      }
+
+      const record = await Promise.resolve(this.approvalsService.get(approvalId));
+      if (!record) {
+        sendJson(res, 404, { ok: false, error: 'APPROVAL_NOT_FOUND', approvalId });
+        return true;
+      }
+
+      const nowMs = Date.now();
+      if (record.status !== 'pending') {
+        sendJson(res, 409, {
+          ok: false,
+          error: 'APPROVAL_ALREADY_RESOLVED',
+          approvalId,
+          currentStatus: record.status,
+          resolution: record.resolution || null
+        });
+        return true;
+      }
+
+      const expMs = record.expiresAt ? new Date(record.expiresAt).getTime() : NaN;
+      if (Number.isFinite(expMs) && expMs <= nowMs) {
+        sendJson(res, 409, {
+          ok: false,
+          error: 'APPROVAL_NOT_PENDING',
+          approvalId,
+          currentStatus: 'expired'
+        });
+        return true;
+      }
+
+      const deviceId = this._resolveConfirmDeviceId(req, urlObj);
+      const resolveNonce = typeof body?.resolveNonce === 'string' ? body.resolveNonce.trim() : '';
+      const secret = String(this.getConfirmSecret?.() || this.getToken?.() || 'agy-remote-confirm');
+      const nonceValidBeforeConsume =
+        Boolean(resolveNonce) &&
+        this._isNonceUnused(resolveNonce) &&
+        verifyConfirmToken(resolveNonce, secret, {
+          action: `approval.resolve:${decision}`,
+          now: nowMs,
+          deviceId,
+          confirmId: approvalId
+        });
+      if (!nonceValidBeforeConsume) {
+        sendJson(res, 403, {
+          ok: false,
+          error: 'INVALID_OR_REPLAYED_NONCE'
+        });
+        return true;
+      }
+
+      const critical = isCriticalApproval(record);
+      if (channel === 'cloudflare' && critical) {
+        const lock = this._getPinLockStatus(req, nowMs);
+        if (lock.locked) {
+          sendJson(res, 429, {
+            ok: false,
+            error: 'PIN_RATE_LIMITED',
+            retryAfterSec: lock.retryAfterSec,
+            lockedUntilMs: lock.lockedUntilMs
+          });
+          return true;
+        }
+        const pinCandidate = typeof body?.pin === 'string' ? body.pin.trim() : '';
+        if (!pinCandidate) {
+          sendJson(res, 403, {
+            ok: false,
+            error: 'STEP_UP_PIN_REQUIRED',
+            remainingAttempts: lock.remainingAttempts ?? 5
+          });
+          return true;
+        }
+        if (!this._verifyPinCandidate(pinCandidate, pinCfg)) {
+          const fail = this._recordPinFailure(req, nowMs);
+          sendJson(res, 403, {
+            ok: false,
+            error: 'INVALID_STEP_UP_PIN',
+            remainingAttempts: fail.remainingAttempts,
+            lockedUntilMs: fail.lockedUntilMs
+          });
+          return true;
+        }
+        this.pinRateLimits.delete(this._getClientIp(req));
+      }
+
+      const consumed = verifyConfirmToken(resolveNonce, secret, {
+        action: `approval.resolve:${decision}`,
+        now: Date.now(),
+        deviceId,
+        confirmId: approvalId,
+        consumeNonce: (nonce, exp) => this._consumeConfirmNonce(nonce, exp, Date.now())
+      });
+      if (!consumed) {
+        sendJson(res, 403, {
+          ok: false,
+          error: 'INVALID_OR_REPLAYED_NONCE'
+        });
+        return true;
+      }
+
+      const reason = typeof body?.reason === 'string' ? body.reason.trim().slice(0, 500) : '';
+      try {
+        const resolved = await Promise.resolve(
+          this.approvalsService.resolve(approvalId, {
+            decision,
+            actor: deviceId,
+            channel: `remote:${channel}`,
+            ...(reason ? { reason } : {})
+          })
+        );
+        sendJson(res, 200, {
+          ok: true,
+          approval: enrichApprovalRecord(resolved, worktreeSessions)
+        });
+      } catch (err) {
+        const code = err?.code || 'APPROVAL_RESOLVE_FAILED';
+        if (code === 'APPROVAL_ALREADY_RESOLVED' || code === 'APPROVAL_NOT_PENDING') {
+          sendJson(res, 409, {
+            ok: false,
+            error: code,
+            approvalId,
+            currentStatus: err?.currentStatus || 'resolved'
+          });
+          return true;
+        }
+        if (code === 'APPROVAL_NOT_FOUND') {
+          sendJson(res, 404, { ok: false, error: code, approvalId });
+          return true;
+        }
+        sendJson(res, 500, { ok: false, error: code, message: redactSensitiveText(err?.message || code) });
+      }
+      return true;
+    }
+
+    return false;
+  }
+
   async _handleUpgrade(req, socket, head) {
     let urlObj;
     try {
@@ -2408,6 +2690,13 @@ class MobileRemoteServer {
   _verifyPinCandidate(candidate, cfg) {
     const clean = typeof candidate === 'string' ? candidate.trim() : '';
     if (!clean || !cfg.pinSalt || !cfg.pinHash) return false;
+    if (this.verifyPinSecret) {
+      try {
+        return Boolean(this.verifyPinSecret(clean, cfg));
+      } catch {
+        return false;
+      }
+    }
     try {
       const actualHex = crypto.scryptSync(clean, Buffer.from(cfg.pinSalt, 'hex'), 32).toString('hex');
       const a = Buffer.from(actualHex, 'hex');
@@ -2918,6 +3207,11 @@ class MobileRemoteServer {
     if (!this._authenticate(req, res, urlObj)) return;
     const { clientId } = this.recordClientVisit(req, channel);
     const permissionLevel = this._resolvePermission();
+
+    if (pathname === '/api/v1/approvals' || pathname.startsWith('/api/v1/approvals/')) {
+      const handled = await this._handleApprovalsRoute(req, res, urlObj, channel, permissionLevel, pathname, method);
+      if (handled) return;
+    }
 
     if (method === 'GET' && pathname === '/api/v1/bootstrap') {
       if (typeof h.getBootstrap === 'function') {

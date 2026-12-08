@@ -115,7 +115,74 @@
 .denyBtn {
   background: var(--ag-danger-soft);
   color: var(--ag-danger);
-  border: 1px solid var(--ag-danger-border, rgba(239, 68, 68, 0.34));
+  border: 1px solid var(--ag-danger-border);
+}
+
+.floatBarCritical {
+  border-color: var(--ag-danger-border);
+}
+
+.pulseDotCritical {
+  background: var(--ag-danger);
+}
+
+.riskPill {
+  padding: 1px 6px;
+  border-radius: var(--ag-r-pill, 999px);
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.riskPillCritical {
+  background: var(--ag-danger-soft);
+  color: var(--ag-danger);
+  border: 1px solid var(--ag-danger-border);
+}
+
+.riskPillHigh {
+  background: var(--ag-warn-soft);
+  color: var(--ag-warn-text, var(--ag-warn));
+  border: 1px solid var(--ag-warn-border);
+}
+
+.actionTag {
+  font-family: var(--ag-font-mono);
+  font-size: 10.5px;
+  color: var(--ag-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 112px;
+}
+
+.countdown {
+  font-family: var(--ag-font-mono);
+  font-size: 10.5px;
+  color: var(--ag-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.countdownSoon {
+  color: var(--ag-danger);
+  font-weight: 700;
+}
+
+.queueCount {
+  font-family: var(--ag-font-mono);
+  font-size: 10.5px;
+  color: var(--ag-fg);
+  background: var(--ag-control);
+  padding: 0 5px;
+  border-radius: var(--ag-r-pill, 999px);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.reviewBtnCritical {
+  background: var(--ag-danger);
+  color: var(--ag-on-danger);
 }
 
 @keyframes agBarPulse {

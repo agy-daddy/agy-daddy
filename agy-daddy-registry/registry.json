@@ -329,7 +329,8 @@
         "fs:brain-read",
         "fs:user-files",
         "net:listen",
-        "process:spawn"
+        "process:spawn",
+        "approvals:respond"
       ],
       "trustLevel": "T0",
       "defaultEnabled": true,
@@ -338,7 +339,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-remote",
       "localRepo": "agy-daddy-plugin-remote",
-      "manifestSha512": "sha512-EaL9YY1VMjrHUYMGM5tiXysK7Lvtqk4Y+1cNOpLW500JBnbnipjJutnENHfbG0lIsK7JxDl3QHiRiJir5C4g9A==",
+      "manifestSha512": "sha512-cGSSYkPwP1V/6zNdb5qDZ4RYQRzkPsQ5IkJxPUs0hk9p73WJHYp0pASL22W9ovMOgAoNKk6J9avuGfW2dBZFWA==",
       "displayName": {
         "zh-CN": "远程访问",
         "en": "Remote Access"

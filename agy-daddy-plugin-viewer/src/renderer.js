@@ -3,7 +3,8 @@
 const {
   DEFAULT_SETTINGS,
   EVENT_VIEWER_MODE_CHANGED,
-  EVENT_DIFF_OPENED
+  EVENT_DIFF_OPENED,
+  EVENT_ARTIFACT_RESULT_ARCHIVED
 } = require('./constants');
 const { createTranslator } = require('./i18n');
 const { createTakeoverController } = require('./ui/takeover-controller');
@@ -13,6 +14,7 @@ const { mountSvgViewer } = require('./ui/svg-viewer');
 const { mountFontViewer } = require('./ui/font-viewer');
 const { mountDiffStage, createWorkspaceDiffDrawer } = require('./ui/git-diff-viewer');
 const { mountGitReviewPanel } = require('./ui/git-review-panel');
+const { createArtifactResultController } = require('./ui/artifact-result-panel');
 
 let activeInstance = null;
 
@@ -38,6 +40,20 @@ async function mount(ctx) {
     getSettings,
     onOpenFileInOmni: () => {
       void controller.switchToOmni();
+    }
+  });
+
+  const artifactController = createArtifactResultController({
+    ctx,
+    doc,
+    t,
+    onOpenFileDiff: ({ rootHint, filePath, relPath }) => {
+      void drawer.open({
+        rootHint: rootHint || '',
+        filePath: filePath || '',
+        relPath: relPath || '',
+        anchorHeaderEl: ctx.anchors.query('fileViewer.header')
+      });
     }
   });
 
@@ -83,6 +99,11 @@ async function mount(ctx) {
         anchorHeaderEl: ctx.anchors.query('fileViewer.header')
       });
     }));
+
+    disposers.push(ctx.events.on(EVENT_ARTIFACT_RESULT_ARCHIVED, (payload) => {
+      if (disposed) return;
+      artifactController.onArchivedEvent(payload);
+    }));
   }
 
   if (ctx?.services?.provide) {
@@ -97,6 +118,9 @@ async function mount(ctx) {
         anchorHeaderEl: ctx.anchors.query('fileViewer.header')
       }),
       closeDiffDrawer: () => drawer.close(),
+      openArtifactResult: (envelopeOrId, opts = {}) => artifactController.openResult(envelopeOrId, opts),
+      listArtifactResults: (filters = {}) => artifactController.listResults(filters),
+      closeArtifactResult: () => artifactController.closePanel(),
       getState: () => ({
         ...controller.getState(),
         drawerOpen: drawer.isOpen()
@@ -124,6 +148,20 @@ async function mount(ctx) {
     if (rsHandle?.dispose) {
       disposers.push(() => rsHandle.dispose());
     }
+
+    const artifactRsHandle = ctx.rightSidebar.registerEntry({
+      id: 'artifact-results',
+      label: { 'zh-CN': 'Artifact 结果', en: 'Artifact Results' },
+      title: { 'zh-CN': '打开 Handoff / 工具结果右侧分屏阅读器', en: 'Open Handoff / Tool Result Reader' },
+      icon: '◫',
+      order: 42,
+      panelTitle: { 'zh-CN': 'Artifact 结果', en: 'Artifact Results' },
+      panelWidth: 440,
+      render: (panelBodyEl) => artifactController.mountPanel(panelBodyEl)
+    });
+    if (artifactRsHandle?.dispose) {
+      disposers.push(() => artifactRsHandle.dispose());
+    }
   }
 
   activeInstance = {
@@ -134,6 +172,7 @@ async function mount(ctx) {
         try { if (typeof fn === 'function') fn(); } catch {}
       }
       disposers.length = 0;
+      artifactController.dispose();
       drawer.dispose();
       controller.dispose();
     }

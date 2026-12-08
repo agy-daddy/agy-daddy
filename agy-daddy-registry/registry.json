@@ -565,7 +565,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-viewer",
       "localRepo": "agy-daddy-plugin-viewer",
-      "manifestSha512": "sha512-VSS9perx41LOt/Arp3XSeFLV9pz0ovKpKDad7VyLNXRcxqQIGO3PDfsbOi/Szua39yAILYULFoamdTfo9aWHFg==",
+      "manifestSha512": "sha512-t6VhQobThk0qS9RXxyZxwyFquQG7Rd8+bSZbSfPVtOAAsIr2V291I0u85nTOpLQ0g5uim0XQyfnr6sX7Ym6hag==",
       "displayName": {
         "zh-CN": "全能文件检视台",
         "en": "Omni File Viewer & Diff"

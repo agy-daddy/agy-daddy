@@ -752,6 +752,16 @@ const WORKER_IPC_CAPABILITY_TABLE = Object.freeze({
     access: 'read',
     requiredPermission: null,
     allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'workspace:listWorktreeSessions': Object.freeze({
+    access: 'read',
+    requiredPermission: null,
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'workspace:getWorktreeExposureConfig': Object.freeze({
+    access: 'read',
+    requiredPermission: null,
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
   })
 });
 

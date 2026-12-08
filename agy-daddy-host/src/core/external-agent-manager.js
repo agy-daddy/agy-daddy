@@ -353,6 +353,25 @@ class ExternalAgentManager {
     this.checkHomeDir = options.checkHomeDir;
     this.browseExecutableFn = typeof options.browseExecutable === 'function' ? options.browseExecutable : null;
     this._versionCache = new Map();
+    this._sessionChangeListeners = new Set();
+  }
+
+  onSessionChanged(fn) {
+    if (typeof fn !== 'function') return () => {};
+    this._sessionChangeListeners.add(fn);
+    return () => {
+      this._sessionChangeListeners.delete(fn);
+    };
+  }
+
+  _notifySessionChanged(session, reason = 'updated') {
+    if (this._sessionChangeListeners.size === 0 || !session) return;
+    const snapshot = this.serializeSession(session);
+    for (const fn of Array.from(this._sessionChangeListeners)) {
+      try {
+        fn({ reason, session: snapshot });
+      } catch {}
+    }
   }
 
   redactText(text) {
@@ -807,6 +826,7 @@ class ExternalAgentManager {
         contextItems: Array.isArray(params.contextItems) ? params.contextItems : []
       });
     }
+    this._notifySessionChanged(session, 'started');
     return this.serializeSession(session);
   }
 
@@ -841,6 +861,7 @@ class ExternalAgentManager {
       type: 'status',
       status: 'running'
     });
+    this._notifySessionChanged(session, 'running');
 
     session.timer = setTimeout(() => {
       session.timer = null;
@@ -854,6 +875,7 @@ class ExternalAgentManager {
         code: 'ETIMEDOUT',
         text: session.error
       });
+      this._notifySessionChanged(session, 'timed_out');
       if (adapter.cancelSession) {
         void Promise.resolve(adapter.cancelSession(this._buildSessionContext(session, adapter))).catch(() => {});
       }
@@ -899,6 +921,7 @@ class ExternalAgentManager {
       }
     } finally {
       this._clearSessionTimer(session);
+      this._notifySessionChanged(session, session.status);
     }
 
     return this.serializeSession(session);
@@ -923,6 +946,7 @@ class ExternalAgentManager {
         await adapter.cancelSession(this._buildSessionContext(session, adapter));
       } catch {}
     }
+    this._notifySessionChanged(session, 'cancelled');
     return {
       ok: true,
       killedProcesses: killed,
@@ -947,6 +971,7 @@ class ExternalAgentManager {
         await adapter.stopSession(this._buildSessionContext(session, adapter));
       } catch {}
     }
+    this._notifySessionChanged(session, 'stopped');
     return {
       ok: true,
       killedProcesses: killed,
@@ -1000,6 +1025,7 @@ class ExternalAgentManager {
         session.status = 'stopped';
       }
       this._killSessionProcesses(session, 'SIGKILL');
+      this._notifySessionChanged(session, 'disposed');
     }
     for (const procRec of Array.from(this.allProcesses.values())) {
       if (procRec.killEscalationTimer) {

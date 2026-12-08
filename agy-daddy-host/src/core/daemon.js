@@ -74,7 +74,12 @@ const { MarketplaceStatsService } = require('./marketplace-stats');
 const { MarketplaceSourceService } = require('./marketplace-sources');
 const { TrayManager } = require('./tray-manager');
 const { OverlayManager } = require('./overlay-manager');
-const { createWorkspaceOrgRuntime } = require('./workspace-org');
+const {
+  createWorkspaceOrgRuntime,
+  WorktreeSessionRegistry,
+  normalizeWorktreeExposureConfig,
+  DEFAULT_WORKTREE_EXPOSURE_CONFIG
+} = require('./workspace-org');
 const {
   VALID_UPDATE_CHANNELS,
   VALID_AUTO_UPDATE_MODES,
@@ -220,7 +225,8 @@ const DEFAULT_HOST_SETTINGS = Object.freeze({
   updateCheckInterval: '6h',
   updateSourcePreference: 'auto',
   npmRegistryUrl: '',
-  githubToken: ''
+  githubToken: '',
+  worktreeExposure: DEFAULT_WORKTREE_EXPOSURE_CONFIG
 });
 
 const VALID_THEME_MODES = new Set(['auto', 'light', 'dark']);
@@ -343,6 +349,11 @@ function normalizeHostSettings(patch = {}, base = DEFAULT_HOST_SETTINGS) {
     githubToken = typeof srcPatch.githubToken === 'string' ? srcPatch.githubToken.trim() : '';
   }
 
+  const worktreeExposure = normalizeWorktreeExposureConfig(
+    srcPatch.worktreeExposure !== undefined ? srcPatch.worktreeExposure : srcBase.worktreeExposure,
+    srcBase.worktreeExposure || DEFAULT_WORKTREE_EXPOSURE_CONFIG
+  );
+
   return {
     themeMode,
     heatPreset,
@@ -359,7 +370,8 @@ function normalizeHostSettings(patch = {}, base = DEFAULT_HOST_SETTINGS) {
     updateCheckInterval,
     updateSourcePreference,
     npmRegistryUrl,
-    githubToken
+    githubToken,
+    worktreeExposure
   };
 }
 
@@ -683,6 +695,16 @@ class AgyDaddyDaemon extends EventEmitter {
       approvalQueue: this.approvalQueue,
       getExtraSecrets: () => this.collectKnownSecrets()
     });
+    this.worktreeSessionRegistry = options.worktreeSessionRegistry || new WorktreeSessionRegistry({
+      worktreeDiscovery: this.workspaceOrg?.worktreeDiscovery || null,
+      taskEventMonitor: this.taskEventMonitor,
+      externalAgentManager: this.externalAgentManager,
+      approvalQueue: this.approvalQueue,
+      gitService: this.gitService,
+      bus: this.bus,
+      exposureConfig: this.getRawHostSettings().worktreeExposure,
+      initialRoots: options.workspaceRoot ? [options.workspaceRoot] : []
+    });
   }
 
   getHostHealthPlugins() {
@@ -956,6 +978,9 @@ class AgyDaddyDaemon extends EventEmitter {
     if (changedKeys.some((k) => ['updateChannel', 'autoUpdateMode', 'updateCheckInterval', 'updateSourcePreference', 'npmRegistryUrl', 'githubToken'].includes(k))) {
       this.updateScheduler?.reschedule?.();
       this.publishUpdatesState();
+    }
+    if (changedKeys.includes('worktreeExposure')) {
+      this.worktreeSessionRegistry?.setExposureConfig?.(nextRaw.worktreeExposure, { refresh: true });
     }
     return { ok: true, values: sanitizedNext };
   }
@@ -1542,7 +1567,11 @@ class AgyDaddyDaemon extends EventEmitter {
         permissions: perms,
         trustLevel,
         auditFn
-      })
+      }),
+      workspace: {
+        listWorktreeSessions: (filters = {}) => daemon.worktreeSessionRegistry.listWorktreeSessions(filters || {}),
+        getWorktreeExposureConfig: () => daemon.worktreeSessionRegistry.getExposureConfig()
+      }
     };
   }
 
@@ -2192,6 +2221,10 @@ class AgyDaddyDaemon extends EventEmitter {
             } else {
               throw new Error(`Unknown approvals IPC action: ${action}`);
             }
+          } else if (action === 'workspace:listWorktreeSessions') {
+            reply(await this.worktreeSessionRegistry.listWorktreeSessions(payload || {}));
+          } else if (action === 'workspace:getWorktreeExposureConfig') {
+            reply(this.worktreeSessionRegistry.getExposureConfig());
           } else if (action === 'agents:registerAdapter') {
             const rawDef = payload?.def && typeof payload.def === 'object' ? payload.def : {};
             const localId = String(rawDef.id || '').trim();
@@ -4433,6 +4466,7 @@ class AgyDaddyDaemon extends EventEmitter {
       if (!isTestMode() || this.options.enableTaskMonitor === true) {
         this.taskEventMonitor?.start?.();
       }
+      void this.worktreeSessionRegistry?.refreshNow?.({ forcePublish: true }).catch(() => {});
       this.hostLogger?.info('daemon', `Daemon started on bridge :${bridgeInfo.port}`, {
         pid: process.pid,
         activePlugins: Array.from(this.activePlugins.keys())
@@ -4513,6 +4547,7 @@ class AgyDaddyDaemon extends EventEmitter {
       await this.deactivatePlugin(pluginId);
     }
     try { await this.externalAgentManager.disposeAll(); } catch {}
+    try { this.worktreeSessionRegistry?.dispose?.(); } catch {}
     try { this.approvalQueue?.dispose?.(); } catch {}
     try { await this.overlayManager.dispose(); } catch {}
     await this.bridge.stop();

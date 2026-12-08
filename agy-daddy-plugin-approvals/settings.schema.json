@@ -1,0 +1,29 @@
+{
+  "title": { "zh-CN": "高危操作审批中心", "en": "High-Risk Approvals Center" },
+  "fields": [
+    {
+      "key": "enabled",
+      "type": "boolean",
+      "default": true,
+      "group": { "zh-CN": "基础行为", "en": "General" },
+      "label": { "zh-CN": "启用桌面端审批中心", "en": "Enable Desktop Approvals Center" },
+      "description": { "zh-CN": "开启后在顶栏显示待审批角标并接管高危操作弹窗确认", "en": "Show pending approvals badge in the topbar and handle high-risk confirmation dialogs" }
+    },
+    {
+      "key": "backgroundToastEnabled",
+      "type": "boolean",
+      "default": true,
+      "group": { "zh-CN": "通知与队列", "en": "Notifications & Queue" },
+      "label": { "zh-CN": "后台工作区普通高危请求弹出轻提示", "en": "Show non-blocking toast for background workspace requests" },
+      "description": { "zh-CN": "当非当前聚焦工作区发起普通高危请求时，仅更新顶栏计数并弹出可点击的轻提示，不打断当前操作", "en": "When an unfocused background workspace requests a normal high-risk action, increment badge count and show a clickable toast without interrupting" }
+    },
+    {
+      "key": "autoCollapseOnResolve",
+      "type": "boolean",
+      "default": true,
+      "group": { "zh-CN": "通知与队列", "en": "Notifications & Queue" },
+      "label": { "zh-CN": "跨端或本地处理后自动收起", "en": "Auto-collapse after resolution" },
+      "description": { "zh-CN": "当审批在本地或其他端完成时，短暂展示结果条后自动收起或切至下一条待审批项", "en": "Briefly display the resolution banner and automatically collapse or advance to the next pending item" }
+    }
+  ]
+}

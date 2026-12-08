@@ -616,6 +616,43 @@
       }
     },
     {
+      "id": "agy-daddy.approvals",
+      "shortName": "approvals",
+      "name": "高危操作审批中心",
+      "description": {
+        "zh-CN": "桌面端高危操作审批中心：差异化高危详情卡片、防误触二次确认、多 Worktree 队列、Diff 联动与 RecoveryPoint 快照回滚",
+        "en": "Desktop high-risk operation approval center with differentiated cards, anti-misclick confirmation, multi-worktree queue, diff integration, and RecoveryPoint rollback"
+      },
+      "layer": 1,
+      "category": "security",
+      "tags": [
+        "approvals",
+        "security",
+        "git",
+        "github"
+      ],
+      "permissions": [
+        "dom:read",
+        "dom:write",
+        "bridge:route",
+        "approvals:respond",
+        "git:read",
+        "git:write"
+      ],
+      "trustLevel": "T0",
+      "defaultEnabled": true,
+      "version": "1.2.0",
+      "npmPackage": "@agy-daddy/plugin-approvals",
+      "repo": "https://github.com/agy-daddy/agy-daddy.git",
+      "subpath": "agy-daddy-plugin-approvals",
+      "localRepo": "agy-daddy-plugin-approvals",
+      "manifestSha512": "sha512-7JIIxQ4Npl/pZb2iIRKCbuqc+j3txE10vG1SWPrlbKwlC4Ik4rIJsajAokqy6obh3n2DcpYGsq+6NXyg8SbqeQ==",
+      "displayName": {
+        "zh-CN": "高危操作审批中心",
+        "en": "High-Risk Approvals Center"
+      }
+    },
+    {
       "id": "community.telegram-notifier",
       "shortName": "telegram",
       "publisher": "community",

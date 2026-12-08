@@ -466,7 +466,7 @@ test('Recovery Point 回滚闭环：branch / commit / merge / worktree / push �
     assert.equal(rbCommit.ok, true);
     assert.equal(rbCommit.kind, 'commit');
     assert.equal(runGit(repoDir, ['rev-parse', 'HEAD']).trim(), headBeforeCommit);
-    assert.equal(fs.readFileSync(path.join(repoDir, 'rec-commit.txt'), 'utf8'), 'commit payload\n');
+    assert.equal(fs.readFileSync(path.join(repoDir, 'rec-commit.txt'), 'utf8').replace(/\r\n/g, '\n'), 'commit payload\n');
     fs.rmSync(path.join(repoDir, 'rec-commit.txt'), { force: true });
 
     // 4. createWorktree -> restoreRecoveryPoint refuses dirty worktree, succeeds when clean
@@ -556,8 +556,8 @@ test('Recovery Point 回滚闭环：branch / commit / merge / worktree / push �
     assert.equal(rbRmWt.ok, true);
     assert.equal(rbRmWt.kind, 'worktree-remove');
     assert.equal(fs.existsSync(wtDirtyPath), true);
-    assert.equal(fs.readFileSync(path.join(wtDirtyPath, 'README.md'), 'utf8'), 'dirty tracked edit\n');
-    assert.equal(fs.readFileSync(path.join(wtDirtyPath, 'notes.txt'), 'utf8'), 'untracked note\n');
+    assert.equal(fs.readFileSync(path.join(wtDirtyPath, 'README.md'), 'utf8').replace(/\r\n/g, '\n'), 'dirty tracked edit\n');
+    assert.equal(fs.readFileSync(path.join(wtDirtyPath, 'notes.txt'), 'utf8').replace(/\r\n/g, '\n'), 'untracked note\n');
 
     // 7. push -> restoreRecoveryPoint requires ApprovalQueue and reverts remote branch
     const pushApprove = approveNext('git.push');

@@ -785,6 +785,7 @@
       manageBusyId: null,
       manageBusyAction: null,
       actionBusyId: null,
+      actionResults: new Map(),        // `${pluginId}:${actId}` -> { ok, text }
       manageError: '',
       manageToast: null,
       manageToastAutoTimer: null,
@@ -13978,6 +13979,10 @@
           fRow.className = 'ag-field-row';
           fRow.setAttribute('data-field-key', field.key);
 
+          const safeFieldDomId = `agy-field-${String(p.id || 'plugin').replace(/[^a-zA-Z0-9_-]/g, '-')}-${String(field.key || 'k').replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+          const fieldErrId = `${safeFieldDomId}-err`;
+          const fieldErrText = state.fieldErrors.get(`${p.id}:${field.key}`);
+
           const fTop = doc.createElement('div');
           fTop.className = 'ag-field-top';
 
@@ -13989,8 +13994,9 @@
           const unitText = field.unit ? pickLocaleText(field.unit, '') : '';
           const isWriteOnly = field.writeOnly === true;
           const isConfigured = isWriteOnly && Boolean(secretState?.[field.key]);
-          const fLabel = doc.createElement('span');
+          const fLabel = doc.createElement('label');
           fLabel.className = 'ag-field-label';
+          fLabel.setAttribute('for', safeFieldDomId);
           fLabel.textContent = labelText;
           if (isConfigured) {
             const labelRow = doc.createElement('div');
@@ -14024,12 +14030,17 @@
             const tLabel = doc.createElement('label');
             tLabel.className = 'ag-toggle-label';
             const input = doc.createElement('input');
+            input.id = safeFieldDomId;
             input.type = 'checkbox';
+            input.setAttribute('role', 'switch');
             input.checked = Boolean(val);
+            input.setAttribute('aria-checked', Boolean(val) ? 'true' : 'false');
             input.setAttribute('data-setting-key', field.key);
             input.setAttribute('aria-label', labelText);
             input.addEventListener('change', () => {
-              void commitFieldValue(field, Boolean(input.checked));
+              const checked = Boolean(input.checked);
+              input.setAttribute('aria-checked', checked ? 'true' : 'false');
+              void commitFieldValue(field, checked);
             });
             tLabel.appendChild(input);
             fTop.appendChild(tLabel);
@@ -14131,9 +14142,14 @@
               fRow.appendChild(fTop);
             } else {
             const sel = doc.createElement('select');
+            sel.id = safeFieldDomId;
             sel.className = 'settings-input';
             sel.setAttribute('data-setting-key', field.key);
             sel.setAttribute('aria-label', labelText);
+            if (fieldErrText) {
+              sel.setAttribute('aria-invalid', 'true');
+              sel.setAttribute('aria-describedby', fieldErrId);
+            }
 
             const comboKey = `${p.id}:${field.key}`;
             const cached = field.optionsCommand ? state.comboboxOptions.get(comboKey) : null;
@@ -16113,6 +16129,7 @@
             }
           } else if (isWriteOnly) {
             const input = doc.createElement('input');
+            input.id = safeFieldDomId;
             input.type = 'password';
             input.className = 'settings-input';
             input.value = '';
@@ -16123,6 +16140,11 @@
             input.setAttribute('data-setting-key', field.key);
             input.setAttribute('data-write-only', 'true');
             input.setAttribute('aria-label', labelText);
+            if (fieldErrText) {
+              input.setAttribute('aria-invalid', 'true');
+              input.setAttribute('data-invalid', 'true');
+              input.setAttribute('aria-describedby', fieldErrId);
+            }
 
             const secretWrap = doc.createElement('div');
             secretWrap.className = 'ag-secret-input-wrap';
@@ -16320,12 +16342,17 @@
             fRow.appendChild(fTop);
 
             const textarea = doc.createElement('textarea');
+            textarea.id = safeFieldDomId;
             textarea.className = 'settings-input ag-settings-textarea';
             textarea.rows = Number.isInteger(field.rows) ? field.rows : 6;
             textarea.value = val !== undefined && val !== null ? String(val) : '';
             if (placeholderText) textarea.placeholder = placeholderText;
             textarea.setAttribute('data-setting-key', field.key);
             textarea.setAttribute('aria-label', labelText);
+            if (fieldErrText) {
+              textarea.setAttribute('aria-invalid', 'true');
+              textarea.setAttribute('aria-describedby', fieldErrId);
+            }
             textarea.addEventListener('change', () => {
               void commitFieldValue(field, String(textarea.value));
             });
@@ -16353,6 +16380,7 @@
             const comboKey = `${p.id}:${field.key}`;
 
             const input = doc.createElement('input');
+            input.id = safeFieldDomId;
             input.type = field.secret === true ? 'password' : 'text';
             input.className = hasCombobox ? 'settings-input ag-combobox-input' : 'settings-input';
             input.value = val !== undefined && val !== null ? String(val) : '';
@@ -16360,8 +16388,12 @@
             if (field.secret === true) input.setAttribute('autocomplete', 'off');
             input.setAttribute('data-setting-key', field.key);
             input.setAttribute('aria-label', labelText);
-            if (probeState?.status === 'error') {
+            if (probeState?.status === 'error' || fieldErrText) {
               input.setAttribute('data-invalid', 'true');
+              input.setAttribute('aria-invalid', 'true');
+            }
+            if (fieldErrText) {
+              input.setAttribute('aria-describedby', fieldErrId);
             }
 
             if (hasCombobox) {
@@ -16396,6 +16428,11 @@
               }
               const isOpen = state.openComboboxKey === comboKey;
               if (isOpen) fRow.setAttribute('data-combobox-open', 'true');
+              const comboMenuId = `${safeFieldDomId}-menu`;
+              input.setAttribute('role', 'combobox');
+              input.setAttribute('aria-autocomplete', 'list');
+              input.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+              input.setAttribute('aria-controls', comboMenuId);
 
               const comboWrap = doc.createElement('div');
               comboWrap.className = 'ag-combobox-wrap';
@@ -16417,7 +16454,9 @@
               comboWrap.appendChild(inputShell);
 
               const menuEl = doc.createElement('div');
+              menuEl.id = comboMenuId;
               menuEl.className = 'ag-combobox-menu';
+              menuEl.setAttribute('role', 'listbox');
               menuEl.setAttribute('data-combobox-menu', field.key);
               setHidden(menuEl, !isOpen);
 
@@ -16451,6 +16490,7 @@
                 }
                 setHidden(menuEl, !nextOpen);
                 comboWrap.setAttribute('data-open', nextOpen ? 'true' : 'false');
+                input.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
                 toggleBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
                 syncCardOpenAttr(nextOpen);
               };
@@ -16486,6 +16526,8 @@
                   const optBtn = doc.createElement('button');
                   optBtn.type = 'button';
                   optBtn.className = 'ag-combobox-option';
+                  optBtn.setAttribute('role', 'option');
+                  optBtn.setAttribute('aria-selected', opt.value === savedStr ? 'true' : 'false');
                   optBtn.setAttribute('data-combobox-option', `${field.key}:${idx}`);
                   optBtn.setAttribute('data-option-value', opt.value);
                   if (opt.value === savedStr) {
@@ -16765,11 +16807,15 @@
                 toggleBtn.type = 'button';
                 toggleBtn.className = 'ag-btn';
                 toggleBtn.setAttribute('data-secret-toggle', field.key);
+                toggleBtn.setAttribute('aria-pressed', 'false');
+                toggleBtn.setAttribute('aria-label', `显示 ${labelText}`);
                 toggleBtn.textContent = '显示';
                 toggleBtn.addEventListener('click', () => {
                   const nextReveal = input.type === 'password';
                   input.type = nextReveal ? 'text' : 'password';
                   toggleBtn.textContent = nextReveal ? '隐藏' : '显示';
+                  toggleBtn.setAttribute('aria-pressed', nextReveal ? 'true' : 'false');
+                  toggleBtn.setAttribute('aria-label', `${nextReveal ? '隐藏' : '显示'} ${labelText}`);
                 });
                 secretWrap.appendChild(toggleBtn);
                 fTop.appendChild(secretWrap);
@@ -16805,7 +16851,10 @@
           const errText = state.fieldErrors.get(`${p.id}:${field.key}`);
           if (errText) {
             const errEl = doc.createElement('div');
+            errEl.id = fieldErrId;
             errEl.className = 'ag-field-error';
+            errEl.setAttribute('role', 'alert');
+            errEl.setAttribute('aria-live', 'polite');
             errEl.setAttribute('data-field-error', field.key);
             errEl.textContent = errText;
             fRow.appendChild(errEl);
@@ -16906,9 +16955,13 @@
                 const detailMsg = typeof res?.result?.message === 'string'
                   ? `：${res.result.message}`
                   : (typeof res?.message === 'string' ? `：${res.message}` : '');
-                state.manageToast = { tone: 'info', spinning: false, text: `${actLabel} 执行成功${detailMsg}` };
+                const okText = `${actLabel} 执行成功${detailMsg}`;
+                state.actionResults.set(busyKey, { ok: true, text: okText });
+                state.manageToast = { tone: 'info', spinning: false, text: okText };
               } catch (err) {
-                state.manageToast = { tone: 'error', spinning: false, text: `${actLabel} 执行失败：${err?.message || String(err)}` };
+                const errText = `${actLabel} 执行失败：${err?.message || String(err)}`;
+                state.actionResults.set(busyKey, { ok: false, text: errText });
+                state.manageToast = { tone: 'error', spinning: false, text: errText };
               } finally {
                 state.actionBusyId = null;
                 if (state.settingsMode !== 'closed') renderSettingsBody();
@@ -16919,6 +16972,20 @@
         }
 
         actCard.appendChild(actRow);
+        for (const act of schemaActions) {
+          const actId = act.id || act.command;
+          const resInfo = state.actionResults.get(`${p.id}:${actId}`);
+          if (resInfo && resInfo.text) {
+            const resBanner = doc.createElement('div');
+            resBanner.className = 'ag-action-result-banner';
+            resBanner.setAttribute('role', 'status');
+            resBanner.setAttribute('aria-live', 'polite');
+            resBanner.setAttribute('data-tone', resInfo.ok ? 'ok' : 'error');
+            resBanner.setAttribute('data-action-result', actId);
+            resBanner.textContent = resInfo.text;
+            actCard.appendChild(resBanner);
+          }
+        }
         actSection.appendChild(actCard);
         body.appendChild(actSection);
       }

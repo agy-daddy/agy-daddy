@@ -8,7 +8,7 @@ Agy-Daddy 官方 **Telegram Bot 通道与双向对话插件**（社区 `T1` 隔�
 - **npm 包名**：`@agy-daddy/plugin-telegram`
 - **通道 ID**：`community.telegram-notifier:telegram`
 - **信任等级**：`T1`（运行于隔离 `isolated` Worker，零第三方运行时依赖）
-- **最小权限声明**：`notifications:channel`、`net:outbound:api.telegram.org`、`rpc:read`、`rpc:write`（需用户确认授权）、`fs:plugin-data`、`fs:user-files`
+- **最小权限声明**：`notifications:channel`、`net:outbound:api.telegram.org`、`rpc:read`、`rpc:write`（需用户确认授权）、`approvals:respond`（需用户确认授权）、`fs:plugin-data`、`fs:user-files`
 
 ---
 
@@ -16,7 +16,7 @@ Agy-Daddy 官方 **Telegram Bot 通道与双向对话插件**（社区 `T1` 隔�
 
 - **目标域名**：仅访问 `https://api.telegram.org`。
 - **单向通知模式（默认）**：未开启「开启双向 Telegram Bot 对话」时，仅发送**事件类型**、**会话标题**与**时间戳**（ISO-8601），**不包含任何对话正文、代码块或文件上下文**。
-- **双向 Bot 模式（Opt-in，默认关闭）**：开启后，你在 Telegram 发送的消息、模型回复正文、图片/文件及工具审批摘要将经由 `https://api.telegram.org` 传输；并在插件权限中需要你明确确认授予 `rpc:write` 高风险权限。
+- **双向 Bot 模式（Opt-in，默认关闭）**：开启后，你在 Telegram 发送的消息、模型回复正文、图片/文件及脱敏后的工具/写门禁审批摘要将经由 `https://api.telegram.org` 传输；并在插件权限中需要你明确确认授予 `rpc:write` 与 `approvals:respond` 高风险权限。
 - **凭据隔离**：`botToken` 标记为 `secret: true` 与 `writeOnly: true`，由宿主写入独立凭证文件 `notifications-secrets.json`（POSIX `0o600`），不随设置状态返回前端；所有错误、日志与诊断输出强制脱敏为 `<REDACTED>`。
 - **单用户白名单与路径边界**：非白名单 `chatId` / `userId` 消息与回调一律静默忽略；出站文件读取经 `realpath` 消解符号链接，严格限制在白名单工作区或插件数据目录内，并拦截 `.ssh`、`.aws`、`.gnupg`、`.env`、密钥文件等敏感路径。
 
@@ -40,7 +40,7 @@ Agy-Daddy 官方 **Telegram Bot 通道与双向对话插件**（社区 `T1` 隔�
    - 勾选 **开启双向 Telegram Bot 对话（Opt-in）**。
    - 可选填写 **双向对话白名单 Chat ID / User ID**；若留空且开启 **允许首次私聊 /start 配对**，首个向 Bot 私聊发送 `/start` 的账号将完成单用户绑定。
    - 如需向 Telegram 回传工作区文件，请在 **允许出站读取的工作区目录** 中填写允许的绝对路径（多个用逗号分隔）。
-   - 在插件详情/权限页确认授权 **`rpc:write`** 权限。
+   - 在插件详情/权限页确认授权 **`rpc:write`** 与 **`approvals:respond`** 权限。
 
 ---
 
@@ -59,4 +59,4 @@ Agy-Daddy 官方 **Telegram Bot 通道与双向对话插件**（社区 `T1` 隔�
 
 - **流式回显**：优先使用 `sendMessageDraft` 实时推送预览；若不支持自动降级为 `sendMessage` + `editMessageText` 原地更新；超过 4096 字符自动按段落/代码块边界分段。
 - **图片与文件**：支持入站 `photo` / `document`（含 `media_group_id` 合并）下载至 `fs:plugin-data` 隔离目录并转发到会话；回复中的 `[[telegram-attach: <路径>]]` 标记会自动剥离并安全回传对应文件（单回合上限 10 个）。
-- **工具审批**：会话进入 `waiting_approval` 时推送带 `✅ 批准 / Approve`、`❌ 拒绝 / Reject` 内联按钮的消息，点击后提交审批并更新原消息状态，防止重复点击或过期误触发。
+- **工具与写门禁审批**：接入 Host 统一 `ApprovalQueue`（`host:approval-requested@1` / `host:approval-resolved@1`）与原生工具审批双轨：推送脱敏风险摘要卡片，极高危动作（如 `force push`、推送 `main`/`master`、`git.push.rollback`、脏 Worktree 删除、CI 未绿 `github.mergePull`）强制两步二次确认；跨端处理、超时或取消后自动 `editMessageText` 清空内联按钮并标注结果，防止误点与重复通知。

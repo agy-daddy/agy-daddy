@@ -8,7 +8,7 @@ const { EventEmitter } = require('events');
 const { getStateDir, getPluginsDir, getPluginDataDir, assertSafePluginId, getHostSettingsPath, getNotificationsSecretsPath, getRedactionRulesPath, isTestMode } = require('./paths');
 const { NotificationManager } = require('./notification-manager');
 const { TaskEventMonitor } = require('./task-event-monitor');
-const { ExternalAgentManager } = require('./external-agent-manager');
+const { ExternalAgentManager, listWslDistros } = require('./external-agent-manager');
 const { HostGitService } = require('./git-service');
 const { HostGitHubService } = require('./github-service');
 const { ApprovalQueue } = require('./approval-queue');
@@ -629,12 +629,6 @@ class AgyDaddyDaemon extends EventEmitter {
       stateDir: this.stateDir,
       daemon: this
     });
-    this.externalAgentManager = options.externalAgentManager || new ExternalAgentManager({
-      defaultCwd: options.workspaceRoot || process.cwd(),
-      hostLogger: this.hostLogger,
-      getPluginConfig: (pId) => this.getPluginSettings(pId),
-      browseExecutable: (opts) => this.browseExecutableFile(opts)
-    });
     this.redactor = options.redactor || createRedactor({
       rules: loadUserRedactionRules({ stateDir: this.stateDir }),
       customRuleTimeoutMs: 25,
@@ -694,6 +688,18 @@ class AgyDaddyDaemon extends EventEmitter {
       redactor: this.redactor,
       approvalQueue: this.approvalQueue,
       getExtraSecrets: () => this.collectKnownSecrets()
+    });
+    this.externalAgentManager = options.externalAgentManager || new ExternalAgentManager({
+      defaultCwd: options.workspaceRoot || process.cwd(),
+      stateDir: this.stateDir,
+      hostLogger: this.hostLogger,
+      redactor: this.redactor,
+      gitService: this.gitService,
+      approvalQueue: this.approvalQueue,
+      bus: this.bus,
+      auditLogger: this.auditLogger,
+      getPluginConfig: (pId) => this.getPluginSettings(pId),
+      browseExecutable: (opts) => this.browseExecutableFile(opts)
     });
     this.worktreeSessionRegistry = options.worktreeSessionRegistry || new WorktreeSessionRegistry({
       worktreeDiscovery: this.workspaceOrg?.worktreeDiscovery || null,
@@ -2345,6 +2351,34 @@ class AgyDaddyDaemon extends EventEmitter {
             } else {
               reply(this.externalAgentManager.killProcessById(pluginId, payload?.processId, payload?.signal || 'SIGTERM'));
             }
+          } else if (action === 'agents:runAcp') {
+            const res = await this.externalAgentManager.runAcpForSession(
+              pluginId,
+              payload?.sessionId,
+              payload?.spec || {},
+              payload?.turnOverrides || {}
+            );
+            reply(res);
+          } else if (action === 'agents:startSession') {
+            reply(await this.externalAgentManager.startSession(payload || {}));
+          } else if (action === 'agents:sendMessage') {
+            reply(await this.externalAgentManager.sendMessage(payload || {}));
+          } else if (action === 'agents:getSession') {
+            reply(this.externalAgentManager.getSession(payload?.sessionId, payload?.options || {}));
+          } else if (action === 'agents:listSessions') {
+            reply(this.externalAgentManager.listSessions());
+          } else if (action === 'agents:cancelSession') {
+            reply(await this.externalAgentManager.cancelSession(payload?.sessionId));
+          } else if (action === 'agents:stopSession') {
+            reply(await this.externalAgentManager.stopSession(payload?.sessionId));
+          } else if (action === 'agents:grantSessionPermission') {
+            reply(this.externalAgentManager.grantSessionPermission(payload?.sessionId, payload?.grant || {}, payload?.actor || {}));
+          } else if (action === 'agents:getSessionHandoff') {
+            reply(this.externalAgentManager.getSessionHandoff(payload?.sessionId));
+          } else if (action === 'agents:getHandoffHistory') {
+            reply(this.externalAgentManager.getHandoffHistory(payload || {}));
+          } else if (action === 'agents:listWslDistros') {
+            reply(listWslDistros(payload || {}));
           } else {
             throw new Error(`Unknown worker IPC action: ${action}`);
           }
@@ -3832,6 +3866,27 @@ class AgyDaddyDaemon extends EventEmitter {
       const sessionId = String(body?.sessionId || '').trim();
       if (!sessionId) throw new Error('sessionId is required');
       return await this.externalAgentManager.stopSession(sessionId);
+    });
+    this.bridge.registerHostRoute('/host/agents/session/grant-permission', async (body) => {
+      const sessionId = String(body?.sessionId || '').trim();
+      if (!sessionId) throw new Error('sessionId is required');
+      return this.externalAgentManager.grantSessionPermission(sessionId, body?.grant || body || {}, {
+        actor: body?.actor || 'user'
+      });
+    });
+    this.bridge.registerHostRoute('/host/agents/session/handoff', async (body) => {
+      const sessionId = String(body?.sessionId || '').trim();
+      if (!sessionId) throw new Error('sessionId is required');
+      return {
+        ok: true,
+        handoff: this.externalAgentManager.getSessionHandoff(sessionId)
+      };
+    });
+    this.bridge.registerHostRoute('/host/agents/handoff/history', async (body) => {
+      return {
+        ok: true,
+        handoffs: this.externalAgentManager.getHandoffHistory(body || {})
+      };
     });
     this.bridge.registerHostRoute('/host/audit/logs', async (body) => {
       if (body?.stats === true) {

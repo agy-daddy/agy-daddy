@@ -933,6 +933,58 @@ export interface ExternalAgentProcessHandle {
   wait(): Promise<{ code: number | null; signal: string | null }>;
 }
 
+export interface ExternalAgentHandoffEnvelope {
+  handoffVersion: 1;
+  runId: string;
+  taskGoal: string;
+  selectedContext: ExternalAgentContextItem[];
+  repoRoot: string;
+  worktreePath: string;
+  branch: string | null;
+  baseSha: string | null;
+  constraints: string[];
+  expectedDeliverable: string;
+  deltaFromSha?: string;
+}
+
+export interface ExternalAgentHandoffResult {
+  runId: string;
+  sessionId: string;
+  adapterId: string;
+  status: 'completed' | 'blocked' | 'partial';
+  summary: string;
+  verification: string[];
+  remainingRisks: string[];
+  followUpSuggestions: string[];
+  changedFiles: string[];
+  diffStat: { filesChanged: number; additions: number; deletions: number; summary: string };
+  worktreePath: string;
+  branch: string | null;
+  baseSha: string | null;
+  headSha: string | null;
+  recoveryPointId: string | null;
+  providerSessionId?: string;
+  artifacts: Array<string | { path?: string; kind?: string; title?: string; summary?: string }>;
+  fallbackUsed?: boolean;
+  usedNudge?: boolean;
+  createdAt: string;
+}
+
+export interface ExternalAgentAcpRunSpec {
+  command: string;
+  args?: string[];
+  cwd?: string;
+  env?: Record<string, string>;
+  mode?: string;
+  configOptions?: Record<string, unknown> | Array<{ configId: string; value: unknown }>;
+  prompt?: string;
+  providerSessionId?: string;
+  requestTimeoutMs?: number;
+  turnTimeoutMs?: number;
+  approvalTimeoutMs?: number;
+  skipNudge?: boolean;
+}
+
 export interface ExternalAgentSessionContext {
   sessionId: string;
   adapterId: string;
@@ -941,6 +993,15 @@ export interface ExternalAgentSessionContext {
   signal: { aborted: boolean };
   emit(event: ExternalAgentSessionEvent): void;
   spawn(command: string, args?: string[], options?: ExternalAgentSpawnOptions): Promise<ExternalAgentProcessHandle> | ExternalAgentProcessHandle;
+  runAcp?(spec: ExternalAgentAcpRunSpec, turnOverrides?: Record<string, unknown>): Promise<{
+    ok: boolean;
+    providerSessionId: string | null;
+    handoffReport: Record<string, unknown> | null;
+    usedNudge: boolean;
+    fallbackUsed: boolean;
+    lastAssistantText: string;
+    error?: string;
+  }>;
 }
 
 export interface ExternalAgentRuntimeCheck {
@@ -1040,6 +1101,16 @@ export interface ExternalAgentsHostApi {
   listAdapters(): ExternalAgentAdapterSummary[] | Promise<ExternalAgentAdapterSummary[]>;
   probeRuntime(options?: ExternalAgentRuntimeProbeOptions): Promise<ExternalAgentRuntimeProbeResult>;
   browseExecutable(options?: ExternalAgentBrowseOptions): Promise<ExternalAgentBrowseResult>;
+  startSession(params: Record<string, unknown>): Promise<Record<string, unknown>>;
+  sendMessage(params: Record<string, unknown>): Promise<Record<string, unknown>>;
+  getSession(sessionId: string, options?: { sinceSeq?: number }): Promise<Record<string, unknown>> | Record<string, unknown>;
+  listSessions(): Promise<Array<Record<string, unknown>>> | Array<Record<string, unknown>>;
+  cancelSession(sessionId: string): Promise<Record<string, unknown>>;
+  stopSession(sessionId: string): Promise<Record<string, unknown>>;
+  grantSessionPermission(sessionId: string, grant: { allowMainWorkspace?: boolean; bypassPermissions?: boolean; reason?: string }, actor?: { actor?: string }): Promise<Record<string, unknown>> | Record<string, unknown>;
+  getSessionHandoff(sessionId: string): Promise<ExternalAgentHandoffResult | null> | ExternalAgentHandoffResult | null;
+  getHandoffHistory(filters?: { sessionId?: string; worktreePath?: string; limit?: number }): Promise<ExternalAgentHandoffResult[]> | ExternalAgentHandoffResult[];
+  listWslDistros(options?: { timeoutMs?: number }): Promise<{ ok: boolean; distros: string[]; reason?: string }> | { ok: boolean; distros: string[]; reason?: string };
 }
 
 export interface GitDiffLine {

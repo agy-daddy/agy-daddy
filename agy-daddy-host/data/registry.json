@@ -523,7 +523,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-sidebar",
       "localRepo": "agy-daddy-plugin-sidebar",
-      "manifestSha512": "sha512-2NxuFGlRubKDZKES422nbH8K9MSMD3UMds/KEB8IMIwUSsKTKbiotT/PwJ60uqg8wrwgwwQ1kZ4iZTUOsBLcCQ==",
+      "manifestSha512": "sha512-BucZwDgtUjjY2fIHYwvQZMOjHOc1axYpR8OEpSQn9ic1vh84zBpd6/i1w/xBsURGxTmxctNRFnT88bjQtH6DAg==",
       "displayName": {
         "zh-CN": "侧边栏与多工作区增强",
         "en": "Sidebar & Worktree Organizer"
@@ -643,10 +643,11 @@
         "net:outbound:api.telegram.org",
         "rpc:read",
         "rpc:write",
+        "approvals:respond",
         "fs:plugin-data",
         "fs:user-files"
       ],
-      "manifestSha512": "sha512-c8QisFJYnWX8I1UCqya3zZ7inH2UlqrsMzDR6JOUUQ2lFLYDgT/YNwjKIFWvdi51WKXx9Eu2tOXZ8Qjel0UAYg==",
+      "manifestSha512": "sha512-FnUwURyXd3iolyNfjUStYwjzseDN58PQkpQX/Gi+5u7FKGYHeRcFkFd8nCPQjAKrEeY6ZEwK2/Q/xdmUZgieHA==",
       "displayName": {
         "zh-CN": "Telegram Bot 双向通道",
         "en": "Telegram Bot & Notifier"
@@ -686,6 +687,43 @@
       "displayName": {
         "zh-CN": "Pi Agent 外部智能体",
         "en": "Pi Agent Adapter"
+      }
+    },
+    {
+      "id": "community.codex-agent",
+      "shortName": "codex-agent",
+      "publisher": "community",
+      "name": "Codex 外部智能体",
+      "description": {
+        "zh-CN": "接入本地或 WSL 中的 OpenAI Codex CLI，通过内置 codex-acp 桥接 Host ACP 权限守卫、Worktree 隔离与零落盘 Handoff",
+        "en": "Connect local or WSL OpenAI Codex CLI via bundled codex-acp with Host ACP permission guard, Worktree isolation, and zero-disk handoff"
+      },
+      "layer": 4,
+      "category": "agents",
+      "tags": [
+        "agents",
+        "codex",
+        "acp",
+        "cli",
+        "external-agent"
+      ],
+      "trustLevel": "T1",
+      "defaultEnabled": false,
+      "version": "1.2.0",
+      "npmPackage": "@agy-daddy/plugin-codex-agent",
+      "repo": "https://github.com/agy-daddy/agy-daddy.git",
+      "subpath": "agy-daddy-plugin-codex-agent",
+      "localRepo": "agy-daddy-plugin-codex-agent",
+      "engines": {
+        "agyDaddy": "^1.2.0"
+      },
+      "permissions": [
+        "agents:adapter"
+      ],
+      "manifestSha512": "sha512-mpEREGp4htZ9UqQpYQ3SJEui+ryRyzKkQoO2lCY2ViIbizxE2mxD0Ly6VR1a5ljU7Eo98qiRqOFIxJq4ybCZvg==",
+      "displayName": {
+        "zh-CN": "Codex 外部智能体",
+        "en": "Codex Agent Adapter"
       }
     }
   ]

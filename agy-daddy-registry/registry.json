@@ -688,6 +688,43 @@
         "zh-CN": "Pi Agent 外部智能体",
         "en": "Pi Agent Adapter"
       }
+    },
+    {
+      "id": "community.codex-agent",
+      "shortName": "codex-agent",
+      "publisher": "community",
+      "name": "Codex 外部智能体",
+      "description": {
+        "zh-CN": "接入本地或 WSL 中的 OpenAI Codex CLI，通过内置 codex-acp 桥接 Host ACP 权限守卫、Worktree 隔离与零落盘 Handoff",
+        "en": "Connect local or WSL OpenAI Codex CLI via bundled codex-acp with Host ACP permission guard, Worktree isolation, and zero-disk handoff"
+      },
+      "layer": 4,
+      "category": "agents",
+      "tags": [
+        "agents",
+        "codex",
+        "acp",
+        "cli",
+        "external-agent"
+      ],
+      "trustLevel": "T1",
+      "defaultEnabled": false,
+      "version": "1.2.0",
+      "npmPackage": "@agy-daddy/plugin-codex-agent",
+      "repo": "https://github.com/agy-daddy/agy-daddy.git",
+      "subpath": "agy-daddy-plugin-codex-agent",
+      "localRepo": "agy-daddy-plugin-codex-agent",
+      "engines": {
+        "agyDaddy": "^1.2.0"
+      },
+      "permissions": [
+        "agents:adapter"
+      ],
+      "manifestSha512": "sha512-mpEREGp4htZ9UqQpYQ3SJEui+ryRyzKkQoO2lCY2ViIbizxE2mxD0Ly6VR1a5ljU7Eo98qiRqOFIxJq4ybCZvg==",
+      "displayName": {
+        "zh-CN": "Codex 外部智能体",
+        "en": "Codex Agent Adapter"
+      }
     }
   ]
 }

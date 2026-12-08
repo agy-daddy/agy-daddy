@@ -1,0 +1,230 @@
+{
+  "title": {
+    "zh-CN": "Codex 外部智能体",
+    "en": "Codex Agent Adapter"
+  },
+  "fields": [
+    {
+      "key": "binPath",
+      "type": "string",
+      "default": "",
+      "group": {
+        "zh-CN": "运行时环境",
+        "en": "Runtime Environment"
+      },
+      "placeholder": "codex（留空自动探测，或填写绝对路径）",
+      "label": {
+        "zh-CN": "codex 可执行文件路径",
+        "en": "codex executable path"
+      },
+      "description": {
+        "zh-CN": "留空时自动从系统 PATH、官方脚本、Homebrew、Node/包管理器及 WSL 探测，并同步检查脱敏认证状态；如安装在自定义位置，请手动输入或点击「浏览选择」",
+        "en": "Auto-detected from PATH, official installers, Homebrew, Node/package managers, and WSL when empty, along with desensitized auth status; enter a path or browse if installed elsewhere"
+      },
+      "probe": {
+        "command": "codex-agent.probeBinPath",
+        "autoFill": false,
+        "runOnOpen": true,
+        "buttonLabel": {
+          "zh-CN": "重新检测",
+          "en": "Re-check"
+        }
+      },
+      "browse": {
+        "command": "codex-agent.browseBinPath",
+        "label": {
+          "zh-CN": "浏览选择",
+          "en": "Browse"
+        }
+      }
+    },
+    {
+      "key": "runtimeTarget",
+      "type": "enum",
+      "control": "select",
+      "default": "auto",
+      "group": {
+        "zh-CN": "运行时环境",
+        "en": "Runtime Environment"
+      },
+      "label": {
+        "zh-CN": "运行目标（原生 / WSL）",
+        "en": "Runtime target (Native / WSL)"
+      },
+      "description": {
+        "zh-CN": "Windows 下 auto 优先使用原生 Windows codex.exe（减少跨 WSL I/O 损耗），原生不可用时自动回退 WSL；非 Windows 平台忽略 WSL 选项",
+        "en": "On Windows, auto prefers native Windows codex.exe to reduce cross-WSL I/O overhead and falls back to WSL if unavailable"
+      },
+      "options": [
+        {
+          "value": "auto",
+          "label": {
+            "zh-CN": "自动（Windows 优先原生，不可用时回退 WSL）",
+            "en": "Auto (prefer native on Windows, fallback to WSL)"
+          }
+        },
+        {
+          "value": "native",
+          "label": {
+            "zh-CN": "仅原生宿主",
+            "en": "Native host only"
+          }
+        },
+        {
+          "value": "wsl",
+          "label": {
+            "zh-CN": "强制 WSL",
+            "en": "Force WSL"
+          }
+        }
+      ]
+    },
+    {
+      "key": "wslDistro",
+      "type": "string",
+      "default": "",
+      "optionsCommand": "codex-agent.listWslDistros",
+      "group": {
+        "zh-CN": "运行时环境",
+        "en": "Runtime Environment"
+      },
+      "placeholder": "留空使用默认 WSL 发行版（如 Ubuntu）",
+      "label": {
+        "zh-CN": "WSL 发行版（可选）",
+        "en": "WSL distribution (optional)"
+      },
+      "description": {
+        "zh-CN": "仅在 Windows 下选择 WSL 运行目标时生效；留空时使用系统默认 WSL 发行版",
+        "en": "Used on Windows when running inside WSL; leave blank to use the default WSL distro"
+      }
+    },
+    {
+      "key": "model",
+      "type": "string",
+      "default": "",
+      "group": {
+        "zh-CN": "模型与参数",
+        "en": "Model & Options"
+      },
+      "placeholder": "留空继承 ~/.codex/config.toml（如 gpt-5.3-codex）",
+      "label": {
+        "zh-CN": "默认模型覆盖（可选）",
+        "en": "Default model override (optional)"
+      },
+      "description": {
+        "zh-CN": "留空时完全继承 $CODEX_HOME/config.toml 中的默认模型与自定义 Provider；单次委派可按需再次覆盖",
+        "en": "Leave blank to inherit the default model and custom provider from $CODEX_HOME/config.toml; per-turn overrides take precedence"
+      }
+    },
+    {
+      "key": "reasoningEffort",
+      "type": "enum",
+      "control": "select",
+      "default": "",
+      "group": {
+        "zh-CN": "模型与参数",
+        "en": "Model & Options"
+      },
+      "label": {
+        "zh-CN": "默认推理档位覆盖（可选）",
+        "en": "Default reasoning effort override (optional)"
+      },
+      "description": {
+        "zh-CN": "留空时继承 $CODEX_HOME/config.toml 中的 model_reasoning_effort",
+        "en": "Leave blank to inherit model_reasoning_effort from $CODEX_HOME/config.toml"
+      },
+      "options": [
+        {
+          "value": "",
+          "label": {
+            "zh-CN": "继承 config.toml 默认",
+            "en": "Inherit config.toml default"
+          }
+        },
+        {
+          "value": "low",
+          "label": {
+            "zh-CN": "low（低）",
+            "en": "low"
+          }
+        },
+        {
+          "value": "medium",
+          "label": {
+            "zh-CN": "medium（中）",
+            "en": "medium"
+          }
+        },
+        {
+          "value": "high",
+          "label": {
+            "zh-CN": "high（高）",
+            "en": "high"
+          }
+        },
+        {
+          "value": "xhigh",
+          "label": {
+            "zh-CN": "xhigh（极高）",
+            "en": "xhigh"
+          }
+        }
+      ]
+    },
+    {
+      "key": "profile",
+      "type": "string",
+      "default": "",
+      "group": {
+        "zh-CN": "模型与参数",
+        "en": "Model & Options"
+      },
+      "placeholder": "留空继承 config.toml（如 work / fast）",
+      "label": {
+        "zh-CN": "默认 config.toml Profile（可选）",
+        "en": "Default config.toml profile (optional)"
+      },
+      "description": {
+        "zh-CN": "对应 $CODEX_HOME/config.toml 中的 [profiles.<name>]；留空时不覆盖",
+        "en": "Matches [profiles.<name>] in $CODEX_HOME/config.toml; leave blank to inherit"
+      }
+    },
+    {
+      "key": "timeoutMs",
+      "type": "number",
+      "default": 120000,
+      "min": 5000,
+      "max": 1800000,
+      "group": {
+        "zh-CN": "模型与参数",
+        "en": "Model & Options"
+      },
+      "label": {
+        "zh-CN": "单次任务超时时间（毫秒）",
+        "en": "Task timeout (ms)"
+      },
+      "description": {
+        "zh-CN": "单次调用 Codex ACP 的最长等待时间（5000–1800000 毫秒）",
+        "en": "Maximum wait time per Codex ACP turn (5000–1800000 ms)"
+      }
+    },
+    {
+      "key": "extraArgs",
+      "type": "string",
+      "default": "",
+      "group": {
+        "zh-CN": "模型与参数",
+        "en": "Model & Options"
+      },
+      "placeholder": "可选附加参数",
+      "label": {
+        "zh-CN": "附加 bridge 参数（可选）",
+        "en": "Extra bridge arguments (optional)"
+      },
+      "description": {
+        "zh-CN": "追加传递给 codex-acp 的额外命令行参数，按空格拆分（支持引号）",
+        "en": "Additional CLI flags passed to codex-acp, split by whitespace (quotes supported)"
+      }
+    }
+  ]
+}

@@ -12,6 +12,7 @@
   box-shadow: var(--shadow-lg);
   z-index: 65;
   overflow: hidden;
+  overscroll-behavior: contain;
   color: var(--text-primary);
 }
 

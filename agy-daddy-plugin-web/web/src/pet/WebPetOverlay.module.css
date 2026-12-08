@@ -102,6 +102,13 @@
   50% { opacity: 0.45; transform: scale(0.8); }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .importantDot,
+  .petStatusDotActive {
+    animation: none;
+  }
+}
+
 .bubbleBadge {
   font-size: 10px;
   font-weight: 600;

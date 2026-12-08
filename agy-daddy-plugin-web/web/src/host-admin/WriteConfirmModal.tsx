@@ -12,11 +12,11 @@ export interface WriteConfirmModalProps {
 export function WriteConfirmModal({ challenge, onConfirm, onCancel }: WriteConfirmModalProps) {
   const { t } = useI18n();
   const titleId = useId();
-  const confirmBtnRef = useRef<HTMLButtonElement | null>(null);
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!challenge) return undefined;
-    confirmBtnRef.current?.focus();
+    cancelBtnRef.current?.focus();
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -66,6 +66,7 @@ export function WriteConfirmModal({ challenge, onConfirm, onCancel }: WriteConfi
 
         <div className={styles.footer}>
           <button
+            ref={cancelBtnRef}
             type="button"
             className={styles.cancelBtn}
             onClick={onCancel}
@@ -74,7 +75,6 @@ export function WriteConfirmModal({ challenge, onConfirm, onCancel }: WriteConfi
             {t('webAccess.confirm.cancelBtn')}
           </button>
           <button
-            ref={confirmBtnRef}
             type="button"
             className={styles.confirmBtn}
             onClick={onConfirm}

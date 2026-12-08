@@ -4192,7 +4192,13 @@ export function App() {
       )}
 
       {authLocked && (
-        <div className={styles.authUnlockOverlay} role="dialog" aria-modal="true" data-testid="auth-unlock-card">
+        <div
+          className={styles.authUnlockOverlay}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="auth-unlock-title"
+          data-testid="auth-unlock-card"
+        >
           <form
             className={styles.authUnlockCard}
             onSubmit={(ev) => {
@@ -4223,7 +4229,9 @@ export function App() {
             }}
           >
             <div className={styles.authUnlockHeader}>
-              <h2 className={styles.authUnlockTitle}>{t('authUnlock.title')}</h2>
+              <h2 id="auth-unlock-title" className={styles.authUnlockTitle}>
+                {t('authUnlock.title')}
+              </h2>
               <select
                 className={styles.authUnlockLocaleSelect}
                 value={locale}
@@ -4245,6 +4253,7 @@ export function App() {
               value={unlockToken}
               onChange={(ev) => setUnlockToken(ev.target.value)}
               placeholder={t('authUnlock.placeholder')}
+              aria-label={t('authUnlock.placeholder')}
               autoFocus
               data-testid="auth-unlock-token-input"
             />
@@ -4266,7 +4275,13 @@ export function App() {
       )}
 
       {!authLocked && pinLocked && (
-        <div className={styles.authUnlockOverlay} role="dialog" aria-modal="true" data-testid="pin-gate-card">
+        <div
+          className={styles.authUnlockOverlay}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pin-gate-title"
+          data-testid="pin-gate-card"
+        >
           <form
             className={styles.authUnlockCard}
             onSubmit={(ev) => {
@@ -4328,7 +4343,9 @@ export function App() {
             }}
           >
             <div className={styles.authUnlockHeader}>
-              <h2 className={styles.authUnlockTitle}>{t('pinGate.title')}</h2>
+              <h2 id="pin-gate-title" className={styles.authUnlockTitle}>
+                {t('pinGate.title')}
+              </h2>
               <select
                 className={styles.authUnlockLocaleSelect}
                 value={locale}
@@ -4353,6 +4370,7 @@ export function App() {
               value={pinInput}
               onChange={(ev) => setPinInput(ev.target.value)}
               placeholder={t('pinGate.placeholder')}
+              aria-label={t('pinGate.placeholder')}
               autoFocus
               data-testid="pin-gate-input"
             />

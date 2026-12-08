@@ -702,3 +702,110 @@ test('TOCTOU 防护：等待审批期间分支前进、目标变更或 worktree 
     fs.rmSync(stateDir, { recursive: true, force: true });
   }
 });
+
+test('removeWorktree 快照完整性 fail-closed：单文件/累计超 5MB 或快照截断时严禁删除且禁止部分恢复', async () => {
+  const { root, repoDir } = initTempRepoWithBareRemote();
+  const stateDir = makeTempDir('agy-git-snap-');
+  const bus = new FourRealmBus();
+  const queue = new ApprovalQueue({ bus, defaultTtlMs: 30_000 });
+  const gitSvc = new HostGitService({ stateDir, approvalQueue: queue, allowFileProtocol: true });
+
+  const requestedEvents = [];
+  const offReq = bus.onEvent('test.snap.listener', APPROVAL_BUS_TOPICS.REQUESTED, (rec) => {
+    requestedEvents.push(rec);
+  });
+
+  try {
+    // 1. Single untracked file > 5MB (6MB large.bin + small.txt): fail-closed before approval & removal
+    const wtSinglePath = path.join(root, 'wt-oversize-single');
+    await gitSvc.createWorktree({
+      repoPath: repoDir,
+      worktreePath: wtSinglePath,
+      branch: 'feat/oversize-single',
+      createBranch: true
+    });
+    fs.writeFileSync(path.join(wtSinglePath, 'large.bin'), Buffer.alloc(6 * 1024 * 1024, 0x61));
+    fs.writeFileSync(path.join(wtSinglePath, 'small.txt'), 'keep me\n', 'utf8');
+
+    const rpBeforeSingle = (await gitSvc.listRecoveryPoints({ repoPath: repoDir })).recoveryPoints.length;
+    await assert.rejects(
+      () => gitSvc.removeWorktree({ repoPath: repoDir, worktreePath: wtSinglePath, force: true }),
+      (err) => err.code === 'GIT_RECOVERY_TOO_LARGE'
+    );
+    assert.equal(requestedEvents.length, 0);
+    assert.equal(fs.existsSync(wtSinglePath), true);
+    assert.equal(fs.existsSync(path.join(wtSinglePath, 'large.bin')), true);
+    assert.equal(fs.existsSync(path.join(wtSinglePath, 'small.txt')), true);
+    assert.equal((await gitSvc.listRecoveryPoints({ repoPath: repoDir })).recoveryPoints.length, rpBeforeSingle);
+
+    // 2. Cumulative untracked files > 5MB (two 3MB files = 6MB): fail-closed, nothing deleted
+    const wtCumPath = path.join(root, 'wt-oversize-cum');
+    await gitSvc.createWorktree({
+      repoPath: repoDir,
+      worktreePath: wtCumPath,
+      branch: 'feat/oversize-cum',
+      createBranch: true
+    });
+    fs.writeFileSync(path.join(wtCumPath, 'part1.bin'), Buffer.alloc(3 * 1024 * 1024, 0x62));
+    fs.writeFileSync(path.join(wtCumPath, 'part2.bin'), Buffer.alloc(3 * 1024 * 1024, 0x63));
+
+    await assert.rejects(
+      () => gitSvc.removeWorktree({ repoPath: repoDir, worktreePath: wtCumPath, force: true }),
+      (err) => err.code === 'GIT_RECOVERY_TOO_LARGE'
+    );
+    assert.equal(fs.existsSync(wtCumPath), true);
+    assert.equal(fs.existsSync(path.join(wtCumPath, 'part1.bin')), true);
+    assert.equal(fs.existsSync(path.join(wtCumPath, 'part2.bin')), true);
+
+    // 3. Oversized tracked diff (> 5MB) caught in _captureWorktreeSnapshot after approval -> fail-closed, worktree kept
+    const wtDiffPath = path.join(root, 'wt-oversize-diff');
+    await gitSvc.createWorktree({
+      repoPath: repoDir,
+      worktreePath: wtDiffPath,
+      branch: 'feat/oversize-diff',
+      createBranch: true
+    });
+    fs.writeFileSync(path.join(wtDiffPath, 'README.md'), 'x'.repeat(6 * 1024 * 1024) + '\n', 'utf8');
+
+    const offAutoApprove = bus.onEvent('test.snap.approver', APPROVAL_BUS_TOPICS.REQUESTED, (rec) => {
+      if (rec.actionType !== 'git.removeWorktree') return;
+      setImmediate(() => {
+        queue.resolve(rec.approvalId, { decision: 'approved', actor: 'hubert', channel: 'desktop' });
+      });
+    });
+    try {
+      const rpBeforeDiff = (await gitSvc.listRecoveryPoints({ repoPath: repoDir })).recoveryPoints.length;
+      await assert.rejects(
+        () => gitSvc.removeWorktree({ repoPath: repoDir, worktreePath: wtDiffPath, force: true }),
+        (err) => err.code === 'GIT_RECOVERY_TOO_LARGE'
+      );
+      assert.equal(fs.existsSync(wtDiffPath), true);
+      assert.equal((await gitSvc.listRecoveryPoints({ repoPath: repoDir })).recoveryPoints.length, rpBeforeDiff);
+    } finally {
+      offAutoApprove();
+    }
+
+    // 4. Defense-in-depth: restoreRecoveryPoint rejects any recovery record flagged untrackedTruncated
+    const repoCtx = await gitSvc._resolveRepoContext(repoDir);
+    const corruptedRp = gitSvc._saveRecoveryPoint(repoCtx, {
+      relPath: '.',
+      mode: 'worktree',
+      kind: 'worktree-remove',
+      scope: 'head',
+      applied: true,
+      worktreePath: path.join(root, 'wt-corrupted-truncated'),
+      branch: 'feat/corrupted',
+      untrackedTruncated: true,
+      summary: 'Simulated truncated snapshot'
+    });
+    await assert.rejects(
+      () => gitSvc.restoreRecoveryPoint({ repoPath: repoDir, recoveryId: corruptedRp.id }),
+      (err) => err.code === 'GIT_RECOVERY_INVALID'
+    );
+  } finally {
+    offReq();
+    queue.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});

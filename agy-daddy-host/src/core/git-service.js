@@ -524,6 +524,9 @@ class HostGitService {
     const detached = Boolean(matched.detached);
     let uncommittedCount = 0;
     let unpushedCount = 0;
+    let untrackedTotalBytes = 0;
+    let untrackedExceedsLimit = false;
+    let untrackedOverflowFile = null;
     const hash = crypto.createHash('sha256');
     hash.update(`branch:${branch || ''}\0detached:${detached}\0`);
 
@@ -559,9 +562,17 @@ class HostGitService {
               const absFile = path.resolve(targetPath, entry.relPath);
               const stat = fs.lstatSync(absFile);
               hash.update(`untracked:${entry.relPath}:${stat.size}:${Math.trunc(stat.mtimeMs)}\0`);
-              if (stat.isFile() && stat.size <= MAX_UNTRACKED_RECOVERY_BYTES) {
-                const fileHash = crypto.createHash('sha256').update(fs.readFileSync(absFile)).digest('hex');
-                hash.update(`content:${fileHash}\0`);
+              if (stat.isFile()) {
+                untrackedTotalBytes += stat.size;
+                if (stat.size > MAX_UNTRACKED_RECOVERY_BYTES || untrackedTotalBytes > MAX_UNTRACKED_RECOVERY_BYTES) {
+                  untrackedExceedsLimit = true;
+                  if (!untrackedOverflowFile) {
+                    untrackedOverflowFile = { relPath: entry.relPath, size: stat.size };
+                  }
+                } else {
+                  const fileHash = crypto.createHash('sha256').update(fs.readFileSync(absFile)).digest('hex');
+                  hash.update(`content:${fileHash}\0`);
+                }
               }
             } catch {}
           }
@@ -590,6 +601,9 @@ class HostGitService {
       dirty: uncommittedCount > 0,
       uncommittedCount,
       unpushedCount,
+      untrackedTotalBytes,
+      untrackedExceedsLimit,
+      untrackedOverflowFile,
       stateFingerprint: hash.digest('hex')
     };
   }
@@ -597,35 +611,116 @@ class HostGitService {
   async _captureWorktreeSnapshot(targetPath, headOid) {
     let worktreePatch = '';
     const untrackedFiles = [];
-    let untrackedTruncated = false;
     if (!fs.existsSync(targetPath)) {
-      return { worktreePatch, untrackedFiles, untrackedTruncated };
+      return { worktreePatch, untrackedFiles, untrackedTotalBytes: 0, untrackedTruncated: false };
     }
-    const diffRes = await execGit(targetPath, ['diff', '--no-ext-diff', headOid ? 'HEAD' : EMPTY_TREE_OID]);
-    if (diffRes.ok) {
-      worktreePatch = diffRes.stdout.toString('utf8');
+
+    const diffRes = await execGit(targetPath, ['diff', '--binary', '--no-ext-diff', headOid ? 'HEAD' : EMPTY_TREE_OID]);
+    if (!diffRes.ok) {
+      throw makeError(
+        'GIT_RECOVERY_SNAPSHOT_FAILED',
+        `Failed to capture tracked diff snapshot before removing worktree: ${this._redactText(diffRes.stderr)}`,
+        { worktreePath: targetPath }
+      );
     }
+    worktreePatch = diffRes.stdout.toString('utf8');
+    const patchBytes = Buffer.byteLength(worktreePatch, 'utf8');
+    if (patchBytes > MAX_UNTRACKED_RECOVERY_BYTES) {
+      throw makeError(
+        'GIT_RECOVERY_TOO_LARGE',
+        `Worktree tracked diff (${patchBytes} bytes) exceeds ${MAX_UNTRACKED_RECOVERY_BYTES}-byte recovery snapshot limit; refusing removal (fail-closed)`,
+        {
+          worktreePath: targetPath,
+          patchBytes,
+          maxBytes: MAX_UNTRACKED_RECOVERY_BYTES
+        }
+      );
+    }
+
     const stRes = await execGit(targetPath, ['status', '--porcelain=v1', '-z', '-uall']);
-    if (stRes.ok) {
-      const entries = parsePorcelainStatusZ(stRes.stdout);
-      let totalBytes = 0;
-      for (const entry of entries) {
-        if (!entry.untracked) continue;
-        try {
-          const { relPath, absPath } = this._resolveSafeRelPath(targetPath, entry.relPath);
-          const stat = fs.lstatSync(absPath);
-          if (!stat.isFile()) continue;
-          if (totalBytes + stat.size > MAX_UNTRACKED_RECOVERY_BYTES) {
-            untrackedTruncated = true;
-            continue;
-          }
-          const rawBuf = fs.readFileSync(absPath);
-          totalBytes += rawBuf.length;
-          untrackedFiles.push({ relPath, contentBase64: rawBuf.toString('base64') });
-        } catch {}
-      }
+    if (!stRes.ok) {
+      throw makeError(
+        'GIT_RECOVERY_SNAPSHOT_FAILED',
+        `Failed to inspect untracked files before removing worktree: ${this._redactText(stRes.stderr)}`,
+        { worktreePath: targetPath }
+      );
     }
-    return { worktreePatch, untrackedFiles, untrackedTruncated };
+
+    const entries = parsePorcelainStatusZ(stRes.stdout);
+    let totalBytes = 0;
+    for (const entry of entries) {
+      if (!entry.untracked) continue;
+      let resolved;
+      try {
+        resolved = this._resolveSafeRelPath(targetPath, entry.relPath);
+      } catch (err) {
+        if (err && typeof err.code === 'string' && err.code.startsWith('GIT_')) {
+          throw err;
+        }
+        throw makeError(
+          'GIT_RECOVERY_SNAPSHOT_FAILED',
+          `Failed to resolve untracked file "${entry.relPath}" for recovery snapshot: ${this._redactText(err?.message || String(err))}`,
+          { worktreePath: targetPath, relPath: entry.relPath }
+        );
+      }
+      const { relPath, absPath } = resolved;
+      let stat;
+      try {
+        stat = fs.lstatSync(absPath);
+      } catch (err) {
+        throw makeError(
+          'GIT_RECOVERY_SNAPSHOT_FAILED',
+          `Failed to stat untracked file "${relPath}" for recovery snapshot: ${this._redactText(err?.message || String(err))}`,
+          { worktreePath: targetPath, relPath }
+        );
+      }
+      if (!stat.isFile()) {
+        throw makeError(
+          'GIT_RECOVERY_SNAPSHOT_FAILED',
+          `Unsupported non-regular untracked entry "${relPath}" cannot be safely snapshotted; refusing removal (fail-closed)`,
+          { worktreePath: targetPath, relPath }
+        );
+      }
+      if (stat.size > MAX_UNTRACKED_RECOVERY_BYTES || totalBytes + stat.size > MAX_UNTRACKED_RECOVERY_BYTES) {
+        throw makeError(
+          'GIT_RECOVERY_TOO_LARGE',
+          `Untracked recovery snapshot exceeds ${MAX_UNTRACKED_RECOVERY_BYTES}-byte limit at "${relPath}" (${stat.size} bytes, cumulative ${totalBytes + stat.size} bytes); refusing removal (fail-closed)`,
+          {
+            worktreePath: targetPath,
+            relPath,
+            fileSize: stat.size,
+            totalBytes: totalBytes + stat.size,
+            maxBytes: MAX_UNTRACKED_RECOVERY_BYTES
+          }
+        );
+      }
+      let rawBuf;
+      try {
+        rawBuf = fs.readFileSync(absPath);
+      } catch (err) {
+        throw makeError(
+          'GIT_RECOVERY_SNAPSHOT_FAILED',
+          `Failed to read untracked file "${relPath}" for recovery snapshot: ${this._redactText(err?.message || String(err))}`,
+          { worktreePath: targetPath, relPath }
+        );
+      }
+      if (rawBuf.length > MAX_UNTRACKED_RECOVERY_BYTES || totalBytes + rawBuf.length > MAX_UNTRACKED_RECOVERY_BYTES) {
+        throw makeError(
+          'GIT_RECOVERY_TOO_LARGE',
+          `Untracked recovery snapshot exceeds ${MAX_UNTRACKED_RECOVERY_BYTES}-byte limit at "${relPath}" (${rawBuf.length} bytes, cumulative ${totalBytes + rawBuf.length} bytes); refusing removal (fail-closed)`,
+          {
+            worktreePath: targetPath,
+            relPath,
+            fileSize: rawBuf.length,
+            totalBytes: totalBytes + rawBuf.length,
+            maxBytes: MAX_UNTRACKED_RECOVERY_BYTES
+          }
+        );
+      }
+      totalBytes += rawBuf.length;
+      untrackedFiles.push({ relPath, contentBase64: rawBuf.toString('base64') });
+    }
+    return { worktreePatch, untrackedFiles, untrackedTotalBytes: totalBytes, untrackedTruncated: false };
   }
 
   async _requireApproval({
@@ -1391,6 +1486,12 @@ class HostGitService {
       }
       extraResult.worktreePath = targetPath;
     } else if (data.kind === 'worktree-remove') {
+      if (data.untrackedTruncated || data.snapshotIncomplete) {
+        throw makeError(
+          'GIT_RECOVERY_INVALID',
+          'Worktree recovery point snapshot is incomplete/truncated and cannot be safely restored'
+        );
+      }
       const targetPath = this._resolveSafeWorktreePath(repoCtx.repoRoot, data.worktreePath);
       if (canonicalKey(targetPath) === canonicalKey(repoCtx.repoRoot)) {
         throw makeError('GIT_FORBIDDEN_PATH', 'worktreePath cannot be the main repository root');
@@ -2088,6 +2189,21 @@ class HostGitService {
       );
     }
 
+    if (preState.untrackedExceedsLimit) {
+      const overflow = preState.untrackedOverflowFile || {};
+      throw makeError(
+        'GIT_RECOVERY_TOO_LARGE',
+        `Worktree untracked files (${preState.untrackedTotalBytes} bytes) exceed ${MAX_UNTRACKED_RECOVERY_BYTES}-byte recovery snapshot limit${overflow.relPath ? ` at "${overflow.relPath}"` : ''}; refusing removal (fail-closed)`,
+        {
+          worktreePath: targetPath,
+          relPath: overflow.relPath || null,
+          fileSize: overflow.size || null,
+          totalBytes: preState.untrackedTotalBytes,
+          maxBytes: MAX_UNTRACKED_RECOVERY_BYTES
+        }
+      );
+    }
+
     this._assertApprovalQueueAvailable();
 
     const warnings = [];
@@ -2170,7 +2286,9 @@ class HostGitService {
       worktreeHeadOid: postState.headOid,
       worktreePatch: snapshot.worktreePatch,
       untrackedFiles: snapshot.untrackedFiles,
-      untrackedTruncated: snapshot.untrackedTruncated,
+      untrackedTotalBytes: snapshot.untrackedTotalBytes,
+      untrackedTruncated: false,
+      snapshotIncomplete: false,
       force,
       uncommittedCount: postState.uncommittedCount,
       unpushedCount: postState.unpushedCount,

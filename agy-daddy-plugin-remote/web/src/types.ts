@@ -1180,3 +1180,39 @@ export interface SafeCommandsResponse {
   ok: boolean;
   commands: SafeCommandItem[];
 }
+
+export interface HostApprovalResolution {
+  decision: 'approved' | 'rejected' | 'cancelled' | string;
+  actor?: string;
+  channel?: string;
+  reason?: string;
+}
+
+export interface HostApprovalRecord {
+  approvalId: string;
+  actionType: string;
+  riskLevel: 'low' | 'medium' | 'high' | 'critical' | string;
+  isCritical?: boolean;
+  title: string;
+  summary?: string;
+  payload?: Record<string, unknown>;
+  requesterPluginId?: string;
+  worktreePath?: string | null;
+  sessionId?: string | null;
+  projectName?: string;
+  branch?: string;
+  status: 'pending' | 'approved' | 'rejected' | 'expired' | 'cancelled' | string;
+  createdAt: string;
+  expiresAt: string;
+  resolvedAt?: string | null;
+  resolution?: HostApprovalResolution | null;
+}
+
+export interface HostApprovalPolicy {
+  permissionLevel: PermissionLevel;
+  canRespond: boolean;
+  channel: string;
+  pinEnabled: boolean;
+  cloudflarePinRequired: boolean;
+  stepUpPinForCritical: boolean;
+}

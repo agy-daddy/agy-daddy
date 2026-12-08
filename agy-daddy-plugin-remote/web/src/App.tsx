@@ -13,6 +13,7 @@ import { RightDrawer } from './drawers/RightDrawer';
 import { createTranslator, I18nProvider, useI18n } from './i18n';
 import { SwipeDrawerShell } from './layout/SwipeDrawerShell';
 import { TopBar } from './layout/TopBar';
+import { HostApprovalSheet } from './sheets/HostApprovalSheet';
 import {
   formatCompactModelBadge,
   remoteStore,
@@ -497,7 +498,8 @@ const ConnectedStreamStage = memo(function ConnectedStreamStage() {
 const ConnectedPendingFloatingCard = memo(function ConnectedPendingFloatingCard() {
   const s = useRemoteSelector((st) => ({
     events: st.events,
-    permissionLevel: st.permissionLevel
+    permissionLevel: st.permissionLevel,
+    hostApprovals: st.hostApprovals
   }));
 
   const pendingEvent = useMemo(
@@ -509,8 +511,32 @@ const ConnectedPendingFloatingCard = memo(function ConnectedPendingFloatingCard(
     <PendingFloatingCard
       pendingEvent={pendingEvent}
       permissionLevel={s.permissionLevel}
+      hostApprovals={s.hostApprovals}
+      onOpenHostApproval={(id) => remoteStore.openHostApproval(id)}
       onApprove={(seq, decision) => remoteStore.approveStep(seq, decision)}
       onAnswer={(seq, answers) => remoteStore.answerStep(seq, answers)}
+    />
+  );
+});
+
+const ConnectedHostApprovalSheet = memo(function ConnectedHostApprovalSheet() {
+  const s = useRemoteSelector((st) => ({
+    hostApprovals: st.hostApprovals,
+    activeHostApprovalId: st.activeHostApprovalId,
+    permissionLevel: st.permissionLevel,
+    hostApprovalPolicy: st.hostApprovalPolicy
+  }));
+
+  return (
+    <HostApprovalSheet
+      approvals={s.hostApprovals}
+      activeApprovalId={s.activeHostApprovalId}
+      permissionLevel={s.permissionLevel}
+      policy={s.hostApprovalPolicy}
+      onSelectApproval={(id) => remoteStore.openHostApproval(id)}
+      onClose={() => remoteStore.closeHostApproval()}
+      onPreflight={(id, decision) => remoteStore.preflightHostApproval(id, decision)}
+      onResolve={(id, payload) => remoteStore.resolveHostApproval(id, payload)}
     />
   );
 });
@@ -1146,6 +1172,7 @@ function AppInner() {
       </main>
 
       <ConnectedSheets />
+      <ConnectedHostApprovalSheet />
 
       {s.confirmPrompt && (
         <div

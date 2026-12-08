@@ -151,7 +151,12 @@ self.addEventListener('push', (event) => {
     } catch {}
   }
   const sessionId = payload.sessionId || (payload.data && payload.data.sessionId) || '';
-  const targetUrl = sessionId ? `/?enter=1&session=${encodeURIComponent(sessionId)}` : '/?enter=1';
+  const approvalId = payload.approvalId || (payload.data && payload.data.approvalId) || '';
+  const isHostApproval = payload.type === 'host_approval' && Boolean(approvalId);
+  let targetUrl = sessionId ? `/?enter=1&session=${encodeURIComponent(sessionId)}` : '/?enter=1';
+  if (isHostApproval) {
+    targetUrl = `/?enter=1&approvalId=${encodeURIComponent(approvalId)}${sessionId ? `&session=${encodeURIComponent(sessionId)}` : ''}`;
+  }
   const badgeCount = resolveBadgeCountFromPayload(payload);
   const badgeTask = badgeCount >= 0
     ? updateSwAppBadge(badgeCount)
@@ -162,9 +167,9 @@ self.addEventListener('push', (event) => {
         body: payload.body || '',
         icon: '/icon-192.png',
         badge: '/icon-192.png',
-        tag: payload.tag || (sessionId ? `agy-session-${sessionId}` : 'agy-remote'),
+        tag: payload.tag || (isHostApproval ? `agy-approval-${approvalId}` : (sessionId ? `agy-session-${sessionId}` : 'agy-remote')),
         renotify: true,
-        data: { url: targetUrl, sessionId }
+        data: { url: targetUrl, sessionId, approvalId, type: payload.type || '' }
       }),
       badgeTask
     ])
@@ -175,7 +180,8 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = event.notification.data || {};
   const sessionId = data.sessionId || '';
-  const targetUrl = data.url || (sessionId ? `/?session=${encodeURIComponent(sessionId)}` : '/');
+  const approvalId = data.approvalId || '';
+  const targetUrl = data.url || (approvalId ? `/?enter=1&approvalId=${encodeURIComponent(approvalId)}` : (sessionId ? `/?session=${encodeURIComponent(sessionId)}` : '/'));
 
   event.waitUntil(
     Promise.all([
@@ -184,7 +190,9 @@ self.addEventListener('notificationclick', (event) => {
         for (const client of clientList) {
           if ('focus' in client) {
             await client.focus();
-            if (sessionId) {
+            if (approvalId) {
+              client.postMessage({ type: 'NAVIGATE_APPROVAL', approvalId, sessionId });
+            } else if (sessionId) {
               client.postMessage({ type: 'NAVIGATE_SESSION', sessionId });
             }
             return;

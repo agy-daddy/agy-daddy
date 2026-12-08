@@ -53,6 +53,10 @@
     "context": {
       "version": "^1.0.0",
       "optional": true
+    },
+    "viewer": {
+      "version": "^1.0.0",
+      "optional": true
     }
   },
   "permissions": [
@@ -62,7 +66,11 @@
     "rpc:write",
     "bridge:route",
     "fs:brain-read",
-    "native:install"
+    "native:install",
+    "approvals:request",
+    "git:read",
+    "git:write",
+    "agents:adapter"
   ],
   "contributes": {
     "settings": {

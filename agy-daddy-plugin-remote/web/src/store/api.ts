@@ -19,6 +19,8 @@ import type {
   GitDiffResponse,
   GithubReposResponse,
   GitWorktreeInfo,
+  HostApprovalPolicy,
+  HostApprovalRecord,
   HostProject,
   LocaleResponse,
   OrchestratorMasterKey,
@@ -1201,5 +1203,47 @@ export const api = {
     } finally {
       if (timer !== null) clearTimeout(timer);
     }
-  }
+  },
+
+  listApprovals: (status = 'pending') =>
+    requestJson<{
+      ok: boolean;
+      approvals: HostApprovalRecord[];
+      policy?: HostApprovalPolicy;
+      unavailable?: boolean;
+    }>(`/api/v1/approvals${status ? `?status=${encodeURIComponent(status)}` : ''}`, {
+      confirmable: false
+    }),
+
+  getApprovalDetail: (approvalId: string, decision?: 'approved' | 'rejected') =>
+    requestJson<{
+      ok: boolean;
+      approval: HostApprovalRecord;
+      canResolve: boolean;
+      expired?: boolean;
+      requireStepUpPin?: boolean;
+      policy?: HostApprovalPolicy;
+      resolveNonce?: string;
+    }>(
+      `/api/v1/approvals/${encodeURIComponent(approvalId)}${decision ? `?decision=${encodeURIComponent(decision)}` : ''}`,
+      { confirmable: false }
+    ),
+
+  resolveApproval: (
+    approvalId: string,
+    payload: {
+      decision: 'approved' | 'rejected';
+      resolveNonce: string;
+      reason?: string;
+      pin?: string;
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      approval: HostApprovalRecord;
+    }>(`/api/v1/approvals/${encodeURIComponent(approvalId)}/resolve`, {
+      method: 'POST',
+      confirmable: false,
+      body: JSON.stringify(payload)
+    })
 };

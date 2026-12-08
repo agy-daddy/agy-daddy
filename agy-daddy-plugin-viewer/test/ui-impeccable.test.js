@@ -356,7 +356,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
               services: { provide: (_n, api) => { viewerService = api; return () => {}; } },
               rightSidebar: {
                 registerEntry: (entry) => {
-                  sidebarEntry = entry;
+                  if (entry?.id === 'git-review') sidebarEntry = entry;
                   return { dispose: () => {} };
                 }
               },

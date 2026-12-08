@@ -329,7 +329,8 @@
         "fs:brain-read",
         "fs:user-files",
         "net:listen",
-        "process:spawn"
+        "process:spawn",
+        "approvals:respond"
       ],
       "trustLevel": "T0",
       "defaultEnabled": true,
@@ -338,7 +339,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-remote",
       "localRepo": "agy-daddy-plugin-remote",
-      "manifestSha512": "sha512-EaL9YY1VMjrHUYMGM5tiXysK7Lvtqk4Y+1cNOpLW500JBnbnipjJutnENHfbG0lIsK7JxDl3QHiRiJir5C4g9A==",
+      "manifestSha512": "sha512-cGSSYkPwP1V/6zNdb5qDZ4RYQRzkPsQ5IkJxPUs0hk9p73WJHYp0pASL22W9ovMOgAoNKk6J9avuGfW2dBZFWA==",
       "displayName": {
         "zh-CN": "远程访问",
         "en": "Remote Access"
@@ -565,7 +566,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-viewer",
       "localRepo": "agy-daddy-plugin-viewer",
-      "manifestSha512": "sha512-lkbFGM57vgNtsp2w5/55ZEA18jqFnyQQo8k17aaRI7Wnxro1dtdqffe0a5P3NioKHnvTCKtYP9HK9baStm7u9Q==",
+      "manifestSha512": "sha512-eAAqCUiH6r43xm3rEwHiEGv+g4ZFrxgPC0hfZzF8yCwKQghEiMPeytlOVZXflyZXksFq6pM/BSNWRMXxwoX0jQ==",
       "displayName": {
         "zh-CN": "全能文件检视台",
         "en": "Omni File Viewer & Diff"
@@ -642,10 +643,11 @@
         "net:outbound:api.telegram.org",
         "rpc:read",
         "rpc:write",
+        "approvals:respond",
         "fs:plugin-data",
         "fs:user-files"
       ],
-      "manifestSha512": "sha512-c8QisFJYnWX8I1UCqya3zZ7inH2UlqrsMzDR6JOUUQ2lFLYDgT/YNwjKIFWvdi51WKXx9Eu2tOXZ8Qjel0UAYg==",
+      "manifestSha512": "sha512-FnUwURyXd3iolyNfjUStYwjzseDN58PQkpQX/Gi+5u7FKGYHeRcFkFd8nCPQjAKrEeY6ZEwK2/Q/xdmUZgieHA==",
       "displayName": {
         "zh-CN": "Telegram Bot 双向通道",
         "en": "Telegram Bot & Notifier"

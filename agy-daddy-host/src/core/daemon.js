@@ -8,7 +8,7 @@ const { EventEmitter } = require('events');
 const { getStateDir, getPluginsDir, getPluginDataDir, assertSafePluginId, getHostSettingsPath, getNotificationsSecretsPath, getRedactionRulesPath, isTestMode } = require('./paths');
 const { NotificationManager } = require('./notification-manager');
 const { TaskEventMonitor } = require('./task-event-monitor');
-const { ExternalAgentManager } = require('./external-agent-manager');
+const { ExternalAgentManager, listWslDistros } = require('./external-agent-manager');
 const { HostGitService } = require('./git-service');
 const { HostGitHubService } = require('./github-service');
 const { ApprovalQueue } = require('./approval-queue');
@@ -74,7 +74,12 @@ const { MarketplaceStatsService } = require('./marketplace-stats');
 const { MarketplaceSourceService } = require('./marketplace-sources');
 const { TrayManager } = require('./tray-manager');
 const { OverlayManager } = require('./overlay-manager');
-const { createWorkspaceOrgRuntime } = require('./workspace-org');
+const {
+  createWorkspaceOrgRuntime,
+  WorktreeSessionRegistry,
+  normalizeWorktreeExposureConfig,
+  DEFAULT_WORKTREE_EXPOSURE_CONFIG
+} = require('./workspace-org');
 const {
   VALID_UPDATE_CHANNELS,
   VALID_AUTO_UPDATE_MODES,
@@ -220,7 +225,8 @@ const DEFAULT_HOST_SETTINGS = Object.freeze({
   updateCheckInterval: '6h',
   updateSourcePreference: 'auto',
   npmRegistryUrl: '',
-  githubToken: ''
+  githubToken: '',
+  worktreeExposure: DEFAULT_WORKTREE_EXPOSURE_CONFIG
 });
 
 const VALID_THEME_MODES = new Set(['auto', 'light', 'dark']);
@@ -343,6 +349,11 @@ function normalizeHostSettings(patch = {}, base = DEFAULT_HOST_SETTINGS) {
     githubToken = typeof srcPatch.githubToken === 'string' ? srcPatch.githubToken.trim() : '';
   }
 
+  const worktreeExposure = normalizeWorktreeExposureConfig(
+    srcPatch.worktreeExposure !== undefined ? srcPatch.worktreeExposure : srcBase.worktreeExposure,
+    srcBase.worktreeExposure || DEFAULT_WORKTREE_EXPOSURE_CONFIG
+  );
+
   return {
     themeMode,
     heatPreset,
@@ -359,7 +370,8 @@ function normalizeHostSettings(patch = {}, base = DEFAULT_HOST_SETTINGS) {
     updateCheckInterval,
     updateSourcePreference,
     npmRegistryUrl,
-    githubToken
+    githubToken,
+    worktreeExposure
   };
 }
 
@@ -617,12 +629,6 @@ class AgyDaddyDaemon extends EventEmitter {
       stateDir: this.stateDir,
       daemon: this
     });
-    this.externalAgentManager = options.externalAgentManager || new ExternalAgentManager({
-      defaultCwd: options.workspaceRoot || process.cwd(),
-      hostLogger: this.hostLogger,
-      getPluginConfig: (pId) => this.getPluginSettings(pId),
-      browseExecutable: (opts) => this.browseExecutableFile(opts)
-    });
     this.redactor = options.redactor || createRedactor({
       rules: loadUserRedactionRules({ stateDir: this.stateDir }),
       customRuleTimeoutMs: 25,
@@ -682,6 +688,28 @@ class AgyDaddyDaemon extends EventEmitter {
       redactor: this.redactor,
       approvalQueue: this.approvalQueue,
       getExtraSecrets: () => this.collectKnownSecrets()
+    });
+    this.externalAgentManager = options.externalAgentManager || new ExternalAgentManager({
+      defaultCwd: options.workspaceRoot || process.cwd(),
+      stateDir: this.stateDir,
+      hostLogger: this.hostLogger,
+      redactor: this.redactor,
+      gitService: this.gitService,
+      approvalQueue: this.approvalQueue,
+      bus: this.bus,
+      auditLogger: this.auditLogger,
+      getPluginConfig: (pId) => this.getPluginSettings(pId),
+      browseExecutable: (opts) => this.browseExecutableFile(opts)
+    });
+    this.worktreeSessionRegistry = options.worktreeSessionRegistry || new WorktreeSessionRegistry({
+      worktreeDiscovery: this.workspaceOrg?.worktreeDiscovery || null,
+      taskEventMonitor: this.taskEventMonitor,
+      externalAgentManager: this.externalAgentManager,
+      approvalQueue: this.approvalQueue,
+      gitService: this.gitService,
+      bus: this.bus,
+      exposureConfig: this.getRawHostSettings().worktreeExposure,
+      initialRoots: options.workspaceRoot ? [options.workspaceRoot] : []
     });
   }
 
@@ -956,6 +984,9 @@ class AgyDaddyDaemon extends EventEmitter {
     if (changedKeys.some((k) => ['updateChannel', 'autoUpdateMode', 'updateCheckInterval', 'updateSourcePreference', 'npmRegistryUrl', 'githubToken'].includes(k))) {
       this.updateScheduler?.reschedule?.();
       this.publishUpdatesState();
+    }
+    if (changedKeys.includes('worktreeExposure')) {
+      this.worktreeSessionRegistry?.setExposureConfig?.(nextRaw.worktreeExposure, { refresh: true });
     }
     return { ok: true, values: sanitizedNext };
   }
@@ -1542,7 +1573,11 @@ class AgyDaddyDaemon extends EventEmitter {
         permissions: perms,
         trustLevel,
         auditFn
-      })
+      }),
+      workspace: {
+        listWorktreeSessions: (filters = {}) => daemon.worktreeSessionRegistry.listWorktreeSessions(filters || {}),
+        getWorktreeExposureConfig: () => daemon.worktreeSessionRegistry.getExposureConfig()
+      }
     };
   }
 
@@ -2192,6 +2227,10 @@ class AgyDaddyDaemon extends EventEmitter {
             } else {
               throw new Error(`Unknown approvals IPC action: ${action}`);
             }
+          } else if (action === 'workspace:listWorktreeSessions') {
+            reply(await this.worktreeSessionRegistry.listWorktreeSessions(payload || {}));
+          } else if (action === 'workspace:getWorktreeExposureConfig') {
+            reply(this.worktreeSessionRegistry.getExposureConfig());
           } else if (action === 'agents:registerAdapter') {
             const rawDef = payload?.def && typeof payload.def === 'object' ? payload.def : {};
             const localId = String(rawDef.id || '').trim();
@@ -2312,6 +2351,34 @@ class AgyDaddyDaemon extends EventEmitter {
             } else {
               reply(this.externalAgentManager.killProcessById(pluginId, payload?.processId, payload?.signal || 'SIGTERM'));
             }
+          } else if (action === 'agents:runAcp') {
+            const res = await this.externalAgentManager.runAcpForSession(
+              pluginId,
+              payload?.sessionId,
+              payload?.spec || {},
+              payload?.turnOverrides || {}
+            );
+            reply(res);
+          } else if (action === 'agents:startSession') {
+            reply(await this.externalAgentManager.startSession(payload || {}));
+          } else if (action === 'agents:sendMessage') {
+            reply(await this.externalAgentManager.sendMessage(payload || {}));
+          } else if (action === 'agents:getSession') {
+            reply(this.externalAgentManager.getSession(payload?.sessionId, payload?.options || {}));
+          } else if (action === 'agents:listSessions') {
+            reply(this.externalAgentManager.listSessions());
+          } else if (action === 'agents:cancelSession') {
+            reply(await this.externalAgentManager.cancelSession(payload?.sessionId));
+          } else if (action === 'agents:stopSession') {
+            reply(await this.externalAgentManager.stopSession(payload?.sessionId));
+          } else if (action === 'agents:grantSessionPermission') {
+            reply(this.externalAgentManager.grantSessionPermission(payload?.sessionId, payload?.grant || {}, payload?.actor || {}));
+          } else if (action === 'agents:getSessionHandoff') {
+            reply(this.externalAgentManager.getSessionHandoff(payload?.sessionId));
+          } else if (action === 'agents:getHandoffHistory') {
+            reply(this.externalAgentManager.getHandoffHistory(payload || {}));
+          } else if (action === 'agents:listWslDistros') {
+            reply(listWslDistros(payload || {}));
           } else {
             throw new Error(`Unknown worker IPC action: ${action}`);
           }
@@ -3800,6 +3867,27 @@ class AgyDaddyDaemon extends EventEmitter {
       if (!sessionId) throw new Error('sessionId is required');
       return await this.externalAgentManager.stopSession(sessionId);
     });
+    this.bridge.registerHostRoute('/host/agents/session/grant-permission', async (body) => {
+      const sessionId = String(body?.sessionId || '').trim();
+      if (!sessionId) throw new Error('sessionId is required');
+      return this.externalAgentManager.grantSessionPermission(sessionId, body?.grant || body || {}, {
+        actor: body?.actor || 'user'
+      });
+    });
+    this.bridge.registerHostRoute('/host/agents/session/handoff', async (body) => {
+      const sessionId = String(body?.sessionId || '').trim();
+      if (!sessionId) throw new Error('sessionId is required');
+      return {
+        ok: true,
+        handoff: this.externalAgentManager.getSessionHandoff(sessionId)
+      };
+    });
+    this.bridge.registerHostRoute('/host/agents/handoff/history', async (body) => {
+      return {
+        ok: true,
+        handoffs: this.externalAgentManager.getHandoffHistory(body || {})
+      };
+    });
     this.bridge.registerHostRoute('/host/audit/logs', async (body) => {
       if (body?.stats === true) {
         return this.auditLogger.stats();
@@ -4433,6 +4521,7 @@ class AgyDaddyDaemon extends EventEmitter {
       if (!isTestMode() || this.options.enableTaskMonitor === true) {
         this.taskEventMonitor?.start?.();
       }
+      void this.worktreeSessionRegistry?.refreshNow?.({ forcePublish: true }).catch(() => {});
       this.hostLogger?.info('daemon', `Daemon started on bridge :${bridgeInfo.port}`, {
         pid: process.pid,
         activePlugins: Array.from(this.activePlugins.keys())
@@ -4513,6 +4602,7 @@ class AgyDaddyDaemon extends EventEmitter {
       await this.deactivatePlugin(pluginId);
     }
     try { await this.externalAgentManager.disposeAll(); } catch {}
+    try { this.worktreeSessionRegistry?.dispose?.(); } catch {}
     try { this.approvalQueue?.dispose?.(); } catch {}
     try { await this.overlayManager.dispose(); } catch {}
     await this.bridge.stop();

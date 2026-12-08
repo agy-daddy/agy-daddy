@@ -482,10 +482,13 @@ function createWorkspaceDiffDrawer({ ctx, doc, t, getSettings, onOpenFileInOmni 
     rootEl = null;
   }
 
-  async function renderDrawer({ rootHint = '', anchorHeaderEl = null } = {}) {
+  async function renderDrawer({ rootHint = '', filePath = '', relPath = '', anchorHeaderEl = null } = {}) {
     const settings = getSettings();
     currentScope = currentScope || settings.diffDefaultScope || 'head';
     if (rootHint) activeRepoRoot = rootHint;
+    if (filePath) {
+      selectedFilePath = String(filePath);
+    }
 
     if (!hostEl || !hostEl.parentElement) {
       const created = createShadowHost(doc, DRAWER_HOST_ID, VIEWER_DRAWER_STYLES);
@@ -660,7 +663,11 @@ function createWorkspaceDiffDrawer({ ctx, doc, t, getSettings, onOpenFileInOmni 
         return;
       }
 
-      let activeEntry = files.find((f) => f.filePath === selectedFilePath) || files[0];
+      let activeEntry = files.find((f) => (
+        f.filePath === selectedFilePath
+        || (relPath && (f.relPath === relPath || f.filePath.endsWith(`/${relPath}`) || f.filePath.endsWith(`\\${relPath}`)))
+        || (filePath && (f.relPath === filePath || f.filePath.endsWith(`/${filePath}`) || f.filePath.endsWith(`\\${filePath}`)))
+      )) || files[0];
       for (const entry of files) {
         const itemBtn = createEl(doc, 'button', {
           type: 'button',

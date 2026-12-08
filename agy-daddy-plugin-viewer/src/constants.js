@@ -5,6 +5,9 @@ const SERVICE_NODE_NAME = 'viewer-node';
 const STATE_GATEWAY_KEY = 'state:viewer.gateway@1';
 const EVENT_VIEWER_MODE_CHANGED = 'viewer:viewer-mode-changed@1';
 const EVENT_DIFF_OPENED = 'viewer:diff-opened@1';
+const EVENT_AGENT_HANDOFF_COMPLETED = 'host:agent-handoff-completed@1';
+const EVENT_ARTIFACT_CARD = 'host:artifact-card@1';
+const EVENT_ARTIFACT_RESULT_ARCHIVED = 'viewer:artifact-result-archived@1';
 
 const LOOPBACK_HOST = '127.0.0.1';
 const TOKEN_HEADER = 'x-viewer-token';
@@ -31,6 +34,10 @@ const MARKERS_MAX_PER_FILE = 500;
 const MARKERS_MAX_FILES = 200;
 const MARKERS_STORAGE_FILE = 'markers.json';
 const MARKER_TONES = Object.freeze(['neutral', 'info', 'warn', 'danger']);
+
+const ARTIFACT_RESULTS_STORAGE_FILE = 'artifact-results.json';
+const ARTIFACT_RESULTS_MAX_ENTRIES = 50;
+const ARTIFACT_RESULT_STATUSES = Object.freeze(['completed', 'partial', 'blocked', 'error']);
 
 const DEFAULT_SETTINGS = Object.freeze({
   enabled: true,
@@ -197,6 +204,9 @@ module.exports = {
   STATE_GATEWAY_KEY,
   EVENT_VIEWER_MODE_CHANGED,
   EVENT_DIFF_OPENED,
+  EVENT_AGENT_HANDOFF_COMPLETED,
+  EVENT_ARTIFACT_CARD,
+  EVENT_ARTIFACT_RESULT_ARCHIVED,
   LOOPBACK_HOST,
   TOKEN_HEADER,
   TOKEN_HEADER_CANONICAL,
@@ -218,6 +228,9 @@ module.exports = {
   MARKERS_MAX_FILES,
   MARKERS_STORAGE_FILE,
   MARKER_TONES,
+  ARTIFACT_RESULTS_STORAGE_FILE,
+  ARTIFACT_RESULTS_MAX_ENTRIES,
+  ARTIFACT_RESULT_STATUSES,
   DEFAULT_SETTINGS,
   MEDIA_EXT_MIME,
   CSV_EXT_MIME,

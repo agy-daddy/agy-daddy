@@ -388,6 +388,24 @@ class HostGitService {
     this.redactor = options.redactor || createRedactor();
     this.approvalQueue = options.approvalQueue || null;
     this.getExtraSecrets = typeof options.getExtraSecrets === 'function' ? options.getExtraSecrets : (() => []);
+    this._worktreeChangeListeners = new Set();
+  }
+
+  onWorktreeChanged(fn) {
+    if (typeof fn !== 'function') return () => {};
+    this._worktreeChangeListeners.add(fn);
+    return () => {
+      this._worktreeChangeListeners.delete(fn);
+    };
+  }
+
+  _notifyWorktreeChanged(event) {
+    if (this._worktreeChangeListeners.size === 0) return;
+    for (const fn of Array.from(this._worktreeChangeListeners)) {
+      try {
+        fn(event);
+      } catch {}
+    }
   }
 
   _collectSecrets() {
@@ -1260,6 +1278,77 @@ class HostGitService {
       } catch {}
     }
     return { ok: true, ...repoCtx, recoveryPoints: items };
+  }
+
+  async createRecoveryPoint(params = {}) {
+    const repoCtx = await this._resolveRepoContext(params.repoPath);
+    const summary = typeof params.summary === 'string' && params.summary.trim()
+      ? this._redactText(params.summary.trim()).slice(0, 300)
+      : `Handoff checkpoint on ${repoCtx.branch || 'HEAD'}`;
+    return this._saveRecoveryPoint(repoCtx, {
+      relPath: '.',
+      mode: 'file',
+      kind: 'handoff-checkpoint',
+      scope: 'head',
+      sessionId: typeof params.sessionId === 'string' ? params.sessionId : null,
+      worktreePath: repoCtx.repoRoot,
+      summary
+    });
+  }
+
+  async measureDiffSinceBase(params = {}) {
+    const repoCtx = await this._resolveRepoContext(params.repoPath);
+    const baseSha = typeof params.baseSha === 'string' && /^[0-9a-f]{7,64}$/i.test(params.baseSha.trim())
+      ? params.baseSha.trim()
+      : null;
+
+    const filesMap = new Map();
+    const upsertFile = (relPath, additions = 0, deletions = 0) => {
+      const clean = String(relPath || '').trim();
+      if (!clean) return;
+      const prev = filesMap.get(clean) || { relPath: clean, additions: 0, deletions: 0 };
+      prev.additions += Number(additions) || 0;
+      prev.deletions += Number(deletions) || 0;
+      filesMap.set(clean, prev);
+    };
+
+    if (baseSha && repoCtx.headOid && baseSha !== repoCtx.headOid) {
+      const rangeRes = await execGit(repoCtx.repoRoot, ['diff', '--no-ext-diff', '--numstat', '-z', baseSha, repoCtx.headOid]);
+      if (rangeRes.ok) {
+        const rangeMap = parseNumstatZ(rangeRes.stdout);
+        for (const [relPath, stats] of rangeMap.entries()) {
+          upsertFile(relPath, stats.additions, stats.deletions);
+        }
+      }
+    }
+
+    const working = await this.listChanges({ repoPath: repoCtx.repoRoot, scope: 'head' });
+    for (const f of (working.files || [])) {
+      upsertFile(f.relPath, f.additions, f.deletions);
+    }
+
+    const changedFiles = Array.from(filesMap.keys());
+    let additions = 0;
+    let deletions = 0;
+    for (const entry of filesMap.values()) {
+      additions += entry.additions;
+      deletions += entry.deletions;
+    }
+
+    return {
+      ok: true,
+      repoRoot: repoCtx.repoRoot,
+      branch: repoCtx.branch,
+      baseSha,
+      headSha: repoCtx.headOid || null,
+      changedFiles,
+      diffStat: {
+        filesChanged: changedFiles.length,
+        additions,
+        deletions,
+        summary: `${changedFiles.length} file(s) changed, +${additions} -${deletions}`
+      }
+    };
   }
 
   async restoreRecoveryPoint(params = {}, context = {}) {
@@ -2157,6 +2246,14 @@ class HostGitService {
       createdHeadOid: wtHeadOid
     });
 
+    this._notifyWorktreeChanged({
+      action: 'create',
+      repoRoot: repoCtx.repoRoot,
+      worktreePath: finalPath,
+      branch,
+      recoveryPointId: recoveryPoint.id
+    });
+
     return {
       ok: true,
       created: true,
@@ -2314,6 +2411,15 @@ class HostGitService {
       });
     }
     this._updateRecoveryPoint(repoCtx, recoveryPoint.id, { applied: true });
+
+    this._notifyWorktreeChanged({
+      action: 'remove',
+      repoRoot: repoCtx.repoRoot,
+      worktreePath: postTargetPath,
+      force,
+      approvalId: approval.approvalId,
+      recoveryPointId: recoveryPoint.id
+    });
 
     return {
       ok: true,

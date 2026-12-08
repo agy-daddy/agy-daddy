@@ -11,6 +11,8 @@ export interface SseClientCallbacks {
   onOrgUpdated?: (payload: Record<string, unknown>) => void;
   onWorktreeUpdated?: (payload: Record<string, unknown>) => void;
   onProjectJob?: (payload: Record<string, unknown>) => void;
+  onApprovalRequested?: (payload: Record<string, unknown>) => void;
+  onApprovalResolved?: (payload: Record<string, unknown>) => void;
   onAuthRevoked?: (payload: Record<string, unknown>) => void;
 }
 
@@ -182,6 +184,8 @@ export class RemoteSseClient {
     bind('org.updated', (d) => this.callbacks.onOrgUpdated?.(d));
     bind('worktree.updated', (d) => this.callbacks.onWorktreeUpdated?.(d));
     bind('project.job', (d) => this.callbacks.onProjectJob?.(d));
+    bind('approval.requested', (d) => this.callbacks.onApprovalRequested?.(d));
+    bind('approval.resolved', (d) => this.callbacks.onApprovalResolved?.(d));
     bind('auth.revoked', (d) => {
       this.disconnect();
       this.callbacks.onAuthRevoked?.(d);

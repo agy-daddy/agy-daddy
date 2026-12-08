@@ -128,7 +128,9 @@ test('customizations enhanced view & modals satisfy real-browser Playwright geom
 html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: ${theme === 'light' ? '#ffffff' : '#101010'}; color: ${theme === 'light' ? '#0a0a0c' : '#e4e4e7'}; font-family: system-ui, sans-serif; }
 .app-shell { display: flex; flex-direction: column; width: 100%; height: 100%; }
 .titlebar { height: 40px; flex-shrink: 0; border-bottom: 1px solid rgba(128,128,128,0.2); }
-.native-host { flex: 1 1 0%; min-height: 0; overflow-y: auto; box-sizing: border-box; }
+.app-body { display: flex; flex: 1 1 0%; min-height: 0; width: 100%; }
+.app-sidebar { width: 260px; flex-shrink: 0; border-right: 1px solid rgba(128,128,128,0.2); position: relative; z-index: 20; }
+.native-host { flex: 1 1 0%; min-width: 0; min-height: 0; overflow-y: auto; box-sizing: border-box; }
 .native-inner { max-width: 896px; margin: 0 auto; padding: 28px 32px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; }
 .native-head { display: flex; align-items: center; justify-content: space-between; }
 .native-title { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.35; }
@@ -138,18 +140,21 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
 <body>
   <div class="app-shell">
     <div class="titlebar"></div>
-    <main id="native-plugins-container" class="native-host">
-      <div class="native-inner">
-        <div class="native-head">
-          <h1 class="native-title">Plugins</h1>
-          <div class="native-tabs">
-            <button type="button" class="native-tab" data-testid="plugins-tab-browse">Browse</button>
-            <button type="button" class="native-tab" aria-selected="true">Installed</button>
+    <div class="app-body">
+      <aside class="app-sidebar" aria-label="Sidebar"></aside>
+      <main id="native-plugins-container" class="native-host">
+        <div class="native-inner">
+          <div class="native-head">
+            <h1 class="native-title">Plugins</h1>
+            <div class="native-tabs">
+              <button type="button" class="native-tab" data-testid="plugins-tab-browse">Browse</button>
+              <button type="button" class="native-tab" aria-selected="true">Installed</button>
+            </div>
           </div>
+          <div style="height: 900px;">Native content placeholder</div>
         </div>
-        <div style="height: 900px;">Native content placeholder</div>
-      </div>
-    </main>
+      </main>
+    </div>
   </div>
 </body>
 </html>`;
@@ -283,6 +288,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
               await waitFrame();
               const modal = sr.querySelector(modalSelector);
               if (!modal) throw new Error('Modal did not open: ' + modalSelector);
+              const hostRect = document.querySelector('#native-plugins-container').getBoundingClientRect();
               const rect = modal.getBoundingClientRect();
               const titleId = modal.getAttribute('aria-labelledby');
               const titleEl = titleId ? sr.getElementById(titleId) : null;
@@ -290,7 +296,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
               const footerBtns = Array.from(modal.querySelectorAll('.cc-modal-footer button'));
               const footerBtnsVisible = footerBtns.every((b) => {
                 const r = b.getBoundingClientRect();
-                return r.top >= 0 && r.bottom <= vpSize.height && r.left >= 0 && r.right <= vpSize.width;
+                return r.top >= hostRect.top && r.bottom <= hostRect.bottom && r.left >= hostRect.left && r.right <= hostRect.right;
               });
               const activeInsideModal = modal.contains(sr.activeElement);
 
@@ -302,8 +308,10 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
               await waitFrame();
 
               return {
-                topOk: rect.top >= 0,
-                bottomOk: rect.bottom <= vpSize.height,
+                leftOk: rect.left >= hostRect.left - 0.5,
+                rightOk: rect.right <= hostRect.right + 0.5,
+                topOk: rect.top >= hostRect.top - 0.5,
+                bottomOk: rect.bottom <= hostRect.bottom + 0.5,
                 hasAriaLabelledBy: Boolean(titleId && titleEl),
                 closeHasAriaLabel: Boolean(closeBtn?.getAttribute('aria-label')),
                 footerBtnsVisible,
@@ -350,8 +358,10 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
             mcpEditorModal: result.mcpEditorCheck,
             mcpDetailsModal: result.mcpDetailsCheck
           })) {
-            assert.equal(m.topOk, true, `${name} top < 0`);
-            assert.equal(m.bottomOk, true, `${name} bottom > ${vp.height}`);
+            assert.equal(m.leftOk, true, `${name} left clipped by sidebar`);
+            assert.equal(m.rightOk, true, `${name} right overflowed pane`);
+            assert.equal(m.topOk, true, `${name} top clipped by titlebar`);
+            assert.equal(m.bottomOk, true, `${name} bottom > pane height`);
             assert.equal(m.hasAriaLabelledBy, true, `${name} missing aria-labelledby`);
             assert.equal(m.closeHasAriaLabel, true, `${name} close button missing aria-label`);
             assert.equal(m.footerBtnsVisible, true, `${name} footer buttons clipped`);

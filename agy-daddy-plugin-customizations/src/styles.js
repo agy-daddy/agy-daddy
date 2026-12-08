@@ -18,6 +18,7 @@ const HOST_TOGGLE_CSS = `
   display: none !important;
 }
 #agy-customizations-enhanced-root {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1 1 0%;
@@ -1386,7 +1387,7 @@ a:focus-visible {
 }
 
 .cc-modal-backdrop {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 60;
   display: flex;
@@ -1401,7 +1402,7 @@ a:focus-visible {
   display: flex;
   flex-direction: column;
   width: min(620px, 100%);
-  max-height: calc(100vh - 48px);
+  max-height: min(100%, calc(100vh - 48px));
   border-radius: var(--cc-radius-dialog);
   background: var(--cc-bg);
   border: 1px solid var(--cc-card-border);

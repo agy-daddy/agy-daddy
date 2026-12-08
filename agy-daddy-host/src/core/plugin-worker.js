@@ -1002,9 +1002,20 @@ if (require.main === module) {
           listPulls: (params = {}) => callParent('github:listPulls', params || {}),
           getPull: (params = {}) => callParent('github:getPull', params || {}),
           getPullDiff: (params = {}) => callParent('github:getPullDiff', params || {}),
+          getPullChecks: (params = {}) => callParent('github:getPullChecks', params || {}),
+          listWorkflowRuns: (params = {}) => callParent('github:listWorkflowRuns', params || {}),
+          listReleases: (params = {}) => callParent('github:listReleases', params || {}),
           commentIssue: (params = {}) => callParent('github:commentIssue', params || {}),
           commentPull: (params = {}) => callParent('github:commentPull', params || {}),
-          reviewPull: (params = {}) => callParent('github:reviewPull', params || {})
+          reviewPull: (params = {}) => callParent('github:reviewPull', params || {}),
+          createIssue: (params = {}) => callParent('github:createIssue', params || {}),
+          updateIssue: (params = {}) => callParent('github:updateIssue', params || {}),
+          createPull: (params = {}) => callParent('github:createPull', params || {}),
+          mergePull: (params = {}) => callParent(
+            'github:mergePull',
+            params || {},
+            Number(params?.approvalTimeoutMs) > 0 ? Number(params.approvalTimeoutMs) + 2000 : 60000
+          )
         },
         approvals: {
           request: (input = {}) => callParent('approvals:request', input || {}),

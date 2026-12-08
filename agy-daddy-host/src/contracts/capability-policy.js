@@ -643,6 +643,41 @@ const WORKER_IPC_CAPABILITY_TABLE = Object.freeze({
     requiredPermission: 'github:write',
     allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
   }),
+  'github:getPullChecks': Object.freeze({
+    access: 'read',
+    requiredPermission: 'github:read',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'github:listWorkflowRuns': Object.freeze({
+    access: 'read',
+    requiredPermission: 'github:read',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'github:listReleases': Object.freeze({
+    access: 'read',
+    requiredPermission: 'github:read',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'github:createIssue': Object.freeze({
+    access: 'write',
+    requiredPermission: 'github:write',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'github:updateIssue': Object.freeze({
+    access: 'write',
+    requiredPermission: 'github:write',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'github:createPull': Object.freeze({
+    access: 'write',
+    requiredPermission: 'github:write',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
+  'github:mergePull': Object.freeze({
+    access: 'write',
+    requiredPermission: 'github:write',
+    allowedTrustLevels: Object.freeze(['T0', 'T1', 'T2'])
+  }),
   'agents:registerAdapter': Object.freeze({
     access: 'write',
     requiredPermission: 'agents:adapter',

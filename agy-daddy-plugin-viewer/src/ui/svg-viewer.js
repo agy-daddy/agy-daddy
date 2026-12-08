@@ -132,73 +132,86 @@ async function mountSvgViewer({
     type: 'button',
     className: 'agy-v-btn',
     text: t('svg.modeCanvas'),
-    attrs: { 'data-active': 'true' },
+    attrs: { 'data-active': 'true', 'aria-pressed': 'true' },
     on: { click: () => void switchViewMode('canvas') }
   });
   const modeSourceBtn = createEl(doc, 'button', {
     type: 'button',
     className: 'agy-v-btn',
     text: t('svg.modeSource'),
-    attrs: { 'data-active': 'false' },
+    attrs: { 'data-active': 'false', 'aria-pressed': 'false' },
     on: { click: () => void switchViewMode('source') }
   });
 
-  const toolbar = createEl(doc, 'div', { className: 'agy-v-toolbar' }, [
-    createEl(doc, 'button', {
-      type: 'button',
-      className: 'agy-v-btn',
-      text: '-',
-      title: t('svg.zoomOut'),
-      on: { click: () => setZoom(zoom / 1.25) }
-    }),
-    zoomLabel,
-    createEl(doc, 'button', {
-      type: 'button',
-      className: 'agy-v-btn',
-      text: '+',
-      title: t('svg.zoomIn'),
-      on: { click: () => setZoom(zoom * 1.25) }
-    }),
-    createEl(doc, 'button', {
-      type: 'button',
-      className: 'agy-v-btn',
-      text: t('svg.fit'),
-      on: { click: () => fitToViewport() }
-    }),
-    createEl(doc, 'button', {
-      type: 'button',
-      className: 'agy-v-btn',
-      text: t('svg.oneToOne'),
-      on: {
-        click: () => {
-          panX = 0;
-          panY = 0;
-          setZoom(1);
-        }
-      }
-    }),
-    ...['checkerboard', 'light', 'dark'].map((preset) => {
-      const btn = createEl(doc, 'button', {
+  const toolbar = createEl(doc, 'div', { className: 'agy-v-toolbar', attrs: { role: 'toolbar' } }, [
+    createEl(doc, 'div', { className: 'agy-v-toolbar-group' }, [
+      createEl(doc, 'button', {
         type: 'button',
         className: 'agy-v-btn',
-        text: t(`svg.bg.${preset}`),
-        attrs: { 'data-active': bgMode === preset ? 'true' : 'false' },
+        text: '-',
+        title: t('svg.zoomOut'),
+        attrs: { 'aria-label': t('svg.zoomOut') },
+        on: { click: () => setZoom(zoom / 1.25) }
+      }),
+      zoomLabel,
+      createEl(doc, 'button', {
+        type: 'button',
+        className: 'agy-v-btn',
+        text: '+',
+        title: t('svg.zoomIn'),
+        attrs: { 'aria-label': t('svg.zoomIn') },
+        on: { click: () => setZoom(zoom * 1.25) }
+      }),
+      createEl(doc, 'button', {
+        type: 'button',
+        className: 'agy-v-btn',
+        text: t('svg.fit'),
+        on: { click: () => fitToViewport() }
+      }),
+      createEl(doc, 'button', {
+        type: 'button',
+        className: 'agy-v-btn',
+        text: t('svg.oneToOne'),
         on: {
           click: () => {
-            bgMode = preset;
-            canvasEl.setAttribute('data-bg', preset);
-            for (const [k, b] of Object.entries(bgButtons)) {
-              b.setAttribute('data-active', k === preset ? 'true' : 'false');
-            }
+            panX = 0;
+            panY = 0;
+            setZoom(1);
           }
         }
-      });
-      bgButtons[preset] = btn;
-      return btn;
-    }),
-    modeCanvasBtn,
-    modeSourceBtn,
-    createEl(doc, 'span', { className: 'agy-v-badge', text: metaText }),
+      })
+    ]),
+    createEl(doc, 'div', { className: 'agy-v-toolbar-sep', attrs: { 'aria-hidden': 'true' } }),
+    createEl(doc, 'div', { className: 'agy-v-toolbar-group' }, [
+      ...['checkerboard', 'light', 'dark'].map((preset) => {
+        const isActive = bgMode === preset;
+        const btn = createEl(doc, 'button', {
+          type: 'button',
+          className: 'agy-v-btn',
+          text: t(`svg.bg.${preset}`),
+          attrs: { 'data-active': isActive ? 'true' : 'false', 'aria-pressed': isActive ? 'true' : 'false' },
+          on: {
+            click: () => {
+              bgMode = preset;
+              canvasEl.setAttribute('data-bg', preset);
+              for (const [k, b] of Object.entries(bgButtons)) {
+                const active = k === preset;
+                b.setAttribute('data-active', active ? 'true' : 'false');
+                b.setAttribute('aria-pressed', active ? 'true' : 'false');
+              }
+            }
+          }
+        });
+        bgButtons[preset] = btn;
+        return btn;
+      })
+    ]),
+    createEl(doc, 'div', { className: 'agy-v-toolbar-sep', attrs: { 'aria-hidden': 'true' } }),
+    createEl(doc, 'div', { className: 'agy-v-toolbar-group' }, [
+      modeCanvasBtn,
+      modeSourceBtn
+    ]),
+    createEl(doc, 'span', { className: 'agy-v-badge', text: metaText, title: metaText }),
     createEl(doc, 'div', { className: 'agy-v-toolbar-spacer' }),
     createEl(doc, 'button', {
       type: 'button',
@@ -296,7 +309,9 @@ async function mountSvgViewer({
   async function switchViewMode(nextMode) {
     viewMode = nextMode;
     modeCanvasBtn.setAttribute('data-active', viewMode === 'canvas' ? 'true' : 'false');
+    modeCanvasBtn.setAttribute('aria-pressed', viewMode === 'canvas' ? 'true' : 'false');
     modeSourceBtn.setAttribute('data-active', viewMode === 'source' ? 'true' : 'false');
+    modeSourceBtn.setAttribute('aria-pressed', viewMode === 'source' ? 'true' : 'false');
     if (viewMode === 'canvas') {
       canvasEl.style.display = 'flex';
       sourceSlot.style.display = 'none';

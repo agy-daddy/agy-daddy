@@ -200,6 +200,7 @@ async function mountDiffStage({
 
     const scopeSelect = createEl(doc, 'select', {
       className: 'agy-v-select',
+      attrs: { 'aria-label': t('diff.scope.head') },
       on: {
         change: (e) => {
           scope = e.target.value || 'head';
@@ -217,6 +218,7 @@ async function mountDiffStage({
       type: 'button',
       className: 'agy-v-btn',
       text: layout === 'unified' ? t('diff.layout.unified') : t('diff.layout.split'),
+      attrs: { 'aria-pressed': layout === 'split' ? 'true' : 'false' },
       on: {
         click: () => {
           layout = layout === 'unified' ? 'split' : 'unified';
@@ -229,7 +231,8 @@ async function mountDiffStage({
       if (hunkElements.length === 0) return;
       currentHunkIdx = (currentHunkIdx + delta + hunkElements.length) % hunkElements.length;
       const target = hunkElements[currentHunkIdx];
-      target?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+      const reducedMotion = Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+      target?.scrollIntoView?.({ block: 'center', behavior: reducedMotion ? 'auto' : 'smooth' });
       hunkCounter.textContent = t('diff.hunkProgress', {
         current: currentHunkIdx + 1,
         total: hunkElements.length
@@ -389,13 +392,12 @@ async function mountDiffStage({
       }
 
       const hunkHeaderEl = createEl(doc, 'div', {
-        className: 'agy-v-hunk-bar',
-        style: { display: 'flex', alignItems: 'center', gap: '8px' }
+        className: 'agy-v-hunk-bar'
       }, [
         createEl(doc, 'span', { text: hunk.header, style: { flex: '1 1 auto' } }),
         (scope === 'unstaged' || scope === 'head') ? createEl(doc, 'button', {
           type: 'button',
-          className: 'agy-v-btn',
+          className: 'agy-v-btn agy-v-btn-primary',
           text: t('diff.acceptHunk'),
           on: {
             click: async () => {

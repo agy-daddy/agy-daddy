@@ -141,5 +141,12 @@
   "review.requestChanges": "请求修改",
   "review.confirmAction": "确认向 GitHub 提交写操作：{action}？",
   "review.confirmBtn": "确认提交",
-  "review.cancelBtn": "取消"
+  "review.cancelBtn": "取消",
+  "review.ghAuthRequired": "gh CLI 未登录",
+  "review.noDescription": "（暂无描述）",
+  "review.changedFilesCount": "变更文件数：{count}",
+  "review.commentSuccess": "已向 #{number} 发送评论",
+  "review.approveSuccess": "已批准 PR #{number}",
+  "review.requestChangesSuccess": "已对 PR #{number} 请求修改",
+  "review.actionFailed": "操作失败"
 }

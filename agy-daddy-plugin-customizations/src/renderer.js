@@ -827,6 +827,54 @@ async function mount(ctx) {
     nativeAttached: false
   };
 
+  let lastModalTrigger = null;
+
+  function resolveTriggerSelector(el) {
+    if (!el || typeof el.getAttribute !== 'function') return null;
+    if (el.id) return `#${el.id}`;
+    for (const attr of ['data-custom-view', 'data-custom-mcp-edit', 'data-custom-mcp-details', 'data-custom-mcp-more']) {
+      const val = el.getAttribute(attr);
+      if (val) return `[${attr}="${String(val).replace(/"/g, '\\"')}"]`;
+    }
+    return null;
+  }
+
+  function captureModalTrigger(rootShadow) {
+    if (lastModalTrigger) return;
+    const active = rootShadow?.activeElement || doc?.activeElement || null;
+    if (active && typeof active.focus === 'function') {
+      lastModalTrigger = {
+        el: active,
+        selector: resolveTriggerSelector(active)
+      };
+    }
+  }
+
+  function restoreModalTriggerIfIdle(rootShadow) {
+    if (state.installModal || state.viewerModal || state.mcpEditorModal || state.mcpDetailsModal) return;
+    const trigger = lastModalTrigger;
+    lastModalTrigger = null;
+    if (!trigger) return;
+    const target = (trigger.el && trigger.el.isConnected !== false)
+      ? trigger.el
+      : (trigger.selector ? rootShadow?.querySelector?.(trigger.selector) : null);
+    if (target && typeof target.focus === 'function') {
+      try { target.focus(); } catch {}
+    }
+  }
+
+  function getFocusableInDialog(dialog) {
+    if (!dialog || typeof dialog.querySelectorAll !== 'function') return [];
+    const nodes = Array.from(dialog.querySelectorAll('button, input, select, textarea, a[href], [tabindex]'));
+    return nodes.filter((el) => {
+      if (!el || el.disabled || el.hidden) return false;
+      if (el.getAttribute?.('aria-hidden') === 'true') return false;
+      const ti = el.getAttribute?.('tabindex');
+      if (ti === '-1') return false;
+      return typeof el.focus === 'function';
+    });
+  }
+
   // DOM handles
   let nativeHostContainerEl = null;
   let enhancedRootEl = null;
@@ -2277,6 +2325,11 @@ async function mount(ctx) {
 
     const track = doc.createElement('div');
     track.className = 'cc-progress-track';
+    track.setAttribute('role', 'progressbar');
+    track.setAttribute('aria-valuemin', '0');
+    track.setAttribute('aria-valuemax', '100');
+    track.setAttribute('aria-valuenow', String(pct));
+    track.setAttribute('aria-label', t('budget.title'));
     const fill = doc.createElement('div');
     fill.id = 'agy-custom-budget-fill';
     fill.className = 'cc-progress-fill';
@@ -2527,6 +2580,11 @@ async function mount(ctx) {
       meta.appendChild(tVal);
       const track = doc.createElement('div');
       track.className = 'cc-progress-track';
+      track.setAttribute('role', 'progressbar');
+      track.setAttribute('aria-valuemin', '0');
+      track.setAttribute('aria-valuemax', '100');
+      track.setAttribute('aria-valuenow', String(sharePct));
+      track.setAttribute('aria-label', item.displayName || item.name || t('card.contextUsage'));
       const fill = doc.createElement('div');
       fill.className = 'cc-progress-fill';
       fill.setAttribute('data-tone', item.excluded ? 'danger' : (sharePct >= 15 ? 'warn' : 'ok'));
@@ -2648,6 +2706,7 @@ async function mount(ctx) {
       if (state.mcpErrorById[item.id]) {
         const errBox = doc.createElement('div');
         errBox.className = 'cc-inline-error';
+        errBox.setAttribute('role', 'alert');
         errBox.setAttribute('data-custom-mcp-error', item.id);
         errBox.textContent = state.mcpErrorById[item.id];
         mcpBox.appendChild(errBox);
@@ -2846,9 +2905,11 @@ async function mount(ctx) {
     const modal = state.installModal;
     if (!modal) {
       if (existingBackdrop?.remove) existingBackdrop.remove();
+      restoreModalTriggerIfIdle(rootShadow);
       return;
     }
 
+    captureModalTrigger(rootShadow);
     const activeEl = rootShadow.activeElement || null;
     const activeId = activeEl?.id || '';
     const activeSelStart = typeof activeEl?.selectionStart === 'number' ? activeEl.selectionStart : null;
@@ -2876,6 +2937,7 @@ async function mount(ctx) {
       dialog.className = 'cc-modal-dialog';
       dialog.setAttribute('role', 'dialog');
       dialog.setAttribute('aria-modal', 'true');
+      dialog.setAttribute('aria-labelledby', 'agy-custom-install-title');
       backdrop.appendChild(dialog);
       rootShadow.appendChild(backdrop);
     } else {
@@ -2886,6 +2948,7 @@ async function mount(ctx) {
     header.className = 'cc-modal-header';
     const hLeft = doc.createElement('div');
     const hTitle = doc.createElement('h3');
+    hTitle.id = 'agy-custom-install-title';
     hTitle.className = 'cc-modal-title';
     hTitle.textContent = t('modal.title');
     const hDesc = doc.createElement('p');
@@ -2897,6 +2960,7 @@ async function mount(ctx) {
     closeBtn.type = 'button';
     closeBtn.id = 'agy-custom-install-close';
     closeBtn.className = 'cc-icon-btn';
+    closeBtn.setAttribute('aria-label', t('mode.close'));
     closeBtn.appendChild(createIconEl(doc, ICONS.close));
     closeBtn.addEventListener('click', () => {
       state.installModal = null;
@@ -2924,6 +2988,7 @@ async function mount(ctx) {
       btn.className = active ? 'cc-seg-btn active' : 'cc-seg-btn';
       btn.setAttribute('data-install-tab', tabOpt.id);
       btn.setAttribute('data-active', active ? 'true' : 'false');
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
       btn.textContent = tabOpt.label;
       btn.addEventListener('click', () => {
         if (tabOpt.id === 'market') {
@@ -2948,6 +3013,7 @@ async function mount(ctx) {
       btn.className = active ? 'cc-seg-btn active' : 'cc-seg-btn';
       btn.setAttribute('data-install-scope', sOpt.id);
       btn.setAttribute('data-active', active ? 'true' : 'false');
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
       btn.textContent = sOpt.label;
       btn.addEventListener('click', () => {
         modal.scope = sOpt.id;
@@ -2968,6 +3034,7 @@ async function mount(ctx) {
       specCol.className = 'cc-form-col';
       const specLbl = doc.createElement('label');
       specLbl.className = 'cc-field-label';
+      specLbl.htmlFor = 'agy-custom-install-spec';
       specLbl.textContent = t('modal.localPathLabel');
       const specInput = doc.createElement('input');
       specInput.type = 'text';
@@ -2985,8 +3052,9 @@ async function mount(ctx) {
 
       const kindRow = doc.createElement('div');
       kindRow.className = 'cc-form-row';
-      const kLbl = doc.createElement('span');
+      const kLbl = doc.createElement('label');
       kLbl.className = 'cc-field-label';
+      kLbl.htmlFor = 'agy-custom-install-kind';
       kLbl.textContent = t('modal.assetKind');
       const kSel = doc.createElement('select');
       kSel.id = 'agy-custom-install-kind';
@@ -3076,6 +3144,11 @@ async function mount(ctx) {
           }
         } catch {}
       }
+    } else if (isNewModal) {
+      const firstFocus = dialog.querySelector?.('#agy-custom-install-spec') || closeBtn;
+      if (firstFocus && typeof firstFocus.focus === 'function') {
+        try { firstFocus.focus(); } catch {}
+      }
     }
   }
 
@@ -3085,12 +3158,17 @@ async function mount(ctx) {
     const modal = state.viewerModal;
     if (!modal) {
       if (existingBackdrop?.remove) existingBackdrop.remove();
+      restoreModalTriggerIfIdle(rootShadow);
       return;
     }
 
+    captureModalTrigger(rootShadow);
     let backdrop = existingBackdrop;
     let dialog = existingBackdrop?.querySelector?.('#agy-custom-viewer-modal') || null;
-    if (!backdrop || !dialog) {
+    const isNewModal = !backdrop || !dialog;
+    const activeEl = rootShadow.activeElement || null;
+    const hadFocusInside = Boolean(!isNewModal && activeEl && dialog.contains?.(activeEl));
+    if (isNewModal) {
       if (existingBackdrop?.remove) existingBackdrop.remove();
       backdrop = doc.createElement('div');
       backdrop.id = 'agy-custom-viewer-modal-backdrop';
@@ -3107,6 +3185,7 @@ async function mount(ctx) {
       dialog.className = 'cc-modal-dialog cc-modal-dialog-wide';
       dialog.setAttribute('role', 'dialog');
       dialog.setAttribute('aria-modal', 'true');
+      dialog.setAttribute('aria-labelledby', 'agy-custom-viewer-title');
       backdrop.appendChild(dialog);
       rootShadow.appendChild(backdrop);
     } else {
@@ -3118,6 +3197,7 @@ async function mount(ctx) {
     header.className = 'cc-modal-header';
     const hLeft = doc.createElement('div');
     const hTitle = doc.createElement('h3');
+    hTitle.id = 'agy-custom-viewer-title';
     hTitle.className = 'cc-modal-title';
     hTitle.textContent = item.displayName || item.name || t('action.view');
     const hDesc = doc.createElement('p');
@@ -3129,6 +3209,7 @@ async function mount(ctx) {
     closeBtn.type = 'button';
     closeBtn.id = 'agy-custom-viewer-close';
     closeBtn.className = 'cc-icon-btn';
+    closeBtn.setAttribute('aria-label', t('mode.close'));
     closeBtn.appendChild(createIconEl(doc, ICONS.close));
     closeBtn.addEventListener('click', () => {
       state.viewerModal = null;
@@ -3149,6 +3230,7 @@ async function mount(ctx) {
     } else if (modal.error) {
       const errEl = doc.createElement('div');
       errEl.className = 'cc-inline-error';
+      errEl.setAttribute('role', 'alert');
       errEl.textContent = modal.error;
       body.appendChild(errEl);
     } else if (modal.data) {
@@ -3228,6 +3310,9 @@ async function mount(ctx) {
     footer.appendChild(fLeft);
     footer.appendChild(fRight);
     dialog.appendChild(footer);
+    if ((isNewModal || hadFocusInside) && typeof closeBtn.focus === 'function') {
+      try { closeBtn.focus(); } catch {}
+    }
   }
 
   function buildMcpConfigFromGuiModal(modal) {
@@ -3315,9 +3400,11 @@ async function mount(ctx) {
     const modal = state.mcpEditorModal;
     if (!modal) {
       if (existingBackdrop?.remove) existingBackdrop.remove();
+      restoreModalTriggerIfIdle(rootShadow);
       return;
     }
 
+    captureModalTrigger(rootShadow);
     const activeEl = rootShadow.activeElement || null;
     const activeId = activeEl?.id || '';
     const activeSelStart = typeof activeEl?.selectionStart === 'number' ? activeEl.selectionStart : null;
@@ -3325,7 +3412,9 @@ async function mount(ctx) {
 
     let backdrop = existingBackdrop;
     let dialog = existingBackdrop?.querySelector?.('#agy-custom-mcp-modal') || null;
-    if (!backdrop || !dialog) {
+    const isNewModal = !backdrop || !dialog;
+    const hadFocusInside = Boolean(!isNewModal && activeEl && dialog.contains?.(activeEl));
+    if (isNewModal) {
       if (existingBackdrop?.remove) existingBackdrop.remove();
       backdrop = doc.createElement('div');
       backdrop.id = 'agy-custom-mcp-modal-backdrop';
@@ -3342,6 +3431,7 @@ async function mount(ctx) {
       dialog.className = 'cc-modal-dialog cc-modal-dialog-wide';
       dialog.setAttribute('role', 'dialog');
       dialog.setAttribute('aria-modal', 'true');
+      dialog.setAttribute('aria-labelledby', 'agy-custom-mcp-editor-title');
       backdrop.appendChild(dialog);
       rootShadow.appendChild(backdrop);
     } else {
@@ -3352,6 +3442,7 @@ async function mount(ctx) {
     header.className = 'cc-modal-header';
     const hLeft = doc.createElement('div');
     const hTitle = doc.createElement('h3');
+    hTitle.id = 'agy-custom-mcp-editor-title';
     hTitle.className = 'cc-modal-title';
     hTitle.textContent = t('mcpEditor.title', { name: modal.serverName });
     const hDesc = doc.createElement('p');
@@ -3363,6 +3454,7 @@ async function mount(ctx) {
     closeBtn.type = 'button';
     closeBtn.id = 'agy-custom-mcp-editor-close';
     closeBtn.className = 'cc-icon-btn';
+    closeBtn.setAttribute('aria-label', t('mode.close'));
     closeBtn.appendChild(createIconEl(doc, ICONS.close));
     closeBtn.addEventListener('click', () => {
       state.mcpEditorModal = null;
@@ -3395,6 +3487,7 @@ async function mount(ctx) {
         btn.className = active ? 'cc-seg-btn active' : 'cc-seg-btn';
         btn.setAttribute('data-mcp-editor-tab', tabOpt.id);
         btn.setAttribute('data-active', active ? 'true' : 'false');
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
         btn.textContent = tabOpt.label;
         btn.addEventListener('click', () => {
           if (modal.tab === tabOpt.id) return;
@@ -3429,6 +3522,7 @@ async function mount(ctx) {
         const errBox = doc.createElement('div');
         errBox.id = 'agy-custom-mcp-editor-error';
         errBox.className = 'cc-inline-error';
+        errBox.setAttribute('role', 'alert');
         errBox.textContent = modal.error;
         body.appendChild(errBox);
       }
@@ -3441,6 +3535,7 @@ async function mount(ctx) {
         nameRow.className = 'cc-form-col';
         const nLbl = doc.createElement('label');
         nLbl.className = 'cc-field-label';
+        nLbl.htmlFor = 'agy-mcp-edit-name';
         nLbl.textContent = t('mcpEditor.serverName');
         const nInput = doc.createElement('input');
         nInput.type = 'text';
@@ -3557,6 +3652,7 @@ async function mount(ctx) {
           cmdCol.className = 'cc-form-col';
           const cLbl = doc.createElement('label');
           cLbl.className = 'cc-field-label';
+          cLbl.htmlFor = 'agy-mcp-edit-command';
           cLbl.textContent = t('mcpEditor.command');
           const cIn = doc.createElement('input');
           cIn.type = 'text';
@@ -3572,6 +3668,7 @@ async function mount(ctx) {
           argsCol.className = 'cc-form-col';
           const aLbl = doc.createElement('label');
           aLbl.className = 'cc-field-label';
+          aLbl.htmlFor = 'agy-mcp-edit-args';
           aLbl.textContent = t('mcpEditor.args');
           const aTa = doc.createElement('textarea');
           aTa.id = 'agy-mcp-edit-args';
@@ -3586,6 +3683,7 @@ async function mount(ctx) {
           cwdCol.className = 'cc-form-col';
           const wLbl = doc.createElement('label');
           wLbl.className = 'cc-field-label';
+          wLbl.htmlFor = 'agy-mcp-edit-cwd';
           wLbl.textContent = t('mcpEditor.cwd');
           const wIn = doc.createElement('input');
           wIn.type = 'text';
@@ -3603,6 +3701,7 @@ async function mount(ctx) {
           urlCol.className = 'cc-form-col';
           const uLbl = doc.createElement('label');
           uLbl.className = 'cc-field-label';
+          uLbl.htmlFor = 'agy-mcp-edit-url';
           uLbl.textContent = t('mcpEditor.url');
           const uIn = doc.createElement('input');
           uIn.type = 'text';
@@ -3700,6 +3799,7 @@ async function mount(ctx) {
             const delBtn = doc.createElement('button');
             delBtn.type = 'button';
             delBtn.className = 'cc-icon-btn';
+            delBtn.setAttribute('aria-label', `${t('action.deleteTool')}: ${toolItem.name}`);
             delBtn.appendChild(createIconEl(doc, ICONS.trash));
             delBtn.addEventListener('click', () => {
               modal.toolsList.splice(idx, 1);
@@ -3723,6 +3823,7 @@ async function mount(ctx) {
         jHead.className = 'cc-form-row';
         const jLbl = doc.createElement('label');
         jLbl.className = 'cc-field-label';
+        jLbl.htmlFor = 'agy-mcp-edit-json';
         jLbl.textContent = t('mcpEditor.jsonLabel');
         const fmtBtn = doc.createElement('button');
         fmtBtn.type = 'button';
@@ -3810,6 +3911,11 @@ async function mount(ctx) {
           }
         } catch {}
       }
+    } else if (isNewModal || hadFocusInside) {
+      const firstFocus = dialog.querySelector?.('#agy-mcp-edit-name, #agy-mcp-edit-json') || closeBtn;
+      if (firstFocus && typeof firstFocus.focus === 'function') {
+        try { firstFocus.focus(); } catch {}
+      }
     }
   }
 
@@ -3820,9 +3926,11 @@ async function mount(ctx) {
     const item = modal ? state.items.find((it) => it && it.id === modal.itemId) : null;
     if (!modal || !item || !item.mcp) {
       if (existingBackdrop?.remove) existingBackdrop.remove();
+      restoreModalTriggerIfIdle(rootShadow);
       return;
     }
 
+    captureModalTrigger(rootShadow);
     const activeEl = rootShadow.activeElement || null;
     const restoreFocus = activeEl?.id === 'agy-mcp-details-search';
     const selStart = restoreFocus && typeof activeEl?.selectionStart === 'number' ? activeEl.selectionStart : null;
@@ -3830,7 +3938,8 @@ async function mount(ctx) {
 
     let backdrop = existingBackdrop;
     let dialog = existingBackdrop?.querySelector?.('#agy-custom-mcp-details-modal') || null;
-    if (!backdrop || !dialog) {
+    const isNewModal = !backdrop || !dialog;
+    if (isNewModal) {
       if (existingBackdrop?.remove) existingBackdrop.remove();
       backdrop = doc.createElement('div');
       backdrop.id = 'agy-custom-mcp-details-backdrop';
@@ -3847,6 +3956,7 @@ async function mount(ctx) {
       dialog.className = 'cc-modal-dialog cc-modal-dialog-wide';
       dialog.setAttribute('role', 'dialog');
       dialog.setAttribute('aria-modal', 'true');
+      dialog.setAttribute('aria-labelledby', 'agy-custom-mcp-details-title');
       backdrop.appendChild(dialog);
       rootShadow.appendChild(backdrop);
     } else {
@@ -3862,6 +3972,7 @@ async function mount(ctx) {
     header.className = 'cc-modal-header';
     const hLeft = doc.createElement('div');
     const hTitle = doc.createElement('h3');
+    hTitle.id = 'agy-custom-mcp-details-title';
     hTitle.className = 'cc-modal-title';
     hTitle.textContent = t('mcp.detailsTitle', { name: item.displayName || item.name });
     const hDesc = doc.createElement('p');
@@ -3878,6 +3989,7 @@ async function mount(ctx) {
     closeBtn.type = 'button';
     closeBtn.id = 'agy-custom-mcp-details-close';
     closeBtn.className = 'cc-icon-btn';
+    closeBtn.setAttribute('aria-label', t('mode.close'));
     closeBtn.appendChild(createIconEl(doc, ICONS.close));
     closeBtn.addEventListener('click', () => {
       state.mcpDetailsModal = null;
@@ -3905,6 +4017,7 @@ async function mount(ctx) {
       const active = modal.filter === opt.id;
       b.className = active ? 'cc-seg-btn active' : 'cc-seg-btn';
       b.setAttribute('data-mcp-details-filter', opt.id);
+      b.setAttribute('aria-pressed', active ? 'true' : 'false');
       b.textContent = opt.label;
       b.addEventListener('click', () => {
         modal.filter = opt.id;
@@ -3918,6 +4031,7 @@ async function mount(ctx) {
     searchIn.type = 'text';
     searchIn.id = 'agy-mcp-details-search';
     searchIn.className = 'cc-input';
+    searchIn.setAttribute('aria-label', t('mcp.detailsSearchPlaceholder'));
     searchIn.style.maxWidth = '240px';
     searchIn.placeholder = t('mcp.detailsSearchPlaceholder');
     searchIn.value = modal.query || '';
@@ -3998,6 +4112,8 @@ async function mount(ctx) {
           searchIn.setSelectionRange(selStart, selEnd ?? selStart);
         }
       } catch {}
+    } else if (isNewModal && typeof searchIn.focus === 'function') {
+      try { searchIn.focus(); } catch {}
     }
   }
 
@@ -4008,6 +4124,11 @@ async function mount(ctx) {
     const prevScrollEl = mountEl.querySelector?.('.cc-page-scroll') || null;
     const prevScrollTop = typeof prevScrollEl?.scrollTop === 'number' ? prevScrollEl.scrollTop : 0;
     const activeEl = rootShadow.activeElement || null;
+    const hadModalOpen = Boolean(rootShadow.querySelector?.('.cc-modal-backdrop'));
+    const anyModalNow = Boolean(state.installModal || state.viewerModal || state.mcpEditorModal || state.mcpDetailsModal);
+    if (!hadModalOpen && anyModalNow && activeEl && typeof activeEl.focus === 'function') {
+      lastModalTrigger = { el: activeEl, selector: resolveTriggerSelector(activeEl) };
+    }
     const restoreSearchFocus = activeEl?.id === 'agy-custom-search-input';
     const searchSelStart = restoreSearchFocus && typeof activeEl?.selectionStart === 'number' ? activeEl.selectionStart : null;
     const searchSelEnd = restoreSearchFocus && typeof activeEl?.selectionEnd === 'number' ? activeEl.selectionEnd : null;
@@ -4125,6 +4246,8 @@ async function mount(ctx) {
       const toast = doc.createElement('div');
       toast.id = 'agy-custom-toast';
       toast.className = 'cc-toast';
+      toast.setAttribute('role', 'status');
+      toast.setAttribute('aria-live', 'polite');
       toast.setAttribute('data-tone', state.toast.tone || 'info');
       if (state.toast.spinning) {
         const sp = doc.createElement('span');
@@ -4193,6 +4316,7 @@ async function mount(ctx) {
     searchInput.type = 'text';
     searchInput.id = 'agy-custom-search-input';
     searchInput.className = 'cc-input cc-search-input';
+    searchInput.setAttribute('aria-label', t('filter.searchPlaceholder'));
     searchInput.placeholder = t('filter.searchPlaceholder');
     searchInput.value = state.searchQuery;
     searchInput.addEventListener('input', () => {
@@ -4215,6 +4339,7 @@ async function mount(ctx) {
       chip.className = 'cc-filter-chip';
       chip.setAttribute('data-custom-type', kindKey);
       chip.setAttribute('data-active', active ? 'true' : 'false');
+      chip.setAttribute('aria-pressed', active ? 'true' : 'false');
       chip.textContent = `${t(`kind.${kindKey}`)} (${typeCounts[kindKey] || 0})`;
       chip.addEventListener('click', () => {
         state.typeFilter = kindKey;
@@ -4330,7 +4455,16 @@ async function mount(ctx) {
       loadCard.className = 'cc-card';
       const msg = doc.createElement('div');
       msg.className = 'cc-empty-box';
-      msg.textContent = t('empty.scanning');
+      msg.setAttribute('role', 'status');
+      msg.setAttribute('aria-live', 'polite');
+      const sp = doc.createElement('span');
+      sp.className = 'cc-spinner';
+      sp.setAttribute('aria-hidden', 'true');
+      const mTxt = doc.createElement('span');
+      mTxt.className = 'cc-section-desc';
+      mTxt.textContent = t('empty.scanning');
+      msg.appendChild(sp);
+      msg.appendChild(mTxt);
       loadCard.appendChild(msg);
       assetsSec.appendChild(loadCard);
     } else if (filteredItems.length === 0) {
@@ -4351,6 +4485,21 @@ async function mount(ctx) {
         : t('empty.defaultGuide');
       box.appendChild(et);
       box.appendChild(ed);
+      if (state.searchQuery) {
+        const actions = doc.createElement('div');
+        actions.className = 'cc-empty-actions';
+        const clearBtn = doc.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.id = 'agy-custom-clear-search-btn';
+        clearBtn.className = 'cc-btn cc-btn-compact';
+        clearBtn.textContent = t('empty.clearSearch');
+        clearBtn.addEventListener('click', () => {
+          state.searchQuery = '';
+          renderAll();
+        });
+        actions.appendChild(clearBtn);
+        box.appendChild(actions);
+      }
       emptyCard.appendChild(box);
       assetsSec.appendChild(emptyCard);
     } else {
@@ -4760,7 +4909,33 @@ async function mount(ctx) {
     if (typeof navTimerSlow?.unref === 'function') navTimerSlow.unref();
   };
   const onKeyDown = (ev) => {
-    if (disposed || ev?.key !== 'Escape') return;
+    if (disposed) return;
+    if (ev?.key === 'Tab') {
+      const rootShadow = state.standaloneOpen ? standaloneShadow : enhancedShadow;
+      const topModal = rootShadow?.querySelector?.('#agy-custom-mcp-details-modal')
+        || rootShadow?.querySelector?.('#agy-custom-mcp-modal')
+        || rootShadow?.querySelector?.('#agy-custom-viewer-modal')
+        || rootShadow?.querySelector?.('#agy-custom-install-modal')
+        || null;
+      if (topModal) {
+        const focusables = getFocusableInDialog(topModal);
+        if (focusables.length > 0) {
+          const active = rootShadow?.activeElement || doc?.activeElement || null;
+          const idx = focusables.indexOf(active);
+          if (ev.shiftKey) {
+            if (idx <= 0) {
+              ev.preventDefault?.();
+              try { focusables[focusables.length - 1].focus(); } catch {}
+            }
+          } else if (idx === -1 || idx >= focusables.length - 1) {
+            ev.preventDefault?.();
+            try { focusables[0].focus(); } catch {}
+          }
+        }
+      }
+      return;
+    }
+    if (ev?.key !== 'Escape') return;
     if (state.mcpDetailsModal) {
       state.mcpDetailsModal = null;
       renderAll();

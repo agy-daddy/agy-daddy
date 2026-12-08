@@ -245,6 +245,89 @@ function buildRuntimeOptionsFromValues(values = {}) {
   };
 }
 
+async function resolveRuntimeWithHost(host, parsed, worktreePath = '') {
+  const localRes = probeClaudeRuntime({ ...parsed, worktreePath });
+  if (localRes.found || parsed.runtimeTarget === 'wsl') {
+    return localRes;
+  }
+  if (typeof host?.agents?.probeRuntime === 'function') {
+    try {
+      const hostRes = await host.agents.probeRuntime({
+        command: 'claude',
+        binPath: parsed.binPath
+      });
+      if (hostRes && hostRes.found) {
+        return {
+          ok: true,
+          found: true,
+          target: 'native',
+          inWsl: false,
+          wslDistro: null,
+          distros: [],
+          command: parsed.binPath || 'claude',
+          path: hostRes.resolvedPath || hostRes.path || '',
+          resolvedPath: hostRes.resolvedPath || hostRes.path || null,
+          source: hostRes.source || 'host',
+          reason: null,
+          version: hostRes.version || null,
+          hints: localRes.hints || []
+        };
+      }
+      if (hostRes && hostRes.reason) {
+        return { ...localRes, reason: hostRes.reason };
+      }
+    } catch {}
+  }
+  return localRes;
+}
+
+async function resolveBridgeWithHost(host, parsed) {
+  const localRes = probeAcpBridge(parsed);
+  if (localRes.found || parsed.runtimeTarget === 'wsl') {
+    return localRes;
+  }
+  if (typeof host?.agents?.probeRuntime === 'function') {
+    try {
+      const hostBridge = await host.agents.probeRuntime({
+        command: 'claude-agent-acp',
+        binPath: parsed.acpBridgePath,
+        includeVersion: false
+      });
+      if (hostBridge && hostBridge.found) {
+        return {
+          ok: true,
+          found: true,
+          target: 'native',
+          wslDistro: null,
+          path: hostBridge.resolvedPath || hostBridge.path || '',
+          resolvedPath: hostBridge.resolvedPath || hostBridge.path || null,
+          version: hostBridge.version || null,
+          source: hostBridge.source || 'host',
+          reason: null,
+          npxAvailable: false,
+          npxPath: '',
+          canUseNpx: false
+        };
+      }
+      if (parsed.allowNpxBridge && !localRes.canUseNpx) {
+        const hostNpx = await host.agents.probeRuntime({
+          command: 'npx',
+          includeVersion: false
+        });
+        if (hostNpx && hostNpx.found) {
+          return {
+            ...localRes,
+            npxAvailable: true,
+            npxPath: hostNpx.resolvedPath || hostNpx.path || '',
+            canUseNpx: true
+          };
+        }
+      }
+    } catch {}
+  }
+  return localRes;
+}
+
 function activate(host) {
   const stopProbeCmd = host.commands?.register
     ? host.commands.register('claude-code-agent.probeRuntime', async (opts = {}) => {
@@ -253,8 +336,8 @@ function activate(host) {
           ...values,
           ...(typeof opts?.binPath === 'string' ? { binPath: opts.binPath } : {})
         });
-        const runtimeRes = probeClaudeRuntime(parsed);
-        const bridgeRes = probeAcpBridge(parsed);
+        const runtimeRes = await resolveRuntimeWithHost(host, parsed);
+        const bridgeRes = await resolveBridgeWithHost(host, parsed);
         const authRes = probeClaudeAuth({
           claudePath: runtimeRes.found ? runtimeRes.resolvedPath : '',
           target: runtimeRes.target,
@@ -277,7 +360,7 @@ function activate(host) {
           ...values,
           ...(typeof opts?.acpBridgePath === 'string' ? { acpBridgePath: opts.acpBridgePath } : {})
         });
-        const bridgeRes = probeAcpBridge(parsed);
+        const bridgeRes = await resolveBridgeWithHost(host, parsed);
         return formatAcpBridgeProbeResponse(bridgeRes, parsed.acpBridgePath);
       })
     : () => {};
@@ -350,7 +433,7 @@ function activate(host) {
     async sendMessage(ctx, input = {}) {
       const cfg = ctx.config || {};
       const parsed = buildRuntimeOptionsFromValues(cfg);
-      const runtimeRes = probeClaudeRuntime({ ...parsed, worktreePath: ctx.cwd });
+      const runtimeRes = await resolveRuntimeWithHost(host, parsed, ctx.cwd);
       if (!runtimeRes.found) {
         return {
           ok: false,
@@ -358,7 +441,7 @@ function activate(host) {
         };
       }
 
-      const bridgeRes = probeAcpBridge(parsed);
+      const bridgeRes = await resolveBridgeWithHost(host, parsed);
       if (!bridgeRes.found && !bridgeRes.canUseNpx) {
         return {
           ok: false,

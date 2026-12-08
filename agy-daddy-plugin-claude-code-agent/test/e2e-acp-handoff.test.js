@@ -385,3 +385,51 @@ test('community.claude-code-agent E2E: CLAUDE_CODE_EXECUTABLE, Worktree guard, A
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('community.claude-code-agent isolated worker falls back to host.agents.probeRuntime when direct fs probe is blocked', async () => {
+  const registeredCommands = new Map();
+  const handle = activate({
+    agents: {
+      registerAdapter() {
+        return { id: 'claude-code', fullId: 'community.claude-code-agent:claude-code', dispose() {} };
+      },
+      async probeRuntime({ command, binPath }) {
+        if (command === 'claude' && binPath === '/sandbox-blocked/claude') {
+          return { ok: true, found: true, resolvedPath: '/opt/homebrew/bin/claude', version: '2.1.337 (Claude Code)', source: 'homebrew' };
+        }
+        if (command === 'claude-agent-acp' && binPath === '/sandbox-blocked/claude-agent-acp') {
+          return { ok: true, found: true, resolvedPath: '/opt/homebrew/bin/claude-agent-acp', source: 'homebrew' };
+        }
+        return { ok: true, found: false, reason: 'command_not_found' };
+      }
+    },
+    commands: {
+      register(name, fn) {
+        registeredCommands.set(name, fn);
+        return () => registeredCommands.delete(name);
+      }
+    }
+  });
+  try {
+    const rt = await registeredCommands.get('claude-code-agent.probeRuntime')({
+      values: { binPath: '/sandbox-blocked/claude', acpBridgePath: '/sandbox-blocked/claude-agent-acp' }
+    });
+    assert.equal(rt.ok, true);
+    assert.equal(rt.found, true);
+    assert.equal(rt.path, '/opt/homebrew/bin/claude');
+    assert.equal(rt.version, '2.1.337 (Claude Code)');
+    assert.equal(rt.bridge.found, true);
+    assert.equal(rt.bridge.path, '/opt/homebrew/bin/claude-agent-acp');
+    assert.match(rt.message['zh-CN'], /已检测到：\/opt\/homebrew\/bin\/claude/);
+    assert.match(rt.message['zh-CN'], /ACP 桥接已安装/);
+
+    const br = await registeredCommands.get('claude-code-agent.probeAcpBridge')({
+      values: { acpBridgePath: '/sandbox-blocked/claude-agent-acp' }
+    });
+    assert.equal(br.ok, true);
+    assert.equal(br.found, true);
+    assert.equal(br.path, '/opt/homebrew/bin/claude-agent-acp');
+  } finally {
+    handle.dispose();
+  }
+});

@@ -1087,6 +1087,10 @@ if (require.main === module) {
           browseExecutable(opts = {}) {
             return callParent('agents:browseExecutable', opts || {});
           }
+        },
+        workspace: {
+          listWorktreeSessions: (filters = {}) => callParent('workspace:listWorktreeSessions', filters || {}),
+          getWorktreeExposureConfig: () => callParent('workspace:getWorktreeExposureConfig', {})
         }
       };
       hostProxyRef = hostProxy;

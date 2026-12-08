@@ -388,6 +388,24 @@ class HostGitService {
     this.redactor = options.redactor || createRedactor();
     this.approvalQueue = options.approvalQueue || null;
     this.getExtraSecrets = typeof options.getExtraSecrets === 'function' ? options.getExtraSecrets : (() => []);
+    this._worktreeChangeListeners = new Set();
+  }
+
+  onWorktreeChanged(fn) {
+    if (typeof fn !== 'function') return () => {};
+    this._worktreeChangeListeners.add(fn);
+    return () => {
+      this._worktreeChangeListeners.delete(fn);
+    };
+  }
+
+  _notifyWorktreeChanged(event) {
+    if (this._worktreeChangeListeners.size === 0) return;
+    for (const fn of Array.from(this._worktreeChangeListeners)) {
+      try {
+        fn(event);
+      } catch {}
+    }
   }
 
   _collectSecrets() {
@@ -2157,6 +2175,14 @@ class HostGitService {
       createdHeadOid: wtHeadOid
     });
 
+    this._notifyWorktreeChanged({
+      action: 'create',
+      repoRoot: repoCtx.repoRoot,
+      worktreePath: finalPath,
+      branch,
+      recoveryPointId: recoveryPoint.id
+    });
+
     return {
       ok: true,
       created: true,
@@ -2314,6 +2340,15 @@ class HostGitService {
       });
     }
     this._updateRecoveryPoint(repoCtx, recoveryPoint.id, { applied: true });
+
+    this._notifyWorktreeChanged({
+      action: 'remove',
+      repoRoot: repoCtx.repoRoot,
+      worktreePath: postTargetPath,
+      force,
+      approvalId: approval.approvalId,
+      recoveryPointId: recoveryPoint.id
+    });
 
     return {
       ok: true,

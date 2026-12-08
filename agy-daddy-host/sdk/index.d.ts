@@ -776,6 +776,50 @@ export interface AgyHostApi {
   github: GitHubHostApi;
   agents: ExternalAgentsHostApi;
   approvals: ApprovalsHostApi;
+  workspace: WorkspaceHostApi;
+}
+
+export type WorktreeExposureMode = 'all' | 'whitelist' | 'blacklist';
+export type WorktreeSessionStatus = 'running' | 'needs_approval' | 'done' | 'error' | 'idle';
+export type WorktreeSessionAgentSource = 'antigravity' | 'external' | 'none';
+
+export interface WorktreeExposureConfig {
+  enabled: boolean;
+  mode: WorktreeExposureMode;
+  includePaths: string[];
+  excludePaths: string[];
+}
+
+export interface WorktreeSessionRecord {
+  id: string;
+  repoRoot: string;
+  worktreePath: string;
+  branch: string;
+  isMainWorktree: boolean;
+  sessionId: string | null;
+  agentSource: WorktreeSessionAgentSource;
+  adapterId?: string;
+  status: WorktreeSessionStatus;
+  pendingApprovalIds: string[];
+  recoveryPointId?: string;
+  updatedAt: string;
+}
+
+export interface WorktreeSessionsSnapshot {
+  exposure: WorktreeExposureConfig;
+  items: WorktreeSessionRecord[];
+  count: number;
+  updatedAt: string;
+}
+
+export interface WorkspaceHostApi {
+  listWorktreeSessions(filters?: {
+    refresh?: boolean;
+    repoRoot?: string;
+    worktreePath?: string;
+    status?: WorktreeSessionStatus;
+  }): Promise<WorktreeSessionsSnapshot>;
+  getWorktreeExposureConfig(): WorktreeExposureConfig | Promise<WorktreeExposureConfig>;
 }
 
 export type ApprovalRiskLevel = 'low' | 'medium' | 'high' | 'critical';

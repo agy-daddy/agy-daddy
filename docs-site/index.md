@@ -18,9 +18,6 @@ hero:
     - theme: alt
       text: Plugin Dev SDK
       link: /dev/quick-start
-    - theme: alt
-      text: GitHub
-      link: https://github.com/agy-daddy/agy-daddy
 
 features:
   - icon: 🛡️

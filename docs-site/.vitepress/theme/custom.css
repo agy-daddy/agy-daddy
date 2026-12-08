@@ -1,20 +1,101 @@
 :root {
-  --vp-c-brand-1: #7c3aed;
-  --vp-c-brand-2: #8b5cf6;
+  color-scheme: light;
+  --vp-c-brand-1: #6d28d9;
+  --vp-c-brand-2: #7c3aed;
   --vp-c-brand-3: #a78bfa;
-  --vp-c-brand-soft: rgba(167, 139, 250, 0.14);
+  --vp-c-brand-soft: rgba(124, 58, 237, 0.1);
 
-  --vp-home-hero-name-color: transparent;
-  --vp-home-hero-name-background: -webkit-linear-gradient(120deg, #7c3aed 20%, #a78bfa 80%);
-  --vp-home-hero-image-background-image: radial-gradient(circle, rgba(167, 139, 250, 0.25) 0%, transparent 70%);
-  --vp-home-hero-image-filter: blur(44px);
+  --vp-home-hero-name-color: var(--vp-c-brand-1);
+  --vp-home-hero-name-background: none;
+  --vp-home-hero-image-background-image: radial-gradient(
+    circle at center,
+    rgba(124, 58, 237, 0.1) 0%,
+    rgba(167, 139, 250, 0.04) 45%,
+    transparent 70%
+  );
+  --vp-home-hero-image-filter: none;
 }
 
 .dark {
+  color-scheme: dark;
   --vp-c-brand-1: #a78bfa;
   --vp-c-brand-2: #c4b5fd;
   --vp-c-brand-3: #8b5cf6;
-  --vp-c-brand-soft: rgba(167, 139, 250, 0.16);
+  --vp-c-brand-soft: rgba(167, 139, 250, 0.14);
+
+  --vp-home-hero-name-color: var(--vp-c-brand-1);
+  --vp-home-hero-image-background-image: radial-gradient(
+    circle at center,
+    rgba(167, 139, 250, 0.14) 0%,
+    rgba(139, 92, 246, 0.05) 45%,
+    transparent 70%
+  );
+}
+
+/* Accessible focus-visible ring across all interactive elements */
+:where(a[href], button, summary, input, [tabindex]):focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 2px;
+}
+
+/* Level 1: Hero & Feature polish (restrained, non-slop) */
+.VPHero .name {
+  letter-spacing: -0.025em;
+}
+
+.VPHero .text {
+  letter-spacing: -0.02em;
+}
+
+.VPHero .tagline {
+  line-height: 1.55;
+  max-width: 38rem;
+}
+
+.VPFeatures .VPFeature {
+  border: 1px solid var(--vp-c-divider);
+  background-color: var(--vp-c-bg-soft);
+  transition: border-color 0.2s ease;
+}
+
+.VPFeatures .VPFeature:hover {
+  border-color: var(--vp-c-brand-3);
+}
+
+.VPFeatures .VPFeature .icon {
+  background-color: var(--vp-c-brand-soft);
+  border: 1px solid var(--vp-c-divider);
+}
+
+/* Level 2: Doc typography, touch targets, tables, code blocks */
+.vp-doc h1,
+.vp-doc h2,
+.vp-doc h3 {
+  letter-spacing: -0.015em;
+}
+
+.vp-doc .header-anchor {
+  min-width: 24px;
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vp-doc table {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  overscroll-behavior-x: contain;
+}
+
+.vp-doc th {
+  background-color: var(--vp-c-bg-soft);
+  font-weight: 600;
+  color: var(--vp-c-text-1);
+}
+
+.vp-doc div[class*='language-'] {
+  border: 1px solid var(--vp-c-divider);
 }
 
 .vp-doc img {
@@ -25,16 +106,22 @@
   border-radius: 10px;
   border: 1px solid var(--vp-c-divider);
   cursor: zoom-in;
-  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .vp-doc img {
+    transition: transform 0.18s ease, box-shadow 0.18s ease;
+  }
 }
 
 .vp-doc img:hover {
   box-shadow: 0 8px 24px rgba(124, 58, 237, 0.14);
 }
 
+/* Level 3: Medium-zoom lightbox & local search modal */
 .medium-zoom-overlay {
   z-index: 999 !important;
-  background: rgba(15, 13, 24, 0.86) !important;
+  background: rgba(15, 13, 24, 0.88) !important;
   backdrop-filter: blur(6px);
 }
 
@@ -44,11 +131,40 @@
   object-fit: contain;
   max-width: 100vw;
   max-height: 100dvh;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .medium-zoom-overlay,
+  .medium-zoom-image--opened {
+    transition: none !important;
+  }
+}
+
+.VPLocalSearchBox .shell {
+  border: 1px solid var(--vp-c-divider);
 }
 
 .mermaid {
   display: flex;
   justify-content: center;
   margin: 1.5rem 0;
+  padding: 1rem;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
+  background: var(--vp-c-bg-soft);
   overflow-x: auto;
+}
+
+@media (forced-colors: active) {
+  :where(a[href], button, summary, input, [tabindex]):focus-visible {
+    outline: 2px solid Highlight;
+  }
+
+  .VPFeatures .VPFeature,
+  .vp-doc div[class*='language-'],
+  .vp-doc img,
+  .mermaid {
+    border-color: CanvasText;
+  }
 }

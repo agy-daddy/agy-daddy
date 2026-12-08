@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { withBase } from 'vitepress';
 
 interface GalleryItem {
@@ -15,6 +15,13 @@ const props = defineProps<{
 }>();
 
 const isZh = computed(() => props.lang === 'zh');
+const thumbRefs = ref<(HTMLElement | null)[]>([]);
+
+function triggerZoom(index: number): void {
+  const container = thumbRefs.value[index];
+  const img = container?.querySelector('img');
+  img?.click();
+}
 
 const items: GalleryItem[] = [
   {
@@ -77,15 +84,26 @@ const items: GalleryItem[] = [
 </script>
 
 <template>
-  <section class="agy-gallery-section">
+  <section class="agy-gallery-section" :aria-label="isZh ? '实机界面画廊' : 'Real-machine screenshot gallery'">
     <div class="agy-gallery-grid">
-      <article v-for="item in items" :key="item.file" class="agy-gallery-card">
-        <div class="agy-gallery-thumb">
+      <article v-for="(item, idx) in items" :key="item.file" class="agy-gallery-card">
+        <div
+          :ref="(el) => (thumbRefs[idx] = el as HTMLElement | null)"
+          class="agy-gallery-thumb"
+        >
           <img
             :src="withBase(item.file)"
             :alt="isZh ? item.titleZh : item.titleEn"
             loading="lazy"
           />
+          <button
+            type="button"
+            class="agy-gallery-zoom-btn"
+            :aria-label="(isZh ? '放大查看：' : 'Zoom screenshot: ') + (isZh ? item.titleZh : item.titleEn)"
+            @click="triggerZoom(idx)"
+          >
+            {{ isZh ? '放大' : 'Zoom' }}
+          </button>
         </div>
         <div class="agy-gallery-meta">
           <h3>{{ isZh ? item.titleZh : item.titleEn }}</h3>
@@ -103,8 +121,14 @@ const items: GalleryItem[] = [
 
 .agy-gallery-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.25rem;
+}
+
+@media (min-width: 640px) {
+  .agy-gallery-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .agy-gallery-card {
@@ -114,21 +138,33 @@ const items: GalleryItem[] = [
   background: var(--vp-c-bg-soft);
   display: flex;
   flex-direction: column;
-  transition: border-color 0.2s ease, transform 0.2s ease;
+  transition: border-color 0.2s ease;
 }
 
-.agy-gallery-card:hover {
+@media (prefers-reduced-motion: no-preference) {
+  .agy-gallery-card {
+    transition: border-color 0.2s ease, transform 0.2s ease;
+  }
+
+  .agy-gallery-card:hover {
+    transform: translateY(-2px);
+  }
+}
+
+.agy-gallery-card:hover,
+.agy-gallery-card:focus-within {
   border-color: var(--vp-c-brand-3);
-  transform: translateY(-2px);
 }
 
 .agy-gallery-thumb {
+  position: relative;
   background: var(--vp-c-bg-alt);
   aspect-ratio: 16 / 10;
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
+  border-bottom: 1px solid var(--vp-c-divider);
 }
 
 .agy-gallery-thumb img {
@@ -143,21 +179,51 @@ const items: GalleryItem[] = [
   border-radius: 0;
 }
 
+.agy-gallery-zoom-btn {
+  position: absolute;
+  right: 0.625rem;
+  bottom: 0.625rem;
+  min-width: 44px;
+  min-height: 28px;
+  padding: 0.2rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg);
+  color: var(--vp-c-text-1);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, border-color 0.15s ease;
+}
+
+.agy-gallery-card:hover .agy-gallery-zoom-btn,
+.agy-gallery-zoom-btn:focus-visible {
+  opacity: 1;
+}
+
+.agy-gallery-zoom-btn:hover {
+  border-color: var(--vp-c-brand-1);
+  color: var(--vp-c-brand-1);
+}
+
 .agy-gallery-meta {
-  padding: 0.9rem 1rem 1rem;
+  padding: 1rem 1.15rem 1.1rem;
 }
 
 .agy-gallery-meta h3 {
   margin: 0 0 0.35rem;
-  font-size: 0.98rem;
+  font-size: 1rem;
   font-weight: 600;
+  line-height: 1.35;
   color: var(--vp-c-text-1);
 }
 
 .agy-gallery-meta p {
   margin: 0;
-  font-size: 0.86rem;
-  line-height: 1.5;
+  font-size: 0.875rem;
+  line-height: 1.55;
   color: var(--vp-c-text-2);
 }
 </style>

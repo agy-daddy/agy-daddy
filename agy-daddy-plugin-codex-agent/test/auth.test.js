@@ -112,6 +112,35 @@ test('probeCodexAuth detects login status, legacy fallback, keychain without -w,
     assert.equal(res2.authMethod, 'custom_provider');
     assert.equal(res2.configSummary.hasCustomEnvKey, true);
     assert.ok(!JSON.stringify(res2).includes(sentinelCustomKey), 'must never leak custom env key');
+
+    // 3. Cross-platform CODEX_HOME tilde expansion on both darwin and win32
+    const mockFsDarwin = {
+      existsSync: (p) => p === '/Users/alice/.codex-alt/auth.json',
+      readFileSync: () => JSON.stringify({ auth_mode: 'chatgpt' })
+    };
+    const resDarwinHome = probeCodexAuth({
+      platform: 'darwin',
+      homeDir: '/Users/alice',
+      skipKeyring: true,
+      fsImpl: mockFsDarwin,
+      env: { CODEX_HOME: '~/.codex-alt' }
+    });
+    assert.equal(resDarwinHome.codexHome, '/Users/alice/.codex-alt');
+    assert.equal(resDarwinHome.hasAuthJson, true);
+
+    const mockFsWin = {
+      existsSync: (p) => p === 'C:\\Users\\Alice\\.codex-alt\\auth.json',
+      readFileSync: () => JSON.stringify({ auth_mode: 'chatgpt' })
+    };
+    const resWinHome = probeCodexAuth({
+      platform: 'win32',
+      homeDir: 'C:\\Users\\Alice',
+      skipKeyring: true,
+      fsImpl: mockFsWin,
+      env: { CODEX_HOME: '~/.codex-alt' }
+    });
+    assert.equal(resWinHome.codexHome, 'C:\\Users\\Alice\\.codex-alt');
+    assert.equal(resWinHome.hasAuthJson, true);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

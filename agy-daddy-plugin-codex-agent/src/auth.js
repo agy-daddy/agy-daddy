@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { expandHomePath } = require('./probe');
+const { expandHomePath, resolvePathModule } = require('./probe');
 
 function parseCodexConfigToml(rawText) {
   const text = String(rawText || '');
@@ -158,12 +158,14 @@ function probeCodexAuth(options = {}) {
   const platform = options.platform || process.platform;
   const homeDir = options.homeDir !== undefined ? options.homeDir : (env.HOME || env.USERPROFILE || os.homedir());
 
+  const homePathMod = resolvePathModule(undefined, homeDir);
   const rawCodexHome = typeof env.CODEX_HOME === 'string' && env.CODEX_HOME.trim()
-    ? expandHomePath(env.CODEX_HOME.trim(), homeDir)
-    : (homeDir ? path.join(homeDir, '.codex') : '');
+    ? expandHomePath(env.CODEX_HOME.trim(), homeDir, platform)
+    : (homeDir ? homePathMod.join(homeDir, '.codex') : '');
 
-  const authJsonPath = rawCodexHome ? path.join(rawCodexHome, 'auth.json') : '';
-  const configTomlPath = rawCodexHome ? path.join(rawCodexHome, 'config.toml') : '';
+  const codexHomePathMod = resolvePathModule(undefined, rawCodexHome);
+  const authJsonPath = rawCodexHome ? codexHomePathMod.join(rawCodexHome, 'auth.json') : '';
+  const configTomlPath = rawCodexHome ? codexHomePathMod.join(rawCodexHome, 'config.toml') : '';
 
   const loginProbe = runLoginStatusProbe(options);
   const authJson = authJsonPath ? inspectAuthJsonDesensitized(authJsonPath, fsImpl) : { exists: false, authMode: null };

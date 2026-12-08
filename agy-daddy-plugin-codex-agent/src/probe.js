@@ -5,12 +5,23 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-function expandHomePath(p, homeDir = os.homedir()) {
+function resolvePathModule(platform, samplePath = '') {
+  if (platform === 'win32') return path.win32;
+  if (platform && platform !== 'win32') return path.posix;
+  if (/^[a-zA-Z]:[\\/]/.test(String(samplePath || ''))) return path.win32;
+  if (String(samplePath || '').startsWith('/')) return path.posix;
+  return process.platform === 'win32' ? path.win32 : path.posix;
+}
+
+function expandHomePath(p, homeDir = os.homedir(), platform) {
   const raw = String(p || '').trim();
   if (!raw) return raw;
   if (raw === '~') return homeDir || raw;
   if (raw.startsWith('~/') || raw.startsWith('~\\')) {
-    return homeDir ? path.join(homeDir, raw.slice(2)) : raw;
+    if (!homeDir) return raw;
+    const pathMod = resolvePathModule(platform, homeDir);
+    const sub = raw.slice(2);
+    return pathMod.join(homeDir, pathMod === path.win32 ? sub.replace(/\//g, '\\') : sub.replace(/\\/g, '/'));
   }
   return raw;
 }
@@ -209,7 +220,7 @@ function resolveNativeCodex(command, options = {}) {
     return [base, ...pathExts.map((ext) => `${base}${ext.toLowerCase()}`), ...pathExts.map((ext) => `${base}${ext}`)];
   };
 
-  const expanded = expandHomePath(cleanCmd, homeDir);
+  const expanded = expandHomePath(cleanCmd, homeDir, platform);
   const isExplicitPath = cleanCmd === '~' || cleanCmd.startsWith('~/') || cleanCmd.startsWith('~\\')
     || expanded.includes('/') || expanded.includes('\\') || pathMod.isAbsolute(expanded);
 
@@ -294,7 +305,8 @@ function probeBinaryVersion(resolvedPath, options = {}) {
   const platform = options.platform || process.platform;
   if (!resolvedPath) return null;
   try {
-    const binDir = path.dirname(resolvedPath);
+    const pathMod = resolvePathModule(platform, resolvedPath);
+    const binDir = pathMod.dirname(resolvedPath);
     const sep = platform === 'win32' ? ';' : ':';
     const curPath = String(env.PATH || env.Path || '');
     const nextPath = curPath ? `${binDir}${sep}${curPath}` : binDir;
@@ -484,6 +496,7 @@ function probeCodexRuntime(options = {}) {
 }
 
 module.exports = {
+  resolvePathModule,
   expandHomePath,
   isRunningInWsl,
   isWindowsMountExecutableInWsl,

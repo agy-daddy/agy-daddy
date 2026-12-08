@@ -206,13 +206,17 @@ test('WSL distro parsing, path conversion, NTFS warning, and manual binPath erro
   assert.equal(isWindowsNtfsPath('/mnt/c/work/wt'), true);
   assert.equal(isWindowsNtfsPath('/home/alice/wt'), false);
 
-  const fsImpl = makeMockFs(['/Users/alice/bin/codex'], {
+  const fsImpl = makeMockFs(['/Users/alice/bin/codex', 'C:\\Users\\Alice\\bin\\codex.exe'], {
     nonExecPaths: ['/Users/alice/bin/noexec'],
     dirPaths: ['/Users/alice/bin']
   });
   assert.equal(
     probeCodexRuntime({ platform: 'darwin', binPath: '~/bin/codex', homeDir: '/Users/alice', fsImpl, includeVersion: false }).resolvedPath,
     path.posix.join('/Users/alice', 'bin/codex')
+  );
+  assert.equal(
+    probeCodexRuntime({ platform: 'win32', binPath: '~/bin/codex.exe', homeDir: 'C:\\Users\\Alice', fsImpl, includeVersion: false }).resolvedPath,
+    'C:\\Users\\Alice\\bin\\codex.exe'
   );
   assert.equal(
     probeCodexRuntime({ platform: 'darwin', binPath: '/Users/alice/bin/missing', fsImpl, includeVersion: false }).reason,

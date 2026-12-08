@@ -434,10 +434,14 @@ test('E2E ACP + Worktree guard + single-session grants + model overrides + hando
       worktreePath: wtDir,
       repoRoot: repoDir
     });
-    const pendingTurn = mgr.sendMessage({ sessionId: sCancel.sessionId, prompt: 'Hang until cancel' });
-    await new Promise((r) => setTimeout(r, 150));
+    const pendingTurn = mgr.sendMessage({ sessionId: sCancel.sessionId, timeoutMs: 5000, prompt: 'Hang until cancel' });
+    const waitDeadline = Date.now() + 3000;
+    while (Date.now() < waitDeadline && (mgr.getSession(sCancel.sessionId)?.activeProcessCount || 0) === 0) {
+      await new Promise((r) => setTimeout(r, 30));
+    }
     const cancelled = await mgr.cancelSession(sCancel.sessionId);
     assert.equal(cancelled.ok, true);
+    assert.ok(cancelled.killedProcesses >= 1, 'cancelSession should kill the running ACP process');
     assert.equal(cancelled.session.status, 'cancelled');
     const finalCancelState = await pendingTurn;
     assert.equal(finalCancelState.activeProcessCount, 0);

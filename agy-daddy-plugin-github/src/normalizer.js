@@ -51,6 +51,14 @@ function normalizeIssueItem(raw = {}) {
     ? raw.labels.map((l) => (typeof l === 'string' ? { name: l } : { name: l?.name || '', color: l?.color || '' }))
     : [];
   const state = String(raw.state || 'open').toLowerCase() === 'closed' ? 'CLOSED' : 'OPEN';
+  const milestone = raw.milestone && typeof raw.milestone === 'object'
+    ? {
+        ...(raw.milestone.number !== undefined ? { number: Number(raw.milestone.number) } : {}),
+        title: String(raw.milestone.title || ''),
+        dueOn: raw.milestone.dueOn || raw.milestone.due_on || '',
+        state: String(raw.milestone.state || '').toUpperCase()
+      }
+    : null;
   return {
     number: Number(raw.number),
     title: String(raw.title || ''),
@@ -58,8 +66,10 @@ function normalizeIssueItem(raw = {}) {
     state,
     author: { login: raw.author?.login || raw.user?.login || '' },
     labels,
+    ...(milestone ? { milestone } : {}),
     createdAt: raw.createdAt || raw.created_at || '',
     updatedAt: raw.updatedAt || raw.updated_at || '',
+    ...(raw.closedAt || raw.closed_at ? { closedAt: raw.closedAt || raw.closed_at } : {}),
     url: raw.url || raw.html_url || ''
   };
 }
@@ -85,6 +95,8 @@ function normalizePullItem(raw = {}) {
       : {}),
     createdAt: raw.createdAt || raw.created_at || '',
     updatedAt: raw.updatedAt || raw.updated_at || '',
+    ...(raw.mergedAt || raw.merged_at ? { mergedAt: raw.mergedAt || raw.merged_at } : {}),
+    ...(raw.closedAt || raw.closed_at ? { closedAt: raw.closedAt || raw.closed_at } : {}),
     url: raw.url || raw.html_url || ''
   };
 }

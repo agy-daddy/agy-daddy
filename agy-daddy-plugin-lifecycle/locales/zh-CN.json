@@ -60,5 +60,16 @@
   "pipeline.wrapup.markDoneBtn": "标记 [x] Done",
   "pipeline.wrapup.dismiss": "忽略",
   "error.githubUnavailable": "agy-daddy.github 服务不可用，请先启用并完成认证配置。",
-  "error.tasksConflict": "本地 TASKS.md 已被外部修改，请刷新后再保存。"
+  "error.tasksConflict": "本地 TASKS.md 已被外部修改，请刷新后再保存。",
+  "gantt.taskCol": "任务",
+  "gantt.scale.hour": "小时",
+  "gantt.scale.day": "天",
+  "gantt.scale.week": "周",
+  "gantt.filter.all": "全部阶段",
+  "gantt.filter.active": "仅进行中",
+  "gantt.now": "当前",
+  "gantt.milestone": "里程碑",
+  "gantt.blockedBy": "阻塞于",
+  "gantt.emptyFilter": "当前筛选条件下暂无任务。",
+  "gantt.clickToPipeline": "点击时间条跳转至单任务流水线"
 }

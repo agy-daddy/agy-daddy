@@ -60,5 +60,16 @@
   "pipeline.wrapup.markDoneBtn": "Mark [x] Done",
   "pipeline.wrapup.dismiss": "Dismiss",
   "error.githubUnavailable": "agy-daddy.github service is unavailable. Please enable it or configure authentication.",
-  "error.tasksConflict": "Local TASKS.md was modified externally; please reload before saving."
+  "error.tasksConflict": "Local TASKS.md was modified externally; please reload before saving.",
+  "gantt.taskCol": "Task",
+  "gantt.scale.hour": "Hour",
+  "gantt.scale.day": "Day",
+  "gantt.scale.week": "Week",
+  "gantt.filter.all": "All Stages",
+  "gantt.filter.active": "Active Only",
+  "gantt.now": "Now",
+  "gantt.milestone": "Milestone",
+  "gantt.blockedBy": "Blocked by",
+  "gantt.emptyFilter": "No tasks match the current filter.",
+  "gantt.clickToPipeline": "Click bar to open task pipeline"
 }

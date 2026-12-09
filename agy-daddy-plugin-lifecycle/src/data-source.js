@@ -446,6 +446,7 @@ class LifecycleDataSource {
           url: issue.url || '',
           createdAt: issue.createdAt || '',
           updatedAt: issue.updatedAt || '',
+          closedAt: issue.closedAt || '',
           milestone: issue.milestone || null,
           source: 'github'
         }))

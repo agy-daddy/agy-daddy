@@ -25,6 +25,7 @@ Agy-Daddy 内置 **15 个官方 `T0` 插件**（默认启用，版本号 `1.2.0`
 | **Layer 4** | `agy-daddy.remote` | `@agy-daddy/plugin-remote` | 18765 手机远程 PWA 服务、四通道/Cloudflare 隧道、多浏览器隔离与顶栏扫码浮窗 |
 | **Layer 4** | `agy-daddy.web` | `@agy-daddy/plugin-web` | 18767 本地 PC Web 桌面工作台：完整对话流、工作区文件树、Git Diff、Artifacts 与底座控制台 |
 | **Layer 4** | `agy-daddy.pet` | `@agy-daddy/plugin-pet` | 系统级透明置顶与 PC-Web 同步伴侣宠：12 款 MIT 原创矢量主题、本地形象导入与 Token 流速联动 |
+| **Layer 4** | `agy-daddy.lifecycle` | `@agy-daddy/plugin-lifecycle` | [项目全生命周期控制台](/zh/guide/lifecycle)：形态 A 抽屉三视图（泳道看板、零配置含 Milestone/依赖甘特图、单任务流水线）、Headless 并发与 `main` MCP 总控 |
 
 ### 核心官方插件实机场景
 

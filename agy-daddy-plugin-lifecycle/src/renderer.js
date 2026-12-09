@@ -5,6 +5,7 @@ const { createTranslator } = require('./i18n');
 const { createTopbarCapsuleController } = require('./ui/topbar-capsule');
 const { renderKanbanBoard } = require('./ui/kanban-board');
 const { renderTaskPipeline, resolvePipelineTask } = require('./ui/task-pipeline');
+const { renderGanttView } = require('./ui/gantt-view');
 
 const NARROW_PANEL_WIDTH = 420;
 const EXPANDED_PANEL_WIDTH = 820;
@@ -45,6 +46,8 @@ async function mount(ctx) {
 
   let isExpanded = Boolean(settings.drawerDefaultExpanded);
   let activeTab = isExpanded ? 'board' : 'pipeline';
+  let ganttScale = 'day';
+  let ganttFilter = 'all';
   let selectedTaskId = '';
   let revertedTaskId = '';
   let busyTaskId = '';
@@ -281,11 +284,8 @@ async function mount(ctx) {
     };
 
     tabs.appendChild(makeTab('board', t('drawer.tab.board')));
+    tabs.appendChild(makeTab('gantt', t('drawer.tab.gantt')));
     tabs.appendChild(makeTab('pipeline', t('drawer.tab.pipeline')));
-    tabs.appendChild(makeTab('gantt', t('drawer.tab.gantt'), {
-      disabled: true,
-      title: t('drawer.tab.ganttSoon')
-    }));
 
     const headerActions = doc.createElement('div');
     headerActions.className = 'agy-lc-header-actions';
@@ -376,6 +376,34 @@ async function mount(ctx) {
           if (ctx?.settings?.update) {
             void ctx.settings.update({ maxConcurrency: nextVal });
           }
+        }
+      });
+    } else if (activeTab === 'gantt') {
+      renderGanttView({
+        doc,
+        container: contentHost,
+        t,
+        snapshot,
+        selectedTaskId,
+        scale: ganttScale,
+        stageFilter: ganttFilter,
+        pullChecksCache,
+        onChangeScale: (nextScale) => {
+          ganttScale = nextScale;
+          renderPanel();
+        },
+        onChangeFilter: (nextFilter) => {
+          ganttFilter = nextFilter;
+          renderPanel();
+        },
+        onSelectTask: (taskId, opts = {}) => {
+          selectedTaskId = taskId;
+          if (opts.openPipeline) activeTab = 'pipeline';
+          const task = resolvePipelineTask(snapshot.tasks, taskId);
+          if (task?.pull?.number && snapshot.repoPath) {
+            void fetchPullChecks(snapshot.repoPath, task.pull.number);
+          }
+          renderPanel();
         }
       });
     } else {

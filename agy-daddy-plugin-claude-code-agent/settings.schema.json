@@ -1,0 +1,202 @@
+{
+  "title": {
+    "zh-CN": "Claude Code 外部智能体",
+    "en": "Claude Code Agent Adapter"
+  },
+  "fields": [
+    {
+      "key": "binPath",
+      "type": "string",
+      "default": "",
+      "group": {
+        "zh-CN": "运行时环境",
+        "en": "Runtime Environment"
+      },
+      "placeholder": "claude（留空自动探测，或填写绝对路径）",
+      "label": {
+        "zh-CN": "claude 可执行文件路径",
+        "en": "claude executable path"
+      },
+      "description": {
+        "zh-CN": "留空时自动从官方安装路径、Homebrew、Bun/npm/pnpm/yarn、nvm/fnm/volta/mise/asdf、WinGet/Scoop/Choco 及 WSL 探测；同时展示 ACP 桥接包与脱敏认证状态",
+        "en": "Auto-detected from official installer, Homebrew, Bun/npm/pnpm/yarn, nvm/fnm/volta/mise/asdf, WinGet/Scoop/Choco, and WSL when empty; also reports ACP bridge and redacted auth status"
+      },
+      "probe": {
+        "command": "claude-code-agent.probeRuntime",
+        "watchKeys": [
+          "binPath",
+          "acpBridgePath",
+          "allowNpxBridge",
+          "runtimeTarget",
+          "wslDistro"
+        ],
+        "autoFill": false,
+        "runOnOpen": true,
+        "buttonLabel": {
+          "zh-CN": "重新检测",
+          "en": "Re-check"
+        }
+      },
+      "browse": {
+        "command": "claude-code-agent.browseBinPath",
+        "label": {
+          "zh-CN": "浏览选择",
+          "en": "Browse"
+        }
+      }
+    },
+    {
+      "key": "acpBridgePath",
+      "type": "string",
+      "default": "",
+      "group": {
+        "zh-CN": "运行时环境",
+        "en": "Runtime Environment"
+      },
+      "placeholder": "claude-agent-acp（留空自动探测）",
+      "label": {
+        "zh-CN": "ACP 桥接可执行路径（可选）",
+        "en": "ACP bridge executable path (optional)"
+      },
+      "description": {
+        "zh-CN": "留空时自动探测本机或 WSL 已安装的 @agentclientprotocol/claude-agent-acp（claude-agent-acp）",
+        "en": "Auto-detects installed @agentclientprotocol/claude-agent-acp (claude-agent-acp) locally or in WSL when empty"
+      },
+      "probe": {
+        "command": "claude-code-agent.probeAcpBridge",
+        "watchKeys": [
+          "acpBridgePath",
+          "allowNpxBridge",
+          "runtimeTarget",
+          "wslDistro"
+        ],
+        "autoFill": false,
+        "runOnOpen": true,
+        "buttonLabel": {
+          "zh-CN": "检测桥接包",
+          "en": "Check ACP Bridge"
+        }
+      },
+      "browse": {
+        "command": "claude-code-agent.browseAcpBridge",
+        "label": {
+          "zh-CN": "浏览选择",
+          "en": "Browse"
+        }
+      }
+    },
+    {
+      "key": "allowNpxBridge",
+      "type": "boolean",
+      "default": true,
+      "group": {
+        "zh-CN": "运行时环境",
+        "en": "Runtime Environment"
+      },
+      "label": {
+        "zh-CN": "未全局安装桥接包时允许 npx 按需拉起",
+        "en": "Allow npx on-demand fallback for ACP bridge"
+      },
+      "description": {
+        "zh-CN": "开启后，若本机未全局安装 claude-agent-acp，将自动通过 npx -y @agentclientprotocol/claude-agent-acp 启动桥接进程",
+        "en": "When enabled and claude-agent-acp is not installed globally, launches the ACP bridge via npx -y @agentclientprotocol/claude-agent-acp"
+      }
+    },
+    {
+      "key": "runtimeTarget",
+      "type": "enum",
+      "default": "auto",
+      "options": [
+        {
+          "value": "auto",
+          "label": {
+            "zh-CN": "自动（本机优先，Windows 回退 WSL）",
+            "en": "Auto (Native first, WSL fallback on Windows)"
+          }
+        },
+        {
+          "value": "native",
+          "label": {
+            "zh-CN": "仅本机（Native）",
+            "en": "Native only"
+          }
+        },
+        {
+          "value": "wsl",
+          "label": {
+            "zh-CN": "强制 WSL（Windows Subsystem for Linux）",
+            "en": "Force WSL (Windows Subsystem for Linux)"
+          }
+        }
+      ],
+      "group": {
+        "zh-CN": "运行时环境",
+        "en": "Runtime Environment"
+      },
+      "label": {
+        "zh-CN": "运行目标环境",
+        "en": "Runtime target"
+      },
+      "description": {
+        "zh-CN": "控制本机与 WSL 探测及执行优先级；在 WSL 宿主机内会自动过滤 Windows /mnt/*/claude.exe",
+        "en": "Controls native vs WSL probing and execution; automatically filters Windows /mnt/*/claude.exe when running inside WSL"
+      }
+    },
+    {
+      "key": "wslDistro",
+      "type": "string",
+      "default": "",
+      "optionsCommand": "claude-code-agent.listWslDistros",
+      "group": {
+        "zh-CN": "运行时环境",
+        "en": "Runtime Environment"
+      },
+      "placeholder": "留空使用默认 WSL 发行版（如 Ubuntu）",
+      "label": {
+        "zh-CN": "WSL 发行版名称（可选）",
+        "en": "WSL distribution (optional)"
+      },
+      "description": {
+        "zh-CN": "仅在 Windows + WSL 场景生效；留空时使用默认 WSL 发行版",
+        "en": "Applies to Windows + WSL only; leave blank to use the default WSL distribution"
+      }
+    },
+    {
+      "key": "model",
+      "type": "string",
+      "default": "",
+      "group": {
+        "zh-CN": "模型与参数",
+        "en": "Model & Options"
+      },
+      "placeholder": "claude-sonnet-4-5（留空沿用默认配置）",
+      "label": {
+        "zh-CN": "模型覆盖（可选）",
+        "en": "Model override (optional)"
+      },
+      "description": {
+        "zh-CN": "留空时沿用 Claude Code CLI 默认模型或 ANTHROPIC_MODEL 环境变量",
+        "en": "Leave blank to use Claude Code CLI default model or ANTHROPIC_MODEL"
+      }
+    },
+    {
+      "key": "timeoutMs",
+      "type": "number",
+      "default": 300000,
+      "min": 5000,
+      "max": 1800000,
+      "group": {
+        "zh-CN": "模型与参数",
+        "en": "Model & Options"
+      },
+      "label": {
+        "zh-CN": "单次任务超时时间（毫秒）",
+        "en": "Task timeout (ms)"
+      },
+      "description": {
+        "zh-CN": "单次调用 Claude Code ACP 会话的最长等待时间（5000–1800000 毫秒）",
+        "en": "Maximum wait time per Claude Code ACP turn (5000–1800000 ms)"
+      }
+    }
+  ]
+}

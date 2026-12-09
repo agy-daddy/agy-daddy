@@ -224,9 +224,11 @@ function buildEl(docRef, tag, cls, text) {
 
 const QUOTA_PANEL_CSS = `
 #agy-quota-panel {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
   font-variant-numeric: tabular-nums;
 }
 
@@ -298,6 +300,32 @@ const QUOTA_PANEL_CSS = `
 
 #agy-quota-panel .ag-btn[aria-busy="true"] {
   cursor: wait;
+}
+
+#agy-quota-panel .ag-bar-meta {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+#agy-quota-panel .ag-bar-meta > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+:host([data-agy-compact-viewport="true"]) #agy-quota-panel .ag-btn,
+:host([data-agy-short-viewport="true"]) #agy-quota-panel .ag-btn {
+  min-height: 32px;
+  height: auto;
+}
+
+:host([data-agy-compact-viewport="true"]) #agy-quota-panel .ag-quota-toolbar {
+  gap: 8px;
+}
+
+:host([data-agy-compact-viewport="true"]) #agy-quota-panel .ag-quota-toolbar .ag-channels-row {
+  min-width: 0;
+  max-width: 100%;
 }
 
 @media (prefers-reduced-motion: reduce) {

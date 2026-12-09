@@ -10,14 +10,15 @@ const TERMINAL_ICON_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill=
 
 const CLI_POPOVER_CSS = [
   '.ag-cli-popover { display: flex; flex-direction: column; gap: 10px; min-width: 0; }',
-  '.ag-cli-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; }',
-  '.ag-cli-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }',
+  '.ag-cli-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; min-width: 0; }',
+  '.ag-cli-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; min-width: 0; }',
   '.ag-cli-meta { font-size: 11.5px; line-height: 1.45; color: var(--ag-text-secondary); word-break: break-word; overflow-wrap: anywhere; }',
-  '.ag-cli-cwd { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; line-height: 1.4; padding: 4px 8px; border-radius: 6px; background: var(--ag-bg-subcard); border: 1px solid var(--ag-border-subcard); color: var(--ag-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+  '.ag-cli-cwd { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; line-height: 1.4; padding: 4px 8px; border-radius: 6px; background: var(--ag-bg-subcard); border: 1px solid var(--ag-border-subcard); color: var(--ag-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; box-sizing: border-box; }',
   '.ag-cli-launch-btn { width: 100%; min-height: 28px; justify-content: center; box-sizing: border-box; }',
-  '.ag-cli-cmd-list { display: flex; flex-direction: column; gap: 6px; }',
+  '.ag-cli-cmd-list { display: flex; flex-direction: column; gap: 6px; min-width: 0; }',
   '.ag-cli-cmd-btn { width: 100%; min-height: 28px; justify-content: flex-start; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box; }',
   '.ag-cli-launch-btn:focus-visible, .ag-cli-cmd-btn:focus-visible { outline: 2px solid var(--ag-focus-ring); outline-offset: 1px; }',
+  ':host([data-agy-compact-viewport="true"]) .ag-cli-launch-btn, :host([data-agy-short-viewport="true"]) .ag-cli-launch-btn, :host([data-agy-compact-viewport="true"]) .ag-cli-cmd-btn, :host([data-agy-short-viewport="true"]) .ag-cli-cmd-btn { min-height: 32px; height: auto; }',
   '@media (prefers-reduced-motion: reduce) { .ag-cli-launch-btn, .ag-cli-cmd-btn { transition: none; } }'
 ].join('\n');
 

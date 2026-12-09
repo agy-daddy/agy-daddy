@@ -8,14 +8,17 @@ const CONTEXT_PANEL_CSS = `
   display: flex;
   flex-direction: column;
   gap: 0;
+  min-width: 0;
 }
 
 .ag-ctx-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   padding-bottom: 10px;
+  min-width: 0;
 }
 
 .ag-ctx-model-wrap {
@@ -83,7 +86,9 @@ const CONTEXT_PANEL_CSS = `
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
 }
 
 .ag-ctx-sec-title {
@@ -184,11 +189,34 @@ const CONTEXT_PANEL_CSS = `
   gap: 6px 10px;
 }
 
-@container (max-width: 339px) {
+@container (max-width: 380px) {
   .ag-ctx-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px 12px;
   }
+}
+
+:host([data-agy-compact-viewport="true"]) .ag-ctx-metrics {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+
+:host([data-agy-compact-viewport="true"]) .ag-ctx-refresh,
+:host([data-agy-short-viewport="true"]) .ag-ctx-refresh {
+  min-height: 32px;
+  height: auto;
+  padding: 4px 12px;
+}
+
+:host([data-agy-compact-viewport="true"]) .ag-ctx-help summary,
+:host([data-agy-short-viewport="true"]) .ag-ctx-help summary,
+:host([data-agy-compact-viewport="true"]) .ag-ctx-att-details summary,
+:host([data-agy-short-viewport="true"]) .ag-ctx-att-details summary {
+  min-height: 32px;
+}
+
+:host([data-agy-compact-viewport="true"]) .ag-ctx-cost-row {
+  flex-wrap: wrap;
 }
 
 .ag-ctx-metric {

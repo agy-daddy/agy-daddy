@@ -5,11 +5,13 @@ const { buildThemeCss } = require('./css-builder');
 
 const STUDIO_POPOVER_STYLES = `
 .agy-theme-studio-card {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  min-width: 248px;
+  min-width: min(248px, 100%);
   max-width: 100%;
+  box-sizing: border-box;
 }
 .agy-theme-studio-status {
   font-size: 11.5px;
@@ -26,6 +28,7 @@ const STUDIO_POPOVER_STYLES = `
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  min-width: 0;
   min-height: 32px;
   padding: 6px 8px;
   border-radius: 7px;
@@ -37,6 +40,12 @@ const STUDIO_POPOVER_STYLES = `
   cursor: pointer;
   text-align: left;
   transition: background-color 140ms ease, border-color 140ms ease;
+}
+.agy-theme-preset-btn > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .agy-theme-preset-btn:hover {
   background: var(--ag-bg-control-hover, rgba(161, 161, 170, 0.14));
@@ -67,6 +76,20 @@ const STUDIO_POPOVER_STYLES = `
   gap: 6px;
   padding-top: 6px;
   border-top: 1px solid var(--ag-border-panel, rgba(161, 161, 170, 0.14));
+}
+@container (max-width: 300px) {
+  .agy-theme-preset-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+:host([data-agy-compact-viewport="true"]) .agy-theme-studio-card {
+  min-width: 0;
+  width: 100%;
+}
+:host([data-agy-compact-viewport="true"]) .agy-theme-studio-actions .ag-btn,
+:host([data-agy-short-viewport="true"]) .agy-theme-studio-actions .ag-btn {
+  min-height: 32px;
+  height: auto;
 }
 @media (prefers-reduced-motion: reduce) {
   .agy-theme-preset-btn {

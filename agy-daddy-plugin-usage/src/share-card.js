@@ -202,6 +202,25 @@ const SHARE_CARD_STYLES_CSS = `
   font-size: 12.5px;
 }
 
+:host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-footer,
+:host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-share-head,
+:host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-share-bar {
+  flex-wrap: wrap;
+}
+
+:host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-share-overlay {
+  padding: 8px 10px;
+  overflow-y: auto;
+}
+
+:host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-share-btn,
+:host([data-agy-short-viewport="true"]) #agy-usage-panel .ag-usage-share-btn,
+:host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-share-overlay .ag-btn,
+:host([data-agy-short-viewport="true"]) #agy-usage-panel .ag-usage-share-overlay .ag-btn {
+  min-height: 32px;
+  height: auto;
+}
+
 @media (prefers-reduced-motion: reduce) {
   #agy-usage-panel .ag-usage-share-btn {
     transition: none;

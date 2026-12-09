@@ -33,7 +33,10 @@
         "version": "1.0.0",
         "realm": "node"
       }
-    }
+    },
+    "events": [
+      "cli:run-output@1"
+    ]
   },
   "consumes": {
     "proxy": {
@@ -42,6 +45,7 @@
     }
   },
   "permissions": [
+    "dom:read",
     "dom:write",
     "bridge:route",
     "process:spawn",

@@ -21,6 +21,16 @@ const {
   listSshMuxHosts,
   buildLaunchPlan
 } = require('./terminals');
+const {
+  DEFAULT_MAX_OUTPUT_BYTES,
+  MIN_MAX_OUTPUT_BYTES,
+  MAX_MAX_OUTPUT_BYTES,
+  DEFAULT_TIMEOUT_SEC,
+  MIN_TIMEOUT_SEC,
+  MAX_TIMEOUT_SEC,
+  classifyShellCommand,
+  createShellRunner
+} = require('./shell-runner');
 
 const DEFAULT_MODEL_OPTIONS = [
   { value: '', label: '沿用 CLI 默认模型（留空）' },
@@ -48,6 +58,14 @@ function normalizeManagedSettings(raw = {}) {
   const cliDefaultCommand = typeof raw.cliDefaultCommand === 'string'
     ? raw.cliDefaultCommand
     : buildDefaultCliCommand({ cliBin: 'agy', cliDefaultModel, cliPermissionMode });
+  const maxOutputNum = Number(raw.codeBlockMaxOutputBytes);
+  const codeBlockMaxOutputBytes = Number.isFinite(maxOutputNum)
+    ? Math.max(MIN_MAX_OUTPUT_BYTES, Math.min(MAX_MAX_OUTPUT_BYTES, Math.round(maxOutputNum)))
+    : DEFAULT_MAX_OUTPUT_BYTES;
+  const timeoutNum = Number(raw.codeBlockTimeoutSec);
+  const codeBlockTimeoutSec = Number.isFinite(timeoutNum)
+    ? Math.max(MIN_TIMEOUT_SEC, Math.min(MAX_TIMEOUT_SEC, Math.round(timeoutNum)))
+    : DEFAULT_TIMEOUT_SEC;
   return {
     terminalApp: typeof raw.terminalApp === 'string' && raw.terminalApp ? raw.terminalApp : 'auto',
     customTerminalPath: typeof raw.customTerminalPath === 'string' ? raw.customTerminalPath : '',
@@ -57,7 +75,11 @@ function normalizeManagedSettings(raw = {}) {
     cliPermissionMode,
     cliDefaultCommand,
     cliSkipPermissions: cliPermissionMode === 'skip-permissions',
-    quickCommands: Array.isArray(raw.quickCommands) ? raw.quickCommands.map((v) => String(v)) : []
+    quickCommands: Array.isArray(raw.quickCommands) ? raw.quickCommands.map((v) => String(v)) : [],
+    enableCodeBlockRunner: raw.enableCodeBlockRunner !== false,
+    codeBlockDefaultMode: raw.codeBlockDefaultMode === 'external-terminal' ? 'external-terminal' : 'inline',
+    codeBlockMaxOutputBytes,
+    codeBlockTimeoutSec
   };
 }
 
@@ -240,7 +262,11 @@ async function activate(host) {
     },
     async saveSettings(patch = {}) {
       const cleanPatch = {};
-      for (const k of ['terminalApp', 'customTerminalPath', 'cliMuxHost', 'cliLabel', 'cliDefaultModel', 'cliPermissionMode', 'cliDefaultCommand', 'quickCommands']) {
+      for (const k of [
+        'terminalApp', 'customTerminalPath', 'cliMuxHost', 'cliLabel',
+        'cliDefaultModel', 'cliPermissionMode', 'cliDefaultCommand', 'quickCommands',
+        'enableCodeBlockRunner', 'codeBlockDefaultMode', 'codeBlockMaxOutputBytes', 'codeBlockTimeoutSec'
+      ]) {
         if (patch[k] !== undefined) cleanPatch[k] = patch[k];
       }
       if (patch.cliSkipPermissions !== undefined && cleanPatch.cliPermissionMode === undefined) {
@@ -469,8 +495,48 @@ async function activate(host) {
         pid: spawnRes.pid || null,
         terminalId: plan.terminalId
       };
+    },
+    classifyCommand(command) {
+      return classifyShellCommand(command);
+    },
+    async runInline(opts = {}) {
+      const res = await shellRunner.startRun({
+        ...opts,
+        maxOutputBytes: opts.maxOutputBytes ?? settings.codeBlockMaxOutputBytes,
+        timeoutSec: opts.timeoutSec ?? settings.codeBlockTimeoutSec
+      });
+      if (res.routeToExternal) {
+        const launchResult = await serviceMethods.launch({
+          ...opts,
+          rawCommand: opts.command,
+          commandName: opts.commandName || 'Shell'
+        });
+        return {
+          ok: launchResult.ok !== false,
+          routeToExternal: true,
+          classification: res.classification,
+          launchResult,
+          cwd: launchResult.cwd || null,
+          error: launchResult.error || null
+        };
+      }
+      return res;
+    },
+    getRunStatus(opts = {}) {
+      return shellRunner.getRunStatus(opts.runId, opts);
+    },
+    stopRun(opts = {}) {
+      return shellRunner.stopRun(opts.runId);
     }
   };
+
+  const shellRunner = createShellRunner({
+    resolveCliEnv,
+    resolveWorkspace: resolveLaunchWorkspace,
+    emitEvent: (topic, payload) => {
+      try { host.events?.emit?.(topic, payload); } catch {}
+    }
+  });
 
   const stopSvc = host.services.provide('cli', serviceMethods, { realm: 'node', version: '1.0.0' });
   const stopTermRoute = await host.bridge.registerRoute('/terminals', async () => serviceMethods.listTerminals());
@@ -478,6 +544,10 @@ async function activate(host) {
   const stopWorkspaceRoute = await host.bridge.registerRoute('/workspace', async (body) => serviceMethods.resolveWorkspace(body || {}));
   const stopPlanRoute = await host.bridge.registerRoute('/plan', async (body) => serviceMethods.planLaunch(body || {}));
   const stopLaunchRoute = await host.bridge.registerRoute('/launch', async (body) => serviceMethods.launch(body || {}));
+  const stopClassifyRoute = await host.bridge.registerRoute('/classify-command', async (body) => serviceMethods.classifyCommand(body?.command));
+  const stopRunInlineRoute = await host.bridge.registerRoute('/run-inline', async (body) => serviceMethods.runInline(body || {}));
+  const stopRunStatusRoute = await host.bridge.registerRoute('/run-status', async (body) => serviceMethods.getRunStatus(body || {}));
+  const stopRunStopRoute = await host.bridge.registerRoute('/run-stop', async (body) => serviceMethods.stopRun(body || {}));
   const stopLaunchCmd = host.commands.register('cli.launch', async (opts = {}) => {
     const res = await serviceMethods.launch(opts || {});
     if (!res.ok) {
@@ -502,6 +572,7 @@ async function activate(host) {
   const stopBuildDefaultCmd = host.commands.register('cli.buildDefaultCommand', async (opts = {}) => serviceMethods.buildDefaultCommand(opts || {}));
 
   disposers.push(
+    () => shellRunner.dispose(),
     stopSettingsSub,
     stopSvc,
     stopTermRoute,
@@ -509,6 +580,10 @@ async function activate(host) {
     stopWorkspaceRoute,
     stopPlanRoute,
     stopLaunchRoute,
+    stopClassifyRoute,
+    stopRunInlineRoute,
+    stopRunStatusRoute,
+    stopRunStopRoute,
     stopLaunchCmd,
     stopDetectCmd,
     stopBrowseCmd,

@@ -129,6 +129,50 @@
         "commandPlaceholder": { "zh-CN": "任意终端命令（如 claude --continue）", "en": "Any terminal command" },
         "allowPinToTopbar": true
       }
+    },
+    {
+      "key": "enableCodeBlockRunner",
+      "type": "boolean",
+      "default": true,
+      "group": { "zh-CN": "代码块执行", "en": "Code Block Runner" },
+      "label": { "zh-CN": "启用聊天区 Shell 代码块一键运行", "en": "Enable chat Shell code block runner" },
+      "description": { "zh-CN": "在对话区 bash/sh/zsh/shell/console/terminal 代码块操作栏挂载 ▶ 运行按钮与内嵌流式输出抽屉", "en": "Mount ▶ Run button and inline streaming output drawer on chat shell code blocks" }
+    },
+    {
+      "key": "codeBlockDefaultMode",
+      "type": "enum",
+      "default": "inline",
+      "group": { "zh-CN": "代码块执行", "en": "Code Block Runner" },
+      "options": [
+        { "value": "inline", "label": { "zh-CN": "内嵌流式抽屉（推荐）", "en": "Inline streaming drawer (recommended)" } },
+        { "value": "external-terminal", "label": { "zh-CN": "系统独立终端", "en": "External system terminal" } }
+      ],
+      "label": { "zh-CN": "代码块默认运行方式", "en": "Default code block run mode" },
+      "description": { "zh-CN": "点击 ▶ 运行时的默认执行方式；按住 Shift 点击可临时切换另一种方式", "en": "Default execution mode when clicking ▶ Run; hold Shift while clicking to toggle" }
+    },
+    {
+      "key": "codeBlockMaxOutputBytes",
+      "type": "number",
+      "min": 4096,
+      "max": 4194304,
+      "default": 262144,
+      "group": { "zh-CN": "代码块执行", "en": "Code Block Runner" },
+      "unit": { "zh-CN": "字节", "en": "bytes" },
+      "placeholder": "262144",
+      "label": { "zh-CN": "单次最大输出保留字节数", "en": "Max output buffer (bytes)" },
+      "description": { "zh-CN": "内嵌流式抽屉保留的最大 stdout/stderr 字节数，超出后安全截断以保护渲染性能（默认 262144）", "en": "Max stdout/stderr bytes retained in the inline drawer before safe truncation (default 262144)" }
+    },
+    {
+      "key": "codeBlockTimeoutSec",
+      "type": "number",
+      "min": 5,
+      "max": 3600,
+      "default": 120,
+      "group": { "zh-CN": "代码块执行", "en": "Code Block Runner" },
+      "unit": { "zh-CN": "秒", "en": "sec" },
+      "placeholder": "120",
+      "label": { "zh-CN": "单次命令超时熔断时长", "en": "Command timeout (seconds)" },
+      "description": { "zh-CN": "内嵌命令运行超过此时长后自动终止整个进程组并提示超时（默认 120 秒）", "en": "Automatically kill the process group if inline execution exceeds this duration (default 120s)" }
     }
   ],
   "actions": [

@@ -731,6 +731,47 @@
         "zh-CN": "Pi Agent 外部智能体",
         "en": "Pi Agent Adapter"
       }
+    },
+    {
+      "id": "agy-daddy.github",
+      "shortName": "github",
+      "publisher": "agy-daddy",
+      "name": "GitHub 认证与服务连接层",
+      "description": {
+        "zh-CN": "按项目支持 gh CLI 与 PAT（系统钥匙串 / 环境变量）双模认证，并向其他插件提供标准化 github v1 Service 与高危合并审批门禁",
+        "en": "Per-project dual-mode GitHub auth (gh CLI or PAT via Keychain/Env) with standardized github v1 service and merge approval gating"
+      },
+      "layer": 1,
+      "category": "productivity",
+      "tags": [
+        "github",
+        "auth",
+        "keychain",
+        "service"
+      ],
+      "permissions": [
+        "github:read",
+        "github:write",
+        "approvals:request",
+        "net:outbound:api.github.com",
+        "process:spawn",
+        "fs:plugin-data",
+        "bridge:route",
+        "dom:read",
+        "dom:write"
+      ],
+      "trustLevel": "T0",
+      "defaultEnabled": true,
+      "version": "1.2.0",
+      "npmPackage": "@agy-daddy/plugin-github",
+      "repo": "https://github.com/agy-daddy/agy-daddy.git",
+      "subpath": "agy-daddy-plugin-github",
+      "localRepo": "agy-daddy-plugin-github",
+      "manifestSha512": "sha512-A1J9I1Wx0wsqkK3TtUraEhokbyGqPghHKu2oDL7V+M4TXbgGKWJhmBIUSQBbgHtZlzwYETfCh8h0CglN7NVJxQ==",
+      "displayName": {
+        "zh-CN": "GitHub 认证与服务连接层",
+        "en": "GitHub Auth & Service Connector"
+      }
     }
   ]
 }

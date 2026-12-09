@@ -104,6 +104,7 @@
     design: '设计创作',
     appearance: '外观与伴侣',
     agents: '智能体',
+    security: '安全与审批',
     notifications: '通知渠道',
     localization: '多语言'
   });
@@ -116,6 +117,7 @@
     'design',
     'appearance',
     'agents',
+    'security',
     'notifications',
     'localization'
   ]);

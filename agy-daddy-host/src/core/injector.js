@@ -160,6 +160,36 @@ return await host.mountPlugin(${pidJson}, module.exports, {
 })();`;
 }
 
+const DEFAULT_INJECT_CONCURRENCY = 8;
+
+/**
+ * 以受控并发上限执行异步任务，返回与 Promise.allSettled 等价的结果数组。
+ */
+async function runWithConcurrency(items, concurrency, workerFn) {
+  const list = Array.isArray(items) ? items : [];
+  if (list.length === 0) return [];
+  const limit = Math.max(1, Number(concurrency) || 1);
+  if (limit >= list.length || list.length === 1) {
+    return Promise.allSettled(list.map((item, idx) => Promise.resolve().then(() => workerFn(item, idx))));
+  }
+  const results = new Array(list.length);
+  let cursor = 0;
+  const workerCount = Math.min(limit, list.length);
+  const runners = Array.from({ length: workerCount }, async () => {
+    while (cursor < list.length) {
+      const idx = cursor++;
+      try {
+        const value = await workerFn(list[idx], idx);
+        results[idx] = { status: 'fulfilled', value };
+      } catch (reason) {
+        results[idx] = { status: 'rejected', reason };
+      }
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
 class CdpInjector extends EventEmitter {
   constructor(options = {}) {
     super();
@@ -176,6 +206,9 @@ class CdpInjector extends EventEmitter {
     this.timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 5000;
     this.cdpOptions = options.cdpOptions || {};
     this.reinjectDebounceMs = Number(options.reinjectDebounceMs) >= 0 ? Number(options.reinjectDebounceMs) : 150;
+    this.injectConcurrency = Number(options.injectConcurrency) >= 1
+      ? Math.floor(Number(options.injectConcurrency))
+      : DEFAULT_INJECT_CONCURRENCY;
     this.getHostSettingsOption = options.getHostSettings || null;
     this.getPluginMetaMapOption = options.getPluginMetaMap || null;
     this.getPluginSettingsOption = options.getPluginSettings || null;
@@ -559,28 +592,66 @@ class CdpInjector extends EventEmitter {
     return true;
   }
 
+  async _disposeMountedPlugins(session, concurrency = this.injectConcurrency) {
+    const pids = Array.from(session.mountedPlugins.keys());
+    if (pids.length === 0) return;
+    await runWithConcurrency(pids, concurrency, async (pid) => {
+      await this.disposePluginFromSession(session, pid).catch(() => {});
+    });
+    session.mountedPlugins.clear();
+  }
+
+  async _injectActivePlugins(session, concurrency = this.injectConcurrency) {
+    if (session.closed || !session.client?.ws) {
+      return { pluginsInjected: 0, errors: [] };
+    }
+    const entries = Array.isArray(session.activePlugins) ? session.activePlugins : [];
+    if (entries.length === 0) {
+      return { pluginsInjected: 0, errors: [] };
+    }
+    if (
+      !session.frameId &&
+      entries.some((e) => (e?.trustPolicy?.world || 'isolated') === 'isolated' && e?.manifest?.renderer)
+    ) {
+      session.frameId = await session.client.getMainFrameId();
+    }
+
+    let pluginsInjected = 0;
+    const errors = [];
+    const settled = await runWithConcurrency(entries, concurrency, async (entry) => {
+      if (session.closed || !session.client?.ws) {
+        return { ok: true, skipped: true };
+      }
+      return this.injectPluginIntoSession(session, entry);
+    });
+
+    settled.forEach((res, idx) => {
+      const entry = entries[idx];
+      if (res.status === 'fulfilled') {
+        if (!res.value?.skipped) pluginsInjected++;
+      } else if (!session.closed) {
+        const err = res.reason;
+        this.recordMountError(session, entry.id, err);
+        errors.push({ pluginId: entry.id, error: err?.message || String(err) });
+      }
+    });
+
+    return { pluginsInjected, errors };
+  }
+
   async reinjectSession(session) {
     if (session.closed || session.reinjectInFlight) return;
     session.reinjectInFlight = true;
     try {
-      for (const pid of Array.from(session.mountedPlugins.keys())) {
-        await this.disposePluginFromSession(session, pid).catch(() => {});
-      }
-      session.mountedPlugins.clear();
+      await this._disposeMountedPlugins(session);
+      if (session.closed || !session.client?.ws) return;
       session.mountErrors?.clear();
       session.frameId = await session.client.getMainFrameId();
+      if (session.closed || !session.client?.ws) return;
       await this.injectHostShell(session);
-      const errors = [];
-      let pluginsInjected = 0;
-      for (const entry of session.activePlugins) {
-        try {
-          const res = await this.injectPluginIntoSession(session, entry);
-          if (!res.skipped) pluginsInjected++;
-        } catch (err) {
-          this.recordMountError(session, entry.id, err);
-          errors.push({ pluginId: entry.id, error: err?.message || String(err) });
-        }
-      }
+      if (session.closed || !session.client?.ws) return;
+      const { pluginsInjected, errors } = await this._injectActivePlugins(session);
+      if (session.closed) return;
       if (errors.length > 0) {
         await this.syncPluginMeta(null, session).catch(() => {});
       }
@@ -664,17 +735,7 @@ class CdpInjector extends EventEmitter {
       session.frameId = await client.getMainFrameId();
       await this.injectHostShell(session);
 
-      const errors = [];
-      let pluginsInjected = 0;
-      for (const entry of session.activePlugins) {
-        try {
-          const res = await this.injectPluginIntoSession(session, entry);
-          if (!res.skipped) pluginsInjected++;
-        } catch (err) {
-          this.recordMountError(session, entry.id, err);
-          errors.push({ pluginId: entry.id, error: err?.message || String(err) });
-        }
-      }
+      const { pluginsInjected, errors } = await this._injectActivePlugins(session);
       if (errors.length > 0) {
         await this.syncPluginMeta(null, session).catch(() => {});
       }
@@ -810,13 +871,10 @@ class CdpInjector extends EventEmitter {
     let pluginsInjected = 0;
     const errors = [];
 
-    for (const session of this.sessions.values()) {
-      if (session.closed || !session.client?.ws) continue;
+    const liveSessions = Array.from(this.sessions.values()).filter((s) => !s.closed && s.client?.ws);
+    await runWithConcurrency(liveSessions, this.injectConcurrency, async (session) => {
       try {
-        for (const pid of Array.from(session.mountedPlugins.keys())) {
-          await this.disposePluginFromSession(session, pid);
-        }
-        session.mountedPlugins.clear();
+        await this._disposeMountedPlugins(session);
         session.mountErrors?.clear();
         session.activePlugins = Array.from(this.lastActivePlugins);
         try {
@@ -828,21 +886,10 @@ class CdpInjector extends EventEmitter {
           options?.restoreView ? { initialView: options.restoreView } : {}
         );
 
-        let sessionPluginsInjected = 0;
-        const sessionErrors = [];
-        for (const entry of session.activePlugins) {
-          try {
-            const res = await this.injectPluginIntoSession(session, entry);
-            if (!res.skipped) {
-              sessionPluginsInjected++;
-              pluginsInjected++;
-            }
-          } catch (err) {
-            const msg = err?.message || String(err);
-            this.recordMountError(session, entry.id, err);
-            sessionErrors.push({ pluginId: entry.id, error: msg });
-            errors.push({ targetId: session.targetId, pluginId: entry.id, error: msg });
-          }
+        const { pluginsInjected: sessionPluginsInjected, errors: sessionErrors } = await this._injectActivePlugins(session);
+        pluginsInjected += sessionPluginsInjected;
+        for (const se of sessionErrors) {
+          errors.push({ targetId: session.targetId, pluginId: se.pluginId, error: se.error });
         }
         if (sessionErrors.length > 0) {
           await this.syncPluginMeta(null, session).catch(() => {});
@@ -857,7 +904,7 @@ class CdpInjector extends EventEmitter {
       } catch (err) {
         errors.push({ targetId: session.targetId, error: err?.message || String(err) });
       }
-    }
+    });
 
     return { ok: errors.length === 0, sessionsUpdated, pluginsInjected, errors };
   }
@@ -891,6 +938,8 @@ class CdpInjector extends EventEmitter {
 
 module.exports = {
   DEFAULT_HOST_BUNDLE_PATH,
+  DEFAULT_INJECT_CONCURRENCY,
+  runWithConcurrency,
   bundlePluginRendererSource,
   buildHostBootstrapScript,
   buildMainWorldPluginScript,

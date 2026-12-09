@@ -55,11 +55,14 @@
 
 ### 3.2 持续发布（`.github/workflows/release.yml`）
 
-- **双触发机制**：
+- **三触发机制**：
   - **Tag 驱动**：推送协调全量 tag `vX.Y.Z`（含 `-rc.N` 自动路由到 `staging`）或单包 tag `host@X.Y.Z`、`plugin-<name>@X.Y.Z`、`registry@X.Y.Z`。
+  - **Release PR 合并一键触发**：带 `release` 标签且正文声明 `Release-Tag: <tag>`（或标题 `chore(release): <tag>`）的 PR 合入 `main` 后，由 `prepare-release` 校验 5 重守卫并自动创建推送 annotated tag，在同一流水线内完成发版。
   - **手动演练/发布 (`workflow_dispatch`)**：可选 `staging` / `production`、`target`（`all` 或指定包/tag），默认 `dry_run: true` 防误操作。
+- **单包 vs 全量构建分流**：全量（`v*.*.*` / `all`）与 `host@*` 构建三端桌面 Launcher 并附带 6 个安装包资产；`plugin-*@*` / `registry@*` 单包发版跳过三端 Launcher 构建，仅上传 `release-manifest.json` 与单包 `.tgz`。
 - **多平台流水线**：
-  1. `preflight-verify`：Web UI 构建校验 + `npm run verify` + `scripts/release.js plan` 版本与 `registry.json` SHA-512 一致性检查。
+  1. `prepare-release`：解析触发参数、执行 Release PR 5 重守卫与 `plan` 一致性校验、幂等打 tag（普通 PR 合并直接跳过，不消耗后续 runner）。
+  2. `preflight-verify`：Web UI 构建校验 + `npm run verify` + `scripts/release.js plan` 版本与 `registry.json` SHA-512 一致性检查。
   2. `pack-snapshot`（`macos-latest`）：运行 `scripts/release.js pack` 生成全部 `.tgz` 与 `release-manifest.json`，预编译 macOS 通用架构托盘 helper，并通过 `npm run build:wrappers -- --platform macos` 构建 `agy-daddy-launcher-macos.dmg`。
   3. `pack-windows-wrapper`（`windows-latest`）：通过 Inno Setup（`ISCC.exe`）构建 `agy-daddy-launcher-windows-setup.exe`。
   4. `pack-linux-wrappers`（`ubuntu-latest`）：构建 `agy-daddy-launcher-linux.deb`、`agy-daddy-launcher-linux.rpm` 与 `agy-daddy-launcher-linux.AppImage`（使用经 SHA-256 校验的固定版本 `appimagetool` `1.9.1`）。
@@ -109,7 +112,7 @@ node scripts/release.js rollback --env production --target all --to-version 1.0.
 
 - **本地基线检查**：`npm run release:healthcheck`（即 `node scripts/release.js healthcheck --mode local`）校验 `host-renderer.js` 编译语法、两个 `dist/web/index.html`、`registry.json` 矩阵及 `agy-daddy doctor --json`。
 - **远端发布后检查**：`node scripts/release.js healthcheck --mode npm --env <env> --target <target> --retries 6 --retry-delay-ms 5000` 校验目标版本已进入 npm registry、对应 `dist-tag` 指针准确且 `dist.integrity` 存在。
-- **失败告警**：`release.yml` 在 `post-release-verify` 失败时打印精确的 `rollback` 执行命令，并在配置了 `secrets.RELEASE_ALERT_WEBHOOK_URL` 时自动向外部通知端点发送结构化 JSON 告警。
+- **失败与结果通知**：`release.yml` 在 `post-release-verify` 失败时打印精确的 `rollback` 执行命令，并在 `notify-release` 收尾 job 中支持可选 Gotify 推送（配置 `secrets.GOTIFY_URL` 与 `secrets.GOTIFY_TOKEN` 时发送成功/失败通知，未配置安全跳过）与 `secrets.RELEASE_ALERT_WEBHOOK_URL` 失败告警。
 
 ---
 

@@ -20,6 +20,7 @@
     "analyze": "node scripts/monorepo.js analyze",
     "verify": "node scripts/monorepo.js verify",
     "release:plan": "node scripts/release.js plan",
+    "release:bump": "node scripts/release.js bump",
     "release:pack": "node scripts/release.js pack",
     "release:dry-run": "node scripts/release.js publish --dry-run",
     "release:healthcheck": "node scripts/release.js healthcheck --mode local",

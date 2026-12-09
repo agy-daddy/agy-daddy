@@ -848,6 +848,43 @@
         "zh-CN": "Codex 外部智能体",
         "en": "Codex Agent Adapter"
       }
+    },
+    {
+      "id": "community.claude-code-agent",
+      "shortName": "claude-code-agent",
+      "publisher": "community",
+      "name": "Claude Code 外部智能体",
+      "description": {
+        "zh-CN": "通过 ACP 桥接接入本机或 WSL 中的 Claude Code CLI，支持全量运行时与脱敏认证探测、Worktree 权限边界与零落盘结果交接",
+        "en": "Connect local or WSL Claude Code CLI via ACP bridge with full runtime/WSL probing, redacted auth diagnostics, Worktree permission guard, and zero-disk handoff"
+      },
+      "layer": 4,
+      "category": "agents",
+      "tags": [
+        "agents",
+        "claude-code",
+        "acp",
+        "cli",
+        "external-agent"
+      ],
+      "trustLevel": "T1",
+      "defaultEnabled": false,
+      "version": "1.2.0",
+      "npmPackage": "@agy-daddy/plugin-claude-code-agent",
+      "repo": "https://github.com/agy-daddy/agy-daddy.git",
+      "subpath": "agy-daddy-plugin-claude-code-agent",
+      "localRepo": "agy-daddy-plugin-claude-code-agent",
+      "engines": {
+        "agyDaddy": "^1.2.0"
+      },
+      "permissions": [
+        "agents:adapter"
+      ],
+      "manifestSha512": "sha512-lLrL1mS0MIgpYVoRetZBNDde+pdkGRVFY0Xr62+zaon7Qv+/GS5OLVbzEIdncdbSXWaz05uanFiyUT3kXmMwVw==",
+      "displayName": {
+        "zh-CN": "Claude Code 外部智能体",
+        "en": "Claude Code Agent Adapter"
+      }
     }
   ]
 }

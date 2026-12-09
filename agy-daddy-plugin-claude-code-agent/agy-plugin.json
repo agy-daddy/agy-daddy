@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "id": "community.claude-code-agent",
+  "publisher": "community",
+  "version": "1.2.0",
+  "license": "MIT",
+  "displayName": {
+    "zh-CN": "Claude Code 外部智能体",
+    "en": "Claude Code Agent Adapter"
+  },
+  "description": {
+    "zh-CN": "通过 ACP 桥接接入本机或 WSL 中的 Claude Code CLI，支持全量运行时与脱敏认证探测、Worktree 权限边界与零落盘结果交接",
+    "en": "Connect local or WSL Claude Code CLI via ACP bridge with full runtime/WSL probing, redacted auth diagnostics, Worktree permission guard, and zero-disk handoff"
+  },
+  "engines": {
+    "agyDaddy": "^1.2.0"
+  },
+  "main": "./src/node.js",
+  "world": "isolated",
+  "activationEvents": [
+    "onStartup"
+  ],
+  "permissions": [
+    "agents:adapter"
+  ],
+  "contributes": {
+    "agents.adapters": [
+      {
+        "id": "claude-code",
+        "displayName": {
+          "zh-CN": "Claude Code",
+          "en": "Claude Code"
+        }
+      }
+    ],
+    "settings": {
+      "schema": "./settings.schema.json"
+    },
+    "locales": "./locales"
+  }
+}

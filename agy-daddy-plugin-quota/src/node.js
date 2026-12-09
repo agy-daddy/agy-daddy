@@ -2,6 +2,8 @@
 
 const { buildModelQuotaSnapshot, DEFAULT_CAPSULE_COLOR_RULES } = require('./quota-engine');
 const { fetchAgyUsage, clearCliCaches } = require('./cli-usage-source');
+const { normalizeHiddenModels } = require('./model-visibility');
+const { serializeModelShortcuts } = require('./model-switcher');
 
 const MIN_POLL_INTERVAL_MS = 30000;
 const DEFAULT_POLL_INTERVAL_MS = 60000;
@@ -55,7 +57,11 @@ function normalizeQuotaSettings(raw = {}) {
     topbarCountdownMode,
     quotaDisplayMode: src.quotaDisplayMode === 'used' ? 'used' : 'remaining',
     capsuleColorRules,
-    quotaUsageEnabled: src.quotaUsageEnabled === true
+    quotaUsageEnabled: src.quotaUsageEnabled === true,
+    enableModelVisibilityManager: src.enableModelVisibilityManager !== false,
+    enableEffortQuickSwitch: src.enableEffortQuickSwitch !== false,
+    hiddenModels: normalizeHiddenModels(src.hiddenModels),
+    modelShortcuts: serializeModelShortcuts(src.modelShortcuts)
   };
 }
 

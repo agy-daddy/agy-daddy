@@ -45,6 +45,7 @@
     }
   },
   "permissions": [
+    "dom:read",
     "dom:write",
     "rpc:read",
     "bridge:route",

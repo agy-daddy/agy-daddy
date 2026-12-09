@@ -100,6 +100,40 @@
           { "value": "#71717a", "label": { "zh-CN": "灰色", "en": "Gray" } }
         ]
       }
+    },
+    {
+      "key": "enableModelVisibilityManager",
+      "type": "boolean",
+      "default": true,
+      "group": { "zh-CN": "模型与快捷键", "en": "Models & Shortcuts" },
+      "label": { "zh-CN": "原生模型列表 Show / Hide 管理", "en": "Native model list Show / Hide manager" },
+      "description": { "zh-CN": "在原生模型下拉框标题栏注入设置齿轮，支持隐藏不常用模型（锁定当前激活模型）并自动折叠空分组", "en": "Inject a gear toggle into the native model dropdown header to show/hide models (locks active model) and collapse empty groups" }
+    },
+    {
+      "key": "enableEffortQuickSwitch",
+      "type": "boolean",
+      "default": true,
+      "group": { "zh-CN": "模型与快捷键", "en": "Models & Shortcuts" },
+      "label": { "zh-CN": "配额面板 Effort 思考档位速切", "en": "Effort quick-switch in quota panel" },
+      "description": { "zh-CN": "在配额面板内提供当前模型 Effort 思考档位步进速切控件", "en": "Show Effort level stepper controls inside the quota popover panel" }
+    },
+    {
+      "key": "hiddenModels",
+      "type": "list",
+      "maxItems": 100,
+      "default": [],
+      "group": { "zh-CN": "模型与快捷键", "en": "Models & Shortcuts" },
+      "label": { "zh-CN": "已隐藏模型列表", "en": "Hidden models" },
+      "description": { "zh-CN": "跨重启持久化的隐藏模型 ID 列表；可通过原生下拉框 Show / Hide 齿轮或此处管理", "en": "Persisted list of hidden model IDs; managed via the native dropdown Show / Hide gear or here" }
+    },
+    {
+      "key": "modelShortcuts",
+      "type": "list",
+      "maxItems": 50,
+      "default": [],
+      "group": { "zh-CN": "模型与快捷键", "en": "Models & Shortcuts" },
+      "label": { "zh-CN": "模型与档位快捷键映射", "en": "Model & effort shortcuts" },
+      "description": { "zh-CN": "自定义快捷键列表（格式 action=Shortcut，如 modelNext=Alt+Shift+]），推荐在配额面板「快捷键」浮层中录制", "en": "Custom shortcut mappings (format action=Shortcut, e.g. modelNext=Alt+Shift+]); recommended to record via the Quota panel Shortcuts overlay" }
     }
   ]
 }

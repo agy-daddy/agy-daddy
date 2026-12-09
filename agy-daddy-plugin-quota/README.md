@@ -7,7 +7,7 @@ Agy-Daddy Layer 3 额度监测插件：Gemini / Claude-3P / Argon / Carbon 配�
 
 - **npm 包名**：`@agy-daddy/plugin-quota`
 - **Layer 层级**：Layer 3（配额与模型状态监控层）
-- **信任等级**：社区扩展（声明 `dom:write`、`rpc:read`、`bridge:route`、`native:install` 权限）
+- **信任等级**：社区扩展（声明 `dom:read`、`dom:write`、`rpc:read`、`bridge:route`、`native:install`、`process:spawn` 权限）
 - **适用场景**：多模型配额实时剩余比例监测、用尽告警与倒计时提醒。
 
 ---
@@ -24,6 +24,8 @@ Agy-Daddy Layer 3 额度监测插件：Gemini / Claude-3P / Argon / Carbon 配�
   - **窗口隐藏与空闲暂停**：在客户端窗口隐藏（`document.visibilityState === 'hidden'`）或用户空闲时自动暂停轮询，切回活跃窗口时再按需恢复；
   - **403/429 立即退避**：当底层接口返回 `HTTP 403` 或 `HTTP 429` 响应时，立即停止重试并进入退避熔断保护，防止持续请求导致更严厉的限制。
   - **默认告警阶梯**：剩余 <= 15% 红色警告，剩余 <= 35% 橙色警告。
+- **原生模型列表 Show / Hide 管理**：在原生模型下拉框标题栏注入轻量设置齿轮进入 `Show / Hide` 编辑态，支持按模型隐藏不常用项（锁定当前激活模型不可隐藏）、一键 `Show all` 恢复、自动折叠空分组与连续分隔线，隐藏名单跨重启持久化并同步从 `modelNext` / `modelPrev` 循环中过滤。
+- **Effort 思考档位速切与自定义快捷键**：在配额面板内提供当前模型 Effort 思考档位步进速切控件，以及二级快捷键录制浮层（支持直达模型/档位预设、上下轮切模型、Effort 升降档，拦截单键裸字母冲突并遵守编辑态安全放行）。
 
 ---
 
@@ -55,6 +57,10 @@ agy-daddy plugin install npm:@agy-daddy/plugin-quota
 | `topbarCountdownMode` | `enum` | `"both"` | 顶栏附带最近重置倒计时：可选 `both`（同时显示 5h 与周重置）、`fiveHours`（仅 5 小时）、`weekly`（仅每周重置）、`none`（隐藏倒计时） |
 | `quotaDisplayMode` | `enum` | `"remaining"` | 额度显示方式：`remaining`（显示剩余百分比）或 `used`（显示已消耗百分比） |
 | `capsuleColorRules` | `list` | `["any:remaining<=15:#ef4444","any:remaining<=35:#f59e0b"]` | 胶囊颜色规则：配置当配额比例触碰指定阈值时的色彩表现规则（如任意模型剩余不足 15% 标红） |
+| `enableModelVisibilityManager` | `boolean` | `true` | 原生模型列表 Show / Hide 管理开关：在原生模型下拉框标题栏注入设置齿轮，支持隐藏不常用模型并自动折叠空分组 |
+| `enableEffortQuickSwitch` | `boolean` | `true` | 配额面板 Effort 思考档位速切开关：在配额浮窗内提供当前模型 Effort 档位步进控件 |
+| `hiddenModels` | `list` | `[]` | 已隐藏模型 ID 列表（跨重启持久化，同步从 `modelNext` / `modelPrev` 循环中过滤） |
+| `modelShortcuts` | `list` | `[]` | 自定义模型与 Effort 快捷键映射（支持直达预设、上下轮切模型与 Effort 升降档） |
 
 ---
 
@@ -62,7 +68,7 @@ agy-daddy plugin install npm:@agy-daddy/plugin-quota
 
 严格依据 `agy-plugin.json` 声明：
 
-- **Permissions**：`dom:write`、`rpc:read`、`bridge:route`、`native:install`
+- **Permissions**：`dom:read`、`dom:write`、`rpc:read`、`bridge:route`、`native:install`、`process:spawn`
 - **Requires Anchors**：
   - `topbar.rightCluster`：顶栏右侧集群锚点（用于挂载配额监测胶囊）
 - **Services (provides)**：

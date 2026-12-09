@@ -7,6 +7,15 @@ const {
   DEFAULT_CAPSULE_COLOR_RULES,
   evaluateCapsuleColorRules
 } = require('./quota-engine');
+const {
+  normalizeHiddenModels,
+  createModelVisibilityManager
+} = require('./model-visibility');
+const {
+  EFFORT_LEVELS,
+  serializeModelShortcuts,
+  createModelSwitcher
+} = require('./model-switcher');
 const LOCALE_ZH_CN = require('../locales/zh-CN.json');
 const LOCALE_EN = require('../locales/en.json');
 
@@ -150,7 +159,11 @@ function normalizeQuotaSettings(raw = {}) {
     topbarCountdownMode,
     quotaDisplayMode: src.quotaDisplayMode === 'used' ? 'used' : 'remaining',
     capsuleColorRules,
-    quotaUsageEnabled: src.quotaUsageEnabled === true
+    quotaUsageEnabled: src.quotaUsageEnabled === true,
+    enableModelVisibilityManager: src.enableModelVisibilityManager !== false,
+    enableEffortQuickSwitch: src.enableEffortQuickSwitch !== false,
+    hiddenModels: normalizeHiddenModels(src.hiddenModels),
+    modelShortcuts: serializeModelShortcuts(src.modelShortcuts)
   };
 }
 
@@ -334,6 +347,92 @@ const QUOTA_PANEL_CSS = `
     transition: none;
   }
 }
+
+#agy-quota-panel .ag-quota-effort-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#agy-quota-panel .ag-quota-effort-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+#agy-quota-panel .ag-quota-effort-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#agy-quota-panel .ag-quota-effort-level {
+  min-width: 72px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ag-text-primary);
+}
+
+#agy-quota-panel .ag-quota-shortcuts-overlay {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+#agy-quota-panel .ag-quota-shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--ag-border-subtle, rgba(128, 128, 128, 0.16));
+}
+
+#agy-quota-panel .ag-quota-shortcut-label {
+  font-size: 12px;
+  color: var(--ag-text-primary);
+  min-width: 0;
+  flex: 1 1 140px;
+}
+
+#agy-quota-panel .ag-quota-shortcut-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+#agy-quota-panel .ag-quota-shortcut-key[aria-pressed="true"] {
+  border-color: var(--ag-border-accent, currentColor);
+  background: var(--ag-bg-accent, rgba(59, 130, 246, 0.12));
+}
+
+#agy-quota-panel .ag-quota-preset-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+#agy-quota-panel .ag-quota-preset-input,
+#agy-quota-panel .ag-quota-preset-select {
+  min-width: 0;
+  flex: 1 1 120px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ag-border-subtle, rgba(128, 128, 128, 0.25));
+  background: var(--ag-bg-surface, transparent);
+  color: var(--ag-text-primary, inherit);
+  font-size: 12px;
+}
 `.trim();
 
 async function mount(ctx, options = {}) {
@@ -366,6 +465,9 @@ async function mount(ctx, options = {}) {
   let consentActionPending = false;
   let isManualRefreshing = false;
   let lastRefreshError = '';
+  let isShortcutsOpen = false;
+  let presetDraftModel = '';
+  let presetDraftEffort = '';
 
   const stopQuotaStyles = typeof ctx.styles?.inject === 'function'
     ? ctx.styles.inject(QUOTA_PANEL_CSS, { scope: 'shadow', id: 'quota-panel-styles' })
@@ -382,6 +484,42 @@ async function mount(ctx, options = {}) {
     if (globalThis.navigator?.language) return String(globalThis.navigator?.language);
     return 'zh-CN';
   }
+
+  const switcher = createModelSwitcher(ctx, {
+    document: docRef,
+    modelShortcuts: settings.modelShortcuts,
+    hiddenModels: settings.hiddenModels,
+    enableEffortQuickSwitch: settings.enableEffortQuickSwitch,
+    initialEffortLevel: options.initialEffortLevel || '',
+    initialModelLabel: options.initialModelLabel || '',
+    onStepEffort: options.onStepEffort,
+    onSwitchModel: options.onSwitchModel,
+    onChange: () => {
+      if (!isDisposed) renderPanel();
+    }
+  });
+  disposers.push(() => switcher.dispose());
+
+  const visibilityManager = createModelVisibilityManager(ctx, {
+    document: docRef,
+    enabled: settings.enableModelVisibilityManager,
+    hiddenModels: settings.hiddenModels,
+    getLabels: () => {
+      const loc = resolveActiveLocale();
+      return {
+        gearTitle: t(loc, 'visibility.gear.title', 'Show / Hide'),
+        gearLabel: t(loc, 'visibility.gear.label', 'Show / Hide'),
+        doneLabel: t(loc, 'visibility.edit.done', 'Done'),
+        showAllLabel: t(loc, 'visibility.showAll', 'Show all'),
+        lockedLabel: t(loc, 'visibility.locked', 'Active')
+      };
+    },
+    onHiddenModelsChange: (nextHidden) => {
+      settings = { ...settings, hiddenModels: nextHidden };
+      switcher.setHiddenModels(nextHidden);
+    }
+  });
+  disposers.push(() => visibilityManager.dispose());
 
   function isCliConsentPending() {
     if (!settings.quotaUsageEnabled) return false;
@@ -582,6 +720,20 @@ async function mount(ctx, options = {}) {
     toolbar.appendChild(chipsWrap);
 
     const actionsWrap = buildEl(panelDoc, 'div', 'ag-channels-row');
+    const shortcutsBtn = buildEl(panelDoc, 'button', 'ag-btn');
+    shortcutsBtn.type = 'button';
+    shortcutsBtn.setAttribute('data-quota-open-shortcuts', 'true');
+    shortcutsBtn.setAttribute('aria-expanded', isShortcutsOpen ? 'true' : 'false');
+    shortcutsBtn.textContent = t(activeLocale, 'shortcuts.open', '快捷键');
+    shortcutsBtn.addEventListener('click', () => {
+      lastActivityAt = nowFn();
+      isIdle = false;
+      isShortcutsOpen = !isShortcutsOpen;
+      if (!isShortcutsOpen) switcher.cancelRecording();
+      renderPanel();
+    });
+    actionsWrap.appendChild(shortcutsBtn);
+
     if (typeof ctx.hostDom?.openNativeSettings === 'function') {
       const modelsBtn = buildEl(panelDoc, 'button', 'ag-btn');
       modelsBtn.type = 'button';
@@ -612,6 +764,195 @@ async function mount(ctx, options = {}) {
     actionsWrap.appendChild(refreshBtn);
     toolbar.appendChild(actionsWrap);
     panelNode.appendChild(toolbar);
+
+    const switcherState = switcher.getState();
+
+    if (isShortcutsOpen) {
+      const overlay = buildEl(panelDoc, 'div', 'settings-card-box ag-quota-shortcuts-overlay');
+      overlay.setAttribute('data-quota-shortcuts-overlay', 'true');
+      overlay.setAttribute('data-agy-quota-owned', 'true');
+
+      const ovHead = buildEl(panelDoc, 'div', 'ag-card-title');
+      ovHead.appendChild(buildEl(panelDoc, 'span', '', t(activeLocale, 'shortcuts.title', '模型与 Effort 快捷键')));
+      const ovHeadActions = buildEl(panelDoc, 'div', 'ag-channels-row');
+
+      const resetBtn = buildEl(panelDoc, 'button', 'ag-btn', t(activeLocale, 'shortcuts.reset', '恢复默认'));
+      resetBtn.type = 'button';
+      resetBtn.setAttribute('data-quota-shortcuts-reset', 'true');
+      resetBtn.addEventListener('click', () => {
+        lastActivityAt = nowFn();
+        switcher.resetShortcuts();
+      });
+      ovHeadActions.appendChild(resetBtn);
+
+      const closeBtn = buildEl(panelDoc, 'button', 'ag-btn', t(activeLocale, 'shortcuts.close', '关闭'));
+      closeBtn.type = 'button';
+      closeBtn.setAttribute('data-quota-shortcuts-close', 'true');
+      closeBtn.addEventListener('click', () => {
+        isShortcutsOpen = false;
+        switcher.cancelRecording();
+        renderPanel();
+      });
+      ovHeadActions.appendChild(closeBtn);
+      ovHead.appendChild(ovHeadActions);
+      overlay.appendChild(ovHead);
+
+      if (switcherState.recordingError) {
+        const errBanner = buildEl(panelDoc, 'div', 'ag-quota-status-card');
+        errBanner.setAttribute('data-tone', 'danger');
+        errBanner.setAttribute('role', 'alert');
+        const msgKey = switcherState.recordingError === 'conflict'
+          ? 'shortcuts.error.conflict'
+          : 'shortcuts.error.bareKey';
+        errBanner.appendChild(buildEl(panelDoc, 'div', 'ag-quota-status-desc', t(activeLocale, msgKey)));
+        overlay.appendChild(errBanner);
+      }
+
+      const renderShortcutSlotRow = (slotId, labelText, currentCombo, extraActionBtn = null) => {
+        const row = buildEl(panelDoc, 'div', 'ag-quota-shortcut-row');
+        row.appendChild(buildEl(panelDoc, 'span', 'ag-quota-shortcut-label', labelText));
+        const ctrls = buildEl(panelDoc, 'div', 'ag-quota-shortcut-controls');
+        const isRec = switcherState.recordingTarget === slotId;
+        const recBtn = buildEl(
+          panelDoc,
+          'button',
+          'ag-btn ag-quota-shortcut-key',
+          isRec
+            ? t(activeLocale, 'shortcuts.recording', '请按组合键...')
+            : (currentCombo || t(activeLocale, 'shortcuts.unbound', '未绑定'))
+        );
+        recBtn.type = 'button';
+        recBtn.setAttribute('data-quota-record-slot', slotId);
+        recBtn.setAttribute('aria-pressed', isRec ? 'true' : 'false');
+        recBtn.addEventListener('click', () => {
+          if (isRec) switcher.cancelRecording();
+          else switcher.startRecording(slotId);
+        });
+        ctrls.appendChild(recBtn);
+
+        if (currentCombo) {
+          const clrBtn = buildEl(panelDoc, 'button', 'ag-btn', t(activeLocale, 'shortcuts.clear', '清除'));
+          clrBtn.type = 'button';
+          clrBtn.setAttribute('data-quota-clear-slot', slotId);
+          clrBtn.addEventListener('click', () => switcher.clearShortcut(slotId));
+          ctrls.appendChild(clrBtn);
+        }
+        if (extraActionBtn) ctrls.appendChild(extraActionBtn);
+        row.appendChild(ctrls);
+        overlay.appendChild(row);
+      };
+
+      const actionSlots = [
+        ['modelNext', t(activeLocale, 'shortcuts.action.modelNext', '下一模型（跳过隐藏）')],
+        ['modelPrev', t(activeLocale, 'shortcuts.action.modelPrev', '上一模型（跳过隐藏）')],
+        ['effortUp', t(activeLocale, 'shortcuts.action.effortUp', '提高 Effort 档位')],
+        ['effortDown', t(activeLocale, 'shortcuts.action.effortDown', '降低 Effort 档位')]
+      ];
+      for (const [slotId, slotLabel] of actionSlots) {
+        renderShortcutSlotRow(slotId, slotLabel, switcherState.shortcuts[slotId] || '');
+      }
+
+      if (switcherState.shortcuts.presets.length > 0) {
+        overlay.appendChild(buildEl(panelDoc, 'div', 'ag-muted', t(activeLocale, 'shortcuts.preset.title', '直达模型 / 档位预设')));
+        for (const preset of switcherState.shortcuts.presets) {
+          const rmBtn = buildEl(panelDoc, 'button', 'ag-btn', '×');
+          rmBtn.type = 'button';
+          rmBtn.setAttribute('data-quota-remove-preset', preset.id);
+          rmBtn.addEventListener('click', () => switcher.removePreset(preset.id));
+          const pLabel = preset.effort ? `${preset.modelId} (${preset.effort})` : preset.modelId;
+          renderShortcutSlotRow(preset.id, pLabel, preset.shortcut || '', rmBtn);
+        }
+      }
+
+      const presetForm = buildEl(panelDoc, 'div', 'ag-quota-preset-form');
+      const modelInput = buildEl(panelDoc, 'input', 'ag-quota-preset-input');
+      modelInput.type = 'text';
+      modelInput.value = presetDraftModel;
+      modelInput.placeholder = t(activeLocale, 'shortcuts.preset.modelPlaceholder', '模型 ID 或名称');
+      modelInput.setAttribute('data-quota-preset-model-input', 'true');
+      modelInput.addEventListener('input', (e) => {
+        presetDraftModel = e?.target?.value ?? '';
+      });
+
+      const effortSelect = buildEl(panelDoc, 'select', 'ag-quota-preset-select');
+      effortSelect.setAttribute('data-quota-preset-effort-select', 'true');
+      const anyOpt = buildEl(panelDoc, 'option', '', t(activeLocale, 'shortcuts.preset.effortAny', '保持当前 Effort'));
+      anyOpt.value = '';
+      effortSelect.appendChild(anyOpt);
+      for (const lvl of EFFORT_LEVELS) {
+        const opt = buildEl(panelDoc, 'option', '', t(activeLocale, `effort.level.${lvl}`, lvl));
+        opt.value = lvl;
+        if (presetDraftEffort === lvl) opt.selected = true;
+        effortSelect.appendChild(opt);
+      }
+      effortSelect.addEventListener('change', (e) => {
+        presetDraftEffort = e?.target?.value ?? '';
+      });
+
+      const addPresetBtn = buildEl(panelDoc, 'button', 'ag-btn', t(activeLocale, 'shortcuts.preset.add', '添加直达预设'));
+      addPresetBtn.type = 'button';
+      addPresetBtn.setAttribute('data-quota-add-preset', 'true');
+      addPresetBtn.addEventListener('click', () => {
+        const res = switcher.addPreset(presetDraftModel, presetDraftEffort);
+        if (res.ok) {
+          presetDraftModel = '';
+          presetDraftEffort = '';
+        }
+      });
+
+      presetForm.appendChild(modelInput);
+      presetForm.appendChild(effortSelect);
+      presetForm.appendChild(addPresetBtn);
+      overlay.appendChild(presetForm);
+
+      panelNode.appendChild(overlay);
+    }
+
+    if (settings.enableEffortQuickSwitch) {
+      const effortCard = buildEl(panelDoc, 'div', 'settings-card-box ag-quota-effort-row');
+      effortCard.setAttribute('data-quota-effort-card', 'true');
+      const info = buildEl(panelDoc, 'div', 'ag-quota-effort-info');
+      info.appendChild(buildEl(panelDoc, 'span', 'ag-card-title', t(activeLocale, 'effort.title', 'Effort 思考档位')));
+      const modelSub = switcherState.currentModelLabel
+        ? switcherState.currentModelLabel
+        : t(activeLocale, 'effort.unavailable', '当前模型未检测到 Effort 档位控件');
+      info.appendChild(buildEl(panelDoc, 'span', 'ag-muted', modelSub));
+      effortCard.appendChild(info);
+
+      const stepper = buildEl(panelDoc, 'div', 'ag-quota-effort-stepper');
+      const downBtn = buildEl(panelDoc, 'button', 'ag-btn', '−');
+      downBtn.type = 'button';
+      downBtn.setAttribute('data-quota-effort-down', 'true');
+      downBtn.setAttribute('aria-label', t(activeLocale, 'effort.down', '降低 Effort 档位'));
+      downBtn.addEventListener('click', () => {
+        lastActivityAt = nowFn();
+        switcher.stepEffort(-1);
+      });
+
+      const curLvl = switcherState.currentEffortLevel || 'medium';
+      const lvlBadge = buildEl(
+        panelDoc,
+        'span',
+        'ag-quota-effort-level',
+        t(activeLocale, `effort.level.${curLvl}`, curLvl)
+      );
+      lvlBadge.setAttribute('data-quota-effort-level', curLvl);
+
+      const upBtn = buildEl(panelDoc, 'button', 'ag-btn', '+');
+      upBtn.type = 'button';
+      upBtn.setAttribute('data-quota-effort-up', 'true');
+      upBtn.setAttribute('aria-label', t(activeLocale, 'effort.up', '提高 Effort 档位'));
+      upBtn.addEventListener('click', () => {
+        lastActivityAt = nowFn();
+        switcher.stepEffort(1);
+      });
+
+      stepper.appendChild(downBtn);
+      stepper.appendChild(lvlBadge);
+      stepper.appendChild(upBtn);
+      effortCard.appendChild(stepper);
+      panelNode.appendChild(effortCard);
+    }
 
     if (lastRefreshError) {
       const errCard = buildEl(panelDoc, 'div', 'settings-card-box ag-quota-status-card');
@@ -1042,6 +1383,8 @@ async function mount(ctx, options = {}) {
       lastActivityThrottleAt = lastActivityAt;
       isIdle = false;
       if (isPopoverOpen) {
+        switcher.syncNativeState();
+        visibilityManager.syncAll();
         renderPanel();
         const curNow = nowFn();
         if (!isInBackoff(curNow) && (!latestSnapshot || !isSnapshotFresh(latestSnapshot, curNow, settings.pollIntervalMs, settings.pollJitterPercent))) {
@@ -1074,6 +1417,11 @@ async function mount(ctx, options = {}) {
         const prevJitter = settings.pollJitterPercent;
         const prevCliEnabled = settings.quotaUsageEnabled;
         settings = normalizeQuotaSettings(nextValues);
+        visibilityManager.setEnabled(settings.enableModelVisibilityManager);
+        visibilityManager.setHiddenModels(settings.hiddenModels);
+        switcher.setShortcuts(settings.modelShortcuts);
+        switcher.setHiddenModels(settings.hiddenModels);
+        switcher.setEffortEnabled(settings.enableEffortQuickSwitch);
         if (prevCliEnabled && !settings.quotaUsageEnabled) {
           cliConsentStatus = null;
           if (latestSnapshot?.source === 'cli') {

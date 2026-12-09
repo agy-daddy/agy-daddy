@@ -9,6 +9,9 @@
   const NATIVE_SETTINGS_MOUNT_ID = 'agy-native-settings-mount';
   const DEFAULT_ACCENT = '#18181b';
   const DEFAULT_RUNTIME_HEALTH_REPORT_INTERVAL_MS = 8000;
+  const COMPACT_VIEWPORT_MAX_WIDTH_PX = 600;
+  const SHORT_VIEWPORT_MAX_HEIGHT_PX = 560;
+  const SAFE_BOTTOM_PX = 36;
 
   const DEFAULT_HOST_SETTINGS = {
     themeMode: 'auto',
@@ -1477,6 +1480,7 @@
         mountTarget.appendChild(hostEl);
       }
       applyThemeVars();
+      syncViewportContract();
       startThemeWatchers();
       ensureSharedObserver();
       startAuxSidebarWatcher();
@@ -2289,6 +2293,13 @@
         return;
       }
       const vw = Number(win?.innerWidth || doc?.documentElement?.clientWidth || 1280);
+      if (vw > 0 && vw <= COMPACT_VIEWPORT_MAX_WIDTH_PX) {
+        occluder.style.setProperty('top', `${Math.round(parseFloat(panelEl?.style?.getPropertyValue?.('top') || '') || 40)}px`);
+        occluder.style.setProperty('left', '8px');
+        occluder.style.setProperty('width', `${Math.max(120, Math.round(vw - 16))}px`);
+        occluder.style.setProperty('height', `${Math.round(Number(panelEl?.offsetHeight) > 0 ? Number(panelEl.offsetHeight) : 420)}px`);
+        return;
+      }
       const rawTop = parseFloat(panelEl?.style?.getPropertyValue?.('top') || '');
       const rawRight = parseFloat(panelEl?.style?.getPropertyValue?.('right') || '');
       const width = Number(panelEl?.offsetWidth) > 0 ? Number(panelEl.offsetWidth) : Math.min(408, Math.max(240, vw - 24));
@@ -2873,8 +2884,10 @@
       const unusableIssues = renderPluginAlertCapsule();
       const ordered = getOrderedUnits();
       const auxCompact = Boolean(state.auxSidebarExpanded && ordered.length > 0);
+      const viewportContract = syncViewportContract();
+      const viewportCompact = Boolean(viewportContract.compact);
       hostEl?.setAttribute?.('data-aux-collapsed', auxCompact ? 'true' : 'false');
-      barEl?.setAttribute?.('data-compact', auxCompact ? 'true' : 'false');
+      barEl?.setAttribute?.('data-compact', (auxCompact || viewportCompact) ? 'true' : 'false');
 
       let visibleUnits = [];
       let overflowUnits = [];
@@ -2887,7 +2900,10 @@
           if (isUnitPinned(u.pluginId, u.id)) pinned.push(u);
           else unpinned.push(u);
         }
-        const maxVis = Math.max(1, Number(state.hostSettings.maxVisibleUnits) || DEFAULT_HOST_SETTINGS.maxVisibleUnits);
+        const rawMaxVis = Math.max(1, Number(state.hostSettings.maxVisibleUnits) || DEFAULT_HOST_SETTINGS.maxVisibleUnits);
+        const maxVis = viewportCompact
+          ? (viewportContract.vw <= 460 ? 0 : Math.min(rawMaxVis, 1))
+          : rawMaxVis;
         visibleUnits = pinned.slice(0, maxVis);
         overflowUnits = [...pinned.slice(maxVis), ...unpinned];
       }
@@ -3169,8 +3185,45 @@
       const rect = anchorRect || (anchorEl?.getBoundingClientRect ? anchorEl.getBoundingClientRect() : null);
       const vw = Number(win?.innerWidth || doc?.documentElement?.clientWidth || 0);
       const vh = Number(win?.innerHeight || doc?.documentElement?.clientHeight || 0);
+      const compactViewport = vw > 0 && vw <= COMPACT_VIEWPORT_MAX_WIDTH_PX;
+      const shortViewport = vh > 0 && vh <= SHORT_VIEWPORT_MAX_HEIGHT_PX;
+      const safeBottom = (compactViewport || shortViewport) ? SAFE_BOTTOM_PX : 0;
       const panelW = panelNode.offsetWidth > 0 ? panelNode.offsetWidth : Math.min(400, Math.max(240, vw - 24));
       const openUpward = placement === 'top' || (placement === 'auto' && rect && vh > 0 && rect.top > vh / 2);
+
+      if (compactViewport) {
+        panelNode.style.setProperty('left', '8px');
+        panelNode.style.setProperty('right', '8px');
+        panelNode.style.setProperty('width', 'auto');
+        panelNode.style.setProperty('max-width', 'calc(100vw - 16px)');
+        if (openUpward) {
+          panelNode.setAttribute?.('data-placement', 'top');
+          panelNode.style.setProperty('top', 'auto');
+          const bottomPx = rect && vh > 0
+            ? Math.max(SAFE_BOTTOM_PX + 8, Math.min(Math.max(SAFE_BOTTOM_PX + 8, vh - 80), Math.round(vh - rect.top + 8)))
+            : (SAFE_BOTTOM_PX + 12);
+          panelNode.style.setProperty('bottom', `${bottomPx}px`);
+          const maxH = vh > 0 ? Math.max(160, Math.round(vh - bottomPx - 12)) : 320;
+          panelNode.style.setProperty('max-height', `${maxH}px`);
+        } else {
+          panelNode.setAttribute?.('data-placement', 'bottom');
+          panelNode.style.removeProperty?.('bottom');
+          const maxTop = vh > 0 ? Math.max(36, vh - SAFE_BOTTOM_PX - 160) : 44;
+          const topPx = rect && rect.width > 0
+            ? Math.max(36, Math.min(maxTop, Math.round(rect.bottom + 8)))
+            : 40;
+          panelNode.style.setProperty('top', `${topPx}px`);
+          const maxH = vh > 0 ? Math.max(160, Math.round(vh - topPx - SAFE_BOTTOM_PX)) : 420;
+          panelNode.style.setProperty('max-height', `${maxH}px`);
+        }
+        if (!panelNode.hidden) {
+          syncBrowserOccluder(true);
+        }
+        return;
+      }
+
+      panelNode.style.removeProperty?.('width');
+      panelNode.style.removeProperty?.('max-width');
 
       if (openUpward) {
         panelNode.setAttribute?.('data-placement', 'top');
@@ -3179,7 +3232,8 @@
           const rightPx = Math.max(12, Math.min(Math.max(12, vw - panelW - 12), Math.round(vw - rect.right)));
           panelNode.style.setProperty('right', `${rightPx}px`);
           panelNode.style.setProperty('left', 'auto');
-          const bottomPx = vh > 0 ? Math.max(12, Math.min(Math.max(12, vh - 120), Math.round(vh - rect.top + 8))) : 64;
+          const minBottom = Math.max(12, safeBottom);
+          const bottomPx = vh > 0 ? Math.max(minBottom, Math.min(Math.max(minBottom, vh - 120), Math.round(vh - rect.top + 8))) : 64;
           panelNode.style.setProperty('bottom', `${bottomPx}px`);
           if (vh > 0 && rect.top > 120) {
             panelNode.style.setProperty('max-height', `${Math.max(220, Math.min(Math.round(rect.top - 24), Math.round(vh - 64)))}px`);
@@ -3187,7 +3241,7 @@
             panelNode.style.removeProperty?.('max-height');
           }
         } else {
-          panelNode.style.setProperty('bottom', '64px');
+          panelNode.style.setProperty('bottom', `${Math.max(64, safeBottom)}px`);
           panelNode.style.setProperty('right', '16px');
           panelNode.style.setProperty('left', 'auto');
           panelNode.style.removeProperty?.('max-height');
@@ -3197,7 +3251,12 @@
 
       panelNode.setAttribute?.('data-placement', 'bottom');
       panelNode.style.removeProperty?.('bottom');
-      panelNode.style.removeProperty?.('max-height');
+      if (shortViewport && vh > 0) {
+        const topPx = rect && rect.width > 0 ? Math.max(36, Math.round(rect.bottom + 8)) : 40;
+        panelNode.style.setProperty('max-height', `${Math.max(160, Math.round(vh - topPx - SAFE_BOTTOM_PX))}px`);
+      } else {
+        panelNode.style.removeProperty?.('max-height');
+      }
       if (rect && rect.width > 0 && vw > 0) {
         const rightPx = Math.max(12, Math.min(Math.max(12, vw - panelW - 12), Math.round(vw - rect.right)));
         const topPx = Math.max(36, Math.round(rect.bottom + 8));
@@ -6612,6 +6671,7 @@
         nativeState.mountShadow = mountShadow;
         nativeState.viewRootEl = viewRoot;
         applyThemeVars();
+        syncViewportContract();
       } else {
         nativeState.mountHostEl = mountHost;
         nativeState.mountShadow = mountHost.shadowRoot || mountHost;
@@ -7645,13 +7705,41 @@
       };
     }
 
-    function clampSafeModePillCoords(rawLeft, rawTop, width = 168, height = 32) {
+    function getViewportContractState() {
       const { vw, vh } = getViewportSize();
+      const compact = vw > 0 && vw <= COMPACT_VIEWPORT_MAX_WIDTH_PX;
+      const short = vh > 0 && vh <= SHORT_VIEWPORT_MAX_HEIGHT_PX;
+      const safeBottomPx = (compact || short) ? SAFE_BOTTOM_PX : 0;
+      return { vw, vh, compact, short, safeBottomPx };
+    }
+
+    function applyViewportAttrsToTarget(target, contract) {
+      if (!target) return;
+      if (contract.compact) target.setAttribute?.('data-agy-compact-viewport', 'true');
+      else target.removeAttribute?.('data-agy-compact-viewport');
+      if (contract.short) target.setAttribute?.('data-agy-short-viewport', 'true');
+      else target.removeAttribute?.('data-agy-short-viewport');
+      target.style?.setProperty?.('--ag-safe-bottom', `${contract.safeBottomPx}px`);
+    }
+
+    function syncViewportContract() {
+      const contract = getViewportContractState();
+      applyViewportAttrsToTarget(doc?.documentElement, contract);
+      const spHosts = typeof collectSettingsPageHostEls === 'function' ? collectSettingsPageHostEls() : [];
+      for (const target of [hostEl, nativeState.mountHostEl, safeModePillHostEl, ...spHosts]) {
+        applyViewportAttrsToTarget(target, contract);
+      }
+      return contract;
+    }
+
+    function clampSafeModePillCoords(rawLeft, rawTop, width = 168, height = 32) {
+      const { vw, vh, compact, short } = getViewportContractState();
       const margin = 8;
+      const bottomMargin = (compact || short) ? SAFE_BOTTOM_PX : margin;
       const w = Number.isFinite(width) && width > 0 ? width : 168;
       const h = Number.isFinite(height) && height > 0 ? height : 32;
       const maxLeft = Math.max(margin, vw - w - margin);
-      const maxTop = Math.max(margin, vh - h - margin);
+      const maxTop = Math.max(margin, vh - h - bottomMargin);
       return {
         left: Math.min(maxLeft, Math.max(margin, Math.round(rawLeft))),
         top: Math.min(maxTop, Math.max(margin, Math.round(rawTop)))
@@ -7668,8 +7756,9 @@
         safeModePillHostEl.style.setProperty('right', 'auto');
         safeModePillHostEl.style.setProperty('bottom', 'auto');
       } else {
-        safeModePillHostEl.style.setProperty('right', '16px');
-        safeModePillHostEl.style.setProperty('bottom', '16px');
+        const { compact, short } = getViewportContractState();
+        safeModePillHostEl.style.setProperty('right', compact ? '8px' : '16px');
+        safeModePillHostEl.style.setProperty('bottom', (compact || short) ? `${SAFE_BOTTOM_PX}px` : '16px');
         safeModePillHostEl.style.setProperty('left', 'auto');
         safeModePillHostEl.style.setProperty('top', 'auto');
       }
@@ -7804,6 +7893,7 @@
       safeModePillHostEl.id = SAFE_MODE_PILL_HOST_ID;
       safeModePillHostEl.setAttribute('data-agy-safe-mode', 'true');
       safeModePillHostEl.setAttribute('data-theme', state.themeMode === 'light' ? 'light' : 'dark');
+      syncViewportContract();
       applySafeModePillPosition(state.safeModePillPos);
       setHidden(safeModePillHostEl, true);
 
@@ -20284,13 +20374,36 @@
     if (win?.addEventListener) {
       occluderWindowResizeHandler = () => {
         if (state.disposed) return;
+        const prevCompact = state.viewportCompact;
+        const contract = syncViewportContract();
+        state.viewportCompact = contract.compact;
         if (hostEl) {
-          syncAuxSidebarLayoutMetrics();
+          if (prevCompact !== contract.compact || contract.compact) {
+            renderUnits();
+          } else {
+            syncAuxSidebarLayoutMetrics();
+          }
+          if (overflowMenuEl && !overflowMenuEl.hidden) {
+            positionPopoverNearAnchor(overflowMenuEl, null, null, overflowBtnEl);
+          }
+          if (pluginAlertPopoverEl && !pluginAlertPopoverEl.hidden) {
+            positionPopoverNearAnchor(pluginAlertPopoverEl, null, null, pluginAlertBtnEl);
+          }
+          if (activePopoverId) {
+            const activePop = state.popovers.get(activePopoverId);
+            if (activePop?.node && !activePop.node.hidden) {
+              positionPopoverNearAnchor(activePop.node, activePop.pluginId, activePop.anchorId);
+            }
+          }
         }
         if (getActiveElevatedPanelEl()) {
           syncBrowserOccluder(false);
         }
-        clampSafeModePillPosition();
+        if (state.safeModePillPos) {
+          clampSafeModePillPosition();
+        } else {
+          applySafeModePillPosition(null);
+        }
       };
       win.addEventListener('resize', occluderWindowResizeHandler);
     }

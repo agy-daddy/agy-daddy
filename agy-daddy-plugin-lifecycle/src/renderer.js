@@ -9,8 +9,34 @@ const { renderGanttView } = require('./ui/gantt-view');
 
 const NARROW_PANEL_WIDTH = 420;
 const EXPANDED_PANEL_WIDTH = 820;
+const COMPACT_VIEWPORT_MAX_WIDTH = 600;
+const SHORT_VIEWPORT_MAX_HEIGHT = 560;
 
 let activeInstance = null;
+
+function isCompactViewport(win, doc) {
+  try {
+    if (doc?.documentElement?.getAttribute?.('data-agy-compact-viewport') === 'true') {
+      return true;
+    }
+    const vw = Number(win?.innerWidth || doc?.documentElement?.clientWidth || 0);
+    return vw > 0 && vw <= COMPACT_VIEWPORT_MAX_WIDTH;
+  } catch {
+    return false;
+  }
+}
+
+function isShortViewport(win, doc) {
+  try {
+    if (doc?.documentElement?.getAttribute?.('data-agy-short-viewport') === 'true') {
+      return true;
+    }
+    const vh = Number(win?.innerHeight || doc?.documentElement?.clientHeight || 0);
+    return vh > 0 && vh <= SHORT_VIEWPORT_MAX_HEIGHT;
+  } catch {
+    return false;
+  }
+}
 
 function computeExpandedWidth(win) {
   const vw = Number(win?.innerWidth) || 1280;
@@ -46,6 +72,8 @@ async function mount(ctx) {
 
   let isExpanded = Boolean(settings.drawerDefaultExpanded);
   let activeTab = isExpanded ? 'board' : 'pipeline';
+  let activeLane = 'Plan';
+  let openMoveMenuTaskId = '';
   let ganttScale = 'day';
   let ganttFilter = 'all';
   let selectedTaskId = '';
@@ -231,12 +259,28 @@ async function mount(ctx) {
   }
 
   function applyDrawerWidth() {
+    if (isCompactViewport(win, doc, panelBodyEl)) {
+      if (rsHandle && typeof rsHandle.update === 'function') {
+        void rsHandle.update({ panelWidth: undefined });
+      } else if (ctx?.rightSidebar && typeof ctx.rightSidebar.updateEntry === 'function') {
+        void ctx.rightSidebar.updateEntry('console', { panelWidth: undefined });
+      }
+      return;
+    }
     const width = isExpanded ? computeExpandedWidth(win) : NARROW_PANEL_WIDTH;
     if (rsHandle && typeof rsHandle.update === 'function') {
       void rsHandle.update({ panelWidth: width });
     } else if (ctx?.rightSidebar && typeof ctx.rightSidebar.updateEntry === 'function') {
       void ctx.rightSidebar.updateEntry('console', { panelWidth: width });
     }
+  }
+
+  function syncViewportAttrs() {
+    if (!rootEl) return;
+    if (isCompactViewport(win, doc, panelBodyEl)) rootEl.setAttribute('data-compact', 'true');
+    else rootEl.removeAttribute('data-compact');
+    if (isShortViewport(win, doc)) rootEl.setAttribute('data-short', 'true');
+    else rootEl.removeAttribute('data-short');
   }
 
   function renderPanel() {
@@ -255,6 +299,7 @@ async function mount(ctx) {
 
     rootEl.textContent = '';
     rootEl.setAttribute('data-expanded', isExpanded ? 'true' : 'false');
+    syncViewportAttrs();
 
     // Header bar
     const header = doc.createElement('div');
@@ -355,6 +400,17 @@ async function mount(ctx) {
         selectedTaskId,
         revertedTaskId,
         busyTaskId,
+        activeLane,
+        openMoveMenuTaskId,
+        onChangeLane: (lane) => {
+          activeLane = lane;
+          openMoveMenuTaskId = '';
+          renderPanel();
+        },
+        onToggleMoveMenu: (taskId) => {
+          openMoveMenuTaskId = taskId || '';
+          renderPanel();
+        },
         onSelectTask: (taskId, opts = {}) => {
           selectedTaskId = taskId;
           if (opts.openPipeline) activeTab = 'pipeline';
@@ -460,7 +516,7 @@ async function mount(ctx) {
       icon: '◈',
       order: 35,
       panelTitle: { 'zh-CN': '项目全生命周期控制台', en: 'Project Lifecycle Console' },
-      panelWidth: isExpanded ? computeExpandedWidth(win) : NARROW_PANEL_WIDTH,
+      panelWidth: isCompactViewport(win, doc) ? undefined : (isExpanded ? computeExpandedWidth(win) : NARROW_PANEL_WIDTH),
       render: (bodyEl, entryCtx) => {
         if (entryCtx) {
           rsHandle = {
@@ -512,12 +568,23 @@ async function mount(ctx) {
     }
   }
 
+  if (win?.addEventListener) {
+    const onResize = () => {
+      if (disposed) return;
+      applyDrawerWidth();
+      syncViewportAttrs();
+    };
+    win.addEventListener('resize', onResize);
+    disposers.push(() => win.removeEventListener('resize', onResize));
+  }
+
   void refreshSnapshot();
 
   activeInstance = {
     getState: () => ({
       isExpanded,
       activeTab,
+      activeLane,
       selectedTaskId,
       capsule: capsule.getState(),
       snapshot

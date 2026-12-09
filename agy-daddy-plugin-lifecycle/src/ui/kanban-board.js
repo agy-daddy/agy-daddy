@@ -31,6 +31,10 @@ function getAdjacentStages(stage) {
   return { prev, next };
 }
 
+function getAllowedTargetStages(stage) {
+  return BOARD_LANES.filter((lane) => canTransitionStage(stage, lane.stage));
+}
+
 function renderKanbanBoard({
   doc,
   container,
@@ -39,6 +43,10 @@ function renderKanbanBoard({
   selectedTaskId,
   revertedTaskId,
   busyTaskId,
+  activeLane = 'Plan',
+  openMoveMenuTaskId = '',
+  onChangeLane,
+  onToggleMoveMenu,
   onSelectTask,
   onTransition,
   onToggleWatcher,
@@ -125,6 +133,36 @@ function renderKanbanBoard({
     return;
   }
 
+  const currentLane = BOARD_LANES.some((l) => l.stage === activeLane) ? activeLane : 'Plan';
+
+  const laneTabs = doc.createElement('div');
+  laneTabs.className = 'agy-lc-lane-tabs';
+  laneTabs.setAttribute('role', 'tablist');
+  laneTabs.setAttribute('aria-label', t('board.laneSelect'));
+
+  for (const laneDef of BOARD_LANES) {
+    const count = tasks.filter((item) => (item.stage || 'Plan') === laneDef.stage).length;
+    const laneTabBtn = doc.createElement('button');
+    laneTabBtn.type = 'button';
+    laneTabBtn.className = 'agy-lc-lane-tab';
+    laneTabBtn.setAttribute('role', 'tab');
+    laneTabBtn.setAttribute('data-lane-tab', laneDef.stage);
+    laneTabBtn.setAttribute('aria-selected', currentLane === laneDef.stage ? 'true' : 'false');
+
+    const tabLabel = doc.createElement('span');
+    tabLabel.className = 'agy-lc-lane-tab-label';
+    tabLabel.textContent = t(laneDef.labelKey);
+    const tabCount = doc.createElement('span');
+    tabCount.className = 'agy-lc-pill';
+    tabCount.textContent = String(count);
+
+    laneTabBtn.appendChild(tabLabel);
+    laneTabBtn.appendChild(tabCount);
+    laneTabBtn.addEventListener('click', () => onChangeLane?.(laneDef.stage));
+    laneTabs.appendChild(laneTabBtn);
+  }
+  body.appendChild(laneTabs);
+
   const board = doc.createElement('div');
   board.className = 'agy-lc-board';
   board.setAttribute('role', 'region');
@@ -136,6 +174,7 @@ function renderKanbanBoard({
     const laneTasks = tasks.filter((item) => (item.stage || 'Plan') === laneDef.stage);
     const laneEl = doc.createElement('div');
     laneEl.className = 'agy-lc-lane';
+    if (laneDef.stage === currentLane) laneEl.classList.add('is-active-lane');
     laneEl.setAttribute('data-lane', laneDef.stage);
 
     laneEl.addEventListener('dragover', (e) => {
@@ -250,8 +289,13 @@ function renderKanbanBoard({
       }
 
       const { prev, next } = getAdjacentStages(laneDef.stage);
+      const allowedTargets = getAllowedTargetStages(laneDef.stage);
+      const isMenuOpen = Boolean(openMoveMenuTaskId && String(openMoveMenuTaskId) === String(task.id));
       const actions = doc.createElement('div');
       actions.className = 'agy-lc-card-actions';
+
+      const stepBtns = doc.createElement('div');
+      stepBtns.className = 'agy-lc-card-step-btns';
 
       const prevBtn = doc.createElement('button');
       prevBtn.type = 'button';
@@ -277,9 +321,49 @@ function renderKanbanBoard({
         if (next) onTransition?.(task, laneDef.stage, next);
       });
 
-      actions.appendChild(prevBtn);
-      actions.appendChild(nextBtn);
+      stepBtns.appendChild(prevBtn);
+      stepBtns.appendChild(nextBtn);
+      actions.appendChild(stepBtns);
+
+      if (allowedTargets.length > 0) {
+        const moveTrigger = doc.createElement('button');
+        moveTrigger.type = 'button';
+        moveTrigger.className = `agy-lc-btn agy-lc-move-trigger ${isMenuOpen ? 'agy-lc-btn-primary' : ''}`;
+        moveTrigger.setAttribute('data-action', 'toggle-move-menu');
+        moveTrigger.setAttribute('aria-expanded', isMenuOpen ? 'true' : 'false');
+        moveTrigger.disabled = busyTaskId === task.id;
+        moveTrigger.textContent = `${t('board.moveTo')} ▾`;
+        moveTrigger.addEventListener('click', (e) => {
+          e.stopPropagation();
+          onToggleMoveMenu?.(isMenuOpen ? '' : String(task.id));
+        });
+        actions.appendChild(moveTrigger);
+      }
+
       card.appendChild(actions);
+
+      if (isMenuOpen && allowedTargets.length > 0) {
+        const moveMenu = doc.createElement('div');
+        moveMenu.className = 'agy-lc-move-menu';
+        moveMenu.setAttribute('role', 'menu');
+        moveMenu.setAttribute('aria-label', t('board.moveTo'));
+        for (const target of allowedTargets) {
+          const optBtn = doc.createElement('button');
+          optBtn.type = 'button';
+          optBtn.className = 'agy-lc-btn agy-lc-move-option';
+          optBtn.setAttribute('role', 'menuitem');
+          optBtn.setAttribute('data-move-target', target.stage);
+          optBtn.disabled = busyTaskId === task.id;
+          optBtn.textContent = `→ ${t('board.moveToStage', { stage: t(target.labelKey) })}`;
+          optBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            onToggleMoveMenu?.('');
+            onTransition?.(task, laneDef.stage, target.stage);
+          });
+          moveMenu.appendChild(optBtn);
+        }
+        card.appendChild(moveMenu);
+      }
 
       laneEl.appendChild(card);
     }
@@ -295,5 +379,6 @@ module.exports = {
   BOARD_LANES,
   canTransitionStage,
   getAdjacentStages,
+  getAllowedTargetStages,
   renderKanbanBoard
 };

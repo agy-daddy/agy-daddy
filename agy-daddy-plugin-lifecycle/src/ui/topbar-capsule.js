@@ -60,11 +60,27 @@ function buildCapsuleSvg(tone = '') {
     + `</svg>`;
 }
 
-function buildCapsuleViewModel(snapshot = {}, mode = 'compact', t = (k) => k) {
-  const normalizedMode = normalizeCapsuleMode(mode);
-  if (normalizedMode === 'off') {
+function isCompactHostViewport() {
+  try {
+    const doc = globalThis.document;
+    const win = globalThis.window;
+    if (doc?.documentElement?.getAttribute?.('data-agy-compact-viewport') === 'true') {
+      return true;
+    }
+    const vw = Number(win?.innerWidth || doc?.documentElement?.clientWidth || 0);
+    return vw > 0 && vw <= 600;
+  } catch {
+    return false;
+  }
+}
+
+function buildCapsuleViewModel(snapshot = {}, mode = 'compact', t = (k) => k, opts = {}) {
+  const rawMode = normalizeCapsuleMode(mode);
+  if (rawMode === 'off') {
     return { visible: false, mode: 'off' };
   }
+  const compactViewport = Boolean(opts?.compactViewport);
+  const normalizedMode = compactViewport ? 'compact' : rawMode;
 
   const tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
   const activeTask = selectActiveTask(tasks);
@@ -88,15 +104,19 @@ function buildCapsuleViewModel(snapshot = {}, mode = 'compact', t = (k) => k) {
   const tone = alert?.tone || (stage === 'Work' ? 'accent' : '');
 
   if (normalizedMode === 'compact') {
+    const primaryLabel = compactViewport
+      ? (alert ? `${taskTag} · ${alert.text}` : `${taskTag} · ${stage}`)
+      : `${taskTag} · ${stage}`;
     const segments = [
-      { text: `${taskTag} · ${stage}`, tone: tone || 'default' }
+      { text: primaryLabel, tone: tone || 'default' }
     ];
-    if (alert) {
+    if (alert && !compactViewport) {
       segments.push({ text: alert.text, tone: alert.tone });
     }
     return {
       visible: true,
       mode: 'compact',
+      compactViewport,
       idle: false,
       tone,
       label: segments.map((s) => s.text).join(' · '),
@@ -134,7 +154,9 @@ function createTopbarCapsuleController({ ctx, t, onToggleDrawer }) {
 
   function applyUpdate() {
     if (disposed || !ctx?.topbar) return;
-    const vm = buildCapsuleViewModel(lastSnapshot, currentMode, t);
+    const vm = buildCapsuleViewModel(lastSnapshot, currentMode, t, {
+      compactViewport: isCompactHostViewport()
+    });
     if (!vm.visible) {
       if (typeof stopUnit === 'function') {
         try { stopUnit(); } catch {}
@@ -167,6 +189,11 @@ function createTopbarCapsuleController({ ctx, t, onToggleDrawer }) {
     }
   }
 
+  const onResize = () => {
+    if (!disposed) applyUpdate();
+  };
+  globalThis.window?.addEventListener?.('resize', onResize);
+
   return {
     setMode(mode) {
       currentMode = normalizeCapsuleMode(mode);
@@ -180,11 +207,14 @@ function createTopbarCapsuleController({ ctx, t, onToggleDrawer }) {
       return {
         mode: currentMode,
         registered: Boolean(stopUnit),
-        viewModel: buildCapsuleViewModel(lastSnapshot, currentMode, t)
+        viewModel: buildCapsuleViewModel(lastSnapshot, currentMode, t, {
+          compactViewport: isCompactHostViewport()
+        })
       };
     },
     dispose() {
       disposed = true;
+      globalThis.window?.removeEventListener?.('resize', onResize);
       if (typeof stopUnit === 'function') {
         try { stopUnit(); } catch {}
         stopUnit = null;

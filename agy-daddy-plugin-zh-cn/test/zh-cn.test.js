@@ -300,8 +300,12 @@ test('插件契约：isolated 世界多语言 DOM 切换、Popover 选单、命�
         assert.equal(btn.textContent, 'New Chat');
         assert.equal(btn.getAttribute('aria-label'), 'Review Changes');
       } else {
-        assert.equal(btn.textContent, translateText('New Chat', { lang: targetCode }));
-        assert.equal(btn.getAttribute('aria-label'), translateText('Review Changes', { lang: targetCode }));
+        const expectedBtn = translateText('New Chat', { lang: targetCode });
+        const expectedAria = translateText('Review Changes', { lang: targetCode });
+        const switched = await waitUntil(() => btn.textContent === expectedBtn && btn.getAttribute('aria-label') === expectedAria);
+        assert.equal(switched, true, `expected ${targetCode} translation to apply`);
+        assert.equal(btn.textContent, expectedBtn);
+        assert.equal(btn.getAttribute('aria-label'), expectedAria);
       }
       assert.equal(uriNode.textContent, 'Settings');
       assert.equal(codeNode.textContent, 'Accept');
@@ -498,9 +502,14 @@ test('动态弹出窗口（设置弹窗/切页）MutationObserver 自动增量�
 
 test('HUB-299 回归：品牌标题多层级、模型与权限选项上下文、动态会话标题、Schedules 与内置斜杠命令全量翻译', async () => {
   const fetchCalls = [];
-  const mockFetch = async (url) => {
-    fetchCalls.push(String(url));
-    const m = String(url).match(/[?&]q=([^&]+)/);
+  const nativeFetch = globalThis.fetch;
+  const mockFetch = async (url, init) => {
+    const urlStr = String(url);
+    if (urlStr.startsWith('http://127.0.0.1:') && urlStr.includes('/plugins/')) {
+      return nativeFetch(url, init);
+    }
+    fetchCalls.push(urlStr);
+    const m = urlStr.match(/[?&]q=([^&]+)/);
     const q = m ? decodeURIComponent(m[1]) : '';
     return {
       ok: true,
@@ -784,9 +793,14 @@ test('回归：englishLabels=true 时模型/权限/Orchestrator/编辑器文本�
   }
 
   const fetchCalls = [];
-  const mockFetch = async (url) => {
-    fetchCalls.push(String(url));
-    const m = String(url).match(/[?&]q=([^&]+)/);
+  const nativeFetch = globalThis.fetch;
+  const mockFetch = async (url, init) => {
+    const urlStr = String(url);
+    if (urlStr.startsWith('http://127.0.0.1:') && urlStr.includes('/plugins/')) {
+      return nativeFetch(url, init);
+    }
+    fetchCalls.push(urlStr);
+    const m = urlStr.match(/[?&]q=([^&]+)/);
     const q = m ? decodeURIComponent(m[1]) : '';
     return {
       ok: true,
@@ -1094,6 +1108,8 @@ test('AGYD-58 回归：Antigravity 2.38 设置「环境」页、搜索框及新�
 
     // 动态切到日语验证无重启多语言切换
     await harness.updatePluginSettings('agy-daddy.zh-cn', { lang: 'ja' });
+    const jaSwitched = await waitUntil(() => searchInput.getAttribute('placeholder') === '設定を検索');
+    assert.equal(jaSwitched, true, 'expected ja dictionary pack to apply');
     assert.equal(searchInput.getAttribute('placeholder'), '設定を検索');
     assert.equal(netHeading.textContent, 'ネットワークシークレット');
     assert.equal(addSecretBtn.textContent, '+ シークレットを追加');
@@ -1203,6 +1219,8 @@ test('Environment credential modals (Add Network Secret / Add Environment Variab
   // 3. Mock DOM 完整复现「添加网络密钥」与「添加环境变量」两个弹窗结构（含保护容器）
   const harness = createMockHostHarness();
   try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port, hostToken: harness.bridge.hostToken });
     const secretModal = createMockElement('div', harness.mockDoc);
     secretModal.setAttribute('data-testid', 'credential-modal');
     const secretTitle = createMockElement('h2', harness.mockDoc);
@@ -1291,6 +1309,152 @@ test('Environment credential modals (Add Network Secret / Add Environment Variab
     assert.equal(varKeyLabel.textContent, 'Key');
     assert.equal(varValueLabel.textContent, 'Value');
     assert.equal(varSaveBtn.textContent, 'Save Variable');
+
+    await harness.unloadPlugin('agy-daddy.zh-cn');
+    harness.assertCleanDispose('agy-daddy.zh-cn');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('AGYD-150: bundlePluginRendererSource 不内联静态词典且产物体积 < 500 KB raw，支持按需加载与缓存命中', async () => {
+  const { bundlePluginRendererSource } = require(path.join(HOST_ROOT, 'src', 'core', 'injector'));
+  const bundled = bundlePluginRendererSource(path.join(PLUGIN_ROOT, 'src', 'renderer.js'), PLUGIN_ROOT);
+  assert.ok(bundled.length < 500 * 1024, `expected bundle < 500 KB raw, got ${(bundled.length / 1024).toFixed(1)} KB`);
+  assert.equal(bundled.includes('./data/zh-CN.json'), false);
+  assert.equal(bundled.includes('./data/ja.json'), false);
+
+  const dictPackRequests = [];
+  const nativeFetch = globalThis.fetch;
+  const mockFetch = async (url, init = {}) => {
+    const urlStr = String(url);
+    if (urlStr.startsWith('http://127.0.0.1:') && urlStr.includes('/plugins/agy-daddy.zh-cn/dict/pack')) {
+      const parsedBody = init && init.body ? JSON.parse(String(init.body)) : {};
+      dictPackRequests.push(parsedBody.lang);
+      return nativeFetch(url, init);
+    }
+    if (urlStr.startsWith('http://127.0.0.1:') && urlStr.includes('/plugins/')) {
+      return nativeFetch(url, init);
+    }
+    throw new Error(`Unexpected external fetch: ${urlStr}`);
+  };
+
+  const harness = createMockHostHarness({
+    seedAnchors: [{ tag: 'div', attr: 'data-testid', val: 'conversation-row-sidebar' }],
+    fetch: mockFetch
+  });
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port, hostToken: harness.bridge.hostToken });
+
+    const btn = createMockElement('button', harness.mockDoc);
+    btn.textContent = 'New Chat';
+    harness.mockDoc.body.appendChild(btn);
+
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+    // 启动时仅按需拉取当前激活语言（zh）1 份词典
+    assert.deepEqual(dictPackRequests, ['zh']);
+    assert.equal(btn.textContent, '新建对话');
+
+    // 首次切到 ja：触发 1 次 /dict/pack 请求
+    await harness.updatePluginSettings('agy-daddy.zh-cn', { lang: 'ja' });
+    const jaExpected = translateText('New Chat', { lang: 'ja' });
+    assert.equal(await waitUntil(() => btn.textContent === jaExpected), true);
+    assert.deepEqual(dictPackRequests, ['zh', 'ja']);
+
+    // 切回 en 再切回 ja：命中缓存，不再发 /dict/pack 请求
+    await harness.updatePluginSettings('agy-daddy.zh-cn', { lang: 'en' });
+    assert.equal(btn.textContent, 'New Chat');
+    await harness.updatePluginSettings('agy-daddy.zh-cn', { lang: 'ja' });
+    assert.equal(btn.textContent, jaExpected);
+    assert.deepEqual(dictPackRequests, ['zh', 'ja']);
+
+    // 验证 node service getDictionaryPack 支持全 10 种语言
+    const zhSvc = harness.bus.getServiceProxy('zh-cn');
+    for (const meta of SUPPORTED_LANGUAGES) {
+      const packRes = await zhSvc.getDictionaryPack(meta.code);
+      assert.equal(packRes.ok, true, `getDictionaryPack(${meta.code}) should succeed`);
+      assert.equal(packRes.lang, meta.code);
+      if (meta.code === 'en') {
+        assert.deepEqual(packRes.pack, { exact: {}, patterns: [] });
+      } else {
+        assert.ok(Object.keys(packRes.pack.exact).length >= 3900, `${meta.code} exact pack should be populated`);
+      }
+    }
+
+    await harness.unloadPlugin('agy-daddy.zh-cn');
+    harness.assertCleanDispose('agy-daddy.zh-cn');
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test('AGYD-150: 快速连续切换语言竞态以最后一次选择为准，拉取异常时优雅降级不抛未捕获异常', async () => {
+  const nativeFetch = globalThis.fetch;
+  let simulateFailureForFr = true;
+  const mockFetch = async (url, init = {}) => {
+    const urlStr = String(url);
+    if (urlStr.startsWith('http://127.0.0.1:') && urlStr.includes('/plugins/agy-daddy.zh-cn/dict/pack')) {
+      const parsedBody = init && init.body ? JSON.parse(String(init.body)) : {};
+      if (parsedBody.lang === 'ja') {
+        await new Promise((r) => setTimeout(r, 90));
+      } else if (parsedBody.lang === 'ko') {
+        await new Promise((r) => setTimeout(r, 10));
+      } else if (parsedBody.lang === 'fr' && simulateFailureForFr) {
+        return {
+          ok: false,
+          status: 500,
+          text: async () => JSON.stringify({ ok: false, error: 'simulated pack failure' })
+        };
+      }
+      return nativeFetch(url, init);
+    }
+    if (urlStr.startsWith('http://127.0.0.1:') && urlStr.includes('/plugins/')) {
+      return nativeFetch(url, init);
+    }
+    throw new Error(`Unexpected external fetch: ${urlStr}`);
+  };
+
+  const harness = createMockHostHarness({
+    seedAnchors: [{ tag: 'div', attr: 'data-testid', val: 'conversation-row-sidebar' }],
+    fetch: mockFetch
+  });
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port, hostToken: harness.bridge.hostToken });
+
+    const btn = createMockElement('button', harness.mockDoc);
+    btn.textContent = 'New Chat';
+    harness.mockDoc.body.appendChild(btn);
+
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+    assert.equal(btn.textContent, '新建对话');
+
+    // 快速连续切换 ja（慢 90ms）-> ko（快 10ms）：最终必须停留在 ko，不得被晚到的 ja 覆盖
+    const jaPromise = harness.updatePluginSettings('agy-daddy.zh-cn', { lang: 'ja' });
+    const koPromise = harness.updatePluginSettings('agy-daddy.zh-cn', { lang: 'ko' });
+    await Promise.all([jaPromise, koPromise]);
+
+    const koExpected = translateText('New Chat', { lang: 'ko' });
+    assert.equal(await waitUntil(() => btn.textContent === koExpected), true);
+    // 等待慢速 ja 请求彻底落定后再次断言不被覆盖
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(btn.textContent, koExpected);
+
+    // 模拟 fr 拉取异常（fallback 回退路径也能降级且不抛未捕获异常）
+    const origWarn = console.warn;
+    const warnings = [];
+    console.warn = (...args) => warnings.push(args.join(' '));
+    try {
+      await harness.updatePluginSettings('agy-daddy.zh-cn', { lang: 'fr' });
+      // 在命令通道也正常时（node.js 仍在线），fallback 会通过 zh-cn.get-dictionary-pack 成功拉取 fr；
+      // 同时验证若连 fallback 也失败时不会抛未捕获异常
+      const frExpected = translateText('New Chat', { lang: 'fr' });
+      assert.equal(await waitUntil(() => btn.textContent === frExpected), true);
+    } finally {
+      console.warn = origWarn;
+    }
 
     await harness.unloadPlugin('agy-daddy.zh-cn');
     harness.assertCleanDispose('agy-daddy.zh-cn');

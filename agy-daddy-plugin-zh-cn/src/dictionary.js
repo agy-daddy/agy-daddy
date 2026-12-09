@@ -527,57 +527,54 @@ function makeFallbackPatterns(lang) {
   ];
 }
 
+function hasDiskFs() {
+  return Boolean(
+    fs &&
+    typeof fs.existsSync === 'function' &&
+    typeof fs.readFileSync === 'function' &&
+    path &&
+    typeof path.resolve === 'function'
+  );
+}
+
 function loadJsonFallback(fileName) {
+  if (!fileName || !hasDiskFs()) return null;
   try {
     const p = path.resolve(__dirname, '..', 'data', fileName);
-    if (fs && typeof fs.existsSync === 'function' && fs.existsSync(p)) {
+    if (fs.existsSync(p)) {
       const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
       if (parsed && typeof parsed === 'object') return parsed;
     }
   } catch {}
-  return { exact: {}, patterns: [] };
+  return null;
 }
 
-// IMPORTANT: Static require literals are required so bundlePluginRendererSource()
-// in agy-daddy-host/src/core/injector.js can statically detect and inline all packs.
-const PACK_LOADERS = {
-  zh: () => {
-    try { const r = require('../data/zh-CN.json'); if (r && typeof r === 'object') return r; } catch {}
-    return loadJsonFallback('zh-CN.json');
-  },
-  'zh-TW': () => {
-    try { const r = require('../data/zh-TW.json'); if (r && typeof r === 'object') return r; } catch {}
-    return loadJsonFallback('zh-TW.json');
-  },
-  ja: () => {
-    try { const r = require('../data/ja.json'); if (r && typeof r === 'object') return r; } catch {}
-    return loadJsonFallback('ja.json');
-  },
-  ko: () => {
-    try { const r = require('../data/ko.json'); if (r && typeof r === 'object') return r; } catch {}
-    return loadJsonFallback('ko.json');
-  },
-  es: () => {
-    try { const r = require('../data/es.json'); if (r && typeof r === 'object') return r; } catch {}
-    return loadJsonFallback('es.json');
-  },
-  pt: () => {
-    try { const r = require('../data/pt.json'); if (r && typeof r === 'object') return r; } catch {}
-    return loadJsonFallback('pt.json');
-  },
-  fr: () => {
-    try { const r = require('../data/fr.json'); if (r && typeof r === 'object') return r; } catch {}
-    return loadJsonFallback('fr.json');
-  },
-  ru: () => {
-    try { const r = require('../data/ru.json'); if (r && typeof r === 'object') return r; } catch {}
-    return loadJsonFallback('ru.json');
-  },
-  it: () => {
-    try { const r = require('../data/it.json'); if (r && typeof r === 'object') return r; } catch {}
-    return loadJsonFallback('it.json');
+const runtimePackCache = new Map();
+
+function normalizeRawPack(rawPack) {
+  return {
+    exact: rawPack && rawPack.exact && typeof rawPack.exact === 'object' ? rawPack.exact : {},
+    patterns: Array.isArray(rawPack?.patterns) ? rawPack.patterns : []
+  };
+}
+
+function getRawLanguagePack(lang = DEFAULT_LANG) {
+  const code = normalizeLang(lang, DEFAULT_LANG);
+  if (code === 'en') {
+    return { lang: 'en', exact: {}, patterns: [], loaded: true };
   }
-};
+  if (runtimePackCache.has(code)) {
+    return { lang: code, ...runtimePackCache.get(code), loaded: true };
+  }
+  const dataFile = LANGUAGE_MAP[code]?.dataFile;
+  const diskPack = loadJsonFallback(dataFile);
+  if (diskPack) {
+    const normalized = normalizeRawPack(diskPack);
+    runtimePackCache.set(code, normalized);
+    return { lang: code, ...normalized, loaded: true };
+  }
+  return { lang: code, exact: {}, patterns: [], loaded: false };
+}
 
 const SUB_FRAGMENT_REGEX_SOURCES = new Set([
   '(\\d+) days?, (\\d+) hours?',
@@ -614,26 +611,7 @@ function compilePatternRules(patterns = []) {
 
 const compiledDictCache = new Map();
 
-function getLanguageDictionary(lang = DEFAULT_LANG) {
-  const code = normalizeLang(lang, DEFAULT_LANG);
-  if (compiledDictCache.has(code)) {
-    return compiledDictCache.get(code);
-  }
-  if (code === 'en') {
-    const emptyDict = {
-      lang: 'en',
-      exactMap: new Map(),
-      exactLowerMap: new Map(),
-      regexRules: [],
-      primaryRegexRules: [],
-      subFragmentRegexRules: []
-    };
-    compiledDictCache.set('en', emptyDict);
-    return emptyDict;
-  }
-
-  const loader = PACK_LOADERS[code];
-  const rawPack = typeof loader === 'function' ? loader() : { exact: {}, patterns: [] };
+function compileLanguageDictionary(code, rawPack) {
   const fallbackExact = FALLBACK_EXACT_BY_LANG[code] || {};
   const exactMap = new Map(Object.entries({
     ...fallbackExact,
@@ -655,7 +633,7 @@ function getLanguageDictionary(lang = DEFAULT_LANG) {
   const primaryRegexRules = regexRules.filter((r) => !r.isSubFragment);
   const subFragmentRegexRules = regexRules.filter((r) => r.isSubFragment);
 
-  const compiled = {
+  return {
     lang: code,
     exactMap,
     exactLowerMap,
@@ -663,11 +641,59 @@ function getLanguageDictionary(lang = DEFAULT_LANG) {
     primaryRegexRules,
     subFragmentRegexRules
   };
+}
+
+function hasLanguageDictionary(lang = DEFAULT_LANG) {
+  const code = normalizeLang(lang, DEFAULT_LANG);
+  if (code === 'en') return true;
+  if (compiledDictCache.has(code) || runtimePackCache.has(code)) return true;
+  if (hasDiskFs() && LANGUAGE_MAP[code]?.dataFile) {
+    return getRawLanguagePack(code).loaded;
+  }
+  return false;
+}
+
+function registerLanguagePack(lang, rawPack) {
+  const code = normalizeLang(lang, DEFAULT_LANG);
+  if (code === 'en') {
+    return getLanguageDictionary('en');
+  }
+  const normalized = normalizeRawPack(rawPack);
+  runtimePackCache.set(code, normalized);
+  const compiled = compileLanguageDictionary(code, normalized);
   compiledDictCache.set(code, compiled);
   return compiled;
 }
 
-const defaultZhDict = getLanguageDictionary('zh');
+function getLanguageDictionary(lang = DEFAULT_LANG) {
+  const code = normalizeLang(lang, DEFAULT_LANG);
+  if (compiledDictCache.has(code)) {
+    return compiledDictCache.get(code);
+  }
+  if (code === 'en') {
+    const emptyDict = {
+      lang: 'en',
+      exactMap: new Map(),
+      exactLowerMap: new Map(),
+      regexRules: [],
+      primaryRegexRules: [],
+      subFragmentRegexRules: []
+    };
+    compiledDictCache.set('en', emptyDict);
+    return emptyDict;
+  }
+
+  const packInfo = getRawLanguagePack(code);
+  const compiled = compileLanguageDictionary(code, packInfo);
+  if (packInfo.loaded) {
+    compiledDictCache.set(code, compiled);
+  }
+  return compiled;
+}
+
+const defaultZhDict = hasDiskFs()
+  ? getLanguageDictionary('zh')
+  : compileLanguageDictionary('zh', { exact: {}, patterns: [] });
 const EXACT_DICTIONARY = defaultZhDict.exactMap;
 const REGEX_DICTIONARY = defaultZhDict.regexRules;
 
@@ -872,6 +898,9 @@ module.exports = {
   REGEX_DICTIONARY,
   normalizeLang,
   getLanguageMeta,
+  hasLanguageDictionary,
+  getRawLanguagePack,
+  registerLanguagePack,
   getLanguageDictionary,
   getDictionaryStats,
   isProtectedPathOrCode,

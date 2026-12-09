@@ -6,6 +6,7 @@ const {
   BRAND_TITLE_MODES,
   normalizeLang,
   getLanguageMeta,
+  getRawLanguagePack,
   getDictionaryStats,
   normalizeBrandTitleMode,
   parseCustomRules,
@@ -162,6 +163,24 @@ async function activate(host, options = {}) {
   const serviceMethods = {
     getSupportedLanguages() {
       return SUPPORTED_LANGUAGES.map((item) => ({ ...item }));
+    },
+    getDictionaryPack(targetLang) {
+      const lang = normalizeLang(targetLang, DEFAULT_LANG);
+      if (lang === 'en') {
+        return { ok: true, lang: 'en', pack: { exact: {}, patterns: [] } };
+      }
+      const pack = getRawLanguagePack(lang);
+      if (!pack || !pack.loaded) {
+        return { ok: false, lang, error: `Dictionary pack not found for ${lang}` };
+      }
+      return {
+        ok: true,
+        lang,
+        pack: {
+          exact: pack.exact,
+          patterns: pack.patterns
+        }
+      };
     },
     getDictionaryStats(targetLang) {
       if (targetLang === 'all') {
@@ -365,6 +384,9 @@ async function activate(host, options = {}) {
   const stopCotTestApiRoute = await host.bridge.registerRoute('/cot/test-api', async (body) => {
     return await cotManager.testCustomEndpoint(body || {});
   }, { timeoutMs: 15000 });
+  const stopDictPackRoute = await host.bridge.registerRoute('/dict/pack', async (body) => {
+    return serviceMethods.getDictionaryPack(body?.lang);
+  });
 
   const stopToggleCmd = host.commands.register('zh-cn.toggle-lang', async () => {
     const nextLang = config.lang === 'en' ? lastNonEnLang : 'en';
@@ -439,6 +461,9 @@ async function activate(host, options = {}) {
   const stopListAgyModelsCmd = host.commands.register('zh-cn.list-antigravity-models', async (arg = {}) => {
     return await cotManager.listAntigravityModelOptions(arg && typeof arg === 'object' ? arg : {});
   });
+  const stopGetDictPackCmd = host.commands.register('zh-cn.get-dictionary-pack', async (targetLang) => {
+    return serviceMethods.getDictionaryPack(targetLang);
+  });
 
   publishLangState();
 
@@ -451,13 +476,15 @@ async function activate(host, options = {}) {
     stopCotCancelRoute,
     stopCotOpenFileRoute,
     stopCotTestApiRoute,
+    stopDictPackRoute,
     stopToggleCmd,
     stopSetLangCmd,
     stopGetRendererStateCmd,
     stopTranslateTitlesCmd,
     stopToggleDisplayCmd,
     stopTestApiCmd,
-    stopListAgyModelsCmd
+    stopListAgyModelsCmd,
+    stopGetDictPackCmd
   );
 }
 

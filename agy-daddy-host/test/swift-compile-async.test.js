@@ -130,7 +130,8 @@ test('ensureMacTrayAppBundleAsync: 并发去重与缓存命中', async () => {
   }
 });
 
-test('NativeOverlayBackend + OverlayManager: 编译期间不阻塞并在就绪后自动拉起与重放状态', async () => {
+// Unix domain socket (.sock) IPC is macOS/POSIX-only; Windows net.Server.listen requires \\.\pipe\ paths.
+test('NativeOverlayBackend + OverlayManager: 编译期间不阻塞并在就绪后自动拉起与重放状态', { skip: process.platform === 'win32' }, async () => {
   const dir = makeTempDir('agy-ovl-replay-');
   let manager = null;
   try {
@@ -212,7 +213,8 @@ test('NativeOverlayBackend + OverlayManager: 编译期间不阻塞并在就绪�
   }
 });
 
-test('NativeTrayBackend + TrayManager: 编译期间不阻塞并在就绪后自动拉起与同步菜单', async () => {
+// Unix domain socket (.sock) IPC is macOS/POSIX-only; Windows net.Server.listen requires \\.\pipe\ paths.
+test('NativeTrayBackend + TrayManager: 编译期间不阻塞并在就绪后自动拉起与同步菜单', { skip: process.platform === 'win32' }, async () => {
   const dir = makeTempDir('agy-tray-replay-');
   let tray = null;
   try {

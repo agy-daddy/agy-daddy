@@ -17,12 +17,22 @@
     "antigravity": ">=2.32.0"
   },
   "main": "./src/node.js",
+  "renderer": "./src/renderer.js",
   "world": "isolated",
   "activationEvents": [
     "onStartup"
   ],
+  "requires": {
+    "anchors": [
+      "topbar.rightCluster"
+    ]
+  },
   "consumes": {
     "github": {
+      "version": "^1.0.0",
+      "optional": true
+    },
+    "viewer": {
       "version": "^1.0.0",
       "optional": true
     }
@@ -44,6 +54,9 @@
     ]
   },
   "permissions": [
+    "dom:read",
+    "dom:write",
+    "host:control",
     "git:read",
     "git:write",
     "approvals:request",
@@ -54,6 +67,32 @@
     "bridge:route"
   ],
   "contributes": {
+    "topbar.units": [
+      {
+        "id": "lifecycle",
+        "order": 28
+      }
+    ],
+    "rightSidebar.entries": [
+      {
+        "id": "console",
+        "label": {
+          "zh-CN": "生命周期",
+          "en": "Lifecycle"
+        },
+        "title": {
+          "zh-CN": "打开项目全生命周期控制台",
+          "en": "Open Project Lifecycle Console"
+        },
+        "icon": "◈",
+        "order": 35,
+        "panelTitle": {
+          "zh-CN": "项目全生命周期控制台",
+          "en": "Project Lifecycle Console"
+        },
+        "panelWidth": 420
+      }
+    ],
     "settings": {
       "schema": "./settings.schema.json"
     },

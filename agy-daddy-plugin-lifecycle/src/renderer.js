@@ -1,0 +1,527 @@
+'use strict';
+
+const { LIFECYCLE_UI_STYLES } = require('./styles');
+const { createTranslator } = require('./i18n');
+const { createTopbarCapsuleController } = require('./ui/topbar-capsule');
+const { renderKanbanBoard } = require('./ui/kanban-board');
+const { renderTaskPipeline, resolvePipelineTask } = require('./ui/task-pipeline');
+
+const NARROW_PANEL_WIDTH = 420;
+const EXPANDED_PANEL_WIDTH = 820;
+
+let activeInstance = null;
+
+function computeExpandedWidth(win) {
+  const vw = Number(win?.innerWidth) || 1280;
+  return Math.max(420, Math.min(EXPANDED_PANEL_WIDTH, vw - 88));
+}
+
+async function mount(ctx) {
+  dispose();
+
+  const doc = globalThis.document;
+  const win = globalThis.window;
+  const t = createTranslator(doc);
+  let disposed = false;
+  const disposers = [];
+
+  let settings = {
+    topbarCapsuleMode: 'compact',
+    drawerDefaultExpanded: false,
+    maxConcurrency: 2,
+    watchEnabled: false,
+    ...(ctx?.settings?.get?.() || {})
+  };
+
+  let snapshot = {
+    ok: true,
+    repoPath: null,
+    tasks: [],
+    sessions: [],
+    maxConcurrency: settings.maxConcurrency || 2,
+    watcher: { enabled: Boolean(settings.watchEnabled) },
+    recoveryPoints: []
+  };
+
+  let isExpanded = Boolean(settings.drawerDefaultExpanded);
+  let activeTab = isExpanded ? 'board' : 'pipeline';
+  let selectedTaskId = '';
+  let revertedTaskId = '';
+  let busyTaskId = '';
+  let busyAction = false;
+  let noticeText = '';
+  let noticeIsError = false;
+  let justMergedTaskId = '';
+  let pullChecksCache = new Map();
+
+  let panelBodyEl = null;
+  let rootEl = null;
+  let rsHandle = null;
+
+  const setNotice = (msg, isError = false) => {
+    noticeText = String(msg || '');
+    noticeIsError = Boolean(isError);
+  };
+
+  const capsule = createTopbarCapsuleController({
+    ctx,
+    t,
+    onToggleDrawer: () => {
+      if (rsHandle && typeof rsHandle.toggle === 'function') {
+        void rsHandle.toggle();
+      } else if (ctx?.rightSidebar && typeof ctx.rightSidebar.toggleEntry === 'function') {
+        void ctx.rightSidebar.toggleEntry('console');
+      }
+    }
+  });
+  capsule.setMode(settings.topbarCapsuleMode);
+
+  async function refreshSnapshot() {
+    if (disposed || !ctx?.bridge?.post) return;
+    try {
+      const res = await ctx.bridge.post('/snapshot', {});
+      if (res && res.ok) {
+        snapshot = res;
+        capsule.updateSnapshot(snapshot);
+        const currentTask = resolvePipelineTask(snapshot.tasks, selectedTaskId);
+        if (currentTask) {
+          selectedTaskId = currentTask.id;
+          if (currentTask.pull?.number && snapshot.repoPath) {
+            void fetchPullChecks(snapshot.repoPath, currentTask.pull.number);
+          }
+        }
+        renderPanel();
+      }
+    } catch {}
+  }
+
+  async function fetchPullChecks(repoPath, number) {
+    if (disposed || !ctx?.bridge?.post || !repoPath || !number) return;
+    try {
+      const res = await ctx.bridge.post('/pull-checks', { repoPath, number, includeFailedLogs: true });
+      if (res && res.ok) {
+        pullChecksCache.set(Number(number), res);
+        renderPanel();
+      }
+    } catch {}
+  }
+
+  async function runTransition(task, fromStage, toStage, explicitAction = '') {
+    if (!ctx?.bridge?.post || !snapshot.repoPath) return;
+    busyTaskId = task.id;
+    busyAction = true;
+    revertedTaskId = '';
+    setNotice(t('board.transitioning'), false);
+    renderPanel();
+
+    try {
+      const res = await ctx.bridge.post('/transition', {
+        repoPath: snapshot.repoPath,
+        taskId: task.id,
+        fromStage,
+        toStage,
+        action: explicitAction || undefined,
+        worktreePath: task.worktreePath || undefined,
+        branch: task.branch || undefined,
+        number: task.pull?.number || undefined
+      });
+      if (!res || !res.ok) {
+        revertedTaskId = task.id;
+        const reason = res?.message || t('board.approvalRejected');
+        setNotice(reason, true);
+      } else {
+        setNotice('');
+        if (res.action === 'merge_pull' || res.action === 'merge_local') {
+          justMergedTaskId = task.id;
+        }
+        await refreshSnapshot();
+      }
+    } catch (err) {
+      revertedTaskId = task.id;
+      setNotice(err?.message || t('board.approvalRejected'), true);
+    } finally {
+      busyTaskId = '';
+      busyAction = false;
+      renderPanel();
+    }
+  }
+
+  async function handleOpenGuiSession(task) {
+    const cascadeId = task?.hostSession?.cascadeId;
+    if (cascadeId && ctx?.commands?.execute) {
+      try {
+        await ctx.commands.execute('host.openSession', cascadeId);
+        return;
+      } catch {}
+    }
+    if (cascadeId && ctx?.hostDom?.openSessionSplit) {
+      try {
+        await ctx.hostDom.openSessionSplit(cascadeId);
+        return;
+      } catch {}
+    }
+    setNotice('No active GUI session bound to this worktree yet.', true);
+    renderPanel();
+  }
+
+  async function handleOpenViewerDiff(task) {
+    const rootHint = task?.worktreePath || snapshot.repoPath || '';
+    if (ctx?.services?.call) {
+      try {
+        await ctx.services.call('viewer', 'openDiffDrawer', { rootHint });
+        return;
+      } catch {}
+    }
+    if (ctx?.events?.emit) {
+      void ctx.events.emit('viewer:diff-opened@1', { rootHint, source: 'lifecycle' });
+    }
+  }
+
+  async function handleOpenApprovals() {
+    if (ctx?.commands?.execute) {
+      try {
+        await ctx.commands.execute('approvals.openCenter');
+      } catch {}
+    }
+  }
+
+  async function handleFixCiInSession(task, checksRes) {
+    const failedText = typeof checksRes?.failedLogs === 'string'
+      ? checksRes.failedLogs
+      : JSON.stringify(checksRes?.failedLogs || checksRes?.checks || {}, null, 2);
+    const summary = `Fix CI failures for PR #${task.pull?.number || ''} (${task.branch || ''}):\n${failedText.slice(0, 1500)}`;
+    if (ctx?.hostDom?.insertComposerText) {
+      try {
+        await ctx.hostDom.insertComposerText(summary);
+      } catch {}
+    }
+    if (task?.hostSession?.cascadeId && ctx?.commands?.execute) {
+      try {
+        await ctx.commands.execute('host.openSession', task.hostSession.cascadeId);
+      } catch {}
+    }
+    setNotice('CI failure summary prepared for session.', false);
+    renderPanel();
+  }
+
+  async function handleRestoreRecoveryPoint(recoveryId) {
+    if (!ctx?.bridge?.post || !snapshot.repoPath || !recoveryId) return;
+    busyAction = true;
+    renderPanel();
+    try {
+      const res = await ctx.bridge.post('/restore-recovery-point', {
+        repoPath: snapshot.repoPath,
+        recoveryId
+      });
+      if (!res || !res.ok) {
+        setNotice(res?.message || 'Rollback failed', true);
+      } else {
+        setNotice('Rolled back to RecoveryPoint.', false);
+        await refreshSnapshot();
+      }
+    } catch (err) {
+      setNotice(err?.message || 'Rollback failed', true);
+    } finally {
+      busyAction = false;
+      renderPanel();
+    }
+  }
+
+  function applyDrawerWidth() {
+    const width = isExpanded ? computeExpandedWidth(win) : NARROW_PANEL_WIDTH;
+    if (rsHandle && typeof rsHandle.update === 'function') {
+      void rsHandle.update({ panelWidth: width });
+    } else if (ctx?.rightSidebar && typeof ctx.rightSidebar.updateEntry === 'function') {
+      void ctx.rightSidebar.updateEntry('console', { panelWidth: width });
+    }
+  }
+
+  function renderPanel() {
+    if (disposed || !panelBodyEl || !doc) return;
+    if (!rootEl) {
+      panelBodyEl.textContent = '';
+      const styleEl = doc.createElement('style');
+      styleEl.textContent = LIFECYCLE_UI_STYLES;
+      panelBodyEl.appendChild(styleEl);
+
+      rootEl = doc.createElement('div');
+      rootEl.className = 'agy-lc-root';
+      rootEl.setAttribute('data-expanded', isExpanded ? 'true' : 'false');
+      panelBodyEl.appendChild(rootEl);
+    }
+
+    rootEl.textContent = '';
+    rootEl.setAttribute('data-expanded', isExpanded ? 'true' : 'false');
+
+    // Header bar
+    const header = doc.createElement('div');
+    header.className = 'agy-lc-header';
+
+    const tabs = doc.createElement('div');
+    tabs.className = 'agy-lc-tabs';
+    tabs.setAttribute('role', 'tablist');
+
+    const makeTab = (id, label, { disabled = false, title = '' } = {}) => {
+      const btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.className = 'agy-lc-tab';
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('data-tab', id);
+      btn.setAttribute('aria-selected', activeTab === id ? 'true' : 'false');
+      btn.textContent = label;
+      if (title) btn.setAttribute('title', title);
+      btn.disabled = disabled;
+      if (!disabled) {
+        btn.addEventListener('click', () => {
+          activeTab = id;
+          renderPanel();
+        });
+      }
+      return btn;
+    };
+
+    tabs.appendChild(makeTab('board', t('drawer.tab.board')));
+    tabs.appendChild(makeTab('pipeline', t('drawer.tab.pipeline')));
+    tabs.appendChild(makeTab('gantt', t('drawer.tab.gantt'), {
+      disabled: true,
+      title: t('drawer.tab.ganttSoon')
+    }));
+
+    const headerActions = doc.createElement('div');
+    headerActions.className = 'agy-lc-header-actions';
+
+    const expandBtn = doc.createElement('button');
+    expandBtn.type = 'button';
+    expandBtn.className = 'agy-lc-btn';
+    expandBtn.setAttribute('data-action', 'toggle-expand');
+    expandBtn.textContent = isExpanded ? t('drawer.collapse') : t('drawer.expand');
+    expandBtn.addEventListener('click', () => {
+      isExpanded = !isExpanded;
+      activeTab = isExpanded ? 'board' : 'pipeline';
+      applyDrawerWidth();
+      renderPanel();
+    });
+
+    const refreshBtn = doc.createElement('button');
+    refreshBtn.type = 'button';
+    refreshBtn.className = 'agy-lc-btn';
+    refreshBtn.setAttribute('data-action', 'refresh');
+    refreshBtn.textContent = t('drawer.refresh');
+    refreshBtn.addEventListener('click', () => {
+      setNotice('');
+      void refreshSnapshot();
+    });
+
+    headerActions.appendChild(expandBtn);
+    headerActions.appendChild(refreshBtn);
+    header.appendChild(tabs);
+    header.appendChild(headerActions);
+    rootEl.appendChild(header);
+
+    if (noticeText) {
+      const banner = doc.createElement('div');
+      banner.className = `agy-lc-banner ${noticeIsError ? 'agy-lc-banner-error' : 'agy-lc-banner-info'}`;
+      banner.setAttribute('role', noticeIsError ? 'alert' : 'status');
+      const msgSpan = doc.createElement('span');
+      msgSpan.textContent = noticeText;
+      const closeBanner = doc.createElement('button');
+      closeBanner.type = 'button';
+      closeBanner.className = 'agy-lc-btn agy-lc-btn-icon';
+      closeBanner.setAttribute('aria-label', 'Dismiss notice');
+      closeBanner.textContent = '×';
+      closeBanner.addEventListener('click', () => {
+        setNotice('');
+        renderPanel();
+      });
+      banner.appendChild(msgSpan);
+      banner.appendChild(closeBanner);
+      rootEl.appendChild(banner);
+    }
+
+    const contentHost = doc.createElement('div');
+    contentHost.style.display = 'flex';
+    contentHost.style.flexDirection = 'column';
+    contentHost.style.flex = '1 1 auto';
+    contentHost.style.minHeight = '0';
+    contentHost.style.minWidth = '0';
+    rootEl.appendChild(contentHost);
+
+    if (activeTab === 'board') {
+      renderKanbanBoard({
+        doc,
+        container: contentHost,
+        t,
+        snapshot,
+        selectedTaskId,
+        revertedTaskId,
+        busyTaskId,
+        onSelectTask: (taskId, opts = {}) => {
+          selectedTaskId = taskId;
+          if (opts.openPipeline) activeTab = 'pipeline';
+          const task = resolvePipelineTask(snapshot.tasks, taskId);
+          if (task?.pull?.number && snapshot.repoPath) {
+            void fetchPullChecks(snapshot.repoPath, task.pull.number);
+          }
+          renderPanel();
+        },
+        onTransition: (task, fromStage, toStage) => {
+          void runTransition(task, fromStage, toStage);
+        },
+        onToggleWatcher: (nextVal) => {
+          if (ctx?.settings?.update) {
+            void ctx.settings.update({ watchEnabled: Boolean(nextVal) });
+          }
+        },
+        onChangeMaxConcurrency: (nextVal) => {
+          if (ctx?.settings?.update) {
+            void ctx.settings.update({ maxConcurrency: nextVal });
+          }
+        }
+      });
+    } else {
+      const currentTask = resolvePipelineTask(snapshot.tasks, selectedTaskId);
+      const prNum = currentTask?.pull?.number ? Number(currentTask.pull.number) : 0;
+      renderTaskPipeline({
+        doc,
+        container: contentHost,
+        t,
+        snapshot,
+        selectedTaskId,
+        pullChecks: prNum ? pullChecksCache.get(prNum) : null,
+        busyAction,
+        showWrapup: Boolean(currentTask && justMergedTaskId === currentTask.id),
+        onSelectTask: (taskId) => {
+          selectedTaskId = taskId;
+          const task = resolvePipelineTask(snapshot.tasks, taskId);
+          if (task?.pull?.number && snapshot.repoPath) {
+            void fetchPullChecks(snapshot.repoPath, task.pull.number);
+          }
+          renderPanel();
+        },
+        onAction: (task, actionName) => {
+          void runTransition(task, task.stage || 'Plan', '', actionName);
+        },
+        onOpenGuiSession: (task) => {
+          void handleOpenGuiSession(task);
+        },
+        onOpenViewerDiff: (task) => {
+          void handleOpenViewerDiff(task);
+        },
+        onOpenApprovals: () => {
+          void handleOpenApprovals();
+        },
+        onFixCiInSession: (task, checksRes) => {
+          void handleFixCiInSession(task, checksRes);
+        },
+        onRestoreRecoveryPoint: (recoveryId) => {
+          void handleRestoreRecoveryPoint(recoveryId);
+        },
+        onDismissWrapup: () => {
+          justMergedTaskId = '';
+          renderPanel();
+        }
+      });
+    }
+  }
+
+  if (ctx?.rightSidebar?.registerEntry) {
+    rsHandle = ctx.rightSidebar.registerEntry({
+      id: 'console',
+      label: { 'zh-CN': '生命周期', en: 'Lifecycle' },
+      title: { 'zh-CN': '打开项目全生命周期控制台', en: 'Open Project Lifecycle Console' },
+      icon: '◈',
+      order: 35,
+      panelTitle: { 'zh-CN': '项目全生命周期控制台', en: 'Project Lifecycle Console' },
+      panelWidth: isExpanded ? computeExpandedWidth(win) : NARROW_PANEL_WIDTH,
+      render: (bodyEl, entryCtx) => {
+        if (entryCtx) {
+          rsHandle = {
+            ...rsHandle,
+            update: entryCtx.update,
+            close: entryCtx.close
+          };
+        }
+        panelBodyEl = bodyEl;
+        rootEl = null;
+        renderPanel();
+        void refreshSnapshot();
+        return () => {
+          panelBodyEl = null;
+          rootEl = null;
+        };
+      }
+    });
+    if (rsHandle?.dispose) {
+      disposers.push(() => rsHandle.dispose());
+    }
+  }
+
+  if (ctx?.settings?.onChange) {
+    disposers.push(ctx.settings.onChange((nextSettings) => {
+      if (disposed) return;
+      const prevExpanded = settings.drawerDefaultExpanded;
+      settings = { ...settings, ...(nextSettings || {}) };
+      capsule.setMode(settings.topbarCapsuleMode);
+      if (nextSettings && 'drawerDefaultExpanded' in nextSettings && nextSettings.drawerDefaultExpanded !== prevExpanded) {
+        isExpanded = Boolean(nextSettings.drawerDefaultExpanded);
+        activeTab = isExpanded ? 'board' : 'pipeline';
+        applyDrawerWidth();
+      }
+      void refreshSnapshot();
+    }));
+  }
+
+  if (ctx?.events?.on) {
+    for (const topic of [
+      'lifecycle:tasks-changed@1',
+      'lifecycle:session-changed@1',
+      'host:approval-requested@1',
+      'host:approval-resolved@1'
+    ]) {
+      disposers.push(ctx.events.on(topic, () => {
+        if (!disposed) void refreshSnapshot();
+      }));
+    }
+  }
+
+  void refreshSnapshot();
+
+  activeInstance = {
+    getState: () => ({
+      isExpanded,
+      activeTab,
+      selectedTaskId,
+      capsule: capsule.getState(),
+      snapshot
+    }),
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      capsule.dispose();
+      for (const fn of disposers) {
+        try { if (typeof fn === 'function') fn(); } catch {}
+      }
+      disposers.length = 0;
+      panelBodyEl = null;
+      rootEl = null;
+    }
+  };
+
+  return activeInstance;
+}
+
+function dispose() {
+  if (activeInstance) {
+    const inst = activeInstance;
+    activeInstance = null;
+    inst.dispose();
+  }
+}
+
+module.exports = {
+  mount,
+  dispose,
+  NARROW_PANEL_WIDTH,
+  EXPANDED_PANEL_WIDTH,
+  computeExpandedWidth
+};

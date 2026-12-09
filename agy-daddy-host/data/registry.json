@@ -792,6 +792,9 @@
         "automation"
       ],
       "permissions": [
+        "dom:read",
+        "dom:write",
+        "host:control",
         "git:read",
         "git:write",
         "approvals:request",
@@ -808,7 +811,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-lifecycle",
       "localRepo": "agy-daddy-plugin-lifecycle",
-      "manifestSha512": "sha512-neUHk765sRTQyTHPfQkq0kPVSvmFbE0SfcETT3eF2axneON/0fNZBPR6y6J+3TgMgd5A8wDbeoTmL85+aUzTTw==",
+      "manifestSha512": "sha512-gD5D1n7OMd9G/ze1a+3ST7Qbn4pq6WTD1O8t/XbywhYYDehvNJOHxkK/azgLxA64uoQnpXtfYi7PgMqupAmGnQ==",
       "displayName": {
         "zh-CN": "项目全生命周期控制台",
         "en": "Project Lifecycle Console"

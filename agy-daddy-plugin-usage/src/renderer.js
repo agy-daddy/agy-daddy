@@ -125,13 +125,15 @@ const BUDGET_CSV_STYLES_CSS = `
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
   padding: 7px 10px;
   border-radius: 9px;
   border: 1px solid var(--ag-border-card);
   background: var(--ag-bg-card);
   font-size: 12px;
   line-height: 1.4;
+  min-width: 0;
 }
 
 #agy-usage-panel .ag-usage-budget-toast[data-tone="warn"] {
@@ -267,6 +269,16 @@ const BUDGET_CSV_STYLES_CSS = `
 #agy-usage-panel .ag-usage-csv-btn:focus-visible {
   outline: 2px solid var(--ag-focus-ring);
   outline-offset: 2px;
+}
+
+:host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-csv-btn,
+:host([data-agy-short-viewport="true"]) #agy-usage-panel .ag-usage-csv-btn {
+  min-height: 32px;
+  height: auto;
+}
+
+:host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-budget-toast {
+  margin-bottom: 4px;
 }
 
 @media (prefers-reduced-motion: reduce) {

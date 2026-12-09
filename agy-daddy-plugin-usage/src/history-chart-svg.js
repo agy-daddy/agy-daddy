@@ -143,6 +143,8 @@ const HISTORY_CHART_STYLES_CSS = `
 
 #agy-usage-panel .ag-usage-chart-stage {
   width: 100%;
+  min-width: 0;
+  overflow-x: auto;
 }
 
 #agy-usage-panel .ag-usage-chart-stage svg {
@@ -356,6 +358,31 @@ const HISTORY_CHART_STYLES_CSS = `
   #agy-usage-panel .ag-usage-history-body {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+:host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-history-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-history-tabs .switch-pill-btn,
+:host([data-agy-short-viewport="true"]) #agy-usage-panel .ag-usage-history-tabs .switch-pill-btn {
+  min-height: 32px;
+  padding: 4px 10px;
+}
+
+:host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-history-row,
+:host([data-agy-short-viewport="true"]) #agy-usage-panel .ag-usage-history-row {
+  min-height: 32px;
+}
+
+:host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-history-totals {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+:host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-tooltip-line {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 #agy-usage-panel .ag-usage-history-num {

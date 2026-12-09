@@ -145,6 +145,14 @@ async function activate(host, options = {}) {
     activeSurface: 'desktop',
     updatedAt: 0
   };
+  let desktopViewport = {
+    compact: false,
+    short: false,
+    width: 1280,
+    height: 800,
+    safeBottomPx: 0
+  };
+  let lastAppliedCompactKey = '';
   let trajectorySummaries = {};
   let lastActiveAt = Date.now();
   let lastBroadcastJson = '';
@@ -606,6 +614,48 @@ async function activate(host, options = {}) {
     };
   }
 
+  function computeOverlayLayout(petState) {
+    const isCompactOrShort = Boolean(desktopViewport.compact || desktopViewport.short);
+    if (!isCompactOrShort) {
+      return {
+        isCompact: false,
+        scale: petState.petScale,
+        roam: {
+          enabled: petState.roamMode !== 'none',
+          mode: petState.roamMode,
+          baseSpeedPxPerSec: petState.motion.roamSpeedPxPerSec
+        },
+        bounds: desktopBounds
+      };
+    }
+    const baseW = Number(desktopBounds.width) || 248;
+    const baseH = Number(desktopBounds.height) || 264;
+    const compactWidth = Math.max(150, Math.round(baseW * 0.72));
+    const compactHeight = Math.max(160, Math.round(baseH * 0.72));
+    const safeBottom = Math.max(36, Number(desktopViewport.safeBottomPx) || 36);
+    const bottomClearance = safeBottom + 72;
+    const vw = Number(desktopViewport.width) || 390;
+    const vh = Number(desktopViewport.height) || 844;
+    const safeX = Math.max(12, vw - compactWidth - 12);
+    const safeY = Math.max(24, vh - compactHeight - bottomClearance);
+    return {
+      isCompact: true,
+      scale: Math.min(petState.petScale, 0.72),
+      roam: {
+        enabled: false,
+        mode: 'none',
+        baseSpeedPxPerSec: 0
+      },
+      bounds: {
+        ...desktopBounds,
+        x: safeX,
+        y: safeY,
+        width: compactWidth,
+        height: compactHeight
+      }
+    };
+  }
+
   async function syncOutputs(force = false) {
     syncOutputsCount += 1;
     const { state: petState, theme } = buildPetState();
@@ -631,13 +681,17 @@ async function activate(host, options = {}) {
       return petState;
     }
 
+    const layout = computeOverlayLayout(petState);
     if (!overlayHandle && typeof host.overlay?.createWindow === 'function') {
       try {
         overlayHandle = await host.overlay.createWindow({
           id: 'pet-companion',
-          bounds: desktopBounds,
+          bounds: layout.bounds,
           visible: true
         });
+        lastAppliedCompactKey = layout.isCompact
+          ? `1:${layout.bounds.x}:${layout.bounds.y}:${layout.bounds.width}:${layout.bounds.height}`
+          : '0';
         overlayHandle.onInteraction((ev) => {
           void handleInteractionEvent({
             action: ev.type,
@@ -655,6 +709,13 @@ async function activate(host, options = {}) {
     }
 
     if (overlayHandle) {
+      const nextCompactKey = layout.isCompact
+        ? `1:${layout.bounds.x}:${layout.bounds.y}:${layout.bounds.width}:${layout.bounds.height}`
+        : '0';
+      if (nextCompactKey !== lastAppliedCompactKey && typeof overlayHandle.setBounds === 'function') {
+        lastAppliedCompactKey = nextCompactKey;
+        await overlayHandle.setBounds(layout.bounds).catch(() => {});
+      }
       const bubble = petState.attention.activeBubble;
       const isImportant = Boolean(
         bubble &&
@@ -671,12 +732,8 @@ async function activate(host, options = {}) {
         animState: petState.motion.animState,
         speedFactor: petState.motion.speedFactor,
         tps: petState.motion.tps,
-        scale: petState.petScale,
-        roam: {
-          enabled: petState.roamMode !== 'none',
-          mode: petState.roamMode,
-          baseSpeedPxPerSec: petState.motion.roamSpeedPxPerSec
-        },
+        scale: layout.scale,
+        roam: layout.roam,
         bubble: bubble
           ? {
               id: bubble.id,
@@ -1049,6 +1106,15 @@ async function activate(host, options = {}) {
         activeSurface: 'desktop',
         updatedAt: Date.now()
       };
+      if (body?.viewport && typeof body.viewport === 'object') {
+        desktopViewport = {
+          compact: Boolean(body.viewport.compact),
+          short: Boolean(body.viewport.short),
+          width: Number(body.viewport.width) || desktopViewport.width,
+          height: Number(body.viewport.height) || desktopViewport.height,
+          safeBottomPx: Number(body.viewport.safeBottomPx) || 0
+        };
+      }
       host.state?.set?.('state:session.active@1', activeSessionState);
       void syncOutputs(false);
       return { ok: true };

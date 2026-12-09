@@ -56,7 +56,10 @@ const REMOTE_PANEL_CSS = [
   '.ag-remote-revoke-btn:hover { background: var(--ag-bg-control-hover); border-color: var(--ag-accent-border); }',
   '.ag-remote-revoke-btn:focus-visible { outline: 2px solid var(--ag-focus-ring); outline-offset: 1px; }',
   '@container (max-width: 339px) { .ag-remote-qr-stage { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 10px; } .ag-qr-box svg { width: 132px; height: 132px; } .ag-remote-qr-side { width: 100%; align-items: center; text-align: center; } .ag-remote-host-preview { align-self: center; } .ag-remote-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .ag-remote-meta-right { margin-left: 0; } }',
+  '@container (max-width: 380px) { .ag-remote-qr-stage { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 10px; } .ag-qr-box svg { width: 132px; height: 132px; } .ag-remote-qr-side { width: 100%; align-items: center; text-align: center; } .ag-remote-host-preview { align-self: center; } .ag-remote-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .ag-remote-meta-right { margin-left: 0; } }',
   '@container (max-width: 249px) { .ag-remote-actions { grid-template-columns: minmax(0, 1fr); } }',
+  ':host([data-agy-compact-viewport="true"]) .ag-remote-channel-btn, :host([data-agy-short-viewport="true"]) .ag-remote-channel-btn, :host([data-agy-compact-viewport="true"]) .ag-remote-mode-btn, :host([data-agy-short-viewport="true"]) .ag-remote-mode-btn { min-height: 32px; height: auto; padding: 6px 10px; }',
+  ':host([data-agy-compact-viewport="true"]) .ag-remote-actions .ag-btn, :host([data-agy-short-viewport="true"]) .ag-remote-actions .ag-btn, :host([data-agy-compact-viewport="true"]) .ag-remote-callout-actions .ag-btn, :host([data-agy-short-viewport="true"]) .ag-remote-callout-actions .ag-btn, :host([data-agy-compact-viewport="true"]) .ag-remote-revoke-btn, :host([data-agy-short-viewport="true"]) .ag-remote-revoke-btn { min-height: 32px; height: auto; }',
   '@keyframes ag-remote-pulse { 0%, 100% { opacity: 0.5; } 50% { opacity: 1; } }',
   '@media (prefers-reduced-motion: reduce) { .ag-remote-status-dot, .ag-qr-placeholder { animation: none; } .ag-remote-channel-btn, .ag-remote-mode-btn, .ag-remote-revoke-btn { transition: none; } }'
 ].join('\n');
@@ -78,6 +81,9 @@ const REMOTE_CONFIRM_OVERLAY_CSS = [
   '.ag-remote-confirm-btn:focus-visible { outline: 2px solid var(--ag-focus-ring, rgba(228, 228, 231, 0.45)); outline-offset: 1px; }',
   '.ag-remote-confirm-btn-primary { background: var(--ag-custom-token-accent, #a78bfa); border-color: var(--ag-custom-token-accent, #a78bfa); color: #111115; font-weight: 600; }',
   '.ag-remote-confirm-btn-primary:hover:not(:disabled) { opacity: 0.92; background: var(--ag-custom-token-accent, #a78bfa); }',
+  ':host([data-agy-compact-viewport="true"]) .ag-remote-confirm-overlay { left: 8px; right: 8px; width: auto; max-width: calc(100vw - 16px); bottom: var(--ag-safe-bottom, 36px); max-height: calc(100vh - 16px - var(--ag-safe-bottom, 36px)); }',
+  ':host([data-agy-short-viewport="true"]) .ag-remote-confirm-overlay { bottom: var(--ag-safe-bottom, 36px); max-height: calc(100vh - 16px - var(--ag-safe-bottom, 36px)); }',
+  ':host([data-agy-compact-viewport="true"]) .ag-remote-confirm-btn, :host([data-agy-short-viewport="true"]) .ag-remote-confirm-btn { min-height: 32px; height: auto; }',
   '@media (prefers-reduced-motion: reduce) { .ag-remote-confirm-btn { transition: none; } }'
 ].join('\n');
 

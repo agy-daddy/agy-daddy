@@ -361,6 +361,39 @@ const HEATMAP_STYLES_CSS = `
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+
+:host([data-agy-compact-viewport="true"]) .ag-panel[data-agy-popover="agy-daddy.usage:usage-panel"] > .ag-panel-head {
+  padding: 9px 12px;
+}
+
+:host([data-agy-compact-viewport="true"]) .ag-panel[data-agy-popover="agy-daddy.usage:usage-panel"] > .ag-panel-body {
+  padding: 8px 10px 10px;
+}
+
+:host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-period-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+:host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-heatmap-head,
+:host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-heatmap-summary {
+  flex-wrap: wrap;
+}
+
+:host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-tabs .switch-pill-btn,
+:host([data-agy-short-viewport="true"]) #agy-usage-panel .ag-usage-tabs .switch-pill-btn,
+:host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-toolbar > .ag-btn,
+:host([data-agy-short-viewport="true"]) #agy-usage-panel .ag-usage-toolbar > .ag-btn {
+  min-height: 32px;
+  height: auto;
+}
+
+:host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-toolbar {
+  justify-content: flex-start;
+}
+
+:host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-toolbar > .ag-channels-row {
+  justify-content: flex-start;
+}
 `.trim();
 
 function renderHeatmapSvg(heatmapData = {}, options = {}) {

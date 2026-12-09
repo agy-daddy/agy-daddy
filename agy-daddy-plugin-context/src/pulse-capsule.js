@@ -119,6 +119,25 @@ const PULSE_CAPSULE_CSS = `
   color: var(--ag-text-danger, #b42318);
 }
 
+:root[data-agy-compact-viewport="true"] #agy-pulse-context-wrap {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+:root[data-agy-compact-viewport="true"] #agy-pulse-context-capsule,
+:root[data-agy-short-viewport="true"] #agy-pulse-context-capsule,
+:root[data-agy-compact-viewport="true"] #agy-pulse-compact-btn,
+:root[data-agy-short-viewport="true"] #agy-pulse-compact-btn {
+  min-height: 32px;
+}
+
+:root[data-agy-compact-viewport="true"] #agy-pulse-context-capsule {
+  flex-wrap: wrap;
+  white-space: normal;
+  max-width: 100%;
+  padding: 4px 10px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   #agy-pulse-context-capsule,
   #agy-pulse-compact-btn {

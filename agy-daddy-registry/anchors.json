@@ -123,7 +123,17 @@
       "description": "左侧会话列表行元素",
       "versions": [
         {
-          "range": ">=2.0.0",
+          "range": ">=2.39.0",
+          "selectors": [
+            "[data-testid=\"conversation-row-sidebar\"]",
+            "[data-testid=\"conversation-list-sidebar\"] [data-testid^=\"conversation-row\"]",
+            "[data-testid=\"conversation-list-sidebar\"] [role=\"listitem\"]",
+            "[data-testid=\"conversation-list-sidebar\"] [role=\"button\"]",
+            "[data-testid=\"conversation-list-sidebar\"] button"
+          ]
+        },
+        {
+          "range": ">=2.0.0 <2.39.0",
           "selectors": [
             "[data-testid=\"conversation-row-sidebar\"]"
           ]
@@ -134,7 +144,20 @@
       "description": "左侧边栏根节点",
       "versions": [
         {
-          "range": ">=2.0.0",
+          "range": ">=2.39.0",
+          "selectors": [
+            "aside[data-testid=\"sidebar-panel\"].bg-sidebar",
+            "aside[data-testid=\"sidebar-panel\"]",
+            "aside:has([data-testid=\"conversation-list-sidebar\"])",
+            "aside:has([data-testid=\"plugins-section\"])",
+            "aside:has([data-testid=\"sidebar-navigation-items\"])",
+            "[data-testid=\"conversation-list-sidebar\"]",
+            "[data-testid=\"plugins-section\"]",
+            "aside.bg-sidebar"
+          ]
+        },
+        {
+          "range": ">=2.0.0 <2.39.0",
           "selectors": [
             "aside[data-testid=\"sidebar-panel\"].bg-sidebar",
             "aside[data-testid=\"sidebar-panel\"]"
@@ -158,7 +181,18 @@
       "description": "Antigravity 原生设置弹窗根容器",
       "versions": [
         {
-          "range": ">=2.0.0",
+          "range": ">=2.39.0",
+          "selectors": [
+            "[data-testid=\"settings-dialog\"]",
+            "[role=\"dialog\"]:has([data-testid=\"settings-nav-item-Account\"])",
+            "[role=\"dialog\"]:has([data-testid=\"settings-sidebar\"])",
+            "[role=\"dialog\"][aria-label*=\"Settings\"]",
+            "[role=\"dialog\"][aria-label*=\"设置\"]",
+            "[role=\"dialog\"]"
+          ]
+        },
+        {
+          "range": ">=2.0.0 <2.39.0",
           "selectors": [
             "[data-testid=\"settings-dialog\"]",
             "[role=\"dialog\"]:has([data-testid=\"settings-sidebar\"])",

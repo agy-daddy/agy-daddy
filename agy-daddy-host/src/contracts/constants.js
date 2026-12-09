@@ -75,6 +75,8 @@ const RPC_READ_ALLOWLIST = Object.freeze([
   'GetAllCascadeTrajectories',
   'GetCascadeTrajectory',
   'GetCascadeTrajectorySteps',
+  'GetConversationMetadata',
+  'GetWorktreeDiff',
   'GetModelResponse',
   'GetAvailableModels',
   'ListAvailableModels',
@@ -102,10 +104,27 @@ const RPC_WRITE_ALLOWLIST = Object.freeze([
   'UpdateConversationAnnotations',
   'UpdatePermissionSettings',
   'DeleteCascadeTrajectory',
+  'ForkConversation',
+  'CreateWorktree',
+  'DeleteWorktree',
+  'CheckoutWorktree',
   'product.v1.ConversationService/CreateConversation',
   'product.v1.ConversationService/UpdateConversation',
   'product.v1.ConversationService/DeleteConversation'
 ]);
+
+const FORK_CONVERSATION_TARGETS = Object.freeze([
+  'FORK_TARGET_UNSPECIFIED',
+  'FORK_TARGET_CURRENT_WORKSPACE',
+  'FORK_TARGET_NEW_WORKTREE',
+  'FORK_TARGET_NEW_WORKSPACE'
+]);
+
+const NATIVE_RPC_CAPABILITIES = Object.freeze({
+  nativeForkRpc: true,
+  nativeWorktreeRpc: true,
+  nativeSideChatRpc: false
+});
 
 const CONTRIBUTION_POINTS = Object.freeze([
   'topbar.units',
@@ -192,6 +211,8 @@ module.exports = {
   T1_RESTRICTED_PERMISSIONS,
   RPC_READ_ALLOWLIST,
   RPC_WRITE_ALLOWLIST,
+  FORK_CONVERSATION_TARGETS,
+  NATIVE_RPC_CAPABILITIES,
   CONTRIBUTION_POINTS,
   SETTINGS_FIELD_TYPES,
   KNOWN_ANCHORS,

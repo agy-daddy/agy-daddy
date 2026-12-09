@@ -5,7 +5,12 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 const https = require('https');
-const { RPC_READ_ALLOWLIST, RPC_WRITE_ALLOWLIST } = require('../contracts/constants');
+const {
+  RPC_READ_ALLOWLIST,
+  RPC_WRITE_ALLOWLIST,
+  FORK_CONVERSATION_TARGETS,
+  NATIVE_RPC_CAPABILITIES
+} = require('../contracts/constants');
 const { resolveActiveCdpTarget, CdpClient } = require('./cdp');
 
 let sharedHttpAgent = null;
@@ -275,6 +280,61 @@ function createRpcTransport(options = {}) {
   };
 }
 
+function validateForkConversationBody(body = {}) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    const err = new Error('RPC_INVALID_PARAMS: ForkConversation requires a request object');
+    err.code = 'RPC_INVALID_PARAMS';
+    throw err;
+  }
+  const sourceCascadeId = typeof body.sourceCascadeId === 'string' ? body.sourceCascadeId.trim() : '';
+  if (!sourceCascadeId) {
+    const err = new Error('RPC_INVALID_PARAMS: ForkConversation requires non-empty sourceCascadeId');
+    err.code = 'RPC_INVALID_PARAMS';
+    throw err;
+  }
+  const stepRaw = body.forkAtStepIndex;
+  const stepNum = Number(stepRaw);
+  if (stepRaw === undefined || stepRaw === null || !Number.isInteger(stepNum) || stepNum < 0) {
+    const err = new Error(
+      'RPC_INVALID_PARAMS: ForkConversation requires a non-negative integer forkAtStepIndex pointing to a non-user-message step'
+    );
+    err.code = 'RPC_INVALID_PARAMS';
+    throw err;
+  }
+  if (typeof body.stepType === 'string' && /USER_INPUT|USER_MESSAGE/i.test(body.stepType)) {
+    const err = new Error(
+      'RPC_INVALID_PARAMS: ForkConversation forkAtStepIndex must point to a non-user-message step'
+    );
+    err.code = 'RPC_INVALID_PARAMS';
+    throw err;
+  }
+  if (body.target !== undefined && body.target !== null) {
+    const isValidString = typeof body.target === 'string' && FORK_CONVERSATION_TARGETS.includes(body.target);
+    const isValidEnumIndex = typeof body.target === 'number' && Number.isInteger(body.target) && body.target >= 0 && body.target < FORK_CONVERSATION_TARGETS.length;
+    if (!isValidString && !isValidEnumIndex) {
+      const err = new Error(
+        `RPC_INVALID_PARAMS: ForkConversation target must be one of ${FORK_CONVERSATION_TARGETS.join(', ')}`
+      );
+      err.code = 'RPC_INVALID_PARAMS';
+      throw err;
+    }
+  }
+}
+
+function validateCreateWorktreeBody(body = {}) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    const err = new Error('RPC_INVALID_PARAMS: CreateWorktree requires a request object');
+    err.code = 'RPC_INVALID_PARAMS';
+    throw err;
+  }
+  const repoUri = typeof body.repoUri === 'string' ? body.repoUri.trim() : '';
+  if (!repoUri) {
+    const err = new Error('RPC_INVALID_PARAMS: CreateWorktree requires non-empty repoUri');
+    err.code = 'RPC_INVALID_PARAMS';
+    throw err;
+  }
+}
+
 function createScopedRpcClient(pluginId, permissions = [], transport, options = {}) {
   const perms = new Set(Array.isArray(permissions) ? permissions : []);
   const canRead = perms.has('rpc:read');
@@ -290,6 +350,10 @@ function createScopedRpcClient(pluginId, permissions = [], transport, options = 
   };
 
   return {
+    capabilities: NATIVE_RPC_CAPABILITIES,
+    getCapabilities() {
+      return NATIVE_RPC_CAPABILITIES;
+    },
     getOrigin() {
       if (!canRead && !canWrite) {
         emitAudit({
@@ -331,6 +395,11 @@ function createScopedRpcClient(pluginId, permissions = [], transport, options = 
           throw new Error(`RPC_PERMISSION_DENIED: ${pluginId} requires rpc:write to call ${m}`);
         }
         try {
+          if (m === 'ForkConversation') {
+            validateForkConversationBody(body);
+          } else if (m === 'CreateWorktree') {
+            validateCreateWorktreeBody(body);
+          }
           const out = await transport.call(m, body, opts);
           emitAudit({
             capability: 'rpc:write',
@@ -371,5 +440,7 @@ module.exports = {
   resolveHostCredentials,
   createRpcTransport,
   createScopedRpcClient,
+  validateForkConversationBody,
+  validateCreateWorktreeBody,
   destroyRpcAgents
 };

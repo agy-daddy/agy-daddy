@@ -778,6 +778,18 @@ class AgyDaddyDaemon extends EventEmitter {
       exposureConfig: this.getRawHostSettings().worktreeExposure,
       initialRoots: options.workspaceRoot ? [options.workspaceRoot] : []
     });
+    if (typeof this.gitService?.setActiveWorktreeSessionChecker === 'function') {
+      const { canonicalKey } = require('./workspace-org/path-canonicalizer');
+      this.gitService.setActiveWorktreeSessionChecker((worktreePath) => {
+        const targetKey = canonicalKey(worktreePath);
+        const list = this.worktreeSessionRegistry?.getStateSnapshot?.()?.items || [];
+        return list.filter((rec) => {
+          const recKey = rec?.worktreePath ? canonicalKey(rec.worktreePath) : '';
+          return recKey && targetKey && recKey === targetKey
+            && (rec.status === 'running' || rec.status === 'needs_approval');
+        });
+      });
+    }
   }
 
   getHostHealthPlugins() {

@@ -388,7 +388,14 @@ class HostGitService {
     this.redactor = options.redactor || createRedactor();
     this.approvalQueue = options.approvalQueue || null;
     this.getExtraSecrets = typeof options.getExtraSecrets === 'function' ? options.getExtraSecrets : (() => []);
+    this.getActiveWorktreeSessions = typeof options.getActiveWorktreeSessions === 'function'
+      ? options.getActiveWorktreeSessions
+      : null;
     this._worktreeChangeListeners = new Set();
+  }
+
+  setActiveWorktreeSessionChecker(fn) {
+    this.getActiveWorktreeSessions = typeof fn === 'function' ? fn : null;
   }
 
   onWorktreeChanged(fn) {
@@ -2264,11 +2271,59 @@ class HostGitService {
     };
   }
 
+  async _findActiveWorktreeSessions(targetPath, params = {}, context = {}) {
+    const out = [];
+    const seen = new Set();
+    const targetKey = canonicalKey(targetPath);
+    const pushSession = (s) => {
+      if (!s || typeof s !== 'object') return;
+      const st = String(s.status || 'running').toLowerCase();
+      if (st !== 'running' && st !== 'needs_approval' && st !== 'pending' && st !== 'active') return;
+      if (s.worktreePath && canonicalKey(s.worktreePath) !== targetKey) return;
+      const sid = String(s.sessionId || s.id || '');
+      const dedupeKey = `${sid}:${st}`;
+      if (seen.has(dedupeKey)) return;
+      seen.add(dedupeKey);
+      out.push({
+        sessionId: sid || null,
+        status: st,
+        agentSource: s.agentSource || null
+      });
+    };
+
+    const explicit = Array.isArray(params.activeSessions)
+      ? params.activeSessions
+      : (Array.isArray(context.activeSessions) ? context.activeSessions : null);
+    if (explicit) {
+      for (const s of explicit) pushSession(s);
+    }
+    if (typeof this.getActiveWorktreeSessions === 'function') {
+      const found = await this.getActiveWorktreeSessions(targetPath);
+      if (Array.isArray(found)) {
+        for (const s of found) pushSession(s);
+      }
+    }
+    return out;
+  }
+
   async removeWorktree(params = {}, context = {}) {
     const repoCtx = await this._resolveRepoContext(params.repoPath);
     const targetPath = this._resolveSafeWorktreePath(repoCtx.repoRoot, params.worktreePath);
     if (canonicalKey(targetPath) === canonicalKey(repoCtx.repoRoot)) {
       throw makeError('GIT_FORBIDDEN_PATH', 'Cannot remove the main repository worktree');
+    }
+
+    const activeSessions = await this._findActiveWorktreeSessions(targetPath, params, context);
+    if (activeSessions.length > 0) {
+      throw makeError(
+        'GIT_WORKTREE_ACTIVE_SESSION',
+        `Worktree "${targetPath}" has ${activeSessions.length} active session(s); stop active sessions before removing`,
+        {
+          statusCode: 409,
+          worktreePath: targetPath,
+          activeSessions
+        }
+      );
     }
 
     const preState = await this._probeWorktreeState(repoCtx.repoRoot, targetPath);

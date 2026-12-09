@@ -139,9 +139,40 @@ async function mountDiffStage({
   clearNode(rootEl);
 
   let scope = settings?.diffDefaultScope || 'head';
-  let layout = settings?.diffDefaultLayout || 'unified';
+  let userLayout = settings?.diffDefaultLayout || 'unified';
   let currentHunkIdx = 0;
   let hunkElements = [];
+
+  const isCompactMode = () => (
+    doc?.documentElement?.getAttribute?.('data-agy-compact-viewport') === 'true'
+    || (typeof globalThis.innerWidth === 'number' && globalThis.innerWidth > 0 && globalThis.innerWidth <= 600)
+    || (Number(rootEl?.clientWidth || 0) > 0 && Number(rootEl.clientWidth) <= 600)
+  );
+
+  let lastCompact = isCompactMode();
+  let diffResizeObserver = null;
+  const onViewportChange = () => {
+    if (signal?.aborted) return;
+    const nextCompact = isCompactMode();
+    if (nextCompact !== lastCompact) {
+      lastCompact = nextCompact;
+      void loadAndRender();
+    }
+  };
+  if (typeof globalThis.ResizeObserver === 'function' && rootEl) {
+    try {
+      diffResizeObserver = new globalThis.ResizeObserver(onViewportChange);
+      diffResizeObserver.observe(rootEl);
+    } catch {}
+  }
+  globalThis.addEventListener?.('resize', onViewportChange);
+  signal?.addEventListener?.('abort', () => {
+    if (diffResizeObserver) {
+      try { diffResizeObserver.disconnect(); } catch {}
+      diffResizeObserver = null;
+    }
+    globalThis.removeEventListener?.('resize', onViewportChange);
+  });
 
   async function loadAndRender() {
     if (signal?.aborted) return;
@@ -192,6 +223,8 @@ async function mountDiffStage({
     }
 
     const state = res.state || 'OK';
+    const compactMode = isCompactMode();
+    const layout = compactMode ? 'unified' : userLayout;
 
     // Top toolbar
     const hunkCounter = createEl(doc, 'span', {
@@ -219,10 +252,16 @@ async function mountDiffStage({
       type: 'button',
       className: 'agy-v-btn',
       text: layout === 'unified' ? t('diff.layout.unified') : t('diff.layout.split'),
-      attrs: { 'aria-pressed': layout === 'split' ? 'true' : 'false' },
+      disabled: compactMode,
+      attrs: {
+        'aria-pressed': layout === 'split' ? 'true' : 'false',
+        ...(compactMode ? { 'aria-hidden': 'true' } : {})
+      },
+      style: compactMode ? { display: 'none' } : undefined,
       on: {
         click: () => {
-          layout = layout === 'unified' ? 'split' : 'unified';
+          if (compactMode) return;
+          userLayout = userLayout === 'unified' ? 'split' : 'unified';
           void loadAndRender();
         }
       }
@@ -346,7 +385,10 @@ async function mountDiffStage({
       rootEl.appendChild(warnBar);
     }
 
-    const scrollEl = createEl(doc, 'div', { className: 'agy-v-diff-scroll' });
+    const scrollEl = createEl(doc, 'div', {
+      className: 'agy-v-diff-scroll',
+      attrs: { 'data-layout': layout }
+    });
     rootEl.appendChild(scrollEl);
     hunkElements = [];
     currentHunkIdx = 0;

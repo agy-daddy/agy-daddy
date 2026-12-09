@@ -1,0 +1,4 @@
+{
+  "plugin.displayName": "Codex 外部智能体",
+  "plugin.description": "接入本地或 WSL 中的 OpenAI Codex CLI，通过内置 codex-acp 桥接 Host ACP 权限守卫、Worktree 隔离与零落盘 Handoff"
+}

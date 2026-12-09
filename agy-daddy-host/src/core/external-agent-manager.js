@@ -759,6 +759,9 @@ class ExternalAgentManager {
       sessionId: session.sessionId,
       adapterId: adapter.fullId,
       cwd: session.cwd,
+      worktreePath: session.worktreePath || null,
+      repoRoot: session.repoRoot || null,
+      sessionGrant: session.sessionGrant ? { ...session.sessionGrant } : null,
       config,
       signal: {
         get aborted() {

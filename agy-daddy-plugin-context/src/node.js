@@ -14,11 +14,13 @@ const {
   collectSessionGeneratorCalls,
   summarizeSessionGeneratorCalls,
   extractMcpToolCallsFromSteps,
+  evaluateCacheDiagnostics,
   resolveThresholdTokens,
   formatThresholdLabel,
   getContextLimitForModel
 } = require('./context-analyzer');
 const { auditAttachments } = require('./attachment-audit');
+const { createSpeedBenchmarkStore } = require('./speed-benchmark');
 
 const MAX_RECENT_CALLS = 500;
 const MAX_RECENT_MCP_CALLS = 1000;
@@ -271,8 +273,10 @@ function buildAlerts(snapshot, settings = {}) {
   const cliffRaw = settings.cliffThreshold ?? settings.cliffThresholdTokens ?? '328K';
   const warnInfo = formatThresholdLabel(warnRaw, budget, 240000);
   const cliffInfo = formatThresholdLabel(cliffRaw, budget, 328000);
-  if (snapshot?.cacheDropDetected) {
-    alerts.push({ level: 'danger', code: 'cache_drop', message: '检测到上下文缓存失效' });
+  if (snapshot?.cacheDiagnostics?.state === 'critical_drop' || snapshot?.cacheDropDetected) {
+    alerts.push({ level: 'danger', code: 'cache_drop', message: '检测到多轮缓存失效' });
+  } else if (snapshot?.cacheDiagnostics?.state === 'warn_drop') {
+    alerts.push({ level: 'warn', code: 'cache_warn_drop', message: '多轮缓存命中偏低' });
   }
   if (used >= cliffInfo.tokens) {
     alerts.push({ level: 'danger', code: 'cache_cliff', message: `高风险断崖区 (>=${cliffInfo.shortLabel})` });
@@ -295,6 +299,7 @@ async function activate(host) {
   const recentMcpCalls = [];
   const contextCacheBySession = new Map();
   const sessionCache = new Map();
+  const speedBenchmarkStore = createSpeedBenchmarkStore({ storage: host.storage });
   let latestSnapshot = null;
   let lastSessionCalls = [];
   let lastUsageCurrencyKey = '';
@@ -373,6 +378,9 @@ async function activate(host) {
       displayLocation,
       showSpeed,
       showCost,
+      showCacheHitBadge: saved.showCacheHitBadge !== false,
+      showTopbarCompactButton: saved.showTopbarCompactButton !== false,
+      enableSpeedBenchmark: saved.enableSpeedBenchmark !== false,
       pollIntervalMs: Number(saved.pollIntervalMs) >= 1000 ? Number(saved.pollIntervalMs) : 3000,
       warnThreshold,
       cliffThreshold,
@@ -406,6 +414,7 @@ async function activate(host) {
       groups: null,
       attachments: { items: [], totals: { count: 0, chars: 0, bytes: 0, low: 0, high: 0 } },
       alerts: [],
+      cacheDiagnostics: evaluateCacheDiagnostics({}),
       referenceCost: null,
       usageServiceAvailable: usageAvailable,
       showContextDisplay: settings.showContextDisplay,
@@ -413,6 +422,9 @@ async function activate(host) {
       displayLocation: settings.displayLocation,
       showSpeed: settings.showSpeed,
       showCost: settings.showCost,
+      showCacheHitBadge: settings.showCacheHitBadge,
+      showTopbarCompactButton: settings.showTopbarCompactButton,
+      enableSpeedBenchmark: settings.enableSpeedBenchmark,
       compactPolicy: settings.compactPolicy,
       warnThreshold: settings.warnThreshold,
       cliffThreshold: settings.cliffThreshold,
@@ -430,6 +442,9 @@ async function activate(host) {
         displayLocation: settings.displayLocation,
         showSpeed: settings.showSpeed,
         showCost: settings.showCost,
+        showCacheHitBadge: settings.showCacheHitBadge,
+        showTopbarCompactButton: settings.showTopbarCompactButton,
+        enableSpeedBenchmark: settings.enableSpeedBenchmark,
         compactPolicy: settings.compactPolicy,
         warnThreshold: settings.warnThreshold,
         cliffThreshold: settings.cliffThreshold,
@@ -452,6 +467,9 @@ async function activate(host) {
       displayLocation: settings.displayLocation,
       showSpeed: settings.showSpeed,
       showCost: settings.showCost,
+      showCacheHitBadge: settings.showCacheHitBadge,
+      showTopbarCompactButton: settings.showTopbarCompactButton,
+      enableSpeedBenchmark: settings.enableSpeedBenchmark,
       referenceCost: settings.showCost ? latestSnapshot.referenceCost : null,
       compactPolicy: settings.compactPolicy,
       warnThreshold: settings.warnThreshold,
@@ -697,6 +715,14 @@ async function activate(host) {
       fallbackTimestampMs
     });
     const sessionUsage = summarizeSessionGeneratorCalls(gmRows, { cascadeId });
+    if (settings.enableSpeedBenchmark !== false && !isolated) {
+      const benchInput = newCalls.length > 0
+        ? newCalls
+        : (speedBenchmarkStore.size() === 0 ? sessionCalls : []);
+      if (benchInput.length > 0) {
+        await speedBenchmarkStore.recordCalls(benchInput, { enabled: true });
+      }
+    }
 
     const stepAnalysis = analyzeTrajectorySteps(steps, {
       preferredModelId: metaSummary?.modelRaw || '',
@@ -717,6 +743,24 @@ async function activate(host) {
     const cacheCliffRisk = effectiveUsed >= cliffThresholdTokens
       ? 'critical'
       : (effectiveUsed >= warnThresholdTokens ? 'warn' : 'none');
+
+    const effectiveHitRate = metaSummary?.cacheHitRate ?? stepAnalysis.cacheHitRate;
+    const effectiveCached = metaSummary?.cached ?? stepAnalysis.cacheReadTokens;
+    const effectiveUncached = metaSummary?.uncachedInput ?? stepAnalysis.inputTokens;
+    const cacheDiagnostics = evaluateCacheDiagnostics({
+      hasPreciseUsage: stepAnalysis.hasPreciseUsage || metaSummary?.actual !== null,
+      turnsWithUsage: stepAnalysis.turnsWithUsage,
+      callsCount: sessionUsage.callsCount,
+      userMessages: stepAnalysis.userMessages,
+      latestInput: effectiveUncached,
+      latestCacheRead: effectiveCached,
+      cacheHitRate: effectiveHitRate,
+      maxPriorCacheRead: stepAnalysis.maxPriorCacheRead,
+      peakPriorHitRate: stepAnalysis.peakPriorHitRate,
+      sessionUsage,
+      warnThreshold: warnThresholdTokens,
+      compressionDetected: stepAnalysis.compressionDetected
+    });
 
     if (metaSummary && metaSummary.actual !== null) {
       contextCacheBySession.set(cascadeId, metaSummary);
@@ -776,7 +820,8 @@ async function activate(host) {
       stepsCount: stepAnalysis.steps,
       userMessages: stepAnalysis.userMessages,
       assistantMessages: stepAnalysis.assistantMessages,
-      cacheDropDetected: stepAnalysis.cacheDropDetected,
+      cacheDropDetected: cacheDiagnostics.cacheDropDetected,
+      cacheDiagnostics,
       cacheCliffRisk,
       warnThreshold: settings.warnThreshold,
       cliffThreshold: settings.cliffThreshold,
@@ -793,6 +838,9 @@ async function activate(host) {
       displayLocation: settings.displayLocation,
       showSpeed: settings.showSpeed,
       showCost: settings.showCost,
+      showCacheHitBadge: settings.showCacheHitBadge,
+      showTopbarCompactButton: settings.showTopbarCompactButton,
+      enableSpeedBenchmark: settings.enableSpeedBenchmark,
       compactPolicy: settings.compactPolicy,
       updatedAt: Date.now()
     };
@@ -847,6 +895,15 @@ async function activate(host) {
     },
     auditAttachments(mediaList = []) {
       return auditAttachments(mediaList);
+    },
+    async getSpeedBenchmark(opts = {}) {
+      const settings = loadSettings();
+      const data = await speedBenchmarkStore.query(opts || {});
+      return {
+        ok: true,
+        enabled: settings.enableSpeedBenchmark !== false,
+        ...data
+      };
     },
     async getMobileSnapshot(opts = {}) {
       const settings = loadSettings();
@@ -933,6 +990,7 @@ async function activate(host) {
   const stopSnapRoute = await host.bridge.registerRoute('/snapshot', async (body) => serviceMethods.getSnapshot(body || {}));
   const stopRescanRoute = await host.bridge.registerRoute('/rescan', async (body) => serviceMethods.rescan(body || {}));
   const stopAuditRoute = await host.bridge.registerRoute('/audit-attachments', async (body) => serviceMethods.auditAttachments(body?.media || []));
+  const stopBenchmarkRoute = await host.bridge.registerRoute('/speed-benchmark', async (body) => serviceMethods.getSpeedBenchmark(body || {}));
   const stopIngestRoute = await host.bridge.registerRoute('/ingest-renderer-snapshot', async (body) => serviceMethods.ingestRendererSnapshot(body || {}));
   const stopLiveRoute = await host.bridge.registerRoute('/live-state', async (body) => serviceMethods.ingestLiveState(body ?? null));
   const stopSettingsSub = typeof host.settings?.onChange === 'function'
@@ -1016,6 +1074,7 @@ async function activate(host) {
     stopSnapRoute,
     stopRescanRoute,
     stopAuditRoute,
+    stopBenchmarkRoute,
     stopIngestRoute,
     stopLiveRoute,
     stopSettingsSub,

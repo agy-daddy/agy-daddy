@@ -513,6 +513,8 @@ function analyzeTrajectorySteps(steps, options = {}) {
   let assistantMessages = 0;
   let prevCacheInclusiveInput = 0;
   let maxPriorCacheRead = 0;
+  let peakPriorHitRate = null;
+  let turnsWithUsage = 0;
   let compressionDetected = false;
   let compressionBefore = 0;
   let compressionAfter = 0;
@@ -620,7 +622,13 @@ function analyzeTrajectorySteps(steps, options = {}) {
           }
           if (hasPreciseUsage) {
             maxPriorCacheRead = Math.max(maxPriorCacheRead, latestCacheRead);
+            const prevTot = latestInput + latestCacheRead;
+            if (prevTot > 0) {
+              const prevHit = Number(((latestCacheRead / prevTot) * 100).toFixed(1));
+              peakPriorHitRate = peakPriorHitRate === null ? prevHit : Math.max(peakPriorHitRate, prevHit);
+            }
           }
+          turnsWithUsage += 1;
           prevCacheInclusiveInput = cacheInclusive;
           latestInput = inTok;
           latestCacheRead = cacheRead;
@@ -685,12 +693,20 @@ function analyzeTrajectorySteps(steps, options = {}) {
   const cliffThreshold = resolveThresholdTokens(options.cliffThreshold ?? options.cliffThresholdTokens, budget, 328000);
   const effectiveUsed = preciseUsed ?? totalTextGroup.high;
 
-  const cacheDropDetected = Boolean(
-    hasPreciseUsage &&
-    totalInputWithCache >= 150000 &&
-    cacheHitRate < 25 &&
-    (maxPriorCacheRead >= 50000 || latestInput >= warnThreshold)
-  );
+  const cacheDiagnostics = evaluateCacheDiagnostics({
+    hasPreciseUsage,
+    turnsWithUsage,
+    callsCount: turnsWithUsage,
+    userMessages,
+    latestInput,
+    latestCacheRead,
+    cacheHitRate,
+    maxPriorCacheRead,
+    peakPriorHitRate,
+    warnThreshold,
+    compressionDetected
+  });
+  const cacheDropDetected = cacheDiagnostics.cacheDropDetected;
   const cacheCliffRisk = effectiveUsed >= cliffThreshold ? 'critical' : (effectiveUsed >= warnThreshold ? 'warn' : 'none');
 
   return {
@@ -707,6 +723,10 @@ function analyzeTrajectorySteps(steps, options = {}) {
     outputTokens: latestOutput,
     cacheHitRate,
     hasPreciseUsage,
+    turnsWithUsage,
+    maxPriorCacheRead,
+    peakPriorHitRate,
+    cacheDiagnostics,
     cacheDropDetected,
     cacheCliffRisk,
     compressionDetected,
@@ -868,6 +888,7 @@ function parseGeneratorCall(row, cascadeId = null, source = 'desktop', fallbackI
   const tps = (status === 'final' && !isEstimated && outputTokens > 0 && durationSec && durationSec > 0)
     ? Number((outputTokens / durationSec).toFixed(1))
     : null;
+  const rawEffort = cm.reasoningEffort || cm.effort || cm.thinkingLevel || cm.userConfig?.reasoningEffort || cm.userConfig?.thinkingLevel || row.effort || row.thinkingLevel || '';
 
   return {
     callId,
@@ -876,6 +897,7 @@ function parseGeneratorCall(row, cascadeId = null, source = 'desktop', fallbackI
     stepIndex,
     model,
     modelKey,
+    effort: String(rawEffort || '').trim(),
     inputTokens,
     cacheTokens,
     cacheReadTokens: cacheTokens,
@@ -1225,6 +1247,138 @@ function extractMcpToolCallsFromSteps(steps = [], cascadeId = null, options = {}
   return results;
 }
 
+function evaluateCacheDiagnostics({
+  hasPreciseUsage = false,
+  turnsWithUsage = 0,
+  callsCount = 0,
+  userMessages = 0,
+  latestInput = 0,
+  latestCacheRead = 0,
+  cacheHitRate = null,
+  maxPriorCacheRead = 0,
+  peakPriorHitRate = null,
+  sessionUsage = null,
+  warnThreshold = 240000,
+  compressionDetected = false
+} = {}) {
+  const uncachedInput = Math.max(0, Number(latestInput) || 0);
+  const cachedTokens = Math.max(0, Number(latestCacheRead) || 0);
+  const totalCurrentInput = uncachedInput + cachedTokens;
+  const effectiveTurns = Math.max(Number(turnsWithUsage) || 0, Number(callsCount) || 0);
+
+  const sessInput = Math.max(0, Number(sessionUsage?.inputTokens) || 0);
+  const sessCached = Math.max(0, Number(sessionUsage?.cachedTokens) || 0);
+  const sessTotalInput = sessInput + sessCached;
+  const sessionCacheHitRate = sessTotalInput > 0
+    ? Number(((sessCached / sessTotalInput) * 100).toFixed(1))
+    : (totalCurrentInput > 0 && cacheHitRate != null ? Number(cacheHitRate) : null);
+
+  if (!hasPreciseUsage || totalCurrentInput <= 0) {
+    return {
+      state: 'idle',
+      severity: 'idle',
+      label: '待采样',
+      reason: '尚未获取到本轮 Prompt Caching 精确计数',
+      cacheHitRate: cacheHitRate ?? null,
+      cachedTokens,
+      uncachedInput,
+      sessionCacheHitRate,
+      peakPriorHitRate: peakPriorHitRate ?? null,
+      turnsWithUsage: effectiveTurns,
+      cacheDropDetected: false
+    };
+  }
+
+  const rate = Number(cacheHitRate ?? ((cachedTokens / totalCurrentInput) * 100));
+  const normalizedRate = Number.isFinite(rate) ? Number(rate.toFixed(1)) : 0;
+  const isFirstTurnColdStart = Boolean(
+    !compressionDetected &&
+    effectiveTurns <= 1 &&
+    maxPriorCacheRead === 0 &&
+    cachedTokens === 0 &&
+    userMessages <= 1
+  );
+
+  if (isFirstTurnColdStart) {
+    return {
+      state: 'cold_start',
+      severity: 'neutral',
+      label: '首轮冷启动',
+      reason: '新会话首轮尚未建立前缀缓存，属正常冷启动',
+      cacheHitRate: normalizedRate,
+      cachedTokens,
+      uncachedInput,
+      sessionCacheHitRate,
+      peakPriorHitRate: peakPriorHitRate ?? null,
+      turnsWithUsage: effectiveTurns,
+      cacheDropDetected: false
+    };
+  }
+
+  const isCriticalDrop = Boolean(
+    totalCurrentInput >= 100000 &&
+    normalizedRate < 25 &&
+    (maxPriorCacheRead >= 50000 || uncachedInput >= warnThreshold || (peakPriorHitRate !== null && peakPriorHitRate >= 50 && effectiveTurns >= 2))
+  );
+
+  if (isCriticalDrop) {
+    return {
+      state: 'critical_drop',
+      severity: 'danger',
+      label: '缓存失效',
+      reason: compressionDetected
+        ? '上下文压缩或前缀变更导致缓存重建，本轮未缓存输入激增'
+        : '多轮缓存命中率大幅跌落（<25%），可能因前缀变更或 TTL 过期触发重建',
+      cacheHitRate: normalizedRate,
+      cachedTokens,
+      uncachedInput,
+      sessionCacheHitRate,
+      peakPriorHitRate: peakPriorHitRate ?? null,
+      turnsWithUsage: effectiveTurns,
+      cacheDropDetected: true
+    };
+  }
+
+  const isWarnDrop = Boolean(
+    effectiveTurns >= 2 &&
+    totalCurrentInput >= 20000 &&
+    (
+      (normalizedRate < 50 && ((peakPriorHitRate !== null && peakPriorHitRate - normalizedRate >= 25) || maxPriorCacheRead >= 20000)) ||
+      normalizedRate < 35
+    )
+  );
+
+  if (isWarnDrop) {
+    return {
+      state: 'warn_drop',
+      severity: 'warn',
+      label: '命中偏低',
+      reason: '本轮缓存命中率较前期回落，新增未缓存内容较多',
+      cacheHitRate: normalizedRate,
+      cachedTokens,
+      uncachedInput,
+      sessionCacheHitRate,
+      peakPriorHitRate: peakPriorHitRate ?? null,
+      turnsWithUsage: effectiveTurns,
+      cacheDropDetected: false
+    };
+  }
+
+  return {
+    state: 'healthy',
+    severity: 'ok',
+    label: '缓存正常',
+    reason: '前缀缓存稳定复用中',
+    cacheHitRate: normalizedRate,
+    cachedTokens,
+    uncachedInput,
+    sessionCacheHitRate,
+    peakPriorHitRate: peakPriorHitRate ?? null,
+    turnsWithUsage: effectiveTurns,
+    cacheDropDetected: false
+  };
+}
+
 function getRingAccentToken(usagePercent, cacheAlert = {}) {
   if (cacheAlert.isCacheDrop || Number(usagePercent) >= 80) {
     return 'var(--ag-ring-danger, #ef4444)';
@@ -1263,5 +1417,6 @@ module.exports = {
   collectSessionGeneratorCalls,
   summarizeSessionGeneratorCalls,
   extractMcpToolCallsFromSteps,
+  evaluateCacheDiagnostics,
   getRingAccentToken
 };

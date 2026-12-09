@@ -9,5 +9,11 @@
   "alert.compressed": "Auto-compaction detected",
   "cost.label": "Reference cost",
   "cost.unavailable": "Enable Usage plugin to view session reference cost",
-  "cost.unpriced": "Pricing unavailable for current model"
+  "cost.unpriced": "Pricing unavailable for current model",
+  "cache.coldStart": "Cold Start",
+  "cache.healthy": "Cache Healthy",
+  "cache.warnDrop": "Low Cache Hit",
+  "cache.criticalDrop": "Cache Drop",
+  "tab.session": "Current Session",
+  "tab.benchmark": "Speed Benchmark"
 }

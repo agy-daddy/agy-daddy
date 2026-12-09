@@ -9,5 +9,11 @@
   "alert.compressed": "已触发自动压缩",
   "cost.label": "参考费用",
   "cost.unavailable": "未启用「用量」插件，已隐藏参考费用",
-  "cost.unpriced": "当前模型暂无公开单价"
+  "cost.unpriced": "当前模型暂无公开单价",
+  "cache.coldStart": "首轮冷启动",
+  "cache.healthy": "缓存正常",
+  "cache.warnDrop": "命中偏低",
+  "cache.criticalDrop": "缓存失效",
+  "tab.session": "当前会话",
+  "tab.benchmark": "速度对比"
 }

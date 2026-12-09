@@ -68,6 +68,14 @@
       {
         "id": "ring",
         "order": 10
+      },
+      {
+        "id": "cache-hit",
+        "order": 11
+      },
+      {
+        "id": "compact",
+        "order": 12
       }
     ],
     "topbar.popovers": [

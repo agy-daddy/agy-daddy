@@ -48,6 +48,9 @@ agy-daddy plugin install npm:@agy-daddy/plugin-context
 | `displayLocation` | `enum` | `"composer"` | 胶囊显示位置：二选一：`composer`（仅在输入框下方）或 `topbar`（仅在顶栏显示实时胶囊），点击就近弹出详情面板 |
 | `showSpeed` | `boolean` | `true` | 显示生成速度：在胶囊中实时显示流式估算速率 (~tok/s) 及完成后的精确速率 |
 | `showCost` | `boolean` | `true` | 显示会话参考成本：在胶囊与详情面板中展示当前会话预估 API 参考费用（需启用用量插件；未启用时自动隐藏） |
+| `showCacheHitBadge` | `boolean` | `true` | 顶栏显示缓存命中率：在顶栏独立展示当前会话 Prompt Caching 命中率、冷启动/失效状态色及悬停构成气泡 |
+| `showTopbarCompactButton` | `boolean` | `true` | 顶栏显示 /compact 快捷图标：在顶栏显示纯图标 `/compact` 按钮，仅在会话空闲且可压缩时可用，流式生成中自动禁用 |
+| `enableSpeedBenchmark` | `boolean` | `true` | 记录跨模型速度对比基准：在本地持久记录各模型 × Effort 档位的输出速度、TTFT 与总耗时样本，供详情面板「速度对比」Tab 展示 |
 | `pollIntervalMs` | `number` | `3000` | 轮询采样间隔：定期读取当前会话记录并重算 Token 构成的时间间隔（毫秒） |
 | `warnThreshold` | `string` | `"240K"` | 预警阈值：支持绝对值（如 240K / 240000）或窗口百分比（如 50%）；达到后胶囊变橙提醒 |
 | `cliffThreshold` | `string` | `"328K"` | 断崖阈值：支持绝对值（如 328K / 328000）或窗口百分比（如 70%）；达到后标记高风险断崖 |

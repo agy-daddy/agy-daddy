@@ -8,6 +8,7 @@ const crypto = require('node:crypto');
 const readline = require('node:readline');
 const { spawn, spawnSync } = require('node:child_process');
 const { getStateDir, isTestMode } = require('./paths');
+const { compileSwiftBinaryAsync, runToolAsync } = require('./swift-compile');
 
 const OVERLAY_PERMISSION = 'ui:desktop-overlay';
 const MAX_WINDOWS_PER_PLUGIN = 1;
@@ -451,7 +452,26 @@ class MemoryOverlayBackend {
   }
 }
 
-function ensureMacOverlayAppBundle(options = {}) {
+function buildOverlayInfoPlist() {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>AgyDaddyOverlay</string>
+  <key>CFBundleIdentifier</key><string>dev.agy-daddy.overlay</string>
+  <key>CFBundleName</key><string>Agy-Daddy Overlay</string>
+  <key>CFBundleShortVersionString</key><string>1.0.0</string>
+  <key>CFBundleVersion</key><string>1.0.0</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>LSUIElement</key><true/>
+</dict>
+</plist>
+`;
+}
+
+function resolveOverlayBundleSpec(options = {}) {
   const swiftSrc = options.swiftSrc || path.join(__dirname, 'overlay-backends', 'macos-overlay.swift');
   if (!fs.existsSync(swiftSrc)) {
     throw new Error(`Missing macOS overlay backend source: ${swiftSrc}`);
@@ -474,26 +494,38 @@ function ensureMacOverlayAppBundle(options = {}) {
     : '';
   const needsCompile = !fs.existsSync(exePath) || existingHash !== srcHash || !fs.existsSync(infoPath);
 
+  return {
+    swiftSrc,
+    srcHash,
+    stateDir,
+    bundlePath,
+    macOsDir,
+    resourcesDir,
+    infoPath,
+    exePath,
+    hashMarkerPath,
+    needsCompile
+  };
+}
+
+function isMacOverlayAppBundleReady(options = {}) {
+  const spec = resolveOverlayBundleSpec(options);
+  return {
+    ready: !spec.needsCompile,
+    bundlePath: spec.bundlePath,
+    exePath: spec.exePath,
+    srcHash: spec.srcHash
+  };
+}
+
+function ensureMacOverlayAppBundle(options = {}) {
+  const spec = resolveOverlayBundleSpec(options);
+  const { swiftSrc, srcHash, bundlePath, macOsDir, resourcesDir, infoPath, exePath, hashMarkerPath, needsCompile } = spec;
+
   if (needsCompile) {
     fs.mkdirSync(macOsDir, { recursive: true });
     fs.mkdirSync(resourcesDir, { recursive: true });
-    const plist = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleExecutable</key><string>AgyDaddyOverlay</string>
-  <key>CFBundleIdentifier</key><string>dev.agy-daddy.overlay</string>
-  <key>CFBundleName</key><string>Agy-Daddy Overlay</string>
-  <key>CFBundleShortVersionString</key><string>1.0.0</string>
-  <key>CFBundleVersion</key><string>1.0.0</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
-  <key>NSHighResolutionCapable</key><true/>
-  <key>LSUIElement</key><true/>
-</dict>
-</plist>
-`;
-    fs.writeFileSync(infoPath, plist, 'utf8');
+    fs.writeFileSync(infoPath, buildOverlayInfoPlist(), 'utf8');
     const tmpBin = `${exePath}.tmp-${process.pid}`;
     const swiftcBin = fs.existsSync('/usr/bin/swiftc') ? '/usr/bin/swiftc' : 'swiftc';
     const compile = spawnSync(swiftcBin, ['-O', swiftSrc, '-o', tmpBin], {
@@ -522,11 +554,46 @@ function ensureMacOverlayAppBundle(options = {}) {
   return { ok: true, bundlePath, exePath, srcHash, compiled: needsCompile };
 }
 
+async function ensureMacOverlayAppBundleAsync(options = {}) {
+  const spec = resolveOverlayBundleSpec(options);
+  const { swiftSrc, srcHash, bundlePath, macOsDir, resourcesDir, infoPath, exePath, hashMarkerPath, needsCompile } = spec;
+
+  if (needsCompile) {
+    fs.mkdirSync(macOsDir, { recursive: true });
+    fs.mkdirSync(resourcesDir, { recursive: true });
+    fs.writeFileSync(infoPath, buildOverlayInfoPlist(), 'utf8');
+    await compileSwiftBinaryAsync({
+      swiftSrc,
+      exePath,
+      swiftcBin: options.swiftcBin,
+      spawnFn: options.spawnFn,
+      timeoutMs: options.compileTimeoutMs,
+      signal: options.signal,
+      onCompiled: () => {
+        fs.writeFileSync(hashMarkerPath, srcHash, 'utf8');
+      }
+    });
+
+    if (process.platform === 'darwin' && !isTestMode()) {
+      const codesignBin = fs.existsSync('/usr/bin/codesign') ? '/usr/bin/codesign' : 'codesign';
+      await runToolAsync(codesignBin, ['--force', '--sign', '-', '--identifier', 'dev.agy-daddy.overlay', bundlePath], {
+        spawnFn: options.spawnFn,
+        timeoutMs: 15000,
+        signal: options.signal
+      }).catch(() => {});
+    }
+  }
+
+  return { ok: true, bundlePath, exePath, srcHash, compiled: needsCompile };
+}
+
 class NativeOverlayBackend {
   constructor(options = {}) {
     this.platform = options.platform || process.platform;
     this.env = options.env || process.env;
     this.stateDir = options.stateDir || getStateDir(options);
+    this.swiftSrc = options.swiftSrc || undefined;
+    this.compileTimeoutMs = Number(options.compileTimeoutMs) > 0 ? Number(options.compileTimeoutMs) : 60000;
     this.spawnFn = options.spawnFn || spawn;
     this.child = null;
     this.rl = null;
@@ -539,6 +606,9 @@ class NativeOverlayBackend {
     this.stopping = false;
     this.crashTimestamps = [];
     this.restartTimer = null;
+    this._compileAbortController = null;
+    this._compileInFlight = false;
+    this._compilePromise = null;
     this.interactionHandlers = new Set();
     this.errorHandlers = new Set();
     this.snapshotProvider = typeof options.snapshotProvider === 'function' ? options.snapshotProvider : null;
@@ -619,7 +689,17 @@ class NativeOverlayBackend {
 
   async spawnMacAppChild() {
     this.cleanupMacSocket();
-    const { exePath } = ensureMacOverlayAppBundle({ stateDir: this.stateDir });
+    const { exePath } = await ensureMacOverlayAppBundleAsync({
+      stateDir: this.stateDir,
+      swiftSrc: this.swiftSrc,
+      spawnFn: this.spawnFn,
+      compileTimeoutMs: this.compileTimeoutMs,
+      signal: this._compileAbortController?.signal
+    });
+    await this.launchMacAppChildWithExe(exePath);
+  }
+
+  async launchMacAppChildWithExe(exePath) {
     const rawTmp = os.tmpdir();
     const sockDir = rawTmp.length <= 65 ? rawTmp : '/tmp';
     const socketPath = path.join(sockDir, `agy-ovl-${process.pid}-${crypto.randomBytes(4).toString('hex')}.sock`);
@@ -823,8 +903,52 @@ class NativeOverlayBackend {
     }
   }
 
+  _startMacCompileAndLaunch() {
+    if (this._compileInFlight && this._compilePromise) return this._compilePromise;
+    const ac = new AbortController();
+    this._compileAbortController = ac;
+    this._compileInFlight = true;
+    const p = (async () => {
+      try {
+        const { exePath } = await ensureMacOverlayAppBundleAsync({
+          stateDir: this.stateDir,
+          swiftSrc: this.swiftSrc,
+          spawnFn: this.spawnFn,
+          compileTimeoutMs: this.compileTimeoutMs,
+          signal: ac.signal
+        });
+        if (this.stopping || !this.started || ac.signal.aborted) return;
+        this.cleanupMacSocket();
+        await this.launchMacAppChildWithExe(exePath);
+        if (this.stopping || !this.started || ac.signal.aborted) return;
+        if (this.snapshotProvider) {
+          const cmds = this.snapshotProvider();
+          for (const cmd of cmds) {
+            await this.sendCommand(cmd);
+          }
+        }
+      } catch (err) {
+        if (this.stopping || ac.signal.aborted || err?.code === 'ABORT_ERR') return;
+        this.started = false;
+        this.emitError(err);
+      } finally {
+        if (this._compileAbortController === ac) {
+          this._compileAbortController = null;
+        }
+        this._compileInFlight = false;
+        if (this._compilePromise === p) {
+          this._compilePromise = null;
+        }
+      }
+    })();
+    this._compilePromise = p;
+    return p;
+  }
+
   async start() {
-    if (this.started) return { ok: true, workArea: this.workArea };
+    if (this.started) {
+      return { ok: true, workArea: this.workArea, compiling: Boolean(this._compileInFlight) };
+    }
     const sup = this.isSupported();
     if (!sup.supported) {
       throw Object.assign(new Error(`OVERLAY_UNSUPPORTED: ${sup.reason || sup.platform}`), {
@@ -833,6 +957,16 @@ class NativeOverlayBackend {
     }
     this.stopping = false;
     this.started = true;
+    if (this.platform === 'darwin') {
+      const readiness = isMacOverlayAppBundleReady({
+        stateDir: this.stateDir,
+        swiftSrc: this.swiftSrc
+      });
+      if (!readiness.ready) {
+        void this._startMacCompileAndLaunch();
+        return { ok: true, backend: sup.backend, workArea: this.workArea, compiling: true };
+      }
+    }
     await this.spawnChild();
     return { ok: true, backend: sup.backend, workArea: this.workArea };
   }
@@ -857,6 +991,11 @@ class NativeOverlayBackend {
   async stop() {
     this.stopping = true;
     this.started = false;
+    if (this._compileAbortController) {
+      try { this._compileAbortController.abort(); } catch {}
+      this._compileAbortController = null;
+    }
+    this._compileInFlight = false;
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
@@ -886,6 +1025,9 @@ class OverlayManager {
       spawnFn: options.spawnFn,
       snapshotProvider: () => this.buildReplayCommands()
     });
+    if (this.backend && !this.backend.snapshotProvider) {
+      this.backend.snapshotProvider = () => this.buildReplayCommands();
+    }
     this.minUpdateIntervalMs = Number(options.minUpdateIntervalMs) > 0
       ? Number(options.minUpdateIntervalMs)
       : UPDATE_THROTTLE_MS;
@@ -1188,6 +1330,8 @@ module.exports = {
   sanitizeRuntimeState,
   MemoryOverlayBackend,
   NativeOverlayBackend,
+  isMacOverlayAppBundleReady,
   ensureMacOverlayAppBundle,
+  ensureMacOverlayAppBundleAsync,
   OverlayManager
 };

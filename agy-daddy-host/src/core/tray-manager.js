@@ -8,6 +8,7 @@ const crypto = require('node:crypto');
 const readline = require('node:readline');
 const { spawn, spawnSync } = require('node:child_process');
 const { getStateDir, isTestMode } = require('./paths');
+const { compileSwiftBinaryAsync, runToolAsync } = require('./swift-compile');
 
 const DEFAULT_TRAY_MENU_IDS = Object.freeze({
   LAUNCH_ANTIGRAVITY: 'host:launch-antigravity',
@@ -339,7 +340,48 @@ function signMacTrayAppBundle(bundlePath, codesignBin) {
   return res.status === 0;
 }
 
-function ensureMacTrayAppBundle(options = {}) {
+async function signMacTrayAppBundleAsync(bundlePath, codesignBin, options = {}) {
+  const macOsDir = path.join(bundlePath, 'Contents', 'MacOS');
+  const launchScriptPath = path.join(macOsDir, 'launch');
+  if (fs.existsSync(launchScriptPath)) {
+    await runToolAsync(codesignBin, ['--force', '--sign', '-', launchScriptPath], {
+      spawnFn: options.spawnFn,
+      timeoutMs: 15000,
+      signal: options.signal
+    }).catch(() => {});
+  }
+  const res = await runToolAsync(codesignBin, ['--force', '--sign', '-', '--identifier', 'dev.agy-daddy.launcher', bundlePath], {
+    spawnFn: options.spawnFn,
+    timeoutMs: 15000,
+    signal: options.signal
+  });
+  return res.status === 0;
+}
+
+function buildTrayInfoPlist(dockIcon) {
+  const lsUiElementXml = dockIcon === true
+    ? ''
+    : '\n  <key>LSUIElement</key><true/>';
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>AgyDaddyTray</string>
+  <key>CFBundleIdentifier</key><string>dev.agy-daddy.launcher</string>
+  <key>CFBundleName</key><string>Agy-Daddy Launcher</string>
+  <key>CFBundleDisplayName</key><string>Agy-Daddy Launcher</string>
+  <key>CFBundleIconFile</key><string>AgyDaddyLauncher</string>
+  <key>CFBundleShortVersionString</key><string>1.0.0</string>
+  <key>CFBundleVersion</key><string>1.0.0</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>NSHighResolutionCapable</key><true/>${lsUiElementXml}
+</dict>
+</plist>
+`;
+}
+
+function resolveTrayBundleSpec(options = {}) {
   const swiftSrc = options.swiftSrc || path.join(__dirname, 'tray-backends', 'macos-tray.swift');
   if (!fs.existsSync(swiftSrc)) {
     throw new Error(`Missing macOS tray backend source: ${swiftSrc}`);
@@ -362,23 +404,79 @@ function ensureMacTrayAppBundle(options = {}) {
   const legacyHashMarkerPath = path.join(contentsDir, '.swift-hash');
   const legacyNestedHelperPath = path.join(contentsDir, 'Helpers', 'Agy-Daddy Tray.app');
 
+  const existingHash = fs.existsSync(hashMarkerPath)
+    ? String(fs.readFileSync(hashMarkerPath, 'utf8') || '').trim()
+    : '';
+  const needsCompile = !fs.existsSync(exePath) || existingHash !== srcHash || !fs.existsSync(infoPath);
+
+  return {
+    swiftSrc,
+    srcHash,
+    stateDir,
+    bundlePath,
+    contentsDir,
+    macOsDir,
+    resourcesDir,
+    infoPath,
+    exePath,
+    hashMarkerPath,
+    legacyHashMarkerPath,
+    legacyNestedHelperPath,
+    needsCompile
+  };
+}
+
+function prepareTrayBundleFiles(spec, options = {}) {
+  const { macOsDir, resourcesDir, infoPath } = spec;
+  fs.mkdirSync(macOsDir, { recursive: true });
+  fs.mkdirSync(resourcesDir, { recursive: true });
+  fs.writeFileSync(infoPath, buildTrayInfoPlist(options.dockIcon), 'utf8');
+
+  const assetsDir = options.assetsDir || path.resolve(__dirname, '..', '..', 'assets', 'icons');
+  for (const fileName of ['AgyDaddyLauncher.icns', 'tray-template-18.png', 'tray-template-36.png']) {
+    const src = path.join(assetsDir, fileName);
+    if (fs.existsSync(src)) {
+      fs.copyFileSync(src, path.join(resourcesDir, fileName));
+    }
+  }
+}
+
+function isMacTrayAppBundleReady(options = {}) {
+  const spec = resolveTrayBundleSpec(options);
+  return {
+    ready: !spec.needsCompile && !fs.existsSync(spec.legacyHashMarkerPath) && !fs.existsSync(spec.legacyNestedHelperPath),
+    bundlePath: spec.bundlePath,
+    exePath: spec.exePath,
+    srcHash: spec.srcHash
+  };
+}
+
+function ensureMacTrayAppBundle(options = {}) {
+  const spec = resolveTrayBundleSpec(options);
+  const {
+    swiftSrc,
+    srcHash,
+    stateDir,
+    bundlePath,
+    exePath,
+    hashMarkerPath,
+    legacyHashMarkerPath,
+    legacyNestedHelperPath,
+    needsCompile
+  } = spec;
+
   const hadLegacyArtifact = fs.existsSync(legacyHashMarkerPath) || fs.existsSync(legacyNestedHelperPath);
   try { if (fs.existsSync(legacyHashMarkerPath)) fs.unlinkSync(legacyHashMarkerPath); } catch {}
   try {
     if (fs.existsSync(legacyNestedHelperPath)) {
       registerMacAppBundle(legacyNestedHelperPath, '-u');
       fs.rmSync(legacyNestedHelperPath, { recursive: true, force: true });
-      const helpersDir = path.join(contentsDir, 'Helpers');
+      const helpersDir = path.join(spec.contentsDir, 'Helpers');
       if (fs.existsSync(helpersDir) && fs.readdirSync(helpersDir).length === 0) {
         fs.rmdirSync(helpersDir);
       }
     }
   } catch {}
-
-  const existingHash = fs.existsSync(hashMarkerPath)
-    ? String(fs.readFileSync(hashMarkerPath, 'utf8') || '').trim()
-    : '';
-  const needsCompile = !fs.existsSync(exePath) || existingHash !== srcHash || !fs.existsSync(infoPath);
 
   const codesignBin = fs.existsSync('/usr/bin/codesign') ? '/usr/bin/codesign' : 'codesign';
   let needsSign = needsCompile || hadLegacyArtifact;
@@ -397,39 +495,7 @@ function ensureMacTrayAppBundle(options = {}) {
   }
 
   if (needsCompile) {
-    fs.mkdirSync(macOsDir, { recursive: true });
-    fs.mkdirSync(resourcesDir, { recursive: true });
-
-    const lsUiElementXml = options.dockIcon === true
-      ? ''
-      : '\n  <key>LSUIElement</key><true/>';
-    const plist = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleExecutable</key><string>AgyDaddyTray</string>
-  <key>CFBundleIdentifier</key><string>dev.agy-daddy.launcher</string>
-  <key>CFBundleName</key><string>Agy-Daddy Launcher</string>
-  <key>CFBundleDisplayName</key><string>Agy-Daddy Launcher</string>
-  <key>CFBundleIconFile</key><string>AgyDaddyLauncher</string>
-  <key>CFBundleShortVersionString</key><string>1.0.0</string>
-  <key>CFBundleVersion</key><string>1.0.0</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
-  <key>NSHighResolutionCapable</key><true/>${lsUiElementXml}
-</dict>
-</plist>
-`;
-    fs.writeFileSync(infoPath, plist, 'utf8');
-
-    const assetsDir = options.assetsDir || path.resolve(__dirname, '..', '..', 'assets', 'icons');
-    for (const fileName of ['AgyDaddyLauncher.icns', 'tray-template-18.png', 'tray-template-36.png']) {
-      const src = path.join(assetsDir, fileName);
-      if (fs.existsSync(src)) {
-        fs.copyFileSync(src, path.join(resourcesDir, fileName));
-      }
-    }
-
+    prepareTrayBundleFiles(spec, options);
     const tmpBin = `${exePath}.tmp-${process.pid}`;
     const swiftcBin = fs.existsSync('/usr/bin/swiftc') ? '/usr/bin/swiftc' : 'swiftc';
     const compile = spawnSync(swiftcBin, ['-O', swiftSrc, '-o', tmpBin], {
@@ -460,10 +526,103 @@ function ensureMacTrayAppBundle(options = {}) {
   return { ok: true, bundlePath, exePath, srcHash, compiled: needsCompile, signed };
 }
 
+async function ensureMacTrayAppBundleAsync(options = {}) {
+  const spec = resolveTrayBundleSpec(options);
+  const {
+    swiftSrc,
+    srcHash,
+    stateDir,
+    bundlePath,
+    exePath,
+    hashMarkerPath,
+    legacyHashMarkerPath,
+    legacyNestedHelperPath,
+    needsCompile
+  } = spec;
+
+  const hadLegacyArtifact = fs.existsSync(legacyHashMarkerPath) || fs.existsSync(legacyNestedHelperPath);
+  try { if (fs.existsSync(legacyHashMarkerPath)) fs.unlinkSync(legacyHashMarkerPath); } catch {}
+  try {
+    if (fs.existsSync(legacyNestedHelperPath)) {
+      if (!isTestMode() && fs.existsSync(MAC_LSREGISTER_BIN)) {
+        await runToolAsync(MAC_LSREGISTER_BIN, ['-u', legacyNestedHelperPath], {
+          spawnFn: options.spawnFn,
+          timeoutMs: 15000,
+          signal: options.signal
+        }).catch(() => {});
+      }
+      fs.rmSync(legacyNestedHelperPath, { recursive: true, force: true });
+      const helpersDir = path.join(spec.contentsDir, 'Helpers');
+      if (fs.existsSync(helpersDir) && fs.readdirSync(helpersDir).length === 0) {
+        fs.rmdirSync(helpersDir);
+      }
+    }
+  } catch {}
+
+  const codesignBin = fs.existsSync('/usr/bin/codesign') ? '/usr/bin/codesign' : 'codesign';
+  let needsSign = needsCompile || hadLegacyArtifact;
+  if (!needsSign && process.platform === 'darwin' && !isTestMode()) {
+    try {
+      const verify = await runToolAsync(codesignBin, ['--verify', '--strict', bundlePath], {
+        spawnFn: options.spawnFn,
+        timeoutMs: 15000,
+        signal: options.signal
+      });
+      if (verify.status !== 0) {
+        needsSign = true;
+      }
+    } catch {
+      needsSign = true;
+    }
+  }
+
+  if (needsCompile) {
+    prepareTrayBundleFiles(spec, options);
+    await compileSwiftBinaryAsync({
+      swiftSrc,
+      exePath,
+      swiftcBin: options.swiftcBin,
+      spawnFn: options.spawnFn,
+      timeoutMs: options.compileTimeoutMs,
+      signal: options.signal,
+      onCompiled: () => {
+        fs.writeFileSync(hashMarkerPath, srcHash, 'utf8');
+      }
+    });
+  }
+
+  let signed = false;
+  if (needsSign && process.platform === 'darwin') {
+    try {
+      signed = await signMacTrayAppBundleAsync(bundlePath, codesignBin, {
+        spawnFn: options.spawnFn,
+        signal: options.signal
+      });
+    } catch {}
+  }
+
+  if (!isTestMode() && !options.skipRegister && process.platform === 'darwin') {
+    if (fs.existsSync(MAC_LSREGISTER_BIN) && fs.existsSync(bundlePath)) {
+      await runToolAsync(MAC_LSREGISTER_BIN, ['-f', bundlePath], {
+        spawnFn: options.spawnFn,
+        timeoutMs: 15000,
+        signal: options.signal
+      }).catch(() => {});
+    }
+    cleanupLegacyStateTrayBundles(stateDir);
+  }
+
+  return { ok: true, bundlePath, exePath, srcHash, compiled: needsCompile, signed };
+}
+
 class NativeTrayBackend {
   constructor(options = {}) {
     this.platform = options.platform || process.platform;
     this.stateDir = options.stateDir || getStateDir(options);
+    this.swiftSrc = options.swiftSrc || undefined;
+    this.bundlePathOverride = options.bundlePathOverride || undefined;
+    this.compileTimeoutMs = Number(options.compileTimeoutMs) > 0 ? Number(options.compileTimeoutMs) : 60000;
+    this.spawnFn = options.spawnFn || spawn;
     this.assetsDir = options.assetsDir;
     this.tooltip = options.tooltip || 'Agy-Daddy Launcher';
     this.title = options.title || '';
@@ -484,6 +643,9 @@ class NativeTrayBackend {
     this.errorHandlers = new Set();
     this.crashTimestamps = [];
     this.restartTimer = null;
+    this._compileAbortController = null;
+    this._compileInFlight = false;
+    this._compilePromise = null;
   }
 
   onClick(fn) {
@@ -504,8 +666,8 @@ class NativeTrayBackend {
     }
   }
 
-  resolveMacTrayBundlePath() {
-    const swiftSrc = path.join(__dirname, 'tray-backends', 'macos-tray.swift');
+  resolveEnvMacTrayBundlePath() {
+    const swiftSrc = this.swiftSrc || path.join(__dirname, 'tray-backends', 'macos-tray.swift');
     const expectedHash = fs.existsSync(swiftSrc)
       ? crypto.createHash('sha256').update(fs.readFileSync(swiftSrc)).digest('hex').slice(0, 12)
       : '';
@@ -519,11 +681,35 @@ class NativeTrayBackend {
         return envApp;
       }
     }
+    return null;
+  }
+
+  resolveMacTrayBundlePath() {
+    const envApp = this.resolveEnvMacTrayBundlePath();
+    if (envApp) return envApp;
+    const swiftSrc = this.swiftSrc || path.join(__dirname, 'tray-backends', 'macos-tray.swift');
     return ensureMacTrayAppBundle({
       stateDir: this.stateDir,
       swiftSrc,
-      assetsDir: this.assetsDir
+      assetsDir: this.assetsDir,
+      bundlePathOverride: this.bundlePathOverride
     }).bundlePath;
+  }
+
+  async resolveMacTrayBundlePathAsync() {
+    const envApp = this.resolveEnvMacTrayBundlePath();
+    if (envApp) return envApp;
+    const swiftSrc = this.swiftSrc || path.join(__dirname, 'tray-backends', 'macos-tray.swift');
+    const built = await ensureMacTrayAppBundleAsync({
+      stateDir: this.stateDir,
+      swiftSrc,
+      assetsDir: this.assetsDir,
+      bundlePathOverride: this.bundlePathOverride,
+      spawnFn: this.spawnFn,
+      compileTimeoutMs: this.compileTimeoutMs,
+      signal: this._compileAbortController?.signal
+    });
+    return built.bundlePath;
   }
 
   resolveHelperInvocation() {
@@ -585,7 +771,11 @@ class NativeTrayBackend {
 
   async spawnMacAppChild() {
     this.cleanupMacSocket();
-    const bundlePath = this.resolveMacTrayBundlePath();
+    const bundlePath = await this.resolveMacTrayBundlePathAsync();
+    await this.launchMacAppBundle(bundlePath);
+  }
+
+  async launchMacAppBundle(bundlePath) {
     const rawTmp = os.tmpdir();
     const sockDir = rawTmp.length <= 65 ? rawTmp : '/tmp';
     const socketPath = path.join(sockDir, `agy-tray-${process.pid}-${crypto.randomBytes(4).toString('hex')}.sock`);
@@ -671,7 +861,7 @@ class NativeTrayBackend {
         if (this.iconPath) {
           args.push('--icon', this.iconPath);
         }
-        const launcherProc = spawn(openBin, args, { stdio: 'ignore' });
+        const launcherProc = this.spawnFn(openBin, args, { stdio: 'ignore' });
         launcherProc.once('error', (err) => {
           if (!readyResolved) {
             readyResolved = true;
@@ -695,7 +885,7 @@ class NativeTrayBackend {
     }
 
     const spec = this.resolveHelperInvocation();
-    const child = spawn(spec.cmd, spec.args, {
+    const child = this.spawnFn(spec.cmd, spec.args, {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true
     });
@@ -773,9 +963,47 @@ class NativeTrayBackend {
     if (typeof this.restartTimer.unref === 'function') this.restartTimer.unref();
   }
 
+  _startMacCompileAndLaunch() {
+    if (this._compileInFlight && this._compilePromise) return this._compilePromise;
+    const ac = new AbortController();
+    this._compileAbortController = ac;
+    this._compileInFlight = true;
+    const swiftSrc = this.swiftSrc || path.join(__dirname, 'tray-backends', 'macos-tray.swift');
+    const p = (async () => {
+      try {
+        const built = await ensureMacTrayAppBundleAsync({
+          stateDir: this.stateDir,
+          swiftSrc,
+          assetsDir: this.assetsDir,
+          bundlePathOverride: this.bundlePathOverride,
+          spawnFn: this.spawnFn,
+          compileTimeoutMs: this.compileTimeoutMs,
+          signal: ac.signal
+        });
+        if (this.stopping || !this.started || ac.signal.aborted) return;
+        this.cleanupMacSocket();
+        await this.launchMacAppBundle(built.bundlePath);
+      } catch (err) {
+        if (this.stopping || ac.signal.aborted || err?.code === 'ABORT_ERR') return;
+        this.started = false;
+        this.emitError(err);
+      } finally {
+        if (this._compileAbortController === ac) {
+          this._compileAbortController = null;
+        }
+        this._compileInFlight = false;
+        if (this._compilePromise === p) {
+          this._compilePromise = null;
+        }
+      }
+    })();
+    this._compilePromise = p;
+    return p;
+  }
+
   async start(initialOptions = {}) {
-    if (this.started && ((this.socketClient && !this.socketClient.destroyed) || (this.child && !this.child.killed))) {
-      return { ok: true, backend: 'native', alreadyStarted: true };
+    if (this.started && (this._compileInFlight || (this.socketClient && !this.socketClient.destroyed) || (this.child && !this.child.killed))) {
+      return { ok: true, backend: 'native', alreadyStarted: true, compiling: Boolean(this._compileInFlight) };
     }
     if (initialOptions.tooltip) this.tooltip = initialOptions.tooltip;
     if (initialOptions.title !== undefined) this.title = String(initialOptions.title || '');
@@ -784,6 +1012,18 @@ class NativeTrayBackend {
 
     this.stopping = false;
     this.started = true;
+    if (this.platform === 'darwin' && !this.resolveEnvMacTrayBundlePath()) {
+      const swiftSrc = this.swiftSrc || path.join(__dirname, 'tray-backends', 'macos-tray.swift');
+      const readiness = isMacTrayAppBundleReady({
+        stateDir: this.stateDir,
+        swiftSrc,
+        bundlePathOverride: this.bundlePathOverride
+      });
+      if (!readiness.ready) {
+        void this._startMacCompileAndLaunch();
+        return { ok: true, backend: 'native', platform: this.platform, compiling: true };
+      }
+    }
     await this.spawnChild();
     return { ok: true, backend: 'native', platform: this.platform };
   }
@@ -828,6 +1068,11 @@ class NativeTrayBackend {
   async stop() {
     this.stopping = true;
     this.started = false;
+    if (this._compileAbortController) {
+      try { this._compileAbortController.abort(); } catch {}
+      this._compileAbortController = null;
+    }
+    this._compileInFlight = false;
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
@@ -1889,7 +2134,9 @@ module.exports = {
   resolveDefaultTrayIconPath,
   resolveDefaultMacApplicationsDir,
   registerMacAppBundle,
+  isMacTrayAppBundleReady,
   ensureMacTrayAppBundle,
+  ensureMacTrayAppBundleAsync,
   MemoryTrayBackend,
   NativeTrayBackend,
   TrayManager

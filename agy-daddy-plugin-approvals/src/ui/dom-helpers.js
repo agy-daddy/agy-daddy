@@ -36,6 +36,13 @@ function createShadowHost(doc, id, cssText) {
   }
   const host = doc.createElement('div');
   host.id = id;
+  const docEl = doc.documentElement;
+  if (docEl?.getAttribute?.('data-agy-compact-viewport') === 'true') {
+    host.setAttribute?.('data-agy-compact-viewport', 'true');
+  }
+  if (docEl?.getAttribute?.('data-agy-short-viewport') === 'true') {
+    host.setAttribute?.('data-agy-short-viewport', 'true');
+  }
   let root = host;
   if (typeof host.attachShadow === 'function') {
     root = host.attachShadow({ mode: 'open' });

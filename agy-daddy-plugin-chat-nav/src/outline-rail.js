@@ -166,8 +166,10 @@ function createOutlineRail(deps = {}) {
 
   let railEl = null;
   let tracksEl = null;
+  let compactToggleBtn = null;
   let popoverEl = null;
   let headerTitleEl = null;
+  let closeBtn = null;
   let filterBarEl = null;
   let listEl = null;
   let filterMode = 'all';
@@ -201,6 +203,11 @@ function createOutlineRail(deps = {}) {
     }, 180);
   }
 
+  function isCompactViewport() {
+    const vw = Number(win?.innerWidth || doc?.documentElement?.clientWidth || 0);
+    return (vw > 0 && vw <= 600) || doc?.documentElement?.getAttribute?.('data-agy-compact-viewport') === 'true';
+  }
+
   function findNativeRailHost() {
     if (!doc?.querySelector) return null;
     return doc.querySelector('[data-testid="conversation-rail"], [data-testid="chat-rail"], [data-testid="minimap-rail"]');
@@ -217,8 +224,10 @@ function createOutlineRail(deps = {}) {
     if (railEl?.remove) railEl.remove();
     railEl = null;
     tracksEl = null;
+    compactToggleBtn = null;
     popoverEl = null;
     headerTitleEl = null;
+    closeBtn = null;
     filterBarEl = null;
     listEl = null;
     popoverOpen = false;
@@ -386,6 +395,7 @@ function createOutlineRail(deps = {}) {
         row.addEventListener('click', (e) => {
           e?.stopPropagation?.();
           scrollToTargetElement(item.el, item.index);
+          if (isCompactViewport()) setPopoverOpen(false);
         });
         rowWrap.appendChild(row);
 
@@ -419,6 +429,7 @@ function createOutlineRail(deps = {}) {
             sub.addEventListener('click', (e) => {
               e?.stopPropagation?.();
               scrollToTargetElement(hd.el, item.index);
+              if (isCompactViewport()) setPopoverOpen(false);
             });
             listEl.appendChild(sub);
           }
@@ -479,6 +490,9 @@ function createOutlineRail(deps = {}) {
     if (railEl) {
       railEl.setAttribute?.('data-outline-open', next ? 'true' : 'false');
     }
+    if (compactToggleBtn) {
+      compactToggleBtn.setAttribute?.('aria-expanded', next ? 'true' : 'false');
+    }
     return popoverOpen;
   }
 
@@ -501,6 +515,20 @@ function createOutlineRail(deps = {}) {
     tracksEl.className = 'agy-chat-outline-tracks';
     railEl.appendChild(tracksEl);
 
+    compactToggleBtn = doc.createElement('button');
+    compactToggleBtn.id = 'agy-chat-outline-toggle';
+    compactToggleBtn.type = 'button';
+    compactToggleBtn.className = 'agy-outline-compact-toggle';
+    compactToggleBtn.setAttribute?.('aria-label', '会话大纲');
+    compactToggleBtn.setAttribute?.('title', '会话大纲');
+    compactToggleBtn.setAttribute?.('aria-expanded', 'false');
+    compactToggleBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>';
+    compactToggleBtn.addEventListener('click', (e) => {
+      e?.stopPropagation?.();
+      setPopoverOpen(!popoverOpen);
+    });
+    railEl.appendChild(compactToggleBtn);
+
     popoverEl = doc.createElement('div');
     popoverEl.id = 'agy-chat-outline-popover';
     popoverEl.className = 'agy-chat-outline-popover';
@@ -515,6 +543,17 @@ function createOutlineRail(deps = {}) {
     headerTitleEl.className = 'agy-outline-title';
     headerTitleEl.textContent = '会话大纲';
     hdr.appendChild(headerTitleEl);
+    closeBtn = doc.createElement('button');
+    closeBtn.id = 'agy-chat-outline-close';
+    closeBtn.type = 'button';
+    closeBtn.className = 'agy-outline-close-btn';
+    closeBtn.setAttribute?.('aria-label', '关闭大纲');
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', (e) => {
+      e?.stopPropagation?.();
+      setPopoverOpen(false);
+    });
+    hdr.appendChild(closeBtn);
     popoverEl.appendChild(hdr);
 
     filterBarEl = doc.createElement('div');
@@ -528,10 +567,12 @@ function createOutlineRail(deps = {}) {
     railEl.appendChild(popoverEl);
 
     const onEnter = () => {
+      if (isCompactViewport()) return;
       clearCloseTimer();
       setPopoverOpen(true);
     };
     const onLeave = () => {
+      if (isCompactViewport()) return;
       scheduleClosePopover();
     };
     railEl.addEventListener('mouseenter', onEnter);
@@ -574,6 +615,15 @@ function createOutlineRail(deps = {}) {
     }
 
     if (railEl.getAttribute?.('data-native-rail') === 'true') {
+      return true;
+    }
+
+    if (isCompactViewport()) {
+      if (railEl.style) {
+        railEl.style.left = '';
+        railEl.style.top = '';
+        railEl.style.height = '';
+      }
       return true;
     }
 

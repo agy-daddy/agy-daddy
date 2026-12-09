@@ -1465,8 +1465,11 @@ async function mount(ctx, options = {}) {
     if (!rect || rect.width <= 40 || rect.height <= 40 || !winW || !winH) {
       return false;
     }
-    const rightPx = Math.max(6, Math.round(winW - rect.right) + 6);
-    const topPx = Math.max(120, Math.min(Math.max(120, winH - 120), Math.round(rect.top + rect.height / 2)));
+    const isCompact = (winW > 0 && winW <= 600) || (winH > 0 && winH <= 560) || doc?.documentElement?.getAttribute?.('data-agy-compact-viewport') === 'true' || doc?.documentElement?.getAttribute?.('data-agy-short-viewport') === 'true';
+    const safeBottom = isCompact ? 36 : 8;
+    const rightPx = Math.max(8, Math.round(winW - rect.right) + 6);
+    const maxTop = Math.max(80, winH - safeBottom - 120);
+    const topPx = Math.max(80, Math.min(maxTop, Math.round(rect.top + rect.height / 2)));
     if (dockEl.style) {
       dockEl.style.right = `${rightPx}px`;
       dockEl.style.top = `${topPx}px`;

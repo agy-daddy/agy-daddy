@@ -2495,16 +2495,19 @@ async function mount(ctx, options = {}) {
       if (!rect || (!rect.width && !rect.height)) return;
       const winW = Number(globalThis.window?.innerWidth || 1280);
       const winH = Number(globalThis.window?.innerHeight || 800);
-      const menuW = Math.max(172, Math.min(260, measureElementWidth(moreMenuEl) || 196));
+      const isCompact = winW <= 600 || winH <= 560 || doc?.documentElement?.getAttribute?.('data-agy-compact-viewport') === 'true' || doc?.documentElement?.getAttribute?.('data-agy-short-viewport') === 'true';
+      const safeBottom = isCompact ? 36 : 8;
+      const menuW = Math.min(Math.max(172, Math.min(260, measureElementWidth(moreMenuEl) || 196)), Math.max(120, winW - 16));
       const left = Math.max(8, Math.min(winW - menuW - 8, Math.round(rect.right - menuW)));
-      const bottomGap = Math.max(8, Math.round(winH - rect.top + 6));
+      const bottomGap = Math.max(safeBottom + 8, Math.round(winH - rect.top + 6));
       moreMenuEl.style.left = `${left}px`;
       if (rect.top >= 180) {
         moreMenuEl.style.top = '';
         moreMenuEl.style.bottom = `${bottomGap}px`;
       } else {
         moreMenuEl.style.bottom = '';
-        moreMenuEl.style.top = `${Math.round(rect.bottom + 6)}px`;
+        moreMenuEl.style.top = `${Math.max(8, Math.round(rect.bottom + 6))}px`;
+        moreMenuEl.style.maxHeight = `${Math.max(120, winH - Math.round(rect.bottom + 6) - safeBottom - 8)}px`;
       }
     } catch {}
   }

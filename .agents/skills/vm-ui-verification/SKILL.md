@@ -28,9 +28,35 @@ description: "在 terminal-mac 虚拟 Mac 里运行 Antigravity + agy-daddy 并�
 
 外置盘 `/Volumes/external` 没挂载时虚拟机无法启动，按规则 2 处理。
 
-## 流程（加锁 → 预检 → 清场 → 截图 → 恢复与解锁）
+## 流程（加锁 → 预检 → 清场 → 同步/执行/截图 → 恢复与解锁）
 
 所有虚拟 Mac 视觉验证必须使用仓库内辅助脚本 `.agents/skills/vm-ui-verification/scripts/vm-ui.js` 按以下标准链路执行，禁止跳过加锁与预检直接操作 `terminal-mac`：
+
+### 0. Tier 2 优先路径（SSH 直连 + CDP 截图 + 双槽位池化）
+
+当客户机已开通 SSH（`ssh-check` 返回 `OK`）时，优先走 **SSH + CDP** 快速通道，替代「拷贝到只读 `share/` + `action type` 敲终端 + GUI 坐标盲点」：
+
+```bash
+VM_UI="node .agents/skills/vm-ui-verification/scripts/vm-ui.js"
+
+# 1) 双槽位池化抢锁（优先分配空闲且 running 的 default/scratch 槽位）
+$VM_UI lock --vm auto --pool default,scratch --owner <agent> --issue <AGYD-xx> --wait-ms 60000
+
+# 2) 探测 SSH 连通性（返回 0=OK；21=SSH_NOT_ENABLED 时回退下方 terminal-mac action 流程）
+$VM_UI ssh-check --vm default
+
+# 3) 增量同步源码到客户机（默认排除 .git,node_modules,dist）并直接执行构建/启动
+$VM_UI sync --vm default --src . --dest ~/agy-daddy-work
+$VM_UI exec --vm default -- bash -lc "cd ~/agy-daddy-work && node -v"
+
+# 4) 通过受管 SSH 隧道截取 Antigravity 目标页 PNG（退出自动杀掉隧道进程，零 TCC 依赖、零坐标漂移）
+$VM_UI cdp-capture --vm default --cdp-port 9222 --width 1280 --height 800 --output ./after.png
+```
+
+- **何时回退 `terminal-mac action screenshot`**：仅当 `ssh-check` 返回 `SSH_NOT_ENABLED`（退出码 `21`）、Antigravity 未开启 CDP 调试端口（退出码 `24`），或需要验证原生 macOS 桌面浮窗（如 `agy-daddy.pet`、系统级弹窗）时，回退 `terminal-mac action screenshot`。
+- **环境变量覆盖**：可用 `VM_UI_SSH_HOST`（或 `VM_UI_SSH_HOST_<VM>`）、`VM_UI_SSH_USER`、`VM_UI_SSH_PORT`、`VM_UI_SSH_KEY`、`VM_UI_CDP_PORT`、`VM_UI_POOL` 覆写默认配置。
+
+### 1. 一键托管执行与传统回退链路
 
 0. **一键托管执行（推荐）**：
    ```bash
@@ -72,7 +98,17 @@ description: "在 terminal-mac 虚拟 Mac 里运行 Antigravity + agy-daddy 并�
 6. **恢复与解锁。** 截图结束后立即执行恢复与释放锁（使用 `vm-ui.js run` 或 `trap` 时会自动执行），确保虚拟机内 `agy-daddy.pet` 等浮窗插件恢复原状态、共享目录临时脚本已清理、VM 互斥锁已释放：
    ```bash
    node .agents/skills/vm-ui-verification/scripts/vm-ui.js restore
-   node .agents/skills/vm-ui-verification/scripts/vm-ui.js unlock --owner <agent>
+   node .agents/skills/vm-ui-verification/scripts/vm-ui.js unlock --vm default --owner <agent>
+   ```
+   > 若加锁时通过 `--share-subdir <dir>` 登记了临时共享子目录，`unlock` 时会自动清理该子目录。
+
+   **`share/` 历史目录定期清理**：
+   ```bash
+   # 默认只读预览（--dry-run），不会删除任何文件
+   node .agents/skills/vm-ui-verification/scripts/vm-ui.js prune-share --dry-run
+
+   # 实际清理超过 24 小时的临时验证目录（自动保护隐藏文件、agy-daddy 基准目录与活跃锁引用目录）
+   node .agents/skills/vm-ui-verification/scripts/vm-ui.js prune-share --apply --older-than-hours 24
    ```
 7. **交付。** 把图片附到 PR 和 Multica 任务上（`multica issue comment add --attachment` 只接受工作目录内的文件，先复制进来）。附图时写明截图时间和对应的提交。
 

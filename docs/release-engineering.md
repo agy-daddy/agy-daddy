@@ -55,11 +55,14 @@ All release-related environment variable templates are defined in the root [`.en
 
 ### 3.2 Continuous Delivery (`.github/workflows/release.yml`)
 
-- **Dual Trigger Mechanism**:
+- **Triple Trigger Mechanism**:
   - **Tag-Driven**: Pushing coordinated full-release tags `vX.Y.Z` (with `-rc.N` automatically routed to `staging`) or single-package tags `host@X.Y.Z`, `plugin-<name>@X.Y.Z`, `registry@X.Y.Z`.
+  - **Release PR Merge**: Merging a PR labeled `release` with `Release-Tag: <tag>` in the body (or `chore(release): <tag>` in the title) into `main` runs 5 hard guards in `prepare-release`, pushes the annotated tag, and completes the release in the same workflow run.
   - **Manual Run/Rehearsal (`workflow_dispatch`)**: Selectable `staging` / `production`, target scope (`all` or specific package/tag), defaulting to `dry_run: true` to prevent accidental execution.
+- **Full vs. Single-Package Wrapper Split**: Full (`v*.*.*` / `all`) and `host@*` releases build all three desktop Launcher installers; `plugin-*@*` and `registry@*` releases skip desktop Launcher builds and attach `release-manifest.json` plus `.tgz` tarballs.
 - **Multi-Platform Pipeline**:
-  1. `preflight-verify`: Web UI build validation + `npm run verify` + `scripts/release.js plan` version and `registry.json` SHA-512 consistency checks.
+  1. `prepare-release`: Resolves trigger parameters, enforces the 5 Release PR guards and `plan` consistency check, and pushes the annotated tag idempotently (regular PR merges skip all downstream jobs).
+  2. `preflight-verify`: Web UI build validation + `npm run verify` + `scripts/release.js plan` version and `registry.json` SHA-512 consistency checks.
   2. `pack-snapshot` (`macos-latest`): Runs `scripts/release.js pack` to generate target `.tgz` archives and `release-manifest.json`, precompiles the universal-architecture macOS native tray helper, and builds `agy-daddy-launcher-macos.dmg` via `npm run build:wrappers -- --platform macos`.
   3. `pack-windows-wrapper` (`windows-latest`): Builds `agy-daddy-launcher-windows-setup.exe` with Inno Setup (`ISCC.exe`) via `npm run build:wrappers -- --platform windows`.
   4. `pack-linux-wrappers` (`ubuntu-latest`): Builds `agy-daddy-launcher-linux.deb`, `agy-daddy-launcher-linux.rpm`, and `agy-daddy-launcher-linux.AppImage` (using pinned `appimagetool` `1.9.1` verified by SHA-256) via `npm run build:wrappers -- --platform linux`.

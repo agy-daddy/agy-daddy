@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
+const os = require('node:os');
 const path = require('node:path');
 
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
@@ -13,6 +14,7 @@ const {
   parseReleaseTag,
   resolveTargets,
   validateReleaseConsistency,
+  bumpRelease,
   publishRelease,
   checkNpmHealth,
   buildRollbackPlan,
@@ -322,4 +324,128 @@ test('release.yml installs rpm and checksum-verified appimagetool in every Linux
       `release.yml job "${job.name}" must install rpm and appimagetool before running verify/linux wrapper build`
     );
   }
+});
+
+function createIsolatedMonorepoFixture() {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-release-bump-'));
+  fs.copyFileSync(path.join(ROOT_DIR, 'package.json'), path.join(tmpDir, 'package.json'));
+
+  const packages = listPublishablePackages(ROOT_DIR);
+  for (const item of packages) {
+    const dstDir = path.join(tmpDir, item.dirName);
+    fs.mkdirSync(dstDir, { recursive: true });
+    fs.copyFileSync(path.join(item.dir, 'package.json'), path.join(dstDir, 'package.json'));
+    const manifestSrc = path.join(item.dir, 'agy-plugin.json');
+    if (fs.existsSync(manifestSrc)) {
+      fs.copyFileSync(manifestSrc, path.join(dstDir, 'agy-plugin.json'));
+    }
+  }
+
+  fs.copyFileSync(
+    path.join(ROOT_DIR, 'agy-daddy-registry', 'registry.json'),
+    path.join(tmpDir, 'agy-daddy-registry', 'registry.json')
+  );
+  return tmpDir;
+}
+
+test('bumpRelease updates all publishable packages, manifests, and registry SHA-512 without touching external plugins', () => {
+  const tmpDir = createIsolatedMonorepoFixture();
+  try {
+    const regBefore = JSON.parse(fs.readFileSync(path.join(tmpDir, 'agy-daddy-registry', 'registry.json'), 'utf8'));
+    const externalBefore = regBefore.plugins.find((p) => p.external === true);
+    assert.ok(externalBefore, 'Expected external plugin fixture in registry.json');
+
+    const dryRes = bumpRelease({ rootDir: tmpDir, target: 'v9.9.9-rc.1', dryRun: true });
+    assert.equal(dryRes.ok, true);
+    assert.equal(dryRes.dryRun, true);
+    assert.equal(dryRes.targetKind, 'all');
+    assert.equal(dryRes.version, '9.9.9-rc.1');
+
+    const rootAfterDry = JSON.parse(fs.readFileSync(path.join(tmpDir, 'package.json'), 'utf8'));
+    assert.notEqual(rootAfterDry.version, '9.9.9-rc.1', '--dry-run must not mutate package.json');
+
+    const res = bumpRelease({ rootDir: tmpDir, target: 'v9.9.9', dryRun: false });
+    assert.equal(res.ok, true);
+    assert.equal(res.dryRun, false);
+    assert.equal(res.consistency.ok, true);
+
+    const rootAfter = JSON.parse(fs.readFileSync(path.join(tmpDir, 'package.json'), 'utf8'));
+    assert.equal(rootAfter.version, '9.9.9');
+
+    const allPackages = listPublishablePackages(tmpDir);
+    const fullConsistency = validateReleaseConsistency({
+      rootDir: tmpDir,
+      packages: allPackages,
+      expectedVersion: '9.9.9'
+    });
+    assert.equal(fullConsistency.ok, true, fullConsistency.errors.join('; '));
+
+    const regAfter = JSON.parse(fs.readFileSync(path.join(tmpDir, 'agy-daddy-registry', 'registry.json'), 'utf8'));
+    const externalAfter = regAfter.plugins.find((p) => p.id === externalBefore.id);
+    assert.deepEqual(externalAfter, externalBefore, 'external: true plugin entry must remain untouched');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('bumpRelease supports single-package host@, plugin-@, and registry@ tags without mutating root or unrelated packages', () => {
+  const tmpDir = createIsolatedMonorepoFixture();
+  try {
+    const rootBefore = fs.readFileSync(path.join(tmpDir, 'package.json'), 'utf8');
+    const quotaPkgBefore = fs.readFileSync(path.join(tmpDir, 'agy-daddy-plugin-quota', 'package.json'), 'utf8');
+
+    const pluginRes = bumpRelease({ rootDir: tmpDir, target: 'plugin-remote@9.9.9', dryRun: false });
+    assert.equal(pluginRes.ok, true);
+    assert.equal(pluginRes.targetKind, 'single');
+    assert.equal(pluginRes.consistency.ok, true);
+
+    assert.equal(fs.readFileSync(path.join(tmpDir, 'package.json'), 'utf8'), rootBefore);
+    assert.equal(fs.readFileSync(path.join(tmpDir, 'agy-daddy-plugin-quota', 'package.json'), 'utf8'), quotaPkgBefore);
+
+    const remotePkg = JSON.parse(fs.readFileSync(path.join(tmpDir, 'agy-daddy-plugin-remote', 'package.json'), 'utf8'));
+    const remoteManifest = JSON.parse(fs.readFileSync(path.join(tmpDir, 'agy-daddy-plugin-remote', 'agy-plugin.json'), 'utf8'));
+    assert.equal(remotePkg.version, '9.9.9');
+    assert.equal(remoteManifest.version, '9.9.9');
+
+    const hostRes = bumpRelease({ rootDir: tmpDir, target: 'host@9.9.9', dryRun: false });
+    assert.equal(hostRes.ok, true);
+    assert.equal(hostRes.consistency.ok, true);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(tmpDir, 'agy-daddy-host', 'package.json'), 'utf8')).version, '9.9.9');
+
+    const regRes = bumpRelease({ rootDir: tmpDir, target: 'registry@9.9.9', dryRun: false });
+    assert.equal(regRes.ok, true);
+    assert.equal(regRes.consistency.ok, true);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(tmpDir, 'agy-daddy-registry', 'package.json'), 'utf8')).version, '9.9.9');
+    assert.equal(fs.readFileSync(path.join(tmpDir, 'package.json'), 'utf8'), rootBefore);
+
+    assert.throws(() => bumpRelease({ rootDir: tmpDir, target: 'invalid-tag' }), /Invalid release tag/);
+    assert.throws(() => bumpRelease({ rootDir: tmpDir, target: 'plugin-nonexistent@1.0.0' }), /does not match/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('release.yml supports Release PR 5-guard auto-tagging, single-package wrapper skipping, and Gotify notification', () => {
+  const releaseYaml = fs.readFileSync(path.join(ROOT_DIR, '.github', 'workflows', 'release.yml'), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(releaseYaml, /pull_request:\s*\n\s*types:\s*\[closed\]\s*\n\s*branches:\s*\[main\]/);
+
+  const jobs = parseWorkflowJobs(releaseYaml);
+  const prepareJob = jobs.find((j) => j.name === 'prepare-release');
+  assert.ok(prepareJob, 'Expected prepare-release job in release.yml');
+  assert.match(prepareJob.body, /github\.event\.pull_request\.merged == true/);
+  assert.match(prepareJob.body, /github\.event\.pull_request\.base\.ref == 'main'/);
+  assert.match(prepareJob.body, /contains\(github\.event\.pull_request\.labels\.\*\.name, 'release'\)/);
+  assert.match(prepareJob.body, /Release-Tag:/);
+  assert.match(prepareJob.body, /git.*ls-remote.*--tags/);
+
+  const winJob = jobs.find((j) => j.name === 'pack-windows-wrapper');
+  const linuxJob = jobs.find((j) => j.name === 'pack-linux-wrappers');
+  assert.match(winJob.body, /build_wrappers == 'true'/);
+  assert.match(linuxJob.body, /build_wrappers == 'true'/);
+
+  const notifyJob = jobs.find((j) => j.name === 'notify-release');
+  assert.ok(notifyJob, 'Expected notify-release job in release.yml');
+  assert.match(notifyJob.body, /secrets\.GOTIFY_URL/);
+  assert.match(notifyJob.body, /secrets\.GOTIFY_TOKEN/);
+  assert.match(notifyJob.body, /secrets\.RELEASE_ALERT_WEBHOOK_URL/);
 });

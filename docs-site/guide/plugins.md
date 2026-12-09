@@ -25,6 +25,7 @@ Agy-Daddy ships **15 official `T0` plugins** (built-in, `defaultEnabled: true`, 
 | **Layer 4** | `agy-daddy.remote` | `@agy-daddy/plugin-remote` | Mobile Remote PWA server (`18765`), 4-channel / Cloudflare Tunnel, multi-browser isolation, and Topbar QR popover |
 | **Layer 4** | `agy-daddy.web` | `@agy-daddy/plugin-web` | Local PC Web Workbench (`18767`): full chat stream, workspace file tree, Git Diff, Artifacts, and host admin console |
 | **Layer 4** | `agy-daddy.pet` | `@agy-daddy/plugin-pet` | Desktop transparent overlay & PC-Web synced companion pet: 12 MIT vector themes, custom image import, token-rate reactions |
+| **Layer 4** | `agy-daddy.lifecycle` | `@agy-daddy/plugin-lifecycle` | [Project Lifecycle Console](/guide/lifecycle): Form A drawer (Kanban, zero-config Gantt with Milestones & deps, Pipeline), Headless CLI scheduler, and `main` MCP control |
 
 ### Highlighted `T0` Experiences
 

@@ -84,6 +84,7 @@ export default withMermaid(
                   { text: 'Overview & Architecture', link: '/guide/overview' },
                   { text: 'Installation & Usage', link: '/guide/installation' },
                   { text: 'Official & Registry Plugins', link: '/guide/plugins' },
+                  { text: 'Project Lifecycle Console', link: '/guide/lifecycle' },
                   { text: 'PC Web & Mobile Remote', link: '/guide/remote-and-web' }
                 ]
               }
@@ -135,6 +136,7 @@ export default withMermaid(
                   { text: '项目概览与架构', link: '/zh/guide/overview' },
                   { text: '安装与日常使用', link: '/zh/guide/installation' },
                   { text: '官方与注册表插件全景', link: '/zh/guide/plugins' },
+                  { text: '项目全生命周期控制台', link: '/zh/guide/lifecycle' },
                   { text: 'PC Web 与手机远程协同', link: '/zh/guide/remote-and-web' }
                 ]
               }

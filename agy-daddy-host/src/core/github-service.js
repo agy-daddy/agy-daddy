@@ -279,7 +279,7 @@ class HostGitHubService {
       'issue', 'list',
       '--state', state,
       '--limit', String(limit),
-      '--json', 'number,title,state,author,labels,createdAt,updatedAt,url'
+      '--json', 'number,title,body,state,author,labels,milestone,createdAt,updatedAt,closedAt,url'
     ], params);
     return { ok: true, state, issues: Array.isArray(issues) ? issues : [] };
   }
@@ -300,7 +300,7 @@ class HostGitHubService {
       'pr', 'list',
       '--state', state,
       '--limit', String(limit),
-      '--json', 'number,title,state,author,headRefName,baseRefName,isDraft,reviewDecision,createdAt,updatedAt,url'
+      '--json', 'number,title,state,author,headRefName,baseRefName,isDraft,reviewDecision,createdAt,updatedAt,mergedAt,closedAt,url'
     ], params);
     return { ok: true, state, pulls: Array.isArray(pulls) ? pulls : [] };
   }

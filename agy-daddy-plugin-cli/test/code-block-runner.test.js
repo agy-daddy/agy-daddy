@@ -16,6 +16,7 @@ const {
   DEFAULT_MAX_OUTPUT_BYTES,
   DEFAULT_TIMEOUT_SEC,
   classifyShellCommand,
+  resolveShellInvocation,
   createShellRunner
 } = require('../src/shell-runner');
 const {
@@ -107,7 +108,87 @@ test('classifyShellCommand: 准确区分安全命令、高危破坏性命令与�
   assert.equal(classifyShellCommand('chmod -R 777 /').level, 'dangerous');
 });
 
+test('resolveShellInvocation & shell-runner: win32 cmd.exe 逐字参数、多行 .cmd 批处理与清理', async () => {
+  const single = resolveShellInvocation(
+    '"C:\\Program Files\\nodejs\\node.exe" -e "console.log(\'ready\')"',
+    'win32',
+    { ComSpec: 'C:\\Windows\\System32\\cmd.exe' }
+  );
+  assert.equal(single.executable, 'C:\\Windows\\System32\\cmd.exe');
+  assert.deepEqual(single.args, [
+    '/d',
+    '/s',
+    '/c',
+    '""C:\\Program Files\\nodejs\\node.exe" -e "console.log(\'ready\')""'
+  ]);
+  assert.equal(single.spawnOptions.windowsVerbatimArguments, true);
+  assert.equal(single.spawnOptions.windowsHide, true);
+  assert.equal(single.needsBatchFile, false);
+
+  const customComspec = resolveShellInvocation('echo hi', 'win32', {
+    ComSpec: 'C:\\Program Files\\Git\\bin\\bash.exe'
+  });
+  assert.equal(customComspec.executable, 'C:\\Program Files\\Git\\bin\\bash.exe');
+  assert.deepEqual(customComspec.args, ['-c', 'echo hi']);
+  assert.equal(customComspec.spawnOptions.windowsVerbatimArguments, undefined);
+  assert.equal(customComspec.spawnOptions.windowsHide, true);
+  assert.equal(customComspec.needsBatchFile, false);
+
+  // Multiline win32 script writes temp .cmd, invokes with windowsVerbatimArguments, and cleans up on close
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agyd-win-cmd-'));
+  let capturedSpawn = null;
+  let capturedBatchBody = '';
+  let closeHandler = null;
+  const fakeProc = {
+    pid: 424242,
+    stdout: { on: () => {} },
+    stderr: { on: () => {} },
+    on: (ev, fn) => {
+      if (ev === 'close') closeHandler = fn;
+    }
+  };
+
+  const winRunner = createShellRunner({
+    platform: 'win32',
+    tmpDir,
+    resolveCliEnv: async () => ({ ComSpec: 'C:\\Windows\\System32\\cmd.exe' }),
+    resolveWorkspace: async () => ({ cwd: tmpDir, source: 'explicit' }),
+    spawnFn: (exe, args, opts) => {
+      capturedSpawn = { exe, args, opts };
+      const rawArg = args[3];
+      const match = /^""(.*)""$/.exec(rawArg);
+      assert.ok(match, `expected double-quoted batch path, got: ${rawArg}`);
+      capturedBatchBody = fs.readFileSync(match[1], 'utf8');
+      return fakeProc;
+    }
+  });
+
+  try {
+    const startRes = await winRunner.startRun({ command: 'cd\necho %FOO%\necho line-two' });
+    assert.equal(startRes.ok, true);
+    assert.ok(capturedSpawn);
+    assert.equal(capturedSpawn.exe, 'C:\\Windows\\System32\\cmd.exe');
+    assert.equal(capturedSpawn.opts.windowsVerbatimArguments, true);
+    assert.equal(capturedSpawn.opts.windowsHide, true);
+    assert.equal(capturedSpawn.opts.detached, false);
+    assert.equal(capturedBatchBody, '@echo off\r\ncd\r\necho %FOO%\r\necho line-two\r\n');
+
+    const batchFilesBeforeClose = fs.readdirSync(tmpDir).filter((f) => f.endsWith('.cmd'));
+    assert.equal(batchFilesBeforeClose.length, 1);
+
+    assert.equal(typeof closeHandler, 'function');
+    closeHandler(0, null);
+
+    const batchFilesAfterClose = fs.readdirSync(tmpDir).filter((f) => f.endsWith('.cmd'));
+    assert.equal(batchFilesAfterClose.length, 0);
+  } finally {
+    winRunner.dispose();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('shell-runner: 真实执行 echo、多行脚本、非零退出码、超长截断与工作区 cwd 对齐', async () => {
+  const isWin = process.platform === 'win32';
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agyd-cli-runner-'));
   const events = [];
   const runner = createShellRunner({
@@ -119,7 +200,9 @@ test('shell-runner: 真实执行 echo、多行脚本、非零退出码、超长�
   try {
     // 1. 多行脚本 + cwd + env 继承
     const r1 = await runner.startRun({
-      command: 'pwd\necho "$CUSTOM_RUNNER_VAR"\necho "line-two"'
+      command: isWin
+        ? 'cd\necho %CUSTOM_RUNNER_VAR%\necho line-two'
+        : 'pwd\necho "$CUSTOM_RUNNER_VAR"\necho "line-two"'
     });
     assert.equal(r1.ok, true);
     assert.equal(r1.cwd, tmpDir);
@@ -127,23 +210,33 @@ test('shell-runner: 真实执行 echo、多行脚本、非零退出码、超长�
     const s1 = await waitFor(() => {
       const st = runner.getRunStatus(r1.runId);
       return st.status !== 'running' ? st : null;
-    });
+    }, 10000);
     assert.equal(s1.status, 'completed');
     assert.equal(s1.exitCode, 0);
     const out1 = s1.chunks.map((c) => c.text).join('');
-    assert.match(out1, new RegExp(fs.realpathSync(tmpDir).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    const lines1 = out1.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    assert.ok(lines1.length >= 3, `expected >= 3 output lines, got: ${JSON.stringify(out1)}`);
+    const expectedCwd = fs.realpathSync.native(tmpDir);
+    const actualCwd = fs.realpathSync.native(lines1[0]);
+    if (isWin) {
+      assert.equal(actualCwd.toLowerCase(), expectedCwd.toLowerCase());
+    } else {
+      assert.equal(actualCwd, expectedCwd);
+    }
     assert.match(out1, /ok/);
     assert.match(out1, /line-two/);
     assert.ok(events.some((e) => e.topic === 'cli:run-output@1' && e.payload.runId === r1.runId));
 
     // 2. 非零退出码 + stderr
     const r2 = await runner.startRun({
-      command: 'echo "err-msg" >&2; exit 42'
+      command: isWin
+        ? '(echo err-msg) 1>&2 & exit 42'
+        : 'echo "err-msg" >&2; exit 42'
     });
     const s2 = await waitFor(() => {
       const st = runner.getRunStatus(r2.runId);
       return st.status !== 'running' ? st : null;
-    });
+    }, 10000);
     assert.equal(s2.status, 'failed');
     assert.equal(s2.exitCode, 42);
     assert.ok(s2.chunks.some((c) => c.stream === 'stderr' && c.text.includes('err-msg')));
@@ -156,7 +249,7 @@ test('shell-runner: 真实执行 echo、多行脚本、非零退出码、超长�
     const s3 = await waitFor(() => {
       const st = runner.getRunStatus(r3.runId);
       return st.status !== 'running' ? st : null;
-    });
+    }, 10000);
     assert.equal(s3.status, 'completed');
     assert.equal(s3.truncated, true);
     assert.ok(s3.retainedBytes <= 4096);
@@ -183,8 +276,12 @@ test('shell-runner: 停止运行彻底终止整个进程组且不留孤儿进程
 
     await waitFor(() => {
       const st = runner.getRunStatus(startRes.runId);
-      return st.chunks.some((c) => c.text.includes('ready')) ? st : null;
-    });
+      if (st.chunks.some((c) => c.text.includes('ready'))) return st;
+      if (st.status !== 'running') {
+        throw new Error(`Process exited before ready (status=${st.status}, code=${st.exitCode}): ${st.chunks.map((c) => c.text).join('')}`);
+      }
+      return null;
+    }, 10000);
 
     const stopRes = runner.stopRun(startRes.runId);
     assert.equal(stopRes.ok, true);
@@ -192,11 +289,11 @@ test('shell-runner: 停止运行彻底终止整个进程组且不留孤儿进程
     const finalSt = await waitFor(() => {
       const st = runner.getRunStatus(startRes.runId);
       return st.status !== 'running' ? st : null;
-    });
+    }, 10000);
     assert.equal(finalSt.status, 'stopped');
 
     // Confirm process group leader is gone
-    await waitFor(() => !isPidAlive(pid), 3000, 30);
+    await waitFor(() => !isPidAlive(pid), 5000, 30);
     assert.equal(isPidAlive(pid), false);
   } finally {
     runner.dispose();

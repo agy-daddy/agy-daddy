@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawn, execFile } = require('child_process');
 
@@ -130,10 +131,50 @@ function classifyShellCommand(command) {
   return { level: 'safe', ruleId: null, reason: '' };
 }
 
-function resolveShellInvocation(command, platform = process.platform, env = process.env, existsSync = fs.existsSync) {
+function isWinCmdExecutable(executable) {
+  return /^(?:.*[\\/])?cmd(?:\.exe)?$/i.test(String(executable || '').trim());
+}
+
+function resolveShellInvocation(command, platform = process.platform, env = process.env, existsSync = fs.existsSync, options = {}) {
   if (platform === 'win32') {
     const comspec = (env && (env.ComSpec || env.COMSPEC)) || 'cmd.exe';
-    return { executable: comspec, args: ['/d', '/s', '/c', command] };
+    if (isWinCmdExecutable(comspec)) {
+      const batchFilePath = options && typeof options.batchFilePath === 'string' && options.batchFilePath.trim()
+        ? options.batchFilePath.trim()
+        : '';
+      if (batchFilePath) {
+        return {
+          executable: comspec,
+          args: ['/d', '/s', '/c', `""${batchFilePath}""`],
+          spawnOptions: {
+            windowsVerbatimArguments: true,
+            windowsHide: true
+          },
+          isCmd: true,
+          needsBatchFile: false
+        };
+      }
+      const needsBatchFile = /\r|\n/.test(String(command || ''));
+      return {
+        executable: comspec,
+        args: ['/d', '/s', '/c', `"${command}"`],
+        spawnOptions: {
+          windowsVerbatimArguments: true,
+          windowsHide: true
+        },
+        isCmd: true,
+        needsBatchFile
+      };
+    }
+    return {
+      executable: comspec,
+      args: ['-c', command],
+      spawnOptions: {
+        windowsHide: true
+      },
+      isCmd: false,
+      needsBatchFile: false
+    };
   }
   const envShell = env && typeof env.SHELL === 'string' ? env.SHELL.trim() : '';
   const baseName = envShell ? path.basename(envShell).toLowerCase() : '';
@@ -149,7 +190,13 @@ function resolveShellInvocation(command, platform = process.platform, env = proc
     } catch {}
   }
   if (!shellBin) shellBin = '/bin/sh';
-  return { executable: shellBin, args: ['-c', command] };
+  return {
+    executable: shellBin,
+    args: ['-c', command],
+    spawnOptions: {},
+    isCmd: false,
+    needsBatchFile: false
+  };
 }
 
 function killProcessTree(pid, signal = 'SIGTERM', platform = process.platform) {
@@ -157,10 +204,19 @@ function killProcessTree(pid, signal = 'SIGTERM', platform = process.platform) {
   if (!Number.isInteger(numPid) || numPid <= 0) return false;
   if (platform === 'win32') {
     try {
-      execFile('taskkill', ['/pid', String(numPid), '/T', '/F'], () => {});
+      execFile('taskkill', ['/pid', String(numPid), '/T', '/F'], { windowsHide: true }, (err) => {
+        if (err) {
+          try { process.kill(numPid, 'SIGKILL'); } catch {}
+        }
+      });
       return true;
     } catch {
-      return false;
+      try {
+        process.kill(numPid, 'SIGKILL');
+        return true;
+      } catch {
+        return false;
+      }
     }
   }
   let signaled = false;
@@ -189,11 +245,23 @@ function createShellRunner(deps = {}) {
   const spawnFn = typeof deps.spawnFn === 'function' ? deps.spawnFn : spawn;
   const existsSync = typeof deps.existsSync === 'function' ? deps.existsSync : fs.existsSync;
   const statSync = typeof deps.statSync === 'function' ? deps.statSync : fs.statSync;
+  const writeFileSync = typeof deps.writeFileSync === 'function' ? deps.writeFileSync : fs.writeFileSync;
+  const rmSync = typeof deps.rmSync === 'function' ? deps.rmSync : fs.rmSync;
+  const tmpDir = typeof deps.tmpDir === 'string' && deps.tmpDir ? deps.tmpDir : os.tmpdir();
   const platform = deps.platform || process.platform;
 
   const runs = new Map();
   let runSeq = 0;
   let disposed = false;
+
+  function cleanupTempScript(run) {
+    if (!run || !run.tempScriptPath) return;
+    const p = run.tempScriptPath;
+    run.tempScriptPath = null;
+    try {
+      rmSync(p, { force: true });
+    } catch {}
+  }
 
   function pruneOldRuns() {
     if (runs.size <= MAX_RETAINED_RUNS) return;
@@ -329,9 +397,23 @@ function createShellRunner(deps = {}) {
 
     const maxOutputBytes = clampMaxOutputBytes(opts.maxOutputBytes);
     const timeoutSec = clampTimeoutSec(opts.timeoutSec);
-    const { executable, args } = resolveShellInvocation(command, platform, env, existsSync);
-
     const runId = `cli-run-${Date.now()}-${++runSeq}`;
+
+    let tempScriptPath = null;
+    let invocation = resolveShellInvocation(command, platform, env, existsSync);
+    if (invocation.needsBatchFile) {
+      const candidatePath = path.join(tmpDir, `agyd-${runId}-${process.pid}.cmd`);
+      const batchContent = `@echo off\r\n${command.replace(/\r?\n/g, '\r\n')}\r\n`;
+      try {
+        writeFileSync(candidatePath, batchContent, 'utf8');
+        tempScriptPath = candidatePath;
+        invocation = resolveShellInvocation(command, platform, env, existsSync, { batchFilePath: tempScriptPath });
+      } catch {
+        tempScriptPath = null;
+      }
+    }
+
+    const { executable, args, spawnOptions } = invocation;
     const run = {
       runId,
       command,
@@ -354,6 +436,7 @@ function createShellRunner(deps = {}) {
       chunks: [],
       timeoutTimer: null,
       killEscalationTimer: null,
+      tempScriptPath,
       child: null
     };
 
@@ -363,9 +446,11 @@ function createShellRunner(deps = {}) {
         cwd,
         env,
         detached: platform !== 'win32',
-        stdio: ['ignore', 'pipe', 'pipe']
+        stdio: ['ignore', 'pipe', 'pipe'],
+        ...(spawnOptions || {})
       });
     } catch (err) {
+      cleanupTempScript(run);
       return {
         ok: false,
         error: err?.message || String(err),
@@ -419,6 +504,7 @@ function createShellRunner(deps = {}) {
         run.status = 'failed';
       }
       run.child = null;
+      cleanupTempScript(run);
       safeEmit(run, { done: true });
     };
 
@@ -505,6 +591,7 @@ function createShellRunner(deps = {}) {
         run.status = 'stopped';
         run.endedAt = Date.now();
       }
+      cleanupTempScript(run);
     }
     runs.clear();
   }

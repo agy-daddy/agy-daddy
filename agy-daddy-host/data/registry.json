@@ -290,7 +290,11 @@
         "rpc:write",
         "bridge:route",
         "fs:brain-read",
-        "native:install"
+        "native:install",
+        "approvals:request",
+        "git:read",
+        "git:write",
+        "agents:adapter"
       ],
       "trustLevel": "T0",
       "defaultEnabled": true,
@@ -299,7 +303,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-composer",
       "localRepo": "agy-daddy-plugin-composer",
-      "manifestSha512": "sha512-qyi751ZCN9X77bBVsChm7sfx1Yxqu4wLBf148Vy4kSsCnIXfytdCFw1hvnKnbnJ79sIMrbWDsYuZC+T8P+T20g==",
+      "manifestSha512": "sha512-D5muRqS4GhhL1c0/CU1mPDz+W/b2GRVfSfQTF6yxC/4klo6RcqcqCvbuPSSj82N5vhM3Zpr+uALk3fLuZFEgqw==",
       "displayName": {
         "zh-CN": "输入框增强",
         "en": "Composer Quick Bar & Guard"
@@ -523,7 +527,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-sidebar",
       "localRepo": "agy-daddy-plugin-sidebar",
-      "manifestSha512": "sha512-2NxuFGlRubKDZKES422nbH8K9MSMD3UMds/KEB8IMIwUSsKTKbiotT/PwJ60uqg8wrwgwwQ1kZ4iZTUOsBLcCQ==",
+      "manifestSha512": "sha512-BucZwDgtUjjY2fIHYwvQZMOjHOc1axYpR8OEpSQn9ic1vh84zBpd6/i1w/xBsURGxTmxctNRFnT88bjQtH6DAg==",
       "displayName": {
         "zh-CN": "侧边栏与多工作区增强",
         "en": "Sidebar & Worktree Organizer"
@@ -534,8 +538,8 @@
       "shortName": "viewer",
       "name": "全能文件检视台",
       "description": {
-        "zh-CN": "大文件流式检视台与只读 Git 行内 Diff：支持超大音视频逐帧/打点、大体积 CSV 筛选、SVG 无损缩放与字体样张预览",
-        "en": "Streaming Omni Viewer and read-only Git inline diff: large media frame-step & cue markers, virtualized CSV/TSV, lossless SVG canvas, and font specimens"
+        "zh-CN": "大文件流式检视台与 Git 行内 Diff 审查交付：支持超大音视频逐帧/打点、大体积 CSV 筛选、SVG 无损缩放、字体样张预览与本地审查后快捷提交/推送/创建 PR",
+        "en": "Streaming Omni Viewer and Git inline diff review & delivery: large media frame-step & cue markers, virtualized CSV/TSV, lossless SVG canvas, font specimens, and quick Commit/Push/PR"
       },
       "layer": 2,
       "category": "productivity",
@@ -566,7 +570,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-viewer",
       "localRepo": "agy-daddy-plugin-viewer",
-      "manifestSha512": "sha512-VSS9perx41LOt/Arp3XSeFLV9pz0ovKpKDad7VyLNXRcxqQIGO3PDfsbOi/Szua39yAILYULFoamdTfo9aWHFg==",
+      "manifestSha512": "sha512-eAAqCUiH6r43xm3rEwHiEGv+g4ZFrxgPC0hfZzF8yCwKQghEiMPeytlOVZXflyZXksFq6pM/BSNWRMXxwoX0jQ==",
       "displayName": {
         "zh-CN": "全能文件检视台",
         "en": "Omni File Viewer & Diff"
@@ -612,6 +616,43 @@
       }
     },
     {
+      "id": "agy-daddy.approvals",
+      "shortName": "approvals",
+      "name": "高危操作审批中心",
+      "description": {
+        "zh-CN": "桌面端高危操作审批中心：差异化高危详情卡片、防误触二次确认、多 Worktree 队列、Diff 联动与 RecoveryPoint 快照回滚",
+        "en": "Desktop high-risk operation approval center with differentiated cards, anti-misclick confirmation, multi-worktree queue, diff integration, and RecoveryPoint rollback"
+      },
+      "layer": 1,
+      "category": "security",
+      "tags": [
+        "approvals",
+        "security",
+        "git",
+        "github"
+      ],
+      "permissions": [
+        "dom:read",
+        "dom:write",
+        "bridge:route",
+        "approvals:respond",
+        "git:read",
+        "git:write"
+      ],
+      "trustLevel": "T0",
+      "defaultEnabled": true,
+      "version": "1.2.0",
+      "npmPackage": "@agy-daddy/plugin-approvals",
+      "repo": "https://github.com/agy-daddy/agy-daddy.git",
+      "subpath": "agy-daddy-plugin-approvals",
+      "localRepo": "agy-daddy-plugin-approvals",
+      "manifestSha512": "sha512-7JIIxQ4Npl/pZb2iIRKCbuqc+j3txE10vG1SWPrlbKwlC4Ik4rIJsajAokqy6obh3n2DcpYGsq+6NXyg8SbqeQ==",
+      "displayName": {
+        "zh-CN": "高危操作审批中心",
+        "en": "High-Risk Approvals Center"
+      }
+    },
+    {
       "id": "community.telegram-notifier",
       "shortName": "telegram",
       "publisher": "community",
@@ -643,10 +684,11 @@
         "net:outbound:api.telegram.org",
         "rpc:read",
         "rpc:write",
+        "approvals:respond",
         "fs:plugin-data",
         "fs:user-files"
       ],
-      "manifestSha512": "sha512-c8QisFJYnWX8I1UCqya3zZ7inH2UlqrsMzDR6JOUUQ2lFLYDgT/YNwjKIFWvdi51WKXx9Eu2tOXZ8Qjel0UAYg==",
+      "manifestSha512": "sha512-FnUwURyXd3iolyNfjUStYwjzseDN58PQkpQX/Gi+5u7FKGYHeRcFkFd8nCPQjAKrEeY6ZEwK2/Q/xdmUZgieHA==",
       "displayName": {
         "zh-CN": "Telegram Bot 双向通道",
         "en": "Telegram Bot & Notifier"

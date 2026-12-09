@@ -23,10 +23,20 @@ test('registry: Antigravity 2.32/2.33 x 15 锚点兼容矩阵与 anchors.json �
   assert.equal(fileViewerSelectors.includes('.group\\/file-row'), false, 'fileViewer.header must not match .group/file-row list items');
 });
 
-test('registry: 18 插件完整性 SHA-512（含 T1 社区示例 community.telegram-notifier 与 community.pi-agent）与 Antigravity 2.32/2.33 x 15 锚点兼容矩阵', () => {
+test('registry: 20 插件完整性 SHA-512（含 T0 agy-daddy.approvals / agy-daddy.github 与 T1 社区示例）与 Antigravity 2.32/2.33 x 15 锚点兼容矩阵', () => {
   const res = verifyRegistryAndMatrix();
   assert.equal(res.ok, true);
-  assert.equal(res.pluginsVerified, 19);
+  assert.equal(res.pluginsVerified, 20);
+  const approvalsEntry = res.plugins.find((p) => p.id === 'agy-daddy.approvals');
+  assert.ok(approvalsEntry, 'agy-daddy.approvals must be present in registry');
+  assert.equal(approvalsEntry.external, false);
+  assert.equal(approvalsEntry.trustLevel, 'T0');
+  assert.equal(approvalsEntry.shaVerified, true);
+  const githubEntry = res.plugins.find((p) => p.id === 'agy-daddy.github');
+  assert.ok(githubEntry, 'agy-daddy.github must be present in registry');
+  assert.equal(githubEntry.external, false);
+  assert.equal(githubEntry.trustLevel, 'T0');
+  assert.equal(githubEntry.shaVerified, true);
   const piAgentEntry = res.plugins.find((p) => p.id === 'community.pi-agent');
   assert.ok(piAgentEntry, 'community.pi-agent must be present in registry');
   assert.equal(piAgentEntry.external, false);

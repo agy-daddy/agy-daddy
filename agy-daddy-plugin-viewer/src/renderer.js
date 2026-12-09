@@ -131,11 +131,11 @@ async function mount(ctx) {
   if (ctx?.rightSidebar?.registerEntry) {
     const rsHandle = ctx.rightSidebar.registerEntry({
       id: 'git-review',
-      label: { 'zh-CN': 'Git 审批与 GitHub', en: 'Git Review & GitHub' },
-      title: { 'zh-CN': '打开 Git Diff 审批与 GitHub Issue/PR 面板', en: 'Open Git Diff Review & GitHub Issue/PR Panel' },
+      label: { 'zh-CN': 'Git 变更审查', en: 'Git Review' },
+      title: { 'zh-CN': '打开 Git 变更审查与快捷交付面板', en: 'Open Git Review & Quick Delivery Panel' },
       icon: '⎇',
       order: 40,
-      panelTitle: { 'zh-CN': 'Git 审批与 GitHub', en: 'Git Review & GitHub' },
+      panelTitle: { 'zh-CN': 'Git 变更审查', en: 'Git Review' },
       panelWidth: 420,
       render: (panelBodyEl) => mountGitReviewPanel({
         ctx,

@@ -708,6 +708,88 @@ function createGitDiffService(options = {}) {
   };
 }
 
+function parseGithubRemoteUrl(rawUrl = '') {
+  const s = String(rawUrl || '').trim();
+  if (!s) return null;
+  const sshMatch = s.match(/^(?:ssh:\/\/)?(?:[^@/\s]+@)?github\.com[:/]([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+?)(?:\.git)?\/?$/i);
+  if (sshMatch) {
+    const slug = sshMatch[1];
+    return { slug, url: `https://github.com/${slug}` };
+  }
+  try {
+    const u = new URL(s);
+    if (!/^github\.com$/i.test(u.hostname)) return null;
+    const cleanPath = u.pathname.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '');
+    const parts = cleanPath.split('/').filter(Boolean);
+    if (parts.length !== 2) return null;
+    const slug = `${parts[0]}/${parts[1]}`;
+    return { slug, url: `https://github.com/${slug}` };
+  } catch {
+    return null;
+  }
+}
+
+function execReadonlyMetaGit(cwd, args = []) {
+  return new Promise((resolve) => {
+    execFile('git', [...SAFE_GIT_GLOBAL_ARGS, '-C', cwd, ...args], {
+      shell: false,
+      windowsHide: true,
+      timeout: 3000,
+      maxBuffer: 256 * 1024,
+      encoding: 'utf8',
+      env: buildSanitizedGitEnv()
+    }, (err, stdout) => {
+      if (err) {
+        resolve({ ok: false, stdout: '' });
+        return;
+      }
+      resolve({ ok: true, stdout: String(stdout || '') });
+    });
+  });
+}
+
+async function probeRepoDeliveryMeta(repoRoot) {
+  const out = {
+    hasGithubRemote: false,
+    githubBaseUrl: null,
+    githubSlug: null,
+    remoteName: null,
+    lastCommitSubject: ''
+  };
+  if (!repoRoot) return out;
+  try {
+    const [remoteRes, logRes] = await Promise.all([
+      execReadonlyMetaGit(repoRoot, ['remote', '-v']),
+      execReadonlyMetaGit(repoRoot, ['log', '-1', '--pretty=%s'])
+    ]);
+    if (remoteRes.ok) {
+      const lines = remoteRes.stdout.split(/\r?\n/).filter(Boolean);
+      const candidates = [];
+      for (const line of lines) {
+        const m = line.match(/^(\S+)\s+(\S+)\s+\((fetch|push)\)$/);
+        if (!m) continue;
+        const parsed = parseGithubRemoteUrl(m[2]);
+        if (parsed) {
+          candidates.push({ name: m[1], kind: m[3], ...parsed });
+        }
+      }
+      const preferred = candidates.find((c) => c.name === 'origin' && c.kind === 'push')
+        || candidates.find((c) => c.name === 'origin')
+        || candidates[0];
+      if (preferred) {
+        out.hasGithubRemote = true;
+        out.githubBaseUrl = preferred.url;
+        out.githubSlug = preferred.slug;
+        out.remoteName = preferred.name;
+      }
+    }
+    if (logRes.ok) {
+      out.lastCommitSubject = logRes.stdout.trim();
+    }
+  } catch {}
+  return out;
+}
+
 module.exports = {
   ALLOWED_GIT_SUBCOMMANDS,
   SAFE_GIT_GLOBAL_ARGS,
@@ -715,5 +797,7 @@ module.exports = {
   buildSanitizedGitEnv,
   execSafeGit,
   toSafeGitRelPath,
+  parseGithubRemoteUrl,
+  probeRepoDeliveryMeta,
   createGitDiffService
 };

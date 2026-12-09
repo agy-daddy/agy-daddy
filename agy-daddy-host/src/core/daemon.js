@@ -17,7 +17,7 @@ const { FourRealmBus } = require('./bus');
 const { DynamicBridgeServer } = require('./bridge');
 const { createRpcTransport, createScopedRpcClient } = require('./rpc');
 const { loadAnchorsRegistry } = require('./anchors');
-const { CdpInjector, DEFAULT_HOST_BUNDLE_PATH } = require('./injector');
+const { CdpInjector, DEFAULT_HOST_BUNDLE_PATH, runWithConcurrency } = require('./injector');
 const {
   getInstalledIndexPath,
   readInstalledIndex,
@@ -504,6 +504,73 @@ function releaseDaemonLock(lockPath, pid = process.pid) {
       fs.unlinkSync(lockPath);
     }
   } catch {}
+}
+
+const DEFAULT_PLUGIN_ACTIVATION_CONCURRENCY = 6;
+
+/**
+ * 将插件条目按 provides/consumes 依赖关系分组为拓扑波次（同波次互不依赖，可并发激活）。
+ */
+function buildDependencyWaves(entries) {
+  const list = Array.isArray(entries) ? entries.filter((item) => item?.manifest?.id) : [];
+  if (list.length === 0) return [];
+
+  const byId = new Map();
+  const providers = new Map();
+  for (const item of list) {
+    byId.set(item.manifest.id, item);
+    for (const svc of Object.keys(item.manifest.provides?.services || {})) {
+      providers.set(svc, item.manifest.id);
+    }
+  }
+
+  const inDegree = new Map();
+  const dependents = new Map();
+  for (const item of list) {
+    const id = item.manifest.id;
+    const deps = new Set();
+    for (const depSvc of Object.keys(item.manifest.consumes || {})) {
+      const providerId = providers.get(depSvc);
+      if (providerId && providerId !== id && byId.has(providerId)) {
+        deps.add(providerId);
+      }
+    }
+    inDegree.set(id, deps.size);
+    for (const providerId of deps) {
+      if (!dependents.has(providerId)) {
+        dependents.set(providerId, new Set());
+      }
+      dependents.get(providerId).add(id);
+    }
+  }
+
+  const waves = [];
+  const placed = new Set();
+  let current = list.filter((item) => inDegree.get(item.manifest.id) === 0);
+
+  while (current.length > 0) {
+    waves.push(current);
+    const next = [];
+    for (const item of current) {
+      const id = item.manifest.id;
+      placed.add(id);
+      for (const depId of dependents.get(id) || []) {
+        const nextDeg = (inDegree.get(depId) || 0) - 1;
+        inDegree.set(depId, nextDeg);
+        if (nextDeg === 0) {
+          next.push(byId.get(depId));
+        }
+      }
+    }
+    current = next;
+  }
+
+  // 静态依赖环兜底：保留剩余未入波节点，避免丢弃插件
+  const remaining = list.filter((item) => !placed.has(item.manifest.id));
+  if (remaining.length > 0) {
+    waves.push(remaining);
+  }
+  return waves;
 }
 
 class AgyDaddyDaemon extends EventEmitter {
@@ -4067,19 +4134,48 @@ class AgyDaddyDaemon extends EventEmitter {
     return res;
   }
 
+  _getPluginActivationConcurrency(opts = {}) {
+    const raw = opts.concurrency ?? this.options?.pluginActivationConcurrency ?? DEFAULT_PLUGIN_ACTIVATION_CONCURRENCY;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed >= 1 ? Math.floor(parsed) : DEFAULT_PLUGIN_ACTIVATION_CONCURRENCY;
+  }
+
+  async _deactivateActivePluginsInReverseWaves(concurrency) {
+    const entries = Array.from(this.activePlugins.values());
+    if (entries.length === 0) return;
+    const withManifest = entries.filter((entry) => entry?.manifest?.id);
+    const withoutManifest = entries.filter((entry) => !entry?.manifest?.id);
+    const waves = buildDependencyWaves(withManifest).reverse();
+    const limit = concurrency ?? this._getPluginActivationConcurrency();
+    for (const wave of waves) {
+      await runWithConcurrency(wave, limit, (entry) => this.deactivatePlugin(entry.id));
+    }
+    if (withoutManifest.length > 0) {
+      await runWithConcurrency(withoutManifest, limit, (entry) => this.deactivatePlugin(entry.id));
+    }
+  }
+
   async _activateSortedLoadables(sorted, opts = {}) {
     const retryTransient = opts.retryTransient !== false;
+    const concurrency = this._getPluginActivationConcurrency(opts);
+    const waves = buildDependencyWaves(sorted);
     const activated = [];
     const pass1Failures = [];
 
-    for (const item of sorted) {
-      try {
+    for (const wave of waves) {
+      const settled = await runWithConcurrency(wave, concurrency, async (item) => {
         await this.activatePlugin(item.record, { skipFailureRecord: retryTransient });
-        activated.push(item.manifest.id);
-      } catch (err) {
-        const diag = classifyPluginError(err, 'activate');
-        pass1Failures.push({ item, err, diag });
-      }
+        return item.manifest.id;
+      });
+      settled.forEach((res, idx) => {
+        const item = wave[idx];
+        if (res.status === 'fulfilled') {
+          activated.push(res.value);
+        } else {
+          const diag = classifyPluginError(res.reason, 'activate');
+          pass1Failures.push({ item, err: res.reason, diag });
+        }
+      });
     }
 
     const failed = [];
@@ -4109,13 +4205,22 @@ class AgyDaddyDaemon extends EventEmitter {
       }
       for (const f of retryList) {
         this.clearPluginRequireCache(f.item.record.installPath);
-        try {
-          await this.activatePlugin(f.item.record);
-          activated.push(f.item.manifest.id);
-        } catch (err2) {
-          const diag2 = classifyPluginError(err2, 'activate');
-          failed.push({ id: f.item.manifest.id, error: err2?.message || String(err2), code: diag2.code });
-        }
+      }
+      const retryWaves = buildDependencyWaves(retryList.map((f) => f.item));
+      for (const wave of retryWaves) {
+        const settled = await runWithConcurrency(wave, concurrency, async (item) => {
+          await this.activatePlugin(item.record);
+          return item.manifest.id;
+        });
+        settled.forEach((res, idx) => {
+          const item = wave[idx];
+          if (res.status === 'fulfilled') {
+            activated.push(res.value);
+          } else {
+            const diag2 = classifyPluginError(res.reason, 'activate');
+            failed.push({ id: item.manifest.id, error: res.reason?.message || String(res.reason), code: diag2.code });
+          }
+        });
       }
     }
 
@@ -4248,14 +4353,14 @@ class AgyDaddyDaemon extends EventEmitter {
       if (activated.length > 0) {
         this.updateLiveSessionFile();
         if (opts.injectSessions === true && this.injector) {
-          for (const id of activated) {
+          await runWithConcurrency(activated, this._getPluginActivationConcurrency(opts), async (id) => {
             const entry = this.activePlugins.get(id);
             if (entry) {
               await this.injector.reloadPlugin(id, entry).catch((err) => {
                 this.recordPluginDiagnostic(id, err, 'renderer');
               });
             }
-          }
+          });
         }
       }
 
@@ -4352,9 +4457,8 @@ class AgyDaddyDaemon extends EventEmitter {
       }
     }
 
-    for (const pluginId of Array.from(this.activePlugins.keys()).reverse()) {
-      await this.deactivatePlugin(pluginId);
-    }
+    const concurrency = this._getPluginActivationConcurrency(opts);
+    await this._deactivateActivePluginsInReverseWaves(concurrency);
 
     const loadable = [];
     const activationErrors = [];
@@ -4378,17 +4482,24 @@ class AgyDaddyDaemon extends EventEmitter {
     }
 
     const sorted = sortPluginsByDependency(loadable);
+    const waves = buildDependencyWaves(sorted);
     const reloadedPlugins = [];
-    for (const item of sorted) {
-      if (this.sessionProxyFallback && this.sessionProxyFallback.pluginId === item.manifest.id) {
-        await this.stopSessionProxyFallback();
-      }
-      try {
+    for (const wave of waves) {
+      const settled = await runWithConcurrency(wave, concurrency, async (item) => {
+        if (this.sessionProxyFallback && this.sessionProxyFallback.pluginId === item.manifest.id) {
+          await this.stopSessionProxyFallback();
+        }
         await this.activatePlugin(item.record);
-        reloadedPlugins.push(item.manifest.id);
-      } catch (err) {
-        activationErrors.push({ id: item.manifest.id, error: err?.message || String(err) });
-      }
+        return item.manifest.id;
+      });
+      settled.forEach((res, idx) => {
+        const item = wave[idx];
+        if (res.status === 'fulfilled') {
+          reloadedPlugins.push(res.value);
+        } else {
+          activationErrors.push({ id: item.manifest.id, error: res.reason?.message || String(res.reason) });
+        }
+      });
     }
 
     this.updateLiveSessionFile();
@@ -4670,9 +4781,7 @@ class AgyDaddyDaemon extends EventEmitter {
       await this.injector.disposeAll();
     } catch {}
     await this.stopSessionProxyFallback();
-    for (const pluginId of Array.from(this.activePlugins.keys()).reverse()) {
-      await this.deactivatePlugin(pluginId);
-    }
+    await this._deactivateActivePluginsInReverseWaves();
     try { await this.externalAgentManager.disposeAll(); } catch {}
     try { this.worktreeSessionRegistry?.dispose?.(); } catch {}
     try { this.approvalQueue?.dispose?.(); } catch {}
@@ -4702,10 +4811,13 @@ class AgyDaddyDaemon extends EventEmitter {
 module.exports = {
   DEFAULT_HOST_SETTINGS,
   HOST_CONTROL_ROUTE_ALLOWLIST,
+  DEFAULT_PLUGIN_ACTIVATION_CONCURRENCY,
   normalizeHostSettings,
   createScopedHostControl,
   isPidAlive,
   acquireDaemonLock,
   releaseDaemonLock,
+  buildDependencyWaves,
+  runWithConcurrency,
   AgyDaddyDaemon
 };

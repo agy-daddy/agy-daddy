@@ -786,10 +786,11 @@ function getSshConfig(opts = {}) {
     ? opts.sshPort
     : (process.env.VM_UI_SSH_PORT ? Number(process.env.VM_UI_SSH_PORT) : 22);
   const key = opts.sshKey || process.env.VM_UI_SSH_KEY || null;
+  const useAgent = Boolean(opts.sshUseAgent || parseBoolFlag(process.env.VM_UI_SSH_USE_AGENT));
   const timeoutSec = Math.max(1, Math.ceil((Number.isFinite(opts.sshTimeoutMs) ? opts.sshTimeoutMs : DEFAULT_SSH_TIMEOUT_MS) / 1000));
   const sshBin = opts.sshBin || process.env.VM_UI_SSH_BIN || 'ssh';
   const rsyncBin = opts.rsyncBin || process.env.VM_UI_RSYNC_BIN || 'rsync';
-  return { user, port, key, timeoutSec, sshBin, rsyncBin };
+  return { user, port, key, useAgent, timeoutSec, sshBin, rsyncBin };
 }
 
 function buildBaseSshArgs(cfg) {
@@ -798,11 +799,14 @@ function buildBaseSshArgs(cfg) {
     '-o', `ConnectTimeout=${cfg.timeoutSec}`,
     '-o', 'StrictHostKeyChecking=accept-new'
   ];
+  if (!cfg.useAgent) {
+    args.push('-o', 'IdentityAgent=none');
+  }
   if (cfg.port && cfg.port !== 22) {
     args.push('-p', String(cfg.port));
   }
   if (cfg.key) {
-    args.push('-i', String(cfg.key));
+    args.push('-o', 'IdentitiesOnly=yes', '-i', String(cfg.key));
   }
   return args;
 }
@@ -841,11 +845,14 @@ function classifySshFailure(res, target) {
     res.errno === 'ETIMEDOUT'
     || /connection refused|timed out|operation timed out|no route to host|could not resolve|network is unreachable/i.test(combined)
   ) {
+    const isNoRoute = /no route to host/i.test(combined);
     return {
       code: 'SSH_NOT_ENABLED',
       exitCode: EXIT_CODES.SSH_NOT_ENABLED,
       reason: `客户机 SSH 不可达或未开启远程登录 (${target}): ${combined.trim() || `exit=${res.status}`}`,
-      fallback: '请确认客户机系统设置已开启「远程登录 (SSH)」，或降级回退 terminal-mac action 流程'
+      fallback: isNoRoute
+        ? '请先确认宿主机「系统设置 → 隐私与安全性 → 本地网络」已对当前宿主应用（如 Multica）放行，再确认客户机已开启「远程登录 (SSH)」，或降级回退 terminal-mac action 流程'
+        : '请确认客户机系统设置已开启「远程登录 (SSH)」，或降级回退 terminal-mac action 流程'
     };
   }
   return {
@@ -947,7 +954,10 @@ function sshSync(opts = {}) {
   }
 
   const combined = `${res.error || ''}\n${res.stderr || ''}`;
-  if (/connection refused|timed out|permission denied|authentication failed|host key verification/i.test(combined)) {
+  if (
+    res.errno === 'ETIMEDOUT'
+    || /connection refused|timed out|operation timed out|no route to host|could not resolve|network is unreachable|permission denied|authentication failed|host key verification/i.test(combined)
+  ) {
     const classified = classifySshFailure(res, target);
     return { ok: false, ...classified, vm: ipRes.vm, host: ipRes.ip, rsyncExitCode: res.status };
   }
@@ -962,6 +972,13 @@ function sshSync(opts = {}) {
     stdout: res.stdout,
     stderr: res.stderr
   };
+}
+
+function quoteRemoteSshArg(arg) {
+  const str = String(arg);
+  if (str.length === 0) return "''";
+  if (!/[\s'"$`\\;&|<>(){}*?\[\]!#]/.test(str)) return str;
+  return `'${str.replace(/'/g, "'\\''")}'`;
 }
 
 function sshExec(opts = {}) {
@@ -982,7 +999,8 @@ function sshExec(opts = {}) {
 
   const cfg = getSshConfig(opts);
   const target = `${cfg.user}@${ipRes.ip}`;
-  const args = [...buildBaseSshArgs(cfg), target, ...remoteArgv];
+  const remoteCmdArgs = remoteArgv.length === 1 ? remoteArgv : remoteArgv.map(quoteRemoteSshArg);
+  const args = [...buildBaseSshArgs(cfg), target, ...remoteCmdArgs];
   const timeoutMs = Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : DEFAULT_EXEC_TIMEOUT_MS;
   const res = invokeExternalBin(cfg.sshBin, args, { timeoutMs, env: opts.env });
 
@@ -1356,7 +1374,18 @@ async function cdpCapture(opts = {}) {
     }
 
     const captureFn = typeof opts.cdpClientFn === 'function' ? opts.cdpClientFn : captureViaCdpWebSocket;
-    const pngBuffer = await captureFn(target.webSocketDebuggerUrl, opts);
+    let wsUrl = target.webSocketDebuggerUrl;
+    try {
+      const parsedWs = new URL(wsUrl);
+      if ((parsedWs.hostname === '127.0.0.1' || parsedWs.hostname === 'localhost') && Number(parsedWs.port) !== tunnel.localPort) {
+        parsedWs.hostname = '127.0.0.1';
+        parsedWs.port = String(tunnel.localPort);
+        wsUrl = parsedWs.toString();
+      }
+    } catch {
+      // keep raw wsUrl if non-standard
+    }
+    const pngBuffer = await captureFn(wsUrl, opts);
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
     fs.writeFileSync(outputPath, pngBuffer);
 
@@ -2040,6 +2069,7 @@ async function main() {
     sshUser: typeof flags['ssh-user'] === 'string' ? flags['ssh-user'] : undefined,
     sshPort: flags['ssh-port'] !== undefined ? Number(flags['ssh-port']) : undefined,
     sshKey: typeof flags['ssh-key'] === 'string' ? flags['ssh-key'] : undefined,
+    sshUseAgent: Boolean(flags['ssh-use-agent']),
     sshBin: typeof flags['ssh-bin'] === 'string' ? flags['ssh-bin'] : undefined,
     rsyncBin: typeof flags['rsync-bin'] === 'string' ? flags['rsync-bin'] : undefined,
     leasesFile: typeof flags['leases-file'] === 'string' ? flags['leases-file'] : undefined,

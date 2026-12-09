@@ -435,6 +435,10 @@ test('SSH 工具链：ssh-check / sync / exec 的参数拼装与错误码分类'
       console.error('ssh: connect to host 192.168.64.2 port 22: Connection refused');
       process.exit(255);
     }
+    if (mode === 'no_route') {
+      console.error('ssh: connect to host 192.168.64.2 port 22: No route to host');
+      process.exit(255);
+    }
     if (mode === 'auth') {
       console.error('hubo@192.168.64.2: Permission denied (publickey).');
       process.exit(255);
@@ -452,6 +456,10 @@ test('SSH 工具链：ssh-check / sync / exec 的参数拼装与错误码分类'
     const fs = require('node:fs');
     const args = process.argv.slice(2);
     fs.appendFileSync(${JSON.stringify(callLog)}, JSON.stringify({ bin: 'rsync', args }) + '\\n');
+    if (process.env.MOCK_RSYNC_MODE === 'no_route') {
+      console.error('ssh: connect to host 192.168.64.2 port 22: No route to host');
+      process.exit(255);
+    }
     process.exit(0);
   `, 'utf8');
 
@@ -478,6 +486,38 @@ test('SSH 工具链：ssh-check / sync / exec 的参数拼装与错误码分类'
     assert.equal(refusedRes.code, 'SSH_NOT_ENABLED');
     assert.equal(refusedRes.exitCode, EXIT_CODES.SSH_NOT_ENABLED);
 
+    const noRouteRes = sshCheck({
+      vm: 'default',
+      sshHost: '192.168.64.2',
+      sshUser: 'hubo',
+      sshBin: mockSsh,
+      env: { ...process.env, MOCK_SSH_MODE: 'no_route' }
+    });
+    assert.equal(noRouteRes.ok, false);
+    assert.equal(noRouteRes.code, 'SSH_NOT_ENABLED');
+    assert.equal(noRouteRes.exitCode, EXIT_CODES.SSH_NOT_ENABLED);
+    assert.match(noRouteRes.fallback, /本地网络/);
+
+    const keyRes = sshCheck({
+      vm: 'default',
+      sshHost: '192.168.64.2',
+      sshUser: 'hubo',
+      sshKey: '/tmp/test_ed25519',
+      sshBin: mockSsh,
+      env: { ...process.env, MOCK_SSH_MODE: 'ok' }
+    });
+    assert.equal(keyRes.ok, true);
+
+    const agentRes = sshCheck({
+      vm: 'default',
+      sshHost: '192.168.64.2',
+      sshUser: 'hubo',
+      sshUseAgent: true,
+      sshBin: mockSsh,
+      env: { ...process.env, MOCK_SSH_MODE: 'ok' }
+    });
+    assert.equal(agentRes.ok, true);
+
     const authRes = sshCheck({
       vm: 'default',
       sshHost: '192.168.64.2',
@@ -499,6 +539,16 @@ test('SSH 工具链：ssh-check / sync / exec 的参数拼装与错误码分类'
     });
     assert.equal(execOk.ok, true);
     assert.match(execOk.stdout, /guest-mac\.local/);
+
+    const execQuoted = sshExec({
+      vm: 'default',
+      sshHost: '192.168.64.2',
+      sshUser: 'hubo',
+      sshBin: mockSsh,
+      cmdArgv: ['bash', '-lc', 'cd ~/work && echo "ok"'],
+      env: { ...process.env, MOCK_SSH_MODE: 'ok' }
+    });
+    assert.equal(execQuoted.ok, true);
 
     const execFail = sshExec({
       vm: 'default',
@@ -524,12 +574,38 @@ test('SSH 工具链：ssh-check / sync / exec 的参数拼装与错误码分类'
     assert.equal(syncRes.ok, true);
     assert.deepEqual(syncRes.excludes, ['.git', 'node_modules', 'dist']);
 
+    const syncNoRoute = sshSync({
+      vm: 'default',
+      sshHost: '192.168.64.2',
+      sshUser: 'hubo',
+      sshBin: mockSsh,
+      rsyncBin: mockRsync,
+      src: srcDir,
+      dest: '~/agy-daddy',
+      env: { ...process.env, MOCK_RSYNC_MODE: 'no_route' }
+    });
+    assert.equal(syncNoRoute.ok, false);
+    assert.equal(syncNoRoute.code, 'SSH_NOT_ENABLED');
+    assert.equal(syncNoRoute.exitCode, EXIT_CODES.SSH_NOT_ENABLED);
+    assert.match(syncNoRoute.fallback, /本地网络/);
+
     const logged = fs.readFileSync(callLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const sshCalls = logged.filter((c) => c.bin === 'ssh');
+    assert.ok(sshCalls[0].args.includes('IdentityAgent=none'), 'Default non-interactive SSH must disable IdentityAgent');
+    const keyCall = sshCalls.find((c) => c.args.includes('/tmp/test_ed25519'));
+    assert.ok(keyCall, 'Expected ssh call with explicit -i key');
+    assert.ok(keyCall.args.includes('IdentitiesOnly=yes'), 'Explicit --ssh-key must set IdentitiesOnly=yes');
+    const agentCall = sshCalls.find((c) => !c.args.includes('IdentityAgent=none'));
+    assert.ok(agentCall, 'sshUseAgent=true should allow IdentityAgent');
+    const quotedCall = sshCalls.find((c) => c.args.includes('-lc'));
+    assert.ok(quotedCall, 'Expected multi-arg bash -lc ssh call');
+    assert.ok(quotedCall.args.includes("'cd ~/work && echo \"ok\"'"), 'Multi-arg remote command must POSIX-quote args with spaces/metachars');
     const rsyncCall = logged.find((c) => c.bin === 'rsync');
     assert.ok(rsyncCall.args.includes('--exclude'));
     assert.ok(rsyncCall.args.includes('.git'));
     assert.ok(rsyncCall.args.includes('node_modules'));
     assert.ok(rsyncCall.args.includes('dist'));
+    assert.ok(rsyncCall.args.some((a) => a.includes('IdentityAgent=none')));
     assert.ok(rsyncCall.args.some((a) => a.includes('hubo@192.168.64.2:~/agy-daddy/')));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -551,7 +627,6 @@ test('CDP 截图与隧道生命周期：成功截屏且异常/正常均必杀隧
         res.end('unavailable');
         return;
       }
-      const addr = server.address();
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify([
         {
@@ -559,7 +634,7 @@ test('CDP 截图与隧道生命周期：成功截屏且异常/正常均必杀隧
           type: 'page',
           title: 'Antigravity',
           url: 'https://antigravity.local/app',
-          webSocketDebuggerUrl: `ws://127.0.0.1:${addr.port}/devtools/page/1`
+          webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/1'
         }
       ]));
       return;

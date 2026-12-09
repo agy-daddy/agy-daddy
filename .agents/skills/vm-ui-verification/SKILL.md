@@ -54,7 +54,7 @@ $VM_UI cdp-capture --vm default --cdp-port 9222 --width 1280 --height 800 --outp
 ```
 
 - **何时回退 `terminal-mac action screenshot`**：仅当 `ssh-check` 返回 `SSH_NOT_ENABLED`（退出码 `21`）、Antigravity 未开启 CDP 调试端口（退出码 `24`），或需要验证原生 macOS 桌面浮窗（如 `agy-daddy.pet`、系统级弹窗）时，回退 `terminal-mac action screenshot`。
-- **环境变量覆盖**：可用 `VM_UI_SSH_HOST`（或 `VM_UI_SSH_HOST_<VM>`）、`VM_UI_SSH_USER`、`VM_UI_SSH_PORT`、`VM_UI_SSH_KEY`、`VM_UI_CDP_PORT`、`VM_UI_POOL` 覆写默认配置。
+- **环境变量覆盖与非交互免密约定**：可用 `VM_UI_SSH_HOST`（或 `VM_UI_SSH_HOST_<VM>`）、`VM_UI_SSH_USER`、`VM_UI_SSH_PORT`、`VM_UI_SSH_KEY`、`VM_UI_CDP_PORT`、`VM_UI_POOL` 覆写默认配置。默认附加 `-o IdentityAgent=none` 避免 macOS GUI SSH Agent（如 1Password/Touch ID）在非交互模式下弹窗挂起（确需走 agent 可传 `--ssh-use-agent` 或设 `VM_UI_SSH_USE_AGENT=1`）；若在 macOS 15+ 宿主机遇到 `No route to host`，先确认「系统设置 → 隐私与安全性 → 本地网络」已对 `Multica` 等宿主应用放行。
 
 ### 1. 一键托管执行与传统回退链路
 

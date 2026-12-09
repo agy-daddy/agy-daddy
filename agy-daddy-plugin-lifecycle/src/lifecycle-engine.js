@@ -23,11 +23,20 @@ function assertNoBypassFlags(params = {}) {
 
 function normalizePathKey(p = '') {
   if (!p) return '';
+  let resolved;
   try {
-    return fs.realpathSync(p);
+    resolved = fs.realpathSync(p);
   } catch {
-    return path.resolve(p);
+    resolved = path.resolve(p);
   }
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function extractWorktreeSessionItems(res) {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.records)) return res.records;
+  return [];
 }
 
 function readLocalPrTemplate(repoPath) {
@@ -101,6 +110,7 @@ function deriveTaskStage(task = {}, ctx = {}) {
 class LifecycleEngine {
   constructor(options = {}) {
     this.host = options.host;
+    this._knownRepoPaths = new Set();
     this.dataSource = options.dataSource || new LifecycleDataSource({
       host: options.host,
       execGitFn: options.execGitFn
@@ -148,12 +158,53 @@ class LifecycleEngine {
         const snap = {
           sessions: this.scheduler.listSessions(),
           maxConcurrency: this.scheduler.maxConcurrency,
+          watcher: {
+            enabled: this.watcher.defaults.enabled,
+            requireConfirmation: this.watcher.defaults.requireConfirmation,
+            requiredLabel: this.watcher.defaults.requiredLabel,
+            projectCount: this.watcher.projects.size
+          },
           updatedAt: new Date().toISOString(),
           ...extra
         };
         await this.host.state.set('state:lifecycle.snapshot@1', snap);
       }
     } catch {}
+  }
+
+  _trackRepoPath(repoPath) {
+    const clean = typeof repoPath === 'string' ? repoPath.trim() : '';
+    if (!clean) return;
+    this._knownRepoPaths.add(clean);
+    if (this.watcher.defaults.enabled && !this.watcher.projects.has(clean)) {
+      this.watcher.configureProject(clean, this.watcher.getDefaultConfig());
+    }
+  }
+
+  async _discoverWorkspaceRepos(extraRepoPaths = []) {
+    const seen = new Set();
+    const out = [];
+    const add = (p) => {
+      const clean = typeof p === 'string' ? p.trim() : '';
+      if (!clean || seen.has(clean)) return;
+      seen.add(clean);
+      this._knownRepoPaths.add(clean);
+      out.push(clean);
+    };
+
+    for (const p of this._knownRepoPaths) add(p);
+    for (const p of (Array.isArray(extraRepoPaths) ? extraRepoPaths : [])) add(p);
+
+    if (this.host?.workspace && typeof this.host.workspace.listWorktreeSessions === 'function') {
+      try {
+        const wsRes = await this.host.workspace.listWorktreeSessions({});
+        const items = extractWorktreeSessionItems(wsRes);
+        for (const item of items) {
+          add(item?.repoRoot || item?.worktreePath);
+        }
+      } catch {}
+    }
+    return out;
   }
 
   async _onSessionChanged(session) {
@@ -169,16 +220,35 @@ class LifecycleEngine {
     await this._publishSnapshot();
   }
 
-  applySettings(settings = {}) {
+  applySettings(settings = {}, options = {}) {
     if (!settings || typeof settings !== 'object') return;
     this.scheduler.setConfig({
       maxConcurrency: settings.maxConcurrency,
       runner: settings.headlessRunner,
       externalAdapterId: settings.externalAdapterId
     });
+    const extraRepoPaths = [
+      ...this._knownRepoPaths,
+      ...(Array.isArray(options.repoPaths) ? options.repoPaths : []),
+      ...(Array.isArray(settings.watchRepoPaths) ? settings.watchRepoPaths : [])
+    ];
+    for (const p of extraRepoPaths) {
+      if (typeof p === 'string' && p.trim()) this._knownRepoPaths.add(p.trim());
+    }
+    this.watcher.applySettings(settings, { repoPaths: extraRepoPaths });
+  }
+
+  async syncWatcherFromWorkspace(settings = null, options = {}) {
+    const extra = [
+      ...(Array.isArray(options.repoPaths) ? options.repoPaths : []),
+      ...(Array.isArray(settings?.watchRepoPaths) ? settings.watchRepoPaths : [])
+    ];
+    const repoPaths = await this._discoverWorkspaceRepos(extra);
+    return this.watcher.applySettings(settings || {}, { repoPaths });
   }
 
   async listTasks({ repoPath, state = 'open', stage } = {}) {
+    this._trackRepoPath(repoPath);
     const listRes = await this.dataSource.listTasks({ repoPath, state });
     const tasks = listRes.tasks || [];
 
@@ -194,7 +264,7 @@ class LifecycleEngine {
     if (this.host?.workspace && typeof this.host.workspace.listWorktreeSessions === 'function') {
       try {
         const wsRes = await this.host.workspace.listWorktreeSessions({ repoRoot: repoPath });
-        hostSessions = Array.isArray(wsRes) ? wsRes : (Array.isArray(wsRes?.records) ? wsRes.records : []);
+        hostSessions = extractWorktreeSessionItems(wsRes);
       } catch {}
     }
 
@@ -278,6 +348,7 @@ class LifecycleEngine {
   }
 
   async deriveWorktree({ repoPath, taskId, branch, worktreePath, startPoint } = {}) {
+    this._trackRepoPath(repoPath);
     const taskRes = await this.dataSource.getTask({ repoPath, taskId });
     const task = taskRes.task;
     const wtRes = await deriveOrReuseWorktree({
@@ -357,6 +428,7 @@ class LifecycleEngine {
   }
 
   async submitForReview({ repoPath, taskId, worktreePath, message, files } = {}) {
+    this._trackRepoPath(repoPath);
     const taskRes = await this.dataSource.getTask({ repoPath, taskId });
     const task = taskRes.task;
     let targetWt = worktreePath || task.worktreePath;
@@ -388,6 +460,7 @@ class LifecycleEngine {
 
   async createPullRequest({ repoPath, taskId, worktreePath, branch, title, body, base, draft = false, ...rest } = {}) {
     assertNoBypassFlags(rest);
+    this._trackRepoPath(repoPath);
     const taskRes = await this.dataSource.getTask({ repoPath, taskId });
     const task = taskRes.task;
     if (taskRes.dataSource !== 'github') {

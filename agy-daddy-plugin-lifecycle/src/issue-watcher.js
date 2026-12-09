@@ -10,11 +10,78 @@ class IssueWatcher {
     this.onApprovedTask = typeof options.onApprovedTask === 'function' ? options.onApprovedTask : async () => {};
     this.onWatcherEvent = typeof options.onWatcherEvent === 'function' ? options.onWatcherEvent : () => {};
 
+    this.defaults = {
+      enabled: Boolean(options.watchEnabled),
+      requireConfirmation: options.watchRequireConfirmation !== undefined
+        ? Boolean(options.watchRequireConfirmation)
+        : true,
+      requiredLabel: typeof options.watchLabel === 'string'
+        ? options.watchLabel.trim()
+        : 'agy:auto',
+      ttlMs: Number(options.ttlMs) > 0 ? Number(options.ttlMs) : DEFAULT_CONFIRM_TTL_MS
+    };
     this.projects = new Map(); // repoPath -> { enabled, requireConfirmation, requiredLabel, allowAuthors, ttlMs }
     this.processedKeys = new Set();
     this._inFlight = new Set();
     this._timer = null;
     this.pollIntervalMs = Number(options.pollIntervalMs) > 0 ? Number(options.pollIntervalMs) : DEFAULT_POLL_INTERVAL_MS;
+  }
+
+  getDefaultConfig() {
+    return {
+      enabled: this.defaults.enabled,
+      requireConfirmation: this.defaults.requireConfirmation,
+      requiredLabel: this.defaults.requiredLabel,
+      allowAuthors: [],
+      ttlMs: this.defaults.ttlMs
+    };
+  }
+
+  applySettings(settings = {}, options = {}) {
+    const src = settings && typeof settings === 'object' ? settings : {};
+    const patch = {};
+    if (src.watchEnabled !== undefined) {
+      this.defaults.enabled = Boolean(src.watchEnabled);
+      patch.enabled = this.defaults.enabled;
+    }
+    if (src.watchRequireConfirmation !== undefined) {
+      this.defaults.requireConfirmation = Boolean(src.watchRequireConfirmation);
+      patch.requireConfirmation = this.defaults.requireConfirmation;
+    }
+    if (typeof src.watchLabel === 'string') {
+      this.defaults.requiredLabel = src.watchLabel.trim();
+      patch.requiredLabel = this.defaults.requiredLabel;
+    }
+
+    const hasPatch = Object.keys(patch).length > 0;
+    if (hasPatch) {
+      for (const repoPath of this.projects.keys()) {
+        this.configureProject(repoPath, patch);
+      }
+    }
+
+    const repoPaths = Array.isArray(options.repoPaths) ? options.repoPaths : [];
+    for (const rawRepoPath of repoPaths) {
+      const repoPath = typeof rawRepoPath === 'string' ? rawRepoPath.trim() : '';
+      if (!repoPath) continue;
+      if (this.projects.has(repoPath)) {
+        if (hasPatch) this.configureProject(repoPath, patch);
+      } else if (this.defaults.enabled || options.configureDisabled === true) {
+        this.configureProject(repoPath, {
+          enabled: this.defaults.enabled,
+          requireConfirmation: this.defaults.requireConfirmation,
+          requiredLabel: this.defaults.requiredLabel,
+          ttlMs: this.defaults.ttlMs
+        });
+      }
+    }
+
+    this._syncTimer();
+    return {
+      ok: true,
+      defaults: this.getDefaultConfig(),
+      configuredProjects: Array.from(this.projects.keys())
+    };
   }
 
   configureProject(repoPath, config = {}) {
@@ -23,17 +90,19 @@ class IssueWatcher {
     }
     const existing = this.projects.get(repoPath) || {};
     const next = {
-      enabled: config.enabled !== undefined ? Boolean(config.enabled) : Boolean(existing.enabled),
+      enabled: config.enabled !== undefined
+        ? Boolean(config.enabled)
+        : (existing.enabled !== undefined ? Boolean(existing.enabled) : this.defaults.enabled),
       requireConfirmation: config.requireConfirmation !== undefined
         ? Boolean(config.requireConfirmation)
-        : (existing.requireConfirmation !== undefined ? existing.requireConfirmation : true),
+        : (existing.requireConfirmation !== undefined ? existing.requireConfirmation : this.defaults.requireConfirmation),
       requiredLabel: typeof config.requiredLabel === 'string'
         ? config.requiredLabel.trim()
-        : (existing.requiredLabel !== undefined ? existing.requiredLabel : 'agy:auto'),
+        : (existing.requiredLabel !== undefined ? existing.requiredLabel : this.defaults.requiredLabel),
       allowAuthors: Array.isArray(config.allowAuthors)
         ? config.allowAuthors.map((a) => String(a || '').trim().toLowerCase()).filter(Boolean)
         : (existing.allowAuthors || []),
-      ttlMs: Number(config.ttlMs) > 0 ? Number(config.ttlMs) : (existing.ttlMs || DEFAULT_CONFIRM_TTL_MS)
+      ttlMs: Number(config.ttlMs) > 0 ? Number(config.ttlMs) : (existing.ttlMs || this.defaults.ttlMs)
     };
     this.projects.set(repoPath, next);
     this._syncTimer();
@@ -41,13 +110,7 @@ class IssueWatcher {
   }
 
   getProjectConfig(repoPath) {
-    return this.projects.get(repoPath) || {
-      enabled: false,
-      requireConfirmation: true,
-      requiredLabel: 'agy:auto',
-      allowAuthors: [],
-      ttlMs: DEFAULT_CONFIRM_TTL_MS
-    };
+    return this.projects.get(repoPath) || this.getDefaultConfig();
   }
 
   _syncTimer() {

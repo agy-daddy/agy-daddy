@@ -116,14 +116,17 @@ test('Worktree derivation is idempotent, writes CURRENT_TASK.md, excludes via .g
   // .git/info/exclude updated, .gitignore untouched, git status --porcelain empty
   const excludeText = fs.readFileSync(wt1.excludePath, 'utf8');
   assert.ok(excludeText.includes('.agents/CURRENT_TASK.md'));
-  assert.equal(fs.readFileSync(path.join(wt1.worktreePath, '.gitignore'), 'utf8'), 'node_modules/\n');
+  assert.equal(
+    fs.readFileSync(path.join(wt1.worktreePath, '.gitignore'), 'utf8').replace(/\r\n/g, '\n'),
+    'node_modules/\n'
+  );
   const porcelain = execFileSync('git', ['-C', wt1.worktreePath, 'status', '--porcelain'], { encoding: 'utf8' });
   assert.equal(porcelain.trim(), '');
 
   // 2. Re-trigger deriveWorktree -> idempotent reuse
   const wt2 = await engine.deriveWorktree({ repoPath: repoDir, taskId: '#17' });
   assert.equal(wt2.reused, true);
-  assert.equal(wt2.worktreePath, wt1.worktreePath);
+  assert.equal(fs.realpathSync(wt2.worktreePath), fs.realpathSync(wt1.worktreePath));
 
   // 3. Stage should now be Work
   const list1 = await engine.listTasks({ repoPath: repoDir });
@@ -186,4 +189,41 @@ test('Worktree derivation is idempotent, writes CURRENT_TASK.md, excludes via .g
   assert.equal(mergeRes.ok, true);
   assert.equal(mergeRes.merge.merged, true);
   assert.equal(fs.existsSync(wt1.worktreePath), false);
+});
+
+test('Worktree derivation keeps .gitignore untouched and git status clean under core.autocrlf=true', async (t) => {
+  const { baseDir, repoDir } = setupGitRepoWithBareRemote('https://github.com/agy-daddy/demo.git');
+  execFileSync('git', ['-C', repoDir, 'config', 'core.autocrlf', 'true'], { stdio: 'ignore' });
+
+  const queue = new ApprovalQueue();
+  const gitService = new HostGitService({ approvalQueue: queue, recoveryDir: path.join(baseDir, 'recovery'), allowFileProtocol: true });
+
+  t.after(() => {
+    queue.dispose();
+    fs.rmSync(baseDir, { recursive: true, force: true });
+  });
+
+  const host = {
+    git: gitService.createScopedApi('agy-daddy.lifecycle', { permissions: ['git:read', 'git:write'] }),
+    approvals: queue.createScopedApi('agy-daddy.lifecycle', { permissions: ['approvals:request'], trustLevel: 'T0' }),
+    services: {
+      async call(_svc, method) {
+        if (method === 'getIssue') {
+          return { ok: true, issue: { number: 21, title: 'CRLF check', body: 'Win test', state: 'open' } };
+        }
+        return { ok: true };
+      }
+    }
+  };
+
+  const engine = new LifecycleEngine({ host });
+  t.after(async () => engine.dispose());
+
+  const wt = await engine.deriveWorktree({ repoPath: repoDir, taskId: '#21' });
+  assert.equal(wt.ok, true);
+  const gitignoreText = fs.readFileSync(path.join(wt.worktreePath, '.gitignore'), 'utf8');
+  assert.equal(gitignoreText.replace(/\r\n/g, '\n'), 'node_modules/\n');
+  assert.equal(gitignoreText.includes('CURRENT_TASK.md'), false);
+  const porcelain = execFileSync('git', ['-C', wt.worktreePath, 'status', '--porcelain'], { encoding: 'utf8' });
+  assert.equal(porcelain.trim(), '');
 });

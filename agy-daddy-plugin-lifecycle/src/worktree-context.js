@@ -116,11 +116,13 @@ function injectCurrentTaskContext(worktreePath, task, meta = {}) {
 
 function normalizePathForMatch(p) {
   if (!p) return '';
+  let resolved;
   try {
-    return fs.realpathSync(p);
+    resolved = fs.realpathSync(p);
   } catch {
-    return path.resolve(p);
+    resolved = path.resolve(p);
   }
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
 async function deriveOrReuseWorktree({ host, repoPath, task, branch, worktreePath, startPoint, execGitFn = defaultExecGitText }) {

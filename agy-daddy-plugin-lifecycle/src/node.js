@@ -34,7 +34,9 @@ function createMcpActionDispatcher(engine) {
         if (engine.host?.workspace && typeof engine.host.workspace.listWorktreeSessions === 'function') {
           try {
             const res = await engine.host.workspace.listWorktreeSessions(params || {});
-            hostSessions = Array.isArray(res) ? res : (Array.isArray(res?.records) ? res.records : []);
+            hostSessions = Array.isArray(res)
+              ? res
+              : (Array.isArray(res?.items) ? res.items : (Array.isArray(res?.records) ? res.records : []));
           } catch {}
         }
         return {
@@ -152,14 +154,27 @@ async function activate(host, options = {}) {
     spawnFn: options.spawnFn,
     pollIntervalMs: options.pollIntervalMs
   });
-  engine.applySettings(initialSettings);
+  engine.applySettings(initialSettings, { repoPaths: options.repoPaths });
+  await engine.syncWatcherFromWorkspace(initialSettings, { repoPaths: options.repoPaths });
   activeEngine = engine;
 
   if (host?.settings && typeof host.settings.onChange === 'function') {
     const unsub = host.settings.onChange((nextSettings) => {
-      engine.applySettings(nextSettings || {});
+      const merged = nextSettings || {};
+      engine.applySettings(merged);
+      void engine.syncWatcherFromWorkspace(merged).catch(() => {});
+      void engine._publishSnapshot().catch(() => {});
     });
     if (typeof unsub === 'function') disposers.push(unsub);
+  }
+
+  if (host?.events && typeof host.events.on === 'function') {
+    const unsubWs = host.events.on('host:worktree-sessions-changed@1', () => {
+      if (engine.watcher.defaults.enabled) {
+        void engine.syncWatcherFromWorkspace().catch(() => {});
+      }
+    });
+    if (typeof unsubWs === 'function') disposers.push(unsubWs);
   }
 
   const dispatchMcpAction = createMcpActionDispatcher(engine);

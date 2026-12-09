@@ -2,6 +2,27 @@
   "title": { "zh-CN": "项目全生命周期控制台", "en": "Project Lifecycle Console" },
   "fields": [
     {
+      "key": "topbarCapsuleMode",
+      "type": "enum",
+      "default": "compact",
+      "group": { "zh-CN": "UI 展示", "en": "UI Display" },
+      "options": [
+        { "value": "off", "label": { "zh-CN": "关闭（不占顶栏）", "en": "Off (Hidden)" } },
+        { "value": "compact", "label": { "zh-CN": "紧凑徽标", "en": "Compact Badge" } },
+        { "value": "standard", "label": { "zh-CN": "标准四段胶囊", "en": "Standard 4-Stage Capsule" } }
+      ],
+      "label": { "zh-CN": "顶栏宏观状态胶囊", "en": "Topbar Lifecycle Capsule" },
+      "description": { "zh-CN": "按需开启顶栏生命周期进度胶囊，关闭时不占用任何顶栏宽度，无活跃任务时自动收起为极简入口", "en": "Show active issue lifecycle progress in the topbar; takes zero width when off and collapses when idle" }
+    },
+    {
+      "key": "drawerDefaultExpanded",
+      "type": "boolean",
+      "default": false,
+      "group": { "zh-CN": "UI 展示", "en": "UI Display" },
+      "label": { "zh-CN": "抽屉默认展宽为泳道看板", "en": "Expand Drawer to Kanban by Default" },
+      "description": { "zh-CN": "关闭时默认以窄态打开单任务聚焦流水线，开启时默认展宽为四段式泳道看板", "en": "Open in narrow single-task pipeline by default, or expanded 4-lane kanban when enabled" }
+    },
+    {
       "key": "maxConcurrency",
       "type": "number",
       "default": 2,

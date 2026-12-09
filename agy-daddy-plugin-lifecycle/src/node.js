@@ -206,14 +206,201 @@ async function activate(host, options = {}) {
   if (host?.bridge && typeof host.bridge.registerRoute === 'function') {
     disposers.push(await host.bridge.registerRoute('/snapshot', async (req) => {
       const body = req?.body || req || {};
-      const tasks = body.repoPath ? await engine.listTasks({ repoPath: body.repoPath, state: body.state || 'open' }) : null;
+      const discovered = await engine._discoverWorkspaceRepos(body.repoPath ? [body.repoPath] : []);
+      const activeRepoPath = (typeof body.repoPath === 'string' && body.repoPath.trim())
+        ? body.repoPath.trim()
+        : (discovered[0] || '');
+
+      let tasksRes = null;
+      let tasksError = null;
+      if (activeRepoPath) {
+        try {
+          tasksRes = await engine.listTasks({ repoPath: activeRepoPath, state: body.state || 'open' });
+        } catch (err) {
+          tasksError = {
+            code: err?.code || 'LIST_TASKS_ERROR',
+            message: err?.message || String(err)
+          };
+        }
+      }
+
+      let recoveryPoints = [];
+      if (activeRepoPath && host?.git && typeof host.git.listRecoveryPoints === 'function') {
+        try {
+          const rpRes = await host.git.listRecoveryPoints({ repoPath: activeRepoPath });
+          recoveryPoints = Array.isArray(rpRes?.recoveryPoints)
+            ? rpRes.recoveryPoints
+            : (Array.isArray(rpRes?.items) ? rpRes.items : (Array.isArray(rpRes) ? rpRes : []));
+        } catch {}
+      }
+
       return {
         ok: true,
+        repoPath: activeRepoPath || null,
+        repoPaths: discovered,
         sessions: engine.scheduler.listSessions(),
         maxConcurrency: engine.scheduler.maxConcurrency,
-        ...(tasks ? { tasks: tasks.tasks, dataSource: tasks.dataSource } : {})
+        watcher: {
+          enabled: engine.watcher.defaults.enabled,
+          requireConfirmation: engine.watcher.defaults.requireConfirmation,
+          requiredLabel: engine.watcher.defaults.requiredLabel
+        },
+        ...(tasksRes ? {
+          tasks: tasksRes.tasks,
+          dataSource: tasksRes.dataSource,
+          ...(tasksRes.repo ? { repo: tasksRes.repo } : {}),
+          ...(tasksRes.filePath ? { filePath: tasksRes.filePath } : {})
+        } : { tasks: [] }),
+        ...(tasksError ? { tasksError } : {}),
+        recoveryPoints
       };
     }));
+
+    disposers.push(await host.bridge.registerRoute('/transition', async (req) => {
+      const body = req?.body || req || {};
+      const {
+        repoPath,
+        taskId,
+        fromStage,
+        toStage,
+        action,
+        message,
+        title,
+        prBody,
+        base,
+        draft,
+        method,
+        cleanupWorktree,
+        worktreePath,
+        branch,
+        number
+      } = body;
+
+      try {
+        const resolvedAction = action || (
+          fromStage === 'Plan' && toStage === 'Work' ? 'start'
+            : fromStage === 'Work' && toStage === 'Plan' ? 'pause'
+              : fromStage === 'Work' && toStage === 'Review' ? 'submit_review'
+                : fromStage === 'Review' && toStage === 'Ship' ? 'create_pull'
+                  : ''
+        );
+
+        let result;
+        if (resolvedAction === 'start') {
+          result = await engine.startTask({ repoPath, taskId, worktreePath, branch, startHeadless: true });
+        } else if (resolvedAction === 'pause') {
+          result = await engine.pauseTask({ taskId });
+        } else if (resolvedAction === 'submit_review') {
+          try { await engine.pauseTask({ taskId }); } catch {}
+          result = await engine.submitForReview({ repoPath, taskId, worktreePath, message });
+        } else if (resolvedAction === 'create_pull') {
+          const modeInfo = await engine.dataSource.resolveMode(repoPath);
+          if (modeInfo.mode === 'github') {
+            result = await engine.createPullRequest({
+              repoPath,
+              taskId,
+              worktreePath,
+              branch,
+              title,
+              body: prBody,
+              base,
+              draft: Boolean(draft)
+            });
+          } else {
+            result = await engine.mergeLocal({ repoPath, taskId, sourceBranch: branch });
+          }
+        } else if (resolvedAction === 'merge_pull') {
+          result = await engine.mergePull({
+            repoPath,
+            number,
+            method,
+            cleanupWorktree: Boolean(cleanupWorktree),
+            worktreePath,
+            taskId
+          });
+        } else if (resolvedAction === 'merge_local') {
+          result = await engine.mergeLocal({ repoPath, taskId, sourceBranch: branch });
+        } else if (resolvedAction === 'cleanup_worktree') {
+          if (!host?.git || typeof host.git.removeWorktree !== 'function') {
+            return { ok: false, errorCode: 'GIT_UNAVAILABLE', message: 'HostGitService removeWorktree unavailable' };
+          }
+          result = await host.git.removeWorktree({ repoPath, worktreePath });
+          engine._emitEvent('lifecycle:tasks-changed@1', { repoPath, taskId, reason: 'worktree_cleaned' });
+        } else if (resolvedAction === 'mark_local_done') {
+          result = await engine.dataSource.updateLocalTaskMetadata(repoPath, taskId, {
+            done: true,
+            section: 'done'
+          });
+          engine._emitEvent('lifecycle:tasks-changed@1', { repoPath, taskId, stage: 'Done' });
+        } else {
+          return {
+            ok: false,
+            errorCode: 'UNSUPPORTED_TRANSITION',
+            message: `Unsupported transition: ${fromStage || ''} -> ${toStage || ''} (${resolvedAction || 'none'})`
+          };
+        }
+
+        await engine._publishSnapshot();
+        return { ok: true, action: resolvedAction, result };
+      } catch (err) {
+        return {
+          ok: false,
+          errorCode: err?.code || 'TRANSITION_FAILED',
+          message: err?.message || String(err),
+          ...(err?.approvalId ? { approvalId: err.approvalId } : {}),
+          ...(err?.approvalStatus ? { approvalStatus: err.approvalStatus } : {}),
+          ...(err?.hint ? { hint: err.hint } : {})
+        };
+      }
+    }));
+
+    disposers.push(await host.bridge.registerRoute('/pull-checks', async (req) => {
+      const body = req?.body || req || {};
+      try {
+        const checks = await engine.getPullChecks({ repoPath: body.repoPath, number: body.number });
+        let failedLogs = null;
+        if (body.includeFailedLogs !== false) {
+          try {
+            failedLogs = await engine.getFailedCheckLogs({ repoPath: body.repoPath, number: body.number });
+          } catch {}
+        }
+        return { ok: true, checks, failedLogs };
+      } catch (err) {
+        return { ok: false, errorCode: err?.code || 'PULL_CHECKS_ERROR', message: err?.message || String(err) };
+      }
+    }));
+
+    disposers.push(await host.bridge.registerRoute('/recovery-points', async (req) => {
+      const body = req?.body || req || {};
+      if (!host?.git || typeof host.git.listRecoveryPoints !== 'function') {
+        return { ok: false, errorCode: 'GIT_UNAVAILABLE', recoveryPoints: [] };
+      }
+      try {
+        const res = await host.git.listRecoveryPoints({ repoPath: body.repoPath });
+        const recoveryPoints = Array.isArray(res?.recoveryPoints)
+          ? res.recoveryPoints
+          : (Array.isArray(res?.items) ? res.items : (Array.isArray(res) ? res : []));
+        return { ok: true, recoveryPoints };
+      } catch (err) {
+        return { ok: false, errorCode: err?.code || 'RECOVERY_LIST_ERROR', message: err?.message || String(err), recoveryPoints: [] };
+      }
+    }));
+
+    disposers.push(await host.bridge.registerRoute('/restore-recovery-point', async (req) => {
+      const body = req?.body || req || {};
+      if (!host?.git || typeof host.git.restoreRecoveryPoint !== 'function') {
+        return { ok: false, errorCode: 'GIT_UNAVAILABLE', message: 'HostGitService restoreRecoveryPoint unavailable' };
+      }
+      try {
+        const res = await host.git.restoreRecoveryPoint({ repoPath: body.repoPath, recoveryId: body.recoveryId });
+        engine._emitEvent('lifecycle:tasks-changed@1', { repoPath: body.repoPath, reason: 'recovery_restored' });
+        await engine._publishSnapshot();
+        return { ok: true, result: res };
+      } catch (err) {
+        return { ok: false, errorCode: err?.code || 'RECOVERY_RESTORE_ERROR', message: err?.message || String(err) };
+      }
+    }));
+
     disposers.push(await host.bridge.registerRoute('/mcp-dispatch', async (req) => {
       const body = req?.body || req || {};
       return dispatchMcpAction(body.action, body.params || {});

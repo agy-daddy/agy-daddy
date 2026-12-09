@@ -43,3 +43,11 @@
 - [ ] **横向与非 PR 链路**：确认同模块同类控件/弹窗/词条已排查；若涉及脚本/打包/门禁改动，逐行核对 `.github/workflows/release.yml` 等非 PR 触发工作流无漏项。
 - [ ] **逐页截图核验**：下载并逐张检查验收清单要求的全部状态图（主视图、二级弹窗、矮/窄视口、亮暗主题），拦截缺页、裁切、徽标重复、开发黑话、错误横幅与数据矛盾或含个人信息。
 - [ ] **复核记录卫生**：多轮复核必须针对最新 `HEAD` 重新出具结论与核对证据，禁止复用首轮旧评论或旧提交号正文。
+
+## Milestone 自动发版与 Release PR 约定
+- **Milestone 命名规范**：全量发版使用 `vX.Y.Z`（预发布如 `vX.Y.Z-rc.1` 自动路由到 `staging`/`next`）；单包发版使用 `host@X.Y.Z`、`plugin-<name>@X.Y.Z` 或 `registry@X.Y.Z`。
+- **确定性升版命令**：在 Release PR 分支执行 `npm run release:bump -- --target <tag>`（支持 `--dry-run` 预览），同步更新目标 `package.json`、`agy-plugin.json` 与 `agy-daddy-registry/registry.json`（含 `manifestSha512`，不改动 `external: true` 条目），并确保 `node scripts/release.js plan --target <tag>` 通过。
+- **Release PR 规范**：
+  - 必须添加 `release` 标签（label）；
+  - PR 正文包含独立固定行 `Release-Tag: <tag>`（优先），PR 标题使用 `chore(release): <tag>`；
+  - 合入 `main` 后由 `.github/workflows/release.yml` 的 `prepare-release` 执行 5 重硬守卫（已合并、base 为 `main`、含 `release` 标签、解析合法 tag 且 `plan` 一致性通过、远端尚无同名 tag），通过后自动打 annotated tag 并在同一流水线完成 npm OIDC 发布与 GitHub Release 创建（`plugin-*@*` / `registry@*` 单包发版自动跳过三端桌面 Launcher 构建）。

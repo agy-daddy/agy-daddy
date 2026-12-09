@@ -213,6 +213,145 @@ function validateReleaseConsistency({ rootDir = ROOT_DIR, packages, expectedVers
   return { ok: errors.length === 0, checked, errors };
 }
 
+function computeSha512(buf) {
+  return `sha512-${crypto.createHash('sha512').update(buf).digest('base64')}`;
+}
+
+function formatJson(obj) {
+  return `${JSON.stringify(obj, null, 2)}\n`;
+}
+
+function bumpRelease({ rootDir = ROOT_DIR, target, dryRun = false }) {
+  const parsed = parseReleaseTag(target, rootDir);
+  const nextVersion = parsed.expectedVersion;
+  const changes = [];
+  const pendingWrites = [];
+
+  if (parsed.kind === 'all') {
+    const rootPkgPath = path.join(rootDir, 'package.json');
+    if (fs.existsSync(rootPkgPath)) {
+      const rootPkg = JSON.parse(fs.readFileSync(rootPkgPath, 'utf8'));
+      const prevVersion = rootPkg.version;
+      rootPkg.version = nextVersion;
+      const content = formatJson(rootPkg);
+      changes.push({
+        file: 'package.json',
+        kind: 'root-package',
+        fromVersion: prevVersion,
+        toVersion: nextVersion
+      });
+      pendingWrites.push({ filePath: rootPkgPath, content });
+    }
+  }
+
+  const manifestBuffersByDir = new Map();
+  for (const item of parsed.targets) {
+    const pkgPath = path.join(item.dir, 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    const prevPkgVersion = pkg.version;
+    pkg.version = nextVersion;
+    pendingWrites.push({ filePath: pkgPath, content: formatJson(pkg) });
+    changes.push({
+      file: path.relative(rootDir, pkgPath).replace(/\\/g, '/'),
+      kind: 'package',
+      packageName: pkg.name,
+      fromVersion: prevPkgVersion,
+      toVersion: nextVersion
+    });
+
+    const manifestPath = path.join(item.dir, 'agy-plugin.json');
+    if (fs.existsSync(manifestPath)) {
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      const prevManifestVersion = manifest.version;
+      manifest.version = nextVersion;
+      const manifestBuf = Buffer.from(formatJson(manifest), 'utf8');
+      manifestBuffersByDir.set(item.dirName, {
+        dirName: item.dirName,
+        packageName: pkg.name,
+        sha512: computeSha512(manifestBuf)
+      });
+      pendingWrites.push({ filePath: manifestPath, content: manifestBuf });
+      changes.push({
+        file: path.relative(rootDir, manifestPath).replace(/\\/g, '/'),
+        kind: 'plugin-manifest',
+        packageName: pkg.name,
+        fromVersion: prevManifestVersion,
+        toVersion: nextVersion
+      });
+    }
+  }
+
+  const regPath = path.join(rootDir, 'agy-daddy-registry', 'registry.json');
+  if (fs.existsSync(regPath)) {
+    const reg = JSON.parse(fs.readFileSync(regPath, 'utf8'));
+    let regModified = false;
+    const registryUpdates = [];
+    if (Array.isArray(reg.plugins)) {
+      for (const entry of reg.plugins) {
+        if (entry.external === true) continue;
+        const matchedTarget = parsed.targets.find(
+          (item) => item.dirName === entry.localRepo || item.name === entry.npmPackage
+        );
+        if (!matchedTarget) continue;
+        const prevEntryVersion = entry.version;
+        const prevSha = entry.manifestSha512 || null;
+        entry.version = nextVersion;
+        const manifestInfo = manifestBuffersByDir.get(matchedTarget.dirName);
+        if (manifestInfo) {
+          entry.manifestSha512 = manifestInfo.sha512;
+        }
+        regModified = true;
+        registryUpdates.push({
+          id: entry.id,
+          fromVersion: prevEntryVersion,
+          toVersion: nextVersion,
+          fromManifestSha512: prevSha,
+          toManifestSha512: entry.manifestSha512 || null
+        });
+      }
+    }
+    if (regModified) {
+      pendingWrites.push({ filePath: regPath, content: formatJson(reg) });
+      changes.push({
+        file: 'agy-daddy-registry/registry.json',
+        kind: 'registry',
+        updatedPlugins: registryUpdates
+      });
+    }
+  }
+
+  if (!dryRun) {
+    for (const item of pendingWrites) {
+      fs.writeFileSync(item.filePath, item.content, 'utf8');
+    }
+  }
+
+  const consistency = dryRun
+    ? null
+    : validateReleaseConsistency({
+        rootDir,
+        packages: listPublishablePackages(rootDir).filter((p) =>
+          parsed.targets.some((t) => t.dirName === p.dirName)
+        ),
+        expectedVersion: nextVersion
+      });
+
+  if (consistency && !consistency.ok) {
+    throw new Error(`Post-bump consistency check failed: ${consistency.errors.join('; ')}`);
+  }
+
+  return {
+    ok: true,
+    dryRun,
+    targetKind: parsed.kind,
+    releaseTag: parsed.tag,
+    version: nextVersion,
+    changedFilesCount: changes.length,
+    changes,
+    consistency
+  };
+}
+
 function runCommand(cmd, args, options = {}) {
   const res = spawnSync(cmd, args, {
     cwd: options.cwd || ROOT_DIR,
@@ -557,7 +696,7 @@ function parseCliArgs(argv) {
     env: process.env.RELEASE_ENV || 'staging',
     target: 'all',
     mode: 'local',
-    dryRun: true,
+    dryRun: cmd !== 'bump',
     execute: false,
     skipVerify: false,
     interactive: false,
@@ -598,7 +737,7 @@ function parseCliArgs(argv) {
 }
 
 function printHelp() {
-  console.log(`Usage: node scripts/release.js <plan|pack|publish|healthcheck|rollback> [options]
+  console.log(`Usage: node scripts/release.js <plan|bump|pack|publish|healthcheck|rollback> [options]
 
 Options:
   --env <development|staging|production>   Target release channel (default: staging)
@@ -621,6 +760,16 @@ async function main(argv = process.argv.slice(2)) {
   const { cmd, opts } = parseCliArgs(argv);
   if (opts.help) {
     printHelp();
+    return;
+  }
+
+  if (cmd === 'bump') {
+    const res = bumpRelease({
+      rootDir: ROOT_DIR,
+      target: opts.target,
+      dryRun: opts.dryRun
+    });
+    console.log(JSON.stringify(res, null, 2));
     return;
   }
 
@@ -729,6 +878,7 @@ module.exports = {
   parseReleaseTag,
   resolveTargets,
   validateReleaseConsistency,
+  bumpRelease,
   packRelease,
   publishRelease,
   checkNpmHealth,

@@ -7,6 +7,9 @@ on:
       - 'host@*'
       - 'plugin-*@*'
       - 'registry@*'
+  pull_request:
+    types: [closed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       environment:
@@ -33,41 +36,167 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  preflight-verify:
-    name: Preflight Verify & Release Plan
+  prepare-release:
+    name: Prepare Release & Gate
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.merged == true &&
+       github.event.pull_request.base.ref == 'main' &&
+       contains(github.event.pull_request.labels.*.name, 'release'))
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
+      should_release: ${{ steps.resolve.outputs.should_release }}
       environment: ${{ steps.resolve.outputs.environment }}
       target: ${{ steps.resolve.outputs.target }}
       dry_run: ${{ steps.resolve.outputs.dry_run }}
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+      release_ref: ${{ steps.resolve.outputs.release_ref }}
+      build_wrappers: ${{ steps.resolve.outputs.build_wrappers }}
     steps:
-      - name: Checkout repository
+      - name: Checkout target commit
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.merge_commit_sha || github.ref }}
+          fetch-depth: 1
 
       - name: Setup Node.js 24.x
         uses: actions/setup-node@v4
         with:
           node-version: '24.x'
 
-      - name: Resolve release parameters
+      - name: Resolve release parameters & enforce guards
         id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_ENV: ${{ inputs.environment }}
+          INPUT_TARGET: ${{ inputs.target }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            ENV_NAME="${{ inputs.environment }}"
-            TARGET="${{ inputs.target }}"
-            DRY_RUN="${{ inputs.dry_run }}"
-          else
-            TARGET="${GITHUB_REF_NAME}"
-            DRY_RUN="false"
-            if echo "${GITHUB_REF_NAME}" | grep -qE -- '-(alpha|beta|rc)\.'; then
-              ENV_NAME="staging"
-            else
-              ENV_NAME="production"
-            fi
-          fi
-          echo "environment=$ENV_NAME" >> "$GITHUB_OUTPUT"
-          echo "target=$TARGET" >> "$GITHUB_OUTPUT"
-          echo "dry_run=$DRY_RUN" >> "$GITHUB_OUTPUT"
+          node -e '
+            const fs = require("node:fs");
+            const { execFileSync } = require("node:child_process");
+            const { parseReleaseTag, resolveTargets, resolveEnvironmentConfig, validateReleaseConsistency } = require("./scripts/release");
+
+            const outFile = process.env.GITHUB_OUTPUT;
+            const writeOut = (k, v) => fs.appendFileSync(outFile, `${k}=${v}\n`);
+            const computeBuildWrappers = (target) => {
+              const t = String(target || "").trim();
+              if (!t || t === "all" || t === "host" || /^v\d+\.\d+\.\d+/.test(t) || t.startsWith("host@")) {
+                return "true";
+              }
+              const parts = t.split(",").map((s) => s.trim());
+              if (parts.some((p) => p === "host" || p === "agy-daddy-host" || p === "@agy-daddy/host")) {
+                return "true";
+              }
+              return "false";
+            };
+            const envFromTag = (tag) => (/-(alpha|beta|rc)\./.test(tag) ? "staging" : "production");
+
+            const eventName = process.env.EVENT_NAME;
+            if (eventName === "workflow_dispatch") {
+              const envName = process.env.INPUT_ENV || "staging";
+              const target = process.env.INPUT_TARGET || "all";
+              const dryRun = String(process.env.INPUT_DRY_RUN || "true");
+              const isTag = /^v\d+\.\d+\.\d+/.test(target) || (target.includes("@") && !target.startsWith("@"));
+              writeOut("should_release", "true");
+              writeOut("environment", envName);
+              writeOut("target", target);
+              writeOut("dry_run", dryRun);
+              writeOut("release_tag", isTag ? target : "");
+              writeOut("release_ref", process.env.GITHUB_REF);
+              writeOut("build_wrappers", computeBuildWrappers(target));
+              process.exit(0);
+            }
+
+            if (eventName === "push") {
+              const tag = process.env.GITHUB_REF_NAME;
+              parseReleaseTag(tag, process.cwd());
+              writeOut("should_release", "true");
+              writeOut("environment", envFromTag(tag));
+              writeOut("target", tag);
+              writeOut("dry_run", "false");
+              writeOut("release_tag", tag);
+              writeOut("release_ref", process.env.GITHUB_REF);
+              writeOut("build_wrappers", computeBuildWrappers(tag));
+              process.exit(0);
+            }
+
+            if (eventName === "pull_request") {
+              const body = String(process.env.PR_BODY || "");
+              const title = String(process.env.PR_TITLE || "");
+              const bodyMatch = body.match(/^\s*Release-Tag:\s*([^\s]+)\s*$/mi);
+              const titleMatch = title.match(/^chore\(release\):\s*([^\s(]+)(?:\s*\([^)]+\))?\s*$/i);
+              const rawTag = (bodyMatch && bodyMatch[1]) || (titleMatch && titleMatch[1]) || "";
+              if (!rawTag) {
+                throw new Error("Release PR must declare \"Release-Tag: <tag>\" in body or \"chore(release): <tag>\" in title");
+              }
+
+              const parsed = parseReleaseTag(rawTag, process.cwd());
+              const envName = envFromTag(parsed.tag);
+              resolveEnvironmentConfig(envName);
+              const resolved = resolveTargets(parsed.tag, process.cwd());
+              const consistency = validateReleaseConsistency({
+                rootDir: process.cwd(),
+                packages: resolved.targets,
+                expectedVersion: resolved.expectedVersion
+              });
+              if (!consistency.ok) {
+                throw new Error(`Release plan consistency failed for ${parsed.tag}: ${consistency.errors.join("; ")}`);
+              }
+
+              const existing = execFileSync("git", ["ls-remote", "--tags", "origin", `refs/tags/${parsed.tag}`], {
+                encoding: "utf8"
+              }).trim();
+              if (existing) {
+                console.log(`Tag ${parsed.tag} already exists on remote; skipping duplicate release.`);
+                writeOut("should_release", "false");
+                writeOut("environment", envName);
+                writeOut("target", parsed.tag);
+                writeOut("dry_run", "false");
+                writeOut("release_tag", parsed.tag);
+                writeOut("release_ref", `refs/tags/${parsed.tag}`);
+                writeOut("build_wrappers", computeBuildWrappers(parsed.tag));
+                process.exit(0);
+              }
+
+              execFileSync("git", ["config", "user.name", "github-actions[bot]"], { stdio: "inherit" });
+              execFileSync("git", ["config", "user.email", "github-actions[bot]@users.noreply.github.com"], { stdio: "inherit" });
+              execFileSync("git", ["tag", "-a", parsed.tag, "-m", `Release ${parsed.tag} (PR #${process.env.PR_NUMBER})`], { stdio: "inherit" });
+              execFileSync("git", ["push", "origin", `refs/tags/${parsed.tag}`], { stdio: "inherit" });
+
+              writeOut("should_release", "true");
+              writeOut("environment", envName);
+              writeOut("target", parsed.tag);
+              writeOut("dry_run", "false");
+              writeOut("release_tag", parsed.tag);
+              writeOut("release_ref", `refs/tags/${parsed.tag}`);
+              writeOut("build_wrappers", computeBuildWrappers(parsed.tag));
+              process.exit(0);
+            }
+
+            throw new Error(`Unsupported trigger event: ${eventName}`);
+          '
+
+  preflight-verify:
+    name: Preflight Verify & Release Plan
+    needs: prepare-release
+    if: needs.prepare-release.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare-release.outputs.release_ref }}
+
+      - name: Setup Node.js 24.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.x'
 
       - name: Build and verify Web UIs
         run: |
@@ -88,15 +217,18 @@ jobs:
         run: npm run verify
 
       - name: Validate release plan consistency
-        run: node scripts/release.js plan --env "${{ steps.resolve.outputs.environment }}" --target "${{ steps.resolve.outputs.target }}"
+        run: node scripts/release.js plan --env "${{ needs.prepare-release.outputs.environment }}" --target "${{ needs.prepare-release.outputs.target }}"
 
   pack-snapshot:
     name: Pack Tarball and Launcher Snapshot
-    needs: preflight-verify
+    needs: [prepare-release, preflight-verify]
+    if: needs.prepare-release.outputs.should_release == 'true'
     runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare-release.outputs.release_ref }}
 
       - name: Setup Node.js 24.x
         uses: actions/setup-node@v4
@@ -107,14 +239,15 @@ jobs:
         run: |
           npm run build
           node scripts/release.js pack \
-            --env "${{ needs.preflight-verify.outputs.environment }}" \
-            --target "${{ needs.preflight-verify.outputs.target }}" \
+            --env "${{ needs.prepare-release.outputs.environment }}" \
+            --target "${{ needs.prepare-release.outputs.target }}" \
             --out-dir ".release-artifacts/snapshot" \
             --skip-verify
 
       - name: Build macOS DMG launcher
+        if: needs.prepare-release.outputs.build_wrappers == 'true'
         env:
-          RELEASE_CHANNEL: ${{ needs.preflight-verify.outputs.environment }}
+          RELEASE_CHANNEL: ${{ needs.prepare-release.outputs.environment }}
         run: |
           npm_tag=latest
           if [ "$RELEASE_CHANNEL" = staging ]; then npm_tag=next; fi
@@ -133,11 +266,14 @@ jobs:
 
   pack-windows-wrapper:
     name: Pack Windows Setup Installer
-    needs: preflight-verify
+    needs: [prepare-release, preflight-verify]
+    if: needs.prepare-release.outputs.should_release == 'true' && needs.prepare-release.outputs.build_wrappers == 'true'
     runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare-release.outputs.release_ref }}
 
       - name: Setup Node.js 24.x
         uses: actions/setup-node@v4
@@ -147,7 +283,7 @@ jobs:
       - name: Build Windows Inno Setup installer
         shell: bash
         env:
-          RELEASE_CHANNEL: ${{ needs.preflight-verify.outputs.environment }}
+          RELEASE_CHANNEL: ${{ needs.prepare-release.outputs.environment }}
         run: |
           npm_tag=latest
           if [ "$RELEASE_CHANNEL" = staging ]; then npm_tag=next; fi
@@ -164,11 +300,14 @@ jobs:
 
   pack-linux-wrappers:
     name: Pack Linux Native Installers (.deb, .rpm, .AppImage)
-    needs: preflight-verify
+    needs: [prepare-release, preflight-verify]
+    if: needs.prepare-release.outputs.should_release == 'true' && needs.prepare-release.outputs.build_wrappers == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare-release.outputs.release_ref }}
 
       - name: Setup Node.js 24.x
         uses: actions/setup-node@v4
@@ -186,7 +325,7 @@ jobs:
 
       - name: Build Linux installers (.deb, .rpm, .AppImage)
         env:
-          RELEASE_CHANNEL: ${{ needs.preflight-verify.outputs.environment }}
+          RELEASE_CHANNEL: ${{ needs.prepare-release.outputs.environment }}
         run: |
           npm_tag=latest
           if [ "$RELEASE_CHANNEL" = staging ]; then npm_tag=next; fi
@@ -205,8 +344,9 @@ jobs:
           retention-days: 30
 
   publish-npm:
-    name: Publish to npm via OIDC (${{ needs.preflight-verify.outputs.environment }})
-    needs: [preflight-verify, pack-snapshot]
+    name: Publish to npm via OIDC (${{ needs.prepare-release.outputs.environment }})
+    needs: [prepare-release, preflight-verify, pack-snapshot]
+    if: needs.prepare-release.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     environment: npm-release
     permissions:
@@ -215,6 +355,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare-release.outputs.release_ref }}
 
       - name: Setup Node.js 24.x (pure OIDC, no registry-url token stub)
         uses: actions/setup-node@v4
@@ -240,29 +382,39 @@ jobs:
 
       - name: Publish packages via Trusted Publishing (OIDC)
         run: |
-          if [ "${{ needs.preflight-verify.outputs.dry_run }}" = "true" ]; then
+          if [ "${{ needs.prepare-release.outputs.dry_run }}" = "true" ]; then
             env -u NODE_AUTH_TOKEN -u NPM_TOKEN node scripts/release.js publish \
-              --env "${{ needs.preflight-verify.outputs.environment }}" \
-              --target "${{ needs.preflight-verify.outputs.target }}" \
+              --env "${{ needs.prepare-release.outputs.environment }}" \
+              --target "${{ needs.prepare-release.outputs.target }}" \
               --dry-run \
               --skip-verify
           else
             env -u NODE_AUTH_TOKEN -u NPM_TOKEN node scripts/release.js publish \
-              --env "${{ needs.preflight-verify.outputs.environment }}" \
-              --target "${{ needs.preflight-verify.outputs.target }}" \
+              --env "${{ needs.prepare-release.outputs.environment }}" \
+              --target "${{ needs.prepare-release.outputs.target }}" \
               --execute \
               --skip-verify
           fi
 
   post-release-verify:
     name: Post-Release Healthcheck & GitHub Release
-    needs: [preflight-verify, publish-npm, pack-snapshot, pack-windows-wrapper, pack-linux-wrappers]
+    needs: [prepare-release, preflight-verify, publish-npm, pack-snapshot, pack-windows-wrapper, pack-linux-wrappers]
+    if: >-
+      always() &&
+      needs.prepare-release.outputs.should_release == 'true' &&
+      needs.preflight-verify.result == 'success' &&
+      needs.publish-npm.result == 'success' &&
+      needs.pack-snapshot.result == 'success' &&
+      (needs.pack-windows-wrapper.result == 'success' || needs.pack-windows-wrapper.result == 'skipped') &&
+      (needs.pack-linux-wrappers.result == 'success' || needs.pack-linux-wrappers.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare-release.outputs.release_ref }}
 
       - name: Setup Node.js 24.x
         uses: actions/setup-node@v4
@@ -276,12 +428,14 @@ jobs:
           path: .release-artifacts/snapshot/
 
       - name: Download Windows wrapper artifact
+        if: needs.prepare-release.outputs.build_wrappers == 'true'
         uses: actions/download-artifact@v4
         with:
           name: wrapper-windows
           path: .release-artifacts/snapshot/wrappers/
 
       - name: Download Linux wrapper artifacts
+        if: needs.prepare-release.outputs.build_wrappers == 'true'
         uses: actions/download-artifact@v4
         with:
           name: wrapper-linux
@@ -293,38 +447,50 @@ jobs:
           node scripts/release.js healthcheck --mode local
 
       - name: Generate and verify unified launcher checksums
+        if: needs.prepare-release.outputs.build_wrappers == 'true'
         run: |
           node scripts/build-wrappers.js --checksums-only --out-dir .release-artifacts/snapshot/wrappers
           (cd .release-artifacts/snapshot/wrappers && sha256sum -c agy-daddy-wrappers-sha256sums.txt)
 
       - name: Verify npm registry healthcheck
-        if: needs.preflight-verify.outputs.dry_run != 'true'
+        if: needs.prepare-release.outputs.dry_run != 'true'
         run: |
           node scripts/release.js healthcheck \
             --mode npm \
-            --env "${{ needs.preflight-verify.outputs.environment }}" \
-            --target "${{ needs.preflight-verify.outputs.target }}" \
+            --env "${{ needs.prepare-release.outputs.environment }}" \
+            --target "${{ needs.prepare-release.outputs.target }}" \
             --retries 6 \
             --retry-delay-ms 5000
 
-      - name: Create GitHub Release on tag push
-        if: startsWith(github.ref, 'refs/tags/') && needs.preflight-verify.outputs.dry_run != 'true'
+      - name: Create GitHub Release
+        if: needs.prepare-release.outputs.release_tag != '' && needs.prepare-release.outputs.dry_run != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_CHANNEL: ${{ needs.preflight-verify.outputs.environment }}
+          RELEASE_CHANNEL: ${{ needs.prepare-release.outputs.environment }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
+          BUILD_WRAPPERS: ${{ needs.prepare-release.outputs.build_wrappers }}
         run: |
           release_flags=()
           if [ "$RELEASE_CHANNEL" = staging ]; then release_flags+=(--prerelease); fi
-          wrapper_dir=".release-artifacts/snapshot/wrappers"
-          gh release create "${GITHUB_REF_NAME}" \
-            .release-artifacts/snapshot/release-manifest.json \
-            "$wrapper_dir/agy-daddy-launcher-macos.dmg" \
-            "$wrapper_dir/agy-daddy-launcher-windows-setup.exe" \
-            "$wrapper_dir/agy-daddy-launcher-linux.deb" \
-            "$wrapper_dir/agy-daddy-launcher-linux.rpm" \
-            "$wrapper_dir/agy-daddy-launcher-linux.AppImage" \
-            "$wrapper_dir/agy-daddy-wrappers-sha256sums.txt" \
-            --title "${GITHUB_REF_NAME}" \
+          assets=(.release-artifacts/snapshot/release-manifest.json)
+          if [ "$BUILD_WRAPPERS" = "true" ]; then
+            wrapper_dir=".release-artifacts/snapshot/wrappers"
+            assets+=(
+              "$wrapper_dir/agy-daddy-launcher-macos.dmg"
+              "$wrapper_dir/agy-daddy-launcher-windows-setup.exe"
+              "$wrapper_dir/agy-daddy-launcher-linux.deb"
+              "$wrapper_dir/agy-daddy-launcher-linux.rpm"
+              "$wrapper_dir/agy-daddy-launcher-linux.AppImage"
+              "$wrapper_dir/agy-daddy-wrappers-sha256sums.txt"
+            )
+          else
+            shopt -s nullglob
+            tarballs=(.release-artifacts/snapshot/*.tgz)
+            assets+=("${tarballs[@]}")
+          fi
+          gh release create "${RELEASE_TAG}" \
+            "${assets[@]}" \
+            --title "${RELEASE_TAG}" \
             --generate-notes "${release_flags[@]}"
 
       - name: Emit rollback instructions & optional webhook on failure
@@ -332,18 +498,18 @@ jobs:
         env:
           ALERT_WEBHOOK_URL: ${{ secrets.RELEASE_ALERT_WEBHOOK_URL }}
         run: |
-          echo "::error::Release verification failed for target=${{ needs.preflight-verify.outputs.target }} env=${{ needs.preflight-verify.outputs.environment }}"
+          echo "::error::Release verification failed for target=${{ needs.prepare-release.outputs.target }} env=${{ needs.prepare-release.outputs.environment }}"
           echo "Run rollback locally:"
-          echo "node scripts/release.js rollback --env ${{ needs.preflight-verify.outputs.environment }} --target ${{ needs.preflight-verify.outputs.target }} --to-version <prev-version> --execute"
+          echo "node scripts/release.js rollback --env ${{ needs.prepare-release.outputs.environment }} --target ${{ needs.prepare-release.outputs.target }} --to-version <prev-version> --execute"
           if [ -n "${ALERT_WEBHOOK_URL:-}" ]; then
             node -e '
               const url = process.env.ALERT_WEBHOOK_URL;
               const payload = {
                 event: "release_failed",
                 repository: process.env.GITHUB_REPOSITORY,
-                ref: process.env.GITHUB_REF_NAME,
-                env: "${{ needs.preflight-verify.outputs.environment }}",
-                target: "${{ needs.preflight-verify.outputs.target }}",
+                ref: "${{ needs.prepare-release.outputs.release_tag }}" || process.env.GITHUB_REF_NAME,
+                env: "${{ needs.prepare-release.outputs.environment }}",
+                target: "${{ needs.prepare-release.outputs.target }}",
                 runUrl: `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`
               };
               fetch(url, {
@@ -353,3 +519,85 @@ jobs:
               }).catch((e) => console.warn("Webhook notify failed:", e.message));
             '
           fi
+
+  notify-release:
+    name: Notify Release Outcome (Gotify / Webhook)
+    needs: [prepare-release, preflight-verify, pack-snapshot, pack-windows-wrapper, pack-linux-wrappers, publish-npm, post-release-verify]
+    if: always() && needs.prepare-release.outputs.should_release == 'true' && needs.prepare-release.outputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send release notification
+        env:
+          GOTIFY_URL: ${{ secrets.GOTIFY_URL }}
+          GOTIFY_TOKEN: ${{ secrets.GOTIFY_TOKEN }}
+          ALERT_WEBHOOK_URL: ${{ secrets.RELEASE_ALERT_WEBHOOK_URL }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
+          RELEASE_TARGET: ${{ needs.prepare-release.outputs.target }}
+          RELEASE_ENV: ${{ needs.prepare-release.outputs.environment }}
+          JOB_RESULTS: >-
+            preflight=${{ needs.preflight-verify.result }},
+            pack_snapshot=${{ needs.pack-snapshot.result }},
+            pack_windows=${{ needs.pack-windows-wrapper.result }},
+            pack_linux=${{ needs.pack-linux-wrappers.result }},
+            publish_npm=${{ needs.publish-npm.result }},
+            post_release=${{ needs.post-release-verify.result }}
+        run: |
+          node -e '
+            const results = String(process.env.JOB_RESULTS || "")
+              .split(",")
+              .map((s) => s.trim().split("="))
+              .filter(([k]) => k);
+            const failed = results.filter(([, v]) => v !== "success" && v !== "skipped");
+            const ok = failed.length === 0;
+            const tag = process.env.RELEASE_TAG || process.env.RELEASE_TARGET;
+            const env = process.env.RELEASE_ENV;
+            const runUrl = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+            const releaseUrl = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/releases/tag/${tag}`;
+            const rollbackCmd = `node scripts/release.js rollback --env ${env} --target ${process.env.RELEASE_TARGET} --to-version <prev-version> --execute`;
+
+            const gotifyUrl = (process.env.GOTIFY_URL || "").replace(/\/+$/, "");
+            const gotifyToken = process.env.GOTIFY_TOKEN || "";
+            const tasks = [];
+
+            if (gotifyUrl && gotifyToken) {
+              const title = ok
+                ? `[agy-daddy] 发版成功: ${tag} (${env})`
+                : `[agy-daddy] 发版失败: ${tag} (${env})`;
+              const message = ok
+                ? `Tag: ${tag}\nEnv: ${env}\nRelease: ${releaseUrl}\nRun: ${runUrl}`
+                : `Tag: ${tag}\nEnv: ${env}\nFailed jobs: ${failed.map(([k, v]) => `${k}=${v}`).join(", ")}\nRun: ${runUrl}\nRollback:\n${rollbackCmd}`;
+              tasks.push(
+                fetch(`${gotifyUrl}/message?token=${encodeURIComponent(gotifyToken)}`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ title, message, priority: ok ? 5 : 8 })
+                }).catch((e) => console.warn("Gotify notify failed:", e.message))
+              );
+            } else {
+              console.log("GOTIFY_URL or GOTIFY_TOKEN not configured; skipping Gotify notification.");
+            }
+
+            const webhookUrl = process.env.ALERT_WEBHOOK_URL || "";
+            if (!ok && webhookUrl) {
+              tasks.push(
+                fetch(webhookUrl, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    event: "release_failed",
+                    repository: process.env.GITHUB_REPOSITORY,
+                    ref: tag,
+                    env,
+                    target: process.env.RELEASE_TARGET,
+                    failedJobs: failed.map(([k, v]) => ({ job: k, result: v })),
+                    runUrl,
+                    rollbackCommand: rollbackCmd
+                  })
+                }).catch((e) => console.warn("Webhook notify failed:", e.message))
+              );
+            }
+
+            Promise.all(tasks).then(() => {
+              console.log(`Notification step complete (status=${ok ? "success" : "failure"}).`);
+            });
+          '

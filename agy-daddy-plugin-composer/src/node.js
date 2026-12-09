@@ -12,11 +12,16 @@ const {
   selectOptimizerCandidates,
   optimizePromptText
 } = require('./quick-prompts');
+const path = require('node:path');
 const {
   collectManualUserMessages,
   buildFrequentPromptsInstruction,
   parseFrequentPromptsResponse
 } = require('./frequent-prompts');
+const {
+  normalizeHandoffEnvelope,
+  resolveHighRiskLevel
+} = require('./external-agent');
 
 const SCHEMA_SETTING_KEYS = Object.freeze([
   'dispatchMode',
@@ -29,7 +34,9 @@ const SCHEMA_SETTING_KEYS = Object.freeze([
   'showPromptOptimizer',
   'optimizerShortcut',
   'optimizerPrompt',
-  'autoAccept'
+  'autoAccept',
+  'pushHighRiskToApprovalQueue',
+  'pushHighRiskWithoutAutoAccept'
 ]);
 
 const DEFAULT_SETTINGS = Object.freeze({
@@ -43,7 +50,9 @@ const DEFAULT_SETTINGS = Object.freeze({
   showPromptOptimizer: true,
   optimizerShortcut: DEFAULT_OPTIMIZER_SHORTCUT,
   optimizerPrompt: DEFAULT_OPTIMIZER_PROMPT,
-  autoAccept: false
+  autoAccept: false,
+  pushHighRiskToApprovalQueue: true,
+  pushHighRiskWithoutAutoAccept: false
 });
 
 const DEFAULT_QUICK_POOL_STATE = Object.freeze(
@@ -58,6 +67,8 @@ function normalizeHostedSettings(raw = {}) {
   // 安全不变式：未明确开启时强制关闭自动化危险动作
   merged.dispatchMode = merged.dispatchMode === 'steer' ? 'steer' : 'queue';
   merged.autoAccept = merged.autoAccept === true;
+  merged.pushHighRiskToApprovalQueue = merged.pushHighRiskToApprovalQueue !== false;
+  merged.pushHighRiskWithoutAutoAccept = merged.pushHighRiskWithoutAutoAccept === true;
   merged.arrowUpRecallLastSent = merged.arrowUpRecallLastSent !== false;
   merged.contextAwareQuickItems = merged.contextAwareQuickItems !== false;
   merged.autoSummarizeFrequentPrompts = merged.autoSummarizeFrequentPrompts === true;
@@ -96,6 +107,54 @@ async function activate(host) {
     items: Array.isArray(savedFrequent.items) ? [...savedFrequent.items] : [],
     meta: savedFrequent.meta && typeof savedFrequent.meta === 'object' ? { ...savedFrequent.meta } : {}
   };
+
+  const MAX_HANDOFF_CARDS = 50;
+  const savedHandoffs = host.storage.readJson('handoff-cards.json', {}).data || {};
+  let handoffCards = Array.isArray(savedHandoffs.items) ? [...savedHandoffs.items] : [];
+  const delegationChatSessionMap = new Map();
+  const inFlightApprovals = new Map();
+
+  function redactTextSafe(value) {
+    const str = String(value || '');
+    if (!str) return '';
+    try {
+      if (typeof host.redactor?.redact === 'function') {
+        const res = host.redactor.redact(str);
+        return typeof res === 'string' ? res : String(res?.text ?? str);
+      }
+    } catch {}
+    return str;
+  }
+
+  function redactHandoffCard(envelope) {
+    if (!envelope) return null;
+    return {
+      ...envelope,
+      summary: redactTextSafe(envelope.summary),
+      verification: (envelope.verification || []).map(redactTextSafe),
+      remainingRisks: (envelope.remainingRisks || []).map(redactTextSafe),
+      followUpSuggestions: (envelope.followUpSuggestions || []).map(redactTextSafe)
+    };
+  }
+
+  function persistHandoffCards() {
+    host.storage.writeJson('handoff-cards.json', {
+      items: handoffCards.slice(0, MAX_HANDOFF_CARDS)
+    });
+  }
+
+  function upsertHandoffCard(rawEnvelope) {
+    const normalized = normalizeHandoffEnvelope(rawEnvelope);
+    if (!normalized) return null;
+    const mappedChatSessionId = delegationChatSessionMap.get(normalized.sessionId) || normalized.chatSessionId || '';
+    const card = redactHandoffCard({
+      ...normalized,
+      chatSessionId: mappedChatSessionId
+    });
+    handoffCards = [card, ...handoffCards.filter((c) => c.runId !== card.runId)].slice(0, MAX_HANDOFF_CARDS);
+    persistHandoffCards();
+    return card;
+  }
 
   function persistFrequentPrompts() {
     host.storage.writeJson('frequent-prompts.json', {
@@ -432,6 +491,247 @@ async function activate(host) {
         summarizeInFlight = null;
       });
       return summarizeInFlight;
+    },
+    async listExternalAdapters() {
+      if (typeof host.agents?.listAdapters !== 'function') {
+        return { ok: false, adapters: [], error: 'AGENTS_API_UNAVAILABLE' };
+      }
+      const adapters = await host.agents.listAdapters();
+      return { ok: true, adapters: Array.isArray(adapters) ? adapters : [] };
+    },
+    async probeExternalRuntime(opts = {}) {
+      if (typeof host.agents?.probeRuntime !== 'function') {
+        return { ok: false, error: 'AGENTS_API_UNAVAILABLE' };
+      }
+      return host.agents.probeRuntime(opts);
+    },
+    async listWorktrees(opts = {}) {
+      const repoPath = String(opts.repoPath || host.cwd || process.cwd()).trim();
+      if (typeof host.git?.listWorktrees !== 'function') {
+        return { ok: false, worktrees: [], dirty: false, error: 'GIT_API_UNAVAILABLE' };
+      }
+      const [wtRes, statusRes] = await Promise.all([
+        host.git.listWorktrees({ repoPath }),
+        typeof host.git.getStatus === 'function' ? host.git.getStatus({ repoPath }).catch(() => null) : Promise.resolve(null)
+      ]);
+      return {
+        ok: wtRes?.ok !== false,
+        repoRoot: wtRes?.repoRoot || statusRes?.repoRoot || repoPath,
+        worktrees: Array.isArray(wtRes?.worktrees) ? wtRes.worktrees : [],
+        dirty: Boolean(statusRes?.dirty),
+        counts: statusRes?.counts || null
+      };
+    },
+    async createIsolatedWorktree(opts = {}) {
+      const repoPath = String(opts.repoPath || host.cwd || process.cwd()).trim();
+      if (typeof host.git?.createWorktree !== 'function') {
+        return { ok: false, error: 'GIT_API_UNAVAILABLE' };
+      }
+      const slug = String(opts.adapterId || 'agent').replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 24) || 'agent';
+      const stamp = Date.now().toString(36);
+      const repoName = path.basename(repoPath) || 'repo';
+      const worktreePath = opts.worktreePath
+        ? String(opts.worktreePath).trim()
+        : path.join(path.dirname(repoPath), `${repoName}-wt-${slug}-${stamp}`);
+      const branch = opts.branch
+        ? String(opts.branch).trim()
+        : `agy-agent/${slug}-${stamp}`;
+      const res = await host.git.createWorktree({
+        repoPath,
+        worktreePath,
+        branch,
+        createBranch: opts.createBranch !== false
+      });
+      return res;
+    },
+    async startExternalDelegation(opts = {}) {
+      if (typeof host.agents?.sendMessage !== 'function') {
+        return { ok: false, error: 'AGENTS_API_UNAVAILABLE' };
+      }
+      const adapterId = String(opts.adapterId || '').trim();
+      const prompt = String(opts.prompt || '').trim();
+      if (!adapterId || !prompt) {
+        return { ok: false, error: 'INVALID_DELEGATION_PARAMS' };
+      }
+      const baseRepoPath = String(opts.repoPath || host.cwd || process.cwd()).trim();
+      let targetWorktreePath = String(opts.worktreePath || baseRepoPath).trim();
+      let targetBranch = opts.branch ? String(opts.branch).trim() : null;
+      let recoveryPointId = opts.recoveryPointId ? String(opts.recoveryPointId).trim() : null;
+
+      if (opts.worktreeMode === 'new') {
+        const wtCreated = await serviceMethods.createIsolatedWorktree({
+          repoPath: baseRepoPath,
+          adapterId
+        });
+        if (!wtCreated?.ok) {
+          return { ok: false, error: wtCreated?.error || 'CREATE_WORKTREE_FAILED' };
+        }
+        targetWorktreePath = wtCreated.worktreePath;
+        targetBranch = wtCreated.branch || targetBranch;
+        recoveryPointId = wtCreated.recoveryPointId || recoveryPointId;
+      }
+
+      const chatSessionId = String(opts.chatSessionId || '').trim();
+      if (typeof host.agents.startSession === 'function') {
+        const session = await host.agents.startSession({
+          adapterId,
+          cwd: targetWorktreePath,
+          worktreePath: targetWorktreePath,
+          repoRoot: baseRepoPath,
+          branch: targetBranch,
+          recoveryPointId,
+          title: opts.title || `${adapterId} delegation`
+        });
+        const agentSessionId = String(session?.sessionId || '').trim();
+        if (agentSessionId && chatSessionId) {
+          delegationChatSessionMap.set(agentSessionId, chatSessionId);
+        }
+        void Promise.resolve(host.agents.sendMessage({
+          sessionId: agentSessionId,
+          adapterId,
+          cwd: targetWorktreePath,
+          worktreePath: targetWorktreePath,
+          repoRoot: baseRepoPath,
+          branch: targetBranch,
+          recoveryPointId,
+          prompt
+        })).catch((err) => {
+          host.events?.emit?.('composer:delegation-error@1', {
+            sessionId: agentSessionId,
+            chatSessionId,
+            adapterId,
+            error: String(err?.message || 'Delegation failed')
+          });
+        });
+        return {
+          ok: true,
+          sessionId: agentSessionId,
+          adapterId,
+          worktreePath: targetWorktreePath,
+          branch: targetBranch,
+          recoveryPointId
+        };
+      }
+
+      const sendRes = await host.agents.sendMessage({
+        adapterId,
+        cwd: targetWorktreePath,
+        worktreePath: targetWorktreePath,
+        repoRoot: baseRepoPath,
+        branch: targetBranch,
+        recoveryPointId,
+        prompt
+      });
+      return {
+        ok: true,
+        sessionId: String(sendRes?.sessionId || ''),
+        adapterId,
+        worktreePath: targetWorktreePath,
+        branch: targetBranch,
+        recoveryPointId
+      };
+    },
+    async cancelExternalDelegation(sessionId) {
+      if (typeof host.agents?.cancelSession !== 'function') {
+        return { ok: false, error: 'AGENTS_API_UNAVAILABLE' };
+      }
+      return host.agents.cancelSession(String(sessionId || '').trim());
+    },
+    listHandoffCards(filters = {}) {
+      const chatSid = String(filters.chatSessionId || '').trim();
+      const sid = String(filters.sessionId || '').trim();
+      const items = handoffCards.filter((card) => {
+        if (chatSid && card.chatSessionId && card.chatSessionId !== chatSid) return false;
+        if (sid && card.sessionId !== sid && card.chatSessionId !== sid) return false;
+        return true;
+      });
+      return { ok: true, items };
+    },
+    async requestHighRiskApproval(opts = {}) {
+      const canSplit = typeof host.approvals?.request === 'function' && typeof host.approvals?.waitForDecision === 'function';
+      if (!canSplit && typeof host.approvals?.requestAndWait !== 'function') {
+        return { ok: false, error: 'APPROVALS_API_UNAVAILABLE' };
+      }
+      const sessionId = String(opts.sessionId || '').trim();
+      const fingerprint = String(opts.fingerprint || '').trim();
+      const dedupeKey = `${sessionId}::${fingerprint}`;
+      const existing = inFlightApprovals.get(dedupeKey);
+      if (existing) {
+        return existing.promise;
+      }
+
+      const labels = Array.isArray(opts.labels) ? opts.labels : [];
+      const commandSummary = redactTextSafe(opts.commandSummary || '').slice(0, 500);
+      const riskLevel = resolveHighRiskLevel(labels);
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const entry = { promise: null, controller, sessionId, fingerprint, approvalId: '' };
+
+      const promise = (async () => {
+        try {
+          const reqInput = {
+            actionType: 'composer.auto_accept_high_risk',
+            riskLevel,
+            title: String(opts.title || `高危命令审批 (${labels.join(', ') || 'high-risk'})`),
+            summary: commandSummary || '检测到需要审批的高危命令操作',
+            sessionId: sessionId || null,
+            worktreePath: opts.worktreePath || null,
+            payload: {
+              labels,
+              commandSummary,
+              sessionId,
+              fingerprint
+            }
+          };
+          let record;
+          if (canSplit) {
+            const created = await host.approvals.request(reqInput);
+            entry.approvalId = String(created?.approvalId || '').trim();
+            record = await host.approvals.waitForDecision(
+              entry.approvalId,
+              controller ? { signal: controller.signal } : undefined
+            );
+          } else {
+            record = await host.approvals.requestAndWait(
+              reqInput,
+              controller ? { signal: controller.signal } : undefined
+            );
+            entry.approvalId = String(record?.approvalId || '').trim();
+          }
+          return { ok: true, record };
+        } catch (err) {
+          return { ok: false, error: String(err?.message || 'APPROVAL_FAILED') };
+        } finally {
+          inFlightApprovals.delete(dedupeKey);
+        }
+      })();
+
+      entry.promise = promise;
+      inFlightApprovals.set(dedupeKey, entry);
+      return promise;
+    },
+    async cancelHighRiskApproval(opts = {}) {
+      const approvalId = String(opts.approvalId || '').trim();
+      const sessionId = String(opts.sessionId || '').trim();
+      const fingerprint = String(opts.fingerprint || '').trim();
+      const dedupeKey = `${sessionId}::${fingerprint}`;
+      const entry = inFlightApprovals.get(dedupeKey);
+      const effectiveApprovalId = approvalId || entry?.approvalId || '';
+      if (entry?.controller) {
+        try { entry.controller.abort(); } catch {}
+      }
+      inFlightApprovals.delete(dedupeKey);
+      if (effectiveApprovalId && typeof host.approvals?.cancel === 'function') {
+        try {
+          const record = await host.approvals.cancel(effectiveApprovalId, {
+            channel: 'antigravity-native',
+            reason: 'handled_natively'
+          });
+          return { ok: true, record };
+        } catch (err) {
+          return { ok: false, error: String(err?.message || 'CANCEL_FAILED') };
+        }
+      }
+      return { ok: true };
     }
   };
 
@@ -477,6 +777,38 @@ async function activate(host) {
   const stopOptRoute = await host.bridge.registerRoute('/optimize-prompt', async (body) => {
     return serviceMethods.optimizePrompt(body?.text || '', body || {});
   }, { timeoutMs: 50000 });
+  const stopExtAgentsRoute = await host.bridge.registerRoute('/external-agents', async (body) => {
+    const act = body?.action;
+    if (act === 'probeRuntime') return serviceMethods.probeExternalRuntime(body);
+    if (act === 'startDelegation') return serviceMethods.startExternalDelegation(body);
+    if (act === 'cancelDelegation') return serviceMethods.cancelExternalDelegation(body?.sessionId);
+    if (act === 'getSession' && typeof host.agents?.getSession === 'function') {
+      return host.agents.getSession(String(body?.sessionId || '').trim());
+    }
+    return serviceMethods.listExternalAdapters();
+  }, { timeoutMs: 30000 });
+  const stopWorktreesRoute = await host.bridge.registerRoute('/worktrees', async (body) => {
+    if (body?.action === 'create') return serviceMethods.createIsolatedWorktree(body);
+    return serviceMethods.listWorktrees(body);
+  });
+  const stopHandoffCardsRoute = await host.bridge.registerRoute('/handoff-cards', async (body) => {
+    if (body?.action === 'archive' && body?.envelope) {
+      const card = upsertHandoffCard(body.envelope);
+      return { ok: Boolean(card), card };
+    }
+    return serviceMethods.listHandoffCards(body || {});
+  });
+  const stopApprovalRoute = await host.bridge.registerRoute('/high-risk-approval', async (body) => {
+    if (body?.action === 'cancel') return serviceMethods.cancelHighRiskApproval(body);
+    return serviceMethods.requestHighRiskApproval(body);
+  }, { timeoutMs: 300000 });
+
+  const stopHandoffSub = host.events?.on?.('host:agent-handoff-completed@1', (payload) => {
+    const card = upsertHandoffCard(payload);
+    if (card) {
+      host.events?.emit?.('composer:handoff-card-updated@1', { card });
+    }
+  });
 
   const stopCmdCompact = await host.commands.register('composer.compact', () => {
     host.events.emit('composer:command@1', { command: 'compact', text: '/compact' });
@@ -501,6 +833,18 @@ async function activate(host) {
     stopQuickRoute,
     stopFrequentRoute,
     stopOptRoute,
+    stopExtAgentsRoute,
+    stopWorktreesRoute,
+    stopHandoffCardsRoute,
+    stopApprovalRoute,
+    stopHandoffSub,
+    () => {
+      for (const entry of inFlightApprovals.values()) {
+        try { entry.controller?.abort?.(); } catch {}
+      }
+      inFlightApprovals.clear();
+      delegationChatSessionMap.clear();
+    },
     stopCmdCompact,
     stopCmdListFrequent,
     stopCmdSummarizeFrequent

@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "id": "agy-daddy.approvals",
+  "publisher": "agy-daddy",
+  "version": "1.2.0",
+  "license": "MIT",
+  "displayName": {
+    "zh-CN": "高危操作审批中心",
+    "en": "High-Risk Approvals Center"
+  },
+  "description": {
+    "zh-CN": "桌面端高危操作审批中心：差异化高危详情卡片、防误触二次确认、多 Worktree 队列、Diff 联动与 RecoveryPoint 快照回滚",
+    "en": "Desktop high-risk operation approval center with differentiated cards, anti-misclick confirmation, multi-worktree queue, diff integration, and RecoveryPoint rollback"
+  },
+  "engines": {
+    "agyDaddy": "^1.0.0",
+    "antigravity": ">=2.32.0"
+  },
+  "main": "./src/node.js",
+  "renderer": "./src/renderer.js",
+  "world": "isolated",
+  "activationEvents": [
+    "onStartup"
+  ],
+  "requires": {
+    "anchors": [
+      "topbar.rightCluster"
+    ]
+  },
+  "consumes": {
+    "viewer": {
+      "version": "^1.0.0",
+      "optional": true
+    }
+  },
+  "permissions": [
+    "dom:read",
+    "dom:write",
+    "bridge:route",
+    "approvals:respond",
+    "git:read",
+    "git:write"
+  ],
+  "contributes": {
+    "topbar.units": [
+      {
+        "id": "approvals",
+        "order": 25
+      }
+    ],
+    "commands": [
+      {
+        "id": "approvals.openCenter",
+        "title": {
+          "zh-CN": "打开高危操作审批中心",
+          "en": "Open High-Risk Approvals Center"
+        }
+      }
+    ],
+    "settings": {
+      "schema": "./settings.schema.json"
+    },
+    "locales": "./locales"
+  }
+}

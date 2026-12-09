@@ -9,6 +9,7 @@ const {
   formatBytes,
   renderStatusCard
 } = require('./dom-helpers');
+const { createGitDeliveryBar } = require('./git-delivery-bar');
 
 const DRAWER_HOST_ID = 'agy-viewer-drawer-host';
 const SECURITY_CODES = new Set([
@@ -460,6 +461,8 @@ function createWorkspaceDiffDrawer({ ctx, doc, t, getSettings, onOpenFileInOmni 
   let filterText = '';
   let selectedFilePath = '';
   let abortCtrl = null;
+  let deliveryBar = null;
+  let activeRepoRoot = '';
 
   function close() {
     openState = false;
@@ -467,6 +470,11 @@ function createWorkspaceDiffDrawer({ ctx, doc, t, getSettings, onOpenFileInOmni 
       try { abortCtrl.abort(); } catch {}
       abortCtrl = null;
     }
+    if (deliveryBar) {
+      try { deliveryBar.dispose(); } catch {}
+      deliveryBar = null;
+    }
+    activeRepoRoot = '';
     if (hostEl) {
       hostEl.remove?.();
       hostEl = null;
@@ -477,6 +485,7 @@ function createWorkspaceDiffDrawer({ ctx, doc, t, getSettings, onOpenFileInOmni 
   async function renderDrawer({ rootHint = '', filePath = '', relPath = '', anchorHeaderEl = null } = {}) {
     const settings = getSettings();
     currentScope = currentScope || settings.diffDefaultScope || 'head';
+    if (rootHint) activeRepoRoot = rootHint;
     if (filePath) {
       selectedFilePath = String(filePath);
     }
@@ -553,9 +562,23 @@ function createWorkspaceDiffDrawer({ ctx, doc, t, getSettings, onOpenFileInOmni 
       style: { flex: '1 1 auto', minHeight: '0' }
     });
 
+    if (!deliveryBar) {
+      deliveryBar = createGitDeliveryBar({
+        ctx,
+        doc,
+        t,
+        getRepoPath: () => activeRepoRoot || rootHint || '',
+        compact: false,
+        injectLightDomStyles: false,
+        onCommitted: () => void refreshFileList(),
+        onPushed: () => void refreshFileList()
+      });
+    }
+
     rootEl.appendChild(topBar);
     rootEl.appendChild(listEl);
     rootEl.appendChild(diffPaneEl);
+    rootEl.appendChild(deliveryBar.element);
 
     async function loadSelectedFileDiff(fileEntry) {
       if (!fileEntry) {
@@ -625,9 +648,11 @@ function createWorkspaceDiffDrawer({ ctx, doc, t, getSettings, onOpenFileInOmni 
         return;
       }
 
+      if (res.repoRoot) activeRepoRoot = res.repoRoot;
       repoBadge.textContent = `${res.repoName || ''} (${res.branch || 'HEAD'})`;
       const files = Array.isArray(res.files) ? res.files : [];
       countBadge.textContent = t('diff.changedCount', { count: files.length });
+      void deliveryBar?.refresh();
 
       if (files.length === 0) {
         clearNode(diffPaneEl);

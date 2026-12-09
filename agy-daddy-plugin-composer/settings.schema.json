@@ -202,6 +202,22 @@
       "description": { "zh-CN": "默认关闭；启用后自动确认常规操作，但命中高危命令时仍会拦截提醒", "en": "Default OFF; confirms routine actions while blocking high-risk commands" }
     },
     {
+      "key": "pushHighRiskToApprovalQueue",
+      "type": "boolean",
+      "default": true,
+      "group": { "zh-CN": "安全与自动化", "en": "Safety & Automation" },
+      "label": { "zh-CN": "开启 Auto-Accept 时推送高危拦截到跨端审批队列", "en": "Push high-risk blocks to ApprovalQueue when Auto-Accept is on" },
+      "description": { "zh-CN": "开启 Auto-Accept 且命中高危规则时，自动推送审批请求至 Host ApprovalQueue（支持手机 PWA / PC Web / Telegram 等跨端远程放行）", "en": "When Auto-Accept is enabled and a high-risk rule matches, push an approval request to Host ApprovalQueue for cross-device remote approval" }
+    },
+    {
+      "key": "pushHighRiskWithoutAutoAccept",
+      "type": "boolean",
+      "default": false,
+      "group": { "zh-CN": "安全与自动化", "en": "Safety & Automation" },
+      "label": { "zh-CN": "即使关闭 Auto-Accept 也推送原生高危确认按钮到审批队列", "en": "Push native high-risk action buttons to ApprovalQueue even when Auto-Accept is off" },
+      "description": { "zh-CN": "关闭 Auto-Accept 时，检测到桌面端原生高危确认按钮仍同步推送至 Host ApprovalQueue，支持远程安全放行或桌面手动点击自动消警", "en": "Even when Auto-Accept is off, push detected native high-risk confirmation buttons to Host ApprovalQueue for remote approval" }
+    },
+    {
       "key": "secretGuardEnabled",
       "type": "boolean",
       "default": true,

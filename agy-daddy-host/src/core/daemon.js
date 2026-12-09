@@ -991,6 +991,60 @@ class AgyDaddyDaemon extends EventEmitter {
     return { ok: true, values: sanitizedNext };
   }
 
+  async setWorktreeExposureConfig(config = {}) {
+    const nextPatch = config && typeof config === 'object' && !Array.isArray(config) ? config : {};
+    const res = this.saveHostSettings({ worktreeExposure: nextPatch });
+    if (!res?.ok) {
+      const err = new Error(res?.error || 'Failed to save worktreeExposure settings');
+      err.code = 'HOST_SETTINGS_SAVE_FAILED';
+      throw err;
+    }
+    const normalized = res.values?.worktreeExposure || this.worktreeSessionRegistry?.getExposureConfig?.() || {};
+    if (this.worktreeSessionRegistry && typeof this.worktreeSessionRegistry.refreshNow === 'function') {
+      await this.worktreeSessionRegistry.refreshNow({ forceProbe: false });
+    }
+    return normalized;
+  }
+
+  serializeWorkerIpcError(err) {
+    const extraSecrets = typeof this.collectKnownSecrets === 'function' ? this.collectKnownSecrets() : [];
+    const redactText = (text) => (this.redactor && typeof this.redactor.redact === 'function'
+      ? this.redactor.redact(String(text || ''), { extraSecrets })
+      : String(text || ''));
+    const redactObj = (obj) => (this.redactor && typeof this.redactor.redactObject === 'function'
+      ? this.redactor.redactObject(obj, { extraSecrets })
+      : obj);
+
+    const message = redactText(err?.message || String(err));
+    const code = err?.code ? String(err.code) : null;
+
+    const rawDetails = {};
+    if (err && typeof err === 'object') {
+      if (err.details && typeof err.details === 'object' && !Array.isArray(err.details)) {
+        Object.assign(rawDetails, err.details);
+      }
+      const skipKeys = new Set(['name', 'message', 'stack', 'code', 'cause', 'details']);
+      for (const key of Object.keys(err)) {
+        if (skipKeys.has(key)) continue;
+        const val = err[key];
+        if (val === undefined || typeof val === 'function' || typeof val === 'symbol') continue;
+        rawDetails[key] = val;
+      }
+    }
+
+    let details = null;
+    if (Object.keys(rawDetails).length > 0) {
+      try {
+        const jsonSafe = JSON.parse(JSON.stringify(rawDetails));
+        if (jsonSafe && typeof jsonSafe === 'object' && !Array.isArray(jsonSafe) && Object.keys(jsonSafe).length > 0) {
+          details = redactObj(jsonSafe);
+        }
+      } catch {}
+    }
+
+    return { message, code, details };
+  }
+
   getUpdatesStatus() {
     const cached = getCachedUpdateStatus({
       ...this.options,
@@ -1576,7 +1630,15 @@ class AgyDaddyDaemon extends EventEmitter {
       }),
       workspace: {
         listWorktreeSessions: (filters = {}) => daemon.worktreeSessionRegistry.listWorktreeSessions(filters || {}),
-        getWorktreeExposureConfig: () => daemon.worktreeSessionRegistry.getExposureConfig()
+        getWorktreeExposureConfig: () => daemon.worktreeSessionRegistry.getExposureConfig(),
+        setWorktreeExposureConfig: async (config = {}) => {
+          if (trustLevel !== 'T0') {
+            const err = new Error(`IPC_ACTION_DENIED: Trust level ${String(trustLevel)} cannot invoke workspace:setWorktreeExposureConfig`);
+            err.code = 'IPC_ACTION_DENIED';
+            throw err;
+          }
+          return daemon.setWorktreeExposureConfig(config);
+        }
       }
     };
   }
@@ -1825,10 +1887,17 @@ class AgyDaddyDaemon extends EventEmitter {
         return;
       }
       if (msg.type === 'ipc-call') {
-        const reply = (result, error = null, errorCode = null) => {
+        const reply = (result, error = null, errorCode = null, errorDetails = null) => {
           if (worker.connected) {
             try {
-              worker.send({ type: 'ipc-reply', id: msg.id, result, error, ...(errorCode ? { errorCode } : {}) }, () => {});
+              worker.send({
+                type: 'ipc-reply',
+                id: msg.id,
+                result,
+                error,
+                ...(errorCode ? { errorCode } : {}),
+                ...(errorDetails ? { errorDetails } : {})
+              }, () => {});
             } catch {}
           }
         };
@@ -1838,7 +1907,7 @@ class AgyDaddyDaemon extends EventEmitter {
           assertWorkerIpcAllowed(action, trustPolicy.trustLevel || 'T2', perms);
           if (action === 'registerRoute') {
             if (!perms.includes('bridge:route')) throw new Error('Permission denied: bridge:route');
-            const routeTimeoutMs = Math.max(1000, Math.min(60000, Number(payload?.timeoutMs) || 8000));
+            const routeTimeoutMs = Math.max(1000, Math.min(310000, Number(payload?.timeoutMs) || 8000));
             this.bridge.registerPluginRoute(pluginId, payload.subPath, (body) => {
               const reqId = ++seq;
               return new Promise((resolve, reject) => {
@@ -2231,6 +2300,8 @@ class AgyDaddyDaemon extends EventEmitter {
             reply(await this.worktreeSessionRegistry.listWorktreeSessions(payload || {}));
           } else if (action === 'workspace:getWorktreeExposureConfig') {
             reply(this.worktreeSessionRegistry.getExposureConfig());
+          } else if (action === 'workspace:setWorktreeExposureConfig') {
+            reply(await this.setWorktreeExposureConfig(payload || {}));
           } else if (action === 'agents:registerAdapter') {
             const rawDef = payload?.def && typeof payload.def === 'object' ? payload.def : {};
             const localId = String(rawDef.id || '').trim();
@@ -2383,7 +2454,8 @@ class AgyDaddyDaemon extends EventEmitter {
             throw new Error(`Unknown worker IPC action: ${action}`);
           }
         } catch (err) {
-          reply(null, err?.message || String(err), err?.code || null);
+          const serialized = this.serializeWorkerIpcError(err);
+          reply(null, serialized.message, serialized.code, serialized.details);
         }
       return;
       }

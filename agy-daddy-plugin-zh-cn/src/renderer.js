@@ -5,6 +5,8 @@ const {
   BRAND_TITLE_MODES,
   normalizeLang,
   getLanguageMeta,
+  hasLanguageDictionary,
+  registerLanguagePack,
   normalizeBrandTitleMode,
   isProtectedPathOrCode,
   parseCustomRules,
@@ -960,6 +962,8 @@ async function mount(ctx, options = {}) {
     : DEFAULT_FRAME_NODE_BUDGET;
   const pendingNodes = new Set();
   let domObserver = null;
+  let langEpoch = 0;
+  const pendingPackPromises = new Map();
 
   async function invokeNodeCommand(commandId, args = []) {
     try {
@@ -975,6 +979,64 @@ async function mount(ctx, options = {}) {
       }
     } catch {}
     return null;
+  }
+
+  async function fetchDictionaryPack(targetLang) {
+    let bridgeErr = null;
+    if (ctx.bridge && typeof ctx.bridge.post === 'function') {
+      try {
+        const res = await ctx.bridge.post('/dict/pack', { lang: targetLang });
+        if (res && res.ok !== false && res.pack && typeof res.pack === 'object') {
+          return res;
+        }
+        bridgeErr = res?.error || null;
+      } catch (err) {
+        bridgeErr = err && err.message ? err.message : String(err);
+      }
+    }
+    if (ctx.commands && typeof ctx.commands.execute === 'function') {
+      try {
+        const cmdRes = await invokeNodeCommand('zh-cn.get-dictionary-pack', [targetLang]);
+        if (cmdRes && cmdRes.ok !== false && cmdRes.pack && typeof cmdRes.pack === 'object') {
+          return cmdRes;
+        }
+        return cmdRes || { ok: false, lang: targetLang, error: bridgeErr || 'Invalid command response' };
+      } catch (err) {
+        return { ok: false, lang: targetLang, error: err?.message || bridgeErr || String(err) };
+      }
+    }
+    return { ok: false, lang: targetLang, error: bridgeErr || 'Bridge and commands unavailable' };
+  }
+
+  async function ensureLanguageDictionary(lang) {
+    const targetLang = normalizeLang(lang, DEFAULT_LANG);
+    if (targetLang === 'en' || hasLanguageDictionary(targetLang)) {
+      return { ok: true, lang: targetLang, cached: true };
+    }
+    if (pendingPackPromises.has(targetLang)) {
+      return await pendingPackPromises.get(targetLang);
+    }
+    const loadPromise = (async () => {
+      try {
+        const res = await fetchDictionaryPack(targetLang);
+        if (disposed) return { ok: false, lang: targetLang, disposed: true };
+        if (res && res.ok !== false && res.pack && typeof res.pack === 'object') {
+          registerLanguagePack(targetLang, res.pack);
+          return { ok: true, lang: targetLang, cached: false };
+        }
+        const errMsg = res?.error || `Invalid dictionary pack response for ${targetLang}`;
+        try { console.warn(`[agy-daddy.zh-cn] ${errMsg}`); } catch {}
+        return { ok: false, lang: targetLang, error: errMsg };
+      } catch (err) {
+        const errMsg = err && err.message ? err.message : String(err);
+        try { console.warn(`[agy-daddy.zh-cn] Failed to load dictionary pack for ${targetLang}: ${errMsg}`); } catch {}
+        return { ok: false, lang: targetLang, error: errMsg };
+      } finally {
+        pendingPackPromises.delete(targetLang);
+      }
+    })();
+    pendingPackPromises.set(targetLang, loadPromise);
+    return await loadPromise;
   }
 
   async function resolveUntranslatedTitles(targets) {
@@ -1211,7 +1273,16 @@ async function mount(ctx, options = {}) {
     if (!prevRemote && cfg.enableRemoteThinkingTranslation) {
       translator.clearRemoteTitleCache(true);
     }
-    syncDom();
+    const myEpoch = ++langEpoch;
+    const targetLang = normalizeLang(cfg.lang, DEFAULT_LANG);
+    if (targetLang === 'en' || hasLanguageDictionary(targetLang)) {
+      syncDom();
+      return;
+    }
+    void ensureLanguageDictionary(targetLang).then(() => {
+      if (disposed || myEpoch !== langEpoch) return;
+      syncDom();
+    });
   });
 
   // 订阅 chat-nav 广播的思考展开事件，消除模块间循环依赖
@@ -1357,7 +1428,20 @@ async function mount(ctx, options = {}) {
     }
   }
 
-  syncDom();
+  const initEpoch = langEpoch;
+  await ensureLanguageDictionary(cfg.lang);
+  if (disposed) {
+    dispose();
+    return {
+      getThinkingEventsHandled: () => thinkingEventsHandled,
+      getActiveCotPanelCount: () => cotOverlay.getActivePanelCount(),
+      scanCotNow: () => cotOverlay.scanNow()
+    };
+  }
+
+  if (initEpoch === langEpoch) {
+    syncDom();
+  }
   syncThinkingTriggerObservers();
 
   void invokeNodeCommand('zh-cn.get-renderer-state').then((nodeState) => {
@@ -1374,7 +1458,7 @@ async function mount(ctx, options = {}) {
     if (dirty && cfg.lang !== 'en') {
       syncDom();
     }
-  });
+  }).catch(() => {});
 
   disposers.push(
     () => {

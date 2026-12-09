@@ -37,6 +37,14 @@
       "description": { "zh-CN": "计入来自 Antigravity CLI 终端会话的 Token 与费用统计", "en": "Include token usage and cost recorded from Antigravity CLI sessions" }
     },
     {
+      "key": "includeSshUsage",
+      "type": "boolean",
+      "default": true,
+      "group": { "zh-CN": "统计范围与周期", "en": "Scope & Period" },
+      "label": { "zh-CN": "包含 Remote SSH 用量", "en": "Include Remote SSH usage" },
+      "description": { "zh-CN": "合并展示已采集的 Remote SSH 远端主机按天只读聚合 Token 与费用统计（绝不污染本机对话记录）", "en": "Include read-only daily aggregated token usage and cost collected from Remote SSH hosts" }
+    },
+    {
       "key": "ultraSubTier",
       "type": "enum",
       "default": "auto",
@@ -194,6 +202,30 @@
       "description": {
         "zh-CN": "选择用量统计面板与导出分享图片的统一配色方案，默认跟随宿主当前主题配色",
         "en": "Select a unified color scheme for both the usage panel and exported share images (defaults to host theme)"
+      }
+    },
+    {
+      "key": "heatmapCustomLevels",
+      "type": "string",
+      "default": "",
+      "group": { "zh-CN": "外观与配色", "en": "Appearance & Palette" },
+      "placeholder": "#27272a,#4c1d95,#6d28d9,#8b5cf6,#c4b5fd",
+      "label": { "zh-CN": "热力图 5 档自定义颜色 (HEX)", "en": "Custom 5-level heatmap colors (HEX)" },
+      "description": {
+        "zh-CN": "以逗号分隔的 5 个 HEX 颜色（第 1–5 档，从少到多）；留空则跟随当前配色方案",
+        "en": "Comma-separated 5 HEX colors (levels 1–5, less to more); leave empty to follow the active color scheme"
+      }
+    },
+    {
+      "key": "heatmapCustomRange",
+      "type": "string",
+      "default": "",
+      "group": { "zh-CN": "外观与配色", "en": "Appearance & Palette" },
+      "placeholder": "#27272a,#c4b5fd",
+      "label": { "zh-CN": "热力图两端插值基准色 (HEX)", "en": "Heatmap gradient endpoints (HEX)" },
+      "description": {
+        "zh-CN": "少端与多端两个 HEX 颜色（逗号分隔），用于线性插值生成 5 档色阶；留空表示未启用",
+        "en": "Two comma-separated HEX colors (low, high) used for 5-level linear interpolation; empty when unused"
       }
     },
     {

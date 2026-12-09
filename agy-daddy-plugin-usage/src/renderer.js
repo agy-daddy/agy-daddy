@@ -3,15 +3,29 @@
 const {
   USD_TO_CNY_RATE,
   VALID_HISTORY_DIMENSIONS,
-  normalizeHistoryDimension
+  normalizeHistoryDimension,
+  normalizeSourceFilter
 } = require('./pricing-ledger');
 const { normalizeBudgetSettings } = require('./budget-forecast');
 const { HEAT_LEVEL_VARS, HEATMAP_STYLES_CSS } = require('./heatmap-svg');
 const { HISTORY_CHART_STYLES_CSS, renderHistoryComboChartSvg } = require('./history-chart-svg');
 const {
   VALID_COLOR_SCHEMES,
+  COLOR_PICKER_PRESETS,
+  HOST_DEFAULT_PALETTES,
+  COLOR_SCHEME_PRESETS,
   normalizeColorScheme,
   getColorSchemeLabel,
+  detectHostThemeMode,
+  normalizeHexColor,
+  hexToHsv,
+  hsvToHex,
+  interpolateHexColors,
+  parseHeatmapCustomLevels,
+  formatHeatmapCustomLevels,
+  parseHeatmapCustomRange,
+  formatHeatmapCustomRange,
+  resolveHeatmapLevels,
   applyColorSchemeToPanel,
   resolveEffectivePalette
 } = require('./color-schemes');
@@ -419,6 +433,7 @@ function normalizeUsageSettings(raw = {}) {
     activePeriod: normalizePeriodKey(src.activePeriod),
     includeIdeUsage: src.includeIdeUsage !== false,
     includeCliUsage: src.includeCliUsage !== false,
+    includeSshUsage: src.includeSshUsage !== false,
     ultraSubTier: src.ultraSubTier || 'auto',
     subscriptionRegion: src.subscriptionRegion || 'US',
     subscriptionCurrency: src.subscriptionCurrency || 'AUTO',
@@ -427,6 +442,8 @@ function normalizeUsageSettings(raw = {}) {
     billingCycle: ['monthly', 'yearly', 'free'].includes(src.billingCycle) ? src.billingCycle : 'monthly',
     currency: src.currency === 'CNY' ? 'CNY' : 'USD',
     colorScheme: normalizeColorScheme(src.colorScheme),
+    heatmapCustomLevels: formatHeatmapCustomLevels(parseHeatmapCustomLevels(src.heatmapCustomLevels)),
+    heatmapCustomRange: formatHeatmapCustomRange(parseHeatmapCustomRange(src.heatmapCustomRange)),
     ...budgetCfg
   };
 }
@@ -499,13 +516,19 @@ function formatUnitText(summary, activePeriod = 'allTime', locale = 'zh-CN') {
   return `${periodLabel} G:${formatTokensCompact(geminiTok)} · ${otherLabel}:${formatTokensCompact(otherTok)}`;
 }
 
-function formatSourceScopeLabel(settings = {}) {
+function formatSourceScopeLabel(settings = {}, { sourceFilter = 'all', hasSshRecords = false } = {}) {
+  const sf = normalizeSourceFilter(sourceFilter);
+  if (sf === 'desktop') return '仅桌面端';
+  if (sf === 'cli') return '仅 CLI';
+  if (sf === 'ssh') return '仅 SSH';
   const ide = settings.includeIdeUsage !== false;
   const cli = settings.includeCliUsage !== false;
-  if (ide && cli) return 'IDE + CLI';
-  if (ide) return '仅 IDE';
-  if (cli) return '仅 CLI';
-  return '未选来源';
+  const ssh = settings.includeSshUsage !== false && hasSshRecords;
+  const parts = [];
+  if (ide) parts.push('IDE');
+  if (cli) parts.push('CLI');
+  if (ssh) parts.push('SSH');
+  return parts.length > 0 ? parts.join(' + ') : '未选来源';
 }
 
 function buildUsageIconSvg() {
@@ -535,8 +558,14 @@ async function mount(ctx) {
   let popoverOpen = false;
   let isManualRefreshing = false;
   let activePeriod = settings.activePeriod || 'allTime';
+  let activeSourceFilter = 'all';
   let activeHistoryDim = mapPeriodToHistoryDimension(activePeriod, 'daily');
   let pinnedHistoryIdx = null;
+  let heatEditorOpen = false;
+  let colorPickerTarget = null; // null | { kind: 'level', index: 0..4 } | { kind: 'range', end: 'start'|'end' }
+  let colorPickerHexInput = '';
+  let colorPickerHexError = '';
+  let colorPickerCopied = false;
   let sharePreviewState = null;
   let shareRenderSeq = 0;
   let csvStatusState = { text: '', tone: '', busy: false };
@@ -763,6 +792,7 @@ async function mount(ctx) {
       const currency = resolveActiveCurrency();
       const res = await ctx.bridge.post('/export-csv', {
         period: activePeriod,
+        sourceFilter: activeSourceFilter,
         currency,
         locale: activeLocale
       });
@@ -1301,9 +1331,9 @@ async function mount(ctx) {
       if (seq !== shareRenderSeq) return;
     }
 
-    // 采集与当前面板完全一致的配色（支持默认宿主动态色板与自定义配色方案）
-    applyColorSchemeToPanel(panelNode, activeScheme);
-    const palette = resolveEffectivePalette(panelNode, activeScheme);
+    // 采集与当前面板完全一致的配色（支持默认宿主动态色板与自定义配色方案 + 5 档热力图自定义色）
+    applyColorSchemeToPanel(panelNode, activeScheme, settings.heatmapCustomLevels);
+    const palette = resolveEffectivePalette(panelNode, activeScheme, settings.heatmapCustomLevels);
     const model = buildCurrentShareCardModel(new Date());
     const svg = renderShareCardSvg(model, { palette, colorScheme: activeScheme });
 
@@ -1472,6 +1502,402 @@ async function mount(ctx) {
     return overlay;
   }
 
+  function getBaseHeatLevelsForPanel() {
+    const scheme = normalizeColorScheme(settings.colorScheme);
+    if (scheme !== 'default' && COLOR_SCHEME_PRESETS[scheme]) {
+      return COLOR_SCHEME_PRESETS[scheme].heatLevels;
+    }
+    const mode = detectHostThemeMode(panelNode);
+    return (HOST_DEFAULT_PALETTES[mode] || HOST_DEFAULT_PALETTES.dark).heatLevels;
+  }
+
+  function getEffectiveHeatLevels() {
+    const base = getBaseHeatLevelsForPanel();
+    return resolveHeatmapLevels(base, settings.heatmapCustomLevels);
+  }
+
+  function getEffectiveRangeEnds() {
+    const parsed = parseHeatmapCustomRange(settings.heatmapCustomRange);
+    if (parsed) return parsed;
+    const levels = getEffectiveHeatLevels();
+    const startHex = normalizeHexColor(levels[0]) || '#27272a';
+    const endHex = normalizeHexColor(levels[4]) || '#8b5cf6';
+    return { start: startHex, end: endHex };
+  }
+
+  async function persistHeatmapColors(nextLevels, nextRange) {
+    const formattedLevels = formatHeatmapCustomLevels(nextLevels);
+    const formattedRange = formatHeatmapCustomRange(nextRange);
+    settings = {
+      ...settings,
+      heatmapCustomLevels: formattedLevels,
+      heatmapCustomRange: formattedRange
+    };
+    applyColorSchemeToPanel(panelNode, settings.colorScheme, settings.heatmapCustomLevels);
+    renderPanel();
+    if (typeof ctx.settings?.update === 'function') {
+      try {
+        await ctx.settings.update({
+          heatmapCustomLevels: formattedLevels,
+          heatmapCustomRange: formattedRange
+        });
+      } catch {}
+    }
+  }
+
+  function openColorPickerFor(target, currentColor) {
+    colorPickerTarget = target;
+    colorPickerHexInput = normalizeHexColor(currentColor) || '#8b5cf6';
+    colorPickerHexError = '';
+    colorPickerCopied = false;
+    renderPanel();
+  }
+
+  function applyColorToPickerTarget(validHex) {
+    const hex = normalizeHexColor(validHex);
+    if (!hex || !colorPickerTarget) return;
+    colorPickerHexInput = hex;
+    colorPickerHexError = '';
+    if (colorPickerTarget.kind === 'level') {
+      const levels = getEffectiveHeatLevels();
+      levels[colorPickerTarget.index] = hex;
+      void persistHeatmapColors(levels, parseHeatmapCustomRange(settings.heatmapCustomRange));
+    } else if (colorPickerTarget.kind === 'range') {
+      const range = getEffectiveRangeEnds();
+      range[colorPickerTarget.end] = hex;
+      const currentLevels = parseHeatmapCustomLevels(settings.heatmapCustomLevels);
+      void persistHeatmapColors(currentLevels, range);
+    }
+  }
+
+  function renderColorPickerPopover(docRef) {
+    if (!colorPickerTarget) return null;
+    const pop = buildEl(docRef, 'div', 'ag-color-picker-popover');
+    pop.setAttribute('data-usage-color-picker', 'true');
+    const activeHex = normalizeHexColor(colorPickerHexInput) || '#8b5cf6';
+    const hsv = hexToHsv(activeHex);
+    const pureHueHex = hsvToHex(hsv.h, 1, 1);
+
+    const svPad = buildEl(docRef, 'div', 'ag-color-picker-sv');
+    svPad.setAttribute('data-usage-picker-sv', 'true');
+    svPad.style.setProperty('background', pureHueHex);
+    svPad.appendChild(buildEl(docRef, 'div', 'ag-color-picker-sv-white'));
+    svPad.appendChild(buildEl(docRef, 'div', 'ag-color-picker-sv-black'));
+    const svThumb = buildEl(docRef, 'div', 'ag-color-picker-sv-thumb');
+    svThumb.style.setProperty('left', `${Math.round(hsv.s * 100)}%`);
+    svThumb.style.setProperty('top', `${Math.round((1 - hsv.v) * 100)}%`);
+    svPad.appendChild(svThumb);
+
+    const pickSvAt = (ev) => {
+      const rect = svPad.getBoundingClientRect?.();
+      if (!rect || rect.width <= 0 || rect.height <= 0) return;
+      const clientX = Number(ev?.clientX ?? rect.left);
+      const clientY = Number(ev?.clientY ?? rect.top);
+      const nextS = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const nextV = Math.max(0, Math.min(1, 1 - (clientY - rect.top) / rect.height));
+      applyColorToPickerTarget(hsvToHex(hsv.h, nextS, nextV));
+    };
+    svPad.addEventListener('click', pickSvAt);
+    pop.appendChild(svPad);
+
+    const hueBar = buildEl(docRef, 'div', 'ag-color-picker-hue');
+    hueBar.setAttribute('data-usage-picker-hue', 'true');
+    const hueThumb = buildEl(docRef, 'div', 'ag-color-picker-hue-thumb');
+    hueThumb.style.setProperty('left', `${Math.round((hsv.h / 360) * 100)}%`);
+    hueBar.appendChild(hueThumb);
+    hueBar.addEventListener('click', (ev) => {
+      const rect = hueBar.getBoundingClientRect?.();
+      if (!rect || rect.width <= 0) return;
+      const clientX = Number(ev?.clientX ?? rect.left);
+      const nextH = Math.max(0, Math.min(359, Math.round(((clientX - rect.left) / rect.width) * 360)));
+      applyColorToPickerTarget(hsvToHex(nextH, hsv.s, hsv.v));
+    });
+    pop.appendChild(hueBar);
+
+    const hexRow = buildEl(docRef, 'div', 'ag-color-picker-hex-row');
+    const hexInput = buildEl(docRef, 'input', 'ag-color-picker-hex-input');
+    hexInput.type = 'text';
+    hexInput.value = colorPickerHexInput;
+    hexInput.setAttribute('maxlength', '9');
+    hexInput.setAttribute('aria-label', 'HEX color');
+    hexInput.setAttribute('data-usage-picker-hex-input', 'true');
+    hexInput.addEventListener('input', (ev) => {
+      const val = String(ev?.target?.value ?? '');
+      colorPickerHexInput = val;
+      const valid = normalizeHexColor(val);
+      if (valid) {
+        colorPickerHexError = '';
+        applyColorToPickerTarget(valid);
+      } else {
+        colorPickerHexError = t(activeLocale, 'heatmap.hexInvalid', '请输入有效 HEX（如 #8b5cf6）');
+        renderPanel();
+      }
+    });
+    hexRow.appendChild(hexInput);
+
+    const copyBtn = buildEl(
+      docRef,
+      'button',
+      'ag-color-picker-btn',
+      colorPickerCopied ? t(activeLocale, 'heatmap.copiedHex', '已复制') : t(activeLocale, 'heatmap.copyHex', '复制')
+    );
+    copyBtn.type = 'button';
+    copyBtn.setAttribute('data-usage-picker-copy', 'true');
+    copyBtn.addEventListener('click', async () => {
+      const valid = normalizeHexColor(colorPickerHexInput);
+      if (!valid) return;
+      try {
+        await globalThis.navigator?.clipboard?.writeText?.(valid);
+      } catch {}
+      colorPickerCopied = true;
+      renderPanel();
+    });
+    hexRow.appendChild(copyBtn);
+
+    const EyeDropperCtor = docRef?.defaultView?.EyeDropper || globalThis.window?.EyeDropper || globalThis.EyeDropper;
+    if (typeof EyeDropperCtor === 'function') {
+      const eyeBtn = buildEl(docRef, 'button', 'ag-color-picker-btn', t(activeLocale, 'heatmap.eyedropper', '吸管取色'));
+      eyeBtn.type = 'button';
+      eyeBtn.setAttribute('data-usage-picker-eyedropper', 'true');
+      eyeBtn.addEventListener('click', async () => {
+        try {
+          const dropper = new EyeDropperCtor();
+          const res = await dropper.open();
+          if (res?.sRGBHex) {
+            applyColorToPickerTarget(res.sRGBHex);
+          }
+        } catch {}
+      });
+      hexRow.appendChild(eyeBtn);
+    }
+    pop.appendChild(hexRow);
+
+    if (colorPickerHexError) {
+      const errEl = buildEl(docRef, 'div', 'ag-color-picker-error', colorPickerHexError);
+      errEl.setAttribute('data-usage-picker-error', 'true');
+      pop.appendChild(errEl);
+    }
+
+    const presetsRow = buildEl(docRef, 'div', 'ag-color-picker-presets');
+    for (const presetHex of COLOR_PICKER_PRESETS) {
+      const dot = buildEl(docRef, 'button', 'ag-color-picker-preset-dot');
+      dot.type = 'button';
+      dot.title = presetHex;
+      dot.setAttribute('aria-label', presetHex);
+      dot.setAttribute('data-usage-picker-preset', presetHex);
+      dot.style.setProperty('background', presetHex);
+      dot.addEventListener('click', () => {
+        applyColorToPickerTarget(presetHex);
+      });
+      presetsRow.appendChild(dot);
+    }
+    pop.appendChild(presetsRow);
+    return pop;
+  }
+
+  function renderHeatmapEditorDrawer(docRef) {
+    if (!heatEditorOpen) return null;
+    const drawer = buildEl(docRef, 'div', 'ag-heat-editor-drawer');
+    drawer.setAttribute('data-usage-heat-editor', 'true');
+
+    const head = buildEl(docRef, 'div', 'ag-heat-editor-head');
+    head.appendChild(buildEl(docRef, 'span', '', t(activeLocale, 'heatmap.editorTitle', '热力图 5 档调色')));
+    const closeBtn = buildEl(docRef, 'button', 'ag-heat-editor-btn', t(activeLocale, 'heatmap.closeEditor', '收起'));
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('data-usage-heat-editor-close', 'true');
+    closeBtn.addEventListener('click', () => {
+      heatEditorOpen = false;
+      colorPickerTarget = null;
+      renderPanel();
+    });
+    head.appendChild(closeBtn);
+    drawer.appendChild(head);
+
+    const levels = getEffectiveHeatLevels();
+    const levelsRow = buildEl(docRef, 'div', 'ag-heat-editor-levels');
+    for (let i = 0; i < 5; i++) {
+      const isSelected = colorPickerTarget?.kind === 'level' && colorPickerTarget.index === i;
+      const slot = buildEl(docRef, 'button', 'ag-heat-editor-slot');
+      slot.type = 'button';
+      slot.setAttribute('data-usage-heat-level-btn', String(i));
+      slot.setAttribute('data-active', isSelected ? 'true' : 'false');
+      const sw = buildEl(docRef, 'span', 'ag-heat-editor-swatch');
+      sw.style.setProperty('background', levels[i]);
+      slot.appendChild(sw);
+      const lbl = t(activeLocale, 'heatmap.levelLabel', '第 {level} 档').replace('{level}', String(i + 1));
+      slot.appendChild(buildEl(docRef, 'span', '', lbl));
+      slot.addEventListener('click', () => {
+        if (isSelected) {
+          colorPickerTarget = null;
+          renderPanel();
+        } else {
+          openColorPickerFor({ kind: 'level', index: i }, levels[i]);
+        }
+      });
+      levelsRow.appendChild(slot);
+    }
+    drawer.appendChild(levelsRow);
+
+    const rangeEnds = getEffectiveRangeEnds();
+    const rangeRow = buildEl(docRef, 'div', 'ag-heat-editor-range');
+    const rangeEndsWrap = buildEl(docRef, 'div', 'ag-heat-editor-range-ends');
+
+    for (const [endKey, labelKey, fallbackLabel] of [
+      ['start', 'heatmap.lowEnd', '少端'],
+      ['end', 'heatmap.highEnd', '多端']
+    ]) {
+      const isSelected = colorPickerTarget?.kind === 'range' && colorPickerTarget.end === endKey;
+      const btn = buildEl(docRef, 'button', 'ag-heat-editor-slot');
+      btn.type = 'button';
+      btn.setAttribute('data-usage-heat-range-btn', endKey);
+      btn.setAttribute('data-active', isSelected ? 'true' : 'false');
+      const sw = buildEl(docRef, 'span', 'ag-heat-editor-swatch');
+      sw.style.setProperty('background', rangeEnds[endKey]);
+      btn.appendChild(sw);
+      btn.appendChild(buildEl(docRef, 'span', '', t(activeLocale, labelKey, fallbackLabel)));
+      btn.addEventListener('click', () => {
+        if (isSelected) {
+          colorPickerTarget = null;
+          renderPanel();
+        } else {
+          openColorPickerFor({ kind: 'range', end: endKey }, rangeEnds[endKey]);
+        }
+      });
+      rangeEndsWrap.appendChild(btn);
+    }
+
+    const interpBtn = buildEl(docRef, 'button', 'ag-heat-editor-btn', t(activeLocale, 'heatmap.interpolate', '两端插值'));
+    interpBtn.type = 'button';
+    interpBtn.setAttribute('data-usage-heat-interpolate', 'true');
+    interpBtn.addEventListener('click', () => {
+      const interpolated = interpolateHexColors(rangeEnds.start, rangeEnds.end, 5);
+      if (interpolated) {
+        void persistHeatmapColors(interpolated, rangeEnds);
+      }
+    });
+    rangeEndsWrap.appendChild(interpBtn);
+    rangeRow.appendChild(rangeEndsWrap);
+
+    const actionsWrap = buildEl(docRef, 'div', 'ag-heat-editor-actions');
+    const resetBtn = buildEl(docRef, 'button', 'ag-heat-editor-btn', t(activeLocale, 'heatmap.resetPreset', '恢复预设'));
+    resetBtn.type = 'button';
+    resetBtn.setAttribute('data-usage-heat-reset', 'true');
+    resetBtn.addEventListener('click', () => {
+      colorPickerTarget = null;
+      colorPickerHexError = '';
+      void persistHeatmapColors(null, null);
+    });
+    actionsWrap.appendChild(resetBtn);
+    rangeRow.appendChild(actionsWrap);
+    drawer.appendChild(rangeRow);
+
+    const picker = renderColorPickerPopover(docRef);
+    if (picker) drawer.appendChild(picker);
+
+    return drawer;
+  }
+
+  function selectSourceFilter(nextSource) {
+    const normalized = normalizeSourceFilter(nextSource);
+    if (normalized === activeSourceFilter) return;
+    activeSourceFilter = normalized;
+    knownSummaryRevision = null;
+    knownHeatmapRevision = null;
+    renderPanel();
+    void refresh({ includeHeatmap: popoverOpen });
+  }
+
+  function detectWindowSshHost() {
+    try {
+      const docRef = panelNode?.ownerDocument || globalThis.document;
+      const title = String(docRef?.title || '');
+      const titleMatch = title.match(/\[SSH:\s*([^\]]+)\]/i);
+      if (titleMatch && titleMatch[1]) return titleMatch[1].trim();
+      const sshEl = docRef?.querySelector?.('[aria-label*="SSH:"]');
+      const aria = String(sshEl?.getAttribute?.('aria-label') || '');
+      const ariaMatch = aria.match(/SSH:\s*([^\s,]+)/i);
+      if (ariaMatch && ariaMatch[1]) return ariaMatch[1].trim();
+    } catch {}
+    return null;
+  }
+
+  function formatSyncTimeShort(tsMs) {
+    if (!Number.isFinite(Number(tsMs)) || Number(tsMs) <= 0) return '';
+    const dt = new Date(Number(tsMs));
+    const hh = String(dt.getHours()).padStart(2, '0');
+    const mm = String(dt.getMinutes()).padStart(2, '0');
+    return `${hh}:${mm}`;
+  }
+
+  function renderSourceFilterBar(docRef) {
+    const sshStatus = latestSummary?.sshStatus || {};
+    const hasSsh = Boolean(sshStatus.hasRecords);
+    const currentSshHost = sshStatus.currentWindowSshHost || detectWindowSshHost();
+    const showSshTab = hasSsh || Boolean(currentSshHost) || activeSourceFilter === 'ssh';
+
+    const bar = buildEl(docRef, 'div', 'ag-usage-source-bar');
+    bar.setAttribute('data-usage-source-bar', 'true');
+
+    const left = buildEl(docRef, 'div', 'ag-usage-source-left');
+    left.appendChild(buildEl(docRef, 'span', 'ag-usage-source-label', t(activeLocale, 'source.label', '来源')));
+
+    const sourceTabs = buildEl(docRef, 'div', 'ag-segmented ag-usage-source-tabs');
+    sourceTabs.setAttribute('role', 'tablist');
+    sourceTabs.setAttribute('aria-label', t(activeLocale, 'source.label', '来源'));
+
+    const options = [
+      { id: 'all', label: t(activeLocale, 'source.all', '全部') },
+      { id: 'desktop', label: t(activeLocale, 'source.desktop', '桌面端') },
+      { id: 'cli', label: t(activeLocale, 'source.cli', 'CLI') }
+    ];
+    if (showSshTab) {
+      options.push({ id: 'ssh', label: t(activeLocale, 'source.ssh', 'SSH') });
+    }
+
+    for (const opt of options) {
+      const btn = buildEl(
+        docRef,
+        'button',
+        `switch-pill-btn${activeSourceFilter === opt.id ? ' active' : ''}`,
+        opt.label
+      );
+      btn.type = 'button';
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', activeSourceFilter === opt.id ? 'true' : 'false');
+      btn.setAttribute('data-usage-source-filter', opt.id);
+      btn.addEventListener('click', () => {
+        selectSourceFilter(opt.id);
+      });
+      sourceTabs.appendChild(btn);
+    }
+    left.appendChild(sourceTabs);
+    bar.appendChild(left);
+
+    if (hasSsh || currentSshHost) {
+      const syncTime = formatSyncTimeShort(sshStatus.lastSyncedAt);
+      const hostHint = currentSshHost || (sshStatus.hosts?.[0]?.hostLabel || '');
+      const syncText = hasSsh
+        ? `${t(activeLocale, 'source.sshSynced', 'SSH 已同步')}${hostHint ? ` · ${hostHint}` : ''}${syncTime ? ` (${syncTime})` : ''}`
+        : `${t(activeLocale, 'source.sshUnsynced', 'SSH 未同步')}${hostHint ? ` · ${hostHint}` : ''}`;
+      const syncChip = buildEl(docRef, 'span', 'ag-chip ag-usage-ssh-sync-chip', syncText);
+      syncChip.setAttribute('data-tone', hasSsh ? 'muted' : 'warn');
+      syncChip.setAttribute('data-usage-ssh-sync-chip', hasSsh ? 'synced' : 'unsynced');
+      bar.appendChild(syncChip);
+    } else if (settings.includeSshUsage) {
+      const syncChip = buildEl(
+        docRef,
+        'span',
+        'ag-chip ag-usage-ssh-sync-chip',
+        t(activeLocale, 'source.sshUnsynced', 'SSH 未同步')
+      );
+      syncChip.setAttribute('data-tone', 'muted');
+      syncChip.setAttribute('data-usage-ssh-sync-chip', 'unsynced');
+      bar.appendChild(syncChip);
+    }
+
+    return bar;
+  }
+
   function renderPanel() {
     if (!panelNode) return;
     if (latestHeatmapSvg) {
@@ -1529,7 +1955,7 @@ async function mount(ctx) {
     }
 
     panelNode.textContent = '';
-    applyColorSchemeToPanel(panelNode, settings.colorScheme);
+    applyColorSchemeToPanel(panelNode, settings.colorScheme, settings.heatmapCustomLevels);
     if (sharePreviewState) {
       panelNode.setAttribute?.('data-share-open', 'true');
       if (typeof panelNode.scrollTop === 'number') panelNode.scrollTop = 0;
@@ -1552,8 +1978,14 @@ async function mount(ctx) {
       chipsWrap.appendChild(regChip);
     }
 
-    const scopeChip = buildEl(docRef, 'span', 'ag-chip', formatSourceScopeLabel(settings));
-    scopeChip.setAttribute('data-tone', (!settings.includeIdeUsage && !settings.includeCliUsage) ? 'warn' : 'muted');
+    const hasSshRecords = Boolean(latestSummary?.sshStatus?.hasRecords);
+    const scopeChip = buildEl(
+      docRef,
+      'span',
+      'ag-chip',
+      formatSourceScopeLabel(settings, { sourceFilter: activeSourceFilter, hasSshRecords })
+    );
+    scopeChip.setAttribute('data-tone', (!settings.includeIdeUsage && !settings.includeCliUsage && !settings.includeSshUsage) ? 'warn' : 'muted');
     chipsWrap.appendChild(scopeChip);
 
     if (latestSummary?.backfillStatus?.earliestDate) {
@@ -1610,6 +2042,7 @@ async function mount(ctx) {
     topBar.appendChild(tabRow);
     topBar.appendChild(toolbar);
     panelNode.appendChild(topBar);
+    panelNode.appendChild(renderSourceFilterBar(docRef));
 
     if (activePeriod === 'currentCycle') {
       const cw = latestSummary.cycleWindow || periods.cycleWindow || null;
@@ -1692,7 +2125,11 @@ async function mount(ctx) {
       hmCard.setAttribute('data-usage-heatmap-card', 'true');
       const hmHead = buildEl(docRef, 'div', 'ag-usage-heatmap-head');
       hmHead.appendChild(buildEl(docRef, 'div', 'ag-card-title', '52 周用量热力图'));
-      const hmLegend = buildEl(docRef, 'div', 'ag-usage-heatmap-legend');
+      const hmLegend = buildEl(docRef, 'button', 'ag-usage-heatmap-legend ag-usage-heatmap-legend-btn');
+      hmLegend.type = 'button';
+      hmLegend.setAttribute('data-usage-heatmap-legend-toggle', 'true');
+      hmLegend.setAttribute('aria-expanded', heatEditorOpen ? 'true' : 'false');
+      hmLegend.title = t(activeLocale, 'heatmap.editorTitle', '热力图 5 档调色');
       hmLegend.appendChild(buildEl(docRef, 'span', '', t(activeLocale, 'heatmap.less', '少')));
       for (let lvl = 0; lvl < HEAT_LEVEL_VARS.length; lvl++) {
         const swatch = buildEl(docRef, 'span', 'ag-usage-heatmap-swatch');
@@ -1700,8 +2137,18 @@ async function mount(ctx) {
         hmLegend.appendChild(swatch);
       }
       hmLegend.appendChild(buildEl(docRef, 'span', '', t(activeLocale, 'heatmap.more', '多')));
+      hmLegend.addEventListener('click', () => {
+        heatEditorOpen = !heatEditorOpen;
+        if (!heatEditorOpen) colorPickerTarget = null;
+        renderPanel();
+      });
       hmHead.appendChild(hmLegend);
       hmCard.appendChild(hmHead);
+
+      const editorDrawer = renderHeatmapEditorDrawer(docRef);
+      if (editorDrawer) {
+        hmCard.appendChild(editorDrawer);
+      }
 
       const hmBox = buildEl(docRef, 'div', 'ag-heatmap-box');
       mountSafeChartSvg(hmBox, latestHeatmapSvg, docRef);
@@ -1847,7 +2294,7 @@ async function mount(ctx) {
     const budgetSuffix = budget?.active
       ? ` · ${t(activeLocale, 'budget.title', '预算')}: ${formatNumberWithCommas(budget.percent || 0, { decimals: 1, trimTrailingZeros: true })}%`
       : '';
-    const title = `用量统计 (${getPeriodFullLabel(activePeriod, activeLocale)} · ${formatSourceScopeLabel(settings)})${budgetSuffix}`;
+    const title = `用量统计 (${getPeriodFullLabel(activePeriod, activeLocale)} · ${formatSourceScopeLabel(settings, { sourceFilter: activeSourceFilter, hasSshRecords: Boolean(latestSummary?.sshStatus?.hasRecords) })})${budgetSuffix}`;
     if (typeof ctx.topbar?.updateUnit === 'function') {
       try {
         await ctx.topbar.updateUnit('tokens', { label: text, iconSvg, title, tone });
@@ -1881,10 +2328,16 @@ async function mount(ctx) {
       renderPanel();
     }
     try {
-      const sumReq = knownSummaryRevision !== null ? { knownRevision: knownSummaryRevision } : {};
+      const sumReq = {
+        ...(knownSummaryRevision !== null ? { knownRevision: knownSummaryRevision } : {}),
+        sourceFilter: activeSourceFilter
+      };
       const requests = [ctx.bridge.post('/summary', sumReq)];
       if (includeHeatmap) {
-        const hmReq = knownHeatmapRevision !== null ? { knownRevision: knownHeatmapRevision } : {};
+        const hmReq = {
+          ...(knownHeatmapRevision !== null ? { knownRevision: knownHeatmapRevision } : {}),
+          sourceFilter: activeSourceFilter
+        };
         requests.push(ctx.bridge.post('/heatmap-svg', hmReq).catch(() => null));
       }
       const [sum, hm] = await Promise.all(requests);
@@ -2006,6 +2459,8 @@ async function mount(ctx) {
   const refreshKeys = new Set([
     'includeIdeUsage',
     'includeCliUsage',
+    'includeSshUsage',
+    'heatmapCustomLevels',
     'ultraSubTier',
     'subscriptionRegion',
     'subscriptionCurrency',

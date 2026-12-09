@@ -381,15 +381,37 @@ function isGeminiModel(req) {
   return false;
 }
 
+function normalizeSourceFilter(val) {
+  const s = String(val || '').trim().toLowerCase();
+  if (s === 'desktop' || s === 'ide') return 'desktop';
+  if (s === 'cli') return 'cli';
+  if (s === 'ssh') return 'ssh';
+  return 'all';
+}
+
 function filterCallsBySource(calls = [], scope = {}) {
   const list = Array.isArray(calls) ? calls : [];
+  const sourceFilter = normalizeSourceFilter(scope?.sourceFilter);
+  if (sourceFilter === 'desktop') {
+    return list.filter((c) => normalizeCallSource(c?.source) === 'desktop');
+  }
+  if (sourceFilter === 'cli') {
+    return list.filter((c) => normalizeCallSource(c?.source) === 'cli');
+  }
+  if (sourceFilter === 'ssh') {
+    return list.filter((c) => normalizeCallSource(c?.source) === 'ssh');
+  }
+
   const includeIde = scope?.includeIdeUsage !== false;
   const includeCli = scope?.includeCliUsage !== false;
-  if (includeIde && includeCli) return list;
-  if (!includeIde && !includeCli) return [];
+  const includeSsh = scope?.includeSshUsage !== false;
+  if (includeIde && includeCli && includeSsh) return list;
+  if (!includeIde && !includeCli && !includeSsh) return [];
   return list.filter((c) => {
-    const isCli = String(c?.source || '').trim().toLowerCase() === 'cli';
-    return isCli ? includeCli : includeIde;
+    const src = normalizeCallSource(c?.source);
+    if (src === 'cli') return includeCli;
+    if (src === 'ssh') return includeSsh;
+    return includeIde;
   });
 }
 
@@ -511,6 +533,7 @@ function summarizeApiCost(requests = []) {
   let outputTokens = 0;
   let pricedCount = 0;
   let unpricedCount = 0;
+  let callsCount = 0;
   const byModel = {};
 
   for (const req of Array.isArray(requests) ? requests : []) {
@@ -519,7 +542,11 @@ function summarizeApiCost(requests = []) {
     const cTok = Math.max(0, Number(req?.cacheReadTokens ?? req?.cacheTokens ?? 0) || 0);
     const outTok = Math.max(0, Number(req?.outputTokens ?? 0) || 0);
     const sumTok = inTok + cTok + outTok;
+    const reqCalls = (req?.aggregated === true && Number.isFinite(Number(req?.callsCount)) && Number(req.callsCount) >= 0)
+      ? Math.round(Number(req.callsCount))
+      : 1;
 
+    callsCount += reqCalls;
     totalTokens += sumTok;
     inputTokens += inTok;
     cacheReadTokens += cTok;
@@ -532,7 +559,7 @@ function summarizeApiCost(requests = []) {
 
     const mk = res.isPriced ? res.modelKey : resolveModelBucketKey(req);
     if (!byModel[mk]) byModel[mk] = { calls: 0, tokens: 0, costUSD: 0, isPriced: false };
-    byModel[mk].calls++;
+    byModel[mk].calls += reqCalls;
     byModel[mk].tokens += sumTok;
 
     if (res.isPriced) {
@@ -546,7 +573,7 @@ function summarizeApiCost(requests = []) {
   }
 
   return {
-    callsCount: (Array.isArray(requests) ? requests.length : 0),
+    callsCount,
     pricedCount,
     unpricedCount,
     totalUsd: Number(totalUsd.toFixed(6)),
@@ -1389,7 +1416,10 @@ function summarizeHistory(calls = [], nowMs = Date.now(), options = {}) {
 const LEDGER_VERSION = '1.2.0';
 
 function normalizeCallSource(source) {
-  return String(source || '').trim().toLowerCase() === 'cli' ? 'cli' : 'desktop';
+  const s = String(source || '').trim().toLowerCase();
+  if (s === 'cli') return 'cli';
+  if (s === 'ssh') return 'ssh';
+  return 'desktop';
 }
 
 function getCallStepKey(call) {
@@ -1857,6 +1887,7 @@ module.exports = {
   convertToCNY,
   resolveSubscriptionCost,
   isGeminiModel,
+  normalizeSourceFilter,
   filterCallsBySource,
   normalizeUltraSubTier,
   normalizePeriodKey,

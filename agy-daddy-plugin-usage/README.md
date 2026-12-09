@@ -12,7 +12,8 @@ Agy-Daddy 官方 Layer 2 用量与账单插件：顶栏 Token 统计胶囊、历
 ## 核心功能与安全默认值
 
 - **全周期 Token 统计**：支持今日、本周、本月及全量（allTime）多周期统计，覆盖输入、输出、Cache Read/Write 及 API 费用估算。
-- **IDE 与 CLI 用量融合**：可选合并计算 Antigravity IDE 客户端与本地 CLI 的 Token 消耗，提供真实全局账单视图。
+- **IDE、CLI 与 Remote SSH 用量融合**：可选合并计算 Antigravity IDE 客户端、本地 CLI 与 Remote SSH 远端主机按天只读聚合的 Token 消耗，并在面板顶部提供「全部 / 桌面端 / CLI / SSH」来源筛选（SSH 快照隔离存于插件专属数据目录，绝不污染本机 `brain/`）。
+- **热力图 5 档逐格调色与自定义取色器**：点击热力图图例（`少 ▢▢▢▢▢ 多`）即可展开调色抽屉，支持第 1–5 档逐格独立调色、少端/多端两色线性插值、内置 SV/Hue/HEX 取色器（环境支持时自动提供 `EyeDropper` 屏幕吸管）及一键恢复预设。
 - **Google AI Ultra 订阅回本分析**：内置 5x/20x 档位及多币种（USD、EUR、GBP、JPY、CNY、BRL、KRW 等）订阅原价模型，清晰计算回本进度。
 - **预算阈值告警与耗尽预测**：支持按日 / 周 / 月设置成本或 Token 预算及多个百分比阈值（如 `50, 80, 100`），跨过阈值时插件内 toast 提醒并联动顶栏胶囊变色（同周期同阈值仅提醒一次，跨周期自动重置），同时基于近 N 天日均速率预测耗尽时间（数据不足时显式提示「数据不足」）。
 - **周期明细 CSV 导出**：按当前选中周期导出 UTF-8（带 BOM，Excel 打开不乱码）CSV 明细，包含日期、会话 / 模型、输入、输出、缓存读取、合计 Tokens 与估算成本。
@@ -49,6 +50,7 @@ agy-daddy plugin install npm:@agy-daddy/plugin-usage
 | `activePeriod` | `enum` | `"allTime"` | 统计周期（顶栏与面板同步）：可选 `today`（今日）、`thisWeek`（本周）、`thisMonth`（本月）、`allTime`（全部历史） |
 | `includeIdeUsage` | `boolean` | `true` | 包含 Antigravity IDE 用量：是否计入宿主 IDE 的 Token 消耗 |
 | `includeCliUsage` | `boolean` | `true` | 包含 Antigravity CLI 用量：是否计入 CLI 终端工具生成的 Token 消耗 |
+| `includeSshUsage` | `boolean` | `true` | 包含 Remote SSH 用量：合并展示已采集的 Remote SSH 远端主机按天只读聚合 Token 消耗 |
 | `ultraSubTier` | `enum` | `"auto"` | 订阅套餐档位：Google AI 订阅级别，可选 `auto`（自动识别）、`none`（无订阅）、`pro`（Pro 5x）、`ultra`（Ultra 20x） |
 | `subscriptionRegion` | `enum` | `"US"` | 订阅区域：决定订阅预设价格基准（支持 US, EU, UK, JP, IN, BR, KR, TW 等） |
 | `subscriptionCurrency` | `enum` | `"AUTO"` | 订阅付款币种：可选 AUTO 或 USD/EUR/GBP/JPY/CNY/BRL/KRW 等 |
@@ -57,6 +59,8 @@ agy-daddy plugin install npm:@agy-daddy/plugin-usage
 | `billingCycle` | `enum` | `"monthly"` | 订阅计费周期：`monthly`（按月）或 `yearly`（按年） |
 | `currency` | `enum` | `"USD"` | 参考费用与回本展示币种：面板展示参考价格所用的币种 |
 | `colorScheme` | `enum` | `"default"` | 配色方案：支持跟随宿主或选择预设深/浅色板 |
+| `heatmapCustomLevels` | `string` | `""` | 热力图 5 档自定义颜色（逗号分隔 HEX）；留空则跟随当前配色方案 |
+| `heatmapCustomRange` | `string` | `""` | 热力图两端插值基准色（少端,多端 HEX）；留空表示未启用 |
 | `budgetEnabled` | `boolean` | `false` | 启用预算阈值告警：开启后监控预算使用率与耗尽预测 |
 | `budgetPeriod` | `enum` | `"month"` | 预算周期：可选 `day`（每日）、`week`（每周）、`month`（每月） |
 | `budgetMetric` | `enum` | `"cost"` | 预算指标：可选 `cost`（估算成本）或 `tokens`（Token 用量） |

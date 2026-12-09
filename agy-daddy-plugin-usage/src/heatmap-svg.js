@@ -1,5 +1,7 @@
 'use strict';
 
+const { parseHeatmapCustomLevels } = require('./color-schemes');
+
 const HEAT_LEVEL_VARS = Object.freeze([
   'var(--ag-custom-heat-lvl-0, rgba(113, 113, 122, 0.14))',
   'var(--ag-custom-heat-lvl-1, rgba(113, 113, 122, 0.34))',
@@ -266,6 +268,284 @@ const HEATMAP_STYLES_CSS = `
   border-radius: 2px;
 }
 
+#agy-usage-panel .ag-usage-heatmap-legend-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ag-text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+#agy-usage-panel .ag-usage-heatmap-legend-btn:hover,
+#agy-usage-panel .ag-usage-heatmap-legend-btn[aria-expanded="true"] {
+  background: var(--ag-bg-control);
+  border-color: var(--ag-border-card);
+  color: var(--ag-text-primary);
+}
+
+#agy-usage-panel .ag-usage-heatmap-legend-btn:focus-visible,
+#agy-usage-panel .ag-heat-editor-swatch:focus-visible,
+#agy-usage-panel .ag-heat-editor-btn:focus-visible,
+#agy-usage-panel .ag-color-picker-preset-dot:focus-visible,
+#agy-usage-panel .ag-color-picker-btn:focus-visible {
+  outline: 2px solid var(--ag-focus-ring);
+  outline-offset: 1px;
+}
+
+#agy-usage-panel .ag-usage-source-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+#agy-usage-panel .ag-usage-source-left {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+#agy-usage-panel .ag-usage-source-label {
+  font-size: 12px;
+  color: var(--ag-text-muted);
+}
+
+#agy-usage-panel .ag-usage-source-tabs .switch-pill-btn {
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+#agy-usage-panel .ag-usage-ssh-sync-chip {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+#agy-usage-panel .ag-heat-editor-drawer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--ag-bg-subcard);
+  border: 1px solid var(--ag-border-card);
+  min-width: 0;
+}
+
+#agy-usage-panel .ag-heat-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ag-text-primary);
+}
+
+#agy-usage-panel .ag-heat-editor-levels {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#agy-usage-panel .ag-heat-editor-slot {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--ag-border-card);
+  background: var(--ag-bg-control);
+  color: var(--ag-text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+#agy-usage-panel .ag-heat-editor-slot[data-active="true"] {
+  border-color: var(--ag-accent-border);
+  background: var(--ag-bg-segmented-active);
+  color: var(--ag-text-primary);
+}
+
+#agy-usage-panel .ag-heat-editor-swatch {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border-radius: 3px;
+  border: 1px solid var(--ag-border-card);
+  flex-shrink: 0;
+}
+
+#agy-usage-panel .ag-heat-editor-range {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#agy-usage-panel .ag-heat-editor-range-ends {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#agy-usage-panel .ag-heat-editor-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#agy-usage-panel .ag-heat-editor-btn,
+#agy-usage-panel .ag-color-picker-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--ag-border-card);
+  background: var(--ag-bg-control);
+  color: var(--ag-text-primary);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+#agy-usage-panel .ag-heat-editor-btn:hover,
+#agy-usage-panel .ag-color-picker-btn:hover {
+  background: var(--ag-bg-control-hover);
+}
+
+#agy-usage-panel .ag-color-picker-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 9px;
+  background: var(--ag-bg-panel);
+  border: 1px solid var(--ag-border-panel);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  width: min(260px, 100%);
+  box-sizing: border-box;
+}
+
+#agy-usage-panel .ag-color-picker-sv {
+  position: relative;
+  width: 100%;
+  height: 112px;
+  border-radius: 6px;
+  border: 1px solid var(--ag-border-card);
+  cursor: crosshair;
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+}
+
+#agy-usage-panel .ag-color-picker-sv-white {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to right, #ffffff, rgba(255, 255, 255, 0));
+}
+
+#agy-usage-panel .ag-color-picker-sv-black {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, #000000, rgba(0, 0, 0, 0));
+}
+
+#agy-usage-panel .ag-color-picker-sv-thumb {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+#agy-usage-panel .ag-color-picker-hue {
+  position: relative;
+  width: 100%;
+  height: 12px;
+  border-radius: 999px;
+  background: linear-gradient(to right, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);
+  border: 1px solid var(--ag-border-card);
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+}
+
+#agy-usage-panel .ag-color-picker-hue-thumb {
+  position: absolute;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 2px solid #18181b;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+#agy-usage-panel .ag-color-picker-hex-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+#agy-usage-panel .ag-color-picker-hex-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--ag-border-card);
+  background: var(--ag-bg-subcard);
+  color: var(--ag-text-primary);
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  box-sizing: border-box;
+}
+
+#agy-usage-panel .ag-color-picker-presets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+#agy-usage-panel .ag-color-picker-preset-dot {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid var(--ag-border-card);
+  cursor: pointer;
+}
+
+#agy-usage-panel .ag-color-picker-error {
+  font-size: 11px;
+  color: var(--ag-text-warn);
+}
+
 .ag-heatmap-box {
   width: 100%;
   flex: 1 1 auto;
@@ -381,6 +661,10 @@ const HEATMAP_STYLES_CSS = `
 
 :host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-tabs .switch-pill-btn,
 :host([data-agy-short-viewport="true"]) #agy-usage-panel .ag-usage-tabs .switch-pill-btn,
+:host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-source-tabs .switch-pill-btn,
+:host([data-agy-short-viewport="true"]) #agy-usage-panel .ag-usage-source-tabs .switch-pill-btn,
+:host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-heat-editor-btn,
+:host([data-agy-short-viewport="true"]) #agy-usage-panel .ag-heat-editor-btn,
 :host([data-agy-compact-viewport="true"]) #agy-usage-panel .ag-usage-toolbar > .ag-btn,
 :host([data-agy-short-viewport="true"]) #agy-usage-panel .ag-usage-toolbar > .ag-btn {
   min-height: 32px;
@@ -404,6 +688,7 @@ function renderHeatmapSvg(heatmapData = {}, options = {}) {
   const step = cell + gap;
   const width = weeks * step - gap;
   const height = 7 * step - gap;
+  const customLevels = parseHeatmapCustomLevels(options.customHeatLevels);
 
   const rects = [];
   for (let idx = 0; idx < days.length; idx++) {
@@ -414,7 +699,9 @@ function renderHeatmapSvg(heatmapData = {}, options = {}) {
     const x = w * step;
     const y = row * step;
     const lvl = Math.max(0, Math.min(4, Number(d.level) || 0));
-    const fill = HEAT_LEVEL_VARS[lvl];
+    const fill = customLevels?.[lvl]
+      ? `var(--ag-custom-heat-lvl-${lvl}, ${customLevels[lvl]})`
+      : HEAT_LEVEL_VARS[lvl];
     const dateAttr = d.date ? ` data-date="${String(d.date).replace(/"/g, '')}"` : '';
     const tokAttr = ` data-tokens="${Number(d.tokens) || 0}"`;
     rects.push(`<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="2" fill="${fill}"${dateAttr}${tokAttr}/>`);

@@ -307,6 +307,193 @@ const MANAGED_CSS_VARS = Object.freeze([
   '--ag-custom-heat-lvl-4'
 ]);
 
+const COLOR_PICKER_PRESETS = Object.freeze([
+  '#27272a',
+  '#4c1d95',
+  '#6d28d9',
+  '#8b5cf6',
+  '#c4b5fd',
+  '#312e81',
+  '#6366f1',
+  '#0ea5e9',
+  '#14b8a6',
+  '#f59e0b',
+  '#ec4899',
+  '#ef4444'
+]);
+
+function normalizeHexColor(val) {
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  if (!trimmed) return null;
+  const raw = trimmed.startsWith('#') ? trimmed.slice(1) : trimmed;
+  if (/^[0-9a-fA-F]{3}$/.test(raw)) {
+    const expanded = raw.split('').map((ch) => ch + ch).join('').toLowerCase();
+    return `#${expanded}`;
+  }
+  if (/^[0-9a-fA-F]{6}$/.test(raw)) {
+    return `#${raw.toLowerCase()}`;
+  }
+  return null;
+}
+
+function hexToRgb(hex) {
+  const norm = normalizeHexColor(hex);
+  if (!norm) return null;
+  const intVal = parseInt(norm.slice(1), 16);
+  return {
+    r: (intVal >> 16) & 255,
+    g: (intVal >> 8) & 255,
+    b: intVal & 255
+  };
+}
+
+function rgbToHex(r, g, b) {
+  const clamp = (n) => Math.max(0, Math.min(255, Math.round(Number(n) || 0)));
+  const toHex = (n) => clamp(n).toString(16).padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+function hexToHsv(hex) {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return { h: 262, s: 0.65, v: 0.96 };
+  const r = rgb.r / 255;
+  const g = rgb.g / 255;
+  const b = rgb.b / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  let h = 0;
+  if (d > 0) {
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+    if (h < 0) h += 360;
+  }
+  const s = max === 0 ? 0 : d / max;
+  return { h: Math.round(h), s, v: max };
+}
+
+function hsvToHex(h, s, v) {
+  const hue = ((Number(h) || 0) % 360 + 360) % 360;
+  const sat = Math.max(0, Math.min(1, Number(s) || 0));
+  const val = Math.max(0, Math.min(1, Number(v) || 0));
+  const c = val * sat;
+  const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
+  const m = val - c;
+  let r1 = 0;
+  let g1 = 0;
+  let b1 = 0;
+  if (hue < 60) { r1 = c; g1 = x; b1 = 0; }
+  else if (hue < 120) { r1 = x; g1 = c; b1 = 0; }
+  else if (hue < 180) { r1 = 0; g1 = c; b1 = x; }
+  else if (hue < 240) { r1 = 0; g1 = x; b1 = c; }
+  else if (hue < 300) { r1 = x; g1 = 0; b1 = c; }
+  else { r1 = c; g1 = 0; b1 = x; }
+  return rgbToHex((r1 + m) * 255, (g1 + m) * 255, (b1 + m) * 255);
+}
+
+function interpolateHexColors(startHex, endHex, steps = 5) {
+  const startRgb = hexToRgb(startHex);
+  const endRgb = hexToRgb(endHex);
+  if (!startRgb || !endRgb) return null;
+  const count = Math.max(2, Math.round(Number(steps) || 5));
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const t = i / (count - 1);
+    out.push(rgbToHex(
+      startRgb.r + (endRgb.r - startRgb.r) * t,
+      startRgb.g + (endRgb.g - startRgb.g) * t,
+      startRgb.b + (endRgb.b - startRgb.b) * t
+    ));
+  }
+  return out;
+}
+
+function parseHeatmapCustomLevels(raw) {
+  let items = null;
+  if (Array.isArray(raw)) {
+    items = raw;
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) items = parsed;
+      } catch {
+        return null;
+      }
+    } else {
+      items = trimmed.split(',').map((s) => s.trim());
+    }
+  }
+  if (!Array.isArray(items) || items.length === 0) return null;
+  const levels = [null, null, null, null, null];
+  let hasAny = false;
+  for (let i = 0; i < 5; i++) {
+    const hex = normalizeHexColor(items[i]);
+    if (hex) {
+      levels[i] = hex;
+      hasAny = true;
+    }
+  }
+  return hasAny ? levels : null;
+}
+
+function formatHeatmapCustomLevels(levels) {
+  if (!Array.isArray(levels)) return '';
+  const slots = [];
+  let hasAny = false;
+  for (let i = 0; i < 5; i++) {
+    const hex = normalizeHexColor(levels[i]);
+    if (hex) hasAny = true;
+    slots.push(hex || '');
+  }
+  return hasAny ? slots.join(',') : '';
+}
+
+function parseHeatmapCustomRange(raw) {
+  if (!raw) return null;
+  let startRaw = '';
+  let endRaw = '';
+  if (Array.isArray(raw)) {
+    startRaw = raw[0];
+    endRaw = raw[1];
+  } else if (typeof raw === 'object') {
+    startRaw = raw.start;
+    endRaw = raw.end;
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const parts = trimmed.split(',').map((s) => s.trim());
+    startRaw = parts[0];
+    endRaw = parts[1];
+  }
+  const start = normalizeHexColor(startRaw);
+  const end = normalizeHexColor(endRaw);
+  if (!start || !end) return null;
+  return { start, end };
+}
+
+function formatHeatmapCustomRange(range) {
+  if (!range || typeof range !== 'object') return '';
+  const start = normalizeHexColor(range.start);
+  const end = normalizeHexColor(range.end);
+  if (!start || !end) return '';
+  return `${start},${end}`;
+}
+
+function resolveHeatmapLevels(baseLevels = [], customLevels = null) {
+  const parsed = parseHeatmapCustomLevels(customLevels);
+  const out = [];
+  for (let i = 0; i < 5; i++) {
+    out.push(parsed?.[i] || baseLevels[i] || HOST_DEFAULT_PALETTES.dark.heatLevels[i]);
+  }
+  return out;
+}
+
 function normalizeColorScheme(val) {
   const key = String(val || '').trim();
   return VALID_COLOR_SCHEMES.includes(key) ? key : 'default';
@@ -334,16 +521,24 @@ function detectHostThemeMode(panelNode) {
   return 'dark';
 }
 
-function applyColorSchemeToPanel(panelNode, schemeId = 'default') {
+function applyColorSchemeToPanel(panelNode, schemeId = 'default', customHeatLevels = null) {
   const normalized = normalizeColorScheme(schemeId);
   const targets = [panelNode?.parentElement, panelNode].filter((el) => el && el.style);
   const preset = normalized !== 'default' ? COLOR_SCHEME_PRESETS[normalized] : null;
+  const parsedCustomHeat = parseHeatmapCustomLevels(customHeatLevels);
 
   for (const el of targets) {
     el.setAttribute?.('data-usage-color-scheme', normalized);
     if (!preset) {
       for (const cssVar of MANAGED_CSS_VARS) {
         el.style.removeProperty?.(cssVar);
+      }
+      if (parsedCustomHeat) {
+        for (let i = 0; i < 5; i++) {
+          if (parsedCustomHeat[i]) {
+            el.style.setProperty?.(`--ag-custom-heat-lvl-${i}`, parsedCustomHeat[i]);
+          }
+        }
       }
       continue;
     }
@@ -368,11 +563,11 @@ function applyColorSchemeToPanel(panelNode, schemeId = 'default') {
       '--ag-custom-token-accent': preset.accent,
       '--ag-ring-warn': preset.costAccent,
       '--ag-text-warn': preset.costTextAccent || preset.costAccent,
-      '--ag-custom-heat-lvl-0': preset.heatLevels[0],
-      '--ag-custom-heat-lvl-1': preset.heatLevels[1],
-      '--ag-custom-heat-lvl-2': preset.heatLevels[2],
-      '--ag-custom-heat-lvl-3': preset.heatLevels[3],
-      '--ag-custom-heat-lvl-4': preset.heatLevels[4]
+      '--ag-custom-heat-lvl-0': parsedCustomHeat?.[0] || preset.heatLevels[0],
+      '--ag-custom-heat-lvl-1': parsedCustomHeat?.[1] || preset.heatLevels[1],
+      '--ag-custom-heat-lvl-2': parsedCustomHeat?.[2] || preset.heatLevels[2],
+      '--ag-custom-heat-lvl-3': parsedCustomHeat?.[3] || preset.heatLevels[3],
+      '--ag-custom-heat-lvl-4': parsedCustomHeat?.[4] || preset.heatLevels[4]
     };
     for (const [cssVar, value] of Object.entries(vars)) {
       el.style.setProperty?.(cssVar, value);
@@ -408,10 +603,16 @@ function resolveCssVarColor(docRef, winRef, scopeEl, cssExpr, fallback) {
   }
 }
 
-function resolveEffectivePalette(panelNode, schemeId = 'default') {
+function resolveEffectivePalette(panelNode, schemeId = 'default', customHeatLevels = null) {
   const normalized = normalizeColorScheme(schemeId);
+  const parsedCustomHeat = parseHeatmapCustomLevels(customHeatLevels);
   if (normalized !== 'default' && COLOR_SCHEME_PRESETS[normalized]) {
-    return COLOR_SCHEME_PRESETS[normalized];
+    const preset = COLOR_SCHEME_PRESETS[normalized];
+    if (!parsedCustomHeat) return preset;
+    return Object.freeze({
+      ...preset,
+      heatLevels: Object.freeze(resolveHeatmapLevels(preset.heatLevels, parsedCustomHeat))
+    });
   }
 
   const hostMode = detectHostThemeMode(panelNode);
@@ -419,7 +620,11 @@ function resolveEffectivePalette(panelNode, schemeId = 'default') {
   const docRef = panelNode?.ownerDocument || globalThis.document;
   const winRef = docRef?.defaultView || globalThis.window;
   if (!panelNode || typeof winRef?.getComputedStyle !== 'function') {
-    return base;
+    if (!parsedCustomHeat) return base;
+    return Object.freeze({
+      ...base,
+      heatLevels: Object.freeze(resolveHeatmapLevels(base.heatLevels, parsedCustomHeat))
+    });
   }
 
   const gcs = (el) => {
@@ -468,8 +673,12 @@ function resolveEffectivePalette(panelNode, schemeId = 'default') {
 
   const heatLevels = [];
   for (let i = 0; i < 5; i++) {
-    const cssExpr = `var(--ag-custom-heat-lvl-${i}, ${base.heatLevels[i]})`;
-    heatLevels.push(resolveCssVarColor(docRef, winRef, panelNode, cssExpr, base.heatLevels[i]));
+    if (parsedCustomHeat?.[i]) {
+      heatLevels.push(parsedCustomHeat[i]);
+    } else {
+      const cssExpr = `var(--ag-custom-heat-lvl-${i}, ${base.heatLevels[i]})`;
+      heatLevels.push(resolveCssVarColor(docRef, winRef, panelNode, cssExpr, base.heatLevels[i]));
+    }
   }
 
   return Object.freeze({
@@ -498,7 +707,19 @@ module.exports = {
   VALID_COLOR_SCHEMES,
   HOST_DEFAULT_PALETTES,
   COLOR_SCHEME_PRESETS,
+  COLOR_PICKER_PRESETS,
   MANAGED_CSS_VARS,
+  normalizeHexColor,
+  hexToRgb,
+  rgbToHex,
+  hexToHsv,
+  hsvToHex,
+  interpolateHexColors,
+  parseHeatmapCustomLevels,
+  formatHeatmapCustomLevels,
+  parseHeatmapCustomRange,
+  formatHeatmapCustomRange,
+  resolveHeatmapLevels,
   normalizeColorScheme,
   getColorSchemeLabel,
   detectHostThemeMode,

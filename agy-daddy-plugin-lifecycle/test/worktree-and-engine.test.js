@@ -1,0 +1,189 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+
+const { ApprovalQueue } = require('../../agy-daddy-host/src/core/approval-queue');
+const { HostGitService } = require('../../agy-daddy-host/src/core/git-service');
+const { LifecycleEngine } = require('../src/lifecycle-engine');
+
+function setupGitRepoWithBareRemote(remoteOriginUrl = '') {
+  const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-lc-wt-'));
+  const bareDir = path.join(baseDir, 'bare.git');
+  const repoDir = path.join(baseDir, 'repo');
+
+  execFileSync('git', ['init', '--bare', '-b', 'main', bareDir], { stdio: 'ignore' });
+  execFileSync('git', ['init', '-b', 'main', repoDir], { stdio: 'ignore' });
+  execFileSync('git', ['-C', repoDir, 'config', 'user.email', 'test@example.com'], { stdio: 'ignore' });
+  execFileSync('git', ['-C', repoDir, 'config', 'user.name', 'Test User'], { stdio: 'ignore' });
+
+  fs.mkdirSync(path.join(repoDir, '.github'), { recursive: true });
+  fs.writeFileSync(path.join(repoDir, 'README.md'), '# demo\n', 'utf8');
+  fs.writeFileSync(path.join(repoDir, '.gitignore'), 'node_modules/\n', 'utf8');
+  fs.writeFileSync(path.join(repoDir, '.github', 'PULL_REQUEST_TEMPLATE.md'), '## Changes\n- ...', 'utf8');
+
+  execFileSync('git', ['-C', repoDir, 'add', '.'], { stdio: 'ignore' });
+  execFileSync('git', ['-C', repoDir, 'commit', '-m', 'init'], { stdio: 'ignore' });
+  execFileSync('git', ['-C', repoDir, 'remote', 'add', 'bare', bareDir], { stdio: 'ignore' });
+  execFileSync('git', ['-C', repoDir, 'push', '-u', 'bare', 'main'], { stdio: 'ignore' });
+  if (remoteOriginUrl) {
+    execFileSync('git', ['-C', repoDir, 'remote', 'add', 'origin', remoteOriginUrl], { stdio: 'ignore' });
+  }
+  return { baseDir, repoDir, bareDir };
+}
+
+async function waitForPending(queue, count = 1, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const list = queue.list({ status: 'pending' });
+    if (list.length >= count) return list;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  return queue.list({ status: 'pending' });
+}
+
+test('Worktree derivation is idempotent, writes CURRENT_TASK.md, excludes via .git/info/exclude, and keeps git status clean', async (t) => {
+  const { baseDir, repoDir } = setupGitRepoWithBareRemote('https://github.com/agy-daddy/demo.git');
+  const queue = new ApprovalQueue();
+  const gitService = new HostGitService({ approvalQueue: queue, recoveryDir: path.join(baseDir, 'recovery'), allowFileProtocol: true });
+
+  t.after(() => {
+    queue.dispose();
+    fs.rmSync(baseDir, { recursive: true, force: true });
+  });
+
+  const scopedGit = gitService.createScopedApi('agy-daddy.lifecycle', {
+    permissions: ['git:read', 'git:write']
+  });
+
+  const githubCalls = [];
+  const host = {
+    git: scopedGit,
+    approvals: queue.createScopedApi('agy-daddy.lifecycle', { permissions: ['approvals:request'], trustLevel: 'T0' }),
+    services: {
+      async call(svc, method, params) {
+        githubCalls.push({ svc, method, params });
+        if (method === 'getIssue') {
+          return {
+            ok: true,
+            issue: {
+              number: 17,
+              title: 'Add lifecycle engine',
+              body: 'Full details for issue 17',
+              state: 'open',
+              url: 'https://github.com/agy-daddy/demo/issues/17'
+            }
+          };
+        }
+        if (method === 'listIssues') {
+          return {
+            ok: true,
+            issues: [{ number: 17, title: 'Add lifecycle engine', state: 'open' }]
+          };
+        }
+        if (method === 'listPulls') {
+          return { ok: true, pulls: [] };
+        }
+        if (method === 'createPull') {
+          return { ok: true, pull: { number: 99, state: 'open', headRefName: params.head, title: params.title, body: params.body } };
+        }
+        if (method === 'mergePull') {
+          return { ok: true, merged: true, number: params.number };
+        }
+        return { ok: true };
+      }
+    }
+  };
+
+  const engine = new LifecycleEngine({ host });
+  t.after(async () => engine.dispose());
+
+  // 1. Derive worktree first time
+  const wt1 = await engine.deriveWorktree({ repoPath: repoDir, taskId: '#17' });
+  assert.equal(wt1.ok, true);
+  assert.equal(wt1.reused, false);
+  assert.equal(wt1.branch, 'feat/issue-17');
+  assert.ok(fs.existsSync(wt1.contextFilePath));
+
+  const taskMd = fs.readFileSync(wt1.contextFilePath, 'utf8');
+  assert.ok(taskMd.includes('taskId: "#17"'));
+  assert.ok(taskMd.includes('Full details for issue 17'));
+
+  // .git/info/exclude updated, .gitignore untouched, git status --porcelain empty
+  const excludeText = fs.readFileSync(wt1.excludePath, 'utf8');
+  assert.ok(excludeText.includes('.agents/CURRENT_TASK.md'));
+  assert.equal(fs.readFileSync(path.join(wt1.worktreePath, '.gitignore'), 'utf8'), 'node_modules/\n');
+  const porcelain = execFileSync('git', ['-C', wt1.worktreePath, 'status', '--porcelain'], { encoding: 'utf8' });
+  assert.equal(porcelain.trim(), '');
+
+  // 2. Re-trigger deriveWorktree -> idempotent reuse
+  const wt2 = await engine.deriveWorktree({ repoPath: repoDir, taskId: '#17' });
+  assert.equal(wt2.reused, true);
+  assert.equal(wt2.worktreePath, wt1.worktreePath);
+
+  // 3. Stage should now be Work
+  const list1 = await engine.listTasks({ repoPath: repoDir });
+  assert.equal(list1.tasks[0].stage, 'Work');
+
+  // 4. Write a file in worktree -> submitForReview commits it
+  fs.writeFileSync(path.join(wt1.worktreePath, 'feature.txt'), 'hello\n', 'utf8');
+  const listDirty = await engine.listTasks({ repoPath: repoDir });
+  assert.equal(listDirty.tasks[0].stage, 'Review');
+
+  const submitRes = await engine.submitForReview({
+    repoPath: repoDir,
+    taskId: '#17',
+    message: 'feat: implement #17'
+  });
+  assert.equal(submitRes.ok, true);
+
+  // 5. Rejects forbidden bypass flags
+  await assert.rejects(
+    () => engine.createPullRequest({ repoPath: repoDir, taskId: '#17', noVerify: true }),
+    (err) => err.code === 'FORBIDDEN_BYPASS_FLAG'
+  );
+
+  // 6. Push (ApprovalQueue) + createPull (reads PR template + fills Closes #17)
+  // Point origin to bareDir for push test while keeping github remote name or using bare remote
+  execFileSync('git', ['-C', wt1.worktreePath, 'remote', 'set-url', 'origin', execFileSync('git', ['-C', repoDir, 'remote', 'get-url', 'bare'], { encoding: 'utf8' }).trim()], { stdio: 'ignore' });
+  // Re-add github remote as upstream so detectGitHubRemote still sees github.com
+  execFileSync('git', ['-C', repoDir, 'remote', 'add', 'github', 'https://github.com/agy-daddy/demo.git'], { stdio: 'ignore' });
+
+  const prPromise = engine.createPullRequest({
+    repoPath: repoDir,
+    taskId: '#17',
+    worktreePath: wt1.worktreePath
+  });
+  const pendingPush = await waitForPending(queue, 1);
+  assert.equal(pendingPush.length, 1);
+  assert.equal(pendingPush[0].actionType, 'git.push');
+  queue.resolve(pendingPush[0].approvalId, { decision: 'approved', actor: 'hubert' });
+
+  const prRes = await prPromise;
+  assert.equal(prRes.ok, true);
+  assert.equal(prRes.pull.number, 99);
+  assert.ok(prRes.pull.body.includes('## Changes'));
+  assert.ok(prRes.pull.body.includes('Closes #17'));
+
+  // 7. mergePull delegates to github service + optional removeWorktree (ApprovalQueue)
+  const mergePromise = engine.mergePull({
+    repoPath: repoDir,
+    number: 99,
+    cleanupWorktree: true,
+    worktreePath: wt1.worktreePath,
+    taskId: '#17'
+  });
+  const pendingRm = await waitForPending(queue, 1);
+  assert.equal(pendingRm.length, 1);
+  assert.equal(pendingRm[0].actionType, 'git.removeWorktree');
+  queue.resolve(pendingRm[0].approvalId, { decision: 'approved', actor: 'hubert' });
+
+  const mergeRes = await mergePromise;
+  assert.equal(mergeRes.ok, true);
+  assert.equal(mergeRes.merge.merged, true);
+  assert.equal(fs.existsSync(wt1.worktreePath), false);
+});

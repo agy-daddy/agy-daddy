@@ -770,6 +770,47 @@
         "zh-CN": "GitHub 认证与服务连接层",
         "en": "GitHub Auth & Service Connector"
       }
+    },
+    {
+      "id": "agy-daddy.lifecycle",
+      "shortName": "lifecycle",
+      "publisher": "agy-daddy",
+      "name": "项目全生命周期控制台",
+      "description": {
+        "zh-CN": "串联 Issue/任务、Worktree 并行分支、Headless 后台调度、审批门禁与 PR/CI/发布的项目全生命周期控制台",
+        "en": "Project lifecycle console connecting issues/tasks, parallel worktrees, headless background scheduling, approval gates, and PR/CI/releases"
+      },
+      "layer": 1,
+      "category": "productivity",
+      "tags": [
+        "lifecycle",
+        "worktree",
+        "github",
+        "mcp",
+        "automation"
+      ],
+      "permissions": [
+        "git:read",
+        "git:write",
+        "approvals:request",
+        "process:spawn",
+        "fs:plugin-data",
+        "fs:user-files",
+        "agents:adapter",
+        "bridge:route"
+      ],
+      "trustLevel": "T0",
+      "defaultEnabled": true,
+      "version": "1.2.0",
+      "npmPackage": "@agy-daddy/plugin-lifecycle",
+      "repo": "https://github.com/agy-daddy/agy-daddy.git",
+      "subpath": "agy-daddy-plugin-lifecycle",
+      "localRepo": "agy-daddy-plugin-lifecycle",
+      "manifestSha512": "sha512-neUHk765sRTQyTHPfQkq0kPVSvmFbE0SfcETT3eF2axneON/0fNZBPR6y6J+3TgMgd5A8wDbeoTmL85+aUzTTw==",
+      "displayName": {
+        "zh-CN": "项目全生命周期控制台",
+        "en": "Project Lifecycle Console"
+      }
     }
   ]
 }

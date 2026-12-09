@@ -24,7 +24,7 @@ test('parseReleaseTag resolves coordinated root tags and package-scoped tags', (
   const allRes = parseReleaseTag('v1.0.0', ROOT_DIR);
   assert.equal(allRes.kind, 'all');
   assert.equal(allRes.expectedVersion, '1.0.0');
-  assert.equal(allRes.targets.length, 22);
+  assert.equal(allRes.targets.length, 23);
 
   const rcRes = parseReleaseTag('v1.2.3-rc.1', ROOT_DIR);
   assert.equal(rcRes.kind, 'all');
@@ -74,16 +74,16 @@ test('resolveEnvironmentConfig isolates dev / next / latest channels and allows 
 
 test('validateReleaseConsistency passes on current monorepo packages and catches version drift', () => {
   const packages = listPublishablePackages(ROOT_DIR);
-  assert.equal(packages.length, 22);
+  assert.equal(packages.length, 23);
 
   const okRes = validateReleaseConsistency({ rootDir: ROOT_DIR, packages });
   assert.equal(okRes.ok, true);
-  assert.equal(okRes.checked.length, 22);
+  assert.equal(okRes.checked.length, 23);
 
   const rootVersion = require(path.join(ROOT_DIR, 'package.json')).version;
   const coordinatedRes = validateReleaseConsistency({ rootDir: ROOT_DIR, packages, expectedVersion: rootVersion });
   assert.equal(coordinatedRes.ok, true, `Coordinated release version drift: ${coordinatedRes.errors.join('; ')}`);
-  assert.equal(coordinatedRes.checked.length, 22);
+  assert.equal(coordinatedRes.checked.length, 23);
 
   const exactRes = validateReleaseConsistency({ rootDir: ROOT_DIR, packages: [packages[0]], expectedVersion: packages[0].version });
   assert.equal(exactRes.ok, true);
@@ -91,7 +91,7 @@ test('validateReleaseConsistency passes on current monorepo packages and catches
 
   const driftRes = validateReleaseConsistency({ rootDir: ROOT_DIR, packages, expectedVersion: '9.9.9' });
   assert.equal(driftRes.ok, false);
-  assert.equal(driftRes.errors.length, 22);
+  assert.equal(driftRes.errors.length, 23);
 });
 
 test('publishRelease dry-run emits public access & dist-tag commands without mutating registry', () => {

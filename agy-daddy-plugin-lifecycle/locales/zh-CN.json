@@ -1,0 +1,10 @@
+{
+  "plugin.name": "项目全生命周期控制台",
+  "stage.plan": "规划",
+  "stage.work": "开发",
+  "stage.review": "审查",
+  "stage.ship": "交付",
+  "stage.done": "完成",
+  "error.githubUnavailable": "agy-daddy.github 服务不可用，请先启用并完成认证配置。",
+  "error.tasksConflict": "本地 TASKS.md 已被外部修改，请刷新后再保存。"
+}

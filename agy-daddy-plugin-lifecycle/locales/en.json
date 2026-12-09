@@ -1,0 +1,10 @@
+{
+  "plugin.name": "Project Lifecycle Console",
+  "stage.plan": "Plan",
+  "stage.work": "Work",
+  "stage.review": "Review",
+  "stage.ship": "Ship",
+  "stage.done": "Done",
+  "error.githubUnavailable": "agy-daddy.github service is unavailable. Please enable it or configure authentication.",
+  "error.tasksConflict": "Local TASKS.md was modified externally; please reload before saving."
+}

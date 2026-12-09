@@ -1,0 +1,60 @@
+{
+  "title": { "zh-CN": "项目全生命周期控制台", "en": "Project Lifecycle Console" },
+  "fields": [
+    {
+      "key": "maxConcurrency",
+      "type": "number",
+      "default": 2,
+      "min": 1,
+      "max": 16,
+      "group": { "zh-CN": "Headless 并发调度", "en": "Headless Concurrency" },
+      "label": { "zh-CN": "最大并发任务数", "en": "Max Concurrent Tasks" },
+      "description": { "zh-CN": "后台同时运行的 Headless CLI 编码任务上限，超出部分进入 FIFO 队列自动补位", "en": "Maximum concurrent headless CLI coding tasks; excess tasks enter a FIFO queue" }
+    },
+    {
+      "key": "headlessRunner",
+      "type": "enum",
+      "default": "agy",
+      "group": { "zh-CN": "Headless 并发调度", "en": "Headless Concurrency" },
+      "options": [
+        { "value": "agy", "label": { "zh-CN": "Antigravity CLI (agy -p)", "en": "Antigravity CLI (agy -p)" } },
+        { "value": "external", "label": { "zh-CN": "外部 CLI Agent (ExternalAgentManager)", "en": "External CLI Agent (ExternalAgentManager)" } }
+      ],
+      "label": { "zh-CN": "后台执行器", "en": "Headless Runner" },
+      "description": { "zh-CN": "选择后台自动编码使用的 CLI 执行器", "en": "Select the CLI runner for background coding sessions" }
+    },
+    {
+      "key": "externalAdapterId",
+      "type": "string",
+      "default": "",
+      "visibleWhen": { "key": "headlessRunner", "equals": "external" },
+      "group": { "zh-CN": "Headless 并发调度", "en": "Headless Concurrency" },
+      "label": { "zh-CN": "外部 Agent 适配器 ID", "en": "External Agent Adapter ID" },
+      "description": { "zh-CN": "当后台执行器为 external 时使用的适配器 ID", "en": "Adapter ID used when headlessRunner is set to external" }
+    },
+    {
+      "key": "watchEnabled",
+      "type": "boolean",
+      "default": false,
+      "group": { "zh-CN": "新 Issue 自动监听", "en": "New Issue Watcher" },
+      "label": { "zh-CN": "启用新 Issue 自动编码监听", "en": "Enable New Issue Auto-Code Watcher" },
+      "description": { "zh-CN": "开启后定期检查白名单作者或指定标签的新 Issue 并发起人工确认 Hook", "en": "Poll for new issues matching allowlisted authors or labels and trigger confirmation hook" }
+    },
+    {
+      "key": "watchRequireConfirmation",
+      "type": "boolean",
+      "default": true,
+      "group": { "zh-CN": "新 Issue 自动监听", "en": "New Issue Watcher" },
+      "label": { "zh-CN": "启动自动编码前需要人工确认", "en": "Require Human Confirmation Before Auto-Code" },
+      "description": { "zh-CN": "默认通过 Host ApprovalQueue 向桌面、Web 与通知渠道发起确认；仅受信任私有仓可关闭", "en": "Request approval via Host ApprovalQueue before starting background coding" }
+    },
+    {
+      "key": "watchLabel",
+      "type": "string",
+      "default": "agy:auto",
+      "group": { "zh-CN": "新 Issue 自动监听", "en": "New Issue Watcher" },
+      "label": { "zh-CN": "触发标签过滤", "en": "Trigger Label Filter" },
+      "description": { "zh-CN": "仅当 Issue 包含该标签时触发（留空则仅按作者白名单过滤）", "en": "Only trigger on issues carrying this label (leave empty to filter by author only)" }
+    }
+  ]
+}

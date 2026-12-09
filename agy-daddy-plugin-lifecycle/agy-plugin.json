@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "id": "agy-daddy.lifecycle",
+  "publisher": "agy-daddy",
+  "version": "1.2.0",
+  "license": "MIT",
+  "displayName": {
+    "zh-CN": "项目全生命周期控制台",
+    "en": "Project Lifecycle Console"
+  },
+  "description": {
+    "zh-CN": "串联 Issue/任务、Worktree 并行分支、Headless 后台调度、审批门禁与 PR/CI/发布的项目全生命周期控制台",
+    "en": "Project lifecycle console connecting issues/tasks, parallel worktrees, headless background scheduling, approval gates, and PR/CI/releases"
+  },
+  "engines": {
+    "agyDaddy": "^1.0.0",
+    "antigravity": ">=2.32.0"
+  },
+  "main": "./src/node.js",
+  "world": "isolated",
+  "activationEvents": [
+    "onStartup"
+  ],
+  "consumes": {
+    "github": {
+      "version": "^1.0.0",
+      "optional": true
+    }
+  },
+  "provides": {
+    "services": {
+      "lifecycle": {
+        "version": "1.0.0",
+        "realm": "node"
+      }
+    },
+    "events": [
+      "lifecycle:tasks-changed@1",
+      "lifecycle:session-changed@1",
+      "lifecycle:auto-code-requested@1"
+    ],
+    "states": [
+      "state:lifecycle.snapshot@1"
+    ]
+  },
+  "permissions": [
+    "git:read",
+    "git:write",
+    "approvals:request",
+    "process:spawn",
+    "fs:plugin-data",
+    "fs:user-files",
+    "agents:adapter",
+    "bridge:route"
+  ],
+  "contributes": {
+    "settings": {
+      "schema": "./settings.schema.json"
+    },
+    "native": {
+      "mcp": "./native/mcp.json"
+    },
+    "locales": "./locales"
+  }
+}

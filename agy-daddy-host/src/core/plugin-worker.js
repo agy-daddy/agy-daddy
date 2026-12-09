@@ -412,10 +412,23 @@ if (require.main === module) {
     }
   }
 
+  const DEFAULT_APPROVAL_IPC_TIMEOUT_MS = 302000;
+  const MAX_WORKER_IPC_TIMEOUT_MS = 310000;
+
+  function resolveApprovalIpcTimeoutMs(approvalTimeoutMs) {
+    const raw = Number(approvalTimeoutMs);
+    if (Number.isFinite(raw) && raw > 0) {
+      return Math.min(MAX_WORKER_IPC_TIMEOUT_MS, Math.max(1000, Math.floor(raw) + 2000));
+    }
+    return DEFAULT_APPROVAL_IPC_TIMEOUT_MS;
+  }
+
   function callParent(action, payload, timeoutMs) {
     const id = ++rpcSeq;
     const defaultTimeout = action === 'rpcCall' ? 25000 : 8000;
-    const limit = Number(timeoutMs) > 0 ? Math.min(60000, Math.max(1000, Number(timeoutMs))) : defaultTimeout;
+    const limit = Number(timeoutMs) > 0
+      ? Math.min(MAX_WORKER_IPC_TIMEOUT_MS, Math.max(1000, Number(timeoutMs)))
+      : defaultTimeout;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pendingRpc.delete(id);
@@ -437,6 +450,9 @@ if (require.main === module) {
       if (msg.error) {
         const err = new Error(msg.error);
         if (msg.errorCode) err.code = msg.errorCode;
+        if (msg.errorDetails && typeof msg.errorDetails === 'object' && !Array.isArray(msg.errorDetails)) {
+          err.details = msg.errorDetails;
+        }
         pending.reject(err);
       } else pending.resolve(msg.result);
       return;
@@ -987,16 +1003,32 @@ if (require.main === module) {
           listRecoveryPoints: (params = {}) => callParent('git:listRecoveryPoints', params || {}),
           accept: (params = {}) => callParent('git:accept', params || {}),
           reject: (params = {}) => callParent('git:reject', params || {}),
-          restoreRecoveryPoint: (params = {}) => callParent('git:restoreRecoveryPoint', params || {}),
+          restoreRecoveryPoint: (params = {}) => callParent(
+            'git:restoreRecoveryPoint',
+            params || {},
+            resolveApprovalIpcTimeoutMs(params?.approvalTimeoutMs)
+          ),
           listBranches: (params = {}) => callParent('git:listBranches', params || {}),
           createBranch: (params = {}) => callParent('git:createBranch', params || {}),
           checkoutBranch: (params = {}) => callParent('git:checkoutBranch', params || {}),
           commit: (params = {}) => callParent('git:commit', params || {}),
-          push: (params = {}) => callParent('git:push', params || {}),
-          merge: (params = {}) => callParent('git:merge', params || {}),
+          push: (params = {}) => callParent(
+            'git:push',
+            params || {},
+            resolveApprovalIpcTimeoutMs(params?.approvalTimeoutMs)
+          ),
+          merge: (params = {}) => callParent(
+            'git:merge',
+            params || {},
+            resolveApprovalIpcTimeoutMs(params?.approvalTimeoutMs)
+          ),
           listWorktrees: (params = {}) => callParent('git:listWorktrees', params || {}),
           createWorktree: (params = {}) => callParent('git:createWorktree', params || {}),
-          removeWorktree: (params = {}) => callParent('git:removeWorktree', params || {})
+          removeWorktree: (params = {}) => callParent(
+            'git:removeWorktree',
+            params || {},
+            resolveApprovalIpcTimeoutMs(params?.approvalTimeoutMs)
+          )
         },
         github: {
           getRepoInfo: (params = {}) => callParent('github:repoInfo', params || {}),
@@ -1017,7 +1049,7 @@ if (require.main === module) {
           mergePull: (params = {}) => callParent(
             'github:mergePull',
             params || {},
-            Number(params?.approvalTimeoutMs) > 0 ? Number(params.approvalTimeoutMs) + 2000 : 60000
+            resolveApprovalIpcTimeoutMs(params?.approvalTimeoutMs)
           )
         },
         approvals: {
@@ -1025,12 +1057,12 @@ if (require.main === module) {
           waitForDecision: (approvalId, options = {}) => callParent(
             'approvals:waitForDecision',
             { approvalId, options: {} },
-            options?.timeoutMs || 60000
+            options?.timeoutMs || DEFAULT_APPROVAL_IPC_TIMEOUT_MS
           ),
           requestAndWait: (input = {}, options = {}) => callParent(
             'approvals:requestAndWait',
             { input: input || {}, options: {} },
-            options?.timeoutMs || (Number(input?.ttlMs) > 0 ? Number(input.ttlMs) + 2000 : 60000)
+            options?.timeoutMs || resolveApprovalIpcTimeoutMs(input?.ttlMs)
           ),
           resolve: (approvalId, input = {}) => callParent('approvals:resolve', { approvalId, input: input || {} }),
           cancel: (approvalId, input = {}) => callParent('approvals:cancel', { approvalId, input: input || {} }),
@@ -1123,7 +1155,8 @@ if (require.main === module) {
         },
         workspace: {
           listWorktreeSessions: (filters = {}) => callParent('workspace:listWorktreeSessions', filters || {}),
-          getWorktreeExposureConfig: () => callParent('workspace:getWorktreeExposureConfig', {})
+          getWorktreeExposureConfig: () => callParent('workspace:getWorktreeExposureConfig', {}),
+          setWorktreeExposureConfig: (config = {}) => callParent('workspace:setWorktreeExposureConfig', config || {})
         }
       };
       hostProxyRef = hostProxy;

@@ -820,6 +820,7 @@ export interface WorkspaceHostApi {
     status?: WorktreeSessionStatus;
   }): Promise<WorktreeSessionsSnapshot>;
   getWorktreeExposureConfig(): WorktreeExposureConfig | Promise<WorktreeExposureConfig>;
+  setWorktreeExposureConfig(config: Partial<WorktreeExposureConfig>): Promise<WorktreeExposureConfig>;
 }
 
 export type ApprovalRiskLevel = 'low' | 'medium' | 'high' | 'critical';

@@ -1026,3 +1026,141 @@ test('CdpClient: 连接后 ws error 持久化监听不崩溃，且 Runtime.enabl
   assert.equal(runtimeEnableAttempts, 2);
   retryClient.close();
 });
+
+test('isolated-runtime: 按需裁剪与静态压缩显著降低体积并保持全能力与单插件重载隔离', async () => {
+  const vm = require('node:vm');
+  const { buildIsolatedWorldPluginScript } = require('../src/core/injector');
+  const { compactJs, detectIsolatedCapabilities } = require('../src/core/isolated-runtime');
+
+  // 1. compactJs 正确保留字符串、正则与 ASI 换行，同时消除注释与缩进
+  const compacted = compactJs(`
+    // line comment
+    /* block
+       comment */
+    function check(x) {
+      var re = /https?:\\/\\/[/*]+/gi;
+      var s = "keep // comment /* inside */";
+      return x ? re.test(s) : false;
+    }
+  `);
+  new vm.Script(compacted);
+  assert.equal(compacted.includes('line comment'), false);
+  assert.equal(compacted.includes('block'), false);
+  assert.equal(compacted.includes('keep // comment /* inside */'), true);
+
+  // 2. 轻量插件仅保留声明/使用的能力（无 redactor/settingsPage/rightSidebar/svgSanitizer/sendText）
+  const minimalSrc = `module.exports = { mount(ctx) { ctx.topbar.registerUnit({ id: 'u1', label: 'Hi' }); } };`;
+  const minimalCaps = detectIsolatedCapabilities(minimalSrc);
+  assert.equal(minimalCaps.topbar, true);
+  assert.equal(minimalCaps.redactor, false);
+  assert.equal(minimalCaps.settingsPage, false);
+  assert.equal(minimalCaps.rightSidebar, false);
+  assert.equal(minimalCaps.svgSanitizer, false);
+  assert.equal(minimalCaps.sendText, false);
+
+  const minimalScript = buildIsolatedWorldPluginScript('third.minimal', minimalSrc, {
+    xworldChannelName: '__agy_xworld_test',
+    xworldNonce: 'test',
+    anchorsRegistry: { anchors: { 'composer.editor': { versions: [{ selectors: ['#ed'] }] } } }
+  });
+  const fullScript = buildIsolatedWorldPluginScript('third.full', minimalSrc, {
+    xworldChannelName: '__agy_xworld_test',
+    xworldNonce: 'test',
+    anchorsRegistry: { anchors: { 'composer.editor': { versions: [{ selectors: ['#ed'] }] } } },
+    fullRuntime: true
+  });
+  new vm.Script(minimalScript);
+  new vm.Script(fullScript);
+  assert.ok(
+    Buffer.byteLength(minimalScript, 'utf8') < 25 * 1024,
+    `minimal script should be < 25KB, got ${Buffer.byteLength(minimalScript, 'utf8')}`
+  );
+  assert.ok(
+    Buffer.byteLength(minimalScript, 'utf8') < Buffer.byteLength(fullScript, 'utf8') * 0.35,
+    'pruned minimal script should be < 35% of full runtime size'
+  );
+  assert.equal(minimalScript.includes('RIGHT_SIDEBAR_INVALID_ENTRY'), false);
+  assert.equal(minimalScript.includes('SETTINGS_PAGE_INVALID_ENTRY'), false);
+  assert.equal(minimalScript.includes('createRedactor'), false);
+
+  // 3. 验证单插件部分重载/dispose 不影响同页面另一独立隔离世界插件
+  const events = [];
+  const doc = {
+    listeners: new Map(),
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      this.listeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(ev) {
+      for (const fn of Array.from(this.listeners.get(ev.type) || [])) {
+        fn(ev);
+      }
+      if (ev.detail && ev.detail.direction === 'to-main' && ev.detail.reqId) {
+        queueMicrotask(() => {
+          this.dispatchEvent({
+            type: ev.type,
+            detail: { direction: 'to-isolated', reqId: ev.detail.reqId, reply: { ok: true, value: true } }
+          });
+        });
+      }
+      return true;
+    }
+  };
+
+  function makeIsoSandbox() {
+    const sb = {
+      document: doc,
+      CustomEvent: class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
+      setTimeout, clearTimeout, setInterval, clearInterval,
+      Map, Set, Promise, Object, Array, Proxy, Error, TypeError, RegExp, JSON, Math, Date, Number, String, Boolean, isFinite
+    };
+    sb.globalThis = sb;
+    sb.window = sb;
+    sb.self = sb;
+    return sb;
+  }
+
+  const sbA = makeIsoSandbox();
+  const sbB1 = makeIsoSandbox();
+  const sbB2 = makeIsoSandbox();
+  const scriptA = buildIsolatedWorldPluginScript('plugin.a', `
+    module.exports = {
+      mount(ctx) {
+        ctx.events.on('ping', (p) => globalThis.__aHits.push(p));
+      }
+    };
+  `, { xworldChannelName: '__agy_xworld_iso', xworldNonce: 'n1' });
+  sbA.__aHits = events;
+  await vm.runInNewContext(scriptA, sbA);
+
+  const scriptB1 = buildIsolatedWorldPluginScript('plugin.b', `
+    module.exports = {
+      mount(ctx) { globalThis.__bVer = 1; },
+      dispose() { globalThis.__bDisposed = true; }
+    };
+  `, { xworldChannelName: '__agy_xworld_iso', xworldNonce: 'n1' });
+  await vm.runInNewContext(scriptB1, sbB1);
+  assert.equal(sbB1.__bVer, 1);
+
+  // 重载 plugin.b（仅清理 plugin.b，plugin.a 仍存活）
+  await sbB1.__agyIsolatedDispose();
+  assert.equal(sbB1.__bDisposed, true);
+  assert.equal(typeof sbA.__agyIsolatedDispose, 'function');
+
+  const scriptB2 = buildIsolatedWorldPluginScript('plugin.b', `
+    module.exports = { mount(ctx) { globalThis.__bVer = 2; } };
+  `, { xworldChannelName: '__agy_xworld_iso', xworldNonce: 'n1' });
+  await vm.runInNewContext(scriptB2, sbB2);
+  assert.equal(sbB2.__bVer, 2);
+
+  doc.dispatchEvent({
+    type: '__agy_xworld_iso',
+    detail: { direction: 'to-isolated', event: 'bus.event', topic: 'ping', payload: { ok: true } }
+  });
+  assert.deepEqual(events, [{ ok: true }]);
+  await sbA.__agyIsolatedDispose();
+  await sbB2.__agyIsolatedDispose();
+});

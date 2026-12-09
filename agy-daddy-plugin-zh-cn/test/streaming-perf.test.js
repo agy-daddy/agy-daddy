@@ -790,3 +790,96 @@ test('P3 zh-cn: wide subtree uses resumable cursor so lowering nodeBudget bounds
     else globalThis.cancelAnimationFrame = origCancelRaf;
   }
 });
+
+test('AGYD-153 zh-cn: data-agy-shared-dom-signal=1 eliminates childList MutationObserver, handles host:dom-mutated@1 roots, and cleans up on dispose', async () => {
+  const doc = createMockDocument([]);
+  doc.documentElement.setAttribute('data-agy-shared-dom-signal', '1');
+  const observers = [];
+  const origMO = globalThis.MutationObserver;
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancelRaf = globalThis.cancelAnimationFrame;
+  const rafQueue = [];
+
+  class SpyMO {
+    constructor(cb) {
+      this.cb = cb;
+      this.observed = [];
+      this.disconnected = false;
+      this.callbackCount = 0;
+      observers.push(this);
+    }
+    observe(target, opts) {
+      this.observed.push({ target, opts });
+    }
+    disconnect() {
+      this.disconnected = true;
+    }
+    takeRecords() { return []; }
+    emit(records) {
+      if (!this.disconnected) {
+        this.callbackCount++;
+        this.cb(records);
+      }
+    }
+  }
+
+  globalThis.MutationObserver = SpyMO;
+  globalThis.requestAnimationFrame = (fn) => { rafQueue.push(fn); return rafQueue.length; };
+  globalThis.cancelAnimationFrame = () => {};
+
+  const domListeners = new Set();
+  let unsubscribed = false;
+  try {
+    const baseCtx = createMinimalCtx(doc, { lang: 'zh', thinkingTranslationMode: 'off' });
+    const ctx = {
+      ...baseCtx,
+      events: {
+        on: (topic, fn) => {
+          if (topic === 'host:dom-mutated@1') domListeners.add(fn);
+          return () => {
+            domListeners.delete(fn);
+            if (topic === 'host:dom-mutated@1') unsubscribed = true;
+          };
+        }
+      }
+    };
+
+    await mount(ctx);
+
+    const childListObservers = observers.filter((o) => o.observed.some((r) => r.opts?.childList === true));
+    assert.equal(childListObservers.length, 0, 'With data-agy-shared-dom-signal=1, zh-cn must create 0 childList MutationObservers');
+    const attrObs = observers.find((o) => o.observed.some((r) => r.opts?.attributes === true && r.opts?.childList === false));
+    assert.ok(attrObs, 'zh-cn retains attributes-only observer with childList: false');
+    assert.equal(domListeners.size, 1, 'zh-cn must subscribe to host:dom-mutated@1');
+
+    // Simulate incremental dialog added via host:dom-mutated@1
+    const panel = createMockElement('div', doc);
+    panel.id = 'test-shared-panel';
+    panel.isConnected = true;
+    const btn = createMockElement('button', doc);
+    btn.textContent = 'New Chat';
+    btn.isConnected = true;
+    panel.appendChild(btn);
+    doc.body.appendChild(panel);
+
+    for (const fn of domListeners) {
+      fn({ structural: true, chat: false, roots: [{ kind: 'structural', selector: '#test-shared-panel' }] });
+    }
+    while (rafQueue.length > 0) rafQueue.shift()();
+
+    assert.equal(btn.textContent, '新建对话', 'host:dom-mutated@1 root selector must trigger incremental translation');
+    assert.equal(attrObs.callbackCount, 0, 'Streaming/structural childList events must cause 0 callbacks on attributes-only observer');
+
+    dispose();
+    assert.equal(unsubscribed, true, 'dispose() must unsubscribe host:dom-mutated@1');
+    assert.equal(domListeners.size, 0);
+    assert.equal(observers.every((o) => o.disconnected), true, 'All zh-cn observers must disconnect on dispose()');
+  } finally {
+    dispose();
+    globalThis.MutationObserver = origMO;
+    if (origRaf === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = origRaf;
+    if (origCancelRaf === undefined) delete globalThis.cancelAnimationFrame;
+    else globalThis.cancelAnimationFrame = origCancelRaf;
+  }
+});

@@ -433,10 +433,19 @@ test('动态弹出窗口（设置弹窗/切页）MutationObserver 自动增量�
 
     await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0', inProcessRenderer: true });
 
-    const domObs = observerInstances.find((o) =>
-      o.observed.some((rec) => rec.opts && rec.opts.childList === true && rec.opts.attributes === true && !rec.opts.characterData)
+    const hostObs = observerInstances.find((o) =>
+      o.observed.some((rec) => rec.opts && rec.opts.childList === true && rec.opts.subtree === true && !rec.opts.attributes)
     );
-    assert.ok(domObs, 'Expected MutationObserver watching childList/attributes without characterData');
+    const domObs = observerInstances.find((o) =>
+      o.observed.some((rec) => rec.opts && rec.opts.attributes === true && rec.opts.childList === false && Array.isArray(rec.opts.attributeFilter) && rec.opts.attributeFilter.includes('aria-label') && !rec.opts.characterData)
+    );
+    assert.ok(hostObs, 'Expected host shared MutationObserver watching childList');
+    assert.ok(domObs, 'Expected zh-cn MutationObserver watching attributes without characterData');
+    assert.equal(
+      observerInstances.filter((o) => o !== hostObs && o.observed.some((rec) => rec.opts?.childList === true)).length,
+      0,
+      'With host shared DOM signal, zh-cn must create 0 childList MutationObservers'
+    );
     const takeCountBefore = domObs.takeRecordsCalls;
 
     // 模拟点击「设置」后 React 动态插入原生设置弹窗（无需重载或切换语言）
@@ -469,7 +478,7 @@ test('动态弹出窗口（设置弹窗/切页）MutationObserver 自动增量�
     settingsDialog.appendChild(searchInput);
 
     harness.mockDoc.body.appendChild(settingsDialog);
-    domObs.trigger([{ type: 'childList', target: harness.mockDoc.body, addedNodes: [settingsDialog] }]);
+    hostObs.trigger([{ type: 'childList', target: harness.mockDoc.body, addedNodes: [settingsDialog] }]);
 
     assert.ok(await waitUntil(() => settingsHeading.textContent === '设置'));
     assert.equal(dialogBtn.textContent, '新建对话');

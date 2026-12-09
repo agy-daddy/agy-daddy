@@ -7215,3 +7215,102 @@ test('AGYD-135: worktreeExposure sync, >3 idle collapse, 5-state Notification Ri
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('AGYD-153: data-agy-shared-dom-signal=1 replaces rootChildObserver with host:dom-mutated@1 and disconnects cleanly on dispose', async () => {
+  const { mount, dispose } = require('../src/renderer');
+  const doc = createMockDocument();
+  doc.documentElement.setAttribute('data-agy-shared-dom-signal', '1');
+  const aside = createMockElement('aside', doc);
+  doc.body.appendChild(aside);
+
+  const observers = [];
+  class SpyMO {
+    constructor(cb) {
+      this._cb = cb;
+      this._target = null;
+      this._opts = null;
+      this.disconnected = false;
+      observers.push(this);
+    }
+    observe(target, opts) {
+      this._target = target;
+      this._opts = opts;
+    }
+    disconnect() {
+      this.disconnected = true;
+    }
+  }
+
+  const prevDoc = globalThis.document;
+  const prevMO = globalThis.MutationObserver;
+  globalThis.document = doc;
+  globalThis.MutationObserver = SpyMO;
+
+  const domListeners = new Set();
+  let unsubscribed = false;
+  try {
+    await mount({
+      _titlePollIntervalMs: 60_000,
+      _idlePollIntervalMs: 60_000,
+      settings: { get: () => ({ viewMode: 'enhanced' }), onChange: () => () => {} },
+      bridge: {
+        post: async (route) => {
+          if (route === '/bootstrap') {
+            return {
+              ok: true,
+              version: 2,
+              revision: 1,
+              groups: [],
+              projects: [],
+              sessions: [],
+              collapsedNodes: { projects: {}, worktrees: {} },
+              pins: { sessions: [], projects: [], groups: [] },
+              groupOrder: { pinned: [], normal: [] },
+              projectOrder: {},
+              sessionOrder: {},
+              worktreeTombstones: {},
+              archivedProjects: {},
+              archivedProjectCount: 0,
+              archivedCount: 0
+            };
+          }
+          return { ok: true };
+        }
+      },
+      events: {
+        on: (topic, fn) => {
+          if (topic === 'host:dom-mutated@1') domListeners.add(fn);
+          return () => {
+            domListeners.delete(fn);
+            if (topic === 'host:dom-mutated@1') unsubscribed = true;
+          };
+        },
+        emit: () => {}
+      },
+      state: { set: () => {}, get: () => null, subscribe: () => () => {} },
+      anchors: {
+        query: (name) => (name === 'sidebar.root' ? aside : null),
+        observe: () => () => {}
+      },
+      services: { provide: () => () => {} }
+    });
+
+    await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'));
+
+    const childOnlyObs = observers.filter((o) => o._target === aside && o._opts?.childList === true && !o._opts?.subtree);
+    assert.equal(childOnlyObs.length, 0, 'With data-agy-shared-dom-signal=1, sidebar must create 0 rootChildObserver instances');
+    assert.equal(domListeners.size, 1, 'sidebar must subscribe to host:dom-mutated@1');
+
+    // Triggering host:dom-mutated@1 should execute without throwing
+    for (const fn of domListeners) fn({ structural: true, chat: false, roots: [] });
+
+    dispose();
+    assert.equal(unsubscribed, true, 'dispose() must unsubscribe host:dom-mutated@1');
+    assert.equal(domListeners.size, 0);
+    assert.equal(observers.every((o) => o.disconnected), true, 'All remaining scoped observers must disconnect on dispose()');
+  } finally {
+    dispose();
+    globalThis.document = prevDoc;
+    globalThis.MutationObserver = prevMO;
+  }
+});

@@ -323,3 +323,9 @@ test('release.yml installs rpm and checksum-verified appimagetool in every Linux
     );
   }
 });
+
+test('package.json registers screenshot:plugin script and target file exists', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
+  assert.equal(pkg.scripts['screenshot:plugin'], 'node scripts/screenshot-plugin.mjs');
+  assert.equal(fs.existsSync(path.join(ROOT_DIR, 'scripts', 'screenshot-plugin.mjs')), true);
+});

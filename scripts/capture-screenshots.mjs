@@ -45,10 +45,20 @@ function findChromeBinary() {
     '/usr/bin/google-chrome',
     '/usr/bin/chromium',
     '/usr/bin/chromium-browser',
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
   ].filter(Boolean);
 
   for (const cand of candidates) {
     if (fs.existsSync(cand)) return cand;
+  }
+  for (const mod of ['playwright', 'playwright-core']) {
+    try {
+      const pw = require(mod);
+      const pwPath = pw?.chromium?.executablePath?.();
+      if (pwPath && fs.existsSync(pwPath)) return pwPath;
+    } catch {}
   }
   throw new Error('Chrome/Chromium binary not found. Set AGY_CHROME_PATH to a Chromium-based executable.');
 }
@@ -546,9 +556,45 @@ function buildDemoTelemetry() {
   };
 }
 
-function buildSimulatedAntigravityHtml() {
+function buildSimulatedAntigravityHtml(theme = 'dark') {
+  const isLight = theme === 'light';
+  const themeVars = isLight
+    ? {
+        bg: '#f5f5f7',
+        fg: '#18181b',
+        card: '#ffffff',
+        secondary: 'rgba(0,0,0,0.06)',
+        sidebarSecondary: 'rgba(0,0,0,0.09)',
+        muted: 'rgba(0,0,0,0.04)',
+        mutedFg: '#6b7280',
+        secondaryFg: '#52525b',
+        border: 'rgba(0,0,0,0.1)',
+        titleBg: '#ececef',
+        sidebarBg: '#f0f0f3',
+        panelBg: '#ffffff',
+        chipBg: 'rgba(0,0,0,0.05)',
+        sendBg: '#18181b',
+        sendFg: '#ffffff',
+      }
+    : {
+        bg: '#101012',
+        fg: '#e4e4e7',
+        card: '#18181b',
+        secondary: 'rgba(255,255,255,0.075)',
+        sidebarSecondary: 'rgba(255,255,255,0.12)',
+        muted: 'rgba(255,255,255,0.045)',
+        mutedFg: '#8e8e98',
+        secondaryFg: '#a1a1aa',
+        border: 'rgba(255,255,255,0.09)',
+        titleBg: '#141417',
+        sidebarBg: '#131316',
+        panelBg: '#16161a',
+        chipBg: 'rgba(255,255,255,0.06)',
+        sendBg: '#e4e4e7',
+        sendFg: '#101012',
+      };
   return `<!doctype html>
-<html lang="zh-CN" class="dark" data-theme="dark">
+<html lang="zh-CN" class="${isLight ? 'light' : 'dark'}" data-theme="${isLight ? 'light' : 'dark'}">
 <head>
 <meta charset="utf-8" />
 <title>Antigravity — acme-web-platform</title>
@@ -556,82 +602,82 @@ function buildSimulatedAntigravityHtml() {
   * { box-sizing: border-box; }
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100%;
-    background: #101012; color: #e4e4e7;
+    background: ${themeVars.bg}; color: ${themeVars.fg};
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
     font-size: 13px; overflow: hidden;
-    --background: #101012;
-    --foreground: #e4e4e7;
-    --card: #18181b;
-    --secondary: rgba(255,255,255,0.075);
-    --sidebar-secondary: rgba(255,255,255,0.12);
-    --muted: rgba(255,255,255,0.045);
-    --muted-foreground: #8e8e98;
-    --secondary-foreground: #a1a1aa;
-    --border: rgba(255,255,255,0.09);
+    --background: ${themeVars.bg};
+    --foreground: ${themeVars.fg};
+    --card: ${themeVars.card};
+    --secondary: ${themeVars.secondary};
+    --sidebar-secondary: ${themeVars.sidebarSecondary};
+    --muted: ${themeVars.muted};
+    --muted-foreground: ${themeVars.mutedFg};
+    --secondary-foreground: ${themeVars.secondaryFg};
+    --border: ${themeVars.border};
   }
   .app-frame { display: flex; flex-direction: column; width: 100vw; height: 100vh; }
   .titlebar {
     height: 40px; padding: 0 14px;
     display: flex; align-items: center; justify-content: space-between;
-    background: #141417; border-bottom: 1px solid rgba(255,255,255,0.08);
+    background: ${themeVars.titleBg}; border-bottom: 1px solid ${themeVars.border};
     flex-shrink: 0;
   }
   .tb-left { display: flex; align-items: center; gap: 12px; }
   .traffic { display: inline-flex; gap: 7px; }
   .traffic i { width: 11px; height: 11px; border-radius: 50%; display: block; }
   .t-red { background: #ff5f57; } .t-yel { background: #febc2e; } .t-grn { background: #28c840; }
-  .tb-title { font-weight: 600; font-size: 12.5px; color: #d4d4d8; }
-  .tb-ws { font-size: 11.5px; color: #8e8e98; padding: 2px 8px; border-radius: 999px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08); }
+  .tb-title { font-weight: 600; font-size: 12.5px; color: ${themeVars.fg}; }
+  .tb-ws { font-size: 11.5px; color: ${themeVars.mutedFg}; padding: 2px 8px; border-radius: 999px; background: ${themeVars.muted}; border: 1px solid ${themeVars.border}; }
   .tb-right { display: flex; align-items: center; gap: 6px; }
   .native-aux-btn {
-    height: 26px; padding: 0 9px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.09);
-    background: rgba(255,255,255,0.04); color: #a1a1aa; font-size: 11.5px;
+    height: 26px; padding: 0 9px; border-radius: 7px; border: 1px solid ${themeVars.border};
+    background: ${themeVars.muted}; color: ${themeVars.secondaryFg}; font-size: 11.5px;
     display: inline-flex; align-items: center; gap: 5px;
   }
   .workspace-body { display: grid; grid-template-columns: 256px 1fr; flex: 1; min-height: 0; }
   .sidebar {
-    background: #131316; border-right: 1px solid rgba(255,255,255,0.08);
+    background: ${themeVars.sidebarBg}; border-right: 1px solid ${themeVars.border};
     padding: 12px 10px; display: flex; flex-direction: column; gap: 6px;
   }
-  .sb-head { font-size: 11px; font-weight: 600; color: #71717a; padding: 4px 8px; letter-spacing: 0.03em; }
+  .sb-head { font-size: 11px; font-weight: 600; color: ${themeVars.mutedFg}; padding: 4px 8px; letter-spacing: 0.03em; }
   .sb-row {
     padding: 8px 10px; border-radius: 8px; display: flex; flex-direction: column; gap: 2px;
-    color: #a1a1aa; font-size: 12px;
+    color: ${themeVars.secondaryFg}; font-size: 12px;
   }
-  .sb-row.active { background: rgba(255,255,255,0.08); color: #f4f4f5; }
-  .sb-row-sub { font-size: 11px; color: #71717a; }
-  .main-chat { display: flex; flex-direction: column; min-height: 0; background: #101012; }
+  .sb-row.active { background: ${themeVars.secondary}; color: ${themeVars.fg}; }
+  .sb-row-sub { font-size: 11px; color: ${themeVars.mutedFg}; }
+  .main-chat { display: flex; flex-direction: column; min-height: 0; background: ${themeVars.bg}; }
   .chat-scroll { flex: 1; padding: 20px 32px; overflow: hidden; display: flex; flex-direction: column; gap: 16px; max-width: 760px; }
   .msg-user {
     align-self: flex-end; max-width: 82%; padding: 10px 14px; border-radius: 12px;
-    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.1); color: #f4f4f5; line-height: 1.5;
+    background: ${themeVars.secondary}; border: 1px solid ${themeVars.border}; color: ${themeVars.fg}; line-height: 1.5;
   }
   .msg-agent {
     padding: 14px 16px; border-radius: 12px;
-    background: #16161a; border: 1px solid rgba(255,255,255,0.08);
+    background: ${themeVars.panelBg}; border: 1px solid ${themeVars.border};
     display: flex; flex-direction: column; gap: 10px; line-height: 1.55;
   }
   .step-chip {
     display: inline-flex; align-items: center; gap: 6px; width: fit-content;
     padding: 3px 9px; border-radius: 999px; font-size: 11px;
-    background: rgba(255,255,255,0.06); color: #a1a1aa; border: 1px solid rgba(255,255,255,0.08);
+    background: ${themeVars.chipBg}; color: ${themeVars.secondaryFg}; border: 1px solid ${themeVars.border};
   }
-  .code-inline { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; padding: 1px 5px; border-radius: 4px; background: rgba(255,255,255,0.08); }
-  .composer-wrap { padding: 12px 24px 18px; border-top: 1px solid rgba(255,255,255,0.07); }
+  .code-inline { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; padding: 1px 5px; border-radius: 4px; background: ${themeVars.secondary}; }
+  .composer-wrap { padding: 12px 24px 18px; border-top: 1px solid ${themeVars.border}; }
   .surface-composer {
     max-width: 720px; border-radius: 12px; padding: 10px 12px;
-    background: #18181b; border: 1px solid rgba(255,255,255,0.12);
+    background: ${themeVars.card}; border: 1px solid ${themeVars.border};
     display: flex; flex-direction: column; gap: 8px;
   }
-  .composer-editor { min-height: 22px; color: #71717a; outline: none; }
-  .composer-foot { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: #8e8e98; }
+  .composer-editor { min-height: 22px; color: ${themeVars.mutedFg}; outline: none; }
+  .composer-foot { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: ${themeVars.mutedFg}; }
   .send-btn {
     padding: 4px 12px; border-radius: 7px; border: none;
-    background: #e4e4e7; color: #101012; font-weight: 600; font-size: 11.5px;
+    background: ${themeVars.sendBg}; color: ${themeVars.sendFg}; font-weight: 600; font-size: 11.5px;
   }
 </style>
 </head>
-<body>
+<body data-theme="${isLight ? 'light' : 'dark'}">
 <div class="app-frame">
   <header class="titlebar @container/titlebar">
     <div class="tb-left">
@@ -1429,7 +1475,22 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+export {
+  findChromeBinary,
+  sleep,
+  loadOfficialPlugins,
+  buildDemoTelemetry,
+  buildSimulatedAntigravityHtml,
+  startHostRendererMockServer,
+  CdpClient,
+  launchHeadlessChrome,
+  capturePng,
+};
+
+const isCliEntry = process.argv[1] && path.resolve(process.argv[1]) === __filename;
+if (isCliEntry) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

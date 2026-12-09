@@ -57,7 +57,8 @@
     "fs:user-files",
     "fs:brain-read",
     "process:spawn",
-    "host:control"
+    "host:control",
+    "approvals:respond"
   ],
   "env": [
     "AGY_APP_CONFIG_PATH",

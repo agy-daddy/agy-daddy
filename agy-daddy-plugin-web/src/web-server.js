@@ -253,6 +253,7 @@ function requiredPermissionFor(method, pathname) {
   if (pathname === '/api/v1/pet/interact') return 'L0';
   if (pathname.startsWith('/api/v1/pet/themes')) return 'L1';
   if (pathname === '/api/v1/confirm') return 'L1';
+  if (/^\/api\/v1\/approvals\/[^/]+\/resolve$/.test(pathname)) return 'L2';
   if (method === 'DELETE' && /^\/api\/v1\/sessions\/[^/]+$/.test(pathname)) return 'L2';
   if (pathname.startsWith('/api/v1/sessions') || pathname.startsWith('/api/sessions/')) return 'L1';
   if (pathname.startsWith('/api/v1/project-groups')) return 'L1';
@@ -493,6 +494,8 @@ class WebServer {
       ? options.onSessionRenamed
       : null;
     this.hostProxy = options.hostProxy || null;
+    this.approvalsClient = options.approvalsClient || null;
+    this.worktreeSessionsClient = options.worktreeSessionsClient || null;
     this.ptyManager = options.ptyManager || null;
     this.sideChatService = options.sideChatService || null;
     this.taskManager = options.taskManager || null;
@@ -3329,6 +3332,130 @@ class WebServer {
         }
         const result = await proxy.interactPet({ ...(body || {}), action: 'import-theme' });
         sendActionResult(res, result);
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/v1/approvals') {
+        if (!this.approvalsClient || typeof this.approvalsClient.list !== 'function') {
+          sendJson(res, 200, {
+            ok: true,
+            available: false,
+            items: [],
+            pendingCount: 0,
+            updatedAt: new Date().toISOString()
+          });
+          return;
+        }
+        const filters = {};
+        const status = urlObj.searchParams.get('status')?.trim();
+        const sessionId = urlObj.searchParams.get('sessionId')?.trim();
+        const worktreePath = urlObj.searchParams.get('worktreePath')?.trim();
+        const rawLimit = Number(urlObj.searchParams.get('limit'));
+        if (status) filters.status = status;
+        if (sessionId) filters.sessionId = sessionId;
+        if (worktreePath) filters.worktreePath = worktreePath;
+        if (Number.isInteger(rawLimit) && rawLimit > 0) filters.limit = rawLimit;
+        const items = await Promise.resolve(this.approvalsClient.list(filters));
+        const list = Array.isArray(items) ? items : [];
+        let pendingCount = list.filter((item) => item && item.status === 'pending').length;
+        if (status && status !== 'pending') {
+          const allPending = await Promise.resolve(this.approvalsClient.list({ status: 'pending' }));
+          pendingCount = Array.isArray(allPending) ? allPending.length : 0;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          available: true,
+          items: list,
+          pendingCount,
+          updatedAt: new Date().toISOString()
+        });
+        return;
+      }
+
+      if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/approvals\/([^/]+)\/resolve$/))) {
+        const approvalId = decodeURIComponent(match[1]);
+        const body = await readJsonBody(req, this.maxBodyBytes);
+        const decision = typeof body.decision === 'string' ? body.decision.trim() : '';
+        if (decision !== 'approved' && decision !== 'rejected') {
+          sendJson(res, 400, { ok: false, error: 'INVALID_APPROVAL_DECISION' });
+          return;
+        }
+        if (!this.approvalsClient || typeof this.approvalsClient.resolve !== 'function') {
+          sendJson(res, 503, { ok: false, error: 'APPROVALS_UNAVAILABLE' });
+          return;
+        }
+        const reason = typeof body.reason === 'string' && body.reason.trim()
+          ? body.reason.trim().slice(0, 500)
+          : undefined;
+        const actor = typeof body.actor === 'string' && body.actor.trim()
+          ? body.actor.trim().slice(0, 128)
+          : `web:${channel}`;
+        try {
+          const record = await Promise.resolve(this.approvalsClient.resolve(approvalId, {
+            decision,
+            channel: 'web',
+            actor,
+            ...(reason ? { reason } : {})
+          }));
+          sendJson(res, 200, {
+            ok: true,
+            alreadyResolved: false,
+            record
+          });
+        } catch (err) {
+          const code = err?.code || '';
+          const msg = String(err?.message || '');
+          if (code === 'APPROVAL_ALREADY_RESOLVED' || msg.includes('APPROVAL_ALREADY_RESOLVED')) {
+            let latest = null;
+            if (typeof this.approvalsClient.get === 'function') {
+              try {
+                latest = await Promise.resolve(this.approvalsClient.get(approvalId));
+              } catch {}
+            }
+            sendJson(res, 409, {
+              ok: false,
+              error: 'APPROVAL_ALREADY_RESOLVED',
+              alreadyResolved: true,
+              record: latest
+            });
+            return;
+          }
+          if (code === 'APPROVAL_NOT_FOUND' || msg.includes('APPROVAL_NOT_FOUND')) {
+            sendJson(res, 404, { ok: false, error: 'APPROVAL_NOT_FOUND', message: msg });
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/v1/worktree-sessions') {
+        if (!this.worktreeSessionsClient || typeof this.worktreeSessionsClient.list !== 'function') {
+          sendJson(res, 200, {
+            ok: true,
+            available: false,
+            exposure: { enabled: true, mode: 'all', includePaths: [], excludePaths: [] },
+            items: [],
+            count: 0,
+            updatedAt: new Date().toISOString()
+          });
+          return;
+        }
+        const filters = {};
+        const repoRoot = urlObj.searchParams.get('repoRoot')?.trim();
+        const worktreePath = urlObj.searchParams.get('worktreePath')?.trim();
+        const status = urlObj.searchParams.get('status')?.trim();
+        const refresh = urlObj.searchParams.get('refresh');
+        if (repoRoot) filters.repoRoot = repoRoot;
+        if (worktreePath) filters.worktreePath = worktreePath;
+        if (status) filters.status = status;
+        if (refresh === '1' || refresh === 'true') filters.refresh = true;
+        const snapshot = await Promise.resolve(this.worktreeSessionsClient.list(filters));
+        sendJson(res, 200, {
+          ok: true,
+          available: true,
+          ...(snapshot && typeof snapshot === 'object' ? snapshot : { items: [], count: 0 })
+        });
         return;
       }
 

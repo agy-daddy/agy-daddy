@@ -50,6 +50,8 @@ export interface TopbarCapsulesProps {
   focusedTaskRequest?: { taskId: string; nonce: number } | null;
   onRefreshSession?: () => void;
   onOpenDiffReview?: () => void;
+  pendingApprovalCount?: number;
+  onOpenApprovals?: () => void;
   onPluginsChanged?: () => void;
   onRefreshTopbar?: () => void;
   onRefreshRemote?: () => void;
@@ -521,6 +523,8 @@ export function TopbarCapsules({
   focusedTaskRequest,
   onRefreshSession,
   onOpenDiffReview,
+  pendingApprovalCount = 0,
+  onOpenApprovals,
   onPluginsChanged,
   onRefreshTopbar,
   onRefreshRemote,
@@ -733,6 +737,26 @@ export function TopbarCapsules({
       </div>
 
       <div className={styles.capsules} aria-label={t('topbar.capsulesAria')}>
+        {onOpenApprovals && (
+          <button
+            type="button"
+            className={`${styles.capsule} ${styles.capsuleInteractive} ${
+              pendingApprovalCount > 0 ? styles.toneWarning : styles.toneMuted
+            }`}
+            data-testid="topbar-approvals-btn"
+            data-pending-count={pendingApprovalCount}
+            aria-label={t('approvals.badgeAria', { count: pendingApprovalCount })}
+            title={t('approvals.badgeAria', { count: pendingApprovalCount })}
+            onClick={onOpenApprovals}
+          >
+            <span className={styles.capsuleLabel}>{t('approvals.badgeLabel')}</span>
+            {pendingApprovalCount > 0 && (
+              <span className={styles.capsuleValue} data-testid="topbar-approvals-count">
+                {pendingApprovalCount}
+              </span>
+            )}
+          </button>
+        )}
         {capsules.map((cap) => {
           const toneClass = getToneClass(cap.tone);
           const isActive = activePopover === cap.key;

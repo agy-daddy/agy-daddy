@@ -849,6 +849,35 @@ async function activate(host) {
     runtime.webServer?.broadcast('worktree.updated', payload);
   });
 
+  const approvalsClient = host?.approvals && typeof host.approvals.list === 'function'
+    ? {
+        list: (filters = {}) => host.approvals.list(filters),
+        get: (approvalId) => (typeof host.approvals.get === 'function' ? host.approvals.get(approvalId) : null),
+        resolve: (approvalId, input = {}) => host.approvals.resolve(approvalId, input)
+      }
+    : null;
+
+  const worktreeSessionsClient = {
+    list: async (filters = {}) => {
+      if (typeof host?.workspace?.listWorktreeSessions === 'function') {
+        return host.workspace.listWorktreeSessions(filters);
+      }
+      if (typeof host?.state?.get === 'function') {
+        const raw = await Promise.resolve(host.state.get('state:host.worktree-sessions@1'));
+        const val = raw && typeof raw === 'object' && 'value' in raw ? raw.value : raw;
+        if (val && typeof val === 'object') {
+          return val;
+        }
+      }
+      return {
+        exposure: { enabled: true, mode: 'all', includePaths: [], excludePaths: [] },
+        items: [],
+        count: 0,
+        updatedAt: new Date().toISOString()
+      };
+    }
+  };
+
   runtime.webServer = createWebServer({
     host: resolveBindHost({ channels: runtimeAccess.channels, mode: runtimeAccess.bindHostMode }),
     bindHostMode: runtimeAccess.bindHostMode,
@@ -903,6 +932,8 @@ async function activate(host) {
       }
     },
     hostProxy: runtime.hostProxy,
+    approvalsClient,
+    worktreeSessionsClient,
     getHealth
   });
 

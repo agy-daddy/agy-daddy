@@ -468,6 +468,7 @@ function startMockServer(distDir) {
               id: demo.projectId,
               name: 'demo-app',
               path: demo.workspacePath,
+              rootPath: demo.workspacePath,
               groupId: 'grp-demo-1',
               collapsed: false,
               sessionIds: demo.sessions.map((s) => s.cascadeId),
@@ -535,6 +536,94 @@ function startMockServer(distDir) {
         });
       }
 
+      if (pathname === '/api/v1/approvals') {
+        return sendJson({
+          ok: true,
+          available: true,
+          pendingCount: 1,
+          items: [
+            {
+              approvalId: 'apr-demo-1',
+              actionType: 'git.push',
+              riskLevel: 'critical',
+              title: 'Push to main branch',
+              summary: 'git push origin main --force-with-lease',
+              payload: {
+                remote: 'origin',
+                branch: 'main',
+                forceWithLease: true,
+                branchOid: '1234567',
+              },
+              requesterPluginId: 'agy-daddy.git',
+              worktreePath: demo.workspacePath,
+              sessionId: demo.sessionId,
+              status: 'pending',
+              createdAt: '2026-12-08T01:44:00.000Z',
+              expiresAt: new Date(Date.now() + 240_000).toISOString(),
+              resolvedAt: null,
+              resolution: null,
+            },
+            {
+              approvalId: 'apr-demo-audit-1',
+              actionType: 'git.merge',
+              riskLevel: 'high',
+              title: 'Merge feat/ui into dev',
+              summary: 'Merged via desktop',
+              payload: { sourceBranch: 'feat/ui', targetBranch: 'dev', noFf: true },
+              requesterPluginId: 'agy-daddy.git',
+              worktreePath: demo.workspacePath,
+              sessionId: demo.sessionId,
+              status: 'approved',
+              createdAt: '2026-12-08T01:30:00.000Z',
+              expiresAt: '2026-12-08T01:35:00.000Z',
+              resolvedAt: '2026-12-08T01:31:00.000Z',
+              resolution: {
+                decision: 'approved',
+                actor: 'desktop-user',
+                channel: 'desktop',
+              },
+            },
+          ],
+          updatedAt: '2026-12-08T01:45:00.000Z',
+        });
+      }
+
+      if (pathname === '/api/v1/worktree-sessions') {
+        return sendJson({
+          ok: true,
+          available: true,
+          exposure: { enabled: true, mode: 'all', includePaths: [], excludePaths: [] },
+          items: [
+            {
+              id: 'wt-demo-main',
+              repoRoot: demo.workspacePath,
+              worktreePath: demo.workspacePath,
+              branch: 'main',
+              isMainWorktree: true,
+              agentSource: 'internal',
+              sessionId: demo.sessionId,
+              sessionCount: 2,
+              status: 'needs_approval',
+              pendingApprovalIds: ['apr-demo-1'],
+            },
+            {
+              id: 'wt-demo-ext',
+              repoRoot: demo.workspacePath,
+              worktreePath: `${demo.workspacePath}-wt-ext`,
+              branch: 'feat/ext-agent',
+              isMainWorktree: false,
+              agentSource: 'external',
+              sessionId: null,
+              sessionCount: 0,
+              status: 'idle',
+              pendingApprovalIds: [],
+            },
+          ],
+          count: 2,
+          updatedAt: '2026-12-08T01:45:00.000Z',
+        });
+      }
+
       if (pathname === '/api/v1/projects') {
         return sendJson({
           ok: true,
@@ -543,6 +632,7 @@ function startMockServer(distDir) {
               id: demo.projectId,
               name: 'demo-app',
               path: demo.workspacePath,
+              rootPath: demo.workspacePath,
               groupId: 'grp-demo-1',
             },
           ],
@@ -1115,8 +1205,87 @@ async function main() {
               pinGeom.allButtonsInViewport &&
               unexpectedPinErrors.length === 0,
           });
-        } finally {
+          } finally {
           await pin.context.close();
+        }
+
+        // 6. Inline Approval Card, Worktree Status Rings & Approval Center Drawer
+        mock.setPinLocked(false);
+        const aprPage = await openFreshPage(browser, baseUrl, {
+          viewport,
+          theme,
+          locale: opts.locale,
+          pathSuffix: '/pc/',
+        });
+        try {
+          await aprPage.page.waitForSelector('[data-testid="inline-approval-card-apr-demo-1"]', {
+            timeout: 15000,
+          });
+          await aprPage.page.waitForSelector('[data-testid="topbar-approvals-btn"]', {
+            timeout: 10000,
+          });
+          await aprPage.page
+            .locator('[data-testid="inline-approval-card-apr-demo-1"]')
+            .scrollIntoViewIfNeeded();
+          await aprPage.page.waitForTimeout(250);
+
+          const inlineGeom = await inspectGeometry(aprPage.page, {
+            containerSelector: '[data-testid="inline-approval-card-apr-demo-1"]',
+            buttonSelectors: [
+              '[data-testid="topbar-approvals-btn"]',
+              '[data-testid="approval-reject-apr-demo-1"]',
+              '[data-testid="approval-approve-apr-demo-1"]',
+              '[data-testid="worktree-status-ring-wt-demo-main"]',
+            ],
+          });
+          results.push({
+            view: '06a_inline_approval_and_worktree_ring',
+            viewport: viewport.name,
+            theme,
+            screenshot: null,
+            consoleErrors: [...aprPage.consoleErrors],
+            ...inlineGeom,
+            passed:
+              !inlineGeom.hasHorizontalOverflow &&
+              inlineGeom.fitsVertical &&
+              inlineGeom.fitsHorizontal &&
+              inlineGeom.allButtonsInViewport &&
+              aprPage.consoleErrors.length === 0,
+          });
+
+          await aprPage.page.click('[data-testid="topbar-approvals-btn"]');
+          await aprPage.page.waitForSelector('[data-testid="approval-center-drawer"]', {
+            timeout: 10000,
+          });
+          await aprPage.page.waitForTimeout(250);
+
+          const drawerGeom = await inspectGeometry(aprPage.page, {
+            containerSelector: '[data-testid="approval-center-drawer"]',
+            buttonSelectors: [
+              '[data-testid="approval-drawer-close"]',
+              '[data-testid="approval-drawer-tab-pending"]',
+              '[data-testid="approval-drawer-tab-history"]',
+            ],
+          });
+          const drawerShot = opts.captureAll
+            ? await maybeSaveShot(aprPage.page, '06b_approval_center_drawer', theme, viewport.name)
+            : null;
+          results.push({
+            view: '06b_approval_center_drawer',
+            viewport: viewport.name,
+            theme,
+            screenshot: drawerShot,
+            consoleErrors: [...aprPage.consoleErrors],
+            ...drawerGeom,
+            passed:
+              !drawerGeom.hasHorizontalOverflow &&
+              drawerGeom.fitsVertical &&
+              drawerGeom.fitsHorizontal &&
+              drawerGeom.allButtonsInViewport &&
+              aprPage.consoleErrors.length === 0,
+          });
+        } finally {
+          await aprPage.context.close();
         }
       }
     }

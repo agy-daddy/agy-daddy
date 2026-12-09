@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
-import type { AnswerQuestionItem, SessionEvent, UserEventPayload } from '../types';
+import type { AnswerQuestionItem, ApprovalRecord, SessionEvent, UserEventPayload } from '../types';
 import {
   findMatchingEventSeqs,
   serializeEventsToHtml,
   serializeEventsToMarkdown,
 } from './ChatNavDock';
+import { InlineApprovalCard } from './InlineApprovalCard';
 import { SessionEventCard } from './SessionEventCard';
 import { partitionTimelineEvents } from './messageVisibility';
 import { groupTimelineEvents, type TimelineEntry } from './timelineGrouping';
@@ -43,6 +44,16 @@ export interface SessionStreamProps {
   activeSearchMatchSeq?: number | null;
   scrollToSeq?: number | null;
   scrollToSeqNonce?: number;
+  approvals?: ApprovalRecord[];
+  canRespondApprovals?: boolean;
+  permissionLevel?: string;
+  alreadyResolvedApprovalIds?: ReadonlySet<string>;
+  onResolveApproval?: (
+    approvalId: string,
+    decision: 'approved' | 'rejected',
+    reason?: string,
+  ) => Promise<void> | void;
+  onViewApprovalDiff?: (worktreePath: string) => void;
 }
 
 const AUTO_SCROLL_THRESHOLD_PX = 64;
@@ -89,6 +100,12 @@ export const SessionStream = React.memo(function SessionStream({
   activeSearchMatchSeq = null,
   scrollToSeq = null,
   scrollToSeqNonce = 0,
+  approvals = [],
+  canRespondApprovals = true,
+  permissionLevel = 'L2',
+  alreadyResolvedApprovalIds,
+  onResolveApproval,
+  onViewApprovalDiff,
 }: SessionStreamProps) {
   const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -486,7 +503,7 @@ export const SessionStream = React.memo(function SessionStream({
               <div className={`${styles.skeletonBar} ${styles.skeletonLineMedium}`} />
             </div>
           </div>
-        ) : error && events.length === 0 ? null : events.length === 0 || (visibleEvents.length === 0 && !loading) ? (
+        ) : error && events.length === 0 ? null : (events.length === 0 || (visibleEvents.length === 0 && !loading)) && approvals.length === 0 ? (
           <div className={styles.stateCard} data-testid="session-stream-empty">
             <h3 className={styles.stateTitle}>{resolvedEmptyTitle}</h3>
             <p className={styles.stateDesc}>{resolvedEmptyDesc}</p>
@@ -563,6 +580,29 @@ export const SessionStream = React.memo(function SessionStream({
             })}
             {bottomSpacerHeight > 0 && (
               <div style={{ height: `${bottomSpacerHeight}px` }} aria-hidden="true" />
+            )}
+            {approvals.length > 0 && onResolveApproval && (
+              <div className={styles.inlineApprovalsStack} data-testid="session-inline-approvals">
+                {[...approvals]
+                  .sort((a, b) => {
+                    const ap = a.status === 'pending' ? 1 : 0;
+                    const bp = b.status === 'pending' ? 1 : 0;
+                    if (ap !== bp) return ap - bp;
+                    return (Date.parse(a.createdAt || '') || 0) - (Date.parse(b.createdAt || '') || 0);
+                  })
+                  .map((apr, idx, arr) => (
+                    <InlineApprovalCard
+                      key={apr.approvalId}
+                      record={apr}
+                      canRespond={canRespondApprovals}
+                      permissionLevel={permissionLevel}
+                      autoFocusReject={apr.status === 'pending' && idx === arr.length - 1}
+                      alreadyResolvedNotice={alreadyResolvedApprovalIds?.has(apr.approvalId)}
+                      onResolve={onResolveApproval}
+                      onViewDiff={onViewApprovalDiff}
+                    />
+                  ))}
+              </div>
             )}
             {loading && (
               <div className={styles.loadingInline} data-testid="session-stream-syncing">

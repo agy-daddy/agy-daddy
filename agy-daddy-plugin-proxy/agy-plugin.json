@@ -9,8 +9,8 @@
     "en": "Hot-Switch Proxy Gateway"
   },
   "description": {
-    "zh-CN": "本地网络代理网关，支持免重启热切上游代理、直连与绕过规则，并提供连通性探测",
-    "en": "Local proxy gateway with hot-switch between upstream proxy, direct connection, and bypass rules, plus connectivity probing"
+    "zh-CN": "（弃用观察期，默认关闭）本地代理网关；Antigravity v2.39+ 系统代理用户建议停用并重启释放 18766，仅保留无 TUN 单应用分流 / SOCKS5 热切换 / Linux",
+    "en": "(Deprecated observation, disabled by default) Local proxy gateway; Antigravity v2.39+ OS proxy users should disable & restart to free 18766—keep only for no-TUN routing, SOCKS5 hot-switch, or Linux"
   },
   "engines": {
     "agyDaddy": "^1.0.0",

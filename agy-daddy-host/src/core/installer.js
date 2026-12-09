@@ -839,7 +839,11 @@ async function installPlugin(spec, options = {}) {
       ...(parsed.kind === 'npm' ? { integrityVerified: Boolean(npmMeta?.integrityVerified) } : {}),
       pinned: options.pinned !== undefined ? Boolean(options.pinned) : Boolean(prevRecord?.pinned),
       installedChannel: options.channel || prevRecord?.installedChannel || null,
-      enabled: options.enabled !== false,
+      enabled: options.enabled !== undefined
+        ? Boolean(options.enabled)
+        : (options.defaultEnabled === false
+            ? (prevRecord ? prevRecord.enabled !== false : false)
+            : true),
       previousRecord: backedUpPrev,
       installedAt: new Date().toISOString()
     };
@@ -1358,7 +1362,10 @@ async function installOfficialPlugins(options = {}) {
     try {
       const res = await installPlugin(spec, {
         ...options,
-        trustLevel: entry.trustLevel || 'T0'
+        trustLevel: entry.trustLevel || 'T0',
+        ...(options.defaultEnabled === undefined && entry.defaultEnabled !== undefined
+          ? { defaultEnabled: entry.defaultEnabled }
+          : {})
       });
       installed.push({
         id: res.plugin?.id || entry.id,

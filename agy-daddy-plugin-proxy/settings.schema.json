@@ -1,13 +1,13 @@
 {
-  "title": { "zh-CN": "网络代理网关", "en": "Proxy Gateway" },
+  "title": { "zh-CN": "网络代理网关（弃用观察期）", "en": "Proxy Gateway (Deprecated Observation)" },
   "fields": [
     {
       "key": "gatewayEnabled",
       "type": "boolean",
       "default": true,
-      "group": { "zh-CN": "转发与网关", "en": "Gateway & Routing" },
+      "group": { "zh-CN": "迁移引导与网关状态（Antigravity v2.39+ 已原生支持系统代理）", "en": "Migration Guide & Gateway Status (Antigravity v2.39+ supports OS proxy)" },
       "label": { "zh-CN": "启用本地代理网关", "en": "Enable local proxy gateway" },
-      "description": { "zh-CN": "开启后统一通过本地端口转发请求，切换上游代理无需重启 Antigravity", "en": "Route traffic through a local proxy port so switching upstreams does not require restarting Antigravity" }
+      "description": { "zh-CN": "Antigravity v2.39+ 已原生支持 macOS/Windows 系统代理。使用系统代理或 TUN 的用户建议停用本插件并重启 Antigravity 以释放 18766 端口；仅在无 TUN 单应用分流、SOCKS5 热切换或 Linux 桌面端场景保留启用。", "en": "Antigravity v2.39+ natively supports macOS/Windows system proxy. System proxy/TUN users should disable this plugin and restart Antigravity to release port 18766; keep enabled only for single-app routing without TUN, SOCKS5 hot-switching, or Linux." }
     },
     {
       "key": "mode",

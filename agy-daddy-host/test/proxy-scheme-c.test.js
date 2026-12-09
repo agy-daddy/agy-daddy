@@ -14,7 +14,7 @@ const { createLiveWatchdog } = require('../src/core/live-watchdog');
 const { createHostRuntime } = require('../src/renderer/host-runtime');
 const { createMockDocument } = require('../sdk/mock-harness');
 const { loadAnchorsRegistry } = require('../src/core/anchors');
-const { readInstalledIndex } = require('../src/core/installer');
+const { readInstalledIndex, installPlugin } = require('../src/core/installer');
 
 const HOST_ROOT = path.resolve(__dirname, '..');
 const PROXY_PLUGIN_DIR = path.resolve(HOST_ROOT, '..', 'agy-daddy-plugin-proxy');
@@ -480,5 +480,41 @@ test('DirectProxyFallbackServer: handleConnect 握手前 ECONNRESET 与 http cli
   } finally {
     await fallback.stop();
     await new Promise((r) => slowSrv.close(r));
+  }
+});
+
+test('agy-daddy.proxy 默认关闭（defaultEnabled: false）：Host 启动参数不含 --proxy-server=http://127.0.0.1:18766', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-proxy-default-off-'));
+  const stateDir = path.join(root, 'state');
+  const pluginsDir = path.join(root, 'plugins');
+  const daemon = new AgyDaddyDaemon({
+    stateDir,
+    pluginsDir,
+    bindHost: '127.0.0.1',
+    bridgePort: 0,
+    remoteProxyMode: 'off',
+    checkPort: false,
+    discoverTabs: false,
+    autoBindCdp: false,
+    allowRestart: false
+  });
+  try {
+    await installPlugin(`local:${PROXY_PLUGIN_DIR}`, {
+      stateDir,
+      pluginsDir,
+      trustLevel: 'T0',
+      defaultEnabled: false
+    });
+    await daemon.start();
+    const spec = await daemon.collectHostLaunchSpec();
+    assert.equal(hasProxyServerArg(spec.args), false);
+    assert.equal(
+      spec.args.some((a) => String(a).includes('--proxy-server=http://127.0.0.1:18766')),
+      false
+    );
+    assert.equal(daemon.getSessionProxyFallbackStatus().active, false);
+  } finally {
+    await daemon.stop();
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });

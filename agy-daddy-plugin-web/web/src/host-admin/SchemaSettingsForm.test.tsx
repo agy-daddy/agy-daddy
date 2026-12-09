@@ -390,8 +390,10 @@ describe('TopbarCapsules & HostAdminModal (Modules 2 & 5)', () => {
     expect(quotaBtn.title).not.toContain('（');
 
     await user.selectOptions(select, 'ja');
-    expect(onLocaleChange).toHaveBeenCalledWith('ja');
-    expect(select.value).toBe('ja');
+    await waitFor(() => {
+      expect(onLocaleChange).toHaveBeenCalledWith('ja');
+      expect(select.value).toBe('ja');
+    });
   });
 
   it('scopes plugins/settings to web by default, toggles desktop plugins, and syncs appearance locale without writing agy-daddy.web', async () => {
@@ -542,7 +544,10 @@ describe('TopbarCapsules & HostAdminModal (Modules 2 & 5)', () => {
 
     const putCountBefore = fetchMock.mock.calls.filter(([, i]) => i?.method === 'PUT').length;
     await user.selectOptions(appearanceSelect, 'fr');
-    expect(onLocaleChange).toHaveBeenCalledWith('fr');
+    await waitFor(() => {
+      expect(onLocaleChange).toHaveBeenCalledWith('fr');
+      expect(appearanceSelect.value).toBe('fr');
+    });
     const putCountAfterLocale = fetchMock.mock.calls.filter(([, i]) => i?.method === 'PUT').length;
     expect(putCountAfterLocale).toBe(putCountBefore);
 

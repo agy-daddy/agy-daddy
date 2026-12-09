@@ -1,16 +1,7 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { SessionSummary } from '../types';
 import { SUPPORTED_LANGUAGES } from './locales/catalog';
 import { en } from './locales/en';
-import { es } from './locales/es';
-import { fr } from './locales/fr';
-import { it as itLocale } from './locales/it';
-import { ja } from './locales/ja';
-import { ko } from './locales/ko';
-import { pt } from './locales/pt';
-import { ru } from './locales/ru';
-import { zhCN } from './locales/zh-CN';
-import { zhTW } from './locales/zh-TW';
 import type {
   I18nKey,
   I18nMessages,
@@ -25,18 +16,70 @@ export { SUPPORTED_LANGUAGES };
 
 export const LOCALE_STORAGE_KEY = 'agy.web.locale';
 
-const DICTIONARIES: Record<Locale, Partial<I18nMessages>> = {
-  en,
-  'zh-CN': zhCN,
-  'zh-TW': zhTW,
-  ja,
-  ko,
-  es,
-  pt,
-  fr,
-  ru,
-  it: itLocale,
+export type LocaleLoader = () => Promise<Partial<I18nMessages>>;
+
+const DEFAULT_LOCALE_LOADERS: Record<Exclude<Locale, 'en'>, LocaleLoader> = {
+  'zh-CN': () => import('./locales/zh-CN').then((m) => m.zhCN),
+  'zh-TW': () => import('./locales/zh-TW').then((m) => m.zhTW),
+  ja: () => import('./locales/ja').then((m) => m.ja),
+  ko: () => import('./locales/ko').then((m) => m.ko),
+  es: () => import('./locales/es').then((m) => m.es),
+  pt: () => import('./locales/pt').then((m) => m.pt),
+  fr: () => import('./locales/fr').then((m) => m.fr),
+  ru: () => import('./locales/ru').then((m) => m.ru),
+  it: () => import('./locales/it').then((m) => m.it),
 };
+
+const localeLoaders: Record<Exclude<Locale, 'en'>, LocaleLoader> = {
+  ...DEFAULT_LOCALE_LOADERS,
+};
+
+const loadedDictionaries: Partial<Record<Locale, Partial<I18nMessages>>> = {
+  en,
+};
+
+const inFlightLoads = new Map<Locale, Promise<Partial<I18nMessages>>>();
+
+export function isLocaleLoaded(locale: Locale): boolean {
+  return Boolean(loadedDictionaries[locale]);
+}
+
+export async function ensureLocaleLoaded(locale: Locale): Promise<Partial<I18nMessages>> {
+  const existing = loadedDictionaries[locale];
+  if (existing) return existing;
+
+  const pending = inFlightLoads.get(locale);
+  if (pending) return pending;
+
+  const loader = localeLoaders[locale as Exclude<Locale, 'en'>];
+  if (!loader) return en;
+
+  const promise = loader()
+    .then((dict) => {
+      loadedDictionaries[locale] = dict;
+      inFlightLoads.delete(locale);
+      return dict;
+    })
+    .catch((err) => {
+      inFlightLoads.delete(locale);
+      throw err;
+    });
+
+  inFlightLoads.set(locale, promise);
+  return promise;
+}
+
+export function __resetLocaleCacheForTest(
+  customLoaders?: Partial<Record<Exclude<Locale, 'en'>, LocaleLoader>>,
+): void {
+  for (const key of Object.keys(loadedDictionaries) as Locale[]) {
+    if (key !== 'en') {
+      delete loadedDictionaries[key];
+    }
+  }
+  inFlightLoads.clear();
+  Object.assign(localeLoaders, DEFAULT_LOCALE_LOADERS, customLoaders);
+}
 
 export function normalizeLocale(raw: unknown): Locale | null {
   if (typeof raw !== 'string') return null;
@@ -100,9 +143,9 @@ export function interpolate(template: string, params?: I18nParams): string {
 }
 
 export function createTranslator(locale: Locale): TranslateFn {
-  const dict = DICTIONARIES[locale] || DICTIONARIES.en;
+  const dict = loadedDictionaries[locale] || en;
   return (key: I18nKey, params?: I18nParams) => {
-    const template = dict[key] ?? DICTIONARIES.en[key] ?? key;
+    const template = dict[key] ?? en[key] ?? key;
     return interpolate(template, params);
   };
 }
@@ -206,12 +249,37 @@ export interface I18nProviderProps {
 }
 
 export function I18nProvider({ children, defaultLocale, onLocaleChange }: I18nProviderProps) {
-  const [locale, setLocaleState] = useState<Locale>(
-    () => defaultLocale ?? detectInitialLocale(DEFAULT_FALLBACK_LOCALE),
-  );
+  const initialLocale = defaultLocale ?? detectInitialLocale(DEFAULT_FALLBACK_LOCALE);
+  const [locale, setLocaleState] = useState<Locale>(initialLocale);
+  const [dictRevision, setDictRevision] = useState(0);
   const [supportedLanguages, setSupportedLanguages] = useState<SupportedLanguageOption[]>(
     () => SUPPORTED_LANGUAGES,
   );
+  const requestSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isLocaleLoaded(initialLocale)) return;
+    const seq = ++requestSeqRef.current;
+    void ensureLocaleLoaded(initialLocale)
+      .then(() => {
+        if (mountedRef.current && requestSeqRef.current === seq) {
+          setDictRevision((rev) => rev + 1);
+        }
+      })
+      .catch(() => {
+        if (mountedRef.current && requestSeqRef.current === seq) {
+          setLocaleState(DEFAULT_FALLBACK_LOCALE);
+        }
+      });
+  }, [initialLocale]);
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
@@ -219,19 +287,48 @@ export function I18nProvider({ children, defaultLocale, onLocaleChange }: I18nPr
     }
   }, [locale]);
 
-  const setLocale = useCallback(
-    (next: Locale) => {
-      setLocaleState(next);
-      if (typeof window !== 'undefined') {
-        try {
-          window.localStorage.setItem(LOCALE_STORAGE_KEY, next);
-        } catch {
-          // ignore storage errors
+  const applyLocaleChange = useCallback(
+    (next: Locale, options: { persist: boolean; notify: boolean }) => {
+      const seq = ++requestSeqRef.current;
+
+      const commit = () => {
+        setLocaleState(next);
+        setDictRevision((rev) => rev + 1);
+        if (options.persist && typeof window !== 'undefined') {
+          try {
+            window.localStorage.setItem(LOCALE_STORAGE_KEY, next);
+          } catch {
+            // ignore storage errors
+          }
         }
+        if (options.notify) {
+          onLocaleChange?.(next);
+        }
+      };
+
+      if (isLocaleLoaded(next)) {
+        commit();
+        return;
       }
-      onLocaleChange?.(next);
+
+      void ensureLocaleLoaded(next)
+        .then(() => {
+          if (mountedRef.current && requestSeqRef.current === seq) {
+            commit();
+          }
+        })
+        .catch(() => {
+          // Safe fallback: keep current loaded locale when dynamic import fails
+        });
     },
     [onLocaleChange],
+  );
+
+  const setLocale = useCallback(
+    (next: Locale) => {
+      applyLocaleChange(next, { persist: true, notify: true });
+    },
+    [applyLocaleChange],
   );
 
   const toggleLocale = useCallback(() => {
@@ -259,13 +356,16 @@ export function I18nProvider({ children, defaultLocale, onLocaleChange }: I18nPr
       }
       const parsed = normalizeLocale(rawLang);
       if (parsed) {
-        setLocaleState(parsed);
+        applyLocaleChange(parsed, { persist: false, notify: false });
       }
     },
-    [],
+    [applyLocaleChange],
   );
 
-  const t = useMemo(() => createTranslator(locale), [locale]);
+  const t = useMemo(() => {
+    void dictRevision;
+    return createTranslator(locale);
+  }, [locale, dictRevision]);
 
   const value = useMemo<I18nContextValue>(
     () => ({ locale, supportedLanguages, setLocale, toggleLocale, syncHostLocale, t }),

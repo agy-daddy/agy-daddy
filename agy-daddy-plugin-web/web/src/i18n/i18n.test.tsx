@@ -1,11 +1,14 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionSummary } from '../types';
 import {
+  __resetLocaleCacheForTest,
   createTranslator,
   detectInitialLocale,
+  ensureLocaleLoaded,
   formatSessionTitle,
   I18nProvider,
+  isLocaleLoaded,
   LOCALE_STORAGE_KEY,
   normalizeLocale,
   SUPPORTED_LANGUAGES,
@@ -58,6 +61,11 @@ function I18nProbe({ session }: { session: SessionSummary }) {
 describe('I18nProvider & formatSessionTitle', () => {
   beforeEach(() => {
     window.localStorage.clear();
+    __resetLocaleCacheForTest();
+  });
+
+  afterEach(() => {
+    __resetLocaleCacheForTest();
   });
 
   const untitledSession: SessionSummary = {
@@ -78,7 +86,7 @@ describe('I18nProvider & formatSessionTitle', () => {
     workspaces: [],
   };
 
-  it('defaults to English baseline and switches cleanly between en and zh-CN', () => {
+  it('defaults to English baseline and switches cleanly between en and zh-CN', async () => {
     render(
       <I18nProvider>
         <I18nProbe session={untitledSession} />
@@ -93,15 +101,17 @@ describe('I18nProvider & formatSessionTitle', () => {
     expect(screen.getByTestId('session-title').textContent).not.toContain('4c80-4df1');
 
     fireEvent.click(screen.getByTestId('sync-host-zh'));
-    expect(screen.getByTestId('locale')).toHaveTextContent('zh-CN');
-    expect(screen.getByTestId('heading')).toHaveTextContent('会话列表');
+    await waitFor(() => {
+      expect(screen.getByTestId('locale')).toHaveTextContent('zh-CN');
+      expect(screen.getByTestId('heading')).toHaveTextContent('会话列表');
+    });
 
     fireEvent.click(screen.getByTestId('toggle-lang'));
     expect(screen.getByTestId('locale')).toHaveTextContent('en');
     expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('en');
   });
 
-  it('invokes onLocaleChange on setLocale and lets syncHostLocale override manual choice immediately', () => {
+  it('invokes onLocaleChange on setLocale and lets syncHostLocale override manual choice immediately', async () => {
     const onLocaleChange = vi.fn();
     render(
       <I18nProvider onLocaleChange={onLocaleChange}>
@@ -110,22 +120,103 @@ describe('I18nProvider & formatSessionTitle', () => {
     );
 
     fireEvent.click(screen.getByTestId('set-ja'));
-    expect(screen.getByTestId('locale')).toHaveTextContent('ja');
-    expect(screen.getByTestId('heading')).toHaveTextContent('セッション');
+    await waitFor(() => {
+      expect(screen.getByTestId('locale')).toHaveTextContent('ja');
+      expect(screen.getByTestId('heading')).toHaveTextContent('セッション');
+    });
     expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('ja');
     expect(onLocaleChange).toHaveBeenCalledTimes(1);
     expect(onLocaleChange).toHaveBeenCalledWith('ja');
 
     // Host locale push must always update active locale even after manual setLocale
     fireEvent.click(screen.getByTestId('sync-host-fr'));
-    expect(screen.getByTestId('locale')).toHaveTextContent('fr');
-    expect(screen.getByTestId('lang-count')).toHaveTextContent('2');
-    expect(screen.getByTestId('first-lang')).toHaveTextContent('fr');
+    await waitFor(() => {
+      expect(screen.getByTestId('locale')).toHaveTextContent('fr');
+      expect(screen.getByTestId('lang-count')).toHaveTextContent('2');
+      expect(screen.getByTestId('first-lang')).toHaveTextContent('fr');
+    });
     // syncHostLocale should not loop back via onLocaleChange
     expect(onLocaleChange).toHaveBeenCalledTimes(1);
   });
 
-  it('normalizes and translates all 10 supported host locales with English fallback', () => {
+  it('loads only English synchronously and deduplicates concurrent dynamic locale loads', async () => {
+    expect(isLocaleLoaded('en')).toBe(true);
+    expect(isLocaleLoaded('ja')).toBe(false);
+    expect(isLocaleLoaded('zh-CN')).toBe(false);
+
+    const jaLoader = vi.fn(async () => ({ 'sidebar.sessions': 'セッション-mock' }));
+    __resetLocaleCacheForTest({ ja: jaLoader });
+
+    const [d1, d2] = await Promise.all([ensureLocaleLoaded('ja'), ensureLocaleLoaded('ja')]);
+    expect(d1['sidebar.sessions']).toBe('セッション-mock');
+    expect(d2).toBe(d1);
+    expect(jaLoader).toHaveBeenCalledTimes(1);
+    expect(isLocaleLoaded('ja')).toBe(true);
+  });
+
+  it('resolves rapid consecutive locale switches in favor of the latest choice and falls back safely on load error', async () => {
+    let resolveJa!: (dict: Record<string, string>) => void;
+    let resolveFr!: (dict: Record<string, string>) => void;
+    const jaPromise = new Promise<Record<string, string>>((r) => {
+      resolveJa = r;
+    });
+    const frPromise = new Promise<Record<string, string>>((r) => {
+      resolveFr = r;
+    });
+
+    let failZh = true;
+    const zhLoader = vi.fn(async () => {
+      if (failZh) throw new Error('network error');
+      return { 'sidebar.sessions': '会话列表' };
+    });
+
+    __resetLocaleCacheForTest({
+      ja: () => jaPromise,
+      fr: () => frPromise,
+      'zh-CN': zhLoader,
+    });
+
+    const onLocaleChange = vi.fn();
+    render(
+      <I18nProvider onLocaleChange={onLocaleChange}>
+        <I18nProbe session={untitledSession} />
+      </I18nProvider>,
+    );
+
+    // Trigger ja then immediately switch to fr while ja is still pending
+    fireEvent.click(screen.getByTestId('set-ja'));
+    fireEvent.click(screen.getByTestId('sync-host-fr'));
+    expect(screen.getByTestId('locale')).toHaveTextContent('en');
+
+    // Resolve fr first, then stale ja later: fr must win
+    await act(async () => {
+      resolveFr({ 'sidebar.sessions': 'Sessions' });
+      await frPromise;
+    });
+    expect(screen.getByTestId('locale')).toHaveTextContent('fr');
+
+    await act(async () => {
+      resolveJa({ 'sidebar.sessions': 'セッション' });
+      await jaPromise;
+    });
+    expect(screen.getByTestId('locale')).toHaveTextContent('fr');
+    expect(onLocaleChange).not.toHaveBeenCalledWith('ja');
+
+    // Trigger zh-CN failure: keeps current loaded locale ('fr') without crashing
+    fireEvent.click(screen.getByTestId('sync-host-zh'));
+    await waitFor(() => expect(zhLoader).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('locale')).toHaveTextContent('fr');
+
+    // Retry zh-CN after failure: succeeds
+    failZh = false;
+    fireEvent.click(screen.getByTestId('sync-host-zh'));
+    await waitFor(() => {
+      expect(screen.getByTestId('locale')).toHaveTextContent('zh-CN');
+      expect(screen.getByTestId('heading')).toHaveTextContent('会话列表');
+    });
+  });
+
+  it('normalizes and translates all 10 supported host locales with English fallback', async () => {
     const cases: Array<[string, Locale]> = [
       ['zh', 'zh-CN'],
       ['zh-CN', 'zh-CN'],
@@ -171,6 +262,8 @@ describe('I18nProvider & formatSessionTitle', () => {
       it: 'Sessioni',
     };
 
+    await Promise.all((Object.keys(expectedHeadings) as Locale[]).map((loc) => ensureLocaleLoaded(loc)));
+
     for (const loc of Object.keys(expectedHeadings) as Locale[]) {
       const t = createTranslator(loc);
       expect(t('sidebar.sessions')).toBe(expectedHeadings[loc]);
@@ -200,7 +293,7 @@ describe('I18nProvider & formatSessionTitle', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('covers 100% of new feature keys across all 10 locales without English fallback leakage', () => {
+  it('covers 100% of new feature keys across all 10 locales without English fallback leakage', async () => {
     const REQUIRED_NEW_FEATURE_KEYS: I18nKey[] = [
       'topbar.sessionRunning',
       'topbar.sessionIdle',
@@ -462,6 +555,7 @@ describe('I18nProvider & formatSessionTitle', () => {
 
     const ALL_LOCALES: Locale[] = ['en', 'zh-CN', 'zh-TW', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it'];
     const NON_ENGLISH_LOCALES = ALL_LOCALES.filter((l) => l !== 'en');
+    await Promise.all(ALL_LOCALES.map((loc) => ensureLocaleLoaded(loc)));
 
     for (const loc of ALL_LOCALES) {
       const t = createTranslator(loc);
@@ -492,7 +586,7 @@ describe('I18nProvider & formatSessionTitle', () => {
     expect(createTranslator('ko')('dock.tab.sideChat')).toBe('사이드 대화');
   });
 
-  it('detects browser locale when localStorage is empty and translates authUnlock/pinGate across all 10 locales', () => {
+  it('detects browser locale when localStorage is empty and translates authUnlock/pinGate across all 10 locales', async () => {
     const origLanguages = navigator.languages;
     const origLanguage = navigator.language;
     try {
@@ -532,6 +626,7 @@ describe('I18nProvider & formatSessionTitle', () => {
       'pinGate.rateLimited',
     ];
     const ALL_LOCALES: Locale[] = ['en', 'zh-CN', 'zh-TW', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it'];
+    await Promise.all(ALL_LOCALES.map((loc) => ensureLocaleLoaded(loc)));
     const tEn = createTranslator('en');
     for (const loc of ALL_LOCALES) {
       const tLoc = createTranslator(loc);

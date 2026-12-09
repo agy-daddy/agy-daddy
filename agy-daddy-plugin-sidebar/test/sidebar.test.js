@@ -6955,3 +6955,263 @@ test('sidebar.browse-worktree-path: defaultPath resolution (abs/~/relative/empty
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('AGYD-135: worktreeExposure sync, >3 idle collapse, 5-state Notification Rings, host.git mutate & background inspect', async () => {
+  const { normalizeWorktreeExposureSettings, readCliConversationTranscript } = require('../src/node');
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-135-'));
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  let harness = null;
+
+  try {
+    // 1. Unit check: normalizeWorktreeExposureSettings
+    const exp = normalizeWorktreeExposureSettings({
+      worktreeExposureEnabled: true,
+      worktreeExposureMode: 'whitelist',
+      worktreeExposureIncludePaths: '~/Projects\n/tmp/a',
+      worktreeExposureExcludePaths: ['~/Downloads']
+    });
+    assert.deepEqual(exp, {
+      enabled: true,
+      mode: 'whitelist',
+      includePaths: ['~/Projects', '/tmp/a'],
+      excludePaths: ['~/Downloads']
+    });
+
+    // 2. Unit check: readCliConversationTranscript with missing/invalid id returns empty cleanly
+    const missingTx = readCliConversationTranscript('nonexistent-id-123', { homeDir: tempRoot });
+    assert.equal(missingTx.found, false);
+    assert.deepEqual(missingTx.messages, []);
+
+    // 3. Integration check with Host workspace/git/agents mocks
+    const repoDir = path.join(tempRoot, 'demo-repo');
+    fs.mkdirSync(repoDir, { recursive: true });
+    execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repoDir });
+    fs.writeFileSync(path.join(repoDir, 'README.md'), 'hello\n');
+    execFileSync('git', ['add', '.'], { cwd: repoDir });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir });
+
+    const wtIdlePaths = [];
+    for (let i = 1; i <= 5; i += 1) {
+      const p = path.join(tempRoot, `demo-repo-idle-${i}`);
+      execFileSync('git', ['worktree', 'add', '-b', `feat/idle-${i}`, p], { cwd: repoDir });
+      wtIdlePaths.push(p);
+    }
+
+    const createdViaHostGit = [];
+    const removedViaHostGit = [];
+    let forceDirtyError = true;
+
+    const { doc, aside } = seedSidebarDocument([
+      { cascadeId: 'sess-main-run', title: 'Main Running', workspaceUri: `file://${repoDir}`, isRunning: true }
+    ]);
+
+    harness = createMockHostHarness({
+      document: doc,
+      onRpc: (method) => {
+        if (method === 'GetAllCascadeTrajectories') {
+          return {
+            trajectorySummaries: {
+              'sess-main-run': {
+                summary: 'Main Running',
+                status: 'CASCADE_RUN_STATUS_RUNNING',
+                workspaces: [{ workspaceFolderAbsoluteUri: `file://${repoDir}` }]
+              },
+              'cli-indexed-1': {
+                summary: 'CLI Indexed',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                workspaces: [{ workspaceFolderAbsoluteUri: `file://${wtIdlePaths[0]}` }]
+              }
+            }
+          };
+        }
+        return {};
+      }
+    });
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const token = harness.bridge.getPluginToken('agy-daddy.sidebar');
+    const callBridge = async (subPath, payload = {}) => {
+      const resp = await fetch(`http://127.0.0.1:${port}/plugins/agy-daddy.sidebar${subPath}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-AGY-Plugin-Token': token, Connection: 'close' },
+        body: JSON.stringify(payload)
+      });
+      return resp.json();
+    };
+
+    const enhancedRoot = await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'));
+    const sr = enhancedRoot.shadowRoot;
+
+    // Verify >3 idle worktrees collapse into single-line toggle
+    const idleToggle = await waitFor(() => sr.querySelector('[data-action="toggle-idle-worktrees"]'));
+    assert.ok(idleToggle, 'Should collapse >3 idle zero-session worktrees');
+    assert.equal(idleToggle.getAttribute('data-expanded'), 'false');
+
+    // Expand idle worktrees
+    idleToggle.click();
+    await waitFor(() => sr.querySelector('[data-action="toggle-idle-worktrees"][data-expanded="true"]'));
+
+    // Verify running ring exists on running session (or bubbled worktree when collapsed)
+    const runningRing = sr.querySelector('.agy-sb-running-ring');
+    assert.ok(runningRing, 'Running session/worktree should render .agy-sb-running-ring');
+
+    // Verify background-inspect for CLI indexed vs unindexed
+    const indexedRes = await callBridge('/worktree/background-inspect', {
+      agentSource: 'antigravity',
+      sessionId: 'cli-indexed-1',
+      worktreePath: wtIdlePaths[0]
+    });
+    assert.equal(indexedRes.ok, true);
+    assert.equal(indexedRes.lsIndexed, true);
+
+    const unindexedRes = await callBridge('/worktree/background-inspect', {
+      agentSource: 'antigravity',
+      sessionId: 'cli-unindexed-999',
+      worktreePath: wtIdlePaths[1]
+    });
+    assert.equal(unindexedRes.ok, true);
+    assert.equal(unindexedRes.lsIndexed, false);
+    assert.equal(Array.isArray(unindexedRes.messages), true);
+
+    // Verify node.js direct activate with mocked host.git / host.workspace / host.agents
+    const nodeMod = require('../src/node');
+    await nodeMod.deactivate();
+    const routes = new Map();
+    const stateMap = new Map();
+    const events = [];
+    let exposureSaved = null;
+    await nodeMod.activate({
+      settings: {
+        get: () => ({ worktreeExposureEnabled: true, worktreeExposureMode: 'all', worktreeExposureIncludePaths: [], worktreeExposureExcludePaths: [] }),
+        update: async () => ({ ok: true }),
+        onChange: () => () => {}
+      },
+      state: {
+        set: (k, v) => stateMap.set(k, v),
+        subscribe: (k, fn) => {
+          if (k === 'state:host.worktree-sessions@1') {
+            fn({
+              exposure: { enabled: true, mode: 'all', includePaths: [], excludePaths: [] },
+              items: [{
+                id: 'wt-ext-1',
+                repoRoot: repoDir,
+                worktreePath: wtIdlePaths[0],
+                branch: 'feat/idle-1',
+                isMainWorktree: false,
+                sessionId: 'ext-sess-1',
+                agentSource: 'external',
+                adapterId: 'claude-code',
+                status: 'needs_approval',
+                pendingApprovalIds: ['apr-1']
+              }]
+            });
+          }
+          return () => {};
+        }
+      },
+      events: {
+        emit: (t, p) => events.push({ t, p }),
+        on: () => () => {}
+      },
+      bridge: {
+        registerRoute: (subPath, fn) => { routes.set(subPath, fn); return () => routes.delete(subPath); }
+      },
+      git: {
+        createWorktree: async (p) => {
+          createdViaHostGit.push(p);
+          return { ok: true, worktreePath: p.worktreePath, branch: p.branch, recoveryPointId: 'rp-create-1' };
+        },
+        removeWorktree: async (p) => {
+          removedViaHostGit.push(p);
+          if (forceDirtyError && !p.force) {
+            const err = new Error('Worktree has 2 uncommitted change(s)');
+            err.code = 'GIT_WORKTREE_DIRTY';
+            err.details = { uncommittedCount: 2, unpushedCount: 1 };
+            throw err;
+          }
+          return { ok: true, worktreePath: p.worktreePath, recoveryPointId: 'rp-remove-1' };
+        }
+      },
+      workspace: {
+        listWorktreeSessions: async () => ({ exposure: { enabled: true, mode: 'all', includePaths: [], excludePaths: [] }, items: [] }),
+        setWorktreeExposureConfig: async (cfg) => { exposureSaved = cfg; return cfg; }
+      },
+      agents: {
+        getSession: async (id) => ({
+          sessionId: id,
+          adapterId: 'claude-code',
+          title: 'Fix bug',
+          status: 'waiting_approval',
+          events: [{ seq: 1, type: 'user_message', text: 'Run tests' }, { seq: 2, type: 'assistant', text: 'Need approval' }]
+        }),
+        getSessionHandoff: async () => ({ summary: '2 files modified, ready for review' })
+      }
+    });
+
+    const mutateRoute = routes.get('/worktree/mutate');
+    const bgRoute = routes.get('/worktree/background-inspect');
+    const projRoute = routes.get('/org/project');
+    const bootRoute = routes.get('/bootstrap');
+    assert.ok(mutateRoute && bgRoute && projRoute && bootRoute);
+    await projRoute({ action: 'create', rootPath: repoDir, name: 'demo' });
+    await bootRoute({});
+
+    // Test host.git.createWorktree via /worktree/mutate
+    const addViaHost = await mutateRoute({
+      root: repoDir,
+      action: 'add',
+      branch: 'feat/via-host',
+      createBranch: true
+    });
+    assert.equal(addViaHost.ok, true);
+    assert.equal(createdViaHostGit.length, 1);
+
+    // Test host.git.removeWorktree GIT_WORKTREE_DIRTY details propagation
+    const dirtyRes = await mutateRoute({
+      root: repoDir,
+      action: 'remove',
+      path: wtIdlePaths[0],
+      force: false
+    });
+    assert.equal(dirtyRes.ok, false);
+    assert.equal(dirtyRes.error, 'GIT_WORKTREE_DIRTY');
+    assert.equal(dirtyRes.details.uncommittedCount, 2);
+    assert.equal(dirtyRes.details.unpushedCount, 1);
+
+    // Test force remove succeeds with recoveryPointId
+    const forceRes = await mutateRoute({
+      root: repoDir,
+      action: 'remove',
+      path: wtIdlePaths[0],
+      force: true
+    });
+    assert.equal(forceRes.ok, true);
+    assert.equal(forceRes.recoveryPointId, 'rp-remove-1');
+    assert.equal(removedViaHostGit.length, 2);
+
+    // Test external agent background-inspect
+    const extInspect = await bgRoute({
+      agentSource: 'external',
+      sessionId: 'ext-sess-1',
+      worktreePath: wtIdlePaths[0]
+    });
+    assert.equal(extInspect.ok, true);
+    assert.equal(extInspect.agentSource, 'external');
+    assert.equal(extInspect.messages.length, 2);
+    assert.equal(extInspect.handoff.summary, '2 files modified, ready for review');
+
+    await nodeMod.deactivate();
+    assert.equal(exposureSaved, null);
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});

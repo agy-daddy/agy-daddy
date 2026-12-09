@@ -806,6 +806,139 @@ function isPlaceholderSessionTitle(raw, cascadeId) {
   return UUID_LIKE_RE.test(clean);
 }
 
+function normalizeWorktreeExposureSettings(vals = {}) {
+  const src = isPlainObject(vals) ? vals : {};
+  const enabled = src.worktreeExposureEnabled !== undefined
+    ? Boolean(src.worktreeExposureEnabled)
+    : (src.enabled !== undefined ? Boolean(src.enabled) : true);
+  const rawMode = String(src.worktreeExposureMode || src.mode || 'all').trim().toLowerCase();
+  const mode = rawMode === 'whitelist' || rawMode === 'blacklist' ? rawMode : 'all';
+  const includePaths = parsePathFilterList(
+    src.worktreeExposureIncludePaths !== undefined ? src.worktreeExposureIncludePaths : src.includePaths
+  );
+  const excludePaths = parsePathFilterList(
+    src.worktreeExposureExcludePaths !== undefined ? src.worktreeExposureExcludePaths : src.excludePaths
+  );
+  return { enabled, mode, includePaths, excludePaths };
+}
+
+function extractUtf8TextFromProtoPayload(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length === 0) return [];
+  const strings = [];
+  const seen = new Set();
+  const readVarint = (offset) => {
+    let val = 0;
+    let shift = 0;
+    let pos = offset;
+    while (pos < buf.length && shift < 35) {
+      const b = buf[pos++];
+      val |= (b & 0x7f) << shift;
+      if ((b & 0x80) === 0) return { val: val >>> 0, next: pos };
+      shift += 7;
+    }
+    return null;
+  };
+  const walk = (start, end, depth) => {
+    if (depth > 4) return;
+    let pos = start;
+    while (pos < end) {
+      const tagRes = readVarint(pos);
+      if (!tagRes || tagRes.val === 0) break;
+      const wireType = tagRes.val & 0x7;
+      pos = tagRes.next;
+      if (wireType === 0) {
+        const v = readVarint(pos);
+        if (!v) break;
+        pos = v.next;
+      } else if (wireType === 1) {
+        pos += 8;
+      } else if (wireType === 2) {
+        const lenRes = readVarint(pos);
+        if (!lenRes) break;
+        const len = lenRes.val;
+        pos = lenRes.next;
+        if (pos + len > end) break;
+        const slice = buf.subarray(pos, pos + len);
+        const beforeCount = strings.length;
+        if (depth < 3 && len > 8) {
+          walk(pos, pos + len, depth + 1);
+        }
+        if (strings.length === beforeCount && len >= 2) {
+          const text = slice.toString('utf8');
+          if (
+            text
+            && !text.includes('\ufffd')
+            && !/^[\x00-\x1f\s]*$/.test(text)
+            && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(text)
+            && !/^call_[0-9]+$/.test(text)
+            && !/^[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(text)
+          ) {
+            const cleaned = text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '').trim();
+            if (cleaned.length >= 2 && !seen.has(cleaned)) {
+              seen.add(cleaned);
+              strings.push(cleaned);
+            }
+          }
+        }
+        pos += len;
+      } else if (wireType === 5) {
+        pos += 4;
+      } else {
+        break;
+      }
+    }
+  };
+  walk(0, buf.length, 0);
+  return strings;
+}
+
+function readCliConversationTranscript(cascadeId, { homeDir = os.homedir(), limit = 60 } = {}) {
+  const cleanId = String(cascadeId || '').trim();
+  if (!cleanId || !/^[a-zA-Z0-9_-]+$/.test(cleanId)) {
+    return { found: false, isRunning: false, messages: [] };
+  }
+  const dbPath = path.join(homeDir, '.gemini', 'antigravity-cli', 'conversations', `${cleanId}.db`);
+  if (!fs.existsSync(dbPath)) {
+    return { found: false, isRunning: false, messages: [] };
+  }
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const rows = db.prepare(
+        'SELECT idx, step_type, status, step_payload FROM steps ORDER BY idx DESC LIMIT ?'
+      ).all(Math.max(10, Math.min(200, Number(limit) || 60)));
+      const ordered = rows.reverse();
+      let isRunning = false;
+      const messages = [];
+      for (const row of ordered) {
+        if (row.status === 1 || row.status === 2) isRunning = true;
+        const stepType = Number(row.step_type) || 0;
+        const payloadBuf = Buffer.isBuffer(row.step_payload)
+          ? row.step_payload
+          : (row.step_payload instanceof Uint8Array ? Buffer.from(row.step_payload) : null);
+        const extracted = extractUtf8TextFromProtoPayload(payloadBuf);
+        if (extracted.length === 0) continue;
+        if (stepType === 132) continue;
+        const role = stepType === 14 ? 'user' : 'assistant';
+        const text = extracted
+          .filter((s) => !s.startsWith('{') && !s.startsWith('sessionID') && s.length > 1)
+          .slice(0, 4)
+          .join('\n')
+          .slice(0, 2000);
+        if (text) {
+          messages.push({ idx: row.idx, role, text });
+        }
+      }
+      return { found: true, isRunning, messages };
+    } finally {
+      db.close();
+    }
+  } catch {
+    return { found: false, isRunning: false, messages: [] };
+  }
+}
+
 function normalizeSessionSummary(cascadeId, raw) {
   const item = isPlainObject(raw) ? raw : {};
   const cleanId = String(cascadeId || item.cascadeId || item.id || '').trim();
@@ -931,6 +1064,17 @@ async function activate(host) {
   const recentlyCreatedSessions = new Map(); // cascadeId -> { createdAtMs, session }
   const disposers = [];
   disposers.push(() => bgWorktreeProbeAt.clear());
+  let latestWorktreeSessionsSnapshot = null;
+  let syncingExposureFromHost = false;
+  let syncingExposureToHost = false;
+  let lastSyncedExposureSig = JSON.stringify(normalizeWorktreeExposureSettings(host?.settings?.get?.() || {}));
+  let worktreeSessionsEmitTimer = null;
+  disposers.push(() => {
+    if (worktreeSessionsEmitTimer) {
+      clearTimeout(worktreeSessionsEmitTimer);
+      worktreeSessionsEmitTimer = null;
+    }
+  });
   const ACTIVITY_STORAGE_KEY = 'sidebar.sessionActivity@1';
   const sessionCompletionMap = new Map();
   const sessionReadMap = new Map();
@@ -1833,6 +1977,8 @@ async function activate(host) {
       defaultWorktreeRoot: resolveDefaultWorktreeRoot(),
       includeCliSessions,
       includeCliTrustedProjects,
+      worktreeSessions: Array.isArray(latestWorktreeSessionsSnapshot?.items) ? latestWorktreeSessionsSnapshot.items : [],
+      worktreeExposure: latestWorktreeSessionsSnapshot?.exposure || normalizeWorktreeExposureSettings(host?.settings?.get?.() || {}),
       pcWebUrl,
       hostWindowWorkspace
     };
@@ -2602,25 +2748,68 @@ async function activate(host) {
           };
         }
       }
+      const createBranchFlag = Boolean(body.createBranch);
+      if (createBranchFlag && !cleanBranch) {
+        return { ok: false, statusCode: 400, error: 'MISSING_BRANCH_NAME' };
+      }
+      if (typeof host?.git?.createWorktree === 'function') {
+        try {
+          const wtRes = await host.git.createWorktree({
+            repoPath: repoRoot,
+            worktreePath: targetPath,
+            ...(cleanBranch ? { branch: cleanBranch } : {}),
+            createBranch: createBranchFlag,
+            ...(body.startPoint ? { startPoint: String(body.startPoint).trim() } : {}),
+            ...(body.detach ? { detach: true } : {})
+          });
+          const listed = await worktreeDiscovery.listWorktrees({ root: repoRoot, refresh: true });
+          worktreeDiscovery.invalidate(repoRoot, { action: 'add', worktrees: listed.worktrees || [] });
+          if (typeof host?.workspace?.listWorktreeSessions === 'function') {
+            try {
+              latestWorktreeSessionsSnapshot = await host.workspace.listWorktreeSessions({ refresh: true });
+            } catch {}
+          }
+          return {
+            ...listed,
+            action: 'add',
+            targetPath: wtRes?.worktreePath || targetPath,
+            branch: wtRes?.branch || cleanBranch,
+            recoveryPointId: wtRes?.recoveryPointId || null
+          };
+        } catch (err) {
+          const detail = String(err?.message || '').trim();
+          const alreadyExists = /already exists/i.test(detail);
+          return {
+            ok: false,
+            statusCode: alreadyExists ? 409 : 400,
+            error: alreadyExists ? 'GIT_BRANCH_ALREADY_EXISTS' : (err?.code || 'GIT_WORKTREE_ADD_FAILED'),
+            ...(detail ? { detail } : {}),
+            ...(err?.details ? { details: err.details } : {})
+          };
+        }
+      }
+      if (!isTestMode()) {
+        return { ok: false, statusCode: 503, error: 'HOST_GIT_UNAVAILABLE' };
+      }
       gitArgs = ['worktree', 'add'];
-      if (body.createBranch) {
-        if (!cleanBranch) return { ok: false, statusCode: 400, error: 'MISSING_BRANCH_NAME' };
+      if (createBranchFlag) {
         gitArgs.push('-b', cleanBranch);
       }
       gitArgs.push(targetPath);
-      if (!body.createBranch && cleanBranch) {
+      if (!createBranchFlag && cleanBranch) {
         gitArgs.push(cleanBranch);
       }
     } else {
-      if (!insideAllowed) {
+      const existingWt = (probe.worktrees || []).find(
+        (w) => workspaceOrg.canonicalKey(w.path) === workspaceOrg.canonicalKey(targetPath)
+      );
+      const repoAllowed = allowedRoots.some((r) => workspaceOrg.isSameOrInside(repoRoot, r));
+      if (!insideAllowed && !(repoAllowed && existingWt)) {
         return { ok: false, statusCode: 403, error: 'PATH_OUTSIDE_WORKSPACE' };
       }
       if (workspaceOrg.canonicalKey(targetPath) === workspaceOrg.canonicalKey(repoRoot)) {
         return { ok: false, statusCode: 400, error: 'CANNOT_REMOVE_MAIN_WORKTREE' };
       }
-      const existingWt = (probe.worktrees || []).find(
-        (w) => workspaceOrg.canonicalKey(w.path) === workspaceOrg.canonicalKey(targetPath)
-      );
       if (existingWt?.locked) {
         return { ok: false, statusCode: 409, error: 'WORKTREE_LOCKED' };
       }
@@ -2632,6 +2821,44 @@ async function activate(host) {
       });
       if (hasRunning) {
         return { ok: false, statusCode: 409, error: 'WORKTREE_HAS_RUNNING_SESSION' };
+      }
+      if (typeof host?.git?.removeWorktree === 'function') {
+        try {
+          const rmRes = await host.git.removeWorktree({
+            repoPath: repoRoot,
+            worktreePath: targetPath,
+            force: Boolean(body.force),
+            ...(body.sessionId ? { sessionId: String(body.sessionId) } : {}),
+            approvalTimeoutMs: Number(body.approvalTimeoutMs) > 0 ? Number(body.approvalTimeoutMs) : 300000
+          });
+          const listed = await worktreeDiscovery.listWorktrees({ root: repoRoot, refresh: true });
+          worktreeDiscovery.invalidate(repoRoot, { action: 'remove', worktrees: listed.worktrees || [] });
+          if (typeof host?.workspace?.listWorktreeSessions === 'function') {
+            try {
+              latestWorktreeSessionsSnapshot = await host.workspace.listWorktreeSessions({ refresh: true });
+            } catch {}
+          }
+          return {
+            ...listed,
+            action: 'remove',
+            targetPath: rmRes?.worktreePath || targetPath,
+            recoveryPointId: rmRes?.recoveryPointId || null,
+            recoveryPoint: rmRes?.recoveryPoint || null
+          };
+        } catch (err) {
+          const detail = String(err?.message || '').trim();
+          const code = String(err?.code || 'GIT_WORKTREE_REMOVE_FAILED');
+          return {
+            ok: false,
+            statusCode: code === 'GIT_WORKTREE_DIRTY' || code === 'GIT_APPROVAL_STALE' ? 409 : 400,
+            error: code,
+            ...(detail ? { detail } : {}),
+            ...(err?.details ? { details: err.details } : {})
+          };
+        }
+      }
+      if (!isTestMode()) {
+        return { ok: false, statusCode: 503, error: 'HOST_GIT_UNAVAILABLE' };
       }
       gitArgs = ['worktree', 'remove', targetPath];
     }
@@ -2645,6 +2872,100 @@ async function activate(host) {
     const listed = await worktreeDiscovery.listWorktrees({ root: repoRoot, refresh: true });
     worktreeDiscovery.invalidate(repoRoot, { action, worktrees: listed.worktrees || [] });
     return { ...listed, action, targetPath };
+  }
+
+  async function handleBackgroundInspect(body = {}) {
+    const agentSource = String(body.agentSource || '').trim().toLowerCase();
+    const sessionId = String(body.sessionId || '').trim();
+    const worktreePath = String(body.worktreePath || '').trim();
+    if (!sessionId) {
+      return { ok: false, statusCode: 400, error: 'MISSING_SESSION_ID' };
+    }
+    if (agentSource === 'external') {
+      let session = null;
+      let handoff = null;
+      try {
+        if (typeof host?.agents?.getSession === 'function') {
+          session = await host.agents.getSession(sessionId);
+        }
+      } catch {}
+      try {
+        if (typeof host?.agents?.getSessionHandoff === 'function') {
+          handoff = await host.agents.getSessionHandoff(sessionId);
+        }
+      } catch {}
+      if (!handoff && session?.lastHandoff) {
+        handoff = session.lastHandoff;
+      }
+      const messages = [];
+      if (Array.isArray(session?.events)) {
+        for (const ev of session.events) {
+          const text = String(ev?.text || ev?.content || ev?.message || '').trim();
+          if (!text) continue;
+          messages.push({
+            seq: ev.seq || 0,
+            role: ev.type === 'user_message' || ev.role === 'user' ? 'user' : 'assistant',
+            text,
+            ts: ev.ts || ev.createdAt || null
+          });
+        }
+      }
+      if (messages.length === 0 && session?.outputText) {
+        messages.push({ seq: 1, role: 'assistant', text: String(session.outputText), ts: session.updatedAt || null });
+      }
+      return {
+        ok: true,
+        agentSource: 'external',
+        sessionId,
+        worktreePath,
+        adapterId: session?.adapterId || null,
+        title: session?.title || null,
+        status: session?.status || 'idle',
+        handoff: handoff || null,
+        messages
+      };
+    }
+
+    // Antigravity CLI / Desktop LS probe
+    let lsIndexed = false;
+    if (typeof host?.rpc?.call === 'function') {
+      try {
+        const traj = await host.rpc.call('GetAllCascadeTrajectories', {});
+        if (isPlainObject(traj?.trajectorySummaries) && traj.trajectorySummaries[sessionId]) {
+          lsIndexed = true;
+        }
+      } catch {}
+      if (!lsIndexed) {
+        try {
+          const conv = await host.rpc.call('product.v1.ConversationService/GetConversation', {
+            conversationId: sessionId
+          });
+          if (conv && (conv.id === sessionId || conv.conversation?.id === sessionId)) {
+            lsIndexed = true;
+          }
+        } catch {}
+      }
+    }
+    if (lsIndexed) {
+      return {
+        ok: true,
+        agentSource: 'antigravity',
+        lsIndexed: true,
+        cascadeId: sessionId,
+        worktreePath
+      };
+    }
+    const transcript = readCliConversationTranscript(sessionId);
+    return {
+      ok: true,
+      agentSource: 'antigravity',
+      lsIndexed: false,
+      cascadeId: sessionId,
+      worktreePath,
+      transcriptFound: transcript.found,
+      isRunning: transcript.isRunning,
+      messages: transcript.messages
+    };
   }
 
   async function handleOpenWindow(body = {}) {
@@ -3003,8 +3324,97 @@ async function activate(host) {
       if (cfg.enabled) {
         void runAutoArchiveSweep({ settings: nextVals }).catch(() => {});
       }
+      if (!syncingExposureFromHost && typeof host?.workspace?.setWorktreeExposureConfig === 'function') {
+        const nextExp = normalizeWorktreeExposureSettings(effectiveSettings);
+        const nextExpSig = JSON.stringify(nextExp);
+        if (nextExpSig !== lastSyncedExposureSig) {
+          lastSyncedExposureSig = nextExpSig;
+          syncingExposureToHost = true;
+          Promise.resolve(host.workspace.setWorktreeExposureConfig(nextExp))
+            .then(async () => {
+              if (typeof host?.workspace?.listWorktreeSessions === 'function') {
+                latestWorktreeSessionsSnapshot = await host.workspace.listWorktreeSessions({ refresh: false });
+              }
+              host?.events?.emit?.('sidebar:org-updated@1', {
+                revision: Date.now(),
+                reason: 'worktree-exposure-changed'
+              });
+            })
+            .catch(() => {})
+            .finally(() => {
+              syncingExposureToHost = false;
+            });
+        }
+      }
     });
     if (typeof stopSettingsSub === 'function') disposers.push(stopSettingsSub);
+  }
+
+  const syncExposureFromHostSnapshot = async (exposure) => {
+    if (!isPlainObject(exposure) || syncingExposureToHost) return;
+    const normalized = normalizeWorktreeExposureSettings(exposure);
+    const sig = JSON.stringify(normalized);
+    if (sig === lastSyncedExposureSig) return;
+    lastSyncedExposureSig = sig;
+    if (typeof host?.settings?.update === 'function') {
+      syncingExposureFromHost = true;
+      try {
+        await host.settings.update({
+          worktreeExposureEnabled: normalized.enabled,
+          worktreeExposureMode: normalized.mode,
+          worktreeExposureIncludePaths: normalized.includePaths,
+          worktreeExposureExcludePaths: normalized.excludePaths
+        });
+      } catch {} finally {
+        syncingExposureFromHost = false;
+      }
+    }
+  };
+
+  if (typeof host?.state?.subscribe === 'function') {
+    const stopWtSub = host.state.subscribe('state:host.worktree-sessions@1', (snap) => {
+      if (isPlainObject(snap)) {
+        latestWorktreeSessionsSnapshot = snap;
+        void syncExposureFromHostSnapshot(snap.exposure);
+      }
+    });
+    if (typeof stopWtSub === 'function') disposers.push(stopWtSub);
+  }
+
+  if (typeof host?.events?.on === 'function') {
+    const stopWtEvt = host.events.on('host:worktree-sessions-changed@1', (evt) => {
+      if (isPlainObject(evt)) {
+        latestWorktreeSessionsSnapshot = {
+          exposure: evt.exposure || latestWorktreeSessionsSnapshot?.exposure || null,
+          items: Array.isArray(evt.items) ? evt.items : (latestWorktreeSessionsSnapshot?.items || []),
+          count: Array.isArray(evt.items) ? evt.items.length : (latestWorktreeSessionsSnapshot?.count || 0),
+          updatedAt: evt.updatedAt || new Date().toISOString()
+        };
+        if (evt.exposure) void syncExposureFromHostSnapshot(evt.exposure);
+        if (worktreeSessionsEmitTimer) clearTimeout(worktreeSessionsEmitTimer);
+        worktreeSessionsEmitTimer = setTimeout(() => {
+          worktreeSessionsEmitTimer = null;
+          try {
+            host?.events?.emit?.('sidebar:org-updated@1', {
+              revision: Date.now(),
+              reason: 'worktree-sessions-changed'
+            });
+          } catch {}
+        }, 60);
+      }
+    });
+    if (typeof stopWtEvt === 'function') disposers.push(stopWtEvt);
+  }
+
+  if (typeof host?.workspace?.listWorktreeSessions === 'function') {
+    void host.workspace.listWorktreeSessions({ refresh: false })
+      .then((snap) => {
+        if (isPlainObject(snap)) {
+          latestWorktreeSessionsSnapshot = snap;
+          void syncExposureFromHostSnapshot(snap.exposure);
+        }
+      })
+      .catch(() => {});
   }
 
   // Register §6.2 Bridge routes
@@ -3089,7 +3499,8 @@ async function activate(host) {
       return { ok: true, cascadeId, unread: true };
     }));
     disposers.push(host.bridge.registerRoute('/worktree/list', (body) => handleWorktreeList(body)));
-    disposers.push(host.bridge.registerRoute('/worktree/mutate', (body) => handleWorktreeMutate(body)));
+    disposers.push(host.bridge.registerRoute('/worktree/mutate', (body) => handleWorktreeMutate(body), { timeoutMs: 300000 }));
+    disposers.push(host.bridge.registerRoute('/worktree/background-inspect', (body) => handleBackgroundInspect(body)));
     disposers.push(host.bridge.registerRoute('/workspace/open-window', (body) => handleOpenWindow(body)));
     disposers.push(host.bridge.registerRoute('/workspace/reveal', (body) => handleRevealInFinder(body)));
     disposers.push(host.bridge.registerRoute('/health', (body) => {
@@ -3193,6 +3604,32 @@ async function activate(host) {
           : (isEn ? 'Select CLI Project Allowlist Folder' : '选择 CLI 项目白名单目录'));
       return remoteProvisioner.pickLocalDirectory({ defaultPath, title });
     }));
+
+    disposers.push(host.commands.register('sidebar.browse-worktree-exposure-path', async (payload = {}) => {
+      const locale = resolveNodeLocale(host, payload?.locale);
+      const fieldKey = String(payload?.fieldKey || '') === 'worktreeExposureExcludePaths'
+        ? 'worktreeExposureExcludePaths'
+        : 'worktreeExposureIncludePaths';
+      const values = isPlainObject(payload?.values) ? payload.values : (host?.settings?.get?.() || {});
+      let defaultPath = typeof payload?.defaultPath === 'string' ? payload.defaultPath.trim() : '';
+      if (!defaultPath) {
+        const entries = parsePathFilterList(values[fieldKey]);
+        for (let i = entries.length - 1; i >= 0; i -= 1) {
+          const entry = entries[i];
+          if (!/[*?]/.test(entry)) {
+            defaultPath = entry;
+            break;
+          }
+        }
+      }
+      const isEn = String(locale || '').toLowerCase().startsWith('en');
+      const title = typeof payload?.title === 'string' && payload.title.trim()
+        ? payload.title.trim()
+        : (fieldKey === 'worktreeExposureExcludePaths'
+          ? (isEn ? 'Select Worktree Blocklist Folder' : '选择工作树黑名单目录')
+          : (isEn ? 'Select Worktree Allowlist Folder' : '选择工作树白名单目录'));
+      return remoteProvisioner.pickLocalDirectory({ defaultPath, title });
+    }));
   }
 
   if (host?.services?.provide) {
@@ -3243,6 +3680,9 @@ module.exports = {
   getSessionLatestReplyMs,
   getProjectLatestReplyMs,
   normalizeAutoArchiveSettings,
+  normalizeWorktreeExposureSettings,
+  extractUtf8TextFromProtoPayload,
+  readCliConversationTranscript,
   inspectGitDirCleanliness,
   inspectProjectGitCleanliness
 };

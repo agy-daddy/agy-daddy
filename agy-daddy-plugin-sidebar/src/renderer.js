@@ -115,6 +115,11 @@ const ERROR_CODE_KEYS = Object.freeze({
   GIT_WORKTREE_REMOVE_FAILED: 'error.worktreeRemoveFailed',
   GIT_WORKTREE_PRUNE_FAILED: 'error.worktreePruneFailed',
   GIT_WORKTREE_FAILED: 'error.worktreeAddFailed',
+  GIT_BRANCH_ALREADY_EXISTS: 'error.worktreeAddFailed',
+  APPROVAL_EXPIRED: 'error.approvalExpired',
+  GIT_APPROVAL_STALE: 'error.approvalStale',
+  GIT_RECOVERY_TOO_LARGE: 'error.recoveryTooLarge',
+  APPROVAL_QUEUE_UNAVAILABLE: 'error.approvalQueueUnavailable',
   INVALID_WORKTREE_ACTION: 'error.invalidWorktreeAction',
   INVALID_WORKSPACE_PATH: 'error.invalidWorktreePath',
   INVALID_ARCHIVE_FLAG: 'error.archiveProjectFailed',
@@ -336,6 +341,14 @@ function sortByOrderIds(items, orderIds = [], getId = (x) => x.id) {
   });
 }
 
+const RING_STATUS_PRIORITY = Object.freeze({
+  needs_approval: 5,
+  running: 4,
+  error: 3,
+  done: 2,
+  idle: 1
+});
+
 function getWorktreeGroupRank(wt) {
   if (wt.isMain && !wt.bare) return 0;
   if (wt.status === 'missing' || wt.prunable) return 3;
@@ -343,17 +356,47 @@ function getWorktreeGroupRank(wt) {
   return 2;
 }
 
-function sortWorktreesForView(worktrees = [], sessions = []) {
-  const activeWtIds = new Set();
+function sortWorktreesForView(worktrees = [], sessions = [], opts = {}) {
+  const hostWindowWs = opts?.hostWindowWorkspace || '';
+  const wtSessionMap = opts?.worktreeSessionsMap instanceof Map ? opts.worktreeSessionsMap : null;
+  const pinnedMap = opts?.pinnedWorktrees && typeof opts.pinnedWorktrees === 'object' ? opts.pinnedWorktrees : null;
+
+  const sessionStateByWt = new Map();
   for (const s of sessions) {
-    if (s?.worktreeId && (s.isRunning || s.needsAttention)) {
-      activeWtIds.add(s.worktreeId);
-    }
+    if (!s?.worktreeId) continue;
+    const prev = sessionStateByWt.get(s.worktreeId) || { hasSession: false, priority: 1 };
+    prev.hasSession = true;
+    const sp = s.needsAttention ? 5 : (s.isRunning ? 4 : (s.error ? 3 : (s.unread ? 2 : 1)));
+    if (sp > prev.priority) prev.priority = sp;
+    sessionStateByWt.set(s.worktreeId, prev);
   }
+
+  const computeSortTier = (wt) => {
+    if (wt.bare) return 7;
+    if (wt.status === 'missing' || wt.prunable) return 6;
+    const isCurWin = Boolean(wt.path && hostWindowWs && isSameWorkspacePath(wt.path, hostWindowWs));
+    if ((wt.isMain && !wt.bare) || isCurWin) return 0;
+    const hostRec = wtSessionMap ? wtSessionMap.get(normalizePathForCompare(wt.path)) : null;
+    const hostPrio = hostRec ? (RING_STATUS_PRIORITY[hostRec.status] || 1) : 1;
+    const sessInfo = sessionStateByWt.get(wt.worktreeId);
+    const activePrio = Math.max(hostPrio, sessInfo?.priority || 1);
+    if (activePrio >= 3) return 1; // needs_approval / running / error
+    if (wt.pinned || Boolean(pinnedMap && pinnedMap[wt.worktreeId])) return 2;
+    if (sessInfo?.hasSession || (hostRec && hostRec.agentSource && hostRec.agentSource !== 'none')) return 3;
+    return 4; // idle with 0 sessions
+  };
+
   return [...worktrees].sort((a, b) => {
-    const ra = (!a.isMain && a.status !== 'missing' && !a.bare && activeWtIds.has(a.worktreeId)) ? 1 : getWorktreeGroupRank(a);
-    const rb = (!b.isMain && b.status !== 'missing' && !b.bare && activeWtIds.has(b.worktreeId)) ? 1 : getWorktreeGroupRank(b);
-    if (ra !== rb) return ra - rb;
+    const ta = computeSortTier(a);
+    const tb = computeSortTier(b);
+    if (ta !== tb) return ta - tb;
+    if (ta === 1) {
+      const hostRecA = wtSessionMap ? wtSessionMap.get(normalizePathForCompare(a.path)) : null;
+      const hostRecB = wtSessionMap ? wtSessionMap.get(normalizePathForCompare(b.path)) : null;
+      const pa = Math.max(hostRecA ? (RING_STATUS_PRIORITY[hostRecA.status] || 1) : 1, sessionStateByWt.get(a.worktreeId)?.priority || 1);
+      const pb = Math.max(hostRecB ? (RING_STATUS_PRIORITY[hostRecB.status] || 1) : 1, sessionStateByWt.get(b.worktreeId)?.priority || 1);
+      if (pa !== pb) return pb - pa;
+    }
     return String(a.displayLabel || a.path || '').localeCompare(String(b.displayLabel || b.path || ''));
   });
 }
@@ -543,6 +586,12 @@ async function mount(ctx) {
   let rootChildObserver = null;
   let nativeSubtreeObserver = null;
   let activeNavKey = null;
+  let isWindowBlurred = Boolean(doc?.hidden);
+  const idleWorktreeExpandedProjects = new Set();
+  const removingWorktrees = new Set();
+  let dirtyWorktreeBanner = null; // { worktreeId, repoRoot, path, uncommittedCount, unpushedCount }
+  let backgroundTranscriptBanner = null; // { agentSource, sessionId, worktreePath, adapterId, title, isRunning, messages, handoff }
+  const dismissedDoneWorktrees = new Set();
 
   function normalizeFontSize(raw) {
     const n = Number(raw);
@@ -4357,6 +4406,242 @@ async function mount(ctx) {
     return false;
   }
 
+  function syncAnimationPauseState() {
+    if (!shadowRoot) return;
+    const paused = isWindowBlurred ? 'true' : 'false';
+    const els = shadowRoot.querySelectorAll?.('.agy-sb-running-ring, .agy-sb-ring-needs-approval') || [];
+    for (const el of els) {
+      el.setAttribute('data-paused', paused);
+    }
+  }
+
+  if (win && typeof win.addEventListener === 'function') {
+    const onBlur = () => { isWindowBlurred = true; syncAnimationPauseState(); };
+    const onFocus = () => { isWindowBlurred = Boolean(doc?.hidden); syncAnimationPauseState(); };
+    win.addEventListener('blur', onBlur);
+    win.addEventListener('focus', onFocus);
+    disposers.push(() => {
+      win.removeEventListener('blur', onBlur);
+      win.removeEventListener('focus', onFocus);
+    });
+  }
+  if (doc && typeof doc.addEventListener === 'function') {
+    const onVis = () => { isWindowBlurred = Boolean(doc.hidden); syncAnimationPauseState(); };
+    doc.addEventListener('visibilitychange', onVis);
+    disposers.push(() => doc.removeEventListener('visibilitychange', onVis));
+  }
+
+  function buildWorktreeSessionsMap() {
+    const map = new Map();
+    const list = Array.isArray(orgState.worktreeSessions) ? orgState.worktreeSessions : [];
+    for (const rec of list) {
+      if (!rec?.worktreePath) continue;
+      map.set(normalizePathForCompare(rec.worktreePath), rec);
+    }
+    return map;
+  }
+
+  function resolveSessionRingState(session, wtRecord = null) {
+    if (!session) return { state: 'idle', pendingCount: 0, errorSummary: '' };
+    if (session.needsAttention || (wtRecord?.status === 'needs_approval' && wtRecord?.sessionId === session.cascadeId)) {
+      const pendingCount = Array.isArray(wtRecord?.pendingApprovalIds) ? wtRecord.pendingApprovalIds.length : 1;
+      return { state: 'needs_approval', pendingCount: Math.max(1, pendingCount), errorSummary: '' };
+    }
+    if (session.isRunning) {
+      return { state: 'running', pendingCount: 0, errorSummary: '' };
+    }
+    if (session.error || session.status === 'error') {
+      return { state: 'error', pendingCount: 0, errorSummary: String(session.errorSummary || session.error || '') };
+    }
+    if (session.unread) {
+      return { state: 'done', pendingCount: 0, errorSummary: '' };
+    }
+    return { state: 'idle', pendingCount: 0, errorSummary: '' };
+  }
+
+  function resolveWorktreeRingState(wt, wtSessions = [], wtRecord = null) {
+    let best = { state: 'idle', pendingCount: 0, errorSummary: '' };
+    const consider = (cand) => {
+      if ((RING_STATUS_PRIORITY[cand.state] || 1) > (RING_STATUS_PRIORITY[best.state] || 1)) {
+        best = cand;
+      } else if (cand.state === 'needs_approval' && best.state === 'needs_approval') {
+        best.pendingCount = Math.max(best.pendingCount, cand.pendingCount);
+      }
+    };
+    if (wtRecord) {
+      const hostStatus = RING_STATUS_PRIORITY[wtRecord.status] ? wtRecord.status : 'idle';
+      if (hostStatus !== 'done' || !dismissedDoneWorktrees.has(wt.worktreeId)) {
+        consider({
+          state: hostStatus,
+          pendingCount: Array.isArray(wtRecord.pendingApprovalIds) ? wtRecord.pendingApprovalIds.length : (hostStatus === 'needs_approval' ? 1 : 0),
+          errorSummary: String(wtRecord.errorSummary || wtRecord.error || '')
+        });
+      }
+    }
+    for (const s of wtSessions) {
+      consider(resolveSessionRingState(s, wtRecord));
+    }
+    return best;
+  }
+
+  function buildStateGlyphEl(state, pendingCount = 0, errorSummary = '') {
+    if (state === 'idle') return null;
+    const glyph = buildEl('span', 'agy-sb-state-glyph');
+    glyph.setAttribute('data-state', state);
+    glyph.setAttribute('aria-hidden', 'true');
+    if (state === 'needs_approval') {
+      glyph.textContent = '◆';
+      glyph.setAttribute('title', pendingCount > 1 ? t('ring.needsApproval', { count: pendingCount }) : t('ring.needsApprovalSingle'));
+    } else if (state === 'running') {
+      glyph.textContent = '●';
+      glyph.setAttribute('title', t('ring.running'));
+    } else if (state === 'error') {
+      glyph.textContent = '▲';
+      glyph.setAttribute('title', errorSummary ? t('ring.errorWithSummary', { summary: errorSummary }) : t('ring.error'));
+    } else if (state === 'done') {
+      glyph.textContent = '●';
+      glyph.setAttribute('title', t('ring.done'));
+    }
+    return glyph;
+  }
+
+  function appendNotificationRing(row, ringInfo) {
+    const state = ringInfo?.state || 'idle';
+    row.setAttribute('data-ring-state', state);
+    if (state === 'running') {
+      row.setAttribute('aria-busy', 'true');
+      const runningRing = buildEl('span', 'agy-sb-running-ring');
+      runningRing.setAttribute('aria-hidden', 'true');
+      runningRing.setAttribute('data-paused', isWindowBlurred ? 'true' : 'false');
+      row.appendChild(runningRing);
+    } else if (state === 'needs_approval') {
+      const appRing = buildEl('span', 'agy-sb-ring-needs-approval');
+      appRing.setAttribute('aria-hidden', 'true');
+      appRing.setAttribute('data-paused', isWindowBlurred ? 'true' : 'false');
+      row.appendChild(appRing);
+    } else if (state === 'error') {
+      const errRing = buildEl('span', 'agy-sb-ring-error');
+      errRing.setAttribute('aria-hidden', 'true');
+      row.appendChild(errRing);
+      if (ringInfo.errorSummary) {
+        row.setAttribute('title', t('ring.errorWithSummary', { summary: ringInfo.errorSummary }));
+      }
+    }
+  }
+
+  async function focusApprovalsOrToast() {
+    try {
+      if (typeof ctx?.services?.call === 'function') {
+        const res = await ctx.services.call('approvals', 'open', []);
+        if (res) return true;
+      }
+    } catch {}
+    try {
+      if (typeof ctx?.commands?.run === 'function') {
+        const res = await ctx.commands.run('approvals.open', []);
+        if (res) return true;
+      }
+    } catch {}
+    toastBanner = { tone: 'warn', text: t('toast.approvalsUnavailable') };
+    render();
+    return false;
+  }
+
+  async function openBackgroundWorktree(proj, wt, wtRecord) {
+    const sessionId = wtRecord?.sessionId;
+    const agentSource = wtRecord?.agentSource || 'antigravity';
+    if (!sessionId) return false;
+    const res = await ctx.bridge.post('/worktree/background-inspect', {
+      agentSource,
+      sessionId,
+      worktreePath: wt.path
+    });
+    if (!res?.ok) return false;
+
+    if (agentSource === 'antigravity' && res.lsIndexed) {
+      const windowWs = orgState.hostWindowWorkspace || '';
+      const normWt = normalizeWsComparePath(wt.path);
+      const normWin = normalizeWsComparePath(windowWs);
+      if (normWt && normWin && normWt !== normWin) {
+        guidanceBanner = {
+          cascadeId: sessionId,
+          worktreePath: normalizePathForCompare(wt.path) || wt.path,
+          windowPath: normalizePathForCompare(windowWs) || t('guidance.unknownWindow'),
+          pcWebUrl: orgState.pcWebUrl || null
+        };
+        render();
+        return true;
+      }
+      await navigateSessionViaSpa(sessionId);
+      render();
+      return true;
+    }
+
+    startDraftSession({
+      projectId: proj.id,
+      nativeProjectId: wt.nativeProjectId || (wt.isMain ? proj.nativeProjectId : null) || null,
+      projectName: proj.name || proj.rootPath || proj.id,
+      worktreeId: wt.worktreeId,
+      worktreePath: wt.path,
+      workspaceUri: wt.uri || '',
+      branch: wt.branch || ''
+    });
+    backgroundTranscriptBanner = {
+      agentSource,
+      sessionId,
+      worktreePath: wt.path,
+      adapterId: res.adapterId || wtRecord?.adapterId || null,
+      title: res.title || wt.branch || wt.path,
+      isRunning: Boolean(res.isRunning || wtRecord?.status === 'running'),
+      messages: Array.isArray(res.messages) ? res.messages : [],
+      handoff: res.handoff || null
+    };
+    render();
+    return true;
+  }
+
+  async function triggerRemoveWorktree(repoRoot, wt, { force = false } = {}) {
+    if (!wt?.path || removingWorktrees.has(wt.worktreeId)) return;
+    removingWorktrees.add(wt.worktreeId);
+    if (dirtyWorktreeBanner?.worktreeId === wt.worktreeId) {
+      dirtyWorktreeBanner = null;
+    }
+    render();
+    try {
+      const res = await ctx.bridge.post('/worktree/mutate', {
+        root: repoRoot,
+        action: 'remove',
+        path: wt.path,
+        force,
+        approvalTimeoutMs: 300000
+      });
+      if (res?.ok) {
+        const recId = res.recoveryPointId ? String(res.recoveryPointId).slice(0, 8) : 'saved';
+        toastBanner = { tone: 'success', text: t('toast.worktreeRemovedWithRecovery', { id: recId }) };
+        await refreshBootstrap({ refreshWorktrees: true });
+      } else if (res?.error === 'GIT_WORKTREE_DIRTY') {
+        const d = res.details || {};
+        dirtyWorktreeBanner = {
+          worktreeId: wt.worktreeId,
+          repoRoot,
+          path: wt.path,
+          uncommittedCount: Number(d.uncommittedCount) || 0,
+          unpushedCount: Number(d.unpushedCount) || 0
+        };
+        render();
+      } else if (res?.error === 'APPROVAL_REJECTED' || res?.error === 'APPROVAL_CANCELLED') {
+        toastBanner = { tone: 'info', text: t('toast.worktreeRemovalCancelled') };
+        render();
+      } else {
+        toastBanner = { tone: 'error', text: translateError(res?.error, 'error.worktreeRemoveFailed') };
+        render();
+      }
+    } finally {
+      removingWorktrees.delete(wt.worktreeId);
+      render();
+    }
+  }
+
   async function activateSessionRow(session) {
     if (draftSession) {
       cancelDraftSession({ silent: true });
@@ -5246,10 +5531,16 @@ async function mount(ctx) {
       row.appendChild(badge);
     }
 
-    if (session.isRunning) {
-      const runningRing = buildEl('span', 'agy-sb-running-ring');
-      runningRing.setAttribute('aria-hidden', 'true');
-      row.appendChild(runningRing);
+    const wtMap = buildWorktreeSessionsMap();
+    const wtRec = session.worktreePath ? wtMap.get(normalizePathForCompare(session.worktreePath)) : null;
+    const sessRing = resolveSessionRingState(session, wtRec);
+    appendNotificationRing(row, sessRing);
+    const glyphEl = buildStateGlyphEl(sessRing.state, sessRing.pendingCount, sessRing.errorSummary);
+    if (glyphEl) row.appendChild(glyphEl);
+    if (sessRing.state === 'needs_approval' && sessRing.pendingCount > 0) {
+      const appBadge = buildEl('span', 'agy-sb-approval-badge', String(sessRing.pendingCount));
+      appBadge.setAttribute('data-badge', 'approval-count');
+      row.appendChild(appBadge);
     }
     if (session.pinned) {
       const pinBadge = buildIconEl('span', 'agy-sb-pin-badge', ICON_PIN_SVG);
@@ -5634,7 +5925,25 @@ async function mount(ctx) {
     row.setAttribute('data-active', isCurrentWindow ? 'true' : 'false');
     row.setAttribute('data-menu-open', openMenuKey === `wt:${wt.worktreeId}` ? 'true' : 'false');
 
+    const wtSessionsMap = buildWorktreeSessionsMap();
+    const wtRecord = wt.path ? wtSessionsMap.get(normalizePathForCompare(wt.path)) : null;
+    const wtRing = resolveWorktreeRingState(wt, wtSessions, wtRecord);
+    if (!isExpanded) {
+      appendNotificationRing(row, wtRing);
+    } else {
+      row.setAttribute('data-ring-state', 'idle');
+    }
+
     row.appendChild(buildCaretEl(isExpanded));
+    if (!isExpanded) {
+      const wtGlyph = buildStateGlyphEl(wtRing.state, wtRing.pendingCount, wtRing.errorSummary);
+      if (wtGlyph) row.appendChild(wtGlyph);
+      if (wtRing.state === 'needs_approval' && wtRing.pendingCount > 0) {
+        const appBadge = buildEl('span', 'agy-sb-approval-badge', String(wtRing.pendingCount));
+        appBadge.setAttribute('data-badge', 'approval-count');
+        row.appendChild(appBadge);
+      }
+    }
     row.appendChild(buildIconEl('span', 'agy-sb-node-icon', ICON_WORKTREE_SVG));
     const wtDirName = normalizePathForCompare(wt.path).split('/').filter(Boolean).pop() || '';
     const localizedDisplayLabel = wt.displayLabel === 'Main'
@@ -5680,6 +5989,30 @@ async function mount(ctx) {
       titleLine.appendChild(missBadge);
     } else if (isBare) {
       titleLine.appendChild(buildEl('span', 'agy-sb-tag', t('wt.bareBadge')));
+    }
+    if (removingWorktrees.has(wt.worktreeId)) {
+      const rmBadge = buildEl('span', 'agy-sb-tag', t('wt.removingBadge'));
+      rmBadge.setAttribute('data-tone', 'warn');
+      rmBadge.setAttribute('data-badge', 'removing-worktree');
+      titleLine.appendChild(rmBadge);
+    } else if (wtRecord?.agentSource === 'external') {
+      const extBtn = buildEl('button', 'agy-sb-tag', wtRecord.adapterId || t('bg.externalBadge'));
+      extBtn.type = 'button';
+      extBtn.setAttribute('data-action', 'open-background-worktree');
+      extBtn.addEventListener('click', (e) => {
+        e?.stopPropagation?.();
+        void openBackgroundWorktree(proj, wt, wtRecord);
+      });
+      titleLine.appendChild(extBtn);
+    } else if (wtRecord?.agentSource === 'antigravity' && wtRecord?.sessionId && !wtSessions.some((s) => s.cascadeId === wtRecord.sessionId)) {
+      const cliBtn = buildEl('button', 'agy-sb-tag', t('bg.cliTaskBadge'));
+      cliBtn.type = 'button';
+      cliBtn.setAttribute('data-action', 'open-background-worktree');
+      cliBtn.addEventListener('click', (e) => {
+        e?.stopPropagation?.();
+        void openBackgroundWorktree(proj, wt, wtRecord);
+      });
+      titleLine.appendChild(cliBtn);
     }
     stack.appendChild(titleLine);
 
@@ -5763,6 +6096,17 @@ async function mount(ctx) {
 
     row.addEventListener('click', () => {
       openMenuKey = null;
+      if (wtRing.state === 'needs_approval' && !isExpanded) {
+        void focusApprovalsOrToast();
+        return;
+      }
+      if (wtRing.state === 'done') {
+        dismissedDoneWorktrees.add(wt.worktreeId);
+      }
+      if (wtRecord?.sessionId && (wtRecord.agentSource === 'external' || (wtRecord.agentSource === 'antigravity' && wtSessions.length === 0))) {
+        void openBackgroundWorktree(proj, wt, wtRecord);
+        return;
+      }
       void toggleCollapse('worktree', wt.worktreeId);
     });
     row.addEventListener('dragover', (e) => {
@@ -5860,26 +6204,37 @@ async function mount(ctx) {
         }
       }
       if (!wt.isMain && !isBare) {
+        const isWtPinned = Boolean(wt.pinned || orgState?.pins?.worktrees?.[wt.worktreeId]);
+        menu.appendChild(buildMenuItemEl({
+          label: isWtPinned ? t('action.unpinWorktree') : t('action.pinWorktree'),
+          iconSvg: ICON_PIN_SVG,
+          action: 'pin-worktree',
+          onClick: async () => {
+            openMenuKey = null;
+            await ctx.bridge.post('/org/pin', {
+              type: 'worktree',
+              id: wt.worktreeId,
+              pinned: !isWtPinned
+            });
+            await refreshBootstrap({ orgOnly: true });
+          }
+        }));
+
         const hasRunning = wtSessions.some((s) => s.isRunning);
+        const isRemoving = removingWorktrees.has(wt.worktreeId);
         const removeDisabledTitle = wt.locked
           ? t('error.worktreeLocked')
-          : (hasRunning ? t('error.worktreeHasRunning') : '');
+          : (hasRunning ? t('error.worktreeHasRunning') : (isRemoving ? t('wt.removingBadge') : ''));
         menu.appendChild(buildMenuItemEl({
           label: t('action.removeWorktree'),
           iconSvg: ICON_TRASH_SVG,
           action: 'remove-worktree',
           tone: 'danger',
-          disabled: Boolean(wt.locked || hasRunning),
+          disabled: Boolean(wt.locked || hasRunning || isRemoving),
           title: removeDisabledTitle,
           onClick: () => {
             openMenuKey = null;
-            inlineDialog = {
-              kind: 'remove-worktree',
-              repoRoot: proj.repoRootPath || proj.rootPath,
-              path: wt.path,
-              label: wtPrimaryBranch || wt.path
-            };
-            render();
+            void triggerRemoveWorktree(proj.repoRootPath || proj.rootPath, wt, { force: false });
           }
         }));
       }
@@ -5904,6 +6259,53 @@ async function mount(ctx) {
         }));
       }
       wtWrap.appendChild(menu);
+    }
+
+    if (dirtyWorktreeBanner && dirtyWorktreeBanner.worktreeId === wt.worktreeId) {
+      const db = buildEl('div', 'agy-sb-wt-dirty-banner');
+      db.setAttribute('data-banner', 'worktree-dirty');
+      db.appendChild(buildEl('div', 'agy-sb-wt-dirty-title', t('wt.dirtyBannerTitle', {
+        uncommitted: dirtyWorktreeBanner.uncommittedCount,
+        unpushed: dirtyWorktreeBanner.unpushedCount
+      })));
+      const dActions = buildEl('div', 'agy-sb-wt-dirty-actions');
+      const viewBtn = buildEl('button', 'agy-sb-btn', t('wt.dirtyViewChanges'));
+      viewBtn.type = 'button';
+      viewBtn.setAttribute('data-action', 'dirty-view-changes');
+      viewBtn.addEventListener('click', async () => {
+        try {
+          if (typeof ctx?.services?.call === 'function') {
+            const r = await ctx.services.call('viewer', 'openDiff', [{ rootPath: wt.path }]);
+            if (r) return;
+          }
+        } catch {}
+        try {
+          if (typeof ctx?.commands?.run === 'function') {
+            const r = await ctx.commands.run('viewer.open-diff', [{ rootPath: wt.path }]);
+            if (r) return;
+          }
+        } catch {}
+        toastBanner = { tone: 'info', text: t('toast.viewerUnavailable') };
+        render();
+      });
+      const cancelDirtyBtn = buildEl('button', 'agy-sb-btn', t('action.cancel'));
+      cancelDirtyBtn.type = 'button';
+      cancelDirtyBtn.setAttribute('data-action', 'dirty-cancel');
+      cancelDirtyBtn.addEventListener('click', () => {
+        dirtyWorktreeBanner = null;
+        render();
+      });
+      const forceBtn = buildEl('button', 'agy-sb-btn agy-sb-btn-danger', t('wt.dirtyForceRemove'));
+      forceBtn.type = 'button';
+      forceBtn.setAttribute('data-action', 'dirty-force-remove');
+      forceBtn.addEventListener('click', () => {
+        void triggerRemoveWorktree(dirtyWorktreeBanner.repoRoot, wt, { force: true });
+      });
+      dActions.appendChild(viewBtn);
+      dActions.appendChild(cancelDirtyBtn);
+      dActions.appendChild(forceBtn);
+      db.appendChild(dActions);
+      wtWrap.appendChild(db);
     }
 
     if (isExpanded) {
@@ -6141,6 +6543,26 @@ async function mount(ctx) {
         });
       });
       rowActions.appendChild(addBtn);
+
+      if (proj.isGitRepo || proj.isMultiWorktree) {
+        const addWtBtn = buildIconEl('button', 'agy-sb-icon-btn', ICON_WORKTREE_SVG);
+        addWtBtn.type = 'button';
+        addWtBtn.setAttribute('data-action', 'quick-new-worktree');
+        addWtBtn.setAttribute('title', t('action.newWorktreeAndSession'));
+        addWtBtn.setAttribute('aria-label', t('action.newWorktreeAndSession'));
+        addWtBtn.addEventListener('click', (e) => {
+          e?.stopPropagation?.();
+          inlineDialog = {
+            kind: 'new-worktree',
+            projectId: proj.id,
+            repoRoot: proj.repoRootPath || proj.rootPath,
+            projectName: proj.name || proj.rootPath,
+            createAndChat: true
+          };
+          render();
+        });
+        rowActions.appendChild(addWtBtn);
+      }
     }
 
     const menuBtn = buildIconEl('button', 'agy-sb-icon-btn', ICON_MORE_SVG);
@@ -6233,7 +6655,7 @@ async function mount(ctx) {
       // Enhanced organizer capabilities
       if (proj.rootPath) {
         menu.appendChild(buildMenuItemEl({
-          label: t('action.newWorktree'),
+          label: t('action.newWorktreeAndSession'),
           iconSvg: ICON_WORKTREE_SVG,
           action: 'new-worktree',
           onClick: () => {
@@ -6241,8 +6663,10 @@ async function mount(ctx) {
             openSubmenuKey = null;
             inlineDialog = {
               kind: 'new-worktree',
+              projectId: proj.id,
               repoRoot: proj.repoRootPath || proj.rootPath,
-              projectName: proj.name || proj.rootPath
+              projectName: proj.name || proj.rootPath,
+              createAndChat: true
             };
             render();
           }
@@ -6351,7 +6775,12 @@ async function mount(ctx) {
     if (isExpanded) {
       const flatDraft = doesDraftMatchFlatProject(draftSession, proj) ? draftSession : null;
       if (proj.isMultiWorktree && Array.isArray(proj.worktrees) && proj.worktrees.length > 0) {
-        let orderedWts = sortWorktreesForView(proj.worktrees, projSessions);
+        const wtSessionsMap = buildWorktreeSessionsMap();
+        let orderedWts = sortWorktreesForView(proj.worktrees, projSessions, {
+          hostWindowWorkspace: orgState.hostWindowWorkspace || '',
+          worktreeSessionsMap: wtSessionsMap,
+          pinnedWorktrees: orgState?.pins?.worktrees || null
+        });
         if (settings.autoSortByLatestReply) {
           const wtOrderMap = new Map(orderedWts.map((w, i) => [w.worktreeId, i]));
           const wtLatestMs = new Map();
@@ -6371,9 +6800,61 @@ async function mount(ctx) {
             return (wtOrderMap.get(a.worktreeId) || 0) - (wtOrderMap.get(b.worktreeId) || 0);
           });
         }
+        const primaryWts = [];
+        const idleZeroWts = [];
         for (const wt of orderedWts) {
           const wtSessions = projSessions.filter((s) => s.worktreeId === wt.worktreeId);
-          pWrap.appendChild(renderWorktreeSubgroup(proj, wt, wtSessions, shortcutCounter, d + 1, sortSessionsFn));
+          const wtRec = wt.path ? wtSessionsMap.get(normalizePathForCompare(wt.path)) : null;
+          const isCurWin = Boolean(wt.path && orgState.hostWindowWorkspace && isSameWorkspacePath(wt.path, orgState.hostWindowWorkspace));
+          const isPinnedWt = Boolean(wt.pinned || orgState?.pins?.worktrees?.[wt.worktreeId]);
+          const hasHostActive = Boolean(wtRec && wtRec.status && wtRec.status !== 'idle');
+          const hasBgSession = Boolean(wtRec && wtRec.agentSource && wtRec.agentSource !== 'none');
+          const hasDraftInWt = doesDraftMatchWorktree(draftSession, proj, wt);
+          const isIdleZero = !searchQuery
+            && !wt.isMain
+            && !isCurWin
+            && !isPinnedWt
+            && !hasHostActive
+            && !hasBgSession
+            && !hasDraftInWt
+            && wtSessions.length === 0
+            && wt.status !== 'missing'
+            && !wt.bare;
+          if (isIdleZero) {
+            idleZeroWts.push({ wt, wtSessions });
+          } else {
+            primaryWts.push({ wt, wtSessions });
+          }
+        }
+        const shouldCollapseIdle = !searchQuery && idleZeroWts.length > 3;
+        const idleExpanded = idleWorktreeExpandedProjects.has(proj.id);
+        for (const item of primaryWts) {
+          pWrap.appendChild(renderWorktreeSubgroup(proj, item.wt, item.wtSessions, shortcutCounter, d + 1, sortSessionsFn));
+        }
+        if (shouldCollapseIdle) {
+          const collapseBtn = buildEl('button', 'agy-sb-wt-idle-collapse');
+          collapseBtn.type = 'button';
+          collapseBtn.setAttribute('data-action', 'toggle-idle-worktrees');
+          collapseBtn.setAttribute('data-expanded', idleExpanded ? 'true' : 'false');
+          collapseBtn.setAttribute('title', t('wt.otherIdleTitle', { count: idleZeroWts.length }));
+          collapseBtn.appendChild(buildCaretEl(idleExpanded));
+          collapseBtn.appendChild(buildEl('span', '', t('wt.otherIdleCollapsed', { count: idleZeroWts.length })));
+          collapseBtn.addEventListener('click', (e) => {
+            e?.stopPropagation?.();
+            if (idleExpanded) idleWorktreeExpandedProjects.delete(proj.id);
+            else idleWorktreeExpandedProjects.add(proj.id);
+            render();
+          });
+          pWrap.appendChild(collapseBtn);
+          if (idleExpanded) {
+            for (const item of idleZeroWts) {
+              pWrap.appendChild(renderWorktreeSubgroup(proj, item.wt, item.wtSessions, shortcutCounter, d + 1, sortSessionsFn));
+            }
+          }
+        } else {
+          for (const item of idleZeroWts) {
+            pWrap.appendChild(renderWorktreeSubgroup(proj, item.wt, item.wtSessions, shortcutCounter, d + 1, sortSessionsFn));
+          }
         }
       } else if (projSessions.length > 0 || flatDraft) {
         // Single-repo or plain directory: strictly 2-level flat structure (zero redundant worktree subgroup)
@@ -6890,12 +7371,16 @@ async function mount(ctx) {
       const configuredBase = String(settings.worktreeBasePath || '').trim();
       let useDefaultPath = Boolean(inlineDialog.useDefaultPath);
       let pathEditedManually = Boolean(inlineDialog.pathEditedManually);
+      let createAndChat = inlineDialog.createAndChat !== false;
+      let showAdvanced = Boolean(inlineDialog.showAdvanced);
+      let isCreating = Boolean(inlineDialog.creating);
 
       const branchInput = buildEl('input', 'agy-sb-search');
       branchInput.setAttribute('data-field', 'worktree-branch');
       branchInput.placeholder = t('dialog.worktreeBranchPlaceholder');
       branchInput.value = String(inlineDialog.branch || '');
 
+      const previewEl = buildEl('div', 'agy-sb-preview-path', '');
       const pathInput = buildEl('input', 'agy-sb-search');
       pathInput.setAttribute('data-field', 'worktree-path');
       pathInput.placeholder = t('dialog.worktreePathPlaceholder');
@@ -6905,31 +7390,84 @@ async function mount(ctx) {
         pathInput.value = computeSuggestedWorktreePath(inlineDialog.repoRoot, branchInput.value.trim(), configuredBase, useDefaultPath);
       }
 
+      const updatePreview = () => {
+        const target = pathInput.value.trim();
+        if (target) {
+          previewEl.textContent = t('dialog.worktreePreviewPath', { path: target });
+          previewEl.hidden = false;
+        } else {
+          previewEl.hidden = true;
+        }
+      };
+
       const syncSuggestedPath = () => {
-        if (pathEditedManually) return;
+        if (pathEditedManually) {
+          updatePreview();
+          return;
+        }
         const br = branchInput.value.trim();
         pathInput.value = br
           ? computeSuggestedWorktreePath(inlineDialog.repoRoot, br, configuredBase, useDefaultPath)
           : '';
         inlineDialog.path = pathInput.value;
+        updatePreview();
       };
+      updatePreview();
 
       branchInput.addEventListener('input', () => {
         inlineDialog.branch = branchInput.value;
+        inlineDialog.branchAlreadyExists = false;
         syncSuggestedPath();
       });
       pathInput.addEventListener('input', () => {
         pathEditedManually = true;
         inlineDialog.pathEditedManually = true;
         inlineDialog.path = pathInput.value;
+        updatePreview();
       });
 
       box.appendChild(branchInput);
-      box.appendChild(pathInput);
+      box.appendChild(previewEl);
+
+      const chatRow = buildEl('label', 'agy-sb-checkbox-row');
+      const chatCb = buildEl('input');
+      chatCb.type = 'checkbox';
+      chatCb.checked = createAndChat;
+      chatCb.setAttribute('data-field', 'worktree-create-and-chat');
+      chatCb.addEventListener('change', () => {
+        createAndChat = Boolean(chatCb.checked);
+        inlineDialog.createAndChat = createAndChat;
+      });
+      chatRow.appendChild(chatCb);
+      chatRow.appendChild(buildEl('span', '', t('dialog.worktreeCreateAndChat')));
+      box.appendChild(chatRow);
+
+      const advToggle = buildEl('button', 'agy-sb-advanced-toggle', `${showAdvanced ? '▾' : '▸'} ${t('dialog.worktreeAdvanced')}`);
+      advToggle.type = 'button';
+      advToggle.setAttribute('data-action', 'toggle-worktree-advanced');
+      const advWrap = buildEl('div', 'agy-sb-advanced-details');
+      advWrap.hidden = !showAdvanced;
+      advToggle.addEventListener('click', () => {
+        showAdvanced = !showAdvanced;
+        inlineDialog.showAdvanced = showAdvanced;
+        advWrap.hidden = !showAdvanced;
+        advToggle.textContent = `${showAdvanced ? '▾' : '▸'} ${t('dialog.worktreeAdvanced')}`;
+      });
+      box.appendChild(advToggle);
+
+      const startPointInput = buildEl('input', 'agy-sb-search');
+      startPointInput.setAttribute('data-field', 'worktree-start-point');
+      startPointInput.placeholder = t('dialog.worktreeStartPointPlaceholder');
+      startPointInput.value = String(inlineDialog.startPoint || '');
+      startPointInput.addEventListener('input', () => {
+        inlineDialog.startPoint = startPointInput.value;
+      });
+      advWrap.appendChild(startPointInput);
+      advWrap.appendChild(pathInput);
 
       if (configuredBase) {
         const hintEl = buildEl('div', 'agy-sb-field-hint', t('dialog.worktreeBaseHint', { path: configuredBase }));
-        box.appendChild(hintEl);
+        advWrap.appendChild(hintEl);
 
         const defaultRow = buildEl('label', 'agy-sb-checkbox-row');
         const defaultCb = buildEl('input');
@@ -6945,18 +7483,33 @@ async function mount(ctx) {
         });
         defaultRow.appendChild(defaultCb);
         defaultRow.appendChild(buildEl('span', '', t('dialog.worktreeUseDefaultPath')));
-        box.appendChild(defaultRow);
+        advWrap.appendChild(defaultRow);
       }
+      box.appendChild(advWrap);
 
       const errEl = buildEl('div', 'agy-sb-field-error', inlineDialog.errorText || '');
       if (!inlineDialog.errorText) errEl.hidden = true;
       box.appendChild(errEl);
 
-      const submitNewWorktree = async () => {
+      const existingBtn = buildEl('button', 'agy-sb-btn', t('dialog.worktreeUseExistingBranch'));
+      existingBtn.type = 'button';
+      existingBtn.setAttribute('data-action', 'use-existing-branch');
+      existingBtn.hidden = !inlineDialog.branchAlreadyExists;
+      box.appendChild(existingBtn);
+
+      const okBtn = buildEl('button', 'agy-sb-btn', isCreating ? t('dialog.worktreeCreating') : t('action.confirm'));
+      okBtn.type = 'button';
+      okBtn.disabled = isCreating;
+      okBtn.setAttribute('data-action', 'confirm-new-worktree');
+
+      const submitNewWorktree = async (createBranchFlag = true) => {
+        if (isCreating) return;
         const branch = branchInput.value.trim();
         const wtPath = pathInput.value.trim();
+        const startPoint = startPointInput.value.trim();
         inlineDialog.branch = branch;
         inlineDialog.path = wtPath;
+        inlineDialog.startPoint = startPoint;
         if (!branch) {
           const msg = t('error.missingBranchOrPath');
           inlineDialog.errorText = msg;
@@ -6974,36 +7527,74 @@ async function mount(ctx) {
             return;
           }
         }
-        const res = await ctx.bridge.post('/worktree/mutate', {
-          root: inlineDialog.repoRoot,
-          action: 'add',
-          branch,
-          path: wtPath,
-          useDefaultPath,
-          createBranch: true
-        });
-        if (res?.ok) {
-          inlineDialog = null;
-          await refreshBootstrap({ refreshWorktrees: true });
-        } else {
-          const msg = translateError(res?.error, 'error.worktreeAddFailed');
-          inlineDialog.errorText = msg;
-          errEl.textContent = msg;
-          errEl.hidden = false;
+        isCreating = true;
+        inlineDialog.creating = true;
+        okBtn.disabled = true;
+        okBtn.textContent = t('dialog.worktreeCreating');
+        try {
+          const res = await ctx.bridge.post('/worktree/mutate', {
+            root: inlineDialog.repoRoot,
+            action: 'add',
+            branch,
+            path: wtPath,
+            useDefaultPath,
+            createBranch: createBranchFlag,
+            ...(startPoint ? { startPoint } : {})
+          });
+          if (res?.ok) {
+            const targetWtPath = res.targetPath || wtPath;
+            const projId = inlineDialog.projectId || null;
+            const projName = inlineDialog.projectName || '';
+            inlineDialog = null;
+            await refreshBootstrap({ refreshWorktrees: true });
+            if (createAndChat && targetWtPath) {
+              const matchedProj = (orgState.projects || []).find((p) => p.id === projId)
+                || (orgState.projects || []).find((p) => Array.isArray(p.worktrees) && p.worktrees.some((w) => isSameWorkspacePath(w.path, targetWtPath)));
+              const matchedWt = matchedProj?.worktrees?.find((w) => isSameWorkspacePath(w.path, targetWtPath)) || null;
+              if (matchedProj) {
+                if (!isNodeExpanded('project', matchedProj.id)) {
+                  await toggleCollapse('project', matchedProj.id, { currentExpanded: false });
+                }
+                if (matchedWt && !isNodeExpanded('worktree', matchedWt.worktreeId)) {
+                  await toggleCollapse('worktree', matchedWt.worktreeId, { currentExpanded: false });
+                }
+                startDraftSession({
+                  projectId: matchedProj.id,
+                  nativeProjectId: matchedWt?.nativeProjectId || matchedProj.nativeProjectId || null,
+                  projectName: matchedProj.name || projName,
+                  worktreeId: matchedWt?.worktreeId || null,
+                  worktreePath: matchedWt?.path || targetWtPath,
+                  workspaceUri: matchedWt?.uri || '',
+                  branch: matchedWt?.branch || branch
+                });
+              }
+            }
+          } else {
+            const msg = res?.detail || translateError(res?.error, 'error.worktreeAddFailed');
+            inlineDialog.errorText = msg;
+            inlineDialog.branchAlreadyExists = res?.error === 'GIT_BRANCH_ALREADY_EXISTS';
+            errEl.textContent = msg;
+            errEl.hidden = false;
+            existingBtn.hidden = !inlineDialog.branchAlreadyExists;
+          }
+        } finally {
+          isCreating = false;
+          if (inlineDialog) inlineDialog.creating = false;
+          okBtn.disabled = false;
+          okBtn.textContent = t('action.confirm');
         }
       };
+      existingBtn.addEventListener('click', () => void submitNewWorktree(false));
       const onKey = (e) => {
-        if (e?.key === 'Enter') void submitNewWorktree();
+        if (e?.key === 'Enter') void submitNewWorktree(true);
         if (e?.key === 'Escape') { inlineDialog = null; render(); }
       };
       branchInput.addEventListener('keydown', onKey);
       pathInput.addEventListener('keydown', onKey);
+      startPointInput.addEventListener('keydown', onKey);
 
       const actions = buildEl('div', 'agy-sb-banner-actions');
-      const okBtn = buildEl('button', 'agy-sb-btn', t('action.confirm'));
-      okBtn.type = 'button';
-      okBtn.setAttribute('data-action', 'confirm-new-worktree');
-      okBtn.addEventListener('click', () => void submitNewWorktree());
+      okBtn.addEventListener('click', () => void submitNewWorktree(true));
       const cancelBtn = buildEl('button', 'agy-sb-btn', t('action.cancel'));
       cancelBtn.type = 'button';
       cancelBtn.addEventListener('click', () => { inlineDialog = null; render(); });
@@ -8729,6 +9320,65 @@ async function mount(ctx) {
       actions.appendChild(dismissBtn);
       gb.appendChild(actions);
       contentEl.appendChild(gb);
+    }
+
+    if (backgroundTranscriptBanner) {
+      const bt = buildEl('div', 'agy-sb-bg-transcript');
+      bt.setAttribute('data-banner', 'background-transcript');
+      const head = buildEl('div', 'agy-sb-bg-transcript-head');
+      const sourceLabel = backgroundTranscriptBanner.agentSource === 'external'
+        ? (backgroundTranscriptBanner.adapterId || t('bg.externalBadge'))
+        : t('bg.cliTaskBadge');
+      head.appendChild(buildEl('div', 'agy-sb-bg-transcript-title', t('bg.readonlyTranscriptTitle', { source: sourceLabel })));
+      const closeBtn = buildEl('button', 'agy-sb-btn', t('action.close'));
+      closeBtn.type = 'button';
+      closeBtn.setAttribute('data-action', 'dismiss-bg-transcript');
+      closeBtn.addEventListener('click', () => {
+        backgroundTranscriptBanner = null;
+        render();
+      });
+      head.appendChild(closeBtn);
+      bt.appendChild(head);
+
+      if (backgroundTranscriptBanner.agentSource !== 'external') {
+        if (backgroundTranscriptBanner.isRunning) {
+          bt.appendChild(buildEl('div', 'agy-sb-field-hint', t('bg.cliRunningWarning')));
+        }
+        const cmd = `agy --resume ${backgroundTranscriptBanner.sessionId}`;
+        const resumeBtn = buildEl('button', 'agy-sb-btn', t('bg.cliTakeoverBtn', { id: backgroundTranscriptBanner.sessionId }));
+        resumeBtn.type = 'button';
+        resumeBtn.setAttribute('data-action', 'copy-cli-resume');
+        resumeBtn.addEventListener('click', async () => {
+          try {
+            if (globalThis.navigator?.clipboard?.writeText) {
+              await globalThis.navigator.clipboard.writeText(cmd);
+            }
+          } catch {}
+          toastBanner = { tone: 'info', text: t('bg.copiedResumeCmd', { cmd }) };
+          render();
+        });
+        bt.appendChild(resumeBtn);
+      }
+
+      if (backgroundTranscriptBanner.handoff?.summary) {
+        const ho = buildEl('div', 'agy-sb-bg-handoff');
+        ho.textContent = `${t('bg.handoffTitle')}: ${backgroundTranscriptBanner.handoff.summary}`;
+        bt.appendChild(ho);
+      }
+
+      const list = buildEl('div', 'agy-sb-bg-transcript-list');
+      const msgs = Array.isArray(backgroundTranscriptBanner.messages) ? backgroundTranscriptBanner.messages : [];
+      if (msgs.length === 0) {
+        list.appendChild(buildEl('div', 'agy-sb-empty', t('bg.transcriptEmpty')));
+      } else {
+        for (const m of msgs) {
+          const item = buildEl('div', 'agy-sb-bg-msg', String(m.text || ''));
+          item.setAttribute('data-role', m.role === 'user' ? 'user' : 'assistant');
+          list.appendChild(item);
+        }
+      }
+      bt.appendChild(list);
+      contentEl.appendChild(bt);
     }
 
     // 2. Body Tree

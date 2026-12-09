@@ -514,7 +514,9 @@
         "rpc:write",
         "bridge:route",
         "fs:user-files",
-        "process:spawn"
+        "process:spawn",
+        "git:read",
+        "git:write"
       ],
       "trustLevel": "T0",
       "defaultEnabled": true,
@@ -523,7 +525,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-sidebar",
       "localRepo": "agy-daddy-plugin-sidebar",
-      "manifestSha512": "sha512-2NxuFGlRubKDZKES422nbH8K9MSMD3UMds/KEB8IMIwUSsKTKbiotT/PwJ60uqg8wrwgwwQ1kZ4iZTUOsBLcCQ==",
+      "manifestSha512": "sha512-Bc6iC2r8zqLkjbF/FNJy94PEzgVXpljkHmHAxEIqpvBKuLAr5f7G0Q7H7Ksod2p5LPTDeqzPENTQAcrUicZdXA==",
       "displayName": {
         "zh-CN": "侧边栏与多工作区增强",
         "en": "Sidebar & Worktree Organizer"

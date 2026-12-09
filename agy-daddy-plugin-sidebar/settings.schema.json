@@ -110,6 +110,131 @@
       }
     },
     {
+      "key": "worktreeExposureEnabled",
+      "type": "boolean",
+      "default": true,
+      "group": {
+        "zh-CN": "工作树暴露",
+        "en": "Worktree Exposure"
+      },
+      "label": {
+        "zh-CN": "在侧边栏全量展示 Git 工作树",
+        "en": "Expose Git worktrees in sidebar"
+      },
+      "description": {
+        "zh-CN": "开启后，侧边栏会自动发现并展示项目下的全部 Git 工作树及后台任务状态；已有活跃会话的工作树始终保留可见。",
+        "en": "Automatically discover and display Git worktrees and background task states in the sidebar; worktrees with active sessions always remain visible."
+      }
+    },
+    {
+      "key": "worktreeExposureMode",
+      "type": "enum",
+      "default": "all",
+      "visibleWhen": {
+        "key": "worktreeExposureEnabled",
+        "equals": true
+      },
+      "options": [
+        {
+          "value": "all",
+          "label": {
+            "zh-CN": "全部工作树",
+            "en": "All worktrees"
+          }
+        },
+        {
+          "value": "whitelist",
+          "label": {
+            "zh-CN": "仅白名单路径",
+            "en": "Whitelist only"
+          }
+        },
+        {
+          "value": "blacklist",
+          "label": {
+            "zh-CN": "排除黑名单路径",
+            "en": "Exclude blocklist"
+          }
+        }
+      ],
+      "group": {
+        "zh-CN": "工作树暴露",
+        "en": "Worktree Exposure"
+      },
+      "label": {
+        "zh-CN": "工作树暴露范围",
+        "en": "Worktree exposure scope"
+      },
+      "description": {
+        "zh-CN": "控制哪些工作树目录纳入侧边栏追踪；黑名单规则始终优先于白名单。",
+        "en": "Control which worktree folders are tracked in the sidebar; blocklist rules always take precedence over allowlist rules."
+      }
+    },
+    {
+      "key": "worktreeExposureIncludePaths",
+      "type": "list",
+      "default": [],
+      "visibleWhen": {
+        "key": "worktreeExposureMode",
+        "equals": "whitelist"
+      },
+      "group": {
+        "zh-CN": "工作树暴露",
+        "en": "Worktree Exposure"
+      },
+      "browse": {
+        "command": "sidebar.browse-worktree-exposure-path",
+        "label": {
+          "zh-CN": "浏览",
+          "en": "Browse"
+        }
+      },
+      "label": {
+        "zh-CN": "工作树白名单路径",
+        "en": "Worktree allowlist paths"
+      },
+      "placeholder": {
+        "zh-CN": "输入路径或通配符（支持批量粘贴，每行一个路径），如 ~/Projects",
+        "en": "Enter a path or wildcard (paste multiple lines to batch add), e.g. ~/Projects"
+      },
+      "description": {
+        "zh-CN": "仅在「仅白名单路径」模式下生效。支持点击「浏览」选择目录或粘贴多行路径批量添加（支持 ~/ 与 * / ** 通配符）；已有活跃会话的工作树仍保留可见。",
+        "en": "Applies in Whitelist mode. Click Browse or paste multiple lines (one per line); supports ~/ and * / ** wildcards. Worktrees with active sessions always remain visible."
+      }
+    },
+    {
+      "key": "worktreeExposureExcludePaths",
+      "type": "list",
+      "default": [],
+      "visibleWhen": {
+        "key": "worktreeExposureMode",
+        "equals": "blacklist"
+      },
+      "group": {
+        "zh-CN": "工作树暴露",
+        "en": "Worktree Exposure"
+      },
+      "browse": {
+        "command": "sidebar.browse-worktree-exposure-path",
+        "label": {
+          "zh-CN": "浏览",
+          "en": "Browse"
+        }
+      },
+      "label": {
+        "zh-CN": "工作树黑名单路径",
+        "en": "Worktree blocklist paths"
+      },
+      "placeholder": {
+        "zh-CN": "输入要排除的路径或通配符（支持批量粘贴，每行一个路径），如 ~/Downloads",
+        "en": "Enter paths or wildcards to exclude (paste multiple lines), e.g. ~/Downloads"
+      },
+      "description": {
+        "zh-CN": "位于这些路径（含子目录）下的空闲工作树将从侧边栏隐藏，且黑名单优先于白名单；已有活跃会话的工作树仍保留可见以防误藏运行中任务。",
+        "en": "Idle worktrees under these paths are hidden from the sidebar; blocklist wins over allowlist. Worktrees with active sessions remain visible."
+      }
+    },
+    {
       "key": "autoSortByLatestReply",
       "type": "boolean",
       "default": false,

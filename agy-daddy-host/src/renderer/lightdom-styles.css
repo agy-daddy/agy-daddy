@@ -69,6 +69,16 @@
   box-sizing: border-box;
 }
 
+:root[data-agy-compact-viewport="true"],
+:root[data-agy-short-viewport="true"] {
+  --ag-safe-bottom: 36px;
+}
+
+:root[data-agy-compact-viewport="true"] #agy-native-settings-mount {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
 #agy-native-settings-mount[hidden] {
   display: none !important;
 }

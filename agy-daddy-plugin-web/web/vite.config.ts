@@ -28,7 +28,13 @@ export default defineConfig({
             return 'react-vendor';
           }
           if (id.includes('/src/i18n/locales/')) {
-            return 'locales';
+            const normalized = id.replace(/\\/g, '/');
+            const filename = normalized.slice(normalized.lastIndexOf('/') + 1);
+            const base = filename.replace(/\.[^.]+$/, '');
+            if (base && base !== 'en' && base !== 'catalog') {
+              return `locale-${base}`;
+            }
+            return undefined;
           }
           if (
             id.includes('/src/host-admin/HostAdminModal') ||

@@ -59,13 +59,16 @@
     "rpc:write",
     "bridge:route",
     "fs:user-files",
-    "process:spawn"
+    "process:spawn",
+    "git:read",
+    "git:write"
   ],
   "env": [
     "AGY_DADDY_CLI_SETTINGS_PATH"
   ],
   "fsPaths": [
-    "~/.gemini/antigravity-cli/settings.json"
+    "~/.gemini/antigravity-cli/settings.json",
+    "~/.gemini/antigravity-cli/conversations"
   ],
   "contributes": {
     "settings": {
@@ -112,6 +115,13 @@
         "title": {
           "zh-CN": "浏览选择新建工作树路径",
           "en": "Browse Worktree Base Path"
+        }
+      },
+      {
+        "id": "sidebar.browse-worktree-exposure-path",
+        "title": {
+          "zh-CN": "浏览选择工作树筛选目录",
+          "en": "Browse Worktree Filter Folder"
         }
       }
     ],

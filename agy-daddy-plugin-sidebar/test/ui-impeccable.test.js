@@ -50,6 +50,10 @@ test('sidebar UI styles enforce WCAG danger tokens, focus-visible, viewport-safe
   assert.match(MODAL_SHADOW_CSS, /\.agy-sb-modal-close:focus-visible/);
   assert.match(MODAL_SHADOW_CSS, /\.agy-sb-modal-dialog[\s\S]*?max-height:\s*min\(calc\(100vh - 32px\),\s*720px\)/);
   assert.match(MODAL_SHADOW_CSS, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+  assert.match(SHADOW_CSS, /\.agy-sb-ring-needs-approval/);
+  assert.match(SHADOW_CSS, /\.agy-sb-ring-error/);
+  assert.match(SHADOW_CSS, /\.agy-sb-state-glyph\[data-state="done"\]/);
+  assert.match(SHADOW_CSS, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
 });
 
 test('sidebar new-group and new-project/worktree modals satisfy Playwright geometry invariants across 1280x800 and 1024x680', async (t) => {
@@ -201,6 +205,127 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
           } finally {
             await context.close();
           }
+        }
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test('AGYD-135: 5-state Notification Rings WCAG contrast, reduced-motion, and 1280x800 / 1024x680 geometry', async (t) => {
+  const pw = loadPlaywright();
+  if (!pw) {
+    if (process.env.AGY_REQUIRE_PLAYWRIGHT === '1') {
+      assert.fail('Playwright is required when AGY_REQUIRE_PLAYWRIGHT=1');
+    }
+    t.skip('Playwright not installed in this environment');
+    return;
+  }
+
+  const relativeLuminance = (rgbStr) => {
+    const m = String(rgbStr || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    if (!m) return 0;
+    const vals = [Number(m[1]), Number(m[2]), Number(m[3])].map((v) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * vals[0] + 0.7152 * vals[1] + 0.0722 * vals[2];
+  };
+  const contrastRatio = (c1, c2) => {
+    const l1 = relativeLuminance(c1);
+    const l2 = relativeLuminance(c2);
+    const hi = Math.max(l1, l2);
+    const lo = Math.min(l1, l2);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+
+  const browser = await pw.chromium.launch({ headless: true });
+  try {
+    for (const vp of [{ width: 1280, height: 800 }, { width: 1024, height: 680 }]) {
+      for (const theme of ['light', 'dark']) {
+        const context = await browser.newContext({ viewport: vp, reducedMotion: 'reduce' });
+        const page = await context.newPage();
+        try {
+          const bgHex = theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(24, 24, 27)';
+          await page.setContent(`<!doctype html>
+<html data-agy-theme="${theme}">
+<head><meta charset="utf-8"><style>
+html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: ${bgHex}; }
+:root {
+  --ag-text-danger: ${theme === 'light' ? '#dc2626' : '#f87171'};
+  --ag-text-primary: ${theme === 'light' ? '#18181b' : '#e4e4e7'};
+  --ag-text-muted: ${theme === 'light' ? '#71717a' : '#a1a1aa'};
+  --ag-border-subtle: ${theme === 'light' ? 'rgba(15,23,42,0.14)' : 'rgba(161,161,170,0.24)'};
+}
+</style></head>
+<body><div id="sb-host" style="width:260px;"></div></body>
+</html>`);
+
+          const res = await page.evaluate(({ shadowCss }) => {
+            const host = document.getElementById('sb-host');
+            const shadow = host.attachShadow({ mode: 'open' });
+            const st = document.createElement('style');
+            st.textContent = shadowCss;
+            shadow.appendChild(st);
+
+            const states = ['needs_approval', 'running', 'error', 'done', 'idle'];
+            const out = {};
+            for (const s of states) {
+              const row = document.createElement('div');
+              row.className = 'agy-sb-row';
+              row.setAttribute('data-ring-state', s);
+              if (s === 'running') row.setAttribute('data-running', 'true');
+              const glyph = document.createElement('span');
+              glyph.className = 'agy-sb-state-glyph';
+              glyph.setAttribute('data-state', s);
+              glyph.textContent = s === 'needs_approval' ? '◆' : (s === 'error' ? '▲' : '●');
+              row.appendChild(glyph);
+              const label = document.createElement('span');
+              label.className = 'agy-sb-wt-branch';
+              label.textContent = 'feat/very-long-branch-name-that-must-truncate-cleanly-without-pushing-badge';
+              row.appendChild(label);
+              if (s === 'needs_approval') {
+                const ring = document.createElement('span');
+                ring.className = 'agy-sb-ring-needs-approval';
+                row.appendChild(ring);
+                const badge = document.createElement('span');
+                badge.className = 'agy-sb-approval-badge';
+                badge.textContent = '2';
+                row.appendChild(badge);
+              } else if (s === 'running') {
+                const ring = document.createElement('span');
+                ring.className = 'agy-sb-running-ring';
+                row.appendChild(ring);
+              } else if (s === 'error') {
+                const ring = document.createElement('span');
+                ring.className = 'agy-sb-ring-error';
+                row.appendChild(ring);
+              }
+              shadow.appendChild(row);
+              const gStyle = getComputedStyle(glyph);
+              const rRect = row.getBoundingClientRect();
+              const gRect = glyph.getBoundingClientRect();
+              const ringEl = row.querySelector('.agy-sb-ring-needs-approval, .agy-sb-ring-error');
+              const ringAnim = ringEl ? getComputedStyle(ringEl).animationName : 'none';
+              out[s] = {
+                glyphColor: gStyle.color,
+                ringAnim,
+                rowOverflow: row.scrollWidth > row.clientWidth + 1,
+                glyphInRow: gRect.right <= rRect.right + 1
+              };
+            }
+            return out;
+          }, { shadowCss: SHADOW_CSS });
+
+          for (const stName of ['needs_approval', 'running', 'error', 'done']) {
+            const ratio = contrastRatio(res[stName].glyphColor, bgHex);
+            assert.ok(ratio >= 3.0, `${theme} ${stName} glyph contrast ${ratio.toFixed(2)} must be >= 3.0`);
+            assert.equal(res[stName].glyphInRow, true, `${theme} ${vp.width}x${vp.height} ${stName} glyph clipped`);
+          }
+          assert.equal(res.needs_approval.ringAnim, 'none', 'reduced-motion must disable approval breathe animation');
+        } finally {
+          await context.close();
         }
       }
     }

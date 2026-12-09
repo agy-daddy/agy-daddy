@@ -79,6 +79,7 @@ function mountGitReviewPanel({ ctx, doc, t, panelBodyEl, getRepoHint }) {
       style: {
         display: 'flex',
         alignItems: 'center',
+        flexWrap: 'wrap',
         gap: '6px',
         borderBottom: '1px solid var(--ag-border-card, rgba(161,161,170,0.22))',
         paddingBottom: '8px'
@@ -303,6 +304,7 @@ function mountGitReviewPanel({ ctx, doc, t, panelBodyEl, getRepoHint }) {
             style: {
               display: 'flex',
               alignItems: 'center',
+              flexWrap: 'wrap',
               gap: '6px',
               padding: '4px 6px',
               background: 'rgba(128,128,128,0.12)',

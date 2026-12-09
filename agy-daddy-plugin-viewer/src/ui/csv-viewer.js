@@ -170,7 +170,7 @@ async function mountCsvViewer({
     className: 'agy-v-input',
     placeholder: t('csv.searchPlaceholder'),
     attrs: { 'aria-label': t('csv.searchPlaceholder') },
-    style: { width: '160px' },
+    style: { width: '160px', maxWidth: '100%', minWidth: '0', flex: '1 1 140px' },
     on: {
       input: (e) => {
         searchQuery = String(e.target.value || '');

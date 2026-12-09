@@ -45,6 +45,7 @@
   "action.confirmUninstall": "Confirm?",
   "action.rollback": "Rollback",
   "action.openCenter": "Open Native Plugins Enhanced View",
+  "action.backToList": "Back to List",
   "action.deleteTool": "Remove tool",
   "filter.allScope": "All ({count})",
   "filter.globalScope": "Global ({count})",

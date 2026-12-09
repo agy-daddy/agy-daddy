@@ -45,6 +45,7 @@
   "action.confirmUninstall": "确认卸载?",
   "action.rollback": "回滚备份",
   "action.openCenter": "打开原生插件增强视图",
+  "action.backToList": "返回列表",
   "action.deleteTool": "移除工具",
   "filter.allScope": "全部 ({count})",
   "filter.globalScope": "全局 ({count})",

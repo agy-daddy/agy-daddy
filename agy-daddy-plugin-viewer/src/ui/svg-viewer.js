@@ -341,6 +341,19 @@ async function mountSvgViewer({
   }
 
   applyTransform();
+  const tryInitialFit = () => {
+    if (signal?.aborted) return;
+    const cw = Number(canvasEl.clientWidth || 0);
+    const ch = Number(canvasEl.clientHeight || 0);
+    if (cw > 32 && ch > 32 && (naturalW > cw - 16 || naturalH > ch - 16)) {
+      fitToViewport();
+    }
+  };
+  if (typeof globalThis.requestAnimationFrame === 'function') {
+    globalThis.requestAnimationFrame(tryInitialFit);
+  } else {
+    tryInitialFit();
+  }
 }
 
 module.exports = {

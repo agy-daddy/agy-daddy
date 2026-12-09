@@ -3215,6 +3215,16 @@ async function mount(ctx) {
       state.viewerModal = null;
       renderAll();
     });
+    const backBtn = doc.createElement('button');
+    backBtn.type = 'button';
+    backBtn.className = 'cc-btn cc-btn-compact cc-back-to-list-btn';
+    backBtn.setAttribute('data-role', 'back-to-list');
+    backBtn.textContent = `← ${t('action.backToList')}`;
+    backBtn.addEventListener('click', () => {
+      state.viewerModal = null;
+      renderAll();
+    });
+    header.appendChild(backBtn);
     header.appendChild(hLeft);
     header.appendChild(closeBtn);
     dialog.appendChild(header);
@@ -3460,6 +3470,16 @@ async function mount(ctx) {
       state.mcpEditorModal = null;
       renderAll();
     });
+    const backBtn = doc.createElement('button');
+    backBtn.type = 'button';
+    backBtn.className = 'cc-btn cc-btn-compact cc-back-to-list-btn';
+    backBtn.setAttribute('data-role', 'back-to-list');
+    backBtn.textContent = `← ${t('action.backToList')}`;
+    backBtn.addEventListener('click', () => {
+      state.mcpEditorModal = null;
+      renderAll();
+    });
+    header.appendChild(backBtn);
     header.appendChild(hLeft);
     header.appendChild(closeBtn);
     dialog.appendChild(header);
@@ -3995,6 +4015,16 @@ async function mount(ctx) {
       state.mcpDetailsModal = null;
       renderAll();
     });
+    const backBtn = doc.createElement('button');
+    backBtn.type = 'button';
+    backBtn.className = 'cc-btn cc-btn-compact cc-back-to-list-btn';
+    backBtn.setAttribute('data-role', 'back-to-list');
+    backBtn.textContent = `← ${t('action.backToList')}`;
+    backBtn.addEventListener('click', () => {
+      state.mcpDetailsModal = null;
+      renderAll();
+    });
+    header.appendChild(backBtn);
     header.appendChild(hLeft);
     header.appendChild(closeBtn);
     dialog.appendChild(header);

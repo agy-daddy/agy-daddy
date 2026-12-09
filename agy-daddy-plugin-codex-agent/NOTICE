@@ -1,0 +1,4 @@
+This package bundles the prebuilt ACP bridge from:
+  @agentclientprotocol/codex-acp (v2.13.0)
+  Copyright (c) Agent Client Protocol contributors
+  Licensed under the Apache License, Version 2.0 (see vendor/codex-acp.LICENSE)

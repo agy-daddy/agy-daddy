@@ -50,13 +50,15 @@ function loadPlaywright() {
   return null;
 }
 
-test('lifecycle UI styles enforce focus-visible, reduced-motion, overscroll containment, tabular-nums, and container queries', () => {
+test('lifecycle UI styles enforce focus-visible, reduced-motion, overscroll containment, tabular-nums, container queries, and non-purple fallbacks', () => {
   assert.match(LIFECYCLE_UI_STYLES, /:focus-visible/);
   assert.match(LIFECYCLE_UI_STYLES, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
   assert.match(LIFECYCLE_UI_STYLES, /color-scheme:\s*light dark/);
   assert.match(LIFECYCLE_UI_STYLES, /font-variant-numeric:\s*tabular-nums/);
   assert.match(LIFECYCLE_UI_STYLES, /overscroll-behavior:\s*contain/);
   assert.match(LIFECYCLE_UI_STYLES, /@container\s+lifecycle-drawer/);
+  assert.doesNotMatch(LIFECYCLE_UI_STYLES, /#(7c3aed|a78bfa|8b5cf6|6366f1|9333ea)|124,\s*58,\s*237/i);
+  assert.match(LIFECYCLE_UI_STYLES, /#2563eb/);
 });
 
 test('topbar capsule view model handles off, compact, standard, and idle states', () => {
@@ -139,9 +141,12 @@ test('lifecycle UI Playwright geometry, capsule 3-mode switch, kanban transition
   --ag-text-secondary: ${theme === 'light' ? '#475569' : '#a1a1aa'};
   --ag-text-muted: ${theme === 'light' ? '#64748b' : '#8e8e98'};
   --ag-border-card: ${theme === 'light' ? 'rgba(15,23,42,0.14)' : 'rgba(161,161,170,0.22)'};
-  --ag-effective-accent: ${theme === 'light' ? '#7c3aed' : '#a78bfa'};
+  --ag-effective-accent: ${theme === 'light' ? '#2563eb' : '#3b82f6'};
+  --ag-primary-bg: ${theme === 'light' ? '#2563eb' : '#3b82f6'};
+  --ag-primary-fg: #ffffff;
   --ag-text-success: ${theme === 'light' ? '#15803d' : '#4ade80'};
   --ag-text-danger: ${theme === 'light' ? '#dc2626' : '#f87171'};
+  --ag-text-warn: ${theme === 'light' ? '#b45309' : '#fbbf24'};
   --ag-ring-warn: ${theme === 'light' ? '#b45309' : '#fbbf24'};
 }
 html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: var(--ag-bg-panel); color: var(--ag-text-primary); font-family: -apple-system, sans-serif; }
@@ -336,7 +341,22 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
             document.querySelector('[data-action="toggle-expand"]')?.click();
             await new Promise((r) => setTimeout(r, 20));
             const expandedRect = drawerShell.getBoundingClientRect();
-            const laneCount = document.querySelectorAll('.agy-lc-lane').length;
+            const measureLanes = () => Array.from(document.querySelectorAll('.agy-lc-lane')).map((el) => {
+              const r = el.getBoundingClientRect();
+              return { top: r.top, left: r.left, right: r.right, width: r.width };
+            });
+            const laneRectsExpanded = measureLanes();
+
+            // Also verify 4-lane single-row integrity when host clamps right sidebar panelWidth to 640px
+            const prevWidth = drawerShell.style.width;
+            drawerShell.style.width = '640px';
+            await new Promise((r) => setTimeout(r, 20));
+            const clampedDrawerRect = drawerShell.getBoundingClientRect();
+            const laneRectsClamped = measureLanes();
+            drawerShell.style.width = prevWidth;
+            await new Promise((r) => setTimeout(r, 20));
+
+            const laneCount = laneRectsExpanded.length;
 
             // 4. Test Plan -> Work transition via move button
             const planCardMoveNext = document.querySelector('[data-task-id="task-1"] [data-move-to="Work"]');
@@ -358,6 +378,9 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
               expandedRight: expandedRect.right,
               expandedLeft: expandedRect.left,
               laneCount,
+              laneRectsExpanded,
+              clampedDrawerRight: clampedDrawerRect.right,
+              laneRectsClamped,
               invokedCommands,
               invokedServices,
               transitionCalls,
@@ -371,6 +394,17 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
           assert.equal(testResult.offCount, 0);
           assert.ok(testResult.expandedLeft >= 0 && testResult.expandedRight <= vp.width, 'Drawer must fit inside viewport');
           assert.equal(testResult.laneCount, 4);
+          for (const [label, rects, maxRight] of [
+            ['expanded', testResult.laneRectsExpanded, testResult.expandedRight],
+            ['clamped-640px', testResult.laneRectsClamped, testResult.clampedDrawerRight]
+          ]) {
+            const tops = rects.map((r) => r.top);
+            assert.ok(Math.max(...tops) - Math.min(...tops) <= 2, `All 4 lanes must stay on a single row (${label}) at ${vp.width}x${vp.height}`);
+            for (let i = 1; i < rects.length; i += 1) {
+              assert.ok(rects[i].left >= rects[i - 1].right - 1, `Lanes must not overlap (${label})`);
+            }
+            assert.ok(rects[rects.length - 1].right <= maxRight + 1, `Lanes must fit inside drawer (${label})`);
+          }
           assert.ok(testResult.invokedCommands.some((c) => c[0] === 'host.openSession' && c[1] === 'cas-101'));
           assert.ok(testResult.invokedServices.some((s) => s[0] === 'viewer' && s[1] === 'openDiffDrawer'));
           assert.ok(testResult.invokedCommands.some((c) => c[0] === 'approvals.openCenter'));

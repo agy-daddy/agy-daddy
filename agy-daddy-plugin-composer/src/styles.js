@@ -614,11 +614,18 @@ html[data-agy-theme="light"] #agy-next-step-ghost .agy-ns-cycle:hover {
   flex-shrink: 0;
 }
 
-@media (max-width: 768px), (pointer: coarse) {
+@media (max-width: 600px), (max-height: 560px) {
   .surface-composer,
   [data-testid="agent-input-box"] {
-    margin-bottom: max(14px, env(safe-area-inset-bottom, 0px)) !important;
+    margin-bottom: max(14px, var(--ag-safe-bottom, 36px)) !important;
   }
+}
+
+html[data-agy-compact-viewport="true"] .surface-composer,
+html[data-agy-compact-viewport="true"] [data-testid="agent-input-box"],
+html[data-agy-short-viewport="true"] .surface-composer,
+html[data-agy-short-viewport="true"] [data-testid="agent-input-box"] {
+  margin-bottom: max(14px, var(--ag-safe-bottom, 36px)) !important;
 }
 
 #agy-secret-guard-backdrop {
@@ -1175,6 +1182,156 @@ html[data-agy-theme="light"] .agy-handoff-summary {
   border: 1px dashed var(--ag-border-subcard, rgba(161, 161, 170, 0.26));
   font-size: 11.5px;
   line-height: 1.45;
+}
+
+@media (max-width: 600px), (max-height: 560px) {
+  #agy-quick-capsule-bar {
+    gap: 6px;
+  }
+  #agy-quick-capsule-bar button.agy-qcap-btn,
+  #agy-quick-capsule-bar button.agy-ext-agent-trigger {
+    min-height: 32px;
+    height: auto;
+    padding: 4px 10px;
+    font-size: 12px;
+  }
+  #agy-qcap-more-menu {
+    max-width: calc(100vw - 16px);
+    max-height: min(260px, calc(100vh - 120px - var(--ag-safe-bottom, 36px)));
+  }
+  #agy-qcap-more-menu .agy-qcap-menu-item {
+    min-height: 36px;
+    padding: 6px 10px;
+    font-size: 12.5px;
+  }
+  #agy-ext-agent-menu {
+    left: 0;
+    right: 0;
+    width: auto;
+    max-width: calc(100vw - 16px);
+    max-height: min(240px, calc(100vh - 160px - var(--ag-safe-bottom, 36px)));
+  }
+  .agy-ext-menu-item {
+    min-height: 36px;
+    padding: 8px 10px;
+  }
+  .agy-ext-menu-desc {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  #agy-secret-guard-backdrop {
+    padding: 8px 8px calc(8px + var(--ag-safe-bottom, 36px)) 8px;
+  }
+  .agy-secret-guard-dialog {
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    max-height: calc(100vh - 16px - var(--ag-safe-bottom, 36px));
+    padding: 14px;
+  }
+  .agy-secret-guard-btn {
+    min-height: 36px;
+    padding: 8px 14px;
+  }
+  #agy-delegation-bar {
+    gap: 8px;
+    padding: 8px 10px;
+  }
+  .agy-del-select {
+    max-width: 100%;
+    min-height: 32px;
+  }
+  .agy-del-btn,
+  .agy-handoff-btn,
+  #agy-prompt-opt-wrap button,
+  #agy-next-step-ghost .agy-ns-accept,
+  #agy-next-step-ghost .agy-ns-cycle {
+    min-height: 32px;
+  }
+}
+
+html[data-agy-compact-viewport="true"] #agy-quick-capsule-bar,
+html[data-agy-short-viewport="true"] #agy-quick-capsule-bar {
+  gap: 6px;
+}
+html[data-agy-compact-viewport="true"] #agy-quick-capsule-bar button.agy-qcap-btn,
+html[data-agy-compact-viewport="true"] #agy-quick-capsule-bar button.agy-ext-agent-trigger,
+html[data-agy-short-viewport="true"] #agy-quick-capsule-bar button.agy-qcap-btn,
+html[data-agy-short-viewport="true"] #agy-quick-capsule-bar button.agy-ext-agent-trigger {
+  min-height: 32px;
+  height: auto;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+html[data-agy-compact-viewport="true"] #agy-qcap-more-menu,
+html[data-agy-short-viewport="true"] #agy-qcap-more-menu {
+  max-width: calc(100vw - 16px);
+  max-height: min(260px, calc(100vh - 120px - var(--ag-safe-bottom, 36px)));
+}
+html[data-agy-compact-viewport="true"] #agy-qcap-more-menu .agy-qcap-menu-item,
+html[data-agy-short-viewport="true"] #agy-qcap-more-menu .agy-qcap-menu-item {
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+}
+html[data-agy-compact-viewport="true"] #agy-ext-agent-menu,
+html[data-agy-short-viewport="true"] #agy-ext-agent-menu {
+  left: 0;
+  right: 0;
+  width: auto;
+  max-width: calc(100vw - 16px);
+  max-height: min(240px, calc(100vh - 160px - var(--ag-safe-bottom, 36px)));
+}
+html[data-agy-compact-viewport="true"] .agy-ext-menu-item,
+html[data-agy-short-viewport="true"] .agy-ext-menu-item {
+  min-height: 36px;
+  padding: 8px 10px;
+}
+html[data-agy-compact-viewport="true"] .agy-ext-menu-desc,
+html[data-agy-short-viewport="true"] .agy-ext-menu-desc {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+html[data-agy-compact-viewport="true"] #agy-secret-guard-backdrop,
+html[data-agy-short-viewport="true"] #agy-secret-guard-backdrop {
+  padding: 8px 8px calc(8px + var(--ag-safe-bottom, 36px)) 8px;
+}
+html[data-agy-compact-viewport="true"] .agy-secret-guard-dialog,
+html[data-agy-short-viewport="true"] .agy-secret-guard-dialog {
+  width: calc(100vw - 16px);
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px - var(--ag-safe-bottom, 36px));
+  padding: 14px;
+}
+html[data-agy-compact-viewport="true"] .agy-secret-guard-btn,
+html[data-agy-short-viewport="true"] .agy-secret-guard-btn {
+  min-height: 36px;
+  padding: 8px 14px;
+}
+html[data-agy-compact-viewport="true"] #agy-delegation-bar,
+html[data-agy-short-viewport="true"] #agy-delegation-bar {
+  gap: 8px;
+  padding: 8px 10px;
+}
+html[data-agy-compact-viewport="true"] .agy-del-select,
+html[data-agy-short-viewport="true"] .agy-del-select {
+  max-width: 100%;
+  min-height: 32px;
+}
+html[data-agy-compact-viewport="true"] .agy-del-btn,
+html[data-agy-compact-viewport="true"] .agy-handoff-btn,
+html[data-agy-compact-viewport="true"] #agy-prompt-opt-wrap button,
+html[data-agy-compact-viewport="true"] #agy-next-step-ghost .agy-ns-accept,
+html[data-agy-compact-viewport="true"] #agy-next-step-ghost .agy-ns-cycle,
+html[data-agy-short-viewport="true"] .agy-del-btn,
+html[data-agy-short-viewport="true"] .agy-handoff-btn,
+html[data-agy-short-viewport="true"] #agy-prompt-opt-wrap button,
+html[data-agy-short-viewport="true"] #agy-next-step-ghost .agy-ns-accept,
+html[data-agy-short-viewport="true"] #agy-next-step-ghost .agy-ns-cycle {
+  min-height: 32px;
 }
 `.trim();
 

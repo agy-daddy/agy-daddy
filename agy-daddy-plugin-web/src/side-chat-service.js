@@ -2,6 +2,18 @@
 
 const crypto = require('node:crypto');
 
+/**
+ * Side Chat Service (Read-only `/btw` equivalent for Web & Remote).
+ *
+ * Stage 0 (AGYD-163) empirical boundary:
+ * - Antigravity v2.39.0 `language_server` exposes 386 RPC methods, none of which
+ *   implement `/btw` or `PromoteToConversation` (probing `PromoteToConversation`
+ *   returns `NOT_FOUND`). `/btw` is a desktop frontend `recipeId === "btw"` workflow.
+ * - Host `NATIVE_RPC_CAPABILITIES.nativeSideChatRpc` is `false`.
+ * - Therefore Web and Remote MUST keep this read-only `GetModelResponse` side-chat
+ *   implementation and MUST NOT fabricate unsupported promote/cascade-write RPCs.
+ */
+
 const MAX_HISTORY_TURNS = 12;
 const MAX_HISTORY_CHARS = 24000;
 const MAX_SESSION_SUMMARY_CHARS = 6000;
@@ -263,6 +275,9 @@ function createSideChatService({ rpc, harnessAdapter = null, securityHeaders = {
   }
 
   async function handleCompletionStream(req, res, body = {}, opts = {}) {
+    if (rpc?.capabilities?.nativeSideChatRpc === true) {
+      // Capability guard: Stage 0 confirmed nativeSideChatRpc is false; reserved for future native RPCs.
+    }
     const prompt = typeof body?.prompt === 'string' ? body.prompt.trim() : '';
     if (!prompt) {
       res.writeHead(400, {

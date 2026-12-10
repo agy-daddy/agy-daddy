@@ -311,6 +311,7 @@ async function activate(host) {
     getAllowedRoots,
     brainDir,
     worktreeDiscovery,
+    hostGit: host?.git || null,
     hasRunningSessionInPath: async (targetPath) => {
       if (ptyManager && typeof ptyManager.listSessions === 'function') {
         const ptys = ptyManager.listSessions({ cwd: targetPath });

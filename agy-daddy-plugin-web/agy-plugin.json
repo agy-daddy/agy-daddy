@@ -58,7 +58,9 @@
     "fs:brain-read",
     "process:spawn",
     "host:control",
-    "approvals:respond"
+    "approvals:respond",
+    "git:read",
+    "git:write"
   ],
   "env": [
     "AGY_APP_CONFIG_PATH",

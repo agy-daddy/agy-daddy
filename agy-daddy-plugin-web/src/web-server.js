@@ -1924,6 +1924,42 @@ class WebServer {
         return;
       }
 
+      if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/fork$/))) {
+        const adapter = this._requireDep(this.harnessAdapter, 'HARNESS_ADAPTER');
+        const id = decodeURIComponent(match[1]);
+        const body = await readJsonBody(req, this.maxBodyBytes);
+        if (typeof adapter.forkSession !== 'function') {
+          sendJson(res, 503, { ok: false, error: 'FORK_SESSION_UNAVAILABLE' });
+          return;
+        }
+        const target = typeof body.target === 'string' && body.target.trim()
+          ? body.target.trim()
+          : 'FORK_TARGET_CURRENT_WORKSPACE';
+        const forkAtStepIndex = body.forkAtStepIndex !== undefined ? body.forkAtStepIndex : undefined;
+        const result = await adapter.forkSession(id, { target, forkAtStepIndex });
+        if (result?.ok !== false) {
+          if (target === 'FORK_TARGET_NEW_WORKTREE' && this.worktreeDiscovery) {
+            try {
+              const allowedRoots = typeof this.workspaceService?.listRoots === 'function'
+                ? this.workspaceService.listRoots().roots.map((r) => r.path)
+                : [];
+              if (allowedRoots.length > 0) {
+                await this.worktreeDiscovery.warmRoots(allowedRoots, { refresh: true });
+              }
+            } catch {}
+          }
+          this.broadcast('org.updated', {
+            action: 'session.forked',
+            sourceCascadeId: id,
+            cascadeId: result.cascadeId,
+            target,
+            updatedAt: new Date().toISOString()
+          });
+        }
+        sendActionResult(res, result);
+        return;
+      }
+
       if (method === 'DELETE' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)$/))) {
         const id = decodeURIComponent(match[1]);
         const mode = String(urlObj.searchParams.get('mode') || 'auto').trim().toLowerCase();
@@ -2018,6 +2054,12 @@ class WebServer {
           sourceWorktreeId: body.sourceWorktreeId ?? existingSession?.worktreeId ?? null,
           sourceWorkspacePath: existingSession?.worktreePath || existingSession?.workspacePath || existingSession?.workspaceUri || ''
         });
+        if (result?.ok !== false && typeof this.harnessAdapter?.syncSessionProjectAnnotation === 'function') {
+          const syncRes = await this.harnessAdapter.syncSessionProjectAnnotation(id, result.projectId ?? null).catch(() => null);
+          if (syncRes && typeof syncRes.nativeSynced === 'boolean') {
+            result.nativeSynced = syncRes.nativeSynced;
+          }
+        }
         sendActionResult(res, result);
         return;
       }

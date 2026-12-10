@@ -605,6 +605,36 @@
   box-shadow: 0 0 0 3px var(--ag-accent-soft);
 }
 
+.dotError {
+  background: var(--ag-danger);
+  box-shadow: 0 0 0 3px var(--ag-danger-soft);
+}
+
+.dotDone {
+  background: var(--ag-accent);
+  box-shadow: 0 0 0 3px var(--ag-accent-soft);
+}
+
+.dotIdle {
+  background: var(--ag-muted);
+  opacity: 0.55;
+}
+
+.forkedBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  margin-left: 5px;
+  border-radius: 999px;
+  border: 1px solid var(--ag-accent);
+  background: var(--ag-accent-soft);
+  color: var(--ag-accent);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
 .sessionContent {
   flex: 1;
   min-width: 0;

@@ -33,6 +33,8 @@ import type {
   DeleteSessionResponse,
   DoctorReport,
   ExportMarkdownResponse,
+  ForkSessionResponse,
+  ForkSessionTarget,
   FsReadResponse,
   FsTreeResponse,
   FsWriteRequest,
@@ -646,6 +648,19 @@ export function renameSession(
     {
       method: 'POST',
       body: { title },
+    },
+  );
+}
+
+export function forkSession(
+  cascadeId: string,
+  payload: { target?: ForkSessionTarget; forkAtStepIndex?: number } = {},
+): Promise<ForkSessionResponse> {
+  return apiRequest<ForkSessionResponse>(
+    `/api/v1/sessions/${encodeURIComponent(cascadeId)}/fork`,
+    {
+      method: 'POST',
+      body: payload,
     },
   );
 }
@@ -2051,6 +2066,7 @@ export const apiClient = {
   listSessions,
   markSessionRead,
   renameSession,
+  forkSession,
   createSession,
   pinSession,
   getSessionOrg,

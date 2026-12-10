@@ -441,6 +441,24 @@ export const api = {
       body: JSON.stringify(payload)
     }),
 
+  forkSession: (
+    cascadeId: string,
+    payload: {
+      target?: 'FORK_TARGET_CURRENT_WORKSPACE' | 'FORK_TARGET_NEW_WORKTREE' | 'FORK_TARGET_NEW_WORKSPACE';
+      forkAtStepIndex?: number;
+    } = {}
+  ) =>
+    requestJson<{
+      ok: boolean;
+      sourceCascadeId: string;
+      cascadeId: string;
+      target: string;
+      forkAtStepIndex: number;
+    }>(`/api/v1/sessions/${encodeURIComponent(cascadeId)}/fork`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+
   toggleSessionPin: (payload: {
     type: PinKind;
     id: string;

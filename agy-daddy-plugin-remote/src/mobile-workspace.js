@@ -650,63 +650,6 @@ function parseGitFiles(statusOut, numstatOut) {
   return files;
 }
 
-function parseWorktreePorcelain(stdout, realRoot) {
-  const worktrees = [];
-  const blocks = String(stdout || '').split(/\r?\n\r?\n/);
-  for (const block of blocks) {
-    const lines = block.split(/\r?\n/).map((l) => l.trimEnd()).filter(Boolean);
-    if (lines.length === 0) continue;
-    const item = {
-      path: '',
-      head: '',
-      branch: '',
-      bare: false,
-      detached: false,
-      locked: false,
-      prunable: false,
-      isCurrent: false
-    };
-    for (const line of lines) {
-      if (line.startsWith('worktree ')) {
-        item.path = line.slice('worktree '.length).trim();
-      } else if (line.startsWith('HEAD ')) {
-        item.head = line.slice('HEAD '.length).trim();
-      } else if (line.startsWith('branch ')) {
-        const ref = line.slice('branch '.length).trim();
-        item.branch = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : ref;
-      } else if (line === 'bare') {
-        item.bare = true;
-      } else if (line === 'detached') {
-        item.detached = true;
-      } else if (line === 'locked' || line.startsWith('locked ')) {
-        item.locked = true;
-      } else if (line === 'prunable' || line.startsWith('prunable ')) {
-        item.prunable = true;
-      }
-    }
-    if (item.path) {
-      let realWt = item.path;
-      try {
-        realWt = workspaceOrg.resolveRealPath(item.path);
-      } catch {
-        realWt = path.resolve(item.path);
-      }
-      item.path = realWt;
-      item.isCurrent = workspaceOrg.canonicalKey(realWt) === workspaceOrg.canonicalKey(realRoot);
-      const isMainWt = worktrees.length === 0;
-      const enriched = workspaceOrg.buildWorktreeDto(item, {
-        repoMainPath: worktrees[0]?.path || realWt || realRoot,
-        currentRealRoot: realRoot,
-        isMain: isMainWt,
-        allowedRealRoots: null
-      });
-      enriched.isCurrent = item.isCurrent;
-      worktrees.push(enriched);
-    }
-  }
-  return worktrees;
-}
-
 function validateSafeGitArg(value, errorCode = 'INVALID_PATH') {
   if (typeof value !== 'string') {
     return { ok: false, statusCode: 400, error: errorCode };
@@ -738,7 +681,8 @@ function createMobileWorkspaceService({
   maxWriteBytes = DEFAULT_MAX_WRITE_BYTES,
   maxDiffBytes = DEFAULT_MAX_DIFF_BYTES,
   worktreeDiscovery = null,
-  hasRunningSessionInPath = null
+  hasRunningSessionInPath = null,
+  hostGit = null
 } = {}) {
   const defaultReadLimit = Number.isFinite(Number(maxReadBytes)) && Number(maxReadBytes) >= 0
     ? Math.floor(Number(maxReadBytes))
@@ -1153,10 +1097,15 @@ function createMobileWorkspaceService({
       return { ok: false, statusCode: 500, error: wtRes.stderr || 'GIT_WORKTREE_LIST_FAILED' };
     }
 
+    const rootKey = workspaceOrg.canonicalKey(rootRes.realRoot);
+    const parsed = workspaceOrg.parseWorktreePorcelain(wtRes.stdout, rootRes.realRoot, rootRes.allowedRealRoots);
     return {
       ok: true,
       isGitRepo: true,
-      worktrees: parseWorktreePorcelain(wtRes.stdout, rootRes.realRoot)
+      worktrees: parsed.map((wt) => ({
+        ...wt,
+        isCurrent: workspaceOrg.canonicalKey(wt.path) === rootKey
+      }))
     };
   }
 
@@ -1440,6 +1389,38 @@ function createMobileWorkspaceService({
       }
       if (typeof hasRunningSessionInPath === 'function' && await hasRunningSessionInPath(targetPath)) {
         return { ok: false, statusCode: 409, error: 'WORKTREE_HAS_RUNNING_SESSION' };
+      }
+      if (hostGit && typeof hostGit.removeWorktree === 'function') {
+        try {
+          const rmRes = await hostGit.removeWorktree({
+            repoPath: prep.realRoot,
+            worktreePath: targetPath
+          });
+          const listed = await listWorktrees({ root: prep.realRoot, refresh: true });
+          if (worktreeDiscovery && listed.ok) {
+            worktreeDiscovery.invalidate(prep.realRoot, { action: 'remove', worktrees: listed.worktrees || [] });
+          }
+          return listed.ok
+            ? {
+                ...listed,
+                action: 'remove',
+                targetPath: rmRes?.worktreePath || targetPath,
+                recoveryPointId: rmRes?.recoveryPointId || null
+              }
+            : listed;
+        } catch (err) {
+          const code = String(err?.code || 'GIT_WORKTREE_FAILED');
+          const statusCode = Number.isInteger(err?.statusCode)
+            ? err.statusCode
+            : (code === 'GIT_WORKTREE_DIRTY' || code === 'GIT_WORKTREE_ACTIVE_SESSION' || code === 'GIT_APPROVAL_STALE' ? 409 : 400);
+          return {
+            ok: false,
+            statusCode,
+            error: code,
+            ...(err?.message ? { detail: err.message } : {}),
+            ...(err?.details ? { details: err.details } : {})
+          };
+        }
       }
       gitArgs = ['worktree', 'remove', targetPath];
     }

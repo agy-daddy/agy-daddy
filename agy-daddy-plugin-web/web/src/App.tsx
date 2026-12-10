@@ -2895,6 +2895,29 @@ export function App() {
     [refreshArchivedSessions, refreshSessions, t],
   );
 
+  const handleForkSession = useCallback(
+    async (
+      session: SessionSummary,
+      target: 'FORK_TARGET_CURRENT_WORKSPACE' | 'FORK_TARGET_NEW_WORKTREE',
+    ) => {
+      if (typeof apiClient.forkSession !== 'function') return;
+      setBannerError(null);
+      try {
+        const res = await apiClient.forkSession(session.cascadeId, { target });
+        await refreshSessions();
+        if (target === 'FORK_TARGET_NEW_WORKTREE') {
+          await refreshProjects();
+        }
+        if (res?.cascadeId) {
+          setActiveSessionId(res.cascadeId);
+        }
+      } catch (err) {
+        setBannerError(formatErrorMessage(err, t('errors.sessionsFailed'), t));
+      }
+    },
+    [refreshProjects, refreshSessions, t],
+  );
+
   const handleToggleSessionUnread = useCallback(
     async (session: SessionSummary, nextUnread: boolean) => {
       if (!nextUnread) {
@@ -3817,6 +3840,7 @@ export function App() {
             onMarkSessionRead={(cid) => markActiveSessionAsRead(cid, undefined, true)}
             onToggleSessionUnread={handleToggleSessionUnread}
             onRenameSession={handleRenameSession}
+            onForkSession={handleForkSession}
             onLoadArchivedSessions={() => void refreshArchivedSessions()}
             worktreeSessions={worktreeSessions}
             approvals={approvals}

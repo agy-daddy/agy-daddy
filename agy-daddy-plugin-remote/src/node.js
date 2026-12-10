@@ -1308,6 +1308,9 @@ function normalizeSummary(cascadeId, item) {
     entry.isSideQuestion
     || (trajectoryType && /SIDE_QUESTION/i.test(trajectoryType))
   );
+  const forkedFrom = typeof resolveWorkspaceOrg(null)?.normalizeForkedFrom === 'function'
+    ? resolveWorkspaceOrg(null).normalizeForkedFrom(entry)
+    : null;
   return {
     cascadeId,
     title: entry.annotations?.title || entry.title || entry.summary || cascadeId,
@@ -1327,6 +1330,7 @@ function normalizeSummary(cascadeId, item) {
     source,
     isSideQuestion,
     isSubagent: Boolean(entry.isSubagent || parentConversationId || isSideQuestion),
+    ...(forkedFrom ? { forkedFrom } : {}),
     workspaces
   };
 }
@@ -2431,6 +2435,7 @@ async function activate(host) {
     getAllowedRoots: getEffectiveAllowedRoots,
     brainDir,
     worktreeDiscovery,
+    hostGit: host?.git || null,
     hasRunningSessionInPath: async (targetPath) => {
       if (ptyManagerRef && typeof ptyManagerRef.listSessions === 'function') {
         const ptys = ptyManagerRef.listSessions({ cwd: targetPath });
@@ -3723,7 +3728,7 @@ async function activate(host) {
         const listRes = await safeListSessions({ limit: DEFAULT_SESSION_LIMIT, includeArchived: true });
         existingSession = Array.isArray(listRes?.sessions) ? listRes.sessions.find((s) => s?.cascadeId === cleanId) : null;
       } catch {}
-      return sessionOrgStore.mutateOrgAtomically((org) => {
+      const orgRes = await sessionOrgStore.mutateOrgAtomically((org) => {
         const binding = org.sessionWorktreeBindings?.[cleanId] || null;
         const sourceWtId = binding?.worktreeId || existingSession?.worktreeId || null;
         if (targetWtId && sourceWtId && targetWtId !== sourceWtId) {
@@ -3758,6 +3763,18 @@ async function activate(host) {
         org.sessionProjectOverrides[cleanId] = targetProj.id;
         return { buildResult: (saved) => ({ ok: true, cascadeId: cleanId, projectId: targetProj.id, revision: saved.revision }) };
       });
+      if (orgRes?.ok !== false && host?.rpc && typeof host.rpc.call === 'function') {
+        let nativeSynced = false;
+        try {
+          await host.rpc.call('UpdateConversationAnnotations', {
+            cascadeId: cleanId,
+            annotations: { projectId: orgRes.projectId || '' }
+          });
+          nativeSynced = true;
+        } catch {}
+        return { ...orgRes, nativeSynced };
+      }
+      return orgRes;
     },
     async archiveSession(id, body = {}) {
       if (typeof body.archived !== 'boolean') {
@@ -3878,6 +3895,114 @@ async function activate(host) {
         const code = err?.code || 'RENAME_SESSION_UNAVAILABLE';
         const statusCode = Number.isInteger(err?.statusCode) ? err.statusCode : (code === 'SESSION_NOT_FOUND' ? 404 : 503);
         return { ok: false, statusCode, error: code, message: err?.message || code };
+      }
+    },
+    async forkSession(id, body = {}) {
+      const cleanId = String(id || '').trim();
+      if (!cleanId) return { ok: false, statusCode: 400, error: 'INVALID_CASCADE_ID' };
+      if (host?.rpc?.capabilities?.nativeForkRpc === false) {
+        return { ok: false, statusCode: 503, error: 'NATIVE_FORK_UNSUPPORTED', message: 'Native ForkConversation RPC is unavailable' };
+      }
+      if (!host?.rpc || typeof host.rpc.call !== 'function') {
+        return { ok: false, statusCode: 503, error: 'RPC_UNAVAILABLE', message: 'Host RPC is unavailable' };
+      }
+      const allowedTargets = new Set([
+        'FORK_TARGET_CURRENT_WORKSPACE',
+        'FORK_TARGET_NEW_WORKTREE',
+        'FORK_TARGET_NEW_WORKSPACE'
+      ]);
+      const target = typeof body?.target === 'string' && body.target.trim()
+        ? body.target.trim()
+        : 'FORK_TARGET_CURRENT_WORKSPACE';
+      if (!allowedTargets.has(target)) {
+        return { ok: false, statusCode: 400, error: 'INVALID_FORK_TARGET', message: `Invalid fork target: ${target}` };
+      }
+
+      const isUserStep = (step) => {
+        if (!step || typeof step !== 'object') return false;
+        const typeStr = String(step.type || '');
+        return /USER_INPUT|USER_MESSAGE/i.test(typeStr) || Boolean(step.userInput);
+      };
+
+      let steps = [];
+      try {
+        const trajResp = await host.rpc.call('GetCascadeTrajectory', { cascadeId: cleanId });
+        if (Array.isArray(trajResp?.trajectory?.steps)) {
+          steps = trajResp.trajectory.steps;
+        } else if (Array.isArray(trajResp?.steps)) {
+          steps = trajResp.steps;
+        }
+      } catch (err) {
+        const msg = String(err?.message || '');
+        if (/not found|no such conversation|does not exist/i.test(msg)) {
+          return { ok: false, statusCode: 404, error: 'SESSION_NOT_FOUND' };
+        }
+        if (body?.forkAtStepIndex === undefined || body?.forkAtStepIndex === null) {
+          return { ok: false, statusCode: 503, error: 'FORK_STEPS_UNAVAILABLE', message: msg || 'Unable to inspect session steps' };
+        }
+      }
+
+      let resolvedStepIndex;
+      if (body?.forkAtStepIndex !== undefined && body?.forkAtStepIndex !== null) {
+        const num = Number(body.forkAtStepIndex);
+        if (!Number.isInteger(num) || num < 0) {
+          return { ok: false, statusCode: 400, error: 'FORK_INVALID_STEP_INDEX', message: 'forkAtStepIndex must be a non-negative integer' };
+        }
+        if (steps.length > 0 && num >= steps.length) {
+          return { ok: false, statusCode: 400, error: 'FORK_INVALID_STEP_INDEX', message: 'forkAtStepIndex exceeds session step count' };
+        }
+        if (steps[num] && isUserStep(steps[num])) {
+          return { ok: false, statusCode: 400, error: 'FORK_USER_STEP_FORBIDDEN', message: 'forkAtStepIndex must point to a non-user-message step' };
+        }
+        resolvedStepIndex = num;
+      } else {
+        resolvedStepIndex = -1;
+        for (let i = steps.length - 1; i >= 0; i--) {
+          if (!isUserStep(steps[i])) {
+            resolvedStepIndex = i;
+            break;
+          }
+        }
+        if (resolvedStepIndex < 0) {
+          return { ok: false, statusCode: 400, error: 'FORK_NO_VALID_STEP', message: 'No non-user-message step available to fork from' };
+        }
+      }
+
+      try {
+        const rpcRes = await host.rpc.call('ForkConversation', {
+          sourceCascadeId: cleanId,
+          target,
+          forkAtStepIndex: resolvedStepIndex
+        });
+        const newCascadeId = typeof rpcRes?.cascadeId === 'string' ? rpcRes.cascadeId.trim() : '';
+        if (!newCascadeId) {
+          return { ok: false, statusCode: 502, error: 'FORK_EMPTY_RESPONSE' };
+        }
+        await callHarness('invalidateSessionsCache', []).catch(() => {});
+        if (target === 'FORK_TARGET_NEW_WORKTREE' && worktreeDiscovery) {
+          try {
+            const roots = getEffectiveAllowedRoots();
+            if (roots.length > 0) {
+              await worktreeDiscovery.warmRoots(roots, { refresh: true });
+            }
+          } catch {}
+        }
+        sseBrokerRef?.emit('org.updated', {
+          action: 'session.forked',
+          sourceCascadeId: cleanId,
+          cascadeId: newCascadeId,
+          target,
+          updatedAt: new Date().toISOString()
+        });
+        return {
+          ok: true,
+          sourceCascadeId: cleanId,
+          cascadeId: newCascadeId,
+          target,
+          forkAtStepIndex: resolvedStepIndex
+        };
+      } catch (err) {
+        return { ok: false, statusCode: 502, error: 'FORK_FAILED', message: err?.message || 'ForkConversation failed' };
       }
     },
     async markSessionRead(id, body = {}) {

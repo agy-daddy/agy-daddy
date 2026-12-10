@@ -12,7 +12,10 @@
         "zh-CN": "运行时环境",
         "en": "Runtime Environment"
       },
-      "placeholder": "claude（留空自动探测，或填写绝对路径）",
+      "placeholder": {
+        "zh-CN": "claude（留空自动探测，或填写绝对路径）",
+        "en": "claude (leave blank to auto-detect, or enter absolute path)"
+      },
       "label": {
         "zh-CN": "claude 可执行文件路径",
         "en": "claude executable path"
@@ -53,7 +56,10 @@
         "zh-CN": "运行时环境",
         "en": "Runtime Environment"
       },
-      "placeholder": "claude-agent-acp（留空自动探测）",
+      "placeholder": {
+        "zh-CN": "claude-agent-acp（留空自动探测）",
+        "en": "claude-agent-acp (leave blank to auto-detect)"
+      },
       "label": {
         "zh-CN": "ACP 桥接可执行路径（可选）",
         "en": "ACP bridge executable path (optional)"
@@ -151,7 +157,10 @@
         "zh-CN": "运行时环境",
         "en": "Runtime Environment"
       },
-      "placeholder": "留空使用默认 WSL 发行版（如 Ubuntu）",
+      "placeholder": {
+        "zh-CN": "留空使用默认 WSL 发行版（如 Ubuntu）",
+        "en": "Leave blank to use default WSL distro (e.g. Ubuntu)"
+      },
       "label": {
         "zh-CN": "WSL 发行版名称（可选）",
         "en": "WSL distribution (optional)"
@@ -169,7 +178,10 @@
         "zh-CN": "模型与参数",
         "en": "Model & Options"
       },
-      "placeholder": "claude-sonnet-4-5（留空沿用默认配置）",
+      "placeholder": {
+        "zh-CN": "claude-sonnet-4-5（留空沿用默认配置）",
+        "en": "claude-sonnet-4-5 (leave blank to use default)"
+      },
       "label": {
         "zh-CN": "模型覆盖（可选）",
         "en": "Model override (optional)"

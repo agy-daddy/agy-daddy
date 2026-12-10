@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { t } = require('./i18n');
 
 const DEFAULT_MAX_OUTBOX_BYTES = 50 * 1024 * 1024;
 const DEFAULT_MAX_INBOUND_BYTES = 20 * 1024 * 1024;
@@ -105,14 +106,15 @@ function isPathInsideRoot(candidatePath, rootPath) {
 function resolveSafeOutboxFile(rawPath, {
   allowedRoots = [],
   maxBytes = DEFAULT_MAX_OUTBOX_BYTES,
-  homeDir = os.homedir()
+  homeDir = os.homedir(),
+  locale = 'zh-CN'
 } = {}) {
   const input = typeof rawPath === 'string' ? rawPath.trim() : '';
   if (!input) {
-    return { ok: false, errorCode: 'INVALID_PATH', error: '文件路径为空' };
+    return { ok: false, errorCode: 'INVALID_PATH', error: t('sec.emptyPath', {}, locale) };
   }
   if (isForbiddenOutboxPath(input, homeDir)) {
-    return { ok: false, errorCode: 'FORBIDDEN_PATH', error: '拒绝访问受保护路径或敏感文件' };
+    return { ok: false, errorCode: 'FORBIDDEN_PATH', error: t('sec.forbiddenPath', {}, locale) };
   }
 
   const realRoots = [];
@@ -124,7 +126,7 @@ function resolveSafeOutboxFile(rawPath, {
   }
 
   if (realRoots.length === 0) {
-    return { ok: false, errorCode: 'NO_ALLOWED_ROOT', error: '未配置允许读取的工作区或插件数据目录' };
+    return { ok: false, errorCode: 'NO_ALLOWED_ROOT', error: t('sec.noAllowedRoot', {}, locale) };
   }
 
   let candidate = input;
@@ -136,29 +138,29 @@ function resolveSafeOutboxFile(rawPath, {
   try {
     realTarget = fs.realpathSync(candidate);
   } catch (err) {
-    return { ok: false, errorCode: 'FILE_NOT_FOUND', error: `文件不存在或无法解析: ${err?.code || 'ENOENT'}` };
+    return { ok: false, errorCode: 'FILE_NOT_FOUND', error: t('sec.fileNotFound', { code: err?.code || 'ENOENT' }, locale) };
   }
 
   if (isForbiddenOutboxPath(realTarget, homeDir)) {
-    return { ok: false, errorCode: 'FORBIDDEN_PATH', error: '目标文件命中安全禁止路径（含符号链接消解后）' };
+    return { ok: false, errorCode: 'FORBIDDEN_PATH', error: t('sec.forbiddenSymlink', {}, locale) };
   }
 
   const inside = realRoots.some((root) => isPathInsideRoot(realTarget, root));
   if (!inside) {
-    return { ok: false, errorCode: 'PATH_OUTSIDE_ALLOWED_ROOTS', error: '目标文件不在允许的工作区或插件数据目录内' };
+    return { ok: false, errorCode: 'PATH_OUTSIDE_ALLOWED_ROOTS', error: t('sec.outsideAllowedRoots', {}, locale) };
   }
 
   let stat;
   try {
     stat = fs.statSync(realTarget);
   } catch {
-    return { ok: false, errorCode: 'STAT_FAILED', error: '无法读取文件状态' };
+    return { ok: false, errorCode: 'STAT_FAILED', error: t('sec.statFailed', {}, locale) };
   }
   if (!stat.isFile()) {
-    return { ok: false, errorCode: 'NOT_A_FILE', error: '目标路径不是普通文件' };
+    return { ok: false, errorCode: 'NOT_A_FILE', error: t('sec.notAFile', {}, locale) };
   }
   if (stat.size > maxBytes) {
-    return { ok: false, errorCode: 'FILE_TOO_LARGE', error: `文件大小 (${stat.size} B) 超过上限 (${maxBytes} B)` };
+    return { ok: false, errorCode: 'FILE_TOO_LARGE', error: t('sec.fileTooLarge', { size: stat.size, max: maxBytes }, locale) };
   }
 
   const ext = path.extname(realTarget).toLowerCase();

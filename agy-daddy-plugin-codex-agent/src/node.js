@@ -255,6 +255,26 @@ function formatProbeResult(probeRes, authRes = null, rawBinPath = '') {
   };
 }
 
+const enDict = require('../locales/en.json');
+const zhDict = require('../locales/zh-CN.json');
+
+function getHostLang(host) {
+  const raw = host?.state?.get?.('state:host.locale@1');
+  let loc = '';
+  if (typeof raw === 'string') loc = raw.trim();
+  else if (raw && typeof raw === 'object') {
+    const obj = raw.value && typeof raw.value === 'object' ? raw.value : raw;
+    loc = String(obj.bcp47 || obj.locale || obj.lang || '').trim();
+  }
+  return loc.toLowerCase().startsWith('en') ? 'en' : 'zh-CN';
+}
+
+function tHost(host, key) {
+  const lang = getHostLang(host);
+  const dict = lang === 'en' ? enDict : zhDict;
+  return dict[key] || enDict[key] || key;
+}
+
 function activate(host) {
   const stopProbeCmd = host.commands?.register
     ? host.commands.register('codex-agent.probeBinPath', async (opts = {}) => {
@@ -288,7 +308,7 @@ function activate(host) {
 
   const stopBrowseCmd = host.commands?.register
     ? host.commands.register('codex-agent.browseBinPath', async () => {
-        return await host.agents.browseExecutable({ prompt: '选择 codex 可执行文件' });
+        return await host.agents.browseExecutable({ prompt: tHost(host, 'node.browseBinPrompt') });
       })
     : () => {};
 
@@ -366,9 +386,11 @@ function activate(host) {
       });
 
       if (!probeRes.found) {
+        const msgMap = formatProbeResult(probeRes, null, cfg.binPath).message;
+        const lang = getHostLang(host);
         return {
           ok: false,
-          error: formatProbeResult(probeRes, null, cfg.binPath).message['zh-CN']
+          error: msgMap[lang] || msgMap['zh-CN'] || msgMap.en
         };
       }
 
@@ -385,7 +407,7 @@ function activate(host) {
         ctx.emit({
           type: 'status',
           status: 'wsl_ntfs_warning',
-          text: 'Worktree 位于 Windows NTFS 分区（/mnt/<drive>），跨 WSL I/O 与行尾转换可能偏慢'
+          text: tHost(host, 'node.ntfsWarning')
         });
       }
 

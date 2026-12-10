@@ -11,6 +11,29 @@ const {
   probeClaudeAuth,
   redactAuthText
 } = require('./auth-probe');
+const enDict = require('../locales/en.json');
+const zhDict = require('../locales/zh-CN.json');
+
+function getHostLang(host) {
+  const raw = host?.state?.get?.('state:host.locale@1');
+  let loc = '';
+  if (typeof raw === 'string') loc = raw.trim();
+  else if (raw && typeof raw === 'object') {
+    const obj = raw.value && typeof raw.value === 'object' ? raw.value : raw;
+    loc = String(obj.bcp47 || obj.locale || obj.lang || '').trim();
+  }
+  return loc.toLowerCase().startsWith('en') ? 'en' : 'zh-CN';
+}
+
+function tHost(host, key, params = {}) {
+  const lang = getHostLang(host);
+  const dict = lang === 'en' ? enDict : zhDict;
+  let tpl = dict[key] || enDict[key] || key;
+  for (const [k, v] of Object.entries(params)) {
+    tpl = tpl.split(`{${k}}`).join(String(v ?? ''));
+  }
+  return tpl;
+}
 
 const ACP_BRIDGE_PKG = '@agentclientprotocol/claude-agent-acp';
 
@@ -349,7 +372,7 @@ function activate(host) {
 
   const stopBrowseBinCmd = host.commands?.register
     ? host.commands.register('claude-code-agent.browseBinPath', async () => {
-        return await host.agents.browseExecutable({ prompt: '选择 claude 可执行文件' });
+        return await host.agents.browseExecutable({ prompt: tHost(host, 'node.browseBinPrompt') });
       })
     : () => {};
 
@@ -367,7 +390,7 @@ function activate(host) {
 
   const stopBrowseBridgeCmd = host.commands?.register
     ? host.commands.register('claude-code-agent.browseAcpBridge', async () => {
-        return await host.agents.browseExecutable({ prompt: '选择 claude-agent-acp 可执行文件' });
+        return await host.agents.browseExecutable({ prompt: tHost(host, 'node.browseBridgePrompt') });
       })
     : () => {};
 
@@ -437,7 +460,7 @@ function activate(host) {
       if (!runtimeRes.found) {
         return {
           ok: false,
-          error: '未检测到 claude CLI。请先安装 Claude Code CLI 并在插件设置点击「重新检测」，或手动指定 binPath。'
+          error: tHost(host, 'node.cliNotFound')
         };
       }
 
@@ -445,12 +468,13 @@ function activate(host) {
       if (!bridgeRes.found && !bridgeRes.canUseNpx) {
         return {
           ok: false,
-          error: `未检测到 ACP 桥接（claude-agent-acp）。请运行 npm install -g ${ACP_BRIDGE_PKG}，或在插件设置中开启「允许 npx 按需拉起」。`
+          error: tHost(host, 'node.bridgeNotFound', { pkg: ACP_BRIDGE_PKG })
         };
       }
 
+      const lang = getHostLang(host);
       for (const hint of runtimeRes.hints || []) {
-        ctx.emit({ type: 'status', text: hint['zh-CN'] || hint.en });
+        ctx.emit({ type: 'status', text: hint[lang] || hint['zh-CN'] || hint.en });
       }
 
       const spec = buildAcpLaunchSpec({

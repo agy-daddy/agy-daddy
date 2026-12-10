@@ -3,5 +3,13 @@
   "unit.upstream": "Proxy",
   "unit.stopped": "Stopped",
   "unit.title": "Click to switch between Direct and Upstream proxy without restarting Antigravity (Optional in Antigravity v2.39+ for system proxy users)",
-  "migration.notice": "Antigravity v2.39+ natively supports macOS/Windows system proxy. Disable this plugin and restart Antigravity to release port 18766 unless you need single-app routing without TUN, SOCKS5 hot-switching, or Linux support."
+  "migration.notice": "Antigravity v2.39+ natively supports macOS/Windows system proxy. Disable this plugin and restart Antigravity to release port 18766 unless you need single-app routing without TUN, SOCKS5 hot-switching, or Linux support.",
+  "cmd.switchedUpstream": "Switched to upstream proxy mode",
+  "cmd.switchedDirect": "Switched to direct mode",
+  "cmd.probeOk": "Proxy gateway is reachable",
+  "cmd.probeFailed": "Probe failed; check upstream proxy URL and port",
+  "err.urlEmpty": "Proxy URL cannot be empty (e.g. http://127.0.0.1:7897)",
+  "err.urlProtocolHost": "Invalid proxy URL: must include valid protocol (http/https/socks5) and host",
+  "err.urlProtocolPort": "Invalid proxy URL: must include valid protocol (http/https/socks5) and port (1-65535)",
+  "err.urlInvalid": "Invalid proxy URL; check protocol, host, and port"
 }

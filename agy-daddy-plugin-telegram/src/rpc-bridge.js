@@ -1,5 +1,7 @@
 'use strict';
 
+const { t } = require('./i18n');
+
 const DEFAULT_RPC_METADATA = Object.freeze({
   ideName: 'antigravity',
   extensionName: 'agy-daddy-plugin-telegram',
@@ -18,10 +20,10 @@ function isPlainObject(v) {
   return Boolean(v && typeof v === 'object' && !Array.isArray(v));
 }
 
-function formatRpcError(err) {
+function formatRpcError(err, locale = 'zh-CN') {
   const msg = String(err?.message || err || 'RPC_ERROR');
   if (/RPC_PERMISSION_DENIED|PERMISSION_DENIED|lacks rpc:write/i.test(msg)) {
-    return 'PERMISSION_DENIED: 缺少 rpc:write 高风险权限，请在 Agy-Daddy 插件设置中确认授权「读写会话 (rpc:write)」后重试。';
+    return t('err.rpcPermissionDenied', {}, locale);
   }
   return msg;
 }
@@ -35,11 +37,11 @@ function normalizeRunStatus(raw) {
   return 'idle';
 }
 
-function pickSessionTitle(summary = {}, id = '') {
+function pickSessionTitle(summary = {}, id = '', locale = 'zh-CN') {
   const raw = typeof summary?.summary === 'string' && summary.summary.trim()
     ? summary.summary.trim()
     : (typeof summary?.title === 'string' && summary.title.trim() ? summary.title.trim() : '');
-  return raw || (id ? `会话 ${id.slice(0, 8)}` : '未命名会话');
+  return raw || (id ? t('notify.sessionNamed', { id: id.slice(0, 8) }, locale) : t('notify.sessionUnnamed', {}, locale));
 }
 
 function extractAssistantTextFromSteps(steps = [], minStepIndex = 0) {
@@ -68,7 +70,7 @@ function hasActiveRequestedInteraction(step) {
   return isPlainObject(req) && Object.keys(req).length > 0;
 }
 
-function findPendingApproval(steps = [], cascadeId = '') {
+function findPendingApproval(steps = [], cascadeId = '', locale = 'zh-CN') {
   if (!Array.isArray(steps)) return null;
   for (let i = steps.length - 1; i >= 0; i--) {
     const step = steps[i];
@@ -85,20 +87,20 @@ function findPendingApproval(steps = [], cascadeId = '') {
     const trajectoryId = step.sourceTrajectoryStepInfo?.trajectoryId || cascadeId;
 
     let interactionType = 'permission';
-    let summary = '工具操作需要审批';
+    let summary = t('approval.nativeSummaryFallback', {}, locale);
     if (reqInt.runCommand !== undefined) {
       interactionType = 'runCommand';
       const cmd = reqInt.runCommand?.proposedCommandLine || step.runCommand?.commandLine || '';
-      summary = cmd ? `执行命令: ${cmd}` : '执行终端命令';
+      summary = cmd ? t('rpc.cmdSummary', { cmd }, locale) : t('rpc.cmdGeneric', {}, locale);
     } else if (reqInt.filePermission !== undefined) {
       interactionType = 'filePermission';
       const fp = reqInt.filePermission?.absolutePathUri || '';
-      summary = fp ? `文件权限: ${fp}` : '文件访问权限';
+      summary = fp ? t('rpc.filePermSummary', { path: fp }, locale) : t('rpc.filePermGeneric', {}, locale);
     } else {
       const matched = CONFIRM_INTERACTION_FIELDS.find((f) => reqInt[f] !== undefined);
       if (matched) {
         interactionType = matched;
-        summary = `确认操作 (${matched})`;
+        summary = t('rpc.confirmOp', { name: matched }, locale);
       }
     }
 
@@ -114,10 +116,10 @@ function findPendingApproval(steps = [], cascadeId = '') {
   return null;
 }
 
-function createRpcBridge(rpc) {
+function createRpcBridge(rpc, { getLocale = () => 'zh-CN' } = {}) {
   function ensureRpc() {
     if (!rpc || typeof rpc.call !== 'function') {
-      throw new Error('HOST_RPC_UNAVAILABLE: 宿主未提供 host.rpc.call 接口');
+      throw new Error(t('err.hostRpcUnavailable', {}, getLocale()));
     }
   }
 
@@ -170,7 +172,7 @@ function createRpcBridge(rpc) {
       return {
         ok: true,
         cascadeId,
-        title: title ? String(title).trim() : (cascadeId ? `会话 ${cascadeId.slice(0, 8)}` : '新会话')
+        title: title ? String(title).trim() : (cascadeId ? t('notify.sessionNamed', { id: cascadeId.slice(0, 8) }, getLocale()) : t('rpc.sessionNew', {}, getLocale()))
       };
     },
 

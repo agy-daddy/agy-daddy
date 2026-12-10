@@ -52,6 +52,48 @@
       "description": { "zh-CN": "切换顶栏胶囊与面板进度条显示「剩余额度」或「已使用额度」百分比", "en": "Switch topbar capsule and panel bars between remaining and used quota percentage" }
     },
     {
+      "key": "quotaDisplayLocation",
+      "type": "enum",
+      "default": "topbar",
+      "group": { "zh-CN": "显示与刷新", "en": "Display & Refresh" },
+      "options": [
+        { "value": "topbar", "label": { "zh-CN": "仅顶栏胶囊（默认）", "en": "Topbar Capsule Only (Default)" } },
+        { "value": "sidebar-bottom", "label": { "zh-CN": "仅左侧栏底部卡片", "en": "Sidebar Bottom Card Only" } },
+        { "value": "both", "label": { "zh-CN": "顶栏胶囊 + 左侧栏底部卡片", "en": "Both Topbar & Sidebar Bottom" } }
+      ],
+      "label": { "zh-CN": "配额展示停靠位置", "en": "Quota display location" },
+      "description": { "zh-CN": "选择将配额展示在顶栏胶囊、左侧栏底部原位卡片（收起时自动缩为同心圆环）或同时展示；若侧栏锚点不可用将自动回退至顶栏", "en": "Dock quota display in topbar capsule, sidebar bottom card (collapses to concentric rings), or both; silently falls back to topbar if sidebar anchor is unavailable" }
+    },
+    {
+      "key": "enableLocalQuotaShare",
+      "type": "boolean",
+      "default": false,
+      "group": { "zh-CN": "拼车本机占比", "en": "Local Quota Share" },
+      "label": { "zh-CN": "启用拼车本机周期占比追踪", "en": "Enable local cycle quota share tracking" },
+      "description": { "zh-CN": "默认关闭。开启后按账号与配额池追踪周周期内的本机活跃期消耗占比、支持校准与超阈值预警（Remote SSH 窗口自动隐藏）", "en": "Disabled by default. Tracks local active-window share of the primary weekly cycle per account/pool with calibration and alerts (auto-hidden in Remote SSH)" }
+    },
+    {
+      "key": "localShareAlertThreshold",
+      "type": "number",
+      "min": 1,
+      "max": 100,
+      "default": 50,
+      "group": { "zh-CN": "拼车本机占比", "en": "Local Quota Share" },
+      "unit": { "zh-CN": "%", "en": "%" },
+      "placeholder": "50",
+      "label": { "zh-CN": "本机占比预警阈值", "en": "Local share alert threshold" },
+      "description": { "zh-CN": "当本机周期消耗占比达到或超过该百分比（1–100）时触发预警提示", "en": "Triggers an alert when local cycle quota share reaches or exceeds this percentage (1–100)" }
+    },
+    {
+      "key": "localShareWeights",
+      "type": "string",
+      "default": "1:4:0.1",
+      "group": { "zh-CN": "拼车本机占比", "en": "Local Quota Share" },
+      "placeholder": "1:4:0.1",
+      "label": { "zh-CN": "拼车 Token 权重比（输入:输出:缓存读）", "en": "Local share token weights (Input:Output:CacheRead)" },
+      "description": { "zh-CN": "用于本机加权用量估算的权重比，格式为 输入:输出:缓存读（默认 1:4:0.1）", "en": "Weight ratio for local weighted usage estimation in Input:Output:CacheRead format (default 1:4:0.1)" }
+    },
+    {
       "key": "quotaUsageEnabled",
       "type": "boolean",
       "default": false,

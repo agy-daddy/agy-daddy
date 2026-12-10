@@ -26,6 +26,8 @@ Agy-Daddy Layer 3 额度监测插件：Gemini / Claude-3P / Argon / Carbon 配�
   - **默认告警阶梯**：剩余 <= 15% 红色警告，剩余 <= 35% 橙色警告。
 - **原生模型列表 Show / Hide 管理**：在原生模型下拉框标题栏注入轻量设置齿轮进入 `Show / Hide` 编辑态，支持按模型隐藏不常用项（锁定当前激活模型不可隐藏）、一键 `Show all` 恢复、自动折叠空分组与连续分隔线，隐藏名单跨重启持久化并同步从 `modelNext` / `modelPrev` 循环中过滤。
 - **Effort 思考档位速切与自定义快捷键**：在配额面板内提供当前模型 Effort 思考档位步进速切控件，以及二级快捷键录制浮层（支持直达模型/档位预设、上下轮切模型、Effort 升降档，拦截单键裸字母冲突并遵守编辑态安全放行）。
+- **拼车本机周期占比追踪与校准**：开启 `enableLocalQuotaShare` 后，按账号与配额池追踪周周期（非 `5h`）内的本机活跃期消耗占比；支持自然到期/`resetTime` 跳变 >10m/残量回弹 ≥10% 自动清零重计、手动/单人一键校准、自定义 Token 权重、超预警阈值提示与一键复制（Remote SSH 窗口自动隐藏）。
+- **左下角原位额度卡片与同心圆环停靠**：通过 `quotaDisplayLocation`（`topbar` / `sidebar-bottom` / `both`）可将轻量额度卡片以隔离 Shadow DOM 停靠在左侧栏底部「设置」上方，侧栏收起或最小化时自动收缩为双/单同心圆环状态点；侧栏锚点不可用时自动静默回退至顶栏胶囊。
 
 ---
 
@@ -56,6 +58,10 @@ agy-daddy plugin install npm:@agy-daddy/plugin-quota
 | `pollJitterPercent` | `number` | `20` | 轮询随机偏移量（±%）：每次自动刷新在基础间隔上叠加 `±0%`–`±50%` 随机偏移（默认 `±20%`），打散固定周期探测特征；设为 `0` 关闭随机偏移 |
 | `topbarCountdownMode` | `enum` | `"both"` | 顶栏附带最近重置倒计时：可选 `both`（同时显示 5h 与周重置）、`fiveHours`（仅 5 小时）、`weekly`（仅每周重置）、`none`（隐藏倒计时） |
 | `quotaDisplayMode` | `enum` | `"remaining"` | 额度显示方式：`remaining`（显示剩余百分比）或 `used`（显示已消耗百分比） |
+| `quotaDisplayLocation` | `enum` | `"topbar"` | 配额展示停靠位置：`topbar`（仅顶栏胶囊，默认）、`sidebar-bottom`（仅左侧栏底部卡片）、`both`（顶栏与左侧栏同时显示） |
+| `enableLocalQuotaShare` | `boolean` | `false` | 拼车本机周期占比追踪开关（默认关闭，Remote SSH 窗口自动隐藏） |
+| `localShareAlertThreshold` | `number` | `50` | 本机周期占比预警阈值（1–100%，达到或超过时触发预警提示） |
+| `localShareWeights` | `string` | `"1:4:0.1"` | 拼车 Token 权重比（`输入:输出:缓存读`，默认 `1:4:0.1`） |
 | `capsuleColorRules` | `list` | `["any:remaining<=15:#ef4444","any:remaining<=35:#f59e0b"]` | 胶囊颜色规则：配置当配额比例触碰指定阈值时的色彩表现规则（如任意模型剩余不足 15% 标红） |
 | `enableModelVisibilityManager` | `boolean` | `true` | 原生模型列表 Show / Hide 管理开关：在原生模型下拉框标题栏注入设置齿轮，支持隐藏不常用模型并自动折叠空分组 |
 | `enableEffortQuickSwitch` | `boolean` | `true` | 配额面板 Effort 思考档位速切开关：在配额浮窗内提供当前模型 Effort 档位步进控件 |

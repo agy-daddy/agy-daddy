@@ -16,6 +16,14 @@ const {
   serializeModelShortcuts,
   createModelSwitcher
 } = require('./model-switcher');
+const {
+  normalizeShareAlertThreshold,
+  formatShareWeights,
+  formatShareCopyText
+} = require('./quota-cycle');
+const {
+  createSidebarQuotaCard
+} = require('./sidebar-quota-card');
 const LOCALE_ZH_CN = require('../locales/zh-CN.json');
 const LOCALE_EN = require('../locales/en.json');
 
@@ -143,6 +151,28 @@ function formatBackoffChipText(backoff, nowMs) {
   return `请求受限 (HTTP ${statusCode} · 约 ${mins} 分钟后重试)`;
 }
 
+function detectRemoteSshEnvironment({ document: doc, window: win, hostDom, isRemoteSsh } = {}) {
+  if (typeof isRemoteSsh === 'boolean') return isRemoteSsh;
+  try {
+    if (typeof hostDom?.isRemoteWindow === 'function' && hostDom.isRemoteWindow()) {
+      return true;
+    }
+  } catch {}
+  try {
+    const href = String(win?.location?.href || '');
+    if (/vscode-remote:\/\/ssh-remote/i.test(href)) return true;
+  } catch {}
+  try {
+    const title = String(doc?.title || '');
+    if (/\[SSH[:\s]/i.test(title)) return true;
+  } catch {}
+  try {
+    const remoteEl = doc?.querySelector?.('[data-testid="remote-indicator"], [aria-label*="SSH:"], [aria-label*="ssh-remote"]');
+    if (remoteEl) return true;
+  } catch {}
+  return false;
+}
+
 function normalizeQuotaSettings(raw = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const validModes = ['off', '5h', 'weekly', 'both'];
@@ -150,6 +180,8 @@ function normalizeQuotaSettings(raw = {}) {
   if (!topbarCountdownMode) {
     topbarCountdownMode = src.showCountdownInTopbar === false ? 'off' : 'both';
   }
+  const validLocations = ['topbar', 'sidebar-bottom', 'both'];
+  const quotaDisplayLocation = validLocations.includes(src.quotaDisplayLocation) ? src.quotaDisplayLocation : 'topbar';
   const capsuleColorRules = Array.isArray(src.capsuleColorRules)
     ? src.capsuleColorRules.map((v) => String(v))
     : [...DEFAULT_CAPSULE_COLOR_RULES];
@@ -158,12 +190,16 @@ function normalizeQuotaSettings(raw = {}) {
     pollJitterPercent: normalizePollJitterPercent(src.pollJitterPercent),
     topbarCountdownMode,
     quotaDisplayMode: src.quotaDisplayMode === 'used' ? 'used' : 'remaining',
+    quotaDisplayLocation,
     capsuleColorRules,
     quotaUsageEnabled: src.quotaUsageEnabled === true,
     enableModelVisibilityManager: src.enableModelVisibilityManager !== false,
     enableEffortQuickSwitch: src.enableEffortQuickSwitch !== false,
     hiddenModels: normalizeHiddenModels(src.hiddenModels),
-    modelShortcuts: serializeModelShortcuts(src.modelShortcuts)
+    modelShortcuts: serializeModelShortcuts(src.modelShortcuts),
+    enableLocalQuotaShare: src.enableLocalQuotaShare === true,
+    localShareAlertThreshold: normalizeShareAlertThreshold(src.localShareAlertThreshold),
+    localShareWeights: formatShareWeights(src.localShareWeights)
   };
 }
 
@@ -433,6 +469,60 @@ const QUOTA_PANEL_CSS = `
   color: var(--ag-text-primary, inherit);
   font-size: 12px;
 }
+
+#agy-quota-panel .ag-quota-share-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#agy-quota-panel .ag-quota-share-card[data-tone="danger"] {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.06);
+}
+
+#agy-quota-panel .ag-quota-share-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ag-border-subtle, rgba(128, 128, 128, 0.16));
+}
+
+#agy-quota-panel .ag-quota-share-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+#agy-quota-panel .ag-quota-share-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ag-border-subtle, rgba(128, 128, 128, 0.18));
+}
+
+#agy-quota-panel .ag-quota-share-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+#agy-quota-panel .ag-quota-share-input {
+  min-width: 80px;
+  flex: 1 1 100px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ag-border-subtle, rgba(128, 128, 128, 0.25));
+  background: var(--ag-bg-surface, transparent);
+  color: var(--ag-text-primary, inherit);
+  font-size: 12px;
+}
 `.trim();
 
 async function mount(ctx, options = {}) {
@@ -468,6 +558,18 @@ async function mount(ctx, options = {}) {
   let isShortcutsOpen = false;
   let presetDraftModel = '';
   let presetDraftEffort = '';
+  let isShareDrawerOpen = false;
+  let shareDraftPercent = '';
+  let shareDraftWeights = settings.localShareWeights || '1:4:0.1';
+  let shareCopiedPoolId = '';
+  let sidebarFallbackActive = false;
+  let lastReportedCycleActivityAt = 0;
+  const isRemoteSsh = detectRemoteSshEnvironment({
+    document: docRef,
+    window: winRef,
+    hostDom: ctx.hostDom,
+    isRemoteSsh: options.isRemoteSsh
+  });
 
   const stopQuotaStyles = typeof ctx.styles?.inject === 'function'
     ? ctx.styles.inject(QUOTA_PANEL_CSS, { scope: 'shadow', id: 'quota-panel-styles' })
@@ -520,6 +622,77 @@ async function mount(ctx, options = {}) {
     }
   });
   disposers.push(() => visibilityManager.dispose());
+
+  const sidebarCard = createSidebarQuotaCard({
+    document: docRef,
+    window: winRef,
+    t: (key, fb) => t(resolveActiveLocale(), key, fb),
+    fractionTone,
+    onFallback: (reason) => {
+      sidebarFallbackActive = true;
+      if (typeof console?.warn === 'function') {
+        console.warn('[agy-daddy.quota] Sidebar anchor unavailable, falling back to topbar capsule:', reason);
+      }
+      if (!isDisposed) void renderUnit();
+    },
+    onToggleDisplayMode: (nextMode) => {
+      settings = { ...settings, quotaDisplayMode: nextMode };
+      void updatePluginSetting('quotaDisplayMode', nextMode);
+      void renderUnit();
+      renderPanel();
+    },
+    onOpenDetails: () => {
+      popover?.toggle();
+    }
+  });
+  disposers.push(() => sidebarCard.dispose());
+
+  async function updatePluginSetting(key, value) {
+    try {
+      if (typeof ctx.settings?.set === 'function') {
+        await Promise.resolve(ctx.settings.set(key, value));
+      } else if (typeof ctx.settings?.update === 'function') {
+        await Promise.resolve(ctx.settings.update({ [key]: value }));
+      }
+    } catch {}
+  }
+
+  function renderSidebarDock() {
+    if (isDisposed) return;
+    const res = sidebarCard.render({
+      location: settings.quotaDisplayLocation,
+      snapshot: latestSnapshot,
+      quotaDisplayMode: settings.quotaDisplayMode,
+      enableLocalQuotaShare: settings.enableLocalQuotaShare,
+      isRemoteSsh
+    });
+    if (res?.mounted && !res.fallback) {
+      sidebarFallbackActive = false;
+    }
+  }
+
+  async function postCycleAction(endpoint, payload) {
+    if (isDisposed || typeof ctx.bridge?.post !== 'function') return null;
+    try {
+      const res = await ctx.bridge.post(endpoint, payload);
+      if (res?.ok && res.localShare && latestSnapshot) {
+        latestSnapshot = { ...latestSnapshot, localShare: res.localShare };
+        renderPanel();
+        renderSidebarDock();
+      }
+      return res;
+    } catch {
+      return null;
+    }
+  }
+
+  function reportLocalCycleActivity(nowMs) {
+    if (isDisposed || isRemoteSsh || !settings.enableLocalQuotaShare) return;
+    if (typeof ctx.bridge?.post !== 'function') return;
+    if (nowMs - lastReportedCycleActivityAt < 15000) return;
+    lastReportedCycleActivityAt = nowMs;
+    void Promise.resolve(ctx.bridge.post('/cycle-activity', { nowMs, isRemoteSsh: false })).catch(() => {});
+  }
 
   function isCliConsentPending() {
     if (!settings.quotaUsageEnabled) return false;
@@ -954,6 +1127,192 @@ async function mount(ctx, options = {}) {
       panelNode.appendChild(effortCard);
     }
 
+    if (settings.enableLocalQuotaShare) {
+      if (isRemoteSsh) {
+        const sshNotice = buildEl(panelDoc, 'div', 'settings-card-box ag-quota-share-card');
+        sshNotice.setAttribute('data-quota-share-remote-hidden', 'true');
+        sshNotice.appendChild(buildEl(panelDoc, 'div', 'ag-muted', t(activeLocale, 'share.remoteHidden', 'Remote SSH 窗口已自动隐藏拼车本机占比。')));
+        panelNode.appendChild(sshNotice);
+      } else {
+        const shareSummary = latestSnapshot?.localShare || null;
+        const sharePools = Array.isArray(shareSummary?.pools) ? shareSummary.pools : [];
+        const shareCard = buildEl(panelDoc, 'div', 'settings-card-box ag-quota-share-card');
+        shareCard.setAttribute('data-quota-share-card', 'true');
+        if (shareSummary?.anyAlert) {
+          shareCard.setAttribute('data-tone', 'danger');
+        }
+
+        const shareHead = buildEl(panelDoc, 'div', 'ag-card-title');
+        const headLeft = buildEl(panelDoc, 'div', 'ag-channels-row');
+        headLeft.appendChild(buildEl(panelDoc, 'span', '', t(activeLocale, 'share.title', '拼车本机周期占比')));
+        if (shareSummary?.anyAlert) {
+          const alertChip = buildEl(panelDoc, 'span', 'ag-chip', `${t(activeLocale, 'share.alertBadge', '超预警线')} ≥${shareSummary.alertThreshold}%`);
+          alertChip.setAttribute('data-tone', 'danger');
+          alertChip.setAttribute('data-quota-share-alert', 'true');
+          headLeft.appendChild(alertChip);
+        }
+        shareHead.appendChild(headLeft);
+
+        const headActions = buildEl(panelDoc, 'div', 'ag-channels-row');
+        const toggleDrawerBtn = buildEl(
+          panelDoc,
+          'button',
+          'ag-btn',
+          isShareDrawerOpen
+            ? t(activeLocale, 'share.calibrateClose', '收起校准')
+            : t(activeLocale, 'share.calibrate', '校准 / 权重')
+        );
+        toggleDrawerBtn.type = 'button';
+        toggleDrawerBtn.setAttribute('data-quota-share-toggle-drawer', 'true');
+        toggleDrawerBtn.setAttribute('aria-expanded', isShareDrawerOpen ? 'true' : 'false');
+        toggleDrawerBtn.addEventListener('click', () => {
+          lastActivityAt = nowFn();
+          isShareDrawerOpen = !isShareDrawerOpen;
+          renderPanel();
+        });
+        headActions.appendChild(toggleDrawerBtn);
+        shareHead.appendChild(headActions);
+        shareCard.appendChild(shareHead);
+
+        if (!sharePools.length) {
+          shareCard.appendChild(buildEl(panelDoc, 'div', 'ag-muted', t(activeLocale, 'share.empty', '暂未检测到周周期（非 5h）配额数据。')));
+        } else {
+          for (const sp of sharePools) {
+            const spRow = buildEl(panelDoc, 'div', 'ag-quota-share-row');
+            spRow.setAttribute('data-quota-share-pool', sp.poolId);
+            if (sp.isAlert) spRow.setAttribute('data-tone', 'danger');
+
+            const spHead = buildEl(panelDoc, 'div', 'ag-quota-share-row-head');
+            spHead.appendChild(buildEl(panelDoc, 'span', '', `${sp.poolTitle} · ${t(activeLocale, 'share.localLabel', '本机占比')} ${sp.localUsedPercent}%`));
+
+            const copyBtn = buildEl(
+              panelDoc,
+              'button',
+              'ag-btn',
+              shareCopiedPoolId === sp.poolId
+                ? t(activeLocale, 'share.copied', '已复制')
+                : t(activeLocale, 'share.copy', '复制占比')
+            );
+            copyBtn.type = 'button';
+            copyBtn.setAttribute('data-quota-share-copy', sp.poolId);
+            copyBtn.addEventListener('click', () => {
+              const txt = formatShareCopyText(sp, activeLocale);
+              const clip = winRef?.navigator?.clipboard || globalThis.navigator?.clipboard;
+              if (clip && typeof clip.writeText === 'function') {
+                void Promise.resolve(clip.writeText(txt)).catch(() => {});
+              }
+              shareCopiedPoolId = sp.poolId;
+              renderPanel();
+            });
+            spHead.appendChild(copyBtn);
+            spRow.appendChild(spHead);
+
+            const spMeta = buildEl(
+              panelDoc,
+              'div',
+              'ag-muted',
+              `${t(activeLocale, 'share.otherLabel', '其他设备')} ${sp.otherUsedPercent}% · ${t(activeLocale, 'share.totalUsed', '总已用')} ${sp.lastTotalUsedPercent}%`
+            );
+            spRow.appendChild(spMeta);
+
+            if (sp.lastResetReason && sp.lastResetReason !== 'initial') {
+              const reasonText = t(activeLocale, `share.resetReason.${sp.lastResetReason}`, sp.lastResetReason);
+              spRow.appendChild(buildEl(panelDoc, 'div', 'ag-muted', reasonText));
+            }
+            shareCard.appendChild(spRow);
+          }
+
+          if (isShareDrawerOpen) {
+            const targetPool = sharePools[0];
+            const drawer = buildEl(panelDoc, 'div', 'ag-quota-share-drawer');
+            drawer.setAttribute('data-quota-share-drawer', 'true');
+
+            const manualRow = buildEl(panelDoc, 'div', 'ag-quota-share-form-row');
+            const pctInput = buildEl(panelDoc, 'input', 'ag-quota-share-input');
+            pctInput.type = 'number';
+            pctInput.min = '0';
+            pctInput.max = '100';
+            pctInput.step = '0.1';
+            pctInput.value = shareDraftPercent !== '' ? shareDraftPercent : String(targetPool.localUsedPercent ?? 0);
+            pctInput.placeholder = t(activeLocale, 'share.manualInputLabel', '手动校准本机占比 (%)');
+            pctInput.setAttribute('data-quota-share-manual-input', 'true');
+            pctInput.addEventListener('input', (e) => {
+              shareDraftPercent = e?.target?.value ?? '';
+            });
+
+            const applyManualBtn = buildEl(panelDoc, 'button', 'ag-btn ag-btn-primary', t(activeLocale, 'share.manualApply', '应用校准'));
+            applyManualBtn.type = 'button';
+            applyManualBtn.setAttribute('data-quota-share-manual-apply', 'true');
+            applyManualBtn.addEventListener('click', () => {
+              const val = Number(shareDraftPercent !== '' ? shareDraftPercent : targetPool.localUsedPercent);
+              void postCycleAction('/cycle-calibrate', {
+                poolId: targetPool.poolId,
+                accountKey: targetPool.accountKey,
+                targetPercent: val,
+                mode: 'manual'
+              });
+            });
+
+            const soloBtn = buildEl(panelDoc, 'button', 'ag-btn', t(activeLocale, 'share.soloCalibrate', '单人一键校准'));
+            soloBtn.type = 'button';
+            soloBtn.setAttribute('data-quota-share-solo-btn', 'true');
+            soloBtn.addEventListener('click', () => {
+              void postCycleAction('/cycle-calibrate', {
+                poolId: targetPool.poolId,
+                accountKey: targetPool.accountKey,
+                mode: 'solo'
+              });
+            });
+
+            const resetTimerBtn = buildEl(panelDoc, 'button', 'ag-btn', t(activeLocale, 'share.resetTimer', '重新计时'));
+            resetTimerBtn.type = 'button';
+            resetTimerBtn.setAttribute('data-quota-share-reset-btn', 'true');
+            resetTimerBtn.addEventListener('click', () => {
+              void postCycleAction('/cycle-reset', {
+                poolId: targetPool.poolId,
+                accountKey: targetPool.accountKey
+              });
+            });
+
+            manualRow.appendChild(pctInput);
+            manualRow.appendChild(applyManualBtn);
+            manualRow.appendChild(soloBtn);
+            manualRow.appendChild(resetTimerBtn);
+            drawer.appendChild(manualRow);
+
+            const weightsRow = buildEl(panelDoc, 'div', 'ag-quota-share-form-row');
+            const weightsInput = buildEl(panelDoc, 'input', 'ag-quota-share-input');
+            weightsInput.type = 'text';
+            weightsInput.value = shareDraftWeights;
+            weightsInput.placeholder = '1:4:0.1';
+            weightsInput.setAttribute('data-quota-share-weights-input', 'true');
+            weightsInput.addEventListener('input', (e) => {
+              shareDraftWeights = e?.target?.value ?? '';
+            });
+
+            const saveWeightsBtn = buildEl(panelDoc, 'button', 'ag-btn', t(activeLocale, 'share.weightsApply', '保存权重'));
+            saveWeightsBtn.type = 'button';
+            saveWeightsBtn.setAttribute('data-quota-share-weights-save', 'true');
+            saveWeightsBtn.addEventListener('click', () => {
+              const formatted = formatShareWeights(shareDraftWeights);
+              shareDraftWeights = formatted;
+              settings = { ...settings, localShareWeights: formatted };
+              void updatePluginSetting('localShareWeights', formatted);
+              renderPanel();
+            });
+
+            weightsRow.appendChild(weightsInput);
+            weightsRow.appendChild(saveWeightsBtn);
+            drawer.appendChild(weightsRow);
+
+            shareCard.appendChild(drawer);
+          }
+        }
+
+        panelNode.appendChild(shareCard);
+      }
+    }
+
     if (lastRefreshError) {
       const errCard = buildEl(panelDoc, 'div', 'settings-card-box ag-quota-status-card');
       errCard.setAttribute('data-tone', 'danger');
@@ -1074,6 +1433,15 @@ async function mount(ctx, options = {}) {
   }
 
   async function renderUnit() {
+    renderSidebarDock();
+    const hideTopbarForSidebar = settings.quotaDisplayLocation === 'sidebar-bottom' && !sidebarFallbackActive && sidebarCard.isMounted();
+    if (unitNode?.style) {
+      if (hideTopbarForSidebar) {
+        unitNode.style.setProperty?.('display', 'none');
+      } else {
+        unitNode.style.removeProperty?.('display');
+      }
+    }
     const text = formatQuotaBadgeText(latestSnapshot, {
       topbarCountdownMode: settings.topbarCountdownMode,
       quotaDisplayMode: settings.quotaDisplayMode
@@ -1284,6 +1652,7 @@ async function mount(ctx, options = {}) {
     const nowMs = nowFn();
     const wasIdle = isIdle || isUserIdle(nowMs);
     lastActivityAt = nowMs;
+    reportLocalCycleActivity(nowMs);
     if (wasIdle) {
       lastActivityThrottleAt = nowMs;
       isIdle = false;
@@ -1422,6 +1791,10 @@ async function mount(ctx, options = {}) {
         switcher.setShortcuts(settings.modelShortcuts);
         switcher.setHiddenModels(settings.hiddenModels);
         switcher.setEffortEnabled(settings.enableEffortQuickSwitch);
+        shareDraftWeights = settings.localShareWeights || '1:4:0.1';
+        if (settings.quotaDisplayLocation === 'topbar') {
+          sidebarFallbackActive = false;
+        }
         if (prevCliEnabled && !settings.quotaUsageEnabled) {
           cliConsentStatus = null;
           if (latestSnapshot?.source === 'cli') {

@@ -766,8 +766,18 @@ function mount(ctx) {
     }
   };
 
+  const useHostSharedDom = Boolean(
+    typeof ctx?.events?.on === 'function'
+    && document?.documentElement?.getAttribute?.('data-agy-shared-dom-signal') === '1'
+  );
   let docObserver = null;
-  if (typeof MutationObserver === 'function' && document.body) {
+  let stopHostDomSub = null;
+  if (useHostSharedDom) {
+    stopHostDomSub = ctx.events.on('host:dom-mutated@1', (info) => {
+      if (disposedFlag) return;
+      if (info?.structural !== false) sync();
+    });
+  } else if (typeof MutationObserver === 'function' && document.body) {
     docObserver = new MutationObserver(() => {
       sync();
     });
@@ -807,6 +817,10 @@ function mount(ctx) {
     if (docObserver) {
       try { docObserver.disconnect(); } catch {}
       docObserver = null;
+    }
+    if (typeof stopHostDomSub === 'function') {
+      try { stopHostDomSub(); } catch {}
+      stopHostDomSub = null;
     }
     for (const obs of shadowObservers.values()) {
       try { obs.disconnect(); } catch {}

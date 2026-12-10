@@ -962,6 +962,7 @@ async function mount(ctx, options = {}) {
     : DEFAULT_FRAME_NODE_BUDGET;
   const pendingNodes = new Set();
   let domObserver = null;
+  let stopHostDomSub = null;
   let langEpoch = 0;
   const pendingPackPromises = new Map();
 
@@ -1382,8 +1383,141 @@ async function mount(ctx, options = {}) {
     }
   });
 
+  const useHostSharedDom = Boolean(
+    typeof ctx?.events?.on === 'function'
+    && docRef?.documentElement?.getAttribute?.('data-agy-shared-dom-signal') === '1'
+  );
   const observeRoot = docRef?.documentElement || docRef?.body || null;
-  if (MutationObserverCtor && observeRoot) {
+  const ZH_CN_ATTR_FILTER = ['aria-label', 'title', 'placeholder', 'aria-placeholder', 'data-placeholder', 'aria-expanded', 'data-state', 'hidden'];
+
+  const isDocumentRootSelector = (sel) => {
+    const normalized = String(sel || '').trim().toLowerCase();
+    return !normalized || normalized === 'documentelement' || normalized === 'html' || normalized === 'body' || normalized === ':root';
+  };
+
+  const enqueueStructuralFallback = () => {
+    const fallbackRoot = docRef?.body || docRef?.documentElement || null;
+    if (fallbackRoot) enqueueMutationNode(fallbackRoot);
+  };
+
+  const enqueueChatFallback = () => {
+    if (typeof docRef?.querySelectorAll !== 'function') return;
+    try {
+      const thinkingNodes = Array.from(docRef.querySelectorAll('[data-testid*="thinking"], [data-testid*="thought"]') || []);
+      for (const el of thinkingNodes) {
+        enqueueMutationNode(el);
+      }
+    } catch {}
+    try {
+      const chatContainers = Array.from(docRef.querySelectorAll('[data-testid="agent-response"], [data-testid="user-message"]') || []);
+      for (const el of chatContainers) {
+        enqueueMutationNode(el);
+      }
+    } catch {}
+  };
+
+  if (useHostSharedDom) {
+    stopHostDomSub = ctx.events.on('host:dom-mutated@1', (info) => {
+      const cotEnabled = cfg.thinkingTranslationMode !== THINKING_TRANSLATION_MODES.OFF;
+      if (disposed || isApplying || (cfg.lang === 'en' && cfg.brandTitle !== BRAND_TITLE_MODES.HIDDEN && !cotEnabled)) return;
+      if (info?.structural !== false && thinkingTriggerObservers.size > 0) {
+        pruneDisconnectedThinkingObservers();
+      }
+      syncThinkingTriggerObservers();
+      const roots = Array.isArray(info?.roots) ? info.roots : [];
+      const hasStructural = info?.structural !== false;
+      const hasChat = info?.chat === true;
+      const overflowKinds = Array.isArray(info?.overflowKinds) ? info.overflowKinds : [];
+      let needsStructuralFallback = false;
+      let needsChatFallback = false;
+      let coveredStructuralOverflow = false;
+      let coveredChatOverflow = false;
+
+      // Always process carried roots, including when rootsTruncated === true
+      for (const rootInfo of roots) {
+        if (!rootInfo || typeof rootInfo !== 'object') continue;
+        const isChatRoot = rootInfo.kind === 'chat';
+        const sel = rootInfo.selector || rootInfo.targetSelector;
+        if (isDocumentRootSelector(sel)) {
+          if (isChatRoot) needsChatFallback = true;
+          else needsStructuralFallback = true;
+          continue;
+        }
+        let matched = [];
+        if (typeof docRef?.querySelectorAll === 'function') {
+          try {
+            matched = Array.from(docRef.querySelectorAll(sel) || []);
+          } catch {}
+        }
+        if (matched.length > 0) {
+          for (const el of matched) {
+            enqueueMutationNode(el);
+          }
+          if (rootInfo.overflow) {
+            if (isChatRoot) coveredChatOverflow = true;
+            else coveredStructuralOverflow = true;
+          }
+        } else if (rootInfo.fallback || rootInfo.overflow) {
+          if (isChatRoot) needsChatFallback = true;
+          else needsStructuralFallback = true;
+        }
+      }
+
+      if (roots.length === 0) {
+        if (hasStructural) needsStructuralFallback = true;
+        if (hasChat) needsChatFallback = true;
+      } else if (info?.rootsTruncated) {
+        const hasExplicitOverflowKinds = overflowKinds.length > 0;
+        const structuralOverflow = hasExplicitOverflowKinds
+          ? overflowKinds.includes('structural')
+          : hasStructural;
+        const chatOverflow = hasExplicitOverflowKinds
+          ? overflowKinds.includes('chat')
+          : hasChat;
+        if (structuralOverflow && !coveredStructuralOverflow) {
+          needsStructuralFallback = true;
+        }
+        if (chatOverflow && !coveredChatOverflow) {
+          needsChatFallback = true;
+        }
+      }
+
+      if (needsStructuralFallback) {
+        enqueueStructuralFallback();
+      } else if (needsChatFallback) {
+        enqueueChatFallback();
+      }
+      if (pendingNodes.size > 0 && flushTimer === null) {
+        scheduleMutationFlush(false);
+      }
+    });
+    if (MutationObserverCtor && observeRoot) {
+      domObserver = new MutationObserverCtor((records) => {
+        const cotEnabled = cfg.thinkingTranslationMode !== THINKING_TRANSLATION_MODES.OFF;
+        if (disposed || isApplying || (cfg.lang === 'en' && cfg.brandTitle !== BRAND_TITLE_MODES.HIDDEN && !cotEnabled) || !Array.isArray(records)) return;
+        let queued = false;
+        for (const rec of records) {
+          if (rec && rec.type === 'attributes' && rec.target) {
+            enqueueMutationNode(rec.target);
+            queued = true;
+          }
+        }
+        if (queued && pendingNodes.size > 0 && flushTimer === null) {
+          scheduleMutationFlush(false);
+        }
+      });
+      try {
+        domObserver.observe(observeRoot, {
+          childList: false,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ZH_CN_ATTR_FILTER
+        });
+      } catch {
+        domObserver = null;
+      }
+    }
+  } else if (MutationObserverCtor && observeRoot) {
     domObserver = new MutationObserverCtor((records) => {
       const cotEnabled = cfg.thinkingTranslationMode !== THINKING_TRANSLATION_MODES.OFF;
       if (disposed || isApplying || (cfg.lang === 'en' && cfg.brandTitle !== BRAND_TITLE_MODES.HIDDEN && !cotEnabled) || !Array.isArray(records)) return;
@@ -1421,7 +1555,7 @@ async function mount(ctx, options = {}) {
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['aria-label', 'title', 'placeholder', 'aria-placeholder', 'data-placeholder', 'aria-expanded', 'data-state', 'hidden']
+        attributeFilter: ZH_CN_ATTR_FILTER
       });
     } catch {
       domObserver = null;
@@ -1479,6 +1613,10 @@ async function mount(ctx, options = {}) {
       if (domObserver) {
         try { domObserver.disconnect(); } catch {}
         domObserver = null;
+      }
+      if (typeof stopHostDomSub === 'function') {
+        try { stopHostDomSub(); } catch {}
+        stopHostDomSub = null;
       }
       for (const obs of thinkingTriggerObservers.values()) {
         try { obs.disconnect(); } catch {}

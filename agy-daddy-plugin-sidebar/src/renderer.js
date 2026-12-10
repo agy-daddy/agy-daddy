@@ -584,6 +584,7 @@ async function mount(ctx) {
   let activeModal = null; // null | { kind: 'new-group'|'new-project', ... }
   let keptNativeHeaderEl = null;
   let rootChildObserver = null;
+  let stopRootDomSub = null;
   let nativeSubtreeObserver = null;
   let activeNavKey = null;
   let isWindowBlurred = Boolean(doc?.hidden);
@@ -9831,21 +9832,37 @@ async function mount(ctx) {
       try { rootChildObserver.disconnect(); } catch {}
       rootChildObserver = null;
     }
+    if (typeof stopRootDomSub === 'function') {
+      try { stopRootDomSub(); } catch {}
+      stopRootDomSub = null;
+    }
     if (nativeSubtreeObserver) {
       try { nativeSubtreeObserver.disconnect(); } catch {}
       nativeSubtreeObserver = null;
     }
+    const syncRootChildLayout = () => {
+      if (disposed || !sidebarRootEl) return;
+      const showEnhanced = Boolean(sidebarRootEl && settings.viewMode === 'enhanced' && healthStatus !== 'degraded');
+      syncNativeHeaderSpacer(sidebarRootEl, showEnhanced);
+      if (!showEnhanced && settings.viewMode === 'native') {
+        syncNativeTogglePosition();
+      }
+    };
+    const useHostSharedDom = Boolean(
+      typeof ctx?.events?.on === 'function'
+      && doc?.documentElement?.getAttribute?.('data-agy-shared-dom-signal') === '1'
+    );
+    if (useHostSharedDom) {
+      stopRootDomSub = ctx.events.on('host:dom-mutated@1', (info) => {
+        if (info?.structural) syncRootChildLayout();
+      });
+    }
     const ObserverCtor = globalThis.MutationObserver || win?.MutationObserver;
     if (typeof ObserverCtor === 'function') {
-      rootChildObserver = new ObserverCtor(() => {
-        if (disposed || !sidebarRootEl) return;
-        const showEnhanced = Boolean(sidebarRootEl && settings.viewMode === 'enhanced' && healthStatus !== 'degraded');
-        syncNativeHeaderSpacer(sidebarRootEl, showEnhanced);
-        if (!showEnhanced && settings.viewMode === 'native') {
-          syncNativeTogglePosition();
-        }
-      });
-      try { rootChildObserver.observe(rootEl, { childList: true }); } catch {}
+      if (!useHostSharedDom) {
+        rootChildObserver = new ObserverCtor(syncRootChildLayout);
+        try { rootChildObserver.observe(rootEl, { childList: true }); } catch {}
+      }
 
       nativeSubtreeObserver = new ObserverCtor((mutations) => {
         if (disposed || !sidebarRootEl || settings.viewMode !== 'enhanced' || isDragging) return;
@@ -10497,6 +10514,10 @@ async function mount(ctx) {
       if (rootChildObserver) {
         try { rootChildObserver.disconnect(); } catch {}
         rootChildObserver = null;
+      }
+      if (typeof stopRootDomSub === 'function') {
+        try { stopRootDomSub(); } catch {}
+        stopRootDomSub = null;
       }
       if (nativeSubtreeObserver) {
         try { nativeSubtreeObserver.disconnect(); } catch {}

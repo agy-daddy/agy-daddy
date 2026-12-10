@@ -397,3 +397,86 @@ test('mountGithubSettingsSection backward-compatible direct helper still works',
     global.document = prevDoc;
   }
 });
+
+test('AGYD-153: data-agy-shared-dom-signal=1 eliminates document.body MutationObserver and unsubscribes cleanly on dispose', async () => {
+  const prevDoc = global.document;
+  const prevMO = global.MutationObserver;
+  const observers = [];
+  class SpyMO {
+    constructor(cb) {
+      this.cb = cb;
+      this.observed = [];
+      this.disconnected = false;
+      observers.push(this);
+    }
+    observe(target, opts) {
+      this.observed.push({ target, opts });
+    }
+    disconnect() {
+      this.disconnected = true;
+    }
+  }
+  global.MutationObserver = SpyMO;
+
+  const bodyRoot = createMockElement('body');
+  const docEl = createMockElement('html');
+  docEl.lang = 'en';
+  docEl.setAttribute('data-agy-shared-dom-signal', '1');
+  global.document = {
+    documentElement: docEl,
+    body: bodyRoot,
+    createElement: (tag) => createMockElement(tag),
+    querySelector: (sel) => bodyRoot.querySelector(sel)
+  };
+
+  const domListeners = new Set();
+  let unsubscribed = false;
+  try {
+    const ctx = {
+      events: {
+        on: (topic, fn) => {
+          if (topic === 'host:dom-mutated@1') domListeners.add(fn);
+          return () => {
+            domListeners.delete(fn);
+            unsubscribed = true;
+          };
+        }
+      },
+      bridge: {
+        post: async () => ({
+          ok: true,
+          defaultConfig: { mode: 'gh', patSource: 'keychain', hasKeychainSecret: false },
+          projects: []
+        })
+      }
+    };
+
+    await mount(ctx);
+    assert.equal(
+      observers.some((o) => o.observed.some((r) => r.target === bodyRoot)),
+      false,
+      'With data-agy-shared-dom-signal=1, github must create 0 document.body MutationObservers'
+    );
+    assert.equal(domListeners.size, 1, 'github must subscribe to host:dom-mutated@1');
+
+    // Dynamically mount #agy-native-settings-mount and trigger host:dom-mutated@1
+    const nativeHost = createMockElement('div');
+    nativeHost.id = 'agy-native-settings-mount';
+    const { shadow } = buildSettingsDetailShadow();
+    nativeHost.shadowRoot = shadow;
+    bodyRoot.appendChild(nativeHost);
+
+    for (const fn of domListeners) fn({ structural: true, chat: false, roots: [] });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.ok(shadow.querySelector(`#${SECTION_ID}`), 'host:dom-mutated@1 structural event must trigger sync() and inject section');
+
+    dispose();
+    assert.equal(unsubscribed, true, 'dispose() must unsubscribe from host:dom-mutated@1');
+    assert.equal(domListeners.size, 0);
+    assert.equal(observers.every((o) => o.disconnected), true, 'All local shadowObservers must disconnect on dispose()');
+  } finally {
+    dispose();
+    global.document = prevDoc;
+    global.MutationObserver = prevMO;
+  }
+});

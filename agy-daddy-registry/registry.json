@@ -250,6 +250,7 @@
         "countdown"
       ],
       "permissions": [
+        "dom:read",
         "dom:write",
         "rpc:read",
         "bridge:route",
@@ -262,7 +263,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-quota",
       "localRepo": "agy-daddy-plugin-quota",
-      "manifestSha512": "sha512-S6Mc3A8fPQ7tH7VAL1TkMqDLbZ/gbFFIqAgIq2nA9C0+SCDgtPwG1lTEj83Ql+m8cpzfAh1GW+WTk3ZR3Mo78g==",
+      "manifestSha512": "sha512-fuYK4lEW7Cs+qy/5LOJ87Xk7Z/8IOZs+zqUfP1N201NjoCAmbkN6iA5N0j7mK4JuDlo69k3B76zwNcRBBNCUag==",
       "displayName": {
         "zh-CN": "额度监控",
         "en": "Quota Monitor"

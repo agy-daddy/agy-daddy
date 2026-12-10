@@ -4,6 +4,13 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const enDict = require('../locales/en.json');
+const zhDict = require('../locales/zh-CN.json');
+
+function pickMsg(key, locale = 'zh-CN') {
+  const isEn = String(locale || '').toLowerCase().startsWith('en');
+  return (isEn ? enDict[key] : zhDict[key]) || enDict[key] || key;
+}
 
 const DEFAULT_GATEWAY_PORT = 18766;
 const DEFAULT_NO_PROXY = 'localhost,127.0.0.1,::1,127.0.0.0/8,10.0.0.0/8,192.168.0.0/16,172.16.0.0/12,<-loopback>';
@@ -39,16 +46,16 @@ function redactProxyUrl(rawUrl) {
   }
 }
 
-function parseAndValidateProxyUrl(rawUrl) {
+function parseAndValidateProxyUrl(rawUrl, locale = 'zh-CN') {
   if (!rawUrl || typeof rawUrl !== 'string' || !rawUrl.trim()) {
-    return { ok: false, error: '代理地址不能为空（示例：http://127.0.0.1:7897）' };
+    return { ok: false, error: pickMsg('err.urlEmpty', locale) };
   }
   const trimmed = normalizeProxyUrl(rawUrl);
   try {
     const u = new URL(trimmed);
     const validProto = ['http:', 'https:', 'socks5:', 'socks5h:'].includes(u.protocol);
     if (!validProto || !u.hostname) {
-      return { ok: false, error: '代理地址格式错误，需包含有效协议(http/https/socks5)与主机名' };
+      return { ok: false, error: pickMsg('err.urlProtocolHost', locale) };
     }
     const afterProto = trimmed.slice(u.protocol.length + 2);
     const authority = afterProto.split(/[/?#]/)[0];
@@ -58,14 +65,14 @@ function parseAndValidateProxyUrl(rawUrl) {
     if (colonIdx !== -1) {
       const explicitPort = hostPort.startsWith('[') ? hostPort.slice(colonIdx + 2) : hostPort.slice(colonIdx + 1);
       if (!/^\d+$/.test(explicitPort)) {
-        return { ok: false, error: '代理地址格式错误，需包含有效协议(http/https/socks5)与端口(1-65535)' };
+        return { ok: false, error: pickMsg('err.urlProtocolPort', locale) };
       }
       portNum = Number(explicitPort);
     } else {
       portNum = u.protocol === 'https:' ? 443 : (u.protocol.startsWith('socks') ? 1080 : 80);
     }
     if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
-      return { ok: false, error: '代理地址格式错误，需包含有效协议(http/https/socks5)与端口(1-65535)' };
+      return { ok: false, error: pickMsg('err.urlProtocolPort', locale) };
     }
     const cleanHost = u.hostname.replace(/^\[|\]$/g, '');
     return {
@@ -79,7 +86,7 @@ function parseAndValidateProxyUrl(rawUrl) {
       isSocks: u.protocol === 'socks5:' || u.protocol === 'socks5h:'
     };
   } catch {
-    return { ok: false, error: '代理地址格式错误，请检查协议、主机与端口' };
+    return { ok: false, error: pickMsg('err.urlInvalid', locale) };
   }
 }
 

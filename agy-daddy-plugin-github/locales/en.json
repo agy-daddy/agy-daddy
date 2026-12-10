@@ -41,5 +41,15 @@
   "status.keychainCleared": "Cleared from System Keychain",
   "error.repoOrPathRequired": "Enter a local project path or GitHub repo (owner/repo)",
   "error.patRequired": "Enter a PAT to save into the System Keychain",
-  "hint.dockEnv": "Tip: Launching Antigravity from the macOS Dock may not inherit ~/.zshrc env vars; consider System Keychain or injecting the variable into the app environment."
+  "hint.dockEnv": "Tip: Launching Antigravity from the macOS Dock may not inherit ~/.zshrc env vars; consider System Keychain or injecting the variable into the app environment.",
+  "node.authConnected": "GitHub connected ({mode}/{source}): {login}",
+  "node.authAuthenticated": "authenticated",
+  "node.authFailed": "Authentication failed",
+  "node.authNotConfigured": "Authentication not configured",
+  "node.hintEnvPat": "Ensure {varName} is exported in Antigravity's process environment, or switch PAT source to System Keychain.",
+  "node.hintKeychainPat": "Open Settings -> agy-daddy.github and save a PAT into System Keychain.",
+  "node.mergePullTitle": "Merge PR #{number}: {title}",
+  "node.mergePullCiSummary": "{state} ({passed} passed, {failed} failed, {pending} pending)",
+  "node.mergePullCiUnknown": "unknown",
+  "node.mergePullSummary": "{repo} PR #{number} \"{title}\" -> {base} | method: {method} | CI: {ci}"
 }

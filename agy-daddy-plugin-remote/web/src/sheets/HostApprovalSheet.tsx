@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { type I18nKey, useI18n } from '../i18n';
+import { type I18nKey, type TranslateFn, useI18n } from '../i18n';
 import { BottomSheet } from '../layout/BottomSheet';
 import { api } from '../store/api';
 import {
@@ -79,23 +79,23 @@ interface ActionSummaryRow {
   tone?: 'danger' | 'ok';
 }
 
-function buildActionSummaryRows(approval: HostApprovalRecord): ActionSummaryRow[] {
+function buildActionSummaryRows(approval: HostApprovalRecord, t: TranslateFn): ActionSummaryRow[] {
   const p = approval.payload || {};
   const rows: ActionSummaryRow[] = [];
 
   if (approval.actionType === 'git.push' || approval.actionType === 'git.push.rollback') {
-    if (p.remote) rows.push({ label: 'Remote', value: String(p.remote) });
+    if (p.remote) rows.push({ label: t('hostApproval.summaryRemote'), value: String(p.remote) });
     const branch = p.branch || p.targetBranch || p.remoteBranch || p.ref;
-    if (branch) rows.push({ label: 'Branch', value: String(branch) });
+    if (branch) rows.push({ label: t('hostApproval.branchLabel'), value: String(branch) });
     if (p.force === true || p.forceWithLease === true) {
       rows.push({
-        label: 'Mode',
+        label: t('hostApproval.summaryMode'),
         value: p.forceWithLease ? 'force-with-lease' : 'force',
         tone: 'danger'
       });
     }
     if (p.isProtected === true) {
-      rows.push({ label: 'Protected', value: 'true', tone: 'danger' });
+      rows.push({ label: t('hostApproval.summaryProtected'), value: 'true', tone: 'danger' });
     }
     return rows;
   }
@@ -104,40 +104,40 @@ function buildActionSummaryRows(approval: HostApprovalRecord): ActionSummaryRow[
     const src = p.sourceBranch || p.from || p.branch;
     const dst = p.targetBranch || p.into || p.baseBranch;
     if (src || dst) {
-      rows.push({ label: 'Merge', value: `${String(src || '?')} -> ${String(dst || '?')}` });
+      rows.push({ label: t('hostApproval.summaryMerge'), value: `${String(src || '?')} -> ${String(dst || '?')}` });
     }
-    if (p.strategy || p.mode) rows.push({ label: 'Strategy', value: String(p.strategy || p.mode) });
+    if (p.strategy || p.mode) rows.push({ label: t('hostApproval.summaryStrategy'), value: String(p.strategy || p.mode) });
     if (p.conflictsCount !== undefined) {
       rows.push({
-        label: 'Conflicts',
+        label: t('hostApproval.summaryConflicts'),
         value: String(p.conflictsCount),
         tone: Number(p.conflictsCount) > 0 ? 'danger' : 'ok'
       });
     }
     if (p.filesChanged !== undefined) {
-      rows.push({ label: 'Files', value: String(p.filesChanged) });
+      rows.push({ label: t('hostApproval.summaryFiles'), value: String(p.filesChanged) });
     }
     return rows;
   }
 
   if (approval.actionType === 'git.removeWorktree' || approval.actionType === 'worktree.remove') {
-    if (p.branch) rows.push({ label: 'Branch', value: String(p.branch) });
+    if (p.branch) rows.push({ label: t('hostApproval.branchLabel'), value: String(p.branch) });
     if (p.uncommittedCount !== undefined) {
       rows.push({
-        label: 'Uncommitted',
+        label: t('hostApproval.summaryUncommitted'),
         value: String(p.uncommittedCount),
         tone: Number(p.uncommittedCount) > 0 ? 'danger' : undefined
       });
     }
     if (p.unpushedCount !== undefined) {
       rows.push({
-        label: 'Unpushed',
+        label: t('hostApproval.summaryUnpushed'),
         value: String(p.unpushedCount),
         tone: Number(p.unpushedCount) > 0 ? 'danger' : undefined
       });
     }
     if (p.force === true) {
-      rows.push({ label: 'Force', value: 'true', tone: 'danger' });
+      rows.push({ label: t('hostApproval.summaryForce'), value: 'true', tone: 'danger' });
     }
     return rows;
   }
@@ -145,19 +145,19 @@ function buildActionSummaryRows(approval: HostApprovalRecord): ActionSummaryRow[
   if (approval.actionType === 'github.mergePull') {
     const prNum = p.pullNumber || p.number || p.prNumber;
     if (prNum !== undefined) {
-      rows.push({ label: 'PR', value: `#${String(prNum)}${p.prTitle ? ` ${String(p.prTitle)}` : ''}` });
+      rows.push({ label: t('hostApproval.summaryPr'), value: `#${String(prNum)}${p.prTitle ? ` ${String(p.prTitle)}` : ''}` });
     }
     if (p.baseBranch || p.targetBranch) {
-      rows.push({ label: 'Target', value: String(p.baseBranch || p.targetBranch) });
+      rows.push({ label: t('hostApproval.summaryTarget'), value: String(p.baseBranch || p.targetBranch) });
     }
     if (p.mergeMethod || p.method) {
-      rows.push({ label: 'Method', value: String(p.mergeMethod || p.method) });
+      rows.push({ label: t('hostApproval.summaryMethod'), value: String(p.mergeMethod || p.method) });
     }
     const ciState = p.ciState as { overallState?: string } | undefined;
     if (ciState?.overallState) {
       const green = ['success', 'green', 'passed'].includes(String(ciState.overallState).toLowerCase());
       rows.push({
-        label: 'CI',
+        label: t('hostApproval.summaryCi'),
         value: String(ciState.overallState),
         tone: green ? 'ok' : 'danger'
       });
@@ -244,7 +244,7 @@ export function HostApprovalSheet({
   const cfPinMissing = Boolean(policy?.cloudflarePinRequired);
   const actionDisabled = countdown.expired || needL2 || cfPinMissing || preflightBusy;
   const criticalWarnKeys = getCriticalWarningKeys(approval);
-  const actionRows = buildActionSummaryRows(approval);
+  const actionRows = buildActionSummaryRows(approval, t);
 
   const handleToggleDiff = async () => {
     if (diffExpanded) {
@@ -330,7 +330,7 @@ export function HostApprovalSheet({
       } else if (res.error === 'APPROVAL_ALREADY_RESOLVED' || res.error === 'APPROVAL_NOT_PENDING') {
         setConfirmState(null);
       } else {
-        setModalError(res.error || 'Failed');
+        setModalError(res.error || t('hostApproval.resolveFailed'));
       }
     } finally {
       setSubmitBusy(false);

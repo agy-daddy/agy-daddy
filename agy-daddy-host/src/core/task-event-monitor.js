@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const { normalizeForkedFrom } = require('./workspace-org/worktree-discovery');
 
 const CONFIRM_INTERACTION_FIELDS = [
   'approvalInteraction',
@@ -498,6 +499,7 @@ class TaskEventMonitor {
           lastPlannerDoneIdx: nextPlannerDoneIdx,
           unseededSteps: signals ? false : Boolean(prev?.unseededSteps || (!this.seeded && !fetched)),
           title,
+          forkedFrom: normalizeForkedFrom(summary),
           workspaceUris: Array.from(new Set(workspaceUris))
         };
         if (
@@ -506,6 +508,7 @@ class TaskEventMonitor {
           prev.approvalKey !== nextState.approvalKey ||
           prev.errorKey !== nextState.errorKey ||
           prev.lastPlannerDoneIdx !== nextState.lastPlannerDoneIdx ||
+          JSON.stringify(prev.forkedFrom || null) !== JSON.stringify(nextState.forkedFrom || null) ||
           JSON.stringify(prev.workspaceUris || []) !== JSON.stringify(nextState.workspaceUris)
         ) {
           statesChanged = true;

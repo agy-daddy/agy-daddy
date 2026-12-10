@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const childProcess = require('child_process');
 const { PluginDataStore } = require('./storage');
+const { NATIVE_RPC_CAPABILITIES } = require('../contracts/constants');
 const { createWorkspaceOrgRuntime } = require('./workspace-org');
 const { createRedactor } = require('./redactor');
 
@@ -733,6 +734,8 @@ if (require.main === module) {
           }
         },
         rpc: {
+          capabilities: NATIVE_RPC_CAPABILITIES,
+          getCapabilities: () => NATIVE_RPC_CAPABILITIES,
           getOrigin: () => callParent('rpcGetOrigin', {}),
           call: (method, body, opts = {}) => callParent(
             'rpcCall',

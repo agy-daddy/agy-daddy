@@ -712,6 +712,16 @@ export interface AgyHostApi {
     registerRoute(subPath: string, handler: (body: unknown, meta?: unknown) => Promise<unknown> | unknown): Promise<() => void>;
   };
   rpc: {
+    capabilities: {
+      nativeForkRpc: boolean;
+      nativeWorktreeRpc: boolean;
+      nativeSideChatRpc: boolean;
+    };
+    getCapabilities(): {
+      nativeForkRpc: boolean;
+      nativeWorktreeRpc: boolean;
+      nativeSideChatRpc: boolean;
+    };
     getOrigin(): Promise<string>;
     call<T = unknown>(method: string, body?: unknown): Promise<T>;
   };
@@ -790,15 +800,25 @@ export interface WorktreeExposureConfig {
   excludePaths: string[];
 }
 
+export type WorktreeOrigin = 'native' | 'agy-daddy' | 'external';
+
+export interface ForkedFromMetadata {
+  conversationId: string;
+  stepIndex: number | null;
+  stepType: string | null;
+}
+
 export interface WorktreeSessionRecord {
   id: string;
   repoRoot: string;
   worktreePath: string;
   branch: string;
   isMainWorktree: boolean;
+  origin?: WorktreeOrigin;
   sessionId: string | null;
   agentSource: WorktreeSessionAgentSource;
   adapterId?: string;
+  forkedFrom?: ForkedFromMetadata | null;
   status: WorktreeSessionStatus;
   pendingApprovalIds: string[];
   recoveryPointId?: string;

@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { EventEmitter } = require('node:events');
@@ -17,6 +18,86 @@ const {
 const DEFAULT_CACHE_TTL_MS = 10_000;
 const DEFAULT_COMMAND_TIMEOUT_MS = 3_000;
 const DEFAULT_MAX_CONCURRENCY = 4;
+const NATIVE_WORKTREE_SEGMENT_RE = /(?:^|\/)\.gemini\/antigravity\/worktrees\/[^/]+\/[^/]+(?:\/|$)/i;
+
+function isNativeWorktreePath(wtPath, opts = {}) {
+  const canonPath = canonicalizePath(wtPath) || normalizeLocalPath(wtPath);
+  if (!canonPath) return false;
+  const homeDir = typeof opts.homeDir === 'string' && opts.homeDir.trim()
+    ? opts.homeDir.trim()
+    : os.homedir();
+  if (homeDir) {
+    const nativeRoot = canonicalizePath(path.join(homeDir, '.gemini', 'antigravity', 'worktrees'))
+      || normalizeLocalPath(path.join(homeDir, '.gemini', 'antigravity', 'worktrees'));
+    if (nativeRoot && isSameOrInside(canonPath, nativeRoot) && canonicalKey(canonPath) !== canonicalKey(nativeRoot)) {
+      const rel = path.relative(nativeRoot, canonPath).split(path.sep).filter(Boolean);
+      if (rel.length >= 2) return true;
+    }
+  }
+  const slashPath = canonPath.replace(/\\/g, '/');
+  return NATIVE_WORKTREE_SEGMENT_RE.test(slashPath);
+}
+
+function classifyWorktreeOrigin(wtPath, repoMainPath = '', isMain = false, opts = {}) {
+  if (isNativeWorktreePath(wtPath, opts)) {
+    return 'native';
+  }
+  if (!isMain && repoMainPath) {
+    const canonPath = canonicalizePath(wtPath) || normalizeLocalPath(wtPath);
+    const repoCanon = canonicalizePath(repoMainPath) || normalizeLocalPath(repoMainPath);
+    if (canonPath && repoCanon) {
+      const repoParentKey = canonicalKey(path.dirname(repoCanon));
+      const wtParentKey = canonicalKey(path.dirname(canonPath));
+      const repoBase = path.basename(repoCanon);
+      const wtBase = path.basename(canonPath);
+      if (
+        repoParentKey
+        && repoParentKey === wtParentKey
+        && repoBase
+        && (wtBase.startsWith(`${repoBase}-`) || wtBase.startsWith(`${repoBase}.`))
+      ) {
+        return 'agy-daddy';
+      }
+    }
+  }
+  return 'external';
+}
+
+function normalizeForkedFrom(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (raw.forkedFrom && typeof raw.forkedFrom === 'object') {
+    const cid = typeof raw.forkedFrom.conversationId === 'string' ? raw.forkedFrom.conversationId.trim() : '';
+    if (cid) {
+      const rawStep = raw.forkedFrom.stepIndex;
+      const stepIndex = rawStep !== null && rawStep !== undefined && Number.isFinite(Number(rawStep))
+        ? Math.trunc(Number(rawStep))
+        : null;
+      const stepType = typeof raw.forkedFrom.stepType === 'string' && raw.forkedFrom.stepType.trim()
+        ? raw.forkedFrom.stepType.trim()
+        : null;
+      return { conversationId: cid, stepIndex, stepType };
+    }
+  }
+  const refs = Array.isArray(raw?.trajectory?.parentReferences)
+    ? raw.trajectory.parentReferences
+    : (Array.isArray(raw?.parentReferences) ? raw.parentReferences : null);
+  if (Array.isArray(refs)) {
+    for (const ref of refs) {
+      if (!ref || typeof ref !== 'object') continue;
+      const cid = typeof ref.conversationId === 'string' ? ref.conversationId.trim() : '';
+      if (!cid) continue;
+      const rawStep = ref.stepIndex;
+      const stepIndex = rawStep !== null && rawStep !== undefined && Number.isFinite(Number(rawStep))
+        ? Math.trunc(Number(rawStep))
+        : null;
+      const stepType = typeof ref.stepType === 'string' && ref.stepType.trim()
+        ? ref.stepType.trim()
+        : null;
+      return { conversationId: cid, stepIndex, stepType };
+    }
+  }
+  return null;
+}
 
 function computeDisplaySubpath(wtPath, repoMainPath, isMain, isBare) {
   if (isMain && !isBare) return 'Main';
@@ -46,7 +127,8 @@ function buildWorktreeDto(rawItem, {
   currentRealRoot = '',
   isMain = false,
   allowedRealRoots = null,
-  collapsedWorktrees = null
+  collapsedWorktrees = null,
+  homeDir = ''
 } = {}) {
   const canonPath = canonicalizePath(rawItem.path) || normalizeLocalPath(rawItem.path);
   const canonKey = canonicalKey(canonPath);
@@ -76,6 +158,7 @@ function buildWorktreeDto(rawItem, {
   }
   const isCurrent = Boolean(currentRealRoot && canonKey && canonKey === canonicalKey(currentRealRoot));
   const collapsed = Boolean(collapsedWorktrees && collapsedWorktrees[worktreeId]);
+  const origin = classifyWorktreeOrigin(canonPath, repoMainPath, isMain, { homeDir });
 
   return {
     worktreeId,
@@ -87,6 +170,7 @@ function buildWorktreeDto(rawItem, {
     headShort,
     branch,
     displayLabel,
+    origin,
     isMain,
     bare,
     detached,
@@ -672,5 +756,8 @@ module.exports = {
   parseWorktreePorcelain,
   sortWorktreeSubgroups,
   isSafeSiblingWorktreeTarget,
+  isNativeWorktreePath,
+  classifyWorktreeOrigin,
+  normalizeForkedFrom,
   createWorktreeDiscoveryService
 };

@@ -9,6 +9,7 @@ const {
   canonicalKey,
   matchWorktreeByLongestPrefix
 } = require('./path-canonicalizer');
+const { normalizeForkedFrom } = require('./worktree-discovery');
 
 const WORKTREE_SESSION_BUS_TOPICS = Object.freeze({
   STATE: 'state:host.worktree-sessions@1',
@@ -261,9 +262,11 @@ function buildRecordDigest(record) {
     worktreePath: record.worktreePath,
     branch: record.branch,
     isMainWorktree: record.isMainWorktree,
+    origin: record.origin || 'external',
     sessionId: record.sessionId,
     agentSource: record.agentSource,
     adapterId: record.adapterId || null,
+    forkedFrom: record.forkedFrom || null,
     status: record.status,
     pendingApprovalIds: record.pendingApprovalIds,
     recoveryPointId: record.recoveryPointId || null
@@ -498,6 +501,7 @@ class WorktreeSessionRegistry {
           sessionId: String(s.sessionId || ''),
           agentSource: 'antigravity',
           adapterId: null,
+          forkedFrom: normalizeForkedFrom(s),
           status: mapAntigravitySessionStatus(s),
           updatedAt: s.lastModifiedTime || nowIso
         });
@@ -575,9 +579,11 @@ class WorktreeSessionRegistry {
         worktreePath: wt.path,
         branch: wt.branch || '',
         isMainWorktree: Boolean(wt.isMain),
+        origin: wt.origin || 'external',
         sessionId: winner ? winner.sessionId : null,
         agentSource: winner ? winner.agentSource : 'none',
         ...(winner?.adapterId ? { adapterId: winner.adapterId } : {}),
+        ...(winner?.forkedFrom ? { forkedFrom: winner.forkedFrom } : {}),
         status,
         pendingApprovalIds,
         ...(recoveryPointId ? { recoveryPointId } : {}),

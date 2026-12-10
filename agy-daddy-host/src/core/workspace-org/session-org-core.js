@@ -31,7 +31,7 @@ const {
   makeStableProjectId,
   matchWorktreeByLongestPrefix
 } = require('./path-canonicalizer');
-const { sortWorktreeSubgroups } = require('./worktree-discovery');
+const { sortWorktreeSubgroups, normalizeForkedFrom } = require('./worktree-discovery');
 
 const DEFAULT_SESSION_LIMIT = 50;
 const MAX_SESSION_LIMIT = 500;
@@ -3794,6 +3794,7 @@ function createSessionOrgCore(options = {}) {
 
       const pinned = Boolean(pinnedSessions.has(cid) || s.nativePinned);
       const pinnedAt = pinned ? (persisted.pinTimestamps?.sessions?.[cid] || null) : null;
+      const forkedFrom = normalizeForkedFrom(s);
       const lastUserInputTime = s.lastUserInputTime || dbRow?.last_user_input_time || null;
       const dbPreviewText = isCli && !String(s.title || '').trim() && !String(s.summary || '').trim()
         ? String(dbRow?.preview || '').replace(/\s+/g, ' ').trim()
@@ -3812,6 +3813,7 @@ function createSessionOrgCore(options = {}) {
         archived,
         ...(archived ? { archivedAt: archEntry?.archivedAt || s.lastModifiedTime || s.createdTime || null } : {}),
         ...(lastUserInputTime ? { lastUserInputTime } : {}),
+        ...(forkedFrom ? { forkedFrom } : {}),
         parentConversationId,
         nestingDepth,
         agentName,

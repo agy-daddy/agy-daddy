@@ -19,6 +19,9 @@
     "test:target": "node scripts/monorepo.js test-target",
     "analyze": "node scripts/monorepo.js analyze",
     "verify": "node scripts/monorepo.js verify",
+    "typecheck:node": "tsc -p tsconfig.node.json",
+    "typecheck:renderer": "tsc -p tsconfig.renderer.json",
+    "typecheck": "npm run typecheck:node && npm run typecheck:renderer",
     "release:plan": "node scripts/release.js plan",
     "release:bump": "node scripts/release.js bump",
     "release:pack": "node scripts/release.js pack",
@@ -28,5 +31,9 @@
     "docs:dev": "npm --prefix docs-site run dev",
     "docs:build": "npm --prefix docs-site run build",
     "docs:preview": "npm --prefix docs-site run preview"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2"
   }
 }

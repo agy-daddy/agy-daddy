@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const crypto = require('node:crypto');
@@ -549,7 +550,7 @@ async function checkNpmHealth({
         if (!resp.ok) {
           throw new Error(`HTTP ${resp.status} fetching ${metaUrl}`);
         }
-        const meta = await resp.json();
+        const meta = /** @type {{ versions?: Record<string, any>, 'dist-tags'?: Record<string, string> }} */ (await resp.json());
         const verObj = meta?.versions?.[item.version];
         if (!verObj) {
           throw new Error(`Version ${item.version} missing in registry metadata`);

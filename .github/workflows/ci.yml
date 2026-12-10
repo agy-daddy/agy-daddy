@@ -89,3 +89,23 @@ jobs:
       - name: Build production web bundle
         working-directory: ${{ matrix.workdir }}
         run: npm run build
+
+  typecheck:
+    name: Typecheck (Node & Renderer)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22.x with npm cache
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install root devDependencies
+        run: npm ci
+
+      - name: Run checkJs typecheck
+        run: npm run typecheck

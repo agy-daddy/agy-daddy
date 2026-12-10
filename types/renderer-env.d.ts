@@ -1,0 +1,45 @@
+/// <reference path="../agy-daddy-host/sdk/index.d.ts" />
+
+// Shared global declarations for Agy-Daddy renderer bundles and isolated plugin scripts.
+// Phase 2A/2B/2C will extend tsconfig.renderer.json `include` to cover renderer sources.
+
+declare const __AGY_HOST_VERSION__: string;
+declare const __AGY_HOST_CSS__: string;
+declare const __AGY_LIGHTDOM_CSS__: string;
+
+interface AgyDaddyBootOptions {
+  version?: string;
+  plugins?: unknown[];
+  settings?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+interface AgyDaddyHostRuntimeApi {
+  version?: string;
+  dispose?: () => void;
+  disposePlugin?: (pluginId: string) => boolean;
+  notifyPluginSettingsChanged?: (
+    pluginId: string,
+    values: Record<string, unknown>,
+    changedKeys?: string[]
+  ) => unknown;
+  syncPluginStates?: (meta: unknown) => boolean;
+  openSettings?: (payload?: unknown) => boolean;
+  openSession?: (conversationId: string) => unknown;
+  [key: string]: unknown;
+}
+
+declare var __AGY_DADDY_BOOT_OPTIONS__: AgyDaddyBootOptions | undefined;
+declare var __AGYDaddyHost: AgyDaddyHostRuntimeApi | undefined;
+
+declare var __AGY_FORMAT_UTILS__: Record<string, unknown> | undefined;
+declare var __AGY_REDACTOR__: Record<string, unknown> | undefined;
+declare var __AGYThemeEngine: Record<string, unknown> | undefined;
+declare var __AGYMarketplaceSourcesUI: Record<string, unknown> | undefined;
+declare var __AGYPluginPermissionsUI: {
+  formatPermissionLabel?: (perm: string) => string;
+  [key: string]: unknown;
+} | undefined;
+declare var __AGYNotificationsUI: Record<string, unknown> | undefined;
+declare var __AGYExternalAgentsUI: Record<string, unknown> | undefined;
+declare var __AGYSvgSanitizer: Record<string, unknown> | undefined;

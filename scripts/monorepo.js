@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -651,6 +652,7 @@ function buildTestEnv(baseEnv = process.env, { maxOldSpaceMb = resolveTestMaxOld
   const nextNodeOpts = hasHeapFlag
     ? existingNodeOpts
     : [existingNodeOpts, `--max-old-space-size=${maxOldSpaceMb}`].filter(Boolean).join(' ');
+  /** @type {NodeJS.ProcessEnv} */
   const nextEnv = {
     ...baseEnv,
     AGY_DADDY_TEST_MODE: '1',
@@ -727,6 +729,11 @@ function killProcessTree(pid, signal = 'SIGTERM') {
   }
 }
 
+/**
+ * @param {string} command
+ * @param {string[]} args
+ * @param {{ cwd?: string, env?: NodeJS.ProcessEnv, shell?: boolean, stdio?: import('node:child_process').StdioOptions, timeoutMs?: number, killGraceMs?: number, maxRssMb?: number | null, rssPollIntervalMs?: number }} [options]
+ */
 function runCommandWithTimeout(command, args, {
   cwd = ROOT_DIR,
   env = process.env,

@@ -9,6 +9,7 @@ import type {
   BackgroundTasksListResponse,
   StopBackgroundTaskResponse,
 } from '../types';
+import { formatDurationMs } from '../utils/format';
 import styles from './BackgroundTasksPopover.module.css';
 
 export interface BackgroundTasksFilterState {
@@ -33,18 +34,6 @@ export interface BackgroundTasksPopoverProps {
   onSelectSession?: (sessionId: string) => void;
   focusedTaskRequest?: { taskId: string; nonce: number } | null;
   onClose: () => void;
-}
-
-function formatDurationMs(ms: number | null): string {
-  if (ms === null || !Number.isFinite(ms) || ms < 0) return '--:--';
-  const totalSec = Math.floor(ms / 1000);
-  const hrs = Math.floor(totalSec / 3600);
-  const mins = Math.floor((totalSec % 3600) / 60);
-  const secs = totalSec % 60;
-  if (hrs > 0) {
-    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-  }
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 function getLiveDurationMs(task: BackgroundTaskDto, nowMs: number): number | null {

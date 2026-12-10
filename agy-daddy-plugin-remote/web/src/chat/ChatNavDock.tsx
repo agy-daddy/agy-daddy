@@ -4,6 +4,7 @@ import { BottomSheet } from '../layout/BottomSheet';
 import type { SessionEvent } from '../types';
 import { extractPlannerText, extractUserText, isInternalAgentEvent } from './chatFilter';
 import { serializeEventsToMarkdown } from './composerUtils';
+import { escapeHtml } from '../utils/format';
 import styles from './ChatNavDock.module.css';
 
 export interface ChatNavDockProps {
@@ -23,14 +24,6 @@ export interface ChatNavDockProps {
   onToggleThinkingAll: (expand: boolean) => void;
   onToggleHideSystem: (hide: boolean) => void;
   onShowToast?: (msg: string) => void;
-}
-
-function escapeHtml(raw: string): string {
-  return String(raw)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 }
 
 function extractEventSearchText(ev: SessionEvent): string {
@@ -76,9 +69,9 @@ export function serializeEventsToHtml(
         : ev.kind === 'thinking_and_text'
           ? extractPlannerText(p)
           : JSON.stringify(p, null, 2);
-    return `<section class="turn"><h3>#${ev.seq} · ${escapeHtml(ev.kind)}</h3><pre>${escapeHtml(body)}</pre></section>`;
+    return `<section class="turn"><h3>#${ev.seq} · ${escapeHtml(ev.kind, { escapeSingleQuote: false })}</h3><pre>${escapeHtml(body, { escapeSingleQuote: false })}</pre></section>`;
   });
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>body{font-family:sans-serif;max-width:820px;margin:24px auto;padding:0 16px}pre{white-space:pre-wrap;background:rgba(128,128,128,0.12);padding:12px;border-radius:8px}</style></head><body><h1>${escapeHtml(title)}</h1><p>${escapeHtml(sessionId || '')} ${escapeHtml(modelName || '')}</p>${rows.join('\n')}</body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title, { escapeSingleQuote: false })}</title><style>body{font-family:sans-serif;max-width:820px;margin:24px auto;padding:0 16px}pre{white-space:pre-wrap;background:rgba(128,128,128,0.12);padding:12px;border-radius:8px}</style></head><body><h1>${escapeHtml(title, { escapeSingleQuote: false })}</h1><p>${escapeHtml(sessionId || '', { escapeSingleQuote: false })} ${escapeHtml(modelName || '', { escapeSingleQuote: false })}</p>${rows.join('\n')}</body></html>`;
 }
 
 export function ChatNavDock({

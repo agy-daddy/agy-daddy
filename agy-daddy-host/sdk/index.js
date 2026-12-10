@@ -6,6 +6,7 @@ const validator = require('../src/contracts/manifest-validator');
 const mockHarness = require('./mock-harness');
 const createPlugin = require('./create-plugin');
 const redactor = require('../src/core/redactor');
+const formatUtils = require('../src/core/format-utils');
 
 module.exports = {
   ...constants,
@@ -20,5 +21,8 @@ module.exports = {
   detect: redactor.detect,
   redact: redactor.redact,
   redactObject: redactor.redactObject,
-  listRedactionRules: redactor.listRules
+  listRedactionRules: redactor.listRules,
+  escapeHtml: formatUtils.escapeHtml,
+  formatBytes: formatUtils.formatBytes,
+  formatDurationMs: formatUtils.formatDurationMs
 };

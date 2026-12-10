@@ -342,6 +342,12 @@
   }
 
   function escapeHtmlText(str) {
+    const utils = globalThis.__AGY_FORMAT_UTILS__ || (typeof require === 'function' ? (() => {
+      try { return require('../core/format-utils'); } catch { return null; }
+    })() : null);
+    if (utils && typeof utils.escapeHtml === 'function') {
+      return utils.escapeHtml(str);
+    }
     return String(str ?? '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')

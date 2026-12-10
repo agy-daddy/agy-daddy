@@ -16,6 +16,7 @@ import {
   extractCodeActionTargetFile
 } from './codeActionUtils';
 import { Markdown } from './Markdown';
+import { formatDurationBadge } from '../utils/format';
 import styles from './StepCard.module.css';
 
 export interface StepCardProps {
@@ -256,14 +257,6 @@ function getPendingSummaryLines(ev: SessionEvent, t: TranslateFn): {
     (!command && !filePath ? ev.title || summarizeToolEvent(ev, t) : undefined);
 
   return { command, filePath, cwd, description };
-}
-
-function formatDurationBadge(raw: unknown): string {
-  if (raw === null || raw === undefined || raw === '') return '';
-  if (typeof raw === 'number' && Number.isFinite(raw)) {
-    return raw >= 1000 ? `${(raw / 1000).toFixed(1)}s` : `${Math.round(raw)}ms`;
-  }
-  return String(raw);
 }
 
 function StepCardInner({

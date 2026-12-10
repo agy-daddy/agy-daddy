@@ -1645,6 +1645,10 @@ export function redact(text: string, options?: RedactOptions): string;
 export function redactObject<T = unknown>(value: T, options?: RedactOptions): T;
 export function listRedactionRules(options?: RedactOptions): RedactionRuleSummary[];
 
+export function escapeHtml(value: unknown, options?: { escapeSingleQuote?: boolean }): string;
+export function formatBytes(bytes: unknown): string;
+export function formatDurationMs(ms: unknown): string;
+
 export function createPluginScaffold(targetDir: string, options?: {
   id?: string;
   displayName?: string | LocalizedText;

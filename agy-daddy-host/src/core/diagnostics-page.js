@@ -1,15 +1,7 @@
 'use strict';
 
 const { redactObject } = require('./redactor');
-
-function escapeHtml(value) {
-  return String(value ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
+const { escapeHtml } = require('./format-utils');
 
 function serializeJsonForScript(value) {
   return JSON.stringify(value ?? null)

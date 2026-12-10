@@ -26,6 +26,7 @@ module.exports = {
   launcher: require('./core/launcher'),
   redactor: require('./core/redactor'),
   redactorConfig: require('./core/redactor-config'),
+  formatUtils: require('./core/format-utils'),
   auditLog: require('./core/audit-log'),
   hostLogger: require('./core/host-logger')
 };

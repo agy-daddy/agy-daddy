@@ -403,6 +403,57 @@
       }
     },
     {
+      "key": "enableSideQuestionUnread",
+      "type": "boolean",
+      "default": true,
+      "group": {
+        "zh-CN": "工作区与交互",
+        "en": "Worktree & Interaction"
+      },
+      "label": {
+        "zh-CN": "追踪 Side Question 旁路提问未读状态",
+        "en": "Track Side Question unread & running state"
+      },
+      "description": {
+        "zh-CN": "在父会话行显示旁路提问执行中旋转环与完成未读空心环，并提供一键直达未读旁路操作",
+        "en": "Show running/unread rings for Side Questions on parent conversation rows with one-click jump to the unread tab"
+      }
+    },
+    {
+      "key": "showConversationArchiveButton",
+      "type": "boolean",
+      "default": true,
+      "group": {
+        "zh-CN": "排序与展示",
+        "en": "Sorting & Display"
+      },
+      "label": {
+        "zh-CN": "在会话行显示外露归档按钮",
+        "en": "Show inline archive button on conversation rows"
+      },
+      "description": {
+        "zh-CN": "关闭后隐藏原生与增强侧边栏会话行外露的归档按钮以防误触，仍可通过右键或「…」菜单执行归档（实时生效）",
+        "en": "Hide the inline archive button on native and enhanced conversation rows to prevent accidental clicks while keeping it in the context menu (takes effect immediately)"
+      }
+    },
+    {
+      "key": "showConversationPinButton",
+      "type": "boolean",
+      "default": true,
+      "group": {
+        "zh-CN": "排序与展示",
+        "en": "Sorting & Display"
+      },
+      "label": {
+        "zh-CN": "在会话行显示外露置顶按钮",
+        "en": "Show inline pin button on conversation rows"
+      },
+      "description": {
+        "zh-CN": "关闭后隐藏原生与增强侧边栏会话行外露的置顶按钮以防误触，仍可通过右键或「…」菜单置顶或取消置顶（实时生效）",
+        "en": "Hide the inline pin button on native and enhanced conversation rows to prevent accidental clicks while keeping pin/unpin in the context menu (takes effect immediately)"
+      }
+    },
+    {
       "key": "fontSize",
       "type": "number",
       "control": "slider",

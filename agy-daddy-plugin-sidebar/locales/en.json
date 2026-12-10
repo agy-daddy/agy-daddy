@@ -346,5 +346,14 @@
   "session.forkedFromTitle": "Forked from {id} (step {step})",
   "session.forkedFromTitleNoStep": "Forked from {id}",
   "wt.originNativeBadge": "Official",
-  "wt.originNativeTitle": "Created via Antigravity official worktree"
+  "wt.originNativeTitle": "Created via Antigravity official worktree",
+  "sq.running": "Side Question running",
+  "sq.runningCount": "{count} Side Question(s) running",
+  "sq.unread": "Side Question completed (unread)",
+  "sq.unreadCount": "{count} unread Side Question(s)",
+  "action.jumpSideQuestion": "Jump to unread Side Question",
+  "action.jumpSideQuestionRunning": "View running Side Question",
+  "action.markSideQuestionRead": "Mark Side Question read",
+  "toast.sideQuestionFocused": "Focused Side Question",
+  "toast.sideQuestionUnavailable": "Open the right pane in the parent conversation to view Side Question"
 }

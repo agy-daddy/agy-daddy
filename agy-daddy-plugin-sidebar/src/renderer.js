@@ -1,6 +1,8 @@
 'use strict';
 
 const { HOST_TOGGLE_CSS, SHADOW_CSS, NATIVE_TOGGLE_SHADOW_CSS, MODAL_SHADOW_CSS } = require('./styles');
+const { createConversationActionVisibilityController } = require('./conversation-actions');
+const { createSideQuestionTracker } = require('./side-question-unread');
 const zhCN = require('../locales/zh-CN.json');
 const enUS = require('../locales/en.json');
 
@@ -44,6 +46,7 @@ const ICON_ARCHIVE_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="
 const ICON_DRAFT_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3.5A1.5 1.5 0 0 1 4.5 2h7A1.5 1.5 0 0 1 13 3.5v6A1.5 1.5 0 0 1 11.5 11H6l-3 3V3.5z"/><path d="M8 5v3M6.5 6.5h3"/></svg>';
 const ICON_FORK_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="3.5" r="1.4"/><circle cx="11" cy="3.5" r="1.4"/><circle cx="8" cy="12.5" r="1.4"/><path d="M5 4.9v1.3c0 1.4 3 1.7 3 3.3v1.6M11 4.9v1.3c0 1.4-3 1.7-3 3.3"/></svg>';
 const ICON_MOVE_FOLDER_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.25A1.25 1.25 0 0 1 3.25 3h3l1.3 1.5h5.2A1.25 1.25 0 0 1 14 5.75v6A1.25 1.25 0 0 1 12.75 13h-9.5A1.25 1.25 0 0 1 2 11.75v-7.5z"/><path d="M6.5 8.8h3M8.2 7.2l1.6 1.6-1.6 1.6"/></svg>';
+const ICON_SIDE_QUESTION_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v4.5a2 2 0 0 0 2 2h7.5"/><path d="M9.75 7.75L12.5 10.5l-2.75 2.75"/></svg>';
 
 const PRESET_ENTITY_ICONS = Object.freeze([
   { id: 'folder', value: 'preset:folder', paths: '<path d="M2 4.5C2 3.67 2.67 3 3.5 3H6.7c.4 0 .78.18 1.03.5l.77 1c.15.19.38.3.62.3H12.5c.83 0 1.5.67 1.5 1.5v5.2c0 .83-.67 1.5-1.5 1.5h-9C2.67 13 2 12.33 2 11.5v-7z"/>' },
@@ -647,7 +650,10 @@ async function mount(ctx) {
     cliTrustedProjectsAllowlist: normalizePathFilterList(ctx?.settings?.get?.()?.cliTrustedProjectsAllowlist),
     cliTrustedProjectsBlocklist: normalizePathFilterList(ctx?.settings?.get?.()?.cliTrustedProjectsBlocklist),
     fontSize: normalizeFontSize(ctx?.settings?.get?.()?.fontSize),
-    worktreeBasePath: String(ctx?.settings?.get?.()?.worktreeBasePath || '').trim()
+    worktreeBasePath: String(ctx?.settings?.get?.()?.worktreeBasePath || '').trim(),
+    enableSideQuestionUnread: ctx?.settings?.get?.()?.enableSideQuestionUnread !== false,
+    showConversationArchiveButton: ctx?.settings?.get?.()?.showConversationArchiveButton !== false,
+    showConversationPinButton: ctx?.settings?.get?.()?.showConversationPinButton !== false
   };
 
   let healthStatus = 'probing'; // 'probing' | 'ok' | 'degraded'
@@ -763,6 +769,44 @@ async function mount(ctx) {
   const manualCollapseOverrides = new Set();
 
   const disposers = [];
+
+  const conversationActionsCtrl = createConversationActionVisibilityController({
+    doc,
+    getRootEls: () => [hostContainerEl, sidebarRootEl].filter(Boolean)
+  });
+  const sideQuestionTracker = createSideQuestionTracker({
+    storage: win?.localStorage || globalThis.localStorage || null
+  });
+  disposers.push(() => {
+    conversationActionsCtrl.dispose();
+    sideQuestionTracker.clearDomHints(doc);
+  });
+
+  function syncConversationActionVisibility() {
+    conversationActionsCtrl.sync({
+      showArchive: settings.showConversationArchiveButton,
+      showPin: settings.showConversationPinButton
+    });
+  }
+
+  function syncSideQuestionState(sideQuestionsList = null) {
+    const list = Array.isArray(sideQuestionsList)
+      ? sideQuestionsList
+      : (Array.isArray(orgState.sideQuestions) ? orgState.sideQuestions : []);
+    const isWindowFocused = !isWindowBlurred && !doc?.hidden;
+    const sqChanged = sideQuestionTracker.reconcile(list, {
+      enabled: settings.enableSideQuestionUnread,
+      activeParentId: activeSessionId,
+      isWindowFocused
+    });
+    const auxRes = sideQuestionTracker.syncAuxPaneHints({
+      doc,
+      activeParentId: activeSessionId,
+      enabled: settings.enableSideQuestionUnread,
+      isWindowFocused
+    });
+    return Boolean(sqChanged?.changed || auxRes?.changed);
+  }
 
   function setHealth(status, reason = null) {
     healthStatus = status;
@@ -1360,7 +1404,11 @@ async function mount(ctx) {
       .join('|');
     const groupSig = groups.map((g) => `${g.id || ''}:${g.name || ''}:${g.icon || ''}:${g.pinned ? 1 : 0}:${g.collapsed ? 1 : 0}`).join(',');
     const projectSig = projects.map((p) => `${p.id || ''}:${p.name || ''}:${p.icon || ''}:${p.pinned ? 1 : 0}:${p.archived ? 1 : 0}:${p.collapsed ? 1 : 0}`).join(',');
-    return `${rev}#${collapsedProjKeys}#${collapsedWtKeys}#${groupSig}#${projectSig}#${Number(data?.archivedCount || 0)}#${Number(data?.archivedProjectCount || 0)}#${data?.pcWebUrl || ''}#${data?.hostWindowWorkspace || ''}#${sessionSig}`;
+    const sideQuestions = Array.isArray(data?.sideQuestions) ? data.sideQuestions : [];
+    const sqSig = sideQuestions
+      .map((sq) => `${sq.cascadeId || ''}:${sq.parentConversationId || ''}:${sq.status || ''}:${sq.isRunning ? 1 : 0}:${sq.stepCount || 0}:${sq.lastCompletedTime || ''}`)
+      .join('|');
+    return `${rev}#${collapsedProjKeys}#${collapsedWtKeys}#${groupSig}#${projectSig}#${Number(data?.archivedCount || 0)}#${Number(data?.archivedProjectCount || 0)}#${data?.pcWebUrl || ''}#${data?.hostWindowWorkspace || ''}#${sessionSig}#${sqSig}`;
   }
 
   function prunePendingTitleSessions(sessions = []) {
@@ -1385,6 +1433,9 @@ async function mount(ctx) {
       } else {
         return true;
       }
+    }
+    if (Array.isArray(orgState.sideQuestions) && orgState.sideQuestions.some((sq) => sq.isRunning)) {
+      return true;
     }
     return orgState.sessions.some((s) => !s.archived && (s.isRunning || (!s.fromCliDb && !hasRealSessionTitle(s))));
   }
@@ -1504,8 +1555,9 @@ async function mount(ctx) {
       activeChanged = true;
     }
     syncAutoExpandActiveWorktree();
+    const sqUiChanged = syncSideQuestionState(nextOrgPayload.sideQuestions);
     scheduleSessionSyncPoll();
-    if (hasRenderedOnce && !recoveredFromBridge && !activeChanged && nextFingerprint === lastBootstrapFingerprint) {
+    if (hasRenderedOnce && !recoveredFromBridge && !activeChanged && !sqUiChanged && nextFingerprint === lastBootstrapFingerprint) {
       refreshRelativeTimeLabels();
       return;
     }
@@ -4437,7 +4489,7 @@ async function mount(ctx) {
   function syncAnimationPauseState() {
     if (!shadowRoot) return;
     const paused = isWindowBlurred ? 'true' : 'false';
-    const els = shadowRoot.querySelectorAll?.('.agy-sb-running-ring, .agy-sb-ring-needs-approval') || [];
+    const els = shadowRoot.querySelectorAll?.('.agy-sb-running-ring, .agy-sb-ring-needs-approval, .agy-sb-sq-ring[data-sq-state="running"]') || [];
     for (const el of els) {
       el.setAttribute('data-paused', paused);
     }
@@ -4445,7 +4497,11 @@ async function mount(ctx) {
 
   if (win && typeof win.addEventListener === 'function') {
     const onBlur = () => { isWindowBlurred = true; syncAnimationPauseState(); };
-    const onFocus = () => { isWindowBlurred = Boolean(doc?.hidden); syncAnimationPauseState(); };
+    const onFocus = () => {
+      isWindowBlurred = Boolean(doc?.hidden);
+      syncAnimationPauseState();
+      if (syncSideQuestionState()) render();
+    };
     win.addEventListener('blur', onBlur);
     win.addEventListener('focus', onFocus);
     disposers.push(() => {
@@ -4454,7 +4510,11 @@ async function mount(ctx) {
     });
   }
   if (doc && typeof doc.addEventListener === 'function') {
-    const onVis = () => { isWindowBlurred = Boolean(doc.hidden); syncAnimationPauseState(); };
+    const onVis = () => {
+      isWindowBlurred = Boolean(doc.hidden);
+      syncAnimationPauseState();
+      if (!isWindowBlurred && syncSideQuestionState()) render();
+    };
     doc.addEventListener('visibilitychange', onVis);
     disposers.push(() => doc.removeEventListener('visibilitychange', onVis));
   }
@@ -5750,6 +5810,12 @@ async function mount(ctx) {
     const wtRec = session.worktreePath ? wtMap.get(normalizePathForCompare(session.worktreePath)) : null;
     const sessRing = resolveSessionRingState(session, wtRec);
     appendNotificationRing(row, sessRing);
+    const sqSummary = settings.enableSideQuestionUnread
+      ? sideQuestionTracker.getParentSummary(session.cascadeId)
+      : { state: 'idle', runningCount: 0, unreadCount: 0, primaryTargetId: null };
+    if (sqSummary.state !== 'idle') {
+      row.setAttribute('data-sq-state', sqSummary.state);
+    }
     const glyphEl = buildStateGlyphEl(sessRing.state, sessRing.pendingCount, sessRing.errorSummary);
     if (glyphEl) row.appendChild(glyphEl);
     if (sessRing.state === 'needs_approval' && sessRing.pendingCount > 0) {
@@ -5800,12 +5866,60 @@ async function mount(ctx) {
 
     const meta = buildEl('span', 'agy-sb-meta');
     const statusBox = buildEl('span', 'agy-sb-session-status');
-    if (!session.isRunning && session.unread) {
+    const hasMainUnreadDot = !session.isRunning && Boolean(session.unread);
+    if (sqSummary.state !== 'idle') {
+      const sqRing = buildEl('span', 'agy-sb-sq-ring');
+      sqRing.setAttribute('data-sq-state', sqSummary.state);
+      sqRing.setAttribute('data-paused', isWindowBlurred ? 'true' : 'false');
+      const sqTitle = sqSummary.state === 'running'
+        ? (sqSummary.runningCount > 1 ? t('sq.runningCount', { count: sqSummary.runningCount }) : t('sq.running'))
+        : (sqSummary.unreadCount > 1 ? t('sq.unreadCount', { count: sqSummary.unreadCount }) : t('sq.unread'));
+      sqRing.setAttribute('title', sqTitle);
+      sqRing.setAttribute('aria-label', sqTitle);
+      if (hasMainUnreadDot) {
+        sqRing.setAttribute('data-has-main-unread', 'true');
+        const unreadDot = buildEl('span', 'agy-sb-unread-dot');
+        unreadDot.setAttribute('data-unread', 'true');
+        unreadDot.setAttribute('aria-label', t('session.unreadBadge'));
+        unreadDot.setAttribute('title', t('session.unreadBadge'));
+        sqRing.appendChild(unreadDot);
+      }
+      statusBox.appendChild(sqRing);
+    } else if (hasMainUnreadDot) {
       const unreadDot = buildEl('span', 'agy-sb-unread-dot');
       unreadDot.setAttribute('data-unread', 'true');
       unreadDot.setAttribute('aria-label', t('session.unreadBadge'));
       unreadDot.setAttribute('title', t('session.unreadBadge'));
       statusBox.appendChild(unreadDot);
+    }
+    const triggerJumpSideQuestion = async (e) => {
+      e?.stopPropagation?.();
+      openMenuKey = null;
+      openSubmenuKey = null;
+      const jumpRes = await sideQuestionTracker.jumpToSideQuestion({
+        doc,
+        parentSession: session,
+        sideQuestionId: sqSummary.primaryTargetId,
+        activateParent: activateSessionRow,
+        isWindowFocused: !isWindowBlurred && !doc?.hidden
+      });
+      if (jumpRes?.ok) {
+        toastBanner = {
+          tone: 'info',
+          text: jumpRes.focusedTab ? t('toast.sideQuestionFocused') : t('toast.sideQuestionUnavailable')
+        };
+      }
+      render();
+    };
+    if (sqSummary.state !== 'idle') {
+      const jumpLabel = sqSummary.state === 'running' ? t('action.jumpSideQuestionRunning') : t('action.jumpSideQuestion');
+      const inlineJumpBtn = buildIconEl('button', 'agy-sb-sq-jump-inline', ICON_SIDE_QUESTION_SVG);
+      inlineJumpBtn.type = 'button';
+      inlineJumpBtn.setAttribute('data-action', 'jump-side-question');
+      inlineJumpBtn.setAttribute('title', jumpLabel);
+      inlineJumpBtn.setAttribute('aria-label', jumpLabel);
+      inlineJumpBtn.addEventListener('click', triggerJumpSideQuestion);
+      statusBox.appendChild(inlineJumpBtn);
     }
     const timeSource = getLatestReplyTimestamp(session);
     const timeLabel = formatRelativeTime(timeSource, activeLocale);
@@ -5821,6 +5935,16 @@ async function mount(ctx) {
     meta.appendChild(statusBox);
 
     const rowActions = buildEl('span', 'agy-sb-row-actions');
+    if (sqSummary.state !== 'idle') {
+      const jumpLabel = sqSummary.state === 'running' ? t('action.jumpSideQuestionRunning') : t('action.jumpSideQuestion');
+      const quickJumpBtn = buildIconEl('button', 'agy-sb-icon-btn agy-sb-sq-jump-btn', ICON_SIDE_QUESTION_SVG);
+      quickJumpBtn.type = 'button';
+      quickJumpBtn.setAttribute('data-action', 'jump-side-question');
+      quickJumpBtn.setAttribute('title', jumpLabel);
+      quickJumpBtn.setAttribute('aria-label', jumpLabel);
+      quickJumpBtn.addEventListener('click', triggerJumpSideQuestion);
+      rowActions.appendChild(quickJumpBtn);
+    }
     const quickArchiveBtn = buildIconEl('button', 'agy-sb-icon-btn', ICON_ARCHIVE_SVG);
     quickArchiveBtn.type = 'button';
     quickArchiveBtn.setAttribute('data-action', 'toggle-archive-session');
@@ -5923,6 +6047,31 @@ async function mount(ctx) {
           await toggleSessionUnread(session);
         }
       }));
+
+      if (sqSummary.state !== 'idle') {
+        menu.appendChild(buildMenuItemEl({
+          label: sqSummary.state === 'running' ? t('action.jumpSideQuestionRunning') : t('action.jumpSideQuestion'),
+          iconSvg: ICON_SIDE_QUESTION_SVG,
+          action: 'menu-jump-side-question',
+          onClick: async (e) => {
+            await triggerJumpSideQuestion(e);
+          }
+        }));
+        if (sqSummary.unreadCount > 0) {
+          menu.appendChild(buildMenuItemEl({
+            label: t('action.markSideQuestionRead'),
+            iconSvg: ICON_UNREAD_SVG,
+            action: 'mark-side-question-read',
+            onClick: () => {
+              openMenuKey = null;
+              openSubmenuKey = null;
+              sideQuestionTracker.markRead(session.cascadeId, null);
+              syncSideQuestionState();
+              render();
+            }
+          }));
+        }
+      }
 
       menu.appendChild(buildEl('div', 'agy-sb-menu-divider'));
 
@@ -10263,6 +10412,7 @@ async function mount(ctx) {
     if (useHostSharedDom) {
       stopRootDomSub = ctx.events.on('host:dom-mutated@1', (info) => {
         if (info?.structural) syncRootChildLayout();
+        if (syncSideQuestionState()) render();
       });
     }
     const ObserverCtor = globalThis.MutationObserver || win?.MutationObserver;
@@ -10316,6 +10466,8 @@ async function mount(ctx) {
     syncFontSize();
     syncNativeTogglePosition();
     applyVisibilityMode();
+    syncConversationActionVisibility();
+    syncSideQuestionState();
     applyMeasuredFooterHeight();
     syncHeaderLocale();
     if (!isReattach) {
@@ -10507,6 +10659,17 @@ async function mount(ctx) {
         if (typeof nextVals.worktreeBasePath === 'string') {
           settings.worktreeBasePath = nextVals.worktreeBasePath.trim();
         }
+        if (typeof nextVals.enableSideQuestionUnread === 'boolean') {
+          settings.enableSideQuestionUnread = nextVals.enableSideQuestionUnread;
+          syncSideQuestionState();
+        }
+        if (typeof nextVals.showConversationArchiveButton === 'boolean') {
+          settings.showConversationArchiveButton = nextVals.showConversationArchiveButton;
+        }
+        if (typeof nextVals.showConversationPinButton === 'boolean') {
+          settings.showConversationPinButton = nextVals.showConversationPinButton;
+        }
+        syncConversationActionVisibility();
         applyVisibilityMode();
         if (healthStatus !== 'probing') {
           setHealth(healthStatus, healthReason);

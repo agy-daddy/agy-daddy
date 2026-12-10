@@ -1194,22 +1194,29 @@ async function launchHeadlessChrome() {
     { stdio: ['ignore', 'pipe', 'pipe'] },
   );
 
-  const wsUrl = await new Promise((resolve, reject) => {
-    let stderrBuf = '';
-    const timer = setTimeout(() => reject(new Error(`Chrome launch timeout:\n${stderrBuf}`)), 15000);
-    proc.stderr.on('data', (chunk) => {
-      stderrBuf += chunk.toString('utf8');
-      const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (m) {
+  let wsUrl;
+  try {
+    wsUrl = await new Promise((resolve, reject) => {
+      let stderrBuf = '';
+      const timer = setTimeout(() => reject(new Error(`Chrome launch timeout:\n${stderrBuf}`)), 45000);
+      proc.stderr.on('data', (chunk) => {
+        stderrBuf += chunk.toString('utf8');
+        const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (m) {
+          clearTimeout(timer);
+          resolve(m[1]);
+        }
+      });
+      proc.on('exit', (code) => {
         clearTimeout(timer);
-        resolve(m[1]);
-      }
+        reject(new Error(`Chrome exited prematurely (${code}):\n${stderrBuf}`));
+      });
     });
-    proc.on('exit', (code) => {
-      clearTimeout(timer);
-      reject(new Error(`Chrome exited prematurely (${code}):\n${stderrBuf}`));
-    });
-  });
+  } catch (err) {
+    try { proc.kill('SIGKILL'); } catch {}
+    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
+    throw err;
+  }
 
   const browserWs = new CdpClient(wsUrl);
   await browserWs.connect();

@@ -573,7 +573,7 @@ test('提示词优化：多模型回退、斜杠前缀保留、自定义提示�
     harness.mockDoc.dispatchEvent({ type: 'input', target: editor });
     const prevPromptsLen2 = seenPrompts.length;
     harness.mockDoc.getElementById('agy-prompt-opt-btn').click();
-    await waitUntil(() => seenPrompts.length > prevPromptsLen2);
+    await waitUntil(() => seenPrompts.length > prevPromptsLen2 && undoBtn.hidden === false);
     assert.match(seenPrompts[seenPrompts.length - 1], /CUSTOM_NO_PLACEHOLDER[\s\S]*<draft>\n补充单测\n<\/draft>/);
 
     // 3. 全部模型失败 -> 仅在优化按钮旁显示错误状态且不篡改原草稿（不在快捷栏重复弹出）

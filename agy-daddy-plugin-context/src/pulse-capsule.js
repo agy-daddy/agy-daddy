@@ -1,6 +1,7 @@
 'use strict';
 
 const { formatTokensShort, formatReferenceCost, getRingAccentToken } = require('./context-analyzer');
+const { t, normalizeLocale, translateAlertMessage } = require('./i18n');
 
 const SESSION_STACK_ICON_SVG = '<svg width="11.5" height="11.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5 2.5 5.5 8 8.5l5.5-3L8 2.5Z"/><path d="M2.5 8.5 8 11.5l5.5-3"/><path d="M2.5 11.5 8 14.5l5.5-3"/></svg>';
 const COST_COIN_ICON_SVG = '<svg width="11.5" height="11.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M8 4.6v6.8"/><path d="M10.1 6.1c0-.9-.95-1.4-2.1-1.4s-2.1.5-2.1 1.4c0 1.8 4.2.9 4.2 2.8 0 .95-.95 1.5-2.1 1.5s-2.1-.55-2.1-1.5"/></svg>';
@@ -274,34 +275,55 @@ function buildCapsuleSegments(snap, opts = {}) {
 }
 
 function buildCapsuleTooltip(snap, opts = {}) {
+  const locale = normalizeLocale(opts.locale) || 'zh-CN';
   if (!snap || !snap.hasSession || snap.used === null) {
-    return '当前无活跃对话，点击打开详情浮窗';
+    return t(locale, 'capsule.popoverIdle');
   }
   const su = snap.sessionUsage || {};
   const sessionTotal = su.totalTokens ?? snap.used;
   const pctStr = snap.percent !== null && snap.percent !== undefined ? `${snap.percent}%` : '--';
   const live = opts.liveSpeed;
   const speedLine = live?.active
-    ? (live.tps ? `实时估算速度: ~${live.tps} tok/s (生成中)` : '实时速度: 首字等待中…')
-    : `生成速度: ${snap.speed?.tps ?? '--'} tok/s · 纯流式 ${snap.speed?.streamingTps ?? '--'} tok/s · TTFT ${snap.speed?.ttft ?? '--'}s`;
+    ? (live.tps ? t(locale, 'capsule.liveSpeedEst', { tps: live.tps }) : t(locale, 'capsule.liveSpeedWait'))
+    : t(locale, 'capsule.speedLine', {
+      tps: snap.speed?.tps ?? '--',
+      streamTps: snap.speed?.streamingTps ?? '--',
+      ttft: snap.speed?.ttft ?? '--'
+    });
   const lines = [
-    `上下文窗口: ${formatTokensShort(snap.used)} / ${formatTokensShort(snap.budget)} (${pctStr}) · 缓存命中 ${snap.cacheHitRate ?? 0}%`,
-    `当前对话累计: ${formatTokensShort(sessionTotal)} (${su.callsCount || 0} 次调用 · 输出 ${formatTokensShort(su.outputTokens ?? snap.outputTokens ?? 0)})`,
+    t(locale, 'capsule.winLine', {
+      used: formatTokensShort(snap.used),
+      budget: formatTokensShort(snap.budget),
+      pct: pctStr,
+      rate: snap.cacheHitRate ?? 0
+    }),
+    t(locale, 'capsule.sessLine', {
+      total: formatTokensShort(sessionTotal),
+      calls: su.callsCount || 0,
+      out: formatTokensShort(su.outputTokens ?? snap.outputTokens ?? 0)
+    }),
     speedLine
   ];
   if (opts.showCost !== false && snap.showCost !== false) {
     const costInfo = formatReferenceCost(snap.referenceCost);
     if (costInfo && costInfo.hasCost) {
-      const partialNote = costInfo.partial ? ` · 含 ${costInfo.unpricedCount} 次未知模型` : '';
-      lines.push(`本对话参考费用: ${costInfo.displayText} (${costInfo.currency} API 费率折算${partialNote})`);
+      const partialNote = costInfo.partial ? t(locale, 'capsule.costPartial', { count: costInfo.unpricedCount }) : '';
+      lines.push(t(locale, 'capsule.costLine', {
+        display: costInfo.displayText,
+        currency: costInfo.currency,
+        partial: partialNote
+      }));
     } else if (costInfo && costInfo.unpriced) {
-      lines.push('本对话参考费用: -- (当前模型暂无公开单价)');
+      lines.push(t(locale, 'capsule.costUnpriced'));
     }
   }
   if (Array.isArray(snap.alerts) && snap.alerts.length) {
-    lines.push(`风险提示: ${snap.alerts.map((a) => a.message).join('；')}`);
+    const sep = locale === 'zh-CN' ? '；' : '; ';
+    lines.push(t(locale, 'capsule.riskLine', {
+      alerts: snap.alerts.map((a) => translateAlertMessage(locale, a)).join(sep)
+    }));
   }
-  lines.push('点击展开详情浮窗');
+  lines.push(t(locale, 'capsule.clickHint'));
   return lines.join('\n');
 }
 
@@ -322,7 +344,8 @@ function createPulseCapsuleController(options = {}) {
     showSpeed: options.showSpeed !== false,
     showCost: options.showCost !== false,
     liveSpeed: null,
-    showQuickCompact: false
+    showQuickCompact: false,
+    locale: normalizeLocale(options.locale) || 'zh-CN'
   };
   let enabled = options.enabled !== false;
 
@@ -367,16 +390,24 @@ function createPulseCapsuleController(options = {}) {
     btn.setAttribute('data-cache-risk', snap?.cacheCliffRisk || 'none');
     btn.setAttribute('data-streaming', stateOpts?.liveSpeed?.active ? 'true' : 'false');
     btn.setAttribute('data-dual-svg', svgMarkup);
-    btn.setAttribute('title', buildCapsuleTooltip(snap, stateOpts));
+    const locale = normalizeLocale(stateOpts?.locale || lastState.locale) || 'zh-CN';
+    btn.setAttribute('title', buildCapsuleTooltip(snap, { ...stateOpts, locale }));
     const ariaSummary = (!snap || !snap.hasSession || snap.used === null)
-      ? '当前无活跃对话，点击展开上下文详情'
-      : `上下文窗口 ${snap.percent ?? 0}% (${formatTokensShort(snap.used)}/${formatTokensShort(snap.budget)})，点击展开详情`;
+      ? t(locale, 'capsule.idleTip')
+      : t(locale, 'capsule.activeTip', {
+        pct: snap.percent ?? 0,
+        used: formatTokensShort(snap.used),
+        budget: formatTokensShort(snap.budget)
+      });
     btn.setAttribute('aria-label', ariaSummary);
     if (btn.style && typeof btn.style.setProperty === 'function') {
       btn.style.setProperty('--agy-capsule-color', color);
     }
 
     if (compactBtn) {
+      compactBtn.setAttribute?.('title', t(locale, 'compact.readyTitle'));
+      compactBtn.setAttribute?.('aria-label', t(locale, 'compact.readyTitle'));
+      if (entry.compactLabelSpan) entry.compactLabelSpan.textContent = t(locale, 'compact.quickLabel');
       const showCompact = Boolean(stateOpts?.showQuickCompact);
       compactBtn.hidden = !showCompact;
       if (showCompact) {
@@ -432,15 +463,15 @@ function createPulseCapsuleController(options = {}) {
       compactBtn.type = 'button';
       compactBtn.id = 'agy-pulse-compact-btn';
       compactBtn.setAttribute('data-agy-compact-quick', '1');
-      compactBtn.setAttribute('title', '发送 /compact 压缩当前对话上下文');
-      compactBtn.setAttribute('aria-label', '发送 /compact 压缩当前对话上下文');
+      compactBtn.setAttribute('title', t(lastState.locale, 'compact.readyTitle'));
+      compactBtn.setAttribute('aria-label', t(lastState.locale, 'compact.readyTitle'));
       compactBtn.hidden = true;
       compactBtn.setAttribute('hidden', 'true');
       const iconSpan = targetDoc.createElement('span');
       iconSpan.className = 'agy-pulse-icon';
       iconSpan.innerHTML = COMPACT_ICON_SVG;
       const lblSpan = targetDoc.createElement('span');
-      lblSpan.textContent = '压缩';
+      lblSpan.textContent = t(lastState.locale, 'compact.quickLabel');
       compactBtn.appendChild(iconSpan);
       compactBtn.appendChild(lblSpan);
       compactBtn.addEventListener('click', () => onCompactClick());
@@ -467,7 +498,10 @@ function createPulseCapsuleController(options = {}) {
 
     let entry = Array.from(mountedEntries).find((e) => e.wrap === wrap);
     if (!entry) {
-      entry = { wrap, btn, compactBtn };
+      const compactLabelSpan = compactBtn?.querySelector
+        ? (Array.from(compactBtn.children || []).find((ch) => ch.className !== 'agy-pulse-icon') || null)
+        : (compactBtn?.children?.[1] || null);
+      entry = { wrap, btn, compactBtn, compactLabelSpan };
       mountedEntries.add(entry);
     }
     applyStyleAndContent(entry, lastSnapshot, lastState);
@@ -493,7 +527,8 @@ function createPulseCapsuleController(options = {}) {
           showSpeed: stateOpts.showSpeed !== undefined ? stateOpts.showSpeed !== false : lastState.showSpeed,
           showCost: stateOpts.showCost !== undefined ? stateOpts.showCost !== false : lastState.showCost,
           liveSpeed: stateOpts.liveSpeed !== undefined ? stateOpts.liveSpeed : lastState.liveSpeed,
-          showQuickCompact: stateOpts.showQuickCompact !== undefined ? Boolean(stateOpts.showQuickCompact) : lastState.showQuickCompact
+          showQuickCompact: stateOpts.showQuickCompact !== undefined ? Boolean(stateOpts.showQuickCompact) : lastState.showQuickCompact,
+          locale: stateOpts.locale !== undefined ? (normalizeLocale(stateOpts.locale) || lastState.locale) : lastState.locale
         };
       }
       if (!enabled) return;

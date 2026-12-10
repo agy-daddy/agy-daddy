@@ -9,6 +9,7 @@ const {
   CURRENCY_SYMBOLS,
   findRegionPreset,
   resolveSubscriptionCost,
+  normalizeSourceFilter,
   filterCallsBySource,
   normalizeUltraSubTier,
   normalizePeriodKey,
@@ -22,7 +23,17 @@ const {
   LedgerManager
 } = require('./pricing-ledger');
 const { renderHeatmapSvg } = require('./heatmap-svg');
-const { normalizeColorScheme } = require('./color-schemes');
+const {
+  normalizeColorScheme,
+  parseHeatmapCustomLevels,
+  formatHeatmapCustomLevels,
+  parseHeatmapCustomRange,
+  formatHeatmapCustomRange
+} = require('./color-schemes');
+const {
+  SshUsageStore,
+  extractSshHostFromWindowLabel
+} = require('./ssh-usage-store');
 const {
   normalizeBudgetSettings,
   evaluateBudgetStatus,
@@ -159,6 +170,9 @@ async function activate(host) {
   const ledger = new LedgerManager(host.storage, 'token-pricing-ledger.json');
   activeLedger = ledger;
   ledger.load();
+  const sshStore = new SshUsageStore(host.storage, 'ssh-daily-usage.json');
+  sshStore.load();
+  let currentWindowSshHost = null;
 
   let summaryRevisionCounter = 0;
   let summaryCache = { key: '', revision: 0, value: null };
@@ -192,6 +206,7 @@ async function activate(host) {
       activePeriod: normalizePeriodKey(saved.activePeriod),
       includeIdeUsage: saved.includeIdeUsage !== false,
       includeCliUsage: saved.includeCliUsage !== false,
+      includeSshUsage: saved.includeSshUsage !== false,
       ultraSubTier: saved.ultraSubTier || 'auto',
       subscriptionRegion: saved.subscriptionRegion || 'US',
       subscriptionCurrency: saved.subscriptionCurrency || 'AUTO',
@@ -200,6 +215,8 @@ async function activate(host) {
       billingCycle: ['monthly', 'yearly', 'free'].includes(saved.billingCycle) ? saved.billingCycle : 'monthly',
       currency: saved.currency === 'CNY' ? 'CNY' : 'USD',
       colorScheme: normalizeColorScheme(saved.colorScheme),
+      heatmapCustomLevels: formatHeatmapCustomLevels(parseHeatmapCustomLevels(saved.heatmapCustomLevels)),
+      heatmapCustomRange: formatHeatmapCustomRange(parseHeatmapCustomRange(saved.heatmapCustomRange)),
       ...budgetCfg
     };
   }
@@ -253,8 +270,15 @@ async function activate(host) {
     updatedAt: null
   };
 
-  function getScopedCalls() {
-    return filterCallsBySource(ledger.getAllCalls(), currentSettings);
+  function getScopedCalls(sourceFilter = 'all') {
+    const sf = normalizeSourceFilter(sourceFilter);
+    const localCalls = ledger.getAllCalls();
+    const sshCalls = sshStore.toVirtualCalls();
+    const combined = sshCalls.length > 0 ? [...localCalls, ...sshCalls] : localCalls;
+    return filterCallsBySource(combined, {
+      ...currentSettings,
+      sourceFilter: sf
+    });
   }
 
   function decorateSummary(baseSummary) {
@@ -451,12 +475,17 @@ async function activate(host) {
 
   function computeCachedSummary(nowMs, cycleWindow, opts = {}) {
     const localDateStr = formatLocalDateKey(nowMs);
+    const sourceFilter = normalizeSourceFilter(opts.sourceFilter);
     const cacheKey = [
       ledger.revision,
       ledger.corrupted ? 1 : 0,
+      sshStore.revision,
+      currentWindowSshHost || '',
       currentSettings.activePeriod,
       currentSettings.includeIdeUsage ? 1 : 0,
       currentSettings.includeCliUsage ? 1 : 0,
+      currentSettings.includeSshUsage ? 1 : 0,
+      sourceFilter,
       buildPlanCacheHash(planData),
       buildCycleWindowCacheKey(cycleWindow),
       buildBackfillCacheKey(backfillStatus),
@@ -471,12 +500,16 @@ async function activate(host) {
       return summaryCache.value;
     }
 
-    const calls = getScopedCalls();
+    const calls = getScopedCalls(sourceFilter);
     const base = decorateSummary(summarizeApiCost(calls));
     const periods = summarizeByPeriod(calls, nowMs, planData, { cycleWindow });
     const history = summarizeHistory(calls, nowMs, { cycleWindow: periods.cycleWindow });
     const budget = evaluateAndSyncBudget(calls, nowMs);
     const earliestDate = resolveEarliestCallDate(calls) || backfillStatus.earliestDate;
+    const sshStatus = {
+      ...sshStore.getStatus(),
+      currentWindowSshHost
+    };
     summaryRevisionCounter += 1;
     const summaryObj = {
       ...base,
@@ -488,10 +521,13 @@ async function activate(host) {
       corrupted: ledger.corrupted,
       ultraSubTier: planData.ultraSubTier,
       activePeriod: currentSettings.activePeriod,
+      sourceFilter,
       scope: {
         includeIdeUsage: currentSettings.includeIdeUsage,
-        includeCliUsage: currentSettings.includeCliUsage
+        includeCliUsage: currentSettings.includeCliUsage,
+        includeSshUsage: currentSettings.includeSshUsage
       },
+      sshStatus,
       plan: { ...planData },
       regions: SUBSCRIPTION_REGIONS_PRESET,
       backfillStatus: { ...backfillStatus, earliestDate },
@@ -630,11 +666,40 @@ async function activate(host) {
       }))
     : () => {};
 
-  // 订阅实时调用事件并防抖落盘
+  const stopSshEventSub = await host.events.on('telemetry:ssh-daily-usage@1', (payload) => {
+    const snapshots = Array.isArray(payload?.snapshots) ? payload.snapshots : (payload ? [payload] : []);
+    const res = sshStore.upsertDailySnapshots(snapshots, {
+      hostId: payload?.hostId,
+      hostLabel: payload?.hostLabel,
+      syncedAt: payload?.syncedAt
+    });
+    if (res.changed) publishSummary();
+  });
+
+  // 订阅实时调用事件并防抖落盘（SSH 来源隔离写入 sshStore，不污染本地 ledger）
   const stopEventSub = await host.events.on('telemetry:generator-calls@1', (payload) => {
     if (Array.isArray(payload?.calls) && payload.calls.length > 0) {
-      const res = ledger.recordCalls(payload.calls, { deferPersist: true, debounceMs: 1500 });
-      if (res.changed) publishSummary();
+      const localCalls = [];
+      const sshCalls = [];
+      for (const c of payload.calls) {
+        const src = String(c?.source || payload?.source || '').trim().toLowerCase();
+        if (src === 'ssh') sshCalls.push(c);
+        else localCalls.push(c);
+      }
+      let changed = false;
+      if (localCalls.length > 0) {
+        const res = ledger.recordCalls(localCalls, { deferPersist: true, debounceMs: 1500 });
+        if (res.changed) changed = true;
+      }
+      if (sshCalls.length > 0) {
+        const sshRes = sshStore.ingestSshCalls(sshCalls, {
+          hostId: payload?.hostId || payload?.remoteHost,
+          hostLabel: payload?.hostLabel || payload?.remoteHost,
+          mergeExisting: true
+        });
+        if (sshRes.changed) changed = true;
+      }
+      if (changed) publishSummary();
     }
   });
 
@@ -676,7 +741,7 @@ async function activate(host) {
     getPeriodSummary(opts = {}) {
       const nowMs = opts.nowMs || Date.now();
       const cycleWindow = opts.cycleWindow || getEffectiveCycleWindow(nowMs);
-      const calls = getScopedCalls();
+      const calls = getScopedCalls(opts.sourceFilter);
       const cm = getCurrencyMeta(planData.currency);
       const periods = summarizeByPeriod(calls, nowMs, planData, { cycleWindow });
       return {
@@ -692,7 +757,7 @@ async function activate(host) {
       const nowMs = safeOpts.nowMs || Date.now();
       const cycleWindow = safeOpts.cycleWindow || getEffectiveCycleWindow(nowMs);
       const cm = getCurrencyMeta(planData.currency);
-      const history = summarizeHistory(getScopedCalls(), nowMs, { cycleWindow });
+      const history = summarizeHistory(getScopedCalls(safeOpts.sourceFilter), nowMs, { cycleWindow });
       if (safeOpts.dimension) {
         const dim = normalizeHistoryDimension(safeOpts.dimension);
         return {
@@ -713,7 +778,7 @@ async function activate(host) {
       };
     },
     getHeatmap(opts = {}) {
-      return buildHeatmap52Weeks(getScopedCalls(), opts.nowMs || Date.now());
+      return buildHeatmap52Weeks(getScopedCalls(opts.sourceFilter), opts.nowMs || Date.now());
     },
     exportCsv(opts = {}) {
       const safeOpts = opts && typeof opts === 'object' ? opts : {};
@@ -722,7 +787,7 @@ async function activate(host) {
       const periodKey = normalizePeriodKey(safeOpts.period || safeOpts.periodKey || currentSettings.activePeriod);
       const currency = safeOpts.currency === 'CNY' ? 'CNY' : (safeOpts.currency === 'USD' ? 'USD' : planData.currency);
       const cm = getCurrencyMeta(currency);
-      return buildUsageCsv(getScopedCalls(), {
+      return buildUsageCsv(getScopedCalls(safeOpts.sourceFilter), {
         nowMs,
         periodKey,
         cycleWindow,
@@ -736,10 +801,18 @@ async function activate(host) {
       const safeOpts = opts && typeof opts === 'object' ? opts : {};
       const nowMs = safeOpts.nowMs || Date.now();
       const localDateStr = formatLocalDateKey(nowMs);
+      const sourceFilter = normalizeSourceFilter(safeOpts.sourceFilter);
+      const customHeatLevels = safeOpts.customHeatLevels !== undefined
+        ? formatHeatmapCustomLevels(parseHeatmapCustomLevels(safeOpts.customHeatLevels))
+        : currentSettings.heatmapCustomLevels;
       const hmKey = [
         ledger.revision,
+        sshStore.revision,
         currentSettings.includeIdeUsage ? 1 : 0,
         currentSettings.includeCliUsage ? 1 : 0,
+        currentSettings.includeSshUsage ? 1 : 0,
+        sourceFilter,
+        customHeatLevels,
         localDateStr,
         safeOpts.nowMs ? String(safeOpts.nowMs) : '',
         safeOpts.theme || '',
@@ -752,15 +825,50 @@ async function activate(host) {
         }
         return heatmapSvgCache.value;
       }
-      const hm = buildHeatmap52Weeks(getScopedCalls(), nowMs);
+      const hm = buildHeatmap52Weeks(getScopedCalls(sourceFilter), nowMs);
       heatmapRevisionCounter += 1;
       const value = {
         ...hm,
         revision: heatmapRevisionCounter,
-        svg: renderHeatmapSvg(hm, safeOpts)
+        svg: renderHeatmapSvg(hm, { ...safeOpts, customHeatLevels })
       };
       heatmapSvgCache = { key: hmKey, revision: heatmapRevisionCounter, value };
       return value;
+    },
+    ingestSshSnapshots(snapshots = [], meta = {}) {
+      const res = sshStore.upsertDailySnapshots(snapshots, meta);
+      if (res.changed) publishSummary();
+      return { ...res, sshStatus: { ...sshStore.getStatus(), currentWindowSshHost } };
+    },
+    getSshStatus() {
+      return { ...sshStore.getStatus(), currentWindowSshHost };
+    },
+    syncSshWindow(payload = {}) {
+      const safe = payload && typeof payload === 'object' ? payload : {};
+      const detectedHost = extractSshHostFromWindowLabel(safe.windowTitle || safe.remoteAuthority || safe.hostLabel || safe.hostId);
+      let changed = false;
+      if (detectedHost && detectedHost !== currentWindowSshHost) {
+        currentWindowSshHost = detectedHost;
+        changed = true;
+      }
+      if (Array.isArray(safe.snapshots) && safe.snapshots.length > 0) {
+        const res = sshStore.upsertDailySnapshots(safe.snapshots, {
+          hostId: safe.hostId || detectedHost || currentWindowSshHost,
+          hostLabel: safe.hostLabel || detectedHost || currentWindowSshHost,
+          syncedAt: safe.syncedAt
+        });
+        if (res.changed) changed = true;
+      } else if (Array.isArray(safe.calls) && safe.calls.length > 0) {
+        const res = sshStore.ingestSshCalls(safe.calls, {
+          hostId: safe.hostId || detectedHost || currentWindowSshHost,
+          hostLabel: safe.hostLabel || detectedHost || currentWindowSshHost,
+          syncedAt: safe.syncedAt,
+          mergeExisting: Boolean(safe.mergeExisting)
+        });
+        if (res.changed) changed = true;
+      }
+      if (changed) publishSummary();
+      return { ok: true, changed, sshStatus: { ...sshStore.getStatus(), currentWindowSshHost } };
     },
     getMobileSnapshot() {
       const nowMs = Date.now();
@@ -883,6 +991,8 @@ async function activate(host) {
   const stopExportCsvRoute = await host.bridge.registerRoute('/export-csv', async (body) => usageService.exportCsv(body || {}));
   const stopBackfillRoute = await host.bridge.registerRoute('/backfill', async (body) => await usageService.backfillHistory(body || {}));
   const stopRepairRoute = await host.bridge.registerRoute('/repair', async (body) => usageService.repairLedger(body || {}));
+  const stopSshSyncRoute = await host.bridge.registerRoute('/ssh-sync', async (body) => usageService.syncSshWindow(body || {}));
+  const stopSshStatusRoute = await host.bridge.registerRoute('/ssh-status', async () => ({ ok: true, ...usageService.getSshStatus() }));
 
   try {
     if (!liveQuotaSnapshot && typeof host.state?.get === 'function') {
@@ -907,6 +1017,7 @@ async function activate(host) {
     () => { deactivated = true; },
     stopQuotaSub,
     stopEventSub,
+    stopSshEventSub,
     stopSettingsSub,
     stopUsageSvc,
     stopSubSvc,
@@ -918,7 +1029,9 @@ async function activate(host) {
     stopPlanRoute,
     stopExportCsvRoute,
     stopBackfillRoute,
-    stopRepairRoute
+    stopRepairRoute,
+    stopSshSyncRoute,
+    stopSshStatusRoute
   );
 }
 

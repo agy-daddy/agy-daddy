@@ -8,6 +8,7 @@ const { getStateDir, getPluginsDir, getNotificationsConfigPath, getNotifications
 const { safeReadJsonSync, safeWriteJsonSync } = require('./storage');
 const { resolveRuntime } = require('./runtime-resolver');
 const { fetchHttpJsonLoopback, resolveActiveCdpTarget, inspectAntigravityHostProcess } = require('./cdp');
+const { resolveTargetAppPath } = require('./lifecycle');
 const { loadAnchorsRegistry } = require('./anchors');
 const { listInstalledPlugins, readManifestFromDir } = require('./installer');
 const { HostHealth } = require('./health-snapshot');
@@ -152,6 +153,15 @@ async function runDoctor(options = {}) {
   const stateDir = getStateDir(options);
   const pluginsDir = getPluginsDir(options);
   const runtime = resolveRuntime(options);
+  const targetApp = resolveTargetAppPath({
+    appPath: options.appPath,
+    stateDir,
+    env: options.env || process.env,
+    platform: options.platform || process.platform,
+    fsImpl: options.fs,
+    homeDir: options.homeDir
+  });
+  const resolvedAppPath = targetApp.targetAppPath || options.appPath;
   const anchors = loadAnchorsRegistry({ stateDir, anchorsPath: options.anchorsPath });
   const installedPlugins = listInstalledPlugins(options);
   let sourceSecrets = [];
@@ -175,7 +185,7 @@ async function runDoctor(options = {}) {
   let hostHealth = options.hostHealth || await readRunningHostHealth(stateDir, daemonLock);
   let hostProc = hostHealth?.antigravity;
   if (!hostHealth) {
-    hostProc = inspectAntigravityHostProcess(options);
+    hostProc = inspectAntigravityHostProcess({ ...options, appPath: resolvedAppPath });
     const discovery = options.skipCdp ? {} : await resolveActiveCdpTarget({ timeoutMs: 1200, ...options });
     const plugins = installedPlugins.map((plugin) => {
       let manifest;
@@ -195,12 +205,25 @@ async function runDoctor(options = {}) {
     hostHealth = sanitizeHostHealth(health.snapshot(), sanitizeOpts);
   }
 
+  const targetAppPathValue = targetApp.targetAppPath || targetApp.configuredPath || null;
+  hostHealth = {
+    ...hostHealth,
+    targetAppPath: targetAppPathValue,
+    targetAppPathSource: targetApp.source,
+    targetAppPathValid: targetApp.ok,
+    ...(targetApp.error ? { targetAppPathError: targetApp.error } : {})
+  };
+
   return {
     ok: true,
     generatedAt: new Date().toISOString(),
     hostApiVersion: HOST_API_VERSION,
     platform: process.platform,
     arch: process.arch,
+    targetAppPath: targetAppPathValue,
+    targetAppPathSource: targetApp.source,
+    targetAppPathValid: targetApp.ok,
+    ...(targetApp.error ? { targetAppPathError: targetApp.error } : {}),
     paths: {
       stateDir,
       pluginsDir

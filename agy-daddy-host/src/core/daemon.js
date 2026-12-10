@@ -60,6 +60,8 @@ const { inspectAntigravityHostProcess, destroyCdpAgents } = require('./cdp');
 const {
   isolateResidentEnv,
   findAntigravityApp,
+  validateTargetAppPath,
+  resolveTargetAppPath,
   focusAntigravityAppWindow,
   planAntigravityRestart,
   relaunchAntigravityWithCdp
@@ -226,6 +228,7 @@ const DEFAULT_HOST_SETTINGS = Object.freeze({
   updateSourcePreference: 'auto',
   npmRegistryUrl: '',
   githubToken: '',
+  targetAppPath: '',
   worktreeExposure: DEFAULT_WORKTREE_EXPOSURE_CONFIG
 });
 
@@ -349,6 +352,17 @@ function normalizeHostSettings(patch = {}, base = DEFAULT_HOST_SETTINGS) {
     githubToken = typeof srcPatch.githubToken === 'string' ? srcPatch.githubToken.trim() : '';
   }
 
+  let targetAppPath = typeof srcBase.targetAppPath === 'string' && !srcBase.targetAppPath.includes('\0')
+    ? srcBase.targetAppPath.trim()
+    : '';
+  if (srcPatch.targetAppPath !== undefined) {
+    if (srcPatch.targetAppPath === null || srcPatch.targetAppPath === '') {
+      targetAppPath = '';
+    } else if (typeof srcPatch.targetAppPath === 'string' && !srcPatch.targetAppPath.includes('\0')) {
+      targetAppPath = srcPatch.targetAppPath.trim();
+    }
+  }
+
   const worktreeExposure = normalizeWorktreeExposureConfig(
     srcPatch.worktreeExposure !== undefined ? srcPatch.worktreeExposure : srcBase.worktreeExposure,
     srcBase.worktreeExposure || DEFAULT_WORKTREE_EXPOSURE_CONFIG
@@ -371,6 +385,7 @@ function normalizeHostSettings(patch = {}, base = DEFAULT_HOST_SETTINGS) {
     updateSourcePreference,
     npmRegistryUrl,
     githubToken,
+    targetAppPath,
     worktreeExposure
   };
 }
@@ -1038,9 +1053,37 @@ class AgyDaddyDaemon extends EventEmitter {
     return res;
   }
 
+  getTargetAppResolution() {
+    return resolveTargetAppPath({
+      appPath: this.options.appPath,
+      stateDir: this.stateDir,
+      hostSettings: this.getRawHostSettings(),
+      platform: this.options.platform || process.platform,
+      env: this.options.env || process.env,
+      fsImpl: this.options.fs
+    });
+  }
+
   saveHostSettings(patch = {}, opts = {}) {
     const filePath = getHostSettingsPath({ stateDir: this.stateDir });
     const currentRaw = this.getRawHostSettings();
+    if (isPlainObj(patch) && patch.targetAppPath !== undefined && patch.targetAppPath !== null && patch.targetAppPath !== '') {
+      const validation = validateTargetAppPath(patch.targetAppPath, {
+        allowEmpty: true,
+        platform: this.options.platform || process.platform,
+        fsImpl: this.options.fs
+      });
+      if (!validation.ok) {
+        return {
+          ok: false,
+          code: validation.code,
+          error: validation.error || 'Invalid targetAppPath',
+          values: sanitizeHostSettings(currentRaw),
+          targetAppResolution: this.getTargetAppResolution()
+        };
+      }
+      patch = { ...patch, targetAppPath: validation.path };
+    }
     const nextRaw = normalizeHostSettings(patch, currentRaw);
     const wr = withFileLockSync(filePath, () => safeWriteJsonSync(filePath, nextRaw));
     if (!wr.ok) {
@@ -3694,7 +3737,8 @@ class AgyDaddyDaemon extends EventEmitter {
           };
         }
         const hostProc = this.inspectCurrentHostProcess();
-        const appPath = hostProc.appPath || findAntigravityApp({ platform: process.platform, env });
+        const resolvedApp = this.getTargetAppResolution();
+        const appPath = hostProc.appPath || resolvedApp.targetAppPath || findAntigravityApp({ platform: process.platform, env });
         const spec = await this.collectHostLaunchSpec(appPath);
         if (isTestMode() && typeof this.options.relaunchAntigravity !== 'function') {
           await this.stopSessionProxyFallback();
@@ -3880,9 +3924,16 @@ class AgyDaddyDaemon extends EventEmitter {
         if (res?.ok) {
           await this.syncTrayVisibility(res.values).catch(() => {});
         }
-        return res;
+        return {
+          ...res,
+          targetAppResolution: res?.targetAppResolution || this.getTargetAppResolution()
+        };
       }
-      return { ok: true, values: this.getHostSettings() };
+      return {
+        ok: true,
+        values: this.getHostSettings(),
+        targetAppResolution: this.getTargetAppResolution()
+      };
     });
     this.bridge.registerHostRoute('/host/settings', async (body) => {
       const pluginId = String(body?.pluginId || '').trim();

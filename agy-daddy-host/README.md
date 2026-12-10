@@ -79,6 +79,11 @@ agy-daddy live                # 启动后台守护进程并执行 CDP 热注入
 agy-daddy launcher            # 启动 Agy-Daddy Launcher 系统托盘与守护进程
 agy-daddy install-launcher    # 生成桌面启动器快捷方式
 agy-daddy auto-on             # 开启开机自启动
+
+# 4. 自定义目标 Antigravity 客户端路径（可选，默认自动探测官方路径）
+# 优先级：CLI --app-path > 环境变量 AGY_DADDY_APP_PATH > host-settings.json (targetAppPath) > 自动探测
+agy-daddy doctor --app-path /Applications/CustomAntigravity.app --json
+AGY_DADDY_APP_PATH=/Applications/CustomAntigravity.app agy-daddy launcher
 ```
 
 ---

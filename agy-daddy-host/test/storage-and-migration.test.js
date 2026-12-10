@@ -107,6 +107,7 @@ test('彻底移除历史迁移包袱且 host-settings.json 归一化与持久化
       updateSourcePreference: 'auto',
       npmRegistryUrl: '',
       githubToken: '',
+      targetAppPath: '',
       worktreeExposure: {
         enabled: true,
         mode: 'all',

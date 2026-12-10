@@ -346,5 +346,14 @@
   "session.forkedFromTitle": "分叉自 {id}（步骤 {step}）",
   "session.forkedFromTitleNoStep": "分叉自 {id}",
   "wt.originNativeBadge": "官方",
-  "wt.originNativeTitle": "由 Antigravity 官方工作树创建"
+  "wt.originNativeTitle": "由 Antigravity 官方工作树创建",
+  "sq.running": "旁路提问运行中",
+  "sq.runningCount": "{count} 个旁路提问运行中",
+  "sq.unread": "旁路提问有新回复（未读）",
+  "sq.unreadCount": "{count} 个旁路提问未读",
+  "action.jumpSideQuestion": "直达未读旁路",
+  "action.jumpSideQuestionRunning": "查看运行中旁路",
+  "action.markSideQuestionRead": "标为旁路已读",
+  "toast.sideQuestionFocused": "已定位到旁路提问",
+  "toast.sideQuestionUnavailable": "请先打开父对话右侧面板查看旁路提问"
 }

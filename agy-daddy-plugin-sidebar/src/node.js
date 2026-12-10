@@ -1072,6 +1072,7 @@ async function activate(host) {
     || workspaceOrg.createWorktreeDiscoveryService();
 
   let latestSessions = [];
+  let latestSideQuestions = [];
   let latestEnrichedSessions = [];
   let latestEnrichedProjects = [];
   let hasLoadedRpcSessions = false;
@@ -1735,13 +1736,29 @@ async function activate(host) {
           };
         });
       if (activityDirty) persistActivityState();
+      const sideQuestions = baseSessions
+        .filter((s) => Boolean(s?.cascadeId && s.isSideQuestion && s.parentConversationId))
+        .map((s) => ({
+          cascadeId: s.cascadeId,
+          parentConversationId: s.parentConversationId,
+          title: s.title || s.summary || '',
+          status: s.status || 'CASCADE_RUN_STATUS_IDLE',
+          isRunning: Boolean(s.isRunning),
+          isCancelled: /CANCELLED|ABORTED/i.test(String(s.status || '')),
+          stepCount: Number.isFinite(Number(s.stepCount)) ? Number(s.stepCount) : 0,
+          lastCompletedTime: s.lastCompletedTime || null,
+          lastModifiedTime: s.lastModifiedTime || null,
+          createdTime: s.createdTime || null,
+          hasExplicitUnread: Boolean(s.hasExplicitUnread)
+        }));
       latestSessions = sessions;
+      latestSideQuestions = sideQuestions;
       hasLoadedRpcSessions = true;
       lastRpcIncludeArchived = Boolean(includeArchived);
       lastRpcIncludeCli = Boolean(includeCliSessions);
-      return { rpcAvailable: true, sessions };
+      return { rpcAvailable: true, sessions, sideQuestions };
     } catch {
-      return { rpcAvailable: false, sessions: [] };
+      return { rpcAvailable: false, sessions: [], sideQuestions: [] };
     }
   }
 
@@ -2047,7 +2064,8 @@ async function activate(host) {
       worktreeSessions: Array.isArray(latestWorktreeSessionsSnapshot?.items) ? latestWorktreeSessionsSnapshot.items : [],
       worktreeExposure: latestWorktreeSessionsSnapshot?.exposure || normalizeWorktreeExposureSettings(host?.settings?.get?.() || {}),
       pcWebUrl,
-      hostWindowWorkspace
+      hostWindowWorkspace,
+      sideQuestions: latestSideQuestions
     };
   }
 

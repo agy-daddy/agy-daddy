@@ -4873,7 +4873,7 @@ class AgyDaddyDaemon extends EventEmitter {
       await this._cleanupPluginRegistrations(pluginId);
     }
     try { await this.externalAgentManager.disposeAll(); } catch {}
-    try { this.worktreeSessionRegistry?.dispose?.(); } catch {}
+    try { await this.worktreeSessionRegistry?.dispose?.(); } catch {}
     try { this.approvalQueue?.dispose?.(); } catch {}
     try { await this.overlayManager.dispose(); } catch {}
     await this.bridge.stop();

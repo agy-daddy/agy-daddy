@@ -403,6 +403,11 @@ function createApprovalManager({
       return;
     }
 
+    const targetMessageId = entry.messageId ?? cq?.message?.message_id ?? null;
+    if (!entry.messageId && targetMessageId) {
+      entry.messageId = targetMessageId;
+    }
+
     if (action === 'r') {
       entry.confirmPending = null;
       await submitHostResolution(entry, 'rejected', cq, userId, chatId);
@@ -411,10 +416,10 @@ function createApprovalManager({
 
     if (action === 'b') {
       entry.confirmPending = null;
-      if (entry.messageId) {
+      if (targetMessageId) {
         await client.editMessageText({
           chatId: entry.chatId,
-          messageId: entry.messageId,
+          messageId: targetMessageId,
           text: entry.baseText,
           replyMarkup: buildHostInitialKeyboard(entry, locale)
         });
@@ -443,10 +448,10 @@ function createApprovalManager({
       entry.confirmPending = { expiresAt: confirmExpiresAt };
       const warning = buildCriticalConfirmWarning(entry.record, locale);
       const confirmText = redactToken(`${entry.baseText}\n\n${warning}`, getBotToken());
-      if (entry.messageId) {
+      if (targetMessageId) {
         await client.editMessageText({
           chatId: entry.chatId,
-          messageId: entry.messageId,
+          messageId: targetMessageId,
           text: confirmText,
           replyMarkup: buildHostConfirmKeyboard(entry, locale)
         });
@@ -464,10 +469,10 @@ function createApprovalManager({
       const now = nowFn();
       if (!entry.confirmPending || now > entry.confirmPending.expiresAt) {
         entry.confirmPending = null;
-        if (entry.messageId) {
+        if (targetMessageId) {
           await client.editMessageText({
             chatId: entry.chatId,
-            messageId: entry.messageId,
+            messageId: targetMessageId,
             text: entry.baseText,
             replyMarkup: buildHostInitialKeyboard(entry, locale)
           });

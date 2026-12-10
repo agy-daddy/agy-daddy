@@ -566,6 +566,8 @@ async function mount(ctx) {
   let colorPickerHexInput = '';
   let colorPickerHexError = '';
   let colorPickerCopied = false;
+  let heatmapPersistChain = Promise.resolve();
+  let heatmapPendingPersistCount = 0;
   let sharePreviewState = null;
   let shareRenderSeq = 0;
   let csvStatusState = { text: '', tone: '', busy: false };
@@ -1525,7 +1527,7 @@ async function mount(ctx) {
     return { start: startHex, end: endHex };
   }
 
-  async function persistHeatmapColors(nextLevels, nextRange) {
+  function persistHeatmapColors(nextLevels, nextRange) {
     const formattedLevels = formatHeatmapCustomLevels(nextLevels);
     const formattedRange = formatHeatmapCustomRange(nextRange);
     settings = {
@@ -1535,14 +1537,18 @@ async function mount(ctx) {
     };
     applyColorSchemeToPanel(panelNode, settings.colorScheme, settings.heatmapCustomLevels);
     renderPanel();
-    if (typeof ctx.settings?.update === 'function') {
-      try {
-        await ctx.settings.update({
-          heatmapCustomLevels: formattedLevels,
-          heatmapCustomRange: formattedRange
-        });
-      } catch {}
-    }
+    if (typeof ctx.settings?.update !== 'function') return Promise.resolve();
+    heatmapPendingPersistCount += 1;
+    heatmapPersistChain = heatmapPersistChain
+      .then(() => ctx.settings.update({
+        heatmapCustomLevels: formattedLevels,
+        heatmapCustomRange: formattedRange
+      }))
+      .catch(() => {})
+      .finally(() => {
+        heatmapPendingPersistCount = Math.max(0, heatmapPendingPersistCount - 1);
+      });
+    return heatmapPersistChain;
   }
 
   function openColorPickerFor(target, currentColor) {
@@ -2480,7 +2486,12 @@ async function mount(ctx) {
     ? ctx.settings.onChange((nextValues, changedKeys) => {
         const prevPeriod = activePeriod;
         const prevScheme = settings.colorScheme;
-        settings = normalizeUsageSettings(nextValues);
+        const normalizedNext = normalizeUsageSettings(nextValues);
+        if (heatmapPendingPersistCount > 0) {
+          normalizedNext.heatmapCustomLevels = settings.heatmapCustomLevels;
+          normalizedNext.heatmapCustomRange = settings.heatmapCustomRange;
+        }
+        settings = normalizedNext;
         activePeriod = settings.activePeriod;
         const keys = Array.isArray(changedKeys) ? changedKeys : [];
         if (activePeriod !== prevPeriod && (keys.length === 0 || keys.includes('activePeriod'))) {

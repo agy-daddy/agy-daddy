@@ -208,5 +208,22 @@
   "artifact.insertedNotice": "已将精简摘要填入输入框（未自动发送）",
   "artifact.copiedNotice": "已复制精简摘要到剪贴板",
   "artifact.copyFallbackNotice": "未检测到 Composer 输入服务，已降级复制精简摘要",
-  "artifact.noResultSelected": "尚未选择 Artifact 结果，可从「历史记录」中选择查看"
+  "artifact.noResultSelected": "尚未选择 Artifact 结果，可从「历史记录」中选择查看",
+
+  "contextMenu.revealFinder": "在 Finder 中显示",
+  "contextMenu.revealExplorer": "在文件管理器中显示",
+  "contextMenu.revealDeletedHint": "文件已删除 · 定位到父目录",
+  "contextMenu.openWith": "打开方式",
+  "contextMenu.openWithLineCol": "跳转至 {pos}",
+  "contextMenu.preferredBadge": "默认",
+  "contextMenu.noAppsDetected": "未检测到外部编辑器/终端",
+  "contextMenu.openDefault": "系统默认打开",
+  "contextMenu.openDefaultBlocked": "安全策略已拦截可执行/安装包打开",
+  "contextMenu.copyPath": "复制路径",
+  "contextMenu.copyFile": "复制文件",
+  "contextMenu.copiedPath": "已复制路径：{path}",
+  "contextMenu.copiedFile": "已复制文件到剪贴板",
+  "contextMenu.deletedFallbackToast": "原文件已删除，已定位至最近存在的父目录：{dir}",
+  "contextMenu.actionFailed": "操作失败：{message}",
+  "contextMenu.loadingApps": "正在探测可用应用..."
 }

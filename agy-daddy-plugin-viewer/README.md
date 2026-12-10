@@ -49,6 +49,18 @@ Agy-Daddy 官方 Layer 2 核心插件：本地 127.0.0.1 HTTP 206 大文件流�
 
 ---
 
+### 3. 聊天区文件路径右键定位与外部打开（Chat Path Context Menu）
+
+在聊天消息流区域右键点击 `file://` 链接、文件芯片或行内路径（支持绝对路径、`~/...`、工作区相对路径，自动解析 `:行`、`:行:列`、`#L行`、`#L行C列`）时，弹出隔离 Shadow DOM 原生风格菜单，同时严格排除 `http(s)://` 网页链接、`<pre>` 代码块、图片与输入框区域：
+
+- **在 Finder / 文件管理器中显示**：目标文件已删除时自动向上回退至最近存在的授权父目录并提示；
+- **打开方式 ▸**：动态探测本机已安装的外部编辑器/终端（VS Code / Cursor / Windsurf / Trae / Zed / Sublime Text / Xcode / JetBrains 系列 / iTerm2 / Ghostty / Warp / Terminal），编辑器支持行列号直达，所有外部参数均经由 `execFile(..., { shell: false })` 离散传递，零命令注入风险；
+- **系统默认打开**：严格拦截 `.command` / `.app` / `.pkg` / `.exe` / `.bat` / `.cmd` / `.sh` / `.dmg` 等可执行文件与安装包；
+- **复制路径 / 复制文件**：支持一键复制解析后的本地路径或系统剪贴板文件引用（不支持的平台优雅隐藏）；
+- **Remote SSH 自动禁用**：在 Remote SSH 窗口中自动跳过右键拦截并在 Node 侧拦截 IPC。
+
+---
+
 ## 「官方优先礼让」机制与触发说明
 
 本插件遵循**官方优先礼让（Official-First Deferral）**核心准则：不破坏、不强占宿主原生的轻量预览体验。
@@ -159,13 +171,15 @@ Agy-Daddy 官方 Layer 2 核心插件：本地 127.0.0.1 HTTP 206 大文件流�
 
 ## 配置项参考表
 
-对照 `settings.schema.json`（全部 30 项完整字段）：
+对照 `settings.schema.json`（全部 32 项完整字段）：
 
 | Key | 类型 | 默认值 | 分组 | 字段说明与行为 |
 |---|---|---|---|---|
 | `enabled` | `boolean` | `true` | 通用 | 插件总开关；关闭后停止本地流式网关并完全恢复宿主原生侧边栏与文件查看器行为 |
 | `officialFirstDeferral` | `boolean` | `true` | 通用 | 官方优先礼让策略：宿主原生可轻量预览的文件优先保持原生处理，仅在超出阈值或无原生预览时自动原位接管 |
 | `showHeaderSwitchButton` | `boolean` | `true` | 通用 | 在文件查看器标题栏注入 `[Omni 检视]` 与 `[行内 Diff]` 快捷控制胶囊 |
+| `enableChatPathContextMenu` | `boolean` | `true` | 通用 | 启用聊天区文件路径右键菜单（支持在文件管理器显示、外部 IDE 跳转行列号及复制路径/文件） |
+| `preferredExternalEditor` | `enum` | `"auto"` | 通用 | 默认外部编辑器 / 终端；可选 `auto`（自动探测）、`vscode`、`cursor`、`windsurf`、`trae`、`zed`、`sublime`、`xcode`、`jetbrains`、`iterm2`、`ghostty`、`warp`、`terminal` |
 | `allowedRoots` | `list` | `[]` | 通用 | 允许只读流式网关与 Git Diff 访问的本地根目录白名单；留空时默认仅允许宿主当前活跃工作区（最多 32 项） |
 | `enableMediaViewer` | `boolean` | `true` | 音视频检视 | 启用超大音视频流式检视台：支持 HTTP 206 按需拖动、毫秒时间码、逐帧步进与波形打点 |
 | `mediaThresholdMB` | `number` | `5` | 音视频检视 | 音视频自动接管体积阈值 (MB)；达到该值（或宿主无播放器控件）时自动接管，设为 `0` 全部自动接管（范围 0–2048） |

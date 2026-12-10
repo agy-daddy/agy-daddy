@@ -43,6 +43,8 @@ const DEFAULT_SETTINGS = Object.freeze({
   enabled: true,
   officialFirstDeferral: true,
   showHeaderSwitchButton: true,
+  enableChatPathContextMenu: true,
+  preferredExternalEditor: 'auto',
   allowedRoots: [],
   enableMediaViewer: true,
   mediaThresholdMB: 5,
@@ -129,7 +131,9 @@ const ERROR_CODES = Object.freeze({
   INVALID_GIT_ARG: 'INVALID_GIT_ARG',
   GIT_WRITE_FORBIDDEN: 'GIT_WRITE_FORBIDDEN',
   GIT_TIMEOUT: 'GIT_TIMEOUT',
-  GIT_EXEC_FAILED: 'GIT_EXEC_FAILED'
+  GIT_EXEC_FAILED: 'GIT_EXEC_FAILED',
+  EXECUTABLE_OPEN_BLOCKED: 'EXECUTABLE_OPEN_BLOCKED',
+  REMOTE_SSH_DISABLED: 'REMOTE_SSH_DISABLED'
 });
 
 const SAFE_ERROR_MESSAGES = Object.freeze({
@@ -157,7 +161,9 @@ const SAFE_ERROR_MESSAGES = Object.freeze({
   [ERROR_CODES.INVALID_GIT_ARG]: 'Git 只读请求参数不合法',
   [ERROR_CODES.GIT_WRITE_FORBIDDEN]: 'Git 服务严格只读，禁止执行写操作子命令',
   [ERROR_CODES.GIT_TIMEOUT]: 'Git 只读命令执行超时',
-  [ERROR_CODES.GIT_EXEC_FAILED]: 'Git 只读命令执行失败'
+  [ERROR_CODES.GIT_EXEC_FAILED]: 'Git 只读命令执行失败',
+  [ERROR_CODES.EXECUTABLE_OPEN_BLOCKED]: '出于安全策略，已拦截可执行文件或安装包的系统默认打开',
+  [ERROR_CODES.REMOTE_SSH_DISABLED]: 'Remote SSH 远程窗口已禁用本地路径右键外部打开'
 });
 
 const TRUSTED_ORIGIN_REGEXES = Object.freeze([

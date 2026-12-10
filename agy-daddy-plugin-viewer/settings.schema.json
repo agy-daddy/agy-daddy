@@ -29,6 +29,38 @@
       "description": { "zh-CN": "在文件查看器标题栏注入 [Omni 检视] 与 [行内 Diff] 快捷控制胶囊", "en": "Show [Omni Viewer] and [Inline Diff] quick toggle pills in the File Viewer header" }
     },
     {
+      "key": "enableChatPathContextMenu",
+      "type": "boolean",
+      "default": true,
+      "group": { "zh-CN": "通用", "en": "General" },
+      "label": { "zh-CN": "启用聊天区文件路径右键菜单", "en": "Enable chat path context menu" },
+      "description": { "zh-CN": "在聊天区右键 file:// 链接、文件芯片或行内路径时弹出菜单，支持在文件管理器显示、外部 IDE 跳转行列号及复制路径/文件", "en": "Show native-style context menu on file:// links, file chips, or inline paths in chat for Reveal, Open With IDE (line:col), and Copy" }
+    },
+    {
+      "key": "preferredExternalEditor",
+      "type": "enum",
+      "default": "auto",
+      "group": { "zh-CN": "通用", "en": "General" },
+      "visibleWhen": { "key": "enableChatPathContextMenu", "equals": true },
+      "label": { "zh-CN": "默认外部编辑器 / 终端", "en": "Preferred external editor / terminal" },
+      "description": { "zh-CN": "聊天区右键「打开方式」默认优先推荐的外部编辑器或终端（auto 为自动探测首个可用编辑器）", "en": "Preferred external editor or terminal highlighted in Open With (auto selects the first detected editor)" },
+      "options": [
+        { "value": "auto", "label": { "zh-CN": "自动探测（Auto）", "en": "Auto-detect" } },
+        { "value": "vscode", "label": { "zh-CN": "VS Code", "en": "VS Code" } },
+        { "value": "cursor", "label": { "zh-CN": "Cursor", "en": "Cursor" } },
+        { "value": "windsurf", "label": { "zh-CN": "Windsurf", "en": "Windsurf" } },
+        { "value": "trae", "label": { "zh-CN": "Trae", "en": "Trae" } },
+        { "value": "zed", "label": { "zh-CN": "Zed", "en": "Zed" } },
+        { "value": "sublime", "label": { "zh-CN": "Sublime Text", "en": "Sublime Text" } },
+        { "value": "xcode", "label": { "zh-CN": "Xcode", "en": "Xcode" } },
+        { "value": "jetbrains", "label": { "zh-CN": "JetBrains IDE", "en": "JetBrains IDE" } },
+        { "value": "iterm2", "label": { "zh-CN": "iTerm2", "en": "iTerm2" } },
+        { "value": "ghostty", "label": { "zh-CN": "Ghostty", "en": "Ghostty" } },
+        { "value": "warp", "label": { "zh-CN": "Warp", "en": "Warp" } },
+        { "value": "terminal", "label": { "zh-CN": "系统终端 (Terminal)", "en": "System Terminal" } }
+      ]
+    },
+    {
       "key": "allowedRoots",
       "type": "list",
       "maxItems": 32,

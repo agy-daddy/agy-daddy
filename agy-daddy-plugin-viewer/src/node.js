@@ -30,6 +30,7 @@ const {
   selectCommitModelCandidates
 } = require('./commit-message');
 const { createArtifactResultsStore } = require('./artifact-results-store');
+const { createFileActionsService } = require('./file-actions');
 
 function isTestMode() {
   return (
@@ -170,6 +171,10 @@ async function activate(host) {
   });
 
   const gitDiffService = createGitDiffService({
+    resolveAllowedRoots: ({ settings, host: h }) => rootsResolver.resolveAllowedRoots({ settings: settings || currentSettings, host: h || host })
+  });
+
+  const fileActionsService = createFileActionsService({
     resolveAllowedRoots: ({ settings, host: h }) => rootsResolver.resolveAllowedRoots({ settings: settings || currentSettings, host: h || host })
   });
 
@@ -666,7 +671,12 @@ async function activate(host) {
         } catch {}
       }
       return picked;
-    }
+    },
+    inspectContextTarget: (body = {}) => fileActionsService.inspectContextTarget(body || {}, { settings: currentSettings, host }),
+    revealInFileManager: (body = {}) => fileActionsService.revealInFileManager(body || {}, { settings: currentSettings, host }),
+    openWithApp: (body = {}) => fileActionsService.openWithApp(body || {}, { settings: currentSettings, host }),
+    openDefault: (body = {}) => fileActionsService.openDefault(body || {}, { settings: currentSettings, host }),
+    copyFileToClipboard: (body = {}) => fileActionsService.copyFileToClipboard(body || {}, { settings: currentSettings, host })
   };
 
   if (host?.services?.provide) {
@@ -701,6 +711,11 @@ async function activate(host) {
     disposers.push(await host.bridge.registerRoute('/artifact-results/list', (body) => serviceMethods.listArtifactResults(body || {})));
     disposers.push(await host.bridge.registerRoute('/artifact-results/get', (body) => serviceMethods.getArtifactResult(body || {})));
     disposers.push(await host.bridge.registerRoute('/artifact-results/delete', (body) => serviceMethods.deleteArtifactResult(body || {})));
+    disposers.push(await host.bridge.registerRoute('/file/context-actions/inspect', (body) => serviceMethods.inspectContextTarget(body || {})));
+    disposers.push(await host.bridge.registerRoute('/file/context-actions/reveal', (body) => serviceMethods.revealInFileManager(body || {})));
+    disposers.push(await host.bridge.registerRoute('/file/context-actions/open-with', (body) => serviceMethods.openWithApp(body || {})));
+    disposers.push(await host.bridge.registerRoute('/file/context-actions/open-default', (body) => serviceMethods.openDefault(body || {})));
+    disposers.push(await host.bridge.registerRoute('/file/context-actions/copy-file', (body) => serviceMethods.copyFileToClipboard(body || {})));
   }
 
   if (host?.events?.on) {

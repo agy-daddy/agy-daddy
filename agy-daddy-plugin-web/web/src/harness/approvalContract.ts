@@ -255,7 +255,7 @@ export function formatApprovalChannel(channel: string | undefined, t: TranslateF
   if (norm === 'telegram') return t('approvals.channelTelegram');
   if (norm === 'web') return t('approvals.channelWeb');
   if (norm === 'timer') return t('approvals.channelTimer');
-  return channel || 'unknown';
+  return channel || t('approvals.channelUnknown');
 }
 
 export function getApprovalRemainingMs(expiresAt: string | undefined, nowMs = Date.now()): number {

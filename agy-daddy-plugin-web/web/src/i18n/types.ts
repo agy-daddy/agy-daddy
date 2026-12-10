@@ -1404,6 +1404,11 @@ export interface I18nMessages {
   'approvals.fieldCiState': string;
   'approvals.ciPassed': string;
   'approvals.ciNotPassed': string;
+  'approvals.sessionScope': string;
+  'approvals.fieldCommit': string;
+  'approvals.fieldForce': string;
+  'approvals.yes': string;
+  'approvals.channelUnknown': string;
 
   'worktree.statusNeedsApproval': string;
   'worktree.statusRunning': string;

@@ -125,7 +125,7 @@ export const InlineApprovalCard = React.memo(function InlineApprovalCard({
                     ? t('approvals.fieldForceWithLease')
                     : t('approvals.fieldForcePush')}
               </span>
-              <span className={`${styles.detailValue} ${styles.warnValue}`}>YES</span>
+              <span className={`${styles.detailValue} ${styles.warnValue}`}>{t('approvals.yes')}</span>
             </div>
           )}
           {(details.branchOid || details.remoteOid) && (
@@ -139,7 +139,7 @@ export const InlineApprovalCard = React.memo(function InlineApprovalCard({
           )}
           {details.commitSummary && (
             <div className={styles.detailItem}>
-              <span className={styles.detailLabel}>Commit</span>
+              <span className={styles.detailLabel}>{t('approvals.fieldCommit')}</span>
               <span className={styles.detailValue} title={details.commitSummary}>
                 {details.commitSummary}
               </span>
@@ -215,8 +215,8 @@ export const InlineApprovalCard = React.memo(function InlineApprovalCard({
           </div>
           {details.force && (
             <div className={styles.detailItem}>
-              <span className={styles.detailLabel}>Force</span>
-              <span className={`${styles.detailValue} ${styles.warnValue}`}>YES</span>
+              <span className={styles.detailLabel}>{t('approvals.fieldForce')}</span>
+              <span className={`${styles.detailValue} ${styles.warnValue}`}>{t('approvals.yes')}</span>
             </div>
           )}
         </div>

@@ -264,7 +264,7 @@ function createPageWrapper(browserWs, port, targetId, cdp) {
 
 export async function launchCdpBrowser(options = {}) {
   findChromeBinary();
-  const chrome = await launchHeadlessChrome({ timeoutMs: options.timeoutMs || 20000 });
+  const chrome = await launchHeadlessChrome({ timeoutMs: options.timeoutMs || 30000 });
   const contexts = new Set();
 
   return {

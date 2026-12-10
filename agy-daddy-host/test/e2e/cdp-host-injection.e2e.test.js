@@ -66,7 +66,7 @@ test('Real Headless Chromium CDP E2E: host injection, multi-plugin lifecycle, re
   let errorCollector = null;
 
   try {
-    chrome = await launchHeadlessChrome({ timeoutMs: 15000 });
+    chrome = await launchHeadlessChrome({ timeoutMs: 30000 });
     const initialUrl = `${pageServer.baseUrl}/?theme=dark`;
     const { targetId } = await chrome.browserWs.send('Target.createTarget', { url: initialUrl });
 

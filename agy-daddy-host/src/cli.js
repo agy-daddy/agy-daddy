@@ -25,7 +25,7 @@ const {
   uninstallPlugin,
   listInstalledPlugins
 } = require('./core/installer');
-const { AgyDaddyDaemon, DEFAULT_HOST_SETTINGS, normalizeHostSettings, isPidAlive } = require('./core/daemon');
+const { AgyDaddyDaemon, DEFAULT_HOST_SETTINGS, normalizeHostSettings, isPidAlive, releaseDaemonLock } = require('./core/daemon');
 const {
   installAutoStart,
   removeAutoStart,
@@ -142,11 +142,43 @@ function stopProcessByPid(pid, timeoutMs = 2500) {
   return { ok: true, stopped: true, pid, exited };
 }
 
+function cleanupDaemonRuntimeFiles(stateDir, pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  const lockPath = path.join(stateDir, 'daemon.lock');
+  const liveSessionPath = path.join(stateDir, '.live-session.json');
+  const waitBuf = new Int32Array(new SharedArrayBuffer(4));
+
+  for (let attempt = 0; attempt < 5; attempt++) {
+    releaseDaemonLock(lockPath, pid);
+    try {
+      if (fs.existsSync(liveSessionPath)) {
+        const liveData = safeReadJsonSync(liveSessionPath, null, { quarantineCorrupt: false }).data;
+        if (!liveData || Number(liveData.pid) === pid) {
+          fs.unlinkSync(liveSessionPath);
+        }
+      }
+    } catch {}
+
+    const lockStillOwned = fs.existsSync(lockPath)
+      && Number(safeReadJsonSync(lockPath, null, { quarantineCorrupt: false }).data?.pid) === pid;
+    const liveStillOwned = fs.existsSync(liveSessionPath)
+      && Number(safeReadJsonSync(liveSessionPath, null, { quarantineCorrupt: false }).data?.pid) === pid;
+    if (!lockStillOwned && !liveStillOwned) {
+      return;
+    }
+    Atomics.wait(waitBuf, 0, 0, 50);
+  }
+}
+
 function stopRunningDaemon(stateDir = getStateDir()) {
   const lockPath = path.join(stateDir, 'daemon.lock');
   const lock = safeReadJsonSync(lockPath, null, { quarantineCorrupt: false }).data;
   const pid = Number(lock?.pid);
-  return stopProcessByPid(pid, 2000);
+  const res = stopProcessByPid(pid, 2000);
+  if (res.stopped && res.exited) {
+    cleanupDaemonRuntimeFiles(stateDir, pid);
+  }
+  return res;
 }
 
 function readCliHostSettings() {
@@ -1554,4 +1586,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main, parseFlags };
+module.exports = { main, parseFlags, stopRunningDaemon };

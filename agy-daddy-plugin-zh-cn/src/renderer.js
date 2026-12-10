@@ -1390,6 +1390,32 @@ async function mount(ctx, options = {}) {
   const observeRoot = docRef?.documentElement || docRef?.body || null;
   const ZH_CN_ATTR_FILTER = ['aria-label', 'title', 'placeholder', 'aria-placeholder', 'data-placeholder', 'aria-expanded', 'data-state', 'hidden'];
 
+  const isDocumentRootSelector = (sel) => {
+    const normalized = String(sel || '').trim().toLowerCase();
+    return !normalized || normalized === 'documentelement' || normalized === 'html' || normalized === 'body' || normalized === ':root';
+  };
+
+  const enqueueStructuralFallback = () => {
+    const fallbackRoot = docRef?.body || docRef?.documentElement || null;
+    if (fallbackRoot) enqueueMutationNode(fallbackRoot);
+  };
+
+  const enqueueChatFallback = () => {
+    if (typeof docRef?.querySelectorAll !== 'function') return;
+    try {
+      const thinkingNodes = Array.from(docRef.querySelectorAll('[data-testid*="thinking"], [data-testid*="thought"]') || []);
+      for (const el of thinkingNodes) {
+        enqueueMutationNode(el);
+      }
+    } catch {}
+    try {
+      const chatContainers = Array.from(docRef.querySelectorAll('[data-testid="agent-response"], [data-testid="user-message"]') || []);
+      for (const el of chatContainers) {
+        enqueueMutationNode(el);
+      }
+    } catch {}
+  };
+
   if (useHostSharedDom) {
     stopHostDomSub = ctx.events.on('host:dom-mutated@1', (info) => {
       const cotEnabled = cfg.thinkingTranslationMode !== THINKING_TRANSLATION_MODES.OFF;
@@ -1399,36 +1425,67 @@ async function mount(ctx, options = {}) {
       }
       syncThinkingTriggerObservers();
       const roots = Array.isArray(info?.roots) ? info.roots : [];
-      if (roots.length === 0 || info?.rootsTruncated) {
-        if (info?.structural !== false) {
-          const fallbackRoot = docRef?.body || docRef?.documentElement || null;
-          if (fallbackRoot) enqueueMutationNode(fallbackRoot);
+      const hasStructural = info?.structural !== false;
+      const hasChat = info?.chat === true;
+      const overflowKinds = Array.isArray(info?.overflowKinds) ? info.overflowKinds : [];
+      let needsStructuralFallback = false;
+      let needsChatFallback = false;
+      let coveredStructuralOverflow = false;
+      let coveredChatOverflow = false;
+
+      // Always process carried roots, including when rootsTruncated === true
+      for (const rootInfo of roots) {
+        if (!rootInfo || typeof rootInfo !== 'object') continue;
+        const isChatRoot = rootInfo.kind === 'chat';
+        const sel = rootInfo.selector || rootInfo.targetSelector;
+        if (isDocumentRootSelector(sel)) {
+          if (isChatRoot) needsChatFallback = true;
+          else needsStructuralFallback = true;
+          continue;
         }
-      } else {
-        for (const rootInfo of roots) {
-          if (!rootInfo || typeof rootInfo !== 'object') continue;
-          if (rootInfo.fallback && rootInfo.kind !== 'chat') {
-            const fallbackRoot = docRef?.body || docRef?.documentElement || null;
-            if (fallbackRoot) enqueueMutationNode(fallbackRoot);
-            continue;
-          }
-          const sel = rootInfo.targetSelector || rootInfo.selector;
-          if (!sel || sel === 'documentElement') {
-            if (rootInfo.kind !== 'chat') {
-              const fallbackRoot = docRef?.body || docRef?.documentElement || null;
-              if (fallbackRoot) enqueueMutationNode(fallbackRoot);
-            }
-            continue;
-          }
-          if (typeof docRef?.querySelectorAll === 'function') {
-            try {
-              const matched = Array.from(docRef.querySelectorAll(sel) || []);
-              for (const el of matched) {
-                enqueueMutationNode(el);
-              }
-            } catch {}
-          }
+        let matched = [];
+        if (typeof docRef?.querySelectorAll === 'function') {
+          try {
+            matched = Array.from(docRef.querySelectorAll(sel) || []);
+          } catch {}
         }
+        if (matched.length > 0) {
+          for (const el of matched) {
+            enqueueMutationNode(el);
+          }
+          if (rootInfo.overflow) {
+            if (isChatRoot) coveredChatOverflow = true;
+            else coveredStructuralOverflow = true;
+          }
+        } else if (rootInfo.fallback || rootInfo.overflow) {
+          if (isChatRoot) needsChatFallback = true;
+          else needsStructuralFallback = true;
+        }
+      }
+
+      if (roots.length === 0) {
+        if (hasStructural) needsStructuralFallback = true;
+        if (hasChat) needsChatFallback = true;
+      } else if (info?.rootsTruncated) {
+        const hasExplicitOverflowKinds = overflowKinds.length > 0;
+        const structuralOverflow = hasExplicitOverflowKinds
+          ? overflowKinds.includes('structural')
+          : hasStructural;
+        const chatOverflow = hasExplicitOverflowKinds
+          ? overflowKinds.includes('chat')
+          : hasChat;
+        if (structuralOverflow && !coveredStructuralOverflow) {
+          needsStructuralFallback = true;
+        }
+        if (chatOverflow && !coveredChatOverflow) {
+          needsChatFallback = true;
+        }
+      }
+
+      if (needsStructuralFallback) {
+        enqueueStructuralFallback();
+      } else if (needsChatFallback) {
+        enqueueChatFallback();
       }
       if (pendingNodes.size > 0 && flushTimer === null) {
         scheduleMutationFlush(false);

@@ -883,3 +883,184 @@ test('AGYD-153 zh-cn: data-agy-shared-dom-signal=1 eliminates childList Mutation
     else globalThis.cancelAnimationFrame = origCancelRaf;
   }
 });
+
+test('AGYD-153 zh-cn: host:dom-mutated@1 always processes carried roots and handles chat-only/structural overflow without full-body scan on chat-only events', async () => {
+  const doc = createMockDocument([]);
+  doc.documentElement.setAttribute('data-agy-shared-dom-signal', '1');
+  const origMO = globalThis.MutationObserver;
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancelRaf = globalThis.cancelAnimationFrame;
+  const rafQueue = [];
+
+  class SpyMO {
+    constructor(cb) { this.cb = cb; this.disconnected = false; }
+    observe() {}
+    disconnect() { this.disconnected = true; }
+    takeRecords() { return []; }
+  }
+
+  globalThis.MutationObserver = SpyMO;
+  globalThis.requestAnimationFrame = (fn) => { rafQueue.push(fn); return rafQueue.length; };
+  globalThis.cancelAnimationFrame = () => {};
+
+  const domListeners = new Set();
+  const emitDomMutated = (payload) => {
+    for (const fn of domListeners) fn(payload);
+    while (rafQueue.length > 0) rafQueue.shift()();
+  };
+
+  try {
+    const baseCtx = createMinimalCtx(doc, { lang: 'zh', thinkingTranslationMode: 'off' });
+    const ctx = {
+      ...baseCtx,
+      events: {
+        on: (topic, fn) => {
+          if (topic === 'host:dom-mutated@1') domListeners.add(fn);
+          return () => { domListeners.delete(fn); };
+        }
+      }
+    };
+
+    await mount(ctx);
+    assert.equal(domListeners.size, 1);
+
+    // Unmutated canary outside chat: chat-only events must NEVER scan full document.body
+    const canaryBtn = createMockElement('button', doc);
+    canaryBtn.textContent = 'New Chat';
+    canaryBtn.isConnected = true;
+    doc.body.appendChild(canaryBtn);
+
+    const agentResp = createMockElement('div', doc);
+    agentResp.setAttribute('data-testid', 'agent-response');
+    agentResp.isConnected = true;
+    doc.body.appendChild(agentResp);
+
+    const proseNodes = [];
+    for (let i = 0; i < 16; i++) {
+      const p = createMockElement('p', doc);
+      p.id = `chat-prose-${i}`;
+      p.textContent = 'Settings';
+      p.isConnected = true;
+      agentResp.appendChild(p);
+      proseNodes.push(p);
+    }
+
+    // 1) Chat-only overflow where thinking trigger is carried in roots alongside rootsTruncated: true
+    const thinkingBtn1 = createMockElement('button', doc);
+    thinkingBtn1.id = 'thinking-trigger-1';
+    thinkingBtn1.setAttribute('data-testid', 'thinking-collapsible-trigger');
+    thinkingBtn1.textContent = 'Thought for 5s';
+    thinkingBtn1.isConnected = true;
+    agentResp.appendChild(thinkingBtn1);
+
+    emitDomMutated({
+      structural: false,
+      chat: true,
+      roots: [
+        ...proseNodes.slice(0, 15).map((p) => ({ kind: 'chat', selector: `#${p.id}` })),
+        { kind: 'chat', selector: '#thinking-trigger-1' }
+      ],
+      rootsTruncated: true
+    });
+
+    assert.equal(thinkingBtn1.textContent, '已思考 5 秒', 'Carried chat thinking root must translate even when rootsTruncated=true');
+    assert.equal(canaryBtn.textContent, 'New Chat', 'Chat-only overflow must not trigger full document.body scan');
+    assert.equal(proseNodes[0].textContent, 'Settings', 'Chat prose inside agent-response must remain untranslated');
+
+    // 2) Chat-only overflow where new thinking trigger was omitted beyond 16 roots (no covering root provided)
+    const thinkingBtn2 = createMockElement('button', doc);
+    thinkingBtn2.id = 'thinking-trigger-2';
+    thinkingBtn2.setAttribute('data-testid', 'thinking-collapsible-trigger');
+    thinkingBtn2.textContent = 'Thought for 8s';
+    thinkingBtn2.isConnected = true;
+    agentResp.appendChild(thinkingBtn2);
+
+    emitDomMutated({
+      structural: false,
+      chat: true,
+      roots: proseNodes.map((p) => ({ kind: 'chat', selector: `#${p.id}` })),
+      rootsTruncated: true,
+      omittedRootsCount: 1,
+      overflowKinds: ['chat']
+    });
+
+    assert.equal(thinkingBtn2.textContent, '已思考 8 秒', 'Omitted thinking trigger must be translated via chat overflow fallback');
+    assert.equal(canaryBtn.textContent, 'New Chat', 'Chat overflow fallback must stay scoped to chat/thinking nodes');
+    assert.equal(proseNodes[15].textContent, 'Settings', 'Chat overflow fallback must not translate chat prose');
+
+    // 3) Chat-only overflow whose covering root collapsed to document root ('body' / 'html')
+    const agentResp2 = createMockElement('div', doc);
+    agentResp2.setAttribute('data-testid', 'agent-response');
+    agentResp2.isConnected = true;
+    doc.body.appendChild(agentResp2);
+    const thinkingBtn3 = createMockElement('button', doc);
+    thinkingBtn3.setAttribute('data-testid', 'thinking-collapsible-trigger');
+    thinkingBtn3.textContent = 'Thought for 12s';
+    thinkingBtn3.isConnected = true;
+    agentResp2.appendChild(thinkingBtn3);
+
+    emitDomMutated({
+      structural: false,
+      chat: true,
+      roots: [{ kind: 'chat', selector: 'body', overflow: true, fallback: true }],
+      rootsTruncated: true,
+      omittedRootsCount: 2,
+      overflowKinds: ['chat']
+    });
+
+    assert.equal(thinkingBtn3.textContent, '已思考 12 秒', 'Chat covering root collapsed to body must still translate thinking trigger');
+    assert.equal(canaryBtn.textContent, 'New Chat', 'Chat covering root collapsed to body must NOT trigger full document.body scan');
+
+    // 4) Mixed structural + chat overflow where only chat overflowed: carried structural root + omitted chat thinking both translate without scanning unrelated body canary
+    const scopedUiPanel = createMockElement('div', doc);
+    scopedUiPanel.id = 'scoped-ui-panel';
+    scopedUiPanel.isConnected = true;
+    const scopedUiBtn = createMockElement('button', doc);
+    scopedUiBtn.textContent = 'Settings';
+    scopedUiBtn.isConnected = true;
+    scopedUiPanel.appendChild(scopedUiBtn);
+    doc.body.appendChild(scopedUiPanel);
+
+    const thinkingBtn4 = createMockElement('button', doc);
+    thinkingBtn4.setAttribute('data-testid', 'thinking-collapsible-trigger');
+    thinkingBtn4.textContent = 'Thought for 9s';
+    thinkingBtn4.isConnected = true;
+    agentResp2.appendChild(thinkingBtn4);
+
+    emitDomMutated({
+      structural: true,
+      chat: true,
+      roots: [
+        { kind: 'structural', selector: '#scoped-ui-panel' },
+        { kind: 'chat', selector: '[data-testid="agent-response"]', overflow: true, fallback: true }
+      ],
+      rootsTruncated: true,
+      omittedRootsCount: 1,
+      overflowKinds: ['chat']
+    });
+
+    assert.equal(scopedUiBtn.textContent, '设置', 'Carried structural root must translate when chat overflowed');
+    assert.equal(thinkingBtn4.textContent, '已思考 9 秒', 'Chat overflow covering root must translate thinking trigger in mixed event');
+    assert.equal(canaryBtn.textContent, 'New Chat', 'Mixed event with chat-only overflowKinds must not force full-body scan');
+
+    // 5) Structural overflow without covering root falls back to structural document scan
+    emitDomMutated({
+      structural: true,
+      chat: false,
+      roots: [{ kind: 'structural', selector: '#scoped-ui-panel' }],
+      rootsTruncated: true,
+      omittedRootsCount: 3,
+      overflowKinds: ['structural']
+    });
+
+    assert.equal(canaryBtn.textContent, '新建对话', 'Structural overflow without covering root must fall back to body scan');
+    assert.equal(proseNodes[0].textContent, 'Settings', 'Structural fallback must still skip chat prose');
+  } finally {
+    dispose();
+    globalThis.MutationObserver = origMO;
+    if (origRaf === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = origRaf;
+    if (origCancelRaf === undefined) delete globalThis.cancelAnimationFrame;
+    else globalThis.cancelAnimationFrame = origCancelRaf;
+  }
+});

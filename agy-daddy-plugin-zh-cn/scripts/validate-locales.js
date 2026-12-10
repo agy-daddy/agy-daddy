@@ -207,12 +207,10 @@ function validateLocaleData(langCode, targetData, baseData) {
       if (FORBIDDEN_MARKER_RE.test(tp.replacement)) {
         errors.push(`Pattern[${i}] contains forbidden placeholder marker: ${tp.replacement}`);
       }
-      if (canonical !== 'zh') {
-        const groupCount = countCaptureGroups(tp.regex);
-        for (let g = 1; g <= groupCount; g++) {
-          if (!tp.replacement.includes(`$${g}`)) {
-            errors.push(`Pattern[${i}] missing capture placeholder $${g} in replacement: ${JSON.stringify(tp.replacement)} (regex=${JSON.stringify(tp.regex)})`);
-          }
+      const groupCount = countCaptureGroups(tp.regex);
+      for (let g = 1; g <= groupCount; g++) {
+        if (!tp.replacement.includes(`$${g}`)) {
+          errors.push(`Pattern[${i}] missing capture placeholder $${g} in replacement: ${JSON.stringify(tp.replacement)} (regex=${JSON.stringify(tp.regex)})`);
         }
       }
     }

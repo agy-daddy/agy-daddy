@@ -162,7 +162,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-context",
       "localRepo": "agy-daddy-plugin-context",
-      "manifestSha512": "sha512-3jAL85wQeKbK6Vp0C9jOsqdK0fqGE1i2DwGLs0cukwSxMnx6+tmF1o6eios14h+rYQj1R8kb1/8IrYilUOLLUw==",
+      "manifestSha512": "sha512-bjLqYN8U4U9iNU+H/Fgr84a7Z4kkmr2cDU1adM+kFHBTBF9IRvBENYjIYTgBHkvT1q9CHyLIEoo73b7GEKp6AQ==",
       "displayName": {
         "zh-CN": "上下文与实时速度",
         "en": "Context & Live Speed"

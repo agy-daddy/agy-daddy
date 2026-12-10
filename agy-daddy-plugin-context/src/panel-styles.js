@@ -399,9 +399,122 @@ const CONTEXT_PANEL_CSS = `
   line-height: 1.45;
 }
 
+.ag-ctx-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 0 8px;
+}
+
+.ag-ctx-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ag-text-muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms var(--ag-ease-out), color 140ms var(--ag-ease-out), border-color 140ms var(--ag-ease-out);
+}
+
+.ag-ctx-tab:hover {
+  color: var(--ag-text-primary);
+  background: var(--ag-bg-subcard);
+}
+
+.ag-ctx-tab[aria-selected="true"] {
+  background: var(--ag-bg-subcard);
+  border-color: var(--ag-border-card);
+  color: var(--ag-text-primary);
+  font-weight: 600;
+}
+
+.ag-ctx-tab:focus-visible {
+  outline: 2px solid var(--ag-focus-ring);
+  outline-offset: 2px;
+}
+
+.ag-chip[data-tone="ok"] {
+  color: var(--ag-text-ok, #166534);
+  background: var(--ag-bg-ok, rgba(34, 197, 94, 0.12));
+}
+
+.ag-chip[data-tone="neutral"] {
+  color: var(--ag-text-secondary);
+  background: var(--ag-bg-control);
+}
+
+.ag-bench-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ag-bench-seg-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--ag-bg-control);
+}
+
+.ag-bench-seg-btn {
+  height: 22px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ag-text-muted);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ag-bench-seg-btn[aria-pressed="true"] {
+  background: var(--ag-bg-subcard);
+  color: var(--ag-text-primary);
+  font-weight: 600;
+}
+
+.ag-bench-select {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ag-border-card);
+  background: var(--ag-bg-subcard);
+  color: var(--ag-text-primary);
+  font-family: inherit;
+  font-size: 11.5px;
+}
+
+.ag-bench-chart-box {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.ag-bench-empty {
+  padding: 16px 8px;
+  text-align: center;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ag-text-muted);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ag-ctx-refresh,
   .ag-ctx-fill,
+  .ag-ctx-tab,
   .ag-ctx-help summary {
     transition: none;
   }

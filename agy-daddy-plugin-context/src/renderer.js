@@ -5,8 +5,13 @@ const {
   formatReferenceCost,
   formatThresholdLabel,
   resolveThresholdTokens,
+  evaluateCacheDiagnostics,
   getRingAccentToken
 } = require('./context-analyzer');
+const {
+  renderBenchmarkBarChartSvg,
+  renderBenchmarkTrendSvg
+} = require('./speed-benchmark');
 const {
   PULSE_CAPSULE_CSS,
   buildDualRatioSvg,
@@ -99,6 +104,9 @@ function normalizeContextSettings(raw = {}) {
     displayLocation,
     showSpeed,
     showCost,
+    showCacheHitBadge: src.showCacheHitBadge !== false,
+    showTopbarCompactButton: src.showTopbarCompactButton !== false,
+    enableSpeedBenchmark: src.enableSpeedBenchmark !== false,
     pollIntervalMs: Number(src.pollIntervalMs) >= 1000 ? Number(src.pollIntervalMs) : 3000,
     warnThreshold,
     cliffThreshold,
@@ -222,6 +230,74 @@ const SEG_COLORS = [
 ];
 
 const REFRESH_ICON_SVG = '<svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
+const CACHE_HIT_ICON_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v4"/><path d="M12 18v4"/><path d="M4.93 4.93l2.83 2.83"/><path d="M16.24 16.24l2.83 2.83"/><path d="M2 12h4"/><path d="M18 12h4"/><circle cx="12" cy="12" r="4"/></svg>';
+const COMPACT_ICON_SVG = '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="M14 10l7-7"/><path d="M3 21l7-7"/></svg>';
+
+function resolveSnapshotCacheDiag(snap) {
+  if (snap?.cacheDiagnostics && typeof snap.cacheDiagnostics === 'object') {
+    return snap.cacheDiagnostics;
+  }
+  const su = snap?.sessionUsage || {};
+  return evaluateCacheDiagnostics({
+    hasPreciseUsage: Boolean(snap?.hasSession && (Number(snap?.inputTokens) > 0 || Number(snap?.cachedTokens) > 0)),
+    callsCount: Number(su.callsCount || 0),
+    userMessages: Number(snap?.userMessages || 0),
+    latestInput: Number(snap?.uncachedInput ?? snap?.inputTokens ?? 0),
+    latestCacheRead: Number(snap?.cachedTokens ?? 0),
+    cacheHitRate: snap?.cacheHitRate ?? null,
+    sessionUsage: su,
+    compressionDetected: Boolean(snap?.compressionDetected)
+  });
+}
+
+function buildCacheHitUnitData(snap) {
+  const diag = resolveSnapshotCacheDiag(snap);
+  if (!snap || !snap.hasSession || diag.state === 'idle') {
+    return {
+      label: '--',
+      tone: '',
+      segments: [{ kind: 'cache-hit', iconSvg: CACHE_HIT_ICON_SVG, text: '--' }],
+      title: 'Prompt Caching 命中率：待采样\n点击打开详情浮窗'
+    };
+  }
+  const pctText = diag.state === 'cold_start'
+    ? '冷启'
+    : (diag.cacheHitRate !== null && diag.cacheHitRate !== undefined ? `${Math.round(diag.cacheHitRate)}%` : '--');
+  const tone = diag.severity === 'danger' ? 'danger' : (diag.severity === 'warn' ? 'warn' : '');
+  const lines = [
+    `Prompt Caching：${diag.label}`,
+    `本轮命中率：${diag.cacheHitRate != null ? `${diag.cacheHitRate}%` : '--'}`,
+    `缓存复用：${formatTokensShort(diag.cachedTokens)}`,
+    `未缓存新增：${formatTokensShort(diag.uncachedInput)}`,
+    `会话累计命中：${diag.sessionCacheHitRate != null ? `${diag.sessionCacheHitRate}%` : '--'}`,
+    diag.reason
+  ].filter(Boolean);
+  return {
+    label: pctText,
+    tone,
+    segments: [{ kind: 'cache-hit', iconSvg: CACHE_HIT_ICON_SVG, text: pctText, tone }],
+    title: lines.join('\n')
+  };
+}
+
+function buildTopbarCompactUnitData(snap, busy) {
+  const hasSession = Boolean(snap?.hasSession);
+  const compactable = Boolean(hasSession && ((snap?.used ?? 0) > 0 || (snap?.stepsCount ?? 0) > 0));
+  const enabled = Boolean(compactable && !busy);
+  const title = busy
+    ? '流式生成中，暂不可发送 /compact'
+    : (!hasSession
+      ? '当前无活跃会话，暂不可压缩'
+      : (!compactable
+        ? '当前会话暂无可压缩上下文'
+        : '发送 /compact 压缩当前对话上下文'));
+  return {
+    enabled,
+    title,
+    tone: '',
+    segments: [{ kind: 'compact', iconSvg: COMPACT_ICON_SVG, text: '', tone: enabled ? '' : 'muted' }]
+  };
+}
 
 function extractAnchorRect(el) {
   if (!el || typeof el.getBoundingClientRect !== 'function') return null;
@@ -253,6 +329,16 @@ async function mount(ctx) {
   let pendingAutoCompact = null;
   let unitNode = null;
   let stopUnit = null;
+  let cacheUnitNode = null;
+  let stopCacheUnit = null;
+  let compactUnitNode = null;
+  let stopCompactUnit = null;
+  let activePanelTab = 'session';
+  let benchmarkRange = '7d';
+  let benchmarkMetric = 'tps';
+  let benchmarkSelectedGroup = '';
+  let benchmarkData = null;
+  let benchmarkLoading = false;
   let panelNode = null;
   let popoverHandle = null;
   let stopPoll = null;
@@ -436,13 +522,21 @@ async function mount(ctx) {
     }
   }
 
+  function isSessionBusy() {
+    return Boolean(ctx.hostDom?.isAssistantBusy?.() || latestLiveSpeed?.active);
+  }
+
   function sendCompactSafely({ preserveDraft = true, reason = 'manual', thresholdTokens = null } = {}) {
     if (isSendingCompact) return { ok: false, reason: 'in_flight' };
+    if (reason === 'topbar_manual' && isSessionBusy()) {
+      return { ok: false, reason: 'busy' };
+    }
     const editor = ctx.anchors.query('composer.editor');
     const prevDraft = preserveDraft && editor ? String(editor.textContent || '') : '';
     const hasDraft = Boolean(prevDraft.trim());
+    const isAuto = reason !== 'manual' && reason !== 'topbar_manual';
     const prevAutoCompactAt = lastAutoCompactAt;
-    if (reason !== 'manual') {
+    if (isAuto) {
       lastAutoCompactAt = Date.now();
     }
     let sent = false;
@@ -453,7 +547,7 @@ async function mount(ctx) {
       isSendingCompact = false;
     }
     if (!sent) {
-      if (reason !== 'manual') {
+      if (isAuto) {
         lastAutoCompactAt = prevAutoCompactAt;
       }
       return { ok: false, reason: 'send_failed' };
@@ -468,7 +562,7 @@ async function mount(ctx) {
       trackedTimers.add(tid);
     }
 
-    if (reason !== 'manual') {
+    if (isAuto) {
       ctx.events?.emit?.('context:auto-compact-triggered@1', {
         reason,
         used: latestSnapshot?.used ?? null,
@@ -579,6 +673,167 @@ async function mount(ctx) {
     };
   }
 
+  async function fetchBenchmarkData(forceRange = benchmarkRange, forceMetric = benchmarkMetric) {
+    if (benchmarkLoading) return;
+    benchmarkLoading = true;
+    try {
+      let res = null;
+      if (typeof ctx.bridge?.call === 'function') {
+        res = await ctx.bridge.call('/speed-benchmark', { range: forceRange, metric: forceMetric });
+      } else if (typeof ctx.bridge?.post === 'function') {
+        res = await ctx.bridge.post('/speed-benchmark', { range: forceRange, metric: forceMetric });
+      } else if (typeof ctx.services?.call === 'function') {
+        const svcRes = await ctx.services.call('context', 'getSpeedBenchmark', [{ range: forceRange, metric: forceMetric }]);
+        res = svcRes?.value || svcRes;
+      }
+      if (res && typeof res === 'object') {
+        benchmarkData = res;
+      }
+    } catch {} finally {
+      benchmarkLoading = false;
+      if (activePanelTab === 'benchmark' && panelNode) {
+        updatePanelDom(latestSnapshot, latestLiveSpeed);
+      }
+    }
+  }
+
+  function renderCacheCardSection(docRef, snap) {
+    const diag = resolveSnapshotCacheDiag(snap);
+    const cacheSec = buildEl(docRef, 'section', 'ag-ctx-section');
+    cacheSec.setAttribute('data-ctx-cache-card', '1');
+    cacheSec.setAttribute('data-cache-state', diag.state);
+
+    const cacheHead = buildEl(docRef, 'div', 'ag-ctx-sec-head');
+    cacheHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-title', 'Prompt Caching 速览'));
+    const toneMap = { neutral: 'neutral', ok: 'ok', warn: 'warn', danger: 'danger', idle: 'muted' };
+    const statusChip = buildEl(docRef, 'span', 'ag-chip', diag.label);
+    statusChip.setAttribute('data-tone', toneMap[diag.severity] || 'muted');
+    cacheHead.appendChild(statusChip);
+    cacheSec.appendChild(cacheHead);
+
+    cacheSec.appendChild(renderMetricRow(docRef, [
+      { label: '本轮命中率', value: diag.cacheHitRate != null ? `${diag.cacheHitRate}%` : '--' },
+      { label: '缓存复用', value: formatTokensShort(diag.cachedTokens) },
+      { label: '未缓存新增', value: formatTokensShort(diag.uncachedInput) },
+      { label: '会话累计命中', value: diag.sessionCacheHitRate != null ? `${diag.sessionCacheHitRate}%` : '--' }
+    ]));
+
+    if (diag.reason) {
+      const reasonSub = buildEl(docRef, 'div', 'ag-ctx-subline');
+      reasonSub.appendChild(buildEl(docRef, 'span', '', diag.reason));
+      cacheSec.appendChild(reasonSub);
+    }
+    return cacheSec;
+  }
+
+  function renderBenchmarkTabContent(docRef) {
+    const ctrlSec = buildEl(docRef, 'section', 'ag-ctx-section');
+    const ctrlRow = buildEl(docRef, 'div', 'ag-bench-controls');
+
+    const rangeGroup = buildEl(docRef, 'div', 'ag-bench-seg-group');
+    rangeGroup.setAttribute('role', 'group');
+    rangeGroup.setAttribute('aria-label', '时间范围');
+    for (const r of [
+      { id: '7d', label: '近7天' },
+      { id: '30d', label: '近30天' },
+      { id: 'all', label: '全部' }
+    ]) {
+      const btn = buildEl(docRef, 'button', 'ag-bench-seg-btn', r.label);
+      btn.type = 'button';
+      btn.setAttribute('data-bench-range', r.id);
+      btn.setAttribute('aria-pressed', benchmarkRange === r.id ? 'true' : 'false');
+      btn.addEventListener('click', () => {
+        if (benchmarkRange === r.id) return;
+        benchmarkRange = r.id;
+        void fetchBenchmarkData(benchmarkRange, benchmarkMetric);
+      });
+      rangeGroup.appendChild(btn);
+    }
+
+    const metricGroup = buildEl(docRef, 'div', 'ag-bench-seg-group');
+    metricGroup.setAttribute('role', 'group');
+    metricGroup.setAttribute('aria-label', '对比指标');
+    for (const m of [
+      { id: 'tps', label: 'tok/s' },
+      { id: 'ttft', label: 'TTFT' },
+      { id: 'duration', label: '耗时' }
+    ]) {
+      const btn = buildEl(docRef, 'button', 'ag-bench-seg-btn', m.label);
+      btn.type = 'button';
+      btn.setAttribute('data-bench-metric', m.id);
+      btn.setAttribute('aria-pressed', benchmarkMetric === m.id ? 'true' : 'false');
+      btn.addEventListener('click', () => {
+        if (benchmarkMetric === m.id) return;
+        benchmarkMetric = m.id;
+        updatePanelDom(latestSnapshot, latestLiveSpeed);
+      });
+      metricGroup.appendChild(btn);
+    }
+
+    ctrlRow.appendChild(rangeGroup);
+    ctrlRow.appendChild(metricGroup);
+    ctrlSec.appendChild(ctrlRow);
+    panelNode.appendChild(ctrlSec);
+
+    const groups = Array.isArray(benchmarkData?.groups) ? benchmarkData.groups : [];
+    if (groups.length === 0) {
+      const emptyBox = buildEl(docRef, 'div', 'ag-bench-empty');
+      emptyBox.textContent = benchmarkLoading
+        ? '正在加载历史速度样本...'
+        : '暂无速度对比样本，完成几次对话后将自动记录各模型 × Effort 档位的输出速度与 TTFT。';
+      panelNode.appendChild(emptyBox);
+      return;
+    }
+
+    // 1) 跨模型 × Effort 中位数柱状图
+    const barSec = buildEl(docRef, 'section', 'ag-ctx-section');
+    const barHead = buildEl(docRef, 'div', 'ag-ctx-sec-head');
+    barHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-title', '模型 × Effort 中位数对比'));
+    barHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-meta', `${benchmarkData?.totalSamples || 0} 条样本`));
+    barSec.appendChild(barHead);
+
+    const barBox = buildEl(docRef, 'div', 'ag-bench-chart-box');
+    barBox.innerHTML = renderBenchmarkBarChartSvg(groups, benchmarkMetric);
+    barSec.appendChild(barBox);
+    panelNode.appendChild(barSec);
+
+    // 2) 单模型历史趋势折线图
+    const trendSec = buildEl(docRef, 'section', 'ag-ctx-section');
+    const trendHead = buildEl(docRef, 'div', 'ag-ctx-sec-head');
+    trendHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-title', '单模型历史趋势'));
+    trendSec.appendChild(trendHead);
+
+    if (!benchmarkSelectedGroup || !benchmarkData?.seriesByGroup?.[benchmarkSelectedGroup]) {
+      benchmarkSelectedGroup = groups[0].key;
+    }
+
+    const selectEl = buildEl(docRef, 'select', 'ag-bench-select');
+    selectEl.setAttribute('aria-label', '选择模型与 Effort 档位');
+    for (const g of groups) {
+      const opt = docRef.createElement('option');
+      opt.value = g.key;
+      opt.textContent = `${g.key} (${g.count}条)`;
+      if (g.key === benchmarkSelectedGroup) opt.selected = true;
+      selectEl.appendChild(opt);
+    }
+    selectEl.addEventListener('change', () => {
+      benchmarkSelectedGroup = selectEl.value;
+      updatePanelDom(latestSnapshot, latestLiveSpeed);
+    });
+    trendSec.appendChild(selectEl);
+
+    const series = benchmarkData?.seriesByGroup?.[benchmarkSelectedGroup] || [];
+    const trendBox = buildEl(docRef, 'div', 'ag-bench-chart-box');
+    const trendSvg = renderBenchmarkTrendSvg(series, benchmarkMetric);
+    if (trendSvg) {
+      trendBox.innerHTML = trendSvg;
+    } else {
+      trendBox.appendChild(buildEl(docRef, 'div', 'ag-bench-empty', '该档位暂无可用趋势点'));
+    }
+    trendSec.appendChild(trendBox);
+    panelNode.appendChild(trendSec);
+  }
+
   function updatePanelDom(snap, liveSpeed = latestLiveSpeed) {
     if (!panelNode) return;
     const docRef = panelNode.ownerDocument || globalThis.document;
@@ -617,6 +872,35 @@ async function mount(ctx) {
     rescanBtn.addEventListener('click', () => { void refresh(true); });
     header.appendChild(rescanBtn);
     panelNode.appendChild(header);
+
+    // 1.5 Tabs: 当前会话 / 速度对比
+    const tabsBar = buildEl(docRef, 'div', 'ag-ctx-tabs');
+    tabsBar.setAttribute('role', 'tablist');
+    for (const t of [
+      { id: 'session', label: '当前会话' },
+      { id: 'benchmark', label: '速度对比' }
+    ]) {
+      const tabBtn = buildEl(docRef, 'button', 'ag-ctx-tab', t.label);
+      tabBtn.type = 'button';
+      tabBtn.setAttribute('role', 'tab');
+      tabBtn.setAttribute('data-ctx-tab', t.id);
+      tabBtn.setAttribute('aria-selected', activePanelTab === t.id ? 'true' : 'false');
+      tabBtn.addEventListener('click', () => {
+        if (activePanelTab === t.id) return;
+        activePanelTab = t.id;
+        if (t.id === 'benchmark' && !benchmarkData) {
+          void fetchBenchmarkData(benchmarkRange, benchmarkMetric);
+        }
+        updatePanelDom(latestSnapshot, latestLiveSpeed);
+      });
+      tabsBar.appendChild(tabBtn);
+    }
+    panelNode.appendChild(tabsBar);
+
+    if (activePanelTab === 'benchmark') {
+      renderBenchmarkTabContent(docRef);
+      return;
+    }
 
     if (!snap || !snap.hasSession) {
       const emptyBox = buildEl(docRef, 'div', 'ag-ctx-empty');
@@ -708,6 +992,9 @@ async function mount(ctx) {
       winSec.appendChild(alertRow);
     }
     panelNode.appendChild(winSec);
+
+    // 2.5 四维缓存速览卡
+    panelNode.appendChild(renderCacheCardSection(docRef, snap));
 
     // 3. 本对话累计 Token
     const su = snap.sessionUsage || {};
@@ -882,6 +1169,52 @@ async function mount(ctx) {
     panelNode.appendChild(helpDetails);
   }
 
+  async function updateCacheHitUnitDom(snap) {
+    if (settings.showCacheHitBadge === false || !stopCacheUnit) return;
+    const data = buildCacheHitUnitData(snap);
+    if (typeof ctx.topbar?.updateUnit === 'function') {
+      try {
+        await ctx.topbar.updateUnit('cache-hit', {
+          label: data.label,
+          iconSvg: CACHE_HIT_ICON_SVG,
+          segments: data.segments,
+          title: data.title,
+          tone: data.tone
+        });
+        return;
+      } catch {}
+    }
+    if (cacheUnitNode) {
+      cacheUnitNode.textContent = data.label;
+      cacheUnitNode.setAttribute?.('title', data.title);
+      if (data.tone) cacheUnitNode.setAttribute?.('data-tone', data.tone);
+      else cacheUnitNode.removeAttribute?.('data-tone');
+    }
+  }
+
+  async function updateCompactUnitDom(snap) {
+    if (settings.showTopbarCompactButton === false || !stopCompactUnit) return;
+    const busy = isSessionBusy();
+    const data = buildTopbarCompactUnitData(snap, busy);
+    if (typeof ctx.topbar?.updateUnit === 'function') {
+      try {
+        await ctx.topbar.updateUnit('compact', {
+          label: '',
+          iconSvg: COMPACT_ICON_SVG,
+          segments: data.segments,
+          title: data.title,
+          tone: data.tone
+        });
+      } catch {}
+    }
+    if (compactUnitNode) {
+      compactUnitNode.disabled = !data.enabled;
+      compactUnitNode.setAttribute?.('aria-disabled', data.enabled ? 'false' : 'true');
+      compactUnitNode.setAttribute?.('aria-label', '压缩上下文 (/compact)');
+      compactUnitNode.setAttribute?.('title', data.title);
+    }
+  }
+
   async function updateUnitDom(snap, liveSpeed = latestLiveSpeed) {
     if (!settings.showContextDisplay || settings.displayLocation !== 'topbar' || !stopUnit) return;
 
@@ -1024,20 +1357,22 @@ async function mount(ctx) {
   }
 
   function syncDisplayLocation() {
+    const showRing = Boolean(settings.showContextDisplay && settings.displayLocation === 'topbar');
+    const showCache = settings.showCacheHitBadge !== false;
+    const showCompact = settings.showTopbarCompactButton !== false;
+    const hasAnyTopbarUnit = showRing || showCache || showCompact;
+
     if (!settings.showContextDisplay) {
       if (typeof stopUnit === 'function') {
         try { stopUnit(); } catch {}
         stopUnit = null;
       }
       unitNode = null;
-      ctx.topbar?.setAvailable?.(false);
       pulseController.setEnabled(false);
-      if (!settings.attachOfficialContextIndicator) {
+      if (!settings.attachOfficialContextIndicator && !showCache) {
         popoverHandle?.toggle(false);
       }
-      return;
-    }
-    if (settings.displayLocation === 'topbar') {
+    } else if (settings.displayLocation === 'topbar') {
       pulseController.setEnabled(false);
       ctx.topbar?.setAvailable?.(true);
       if (!stopUnit) {
@@ -1064,7 +1399,6 @@ async function mount(ctx) {
         stopUnit = null;
       }
       unitNode = null;
-      ctx.topbar?.setAvailable?.(false);
       pulseController.setEnabled(true);
       pulseController.update(latestSnapshot, {
         showSpeed: settings.showSpeed,
@@ -1072,6 +1406,72 @@ async function mount(ctx) {
         liveSpeed: latestLiveSpeed,
         showQuickCompact
       });
+    }
+
+    if (showCache) {
+      ctx.topbar?.setAvailable?.(true);
+      if (!stopCacheUnit) {
+        const initCache = buildCacheHitUnitData(latestSnapshot);
+        stopCacheUnit = ctx.topbar.registerUnit({
+          id: 'cache-hit',
+          order: 11,
+          label: initCache.label,
+          iconSvg: CACHE_HIT_ICON_SVG,
+          segments: initCache.segments,
+          title: initCache.title,
+          tone: initCache.tone,
+          render(node) {
+            cacheUnitNode = node;
+          },
+          onClick() {
+            activePanelTab = 'session';
+            popoverHandle?.toggle(undefined, { placement: 'bottom' });
+          }
+        });
+      }
+      void updateCacheHitUnitDom(latestSnapshot);
+    } else {
+      if (typeof stopCacheUnit === 'function') {
+        try { stopCacheUnit(); } catch {}
+        stopCacheUnit = null;
+      }
+      cacheUnitNode = null;
+    }
+
+    if (showCompact) {
+      ctx.topbar?.setAvailable?.(true);
+      if (!stopCompactUnit) {
+        const initCompact = buildTopbarCompactUnitData(latestSnapshot, isSessionBusy());
+        stopCompactUnit = ctx.topbar.registerUnit({
+          id: 'compact',
+          order: 12,
+          label: '',
+          iconSvg: COMPACT_ICON_SVG,
+          segments: initCompact.segments,
+          title: initCompact.title,
+          render(node) {
+            compactUnitNode = node;
+            compactUnitNode.disabled = !initCompact.enabled;
+            compactUnitNode.setAttribute?.('aria-disabled', initCompact.enabled ? 'false' : 'true');
+            compactUnitNode.setAttribute?.('aria-label', '压缩上下文 (/compact)');
+          },
+          onClick() {
+            if (isSessionBusy() || !latestSnapshot?.hasSession) return;
+            sendCompactSafely({ preserveDraft: true, reason: 'topbar_manual' });
+          }
+        });
+      }
+      void updateCompactUnitDom(latestSnapshot);
+    } else {
+      if (typeof stopCompactUnit === 'function') {
+        try { stopCompactUnit(); } catch {}
+        stopCompactUnit = null;
+      }
+      compactUnitNode = null;
+    }
+
+    if (!hasAnyTopbarUnit) {
+      ctx.topbar?.setAvailable?.(false);
     }
   }
 
@@ -1088,7 +1488,13 @@ async function mount(ctx) {
         });
       }
     }
-    if (canOpenContextPanel()) {
+    if (settings.showCacheHitBadge !== false) {
+      void updateCacheHitUnitDom(latestSnapshot);
+    }
+    if (settings.showTopbarCompactButton !== false) {
+      void updateCompactUnitDom(latestSnapshot);
+    }
+    if (canOpenContextPanel() || settings.showCacheHitBadge !== false) {
       updatePanelDom(latestSnapshot, latestLiveSpeed);
     }
   }
@@ -1424,6 +1830,8 @@ async function mount(ctx) {
     stopUsageStateSub,
     stopUiSvc,
     () => { if (typeof stopUnit === 'function') stopUnit(); stopUnit = null; unitNode = null; },
+    () => { if (typeof stopCacheUnit === 'function') stopCacheUnit(); stopCacheUnit = null; cacheUnitNode = null; },
+    () => { if (typeof stopCompactUnit === 'function') stopCompactUnit(); stopCompactUnit = null; compactUnitNode = null; },
     () => popoverHandle?.dispose(),
     () => pulseController.dispose(),
     () => { try { Promise.resolve(ctx.state?.set?.('state:context.live@1', null)).catch(() => {}); } catch {} },

@@ -939,6 +939,42 @@ function readCliConversationTranscript(cascadeId, { homeDir = os.homedir(), limi
   }
 }
 
+function extractForkedFromSummary(raw) {
+  if (!isPlainObject(raw)) return null;
+  if (isPlainObject(raw.forkedFrom)) {
+    const cid = typeof raw.forkedFrom.conversationId === 'string' ? raw.forkedFrom.conversationId.trim() : '';
+    if (cid) {
+      const rawStep = raw.forkedFrom.stepIndex;
+      const stepIndex = rawStep !== null && rawStep !== undefined && Number.isFinite(Number(rawStep))
+        ? Math.trunc(Number(rawStep))
+        : null;
+      const stepType = typeof raw.forkedFrom.stepType === 'string' && raw.forkedFrom.stepType.trim()
+        ? raw.forkedFrom.stepType.trim()
+        : null;
+      return { conversationId: cid, stepIndex, stepType };
+    }
+  }
+  const refs = Array.isArray(raw?.trajectory?.parentReferences)
+    ? raw.trajectory.parentReferences
+    : (Array.isArray(raw?.parentReferences) ? raw.parentReferences : null);
+  if (Array.isArray(refs)) {
+    for (const ref of refs) {
+      if (!isPlainObject(ref)) continue;
+      const cid = typeof ref.conversationId === 'string' ? ref.conversationId.trim() : '';
+      if (!cid) continue;
+      const rawStep = ref.stepIndex;
+      const stepIndex = rawStep !== null && rawStep !== undefined && Number.isFinite(Number(rawStep))
+        ? Math.trunc(Number(rawStep))
+        : null;
+      const stepType = typeof ref.stepType === 'string' && ref.stepType.trim()
+        ? ref.stepType.trim()
+        : null;
+      return { conversationId: cid, stepIndex, stepType };
+    }
+  }
+  return null;
+}
+
 function normalizeSessionSummary(cascadeId, raw) {
   const item = isPlainObject(raw) ? raw : {};
   const cleanId = String(cascadeId || item.cascadeId || item.id || '').trim();
@@ -991,6 +1027,7 @@ function normalizeSessionSummary(cascadeId, raw) {
     || tags.some((tag) => SIDE_CHANNEL_TAG_RE.test(tag))
   );
   const lastUserInputTime = item.lastUserInputTime || item.last_user_input_time || null;
+  const forkedFrom = extractForkedFromSummary(item);
 
   return {
     cascadeId: cleanId,
@@ -1006,6 +1043,7 @@ function normalizeSessionSummary(cascadeId, raw) {
     lastModifiedTime,
     lastCompletedTime,
     ...(lastUserInputTime ? { lastUserInputTime } : {}),
+    ...(forkedFrom ? { forkedFrom } : {}),
     hasExplicitUnread: Boolean(item.unread || item.hasUnread),
     workspaceUri: workspaceUri || null,
     workspaces,
@@ -1510,6 +1548,9 @@ async function activate(host) {
       lastModifiedTime,
       lastCompletedTime: traj?.lastCompletedTime || null,
       ...(traj?.lastUserInputTime ? { lastUserInputTime: traj.lastUserInputTime } : {}),
+      ...(extractForkedFromSummary(traj) || extractForkedFromSummary(conv)
+        ? { forkedFrom: extractForkedFromSummary(traj) || extractForkedFromSummary(conv) }
+        : {}),
       hasExplicitUnread: Boolean(traj?.hasExplicitUnread),
       workspaceUri: traj?.workspaceUri || null,
       workspaces: Array.isArray(traj?.workspaces) ? traj.workspaces : [],
@@ -1885,6 +1926,32 @@ async function activate(host) {
       cliTrustedRoots,
       limit: 500
     });
+
+    // Bidirectional annotations.pinned sync: when native ConversationService is authoritative,
+    // reconcile local pinned state if unpinned/pinned in native view.
+    if (Array.isArray(enriched.sessions) && enriched.sessions.length > 0) {
+      let pinReconciled = false;
+      for (const s of enriched.sessions) {
+        if (s.fromConversationService === true && Boolean(s.nativePinned) !== Boolean(s.pinned)) {
+          try {
+            sessionOrgCore.togglePin({ type: 'session', id: s.cascadeId, pinned: Boolean(s.nativePinned) });
+            s.pinned = Boolean(s.nativePinned);
+            pinReconciled = true;
+          } catch {}
+        }
+      }
+      if (pinReconciled) {
+        enriched = sessionOrgCore.enrichSessionsAndOrg({
+          rpcSessions: rpcRes.sessions,
+          allowedRoots,
+          includeArchived,
+          includeCliSessions,
+          includeCliTrustedProjects,
+          cliTrustedRoots,
+          limit: 500
+        });
+      }
+    }
 
     // Sync worktree topology for multi-worktree projects (preserves sessionOrder across upgrade/downgrade)
     if (!orgOnly && !skipWorktrees) {
@@ -2545,10 +2612,22 @@ async function activate(host) {
 
   async function handleTogglePin(body = {}) {
     if (body?.type === 'session' && body?.id) {
-      await callConversationService('UpdateConversation', {
-        conversationId: String(body.id).trim(),
-        annotations: { pinned: Boolean(body.pinned) }
+      const cid = String(body.id).trim();
+      const pinned = Boolean(body.pinned);
+      const convRes = await callConversationService('UpdateConversation', {
+        conversationId: cid,
+        annotations: { pinned }
       }).catch(() => null);
+      if (!convRes && typeof host?.rpc?.call === 'function') {
+        await host.rpc.call('UpdateConversationAnnotations', {
+          cascadeId: cid,
+          annotations: { pinned }
+        }).catch(() => null);
+      }
+      const matched = latestSessions.find((s) => s.cascadeId === cid);
+      if (matched) matched.nativePinned = pinned;
+      const matchedEnriched = latestEnrichedSessions.find((s) => s.cascadeId === cid);
+      if (matchedEnriched) matchedEnriched.pinned = pinned;
     }
     if (isPlainObject(body) && String(body.type || '').trim().toLowerCase().startsWith('project')) {
       const inferredSource = inferProjectSource(body);
@@ -2557,6 +2636,135 @@ async function activate(host) {
       }
     }
     return sessionOrgCore.togglePin(body);
+  }
+
+  async function handleSessionFork(body = {}) {
+    const sourceCascadeId = String(body.cascadeId || body.sourceCascadeId || '').trim();
+    if (!sourceCascadeId) {
+      return { ok: false, statusCode: 400, error: 'INVALID_CASCADE_ID' };
+    }
+    const targetRaw = String(body.target || 'FORK_TARGET_CURRENT_WORKSPACE').trim();
+    const validTargets = new Set([
+      'FORK_TARGET_CURRENT_WORKSPACE',
+      'FORK_TARGET_NEW_WORKTREE',
+      'FORK_TARGET_NEW_WORKSPACE',
+      'FORK_TARGET_UNSPECIFIED'
+    ]);
+    const target = validTargets.has(targetRaw) ? targetRaw : 'FORK_TARGET_CURRENT_WORKSPACE';
+    if (!host?.rpc || typeof host.rpc.call !== 'function' || host.rpc.capabilities?.nativeForkRpc === false) {
+      return { ok: false, statusCode: 503, error: 'FORK_UNAVAILABLE' };
+    }
+
+    let forkAtStepIndex = Number.isInteger(body.forkAtStepIndex) && body.forkAtStepIndex >= 0
+      ? body.forkAtStepIndex
+      : null;
+    let stepType = typeof body.stepType === 'string' && body.stepType.trim() ? body.stepType.trim() : '';
+
+    if (forkAtStepIndex === null) {
+      let steps = [];
+      try {
+        const trajRes = await host.rpc.call('GetCascadeTrajectory', { cascadeId: sourceCascadeId });
+        if (Array.isArray(trajRes?.trajectory?.steps)) {
+          steps = trajRes.trajectory.steps;
+        } else if (Array.isArray(trajRes?.steps)) {
+          steps = trajRes.steps;
+        }
+      } catch {}
+      if (steps.length === 0) {
+        try {
+          const stepsRes = await host.rpc.call('GetCascadeTrajectorySteps', { cascadeId: sourceCascadeId });
+          if (Array.isArray(stepsRes?.steps)) {
+            steps = stepsRes.steps;
+          }
+        } catch {}
+      }
+      for (let i = steps.length - 1; i >= 0; i -= 1) {
+        const st = steps[i];
+        const stType = String(st?.type || st?.stepType || '').trim();
+        if (!/USER_INPUT|USER_MESSAGE/i.test(stType)) {
+          forkAtStepIndex = Number.isInteger(st?.stepIndex) ? st.stepIndex : i;
+          stepType = stType;
+          break;
+        }
+      }
+    }
+
+    if (forkAtStepIndex === null || forkAtStepIndex < 0 || /USER_INPUT|USER_MESSAGE/i.test(stepType)) {
+      return { ok: false, statusCode: 400, error: 'FORK_NO_ELIGIBLE_STEP' };
+    }
+
+    try {
+      const forkRes = await host.rpc.call('ForkConversation', {
+        sourceCascadeId,
+        target,
+        forkAtStepIndex,
+        ...(stepType ? { stepType } : {})
+      });
+      const newCascadeId = String(forkRes?.cascadeId || forkRes?.conversationId || '').trim();
+      if (!newCascadeId) {
+        return { ok: false, statusCode: 502, error: 'FORK_FAILED' };
+      }
+      if (target === 'FORK_TARGET_NEW_WORKTREE') {
+        worktreeDiscovery.invalidateAll?.();
+        if (typeof host?.workspace?.listWorktreeSessions === 'function') {
+          try {
+            latestWorktreeSessionsSnapshot = await host.workspace.listWorktreeSessions({ refresh: true });
+          } catch {}
+        }
+      }
+      return {
+        ok: true,
+        cascadeId: newCascadeId,
+        sourceCascadeId,
+        target,
+        forkAtStepIndex
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        statusCode: 500,
+        error: String(err?.code || 'FORK_FAILED'),
+        detail: String(err?.message || '')
+      };
+    }
+  }
+
+  async function handleSessionMoveProject(body = {}) {
+    const cascadeId = String(body.cascadeId || '').trim();
+    if (!cascadeId) {
+      return { ok: false, statusCode: 400, error: 'INVALID_CASCADE_ID' };
+    }
+    const rawProjectId = typeof body.projectId === 'string' ? body.projectId.trim() : '';
+    const projectId = rawProjectId || 'outside-of-project';
+    if (!host?.rpc || typeof host.rpc.call !== 'function') {
+      return { ok: false, statusCode: 503, error: 'MOVE_PROJECT_UNAVAILABLE' };
+    }
+    let updated = false;
+    try {
+      await host.rpc.call('UpdateConversationAnnotations', {
+        cascadeId,
+        annotations: { projectId }
+      });
+      updated = true;
+    } catch {
+      const convRes = await callConversationService('UpdateConversation', {
+        conversationId: cascadeId,
+        annotations: { projectId }
+      }).catch(() => null);
+      if (convRes) updated = true;
+    }
+    if (!updated) {
+      return { ok: false, statusCode: 503, error: 'MOVE_PROJECT_UNAVAILABLE' };
+    }
+    const matched = latestSessions.find((s) => s.cascadeId === cascadeId);
+    if (matched) {
+      matched.nativeProjectId = projectId === 'outside-of-project' ? null : projectId;
+    }
+    return {
+      ok: true,
+      cascadeId,
+      projectId
+    };
   }
 
   async function handleSessionDelete(body = {}) {
@@ -2684,6 +2892,57 @@ async function activate(host) {
 
     let targetPath = '';
     let resolvedConfiguredBase = null;
+    const wantsNativeWorktree = action === 'add'
+      && body.useNativeWorktree === true
+      && !String(body.basePath || '').trim()
+      && !configuredBasePath.trim()
+      && !body.customPathProvided
+      && !body.startPoint
+      && body.createBranch !== false
+      && !useDefaultPath
+      && typeof host?.rpc?.call === 'function'
+      && host?.rpc?.capabilities?.nativeWorktreeRpc !== false;
+
+    if (wantsNativeWorktree) {
+      try {
+        const repoUri = typeof workspaceOrg.pathToFileUri === 'function'
+          ? workspaceOrg.pathToFileUri(repoRoot)
+          : `file://${repoRoot}`;
+        const nativeRes = await host.rpc.call('CreateWorktree', {
+          repoUri,
+          ...(cleanBranch ? { branch: cleanBranch } : {})
+        });
+        const listed = await worktreeDiscovery.listWorktrees({ root: repoRoot, refresh: true });
+        worktreeDiscovery.invalidate(repoRoot, { action: 'add', worktrees: listed.worktrees || [] });
+        if (typeof host?.workspace?.listWorktreeSessions === 'function') {
+          try {
+            latestWorktreeSessionsSnapshot = await host.workspace.listWorktreeSessions({ refresh: true });
+          } catch {}
+        }
+        return {
+          ...listed,
+          action: 'add',
+          origin: 'native',
+          targetPath: nativeRes?.worktreePath || nativeRes?.path || '',
+          branch: nativeRes?.branch || cleanBranch
+        };
+      } catch (err) {
+        const code = String(err?.code || '');
+        const msg = String(err?.message || '');
+        const isUnsupported = code === 'RPC_METHOD_NOT_ALLOWED'
+          || /not allowed|unimplemented|not found|unsupported/i.test(msg);
+        if (!isUnsupported && !String(body.path || '').trim()) {
+          return {
+            ok: false,
+            statusCode: 400,
+            error: code || 'GIT_WORKTREE_ADD_FAILED',
+            ...(msg ? { detail: msg } : {})
+          };
+        }
+        // Fall back to host.git.createWorktree when CreateWorktree is unsupported
+      }
+    }
+
     if (action === 'add') {
       const resolved = resolveWorktreeTarget({
         repoRoot,
@@ -3453,6 +3712,8 @@ async function activate(host) {
       return sessionOrgCore.reorderOrg(payload);
     }));
     disposers.push(host.bridge.registerRoute('/session/create', (body) => handleSessionCreate(body)));
+    disposers.push(host.bridge.registerRoute('/session/fork', (body) => handleSessionFork(body)));
+    disposers.push(host.bridge.registerRoute('/session/move-project', (body) => handleSessionMoveProject(body)));
     disposers.push(host.bridge.registerRoute('/session/rename', (body) => handleSessionRename(body)));
     disposers.push(host.bridge.registerRoute('/session/archive', (body) => handleSessionArchive(body)));
     disposers.push(host.bridge.registerRoute('/session/delete', (body) => handleSessionDelete(body)));

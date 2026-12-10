@@ -449,7 +449,7 @@ function isCustomizationsRouteActive(win, doc) {
   if (explicitMarker && !isInsideOwnElement(explicitMarker)) return true;
 
   const activeNav = doc.querySelector(
-    '[data-testid="sidebar-navigation-items"] a[href*="/customizations"][aria-current="page"], [data-testid="sidebar-navigation-items"] a[href*="/personalization"][aria-current="page"], [data-testid="sidebar-navigation-items"] a[href*="/plugins"][aria-current="page"], [data-testid="sidebar-navigation-items"] [data-active="true"][data-testid*="customiz"], [data-testid="sidebar-navigation-items"] [data-active="true"][data-testid*="plugin"]'
+    '[data-testid="sidebar-navigation-items"] a[href*="/customizations"][aria-current="page"], [data-testid="sidebar-navigation-items"] a[href*="/personalization"][aria-current="page"], [data-testid="sidebar-navigation-items"] a[href*="/plugins"][aria-current="page"], [data-testid="sidebar-navigation-items"] [data-active="true"][data-testid*="customiz"], [data-testid="sidebar-navigation-items"] [data-active="true"][data-testid*="plugin"], [data-testid="plugins-section"] a[href*="/plugins"][aria-current="page"], [data-testid="plugins-section"] [data-active="true"]'
   );
   if (activeNav && !isInsideOwnElement(activeNav)) return true;
 
@@ -482,6 +482,34 @@ function resolveContentBodyBelowTitlebar(paneRoot) {
     cur = parent;
   }
   return paneRoot;
+}
+
+function findNativeSidebarRoot(doc) {
+  if (!doc || typeof doc.querySelector !== 'function') return null;
+  const selectors = [
+    'aside[data-testid="sidebar-panel"]',
+    'aside:has([data-testid="plugins-section"])',
+    'aside:has([data-testid="conversation-list-sidebar"])',
+    'aside:has([data-testid="sidebar-navigation-items"])',
+    'aside.bg-sidebar',
+    'aside'
+  ];
+  for (const sel of selectors) {
+    try {
+      const el = doc.querySelector(sel);
+      if (el && !isInsideOwnElement(el)) return el;
+    } catch {
+      // ignore unsupported :has() in minimal mock DOMs
+    }
+  }
+  const fallbackChild = doc.querySelector('[data-testid="plugins-section"]')
+    || doc.querySelector('[data-testid="conversation-list-sidebar"]')
+    || doc.querySelector('[data-testid="sidebar-navigation-items"]');
+  if (fallbackChild && typeof fallbackChild.closest === 'function') {
+    const aside = fallbackChild.closest('aside');
+    if (aside && !isInsideOwnElement(aside)) return aside;
+  }
+  return null;
 }
 
 function findNativeCustomizationsContainer(doc) {
@@ -543,7 +571,7 @@ function findNativeCustomizationsContainer(doc) {
     }
   }
 
-  const sidebar = doc.querySelector('aside[data-testid="sidebar-panel"]');
+  const sidebar = findNativeSidebarRoot(doc);
   const mains = typeof doc.querySelectorAll === 'function' ? Array.from(doc.querySelectorAll('main') || []) : [];
   for (const m of mains) {
     if (!m || isInsideOwnElement(m) || m === doc.body) continue;
@@ -567,9 +595,11 @@ function findNativeCustomizationsContainer(doc) {
 function findNativeCustomizationsNavTrigger(doc) {
   if (!doc || typeof doc.querySelectorAll !== 'function') return null;
   const scopes = [];
+  const pluginsSection = doc.querySelector?.('[data-testid="plugins-section"]');
+  if (pluginsSection && !isInsideOwnElement(pluginsSection)) scopes.push(pluginsSection);
   const nav = doc.querySelector?.('[data-testid="sidebar-navigation-items"]');
-  if (nav) scopes.push(nav);
-  const sidebar = doc.querySelector?.('aside[data-testid="sidebar-panel"]');
+  if (nav && !scopes.includes(nav)) scopes.push(nav);
+  const sidebar = findNativeSidebarRoot(doc);
   if (sidebar && !scopes.includes(sidebar)) scopes.push(sidebar);
 
   const testIdRe = /(?:customiz|personaliz|plugin)/i;
@@ -581,7 +611,7 @@ function findNativeCustomizationsNavTrigger(doc) {
     for (const el of els) {
       if (!el || isInsideOwnElement(el)) continue;
       const tid = String(el.getAttribute?.('data-testid') || '').trim();
-      if (tid === 'sidebar-navigation-items') continue;
+      if (tid === 'sidebar-navigation-items' || tid === 'plugins-section') continue;
       if (tid && testIdRe.test(tid)) return el;
       const href = String(el.getAttribute?.('href') || '').trim();
       if (href && hrefRe.test(href)) return el;

@@ -2048,3 +2048,54 @@ test('方案 A 兜底：standalone-page 模式下点击「从市场安装」关�
     fs.rmSync(fx.root, { recursive: true, force: true });
   }
 });
+
+test('AGYD-166 v2.39 侧边栏兼容：缺失 sidebar-panel 时兜底定位容器，并识别 plugins-section 折叠区触发器', () => {
+  const {
+    findNativeCustomizationsContainer,
+    findNativeCustomizationsNavTrigger,
+    isCustomizationsRouteActive
+  } = renderer;
+
+  const doc = createMockDocument();
+  const layout = createMockElement('div', doc);
+  layout.setAttribute('class', 'layout');
+
+  const aside = createMockElement('aside', doc);
+  aside.setAttribute('class', 'bg-sidebar');
+
+  const pluginsSection = createMockElement('div', doc);
+  pluginsSection.setAttribute('data-testid', 'plugins-section');
+
+  const pluginsHeaderBtn = createMockElement('button', doc);
+  pluginsHeaderBtn.setAttribute('data-testid', 'plugins-section-header');
+  pluginsHeaderBtn.setAttribute('type', 'button');
+  pluginsHeaderBtn.textContent = 'Plugins';
+
+  const pluginsActiveLink = createMockElement('a', doc);
+  pluginsActiveLink.setAttribute('href', '/plugins');
+  pluginsActiveLink.setAttribute('aria-current', 'page');
+  pluginsActiveLink.textContent = 'Plugins';
+
+  pluginsSection.appendChild(pluginsHeaderBtn);
+  pluginsSection.appendChild(pluginsActiveLink);
+  aside.appendChild(pluginsSection);
+
+  const contentPane = createMockElement('div', doc);
+  contentPane.setAttribute('class', 'content-pane');
+  contentPane.setAttribute('data-testid', 'v239-content-pane');
+
+  layout.appendChild(aside);
+  layout.appendChild(contentPane);
+  doc.body.appendChild(layout);
+
+  const win = { location: { pathname: '/' } };
+  assert.equal(isCustomizationsRouteActive(win, doc), true);
+
+  const trigger = findNativeCustomizationsNavTrigger(doc);
+  assert.ok(trigger, 'Must find nav trigger inside v2.39 plugins-section without sidebar-panel');
+  assert.equal(trigger.getAttribute('data-testid'), 'plugins-section-header');
+
+  const container = findNativeCustomizationsContainer(doc);
+  assert.ok(container, 'Must resolve content pane sibling when aside[data-testid="sidebar-panel"] is absent');
+  assert.equal(container.getAttribute('data-testid'), 'v239-content-pane');
+});

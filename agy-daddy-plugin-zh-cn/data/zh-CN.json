@@ -4287,7 +4287,34 @@
     "Key": "键名",
     "Value": "值",
     "Type": "类型",
-    "e.g. Api-Token": "例如：Api-Token"
+    "e.g. Api-Token": "例如：Api-Token",
+    "Organize by": "组织方式",
+    "Projects & Groups": "项目与分组",
+    "Manual order": "手动排序",
+    "Latest reply": "最新回复",
+    "Status filter": "状态筛选",
+    "Worktree scope": "工作树范围",
+    "Active only": "仅活跃",
+    "Show CLI sessions": "显示 CLI 会话",
+    "Show CLI trusted projects": "显示 CLI 信任项目",
+    "No conversations match the current filter": "没有符合当前筛选条件的会话",
+    "Move to Project": "移动到项目",
+    "Side Question running": "旁路提问运行中",
+    "Side Question completed": "旁路提问已完成",
+    "Side Question completed (unread)": "旁路提问已完成（未读）",
+    "Mark Side Question read": "标为旁路已读",
+    "Jump to unread Side Question": "跳转到未读旁路提问",
+    "View running Side Question": "查看运行中的旁路提问",
+    "Focused Side Question": "已定位到旁路提问",
+    "Fork in Current Folder": "在当前目录分叉",
+    "Fork in New Git Worktree": "在新 Git 工作树分叉",
+    "Fork in New Worktree": "在新建工作树分叉",
+    "Forked conversation created": "已创建分叉会话",
+    "No completed step available to fork yet": "暂无可分叉的已完成步骤",
+    "This conversation has no non-user steps to fork from yet": "当前会话尚无非用户消息步骤，暂不支持分叉",
+    "Cannot fork: conversation has no assistant steps yet": "无法分叉：会话尚无助手步骤",
+    "Opened a new native conversation in this worktree": "已在此工作树中打开新的原生会话",
+    "Open Plugin": "打开插件"
   },
   "patterns": [
     {
@@ -5648,11 +5675,11 @@
     },
     {
       "regex": "^Select Sidebar Item ([1-9])$",
-      "replacement": "选择侧栏第  项"
+      "replacement": "选择侧栏第 $1 项"
     },
     {
       "regex": "^Show (\\d+) More$",
-      "replacement": "再显示  项"
+      "replacement": "再显示 $1 项"
     },
     {
       "regex": "^((?:Gemini|Claude|GPT|o[134])[^()]*?)\\s*\\(High\\)$",

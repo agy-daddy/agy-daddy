@@ -4,8 +4,8 @@ Agy-Daddy 官方 Layer 1 终端与多路复用器启动插件：顶栏 CLI 胶�
 
 - **npm 包名**：`@agy-daddy/plugin-cli`
 - **Layer 层级**：Layer 1（接入与工作区层）
-- **信任等级**：官方 `T0`（声明 `dom:write`、`bridge:route`、`process:spawn`、`fs:brain-read`、`rpc:read` 权限）
-- **适用场景**：一键从当前会话工作区启动独立终端 CLI（Terminal、iTerm2、Ghostty、Warp、Rex、WezTerm、tmux、Windows Terminal、PowerShell 等）。
+- **信任等级**：官方 `T0`（声明 `dom:read`、`dom:write`、`bridge:route`、`process:spawn`、`fs:brain-read`、`rpc:read` 权限）
+- **适用场景**：一键从当前会话工作区启动独立终端 CLI（Terminal、iTerm2、Ghostty、Warp、Rex、WezTerm、tmux、Windows Terminal、PowerShell 等），以及在聊天区 Shell 代码块一键 `▶ 运行` 并于下方展开内嵌流式输出抽屉。
 
 ---
 
@@ -13,6 +13,13 @@ Agy-Daddy 官方 Layer 1 终端与多路复用器启动插件：顶栏 CLI 胶�
 
 - **跨平台终端集成**：智能探测并支持 macOS、Linux 与 Windows 下的主流终端与复用器（Terminal、iTerm2、Alacritty、Kitty、Ghostty、Warp、Rex、WezTerm、tmux、Windows Terminal、PowerShell）。
 - **工作区上下文与环境继承**：自动识别当前 Antigravity 会话的工作区绝对路径，并软消费可选 `proxy.getCliEnv()` 自动继承代理环境变量（`127.0.0.1:18766`）与真彩色支持。
+- **聊天区 Shell 代码块一键运行与内嵌抽屉**：自动识别对话区 `bash` / `sh` / `zsh` / `shell` / `console` / `terminal` 代码块（严格排除非 Shell 语言、编辑器区域与终端输出卡片），支持内嵌流式输出抽屉（实时 `stdout`/`stderr`、工作目录 `cwd`、耗时、退出码、停止进程组/重跑/复制/收起）及 `Shift + 点击` /「终端」按钮在系统终端中运行。
+- **安全与防挂死保护**：
+  - 高危破坏性命令（如 `rm -rf /`、`mkfs`、`dd if=` 等）弹出明确二次确认，绝不静默执行；
+  - 可能导致重启/退出宿主 `Antigravity` 的命令自动切至独立系统终端执行；
+  - 独立进程组（`detached`）确保点击「停止」或超时熔断时彻底杀干净子进程树；
+  - Remote SSH 窗口自动安全禁用本机运行按钮，防止误在本机执行远端命令；
+  - 输出超过 `codeBlockMaxOutputBytes` 时安全截断并提示。
 - **参数安全转义**：严格转义 `muxHost`、自定义启动参数与工作路径，拦截命令注入。
 - **安全默认值**：
   - `cliPermissionMode: "default"`：默认保持标准权限模式，不默认开启免审核高危模式；
@@ -51,6 +58,10 @@ agy-daddy plugin install npm:@agy-daddy/plugin-cli
 | `cliPermissionMode` | `enum` | `"default"` | 启动权限模式：设置启动 agy 时的工具执行权限策略；可选 `default`（标准）或 `bypass`（免审核，仅建议在受信任工作区使用） |
 | `cliDefaultCommand` | `string` | `""` | 默认启动命令：根据模型与权限选项自动拼接生成，支持直接编辑或追加参数 |
 | `quickCommands` | `list` | `[]` | 自定义快捷启动命令：添加任意终端命令用于顶栏快速启动（如 claude、codex、npm run dev 等），可选择固定在顶栏或收纳进 CLI 菜单 |
+| `enableCodeBlockRunner` | `boolean` | `true` | 启用聊天区 Shell 代码块一键运行：在对话区 Shell 代码块操作栏挂载 `▶ 运行` 按钮与内嵌流式输出抽屉 |
+| `codeBlockDefaultMode` | `enum` | `"inline"` | 代码块默认运行方式：可选 `"inline"`（内嵌流式抽屉）或 `"external-terminal"`（系统独立终端）；`Shift + 点击` 可临时切换 |
+| `codeBlockMaxOutputBytes` | `number` | `262144` | 单次最大输出保留字节数（4096–4194304）：超出后安全截断以保护渲染性能 |
+| `codeBlockTimeoutSec` | `number` | `120` | 单次命令超时熔断时长（5–3600 秒）：超时后自动终止整个进程组 |
 
 ### 声明式操作（Actions）
 - **在新终端启动 CLI (`launch`)**：触发命令 `cli.launch`。
@@ -61,11 +72,13 @@ agy-daddy plugin install npm:@agy-daddy/plugin-cli
 
 严格依据 `agy-plugin.json` 声明：
 
-- **Permissions**：`dom:write`、`bridge:route`、`process:spawn`、`fs:brain-read`、`rpc:read`
+- **Permissions**：`dom:read`、`dom:write`、`bridge:route`、`process:spawn`、`fs:brain-read`、`rpc:read`
 - **Requires Anchors**：
   - `topbar.rightCluster`：顶栏右侧集群锚点（用于挂载 CLI 启动胶囊）
 - **Services (provides)**：
   - `cli`（版本 `1.0.0`，realm: `node`）
+- **Events (provides)**：
+  - `cli:run-output@1`（内嵌代码块流式输出与状态变更事件）
 - **Consumes Services**：
   - `proxy`（版本 `^1.0.0`，optional: `true`）
 - **Commands (contributes)**：

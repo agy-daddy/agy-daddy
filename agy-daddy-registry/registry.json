@@ -112,6 +112,7 @@
         "tmux"
       ],
       "permissions": [
+        "dom:read",
         "dom:write",
         "bridge:route",
         "process:spawn",
@@ -125,7 +126,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-cli",
       "localRepo": "agy-daddy-plugin-cli",
-      "manifestSha512": "sha512-LKXPVqIoApf4iou6o8ZiRSaxRsEOG+EJmyDNpZYTEjixROXGIEm0j16CLA6b5+wHgUEOfQF0SlaBVARyIY1c/Q==",
+      "manifestSha512": "sha512-Av/da1MIjZtRoxBgudRwbD9hIzgXZvRa8yZQLw2051BHSAKn8n0v3cJMKtOlk4rRHvR+Cgm+S9VJ4j7LHFPh5Q==",
       "displayName": {
         "zh-CN": "CLI 终端启动器",
         "en": "CLI Terminal Launcher"

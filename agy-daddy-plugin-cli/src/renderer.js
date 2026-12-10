@@ -1,5 +1,7 @@
 'use strict';
 
+const { CODE_BLOCK_RUNNER_CSS, createCodeBlockRunner } = require('./code-block-runner');
+
 let disposers = [];
 
 const TERMINAL_ICON_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">'
@@ -207,6 +209,10 @@ async function mount(ctx) {
     cliPermissionMode: 'default',
     cliDefaultCommand: '',
     quickCommands: [],
+    enableCodeBlockRunner: true,
+    codeBlockDefaultMode: 'inline',
+    codeBlockMaxOutputBytes: 262144,
+    codeBlockTimeoutSec: 120,
     ...(ctx.settings.get() || {})
   };
   const quickUnits = new Map();
@@ -215,6 +221,9 @@ async function mount(ctx) {
   let popoverNode = null;
   let popover = null;
 
+  const stopRunnerStyles = typeof ctx.styles?.inject === 'function'
+    ? ctx.styles.inject(CODE_BLOCK_RUNNER_CSS, { scope: 'document', id: 'cli-code-block-runner-styles' })
+    : () => {};
   const stopStyles = typeof ctx.styles?.inject === 'function'
     ? ctx.styles.inject(CLI_POPOVER_CSS, { scope: 'shadow', id: 'cli-popover-styles' })
     : () => {};
@@ -465,6 +474,33 @@ async function mount(ctx) {
 
   syncQuickUnits();
 
+  const docRef = globalThis.document;
+  const winRef = globalThis.window || globalThis;
+  const useHostSharedDom = Boolean(
+    typeof ctx?.events?.on === 'function'
+    && docRef?.documentElement?.getAttribute?.('data-agy-shared-dom-signal') === '1'
+  );
+  const copyRunnerText = async (text) => {
+    if (typeof ctx.clipboard?.writeText === 'function') {
+      return ctx.clipboard.writeText(text);
+    }
+    if (typeof globalThis.navigator?.clipboard?.writeText === 'function') {
+      return globalThis.navigator.clipboard.writeText(text);
+    }
+  };
+  const codeBlockRunner = docRef
+    ? createCodeBlockRunner({
+      doc: docRef,
+      win: winRef,
+      bridge: ctx.bridge,
+      getSettings: () => settings,
+      collectWorkspaceContext: () => collectClickWorkspaceContext(ctx, docRef, contextCascadeId),
+      subscribeDomMutation: useHostSharedDom ? (cb) => ctx.events.on('host:dom-mutated@1', cb) : null,
+      subscribeRunOutput: typeof ctx?.events?.on === 'function' ? (cb) => ctx.events.on('cli:run-output@1', cb) : null,
+      copyText: copyRunnerText
+    })
+    : null;
+
   const stopSettingsSub = ctx.settings.onChange((nextValues) => {
     if (nextValues && typeof nextValues === 'object') {
       settings = { ...settings, ...nextValues };
@@ -474,10 +510,14 @@ async function mount(ctx) {
       });
       syncQuickUnits();
       renderPopover();
+      codeBlockRunner?.refresh?.();
     }
   });
 
   disposers.push(
+    () => {
+      try { codeBlockRunner?.dispose?.(); } catch {}
+    },
     () => {
       for (const tid of feedbackTimers.values()) {
         clearTimeout(tid);
@@ -498,6 +538,7 @@ async function mount(ctx) {
     stopUnit,
     stopSettingsSub,
     stopContextSub,
+    stopRunnerStyles,
     stopStyles
   );
 }

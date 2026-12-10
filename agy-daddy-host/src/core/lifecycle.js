@@ -5,9 +5,9 @@ const os = require('os');
 const path = require('path');
 const { execFile, spawn, spawnSync } = require('child_process');
 const { resolveRuntime } = require('./runtime-resolver');
-const { getStateDir, isTestMode } = require('./paths');
+const { getStateDir, getHostSettingsPath, isTestMode } = require('./paths');
 const { inspectAntigravityHostProcess, resolveActiveCdpTarget } = require('./cdp');
-const { makeHostRelaunchRecord, writeHostRelaunch } = require('./storage');
+const { makeHostRelaunchRecord, writeHostRelaunch, safeReadJsonSync } = require('./storage');
 const {
   ensureMacTrayAppBundle,
   resolveDefaultMacApplicationsDir,
@@ -736,6 +736,168 @@ function findAntigravityApp(options = {}) {
   return 'antigravity';
 }
 
+function validateTargetAppPath(rawPath, options = {}) {
+  const platform = options.platform || process.platform;
+  const fsImpl = options.fs || options.fsImpl || fs;
+  const homeDir = options.homeDir || os.homedir();
+  const allowEmpty = Boolean(options.allowEmpty);
+
+  if (rawPath === undefined || rawPath === null) {
+    if (allowEmpty) return { ok: true, empty: true, path: '', code: null, error: null };
+    return { ok: false, empty: false, path: '', code: 'INVALID_TYPE', error: '目标客户端路径必须为字符串' };
+  }
+  if (typeof rawPath !== 'string') {
+    return { ok: false, empty: false, path: '', code: 'INVALID_TYPE', error: '目标客户端路径必须为字符串' };
+  }
+  if (rawPath.includes('\0')) {
+    return { ok: false, empty: false, path: '', code: 'NULL_BYTE', error: '目标客户端路径不能包含空字节 (\\0)' };
+  }
+
+  const trimmed = rawPath.trim();
+  if (!trimmed) {
+    if (allowEmpty) return { ok: true, empty: true, path: '', code: null, error: null };
+    return { ok: false, empty: false, path: '', code: 'EMPTY_PATH', error: '目标客户端路径不能为空' };
+  }
+
+  const pathImpl = platform === 'win32' ? path.win32 : (platform === 'darwin' || platform === 'linux' ? path.posix : path);
+  let expanded = trimmed;
+  if (expanded === '~') {
+    expanded = homeDir;
+  } else if (expanded.startsWith('~/') || expanded.startsWith('~\\')) {
+    expanded = pathImpl.join(homeDir, expanded.slice(2));
+  }
+  const resolved = pathImpl.isAbsolute(expanded)
+    ? pathImpl.normalize(expanded).replace(/[\\/]+$/, (m) => (resolvedIsRoot(expanded, platform) ? m : ''))
+    : pathImpl.resolve(expanded);
+
+  if (options.skipFsCheck === true) {
+    return { ok: true, empty: false, path: resolved, code: null, error: null };
+  }
+
+  let stat = null;
+  try {
+    if (!fsImpl.existsSync(resolved)) {
+      return { ok: false, empty: false, path: resolved, code: 'PATH_NOT_FOUND', error: `目标客户端路径不存在: ${resolved}` };
+    }
+    stat = fsImpl.statSync(resolved);
+  } catch {
+    return { ok: false, empty: false, path: resolved, code: 'PATH_NOT_FOUND', error: `无法访问目标客户端路径: ${resolved}` };
+  }
+
+  if (platform === 'darwin') {
+    if (stat.isDirectory()) {
+      if (!/\.app$/i.test(resolved)) {
+        return { ok: false, empty: false, path: resolved, code: 'INVALID_TARGET', error: `macOS 目标目录必须为 .app 应用包: ${resolved}` };
+      }
+      return { ok: true, empty: false, path: resolved, code: null, error: null };
+    }
+    if (stat.isFile()) {
+      if (typeof fsImpl.accessSync === 'function') {
+        try {
+          fsImpl.accessSync(resolved, fs.constants.X_OK);
+        } catch {
+          return { ok: false, empty: false, path: resolved, code: 'NOT_EXECUTABLE', error: `目标文件不可执行: ${resolved}` };
+        }
+      }
+      return { ok: true, empty: false, path: resolved, code: null, error: null };
+    }
+    return { ok: false, empty: false, path: resolved, code: 'INVALID_TARGET', error: `不支持的 macOS 目标路径类型: ${resolved}` };
+  }
+
+  if (platform === 'win32') {
+    if (!stat.isFile() || !/\.exe$/i.test(resolved)) {
+      return { ok: false, empty: false, path: resolved, code: 'INVALID_TARGET', error: `Windows 目标路径必须为存在的 .exe 可执行文件: ${resolved}` };
+    }
+    return { ok: true, empty: false, path: resolved, code: null, error: null };
+  }
+
+  if (!stat.isFile()) {
+    return { ok: false, empty: false, path: resolved, code: 'INVALID_TARGET', error: `Linux 目标路径必须为可执行文件（不能是目录）: ${resolved}` };
+  }
+  if (typeof fsImpl.accessSync === 'function') {
+    try {
+      fsImpl.accessSync(resolved, fs.constants.X_OK);
+    } catch {
+      return { ok: false, empty: false, path: resolved, code: 'NOT_EXECUTABLE', error: `Linux 目标文件不可执行: ${resolved}` };
+    }
+  }
+  return { ok: true, empty: false, path: resolved, code: null, error: null };
+}
+
+function resolvedIsRoot(p, platform) {
+  if (platform === 'win32') return /^[A-Za-z]:[\\/]?$/.test(p);
+  return p === '/';
+}
+
+function resolveTargetAppPath(options = {}) {
+  const platform = options.platform || process.platform;
+  const env = options.env || process.env;
+  const fsImpl = options.fs || options.fsImpl || fs;
+  const homeDir = options.homeDir || os.homedir();
+  const autoDetectedPath = findAntigravityApp({ platform, env, fsImpl, homeDir });
+
+  let settingsTarget = '';
+  if (options.hostSettings && typeof options.hostSettings === 'object') {
+    settingsTarget = options.hostSettings.targetAppPath;
+  } else {
+    try {
+      const settingsPath = getHostSettingsPath({ stateDir: options.stateDir, homeDir, platform });
+      const readRes = safeReadJsonSync(settingsPath, null, { quarantineCorrupt: false });
+      settingsTarget = readRes?.data?.targetAppPath ?? '';
+    } catch {
+      settingsTarget = '';
+    }
+  }
+
+  const candidates = [
+    { source: 'cli', value: options.appPath },
+    { source: 'env', value: env.AGY_DADDY_APP_PATH },
+    { source: 'settings', value: settingsTarget }
+  ];
+
+  for (const cand of candidates) {
+    if (cand.value === undefined || cand.value === null) continue;
+    if (typeof cand.value === 'string' && cand.value.trim() === '' && !cand.value.includes('\0')) continue;
+    const validation = validateTargetAppPath(cand.value, {
+      platform,
+      fsImpl,
+      homeDir,
+      skipFsCheck: Boolean(options.skipFsCheck),
+      allowEmpty: false
+    });
+    if (validation.ok) {
+      return {
+        ok: true,
+        targetAppPath: validation.path,
+        source: cand.source,
+        configuredPath: validation.path,
+        autoDetectedPath,
+        error: null,
+        code: null
+      };
+    }
+    return {
+      ok: false,
+      targetAppPath: null,
+      source: cand.source,
+      configuredPath: typeof cand.value === 'string' ? cand.value.trim() : String(cand.value),
+      autoDetectedPath,
+      error: validation.error,
+      code: validation.code
+    };
+  }
+
+  return {
+    ok: true,
+    targetAppPath: autoDetectedPath,
+    source: 'auto',
+    configuredPath: null,
+    autoDetectedPath,
+    error: null,
+    code: null
+  };
+}
+
 function defaultIsPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
@@ -1093,6 +1255,8 @@ module.exports = {
   planAntigravityRestart,
   findMacAntigravityApp,
   findAntigravityApp,
+  validateTargetAppPath,
+  resolveTargetAppPath,
   focusAntigravityAppWindow,
   relaunchAntigravityWithCdp,
   checkAndPullGitUpdate

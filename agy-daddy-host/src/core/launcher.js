@@ -11,7 +11,7 @@ const { createLiveWatchdog, defaultSendSystemNotification } = require('./live-wa
 const { FAULT_CHANGED, UPGRADE_TAKEOVER_FAILED } = require('./health-snapshot');
 const { registerStandaloneDiagnostics } = require('./diagnostics-page');
 const { inspectAntigravityHostProcess, resolveActiveCdpTarget } = require('./cdp');
-const { findAntigravityApp, relaunchAntigravityWithCdp, sanitizeHostAppLaunchEnv } = require('./lifecycle');
+const { findAntigravityApp, resolveTargetAppPath, relaunchAntigravityWithCdp, sanitizeHostAppLaunchEnv } = require('./lifecycle');
 
 function readLauncherLock(stateDir = getStateDir()) {
   const lockPath = path.join(stateDir, 'launcher.lock');
@@ -46,7 +46,23 @@ function createLauncherController(options = {}) {
   const platform = options.platform || process.platform;
   const env = options.env || process.env;
   const stateDir = options.stateDir || getStateDir(options);
-  const appPath = options.appPath || findAntigravityApp({ platform, env });
+  const resolvedTargetApp = resolveTargetAppPath({
+    appPath: options.appPath,
+    env,
+    platform,
+    stateDir,
+    fsImpl: options.fs,
+    skipFsCheck: typeof options.spawnFn === 'function'
+  });
+  if (!resolvedTargetApp.ok) {
+    const err = new Error(resolvedTargetApp.error || 'Invalid target Antigravity app path');
+    err.code = resolvedTargetApp.code || 'INVALID_TARGET_APP_PATH';
+    err.source = resolvedTargetApp.source;
+    err.autoDetectedPath = resolvedTargetApp.autoDetectedPath;
+    throw err;
+  }
+  const appPath = resolvedTargetApp.targetAppPath;
+  const targetAppPathSource = resolvedTargetApp.source;
 
   const spawnFn = options.spawnFn || spawn;
   const spawnSyncFn = options.spawnSyncFn || spawnSync;
@@ -232,6 +248,7 @@ function createLauncherController(options = {}) {
     const opts = {
       ...(options.daemonOptions || {}),
       stateDir,
+      ...(options.appPath ? { appPath: options.appPath } : {}),
       plugins: options.plugins,
       trayManager,
       onLaunchAntigravity: () => launchAntigravityEnhanced(),
@@ -535,6 +552,8 @@ function createLauncherController(options = {}) {
       ok: true,
       appName: trayManager.appName,
       port: started.port,
+      targetAppPath: appPath,
+      targetAppPathSource,
       activePlugins: Array.from(daemon.activePlugins.keys()),
       activationErrors: started.activationErrors || [],
       trayItems: trayManager.buildMenuModel().length,
@@ -559,6 +578,8 @@ function createLauncherController(options = {}) {
     getState: () => ({
       running,
       restartCount,
+      targetAppPath: appPath,
+      targetAppPathSource,
       trayStarted: trayManager.started,
       trayVisible: trayManager.visible !== false,
       daemonRunning: Boolean(daemon?.running),

@@ -29,6 +29,9 @@
     updateCheckInterval: '6h',
     updateSourcePreference: 'auto',
     npmRegistryUrl: '',
+    targetAppPath: '',
+    targetAppPathEffective: '',
+    targetAppPathSource: 'auto',
     githubTokenConfigured: false,
     githubTokenSource: 'none'
   };
@@ -716,6 +719,15 @@
     const resolvedNpmRegistryUrl = isValidHttpUrlOrEmpty(incomingHostSettings.npmRegistryUrl)
       ? normalizeNpmRegistryUrlInput(incomingHostSettings.npmRegistryUrl)
       : DEFAULT_HOST_SETTINGS.npmRegistryUrl;
+    const resolvedTargetAppPath = typeof incomingHostSettings.targetAppPath === 'string' && !incomingHostSettings.targetAppPath.includes('\0')
+      ? incomingHostSettings.targetAppPath.trim()
+      : DEFAULT_HOST_SETTINGS.targetAppPath;
+    const resolvedTargetAppSource = ['cli', 'env', 'settings', 'auto'].includes(incomingHostSettings.targetAppPathSource)
+      ? incomingHostSettings.targetAppPathSource
+      : (resolvedTargetAppPath ? 'settings' : 'auto');
+    const resolvedTargetAppEffective = typeof incomingHostSettings.targetAppPathEffective === 'string'
+      ? incomingHostSettings.targetAppPathEffective.trim()
+      : resolvedTargetAppPath;
 
     const state = {
       disposed: false,
@@ -738,6 +750,9 @@
         updateCheckInterval: resolvedUpdateCheckInterval,
         updateSourcePreference: resolvedUpdateSourcePreference,
         npmRegistryUrl: resolvedNpmRegistryUrl,
+        targetAppPath: resolvedTargetAppPath,
+        targetAppPathEffective: resolvedTargetAppEffective,
+        targetAppPathSource: resolvedTargetAppSource,
         githubTokenConfigured: Boolean(incomingHostSettings.githubTokenConfigured),
         githubTokenSource: ['settings', 'env', 'none'].includes(incomingHostSettings.githubTokenSource)
           ? incomingHostSettings.githubTokenSource
@@ -810,6 +825,9 @@
       manageInstallSpec: '',
       manageCopyMode: false,
       npmRegistryDraft: null,
+      targetAppPathDraft: null,
+      targetAppPathError: '',
+      targetAppResolutionFetched: false,
       githubTokenDraft: '',
       managePendingPerm: null,
       managePendingUpdateConfirm: null,
@@ -1627,6 +1645,18 @@
       if (patch.npmRegistryUrl !== undefined && isValidHttpUrlOrEmpty(patch.npmRegistryUrl)) {
         state.hostSettings.npmRegistryUrl = normalizeNpmRegistryUrlInput(patch.npmRegistryUrl);
       }
+      if (patch.targetAppPath !== undefined) {
+        const rawTarget = patch.targetAppPath === null ? '' : String(patch.targetAppPath);
+        if (rawTarget.includes('\0')) {
+          return { ok: false, error: '目标客户端路径不能包含空字节 (\\0)' };
+        }
+        const trimmedTarget = rawTarget.trim();
+        if (!hasBridgeAvailable()) {
+          state.hostSettings.targetAppPath = trimmedTarget;
+          state.hostSettings.targetAppPathEffective = trimmedTarget;
+          state.hostSettings.targetAppPathSource = trimmedTarget ? 'settings' : 'auto';
+        }
+      }
       if (typeof patch.githubToken === 'string') {
         const hasTok = Boolean(patch.githubToken.trim());
         if (hasTok) {
@@ -1653,6 +1683,19 @@
           if (typeof res.values.githubTokenSource === 'string') {
             state.hostSettings.githubTokenSource = res.values.githubTokenSource;
           }
+          if (typeof res.values.targetAppPath === 'string') {
+            state.hostSettings.targetAppPath = res.values.targetAppPath;
+          }
+        }
+        if (isPlainObject(res?.targetAppResolution)) {
+          if (['cli', 'env', 'settings', 'auto'].includes(res.targetAppResolution.source)) {
+            state.hostSettings.targetAppPathSource = res.targetAppResolution.source;
+          }
+          if (typeof res.targetAppResolution.targetAppPath === 'string') {
+            state.hostSettings.targetAppPathEffective = res.targetAppResolution.targetAppPath;
+          } else if (typeof res.targetAppResolution.autoDetectedPath === 'string') {
+            state.hostSettings.targetAppPathEffective = res.targetAppResolution.autoDetectedPath;
+          }
         }
         return res;
       } catch (err) {
@@ -1677,6 +1720,9 @@
         updateCheckInterval: state.hostSettings.updateCheckInterval || DEFAULT_HOST_SETTINGS.updateCheckInterval,
         updateSourcePreference: state.hostSettings.updateSourcePreference || DEFAULT_HOST_SETTINGS.updateSourcePreference,
         npmRegistryUrl: state.hostSettings.npmRegistryUrl || '',
+        targetAppPath: state.hostSettings.targetAppPath || '',
+        targetAppPathEffective: state.hostSettings.targetAppPathEffective || '',
+        targetAppPathSource: state.hostSettings.targetAppPathSource || 'auto',
         githubTokenConfigured: Boolean(state.hostSettings.githubTokenConfigured),
         githubTokenSource: state.hostSettings.githubTokenSource || 'none'
       };
@@ -17384,6 +17430,153 @@
       autoNativeRow.appendChild(autoNativeToggleWrap);
       entryCard.appendChild(autoNativeRow);
 
+      const targetAppRow = doc.createElement('div');
+      targetAppRow.className = 'settings-pref-row';
+      targetAppRow.id = 'agy-target-app-path-row';
+      targetAppRow.style.flexDirection = 'column';
+      targetAppRow.style.alignItems = 'stretch';
+      targetAppRow.style.justifyContent = 'flex-start';
+      targetAppRow.style.gap = '8px';
+
+      const targetAppInfo = doc.createElement('div');
+      targetAppInfo.className = 'ag-sv-row-info';
+      targetAppInfo.style.flex = '0 0 auto';
+      const targetAppLbl = doc.createElement('span');
+      targetAppLbl.className = 'ag-sv-row-title';
+      targetAppLbl.textContent = '自定义目标客户端路径';
+      const targetAppDesc = doc.createElement('span');
+      targetAppDesc.className = 'ag-sv-row-desc';
+      targetAppDesc.textContent = '可选，留空自动探测官方版；优先级：CLI --app-path > 环境变量 AGY_DADDY_APP_PATH > 此处配置 > 自动探测';
+      const targetAppSourceEl = doc.createElement('span');
+      targetAppSourceEl.id = 'agy-target-app-path-source';
+      targetAppSourceEl.className = 'ag-sv-row-desc';
+      const TARGET_SOURCE_LABELS = {
+        cli: 'CLI --app-path',
+        env: '环境变量 AGY_DADDY_APP_PATH',
+        settings: '宿主设置',
+        auto: '自动探测（官方默认）'
+      };
+      const curSource = state.hostSettings.targetAppPathSource || (state.hostSettings.targetAppPath ? 'settings' : 'auto');
+      const curEffective = state.hostSettings.targetAppPathEffective || state.hostSettings.targetAppPath || '';
+      targetAppSourceEl.textContent = `当前生效来源：${TARGET_SOURCE_LABELS[curSource] || curSource}${curEffective ? `（${curEffective}）` : ''}`;
+      targetAppInfo.appendChild(targetAppLbl);
+      targetAppInfo.appendChild(targetAppDesc);
+      targetAppInfo.appendChild(targetAppSourceEl);
+
+      const targetAppCtrl = doc.createElement('div');
+      targetAppCtrl.className = 'ag-update-registry-row';
+      targetAppCtrl.style.display = 'flex';
+      targetAppCtrl.style.gap = '8px';
+      targetAppCtrl.style.alignItems = 'center';
+      targetAppCtrl.style.flexWrap = 'wrap';
+
+      const targetAppInput = doc.createElement('input');
+      targetAppInput.type = 'text';
+      targetAppInput.id = 'agy-target-app-path-input';
+      targetAppInput.className = 'settings-input';
+      targetAppInput.style.flex = '1 1 260px';
+      targetAppInput.style.minWidth = '0';
+      targetAppInput.placeholder = '/Applications/Antigravity.app（留空自动探测）';
+      targetAppInput.setAttribute('aria-label', '自定义目标客户端路径');
+      targetAppInput.setAttribute('data-host-setting', 'targetAppPath');
+      targetAppInput.value = state.targetAppPathDraft !== null
+        ? state.targetAppPathDraft
+        : (state.hostSettings.targetAppPath || '');
+      targetAppInput.addEventListener('input', () => {
+        state.targetAppPathDraft = targetAppInput.value;
+        if (state.targetAppPathError) state.targetAppPathError = '';
+      });
+
+      const validateTargetAppDraftClient = (raw) => {
+        const s = String(raw || '');
+        if (s.includes('\0')) return '目标客户端路径不能包含空字节 (\\0)';
+        const trimmed = s.trim();
+        if (!trimmed) return '';
+        if (!(trimmed.startsWith('/') || trimmed.startsWith('~/') || trimmed.startsWith('~\\') || /^[A-Za-z]:[\\/]/.test(trimmed))) {
+          return '请输入绝对路径（如 /Applications/Antigravity.app 或 C:\\...\\Antigravity.exe）';
+        }
+        return '';
+      };
+
+      const saveTargetAppPath = async () => {
+        const raw = targetAppInput.value;
+        const clientErr = validateTargetAppDraftClient(raw);
+        if (clientErr) {
+          state.targetAppPathError = clientErr;
+          renderSettingsBody();
+          return;
+        }
+        const trimmed = String(raw || '').trim();
+        const res = await persistHostSettings({ targetAppPath: trimmed });
+        if (!res || res.ok === false) {
+          state.targetAppPathError = res?.error || '目标客户端路径校验失败';
+          renderSettingsBody();
+          return;
+        }
+        state.targetAppPathDraft = null;
+        state.targetAppPathError = '';
+        state.manageToast = {
+          tone: 'info',
+          spinning: false,
+          text: trimmed ? `已保存自定义目标客户端路径：${trimmed}` : '已恢复默认自动探测官方客户端'
+        };
+        renderSettingsBody();
+      };
+
+      targetAppInput.addEventListener('keydown', (e) => {
+        if (e?.key === 'Enter') {
+          void saveTargetAppPath();
+        }
+      });
+
+      const saveTargetAppBtn = doc.createElement('button');
+      saveTargetAppBtn.type = 'button';
+      saveTargetAppBtn.id = 'agy-target-app-path-save-btn';
+      saveTargetAppBtn.className = 'ag-btn';
+      saveTargetAppBtn.textContent = '保存';
+      saveTargetAppBtn.addEventListener('click', () => {
+        void saveTargetAppPath();
+      });
+
+      const resetTargetAppBtn = doc.createElement('button');
+      resetTargetAppBtn.type = 'button';
+      resetTargetAppBtn.id = 'agy-target-app-path-reset-btn';
+      resetTargetAppBtn.className = 'ag-btn';
+      resetTargetAppBtn.textContent = '恢复默认';
+      resetTargetAppBtn.disabled = !state.hostSettings.targetAppPath && !state.targetAppPathDraft && !state.targetAppPathError;
+      resetTargetAppBtn.addEventListener('click', async () => {
+        state.targetAppPathDraft = '';
+        state.targetAppPathError = '';
+        const res = await persistHostSettings({ targetAppPath: '' });
+        if (res && res.ok !== false) {
+          state.targetAppPathDraft = null;
+          state.manageToast = {
+            tone: 'info',
+            spinning: false,
+            text: '已恢复默认自动探测官方客户端'
+          };
+        }
+        renderSettingsBody();
+      });
+
+      targetAppCtrl.appendChild(targetAppInput);
+      targetAppCtrl.appendChild(saveTargetAppBtn);
+      targetAppCtrl.appendChild(resetTargetAppBtn);
+
+      targetAppRow.appendChild(targetAppInfo);
+      targetAppRow.appendChild(targetAppCtrl);
+
+      if (state.targetAppPathError) {
+        const errEl = doc.createElement('div');
+        errEl.id = 'agy-target-app-path-error';
+        errEl.className = 'ag-sv-row-desc';
+        errEl.style.color = 'var(--ag-danger, #dc2626)';
+        errEl.textContent = state.targetAppPathError;
+        targetAppRow.appendChild(errEl);
+      }
+
+      entryCard.appendChild(targetAppRow);
+
       entrySection.appendChild(entryCard);
       body.appendChild(entrySection);
 
@@ -20437,6 +20630,15 @@
           if (VALID_UPDATE_SOURCES.has(hs.updateSourcePreference)) state.hostSettings.updateSourcePreference = hs.updateSourcePreference;
           if (hs.npmRegistryUrl !== undefined && isValidHttpUrlOrEmpty(hs.npmRegistryUrl)) {
             state.hostSettings.npmRegistryUrl = normalizeNpmRegistryUrlInput(hs.npmRegistryUrl);
+          }
+          if (typeof hs.targetAppPath === 'string' && !hs.targetAppPath.includes('\0')) {
+            state.hostSettings.targetAppPath = hs.targetAppPath.trim();
+          }
+          if (typeof hs.targetAppPathEffective === 'string') {
+            state.hostSettings.targetAppPathEffective = hs.targetAppPathEffective.trim();
+          }
+          if (['cli', 'env', 'settings', 'auto'].includes(hs.targetAppPathSource)) {
+            state.hostSettings.targetAppPathSource = hs.targetAppPathSource;
           }
           syncTopbarEntryVisibility();
           syncNativeSettingsIntegration();

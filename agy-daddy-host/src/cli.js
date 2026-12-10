@@ -34,6 +34,7 @@ const {
   isolateResidentEnv,
   planAntigravityRestart,
   relaunchAntigravityWithCdp,
+  resolveTargetAppPath,
   sanitizeHostAppLaunchEnv,
   checkAndPullGitUpdate
 } = require('./core/lifecycle');
@@ -266,25 +267,62 @@ async function runCliApplyWithConfirm(request, cliOpts, flags) {
   }
 }
 
+function resolveCliAppPathFlag(flags) {
+  if (flags['app-path'] === undefined) return undefined;
+  if (flags['app-path'] === true || typeof flags['app-path'] !== 'string' || !flags['app-path'].trim()) {
+    throw new Error('--app-path 参数不能为空，请指定有效的 Antigravity 客户端路径');
+  }
+  return flags['app-path'];
+}
+
+function assertCliTargetAppPath(cliAppPath, flags, stateDir, { allowInvalidSettings = false } = {}) {
+  const resolved = resolveTargetAppPath({
+    appPath: cliAppPath,
+    env: process.env,
+    stateDir
+  });
+  const shouldReject = !resolved.ok && (!allowInvalidSettings || resolved.source === 'cli' || resolved.source === 'env' || cliAppPath !== undefined);
+  if (shouldReject) {
+    if (flags.json) {
+      console.log(JSON.stringify({
+        ok: false,
+        code: resolved.code || 'INVALID_TARGET_APP_PATH',
+        error: resolved.error,
+        source: resolved.source,
+        targetAppPath: resolved.configuredPath,
+        autoDetectedPath: resolved.autoDetectedPath
+      }, null, 2));
+      process.exitCode = 1;
+      return { handledFailure: true, resolved };
+    }
+    throw new Error(resolved.error);
+  }
+  return { handledFailure: false, resolved };
+}
+
 async function main(argv = process.argv.slice(2)) {
   const { flags, positional } = parseFlags(argv);
   const cmd = (positional[0] || (flags.help ? 'help' : 'status')).toLowerCase();
 
   if (cmd === 'doctor') {
+    const cliAppPath = resolveCliAppPathFlag(flags);
     if (flags.bundle) {
       const outPath = typeof flags.bundle === 'string' ? path.resolve(flags.bundle) : path.resolve(process.cwd(), 'agy-daddy-diagnostic-bundle.json');
-      const res = await exportDiagnosticBundle(outPath);
+      const res = await exportDiagnosticBundle(outPath, { appPath: cliAppPath });
       if (flags.json) console.log(JSON.stringify(res, null, 2));
       else console.log(`✅ 已导出脱敏诊断包: ${outPath}`);
       return;
     }
-    const report = await runDoctor({ skipCdp: Boolean(flags['skip-cdp']) });
+    const { handledFailure } = assertCliTargetAppPath(cliAppPath, flags, getStateDir(), { allowInvalidSettings: true });
+    if (handledFailure) return;
+    const report = await runDoctor({ skipCdp: Boolean(flags['skip-cdp']), appPath: cliAppPath });
     const { daemon, antigravity, cdp, injection, plugins, fault } = report.hostHealth;
     if (flags.json) {
       console.log(JSON.stringify(report.hostHealth, null, 2));
     } else {
       console.log(`Agy-Daddy Host v${report.hostApiVersion}`);
       console.log(`- 运行时: ${report.runtime.ok ? `${report.runtime.runtime} (${report.runtime.source}, Node ${report.runtime.nodeVersion})` : '❌ 未找到可用运行时'}`);
+      console.log(`- 目标客户端: ${report.targetAppPath || '未探测到'} (来源: ${report.targetAppPathSource}${report.targetAppPathError ? `, 异常: ${report.targetAppPathError}` : ''})`);
       console.log(`- Daemon: PID ${daemon.pid ?? '—'}, Bridge ${daemon.bridgePort ?? '—'}, 已运行 ${daemon.uptimeMs} ms, 会话变量 ${daemon.inheritedSessionVars.join(', ') || '无'}, 污染 ${daemon.hasSessionEnvPollution ? '是' : '否'}`);
       console.log(`- Antigravity: ${antigravity.version ?? '未知版本'}, PID ${antigravity.pid ?? '—'}, 调试参数 ${antigravity.hasDebugSwitch ? '有' : '无'}, 上次注入 ${antigravity.lastInjectedVersion ?? '—'}`);
       if (antigravity.lastRelaunch.status) console.log(`  补参 ${antigravity.lastRelaunch.status} ${antigravity.lastRelaunch.reason || ''}`);
@@ -311,10 +349,13 @@ async function main(argv = process.argv.slice(2)) {
   }
 
   if (cmd === 'status') {
-    const report = await runDoctor({ skipCdp: Boolean(flags['skip-cdp']) });
+    const cliAppPath = resolveCliAppPathFlag(flags);
+    const report = await runDoctor({ skipCdp: Boolean(flags['skip-cdp']), appPath: cliAppPath });
     console.log(JSON.stringify({
       ok: true,
       hostApiVersion: report.hostApiVersion,
+      targetAppPath: report.targetAppPath,
+      targetAppPathSource: report.targetAppPathSource,
       runtime: {
         source: report.runtime.source,
         nodeVersion: report.runtime.nodeVersion,
@@ -334,7 +375,10 @@ async function main(argv = process.argv.slice(2)) {
   }
 
   if (cmd === 'restart') {
-    const plan = planAntigravityRestart({ allowSelfTerminate: Boolean(flags.force) });
+    const cliAppPath = resolveCliAppPathFlag(flags);
+    const { handledFailure, resolved } = assertCliTargetAppPath(cliAppPath, flags, getStateDir());
+    if (handledFailure) return;
+    const plan = planAntigravityRestart({ allowSelfTerminate: Boolean(flags.force), appPath: resolved.targetAppPath });
     if (flags['dry-run'] || isTestMode()) {
       console.log(JSON.stringify({ ...plan, dryRun: Boolean(flags['dry-run']) }, null, 2));
       if (!plan.ok) process.exitCode = 1;
@@ -345,7 +389,7 @@ async function main(argv = process.argv.slice(2)) {
       process.exitCode = 1;
       return;
     }
-    const res = await relaunchAntigravityWithCdp({ allowSelfTerminate: Boolean(flags.force) });
+    const res = await relaunchAntigravityWithCdp({ allowSelfTerminate: Boolean(flags.force), appPath: resolved.targetAppPath });
     if (flags.json) {
       console.log(JSON.stringify(res, null, 2));
     } else if (res.ok) {
@@ -502,6 +546,9 @@ async function main(argv = process.argv.slice(2)) {
   if (cmd === 'launcher') {
     isolateResidentEnv();
     const stateDir = getStateDir();
+    const cliAppPath = resolveCliAppPathFlag(flags);
+    const { handledFailure } = assertCliTargetAppPath(cliAppPath, flags, stateDir);
+    if (handledFailure) return;
     if (!flags.once) {
       const existingLauncher = readLauncherLock(stateDir);
       if (existingLauncher.running && existingLauncher.pid && existingLauncher.pid !== process.pid) {
@@ -544,6 +591,7 @@ async function main(argv = process.argv.slice(2)) {
 
     const controller = createLauncherController({
       stateDir,
+      ...(cliAppPath ? { appPath: cliAppPath } : {}),
       skipInject: Boolean(flags['skip-inject']),
       autoRelaunch: !flags['no-auto-relaunch'],
       launchAppOnStart: Boolean(flags['launch-app']),
@@ -1203,8 +1251,12 @@ async function main(argv = process.argv.slice(2)) {
 
   if (cmd === 'live') {
     if (!flags.once) isolateResidentEnv();
+    const cliAppPath = resolveCliAppPathFlag(flags);
+    const { handledFailure, resolved: resolvedTargetApp } = assertCliTargetAppPath(cliAppPath, flags, getStateDir());
+    if (handledFailure) return;
     let watchdog = null;
     const daemon = new AgyDaddyDaemon({
+      ...(cliAppPath ? { appPath: cliAppPath } : {}),
       onRestartDaemon: async () => {
         if (watchdog) {
           watchdog.stop();
@@ -1218,6 +1270,7 @@ async function main(argv = process.argv.slice(2)) {
           __filename,
           'live',
           '--replace',
+          ...(cliAppPath ? ['--app-path', cliAppPath] : []),
           ...(flags['no-auto-relaunch'] ? ['--no-auto-relaunch'] : [])
         ];
         const child = spawn(process.execPath, args, {
@@ -1306,6 +1359,7 @@ async function main(argv = process.argv.slice(2)) {
     }
     if (!isTestMode()) {
       watchdog = createLiveWatchdog(daemon, {
+        ...(resolvedTargetApp?.targetAppPath ? { appPath: resolvedTargetApp.targetAppPath } : {}),
         autoRelaunch: !flags['no-auto-relaunch'],
         silent: Boolean(flags.json)
       });
@@ -1470,13 +1524,13 @@ async function main(argv = process.argv.slice(2)) {
   console.log(`Agy-Daddy Launcher & Host v${HOST_PKG_VERSION}
 
 用法:
-  agy-daddy doctor [--json] [--bundle <file>]         运行环境诊断 / 导出脱敏诊断包
+  agy-daddy doctor [--app-path <path>] [--json] [--bundle <file>]  运行环境诊断 / 导出脱敏诊断包
   agy-daddy audit [list|stats] [--plugin <id>] [--capability <cap>] [--outcome <o>] [--limit <n>] [--json]  查看插件敏感能力审计日志
   agy-daddy logs [--limit <n>] [--level <lvl>] [--source <src>] [--json]  查看已脱敏的宿主日志
   agy-daddy redact [rules|"<text>"] [--pii] [--mode placeholder|typed|partial|mask|hash] [--stdin] [--json]  本地敏感信息检测与脱敏
-  agy-daddy status [--json]                           查看守护进程、CDP 与插件状态
-  agy-daddy launcher [--launch-app] [--once] [--skip-inject] [--replace] [--json]  启动 Agy-Daddy Launcher 系统托盘与守护进程
-  agy-daddy live [--once] [--skip-inject] [--no-auto-relaunch] [--replace] [--json]    启动守护进程并执行 CDP 热注入
+  agy-daddy status [--app-path <path>] [--json]      查看守护进程、CDP 与插件状态
+  agy-daddy launcher [--app-path <path>] [--launch-app] [--once] [--skip-inject] [--replace] [--json]  启动 Agy-Daddy Launcher 系统托盘与守护进程
+  agy-daddy live [--app-path <path>] [--once] [--skip-inject] [--no-auto-relaunch] [--replace] [--json]  启动守护进程并执行 CDP 热注入
   agy-daddy stop | restart | auto-on | auto-off       停止、自愈重启与开机自启管理
   agy-daddy install-launcher [--dir <path>]           生成桌面端 Agy-Daddy Launcher 启动器与图标
   agy-daddy remote [--reset-token]                    查看手机远程链接或轮换配对令牌

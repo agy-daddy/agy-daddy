@@ -11,6 +11,7 @@ const { isNewerVersion } = require('./health-snapshot');
 const {
   detectInsideAntigravitySession,
   findAntigravityApp,
+  resolveTargetAppPath,
   relaunchAntigravityWithCdp
 } = require('./lifecycle');
 
@@ -67,7 +68,13 @@ function createLiveWatchdog(daemon, options = {}) {
   const env = options.env || process.env;
   const platform = options.platform || process.platform;
   const autoRelaunchEnabled = options.autoRelaunch !== false && env.AGY_DADDY_NO_AUTO_RELAUNCH !== '1';
-  const appPath = options.appPath || findAntigravityApp({ platform, env });
+  const resolvedTargetApp = resolveTargetAppPath({
+    appPath: options.appPath,
+    stateDir: options.stateDir || daemon?.stateDir,
+    platform,
+    env
+  });
+  const appPath = resolvedTargetApp.targetAppPath || findAntigravityApp({ platform, env });
 
   const silent = Boolean(options.silent || options.json);
   const log = silent ? () => {} : (options.log || ((msg) => console.log(msg)));

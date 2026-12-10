@@ -45,32 +45,86 @@ test('validateTargetAppPath: 拒绝空字节、非字符串、不存在路径及
     assert.equal(typeRes.ok, false);
     assert.equal(typeRes.code, 'INVALID_TYPE');
 
-    const missingRes = validateTargetAppPath(path.join(tmp, 'Missing.app'), { platform: 'darwin' });
+    // 当前宿主真实文件系统校验（跨 Ubuntu / macOS / Windows 均可运行）
+    const missingRes = validateTargetAppPath(path.join(tmp, 'MissingTarget'));
     assert.equal(missingRes.ok, false);
     assert.equal(missingRes.code, 'PATH_NOT_FOUND');
 
-    const plainDir = path.join(tmp, 'PlainDir');
-    fs.mkdirSync(plainDir, { recursive: true });
-    const badMacDir = validateTargetAppPath(plainDir, { platform: 'darwin' });
+    const realValidTarget = process.platform === 'darwin'
+      ? makeFakeMacApp(tmp, 'RealHost.app')
+      : makeExecutableFile(tmp, process.platform === 'win32' ? 'RealHost.exe' : 'real-host-bin');
+    const okReal = validateTargetAppPath(realValidTarget);
+    assert.equal(okReal.ok, true);
+    assert.equal(okReal.path, realValidTarget);
+
+    const realPlainDir = path.join(tmp, 'RealPlainDir');
+    fs.mkdirSync(realPlainDir, { recursive: true });
+    const badRealDir = validateTargetAppPath(realPlainDir);
+    assert.equal(badRealDir.ok, false);
+    assert.equal(badRealDir.code, 'INVALID_TARGET');
+
+    // macOS 模拟文件系统校验（在任意宿主 OS 上稳定验证 darwin 规则）
+    const macFs = {
+      existsSync: (p) => [
+        '/Apps/MyAntigravity.app',
+        '/Apps/PlainDir',
+        '/Apps/antigravity-exec',
+        '/Apps/antigravity-noexec'
+      ].includes(p),
+      statSync: (p) => ({
+        isDirectory: () => p === '/Apps/MyAntigravity.app' || p === '/Apps/PlainDir',
+        isFile: () => p === '/Apps/antigravity-exec' || p === '/Apps/antigravity-noexec'
+      }),
+      accessSync: (p) => {
+        if (p === '/Apps/antigravity-noexec') {
+          const err = new Error('EACCES');
+          err.code = 'EACCES';
+          throw err;
+        }
+      }
+    };
+    const badMacDir = validateTargetAppPath('/Apps/PlainDir', { platform: 'darwin', fsImpl: macFs });
     assert.equal(badMacDir.ok, false);
     assert.equal(badMacDir.code, 'INVALID_TARGET');
 
-    const validMacApp = makeFakeMacApp(tmp, 'MyAntigravity.app');
-    const okMacApp = validateTargetAppPath(validMacApp, { platform: 'darwin' });
+    const okMacApp = validateTargetAppPath('/Apps/MyAntigravity.app', { platform: 'darwin', fsImpl: macFs });
     assert.equal(okMacApp.ok, true);
-    assert.equal(okMacApp.path, validMacApp);
+    assert.equal(okMacApp.path, '/Apps/MyAntigravity.app');
 
-    const nonExecFile = path.join(tmp, 'not-exec');
-    fs.writeFileSync(nonExecFile, 'hello', 'utf8');
-    fs.chmodSync(nonExecFile, 0o644);
-    const badLinuxFile = validateTargetAppPath(nonExecFile, { platform: 'linux' });
+    const okMacExec = validateTargetAppPath('/Apps/antigravity-exec', { platform: 'darwin', fsImpl: macFs });
+    assert.equal(okMacExec.ok, true);
+    assert.equal(okMacExec.path, '/Apps/antigravity-exec');
+
+    const badMacNoExec = validateTargetAppPath('/Apps/antigravity-noexec', { platform: 'darwin', fsImpl: macFs });
+    assert.equal(badMacNoExec.ok, false);
+    assert.equal(badMacNoExec.code, 'NOT_EXECUTABLE');
+
+    // Linux 模拟文件系统校验（在 Windows 上同样稳定验证 X_OK 拦截）
+    const linuxFs = {
+      existsSync: (p) => ['/opt/antigravity/bin', '/opt/antigravity/not-exec', '/opt/antigravity/dir'].includes(p),
+      statSync: (p) => ({
+        isDirectory: () => p === '/opt/antigravity/dir',
+        isFile: () => p === '/opt/antigravity/bin' || p === '/opt/antigravity/not-exec'
+      }),
+      accessSync: (p) => {
+        if (p === '/opt/antigravity/not-exec') {
+          const err = new Error('EACCES');
+          err.code = 'EACCES';
+          throw err;
+        }
+      }
+    };
+    const badLinuxFile = validateTargetAppPath('/opt/antigravity/not-exec', { platform: 'linux', fsImpl: linuxFs });
     assert.equal(badLinuxFile.ok, false);
     assert.equal(badLinuxFile.code, 'NOT_EXECUTABLE');
 
-    const execFile = makeExecutableFile(tmp, 'antigravity-bin');
-    const okLinuxFile = validateTargetAppPath(execFile, { platform: 'linux' });
+    const badLinuxDir = validateTargetAppPath('/opt/antigravity/dir', { platform: 'linux', fsImpl: linuxFs });
+    assert.equal(badLinuxDir.ok, false);
+    assert.equal(badLinuxDir.code, 'INVALID_TARGET');
+
+    const okLinuxFile = validateTargetAppPath('/opt/antigravity/bin', { platform: 'linux', fsImpl: linuxFs });
     assert.equal(okLinuxFile.ok, true);
-    assert.equal(okLinuxFile.path, execFile);
+    assert.equal(okLinuxFile.path, '/opt/antigravity/bin');
 
     // Windows 模拟文件系统校验
     const winFs = {
@@ -101,25 +155,33 @@ test('resolveTargetAppPath: 4 级优先级覆盖顺序 (cli > env > settings > a
   const stateDir = path.join(tmp, 'state');
   fs.mkdirSync(stateDir, { recursive: true });
   try {
-    const cliApp = makeFakeMacApp(tmp, 'CliApp.app');
-    const envApp = makeFakeMacApp(tmp, 'EnvApp.app');
-    const settingsApp = makeFakeMacApp(tmp, 'SettingsApp.app');
+    const makePlatformApp = (baseName) => (process.platform === 'darwin'
+      ? makeFakeMacApp(tmp, `${baseName}.app`)
+      : makeExecutableFile(tmp, process.platform === 'win32' ? `${baseName}.exe` : baseName.toLowerCase()));
+    const cliApp = makePlatformApp('CliApp');
+    const envApp = makePlatformApp('EnvApp');
+    const settingsApp = makePlatformApp('SettingsApp');
 
     // 4. 默认 auto
-    const autoRes = resolveTargetAppPath({ stateDir, env: {}, platform: 'darwin' });
+    const autoRes = resolveTargetAppPath({ stateDir, env: {} });
     assert.equal(autoRes.ok, true);
     assert.equal(autoRes.source, 'auto');
-    assert.ok(autoRes.targetAppPath.endsWith('Antigravity.app'));
+    assert.ok(typeof autoRes.targetAppPath === 'string' && autoRes.targetAppPath.length > 0);
+    if (process.platform === 'darwin') {
+      assert.ok(autoRes.targetAppPath.endsWith('Antigravity.app'));
+    } else if (process.platform === 'win32') {
+      assert.ok(/\.exe$/i.test(autoRes.targetAppPath));
+    }
 
     // 3. host-settings.json 中的 targetAppPath
     safeWriteJsonSync(getHostSettingsPath({ stateDir }), { targetAppPath: settingsApp });
-    const settingsRes = resolveTargetAppPath({ stateDir, env: {}, platform: 'darwin' });
+    const settingsRes = resolveTargetAppPath({ stateDir, env: {} });
     assert.equal(settingsRes.ok, true);
     assert.equal(settingsRes.source, 'settings');
     assert.equal(settingsRes.targetAppPath, settingsApp);
 
     // 2. AGY_DADDY_APP_PATH 覆盖 settings
-    const envRes = resolveTargetAppPath({ stateDir, env: { AGY_DADDY_APP_PATH: envApp }, platform: 'darwin' });
+    const envRes = resolveTargetAppPath({ stateDir, env: { AGY_DADDY_APP_PATH: envApp } });
     assert.equal(envRes.ok, true);
     assert.equal(envRes.source, 'env');
     assert.equal(envRes.targetAppPath, envApp);
@@ -128,8 +190,7 @@ test('resolveTargetAppPath: 4 级优先级覆盖顺序 (cli > env > settings > a
     const cliRes = resolveTargetAppPath({
       stateDir,
       appPath: cliApp,
-      env: { AGY_DADDY_APP_PATH: envApp },
-      platform: 'darwin'
+      env: { AGY_DADDY_APP_PATH: envApp }
     });
     assert.equal(cliRes.ok, true);
     assert.equal(cliRes.source, 'cli');
@@ -137,7 +198,7 @@ test('resolveTargetAppPath: 4 级优先级覆盖顺序 (cli > env > settings > a
 
     // 清空 settings 后回退 auto
     safeWriteJsonSync(getHostSettingsPath({ stateDir }), { targetAppPath: '' });
-    const resetRes = resolveTargetAppPath({ stateDir, env: {}, platform: 'darwin' });
+    const resetRes = resolveTargetAppPath({ stateDir, env: {} });
     assert.equal(resetRes.ok, true);
     assert.equal(resetRes.source, 'auto');
   } finally {
@@ -192,6 +253,42 @@ test('AgyDaddyDaemon & createLauncherController: 持久化校验、一键重置�
         appPath: path.join(tmp, 'DoesNotExist.app'),
         headless: true,
         skipInject: true
+      });
+    }, /不存在/);
+
+    // 注入 relaunchAntigravity stub 时跳过存在性检查（兼容 CI 无本机 Antigravity 的托盘测试），但显式 skipFsCheck: false 或空字节仍拦截
+    const stubbedLauncher = createLauncherController({
+      stateDir,
+      platform: 'darwin',
+      appPath: '/NonExistent/MockAntigravity.app',
+      headless: true,
+      skipInject: true,
+      disableWatchdog: true,
+      relaunchAntigravity: async () => ({ ok: true })
+    });
+    assert.equal(stubbedLauncher.getState().targetAppPath, '/NonExistent/MockAntigravity.app');
+    assert.equal(stubbedLauncher.getState().targetAppPathSource, 'cli');
+
+    assert.throws(() => {
+      createLauncherController({
+        stateDir,
+        platform: 'darwin',
+        appPath: '/NonExistent/MockAntigravity.app\0bad',
+        headless: true,
+        skipInject: true,
+        relaunchAntigravity: async () => ({ ok: true })
+      });
+    }, /空字节/);
+
+    assert.throws(() => {
+      createLauncherController({
+        stateDir,
+        platform: 'darwin',
+        appPath: '/NonExistent/MockAntigravity.app',
+        headless: true,
+        skipInject: true,
+        skipFsCheck: false,
+        relaunchAntigravity: async () => ({ ok: true })
       });
     }, /不存在/);
 

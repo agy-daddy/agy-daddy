@@ -46,13 +46,16 @@ function createLauncherController(options = {}) {
   const platform = options.platform || process.platform;
   const env = options.env || process.env;
   const stateDir = options.stateDir || getStateDir(options);
+  const skipFsCheck = options.skipFsCheck !== undefined
+    ? Boolean(options.skipFsCheck)
+    : (typeof options.spawnFn === 'function' || typeof options.relaunchAntigravity === 'function');
   const resolvedTargetApp = resolveTargetAppPath({
     appPath: options.appPath,
     env,
     platform,
     stateDir,
     fsImpl: options.fs,
-    skipFsCheck: typeof options.spawnFn === 'function'
+    skipFsCheck
   });
   if (!resolvedTargetApp.ok) {
     const err = new Error(resolvedTargetApp.error || 'Invalid target Antigravity app path');

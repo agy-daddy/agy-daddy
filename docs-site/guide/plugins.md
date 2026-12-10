@@ -1,16 +1,16 @@
 # Official & Registry Plugins (`v1.2.0`)
 
-Agy-Daddy ships **15 official `T0` plugins** (built-in, `defaultEnabled: true`, version `1.2.0`) and **3 reviewed `T1` plugins** (`defaultEnabled: false`), plus a minimal starter template (`example.hello`).
+Agy-Daddy ships **16 official `T0` plugins** (15 `defaultEnabled: true` + `agy-daddy.proxy` `defaultEnabled: false` in deprecated observation, version `1.2.0`) and **3 reviewed `T1` plugins** (`defaultEnabled: false`), plus a minimal starter template (`example.hello`).
 
 ## Unified Topbar & Telemetry Showcase
 
 ![Unified Topbar and Quota Popover](/screenshots/topbar-and-popover.png)
 
-## Official `T0` Plugins (15 Built-in)
+## Official `T0` Plugins (15 Default-Enabled + 1 Optional/Deprecated Observation)
 
 | Layer | Plugin ID | Package | Core Features & Entry |
 |---|---|---|---|
-| **Layer 1** | `agy-daddy.proxy` | `@agy-daddy/plugin-proxy` | Local forwarding gateway (`127.0.0.1:18766`), zero-restart upstream/direct/bypass hot-switching, layered connectivity probes (Topbar `proxy` capsule) |
+| **Layer 1** | `agy-daddy.proxy` | `@agy-daddy/plugin-proxy` | *(Optional / Deprecated observation, `defaultEnabled: false`)* Local forwarding gateway (`127.0.0.1:18766`); Antigravity v2.39+ supports OS proxy natively—keep only for no-TUN single-app routing, SOCKS5 hot-switching, or Linux |
 | **Layer 1** | `agy-daddy.zh-cn` | `@agy-daddy/plugin-zh-cn` | Reversible 10-language UI localization (`zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `pt`, `fr`, `ru`, `it`, `en`), zero-token thinking/title translation |
 | **Layer 1** | `agy-daddy.cli` | `@agy-daddy/plugin-cli` | Cross-platform terminal launcher with Rex / WezTerm / tmux multiplexer integration (Topbar `cli` capsule) |
 | **Layer 2** | `agy-daddy.context` | `@agy-daddy/plugin-context` | Real-time context window telemetry, cumulative tokens, streaming speed, and 240K/328K cliff alerts (Topbar / Composer capsule) |

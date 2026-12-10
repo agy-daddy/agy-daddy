@@ -2,5 +2,6 @@
   "unit.direct": "直连",
   "unit.upstream": "代理",
   "unit.stopped": "未启动",
-  "unit.title": "点击切换代理或直连（无需重启 Antigravity）"
+  "unit.title": "点击切换代理或直连（无需重启 Antigravity；Antigravity v2.39+ 系统代理用户可停用）",
+  "migration.notice": "Antigravity v2.39+ 已原生支持 macOS/Windows 系统代理。建议系统代理/TUN 用户停用本插件并重启 Antigravity 释放 18766 端口；仅在无 TUN 单应用分流、SOCKS5 热切换或 Linux 场景保留启用。"
 }

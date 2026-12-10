@@ -1,16 +1,16 @@
 # 官方与注册表插件全景（`v1.2.0`）
 
-Agy-Daddy 内置 **15 个官方 `T0` 插件**（默认启用，版本号 `1.2.0`）与 **3 个已审 `T1` 插件**（默认未启用，按需安装启用），并提供标准插件脚手架模板（`example.hello`）。
+Agy-Daddy 内置 **16 个官方 `T0` 插件**（其中 15 个 `defaultEnabled: true`，`agy-daddy.proxy` 降级为 `defaultEnabled: false` 弃用观察期，版本号 `1.2.0`）与 **3 个已审 `T1` 插件**（默认未启用，按需安装启用），并提供标准插件脚手架模板（`example.hello`）。
 
 ## 统一顶栏与遥测胶囊展示
 
 ![统一顶栏与配额 Popover](/screenshots/topbar-and-popover.png)
 
-## 官方 `T0` 插件（15 个内置默认启用）
+## 官方 `T0` 插件（15 个默认启用 + 1 个可选/弃用观察）
 
 | 层级 | 插件 ID | npm 包名 | 核心功能与入口 |
 |---|---|---|---|
-| **Layer 1** | `agy-daddy.proxy` | `@agy-daddy/plugin-proxy` | 本地固定转发网关（`127.0.0.1:18766`），免重启热切上游/直连/绕过规则与连通性分层探测（顶栏 `proxy` 胶囊） |
+| **Layer 1** | `agy-daddy.proxy` | `@agy-daddy/plugin-proxy` | *（可选 / 弃用观察期，`defaultEnabled: false`）* 本地固定转发网关（`127.0.0.1:18766`）；Antigravity v2.39+ 已原生支持系统代理，建议仅在无 TUN 单应用分流、SOCKS5 热切换或 Linux 场景手动启用 |
 | **Layer 1** | `agy-daddy.zh-cn` | `@agy-daddy/plugin-zh-cn` | 10 语言界面全量词典与正则翻译（简/繁/日/韩/西/葡/法/俄/意/英）、无重启切换与零 Token 标题/思考翻译 |
 | **Layer 1** | `agy-daddy.cli` | `@agy-daddy/plugin-cli` | 跨平台终端启动器与 Rex / WezTerm / tmux 多路复用器一键拉起（顶栏 `cli` 胶囊） |
 | **Layer 2** | `agy-daddy.context` | `@agy-daddy/plugin-context` | 上下文窗口遥测、本对话累计 Token、实时生成速度与 240K/328K 悬崖预警（顶栏 / 输入框胶囊） |

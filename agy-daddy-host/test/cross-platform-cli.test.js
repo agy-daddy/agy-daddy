@@ -354,6 +354,49 @@ test('installer supports Windows local paths, npm dist-tags, and plugin install 
     assert.equal(batchRes.installedCount, 1);
     assert.equal(batchRes.failedCount, 0);
 
+    // defaultEnabled: false on fresh stateDir installs disabled, while explicit install enables and official update preserves user opt-in
+    const optStateDir = path.join(tmp, 'opt-state');
+    const optPluginsDir = path.join(tmp, 'opt-plugins');
+    const optBatch1 = await installOfficialPlugins({
+      stateDir: optStateDir,
+      pluginsDir: optPluginsDir,
+      npmRegistryUrl: baseUrl,
+      tag: 'next',
+      registry: {
+        schemaVersion: 1,
+        plugins: [
+          { id: 'agy-daddy.alpha', trustLevel: 'T0', npmPackage: '@agy-daddy/plugin-alpha', defaultEnabled: false }
+        ]
+      }
+    });
+    assert.equal(optBatch1.ok, true);
+    const { readInstalledIndex } = require('../src/core/installer');
+    assert.equal(readInstalledIndex({ stateDir: optStateDir }).plugins['agy-daddy.alpha'].enabled, false);
+
+    const explicitOptIn = await installPlugin('npm:@agy-daddy/plugin-alpha@next', {
+      stateDir: optStateDir,
+      pluginsDir: optPluginsDir,
+      npmRegistryUrl: baseUrl,
+      trustLevel: 'T0'
+    });
+    assert.equal(explicitOptIn.ok, true);
+    assert.equal(explicitOptIn.plugin.enabled, true);
+
+    const optBatch2 = await installOfficialPlugins({
+      stateDir: optStateDir,
+      pluginsDir: optPluginsDir,
+      npmRegistryUrl: baseUrl,
+      tag: 'next',
+      registry: {
+        schemaVersion: 1,
+        plugins: [
+          { id: 'agy-daddy.alpha', trustLevel: 'T0', npmPackage: '@agy-daddy/plugin-alpha', defaultEnabled: false }
+        ]
+      }
+    });
+    assert.equal(optBatch2.ok, true);
+    assert.equal(readInstalledIndex({ stateDir: optStateDir }).plugins['agy-daddy.alpha'].enabled, true);
+
     // Also smoke-check CLI invocation for `plugin install --official` with custom registry
     const cliRes = await runAsync(
       process.execPath,

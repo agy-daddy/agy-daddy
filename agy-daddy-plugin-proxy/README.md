@@ -1,11 +1,16 @@
 # @agy-daddy/plugin-proxy
 
+> **弃用观察期与迁移提示（Antigravity v2.39+）**：
+> Antigravity Desktop `v2.39.0+` 已原生修复 macOS 与 Windows 下系统代理支持，`agy-daddy plugin install --official` 起**默认不再启用**本插件。
+> - **使用系统代理或 TUN 的用户**：建议停用本插件（`agy-daddy plugin disable agy-daddy.proxy`）并重启 Antigravity，以释放 `127.0.0.1:18766` 端口并避免注入 `--proxy-server`。
+> - **保留适用场景**：无全局 TUN 下的单应用分流、SOCKS5/HTTP 上游免重启热切换、以及 Linux 桌面端用户，仍可手动安装并启用本插件。
+
 Agy-Daddy 官方 Layer 1 基础网络层插件：本地固定端口免重启网络代理网关（默认监听 `127.0.0.1:18766`）。
 
 - **npm 包名**：`@agy-daddy/plugin-proxy`
 - **Layer 层级**：Layer 1（网络与接入层）
-- **信任等级**：官方 `T0`（声明 `bridge:route`、`net:listen`、`net:outbound:*`、`host:launch-args` 权限）
-- **适用场景**：国内网络加速、企业出口代理、SOCKS5 转发及无感知切换代理/直连模式。
+- **信任等级**：官方 `T0`（声明 `bridge:route`、`net:listen`、`net:outbound:*`、`host:launch-args` 权限，新装默认关闭 `defaultEnabled: false`）
+- **适用场景**：无 TUN 单应用分流、SOCKS5 转发热切换、Linux 桌面端及企业出口代理。
 
 ---
 
@@ -23,13 +28,16 @@ Agy-Daddy 官方 Layer 1 基础网络层插件：本地固定端口免重启网�
 
 ## 安装与启用方式
 
-### 1. 随官方全量安装
+### 1. 随官方全量安装（默认关闭，需按需手动启用）
 ```sh
 agy-daddy plugin install --official
+agy-daddy plugin enable agy-daddy.proxy
 ```
 
-### 2. 单独安装
+### 2. 单独安装并启用
 ```sh
+agy-daddy plugin install agy-daddy.proxy
+# 或
 agy-daddy plugin install npm:@agy-daddy/plugin-proxy
 ```
 

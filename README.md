@@ -152,11 +152,11 @@ For full details on Discover Marketplace, Git/local installs, and trust approval
 
 Verified against [`agy-daddy-registry/registry.json`](./agy-daddy-registry/registry.json) and workspace `package.json` manifests.
 
-### Official `T0` Plugins (15 Built-in, `defaultEnabled: true`, `v1.2.0`)
+### Official `T0` Plugins (14 Default-Enabled + 1 Optional/Deprecated Observation, `v1.2.0`)
 
 | Layer | Plugin ID | Package | Core Features & Entry |
 |---|---|---|---|
-| Layer 1 | `agy-daddy.proxy` | [`@agy-daddy/plugin-proxy`](./agy-daddy-plugin-proxy/README.md) | Local forwarding gateway (`127.0.0.1:18766`), zero-restart upstream/direct/bypass hot-switching, layered connectivity probes (Topbar `proxy` capsule) |
+| Layer 1 | `agy-daddy.proxy` | [`@agy-daddy/plugin-proxy`](./agy-daddy-plugin-proxy/README.md) | *(Optional / Deprecated observation, `defaultEnabled: false`)* Local forwarding gateway (`127.0.0.1:18766`); Antigravity v2.39+ supports OS proxy natively—keep only for no-TUN single-app routing, SOCKS5 hot-switching, or Linux |
 | Layer 1 | `agy-daddy.zh-cn` | [`@agy-daddy/plugin-zh-cn`](./agy-daddy-plugin-zh-cn/README.md) | Reversible 10-language UI localization (`zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `pt`, `fr`, `ru`, `it`, `en`), zero-token thinking/title translation |
 | Layer 1 | `agy-daddy.cli` | [`@agy-daddy/plugin-cli`](./agy-daddy-plugin-cli/README.md) | Cross-platform terminal launcher with Rex / WezTerm / tmux multiplexer integration (Topbar `cli` capsule) |
 | Layer 2 | `agy-daddy.context` | [`@agy-daddy/plugin-context`](./agy-daddy-plugin-context/README.md) | Real-time context window telemetry, cumulative tokens, streaming speed, and 240K/328K cliff alerts (Topbar / Composer capsule) |

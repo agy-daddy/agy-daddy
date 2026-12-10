@@ -152,11 +152,11 @@ agy-daddy launcher
 
 以下清单已逐一核对 [`agy-daddy-registry/registry.json`](../agy-daddy-registry/registry.json) 与各包 `package.json`。
 
-### 官方 `T0` 插件（15 个内置默认启用，版本号 `1.2.0`）
+### 官方 `T0` 插件（14 个默认启用 + 1 个可选/弃用观察，版本号 `1.2.0`）
 
 | 层级 | 插件 ID | npm 包名 | 核心功能与入口 |
 |---|---|---|---|
-| Layer 1 | `agy-daddy.proxy` | [`@agy-daddy/plugin-proxy`](../agy-daddy-plugin-proxy/README.md) | 本地固定转发网关（`127.0.0.1:18766`），免重启热切上游/直连/绕过规则与连通性分层探测（顶栏 `proxy` 胶囊） |
+| Layer 1 | `agy-daddy.proxy` | [`@agy-daddy/plugin-proxy`](../agy-daddy-plugin-proxy/README.md) | *（可选 / 弃用观察期，`defaultEnabled: false`）* 本地固定转发网关（`127.0.0.1:18766`）；Antigravity v2.39+ 已原生支持系统代理，建议仅在无 TUN 单应用分流、SOCKS5 热切换或 Linux 场景手动启用 |
 | Layer 1 | `agy-daddy.zh-cn` | [`@agy-daddy/plugin-zh-cn`](../agy-daddy-plugin-zh-cn/README.md) | 10 语言界面全量词典与正则翻译（简/繁/日/韩/西/葡/法/俄/意/英）、无重启切换与零 Token 标题/思考翻译 |
 | Layer 1 | `agy-daddy.cli` | [`@agy-daddy/plugin-cli`](../agy-daddy-plugin-cli/README.md) | 跨平台终端启动器与 Rex / WezTerm / tmux 多路复用器一键拉起（顶栏 `cli` 胶囊） |
 | Layer 2 | `agy-daddy.context` | [`@agy-daddy/plugin-context`](../agy-daddy-plugin-context/README.md) | 上下文窗口遥测、本对话累计 Token、实时生成速度与 240K/328K 悬崖预警（顶栏 / 输入框胶囊） |

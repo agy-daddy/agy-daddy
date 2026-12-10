@@ -104,6 +104,10 @@ export interface LeftDrawerProps {
   onShowToast?: (msg: string) => void;
   onReorderOrg?: (req: OrgReorderRequest) => Promise<void>;
   onRenameSession?: (cascadeId: string, title: string) => Promise<boolean | void>;
+  onForkSession?: (
+    cascadeId: string,
+    target: 'FORK_TARGET_CURRENT_WORKSPACE' | 'FORK_TARGET_NEW_WORKTREE'
+  ) => Promise<boolean | void>;
   onToggleSessionUnread?: (cascadeId: string, unread: boolean) => Promise<boolean | void>;
   onArchiveSession?: (cascadeId: string, archived: boolean) => Promise<boolean | void>;
   onDeleteSession?: (
@@ -306,6 +310,7 @@ export function LeftDrawer({
   onShowToast,
   onReorderOrg,
   onRenameSession,
+  onForkSession,
   onToggleSessionUnread,
   onArchiveSession,
   onDeleteSession,
@@ -1254,6 +1259,15 @@ export function LeftDrawer({
           <span className={styles.sessionContent}>
             <span className={styles.sessionTitle}>
               {s.title}
+              {s.forkedFrom?.conversationId ? (
+                <span
+                  className={styles.forkedBadge}
+                  data-testid={`session-forked-badge-${s.cascadeId}`}
+                  title={s.forkedFrom.conversationId}
+                >
+                  {t('left.forkedFromBadge')}
+                </span>
+              ) : null}
               {pinned ? (
                 <span className={styles.pinIconActive} style={{ marginLeft: 5 }}>
                   <PinGlyph filled />
@@ -1314,6 +1328,27 @@ export function LeftDrawer({
     const hasRunning = (wt.runningCount ?? 0) > 0 || wtSessions.some(isSessionRunning);
     const hasAttention =
       (wt.needsAttentionCount ?? 0) > 0 || wtSessions.some((s) => Boolean(s.needsAttention));
+    const hasError = wtSessions.some((s) => /ERROR|FAILED/i.test(String(s.status || '')));
+    const hasDone = wtSessions.some((s) => Boolean(s.unread));
+    const wtRingStatus = hasAttention
+      ? 'needs_approval'
+      : hasRunning
+        ? 'running'
+        : hasError
+          ? 'error'
+          : hasDone
+            ? 'done'
+            : 'idle';
+    const wtRingClass =
+      wtRingStatus === 'needs_approval'
+        ? styles.dotAttention
+        : wtRingStatus === 'running'
+          ? styles.dotRunning
+          : wtRingStatus === 'error'
+            ? styles.dotError
+            : wtRingStatus === 'done'
+              ? styles.dotDone
+              : styles.dotIdle;
     const isActiveWt = Boolean(
       activeSession &&
         (activeSession.worktreeId === wt.worktreeId ||
@@ -1344,18 +1379,24 @@ export function LeftDrawer({
             <span className={styles.chevron}>{wtCollapsed ? '▸' : '▾'}</span>
             <span className={styles.wtToggleBody}>
               <span className={styles.wtRow1}>
-                {(hasAttention || hasRunning) && (
-                  <span
-                    className={`${styles.dot} ${
-                      hasAttention ? styles.dotAttention : styles.dotRunning
-                    }`}
-                    style={{ marginTop: 0 }}
-                  />
-                )}
+                <span
+                  className={`${styles.dot} ${wtRingClass}`}
+                  data-testid={`worktree-ring-${wt.worktreeId}`}
+                  data-ring-status={wtRingStatus}
+                  style={{ marginTop: 0 }}
+                />
                 <span className={styles.wtBranchText}>{wtLabel}</span>
                 {wt.isMain && !bare && (
                   <span className={`${styles.wtBadge} ${styles.wtBadgeMain}`}>
                     {t('left.wtMainTag')}
+                  </span>
+                )}
+                {wt.origin === 'native' && (
+                  <span
+                    className={`${styles.wtBadge} ${styles.wtBadgeMain}`}
+                    data-testid={`worktree-native-badge-${wt.worktreeId}`}
+                  >
+                    {t('left.wtNativeTag')}
                   </span>
                 )}
                 {locked && (
@@ -2910,6 +2951,50 @@ export function LeftDrawer({
                         <span>{t('left.assignSessionProject')}</span>
                         <span>›</span>
                       </button>
+                    )}
+                    {onForkSession && !actionSheet.session.archived && (
+                      <>
+                        <button
+                          type="button"
+                          className={styles.actionSheetBtn}
+                          disabled={permissionLevel === 'L0' || (actionSheet.session.stepCount ?? 0) < 2}
+                          title={
+                            (actionSheet.session.stepCount ?? 0) < 2
+                              ? t('left.forkUnavailable')
+                              : undefined
+                          }
+                          data-testid="action-fork-current"
+                          onClick={async () => {
+                            await onForkSession(
+                              actionSheet.session.cascadeId,
+                              'FORK_TARGET_CURRENT_WORKSPACE'
+                            );
+                            setActionSheet(null);
+                          }}
+                        >
+                          <span>{t('left.forkCurrent')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.actionSheetBtn}
+                          disabled={permissionLevel === 'L0' || (actionSheet.session.stepCount ?? 0) < 2}
+                          title={
+                            (actionSheet.session.stepCount ?? 0) < 2
+                              ? t('left.forkUnavailable')
+                              : undefined
+                          }
+                          data-testid="action-fork-worktree"
+                          onClick={async () => {
+                            await onForkSession(
+                              actionSheet.session.cascadeId,
+                              'FORK_TARGET_NEW_WORKTREE'
+                            );
+                            setActionSheet(null);
+                          }}
+                        >
+                          <span>{t('left.forkWorktree')}</span>
+                        </button>
+                      </>
                     )}
                     <div className={styles.actionSheetDivider} aria-hidden="true" />
                     <button

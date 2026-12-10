@@ -206,6 +206,13 @@ export interface I18nMessages {
   'sidebar.markUnread': string;
   'sidebar.renameSession': string;
   'sidebar.renameSessionPlaceholder': string;
+  'sidebar.forkCurrent': string;
+  'sidebar.forkWorktree': string;
+  'sidebar.forkUnavailable': string;
+  'sidebar.forkedFromBadge': string;
+  'sidebar.forkedFromTooltip': string;
+  'worktree.nativeTag': string;
+  'worktree.nativeTitle': string;
   'sidebar.copySessionTitle': string;
   'sidebar.copiedTitle': string;
   'sidebar.copySessionId': string;

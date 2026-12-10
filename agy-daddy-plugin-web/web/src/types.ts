@@ -55,6 +55,7 @@ export interface WorktreeDto {
   prunable: boolean;
   exists: boolean;
   status: WorktreeStatus;
+  origin?: 'native' | 'agy-daddy' | 'external';
   collapsed: boolean;
   allowed: boolean;
   isCurrent?: boolean;
@@ -113,6 +114,11 @@ export interface SessionSummary {
   worktreeBranch?: string | null;
   worktreeStatus?: WorktreeStatus | string | null;
   workspacePath?: string | null;
+  forkedFrom?: {
+    conversationId: string;
+    stepIndex?: number | null;
+    stepType?: string | null;
+  } | null;
 }
 
 export interface SessionsListResponse {
@@ -136,6 +142,19 @@ export interface RenameSessionResponse {
   ok: boolean;
   cascadeId: string;
   title: string;
+}
+
+export type ForkSessionTarget =
+  | 'FORK_TARGET_CURRENT_WORKSPACE'
+  | 'FORK_TARGET_NEW_WORKTREE'
+  | 'FORK_TARGET_NEW_WORKSPACE';
+
+export interface ForkSessionResponse {
+  ok: boolean;
+  sourceCascadeId: string;
+  cascadeId: string;
+  target: ForkSessionTarget;
+  forkAtStepIndex: number;
 }
 
 export interface CreateSessionRequest {

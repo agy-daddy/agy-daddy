@@ -342,7 +342,9 @@
         "fs:user-files",
         "net:listen",
         "process:spawn",
-        "approvals:respond"
+        "approvals:respond",
+        "git:read",
+        "git:write"
       ],
       "trustLevel": "T0",
       "defaultEnabled": true,
@@ -351,7 +353,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-remote",
       "localRepo": "agy-daddy-plugin-remote",
-      "manifestSha512": "sha512-cGSSYkPwP1V/6zNdb5qDZ4RYQRzkPsQ5IkJxPUs0hk9p73WJHYp0pASL22W9ovMOgAoNKk6J9avuGfW2dBZFWA==",
+      "manifestSha512": "sha512-2Dhl+32Valxi7MF7jRwoFDJmz1ycnJkvNvPswpnoBOUDTmgTR48+86uxEPUwsyUQPeVckpann/mbA4vyQPgj0Q==",
       "displayName": {
         "zh-CN": "远程访问",
         "en": "Remote Access"
@@ -380,7 +382,9 @@
         "fs:brain-read",
         "process:spawn",
         "host:control",
-        "approvals:respond"
+        "approvals:respond",
+        "git:read",
+        "git:write"
       ],
       "trustLevel": "T0",
       "defaultEnabled": true,
@@ -389,7 +393,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-web",
       "localRepo": "agy-daddy-plugin-web",
-      "manifestSha512": "sha512-mZVNG9/p2AWv9GFMeClE5TBAXixplK1J0Jpi1eMho0vtxhbjSogzuU878mY4oCkdElSNsP7W18AVvI1emyFyBg==",
+      "manifestSha512": "sha512-DjQ8ormigDJZ4Rkk6kW0meJuwLYq2e3sJb/+QvlOQ9POqokkVUdil7dj/gavtq25AG6nkEO9UyP2R7TLOt/HTg==",
       "displayName": {
         "zh-CN": "PC Web 工作台",
         "en": "PC Web Harness"

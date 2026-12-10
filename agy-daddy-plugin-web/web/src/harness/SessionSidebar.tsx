@@ -128,6 +128,10 @@ export interface SessionSidebarProps {
   onMarkSessionRead?: (cascadeId: string) => Promise<void> | void;
   onToggleSessionUnread?: (session: SessionSummary, nextUnread: boolean) => Promise<void> | void;
   onRenameSession?: (session: SessionSummary, title: string) => Promise<void> | void;
+  onForkSession?: (
+    session: SessionSummary,
+    target: 'FORK_TARGET_CURRENT_WORKSPACE' | 'FORK_TARGET_NEW_WORKTREE',
+  ) => Promise<void> | void;
   onLoadArchivedSessions?: () => Promise<void> | void;
   worktreeSessions?: WorktreeSessionEntry[];
   approvals?: ApprovalRecord[];
@@ -467,6 +471,10 @@ interface SessionSidebarRowProps {
   onMarkSessionRead?: (cascadeId: string) => Promise<void> | void;
   onToggleSessionUnread?: (session: SessionSummary, nextUnread: boolean) => Promise<void> | void;
   onRenameSession?: (session: SessionSummary, title: string) => Promise<void> | void;
+  onForkSession?: (
+    session: SessionSummary,
+    target: 'FORK_TARGET_CURRENT_WORKSPACE' | 'FORK_TARGET_NEW_WORKTREE',
+  ) => Promise<void> | void;
   onArchiveSession?: (session: SessionSummary, archived: boolean) => Promise<void> | void;
   onRequestDeleteSession?: (session: SessionSummary) => void;
   onReorderAction?: (
@@ -511,6 +519,7 @@ const SessionSidebarRow = React.memo(function SessionSidebarRow({
   onMarkSessionRead,
   onToggleSessionUnread,
   onRenameSession,
+  onForkSession,
   onArchiveSession,
   onRequestDeleteSession,
   onReorderAction,
@@ -543,6 +552,7 @@ const SessionSidebarRow = React.memo(function SessionSidebarRow({
       onMarkSessionRead ||
       onToggleSessionUnread ||
       onRenameSession ||
+      onForkSession ||
       onArchiveSession ||
       onRequestDeleteSession ||
       onReorderAction,
@@ -552,6 +562,7 @@ const SessionSidebarRow = React.memo(function SessionSidebarRow({
       onMarkSessionRead ||
       onToggleSessionUnread ||
       onRenameSession ||
+      onForkSession ||
       onArchiveSession ||
       onRequestDeleteSession ||
       onReorderAction,
@@ -655,6 +666,17 @@ const SessionSidebarRow = React.memo(function SessionSidebarRow({
 
         <div className={styles.itemRight}>
           <div className={styles.itemStatusMeta}>
+            {session.forkedFrom?.conversationId && (
+              <span
+                className={styles.forkedBadge}
+                data-testid={`session-forked-badge-${session.cascadeId}`}
+                title={t('sidebar.forkedFromTooltip', {
+                  id: session.forkedFrom.conversationId.slice(0, 8),
+                })}
+              >
+                {t('sidebar.forkedFromBadge')}
+              </span>
+            )}
             {isPinned && (
               <span
                 className={styles.pinnedBadgeIcon}
@@ -914,6 +936,54 @@ const SessionSidebarRow = React.memo(function SessionSidebarRow({
                 <EditGlyph />
                 <span>{t('sidebar.renameSession')}</span>
               </button>
+            )}
+            {onForkSession && !isArchived && (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={styles.popoverMenuItem}
+                  data-testid={`fork-current-session-${session.cascadeId}`}
+                  disabled={!canMutateOrg || (session.stepCount ?? 0) < 2}
+                  title={
+                    isL0
+                      ? t('sidebarOrg.l0ReadOnlyHint')
+                      : (session.stepCount ?? 0) < 2
+                        ? t('sidebar.forkUnavailable')
+                        : undefined
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!canMutateOrg || (session.stepCount ?? 0) < 2) return;
+                    onToggleMenu(session.cascadeId);
+                    void onForkSession(session, 'FORK_TARGET_CURRENT_WORKSPACE');
+                  }}
+                >
+                  <span>{t('sidebar.forkCurrent')}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={styles.popoverMenuItem}
+                  data-testid={`fork-worktree-session-${session.cascadeId}`}
+                  disabled={!canMutateOrg || (session.stepCount ?? 0) < 2}
+                  title={
+                    isL0
+                      ? t('sidebarOrg.l0ReadOnlyHint')
+                      : (session.stepCount ?? 0) < 2
+                        ? t('sidebar.forkUnavailable')
+                        : undefined
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!canMutateOrg || (session.stepCount ?? 0) < 2) return;
+                    onToggleMenu(session.cascadeId);
+                    void onForkSession(session, 'FORK_TARGET_NEW_WORKTREE');
+                  }}
+                >
+                  <span>{t('sidebar.forkWorktree')}</span>
+                </button>
+              </>
             )}
             {onPinSession && !isArchived && (
               <button
@@ -2008,6 +2078,7 @@ export const SessionSidebar = React.memo(function SessionSidebar({
   onMarkSessionRead,
   onToggleSessionUnread,
   onRenameSession,
+  onForkSession,
   onLoadArchivedSessions,
   worktreeSessions = [],
   approvals = [],
@@ -2991,6 +3062,7 @@ export const SessionSidebar = React.memo(function SessionSidebar({
         onMarkSessionRead={onMarkSessionRead}
         onToggleSessionUnread={onToggleSessionUnread}
         onRenameSession={onRenameSession}
+        onForkSession={onForkSession}
         onArchiveSession={onArchiveSession}
         onRequestDeleteSession={onRequestDeleteSession}
         onReorderAction={onReorderOrg ? handleReorderAction : undefined}

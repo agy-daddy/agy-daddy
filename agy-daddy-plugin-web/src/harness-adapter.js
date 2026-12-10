@@ -661,6 +661,42 @@ function pickSummaryField(entry, meta, keys) {
   return undefined;
 }
 
+function normalizeForkedFrom(entry, meta) {
+  const candidates = [entry?.forkedFrom, meta?.forkedFrom];
+  for (const raw of candidates) {
+    if (isPlainObject(raw)) {
+      const cid = typeof raw.conversationId === 'string' ? raw.conversationId.trim() : '';
+      if (cid) {
+        const rawStep = raw.stepIndex;
+        const stepIndex = rawStep !== null && rawStep !== undefined && Number.isFinite(Number(rawStep))
+          ? Math.trunc(Number(rawStep))
+          : null;
+        const stepType = typeof raw.stepType === 'string' && raw.stepType.trim() ? raw.stepType.trim() : null;
+        return { conversationId: cid, stepIndex, stepType };
+      }
+    }
+  }
+  const refs = Array.isArray(entry?.trajectory?.parentReferences)
+    ? entry.trajectory.parentReferences
+    : (Array.isArray(entry?.parentReferences)
+      ? entry.parentReferences
+      : (Array.isArray(meta?.parentReferences) ? meta.parentReferences : null));
+  if (Array.isArray(refs)) {
+    for (const ref of refs) {
+      if (!isPlainObject(ref)) continue;
+      const cid = typeof ref.conversationId === 'string' ? ref.conversationId.trim() : '';
+      if (!cid) continue;
+      const rawStep = ref.stepIndex;
+      const stepIndex = rawStep !== null && rawStep !== undefined && Number.isFinite(Number(rawStep))
+        ? Math.trunc(Number(rawStep))
+        : null;
+      const stepType = typeof ref.stepType === 'string' && ref.stepType.trim() ? ref.stepType.trim() : null;
+      return { conversationId: cid, stepIndex, stepType };
+    }
+  }
+  return null;
+}
+
 function normalizeSessionSummary(cascadeId, item) {
   const entry = isPlainObject(item) ? item : {};
   const meta = isPlainObject(entry.metadata) ? entry.metadata : {};
@@ -693,6 +729,7 @@ function normalizeSessionSummary(cascadeId, item) {
   const lastCompletedTime = pickSummaryField(entry, meta, ['lastCompletedTime', 'last_completed_time']);
   const source = pickSummaryField(entry, meta, ['source']);
   const trajectoryType = pickSummaryField(entry, meta, ['trajectoryType', 'trajectory_type']);
+  const forkedFrom = normalizeForkedFrom(entry, meta);
 
   const extra = {};
   if (typeof parentConversationId === 'string' && parentConversationId.trim()) {
@@ -724,6 +761,9 @@ function normalizeSessionSummary(cascadeId, item) {
   }
   if (typeof trajectoryType === 'string' && trajectoryType.trim()) {
     extra.trajectoryType = trajectoryType.trim();
+  }
+  if (forkedFrom) {
+    extra.forkedFrom = forkedFrom;
   }
 
   return {
@@ -2572,6 +2612,114 @@ function createHarnessAdapter({
       invalidateSessionsCache();
       invalidateDetailCache(id);
       return { ok: true, cascadeId: id, title: cleanTitle };
+    },
+
+    async syncSessionProjectAnnotation(cascadeId, projectId) {
+      const id = assertCascadeId(cascadeId);
+      const cleanProjectId = typeof projectId === 'string' ? projectId.trim() : '';
+      const nativeProjectId = cleanProjectId || 'outside-of-project';
+      try {
+        await rpc.call('UpdateConversationAnnotations', {
+          cascadeId: id,
+          annotations: { projectId: nativeProjectId }
+        });
+        invalidateSessionsCache();
+        invalidateDetailCache(id);
+        return { ok: true, cascadeId: id, projectId: cleanProjectId || null, nativeSynced: true };
+      } catch (err) {
+        const msg = String(err?.message || '');
+        if (isConversationNotFoundError(msg)) {
+          return { ok: false, statusCode: 404, error: 'SESSION_NOT_FOUND', nativeSynced: false };
+        }
+        return { ok: true, cascadeId: id, projectId: cleanProjectId || null, nativeSynced: false, unsupported: true };
+      }
+    },
+
+    async forkSession(cascadeId, { target = 'FORK_TARGET_CURRENT_WORKSPACE', forkAtStepIndex } = {}) {
+      const id = assertCascadeId(cascadeId);
+      if (rpc?.capabilities?.nativeForkRpc === false) {
+        throw createAdapterError('Native ForkConversation RPC is unavailable', 503, 'NATIVE_FORK_UNSUPPORTED');
+      }
+      const allowedTargets = new Set([
+        'FORK_TARGET_CURRENT_WORKSPACE',
+        'FORK_TARGET_NEW_WORKTREE',
+        'FORK_TARGET_NEW_WORKSPACE'
+      ]);
+      const cleanTarget = typeof target === 'string' && target.trim()
+        ? target.trim()
+        : 'FORK_TARGET_CURRENT_WORKSPACE';
+      if (!allowedTargets.has(cleanTarget)) {
+        throw createAdapterError(`Invalid fork target: ${cleanTarget}`, 400, 'INVALID_FORK_TARGET');
+      }
+
+      let steps = [];
+      try {
+        const trajResp = await rpc.call('GetCascadeTrajectory', { cascadeId: id });
+        if (Array.isArray(trajResp?.trajectory?.steps)) {
+          steps = trajResp.trajectory.steps;
+        } else if (Array.isArray(trajResp?.steps)) {
+          steps = trajResp.steps;
+        }
+      } catch (err) {
+        if (isConversationNotFoundError(err?.message)) {
+          throw createAdapterError('Session not found', 404, 'SESSION_NOT_FOUND');
+        }
+        throw createAdapterError(err?.message || 'Unable to inspect session steps for fork', 503, 'FORK_STEPS_UNAVAILABLE');
+      }
+
+      const isUserStep = (step) => {
+        if (!step || typeof step !== 'object') return false;
+        const typeStr = String(step.type || '');
+        return /USER_INPUT|USER_MESSAGE/i.test(typeStr) || Boolean(step.userInput);
+      };
+
+      let resolvedStepIndex;
+      if (forkAtStepIndex !== undefined && forkAtStepIndex !== null) {
+        const num = Number(forkAtStepIndex);
+        if (!Number.isInteger(num) || num < 0) {
+          throw createAdapterError('forkAtStepIndex must be a non-negative integer', 400, 'FORK_INVALID_STEP_INDEX');
+        }
+        if (steps.length === 0) {
+          throw createAdapterError('No non-user-message step available to fork from', 400, 'FORK_NO_VALID_STEP');
+        }
+        if (num >= steps.length) {
+          throw createAdapterError('forkAtStepIndex exceeds session step count', 400, 'FORK_INVALID_STEP_INDEX');
+        }
+        if (isUserStep(steps[num])) {
+          throw createAdapterError('forkAtStepIndex must point to a non-user-message step', 400, 'FORK_USER_STEP_FORBIDDEN');
+        }
+        resolvedStepIndex = num;
+      } else {
+        resolvedStepIndex = -1;
+        for (let i = steps.length - 1; i >= 0; i--) {
+          if (!isUserStep(steps[i])) {
+            resolvedStepIndex = i;
+            break;
+          }
+        }
+        if (resolvedStepIndex < 0) {
+          throw createAdapterError('No non-user-message step available to fork from', 400, 'FORK_NO_VALID_STEP');
+        }
+      }
+
+      const rpcRes = await rpc.call('ForkConversation', {
+        sourceCascadeId: id,
+        target: cleanTarget,
+        forkAtStepIndex: resolvedStepIndex
+      });
+      const newCascadeId = typeof rpcRes?.cascadeId === 'string' ? rpcRes.cascadeId.trim() : '';
+      if (!newCascadeId) {
+        throw createAdapterError('ForkConversation did not return cascadeId', 502, 'FORK_EMPTY_RESPONSE');
+      }
+      invalidateSessionsCache();
+      invalidateDetailCache(id);
+      return {
+        ok: true,
+        sourceCascadeId: id,
+        cascadeId: newCascadeId,
+        target: cleanTarget,
+        forkAtStepIndex: resolvedStepIndex
+      };
     },
 
     async deleteSession(cascadeId) {

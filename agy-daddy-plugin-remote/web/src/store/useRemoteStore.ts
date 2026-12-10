@@ -2330,6 +2330,26 @@ export class RemoteStoreController {
     }
   }
 
+  public async forkSession(
+    cascadeId: string,
+    target: 'FORK_TARGET_CURRENT_WORKSPACE' | 'FORK_TARGET_NEW_WORKTREE' = 'FORK_TARGET_CURRENT_WORKSPACE'
+  ): Promise<boolean> {
+    if (!cascadeId) return false;
+    if (!this.ensureOrgWriteAllowed(false)) return false;
+    try {
+      const res = await api.forkSession(cascadeId, { target });
+      this.showToast(this.t('store.sessionForked'));
+      await this.refreshSessionsAndOrg(this.includeArchivedSynced);
+      if (res?.cascadeId) {
+        await this.selectSession(res.cascadeId);
+      }
+      return true;
+    } catch (err) {
+      this.showToast(this.t('store.sessionForkFailed', { msg: (err as Error).message }));
+      return false;
+    }
+  }
+
   public async refreshWorktrees(rootPath?: string): Promise<void> {
     if (!this.state.token) return;
     try {

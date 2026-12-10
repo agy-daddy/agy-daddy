@@ -429,6 +429,13 @@ export interface I18nMessages {
   'left.deleteGroupModalDesc': string;
   'left.deleteGroupModalConfirm': string;
   'left.assignSessionProject': string;
+  'left.forkCurrent': string;
+  'left.forkWorktree': string;
+  'left.forkUnavailable': string;
+  'left.forkedFromBadge': string;
+  'left.wtNativeTag': string;
+  'store.sessionForked': string;
+  'store.sessionForkFailed': string;
   'left.assignSessionStandalone': string;
   'left.assignSessionWorktreeHint': string;
   'left.wtBadgeCount': string;

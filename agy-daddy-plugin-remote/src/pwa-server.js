@@ -3519,6 +3519,20 @@ class MobileRemoteServer {
       return;
     }
 
+    if (method === 'POST' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/fork$/))) {
+      if (!this._requirePermission(res, 'L1')) return;
+      if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;
+      if (typeof h.forkSession !== 'function') {
+        sendJson(res, 503, { ok: false, error: 'FORK_SESSION_UNAVAILABLE' });
+        return;
+      }
+      const id = decodeURIComponent(match[1]);
+      const body = await readJsonBody(req);
+      const result = await h.forkSession(id, body);
+      sendResult(res, result);
+      return;
+    }
+
     if (method === 'PUT' && (match = pathname.match(/^\/api\/v1\/sessions\/([^/]+)\/read$/))) {
       if (!this._requirePermission(res, 'L1')) return;
       if (!(await this._requireCloudflareConfirm(req, res, channel, `${method} ${pathname}`, { urlObj, minPermission: 'L1' }))) return;

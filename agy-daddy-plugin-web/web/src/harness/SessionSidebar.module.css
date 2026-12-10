@@ -1933,6 +1933,26 @@
   color: var(--status-danger);
 }
 
+.worktreeTagNative {
+  border-color: rgba(167, 139, 250, 0.45);
+  background: rgba(167, 139, 250, 0.14);
+  color: var(--ag-custom-token-accent, #a78bfa);
+}
+
+.forkedBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  border: 1px solid rgba(167, 139, 250, 0.4);
+  background: rgba(167, 139, 250, 0.12);
+  color: var(--ag-custom-token-accent, #a78bfa);
+  font-size: 9px;
+  line-height: 1.4;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .worktreeMeta {
   display: inline-flex;
   align-items: center;

@@ -273,6 +273,7 @@ export interface WorktreeDto {
   prunable?: boolean;
   exists?: boolean;
   status?: 'ready' | 'detached' | 'locked' | 'bare' | 'missing';
+  origin?: 'native' | 'agy-daddy' | 'external';
   collapsed?: boolean;
   allowed?: boolean;
   isCurrent?: boolean;
@@ -825,6 +826,11 @@ export interface SessionSummary {
   nestingDepth?: number;
   agentName?: string | null;
   isSubagent?: boolean;
+  forkedFrom?: {
+    conversationId: string;
+    stepIndex?: number | null;
+    stepType?: string | null;
+  } | null;
 }
 
 export type SessionEventKind =

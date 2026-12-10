@@ -185,6 +185,7 @@ const ConnectedLeftDrawer = memo(function ConnectedLeftDrawer() {
       onShowToast={(msg) => remoteStore.showToast(msg)}
       onReorderOrg={(req) => remoteStore.reorderOrg(req)}
       onRenameSession={(cascadeId, title) => remoteStore.renameSession(cascadeId, title)}
+      onForkSession={(cascadeId, target) => remoteStore.forkSession(cascadeId, target)}
       onToggleSessionUnread={(cascadeId, unread) => remoteStore.toggleSessionUnread(cascadeId, unread)}
       onArchiveSession={(cascadeId, archived) => remoteStore.archiveSession(cascadeId, archived)}
       onDeleteSession={(cascadeId, mode) => remoteStore.deleteSession(cascadeId, mode)}

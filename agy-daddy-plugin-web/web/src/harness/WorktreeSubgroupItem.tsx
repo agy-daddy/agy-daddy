@@ -289,6 +289,15 @@ export const WorktreeSubgroupItem = React.memo(function WorktreeSubgroupItem({
                   {t('worktree.mainTag')}
                 </span>
               )}
+              {worktree.origin === 'native' && (
+                <span
+                  className={`${styles.worktreeTag} ${styles.worktreeTagNative}`}
+                  data-testid={`worktree-native-badge-${worktree.worktreeId}`}
+                  title={t('worktree.nativeTitle')}
+                >
+                  {t('worktree.nativeTag')}
+                </span>
+              )}
               {worktree.locked && (
                 <span
                   className={`${styles.worktreeTag} ${styles.worktreeTagLocked}`}

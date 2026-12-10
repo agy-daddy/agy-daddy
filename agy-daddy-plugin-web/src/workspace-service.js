@@ -525,7 +525,8 @@ function createWorkspaceService({
   maxReadBytes = DEFAULT_MAX_BYTES,
   maxWriteBytes = DEFAULT_MAX_BYTES,
   worktreeDiscovery = null,
-  hasRunningSessionInPath = null
+  hasRunningSessionInPath = null,
+  hostGit = null
 } = {}) {
   const defaultReadLimit = Number.isFinite(Number(maxReadBytes)) && Number(maxReadBytes) >= 0
     ? Math.floor(Number(maxReadBytes))
@@ -1253,6 +1254,38 @@ function createWorkspaceService({
       }
       if (typeof hasRunningSessionInPath === 'function' && await hasRunningSessionInPath(targetCheck.targetPath)) {
         return { ok: false, statusCode: 409, error: 'WORKTREE_HAS_RUNNING_SESSION' };
+      }
+      if (hostGit && typeof hostGit.removeWorktree === 'function') {
+        try {
+          const rmRes = await hostGit.removeWorktree({
+            repoPath: repoCheck.realRoot,
+            worktreePath: targetCheck.targetPath
+          });
+          const listed = await listWorktrees({ root: repoCheck.realRoot, refresh: true });
+          if (worktreeDiscovery && listed.ok) {
+            worktreeDiscovery.invalidate(repoCheck.realRoot, { action: 'remove', worktrees: listed.worktrees || [] });
+          }
+          return listed.ok
+            ? {
+                ...listed,
+                action: 'remove',
+                targetPath: rmRes?.worktreePath || targetCheck.targetPath,
+                recoveryPointId: rmRes?.recoveryPointId || null
+              }
+            : listed;
+        } catch (err) {
+          const code = String(err?.code || 'GIT_WORKTREE_FAILED');
+          const statusCode = Number.isInteger(err?.statusCode)
+            ? err.statusCode
+            : (code === 'GIT_WORKTREE_DIRTY' || code === 'GIT_WORKTREE_ACTIVE_SESSION' || code === 'GIT_APPROVAL_STALE' ? 409 : 400);
+          return {
+            ok: false,
+            statusCode,
+            error: code,
+            ...(err?.message ? { detail: err.message } : {}),
+            ...(err?.details ? { details: err.details } : {})
+          };
+        }
       }
       gitArgs = ['worktree', 'remove', targetCheck.targetPath];
     }

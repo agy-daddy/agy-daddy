@@ -254,7 +254,7 @@ function createDemoState() {
   return { nowIso, sessionId, projectId, workspacePath, sessions, events, plugins, pluginSchema };
 }
 
-function startMockServer(distDir) {
+function startMockServer(distDir, locale = 'zh-CN') {
   const demo = createDemoState();
   let pinLockedMode = false;
   const openSseResponses = new Set();
@@ -706,7 +706,7 @@ function startMockServer(distDir) {
       }
 
       if (pathname === '/api/v1/host/locale') {
-        return sendJson({ ok: true, locale: 'zh-CN' });
+        return sendJson({ ok: true, locale });
       }
 
       if (pathname === '/api/v1/host/settings') {
@@ -985,7 +985,7 @@ async function main() {
   }
 
   const playwright = loadPlaywright();
-  const mock = startMockServer(opts.distDir);
+  const mock = startMockServer(opts.distDir, opts.locale);
   let browser = null;
   const results = [];
   const savedScreenshots = [];

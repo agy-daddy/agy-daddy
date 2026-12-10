@@ -1394,6 +1394,11 @@ export const zhCN: I18nMessages = {
   'approvals.fieldCiState': 'CI 状态',
   'approvals.ciPassed': '全部通过',
   'approvals.ciNotPassed': '未全绿（{state}）',
+  'approvals.sessionScope': '会话: {id}',
+  'approvals.fieldCommit': '提交',
+  'approvals.fieldForce': '强制',
+  'approvals.yes': '是',
+  'approvals.channelUnknown': '未知',
 
   'worktree.statusNeedsApproval': '待审批',
   'worktree.statusRunning': '运行中',

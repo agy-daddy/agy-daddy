@@ -1402,6 +1402,11 @@ export const en: I18nMessages = {
   'approvals.fieldCiState': 'CI Status',
   'approvals.ciPassed': 'All Passed',
   'approvals.ciNotPassed': 'Not All Passed ({state})',
+  'approvals.sessionScope': 'Session: {id}',
+  'approvals.fieldCommit': 'Commit',
+  'approvals.fieldForce': 'Force',
+  'approvals.yes': 'YES',
+  'approvals.channelUnknown': 'unknown',
 
   'worktree.statusNeedsApproval': 'Needs approval',
   'worktree.statusRunning': 'Running',

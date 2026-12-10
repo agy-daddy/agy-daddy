@@ -15,8 +15,16 @@ import {
   useI18n,
 } from './index';
 import { en } from './locales/en';
+import { es } from './locales/es';
+import { fr } from './locales/fr';
+import { it as itLocale } from './locales/it';
+import { ja } from './locales/ja';
+import { ko } from './locales/ko';
+import { pt } from './locales/pt';
+import { ru } from './locales/ru';
 import { zhCN } from './locales/zh-CN';
-import type { I18nKey, Locale } from './types';
+import { zhTW } from './locales/zh-TW';
+import type { I18nKey, I18nMessages, Locale } from './types';
 
 const RAW_SOURCE_FILES = import.meta.glob<string>(
   ['../**/*.ts', '../**/*.tsx', '!../i18n/locales/**', '!../**/*.test.ts', '!../**/*.test.tsx'],
@@ -640,6 +648,55 @@ describe('I18nProvider & formatSessionTitle', () => {
       }
       expect(tLoc('pinGate.invalidWithRemaining', { count: 3 })).toContain('3');
       expect(tLoc('pinGate.rateLimited', { seconds: 45 })).toContain('45');
+    }
+  });
+
+  it('achieves 100% key parity, non-empty values, and placeholder consistency across all 10 locales', () => {
+    const ALL_DICTS: Record<Locale, I18nMessages> = {
+      en,
+      'zh-CN': zhCN,
+      'zh-TW': zhTW,
+      ja,
+      ko,
+      es,
+      pt,
+      fr,
+      ru,
+      it: itLocale,
+    };
+    const extractPlaceholders = (text: string): string[] =>
+      Array.from(new Set(text.match(/\{[a-zA-Z0-9_]+\}/g) || [])).sort();
+
+    const enKeys = Object.keys(en).sort() as I18nKey[];
+    expect(enKeys.length).toBeGreaterThan(1300);
+
+    for (const [loc, dict] of Object.entries(ALL_DICTS) as Array<[Locale, I18nMessages]>) {
+      const locKeys = Object.keys(dict).sort();
+      const missing = enKeys.filter((k) => !(k in dict));
+      const extra = locKeys.filter((k) => !(k in en));
+      expect(missing, `${loc} missing keys`).toEqual([]);
+      expect(extra, `${loc} extra keys`).toEqual([]);
+
+      for (const key of enKeys) {
+        const val = dict[key];
+        expect(typeof val, `${loc}.${key} must be string`).toBe('string');
+        expect(val.trim().length, `${loc}.${key} must be non-empty`).toBeGreaterThan(0);
+        expect(extractPlaceholders(val), `${loc}.${key} placeholder mismatch`).toEqual(
+          extractPlaceholders(en[key]),
+        );
+      }
+
+      if (loc !== 'en') {
+        expect(dict['approvals.drawerTitle'], `${loc} approvals.drawerTitle fell back to en`).not.toBe(
+          en['approvals.drawerTitle'],
+        );
+        expect(dict['worktree.statusNeedsApproval'], `${loc} worktree.statusNeedsApproval fell back to en`).not.toBe(
+          en['worktree.statusNeedsApproval'],
+        );
+        expect(dict['sidebar.forkCurrent'], `${loc} sidebar.forkCurrent fell back to en`).not.toBe(
+          en['sidebar.forkCurrent'],
+        );
+      }
     }
   });
 });

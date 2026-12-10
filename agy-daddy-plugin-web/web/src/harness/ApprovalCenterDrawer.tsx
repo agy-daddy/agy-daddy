@@ -127,7 +127,7 @@ export function ApprovalCenterDrawer({
                 <div className={styles.itemScopeBar}>
                   <span>
                     {record.sessionId
-                      ? `Session: ${record.sessionId.slice(0, 12)}`
+                      ? t('approvals.sessionScope', { id: record.sessionId.slice(0, 12) })
                       : record.worktreePath || t('approvals.globalScope')}
                   </span>
                   {(record.sessionId || record.worktreePath) && (

@@ -22,6 +22,11 @@ const {
   isNativeWorktreePath,
   normalizeForkedFrom
 } = require('../src/core/workspace-org/worktree-discovery');
+const {
+  canonicalizePath,
+  canonicalKey,
+  pathToFileUri
+} = require('../src/core/workspace-org/path-canonicalizer');
 const { WorktreeSessionRegistry } = require('../src/core/workspace-org/worktree-session-registry');
 const { HostGitService } = require('../src/core/git-service');
 const { ApprovalQueue } = require('../src/core/approval-queue');
@@ -35,7 +40,7 @@ function initTempGitRepo(rootDir) {
   fs.writeFileSync(path.join(repoDir, 'README.md'), '# demo\n', 'utf8');
   execFileSync('git', ['add', 'README.md'], { cwd: repoDir, stdio: 'ignore' });
   execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir, stdio: 'ignore' });
-  return fs.realpathSync(repoDir);
+  return canonicalizePath(repoDir) || fs.realpathSync(repoDir);
 }
 
 test('v2.39 RPC allowlist, capabilities, and ForkConversation/CreateWorktree parameter validation', async () => {
@@ -120,9 +125,15 @@ test('worktree-discovery & WorktreeSessionRegistry discover native ~/.gemini/ant
     const nativeWtDir = path.join(tmpRoot, 'home', '.gemini', 'antigravity', 'worktrees', 'demo-repo', 'brave-fox');
     fs.mkdirSync(path.dirname(nativeWtDir), { recursive: true });
     execFileSync('git', ['worktree', 'add', '-b', 'brave-fox', nativeWtDir], { cwd: repoDir, stdio: 'ignore' });
-    const realNativeWt = fs.realpathSync(nativeWtDir);
+    const realNativeWt = canonicalizePath(nativeWtDir) || fs.realpathSync(nativeWtDir);
+    const realNativeWtKey = canonicalKey(realNativeWt);
+    const repoDirKey = canonicalKey(repoDir);
 
     assert.equal(isNativeWorktreePath(realNativeWt), true);
+    assert.equal(
+      isNativeWorktreePath('C:\\Users\\demo\\.gemini\\antigravity\\worktrees\\demo-repo\\brave-fox'),
+      true
+    );
     assert.equal(isSafeSiblingWorktreeTarget(repoDir, realNativeWt, { branch: 'brave-fox' }), false);
 
     const discovery = createWorktreeDiscoveryService();
@@ -130,14 +141,14 @@ test('worktree-discovery & WorktreeSessionRegistry discover native ~/.gemini/ant
     assert.equal(listRes.ok, true);
     assert.equal(listRes.isMultiWorktree, true);
 
-    const nativeDto = listRes.worktrees.find((w) => w.path === realNativeWt);
+    const nativeDto = listRes.worktrees.find((w) => canonicalKey(w.path) === realNativeWtKey);
     assert.ok(nativeDto, 'Native worktree must be discovered');
     assert.equal(nativeDto.origin, 'native');
     assert.equal(nativeDto.branch, 'brave-fox');
     assert.equal(nativeDto.allowed, true);
     assert.equal(nativeDto.exists, true);
 
-    const mainDto = listRes.worktrees.find((w) => w.path === repoDir);
+    const mainDto = listRes.worktrees.find((w) => canonicalKey(w.path) === repoDirKey);
     assert.ok(mainDto);
     assert.equal(mainDto.origin, 'external');
 
@@ -149,7 +160,7 @@ test('worktree-discovery & WorktreeSessionRegistry discover native ~/.gemini/ant
           sessionId: 'cascade-native-1',
           rawStatus: 'CASCADE_RUN_STATUS_IDLE',
           stepCount: 4,
-          workspaceUris: [`file://${realNativeWt}`],
+          workspaceUris: [pathToFileUri(realNativeWt)],
           trajectory: {
             parentReferences: [{
               stepIndex: 3,
@@ -161,10 +172,10 @@ test('worktree-discovery & WorktreeSessionRegistry discover native ~/.gemini/ant
       }
     });
     const snap = await registry.refreshNow({ forceProbe: true });
-    const nativeRec = snap.items.find((r) => r.worktreePath === realNativeWt);
+    const nativeRec = snap.items.find((r) => canonicalKey(r.worktreePath) === realNativeWtKey);
     assert.ok(nativeRec, 'Native worktree must appear in WorktreeSessionRegistry');
     assert.equal(nativeRec.origin, 'native');
-    assert.equal(nativeRec.repoRoot, repoDir);
+    assert.equal(canonicalKey(nativeRec.repoRoot), repoDirKey);
     assert.equal(nativeRec.sessionId, 'cascade-native-1');
     assert.deepEqual(nativeRec.forkedFrom, {
       conversationId: 'cascade-parent-0',
@@ -184,7 +195,7 @@ test('HostGitService: origin=native worktree 409 active-session conflict + Appro
     const nativeWtDir = path.join(tmpRoot, 'home', '.gemini', 'antigravity', 'worktrees', 'demo-repo', 'swift-owl');
     fs.mkdirSync(path.dirname(nativeWtDir), { recursive: true });
     execFileSync('git', ['worktree', 'add', '-b', 'swift-owl', nativeWtDir], { cwd: repoDir, stdio: 'ignore' });
-    const realNativeWt = fs.realpathSync(nativeWtDir);
+    const realNativeWt = canonicalizePath(nativeWtDir) || fs.realpathSync(nativeWtDir);
 
     const approvalQueue = new ApprovalQueue({ defaultTimeoutMs: 5000 });
     let activeForWt = [{ sessionId: 'sess-running-1', status: 'running', agentSource: 'antigravity' }];

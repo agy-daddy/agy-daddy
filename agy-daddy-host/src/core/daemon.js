@@ -2626,14 +2626,67 @@ class AgyDaddyDaemon extends EventEmitter {
   clearPluginRequireCache(installPath) {
     if (!installPath || !fs.existsSync(installPath)) return;
     try {
-      const realInstallRoot = fs.realpathSync(installPath);
-      const prefix = realInstallRoot.endsWith(path.sep) ? realInstallRoot : `${realInstallRoot}${path.sep}`;
+      const roots = new Set([path.resolve(installPath)]);
+      try {
+        roots.add(fs.realpathSync(installPath));
+      } catch {}
+      const prefixes = Array.from(roots).map((r) => (r.endsWith(path.sep) ? r : `${r}${path.sep}`));
+      const matchesRoot = (key) => {
+        for (const root of roots) {
+          if (key === root) return true;
+        }
+        for (const prefix of prefixes) {
+          if (key.startsWith(prefix)) return true;
+        }
+        return false;
+      };
+
+      const deletedKeys = new Set();
+      const deletedModules = new Set();
       for (const cachedKey of Object.keys(require.cache)) {
-        if (cachedKey === realInstallRoot || cachedKey.startsWith(prefix)) {
+        if (matchesRoot(cachedKey)) {
+          const mod = require.cache[cachedKey];
+          deletedKeys.add(cachedKey);
+          if (mod) deletedModules.add(mod);
           delete require.cache[cachedKey];
         }
       }
+
+      if (deletedModules.size > 0 || deletedKeys.size > 0) {
+        const pruneChildren = (mod) => {
+          if (!mod || !Array.isArray(mod.children) || mod.children.length === 0) return;
+          mod.children = mod.children.filter((child) => (
+            !deletedModules.has(child) && !deletedKeys.has(child?.id)
+          ));
+        };
+        for (const remainingMod of Object.values(require.cache)) {
+          pruneChildren(remainingMod);
+        }
+        pruneChildren(module);
+        for (const mod of deletedModules) {
+          mod.parent = null;
+          if (Array.isArray(mod.children)) mod.children.length = 0;
+        }
+      }
     } catch {}
+  }
+
+  async _cleanupPluginRegistrations(pluginId) {
+    const redactorDisposers = this.pluginRedactorDisposers.get(pluginId);
+    if (redactorDisposers) {
+      for (const dispose of Array.from(redactorDisposers)) {
+        try { dispose(); } catch {}
+      }
+      this.pluginRedactorDisposers.delete(pluginId);
+    }
+    this.bus.disposePlugin(pluginId);
+    this.bridge.unregisterPluginRoutes(pluginId);
+    this.unregisterPluginCommands(pluginId);
+    this.trayManager.unregisterPluginItems(pluginId);
+    this.notificationManager.unregisterPluginChannels(pluginId);
+    this.externalAgentManager.unregisterPluginAdapters(pluginId);
+    await this.overlayManager.disposePluginWindows(pluginId).catch(() => {});
+    this.settingsListeners.delete(pluginId);
   }
 
   async activatePlugin(record, opts = {}) {
@@ -2715,14 +2768,7 @@ class AgyDaddyDaemon extends EventEmitter {
       } else {
         this.recordPluginFailure(manifest.id, err, 'activate');
       }
-      this.bus.disposePlugin(manifest.id);
-      this.bridge.unregisterPluginRoutes(manifest.id);
-      this.unregisterPluginCommands(manifest.id);
-      this.trayManager.unregisterPluginItems(manifest.id);
-      this.notificationManager.unregisterPluginChannels(manifest.id);
-      this.externalAgentManager.unregisterPluginAdapters(manifest.id);
-      await this.overlayManager.disposePluginWindows(manifest.id).catch(() => {});
-      this.settingsListeners.delete(manifest.id);
+      await this._cleanupPluginRegistrations(manifest.id);
       throw err;
     }
   }
@@ -2761,21 +2807,7 @@ class AgyDaddyDaemon extends EventEmitter {
       } catch {}
     }
 
-    const redactorDisposers = this.pluginRedactorDisposers.get(pluginId);
-    if (redactorDisposers) {
-      for (const dispose of Array.from(redactorDisposers)) {
-        try { dispose(); } catch {}
-      }
-      this.pluginRedactorDisposers.delete(pluginId);
-    }
-    this.bus.disposePlugin(pluginId);
-    this.bridge.unregisterPluginRoutes(pluginId);
-    this.unregisterPluginCommands(pluginId);
-    this.trayManager.unregisterPluginItems(pluginId);
-    this.notificationManager.unregisterPluginChannels(pluginId);
-    this.externalAgentManager.unregisterPluginAdapters(pluginId);
-    await this.overlayManager.disposePluginWindows(pluginId).catch(() => {});
-    this.settingsListeners.delete(pluginId);
+    await this._cleanupPluginRegistrations(pluginId);
     this.hostLogger?.info('daemon', `Plugin deactivated: ${pluginId}`);
     return true;
   }
@@ -4406,15 +4438,7 @@ class AgyDaddyDaemon extends EventEmitter {
 
     let entry = null;
     if (record.enabled !== false && record.installPath && fs.existsSync(record.installPath)) {
-      try {
-        const realInstallRoot = fs.realpathSync(record.installPath);
-        const prefix = realInstallRoot.endsWith(path.sep) ? realInstallRoot : `${realInstallRoot}${path.sep}`;
-        for (const cachedKey of Object.keys(require.cache)) {
-          if (cachedKey === realInstallRoot || cachedKey.startsWith(prefix)) {
-            delete require.cache[cachedKey];
-          }
-        }
-      } catch {}
+      this.clearPluginRequireCache(record.installPath);
       const manifest = readManifestFromDir(record.installPath);
       if (manifest.main) {
         try {
@@ -4782,6 +4806,9 @@ class AgyDaddyDaemon extends EventEmitter {
     } catch {}
     await this.stopSessionProxyFallback();
     await this._deactivateActivePluginsInReverseWaves();
+    for (const pluginId of Array.from(this.pluginRedactorDisposers.keys())) {
+      await this._cleanupPluginRegistrations(pluginId);
+    }
     try { await this.externalAgentManager.disposeAll(); } catch {}
     try { this.worktreeSessionRegistry?.dispose?.(); } catch {}
     try { this.approvalQueue?.dispose?.(); } catch {}

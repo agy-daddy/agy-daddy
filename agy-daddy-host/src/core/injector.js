@@ -932,6 +932,7 @@ class CdpInjector extends EventEmitter {
     for (const id of ids) {
       await this.detachSession(id);
     }
+    this.lastActivePlugins = [];
     this.lastCdpPort = null;
   }
 }

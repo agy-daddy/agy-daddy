@@ -208,5 +208,22 @@
   "artifact.insertedNotice": "Inserted brief summary into composer (not sent)",
   "artifact.copiedNotice": "Brief summary copied to clipboard",
   "artifact.copyFallbackNotice": "Composer service unavailable; copied brief summary instead",
-  "artifact.noResultSelected": "No Artifact result selected. Pick one from History."
+  "artifact.noResultSelected": "No Artifact result selected. Pick one from History.",
+
+  "contextMenu.revealFinder": "Reveal in Finder",
+  "contextMenu.revealExplorer": "Reveal in File Manager",
+  "contextMenu.revealDeletedHint": "Deleted · Open parent folder",
+  "contextMenu.openWith": "Open With",
+  "contextMenu.openWithLineCol": "Jump to {pos}",
+  "contextMenu.preferredBadge": "Preferred",
+  "contextMenu.noAppsDetected": "No external editor/terminal detected",
+  "contextMenu.openDefault": "Open with System Default",
+  "contextMenu.openDefaultBlocked": "Blocked executable/installer by security policy",
+  "contextMenu.copyPath": "Copy Path",
+  "contextMenu.copyFile": "Copy File",
+  "contextMenu.copiedPath": "Copied path: {path}",
+  "contextMenu.copiedFile": "Copied file to clipboard",
+  "contextMenu.deletedFallbackToast": "File was deleted; opened nearest parent folder: {dir}",
+  "contextMenu.actionFailed": "Action failed: {message}",
+  "contextMenu.loadingApps": "Detecting available apps..."
 }

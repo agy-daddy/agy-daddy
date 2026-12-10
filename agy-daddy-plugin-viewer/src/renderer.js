@@ -15,6 +15,7 @@ const { mountFontViewer } = require('./ui/font-viewer');
 const { mountDiffStage, createWorkspaceDiffDrawer } = require('./ui/git-diff-viewer');
 const { mountGitReviewPanel } = require('./ui/git-review-panel');
 const { createArtifactResultController } = require('./ui/artifact-result-panel');
+const { createChatPathContextMenu } = require('./ui/file-context-menu');
 
 let activeInstance = null;
 
@@ -71,12 +72,23 @@ async function mount(ctx) {
     }
   });
 
+  const contextMenu = createChatPathContextMenu({
+    ctx,
+    doc,
+    win: globalThis.window,
+    t,
+    getSettings
+  });
+
   if (ctx?.settings?.onChange) {
     disposers.push(ctx.settings.onChange((nextValues) => {
       if (disposed) return;
       currentSettings = { ...DEFAULT_SETTINGS, ...(nextValues || {}) };
       if (!currentSettings.enabled || currentSettings.enableGitDiff === false) {
         drawer.close();
+      }
+      if (!currentSettings.enabled || currentSettings.enableChatPathContextMenu === false) {
+        contextMenu.closeMenu();
       }
       void controller.onSettingsChanged();
     }));
@@ -172,6 +184,7 @@ async function mount(ctx) {
         try { if (typeof fn === 'function') fn(); } catch {}
       }
       disposers.length = 0;
+      contextMenu.dispose();
       artifactController.dispose();
       drawer.dispose();
       controller.dispose();

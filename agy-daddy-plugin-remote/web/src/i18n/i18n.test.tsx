@@ -9,6 +9,7 @@ import { ThemeProvider } from '../theme/ThemeProvider';
 import type { HostProject, SessionSummary, SupportedLocale } from '../types';
 import { createTranslator, I18nProvider, interpolate } from './index';
 import { LOCALE_DICTS } from './locales';
+import LOCALES_RAW from './locales.ts?raw';
 import type { I18nKey } from './types';
 
 const RAW_SOURCE_FILES = import.meta.glob<string>(
@@ -442,5 +443,57 @@ describe('PWA i18n completeness, placeholder parity & callsite interpolation', (
       }
     }
     expect(interpolate('Hi {name}', { name: 'Agy' })).toBe('Hi Agy');
+  });
+
+  it('keeps ZH_TW 100% explicitly overridden and translates all 1.2.1 incremental keys across all 10 locales', () => {
+    const zhCnKeys = Object.keys(LOCALE_DICTS['zh-CN']) as I18nKey[];
+    const twMatch = LOCALES_RAW.match(/export const ZH_TW: I18nMessages = makeLocale\(\s*\{([\s\S]*?)\n  \},\n  ZH_CN\n\);/);
+    expect(twMatch).toBeTruthy();
+    const twExplicitKeys = new Set(
+      [...(twMatch?.[1] || '').matchAll(/^\s+'([^']+)':/gm)].map((m) => m[1])
+    );
+    const missingInTw = zhCnKeys.filter((k) => !twExplicitKeys.has(k));
+    expect(missingInTw).toEqual([]);
+
+    const incremental121Keys = zhCnKeys.filter(
+      (k) =>
+        k.startsWith('hostApproval.') ||
+        k === 'left.forkCurrent' ||
+        k === 'left.forkWorktree' ||
+        k === 'left.forkUnavailable' ||
+        k === 'left.forkedFromBadge' ||
+        k === 'left.wtNativeTag' ||
+        k === 'store.sessionForked' ||
+        k === 'store.sessionForkFailed'
+    );
+    expect(incremental121Keys.length).toBeGreaterThanOrEqual(70);
+
+    // Proper nouns / technical terms that are legitimately identical to English in some locales
+    const ALLOW_SAME_AS_EN: Partial<Record<I18nKey, Set<SupportedLocale>>> = {
+      'hostApproval.worktreeLabel': new Set(['zh-CN', 'zh-TW', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it']),
+      'hostApproval.actionLabel': new Set(['fr']),
+      'hostApproval.branchLabel': new Set(['pt', 'it']),
+      'hostApproval.summaryMode': new Set(['fr']),
+      'hostApproval.summaryMerge': new Set(['it']),
+      'hostApproval.summaryPr': new Set(['zh-CN', 'zh-TW', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it']),
+      'hostApproval.summaryCi': new Set(['zh-CN', 'zh-TW', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it']),
+      'left.forkedFromBadge': new Set(['it'])
+    };
+
+    const nonEnLocales = ALL_LOCALES.filter((l) => l !== 'en');
+    const untranslated: string[] = [];
+    for (const loc of nonEnLocales) {
+      const dict = LOCALE_DICTS[loc];
+      for (const key of incremental121Keys) {
+        const val = dict[key];
+        const enVal = LOCALE_DICTS.en[key];
+        expect(val).toBeTruthy();
+        expect(extractPlaceholders(val)).toEqual(extractPlaceholders(enVal));
+        if (val === enVal && !ALLOW_SAME_AS_EN[key]?.has(loc)) {
+          untranslated.push(`${loc}:${key}`);
+        }
+      }
+    }
+    expect(untranslated).toEqual([]);
   });
 });

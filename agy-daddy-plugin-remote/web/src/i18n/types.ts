@@ -842,6 +842,21 @@ export interface I18nMessages {
   'hostApproval.alreadyResolved': string;
   'hostApproval.resolvedByChannel': string;
   'hostApproval.expiredNotice': string;
+  'hostApproval.summaryRemote': string;
+  'hostApproval.summaryMode': string;
+  'hostApproval.summaryProtected': string;
+  'hostApproval.summaryMerge': string;
+  'hostApproval.summaryStrategy': string;
+  'hostApproval.summaryConflicts': string;
+  'hostApproval.summaryFiles': string;
+  'hostApproval.summaryUncommitted': string;
+  'hostApproval.summaryUnpushed': string;
+  'hostApproval.summaryForce': string;
+  'hostApproval.summaryPr': string;
+  'hostApproval.summaryTarget': string;
+  'hostApproval.summaryMethod': string;
+  'hostApproval.summaryCi': string;
+  'hostApproval.resolveFailed': string;
 }
 
 export type I18nKey = keyof I18nMessages;

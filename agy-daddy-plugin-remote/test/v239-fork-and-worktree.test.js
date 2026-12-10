@@ -10,6 +10,17 @@ const path = require('node:path');
 const { createMobileWorkspaceService } = require('../src/mobile-workspace');
 const { MobileRemoteServer } = require('../src/pwa-server');
 
+function resolveRealPath(targetPath) {
+  if (typeof fs.realpathSync.native === 'function') {
+    try {
+      return fs.realpathSync.native(targetPath);
+    } catch {
+      return fs.realpathSync(targetPath);
+    }
+  }
+  return fs.realpathSync(targetPath);
+}
+
 function httpRequest(urlStr, opts = {}) {
   return new Promise((resolve, reject) => {
     const u = new URL(urlStr);
@@ -50,35 +61,39 @@ test('mobile-workspace.js removes duplicate parseWorktreePorcelain and delegates
   assert.equal(src.includes('workspaceOrg.parseWorktreePorcelain'), true);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agyd-rem-wt-'));
-  const repoDir = path.join(tmpDir, 'repo');
-  const wtDir = path.join(tmpDir, 'repo-wt');
-  fs.mkdirSync(repoDir, { recursive: true });
-  fs.mkdirSync(wtDir, { recursive: true });
-  const cp = require('node:child_process');
-  cp.execFileSync('git', ['init'], { cwd: repoDir });
-  cp.execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir });
-  cp.execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repoDir });
-  fs.writeFileSync(path.join(repoDir, 'README.md'), 'hi\n');
-  cp.execFileSync('git', ['add', '.'], { cwd: repoDir });
-  cp.execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir });
+  try {
+    const repoDir = path.join(tmpDir, 'repo');
+    const wtDir = path.join(tmpDir, 'repo-wt');
+    fs.mkdirSync(repoDir, { recursive: true });
+    fs.mkdirSync(wtDir, { recursive: true });
+    const cp = require('node:child_process');
+    cp.execFileSync('git', ['init'], { cwd: repoDir });
+    cp.execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir });
+    cp.execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repoDir });
+    fs.writeFileSync(path.join(repoDir, 'README.md'), 'hi\n');
+    cp.execFileSync('git', ['add', '.'], { cwd: repoDir });
+    cp.execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir });
 
-  const calls = [];
-  const mw = createMobileWorkspaceService({
-    allowedRoots: [tmpDir],
-    hostGit: {
-      async removeWorktree(params) {
-        calls.push(params);
-        return { worktreePath: params.worktreePath, recoveryPointId: 'rp-rem-1' };
+    const calls = [];
+    const mw = createMobileWorkspaceService({
+      allowedRoots: [tmpDir],
+      hostGit: {
+        async removeWorktree(params) {
+          calls.push(params);
+          return { worktreePath: params.worktreePath, recoveryPointId: 'rp-rem-1' };
+        }
       }
-    }
-  });
+    });
 
-  const res = await mw.gitWorktree({ root: repoDir, action: 'remove', path: wtDir });
-  assert.equal(res.ok, true);
-  assert.equal(res.recoveryPointId, 'rp-rem-1');
-  assert.equal(calls.length, 1);
-
-  fs.rmSync(tmpDir, { recursive: true, force: true });
+    const res = await mw.gitWorktree({ root: repoDir, action: 'remove', path: wtDir });
+    assert.equal(res.ok, true);
+    assert.equal(res.recoveryPointId, 'rp-rem-1');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].repoPath, resolveRealPath(repoDir));
+    assert.equal(calls[0].worktreePath, resolveRealPath(wtDir));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('PwaServer POST /api/v1/sessions/:id/fork enforces L1 + Cloudflare confirm', async (t) => {

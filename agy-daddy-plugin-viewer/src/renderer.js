@@ -23,9 +23,10 @@ async function mount(ctx) {
   dispose();
 
   const doc = globalThis.document;
-  const t = createTranslator(doc);
+  const t = createTranslator(doc, ctx);
   let disposed = false;
   const disposers = [];
+  let refreshGitReviewLocale = null;
 
   let currentSettings = {
     ...DEFAULT_SETTINGS,
@@ -94,6 +95,22 @@ async function mount(ctx) {
     }));
   }
 
+  if (ctx?.state?.subscribe) {
+    disposers.push(ctx.state.subscribe('state:host.locale@1', (val) => {
+      if (disposed) return;
+      if (!t.setLocale(val)) return;
+      contextMenu.closeMenu();
+      artifactController.refreshLocale?.();
+      if (typeof refreshGitReviewLocale === 'function') {
+        refreshGitReviewLocale();
+      }
+      if (drawer.isOpen()) {
+        void drawer.refreshLocale?.();
+      }
+      void controller.refreshLocale?.();
+    }));
+  }
+
   if (ctx?.events?.on) {
     disposers.push(ctx.events.on(EVENT_VIEWER_MODE_CHANGED, (payload) => {
       if (disposed) return;
@@ -154,7 +171,10 @@ async function mount(ctx) {
         doc,
         t,
         panelBodyEl,
-        getRepoHint: () => controller.getState()?.filePath || ''
+        getRepoHint: () => controller.getState()?.filePath || '',
+        onLocaleRefreshReady: (fn) => {
+          refreshGitReviewLocale = fn;
+        }
       })
     });
     if (rsHandle?.dispose) {

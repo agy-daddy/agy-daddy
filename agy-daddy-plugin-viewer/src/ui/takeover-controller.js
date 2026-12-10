@@ -772,9 +772,20 @@ function createTakeoverController({
     activeMode = 'native';
   }
 
+  async function refreshLocale() {
+    if (disposed) return;
+    if (activeHeaderEl) {
+      updateCapsule(activeHeaderEl);
+      if (activeMode !== 'native' && activeInspect) {
+        await enterMode(activeHeaderEl, activeMode, { userInitiated: false });
+      }
+    }
+  }
+
   return {
     syncWithHeader,
     refresh: () => syncWithHeader(activeHeaderEl || ctx.anchors.query('fileViewer.header')),
+    refreshLocale,
     toggleCurrentMode,
     openDiffForCurrent: () => handleUserModeAction('diff'),
     switchToNative: () => handleUserModeAction('native'),

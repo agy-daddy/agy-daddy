@@ -4,6 +4,11 @@ const { buildModelQuotaSnapshot, DEFAULT_CAPSULE_COLOR_RULES } = require('./quot
 const { fetchAgyUsage, clearCliCaches } = require('./cli-usage-source');
 const { normalizeHiddenModels } = require('./model-visibility');
 const { serializeModelShortcuts } = require('./model-switcher');
+const {
+  normalizeShareAlertThreshold,
+  formatShareWeights,
+  createQuotaCycleTracker
+} = require('./quota-cycle');
 
 const MIN_POLL_INTERVAL_MS = 30000;
 const DEFAULT_POLL_INTERVAL_MS = 60000;
@@ -20,6 +25,7 @@ const RPC_TIMEOUT_MS = 8000;
 const STATE_KEY = 'state:quota.snapshot@1';
 const STORAGE_SNAPSHOT_FILE = 'latest-snapshot.json';
 const STORAGE_CONSENT_FILE = 'cli-consent.json';
+const STORAGE_CYCLE_FILE = 'quota-cycle-state.json';
 
 let disposers = [];
 
@@ -51,17 +57,23 @@ function normalizeQuotaSettings(raw = {}) {
   const capsuleColorRules = Array.isArray(src.capsuleColorRules)
     ? src.capsuleColorRules.map((v) => String(v))
     : [...DEFAULT_CAPSULE_COLOR_RULES];
+  const validLocations = ['topbar', 'sidebar-bottom', 'both'];
+  const quotaDisplayLocation = validLocations.includes(src.quotaDisplayLocation) ? src.quotaDisplayLocation : 'topbar';
   return {
     pollIntervalMs: normalizePollIntervalMs(src.pollIntervalMs),
     pollJitterPercent: normalizePollJitterPercent(src.pollJitterPercent),
     topbarCountdownMode,
     quotaDisplayMode: src.quotaDisplayMode === 'used' ? 'used' : 'remaining',
+    quotaDisplayLocation,
     capsuleColorRules,
     quotaUsageEnabled: src.quotaUsageEnabled === true,
     enableModelVisibilityManager: src.enableModelVisibilityManager !== false,
     enableEffortQuickSwitch: src.enableEffortQuickSwitch !== false,
     hiddenModels: normalizeHiddenModels(src.hiddenModels),
-    modelShortcuts: serializeModelShortcuts(src.modelShortcuts)
+    modelShortcuts: serializeModelShortcuts(src.modelShortcuts),
+    enableLocalQuotaShare: src.enableLocalQuotaShare === true,
+    localShareAlertThreshold: normalizeShareAlertThreshold(src.localShareAlertThreshold),
+    localShareWeights: formatShareWeights(src.localShareWeights)
   };
 }
 
@@ -175,8 +187,47 @@ async function activate(host, options = {}) {
   let cliSignInHold = false;
   let cliSignInHoldMessage = '';
   let activeCliAbortController = null;
+  const cycleTracker = createQuotaCycleTracker();
 
   const cliFetcher = typeof options.cliUsageFetcher === 'function' ? options.cliUsageFetcher : fetchAgyUsage;
+
+  async function readCycleState() {
+    if (typeof host.storage?.readJson !== 'function') return null;
+    try {
+      const res = await Promise.resolve(host.storage.readJson(STORAGE_CYCLE_FILE, null));
+      const payload = res && typeof res === 'object' && 'data' in res ? res.data : res;
+      return payload && typeof payload === 'object' ? payload : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function writeCycleState() {
+    if (disposed) return;
+    const payload = cycleTracker.exportState();
+    try {
+      if (typeof host.storage?.writeJsonAsync === 'function') {
+        await host.storage.writeJsonAsync(STORAGE_CYCLE_FILE, payload);
+      } else if (typeof host.storage?.writeJson === 'function') {
+        host.storage.writeJson(STORAGE_CYCLE_FILE, payload);
+      }
+    } catch {}
+  }
+
+  function applyLocalShareToSnapshot(snapshot, nowMs, opts = {}) {
+    if (!snapshot || !currentSettings.enableLocalQuotaShare) return snapshot;
+    const summary = cycleTracker.updateFromSnapshot(snapshot, {
+      nowMs,
+      enabled: true,
+      alertThreshold: currentSettings.localShareAlertThreshold,
+      weights: currentSettings.localShareWeights,
+      isLocalActive: opts.isLocalActive,
+      isRemoteSsh: opts.isRemoteSsh
+    });
+    snapshot.localShare = summary;
+    void writeCycleState();
+    return snapshot;
+  }
 
   function buildQuotaPersistSignature(snapshot) {
     if (!snapshot || typeof snapshot !== 'object') return '';
@@ -339,6 +390,10 @@ async function activate(host, options = {}) {
 
   // 冷启动被动水合（零主动 RPC）
   const initNowMs = getNowMs(options);
+  const storedCycleState = await readCycleState();
+  if (storedCycleState) {
+    cycleTracker.importState(storedCycleState);
+  }
   const storedConsentAt = await readConsentState();
   if (storedConsentAt) {
     if (currentSettings.quotaUsageEnabled) {
@@ -484,6 +539,7 @@ async function activate(host, options = {}) {
         state: 'ok',
         version: cliRes.version || null
       };
+      applyLocalShareToSnapshot(snapshot, nowMs);
       backoffState = null;
       latestSnapshot = snapshot;
       await persistSnapshot(snapshot);
@@ -581,6 +637,7 @@ async function activate(host, options = {}) {
     if (consentMeta) {
       snapshot.cliConsent = consentMeta;
     }
+    applyLocalShareToSnapshot(snapshot, nowMs);
     backoffState = null;
     latestSnapshot = snapshot;
     await persistSnapshot(snapshot);
@@ -772,10 +829,89 @@ async function activate(host, options = {}) {
       })
     : () => {};
 
+  async function handleCycleCalibrateRoute(body = {}) {
+    const nowMs = getNowMs(body);
+    const poolId = String(body?.poolId || '').trim();
+    if (!poolId) {
+      return { ok: false, error: 'poolId is required' };
+    }
+    const mode = body?.mode === 'solo' ? 'solo' : 'manual';
+    const updated = cycleTracker.calibrate(poolId, body?.targetPercent, {
+      accountKey: body?.accountKey || 'default',
+      mode,
+      nowMs
+    });
+    if (!updated) {
+      return { ok: false, error: 'Cycle record not found for poolId' };
+    }
+    await writeCycleState();
+    const summary = cycleTracker.getSummary({
+      accountKey: body?.accountKey || 'default',
+      alertThreshold: currentSettings.localShareAlertThreshold,
+      weights: currentSettings.localShareWeights
+    });
+    if (isValidQuotaSnapshot(latestSnapshot) && currentSettings.enableLocalQuotaShare) {
+      latestSnapshot = { ...latestSnapshot, localShare: summary };
+      await persistSnapshot(latestSnapshot);
+    }
+    return { ok: true, localShare: summary };
+  }
+
+  async function handleCycleResetRoute(body = {}) {
+    const nowMs = getNowMs(body);
+    const poolId = String(body?.poolId || '').trim();
+    if (!poolId) {
+      return { ok: false, error: 'poolId is required' };
+    }
+    const reset = cycleTracker.resetCycle(poolId, {
+      accountKey: body?.accountKey || 'default',
+      nowMs
+    });
+    if (!reset) {
+      return { ok: false, error: 'Cycle record not found for poolId' };
+    }
+    await writeCycleState();
+    const summary = cycleTracker.getSummary({
+      accountKey: body?.accountKey || 'default',
+      alertThreshold: currentSettings.localShareAlertThreshold,
+      weights: currentSettings.localShareWeights
+    });
+    if (isValidQuotaSnapshot(latestSnapshot) && currentSettings.enableLocalQuotaShare) {
+      latestSnapshot = { ...latestSnapshot, localShare: summary };
+      await persistSnapshot(latestSnapshot);
+    }
+    return { ok: true, localShare: summary };
+  }
+
+  async function handleCycleActivityRoute(body = {}) {
+    const nowMs = getNowMs(body);
+    if (body?.isRemoteSsh === true || !currentSettings.enableLocalQuotaShare) {
+      return { ok: true, ignored: true };
+    }
+    const ts = cycleTracker.recordLocalActivity({
+      nowMs,
+      tokens: body?.tokens || null,
+      weights: currentSettings.localShareWeights
+    });
+    await writeCycleState();
+    return { ok: true, lastLocalActivityAt: ts };
+  }
+
   const stopSvc = host.services.provide('quota', serviceMethods, { realm: 'node', version: '1.0.0' });
   const stopSnapRoute = await host.bridge.registerRoute('/snapshot', async (body) => await serviceMethods.getSnapshot(body || {}));
   const stopRefreshRoute = await host.bridge.registerRoute('/refresh', async (body) => await serviceMethods.refresh(body || {}));
   const stopConsentRoute = await host.bridge.registerRoute('/cli-consent', async (body) => await handleCliConsentRoute(body || {}));
+  const stopCycleStatusRoute = await host.bridge.registerRoute('/cycle-status', async (body) => ({
+    ok: true,
+    localShare: cycleTracker.getSummary({
+      accountKey: body?.accountKey || 'default',
+      alertThreshold: currentSettings.localShareAlertThreshold,
+      weights: currentSettings.localShareWeights
+    })
+  }));
+  const stopCycleCalibrateRoute = await host.bridge.registerRoute('/cycle-calibrate', async (body) => await handleCycleCalibrateRoute(body || {}));
+  const stopCycleResetRoute = await host.bridge.registerRoute('/cycle-reset', async (body) => await handleCycleResetRoute(body || {}));
+  const stopCycleActivityRoute = await host.bridge.registerRoute('/cycle-activity', async (body) => await handleCycleActivityRoute(body || {}));
 
   disposers.push(
     () => {
@@ -787,7 +923,11 @@ async function activate(host, options = {}) {
     stopSvc,
     stopSnapRoute,
     stopRefreshRoute,
-    stopConsentRoute
+    stopConsentRoute,
+    stopCycleStatusRoute,
+    stopCycleCalibrateRoute,
+    stopCycleResetRoute,
+    stopCycleActivityRoute
   );
 }
 

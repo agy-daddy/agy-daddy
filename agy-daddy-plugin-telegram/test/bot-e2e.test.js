@@ -483,6 +483,7 @@ test('Mock Telegram Bot API E2E：配对、鉴权、流式降级、分段、排�
   });
   assert.ok(await waitUntil(() => rpcCalls.some((c) => c.method === 'HandleCascadeUserInteraction')));
   assert.ok(await waitUntil(() => mockTg.sentRequests.some((r) => r.method === 'answerCallbackQuery' && r.json?.callback_query_id === 'cq-approve-1')));
+  assert.ok(await waitUntil(() => mockTg.sentRequests.some((r) => /审批后已执行完毕/.test(r.json?.text || ''))));
 
   // 重复点击被拒绝
   mockTg.pushUpdate({

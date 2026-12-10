@@ -31,6 +31,15 @@ const { renderHeatmapSvg } = require('../src/heatmap-svg');
 
 // PLUGIN_ROOT already defined above
 
+async function waitUntil(predicate, timeoutMs = 2000, intervalMs = 20) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  return Boolean(predicate());
+}
+
 test('SSH 只读按天聚合存储：去重、容错、主机解析与不污染本地 ledger', () => {
   assert.equal(extractSshHostFromWindowLabel('my-project [SSH: prod-gpu-01] - Antigravity'), 'prod-gpu-01');
   assert.equal(extractSshHostFromWindowLabel('vscode-remote://ssh-remote+dev-box/home/user'), 'dev-box');
@@ -320,15 +329,17 @@ test('前端交互：来源筛选栏、5 档调色抽屉、自定义取色器与
     const hexInput2 = panel.querySelector('[data-usage-picker-hex-input="true"]');
     hexInput2.value = '#8b5cf6';
     hexInput2.dispatchEvent({ type: 'input', target: hexInput2 });
-    await new Promise((r) => setTimeout(r, 50));
-    const savedAfterHex = harness.getPluginSettings('agy-daddy.usage');
-    assert.ok(String(savedAfterHex.heatmapCustomLevels || '').includes('#8b5cf6'));
+    assert.ok(
+      await waitUntil(() => String(harness.getPluginSettings('agy-daddy.usage').heatmapCustomLevels || '').includes('#8b5cf6')),
+      'Expected #8b5cf6 to be persisted in heatmapCustomLevels'
+    );
 
     // 点击两端插值
     panel.querySelector('[data-usage-heat-interpolate="true"]').click();
-    await new Promise((r) => setTimeout(r, 50));
-    const savedAfterInterp = harness.getPluginSettings('agy-daddy.usage');
-    assert.equal(String(savedAfterInterp.heatmapCustomLevels).split(',').length, 5);
+    assert.ok(
+      await waitUntil(() => String(harness.getPluginSettings('agy-daddy.usage').heatmapCustomLevels || '').split(',').length === 5),
+      'Expected 5 interpolated colors in heatmapCustomLevels'
+    );
 
     // 模拟支持 EyeDropper 的环境（注入到 mockDoc.defaultView 以兼容 isolated vm.Context）
     const MockEyeDropper = class MockEyeDropper {
@@ -343,13 +354,17 @@ test('前端交互：来源筛选栏、5 档调色抽屉、自定义取色器与
     const eyeBtn = panel.querySelector('[data-usage-picker-eyedropper="true"]');
     assert.ok(eyeBtn, 'EyeDropper button should appear when supported');
     eyeBtn.click();
-    await new Promise((r) => setTimeout(r, 50));
-    assert.ok(String(harness.getPluginSettings('agy-daddy.usage').heatmapCustomLevels).includes('#6366f1'));
+    assert.ok(
+      await waitUntil(() => String(harness.getPluginSettings('agy-daddy.usage').heatmapCustomLevels || '').includes('#6366f1')),
+      'Expected #6366f1 from EyeDropper to be persisted in heatmapCustomLevels'
+    );
 
     // 恢复预设
     panel.querySelector('[data-usage-heat-reset="true"]').click();
-    await new Promise((r) => setTimeout(r, 50));
-    assert.equal(harness.getPluginSettings('agy-daddy.usage').heatmapCustomLevels, '');
+    assert.ok(
+      await waitUntil(() => harness.getPluginSettings('agy-daddy.usage').heatmapCustomLevels === ''),
+      'Expected heatmapCustomLevels to reset to empty string'
+    );
   } finally {
     if (origEyeDropper === undefined) delete globalThis.EyeDropper;
     else globalThis.EyeDropper = origEyeDropper;

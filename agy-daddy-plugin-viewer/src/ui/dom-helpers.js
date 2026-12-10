@@ -129,6 +129,25 @@ function formatDurationMs(seconds) {
   return `${pad2(hr)}:${pad2(min)}:${pad2(sec)}.${pad3(ms)}`;
 }
 
+function escapeHtml(raw) {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatDurationLabel(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n < 0) return '';
+  if (n < 1000) return `${Math.round(n)}ms`;
+  if (n < 60_000) return `${(n / 1000).toFixed(1)}s`;
+  const mins = Math.floor(n / 60_000);
+  const secs = Math.round((n % 60_000) / 1000);
+  return `${mins}m ${secs}s`;
+}
+
 async function copyText(text) {
   const str = String(text ?? '');
   try {
@@ -192,6 +211,8 @@ module.exports = {
   createShadowHost,
   formatBytes,
   formatDurationMs,
+  formatDurationLabel,
+  escapeHtml,
   copyText,
   renderStatusCard,
   buildQueryString

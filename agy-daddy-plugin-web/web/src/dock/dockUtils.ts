@@ -1,5 +1,6 @@
 import { ApiError } from '../api/client';
 import type { I18nKey, Locale, TranslateFn } from '../i18n';
+export { formatBytes } from '../utils/format';
 
 export const MAX_SELECTION_SNIPPET_CHARS = 8000;
 
@@ -53,18 +54,6 @@ export function normalizeWorkspacePath(raw?: string | null): string {
 
 export function isPathOutsideError(err: unknown): boolean {
   return err instanceof ApiError && err.code === 'PATH_OUTSIDE_WORKSPACE';
-}
-
-/**
- * Format a byte count into a compact human-readable label.
- */
-export function formatBytes(bytes?: number | null): string {
-  if (bytes === undefined || bytes === null || !Number.isFinite(bytes) || bytes < 0) {
-    return '0 B';
-  }
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 /**

@@ -17,6 +17,7 @@ import type {
 import { serializeEventsToMarkdown } from './composerUtils';
 import { evaluateEventVisibility } from './messageVisibility';
 import { isIntermediateThinkingEvent } from './timelineGrouping';
+import { escapeHtml } from '../utils/format';
 import styles from './ChatNavDock.module.css';
 
 export { serializeEventsToMarkdown };
@@ -58,15 +59,6 @@ export interface ChatNavDockProps {
   onExportHtml?: () => void | Promise<void>;
   onPrintPdf?: () => void;
   exporting?: boolean;
-}
-
-function escapeHtml(raw: unknown): string {
-  return String(raw ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 function isSafeLinkHref(href: string): boolean {

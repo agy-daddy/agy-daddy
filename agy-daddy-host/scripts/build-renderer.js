@@ -36,6 +36,10 @@ function buildHostRenderer() {
   const redactorSrc = fs.existsSync(redactorPath)
     ? fs.readFileSync(redactorPath, 'utf8').trim()
     : '';
+  const formatUtilsPath = path.join(rootDir, 'src', 'core', 'format-utils.js');
+  const formatUtilsSrc = fs.existsSync(formatUtilsPath)
+    ? fs.readFileSync(formatUtilsPath, 'utf8').trim()
+    : '';
   const svgSanitizerSrc = fs.existsSync(path.join(srcDir, 'svg-sanitizer.js'))
     ? fs.readFileSync(path.join(srcDir, 'svg-sanitizer.js'), 'utf8').trim()
     : '';
@@ -49,7 +53,7 @@ function buildHostRenderer() {
     `const __AGY_LIGHTDOM_CSS__ = ${JSON.stringify(lightDomCss)};`,
     ''
   ].join('\n');
-  const bundle = [header, redactorSrc, themeSrc, svgSanitizerSrc, marketplaceSourcesSrc, pluginPermissionsSrc, notificationsUiSrc, externalAgentsUiSrc, runtime].filter(Boolean).join('\n\n') + '\n';
+  const bundle = [header, redactorSrc, formatUtilsSrc, themeSrc, svgSanitizerSrc, marketplaceSourcesSrc, pluginPermissionsSrc, notificationsUiSrc, externalAgentsUiSrc, runtime].filter(Boolean).join('\n\n') + '\n';
 
   // 构建前严格语法编译验证
   new vm.Script(bundle, { filename: 'host-renderer.js' });

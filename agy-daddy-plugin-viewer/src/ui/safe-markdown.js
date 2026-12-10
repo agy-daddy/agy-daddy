@@ -1,15 +1,6 @@
 'use strict';
 
-const { createEl, clearNode } = require('./dom-helpers');
-
-function escapeHtml(raw) {
-  return String(raw ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
+const { createEl, clearNode, escapeHtml } = require('./dom-helpers');
 
 function sanitizeSafeUrl(rawUrl) {
   const cleaned = String(rawUrl || '')

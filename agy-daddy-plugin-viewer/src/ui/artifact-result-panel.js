@@ -1,18 +1,8 @@
 'use strict';
 
-const { createEl, clearNode, createShadowHost, formatBytes } = require('./dom-helpers');
+const { createEl, clearNode, createShadowHost, formatBytes, formatDurationLabel } = require('./dom-helpers');
 const { renderSafeMarkdown } = require('./safe-markdown');
 const { ARTIFACT_RESULT_STYLES } = require('../styles');
-
-function formatDurationLabel(ms) {
-  const n = Number(ms);
-  if (!Number.isFinite(n) || n < 0) return '';
-  if (n < 1000) return `${Math.round(n)}ms`;
-  if (n < 60_000) return `${(n / 1000).toFixed(1)}s`;
-  const mins = Math.floor(n / 60_000);
-  const secs = Math.round((n % 60_000) / 1000);
-  return `${mins}m ${secs}s`;
-}
 
 function formatAgentBadgeLabel(adapterId, t) {
   const raw = String(adapterId || '').trim().toLowerCase();

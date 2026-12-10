@@ -3,18 +3,39 @@
 const LOCALE_ZH_CN = require('../locales/zh-CN.json');
 const LOCALE_EN = require('../locales/en.json');
 
-function detectLocale(doc) {
+function extractLocaleFromState(val) {
+  if (!val) return '';
+  if (typeof val === 'string') return val.trim();
+  const obj = val && typeof val.value === 'object' && val.value !== null ? val.value : val;
+  if (!obj || typeof obj !== 'object') return '';
+  return String(obj.bcp47 || obj.locale || obj.lang || '').trim();
+}
+
+function normalizeLocale(raw) {
+  const lang = String(raw || '').trim().toLowerCase();
+  if (!lang || lang.startsWith('zh')) return 'zh-CN';
+  return 'en';
+}
+
+function detectLocale(doc, hostLocale = '') {
+  const rawHost = String(hostLocale || '').trim();
+  if (rawHost) return normalizeLocale(rawHost);
   const lang = String(
     doc?.documentElement?.lang ||
     globalThis.navigator?.language ||
     'zh-CN'
   ).trim().toLowerCase();
-  if (!lang || lang.startsWith('zh')) return 'zh-CN';
-  return 'en';
+  return normalizeLocale(lang);
 }
 
-function createTranslator(docOrLocale) {
-  const getLocale = () => (typeof docOrLocale === 'string' ? docOrLocale : detectLocale(docOrLocale));
+function createTranslator(docOrLocale, opts = {}) {
+  const getOverride = typeof opts?.getLocale === 'function' ? opts.getLocale : null;
+  const getLocale = () => {
+    if (typeof docOrLocale === 'string') return normalizeLocale(docOrLocale);
+    const override = getOverride ? getOverride() : '';
+    if (override) return normalizeLocale(override);
+    return detectLocale(docOrLocale);
+  };
 
   return function t(key, vars = {}) {
     const locale = getLocale();
@@ -43,6 +64,8 @@ function formatChannelLabel(t, channel) {
 }
 
 module.exports = {
+  extractLocaleFromState,
+  normalizeLocale,
   detectLocale,
   createTranslator,
   formatChannelLabel

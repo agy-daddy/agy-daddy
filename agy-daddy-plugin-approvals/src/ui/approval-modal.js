@@ -554,6 +554,7 @@ function createApprovalModalController({
   return {
     open,
     close,
+    refresh: () => { if (mode !== 'closed') render(); },
     updateQueue,
     showResolvedBanner,
     isOpen: () => mode !== 'closed',

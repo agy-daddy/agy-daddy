@@ -100,7 +100,7 @@ function renderTaskPipeline({
   const stepper = doc.createElement('div');
   stepper.className = 'agy-lc-stepper';
   stepper.setAttribute('role', 'list');
-  stepper.setAttribute('aria-label', 'Lifecycle stages');
+  stepper.setAttribute('aria-label', t('pipeline.stepperLabel'));
 
   PIPELINE_STEPS.forEach((stepName, idx) => {
     const stepEl = doc.createElement('div');
@@ -197,7 +197,7 @@ function renderTaskPipeline({
   addKv(t('pipeline.branch'), task.branch || '—');
   addKv(t('pipeline.worktree'), task.worktreePath || '—');
   if (task.worktreePath) {
-    addKv('Status', task.worktreeDirty ? t('pipeline.dirty') : t('pipeline.clean'));
+    addKv(t('pipeline.status'), task.worktreeDirty ? t('pipeline.dirty') : t('pipeline.clean'));
   }
   if (task.pull?.number) {
     addKv(t('pipeline.pr'), `#${task.pull.number} (${task.pull.state || 'open'})`);

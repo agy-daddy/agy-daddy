@@ -39,7 +39,7 @@ function renderGanttView({
   const zoomSeg = doc.createElement('div');
   zoomSeg.className = 'agy-lc-gantt-zoom';
   zoomSeg.setAttribute('role', 'group');
-  zoomSeg.setAttribute('aria-label', 'Timeline scale');
+  zoomSeg.setAttribute('aria-label', t('gantt.scaleLabel'));
   for (const s of ['hour', 'day', 'week']) {
     const btn = doc.createElement('button');
     btn.type = 'button';
@@ -55,7 +55,7 @@ function renderGanttView({
   // Stage filter select
   const filterSelect = doc.createElement('select');
   filterSelect.className = 'agy-lc-select agy-lc-gantt-filter';
-  filterSelect.setAttribute('aria-label', 'Stage filter');
+  filterSelect.setAttribute('aria-label', t('gantt.filterLabel'));
   const filterOpts = [
     ['all', t('gantt.filter.all')],
     ['active', t('gantt.filter.active')],

@@ -10,7 +10,7 @@ const {
   sortPendingQueue,
   shouldAutoPopup
 } = require('./constants');
-const { createTranslator, formatChannelLabel } = require('./i18n');
+const { createTranslator, formatChannelLabel, extractLocaleFromState, normalizeLocale } = require('./i18n');
 const { buildTopbarBellSvg } = require('./ui/dom-helpers');
 const { createApprovalModalController } = require('./ui/approval-modal');
 const { createApprovalDrawerController } = require('./ui/approval-drawer');
@@ -38,7 +38,17 @@ async function mount(ctx) {
   dispose();
 
   const doc = globalThis.document;
-  const t = createTranslator(doc);
+  let cachedHostLocale = '';
+  const initialLocaleVal = (() => {
+    try {
+      const raw = ctx?.state?.get?.('state:host.locale@1');
+      if (raw && typeof raw.then !== 'function') return extractLocaleFromState(raw);
+    } catch {}
+    return '';
+  })();
+  if (initialLocaleVal) cachedHostLocale = normalizeLocale(initialLocaleVal);
+
+  const t = createTranslator(doc, { getLocale: () => cachedHostLocale });
   const nowFn = typeof ctx?.nowFn === 'function' ? ctx.nowFn : () => Date.now();
   let disposed = false;
   const disposers = [];
@@ -386,6 +396,25 @@ async function mount(ctx) {
       }
     });
     if (typeof unsubState === 'function') disposers.push(unsubState);
+
+    const applyLocaleValue = (val) => {
+      if (disposed) return;
+      const extracted = extractLocaleFromState(val);
+      if (!extracted) return;
+      const next = normalizeLocale(extracted);
+      if (next === cachedHostLocale) return;
+      cachedHostLocale = next;
+      updateTopbarBadge();
+      drawer.refresh();
+      modal.refresh();
+    };
+    if (typeof ctx?.state?.get === 'function') {
+      try {
+        Promise.resolve(ctx.state.get('state:host.locale@1')).then(applyLocaleValue).catch(() => {});
+      } catch {}
+    }
+    const unsubLocale = await ctx.state.subscribe('state:host.locale@1', applyLocaleValue);
+    if (typeof unsubLocale === 'function') disposers.push(unsubLocale);
   }
 
   if (ctx?.settings?.onChange) {

@@ -10551,6 +10551,7 @@ async function mount(ctx) {
     activeLocale = next;
     syncHeaderLocale();
     render();
+    if (customizePopoverOpen) syncCustomizePopover();
     if (activeModal) renderModal({ autoFocus: false });
   };
   if (typeof ctx?.state?.subscribe === 'function') {

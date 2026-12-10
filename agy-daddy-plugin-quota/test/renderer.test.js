@@ -471,7 +471,7 @@ test('dispose cleans up all timers, listeners, and subscriptions with zero leaks
   await renderer.mount(env.ctx, { now: env.getNow, document: env.doc, window: env.win });
   assert.ok(env.doc.totalListenerCount() > 0);
   assert.ok(env.win.totalListenerCount() > 0);
-  assert.equal(env.getStateSubscriberCount(), 1);
+  assert.equal(env.getStateSubscriberCount(), 2);
   assert.equal(env.getSettingsSubscriberCount(), 1);
 
   renderer.dispose();

@@ -127,6 +127,18 @@ test('harnessAdapter.forkSession auto-resolves non-user step, rejects user/empty
     (err) => err.statusCode === 400 && err.code === 'FORK_USER_STEP_FORBIDDEN'
   );
 
+  // Explicit step index on 0-step session -> fail-closed 400 FORK_NO_VALID_STEP (never calls ForkConversation)
+  await assert.rejects(
+    () => adapter.forkSession('cid-empty', { target: 'FORK_TARGET_CURRENT_WORKSPACE', forkAtStepIndex: 0 }),
+    (err) => err.statusCode === 400 && err.code === 'FORK_NO_VALID_STEP'
+  );
+
+  // Out-of-bounds explicit step index -> 400 FORK_INVALID_STEP_INDEX
+  await assert.rejects(
+    () => adapter.forkSession('cid-ok', { target: 'FORK_TARGET_CURRENT_WORKSPACE', forkAtStepIndex: 99 }),
+    (err) => err.statusCode === 400 && err.code === 'FORK_INVALID_STEP_INDEX'
+  );
+
   // Auto-resolve selects step 1 (latest non-user step)
   const res = await adapter.forkSession('cid-ok', { target: 'FORK_TARGET_NEW_WORKTREE' });
   assert.equal(res.ok, true);
@@ -138,6 +150,31 @@ test('harnessAdapter.forkSession auto-resolves non-user step, rejects user/empty
     target: 'FORK_TARGET_NEW_WORKTREE',
     forkAtStepIndex: 1
   });
+});
+
+test('harnessAdapter.forkSession fails closed when GetCascadeTrajectory throws even with explicit forkAtStepIndex', async () => {
+  let forkCalled = false;
+  const adapter = createHarnessAdapter({
+    rpc: {
+      capabilities: { nativeForkRpc: true, nativeWorktreeRpc: true, nativeSideChatRpc: false },
+      async call(method) {
+        if (method === 'GetCascadeTrajectory') {
+          throw new Error('RPC_TIMEOUT');
+        }
+        if (method === 'ForkConversation') {
+          forkCalled = true;
+          return { cascadeId: 'should-not-happen' };
+        }
+        return {};
+      }
+    }
+  });
+
+  await assert.rejects(
+    () => adapter.forkSession('cid-fail', { target: 'FORK_TARGET_CURRENT_WORKSPACE', forkAtStepIndex: 1 }),
+    (err) => err.statusCode === 503 && err.code === 'FORK_STEPS_UNAVAILABLE'
+  );
+  assert.equal(forkCalled, false);
 });
 
 test('WebServer POST /api/v1/sessions/:id/fork enforces L1 + Cloudflare X-Agy-Confirm and Move to Project syncs UpdateConversationAnnotations', async (t) => {
@@ -229,6 +266,20 @@ test('WebServer POST /api/v1/sessions/:id/fork enforces L1 + Cloudflare X-Agy-Co
   assert.deepEqual(annCall.body, {
     cascadeId: 'cid-1',
     annotations: { projectId: 'proj-alpha' }
+  });
+
+  // Moving session out of project uses Stage 0 contract 'outside-of-project'
+  const unassignRes = await httpRequest(`${baseUrl}/api/v1/sessions/cid-1/project`, {
+    method: 'PUT',
+    headers: { Authorization: 'Bearer pair-tok-test' },
+    body: { projectId: null }
+  });
+  assert.equal(unassignRes.status, 200);
+  assert.equal(unassignRes.json.nativeSynced, true);
+  const unassignCall = rpcCalls.filter((c) => c.method === 'UpdateConversationAnnotations').at(-1);
+  assert.deepEqual(unassignCall.body, {
+    cascadeId: 'cid-1',
+    annotations: { projectId: 'outside-of-project' }
   });
 });
 

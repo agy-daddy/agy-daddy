@@ -1308,8 +1308,10 @@ function normalizeSummary(cascadeId, item) {
     entry.isSideQuestion
     || (trajectoryType && /SIDE_QUESTION/i.test(trajectoryType))
   );
-  const forkedFrom = typeof resolveWorkspaceOrg(null)?.normalizeForkedFrom === 'function'
-    ? resolveWorkspaceOrg(null).normalizeForkedFrom(entry)
+  const meta = isPlainObject(entry.metadata) ? entry.metadata : {};
+  const wsOrg = resolveWorkspaceOrg(null);
+  const forkedFrom = typeof wsOrg?.normalizeForkedFrom === 'function'
+    ? (wsOrg.normalizeForkedFrom(entry) || wsOrg.normalizeForkedFrom(meta))
     : null;
   return {
     cascadeId,
@@ -3765,10 +3767,13 @@ async function activate(host) {
       });
       if (orgRes?.ok !== false && host?.rpc && typeof host.rpc.call === 'function') {
         let nativeSynced = false;
+        const nativeProjectId = typeof orgRes.projectId === 'string' && orgRes.projectId.trim()
+          ? orgRes.projectId.trim()
+          : 'outside-of-project';
         try {
           await host.rpc.call('UpdateConversationAnnotations', {
             cascadeId: cleanId,
-            annotations: { projectId: orgRes.projectId || '' }
+            annotations: { projectId: nativeProjectId }
           });
           nativeSynced = true;
         } catch {}
@@ -3937,9 +3942,7 @@ async function activate(host) {
         if (/not found|no such conversation|does not exist/i.test(msg)) {
           return { ok: false, statusCode: 404, error: 'SESSION_NOT_FOUND' };
         }
-        if (body?.forkAtStepIndex === undefined || body?.forkAtStepIndex === null) {
-          return { ok: false, statusCode: 503, error: 'FORK_STEPS_UNAVAILABLE', message: msg || 'Unable to inspect session steps' };
-        }
+        return { ok: false, statusCode: 503, error: 'FORK_STEPS_UNAVAILABLE', message: msg || 'Unable to inspect session steps' };
       }
 
       let resolvedStepIndex;
@@ -3948,10 +3951,13 @@ async function activate(host) {
         if (!Number.isInteger(num) || num < 0) {
           return { ok: false, statusCode: 400, error: 'FORK_INVALID_STEP_INDEX', message: 'forkAtStepIndex must be a non-negative integer' };
         }
-        if (steps.length > 0 && num >= steps.length) {
+        if (steps.length === 0) {
+          return { ok: false, statusCode: 400, error: 'FORK_NO_VALID_STEP', message: 'No non-user-message step available to fork from' };
+        }
+        if (num >= steps.length) {
           return { ok: false, statusCode: 400, error: 'FORK_INVALID_STEP_INDEX', message: 'forkAtStepIndex exceeds session step count' };
         }
-        if (steps[num] && isUserStep(steps[num])) {
+        if (isUserStep(steps[num])) {
           return { ok: false, statusCode: 400, error: 'FORK_USER_STEP_FORBIDDEN', message: 'forkAtStepIndex must point to a non-user-message step' };
         }
         resolvedStepIndex = num;
@@ -5487,6 +5493,7 @@ async function deactivate() {
 module.exports = {
   activate,
   deactivate,
+  normalizeSummary,
   normalizeIpOrHost,
   isAllowedPcWebUrl,
   isAllowedRemoteUrl,

@@ -2617,10 +2617,11 @@ function createHarnessAdapter({
     async syncSessionProjectAnnotation(cascadeId, projectId) {
       const id = assertCascadeId(cascadeId);
       const cleanProjectId = typeof projectId === 'string' ? projectId.trim() : '';
+      const nativeProjectId = cleanProjectId || 'outside-of-project';
       try {
         await rpc.call('UpdateConversationAnnotations', {
           cascadeId: id,
-          annotations: { projectId: cleanProjectId }
+          annotations: { projectId: nativeProjectId }
         });
         invalidateSessionsCache();
         invalidateDetailCache(id);
@@ -2663,9 +2664,7 @@ function createHarnessAdapter({
         if (isConversationNotFoundError(err?.message)) {
           throw createAdapterError('Session not found', 404, 'SESSION_NOT_FOUND');
         }
-        if (forkAtStepIndex === undefined || forkAtStepIndex === null) {
-          throw createAdapterError(err?.message || 'Unable to inspect session steps for fork', 503, 'FORK_STEPS_UNAVAILABLE');
-        }
+        throw createAdapterError(err?.message || 'Unable to inspect session steps for fork', 503, 'FORK_STEPS_UNAVAILABLE');
       }
 
       const isUserStep = (step) => {
@@ -2680,10 +2679,13 @@ function createHarnessAdapter({
         if (!Number.isInteger(num) || num < 0) {
           throw createAdapterError('forkAtStepIndex must be a non-negative integer', 400, 'FORK_INVALID_STEP_INDEX');
         }
-        if (steps.length > 0 && num >= steps.length) {
+        if (steps.length === 0) {
+          throw createAdapterError('No non-user-message step available to fork from', 400, 'FORK_NO_VALID_STEP');
+        }
+        if (num >= steps.length) {
           throw createAdapterError('forkAtStepIndex exceeds session step count', 400, 'FORK_INVALID_STEP_INDEX');
         }
-        if (steps[num] && isUserStep(steps[num])) {
+        if (isUserStep(steps[num])) {
           throw createAdapterError('forkAtStepIndex must point to a non-user-message step', 400, 'FORK_USER_STEP_FORBIDDEN');
         }
         resolvedStepIndex = num;

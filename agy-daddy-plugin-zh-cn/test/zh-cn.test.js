@@ -1471,3 +1471,140 @@ test('AGYD-150: 快速连续切换语言竞态以最后一次选择为准，拉�
     await harness.cleanup();
   }
 });
+
+test('AGYD-182 回归：Antigravity 2.39 Customize Sidebar / Side Question / Fork-Worktree / Native Plugins 全 9 语翻译、正则捕获组与保护容器守卫', async () => {
+  const v239Keys = [
+    'Organize by',
+    'Projects & Groups',
+    'Manual order',
+    'Latest reply',
+    'Status filter',
+    'Worktree scope',
+    'Active only',
+    'Show CLI sessions',
+    'Show CLI trusted projects',
+    'No conversations match the current filter',
+    'Move to Project',
+    'Side Question running',
+    'Side Question completed',
+    'Side Question completed (unread)',
+    'Mark Side Question read',
+    'Jump to unread Side Question',
+    'View running Side Question',
+    'Focused Side Question',
+    'Fork in Current Folder',
+    'Fork in New Git Worktree',
+    'Fork in New Worktree',
+    'Forked conversation created',
+    'No completed step available to fork yet',
+    'This conversation has no non-user steps to fork from yet',
+    'Cannot fork: conversation has no assistant steps yet',
+    'Opened a new native conversation in this worktree',
+    'Open Plugin'
+  ];
+
+  const nonEnLangs = ['zh', 'zh-TW', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it'];
+  for (const lang of nonEnLangs) {
+    for (const key of v239Keys) {
+      const tr = translateText(key, { lang });
+      assert.notEqual(tr, key, `${lang} must translate v2.39 key "${key}"`);
+    }
+    const selItem = translateText('Select Sidebar Item 3', { lang });
+    assert.ok(selItem.includes('3'), `${lang} Select Sidebar Item 3 must preserve capture group: ${selItem}`);
+    const showMore = translateText('Show 5 More', { lang });
+    assert.ok(showMore.includes('5'), `${lang} Show 5 More must preserve capture group: ${showMore}`);
+  }
+  assert.equal(translateText('Select Sidebar Item 3', { lang: 'zh' }), '选择侧栏第 3 项');
+  assert.equal(translateText('Show 5 More', { lang: 'zh' }), '再显示 5 项');
+
+  const harness = createMockHostHarness({
+    seedAnchors: [{ tag: 'div', attr: 'data-testid', val: 'conversation-row-sidebar' }]
+  });
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port, hostToken: harness.bridge.hostToken });
+
+    const customizePopover = createMockElement('div', harness.mockDoc);
+    customizePopover.setAttribute('role', 'dialog');
+    const orgLabel = createMockElement('span', harness.mockDoc);
+    orgLabel.textContent = 'Organize by';
+    const projGroupOpt = createMockElement('button', harness.mockDoc);
+    projGroupOpt.textContent = 'Projects & Groups';
+    const sqBadge = createMockElement('span', harness.mockDoc);
+    sqBadge.textContent = 'Side Question running';
+    const forkBtn = createMockElement('button', harness.mockDoc);
+    forkBtn.textContent = 'Fork in New Git Worktree';
+    const openPluginBtn = createMockElement('button', harness.mockDoc);
+    openPluginBtn.textContent = 'Open Plugin';
+    for (const el of [orgLabel, projGroupOpt, sqBadge, forkBtn, openPluginBtn]) {
+      customizePopover.appendChild(el);
+    }
+    harness.mockDoc.body.appendChild(customizePopover);
+
+    // 受保护容器（#agy-daddy-host、pre/code）及模型/权限标签/短标识符不得被误翻
+    const hostRoot = createMockElement('div', harness.mockDoc);
+    hostRoot.setAttribute('id', 'agy-daddy-host');
+    const hostText = createMockElement('span', harness.mockDoc);
+    hostText.textContent = 'Organize by';
+    hostRoot.appendChild(hostText);
+    harness.mockDoc.body.appendChild(hostRoot);
+
+    const codeBlock = createMockElement('pre', harness.mockDoc);
+    const codeText = createMockElement('code', harness.mockDoc);
+    codeText.textContent = 'Fork in New Git Worktree';
+    codeBlock.appendChild(codeText);
+    harness.mockDoc.body.appendChild(codeBlock);
+
+    const modelOption = createMockElement('div', harness.mockDoc);
+    modelOption.setAttribute('role', 'option');
+    modelOption.textContent = 'Gemini 4 Neon (High)';
+    const permOption = createMockElement('div', harness.mockDoc);
+    permOption.setAttribute('role', 'option');
+    permOption.textContent = 'Always Proceed';
+    const shortKeyCode = createMockElement('span', harness.mockDoc);
+    shortKeyCode.textContent = 'key';
+    harness.mockDoc.body.appendChild(modelOption);
+    harness.mockDoc.body.appendChild(permOption);
+    harness.mockDoc.body.appendChild(shortKeyCode);
+
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+    await harness.updatePluginSettings('agy-daddy.zh-cn', { lang: 'zh', englishLabels: true });
+    assert.equal(await waitUntil(() => orgLabel.textContent === '组织方式'), true);
+    assert.equal(projGroupOpt.textContent, '项目与分组');
+    assert.equal(sqBadge.textContent, '旁路提问运行中');
+    assert.equal(forkBtn.textContent, '在新 Git 工作树分叉');
+    assert.equal(openPluginBtn.textContent, '打开插件');
+
+    // 受保护节点保持原文
+    assert.equal(hostText.textContent, 'Organize by');
+    assert.equal(codeText.textContent, 'Fork in New Git Worktree');
+    assert.equal(modelOption.textContent, 'Gemini 4 Neon (High)');
+    assert.equal(permOption.textContent, 'Always Proceed');
+    assert.equal(shortKeyCode.textContent, 'key');
+
+    // 切换 zh-TW 与 ja 验证多语种 DOM 切换
+    await harness.updatePluginSettings('agy-daddy.zh-cn', { lang: 'zh-TW' });
+    assert.equal(await waitUntil(() => projGroupOpt.textContent === '專案與群組'), true);
+    assert.equal(sqBadge.textContent, '旁路提問執行中');
+    assert.equal(forkBtn.textContent, '在新 Git 工作樹分叉');
+
+    await harness.updatePluginSettings('agy-daddy.zh-cn', { lang: 'ja' });
+    assert.equal(await waitUntil(() => orgLabel.textContent === '整理方法'), true);
+    assert.equal(projGroupOpt.textContent, 'プロジェクトとグループ');
+    assert.equal(sqBadge.textContent, 'サイドクエスチョン実行中');
+    assert.equal(forkBtn.textContent, '新しい Git ワークツリーでフォーク');
+
+    // 切回 en 完全还原
+    await harness.updatePluginSettings('agy-daddy.zh-cn', { lang: 'en' });
+    assert.equal(await waitUntil(() => orgLabel.textContent === 'Organize by'), true);
+    assert.equal(projGroupOpt.textContent, 'Projects & Groups');
+    assert.equal(sqBadge.textContent, 'Side Question running');
+    assert.equal(forkBtn.textContent, 'Fork in New Git Worktree');
+    assert.equal(openPluginBtn.textContent, 'Open Plugin');
+
+    await harness.unloadPlugin('agy-daddy.zh-cn');
+    harness.assertCleanDispose('agy-daddy.zh-cn');
+  } finally {
+    await harness.cleanup();
+  }
+});

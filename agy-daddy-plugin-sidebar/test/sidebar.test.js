@@ -7314,3 +7314,226 @@ test('AGYD-153: data-agy-shared-dom-signal=1 replaces rootChildObserver with hos
     globalThis.MutationObserver = prevMO;
   }
 });
+
+test('AGYD-166 v2.39 能力对齐：状态分组、Customize Sidebar、Fork、Move to Project、Pin 双向同步与官方 Worktree', async () => {
+  const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-v239-'));
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  let harness = null;
+
+  try {
+    const { execFileSync } = require('node:child_process');
+    const execGit = (cwd, args) => execFileSync('git', args, { cwd, stdio: 'pipe' });
+    const repoDir = path.join(tempRepos, 'demo-repo');
+    const nativeWtDir = path.join(tempRepos, '.gemini', 'antigravity', 'worktrees', 'demo-repo', 'wt-native');
+    fs.mkdirSync(repoDir, { recursive: true });
+    fs.mkdirSync(nativeWtDir, { recursive: true });
+    execGit(repoDir, ['init']);
+    execGit(repoDir, ['config', 'user.email', 'test@example.com']);
+    execGit(repoDir, ['config', 'user.name', 'Test']);
+    fs.writeFileSync(path.join(repoDir, 'README.md'), '# Demo\n', 'utf8');
+    execGit(repoDir, ['add', '.']);
+    execGit(repoDir, ['commit', '-m', 'init']);
+    execGit(repoDir, ['worktree', 'add', '-b', 'feat/native-wt', nativeWtDir]);
+
+    const repoReal = realPath(repoDir);
+    const nativeWtReal = realPath(nativeWtDir);
+    const repoUri = url.pathToFileURL(repoReal).href;
+    const nativeWtUri = url.pathToFileURL(nativeWtReal).href;
+
+    const cidRunning = 'aaaa1111-1111-1111-1111-111111111111';
+    const cidForkable = 'aaaa2222-2222-2222-2222-222222222222';
+    const cidEmpty = 'aaaa3333-3333-3333-3333-333333333333';
+    const cidForkedChild = 'aaaa4444-4444-4444-4444-444444444444';
+
+    let nativePinnedState = { [cidRunning]: true };
+    const rpcCalls = [];
+
+    const { doc, aside } = seedSidebarDocument([
+      { cascadeId: cidRunning, title: 'Running Session' },
+      { cascadeId: cidForkable, title: 'Forkable Session' },
+      { cascadeId: cidEmpty, title: 'Empty Session' },
+      { cascadeId: cidForkedChild, title: 'Forked Child Session' }
+    ]);
+
+    harness = createMockHostHarness({
+      document: doc,
+      onRpc: (method, body) => {
+        rpcCalls.push({ method, body });
+        if (method === 'GetAllCascadeTrajectories') {
+          return {
+            trajectorySummaries: {
+              [cidRunning]: {
+                summary: 'Running Session',
+                status: 'CASCADE_RUN_STATUS_RUNNING',
+                isRunning: true,
+                stepCount: 3,
+                lastModifiedTime: '2026-12-10T01:00:00Z',
+                workspaces: [{ workspaceFolderAbsoluteUri: repoUri }]
+              },
+              [cidForkable]: {
+                summary: 'Forkable Session',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                stepCount: 2,
+                lastModifiedTime: '2026-12-10T00:50:00Z',
+                workspaces: [{ workspaceFolderAbsoluteUri: repoUri }]
+              },
+              [cidEmpty]: {
+                summary: 'Empty Session',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                stepCount: 0,
+                lastModifiedTime: '2026-12-10T00:40:00Z',
+                workspaces: [{ workspaceFolderAbsoluteUri: nativeWtUri }]
+              },
+              [cidForkedChild]: {
+                summary: 'Forked Child Session',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                stepCount: 1,
+                lastModifiedTime: '2026-12-10T00:55:00Z',
+                workspaces: [{ workspaceFolderAbsoluteUri: repoUri }],
+                forkedFrom: { conversationId: cidForkable, stepIndex: 1, stepType: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE' }
+              }
+            }
+          };
+        }
+        if (method === 'product.v1.ConversationService/ListConversations') {
+          return {
+            conversations: [
+              {
+                id: cidRunning,
+                annotations: { title: 'Running Session', pinned: Boolean(nativePinnedState[cidRunning]) },
+                state: { runState: 'RUN_STATE_RUNNING', updateTime: '2026-12-10T01:00:00Z' },
+                metadata: { createTime: '2026-12-10T00:00:00Z' }
+              },
+              {
+                id: cidForkable,
+                annotations: { title: 'Forkable Session', pinned: false },
+                state: { runState: 'RUN_STATE_IDLE', updateTime: '2026-12-10T00:50:00Z' },
+                metadata: { createTime: '2026-12-10T00:00:00Z' }
+              },
+              {
+                id: cidEmpty,
+                annotations: { title: 'Empty Session', pinned: false },
+                state: { runState: 'RUN_STATE_IDLE', updateTime: '2026-12-10T00:40:00Z' },
+                metadata: { createTime: '2026-12-10T00:00:00Z' }
+              },
+              {
+                id: cidForkedChild,
+                annotations: { title: 'Forked Child Session', pinned: false },
+                state: { runState: 'RUN_STATE_IDLE', updateTime: '2026-12-10T00:55:00Z' },
+                metadata: { createTime: '2026-12-10T00:00:00Z' }
+              }
+            ]
+          };
+        }
+        if (method === 'GetCascadeTrajectory') {
+          if (body?.cascadeId === cidEmpty) {
+            return { trajectory: { steps: [{ type: 'CORTEX_STEP_TYPE_USER_INPUT', stepIndex: 0 }] } };
+          }
+          return {
+            trajectory: {
+              steps: [
+                { type: 'CORTEX_STEP_TYPE_USER_INPUT', stepIndex: 0 },
+                { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', stepIndex: 1 }
+              ]
+            }
+          };
+        }
+        if (method === 'ForkConversation') {
+          return { cascadeId: 'bbbb9999-9999-9999-9999-999999999999' };
+        }
+        if (method === 'CreateWorktree') {
+          return { worktreePath: nativeWtReal, branch: body?.branch || 'feat/official-wt' };
+        }
+        if (method === 'UpdateConversationAnnotations' || method === 'product.v1.ConversationService/UpdateConversation') {
+          return { ok: true };
+        }
+        return { ok: true };
+      }
+    });
+
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const sr = (await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'))).shadowRoot;
+    await waitFor(() => sr.querySelector(`[data-session-id="${cidForkedChild}"]`));
+
+    const token = harness.bridge.getPluginToken('agy-daddy.sidebar');
+    const callBridge = async (subPath, payload) => {
+      const resp = await fetch(`http://127.0.0.1:${port}/plugins/agy-daddy.sidebar${subPath}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-AGY-Plugin-Token': token, Connection: 'close' },
+        body: JSON.stringify(payload)
+      });
+      return resp.json();
+    };
+
+    // 1. Official Worktree origin='native' badge & ForkedFrom lineage badge
+    assert.ok(sr.querySelector('[data-badge="wt-origin-native"]'), 'Official native worktree badge must render');
+    assert.ok(sr.querySelector(`[data-session-id="${cidForkedChild}"] [data-badge="forked-from"]`), 'ForkedFrom lineage badge must render');
+
+    // 2. Customize Sidebar popover & Status-grouped view
+    const customizeBtn = sr.querySelector('[data-action="customize-sidebar"]');
+    assert.ok(customizeBtn, 'Customize Sidebar button must exist');
+    customizeBtn.click();
+    const popover = await waitFor(() => {
+      const el = sr.querySelector('[data-popover="customize-sidebar"]');
+      return el && !el.hidden ? el : null;
+    });
+    popover.querySelector('[data-organize-option="status"]').click();
+    await waitFor(() => sr.querySelector('.agy-sb-body[data-organize-by="status"]'));
+    assert.ok(sr.querySelector('[data-section="status-group-running"]'), 'Running status group must render');
+    assert.ok(sr.querySelector('[data-section="status-group-idle"]'), 'Idle status group must render');
+
+    // Switch back to Projects view
+    sr.querySelector('[data-action="toggle-organize-by"]').click();
+    await waitFor(() => sr.querySelector('.agy-sb-body[data-organize-by="projects"]'));
+
+    // 3. ForkConversation & 0-step / user-only-step guard
+    const forkOk = await callBridge('/session/fork', {
+      cascadeId: cidForkable,
+      target: 'FORK_TARGET_CURRENT_WORKSPACE'
+    });
+    assert.equal(forkOk.ok, true);
+    assert.equal(forkOk.cascadeId, 'bbbb9999-9999-9999-9999-999999999999');
+    assert.equal(forkOk.forkAtStepIndex, 1);
+
+    const forkBlocked = await callBridge('/session/fork', {
+      cascadeId: cidEmpty,
+      target: 'FORK_TARGET_CURRENT_WORKSPACE'
+    });
+    assert.equal(forkBlocked.ok, false);
+    assert.equal(forkBlocked.error, 'FORK_NO_ELIGIBLE_STEP');
+
+    // 4. Move to Project via UpdateConversationAnnotations (including outside-of-project)
+    const moveRes = await callBridge('/session/move-project', {
+      cascadeId: cidForkable,
+      projectId: 'outside-of-project'
+    });
+    assert.equal(moveRes.ok, true);
+    assert.ok(rpcCalls.some((c) => c.method === 'UpdateConversationAnnotations' && c.body?.annotations?.projectId === 'outside-of-project'));
+
+    // 5. Bidirectional annotations.pinned sync (native unpin -> enhanced unpin)
+    assert.ok(sr.querySelector('[data-section="pinned-sessions"] [data-session-id="' + cidRunning + '"]'));
+    nativePinnedState[cidRunning] = false;
+    sr.querySelector('[data-action="refresh-worktrees"]').click();
+    await waitFor(() => !sr.querySelector('[data-section="pinned-sessions"] [data-session-id="' + cidRunning + '"]'));
+
+    // 6. CreateWorktree RPC preference when no custom path is specified
+    const wtRes = await callBridge('/worktree/mutate', {
+      root: repoReal,
+      action: 'add',
+      branch: 'feat/official-wt',
+      useNativeWorktree: true
+    });
+    assert.equal(wtRes.ok, true);
+    assert.equal(wtRes.origin, 'native');
+    assert.ok(rpcCalls.some((c) => c.method === 'CreateWorktree'));
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRepos, { recursive: true, force: true });
+  }
+});

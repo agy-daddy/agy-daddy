@@ -94,6 +94,7 @@ const SHADOW_CSS = `
 
 .agy-sb-top-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
@@ -116,7 +117,8 @@ const SHADOW_CSS = `
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .agy-sb-btn {
@@ -1977,6 +1979,138 @@ const SHADOW_CSS = `
 :host-context(html[data-agy-compact-viewport="true"]) .agy-sb-footer,
 :host-context(html[data-agy-short-viewport="true"]) .agy-sb-footer {
   padding-bottom: max(8px, var(--ag-safe-bottom, 36px));
+}
+
+.agy-sb-fork-badge,
+.agy-sb-wt-native-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border, var(--ag-border-subcard, rgba(161, 161, 170, 0.28)));
+  background: var(--muted, var(--ag-bg-control, rgba(161, 161, 170, 0.14)));
+  color: var(--muted-foreground, var(--ag-text-secondary, #a1a1aa));
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.agy-sb-fork-badge {
+  cursor: pointer;
+}
+
+.agy-sb-fork-badge:hover {
+  color: var(--foreground, var(--ag-text-primary, #f4f4f5));
+  border-color: var(--ring, var(--ag-border-focus, rgba(161, 161, 170, 0.45)));
+}
+
+.agy-sb-customize-wrap {
+  position: relative;
+}
+
+.agy-sb-customize-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 8px;
+  left: 8px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  max-height: calc(100vh - 120px - var(--ag-safe-bottom, 36px));
+  overflow-y: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border, var(--ag-border-subcard, rgba(161, 161, 170, 0.28)));
+  background: var(--popover, var(--ag-bg-popover, #1e1e22));
+  color: var(--popover-foreground, var(--ag-text-primary, #f4f4f5));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+.agy-sb-customize-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.agy-sb-customize-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.agy-sb-customize-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted-foreground, var(--ag-text-secondary, #a1a1aa));
+}
+
+.agy-sb-customize-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.agy-sb-customize-pill {
+  appearance: none;
+  border: 1px solid var(--border, var(--ag-border-subcard, rgba(161, 161, 170, 0.28)));
+  background: transparent;
+  color: var(--foreground, var(--ag-text-primary, #f4f4f5));
+  border-radius: 5px;
+  padding: 4px 8px;
+  font-size: 11px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.agy-sb-customize-pill[aria-pressed="true"],
+.agy-sb-customize-pill[data-active="true"] {
+  background: var(--accent, var(--ag-bg-control, rgba(161, 161, 170, 0.24)));
+  border-color: var(--ring, var(--ag-border-focus, rgba(161, 161, 170, 0.55)));
+  font-weight: 600;
+}
+
+.agy-sb-customize-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.agy-sb-status-group {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 6px;
+}
+
+.agy-sb-status-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted-foreground, var(--ag-text-secondary, #a1a1aa));
+}
+
+:host([data-agy-compact-viewport="true"]) .agy-sb-customize-pill,
+:host-context(html[data-agy-compact-viewport="true"]) .agy-sb-customize-pill {
+  min-height: 28px;
+}
+:host([data-agy-compact-viewport="true"]) .agy-sb-customize-popover,
+:host([data-agy-short-viewport="true"]) .agy-sb-customize-popover,
+:host-context(html[data-agy-compact-viewport="true"]) .agy-sb-customize-popover,
+:host-context(html[data-agy-short-viewport="true"]) .agy-sb-customize-popover {
+  max-height: calc(100vh - 96px - var(--ag-safe-bottom, 36px));
 }
 `;
 

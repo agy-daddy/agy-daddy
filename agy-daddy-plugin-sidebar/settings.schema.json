@@ -39,6 +39,59 @@
       "control": "switch"
     },
     {
+      "key": "organizeBy",
+      "type": "enum",
+      "default": "projects",
+      "options": [
+        {
+          "value": "projects",
+          "label": {
+            "zh-CN": "项目与跨项目分组",
+            "en": "Projects & Groups"
+          }
+        },
+        {
+          "value": "status",
+          "label": {
+            "zh-CN": "按状态分组",
+            "en": "By Status"
+          }
+        }
+      ],
+      "group": {
+        "zh-CN": "视图模式",
+        "en": "View Mode"
+      },
+      "label": {
+        "zh-CN": "会话组织方式",
+        "en": "Organize conversations by"
+      },
+      "description": {
+        "zh-CN": "在跨项目分组树状视图与按会话状态分组视图之间切换",
+        "en": "Switch between the project/group hierarchy and status-grouped view"
+      }
+    },
+    {
+      "key": "statusFilter",
+      "type": "enum",
+      "default": "all",
+      "options": [
+        { "value": "all", "label": { "zh-CN": "全部", "en": "All" } },
+        { "value": "unread", "label": { "zh-CN": "未读", "en": "Unread" } },
+        { "value": "running", "label": { "zh-CN": "运行中", "en": "Running" } },
+        { "value": "waiting", "label": { "zh-CN": "待确认", "en": "Waiting" } },
+        { "value": "idle", "label": { "zh-CN": "空闲", "en": "Idle" } }
+      ],
+      "group": {
+        "zh-CN": "视图模式",
+        "en": "View Mode"
+      },
+      "label": {
+        "zh-CN": "默认状态筛选",
+        "en": "Default status filter"
+      }
+    },
+    {
       "key": "autoExpandActiveWorktree",
       "type": "boolean",
       "default": true,

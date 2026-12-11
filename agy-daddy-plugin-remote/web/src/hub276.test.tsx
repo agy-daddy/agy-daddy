@@ -152,7 +152,7 @@ describe('HUB-276 Mobile PWA UI & Full-Parity Suite', () => {
     expect(screen.getByTestId('probe-duration').textContent).toBe('0');
   });
 
-  it('I18nProvider translates across supported locales and updates document lang', () => {
+  it('I18nProvider translates across supported locales and updates document lang', async () => {
     function I18nProbe() {
       const { locale, setLocale, t } = useI18n();
       return (
@@ -177,13 +177,17 @@ describe('HUB-276 Mobile PWA UI & Full-Parity Suite', () => {
 
     expect(screen.getByTestId('i18n-menu').textContent).toBe('设置与工具');
     fireEvent.click(screen.getByText('lang-en'));
-    expect(screen.getByTestId('i18n-locale').textContent).toBe('en');
-    expect(screen.getByTestId('i18n-menu').textContent).toBe('Settings & Tools');
-    expect(document.documentElement.lang).toBe('en');
+    await waitFor(() => {
+      expect(screen.getByTestId('i18n-locale').textContent).toBe('en');
+      expect(screen.getByTestId('i18n-menu').textContent).toBe('Settings & Tools');
+      expect(document.documentElement.lang).toBe('en');
+    });
 
     fireEvent.click(screen.getByText('lang-ja'));
-    expect(screen.getByTestId('i18n-locale').textContent).toBe('ja');
-    expect(document.documentElement.lang).toBe('ja');
+    await waitFor(() => {
+      expect(screen.getByTestId('i18n-locale').textContent).toBe('ja');
+      expect(document.documentElement.lang).toBe('ja');
+    });
   });
 
   it('TopBar honors context.displayLocation, connection dot states, and running tasks badge', () => {

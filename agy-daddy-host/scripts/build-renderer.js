@@ -43,6 +43,17 @@ function buildHostRenderer() {
   const svgSanitizerSrc = fs.existsSync(path.join(srcDir, 'svg-sanitizer.js'))
     ? fs.readFileSync(path.join(srcDir, 'svg-sanitizer.js'), 'utf8').trim()
     : '';
+  const hostI18nSrc = fs.existsSync(path.join(srcDir, 'host-i18n.js'))
+    ? fs.readFileSync(path.join(srcDir, 'host-i18n.js'), 'utf8').trim()
+    : '';
+  const localesDir = path.join(rootDir, 'locales');
+  const builtinLocales = {};
+  for (const loc of ['zh-CN', 'en']) {
+    const lp = path.join(localesDir, `${loc}.json`);
+    if (fs.existsSync(lp)) {
+      builtinLocales[loc] = JSON.parse(fs.readFileSync(lp, 'utf8'));
+    }
+  }
   const runtime = fs.readFileSync(path.join(srcDir, 'host-runtime.js'), 'utf8').trim();
 
   const header = [
@@ -51,9 +62,10 @@ function buildHostRenderer() {
     `const __AGY_HOST_VERSION__ = ${JSON.stringify(pkg.version)};`,
     `const __AGY_HOST_CSS__ = ${JSON.stringify(css)};`,
     `const __AGY_LIGHTDOM_CSS__ = ${JSON.stringify(lightDomCss)};`,
+    `const __AGY_HOST_BUILTIN_LOCALES__ = ${JSON.stringify(builtinLocales)};`,
     ''
   ].join('\n');
-  const bundle = [header, redactorSrc, formatUtilsSrc, themeSrc, svgSanitizerSrc, marketplaceSourcesSrc, pluginPermissionsSrc, notificationsUiSrc, externalAgentsUiSrc, runtime].filter(Boolean).join('\n\n') + '\n';
+  const bundle = [header, redactorSrc, formatUtilsSrc, hostI18nSrc, themeSrc, svgSanitizerSrc, marketplaceSourcesSrc, pluginPermissionsSrc, notificationsUiSrc, externalAgentsUiSrc, runtime].filter(Boolean).join('\n\n') + '\n';
 
   // 构建前严格语法编译验证
   new vm.Script(bundle, { filename: 'host-renderer.js' });

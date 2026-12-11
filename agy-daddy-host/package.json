@@ -24,6 +24,7 @@
     "src/",
     "sdk/",
     "data/",
+    "locales/",
     "dist/host-renderer.js",
     "assets/",
     "templates/",

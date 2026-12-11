@@ -31,6 +31,7 @@ function findChromeBinary() {
     '/Applications/Chromium.app/Contents/MacOS/Chromium',
     '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
     '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
     '/usr/bin/chromium',
     '/usr/bin/chromium-browser',
     'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
@@ -264,23 +265,76 @@ async function startSimulatedPageServer(options = {}) {
   };
 }
 
+function buildChromeLaunchArgs(userDataDir, options = {}) {
+  const platform = options.platform || process.platform;
+  const isLinux = platform === 'linux';
+  return [
+    '--headless=new',
+    ...(isLinux ? ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] : []),
+    '--disable-gpu',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--hide-scrollbars',
+    '--ignore-certificate-errors',
+    '--disable-background-networking',
+    '--disable-component-update',
+    '--disable-default-apps',
+    '--disable-extensions',
+    '--disable-sync',
+    '--metrics-recording-only',
+    '--mute-audio',
+    '--password-store=basic',
+    '--use-mock-keychain',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${userDataDir}`,
+    'about:blank'
+  ];
+}
+
+function formatChromeStderr(rawStderr) {
+  const lines = String(rawStderr || '').split(/\r?\n/);
+  const kept = [];
+  let suppressedDbus = 0;
+  for (const line of lines) {
+    if (/ERROR:dbus\/bus\.cc/.test(line)) {
+      suppressedDbus += 1;
+      continue;
+    }
+    if (line.trim()) {
+      kept.push(line);
+    }
+  }
+  if (suppressedDbus > 0) {
+    kept.push(`[suppressed ${suppressedDbus} dbus/bus.cc stderr line(s)]`);
+  }
+  return kept.join('\n');
+}
+
+function readDevToolsActivePortUrl(userDataDir) {
+  const activePortPath = path.join(userDataDir, 'DevToolsActivePort');
+  try {
+    if (!fs.existsSync(activePortPath)) return null;
+    const lines = fs.readFileSync(activePortPath, 'utf8')
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const portNum = Number(lines[0]);
+    const wsPath = lines[1];
+    if (Number.isInteger(portNum) && portNum > 0 && wsPath && wsPath.startsWith('/')) {
+      return `ws://127.0.0.1:${portNum}${wsPath}`;
+    }
+  } catch {}
+  return null;
+}
+
 async function launchHeadlessChrome(options = {}) {
   const chromeBin = findChromeBinary();
-  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 15000;
+  const requestedTimeout = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 30000;
+  const timeoutMs = process.env.CI ? Math.max(requestedTimeout, 30000) : requestedTimeout;
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-e2e-chrome-'));
   const proc = spawn(
     chromeBin,
-    [
-      '--headless=new',
-      '--disable-gpu',
-      '--no-first-run',
-      '--no-default-browser-check',
-      '--hide-scrollbars',
-      '--ignore-certificate-errors',
-      '--remote-debugging-port=0',
-      `--user-data-dir=${userDataDir}`,
-      'about:blank'
-    ],
+    buildChromeLaunchArgs(userDataDir),
     { stdio: ['ignore', 'pipe', 'pipe'] }
   );
 
@@ -296,21 +350,47 @@ async function launchHeadlessChrome(options = {}) {
   try {
     wsUrl = await new Promise((resolve, reject) => {
       let stderrBuf = '';
-      const timer = setTimeout(() => reject(new Error(`Chrome launch timeout:\n${stderrBuf}`)), timeoutMs);
+      let settled = false;
+      const cleanup = () => {
+        clearTimeout(timer);
+        clearInterval(pollTimer);
+        proc.stderr.off('data', onData);
+        proc.off('exit', onExit);
+      };
+      const finish = (err, value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (err) reject(err);
+        else resolve(value);
+      };
+      const timer = setTimeout(() => {
+        const activeUrl = readDevToolsActivePortUrl(userDataDir);
+        if (activeUrl) {
+          finish(null, activeUrl);
+          return;
+        }
+        finish(new Error(`Chrome launch timeout (${timeoutMs}ms, bin=${chromeBin}):\n${formatChromeStderr(stderrBuf)}`));
+      }, timeoutMs);
+      const pollTimer = setInterval(() => {
+        const activeUrl = readDevToolsActivePortUrl(userDataDir);
+        if (activeUrl) {
+          finish(null, activeUrl);
+        }
+      }, 100);
+      pollTimer.unref?.();
       const onData = (chunk) => {
         stderrBuf += chunk.toString('utf8');
         const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
         if (m) {
-          clearTimeout(timer);
-          proc.stderr.off('data', onData);
-          resolve(m[1]);
+          finish(null, m[1]);
         }
       };
+      const onExit = (code) => {
+        finish(new Error(`Chrome exited prematurely (${code}, bin=${chromeBin}):\n${formatChromeStderr(stderrBuf)}`));
+      };
       proc.stderr.on('data', onData);
-      proc.once('exit', (code) => {
-        clearTimeout(timer);
-        reject(new Error(`Chrome exited prematurely (${code}):\n${stderrBuf}`));
-      });
+      proc.once('exit', onExit);
     });
   } catch (err) {
     if (!exited) {
@@ -394,6 +474,8 @@ module.exports = {
   sleep,
   waitFor,
   findChromeBinary,
+  buildChromeLaunchArgs,
+  formatChromeStderr,
   buildSimulatedAntigravityHtml,
   startSimulatedPageServer,
   launchHeadlessChrome,

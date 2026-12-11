@@ -470,6 +470,11 @@ test('ci.yml configures root typecheck job and dual tsconfig infrastructure exis
   assert.equal(fs.existsSync(path.join(ROOT_DIR, 'tsconfig.renderer.json')), true);
   assert.equal(fs.existsSync(path.join(ROOT_DIR, 'types', 'renderer-env.d.ts')), true);
 
+  const nodeTsconfig = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'tsconfig.node.json'), 'utf8'));
+  const rendererTsconfig = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'tsconfig.renderer.json'), 'utf8'));
+  assert.equal(nodeTsconfig.compilerOptions?.checkJs, true, 'Expected tsconfig.node.json compilerOptions.checkJs === true');
+  assert.equal(rendererTsconfig.compilerOptions?.checkJs, true, 'Expected tsconfig.renderer.json compilerOptions.checkJs === true');
+
   const ciYaml = fs.readFileSync(path.join(ROOT_DIR, '.github', 'workflows', 'ci.yml'), 'utf8').replace(/\r\n/g, '\n');
   const jobs = parseWorkflowJobs(ciYaml);
   const typecheckJob = jobs.find((j) => j.name === 'typecheck');

@@ -19,7 +19,8 @@ const {
   redactWriteOnlySettings,
   evaluateTrustPolicy
 } = require('../src/contracts/manifest-validator');
-const { createHostRuntime } = require('../src/renderer/host-runtime');
+/** @type {{ createHostRuntime: (...args: any[]) => any }} */
+const { createHostRuntime } = require(path.join(__dirname, '..', 'src', 'renderer', 'host-runtime'));
 const { createScopedNetFetch } = require('../src/core/plugin-worker');
 const { bundlePluginRendererSource, buildIsolatedWorldPluginScript } = require('../src/core/injector');
 const { DEFAULT_HOST_SETTINGS, normalizeHostSettings, createScopedHostControl } = require('../src/core/daemon');

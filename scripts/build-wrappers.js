@@ -32,6 +32,19 @@ function defaultVersion() {
   return pkg.version;
 }
 
+function sanitizeToolArgs(args) {
+  const sanitized = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    sanitized.push(arg);
+    if ((arg === '--password' || arg === '-P') && i + 1 < args.length) {
+      sanitized.push('***');
+      i += 1;
+    }
+  }
+  return sanitized;
+}
+
 function runTool(command, args, options = {}) {
   try {
     return execFileSync(command, args, {
@@ -43,7 +56,7 @@ function runTool(command, args, options = {}) {
     });
   } catch (error) {
     const details = [error.stderr, error.stdout, error.message].filter(Boolean).join('\n').trim();
-    throw new Error(`${command} ${args.join(' ')} failed:\n${details}`);
+    throw new Error(`${command} ${sanitizeToolArgs(args).join(' ')} failed:\n${details}`);
   }
 }
 
@@ -77,10 +90,153 @@ function copyOutFile(src, dst, mode = 0o644) {
   if (process.platform !== 'win32') fs.chmodSync(dst, mode);
 }
 
-function buildMacosDmg(outDir, { tag, version, macosTray }, tmpDir) {
-  if (process.platform !== 'darwin') {
+/**
+ * @param {NodeJS.ProcessEnv} [env]
+ */
+function resolveMacosSigningConfig(env = process.env) {
+  const signIdentity = String(env.MACOS_SIGN_IDENTITY || '').trim();
+  return {
+    signIdentity,
+    mode: signIdentity ? 'developer-id' : 'ad-hoc'
+  };
+}
+
+/**
+ * @param {NodeJS.ProcessEnv} [env]
+ */
+function resolveMacosNotaryConfig(env = process.env) {
+  const apiKeyP8 = String(env.APPLE_API_KEY_P8 || '').trim();
+  const apiKeyId = String(env.APPLE_API_KEY_ID || '').trim();
+  const apiIssuerId = String(env.APPLE_API_ISSUER_ID || '').trim();
+  if (apiKeyP8 && apiKeyId && apiIssuerId) {
+    return {
+      enabled: true,
+      method: /** @type {'api-key'} */ ('api-key'),
+      apiKeyP8,
+      apiKeyId,
+      apiIssuerId
+    };
+  }
+
+  const appleId = String(env.APPLE_ID || '').trim();
+  const teamId = String(env.APPLE_TEAM_ID || '').trim();
+  const appPassword = String(env.APPLE_APP_PASSWORD || '').trim();
+  if (appleId && teamId && appPassword) {
+    return {
+      enabled: true,
+      method: /** @type {'apple-id'} */ ('apple-id'),
+      appleId,
+      teamId,
+      appPassword
+    };
+  }
+
+  const partialApi = [
+    !apiKeyP8 && 'APPLE_API_KEY_P8',
+    !apiKeyId && 'APPLE_API_KEY_ID',
+    !apiIssuerId && 'APPLE_API_ISSUER_ID'
+  ].filter(Boolean);
+  const partialAppleId = [
+    !appleId && 'APPLE_ID',
+    !teamId && 'APPLE_TEAM_ID',
+    !appPassword && 'APPLE_APP_PASSWORD'
+  ].filter(Boolean);
+
+  let reason = 'not-configured';
+  if (partialApi.length > 0 && partialApi.length < 3) {
+    reason = `incomplete-api-key-config (missing: ${partialApi.join(', ')})`;
+  } else if (partialAppleId.length > 0 && partialAppleId.length < 3) {
+    reason = `incomplete-apple-id-config (missing: ${partialAppleId.join(', ')})`;
+  }
+
+  return {
+    enabled: false,
+    method: /** @type {'none'} */ ('none'),
+    reason
+  };
+}
+
+/**
+ * @param {string} rawP8
+ */
+function decodeApiKeyP8(rawP8) {
+  const trimmed = String(rawP8 || '').trim();
+  if (trimmed.includes('-----BEGIN')) {
+    return Buffer.from(`${trimmed}\n`, 'utf8');
+  }
+  return Buffer.from(trimmed.replace(/\s+/g, ''), 'base64');
+}
+
+/**
+ * @param {string} appRoot
+ * @param {{ signIdentity: string }} config
+ * @param {(command: string, args: string[], options?: Record<string, unknown>) => string} [execTool]
+ */
+function signMacosBundles(appRoot, { signIdentity }, execTool = runTool) {
+  const trayApp = path.join(appRoot, 'Contents', 'Resources', 'Agy-Daddy Tray.app');
+  if (signIdentity) {
+    if (fs.existsSync(trayApp)) {
+      execTool('codesign', ['--force', '--options', 'runtime', '--timestamp', '--sign', signIdentity, trayApp]);
+    }
+    execTool('codesign', ['--force', '--deep', '--options', 'runtime', '--timestamp', '--sign', signIdentity, appRoot]);
+  } else {
+    execTool('codesign', ['--force', '--deep', '--sign', '-', appRoot]);
+  }
+  execTool('codesign', ['--verify', '--deep', '--strict', appRoot]);
+}
+
+/**
+ * @param {string} dmgPath
+ * @param {ReturnType<typeof resolveMacosNotaryConfig>} notaryConfig
+ * @param {string} tmpDir
+ * @param {(command: string, args: string[], options?: Record<string, unknown>) => string} [execTool]
+ * @param {{ log: (...args: unknown[]) => void }} [logger]
+ */
+function notarizeMacosDmg(dmgPath, notaryConfig, tmpDir, execTool = runTool, logger = console) {
+  if (!notaryConfig || !notaryConfig.enabled) {
+    const detail = notaryConfig && notaryConfig.reason && notaryConfig.reason !== 'not-configured'
+      ? ` (${notaryConfig.reason})`
+      : '';
+    logger.log(`[macos-notarize] Apple notary credentials not configured${detail}; notarization skipped.`);
+    return { notarized: false, reason: (notaryConfig && notaryConfig.reason) || 'not-configured' };
+  }
+
+  const submitArgs = ['notarytool', 'submit', dmgPath];
+  let tempKeyPath = null;
+  try {
+    if (notaryConfig.method === 'api-key') {
+      tempKeyPath = path.join(tmpDir, `AuthKey_${notaryConfig.apiKeyId}.p8`);
+      fs.mkdirSync(tmpDir, { recursive: true });
+      fs.writeFileSync(tempKeyPath, decodeApiKeyP8(notaryConfig.apiKeyP8), { mode: 0o600 });
+      submitArgs.push('--key', tempKeyPath, '--key-id', notaryConfig.apiKeyId, '--issuer', notaryConfig.apiIssuerId);
+    } else {
+      submitArgs.push('--apple-id', notaryConfig.appleId, '--team-id', notaryConfig.teamId, '--password', notaryConfig.appPassword);
+    }
+    submitArgs.push('--wait');
+
+    execTool('xcrun', submitArgs, { timeout: 900000 });
+    execTool('xcrun', ['stapler', 'staple', dmgPath]);
+    execTool('xcrun', ['stapler', 'validate', dmgPath]);
+    execTool('spctl', ['-a', '-t', 'open', '--context', 'context:primary-signature', '-v', dmgPath]);
+    logger.log(`[macos-notarize] Notarized, stapled, and verified ${path.basename(dmgPath)} (${notaryConfig.method}).`);
+    return { notarized: true, method: notaryConfig.method };
+  } finally {
+    if (tempKeyPath) {
+      fs.rmSync(tempKeyPath, { force: true });
+    }
+  }
+}
+
+function buildMacosDmg(outDir, { tag, version, macosTray }, tmpDir, options = {}) {
+  if (process.platform !== 'darwin' && !options.execTool) {
     throw new Error('Building macOS .dmg requires macOS (hdiutil)');
   }
+  const env = options.env || process.env;
+  const execTool = options.execTool || runTool;
+  const logger = options.logger || console;
+  const { signIdentity } = resolveMacosSigningConfig(env);
+  const notaryConfig = resolveMacosNotaryConfig(env);
+
   const staging = path.join(tmpDir, 'macos-dmg');
   const appRoot = path.join(staging, 'Agy-Daddy Launcher.app');
   const contents = path.join(appRoot, 'Contents');
@@ -102,20 +258,17 @@ function buildMacosDmg(outDir, { tag, version, macosTray }, tmpDir) {
     });
   }
 
-  const signIdentity = (process.env.MACOS_SIGN_IDENTITY || '').trim();
-  if (signIdentity) {
-    runTool('codesign', ['--force', '--deep', '--options', 'runtime', '--timestamp', '--sign', signIdentity, appRoot]);
-  } else {
-    runTool('codesign', ['--force', '--deep', '--sign', '-', appRoot]);
+  if (!signIdentity) {
+    logger.log('[macos-sign] MACOS_SIGN_IDENTITY not set; using ad-hoc signature (notarization skipped).');
   }
-  runTool('codesign', ['--verify', '--deep', '--strict', appRoot]);
+  signMacosBundles(appRoot, { signIdentity }, execTool);
 
   fs.symlinkSync('/Applications', path.join(staging, 'Applications'));
   writeOutFile(path.join(staging, 'README.txt'), readTemplate('macos/README.txt'), 0o644);
 
   const dmgPath = path.join(outDir, 'agy-daddy-launcher-macos.dmg');
   fs.rmSync(dmgPath, { force: true });
-  runTool('hdiutil', [
+  execTool('hdiutil', [
     'create',
     '-volname', 'Agy-Daddy Launcher',
     '-srcfolder', staging,
@@ -125,7 +278,10 @@ function buildMacosDmg(outDir, { tag, version, macosTray }, tmpDir) {
   ]);
 
   if (signIdentity) {
-    runTool('codesign', ['--force', '--sign', signIdentity, dmgPath]);
+    execTool('codesign', ['--force', '--timestamp', '--sign', signIdentity, dmgPath]);
+    notarizeMacosDmg(dmgPath, notaryConfig, tmpDir, execTool, logger);
+  } else if (notaryConfig.enabled) {
+    logger.log('[macos-notarize] MACOS_SIGN_IDENTITY not set; skipping notarization for ad-hoc .dmg.');
   }
   return dmgPath;
 }
@@ -369,9 +525,10 @@ function buildWrappers(outDir, { platform, tag, version, macosTray, checksumsOnl
   }
 }
 
-try {
+function main(argv = process.argv.slice(2)) {
   const defaultPlat = PLATFORM_MAP[process.platform];
   const { values } = parseArgs({
+    args: argv,
     options: {
       'out-dir': { type: 'string', default: path.join(ROOT, '.release-artifacts', 'wrappers') },
       'macos-tray': { type: 'string' },
@@ -395,7 +552,25 @@ try {
     checksumsOnly: values['checksums-only']
   });
   console.log(`Built Agy-Daddy wrappers in ${outDir}`);
-} catch (error) {
-  console.error(`Wrapper build failed: ${error.message}`);
-  process.exitCode = 1;
 }
+
+if (require.main === module) {
+  try {
+    main();
+  } catch (error) {
+    console.error(`Wrapper build failed: ${error.message}`);
+    process.exitCode = 1;
+  }
+}
+
+module.exports = {
+  buildMacosDmg,
+  buildWrappers,
+  decodeApiKeyP8,
+  notarizeMacosDmg,
+  resolveMacosNotaryConfig,
+  resolveMacosSigningConfig,
+  runTool,
+  sanitizeToolArgs,
+  signMacosBundles
+};

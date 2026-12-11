@@ -244,10 +244,48 @@ jobs:
             --out-dir ".release-artifacts/snapshot" \
             --skip-verify
 
+      - name: Import macOS signing certificate
+        if: needs.prepare-release.outputs.build_wrappers == 'true'
+        env:
+          MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: |
+          if [ -z "${MACOS_CERTIFICATE_BASE64:-}" ] || [ -z "${MACOS_CERTIFICATE_PASSWORD:-}" ] || [ -z "${MACOS_SIGN_IDENTITY:-}" ]; then
+            echo "macOS signing secrets not configured; skipping certificate import (ad-hoc build)."
+            exit 0
+          fi
+          keychain_path="${RUNNER_TEMP}/agy-signing.keychain-db"
+          p12_path="${RUNNER_TEMP}/agy-signing-cert.p12"
+          keychain_pass="$(openssl rand -hex 24)"
+          echo "MACOS_SIGNING_KEYCHAIN=${keychain_path}" >> "$GITHUB_ENV"
+          echo "MACOS_SIGNING_P12=${p12_path}" >> "$GITHUB_ENV"
+
+          printf '%s' "$MACOS_CERTIFICATE_BASE64" | base64 --decode > "$p12_path"
+          chmod 600 "$p12_path"
+
+          security create-keychain -p "$keychain_pass" "$keychain_path"
+          security set-keychain-settings -lut 21600 "$keychain_path"
+          security unlock-keychain -p "$keychain_pass" "$keychain_path"
+          security import "$p12_path" -k "$keychain_path" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_pass" "$keychain_path"
+
+          existing_keychains="$(security list-keychains -d user | tr -d '"' | tr '\n' ' ')"
+          # shellcheck disable=SC2086
+          security list-keychains -d user -s "$keychain_path" $existing_keychains
+          rm -f "$p12_path"
+
       - name: Build macOS DMG launcher
         if: needs.prepare-release.outputs.build_wrappers == 'true'
         env:
           RELEASE_CHANNEL: ${{ needs.prepare-release.outputs.environment }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           npm_tag=latest
           if [ "$RELEASE_CHANNEL" = staging ]; then npm_tag=next; fi
@@ -255,6 +293,17 @@ jobs:
           bash scripts/wrappers/macos/prepare-tray.sh "$native_tray"
           npm run build:wrappers -- --platform macos --tag "$npm_tag" --macos-tray "$native_tray" \
             --out-dir ".release-artifacts/snapshot/wrappers"
+
+      - name: Clean up macOS signing keychain and temporary secrets
+        if: always()
+        run: |
+          if [ -n "${MACOS_SIGNING_KEYCHAIN:-}" ] && [ -f "$MACOS_SIGNING_KEYCHAIN" ]; then
+            security delete-keychain "$MACOS_SIGNING_KEYCHAIN" || true
+          fi
+          if [ -n "${MACOS_SIGNING_P12:-}" ] && [ -f "$MACOS_SIGNING_P12" ]; then
+            rm -f "$MACOS_SIGNING_P12"
+          fi
+          rm -f "${RUNNER_TEMP}"/AuthKey_*.p8
 
       - name: Upload release snapshot artifacts
         uses: actions/upload-artifact@v4

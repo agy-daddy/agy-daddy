@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const VALID_PLUGIN_ACTIONS = new Set(['enable', 'disable', 'install', 'uninstall', 'rollback']);
@@ -354,6 +355,7 @@ function projectWebPluginSettings(pluginId, res) {
 }
 
 function createHttpError(statusCode, message, code = message) {
+  /** @type {Error & { statusCode?: number, code?: string }} */
   const err = new Error(message);
   err.statusCode = statusCode;
   err.code = code;
@@ -422,8 +424,8 @@ const QR_VERSION_SPECS = [
 
 function selectQrVersion(byteLen) {
   for (const spec of QR_VERSION_SPECS) {
-    const headerBits = 4 + (spec[0] >= 10 ? 16 : 8);
-    const availBits = spec[2] * 8;
+    const headerBits = 4 + (Number(spec[0]) >= 10 ? 16 : 8);
+    const availBits = Number(spec[2]) * 8;
     if (headerBits + byteLen * 8 <= availBits) return spec;
   }
   throw new Error(`QR payload too long (${byteLen} bytes > max 271 bytes)`);
@@ -640,6 +642,7 @@ function unwrapStateEntry(entry) {
 /**
  * Create a thin proxy around host.control / host.services / host.state for the PC Web gateway.
  */
+/** @param {Record<string, any>} [opts] */
 function createHostProxy({ host, commands } = {}) {
   async function invokeControl(routePath, body = {}) {
     if (!host?.control || typeof host.control.invoke !== 'function') {
@@ -657,6 +660,7 @@ function createHostProxy({ host, commands } = {}) {
     return null;
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function getPlugins({ scope } = {}) {
     const res = await invokeControl('/host/plugins', {});
     const rawPlugins = Array.isArray(res?.plugins) ? res.plugins : [];
@@ -723,6 +727,7 @@ function createHostProxy({ host, commands } = {}) {
       });
     }
     if (cleanAction === 'install') {
+      /** @type {Record<string, any>} */
       let installBody = {
         ...extra,
         spec: extra.spec || cleanId,
@@ -833,6 +838,10 @@ function createHostProxy({ host, commands } = {}) {
     };
   }
 
+  /**
+   * @param {string} pluginId
+   * @param {Record<string, any>} [opts]
+   */
   async function getPluginSettings(pluginId, { scope } = {}) {
     const cleanId = String(pluginId || '').trim();
     if (!cleanId) {
@@ -899,6 +908,10 @@ function createHostProxy({ host, commands } = {}) {
     }
   }
 
+  /**
+   * @param {string} cmdId
+   * @param {Record<string, any>} [opts]
+   */
   async function runCommand(cmdId, { args = [], pluginId } = {}) {
     const cleanCmd = String(cmdId || '').trim();
     if (!cleanCmd) {
@@ -1603,6 +1616,7 @@ function localExportMarkdown(events = [], opts = {}) {
     return localOptimizePrompt(clean);
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function exportSessionMarkdown({ cascadeId, title, events } = {}) {
     if (host?.services && typeof host.services.call === 'function' && cascadeId) {
       try {
@@ -1851,6 +1865,7 @@ function localExportMarkdown(events = [], opts = {}) {
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function renderPluginArtifactPreview({ pluginId, sessionId, file, mime } = {}) {
     const cleanPluginId = String(pluginId || '').trim();
     if (!cleanPluginId) {
@@ -1948,7 +1963,7 @@ function localExportMarkdown(events = [], opts = {}) {
   }
 
   async function getPetState() {
-    if (!hasService('pet')) {
+    if (typeof host?.services?.has === 'function' && host.services.has('pet') === false) {
       return { ok: true, available: false, state: null, scene: null, themes: [] };
     }
     try {
@@ -1964,7 +1979,7 @@ function localExportMarkdown(events = [], opts = {}) {
   }
 
   async function interactPet(payload = {}) {
-    if (!hasService('pet')) {
+    if (typeof host?.services?.has === 'function' && host.services.has('pet') === false) {
       return { ok: false, statusCode: 404, error: 'PET_SERVICE_UNAVAILABLE' };
     }
     if (payload?.action === 'set-active-session') {

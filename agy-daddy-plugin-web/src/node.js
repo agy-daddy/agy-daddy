@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const os = require('node:os');
@@ -922,6 +923,7 @@ async function activate(host) {
         host.state.set('state:session.readState@1', workspaceMetaStore.getReadStateSnapshot());
       }
     },
+    /** @param {Record<string, any>} [opts] */
     onSessionRenamed: ({ cascadeId, title } = {}) => {
       if (typeof host?.events?.emit === 'function') {
         host.events.emit('session:renamed@1', {

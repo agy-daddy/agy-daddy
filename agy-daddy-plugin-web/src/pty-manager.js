@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const crypto = require('node:crypto');
@@ -223,6 +224,7 @@ class SeqRingBuffer64K {
 }
 
 class PtySession extends EventEmitter {
+  /** @param {Record<string, any>} [opts] */
   constructor({ sessionId, title, cwd, realCwd = null, worktreeId = null, cols = 80, rows = 24, pythonBin = 'python3', spawnFn = spawn } = {}) {
     super();
     this.sessionId = sessionId || crypto.randomUUID();
@@ -342,6 +344,10 @@ class PtySession extends EventEmitter {
     }
   }
 
+  /**
+   * @param {any} client
+   * @param {Record<string, any>} [opts]
+   */
   attachSseClient(client, { afterSeq } = {}) {
     this.sseClients.add(client);
     this.lastActivityAt = Date.now();
@@ -432,6 +438,7 @@ class PtySession extends EventEmitter {
 
 /**
  * Manages SSE + HTTP POST interactive PTY terminal sessions for agy-daddy-plugin-web.
+ * @param {Record<string, any>} [opts]
  */
 function createPtyManager({
   allowedRoots = [],
@@ -638,6 +645,7 @@ function createPtyManager({
     return { active, recentClosed: closed };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function createOrGetSession({ sessionId, cwd, title, cols = 80, rows = 24 } = {}) {
     if (disposed) {
       return { ok: false, statusCode: 503, error: 'PTY_MANAGER_DISPOSED' };
@@ -721,6 +729,11 @@ function createPtyManager({
     return { ok: true, session: session.toDto(), created: true };
   }
 
+  /**
+   * @param {string} sessionId
+   * @param {any} client
+   * @param {Record<string, any>} [opts]
+   */
   function attachSseClient(sessionId, client, { afterSeq } = {}) {
     const active = sessions.get(sessionId);
     if (active) {

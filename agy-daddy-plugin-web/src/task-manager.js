@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const path = require('node:path');
@@ -61,6 +62,7 @@ function withTimeout(promise, timeoutMs, message = 'Step scan timed out') {
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
+      /** @type {Error & { code?: string }} */
       const err = new Error(message);
       err.code = 'ETIMEDOUT';
       reject(err);

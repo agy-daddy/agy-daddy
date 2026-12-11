@@ -516,4 +516,7 @@ test('ci.yml and release.yml preflight-verify both run npm run verify (including
   assert.ok(preflight, 'Expected preflight-verify job in release.yml');
   assert.match(preflight.body, /npm run verify/);
   assert.match(preflight.body, /node scripts\/release\.js plan/);
+  const { validateHostLocales } = require('../monorepo');
+  assert.equal(typeof validateHostLocales, 'function');
+  assert.equal(validateHostLocales(path.join(ROOT_DIR, 'agy-daddy-host', 'locales')), 10);
 });

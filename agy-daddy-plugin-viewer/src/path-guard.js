@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -234,6 +235,9 @@ function validateDirectoryRoot(rawPath, options = {}) {
  * 2. Protocol decode & path.resolve
  * 3. System & credential sensitive path blacklist
  * 4. Allowed roots containment + realpathSync.native symlink escape guard
+ * @param {string} rawPath
+ * @param {Record<string, any>} [options]
+ * @returns {Record<string, any>}
  */
 function validatePathAccess(rawPath, options = {}) {
   const allowedRealRoots = Array.isArray(options.allowedRealRoots) ? options.allowedRealRoots : [];

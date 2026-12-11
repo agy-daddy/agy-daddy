@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const PLUGIN_ID = 'agy-daddy.viewer';

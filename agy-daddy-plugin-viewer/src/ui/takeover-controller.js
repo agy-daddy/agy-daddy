@@ -302,6 +302,10 @@ function createTakeoverController({
     return rootEl;
   }
 
+  /**
+   * @param {any} headerEl
+   * @param {Record<string, any>} opts
+   */
   function renderStageError(headerEl, { title, desc, errorCode, retryAction }) {
     const rootEl = mountStageShadow(headerEl);
     clearNode(rootEl);

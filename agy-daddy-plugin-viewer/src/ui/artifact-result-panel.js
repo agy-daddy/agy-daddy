@@ -571,7 +571,8 @@ function createArtifactResultController({ ctx, doc, t, onOpenFileDiff }) {
     return { ok: true, open: false };
   }
 
-  function onArchivedEvent() {
+  /** @param {any} [_payload] */
+  function onArchivedEvent(_payload) {
     if (disposed) return;
     void refreshHistory().then(() => {
       if (panelBodyRef) render();

@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const crypto = require('node:crypto');
@@ -133,9 +134,11 @@ function buildSecurityHeaders(validatedOrigin = '') {
   return headers;
 }
 
+/** @param {Record<string, any>} [options] */
 function createGatewayServer(options = {}) {
   const bindHost = options.bindHost !== undefined ? options.bindHost : LOOPBACK_HOST;
   if (bindHost !== LOOPBACK_HOST) {
+    /** @type {Error & { code?: string }} */
     const err = new Error(`FATAL_INVALID_BIND_HOST: gateway must bind strictly to ${LOOPBACK_HOST}`);
     err.code = 'FATAL_INVALID_BIND_HOST';
     throw err;
@@ -205,6 +208,7 @@ function createGatewayServer(options = {}) {
     }
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function issueTicket({ filePath, purpose, clientOrigin = '', host = null, settings = {} } = {}) {
     if (!running || !actualPort) {
       return { ok: false, statusCode: 503, ...safeErrorPayload(ERROR_CODES.GATEWAY_DISABLED) };
@@ -291,6 +295,7 @@ function createGatewayServer(options = {}) {
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   function revokeTicket({ ticketId, all = false } = {}) {
     let revokedCount = 0;
     if (all) {
@@ -651,10 +656,10 @@ function createGatewayServer(options = {}) {
     running = false;
     actualPort = 0;
     if (srv) {
-      await new Promise((resolve) => {
+      await /** @type {Promise<void>} */ (new Promise((resolve) => {
         try { srv.closeAllConnections?.(); } catch {}
         srv.close(() => resolve());
-      });
+      }));
     }
     notifyState();
     return getPublicStatus();

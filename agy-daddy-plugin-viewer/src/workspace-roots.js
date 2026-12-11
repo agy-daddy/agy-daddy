@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const { validateDirectoryRoot, isInsideAnyRoot } = require('./path-guard');
@@ -59,7 +60,7 @@ function deduplicateValidRoots(rawCandidates, options = {}) {
   const seen = new Set();
   for (const raw of rawCandidates) {
     if (typeof raw !== 'string' || !raw.trim()) continue;
-    const checked = validateDirectoryRoot(raw, options);
+    const checked = /** @type {Record<string, any>} */ (validateDirectoryRoot(raw, options));
     if (!checked.ok) continue;
     const key = process.platform === 'win32' ? checked.realPath.toLowerCase() : checked.realPath;
     if (seen.has(key)) continue;
@@ -79,6 +80,7 @@ function createWorkspaceRootsResolver(options = {}) {
   let cachedRpcRoots = null;
   let cachedAt = 0;
 
+  /** @param {Record<string, any>} [opts] */
   async function resolveAllowedRoots({ settings = {}, host = null, forceRefresh = false } = {}) {
     const explicitRoots = Array.isArray(settings.allowedRoots)
       ? settings.allowedRoots.filter((r) => typeof r === 'string' && r.trim().length > 0)

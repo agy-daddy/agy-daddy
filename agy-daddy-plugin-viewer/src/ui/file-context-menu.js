@@ -368,6 +368,7 @@ function createChatPathContextMenu(deps = {}) {
     return { left, top, width: w, height: h, vw, vh };
   }
 
+  /** @param {Record<string, any>} [opts] */
   function openMenuForTarget({ x = 100, y = 100, targetInfo = {}, inspectResult = {}, openSubmenuInitially = false } = {}) {
     if (disposed) return null;
     const root = ensureHost();
@@ -432,6 +433,7 @@ function createChatPathContextMenu(deps = {}) {
       }
     };
 
+    /** @param {Record<string, any>} opts */
     const createItem = ({ id, icon, label, meta, disabled = false, hasSubmenu = false, badge = '', title = '', onClick }) => {
       const btn = doc.createElement('button');
       btn.type = 'button';

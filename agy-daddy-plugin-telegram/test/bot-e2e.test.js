@@ -170,7 +170,8 @@ test('Mock Telegram Bot API E2E：配对、鉴权、流式降级、分段、排�
     },
     stepsBySession: {
       'sess-001': [{ type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE' }]
-    }
+    },
+    turnGenBySession: {}
   };
 
   // Create an allowed outbox image in workspaceDir
@@ -208,6 +209,7 @@ test('Mock Telegram Bot API E2E：配对、鉴权、流式降级、分段、排�
       if (method === 'SendUserCascadeMessage') {
         const cid = body.cascadeId;
         const steps = rpcState.stepsBySession[cid] || [];
+        const turnGen = (rpcState.turnGenBySession[cid] = (rpcState.turnGenBySession[cid] || 0) + 1);
         steps.push({ type: 'CORTEX_STEP_TYPE_USER_INPUT', status: 'CORTEX_STEP_STATUS_DONE' });
         rpcState.summaries[cid].status = 'CASCADE_RUN_STATUS_RUNNING';
         rpcState.summaries[cid].stepCount = steps.length;
@@ -215,6 +217,7 @@ test('Mock Telegram Bot API E2E：配对、鉴权、流式降级、分段、排�
 
         if (txt.includes('long-reply')) {
           setTimeout(() => {
+            if (rpcState.turnGenBySession[cid] !== turnGen) return;
             const longText = `${'段落内容A '.repeat(350)}\n\n${'段落内容B '.repeat(350)}`;
             steps.push({
               type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
@@ -226,6 +229,7 @@ test('Mock Telegram Bot API E2E：配对、鉴权、流式降级、分段、排�
           }, 40);
         } else if (txt.includes('need-approval')) {
           setTimeout(() => {
+            if (rpcState.turnGenBySession[cid] !== turnGen) return;
             steps.push({
               type: 'CORTEX_STEP_TYPE_RUN_COMMAND',
               status: 'CORTEX_STEP_STATUS_PENDING',
@@ -240,6 +244,7 @@ test('Mock Telegram Bot API E2E：配对、鉴权、流式降级、分段、排�
         } else if (txt.includes('slow-turn')) {
           // Stay running until /stop or manual completion
           setTimeout(() => {
+            if (rpcState.turnGenBySession[cid] !== turnGen) return;
             if (rpcState.summaries[cid].status === 'CASCADE_RUN_STATUS_RUNNING') {
               steps.push({
                 type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
@@ -257,9 +262,11 @@ test('Mock Telegram Bot API E2E：配对、鉴权、流式降级、分段、排�
             plannerResponse: { response: '第一段流式' }
           };
           setTimeout(() => {
+            if (rpcState.turnGenBySession[cid] !== turnGen) return;
             steps.push(respStep);
           }, 25);
           setTimeout(() => {
+            if (rpcState.turnGenBySession[cid] !== turnGen) return;
             respStep.plannerResponse.response = `收到回复！\n[[telegram-attach: ${outImgPath}]]`;
             rpcState.summaries[cid].status = 'CASCADE_RUN_STATUS_IDLE';
             rpcState.summaries[cid].stepCount = steps.length;
@@ -269,6 +276,7 @@ test('Mock Telegram Bot API E2E：配对、鉴权、流式降级、分段、排�
       }
       if (method === 'CancelCascadeInvocation') {
         const cid = body.cascadeId;
+        rpcState.turnGenBySession[cid] = (rpcState.turnGenBySession[cid] || 0) + 1;
         if (rpcState.summaries[cid]) {
           rpcState.summaries[cid].status = 'CASCADE_RUN_STATUS_CANCELLED';
         }
@@ -443,6 +451,7 @@ test('Mock Telegram Bot API E2E：配对、鉴权、流式降级、分段、排�
   const mediaRpc = await waitUntil(() => rpcCalls.find((c) => c.method === 'SendUserCascadeMessage' && Array.isArray(c.body.images) && c.body.images.length === 2));
   assert.ok(mediaRpc);
   assert.equal(fs.existsSync(path.join(pluginDataDir, 'inbound')), true);
+  assert.ok(await waitUntil(() => rpcState.summaries['sess-001'].status === 'CASCADE_RUN_STATUS_IDLE'));
 
   // 9. 运行中排队 + /stop 中断
   mockTg.pushUpdate({

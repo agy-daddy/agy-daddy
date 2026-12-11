@@ -303,45 +303,51 @@ export async function runCdpAnchorProbeSession(wsUrl, anchorDefs, opts = {}) {
   }
 }
 
-const NON_WORKBENCH_URL_PREFIXES = [
-  'data:',
-  'about:',
-  'chrome://',
-  'chrome-devtools://',
-  'devtools://',
-  'chrome-extension://',
-  'edge://',
-  'view-source:'
-];
-
-function isNonWorkbenchUrl(url) {
-  const trimmed = String(url || '').trim().toLowerCase();
-  if (!trimmed) return true;
-  return NON_WORKBENCH_URL_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
-}
-
-function isLocalhostUrl(url) {
+function isHttpUrl(url) {
+  if (typeof url !== 'string' || !url.trim()) return false;
   try {
-    const parsed = new URL(String(url || '').trim());
-    return parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost';
+    const parsed = new URL(url.trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
   } catch {
     return false;
   }
 }
 
+function isLocalhostUrl(url) {
+  try {
+    const parsed = new URL(String(url || '').trim());
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+      && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost');
+  } catch {
+    return false;
+  }
+}
+
+function isSessionUrl(url) {
+  const raw = String(url || '');
+  return raw.includes('/c/') || raw.includes('project=');
+}
+
+/**
+ * 从 CDP /json/list 返回的 target 列表中选择最适合探测的 Antigravity Workbench/会话页面目标。
+ * 仅保留 HTTP(S) page target（过滤 data:/about:/chrome:/chrome-extension: 等非 HTTP(S) scheme），
+ * 优先选择 127.0.0.1 / localhost 页面；多候选时优先含 /c/ 或 project= 的会话页，其次标题含 Antigravity，
+ * 均不匹配时回退首个 HTTP(S) page；无可用候选返回 null。
+ */
 export function selectWorkbenchCdpTarget(targets) {
   if (!Array.isArray(targets)) return null;
   const candidates = targets.filter((t) => (
     t
     && t.webSocketDebuggerUrl
     && (!t.type || t.type === 'page')
-    && !isNonWorkbenchUrl(t.url)
+    && isHttpUrl(t.url)
   ));
   if (candidates.length === 0) return null;
 
   const scoreTarget = (t) => {
     let score = 0;
-    if (isLocalhostUrl(t.url)) score += 2;
+    if (isLocalhostUrl(t.url)) score += 4;
+    if (isSessionUrl(t.url)) score += 2;
     if (/antigravity/i.test(String(t.title || ''))) score += 1;
     return score;
   };

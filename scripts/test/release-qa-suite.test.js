@@ -396,3 +396,84 @@ test('selectWorkbenchCdpTarget 与 probeAnchorsOverSshCdp：跳过 data: 闪屏�
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('selectWorkbenchCdpTarget：严格过滤非 HTTP(S) scheme，多候选时优先本机 /c/ 与 project= 会话页并支持 HTTP 回退', async () => {
+  const { anchors } = await loadSuiteModules();
+  const anchorsPath = path.join(ROOT_DIR, 'agy-daddy-host', 'data', 'anchors.json');
+
+  // 1) 仅非 HTTP(S) 页面（data:/about:/chrome:/chrome-extension:/file:）或无 HTTP 页 -> null
+  assert.equal(
+    anchors.selectWorkbenchCdpTarget([
+      { type: 'page', url: 'data:text/html;charset=utf-8,<h1>Logo</h1>', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/1' },
+      { type: 'page', url: 'about:blank', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/2' },
+      { type: 'page', url: 'chrome://newtab/', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/3' },
+      { type: 'page', url: 'chrome-extension://abc/bg.html', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/4' },
+      { type: 'page', url: 'file:///Applications/Antigravity.app/splash.html', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/5' }
+    ]),
+    null
+  );
+  assert.equal(anchors.selectWorkbenchCdpTarget([]), null);
+  assert.equal(
+    anchors.selectWorkbenchCdpTarget([
+      { type: 'service_worker', url: 'https://127.0.0.1:49169/sw.js', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/sw/1' }
+    ]),
+    null
+  );
+
+  // 2) 启动页 + 本机会话页 -> 跳过 data: 启动页，选中 /c/ 会话页
+  const splashPlusSession = anchors.selectWorkbenchCdpTarget([
+    { type: 'page', url: 'data:text/html;charset=utf-8,splash', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/0' },
+    { type: 'page', url: 'https://127.0.0.1:49169/c/conv-123', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/1' }
+  ]);
+  assert.equal(splashPlusSession?.webSocketDebuggerUrl, 'ws://127.0.0.1:9222/devtools/page/1');
+
+  // 3) 多本机候选 -> /c/ 与 project= 会话页优先于普通本机页（即使普通页标题含 Antigravity），且本机始终优先于外网
+  const preferProjectSession = anchors.selectWorkbenchCdpTarget([
+    { type: 'page', title: 'Antigravity Docs', url: 'https://example.com/c/docs', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/ext' },
+    { type: 'page', title: 'workspace - Antigravity', url: 'http://localhost:49169/home', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/home' },
+    { type: 'page', title: 'Project', url: 'https://127.0.0.1:49169/?project=demo', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/proj' }
+  ]);
+  assert.equal(preferProjectSession?.webSocketDebuggerUrl, 'ws://127.0.0.1:9222/devtools/page/proj');
+
+  const preferConvSession = anchors.selectWorkbenchCdpTarget([
+    { type: 'page', title: 'workspace - Antigravity', url: 'https://127.0.0.1:49169/workbench.html', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/wb' },
+    { type: 'page', title: 'Chat', url: 'https://127.0.0.1:49169/c/conv-999', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/conv' }
+  ]);
+  assert.equal(preferConvSession?.webSocketDebuggerUrl, 'ws://127.0.0.1:9222/devtools/page/conv');
+
+  const preferLocalOverExternalSession = anchors.selectWorkbenchCdpTarget([
+    { type: 'page', title: 'Antigravity', url: 'https://example.com/c/external', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/ext' },
+    { type: 'page', title: 'Home', url: 'http://localhost:49169/home', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/local' }
+  ]);
+  assert.equal(preferLocalOverExternalSession?.webSocketDebuggerUrl, 'ws://127.0.0.1:9222/devtools/page/local');
+
+  // 4) 无本机页时回退首个 HTTP(S) page
+  const fallbackHttp = anchors.selectWorkbenchCdpTarget([
+    { type: 'page', url: 'about:blank', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/0' },
+    { type: 'page', url: 'https://example.com/fallback', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/1' }
+  ]);
+  assert.equal(fallbackHttp?.webSocketDebuggerUrl, 'ws://127.0.0.1:9222/devtools/page/1');
+
+  // 5) 端到端验证 probeAnchorsOverSshCdp：启动页 + 会话页时改写隧道端口并上报会话 targetUrl
+  let probedWsUrl = null;
+  const sessionRes = await anchors.probeAnchorsOverSshCdp({
+    vmUi: {
+      startSshTunnel: async () => ({
+        localPort: 19223,
+        close: async () => {}
+      })
+    },
+    vm: 'default',
+    anchorsPath,
+    fetchJsonFn: async () => [
+      { type: 'page', url: 'data:text/html;charset=utf-8,splash', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/0' },
+      { type: 'page', title: 'Chat', url: 'https://127.0.0.1:49169/c/abc', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/1' }
+    ],
+    probeSessionFn: async (wsUrl) => {
+      probedWsUrl = wsUrl;
+      return { url: 'https://127.0.0.1:49169/c/abc', title: 'Chat', rawResults: {}, screenshotBuffer: null };
+    }
+  });
+  assert.equal(probedWsUrl, 'ws://127.0.0.1:19223/devtools/page/1');
+  assert.equal(sessionRes.targetUrl, 'https://127.0.0.1:49169/c/abc');
+});

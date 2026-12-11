@@ -35,8 +35,9 @@ const REMOTE_PANEL_CSS = [
   '.ag-remote-callout[data-tone="warn"] { background: rgba(245, 158, 11, 0.10); border-color: rgba(245, 158, 11, 0.28); color: var(--ag-text-primary); }',
   '.ag-remote-callout[data-tone="danger"] { background: rgba(239, 68, 68, 0.10); border-color: rgba(239, 68, 68, 0.28); color: var(--ag-text-primary); }',
   '.ag-remote-callout-text { min-width: 0; }',
-  '.ag-remote-callout-actions { display: flex; align-items: center; justify-content: flex-end; }',
+  '.ag-remote-callout-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }',
   '.ag-remote-callout-actions .ag-btn { height: 25px; padding: 0 10px; font-size: 11px; }',
+  '.ag-remote-perm-hint { margin-top: 6px; font-size: 11px; line-height: 1.4; color: var(--ag-text-muted); }',
   '.ag-remote-control-card { display: flex; flex-direction: column; gap: 0; padding: 10px 14px; }',
   '.ag-remote-control-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }',
   '.ag-remote-control-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }',
@@ -423,6 +424,7 @@ async function mount(ctx) {
   let selectedChannel = '';
   let refreshSeq = 0;
   let syncingPcWeb = false;
+  let enablingChannel = '';
 
   const stopStyles = ctx.styles.inject(REMOTE_PANEL_CSS, {
     scope: 'shadow',
@@ -824,7 +826,71 @@ async function mount(ctx) {
     entryCard.appendChild(qrStage);
 
     // Zone 2: 通道同步或隧道状态横幅（不挤压主按钮行）
+    const onlyLoopbackActive = Boolean(
+      latestStatus.running &&
+      !latestStatus.channels?.lan &&
+      !latestStatus.channels?.cloudflare &&
+      !latestStatus.channels?.tailscale
+    );
     const calloutInfo = !needsChannelSync ? resolveRemoteCallout(pcWebRunning, pcWeb, latestStatus) : null;
+    if (onlyLoopbackActive) {
+      const pairCallout = buildEl(docRef, 'div', 'ag-remote-callout');
+      pairCallout.setAttribute('data-tone', 'warn');
+      pairCallout.setAttribute('data-remote-callout', 'pairing-channel');
+      pairCallout.appendChild(buildEl(
+        docRef,
+        'div',
+        'ag-remote-callout-text',
+        '当前仅开启本机回环 (127.0.0.1)，手机无法直接扫码。可一键开启局域网扫码或 Cloudflare 临时隧道：'
+      ));
+      const pairActions = buildEl(docRef, 'div', 'ag-remote-callout-actions');
+      const lanBtn = buildEl(
+        docRef,
+        'button',
+        'ag-btn ag-btn-primary',
+        enablingChannel === 'lan' ? '开启中...' : '开启局域网扫码'
+      );
+      lanBtn.type = 'button';
+      lanBtn.disabled = Boolean(enablingChannel);
+      lanBtn.setAttribute('data-remote-enable-lan', 'true');
+      lanBtn.addEventListener('click', () => {
+        if (enablingChannel) return;
+        enablingChannel = 'lan';
+        renderPanel();
+        void ctx.settings.update({ lan: true })
+          .then(() => refreshStatus(true))
+          .catch(() => {})
+          .finally(() => {
+            enablingChannel = '';
+            renderPanel();
+          });
+      });
+      const tunnelBtn = buildEl(
+        docRef,
+        'button',
+        'ag-btn',
+        enablingChannel === 'cloudflare' ? '启动隧道中...' : '开启 Quick Tunnel'
+      );
+      tunnelBtn.type = 'button';
+      tunnelBtn.disabled = Boolean(enablingChannel);
+      tunnelBtn.setAttribute('data-remote-enable-tunnel', 'true');
+      tunnelBtn.addEventListener('click', () => {
+        if (enablingChannel) return;
+        enablingChannel = 'cloudflare';
+        renderPanel();
+        void ctx.settings.update({ cloudflare: true, tunnelMode: 'quick' })
+          .then(() => refreshStatus(true))
+          .catch(() => {})
+          .finally(() => {
+            enablingChannel = '';
+            renderPanel();
+          });
+      });
+      pairActions.appendChild(lanBtn);
+      pairActions.appendChild(tunnelBtn);
+      pairCallout.appendChild(pairActions);
+      entryCard.appendChild(pairCallout);
+    }
     if (needsChannelSync) {
       const callout = buildEl(docRef, 'div', 'ag-remote-callout');
       callout.setAttribute('data-tone', 'warn');
@@ -933,6 +999,13 @@ async function mount(ctx) {
     modeSwitch.appendChild(writeBtn);
     controlRow.appendChild(modeSwitch);
     controlCard.appendChild(controlRow);
+
+    const permHintText = permLevel === 'L0'
+      ? 'L0 只读：手机端仅可查看；如需发消息或一键批准，请切换为「可写」'
+      : '已允许手机端对话与一键批准（L1+）';
+    const permHintEl = buildEl(docRef, 'div', 'ag-remote-perm-hint', permHintText);
+    permHintEl.setAttribute('data-remote-permission-hint', permLevel);
+    controlCard.appendChild(permHintEl);
 
     const metaRow = buildEl(docRef, 'div', 'ag-remote-meta-row');
     metaRow.setAttribute('data-remote-meta-row', 'true');

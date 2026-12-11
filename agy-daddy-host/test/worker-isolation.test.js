@@ -22,6 +22,7 @@ const {
   buildWorkerEnv,
   buildWorkerPermissionArgs,
   resolveNodePermissionFlag,
+  supportsNodeAllowNetFlag,
   safeRealpath
 } = require('../src/core/worker-isolation');
 const { renderPluginPermissionsSection, attachPluginPermissionsEnhancer } = require('../src/renderer/plugin-permissions-ui');
@@ -150,10 +151,12 @@ test('worker-isolation: env 白名单过滤宿主凭证、放行声明变量与 
   assert.equal(env.CUSTOM_PRIVATE_VAR, undefined);
   assert.ok(blockedSecretKeys.includes('GITHUB_TOKEN'));
 
-  // 确认 Node 22.4+ --experimental-permission 与 Node 22.13+/24 --permission 兼容检测
+  // 确认 Node 22.4+ --experimental-permission 与 Node 22.13+/24/26 --permission / --allow-net 兼容检测
   assert.equal(resolveNodePermissionFlag(new Set(['--permission'])), '--permission');
   assert.equal(resolveNodePermissionFlag(new Set(['--experimental-permission'])), '--experimental-permission');
   assert.equal(resolveNodePermissionFlag(new Set()), null);
+  assert.equal(supportsNodeAllowNetFlag(new Set(['--permission', '--allow-net'])), true);
+  assert.equal(supportsNodeAllowNetFlag(new Set(['--permission'])), false);
 
   const permArgs = buildWorkerPermissionArgs({
     pluginDir: '/tmp/plug',
@@ -164,7 +167,51 @@ test('worker-isolation: env 白名单过滤宿主凭证、放行声明变量与 
   });
   assert.equal(permArgs.flag, '--experimental-permission');
   assert.equal(permArgs.allowChildProcess, false);
+  assert.equal(permArgs.allowNet, false);
   assert.ok(!permArgs.execArgv.includes('--allow-child-process'));
+  assert.ok(!permArgs.execArgv.includes('--allow-net'));
+
+  // Node 26+ 支持 --allow-net 时：仅当显式授予 net:listen 或 net:outbound:* 时附加 --allow-net，未授权则继续封网
+  const noNetV26 = buildWorkerPermissionArgs({
+    pluginDir: '/tmp/plug',
+    pluginDataDir: '/tmp/data',
+    hostDir: '/tmp/host',
+    grantedPermissions: ['fs:plugin-data'],
+    allowedFlags: new Set(['--permission', '--allow-net'])
+  });
+  assert.equal(noNetV26.allowNet, false);
+  assert.ok(!noNetV26.execArgv.includes('--allow-net'));
+
+  const listenNetV26 = buildWorkerPermissionArgs({
+    pluginDir: '/tmp/plug',
+    pluginDataDir: '/tmp/data',
+    hostDir: '/tmp/host',
+    grantedPermissions: ['fs:plugin-data', 'net:listen'],
+    allowedFlags: new Set(['--permission', '--allow-net'])
+  });
+  assert.equal(listenNetV26.allowNet, true);
+  assert.ok(listenNetV26.execArgv.includes('--allow-net'));
+
+  const outboundNetV26 = buildWorkerPermissionArgs({
+    pluginDir: '/tmp/plug',
+    pluginDataDir: '/tmp/data',
+    hostDir: '/tmp/host',
+    grantedPermissions: ['fs:plugin-data', 'net:outbound:127.0.0.1'],
+    allowedFlags: new Set(['--permission', '--allow-net'])
+  });
+  assert.equal(outboundNetV26.allowNet, true);
+  assert.ok(outboundNetV26.execArgv.includes('--allow-net'));
+
+  // Node 22/24 不支持 --allow-net 时不得附加未知参数
+  const outboundNetV24 = buildWorkerPermissionArgs({
+    pluginDir: '/tmp/plug',
+    pluginDataDir: '/tmp/data',
+    hostDir: '/tmp/host',
+    grantedPermissions: ['fs:plugin-data', 'net:outbound:127.0.0.1'],
+    allowedFlags: new Set(['--permission'])
+  });
+  assert.equal(outboundNetV24.allowNet, true);
+  assert.ok(!outboundNetV24.execArgv.includes('--allow-net'));
 });
 
 test('Worker 实测隔离：env 白名单、禁止未授权文件读取与 spawn、放行声明 env 与 sidebar CLI settings', async () => {
@@ -218,6 +265,9 @@ test('Worker 实测隔离：env 白名单、禁止未授权文件读取与 spawn
             }
             const ownManifestOk = fs.existsSync(path.resolve(__dirname, '..', 'agy-plugin.json'));
             const writeRes = host.storage.writeJson('probe.json', { ok: true });
+            const hasNetPermission = typeof process.permission?.has === 'function'
+              ? process.permission.has('net')
+              : null;
             return {
               hasGithubToken: Object.prototype.hasOwnProperty.call(process.env, 'GITHUB_TOKEN'),
               hasGhToken: Object.prototype.hasOwnProperty.call(process.env, 'GH_TOKEN'),
@@ -227,6 +277,7 @@ test('Worker 实测隔离：env 白名单、禁止未授权文件读取与 spawn
               workerFlag: process.env.AGY_DADDY_WORKER,
               readOutsideErr,
               spawnErr,
+              hasNetPermission,
               ownManifestOk,
               writeDataOk: writeRes.ok
             };
@@ -289,6 +340,9 @@ test('Worker 实测隔离：env 白名单、禁止未授权文件读取与 spawn
     assert.equal(evilRes.value.workerFlag, '1');
     assert.equal(evilRes.value.readOutsideErr, 'ERR_ACCESS_DENIED');
     assert.equal(evilRes.value.spawnErr, 'ERR_ACCESS_DENIED');
+    if (supportsNodeAllowNetFlag()) {
+      assert.equal(evilRes.value.hasNetPermission, false);
+    }
     assert.equal(evilRes.value.ownManifestOk, true);
     assert.equal(evilRes.value.writeDataOk, true);
 

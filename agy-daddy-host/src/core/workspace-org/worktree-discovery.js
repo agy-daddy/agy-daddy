@@ -235,7 +235,7 @@ function parseWorktreePorcelain(stdout, currentRealRoot = null, opts = {}) {
   }));
 }
 
-function execGitAsync(cwd, args, timeoutMs = DEFAULT_COMMAND_TIMEOUT_MS) {
+function execGitAsync(cwd, args, timeoutMs = DEFAULT_COMMAND_TIMEOUT_MS, options = {}) {
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
@@ -246,6 +246,7 @@ function execGitAsync(cwd, args, timeoutMs = DEFAULT_COMMAND_TIMEOUT_MS) {
     const finish = (res) => {
       if (settled) return;
       settled = true;
+      if (child) options.activeChildren?.delete(child);
       if (timer) {
         clearTimeout(timer);
         timer = null;
@@ -263,6 +264,7 @@ function execGitAsync(cwd, args, timeoutMs = DEFAULT_COMMAND_TIMEOUT_MS) {
           GIT_OPTIONAL_LOCKS: '0'
         }
       });
+      options.activeChildren?.add(child);
     } catch (err) {
       finish({ ok: false, stdout: '', stderr: err?.message || String(err), timedOut: false });
       return;
@@ -451,6 +453,8 @@ function createWorktreeDiscoveryService({
   const repoCache = new Map(); // repoKey -> { repoRoot, isGitRepo, worktrees, updatedAt }
   const pathToRepoKey = new Map(); // any worktree canonicalKey -> repoKey
   const inflight = new Map(); // canonicalKey -> Promise
+  const activeChildren = new Set();
+  let disposed = false;
 
   let activeCount = 0;
   const waitQueue = [];
@@ -497,7 +501,7 @@ function createWorktreeDiscoveryService({
   async function probeRepository(rawRoot, { refresh = false } = {}) {
     const canon = canonicalizePath(rawRoot) || normalizeLocalPath(rawRoot);
     const key = canonicalKey(canon);
-    if (!canon || !key || isForbiddenSystemRoot(canon)) {
+    if (disposed || !canon || !key || isForbiddenSystemRoot(canon)) {
       return { ok: true, isGitRepo: false, repoRoot: canon, isMultiWorktree: false, worktrees: [] };
     }
 
@@ -517,11 +521,11 @@ function createWorktreeDiscoveryService({
     }
 
     const promise = withConcurrency(async () => {
-      if (!fs.existsSync(canon)) {
+      if (disposed || !fs.existsSync(canon)) {
         return { ok: true, isGitRepo: false, repoRoot: canon, isMultiWorktree: false, worktrees: [] };
       }
 
-      const res = await execGitAsync(canon, ['worktree', 'list', '--porcelain'], commandTimeoutMs);
+      const res = await execGitAsync(canon, ['worktree', 'list', '--porcelain'], commandTimeoutMs, { activeChildren });
       if (!res.ok) {
         if (res.timedOut && existing) {
           return {
@@ -732,6 +736,17 @@ function createWorktreeDiscoveryService({
     return () => emitter.off('worktree.updated', fn);
   }
 
+  async function dispose() {
+    disposed = true;
+    for (const child of Array.from(activeChildren)) {
+      try { child.kill('SIGKILL'); } catch {}
+    }
+    const pending = Array.from(inflight.values());
+    if (pending.length > 0) {
+      await Promise.allSettled(pending);
+    }
+  }
+
   return {
     parseWorktreePorcelain,
     probeRepository,
@@ -744,7 +759,8 @@ function createWorktreeDiscoveryService({
     getAllKnownWorktrees,
     isSafeSiblingWorktreeTarget,
     sortWorktreeSubgroups,
-    onWorktreeUpdated
+    onWorktreeUpdated,
+    dispose
   };
 }
 

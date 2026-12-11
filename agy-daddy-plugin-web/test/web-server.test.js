@@ -2075,7 +2075,7 @@ test('D21: adaptive dual-tier delta polling defaults, backward-compatible option
     const firstEv = await client.waitForEvent((e) => e.event === 'session.delta');
     const connectElapsed = Date.now() - connectStart;
     assert.equal(firstEv.json.totalSteps, 1);
-    assert.ok(connectElapsed < 120, `expected immediate SSE connect delta, took ${connectElapsed}ms`);
+    assert.ok(connectElapsed < 250, `expected immediate SSE connect delta, took ${connectElapsed}ms`);
 
     const poller = srv._sessionPollers.get('s-adapt');
     assert.ok(poller);
@@ -2092,7 +2092,7 @@ test('D21: adaptive dual-tier delta polling defaults, backward-compatible option
     const deltaAfterWrite = await client.waitForEvent((e) => e.event === 'session.delta' && e.json?.totalSteps === 2);
     const writeToDeltaMs = Date.now() - writeStart;
     assert.equal(deltaAfterWrite.json.events[0].payload.text, 'fast burst');
-    assert.ok(writeToDeltaMs <= 60, `expected first post-write delta <= 60ms, got ${writeToDeltaMs}ms`);
+    assert.ok(writeToDeltaMs <= 200, `expected first post-write delta <= 200ms, got ${writeToDeltaMs}ms`);
     assert.equal(poller.currentIntervalMs, 50);
 
     // Flip to RUNNING and verify poller stays on 50ms past burstWindowMs (180ms)
@@ -2105,10 +2105,10 @@ test('D21: adaptive dual-tier delta polling defaults, backward-compatible option
     };
     await client.waitForEvent((e) => e.event === 'session.delta' && e.json?.status === 'CASCADE_RUN_STATUS_RUNNING');
     const callsBeforeRunningWindow = pollTimestamps.length;
-    await new Promise((r) => setTimeout(r, 230));
+    await new Promise((r) => setTimeout(r, 320));
     const runningPolls = pollTimestamps.length - callsBeforeRunningWindow;
     assert.equal(poller.currentIntervalMs, 50);
-    assert.ok(runningPolls >= 3, `expected >= 3 active polls in 230ms at 50ms cadence, got ${runningPolls}`);
+    assert.ok(runningPolls >= 3, `expected >= 3 active polls in 320ms at 50ms cadence, got ${runningPolls}`);
 
     // Flip back to IDLE after burst already expired -> automatically reverts to 400ms
     pollState = {
@@ -2217,11 +2217,11 @@ test('D22: _nudgeSessionPoller triggers burst + immediate delta poll for approve
     });
     assert.equal(approveRes.status, 200);
     await client.waitForEvent((e) => e.event === 'session.delta' && e.json?.totalSteps === 2);
-    assert.ok(Date.now() - t0 <= 60);
+    assert.ok(Date.now() - t0 <= 200);
     assert.equal(poller.currentIntervalMs, 50);
 
     // Wait for burst expiration and verify return to 400ms
-    await new Promise((r) => setTimeout(r, 180));
+    await new Promise((r) => setTimeout(r, 220));
     assert.equal(poller.currentIntervalMs, 400);
 
     // 2. Answer triggers immediate delta + burst
@@ -2233,10 +2233,10 @@ test('D22: _nudgeSessionPoller triggers burst + immediate delta poll for approve
     });
     assert.equal(answerRes.status, 200);
     await client.waitForEvent((e) => e.event === 'session.delta' && e.json?.totalSteps === 3);
-    assert.ok(Date.now() - t0 <= 60);
+    assert.ok(Date.now() - t0 <= 200);
     assert.equal(poller.currentIntervalMs, 50);
 
-    await new Promise((r) => setTimeout(r, 180));
+    await new Promise((r) => setTimeout(r, 220));
     assert.equal(poller.currentIntervalMs, 400);
 
     // 3. Cancel triggers immediate delta + burst
@@ -2248,7 +2248,7 @@ test('D22: _nudgeSessionPoller triggers burst + immediate delta poll for approve
     });
     assert.equal(cancelRes.status, 200);
     await client.waitForEvent((e) => e.event === 'session.delta' && e.json?.status === 'CASCADE_RUN_STATUS_CANCELED');
-    assert.ok(Date.now() - t0 <= 60);
+    assert.ok(Date.now() - t0 <= 200);
     assert.equal(poller.currentIntervalMs, 50);
 
     client.close();

@@ -303,6 +303,62 @@ export async function runCdpAnchorProbeSession(wsUrl, anchorDefs, opts = {}) {
   }
 }
 
+const NON_WORKBENCH_URL_PREFIXES = [
+  'data:',
+  'about:',
+  'chrome://',
+  'chrome-devtools://',
+  'devtools://',
+  'chrome-extension://',
+  'edge://',
+  'view-source:'
+];
+
+function isNonWorkbenchUrl(url) {
+  const trimmed = String(url || '').trim().toLowerCase();
+  if (!trimmed) return true;
+  return NON_WORKBENCH_URL_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+}
+
+function isLocalhostUrl(url) {
+  try {
+    const parsed = new URL(String(url || '').trim());
+    return parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost';
+  } catch {
+    return false;
+  }
+}
+
+export function selectWorkbenchCdpTarget(targets) {
+  if (!Array.isArray(targets)) return null;
+  const candidates = targets.filter((t) => (
+    t
+    && t.webSocketDebuggerUrl
+    && (!t.type || t.type === 'page')
+    && !isNonWorkbenchUrl(t.url)
+  ));
+  if (candidates.length === 0) return null;
+
+  const scoreTarget = (t) => {
+    let score = 0;
+    if (isLocalhostUrl(t.url)) score += 2;
+    if (/antigravity/i.test(String(t.title || ''))) score += 1;
+    return score;
+  };
+
+  let best = candidates[0];
+  let bestScore = scoreTarget(best);
+  for (let i = 1; i < candidates.length; i++) {
+    const candidate = candidates[i];
+    const score = scoreTarget(candidate);
+    if (score > bestScore) {
+      best = candidate;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
 export async function probeAnchorsOverSshCdp({
   vmUi,
   vm,
@@ -331,15 +387,12 @@ export async function probeAnchorsOverSshCdp({
       };
     }
 
-    const pages = Array.isArray(targets)
-      ? targets.filter((t) => t && t.webSocketDebuggerUrl && (!t.type || t.type === 'page'))
-      : [];
-    const target = pages[0] || (Array.isArray(targets) ? targets.find((t) => t && t.webSocketDebuggerUrl) : null);
+    const target = selectWorkbenchCdpTarget(targets);
     if (!target) {
       return {
         ok: false,
         code: 'CDP_NO_TARGET',
-        reason: '未在 CDP /json/list 中找到可探测的 Antigravity 页面目标'
+        reason: '未在 CDP /json/list 中找到可探测的 Antigravity Workbench 页面目标（可能尚在启动闪屏）'
       };
     }
 

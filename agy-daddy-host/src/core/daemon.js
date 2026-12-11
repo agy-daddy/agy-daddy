@@ -4063,7 +4063,8 @@ class AgyDaddyDaemon extends EventEmitter {
       };
     });
     this.bridge.registerHostRoute('/host/i18n/bundle', async (body) => {
-      const { normalizeLocale } = require('../renderer/host-i18n');
+      /** @type {{ normalizeLocale: (locale: unknown, fallback?: string) => string }} */
+      const { normalizeLocale } = require(path.join(__dirname, '..', 'renderer', 'host-i18n'));
       const rawLoc = String(body?.locale || '').trim();
       const norm = normalizeLocale(rawLoc, '');
       if (!norm) {

@@ -5,7 +5,8 @@ const fs = require('fs');
 const path = require('path');
 const { redactObject } = require('./redactor');
 const { escapeHtml } = require('./format-utils');
-const hostI18n = require('../renderer/host-i18n');
+/** @type {{ normalizeLocale: (locale: unknown, fallback?: string) => string, formatTemplate: (template: string, vars?: Record<string, unknown>) => string }} */
+const hostI18n = require(path.join(__dirname, '..', 'renderer', 'host-i18n'));
 
 const LOCALES_DIR = path.join(__dirname, '..', '..', 'locales');
 const _loadedLocaleCache = new Map();

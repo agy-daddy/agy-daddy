@@ -96,6 +96,30 @@ function normalizeBaseUrl(rawUrl, fallback = '') {
   return val.replace(/\/+$/, '');
 }
 
+function buildRemoteDeepLink(rawBaseUrl, event = {}) {
+  const val = String(rawBaseUrl || '').trim();
+  if (!val) return '';
+  let parsed;
+  try {
+    parsed = new URL(val);
+  } catch {
+    return '';
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return '';
+  }
+  parsed.username = '';
+  parsed.password = '';
+  parsed.search = '';
+  parsed.hash = '';
+  parsed.searchParams.set('enter', '1');
+  const approvalId = typeof event?.meta?.approvalId === 'string' ? event.meta.approvalId.trim() : '';
+  const sessionId = typeof event?.sessionId === 'string' ? event.sessionId.trim() : '';
+  if (approvalId) parsed.searchParams.set('approvalId', approvalId);
+  if (sessionId) parsed.searchParams.set('session', sessionId);
+  return parsed.toString();
+}
+
 function formatNotificationText(event) {
   const typeLabel = NOTIFICATION_EVENT_LABELS[event.type] || event.type;
   const title = `Agy-Daddy · ${typeLabel}`;
@@ -298,6 +322,13 @@ function createBuiltInNotificationChannels(options = {}) {
           default: 5,
           min: 0,
           max: 10
+        },
+        {
+          key: 'remoteBaseUrl',
+          type: 'string',
+          label: '远程 PWA 地址（可选）',
+          placeholder: 'https://remote.example.com',
+          description: '配置后在推送消息中附带直达手机端会话/审批链接（不含任何令牌）'
         }
       ]
     },
@@ -311,18 +342,23 @@ function createBuiltInNotificationChannels(options = {}) {
         return { ok: false, error: 'MISSING_CONFIG: 请配置 Gotify App Token' };
       }
       const { title, body } = formatNotificationText(event);
+      const deepLink = buildRemoteDeepLink(config.remoteBaseUrl, event);
+      const messageText = deepLink ? `${body}\n直达: ${deepLink}` : body;
       const rawPriority = Number(config.priority);
       const priority = Number.isFinite(rawPriority) ? Math.max(0, Math.min(10, Math.round(rawPriority))) : 5;
       const payload = {
         title,
-        message: body,
+        message: messageText,
         priority,
         extras: {
+          ...(deepLink ? { 'client::notification': { click: { url: deepLink } } } : {}),
           'agy-daddy': {
             id: event.id,
             type: event.type,
             sessionId: event.sessionId,
-            timestamp: event.timestamp
+            timestamp: event.timestamp,
+            ...(event?.meta?.approvalId ? { approvalId: event.meta.approvalId } : {}),
+            ...(deepLink ? { deepLink } : {})
           }
         }
       };

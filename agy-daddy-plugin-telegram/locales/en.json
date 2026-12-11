@@ -150,5 +150,10 @@
   "sec.outsideAllowedRoots": "Target file is outside allowed workspace or plugin data directories",
   "sec.statFailed": "Unable to read file status",
   "sec.notAFile": "Target path is not a regular file",
-  "sec.fileTooLarge": "File size ({size} B) exceeds limit ({max} B)"
+  "sec.fileTooLarge": "File size ({size} B) exceeds limit ({max} B)",
+  "schema.remoteBaseUrl.label": "Remote PWA URL (optional)",
+  "schema.remoteBaseUrl.placeholder": "https://remote.example.com",
+  "schema.remoteBaseUrl.description": "Attach a direct link button to mobile PWA on notifications and approval cards (no tokens embedded)",
+  "notify.btnOpenRemote": "📱 Open in Mobile PWA",
+  "approval.btnOpenRemote": "📱 View in Mobile PWA"
 }

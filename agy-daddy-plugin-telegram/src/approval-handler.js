@@ -161,18 +161,20 @@ function formatResolvedResultLine(recordOrOutcome = {}, locale = 'zh-CN') {
 
 function buildHostInitialKeyboard(entry, locale = 'zh-CN') {
   const id = entry.approvalId;
-  return {
-    inline_keyboard: [[
-      {
-        text: t(entry.critical ? 'approval.btnApproveConfirm' : 'approval.btnApprove', {}, locale),
-        callback_data: `hq:a:${id}`
-      },
-      {
-        text: t(entry.critical ? 'approval.btnRejectConfirm' : 'approval.btnReject', {}, locale),
-        callback_data: `hq:r:${id}`
-      }
-    ]]
-  };
+  const rows = [[
+    {
+      text: t(entry.critical ? 'approval.btnApproveConfirm' : 'approval.btnApprove', {}, locale),
+      callback_data: `hq:a:${id}`
+    },
+    {
+      text: t(entry.critical ? 'approval.btnRejectConfirm' : 'approval.btnReject', {}, locale),
+      callback_data: `hq:r:${id}`
+    }
+  ]];
+  if (entry.remoteUrl) {
+    rows.push([{ text: t('approval.btnOpenRemote', {}, locale), url: entry.remoteUrl }]);
+  }
+  return { inline_keyboard: rows };
 }
 
 function buildHostConfirmKeyboard(entry, locale = 'zh-CN') {
@@ -270,6 +272,24 @@ function createApprovalManager({
       baseText,
       record,
       critical,
+      remoteUrl: (() => {
+        const rawBase = String(getConfig?.()?.remoteBaseUrl || '').trim();
+        if (!rawBase) return '';
+        try {
+          const parsed = new URL(rawBase);
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+          parsed.username = '';
+          parsed.password = '';
+          parsed.search = '';
+          parsed.hash = '';
+          parsed.searchParams.set('enter', '1');
+          parsed.searchParams.set('approvalId', id);
+          if (record.sessionId) parsed.searchParams.set('session', String(record.sessionId).trim());
+          return parsed.toString();
+        } catch {
+          return '';
+        }
+      })(),
       status: 'pending',
       confirmPending: null,
       dismissed: false,

@@ -1348,26 +1348,26 @@ test('真实 Lexical/execCommand 环境下斜杠命令（/swarm 等）无尾随�
     doc.getElementById('agy-qcap-swarm').click();
     assert.equal(insertedTexts[0], '/swarm');
     assert.equal(textContentWritesDuringExec, 0);
-    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(await waitUntil(() => menuEvents.length >= 2 && editorBuffer === '[pill:swarm]'), true);
     assert.deepEqual(menuEvents.slice(-2), ['mousedown:swarm', 'click:swarm']);
     assert.equal(editorBuffer, '[pill:swarm]');
 
     // 2. 点击「规划模式」：已有内容时先清空再插入 '/plan'，且不会误命中干扰项 planner
     doc.getElementById('agy-qcap-plan').click();
-    await new Promise((r) => setTimeout(r, 140));
+    assert.equal(await waitUntil(() => menuEvents.length >= 4 && editorBuffer === '[pill:plan]'), true);
     assert.equal(insertedTexts[1], '/plan');
     assert.deepEqual(menuEvents.slice(-2), ['mousedown:plan', 'click:plan']);
     assert.equal(editorBuffer, '[pill:plan]');
 
     // 3. 历史遗留带空格自定义项 '/swarm '：自动规整为 '/swarm' 并成功触发菜单
     doc.getElementById('agy-qcap-legacy_swarm').click();
-    await new Promise((r) => setTimeout(r, 140));
+    assert.equal(await waitUntil(() => menuEvents.length >= 6 && editorBuffer === '[pill:swarm]'), true);
     assert.equal(insertedTexts[2], '/swarm');
     assert.deepEqual(menuEvents.slice(-2), ['mousedown:swarm', 'click:swarm']);
 
     // 4. 带参数斜杠指令 '/review 请运行全量测试'：先触发 review 菜单，再追加参数文本且不破坏胶囊
     doc.getElementById('agy-qcap-freq_rev').click();
-    await new Promise((r) => setTimeout(r, 140));
+    assert.equal(await waitUntil(() => menuEvents.length >= 8 && editorBuffer === '[pill:review] 请运行全量测试'), true);
     assert.equal(insertedTexts[3], '/review');
     assert.equal(editorBuffer, '[pill:review] 请运行全量测试');
 
@@ -1382,14 +1382,16 @@ test('真实 Lexical/execCommand 环境下斜杠命令（/swarm 等）无尾随�
     compactClearsEditorOnSelect = false;
     sentActions.length = 0;
     doc.getElementById('agy-qcap-compact').click();
-    await new Promise((r) => setTimeout(r, 140));
+    assert.equal(await waitUntil(() => sentActions.length >= 1), true);
     assert.deepEqual(sentActions, ['[pill:compact]']);
 
     // (b) 若原生菜单点选瞬间已执行并清空输入框 -> 不重复点击发送按钮
     compactClearsEditorOnSelect = true;
     sentActions.length = 0;
+    const prevMenuLen = menuEvents.length;
     doc.getElementById('agy-qcap-compact').click();
-    await new Promise((r) => setTimeout(r, 140));
+    assert.equal(await waitUntil(() => menuEvents.length >= prevMenuLen + 2 && editorBuffer === ''), true);
+    await new Promise((r) => setTimeout(r, 120));
     assert.deepEqual(sentActions, []);
 
     // 7. 快速连续切换点击两个斜杠按钮：取消前一次轮询，仅生效最后一次点击
@@ -1397,7 +1399,8 @@ test('真实 Lexical/execCommand 环境下斜杠命令（/swarm 等）无尾随�
     menuEvents.length = 0;
     doc.getElementById('agy-qcap-swarm').click();
     doc.getElementById('agy-qcap-plan').click();
-    await new Promise((r) => setTimeout(r, 140));
+    assert.equal(await waitUntil(() => menuEvents.length >= 2 && editorBuffer === '[pill:plan]'), true);
+    await new Promise((r) => setTimeout(r, 120));
     assert.deepEqual(menuEvents, ['mousedown:plan', 'click:plan']);
 
     await harness.rendererHost.disposePlugin('test.slash.realdom');
@@ -1531,12 +1534,12 @@ test('回归：Lexical beforeinput 返回 false 时点击 /compact 与 /swarm �
     });
 
     doc.getElementById('agy-qcap-compact').click();
-    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(await waitUntil(() => sentActions.length >= 1), true);
     assert.deepEqual(beforeInputDatas, ['/compact']);
     assert.deepEqual(sentActions, ['[pill:compact]']);
 
     doc.getElementById('agy-qcap-swarm').click();
-    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(await waitUntil(() => editorBuffer === '[pill:swarm]'), true);
     assert.deepEqual(beforeInputDatas, ['/compact', '/swarm']);
     assert.equal(editorBuffer, '[pill:swarm]');
 

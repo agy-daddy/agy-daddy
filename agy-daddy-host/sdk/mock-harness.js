@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('fs');
@@ -322,6 +323,7 @@ function createMockHostHarness(options = {}) {
   };
   const xworldNonce = options.xworldNonce || crypto.randomBytes(8).toString('hex');
   const xworldChannelName = `__agy_xworld_${xworldNonce}`;
+  /** @type {any} */
   let hostSettings = normalizeHostSettings(options.hostSettings || {}, DEFAULT_HOST_SETTINGS);
   const pluginMeta = {};
   const pluginSchemas = new Map();

@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const { execFileSync } = require('node:child_process');
@@ -46,6 +47,10 @@ function runTool(command, args, options = {}) {
   }
 }
 
+/**
+ * @param {string} source
+ * @param {{ tag?: string, version?: string, windows?: boolean }} [options]
+ */
 function readTemplate(source, { tag, version, windows = false } = {}) {
   let text = fs.readFileSync(path.join(TEMPLATES, source), 'utf8').replace(/\r\n/g, '\n');
   if (tag) text = text.replace(/@@INSTALL_TAG@@/g, tag);

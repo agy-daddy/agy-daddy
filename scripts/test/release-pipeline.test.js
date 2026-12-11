@@ -456,6 +456,29 @@ test('package.json registers screenshot:plugin script and target file exists', (
   assert.equal(fs.existsSync(path.join(ROOT_DIR, 'scripts', 'screenshot-plugin.mjs')), true);
 });
 
+test('ci.yml configures root typecheck job and dual tsconfig infrastructure exists', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
+  assert.equal(pkg.dependencies, undefined);
+  assert.ok(pkg.devDependencies?.typescript, 'Expected typescript in root devDependencies');
+  assert.ok(pkg.devDependencies?.['@types/node'], 'Expected @types/node in root devDependencies');
+  assert.equal(pkg.scripts['typecheck:node'], 'tsc -p tsconfig.node.json');
+  assert.equal(pkg.scripts['typecheck:renderer'], 'tsc -p tsconfig.renderer.json');
+  assert.equal(pkg.scripts.typecheck, 'npm run typecheck:node && npm run typecheck:renderer');
+
+  assert.equal(fs.existsSync(path.join(ROOT_DIR, 'package-lock.json')), true);
+  assert.equal(fs.existsSync(path.join(ROOT_DIR, 'tsconfig.node.json')), true);
+  assert.equal(fs.existsSync(path.join(ROOT_DIR, 'tsconfig.renderer.json')), true);
+  assert.equal(fs.existsSync(path.join(ROOT_DIR, 'types', 'renderer-env.d.ts')), true);
+
+  const ciYaml = fs.readFileSync(path.join(ROOT_DIR, '.github', 'workflows', 'ci.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const jobs = parseWorkflowJobs(ciYaml);
+  const typecheckJob = jobs.find((j) => j.name === 'typecheck');
+  assert.ok(typecheckJob, 'Expected typecheck job in ci.yml');
+  assert.match(typecheckJob.body, /cache-dependency-path:\s*package-lock\.json/);
+  assert.match(typecheckJob.body, /\bnpm ci\b/);
+  assert.match(typecheckJob.body, /\bnpm run typecheck\b/);
+});
+
 test('package.json registers E2E & release:qa scripts and ci.yml wires e2e jobs without Tier 2 VM suite', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
   for (const key of ['test:e2e:cdp', 'test:e2e:blackbox', 'test:e2e:web', 'test:e2e', 'release:qa']) {

@@ -12,6 +12,15 @@ const HOST_ROOT = process.env.AGY_DADDY_HOST_DIR
 
 const { createMockHostHarness } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
 
+async function waitFor(predicate, { timeoutMs = 3000, intervalMs = 20, message = 'Condition not met within timeout' } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  assert.ok(predicate(), message);
+}
+
 test('插件契约：极简 icon+数字 互斥胶囊、就近向上弹窗、详情面板解释、流式 ~tok/s 方案 A 与零泄漏 dispose', async () => {
   // 1. 全 src 目录禁用色静态门禁
   const forbidden = [
@@ -214,11 +223,19 @@ test('插件契约：极简 icon+数字 互斥胶囊、就近向上弹窗、详�
     composerRoot.appendChild(cancelBtn);
     cancelBtn.disabled = false;
     agentResp.textContent = '';
-    await new Promise((r) => setTimeout(r, 450));
+    await waitFor(
+      () => pulseBtn.getAttribute('data-streaming') === 'true' && /…|~[\d.]+\/s/.test(pulseBtn.textContent),
+      { message: 'Expected streaming state to activate on 400ms heartbeat' }
+    );
     assert.match(pulseBtn.textContent, /…|~[\d.]+\/s/);
     assert.equal(pulseBtn.getAttribute('data-streaming'), 'true');
     agentResp.textContent = 'A'.repeat(480);
-    await new Promise((r) => setTimeout(r, 1050));
+    await waitFor(
+      () => /~[\d.]+\/s/.test(pulseBtn.textContent)
+        && /流式估算/.test(panelEl.textContent)
+        && liveStates.some((s) => s.busy === true && s.phase === 'streaming' && Number(s.tps) > 0),
+      { message: 'Expected live streaming ~tok/s and live state update' }
+    );
     assert.match(pulseBtn.textContent, /~[\d.]+\/s/);
     assert.match(panelEl.textContent, /流式估算/);
     assert.ok(liveStates.some((s) => s.busy === true && s.phase === 'streaming' && Number(s.tps) > 0), 'Expected live state tps > 0 during streaming');
@@ -226,7 +243,17 @@ test('插件契约：极简 icon+数字 互斥胶囊、就近向上弹窗、详�
     // 结束流式 -> 自动切回 RPC 精确 200/s，live 状态回落为 idle
     cancelBtn.disabled = true;
     cancelBtn.remove();
-    await new Promise((r) => setTimeout(r, 480));
+    await waitFor(
+      () => {
+        const tail = liveStates[liveStates.length - 1];
+        return pulseBtn.getAttribute('data-streaming') === 'false'
+          && /200\/s/.test(pulseBtn.textContent)
+          && /实测/.test(panelEl.textContent)
+          && tail?.busy === false
+          && tail?.phase === 'idle';
+      },
+      { message: 'Expected streaming completion to restore measured speed and idle live state' }
+    );
     assert.equal(pulseBtn.getAttribute('data-streaming'), 'false');
     assert.match(pulseBtn.textContent, /200\/s/);
     assert.match(panelEl.textContent, /实测/);
@@ -352,7 +379,10 @@ test('插件契约：极简 icon+数字 互斥胶囊、就近向上弹窗、详�
     assert.equal(idleRes.triggered, true);
     assert.deepEqual(sentTexts, ['/compact']);
     assert.equal(idleRes.preservedDraft, true);
-    await new Promise((r) => setTimeout(r, 110));
+    await waitFor(
+      () => editorEl.textContent === '别丢掉这段草稿',
+      { message: 'Expected draft text to be restored after compact' }
+    );
     assert.equal(editorEl.textContent, '别丢掉这段草稿');
 
     // 4) idle_and_cliff（开 A+B）：预警区显示快捷按钮，且达断崖空闲后也能自动发送
@@ -565,7 +595,10 @@ test('回归：Lexical beforeinput 返回 false 且同步触发 document input �
       { bypassCooldown: true }
     );
     assert.equal(res1.triggered, true);
-    await new Promise((r) => setTimeout(r, 120));
+    await waitFor(
+      () => sentTexts.length >= 1 && compactEvents.length >= 1,
+      { message: 'Expected /compact to be sent once' }
+    );
     assert.equal(beforeInputCount, 1);
     assert.deepEqual(insertedTexts, ['/compact']);
     assert.deepEqual(sentTexts, ['[pill:compact]']);
@@ -582,7 +615,10 @@ test('回归：Lexical beforeinput 返回 false 且同步触发 document input �
     );
     assert.equal(res2.triggered, true);
     assert.equal(res2.preservedDraft, true);
-    await new Promise((r) => setTimeout(r, 380));
+    await waitFor(
+      () => editorEl.textContent === '保留这段草稿' && insertedTexts.length >= 2 && compactEvents.length >= 2,
+      { message: 'Expected /compact send and draft restoration after 320ms' }
+    );
     assert.deepEqual(sentTexts, ['[pill:compact]']);
     assert.deepEqual(insertedTexts, ['/compact', '保留这段草稿']);
     assert.equal(beforeInputCount, 2);
@@ -825,7 +861,13 @@ test('回归：全新会话未发起消息时不读取历史缓存上下文占�
     userMsg.setAttribute('data-testid', 'user-message');
     userMsg.textContent = '你好';
     msgList.appendChild(userMsg);
-    await new Promise((r) => setTimeout(r, 480));
+    await waitFor(
+      () => {
+        const snap = harness.bus.getState('state:context.snapshot@1')?.value;
+        return /2\.2k\/1M|2\.1k\/1M/.test(pulseBtn.textContent) && snap?.hasSession === true;
+      },
+      { message: 'Expected new session context usage to refresh after first message' }
+    );
 
     assert.match(pulseBtn.textContent, /2\.2k\/1M|2\.1k\/1M/);
     const activeState = harness.bus.getState('state:context.snapshot@1')?.value;
@@ -835,7 +877,13 @@ test('回归：全新会话未发起消息时不读取历史缓存上下文占�
 
     // 3. 从活跃会话切回全新空白会话 -> 立即重置回 '--'，不再显示 2.2k
     msgList.textContent = '';
-    await new Promise((r) => setTimeout(r, 480));
+    await waitFor(
+      () => {
+        const snap = harness.bus.getState('state:context.snapshot@1')?.value;
+        return pulseBtn.textContent.trim() === '--' && snap?.hasSession === false;
+      },
+      { message: 'Expected context capsule and state to reset when returning to empty session' }
+    );
     assert.equal(pulseBtn.textContent.trim(), '--');
     const resetState = harness.bus.getState('state:context.snapshot@1')?.value;
     assert.equal(resetState?.hasSession, false);
@@ -1276,7 +1324,10 @@ test('回归：zh-cn 翻译斜杠菜单为「压缩上下文」时 hostDom.sendT
 
     // 1. zh-cn 翻译菜单存在时，通过 data-agy-orig-text 命中并发送胶囊
     assert.equal(hostDomRef.sendText('/compact'), true);
-    await new Promise((r) => setTimeout(r, 120));
+    await waitFor(
+      () => sentTexts.length >= 1,
+      { message: 'Expected zh-cn translated /compact pill to be sent' }
+    );
     assert.deepEqual(sentTexts, ['[pill:compact]']);
 
     // 2. 菜单缺失时，execCommand 环境下绝不将纯文本 /compact 误发给模型

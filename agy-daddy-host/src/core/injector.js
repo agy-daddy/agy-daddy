@@ -640,7 +640,12 @@ class CdpInjector extends EventEmitter {
   }
 
   async reinjectSession(session) {
-    if (session.closed || session.reinjectInFlight) return;
+    if (session.closed || session.reinjectInFlight) {
+      if (!session.closed && session.reinjectInFlight) {
+        session.reinjectPending = true;
+      }
+      return;
+    }
     session.reinjectInFlight = true;
     try {
       await this._disposeMountedPlugins(session);
@@ -663,6 +668,10 @@ class CdpInjector extends EventEmitter {
       });
     } finally {
       session.reinjectInFlight = false;
+      if (session.reinjectPending && !session.closed && session.client?.ws) {
+        session.reinjectPending = false;
+        this.scheduleReinject(session);
+      }
     }
   }
 
@@ -709,15 +718,27 @@ class CdpInjector extends EventEmitter {
       activePlugins: Array.from(activePlugins || []),
       reinjectTimer: null,
       reinjectInFlight: false,
+      reinjectPending: false,
       readyForNavEvents: false,
       closed: false
     };
     this.sessions.set(targetId, session);
 
-    client.on('executionContextsCleared', () => this.scheduleReinject(session));
+    let attachPhase = 'connecting';
+    let navInvalidatedDuringAttach = false;
+    const onNavEvent = () => {
+      if (session.closed) return;
+      if (session.readyForNavEvents) {
+        this.scheduleReinject(session);
+      } else if (attachPhase === 'injecting') {
+        navInvalidatedDuringAttach = true;
+      }
+    };
+
+    client.on('executionContextsCleared', onNavEvent);
     client.on('frameNavigated', (params) => {
       if (!params?.frame?.parentId) {
-        this.scheduleReinject(session);
+        onNavEvent();
       }
     });
     client.on('close', () => {
@@ -732,14 +753,36 @@ class CdpInjector extends EventEmitter {
     try {
       await client.connect();
       await client.enable();
-      session.frameId = await client.getMainFrameId();
-      await this.injectHostShell(session);
 
-      const { pluginsInjected, errors } = await this._injectActivePlugins(session);
+      let pluginsInjected = 0;
+      let errors = [];
+      const maxAttachAttempts = 3;
+      for (let attempt = 1; attempt <= maxAttachAttempts; attempt++) {
+        navInvalidatedDuringAttach = false;
+        attachPhase = 'injecting';
+        session.mountErrors?.clear();
+        session.frameId = await client.getMainFrameId();
+        await this.injectHostShell(session);
+        if (navInvalidatedDuringAttach && attempt < maxAttachAttempts && !session.closed && client.ws) {
+          continue;
+        }
+        const injectRes = await this._injectActivePlugins(session);
+        pluginsInjected = injectRes.pluginsInjected;
+        errors = injectRes.errors;
+        if (navInvalidatedDuringAttach && attempt < maxAttachAttempts && !session.closed && client.ws) {
+          await this._disposeMountedPlugins(session).catch(() => {});
+          continue;
+        }
+        break;
+      }
+
       if (errors.length > 0) {
         await this.syncPluginMeta(null, session).catch(() => {});
       }
       session.readyForNavEvents = true;
+      if (navInvalidatedDuringAttach && !session.closed && client.ws) {
+        this.scheduleReinject(session);
+      }
       if (Array.isArray(activePlugins) && activePlugins.length > 0) {
         this.lastActivePlugins = Array.from(activePlugins);
       }

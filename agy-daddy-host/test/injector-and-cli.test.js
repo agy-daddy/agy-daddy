@@ -1234,3 +1234,114 @@ test('chrome-cdp-harness Linux 启动参数含 CI sandbox 兼容项且降噪 dbu
   assert.match(formatted, /real error/);
   assert.match(formatted, /suppressed 2 dbus\/bus\.cc/);
 });
+
+test('CdpInjector.attachTarget 在 injectHostShell 后遭遇页面导航（executionContextsCleared）时自动重注恢复', async () => {
+  const { CdpInjector } = require('../src/core/injector');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-attach-nav-race-'));
+  const pluginDir = path.join(root, 'main-plugin');
+  const hostBundlePath = path.join(root, 'host-renderer.js');
+  fs.mkdirSync(pluginDir, { recursive: true });
+  fs.writeFileSync(hostBundlePath, 'globalThis.__AGYDaddyHost = { version: "1.0.0", mountPlugin(id) { return { ok: true, id }; }, dispose() {} };', 'utf8');
+  fs.writeFileSync(path.join(pluginDir, 'renderer.js'), 'module.exports = { mount() {} };', 'utf8');
+
+  let hostInitializedInCurrentContext = false;
+  let hostEvalCount = 0;
+  let pluginEvalCount = 0;
+  let activeWs = null;
+
+  class MockWs {
+    constructor() {
+      this.listeners = new Map();
+      activeWs = this;
+      queueMicrotask(() => this._emit('open', {}));
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type).add(fn);
+    }
+    removeEventListener(type, fn) {
+      this.listeners.get(type)?.delete(fn);
+    }
+    _emit(type, ev) {
+      for (const fn of this.listeners.get(type) || []) fn(ev);
+    }
+    send(raw) {
+      const msg = JSON.parse(raw);
+      queueMicrotask(() => {
+        if (msg.method === 'Runtime.enable' || msg.method === 'Page.enable') {
+          this._emit('message', { data: JSON.stringify({ id: msg.id, result: {} }) });
+          return;
+        }
+        if (msg.method === 'Page.getFrameTree') {
+          this._emit('message', { data: JSON.stringify({ id: msg.id, result: { frameTree: { frame: { id: 'frame-1' } } } }) });
+          return;
+        }
+        if (msg.method === 'Runtime.evaluate') {
+          const expr = String(msg.params?.expression || '');
+          if (expr.includes('__AGY_DADDY_BOOT_OPTIONS__')) {
+            hostEvalCount += 1;
+            hostInitializedInCurrentContext = true;
+            this._emit('message', { data: JSON.stringify({ id: msg.id, result: { result: { value: { ok: true, version: '1.0.0' } } } }) });
+            if (hostEvalCount === 1) {
+              // Simulate navigation committing right after initial injectHostShell
+              hostInitializedInCurrentContext = false;
+              this._emit('message', { data: JSON.stringify({ method: 'Runtime.executionContextsCleared', params: {} }) });
+            }
+            return;
+          }
+          if (expr.includes('__AGYDaddyHost not initialized')) {
+            pluginEvalCount += 1;
+            if (!hostInitializedInCurrentContext) {
+              this._emit('message', {
+                data: JSON.stringify({
+                  id: msg.id,
+                  result: {
+                    exceptionDetails: {
+                      text: 'Uncaught',
+                      exception: { description: 'Error: __AGYDaddyHost not initialized before mounting test.main' }
+                    }
+                  }
+                })
+              });
+              return;
+            }
+            this._emit('message', { data: JSON.stringify({ id: msg.id, result: { result: { value: { ok: true, id: 'test.main' } } } }) });
+            return;
+          }
+          this._emit('message', { data: JSON.stringify({ id: msg.id, result: { result: { value: true } } }) });
+        }
+      });
+    }
+    close() {
+      this._emit('close', {});
+    }
+  }
+
+  const injector = new CdpInjector({
+    stateDir: root,
+    hostBundlePath,
+    WebSocket: MockWs,
+    timeoutMs: 2000
+  });
+  try {
+    const res = await injector.attachTarget(
+      { id: 'target-nav-race', url: 'https://127.0.0.1:12345/', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/1' },
+      [{
+        id: 'test.main',
+        manifest: { id: 'test.main', version: '1.0.0', renderer: 'renderer.js' },
+        trustPolicy: { world: 'main' },
+        record: { installPath: pluginDir }
+      }]
+    );
+    assert.deepEqual(res.errors, [], 'attachTarget must recover from mid-attach navigation with zero errors');
+    assert.equal(res.pluginsInjected, 1);
+    assert.equal(hostEvalCount, 2, 'Host shell should be re-injected after executionContextsCleared');
+    assert.equal(pluginEvalCount, 1, 'Plugin should not be evaluated on invalidated context when nav event already arrived');
+  } finally {
+    await injector.disposeAll().catch(() => {});
+    if (activeWs) {
+      try { activeWs.close(); } catch {}
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

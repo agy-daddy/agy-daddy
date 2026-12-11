@@ -8,7 +8,7 @@ const path = require('node:path');
 
 const { AgyDaddyDaemon } = require('../../src/core/daemon');
 const { writeInstalledIndex } = require('../../src/core/installer');
-const { resolveActiveCdpTarget, fetchHttpJsonLoopback, destroyCdpAgents } = require('../../src/core/cdp');
+const { resolveActiveCdpTarget, fetchHttpJsonLoopback, destroyCdpAgents, CdpClient } = require('../../src/core/cdp');
 const { buildHostRenderer } = require('../../scripts/build-renderer');
 const {
   sleep,
@@ -81,6 +81,23 @@ test('Real Headless Chromium CDP E2E: host injection, multi-plugin lifecycle, re
       return matched ? { port: chrome.port, target: matched } : null;
     }, 8000, 50);
     assert.ok(discovery?.target, 'Headless Chrome target must be discoverable via resolveActiveCdpTarget');
+
+    // Wait for initial navigation to commit and finish loading before CDP injection,
+    // avoiding injecting into a pre-navigation about:blank context on slower CI runners.
+    const probeClient = new CdpClient(discovery.target.webSocketDebuggerUrl, { timeoutMs: 8000 });
+    try {
+      await probeClient.connect();
+      const pageReady = await waitFor(async () => {
+        return await probeClient.evaluate(`(() => {
+          return location.href.startsWith(${JSON.stringify(pageServer.baseUrl)}) &&
+            document.readyState === 'complete' &&
+            Boolean(document.querySelector('.titlebar'));
+        })()`).catch(() => false);
+      }, 10000, 30);
+      assert.equal(pageReady, true, 'Initial target page must finish loading before CDP injection');
+    } finally {
+      probeClient.close();
+    }
 
     const mockRpcTransport = {
       async invoke(method) {
@@ -202,15 +219,28 @@ test('Real Headless Chromium CDP E2E: host injection, multi-plugin lifecycle, re
     });
 
     await t.test('3. 热重载与刷新幂等性（防重复挂载/泄漏）', async () => {
+      assert.ok(session?.client, 'Active CDP session required before reload test');
+      let reloadTimer = null;
+      let onReloadReinject = null;
       const reinjectPromise = new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('Timed out waiting for Page.reload reinjected event')), 10000);
-        daemon.injector.once('reinjected', (ev) => {
-          clearTimeout(timer);
+        onReloadReinject = (ev) => {
+          clearTimeout(reloadTimer);
           resolve(ev);
-        });
+        };
+        reloadTimer = setTimeout(() => {
+          daemon.injector.off('reinjected', onReloadReinject);
+          reject(new Error('Timed out waiting for Page.reload reinjected event'));
+        }, 10000);
+        daemon.injector.once('reinjected', onReloadReinject);
       });
-      await session.client.send('Page.reload', { ignoreCache: true });
-      const reloadEv = await reinjectPromise;
+      let reloadEv;
+      try {
+        await session.client.send('Page.reload', { ignoreCache: true });
+        reloadEv = await reinjectPromise;
+      } finally {
+        clearTimeout(reloadTimer);
+        if (onReloadReinject) daemon.injector.off('reinjected', onReloadReinject);
+      }
       assert.equal(reloadEv.targetId, targetId);
       assert.deepEqual(reloadEv.errors, [], 'Page reload reinjection should have zero errors');
 
@@ -350,6 +380,7 @@ test('Real Headless Chromium CDP E2E: host injection, multi-plugin lifecycle, re
     });
 
     await t.test('5. 几何不变量自动断言（亮/暗双主题 + 1280x800 与 1024x680）', async () => {
+      assert.ok(session?.client, 'Active CDP session required before geometry test');
       const themes = ['dark', 'light'];
       const viewports = [
         { width: 1280, height: 800 },
@@ -358,15 +389,26 @@ test('Real Headless Chromium CDP E2E: host injection, multi-plugin lifecycle, re
 
       for (const theme of themes) {
         const themeUrl = `${pageServer.baseUrl}/?theme=${theme}`;
+        let navTimer = null;
+        let onNavReinject = null;
         const navReinject = new Promise((resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error(`Timed out waiting for reinject on ${theme}`)), 10000);
-          daemon.injector.once('reinjected', (ev) => {
-            clearTimeout(timer);
+          onNavReinject = (ev) => {
+            clearTimeout(navTimer);
             resolve(ev);
-          });
+          };
+          navTimer = setTimeout(() => {
+            daemon.injector.off('reinjected', onNavReinject);
+            reject(new Error(`Timed out waiting for reinject on ${theme}`));
+          }, 10000);
+          daemon.injector.once('reinjected', onNavReinject);
         });
-        await session.client.send('Page.navigate', { url: themeUrl });
-        await navReinject;
+        try {
+          await session.client.send('Page.navigate', { url: themeUrl });
+          await navReinject;
+        } finally {
+          clearTimeout(navTimer);
+          if (onNavReinject) daemon.injector.off('reinjected', onNavReinject);
+        }
 
         for (const vp of viewports) {
           await session.client.send('Emulation.setDeviceMetricsOverride', {

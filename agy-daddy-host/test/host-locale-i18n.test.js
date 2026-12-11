@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const hostI18n = require('../src/renderer/host-i18n');
-const { renderDiagnosticsPageHtml } = require('../src/core/diagnostics-page');
+const { renderDiagnosticsPageHtml, registerStandaloneDiagnostics } = require('../src/core/diagnostics-page');
 const { createHostRuntime } = require('../src/renderer/host-runtime');
 const { createMockDocument, createMockElement } = require('../sdk/mock-harness');
 const { mountExternalAgentsPanel } = require('../src/renderer/external-agents-ui');
@@ -410,4 +410,38 @@ test('diagnostics-page renders English without hardcoded Chinese when locale=en'
   // Outside the legacy enforcementLabel string guard, zero Chinese characters may appear
   const cleaned = html.replace(/if \(raw && raw !== 'IPC 强制' && raw !== '主进程信任' && raw !== '仅 fetch 校验'\)/g, '');
   assert.equal(/[\u4e00-\u9fff]/.test(cleaned), false, 'diagnostics-page en HTML must have zero Chinese characters');
+});
+
+test('registerStandaloneDiagnostics resolves active host locale from daemon.bus state:host.locale@1 and respects ?lang= override', async () => {
+  let registeredHandler = null;
+  const mockDaemon = {
+    bridge: {
+      registerDiagnosticsPage(fn) {
+        registeredHandler = fn;
+        return () => { registeredHandler = null; };
+      }
+    },
+    bus: {
+      getState(key) {
+        if (key === 'state:host.locale@1') {
+          return { value: { bcp47: 'en', locale: 'en' }, version: 1 };
+        }
+        return null;
+      }
+    }
+  };
+
+  const dispose = registerStandaloneDiagnostics(mockDaemon);
+  try {
+    assert.equal(typeof registeredHandler, 'function');
+    const enHtml = await registeredHandler({ port: 47777, token: 'tok', nonce: 'n1' });
+    assert.match(enHtml, /<html lang="en">/);
+    assert.match(enHtml, /Agy-Daddy Standalone Diagnostics/);
+
+    const zhOverrideHtml = await registeredHandler({ port: 47777, token: 'tok', nonce: 'n2', locale: 'zh-CN' });
+    assert.match(zhOverrideHtml, /<html lang="zh-CN">/);
+    assert.match(zhOverrideHtml, /Agy-Daddy 独立健康诊断面板/);
+  } finally {
+    dispose();
+  }
 });

@@ -834,7 +834,20 @@ function registerStandaloneDiagnostics(daemon, options = {}) {
     : null);
   const getLocale = typeof options.getLocale === 'function'
     ? options.getLocale
-    : (() => (typeof daemon?.getHostLocale === 'function' ? daemon.getHostLocale() : daemon?.hostLocale) || '');
+    : (() => {
+        if (typeof daemon?.getHostLocale === 'function') {
+          const direct = daemon.getHostLocale();
+          if (direct) return direct;
+        }
+        if (daemon?.hostLocale) return daemon.hostLocale;
+        const sticky = typeof daemon?.bus?.getState === 'function'
+          ? daemon.bus.getState('state:host.locale@1')
+          : null;
+        const val = sticky && typeof sticky === 'object'
+          ? (sticky.value && typeof sticky.value === 'object' ? sticky.value : sticky)
+          : null;
+        return String(val?.bcp47 || val?.locale || val?.lang || '').trim();
+      });
   const onRelaunch = typeof options.onRelaunch === 'function' ? options.onRelaunch : null;
 
   const unregisterPage = bridge.registerDiagnosticsPage(

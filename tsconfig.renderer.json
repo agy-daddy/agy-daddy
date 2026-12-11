@@ -12,7 +12,8 @@
     "types": []
   },
   "include": [
-    "types/renderer-env.d.ts"
+    "types/renderer-env.d.ts",
+    "agy-daddy-host/src/renderer/**/*.js"
   ],
   "exclude": [
     "**/node_modules/**",

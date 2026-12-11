@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -1095,12 +1096,12 @@ class NativeTrayBackend {
             try {
               process.kill(pid, 0);
             } catch {
-              resolve();
+              resolve(undefined);
               return;
             }
             if (Date.now() >= deadline) {
               try { process.kill(pid, 'SIGTERM'); } catch {}
-              resolve();
+              resolve(undefined);
               return;
             }
             setTimeout(check, 40);
@@ -1124,12 +1125,12 @@ class NativeTrayBackend {
       await new Promise((resolve) => {
         const timer = setTimeout(() => {
           try { child.kill('SIGKILL'); } catch {}
-          resolve();
+          resolve(undefined);
         }, 1200);
         if (typeof timer.unref === 'function') timer.unref();
         child.once('exit', () => {
           clearTimeout(timer);
-          resolve();
+          resolve(undefined);
         });
         try {
           if (child.stdin && !child.stdin.destroyed) {
@@ -1259,6 +1260,7 @@ class TrayManager {
     this.hostHealth = null;
     this.updatesSummary = null;
     this._lastHealthSignature = '';
+    /** @type {Promise<any>} */
     this._visibilityChain = Promise.resolve();
     this.refreshTimer = null;
     this.unsubBackendClick = null;
@@ -1800,7 +1802,7 @@ class TrayManager {
       const nextClickTargets = new Map();
       const buckets = {
         top: [],
-        primary: [...defaultTopBuiltIns],
+        primary: /** @type {any[]} */ ([...defaultTopBuiltIns]),
         plugins: [],
         bottom: [],
         lifecycle: [...defaultBottomBuiltIns]

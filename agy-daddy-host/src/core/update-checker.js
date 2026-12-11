@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -37,7 +38,7 @@ const VALID_CHECK_INTERVALS = new Set(['1h', '6h', '12h', '24h']);
 const VALID_SOURCE_PREFERENCES = new Set(['auto', 'npm', 'github']);
 
 function makeUpdateError(code, message, extra = {}) {
-  const err = new Error(message || code);
+  const err = /** @type {Error & Record<string, any>} */ (new Error(message || code));
   err.code = code;
   Object.assign(err, extra);
   return err;
@@ -896,7 +897,7 @@ function buildUpdateSummary(targets = {}) {
 }
 
 function normalizeHostUpdateSettingsView(raw = {}) {
-  const s = raw && typeof raw === 'object' ? raw : {};
+  const s = /** @type {Record<string, any>} */ (raw && typeof raw === 'object' ? raw : {});
   const envToken = String(process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim();
   const configured = Boolean(s.githubTokenConfigured || (typeof s.githubToken === 'string' && s.githubToken.trim()) || envToken);
   const source = ['settings', 'env', 'none'].includes(s.githubTokenSource)

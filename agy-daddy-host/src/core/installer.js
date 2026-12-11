@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('fs');
@@ -457,8 +458,9 @@ async function readResponseBufferWithLimit(resp, maxBytes) {
         try { await resp.body.getReader().cancel(); } catch {}
       }
     }
-    const err = new Error(`Tarball download size (${declaredLen} bytes) exceeds limit (${maxBytes} bytes)`);
-    err.code = 'TARBALL_TOO_LARGE';
+    const err = Object.assign(new Error(`Tarball download size (${declaredLen} bytes) exceeds limit (${maxBytes} bytes)`), {
+      code: 'TARBALL_TOO_LARGE'
+    });
     throw err;
   }
   if (resp?.body && typeof resp.body.getReader === 'function') {
@@ -473,8 +475,9 @@ async function readResponseBufferWithLimit(resp, maxBytes) {
         total += chunk.length;
         if (total > maxBytes) {
           try { await reader.cancel(); } catch {}
-          const err = new Error(`Tarball download size exceeds limit (${maxBytes} bytes)`);
-          err.code = 'TARBALL_TOO_LARGE';
+          const err = Object.assign(new Error(`Tarball download size exceeds limit (${maxBytes} bytes)`), {
+            code: 'TARBALL_TOO_LARGE'
+          });
           throw err;
         }
         chunks.push(chunk);
@@ -488,8 +491,9 @@ async function readResponseBufferWithLimit(resp, maxBytes) {
   }
   const buf = Buffer.from(await resp.arrayBuffer());
   if (buf.length > maxBytes) {
-    const err = new Error(`Tarball download size (${buf.length} bytes) exceeds limit (${maxBytes} bytes)`);
-    err.code = 'TARBALL_TOO_LARGE';
+    const err = Object.assign(new Error(`Tarball download size (${buf.length} bytes) exceeds limit (${maxBytes} bytes)`), {
+      code: 'TARBALL_TOO_LARGE'
+    });
     throw err;
   }
   return buf;
@@ -571,8 +575,7 @@ async function fetchNpmTarballToDir(parsed, stagingDir, options = {}) {
       : `unsupported integrity algorithm (expected sha512, got ${String(integrity).split('-')[0] || 'unknown'})`;
     const warningMsg = `npm tarball integrity not verified for ${parsed.packageName}@${targetVer}: ${reason}`;
     if (requireIntegrity) {
-      const err = new Error(warningMsg);
-      err.code = 'NPM_INTEGRITY_REQUIRED';
+      const err = Object.assign(new Error(warningMsg), { code: 'NPM_INTEGRITY_REQUIRED' });
       throw err;
     }
     warnings.push(warningMsg);
@@ -687,8 +690,9 @@ async function installPlugin(spec, options = {}) {
         const realStage = fs.realpathSync(stagingDir);
         const realSub = fs.realpathSync(resolvedSubdir);
         if (realSub !== realStage && !realSub.startsWith(realStage + path.sep)) {
-          const escErr = new Error(`Unsafe symlink escape in subpath: ${effectiveSubpath}`);
-          escErr.code = 'SOURCE_UNSAFE_INPUT';
+          const escErr = Object.assign(new Error(`Unsafe symlink escape in subpath: ${effectiveSubpath}`), {
+            code: 'SOURCE_UNSAFE_INPUT'
+          });
           throw escErr;
         }
         gitSourceDir = resolvedSubdir;
@@ -710,9 +714,10 @@ async function installPlugin(spec, options = {}) {
           .map((p) => p.id)
       );
       if (pluginId.startsWith('agy-daddy.') || t0Ids.has(pluginId)) {
-        const err = new Error(`来源包含官方保留插件 ID（${pluginId}），已按安全策略拦截`);
-        err.code = 'SOURCE_RESERVED_ID_CONFLICT';
-        err.pluginId = pluginId;
+        const err = Object.assign(new Error(`来源包含官方保留插件 ID（${pluginId}），已按安全策略拦截`), {
+          code: 'SOURCE_RESERVED_ID_CONFLICT',
+          pluginId
+        });
         throw err;
       }
     }
@@ -740,32 +745,34 @@ async function installPlugin(spec, options = {}) {
         : manifest.displayName?.['zh-CN'] || manifest.displayName?.en) || pluginId;
       const fromSourceName = options.fromSourceName || prevRecord.marketplaceSourceName || effectivePrevSourceId;
       const toSourceName = options.toSourceName || options.marketplaceSourceId;
-      const err = new Error(
+      const err = Object.assign(new Error(
         `插件「${displayName} (${pluginId})」已从「${fromSourceName}」(v${prevRecord.version || '0.0.0'}) 安装，确认从「${toSourceName}」(v${manifest.version}) 覆盖安装并切换后续更新来源吗？`
-      );
-      err.code = 'CROSS_SOURCE_REPLACE_CONFIRM';
-      err.conflict = {
-        pluginId,
-        displayName,
-        fromSourceId: effectivePrevSourceId,
-        fromSourceName,
-        fromVersion: prevRecord.version || '0.0.0',
-        toSourceId: options.marketplaceSourceId,
-        toSourceName,
-        toVersion: manifest.version,
-        spec: redactUrl(parsed.spec) || parsed.spec
-      };
+      ), {
+        code: 'CROSS_SOURCE_REPLACE_CONFIRM',
+        conflict: {
+          pluginId,
+          displayName,
+          fromSourceId: effectivePrevSourceId,
+          fromSourceName,
+          fromVersion: prevRecord.version || '0.0.0',
+          toSourceId: options.marketplaceSourceId,
+          toSourceName,
+          toVersion: manifest.version,
+          spec: redactUrl(parsed.spec) || parsed.spec
+        }
+      });
       throw err;
     }
 
     const effectiveTrustLevel = isNonOfficialMarketplace ? 'T2' : parsed.trustLevel;
     const trustPolicy = evaluateTrustPolicy(manifest, effectiveTrustLevel, options.grantedPermissions || []);
     if (!trustPolicy.allowed) {
-      const err = new Error(
+      const err = Object.assign(new Error(
         `Trust policy blocked permissions for ${pluginId} (${trustPolicy.trustLevel}): ${trustPolicy.denied.join(', ')}`
-      );
-      err.code = 'PERMISSION_CONFIRMATION_REQUIRED';
-      err.trustPolicy = trustPolicy;
+      ), {
+        code: 'PERMISSION_CONFIRMATION_REQUIRED',
+        trustPolicy
+      });
       throw err;
     }
 
@@ -935,6 +942,7 @@ function rollbackPlugin(pluginId, options = {}) {
     };
   }
   writeInstalledIndex(index, options);
+  /** @type {Record<string, any>} */
   let nativeSync = { ok: true, synced: false, skipped: true };
   if (options.syncNative !== false) {
     let manifest = null;

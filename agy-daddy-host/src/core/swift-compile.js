@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -8,8 +9,7 @@ const { spawn } = require('node:child_process');
 const inFlightCompiles = new Map();
 
 function createAbortError(message = 'Swift compilation aborted') {
-  const err = new Error(message);
-  err.code = 'ABORT_ERR';
+  const err = Object.assign(new Error(message), { code: 'ABORT_ERR' });
   err.name = 'AbortError';
   return err;
 }

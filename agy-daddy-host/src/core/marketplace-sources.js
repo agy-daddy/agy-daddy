@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('fs');
@@ -55,7 +56,7 @@ const COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/i;
 const { redact } = require('./redactor');
 
 function makeSourceError(code, message, extra = {}) {
-  const err = new Error(message || code);
+  const err = /** @type {Error & Record<string, any>} */ (new Error(message || code));
   err.code = code;
   Object.assign(err, extra);
   return err;
@@ -794,7 +795,9 @@ async function fetchWithConstraints(url, opts = {}, ctx = {}) {
   }
 }
 
-function buildGitCredEnv({ targetUrl, token, username, baseEnv = process.env }) {
+/** @param {{ targetUrl?: string, token?: string, username?: string, baseEnv?: NodeJS.ProcessEnv }} [opts] */
+function buildGitCredEnv({ targetUrl, token, username, baseEnv = process.env } = {}) {
+  /** @type {Record<string, any>} */
   const env = {
     ...baseEnv,
     GIT_TERMINAL_PROMPT: '0',
@@ -833,11 +836,12 @@ function runGitAsync(args, opts = {}) {
         if (err) {
           const rawMsg = [stderr, err.message].filter(Boolean).join('\n');
           const safeMsg = redactSecretsFromText(rawMsg, opts.secrets || []);
-          const e = new Error(safeMsg);
-          e.errnoCode = err.code;
-          e.killed = err.killed;
-          e.signal = err.signal;
-          e.stderr = safeMsg;
+          const e = Object.assign(new Error(safeMsg), {
+            errnoCode: err.code,
+            killed: err.killed,
+            signal: err.signal,
+            stderr: safeMsg
+          });
           reject(e);
           return;
         }
@@ -1235,6 +1239,7 @@ class MarketplaceSourceService {
     };
   }
 
+  /** @param {{ sourceId?: string, direction?: string, order?: number, orderedIds?: string[] }} [opts] */
   reorderSource({ sourceId, direction, order, orderedIds } = {}) {
     const doc = this._readSourcesDoc();
     const official = doc.sources.find((s) => s.id === OFFICIAL_SOURCE_ID);
@@ -2227,13 +2232,13 @@ class MarketplaceSourceService {
 
   async _fetchAdapterCatalog(source, token, prevCache, ctx, opts = {}) {
     if (source.type === 'github') {
-      return await this._fetchGitHubCatalog(source, token, prevCache, ctx, opts);
+      return await this._fetchGitHubCatalog(source, token, prevCache, ctx);
     }
     if (source.type === 'npm') {
       return await this._fetchNpmCatalog(source, token, prevCache, ctx, opts);
     }
     if (source.type === 'git') {
-      return await this._fetchGitCatalog(source, token, prevCache, ctx, opts);
+      return await this._fetchGitCatalog(source, token, prevCache, ctx);
     }
     return { notModified: false, headSha: null, etag: null, rawEntries: this._readOfficialEntries(), warnings: [] };
   }

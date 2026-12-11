@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const path = require('path');
@@ -440,7 +441,7 @@ if (require.main === module) {
     });
   }
 
-  process.on('message', async (msg) => {
+  process.on('message', async (/** @type {Record<string, any>} */ msg) => {
     if (!msg || typeof msg !== 'object') return;
 
     if (msg.type === 'ipc-reply') {
@@ -449,7 +450,7 @@ if (require.main === module) {
       pendingRpc.delete(msg.id);
       clearTimeout(pending.timer);
       if (msg.error) {
-        const err = new Error(msg.error);
+        const err = /** @type {Error & Record<string, any>} */ (new Error(msg.error));
         if (msg.errorCode) err.code = msg.errorCode;
         if (msg.errorDetails && typeof msg.errorDetails === 'object' && !Array.isArray(msg.errorDetails)) {
           err.details = msg.errorDetails;

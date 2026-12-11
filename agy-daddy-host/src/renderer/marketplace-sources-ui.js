@@ -132,7 +132,7 @@
     return { ok: true, value: segs.join('/') };
   }
 
-  function validateHttpUrlValue(raw, { required = false, label = 'URL', locale } = {}) {
+  function validateHttpUrlValue(raw, { required = false, label = 'URL', locale = undefined } = {}) {
     const loc = resolveLoc(locale);
     const val = String(raw || '').trim();
     if (!val) {
@@ -771,7 +771,7 @@
     const formCard = doc.createElement('div');
     formCard.className = 'settings-card-box ag-source-form-card';
 
-    const makeTextRow = ({ id, label, value, placeholder, type = 'text', errorKey, onInput, onBlur, extraNode }) => {
+    const makeTextRow = ({ id, label, value, placeholder, type = 'text', errorKey, onInput, onBlur = undefined, extraNode = undefined }) => {
       const row = doc.createElement('div');
       row.className = 'ag-field-row ag-source-field-row';
       const lbl = doc.createElement('label');

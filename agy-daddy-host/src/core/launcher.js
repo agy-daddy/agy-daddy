@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -58,10 +59,11 @@ function createLauncherController(options = {}) {
     skipFsCheck
   });
   if (!resolvedTargetApp.ok) {
-    const err = new Error(resolvedTargetApp.error || 'Invalid target Antigravity app path');
-    err.code = resolvedTargetApp.code || 'INVALID_TARGET_APP_PATH';
-    err.source = resolvedTargetApp.source;
-    err.autoDetectedPath = resolvedTargetApp.autoDetectedPath;
+    const err = Object.assign(new Error(resolvedTargetApp.error || 'Invalid target Antigravity app path'), {
+      code: resolvedTargetApp.code || 'INVALID_TARGET_APP_PATH',
+      source: resolvedTargetApp.source,
+      autoDetectedPath: resolvedTargetApp.autoDetectedPath
+    });
     throw err;
   }
   const appPath = resolvedTargetApp.targetAppPath;

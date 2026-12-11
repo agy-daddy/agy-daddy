@@ -1177,7 +1177,14 @@
           return ui.mountExternalAgentsPanel(panelBodyEl, {
             doc,
             locale: state.locale,
-            subscribeLocale: (fn) => subscribeStateImpl('state:host.locale@1', fn),
+            subscribeLocale: (fn) => {
+              if (typeof fn !== 'function') return () => {};
+              const locKey = 'state:host.locale@1';
+              if (!state.stateSubs.has(locKey)) state.stateSubs.set(locKey, new Set());
+              const entry = { pluginId: '__host__', isIsolated: false, fn };
+              state.stateSubs.get(locKey).add(entry);
+              return () => state.stateSubs.get(locKey)?.delete(entry);
+            },
             fetchState: () => hasBridgeAvailable() ? hostBridgePost('/host/agents/state', {}) : Promise.resolve({ ok: true, adapters: [], sessions: [] }),
             sendMessage: (payload) => hasBridgeAvailable() ? hostBridgePost('/host/agents/session/send', payload) : Promise.reject(new Error('Bridge unavailable')),
             pollSession: (sessionId, sinceSeq) => hasBridgeAvailable() ? hostBridgePost('/host/agents/session/poll', { sessionId, sinceSeq }) : Promise.resolve({ ok: false }),
@@ -6340,14 +6347,14 @@
           void reportRuntimeHealth({ force: true });
         }
       }, 0);
-      initialTid.unref?.();
+      /** @type {any} */ (initialTid).unref?.();
       hostRetryTimers.add(initialTid);
       runtimeHealthTimer = setInterval(() => {
         if (!state.disposed) {
           void reportRuntimeHealth({ force: true });
         }
       }, state.healthReportIntervalMs);
-      runtimeHealthTimer.unref?.();
+      /** @type {any} */ (runtimeHealthTimer).unref?.();
     }
 
     async function fetchHostHealth({ reportFirst = true } = {}) {
@@ -7775,7 +7782,8 @@
     function syncViewportContract() {
       const contract = getViewportContractState();
       applyViewportAttrsToTarget(doc?.documentElement, contract);
-      const spHosts = typeof collectSettingsPageHostEls === 'function' ? collectSettingsPageHostEls() : [];
+      const collectSettingsPageHostElsFn = /** @type {any} */ (globalThis).collectSettingsPageHostEls;
+      const spHosts = typeof collectSettingsPageHostElsFn === 'function' ? collectSettingsPageHostElsFn() : [];
       for (const target of [hostEl, nativeState.mountHostEl, safeModePillHostEl, ...spHosts]) {
         applyViewportAttrsToTarget(target, contract);
       }
@@ -8368,6 +8376,10 @@
       return false;
     }
 
+    /**
+     * @param {string | string[]} [targets]
+     * @param {string} [busyId]
+     */
     function checkUpdatesFromUi(targets = 'all', busyId = '__check_updates__') {
       if (!hasBridgeAvailable()) return;
       const targetList = Array.isArray(targets) ? targets : [targets];
@@ -9757,7 +9769,7 @@
       }
     }
 
-    function appendNotificationToast(toastLayer, { id, tone = 'warn', title = '', text = '', actionEls = [], toastKey = '' } = {}) {
+    function appendNotificationToast(toastLayer, { id = '', tone = 'warn', title = '', text = '', actionEls = [], toastKey = '' } = {}) {
       if (!toastLayer) return null;
       if (toastKey && state.dismissedNotificationToasts.has(toastKey)) return null;
       const box = doc.createElement('div');
@@ -20190,6 +20202,7 @@
             state.settingsSubs.get(pluginId).add(fn);
             return () => state.settingsSubs.get(pluginId)?.delete(fn);
           },
+          /** @param {string | Record<string, any>} [tabOrOpts] */
           open(tabOrOpts = 'plugins') {
             let tab = 'plugins';
             let targetPluginId = pluginId;
@@ -20201,12 +20214,13 @@
               tab = tabOrOpts.trim();
               if (isSubSection(tab)) targetPluginId = null;
             } else if (isPlainObject(tabOrOpts)) {
-              if (typeof tabOrOpts.tab === 'string' && tabOrOpts.tab.trim()) {
-                tab = tabOrOpts.tab.trim();
+              const optsObj = /** @type {Record<string, any>} */ (tabOrOpts);
+              if (typeof optsObj.tab === 'string' && optsObj.tab.trim()) {
+                tab = optsObj.tab.trim();
               }
-              if ('pluginId' in tabOrOpts) {
-                targetPluginId = (typeof tabOrOpts.pluginId === 'string' && tabOrOpts.pluginId.trim())
-                  ? tabOrOpts.pluginId.trim()
+              if ('pluginId' in optsObj) {
+                targetPluginId = (typeof optsObj.pluginId === 'string' && optsObj.pluginId.trim())
+                  ? optsObj.pluginId.trim()
                   : null;
               } else if (isSubSection(tab)) {
                 targetPluginId = null;

@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const crypto = require('node:crypto');
@@ -690,6 +691,7 @@ function remapProjectIdReferences(org, oldId, canonicalId) {
   }
 }
 
+/** @param {any} org @param {{ id?: string, rootPath?: string, workspaceUri?: string }} [query] @param {{ includeCliTrusted?: boolean }} [opts] */
 function findPersistedProject(org, { id, rootPath, workspaceUri } = {}, { includeCliTrusted = true } = {}) {
   const buckets = includeCliTrusted && Array.isArray(org.cliTrustedProjects) && org.cliTrustedProjects.length > 0
     ? [org.projects, org.cliTrustedProjects]
@@ -1877,6 +1879,7 @@ function createSessionOrgCore(options = {}) {
     return out;
   }
 
+  /** @param {{ type?: string, id?: string, pinned?: boolean, workspaceUri?: string, rootPath?: string, projectName?: string, source?: string }} [opts] */
   function togglePin({ type, id, pinned, workspaceUri, rootPath, projectName, source } = {}) {
     const cleanType = String(type || '').trim().toLowerCase();
     const cleanId = String(id || '').trim();
@@ -2769,6 +2772,7 @@ function createSessionOrgCore(options = {}) {
     });
   }
 
+  /** @param {{ repoProjectId?: string, mainWorktreeId?: string, isMultiWorktree?: boolean, missingWorktrees?: any[] }} [opts] */
   function syncWorktreeTopology({ repoProjectId, mainWorktreeId, isMultiWorktree, missingWorktrees = [] } = {}) {
     const cleanProjId = String(repoProjectId || '').trim();
     const cleanMainWtId = String(mainWorktreeId || '').trim();
@@ -3103,6 +3107,7 @@ function createSessionOrgCore(options = {}) {
     });
   }
 
+  /** @param {string} cascadeId @param {{ archived?: boolean, stepCount?: number, isRunning?: boolean, projectId?: string | null, projectName?: string | null, titleSnapshot?: string }} [opts] */
   function archiveSession(cascadeId, { archived, stepCount = 0, isRunning = false, projectId = null, projectName = null, titleSnapshot = '' } = {}) {
     const cleanId = String(cascadeId || '').trim();
     if (!cleanId) {
@@ -3463,6 +3468,7 @@ function createSessionOrgCore(options = {}) {
       deferCliProjectEntry(entry);
     }
 
+    /** @param {{ id?: string, uri?: string, fsPath?: string, name?: string, branchName?: string | null, lastModifiedTime?: any, groupId?: string | null, allowTemp?: boolean, source?: string | null }} opts */
     function registerProject({ id, uri, fsPath, name, branchName = null, lastModifiedTime = null, groupId = null, allowTemp = false, source = null }) {
       if (!allowTemp && (((fsPath || uri) && isTempBridgeWorkspace(fsPath || uri)) || (name && isTempBridgeWorkspace(name)))) {
         return null;

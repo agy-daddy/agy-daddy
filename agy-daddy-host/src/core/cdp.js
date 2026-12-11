@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('fs');
@@ -655,7 +656,7 @@ class CdpClient extends EventEmitter {
       const onOpen = () => {
         ws.addEventListener('error', onSocketError);
         cleanup();
-        resolve();
+        resolve(undefined);
       };
       const onErr = (err) => {
         cleanup();

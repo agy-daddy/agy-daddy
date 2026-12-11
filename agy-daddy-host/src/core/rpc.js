@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('fs');
@@ -282,56 +283,56 @@ function createRpcTransport(options = {}) {
 
 function validateForkConversationBody(body = {}) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    const err = new Error('RPC_INVALID_PARAMS: ForkConversation requires a request object');
-    err.code = 'RPC_INVALID_PARAMS';
-    throw err;
+    throw Object.assign(new Error('RPC_INVALID_PARAMS: ForkConversation requires a request object'), {
+      code: 'RPC_INVALID_PARAMS'
+    });
   }
-  const sourceCascadeId = typeof body.sourceCascadeId === 'string' ? body.sourceCascadeId.trim() : '';
+  const bodyObj = /** @type {Record<string, any>} */ (body);
+  const sourceCascadeId = typeof bodyObj.sourceCascadeId === 'string' ? bodyObj.sourceCascadeId.trim() : '';
   if (!sourceCascadeId) {
-    const err = new Error('RPC_INVALID_PARAMS: ForkConversation requires non-empty sourceCascadeId');
-    err.code = 'RPC_INVALID_PARAMS';
-    throw err;
+    throw Object.assign(new Error('RPC_INVALID_PARAMS: ForkConversation requires non-empty sourceCascadeId'), {
+      code: 'RPC_INVALID_PARAMS'
+    });
   }
-  const stepRaw = body.forkAtStepIndex;
+  const stepRaw = bodyObj.forkAtStepIndex;
   const stepNum = Number(stepRaw);
   if (stepRaw === undefined || stepRaw === null || !Number.isInteger(stepNum) || stepNum < 0) {
-    const err = new Error(
-      'RPC_INVALID_PARAMS: ForkConversation requires a non-negative integer forkAtStepIndex pointing to a non-user-message step'
+    throw Object.assign(
+      new Error('RPC_INVALID_PARAMS: ForkConversation requires a non-negative integer forkAtStepIndex pointing to a non-user-message step'),
+      { code: 'RPC_INVALID_PARAMS' }
     );
-    err.code = 'RPC_INVALID_PARAMS';
-    throw err;
   }
-  if (typeof body.stepType === 'string' && /USER_INPUT|USER_MESSAGE/i.test(body.stepType)) {
-    const err = new Error(
-      'RPC_INVALID_PARAMS: ForkConversation forkAtStepIndex must point to a non-user-message step'
+  if (typeof bodyObj.stepType === 'string' && /USER_INPUT|USER_MESSAGE/i.test(bodyObj.stepType)) {
+    throw Object.assign(
+      new Error('RPC_INVALID_PARAMS: ForkConversation forkAtStepIndex must point to a non-user-message step'),
+      { code: 'RPC_INVALID_PARAMS' }
     );
-    err.code = 'RPC_INVALID_PARAMS';
-    throw err;
   }
-  if (body.target !== undefined && body.target !== null) {
-    const isValidString = typeof body.target === 'string' && FORK_CONVERSATION_TARGETS.includes(body.target);
-    const isValidEnumIndex = typeof body.target === 'number' && Number.isInteger(body.target) && body.target >= 0 && body.target < FORK_CONVERSATION_TARGETS.length;
+  const target = bodyObj.target;
+  if (target !== undefined && target !== null) {
+    const isValidString = typeof target === 'string' && FORK_CONVERSATION_TARGETS.includes(target);
+    const isValidEnumIndex = typeof target === 'number' && Number.isInteger(target) && target >= 0 && target < FORK_CONVERSATION_TARGETS.length;
     if (!isValidString && !isValidEnumIndex) {
-      const err = new Error(
-        `RPC_INVALID_PARAMS: ForkConversation target must be one of ${FORK_CONVERSATION_TARGETS.join(', ')}`
+      throw Object.assign(
+        new Error(`RPC_INVALID_PARAMS: ForkConversation target must be one of ${FORK_CONVERSATION_TARGETS.join(', ')}`),
+        { code: 'RPC_INVALID_PARAMS' }
       );
-      err.code = 'RPC_INVALID_PARAMS';
-      throw err;
     }
   }
 }
 
 function validateCreateWorktreeBody(body = {}) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    const err = new Error('RPC_INVALID_PARAMS: CreateWorktree requires a request object');
-    err.code = 'RPC_INVALID_PARAMS';
-    throw err;
+    throw Object.assign(new Error('RPC_INVALID_PARAMS: CreateWorktree requires a request object'), {
+      code: 'RPC_INVALID_PARAMS'
+    });
   }
-  const repoUri = typeof body.repoUri === 'string' ? body.repoUri.trim() : '';
+  const bodyObj = /** @type {Record<string, any>} */ (body);
+  const repoUri = typeof bodyObj.repoUri === 'string' ? bodyObj.repoUri.trim() : '';
   if (!repoUri) {
-    const err = new Error('RPC_INVALID_PARAMS: CreateWorktree requires non-empty repoUri');
-    err.code = 'RPC_INVALID_PARAMS';
-    throw err;
+    throw Object.assign(new Error('RPC_INVALID_PARAMS: CreateWorktree requires non-empty repoUri'), {
+      code: 'RPC_INVALID_PARAMS'
+    });
   }
 }
 

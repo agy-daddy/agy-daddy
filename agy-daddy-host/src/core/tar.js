@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('fs');
@@ -130,8 +131,9 @@ function extractTarGzToDir(tgzBuffer, destDir, options = {}) {
     gunzipped = zlib.gunzipSync(tgzBuffer, { maxOutputLength });
   } catch (err) {
     if (err && (err.code === 'ERR_BUFFER_TOO_LARGE' || /Cannot create a Buffer larger than/i.test(err.message || ''))) {
-      const limitErr = new Error(`Tarball uncompressed size exceeds limit (${maxOutputLength} bytes)`);
-      limitErr.code = 'TARBALL_UNCOMPRESSED_TOO_LARGE';
+      const limitErr = Object.assign(new Error(`Tarball uncompressed size exceeds limit (${maxOutputLength} bytes)`), {
+        code: 'TARBALL_UNCOMPRESSED_TOO_LARGE'
+      });
       throw limitErr;
     }
     throw err;

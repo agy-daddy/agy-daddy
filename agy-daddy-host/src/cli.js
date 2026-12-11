@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @ts-check
 'use strict';
 
 const fs = require('fs');
@@ -645,7 +646,7 @@ async function main(argv = process.argv.slice(2)) {
     if (flags.json) {
       console.log(JSON.stringify(summary, null, 2));
     } else {
-      console.log(`✅ Agy-Daddy Launcher 已启动 (Bridge :${summary.port}, 插件 ${summary.activePlugins.length} 个, 托盘菜单项 ${summary.trayItems} 个)`);
+      console.log(`✅ Agy-Daddy Launcher 已启动 (Bridge :${summary.port}, 插件 ${summary.activePlugins.length} 个, 托盘菜单项 ${'trayItems' in summary ? summary.trayItems : 0} 个)`);
     }
     if (flags.once) {
       await controller.stop();
@@ -660,7 +661,6 @@ async function main(argv = process.argv.slice(2)) {
   }
 
   if (cmd === 'remote') {
-    const crypto = require('crypto');
     const cfgPath = path.join(getStateDir(), 'plugins-data', 'agy-daddy.remote', 'remote-config.json');
     const cfg = safeReadJsonSync(cfgPath, {
       port: 18765,
@@ -668,7 +668,7 @@ async function main(argv = process.argv.slice(2)) {
       channels: { loopback: true, lan: false, tailscale: false, bonjour: false, cloudflare: false }
     }).data || {};
     if (flags['reset-token']) {
-      cfg.token = crypto.randomBytes(24).toString('hex');
+      cfg.token = require('node:crypto').randomBytes(24).toString('hex');
       cfg.updatedAt = new Date().toISOString();
       safeWriteJsonSync(cfgPath, cfg);
     }
@@ -684,7 +684,6 @@ async function main(argv = process.argv.slice(2)) {
   }
 
   if (cmd === 'web') {
-    const crypto = require('crypto');
     const cfgPath = path.join(getStateDir(), 'plugins-data', 'agy-daddy.web', 'web-config.json');
     const existed = fs.existsSync(cfgPath);
     const cfg = safeReadJsonSync(cfgPath, {}, { quarantineCorrupt: false }).data || {};
@@ -692,7 +691,7 @@ async function main(argv = process.argv.slice(2)) {
     let dirty = !existed;
 
     if (tokenRotated || typeof cfg.token !== 'string' || !cfg.token.trim()) {
-      cfg.token = crypto.randomBytes(24).toString('hex');
+      cfg.token = require('node:crypto').randomBytes(24).toString('hex');
       dirty = true;
     }
 
@@ -1059,7 +1058,7 @@ async function main(argv = process.argv.slice(2)) {
       });
       if (res.needsNativeUninstallConfirm) {
         if (process.stdin.isTTY && process.stdout.isTTY) {
-          const info = res.nativeInfo || {};
+          const info = /** @type {Record<string, any>} */ (res.nativeInfo || {});
           console.error(`⚠️ 插件 ${target} 包含原生扩展，卸载将同步删除：${info.targetDir}`);
           if (info.declared) {
             const parts = [];
@@ -1132,9 +1131,7 @@ async function main(argv = process.argv.slice(2)) {
         try {
           const existing = svc.getSource(targetId);
           if (!existing) {
-            const err = new Error(`未找到指定的插件来源（${targetId}）`);
-            err.code = 'SOURCE_NOT_FOUND';
-            throw err;
+            throw Object.assign(new Error(`未找到指定的插件来源（${targetId}）`), { code: 'SOURCE_NOT_FOUND' });
           }
           const payload = buildSourcePayloadFromFlags(flags, existing);
           if (flags.test) {
@@ -1254,9 +1251,7 @@ async function main(argv = process.argv.slice(2)) {
       try {
         const sourceId = typeof flags.source === 'string' ? flags.source.trim() : null;
         if (sourceId && !svc.getSource(sourceId)) {
-          const err = new Error(`未找到指定的插件来源（${sourceId}）`);
-          err.code = 'SOURCE_NOT_FOUND';
-          throw err;
+          throw Object.assign(new Error(`未找到指定的插件来源（${sourceId}）`), { code: 'SOURCE_NOT_FOUND' });
         }
         let refreshResult = null;
         if (flags.refresh) {

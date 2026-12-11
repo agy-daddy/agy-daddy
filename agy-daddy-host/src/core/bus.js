@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const { REALMS } = require('../contracts/constants');

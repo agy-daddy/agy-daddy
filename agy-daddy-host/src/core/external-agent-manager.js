@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const crypto = require('node:crypto');
@@ -18,7 +19,7 @@ const MAX_SESSION_EVENTS = 2000;
 const KILL_GRACE_MS = 400;
 
 function makeError(code, message) {
-  const err = new Error(`${code}: ${message}`);
+  const err = /** @type {Error & Record<string, any>} */ (new Error(`${code}: ${message}`));
   err.code = code;
   return err;
 }
@@ -556,6 +557,10 @@ class ExternalAgentManager {
     } catch {}
   }
 
+  /**
+   * @param {string} pluginId
+   * @param {Record<string, any>} [def]
+   */
   registerPluginAdapter(pluginId, def = {}) {
     const cleanPluginId = String(pluginId || '').trim();
     if (!cleanPluginId) throw makeError('INVALID_PLUGIN', 'pluginId is required');
@@ -931,6 +936,7 @@ class ExternalAgentManager {
     const args = Array.isArray(spec.args) ? spec.args.map((a) => String(a)) : [];
     const cwd = typeof spec.cwd === 'string' && spec.cwd.trim() ? path.resolve(spec.cwd.trim()) : session.cwd;
     const envOverrides = sanitizeEnvOverrides(spec.env);
+    /** @type {Record<string, any>} */
     const mergedEnv = { ...process.env, ...envOverrides };
     const resolved = resolveBinaryAvailability(command, {
       env: this.checkEnv ? { ...this.checkEnv, ...envOverrides } : mergedEnv,
@@ -1013,7 +1019,7 @@ class ExternalAgentManager {
       if (typeof spec.onError === 'function') {
         try { spec.onError(err); } catch {}
       }
-      finalizeProc(null, err?.code || 'SPAWN_ERROR');
+      finalizeProc(null, /** @type {any} */ (err)?.code || 'SPAWN_ERROR');
     });
     child.on('close', (code, signal) => {
       finalizeProc(code, signal);

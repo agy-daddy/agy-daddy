@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const path = require('path');
@@ -73,6 +74,7 @@ function parseSubpathFromSpec(raw) {
   return sub || null;
 }
 
+/** @param {Record<string, any>} [entry] */
 function resolvePluginRemoteSources(entry = {}) {
   if (!entry || typeof entry !== 'object') {
     return { githubRepo: null, npmPackage: null, subpath: null, shortName: null, eligible: false };
@@ -345,8 +347,7 @@ class MarketplaceStatsService {
       });
       const status = Number(resp?.status || 0);
       if (!resp?.ok) {
-        const err = new Error(`HTTP ${status} for ${url}`);
-        err.status = status;
+        const err = Object.assign(new Error(`HTTP ${status} for ${url}`), { status });
         throw err;
       }
       return await resp.json();

@@ -6,6 +6,24 @@
 declare const __AGY_HOST_VERSION__: string;
 declare const __AGY_HOST_CSS__: string;
 declare const __AGY_LIGHTDOM_CSS__: string;
+declare var __AGY_HOST_BUILTIN_LOCALES__: Record<string, Record<string, unknown>>;
+
+declare var require: (<T = any>(id: string) => T) | undefined;
+declare var __dirname: string | undefined;
+declare var module: { exports: any } | undefined;
+
+declare module 'node:vm' {
+  const vm: any;
+  export = vm;
+}
+declare module 'node:fs' {
+  const fs: any;
+  export = fs;
+}
+declare module 'node:path' {
+  const path: any;
+  export = path;
+}
 
 interface AgyDaddyBootOptions {
   version?: string;
@@ -32,14 +50,14 @@ interface AgyDaddyHostRuntimeApi {
 declare var __AGY_DADDY_BOOT_OPTIONS__: AgyDaddyBootOptions | undefined;
 declare var __AGYDaddyHost: AgyDaddyHostRuntimeApi | undefined;
 
-declare var __AGY_FORMAT_UTILS__: Record<string, unknown> | undefined;
-declare var __AGY_REDACTOR__: Record<string, unknown> | undefined;
-declare var __AGYThemeEngine: Record<string, unknown> | undefined;
-declare var __AGYMarketplaceSourcesUI: Record<string, unknown> | undefined;
+declare var __AGY_FORMAT_UTILS__: Record<string, any> | undefined;
+declare var __AGY_REDACTOR__: Record<string, any> | undefined;
+declare var __AGYThemeEngine: Record<string, any> | undefined;
+declare var __AGYMarketplaceSourcesUI: Record<string, any> | undefined;
 declare var __AGYPluginPermissionsUI: {
   formatPermissionLabel?: (perm: string) => string;
-  [key: string]: unknown;
+  [key: string]: any;
 } | undefined;
-declare var __AGYNotificationsUI: Record<string, unknown> | undefined;
-declare var __AGYExternalAgentsUI: Record<string, unknown> | undefined;
-declare var __AGYSvgSanitizer: Record<string, unknown> | undefined;
+declare var __AGYNotificationsUI: Record<string, any> | undefined;
+declare var __AGYExternalAgentsUI: Record<string, any> | undefined;
+declare var __AGYSvgSanitizer: Record<string, any> | undefined;

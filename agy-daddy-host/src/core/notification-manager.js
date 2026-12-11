@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -219,9 +220,10 @@ class NotificationManager {
     const perms = Array.isArray(permissions) ? permissions : [];
     const assertPerm = (action) => {
       if (!perms.includes('notifications:channel')) {
-        const err = new Error(`PERMISSION_DENIED: ${pluginId} lacks notifications:channel for ${action}`);
-        err.code = 'PERMISSION_DENIED';
-        err.statusCode = 403;
+        const err = Object.assign(new Error(`PERMISSION_DENIED: ${pluginId} lacks notifications:channel for ${action}`), {
+          code: 'PERMISSION_DENIED',
+          statusCode: 403
+        });
         throw err;
       }
     };

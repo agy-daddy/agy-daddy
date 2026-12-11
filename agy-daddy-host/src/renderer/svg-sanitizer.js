@@ -576,8 +576,10 @@
     };
   }
 
-  const api = createSvgSanitizer();
-  api.createSvgSanitizer = createSvgSanitizer;
+  const api = {
+    ...createSvgSanitizer(),
+    createSvgSanitizer
+  };
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = api;

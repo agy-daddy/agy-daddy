@@ -8,6 +8,7 @@ INSTALL_DIR="${AGY_DADDY_INSTALL_DIR:-$HOME/.local/share/agy-daddy/host}"
 BIN_DIR="${AGY_DADDY_BIN_DIR:-$HOME/.local/bin}"
 FROM_TARBALL=""
 HOST_ONLY=0
+OFFICIAL_ALL=0
 NO_LAUNCHER=0
 NO_PATH=0
 UNINSTALL=0
@@ -27,6 +28,7 @@ Options:
   --bin-dir <dir>         CLI shim directory (default: ~/.local/bin)
   --from-tarball <file>   Install offline from a local @agy-daddy/host .tgz tarball
   --host-only             Install @agy-daddy/host only (skip official T0 plugins)
+  --all                   Install all official T0 plugins (default installs 4 core plugins)
   --no-launcher           Skip creating desktop launcher / app bundle
   --no-path               Skip PATH guidance output
   --uninstall             Remove installed host and CLI shim (preserves plugin data)
@@ -56,6 +58,8 @@ while [ "$#" -gt 0 ]; do
       FROM_TARBALL="$2"; shift 2 ;;
     --host-only)
       HOST_ONLY=1; shift ;;
+    --all)
+      OFFICIAL_ALL=1; shift ;;
     --no-launcher)
       NO_LAUNCHER=1; shift ;;
     --no-path)
@@ -359,9 +363,17 @@ echo "✅ 已安装 @agy-daddy/host (${RESOLVED_VERSION}) -> $INSTALL_DIR"
 echo "✅ 已创建命令入口 -> $BIN_DIR/agy-daddy"
 
 if [ "$HOST_ONLY" != "1" ]; then
-  echo "📦 正在安装官方内置插件 (tag=$TAG)..."
-  if ! AGY_DADDY_NPM_REGISTRY="$REGISTRY" "$BIN_DIR/agy-daddy" plugin install --official --tag "$TAG" --registry "$REGISTRY"; then
-    echo "⚠️ 部分或全部官方插件安装失败，可稍后重试: agy-daddy plugin install --official --tag $TAG" >&2
+  if [ "$OFFICIAL_ALL" = "1" ]; then
+    echo "📦 正在安装全部官方 T0 插件 (tag=$TAG)..."
+    if ! AGY_DADDY_NPM_REGISTRY="$REGISTRY" "$BIN_DIR/agy-daddy" plugin install --official --all --tag "$TAG" --registry "$REGISTRY"; then
+      echo "⚠️ 部分或全部官方插件安装失败，可稍后重试: agy-daddy plugin install --official --all --tag $TAG" >&2
+    fi
+  else
+    echo "📦 正在安装官方核心 4 件套插件 (tag=$TAG)..."
+    if ! AGY_DADDY_NPM_REGISTRY="$REGISTRY" "$BIN_DIR/agy-daddy" plugin install --official --tag "$TAG" --registry "$REGISTRY"; then
+      echo "⚠️ 部分或全部官方核心插件安装失败，可稍后重试: agy-daddy plugin install --official --tag $TAG" >&2
+    fi
+    echo "ℹ️ 其余官方插件可在 Antigravity 设置 → Discover 按需安装，或执行: agy-daddy plugin install --official --all"
   fi
 fi
 

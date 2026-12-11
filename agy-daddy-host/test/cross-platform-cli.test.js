@@ -362,6 +362,7 @@ test('installer supports Windows local paths, npm dist-tags, and plugin install 
       pluginsDir: optPluginsDir,
       npmRegistryUrl: baseUrl,
       tag: 'next',
+      all: true,
       registry: {
         schemaVersion: 1,
         plugins: [
@@ -387,6 +388,7 @@ test('installer supports Windows local paths, npm dist-tags, and plugin install 
       pluginsDir: optPluginsDir,
       npmRegistryUrl: baseUrl,
       tag: 'next',
+      all: true,
       registry: {
         schemaVersion: 1,
         plugins: [
@@ -397,7 +399,7 @@ test('installer supports Windows local paths, npm dist-tags, and plugin install 
     assert.equal(optBatch2.ok, true);
     assert.equal(readInstalledIndex({ stateDir: optStateDir }).plugins['agy-daddy.alpha'].enabled, true);
 
-    // Also smoke-check CLI invocation for `plugin install --official` with custom registry
+    // Also smoke-check CLI invocation for `plugin install --official` (default 4 core) vs `--official --all` (all 18 T0)
     const cliRes = await runAsync(
       process.execPath,
       [CLI_JS, 'plugin', 'install', '--official', '--tag', 'next', '--registry', baseUrl],
@@ -412,12 +414,223 @@ test('installer supports Windows local paths, npm dist-tags, and plugin install 
         }
       }
     );
-    // Uses default registry (18 internal official plugins against mock server returning 404 -> ok:false, exit 1)
+    // Uses default registry (4 core official plugins against mock server returning 404 -> ok:false, exit 1)
     assert.equal(cliRes.status, 1);
     const parsedCli = JSON.parse(cliRes.stdout);
     assert.equal(parsedCli.ok, false);
-    assert.equal(parsedCli.total, 18);
-    assert.equal(parsedCli.failedCount, 18);
+    assert.equal(parsedCli.coreOnly, true);
+    assert.equal(parsedCli.all, false);
+    assert.equal(parsedCli.total, 4);
+    assert.equal(parsedCli.availableOfficialCount, 18);
+    assert.equal(parsedCli.failedCount, 4);
+    assert.deepEqual(
+      parsedCli.failed.map((item) => item.id).sort(),
+      ['agy-daddy.context', 'agy-daddy.quota', 'agy-daddy.remote', 'agy-daddy.zh-cn']
+    );
+    assert.match(parsedCli.hint || '', /Discover/);
+    assert.match(parsedCli.hint || '', /--official --all/);
+    assert.match(cliRes.stderr, /Discover/);
+
+    const cliAllRes = await runAsync(
+      process.execPath,
+      [CLI_JS, 'plugin', 'install', '--official', '--all', '--tag', 'next', '--registry', baseUrl],
+      {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          AGY_DADDY_TEST_MODE: '1',
+          AGY_DADDY_STATE_DIR: path.join(tmp, 'cli-all-state'),
+          AGY_DADDY_PLUGINS_DIR: path.join(tmp, 'cli-all-plugins'),
+          AGY_DADDY_NPM_REGISTRY: baseUrl
+        }
+      }
+    );
+    assert.equal(cliAllRes.status, 1);
+    const parsedAllCli = JSON.parse(cliAllRes.stdout);
+    assert.equal(parsedAllCli.ok, false);
+    assert.equal(parsedAllCli.coreOnly, false);
+    assert.equal(parsedAllCli.all, true);
+    assert.equal(parsedAllCli.total, 18);
+    assert.equal(parsedAllCli.availableOfficialCount, 18);
+    assert.equal(parsedAllCli.failedCount, 18);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('official registry defaults to 4 core plugins, keeps all T0 visible in Discover, and preserves existing installed plugins', async () => {
+  const { loadRegistry, readInstalledIndex, CORE_OFFICIAL_PLUGIN_IDS } = require('../src/core/installer');
+  const { MarketplaceSourceService } = require('../src/core/marketplace-sources');
+  const reg = loadRegistry();
+  const t0Plugins = reg.plugins.filter((p) => (p.trustLevel || 'T0') === 'T0');
+  const defaultEnabledIds = t0Plugins.filter((p) => p.defaultEnabled !== false).map((p) => p.id).sort();
+  assert.deepEqual(defaultEnabledIds, [...CORE_OFFICIAL_PLUGIN_IDS].sort());
+  assert.equal(t0Plugins.length, 18);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-core4-e2e-'));
+  const pkgs = new Map();
+  for (const spec of [
+    { pkg: '@agy-daddy/plugin-zh-cn', id: 'agy-daddy.zh-cn' },
+    { pkg: '@agy-daddy/plugin-quota', id: 'agy-daddy.quota' },
+    { pkg: '@agy-daddy/plugin-context', id: 'agy-daddy.context' },
+    { pkg: '@agy-daddy/plugin-remote', id: 'agy-daddy.remote' },
+    { pkg: '@agy-daddy/plugin-usage', id: 'agy-daddy.usage' }
+  ]) {
+    const tgz = buildMinimalTarGz({
+      'package.json': JSON.stringify({ name: spec.pkg, version: '1.0.0' }),
+      'agy-plugin.json': JSON.stringify({
+        schemaVersion: 1,
+        id: spec.id,
+        publisher: 'agy-daddy',
+        name: spec.id.split('.')[1],
+        displayName: spec.id,
+        version: '1.0.0',
+        engines: { agyDaddy: '>=1.0.0 <2.0.0' },
+        world: 'isolated',
+        renderer: 'index.js'
+      }),
+      'index.js': 'module.exports = { activate() {} };\n'
+    });
+    pkgs.set(spec.pkg, {
+      tgz,
+      sha: `sha512-${crypto.createHash('sha512').update(tgz).digest('base64')}`
+    });
+  }
+
+  const server = http.createServer((req, res) => {
+    const reqPath = decodeURIComponent(req.url.split('?')[0]);
+    const addr = server.address();
+    for (const [pkgName, data] of pkgs.entries()) {
+      if (reqPath === `/${pkgName}`) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          name: pkgName,
+          'dist-tags': { latest: '1.0.0' },
+          versions: {
+            '1.0.0': {
+              dist: {
+                tarball: `http://127.0.0.1:${addr.port}/tarballs/${encodeURIComponent(pkgName)}.tgz`,
+                integrity: data.sha
+              }
+            }
+          }
+        }));
+        return;
+      }
+      if (reqPath === `/tarballs/${pkgName}.tgz`) {
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+        res.end(data.tgz);
+        return;
+      }
+    }
+    res.writeHead(404);
+    res.end('Not found');
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const stateDir = path.join(tmp, 'state');
+  const pluginsDir = path.join(tmp, 'plugins');
+  const testRegistry = {
+    schemaVersion: 1,
+    plugins: [
+      { id: 'agy-daddy.zh-cn', trustLevel: 'T0', npmPackage: '@agy-daddy/plugin-zh-cn', defaultEnabled: true },
+      { id: 'agy-daddy.quota', trustLevel: 'T0', npmPackage: '@agy-daddy/plugin-quota', defaultEnabled: true },
+      { id: 'agy-daddy.context', trustLevel: 'T0', npmPackage: '@agy-daddy/plugin-context', defaultEnabled: true },
+      { id: 'agy-daddy.remote', trustLevel: 'T0', npmPackage: '@agy-daddy/plugin-remote', defaultEnabled: true },
+      { id: 'agy-daddy.usage', trustLevel: 'T0', npmPackage: '@agy-daddy/plugin-usage', defaultEnabled: false }
+    ]
+  };
+
+  try {
+    // 1. Default official install installs only the 4 core plugins
+    const defaultRes = await installOfficialPlugins({
+      stateDir,
+      pluginsDir,
+      npmRegistryUrl: baseUrl,
+      registry: testRegistry
+    });
+    assert.equal(defaultRes.ok, true, JSON.stringify(defaultRes.failed));
+    assert.equal(defaultRes.coreOnly, true);
+    assert.equal(defaultRes.installedCount, 4);
+    assert.deepEqual(
+      defaultRes.installed.map((x) => x.id).sort(),
+      [...CORE_OFFICIAL_PLUGIN_IDS].sort()
+    );
+    const idxAfterDefault = readInstalledIndex({ stateDir });
+    assert.equal(Boolean(idxAfterDefault.plugins['agy-daddy.usage']), false);
+
+    // 2. Discover (marketplace list) still exposes all official T0 plugins including non-core ones
+    const mktSvc = new MarketplaceSourceService({ stateDir, pluginsDir });
+    const snap = mktSvc.getCatalogSnapshot({ installedIds: new Set(Object.keys(idxAfterDefault.plugins || {})) });
+    const officialCatalogEntries = snap.marketplace.entriesBySource.official || [];
+    for (const p of t0Plugins) {
+      assert.ok(officialCatalogEntries.some((e) => e.id === p.id), `Discover catalog missing ${p.id}`);
+    }
+
+    // 3. Existing user who installed agy-daddy.usage (or via --all) keeps it installed & enabled across core-only re-run
+    const allRes = await installOfficialPlugins({
+      stateDir,
+      pluginsDir,
+      npmRegistryUrl: baseUrl,
+      all: true,
+      defaultEnabled: true,
+      registry: testRegistry
+    });
+    assert.equal(allRes.ok, true);
+    assert.equal(allRes.installedCount, 5);
+    assert.equal(readInstalledIndex({ stateDir }).plugins['agy-daddy.usage'].enabled, true);
+
+    const rerunDefault = await installOfficialPlugins({
+      stateDir,
+      pluginsDir,
+      npmRegistryUrl: baseUrl,
+      registry: testRegistry
+    });
+    assert.equal(rerunDefault.ok, true);
+    assert.equal(rerunDefault.installedCount, 4);
+    const idxAfterRerun = readInstalledIndex({ stateDir });
+    assert.equal(idxAfterRerun.plugins['agy-daddy.usage'].enabled, true);
+
+    // 4. Stale remote registry cache marking non-core plugins defaultEnabled:true still installs only the 4 core plugins
+    const { getMarketplaceCatalogCachePath } = require('../src/core/paths');
+    const staleStateDir = path.join(tmp, 'stale-cache-state');
+    const stalePluginsDir = path.join(tmp, 'stale-cache-plugins');
+    const cachePath = getMarketplaceCatalogCachePath({ stateDir: staleStateDir });
+    fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+    fs.writeFileSync(cachePath, JSON.stringify({
+      schemaVersion: 1,
+      sources: {
+        official: {
+          registry: {
+            schemaVersion: 1,
+            plugins: [
+              { id: 'agy-daddy.zh-cn', trustLevel: 'T0', npmPackage: '@agy-daddy/plugin-zh-cn', defaultEnabled: true },
+              { id: 'agy-daddy.quota', trustLevel: 'T0', npmPackage: '@agy-daddy/plugin-quota', defaultEnabled: true },
+              { id: 'agy-daddy.context', trustLevel: 'T0', npmPackage: '@agy-daddy/plugin-context', defaultEnabled: true },
+              { id: 'agy-daddy.remote', trustLevel: 'T0', npmPackage: '@agy-daddy/plugin-remote', defaultEnabled: true },
+              { id: 'agy-daddy.usage', trustLevel: 'T0', npmPackage: '@agy-daddy/plugin-usage', defaultEnabled: true }
+            ]
+          }
+        }
+      }
+    }), 'utf8');
+
+    const staleCacheRes = await installOfficialPlugins({
+      stateDir: staleStateDir,
+      pluginsDir: stalePluginsDir,
+      npmRegistryUrl: baseUrl
+    });
+    assert.equal(staleCacheRes.ok, true, JSON.stringify(staleCacheRes.failed));
+    assert.equal(staleCacheRes.coreOnly, true);
+    assert.equal(staleCacheRes.availableOfficialCount, 5);
+    assert.equal(staleCacheRes.installedCount, 4);
+    assert.deepEqual(
+      staleCacheRes.installed.map((x) => x.id).sort(),
+      [...CORE_OFFICIAL_PLUGIN_IDS].sort()
+    );
+    assert.equal(Boolean(readInstalledIndex({ stateDir: staleStateDir }).plugins['agy-daddy.usage']), false);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tmp, { recursive: true, force: true });

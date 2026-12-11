@@ -3,6 +3,7 @@
 ## Commands (免询问可直接执行)
 - verify: `npm run verify` (build + 12 static/registry gates + monorepo tests)
 - gates: `npm run verify:gates`
+- typecheck: `npm run typecheck` (Node + Renderer `checkJs` across host, scripts, registry, and all 23 official plugins; also `npm run typecheck:node` / `npm run typecheck:renderer`)
 - test: `npm run test` (or `npm test` inside a package; `web/` subpackages use `npm run typecheck && npm test`)
 - test:target: `npm run test:target -- <pkg-or-test-file>`（或 `node scripts/monorepo.js test <pkg-or-test-file>`）对单包/单文件施加外层进程组硬超时（`TEST_FILE_TIMEOUT_MS` / `MONOREPO_TEST_TIMEOUT_MS`）、`NODE_OPTIONS` 堆上限（`MONOREPO_TEST_MAX_OLD_SPACE_MB=2048`）、RSS 熔断（`MONOREPO_TEST_MAX_RSS_MB=3072`）与并发限制（`MONOREPO_TEST_CONCURRENCY=4`）。
 - 本地回环与沙箱说明：`npm run verify` / `npm test` 依赖本地回环端口（`127.0.0.1`）。在沙箱化 Agent 环境中运行时需放开网络沙箱（`BypassSandbox: true`），并绕过缓冲型命令改写（如使用 `rtk bypass npm run verify` 或直接调用 `node scripts/monorepo.js verify`），避免输出被缓冲成 0 字节黑盒；单包测试默认硬超时 `180_000` ms（可用 `MONOREPO_TEST_TIMEOUT_MS` 覆写）。

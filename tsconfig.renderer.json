@@ -67,7 +67,22 @@
     "agy-daddy-plugin-pet/src/renderer.js",
     "agy-daddy-plugin-pet/src/shared/pet-canvas-stage.js",
     "agy-daddy-plugin-template/src/renderer.js",
-    "agy-daddy-plugin-template/src/styles.js"
+    "agy-daddy-plugin-template/src/styles.js",
+    "agy-daddy-plugin-remote/src/renderer.js",
+    "agy-daddy-plugin-remote/src/remote-client.js",
+    "agy-daddy-plugin-viewer/src/renderer.js",
+    "agy-daddy-plugin-viewer/src/i18n.js",
+    "agy-daddy-plugin-viewer/src/styles.js",
+    "agy-daddy-plugin-viewer/src/constants.js",
+    "agy-daddy-plugin-viewer/src/commit-message.js",
+    "agy-daddy-plugin-viewer/src/ui/**/*.js",
+    "agy-daddy-plugin-usage/src/renderer.js",
+    "agy-daddy-plugin-usage/src/budget-forecast.js",
+    "agy-daddy-plugin-usage/src/color-schemes.js",
+    "agy-daddy-plugin-usage/src/heatmap-svg.js",
+    "agy-daddy-plugin-usage/src/history-chart-svg.js",
+    "agy-daddy-plugin-usage/src/pricing-ledger.js",
+    "agy-daddy-plugin-usage/src/share-card.js"
   ],
   "exclude": [
     "**/node_modules/**",

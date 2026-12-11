@@ -592,6 +592,45 @@ test('official registry defaults to 4 core plugins, keeps all T0 visible in Disc
     assert.equal(rerunDefault.installedCount, 4);
     const idxAfterRerun = readInstalledIndex({ stateDir });
     assert.equal(idxAfterRerun.plugins['agy-daddy.usage'].enabled, true);
+
+    // 4. Stale remote registry cache marking non-core plugins defaultEnabled:true still installs only the 4 core plugins
+    const { getMarketplaceCatalogCachePath } = require('../src/core/paths');
+    const staleStateDir = path.join(tmp, 'stale-cache-state');
+    const stalePluginsDir = path.join(tmp, 'stale-cache-plugins');
+    const cachePath = getMarketplaceCatalogCachePath({ stateDir: staleStateDir });
+    fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+    fs.writeFileSync(cachePath, JSON.stringify({
+      schemaVersion: 1,
+      sources: {
+        official: {
+          registry: {
+            schemaVersion: 1,
+            plugins: [
+              { id: 'agy-daddy.zh-cn', trustLevel: 'T0', npmPackage: '@agy-daddy/plugin-zh-cn', defaultEnabled: true },
+              { id: 'agy-daddy.quota', trustLevel: 'T0', npmPackage: '@agy-daddy/plugin-quota', defaultEnabled: true },
+              { id: 'agy-daddy.context', trustLevel: 'T0', npmPackage: '@agy-daddy/plugin-context', defaultEnabled: true },
+              { id: 'agy-daddy.remote', trustLevel: 'T0', npmPackage: '@agy-daddy/plugin-remote', defaultEnabled: true },
+              { id: 'agy-daddy.usage', trustLevel: 'T0', npmPackage: '@agy-daddy/plugin-usage', defaultEnabled: true }
+            ]
+          }
+        }
+      }
+    }), 'utf8');
+
+    const staleCacheRes = await installOfficialPlugins({
+      stateDir: staleStateDir,
+      pluginsDir: stalePluginsDir,
+      npmRegistryUrl: baseUrl
+    });
+    assert.equal(staleCacheRes.ok, true, JSON.stringify(staleCacheRes.failed));
+    assert.equal(staleCacheRes.coreOnly, true);
+    assert.equal(staleCacheRes.availableOfficialCount, 5);
+    assert.equal(staleCacheRes.installedCount, 4);
+    assert.deepEqual(
+      staleCacheRes.installed.map((x) => x.id).sort(),
+      [...CORE_OFFICIAL_PLUGIN_IDS].sort()
+    );
+    assert.equal(Boolean(readInstalledIndex({ stateDir: staleStateDir }).plugins['agy-daddy.usage']), false);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tmp, { recursive: true, force: true });

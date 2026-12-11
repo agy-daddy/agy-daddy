@@ -1356,6 +1356,7 @@ const CORE_OFFICIAL_PLUGIN_IDS = Object.freeze([
   'agy-daddy.context',
   'agy-daddy.remote'
 ]);
+const CORE_OFFICIAL_PLUGIN_ID_SET = new Set(CORE_OFFICIAL_PLUGIN_IDS);
 
 async function installOfficialPlugins(options = {}) {
   const registry = options.registry || loadRegistry(options);
@@ -1366,9 +1367,12 @@ async function installOfficialPlugins(options = {}) {
     (entry) => entry && entry.id && (entry.trustLevel || 'T0') === 'T0' && entry.npmPackage
   );
   const installAll = Boolean(options.all);
+  const useCoreAllowlist = !options.registry || allOfficial.some((entry) => CORE_OFFICIAL_PLUGIN_ID_SET.has(entry.id));
   const official = installAll
     ? allOfficial
-    : allOfficial.filter((entry) => entry.defaultEnabled !== false);
+    : (useCoreAllowlist
+        ? allOfficial.filter((entry) => CORE_OFFICIAL_PLUGIN_ID_SET.has(entry.id) && entry.defaultEnabled !== false)
+        : allOfficial.filter((entry) => entry.defaultEnabled !== false));
   const tag = String(options.tag || 'latest').trim() || 'latest';
   const sourceMode = options.source === 'registry' ? 'registry' : 'npm';
   const installed = [];

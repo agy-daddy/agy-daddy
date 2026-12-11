@@ -1,110 +1,65 @@
-English | [简体中文](./agy-daddy-.github/README_zh.md) | [Docs Site (EN)](https://agy-daddy.github.io/agy-daddy/) | [文档站 (中文)](https://agy-daddy.github.io/agy-daddy/zh/)
+简体中文 | [English](./README.en.md) | [文档站 (中文)](https://agy-daddy.github.io/agy-daddy/zh/) | [Docs Site (EN)](https://agy-daddy.github.io/agy-daddy/)
 
 # Agy-Daddy
 
-A **100% zero-patch Chrome DevTools Protocol (CDP)** open plugin host and official plugin ecosystem monorepo for **Google Antigravity Desktop**.
+**面向 Google Antigravity 桌面端的 100% 零改包（Zero-Patch）CDP 开放插件底座与官方插件生态**——不修改 `app.asar` 与二进制文件，一键解锁 10 语汉化、用量/额度监控、Hunk 级 Git Diff 审批、Discover 插件市场、PC Web 工作台与手机远程遥控。
 
-Agy-Daddy extends Antigravity without modifying `app.asar` or application binaries. It combines a thin declarative microkernel host (`@agy-daddy/host`), a sandboxed `isolated`-world plugin ecosystem, an in-host **Discover** marketplace backed by a SHA-512 trust registry, and automated static/fixture compatibility gates.
-
----
-
-## v1.2.0 Highlights
-
-- **100% Zero-Patch CDP Architecture**: Attaches externally via Chrome DevTools Protocol—zero modifications to `app.asar` or binary files, surviving Antigravity client updates cleanly.
-- **Zero-Node Out-of-the-Box Setup**: Cross-platform launcher wrappers and one-click install scripts automatically reuse Antigravity's built-in Electron runtime (`ELECTRON_RUN_AS_NODE=1`) to bootstrap `@agy-daddy/host` and official plugins.
-- **15 Official `T0` Plugins + 3 Reviewed `T1` Plugins**: Full-stack productivity matrix across 4 layers—proxy gateway, 10-language UI translation, CLI launcher, context & usage telemetry, model quota monitor, chat navigation & multi-format export, omni file viewer & Git Diff reviewer, customizations center, composer quick actions & secret redaction, visual theme, desktop companion pet, PC Web workbench, Mobile Remote PWA, plus `T1` plugins (`agy-daddy.design`, `community.telegram-notifier`, `community.pi-agent`).
-- **In-Host Discover Marketplace & Three-Tier Trust (`T0`/`T1`/`T2`)**: Browse, filter, install, update, pin, and audit plugins directly inside Antigravity or via CLI, with strict `isolated`-world sandboxing, Node `--permission` enforcement, and capability audit logs.
-- **v1.2.0 Open Host Platform**: Declarative `rightSidebar.entries`, native `settingsPage.injections`, `host.notifications` channels, pre-send secret `redactor` & `audit`, `host.git` / `host.github` hunk-level review with recovery points, and `host.agents` external CLI agent adapter (`community.pi-agent`).
-- **Dual-End Synergy (PC Web + Mobile Remote PWA)**: Manage workspaces, Git Diffs, and conversations from a desktop browser (`@agy-daddy/plugin-web`) or remotely on mobile (`@agy-daddy/plugin-remote`) over Cloudflare Tunnel.
+<p align="center">
+  <img src="./docs/assets/demo.gif" alt="Agy-Daddy 15 秒核心功能演示" width="840" />
+</p>
 
 ---
 
-## System Architecture
+## 解决的 6 个真实痛点
 
-```mermaid
-flowchart TB
-    subgraph Client["Google Antigravity Desktop (Unpatched)"]
-        MainWorld["Renderer Main World<br/>(Untouched app.asar)"]
-        IsoWorld["Chrome Isolated World<br/>(Shadow DOM Topbar, Popovers, Right Sidebar, Settings)"]
-        MainWorld <-->|"__agy_xworld_<nonce>"| IsoWorld
-    end
+1. **改包补丁一升级就失效**：传统解包 `app.asar` 的方案每次 Antigravity 更新都会被覆盖或破坏签名；Agy-Daddy 仅通过外部 Chrome DevTools Protocol（`--remote-debugging-port=0`）挂载，客户端升级零破坏，停掉宿主即恢复原生状态。
+2. **全英文界面与思考过程阅读吃力**：提供 10 种语言可逆界面汉化（`agy-daddy.zh-cn`），支持无重启切换与零 Token 标题/思考过程翻译，不污染代码块与对话内容。
+3. **上下文悬崖与模型配额盲区**：顶栏实时显示当前上下文窗口、累计 Token、生成速率与 `240K / 328K` 缓存悬崖预警，并聚合 Gemini / Claude 双池配额与 5h/周重置倒计时。
+4. **Agent 批量改代码难以逐块审阅**：右侧栏内置文件与 Hunk 级 Git Diff 审批中心（Accept / Revert + 自动恢复点），高危操作可经独立审批中心二次确认。
+5. **离开电脑后无法盯任务或远程批准**：内置本地 PC Web 工作台（`127.0.0.1:18767`）与手机遥控 PWA（`18765`，默认关闭外网暴露，按需开启 Cloudflare Tunnel），随时查看进度并交互。
+6. **担心第三方插件越权或泄露密钥**：所有 UI 扩展运行在 Chrome `isolated` 隔离世界与 Shadow DOM 中，插件进程受 Node `--permission` 沙箱与 `T0/T1/T2` 三层信任门禁约束，并附带发送前密钥脱敏拦截（`redactor`）与敏感能力审计日志（`audit`）。
 
-    subgraph Host["@agy-daddy/host (Node.js >= 22.4.0 / Electron Node)"]
-        CDP["CDP Injector & RPC Allowlist Proxy"]
-        Bus["Four-Realm Event & Service Bus"]
-        Workers["Isolated Plugin Workers<br/>(Node --permission + Capability Policy)"]
-        Platform["v1.2.0 Open Host APIs<br/>(git / github / notifications / redactor / audit / agents)"]
-        CDP <--> Bus
-        Bus <--> Workers
-        Workers --> Platform
-    end
+---
 
-    subgraph Surfaces["External & Governance Surfaces"]
-        PCWeb["PC Web Workbench<br/>(127.0.0.1:18767)"]
-        MobilePWA["Mobile Remote PWA<br/>(18765 + Cloudflare Tunnel)"]
-        Registry["agy-daddy-registry<br/>(SHA-512 + 15 Anchors)"]
-    end
+## 复制这段话发给 Antigravity，让它自己装好
 
-    IsoWorld <-->|"CDP + Local Bridge"| CDP
-    Bus <--> PCWeb
-    Bus <--> MobilePWA
-    Registry -.->|"Trust & Manifest Verification"| Workers
+如果你已经在用 **Google Antigravity**（或其他支持终端的 AI Coding Agent），直接复制下面这段话发送给它，即可自动完成环境预检、安装与校验：
+
+```text
+请严格按照 https://raw.githubusercontent.com/agy-daddy/agy-daddy/main/docs/INSTALL_AGENT.md（或本地仓库 docs/INSTALL_AGENT.md）中的步骤，为我安装并校验 Agy-Daddy：
+1. 先探测当前操作系统与 Node.js 版本；若无 Node.js >= 22.4.0，优先使用官方一键安装脚本（install.sh / install.ps1，会自动复用 Antigravity 内置 Electron 运行时，不需要 sudo）。
+2. 安装完成后将 CLI 目录加入当前会话 PATH，运行 `agy-daddy doctor --json` 与 `agy-daddy plugin list` 核对安装结果。
+3. 运行 `agy-daddy live`（或 `agy-daddy launcher`）启动底座并回报实际执行输出；如遇 macOS 未签名拦截或路径问题，按 INSTALL_AGENT.md 第 5 节排查。
 ```
 
----
-
-## v1.2.0 Showcase
-
-All screenshots below were captured on `terminal-mac` running Antigravity with `agy-daddy` v1.2.0 (see [`docs/assets/screenshots/MANIFEST.md`](./docs/assets/screenshots/MANIFEST.md)).
-
-| Unified Topbar & Quota Popover | In-Host Discover Marketplace |
-|:---:|:---:|
-| [![Unified Topbar and Popover](./docs/assets/screenshots/topbar-and-popover.png)](./docs/assets/screenshots/topbar-and-popover.png)<br><sub>**Unified Topbar & Popovers**: Shadow DOM telemetry capsules (`usage`, `quota`, `cli`, `proxy`, `customizations`) and real-time quota countdowns.</sub> | [![Discover Marketplace](./docs/assets/screenshots/discover-marketplace.png)](./docs/assets/screenshots/discover-marketplace.png)<br><sub>**Discover Marketplace**: Browse official and community sources, filter by category or trust tier (`T0`/`T1`/`T2`), and install with one click.</sub> |
-| **Native Plugins Enhanced View (20K Budget)** | **Right Sidebar: Git Diff Review** |
-| [![Native Plugins Enhanced View](./docs/assets/screenshots/customizations-center.png)](./docs/assets/screenshots/customizations-center.png)<br><sub>**Native Plugins Enhanced View (`@agy-daddy/plugin-customizations`)**: Manage global and workspace `.agents/` Skills, Rules, Hooks, MCP, and 20K context budget.</sub> | [![Right Sidebar Git Review](./docs/assets/screenshots/right-sidebar-git-review.png)](./docs/assets/screenshots/right-sidebar-git-review.png)<br><sub>**Git Diff Review (`@agy-daddy/plugin-viewer`)**: File & hunk-level Accept/Revert with automatic recovery points and GitHub Issue/PR views.</sub> |
-| **Right Sidebar: External Agents (`pi-agent`)** | **Native Settings Center & Notifications** |
-| [![Right Sidebar External Agent](./docs/assets/screenshots/right-sidebar-external-agent.png)](./docs/assets/screenshots/right-sidebar-external-agent.png)<br><sub>**External Agents (`community.pi-agent`)**: Connect local CLI agents via `host.agents` with runtime detection, install guidance, and context handoff.</sub> | [![Settings Center](./docs/assets/screenshots/settings-center.png)](./docs/assets/screenshots/settings-center.png)<br><sub>**Native Settings Integration**: Declarative plugin schemas, notification channels, and redacted credential storage inside Antigravity settings.</sub> |
-| **Chat Navigation & Pre-Send Redaction** | **Enhanced Sidebar & Desktop Pet** |
-| [![Chat Nav and Composer](./docs/assets/screenshots/chat-nav-and-composer.png)](./docs/assets/screenshots/chat-nav-and-composer.png)<br><sub>**Chat-Nav & Composer**: Floating turn navigation, multi-format export, quick prompt actions, and pre-send secret redaction guard.</sub> | [![Sidebar and Pet](./docs/assets/screenshots/sidebar-and-pet.png)](./docs/assets/screenshots/sidebar-and-pet.png)<br><sub>**Sidebar & Companion Pet**: Workspace/worktree grouping (`@agy-daddy/plugin-sidebar`) and token-reactive desktop pet (`@agy-daddy/plugin-pet`).</sub> |
-| **PC Web Workbench (`18767`)** | **Mobile Remote PWA (`18765`)** |
-| [![PC Web Workbench](./docs/assets/screenshots/pc-web-workbench.png)](./docs/assets/screenshots/pc-web-workbench.png)<br><sub>**PC Web Workbench (`@agy-daddy/plugin-web`)**: Three-column browser workbench with live chat, workspace tree, Git Diff, and host console.</sub> | [![Mobile Remote PWA](./docs/assets/screenshots/mobile-remote-pwa.png)](./docs/assets/screenshots/mobile-remote-pwa.png)<br><sub>**Mobile Remote PWA (`@agy-daddy/plugin-remote`)**: Responsive mobile client with Git worktree switching, staging, and Cloudflare Tunnel support.</sub> |
+> 给 Agent 执行的零歧义安装、校验、回滚与排障完整手册见：[`docs/INSTALL_AGENT.md`](./docs/INSTALL_AGENT.md)。
 
 ---
 
-## Quick Start & Installation
+## 快速安装与下载
 
-> **Prerequisite**: Install **Google Antigravity Desktop** first.
+> **前置条件**：本机已安装 **Google Antigravity 桌面端**。
 
-### Option 1: Cross-Platform Launcher Wrappers (Zero Node.js Required)
+### 方式一：三平台启动包装器（免装 Node.js / npm，推荐）
 
-Download, extract, and launch—no Node.js or npm needed.
+下载即可运行，无需预先安装 Node.js 或 npm（自动复用 Antigravity 内置 Electron 运行时）：
 
-| Platform | Asset File | Direct Download |
+| 平台 | 资产文件名 | 下载直链 |
 |---|---|---|
-| **macOS** (Universal 14+) | `agy-daddy-launcher-macos.dmg` | [Download macOS DMG](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-macos.dmg) |
-| **Windows** (x64 / ARM64) | `agy-daddy-launcher-windows-setup.exe` | [Download Windows Setup](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-windows-setup.exe) |
-| **Linux** (Debian / Ubuntu / Mint) | `agy-daddy-launcher-linux.deb` | [Download Linux .deb](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-linux.deb) |
-| **Linux** (Fedora / RHEL / openSUSE) | `agy-daddy-launcher-linux.rpm` | [Download Linux .rpm](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-linux.rpm) |
-| **Linux** (Universal x86_64) | `agy-daddy-launcher-linux.AppImage` | [Download Linux AppImage](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-linux.AppImage) |
-| **SHA-256 Checksums** | `agy-daddy-wrappers-sha256sums.txt` | [Download SHA256SUMS](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-wrappers-sha256sums.txt) |
+| **macOS**（Universal 14+） | `agy-daddy-launcher-macos.dmg` | [下载 macOS DMG](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-macos.dmg) |
+| **Windows**（x64 / ARM64） | `agy-daddy-launcher-windows-setup.exe` | [下载 Windows 安装程序](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-windows-setup.exe) |
+| **Linux**（Debian / Ubuntu / Mint） | `agy-daddy-launcher-linux.deb` | [下载 Linux .deb](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-linux.deb) |
+| **Linux**（Fedora / RHEL / openSUSE） | `agy-daddy-launcher-linux.rpm` | [下载 Linux .rpm](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-linux.rpm) |
+| **Linux**（通用 x86_64） | `agy-daddy-launcher-linux.AppImage` | [下载 Linux AppImage](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-launcher-linux.AppImage) |
+| **SHA-256 校验清单** | `agy-daddy-wrappers-sha256sums.txt` | [下载 SHA256SUMS](https://github.com/agy-daddy/agy-daddy/releases/latest/download/agy-daddy-wrappers-sha256sums.txt) |
 
-Verify checksums after downloading:
+- **macOS**：打开 `.dmg` 并将 `Agy-Daddy Launcher.app` 拖入 **Applications（应用程序）**。若 Gatekeeper 拦截未签名包，请在应用程序中右键 →「打开」，或执行 `xattr -cr '/Applications/Agy-Daddy Launcher.app'`。
+- **Windows**：运行 `agy-daddy-launcher-windows-setup.exe` 完成免管理员安装。若 SmartScreen 提示，点击「更多信息」→「仍要运行」；卸载可在「应用和功能」中完成。
+- **Linux**：使用 `sudo apt install ./agy-daddy-launcher-linux.deb` 或 `sudo dnf install ./agy-daddy-launcher-linux.rpm` 安装后运行 `agy-daddy-launcher`；x86_64 也可使用 `.AppImage`。托盘功能需 Python 3 + PyGObject + GTK 3（`python3-gi`、`gir1.2-gtk-3.0`）。
 
-```sh
-# macOS / Linux
-shasum -a 256 -c agy-daddy-wrappers-sha256sums.txt
+### 方式二：一键脚本安装（免装 Node.js）
 
-# Windows (PowerShell)
-Get-FileHash .\agy-daddy-launcher-windows-setup.exe -Algorithm SHA256
-```
-
-- **macOS**: Open the `.dmg` and drag `Agy-Daddy Launcher.app` into **Applications**. If Gatekeeper blocks an unsigned copy, right-click the app in Applications → **Open**, or run `xattr -cr '/Applications/Agy-Daddy Launcher.app'`.
-- **Windows**: Run `agy-daddy-launcher-windows-setup.exe` (no administrator rights required). If SmartScreen prompts, choose **More info** → **Run anyway**. Uninstall anytime from Windows **Apps & features**.
-- **Linux**: Install via `sudo apt install ./agy-daddy-launcher-linux.deb` or `sudo dnf install ./agy-daddy-launcher-linux.rpm`, then run `agy-daddy-launcher` (or launch from your application menu). On x86_64 you can also run `chmod +x agy-daddy-launcher-linux.AppImage && ./agy-daddy-launcher-linux.AppImage` (ARM64 Linux can use `.deb`, `.rpm`, or the one-click script below). Tray support requires Python 3 + PyGObject + GTK 3 (`python3-gi`, `gir1.2-gtk-3.0`).
-
-### Option 2: One-Click Script Install (Zero Node.js Required)
-
-Automatically verifies SHA-512 integrity and installs `@agy-daddy/host` + all 15 official `T0` plugins:
+自动校验 SHA-512 完整性并安装 `@agy-daddy/host` 与全部官方 `T0` 插件：
 
 ```sh
 # macOS / Linux
@@ -116,111 +71,119 @@ curl -fsSL https://raw.githubusercontent.com/agy-daddy/agy-daddy/main/scripts/in
 irm https://raw.githubusercontent.com/agy-daddy/agy-daddy/main/scripts/install.ps1 | iex
 ```
 
-### Option 3: npm / CLI Install (Node.js `>= 22.4.0`)
+### 方式三：通过 npm / CLI 安装（Node.js `>= 22.4.0`）
 
 ```sh
-# 1. Install host CLI globally
+# 1. 全局安装底座 CLI
 npm install -g @agy-daddy/host
 
-# 2. Install all 15 official T0 plugins
+# 2. 一键安装全部官方 T0 插件
 agy-daddy plugin install --official
 
-# 3. Install optional T1 plugins (examples)
+# 3. 按需安装可选 T1 插件（示例）
 agy-daddy plugin install community.pi-agent
 agy-daddy plugin install community.telegram-notifier
 
-# 4. Run diagnostics and start live CDP injection or tray launcher
+# 4. 运行环境诊断并启动 CDP 热注入或系统托盘
 agy-daddy doctor --json
 agy-daddy live
 agy-daddy launcher
 ```
 
-For full details on Discover Marketplace, Git/local installs, and trust approvals, see the **[Plugin Installation & Management Guide](./docs/guides/plugin-installation.md)**.
+> 更多安装参数、Discover 市场与卸载方式请参阅 [`docs/INSTALL_AGENT.md`](./docs/INSTALL_AGENT.md)、[`docs/guides/plugin-installation.zh-CN.md`](./docs/guides/plugin-installation.zh-CN.md) 与 [`SECURITY.md`](./SECURITY.md)。
 
 ---
 
-## Core Usage
+## 生态同类项目对比（2026-12 核查）
 
-- **Discover Marketplace**: Open Antigravity Settings → **Agy-Daddy** → **Discover**, or run `agy-daddy marketplace list` to browse and install plugins by trust tier (`T0` / `T1` / `T2`).
-- **PC Web & Mobile Remote**: Run `agy-daddy web` to open the local PC Web Workbench (`127.0.0.1:18767`), or `agy-daddy remote` to view the Mobile Remote PWA link and QR pairing code (`18765`, with optional Cloudflare Tunnel).
-- **Pre-Send Redaction & Capability Audit**: Run `agy-daddy redact "<text>" --json` to test secret detection locally, and `agy-daddy audit list` / `agy-daddy audit stats` to inspect sensitive capability usage.
-- **Git Diff Approval & External Agents**: Open the right sidebar in Antigravity to review/accept/revert Git hunks with automatic recovery points, or switch to the External Agent tab (`community.pi-agent`) to delegate tasks with selective context handoff.
+| 项目 | 开源协议 | 接入机制 | 核心定位与覆盖能力 | 跨平台 & 安装门槛 | 各自优势与适用场景 |
+|---|---|---|---|---|---|
+| **[Agy-Daddy](https://github.com/agy-daddy/agy-daddy)** | MIT | 零改包 CDP + 沙盒插件宿主 | 全栈插件平台（18 个官方 `T0` 插件：10 语汉化、用量/额度、Git Diff 审查、审批/生命周期、Discover 市场、PC Web、手机遥控 PWA） | macOS / Windows / Linux；提供免 Node 启动器与一键脚本（macOS 暂未签名，需右键打开或 `xattr -cr`） | 适合希望一站式扩展、需要插件隔离/市场或手机远程审批的用户；首次默认套件偏重 |
+| **[agy-powertools](https://github.com/WhiteBr1ck/agy-powertools)** | MIT | 零改包 CDP + 只读本地数据库 | 界面汉化、类 Codex 紧凑排版、阶段汇报、上下文/缓存监控、会话分支、用量面板 | macOS / Windows / Linux；需 Node.js `>= 22.13` + 平台安装脚本 | 社区高星成熟方案，排版与本地用量面板体验成熟，适合偏好开箱即用增强套件的用户 |
+| **[antigravity-context-viewer](https://github.com/elviscjn-cjn/antigravity-context-viewer)** | MIT | `plugin.json` + Sidecar + CDP 注入 | 上下文窗口/额度/TPS/热力图/费用监控、自动切模型、免改包 i18n、统一 CLI | 跨平台；支持官方插件格式与 CLI 集成 | 专注上下文与用量可观测性，指标细腻且支持官方插件分发格式，轻量无多余模块 |
+| **[antigravity-langpack](https://github.com/CHANPAJN/antigravity-langpack)** | MIT | 零改包 CDP 守护进程 | 专注 15 种语言界面本地化（DOM 隔离不污染代码块），支持 AI 回复语言同步 | macOS / Windows / Linux；一行命令免 `sudo` 安装 | 极度轻巧、只做汉化一件事，不改变原有工作流与布局 |
+| **[AntiGravity-AutoAccept](https://github.com/yazanbaker94/AntiGravity-AutoAccept)** | MIT | CDP（调试端口）+ DOM 监听 | 自动审批/接受 Agent 的文件编辑、终端命令与工具调用 | 需开启 `--remote-debugging-port=9333` 运行脚本 | 专注消除重复点击确认，极简单一用途 |
+
+> 各项目定位不同（全栈插件平台 vs 轻量单一工具），按自身场景选择即可。
 
 ---
 
-## Official & Registry Plugin Matrix (`v1.2.0`)
+## 实机界面展示（`v1.2.0`）
 
-Verified against [`agy-daddy-registry/registry.json`](./agy-daddy-registry/registry.json) and workspace `package.json` manifests.
+以下截图均在 `terminal-mac` 虚拟 Mac 中基于 `agy-daddy` v1.2.0 实机拍摄并完成脱敏核查（详见 [`docs/assets/screenshots/MANIFEST.md`](./docs/assets/screenshots/MANIFEST.md)）。
 
-### Official `T0` Plugins (14 Default-Enabled + 1 Optional/Deprecated Observation, `v1.2.0`)
+| 统一顶栏与配额 Popover | 宿主内 Discover 插件市场 |
+|:---:|:---:|
+| [![统一顶栏与 Popover](./docs/assets/screenshots/topbar-and-popover.png)](./docs/assets/screenshots/topbar-and-popover.png)<br><sub>**统一顶栏与 Popover**：Shadow DOM 遥测胶囊与实时配额倒计时。</sub> | [![Discover 插件市场](./docs/assets/screenshots/discover-marketplace.png)](./docs/assets/screenshots/discover-marketplace.png)<br><sub>**Discover 插件市场**：按分类或信任等级（`T0`/`T1`/`T2`）筛选并一键管理。</sub> |
+| **原生插件增强视图（20K 预算）** | **右侧栏：Git Diff 审批与 GitHub 视图** |
+| [![原生插件增强视图](./docs/assets/screenshots/customizations-center.png)](./docs/assets/screenshots/customizations-center.png)<br><sub>**原生插件增强视图**：管理全局与工作区 `.agents/` Skills、Rules、Hooks、MCP 与 20K 预算。</sub> | [![右侧栏 Git Diff 审批](./docs/assets/screenshots/right-sidebar-git-review.png)](./docs/assets/screenshots/right-sidebar-git-review.png)<br><sub>**Git Diff 审批**：文件与 Hunk 级 Accept/Revert（自动保存恢复点）与 GitHub 视图。</sub> |
+| **会话导航与发送前密钥脱敏** | **PC Web 工作台（`18767`） & 手机遥控 PWA（`18765`）** |
+| [![会话导航与输入框增强](./docs/assets/screenshots/chat-nav-and-composer.png)](./docs/assets/screenshots/chat-nav-and-composer.png)<br><sub>**对话栏与输入框增强**：悬浮轮次导航、多格式导出与发送前密钥脱敏拦截。</sub> | [![PC Web 工作台](./docs/assets/screenshots/pc-web-workbench.png)](./docs/assets/screenshots/pc-web-workbench.png)<br><sub>**PC Web 工作台 & 移动端 PWA**：桌面浏览器三栏工作台与手机端远程协同。</sub> |
 
-| Layer | Plugin ID | Package | Core Features & Entry |
+---
+
+## 官方与注册表插件矩阵
+
+以下清单已逐一核对 [`agy-daddy-registry/registry.json`](./agy-daddy-registry/registry.json)（当前共收录 **18 个官方 `T0` 插件**与 **5 个已审 `T1` 插件**）。
+
+### 官方 `T0` 插件（17 个默认启用 + 1 个可选/弃用观察，版本号 `1.2.0`）
+
+| 层级 | 插件 ID | npm 包名 | 核心功能与入口 |
 |---|---|---|---|
-| Layer 1 | `agy-daddy.proxy` | [`@agy-daddy/plugin-proxy`](./agy-daddy-plugin-proxy/README.md) | *(Optional / Deprecated observation, `defaultEnabled: false`)* Local forwarding gateway (`127.0.0.1:18766`); Antigravity v2.39+ supports OS proxy natively—keep only for no-TUN single-app routing, SOCKS5 hot-switching, or Linux |
-| Layer 1 | `agy-daddy.zh-cn` | [`@agy-daddy/plugin-zh-cn`](./agy-daddy-plugin-zh-cn/README.md) | Reversible 10-language UI localization (`zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `pt`, `fr`, `ru`, `it`, `en`), zero-token thinking/title translation |
-| Layer 1 | `agy-daddy.cli` | [`@agy-daddy/plugin-cli`](./agy-daddy-plugin-cli/README.md) | Cross-platform terminal launcher with Rex / WezTerm / tmux multiplexer integration (Topbar `cli` capsule) |
-| Layer 2 | `agy-daddy.context` | [`@agy-daddy/plugin-context`](./agy-daddy-plugin-context/README.md) | Real-time context window telemetry, cumulative tokens, streaming speed, and 240K/328K cliff alerts (Topbar / Composer capsule) |
-| Layer 2 | `agy-daddy.usage` | [`@agy-daddy/plugin-usage`](./agy-daddy-plugin-usage/README.md) | Token usage ledger, API reference cost conversion, subscription tier tracking, and 52-week heatmap (Topbar `usage` capsule) |
-| Layer 2 | `agy-daddy.chat-nav` | [`@agy-daddy/plugin-chat-nav`](./agy-daddy-plugin-chat-nav/README.md) | Floating turn navigation, full-text/regex chat search, multi-format export (MD/PNG/HTML/PDF), batch archive, inline file editor |
-| Layer 2 | `agy-daddy.sidebar` | [`@agy-daddy/plugin-sidebar`](./agy-daddy-plugin-sidebar/README.md) | Non-invasive left sidebar enhancements: project grouping, drag-to-reorder, Git worktree subgroups, session sandbox binding |
-| Layer 2 | `agy-daddy.viewer` | [`@agy-daddy/plugin-viewer`](./agy-daddy-plugin-viewer/README.md) | Local HTTP 206 Omni File Viewer (media waveforms, virtualized CSV/TSV, SVG, fonts) & Right Sidebar Git Diff review + GitHub panel |
-| Layer 2 | `agy-daddy.customizations` | [`@agy-daddy/plugin-customizations`](./agy-daddy-plugin-customizations/README.md) | Native Plugins Enhanced View for global/workspace `.agents/` Skills, Rules, Hooks, MCP, plugins, and 20K token budget monitor |
-| Layer 3 | `agy-daddy.quota` | [`@agy-daddy/plugin-quota`](./agy-daddy-plugin-quota/README.md) | Gemini / Claude dual-pool quota capsule with 5h/weekly reset countdown popovers (Topbar `quota` capsule) |
-| Layer 3 | `agy-daddy.composer` | [`@agy-daddy/plugin-composer`](./agy-daddy-plugin-composer/README.md) | Prompt quick actions bar, ghost follow-up completion, prompt optimization, Auto-Accept, and pre-send secret redaction guard |
-| Layer 3 | `agy-daddy.theme` | [`@agy-daddy/plugin-theme`](./agy-daddy-plugin-theme/README.md) | Visual theme & optical customization: zero-change default, optical presets, component styling, optional motion afterglow |
-| Layer 4 | `agy-daddy.remote` | [`@agy-daddy/plugin-remote`](./agy-daddy-plugin-remote/README.md) | Mobile Remote PWA server (`18765`), 4-channel / Cloudflare Tunnel, multi-browser isolation, and Topbar QR popover |
-| Layer 4 | `agy-daddy.web` | [`@agy-daddy/plugin-web`](./agy-daddy-plugin-web/README.md) | Local PC Web Workbench (`18767`): full chat stream, workspace file tree, Git Diff, Artifacts, and host admin console |
-| Layer 4 | `agy-daddy.pet` | [`@agy-daddy/plugin-pet`](./agy-daddy-plugin-pet/README.md) | Desktop transparent overlay & PC-Web synced companion pet: 12 MIT vector themes, custom image import, token-rate reactions |
+| Layer 1 | `agy-daddy.proxy` | [`@agy-daddy/plugin-proxy`](./agy-daddy-plugin-proxy/README.md) | *（可选 / 弃用观察期，`defaultEnabled: false`）* 本地转发网关（`127.0.0.1:18766`）；Antigravity v2.39+ 已原生支持系统代理，仅建议无 TUN 单应用分流、SOCKS5 热切换或 Linux 场景启用 |
+| Layer 1 | `agy-daddy.zh-cn` | [`@agy-daddy/plugin-zh-cn`](./agy-daddy-plugin-zh-cn/README.md) | 10 语言界面词典与正则翻译、无重启切换与零 Token 标题/思考翻译 |
+| Layer 1 | `agy-daddy.cli` | [`@agy-daddy/plugin-cli`](./agy-daddy-plugin-cli/README.md) | 跨平台终端启动器与 Rex / WezTerm / tmux 多路复用器拉起（顶栏 `cli` 胶囊） |
+| Layer 1 | `agy-daddy.approvals` | [`@agy-daddy/plugin-approvals`](./agy-daddy-plugin-approvals/README.md) | 桌面端高危操作审批中心：差异化高危详情卡片、防误触二次确认、多 Worktree 队列与快照回滚 |
+| Layer 1 | `agy-daddy.github` | [`@agy-daddy/plugin-github`](./agy-daddy-plugin-github/README.md) | 按项目支持 `gh` CLI 与 PAT（钥匙串 / 环境变量）双模认证，提供 `github` v1 服务与合并门禁 |
+| Layer 1 | `agy-daddy.lifecycle` | [`@agy-daddy/plugin-lifecycle`](./agy-daddy-plugin-lifecycle/README.md) | 串联 Issue/任务、Worktree 并行分支、Headless 调度、审批门禁与 PR/CI/发布的项目全生命周期控制台 |
+| Layer 2 | `agy-daddy.context` | [`@agy-daddy/plugin-context`](./agy-daddy-plugin-context/README.md) | 上下文窗口遥测、累计 Token、实时速率与 240K/328K 悬崖预警（顶栏 / 输入框胶囊） |
+| Layer 2 | `agy-daddy.usage` | [`@agy-daddy/plugin-usage`](./agy-daddy-plugin-usage/README.md) | 累计用量账本、API 参考费用折算、订阅套餐管理与 52 周热力图（顶栏 `usage` 胶囊） |
+| Layer 2 | `agy-daddy.chat-nav` | [`@agy-daddy/plugin-chat-nav`](./agy-daddy-plugin-chat-nav/README.md) | 右侧悬浮轮次导航、全文/正则检索、多格式导出（MD/PNG/HTML/PDF）与内联文件编辑器 |
+| Layer 2 | `agy-daddy.sidebar` | [`@agy-daddy/plugin-sidebar`](./agy-daddy-plugin-sidebar/README.md) | 零侵入左侧边栏增强：项目分组、拖拽排序、Git Worktree 子组与会话沙盒绑定 |
+| Layer 2 | `agy-daddy.viewer` | [`@agy-daddy/plugin-viewer`](./agy-daddy-plugin-viewer/README.md) | 本地 HTTP 206 全能文件检视台（音视频波形、CSV/TSV、SVG、字体）与右侧栏 Git Diff 审批 |
+| Layer 2 | `agy-daddy.customizations` | [`@agy-daddy/plugin-customizations`](./agy-daddy-plugin-customizations/README.md) | 原生插件增强视图：管理 `.agents/` Skills、Rules、Hooks、MCP 与 20K Token 预算监控 |
+| Layer 3 | `agy-daddy.quota` | [`@agy-daddy/plugin-quota`](./agy-daddy-plugin-quota/README.md) | 顶栏 Gemini / Claude 配额双池胶囊与 5h/周重置倒计时详情浮窗 |
+| Layer 3 | `agy-daddy.composer` | [`@agy-daddy/plugin-composer`](./agy-daddy-plugin-composer/README.md) | 快捷提示词栏、幽灵追问补全、提示词优化、Auto-Accept 与发送前密钥脱敏拦截 |
+| Layer 3 | `agy-daddy.theme` | [`@agy-daddy/plugin-theme`](./agy-daddy-plugin-theme/README.md) | 视觉主题插件：默认零变动保持原生外观，支持光学预设、组件样式自定义与动效余晖 |
+| Layer 4 | `agy-daddy.remote` | [`@agy-daddy/plugin-remote`](./agy-daddy-plugin-remote/README.md) | 18765 手机远程 PWA 服务、四通道 / Cloudflare 隧道、多浏览器隔离与顶栏扫码浮窗 |
+| Layer 4 | `agy-daddy.web` | [`@agy-daddy/plugin-web`](./agy-daddy-plugin-web/README.md) | 18767 本地 PC Web 桌面工作台：完整对话流、工作区文件树、Git Diff 与底座控制台 |
+| Layer 4 | `agy-daddy.pet` | [`@agy-daddy/plugin-pet`](./agy-daddy-plugin-pet/README.md) | 系统级透明置顶与 PC-Web 同步伴侣宠：12 款 MIT 矢量主题、自定义导入与 Token 流速联动 |
 
-### Reviewed `T1` Plugins (3 Registry Plugins, `defaultEnabled: false`)
+### 已审 `T1` 插件（5 个注册表插件，默认未启用）
 
-| Layer | Plugin ID | Version | Package / Repo | Core Features & Entry |
+| 层级 | 插件 ID | 版本 | 包名 / 仓库 | 核心功能与入口 |
 |---|---|---|---|---|
-| Layer 4 | `agy-daddy.design` | `0.2.0` | [`agy-daddy/agy-plugin-design`](https://github.com/agy-daddy/agy-plugin-design.git) | Local-first Antigravity visual design workbench (slides, infinite canvas, design system, dashboard, motion) synced with `<workspace>/.design/` |
-| Layer 4 | `community.telegram-notifier` | `1.2.0` | [`@agy-daddy/plugin-telegram`](./agy-daddy-plugin-telegram/README.md) | Community `T1` notification channel via `host.notifications`: pushes turn-end, approval-wait, and error alerts via Telegram Bot API |
-| Layer 4 | `community.pi-agent` | `1.2.0` | [`@agy-daddy/plugin-pi-agent`](./agy-daddy-plugin-pi-agent/README.md) | Community `T1` external agent adapter via `host.agents`: connects local `pi` coding agent CLI to the Right Sidebar External Agent panel |
+| Layer 4 | `agy-daddy.design` | `0.2.0` | [`agy-daddy/agy-plugin-design`](https://github.com/agy-daddy/agy-plugin-design.git) | 本地优先的 Antigravity 可视化设计工作台（幻灯片、无限画布、设计系统、看板与动效），与 `<workspace>/.design/` 互通 |
+| Layer 4 | `community.telegram-notifier` | `1.2.0` | [`@agy-daddy/plugin-telegram`](./agy-daddy-plugin-telegram/README.md) | 社区 `T1` 通知通道（基于 `host.notifications`）：通过 Telegram Bot API 推送回合结束、审批等待与出错提醒 |
+| Layer 4 | `community.pi-agent` | `1.2.0` | [`@agy-daddy/plugin-pi-agent`](./agy-daddy-plugin-pi-agent/README.md) | 社区 `T1` 外部 Agent（基于 `host.agents`）：接入本地 `pi` coding agent CLI 至右侧栏「外部 Agent」面板 |
+| Layer 4 | `community.codex-agent` | `1.2.0` | [`@agy-daddy/plugin-codex-agent`](./agy-daddy-plugin-codex-agent/README.md) | 社区 `T1` 外部 Agent：接入本机或 WSL 中的 OpenAI Codex CLI，支持 Worktree 隔离与零落盘交接 |
+| Layer 4 | `community.claude-code-agent` | `1.2.0` | [`@agy-daddy/plugin-claude-code-agent`](./agy-daddy-plugin-claude-code-agent/README.md) | 社区 `T1` 外部 Agent：通过 ACP 桥接接入本机或 WSL 中的 Claude Code CLI 与脱敏认证探测 |
 
-### Plugin Starter Template
+### 插件脚手架模板
 
-| Role | Plugin ID | Package | Description |
+| 角色 | 插件 ID | npm 包名 | 说明 |
 |---|---|---|---|
-| Starter | `example.hello` | [`@agy-daddy/plugin-template`](./agy-daddy-plugin-template/README.md) | Minimal `isolated`-world plugin scaffold (`1.2.0`) for new contributors and third-party developers |
+| 脚手架 | `example.hello` | [`@agy-daddy/plugin-template`](./agy-daddy-plugin-template/README.md) | 面向新贡献者与第三方开发者的最小 `isolated` 隔离世界插件模板（`1.2.0`） |
 
 ---
 
-## Documentation & Guides
+## 系统架构与文档导航
 
-- **GitHub Pages Docs Site**: [English (`https://agy-daddy.github.io/agy-daddy/`)](https://agy-daddy.github.io/agy-daddy/) | [简体中文 (`https://agy-daddy.github.io/agy-daddy/zh/`)](https://agy-daddy.github.io/agy-daddy/zh/)
-- **Plugin Installation & Management**: [`docs/guides/plugin-installation.md`](./docs/guides/plugin-installation.md) ([简体中文](./docs/guides/plugin-installation.zh-CN.md))
-- **Plugin Development & SDK Guide**: [`docs/guides/plugin-development.md`](./docs/guides/plugin-development.md) ([简体中文](./docs/guides/plugin-development.zh-CN.md))
-- **Contributing Guide**: [`docs/guides/contributing.md`](./docs/guides/contributing.md) ([简体中文](./docs/guides/contributing.zh-CN.md)) & [`agy-daddy-.github/CONTRIBUTING.md`](./agy-daddy-.github/CONTRIBUTING.md) ([简体中文](./agy-daddy-.github/CONTRIBUTING_zh.md))
-- **Host Open API References**: [`agy-daddy-host/docs/`](./agy-daddy-host/docs/) (`RIGHT_SIDEBAR_API.md`, `SETTINGS_PAGE_API.md`, `NOTIFICATIONS_API.md`, `REDACTION_AND_AUDIT.md`, `GIT_AND_GITHUB_API.md`, `EXTERNAL_AGENTS_API.md`)
-- **Governance & Release Engineering**: [`agy-daddy-.github/`](./agy-daddy-.github/) (`REVIEW_CHECKLIST.md`, `LICENSE_AUDIT.md`, `CODE_OF_CONDUCT.md`) & [`docs/release-engineering.md`](./docs/release-engineering.md) ([简体中文](./docs/release-engineering.zh-CN.md))
+详细的系统架构 Mermaid 图、四域事件总线、`isolated` 世界跨世界桥接及 `T0/T1/T2` 三层信任沙箱模型已迁移至文档站维护：
 
----
-
-## Local Verification (From Source)
-
-Zero root `npm install` is needed (`dependencies: {}` across all packages, Node.js `>= 22.4.0`):
-
-```sh
-# Build host renderer & verify all 8 static/registry gates + full test suite
-npm run verify
-
-# Individual steps
-npm run build           # Build agy-daddy-host/dist/host-renderer.js
-npm run verify:gates    # Run all 8 static, registry, and packaging gates
-npm test                # Run unit & contract tests across all packages
-npm run analyze         # Analyze bundle and npm tarball sizes
-
-# Local dev CLI helpers
-./agy-daddy-host/bin/agy-daddy dev link-all
-./agy-daddy-host/bin/agy-daddy doctor --json
-./agy-daddy-host/bin/agy-daddy dev smoke
-```
+- **系统架构与三层信任模型**：[文档站在线阅读](https://agy-daddy.github.io/agy-daddy/zh/guide/overview) | [`docs-site/zh/guide/overview.md`](./docs-site/zh/guide/overview.md)（[English](./docs-site/guide/overview.md)）
+- **AI Agent 自动安装手册**：[`docs/INSTALL_AGENT.md`](./docs/INSTALL_AGENT.md)
+- **GitHub Pages 文档站**：[简体中文 (`https://agy-daddy.github.io/agy-daddy/zh/`)](https://agy-daddy.github.io/agy-daddy/zh/) | [English (`https://agy-daddy.github.io/agy-daddy/`)](https://agy-daddy.github.io/agy-daddy/)
+- **安全边界与彻底卸载**：[`SECURITY.md`](./SECURITY.md)
+- **协作开发与行为准则**：[贡献指南 (`.github/CONTRIBUTING.md`)](./.github/CONTRIBUTING.md) | [行为准则 (`.github/CODE_OF_CONDUCT.md`)](./.github/CODE_OF_CONDUCT.md)
+- **本地源码验证**：在根目录运行 `npm run verify`（零第三方根依赖，需 Node.js `>= 22.4.0`）或 `npm run docs:build`
 
 ---
 
-## License
+## 致谢与社区认可
 
-This project is licensed under the **MIT License**. Upstream attributions, clean-room exclusions, and per-package notice requirements are documented in [`agy-daddy-.github/LICENSE_AUDIT.md`](./agy-daddy-.github/LICENSE_AUDIT.md).
+- 感谢 **[LINUX DO](https://linux.do/)** 社区（`https://linux.do/`）对开源技术交流与真诚分享氛围的支持；Agy-Daddy 遵循完整开源、边界透明、不刷量引导的社区原则，欢迎在 LINUX DO 与 GitHub Discussions 交流使用反馈。
+
+## 开源许可
+
+本项目采用 **[MIT License](./LICENSE)** 开源。上游署名、净室排除边界与各包许可清单详见 [`agy-daddy-.github/LICENSE_AUDIT_zh.md`](./agy-daddy-.github/LICENSE_AUDIT_zh.md)（[English](./agy-daddy-.github/LICENSE_AUDIT.md)）。

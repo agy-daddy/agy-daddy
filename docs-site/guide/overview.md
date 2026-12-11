@@ -64,7 +64,7 @@ flowchart TD
 | Trust Tier | Source | Sandbox & Update Policy |
 |---|---|---|
 | **`T0` (Official)** | Official monorepo plugins in `agy-daddy-registry` | `world: "isolated"`, all declared capabilities auto-granted, supports official updates. |
-| **`T1` (Reviewed Community)** | Reviewed entries in `agy-daddy-registry` (`agy-daddy.design`, `community.telegram-notifier`, `community.pi-agent`) | Isolated Node worker (`--permission`), `warn-auto` notice for medium capabilities, explicit confirmation for high-risk capabilities. |
+| **`T1` (Reviewed Community)** | Reviewed entries in `agy-daddy-registry` (`agy-daddy.design`, `community.telegram-notifier`, `community.pi-agent`, `community.codex-agent`, `community.claude-code-agent`) | Isolated Node worker (`--permission`), `warn-auto` notice for medium capabilities, explicit confirmation for high-risk capabilities. |
 | **`T2` (Unverified / Third-Party)** | Direct `github:...`, `npm:...`, or `local:...` installs outside verified registries | Explicit user confirmation for all sensitive capabilities; **silent auto-updates are disabled**. |
 
 ## Next Steps

@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const { isShadowOrImageModel, normalizeModelId } = require('./context-analyzer');

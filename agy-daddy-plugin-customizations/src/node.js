@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const path = require('node:path');
@@ -51,6 +52,7 @@ function resolveBaseOptions(host, body = {}) {
   const explicitStateDir = body?.stateDir
     || (typeof host?.storage?.dir === 'string' && host.storage.dir ? path.dirname(host.storage.dir) : undefined)
     || (typeof host?.storage?.baseDir === 'string' && host.storage.baseDir ? path.dirname(host.storage.baseDir) : undefined);
+  /** @type {Record<string, any>} */
   const base = {
     rpc: host?.rpc || null,
     tokenBudget: Number(body?.tokenBudget) > 0 ? Number(body.tokenBudget) : settings.tokenBudget,
@@ -128,7 +130,12 @@ function publishMcpStatsOnly(host) {
   publishSummaryState(host, { ...base, mcpCallStats: nextStats });
 }
 
+/**
+ * @param {Record<string, any>} [body]
+ * @param {any} [existingPayload]
+ */
 function resolveMutationTargetFromBody(body = {}, existingPayload = null) {
+  /** @type {Record<string, any>} */
   const out = { ...body };
   if (out.id && Array.isArray(existingPayload?.items)) {
     const found = existingPayload.items.find((it) => it && it.id === out.id);
@@ -159,6 +166,7 @@ async function scanAndPublish(host, body = {}) {
   return { opts, rawScan, payload };
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyHostApi} host */
 async function activate(host) {
   await deactivate();
   activeHost = host;
@@ -217,8 +225,9 @@ async function activate(host) {
           error: '自定义来源插件仅支持安装到「全局」'
         };
       }
-      if (scope === 'global' && typeof host?.control?.invoke === 'function') {
-        const installRes = await host.control.invoke('/host/plugins/install', {
+      const hostAny = /** @type {any} */ (host);
+      if (scope === 'global' && typeof hostAny?.control?.invoke === 'function') {
+        const installRes = await hostAny.control.invoke('/host/plugins/install', {
           spec,
           trustLevel: req.trustLevel,
           copy: req.copy !== false,
@@ -400,11 +409,12 @@ async function activate(host) {
 
   // Legacy compatibility for plugin-web; customizations renderer UI no longer calls /market/catalog.
   const handleMarketCatalog = async () => {
-    if (typeof host?.control?.invoke !== 'function') {
+    const hostAny = /** @type {any} */ (host);
+    if (typeof hostAny?.control?.invoke !== 'function') {
       return { ok: true, catalog: [], available: false };
     }
     try {
-      const res = await host.control.invoke('/host/plugins', {});
+      const res = await hostAny.control.invoke('/host/plugins', {});
       const catalog = Array.isArray(res?.catalog) ? res.catalog : [];
       return { ok: true, catalog, available: true };
     } catch (err) {
@@ -424,7 +434,7 @@ async function activate(host) {
   };
 
   if (typeof host?.events?.on === 'function') {
-    const unsubMcpCalls = await host.events.on('telemetry:mcp-tool-calls@1', (payload) => {
+    const unsubMcpCalls = await host.events.on('telemetry:mcp-tool-calls@1', (/** @type {any} */ payload) => {
       const calls = Array.isArray(payload?.calls) ? payload.calls : [];
       if (calls.length === 0 || !activeMcpCallLedger) return;
       const res = activeMcpCallLedger.recordCalls(calls, { deferPersist: true, debounceMs: 1200 });
@@ -481,7 +491,7 @@ async function activate(host) {
       rollbackMcpConfig: (body) => handleMcpRollback(body),
       listMcpBackups: (body) => handleMcpBackups(body),
       getMcpCallStats: (body) => handleMcpCallStats(body),
-      marketCatalog: (body) => handleMarketCatalog(body)
+      marketCatalog: () => handleMarketCatalog()
     }, { version: '1.0.0', realm: 'node' });
     if (typeof unprovide === 'function') disposers.push(unprovide);
   }

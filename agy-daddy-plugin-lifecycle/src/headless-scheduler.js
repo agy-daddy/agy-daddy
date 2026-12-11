@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const { spawn } = require('node:child_process');
@@ -311,7 +312,7 @@ class HeadlessScheduler {
 
     const procRec = this._processes.get(key);
     if (procRec && procRec.child) {
-      await new Promise((resolve) => {
+      await /** @type {Promise<void>} */ (new Promise((resolve) => {
         let settled = false;
         const done = () => {
           if (settled) return;
@@ -329,7 +330,7 @@ class HeadlessScheduler {
           done();
         }, KILL_GRACE_MS);
         if (typeof procRec.killTimer.unref === 'function') procRec.killTimer.unref();
-      });
+      }));
     }
 
     this._emitChange(session);

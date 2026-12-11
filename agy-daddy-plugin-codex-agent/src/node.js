@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const path = require('node:path');
@@ -62,7 +63,13 @@ function resolveEffectiveOverrides(input = {}, config = {}) {
   };
 }
 
+/**
+ * @param {Record<string, any>} [sessionGrant]
+ * @param {string} [worktreePath]
+ * @param {string} [repoRoot]
+ */
 function buildCodexSandboxAndMode(sessionGrant = {}, worktreePath = '', repoRoot = '') {
+  /** @type {Record<string, any>} */
   const grant = sessionGrant && typeof sessionGrant === 'object' ? sessionGrant : {};
   if (grant.bypassPermissions === true) {
     return {
@@ -275,9 +282,10 @@ function tHost(host, key) {
   return dict[key] || enDict[key] || key;
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyHostApi} host */
 function activate(host) {
   const stopProbeCmd = host.commands?.register
-    ? host.commands.register('codex-agent.probeBinPath', async (opts = {}) => {
+    ? host.commands.register('codex-agent.probeBinPath', async (/** @type {any} */ opts = {}) => {
         const values = opts?.values && typeof opts.values === 'object' ? opts.values : {};
         const binPath = typeof opts?.binPath === 'string'
           ? opts.binPath
@@ -315,7 +323,8 @@ function activate(host) {
   const stopDistrosCmd = host.commands?.register
     ? host.commands.register('codex-agent.listWslDistros', async () => {
         if (process.platform !== 'win32') return [];
-        const res = host.agents?.listWslDistros ? host.agents.listWslDistros() : listWslDistros();
+        /** @type {any} */
+        const res = host.agents?.listWslDistros ? await host.agents.listWslDistros() : listWslDistros();
         const distros = Array.isArray(res?.distros) ? res.distros : [];
         return [
           { value: '', label: { 'zh-CN': '默认 WSL 发行版', en: 'Default WSL distro' } },
@@ -324,7 +333,7 @@ function activate(host) {
       })
     : () => {};
 
-  const handle = host.agents.registerAdapter({
+  const handle = host.agents.registerAdapter(/** @type {any} */ ({
     id: 'codex',
     displayName: {
       'zh-CN': 'OpenAI Codex',
@@ -374,7 +383,7 @@ function activate(host) {
       }
     },
 
-    async sendMessage(ctx, input) {
+    async sendMessage(ctx, /** @type {any} */ input) {
       const cfg = ctx.config || {};
       const probeRes = probeCodexRuntime({
         binPath: typeof cfg.binPath === 'string' ? cfg.binPath : '',
@@ -436,14 +445,20 @@ function activate(host) {
         fallbackUsed: Boolean(acpRes.fallbackUsed)
       };
     }
-  });
+  }));
 
+  const disposeSyncOrAsync = (v) => {
+    const fn = /** @type {any} */ (v);
+    if (typeof fn === 'function') fn();
+    else Promise.resolve(fn).then((f) => typeof f === 'function' && f());
+  };
   return {
     dispose() {
-      try { stopProbeCmd(); } catch {}
-      try { stopBrowseCmd(); } catch {}
-      try { stopDistrosCmd(); } catch {}
-      return handle.dispose();
+      try { disposeSyncOrAsync(stopProbeCmd); } catch {}
+      try { disposeSyncOrAsync(stopBrowseCmd); } catch {}
+      try { disposeSyncOrAsync(stopDistrosCmd); } catch {}
+      const h = /** @type {any} */ (handle);
+      return typeof h?.dispose === 'function' ? h.dispose() : Promise.resolve(h).then((x) => x?.dispose?.());
     }
   };
 }

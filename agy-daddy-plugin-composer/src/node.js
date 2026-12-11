@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const {
@@ -62,7 +63,9 @@ const DEFAULT_QUICK_POOL_STATE = Object.freeze(
 let disposers = [];
 let activeHost = null;
 
+/** @param {Record<string, any>} [raw] */
 function normalizeHostedSettings(raw = {}) {
+  /** @type {Record<string, any>} */
   const merged = { ...DEFAULT_SETTINGS, ...(raw && typeof raw === 'object' ? raw : {}) };
   // 安全不变式：未明确开启时强制关闭自动化危险动作
   merged.dispatchMode = merged.dispatchMode === 'steer' ? 'steer' : 'queue';
@@ -87,6 +90,7 @@ function normalizeHostedSettings(raw = {}) {
   return merged;
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyHostApi} host */
 async function activate(host) {
   activeHost = host;
   let hostedSettings = normalizeHostedSettings(host.settings?.get?.() || {});
@@ -95,6 +99,7 @@ async function activate(host) {
   let autoSummarizeTimer = null;
 
   // 自定义快捷提示词与内置开关池独立持久化在 quick-prompts.json，避免被托管 schema 校验裁掉
+  /** @type {Record<string, any>} */
   const savedPrompts = host.storage.readJson('quick-prompts.json', {}).data || {};
   let quickPoolState = {
     ...DEFAULT_QUICK_POOL_STATE,
@@ -102,6 +107,7 @@ async function activate(host) {
   };
   let customQuickPrompts = Array.isArray(savedPrompts.customQuickPrompts) ? [...savedPrompts.customQuickPrompts] : [];
 
+  /** @type {Record<string, any>} */
   const savedFrequent = host.storage.readJson('frequent-prompts.json', {}).data || {};
   let frequentPromptsCache = {
     items: Array.isArray(savedFrequent.items) ? [...savedFrequent.items] : [],
@@ -109,6 +115,7 @@ async function activate(host) {
   };
 
   const MAX_HANDOFF_CARDS = 50;
+  /** @type {Record<string, any>} */
   const savedHandoffs = host.storage.readJson('handoff-cards.json', {}).data || {};
   let handoffCards = Array.isArray(savedHandoffs.items) ? [...savedHandoffs.items] : [];
   const delegationChatSessionMap = new Map();
@@ -119,7 +126,7 @@ async function activate(host) {
     if (!str) return '';
     try {
       if (typeof host.redactor?.redact === 'function') {
-        const res = host.redactor.redact(str);
+        const res = /** @type {any} */ (host.redactor.redact(str));
         return typeof res === 'string' ? res : String(res?.text ?? str);
       }
     } catch {}
@@ -196,7 +203,8 @@ async function activate(host) {
 
     if (candidates.length === 0 && !Array.isArray(opts.availableModels)) {
       try {
-        const userStatus = await host.rpc.call('GetUserStatus', {}, { timeoutMs: 8000 });
+        /** @type {any} */
+        const userStatus = await /** @type {any} */ (host.rpc).call('GetUserStatus', {}, { timeoutMs: 8000 });
         const cfgData = userStatus?.userStatus?.cascadeModelConfigData || userStatus?.cascadeModelConfigData || null;
         const built = buildOptimizeModelCandidates(cfgData);
         if (built.length > 0) {
@@ -210,7 +218,8 @@ async function activate(host) {
       let availableModels = Array.isArray(opts.availableModels) ? opts.availableModels : [];
       if (availableModels.length === 0) {
         try {
-          const res = await host.rpc.call('GetAvailableModels', { forceRefresh: false }, { timeoutMs: 8000 });
+          /** @type {any} */
+          const res = await /** @type {any} */ (host.rpc).call('GetAvailableModels', { forceRefresh: false }, { timeoutMs: 8000 });
           availableModels = res?.response?.models || res?.models || [];
         } catch {}
       }
@@ -316,7 +325,7 @@ async function activate(host) {
         if (!modelEnum) continue;
         const callTimeoutMs = Math.max(1, Math.min(attemptTimeoutMs, remainingMs));
         try {
-          const resPayload = await host.rpc.call(
+          const resPayload = await /** @type {any} */ (host.rpc).call(
             'GetModelResponse',
             { prompt, model: modelEnum },
             { timeoutMs: callTimeoutMs, retryOnTimeout: false }
@@ -324,6 +333,7 @@ async function activate(host) {
           const rawResp = resPayload?.response ?? resPayload?.text ?? '';
           const cleaned = cleanOptimizedPromptOutput(rawResp, slashPrefix);
           if (!cleaned) {
+            /** @type {Error & { status?: number }} */
             const emptyErr = new Error('模型未返回有效优化文本');
             emptyErr.status = 200;
             throw emptyErr;
@@ -424,7 +434,7 @@ async function activate(host) {
           const modelEnum = String(cand?.model || '').trim();
           if (!modelEnum) continue;
           try {
-            const resPayload = await host.rpc.call(
+            const resPayload = await /** @type {any} */ (host.rpc).call(
               'GetModelResponse',
               { prompt, model: modelEnum },
               { timeoutMs: attemptTimeoutMs }
@@ -433,6 +443,7 @@ async function activate(host) {
             const nowIso = new Date().toISOString();
             const parsedItems = parseFrequentPromptsResponse(rawResp, BUILTIN_QUICK_POOL, nowIso);
             if (parsedItems.length === 0) {
+              /** @type {Error & { status?: number }} */
               const emptyErr = new Error('模型未返回有效高频指令 JSON 列表');
               emptyErr.status = 200;
               throw emptyErr;
@@ -506,7 +517,7 @@ async function activate(host) {
       return host.agents.probeRuntime(opts);
     },
     async listWorktrees(opts = {}) {
-      const repoPath = String(opts.repoPath || host.cwd || process.cwd()).trim();
+      const repoPath = String(opts.repoPath || /** @type {any} */ (host).cwd || process.cwd()).trim();
       if (typeof host.git?.listWorktrees !== 'function') {
         return { ok: false, worktrees: [], dirty: false, error: 'GIT_API_UNAVAILABLE' };
       }
@@ -523,7 +534,7 @@ async function activate(host) {
       };
     },
     async createIsolatedWorktree(opts = {}) {
-      const repoPath = String(opts.repoPath || host.cwd || process.cwd()).trim();
+      const repoPath = String(opts.repoPath || /** @type {any} */ (host).cwd || process.cwd()).trim();
       if (typeof host.git?.createWorktree !== 'function') {
         return { ok: false, error: 'GIT_API_UNAVAILABLE' };
       }
@@ -553,12 +564,13 @@ async function activate(host) {
       if (!adapterId || !prompt) {
         return { ok: false, error: 'INVALID_DELEGATION_PARAMS' };
       }
-      const baseRepoPath = String(opts.repoPath || host.cwd || process.cwd()).trim();
+      const baseRepoPath = String(opts.repoPath || /** @type {any} */ (host).cwd || process.cwd()).trim();
       let targetWorktreePath = String(opts.worktreePath || baseRepoPath).trim();
       let targetBranch = opts.branch ? String(opts.branch).trim() : null;
       let recoveryPointId = opts.recoveryPointId ? String(opts.recoveryPointId).trim() : null;
 
       if (opts.worktreeMode === 'new') {
+        /** @type {any} */
         const wtCreated = await serviceMethods.createIsolatedWorktree({
           repoPath: baseRepoPath,
           adapterId
@@ -684,7 +696,7 @@ async function activate(host) {
           };
           let record;
           if (canSplit) {
-            const created = await host.approvals.request(reqInput);
+            const created = await host.approvals.request(/** @type {any} */ (reqInput));
             entry.approvalId = String(created?.approvalId || '').trim();
             record = await host.approvals.waitForDecision(
               entry.approvalId,
@@ -692,7 +704,7 @@ async function activate(host) {
             );
           } else {
             record = await host.approvals.requestAndWait(
-              reqInput,
+              /** @type {any} */ (reqInput),
               controller ? { signal: controller.signal } : undefined
             );
             entry.approvalId = String(record?.approvalId || '').trim();
@@ -765,19 +777,20 @@ async function activate(host) {
   }
 
   const stopSvc = await host.services.provide('composer-node', serviceMethods, { realm: 'node', version: '1.0.0' });
-  const stopQuickRoute = await host.bridge.registerRoute('/quick-prompts', async (body) => {
+  const bridgeAny = /** @type {any} */ (host.bridge);
+  const stopQuickRoute = await bridgeAny.registerRoute('/quick-prompts', async (/** @type {any} */ body) => {
     if (body?.action === 'add') return serviceMethods.addCustomPrompt(body.item);
     if (body?.action === 'remove') return serviceMethods.removeCustomPrompt(body.id);
     return serviceMethods.listQuickPrompts();
   });
-  const stopFrequentRoute = await host.bridge.registerRoute('/frequent-prompts', async (body) => {
+  const stopFrequentRoute = await bridgeAny.registerRoute('/frequent-prompts', async (/** @type {any} */ body) => {
     if (body?.action === 'summarize') return serviceMethods.summarizeFrequentPrompts(body || {});
     return serviceMethods.listFrequentPrompts();
   }, { timeoutMs: 50000 });
-  const stopOptRoute = await host.bridge.registerRoute('/optimize-prompt', async (body) => {
+  const stopOptRoute = await bridgeAny.registerRoute('/optimize-prompt', async (/** @type {any} */ body) => {
     return serviceMethods.optimizePrompt(body?.text || '', body || {});
   }, { timeoutMs: 50000 });
-  const stopExtAgentsRoute = await host.bridge.registerRoute('/external-agents', async (body) => {
+  const stopExtAgentsRoute = await bridgeAny.registerRoute('/external-agents', async (/** @type {any} */ body) => {
     const act = body?.action;
     if (act === 'probeRuntime') return serviceMethods.probeExternalRuntime(body);
     if (act === 'startDelegation') return serviceMethods.startExternalDelegation(body);
@@ -787,18 +800,18 @@ async function activate(host) {
     }
     return serviceMethods.listExternalAdapters();
   }, { timeoutMs: 30000 });
-  const stopWorktreesRoute = await host.bridge.registerRoute('/worktrees', async (body) => {
+  const stopWorktreesRoute = await bridgeAny.registerRoute('/worktrees', async (/** @type {any} */ body) => {
     if (body?.action === 'create') return serviceMethods.createIsolatedWorktree(body);
     return serviceMethods.listWorktrees(body);
   });
-  const stopHandoffCardsRoute = await host.bridge.registerRoute('/handoff-cards', async (body) => {
+  const stopHandoffCardsRoute = await bridgeAny.registerRoute('/handoff-cards', async (/** @type {any} */ body) => {
     if (body?.action === 'archive' && body?.envelope) {
       const card = upsertHandoffCard(body.envelope);
       return { ok: Boolean(card), card };
     }
     return serviceMethods.listHandoffCards(body || {});
   });
-  const stopApprovalRoute = await host.bridge.registerRoute('/high-risk-approval', async (body) => {
+  const stopApprovalRoute = await bridgeAny.registerRoute('/high-risk-approval', async (/** @type {any} */ body) => {
     if (body?.action === 'cancel') return serviceMethods.cancelHighRiskApproval(body);
     return serviceMethods.requestHighRiskApproval(body);
   }, { timeoutMs: 300000 });

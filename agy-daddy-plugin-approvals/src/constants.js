@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const PLUGIN_ID = 'agy-daddy.approvals';
@@ -41,7 +42,7 @@ function isMergePullCiAllGreen(payload = {}) {
 
 /**
  * Determine whether an approval request requires extreme-risk confirmation gate (2A).
- * @param {object} record
+ * @param {Record<string, any>} record
  * @returns {boolean}
  */
 function isExtremeRisk(record) {

@@ -726,6 +726,7 @@ function dispose() {
   }
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyRendererContext} ctx */
 function mount(ctx) {
   dispose();
   if (typeof document === 'undefined') {
@@ -773,7 +774,7 @@ function mount(ctx) {
   let docObserver = null;
   let stopHostDomSub = null;
   if (useHostSharedDom) {
-    stopHostDomSub = ctx.events.on('host:dom-mutated@1', (info) => {
+    stopHostDomSub = ctx.events.on('host:dom-mutated@1', (/** @type {any} */ info) => {
       if (disposedFlag) return;
       if (info?.structural !== false) sync();
     });

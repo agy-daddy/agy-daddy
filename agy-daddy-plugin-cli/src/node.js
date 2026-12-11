@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('fs');
@@ -135,6 +136,7 @@ function runExecFile(cmd, args = [], opts = {}) {
   });
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyHostApi} host */
 async function activate(host) {
   let settings = normalizeManagedSettings(host.settings.get());
   let syncingSettings = false;
@@ -193,6 +195,7 @@ async function activate(host) {
 
     if (host.rpc && typeof host.rpc.call === 'function') {
       try {
+        /** @type {any} */
         const allResp = await host.rpc.call('GetAllCascadeTrajectories', {
           metadata: { ideName: 'antigravity', extensionName: 'antigravity' }
         });
@@ -372,6 +375,7 @@ async function activate(host) {
 
       if (host.rpc && typeof host.rpc.call === 'function') {
         try {
+          /** @type {any} */
           const resp = await host.rpc.call('GetAvailableModels', { forceRefresh: false });
           const modelsObj = resp?.response?.models || resp?.models || {};
           const entries = Array.isArray(modelsObj)
@@ -544,11 +548,11 @@ async function activate(host) {
   const stopWorkspaceRoute = await host.bridge.registerRoute('/workspace', async (body) => serviceMethods.resolveWorkspace(body || {}));
   const stopPlanRoute = await host.bridge.registerRoute('/plan', async (body) => serviceMethods.planLaunch(body || {}));
   const stopLaunchRoute = await host.bridge.registerRoute('/launch', async (body) => serviceMethods.launch(body || {}));
-  const stopClassifyRoute = await host.bridge.registerRoute('/classify-command', async (body) => serviceMethods.classifyCommand(body?.command));
+  const stopClassifyRoute = await host.bridge.registerRoute('/classify-command', async (/** @type {any} */ body) => serviceMethods.classifyCommand(body?.command));
   const stopRunInlineRoute = await host.bridge.registerRoute('/run-inline', async (body) => serviceMethods.runInline(body || {}));
   const stopRunStatusRoute = await host.bridge.registerRoute('/run-status', async (body) => serviceMethods.getRunStatus(body || {}));
   const stopRunStopRoute = await host.bridge.registerRoute('/run-stop', async (body) => serviceMethods.stopRun(body || {}));
-  const stopLaunchCmd = host.commands.register('cli.launch', async (opts = {}) => {
+  const stopLaunchCmd = host.commands.register('cli.launch', async (/** @type {any} */ opts = {}) => {
     const res = await serviceMethods.launch(opts || {});
     if (!res.ok) {
       return {

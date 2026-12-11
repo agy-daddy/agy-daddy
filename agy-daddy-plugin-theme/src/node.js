@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const {
@@ -9,6 +10,7 @@ const {
 
 let disposers = [];
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyHostApi} host */
 async function activate(host) {
   function readConfig() {
     return normalizeThemeSettings(host.settings?.get?.() || {});

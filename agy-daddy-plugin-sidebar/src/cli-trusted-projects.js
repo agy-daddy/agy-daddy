@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -92,8 +93,12 @@ function globKeyToRegExp(key) {
   return new RegExp(`^${src}(?:/.*)?$`);
 }
 
+/**
+ * @param {any} raw
+ * @param {{ workspaceOrg?: any; homeDir?: string; caseInsensitive?: boolean; platform?: NodeJS.Platform }} [opts]
+ */
 function compilePathFilterRules(raw, {
-  workspaceOrg,
+  workspaceOrg = null,
   homeDir = '',
   caseInsensitive = IS_CASE_INSENSITIVE_FS,
   platform = process.platform
@@ -201,8 +206,11 @@ function isAccessibleDirectory(targetPath, fsImpl = fs) {
   }
 }
 
+/**
+ * @param {{ workspaceOrg?: any; settingsPath?: string; homeDir?: string; env?: NodeJS.ProcessEnv; fsImpl?: typeof fs; caseInsensitive?: boolean; allowlist?: string | string[]; blocklist?: string | string[] }} [opts]
+ */
 function readCliTrustedProjects({
-  workspaceOrg,
+  workspaceOrg = null,
   settingsPath = '',
   homeDir = '',
   env = process.env,

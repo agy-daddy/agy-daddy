@@ -838,11 +838,12 @@ function createDomTranslator(options = {}) {
     if (untranslatedTitleTargets.length > 0 && typeof opts.onUntranslatedTitles === 'function') {
       opts.onUntranslatedTitles(untranslatedTitleTargets);
     }
-    if (opts && typeof opts === 'object' && opts._budgetResult) {
-      opts._budgetResult.visitedNodes = visitedNodes;
-      opts._budgetResult.deferredNodes = deferredNodes;
-      opts._budgetResult.count = count;
-    }
+      if (opts && typeof opts === 'object' && /** @type {any} */ (opts)._budgetResult) {
+        const br = /** @type {any} */ (opts)._budgetResult;
+        br.visitedNodes = visitedNodes;
+        br.deferredNodes = deferredNodes;
+        br.count = count;
+      }
     return count;
   }
 
@@ -922,9 +923,11 @@ function mergeManagedSettings(raw = {}, base = {}) {
   };
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyRendererContext} ctx */
 async function mount(ctx, options = {}) {
   dispose();
 
+  /** @type {Record<string, any>} */
   let cfg = mergeManagedSettings(ctx.settings.get(), {
     lang: DEFAULT_LANG,
     brandTitle: BRAND_TITLE_MODES.ENGLISH,
@@ -975,6 +978,7 @@ async function mount(ctx, options = {}) {
     } catch {}
     try {
       if (ctx.bridge && typeof ctx.bridge.post === 'function') {
+        /** @type {any} */
         const res = await ctx.bridge.post('/__command', { commandId, args });
         if (res && res.ok && 'result' in res) return res.result;
       }
@@ -986,6 +990,7 @@ async function mount(ctx, options = {}) {
     let bridgeErr = null;
     if (ctx.bridge && typeof ctx.bridge.post === 'function') {
       try {
+        /** @type {any} */
         const res = await ctx.bridge.post('/dict/pack', { lang: targetLang });
         if (res && res.ok !== false && res.pack && typeof res.pack === 'object') {
           return res;
@@ -997,6 +1002,7 @@ async function mount(ctx, options = {}) {
     }
     if (ctx.commands && typeof ctx.commands.execute === 'function') {
       try {
+        /** @type {any} */
         const cmdRes = await invokeNodeCommand('zh-cn.get-dictionary-pack', [targetLang]);
         if (cmdRes && cmdRes.ok !== false && cmdRes.pack && typeof cmdRes.pack === 'object') {
           return cmdRes;
@@ -1019,6 +1025,7 @@ async function mount(ctx, options = {}) {
     }
     const loadPromise = (async () => {
       try {
+        /** @type {any} */
         const res = await fetchDictionaryPack(targetLang);
         if (disposed) return { ok: false, lang: targetLang, disposed: true };
         if (res && res.ok !== false && res.pack && typeof res.pack === 'object') {
@@ -1417,7 +1424,7 @@ async function mount(ctx, options = {}) {
   };
 
   if (useHostSharedDom) {
-    stopHostDomSub = ctx.events.on('host:dom-mutated@1', (info) => {
+    stopHostDomSub = ctx.events.on('host:dom-mutated@1', (/** @type {any} */ info) => {
       const cotEnabled = cfg.thinkingTranslationMode !== THINKING_TRANSLATION_MODES.OFF;
       if (disposed || isApplying || (cfg.lang === 'en' && cfg.brandTitle !== BRAND_TITLE_MODES.HIDDEN && !cotEnabled)) return;
       if (info?.structural !== false && thinkingTriggerObservers.size > 0) {
@@ -1578,7 +1585,7 @@ async function mount(ctx, options = {}) {
   }
   syncThinkingTriggerObservers();
 
-  void invokeNodeCommand('zh-cn.get-renderer-state').then((nodeState) => {
+  void invokeNodeCommand('zh-cn.get-renderer-state').then((/** @type {any} */ nodeState) => {
     if (disposed || !nodeState || typeof nodeState !== 'object') return;
     let dirty = false;
     if (Array.isArray(nodeState.customRules) && nodeState.customRules.length > 0) {

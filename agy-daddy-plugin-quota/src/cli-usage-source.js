@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const cp = require('node:child_process');
@@ -201,6 +202,7 @@ function buildAgyProbeEnv(baseEnv = process.env, options = {}) {
   return env;
 }
 
+/** @param {Record<string, any>} [opts] */
 async function runProcessAsync({
   program,
   args = [],
@@ -233,9 +235,10 @@ async function runProcessAsync({
     const stdoutChunks = [];
     const stderrChunks = [];
 
+    /** @type {import('node:child_process').SpawnOptionsWithoutStdio} */
     const spawnOpts = {
       env,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: /** @type {any} */ (['ignore', 'pipe', 'pipe']),
       windowsHide: true
     };
     if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(String(program || ''))) {

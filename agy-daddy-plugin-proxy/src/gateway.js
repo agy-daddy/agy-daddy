@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const http = require('http');
@@ -570,7 +571,7 @@ class LocalProxyGateway {
     const listenPort = Number.isInteger(Number(port)) ? Number(port) : DEFAULT_GATEWAY_PORT;
     const srv = http.createServer((req, res) => this.handleHttpRequest(req, res));
     srv.on('connection', (sock) => this.trackSocket(sock));
-    srv.on('clientError', (err, socket) => {
+    srv.on('clientError', (/** @type {NodeJS.ErrnoException} */ err, socket) => {
       if (!socket || socket.destroyed) return;
       if (err?.code === 'ECONNRESET' || err?.code === 'EPIPE' || !socket.writable) {
         try { socket.destroy(); } catch {}
@@ -586,9 +587,10 @@ class LocalProxyGateway {
       void this.handleConnect(req, sock, head);
     });
 
-    await new Promise((resolve, reject) => {
-      const onError = (err) => {
+    await /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
+      const onError = (/** @type {NodeJS.ErrnoException} */ err) => {
         if (err?.code === 'EADDRINUSE') {
+          /** @type {NodeJS.ErrnoException & { port?: number }} */
           const occupied = new Error(`GATEWAY_PORT_OCCUPIED: 127.0.0.1:${listenPort} is already in use`);
           occupied.code = 'GATEWAY_PORT_OCCUPIED';
           occupied.port = listenPort;
@@ -601,10 +603,11 @@ class LocalProxyGateway {
       srv.listen(listenPort, this.host, () => {
         srv.removeListener('error', onError);
         this.server = srv;
-        this.port = srv.address().port;
+        const addr = srv.address();
+        this.port = addr && typeof addr === 'object' ? addr.port : 0;
         resolve();
       });
-    });
+    }));
 
     return this.getStats();
   }
@@ -633,14 +636,14 @@ class LocalProxyGateway {
     }
     this.sockets.clear();
     if (!srv) return;
-    await new Promise((resolve) => {
+    await /** @type {Promise<void>} */ (new Promise((resolve) => {
       try {
         srv.close(() => resolve());
         try { srv.closeAllConnections?.(); } catch {}
       } catch {
         resolve();
       }
-    });
+    }));
   }
 }
 

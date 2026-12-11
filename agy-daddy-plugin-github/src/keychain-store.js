@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const { execFile, spawn } = require('node:child_process');
@@ -6,6 +7,7 @@ const DEFAULT_SERVICE = 'agy-daddy.github';
 const DEFAULT_TIMEOUT_MS = 10_000;
 
 function makeError(code, message, extra = {}) {
+  /** @type {Error & { code?: string }} */
   const err = new Error(message);
   err.code = code;
   Object.assign(err, extra);
@@ -60,7 +62,7 @@ function defaultExecWithStdin(cmd, args, stdinText, options = {}) {
 
     child.stdout.on('data', (c) => out.push(c.toString('utf8')));
     child.stderr.on('data', (c) => err.push(c.toString('utf8')));
-    child.on('error', (e) => {
+    child.on('error', (/** @type {NodeJS.ErrnoException} */ e) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);

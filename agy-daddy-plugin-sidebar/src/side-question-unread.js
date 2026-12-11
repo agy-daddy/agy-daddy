@@ -369,7 +369,8 @@ function createSideQuestionTracker({ storage = null, storageKey = DEFAULT_STORAG
     };
   }
 
-  function syncAuxPaneHints({ doc, activeParentId, enabled = true, isWindowFocused = true } = {}) {
+  /** @param {{ doc?: Document | null; activeParentId?: string | null; enabled?: boolean; isWindowFocused?: boolean }} [opts] */
+  function syncAuxPaneHints({ doc = null, activeParentId = null, enabled = true, isWindowFocused = true } = {}) {
     if (!doc) return { changed: false };
     clearDomHints(doc);
     if (!enabled || !activeParentId) return { changed: false };
@@ -377,9 +378,9 @@ function createSideQuestionTracker({ storage = null, storageKey = DEFAULT_STORAG
     const summary = getParentSummary(activeParentId);
     if (summary.state === 'idle') return { changed: false };
 
-    const toggleBtn = typeof doc.querySelector === 'function'
+    const toggleBtn = /** @type {HTMLElement | null} */ (typeof doc.querySelector === 'function'
       ? doc.querySelector('[data-testid="toggle-aux-sidebar"]')
-      : null;
+      : null);
     const tabs = resolveSideQuestionTabElements(doc);
     const collapsed = isAuxPaneCollapsed(doc, toggleBtn, tabs);
 
@@ -420,9 +421,10 @@ function createSideQuestionTracker({ storage = null, storageKey = DEFAULT_STORAG
     return { changed: markedRead };
   }
 
+  /** @param {{ doc?: Document | null; parentSession?: any; sideQuestionId?: string | null; activateParent?: (s: any) => any; isWindowFocused?: boolean }} [opts] */
   async function jumpToSideQuestion({
-    doc,
-    parentSession,
+    doc = null,
+    parentSession = null,
     sideQuestionId = null,
     activateParent,
     isWindowFocused = true
@@ -433,9 +435,9 @@ function createSideQuestionTracker({ storage = null, storageKey = DEFAULT_STORAG
     }
     if (!doc) return { ok: false, reason: 'NO_DOCUMENT' };
 
-    const toggleBtn = typeof doc.querySelector === 'function'
+    const toggleBtn = /** @type {HTMLElement | null} */ (typeof doc.querySelector === 'function'
       ? doc.querySelector('[data-testid="toggle-aux-sidebar"]')
-      : null;
+      : null);
     let tabs = resolveSideQuestionTabElements(doc);
     if (isAuxPaneCollapsed(doc, toggleBtn, tabs) && toggleBtn && typeof toggleBtn.click === 'function') {
       toggleBtn.click();

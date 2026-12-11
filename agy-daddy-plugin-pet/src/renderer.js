@@ -20,6 +20,7 @@ function readViewportState() {
   };
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyRendererContext} ctx */
 async function mount(ctx) {
   dispose();
 

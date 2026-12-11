@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const zhCN = require('../locales/zh-CN.json');

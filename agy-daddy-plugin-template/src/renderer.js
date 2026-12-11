@@ -9,6 +9,7 @@ const DEFAULT_SETTINGS = Object.freeze({
 
 let disposers = [];
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyRendererContext} ctx */
 async function mount(ctx) {
   let settings = {
     ...DEFAULT_SETTINGS,
@@ -50,7 +51,7 @@ async function mount(ctx) {
     greetBtn.className = 'ag-btn ag-btn-primary';
     greetBtn.textContent = '发送问候';
     greetBtn.addEventListener('click', () => {
-      void ctx.commands?.execute?.('hello.greet', ['Agy-Daddy']).then((res) => {
+      void ctx.commands?.execute?.('hello.greet', ['Agy-Daddy']).then((/** @type {any} */ res) => {
         if (statusNode && res?.result?.message) {
           statusNode.textContent = `${res.result.message} (#${res.result.count})`;
         }

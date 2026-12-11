@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 function splitCliArgs(raw) {
@@ -151,11 +152,12 @@ function formatProbeResult(res, rawBinPath = '') {
   };
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyHostApi} host */
 function activate(host) {
   const activeProcesses = new Map();
 
   const stopProbeCmd = host.commands?.register
-    ? host.commands.register('pi-agent.probeBinPath', async (opts = {}) => {
+    ? host.commands.register('pi-agent.probeBinPath', async (/** @type {any} */ opts = {}) => {
         const values = opts?.values && typeof opts.values === 'object' ? opts.values : {};
         const binPath = typeof opts?.binPath === 'string'
           ? opts.binPath
@@ -171,7 +173,7 @@ function activate(host) {
       })
     : () => {};
 
-  const handle = host.agents.registerAdapter({
+  const handle = host.agents.registerAdapter(/** @type {any} */ ({
     id: 'pi',
     displayName: {
       'zh-CN': 'Pi Coding Agent',
@@ -328,7 +330,7 @@ function activate(host) {
         try { await proc.kill('SIGTERM'); } catch {}
       }
     }
-  });
+  }));
 
   return {
     dispose() {
@@ -336,9 +338,10 @@ function activate(host) {
         try { void proc.kill('SIGKILL'); } catch {}
       }
       activeProcesses.clear();
-      try { stopProbeCmd(); } catch {}
-      try { stopBrowseCmd(); } catch {}
-      return handle.dispose();
+      try { const fn = /** @type {any} */ (stopProbeCmd); if (typeof fn === 'function') fn(); else Promise.resolve(fn).then((f) => typeof f === 'function' && f()); } catch {}
+      try { const fn = /** @type {any} */ (stopBrowseCmd); if (typeof fn === 'function') fn(); else Promise.resolve(fn).then((f) => typeof f === 'function' && f()); } catch {}
+      const h = /** @type {any} */ (handle);
+      return typeof h?.dispose === 'function' ? h.dispose() : Promise.resolve(h).then((x) => x?.dispose?.());
     }
   };
 }

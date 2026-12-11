@@ -14,7 +14,12 @@ const SHORT_VIEWPORT_MAX_HEIGHT = 560;
 
 let activeInstance = null;
 
-function isCompactViewport(win, doc) {
+/**
+ * @param {any} win
+ * @param {any} doc
+ * @param {any} [_panelBodyEl]
+ */
+function isCompactViewport(win, doc, _panelBodyEl) {
   try {
     if (doc?.documentElement?.getAttribute?.('data-agy-compact-viewport') === 'true') {
       return true;
@@ -43,6 +48,7 @@ function computeExpandedWidth(win) {
   return Math.max(420, Math.min(EXPANDED_PANEL_WIDTH, vw - 88));
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyRendererContext} ctx */
 async function mount(ctx) {
   dispose();
 
@@ -51,7 +57,7 @@ async function mount(ctx) {
   let cachedHostLocale = '';
   const initialLocaleVal = (() => {
     try {
-      const raw = ctx?.state?.get?.('state:host.locale@1');
+      const raw = /** @type {any} */ (ctx?.state?.get?.('state:host.locale@1'));
       if (raw && typeof raw.then !== 'function') return extractLocaleFromState(raw);
     } catch {}
     return '';
@@ -120,6 +126,7 @@ async function mount(ctx) {
   async function refreshSnapshot() {
     if (disposed || !ctx?.bridge?.post) return;
     try {
+      /** @type {any} */
       const res = await ctx.bridge.post('/snapshot', {});
       if (res && res.ok) {
         snapshot = res;
@@ -139,6 +146,7 @@ async function mount(ctx) {
   async function fetchPullChecks(repoPath, number) {
     if (disposed || !ctx?.bridge?.post || !repoPath || !number) return;
     try {
+      /** @type {any} */
       const res = await ctx.bridge.post('/pull-checks', { repoPath, number, includeFailedLogs: true });
       if (res && res.ok) {
         pullChecksCache.set(Number(number), res);
@@ -156,6 +164,7 @@ async function mount(ctx) {
     renderPanel();
 
     try {
+      /** @type {any} */
       const res = await ctx.bridge.post('/transition', {
         repoPath: snapshot.repoPath,
         taskId: task.id,
@@ -195,9 +204,10 @@ async function mount(ctx) {
         return;
       } catch {}
     }
-    if (cascadeId && ctx?.hostDom?.openSessionSplit) {
+    const hostDomAny = /** @type {any} */ (ctx?.hostDom);
+    if (cascadeId && hostDomAny?.openSessionSplit) {
       try {
-        await ctx.hostDom.openSessionSplit(cascadeId);
+        await hostDomAny.openSessionSplit(cascadeId);
         return;
       } catch {}
     }
@@ -209,7 +219,7 @@ async function mount(ctx) {
     const rootHint = task?.worktreePath || snapshot.repoPath || '';
     if (ctx?.services?.call) {
       try {
-        await ctx.services.call('viewer', 'openDiffDrawer', { rootHint });
+        await ctx.services.call('viewer', 'openDiffDrawer', [{ rootHint }]);
         return;
       } catch {}
     }
@@ -231,9 +241,10 @@ async function mount(ctx) {
       ? checksRes.failedLogs
       : JSON.stringify(checksRes?.failedLogs || checksRes?.checks || {}, null, 2);
     const summary = `Fix CI failures for PR #${task.pull?.number || ''} (${task.branch || ''}):\n${failedText.slice(0, 1500)}`;
-    if (ctx?.hostDom?.insertComposerText) {
+    const hostDomAny = /** @type {any} */ (ctx?.hostDom);
+    if (hostDomAny?.insertComposerText) {
       try {
-        await ctx.hostDom.insertComposerText(summary);
+        await hostDomAny.insertComposerText(summary);
       } catch {}
     }
     if (task?.hostSession?.cascadeId && ctx?.commands?.execute) {
@@ -250,6 +261,7 @@ async function mount(ctx) {
     busyAction = true;
     renderPanel();
     try {
+      /** @type {any} */
       const res = await ctx.bridge.post('/restore-recovery-point', {
         repoPath: snapshot.repoPath,
         recoveryId

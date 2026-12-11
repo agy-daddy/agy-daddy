@@ -81,7 +81,9 @@ function findOfficialContextIndicator(target) {
   return null;
 }
 
+/** @param {Record<string, any>} [raw] */
 function normalizeContextSettings(raw = {}) {
+  /** @type {Record<string, any>} */
   const src = raw && typeof raw === 'object' ? raw : {};
   const showContextDisplay = src.showContextDisplay !== false && src.displayLocation !== 'off';
   const attachOfficialContextIndicator = src.attachOfficialContextIndicator === true;
@@ -348,6 +350,7 @@ function extractAnchorRect(el) {
   return { top, left, right, bottom, width, height };
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyRendererContext} ctx */
 async function mount(ctx) {
   dispose();
 
@@ -716,11 +719,13 @@ async function mount(ctx) {
     benchmarkLoading = true;
     try {
       let res = null;
-      if (typeof ctx.bridge?.call === 'function') {
-        res = await ctx.bridge.call('/speed-benchmark', { range: forceRange, metric: forceMetric });
+      const bridgeAny = /** @type {any} */ (ctx.bridge);
+      if (typeof bridgeAny?.call === 'function') {
+        res = await bridgeAny.call('/speed-benchmark', { range: forceRange, metric: forceMetric });
       } else if (typeof ctx.bridge?.post === 'function') {
         res = await ctx.bridge.post('/speed-benchmark', { range: forceRange, metric: forceMetric });
       } else if (typeof ctx.services?.call === 'function') {
+        /** @type {any} */
         const svcRes = await ctx.services.call('context', 'getSpeedBenchmark', [{ range: forceRange, metric: forceMetric }]);
         res = svcRes?.value || svcRes;
       }
@@ -1428,7 +1433,7 @@ async function mount(ctx) {
       }
     } else if (settings.displayLocation === 'topbar') {
       pulseController.setEnabled(false);
-      ctx.topbar?.setAvailable?.(true);
+      /** @type {any} */ (ctx.topbar)?.setAvailable?.(true);
       if (!stopUnit) {
         stopUnit = ctx.topbar.registerUnit({
           id: 'ring',
@@ -1464,7 +1469,7 @@ async function mount(ctx) {
     }
 
     if (showCache) {
-      ctx.topbar?.setAvailable?.(true);
+      /** @type {any} */ (ctx.topbar)?.setAvailable?.(true);
       if (!stopCacheUnit) {
         const initCache = buildCacheHitUnitData(latestSnapshot, getLocale());
         stopCacheUnit = ctx.topbar.registerUnit({
@@ -1494,7 +1499,7 @@ async function mount(ctx) {
     }
 
     if (showCompact) {
-      ctx.topbar?.setAvailable?.(true);
+      /** @type {any} */ (ctx.topbar)?.setAvailable?.(true);
       if (!stopCompactUnit) {
         const initCompact = buildTopbarCompactUnitData(latestSnapshot, isSessionBusy(), getLocale());
         stopCompactUnit = ctx.topbar.registerUnit({
@@ -1526,7 +1531,7 @@ async function mount(ctx) {
     }
 
     if (!hasAnyTopbarUnit) {
-      ctx.topbar?.setAvailable?.(false);
+      /** @type {any} */ (ctx.topbar)?.setAvailable?.(false);
     }
   }
 
@@ -1668,22 +1673,24 @@ async function mount(ctx) {
       ) {
         return null;
       }
-      if (snap && typeof snap === 'object') {
-        if (snap.unchanged === true) {
-          if (snap.revision !== undefined && snap.revision !== null) {
-            knownRevision = snap.revision;
+      /** @type {any} */
+      const snapObj = snap;
+      if (snapObj && typeof snapObj === 'object') {
+        if (snapObj.unchanged === true) {
+          if (snapObj.revision !== undefined && snapObj.revision !== null) {
+            knownRevision = snapObj.revision;
           }
           if (!afterCtx.busy) {
             advancePollBackoff();
           }
           return latestSnapshot;
         }
-        knownRevision = snap.revision !== undefined && snap.revision !== null ? snap.revision : null;
+        knownRevision = snapObj.revision !== undefined && snapObj.revision !== null ? snapObj.revision : null;
         resetPollBackoff();
-        latestSnapshot = snap;
-        evaluateCompactState(snap);
+        latestSnapshot = snapObj;
+        evaluateCompactState(snapObj);
         syncActiveDisplays();
-        try { await ctx.state.set('state:context.snapshot@1', snap); } catch {}
+        try { await ctx.state.set('state:context.snapshot@1', snapObj); } catch {}
       }
       return snap;
     } catch {
@@ -1813,7 +1820,8 @@ async function mount(ctx) {
 
   let lastUiUsageKey = '';
   const stopUsageStateSub = typeof ctx.state?.subscribe === 'function'
-    ? await Promise.resolve(ctx.state.subscribe('state:usage.summary@1', (rawVal) => {
+    ? await Promise.resolve(ctx.state.subscribe('state:usage.summary@1', (/** @type {any} */ rawVal) => {
+        /** @type {Record<string, any>} */
         const val = (rawVal && typeof rawVal === 'object' && 'value' in rawVal) ? rawVal.value : rawVal;
         if (!val || typeof val !== 'object') return;
         const nextKey = `${val.currency || ''}:${val.exchangeRate || ''}:${val.currencySymbol || ''}`;

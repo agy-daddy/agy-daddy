@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const enDict = require('../locales/en.json');
@@ -20,6 +21,7 @@ function normalizeLang(localeOrHost) {
   return raw.toLowerCase().startsWith('en') ? 'en' : 'zh-CN';
 }
 
+/** @param {string} key @param {any} [paramsOrLocale] @param {any} [maybeLocale] */
 function t(key, paramsOrLocale = {}, maybeLocale) {
   let params = paramsOrLocale;
   let locale = maybeLocale;

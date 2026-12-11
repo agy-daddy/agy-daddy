@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -31,7 +32,7 @@ const MAX_ATTACH_PER_TURN = 10;
 
 function sleepWithSignal(ms, signal) {
   if (ms <= 0) return Promise.resolve();
-  return new Promise((resolve) => {
+  return /** @type {Promise<void>} */ (new Promise((resolve) => {
     if (signal?.aborted) {
       resolve();
       return;
@@ -45,7 +46,7 @@ function sleepWithSignal(ms, signal) {
       resolve();
     };
     if (signal) signal.addEventListener('abort', onAbort, { once: true });
-  });
+  }));
 }
 
 function parseAttachTags(text) {
@@ -63,6 +64,7 @@ function parseAttachTags(text) {
   };
 }
 
+/** @param {Record<string, any>} [opts] */
 function createBotRunner({
   host,
   fetchImpl,
@@ -90,8 +92,9 @@ function createBotRunner({
   const eventUnsubs = [];
   const mediaGroupBuffers = new Map(); // mediaGroupId -> { timer, messages }
 
+  /** @type {() => string} */
   const getLocale = () => normalizeLang(host);
-  const rpcBridge = createRpcBridge(host?.rpc, { getLocale });
+  const rpcBridge = createRpcBridge(host?.rpc, { getLocale: /** @type {() => 'zh-CN'} */ (getLocale) });
 
   function log(level, msg) {
     if (typeof onLog === 'function') {

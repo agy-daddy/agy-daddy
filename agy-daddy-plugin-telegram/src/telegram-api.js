@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const { t } = require('./i18n');
@@ -105,6 +106,7 @@ function combineSignals(signalA, signalB) {
   return ctrl.signal;
 }
 
+/** @param {Record<string, any>} [opts] */
 function createTelegramClient({
   botToken,
   fetchImpl = globalThis.fetch,
@@ -272,6 +274,7 @@ function createTelegramClient({
   return {
     call,
     callMultipart,
+    /** @param {Record<string, any>} [opts] */
     getUpdates({ offset, timeout = DEFAULT_POLL_TIMEOUT_SEC, limit = 50, allowedUpdates = ['message', 'callback_query'], signal } = {}) {
       const payload = {
         timeout,
@@ -285,6 +288,7 @@ function createTelegramClient({
         maxRetries: 0
       });
     },
+    /** @param {Record<string, any>} [opts] */
     sendMessage({ chatId, text, disableNotification = false, replyToMessageId, replyMarkup, parseMode } = {}) {
       const payload = {
         chat_id: chatId,
@@ -296,6 +300,7 @@ function createTelegramClient({
       };
       return call('sendMessage', payload);
     },
+    /** @param {Record<string, any>} [opts] */
     sendMessageDraft({ chatId, draftId, text } = {}) {
       return call(
         'sendMessageDraft',
@@ -307,6 +312,7 @@ function createTelegramClient({
         { maxRetries: 0 }
       );
     },
+    /** @param {Record<string, any>} [opts] */
     editMessageText({ chatId, messageId, text, replyMarkup, parseMode } = {}) {
       return call('editMessageText', {
         chat_id: chatId,
@@ -316,9 +322,11 @@ function createTelegramClient({
         ...(parseMode ? { parse_mode: parseMode } : {})
       });
     },
+    /** @param {Record<string, any>} [opts] */
     sendChatAction({ chatId, action = 'typing' } = {}) {
       return call('sendChatAction', { chat_id: chatId, action }, { maxRetries: 0 });
     },
+    /** @param {Record<string, any>} [opts] */
     answerCallbackQuery({ callbackQueryId, text, showAlert = false } = {}) {
       return call('answerCallbackQuery', {
         callback_query_id: callbackQueryId,
@@ -326,9 +334,11 @@ function createTelegramClient({
         ...(showAlert ? { show_alert: true } : {})
       });
     },
+    /** @param {Record<string, any>} [opts] */
     getFile({ fileId } = {}) {
       return call('getFile', { file_id: fileId });
     },
+    /** @param {Record<string, any>} [opts] */
     async downloadFile({ filePath, maxBytes = 20 * 1024 * 1024, signal } = {}) {
       const cleanPath = String(filePath || '').replace(/^\/+/, '');
       if (!cleanPath || cleanPath.includes('..')) {
@@ -349,6 +359,7 @@ function createTelegramClient({
       }
       return { ok: true, buffer: buf };
     },
+    /** @param {Record<string, any>} [opts] */
     sendPhoto({ chatId, fileBuffer, filename = 'image.png', mimeType = 'image/png', caption, disableNotification = false } = {}) {
       const form = new FormData();
       form.append('chat_id', String(chatId));
@@ -357,6 +368,7 @@ function createTelegramClient({
       if (disableNotification) form.append('disable_notification', 'true');
       return callMultipart('sendPhoto', form, { timeoutMs: Math.max(timeoutMs, 30000) });
     },
+    /** @param {Record<string, any>} [opts] */
     sendDocument({ chatId, fileBuffer, filename = 'file.bin', mimeType = 'application/octet-stream', caption, disableNotification = false } = {}) {
       const form = new FormData();
       form.append('chat_id', String(chatId));

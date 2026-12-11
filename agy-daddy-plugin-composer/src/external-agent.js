@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 /**
@@ -133,6 +134,7 @@ function stripMentionTokenFromText(fullText, mention) {
   return (before + after).replace(/^\s+/, '');
 }
 
+/** @param {Record<string, any>} [raw] */
 function normalizeHandoffEnvelope(raw = {}) {
   if (!raw || typeof raw !== 'object') return null;
   const runId = String(raw.runId || raw.id || '').trim();
@@ -180,8 +182,10 @@ function normalizeHandoffEnvelope(raw = {}) {
  * Builds a controlled 3–8 line reference brief for inserting into composer.editor
  * (never auto-sent).
  */
+/** @param {Record<string, any>} [envelope] @param {string} [locale] */
 function buildDelegationReferenceText(envelope = {}, locale = 'zh-CN') {
   const isEn = String(locale || '').toLowerCase().startsWith('en');
+  /** @type {Record<string, any>} */
   const env = normalizeHandoffEnvelope(envelope) || {};
   const lines = [];
   const agentName = env.adapterId || 'external-agent';

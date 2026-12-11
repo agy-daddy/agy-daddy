@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -125,6 +126,7 @@ function normalizePathForMatch(p) {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
+/** @param {{ host: any; repoPath: string; task?: any; branch?: string; worktreePath?: string; startPoint?: string; execGitFn?: any }} opts */
 async function deriveOrReuseWorktree({ host, repoPath, task, branch, worktreePath, startPoint, execGitFn = defaultExecGitText }) {
   const targetBranch = branch || buildBranchName(task);
   const targetWtPath = buildWorktreePath(repoPath, task, worktreePath);

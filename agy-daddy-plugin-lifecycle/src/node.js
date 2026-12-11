@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const http = require('node:http');
@@ -67,6 +68,7 @@ function createMcpActionDispatcher(engine) {
       case 'lifecycle_configure_watcher':
         return engine.watcher.configureProject(params.repoPath, params);
       default: {
+        /** @type {Error & { code?: string }} */
         const err = new Error(`Unknown lifecycle MCP action: ${action}`);
         err.code = 'UNKNOWN_ACTION';
         throw err;
@@ -111,15 +113,16 @@ async function startLocalMcpBridge(dispatch, storage) {
     });
   });
 
-  await new Promise((resolve, reject) => {
+  await /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
       server.removeListener('error', reject);
       resolve();
     });
-  });
+  }));
 
-  const port = server.address().port;
+  const addr = server.address();
+  const port = addr && typeof addr === 'object' ? addr.port : 0;
   if (storage && typeof storage.writeJson === 'function') {
     await storage.writeJson('mcp-bridge.json', { port, token, pid: process.pid });
   }
@@ -131,18 +134,19 @@ async function startLocalMcpBridge(dispatch, storage) {
       if (storage && typeof storage.remove === 'function') {
         try { await storage.remove('mcp-bridge.json'); } catch {}
       }
-      await new Promise((resolve) => {
+      await /** @type {Promise<void>} */ (new Promise((resolve) => {
         try {
           server.close(() => resolve());
           try { server.closeAllConnections?.(); } catch {}
         } catch {
           resolve();
         }
-      });
+      }));
     }
   };
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyHostApi} host */
 async function activate(host, options = {}) {
   disposers = [];
   const initialSettings = typeof host?.settings?.get === 'function' ? (host.settings.get() || {}) : {};
@@ -204,7 +208,7 @@ async function activate(host, options = {}) {
   }
 
   if (host?.bridge && typeof host.bridge.registerRoute === 'function') {
-    disposers.push(await host.bridge.registerRoute('/snapshot', async (req) => {
+    disposers.push(await host.bridge.registerRoute('/snapshot', async (/** @type {any} */ req) => {
       const body = req?.body || req || {};
       const discovered = await engine._discoverWorkspaceRepos(body.repoPath ? [body.repoPath] : []);
       const activeRepoPath = (typeof body.repoPath === 'string' && body.repoPath.trim())
@@ -230,7 +234,7 @@ async function activate(host, options = {}) {
           const rpRes = await host.git.listRecoveryPoints({ repoPath: activeRepoPath });
           recoveryPoints = Array.isArray(rpRes?.recoveryPoints)
             ? rpRes.recoveryPoints
-            : (Array.isArray(rpRes?.items) ? rpRes.items : (Array.isArray(rpRes) ? rpRes : []));
+            : (Array.isArray(/** @type {any} */ (rpRes)?.items) ? /** @type {any} */ (rpRes).items : (Array.isArray(rpRes) ? rpRes : []));
         } catch {}
       }
 
@@ -256,7 +260,7 @@ async function activate(host, options = {}) {
       };
     }));
 
-    disposers.push(await host.bridge.registerRoute('/transition', async (req) => {
+    disposers.push(await host.bridge.registerRoute('/transition', async (/** @type {any} */ req) => {
       const body = req?.body || req || {};
       const {
         repoPath,
@@ -354,7 +358,7 @@ async function activate(host, options = {}) {
       }
     }));
 
-    disposers.push(await host.bridge.registerRoute('/pull-checks', async (req) => {
+    disposers.push(await host.bridge.registerRoute('/pull-checks', async (/** @type {any} */ req) => {
       const body = req?.body || req || {};
       try {
         const checks = await engine.getPullChecks({ repoPath: body.repoPath, number: body.number });
@@ -370,12 +374,13 @@ async function activate(host, options = {}) {
       }
     }));
 
-    disposers.push(await host.bridge.registerRoute('/recovery-points', async (req) => {
+    disposers.push(await host.bridge.registerRoute('/recovery-points', async (/** @type {any} */ req) => {
       const body = req?.body || req || {};
       if (!host?.git || typeof host.git.listRecoveryPoints !== 'function') {
         return { ok: false, errorCode: 'GIT_UNAVAILABLE', recoveryPoints: [] };
       }
       try {
+        /** @type {any} */
         const res = await host.git.listRecoveryPoints({ repoPath: body.repoPath });
         const recoveryPoints = Array.isArray(res?.recoveryPoints)
           ? res.recoveryPoints
@@ -386,7 +391,7 @@ async function activate(host, options = {}) {
       }
     }));
 
-    disposers.push(await host.bridge.registerRoute('/restore-recovery-point', async (req) => {
+    disposers.push(await host.bridge.registerRoute('/restore-recovery-point', async (/** @type {any} */ req) => {
       const body = req?.body || req || {};
       if (!host?.git || typeof host.git.restoreRecoveryPoint !== 'function') {
         return { ok: false, errorCode: 'GIT_UNAVAILABLE', message: 'HostGitService restoreRecoveryPoint unavailable' };
@@ -401,7 +406,7 @@ async function activate(host, options = {}) {
       }
     }));
 
-    disposers.push(await host.bridge.registerRoute('/mcp-dispatch', async (req) => {
+    disposers.push(await host.bridge.registerRoute('/mcp-dispatch', async (/** @type {any} */ req) => {
       const body = req?.body || req || {};
       return dispatchMcpAction(body.action, body.params || {});
     }));

@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const CONFIRM_INTERACTION_FIELDS = [

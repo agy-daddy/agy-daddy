@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -24,6 +25,7 @@ function isPlainObj(val) {
 }
 
 function createCodedError(code, message, statusCode = 400) {
+  /** @type {Error & { code?: string; statusCode?: number }} */
   const err = new Error(message);
   err.code = code;
   err.statusCode = statusCode;
@@ -2044,7 +2046,7 @@ function migrateCustomizationToWorkspace(params = {}, options = {}) {
     fromScope,
     toScope,
     mode,
-    sourcePath: installRes.sourcePath,
+    sourcePath: /** @type {any} */ (installRes).sourcePath,
     targetPath: installRes.targetPath,
     disabledGlobal
   };

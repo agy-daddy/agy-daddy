@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('fs');
@@ -90,7 +91,9 @@ function formatCliArgToken(raw) {
   return /^[a-zA-Z0-9._:@/=+-]+$/.test(clean) ? clean : escapePosixArg(clean);
 }
 
+/** @param {Record<string, any>} [options] */
 function buildDefaultCliCommand(options = {}) {
+  /** @type {Record<string, any>} */
   const opts = options && typeof options === 'object' ? options : {};
   const cliBin = String(opts.cliBin || 'agy').replace(/\0/g, '').trim() || 'agy';
   const tokens = [formatCliArgToken(cliBin)];
@@ -807,7 +810,9 @@ const GENERIC_HINT_TOKENS = new Set([
   'antigravity', 'settings', '设置', 'agy-daddy', 'cli', 'terminal', 'new chat', 'untitled'
 ]);
 
+/** @param {Record<string, any>} [workspaceHints] */
 function extractWorkspaceNameTokens(workspaceHints = {}) {
+  /** @type {Record<string, any>} */
   const hints = workspaceHints && typeof workspaceHints === 'object' ? workspaceHints : {};
   const rawTokens = [];
   const pushToken = (val) => {

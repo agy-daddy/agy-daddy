@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('fs');
@@ -289,6 +290,7 @@ function buildAlerts(snapshot, settings = {}) {
   return alerts;
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyHostApi} host */
 async function activate(host) {
   activeHost = host;
   let deactivated = false;
@@ -319,8 +321,9 @@ async function activate(host) {
     const sig = buildSnapshotPersistSignature(snapshot);
     if (sig && sig === lastPersistedSnapshotSig) return false;
     lastPersistedSnapshotSig = sig;
-    if (typeof host.storage?.writeJsonAsync === 'function') {
-      await host.storage.writeJsonAsync('latest-snapshot.json', snapshot);
+    const storageAny = /** @type {any} */ (host.storage);
+    if (typeof storageAny?.writeJsonAsync === 'function') {
+      await storageAny.writeJsonAsync('latest-snapshot.json', snapshot);
     } else if (typeof host.storage?.writeJson === 'function') {
       host.storage.writeJson('latest-snapshot.json', snapshot);
     }
@@ -367,7 +370,7 @@ async function activate(host) {
       : saved.showSpeedInTopbar !== false;
     const showCost = saved.showCost !== false;
     const VALID_COMPACT_POLICIES = new Set(['remind', 'idle_prompt', 'cliff_auto', 'idle_and_cliff']);
-    const compactPolicy = VALID_COMPACT_POLICIES.has(saved.compactPolicy)
+    const compactPolicy = VALID_COMPACT_POLICIES.has(String(saved.compactPolicy))
       ? saved.compactPolicy
       : 'remind';
     const warnThreshold = String(saved.warnThreshold ?? (saved.warnThresholdTokens ? String(saved.warnThresholdTokens) : '240K')).trim() || '240K';
@@ -391,8 +394,9 @@ async function activate(host) {
 
   async function checkUsageServiceAvailable() {
     try {
-      if (typeof host.services?.has === 'function') {
-        return Boolean(await Promise.resolve(host.services.has('usage')));
+      const servicesAny = /** @type {any} */ (host.services);
+      if (typeof servicesAny?.has === 'function') {
+        return Boolean(await Promise.resolve(servicesAny.has('usage')));
       }
     } catch {}
     return false;
@@ -540,6 +544,7 @@ async function activate(host) {
 
     if (availableModels.size === 0) {
       try {
+        /** @type {any} */
         const availResp = await host.rpc.call('GetAvailableModels', { forceRefresh: false });
         const modelsObj = availResp?.response?.models || availResp?.models || {};
         const entries = Array.isArray(modelsObj)
@@ -558,6 +563,7 @@ async function activate(host) {
     let summaries = {};
     if (!cascadeId && !options.isNewChat) {
       try {
+        /** @type {any} */
         const allResp = await host.rpc.call('GetAllCascadeTrajectories', {
           metadata: { ideName: 'antigravity', extensionName: 'antigravity' }
         });
@@ -581,6 +587,7 @@ async function activate(host) {
     const cache = getOrCreateSessionCache(cascadeId);
     const gmReqOffset = options.force ? 0 : cache.gmOffset;
     try {
+      /** @type {any} */
       const gmResp = await host.rpc.call('GetCascadeTrajectoryGeneratorMetadata', {
         cascadeId,
         generatorMetadataOffset: gmReqOffset,
@@ -608,6 +615,7 @@ async function activate(host) {
     if (!needFullTrajectory) {
       const probeOffset = Math.max(0, cache.stepOffset - 1);
       try {
+        /** @type {any} */
         const tailResp = await host.rpc.call('GetCascadeTrajectorySteps', {
           cascadeId,
           stepOffset: probeOffset
@@ -650,6 +658,7 @@ async function activate(host) {
 
     if (needFullTrajectory) {
       try {
+        /** @type {any} */
         const trajResp = await host.rpc.call('GetCascadeTrajectory', { cascadeId });
         if (Array.isArray(trajResp?.steps)) {
           cache.steps = trajResp.steps.slice();
@@ -949,6 +958,7 @@ async function activate(host) {
         updatedAt: snap.updatedAt
       };
     },
+    /** @param {Record<string, any>} [payload] */
     ingestRendererSnapshot(payload = {}) {
       if (!payload || typeof payload !== 'object') return { ok: false };
       const settings = loadSettings();
@@ -966,6 +976,7 @@ async function activate(host) {
       host.state?.set?.('state:context.snapshot@1', latestSnapshot);
       return { ok: true, snapshot: latestSnapshot };
     },
+    /** @param {Record<string, any> | null} [payload] */
     ingestLiveState(payload = {}) {
       if (payload === null) {
         host.state?.set?.('state:context.live@1', null);
@@ -989,7 +1000,7 @@ async function activate(host) {
   const stopSvc = host.services.provide('context', serviceMethods, { realm: 'node', version: '1.0.0' });
   const stopSnapRoute = await host.bridge.registerRoute('/snapshot', async (body) => serviceMethods.getSnapshot(body || {}));
   const stopRescanRoute = await host.bridge.registerRoute('/rescan', async (body) => serviceMethods.rescan(body || {}));
-  const stopAuditRoute = await host.bridge.registerRoute('/audit-attachments', async (body) => serviceMethods.auditAttachments(body?.media || []));
+  const stopAuditRoute = await host.bridge.registerRoute('/audit-attachments', async (/** @type {any} */ body) => serviceMethods.auditAttachments(body?.media || []));
   const stopBenchmarkRoute = await host.bridge.registerRoute('/speed-benchmark', async (body) => serviceMethods.getSpeedBenchmark(body || {}));
   const stopIngestRoute = await host.bridge.registerRoute('/ingest-renderer-snapshot', async (body) => serviceMethods.ingestRendererSnapshot(body || {}));
   const stopLiveRoute = await host.bridge.registerRoute('/live-state', async (body) => serviceMethods.ingestLiveState(body ?? null));
@@ -999,8 +1010,9 @@ async function activate(host) {
       })
     : () => {};
   const stopUsageStateSub = typeof host.state?.subscribe === 'function'
-    ? await Promise.resolve(host.state.subscribe('state:usage.summary@1', (rawVal) => {
+    ? await Promise.resolve(host.state.subscribe('state:usage.summary@1', (/** @type {any} */ rawVal) => {
         if (deactivated) return;
+        /** @type {Record<string, any>} */
         const val = (rawVal && typeof rawVal === 'object' && 'value' in rawVal) ? rawVal.value : rawVal;
         if (!val || typeof val !== 'object') return;
         const settings = loadSettings();
@@ -1038,7 +1050,7 @@ async function activate(host) {
         }
         if (!latestSnapshot.referenceCost && lastSessionCalls.length > 0) {
           void host.services.call('usage', 'estimateCallsCost', [lastSessionCalls], { optional: true, timeoutMs: 2000 })
-            .then((res) => {
+            .then((/** @type {any} */ res) => {
               if (deactivated || !res?.ok || !res.value || !latestSnapshot?.hasSession) return;
               if (res.value.currency) {
                 lastUsageCurrencyKey = `${res.value.currency}:${res.value.exchangeRate || ''}:${res.value.currencySymbol || ''}`;

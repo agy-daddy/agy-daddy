@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 /**
@@ -234,7 +235,9 @@ function clampRadius(val, max = 28) {
   return Math.min(max, Math.round(num));
 }
 
+/** @param {Record<string, any>} [raw] */
 function normalizeThemeSettings(raw = {}) {
+  /** @type {Record<string, any>} */
   const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
   const preset = Object.prototype.hasOwnProperty.call(OPTICAL_PRESETS, src.preset)
     ? src.preset

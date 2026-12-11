@@ -114,7 +114,9 @@ const PENDING_SEND_CONFIRM_TTL_MS = 500;
 
 let disposers = [];
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyRendererContext} ctx */
 async function mount(ctx, options = {}) {
+  /** @type {Record<string, any>} */
   let settings = {
     ...DEFAULT_SETTINGS,
     quickPoolState: Object.fromEntries(BUILTIN_QUICK_POOL.map((q) => [q.id, Boolean(q.defaultEnabled)])),
@@ -193,7 +195,7 @@ async function mount(ctx, options = {}) {
   function tSecret(key, vars = {}) {
     let raw = '';
     try {
-      const fromHost = ctx.i18n?.t?.(key, vars);
+      const fromHost = /** @type {any} */ (ctx).i18n?.t?.(key, vars);
       if (typeof fromHost === 'string' && fromHost && fromHost !== key) {
         raw = fromHost;
       }
@@ -218,13 +220,13 @@ async function mount(ctx, options = {}) {
   let recallInFlight = false;
 
   function waitTracked(ms) {
-    return new Promise((resolve) => {
+    return /** @type {Promise<void>} */ (new Promise((resolve) => {
       const tid = setTimeout(() => {
         slashConversionTimers.delete(tid);
         resolve();
       }, ms);
       slashConversionTimers.add(tid);
-    });
+    }));
   }
 
   function normalizeSentMessageText(rawText) {
@@ -2672,6 +2674,7 @@ async function mount(ctx, options = {}) {
     }
     if (typeof ctx.bridge?.post === 'function') {
       try {
+        /** @type {any} */
         const res = await ctx.bridge.post('/external-agents', { action: 'listAdapters' });
         if (res?.ok && Array.isArray(res.adapters)) {
           extAgentAdapters = res.adapters;
@@ -2685,6 +2688,7 @@ async function mount(ctx, options = {}) {
   async function refreshWorktreeSnapshot() {
     if (typeof ctx.bridge?.post !== 'function') return;
     try {
+      /** @type {any} */
       const res = await ctx.bridge.post('/worktrees', { action: 'list' });
       if (res?.ok) {
         cachedWorktrees = Array.isArray(res.worktrees) ? res.worktrees : [];
@@ -3003,6 +3007,7 @@ async function mount(ctx, options = {}) {
     const text = String(promptText || '').trim();
     if (!adapter || !text || typeof ctx.bridge?.post !== 'function') return false;
     const chatSessionId = resolveCurrentChatSessionId();
+    /** @type {any} */
     const res = await ctx.bridge.post('/external-agents', {
       action: 'startDelegation',
       adapterId: adapter.fullId || adapter.id,
@@ -3105,7 +3110,8 @@ async function mount(ctx, options = {}) {
           await viewerSvc.openArtifactResult(card);
           opened = true;
         } else if (typeof ctx.services?.call === 'function') {
-          const res = await ctx.services.call('viewer', 'openArtifactResult', [card], { optional: true });
+          /** @type {any} */
+          const res = await /** @type {any} */ (ctx.services).call('viewer', 'openArtifactResult', [card], { optional: true });
           if (res?.ok !== false && res !== null && res !== undefined) opened = true;
         }
       } catch {}
@@ -3203,6 +3209,7 @@ async function mount(ctx, options = {}) {
     handoffLoadedForSession = sid;
     if (typeof ctx.bridge?.post === 'function') {
       try {
+        /** @type {any} */
         const res = await ctx.bridge.post('/handoff-cards', { action: 'list', chatSessionId: sid });
         if (res?.ok && Array.isArray(res.items)) {
           handoffCards = res.items;
@@ -3289,7 +3296,7 @@ async function mount(ctx, options = {}) {
             labels: check.labels,
             commandSummary: contextText,
             title: `高危命令审批 (${joinedLabels})`
-          }).then((res) => {
+          }).then((/** @type {any} */ res) => {
             pendingApprovalEntries.delete(dedupeKey);
             const record = res?.record;
             if (!res?.ok || !record) return;
@@ -3968,7 +3975,7 @@ async function mount(ctx, options = {}) {
     } catch {}
   }
 
-  const stopContextSub = ctx.state.subscribe('state:context.snapshot@1', (snap) => {
+  const stopContextSub = ctx.state.subscribe('state:context.snapshot@1', (/** @type {any} */ snap) => {
     const curSessionId = ctx.hostDom?.getSessionId?.() || '';
     if (snap && curSessionId && snap.cascadeId && snap.cascadeId !== curSessionId) {
       return;
@@ -3997,7 +4004,7 @@ async function mount(ctx, options = {}) {
     ? ctx.state.subscribe('state:host.locale@1', applyLocaleValue)
     : () => {};
 
-  const stopComposerCmdSub = ctx.events?.on?.('composer:command@1', (payload) => {
+  const stopComposerCmdSub = ctx.events?.on?.('composer:command@1', (/** @type {any} */ payload) => {
     const cmdText = String(payload?.text || (payload?.command ? `/${payload.command}` : '')).trim();
     if (!cmdText) return;
     insertTextIntoComposer(cmdText, payload?.autoSend !== false, {
@@ -4008,7 +4015,7 @@ async function mount(ctx, options = {}) {
   const stopHandoffEventSub = ctx.events?.on?.('host:agent-handoff-completed@1', (payload) => {
     upsertLocalHandoffCard(payload);
   });
-  const stopHandoffUpdatedSub = ctx.events?.on?.('composer:handoff-card-updated@1', (payload) => {
+  const stopHandoffUpdatedSub = ctx.events?.on?.('composer:handoff-card-updated@1', (/** @type {any} */ payload) => {
     if (payload?.card) upsertLocalHandoffCard(payload.card);
   });
 
@@ -4051,7 +4058,7 @@ async function mount(ctx, options = {}) {
   });
 
   const stopSvc = ctx.services.provide('composer', {
-    registerQuickAction(def) {
+    registerQuickAction(/** @type {any} */ def) {
       if (!def?.id) throw new Error('registerQuickAction requires id');
       extraActions.set(def.id, def);
       renderQuickBar(resolveComposerRoot(), true);
@@ -4078,6 +4085,7 @@ async function mount(ctx, options = {}) {
       const ok = insertTextIntoComposer(String(text || ''), false);
       return { ok: Boolean(ok) };
     },
+    /** @param {Record<string, any>} [patch] */
     async updateSettings(patch = {}) {
       settings = {
         ...settings,
@@ -4113,7 +4121,7 @@ async function mount(ctx, options = {}) {
 
   // 后台异步加载自定义快捷指令（兼容旧 quick-prompts.json 存储）
   if (typeof ctx.bridge?.post === 'function') {
-    void ctx.bridge.post('/quick-prompts', {}).then((res) => {
+    void ctx.bridge.post('/quick-prompts', {}).then((/** @type {any} */ res) => {
       if (!res || typeof res !== 'object') return;
       let changed = false;
       if (res.quickPoolState && typeof res.quickPoolState === 'object') {

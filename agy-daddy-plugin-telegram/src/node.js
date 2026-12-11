@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const {
@@ -240,6 +241,7 @@ function createTelegramChannelDefinition(options = {}) {
   };
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyHostApi} host */
 async function activate(host, options = {}) {
   const getLocale = () => normalizeLang(host);
   if (!host?.notifications || typeof host.notifications.registerChannel !== 'function') {
@@ -255,7 +257,7 @@ async function activate(host, options = {}) {
     fetch: fetchImpl
   });
 
-  activeHandle = await host.notifications.registerChannel(channelDef);
+  activeHandle = await host.notifications.registerChannel(/** @type {any} */ (channelDef));
   activeRunner = createBotRunner({
     host,
     fetchImpl,

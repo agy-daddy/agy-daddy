@@ -12,6 +12,14 @@ declare var require: (<T = any>(id: string) => T) | undefined;
 declare var __dirname: string | undefined;
 declare var module: { exports: any } | undefined;
 
+declare module 'fs' {
+  const fs: any;
+  export = fs;
+}
+declare module 'path' {
+  const path: any;
+  export = path;
+}
 declare module 'node:vm' {
   const vm: any;
   export = vm;

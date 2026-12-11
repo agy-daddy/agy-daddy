@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const path = require('node:path');
@@ -107,6 +108,7 @@ function normalizeSettings(raw = {}) {
   };
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyHostApi} host */
 async function activate(host, options = {}) {
   activeHost = host;
   const trajectoriesIntervalMs = Number.isFinite(Number(options?.trajectoriesIntervalMs)) && Number(options.trajectoriesIntervalMs) > 0
@@ -271,6 +273,7 @@ async function activate(host, options = {}) {
     }
   }
 
+  /** @type {Record<string, any>} */
   const savedPersisted = host.storage?.readJson?.('pet-ui.json', {})?.data || {};
   let webAnchor = savedPersisted.webAnchor && typeof savedPersisted.webAnchor === 'object'
     ? {
@@ -954,6 +957,7 @@ async function activate(host, options = {}) {
     pollTrajectoriesInFlight = true;
     void refreshModelCatalog(false);
     try {
+      /** @type {any} */
       const resp = await host.rpc.call('GetAllCascadeTrajectories', {
         metadata: { ideName: 'antigravity', extensionName: 'antigravity' }
       });
@@ -1003,6 +1007,7 @@ async function activate(host, options = {}) {
 
         try {
           const startOffset = Math.max(0, totalSteps - 2);
+          /** @type {any} */
           const res = await host.rpc.call('GetCascadeTrajectorySteps', {
             cascadeId: cid,
             stepOffset: startOffset
@@ -1096,9 +1101,9 @@ async function activate(host, options = {}) {
   disposers.push(
     host.services.provide('pet', serviceMethods, { realm: 'node', version: '1.0.0' }),
     await host.bridge.registerRoute('/state', async () => serviceMethods.getSnapshot()),
-    await host.bridge.registerRoute('/interact', async (body) => serviceMethods.handleInteraction(body || {})),
-    await host.bridge.registerRoute('/import-theme', async (body) => serviceMethods.importThemePack(body || {})),
-    await host.bridge.registerRoute('/active-session', async (body) => {
+    await host.bridge.registerRoute('/interact', async (/** @type {any} */ body) => serviceMethods.handleInteraction(body || {})),
+    await host.bridge.registerRoute('/import-theme', async (/** @type {any} */ body) => serviceMethods.importThemePack(body || {})),
+    await host.bridge.registerRoute('/active-session', async (/** @type {any} */ body) => {
       activeSessionState = {
         ...activeSessionState,
         desktopSessionId: body?.cascadeId ? String(body.cascadeId) : null,
@@ -1119,7 +1124,7 @@ async function activate(host, options = {}) {
       void syncOutputs(false);
       return { ok: true };
     }),
-    host.state.subscribe('state:context.live@1', (val) => {
+    host.state.subscribe('state:context.live@1', (/** @type {any} */ val) => {
       liveContextState = val || null;
       void syncOutputs(false);
     }),
@@ -1231,7 +1236,7 @@ async function activate(host, options = {}) {
       if (rawInit.displayMode === 'both') {
         syncingDisplayMode = true;
         try { await host.settings?.update?.({ displayMode: derivedInitMode }); } finally { syncingDisplayMode = false; }
-      } else if (VALID_DISPLAY_MODES.includes(rawInit.displayMode)) {
+      } else if (VALID_DISPLAY_MODES.includes(/** @type {string} */ (rawInit.displayMode))) {
         syncingDisplayMode = true;
         try { await host.settings?.update?.(displayModeToFlags(rawInit.displayMode)); } finally { syncingDisplayMode = false; }
       }

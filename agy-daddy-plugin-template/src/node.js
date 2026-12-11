@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const DEFAULT_SETTINGS = Object.freeze({
@@ -7,6 +8,7 @@ const DEFAULT_SETTINGS = Object.freeze({
 
 let disposers = [];
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyHostApi} host */
 async function activate(host) {
   let count = 0;
 
@@ -49,7 +51,7 @@ async function activate(host) {
   });
 
   const stopSvc = await host.services.provide('hello', serviceMethods, { realm: 'node', version: '1.0.0' });
-  const stopCmd = await host.commands.register('hello.greet', (name = 'Agy-Daddy') => {
+  const stopCmd = await host.commands.register('hello.greet', (/** @type {any} */ name = 'Agy-Daddy') => {
     return serviceMethods.greet(name);
   });
 

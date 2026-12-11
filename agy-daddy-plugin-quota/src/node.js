@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const { buildModelQuotaSnapshot, DEFAULT_CAPSULE_COLOR_RULES } = require('./quota-engine');
@@ -47,7 +48,9 @@ function normalizePollJitterPercent(val) {
   return Math.min(MAX_POLL_JITTER_PERCENT, Math.max(MIN_POLL_JITTER_PERCENT, Math.round(num)));
 }
 
+/** @param {Record<string, any>} [raw] */
 function normalizeQuotaSettings(raw = {}) {
+  /** @type {Record<string, any>} */
   const src = raw && typeof raw === 'object' ? raw : {};
   const validModes = ['off', '5h', 'weekly', 'both'];
   let topbarCountdownMode = validModes.includes(src.topbarCountdownMode) ? src.topbarCountdownMode : null;
@@ -174,6 +177,7 @@ function formatBackoffPayload(backoffState, nowMs) {
   };
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyHostApi} host */
 async function activate(host, options = {}) {
   await deactivate();
 
@@ -206,8 +210,9 @@ async function activate(host, options = {}) {
     if (disposed) return;
     const payload = cycleTracker.exportState();
     try {
-      if (typeof host.storage?.writeJsonAsync === 'function') {
-        await host.storage.writeJsonAsync(STORAGE_CYCLE_FILE, payload);
+      const storageAny = /** @type {any} */ (host.storage);
+      if (typeof storageAny?.writeJsonAsync === 'function') {
+        await storageAny.writeJsonAsync(STORAGE_CYCLE_FILE, payload);
       } else if (typeof host.storage?.writeJson === 'function') {
         host.storage.writeJson(STORAGE_CYCLE_FILE, payload);
       }
@@ -247,8 +252,9 @@ async function activate(host, options = {}) {
     const sig = buildQuotaPersistSignature(snapshot);
     if (sig && sig === lastPersistedSnapshotSig) return false;
     lastPersistedSnapshotSig = sig;
-    if (typeof host.storage?.writeJsonAsync === 'function') {
-      await host.storage.writeJsonAsync(STORAGE_SNAPSHOT_FILE, snapshot);
+    const storageAny = /** @type {any} */ (host.storage);
+    if (typeof storageAny?.writeJsonAsync === 'function') {
+      await storageAny.writeJsonAsync(STORAGE_SNAPSHOT_FILE, snapshot);
     } else if (typeof host.storage?.writeJson === 'function') {
       host.storage.writeJson(STORAGE_SNAPSHOT_FILE, snapshot);
     }
@@ -273,8 +279,9 @@ async function activate(host, options = {}) {
     if (disposed) return;
     const payload = { quotaUsageConsentAt: consentedAt };
     try {
-      if (typeof host.storage?.writeJsonAsync === 'function') {
-        await host.storage.writeJsonAsync(STORAGE_CONSENT_FILE, payload);
+      const storageAny = /** @type {any} */ (host.storage);
+      if (typeof storageAny?.writeJsonAsync === 'function') {
+        await storageAny.writeJsonAsync(STORAGE_CONSENT_FILE, payload);
       } else if (typeof host.storage?.writeJson === 'function') {
         host.storage.writeJson(STORAGE_CONSENT_FILE, payload);
       }
@@ -598,7 +605,7 @@ async function activate(host, options = {}) {
     const rpcOpts = { timeoutMs: RPC_TIMEOUT_MS, retryOnTimeout: false };
 
     try {
-      quotaSummaryRes = await host.rpc.call('RetrieveUserQuotaSummary', {}, rpcOpts);
+      quotaSummaryRes = await /** @type {any} */ (host.rpc).call('RetrieveUserQuotaSummary', {}, rpcOpts);
     } catch (err) {
       const backoffErr = classifyRpcBackoffError(err);
       if (backoffErr) {
@@ -609,7 +616,7 @@ async function activate(host, options = {}) {
     const hasGroups = Array.isArray(quotaSummaryRes?.groups) && quotaSummaryRes.groups.length > 0;
     if (!hasGroups) {
       try {
-        userStatusRes = await host.rpc.call(
+        userStatusRes = await /** @type {any} */ (host.rpc).call(
           'GetUserStatus',
           { metadata: { ideName: 'antigravity', extensionName: 'antigravity' } },
           rpcOpts
@@ -901,7 +908,7 @@ async function activate(host, options = {}) {
   const stopSnapRoute = await host.bridge.registerRoute('/snapshot', async (body) => await serviceMethods.getSnapshot(body || {}));
   const stopRefreshRoute = await host.bridge.registerRoute('/refresh', async (body) => await serviceMethods.refresh(body || {}));
   const stopConsentRoute = await host.bridge.registerRoute('/cli-consent', async (body) => await handleCliConsentRoute(body || {}));
-  const stopCycleStatusRoute = await host.bridge.registerRoute('/cycle-status', async (body) => ({
+  const stopCycleStatusRoute = await host.bridge.registerRoute('/cycle-status', async (/** @type {any} */ body) => ({
     ok: true,
     localShare: cycleTracker.getSummary({
       accountKey: body?.accountKey || 'default',

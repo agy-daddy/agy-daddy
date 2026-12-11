@@ -790,11 +790,13 @@ function clearNode(el) {
   if (Array.isArray(el.children)) el.children.length = 0;
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyRendererContext} ctx */
 async function mount(ctx) {
   dispose();
 
-  const doc = ctx?.document || globalThis.document;
-  const win = ctx?.window || globalThis.window || globalThis;
+  const ctxAny = /** @type {any} */ (ctx);
+  const doc = ctxAny?.document || globalThis.document;
+  const win = ctxAny?.window || globalThis.window || globalThis;
   if (!doc || typeof doc.createElement !== 'function') return;
 
   let disposed = false;
@@ -844,7 +846,7 @@ async function mount(ctx) {
       customizations: { limit: settings.tokenBudget, used: 0, warnThreshold: Math.round(settings.tokenBudget * DEFAULT_WARN_RATIO), excludedCount: 0 },
       rules: { limit: settings.tokenBudget, used: 0, warnThreshold: Math.round(settings.tokenBudget * DEFAULT_WARN_RATIO), excludedCount: 0 }
     },
-    mcpCallStats: normalizeMcpCallStats(ctx?.state?.get?.('state:customizations.summary@1')?.mcpCallStats),
+    mcpCallStats: normalizeMcpCallStats(/** @type {any} */ (ctx?.state?.get?.('state:customizations.summary@1'))?.mcpCallStats),
     confirmUninstallId: null,
     expandedMcpIds: new Set(),
     selectedIds: new Set(),
@@ -987,6 +989,7 @@ async function mount(ctx) {
       } else if (!redetectWorkspace && state.workspacePath) {
         reqBody.workspacePath = state.workspacePath;
       }
+      /** @type {any} */
       const res = await ctx.bridge.post('/scan', reqBody);
       if (res && Array.isArray(res.items)) {
         applyPayload(res);
@@ -1823,9 +1826,10 @@ async function mount(ctx) {
     }
 
     let deeplinkTriggered = false;
-    if (typeof ctx?.hostDom?.openExternal === 'function') {
+    const hostDomAny = /** @type {any} */ (ctx?.hostDom);
+    if (typeof hostDomAny?.openExternal === 'function') {
       try {
-        await ctx.hostDom.openExternal('antigravity://customizations/marketplaces');
+        await hostDomAny.openExternal('antigravity://customizations/marketplaces');
         deeplinkTriggered = true;
       } catch {}
     } else if (typeof win?.open === 'function') {
@@ -1859,6 +1863,7 @@ async function mount(ctx) {
         state.confirmUninstallId = null;
         const name = item.displayName || item.name;
         void runAction(item.id, t(wantEnabled ? 'toast.enablingItem' : 'toast.disablingItem', { name }), async () => {
+          /** @type {any} */
           const res = await ctx.bridge.post('/toggle', {
             id: item.id,
             type: item.rawType,
@@ -1885,6 +1890,7 @@ async function mount(ctx) {
         const name = item.displayName || item.name;
         const label = direction === 'to-global' ? t('toast.targetGlobal') : t('toast.targetWorkspace');
         void runAction(item.id, t('toast.migratingItem', { name, target: label }), async () => {
+          /** @type {any} */
           const res = await ctx.bridge.post('/migrate', {
             id: item.id,
             type: item.rawType,
@@ -1909,6 +1915,7 @@ async function mount(ctx) {
         state.confirmUninstallId = null;
         const name = item.displayName || item.name;
         void runAction(item.id, `${wantDisabled ? t('action.wsDisable') : t('action.wsEnable')} ${name}...`, async () => {
+          /** @type {any} */
           const res = await ctx.bridge.post('/workspace-override', {
             id: item.id,
             type: item.rawType,
@@ -1936,6 +1943,7 @@ async function mount(ctx) {
         const pendingAction = wantEnabled ? (activeLocale === 'en' ? 'Enabling' : '启用') : (activeLocale === 'en' ? 'Disabling' : '禁用');
         const doneAction = wantEnabled ? (activeLocale === 'en' ? 'Enabled' : '启用') : (activeLocale === 'en' ? 'Disabled' : '禁用');
         void runAction('__batch__', t('toast.batchToggling', { action: pendingAction, count: list.length }), async () => {
+          /** @type {any} */
           const res = await ctx.bridge.post('/batch-toggle', {
             enabled: Boolean(wantEnabled),
             items: list.map((item) => ({
@@ -1979,6 +1987,7 @@ async function mount(ctx) {
         }
         void (async () => {
           try {
+            /** @type {any} */
             const res = await ctx.bridge.post('/read-content', {
               id: item.id,
               sourcePath: item.sourcePath,
@@ -2002,6 +2011,7 @@ async function mount(ctx) {
         if (typeof ctx?.bridge?.post !== 'function') return;
         void (async () => {
           try {
+            /** @type {any} */
             const res = await ctx.bridge.post('/reveal', {
               id: item.id,
               sourcePath: item.sourcePath,
@@ -2120,6 +2130,7 @@ async function mount(ctx) {
         if (typeof ctx?.bridge?.post !== 'function') return;
         void (async () => {
           try {
+            /** @type {any} */
             const res = await ctx.bridge.post('/mcp/read', {
               id: item.id,
               serverName: item.mcp.serverName || item.name,
@@ -2151,6 +2162,7 @@ async function mount(ctx) {
         const nextServerName = String(modal.nextServerName || serverName).trim() || serverName;
         const itemId = modal.item?.id || serverName;
         void runAction(itemId, t('toast.savingMcp', { name: nextServerName }), async () => {
+          /** @type {any} */
           const res = await ctx.bridge.post('/mcp/save', {
             id: itemId,
             serverName,
@@ -2185,6 +2197,7 @@ async function mount(ctx) {
         }
         state.confirmUninstallId = null;
         void runAction(item.id, t('toast.uninstallingItem', { name }), async () => {
+          /** @type {any} */
           const res = await ctx.bridge.post('/uninstall', {
             id: item.id,
             type: item.rawType,
@@ -2207,6 +2220,7 @@ async function mount(ctx) {
         const policyLabel = policy === 'lazy' ? t('mcp.policyLazyLabel') : t('mcp.policyEagerLabel');
         delete state.mcpErrorById[item.id];
         void runAction(item.id, t('toast.switchingMcpPolicy', { name: item.displayName || item.name, policy: policyLabel }), async () => {
+          /** @type {any} */
           const res = await ctx.bridge.post('/mcp/policy', {
             id: item.id,
             mode,
@@ -2242,6 +2256,7 @@ async function mount(ctx) {
       onRollbackMcp(item) {
         const name = item.displayName || item.name;
         void runAction(item.id, t('toast.rollingBackMcp', { name }), async () => {
+          /** @type {any} */
           const res = await ctx.bridge.post('/mcp/rollback', {
             id: item.id,
             serverName: item.mcp?.serverName || item.name,
@@ -2284,6 +2299,7 @@ async function mount(ctx) {
         const copy = modal.copy !== false;
         state.installModal = null;
         void runAction('__install__', t('toast.importingSpec', { spec }), async () => {
+          /** @type {any} */
           const res = await ctx.bridge.post('/install', {
             sourcePath: spec,
             kind,
@@ -5061,7 +5077,7 @@ async function mount(ctx) {
   };
 
   if (typeof ctx?.events?.on === 'function' && doc?.documentElement?.getAttribute?.('data-agy-shared-dom-signal') === '1') {
-    const stopDomMutSub = ctx.events.on('host:dom-mutated@1', (info) => {
+    const stopDomMutSub = ctx.events.on('host:dom-mutated@1', (/** @type {any} */ info) => {
       if (info?.structural) scheduleDomSync();
     });
     activeDisposers.push(stopDomMutSub);
@@ -5138,7 +5154,7 @@ async function mount(ctx) {
         applyThemeToRoots();
       }
     });
-    const unsubSummary = ctx.state.subscribe('state:customizations.summary@1', (val) => {
+    const unsubSummary = ctx.state.subscribe('state:customizations.summary@1', (/** @type {any} */ val) => {
       if (isPlainObject(val?.mcpCallStats)) {
         state.mcpCallStats = normalizeMcpCallStats(val.mcpCallStats);
         renderPopover();
@@ -5175,7 +5191,7 @@ async function mount(ctx) {
         void fetchScan();
       }
     });
-    const unsubMode = ctx.events.on('customizations:display-mode-changed@1', (payload) => {
+    const unsubMode = ctx.events.on('customizations:display-mode-changed@1', (/** @type {any} */ payload) => {
       if (isPlainObject(payload)) {
         const nextViewMode = payload.viewMode ? (payload.viewMode === 'native' ? 'native' : 'enhanced') : settings.viewMode;
         const nextDisplayMode = payload.displayMode ? (payload.displayMode === 'standalone-page' ? 'standalone-page' : 'replace-native') : settings.displayMode;

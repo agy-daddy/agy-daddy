@@ -518,6 +518,10 @@ function createApprovalModalController({
     }
   }
 
+  /**
+   * @param {any} record
+   * @param {{ collision?: boolean; onComplete?: () => void }} [opts]
+   */
   function showResolvedBanner(record, { collision = false, onComplete } = {}) {
     if (!currentRecord || mode === 'closed') return false;
     if (!record || record.approvalId !== currentRecord.approvalId) return false;

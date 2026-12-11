@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const DEFAULT_POLL_INTERVAL_MS = 60_000;
@@ -37,7 +38,9 @@ class IssueWatcher {
     };
   }
 
+  /** @param {Record<string, any>} [settings] @param {Record<string, any>} [options] */
   applySettings(settings = {}, options = {}) {
+    /** @type {Record<string, any>} */
     const src = settings && typeof settings === 'object' ? settings : {};
     const patch = {};
     if (src.watchEnabled !== undefined) {

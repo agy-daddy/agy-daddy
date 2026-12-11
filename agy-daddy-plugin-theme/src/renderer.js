@@ -102,6 +102,7 @@ const PALETTE_ICON_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="
 
 let disposers = [];
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyRendererContext} ctx */
 async function mount(ctx) {
   let settings = normalizeThemeSettings(ctx.settings?.get?.() || {});
   let stopDocumentStyles = null;

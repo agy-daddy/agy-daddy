@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const path = require('path');
@@ -90,6 +91,7 @@ function resolveListenPort(configuredPort, preferEphemeralInTest = false) {
   return configuredPort;
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyHostApi} host */
 async function activate(host) {
   let currentConfig = normalizeStoredConfig(host.settings.get());
   let syncingSettings = false;
@@ -303,7 +305,7 @@ async function activate(host) {
 
   const stopSvc = host.services.provide('proxy', serviceMethods, { realm: 'node', version: '1.0.0' });
   const stopStatusRoute = await host.bridge.registerRoute('/status', async () => serviceMethods.getStatus());
-  const stopSwitchRoute = await host.bridge.registerRoute('/switch-mode', async (body) => await serviceMethods.switchMode(body?.mode));
+  const stopSwitchRoute = await host.bridge.registerRoute('/switch-mode', async (/** @type {any} */ body) => await serviceMethods.switchMode(body?.mode));
   const stopProbeRoute = await host.bridge.registerRoute('/probe', async (body) => await serviceMethods.probe(body || {}));
 
   const stopSwitchCmd = host.commands.register('proxy.switch-mode', async (mode) => {

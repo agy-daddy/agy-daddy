@@ -511,6 +511,7 @@ function validateClientWorktreePath(rawPath, { allowEmpty = false } = {}) {
   return { ok: true, value: trimmed };
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyRendererContext} ctx */
 async function mount(ctx) {
   dispose();
 
@@ -536,17 +537,18 @@ async function mount(ctx) {
     return t(fallbackKey);
   };
 
-  const anchorTimeoutMs = Number.isFinite(Number(ctx?._anchorTimeoutMs))
-    ? Math.max(10, Number(ctx._anchorTimeoutMs))
+  const ctxAny = /** @type {any} */ (ctx);
+  const anchorTimeoutMs = Number.isFinite(Number(ctxAny?._anchorTimeoutMs))
+    ? Math.max(10, Number(ctxAny._anchorTimeoutMs))
     : DEFAULT_ANCHOR_TIMEOUT_MS;
-  const fastSyncIntervalMs = Number.isFinite(Number(ctx?._titlePollIntervalMs))
-    ? Math.max(20, Number(ctx._titlePollIntervalMs))
+  const fastSyncIntervalMs = Number.isFinite(Number(ctxAny?._titlePollIntervalMs))
+    ? Math.max(20, Number(ctxAny._titlePollIntervalMs))
     : DEFAULT_FAST_SYNC_MS;
-  const idleSyncIntervalMs = Number.isFinite(Number(ctx?._idlePollIntervalMs))
-    ? Math.max(50, Number(ctx._idlePollIntervalMs))
+  const idleSyncIntervalMs = Number.isFinite(Number(ctxAny?._idlePollIntervalMs))
+    ? Math.max(50, Number(ctxAny._idlePollIntervalMs))
     : DEFAULT_IDLE_SYNC_MS;
-  const archiveAnimationMs = Number.isFinite(Number(ctx?._archiveAnimationMs))
-    ? Math.max(0, Number(ctx._archiveAnimationMs))
+  const archiveAnimationMs = Number.isFinite(Number(ctxAny?._archiveAnimationMs))
+    ? Math.max(0, Number(ctxAny._archiveAnimationMs))
     : 200;
 
   let disposed = false;
@@ -635,7 +637,7 @@ async function mount(ctx) {
   let settings = {
     viewMode: ctx?.settings?.get?.()?.viewMode === 'native' ? 'native' : 'enhanced',
     organizeBy: ctx?.settings?.get?.()?.organizeBy === 'status' ? 'status' : 'projects',
-    statusFilter: ['unread', 'running', 'waiting', 'idle'].includes(ctx?.settings?.get?.()?.statusFilter)
+    statusFilter: ['unread', 'running', 'waiting', 'idle'].includes(String(ctx?.settings?.get?.()?.statusFilter))
       ? ctx.settings.get().statusFilter
       : 'all',
     worktreeExposureEnabled: ctx?.settings?.get?.()?.worktreeExposureEnabled !== false,
@@ -844,11 +846,12 @@ async function mount(ctx) {
     let computedAppRegion = '';
     if (!hasDragAttr && typeof win?.getComputedStyle === 'function') {
       try {
-        const cs = win.getComputedStyle(el);
+        const cs = /** @type {any} */ (win.getComputedStyle(el));
         computedAppRegion = String(cs?.webkitAppRegion || cs?.appRegion || '').trim();
       } catch {}
     }
-    if (hasDragAttr || computedAppRegion === 'drag' || el.style?.appRegion === 'drag' || el.style?.webkitAppRegion === 'drag') {
+    const elStyle = /** @type {any} */ (el.style);
+    if (hasDragAttr || computedAppRegion === 'drag' || elStyle?.appRegion === 'drag' || elStyle?.webkitAppRegion === 'drag') {
       return true;
     }
     if (index === 0) {
@@ -1600,7 +1603,7 @@ async function mount(ctx) {
     );
     const task = (async () => {
       try {
-        const res = await ctx.bridge.post('/bootstrap', {
+        const res = await (/** @type {any} */ (ctx.bridge)).post('/bootstrap', {
           includeArchived: showArchived,
           includeCliSessions: reqIncludeCliSessions,
           includeCliTrustedProjects: reqIncludeCliTrustedProjects,
@@ -1687,7 +1690,7 @@ async function mount(ctx) {
     }
 
     try {
-      const res = await ctx.bridge.post('/org/collapse', payload);
+      const res = await (/** @type {any} */ (ctx.bridge)).post('/org/collapse', payload);
       const curOpt = optimisticCollapse.get(key);
       if (curOpt && curOpt.token !== opToken) {
         return res;
@@ -1774,7 +1777,7 @@ async function mount(ctx) {
       archiveAnimationTimers.delete(tmr);
       if (!disposed) fn();
     }, delayMs);
-    tmr.unref?.();
+    /** @type {any} */ (tmr).unref?.();
     archiveAnimationTimers.add(tmr);
     return tmr;
   }
@@ -2276,7 +2279,7 @@ async function mount(ctx) {
       : (Array.isArray(proj?.mergedProjectIds) ? proj.mergedProjectIds : undefined);
     const nativePid = targetProj?.nativeProjectId || proj?.nativeProjectId || undefined;
 
-    const reqPromise = ctx.bridge.post('/org/project', {
+    const reqPromise = (/** @type {any} */ (ctx.bridge)).post('/org/project', {
       action: wantArchived ? 'archive' : 'unarchive',
       id: projId,
       archived: wantArchived,
@@ -2437,7 +2440,7 @@ async function mount(ctx) {
     }
     const payload = { action: 'upsert', name: clean };
     if (icon !== undefined) payload.icon = icon;
-    const res = await ctx.bridge.post('/org/group', payload);
+    const res = await (/** @type {any} */ (ctx.bridge)).post('/org/group', payload);
     if (res?.ok) {
       inlineDialog = null;
       await refreshBootstrap();
@@ -2455,7 +2458,7 @@ async function mount(ctx) {
       render();
       return { ok: false, error: 'INVALID_GROUP_NAME' };
     }
-    const res = await ctx.bridge.post('/org/group', { action: 'upsert', id: groupId, name: clean });
+    const res = await (/** @type {any} */ (ctx.bridge)).post('/org/group', { action: 'upsert', id: groupId, name: clean });
     if (res?.ok) {
       inlineDialog = null;
       await refreshBootstrap();
@@ -2467,7 +2470,7 @@ async function mount(ctx) {
   }
 
   async function updateGroupIcon(groupId, icon) {
-    const res = await ctx.bridge.post('/org/group', { action: 'upsert', id: groupId, icon: icon || null });
+    const res = await (/** @type {any} */ (ctx.bridge)).post('/org/group', { action: 'upsert', id: groupId, icon: icon || null });
     if (res?.ok) {
       inlineDialog = null;
       await refreshBootstrap();
@@ -2479,7 +2482,7 @@ async function mount(ctx) {
   }
 
   async function updateProjectConfig(project, patch = {}) {
-    const res = await ctx.bridge.post('/org/project', {
+    const res = await (/** @type {any} */ (ctx.bridge)).post('/org/project', {
       action: 'update',
       id: project.id,
       ...(project.rootPath ? { rootPath: project.rootPath } : {}),
@@ -2497,7 +2500,7 @@ async function mount(ctx) {
   }
 
   async function confirmDeleteProject(project) {
-    const res = await ctx.bridge.post('/org/project', {
+    const res = await (/** @type {any} */ (ctx.bridge)).post('/org/project', {
       action: 'delete',
       id: project.id,
       ...(project.rootPath ? { rootPath: project.rootPath } : {}),
@@ -2667,7 +2670,7 @@ async function mount(ctx) {
     };
     optimisticArchiveSessions.set(cid, optEntry);
 
-    const reqPromise = ctx.bridge.post('/session/archive', {
+    const reqPromise = (/** @type {any} */ (ctx.bridge)).post('/session/archive', {
       cascadeId: cid,
       archived: nextArchived,
       stepCount: targetSession.stepCount || 0,
@@ -2832,7 +2835,7 @@ async function mount(ctx) {
     if (!cid || pendingSessionActions.has(cid)) return null;
     pendingSessionActions.add(cid);
     try {
-      const delRes = await ctx.bridge.post('/session/delete', { cascadeId: cid });
+      const delRes = await (/** @type {any} */ (ctx.bridge)).post('/session/delete', { cascadeId: cid });
       if (delRes?.ok) {
         if (activeSessionId === cid) {
           activeSessionId = null;
@@ -2866,7 +2869,7 @@ async function mount(ctx) {
       render();
       return { ok: false, error: 'INVALID_SESSION_TITLE' };
     }
-    const res = await ctx.bridge.post('/session/rename', { cascadeId, title: clean });
+    const res = await (/** @type {any} */ (ctx.bridge)).post('/session/rename', { cascadeId, title: clean });
     if (res?.ok) {
       inlineDialog = null;
       await refreshBootstrap({ force: true });
@@ -2882,7 +2885,7 @@ async function mount(ctx) {
     const nextUnread = !session.unread;
     session.unread = nextUnread;
     const route = nextUnread ? '/session/mark-unread' : '/session/mark-read';
-    const res = await ctx.bridge.post(route, {
+    const res = await (/** @type {any} */ (ctx.bridge)).post(route, {
       cascadeId: session.cascadeId,
       stepCount: session.stepCount || 0
     });
@@ -2912,9 +2915,10 @@ async function mount(ctx) {
           } catch {}
         }
       }
-      if (typeof ctx?.hostDom?.openSessionSplit === 'function') {
+      const hostDomAny = /** @type {any} */ (ctx?.hostDom);
+      if (typeof hostDomAny?.openSessionSplit === 'function') {
         try {
-          const splitRes = await ctx.hostDom.openSessionSplit(session.cascadeId);
+          const splitRes = await hostDomAny.openSessionSplit(session.cascadeId);
           if (splitRes?.ok !== false) {
             render();
             return { ok: true, mode: 'host-split' };
@@ -2937,7 +2941,7 @@ async function mount(ctx) {
   }
 
   async function revealInFinder(targetPath) {
-    const res = await ctx.bridge.post('/workspace/reveal', { path: targetPath });
+    const res = await (/** @type {any} */ (ctx.bridge)).post('/workspace/reveal', { path: targetPath });
     if (!res || res.ok === false) {
       toastBanner = { tone: 'error', text: translateError(res?.error, 'error.revealInFinderFailed') };
       render();
@@ -2948,7 +2952,7 @@ async function mount(ctx) {
   async function requestDeleteGroup(group, memberProjects = []) {
     openMenuKey = null;
     if (memberProjects.length === 0) {
-      const res = await ctx.bridge.post('/org/group', { action: 'delete', id: group.id });
+      const res = await (/** @type {any} */ (ctx.bridge)).post('/org/group', { action: 'delete', id: group.id });
       if (res?.ok) await refreshBootstrap();
       else {
         toastBanner = { tone: 'error', text: translateError(res?.error, 'error.deleteGroupFailed') };
@@ -2967,7 +2971,7 @@ async function mount(ctx) {
   }
 
   async function confirmDeleteGroup(groupId) {
-    const res = await ctx.bridge.post('/org/group', { action: 'delete', id: groupId });
+    const res = await (/** @type {any} */ (ctx.bridge)).post('/org/group', { action: 'delete', id: groupId });
     inlineDialog = null;
     if (res?.ok) {
       await refreshBootstrap();
@@ -2981,7 +2985,7 @@ async function mount(ctx) {
   async function moveProjectToGroup(project, toGroupId) {
     openMenuKey = null;
     const targetGid = toGroupId && toGroupId !== '__ungrouped__' ? toGroupId : null;
-    const res = await ctx.bridge.post('/org/group', {
+    const res = await (/** @type {any} */ (ctx.bridge)).post('/org/group', {
       action: 'assign',
       projectId: project.id,
       groupId: targetGid,
@@ -2995,7 +2999,7 @@ async function mount(ctx) {
   }
 
   async function openWorkspaceWindow(targetPath) {
-    const res = await ctx.bridge.post('/workspace/open-window', { path: targetPath });
+    const res = await (/** @type {any} */ (ctx.bridge)).post('/workspace/open-window', { path: targetPath });
     if (!res || res.ok === false) {
       toastBanner = { tone: 'error', text: translateError(res?.error, 'error.openWindowFailed') };
       render();
@@ -3089,8 +3093,9 @@ async function mount(ctx) {
     if (typeof blob.arrayBuffer === 'function') {
       return blob.arrayBuffer().then((buf) => {
         const mimeType = String(blob.type || 'image/png').trim() || 'image/png';
-        const inlineData = typeof Buffer !== 'undefined'
-          ? Buffer.from(buf).toString('base64')
+        const BufferCtor = /** @type {any} */ (globalThis).Buffer;
+        const inlineData = typeof BufferCtor !== 'undefined'
+          ? BufferCtor.from(buf).toString('base64')
           : '';
         if (!inlineData) return null;
         return {
@@ -3235,7 +3240,7 @@ async function mount(ctx) {
       for (const btn of Array.from(removeBtns || [])) {
         const label = String(btn.getAttribute?.('aria-label') || btn.getAttribute?.('title') || btn.textContent || '').toLowerCase();
         if (!label || /remove|delete|close|clear|移除|删除|关闭|×|✕/.test(label)) {
-          try { btn.click?.(); } catch {}
+          try { /** @type {HTMLElement} */ (btn).click?.(); } catch {}
         }
       }
     } catch {}
@@ -3642,7 +3647,7 @@ async function mount(ctx) {
 
     const selectedModelLabel = readComposerSelectedModelLabel();
 
-    const res = await ctx.bridge.post('/session/create', {
+    const res = await (/** @type {any} */ (ctx.bridge)).post('/session/create', {
       ...(currentDraft.projectId ? { projectId: currentDraft.projectId } : {}),
       ...(currentDraft.nativeProjectId ? { nativeProjectId: currentDraft.nativeProjectId } : {}),
       ...(currentDraft.worktreePath ? { worktreePath: currentDraft.worktreePath } : {}),
@@ -4284,7 +4289,7 @@ async function mount(ctx) {
             ? new win.PopStateEvent('popstate')
             : (typeof globalThis.PopStateEvent === 'function'
               ? new globalThis.PopStateEvent('popstate')
-              : (typeof globalThis.Event === 'function' ? new globalThis.Event('popstate') : { type: 'popstate' }));
+              : (typeof globalThis.Event === 'function' ? new globalThis.Event('popstate') : /** @type {any} */ ({ type: 'popstate' })));
           win.dispatchEvent(ev);
         }
         return true;
@@ -4475,7 +4480,7 @@ async function mount(ctx) {
             ? new win.PopStateEvent('popstate')
             : (typeof globalThis.PopStateEvent === 'function'
               ? new globalThis.PopStateEvent('popstate')
-              : (typeof globalThis.Event === 'function' ? new globalThis.Event('popstate') : { type: 'popstate' }));
+              : (typeof globalThis.Event === 'function' ? new globalThis.Event('popstate') : /** @type {any} */ ({ type: 'popstate' })));
           win.dispatchEvent(ev);
         }
         return true;
@@ -4625,8 +4630,9 @@ async function mount(ctx) {
       }
     } catch {}
     try {
-      if (typeof ctx?.commands?.run === 'function') {
-        const res = await ctx.commands.run('approvals.open', []);
+      const cmdsAny = /** @type {any} */ (ctx?.commands);
+      if (typeof cmdsAny?.run === 'function') {
+        const res = await cmdsAny.run('approvals.open', []);
         if (res) return true;
       }
     } catch {}
@@ -4639,7 +4645,7 @@ async function mount(ctx) {
     const sessionId = wtRecord?.sessionId;
     const agentSource = wtRecord?.agentSource || 'antigravity';
     if (!sessionId) return false;
-    const res = await ctx.bridge.post('/worktree/background-inspect', {
+    const res = await (/** @type {any} */ (ctx.bridge)).post('/worktree/background-inspect', {
       agentSource,
       sessionId,
       worktreePath: wt.path
@@ -4696,7 +4702,7 @@ async function mount(ctx) {
     }
     render();
     try {
-      const res = await ctx.bridge.post('/worktree/mutate', {
+      const res = await (/** @type {any} */ (ctx.bridge)).post('/worktree/mutate', {
         root: repoRoot,
         action: 'remove',
         path: wt.path,
@@ -4947,7 +4953,7 @@ async function mount(ctx) {
       }
       const curOrder = getSessionIdsInContainer(src.containerId, src.zone);
       const nextOrder = reorderArray(curOrder, src.id, dropTarget.targetId, dropTarget.position || 'before');
-      const res = await ctx.bridge.post('/org/reorder', {
+      const res = await (/** @type {any} */ (ctx.bridge)).post('/org/reorder', {
         targetType: 'session',
         containerId: src.containerId,
         zone: src.zone,
@@ -4979,7 +4985,7 @@ async function mount(ctx) {
       }
       const curOrder = getGroupIdsInZone(src.zone);
       const nextOrder = reorderArray(curOrder, src.id, dropTarget.targetId, dropTarget.position || 'before');
-      const res = await ctx.bridge.post('/org/reorder', {
+      const res = await (/** @type {any} */ (ctx.bridge)).post('/org/reorder', {
         targetType: 'group',
         containerId: '__groups__',
         zone: src.zone,
@@ -5012,7 +5018,7 @@ async function mount(ctx) {
       if (src.containerId === '__pinned_projects__' && dropTarget.containerId === '__pinned_projects__') {
         const curPinned = getProjectIdsInContainer('__pinned_projects__', 'pinned');
         const nextPinned = reorderArray(curPinned, src.id, dropTarget.targetId, dropTarget.position || 'before');
-        const pinRes = await ctx.bridge.post('/org/reorder', {
+        const pinRes = await (/** @type {any} */ (ctx.bridge)).post('/org/reorder', {
           targetType: 'project',
           containerId: '__pinned_projects__',
           zone: 'pinned',
@@ -5044,7 +5050,7 @@ async function mount(ctx) {
 
       if (src.archived) {
         const srcProj = orgState.projects.find((p) => p.id === src.id);
-        const unarchRes = await ctx.bridge.post('/org/project', {
+        const unarchRes = await (/** @type {any} */ (ctx.bridge)).post('/org/project', {
           action: 'unarchive',
           id: src.id,
           archived: false,
@@ -5075,7 +5081,7 @@ async function mount(ctx) {
       const moved = src.archived
         ? ((effectiveFromGroupId || '__ungrouped__') !== destContainer || !curIds.includes(src.id))
         : ((src.groupId || '__ungrouped__') !== destContainer);
-      const res = await ctx.bridge.post('/org/reorder', {
+      const res = await (/** @type {any} */ (ctx.bridge)).post('/org/reorder', {
         targetType: 'project',
         containerId: destContainer,
         zone: src.archived ? 'normal' : src.zone,
@@ -5184,7 +5190,8 @@ async function mount(ctx) {
     return defEl;
   }
 
-  function buildMenuItemEl({ label, iconSvg = '', action = '', tone = '', disabled = false, title = '', onClick } = {}) {
+  /** @param {{ label?: string; iconSvg?: string; action?: string; tone?: string; disabled?: boolean; title?: string; onClick?: (e?: any) => void }} [opts] */
+  function buildMenuItemEl({ label = '', iconSvg = '', action = '', tone = '', disabled = false, title = '', onClick } = {}) {
     const btn = buildEl('button', 'agy-sb-menu-item');
     btn.type = 'button';
     if (action) btn.setAttribute('data-action', action);
@@ -5201,7 +5208,8 @@ async function mount(ctx) {
     return btn;
   }
 
-  function buildSubmenuEl({ label, iconSvg = '', submenuKey = '', action = '', items = [] } = {}) {
+  /** @param {{ label?: string; iconSvg?: string; submenuKey?: string; action?: string; items?: any[] }} [opts] */
+  function buildSubmenuEl({ label = '', iconSvg = '', submenuKey = '', action = '', items = [] } = {}) {
     const wrap = buildEl('div', 'agy-sb-submenu-wrap');
     const isOpen = Boolean(submenuKey && openSubmenuKey === submenuKey);
     wrap.setAttribute('data-submenu-open', isOpen ? 'true' : 'false');
@@ -5231,6 +5239,7 @@ async function mount(ctx) {
     return wrap;
   }
 
+  /** @param {{ currentIcon?: string | null; onSelect?: (icon: string) => void; onClear?: () => void; testPrefix?: string }} [opts] */
   function renderIconPickerSection({ currentIcon = null, onSelect, onClear, testPrefix = 'icon' } = {}) {
     const cleanCur = typeof currentIcon === 'string' ? currentIcon.trim() : '';
     const panel = buildEl('div', 'agy-sb-icon-picker');
@@ -5970,7 +5979,7 @@ async function mount(ctx) {
       e?.stopPropagation?.();
       openMenuKey = null;
       openSubmenuKey = null;
-      await ctx.bridge.post('/org/pin', { type: 'session', id: session.cascadeId, pinned: !session.pinned });
+      await (/** @type {any} */ (ctx.bridge)).post('/org/pin', { type: 'session', id: session.cascadeId, pinned: !session.pinned });
       await refreshBootstrap();
     });
     rowActions.appendChild(quickPinBtn);
@@ -6032,7 +6041,7 @@ async function mount(ctx) {
         onClick: async () => {
           openMenuKey = null;
           openSubmenuKey = null;
-          await ctx.bridge.post('/org/pin', { type: 'session', id: session.cascadeId, pinned: !session.pinned });
+          await (/** @type {any} */ (ctx.bridge)).post('/org/pin', { type: 'session', id: session.cascadeId, pinned: !session.pinned });
           await refreshBootstrap();
         }
       }));
@@ -6155,7 +6164,7 @@ async function mount(ctx) {
       const runForkAction = async (target) => {
         openMenuKey = null;
         openSubmenuKey = null;
-        const forkRes = await ctx.bridge.post('/session/fork', {
+        const forkRes = await (/** @type {any} */ (ctx.bridge)).post('/session/fork', {
           cascadeId: session.cascadeId,
           target
         });
@@ -6215,7 +6224,7 @@ async function mount(ctx) {
           onClick: async () => {
             openMenuKey = null;
             openSubmenuKey = null;
-            const moveRes = await ctx.bridge.post('/session/move-project', {
+            const moveRes = await (/** @type {any} */ (ctx.bridge)).post('/session/move-project', {
               cascadeId: session.cascadeId,
               projectId: targetProjId
             });
@@ -6235,7 +6244,7 @@ async function mount(ctx) {
         onClick: async () => {
           openMenuKey = null;
           openSubmenuKey = null;
-          const moveRes = await ctx.bridge.post('/session/move-project', {
+          const moveRes = await (/** @type {any} */ (ctx.bridge)).post('/session/move-project', {
             cascadeId: session.cascadeId,
             projectId: 'outside-of-project'
           });
@@ -6708,7 +6717,7 @@ async function mount(ctx) {
           action: 'pin-worktree',
           onClick: async () => {
             openMenuKey = null;
-            await ctx.bridge.post('/org/pin', {
+            await (/** @type {any} */ (ctx.bridge)).post('/org/pin', {
               type: 'worktree',
               id: wt.worktreeId,
               pinned: !isWtPinned
@@ -6742,7 +6751,7 @@ async function mount(ctx) {
           action: 'prune-worktrees',
           onClick: async () => {
             openMenuKey = null;
-            const pruneRes = await ctx.bridge.post('/worktree/mutate', {
+            const pruneRes = await (/** @type {any} */ (ctx.bridge)).post('/worktree/mutate', {
               root: proj.repoRootPath || proj.rootPath,
               action: 'prune'
             });
@@ -6777,8 +6786,9 @@ async function mount(ctx) {
           }
         } catch {}
         try {
-          if (typeof ctx?.commands?.run === 'function') {
-            const r = await ctx.commands.run('viewer.open-diff', [{ rootPath: wt.path }]);
+          const cmdsAny = /** @type {any} */ (ctx?.commands);
+          if (typeof cmdsAny?.run === 'function') {
+            const r = await cmdsAny.run('viewer.open-diff', [{ rootPath: wt.path }]);
             if (r) return;
           }
         } catch {}
@@ -7007,7 +7017,7 @@ async function mount(ctx) {
       pinProjBtn.addEventListener('click', async (e) => {
         e?.stopPropagation?.();
         openMenuKey = null;
-        await ctx.bridge.post('/org/pin', {
+        await (/** @type {any} */ (ctx.bridge)).post('/org/pin', {
           type: 'project',
           id: proj.id,
           pinned: !proj.pinned,
@@ -7177,7 +7187,7 @@ async function mount(ctx) {
         onClick: async () => {
           openMenuKey = null;
           openSubmenuKey = null;
-          await ctx.bridge.post('/org/pin', {
+          await (/** @type {any} */ (ctx.bridge)).post('/org/pin', {
             type: 'project',
             id: proj.id,
             pinned: !proj.pinned,
@@ -7546,7 +7556,7 @@ async function mount(ctx) {
         action: 'pin-group',
         onClick: async () => {
           openMenuKey = null;
-          await ctx.bridge.post('/org/pin', { type: 'group', id: group.id, pinned: !group.pinned });
+          await (/** @type {any} */ (ctx.bridge)).post('/org/pin', { type: 'group', id: group.id, pinned: !group.pinned });
           await refreshBootstrap();
         }
       }));
@@ -8029,7 +8039,7 @@ async function mount(ctx) {
         okBtn.disabled = true;
         okBtn.textContent = t('dialog.worktreeCreating');
         try {
-          const res = await ctx.bridge.post('/worktree/mutate', {
+          const res = await (/** @type {any} */ (ctx.bridge)).post('/worktree/mutate', {
             root: inlineDialog.repoRoot,
             action: 'add',
             branch,
@@ -8110,7 +8120,7 @@ async function mount(ctx) {
       const okBtn = buildEl('button', 'agy-sb-btn agy-sb-btn-danger', t('action.confirm'));
       okBtn.type = 'button';
       okBtn.addEventListener('click', async () => {
-        const res = await ctx.bridge.post('/worktree/mutate', {
+        const res = await (/** @type {any} */ (ctx.bridge)).post('/worktree/mutate', {
           root: inlineDialog.repoRoot,
           action: 'remove',
           path: inlineDialog.path
@@ -8296,7 +8306,7 @@ async function mount(ctx) {
     modalRef.local.browseError = '';
     renderModal();
     try {
-      const res = await ctx.bridge.post('/project/local/browse', {
+      const res = await (/** @type {any} */ (ctx.bridge)).post('/project/local/browse', {
         dirPath: targetPath,
         showHidden: Boolean(modalRef.local.showHidden),
         fallbackToAncestor: Boolean(fallbackToAncestor)
@@ -8327,7 +8337,7 @@ async function mount(ctx) {
     modalRef.errorText = '';
     renderModal();
     try {
-      const res = await ctx.bridge.post('/project/local/pick-dir', {
+      const res = await (/** @type {any} */ (ctx.bridge)).post('/project/local/pick-dir', {
         defaultPath: modalRef.local.rootPath || modalRef.local.browsePath || '',
         title: t('dialog.localPickerPrompt')
       });
@@ -8371,7 +8381,7 @@ async function mount(ctx) {
     modalRef.gdrive.browseLoading = true;
     renderModal();
     try {
-      const res = await ctx.bridge.post('/project/remote/browse', { dirPath: targetPath });
+      const res = await (/** @type {any} */ (ctx.bridge)).post('/project/remote/browse', { dirPath: targetPath });
       if (activeModal !== modalRef) return;
       modalRef.gdrive.browseLoading = false;
       if (res?.ok) {
@@ -8395,7 +8405,7 @@ async function mount(ctx) {
     modalRef.preflightLoading = true;
     renderModal();
     try {
-      const res = await ctx.bridge.post('/project/remote/preflight', { provider });
+      const res = await (/** @type {any} */ (ctx.bridge)).post('/project/remote/preflight', { provider });
       if (activeModal !== modalRef) return;
       modalRef.preflightLoading = false;
       if (res?.ok) {
@@ -8423,7 +8433,7 @@ async function mount(ctx) {
         }
         if (res.github?.ghAuthenticated && !modalRef.github.reposLoading && modalRef.github.repos.length === 0) {
           modalRef.github.reposLoading = true;
-          void ctx.bridge.post('/project/remote/github-repos', { limit: 30 })
+          void (/** @type {any} */ (ctx.bridge)).post('/project/remote/github-repos', { limit: 30 })
             .then((repoRes) => {
               if (activeModal !== modalRef) return;
               modalRef.github.reposLoading = false;
@@ -8489,7 +8499,7 @@ async function mount(ctx) {
         clearModalJobPoll();
         return;
       }
-      void ctx.bridge.post('/project/remote/job', { jobId })
+      void (/** @type {any} */ (ctx.bridge)).post('/project/remote/job', { jobId })
         .then((res) => {
           if (res?.ok && res.job) applyRemoteJobUpdate(res.job);
         })
@@ -8693,7 +8703,7 @@ async function mount(ctx) {
         const payload = { action: 'upsert', name: clean };
         if (modal.icon !== undefined && modal.icon !== null) payload.icon = modal.icon;
         try {
-          const res = await ctx.bridge.post('/org/group', payload);
+          const res = await (/** @type {any} */ (ctx.bridge)).post('/org/group', payload);
           if (res?.ok) {
             closeModal({ force: true });
             await refreshBootstrap();
@@ -8788,7 +8798,7 @@ async function mount(ctx) {
           modal.cancellingJob = true;
           cancelJobBtn.disabled = true;
           try {
-            const cRes = await ctx.bridge.post('/project/remote/cancel', { jobId: modal.activeJob.jobId });
+            const cRes = await (/** @type {any} */ (ctx.bridge)).post('/project/remote/cancel', { jobId: modal.activeJob.jobId });
             if (cRes?.ok && cRes.job) applyRemoteJobUpdate(cRes.job);
           } catch {
             modal.cancellingJob = false;
@@ -9082,7 +9092,7 @@ async function mount(ctx) {
           modal.submitting = true;
           okBtn.disabled = true;
           try {
-            const res = await ctx.bridge.post('/org/project', {
+            const res = await (/** @type {any} */ (ctx.bridge)).post('/org/project', {
               action: 'create',
               name,
               rootPath,
@@ -9307,7 +9317,7 @@ async function mount(ctx) {
           setModalError('');
           okBtn.disabled = true;
           try {
-            const res = await ctx.bridge.post('/project/remote/start', {
+            const res = await (/** @type {any} */ (ctx.bridge)).post('/project/remote/start', {
               provider: 'github',
               mode: 'gh_clone',
               localDirName: dirName || undefined,
@@ -9700,7 +9710,7 @@ async function mount(ctx) {
           setModalError('');
           okBtn.disabled = true;
           try {
-            const res = await ctx.bridge.post('/project/remote/start', payload);
+            const res = await (/** @type {any} */ (ctx.bridge)).post('/project/remote/start', payload);
             if (res?.ok && res.job) {
               modal.activeJob = res.job;
               if (res.job.status === 'running') {
@@ -9757,7 +9767,7 @@ async function mount(ctx) {
         localHideBtn.setAttribute('data-action', 'local-hide-session');
         localHideBtn.addEventListener('click', async () => {
           toastBanner = null;
-          const hideRes = await ctx.bridge.post('/session/delete', { cascadeId: hideCid, mode: 'local_hide' });
+          const hideRes = await (/** @type {any} */ (ctx.bridge)).post('/session/delete', { cascadeId: hideCid, mode: 'local_hide' });
           if (hideRes?.ok) await refreshBootstrap();
           else {
             toastBanner = { tone: 'error', text: translateError(hideRes?.error, 'error.deleteSessionFailed') };
@@ -10410,7 +10420,7 @@ async function mount(ctx) {
       && doc?.documentElement?.getAttribute?.('data-agy-shared-dom-signal') === '1'
     );
     if (useHostSharedDom) {
-      stopRootDomSub = ctx.events.on('host:dom-mutated@1', (info) => {
+      stopRootDomSub = ctx.events.on('host:dom-mutated@1', (/** @type {any} */ info) => {
         if (info?.structural) syncRootChildLayout();
         if (syncSideQuestionState()) render();
       });
@@ -10613,7 +10623,7 @@ async function mount(ctx) {
           settings.organizeBy = nextVals.organizeBy;
           organizeToggleBtnEl?.setAttribute?.('aria-pressed', nextVals.organizeBy === 'status' ? 'true' : 'false');
         }
-        if (['all', 'unread', 'running', 'waiting', 'idle'].includes(nextVals.statusFilter)) {
+        if (['all', 'unread', 'running', 'waiting', 'idle'].includes(String(nextVals.statusFilter))) {
           settings.statusFilter = nextVals.statusFilter;
         }
         if (typeof nextVals.worktreeExposureEnabled === 'boolean') {
@@ -10690,11 +10700,11 @@ async function mount(ctx) {
       refreshRelativeTimeLabels();
     }
   }, 15_000);
-  timeTickTimer.unref?.();
+  /** @type {any} */ (timeTickTimer).unref?.();
   disposers.push(() => clearInterval(timeTickTimer));
 
   if (ctx?.events?.on) {
-    disposers.push(ctx.events.on('sidebar:view-mode-changed@1', (payload) => {
+    disposers.push(ctx.events.on('sidebar:view-mode-changed@1', (/** @type {any} */ payload) => {
       if (payload?.viewMode === 'enhanced' || payload?.viewMode === 'native') {
         settings.viewMode = payload.viewMode;
         applyVisibilityMode();
@@ -10704,7 +10714,7 @@ async function mount(ctx) {
         render();
       }
     }));
-    disposers.push(ctx.events.on('sidebar:org-updated@1', (payload) => {
+    disposers.push(ctx.events.on('sidebar:org-updated@1', (/** @type {any} */ payload) => {
       const incomingRev = Number(payload?.revision || 0);
       const forceSessionSync = Boolean(payload?.forceSessionSync);
       const isExternal = Boolean(payload?.external);
@@ -10829,7 +10839,7 @@ async function mount(ctx) {
         return true;
       }
     } catch {}
-    const cancelBtn = doc?.querySelector?.('.surface-composer [data-testid="input-cancel-button"], [data-testid="input-cancel-button"]');
+    const cancelBtn = /** @type {HTMLButtonElement | null} */ (doc?.querySelector?.('.surface-composer [data-testid="input-cancel-button"], [data-testid="input-cancel-button"]'));
     return Boolean(cancelBtn && !cancelBtn.disabled);
   };
 
@@ -11039,7 +11049,7 @@ async function mount(ctx) {
       openCustomizations: () => openNavEntry('customizations'),
       openAutomations: () => openNavEntry('automations'),
       refresh: (opts) => refreshBootstrap(opts),
-      refreshRelativeTimeLabels: (nowMs) => refreshRelativeTimeLabels(nowMs),
+      refreshRelativeTimeLabels: (/** @type {any} */ nowMs) => refreshRelativeTimeLabels(nowMs),
       startDrag: (desc) => startDrag(desc),
       dropOnTarget: (target) => handleDropTarget(target),
       startDraftSession: (opts) => startDraftSession(opts),

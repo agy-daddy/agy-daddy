@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -492,6 +493,7 @@ function createCotTranslationManager(deps = {}) {
         const rawResp = resPayload?.response ?? resPayload?.text ?? '';
         const cleaned = cleanAntigravityTranslateOutput(rawResp);
         if (!cleaned) {
+          /** @type {Error & { status?: number }} */
           const emptyErr = new Error('ANTIGRAVITY_EMPTY_RESPONSE');
           emptyErr.status = 200;
           throw emptyErr;
@@ -766,7 +768,7 @@ function createCotTranslationManager(deps = {}) {
 
     const initialWait = Math.min(250, Math.max(0, Number(params.initialWaitMs ?? 120) || 0));
     if (initialWait > 0 && !job.done) {
-      await new Promise((resolve) => {
+      await /** @type {Promise<void>} */ (new Promise((resolve) => {
         let timer = null;
         const doneWait = () => {
           if (timer) clearTimeout(timer);
@@ -778,7 +780,7 @@ function createCotTranslationManager(deps = {}) {
           if (idx >= 0) job.waiters.splice(idx, 1);
           resolve();
         }, initialWait);
-      });
+      }));
     }
 
     return snapshotJob(job, params.cursor || 0);
@@ -795,7 +797,7 @@ function createCotTranslationManager(deps = {}) {
     if (job.done || job.translatedText.length > cursor || waitMs === 0) {
       return snapshotJob(job, cursor);
     }
-    await new Promise((resolve) => {
+    await /** @type {Promise<void>} */ (new Promise((resolve) => {
       let timer = null;
       const doneWait = () => {
         if (timer) clearTimeout(timer);
@@ -807,7 +809,7 @@ function createCotTranslationManager(deps = {}) {
         if (idx >= 0) job.waiters.splice(idx, 1);
         resolve();
       }, waitMs);
-    });
+    }));
     return snapshotJob(job, cursor);
   }
 

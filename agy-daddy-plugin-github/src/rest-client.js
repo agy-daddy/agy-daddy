@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const { makeError } = require('./keychain-store');
@@ -46,6 +47,7 @@ class GitHubRestClient {
     return clean;
   }
 
+  /** @param {string} pathOrUrl @param {{ token?: string; method?: string; body?: any; accept?: string; rawText?: boolean }} [opts] */
   async _request(pathOrUrl, { token, method = 'GET', body, accept = 'application/vnd.github+json', rawText = false } = {}) {
     const url = pathOrUrl.startsWith('http') ? pathOrUrl : `${GITHUB_API_BASE}${pathOrUrl}`;
     const headers = {
@@ -168,6 +170,7 @@ class GitHubRestClient {
       this._request(`/repos/${slug}/issues/${num}`, { token }),
       this._request(`/repos/${slug}/issues/${num}/comments`, { token })
     ]);
+    /** @type {ReturnType<typeof normalizeIssueItem> & { comments?: any[] }} */
     const normalized = normalizeIssueItem(issue);
     normalized.comments = (Array.isArray(comments) ? comments : []).map((c) => ({
       id: c.id,
@@ -382,6 +385,7 @@ class GitHubRestClient {
     return { ok: true, number: num, overallState, summary, checks };
   }
 
+  /** @param {{ token?: string; repo?: string; branch?: string; status?: string; limit?: number }} params */
   async listWorkflowRuns({ token, repo, branch, status, limit = 20 }) {
     const slug = this._requireRepo(repo);
     const perPage = Number.isInteger(Number(limit)) && Number(limit) > 0 ? Math.min(Number(limit), 100) : 20;

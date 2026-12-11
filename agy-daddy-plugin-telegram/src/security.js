@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -202,6 +203,7 @@ function normalizeIdStr(val) {
   return String(val).trim();
 }
 
+/** @param {Record<string, any>} [opts] */
 function isAuthorizedSender({ chatId, userId, chatType, config = {}, pairingState = {} } = {}) {
   const cid = normalizeIdStr(chatId);
   const uid = normalizeIdStr(userId);

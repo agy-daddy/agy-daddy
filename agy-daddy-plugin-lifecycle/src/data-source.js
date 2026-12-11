@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -42,6 +43,7 @@ const SECTION_TITLE_MAP = {
 };
 
 function makeError(code, message, extra = {}) {
+  /** @type {Error & { code?: string }} */
   const err = new Error(message);
   err.code = code;
   if (extra && typeof extra === 'object') {
@@ -425,6 +427,7 @@ class LifecycleDataSource {
     }
   }
 
+  /** @param {Record<string, any>} [opts] */
   async listTasks({ repoPath, state = 'open' } = {}) {
     const { mode, remote } = await this.resolveMode(repoPath);
     if (mode === 'github') {
@@ -462,6 +465,7 @@ class LifecycleDataSource {
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async getTask({ repoPath, taskId } = {}) {
     const { mode, remote } = await this.resolveMode(repoPath);
     if (mode === 'github') {

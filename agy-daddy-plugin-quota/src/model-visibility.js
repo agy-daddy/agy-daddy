@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const MODEL_VISIBILITY_CSS = `
@@ -130,7 +131,7 @@ function isModelHidden(modelIdOrItem, hiddenModels = [], activeModelId = '') {
 function filterVisibleModels(models = [], hiddenModels = [], activeModelId = '') {
   if (!Array.isArray(models)) return [];
   const hiddenSet = new Set(normalizeHiddenModels(hiddenModels));
-  return models.filter((m) => !isModelHidden(m, hiddenSet, activeModelId));
+  return models.filter((m) => !isModelHidden(m, Array.from(hiddenSet), activeModelId));
 }
 
 function isInsideOwnQuotaUi(el) {
@@ -374,7 +375,7 @@ function applyDropdownVisibility(dropdownEl, state = {}, callbacks = {}) {
   let hiddenCount = 0;
   for (const item of items) {
     const locked = isModelLocked(item, activeModelId);
-    const hidden = !locked && isModelHidden(item, hiddenSet, activeModelId);
+    const hidden = !locked && isModelHidden(item, Array.from(hiddenSet), activeModelId);
     if (hidden) hiddenCount++;
 
     if (editing) {

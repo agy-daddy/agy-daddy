@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -357,13 +358,16 @@ function resolveWorktreeBrowseOptions(payload = {}, host = null, workspaceOrg = 
   return { locale, defaultPath, title };
 }
 
+/**
+ * @param {{ repoRoot?: string; branch?: string; customPath?: string; configuredBasePath?: string; useDefaultPath?: boolean; workspaceOrg?: any }} [opts]
+ */
 function resolveWorktreeTarget({
-  repoRoot,
+  repoRoot = '',
   branch = '',
   customPath = '',
   configuredBasePath = '',
   useDefaultPath = false,
-  workspaceOrg
+  workspaceOrg = null
 } = {}) {
   const cleanRepo = workspaceOrg.canonicalizePath(repoRoot) || workspaceOrg.normalizeLocalPath(repoRoot);
   if (!cleanRepo) {
@@ -1062,13 +1066,15 @@ function normalizeSessionSummary(cascadeId, raw) {
   };
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyHostApi} host */
 async function activate(host) {
   if (activeRuntime) {
     await deactivate();
   }
 
   const workspaceOrg = resolveWorkspaceOrg(host);
-  const worktreeDiscovery = host?.workspaceOrg?.worktreeDiscovery
+  const hostAny = /** @type {any} */ (host);
+  const worktreeDiscovery = hostAny?.workspaceOrg?.worktreeDiscovery
     || workspaceOrg.createWorktreeDiscoveryService();
 
   let latestSessions = [];
@@ -1120,7 +1126,8 @@ async function activate(host) {
   const bootstrappedAtMs = Date.now();
 
   try {
-    const savedActivity = await Promise.resolve(host?.storage?.get?.(ACTIVITY_STORAGE_KEY));
+    const storageAny = /** @type {any} */ (host?.storage);
+    const savedActivity = await Promise.resolve(storageAny?.get?.(ACTIVITY_STORAGE_KEY));
     if (isPlainObject(savedActivity?.completion)) {
       for (const [cid, entry] of Object.entries(savedActivity.completion)) {
         if (isPlainObject(entry)) sessionCompletionMap.set(cid, { ...entry });
@@ -1134,9 +1141,10 @@ async function activate(host) {
   } catch {}
 
   function persistActivityState() {
-    if (typeof host?.storage?.set !== 'function') return;
+    const storageAny = /** @type {any} */ (host?.storage);
+    if (typeof storageAny?.set !== 'function') return;
     try {
-      void Promise.resolve(host.storage.set(ACTIVITY_STORAGE_KEY, {
+      void Promise.resolve(storageAny.set(ACTIVITY_STORAGE_KEY, {
         completion: Object.fromEntries(sessionCompletionMap),
         read: Object.fromEntries(sessionReadMap)
       })).catch(() => {});
@@ -1240,7 +1248,7 @@ async function activate(host) {
     return persisted.defaultSessionPath || path.join(os.homedir(), 'antigravity-workspace');
   }
 
-  const remoteOpts = isPlainObject(host?.remoteProjectOptions) ? host.remoteProjectOptions : {};
+  const remoteOpts = isPlainObject(hostAny?.remoteProjectOptions) ? hostAny.remoteProjectOptions : {};
   const remoteProvisioner = createRemoteProjectProvisioner({
     workspaceOrg,
     getDefaultWorktreeRoot: () => resolveDefaultWorktreeRoot(),
@@ -1282,13 +1290,13 @@ async function activate(host) {
   disposers.push(() => remoteProvisioner.dispose());
 
   if (typeof host?.state?.subscribe === 'function') {
-    const stopStateSub = host.state.subscribe('state:session.org@1', (val, meta) => {
+    const stopStateSub = host.state.subscribe('state:session.org@1', (val, /** @type {any} */ meta) => {
       if (meta?.publisher === PLUGIN_ID) return;
       sessionOrgCore.syncFromExternalSignal(val);
     });
     if (typeof stopStateSub === 'function') disposers.push(stopStateSub);
 
-    const stopReadSub = host.state.subscribe('state:session.readState@1', (val, meta) => {
+    const stopReadSub = host.state.subscribe('state:session.readState@1', (/** @type {any} */ val, /** @type {any} */ meta) => {
       if (meta?.publisher === PLUGIN_ID) return;
       const incomingMap = isPlainObject(val?.sessions)
         ? val.sessions
@@ -1346,7 +1354,7 @@ async function activate(host) {
   }
 
   if (typeof host?.events?.on === 'function') {
-    const stopRenameSub = host.events.on('session:renamed@1', (payload) => {
+    const stopRenameSub = host.events.on('session:renamed@1', (/** @type {any} */ payload) => {
       if (!isPlainObject(payload) || payload.publisher === PLUGIN_ID) return;
       const cid = String(payload.cascadeId || '').trim();
       const title = String(payload.title || '').trim();
@@ -1378,6 +1386,7 @@ async function activate(host) {
 
   let modelCatalogCache = { fetchedAt: 0, catalog: null };
 
+  /** @param {{ explicitModelId?: string; modelLabel?: string; sessionLocale?: string }} [opts] */
   async function resolveRequestedModel({
     explicitModelId = '',
     modelLabel = '',
@@ -1440,7 +1449,7 @@ async function activate(host) {
       return { ok: false, data: null, unsupported: true, notFound: false, errorMessage: 'CONVERSATION_SERVICE_UNSUPPORTED' };
     }
     try {
-      const res = await host.rpc.call(`product.v1.ConversationService/${method}`, payload, opts);
+      const res = await /** @type {any} */ (host.rpc).call(`product.v1.ConversationService/${method}`, payload, opts);
       if (res && typeof res === 'object') {
         conversationServiceSupported = true;
         return { ok: true, data: res, unsupported: false, notFound: false, errorMessage: '' };
@@ -1472,6 +1481,7 @@ async function activate(host) {
     let pageToken = '';
     const maxPages = 5;
     for (let page = 0; page < maxPages; page += 1) {
+      /** @type {any} */
       const resp = await callConversationService('ListConversations', {
         pageSize: 100,
         includeArchived: Boolean(includeArchived),
@@ -1817,8 +1827,10 @@ async function activate(host) {
   }
 
   async function getPcWebUrl() {
-    if (!host?.services?.has?.('web-harness')) return null;
+    const servicesAny = /** @type {any} */ (host?.services);
+    if (!servicesAny?.has?.('web-harness')) return null;
     try {
+      /** @type {any} */
       const status = await host.services.call('web-harness', 'getStatus', []);
       if (status?.running) {
         return status.primaryUrl || status.url || null;
@@ -2184,7 +2196,7 @@ async function activate(host) {
     let resources = [];
     for (const method of ['ListProjects', 'ReadProjects']) {
       try {
-        const resp = await host.rpc.call(method, {}, { timeoutMs: 5000 });
+        const resp = await /** @type {any} */ (host.rpc).call(method, {}, { timeoutMs: 5000 });
         const list = extractResources(resp);
         if (list.length > 0) {
           resources = list;
@@ -2301,6 +2313,7 @@ async function activate(host) {
       return { ok: false, statusCode: 400, error: 'EMPTY_INITIAL_MESSAGE' };
     }
     const hostLocaleRaw = host?.state?.get?.('state:host.locale@1');
+    /** @type {Record<string, any>} */
     const hostLocaleVal = hostLocaleRaw?.value && typeof hostLocaleRaw.value === 'object'
       ? hostLocaleRaw.value
       : hostLocaleRaw;
@@ -2330,6 +2343,7 @@ async function activate(host) {
     let createdCascadeId = '';
     let createdViaNative = false;
     if (resolvedNativeProjectId && exactWorkspaceMatch) {
+      /** @type {any} */
       const nativeResp = await callConversationService('CreateConversation', {
         projectId: resolvedNativeProjectId,
         ...(cleanTitle ? { title: cleanTitle } : {})
@@ -2357,6 +2371,7 @@ async function activate(host) {
             }
           : {})
       };
+      /** @type {any} */
       const resp = await host.rpc.call('StartCascade', rpcParams);
       if (!resp?.cascadeId) {
         return { ok: false, statusCode: 502, error: 'RPC_INVALID_RESPONSE' };
@@ -2382,6 +2397,7 @@ async function activate(host) {
           modelLabel: body.modelLabel || '',
           sessionLocale
         });
+        /** @type {Record<string, any>} */
         const sendParams = {
           cascadeId: createdCascadeId,
           items: initialMessage ? [{ text: initialMessage }] : [],
@@ -2403,6 +2419,7 @@ async function activate(host) {
           await host.rpc.call('SendUserCascadeMessage', sendParams);
         } catch (sendErr) {
           if (normalizedImages.length > 0 && /unknown field|unmarshal|images/i.test(String(sendErr?.message || ''))) {
+            /** @type {Record<string, any>} */
             const mediaParams = { ...sendParams, media: normalizedImages };
             delete mediaParams.images;
             await host.rpc.call('SendUserCascadeMessage', mediaParams);
@@ -2681,6 +2698,7 @@ async function activate(host) {
     if (forkAtStepIndex === null) {
       let steps = [];
       try {
+        /** @type {any} */
         const trajRes = await host.rpc.call('GetCascadeTrajectory', { cascadeId: sourceCascadeId });
         if (Array.isArray(trajRes?.trajectory?.steps)) {
           steps = trajRes.trajectory.steps;
@@ -2690,6 +2708,7 @@ async function activate(host) {
       } catch {}
       if (steps.length === 0) {
         try {
+          /** @type {any} */
           const stepsRes = await host.rpc.call('GetCascadeTrajectorySteps', { cascadeId: sourceCascadeId });
           if (Array.isArray(stepsRes?.steps)) {
             steps = stepsRes.steps;
@@ -2712,6 +2731,7 @@ async function activate(host) {
     }
 
     try {
+      /** @type {any} */
       const forkRes = await host.rpc.call('ForkConversation', {
         sourceCascadeId,
         target,
@@ -2926,6 +2946,7 @@ async function activate(host) {
         const repoUri = typeof workspaceOrg.pathToFileUri === 'function'
           ? workspaceOrg.pathToFileUri(repoRoot)
           : `file://${repoRoot}`;
+        /** @type {any} */
         const nativeRes = await host.rpc.call('CreateWorktree', {
           repoUri,
           ...(cleanBranch ? { branch: cleanBranch } : {})
@@ -3207,6 +3228,7 @@ async function activate(host) {
     let lsIndexed = false;
     if (typeof host?.rpc?.call === 'function') {
       try {
+        /** @type {any} */
         const traj = await host.rpc.call('GetAllCascadeTrajectories', {});
         if (isPlainObject(traj?.trajectorySummaries) && traj.trajectorySummaries[sessionId]) {
           lsIndexed = true;
@@ -3214,6 +3236,7 @@ async function activate(host) {
       } catch {}
       if (!lsIndexed) {
         try {
+          /** @type {any} */
           const conv = await host.rpc.call('product.v1.ConversationService/GetConversation', {
             conversationId: sessionId
           });
@@ -3607,7 +3630,7 @@ async function activate(host) {
         if (nextExpSig !== lastSyncedExposureSig) {
           lastSyncedExposureSig = nextExpSig;
           syncingExposureToHost = true;
-          Promise.resolve(host.workspace.setWorktreeExposureConfig(nextExp))
+          Promise.resolve(host.workspace.setWorktreeExposureConfig(/** @type {any} */ (nextExp)))
             .then(async () => {
               if (typeof host?.workspace?.listWorktreeSessions === 'function') {
                 latestWorktreeSessionsSnapshot = await host.workspace.listWorktreeSessions({ refresh: false });
@@ -3649,7 +3672,7 @@ async function activate(host) {
   };
 
   if (typeof host?.state?.subscribe === 'function') {
-    const stopWtSub = host.state.subscribe('state:host.worktree-sessions@1', (snap) => {
+    const stopWtSub = host.state.subscribe('state:host.worktree-sessions@1', (/** @type {any} */ snap) => {
       if (isPlainObject(snap)) {
         latestWorktreeSessionsSnapshot = snap;
         void syncExposureFromHostSnapshot(snap.exposure);
@@ -3659,7 +3682,7 @@ async function activate(host) {
   }
 
   if (typeof host?.events?.on === 'function') {
-    const stopWtEvt = host.events.on('host:worktree-sessions-changed@1', (evt) => {
+    const stopWtEvt = host.events.on('host:worktree-sessions-changed@1', (/** @type {any} */ evt) => {
       if (isPlainObject(evt)) {
         latestWorktreeSessionsSnapshot = {
           exposure: evt.exposure || latestWorktreeSessionsSnapshot?.exposure || null,
@@ -3696,27 +3719,28 @@ async function activate(host) {
 
   // Register §6.2 Bridge routes
   if (host?.bridge?.registerRoute) {
-    disposers.push(host.bridge.registerRoute('/bootstrap', (body) => buildBootstrapPayload(body)));
-    disposers.push(host.bridge.registerRoute('/org/group', (body) => {
+    const bridgeAny = /** @type {any} */ (host.bridge);
+    disposers.push(bridgeAny.registerRoute('/bootstrap', (/** @type {any} */ body) => buildBootstrapPayload(body)));
+    disposers.push(bridgeAny.registerRoute('/org/group', (/** @type {any} */ body) => {
       if (isPlainObject(body) && String(body.action || '').trim().toLowerCase() === 'assign') {
         const inferredSource = inferProjectSource(body);
         if (inferredSource) return sessionOrgCore.mutateGroup({ ...body, source: inferredSource });
       }
       return sessionOrgCore.mutateGroup(body);
     }));
-    disposers.push(host.bridge.registerRoute('/org/project', (body) => handleProjectMutate(body)));
-    disposers.push(host.bridge.registerRoute('/org/auto-archive/run', (body) => runAutoArchiveSweep(isPlainObject(body) ? body : {})));
-    disposers.push(host.bridge.registerRoute('/project/remote/preflight', (body) => remoteProvisioner.preflight(body || {})));
-    disposers.push(host.bridge.registerRoute('/project/remote/github-repos', (body) => remoteProvisioner.listGithubRepos(body || {})));
-    disposers.push(host.bridge.registerRoute('/project/remote/browse', (body) => remoteProvisioner.browseDirectory(body || {})));
-    disposers.push(host.bridge.registerRoute('/project/local/browse', (body) => remoteProvisioner.browseDirectory(body || {})));
-    disposers.push(host.bridge.registerRoute('/project/local/pick-dir', (body) => remoteProvisioner.pickLocalDirectory(body || {})));
-    disposers.push(host.bridge.registerRoute('/project/remote/start', (body) => remoteProvisioner.startJob(body || {})));
-    disposers.push(host.bridge.registerRoute('/project/remote/job', (body) => remoteProvisioner.getJob(body?.jobId)));
-    disposers.push(host.bridge.registerRoute('/project/remote/cancel', (body) => remoteProvisioner.cancelJob(body?.jobId)));
-    disposers.push(host.bridge.registerRoute('/org/collapse', (body) => sessionOrgCore.setNodeCollapsed(body)));
-    disposers.push(host.bridge.registerRoute('/org/pin', (body) => handleTogglePin(body)));
-    disposers.push(host.bridge.registerRoute('/org/reorder', (body) => {
+    disposers.push(bridgeAny.registerRoute('/org/project', (/** @type {any} */ body) => handleProjectMutate(body)));
+    disposers.push(bridgeAny.registerRoute('/org/auto-archive/run', (/** @type {any} */ body) => runAutoArchiveSweep(isPlainObject(body) ? body : {})));
+    disposers.push(bridgeAny.registerRoute('/project/remote/preflight', (/** @type {any} */ body) => remoteProvisioner.preflight(body || {})));
+    disposers.push(bridgeAny.registerRoute('/project/remote/github-repos', (/** @type {any} */ body) => remoteProvisioner.listGithubRepos(body || {})));
+    disposers.push(bridgeAny.registerRoute('/project/remote/browse', (/** @type {any} */ body) => remoteProvisioner.browseDirectory(body || {})));
+    disposers.push(bridgeAny.registerRoute('/project/local/browse', (/** @type {any} */ body) => remoteProvisioner.browseDirectory(body || {})));
+    disposers.push(bridgeAny.registerRoute('/project/local/pick-dir', (/** @type {any} */ body) => remoteProvisioner.pickLocalDirectory(body || {})));
+    disposers.push(bridgeAny.registerRoute('/project/remote/start', (/** @type {any} */ body) => remoteProvisioner.startJob(body || {})));
+    disposers.push(bridgeAny.registerRoute('/project/remote/job', (/** @type {any} */ body) => remoteProvisioner.getJob(body?.jobId)));
+    disposers.push(bridgeAny.registerRoute('/project/remote/cancel', (/** @type {any} */ body) => remoteProvisioner.cancelJob(body?.jobId)));
+    disposers.push(bridgeAny.registerRoute('/org/collapse', (/** @type {any} */ body) => sessionOrgCore.setNodeCollapsed(body)));
+    disposers.push(bridgeAny.registerRoute('/org/pin', (/** @type {any} */ body) => handleTogglePin(body)));
+    disposers.push(bridgeAny.registerRoute('/org/reorder', (/** @type {any} */ body) => {
       const payload = isPlainObject(body) ? { ...body } : {};
       if (payload.targetType === 'session' && payload.containerId !== '__pinned__' && !payload.sessionContainers) {
         payload.sessionContainers = buildSessionContainersMap(payload.orderedIds || [], payload.containerId || '');
@@ -3729,13 +3753,13 @@ async function activate(host) {
       }
       return sessionOrgCore.reorderOrg(payload);
     }));
-    disposers.push(host.bridge.registerRoute('/session/create', (body) => handleSessionCreate(body)));
-    disposers.push(host.bridge.registerRoute('/session/fork', (body) => handleSessionFork(body)));
-    disposers.push(host.bridge.registerRoute('/session/move-project', (body) => handleSessionMoveProject(body)));
-    disposers.push(host.bridge.registerRoute('/session/rename', (body) => handleSessionRename(body)));
-    disposers.push(host.bridge.registerRoute('/session/archive', (body) => handleSessionArchive(body)));
-    disposers.push(host.bridge.registerRoute('/session/delete', (body) => handleSessionDelete(body)));
-    disposers.push(host.bridge.registerRoute('/session/mark-read', (body) => {
+    disposers.push(bridgeAny.registerRoute('/session/create', (/** @type {any} */ body) => handleSessionCreate(body)));
+    disposers.push(bridgeAny.registerRoute('/session/fork', (/** @type {any} */ body) => handleSessionFork(body)));
+    disposers.push(bridgeAny.registerRoute('/session/move-project', (/** @type {any} */ body) => handleSessionMoveProject(body)));
+    disposers.push(bridgeAny.registerRoute('/session/rename', (/** @type {any} */ body) => handleSessionRename(body)));
+    disposers.push(bridgeAny.registerRoute('/session/archive', (/** @type {any} */ body) => handleSessionArchive(body)));
+    disposers.push(bridgeAny.registerRoute('/session/delete', (/** @type {any} */ body) => handleSessionDelete(body)));
+    disposers.push(bridgeAny.registerRoute('/session/mark-read', (/** @type {any} */ body) => {
       const cascadeId = String(body?.cascadeId || '').trim();
       if (!cascadeId) {
         return { ok: false, statusCode: 400, error: 'INVALID_CASCADE_ID' };
@@ -3759,7 +3783,7 @@ async function activate(host) {
       publishReadStateToHost();
       return { ok: true, cascadeId, unread: false };
     }));
-    disposers.push(host.bridge.registerRoute('/session/mark-unread', (body) => {
+    disposers.push(bridgeAny.registerRoute('/session/mark-unread', (/** @type {any} */ body) => {
       const cascadeId = String(body?.cascadeId || '').trim();
       if (!cascadeId) {
         return { ok: false, statusCode: 400, error: 'INVALID_CASCADE_ID' };
@@ -3777,12 +3801,12 @@ async function activate(host) {
       publishReadStateToHost();
       return { ok: true, cascadeId, unread: true };
     }));
-    disposers.push(host.bridge.registerRoute('/worktree/list', (body) => handleWorktreeList(body)));
-    disposers.push(host.bridge.registerRoute('/worktree/mutate', (body) => handleWorktreeMutate(body), { timeoutMs: 300000 }));
-    disposers.push(host.bridge.registerRoute('/worktree/background-inspect', (body) => handleBackgroundInspect(body)));
-    disposers.push(host.bridge.registerRoute('/workspace/open-window', (body) => handleOpenWindow(body)));
-    disposers.push(host.bridge.registerRoute('/workspace/reveal', (body) => handleRevealInFinder(body)));
-    disposers.push(host.bridge.registerRoute('/health', (body) => {
+    disposers.push(bridgeAny.registerRoute('/worktree/list', (/** @type {any} */ body) => handleWorktreeList(body)));
+    disposers.push(bridgeAny.registerRoute('/worktree/mutate', (/** @type {any} */ body) => handleWorktreeMutate(body), { timeoutMs: 300000 }));
+    disposers.push(bridgeAny.registerRoute('/worktree/background-inspect', (/** @type {any} */ body) => handleBackgroundInspect(body)));
+    disposers.push(bridgeAny.registerRoute('/workspace/open-window', (/** @type {any} */ body) => handleOpenWindow(body)));
+    disposers.push(bridgeAny.registerRoute('/workspace/reveal', (/** @type {any} */ body) => handleRevealInFinder(body)));
+    disposers.push(bridgeAny.registerRoute('/health', (/** @type {any} */ body) => {
       if (isPlainObject(body) && typeof host?.state?.set === 'function') {
         host.state.set('state:sidebar.health@1', body);
       }
@@ -3817,7 +3841,7 @@ async function activate(host) {
       return { ok: true, prompted: true };
     }));
 
-    disposers.push(host.commands.register('sidebar.validate-worktree-path', async (payload = {}) => {
+    disposers.push(host.commands.register('sidebar.validate-worktree-path', async (/** @type {any} */ payload = {}) => {
       const locale = resolveNodeLocale(payload, host);
       const values = isPlainObject(payload?.values) ? payload.values : {};
       const rawVal = payload?.value !== undefined
@@ -3853,12 +3877,12 @@ async function activate(host) {
       };
     }));
 
-    disposers.push(host.commands.register('sidebar.browse-worktree-path', async (payload = {}) => {
+    disposers.push(host.commands.register('sidebar.browse-worktree-path', async (/** @type {any} */ payload = {}) => {
       const { defaultPath, title } = resolveWorktreeBrowseOptions(payload, host, workspaceOrg);
       return remoteProvisioner.pickLocalDirectory({ defaultPath, title });
     }));
 
-    disposers.push(host.commands.register('sidebar.browse-cli-project-path', async (payload = {}) => {
+    disposers.push(host.commands.register('sidebar.browse-cli-project-path', async (/** @type {any} */ payload = {}) => {
       const locale = resolveNodeLocale(payload, host);
       const fieldKey = payload?.fieldKey === 'cliTrustedProjectsBlocklist'
         ? 'cliTrustedProjectsBlocklist'
@@ -3884,7 +3908,7 @@ async function activate(host) {
       return remoteProvisioner.pickLocalDirectory({ defaultPath, title });
     }));
 
-    disposers.push(host.commands.register('sidebar.browse-worktree-exposure-path', async (payload = {}) => {
+    disposers.push(host.commands.register('sidebar.browse-worktree-exposure-path', async (/** @type {any} */ payload = {}) => {
       const locale = resolveNodeLocale(host, payload?.locale);
       const fieldKey = String(payload?.fieldKey || '') === 'worktreeExposureExcludePaths'
         ? 'worktreeExposureExcludePaths'

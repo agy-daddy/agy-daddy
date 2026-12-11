@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const { execFile } = require('node:child_process');
@@ -91,6 +92,7 @@ function parseGhAuthStatusText(text = '') {
 
 let disposers = [];
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyHostApi} host */
 async function activate(host, options = {}) {
   disposers = [];
   const t = createNodeTranslator(host);
@@ -133,8 +135,9 @@ async function activate(host, options = {}) {
         target: redactText(entry?.target || ''),
         outcome: String(entry?.outcome || 'allowed')
       };
-      if (host?.storage && typeof host.storage.appendLine === 'function') {
-        await host.storage.appendLine('audit.log.jsonl', JSON.stringify(cleanEntry));
+      const storageAny = /** @type {any} */ (host?.storage);
+      if (storageAny && typeof storageAny.appendLine === 'function') {
+        await storageAny.appendLine('audit.log.jsonl', JSON.stringify(cleanEntry));
       }
     } catch {}
   };
@@ -308,9 +311,11 @@ async function activate(host, options = {}) {
       return callWithAuth(params, {
         onGh: async (_auth, p) => {
           const res = await host.github.getIssue(p);
+          /** @type {ReturnType<typeof normalizeIssueItem> & { comments?: any[] }} */
           const issue = normalizeIssueItem(res?.issue || {});
-          if (Array.isArray(res?.issue?.comments)) {
-            issue.comments = res.issue.comments.map((c) => ({
+          const rawIssue = /** @type {any} */ (res?.issue);
+          if (Array.isArray(rawIssue?.comments)) {
+            issue.comments = rawIssue.comments.map((c) => ({
               id: c.id || null,
               body: c.body || '',
               author: { login: c.author?.login || '' },
@@ -462,7 +467,7 @@ async function activate(host, options = {}) {
             const pullRes = await host.github.getPull({ repoPath: p.repoPath, repo: p.repo, number: p.number });
             const headBranch = pullRes?.pull?.headRefName;
             const runsRes = await host.github.listWorkflowRuns({ repoPath: p.repoPath, repo: p.repo, branch: headBranch, limit: 20 });
-            const failed = (runsRes?.runs || []).find((r) => ['failure', 'timed_out', 'action_required', 'startup_failure'].includes(String(r.conclusion || '').toLowerCase()));
+            const failed = (/** @type {any[]} */ (runsRes?.runs || [])).find((r) => ['failure', 'timed_out', 'action_required', 'startup_failure'].includes(String(r.conclusion || '').toLowerCase()));
             runId = failed?.databaseId || null;
           }
           if (!runId) {
@@ -530,7 +535,7 @@ async function activate(host, options = {}) {
   if (host.bridge && typeof host.bridge.registerRoute === 'function') {
     disposers.push(await host.bridge.registerRoute('/config', async () => buildUiConfigPayload()));
 
-    disposers.push(await host.bridge.registerRoute('/projects/save', async (req) => {
+    disposers.push(await host.bridge.registerRoute('/projects/save', async (/** @type {any} */ req) => {
       const body = req?.body || req || {};
       const entry = await authResolver.saveProject(body);
       if (typeof body.pat === 'string' && body.pat.trim() && entry.patSource === 'keychain') {
@@ -540,7 +545,7 @@ async function activate(host, options = {}) {
       return buildUiConfigPayload();
     }));
 
-    disposers.push(await host.bridge.registerRoute('/projects/delete', async (req) => {
+    disposers.push(await host.bridge.registerRoute('/projects/delete', async (/** @type {any} */ req) => {
       const body = req?.body || req || {};
       const delRes = await authResolver.deleteProject(body.id || body.repoPath);
       if (body.clearKeychain !== false && delRes?.removed?.keyRef) {
@@ -550,7 +555,7 @@ async function activate(host, options = {}) {
       return buildUiConfigPayload();
     }));
 
-    disposers.push(await host.bridge.registerRoute('/keychain/set', async (req) => {
+    disposers.push(await host.bridge.registerRoute('/keychain/set', async (/** @type {any} */ req) => {
       const body = req?.body || req || {};
       const refKey = body.projectId && body.projectId !== '__default__'
         ? buildKeychainRef(body.projectId)
@@ -560,7 +565,7 @@ async function activate(host, options = {}) {
       return buildUiConfigPayload();
     }));
 
-    disposers.push(await host.bridge.registerRoute('/keychain/clear', async (req) => {
+    disposers.push(await host.bridge.registerRoute('/keychain/clear', async (/** @type {any} */ req) => {
       const body = req?.body || req || {};
       const refKey = body.projectId && body.projectId !== '__default__'
         ? buildKeychainRef(body.projectId)
@@ -570,7 +575,7 @@ async function activate(host, options = {}) {
       return buildUiConfigPayload();
     }));
 
-    disposers.push(await host.bridge.registerRoute('/test-auth', async (req) => {
+    disposers.push(await host.bridge.registerRoute('/test-auth', async (/** @type {any} */ req) => {
       const body = req?.body || req || {};
       return serviceMethods.getAuthStatus({
         repoPath: body.repoPath,

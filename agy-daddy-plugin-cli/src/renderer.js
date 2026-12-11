@@ -200,6 +200,7 @@ function collectClickWorkspaceContext(ctx, docRef, contextCascadeId = '') {
   };
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyRendererContext} ctx */
 async function mount(ctx) {
   let settings = {
     terminalApp: 'auto',
@@ -234,7 +235,7 @@ async function mount(ctx) {
     : () => {};
 
   const stopContextSub = typeof ctx.state?.subscribe === 'function'
-    ? ctx.state.subscribe('state:context.snapshot@1', (snap) => {
+    ? ctx.state.subscribe('state:context.snapshot@1', (/** @type {any} */ snap) => {
       const cid = typeof snap?.cascadeId === 'string' ? snap.cascadeId.trim() : '';
       if (cid) contextCascadeId = cid;
     })
@@ -278,6 +279,7 @@ async function mount(ctx) {
       workspaceHints: clickCtx.workspaceHints
     };
     try {
+      /** @type {any} */
       const res = await ctx.bridge.post('/launch', body);
       if (!res || res.ok === false) {
         const errMsg = res?.error || tr('launch.failedDefault');
@@ -340,7 +342,7 @@ async function mount(ctx) {
     defaultCard.appendChild(cwdLine);
     if (typeof ctx.bridge?.post === 'function') {
       const clickCtx = collectClickWorkspaceContext(ctx, docRef, contextCascadeId);
-      void ctx.bridge.post('/workspace', clickCtx).then((wsRes) => {
+      void ctx.bridge.post('/workspace', clickCtx).then((/** @type {any} */ wsRes) => {
         if (wsRes?.ok && wsRes.cwd) {
           cwdLine.textContent = t(locale, 'popover.workspaceDetected', { cwd: wsRes.cwd });
           cwdLine.setAttribute?.('title', wsRes.cwd);
@@ -487,8 +489,9 @@ async function mount(ctx) {
     && docRef?.documentElement?.getAttribute?.('data-agy-shared-dom-signal') === '1'
   );
   const copyRunnerText = async (text) => {
-    if (typeof ctx.clipboard?.writeText === 'function') {
-      return ctx.clipboard.writeText(text);
+    const ctxAny = /** @type {any} */ (ctx);
+    if (typeof ctxAny.clipboard?.writeText === 'function') {
+      return ctxAny.clipboard.writeText(text);
     }
     if (typeof globalThis.navigator?.clipboard?.writeText === 'function') {
       return globalThis.navigator.clipboard.writeText(text);

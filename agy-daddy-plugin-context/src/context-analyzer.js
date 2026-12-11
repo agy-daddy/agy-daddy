@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const COMPRESSION_MIN_DROP = 5000;

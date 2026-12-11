@@ -1,8 +1,10 @@
+// @ts-check
 'use strict';
 
 const DEFAULT_SHARE_ALERT_THRESHOLD = 50;
 const MIN_SHARE_ALERT_THRESHOLD = 1;
 const MAX_SHARE_ALERT_THRESHOLD = 100;
+/** @type {any} */
 const DEFAULT_SHARE_WEIGHTS = Object.freeze({ input: 1, output: 4, cacheRead: 0.1 });
 const DEFAULT_SHARE_WEIGHTS_TEXT = '1:4:0.1';
 const RESET_TIME_JUMP_THRESHOLD_MS = 10 * 60 * 1000;

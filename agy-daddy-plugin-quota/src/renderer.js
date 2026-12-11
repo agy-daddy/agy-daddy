@@ -33,6 +33,12 @@ function getLocaleDict(locale = 'zh-CN') {
   return LOCALE_EN;
 }
 
+/**
+ * @param {string} locale
+ * @param {string} key
+ * @param {string | Record<string, any>} [fallbackOrVars]
+ * @param {Record<string, any> | null} [varsArg]
+ */
 function t(locale, key, fallbackOrVars = '', varsArg = null) {
   const dict = getLocaleDict(locale);
   let text = Object.prototype.hasOwnProperty.call(dict, key)
@@ -182,7 +188,8 @@ function formatBackoffChipText(backoff, nowMs, locale = 'zh-CN') {
   return t(locale, 'panel.rateLimited', { code: statusCode, mins });
 }
 
-function detectRemoteSshEnvironment({ document: doc, window: win, hostDom, isRemoteSsh } = {}) {
+/** @param {{ document?: Document | null; window?: Window | null; hostDom?: any; isRemoteSsh?: boolean }} [opts] */
+function detectRemoteSshEnvironment({ document: doc = null, window: win = null, hostDom = null, isRemoteSsh } = {}) {
   if (typeof isRemoteSsh === 'boolean') return isRemoteSsh;
   try {
     if (typeof hostDom?.isRemoteWindow === 'function' && hostDom.isRemoteWindow()) {
@@ -204,7 +211,9 @@ function detectRemoteSshEnvironment({ document: doc, window: win, hostDom, isRem
   return false;
 }
 
+/** @param {Record<string, any>} [raw] */
 function normalizeQuotaSettings(raw = {}) {
+  /** @type {Record<string, any>} */
   const src = raw && typeof raw === 'object' ? raw : {};
   const validModes = ['off', '5h', 'weekly', 'both'];
   let topbarCountdownMode = validModes.includes(src.topbarCountdownMode) ? src.topbarCountdownMode : null;
@@ -243,6 +252,7 @@ function formatPoolStatText(bucket, displayMode = 'remaining') {
   return bucket.percentText || '--';
 }
 
+/** @param {any} snapshot @param {boolean | Record<string, any> | null} [optionsOrShowCountdown] */
 function formatQuotaBadgeText(snapshot, optionsOrShowCountdown = true) {
   if (!snapshot) {
     const loc = (optionsOrShowCountdown && typeof optionsOrShowCountdown === 'object' && optionsOrShowCountdown.locale) || 'zh-CN';
@@ -559,6 +569,7 @@ const QUOTA_PANEL_CSS = `
 }
 `.trim();
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyRendererContext} ctx */
 async function mount(ctx, options = {}) {
   dispose();
 
@@ -619,8 +630,9 @@ async function mount(ctx, options = {}) {
     const fromState = extractLocaleFromState(ctx.state?.get?.('state:host.locale@1'));
     if (fromState) return fromState;
     if (options.locale) return String(options.locale);
-    if (ctx.locale) return String(ctx.locale);
-    if (ctx.i18n?.locale) return String(ctx.i18n.locale);
+    const ctxAny = /** @type {any} */ (ctx);
+    if (ctxAny.locale) return String(ctxAny.locale);
+    if (ctxAny.i18n?.locale) return String(ctxAny.i18n.locale);
     if (docRef?.documentElement?.lang) return String(docRef.documentElement.lang);
     return 'zh-CN';
   }
@@ -687,8 +699,9 @@ async function mount(ctx, options = {}) {
 
   async function updatePluginSetting(key, value) {
     try {
-      if (typeof ctx.settings?.set === 'function') {
-        await Promise.resolve(ctx.settings.set(key, value));
+      const settingsAny = /** @type {any} */ (ctx.settings);
+      if (typeof settingsAny?.set === 'function') {
+        await Promise.resolve(settingsAny.set(key, value));
       } else if (typeof ctx.settings?.update === 'function') {
         await Promise.resolve(ctx.settings.update({ [key]: value }));
       }
@@ -712,6 +725,7 @@ async function mount(ctx, options = {}) {
   async function postCycleAction(endpoint, payload) {
     if (isDisposed || typeof ctx.bridge?.post !== 'function') return null;
     try {
+      /** @type {any} */
       const res = await ctx.bridge.post(endpoint, payload);
       if (res?.ok && res.localShare && latestSnapshot) {
         latestSnapshot = { ...latestSnapshot, localShare: res.localShare };
@@ -766,6 +780,7 @@ async function mount(ctx, options = {}) {
     consentActionPending = true;
     renderPanel();
     try {
+      /** @type {any} */
       const res = await ctx.bridge.post('/cli-consent', { action, nowMs: nowFn() });
       if (isDisposed) return;
       if (action === 'accept') {

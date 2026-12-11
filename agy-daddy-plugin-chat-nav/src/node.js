@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const os = require('os');
@@ -93,8 +94,10 @@ function matchMessages(messages = [], query = '', options = {}) {
   return { ok: true, matches, total: matches.length };
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyHostApi} host */
 async function activate(host) {
   function readSettings() {
+    /** @type {Record<string, any>} */
     const merged = {
       ...DEFAULT_SETTINGS,
       ...(host.settings?.get?.() || {})
@@ -113,7 +116,7 @@ async function activate(host) {
 
   let settings = readSettings();
 
-  const stopSettings = host.settings?.onChange?.((nextValues) => {
+  const stopSettings = host.settings?.onChange?.((/** @type {Record<string, any>} */ nextValues) => {
     settings = {
       ...DEFAULT_SETTINGS,
       ...(nextValues || {}),
@@ -123,10 +126,10 @@ async function activate(host) {
     };
   });
 
-  const stopReadRoute = await host.bridge.registerRoute('/file/read', async (body) => {
+  const stopReadRoute = await host.bridge.registerRoute('/file/read', async (/** @type {any} */ body) => {
     return readFileSafe(body?.path || body?.uri);
   });
-  const stopWriteRoute = await host.bridge.registerRoute('/file/write', async (body) => {
+  const stopWriteRoute = await host.bridge.registerRoute('/file/write', async (/** @type {any} */ body) => {
     return writeFileSafe(body?.path || body?.uri, body?.content);
   });
 
@@ -141,6 +144,7 @@ async function activate(host) {
     }
     if (!steps && cascadeId) {
       try {
+        /** @type {any} */
         const resp = await host.rpc.call('GetCascadeTrajectory', { cascadeId });
         steps = resp?.steps || resp?.trajectory?.steps || [];
       } catch {
@@ -163,6 +167,7 @@ async function activate(host) {
     return 'none';
   }
 
+  /** @param {{ steps: any; targetPath: any; meta: any; opts?: Record<string, any> }} params */
   async function exportLongImageSlices({ steps, targetPath, meta, opts = {} }) {
     const plan = sliceStepsForLongImage(steps, {
       startTurn: opts.startTurn,
@@ -266,6 +271,7 @@ async function activate(host) {
     };
   }
 
+  /** @param {{ format: string; targetPath: any; markdown: string; html: string; steps: any; meta: any; opts?: Record<string, any> }} params */
   async function writeFormattedExport({ format, targetPath, markdown, html, steps, meta, opts = {} }) {
     if (format === 'png') {
       return exportLongImageSlices({ steps, targetPath, meta, opts });
@@ -291,6 +297,7 @@ async function activate(host) {
       }
       let summary = null;
       try {
+        /** @type {any} */
         const allResp = await host.rpc.call('GetAllCascadeTrajectories', {
           metadata: { ideName: 'antigravity', extensionName: 'antigravity' }
         });
@@ -641,6 +648,7 @@ async function activate(host) {
         let steps = Array.isArray(opts.steps) ? opts.steps : null;
         if (!steps) {
           try {
+            /** @type {any} */
             const traj = await host.rpc.call('GetCascadeTrajectory', { cascadeId });
             steps = traj?.steps || traj?.trajectory?.steps || [];
           } catch (err) {
@@ -659,6 +667,7 @@ async function activate(host) {
 
       const conversationOnly = Boolean(opts.conversationOnly);
       try {
+        /** @type {any} */
         const resp = await host.rpc.call('RevertToCascadeStep', {
           cascadeId,
           stepIndex,
@@ -689,17 +698,18 @@ async function activate(host) {
   };
 
   const stopSvc = await host.services.provide('chat-nav-node', serviceMethods, { realm: 'node', version: '1.0.0' });
-  const stopSessionRoute = await host.bridge.registerRoute('/session-id', async (body) => serviceMethods.getActiveSessionId(body || {}));
-  const stopBrainRoute = await host.bridge.registerRoute('/brain-sessions', async (body) => serviceMethods.listBrainSessions(body || {}));
-  const stopExportMdRoute = await host.bridge.registerRoute('/export-md', async (body) => serviceMethods.exportConversation(body || {}), { timeoutMs: 120000 });
-  const stopExportRoute = await host.bridge.registerRoute('/export', async (body) => serviceMethods.exportConversation(body || {}), { timeoutMs: 120000 });
-  const stopExportAllRoute = await host.bridge.registerRoute('/export-all', async (body) => serviceMethods.exportConversationBatch(body || {}), { timeoutMs: 120000 });
-  const stopRevertRoute = await host.bridge.registerRoute('/revert-turn', async (body) => serviceMethods.revertToTurn(body || {}));
-  const stopExportPngRoute = await host.bridge.registerRoute('/export-png', async (body) => serviceMethods.exportLongImage(body || {}), { timeoutMs: 120000 });
-  const stopExportPngPlanRoute = await host.bridge.registerRoute('/export-png-plan', async (body) => serviceMethods.getLongImagePlan(body || {}), { timeoutMs: 60000 });
-  const stopSessionsListRoute = await host.bridge.registerRoute('/sessions/list', async (body) => serviceMethods.listSessions(body || {}));
-  const stopSessionsArchiveRoute = await host.bridge.registerRoute('/sessions/batch-archive', async (body) => serviceMethods.batchArchiveSessions(body || {}));
-  const stopSessionsDeleteRoute = await host.bridge.registerRoute('/sessions/batch-delete', async (body) => serviceMethods.batchDeleteSessions(body || {}));
+  const bridgeAny = /** @type {any} */ (host.bridge);
+  const stopSessionRoute = await bridgeAny.registerRoute('/session-id', async (/** @type {any} */ body) => serviceMethods.getActiveSessionId(body || {}));
+  const stopBrainRoute = await bridgeAny.registerRoute('/brain-sessions', async (/** @type {any} */ body) => serviceMethods.listBrainSessions(body || {}));
+  const stopExportMdRoute = await bridgeAny.registerRoute('/export-md', async (/** @type {any} */ body) => serviceMethods.exportConversation(body || {}), { timeoutMs: 120000 });
+  const stopExportRoute = await bridgeAny.registerRoute('/export', async (/** @type {any} */ body) => serviceMethods.exportConversation(body || {}), { timeoutMs: 120000 });
+  const stopExportAllRoute = await bridgeAny.registerRoute('/export-all', async (/** @type {any} */ body) => serviceMethods.exportConversationBatch(body || {}), { timeoutMs: 120000 });
+  const stopRevertRoute = await bridgeAny.registerRoute('/revert-turn', async (/** @type {any} */ body) => serviceMethods.revertToTurn(body || {}));
+  const stopExportPngRoute = await bridgeAny.registerRoute('/export-png', async (/** @type {any} */ body) => serviceMethods.exportLongImage(body || {}), { timeoutMs: 120000 });
+  const stopExportPngPlanRoute = await bridgeAny.registerRoute('/export-png-plan', async (/** @type {any} */ body) => serviceMethods.getLongImagePlan(body || {}), { timeoutMs: 60000 });
+  const stopSessionsListRoute = await bridgeAny.registerRoute('/sessions/list', async (/** @type {any} */ body) => serviceMethods.listSessions(body || {}));
+  const stopSessionsArchiveRoute = await bridgeAny.registerRoute('/sessions/batch-archive', async (/** @type {any} */ body) => serviceMethods.batchArchiveSessions(body || {}));
+  const stopSessionsDeleteRoute = await bridgeAny.registerRoute('/sessions/batch-delete', async (/** @type {any} */ body) => serviceMethods.batchDeleteSessions(body || {}));
 
   const stopCmdTop = await host.commands.register('chat-nav.scroll-top', () => {
     host.events.emit('chat-nav:command@1', { command: 'scroll-top' });
@@ -713,7 +723,7 @@ async function activate(host) {
     host.events.emit('chat-nav:command@1', { command: 'expand-thinking' });
     return { ok: true, command: 'chat-nav.expand-thinking', action: 'expandThinking', settings: { ...settings } };
   });
-  const stopCmdSearch = await host.commands.register('chat-nav.search', (query = '', messages = [], opts = {}) => {
+  const stopCmdSearch = await host.commands.register('chat-nav.search', (/** @type {any} */ query = '', /** @type {any} */ messages = [], /** @type {Record<string, any>} */ opts = {}) => {
     const current = readSettings();
     const merged = {
       regexMode: current.searchRegexMode,
@@ -762,7 +772,7 @@ async function activate(host) {
     host.events.emit('chat-nav:command@1', { command: 'turn-next' });
     return { ok: true, command: 'chat-nav.turn-next', action: 'turnNext' };
   });
-  const stopCmdExportPng = await host.commands.register('chat-nav.export-png', async (opts = {}) => {
+  const stopCmdExportPng = await host.commands.register('chat-nav.export-png', async (/** @type {Record<string, any>} */ opts = {}) => {
     if (opts && opts.openUi === true) {
       host.events.emit('chat-nav:command@1', { command: 'export-png' });
       return { ok: true, command: 'chat-nav.export-png', action: 'openExportPngPopover' };
@@ -773,10 +783,10 @@ async function activate(host) {
     host.events.emit('chat-nav:command@1', { command: 'batch-manage' });
     return { ok: true, command: 'chat-nav.batch-manage', action: 'batchManage' };
   });
-  const stopCmdBatchArchive = await host.commands.register('chat-nav.batch-archive', async (opts = {}) => {
+  const stopCmdBatchArchive = await host.commands.register('chat-nav.batch-archive', async (/** @type {Record<string, any>} */ opts = {}) => {
     return serviceMethods.batchArchiveSessions({ ...(opts || {}), archived: true });
   });
-  const stopCmdBatchUnarchive = await host.commands.register('chat-nav.batch-unarchive', async (opts = {}) => {
+  const stopCmdBatchUnarchive = await host.commands.register('chat-nav.batch-unarchive', async (/** @type {Record<string, any>} */ opts = {}) => {
     return serviceMethods.batchArchiveSessions({ ...(opts || {}), archived: false });
   });
   const stopCmdBatchDelete = await host.commands.register('chat-nav.batch-delete', async (opts = {}) => {

@@ -63,7 +63,9 @@ function normalizeExportFormats(raw) {
   return out.length > 0 ? out : ['md'];
 }
 
+/** @param {Record<string, any>} [raw] */
 function normalizeRendererSettings(raw = {}) {
+  /** @type {Record<string, any>} */
   const merged = {
     ...DEFAULT_SETTINGS,
     ...(raw && typeof raw === 'object' ? raw : {})
@@ -152,6 +154,7 @@ function isSafeExternalUrl(rawUrl) {
   return /^(?:https?:\/\/[^\s/$.?#][^\s]*|mailto:[^\s@]+@[^\s@]+)$/i.test(trimmed);
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyRendererContext} ctx */
 async function mount(ctx, options = {}) {
   let settings = normalizeRendererSettings(ctx.settings?.get?.() || {});
   let revertModalBackdropEl = null;
@@ -366,6 +369,7 @@ async function mount(ctx, options = {}) {
     if (latestContextCascadeId) return String(latestContextCascadeId).trim();
     if (typeof ctx.bridge?.post === 'function') {
       try {
+        /** @type {any} */
         const res = await ctx.bridge.post('/session-id', {});
         if (res?.ok && res.cascadeId) return String(res.cascadeId).trim();
       } catch {}
@@ -556,6 +560,7 @@ async function mount(ctx, options = {}) {
         showDockToast('导出服务不可用', { tone: 'error', durationMs: 3200 });
         return { ok: false, error: 'NO_BRIDGE' };
       }
+      /** @type {any} */
       const res = await ctx.bridge.post('/export-md', {
         format,
         saveBehavior,
@@ -628,6 +633,7 @@ async function mount(ctx, options = {}) {
         showDockToast('导出服务不可用', { tone: 'error', durationMs: 3200 });
         return { ok: false, error: 'NO_BRIDGE' };
       }
+      /** @type {any} */
       const res = await ctx.bridge.post('/export-all', {
         formats,
         saveBehavior,
@@ -839,6 +845,7 @@ async function mount(ctx, options = {}) {
 
       const preRenderedPngs = Array.isArray(exportOpts.preRenderedPngs) ? exportOpts.preRenderedPngs : undefined;
 
+      /** @type {any} */
       const res = await ctx.bridge.post('/export-png', {
         saveBehavior,
         cascadeId: cascadeId || undefined,
@@ -1080,6 +1087,7 @@ async function mount(ctx, options = {}) {
     if (batchStatusEl) batchStatusEl.textContent = '正在从 Antigravity 获取会话列表…';
     renderBatchSessionRows();
     try {
+      /** @type {any} */
       const res = await ctx.bridge.post('/sessions/list', { filter: 'all' });
       if (!res?.ok) {
         if (batchStatusEl) batchStatusEl.textContent = `获取会话列表失败：${res?.error || '未知错误'}`;
@@ -1111,6 +1119,7 @@ async function mount(ctx, options = {}) {
     const actionLabel = archived ? '归档' : '取消归档';
     if (batchStatusEl) batchStatusEl.textContent = `正在${actionLabel} ${cascadeIds.length} 个会话…`;
     try {
+      /** @type {any} */
       const res = await ctx.bridge.post('/sessions/batch-archive', { cascadeIds, archived: Boolean(archived) });
       const okCount = Array.isArray(res?.succeeded) ? res.succeeded.length : 0;
       const failCount = Array.isArray(res?.failed) ? res.failed.length : 0;
@@ -1143,6 +1152,7 @@ async function mount(ctx, options = {}) {
     if (batchStatusEl) batchStatusEl.textContent = `正在永久删除 ${cascadeIds.length} 个会话…`;
     const runningIds = batchSessions.filter((s) => s.isRunning && batchSelectedIds.has(s.cascadeId)).map((s) => s.cascadeId);
     try {
+      /** @type {any} */
       const res = await ctx.bridge.post('/sessions/batch-delete', {
         cascadeIds,
         runningIds,
@@ -2313,6 +2323,7 @@ async function mount(ctx, options = {}) {
 
   async function saveInlineFile() {
     if (!editorTextareaEl || !activeEditorPath) return { ok: false, error: 'NO_ACTIVE_FILE' };
+    /** @type {any} */
     const res = await ctx.bridge.post('/file/write', {
       path: activeEditorPath,
       content: editorTextareaEl.value || ''
@@ -2340,6 +2351,7 @@ async function mount(ctx, options = {}) {
     let initialContent = '';
     if (activeEditorPath) {
       try {
+        /** @type {any} */
         const readRes = await ctx.bridge.post('/file/read', { path: activeEditorPath });
         if (readRes?.ok) initialContent = readRes.content || '';
       } catch {}
@@ -2475,7 +2487,7 @@ async function mount(ctx, options = {}) {
   }
 
   if (useHostSharedDom) {
-    stopOverlayDomSub = ctx.events.on('host:dom-mutated@1', (info) => {
+    stopOverlayDomSub = ctx.events.on('host:dom-mutated@1', (/** @type {any} */ info) => {
       if (info?.structural) {
         syncDialogAttrObservers();
         syncDockDialogLayering();
@@ -2551,7 +2563,7 @@ async function mount(ctx, options = {}) {
     setSearchOpen(false, { silent: true, reason: 'external-close' });
   });
 
-  const stopNavCmdSub = ctx.events?.on?.('chat-nav:command@1', (payload) => {
+  const stopNavCmdSub = ctx.events?.on?.('chat-nav:command@1', (/** @type {any} */ payload) => {
     const cmd = payload?.command;
     if (cmd === 'scroll-top') scrollTop();
     else if (cmd === 'scroll-bottom') scrollBottom();
@@ -2564,7 +2576,7 @@ async function mount(ctx, options = {}) {
     else if (cmd === 'batch-manage') setBatchPanelOpen(true);
   });
 
-  const stopContextSub = ctx.state?.subscribe?.('state:context.snapshot@1', (snap) => {
+  const stopContextSub = ctx.state?.subscribe?.('state:context.snapshot@1', (/** @type {any} */ snap) => {
     latestContextCascadeId = snap?.cascadeId ? String(snap.cascadeId) : null;
   });
 
@@ -2826,7 +2838,7 @@ async function mount(ctx, options = {}) {
         if (typeof ctx.bridge?.post !== 'function') {
           res = { ok: false, error: 'BRIDGE_UNAVAILABLE' };
         } else {
-          res = await ctx.bridge.post('/revert-turn', {
+          res = await /** @type {any} */ (ctx.bridge).post('/revert-turn', {
             turnIndex: item.index,
             conversationOnly: Boolean(optCheckbox.checked)
           });
@@ -2945,7 +2957,7 @@ async function mount(ctx, options = {}) {
       return target ? openRevertConfirm(target) : null;
     },
     getSettings: () => ({ ...settings }),
-    registerNavButton(def) {
+    registerNavButton(/** @type {any} */ def) {
       if (!def?.id) throw new Error('registerNavButton requires id');
       customButtons.set(def.id, def);
       renderCustomButtons();

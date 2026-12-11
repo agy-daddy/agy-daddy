@@ -34,6 +34,7 @@ function getActiveWorktreePath(doc, ctx) {
   return attr ? String(attr) : '';
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyRendererContext} ctx */
 async function mount(ctx) {
   dispose();
 
@@ -41,7 +42,7 @@ async function mount(ctx) {
   let cachedHostLocale = '';
   const initialLocaleVal = (() => {
     try {
-      const raw = ctx?.state?.get?.('state:host.locale@1');
+      const raw = /** @type {any} */ (ctx?.state?.get?.('state:host.locale@1'));
       if (raw && typeof raw.then !== 'function') return extractLocaleFromState(raw);
     } catch {}
     return '';
@@ -49,10 +50,12 @@ async function mount(ctx) {
   if (initialLocaleVal) cachedHostLocale = normalizeLocale(initialLocaleVal);
 
   const t = createTranslator(doc, { getLocale: () => cachedHostLocale });
-  const nowFn = typeof ctx?.nowFn === 'function' ? ctx.nowFn : () => Date.now();
+  const ctxAny = /** @type {any} */ (ctx);
+  const nowFn = typeof ctxAny?.nowFn === 'function' ? ctxAny.nowFn : () => Date.now();
   let disposed = false;
   const disposers = [];
 
+  /** @type {Record<string, any>} */
   let settings = {
     ...DEFAULT_SETTINGS,
     ...(ctx?.settings?.get?.() || {})
@@ -121,9 +124,9 @@ async function mount(ctx) {
         errorCode: err?.code || 'APPROVAL_RESOLVE_FAILED',
         message: err?.message || String(err)
       }));
-    } else if (typeof ctx?.approvals?.resolve === 'function') {
+    } else if (typeof ctxAny?.approvals?.resolve === 'function') {
       try {
-        const record = await ctx.approvals.resolve(approvalId, { ...input, channel: 'desktop' });
+        const record = await ctxAny.approvals.resolve(approvalId, { ...input, channel: 'desktop' });
         res = { ok: true, record };
       } catch (err) {
         res = { ok: false, errorCode: err?.code || 'APPROVAL_RESOLVE_FAILED', message: err?.message || String(err) };
@@ -144,6 +147,7 @@ async function mount(ctx) {
     if (res?.errorCode === 'APPROVAL_ALREADY_RESOLVED') {
       let latest = res.currentRecord || null;
       if (!latest && typeof ctx?.bridge?.post === 'function') {
+        /** @type {any} */
         const fetched = await ctx.bridge.post('/approvals/get', { approvalId }).catch(() => null);
         latest = fetched?.record || null;
       }
@@ -163,7 +167,9 @@ async function mount(ctx) {
     if (!repoHint) return false;
     try {
       if (typeof ctx?.services?.call === 'function') {
-        const hasViewer = typeof ctx.services.has === 'function' ? await ctx.services.has('viewer') : true;
+        const hasViewer = typeof /** @type {any} */ (ctx.services).has === 'function'
+          ? await /** @type {any} */ (ctx.services).has('viewer')
+          : true;
         if (hasViewer) {
           await ctx.services.call('viewer', 'openDiffDrawer', [{ rootHint: repoHint }]);
           return true;
@@ -182,6 +188,7 @@ async function mount(ctx) {
 
   async function handleFetchInlineDiff(repoPath) {
     if (typeof ctx?.bridge?.post === 'function') {
+      /** @type {any} */
       const changesRes = await ctx.bridge.post('/git/changes', { repoPath, scope: 'head' }).catch(() => null);
       if (changesRes && changesRes.ok !== false) return changesRes;
       return await ctx.bridge.post('/git/status', { repoPath }).catch(() => ({ ok: false }));
@@ -318,6 +325,7 @@ async function mount(ctx) {
   async function syncFromNode() {
     if (disposed || typeof ctx?.bridge?.post !== 'function') return;
     try {
+      /** @type {any} */
       const res = await ctx.bridge.post('/approvals/sync', { sinceSeq: lastSyncSeq });
       if (!res || res.ok === false || disposed) return;
       if (Number.isFinite(Number(res.seq)) && Number(res.seq) > lastSyncSeq) {
@@ -372,8 +380,8 @@ async function mount(ctx) {
     if (typeof stopUnit === 'function') disposers.push(stopUnit);
   }
 
-  if (ctx?.commands?.register) {
-    const stopCmd = ctx.commands.register(COMMAND_OPEN_CENTER, () => {
+  if (ctxAny?.commands?.register) {
+    const stopCmd = ctxAny.commands.register(COMMAND_OPEN_CENTER, () => {
       drawer.open('pending');
       return { ok: true };
     });

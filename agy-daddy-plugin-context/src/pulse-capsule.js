@@ -520,6 +520,7 @@ function createPulseCapsuleController(options = {}) {
   }
 
   return {
+    /** @param {any} snapshot @param {Record<string, any>} [stateOpts] */
     update(snapshot, stateOpts = {}) {
       lastSnapshot = snapshot || null;
       if (stateOpts && typeof stateOpts === 'object') {

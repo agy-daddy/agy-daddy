@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const DEFAULT_LOG_MAX_LINES = 200;

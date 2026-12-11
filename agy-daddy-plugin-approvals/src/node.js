@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const {
@@ -23,6 +24,7 @@ function safeError(err, fallbackCode = 'INTERNAL_ERROR') {
   };
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyHostApi} ctx */
 async function activate(ctx) {
   await deactivate();
   let disposed = false;
@@ -72,7 +74,7 @@ async function activate(ctx) {
   }
 
   if (ctx?.bridge?.registerRoute) {
-    disposers.push(await ctx.bridge.registerRoute('/approvals/sync', async (body = {}) => {
+    disposers.push(await ctx.bridge.registerRoute('/approvals/sync', async (/** @type {any} */ body = {}) => {
       const sinceSeq = Number(body?.sinceSeq || 0);
       const records = await listApprovalsSafe(body?.filters || {});
       const events = eventLog.filter((e) => e.seq > sinceSeq);
@@ -86,7 +88,7 @@ async function activate(ctx) {
       };
     }));
 
-    disposers.push(await ctx.bridge.registerRoute('/approvals/list', async (body = {}) => {
+    disposers.push(await ctx.bridge.registerRoute('/approvals/list', async (/** @type {any} */ body = {}) => {
       try {
         const records = await listApprovalsSafe(body || {});
         return { ok: true, records };
@@ -95,7 +97,7 @@ async function activate(ctx) {
       }
     }));
 
-    disposers.push(await ctx.bridge.registerRoute('/approvals/get', async (body = {}) => {
+    disposers.push(await ctx.bridge.registerRoute('/approvals/get', async (/** @type {any} */ body = {}) => {
       try {
         const record = typeof ctx?.approvals?.get === 'function'
           ? await ctx.approvals.get(body?.approvalId)
@@ -106,7 +108,7 @@ async function activate(ctx) {
       }
     }));
 
-    disposers.push(await ctx.bridge.registerRoute('/approvals/resolve', async (body = {}) => {
+    disposers.push(await ctx.bridge.registerRoute('/approvals/resolve', async (/** @type {any} */ body = {}) => {
       const approvalId = String(body?.approvalId || '').trim();
       const input = body?.input && typeof body.input === 'object' ? body.input : {};
       try {
@@ -126,33 +128,33 @@ async function activate(ctx) {
       }
     }));
 
-    disposers.push(await ctx.bridge.registerRoute('/git/status', async (body = {}) => {
+    disposers.push(await ctx.bridge.registerRoute('/git/status', async (/** @type {any} */ body = {}) => {
       try {
-        return await ctx.git.getStatus(body || {});
+        return await ctx.git.getStatus(/** @type {any} */ (body || {}));
       } catch (err) {
         return safeError(err, 'GIT_STATUS_FAILED');
       }
     }));
 
-    disposers.push(await ctx.bridge.registerRoute('/git/changes', async (body = {}) => {
+    disposers.push(await ctx.bridge.registerRoute('/git/changes', async (/** @type {any} */ body = {}) => {
       try {
-        return await ctx.git.listChanges(body || {});
+        return await ctx.git.listChanges(/** @type {any} */ (body || {}));
       } catch (err) {
         return safeError(err, 'GIT_CHANGES_FAILED');
       }
     }));
 
-    disposers.push(await ctx.bridge.registerRoute('/git/recovery-points', async (body = {}) => {
+    disposers.push(await ctx.bridge.registerRoute('/git/recovery-points', async (/** @type {any} */ body = {}) => {
       try {
-        return await ctx.git.listRecoveryPoints(body || {});
+        return await ctx.git.listRecoveryPoints(/** @type {any} */ (body || {}));
       } catch (err) {
         return safeError(err, 'GIT_RECOVERY_LIST_FAILED');
       }
     }));
 
-    disposers.push(await ctx.bridge.registerRoute('/git/restore-recovery-point', async (body = {}) => {
+    disposers.push(await ctx.bridge.registerRoute('/git/restore-recovery-point', async (/** @type {any} */ body = {}) => {
       try {
-        return await ctx.git.restoreRecoveryPoint(body || {});
+        return await ctx.git.restoreRecoveryPoint(/** @type {any} */ (body || {}));
       } catch (err) {
         return safeError(err, 'GIT_RECOVERY_RESTORE_FAILED');
       }

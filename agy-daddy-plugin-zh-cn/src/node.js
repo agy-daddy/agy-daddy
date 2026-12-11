@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const {
@@ -57,6 +58,7 @@ function normalizeManagedSettings(raw = {}) {
   };
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyHostApi} host */
 async function activate(host, options = {}) {
   let config = normalizeManagedSettings(host.settings.get());
   let lastNonEnLang = config.lang !== 'en' ? config.lang : DEFAULT_LANG;
@@ -253,6 +255,7 @@ async function activate(host, options = {}) {
           mode: THINKING_TRANSLATION_MODES.ANTIGRAVITY,
           initialWaitMs: 250
         });
+        /** @type {any} */
         let finalRes = agyRes;
         while (finalRes && !finalRes.done && finalRes.jobId) {
           finalRes = await cotManager.pollJob({ jobId: finalRes.jobId, cursor: finalRes.cursor, waitMs: 1500 });
@@ -369,22 +372,23 @@ async function activate(host, options = {}) {
 
   const stopSvc = host.services.provide('zh-cn', serviceMethods, { realm: 'node', version: '1.0.0' });
 
-  const stopCotTranslateRoute = await host.bridge.registerRoute('/cot/translate', async (body) => {
+  const bridgeAny = /** @type {any} */ (host.bridge);
+  const stopCotTranslateRoute = await bridgeAny.registerRoute('/cot/translate', async (/** @type {any} */ body) => {
     return await cotManager.startOrGetJob(body || {});
   }, { timeoutMs: 30000 });
-  const stopCotPollRoute = await host.bridge.registerRoute('/cot/poll', async (body) => {
+  const stopCotPollRoute = await bridgeAny.registerRoute('/cot/poll', async (/** @type {any} */ body) => {
     return await cotManager.pollJob(body || {});
   }, { timeoutMs: 15000 });
-  const stopCotCancelRoute = await host.bridge.registerRoute('/cot/cancel', async (body) => {
+  const stopCotCancelRoute = await bridgeAny.registerRoute('/cot/cancel', async (/** @type {any} */ body) => {
     return cotManager.cancelJob(body?.jobId);
   });
-  const stopCotOpenFileRoute = await host.bridge.registerRoute('/cot/open-file', async (body) => {
+  const stopCotOpenFileRoute = await bridgeAny.registerRoute('/cot/open-file', async (/** @type {any} */ body) => {
     return await openFileInHost(body || {}, { openFileImpl: options.openFileImpl });
   });
-  const stopCotTestApiRoute = await host.bridge.registerRoute('/cot/test-api', async (body) => {
+  const stopCotTestApiRoute = await bridgeAny.registerRoute('/cot/test-api', async (/** @type {any} */ body) => {
     return await cotManager.testCustomEndpoint(body || {});
   }, { timeoutMs: 15000 });
-  const stopDictPackRoute = await host.bridge.registerRoute('/dict/pack', async (body) => {
+  const stopDictPackRoute = await bridgeAny.registerRoute('/dict/pack', async (/** @type {any} */ body) => {
     return serviceMethods.getDictionaryPack(body?.lang);
   });
 
@@ -424,6 +428,7 @@ async function activate(host, options = {}) {
       const cid = String(item.cascadeId || '').trim();
       const raw = String(item.text || '').trim();
       if (!raw) continue;
+      /** @type {any} */
       const res = await serviceMethods.translateConversationTitle(cid, raw, options);
       results.push({
         cascadeId: cid,

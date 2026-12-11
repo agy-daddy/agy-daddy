@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const {
@@ -351,9 +352,10 @@ async function resolveBridgeWithHost(host, parsed) {
   return localRes;
 }
 
+/** @param {import('../../agy-daddy-host/sdk/index.d.ts').AgyHostApi} host */
 function activate(host) {
   const stopProbeCmd = host.commands?.register
-    ? host.commands.register('claude-code-agent.probeRuntime', async (opts = {}) => {
+    ? host.commands.register('claude-code-agent.probeRuntime', async (/** @type {any} */ opts = {}) => {
         const values = opts?.values && typeof opts.values === 'object' ? opts.values : {};
         const parsed = buildRuntimeOptionsFromValues({
           ...values,
@@ -377,7 +379,7 @@ function activate(host) {
     : () => {};
 
   const stopProbeBridgeCmd = host.commands?.register
-    ? host.commands.register('claude-code-agent.probeAcpBridge', async (opts = {}) => {
+    ? host.commands.register('claude-code-agent.probeAcpBridge', async (/** @type {any} */ opts = {}) => {
         const values = opts?.values && typeof opts.values === 'object' ? opts.values : {};
         const parsed = buildRuntimeOptionsFromValues({
           ...values,
@@ -396,14 +398,15 @@ function activate(host) {
 
   const stopListWslCmd = host.commands?.register
     ? host.commands.register('claude-code-agent.listWslDistros', async () => {
+        /** @type {any} */
         const res = typeof host.agents?.listWslDistros === 'function'
-          ? host.agents.listWslDistros()
+          ? await host.agents.listWslDistros()
           : listWslDistros();
         return (res?.distros || []).map((name) => ({ value: name, label: name }));
       })
     : () => {};
 
-  const handle = host.agents.registerAdapter({
+  const handle = host.agents.registerAdapter(/** @type {any} */ ({
     id: 'claude-code',
     displayName: {
       'zh-CN': 'Claude Code',
@@ -453,7 +456,7 @@ function activate(host) {
       }
     },
 
-    async sendMessage(ctx, input = {}) {
+    async sendMessage(ctx, /** @type {any} */ input = {}) {
       const cfg = ctx.config || {};
       const parsed = buildRuntimeOptionsFromValues(cfg);
       const runtimeRes = await resolveRuntimeWithHost(host, parsed, ctx.cwd);
@@ -524,16 +527,22 @@ function activate(host) {
 
     async cancelSession() {},
     async stopSession() {}
-  });
+  }));
 
+  const disposeSyncOrAsync = (v) => {
+    const fn = /** @type {any} */ (v);
+    if (typeof fn === 'function') fn();
+    else Promise.resolve(fn).then((f) => typeof f === 'function' && f());
+  };
   return {
     dispose() {
-      try { stopProbeCmd(); } catch {}
-      try { stopBrowseBinCmd(); } catch {}
-      try { stopProbeBridgeCmd(); } catch {}
-      try { stopBrowseBridgeCmd(); } catch {}
-      try { stopListWslCmd(); } catch {}
-      return handle.dispose();
+      try { disposeSyncOrAsync(stopProbeCmd); } catch {}
+      try { disposeSyncOrAsync(stopBrowseBinCmd); } catch {}
+      try { disposeSyncOrAsync(stopProbeBridgeCmd); } catch {}
+      try { disposeSyncOrAsync(stopBrowseBridgeCmd); } catch {}
+      try { disposeSyncOrAsync(stopListWslCmd); } catch {}
+      const h = /** @type {any} */ (handle);
+      return typeof h?.dispose === 'function' ? h.dispose() : Promise.resolve(h).then((x) => x?.dispose?.());
     }
   };
 }

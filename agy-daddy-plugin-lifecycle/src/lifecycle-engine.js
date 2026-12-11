@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -220,6 +221,7 @@ class LifecycleEngine {
     await this._publishSnapshot();
   }
 
+  /** @param {Record<string, any>} [settings] @param {Record<string, any>} [options] */
   applySettings(settings = {}, options = {}) {
     if (!settings || typeof settings !== 'object') return;
     this.scheduler.setConfig({
@@ -247,6 +249,7 @@ class LifecycleEngine {
     return this.watcher.applySettings(settings || {}, { repoPaths });
   }
 
+  /** @param {Record<string, any>} [opts] */
   async listTasks({ repoPath, state = 'open', stage } = {}) {
     this._trackRepoPath(repoPath);
     const listRes = await this.dataSource.listTasks({ repoPath, state });
@@ -347,6 +350,7 @@ class LifecycleEngine {
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async deriveWorktree({ repoPath, taskId, branch, worktreePath, startPoint } = {}) {
     this._trackRepoPath(repoPath);
     const taskRes = await this.dataSource.getTask({ repoPath, taskId });
@@ -375,6 +379,7 @@ class LifecycleEngine {
     return wtRes;
   }
 
+  /** @param {Record<string, any>} [opts] */
   async batchDeriveWorktrees({ repoPath, taskIds = [] } = {}) {
     const results = [];
     for (const taskId of taskIds) {
@@ -388,6 +393,7 @@ class LifecycleEngine {
     return { ok: true, results };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async startTask({
     repoPath,
     taskId,
@@ -423,10 +429,12 @@ class LifecycleEngine {
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async pauseTask({ taskId } = {}) {
     return this.scheduler.pause(taskId);
   }
 
+  /** @param {Record<string, any>} [opts] */
   async submitForReview({ repoPath, taskId, worktreePath, message, files } = {}) {
     this._trackRepoPath(repoPath);
     const taskRes = await this.dataSource.getTask({ repoPath, taskId });
@@ -458,6 +466,7 @@ class LifecycleEngine {
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async createPullRequest({ repoPath, taskId, worktreePath, branch, title, body, base, draft = false, ...rest } = {}) {
     assertNoBypassFlags(rest);
     this._trackRepoPath(repoPath);
@@ -496,22 +505,27 @@ class LifecycleEngine {
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async listPulls({ repoPath, state = 'open' } = {}) {
     return this.dataSource.callGitHubService('listPulls', { repoPath, state });
   }
 
+  /** @param {Record<string, any>} [opts] */
   async getPullChecks({ repoPath, number } = {}) {
     return this.dataSource.callGitHubService('getPullChecks', { repoPath, number });
   }
 
+  /** @param {Record<string, any>} [opts] */
   async getFailedCheckLogs({ repoPath, number, runId, maxLines, maxBytes } = {}) {
     return this.dataSource.callGitHubService('getFailedCheckLogs', { repoPath, number, runId, maxLines, maxBytes });
   }
 
+  /** @param {Record<string, any>} [opts] */
   async listReleases({ repoPath, limit = 10 } = {}) {
     return this.dataSource.callGitHubService('listReleases', { repoPath, limit });
   }
 
+  /** @param {Record<string, any>} [opts] */
   async mergeLocal({ repoPath, taskId, sourceBranch, targetBranch, ...rest } = {}) {
     assertNoBypassFlags(rest);
     const mergeRes = await this.host.git.merge({
@@ -532,6 +546,7 @@ class LifecycleEngine {
     return { ok: true, merge: mergeRes };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async mergePull({ repoPath, number, method, cleanupWorktree = false, worktreePath, taskId, ...rest } = {}) {
     assertNoBypassFlags(rest);
     // Approval is strictly enforced by agy-daddy.github / host.github; do not duplicate approval here

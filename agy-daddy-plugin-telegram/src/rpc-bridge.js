@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const { t } = require('./i18n');
@@ -176,6 +177,7 @@ function createRpcBridge(rpc, { getLocale = () => 'zh-CN' } = {}) {
       };
     },
 
+/** @param {string} cascadeId @param {{ text?: string; images?: any[] }} [opts] */
     async sendUserMessage(cascadeId, { text, images = [] } = {}) {
       ensureRpc();
       const items = [];
@@ -206,6 +208,7 @@ function createRpcBridge(rpc, { getLocale = () => 'zh-CN' } = {}) {
       return { ok: true, cascadeId };
     },
 
+    /** @param {string} cascadeId @param {number} stepIndex @param {string | boolean} [decision] @param {Record<string, any>} [payload] */
     async submitApproval(cascadeId, stepIndex, decision = 'allow', payload = {}) {
       ensureRpc();
       const allow = decision === true || decision === 'allow' || decision === 'approve';
@@ -241,6 +244,7 @@ function createRpcBridge(rpc, { getLocale = () => 'zh-CN' } = {}) {
         || cascadeId;
 
       let interactionType = 'permission';
+      /** @type {Record<string, any>} */
       let interactionBody = { allow, scope: payload?.scope || 'PERMISSION_SCOPE_ONCE' };
       const matchedConfirm = CONFIRM_INTERACTION_FIELDS.find((f) => reqInt[f] !== undefined);
       if (matchedConfirm) {

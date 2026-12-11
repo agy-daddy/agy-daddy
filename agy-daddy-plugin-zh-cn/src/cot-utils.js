@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const THINKING_TRANSLATION_MODES = Object.freeze({

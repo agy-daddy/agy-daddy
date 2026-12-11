@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const { redactToken } = require('./telegram-api');
@@ -184,6 +185,7 @@ function buildHostConfirmKeyboard(entry, locale = 'zh-CN') {
   };
 }
 
+/** @param {Record<string, any>} [opts] */
 function createApprovalManager({
   host,
   getClient,
@@ -585,6 +587,7 @@ function createApprovalManager({
     }
   }
 
+  /** @param {any} cq @param {Record<string, any>} [opts] */
   async function handleCallbackQuery(cq, { rpcBridge, formatRpcError } = {}) {
     const client = getClient?.();
     if (!client) return;

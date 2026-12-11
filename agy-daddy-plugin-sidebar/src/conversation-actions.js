@@ -60,7 +60,8 @@ const CONVERSATION_ACTIONS_SHADOW_CSS = `
  * Pure CSS attribute-toggle controller for hiding inline archive/pin buttons
  * on native and enhanced conversation rows without touching context menus.
  */
-function createConversationActionVisibilityController({ doc, getRootEls } = {}) {
+/** @param {{ doc?: Document | null; getRootEls?: () => Element[] }} [opts] */
+function createConversationActionVisibilityController({ doc = null, getRootEls } = {}) {
   let disposed = false;
 
   function collectTargets() {

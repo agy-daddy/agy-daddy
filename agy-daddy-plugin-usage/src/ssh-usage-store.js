@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const SSH_USAGE_VERSION = 1;
@@ -86,6 +87,10 @@ function normalizeByModelMap(rawByModel) {
   return out;
 }
 
+/**
+ * @param {Record<string, any>} [raw]
+ * @param {Record<string, any>} [fallbackHostMeta]
+ */
 function normalizeDailySnapshot(raw = {}, fallbackHostMeta = {}) {
   if (!raw || typeof raw !== 'object') return null;
   const date = normalizeDateKey(raw.date, raw.timestamp || raw.updatedAt);

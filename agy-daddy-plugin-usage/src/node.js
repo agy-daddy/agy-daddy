@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const {
@@ -752,8 +753,9 @@ async function activate(host) {
         currencySymbol: cm.currencySymbol
       };
     },
+    /** @param {Record<string, any>} [opts] */
     getHistory(opts = {}) {
-      const safeOpts = opts && typeof opts === 'object' ? opts : {};
+      const safeOpts = /** @type {Record<string, any>} */ (opts && typeof opts === 'object' ? opts : {});
       const nowMs = safeOpts.nowMs || Date.now();
       const cycleWindow = safeOpts.cycleWindow || getEffectiveCycleWindow(nowMs);
       const cm = getCurrencyMeta(planData.currency);
@@ -777,11 +779,13 @@ async function activate(host) {
         currencySymbol: cm.currencySymbol
       };
     },
+    /** @param {Record<string, any>} [opts] */
     getHeatmap(opts = {}) {
       return buildHeatmap52Weeks(getScopedCalls(opts.sourceFilter), opts.nowMs || Date.now());
     },
+    /** @param {Record<string, any>} [opts] */
     exportCsv(opts = {}) {
-      const safeOpts = opts && typeof opts === 'object' ? opts : {};
+      const safeOpts = /** @type {Record<string, any>} */ (opts && typeof opts === 'object' ? opts : {});
       const nowMs = safeOpts.nowMs || Date.now();
       const cycleWindow = safeOpts.cycleWindow || getEffectiveCycleWindow(nowMs);
       const periodKey = normalizePeriodKey(safeOpts.period || safeOpts.periodKey || currentSettings.activePeriod);
@@ -797,8 +801,9 @@ async function activate(host) {
         includeBom: safeOpts.includeBom !== false
       });
     },
+    /** @param {Record<string, any>} [opts] */
     getHeatmapSvg(opts = {}) {
-      const safeOpts = opts && typeof opts === 'object' ? opts : {};
+      const safeOpts = /** @type {Record<string, any>} */ (opts && typeof opts === 'object' ? opts : {});
       const nowMs = safeOpts.nowMs || Date.now();
       const localDateStr = formatLocalDateKey(nowMs);
       const sourceFilter = normalizeSourceFilter(safeOpts.sourceFilter);
@@ -843,8 +848,9 @@ async function activate(host) {
     getSshStatus() {
       return { ...sshStore.getStatus(), currentWindowSshHost };
     },
+    /** @param {Record<string, any>} [payload] */
     syncSshWindow(payload = {}) {
-      const safe = payload && typeof payload === 'object' ? payload : {};
+      const safe = /** @type {Record<string, any>} */ (payload && typeof payload === 'object' ? payload : {});
       const detectedHost = extractSshHostFromWindowLabel(safe.windowTitle || safe.remoteAuthority || safe.hostLabel || safe.hostId);
       let changed = false;
       if (detectedHost && detectedHost !== currentWindowSshHost) {

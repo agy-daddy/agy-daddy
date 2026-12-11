@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
@@ -12,7 +13,11 @@ const {
   stripJsComments,
   findSandboxEscapeViolations,
   checkCredentialSchemaFields,
-  satisfiesMinNodeEngine
+  satisfiesMinNodeEngine,
+  validatePluginLocaleParity,
+  validateSettingsSchemaBilingual,
+  validateWebPluginLocales,
+  validateZhCnDictionaries
 } = require(path.join(ROOT_DIR, 'scripts', 'monorepo.js'));
 
 test('monorepo verify:gates passes all 12 static and registry governance gates', () => {
@@ -28,6 +33,8 @@ test('monorepo verify:gates passes all 12 static and registry governance gates',
   assert.match(res.stdout, /tunnelToken/);
   assert.match(res.stdout, /thinkingApiKey/);
   assert.match(res.stdout, /Web UI prebuilt bundles & engines\.node >=22\.4\.0 semver verified/);
+  assert.match(res.stdout, /anchors\.json & registry\.json parity verified/);
+  assert.match(res.stdout, /Repo-wide i18n gate passed/);
 });
 
 test('all publishable packages have non-empty LICENSE and matching package.json license', () => {
@@ -108,4 +115,59 @@ test('Gate 12: enforces semver lower bound >=22.4.0 instead of substring matchin
   assert.equal(satisfiesMinNodeEngine('*'), false);
   assert.equal(satisfiesMinNodeEngine(''), false);
   assert.equal(satisfiesMinNodeEngine(undefined), false);
+});
+
+test('Gate 13: i18n static gate catches missing locale keys, empty strings, non-bilingual schemas, and plugin-web 10-locale drift', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agyd-i18n-gate-'));
+  try {
+    // 1. Missing zh-CN key
+    const pMissingZh = path.join(tmp, 'p-missing-zh');
+    fs.mkdirSync(path.join(pMissingZh, 'locales'), { recursive: true });
+    fs.writeFileSync(path.join(pMissingZh, 'locales', 'en.json'), JSON.stringify({ hello: 'Hello', extra: 'Extra' }));
+    fs.writeFileSync(path.join(pMissingZh, 'locales', 'zh-CN.json'), JSON.stringify({ hello: '你好' }));
+    assert.throws(() => validatePluginLocaleParity(pMissingZh, 'p-missing-zh'), /zh-CN\.json missing key\(s\): extra/);
+
+    // 2. Missing en key
+    const pMissingEn = path.join(tmp, 'p-missing-en');
+    fs.mkdirSync(path.join(pMissingEn, 'locales'), { recursive: true });
+    fs.writeFileSync(path.join(pMissingEn, 'locales', 'en.json'), JSON.stringify({ hello: 'Hello' }));
+    fs.writeFileSync(path.join(pMissingEn, 'locales', 'zh-CN.json'), JSON.stringify({ hello: '你好', onlyZh: '仅中文' }));
+    assert.throws(() => validatePluginLocaleParity(pMissingEn, 'p-missing-en'), /en\.json missing key\(s\): onlyZh/);
+
+    // 3. Empty string value
+    const pEmpty = path.join(tmp, 'p-empty');
+    fs.mkdirSync(path.join(pEmpty, 'locales'), { recursive: true });
+    fs.writeFileSync(path.join(pEmpty, 'locales', 'en.json'), JSON.stringify({ hello: '   ' }));
+    fs.writeFileSync(path.join(pEmpty, 'locales', 'zh-CN.json'), JSON.stringify({ hello: '你好' }));
+    assert.throws(() => validatePluginLocaleParity(pEmpty, 'p-empty'), /empty value for key "hello"/);
+
+    // 4. Non-bilingual settings.schema.json field
+    assert.throws(
+      () => validateSettingsSchemaBilingual({ fields: [{ key: 'mode', label: '模式', description: { 'zh-CN': '说明', en: 'Desc' } }] }, 'demo'),
+      /field "mode\.label" must define non-empty zh-CN and en/
+    );
+
+    // 5. plugin-web 10-locale missing key
+    const webDir = path.join(tmp, 'web-locales');
+    fs.mkdirSync(webDir, { recursive: true });
+    const webLocales = ['en', 'zh-CN', 'zh-TW', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it'];
+    for (const loc of webLocales) {
+      const varName = loc.replace(/-([a-z])/gi, (_, c) => c.toUpperCase());
+      const body = loc === 'ja'
+        ? `{ 'brand.title': 'Agy-Daddy' }`
+        : `{ 'brand.title': 'Agy-Daddy', 'approvals.approve': 'Approve' }`;
+      fs.writeFileSync(path.join(webDir, `${loc}.ts`), `import type { I18nMessages } from '../types';\nexport const ${varName}: I18nMessages = ${body};\n`);
+    }
+    assert.throws(() => validateWebPluginLocales(webDir), /ja\.ts missing key\(s\): approvals\.approve/);
+
+    // 6. plugin-zh-cn empty dictionary
+    const dictDir = path.join(tmp, 'zh-cn-data');
+    fs.mkdirSync(dictDir, { recursive: true });
+    for (const loc of ['zh-CN', 'zh-TW', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it']) {
+      fs.writeFileSync(path.join(dictDir, `${loc}.json`), JSON.stringify({ exact: loc === 'ko' ? {} : { Hello: 'Hi' }, patterns: [] }));
+    }
+    assert.throws(() => validateZhCnDictionaries(dictDir), /ko\.json must contain a non-empty "exact" dictionary/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

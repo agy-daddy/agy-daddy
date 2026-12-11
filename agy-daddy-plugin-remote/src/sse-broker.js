@@ -410,6 +410,19 @@ function createSseBroker(options = {}) {
       }
 
       if (prev.status === 'RUNNING' && nextStatus === 'IDLE') {
+        if (!enteredAttentionStatus && typeof onAttentionTransition === 'function') {
+          const payload = {
+            cascadeId,
+            status: 'DONE',
+            prevStatus: prev.status,
+            needsAttention: true,
+            attentionReason: '任务已结束',
+            attentionCount: Math.max(1, attentionCount),
+            title: s.title || '',
+            session: s
+          };
+          try { await onAttentionTransition(payload); } catch {}
+        }
         await processQueueDispatch(cascadeId);
       }
     }

@@ -810,5 +810,9 @@ export const ko: I18nMessages = {
   'store.collapseFailed': '접기 상태 저장 실패: {msg}',
   'push.unsupported': '이 브라우저는 Web Push를 지원하지 않습니다',
   'push.denied': '알림 권한이 거부되었습니다',
-  'push.noVapid': '서버에서 VAPID 공개 키를 제공하지 않았습니다'
+  'push.noVapid': '서버에서 VAPID 공개 키를 제공하지 않았습니다',
+  'push.guideTitle': '작업 완료 및 승인 대기 푸시 알림 켜기',
+  'push.guideEnable': '알림 켜기',
+  'push.guideEnabling': '켜는 중...',
+  'push.guideDismiss': '닫기'
 };

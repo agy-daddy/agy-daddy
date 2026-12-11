@@ -839,5 +839,9 @@ export const fr: I18nMessages = {
 
   'push.unsupported': 'Web Push n’est pas supporté par ce navigateur',
   'push.denied': 'Permission de notification refusée',
-  'push.noVapid': 'Le serveur n’a pas fourni de clé publique VAPID'
+  'push.noVapid': 'Le serveur n’a pas fourni de clé publique VAPID',
+  'push.guideTitle': 'Activer les notifications de fin de tâche et d’approbation',
+  'push.guideEnable': 'Activer',
+  'push.guideEnabling': 'Activation...',
+  'push.guideDismiss': 'Ignorer'
 };

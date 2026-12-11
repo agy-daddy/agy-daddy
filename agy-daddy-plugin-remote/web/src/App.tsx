@@ -14,6 +14,7 @@ import { createTranslator, I18nProvider, useI18n } from './i18n';
 import { SwipeDrawerShell } from './layout/SwipeDrawerShell';
 import { TopBar } from './layout/TopBar';
 import { HostApprovalSheet } from './sheets/HostApprovalSheet';
+import { isPushSupported } from './store/push';
 import {
   formatCompactModelBadge,
   remoteStore,
@@ -957,11 +958,21 @@ function AppInner() {
     toast: st.toast,
     toastAction: st.toastAction,
     hasActiveSession: Boolean(st.activeSessionId),
-    hasSessions: st.sessions.length > 0
+    hasSessions: st.sessions.length > 0,
+    enablePushNotifications: st.enablePushNotifications,
+    pushSubscribed: st.pushSubscribed,
+    pushBusy: st.pushBusy
   }));
   const [manualToken, setManualToken] = useState('');
   const [pinInput, setPinInput] = useState('');
   const [confirmCode, setConfirmCode] = useState('');
+  const [pushDismissed, setPushDismissed] = useState(() => {
+    try {
+      return typeof window !== 'undefined' && window.sessionStorage?.getItem('ag_push_guide_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
 
   useEffect(() => {
     setConfirmCode('');
@@ -1107,6 +1118,40 @@ function AppInner() {
       )}
 
       <main className={styles.main}>
+        {s.ready &&
+          s.enablePushNotifications &&
+          !s.pushSubscribed &&
+          !pushDismissed &&
+          isPushSupported() && (
+          <div className={styles.pushGuideBanner} data-testid="push-onboarding-banner" role="region" aria-label={t('push.guideTitle')}>
+            <span className={styles.pushGuideText}>{t('push.guideTitle')}</span>
+            <div className={styles.pushGuideActions}>
+              <button
+                type="button"
+                className={`ag-pill-btn ag-pill-btn-primary ${styles.pushGuideBtn}`}
+                data-testid="push-onboarding-btn"
+                disabled={s.pushBusy}
+                onClick={() => void remoteStore.togglePushSubscription()}
+              >
+                {s.pushBusy ? t('push.guideEnabling') : t('push.guideEnable')}
+              </button>
+              <button
+                type="button"
+                className={styles.pushGuideDismiss}
+                data-testid="push-onboarding-dismiss"
+                aria-label={t('push.guideDismiss')}
+                onClick={() => {
+                  setPushDismissed(true);
+                  try {
+                    window.sessionStorage?.setItem('ag_push_guide_dismissed', '1');
+                  } catch {}
+                }}
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        )}
         <ConnectedChangeStrip />
         {!s.ready && s.bootStatus === 'loading' && !s.hasSessions && (
           <div className={styles.bootSkeletonWrap} role="status" aria-live="polite" data-testid="remote-boot-loading">

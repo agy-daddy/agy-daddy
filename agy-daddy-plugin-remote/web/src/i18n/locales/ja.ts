@@ -810,5 +810,9 @@ export const ja: I18nMessages = {
   'store.collapseFailed': '折りたたみ状態の保存に失敗：{msg}',
   'push.unsupported': 'このブラウザは Web Push に対応していません',
   'push.denied': '通知の許可が拒否されています',
-  'push.noVapid': 'サーバーから VAPID 公開鍵が提供されませんでした'
+  'push.noVapid': 'サーバーから VAPID 公開鍵が提供されませんでした',
+  'push.guideTitle': 'タスク完了や承認待ちのプッシュ通知を有効にする',
+  'push.guideEnable': '通知を有効化',
+  'push.guideEnabling': '有効化中...',
+  'push.guideDismiss': '閉じる'
 };

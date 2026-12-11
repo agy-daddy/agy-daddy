@@ -792,6 +792,10 @@ export interface I18nMessages {
   'push.unsupported': string;
   'push.denied': string;
   'push.noVapid': string;
+  'push.guideTitle': string;
+  'push.guideEnable': string;
+  'push.guideEnabling': string;
+  'push.guideDismiss': string;
 
   'hostApproval.criticalBadge': string;
   'hostApproval.highBadge': string;

@@ -839,5 +839,9 @@ export const ru: I18nMessages = {
 
   'push.unsupported': 'Web Push не поддерживается этим браузером',
   'push.denied': 'Разрешение на уведомления отклонено',
-  'push.noVapid': 'Сервер не предоставил публичный ключ VAPID'
+  'push.noVapid': 'Сервер не предоставил публичный ключ VAPID',
+  'push.guideTitle': 'Включить push-уведомления о завершении задач и одобрениях',
+  'push.guideEnable': 'Включить',
+  'push.guideEnabling': 'Включение...',
+  'push.guideDismiss': 'Скрыть'
 };

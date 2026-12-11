@@ -839,5 +839,9 @@ export const es: I18nMessages = {
 
   'push.unsupported': 'Web Push no es compatible con este navegador',
   'push.denied': 'Permiso de notificaciones denegado',
-  'push.noVapid': 'El servidor no proporcionó una clave pública VAPID'
+  'push.noVapid': 'El servidor no proporcionó una clave pública VAPID',
+  'push.guideTitle': 'Activa notificaciones al completar tareas o requerir aprobación',
+  'push.guideEnable': 'Activar',
+  'push.guideEnabling': 'Activando...',
+  'push.guideDismiss': 'Omitir'
 };

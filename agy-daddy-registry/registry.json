@@ -120,7 +120,7 @@
         "rpc:read"
       ],
       "trustLevel": "T0",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "version": "1.2.0",
       "npmPackage": "@agy-daddy/plugin-cli",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -191,7 +191,7 @@
         "native:install"
       ],
       "trustLevel": "T0",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "version": "1.2.0",
       "npmPackage": "@agy-daddy/plugin-usage",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -230,7 +230,7 @@
         "fs:user-files"
       ],
       "trustLevel": "T0",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "version": "1.2.0",
       "npmPackage": "@agy-daddy/plugin-chat-nav",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -307,7 +307,7 @@
         "agents:adapter"
       ],
       "trustLevel": "T0",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "version": "1.2.0",
       "npmPackage": "@agy-daddy/plugin-composer",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -389,7 +389,7 @@
         "git:write"
       ],
       "trustLevel": "T0",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "version": "1.2.0",
       "npmPackage": "@agy-daddy/plugin-web",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -421,7 +421,7 @@
         "dom:write"
       ],
       "trustLevel": "T0",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "version": "1.2.0",
       "npmPackage": "@agy-daddy/plugin-theme",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -499,7 +499,7 @@
         "host:control"
       ],
       "trustLevel": "T0",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "version": "1.2.0",
       "npmPackage": "@agy-daddy/plugin-pet",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -538,7 +538,7 @@
         "git:write"
       ],
       "trustLevel": "T0",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "version": "1.2.0",
       "npmPackage": "@agy-daddy/plugin-sidebar",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -581,7 +581,7 @@
         "github:write"
       ],
       "trustLevel": "T0",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "version": "1.2.0",
       "npmPackage": "@agy-daddy/plugin-viewer",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -620,7 +620,7 @@
         "host:control"
       ],
       "trustLevel": "T0",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "version": "1.2.0",
       "npmPackage": "@agy-daddy/plugin-customizations",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -657,7 +657,7 @@
         "git:write"
       ],
       "trustLevel": "T0",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "version": "1.2.0",
       "npmPackage": "@agy-daddy/plugin-approvals",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -776,7 +776,7 @@
         "dom:write"
       ],
       "trustLevel": "T0",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "version": "1.2.0",
       "npmPackage": "@agy-daddy/plugin-github",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
@@ -820,7 +820,7 @@
         "bridge:route"
       ],
       "trustLevel": "T0",
-      "defaultEnabled": true,
+      "defaultEnabled": false,
       "version": "1.2.0",
       "npmPackage": "@agy-daddy/plugin-lifecycle",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",

@@ -1350,14 +1350,25 @@ function sortPluginsByDependency(entries) {
   return ordered;
 }
 
+const CORE_OFFICIAL_PLUGIN_IDS = Object.freeze([
+  'agy-daddy.zh-cn',
+  'agy-daddy.quota',
+  'agy-daddy.context',
+  'agy-daddy.remote'
+]);
+
 async function installOfficialPlugins(options = {}) {
   const registry = options.registry || loadRegistry(options);
   const rawList = Array.isArray(registry.plugins)
     ? registry.plugins
     : Object.values(registry.plugins || {});
-  const official = rawList.filter(
+  const allOfficial = rawList.filter(
     (entry) => entry && entry.id && (entry.trustLevel || 'T0') === 'T0' && entry.npmPackage
   );
+  const installAll = Boolean(options.all);
+  const official = installAll
+    ? allOfficial
+    : allOfficial.filter((entry) => entry.defaultEnabled !== false);
   const tag = String(options.tag || 'latest').trim() || 'latest';
   const sourceMode = options.source === 'registry' ? 'registry' : 'npm';
   const installed = [];
@@ -1391,14 +1402,23 @@ async function installOfficialPlugins(options = {}) {
     }
   }
 
+  const skippedCount = Math.max(0, allOfficial.length - official.length);
+  const hint = !installAll && skippedCount > 0
+    ? `其余 ${skippedCount} 个官方插件可在 Antigravity 设置 → Discover 按需安装，或执行 agy-daddy plugin install --official --all 一键安装全部官方 T0 插件。`
+    : undefined;
+
   return {
     ok: failed.length === 0,
     tag,
+    all: installAll,
+    coreOnly: !installAll,
     total: official.length,
+    availableOfficialCount: allOfficial.length,
     installedCount: installed.length,
     failedCount: failed.length,
     installed,
-    failed
+    failed,
+    ...(hint ? { hint } : {})
   };
 }
 
@@ -1425,6 +1445,7 @@ module.exports = {
   fetchNpmTarballToDir,
   backupForRollback,
   installPlugin,
+  CORE_OFFICIAL_PLUGIN_IDS,
   installOfficialPlugins,
   linkPlugin,
   enablePlugin: (id, opts) => setPluginEnabled(id, true, opts),

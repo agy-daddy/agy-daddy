@@ -7,6 +7,7 @@ param(
   [string]$BinDir = $(if ($env:AGY_DADDY_BIN_DIR) { $env:AGY_DADDY_BIN_DIR } else { Join-Path $env:LOCALAPPDATA 'AgyDaddy\bin' }),
   [string]$FromTarball = '',
   [switch]$HostOnly,
+  [switch]$All,
   [switch]$NoLauncher,
   [switch]$NoPath,
   [switch]$Uninstall,
@@ -30,6 +31,7 @@ Options:
   -BinDir <dir>          CLI shim directory (default: %LOCALAPPDATA%\AgyDaddy\bin)
   -FromTarball <file>    Install offline from a local @agy-daddy/host .tgz tarball
   -HostOnly              Install @agy-daddy/host only (skip official T0 plugins)
+  -All                   Install all official T0 plugins (default installs 4 core plugins)
   -NoLauncher            Skip creating desktop launcher shortcut
   -NoPath                Skip adding BinDir to User PATH
   -Uninstall             Remove installed host and CLI shim (preserves plugin data)
@@ -410,13 +412,22 @@ if (count === 0) {
   }
 
   if (-not $HostOnly) {
-    Write-Host "Installing official T0 plugins (tag=$Tag)..."
     $prevReg = $env:AGY_DADDY_NPM_REGISTRY
     $env:AGY_DADDY_NPM_REGISTRY = $Registry
     try {
-      & $CmdShimPath plugin install --official --tag $Tag --registry $Registry
-      if ($LASTEXITCODE -ne 0) {
-        Write-Warning "Some official plugins failed to install. Retry later with: agy-daddy plugin install --official --tag $Tag"
+      if ($All) {
+        Write-Host "Installing all official T0 plugins (tag=$Tag)..."
+        & $CmdShimPath plugin install --official --all --tag $Tag --registry $Registry
+        if ($LASTEXITCODE -ne 0) {
+          Write-Warning "Some official plugins failed to install. Retry later with: agy-daddy plugin install --official --all --tag $Tag"
+        }
+      } else {
+        Write-Host "Installing 4 core official plugins (tag=$Tag)..."
+        & $CmdShimPath plugin install --official --tag $Tag --registry $Registry
+        if ($LASTEXITCODE -ne 0) {
+          Write-Warning "Some core official plugins failed to install. Retry later with: agy-daddy plugin install --official --tag $Tag"
+        }
+        Write-Host 'Other official plugins can be installed on demand in Antigravity Settings -> Discover, or via: agy-daddy plugin install --official --all'
       }
     } finally {
       if ($null -eq $prevReg) {

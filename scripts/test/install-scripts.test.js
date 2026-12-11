@@ -37,11 +37,12 @@ test('install.sh and install.ps1 exist and pass syntax/contract checks', () => {
   assert.match(shText, /--tag/);
   assert.match(shText, /--registry/);
   assert.match(shText, /--from-tarball/);
+  assert.match(shText, /--all/);
   assert.match(shText, /--uninstall/);
   assert.match(shText, /ELECTRON_RUN_AS_NODE/);
 
   const psText = fs.readFileSync(INSTALL_PS1, 'utf8');
-  for (const token of ['-Tag', '-Registry', '-FromTarball', '-Uninstall', '-HostOnly', 'ELECTRON_RUN_AS_NODE']) {
+  for (const token of ['-Tag', '-Registry', '-FromTarball', '-Uninstall', '-HostOnly', '-All', 'ELECTRON_RUN_AS_NODE']) {
     assert.ok(psText.includes(token), `install.ps1 missing ${token}`);
   }
 

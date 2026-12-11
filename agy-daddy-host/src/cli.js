@@ -862,13 +862,17 @@ async function main(argv = process.argv.slice(2)) {
           tag: typeof flags.tag === 'string' ? flags.tag : undefined,
           npmRegistryUrl: registryUrl || hostSettings.npmRegistryUrl || undefined,
           copy: Boolean(flags.copy),
+          all: Boolean(flags.all),
           defaultNativeEnabled: flags['no-native'] ? false : undefined
         });
         console.log(JSON.stringify(res, null, 2));
+        if (!flags.json && !flags.all && res.hint) {
+          console.error(`ℹ️ ${res.hint}`);
+        }
         if (!res.ok) process.exitCode = 1;
         return;
       }
-      if (!target) throw new Error('Usage: agy-daddy plugin install <name|github:...|npm:...|local:...> [--source <sourceId>] | --official');
+      if (!target) throw new Error('Usage: agy-daddy plugin install <name|github:...|npm:...|local:...> [--source <sourceId>] | --official [--all]');
 
       let installTarget = target;
       const installOpts = {
@@ -1575,7 +1579,7 @@ async function main(argv = process.argv.slice(2)) {
   agy-daddy upstreams [--json]                         追踪上游基线漂移
   agy-daddy run <commandId>                           执行已安装插件贡献命令
   agy-daddy plugin list|install|check|update|pin|link|enable|disable|rollback|native|uninstall|audit
-  agy-daddy plugin install --official [--tag latest|next] [--registry <url>]
+  agy-daddy plugin install --official [--all] [--tag latest|next] [--registry <url>]
   agy-daddy plugin install <specOrId> [--source <sourceId>] [--registry <url>] [--yes] [--json]
   agy-daddy marketplace source list|add|update|remove|enable|disable|priority|test [--json]
   agy-daddy marketplace list|refresh [--source <sourceId>] [--refresh] [--json]

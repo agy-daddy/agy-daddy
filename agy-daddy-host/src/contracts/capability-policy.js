@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const path = require('node:path');
@@ -866,6 +867,7 @@ function assertHostCommandAllowed(commandId, callerPermissions = [], callerPlugi
   const required = HOST_COMMAND_REQUIRED_PERMISSIONS[commandId] || 'host:control';
   const granted = Array.isArray(callerPermissions) ? callerPermissions : [];
   if (!granted.includes(required)) {
+    /** @type {Error & { code?: string, statusCode?: number }} */
     const err = new Error(`PERMISSION_DENIED: plugin ${callerPluginId} lacks ${required} to execute host command ${commandId}`);
     err.code = 'PERMISSION_DENIED';
     err.statusCode = 403;
@@ -876,12 +878,14 @@ function assertHostCommandAllowed(commandId, callerPermissions = [], callerPlugi
 
 function assertWorkerIpcAllowed(action, trustLevel = 'T2', grantedPermissions = []) {
   if (!Object.prototype.hasOwnProperty.call(WORKER_IPC_CAPABILITY_TABLE, action)) {
+    /** @type {Error & { code?: string }} */
     const err = new Error(`IPC_ACTION_DENIED: Unknown or disallowed worker IPC action: ${String(action)}`);
     err.code = 'IPC_ACTION_DENIED';
     throw err;
   }
   const spec = WORKER_IPC_CAPABILITY_TABLE[action];
   if (!TRUST_LEVELS.includes(trustLevel) || !spec.allowedTrustLevels.includes(trustLevel)) {
+    /** @type {Error & { code?: string }} */
     const err = new Error(`IPC_ACTION_DENIED: Trust level ${String(trustLevel)} cannot invoke ${action}`);
     err.code = 'IPC_ACTION_DENIED';
     throw err;
@@ -889,6 +893,7 @@ function assertWorkerIpcAllowed(action, trustLevel = 'T2', grantedPermissions = 
   if (spec.requiredPermission) {
     const granted = Array.isArray(grantedPermissions) ? grantedPermissions : [];
     if (!granted.includes(spec.requiredPermission)) {
+      /** @type {Error & { code?: string }} */
       const err = new Error(`PERMISSION_DENIED: missing required capability ${spec.requiredPermission} for ${action}`);
       err.code = 'PERMISSION_DENIED';
       throw err;

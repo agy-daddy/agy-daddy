@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const HOST_API_VERSION = '1.2.0';

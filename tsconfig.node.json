@@ -1,0 +1,26 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "strict": false,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "lib": ["ES2022"],
+    "types": ["node"]
+  },
+  "include": [
+    "agy-daddy-host/sdk/**/*.js",
+    "agy-daddy-host/src/contracts/**/*.js",
+    "scripts/**/*.js",
+    "agy-daddy-registry/**/*.js"
+  ],
+  "exclude": [
+    "**/node_modules/**",
+    "**/test/**",
+    "scripts/test/**"
+  ]
+}

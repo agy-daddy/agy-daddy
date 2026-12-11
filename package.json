@@ -23,6 +23,9 @@
     "test:e2e": "npm run test:e2e:cdp && npm run test:e2e:blackbox && npm run test:e2e:web",
     "analyze": "node scripts/monorepo.js analyze",
     "verify": "node scripts/monorepo.js verify",
+    "typecheck:node": "tsc -p tsconfig.node.json",
+    "typecheck:renderer": "tsc -p tsconfig.renderer.json",
+    "typecheck": "npm run typecheck:node && npm run typecheck:renderer",
     "release:qa": "node scripts/release-qa/run-release-suite.mjs",
     "release:plan": "node scripts/release.js plan",
     "release:bump": "node scripts/release.js bump",
@@ -33,5 +36,9 @@
     "docs:dev": "npm --prefix docs-site run dev",
     "docs:build": "npm --prefix docs-site run build",
     "docs:preview": "npm --prefix docs-site run preview"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2"
   }
 }

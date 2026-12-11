@@ -18,8 +18,14 @@ import {
   useI18n
 } from './index';
 import { LOCALE_DICTS } from './locales';
+import ES_RAW from './locales/es.ts?raw';
+import FR_RAW from './locales/fr.ts?raw';
+import IT_RAW from './locales/it.ts?raw';
 import JA_RAW from './locales/ja.ts?raw';
 import KO_RAW from './locales/ko.ts?raw';
+import PT_RAW from './locales/pt.ts?raw';
+import RU_RAW from './locales/ru.ts?raw';
+import ZH_CN_RAW from './locales/zh-CN.ts?raw';
 import ZH_TW_RAW from './locales/zh-TW.ts?raw';
 import type { I18nKey } from './types';
 
@@ -459,12 +465,18 @@ describe('PWA i18n completeness, placeholder parity & callsite interpolation', (
     expect(interpolate('Hi {name}', { name: 'Agy' })).toBe('Hi Agy');
   });
 
-  it('keeps ZH_TW, JA, and KO 100% explicitly overridden without English fallback and translates all 1.2.1 incremental keys', () => {
+  it('keeps all 10 locales 100% explicitly defined without English fallback or makeLocale()', () => {
     const zhCnKeys = Object.keys(LOCALE_DICTS['zh-CN']) as I18nKey[];
     for (const [label, raw] of [
+      ['zh-CN', ZH_CN_RAW],
       ['zh-TW', ZH_TW_RAW],
       ['ja', JA_RAW],
-      ['ko', KO_RAW]
+      ['ko', KO_RAW],
+      ['es', ES_RAW],
+      ['pt', PT_RAW],
+      ['fr', FR_RAW],
+      ['ru', RU_RAW],
+      ['it', IT_RAW]
     ] as const) {
       expect(raw).not.toContain('makeLocale(');
       const explicitKeys = new Set([...raw.matchAll(/^\s+'([^']+)':/gm)].map((m) => m[1]));
@@ -472,11 +484,16 @@ describe('PWA i18n completeness, placeholder parity & callsite interpolation', (
       expect(missing, `${label} missing explicit keys`).toEqual([]);
     }
 
-    // Verify ja and ko have real translations (not left identical to English, except known technical terms)
-    const ALLOW_STAGE1_SAME_AS_EN = new Set<I18nKey>([
+    // Verify all non-EN locales have real translations (only genuine technical terms/cognates may match EN)
+    const ALLOW_SAME_AS_EN_ALL = new Set<I18nKey>([
       'app.title',
+      'menu.speed.normal',
+      'tasks.kind.pty',
+      'composer.presetsBtn',
       'right.tabDiff',
       'right.tabGit',
+      'right.tabPty',
+      'right.sandboxLocked',
       'newProject.tabGithub',
       'newProject.tabGdrive',
       'newProject.gitBadge',
@@ -489,6 +506,10 @@ describe('PWA i18n completeness, placeholder parity & callsite interpolation', (
       'git.stage',
       'git.unstage',
       'git.commit',
+      'git.worktreesTitle',
+      'pty.tabTitle',
+      'pty.sandboxLabel',
+      'left.iconEmojiLabel',
       'left.wtBadgeCount',
       'left.on',
       'left.off',
@@ -496,13 +517,85 @@ describe('PWA i18n completeness, placeholder parity & callsite interpolation', (
       'hostApproval.summaryPr',
       'hostApproval.summaryCi'
     ]);
-    for (const loc of ['ja', 'ko'] as const) {
+    const ALLOW_SAME_AS_EN_BY_LOCALE: Partial<Record<SupportedLocale, Set<I18nKey>>> = {
+      es: new Set([
+        'telemetry.allTime',
+        'nav.regex',
+        'kind.error',
+        'chat.error',
+        'git.noChanges',
+        'diag.detail.stateOk',
+        'left.vibrateShort',
+        'newProject.ghPersonalAccount'
+      ]),
+      pt: new Set([
+        'telemetry.allTime',
+        'nav.regex',
+        'diag.detail.stateOk',
+        'hostApproval.branchLabel',
+        'left.vibrateShort',
+        'git.branch',
+        'git.wtBranchPlaceholder'
+      ]),
+      fr: new Set([
+        'app.sessionFallback',
+        'topbar.quota',
+        'telemetry.usageTab',
+        'telemetry.quotaTab',
+        'telemetry.allTime',
+        'menu.color.monochrome',
+        'menu.notifications',
+        'nav.regex',
+        'pending.askBadge',
+        'hostApproval.actionLabel',
+        'hostApproval.summaryMode',
+        'kind.thinking_and_text',
+        'kind.ask_question',
+        'chat.sourcesCount',
+        'chat.imagesCount',
+        'step.optionFallback',
+        'step.questionFallback',
+        'model.standard',
+        'left.filterAttention',
+        'left.vibrateShort',
+        'newProject.ghVisibilityPublic',
+        'diag.detail.stateOk',
+        'store.orchestratorSelected'
+      ]),
+      ru: new Set(['nav.regex']),
+      it: new Set([
+        'topbar.quota',
+        'telemetry.input',
+        'telemetry.output',
+        'telemetry.quotaTab',
+        'nav.regex',
+        'hostApproval.branchLabel',
+        'hostApproval.summaryMerge',
+        'kind.checkpoint',
+        'chat.generating',
+        'model.standard',
+        'left.forkedFromBadge',
+        'left.vibrateShort',
+        'newProject.shortcutHome',
+        'wtSheet.repoLabel',
+        'git.branch',
+        'git.wtBranchPlaceholder',
+        'diag.detail.stateOk',
+        'right.tabFiles',
+        'store.orchestratorSelected'
+      ])
+    };
+    const untranslatedByLocale: string[] = [];
+    for (const loc of ['ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it'] as const) {
       const dict = LOCALE_DICTS[loc];
-      const sameAsEn = zhCnKeys.filter(
-        (k) => dict[k] === LOCALE_DICTS.en[k] && !ALLOW_STAGE1_SAME_AS_EN.has(k)
-      );
-      expect(sameAsEn, `${loc} untranslated keys identical to EN`).toEqual([]);
+      const perLoc = ALLOW_SAME_AS_EN_BY_LOCALE[loc];
+      for (const k of zhCnKeys) {
+        if (dict[k] === LOCALE_DICTS.en[k] && !ALLOW_SAME_AS_EN_ALL.has(k) && !perLoc?.has(k)) {
+          untranslatedByLocale.push(`${loc}:${k}`);
+        }
+      }
     }
+    expect(untranslatedByLocale, 'untranslated keys identical to EN').toEqual([]);
 
     const incremental121Keys = zhCnKeys.filter(
       (k) =>

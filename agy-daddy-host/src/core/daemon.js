@@ -1841,7 +1841,8 @@ class AgyDaddyDaemon extends EventEmitter {
       grantedEnv: trustPolicy?.grantedEnv || [],
       fsReadPaths: permResult.fsReadPaths,
       fsWritePaths: permResult.fsWritePaths,
-      allowChildProcess: permResult.allowChildProcess
+      allowChildProcess: permResult.allowChildProcess,
+      allowNet: permResult.allowNet
     };
     const worker = fork(canonicalWorkerScript, [], {
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],

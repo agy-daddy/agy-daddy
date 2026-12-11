@@ -1802,3 +1802,152 @@ test('AGYD-59：attachOfficialContextIndicator 独立开关挂接官方 [data-te
     await harness.cleanup();
   }
 });
+
+test('回归：T0 隔离插件在途异步请求与空会话切换期间立即 dispose 不触发 unhandledRejection (AGYD-225)', async () => {
+  const { createMockDocument } = require(path.join(HOST_ROOT, 'sdk', 'mock-harness'));
+  const { resolveLocale } = require('../src/i18n');
+  const renderer = require('../src/renderer');
+
+  // 1. resolveLocale 收到异步 Promise（如隔离态 state.get）且在销毁时 reject，不应泄漏 unhandledRejection
+  let rejectLocalePromise;
+  const rejectedLocale = new Promise((_, reject) => {
+    rejectLocalePromise = reject;
+  });
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+
+  try {
+    const resolved = resolveLocale({ state: { get: () => rejectedLocale } }, '', null);
+    assert.equal(resolved, 'zh-CN');
+    rejectLocalePromise(new Error('Isolated plugin disposed'));
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(unhandled.length, 0, `resolveLocale leaked unhandledRejection: ${unhandled.map((e) => e?.message).join('; ')}`);
+
+    // 2. 模拟 renderer 在途 bridge.post / state.set / events.emit 于 dispose 后 reject('Isolated plugin disposed')
+    const doc = createMockDocument();
+    const prevDoc = globalThis.document;
+    globalThis.document = doc;
+    try {
+      let rejectBridge;
+      let rejectStateSet;
+      let rejectEventEmit;
+      let stateSetCalls = 0;
+      const mockCtx = {
+        pluginId: 'agy-daddy.context',
+        settings: {
+          get: () => ({ showContextDisplay: true, displayLocation: 'composer', pollIntervalMs: 500 }),
+          onChange: () => () => {}
+        },
+        anchors: {
+          query: () => null,
+          watch: () => () => {}
+        },
+        styles: { inject: () => () => {} },
+        topbar: {
+          registerUnit: () => () => {},
+          updateUnit: () => Promise.resolve(),
+          registerPopover: () => ({ toggle: () => false, setTitle: () => {}, dispose: () => {} }),
+          setAvailable: () => {}
+        },
+        schedule: {
+          every: () => () => {},
+          idle: () => () => {}
+        },
+        services: {
+          provide: () => () => {},
+          call: () => Promise.resolve(null)
+        },
+        state: {
+          get: () => Promise.resolve(null),
+          set: () => {
+            stateSetCalls += 1;
+            if (stateSetCalls === 1) {
+              return new Promise((_, reject) => { rejectStateSet = reject; });
+            }
+            return Promise.reject(new Error('Isolated plugin disposed'));
+          },
+          subscribe: () => () => {}
+        },
+        events: {
+          emit: () => new Promise((_, reject) => { rejectEventEmit = reject; })
+        },
+        bridge: {
+          post: (ep) => {
+            if (ep === '/snapshot') {
+              return new Promise((_, reject) => { rejectBridge = reject; });
+            }
+            return Promise.resolve({});
+          }
+        },
+        hostDom: {
+          getSessionId: () => 'cas-dispose-race',
+          isAssistantBusy: () => false,
+          sendText: () => true
+        }
+      };
+
+      const mountPromise = renderer.mount(mockCtx);
+      await new Promise((r) => setTimeout(r, 15));
+      renderer.dispose();
+      rejectBridge?.(new Error('Isolated plugin disposed'));
+      rejectStateSet?.(new Error('Isolated plugin disposed'));
+      rejectEventEmit?.(new Error('Isolated plugin disposed'));
+      await mountPromise;
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(unhandled.length, 0, `renderer dispose leaked unhandledRejection: ${unhandled.map((e) => e?.message).join('; ')}`);
+    } finally {
+      globalThis.document = prevDoc;
+    }
+
+    // 3. 真实 T0 隔离宿主下：空会话切换与 rescan 在途期间立即 unloadPlugin，零 unhandledRejection
+    const docIso = createMockDocument();
+    const msgList = docIso.createElement('div');
+    msgList.setAttribute('data-testid', 'turn-cards-container');
+    const userMsg = docIso.createElement('div');
+    userMsg.setAttribute('data-testid', 'user-message');
+    userMsg.textContent = 'hi';
+    msgList.appendChild(userMsg);
+    docIso.body.appendChild(msgList);
+
+    const harness = createMockHostHarness({
+      document: docIso,
+      pageUrl: 'https://127.0.0.1:51410/',
+      onRpc(method) {
+        if (method === 'GetAvailableModels') {
+          return { models: { 'claude-opus-5-5': { model: 'claude-opus-5-5', displayName: 'Claude Opus 5.5', maxTokens: 1000000 } } };
+        }
+        if (method === 'GetAllCascadeTrajectories') {
+          return { trajectorySummaries: {} };
+        }
+        return {};
+      }
+    });
+    try {
+      const { port } = await harness.bridge.start(0);
+      harness.rendererHost.configure({ bridgePort: port });
+      await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+
+      let contextUi = null;
+      await harness.rendererHost.mountPlugin('test.dispose.race.observer', {
+        mount(ctx) {
+          contextUi = ctx.services.get('context-ui');
+        }
+      });
+
+      // 触发空会话切换 + 并发 rescan 后立即卸载隔离插件
+      msgList.textContent = '';
+      const pendingRescan = contextUi.rescan().catch(() => null);
+      await harness.rendererHost.disposePlugin('test.dispose.race.observer');
+      await harness.unloadPlugin('agy-daddy.context');
+      await pendingRescan;
+      harness.assertCleanDispose('agy-daddy.context');
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(unhandled.length, 0, `T0 isolated unload leaked unhandledRejection: ${unhandled.map((e) => e?.message).join('; ')}`);
+    } finally {
+      await harness.cleanup();
+    }
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});

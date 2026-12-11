@@ -382,10 +382,11 @@ async function mount(ctx) {
   let stopLiveTick = null;
   let cachedHostLocale = '';
   let disposedFlag = false;
+  let stateGetIsAsync = false;
   const trackedTimers = new Set();
 
   const docRefGlobal = globalThis.document;
-  const getLocale = () => resolveLocale(ctx, cachedHostLocale, docRefGlobal);
+  const getLocale = () => resolveLocale((disposedFlag || stateGetIsAsync) ? null : ctx, cachedHostLocale, docRefGlobal);
   const tr = (key, vars) => t(getLocale(), key, vars);
   const speedTracker = createStreamSpeedTracker();
   let lastObservedCascadeId = null;
@@ -401,6 +402,7 @@ async function mount(ctx) {
   let lastPublishedHasTps = false;
 
   function publishLiveState(cascadeId, busy, live, force = false) {
+    if (disposedFlag) return;
     const phase = live?.phase || (busy ? 'waiting' : 'idle');
     const tps = live?.tps ?? null;
     const ttft = live?.ttft ?? null;
@@ -603,14 +605,16 @@ async function mount(ctx) {
       trackedTimers.add(tid);
     }
 
-    if (isAuto) {
-      ctx.events?.emit?.('context:auto-compact-triggered@1', {
-        reason,
-        used: latestSnapshot?.used ?? null,
-        budget: latestSnapshot?.budget ?? null,
-        thresholdTokens,
-        preservedDraft: hasDraft
-      });
+    if (!disposedFlag && isAuto) {
+      try {
+        Promise.resolve(ctx.events?.emit?.('context:auto-compact-triggered@1', {
+          reason,
+          used: latestSnapshot?.used ?? null,
+          budget: latestSnapshot?.budget ?? null,
+          thresholdTokens,
+          preservedDraft: hasDraft
+        })).catch(() => {});
+      } catch {}
     }
     return { ok: true, preservedDraft: hasDraft };
   }
@@ -715,7 +719,7 @@ async function mount(ctx) {
   }
 
   async function fetchBenchmarkData(forceRange = benchmarkRange, forceMetric = benchmarkMetric) {
-    if (benchmarkLoading) return;
+    if (disposedFlag || benchmarkLoading) return;
     benchmarkLoading = true;
     try {
       let res = null;
@@ -729,12 +733,13 @@ async function mount(ctx) {
         const svcRes = await ctx.services.call('context', 'getSpeedBenchmark', [{ range: forceRange, metric: forceMetric }]);
         res = svcRes?.value || svcRes;
       }
+      if (disposedFlag) return;
       if (res && typeof res === 'object') {
         benchmarkData = res;
       }
     } catch {} finally {
       benchmarkLoading = false;
-      if (activePanelTab === 'benchmark' && panelNode) {
+      if (!disposedFlag && activePanelTab === 'benchmark' && panelNode) {
         updatePanelDom(latestSnapshot, latestLiveSpeed);
       }
     }
@@ -1226,7 +1231,7 @@ async function mount(ctx) {
   }
 
   async function updateCacheHitUnitDom(snap) {
-    if (settings.showCacheHitBadge === false || !stopCacheUnit) return;
+    if (disposedFlag || settings.showCacheHitBadge === false || !stopCacheUnit) return;
     const data = buildCacheHitUnitData(snap, getLocale());
     if (typeof ctx.topbar?.updateUnit === 'function') {
       try {
@@ -1240,6 +1245,7 @@ async function mount(ctx) {
         return;
       } catch {}
     }
+    if (disposedFlag) return;
     if (cacheUnitNode) {
       cacheUnitNode.textContent = data.label;
       cacheUnitNode.setAttribute?.('title', data.title);
@@ -1249,7 +1255,7 @@ async function mount(ctx) {
   }
 
   async function updateCompactUnitDom(snap) {
-    if (settings.showTopbarCompactButton === false || !stopCompactUnit) return;
+    if (disposedFlag || settings.showTopbarCompactButton === false || !stopCompactUnit) return;
     const locale = getLocale();
     const busy = isSessionBusy();
     const data = buildTopbarCompactUnitData(snap, busy, locale);
@@ -1264,6 +1270,7 @@ async function mount(ctx) {
         });
       } catch {}
     }
+    if (disposedFlag) return;
     if (compactUnitNode) {
       compactUnitNode.disabled = !data.enabled;
       compactUnitNode.setAttribute?.('aria-disabled', data.enabled ? 'false' : 'true');
@@ -1273,7 +1280,7 @@ async function mount(ctx) {
   }
 
   async function updateUnitDom(snap, liveSpeed = latestLiveSpeed) {
-    if (!settings.showContextDisplay || settings.displayLocation !== 'topbar' || !stopUnit) return;
+    if (disposedFlag || !settings.showContextDisplay || settings.displayLocation !== 'topbar' || !stopUnit) return;
     const locale = getLocale();
 
     const color = getRingAccentToken(snap?.percent || 0, {
@@ -1306,7 +1313,7 @@ async function mount(ctx) {
       } catch {}
     }
 
-    if (!unitNode) return;
+    if (disposedFlag || !unitNode) return;
     const docRef = unitNode.ownerDocument || globalThis.document;
     if (docRef?.createElement) {
       unitNode.textContent = '';
@@ -1579,6 +1586,7 @@ async function mount(ctx) {
   }
 
   function resetToEmptySessionState(cascadeId = null) {
+    if (disposedFlag) return;
     speedTracker.reset();
     latestLiveSpeed = null;
     knownRevision = null;
@@ -1588,11 +1596,12 @@ async function mount(ctx) {
     evaluateCompactState(latestSnapshot, { allowAutoTrigger: false });
     syncActiveDisplays();
     try {
-      void ctx.state?.set?.('state:context.snapshot@1', latestSnapshot);
+      Promise.resolve(ctx.state?.set?.('state:context.snapshot@1', latestSnapshot)).catch(() => {});
     } catch {}
   }
 
   function syncSessionTransition() {
+    if (disposedFlag) return null;
     const domCtx = readDomSessionContext();
     const cascadeChanged = domCtx.cascadeId !== lastObservedCascadeId;
     const enteredNewEmpty = domCtx.isNewEmptyChat && !lastObservedIsNewEmptyChat;
@@ -1616,6 +1625,7 @@ async function mount(ctx) {
   }
 
   function sampleLiveStreaming() {
+    if (disposedFlag) return;
     const domCtx = syncSessionTransition();
     const busy = Boolean(ctx.hostDom?.isAssistantBusy?.());
     const prevBusy = wasBusy;
@@ -1646,6 +1656,7 @@ async function mount(ctx) {
   }
 
   async function refresh(force = false) {
+    if (disposedFlag) return null;
     const seq = ++refreshSeq;
     if (force) {
       isManualRefreshing = true;
@@ -1665,6 +1676,7 @@ async function mount(ctx) {
         reqBody.knownRevision = knownRevision;
       }
       const snap = await ctx.bridge.post(endpoint, reqBody);
+      if (disposedFlag) return null;
       const afterCtx = readDomSessionContext();
       if (
         seq !== refreshSeq
@@ -1696,7 +1708,7 @@ async function mount(ctx) {
     } catch {
       return null;
     } finally {
-      if (force && seq === refreshSeq) {
+      if (!disposedFlag && force && seq === refreshSeq) {
         isManualRefreshing = false;
         updatePanelDom(latestSnapshot, latestLiveSpeed);
       }
@@ -1746,7 +1758,7 @@ async function mount(ctx) {
   }
 
   const onDocInput = () => {
-    if (isSendingCompact) return;
+    if (disposedFlag || isSendingCompact) return;
     resetPollBackoff();
     const prevQuick = showQuickCompact;
     evaluateCompactState(latestSnapshot, { allowAutoTrigger: false });
@@ -1758,6 +1770,7 @@ async function mount(ctx) {
 
   const stopSettingsSub = typeof ctx.settings?.onChange === 'function'
     ? ctx.settings.onChange((nextValues, changedKeys) => {
+        if (disposedFlag) return;
         const prevPoll = settings.pollIntervalMs;
         const prevShowContextDisplay = settings.showContextDisplay;
         const prevAttachOfficial = settings.attachOfficialContextIndicator;
@@ -1821,6 +1834,7 @@ async function mount(ctx) {
   let lastUiUsageKey = '';
   const stopUsageStateSub = typeof ctx.state?.subscribe === 'function'
     ? await Promise.resolve(ctx.state.subscribe('state:usage.summary@1', (/** @type {any} */ rawVal) => {
+        if (disposedFlag) return;
         /** @type {Record<string, any>} */
         const val = (rawVal && typeof rawVal === 'object' && 'value' in rawVal) ? rawVal.value : rawVal;
         if (!val || typeof val !== 'object') return;
@@ -1885,7 +1899,11 @@ async function mount(ctx) {
   };
   if (typeof ctx?.state?.get === 'function') {
     try {
-      Promise.resolve(ctx.state.get('state:host.locale@1')).then(applyLocaleValue).catch(() => {});
+      const rawLocale = ctx.state.get('state:host.locale@1');
+      if (rawLocale && 'then' in rawLocale && typeof rawLocale.then === 'function') {
+        stateGetIsAsync = true;
+      }
+      Promise.resolve(rawLocale).then(applyLocaleValue).catch(() => {});
     } catch {}
   }
   const stopLocaleSub = typeof ctx?.state?.subscribe === 'function'

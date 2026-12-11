@@ -32,8 +32,18 @@ function resolveLocale(ctx, cachedHostLocale, doc) {
     const n = normalizeLocale(cachedHostLocale);
     if (n) return n;
   }
-  const fromState = extractLocaleFromState(ctx?.state?.get?.('state:host.locale@1'));
-  if (fromState) return fromState;
+  if (typeof ctx?.state?.get === 'function') {
+    let rawState = null;
+    try {
+      rawState = ctx.state.get('state:host.locale@1');
+    } catch {}
+    if (rawState && typeof rawState.then === 'function') {
+      rawState.catch(() => {});
+    } else {
+      const fromState = extractLocaleFromState(rawState);
+      if (fromState) return fromState;
+    }
+  }
   const fromCtx = normalizeLocale(ctx?.locale || ctx?.i18n?.locale);
   if (fromCtx) return fromCtx;
   const fromDoc = normalizeLocale(doc?.documentElement?.lang);

@@ -161,6 +161,7 @@ function formatResolvedResultLine(recordOrOutcome = {}, locale = 'zh-CN') {
 
 function buildHostInitialKeyboard(entry, locale = 'zh-CN') {
   const id = entry.approvalId;
+  /** @type {Array<Array<{ text: string, callback_data?: string, url?: string }>>} */
   const rows = [[
     {
       text: t(entry.critical ? 'approval.btnApproveConfirm' : 'approval.btnApprove', {}, locale),

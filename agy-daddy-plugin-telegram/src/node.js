@@ -113,6 +113,13 @@ function buildTelegramChannelSchema(locale = 'zh-CN') {
         min: 1,
         max: 20,
         description: t('schema.maxInboundFileMb.description', locale)
+      },
+      {
+        key: 'remoteBaseUrl',
+        type: 'string',
+        label: t('schema.remoteBaseUrl.label', locale),
+        placeholder: t('schema.remoteBaseUrl.placeholder', locale),
+        description: t('schema.remoteBaseUrl.description', locale)
       }
     ]
   };
@@ -126,6 +133,30 @@ let activeConfigUnsub = null;
 
 function defaultSleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function buildRemoteDeepLink(rawBaseUrl, event = {}) {
+  const val = String(rawBaseUrl || '').trim();
+  if (!val) return '';
+  let parsed;
+  try {
+    parsed = new URL(val);
+  } catch {
+    return '';
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return '';
+  }
+  parsed.username = '';
+  parsed.password = '';
+  parsed.search = '';
+  parsed.hash = '';
+  parsed.searchParams.set('enter', '1');
+  const approvalId = typeof event?.meta?.approvalId === 'string' ? event.meta.approvalId.trim() : '';
+  const sessionId = typeof event?.sessionId === 'string' ? event.sessionId.trim() : '';
+  if (approvalId) parsed.searchParams.set('approvalId', approvalId);
+  if (sessionId) parsed.searchParams.set('session', sessionId);
+  return parsed.toString();
 }
 
 /**
@@ -215,10 +246,12 @@ async function sendTelegramNotification(event, ctx = {}, options = {}) {
     locale
   });
 
+  const deepLink = buildRemoteDeepLink(ctx?.config?.remoteBaseUrl, event);
   const res = await client.sendMessage({
     chatId: checked.chatId,
     text: formatTelegramMessage(event, { locale }),
-    disableNotification: checked.disableNotification
+    disableNotification: checked.disableNotification,
+    ...(deepLink ? { replyMarkup: { inline_keyboard: [[{ text: t('notify.btnOpenRemote', {}, locale), url: deepLink }]] } } : {})
   });
 
   if (event?.type === 'waiting_approval' && ctx?.config?.botEnabled === true && activeRunner) {

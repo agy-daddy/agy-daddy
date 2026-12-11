@@ -150,5 +150,10 @@
   "sec.outsideAllowedRoots": "目标文件不在允许的工作区或插件数据目录内",
   "sec.statFailed": "无法读取文件状态",
   "sec.notAFile": "目标路径不是普通文件",
-  "sec.fileTooLarge": "文件大小 ({size} B) 超过上限 ({max} B)"
+  "sec.fileTooLarge": "文件大小 ({size} B) 超过上限 ({max} B)",
+  "schema.remoteBaseUrl.label": "远程 PWA 地址（可选）",
+  "schema.remoteBaseUrl.placeholder": "https://remote.example.com",
+  "schema.remoteBaseUrl.description": "配置后在通知与审批卡片中附带直达手机端 PWA 的按钮（不含任何令牌）",
+  "notify.btnOpenRemote": "📱 在手机 PWA 中打开",
+  "approval.btnOpenRemote": "📱 在手机 PWA 中查看"
 }

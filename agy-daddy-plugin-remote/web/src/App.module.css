@@ -33,6 +33,59 @@
   flex-shrink: 0;
 }
 
+.pushGuideBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  margin: 6px 10px 0;
+  border-radius: var(--ag-r-md);
+  border: 1px solid var(--ag-accent-border, rgba(167, 139, 250, 0.35));
+  background: var(--ag-accent-soft, rgba(167, 139, 250, 0.12));
+  color: var(--ag-fg);
+  font-size: 12px;
+  line-height: 1.35;
+  flex-shrink: 0;
+}
+
+.pushGuideText {
+  min-width: 0;
+  flex: 1 1 auto;
+  font-weight: 500;
+}
+
+.pushGuideActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.pushGuideBtn {
+  min-height: 32px;
+  padding: 0 11px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.pushGuideDismiss {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0 6px;
+  border-radius: var(--ag-r-sm);
+  border: none;
+  background: transparent;
+  color: var(--ag-muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.pushGuideDismiss:hover {
+  color: var(--ag-fg);
+}
+
 .authWrap {
   flex: 1 1 auto;
   min-height: 0;

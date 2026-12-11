@@ -811,5 +811,9 @@ export const zhTW: I18nMessages = {
     'store.collapseFailed': '更新摺疊狀態失敗: {msg}',
     'push.unsupported': '目前瀏覽器不支援 Web Push',
     'push.denied': '通知權限未授予',
-    'push.noVapid': '伺服器未提供 VAPID 公鑰'
+    'push.noVapid': '伺服器未提供 VAPID 公鑰',
+    'push.guideTitle': '開啟手機通知：任務結束或等待審批時推送提醒',
+    'push.guideEnable': '開啟通知',
+    'push.guideEnabling': '開啟中...',
+    'push.guideDismiss': '暫不開啟'
   };

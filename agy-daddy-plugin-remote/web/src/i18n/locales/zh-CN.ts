@@ -839,5 +839,9 @@ export const zhCN: I18nMessages = {
 
   'push.unsupported': '当前浏览器不支持 Web Push',
   'push.denied': '通知权限未授予',
-  'push.noVapid': '服务端未提供 VAPID 公钥'
+  'push.noVapid': '服务端未提供 VAPID 公钥',
+  'push.guideTitle': '开启手机通知：任务结束或等待审批时推送提醒',
+  'push.guideEnable': '开启通知',
+  'push.guideEnabling': '开启中...',
+  'push.guideDismiss': '暂不开启'
 };

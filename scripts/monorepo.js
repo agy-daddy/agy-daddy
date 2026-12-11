@@ -537,10 +537,10 @@ function runGates() {
   }
   console.log(`✔ Web UI prebuilt bundles & engines.node >=22.4.0 semver verified across ${packageDirs.length} packages`);
 
-  // 13. Repo-wide i18n static gate (plugin locales, bilingual settings.schema.json, plugin-web 10 locales, plugin-zh-cn 9 dicts)
+  // 13. Repo-wide i18n static gate (host 10 locales, plugin locales, bilingual settings.schema.json, plugin-web 10 locales, plugin-zh-cn 9 dicts)
   const i18nSummary = validateMonorepoI18nGate(ROOT_DIR);
   console.log(
-    `✔ Repo-wide i18n gate passed (${i18nSummary.localesChecked} plugin locales, ${i18nSummary.schemasChecked} schemas, ${i18nSummary.webLocalesCount} web locales, ${i18nSummary.zhCnDictsCount} zh-cn dicts)`
+    `✔ Repo-wide i18n gate passed (${i18nSummary.hostLocalesCount} host locales, ${i18nSummary.localesChecked} plugin locales, ${i18nSummary.schemasChecked} schemas, ${i18nSummary.webLocalesCount} web locales, ${i18nSummary.zhCnDictsCount} zh-cn dicts)`
   );
 }
 
@@ -671,6 +671,64 @@ function validateZhCnDictionaries(zhCnDataDir, relDir = 'agy-daddy-plugin-zh-cn/
   return ZH_CN_DICT_LOCALES.length;
 }
 
+function extractLocalePlaceholders(str) {
+  return (String(str).match(/\{[a-zA-Z0-9_.-]+\}/g) || []).sort();
+}
+
+function validateHostLocales(hostLocalesDir, relDir = 'agy-daddy-host/locales') {
+  const enPath = path.join(hostLocalesDir, 'en.json');
+  if (!fs.existsSync(enPath)) {
+    throw new Error(`i18n gate: missing ${relDir}/en.json`);
+  }
+  const enObj = JSON.parse(fs.readFileSync(enPath, 'utf8'));
+  if (!enObj || typeof enObj !== 'object' || Array.isArray(enObj)) {
+    throw new Error(`i18n gate: ${relDir}/en.json must be a JSON object`);
+  }
+  const enKeys = Object.keys(enObj);
+  if (enKeys.length === 0) {
+    throw new Error(`i18n gate: ${relDir}/en.json must not be empty`);
+  }
+  const enPlaceholders = new Map();
+  for (const k of enKeys) {
+    if (typeof enObj[k] !== 'string' || !enObj[k].trim()) {
+      throw new Error(`i18n gate: ${relDir}/en.json has empty value for key "${k}"`);
+    }
+    enPlaceholders.set(k, extractLocalePlaceholders(enObj[k]));
+  }
+
+  for (const loc of WEB_I18N_LOCALES) {
+    const locPath = path.join(hostLocalesDir, `${loc}.json`);
+    if (!fs.existsSync(locPath)) {
+      throw new Error(`i18n gate: missing ${relDir}/${loc}.json`);
+    }
+    const locObj = JSON.parse(fs.readFileSync(locPath, 'utf8'));
+    if (!locObj || typeof locObj !== 'object' || Array.isArray(locObj)) {
+      throw new Error(`i18n gate: ${relDir}/${loc}.json must be a JSON object`);
+    }
+    const missing = enKeys.filter((k) => !Object.prototype.hasOwnProperty.call(locObj, k));
+    if (missing.length > 0) {
+      throw new Error(`i18n gate: ${relDir}/${loc}.json missing key(s): ${missing.slice(0, 5).join(', ')}`);
+    }
+    const extra = Object.keys(locObj).filter((k) => !Object.prototype.hasOwnProperty.call(enObj, k));
+    if (extra.length > 0) {
+      throw new Error(`i18n gate: ${relDir}/${loc}.json has extra key(s): ${extra.slice(0, 5).join(', ')}`);
+    }
+    for (const k of enKeys) {
+      if (typeof locObj[k] !== 'string' || !locObj[k].trim()) {
+        throw new Error(`i18n gate: ${relDir}/${loc}.json has empty value for key "${k}"`);
+      }
+      const expectedPh = enPlaceholders.get(k);
+      const actualPh = extractLocalePlaceholders(locObj[k]);
+      if (expectedPh.length !== actualPh.length || expectedPh.some((p, idx) => p !== actualPh[idx])) {
+        throw new Error(
+          `i18n gate: ${relDir}/${loc}.json placeholder mismatch for key "${k}" (expected ${JSON.stringify(expectedPh)}, got ${JSON.stringify(actualPh)})`
+        );
+      }
+    }
+  }
+  return WEB_I18N_LOCALES.length;
+}
+
 function validateMonorepoI18nGate(rootDir = ROOT_DIR) {
   const dirs = fs.readdirSync(rootDir, { withFileTypes: true })
     .filter((d) => d.isDirectory() && d.name.startsWith('agy-daddy-plugin-'))
@@ -698,6 +756,12 @@ function validateMonorepoI18nGate(rootDir = ROOT_DIR) {
     }
   }
 
+  let hostLocalesCount = 0;
+  const hostLocalesDir = path.join(rootDir, 'agy-daddy-host', 'locales');
+  if (fs.existsSync(hostLocalesDir)) {
+    hostLocalesCount = validateHostLocales(hostLocalesDir);
+  }
+
   let webLocalesCount = 0;
   const webLocalesDir = path.join(rootDir, 'agy-daddy-plugin-web', 'web', 'src', 'i18n', 'locales');
   if (fs.existsSync(webLocalesDir)) {
@@ -712,6 +776,7 @@ function validateMonorepoI18nGate(rootDir = ROOT_DIR) {
 
   return {
     ok: true,
+    hostLocalesCount,
     localesChecked,
     schemasChecked,
     webLocalesCount,
@@ -1215,6 +1280,7 @@ module.exports = {
   validateSettingsSchemaBilingual,
   validateWebPluginLocales,
   validateZhCnDictionaries,
+  validateHostLocales,
   validateMonorepoI18nGate,
   resolveTestTimeoutMs,
   resolveFileTestTimeoutMs,

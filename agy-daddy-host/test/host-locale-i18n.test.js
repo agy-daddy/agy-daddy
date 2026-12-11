@@ -273,27 +273,75 @@ test('lifecycle.validateTargetAppPath and cli --app-path support English locale 
   }
 });
 
-test('locales/zh-CN.json and locales/en.json have 100% key and placeholder parity', () => {
-  const zhPath = path.join(__dirname, '..', 'locales', 'zh-CN.json');
-  const enPath = path.join(__dirname, '..', 'locales', 'en.json');
-  const zh = JSON.parse(fs.readFileSync(zhPath, 'utf8'));
-  const en = JSON.parse(fs.readFileSync(enPath, 'utf8'));
-  const zhKeys = Object.keys(zh).sort();
+test('all 10 host locales have 100% key and placeholder parity with en.json', () => {
+  const localesDir = path.join(__dirname, '..', 'locales');
+  const en = JSON.parse(fs.readFileSync(path.join(localesDir, 'en.json'), 'utf8'));
   const enKeys = Object.keys(en).sort();
-  assert.deepEqual(enKeys, zhKeys, 'en.json and zh-CN.json must have identical keys');
-  assert.ok(zhKeys.length >= 1100, `expected >= 1100 locale keys, got ${zhKeys.length}`);
+  assert.ok(enKeys.length >= 1100, `expected >= 1100 locale keys, got ${enKeys.length}`);
 
-  const extractPlaceholders = (s) => Array.from(new Set(String(s).match(/\{[a-zA-Z0-9_]+\}/g) || [])).sort();
-  for (const key of zhKeys) {
-    assert.equal(typeof zh[key], 'string', `zh-CN[${key}] must be string`);
-    assert.equal(typeof en[key], 'string', `en[${key}] must be string`);
-    assert.ok(zh[key].trim().length > 0, `zh-CN[${key}] must be non-empty`);
-    assert.ok(en[key].trim().length > 0, `en[${key}] must be non-empty`);
-    assert.deepEqual(
-      extractPlaceholders(en[key]),
-      extractPlaceholders(zh[key]),
-      `placeholder mismatch for key ${key}`
-    );
+  const extractPlaceholders = (s) => (String(s).match(/\{[a-zA-Z0-9_.-]+\}/g) || []).sort();
+  for (const loc of hostI18n.SUPPORTED_LOCALES) {
+    const filePath = path.join(localesDir, `${loc}.json`);
+    assert.ok(fs.existsSync(filePath), `missing locale file ${loc}.json`);
+    const dict = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    assert.deepEqual(Object.keys(dict).sort(), enKeys, `${loc}.json must have identical keys to en.json`);
+    for (const key of enKeys) {
+      assert.equal(typeof dict[key], 'string', `${loc}[${key}] must be string`);
+      assert.ok(dict[key].trim().length > 0, `${loc}[${key}] must be non-empty`);
+      assert.deepEqual(
+        extractPlaceholders(dict[key]),
+        extractPlaceholders(en[key]),
+        `placeholder mismatch for ${loc}[${key}]`
+      );
+    }
+  }
+});
+
+test('host-runtime dynamically loads and renders zh-TW, ja, es, fr in settings & modals without bloating dist bundle', async () => {
+  const localesDir = path.join(__dirname, '..', 'locales');
+  const distPath = path.join(__dirname, '..', 'dist', 'host-renderer.js');
+  if (fs.existsSync(distPath)) {
+    const distSrc = fs.readFileSync(distPath, 'utf8');
+    const m = distSrc.match(/^const __AGY_HOST_BUILTIN_LOCALES__\s*=\s*(\{.+\});$/m);
+    assert.ok(m, 'dist/host-renderer.js must define __AGY_HOST_BUILTIN_LOCALES__');
+    const builtinKeys = Object.keys(JSON.parse(m[1]));
+    assert.deepEqual(builtinKeys.sort(), ['en', 'zh-CN']);
+  }
+
+  const samples = [
+    { locale: 'zh-TW', tabPlugins: '一般', tabAppearance: '外觀', modalTitle: '新增外掛來源' },
+    { locale: 'ja', tabPlugins: '一般', tabAppearance: '外観', modalTitle: 'プラグインソースを追加' },
+    { locale: 'es', tabPlugins: 'General', tabAppearance: 'Apariencia', modalTitle: 'Añadir origen de plugins' },
+    { locale: 'fr', tabPlugins: 'Général', tabAppearance: 'Apparence', modalTitle: 'Ajouter une source de plugin' }
+  ];
+
+  for (const sample of samples) {
+    const dict = JSON.parse(fs.readFileSync(path.join(localesDir, `${sample.locale}.json`), 'utf8'));
+    const loaded = await hostI18n.ensureLocaleLoaded(sample.locale, async () => ({ ok: true, locale: sample.locale, bundle: dict }));
+    assert.equal(loaded, true);
+
+    const { doc, topbar } = buildHostDomEnv();
+    const rt = createHostRuntime({
+      document: doc,
+      window: { document: doc, location: { href: 'http://127.0.0.1/' }, __AGY_HOST_I18N__: hostI18n },
+      topbar,
+      locale: sample.locale
+    });
+    await rt.openSettings({ tab: 'plugins' });
+    const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
+    assert.equal(shadow.querySelector('#agy-tab-plugins').textContent, sample.tabPlugins);
+    assert.equal(shadow.querySelector('#agy-tab-appearance').textContent, sample.tabAppearance);
+
+    const modalContainer = createMockElement('div', doc);
+    renderMarketplaceSourceModal({
+      doc,
+      container: modalContainer,
+      locale: sample.locale,
+      hasBridge: true,
+      modalState: { mode: 'add', type: 'github', config: {} }
+    });
+    assert.match(collectText(modalContainer), new RegExp(sample.modalTitle));
+    rt.dispose();
   }
 });
 
@@ -317,19 +365,27 @@ test('host-i18n normalizes 10 locales, supports fallback chain, and loads/regist
   assert.equal(hostI18n.normalizeLocale('ru-RU'), 'ru');
   assert.equal(hostI18n.normalizeLocale('it-IT'), 'it');
 
-  // Register mock 3rd locale (ja) and verify fallback: ja -> en -> zh-CN -> key
+  // Simulate browser/CDP runtime (no fs) to verify async ensureLocaleLoaded + fallback chain: ja -> en -> zh-CN -> key
+  const vm = require('node:vm');
+  const i18nSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'host-i18n.js'), 'utf8');
+  const browserSandbox = { globalThis: {} };
+  vm.runInNewContext(i18nSrc, browserSandbox);
+  const browserI18n = browserSandbox.globalThis.__AGY_HOST_I18N__;
+  browserI18n.registerLocaleBundle('zh-CN', zh);
+  browserI18n.registerLocaleBundle('en', en);
+
   let fetchCalls = 0;
-  const loaded = await hostI18n.ensureLocaleLoaded('ja', async (loc) => {
+  const loaded = await browserI18n.ensureLocaleLoaded('ja', async (loc) => {
     fetchCalls++;
     assert.equal(loc, 'ja');
     return { ok: true, locale: 'ja', bundle: { 'host.common.save': '保存する' } };
   });
   assert.equal(loaded, true);
   assert.equal(fetchCalls, 1);
-  assert.equal(hostI18n.hasLocaleBundle('ja'), true);
-  assert.equal(hostI18n.t('host.common.save', null, 'ja'), '保存する');
-  assert.equal(hostI18n.t('host.common.cancel', null, 'ja'), en['host.common.cancel']);
-  assert.equal(hostI18n.t('non.existent.key', null, 'ja'), 'non.existent.key');
+  assert.equal(browserI18n.hasLocaleBundle('ja'), true);
+  assert.equal(browserI18n.t('host.common.save', null, 'ja'), '保存する');
+  assert.equal(browserI18n.t('host.common.cancel', null, 'ja'), en['host.common.cancel']);
+  assert.equal(browserI18n.t('non.existent.key', null, 'ja'), 'non.existent.key');
 });
 
 test('host-runtime switches to en with zero Chinese text across settings tabs and restores zh-CN', async () => {

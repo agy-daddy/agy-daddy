@@ -17,7 +17,9 @@ const {
   validatePluginLocaleParity,
   validateSettingsSchemaBilingual,
   validateWebPluginLocales,
-  validateZhCnDictionaries
+  validateZhCnDictionaries,
+  validateHostLocales,
+  validateMonorepoI18nGate
 } = require(path.join(ROOT_DIR, 'scripts', 'monorepo.js'));
 
 test('monorepo verify:gates passes all 12 static and registry governance gates', () => {
@@ -167,7 +169,33 @@ test('Gate 13: i18n static gate catches missing locale keys, empty strings, non-
       fs.writeFileSync(path.join(dictDir, `${loc}.json`), JSON.stringify({ exact: loc === 'ko' ? {} : { Hello: 'Hi' }, patterns: [] }));
     }
     assert.throws(() => validateZhCnDictionaries(dictDir), /ko\.json must contain a non-empty "exact" dictionary/);
+
+    // 7. host 10-locale gate: passes when all 10 match, catches missing file, missing key, empty value, and placeholder mismatch
+    const hostDir = path.join(tmp, 'host-locales');
+    fs.mkdirSync(hostDir, { recursive: true });
+    for (const loc of webLocales) {
+      fs.writeFileSync(path.join(hostDir, `${loc}.json`), JSON.stringify({ greeting: 'Hi {name}' }));
+    }
+    assert.equal(validateHostLocales(hostDir), 10);
+
+    // Placeholder mismatch
+    fs.writeFileSync(path.join(hostDir, 'fr.json'), JSON.stringify({ greeting: 'Bonjour {user}' }));
+    assert.throws(() => validateHostLocales(hostDir), /fr\.json placeholder mismatch for key "greeting"/);
+
+    // Missing key
+    fs.writeFileSync(path.join(hostDir, 'fr.json'), JSON.stringify({}));
+    assert.throws(() => validateHostLocales(hostDir), /fr\.json missing key\(s\): greeting/);
+
+    // Missing locale file
+    fs.unlinkSync(path.join(hostDir, 'fr.json'));
+    assert.throws(() => validateHostLocales(hostDir), /missing agy-daddy-host\/locales\/fr\.json/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('Gate 13: validateMonorepoI18nGate validates real repo host 10 locales', () => {
+  const summary = validateMonorepoI18nGate(path.resolve(__dirname, '..', '..'));
+  assert.equal(summary.ok, true);
+  assert.equal(summary.hostLocalesCount, 10);
 });

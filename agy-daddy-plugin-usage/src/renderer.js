@@ -427,7 +427,7 @@ function formatTierChipLabel(settings = {}, summary = null, locale = 'zh-CN') {
 }
 
 function normalizeUsageSettings(raw = {}) {
-  const src = raw && typeof raw === 'object' ? raw : {};
+  const src = /** @type {Record<string, any>} */ (raw && typeof raw === 'object' ? raw : {});
   const budgetCfg = normalizeBudgetSettings(src);
   return {
     activePeriod: normalizePeriodKey(src.activePeriod),
@@ -1660,7 +1660,7 @@ async function mount(ctx) {
     });
     hexRow.appendChild(copyBtn);
 
-    const EyeDropperCtor = docRef?.defaultView?.EyeDropper || globalThis.window?.EyeDropper || globalThis.EyeDropper;
+    const EyeDropperCtor = /** @type {any} */ (docRef?.defaultView)?.EyeDropper || /** @type {any} */ (globalThis.window)?.EyeDropper || /** @type {any} */ (globalThis).EyeDropper;
     if (typeof EyeDropperCtor === 'function') {
       const eyeBtn = buildEl(docRef, 'button', 'ag-color-picker-btn', t(activeLocale, 'heatmap.eyedropper', '吸管取色'));
       eyeBtn.type = 'button';

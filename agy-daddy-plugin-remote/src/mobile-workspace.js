@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const crypto = require('node:crypto');
@@ -368,6 +369,7 @@ function resolveRealRoots(roots) {
  * Resolves a path strictly inside `realBase` (and optionally `allowedRealRoots`),
  * blocking lexical traversal, out-of-root absolute paths, and symlink/dangling-symlink escapes.
  */
+/** @param {{ realBase: any, allowedRealRoots?: any, relPath?: string, mustExist?: boolean, forWrite?: boolean }} opts */
 function resolveWithinBase({ realBase, allowedRealRoots, relPath = '', mustExist = true, forWrite = false }) {
   if (typeof relPath !== 'string' || relPath.includes('\0')) {
     return { ok: false, statusCode: 400, error: 'INVALID_PATH' };
@@ -780,6 +782,7 @@ function createMobileWorkspaceService({
     return { ok: true, roots };
   }
 
+  /** @param {Record<string, any>} [opts] */
   function listTree({ root, path: relPath = '', depth = 2 } = {}) {
     const resolved = resolveRootAndTarget({ root, relPath, mustExist: true });
     if (!resolved.ok) return resolved;
@@ -817,6 +820,7 @@ function createMobileWorkspaceService({
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   function readFile({ root, path: relPath, maxBytes } = {}) {
     if (typeof relPath !== 'string' || !relPath) {
       return { ok: false, statusCode: 400, error: 'INVALID_PATH' };
@@ -845,6 +849,7 @@ function createMobileWorkspaceService({
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   function prepareWriteTarget({ root, path: relPath, content } = {}) {
     if (typeof relPath !== 'string' || !relPath) {
       return { ok: false, statusCode: 400, error: 'INVALID_PATH' };
@@ -885,6 +890,7 @@ function createMobileWorkspaceService({
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   function writeFile({ root, path: relPath, content } = {}) {
     const prep = prepareWriteTarget({ root, path: relPath, content });
     if (!prep.ok) return prep;
@@ -931,6 +937,7 @@ function createMobileWorkspaceService({
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function getGitDiff({ root, path: relPath } = {}) {
     if (relPath !== undefined && relPath !== null && relPath !== '') {
       const argCheck = validateSafeGitArg(relPath, 'INVALID_PATH');
@@ -1064,6 +1071,7 @@ function createMobileWorkspaceService({
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function listWorktrees({ root, refresh = false } = {}) {
     const rootRes = resolveRootOnly(root);
     if (!rootRes.ok) return rootRes;
@@ -1109,6 +1117,7 @@ function createMobileWorkspaceService({
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function gitStage({ root, paths, unstage = false } = {}) {
     const rootRes = resolveRootOnly(root);
     if (!rootRes.ok) return rootRes;
@@ -1161,6 +1170,7 @@ function createMobileWorkspaceService({
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function gitCommit({ root, message } = {}) {
     const rootRes = resolveRootOnly(root);
     if (!rootRes.ok) return rootRes;
@@ -1193,6 +1203,7 @@ function createMobileWorkspaceService({
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function gitPush({ root, remote, branch } = {}) {
     const rootRes = resolveRootOnly(root);
     if (!rootRes.ok) return rootRes;
@@ -1282,6 +1293,7 @@ function createMobileWorkspaceService({
     return { ok: true, targetPath: target };
   }
 
+  /** @param {Record<string, any>} [opts] */
   function prepareWorktreeTarget({ root, action, path: wtPath, branch, createBranch = false } = {}) {
     const rootRes = resolveRootOnly(root);
     if (!rootRes.ok) return rootRes;
@@ -1343,6 +1355,7 @@ function createMobileWorkspaceService({
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function gitWorktree({ root, action, path: wtPath, branch, createBranch = false } = {}) {
     const prep = prepareWorktreeTarget({ root, action, path: wtPath, branch, createBranch });
     if (!prep.ok) return prep;

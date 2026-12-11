@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -255,6 +256,7 @@ function computeCommonParent(pathsList) {
   return best;
 }
 
+/** @param {Record<string, any>} [opts] */
 async function detectShortcuts({ getDefaultSessionPath, getProjectRootPaths, gdriveScanRoots, timeoutMs = MOUNT_PROBE_TIMEOUT_MS } = {}) {
   const shortcuts = [];
   const seen = new Set();
@@ -328,6 +330,7 @@ function createWorkspaceBrowser(options = {}) {
     : () => [];
   const gdriveScanRoots = options.gdriveScanRoots;
 
+  /** @param {Record<string, any>} [opts] */
   async function browse({ path: rawPath, showHidden = false } = {}) {
     const requestedRaw = typeof rawPath === 'string' && rawPath.trim()
       ? rawPath.trim()
@@ -462,6 +465,7 @@ function createWorkspaceBrowser(options = {}) {
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function mkdir({ parentDir, name } = {}) {
     const cleanName = typeof name === 'string' ? name.trim() : '';
     if (

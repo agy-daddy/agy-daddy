@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const crypto = require('node:crypto');
@@ -233,6 +234,7 @@ function acceptWebSocket(req, socket, head = Buffer.alloc(0)) {
     socket.setKeepAlive(true, 15000);
   }
 
+  /** @type {any} */
   const emitter = new EventEmitter();
   emitter.readyState = 'OPEN';
 
@@ -517,6 +519,7 @@ class RingBuffer64K {
 }
 
 class PtySession extends EventEmitter {
+  /** @param {Record<string, any>} [opts] */
   constructor({ sessionId, cwd, realCwd = null, worktreeId = null, cols = 80, rows = 24, pythonBin = 'python3', spawnFn = spawn } = {}) {
     super();
     this.sessionId = sessionId || crypto.randomUUID();
@@ -571,7 +574,7 @@ class PtySession extends EventEmitter {
     this.child.on('error', (err) => {
       this.alive = false;
       this.endedAt = this.endedAt || Date.now();
-      const errMsg = `\r\n[PTY spawn failed: ${err?.code || err?.message || 'UNKNOWN_ERROR'}]\r\n`;
+      const errMsg = `\r\n[PTY spawn failed: ${/** @type {any} */ (err)?.code || err?.message || 'UNKNOWN_ERROR'}]\r\n`;
       this.ring.push(Buffer.from(errMsg, 'utf8'));
       for (const ws of Array.from(this.clients)) {
         ws.sendText(errMsg);
@@ -625,7 +628,7 @@ class PtySession extends EventEmitter {
     this.cols = nextCols;
     this.rows = nextRows;
     this.lastActivityAt = Date.now();
-    const ctrlPipe = this.child?.stdio?.[3];
+    const ctrlPipe = /** @type {any} */ (this.child?.stdio?.[3]);
     if (!this.alive || this.disposed || !ctrlPipe || ctrlPipe.destroyed) {
       return false;
     }
@@ -710,7 +713,7 @@ class PtySession extends EventEmitter {
     this.clients.clear();
 
     try { this.child?.stdin?.end(); } catch {}
-    try { this.child?.stdio?.[3]?.end(); } catch {}
+    try { /** @type {any} */ (this.child?.stdio?.[3])?.end(); } catch {}
 
     if (this.child && this.child.exitCode === null && !this.child.killed) {
       try {
@@ -757,6 +760,7 @@ function resolveAllowedRoots(allowedRoots) {
 /**
  * Manages isolated PTY sessions backed by python3 pty.openpty and RFC 6455 WebSocket.
  */
+/** @param {Record<string, any>} [opts] */
 function createPtyManager({
   allowedRoots = [],
   defaultCwd = '',
@@ -1023,6 +1027,7 @@ function createPtyManager({
     return closed ? { ...closed } : null;
   }
 
+  /** @param {Record<string, any>} [opts] */
   function getOrCreateSession({ sessionId, cwd, cols = 80, rows = 24 } = {}) {
     if (disposed) {
       return { ok: false, statusCode: 503, error: 'PTY_MANAGER_DISPOSED' };

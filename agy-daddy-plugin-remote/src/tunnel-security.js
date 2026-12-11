@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const crypto = require('node:crypto');
@@ -312,6 +313,10 @@ function generateConfirmCode() {
   return crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
 }
 
+/**
+ * @param {string} secret
+ * @param {Record<string, any>} [opts]
+ */
 function createConfirmToken(secret, { action = '', ttlMs, now = Date.now(), deviceId = '', confirmId = '', targetHash = '' } = {}) {
   const key = String(secret || '');
   if (!key) {
@@ -337,6 +342,11 @@ function createConfirmToken(secret, { action = '', ttlMs, now = Date.now(), devi
   return `${payloadB64}.${sig}`;
 }
 
+/**
+ * @param {string} token
+ * @param {string} secret
+ * @param {Record<string, any>} [opts]
+ */
 function verifyConfirmToken(token, secret, { action = '', now = Date.now(), consumeNonce, deviceId = '', confirmId = '', targetHash = '' } = {}) {
   if (typeof token !== 'string' || typeof secret !== 'string' || !token || !secret) {
     return false;

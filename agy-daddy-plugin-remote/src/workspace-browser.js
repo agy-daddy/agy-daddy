@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -255,6 +256,7 @@ function computeCommonParent(pathsList) {
   return best;
 }
 
+/** @param {Record<string, any>} [opts] */
 async function discoverGoogleDriveMounts({ gdriveScanRoots, timeoutMs = MOUNT_PROBE_TIMEOUT_MS } = {}) {
   const home = os.homedir();
   const scanRoots = Array.isArray(gdriveScanRoots)
@@ -294,6 +296,7 @@ async function discoverGoogleDriveMounts({ gdriveScanRoots, timeoutMs = MOUNT_PR
   return found;
 }
 
+/** @param {Record<string, any>} [opts] */
 async function detectShortcuts({ getDefaultSessionPath, getProjectRootPaths, gdriveScanRoots, timeoutMs = MOUNT_PROBE_TIMEOUT_MS } = {}) {
   const shortcuts = [];
   const seen = new Set();
@@ -375,6 +378,7 @@ function createWorkspaceBrowser(options = {}) {
     return allowedRoots.some((root) => isSameOrInside(targetRealPath, root));
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function browse({ path: rawPath, showHidden = false } = {}) {
     const allowedRoots = resolveAllowedRoots();
     let requestedRaw = typeof rawPath === 'string' && rawPath.trim()
@@ -559,6 +563,7 @@ function createWorkspaceBrowser(options = {}) {
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function mkdir({ parentDir, name } = {}) {
     const allowedRoots = resolveAllowedRoots();
     const cleanName = typeof name === 'string' ? name.trim() : '';

@@ -52,6 +52,7 @@ function applyTypePrefix(subject = '', nextType = 'feat') {
   return `${nextType}: ${s}`;
 }
 
+/** @param {Record<string, any>} opts */
 function createGitDeliveryBar({
   ctx,
   doc,

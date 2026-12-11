@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const { execFileSync } = require('node:child_process');
@@ -612,6 +613,9 @@ function pickNonEmptyString(...values) {
 /**
  * Creates a persisted store for workspace projects, groups, pinned sessions, and overrides.
  * The optional `now` function returns milliseconds for cache expiry checks.
+ */
+/**
+ * @param {Record<string, any>} [opts]
  */
 function createWorkspaceMetaStore({
   storage = null,
@@ -1364,6 +1368,7 @@ function createWorkspaceMetaStore({
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   function createProject({ name, rootPath, groupId = null, createDir = false, source = 'local', remote = null, icon = undefined } = {}) {
     const iconCheck = sanitizeEntityIcon(icon);
     if (!iconCheck.ok) {
@@ -1765,6 +1770,7 @@ function createWorkspaceMetaStore({
     return outcome;
   }
 
+  /** @param {Record<string, any>} [opts] */
   function createGroup({ name, icon = undefined } = {}) {
     const cleanName = typeof name === 'string' ? name.trim() : '';
     if (!cleanName) {
@@ -2076,6 +2082,10 @@ function createWorkspaceMetaStore({
     return { ok: true, cascadeId: cleanCid, createdAt };
   }
 
+  /**
+   * @param {string} cascadeId
+   * @param {Record<string, any>} [opts]
+   */
   function recordSessionCompletion(cascadeId, { completedAt, stepCount } = {}) {
     const cleanCid = typeof cascadeId === 'string' ? cascadeId.trim() : '';
     if (!cleanCid) {
@@ -2100,6 +2110,10 @@ function createWorkspaceMetaStore({
     return { ok: true, cascadeId: cleanCid, ...entry };
   }
 
+  /**
+   * @param {string} cascadeId
+   * @param {Record<string, any>} [opts]
+   */
   function markSessionRead(cascadeId, { lastReadAt, lastReadStepCount, unread } = {}) {
     const cleanCid = typeof cascadeId === 'string' ? cascadeId.trim() : '';
     if (!cleanCid) {

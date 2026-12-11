@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const crypto = require('node:crypto');
@@ -134,6 +135,7 @@ function extractReadonlySessionSummary(trajectoryResp, maxChars = MAX_SESSION_SU
   return truncateChars(recentTurns.join('\n\n'), maxChars);
 }
 
+/** @param {Record<string, any>} [opts] */
 function buildSideChatPrompt({
   prompt,
   history = [],
@@ -204,6 +206,7 @@ function extractModelCandidates(catalog) {
  * Read-only isolated Side Chat service backed exclusively by GetModelResponse.
  * Never mutates main Cascade trajectories or consumes main session context.
  */
+/** @param {Record<string, any>} [opts] */
 function createSideChatService({ rpc, harnessAdapter = null, securityHeaders = {} } = {}) {
   const activeRequests = new Map();
 
@@ -237,6 +240,7 @@ function createSideChatService({ rpc, harnessAdapter = null, securityHeaders = {
 
   async function invokeGetModelResponse(promptText, candidates, state) {
     if (!rpc || typeof rpc.call !== 'function') {
+      /** @type {Error & { code?: string, statusCode?: number }} */
       const err = new Error('RPC_UNAVAILABLE');
       err.code = 'RPC_UNAVAILABLE';
       err.statusCode = 503;

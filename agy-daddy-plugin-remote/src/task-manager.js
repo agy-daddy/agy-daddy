@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const { Buffer } = require('node:buffer');

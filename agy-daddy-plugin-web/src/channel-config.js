@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const crypto = require('node:crypto');
@@ -250,6 +251,7 @@ function isLocalBindAddress(host) {
  * Resolve the listen address for a channel set. `mode` may force the choice,
  * `auto` widens only when a channel actually needs a non-loopback socket.
  */
+/** @param {Record<string, any>} [opts] */
 function resolveBindHost({ channels, mode } = {}) {
   const normalizedMode = normalizeBindHostMode(mode);
   if (normalizedMode === 'loopback') return LOOPBACK_BIND_HOST;
@@ -258,6 +260,7 @@ function resolveBindHost({ channels, mode } = {}) {
 }
 
 function bindHostError(code, message) {
+  /** @type {Error & { code?: string }} */
   const err = new Error(`${code}: ${message}`);
   err.code = code;
   return err;
@@ -435,6 +438,10 @@ function safeTokenEqual(provided, expected) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+/**
+ * @param {string} secret
+ * @param {Record<string, any>} [opts]
+ */
 function createConfirmToken(secret, { action = '', ttlMs, scope = 'action', now = Date.now() } = {}) {
   const key = String(secret || '');
   if (!key) throw new Error('CONFIRM_SECRET_REQUIRED');

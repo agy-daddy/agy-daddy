@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const USD_TO_CNY_RATE = 7.25;
@@ -416,7 +417,7 @@ function filterCallsBySource(calls = [], scope = {}) {
 }
 
 function resolveSubscriptionCost(plan = {}) {
-  const p = (plan && typeof plan === 'object') ? plan : {};
+  const p = /** @type {Record<string, any>} */ ((plan && typeof plan === 'object') ? plan : {});
   const hasExplicitRegionalConfig = Boolean(
     p.subscriptionRegion ||
     p.region ||
@@ -853,6 +854,10 @@ function alignRollingWindow(anchorResetMs, durationMs, nowMs) {
   return { startAtMs, endAtMs };
 }
 
+/**
+ * @param {Record<string, any>} [input]
+ * @param {number} [nowMs]
+ */
 function resolveCycleWindow(input = {}, nowMs = Date.now()) {
   const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
   if (!input || typeof input !== 'object') {
@@ -1721,7 +1726,7 @@ class LedgerManager {
       this._flushTimer = null;
       void this.flushAsync().catch(() => {});
     }, waitMs);
-    if (typeof timer.unref === 'function') timer.unref();
+    if (typeof /** @type {any} */ (timer).unref === 'function') /** @type {any} */ (timer).unref();
     this._flushTimer = timer;
   }
 

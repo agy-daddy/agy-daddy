@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const {
@@ -45,7 +46,7 @@ function parseBudgetThresholds(raw) {
 }
 
 function normalizeBudgetSettings(raw = {}) {
-  const src = raw && typeof raw === 'object' ? raw : {};
+  const src = /** @type {Record<string, any>} */ (raw && typeof raw === 'object' ? raw : {});
   const budgetEnabled = Boolean(src.budgetEnabled);
   const budgetPeriod = VALID_BUDGET_PERIODS.includes(src.budgetPeriod) ? src.budgetPeriod : 'month';
   const budgetMetric = VALID_BUDGET_METRICS.includes(src.budgetMetric) ? src.budgetMetric : 'cost';

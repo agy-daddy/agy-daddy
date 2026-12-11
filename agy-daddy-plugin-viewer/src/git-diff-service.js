@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -69,6 +70,7 @@ function buildSanitizedGitEnv(baseEnv = process.env) {
 
 function execSafeGit(cwd, subcommand, args = [], options = {}) {
   if (!ALLOWED_GIT_SUBCOMMANDS.has(subcommand)) {
+    /** @type {Error & { code?: string }} */
     const err = new Error(`Forbidden git subcommand: ${String(subcommand)}`);
     err.code = ERROR_CODES.GIT_WRITE_FORBIDDEN;
     return Promise.reject(err);
@@ -228,6 +230,7 @@ function createGitDiffService(options = {}) {
     return res.ok ? res.stdout.length : null;
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function getWorkspaceChanges({ rootHint = '', scope: rawScope, filterText = '', settings = {}, host = null } = {}) {
     const scope = normalizeScope(rawScope || settings.diffDefaultScope);
     const allowedRealRoots = typeof resolveAllowedRoots === 'function'
@@ -337,6 +340,7 @@ function createGitDiffService(options = {}) {
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function getFileDiff({
     filePath,
     scope: rawScope,
@@ -643,6 +647,7 @@ function createGitDiffService(options = {}) {
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function getContextLines({
     filePath,
     scope: rawScope,

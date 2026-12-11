@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const crypto = require('node:crypto');
@@ -826,7 +827,7 @@ class MobileRemoteServer {
       });
     });
 
-    await new Promise((resolve, reject) => {
+    await /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
       const onError = (err) => {
         this.server.removeListener('listening', onListen);
         reject(err);
@@ -840,7 +841,7 @@ class MobileRemoteServer {
       this.server.once('error', onError);
       this.server.once('listening', onListen);
       this.server.listen(this.requestedPort, this.host);
-    });
+    }));
 
     if (!this.maintenanceTimer) {
       this.maintenanceTimer = setInterval(() => {
@@ -1085,7 +1086,7 @@ class MobileRemoteServer {
   async _buildConfirmTargetBinding(action, { method = 'POST', pathname = '', urlObj = null, body = {}, isConfirmRequestEndpoint = false } = {}) {
     const cleanAction = String(action || '').trim();
     const cleanPath = String(pathname || cleanAction || '').trim();
-    const safeBody = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+    const safeBody = /** @type {Record<string, any>} */ (body && typeof body === 'object' && !Array.isArray(body) ? body : {});
 
     if (cleanAction === '/ws/pty' || cleanPath === '/ws/pty') {
       const targetSrc = safeBody.target && typeof safeBody.target === 'object' ? safeBody.target : safeBody;
@@ -2336,6 +2337,7 @@ class MobileRemoteServer {
     const contentType = STATIC_MIME_TYPES[ext] || 'application/octet-stream';
     const isImmutableAsset = rawRel.startsWith('assets/');
     const authToken = typeof opts?.authToken === 'string' && opts.authToken ? opts.authToken : '';
+    /** @type {Record<string, any>} */
     const headers = {
       ...SECURITY_HEADERS,
       'Content-Type': contentType,
@@ -4455,7 +4457,7 @@ class MobileRemoteServer {
       try { sock.destroy(); } catch {}
     }
     this.sockets.clear();
-    await new Promise((resolve) => srv.close(() => resolve()));
+    await /** @type {Promise<void>} */ (new Promise((resolve) => srv.close(() => resolve())));
   }
 }
 

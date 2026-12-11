@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const MAX_WORD_LINE_CHARS = 1024;

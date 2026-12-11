@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -532,6 +533,7 @@ async function activate(host) {
         const rawResp = resPayload?.response ?? resPayload?.text ?? '';
         const cleaned = cleanCommitMessageOutput(rawResp);
         if (!cleaned) {
+          /** @type {Error & { status?: number }} */
           const emptyErr = new Error('Model returned empty or non-conventional commit message');
           emptyErr.status = 200;
           throw emptyErr;

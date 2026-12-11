@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const VALID_COLOR_SCHEMES = Object.freeze([
@@ -623,7 +624,7 @@ function resolveEffectivePalette(panelNode, schemeId = 'default', customHeatLeve
     if (!parsedCustomHeat) return base;
     return Object.freeze({
       ...base,
-      heatLevels: Object.freeze(resolveHeatmapLevels(base.heatLevels, parsedCustomHeat))
+      heatLevels: Object.freeze(resolveHeatmapLevels([...base.heatLevels], parsedCustomHeat))
     });
   }
 

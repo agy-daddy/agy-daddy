@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('fs');
@@ -131,6 +132,7 @@ function getDefaultCliBrainDirs() {
   return [path.join(home, '.gemini', 'antigravity-cli', 'brain')];
 }
 
+/** @param {Record<string, any>} [opts] */
 async function discoverConversationCandidates({
   rpc,
   conversationsDirs = null,
@@ -269,6 +271,7 @@ function collectTranscriptFiles(brainDir, sourceTag, outList, visited, depth = 0
   }
 }
 
+/** @param {Record<string, any>} [opts] */
 function scanTranscriptBackfill({ brainEntries = [], ledger, cursor, shouldAbort = () => false } = {}) {
   const jobs = [];
   const visited = new Set();
@@ -577,6 +580,7 @@ function resolveEarliestCallDate(calls = []) {
   return earliest;
 }
 
+/** @param {Record<string, any>} [opts] */
 async function runHistoryBackfill({
   rpc,
   ledger,
@@ -745,6 +749,7 @@ async function runHistoryBackfill({
   };
 }
 
+/** @param {Record<string, any>} [opts] */
 function repairLedgerFromTranscripts({
   ledger,
   storage = null,

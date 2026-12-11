@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const crypto = require('node:crypto');
@@ -162,6 +163,7 @@ function isPlainObject(val) {
 }
 
 function createAdapterError(message, statusCode, code) {
+  /** @type {Error & { statusCode?: number, code?: string }} */
   const err = new Error(message);
   err.statusCode = statusCode;
   err.code = code;
@@ -1492,6 +1494,7 @@ const CONFIRM_INTERACTION_FIELDS = [
   'sendCommandInput'
 ];
 
+/** @param {Record<string, any>} opts */
 function buildApprovalInteractionPayload({ step, allow, payload = {} }) {
   const reqInteraction = isPlainObject(step?.requestedInteraction?.interaction)
     ? step.requestedInteraction.interaction
@@ -1662,6 +1665,7 @@ function buildAskQuestionResponses(step, answers, payload = {}) {
   return responses;
 }
 
+/** @param {Record<string, any>} [opts] */
 function createHarnessAdapter({
   rpc,
   detailTimeoutMs = DEFAULT_DETAIL_TIMEOUT_MS,
@@ -2294,6 +2298,10 @@ function createHarnessAdapter({
       }
     },
 
+    /**
+     * @param {string} cascadeId
+     * @param {Record<string, any>} [opts]
+     */
     async pollDelta(cascadeId, { afterSeq } = {}) {
       const id = assertCascadeId(cascadeId);
       const cursor = getOrCreateCursor(id);
@@ -2385,6 +2393,7 @@ function createHarnessAdapter({
       return { ok: true };
     },
 
+    /** @param {Record<string, any>} [opts] */
     async createSession({ title, workspaceUri } = {}) {
       const baseParams = {
         source: 'CORTEX_TRAJECTORY_SOURCE_CASCADE_CLIENT',
@@ -2407,6 +2416,10 @@ function createHarnessAdapter({
       };
     },
 
+    /**
+     * @param {string} cascadeId
+     * @param {Record<string, any>} [opts]
+     */
     async sendMessage(cascadeId, { text, modelId, thinkingLevel, mode, attachments, images, dispatchMode } = {}) {
       const id = assertCascadeId(cascadeId);
       invalidateDetailCache(id);
@@ -2635,6 +2648,10 @@ function createHarnessAdapter({
       }
     },
 
+    /**
+     * @param {string} cascadeId
+     * @param {Record<string, any>} [opts]
+     */
     async forkSession(cascadeId, { target = 'FORK_TARGET_CURRENT_WORKSPACE', forkAtStepIndex } = {}) {
       const id = assertCascadeId(cascadeId);
       if (rpc?.capabilities?.nativeForkRpc === false) {
@@ -2871,7 +2888,7 @@ function createHarnessAdapter({
         : (Number.isInteger(step?.stepIndex) ? step.stepIndex : idx);
 
       const responses = buildAskQuestionResponses(step, answers, payload);
-      const cancelled = Boolean(payload?.cancelled || answers?.cancelled);
+      const cancelled = Boolean(payload?.cancelled || /** @type {any} */ (answers)?.cancelled);
 
       await rpc.call('HandleCascadeUserInteraction', {
         cascadeId: id,

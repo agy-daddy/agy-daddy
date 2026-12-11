@@ -159,7 +159,11 @@ async function copyText(text) {
   return false;
 }
 
-function renderStatusCard(doc, { title, desc, danger = false, actions = [] }) {
+/**
+ * @param {any} doc
+ * @param {{ title: any, desc?: any, danger?: boolean, actions?: any[] }} opts
+ */
+function renderStatusCard(doc, { title, desc = '', danger = false, actions = [] }) {
   const actionEls = actions.map((act, idx) => createEl(doc, 'button', {
     type: 'button',
     className: (act.primary ?? idx === 0) ? 'agy-v-btn agy-v-btn-primary' : 'agy-v-btn',

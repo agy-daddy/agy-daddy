@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -370,6 +371,7 @@ function getCachedGzip(cacheKey, buf) {
 function sendJson(res, statusCode, payload, extraHeaders = {}) {
   if (res.writableEnded) return;
   const rawBuf = Buffer.from(JSON.stringify(payload), 'utf8');
+  /** @type {Record<string, any>} */
   const headers = {
     'Content-Type': 'application/json; charset=utf-8',
     ...SECURITY_HEADERS,
@@ -407,6 +409,7 @@ function sendActionResult(res, result, defaultOkStatus = 200) {
   sendJson(res, status, { ok: true, data: result });
 }
 
+/** @param {{ id?: any, event: any, data: any }} frame */
 function formatSseFrame({ id, event, data }) {
   const lines = [];
   if (id !== undefined && id !== null) lines.push(`id: ${id}`);
@@ -667,12 +670,14 @@ class WebServer {
     return Boolean(this.getEnableNotifications ? this.getEnableNotifications() : this.enableNotifications);
   }
 
+  /** @param {Record<string, any>} [opts] */
   updateNotificationConfig({ enableNotifications } = {}) {
     if (enableNotifications !== undefined) {
       this.enableNotifications = Boolean(enableNotifications);
     }
   }
 
+  /** @param {Record<string, any>} [opts] */
   setAuthMaterial({ pairingToken, confirmSecret, proxySecret, authEpoch, tokenSource, pinConfig, rotateRemoteSession } = {}) {
     if (typeof pairingToken === 'string' && pairingToken) {
       this.pairingToken = pairingToken;
@@ -845,6 +850,7 @@ class WebServer {
    * Apply a live access-policy change. Returns true when the listen address
    * must be rebound (channel or bind-host change).
    */
+  /** @param {Record<string, any>} [opts] */
   updateAccessConfig({ channels, bindHostMode, permissionLevel, tunnelHostname } = {}) {
     const nextChannels = channels === undefined ? this.channels : normalizeChannelConfig(channels);
     const nextMode = bindHostMode === undefined ? this.bindHostMode : normalizeBindHostMode(bindHostMode);
@@ -938,6 +944,11 @@ class WebServer {
     };
   }
 
+  /**
+   * @param {string} eventName
+   * @param {any} data
+   * @param {Record<string, any>} [opts]
+   */
   broadcast(eventName, data, { sessionId } = {}) {
     const id = ++this._nextEventId;
     const entry = {
@@ -980,7 +991,7 @@ class WebServer {
       socket.on('close', () => this._sockets.delete(socket));
     });
 
-    await new Promise((resolve, reject) => {
+    await /** @type {Promise<void>} */ (new Promise((resolve, reject) => {
       const onError = (err) => {
         srv.removeListener('listening', onListen);
         reject(err);
@@ -995,7 +1006,7 @@ class WebServer {
       srv.once('error', onError);
       srv.once('listening', onListen);
       srv.listen(this.requestedPort, this.host);
-    });
+    }));
 
     return {
       host: this.host,
@@ -1028,7 +1039,7 @@ class WebServer {
     }
     this._sockets.clear();
 
-    await new Promise((resolve) => srv.close(() => resolve()));
+    await /** @type {Promise<void>} */ (new Promise((resolve) => srv.close(() => resolve())));
   }
 
   _hasValidSessionCookie(req, channel = 'loopback') {
@@ -2092,6 +2103,7 @@ class WebServer {
           const timer = setTimeout(() => {
             if (settled) return;
             settled = true;
+            /** @type {Error & { statusCode?: number, code?: string }} */
             const err = new Error('Session timeline request timed out');
             err.statusCode = 504;
             err.code = 'SESSION_DETAIL_TIMEOUT';
@@ -4277,6 +4289,7 @@ class WebServer {
     const isImmutableAsset = relFromRoot.startsWith('assets/');
     const stat = fs.statSync(targetFile);
     let content = fs.readFileSync(targetFile);
+    /** @type {Record<string, any>} */
     const headers = {
       'Content-Type': contentType,
       ...SECURITY_HEADERS,

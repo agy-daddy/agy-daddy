@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const crypto = require('node:crypto');
@@ -153,6 +154,7 @@ function resolveRealRoots(roots) {
  * `allowedRealRoots`), blocking lexical traversal, out-of-root absolute paths,
  * and escaping symlinks (including dangling symlinks).
  */
+/** @param {{ realBase: any, allowedRealRoots?: any, relPath?: string, mustExist?: boolean, forWrite?: boolean }} opts */
 function resolveWithinBase({ realBase, allowedRealRoots, relPath = '', mustExist = true, forWrite = false }) {
   if (typeof relPath !== 'string' || relPath.includes('\0')) {
     return { ok: false, statusCode: 400, error: 'INVALID_PATH' };
@@ -638,6 +640,7 @@ function createWorkspaceService({
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   function listTree({ root, path: relPath = '', depth = 2 } = {}) {
     const resolved = resolveRootAndTarget({ root, relPath, mustExist: true });
     if (!resolved.ok) return resolved;
@@ -670,6 +673,7 @@ function createWorkspaceService({
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   function readFile({ root, path: relPath, maxBytes } = {}) {
     if (typeof relPath !== 'string' || !relPath) {
       return { ok: false, statusCode: 400, error: 'INVALID_PATH' };
@@ -693,6 +697,7 @@ function createWorkspaceService({
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   function writeFile({ root, path: relPath, content } = {}) {
     if (typeof relPath !== 'string' || !relPath) {
       return { ok: false, statusCode: 400, error: 'INVALID_PATH' };
@@ -757,6 +762,7 @@ function createWorkspaceService({
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   function mkdir({ root, path: relPath } = {}) {
     if (typeof relPath !== 'string' || !relPath.trim()) {
       return { ok: false, statusCode: 400, error: 'INVALID_PATH' };
@@ -781,6 +787,7 @@ function createWorkspaceService({
     }
   }
 
+  /** @param {Record<string, any>} [opts] */
   function renamePath({ root, fromPath, toPath } = {}) {
     if (typeof fromPath !== 'string' || !fromPath.trim() || typeof toPath !== 'string' || !toPath.trim()) {
       return { ok: false, statusCode: 400, error: 'INVALID_PATH' };
@@ -814,6 +821,7 @@ function createWorkspaceService({
     }
   }
 
+  /** @param {Record<string, any>} [opts] */
   function deletePath({ root, path: relPath, recursive = false } = {}) {
     if (typeof relPath !== 'string' || !relPath.trim()) {
       return { ok: false, statusCode: 400, error: 'INVALID_PATH' };
@@ -840,6 +848,7 @@ function createWorkspaceService({
     }
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function getGitDiff({ root, path: relPath } = {}) {
     if (relPath !== undefined && relPath !== null && relPath !== '') {
       const argCheck = validateSafeGitArg(relPath, 'INVALID_PATH');
@@ -923,6 +932,7 @@ function createWorkspaceService({
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function listWorktrees({ root, refresh = false } = {}) {
     const resolved = resolveRootAndTarget({ root, relPath: '', mustExist: true });
     if (!resolved.ok) return resolved;
@@ -967,6 +977,7 @@ function createWorkspaceService({
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function gitStage({ root, paths, unstage = false, all = false } = {}) {
     const repoCheck = await ensureGitRepoRoot(root);
     if (!repoCheck.ok) return repoCheck;
@@ -1035,6 +1046,7 @@ function createWorkspaceService({
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function gitCommit({ root, message } = {}) {
     const repoCheck = await ensureGitRepoRoot(root);
     if (!repoCheck.ok) return repoCheck;
@@ -1070,6 +1082,7 @@ function createWorkspaceService({
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function gitPush({ root, remote, branch, setUpstream = false } = {}) {
     const repoCheck = await ensureGitRepoRoot(root);
     if (!repoCheck.ok) return repoCheck;
@@ -1187,6 +1200,7 @@ function createWorkspaceService({
     return { ok: true, targetPath: target };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function gitWorktree({ root, action, path: wtPath, branch, createBranch = false } = {}) {
     const rawAct = typeof action === 'string' ? action.trim().toLowerCase() : '';
     const act = rawAct === 'create' ? 'add' : rawAct;

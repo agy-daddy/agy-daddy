@@ -2,6 +2,10 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const hostI18n = require('../src/renderer/host-i18n');
+const { renderDiagnosticsPageHtml } = require('../src/core/diagnostics-page');
 const { createHostRuntime } = require('../src/renderer/host-runtime');
 const { createMockDocument, createMockElement } = require('../sdk/mock-harness');
 const { mountExternalAgentsPanel } = require('../src/renderer/external-agents-ui');
@@ -267,4 +271,143 @@ test('lifecycle.validateTargetAppPath and cli --app-path support English locale 
     if (prev === undefined) delete process.env.AGY_DADDY_LOCALE;
     else process.env.AGY_DADDY_LOCALE = prev;
   }
+});
+
+test('locales/zh-CN.json and locales/en.json have 100% key and placeholder parity', () => {
+  const zhPath = path.join(__dirname, '..', 'locales', 'zh-CN.json');
+  const enPath = path.join(__dirname, '..', 'locales', 'en.json');
+  const zh = JSON.parse(fs.readFileSync(zhPath, 'utf8'));
+  const en = JSON.parse(fs.readFileSync(enPath, 'utf8'));
+  const zhKeys = Object.keys(zh).sort();
+  const enKeys = Object.keys(en).sort();
+  assert.deepEqual(enKeys, zhKeys, 'en.json and zh-CN.json must have identical keys');
+  assert.ok(zhKeys.length >= 1100, `expected >= 1100 locale keys, got ${zhKeys.length}`);
+
+  const extractPlaceholders = (s) => Array.from(new Set(String(s).match(/\{[a-zA-Z0-9_]+\}/g) || [])).sort();
+  for (const key of zhKeys) {
+    assert.equal(typeof zh[key], 'string', `zh-CN[${key}] must be string`);
+    assert.equal(typeof en[key], 'string', `en[${key}] must be string`);
+    assert.ok(zh[key].trim().length > 0, `zh-CN[${key}] must be non-empty`);
+    assert.ok(en[key].trim().length > 0, `en[${key}] must be non-empty`);
+    assert.deepEqual(
+      extractPlaceholders(en[key]),
+      extractPlaceholders(zh[key]),
+      `placeholder mismatch for key ${key}`
+    );
+  }
+});
+
+test('host-i18n normalizes 10 locales, supports fallback chain, and loads/registers mock 3rd locale', async () => {
+  const zh = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'locales', 'zh-CN.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'locales', 'en.json'), 'utf8'));
+  hostI18n.registerLocaleBundle('zh-CN', zh);
+  hostI18n.registerLocaleBundle('en', en);
+
+  assert.deepEqual(hostI18n.SUPPORTED_LOCALES, [
+    'zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it'
+  ]);
+  assert.equal(hostI18n.normalizeLocale('zh-Hans'), 'zh-CN');
+  assert.equal(hostI18n.normalizeLocale('zh-Hant-TW'), 'zh-TW');
+  assert.equal(hostI18n.normalizeLocale('en-US'), 'en');
+  assert.equal(hostI18n.normalizeLocale('ja-JP'), 'ja');
+  assert.equal(hostI18n.normalizeLocale('ko-KR'), 'ko');
+  assert.equal(hostI18n.normalizeLocale('es-419'), 'es');
+  assert.equal(hostI18n.normalizeLocale('pt-BR'), 'pt');
+  assert.equal(hostI18n.normalizeLocale('fr-FR'), 'fr');
+  assert.equal(hostI18n.normalizeLocale('ru-RU'), 'ru');
+  assert.equal(hostI18n.normalizeLocale('it-IT'), 'it');
+
+  // Register mock 3rd locale (ja) and verify fallback: ja -> en -> zh-CN -> key
+  let fetchCalls = 0;
+  const loaded = await hostI18n.ensureLocaleLoaded('ja', async (loc) => {
+    fetchCalls++;
+    assert.equal(loc, 'ja');
+    return { ok: true, locale: 'ja', bundle: { 'host.common.save': '保存する' } };
+  });
+  assert.equal(loaded, true);
+  assert.equal(fetchCalls, 1);
+  assert.equal(hostI18n.hasLocaleBundle('ja'), true);
+  assert.equal(hostI18n.t('host.common.save', null, 'ja'), '保存する');
+  assert.equal(hostI18n.t('host.common.cancel', null, 'ja'), en['host.common.cancel']);
+  assert.equal(hostI18n.t('non.existent.key', null, 'ja'), 'non.existent.key');
+});
+
+test('host-runtime switches to en with zero Chinese text across settings tabs and restores zh-CN', async () => {
+  const zh = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'locales', 'zh-CN.json'), 'utf8'));
+  const en = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'locales', 'en.json'), 'utf8'));
+  hostI18n.registerLocaleBundle('zh-CN', zh);
+  hostI18n.registerLocaleBundle('en', en);
+  hostI18n.registerLocaleBundle('ja', { 'host.tabs.plugins': '一般設定' });
+
+  const { doc, topbar } = buildHostDomEnv();
+  const win = {
+    document: doc,
+    location: { href: 'http://127.0.0.1/' },
+    __AGY_HOST_I18N__: hostI18n
+  };
+  const rt = createHostRuntime({
+    document: doc,
+    window: win,
+    topbar,
+    locale: 'zh-CN',
+    plugins: [
+      {
+        id: 'demo.plugin',
+        name: 'Demo Plugin',
+        version: '1.0.0',
+        enabled: true,
+        active: true,
+        trustLevel: 'T1',
+        permissions: ['dom:read']
+      }
+    ]
+  });
+
+  // Open settings modal in en
+  rt.setStickyState('state:host.locale@1', { bcp47: 'en' });
+  await rt.openSettings({ tab: 'plugins' });
+
+  const hostEl = doc.getElementById('agy-daddy-host');
+  const shadow = hostEl.shadowRoot;
+  const findModalText = () => collectText(shadow.querySelector('#agy-settings-body'));
+
+  for (const tabId of ['plugins', 'appearance', 'notifications']) {
+    const tabBtn = shadow.querySelector(`#agy-tab-${tabId}`);
+    if (tabBtn) tabBtn.click();
+    const txt = findModalText();
+    assert.equal(/[\u4e00-\u9fff]/.test(txt), false, `tab ${tabId} in en must not contain Chinese text: ${txt.slice(0, 200)}`);
+  }
+
+  // Switch to mock 3rd locale (ja) and verify live re-render
+  rt.setStickyState('state:host.locale@1', { bcp47: 'ja-JP' });
+  assert.equal(shadow.querySelector('#agy-tab-plugins').textContent, '一般設定');
+
+  // Restore zh-CN
+  rt.setStickyState('state:host.locale@1', { bcp47: 'zh-CN' });
+  assert.equal(shadow.querySelector('#agy-tab-plugins').textContent, '通用');
+
+  rt.dispose();
+});
+
+test('diagnostics-page renders English without hardcoded Chinese when locale=en', () => {
+  const html = renderDiagnosticsPageHtml({
+    port: 47777,
+    token: 'test-token',
+    canRelaunch: true,
+    locale: 'en',
+    nonce: 'abc123',
+    initialHealth: {
+      daemon: { pid: 100, bridgePort: 47777, startedAt: '2026-01-01', uptimeMs: 5000, inheritedSessionVars: [], hasSessionEnvPollution: false },
+      antigravity: { running: true, pid: 200, version: '1.0.0', hasDebugSwitch: true, upgradeEvents: [] },
+      cdp: { port: 9222, reachable: true, targets: { total: 0, matched: [], filtered: [] } },
+      injection: { injectedCount: 1, probeSource: 'runtime', antigravityVersion: '1.0.0', anchors: { total: 15, healthyCount: 15, missingCount: 0, items: [] } },
+      plugins: [],
+      fault: { active: false }
+    }
+  });
+  assert.match(html, /<html lang="en">/);
+  assert.match(html, /Agy-Daddy Standalone Diagnostics/);
+  // Outside the legacy enforcementLabel string guard, zero Chinese characters may appear
+  const cleaned = html.replace(/if \(raw && raw !== 'IPC 强制' && raw !== '主进程信任' && raw !== '仅 fetch 校验'\)/g, '');
+  assert.equal(/[\u4e00-\u9fff]/.test(cleaned), false, 'diagnostics-page en HTML must have zero Chinese characters');
 });

@@ -4058,6 +4058,24 @@ class AgyDaddyDaemon extends EventEmitter {
         monitorStatus: this.taskEventMonitor?.getStatus?.() || null
       };
     });
+    this.bridge.registerHostRoute('/host/i18n/bundle', async (body) => {
+      const { normalizeLocale } = require('../renderer/host-i18n');
+      const rawLoc = String(body?.locale || '').trim();
+      const norm = normalizeLocale(rawLoc, '');
+      if (!norm) {
+        return { ok: false, error: 'UNSUPPORTED_LOCALE', locale: rawLoc };
+      }
+      const localeFile = path.join(__dirname, '..', '..', 'locales', `${norm}.json`);
+      if (!fs.existsSync(localeFile)) {
+        return { ok: false, error: 'LOCALE_BUNDLE_NOT_FOUND', locale: norm };
+      }
+      try {
+        const bundle = JSON.parse(fs.readFileSync(localeFile, 'utf8'));
+        return { ok: true, locale: norm, bundle };
+      } catch (err) {
+        return { ok: false, error: err?.message || 'LOCALE_BUNDLE_READ_FAILED', locale: norm };
+      }
+    });
     this.bridge.registerHostRoute('/host/notifications/config', async (body) => {
       return this.notificationManager.updateConfig(body || {});
     });

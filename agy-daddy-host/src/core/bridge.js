@@ -104,13 +104,21 @@ class DynamicBridgeServer {
     }
     try {
       const nonce = isHealth ? '' : crypto.randomBytes(16).toString('base64');
+      let requestedLang = '';
+      if (!isHealth) {
+        try {
+          const parsedUrl = new URL(req.url || '/', `http://${host}`);
+          requestedLang = String(parsedUrl.searchParams.get('lang') || '').trim();
+        } catch {}
+      }
       const result = isHealth
         ? await handler()
         : await handler({
             token: this.diagnosticsToken,
             port: this.port,
             canRelaunch: typeof this.diagnosticsRelaunch === 'function',
-            nonce
+            nonce,
+            locale: requestedLang
           });
       const body = isHealth ? JSON.stringify(result) : String(result);
       const type = isHealth ? 'application/json' : 'text/html; charset=utf-8';

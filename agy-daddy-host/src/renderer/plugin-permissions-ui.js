@@ -1,10 +1,15 @@
 (function (root) {
   'use strict';
 
-  function isEnLocale(locale) {
-    const raw = locale !== undefined && locale !== null ? locale : (root?.__AGYHostLocale || '');
-    const s = String(raw || '').trim().toLowerCase();
-    return Boolean(s) && !s.startsWith('zh');
+  const _i18n = (typeof require === 'function' ? require('./host-i18n') : null) || root.__AGY_HOST_I18N__;
+
+  function resolveLoc(locale) {
+    const raw = locale !== undefined && locale !== null ? locale : (root?.__AGYHostLocale || 'zh-CN');
+    return _i18n ? _i18n.normalizeLocale(raw, 'zh-CN') : 'zh-CN';
+  }
+
+  function tPerm(key, vars, locale) {
+    return _i18n ? _i18n.t(key, vars, resolveLoc(locale)) : key;
   }
 
   const TRUST_BADGES = Object.freeze({
@@ -13,111 +18,55 @@
     T2: 'T2 未审核'
   });
 
-  const TRUST_BADGES_EN = Object.freeze({
-    T0: 'T0 Official',
-    T1: 'T1 Verified',
-    T2: 'T2 Unverified'
-  });
-
-  const PERMISSION_LABELS = Object.freeze({
-    'dom:read': '读取页面内容',
-    'dom:write': '修改页面界面',
-    'page:main-world': '访问主页面环境',
-    'rpc:read': '读取对话与状态',
-    'rpc:write': '修改对话与设置',
-    'bridge:route': '注册本地服务接口',
-    'fs:plugin-data': '读写插件数据目录',
-    'fs:brain-read': '只读会话记录目录',
-    'fs:user-files': '读取工作区文件',
-    'net:listen': '监听本地网络端口',
-    'net:outbound:*': '访问外部网络',
-    'process:spawn': '启动外部子进程',
-    'host:launch-args': '配置启动参数',
-    'host:control': '调用底座管理接口',
-    'native:install': '同步原生扩展配置',
-    'ui:desktop-overlay': '显示桌面悬浮窗口',
-    'notifications:channel': '注册通知通道',
-    'git:read': '读取 Git 状态',
-    'git:write': '执行 Git 变更操作',
-    'github:read': '读取 GitHub 信息',
-    'github:write': '提交 GitHub 操作',
-    'agents:adapter': '接入外部 Agent',
-    'env:*': '读取环境变量'
-  });
-
-  const PERMISSION_LABELS_EN = Object.freeze({
-    'dom:read': 'Read page content',
-    'dom:write': 'Modify page UI',
-    'page:main-world': 'Access main world',
-    'rpc:read': 'Read conversations & state',
-    'rpc:write': 'Modify conversations & settings',
-    'bridge:route': 'Register local bridge route',
-    'fs:plugin-data': 'Read/write plugin data dir',
-    'fs:brain-read': 'Read conversation history dir',
-    'fs:user-files': 'Read workspace files',
-    'net:listen': 'Listen on local network port',
-    'net:outbound:*': 'Access external network',
-    'process:spawn': 'Spawn external subprocess',
-    'host:launch-args': 'Configure launch arguments',
-    'host:control': 'Call host control API',
-    'native:install': 'Sync native extension config',
-    'ui:desktop-overlay': 'Show desktop overlay window',
-    'notifications:channel': 'Register notification channel',
-    'git:read': 'Read Git status',
-    'git:write': 'Execute Git write operations',
-    'github:read': 'Read GitHub info',
-    'github:write': 'Submit GitHub actions',
-    'agents:adapter': 'Integrate external agent',
-    'env:*': 'Read environment variables'
-  });
+  const KNOWN_PERM_KEYS = new Set([
+    'dom:read', 'dom:write', 'page:main-world', 'rpc:read', 'rpc:write',
+    'bridge:route', 'fs:plugin-data', 'fs:brain-read', 'fs:user-files',
+    'net:listen', 'net:outbound:*', 'process:spawn', 'host:launch-args',
+    'host:control', 'native:install', 'ui:desktop-overlay',
+    'notifications:channel', 'git:read', 'git:write', 'github:read',
+    'github:write', 'agents:adapter', 'env:*'
+  ]);
 
   function formatPermissionLabel(perm, locale) {
     const p = String(perm || '');
-    const en = isEnLocale(locale);
-    if (en) {
-      if (PERMISSION_LABELS_EN[p]) return PERMISSION_LABELS_EN[p];
-      if (p.startsWith('net:outbound:')) return `Outbound network (${p.slice('net:outbound:'.length)})`;
-      if (p.startsWith('env:')) return `Read env var (${p.slice(4)})`;
-      if (p.startsWith('fs:path:')) return `Read directory (${p.slice(8)})`;
-      return p;
-    }
-    if (PERMISSION_LABELS[p]) return PERMISSION_LABELS[p];
-    if (p.startsWith('net:outbound:')) return `访问外网（${p.slice('net:outbound:'.length)}）`;
-    if (p.startsWith('env:')) return `读取环境变量（${p.slice(4)}）`;
-    if (p.startsWith('fs:path:')) return `读取目录（${p.slice(8)}）`;
+    const loc = resolveLoc(locale);
+    if (KNOWN_PERM_KEYS.has(p)) return tPerm(`perm.cap.${p}`, null, loc);
+    if (p.startsWith('net:outbound:')) return tPerm('perm.cap.netOutbound', { target: p.slice('net:outbound:'.length) }, loc);
+    if (p.startsWith('env:')) return tPerm('perm.cap.envVar', { name: p.slice(4) }, loc);
+    if (p.startsWith('fs:path:')) return tPerm('perm.cap.fsPath', { path: p.slice(8) }, loc);
     return p;
   }
 
   function formatIsolationLabel(report, plugin, locale) {
-    const en = isEnLocale(locale);
+    const loc = resolveLoc(locale);
     const isolation = report?.nodeIsolation || plugin?.nodeIsolation || 'worker';
     const permModel = report?.permissionModel;
-    if (isolation === 'in-process') return en ? 'In-Process' : '底座内运行';
-    if (permModel === 'pending' || !permModel) return en ? 'Isolated Worker (Pending)' : '独立隔离进程（未启动）';
-    if (permModel === 'unsupported') return en ? 'Isolated Worker (No Permission Model)' : '独立隔离进程（未启用权限隔离）';
-    return en ? 'Isolated Worker (Enforced)' : '独立隔离进程（权限隔离已启用）';
+    if (isolation === 'in-process') return tPerm('perm.isolation.inProcess', null, loc);
+    if (permModel === 'pending' || !permModel) return tPerm('perm.isolation.pending', null, loc);
+    if (permModel === 'unsupported') return tPerm('perm.isolation.unsupported', null, loc);
+    return tPerm('perm.isolation.enforced', null, loc);
   }
 
   function resolveCapModeLabel(cap, locale) {
-    const en = isEnLocale(locale);
+    const loc = resolveLoc(locale);
     const raw = String(cap?.enforcementLabel || '');
-    if (!en && raw && raw !== 'IPC 强制' && raw !== '主进程信任' && raw !== '仅 fetch 校验') {
+    if (loc === 'zh-CN' && raw && raw !== 'IPC 强制' && raw !== '主进程信任' && raw !== '仅 fetch 校验') {
       return raw;
     }
-    if (cap?.enforcement === 'enforced') return en ? 'Isolated' : '已隔离';
-    if (cap?.enforcement === 'pending') return en ? 'Pending' : '未启动';
-    if (cap?.enforcement === 'unsupported') return en ? 'Unsupported' : '未启用';
+    if (cap?.enforcement === 'enforced') return tPerm('perm.mode.enforced', null, loc);
+    if (cap?.enforcement === 'pending') return tPerm('perm.mode.pending', null, loc);
+    if (cap?.enforcement === 'unsupported') return tPerm('perm.mode.unsupported', null, loc);
     if (cap?.enforcement === 'host-api-enforced') {
       return String(cap.permission || '').startsWith('net:outbound:')
-        ? (en ? 'Fetch Guard' : '仅网络请求校验')
-        : (en ? 'Host Guard' : '底座校验');
+        ? tPerm('perm.mode.fetchGuard', null, loc)
+        : tPerm('perm.mode.hostGuard', null, loc);
     }
-    if (cap?.enforcement === 'in-process-trusted') return en ? 'Built-in Trusted' : '官方内置信任';
-    return en ? 'Declarative' : '仅声明';
+    if (cap?.enforcement === 'in-process-trusted') return tPerm('perm.mode.builtinTrusted', null, loc);
+    return tPerm('perm.mode.declarative', null, loc);
   }
 
   function computeReportSignature(plugin, report, locale) {
-    const locKey = isEnLocale(locale) ? 'en' : 'zh-CN';
+    const locKey = resolveLoc(locale);
     const id = String(plugin?.id || '');
     const trustLevel = String(report?.trustLevel || plugin?.trustLevel || 'T2');
     const nodeIsolation = String(report?.nodeIsolation || plugin?.nodeIsolation || 'worker');
@@ -133,15 +82,15 @@
   }
 
   function renderPluginPermissionsSection(doc, plugin = {}, opts = {}) {
-    const locale = opts?.locale;
-    const en = isEnLocale(locale);
-    const L = (zh, enText) => (en ? enText : zh);
+    const locale = resolveLoc(opts?.locale);
+    const T = (key, vars) => tPerm(key, vars, locale);
     const report = plugin.isolationReport && typeof plugin.isolationReport === 'object'
       ? plugin.isolationReport
       : null;
     const trustLevel = report?.trustLevel || plugin.trustLevel || 'T2';
-    const trustMap = en ? TRUST_BADGES_EN : TRUST_BADGES;
-    const trustLabel = trustMap[trustLevel] || `${trustLevel} ${plugin.badge || ''}`.trim();
+    const trustLabel = trustLevel === 'T0' || trustLevel === 'T1' || trustLevel === 'T2'
+      ? T(`perm.trust.${trustLevel}`)
+      : `${trustLevel} ${plugin.badge || ''}`.trim();
     const grantedCaps = Array.isArray(report?.grantedCapabilities) && report.grantedCapabilities.length > 0
       ? report.grantedCapabilities
       : (Array.isArray(plugin.permissions) ? plugin.permissions.map((perm) => ({
@@ -163,7 +112,7 @@
 
     const title = doc.createElement('span');
     title.className = 'ag-sv-row-title';
-    title.textContent = L('权限与运行隔离', 'Permissions & Runtime Isolation');
+    title.textContent = T('perm.sectionTitle');
     info.appendChild(title);
 
     const metaRow = doc.createElement('div');
@@ -186,13 +135,13 @@
       envChip.className = 'ag-chip';
       if (report?.envWhitelistActive === true) {
         envChip.setAttribute('data-tone', 'accent');
-        envChip.textContent = L('环境变量白名单：已启用', 'Env Whitelist: Active');
+        envChip.textContent = T('perm.envWhitelist.active');
       } else if (report?.permissionModel === 'pending' || !report?.permissionModel) {
         envChip.setAttribute('data-tone', 'muted');
-        envChip.textContent = L('环境变量白名单：未启动', 'Env Whitelist: Pending');
+        envChip.textContent = T('perm.envWhitelist.pending');
       } else {
         envChip.setAttribute('data-tone', 'warn');
-        envChip.textContent = L('环境变量白名单：未启用', 'Env Whitelist: Inactive');
+        envChip.textContent = T('perm.envWhitelist.inactive');
       }
       metaRow.appendChild(envChip);
     }
@@ -216,7 +165,7 @@
     if (grantedEnv.length > 0) {
       const envDesc = doc.createElement('span');
       envDesc.className = 'ag-sv-row-desc';
-      envDesc.textContent = L(`已放行环境变量：${grantedEnv.join(', ')}`, `Allowed env vars: ${grantedEnv.join(', ')}`);
+      envDesc.textContent = T('perm.allowedEnv', { list: grantedEnv.join(', ') });
       info.appendChild(envDesc);
     }
 
@@ -224,7 +173,7 @@
       const refusalDesc = doc.createElement('span');
       refusalDesc.className = 'ag-sv-row-desc';
       refusalDesc.setAttribute('data-agy-refusal-reason', '1');
-      refusalDesc.textContent = L(`拒绝启动原因：${report.refusalReason}`, `Launch refused: ${report.refusalReason}`);
+      refusalDesc.textContent = T('perm.launchRefused', { reason: report.refusalReason });
       info.appendChild(refusalDesc);
     }
 
@@ -233,22 +182,20 @@
       warnBox.className = 'ag-t2-warn-box';
       warnBox.setAttribute('data-agy-t2-warning', '1');
       warnBox.setAttribute('role', 'note');
+      const sep = T('perm.listSep');
       const enforcedList = Array.isArray(report?.enforcedSummary) && report.enforcedSummary.length > 0
-        ? report.enforcedSummary.join(en ? '; ' : '；')
-        : L('宿主接口权限与白名单校验', 'Host API permissions & allowlist checks');
+        ? report.enforcedSummary.join(sep)
+        : T('perm.t2.enforcedFallback');
       const nonEnforcedList = Array.isArray(report?.declarativeSummary) && report.declarativeSummary.length > 0
-        ? report.declarativeSummary.join(en ? '; ' : '；')
-        : L('后台隔离状态待确认，网络访问与页面读写权限仅作声明登记', 'Worker isolation pending; network & DOM permissions are declarative only');
-      const headline = report?.t2Warning || L('T2 未审核插件权限提示', 'T2 Unverified Plugin Permissions');
+        ? report.declarativeSummary.join(sep)
+        : T('perm.t2.nonEnforcedFallback');
+      const headline = report?.t2Warning || T('perm.t2.headline');
       const warnTitle = doc.createElement('div');
       warnTitle.className = 'ag-t2-warn-title';
       warnTitle.textContent = headline;
       const warnBody = doc.createElement('div');
       warnBody.className = 'ag-sv-row-desc';
-      warnBody.textContent = L(
-        `已强制隔离：${enforcedList}。未强制隔离（仅声明/待启动）：${nonEnforcedList}。`,
-        `Enforced: ${enforcedList}. Not enforced (declarative/pending): ${nonEnforcedList}.`
-      );
+      warnBody.textContent = T('perm.t2.body', { enforced: enforcedList, nonEnforced: nonEnforcedList });
       warnBox.appendChild(warnTitle);
       warnBox.appendChild(warnBody);
       info.appendChild(warnBox);

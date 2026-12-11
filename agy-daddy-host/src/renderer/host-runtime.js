@@ -1,6 +1,12 @@
 (function (root) {
   'use strict';
 
+  const _i18n = (typeof require === 'function' ? require('./host-i18n') : null) || root.__AGY_HOST_I18N__;
+
+  function tGlobal(key, vars, locOverride) {
+    return _i18n ? _i18n.t(key, vars, locOverride) : key;
+  }
+
   const HOST_VERSION = typeof __AGY_HOST_VERSION__ === 'string' && __AGY_HOST_VERSION__
     ? __AGY_HOST_VERSION__
     : '1.0.0';
@@ -41,41 +47,34 @@
   const VALID_UPDATE_INTERVALS = new Set(['1h', '6h', '12h', '24h']);
   const VALID_UPDATE_SOURCES = new Set(['auto', 'npm', 'github']);
 
-  const UPDATE_ERROR_MESSAGES = {
-    UPDATE_NETWORK_TIMEOUT: '检查或下载超时，请检查网络连接、代理或尝试切换 npm 镜像源后重试。',
-    UPDATE_NETWORK_ERROR: '远端更新源连接失败，请检查网络或代理设置。',
-    UPDATE_RATE_LIMITED: '远端接口触发限流，请稍后再试或配置 GITHUB_TOKEN / 切换 npm 源。',
-    UPDATE_FS_PERMISSION_DENIED: '目标安装目录缺少写权限或文件被占用，请关闭占用进程或提升权限后重试。',
-    HOST_ADMIN_PERMISSION_DENIED: '当前访问级别仅支持查看，需在本地主机切换至 L2 管理权限后操作。',
-    PERMISSION_CONFIRMATION_REQUIRED: '新版插件声明了新增权限，请审阅并确认授权后再继续升级。',
-    UPDATE_INTEGRITY_MISMATCH: '安装包完整性或签名校验未通过，已中止更新，请核对镜像源安全性。',
-    MANIFEST_INVALID: '远端插件清单格式无效，已拒绝升级。',
-    UNSAFE_PATH_TRAVERSAL: '检测到不安全压缩包路径，已拒绝安装。',
-    UPDATE_DOWNGRADE_BLOCKED: '远端版本低于当前版本，已阻止常规降级。',
-    HOST_API_INCOMPATIBLE: '新版本依赖更高版本的 @agy-daddy/host，请先升级底座。',
-    DIRTY_WORKTREE: '当前源码目录存在未提交修改，已阻止自动拉取，请先提交或暂存。',
-    UPDATE_LOCK_BUSY: '已有另一更新任务正在执行中，请稍后再试。',
-    UPDATE_ROLLBACK_TRIGGERED: '新版本启动检测异常，已自动回滚至上一稳定版本。',
-    NO_ROLLBACK_SNAPSHOT: '未找到可用的历史备份快照，无法执行回滚。'
-  };
+  const KNOWN_UPDATE_ERROR_CODES = new Set([
+    'UPDATE_NETWORK_TIMEOUT',
+    'UPDATE_NETWORK_ERROR',
+    'UPDATE_RATE_LIMITED',
+    'UPDATE_FS_PERMISSION_DENIED',
+    'HOST_ADMIN_PERMISSION_DENIED',
+    'PERMISSION_CONFIRMATION_REQUIRED',
+    'UPDATE_INTEGRITY_MISMATCH',
+    'MANIFEST_INVALID',
+    'UNSAFE_PATH_TRAVERSAL',
+    'UPDATE_DOWNGRADE_BLOCKED',
+    'HOST_API_INCOMPATIBLE',
+    'DIRTY_WORKTREE',
+    'UPDATE_LOCK_BUSY',
+    'UPDATE_ROLLBACK_TRIGGERED',
+    'NO_ROLLBACK_SNAPSHOT'
+  ]);
 
-  const UPDATE_OUTCOME_LABELS = Object.freeze({
-    succeeded: '成功',
-    failed: '失败',
-    blocked: '已阻断',
-    rolled_back: '已回滚',
-    dry_run: '演练',
-    up_to_date: '已是最新',
-    available: '有可用更新',
-    attempting: '尝试中',
-    deferred: '已延后',
-    done: '已完成'
-  });
+  const KNOWN_UPDATE_OUTCOMES = new Set([
+    'succeeded', 'failed', 'blocked', 'rolled_back', 'dry_run',
+    'up_to_date', 'available', 'attempting', 'deferred', 'done'
+  ]);
 
-  function formatUpdateOutcomeLabel(outcome, fallback = '已完成') {
+  function formatUpdateOutcomeLabel(outcome, fallback) {
     const key = typeof outcome === 'string' ? outcome.trim() : '';
-    if (!key) return fallback;
-    return UPDATE_OUTCOME_LABELS[key] || key;
+    if (!key) return fallback !== undefined ? fallback : tGlobal('host.outcome.done');
+    if (KNOWN_UPDATE_OUTCOMES.has(key)) return tGlobal(`host.outcome.${key}`);
+    return key;
   }
 
   function normalizeNpmRegistryUrlInput(raw) {
@@ -96,24 +95,10 @@
   }
 
   const SETTINGS_SEGMENTS = [
-    { id: 'plugins', label: '通用', labelEn: 'General' },
-    { id: 'appearance', label: '外观', labelEn: 'Appearance' },
-    { id: 'notifications', label: '通知', labelEn: 'Notifications' }
+    { id: 'plugins' },
+    { id: 'appearance' },
+    { id: 'notifications' }
   ];
-
-  const DISCOVER_CATEGORY_LABELS = Object.freeze({
-    all: '全部分类',
-    productivity: '效率工具',
-    observability: '监控与用量',
-    network: '网络代理',
-    remote: '远程与 Web',
-    design: '设计创作',
-    appearance: '外观与伴侣',
-    agents: '智能体',
-    security: '安全与审批',
-    notifications: '通知渠道',
-    localization: '多语言'
-  });
 
   const DISCOVER_CATEGORY_ORDER = Object.freeze([
     'productivity',
@@ -128,10 +113,13 @@
     'localization'
   ]);
 
-  function getCategoryLabel(cat) {
+  const KNOWN_DISCOVER_CATEGORIES = new Set(['all', ...DISCOVER_CATEGORY_ORDER]);
+
+  function getCategoryLabel(cat, locOverride) {
     const key = String(cat || '').trim();
     if (!key) return '';
-    return DISCOVER_CATEGORY_LABELS[key] || key;
+    if (KNOWN_DISCOVER_CATEGORIES.has(key)) return tGlobal(`host.discover.category.${key}`, null, locOverride);
+    return key;
   }
 
   function compareSemverLite(a, b) {
@@ -157,26 +145,7 @@
     return pa.pre > pb.pre ? 1 : -1;
   }
 
-  const SETTINGS_TAB_META = {
-    plugins: {
-      subtitle: '安装与发现插件、管理已安装插件与版本更新。',
-      subtitleEn: 'Install and discover plugins, manage installed plugins and updates.',
-      searchPlaceholder: '搜索插件或配置项...',
-      searchPlaceholderEn: 'Search plugins or settings...'
-    },
-    appearance: {
-      subtitle: '配置入口显示、原生设置集成、顶栏胶囊上限与排列顺序。',
-      subtitleEn: 'Configure entry visibility, native settings integration, topbar limit and order.',
-      searchPlaceholder: '筛选顶栏胶囊...',
-      searchPlaceholderEn: 'Filter topbar units...'
-    },
-    notifications: {
-      subtitle: '配置任务状态通知事件、内置通道（Bark / Gotify / Webhook）与插件通知通道。',
-      subtitleEn: 'Configure task notification events, built-in channels (Bark / Gotify / Webhook), and plugin channels.',
-      searchPlaceholder: '筛选通知通道...',
-      searchPlaceholderEn: 'Filter notification channels...'
-    }
-  };
+  const SETTINGS_TAB_IDS = new Set(['plugins', 'appearance', 'notifications']);
 
   const UI_SVG_ICONS = {
     search: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
@@ -622,7 +591,7 @@
     const base = extractShortcutBaseKey(e);
     if (base.modifierOnly) return { ok: false, ignored: true };
     if (!base.key) {
-      return { ok: false, error: '无法识别该按键，请使用字母、数字或 F1-F12 组合键' };
+      return { ok: false, error: tGlobal('host.shortcut.unrecognizedKey') };
     }
     const mods = [];
     if (e?.ctrlKey) mods.push('Ctrl');
@@ -631,7 +600,7 @@
     if (e?.shiftKey) mods.push('Shift');
     const isFunctionKey = /^F([1-9]|1[0-2])$/.test(base.key);
     if (!isFunctionKey && !e?.ctrlKey && !e?.metaKey && !e?.altKey) {
-      return { ok: false, error: '快捷键需包含 Ctrl / Cmd / Alt 修饰键或功能键 (F1-F12)' };
+      return { ok: false, error: tGlobal('host.shortcut.needModifier') };
     }
     return { ok: true, value: [...mods, base.key].join('+') };
   }
@@ -911,12 +880,19 @@
     dispatchLifecycleEvent({ type: 'host.reset', nextNonce: state.xworldNonce });
 
     function isEnLocale(loc = state.locale) {
-      const s = String(loc || '').trim().toLowerCase();
-      return Boolean(s) && !s.startsWith('zh');
+      return _i18n ? _i18n.isEnLocale(loc) : false;
+    }
+
+    function t(key, vars) {
+      return _i18n ? _i18n.t(key, vars, state.locale) : key;
     }
 
     function tHost(zh, en) {
       return isEnLocale() ? en : zh;
+    }
+
+    if (_i18n) {
+      _i18n.setLocale(state.locale);
     }
 
     if (win && typeof win === 'object') {
@@ -924,14 +900,8 @@
     }
 
     function pickLocaleText(val, fallback = '') {
+      if (_i18n) return _i18n.pickLocaleText(val, fallback, state.locale);
       if (typeof val === 'string') return val;
-      if (isPlainObject(val)) {
-        if (val[state.locale]) return String(val[state.locale]);
-        if (isEnLocale()) {
-          return String(val.en || val['en-US'] || val['zh-CN'] || Object.values(val)[0] || fallback);
-        }
-        return String(val['zh-CN'] || val.en || Object.values(val)[0] || fallback);
-      }
       return fallback;
     }
 
@@ -1197,9 +1167,9 @@
       if (!ui || typeof ui.mountExternalAgentsPanel !== 'function') return false;
       registerRightSidebarEntryImpl('__host__', {
         id: 'external-agents',
-        label: tHost('外部 Agent', 'External Agents'),
-        title: tHost('外部 Agent 面板', 'External Agents Panel'),
-        panelTitle: tHost('外部 Agent', 'External Agents'),
+        label: t('host.externalAgents.label'),
+        title: t('host.externalAgents.panelTitle'),
+        panelTitle: t('host.externalAgents.label'),
         panelWidth: 420,
         order: 90,
         iconSvg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4"/><circle cx="9" cy="13" r="1"/><circle cx="15" cy="13" r="1"/><path d="M9 16.5h6"/></svg>',
@@ -1260,8 +1230,8 @@
       overflowBtnEl.type = 'button';
       overflowBtnEl.className = 'ag-unit';
       overflowBtnEl.textContent = '⋯';
-      overflowBtnEl.setAttribute('title', tHost('更多顶栏插件', 'More topbar plugins'));
-      overflowBtnEl.setAttribute('aria-label', tHost('更多顶栏插件', 'More topbar plugins'));
+      overflowBtnEl.setAttribute('title', t('host.topbar.morePlugins'));
+      overflowBtnEl.setAttribute('aria-label', t('host.topbar.morePlugins'));
       overflowBtnEl.setAttribute('aria-haspopup', 'menu');
       overflowBtnEl.setAttribute('aria-expanded', 'false');
       setHidden(overflowBtnEl, true);
@@ -1272,12 +1242,12 @@
       settingsBtnEl.id = 'agy-btn-settings';
       settingsBtnEl.type = 'button';
       settingsBtnEl.className = 'ag-unit';
-      settingsBtnEl.setAttribute('title', state.updateInfo?.hasUpdate ? tHost('Agy-Daddy 设置（有新版本可用）', 'Agy-Daddy Settings (Update available)') : tHost('Agy-Daddy 设置', 'Agy-Daddy Settings'));
-      settingsBtnEl.setAttribute('aria-label', tHost('Agy-Daddy 设置', 'Agy-Daddy Settings'));
+      settingsBtnEl.setAttribute('title', state.updateInfo?.hasUpdate ? t('host.topbar.settingsUpdateAvailable') : t('host.topbar.settingsTitle'));
+      settingsBtnEl.setAttribute('aria-label', t('host.topbar.settingsTitle'));
       settingsBtnEl.appendChild(createIconEl('settings', 'ag-unit-icon'));
       const settingsLabelEl = doc.createElement('span');
       settingsLabelEl.className = 'ag-unit-label';
-      settingsLabelEl.textContent = tHost('Agy-Daddy 设置', 'Agy-Daddy Settings');
+      settingsLabelEl.textContent = t('host.topbar.settingsTitle');
       settingsBtnEl.appendChild(settingsLabelEl);
       const dot = doc.createElement('span');
       dot.id = 'agy-update-dot';
@@ -1336,7 +1306,7 @@
       const alTitle = doc.createElement('span');
       alTitle.id = 'agy-plugin-alert-title';
       alTitle.className = 'ag-panel-title';
-      alTitle.textContent = tHost('插件异常通知', 'Plugin Alerts');
+      alTitle.textContent = t('host.topbar.pluginAlerts');
       alTitleWrap.appendChild(alTitle);
       const alActions = doc.createElement('div');
       alActions.className = 'ag-panel-actions';
@@ -1344,8 +1314,8 @@
       alClose.type = 'button';
       alClose.id = 'agy-plugin-alert-close';
       alClose.className = 'ag-icon-btn ag-popover-close-btn';
-      alClose.setAttribute('aria-label', tHost('关闭', 'Close'));
-      alClose.setAttribute('title', tHost('关闭', 'Close'));
+      alClose.setAttribute('aria-label', t('host.common.close'));
+      alClose.setAttribute('title', t('host.common.close'));
       alClose.appendChild(createIconEl('close'));
       alClose.addEventListener('click', () => togglePluginAlertPopover(false));
       alActions.appendChild(alClose);
@@ -1364,7 +1334,7 @@
       alActivateAllBtn.type = 'button';
       alActivateAllBtn.id = 'agy-alert-activate-all-btn';
       alActivateAllBtn.className = 'ag-btn ag-btn-primary';
-      alActivateAllBtn.textContent = tHost('全部重试激活', 'Retry All');
+      alActivateAllBtn.textContent = t('host.topbar.retryAll');
       alActivateAllBtn.addEventListener('click', () => {
         togglePluginAlertPopover(false);
         void activateAllInactiveFromUi();
@@ -1373,7 +1343,7 @@
       alOpenDiagBtn.type = 'button';
       alOpenDiagBtn.id = 'agy-alert-open-diag-btn';
       alOpenDiagBtn.className = 'ag-btn';
-      alOpenDiagBtn.textContent = tHost('运行诊断', 'Run Diagnostics');
+      alOpenDiagBtn.textContent = t('host.topbar.runDiagnostics');
       alOpenDiagBtn.addEventListener('click', () => {
         togglePluginAlertPopover(false);
         void openSettings({ tab: 'diagnostics' });
@@ -1393,7 +1363,7 @@
       ovTitleWrap.className = 'ag-panel-title-wrap';
       const ovTitle = doc.createElement('span');
       ovTitle.className = 'ag-panel-title';
-      ovTitle.textContent = tHost('更多顶栏插件', 'More Topbar Plugins');
+      ovTitle.textContent = t('host.topbar.morePluginsTitle');
       overflowTitleEl = ovTitle;
       ovTitleWrap.appendChild(ovTitle);
       const ovActions = doc.createElement('div');
@@ -1402,8 +1372,8 @@
       ovSettings.type = 'button';
       ovSettings.className = 'ag-icon-btn ag-popover-settings-btn';
       ovSettings.setAttribute('data-popover-settings', 'host');
-      ovSettings.setAttribute('title', tHost('设置', 'Settings'));
-      ovSettings.setAttribute('aria-label', tHost('设置', 'Settings'));
+      ovSettings.setAttribute('title', t('host.common.settings'));
+      ovSettings.setAttribute('aria-label', t('host.common.settings'));
       ovSettings.appendChild(createIconEl('settings'));
       ovSettings.addEventListener('click', () => {
         toggleOverflowMenu(false);
@@ -1413,8 +1383,8 @@
       ovClose.type = 'button';
       ovClose.className = 'ag-icon-btn ag-popover-close-btn';
       ovClose.setAttribute('data-popover-close', '__overflow__');
-      ovClose.setAttribute('aria-label', tHost('关闭', 'Close'));
-      ovClose.setAttribute('title', tHost('关闭', 'Close'));
+      ovClose.setAttribute('aria-label', t('host.common.close'));
+      ovClose.setAttribute('title', t('host.common.close'));
       ovClose.appendChild(createIconEl('close'));
       ovClose.addEventListener('click', () => toggleOverflowMenu(false));
       ovActions.appendChild(ovSettings);
@@ -1457,7 +1427,7 @@
       rightSidebarRailEl.id = 'agy-right-sidebar-rail';
       rightSidebarRailEl.className = 'ag-right-rail';
       rightSidebarRailEl.setAttribute('role', 'navigation');
-      rightSidebarRailEl.setAttribute('aria-label', '右侧边栏插件入口');
+      rightSidebarRailEl.setAttribute('aria-label', t('host.rightSidebar.railAria'));
       setHidden(rightSidebarRailEl, true);
       shadow.appendChild(rightSidebarRailEl);
 
@@ -1465,7 +1435,7 @@
       rightSidebarPanelEl.id = 'agy-right-sidebar-panel';
       rightSidebarPanelEl.className = 'ag-right-panel';
       rightSidebarPanelEl.setAttribute('role', 'complementary');
-      rightSidebarPanelEl.setAttribute('aria-label', '右侧边栏插件面板');
+      rightSidebarPanelEl.setAttribute('aria-label', t('host.rightSidebar.panelAria'));
       setHidden(rightSidebarPanelEl, true);
 
       const rsHead = doc.createElement('div');
@@ -1488,8 +1458,8 @@
       rightSidebarPanelSettingsBtnEl.type = 'button';
       rightSidebarPanelSettingsBtnEl.id = 'agy-right-panel-settings-btn';
       rightSidebarPanelSettingsBtnEl.className = 'ag-icon-btn ag-popover-settings-btn';
-      rightSidebarPanelSettingsBtnEl.setAttribute('title', '插件设置');
-      rightSidebarPanelSettingsBtnEl.setAttribute('aria-label', '插件设置');
+      rightSidebarPanelSettingsBtnEl.setAttribute('title', t('host.common.pluginSettings'));
+      rightSidebarPanelSettingsBtnEl.setAttribute('aria-label', t('host.common.pluginSettings'));
       rightSidebarPanelSettingsBtnEl.appendChild(createIconEl('settings'));
       rightSidebarPanelSettingsBtnEl.addEventListener('click', () => {
         const activeRec = activeRightSidebarEntryKey ? state.rightSidebarEntries.get(activeRightSidebarEntryKey) : null;
@@ -1503,8 +1473,8 @@
       rsCloseBtn.type = 'button';
       rsCloseBtn.id = 'agy-right-panel-close-btn';
       rsCloseBtn.className = 'ag-icon-btn ag-popover-close-btn';
-      rsCloseBtn.setAttribute('title', '关闭');
-      rsCloseBtn.setAttribute('aria-label', '关闭');
+      rsCloseBtn.setAttribute('title', t('host.common.close'));
+      rsCloseBtn.setAttribute('aria-label', t('host.common.close'));
       rsCloseBtn.appendChild(createIconEl('close'));
       rsCloseBtn.addEventListener('click', () => {
         closeRightSidebarPanel();
@@ -1680,7 +1650,7 @@
       if (patch.targetAppPath !== undefined) {
         const rawTarget = patch.targetAppPath === null ? '' : String(patch.targetAppPath);
         if (rawTarget.includes('\0')) {
-          return { ok: false, error: tHost('目标客户端路径不能包含空字节 (\\0)', 'Target client path cannot contain null bytes (\\0)') };
+          return { ok: false, error: t('host.targetApp.nullByteError') };
         }
         const trimmedTarget = rawTarget.trim();
         if (!hasBridgeAvailable()) {
@@ -2164,16 +2134,16 @@
         itemEl.setAttribute('data-drag-disabled', 'true');
         handle.setAttribute('aria-disabled', 'true');
         handle.setAttribute('tabindex', '-1');
-        handle.setAttribute('title', disabledReason || '仅 1 项无需调整顺序');
+        handle.setAttribute('title', disabledReason || t('host.drag.singleItem'));
         return;
       }
 
-      const displayLbl = itemLabel ? String(itemLabel) : `第 ${index + 1} 项`;
+      const displayLbl = itemLabel ? String(itemLabel) : t('host.drag.itemFallback', { index: index + 1 });
       handle.setAttribute('role', 'button');
       handle.setAttribute('tabindex', '0');
-      handle.setAttribute('aria-roledescription', '可拖动排序项');
-      handle.setAttribute('aria-label', `拖动调整 ${displayLbl} 顺序（第 ${index + 1}/${itemCount} 项），可使用上下方向键移动`);
-      handle.setAttribute('title', '拖动调整顺序（聚焦后可用 ↑ / ↓ 键）');
+      handle.setAttribute('aria-roledescription', t('host.drag.roleDesc'));
+      handle.setAttribute('aria-label', t('host.drag.ariaLabel', { label: displayLbl, index: index + 1, total: itemCount }));
+      handle.setAttribute('title', t('host.drag.title'));
 
       handle.addEventListener('keydown', (e) => {
         const key = e?.key;
@@ -3035,7 +3005,7 @@
           setHidden(overflowBtnEl, false);
           overflowBtnEl.setAttribute('data-compact-trigger', 'true');
           overflowBtnEl.setAttribute('data-overflow-count', String(overflowUnits.length));
-          const compactTitle = tHost('插件菜单（侧边栏展开时已自动收起）', 'Plugin menu (auto-collapsed while sidebar is open)');
+          const compactTitle = t('host.topbar.compactMenuTitle');
           overflowBtnEl.setAttribute('title', compactTitle);
           overflowBtnEl.setAttribute('aria-label', compactTitle);
           overflowBtnEl.setAttribute('aria-expanded', overflowMenuEl && !overflowMenuEl.hidden ? 'true' : 'false');
@@ -3068,14 +3038,14 @@
             }
           }
           if (overflowTitleEl) {
-            overflowTitleEl.textContent = tHost('顶栏插件', 'Topbar Plugins');
+            overflowTitleEl.textContent = t('host.topbar.pluginsTitle');
           }
         } else {
           overflowBtnEl.removeAttribute?.('data-compact-trigger');
-          overflowBtnEl.setAttribute('title', tHost('更多顶栏插件', 'More topbar plugins'));
-          overflowBtnEl.setAttribute('aria-label', tHost('更多顶栏插件', 'More topbar plugins'));
+          overflowBtnEl.setAttribute('title', t('host.topbar.morePlugins'));
+          overflowBtnEl.setAttribute('aria-label', t('host.topbar.morePlugins'));
           if (overflowTitleEl) {
-            overflowTitleEl.textContent = tHost('更多顶栏插件', 'More Topbar Plugins');
+            overflowTitleEl.textContent = t('host.topbar.morePluginsTitle');
           }
           if (overflowUnits.length > 0) {
             setHidden(overflowBtnEl, false);
@@ -3456,8 +3426,8 @@
       gearBtn.type = 'button';
       gearBtn.className = 'ag-icon-btn ag-popover-settings-btn';
       gearBtn.setAttribute('data-popover-settings', pluginId);
-      gearBtn.setAttribute('title', '插件设置');
-      gearBtn.setAttribute('aria-label', '插件设置');
+      gearBtn.setAttribute('title', t('host.common.pluginSettings'));
+      gearBtn.setAttribute('aria-label', t('host.common.pluginSettings'));
       gearBtn.appendChild(createIconEl('settings'));
       gearBtn.addEventListener('click', () => {
         closeAllPopovers(null);
@@ -3468,8 +3438,8 @@
       closeBtn.type = 'button';
       closeBtn.className = 'ag-icon-btn ag-popover-close-btn';
       closeBtn.setAttribute('data-popover-close', key);
-      closeBtn.setAttribute('title', '关闭');
-      closeBtn.setAttribute('aria-label', '关闭');
+      closeBtn.setAttribute('title', t('host.common.close'));
+      closeBtn.setAttribute('aria-label', t('host.common.close'));
       closeBtn.appendChild(createIconEl('close'));
       closeBtn.addEventListener('click', () => {
         togglePopoverImpl(pluginId, def.id, false);
@@ -5894,12 +5864,13 @@
 
     function formatUpdateErrorText(code, fallbackMsg = '') {
       const cleanCode = typeof code === 'string' ? code.trim() : '';
-      if (cleanCode && UPDATE_ERROR_MESSAGES[cleanCode]) {
+      if (cleanCode && KNOWN_UPDATE_ERROR_CODES.has(cleanCode)) {
+        const msg = t(`host.updateErr.${cleanCode}`);
         return fallbackMsg && fallbackMsg !== cleanCode
-          ? `${UPDATE_ERROR_MESSAGES[cleanCode]}（${cleanCode}: ${fallbackMsg}）`
-          : `${UPDATE_ERROR_MESSAGES[cleanCode]}（${cleanCode}）`;
+          ? `${msg} (${cleanCode}: ${fallbackMsg})`
+          : `${msg} (${cleanCode})`;
       }
-      return fallbackMsg || cleanCode || '未知错误';
+      return fallbackMsg || cleanCode || t('host.common.unknownError');
     }
 
     // Host Bridge 请求工具
@@ -5935,17 +5906,17 @@
     function validateFieldLocally(field, value) {
       if (!field) return { ok: true, value };
       if (field.type === 'boolean') {
-        if (typeof value !== 'boolean') return { ok: false, error: `${field.key} 须为布尔值` };
+        if (typeof value !== 'boolean') return { ok: false, error: t('host.schema.errBoolean', { key: field.key }) };
         return { ok: true, value };
       }
       if (field.type === 'number') {
         const num = typeof value === 'number' ? value : Number(value);
-        if (!Number.isFinite(num)) return { ok: false, error: '请输入有效数字' };
+        if (!Number.isFinite(num)) return { ok: false, error: t('host.schema.errNumber') };
         if (typeof field.min === 'number' && num < field.min) {
-          return { ok: false, error: `数值不能小于 ${field.min}` };
+          return { ok: false, error: t('host.schema.errMin', { min: field.min }) };
         }
         if (typeof field.max === 'number' && num > field.max) {
-          return { ok: false, error: `数值不能大于 ${field.max}` };
+          return { ok: false, error: t('host.schema.errMax', { max: field.max }) };
         }
         return { ok: true, value: num };
       }
@@ -5955,21 +5926,21 @@
           if (allowed.includes(value) || typeof value === 'string') {
             return { ok: true, value };
           }
-          return { ok: false, error: `无效选项：${String(value)}` };
+          return { ok: false, error: t('host.schema.errOption', { value: String(value) }) };
         }
         if (allowed.length > 0 && !allowed.includes(value)) {
-          return { ok: false, error: `无效选项：${String(value)}` };
+          return { ok: false, error: t('host.schema.errOption', { value: String(value) }) };
         }
         return { ok: true, value };
       }
       if (field.type === 'string') {
-        if (typeof value !== 'string') return { ok: false, error: `${field.key} 须为字符串` };
+        if (typeof value !== 'string') return { ok: false, error: t('host.schema.errString', { key: field.key }) };
         return { ok: true, value };
       }
       if (field.type === 'list') {
-        if (!Array.isArray(value)) return { ok: false, error: `${field.key} 须为列表` };
+        if (!Array.isArray(value)) return { ok: false, error: t('host.schema.errArray', { key: field.key }) };
         if (typeof field.maxItems === 'number' && value.length > field.maxItems) {
-          return { ok: false, error: `最多允许 ${field.maxItems} 项` };
+          return { ok: false, error: t('host.schema.errMaxItems', { max: field.maxItems }) };
         }
         return { ok: true, value: value.map((v) => String(v)) };
       }
@@ -6404,7 +6375,7 @@
             state.hostHealth = res.hostHealth;
             state.hostHealthError = '';
           } else {
-            state.hostHealthError = res?.error || '获取健康状态快照失败';
+            state.hostHealthError = res?.error || t('host.health.fetchFailed');
           }
           return state.hostHealth;
         } catch (err) {
@@ -7241,7 +7212,7 @@
       const arr = (state.crashCounts.get(pluginId) || []).filter((t) => now - t <= 60000);
       arr.push(now);
       state.crashCounts.set(pluginId, arr);
-      const errMsg = err?.message || String(err || '未知渲染错误');
+      const errMsg = err?.message || String(err || t('host.renderer.unknownError'));
       const errStack = typeof err?.stack === 'string' && err.stack ? err.stack : null;
       state.rendererErrors.set(pluginId, { message: errMsg, stack: errStack, at: now });
       const metric = getMetric(pluginId);
@@ -7313,8 +7284,8 @@
         settingsBtnEl.setAttribute(
           'title',
           state.updateInfo.hasUpdate
-            ? (availCount > 0 ? `Agy-Daddy 设置（有 ${availCount} 项更新可用）` : 'Agy-Daddy 设置（有新版本可用）')
-            : 'Agy-Daddy 设置'
+            ? (availCount > 0 ? t('host.topbar.settingsUpdatesCount', { count: availCount }) : t('host.topbar.settingsUpdateAvailable'))
+            : t('host.topbar.settingsTitle')
         );
       }
       if (state.auxSidebarExpanded) {
@@ -7568,11 +7539,11 @@
       const localPath = plugin.installHealth?.symlinkTarget
         || (spec.startsWith('local:') ? spec.slice('local:'.length).trim() : '');
       if (localPath) {
-        chip.setAttribute('title', plugin.installHealth?.isSymlink ? `本地链接：${localPath}` : `本地目录：${localPath}`);
+        chip.setAttribute('title', plugin.installHealth?.isSymlink ? t('host.localBadge.symlinkTitle', { path: localPath }) : t('host.localBadge.dirTitle', { path: localPath }));
       } else {
-        chip.setAttribute('title', '本地安装');
+        chip.setAttribute('title', t('host.localBadge.defaultTitle'));
       }
-      chip.textContent = '本地';
+      chip.textContent = t('host.localBadge.text');
       return chip;
     }
 
@@ -7604,16 +7575,16 @@
       if (isMissingPath) {
         const isBrokenLink = installHealth?.status === 'broken_symlink';
         const rawError = isBrokenLink && installHealth?.symlinkTarget
-          ? `本地链接目标已丢失：${installHealth.symlinkTarget}`
-          : (p.health?.lastError || '插件安装目录已不存在（可能已被删除或移动）');
+          ? t('host.diag.brokenSymlinkError', { target: installHealth.symlinkTarget })
+          : (p.health?.lastError || t('host.diag.dirMissingError'));
         const suggestion = bestRepair
-          ? `检测到可用恢复源（${bestRepair.label}：${bestRepair.target}），可点击「一键修复」恢复路径并激活，也可手动指定本地目录或移除该失效记录。`
-          : '未找到原目录（常见于删除 Git worktree 或移动本地插件目录），请重新指定本地目录或移除该失效记录。';
+          ? t('host.diag.repairSuggestionFound', { label: bestRepair.label, target: bestRepair.target })
+          : t('host.diag.repairSuggestionMissing');
         return {
           id: p.id,
           displayName,
           statusKind: 'path_missing',
-          statusLabel: isBrokenLink ? '路径失效' : '文件丢失',
+          statusLabel: isBrokenLink ? t('host.diag.statusPathMissing') : t('host.diag.statusFileMissing'),
           tone: 'danger',
           error: rawError,
           errorCode: 'INSTALL_PATH_MISSING',
@@ -7632,32 +7603,32 @@
       const rawError = localRenderErr?.message
         || p.health?.lastError
         || (circuitOpen
-          ? `插件连续异常 ${crashes} 次，已触发熔断保护`
-          : '插件已启用但当前未激活（可能未完成启动加载或依赖未就绪）');
+          ? t('host.diag.circuitError', { crashes })
+          : t('host.diag.inactiveError'));
       const errorCode = p.health?.lastErrorCode || (circuitOpen ? 'CIRCUIT_OPEN' : (isRendererErr ? 'RENDERER_MOUNT_FAILED' : 'NOT_ACTIVE'));
       const errorStage = localRenderErr ? 'renderer' : (remoteStage || 'activate');
       const suggestion = p.health?.lastErrorSuggestion || (
         circuitOpen
-          ? '请排查下方错误信息后点击「解除熔断并激活」重试。'
+          ? t('host.diag.circuitSuggestion')
           : (isRendererErr
-              ? '页面渲染层挂载异常，请检查宿主页面状态后点击「立即激活」或「重新载入」重试。'
-              : '可点击「立即激活」尝试重新加载该插件，并检查下方错误信息。')
+              ? t('host.diag.rendererSuggestion')
+              : t('host.diag.activateSuggestion'))
       );
 
       let statusKind = 'inactive';
-      let statusLabel = '未激活';
+      let statusLabel = t('host.diag.statusInactive');
       let tone = 'warn';
       if (circuitOpen) {
         statusKind = 'circuit';
-        statusLabel = '已熔断';
+        statusLabel = t('host.diag.statusCircuit');
         tone = 'danger';
       } else if (isRendererErr) {
         statusKind = 'renderer_error';
-        statusLabel = '注入失败';
+        statusLabel = t('host.diag.statusInjectFailed');
         tone = isInactive ? 'danger' : 'warn';
       } else if (p.health?.lastError) {
         statusKind = 'activate_failed';
-        statusLabel = '未激活';
+        statusLabel = t('host.diag.statusInactive');
         tone = 'danger';
       }
 
@@ -7720,8 +7691,9 @@
       pluginAlertBtnEl.setAttribute('data-tone', hasDanger ? 'danger' : 'warn');
       pluginAlertBtnEl.setAttribute('data-issue-count', String(issues.length));
 
-      const namesSummary = issues.slice(0, 3).map((i) => `${i.displayName}(${i.statusLabel})`).join('、');
-      const tipText = `${namesSummary}${issues.length > 3 ? ` 等 ${issues.length} 个插件` : ''}不能使用，点击进入插件诊断解决`;
+      const namesSummary = issues.slice(0, 3).map((i) => `${i.displayName}(${i.statusLabel})`).join(t('host.common.listSep'));
+      const morePart = issues.length > 3 ? t('host.diag.alertTipMore', { count: issues.length }) : '';
+      const tipText = t('host.diag.alertTip', { summary: namesSummary, more: morePart });
       pluginAlertBtnEl.setAttribute('title', tipText);
       pluginAlertBtnEl.setAttribute('aria-label', tipText);
 
@@ -7732,7 +7704,7 @@
       pluginAlertBtnEl.appendChild(iconWrap);
       const lbl = doc.createElement('span');
       lbl.className = 'ag-plugin-alert-text';
-      lbl.textContent = issues.length === 1 ? '1 插件异常' : `${issues.length} 插件异常`;
+      lbl.textContent = issues.length === 1 ? t('host.diag.alertBtnSingle') : t('host.diag.alertBtnMulti', { count: issues.length });
       pluginAlertBtnEl.appendChild(lbl);
 
       if (pluginAlertListEl) {
@@ -8052,11 +8024,12 @@
       }
 
       const reasons = [];
-      if (topbarMissing) reasons.push('未找到顶部操作栏入口位置');
-      if (settingsInjectionFailed) reasons.push('无法挂载到 Antigravity 原生设置页');
+      if (topbarMissing) reasons.push(t('host.safeMode.reasonTopbarMissing'));
+      if (settingsInjectionFailed) reasons.push(t('host.safeMode.reasonSettingsFailed'));
       if (pluginIssues.length > 0) {
-        const names = pluginIssues.slice(0, 2).map((p) => p.displayName || p.id).join('、');
-        reasons.push(`${pluginIssues.length} 个插件异常（${names}${pluginIssues.length > 2 ? ' 等' : ''}）`);
+        const names = pluginIssues.slice(0, 2).map((p) => p.displayName || p.id).join(t('host.common.listSep'));
+        const more = pluginIssues.length > 2 ? t('host.safeMode.reasonPluginsMore') : '';
+        reasons.push(t('host.safeMode.reasonPlugins', { count: pluginIssues.length, names, more }));
       }
 
       const daemonFault = state.hostHealth?.fault?.active ? state.hostHealth.fault : null;
@@ -8101,18 +8074,18 @@
         || Boolean(next.daemonFault);
       safeModePillBtnEl.setAttribute('data-tone', hasDanger ? 'danger' : 'warn');
 
-      let labelText = 'Agy ⚠️ 异常诊断';
+      let labelText = t('host.safeMode.pillDefault');
       if (next.missingAnchors.length > 0 && next.pluginIssues.length > 0) {
-        labelText = `Agy ⚠️ ${next.missingAnchors.length} 锚点 · ${next.pluginIssues.length} 插件异常`;
+        labelText = t('host.safeMode.pillAnchorsAndPlugins', { anchors: next.missingAnchors.length, plugins: next.pluginIssues.length });
       } else if (next.missingAnchors.length > 0) {
-        labelText = `Agy ⚠️ ${next.missingAnchors.length} 锚点失效`;
+        labelText = t('host.safeMode.pillAnchors', { anchors: next.missingAnchors.length });
       } else if (next.settingsInjectionFailed) {
-        labelText = 'Agy ⚠️ 设置注入异常';
+        labelText = t('host.safeMode.pillSettings');
       } else if (next.pluginIssues.length > 0) {
-        labelText = `Agy ⚠️ ${next.pluginIssues.length} 插件异常`;
+        labelText = t('host.safeMode.pillPlugins', { plugins: next.pluginIssues.length });
       }
 
-      const tipText = `安全模式：${next.reasons.join('；')}（点击打开独立诊断弹窗，可拖动调整位置）`;
+      const tipText = t('host.safeMode.pillTip', { reasons: next.reasons.join(t('host.common.reasonSep')) });
       safeModePillBtnEl.setAttribute('title', tipText);
       safeModePillBtnEl.setAttribute('aria-label', tipText);
 
@@ -8149,7 +8122,7 @@
       if (!pluginId) return;
       state.manageConfirmUninstallId = null;
       state.managePendingNativeUninstall = null;
-      void runManageAction(pluginId, `正在激活 ${pluginId}...`, async () => {
+      void runManageAction(pluginId, t('host.manage.activating', { id: pluginId }), async () => {
         const res = await hostBridgePost('/host/plugins/activate', {
           pluginId,
           resetCircuit: opts.resetCircuit !== false,
@@ -8160,19 +8133,19 @@
         state.rendererErrors.delete(pluginId);
         applyManagePayload(res);
         if (res?.ok && res?.active) {
-          state.manageToast = { tone: 'info', spinning: false, text: `已激活 ${pluginId}` };
+          state.manageToast = { tone: 'info', spinning: false, text: t('host.manage.activated', { id: pluginId }) };
         } else {
           state.manageToast = {
             tone: 'error',
             spinning: false,
-            text: `激活 ${pluginId} 失败：${res?.error || res?.health?.lastError || '未知错误'}`
+            text: t('host.manage.activateFailed', { id: pluginId, error: res?.error || res?.health?.lastError || t('host.common.unknownError') })
           };
         }
       });
     }
 
     function activateAllInactiveFromUi() {
-      void runManageAction('__activate_all__', '正在尝试激活异常/未激活插件...', async () => {
+      void runManageAction('__activate_all__', t('host.manage.activatingAll'), async () => {
         const res = await hostBridgePost('/host/plugins/activate', {
           all: true,
           resetCircuit: true
@@ -8188,15 +8161,15 @@
         const okCount = Array.isArray(res?.activated) ? res.activated.length : 0;
         const failCount = Array.isArray(res?.failed) ? res.failed.length : 0;
         if (failCount === 0 && okCount > 0) {
-          state.manageToast = { tone: 'info', spinning: false, text: `已激活 ${okCount} 个插件` };
+          state.manageToast = { tone: 'info', spinning: false, text: t('host.manage.activatedCount', { count: okCount }) };
         } else if (failCount > 0) {
           state.manageToast = {
             tone: 'warn',
             spinning: false,
-            text: `已激活 ${okCount} 个插件，仍有 ${failCount} 个无法激活，请查看诊断`
+            text: t('host.manage.activatedPartial', { ok: okCount, fail: failCount })
           };
         } else {
-          state.manageToast = { tone: 'info', spinning: false, text: '当前所有已启用插件均已激活' };
+          state.manageToast = { tone: 'info', spinning: false, text: t('host.manage.allAlreadyActive') };
         }
       });
     }
@@ -8205,7 +8178,7 @@
       if (!pluginId) return;
       state.manageConfirmUninstallId = null;
       state.managePendingNativeUninstall = null;
-      void runManageAction(pluginId, `正在修复 ${pluginId} 安装路径...`, async () => {
+      void runManageAction(pluginId, t('host.manage.repairing', { id: pluginId }), async () => {
         const res = await hostBridgePost('/host/plugins/repair', {
           pluginId,
           mode: repairOpts.mode || 'auto',
@@ -8221,18 +8194,18 @@
         }
         applyManagePayload(res);
         if (res?.ok && res?.active) {
-          state.manageToast = { tone: 'info', spinning: false, text: `已修复路径并激活 ${pluginId}` };
+          state.manageToast = { tone: 'info', spinning: false, text: t('host.manage.repairedAndActivated', { id: pluginId }) };
         } else if (res?.repaired) {
           state.manageToast = {
             tone: 'warn',
             spinning: false,
-            text: `已修复 ${pluginId} 路径，但激活失败：${res?.error || '请查看下方诊断'}`
+            text: t('host.manage.repairedActivateFailed', { id: pluginId, error: res?.error || t('host.manage.seeDiagBelow') })
           };
         } else {
           state.manageToast = {
             tone: 'error',
             spinning: false,
-            text: `修复 ${pluginId} 失败：${res?.error || '未找到可用目录'}`
+            text: t('host.manage.repairFailed', { id: pluginId, error: res?.error || t('host.manage.noAvailableDir') })
           };
         }
       });
@@ -8242,13 +8215,13 @@
       if (!pluginId) return;
       if (state.manageConfirmUninstallId !== pluginId) {
         state.manageConfirmUninstallId = pluginId;
-        state.manageToast = { tone: 'warn', spinning: false, text: `再次点击「确认移除?」将清理失效插件记录 ${pluginId}` };
+        state.manageToast = { tone: 'warn', spinning: false, text: t('host.manage.confirmRemoveMissing', { id: pluginId }) };
         renderSettingsBody();
         return;
       }
       state.manageConfirmUninstallId = null;
       state.managePendingNativeUninstall = null;
-      void runManageAction(pluginId, `正在移除失效记录 ${pluginId}...`, async () => {
+      void runManageAction(pluginId, t('host.manage.removingMissing', { id: pluginId }), async () => {
         const res = await hostBridgePost('/host/plugins/uninstall', {
           pluginId,
           confirmNativeDelete: true
@@ -8264,7 +8237,7 @@
           state.selectedPluginId = null;
           state.focusPluginDiagnostics = null;
         }
-        state.manageToast = { tone: 'info', spinning: false, text: `已移除失效插件记录 ${pluginId}` };
+        state.manageToast = { tone: 'info', spinning: false, text: t('host.manage.removedMissing', { id: pluginId }) };
       });
     }
 
@@ -8349,7 +8322,7 @@
         if (state.disposed) return;
       } catch (err) {
         if (state.disposed) return;
-        state.manageToast = { tone: 'error', spinning: false, text: `操作失败：${err?.message || String(err)}` };
+        state.manageToast = { tone: 'error', spinning: false, text: t('host.manage.opFailed', { error: err?.message || String(err) }) };
       } finally {
         if (state.disposed) return;
         state.manageBusyId = null;
@@ -8406,13 +8379,13 @@
       const isPluginsOnlyCheck = isAllPluginsCheck
         || (Array.isArray(targets) && targetList.length > 0 && targetList.every((t) => t !== 'host' && t !== 'registry' && t !== 'all'));
       const pendingText = isHostOnlyCheck
-        ? '正在检查底座更新...'
-        : (isPluginsOnlyCheck ? '正在检查插件更新...' : '正在检查底座与插件更新...');
+        ? t('host.updates.checkingHost')
+        : (isPluginsOnlyCheck ? t('host.updates.checkingPlugins') : t('host.updates.checkingAll'));
       const upToDateText = isHostOnlyCheck
-        ? '检查完成：底座已是最新版本'
+        ? t('host.updates.hostUpToDate')
         : (isAllPluginsCheck
-            ? '检查完成：所有插件均为最新版本'
-            : (isSinglePluginCheck ? '检查完成：当前插件已是最新版本' : (isPluginsOnlyCheck ? '检查完成：所选插件均为最新版本' : '检查完成：底座与所有插件均为最新版本')));
+            ? t('host.updates.allPluginsUpToDate')
+            : (isSinglePluginCheck ? t('host.updates.singlePluginUpToDate') : (isPluginsOnlyCheck ? t('host.updates.selectedPluginsUpToDate') : t('host.updates.allUpToDate'))));
 
       if (isHostOnlyCheck) {
         state.dismissedNotificationToasts.delete('host-update-error');
@@ -8434,8 +8407,8 @@
         const fallbacks = Array.isArray(res?.fallbacks) ? res.fallbacks : [];
         const fallbackSuffix = fallbacks.length > 0
           ? (fallbacks.some((f) => f?.reason === 'UPDATE_RATE_LIMITED')
-              ? '（GitHub 限流，已自动降级检查）'
-              : '（GitHub 不可用，已自动降级检查）')
+              ? t('host.updates.fallbackRateLimited')
+              : t('host.updates.fallbackUnavailable'))
           : '';
         const hasTargetsMap = isPlainObject(res?.targets);
         const pluginById = new Map();
@@ -8491,16 +8464,16 @@
           state.manageToast = {
             tone: 'warn',
             spinning: false,
-            text: `更新检查部分失败：${formatUpdateErrorText(first?.errorCode || first?.code, first?.errorMessage || first?.message)}`
+            text: t('host.updates.checkPartialFailed', { error: formatUpdateErrorText(first?.errorCode || first?.code, first?.errorMessage || first?.message) })
           };
         } else if (res?.debounced) {
           const debouncedText = isAllPluginsCheck
             ? (availCount > 0
-                ? `10 秒内已检查（防抖缓存）：当前有 ${availCount} 个插件可更新`
-                : '10 秒内已检查（防抖缓存）：所有插件均为最新版本')
+                ? t('host.updates.debouncedPluginsAvail', { count: availCount })
+                : t('host.updates.debouncedPluginsLatest'))
             : (availCount > 0
-                ? `10 秒内已检查（防抖缓存）：当前有 ${availCount} 项可用更新`
-                : '10 秒内已检查（防抖缓存）：当前均为最新版本');
+                ? t('host.updates.debouncedItemsAvail', { count: availCount })
+                : t('host.updates.debouncedItemsLatest'));
           state.manageToast = {
             tone: 'info',
             spinning: false,
@@ -8512,8 +8485,8 @@
             tone: singleTargetInfo.status === 'blocked' ? 'warn' : 'info',
             spinning: false,
             text: (singleTargetInfo.status === 'blocked'
-              ? `检查完成：发现新版本 ${transition}（${formatUpdateErrorText(singleTargetInfo.blockReason || singleTargetInfo.errorCode, singleTargetInfo.errorMessage || '')}）`
-              : `检查完成：发现可用更新 ${transition}`) + fallbackSuffix
+              ? t('host.updates.singleBlocked', { transition, reason: formatUpdateErrorText(singleTargetInfo.blockReason || singleTargetInfo.errorCode, singleTargetInfo.errorMessage || '') })
+              : t('host.updates.singleAvail', { transition })) + fallbackSuffix
           };
         } else if (isAllPluginsCheck) {
           if (availCount > 0) {
@@ -8521,14 +8494,14 @@
               tone: 'info',
               spinning: false,
               text: (errs.length > 0
-                ? `检查完成：发现 ${availCount} 个插件可更新（另有 ${errs.length} 项检查异常）`
-                : `检查完成：发现 ${availCount} 个插件可更新${blockedSkippedCount > 0 ? `（另有 ${blockedSkippedCount} 个已锁定或受阻）` : ''}`) + fallbackSuffix
+                ? t('host.updates.pluginsAvailWithErrs', { count: availCount, errs: errs.length })
+                : t('host.updates.pluginsAvail', { count: availCount, blocked: blockedSkippedCount > 0 ? t('host.updates.pluginsAvailBlockedPart', { count: blockedSkippedCount }) : '' })) + fallbackSuffix
             };
           } else if (blockedSkippedCount > 0) {
             state.manageToast = {
               tone: 'warn',
               spinning: false,
-              text: `检查完成：发现 ${blockedSkippedCount} 个插件有新版本（已锁定或受阻）${fallbackSuffix}`
+              text: `${t('host.updates.pluginsBlockedOnly', { count: blockedSkippedCount })}${fallbackSuffix}`
             };
           } else {
             state.manageToast = { tone: 'info', spinning: false, text: `${upToDateText}${fallbackSuffix}` };
@@ -8538,8 +8511,8 @@
             tone: 'info',
             spinning: false,
             text: (errs.length > 0
-              ? `发现 ${availCount} 项可用更新（另有 ${errs.length} 项检查异常）`
-              : `检查完成：发现 ${availCount} 项可用更新`) + fallbackSuffix
+              ? t('host.updates.itemsAvailWithErrs', { count: availCount, errs: errs.length })
+              : t('host.updates.itemsAvail', { count: availCount })) + fallbackSuffix
           };
         } else {
           state.manageToast = { tone: 'info', spinning: false, text: `${upToDateText}${fallbackSuffix}` };
@@ -8553,8 +8526,8 @@
       const singleTarget = targetList.length === 1 ? targetList[0] : null;
       const busyId = extra.busyId || (singleTarget === 'host' ? '__host_update__' : (singleTarget && singleTarget !== 'all' ? singleTarget : '__apply_updates__'));
       const pendingText = singleTarget === 'host'
-        ? '正在下载校验并升级 Agy-Daddy 底座...'
-        : (singleTarget ? `正在更新 ${singleTarget}...` : `正在批量更新 ${targetList.length} 个项目...`);
+        ? t('host.updates.applyingHost')
+        : (singleTarget ? t('host.updates.applyingTarget', { target: singleTarget }) : t('host.updates.applyingBatch', { count: targetList.length }));
 
       void runManageAction(busyId, pendingText, async () => {
         const payload = {
@@ -8582,8 +8555,8 @@
             tone: 'warn',
             spinning: false,
             text: res.needsPermissionConfirm
-              ? '升级需要确认新增权限后才能继续'
-              : '升级包含跨大版本变更，请确认后继续'
+              ? t('host.updates.needPermConfirm')
+              : t('host.updates.needMajorConfirm')
           };
           return;
         }
@@ -8595,7 +8568,7 @@
           state.manageToast = {
             tone: 'info',
             spinning: false,
-            text: `正在由独立更新器升级底座${targetVer ? `至 v${targetVer}` : ''}，后台服务将短暂重启并在几秒内自动恢复连接...`
+            text: t('host.updates.handoffUpgrading', { ver: targetVer ? t('host.updates.handoffVer', { ver: targetVer }) : '' })
           };
           return;
         }
@@ -8610,38 +8583,38 @@
           state.manageToast = {
             tone: 'warn',
             spinning: false,
-            text: res?.hostRestartNotice?.message || '更新已完成，需要重启 Antigravity 才能生效'
+            text: res?.hostRestartNotice?.message || t('host.updates.restartRequired')
           };
         } else if (rolledBack.length > 0) {
           const first = rolledBack[0];
           state.manageToast = {
             tone: 'warn',
             spinning: false,
-            text: `${first.targetId} 升级后检测异常，已自动回滚至稳定版本（${formatUpdateErrorText(first.errorCode, first.errorMessage)}）`
+            text: t('host.updates.rolledBack', { id: first.targetId, error: formatUpdateErrorText(first.errorCode, first.errorMessage) })
           };
         } else if (failed.length > 0 && succeeded.length === 0) {
           const first = failed[0];
           state.manageToast = {
             tone: 'error',
             spinning: false,
-            text: `更新未完成：${formatUpdateErrorText(first.errorCode, first.errorMessage)}`
+            text: t('host.updates.applyFailed', { error: formatUpdateErrorText(first.errorCode, first.errorMessage) })
           };
         } else if (failed.length > 0) {
           state.manageToast = {
             tone: 'warn',
             spinning: false,
-            text: `已更新 ${succeeded.length} 项，${failed.length} 项失败或被阻断（${formatUpdateErrorText(failed[0].errorCode, failed[0].errorMessage)}）`
+            text: t('host.updates.applyPartial', { ok: succeeded.length, fail: failed.length, error: formatUpdateErrorText(failed[0].errorCode, failed[0].errorMessage) })
           };
         } else if (succeeded.length > 0) {
           state.manageToast = {
             tone: 'info',
             spinning: false,
             text: singleTarget
-              ? `已更新 ${succeeded[0].targetId} 至 v${succeeded[0].toVersion || ''}`
-              : `已完成 ${succeeded.length} 项更新`
+              ? t('host.updates.updatedSingle', { id: succeeded[0].targetId, ver: succeeded[0].toVersion || '' })
+              : t('host.updates.updatedBatch', { count: succeeded.length })
           };
         } else {
-          state.manageToast = { tone: 'info', spinning: false, text: '当前无待执行的更新' };
+          state.manageToast = { tone: 'info', spinning: false, text: t('host.updates.nonePending') };
         }
       }, 'update');
     }
@@ -8649,7 +8622,7 @@
     function rollbackUpdateFromUi(target) {
       if (!hasBridgeAvailable() || !target) return;
       const busyId = target === 'host' ? '__host_rollback__' : target;
-      const pendingText = target === 'host' ? '正在回滚 Agy-Daddy 底座...' : `正在回滚 ${target}...`;
+      const pendingText = target === 'host' ? t('host.updates.rollingBackHost') : t('host.updates.rollingBackTarget', { target });
       void runManageAction(busyId, pendingText, async () => {
         const res = await hostBridgePost('/host/updates/rollback', { target, trigger: 'ui' });
         applyManagePayload(res);
@@ -8657,7 +8630,7 @@
           state.manageToast = {
             tone: 'info',
             spinning: false,
-            text: `正在由独立更新器回滚底座至 v${res.restoredVersion || ''}，后台服务将短暂重启...`
+            text: t('host.updates.handoffRollback', { ver: res.restoredVersion || '' })
           };
           return;
         }
@@ -8666,22 +8639,22 @@
           tone: 'info',
           spinning: false,
           text: res?.restoredVersion
-            ? `已回滚 ${target} 至 v${res.restoredVersion}`
-            : `已回滚 ${target}`
+            ? t('host.updates.rolledBackTo', { target, ver: res.restoredVersion })
+            : t('host.updates.rolledBackTarget', { target })
         };
       }, 'rollback');
     }
 
     function togglePluginPinFromUi(pluginId, pinned) {
       if (!hasBridgeAvailable() || !pluginId) return;
-      void runManageAction(pluginId, `正在${pinned ? '锁定' : '解锁'} ${pluginId} 版本...`, async () => {
+      void runManageAction(pluginId, pinned ? t('host.updates.pinning', { id: pluginId }) : t('host.updates.unpinning', { id: pluginId }), async () => {
         const res = await hostBridgePost('/host/updates/pin', { pluginId, pinned: Boolean(pinned) });
         applyManagePayload(res);
         void fetchUpdateStatus();
         state.manageToast = {
           tone: 'info',
           spinning: false,
-          text: pinned ? `已锁定 ${pluginId} 当前版本（跳过自动更新）` : `已解除 ${pluginId} 版本锁定`
+          text: pinned ? t('host.updates.pinned', { id: pluginId }) : t('host.updates.unpinned', { id: pluginId })
         };
       }, 'pin');
     }
@@ -8793,7 +8766,7 @@
         if (res?.fieldErrors && isPlainObject(res.fieldErrors)) {
           modal.fieldErrors = { ...res.fieldErrors };
         }
-        modal.testResult = res || { ok: false, error: '连接测试失败' };
+        modal.testResult = res || { ok: false, error: t('host.sources.testFailed') };
         renderMarketplaceSourceModalView();
       } catch (err) {
         if (state.disposed || !state.marketplaceSourceModal) return;
@@ -8825,8 +8798,8 @@
             modal.fieldErrors = { ...res.fieldErrors };
           }
           modal.formError = msui
-            ? msui.formatMarketplaceSourceError(res, tHost('保存来源配置失败', 'Failed to save source configuration'), state.locale)
-            : (res?.error || tHost('保存来源配置失败', 'Failed to save source configuration'));
+            ? msui.formatMarketplaceSourceError(res, t('host.sources.saveFailed'), state.locale)
+            : (res?.error || t('host.sources.saveFailed'));
           renderMarketplaceSourceModalView();
           return;
         }
@@ -8838,18 +8811,18 @@
         const savedName = res?.source?.name || payload.name || payload.type;
         if (res?.syncOk === false) {
           const syncErrText = msui
-            ? msui.formatMarketplaceSourceError(res.syncError, tHost('同步失败', 'Sync failed'), state.locale)
-            : (res.syncError?.errorMessage || tHost('同步失败', 'Sync failed'));
+            ? msui.formatMarketplaceSourceError(res.syncError, t('host.sources.syncFailed'), state.locale)
+            : (res.syncError?.errorMessage || t('host.sources.syncFailed'));
           state.manageToast = {
             tone: 'warn',
             spinning: false,
-            text: `已保存来源「${savedName}」，但同步目录失败：${syncErrText}`
+            text: t('host.sources.savedSyncFailed', { name: savedName, error: syncErrText })
           };
         } else {
           state.manageToast = {
             tone: 'info',
             spinning: false,
-            text: `已保存并同步来源「${savedName}」`
+            text: t('host.sources.savedAndSynced', { name: savedName })
           };
         }
         if (state.settingsMode !== 'closed') {
@@ -8949,7 +8922,7 @@
         state.manageToast = {
           tone: 'error',
           spinning: false,
-          text: `加载插件来源失败：${err?.message || String(err)}`
+          text: t('host.sources.loadFailed', { error: err?.message || String(err) })
         };
       } finally {
         if (!state.disposed) {
@@ -8987,7 +8960,7 @@
       state.manageToast = {
         tone: 'info',
         spinning: true,
-        text: sourceId ? '正在同步指定来源目录...' : '正在刷新插件市场来源目录...'
+        text: sourceId ? t('host.sources.syncingOne') : t('host.sources.refreshingAll')
       };
       renderSettingsBody();
       try {
@@ -9012,20 +8985,20 @@
           state.manageToast = {
             tone: 'error',
             spinning: false,
-            text: msui ? msui.formatMarketplaceSourceError(res, '刷新目录失败') : (res.error || '刷新目录失败')
+            text: msui ? msui.formatMarketplaceSourceError(res, t('host.sources.refreshFailed'), state.locale) : (res.error || t('host.sources.refreshFailed'))
           };
         } else if (Array.isArray(res?.partialErrors) && res.partialErrors.length > 0) {
           const first = res.partialErrors[0];
           state.manageToast = {
             tone: 'warn',
             spinning: false,
-            text: `部分来源同步失败（${res.partialErrors.length} 个）：${first.sourceName || first.sourceId} - ${first.errorMessage || '同步异常'}`
+            text: t('host.sources.partialSyncFailed', { count: res.partialErrors.length, name: first.sourceName || first.sourceId, error: first.errorMessage || t('host.sources.partialSyncError') })
           };
         } else {
           state.manageToast = {
             tone: 'info',
             spinning: false,
-            text: '插件市场目录已同步至最新'
+            text: t('host.sources.refreshed')
           };
         }
       } catch (err) {
@@ -9033,7 +9006,7 @@
         state.manageToast = {
           tone: 'error',
           spinning: false,
-          text: `刷新目录失败：${err?.message || String(err)}`
+          text: t('host.sources.refreshError', { error: err?.message || String(err) })
         };
       } finally {
         if (!state.disposed) {
@@ -9057,7 +9030,7 @@
         state.manageToast = {
           tone: 'error',
           spinning: false,
-          text: `操作失败：${err?.message || String(err)}`
+          text: t('host.manage.opFailed', { error: err?.message || String(err) })
         };
       } finally {
         if (!state.disposed) {
@@ -9072,7 +9045,7 @@
     function toggleMarketplaceSourceFromUi(src, enabled) {
       if (!src?.id || !hasBridgeAvailable()) return;
       const label = src.name || src.id;
-      void runSourceRowAction(src.id, 'toggle', `正在${enabled ? '启用' : '停用'}来源「${label}」...`, async () => {
+      void runSourceRowAction(src.id, 'toggle', enabled ? t('host.sources.enabling', { name: label }) : t('host.sources.disabling', { name: label }), async () => {
         const res = await hostBridgePost('/host/marketplace/sources/toggle', { sourceId: src.id, enabled: Boolean(enabled) });
         if (state.disposed) return;
         const msui = getMarketplaceSourcesUi();
@@ -9080,7 +9053,7 @@
           state.manageToast = {
             tone: 'error',
             spinning: false,
-            text: msui ? msui.formatMarketplaceSourceError(res, '切换来源状态失败') : (res?.error || '切换来源状态失败')
+            text: msui ? msui.formatMarketplaceSourceError(res, t('host.sources.toggleFailed'), state.locale) : (res?.error || t('host.sources.toggleFailed'))
           };
           return;
         }
@@ -9089,7 +9062,7 @@
         state.manageToast = {
           tone: 'info',
           spinning: false,
-          text: enabled ? `已启用来源「${label}」` : `已停用来源「${label}」（已安装插件不受影响）`
+          text: enabled ? t('host.sources.enabled', { name: label }) : t('host.sources.disabled', { name: label })
         };
       });
     }
@@ -9097,7 +9070,7 @@
     function reorderMarketplaceSourceFromUi(src, direction) {
       if (!src?.id || !hasBridgeAvailable()) return;
       const label = src.name || src.id;
-      void runSourceRowAction(src.id, 'reorder', `正在调整「${label}」优先级...`, async () => {
+      void runSourceRowAction(src.id, 'reorder', t('host.sources.reordering', { name: label }), async () => {
         const res = await hostBridgePost('/host/marketplace/sources/reorder', { sourceId: src.id, direction });
         if (state.disposed) return;
         const msui = getMarketplaceSourcesUi();
@@ -9105,35 +9078,35 @@
           state.manageToast = {
             tone: 'error',
             spinning: false,
-            text: msui ? msui.formatMarketplaceSourceError(res, '调整优先级失败') : (res?.error || '调整优先级失败')
+            text: msui ? msui.formatMarketplaceSourceError(res, t('host.sources.reorderFailed'), state.locale) : (res?.error || t('host.sources.reorderFailed'))
           };
           return;
         }
         applyManagePayload(res);
         if (Array.isArray(res.sources)) state.marketplaceSources = res.sources;
-        state.manageToast = { tone: 'info', spinning: false, text: `已更新「${label}」优先级排序` };
+        state.manageToast = { tone: 'info', spinning: false, text: t('host.sources.reordered', { name: label }) };
       });
     }
 
     function testSavedMarketplaceSourceFromUi(src) {
       if (!src?.id || !hasBridgeAvailable()) return;
       const label = src.name || src.id;
-      void runSourceRowAction(src.id, 'test', `正在测试连接「${label}」...`, async () => {
+      void runSourceRowAction(src.id, 'test', t('host.sources.testing', { name: label }), async () => {
         const res = await hostBridgePost('/host/marketplace/sources/test', { sourceId: src.id });
         if (state.disposed) return;
         const msui = getMarketplaceSourcesUi();
         if (res && res.ok !== false) {
-          const latency = res.latencyMs !== undefined ? `（${res.latencyMs}ms）` : '';
+          const latency = res.latencyMs !== undefined ? (isEnLocale() ? ` (${res.latencyMs}ms)` : `（${res.latencyMs}ms）`) : '';
           state.manageToast = {
             tone: 'info',
             spinning: false,
-            text: `连接「${label}」成功${latency}：发现 ${Number(res.pluginCount || 0)} 个插件`
+            text: t('host.sources.testSuccess', { name: label, latency, count: Number(res.pluginCount || 0) })
           };
         } else {
           state.manageToast = {
             tone: 'error',
             spinning: false,
-            text: msui ? msui.formatMarketplaceSourceError(res, `连接「${label}」失败`) : (res?.error || '连接测试失败')
+            text: msui ? msui.formatMarketplaceSourceError(res, t('host.sources.testNamedFailed', { name: label }), state.locale) : (res?.error || t('host.sources.testFailed'))
           };
         }
       });
@@ -9146,7 +9119,7 @@
         state.manageToast = {
           tone: 'warn',
           spinning: false,
-          text: '系统内置官方源不可删除，如需隐藏其未安装插件可将其设为停用'
+          text: t('host.sources.officialImmutable')
         };
         renderSettingsBody();
         return;
@@ -9156,13 +9129,13 @@
         state.manageToast = {
           tone: 'warn',
           spinning: false,
-          text: `再次点击「确认删除?」将移除来源「${label}」（已安装插件将继续正常运行）`
+          text: t('host.sources.confirmDelete', { name: label })
         };
         renderSettingsBody();
         return;
       }
       state.marketplaceConfirmDeleteId = null;
-      void runSourceRowAction(src.id, 'delete', `正在删除来源「${label}」...`, async () => {
+      void runSourceRowAction(src.id, 'delete', t('host.sources.deleting', { name: label }), async () => {
         const res = await hostBridgePost('/host/marketplace/sources/remove', { sourceId: src.id });
         if (state.disposed) return;
         const msui = getMarketplaceSourcesUi();
@@ -9170,7 +9143,7 @@
           state.manageToast = {
             tone: 'error',
             spinning: false,
-            text: msui ? msui.formatMarketplaceSourceError(res, '删除来源失败') : (res?.error || '删除来源失败')
+            text: msui ? msui.formatMarketplaceSourceError(res, t('host.sources.deleteFailed'), state.locale) : (res?.error || t('host.sources.deleteFailed'))
           };
           return;
         }
@@ -9179,7 +9152,7 @@
         state.manageToast = {
           tone: 'info',
           spinning: false,
-          text: `已删除来源「${label}」`
+          text: t('host.sources.deleted', { name: label })
         };
       });
     }
@@ -9222,7 +9195,7 @@
 
       const modalState = state.fieldModal;
       const field = modalState.field || {};
-      const modalTitle = pickLocaleText(field.modalTitle, pickLocaleText(field.label, field.key || '详情'));
+      const modalTitle = pickLocaleText(field.modalTitle, pickLocaleText(field.label, field.key || t('host.fieldModal.defaultTitle')));
       const modalDesc = pickLocaleText(field.description, '');
       const draftStr = String(modalState.draft ?? '');
       const savedStr = String(modalState.savedValue ?? '');
@@ -9272,7 +9245,7 @@
       previewTab.className = 'ag-seg-btn';
       previewTab.setAttribute('data-field-modal-tab', 'preview');
       previewTab.setAttribute('data-active', modalState.mode === 'preview' ? 'true' : 'false');
-      previewTab.textContent = 'Markdown 预览';
+      previewTab.textContent = t('host.fieldModal.previewTab');
       previewTab.addEventListener('click', () => {
         if (!state.fieldModal || state.fieldModal.mode === 'preview') return;
         state.fieldModal.mode = 'preview';
@@ -9284,7 +9257,7 @@
       editTab.className = 'ag-seg-btn';
       editTab.setAttribute('data-field-modal-tab', 'edit');
       editTab.setAttribute('data-active', modalState.mode === 'edit' ? 'true' : 'false');
-      editTab.textContent = '编辑源码';
+      editTab.textContent = t('host.fieldModal.editTab');
       editTab.addEventListener('click', () => {
         if (!state.fieldModal || state.fieldModal.mode === 'edit') return;
         state.fieldModal.mode = 'edit';
@@ -9299,7 +9272,7 @@
       closeBtn.type = 'button';
       closeBtn.className = 'ag-icon-btn';
       closeBtn.setAttribute('data-field-modal-close', 'true');
-      closeBtn.setAttribute('aria-label', '关闭弹窗');
+      closeBtn.setAttribute('aria-label', t('host.fieldModal.closeAria'));
       closeBtn.appendChild(createIconEl('close'));
       closeBtn.addEventListener('click', () => closeFieldModal(false));
       headerActions.appendChild(closeBtn);
@@ -9315,8 +9288,8 @@
       const updateMetaText = (text) => {
         const s = String(text ?? '');
         const linesCount = s ? s.split(/\r\n?|\n/).length : 0;
-        const dirtyLabel = s !== savedStr ? ' · 未保存' : '';
-        metaEl.textContent = `${s.length} 字符 · ${linesCount} 行${dirtyLabel}`;
+        const dirtyLabel = s !== savedStr ? t('host.fieldModal.unsavedSuffix') : '';
+        metaEl.textContent = t('host.fieldModal.meta', { chars: s.length, lines: linesCount, dirty: dirtyLabel });
       };
       updateMetaText(draftStr);
 
@@ -9344,7 +9317,7 @@
         } else {
           const emptyEl = doc.createElement('p');
           emptyEl.className = 'ag-md-empty';
-          emptyEl.textContent = pickLocaleText(field.placeholder, '暂无内容，点击右上角「编辑源码」开始编写');
+          emptyEl.textContent = pickLocaleText(field.placeholder, t('host.fieldModal.emptyPlaceholder'));
           previewEl.appendChild(emptyEl);
         }
         body.appendChild(previewEl);
@@ -9361,7 +9334,7 @@
         resetBtn.type = 'button';
         resetBtn.className = 'ag-btn';
         resetBtn.setAttribute('data-field-modal-reset', field.key || '');
-        resetBtn.textContent = '恢复默认';
+        resetBtn.textContent = t('host.fieldModal.reset');
         resetBtn.addEventListener('click', () => {
           if (!state.fieldModal) return;
           state.fieldModal.draft = defaultStr;
@@ -9377,14 +9350,14 @@
       cancelBtn.type = 'button';
       cancelBtn.className = 'ag-btn';
       cancelBtn.setAttribute('data-field-modal-cancel', 'true');
-      cancelBtn.textContent = '取消';
+      cancelBtn.textContent = t('host.fieldModal.cancel');
       cancelBtn.addEventListener('click', () => closeFieldModal(false));
 
       const saveBtn = doc.createElement('button');
       saveBtn.type = 'button';
       saveBtn.className = 'ag-btn ag-btn-primary';
       saveBtn.setAttribute('data-field-modal-save', field.key || '');
-      saveBtn.textContent = '保存';
+      saveBtn.textContent = t('host.fieldModal.save');
       saveBtn.addEventListener('click', async () => {
         if (!state.fieldModal) return;
         const nextVal = String(state.fieldModal.draft ?? '');
@@ -9476,8 +9449,8 @@
       stickyCloseBtn.type = 'button';
       stickyCloseBtn.id = 'agy-settings-sticky-close-btn';
       stickyCloseBtn.className = 'ag-icon-btn';
-      stickyCloseBtn.setAttribute('title', tHost('关闭设置', 'Close settings'));
-      stickyCloseBtn.setAttribute('aria-label', tHost('关闭设置', 'Close settings'));
+      stickyCloseBtn.setAttribute('title', t('host.settings.close'));
+      stickyCloseBtn.setAttribute('aria-label', t('host.settings.close'));
       stickyCloseBtn.appendChild(createIconEl('close'));
       const isNativeRootInitial = rootEl?.id === 'agy-native-settings-root' || state.settingsMode !== 'modal';
       setHidden(stickyCloseBtn, isNativeRootInitial);
@@ -9508,9 +9481,8 @@
       const pageSubtitle = doc.createElement('p');
       pageSubtitle.id = 'agy-settings-page-subtitle';
       pageSubtitle.className = 'ag-sv-page-subtitle';
-      pageSubtitle.textContent = isEnLocale()
-        ? (SETTINGS_TAB_META[state.activeSettingsTab]?.subtitleEn || SETTINGS_TAB_META.plugins.subtitleEn)
-        : (SETTINGS_TAB_META[state.activeSettingsTab]?.subtitle || SETTINGS_TAB_META.plugins.subtitle);
+      const activeTabId = SETTINGS_TAB_IDS.has(state.activeSettingsTab) ? state.activeSettingsTab : 'plugins';
+      pageSubtitle.textContent = t(`host.tabs.${activeTabId}.subtitle`);
       hero.appendChild(pageTitle);
       hero.appendChild(pageSubtitle);
       shell.appendChild(hero);
@@ -9523,7 +9495,7 @@
       segWrap.id = 'agy-settings-tab-bar';
       segWrap.className = 'ag-segmented';
       segWrap.setAttribute('role', 'tablist');
-      segWrap.setAttribute('aria-label', tHost('Agy-Daddy 设置分区', 'Agy-Daddy settings sections'));
+      segWrap.setAttribute('aria-label', t('host.settings.sectionsAria'));
       for (const seg of SETTINGS_SEGMENTS) {
         const btn = doc.createElement('button');
         btn.type = 'button';
@@ -9533,7 +9505,7 @@
         btn.setAttribute('aria-selected', seg.id === state.activeSettingsTab ? 'true' : 'false');
         btn.setAttribute('data-segment', seg.id);
         btn.setAttribute('data-active', seg.id === state.activeSettingsTab ? 'true' : 'false');
-        btn.textContent = isEnLocale() ? (seg.labelEn || seg.label) : seg.label;
+        btn.textContent = t(`host.tabs.${seg.id}`);
         btn.addEventListener('click', () => {
           state.safeModeViewOpen = false;
           state.activeSettingsTab = seg.id;
@@ -9571,10 +9543,8 @@
       searchInput.type = 'text';
       searchInput.id = 'agy-settings-search';
       searchInput.className = 'settings-input ag-sv-search';
-      searchInput.placeholder = isEnLocale()
-        ? (SETTINGS_TAB_META[state.activeSettingsTab]?.searchPlaceholderEn || 'Search plugins or settings...')
-        : (SETTINGS_TAB_META[state.activeSettingsTab]?.searchPlaceholder || '搜索插件或配置项...');
-      searchInput.setAttribute('aria-label', '搜索插件或配置项');
+      searchInput.placeholder = t(`host.tabs.${activeTabId}.searchPlaceholder`);
+      searchInput.setAttribute('aria-label', t('host.settings.searchAria'));
       searchInput.value = state.settingsSearchQuery;
       searchInput.addEventListener('input', () => {
         state.settingsSearchQuery = String(searchInput.value || '');
@@ -9590,8 +9560,8 @@
       clearSearchBtn.type = 'button';
       clearSearchBtn.id = 'agy-settings-search-clear';
       clearSearchBtn.className = 'ag-sv-search-clear';
-      clearSearchBtn.setAttribute('title', '清空搜索');
-      clearSearchBtn.setAttribute('aria-label', '清空搜索');
+      clearSearchBtn.setAttribute('title', t('host.settings.clearSearch'));
+      clearSearchBtn.setAttribute('aria-label', t('host.settings.clearSearch'));
       clearSearchBtn.appendChild(createIconEl('close'));
       setHidden(clearSearchBtn, !state.settingsSearchQuery);
       clearSearchBtn.addEventListener('click', () => {
@@ -9607,8 +9577,8 @@
       closeBtn.type = 'button';
       closeBtn.id = 'agy-settings-close-btn';
       closeBtn.className = 'ag-icon-btn';
-      closeBtn.setAttribute('title', '关闭设置');
-      closeBtn.setAttribute('aria-label', '关闭设置');
+      closeBtn.setAttribute('title', t('host.settings.close'));
+      closeBtn.setAttribute('aria-label', t('host.settings.close'));
       closeBtn.appendChild(createIconEl('close'));
       const isNativeRoot = rootEl?.id === 'agy-native-settings-root' || state.settingsMode !== 'modal';
       setHidden(closeBtn, isNativeRoot);
@@ -9644,7 +9614,7 @@
         btn.className = active ? 'switch-pill-btn active' : 'switch-pill-btn';
         btn.setAttribute('data-active', active ? 'true' : 'false');
         btn.setAttribute('aria-selected', active ? 'true' : 'false');
-        btn.textContent = isEnLocale() ? (seg.labelEn || seg.label) : seg.label;
+        btn.textContent = t(`host.tabs.${seg.id}`);
       }
       const inPluginDetail = state.activeSettingsTab === 'plugins' && Boolean(state.selectedPluginId);
       const inHostUpdateDetail = state.activeSettingsTab === 'plugins' && Boolean(state.hostUpdateOpen);
@@ -9675,16 +9645,12 @@
       if (heroEl) {
         setHidden(heroEl, inDetail);
       }
+      const activeTabId = SETTINGS_TAB_IDS.has(state.activeSettingsTab) ? state.activeSettingsTab : 'plugins';
       const subtitleEl = rootEl.querySelector ? rootEl.querySelector('#agy-settings-page-subtitle') : null;
       if (subtitleEl) {
         subtitleEl.textContent = state.safeModeViewOpen && state.activeSettingsTab === 'plugins'
-          ? tHost(
-            '安全模式诊断视图：集中展示异常摘要、页面锚点检测、插件健康与后台服务状态。',
-            'Safe Mode Diagnostics: view error summary, page anchor checks, plugin health, and daemon status.'
-          )
-          : (isEnLocale()
-            ? (SETTINGS_TAB_META[state.activeSettingsTab]?.subtitleEn || SETTINGS_TAB_META.plugins.subtitleEn)
-            : (SETTINGS_TAB_META[state.activeSettingsTab]?.subtitle || SETTINGS_TAB_META.plugins.subtitle));
+          ? t('host.settings.safeModeSubtitle')
+          : t(`host.tabs.${activeTabId}.subtitle`);
       }
       const searchEl = rootEl.querySelector ? rootEl.querySelector('#agy-settings-search') : null;
       if (searchEl) {
@@ -9692,10 +9658,8 @@
           searchEl.value = state.settingsSearchQuery;
         }
         searchEl.placeholder = state.marketplaceOpen
-          ? tHost('搜索市场插件...', 'Search marketplace plugins...')
-          : (isEnLocale()
-            ? (SETTINGS_TAB_META[state.activeSettingsTab]?.searchPlaceholderEn || 'Search plugins or settings...')
-            : (SETTINGS_TAB_META[state.activeSettingsTab]?.searchPlaceholder || '搜索插件或配置项...'));
+          ? t('host.settings.marketplaceSearchPlaceholder')
+          : t(`host.tabs.${activeTabId}.searchPlaceholder`);
       }
       const clearSearchEl = rootEl.querySelector ? rootEl.querySelector('#agy-settings-search-clear') : null;
       if (clearSearchEl) {
@@ -9742,8 +9706,8 @@
         main.appendChild(dot);
       }
       const textStr = state.manageError
-        ? `加载失败：${state.manageError}`
-        : (state.manageToast?.text || '正在加载插件列表...');
+        ? t('host.settings.loadFailed', { error: state.manageError })
+        : (state.manageToast?.text || t('host.settings.loadingPlugins'));
       const txt = doc.createElement('span');
       txt.textContent = textStr;
       main.appendChild(txt);
@@ -9754,8 +9718,8 @@
         dismissBtn.type = 'button';
         dismissBtn.id = 'agy-manage-toast-dismiss';
         dismissBtn.className = 'ag-icon-btn';
-        dismissBtn.setAttribute('title', '关闭提示');
-        dismissBtn.setAttribute('aria-label', '关闭提示');
+        dismissBtn.setAttribute('title', t('host.settings.dismissToast'));
+        dismissBtn.setAttribute('aria-label', t('host.settings.dismissToast'));
         dismissBtn.appendChild(createIconEl('close'));
         dismissBtn.addEventListener('click', () => {
           clearManageToastAutoTimer();
@@ -9827,8 +9791,8 @@
         const dismissBtn = doc.createElement('button');
         dismissBtn.type = 'button';
         dismissBtn.className = 'ag-icon-btn';
-        dismissBtn.setAttribute('title', '关闭提示');
-        dismissBtn.setAttribute('aria-label', '关闭提示');
+        dismissBtn.setAttribute('title', t('host.settings.dismissToast'));
+        dismissBtn.setAttribute('aria-label', t('host.settings.dismissToast'));
         dismissBtn.appendChild(createIconEl('close'));
         dismissBtn.addEventListener('click', () => {
           state.dismissedNotificationToasts.add(toastKey);
@@ -9858,12 +9822,12 @@
 
       const title = doc.createElement('div');
       title.className = 'ag-host-restart-title';
-      title.textContent = '需要重启 Antigravity 生效';
+      title.textContent = t('host.restart.title');
       info.appendChild(title);
 
       const desc = doc.createElement('div');
       desc.className = 'ag-host-restart-desc';
-      desc.textContent = notice.message || '涉及宿主启动参数的插件变更需要重启 Antigravity 才能生效，不重启将无法使用。';
+      desc.textContent = notice.message || t('host.restart.descFallback');
       info.appendChild(desc);
 
       box.appendChild(info);
@@ -9884,25 +9848,25 @@
         restartBtn.appendChild(createIconEl('refresh'));
       }
       const lbl = doc.createElement('span');
-      lbl.textContent = isBusy ? '重启中...' : '立即重启 Antigravity';
+      lbl.textContent = isBusy ? t('host.restart.restartingBtn') : t('host.restart.relaunchBtn');
       restartBtn.appendChild(lbl);
       restartBtn.addEventListener('click', () => {
-        void runManageAction('__host_restart__', '正在重启 Antigravity 以使插件变更生效...', async () => {
+        void runManageAction('__host_restart__', t('host.restart.relaunchingToast'), async () => {
           const res = await hostBridgePost('/host/antigravity/relaunch', {});
           if (state.disposed) return;
           applyManagePayload(res);
           if (res?.dryRun) {
             state.hostRestartNotice = null;
-            state.manageToast = { tone: 'info', spinning: false, text: '测试模式已跳过 Antigravity 重启' };
+            state.manageToast = { tone: 'info', spinning: false, text: t('host.restart.dryRunToast') };
           } else if (res?.ok === false) {
             state.manageToast = {
               tone: 'warn',
               spinning: false,
-              text: res?.message || res?.error || '自动重启未完成，请手动按 ⌘Q 退出并重开 Antigravity'
+              text: res?.message || res?.error || t('host.restart.manualFallback')
             };
           } else {
             state.hostRestartNotice = null;
-            state.manageToast = { tone: 'info', spinning: false, text: '已触发重启 Antigravity，正在重新连接...' };
+            state.manageToast = { tone: 'info', spinning: false, text: t('host.restart.reconnectingToast') };
           }
         });
       });
@@ -9912,8 +9876,8 @@
       dismissBtn.type = 'button';
       dismissBtn.id = 'agy-host-restart-dismiss';
       dismissBtn.className = 'ag-icon-btn';
-      dismissBtn.setAttribute('title', '关闭提示');
-      dismissBtn.setAttribute('aria-label', '关闭提示');
+      dismissBtn.setAttribute('title', t('host.settings.dismissToast'));
+      dismissBtn.setAttribute('aria-label', t('host.settings.dismissToast'));
       dismissBtn.appendChild(createIconEl('close'));
       dismissBtn.addEventListener('click', () => {
         state.hostRestartDismissed = true;
@@ -9928,29 +9892,29 @@
     function togglePluginFromUi(pluginId, want) {
       state.manageConfirmUninstallId = null;
       state.managePendingNativeUninstall = null;
-      void runManageAction(pluginId, `正在${want ? '启用' : '停用'} ${pluginId}...`, async () => {
+      void runManageAction(pluginId, want ? t('host.toggle.enabling', { id: pluginId }) : t('host.toggle.disabling', { id: pluginId }), async () => {
         const res = await hostBridgePost('/host/plugins/toggle', { pluginId, enabled: want });
         applyManagePayload(res);
         if (want && (res?.activationError || res?.reload?.active === false)) {
           state.manageToast = {
             tone: 'warn',
             spinning: false,
-            text: `已启用 ${pluginId}，但尚未激活：${res?.activationError || res?.reload?.error || '请查看下方诊断'}`
+            text: t('host.toggle.enabledNotActive', { id: pluginId, error: res?.activationError || res?.reload?.error || t('host.manage.seeDiagBelow') })
           };
         } else if (!want && res?.proxyFallback?.active) {
           state.manageToast = {
             tone: 'info',
             spinning: false,
-            text: `已停用 ${pluginId}：本次已强制切换为 127.0.0.1:${res.proxyFallback.port} 直连直到重启，下次启动不再携带 --proxy-server= 参数`
+            text: t('host.toggle.proxyFallback', { id: pluginId, port: res.proxyFallback.port })
           };
         } else if (res?.hostRestartRequired || res?.hostRestartNotice?.required) {
           state.manageToast = {
             tone: 'warn',
             spinning: false,
-            text: res?.hostRestartNotice?.message || `已${want ? '启用' : '停用'} ${pluginId}，需要重启 Antigravity 生效，不重启将无法使用`
+            text: res?.hostRestartNotice?.message || (want ? t('host.toggle.enabledRestart', { id: pluginId }) : t('host.toggle.disabledRestart', { id: pluginId }))
           };
         } else {
-          state.manageToast = { tone: 'info', spinning: false, text: `已${want ? '启用' : '停用'} ${pluginId}` };
+          state.manageToast = { tone: 'info', spinning: false, text: want ? t('host.toggle.enabled', { id: pluginId }) : t('host.toggle.disabled', { id: pluginId }) };
         }
       });
     }
@@ -9960,13 +9924,13 @@
         state.manageToast = {
           tone: 'warn',
           spinning: false,
-          text: res?.hostRestartNotice?.message || `已卸载 ${pluginId}，需要重启 Antigravity 生效，不重启将无法使用`
+          text: res?.hostRestartNotice?.message || t('host.uninstall.restartRequired', { id: pluginId })
         };
       } else {
         state.manageToast = {
           tone: 'info',
           spinning: false,
-          text: `已卸载 ${pluginId}${res?.nativeCleanup?.removed ? '（已同步清理原生扩展）' : ''}`
+          text: t('host.uninstall.done', { id: pluginId, native: res?.nativeCleanup?.removed ? t('host.uninstall.nativeCleaned') : '' })
         };
       }
     }
@@ -10013,16 +9977,16 @@
       permBox.id = 'agy-perm-confirm-box';
       permBox.className = 'ag-perm-confirm-box';
       permBox.setAttribute('role', 'alertdialog');
-      permBox.setAttribute('aria-label', tHost(`需要授权 (${pInfo.trustLevel})：${pInfo.spec}`, `Permission required (${pInfo.trustLevel}): ${pInfo.spec}`));
+      permBox.setAttribute('aria-label', t('host.permModal.title', { level: pInfo.trustLevel, spec: pInfo.spec }));
       const permTitle = doc.createElement('div');
       permTitle.className = 'ag-sv-row-title';
-      permTitle.textContent = tHost(`需要授权 (${pInfo.trustLevel})：${pInfo.spec}`, `Permission required (${pInfo.trustLevel}): ${pInfo.spec}`);
+      permTitle.textContent = t('host.permModal.title', { level: pInfo.trustLevel, spec: pInfo.spec });
       permBox.appendChild(permTitle);
 
       if (Array.isArray(pInfo.warnings) && pInfo.warnings.length > 0) {
         const warnDesc = doc.createElement('div');
         warnDesc.className = 'ag-sv-row-desc';
-        warnDesc.textContent = pInfo.warnings.join(isEnLocale() ? '; ' : '；');
+        warnDesc.textContent = pInfo.warnings.join(t('host.common.reasonSep'));
         permBox.appendChild(warnDesc);
       }
 
@@ -10045,7 +10009,7 @@
       confirmBtn.type = 'button';
       confirmBtn.id = 'agy-perm-confirm-btn';
       confirmBtn.className = 'ag-btn ag-btn-primary';
-      confirmBtn.textContent = tHost('授权并安装', 'Grant & Install');
+      confirmBtn.textContent = t('host.permModal.grantInstall');
       confirmBtn.addEventListener('click', () => {
         triggerInstall(pInfo.spec, {
           trustLevel: pInfo.trustLevel,
@@ -10059,7 +10023,7 @@
       cancelPermBtn.type = 'button';
       cancelPermBtn.id = 'agy-perm-cancel-btn';
       cancelPermBtn.className = 'ag-btn';
-      cancelPermBtn.textContent = tHost('取消', 'Cancel');
+      cancelPermBtn.textContent = t('host.permModal.cancel');
       cancelPermBtn.addEventListener('click', () => {
         state.managePendingPerm = null;
         state.manageToast = null;
@@ -10101,7 +10065,7 @@
     }
 
     function renderInstallBar(body, hasBridge, triggerInstall) {
-      const section = createSectionBlock('安装插件');
+      const section = createSectionBlock(t('host.installBar.title'));
       const installCard = doc.createElement('div');
       installCard.className = 'settings-card-box';
       installCard.id = 'agy-plugin-install-box';
@@ -10116,8 +10080,8 @@
       installInput.type = 'text';
       installInput.id = 'agy-plugin-install-input';
       installInput.className = 'settings-input';
-      installInput.placeholder = '插件名、本地路径、github:作者/仓库 或 npm:包名';
-      installInput.setAttribute('aria-label', '插件来源地址');
+      installInput.placeholder = t('host.installBar.placeholder');
+      installInput.setAttribute('aria-label', t('host.installBar.aria'));
       installInput.value = state.manageInstallSpec;
       installInput.addEventListener('input', () => { state.manageInstallSpec = installInput.value; });
       installInput.addEventListener('change', () => { state.manageInstallSpec = installInput.value; });
@@ -10130,9 +10094,9 @@
       modeBtn.id = 'agy-install-mode-btn';
       modeBtn.className = 'ag-btn ag-install-mode-btn';
       modeBtn.setAttribute('title', state.manageCopyMode
-        ? '当前为复制安装（独立副本），点击切换为链接本地目录（开发调试用，实时同步）'
-        : '当前为链接本地目录（实时同步），点击切换为复制安装（独立副本）');
-      modeBtn.textContent = state.manageCopyMode ? '复制安装' : '链接目录';
+        ? t('host.installBar.copyModeTip')
+        : t('host.installBar.linkModeTip'));
+      modeBtn.textContent = state.manageCopyMode ? t('host.installBar.copyMode') : t('host.installBar.linkMode');
       modeBtn.addEventListener('click', () => {
         state.manageCopyMode = !state.manageCopyMode;
         renderSettingsBody();
@@ -10150,7 +10114,7 @@
         installBtn.appendChild(sp);
       }
       const installBtnLbl = doc.createElement('span');
-      installBtnLbl.textContent = isInstalling ? '安装中...' : '安装';
+      installBtnLbl.textContent = isInstalling ? t('host.installBar.installing') : t('host.installBar.install');
       installBtn.appendChild(installBtnLbl);
       installBtn.addEventListener('click', () => triggerInstall(installInput.value));
 
@@ -10175,18 +10139,18 @@
       confirmBox.id = 'agy-native-uninstall-confirm-box';
       confirmBox.className = 'ag-native-uninstall-box';
       confirmBox.setAttribute('role', 'alertdialog');
-      confirmBox.setAttribute('aria-label', `确认卸载「${pending.displayName}」并删除原生扩展`);
+      confirmBox.setAttribute('aria-label', t('host.nativeUninstall.aria', { name: pending.displayName }));
 
       const cTitle = doc.createElement('div');
       cTitle.className = 'ag-sv-row-title';
-      cTitle.textContent = `确认卸载「${pending.displayName}」并删除原生扩展？`;
+      cTitle.textContent = t('host.nativeUninstall.title', { name: pending.displayName });
       confirmBox.appendChild(cTitle);
 
       const cDesc = doc.createElement('div');
       cDesc.className = 'ag-sv-row-desc';
       cDesc.textContent = nInfo.targetDir
-        ? `此操作将卸载插件并同步删除已注入的原生扩展目录与备份：${nInfo.targetDir}`
-        : '此操作将卸载插件并同步删除已注入的原生扩展产物。';
+        ? t('host.nativeUninstall.descWithDir', { dir: nInfo.targetDir })
+        : t('host.nativeUninstall.descDefault');
       confirmBox.appendChild(cDesc);
 
       const assetTags = doc.createElement('div');
@@ -10223,11 +10187,11 @@
       confirmDelBtn.type = 'button';
       confirmDelBtn.id = 'agy-native-uninstall-confirm-btn';
       confirmDelBtn.className = 'ag-btn ag-btn-danger';
-      confirmDelBtn.textContent = '确认删除并卸载';
+      confirmDelBtn.textContent = t('host.nativeUninstall.confirmBtn');
       confirmDelBtn.disabled = Boolean(state.manageBusyId);
       confirmDelBtn.addEventListener('click', () => {
         state.managePendingNativeUninstall = null;
-        void runManageAction(pending.pluginId, `正在卸载 ${pending.pluginId} 并清理原生扩展...`, async () => {
+        void runManageAction(pending.pluginId, t('host.nativeUninstall.uninstalling', { id: pending.pluginId }), async () => {
           const res = await hostBridgePost('/host/plugins/uninstall', {
             pluginId: pending.pluginId,
             confirmNativeDelete: true
@@ -10247,7 +10211,7 @@
       cancelDelBtn.type = 'button';
       cancelDelBtn.id = 'agy-native-uninstall-cancel-btn';
       cancelDelBtn.className = 'ag-btn';
-      cancelDelBtn.textContent = '取消';
+      cancelDelBtn.textContent = t('host.permModal.cancel');
       cancelDelBtn.addEventListener('click', () => {
         state.managePendingNativeUninstall = null;
         state.manageToast = null;
@@ -10482,7 +10446,7 @@
         catChip.className = 'ag-chip ag-market-category-chip';
         catChip.setAttribute('data-category', entry.category);
         catChip.setAttribute('data-tone', 'muted');
-        catChip.textContent = getCategoryLabel(entry.category);
+        catChip.textContent = getCategoryLabel(entry.category, state.locale);
         badgeWrap.appendChild(catChip);
       }
       const isOfficialSource = entry.sourceType === 'official' || (!entry.sourceType && entry.sourceName === '官方源');
@@ -10491,10 +10455,10 @@
         srcChip.className = 'ag-chip ag-market-source-chip';
         srcChip.setAttribute('data-source-type', entry.sourceType || 'custom');
         srcChip.textContent = entry.sourceType
-          ? (msui ? msui.getSourceTypeLabel(entry.sourceType) : entry.sourceType)
+          ? (msui ? msui.getSourceTypeLabel(entry.sourceType, state.locale) : entry.sourceType)
           : entry.sourceName;
         if (entry.sourceName) {
-          srcChip.setAttribute('title', `来源：${entry.sourceName}`);
+          srcChip.setAttribute('title', t('host.market.sourceTip', { name: entry.sourceName }));
         }
         badgeWrap.appendChild(srcChip);
       }
@@ -10502,9 +10466,11 @@
       const badge = doc.createElement('span');
       badge.className = 'agy-trust-badge';
       badge.setAttribute('data-trust', entry.trustLevel || 'T0');
-      badge.textContent = entry.trustLevel === 'T1' ? 'T1 社区' : (entry.trustLevel === 'T0' ? 'T0 官方' : 'T2 未审核');
+      badge.textContent = entry.trustLevel === 'T1'
+        ? t('host.market.trust.T1')
+        : (entry.trustLevel === 'T0' ? t('host.market.trust.T0') : t('host.market.trust.T2'));
       if (entry.sourceName) {
-        badge.setAttribute('title', `来源：${entry.sourceName}`);
+        badge.setAttribute('title', t('host.market.sourceTip', { name: entry.sourceName }));
       }
       badgeWrap.appendChild(badge);
       head.appendChild(badgeWrap);
@@ -10521,7 +10487,7 @@
         const noPerm = doc.createElement('span');
         noPerm.className = 'ag-market-perm-summary';
         noPerm.setAttribute('data-market-perms', entry.id);
-        noPerm.textContent = '无额外权限';
+        noPerm.textContent = t('host.market.noPerms');
         permsRow.appendChild(noPerm);
       } else {
         const permToggle = doc.createElement('button');
@@ -10530,7 +10496,7 @@
         permToggle.setAttribute('data-market-perms', entry.id);
         permToggle.setAttribute('aria-expanded', 'false');
         permToggle.setAttribute('title', perms.join(', '));
-        permToggle.textContent = `需 ${perms.length} 项权限 · 查看`;
+        permToggle.textContent = t('host.market.permsSummary', { count: perms.length });
 
         const permDrawer = doc.createElement('div');
         permDrawer.className = 'ag-market-perm-drawer';
@@ -10547,7 +10513,9 @@
           const expanded = permToggle.getAttribute('aria-expanded') === 'true';
           const next = !expanded;
           permToggle.setAttribute('aria-expanded', next ? 'true' : 'false');
-          permToggle.textContent = next ? `收起权限 (${perms.length})` : `需 ${perms.length} 项权限 · 查看`;
+          permToggle.textContent = next
+            ? t('host.market.permsCollapse', { count: perms.length })
+            : t('host.market.permsSummary', { count: perms.length });
           setHidden(permDrawer, !next);
         });
 
@@ -10559,8 +10527,8 @@
       if (state.marketplaceFilterSourceId === 'all' && Number(entry.shadowedCount) > 0) {
         const conflictHint = doc.createElement('div');
         conflictHint.className = 'ag-market-conflict-hint';
-        const primaryName = entry.sourceName || (msui ? msui.getSourceTypeLabel(entry.sourceType) : entry.sourceType) || '高优先级来源';
-        conflictHint.textContent = `来源：${primaryName}（另有 ${entry.shadowedCount} 个来源包含同名插件）`;
+        const primaryName = entry.sourceName || (msui ? msui.getSourceTypeLabel(entry.sourceType, state.locale) : entry.sourceType) || t('host.market.highPrioritySource');
+        conflictHint.textContent = t('host.market.conflictHint', { name: primaryName, count: entry.shadowedCount });
         head.appendChild(conflictHint);
       }
       card.appendChild(head);
@@ -10594,28 +10562,29 @@
         const privSpan = doc.createElement('span');
         privSpan.className = 'ag-market-stat ag-market-stat-local';
         privSpan.setAttribute('data-market-stat', 'private-source');
-        privSpan.setAttribute('title', '私有或自定义来源不向公网统计接口发送包信息');
+        privSpan.setAttribute('title', t('host.market.privateStatsTip'));
         privSpan.textContent = entry.sourceType === 'npm'
-          ? 'npm · 私有源'
+          ? t('host.market.privateNpm')
           : (entry.sourceType === 'git'
-              ? 'Git · 自定义'
-              : (entry.sourceType === 'github' ? 'GitHub · 自定义' : '私有来源'));
+              ? t('host.market.customGit')
+              : (entry.sourceType === 'github' ? t('host.market.customGithub') : t('host.market.privateSource')));
         statsRow.appendChild(privSpan);
       } else if (isLocalOnly) {
         const localSpan = doc.createElement('span');
         localSpan.className = 'ag-market-stat ag-market-stat-local';
         localSpan.setAttribute('data-market-stat', 'local');
-        localSpan.setAttribute('title', '本地安装不计入 GitHub / npm 统计');
-        localSpan.textContent = '仅本地安装';
+        localSpan.setAttribute('title', t('host.market.localStatsTip'));
+        localSpan.textContent = t('host.market.localOnly');
         statsRow.appendChild(localSpan);
       } else {
         if (hasGitHub || typeof stats?.githubStars === 'number') {
           const starSpan = doc.createElement('span');
           starSpan.className = 'ag-market-stat';
           starSpan.setAttribute('data-market-stat', 'stars');
+          const repoSuffix = stats?.githubRepo ? ` (${stats.githubRepo})` : '';
           const starTip = typeof stats?.githubStars === 'number'
-            ? `GitHub 收藏数: ${stats.githubStars}${stats.githubRepo ? ` (${stats.githubRepo})` : ''}`
-            : `GitHub 收藏数${stats?.githubRepo ? ` (${stats.githubRepo})` : ''}`;
+            ? t('host.market.starsTipCount', { count: stats.githubStars, repo: repoSuffix })
+            : t('host.market.starsTip', { repo: repoSuffix });
           starSpan.setAttribute('title', starTip);
           starSpan.appendChild(createIconEl('star'));
           const starVal = doc.createElement('span');
@@ -10631,8 +10600,8 @@
         if (typeof stats?.githubDownloads === 'number') dlParts.push(`GitHub ${stats.githubDownloads}`);
         if (typeof stats?.npmDownloads === 'number') dlParts.push(`npm ${stats.npmDownloads}`);
         const dlTip = dlParts.length > 0
-          ? `下载次数 (${dlParts.join(' + ')}, 不含本地安装)`
-          : 'GitHub / npm 下载次数（不含本地安装）';
+          ? t('host.market.downloadsTipDetail', { parts: dlParts.join(' + ') })
+          : t('host.market.downloadsTipDefault');
         dlSpan.setAttribute('title', dlTip);
         dlSpan.appendChild(createIconEl('download'));
         const dlVal = doc.createElement('span');
@@ -10656,7 +10625,7 @@
         updBadge.className = 'ag-chip ag-market-update-badge';
         updBadge.setAttribute('data-tone', 'warn');
         updBadge.setAttribute('data-market-update-badge', entry.id);
-        updBadge.textContent = `可更新 v${entry.latestVersion}`;
+        updBadge.textContent = t('host.market.updatableBadge', { ver: entry.latestVersion });
         verWrap.appendChild(updBadge);
       }
       foot.appendChild(verWrap);
@@ -10687,7 +10656,7 @@
             upgBtn.appendChild(createIconEl('download'));
           }
           const upgLbl = doc.createElement('span');
-          upgLbl.textContent = isUpgrading ? '更新中...' : '升级';
+          upgLbl.textContent = isUpgrading ? t('host.market.updating') : t('host.market.upgrade');
           upgBtn.appendChild(upgLbl);
           upgBtn.addEventListener('click', () => {
             if (entry.updateInfo && isPluginBulkUpdatable(entry, entry.updateInfo)) {
@@ -10707,11 +10676,11 @@
         if (hasBridge && !compact) {
           const toggleLbl = doc.createElement('label');
           toggleLbl.className = 'ag-toggle-label';
-          toggleLbl.setAttribute('title', entry.enabled !== false ? '点击停用插件' : '点击启用插件');
+          toggleLbl.setAttribute('title', entry.enabled !== false ? t('host.market.disableTitle') : t('host.market.enableTitle'));
           const toggleInput = doc.createElement('input');
           toggleInput.type = 'checkbox';
           toggleInput.setAttribute('data-market-toggle', entry.id);
-          toggleInput.setAttribute('aria-label', `${entry.enabled !== false ? '停用' : '启用'} ${entry.displayName || entry.id}`);
+          toggleInput.setAttribute('aria-label', entry.enabled !== false ? t('host.market.disableAria', { name: entry.displayName || entry.id }) : t('host.market.enableAria', { name: entry.displayName || entry.id }));
           toggleInput.checked = entry.enabled !== false;
           toggleInput.disabled = Boolean(state.manageBusyId);
           toggleInput.addEventListener('change', () => {
@@ -10726,7 +10695,7 @@
           unBtn.className = 'ag-btn ag-btn-danger';
           unBtn.setAttribute('data-market-uninstall', entry.id);
           unBtn.disabled = Boolean(state.manageBusyId);
-          unBtn.textContent = confirmingUninstall ? '确认卸载?' : '卸载';
+          unBtn.textContent = confirmingUninstall ? t('host.market.confirmUninstall') : t('host.market.uninstall');
           unBtn.addEventListener('click', () => {
             if (entry.hasNative) {
               state.manageConfirmUninstallId = null;
@@ -10738,20 +10707,20 @@
               state.manageToast = {
                 tone: 'warn',
                 spinning: false,
-                text: `插件 ${entry.displayName || entry.id} 包含原生扩展，请确认下方删除提示后再卸载`
+                text: t('host.market.nativeUninstallToast', { name: entry.displayName || entry.id })
               };
               renderSettingsBody();
               return;
             }
             if (!confirmingUninstall) {
               state.manageConfirmUninstallId = entry.id;
-              state.manageToast = { tone: 'warn', spinning: false, text: `再次点击「确认卸载?」将移除 ${entry.id}` };
+              state.manageToast = { tone: 'warn', spinning: false, text: t('host.market.confirmUninstallToast', { id: entry.id }) };
               renderSettingsBody();
               return;
             }
             state.manageConfirmUninstallId = null;
             state.managePendingNativeUninstall = null;
-            void runManageAction(entry.id, `正在卸载 ${entry.id}...`, async () => {
+            void runManageAction(entry.id, t('host.market.uninstalling', { id: entry.id }), async () => {
               const res = await hostBridgePost('/host/plugins/uninstall', { pluginId: entry.id });
               if (res?.needsNativeUninstallConfirm) {
                 state.managePendingNativeUninstall = {
@@ -10759,7 +10728,7 @@
                   displayName: entry.displayName || entry.id,
                   nativeInfo: res.nativeInfo || entry.nativeInfo || null
                 };
-                state.manageToast = { tone: 'warn', spinning: false, text: res.error || '请确认删除原生扩展' };
+                state.manageToast = { tone: 'warn', spinning: false, text: res.error || t('host.market.confirmNativeDeleteToast') };
                 return;
               }
               if (res?.ok !== false && !state.pluginInstances.has(entry.id)) {
@@ -10776,7 +10745,7 @@
         openBtn.type = 'button';
         openBtn.className = 'ag-btn';
         openBtn.setAttribute('data-market-open', entry.id);
-        openBtn.textContent = compact ? '已安装' : '详情';
+        openBtn.textContent = compact ? t('host.market.installedBtn') : t('host.market.detailsBtn');
         openBtn.addEventListener('click', () => {
           state.marketplaceOpen = false;
           state.marketplaceSourcesOpen = false;
@@ -10802,8 +10771,8 @@
         }
         const addLbl = doc.createElement('span');
         addLbl.textContent = state.manageBusyId === entry.id
-          ? '安装中...'
-          : (isCrossSourceCandidate ? '覆盖安装' : '安装');
+          ? t('host.market.installingBtn')
+          : (isCrossSourceCandidate ? t('host.market.overwriteInstallBtn') : t('host.market.installBtn'));
         addBtn.appendChild(addLbl);
         addBtn.addEventListener('click', () => {
           triggerInstall(entry.installSpec || entry.recommendedSpec, {
@@ -10824,13 +10793,13 @@
       return (specVal, extraOpts = {}) => {
         const spec = String(specVal || '').trim();
         if (!spec) {
-          state.manageToast = { tone: 'warn', spinning: false, text: '请输入插件名、本地目录路径、github: 或 npm: 地址' };
+          state.manageToast = { tone: 'warn', spinning: false, text: t('host.market.enterSpecToast') };
           renderSettingsBody();
           return;
         }
         state.manageInstallSpec = spec;
         state.manageConfirmUninstallId = null;
-        void runManageAction(extraOpts.busyId || '__install__', `正在安装 ${spec}...`, async () => {
+        void runManageAction(extraOpts.busyId || '__install__', t('host.market.installingToast', { spec }), async () => {
           const res = await hostBridgePost('/host/plugins/install', {
             spec,
             copy: extraOpts.copy !== undefined ? extraOpts.copy : state.manageCopyMode,
@@ -10855,7 +10824,7 @@
             state.manageToast = {
               tone: 'warn',
               spinning: false,
-              text: res.error || '插件已从其他来源安装，请确认是否覆盖安装'
+              text: res.error || t('host.market.crossSourceToast')
             };
             return;
           }
@@ -10879,7 +10848,7 @@
               state.activeSettingsTab = 'plugins';
               state.marketplaceOpen = true;
             }
-            state.manageToast = { tone: 'warn', spinning: false, text: `安装 ${spec} 需要确认授权以下权限` };
+            state.manageToast = { tone: 'warn', spinning: false, text: t('host.market.permConfirmToast', { spec }) };
             return;
           }
           if (res?.ok === false) {
@@ -10887,7 +10856,7 @@
             state.manageToast = {
               tone: 'error',
               spinning: false,
-              text: msui ? msui.formatMarketplaceSourceError(res, `安装 ${spec} 失败`) : (res.error || `安装 ${spec} 失败`)
+              text: msui ? msui.formatMarketplaceSourceError(res, t('host.market.installFailed', { spec }), state.locale) : (res.error || t('host.market.installFailed', { spec }))
             };
             return;
           }
@@ -10902,10 +10871,10 @@
             state.manageToast = {
               tone: 'warn',
               spinning: false,
-              text: res?.hostRestartNotice?.message || `已安装 ${res.plugin?.id || spec}，需要重启 Antigravity 生效，不重启将无法使用`
+              text: res?.hostRestartNotice?.message || t('host.market.installedRestart', { id: res.plugin?.id || spec })
             };
           } else {
-            state.manageToast = { tone: 'info', spinning: false, text: `已安装并启用 ${res.plugin?.id || spec}` };
+            state.manageToast = { tone: 'info', spinning: false, text: t('host.market.installedAndEnabled', { id: res.plugin?.id || spec }) };
           }
         });
       };
@@ -10991,7 +10960,7 @@
       backBtn.className = 'ag-btn ag-btn-ghost';
       backBtn.appendChild(createIconEl('chevronLeft'));
       const backLbl = doc.createElement('span');
-      backLbl.textContent = '返回通用设置';
+      backLbl.textContent = t('host.common.backGeneral');
       backBtn.appendChild(backLbl);
       backBtn.addEventListener('click', () => {
         state.marketplaceOpen = false;
@@ -11016,10 +10985,11 @@
       identity.className = 'ag-sv-detail-identity';
       const titleEl = doc.createElement('h1');
       titleEl.className = 'ag-sv-detail-title';
-      titleEl.textContent = '插件市场 · Discover';
+      titleEl.textContent = t('host.discover.title');
       const descEl = doc.createElement('div');
       descEl.className = 'ag-plugin-meta';
-      descEl.textContent = `共 ${marketEntries.length} 个插件 · ${uninstalledCount} 个待安装${updatableCount > 0 ? ` · ${updatableCount} 个可更新` : ''}`;
+      const updatablePart = updatableCount > 0 ? t('host.discover.summaryUpdatable', { count: updatableCount }) : '';
+      descEl.textContent = t('host.discover.summary', { total: marketEntries.length, uninstalled: uninstalledCount, updatable: updatablePart });
       identity.appendChild(titleEl);
       identity.appendChild(descEl);
       headRow.appendChild(identity);
@@ -11034,7 +11004,7 @@
       sourcesBtn.disabled = Boolean(state.marketplaceSyncingAll);
       sourcesBtn.appendChild(createIconEl('settings'));
       const srcLbl = doc.createElement('span');
-      srcLbl.textContent = '来源设置';
+      srcLbl.textContent = t('host.discover.sourcesSettings');
       sourcesBtn.appendChild(srcLbl);
       sourcesBtn.addEventListener('click', () => {
         void openMarketplaceSourcesView('marketplace');
@@ -11056,7 +11026,7 @@
           chkUpdatesBtn.appendChild(createIconEl('download'));
         }
         const chkLbl = doc.createElement('span');
-        chkLbl.textContent = isCheckingUpdates ? '检查中...' : '检查更新';
+        chkLbl.textContent = isCheckingUpdates ? t('host.common.checking') : t('host.common.checkUpdates');
         chkUpdatesBtn.appendChild(chkLbl);
         chkUpdatesBtn.addEventListener('click', () => {
           checkUpdatesFromUi('plugins', '__check_plugins__');
@@ -11077,7 +11047,7 @@
           refreshBtn.appendChild(createIconEl('refresh'));
         }
         const rLbl = doc.createElement('span');
-        rLbl.textContent = state.marketplaceSyncingAll ? '刷新中...' : '刷新目录';
+        rLbl.textContent = state.marketplaceSyncingAll ? t('host.discover.refreshingCatalog') : t('host.discover.refreshCatalog');
         refreshBtn.appendChild(rLbl);
         refreshBtn.addEventListener('click', () => {
           void refreshMarketplaceCatalogFromUi(
@@ -11105,16 +11075,16 @@
         filterBar.id = 'agy-marketplace-source-filter-bar';
         filterBar.className = 'ag-source-filter-bar';
         filterBar.setAttribute('role', 'group');
-        filterBar.setAttribute('aria-label', '按来源筛选');
+        filterBar.setAttribute('aria-label', t('host.discover.filterSourceAria'));
         const srcFilterLbl = doc.createElement('span');
         srcFilterLbl.className = 'ag-discover-filter-label';
-        srcFilterLbl.textContent = '来源';
+        srcFilterLbl.textContent = t('host.discover.filterSourceLabel');
         filterBar.appendChild(srcFilterLbl);
         const seg = doc.createElement('div');
         seg.className = 'ag-segmented ag-discover-filter-pills';
-        const pills = [{ id: 'all', label: '全部来源' }, ...enabledSources.map((s) => ({
+        const pills = [{ id: 'all', label: t('host.discover.allSources') }, ...enabledSources.map((s) => ({
           id: s.id,
-          label: s.name || (s.id === 'official' ? '官方源' : s.id)
+          label: s.name || (s.id === 'official' ? t('host.market.officialSourceName') : s.id)
         }))];
         for (const p of pills) {
           const pillBtn = doc.createElement('button');
@@ -11140,19 +11110,19 @@
       trustBar.id = 'agy-marketplace-trust-filter-bar';
       trustBar.className = 'ag-discover-filter-bar';
       trustBar.setAttribute('role', 'group');
-      trustBar.setAttribute('aria-label', '按信任等级筛选');
+      trustBar.setAttribute('aria-label', t('host.discover.filterTrustAria'));
       const trustLbl = doc.createElement('span');
       trustLbl.className = 'ag-discover-filter-label';
-      trustLbl.textContent = '信任等级';
+      trustLbl.textContent = t('host.discover.filterTrustLabel');
       trustBar.appendChild(trustLbl);
 
       const trustSeg = doc.createElement('div');
       trustSeg.className = 'ag-segmented ag-discover-filter-pills';
       for (const tp of [
-        { id: 'all', label: '全部等级' },
-        { id: 'T0', label: 'T0 官方' },
-        { id: 'T1', label: 'T1 社区' },
-        { id: 'T2', label: 'T2 未审核' }
+        { id: 'all', label: t('host.discover.allTrust') },
+        { id: 'T0', label: t('host.market.trust.T0') },
+        { id: 'T1', label: t('host.market.trust.T1') },
+        { id: 'T2', label: t('host.market.trust.T2') }
       ]) {
         const tBtn = doc.createElement('button');
         tBtn.type = 'button';
@@ -11178,10 +11148,10 @@
         catBar.id = 'agy-marketplace-category-filter-bar';
         catBar.className = 'ag-discover-filter-bar';
         catBar.setAttribute('role', 'group');
-        catBar.setAttribute('aria-label', '按分类筛选');
+        catBar.setAttribute('aria-label', t('host.discover.filterCatAria'));
         const catLbl = doc.createElement('span');
         catLbl.className = 'ag-discover-filter-label';
-        catLbl.textContent = '分类';
+        catLbl.textContent = t('host.discover.filterCatLabel');
         catBar.appendChild(catLbl);
 
         const catSeg = doc.createElement('div');
@@ -11194,7 +11164,7 @@
           cBtn.setAttribute('data-category-filter', catId);
           cBtn.setAttribute('data-active', active ? 'true' : 'false');
           cBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
-          cBtn.textContent = getCategoryLabel(catId);
+          cBtn.textContent = getCategoryLabel(catId, state.locale);
           cBtn.addEventListener('click', () => {
             state.marketplaceFilterCategory = catId;
             renderSettingsBody();
@@ -11209,8 +11179,8 @@
       // 部分来源同步失败降级提示（统一浮动 toast 展示）
       if (Array.isArray(state.marketplacePartialErrors) && state.marketplacePartialErrors.length > 0) {
         const summaryText = state.marketplacePartialErrors
-          .map((e) => `${e.sourceName || e.sourceId}（${e.errorMessage || '同步异常'}）`)
-          .join('；');
+          .map((e) => `${e.sourceName || e.sourceId} (${e.errorMessage || t('host.sources.partialSyncError')})`)
+          .join(t('host.common.reasonSep'));
         const actionEls = [];
         if (hasBridge) {
           const retryBtn = doc.createElement('button');
@@ -11218,14 +11188,14 @@
           retryBtn.id = 'agy-marketplace-partial-retry-btn';
           retryBtn.className = 'ag-btn';
           retryBtn.disabled = Boolean(state.marketplaceSyncingAll);
-          retryBtn.textContent = '重试';
+          retryBtn.textContent = t('host.common.retry');
           retryBtn.addEventListener('click', () => { void refreshMarketplaceCatalogFromUi(null); });
           actionEls.push(retryBtn);
         }
         appendNotificationToast(opts.toastLayer || body, {
           id: 'agy-marketplace-partial-error-banner',
           tone: 'warn',
-          text: `部分来源同步失败（当前展示缓存数据）：${summaryText}`,
+          text: t('host.discover.partialSyncBanner', { summary: summaryText }),
           actionEls,
           toastKey: 'marketplace-partial-error'
         });
@@ -11243,7 +11213,7 @@
         const empty = doc.createElement('div');
         empty.className = 'ag-sv-empty';
         if (allSourcesDisabled && !hasActiveFilters) {
-          empty.textContent = '当前未启用任何插件来源';
+          empty.textContent = t('host.discover.noSourcesEnabled');
           emptyCard.appendChild(empty);
           const actWrap = doc.createElement('div');
           actWrap.className = 'ag-source-empty-actions';
@@ -11251,14 +11221,14 @@
           manageBtn.type = 'button';
           manageBtn.id = 'agy-marketplace-empty-manage-sources-btn';
           manageBtn.className = 'ag-btn ag-btn-primary';
-          manageBtn.textContent = '管理来源设置';
+          manageBtn.textContent = t('host.discover.manageSourcesBtn');
           manageBtn.addEventListener('click', () => { void openMarketplaceSourcesView('marketplace'); });
           actWrap.appendChild(manageBtn);
           emptyCard.appendChild(actWrap);
         } else if (hasActiveFilters) {
           empty.textContent = queryLower
-            ? `未找到匹配「${state.settingsSearchQuery}」且符合当前筛选条件的市场插件`
-            : '当前分类或信任等级筛选下暂无市场插件';
+            ? t('host.discover.noSearchResults', { query: state.settingsSearchQuery })
+            : t('host.discover.noFilterResults');
           emptyCard.appendChild(empty);
           const actWrap = doc.createElement('div');
           actWrap.className = 'ag-source-empty-actions';
@@ -11266,7 +11236,7 @@
           resetBtn.type = 'button';
           resetBtn.id = 'agy-marketplace-reset-filters-btn';
           resetBtn.className = 'ag-btn ag-btn-primary';
-          resetBtn.textContent = '重置筛选';
+          resetBtn.textContent = t('host.discover.resetFilters');
           resetBtn.addEventListener('click', () => {
             state.marketplaceFilterCategory = 'all';
             state.marketplaceFilterTrust = 'all';
@@ -11276,7 +11246,7 @@
           actWrap.appendChild(resetBtn);
           emptyCard.appendChild(actWrap);
         } else {
-          empty.textContent = '暂无可展示的市场插件';
+          empty.textContent = t('host.discover.emptyCatalog');
           emptyCard.appendChild(empty);
         }
         body.appendChild(emptyCard);
@@ -11303,8 +11273,8 @@
       const title = doc.createElement('div');
       title.className = 'ag-sv-row-title';
       title.textContent = pending.needsPermissionConfirm
-        ? '更新权限变更确认'
-        : '跨大版本更新确认';
+        ? t('host.updateConfirm.permTitle')
+        : t('host.updateConfirm.majorTitle');
       box.appendChild(title);
 
       const confirmations = Array.isArray(pending.confirmations) ? pending.confirmations : [];
@@ -11331,7 +11301,7 @@
           const majChip = doc.createElement('span');
           majChip.className = 'ag-chip';
           majChip.setAttribute('data-tone', 'danger');
-          majChip.textContent = '跨大版本升级';
+          majChip.textContent = t('host.updateConfirm.majorChip');
           head.appendChild(majChip);
         }
         row.appendChild(head);
@@ -11343,7 +11313,7 @@
         if (curPerms.length > 0) {
           const curDesc = doc.createElement('div');
           curDesc.className = 'ag-sv-row-desc';
-          curDesc.textContent = `原有权限：${curPerms.join(', ')}`;
+          curDesc.textContent = t('host.updateConfirm.currentPerms', { perms: curPerms.join(', ') });
           row.appendChild(curDesc);
         }
         if (addedPerms.length > 0) {
@@ -11351,13 +11321,13 @@
           addTags.className = 'ag-channels-row';
           const addLbl = doc.createElement('span');
           addLbl.className = 'ag-sv-row-desc';
-          addLbl.textContent = '新增权限：';
+          addLbl.textContent = t('host.updateConfirm.addedPerms');
           addTags.appendChild(addLbl);
           for (const perm of addedPerms) {
             const chip = doc.createElement('span');
             chip.className = 'ag-chip';
             chip.setAttribute('data-tone', highRiskSet.has(perm) ? 'danger' : 'warn');
-            chip.textContent = highRiskSet.has(perm) ? `${perm} (高危)` : perm;
+            chip.textContent = highRiskSet.has(perm) ? t('host.updateConfirm.highRiskSuffix', { perm }) : perm;
             addTags.appendChild(chip);
           }
           row.appendChild(addTags);
@@ -11372,7 +11342,7 @@
       confirmBtn.id = 'agy-update-confirm-btn';
       confirmBtn.className = 'ag-btn ag-btn-primary';
       confirmBtn.disabled = Boolean(state.manageBusyId);
-      confirmBtn.textContent = pending.needsPermissionConfirm ? '授权并更新' : '确认更新';
+      confirmBtn.textContent = pending.needsPermissionConfirm ? t('host.updateConfirm.grantAndUpdate') : t('host.updateConfirm.confirmUpdate');
       confirmBtn.addEventListener('click', () => {
         const grantedMap = {};
         for (const c of confirmations) {
@@ -11396,7 +11366,7 @@
       cancelBtn.type = 'button';
       cancelBtn.id = 'agy-update-cancel-btn';
       cancelBtn.className = 'ag-btn';
-      cancelBtn.textContent = '取消';
+      cancelBtn.textContent = t('host.permModal.cancel');
       cancelBtn.addEventListener('click', () => {
         state.managePendingUpdateConfirm = null;
         state.manageToast = null;
@@ -11421,8 +11391,8 @@
       const availableCount = availableTargetIds.length;
       const installMode = status?.installMode || hostTarget?.installMode || '';
       const installModeLabel = installMode === 'wrapper'
-        ? '包装器'
-        : (installMode === 'npm-global' ? 'npm 全局' : (installMode === 'git' ? 'Git 源码' : ''));
+        ? t('host.updateCenter.installMode.wrapper')
+        : (installMode === 'npm-global' ? t('host.updateCenter.installMode.npmGlobal') : (installMode === 'git' ? t('host.updateCenter.installMode.git') : ''));
       const hostVersion = status?.hostVersion || hostTarget?.currentVersion || state.updateInfo?.currentVersion || HOST_VERSION;
       const anchorsVersion = status?.anchorsVersion || registryTarget?.currentVersion || '';
       const lastCheckedAt = status?.scheduler?.lastCheckedAt || status?.lastCheckedAt || '';
@@ -11452,30 +11422,30 @@
       if (hostTarget?.status === 'available' || (!hostTarget && (hasHostUpdateFromSummary || hasHostUpdateFromInfo))) {
         chip.id = 'agy-host-update-available-chip';
         chip.setAttribute('data-tone', 'warn');
-        chip.textContent = `发现新版本 v${hostTarget?.latestVersion || state.updateInfo?.latestVersion || hostVersion}`;
+        chip.textContent = t('host.updateCenter.newVersionChip', { ver: hostTarget?.latestVersion || state.updateInfo?.latestVersion || hostVersion });
       } else if (hostTarget?.status === 'blocked') {
         chip.setAttribute('data-tone', 'danger');
-        chip.textContent = hostTarget.blockReason || '更新受阻';
+        chip.textContent = hostTarget.blockReason || t('host.updateCenter.blockedChip');
       } else {
         chip.setAttribute('data-tone', 'muted');
-        chip.textContent = '已是最新';
+        chip.textContent = t('host.updateCenter.upToDateChip');
       }
       return chip;
     }
 
     function renderHostUpdateEntry(body, queryLower) {
       if (queryLower) {
-        const hay = '自动更新 底座 检查更新 更新通道 镜像 npm host update github token 限流'.toLowerCase();
+        const hay = '自动更新 底座 检查更新 更新通道 镜像 npm host update github token 限流 auto update channel mirror'.toLowerCase();
         if (!hay.includes(queryLower)) return;
       }
       const vm = getHostUpdateViewModel();
       const modeMap = {
-        notify: '仅检查并提示',
-        'auto-safe': '安全静默自动更新',
-        manual: '纯手动检查'
+        notify: t('host.updateCenter.modeNotify'),
+        'auto-safe': t('host.updateCenter.modeAutoSafe'),
+        manual: t('host.updateCenter.modeManual')
       };
-      const modeLabel = modeMap[state.hostSettings.autoUpdateMode || 'notify'] || '仅检查并提示';
-      const channelLabel = (state.hostSettings.updateChannel || 'stable') === 'next' ? '预览版 (next)' : '稳定版 (stable)';
+      const modeLabel = modeMap[state.hostSettings.autoUpdateMode || 'notify'] || t('host.updateCenter.modeNotify');
+      const channelLabel = (state.hostSettings.updateChannel || 'stable') === 'next' ? t('host.updateCenter.channelNext') : t('host.updateCenter.channelStable');
 
       const card = doc.createElement('div');
       card.className = 'settings-card-box';
@@ -11492,7 +11462,7 @@
 
       const titleSpan = doc.createElement('span');
       titleSpan.className = 'ag-sv-row-title';
-      titleSpan.textContent = '自动更新';
+      titleSpan.textContent = t('host.updateCenter.title');
       titleRow.appendChild(titleSpan);
 
       const verChip = doc.createElement('span');
@@ -11506,9 +11476,9 @@
 
       const desc = doc.createElement('span');
       desc.className = 'ag-sv-row-desc';
-      const parts = [`策略: ${modeLabel}`, `通道: ${channelLabel}`];
-      parts.push(vm.lastCheckedAt ? `上次检查: ${vm.lastCheckedAt}` : '上次检查: 尚未检查');
-      parts.push(vm.latestPublishedAt ? `最新版本发布时间: ${vm.latestPublishedAt}` : '最新版本发布时间: 暂无');
+      const parts = [t('host.updateCenter.entryPolicy', { mode: modeLabel }), t('host.updateCenter.entryChannel', { channel: channelLabel })];
+      parts.push(vm.lastCheckedAt ? t('host.updateCenter.lastChecked', { time: vm.lastCheckedAt }) : t('host.updateCenter.neverChecked'));
+      parts.push(vm.latestPublishedAt ? t('host.updateCenter.latestPublished', { time: vm.latestPublishedAt }) : t('host.updateCenter.noPublishedAt'));
       desc.textContent = parts.join(' · ');
       info.appendChild(desc);
       row.appendChild(info);
@@ -11520,7 +11490,7 @@
       openBtn.id = 'agy-host-update-entry-btn';
       openBtn.className = 'ag-btn';
       const lbl = doc.createElement('span');
-      lbl.textContent = '配置';
+      lbl.textContent = t('host.updateCenter.configureBtn');
       openBtn.appendChild(lbl);
       openBtn.appendChild(createIconEl('chevronRight'));
 
@@ -11566,7 +11536,7 @@
       backBtn.className = 'ag-btn ag-btn-ghost';
       backBtn.appendChild(createIconEl('chevronLeft'));
       const backLbl = doc.createElement('span');
-      backLbl.textContent = '返回通用设置';
+      backLbl.textContent = t('host.common.backGeneral');
       backBtn.appendChild(backLbl);
       backBtn.addEventListener('click', () => {
         state.hostUpdateOpen = false;
@@ -11589,10 +11559,10 @@
       identity.className = 'ag-sv-detail-identity';
       const titleEl = doc.createElement('h1');
       titleEl.className = 'ag-sv-detail-title';
-      titleEl.textContent = '自动更新';
+      titleEl.textContent = t('host.updateCenter.title');
       const descEl = doc.createElement('div');
       descEl.className = 'ag-plugin-meta';
-      descEl.textContent = '管理 Agy-Daddy 底座与 DOM 锚点的检查通道、自动更新策略与版本升级。';
+      descEl.textContent = t('host.updateCenter.detailDesc');
       identity.appendChild(titleEl);
       identity.appendChild(descEl);
       headRow.appendChild(identity);
@@ -11613,7 +11583,7 @@
           checkBtn.appendChild(createIconEl('refresh'));
         }
         const chkLbl = doc.createElement('span');
-        chkLbl.textContent = isChecking ? '检查中...' : '检查更新';
+        chkLbl.textContent = isChecking ? t('host.common.checking') : t('host.common.checkUpdates');
         checkBtn.appendChild(chkLbl);
         checkBtn.addEventListener('click', () => {
           checkUpdatesFromUi(['host'], '__check_updates__');
@@ -11643,7 +11613,7 @@
       statusTitleRow.className = 'ag-plugin-info';
       const titleSpan = doc.createElement('span');
       titleSpan.className = 'ag-sv-row-title';
-      titleSpan.textContent = `Agy-Daddy 底座 v${hostVersion}`;
+      titleSpan.textContent = t('host.updateCenter.hostTitle', { ver: hostVersion });
       statusTitleRow.appendChild(titleSpan);
       if (installModeLabel) {
         const modeChip = doc.createElement('span');
@@ -11659,12 +11629,12 @@
       statusDesc.className = 'ag-sv-row-desc';
       statusDesc.id = 'agy-host-update-summary-desc';
       const descParts = [`Antigravity v${state.antigravityVersion}`];
-      if (anchorsVersion) descParts.push(`锚点 v${anchorsVersion}`);
+      if (anchorsVersion) descParts.push(t('host.updateCenter.anchorsVersion', { ver: anchorsVersion }));
       if (registryTarget?.status === 'available' && registryTarget.latestVersion) {
-        descParts.push(`锚点可更新至 v${registryTarget.latestVersion}`);
+        descParts.push(t('host.updateCenter.anchorsUpdatable', { ver: registryTarget.latestVersion }));
       }
-      descParts.push(lastCheckedAt ? `上次检查: ${lastCheckedAt}` : '尚未执行远端检查');
-      descParts.push(latestPublishedAt ? `最新版本发布时间: ${latestPublishedAt}` : '最新版本发布时间: 暂无');
+      descParts.push(lastCheckedAt ? t('host.updateCenter.lastChecked', { time: lastCheckedAt }) : t('host.updateCenter.notCheckedYet'));
+      descParts.push(latestPublishedAt ? t('host.updateCenter.latestPublished', { time: latestPublishedAt }) : t('host.updateCenter.noPublishedAt'));
       statusDesc.textContent = descParts.join(' · ');
       statusInfo.appendChild(statusDesc);
       statusRow.appendChild(statusInfo);
@@ -11683,7 +11653,7 @@
           updHostBtn.appendChild(sp);
         }
         const uhLbl = doc.createElement('span');
-        uhLbl.textContent = isHostUpdating ? '更新中...' : '立即更新';
+        uhLbl.textContent = isHostUpdating ? t('host.market.updating') : t('host.updateCenter.updateNow');
         updHostBtn.appendChild(uhLbl);
         updHostBtn.addEventListener('click', () => {
           applyUpdatesFromUi(['host'], { busyId: '__host_update__' });
@@ -11702,7 +11672,7 @@
           rbHostBtn.appendChild(sp);
         }
         const rbhLbl = doc.createElement('span');
-        rbhLbl.textContent = isHostRollingBack ? '回滚中...' : '回滚底座';
+        rbhLbl.textContent = isHostRollingBack ? t('host.updateCenter.rollingBack') : t('host.updateCenter.rollbackHost');
         rbHostBtn.appendChild(rbhLbl);
         rbHostBtn.addEventListener('click', () => {
           rollbackUpdateFromUi('host');
@@ -11715,7 +11685,7 @@
         notesLink.href = hostTarget.releaseNotesUrl;
         notesLink.target = '_blank';
         notesLink.rel = 'noopener noreferrer';
-        notesLink.textContent = '查看更新说明';
+        notesLink.textContent = t('host.updateCenter.releaseNotes');
         hostActions.appendChild(notesLink);
       }
       if (hostActions.children.length > 0) {
@@ -11731,13 +11701,13 @@
           lnk.href = hostTarget.releaseNotesUrl;
           lnk.target = '_blank';
           lnk.rel = 'noopener noreferrer';
-          lnk.textContent = '前往下载';
+          lnk.textContent = t('host.updateCenter.downloadWrapper');
           actionEls.push(lnk);
         }
         appendNotificationToast(opts.toastLayer || body, {
           id: 'agy-wrapper-update-notice',
           tone: 'warn',
-          text: `建议重新下载最新桌面包装器（最低要求 v${hostTarget.wrapperMinVersion || '?'}）以兼容新版本启动能力。`,
+          text: t('host.updateCenter.wrapperNotice', { ver: hostTarget.wrapperMinVersion || '?' }),
           actionEls,
           toastKey: 'wrapper-update-notice'
         });
@@ -11759,19 +11729,19 @@
       channelInfo.className = 'ag-sv-row-info';
       const channelTitle = doc.createElement('span');
       channelTitle.className = 'ag-sv-row-title';
-      channelTitle.textContent = '更新通道';
+      channelTitle.textContent = t('host.updateCenter.channelTitle');
       const channelDesc = doc.createElement('span');
       channelDesc.className = 'ag-sv-row-desc';
-      channelDesc.textContent = '选择接收稳定版 (stable) 或预览版 (next) 发布包';
+      channelDesc.textContent = t('host.updateCenter.channelDesc');
       channelInfo.appendChild(channelTitle);
       channelInfo.appendChild(channelDesc);
       const channelSel = doc.createElement('select');
       channelSel.id = 'agy-update-channel-select';
       channelSel.className = 'settings-input ag-update-select';
-      channelSel.setAttribute('aria-label', '更新通道');
+      channelSel.setAttribute('aria-label', t('host.updateCenter.channelTitle'));
       for (const opt of [
-        { value: 'stable', label: '稳定版 (stable)' },
-        { value: 'next', label: '预览版 (next)' }
+        { value: 'stable', label: t('host.updateCenter.channelStable') },
+        { value: 'next', label: t('host.updateCenter.channelNext') }
       ]) {
         const o = doc.createElement('option');
         o.value = opt.value;
@@ -11795,20 +11765,20 @@
       modeInfo.className = 'ag-sv-row-info';
       const modeTitle = doc.createElement('span');
       modeTitle.className = 'ag-sv-row-title';
-      modeTitle.textContent = '自动更新策略';
+      modeTitle.textContent = t('host.updateCenter.modeTitle');
       const modeDesc = doc.createElement('span');
       modeDesc.className = 'ag-sv-row-desc';
-      modeDesc.textContent = 'T2 第三方插件与新增高危权限更新始终需要手动确认';
+      modeDesc.textContent = t('host.updateCenter.modeDesc');
       modeInfo.appendChild(modeTitle);
       modeInfo.appendChild(modeDesc);
       const modeSel = doc.createElement('select');
       modeSel.id = 'agy-auto-update-mode-select';
       modeSel.className = 'settings-input ag-update-select';
-      modeSel.setAttribute('aria-label', '自动更新策略');
+      modeSel.setAttribute('aria-label', t('host.updateCenter.modeTitle'));
       for (const opt of [
-        { value: 'notify', label: '仅检查并提示（推荐）' },
-        { value: 'auto-safe', label: '安全范围静默自动更新' },
-        { value: 'manual', label: '关闭自动检查（纯手动）' }
+        { value: 'notify', label: t('host.updateCenter.modeNotifyRec') },
+        { value: 'auto-safe', label: t('host.updateCenter.modeAutoSafeOpt') },
+        { value: 'manual', label: t('host.updateCenter.modeManualOpt') }
       ]) {
         const o = doc.createElement('option');
         o.value = opt.value;
@@ -11832,24 +11802,24 @@
       intervalInfo.className = 'ag-sv-row-info';
       const intervalTitle = doc.createElement('span');
       intervalTitle.className = 'ag-sv-row-title';
-      intervalTitle.textContent = '自动检查频率';
+      intervalTitle.textContent = t('host.updateCenter.intervalTitle');
       const intervalDesc = doc.createElement('span');
       intervalDesc.className = 'ag-sv-row-desc';
       intervalDesc.textContent = state.hostSettings.autoUpdateMode === 'manual'
-        ? '当前为纯手动模式，后台定时检查已关闭'
-        : '后台守护进程定时检查远端版本的间隔周期';
+        ? t('host.updateCenter.intervalManualDesc')
+        : t('host.updateCenter.intervalAutoDesc');
       intervalInfo.appendChild(intervalTitle);
       intervalInfo.appendChild(intervalDesc);
       const intervalSel = doc.createElement('select');
       intervalSel.id = 'agy-update-interval-select';
       intervalSel.className = 'settings-input ag-update-select';
-      intervalSel.setAttribute('aria-label', '自动检查频率');
+      intervalSel.setAttribute('aria-label', t('host.updateCenter.intervalTitle'));
       intervalSel.disabled = state.hostSettings.autoUpdateMode === 'manual';
       for (const opt of [
-        { value: '1h', label: '每 1 小时' },
-        { value: '6h', label: '每 6 小时' },
-        { value: '12h', label: '每 12 小时' },
-        { value: '24h', label: '每 24 小时' }
+        { value: '1h', label: t('host.updateCenter.interval1h') },
+        { value: '6h', label: t('host.updateCenter.interval6h') },
+        { value: '12h', label: t('host.updateCenter.interval12h') },
+        { value: '24h', label: t('host.updateCenter.interval24h') }
       ]) {
         const o = doc.createElement('option');
         o.value = opt.value;
@@ -11873,18 +11843,18 @@
       sourceInfo.className = 'ag-sv-row-info';
       const sourceTitle = doc.createElement('span');
       sourceTitle.className = 'ag-sv-row-title';
-      sourceTitle.textContent = '更新源偏好';
+      sourceTitle.textContent = t('host.updateCenter.sourcePrefTitle');
       const sourceDesc = doc.createElement('span');
       sourceDesc.className = 'ag-sv-row-desc';
-      sourceDesc.textContent = '同时支持 npm 与 GitHub 的组件可指定优先检查源；优先 GitHub 遇限流或网络异常时会自动降级至 npm / Git';
+      sourceDesc.textContent = t('host.updateCenter.sourcePrefDesc');
       sourceInfo.appendChild(sourceTitle);
       sourceInfo.appendChild(sourceDesc);
       const sourceSel = doc.createElement('select');
       sourceSel.id = 'agy-update-source-select';
       sourceSel.className = 'settings-input ag-update-select';
-      sourceSel.setAttribute('aria-label', '更新源偏好');
+      sourceSel.setAttribute('aria-label', t('host.updateCenter.sourcePrefTitle'));
       for (const opt of [
-        { value: 'auto', label: '自动识别' },
+        { value: 'auto', label: t('host.updateCenter.sourceAuto') },
         { value: 'npm', label: 'npm registry' },
         { value: 'github', label: 'GitHub' }
       ]) {
@@ -11909,15 +11879,15 @@
       registryInfo.className = 'ag-sv-row-info';
       const registryTitle = doc.createElement('span');
       registryTitle.className = 'ag-sv-row-title';
-      registryTitle.textContent = '自定义 npm 镜像地址';
+      registryTitle.textContent = t('host.updateCenter.registryTitle');
       const registryDesc = doc.createElement('span');
       registryDesc.className = 'ag-sv-row-desc';
-      registryDesc.textContent = '留空使用官方 registry.npmjs.org，需以 http:// 或 https:// 开头；第三方插件市场来源请前往「来源设置」管理';
+      registryDesc.textContent = t('host.updateCenter.registryDesc');
       const jumpSourcesBtn = doc.createElement('button');
       jumpSourcesBtn.type = 'button';
       jumpSourcesBtn.id = 'agy-jump-marketplace-sources-btn';
       jumpSourcesBtn.className = 'ag-btn ag-host-update-sources-link';
-      jumpSourcesBtn.textContent = '管理插件市场来源设置';
+      jumpSourcesBtn.textContent = t('host.updateCenter.manageSourcesLink');
       jumpSourcesBtn.addEventListener('click', () => {
         state.hostUpdateOpen = false;
         void openMarketplaceSourcesView('plugins');
@@ -11933,7 +11903,7 @@
       registryInput.id = 'agy-npm-registry-input';
       registryInput.className = 'settings-input';
       registryInput.placeholder = 'https://registry.npmmirror.com';
-      registryInput.setAttribute('aria-label', '自定义 npm 镜像地址');
+      registryInput.setAttribute('aria-label', t('host.updateCenter.registryTitle'));
       registryInput.value = state.npmRegistryDraft !== null
         ? state.npmRegistryDraft
         : (state.hostSettings.npmRegistryUrl || '');
@@ -11943,7 +11913,7 @@
       const saveRegistryUrl = () => {
         const raw = registryInput.value;
         if (!isValidHttpUrlOrEmpty(raw)) {
-          state.manageToast = { tone: 'warn', spinning: false, text: '自定义 npm 镜像地址必须以 http:// 或 https:// 开头' };
+          state.manageToast = { tone: 'warn', spinning: false, text: t('host.updateCenter.registryInvalidToast') };
           renderSettingsBody();
           return;
         }
@@ -11953,7 +11923,7 @@
         state.manageToast = {
           tone: 'info',
           spinning: false,
-          text: normalized ? `已保存 npm 镜像地址：${normalized}` : '已恢复默认 npm 官方源'
+          text: normalized ? t('host.updateCenter.registrySavedToast', { url: normalized }) : t('host.updateCenter.registryResetToast')
         };
         renderSettingsBody();
       };
@@ -11964,7 +11934,7 @@
       saveRegBtn.type = 'button';
       saveRegBtn.id = 'agy-npm-registry-save-btn';
       saveRegBtn.className = 'ag-btn';
-      saveRegBtn.textContent = '保存';
+      saveRegBtn.textContent = t('host.common.save');
       saveRegBtn.addEventListener('click', saveRegistryUrl);
       registryCtrl.appendChild(registryInput);
       registryCtrl.appendChild(saveRegBtn);
@@ -11981,7 +11951,7 @@
       tokenTitleRow.className = 'ag-plugin-info';
       const tokenTitle = doc.createElement('span');
       tokenTitle.className = 'ag-sv-row-title';
-      tokenTitle.textContent = 'GitHub 访问令牌 (GITHUB_TOKEN)';
+      tokenTitle.textContent = t('host.updateCenter.githubTokenTitle');
       const tokenSource = state.hostSettings.githubTokenSource || (state.hostSettings.githubTokenConfigured ? 'settings' : 'none');
       const tokenConfigured = Boolean(state.hostSettings.githubTokenConfigured || tokenSource === 'settings' || tokenSource === 'env');
       const tokenChip = doc.createElement('span');
@@ -11989,21 +11959,21 @@
       tokenChip.className = 'ag-chip';
       tokenChip.setAttribute('data-tone', tokenConfigured ? 'ok' : 'muted');
       tokenChip.textContent = tokenSource === 'settings'
-        ? '已配置（本地设置）'
-        : (tokenSource === 'env' ? '已通过环境变量配置' : '未配置（匿名 60 次/小时）');
+        ? t('host.updateCenter.tokenConfiguredLocal')
+        : (tokenSource === 'env' ? t('host.updateCenter.tokenConfiguredEnv') : t('host.updateCenter.tokenUnconfigured'));
       const getTokenLink = doc.createElement('a');
       getTokenLink.id = 'agy-github-token-get-link';
       getTokenLink.className = 'ag-update-link';
       getTokenLink.href = 'https://github.com/settings/personal-access-tokens/new';
       getTokenLink.target = '_blank';
       getTokenLink.rel = 'noopener noreferrer';
-      getTokenLink.textContent = '获取令牌';
+      getTokenLink.textContent = t('host.updateCenter.getToken');
       tokenTitleRow.appendChild(tokenTitle);
       tokenTitleRow.appendChild(tokenChip);
       tokenTitleRow.appendChild(getTokenLink);
       const tokenDesc = doc.createElement('span');
       tokenDesc.className = 'ag-sv-row-desc';
-      tokenDesc.textContent = '填写只读 Personal Access Token（公开仓库无需勾选额外权限）可将限额提升至 5000 次/小时；仅写保存，不会明文回显。';
+      tokenDesc.textContent = t('host.updateCenter.githubTokenDesc');
       tokenInfo.appendChild(tokenTitleRow);
       tokenInfo.appendChild(tokenDesc);
 
@@ -12014,8 +11984,8 @@
       tokenInput.autocomplete = 'off';
       tokenInput.id = 'agy-github-token-input';
       tokenInput.className = 'settings-input';
-      tokenInput.placeholder = tokenConfigured ? '已保存令牌（输入新令牌可覆盖）' : 'ghp_... 或 github_pat_...';
-      tokenInput.setAttribute('aria-label', 'GitHub 访问令牌');
+      tokenInput.placeholder = tokenConfigured ? t('host.updateCenter.tokenSavedPlaceholder') : t('host.updateCenter.tokenInputPlaceholder');
+      tokenInput.setAttribute('aria-label', t('host.updateCenter.githubTokenAria'));
       tokenInput.value = state.githubTokenDraft || '';
       tokenInput.addEventListener('input', () => {
         state.githubTokenDraft = tokenInput.value;
@@ -12023,13 +11993,13 @@
       const saveGithubToken = async () => {
         const trimmed = String(tokenInput.value || '').trim();
         if (!trimmed || /\s/.test(trimmed)) {
-          state.manageToast = { tone: 'warn', spinning: false, text: '请输入有效的 GitHub Token（不能包含空格）' };
+          state.manageToast = { tone: 'warn', spinning: false, text: t('host.updateCenter.tokenInvalidToast') };
           renderSettingsBody();
           return;
         }
         const saveRes = await persistHostSettings({ githubToken: trimmed });
         if (saveRes?.ok === false) {
-          state.manageToast = { tone: 'error', spinning: false, text: `保存 GitHub Token 失败：${saveRes.error || '未知错误'}` };
+          state.manageToast = { tone: 'error', spinning: false, text: t('host.updateCenter.tokenSaveFailedToast', { error: saveRes.error || t('host.common.unknownError') }) };
           if (state.settingsMode !== 'closed') renderSettingsBody();
           return;
         }
@@ -12037,7 +12007,7 @@
         state.manageToast = {
           tone: 'info',
           spinning: false,
-          text: '已保存 GitHub Token（已清除历史限流冷却）'
+          text: t('host.updateCenter.tokenSavedToast')
         };
         if (state.settingsMode !== 'closed') renderSettingsBody();
       };
@@ -12048,7 +12018,7 @@
       saveTokenBtn.type = 'button';
       saveTokenBtn.id = 'agy-github-token-save-btn';
       saveTokenBtn.className = 'ag-btn';
-      saveTokenBtn.textContent = '保存';
+      saveTokenBtn.textContent = t('host.common.save');
       saveTokenBtn.addEventListener('click', () => { void saveGithubToken(); });
       tokenCtrl.appendChild(tokenInput);
       tokenCtrl.appendChild(saveTokenBtn);
@@ -12057,11 +12027,11 @@
         clearTokenBtn.type = 'button';
         clearTokenBtn.id = 'agy-github-token-clear-btn';
         clearTokenBtn.className = 'ag-btn';
-        clearTokenBtn.textContent = '清除';
+        clearTokenBtn.textContent = t('host.common.clear');
         clearTokenBtn.addEventListener('click', async () => {
           const clrRes = await persistHostSettings({ githubToken: '' });
           if (clrRes?.ok === false) {
-            state.manageToast = { tone: 'error', spinning: false, text: `清除 GitHub Token 失败：${clrRes.error || '未知错误'}` };
+            state.manageToast = { tone: 'error', spinning: false, text: t('host.updateCenter.tokenClearFailedToast', { error: clrRes.error || t('host.common.unknownError') }) };
             if (state.settingsMode !== 'closed') renderSettingsBody();
             return;
           }
@@ -12069,7 +12039,7 @@
           state.manageToast = {
             tone: 'info',
             spinning: false,
-            text: '已清除本地保存的 GitHub Token'
+            text: t('host.updateCenter.tokenClearedToast')
           };
           if (state.settingsMode !== 'closed') renderSettingsBody();
         });
@@ -12097,7 +12067,7 @@
         histWrap.id = 'agy-update-history-list';
         const histTitle = doc.createElement('div');
         histTitle.className = 'ag-sv-row-title';
-        histTitle.textContent = '最近更新记录';
+        histTitle.textContent = t('host.updateCenter.recentHistoryTitle');
         histWrap.appendChild(histTitle);
         for (const h of recentHistory) {
           const hRow = doc.createElement('div');
@@ -12110,7 +12080,7 @@
             ? 'danger'
             : (h.outcome === 'blocked' ? 'warn' : 'muted');
           right.setAttribute('data-tone', tone);
-          const outcomeText = formatUpdateOutcomeLabel(h.outcome, '已完成');
+          const outcomeText = formatUpdateOutcomeLabel(h.outcome, t('host.outcome.done'));
           right.textContent = h.errorCode ? `${outcomeText} (${h.errorCode})` : outcomeText;
           hRow.appendChild(left);
           hRow.appendChild(right);
@@ -12149,7 +12119,7 @@
         sourcesEntryBtn.className = 'ag-btn';
         sourcesEntryBtn.appendChild(createIconEl('settings'));
         const srcEntryLbl = doc.createElement('span');
-        srcEntryLbl.textContent = '来源设置';
+        srcEntryLbl.textContent = t('host.discover.sourcesSettings');
         sourcesEntryBtn.appendChild(srcEntryLbl);
         sourcesEntryBtn.addEventListener('click', () => {
           void openMarketplaceSourcesView('plugins');
@@ -12161,7 +12131,7 @@
         moreBtn.id = 'agy-marketplace-more-btn';
         moreBtn.className = 'ag-btn';
         const moreLbl = doc.createElement('span');
-        moreLbl.textContent = '更多';
+        moreLbl.textContent = t('host.common.more');
         moreBtn.appendChild(moreLbl);
         moreBtn.appendChild(createIconEl('chevronRight'));
         moreBtn.addEventListener('click', () => {
@@ -12172,10 +12142,10 @@
 
         const uninstalledCount = marketEntries.filter((e) => !e.installed).length;
         const marketSection = createSectionBlock(
-          '插件市场',
+          t('host.pluginsList.marketSectionTitle'),
           allSourcesDisabled
-            ? '当前未启用任何插件来源'
-            : (uninstalledCount > 0 ? `${uninstalledCount} 个可一键安装的新插件` : '官方与社区扩展目录'),
+            ? t('host.discover.noSourcesEnabled')
+            : (uninstalledCount > 0 ? t('host.pluginsList.marketNewCount', { count: uninstalledCount }) : t('host.pluginsList.marketSubtitle')),
           previewActions
         );
         marketSection.id = 'agy-plugin-marketplace-preview';
@@ -12185,7 +12155,7 @@
           emptyCard.className = 'settings-card-box';
           const empty = doc.createElement('div');
           empty.className = 'ag-sv-empty';
-          empty.textContent = '当前未启用任何插件来源';
+          empty.textContent = t('host.discover.noSourcesEnabled');
           emptyCard.appendChild(empty);
           const actWrap = doc.createElement('div');
           actWrap.className = 'ag-source-empty-actions';
@@ -12193,7 +12163,7 @@
           manageBtn.type = 'button';
           manageBtn.id = 'agy-marketplace-empty-manage-sources-btn';
           manageBtn.className = 'ag-btn ag-btn-primary';
-          manageBtn.textContent = '管理来源设置';
+          manageBtn.textContent = t('host.discover.manageSourcesBtn');
           manageBtn.addEventListener('click', () => { void openMarketplaceSourcesView('plugins'); });
           actWrap.appendChild(manageBtn);
           emptyCard.appendChild(actWrap);
@@ -12244,7 +12214,7 @@
             updAllBtn.appendChild(createIconEl('download'));
           }
           const uaLbl = doc.createElement('span');
-          uaLbl.textContent = isApplyingList ? '更新中...' : `全部更新 (${updatablePlugins.length})`;
+          uaLbl.textContent = isApplyingList ? t('host.market.updating') : t('host.pluginsList.updateAllBtn', { count: updatablePlugins.length });
           updAllBtn.appendChild(uaLbl);
           updAllBtn.addEventListener('click', () => {
             applyUpdatesFromUi(updatablePlugins.map((p) => p.id), { busyId: '__apply_plugins_all__' });
@@ -12264,7 +12234,7 @@
           chkPluginsBtn.appendChild(createIconEl('refresh'));
         }
         const cpLbl = doc.createElement('span');
-        cpLbl.textContent = isCheckingList ? '检查中...' : '检查更新';
+        cpLbl.textContent = isCheckingList ? t('host.common.checking') : t('host.common.checkUpdates');
         chkPluginsBtn.appendChild(cpLbl);
         chkPluginsBtn.addEventListener('click', () => {
           checkUpdatesFromUi('plugins', '__check_plugins__');
@@ -12278,7 +12248,7 @@
           actAllBtn.disabled = Boolean(state.manageLoading || state.manageBusyId);
           actAllBtn.appendChild(createIconEl('play'));
           const actAllLbl = doc.createElement('span');
-          actAllLbl.textContent = `一键激活 (${activatableList.length})`;
+          actAllLbl.textContent = t('host.pluginsList.activateAllBtn', { count: activatableList.length });
           actAllBtn.appendChild(actAllLbl);
           actAllBtn.addEventListener('click', () => { activateAllInactiveFromUi(); });
           listHeaderActions.appendChild(actAllBtn);
@@ -12290,17 +12260,23 @@
         refreshListBtn.disabled = Boolean(state.manageLoading || state.manageBusyId);
         refreshListBtn.appendChild(createIconEl('refresh'));
         const rLbl = doc.createElement('span');
-        rLbl.textContent = '刷新';
+        rLbl.textContent = t('host.common.refresh');
         refreshListBtn.appendChild(rLbl);
         refreshListBtn.addEventListener('click', () => { void fetchManagePlugins(); });
         listHeaderActions.appendChild(refreshListBtn);
       }
 
       const installedSection = createSectionBlock(
-        queryLower ? '匹配插件' : '已安装插件',
+        queryLower ? t('host.pluginsList.matchedTitle') : t('host.pluginsList.installedTitle'),
         queryLower
-          ? `找到 ${filtered.length} / ${allItems.length} 个匹配项`
-          : `共 ${allItems.length} 个插件，${enabledCount} 个已启用${updatablePlugins.length > 0 ? `，${updatablePlugins.length} 个可更新` : ''}${blockedOnlyPlugins.length > 0 ? `，${blockedOnlyPlugins.length} 个已锁定/受阻` : ''}${unusableList.length > 0 ? `，${unusableList.length} 个异常/未激活` : ''}。点击条目查看详细配置。`,
+          ? t('host.pluginsList.matchedCount', { matched: filtered.length, total: allItems.length })
+          : t('host.pluginsList.installedSummary', {
+              total: allItems.length,
+              enabled: enabledCount,
+              updatable: updatablePlugins.length > 0 ? t('host.pluginsList.summaryUpdatable', { count: updatablePlugins.length }) : '',
+              blocked: blockedOnlyPlugins.length > 0 ? t('host.pluginsList.summaryBlocked', { count: blockedOnlyPlugins.length }) : '',
+              unusable: unusableList.length > 0 ? t('host.pluginsList.summaryUnusable', { count: unusableList.length }) : ''
+            }),
         listHeaderActions
       );
 
@@ -12312,13 +12288,13 @@
         const previewNames = updatablePlugins
           .slice(0, 3)
           .map((p) => p.displayName || p.id)
-          .join('、')
-          + (updatablePlugins.length > 3 ? ` 等 ${updatablePlugins.length} 个` : '');
+          .join(t('host.common.listSep'))
+          + (updatablePlugins.length > 3 ? t('host.pluginsList.updatableBannerMore', { count: updatablePlugins.length }) : '');
         appendNotificationToast(opts.toastLayer || body, {
           id: 'agy-plugins-update-summary-banner',
           tone: 'warn',
-          title: `发现 ${updatablePlugins.length} 个插件可更新`,
-          text: `可更新插件：${previewNames}（可点击「全部更新」一键升级，或逐项更新）`,
+          title: t('host.pluginsList.updatableBannerTitle', { count: updatablePlugins.length }),
+          text: t('host.pluginsList.updatableBannerText', { names: previewNames }),
           toastKey: 'plugins-update-summary'
         });
       }
@@ -12326,7 +12302,9 @@
       if (filtered.length === 0) {
         const empty = doc.createElement('div');
         empty.className = 'ag-sv-empty';
-        empty.textContent = queryLower ? `未找到匹配「${state.settingsSearchQuery}」的插件或配置项` : '暂无已安装插件';
+        empty.textContent = queryLower
+          ? t('host.pluginsList.emptySearch', { query: state.settingsSearchQuery })
+          : t('host.pluginsList.emptyInstalled');
         card.appendChild(empty);
       }
 
@@ -12372,7 +12350,7 @@
         badge.className = 'agy-trust-badge';
         const tLevel = p.trustLevel || (p.id.startsWith('agy-daddy.') ? 'T0' : (p.id.startsWith('community.') ? 'T1' : 'T2'));
         badge.setAttribute('data-trust', tLevel);
-        badge.textContent = tLevel === 'T0' ? 'T0 官方' : (tLevel === 'T1' ? 'T1 社区' : 'T2');
+        badge.textContent = tLevel === 'T0' ? t('host.market.trust.T0') : (tLevel === 'T1' ? t('host.market.trust.T1') : 'T2');
         info.appendChild(nameSpan);
         info.appendChild(verSpan);
         info.appendChild(badge);
@@ -12382,7 +12360,7 @@
         if (p.hasNative) {
           const nChip = doc.createElement('span');
           nChip.className = 'ag-chip';
-          nChip.textContent = '原生扩展';
+          nChip.textContent = t('host.pluginsList.nativeChip');
           info.appendChild(nChip);
         }
         if (p.pinned) {
@@ -12390,7 +12368,7 @@
           pinChip.className = 'ag-chip';
           pinChip.setAttribute('data-tone', 'muted');
           pinChip.setAttribute('data-plugin-pinned-badge', p.id);
-          pinChip.textContent = '已锁定';
+          pinChip.textContent = t('host.pluginsList.pinnedChip');
           info.appendChild(pinChip);
         }
         const pUpd = getPluginUpdateInfo(p);
@@ -12412,14 +12390,14 @@
         } else if (p.enabled === false) {
           const offChip = doc.createElement('span');
           offChip.className = 'ag-chip';
-          offChip.textContent = '已停用';
+          offChip.textContent = t('host.pluginsList.disabledChip');
           info.appendChild(offChip);
           if (state.proxyFallback?.active && state.proxyFallback?.pluginId === p.id) {
             const fbChip = doc.createElement('span');
             fbChip.className = 'ag-chip';
             fbChip.setAttribute('data-tone', 'warn');
             fbChip.setAttribute('data-proxy-fallback', 'true');
-            fbChip.textContent = `${state.proxyFallback.port || 18766} 直连兜底中`;
+            fbChip.textContent = t('host.pluginsList.proxyFallbackChip', { port: state.proxyFallback.port || 18766 });
             info.appendChild(fbChip);
           }
         } else if (issue) {
@@ -12444,7 +12422,7 @@
           for (const fName of matchedFields.slice(0, 3)) {
             const chip = doc.createElement('span');
             chip.className = 'ag-chip';
-            chip.textContent = `配置: ${fName}`;
+            chip.textContent = t('host.pluginsList.matchedFieldChip', { field: fName });
             matchRow.appendChild(chip);
           }
           mainArea.appendChild(matchRow);
@@ -12467,7 +12445,7 @@
           pinBtn.className = 'ag-pin-btn';
           pinBtn.setAttribute('data-plugin-pin', p.id);
           pinBtn.setAttribute('data-pinned', pinned ? 'true' : 'false');
-          const pinTip = pinned ? '已固定到顶栏（点击收进溢出菜单）' : '已收进溢出菜单（点击固定到顶栏）';
+          const pinTip = pinned ? t('host.pluginsList.pinTipPinned') : t('host.pluginsList.pinTipUnpinned');
           pinBtn.setAttribute('title', pinTip);
           pinBtn.setAttribute('aria-label', pinTip);
           pinBtn.setAttribute('aria-pressed', pinned ? 'true' : 'false');
@@ -12485,9 +12463,9 @@
             repBtn.type = 'button';
             repBtn.className = 'ag-btn ag-btn-primary';
             repBtn.setAttribute('data-plugin-list-repair', p.id);
-            repBtn.setAttribute('title', `${issue.bestRepair.label}：${issue.bestRepair.target}`);
+            repBtn.setAttribute('title', `${issue.bestRepair.label}: ${issue.bestRepair.target}`);
             repBtn.disabled = Boolean(state.manageBusyId);
-            repBtn.textContent = '一键修复';
+            repBtn.textContent = t('host.pluginsList.oneClickRepair');
             repBtn.addEventListener('click', (ev) => {
               ev?.stopPropagation?.();
               repairPluginFromUi(p.id, { mode: 'auto' });
@@ -12499,7 +12477,7 @@
             inspRepBtn.className = 'ag-btn';
             inspRepBtn.setAttribute('data-plugin-list-inspect-repair', p.id);
             inspRepBtn.disabled = Boolean(state.manageBusyId);
-            inspRepBtn.textContent = '修复路径';
+            inspRepBtn.textContent = t('host.pluginsList.repairPath');
             inspRepBtn.addEventListener('click', (ev) => {
               ev?.stopPropagation?.();
               state.selectedPluginId = p.id;
@@ -12516,7 +12494,7 @@
           rmBtn.className = 'ag-btn ag-btn-danger';
           rmBtn.setAttribute('data-plugin-list-remove-broken', p.id);
           rmBtn.disabled = Boolean(state.manageBusyId);
-          rmBtn.textContent = rmConfirming ? '确认移除?' : '移除';
+          rmBtn.textContent = rmConfirming ? t('host.pluginsList.confirmRemove') : t('host.pluginsList.remove');
           rmBtn.addEventListener('click', (ev) => {
             ev?.stopPropagation?.();
             removeBrokenPluginFromUi(p.id);
@@ -12528,7 +12506,7 @@
           actBtn.className = 'ag-btn ag-btn-primary';
           actBtn.setAttribute('data-plugin-list-activate', p.id);
           actBtn.disabled = Boolean(state.manageBusyId);
-          actBtn.textContent = issue.circuitOpen ? '解除并激活' : '激活';
+          actBtn.textContent = issue.circuitOpen ? t('host.pluginsList.resetAndActivate') : t('host.pluginsList.activate');
           actBtn.addEventListener('click', (ev) => {
             ev?.stopPropagation?.();
             activatePluginFromUi(p.id, { resetCircuit: true });
@@ -12550,7 +12528,7 @@
             updBtn.appendChild(sp);
           }
           const uLbl = doc.createElement('span');
-          uLbl.textContent = isUpdatingPlugin ? '更新中...' : (needReview ? '审阅更新' : '更新');
+          uLbl.textContent = isUpdatingPlugin ? t('host.market.updating') : (needReview ? t('host.pluginsList.reviewUpdate') : t('host.pluginsList.update'));
           updBtn.appendChild(uLbl);
           updBtn.addEventListener('click', (ev) => {
             ev?.stopPropagation?.();
@@ -12565,13 +12543,13 @@
 
         const toggleWrap = doc.createElement('label');
         toggleWrap.className = 'ag-toggle-label';
-        toggleWrap.setAttribute('title', p.enabled !== false ? '点击停用插件' : '点击启用插件');
+        toggleWrap.setAttribute('title', p.enabled !== false ? t('host.market.disableTitle') : t('host.market.enableTitle'));
         const toggleInput = doc.createElement('input');
         toggleInput.type = 'checkbox';
         toggleInput.checked = p.enabled !== false;
         toggleInput.disabled = Boolean(state.manageBusyId) || !hasBridge;
         toggleInput.setAttribute('data-plugin-toggle', p.id);
-        toggleInput.setAttribute('aria-label', `启停 ${p.displayName || p.id}`);
+        toggleInput.setAttribute('aria-label', t('host.pluginsList.toggleAria', { name: p.displayName || p.id }));
         toggleInput.addEventListener('change', () => {
           togglePluginFromUi(p.id, Boolean(toggleInput.checked));
         });
@@ -12582,8 +12560,8 @@
         chevronBtn.type = 'button';
         chevronBtn.className = 'ag-chevron-btn';
         chevronBtn.setAttribute('data-plugin-detail', p.id);
-        chevronBtn.setAttribute('title', '进入插件详情与设置');
-        chevronBtn.setAttribute('aria-label', `进入 ${p.displayName || p.id} 详情`);
+        chevronBtn.setAttribute('title', t('host.pluginsList.openDetailTitle'));
+        chevronBtn.setAttribute('aria-label', t('host.pluginsList.openDetailAria', { name: p.displayName || p.id }));
         chevronBtn.appendChild(createIconEl('chevronRight'));
         chevronBtn.addEventListener('click', (ev) => {
           ev?.stopPropagation?.();
@@ -12638,7 +12616,7 @@
       backBtn.className = 'ag-btn ag-btn-ghost';
       backBtn.appendChild(createIconEl('chevronLeft'));
       const backLbl = doc.createElement('span');
-      backLbl.textContent = '返回插件列表';
+      backLbl.textContent = t('host.common.backPlugins');
       backBtn.appendChild(backLbl);
       backBtn.addEventListener('click', () => {
         state.selectedPluginId = null;
@@ -12678,7 +12656,7 @@
       badge.className = 'agy-trust-badge';
       const tLevel = p.trustLevel || 'T2';
       badge.setAttribute('data-trust', tLevel);
-      badge.textContent = tLevel === 'T0' ? 'T0 官方' : (tLevel === 'T1' ? 'T1 社区' : 'T2');
+      badge.textContent = tLevel === 'T0' ? t('host.market.trust.T0') : (tLevel === 'T1' ? t('host.market.trust.T1') : 'T2');
       titleRow.appendChild(titleEl);
       titleRow.appendChild(verEl);
       titleRow.appendChild(badge);
@@ -12688,7 +12666,7 @@
       if (p.hasNative) {
         const nChip = doc.createElement('span');
         nChip.className = 'ag-chip';
-        nChip.textContent = '原生扩展';
+        nChip.textContent = t('host.pluginsList.nativeChip');
         titleRow.appendChild(nChip);
       }
       identity.appendChild(titleRow);
@@ -12711,7 +12689,7 @@
             repBtn.disabled = Boolean(state.manageBusyId);
             repBtn.appendChild(createIconEl('play'));
             const repLbl = doc.createElement('span');
-            repLbl.textContent = '一键修复';
+            repLbl.textContent = t('host.pluginsList.oneClickRepair');
             repBtn.appendChild(repLbl);
             repBtn.addEventListener('click', () => {
               repairPluginFromUi(p.id, { mode: 'auto' });
@@ -12726,7 +12704,7 @@
           actBtn.disabled = Boolean(state.manageBusyId);
           actBtn.appendChild(createIconEl('play'));
           const actLbl = doc.createElement('span');
-          actLbl.textContent = issue?.circuitOpen ? '解除熔断并激活' : '立即激活';
+          actLbl.textContent = issue?.circuitOpen ? t('host.detail.resetBreakerActivate') : t('host.detail.activateNow');
           actBtn.appendChild(actLbl);
           actBtn.addEventListener('click', () => {
             activatePluginFromUi(p.id, { resetCircuit: true });
@@ -12741,15 +12719,15 @@
         reloadBtn.disabled = Boolean(state.manageBusyId) || p.enabled === false;
         reloadBtn.appendChild(createIconEl('refresh'));
         const rlLbl = doc.createElement('span');
-        rlLbl.textContent = '重新加载';
+        rlLbl.textContent = t('host.detail.reload');
         reloadBtn.appendChild(rlLbl);
         reloadBtn.addEventListener('click', () => {
           state.manageConfirmUninstallId = null;
           state.managePendingNativeUninstall = null;
-          void runManageAction(p.id, `正在重新加载 ${p.id}...`, async () => {
+          void runManageAction(p.id, t('host.detail.reloading', { id: p.id }), async () => {
             const res = await hostBridgePost('/host/reload', { pluginId: p.id });
             applyManagePayload(res);
-            state.manageToast = { tone: 'info', spinning: false, text: `已重新加载 ${p.id}` };
+            state.manageToast = { tone: 'info', spinning: false, text: t('host.detail.reloaded', { id: p.id }) };
           });
         });
         rightCtrl.appendChild(reloadBtn);
@@ -12767,7 +12745,7 @@
             rbBtn.appendChild(sp);
           }
           const rbLbl = doc.createElement('span');
-          rbLbl.textContent = isRollingBack ? '回滚中...' : '回滚';
+          rbLbl.textContent = isRollingBack ? t('host.updateCenter.rollingBack') : t('host.detail.rollback');
           rbBtn.appendChild(rbLbl);
           rbBtn.addEventListener('click', () => {
             state.manageConfirmUninstallId = null;
@@ -12782,7 +12760,7 @@
           const unBtn = doc.createElement('button');
           unBtn.type = 'button';
           unBtn.className = 'ag-btn ag-btn-danger';
-          unBtn.textContent = confirming ? '确认卸载?' : '卸载';
+          unBtn.textContent = confirming ? t('host.market.confirmUninstall') : t('host.market.uninstall');
           unBtn.setAttribute('data-plugin-uninstall', p.id);
           unBtn.disabled = Boolean(state.manageBusyId);
           unBtn.addEventListener('click', () => {
@@ -12796,20 +12774,20 @@
               state.manageToast = {
                 tone: 'warn',
                 spinning: false,
-                text: `插件 ${p.displayName || p.id} 包含原生扩展，请确认下方删除提示后再卸载`
+                text: t('host.market.nativeUninstallToast', { name: p.displayName || p.id })
               };
               renderSettingsBody();
               return;
             }
             if (!confirming) {
               state.manageConfirmUninstallId = p.id;
-              state.manageToast = { tone: 'warn', spinning: false, text: `再次点击「确认卸载?」将移除 ${p.id}` };
+              state.manageToast = { tone: 'warn', spinning: false, text: t('host.market.confirmUninstallToast', { id: p.id }) };
               renderSettingsBody();
               return;
             }
             state.manageConfirmUninstallId = null;
             state.managePendingNativeUninstall = null;
-            void runManageAction(p.id, `正在卸载 ${p.id}...`, async () => {
+            void runManageAction(p.id, t('host.market.uninstalling', { id: p.id }), async () => {
               const res = await hostBridgePost('/host/plugins/uninstall', { pluginId: p.id });
               if (res?.needsNativeUninstallConfirm) {
                 state.managePendingNativeUninstall = {
@@ -12817,7 +12795,7 @@
                   displayName: p.displayName || p.id,
                   nativeInfo: res.nativeInfo || p.nativeInfo || null
                 };
-                state.manageToast = { tone: 'warn', spinning: false, text: res.error || '请确认删除原生扩展' };
+                state.manageToast = { tone: 'warn', spinning: false, text: res.error || t('host.market.confirmNativeDeleteToast') };
                 return;
               }
               if (res?.ok !== false && !state.pluginInstances.has(p.id)) {
@@ -12846,7 +12824,7 @@
       });
 
       // 2. 运行状态与权限分组卡片
-      const statusSection = createSectionBlock('运行状态与权限');
+      const statusSection = createSectionBlock(t('host.detail.statusSectionTitle'));
       const statusCard = doc.createElement('div');
       statusCard.className = 'settings-card-box';
 
@@ -12856,23 +12834,23 @@
       enableInfo.className = 'ag-sv-row-info';
       const enableTitle = doc.createElement('span');
       enableTitle.className = 'ag-sv-row-title';
-      enableTitle.textContent = '启用插件';
+      enableTitle.textContent = t('host.detail.enablePlugin');
       const enableDesc = doc.createElement('span');
       enableDesc.className = 'ag-sv-row-desc';
       if (issue?.isMissingPath) {
-        enableDesc.textContent = '插件目录或本地链接已丢失，修复路径后即可自动激活';
+        enableDesc.textContent = t('host.detail.enableDescMissingPath');
       } else if (p.enabled === false) {
         enableDesc.textContent = state.proxyFallback?.active && state.proxyFallback?.pluginId === p.id
-          ? `当前已停用；本次会话已强制切换为 127.0.0.1:${state.proxyFallback.port} 直连兜底直到重启，下次启动不带 --proxy-server= 参数`
-          : '当前已停用，开启后立即生效';
+          ? t('host.detail.enableDescProxyFallback', { port: state.proxyFallback.port })
+          : t('host.detail.enableDescDisabled');
       } else if (issue) {
         enableDesc.textContent = issue.circuitOpen
-          ? '已触发熔断保护，请查看下方诊断并点击「解除熔断并激活」'
+          ? t('host.detail.enableDescCircuit')
           : (issue.statusKind === 'renderer_error'
-              ? '后端已启动但页面注入异常，可点击右侧「立即激活」重试'
-              : '已启用但尚未激活，可点击右侧「立即激活」或查看下方插件诊断');
+              ? t('host.detail.enableDescRendererErr')
+              : t('host.detail.enableDescInactive'));
       } else {
-        enableDesc.textContent = '当前运行中，停用后将卸载页面注入与服务';
+        enableDesc.textContent = t('host.detail.enableDescRunning');
       }
       enableInfo.appendChild(enableTitle);
       enableInfo.appendChild(enableDesc);
@@ -12886,7 +12864,7 @@
         inlineRepBtn.className = 'ag-btn ag-btn-primary';
         inlineRepBtn.setAttribute('data-plugin-repair', p.id);
         inlineRepBtn.disabled = Boolean(state.manageBusyId);
-        inlineRepBtn.textContent = '一键修复';
+        inlineRepBtn.textContent = t('host.pluginsList.oneClickRepair');
         inlineRepBtn.addEventListener('click', () => {
           repairPluginFromUi(p.id, { mode: 'auto' });
         });
@@ -12898,7 +12876,7 @@
         inlineActBtn.className = 'ag-btn ag-btn-primary';
         inlineActBtn.setAttribute('data-plugin-activate', p.id);
         inlineActBtn.disabled = Boolean(state.manageBusyId);
-        inlineActBtn.textContent = issue?.circuitOpen ? '解除熔断并激活' : '立即激活';
+        inlineActBtn.textContent = issue?.circuitOpen ? t('host.detail.resetBreakerActivate') : t('host.detail.activateNow');
         inlineActBtn.addEventListener('click', () => {
           activatePluginFromUi(p.id, { resetCircuit: true });
         });
@@ -12912,7 +12890,7 @@
       toggleInput.checked = p.enabled !== false;
       toggleInput.disabled = Boolean(state.manageBusyId) || !hasBridge;
       toggleInput.setAttribute('data-plugin-toggle', p.id);
-      toggleInput.setAttribute('aria-label', `启停 ${p.displayName || p.id}`);
+      toggleInput.setAttribute('aria-label', t('host.pluginsList.toggleAria', { name: p.displayName || p.id }));
       toggleInput.addEventListener('change', () => {
         togglePluginFromUi(p.id, Boolean(toggleInput.checked));
       });
@@ -12929,10 +12907,10 @@
         pinInfo.className = 'ag-sv-row-info';
         const pinTitle = doc.createElement('span');
         pinTitle.className = 'ag-sv-row-title';
-        pinTitle.textContent = '顶栏胶囊固定';
+        pinTitle.textContent = t('host.detail.pinTopbarTitle');
         const pinDesc = doc.createElement('span');
         pinDesc.className = 'ag-sv-row-desc';
-        pinDesc.textContent = '固定后在 Antigravity 顶栏常驻显示，取消固定将收入溢出菜单';
+        pinDesc.textContent = t('host.detail.pinTopbarDesc');
         pinInfo.appendChild(pinTitle);
         pinInfo.appendChild(pinDesc);
 
@@ -12945,7 +12923,7 @@
         pinBtn.setAttribute('aria-pressed', pinned ? 'true' : 'false');
         pinBtn.appendChild(createIconEl(pinned ? 'pinFilled' : 'pin'));
         const pinLbl = doc.createElement('span');
-        pinLbl.textContent = pinned ? '顶栏固定' : '已收入菜单';
+        pinLbl.textContent = pinned ? t('host.detail.pinnedLabel') : t('host.detail.inMenuLabel');
         pinBtn.appendChild(pinLbl);
         pinBtn.addEventListener('click', () => {
           setPluginPinned(p.id, !pinned);
@@ -12962,7 +12940,7 @@
         permInfo.className = 'ag-sv-row-info';
         const permTitle = doc.createElement('span');
         permTitle.className = 'ag-sv-row-title';
-        permTitle.textContent = '已声明权限';
+        permTitle.textContent = t('host.detail.declaredPermsTitle');
         const permTags = doc.createElement('div');
         permTags.className = 'ag-channels-row';
         for (const perm of p.permissions) {
@@ -12986,11 +12964,11 @@
       healthInfo.className = 'ag-sv-row-info';
       const healthTitle = doc.createElement('span');
       healthTitle.className = 'ag-sv-row-title';
-      healthTitle.textContent = '运行指标';
+      healthTitle.textContent = t('host.detail.metricsTitle');
       const healthEl = doc.createElement('span');
       healthEl.id = 'agy-detail-health-summary';
       healthEl.className = 'ag-sv-row-desc';
-      healthEl.textContent = `${p.enabled === false ? '已停用' : (p.active ? '运行中' : '未激活')} · mount=${metric.mountMs}ms · obs=${metric.observerMs}ms · timers=${metric.timersCount} · crashes=${crashes}`;
+      healthEl.textContent = `${p.enabled === false ? t('host.detail.stateDisabled') : (p.active ? t('host.detail.stateRunning') : t('host.detail.stateInactive'))} · mount=${metric.mountMs}ms · obs=${metric.observerMs}ms · timers=${metric.timersCount} · crashes=${crashes}`;
       healthInfo.appendChild(healthTitle);
       healthInfo.appendChild(healthEl);
       healthRow.appendChild(healthInfo);
@@ -13002,8 +12980,8 @@
       // 2.1 版本与更新卡片
       const pUpd = getPluginUpdateInfo(p);
       const updSection = createSectionBlock(
-        '版本与更新',
-        '查看插件安装来源、远端可用版本与自动更新锁定状态。'
+        t('host.detail.versionSectionTitle'),
+        t('host.detail.versionSectionDesc')
       );
       updSection.id = 'agy-plugin-update-section';
       const updCard = doc.createElement('div');
@@ -13016,16 +12994,16 @@
       srcInfo.className = 'ag-sv-row-info';
       const srcTitle = doc.createElement('span');
       srcTitle.className = 'ag-sv-row-title';
-      srcTitle.textContent = `当前版本 v${p.version || '1.0.0'}`;
+      srcTitle.textContent = t('host.detail.currentVersion', { ver: p.version || '1.0.0' });
       const srcDesc = doc.createElement('span');
       srcDesc.className = 'ag-sv-row-desc';
       const sourceLabel = p.sourceKind === 'npm'
         ? 'npm'
-        : (p.sourceKind === 'github' ? 'GitHub' : (p.sourceKind === 'git' ? 'Git' : (p.sourceKind === 'local' ? '本地链接' : (p.sourceKind === 'bundled' ? '底座内置' : (p.sourceKind || '未知')))));
+        : (p.sourceKind === 'github' ? 'GitHub' : (p.sourceKind === 'git' ? 'Git' : (p.sourceKind === 'local' ? t('host.detail.sourceKindLocal') : (p.sourceKind === 'bundled' ? t('host.detail.sourceKindBundled') : (p.sourceKind || t('host.detail.sourceKindUnknown'))))));
       const trustHint = tLevel === 'T2'
-        ? 'T2 第三方插件禁止静默自动更新'
-        : (p.sourceKind === 'local' ? '本地源跳过自动覆盖' : '支持来源亲和更新检查');
-      srcDesc.textContent = `来源：${sourceLabel}${p.sourceSpec ? ` (${p.sourceSpec})` : ''} · ${trustHint}`;
+        ? t('host.detail.trustHintT2')
+        : (p.sourceKind === 'local' ? t('host.detail.trustHintLocal') : t('host.detail.trustHintAffinity'));
+      srcDesc.textContent = t('host.detail.sourceLine', { source: sourceLabel, spec: p.sourceSpec ? ` (${p.sourceSpec})` : '', hint: trustHint });
       srcInfo.appendChild(srcTitle);
       srcInfo.appendChild(srcDesc);
 
@@ -13046,7 +13024,7 @@
           chkBtn.appendChild(createIconEl('refresh'));
         }
         const cLbl = doc.createElement('span');
-        cLbl.textContent = isChk ? '检查中...' : '检查更新';
+        cLbl.textContent = isChk ? t('host.common.checking') : t('host.common.checkUpdates');
         chkBtn.appendChild(cLbl);
         chkBtn.addEventListener('click', () => {
           checkUpdatesFromUi([p.id], `__check_${p.id}__`);
@@ -13066,7 +13044,7 @@
             applyBtn.appendChild(sp);
           }
           const aLbl = doc.createElement('span');
-          aLbl.textContent = isUpd ? '更新中...' : '立即更新';
+          aLbl.textContent = isUpd ? t('host.market.updating') : t('host.updateCenter.updateNow');
           applyBtn.appendChild(aLbl);
           applyBtn.addEventListener('click', () => {
             applyUpdatesFromUi([p.id]);
@@ -13086,7 +13064,7 @@
         diffInfo.className = 'ag-sv-row-info';
         const diffTitle = doc.createElement('span');
         diffTitle.className = 'ag-sv-row-title';
-        diffTitle.textContent = `发现可用更新：${formatUpdateTargetTransition(pUpd)}`;
+        diffTitle.textContent = t('host.detail.availableUpdateBanner', { transition: formatUpdateTargetTransition(pUpd) });
         diffInfo.appendChild(diffTitle);
         if (pUpd.blockReason || pUpd.errorCode) {
           const blkDesc = doc.createElement('span');
@@ -13102,7 +13080,7 @@
             const chip = doc.createElement('span');
             chip.className = 'ag-chip';
             chip.setAttribute('data-tone', highSet.has(perm) ? 'danger' : 'warn');
-            chip.textContent = highSet.has(perm) ? `新增权限: ${perm} (高危)` : `新增权限: ${perm}`;
+            chip.textContent = highSet.has(perm) ? t('host.detail.addedPermHighRiskChip', { perm }) : t('host.detail.addedPermChip', { perm });
             pRow.appendChild(chip);
           }
           diffInfo.appendChild(pRow);
@@ -13114,7 +13092,7 @@
           rLink.href = pUpd.releaseNotesUrl;
           rLink.target = '_blank';
           rLink.rel = 'noopener noreferrer';
-          rLink.textContent = '查看更新日志';
+          rLink.textContent = t('host.detail.viewChangelog');
           diffBanner.appendChild(rLink);
         }
         updCard.appendChild(diffBanner);
@@ -13127,10 +13105,10 @@
         pinUpdInfo.className = 'ag-sv-row-info';
         const pinUpdTitle = doc.createElement('span');
         pinUpdTitle.className = 'ag-sv-row-title';
-        pinUpdTitle.textContent = '锁定当前版本（跳过自动更新）';
+        pinUpdTitle.textContent = t('host.detail.pinVersionTitle');
         const pinUpdDesc = doc.createElement('span');
         pinUpdDesc.className = 'ag-sv-row-desc';
-        pinUpdDesc.textContent = '开启后后台自动更新与批量升级将跳过此插件，仅展示上游最新版本提示';
+        pinUpdDesc.textContent = t('host.detail.pinVersionDesc');
         pinUpdInfo.appendChild(pinUpdTitle);
         pinUpdInfo.appendChild(pinUpdDesc);
         const pinToggleWrap = doc.createElement('label');
@@ -13140,7 +13118,7 @@
         pinToggle.checked = Boolean(p.pinned);
         pinToggle.disabled = Boolean(state.manageBusyId);
         pinToggle.setAttribute('data-plugin-pin-update', p.id);
-        pinToggle.setAttribute('aria-label', `锁定 ${p.displayName || p.id} 版本`);
+        pinToggle.setAttribute('aria-label', t('host.detail.pinVersionAria', { name: p.displayName || p.id }));
         pinToggle.addEventListener('change', () => {
           togglePluginPinFromUi(p.id, Boolean(pinToggle.checked));
         });
@@ -13163,10 +13141,10 @@
       // 2.2 插件诊断（针对当前插件的激活异常、熔断、注入故障与修复入口）
       const diagFocused = state.focusPluginDiagnostics === p.id;
       const diagSection = createSectionBlock(
-        '插件诊断',
+        t('host.detail.diagSectionTitle'),
         issue
-          ? '检测到该插件当前异常，请查看具体原因并尝试激活或修复。'
-          : '查看当前插件激活状态、隔离模式与运行健康度。'
+          ? t('host.detail.diagSectionDescErr')
+          : t('host.detail.diagSectionDescOk')
       );
       diagSection.id = 'agy-plugin-diagnostics-section';
       const diagCard = doc.createElement('div');
@@ -13181,18 +13159,23 @@
       diagStatusInfo.className = 'ag-sv-row-info';
       const diagStatusTitle = doc.createElement('span');
       diagStatusTitle.className = 'ag-sv-row-title';
-      diagStatusTitle.textContent = issue ? '当前诊断结论' : '插件运行正常';
+      diagStatusTitle.textContent = issue ? t('host.detail.diagStatusTitleErr') : t('host.detail.diagStatusTitleOk');
       const diagStatusDesc = doc.createElement('span');
       diagStatusDesc.className = 'ag-sv-row-desc';
       if (issue) {
         const stageLabel = issue.errorStage === 'renderer'
-          ? '页面注入阶段'
-          : (issue.errorStage === 'load' ? '清单加载阶段' : '插件激活阶段');
-        diagStatusDesc.textContent = `${stageLabel} · 错误码 ${issue.errorCode} · 窗口崩溃次数 ${crashes}`;
+          ? t('host.detail.diagStageRenderer')
+          : (issue.errorStage === 'load' ? t('host.detail.diagStageLoad') : t('host.detail.diagStageActivate'));
+        diagStatusDesc.textContent = t('host.detail.diagStatusErrDesc', { stage: stageLabel, code: issue.errorCode, crashes });
       } else {
         diagStatusDesc.textContent = p.enabled === false
-          ? '插件当前处于已停用状态；如需使用请打开上方「启用插件」开关。'
-          : `运行环境=${p.world === 'isolated' || !p.world ? '隔离沙箱' : p.world} · 进程隔离=${p.nodeIsolation === 'in-process' || !p.nodeIsolation ? '宿主内' : p.nodeIsolation} · 挂载=${metric.mountMs}ms · 崩溃=${crashes}`;
+          ? t('host.detail.diagStatusDisabledDesc')
+          : t('host.detail.diagStatusOkDesc', {
+              world: p.world === 'isolated' || !p.world ? t('host.detail.diagWorldIsolated') : p.world,
+              isolation: p.nodeIsolation === 'in-process' || !p.nodeIsolation ? t('host.detail.diagProcInProcess') : p.nodeIsolation,
+              mountMs: metric.mountMs,
+              crashes
+            });
       }
       diagStatusInfo.appendChild(diagStatusTitle);
       diagStatusInfo.appendChild(diagStatusDesc);
@@ -13200,7 +13183,7 @@
       const diagStatusChip = doc.createElement('span');
       diagStatusChip.className = 'ag-chip';
       diagStatusChip.setAttribute('data-tone', issue ? issue.tone : (p.enabled === false ? 'muted' : 'accent'));
-      diagStatusChip.textContent = issue ? issue.statusLabel : (p.enabled === false ? '已停用' : '健康');
+      diagStatusChip.textContent = issue ? issue.statusLabel : (p.enabled === false ? t('host.detail.stateDisabled') : t('host.detail.diagHealthyChip'));
       diagStatusRow.appendChild(diagStatusInfo);
       diagStatusRow.appendChild(diagStatusChip);
       diagCard.appendChild(diagStatusRow);
@@ -13215,7 +13198,7 @@
         const sugEl = doc.createElement('div');
         sugEl.id = 'agy-plugin-diag-suggestion';
         sugEl.className = 'ag-diag-suggestion';
-        sugEl.textContent = `修复建议：${issue.suggestion}`;
+        sugEl.textContent = t('host.detail.diagSuggestion', { suggestion: issue.suggestion });
         diagCard.appendChild(sugEl);
 
         const diagActRow = doc.createElement('div');
@@ -13224,10 +13207,10 @@
         diagActInfo.className = 'ag-sv-row-info';
         const diagActTitle = doc.createElement('span');
         diagActTitle.className = 'ag-sv-row-title';
-        diagActTitle.textContent = '恢复与排查操作';
+        diagActTitle.textContent = t('host.detail.diagActionsTitle');
         const diagActDesc = doc.createElement('span');
         diagActDesc.className = 'ag-sv-row-desc';
-        diagActDesc.textContent = '修正配置或环境后，可立即重新激活或导出脱敏诊断包定位问题。';
+        diagActDesc.textContent = t('host.detail.diagActionsDesc');
         diagActInfo.appendChild(diagActTitle);
         diagActInfo.appendChild(diagActDesc);
 
@@ -13242,7 +13225,7 @@
               bestBtn.setAttribute('data-diag-repair', p.id);
               bestBtn.setAttribute('title', issue.bestRepair.target || '');
               bestBtn.disabled = Boolean(state.manageBusyId);
-              bestBtn.textContent = `一键修复（${issue.bestRepair.label}）`;
+              bestBtn.textContent = t('host.detail.diagRepairBestBtn', { label: issue.bestRepair.label });
               bestBtn.addEventListener('click', () => {
                 repairPluginFromUi(p.id, {
                   mode: issue.bestRepair.kind === 'rollback' ? 'rollback' : 'relink',
@@ -13273,7 +13256,7 @@
             rmBrokenBtn.className = 'ag-btn ag-btn-danger';
             rmBrokenBtn.setAttribute('data-diag-remove-broken', p.id);
             rmBrokenBtn.disabled = Boolean(state.manageBusyId);
-            rmBrokenBtn.textContent = rmConfirming ? '确认移除?' : '移除失效记录';
+            rmBrokenBtn.textContent = rmConfirming ? t('host.pluginsList.confirmRemove') : t('host.detail.diagRemoveBrokenBtn');
             rmBrokenBtn.addEventListener('click', () => {
               removeBrokenPluginFromUi(p.id);
             });
@@ -13284,7 +13267,7 @@
             fixActBtn.className = 'ag-btn ag-btn-primary';
             fixActBtn.setAttribute('data-diag-activate', p.id);
             fixActBtn.disabled = Boolean(state.manageBusyId);
-            fixActBtn.textContent = issue.circuitOpen ? '解除熔断并激活' : '立即激活';
+            fixActBtn.textContent = issue.circuitOpen ? t('host.detail.resetBreakerActivate') : t('host.detail.activateNow');
             fixActBtn.addEventListener('click', () => {
               activatePluginFromUi(p.id, { resetCircuit: true });
             });
@@ -13296,13 +13279,13 @@
           diagExpBtn.className = 'ag-btn';
           diagExpBtn.setAttribute('data-diag-export-plugin', p.id);
           diagExpBtn.disabled = Boolean(state.manageBusyId);
-          diagExpBtn.textContent = '导出诊断包';
+          diagExpBtn.textContent = t('host.detail.diagExportBtn');
           diagExpBtn.addEventListener('click', () => {
-            void runManageAction('__diag_export__', '正在生成脱敏诊断包...', async () => {
+            void runManageAction('__diag_export__', t('host.detail.diagExportingToast'), async () => {
               const res = await hostBridgePost('/host/diagnostics/export', {});
               const outPath = res?.path || 'agy-daddy-diagnostic-bundle.json';
               state.diagnosticsExportInfo = { path: outPath, timestamp: Date.now() };
-              state.manageToast = { tone: 'info', spinning: false, text: `已导出脱敏诊断包：${outPath}` };
+              state.manageToast = { tone: 'info', spinning: false, text: t('host.detail.diagExportedToast', { path: outPath }) };
             });
           });
           diagActBtns.appendChild(diagExpBtn);
@@ -13311,10 +13294,10 @@
           resetLocalBtn.type = 'button';
           resetLocalBtn.className = 'ag-btn';
           resetLocalBtn.setAttribute('data-diag-reset-local', p.id);
-          resetLocalBtn.textContent = '重置本地故障计数';
+          resetLocalBtn.textContent = t('host.detail.diagResetLocalBtn');
           resetLocalBtn.addEventListener('click', () => {
             api.reEnablePlugin(p.id);
-            state.manageToast = { tone: 'info', spinning: false, text: `已重置 ${p.id} 本地故障计数` };
+            state.manageToast = { tone: 'info', spinning: false, text: t('host.detail.diagResetLocalToast', { id: p.id }) };
             renderSettingsBody();
           });
           diagActBtns.appendChild(resetLocalBtn);
@@ -13331,9 +13314,9 @@
           pathInput.id = 'agy-plugin-repair-path-input';
           pathInput.className = 'settings-input';
           pathInput.placeholder = issue.bestRepair?.target
-            ? `输入新目录路径（如 ${issue.bestRepair.target}）`
-            : '输入插件新目录绝对路径（或 github:/npm: 来源）';
-          pathInput.setAttribute('aria-label', '修复插件目录路径');
+            ? t('host.detail.diagRelinkPlaceholderWithTarget', { target: issue.bestRepair.target })
+            : t('host.detail.diagRelinkPlaceholderDefault');
+          pathInput.setAttribute('aria-label', t('host.detail.diagRelinkAria'));
           pathInput.value = state.repairPathDrafts.get(p.id) || '';
           pathInput.addEventListener('input', () => {
             state.repairPathDrafts.set(p.id, pathInput.value);
@@ -13346,11 +13329,11 @@
           relinkBtn.className = 'ag-btn';
           relinkBtn.setAttribute('data-diag-relink', p.id);
           relinkBtn.disabled = Boolean(state.manageBusyId);
-          relinkBtn.textContent = '重新链接';
+          relinkBtn.textContent = t('host.detail.diagRelinkBtn');
           relinkBtn.addEventListener('click', () => {
             const rawPath = String(pathInput.value || state.repairPathDrafts.get(p.id) || '').trim();
             if (!rawPath) {
-              state.manageToast = { tone: 'warn', spinning: false, text: '请先输入有效的本地插件目录路径' };
+              state.manageToast = { tone: 'warn', spinning: false, text: t('host.detail.diagRelinkEmptyToast') };
               renderSettingsBody();
               return;
             }
@@ -13375,10 +13358,10 @@
         const nativeCfg = nativeInfo.config || {};
         const rulesBackups = Array.isArray(nativeInfo.rulesBackups) ? nativeInfo.rulesBackups : [];
         const nativeSection = createSectionBlock(
-          '原生扩展注入',
+          t('host.native.sectionTitle'),
           nativeInfo.targetDir
-            ? `目标目录：${nativeInfo.targetDir}（关闭开关将移除对应已注入文件）`
-            : '按类别控制向 Antigravity 注入的原生 Agent 能力'
+            ? t('host.native.sectionDescDir', { dir: nativeInfo.targetDir })
+            : t('host.native.sectionDescDefault')
         );
         const nativeCard = doc.createElement('div');
         nativeCard.className = 'settings-card-box';
@@ -13390,14 +13373,14 @@
         statusInfo.className = 'ag-sv-row-info';
         const statusTitle = doc.createElement('span');
         statusTitle.className = 'ag-sv-row-title';
-        statusTitle.textContent = '当前注入状态';
+        statusTitle.textContent = t('host.native.statusTitle');
         const statusDesc = doc.createElement('span');
         statusDesc.className = 'ag-sv-row-desc';
         const enabledKinds = ['rules', 'skills', 'mcp', 'hooks'].filter((k) => Boolean(nativeCfg[k]));
         const declaredKinds = ['rules', 'skills', 'mcp', 'hooks'].filter((k) => Array.isArray(declared[k]) && declared[k].length > 0);
         statusDesc.textContent = nativeInfo.synced
-          ? `已启用 ${enabledKinds.length}/${declaredKinds.length || enabledKinds.length} 项原生能力`
-          : '未向 Antigravity 注入任何原生扩展文件';
+          ? t('host.native.statusSynced', { enabled: enabledKinds.length, total: declaredKinds.length || enabledKinds.length })
+          : t('host.native.statusUnsynced');
         statusInfo.appendChild(statusTitle);
         statusInfo.appendChild(statusDesc);
 
@@ -13405,8 +13388,8 @@
         statusChip.className = 'ag-chip';
         statusChip.setAttribute('data-tone', nativeInfo.synced ? (enabledKinds.length < declaredKinds.length ? 'warn' : 'accent') : 'muted');
         statusChip.textContent = nativeInfo.synced
-          ? (enabledKinds.length < declaredKinds.length ? '部分注入' : '已注入')
-          : '未注入';
+          ? (enabledKinds.length < declaredKinds.length ? t('host.native.chipPartial') : t('host.native.chipSynced'))
+          : t('host.native.chipUnsynced');
         statusRow.appendChild(statusInfo);
         statusRow.appendChild(statusChip);
         nativeCard.appendChild(statusRow);
@@ -13414,23 +13397,23 @@
         const kindDefs = [
           {
             key: 'rules',
-            title: 'Rules 行为规则',
-            desc: (items) => `规则文件：${items.join(', ')}（注入前自动备份，支持一键撤回）`
+            title: t('host.native.rulesTitle'),
+            desc: (items) => t('host.native.rulesDesc', { items: items.join(', ') })
           },
           {
             key: 'skills',
-            title: 'Skills 技能',
-            desc: (items) => `技能目录：${items.join(', ')}`
+            title: t('host.native.skillsTitle'),
+            desc: (items) => t('host.native.skillsDesc', { items: items.join(', ') })
           },
           {
             key: 'mcp',
-            title: 'MCP Server 工具',
-            desc: (items) => `服务：${items.join(', ')}`
+            title: t('host.native.mcpTitle'),
+            desc: (items) => t('host.native.mcpDesc', { items: items.join(', ') })
           },
           {
             key: 'hooks',
-            title: 'Hooks 钩子',
-            desc: (items) => `钩子配置：${items.join(', ')}`
+            title: t('host.native.hooksTitle'),
+            desc: (items) => t('host.native.hooksDesc', { items: items.join(', ') })
           }
         ];
 
@@ -13461,19 +13444,19 @@
           kToggle.setAttribute('aria-label', `${def.title} (${p.displayName || p.id})`);
           kToggle.addEventListener('change', () => {
             const want = Boolean(kToggle.checked);
-            void runManageAction(p.id, `正在${want ? '注入' : '关闭'} ${def.title}...`, async () => {
+            void runManageAction(p.id, want ? t('host.native.enablingKind', { title: def.title }) : t('host.native.disablingKind', { title: def.title }), async () => {
               const res = await hostBridgePost('/host/plugins/native/config', {
                 pluginId: p.id,
                 config: { [def.key]: want }
               });
               applyManagePayload(res);
               const backupTip = (def.key === 'rules' && want && res?.nativeSync?.rulesBackup?.created)
-                ? '（已备份原 Rules）'
+                ? t('host.native.backupCreated')
                 : '';
               state.manageToast = {
                 tone: 'info',
                 spinning: false,
-                text: `已${want ? '注入' : '关闭'} ${def.title}${backupTip}`
+                text: want ? t('host.native.enabledKind', { title: def.title, backup: backupTip }) : t('host.native.disabledKind', { title: def.title })
               };
             });
           });
@@ -13489,18 +13472,18 @@
             rbInfo.className = 'ag-sv-row-info';
             const rbTitle = doc.createElement('span');
             rbTitle.className = 'ag-sv-row-title';
-            rbTitle.textContent = 'Rules 备份与撤回';
+            rbTitle.textContent = t('host.native.rulesBackupTitle');
             const rbDesc = doc.createElement('span');
             rbDesc.className = 'ag-sv-row-desc';
             rbDesc.id = 'agy-native-rules-backup-summary';
             if (rulesBackups.length > 0) {
               const latest = rulesBackups[0];
               const preText = latest.existedBefore
-                ? `注入前有 ${latest.fileCount} 个文件`
-                : '首次注入前为空';
-              rbDesc.textContent = `已有 ${rulesBackups.length} 份备份 · 最近：${latest.createdAt || latest.backupId}（${preText}）`;
+                ? t('host.native.rulesBackupPreCount', { count: latest.fileCount })
+                : t('host.native.rulesBackupPreEmpty');
+              rbDesc.textContent = t('host.native.rulesBackupSummary', { count: rulesBackups.length, latest: latest.createdAt || latest.backupId, pre: preText });
             } else {
-              rbDesc.textContent = '暂无 Rules 备份记录（每次注入或覆盖前会自动创建）';
+              rbDesc.textContent = t('host.native.rulesBackupEmpty');
             }
             rbInfo.appendChild(rbTitle);
             rbInfo.appendChild(rbDesc);
@@ -13510,11 +13493,11 @@
             const rbBtn = doc.createElement('button');
             rbBtn.type = 'button';
             rbBtn.className = 'ag-btn';
-            rbBtn.textContent = '撤回 Rules';
+            rbBtn.textContent = t('host.native.rollbackRulesBtn');
             rbBtn.setAttribute('data-native-rules-rollback', p.id);
             rbBtn.disabled = rulesBackups.length === 0 || Boolean(state.manageBusyId) || !hasBridge;
             rbBtn.addEventListener('click', () => {
-              void runManageAction(p.id, '正在撤回 Rules 注入...', async () => {
+              void runManageAction(p.id, t('host.native.rollingBackRules'), async () => {
                 const res = await hostBridgePost('/host/plugins/native/rules/rollback', { pluginId: p.id });
                 applyManagePayload(res);
                 state.manageToast = {
@@ -13522,9 +13505,9 @@
                   spinning: false,
                   text: res?.ok
                     ? (res.existedBefore
-                        ? '已将 Rules 恢复到注入前备份内容'
-                        : '已撤回 Rules 注入并移除本次新增规则文件')
-                    : (res?.error || '没有可撤回的 Rules 备份')
+                        ? t('host.native.rulesRestored')
+                        : t('host.native.rulesRemoved'))
+                    : (res?.error || t('host.native.noRulesBackup'))
                 };
               });
             });
@@ -13542,7 +13525,7 @@
       // 3. 声明式配置表单区（严格按 settingsSchema.fields 渲染，支持 group / placeholder / unit）
       const schema = p.settingsSchema;
       const formSection = createSectionBlock(
-        schema?.title ? pickLocaleText(schema.title, '插件配置') : '插件配置'
+        schema?.title ? pickLocaleText(schema.title, t('host.settings.pluginConfig')) : t('host.settings.pluginConfig')
       );
 
       const fields = Array.isArray(schema?.fields) ? schema.fields : [];
@@ -13576,7 +13559,7 @@
         formCard.id = 'agy-plugin-detail-form';
         const emptyMsg = doc.createElement('div');
         emptyMsg.className = 'ag-sv-empty';
-        emptyMsg.textContent = '该插件未声明可配置字段';
+        emptyMsg.textContent = t('host.settings.noDeclaredFields');
         formCard.appendChild(emptyMsg);
         formSection.appendChild(formCard);
       } else if (visibleFields.length === 0) {
@@ -13586,8 +13569,8 @@
         const emptyMsg = doc.createElement('div');
         emptyMsg.className = 'ag-sv-empty';
         emptyMsg.textContent = state.settingsSearchQuery
-          ? `没有匹配「${state.settingsSearchQuery}」的配置项`
-          : '当前模式下无可配置项';
+          ? t('host.settings.noMatchingFields', { query: state.settingsSearchQuery })
+          : t('host.settings.noModeFields');
         formCard.appendChild(emptyMsg);
         formSection.appendChild(formCard);
       } else {
@@ -13788,7 +13771,7 @@
           const reqSig = buildProbeSignature(field, valuesSnapshot);
           state.fieldProbeState.set(probeKey, {
             status: 'loading',
-            message: '正在检测程序路径...',
+            message: t('host.probe.detecting'),
             sig: reqSig,
             seq: nextSeq
           });
@@ -13826,7 +13809,7 @@
               state.fieldProbeState.set(probeKey, {
                 status: 'ok',
                 title: payload.title ? pickLocaleText(payload.title, '') : '',
-                message: resolvedMsg || (detectedVal ? `已检测到：${detectedVal}` : '检测通过'),
+                message: resolvedMsg || (detectedVal ? t('host.schema.detectedPath', { path: detectedVal }) : t('host.schema.probePassed')),
                 commands: Array.isArray(payload.commands) ? payload.commands : [],
                 links: Array.isArray(payload.links) ? payload.links : [],
                 sig: buildProbeSignature(field, finalValues),
@@ -13846,7 +13829,7 @@
               state.fieldProbeState.set(probeKey, {
                 status: 'error',
                 title: payload.title ? pickLocaleText(payload.title, '') : '',
-                message: resolvedErrMsg || payload.error || '未检测到程序路径，请手动输入路径或点击「浏览选择」',
+                message: resolvedErrMsg || payload.error || t('host.schema.probeNotFound'),
                 commands: Array.isArray(payload.commands) ? payload.commands : [],
                 links: Array.isArray(payload.links) ? payload.links : [],
                 sig: buildProbeSignature(field, finalValues),
@@ -13858,7 +13841,7 @@
             if (curState && curState.seq !== nextSeq) return;
             state.fieldProbeState.set(probeKey, {
               status: 'error',
-              message: err?.message || '程序路径检测失败，请手动输入路径或点击「浏览选择」',
+              message: err?.message || t('host.schema.probeFailed'),
               sig: reqSig,
               seq: nextSeq
             });
@@ -13881,7 +13864,7 @@
             }]);
             const payload = (res && isPlainObject(res.result)) ? res.result : (isPlainObject(res) ? res : {});
             if (res?.ok === false || payload?.ok === false) {
-              throw new Error(payload?.error || res?.error || '生成命令失败');
+              throw new Error(payload?.error || res?.error || t('host.schema.composeCmdFailed'));
             }
             const rawComposed = typeof payload.value === 'string'
               ? payload.value
@@ -13891,7 +13874,7 @@
                   ? res.value
                   : (typeof res?.command === 'string' ? res.command : null)));
             if (typeof rawComposed !== 'string') {
-              throw new Error('命令生成器返回了非字符串结果');
+              throw new Error(t('host.schema.composeNonString'));
             }
             if (trigger === 'reset') {
               state.fieldComposerTouched.delete(composerKey);
@@ -13899,13 +13882,13 @@
             state.fieldErrors.delete(errKey);
             const upd = await updatePluginSettings(p.id, { [field.key]: rawComposed });
             if (!upd?.ok) {
-              throw new Error((upd?.errors && upd.errors[0]) || '保存命令失败');
+              throw new Error((upd?.errors && upd.errors[0]) || t('host.schema.saveCmdFailed'));
             }
             const lbl = pickLocaleText(field.label, field.key);
             if (trigger === 'reset') {
-              state.manageToast = { tone: 'info', spinning: false, text: `已恢复默认 ${lbl}` };
+              state.manageToast = { tone: 'info', spinning: false, text: t('host.schema.resetFieldDone', { label: lbl }) };
             } else if (trigger === 'watch') {
-              state.manageToast = { tone: 'info', spinning: false, text: `已按当前选项更新 ${lbl}` };
+              state.manageToast = { tone: 'info', spinning: false, text: t('host.schema.updatedFieldDone', { label: lbl }) };
             }
           } catch (err) {
             const msg = err?.message || String(err);
@@ -13922,7 +13905,7 @@
         const parseCommandPresetItem = (rawItem) => {
           if (isPlainObject(rawItem)) {
             const command = String(rawItem.command || '').trim();
-            const name = String(rawItem.name || '').trim() || (command.split(/\s+/)[0] || '命令');
+            const name = String(rawItem.name || '').trim() || (command.split(/\s+/)[0] || t('host.schema.defaultCmdName'));
             return { name, command, pinToTopbar: rawItem.pinToTopbar !== false };
           }
           const rawStr = String(rawItem ?? '').trim();
@@ -13931,12 +13914,12 @@
               const parsed = JSON.parse(rawStr);
               if (isPlainObject(parsed)) {
                 const command = String(parsed.command || '').trim();
-                const name = String(parsed.name || '').trim() || (command.split(/\s+/)[0] || '命令');
+                const name = String(parsed.name || '').trim() || (command.split(/\s+/)[0] || t('host.schema.defaultCmdName'));
                 return { name, command, pinToTopbar: parsed.pinToTopbar !== false };
               }
             } catch {}
           }
-          const fallbackName = rawStr.split(/\s+/)[0] || '命令';
+          const fallbackName = rawStr.split(/\s+/)[0] || t('host.schema.defaultCmdName');
           return { name: fallbackName, command: rawStr, pinToTopbar: true };
         };
 
@@ -13954,15 +13937,15 @@
             : { [field.key]: check.value };
           const res = await updatePluginSettings(p.id, payloadPatch);
           if (!res.ok) {
-            state.fieldErrors.set(errKey, (res.errors && res.errors[0]) || '保存失败');
-            state.manageToast = { tone: 'error', spinning: false, text: `配置保存失败：${(res.errors || []).join('; ')}` };
+            state.fieldErrors.set(errKey, (res.errors && res.errors[0]) || t('host.schema.saveFailed'));
+            state.manageToast = { tone: 'error', spinning: false, text: t('host.schema.saveSettingsFailed', { errors: (res.errors || []).join('; ') }) };
             renderSettingsBody();
             return;
           }
           const lbl = pickLocaleText(field.label, field.key);
           const okMsg = field.writeOnly === true
-            ? (check.value === '' ? `已清除 ${lbl}` : `已仅写保存 ${lbl}`)
-            : `已保存 ${lbl}`;
+            ? (check.value === '' ? t('host.schema.clearedField', { label: lbl }) : t('host.schema.savedSecretField', { label: lbl }))
+            : t('host.schema.savedField', { label: lbl });
           state.manageToast = { tone: 'info', spinning: false, text: okMsg };
           const updatedValues = isPlainObject(res.values)
             ? { ...currentValues, ...res.values }
@@ -14056,7 +14039,7 @@
             head.className = 'ag-callout-head';
             const titleEl = doc.createElement('span');
             titleEl.className = 'ag-callout-title';
-            titleEl.textContent = titleText || '提示';
+            titleEl.textContent = titleText || t('host.callout.tip');
             head.appendChild(titleEl);
             if (typeof opts.onReprobe === 'function') {
               const actions = doc.createElement('div');
@@ -14065,7 +14048,7 @@
               reprobeBtn.type = 'button';
               reprobeBtn.className = 'ag-btn';
               reprobeBtn.setAttribute('data-field-probe', opts.fieldKey || '');
-              reprobeBtn.textContent = opts.reprobeLabel || '重新检测';
+              reprobeBtn.textContent = opts.reprobeLabel || t('host.callout.reprobe');
               reprobeBtn.addEventListener('click', () => {
                 opts.onReprobe();
               });
@@ -14122,13 +14105,13 @@
               copyBtn.type = 'button';
               copyBtn.className = 'ag-btn ag-callout-copy-btn';
               copyBtn.setAttribute('data-callout-copy', `${opts.fieldKey || ''}:${idx}`);
-              copyBtn.textContent = '复制';
+              copyBtn.textContent = t('host.callout.copy');
               let copyTimer = null;
               copyBtn.addEventListener('click', () => {
                 copyTextToClipboard(cmdStr);
-                copyBtn.textContent = '已复制';
+                copyBtn.textContent = t('host.callout.copied');
                 clearTimeout(copyTimer);
-                copyTimer = setTimeout(() => { copyBtn.textContent = '复制'; }, 1500);
+                copyTimer = setTimeout(() => { copyBtn.textContent = t('host.callout.copy'); }, 1500);
               });
               codeRow.appendChild(copyBtn);
               row.appendChild(codeRow);
@@ -14190,7 +14173,7 @@
             const badgeChip = doc.createElement('span');
             badgeChip.className = 'ag-chip';
             badgeChip.setAttribute('data-secret-configured', field.key);
-            badgeChip.textContent = '已保存';
+            badgeChip.textContent = t('host.field.saved');
             labelRow.appendChild(badgeChip);
             fInfo.appendChild(labelRow);
           } else {
@@ -14237,11 +14220,11 @@
                   fieldKey: field.key,
                   kind: 'probe',
                   tone: 'danger',
-                  title: probeState.title || '未检测到所需程序',
+                  title: probeState.title || t('host.probe.notFoundTitle'),
                   message: probeState.message,
                   commands: probeState.commands,
                   links: probeState.links,
-                  reprobeLabel: field.probe.buttonLabel ? pickLocaleText(field.probe.buttonLabel, '重新检测') : '重新检测',
+                  reprobeLabel: field.probe.buttonLabel ? pickLocaleText(field.probe.buttonLabel, t('host.callout.reprobe')) : t('host.callout.reprobe'),
                   onReprobe: () => { void runFieldProbe(field, 'manual', currentValues, field.key); }
                 }));
               } else if (probeState?.status === 'loading') {
@@ -14249,7 +14232,7 @@
                 loadingHint.className = 'ag-field-hint';
                 loadingHint.setAttribute('data-field-probe-status', 'loading');
                 loadingHint.setAttribute('data-field-probe-key', field.key);
-                loadingHint.textContent = '正在检测程序状态...';
+                loadingHint.textContent = t('host.probe.detectingStatus');
                 fRow.appendChild(loadingHint);
               } else if (probeState?.status === 'ok' && probeState.message) {
                 const okHint = doc.createElement('div');
@@ -14348,7 +14331,7 @@
                 sourceKind = 'dynamic';
                 resolvedOptions = Array.isArray(cached.options) ? [...cached.options] : [];
                 if (resolvedOptions.length === 0) {
-                  enumHintText = cached.emptyReason || '当前模型不支持调节思考等级';
+                  enumHintText = cached.emptyReason || t('host.field.noThinkingOptions');
                 }
               } else {
                 sourceKind = cached?.loading ? 'loading' : 'fallback';
@@ -14356,7 +14339,7 @@
                   ? [...cached.options]
                   : staticOptions;
                 if (cached?.loaded && (cached.failed || cached.fallback)) {
-                  enumHintText = '宿主模型目录尚未就绪，已回退至默认候选项';
+                  enumHintText = t('host.field.catalogNotReady');
                 }
               }
             }
@@ -14369,8 +14352,8 @@
                 {
                   value: currentValStr,
                   label: sourceKind === 'dynamic'
-                    ? `${baseLbl}（当前已选 · 目录未返回）`
-                    : `${baseLbl}（当前已选）`,
+                    ? t('host.field.selectedNotReturned', { label: baseLbl })
+                    : t('host.field.selectedCurrent', { label: baseLbl }),
                   description: ''
                 },
                 ...resolvedOptions
@@ -14382,7 +14365,7 @@
               resolvedOptions = [
                 {
                   value: '',
-                  label: enumHintText || '无可用选项',
+                  label: enumHintText || t('host.field.noOptions'),
                   description: ''
                 }
               ];
@@ -14430,7 +14413,7 @@
               const unitStr = unitSuffix || 'px';
               const formatBadge = (px) => {
                 const suffix = (defaultPx !== null && px === defaultPx)
-                  ? (state.locale === 'en' ? ' (Default)' : ' (默认)')
+                  ? ` (${t('host.field.defaultTag')})`
                   : '';
                 return `${px}${unitStr}${suffix}`;
               };
@@ -14444,8 +14427,8 @@
               const headTitle = doc.createElement('span');
               headTitle.className = 'ag-typography-preview-title';
               headTitle.textContent = preview.title
-                ? pickLocaleText(preview.title, state.locale === 'en' ? 'Live Preview' : '实时效果预览')
-                : (state.locale === 'en' ? 'Live Preview' : '实时效果预览');
+                ? pickLocaleText(preview.title, t('host.field.livePreview'))
+                : t('host.field.livePreview');
               const sizeBadge = doc.createElement('span');
               sizeBadge.className = 'ag-typography-preview-badge';
               sizeBadge.setAttribute('data-preview-size-badge', field.key);
@@ -14553,7 +14536,7 @@
                 resetBtn.type = 'button';
                 resetBtn.className = 'ag-btn ag-slider-reset';
                 resetBtn.setAttribute('data-slider-reset', field.key);
-                resetBtn.textContent = state.locale === 'en' ? 'Reset' : '恢复默认';
+                resetBtn.textContent = t('host.field.resetDefault');
                 resetBtn.addEventListener('click', () => {
                   slider.value = String(defaultNum);
                   valueSpan.textContent = `${defaultNum}${unitText || ''}`;
@@ -14621,7 +14604,7 @@
                 resetBtn.type = 'button';
                 resetBtn.className = 'ag-btn';
                 resetBtn.setAttribute('data-rule-reset', field.key);
-                resetBtn.textContent = '恢复默认';
+                resetBtn.textContent = t('host.field.resetDefault');
                 resetBtn.addEventListener('click', () => {
                   void commitFieldValue(field, [...field.default]);
                 });
@@ -14693,7 +14676,7 @@
               if (arr.length === 0) {
                 const emptyNote = doc.createElement('div');
                 emptyNote.className = 'ag-sv-row-desc';
-                emptyNote.textContent = '当前未配置规则（保持默认中性色）';
+                emptyNote.textContent = t('host.ruleEditor.empty');
                 rulesList.appendChild(emptyNote);
               } else {
                 arr.forEach((itemStr, idx) => {
@@ -14710,8 +14693,8 @@
                     colorPicker.className = 'ag-rule-dot-picker';
                     colorPicker.value = parsed.color;
                     colorPicker.setAttribute('data-rule-item-color', `${field.key}:${idx}`);
-                    colorPicker.setAttribute('title', '修改颜色');
-                    colorPicker.setAttribute('aria-label', '修改颜色');
+                    colorPicker.setAttribute('title', t('host.ruleEditor.changeColor'));
+                    colorPicker.setAttribute('aria-label', t('host.ruleEditor.changeColor'));
                     colorPicker.style?.setProperty?.('background', parsed.color);
                     colorPicker.addEventListener('change', () => {
                       const ok = commitRulePatch(idx, parsed, { color: colorPicker.value });
@@ -14722,7 +14705,7 @@
                     const targetSelect = doc.createElement('select');
                     targetSelect.className = 'ag-rule-inline-select';
                     targetSelect.setAttribute('data-rule-item-target', `${field.key}:${idx}`);
-                    targetSelect.setAttribute('aria-label', '选择目标');
+                    targetSelect.setAttribute('aria-label', t('host.ruleEditor.selectTarget'));
                     let hasTargetOpt = false;
                     targets.forEach((t) => {
                       const val = isPlainObject(t) ? String(t.value) : String(t);
@@ -14752,7 +14735,7 @@
                     const metricSelect = doc.createElement('select');
                     metricSelect.className = 'ag-rule-inline-select';
                     metricSelect.setAttribute('data-rule-item-metric', `${field.key}:${idx}`);
-                    metricSelect.setAttribute('aria-label', '选择条件');
+                    metricSelect.setAttribute('aria-label', t('host.ruleEditor.selectMetric'));
                     let hasMetricOpt = false;
                     metrics.forEach((mItem) => {
                       const val = isPlainObject(mItem) ? String(mItem.value) : String(mItem);
@@ -14787,7 +14770,7 @@
                     numInput.className = 'ag-rule-inline-num';
                     numInput.value = parsed.threshold;
                     numInput.setAttribute('data-rule-item-threshold', `${field.key}:${idx}`);
-                    numInput.setAttribute('aria-label', '修改阈值');
+                    numInput.setAttribute('aria-label', t('host.ruleEditor.changeThreshold'));
                     numInput.addEventListener('change', () => {
                       const ok = commitRulePatch(idx, parsed, { threshold: numInput.value });
                       if (!ok) numInput.value = parsed.threshold;
@@ -14819,7 +14802,7 @@
                   rmBtn.type = 'button';
                   rmBtn.className = 'ag-icon-btn';
                   rmBtn.setAttribute('data-list-remove', `${field.key}:${idx}`);
-                  rmBtn.setAttribute('aria-label', `删除 ${parsed.label}`);
+                  rmBtn.setAttribute('aria-label', t('host.ruleEditor.removeAria', { label: parsed.label }));
                   rmBtn.appendChild(createIconEl('close'));
                   rmBtn.addEventListener('click', () => {
                     const nextArr = arr.filter((_, i) => i !== idx);
@@ -14868,7 +14851,7 @@
               const targetSel = doc.createElement('select');
               targetSel.className = 'settings-input';
               targetSel.setAttribute('data-rule-target', field.key);
-              targetSel.setAttribute('aria-label', `${labelText} 目标`);
+              targetSel.setAttribute('aria-label', t('host.ruleEditor.targetAria', { label: labelText }));
               for (const t of targets) {
                 const opt = doc.createElement('option');
                 const tVal = isPlainObject(t) ? String(t.value) : String(t);
@@ -14886,7 +14869,7 @@
               const metricSel = doc.createElement('select');
               metricSel.className = 'settings-input';
               metricSel.setAttribute('data-rule-metric', field.key);
-              metricSel.setAttribute('aria-label', `${labelText} 条件`);
+              metricSel.setAttribute('aria-label', t('host.ruleEditor.metricAria', { label: labelText }));
               for (const m of metrics) {
                 const opt = doc.createElement('option');
                 const mVal = isPlainObject(m) ? String(m.value) : String(m);
@@ -14908,7 +14891,7 @@
               thrInput.className = 'settings-input ag-rule-threshold';
               thrInput.value = String(draft.threshold);
               thrInput.setAttribute('data-rule-threshold', field.key);
-              thrInput.setAttribute('aria-label', `${labelText} 阈值`);
+              thrInput.setAttribute('aria-label', t('host.ruleEditor.thresholdAria', { label: labelText }));
               thrInput.addEventListener('input', () => {
                 draft.threshold = thrInput.value;
               });
@@ -14934,7 +14917,7 @@
               colorInput.className = 'ag-rule-color-picker';
               colorInput.value = normalizeHexColor(draft.color) || '#ef4444';
               colorInput.setAttribute('data-rule-color', field.key);
-              colorInput.setAttribute('aria-label', `${labelText} 自定义颜色`);
+              colorInput.setAttribute('aria-label', t('host.ruleEditor.colorAria', { label: labelText }));
 
               const syncSwatchActive = (hex) => {
                 const norm = normalizeHexColor(hex);
@@ -14990,7 +14973,7 @@
               addBtn.setAttribute('data-list-add', field.key);
               addBtn.appendChild(createIconEl('plus'));
               const addLbl = doc.createElement('span');
-              addLbl.textContent = '添加规则';
+              addLbl.textContent = t('host.ruleEditor.addRule');
               addBtn.appendChild(addLbl);
               addBtn.addEventListener('click', () => {
                 const tVal = String(targetSel.value || draft.target || firstTarget).trim();
@@ -15020,7 +15003,7 @@
               if (arr.length === 0) {
                 const emptyNote = doc.createElement('div');
                 emptyNote.className = 'ag-cmd-empty';
-                emptyNote.textContent = '尚未配置快捷命令，可在下方添加任意终端命令';
+                emptyNote.textContent = t('host.cmdEditor.empty');
                 cmdList.appendChild(emptyNote);
               } else {
                 arr.forEach((rawItem, idx) => {
@@ -15038,19 +15021,19 @@
                     const editNameInput = doc.createElement('input');
                     editNameInput.type = 'text';
                     editNameInput.className = 'settings-input ag-cmd-name-input';
-                    editNameInput.placeholder = editor?.namePlaceholder ? pickLocaleText(editor.namePlaceholder, '按钮名称') : '按钮名称';
+                    editNameInput.placeholder = editor?.namePlaceholder ? pickLocaleText(editor.namePlaceholder, t('host.cmdEditor.btnName')) : t('host.cmdEditor.btnName');
                     editNameInput.value = activeEdit.name ?? parsed.name;
                     editNameInput.setAttribute('data-cmd-edit-name', `${field.key}:${idx}`);
-                    editNameInput.setAttribute('aria-label', `编辑 ${parsed.name} 名称`);
+                    editNameInput.setAttribute('aria-label', t('host.cmdEditor.editNameAria', { name: parsed.name }));
                     editNameInput.addEventListener('input', () => { activeEdit.name = editNameInput.value; });
 
                     const editCmdInput = doc.createElement('input');
                     editCmdInput.type = 'text';
                     editCmdInput.className = 'settings-input ag-cmd-command-input';
-                    editCmdInput.placeholder = editor?.commandPlaceholder ? pickLocaleText(editor.commandPlaceholder, '输入任意终端命令') : '输入任意终端命令';
+                    editCmdInput.placeholder = editor?.commandPlaceholder ? pickLocaleText(editor.commandPlaceholder, t('host.cmdEditor.enterAnyCmd')) : t('host.cmdEditor.enterAnyCmd');
                     editCmdInput.value = activeEdit.command ?? parsed.command;
                     editCmdInput.setAttribute('data-cmd-edit-command', `${field.key}:${idx}`);
-                    editCmdInput.setAttribute('aria-label', `编辑 ${parsed.name} 命令`);
+                    editCmdInput.setAttribute('aria-label', t('host.cmdEditor.editCmdAria', { name: parsed.name }));
                     editCmdInput.addEventListener('input', () => { activeEdit.command = editCmdInput.value; });
 
                     editGrid.appendChild(editNameInput);
@@ -15064,7 +15047,7 @@
                     cancelBtn.type = 'button';
                     cancelBtn.className = 'ag-btn';
                     cancelBtn.setAttribute('data-cmd-edit-cancel', `${field.key}:${idx}`);
-                    cancelBtn.textContent = '取消';
+                    cancelBtn.textContent = t('host.common.cancel');
                     cancelBtn.addEventListener('click', () => {
                       state.commandEdits.delete(draftKey);
                       state.fieldErrors.delete(`${p.id}:${field.key}`);
@@ -15075,17 +15058,17 @@
                     saveEditBtn.type = 'button';
                     saveEditBtn.className = 'ag-btn ag-btn-primary';
                     saveEditBtn.setAttribute('data-cmd-edit-save', `${field.key}:${idx}`);
-                    saveEditBtn.textContent = '保存';
+                    saveEditBtn.textContent = t('host.common.save');
 
                     const commitInlineEdit = () => {
                       const nextCmd = String(editCmdInput.value || activeEdit.command || '').trim();
                       if (!nextCmd) {
-                        state.fieldErrors.set(`${p.id}:${field.key}`, '请输入要启动的终端命令');
+                        state.fieldErrors.set(`${p.id}:${field.key}`, t('host.cmdEditor.errEmptyCmd'));
                         renderSettingsBody();
                         return;
                       }
                       const rawName = String(editNameInput.value || activeEdit.name || '').trim();
-                      const nextName = rawName || (nextCmd.split(/\s+/)[0] || parsed.name || '命令');
+                      const nextName = rawName || (nextCmd.split(/\s+/)[0] || parsed.name || t('host.cmdEditor.defaultCmdName'));
                       const nextArr = arr.map((item, i) => {
                         if (i !== idx) return item;
                         const cur = parseCommandPresetItem(item);
@@ -15152,8 +15135,8 @@
                   editBtn.type = 'button';
                   editBtn.className = 'ag-icon-btn';
                   editBtn.setAttribute('data-cmd-edit', `${field.key}:${idx}`);
-                  editBtn.setAttribute('aria-label', `编辑 ${parsed.name}`);
-                  editBtn.setAttribute('title', '修改名称和命令');
+                  editBtn.setAttribute('aria-label', t('host.cmdEditor.editAria', { name: parsed.name }));
+                  editBtn.setAttribute('title', t('host.cmdEditor.editTitle'));
                   editBtn.appendChild(createIconEl('pencil'));
                   editBtn.addEventListener('click', () => {
                     state.commandEdits.set(draftKey, { idx, name: parsed.name, command: parsed.command });
@@ -15167,10 +15150,10 @@
                     pinBtn.className = 'ag-pin-btn';
                     pinBtn.setAttribute('data-cmd-pin-toggle', `${field.key}:${idx}`);
                     pinBtn.setAttribute('data-pinned', parsed.pinToTopbar ? 'true' : 'false');
-                    pinBtn.setAttribute('title', parsed.pinToTopbar ? '已固定到顶栏独立按钮，点击收纳至菜单' : '仅在 CLI 菜单显示，点击固定到顶栏');
+                    pinBtn.setAttribute('title', parsed.pinToTopbar ? t('host.cmdEditor.pinnedTip') : t('host.cmdEditor.menuTip'));
                     pinBtn.appendChild(createIconEl(parsed.pinToTopbar ? 'pinFilled' : 'pin'));
                     const pinLbl = doc.createElement('span');
-                    pinLbl.textContent = parsed.pinToTopbar ? '顶栏' : '菜单';
+                    pinLbl.textContent = parsed.pinToTopbar ? t('host.cmdEditor.topbarLabel') : t('host.cmdEditor.menuLabel');
                     pinBtn.appendChild(pinLbl);
                     pinBtn.addEventListener('click', () => {
                       const nextArr = arr.map((item, i) => {
@@ -15191,7 +15174,7 @@
                   rmBtn.type = 'button';
                   rmBtn.className = 'ag-icon-btn';
                   rmBtn.setAttribute('data-list-remove', `${field.key}:${idx}`);
-                  rmBtn.setAttribute('aria-label', `删除 ${parsed.name}`);
+                  rmBtn.setAttribute('aria-label', t('host.ruleEditor.removeAria', { label: parsed.name }));
                   rmBtn.appendChild(createIconEl('close'));
                   rmBtn.addEventListener('click', () => {
                     state.commandEdits.delete(draftKey);
@@ -15207,7 +15190,7 @@
                     index: idx,
                     itemCount: arr.length,
                     disabled: Boolean(activeEdit),
-                    disabledReason: activeEdit ? '请先完成或取消当前编辑后再拖动排序' : '',
+                    disabledReason: activeEdit ? t('host.cmdEditor.finishEditFirst') : '',
                     itemLabel: parsed.name,
                     onReorder: (fromIdx, toIdx) => commitListReorder(fromIdx, toIdx, () => {
                       state.commandEdits.delete(draftKey);
@@ -15239,20 +15222,20 @@
               const nameInput = doc.createElement('input');
               nameInput.type = 'text';
               nameInput.className = 'settings-input ag-cmd-name-input';
-              nameInput.placeholder = editor?.namePlaceholder ? pickLocaleText(editor.namePlaceholder, '按钮名称') : '按钮名称（如 Claude / Dev）';
+              nameInput.placeholder = editor?.namePlaceholder ? pickLocaleText(editor.namePlaceholder, t('host.cmdEditor.btnName')) : t('host.cmdEditor.btnNameHint');
               nameInput.value = cmdDraft.name || '';
               nameInput.setAttribute('data-cmd-name', field.key);
-              nameInput.setAttribute('aria-label', `${labelText} 名称`);
+              nameInput.setAttribute('aria-label', t('host.cmdEditor.nameAria', { label: labelText }));
               nameInput.addEventListener('input', () => { cmdDraft.name = nameInput.value; });
               nameInput.addEventListener('change', () => { cmdDraft.name = nameInput.value; });
 
               const cmdInput = doc.createElement('input');
               cmdInput.type = 'text';
               cmdInput.className = 'settings-input ag-cmd-command-input';
-              cmdInput.placeholder = editor?.commandPlaceholder ? pickLocaleText(editor.commandPlaceholder, '输入任意终端命令...') : '输入任意终端命令（如 claude --continue）';
+              cmdInput.placeholder = editor?.commandPlaceholder ? pickLocaleText(editor.commandPlaceholder, t('host.cmdEditor.enterAnyCmdDots')) : t('host.cmdEditor.enterAnyCmdHint');
               cmdInput.value = cmdDraft.command || '';
               cmdInput.setAttribute('data-cmd-command', field.key);
-              cmdInput.setAttribute('aria-label', `${labelText} 命令`);
+              cmdInput.setAttribute('aria-label', t('host.cmdEditor.cmdAria', { label: labelText }));
               cmdInput.addEventListener('input', () => { cmdDraft.command = cmdInput.value; });
               cmdInput.addEventListener('change', () => { cmdDraft.command = cmdInput.value; });
 
@@ -15276,7 +15259,7 @@
               });
               pinToggle.appendChild(pinCheck);
               const pinText = doc.createElement('span');
-              pinText.textContent = '在顶栏显示独立快捷按钮';
+              pinText.textContent = t('host.cmdEditor.showOnTopbar');
               pinCheckWrap.appendChild(pinToggle);
               pinCheckWrap.appendChild(pinText);
               if (editor?.allowPinToTopbar !== false) {
@@ -15289,18 +15272,18 @@
               addBtn.setAttribute('data-list-add', field.key);
               addBtn.appendChild(createIconEl('plus'));
               const addLbl = doc.createElement('span');
-              addLbl.textContent = '添加命令';
+              addLbl.textContent = t('host.cmdEditor.addCmd');
               addBtn.appendChild(addLbl);
 
               const handleAddCmd = () => {
                 const rawCmd = String(cmdInput.value || cmdDraft.command || '').trim();
                 if (!rawCmd) {
-                  state.fieldErrors.set(`${p.id}:${field.key}`, '请输入要启动的终端命令');
+                  state.fieldErrors.set(`${p.id}:${field.key}`, t('host.cmdEditor.errEmptyCmd'));
                   renderSettingsBody();
                   return;
                 }
                 const rawName = String(nameInput.value || cmdDraft.name || '').trim();
-                const finalName = rawName || (rawCmd.split(/\s+/)[0] || '命令');
+                const finalName = rawName || (rawCmd.split(/\s+/)[0] || t('host.cmdEditor.defaultCmdName'));
                 const pin = editor?.allowPinToTopbar === false ? true : Boolean(pinCheck.checked);
                 const serialized = JSON.stringify({ name: finalName, command: rawCmd, pinToTopbar: pin });
                 state.commandDrafts.set(draftKey, { name: '', command: '', pinToTopbar: true });
@@ -15371,7 +15354,7 @@
                 resetBtn.type = 'button';
                 resetBtn.className = 'ag-btn';
                 resetBtn.setAttribute('data-preset-reset', field.key);
-                resetBtn.textContent = '恢复默认';
+                resetBtn.textContent = t('host.field.resetDefault');
                 resetBtn.addEventListener('click', () => {
                   void commitFieldValue(field, [...field.default]);
                 });
@@ -15392,7 +15375,7 @@
               if (arr.length === 0) {
                 const emptyNote = doc.createElement('div');
                 emptyNote.className = 'ag-sv-row-desc';
-                emptyNote.textContent = '当前未启用任何快捷条目，可从下方预设池添加或新建自定义条目';
+                emptyNote.textContent = t('host.promptEditor.empty');
                 activeList.appendChild(emptyNote);
               } else {
                 arr.forEach((rawEntry, idx) => {
@@ -15411,7 +15394,7 @@
                   lblSpan.textContent = parsed ? parsed.label : String(rawEntry);
                   info.appendChild(lblSpan);
 
-                  const metaText = parsed?.tag || (parsed?.isCustom ? (parsed.autoSend ? '自定义 · 自动发送' : '自定义') : '');
+                  const metaText = parsed?.tag || (parsed?.isCustom ? (parsed.autoSend ? t('host.promptEditor.customAutoSend') : t('host.promptEditor.custom')) : '');
                   if (metaText) {
                     const chip = doc.createElement('span');
                     chip.className = 'ag-chip';
@@ -15421,14 +15404,14 @@
                   if (parsed?.isCustom && parsed?.text) {
                     const preview = doc.createElement('span');
                     preview.className = 'ag-preset-preview';
-                    preview.textContent = `实际填充：${parsed.text}`;
-                    preview.setAttribute('title', parsed.description ? `${parsed.description}\n实际填充：${parsed.text}` : `实际填充：${parsed.text}`);
+                    preview.textContent = t('host.promptEditor.actualFill', { text: parsed.text });
+                    preview.setAttribute('title', parsed.description ? `${parsed.description}\n${t('host.promptEditor.actualFill', { text: parsed.text })}` : t('host.promptEditor.actualFill', { text: parsed.text }));
                     info.appendChild(preview);
                   } else if (parsed?.description) {
                     const preview = doc.createElement('span');
                     preview.className = 'ag-preset-preview';
                     preview.textContent = parsed.description;
-                    if (parsed.text) preview.setAttribute('title', `实际填充：${parsed.text}`);
+                    if (parsed.text) preview.setAttribute('title', t('host.promptEditor.actualFill', { text: parsed.text }));
                     info.appendChild(preview);
                   }
                   li.appendChild(info);
@@ -15439,7 +15422,7 @@
                   rmBtn.type = 'button';
                   rmBtn.className = 'ag-icon-btn';
                   rmBtn.setAttribute('data-list-remove', `${field.key}:${idx}`);
-                  rmBtn.setAttribute('aria-label', `移除 ${parsed ? parsed.label : String(rawEntry)}`);
+                  rmBtn.setAttribute('aria-label', t('host.promptEditor.removeAria', { name: parsed ? parsed.label : String(rawEntry) }));
                   rmBtn.appendChild(createIconEl('close'));
                   rmBtn.addEventListener('click', () => {
                     const nextArr = arr.filter((_, i) => i !== idx);
@@ -15474,7 +15457,7 @@
                 poolWrap.setAttribute('data-preset-pool', field.key);
                 const poolTitle = doc.createElement('div');
                 poolTitle.className = 'ag-sv-row-desc';
-                poolTitle.textContent = '可选预设条目（点击添加到上方展示列表）：';
+                poolTitle.textContent = t('host.promptEditor.presetPoolTitle');
                 poolWrap.appendChild(poolTitle);
                 const chipRow = doc.createElement('div');
                 chipRow.className = 'ag-preset-pool-chips';
@@ -15512,8 +15495,8 @@
                 const dynTitle = doc.createElement('div');
                 dynTitle.className = 'ag-sv-row-desc';
                 dynTitle.textContent = editor.dynamicPoolTitle
-                  ? pickLocaleText(editor.dynamicPoolTitle, '智能推荐可添加内容：')
-                  : '智能推荐可添加内容：';
+                  ? pickLocaleText(editor.dynamicPoolTitle, t('host.promptEditor.dynamicPoolTitle'))
+                  : t('host.promptEditor.dynamicPoolTitle');
                 dynHead.appendChild(dynTitle);
 
                 if (isPlainObject(editor.dynamicAction) && editor.dynamicAction.command) {
@@ -15539,7 +15522,7 @@
                   actBtn.addEventListener('click', () => {
                     if (state.actionBusyId) return;
                     state.actionBusyId = busyKey;
-                    state.manageToast = { tone: 'info', spinning: true, text: `正在执行 ${actLblText}...` };
+                    state.manageToast = { tone: 'info', spinning: true, text: t('host.promptEditor.runningAction', { label: actLblText }) };
                     renderSettingsBody();
                     void (async () => {
                       try {
@@ -15550,11 +15533,11 @@
                         }
                         await loadDynamicPresets(field, currentValues, { force: true });
                         const detailMsg = typeof payload?.message === 'string'
-                          ? `：${payload.message}`
-                          : (typeof res?.message === 'string' ? `：${res.message}` : '');
-                        state.manageToast = { tone: 'info', spinning: false, text: `${actLblText} 完成${detailMsg}` };
+                          ? `: ${payload.message}`
+                          : (typeof res?.message === 'string' ? `: ${res.message}` : '');
+                        state.manageToast = { tone: 'info', spinning: false, text: t('host.promptEditor.actionDone', { label: actLblText, detail: detailMsg }) };
                       } catch (err) {
-                        state.manageToast = { tone: 'error', spinning: false, text: `${actLblText} 失败：${err?.message || String(err)}` };
+                        state.manageToast = { tone: 'error', spinning: false, text: t('host.promptEditor.actionFailed', { label: actLblText, error: err?.message || String(err) }) };
                       } finally {
                         state.actionBusyId = null;
                         if (state.settingsMode !== 'closed') renderSettingsBody();
@@ -15572,7 +15555,7 @@
                 if (dynEntry?.loading && availableDynamic.length === 0) {
                   const loadingHint = doc.createElement('div');
                   loadingHint.className = 'ag-preset-pool-meta';
-                  loadingHint.textContent = '正在加载可添加内容...';
+                  loadingHint.textContent = t('host.promptEditor.loadingDynamic');
                   dynPoolWrap.appendChild(loadingHint);
                 } else if (availableDynamic.length > 0) {
                   const dynChipRow = doc.createElement('div');
@@ -15586,7 +15569,7 @@
                     addChip.className = 'ag-btn ag-preset-pool-chip';
                     addChip.setAttribute('data-preset-add', `${field.key}:${pr.id}`);
                     addChip.setAttribute('data-preset-dynamic', 'true');
-                    addChip.setAttribute('title', `UI 显示：${prLbl}\n实际填充：${pr.text}${prDesc ? `\n${prDesc}` : ''}`);
+                    addChip.setAttribute('title', t('host.promptEditor.dynamicChipTip', { label: prLbl, text: pr.text, desc: prDesc ? `\n${prDesc}` : '' }));
                     const txtNode = doc.createElement('span');
                     txtNode.textContent = `+ ${prLbl}`;
                     addChip.appendChild(txtNode);
@@ -15615,8 +15598,8 @@
                   const emptyHint = doc.createElement('div');
                   emptyHint.className = 'ag-preset-pool-meta';
                   emptyHint.textContent = editor.dynamicEmptyHint
-                    ? pickLocaleText(editor.dynamicEmptyHint, '暂无待添加条目，可点击右上角按钮分析生成')
-                    : '暂无待添加条目，可点击右上角按钮分析生成';
+                    ? pickLocaleText(editor.dynamicEmptyHint, t('host.promptEditor.dynamicEmpty'))
+                    : t('host.promptEditor.dynamicEmpty');
                   dynPoolWrap.appendChild(emptyHint);
                 }
 
@@ -15624,9 +15607,9 @@
                   const metaHint = doc.createElement('div');
                   metaHint.className = 'ag-preset-pool-meta';
                   const updatedStr = dynEntry.meta.updatedAt
-                    ? ` · 更新于 ${String(dynEntry.meta.updatedAt).slice(0, 16).replace('T', ' ')}`
+                    ? t('host.promptEditor.updatedAt', { time: String(dynEntry.meta.updatedAt).slice(0, 16).replace('T', ' ') })
                     : '';
-                  metaHint.textContent = `已扫描 ${dynEntry.meta.sessionsScanned} 个会话（${dynEntry.meta.messagesScanned || 0} 条手动输入）${updatedStr}`;
+                  metaHint.textContent = t('host.promptEditor.scannedMeta', { sessions: dynEntry.meta.sessionsScanned, messages: dynEntry.meta.messagesScanned || 0, updated: updatedStr });
                   dynPoolWrap.appendChild(metaHint);
                 }
 
@@ -15646,20 +15629,20 @@
                 const lblInput = doc.createElement('input');
                 lblInput.type = 'text';
                 lblInput.className = 'settings-input ag-cmd-name-input';
-                lblInput.placeholder = editor.labelPlaceholder ? pickLocaleText(editor.labelPlaceholder, '按钮名称') : '按钮名称（如 代码审查）';
+                lblInput.placeholder = editor.labelPlaceholder ? pickLocaleText(editor.labelPlaceholder, t('host.cmdEditor.btnName')) : t('host.promptEditor.labelPlaceholderEx');
                 lblInput.value = pDraft.label || '';
                 lblInput.setAttribute('data-preset-custom-label', field.key);
-                lblInput.setAttribute('aria-label', `${labelText} 名称`);
+                lblInput.setAttribute('aria-label', t('host.cmdEditor.nameAria', { label: labelText }));
                 lblInput.addEventListener('input', () => { pDraft.label = lblInput.value; });
                 lblInput.addEventListener('change', () => { pDraft.label = lblInput.value; });
 
                 const txtInput = doc.createElement('input');
                 txtInput.type = 'text';
                 txtInput.className = 'settings-input ag-cmd-command-input';
-                txtInput.placeholder = editor.textPlaceholder ? pickLocaleText(editor.textPlaceholder, '填入文本...') : '点击后填入的提示词或命令...';
+                txtInput.placeholder = editor.textPlaceholder ? pickLocaleText(editor.textPlaceholder, t('host.promptEditor.textPlaceholder')) : t('host.promptEditor.textPlaceholderEx');
                 txtInput.value = pDraft.text || '';
                 txtInput.setAttribute('data-preset-custom-text', field.key);
-                txtInput.setAttribute('aria-label', `${labelText} 文本`);
+                txtInput.setAttribute('aria-label', t('host.promptEditor.textAria', { label: labelText }));
                 txtInput.addEventListener('input', () => { pDraft.text = txtInput.value; });
                 txtInput.addEventListener('change', () => { pDraft.text = txtInput.value; });
 
@@ -15680,7 +15663,7 @@
                   pDraft.autoSend = Boolean(autoCheck.checked);
                 });
                 const autoText = doc.createElement('span');
-                autoText.textContent = '点击后立即发送';
+                autoText.textContent = t('host.promptEditor.autoSend');
                 autoWrap.appendChild(autoCheck);
                 autoWrap.appendChild(autoText);
                 row2.appendChild(autoWrap);
@@ -15691,14 +15674,14 @@
                 addCustomBtn.setAttribute('data-list-add', field.key);
                 addCustomBtn.appendChild(createIconEl('plus'));
                 const addLbl = doc.createElement('span');
-                addLbl.textContent = '添加自定义';
+                addLbl.textContent = t('host.promptEditor.addCustom');
                 addCustomBtn.appendChild(addLbl);
 
                 const handleAddCustomPreset = () => {
                   const rawLabel = String(lblInput.value || pDraft.label || '').trim();
                   const rawText = String(txtInput.value || pDraft.text || '').trim();
                   if (!rawLabel || !rawText) {
-                    state.fieldErrors.set(`${p.id}:${field.key}`, '请输入自定义按钮名称和填入文本');
+                    state.fieldErrors.set(`${p.id}:${field.key}`, t('host.promptEditor.needBothErr'));
                     renderSettingsBody();
                     return;
                   }
@@ -15748,7 +15731,7 @@
               refreshBtn.setAttribute('data-catalog-refresh', field.key);
               refreshBtn.appendChild(createIconEl('refresh'));
               const refLbl = doc.createElement('span');
-              refLbl.textContent = catEntry?.loading ? '加载中...' : '刷新';
+              refLbl.textContent = catEntry?.loading ? t('host.modelOrder.loading') : t('host.common.refresh');
               refreshBtn.appendChild(refLbl);
               refreshBtn.disabled = Boolean(catEntry?.loading);
               refreshBtn.addEventListener('click', () => {
@@ -15761,7 +15744,7 @@
                 resetBtn.type = 'button';
                 resetBtn.className = 'ag-btn';
                 resetBtn.setAttribute('data-catalog-reset', field.key);
-                resetBtn.textContent = '恢复默认';
+                resetBtn.textContent = t('host.field.resetDefault');
                 resetBtn.addEventListener('click', () => {
                   state.catalogUiState.set(catKey, { query: '', dimension: 'all', sortMode: 'custom' });
                   const extra = sortModeField
@@ -15785,25 +15768,25 @@
               const searchInput = doc.createElement('input');
               searchInput.type = 'text';
               searchInput.className = 'settings-input ag-catalog-search';
-              searchInput.placeholder = '按名称或 ID 过滤模型...';
+              searchInput.placeholder = t('host.modelOrder.filterPlaceholder');
               searchInput.value = uiState.query || '';
               searchInput.setAttribute('data-catalog-search', field.key);
-              searchInput.setAttribute('aria-label', `${labelText} 搜索过滤`);
+              searchInput.setAttribute('aria-label', t('host.modelOrder.filterAria', { label: labelText }));
               controlsBar.appendChild(searchInput);
 
               const sortOptions = Array.isArray(editor.sortOptions) && editor.sortOptions.length > 0
                 ? editor.sortOptions
                 : [
-                    { value: 'custom', label: '自定义排序' },
-                    { value: 'name_asc', label: '名称 A → Z' },
-                    { value: 'name_desc', label: '名称 Z → A' },
-                    { value: 'provider', label: '按厂商分组' },
-                    { value: 'frequency', label: '按使用频率' }
+                    { value: 'custom', label: t('host.modelOrder.sortCustom') },
+                    { value: 'name_asc', label: t('host.modelOrder.sortNameAsc') },
+                    { value: 'name_desc', label: t('host.modelOrder.sortNameDesc') },
+                    { value: 'provider', label: t('host.modelOrder.sortProvider') },
+                    { value: 'frequency', label: t('host.modelOrder.sortFrequency') }
                   ];
               const sortSelect = doc.createElement('select');
               sortSelect.className = 'settings-input ag-catalog-sort-select';
               sortSelect.setAttribute('data-catalog-sort', field.key);
-              sortSelect.setAttribute('aria-label', `${labelText} 排序规则`);
+              sortSelect.setAttribute('aria-label', t('host.modelOrder.sortAria', { label: labelText }));
               for (const sOpt of sortOptions) {
                 const o = doc.createElement('option');
                 o.value = String(sOpt.value);
@@ -15818,7 +15801,7 @@
               resetFilterBtn.type = 'button';
               resetFilterBtn.className = 'ag-btn';
               resetFilterBtn.setAttribute('data-catalog-filter-reset', field.key);
-              resetFilterBtn.textContent = '重置筛选';
+              resetFilterBtn.textContent = t('host.discover.resetFilters');
               setHidden(resetFilterBtn, !uiState.query && uiState.dimension === 'all');
               controlsBar.appendChild(resetFilterBtn);
 
@@ -15827,9 +15810,9 @@
               const dimensions = Array.isArray(editor.filterDimensions) && editor.filterDimensions.length > 0
                 ? editor.filterDimensions
                 : [
-                    { id: 'all', label: '全部' },
-                    { id: 'visible', label: '仅已启用' },
-                    { id: 'hidden', label: '仅已隐藏' }
+                    { id: 'all', label: t('host.modelOrder.filterAll') },
+                    { id: 'visible', label: t('host.modelOrder.filterVisible') },
+                    { id: 'hidden', label: t('host.modelOrder.filterHidden') }
                   ];
               const dimBar = doc.createElement('div');
               dimBar.className = 'ag-catalog-dims';
@@ -15946,9 +15929,9 @@
                 if (catEntry?.loading && (!catEntry.items || catEntry.items.length === 0)) {
                   const loadingEl = doc.createElement('div');
                   loadingEl.className = 'ag-sv-row-desc';
-                  loadingEl.textContent = '正在加载模型列表...';
+                  loadingEl.textContent = t('host.modelOrder.loadingList');
                   rowsContainer.appendChild(loadingEl);
-                  summaryLine.textContent = '正在读取可用模型...';
+                  summaryLine.textContent = t('host.modelOrder.readingAvailable');
                   return;
                 }
 
@@ -15966,13 +15949,13 @@
                   return true;
                 });
 
-                summaryLine.textContent = `显示 ${filtered.length} / 共 ${allItems.length} 个模型（已隐藏 ${hiddenSet.size} 个）`;
+                summaryLine.textContent = t('host.modelOrder.summary', { shown: filtered.length, total: allItems.length, hidden: hiddenSet.size });
 
                 if (filtered.length === 0) {
                   const emptyEl = doc.createElement('div');
                   emptyEl.className = 'ag-sv-row-desc';
                   emptyEl.setAttribute('data-catalog-empty', field.key);
-                  emptyEl.textContent = allItems.length === 0 ? '暂无可用模型' : '无匹配当前过滤条件的模型';
+                  emptyEl.textContent = allItems.length === 0 ? t('host.modelOrder.emptyNoModels') : t('host.modelOrder.emptyNoMatch');
                   rowsContainer.appendChild(emptyEl);
                   return;
                 }
@@ -15992,7 +15975,7 @@
                   chk.type = 'checkbox';
                   chk.checked = !item.hidden;
                   chk.setAttribute('data-catalog-toggle', `${field.key}:${item.id}`);
-                  chk.setAttribute('aria-label', `${item.hidden ? '启用' : '隐藏'} ${item.label}`);
+                  chk.setAttribute('aria-label', item.hidden ? t('host.modelOrder.enableAria', { label: item.label }) : t('host.modelOrder.hideAria', { label: item.label }));
                   chk.addEventListener('change', () => {
                     const nextHidden = new Set(hiddenSet);
                     if (chk.checked) nextHidden.delete(item.id);
@@ -16020,14 +16003,14 @@
                   if (item.frequency > 0) {
                     const freqChip = doc.createElement('span');
                     freqChip.className = 'ag-chip';
-                    freqChip.textContent = `使用 ${item.frequency} 次`;
+                    freqChip.textContent = t('host.modelOrder.freqCount', { count: item.frequency });
                     chipsBox.appendChild(freqChip);
                   }
                   if (item.hidden) {
                     const hidChip = doc.createElement('span');
                     hidChip.className = 'ag-chip';
                     hidChip.setAttribute('data-tone', 'warn');
-                    hidChip.textContent = '已隐藏';
+                    hidChip.textContent = t('host.modelOrder.hiddenChip');
                     chipsBox.appendChild(hidChip);
                   }
                   metaBox.appendChild(chipsBox);
@@ -16057,7 +16040,7 @@
                   upBtn.type = 'button';
                   upBtn.className = 'ag-icon-btn';
                   upBtn.setAttribute('data-catalog-up', `${field.key}:${item.id}`);
-                  upBtn.setAttribute('aria-label', `上移 ${item.label}`);
+                  upBtn.setAttribute('aria-label', t('host.modelOrder.moveUpAria', { label: item.label }));
                   upBtn.textContent = '↑';
                   upBtn.disabled = item.hidden || idx === 0;
                   upBtn.addEventListener('click', () => moveItem(-1));
@@ -16066,7 +16049,7 @@
                   downBtn.type = 'button';
                   downBtn.className = 'ag-icon-btn';
                   downBtn.setAttribute('data-catalog-down', `${field.key}:${item.id}`);
-                  downBtn.setAttribute('aria-label', `下移 ${item.label}`);
+                  downBtn.setAttribute('aria-label', t('host.modelOrder.moveDownAria', { label: item.label }));
                   downBtn.textContent = '↓';
                   downBtn.disabled = item.hidden || idx === filtered.length - 1;
                   downBtn.addEventListener('click', () => moveItem(1));
@@ -16126,7 +16109,7 @@
                 rmBtn.type = 'button';
                 rmBtn.className = 'ag-icon-btn';
                 rmBtn.setAttribute('data-list-remove', `${field.key}:${idx}`);
-                rmBtn.setAttribute('aria-label', `删除 ${itemStr}`);
+                rmBtn.setAttribute('aria-label', t('host.ruleEditor.removeAria', { label: itemStr }));
                 rmBtn.appendChild(createIconEl('close'));
                 rmBtn.addEventListener('click', () => {
                   const nextArr = arr.filter((_, i) => i !== idx);
@@ -16160,10 +16143,10 @@
               const addInput = doc.createElement('input');
               addInput.type = 'text';
               addInput.className = 'settings-input';
-              addInput.placeholder = placeholderText || '新增条目...';
+              addInput.placeholder = placeholderText || t('host.listField.addPlaceholder');
               addInput.value = state.listDrafts.get(draftKey) || '';
               addInput.setAttribute('data-list-input', field.key);
-              addInput.setAttribute('aria-label', `为 ${labelText} 新增条目`);
+              addInput.setAttribute('aria-label', t('host.listField.addAria', { label: labelText }));
               addInput.addEventListener('input', () => {
                 state.listDrafts.set(draftKey, addInput.value);
               });
@@ -16177,7 +16160,7 @@
               addBtn.setAttribute('data-list-add', field.key);
               addBtn.appendChild(createIconEl('plus'));
               const addLbl = doc.createElement('span');
-              addLbl.textContent = '添加';
+              addLbl.textContent = t('host.listField.addBtn');
               addBtn.appendChild(addLbl);
               const commitListEntries = (rawText, { isBatchPaste = false } = {}) => {
                 const entries = String(rawText || '')
@@ -16202,7 +16185,7 @@
                   state.manageToast = {
                     tone: 'info',
                     spinning: false,
-                    text: isBatchPaste ? '所粘贴条目均已存在，无需重复添加' : '该条目已存在，无需重复添加'
+                    text: isBatchPaste ? t('host.listField.dupBatch') : t('host.listField.dupSingle')
                   };
                   renderSettingsBody();
                   return true;
@@ -16215,8 +16198,8 @@
                       tone: 'success',
                       spinning: false,
                       text: duplicateCount > 0
-                        ? `已批量添加 ${added.length} 条（忽略 ${duplicateCount} 条重复）`
-                        : `已批量添加 ${added.length} 条`
+                        ? t('host.listField.batchAddedDup', { added: added.length, dup: duplicateCount })
+                        : t('host.listField.batchAdded', { added: added.length })
                     };
                     renderSettingsBody();
                   }
@@ -16251,20 +16234,20 @@
                 browseBtn.setAttribute('data-field-browse', field.key);
                 browseBtn.setAttribute('data-list-browse', field.key);
                 browseBtn.appendChild(createIconEl('folder'));
-                const origBrowseLabel = field.browse.label ? pickLocaleText(field.browse.label, '浏览') : '浏览';
+                const origBrowseLabel = field.browse.label ? pickLocaleText(field.browse.label, t('host.listField.browse')) : t('host.listField.browse');
                 const bLbl = doc.createElement('span');
                 bLbl.textContent = origBrowseLabel;
                 browseBtn.appendChild(bLbl);
                 browseBtn.addEventListener('click', () => {
                   if (browseBtn.disabled) return;
                   browseBtn.disabled = true;
-                  bLbl.textContent = '打开中…';
+                  bLbl.textContent = t('host.listField.opening');
                   void (async () => {
                     try {
                       const res = await executeCommand(p.id, field.browse.command, [{ values: currentValues, fieldKey: field.key }]);
                       const payload = (res && isPlainObject(res.result)) ? res.result : (isPlainObject(res) ? res : {});
                       if (payload && payload.ok === false) {
-                        const errMsg = `选择目录失败：${String(payload.error || '无法打开选择对话框')}`;
+                        const errMsg = t('host.listField.browseDirFailed', { error: String(payload.error || t('host.listField.browseDialogErr')) });
                         state.fieldErrors.set(`${p.id}:${field.key}`, errMsg);
                         state.manageToast = { tone: 'error', spinning: false, text: errMsg };
                         renderSettingsBody();
@@ -16290,13 +16273,13 @@
                           if (added.length > 0) {
                             await commitFieldValue(field, [...arr, ...added]);
                           } else {
-                            state.manageToast = { tone: 'info', spinning: false, text: '该目录已在白名单中' };
+                            state.manageToast = { tone: 'info', spinning: false, text: t('host.listField.dirExists') };
                             renderSettingsBody();
                           }
                         }
                       }
                     } catch (err) {
-                      const errMsg = `选择目录失败：${err?.message || String(err)}`;
+                      const errMsg = t('host.listField.browseDirFailed', { error: err?.message || String(err) });
                       state.fieldErrors.set(`${p.id}:${field.key}`, errMsg);
                       state.manageToast = { tone: 'error', spinning: false, text: errMsg };
                       renderSettingsBody();
@@ -16319,8 +16302,8 @@
             input.className = 'settings-input';
             input.value = '';
             input.placeholder = isConfigured
-              ? '已保存（仅写，输入新值可覆盖）'
-              : (placeholderText || '请输入敏感凭据...');
+              ? t('host.secretField.savedPlaceholder')
+              : (placeholderText || t('host.secretField.inputPlaceholder'));
             input.setAttribute('autocomplete', 'off');
             input.setAttribute('data-setting-key', field.key);
             input.setAttribute('data-write-only', 'true');
@@ -16339,12 +16322,12 @@
             saveBtn.type = 'button';
             saveBtn.className = 'ag-btn ag-btn-primary';
             saveBtn.setAttribute('data-secret-save', field.key);
-            saveBtn.textContent = '保存';
+            saveBtn.textContent = t('host.common.save');
 
             const handleSaveSecret = () => {
               const raw = String(input.value || '').trim();
               if (!raw) {
-                state.fieldErrors.set(`${p.id}:${field.key}`, '请输入要保存的值');
+                state.fieldErrors.set(`${p.id}:${field.key}`, t('host.secretField.emptyErr'));
                 renderSettingsBody();
                 return;
               }
@@ -16362,7 +16345,7 @@
               clearBtn.type = 'button';
               clearBtn.className = 'ag-btn';
               clearBtn.setAttribute('data-secret-clear', field.key);
-              clearBtn.textContent = '清除';
+              clearBtn.textContent = t('host.common.clear');
               clearBtn.addEventListener('click', () => {
                 input.value = '';
                 void commitFieldValue(field, '');
@@ -16376,9 +16359,9 @@
             const curStr = val !== undefined && val !== null ? String(val) : '';
             const hasDefault = typeof field.default === 'string';
             const isDefault = hasDefault && curStr === field.default;
-            let statusText = '未配置';
+            let statusText = t('host.longText.unconfigured');
             if (curStr.trim()) {
-              statusText = isDefault ? `默认 · ${curStr.length} 字` : `已自定义 · ${curStr.length} 字`;
+              statusText = isDefault ? t('host.longText.statusDefault', { len: curStr.length }) : t('host.longText.statusCustom', { len: curStr.length });
             }
 
             const entryWrap = doc.createElement('div');
@@ -16396,7 +16379,7 @@
             openBtn.className = 'ag-btn';
             openBtn.setAttribute('data-markdown-modal-open', field.key);
             const openLbl = doc.createElement('span');
-            openLbl.textContent = pickLocaleText(field.openButtonLabel, '查看 / 编辑');
+            openLbl.textContent = pickLocaleText(field.openButtonLabel, t('host.longText.viewEdit'));
             openBtn.appendChild(openLbl);
             openBtn.appendChild(createIconEl('chevronRight'));
             openBtn.addEventListener('click', () => {
@@ -16427,7 +16410,7 @@
             scInput.readOnly = true;
             scInput.className = 'settings-input ag-shortcut-input';
             scInput.value = curShortcut ? formatShortcutDisplay(curShortcut) : '';
-            scInput.placeholder = '未设置（点击录入）';
+            scInput.placeholder = t('host.shortcut.unsetPlaceholder');
             scInput.setAttribute('data-setting-key', field.key);
             scInput.setAttribute('data-shortcut-input', field.key);
             scInput.setAttribute('data-shortcut-value', curShortcut);
@@ -16439,14 +16422,14 @@
             const startRecording = () => {
               state.recordingShortcutKey = shortcutKey;
               scInput.setAttribute('data-recording', 'true');
-              scInput.placeholder = '请按下组合键…';
+              scInput.placeholder = t('host.shortcut.pressKeysPlaceholder');
             };
             const stopRecording = () => {
               if (state.recordingShortcutKey === shortcutKey) {
                 state.recordingShortcutKey = null;
               }
               scInput.removeAttribute('data-recording');
-              scInput.placeholder = '未设置（点击录入）';
+              scInput.placeholder = t('host.shortcut.unsetPlaceholder');
             };
 
             scInput.addEventListener('focus', startRecording);
@@ -16469,7 +16452,7 @@
               const parsed = normalizeShortcutEvent(e);
               if (parsed.ignored) return;
               if (!parsed.ok) {
-                state.fieldErrors.set(shortcutKey, parsed.error || '无效快捷键');
+                state.fieldErrors.set(shortcutKey, parsed.error || t('host.shortcut.invalid'));
                 renderSettingsBody();
                 return;
               }
@@ -16484,7 +16467,7 @@
               clearBtn.type = 'button';
               clearBtn.className = 'ag-btn';
               clearBtn.setAttribute('data-shortcut-clear', field.key);
-              clearBtn.textContent = '清除';
+              clearBtn.textContent = t('host.common.clear');
               clearBtn.addEventListener('click', () => {
                 stopRecording();
                 state.fieldErrors.delete(shortcutKey);
@@ -16500,7 +16483,7 @@
               resetBtn.type = 'button';
               resetBtn.className = 'ag-btn';
               resetBtn.setAttribute('data-shortcut-reset', field.key);
-              resetBtn.textContent = '恢复默认';
+              resetBtn.textContent = t('host.field.resetDefault');
               resetBtn.addEventListener('click', () => {
                 stopRecording();
                 state.fieldErrors.delete(shortcutKey);
@@ -16518,7 +16501,7 @@
               resetBtn.type = 'button';
               resetBtn.className = 'ag-btn';
               resetBtn.setAttribute('data-string-reset', field.key);
-              resetBtn.textContent = '恢复默认';
+              resetBtn.textContent = t('host.field.resetDefault');
               resetBtn.addEventListener('click', () => {
                 void commitFieldValue(field, typeof field.default === 'string' ? field.default : '');
               });
@@ -16548,7 +16531,7 @@
             saveBtn.type = 'button';
             saveBtn.className = 'ag-btn ag-btn-primary';
             saveBtn.setAttribute('data-textarea-save', field.key);
-            saveBtn.textContent = '保存提示词';
+            saveBtn.textContent = t('host.promptSave');
             saveBtn.addEventListener('click', () => {
               void commitFieldValue(field, String(textarea.value));
             });
@@ -16632,7 +16615,7 @@
               toggleBtn.type = 'button';
               toggleBtn.className = 'ag-combobox-toggle';
               toggleBtn.setAttribute('data-combobox-toggle', field.key);
-              toggleBtn.setAttribute('aria-label', `展开 ${labelText} 候选项`);
+              toggleBtn.setAttribute('aria-label', t('host.combo.expandAria', { label: labelText }));
               toggleBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
               toggleBtn.appendChild(createIconEl('arrowDown'));
               inputShell.appendChild(toggleBtn);
@@ -16696,14 +16679,14 @@
                 if (cached?.loading && filtered.length === 0) {
                   const loadingEl = doc.createElement('div');
                   loadingEl.className = 'ag-combobox-empty';
-                  loadingEl.textContent = '正在加载候选项...';
+                  loadingEl.textContent = t('host.combo.loading');
                   menuEl.appendChild(loadingEl);
                   return;
                 }
                 if (filtered.length === 0) {
                   const emptyEl = doc.createElement('div');
                   emptyEl.className = 'ag-combobox-empty';
-                  emptyEl.textContent = '无匹配预设项，按回车直接使用当前输入值';
+                  emptyEl.textContent = t('host.combo.empty');
                   menuEl.appendChild(emptyEl);
                   return;
                 }
@@ -16723,7 +16706,7 @@
                   }
                   const lblSpan = doc.createElement('span');
                   lblSpan.className = 'ag-combobox-option-label';
-                  lblSpan.textContent = opt.label || opt.value || '(留空)';
+                  lblSpan.textContent = opt.label || opt.value || t('host.combo.blankOpt');
                   optBtn.appendChild(lblSpan);
                   if (opt.description || (opt.value && opt.label !== opt.value)) {
                     const subSpan = doc.createElement('span');
@@ -16844,13 +16827,13 @@
                 chip.className = 'ag-chip';
                 if (probeState.status === 'error') {
                   chip.setAttribute('data-tone', 'danger');
-                  chip.textContent = '未检测到';
+                  chip.textContent = t('host.probe.notFound');
                 } else if (probeState.status === 'loading') {
                   chip.setAttribute('data-tone', 'muted');
-                  chip.textContent = '检测中...';
+                  chip.textContent = t('host.probe.checking');
                 } else {
                   chip.setAttribute('data-tone', 'accent');
-                  chip.textContent = '已就绪';
+                  chip.textContent = t('host.probe.ready');
                 }
                 fTop.appendChild(chip);
               }
@@ -16877,7 +16860,7 @@
                   probeBtn.appendChild(createIconEl('refresh'));
                 }
                 const pLbl = doc.createElement('span');
-                pLbl.textContent = field.probe.buttonLabel ? pickLocaleText(field.probe.buttonLabel, '重新检测') : '重新检测';
+                pLbl.textContent = field.probe.buttonLabel ? pickLocaleText(field.probe.buttonLabel, t('host.callout.reprobe')) : t('host.callout.reprobe');
                 probeBtn.appendChild(pLbl);
                 probeBtn.addEventListener('click', () => {
                   void runFieldProbe(field, 'manual', currentValues, field.key);
@@ -16891,20 +16874,20 @@
                 browseBtn.className = 'ag-btn';
                 browseBtn.setAttribute('data-field-browse', field.key);
                 browseBtn.appendChild(createIconEl('folder'));
-                const origBrowseLabel = field.browse.label ? pickLocaleText(field.browse.label, '浏览选择') : '浏览选择';
+                const origBrowseLabel = field.browse.label ? pickLocaleText(field.browse.label, t('host.browse.select')) : t('host.browse.select');
                 const bLbl = doc.createElement('span');
                 bLbl.textContent = origBrowseLabel;
                 browseBtn.appendChild(bLbl);
                 browseBtn.addEventListener('click', () => {
                   if (browseBtn.disabled) return;
                   browseBtn.disabled = true;
-                  bLbl.textContent = '打开中…';
+                  bLbl.textContent = t('host.listField.opening');
                   void (async () => {
                     try {
                       const res = await executeCommand(p.id, field.browse.command, [{ values: currentValues, fieldKey: field.key }]);
                       const payload = (res && isPlainObject(res.result)) ? res.result : (isPlainObject(res) ? res : {});
                       if (payload && payload.ok === false) {
-                        const errMsg = `选择路径失败：${String(payload.error || '无法打开选择对话框')}`;
+                        const errMsg = t('host.browse.failed', { error: String(payload.error || t('host.listField.browseDialogErr')) });
                         state.fieldErrors.set(`${p.id}:${field.key}`, errMsg);
                         state.manageToast = { tone: 'error', spinning: false, text: errMsg };
                         renderSettingsBody();
@@ -16916,7 +16899,7 @@
                         await commitFieldValue(field, payload.path.trim());
                       }
                     } catch (err) {
-                      const errMsg = `选择路径失败：${err?.message || String(err)}`;
+                      const errMsg = t('host.browse.failed', { error: err?.message || String(err) });
                       state.fieldErrors.set(`${p.id}:${field.key}`, errMsg);
                       state.manageToast = { tone: 'error', spinning: false, text: errMsg };
                       renderSettingsBody();
@@ -16970,8 +16953,8 @@
               resetBtn.appendChild(createIconEl('refresh'));
               const resetLbl = doc.createElement('span');
               resetLbl.textContent = field.composer.resetLabel
-                ? pickLocaleText(field.composer.resetLabel, '恢复默认')
-                : '恢复默认';
+                ? pickLocaleText(field.composer.resetLabel, t('host.field.resetDefault'))
+                : t('host.field.resetDefault');
               resetBtn.appendChild(resetLbl);
               resetBtn.addEventListener('click', () => {
                 void runFieldComposer(field, 'reset', currentValues, field.key);
@@ -16993,14 +16976,14 @@
                 toggleBtn.className = 'ag-btn';
                 toggleBtn.setAttribute('data-secret-toggle', field.key);
                 toggleBtn.setAttribute('aria-pressed', 'false');
-                toggleBtn.setAttribute('aria-label', `显示 ${labelText}`);
-                toggleBtn.textContent = '显示';
+                toggleBtn.setAttribute('aria-label', t('host.secret.showAria', { label: labelText }));
+                toggleBtn.textContent = t('host.secret.show');
                 toggleBtn.addEventListener('click', () => {
                   const nextReveal = input.type === 'password';
                   input.type = nextReveal ? 'text' : 'password';
-                  toggleBtn.textContent = nextReveal ? '隐藏' : '显示';
+                  toggleBtn.textContent = nextReveal ? t('host.secret.hide') : t('host.secret.show');
                   toggleBtn.setAttribute('aria-pressed', nextReveal ? 'true' : 'false');
-                  toggleBtn.setAttribute('aria-label', `${nextReveal ? '隐藏' : '显示'} ${labelText}`);
+                  toggleBtn.setAttribute('aria-label', nextReveal ? t('host.secret.hideAria', { label: labelText }) : t('host.secret.showAria', { label: labelText }));
                 });
                 secretWrap.appendChild(toggleBtn);
                 fTop.appendChild(secretWrap);
@@ -17098,7 +17081,7 @@
       // 4. 声明式 Action 按钮区
       const schemaActions = Array.isArray(schema?.actions) ? schema.actions : [];
       if (schemaActions.length > 0) {
-        const actSection = createSectionBlock('快捷操作');
+        const actSection = createSectionBlock(t('host.actions.sectionTitle'));
         const actCard = doc.createElement('div');
         actCard.className = 'settings-card-box';
         actCard.id = 'agy-plugin-detail-actions';
@@ -17128,7 +17111,7 @@
           btn.addEventListener('click', () => {
             if (state.actionBusyId) return;
             state.actionBusyId = busyKey;
-            state.manageToast = { tone: 'info', spinning: true, text: `正在执行 ${actLabel}...` };
+            state.manageToast = { tone: 'info', spinning: true, text: t('host.actions.running', { label: actLabel }) };
             renderSettingsBody();
             void (async () => {
               try {
@@ -17138,13 +17121,13 @@
                 }
                 invalidatePluginDynamicPresets(p.id);
                 const detailMsg = typeof res?.result?.message === 'string'
-                  ? `：${res.result.message}`
-                  : (typeof res?.message === 'string' ? `：${res.message}` : '');
-                const okText = `${actLabel} 执行成功${detailMsg}`;
+                  ? `: ${res.result.message}`
+                  : (typeof res?.message === 'string' ? `: ${res.message}` : '');
+                const okText = t('host.actions.ok', { label: actLabel, detail: detailMsg });
                 state.actionResults.set(busyKey, { ok: true, text: okText });
                 state.manageToast = { tone: 'info', spinning: false, text: okText };
               } catch (err) {
-                const errText = `${actLabel} 执行失败：${err?.message || String(err)}`;
+                const errText = t('host.actions.failed', { label: actLabel, error: err?.message || String(err) });
                 state.actionResults.set(busyKey, { ok: false, text: errText });
                 state.manageToast = { tone: 'error', spinning: false, text: errText };
               } finally {
@@ -17194,7 +17177,7 @@
         state.manageToast = {
           tone: 'error',
           spinning: false,
-          text: `读取通知配置失败：${err?.message || String(err)}`
+          text: t('host.notifyTab.loadFailed', { error: err?.message || String(err) })
         };
         return null;
       } finally {
@@ -17216,7 +17199,7 @@
           state.notificationsState = res.state;
           state.notificationsLoaded = true;
           if (cid) state.notificationsDrafts.delete(cid);
-          state.manageToast = { tone: 'info', spinning: false, text: '通知配置已保存' };
+          state.manageToast = { tone: 'info', spinning: false, text: t('host.notifyTab.saved') };
         } else {
           throw new Error(res?.error || 'SAVE_FAILED');
         }
@@ -17225,7 +17208,7 @@
         state.manageToast = {
           tone: 'error',
           spinning: false,
-          text: `保存通知配置失败：${err?.message || String(err)}`
+          text: t('host.notifyTab.saveFailed', { error: err?.message || String(err) })
         };
         return null;
       } finally {
@@ -17258,14 +17241,14 @@
         const res = await hostBridgePost('/host/notifications/test', { channelId });
         const ok = Boolean(res && res.ok);
         const msg = ok
-          ? `测试通知发送成功 (${res.statusCode || 200}, ${res.durationMs || 0}ms)`
-          : `测试发送失败：${res?.error || '未知错误'}`;
+          ? t('host.notifyTab.testOk', { code: res.statusCode || 200, ms: res.durationMs || 0 })
+          : t('host.notifyTab.testFailed', { error: res?.error || t('host.common.unknownError') });
         state.notificationsTestResults.set(channelId, { ok, message: msg, at: Date.now() });
         state.manageToast = { tone: ok ? 'info' : 'error', spinning: false, text: msg };
         await fetchNotificationsState();
         return res;
       } catch (err) {
-        const msg = `测试发送失败：${err?.message || String(err)}`;
+        const msg = t('host.notifyTab.testFailed', { error: err?.message || String(err) });
         state.notificationsTestResults.set(channelId, { ok: false, message: msg, at: Date.now() });
         state.manageToast = { tone: 'error', spinning: false, text: msg };
         return null;
@@ -17282,7 +17265,7 @@
       if (!ui || typeof ui.renderNotificationsTab !== 'function') {
         const card = doc.createElement('div');
         card.className = 'settings-card-box';
-        card.textContent = tHost('通知界面模块未加载。', 'Notifications UI module not loaded.');
+        card.textContent = t('host.notifyTab.moduleNotLoaded');
         body.appendChild(card);
         return;
       }
@@ -17321,8 +17304,8 @@
 
       // 1. 入口与原生设置集成
       const entrySection = createSectionBlock(
-        tHost('入口与集成', 'Entry & Integration'),
-        tHost('控制右上角快捷入口显示与原生设置面板注入方式。', 'Control topbar shortcut visibility and native settings panel injection.')
+        t('host.appearance.entrySectionTitle'),
+        t('host.appearance.entrySectionDesc')
       );
       const entryCard = doc.createElement('div');
       entryCard.className = 'settings-card-box';
@@ -17333,10 +17316,7 @@
           state.manageToast = {
             tone: 'warn',
             spinning: false,
-            text: tHost(
-              '右上角入口与原生设置注入均已关闭，可通过插件浮窗右上角 ⚙ 重新打开设置',
-              'Both topbar entry and native settings injection are disabled; reopen settings via ⚙ in any plugin popover.'
-            )
+            text: t('host.appearance.bothHiddenWarn')
           };
         }
       };
@@ -17347,10 +17327,10 @@
       topbarEntryInfo.className = 'ag-sv-row-info';
       const topbarEntryLbl = doc.createElement('span');
       topbarEntryLbl.className = 'ag-sv-row-title';
-      topbarEntryLbl.textContent = tHost('右上角显示 Agy-Daddy 入口', 'Show Agy-Daddy Entry in Topbar');
+      topbarEntryLbl.textContent = t('host.appearance.showTopbarTitle');
       const topbarEntryDesc = doc.createElement('span');
       topbarEntryDesc.className = 'ag-sv-row-desc';
-      topbarEntryDesc.textContent = tHost('在窗口右上角顶栏显示 Agy-Daddy 设置入口图标', 'Show the Agy-Daddy settings icon in the top-right bar');
+      topbarEntryDesc.textContent = t('host.appearance.showTopbarDesc');
       topbarEntryInfo.appendChild(topbarEntryLbl);
       topbarEntryInfo.appendChild(topbarEntryDesc);
 
@@ -17361,7 +17341,7 @@
       topbarEntryInput.id = 'agy-show-topbar-entry';
       topbarEntryInput.checked = state.hostSettings.showTopbarEntry !== false;
       topbarEntryInput.setAttribute('data-host-setting', 'showTopbarEntry');
-      topbarEntryInput.setAttribute('aria-label', tHost('右上角显示 Agy-Daddy 入口', 'Show Agy-Daddy Entry in Topbar'));
+      topbarEntryInput.setAttribute('aria-label', t('host.appearance.showTopbarTitle'));
       topbarEntryInput.addEventListener('change', () => {
         const nextVal = Boolean(topbarEntryInput.checked);
         state.hostSettings.showTopbarEntry = nextVal;
@@ -17381,10 +17361,10 @@
       hideTrayInfo.className = 'ag-sv-row-info';
       const hideTrayLbl = doc.createElement('span');
       hideTrayLbl.className = 'ag-sv-row-title';
-      hideTrayLbl.textContent = tHost('隐藏通知栏图标', 'Hide Tray Icon');
+      hideTrayLbl.textContent = t('host.appearance.hideTrayTitle');
       const hideTrayDesc = doc.createElement('span');
       hideTrayDesc.className = 'ag-sv-row-desc';
-      hideTrayDesc.textContent = tHost('隐藏系统通知栏（托盘）常驻图标，后台守护进程与插件功能继续正常运行', 'Hide system tray icon while daemon and plugins keep running');
+      hideTrayDesc.textContent = t('host.appearance.hideTrayDesc');
       hideTrayInfo.appendChild(hideTrayLbl);
       hideTrayInfo.appendChild(hideTrayDesc);
 
@@ -17395,7 +17375,7 @@
       hideTrayInput.id = 'agy-hide-tray-icon';
       hideTrayInput.checked = state.hostSettings.hideTrayIcon === true;
       hideTrayInput.setAttribute('data-host-setting', 'hideTrayIcon');
-      hideTrayInput.setAttribute('aria-label', tHost('隐藏通知栏图标', 'Hide Tray Icon'));
+      hideTrayInput.setAttribute('aria-label', t('host.appearance.hideTrayTitle'));
       hideTrayInput.addEventListener('change', () => {
         const nextVal = Boolean(hideTrayInput.checked);
         state.hostSettings.hideTrayIcon = nextVal;
@@ -17413,10 +17393,10 @@
       nativeInfo.className = 'ag-sv-row-info';
       const nativeLbl = doc.createElement('span');
       nativeLbl.className = 'ag-sv-row-title';
-      nativeLbl.textContent = tHost('注入原生设置面板', 'Inject into Native Settings');
+      nativeLbl.textContent = t('host.appearance.nativeSettingsTitle');
       const nativeDesc = doc.createElement('span');
       nativeDesc.className = 'ag-sv-row-desc';
-      nativeDesc.textContent = tHost('在 Antigravity 原生设置弹窗左侧导航注入 Agy-Daddy 入口', 'Inject Agy-Daddy entry into Antigravity native settings sidebar');
+      nativeDesc.textContent = t('host.appearance.nativeSettingsDesc');
       nativeInfo.appendChild(nativeLbl);
       nativeInfo.appendChild(nativeDesc);
 
@@ -17427,7 +17407,7 @@
       nativeInput.id = 'agy-inject-native-settings';
       nativeInput.checked = state.hostSettings.injectNativeSettings !== false;
       nativeInput.setAttribute('data-host-setting', 'injectNativeSettings');
-      nativeInput.setAttribute('aria-label', tHost('注入原生设置面板', 'Inject into Native Settings'));
+      nativeInput.setAttribute('aria-label', t('host.appearance.nativeSettingsTitle'));
       nativeInput.addEventListener('change', () => {
         const nextVal = Boolean(nativeInput.checked);
         const wasNative = state.settingsMode === 'native';
@@ -17455,13 +17435,10 @@
       autoNativeInfo.className = 'ag-sv-row-info';
       const autoNativeLbl = doc.createElement('span');
       autoNativeLbl.className = 'ag-sv-row-title';
-      autoNativeLbl.textContent = tHost('安装插件时自动注入原生扩展', 'Auto-Sync Native Extensions on Install');
+      autoNativeLbl.textContent = t('host.appearance.autoNativeTitle');
       const autoNativeDesc = doc.createElement('span');
       autoNativeDesc.className = 'ag-sv-row-desc';
-      autoNativeDesc.textContent = tHost(
-        '关闭后，新安装含原生扩展的插件不会自动写入 ~/.gemini/config/plugins，可在插件详情页按需开启',
-        'When off, newly installed plugins with native extensions will not auto-write to ~/.gemini/config/plugins; enable per plugin in details.'
-      );
+      autoNativeDesc.textContent = t('host.appearance.autoNativeDesc');
       autoNativeInfo.appendChild(autoNativeLbl);
       autoNativeInfo.appendChild(autoNativeDesc);
 
@@ -17472,7 +17449,7 @@
       autoNativeInput.id = 'agy-auto-sync-native';
       autoNativeInput.checked = state.hostSettings.autoSyncNativeOnInstall !== false;
       autoNativeInput.setAttribute('data-host-setting', 'autoSyncNativeOnInstall');
-      autoNativeInput.setAttribute('aria-label', tHost('安装插件时自动注入原生扩展', 'Auto-Sync Native Extensions on Install'));
+      autoNativeInput.setAttribute('aria-label', t('host.appearance.autoNativeTitle'));
       autoNativeInput.addEventListener('change', () => {
         const nextVal = Boolean(autoNativeInput.checked);
         state.hostSettings.autoSyncNativeOnInstall = nextVal;
@@ -17497,27 +17474,28 @@
       targetAppInfo.style.flex = '0 0 auto';
       const targetAppLbl = doc.createElement('span');
       targetAppLbl.className = 'ag-sv-row-title';
-      targetAppLbl.textContent = tHost('自定义目标客户端路径', 'Custom Target Client Path');
+      targetAppLbl.textContent = t('host.appearance.targetAppTitle');
       const targetAppDesc = doc.createElement('span');
       targetAppDesc.className = 'ag-sv-row-desc';
-      targetAppDesc.textContent = tHost(
-        '可选，留空自动探测官方版；优先级：CLI --app-path > 环境变量 AGY_DADDY_APP_PATH > 此处配置 > 自动探测',
-        'Optional; leave empty to auto-detect official app. Precedence: CLI --app-path > AGY_DADDY_APP_PATH env > this setting > auto-detect'
-      );
+      targetAppDesc.textContent = t('host.appearance.targetAppDesc');
       const targetAppSourceEl = doc.createElement('span');
       targetAppSourceEl.id = 'agy-target-app-path-source';
       targetAppSourceEl.className = 'ag-sv-row-desc';
       const TARGET_SOURCE_LABELS = {
         cli: 'CLI --app-path',
-        env: tHost('环境变量 AGY_DADDY_APP_PATH', 'Env AGY_DADDY_APP_PATH'),
-        settings: tHost('宿主设置', 'Host Settings'),
-        auto: tHost('自动探测（官方默认）', 'Auto-detected (Official default)')
+        env: t('host.appearance.targetSourceEnv'),
+        settings: t('host.appearance.targetSourceSettings'),
+        auto: t('host.appearance.targetSourceAuto')
       };
       const curSource = state.hostSettings.targetAppPathSource || (state.hostSettings.targetAppPath ? 'settings' : 'auto');
       const curEffective = state.hostSettings.targetAppPathEffective || state.hostSettings.targetAppPath || '';
-      targetAppSourceEl.textContent = isEnLocale()
-        ? `Active source: ${TARGET_SOURCE_LABELS[curSource] || curSource}${curEffective ? ` (${curEffective})` : ''}`
-        : `当前生效来源：${TARGET_SOURCE_LABELS[curSource] || curSource}${curEffective ? `（${curEffective}）` : ''}`;
+      const formattedPath = curEffective
+        ? (isEnLocale() ? ` (${curEffective})` : `（${curEffective}）`)
+        : '';
+      targetAppSourceEl.textContent = t('host.appearance.targetSourceActive', {
+        source: TARGET_SOURCE_LABELS[curSource] || curSource,
+        path: formattedPath
+      });
       targetAppInfo.appendChild(targetAppLbl);
       targetAppInfo.appendChild(targetAppDesc);
       targetAppInfo.appendChild(targetAppSourceEl);
@@ -17535,11 +17513,8 @@
       targetAppInput.className = 'settings-input';
       targetAppInput.style.flex = '1 1 260px';
       targetAppInput.style.minWidth = '0';
-      targetAppInput.placeholder = tHost(
-        '/Applications/Antigravity.app（留空自动探测）',
-        '/Applications/Antigravity.app (leave empty to auto-detect)'
-      );
-      targetAppInput.setAttribute('aria-label', tHost('自定义目标客户端路径', 'Custom Target Client Path'));
+      targetAppInput.placeholder = t('host.appearance.targetAppPlaceholder');
+      targetAppInput.setAttribute('aria-label', t('host.appearance.targetAppTitle'));
       targetAppInput.setAttribute('data-host-setting', 'targetAppPath');
       targetAppInput.value = state.targetAppPathDraft !== null
         ? state.targetAppPathDraft
@@ -17551,14 +17526,11 @@
 
       const validateTargetAppDraftClient = (raw) => {
         const s = String(raw || '');
-        if (s.includes('\0')) return tHost('目标客户端路径不能包含空字节 (\\0)', 'Target client path cannot contain null bytes (\\0)');
+        if (s.includes('\0')) return t('host.appearance.targetAppNullByteErr');
         const trimmed = s.trim();
         if (!trimmed) return '';
         if (!(trimmed.startsWith('/') || trimmed.startsWith('~/') || trimmed.startsWith('~\\') || /^[A-Za-z]:[\\/]/.test(trimmed))) {
-          return tHost(
-            '请输入绝对路径（如 /Applications/Antigravity.app 或 C:\\...\\Antigravity.exe）',
-            'Please enter an absolute path (e.g. /Applications/Antigravity.app or C:\\...\\Antigravity.exe)'
-          );
+          return t('host.appearance.targetAppAbsPathErr');
         }
         return '';
       };
@@ -17574,7 +17546,7 @@
         const trimmed = String(raw || '').trim();
         const res = await persistHostSettings({ targetAppPath: trimmed });
         if (!res || res.ok === false) {
-          state.targetAppPathError = res?.error || tHost('目标客户端路径校验失败', 'Target client path validation failed');
+          state.targetAppPathError = res?.error || t('host.appearance.targetAppValidateErr');
           renderSettingsBody();
           return;
         }
@@ -17584,8 +17556,8 @@
           tone: 'info',
           spinning: false,
           text: trimmed
-            ? tHost(`已保存自定义目标客户端路径：${trimmed}`, `Saved custom target client path: ${trimmed}`)
-            : tHost('已恢复默认自动探测官方客户端', 'Restored default auto-detection for official client')
+            ? t('host.appearance.targetAppSaved', { path: trimmed })
+            : t('host.appearance.targetAppReset')
         };
         renderSettingsBody();
       };
@@ -17600,7 +17572,7 @@
       saveTargetAppBtn.type = 'button';
       saveTargetAppBtn.id = 'agy-target-app-path-save-btn';
       saveTargetAppBtn.className = 'ag-btn';
-      saveTargetAppBtn.textContent = tHost('保存', 'Save');
+      saveTargetAppBtn.textContent = t('host.common.save');
       saveTargetAppBtn.addEventListener('click', () => {
         void saveTargetAppPath();
       });
@@ -17609,7 +17581,7 @@
       resetTargetAppBtn.type = 'button';
       resetTargetAppBtn.id = 'agy-target-app-path-reset-btn';
       resetTargetAppBtn.className = 'ag-btn';
-      resetTargetAppBtn.textContent = tHost('恢复默认', 'Reset Default');
+      resetTargetAppBtn.textContent = t('host.field.resetDefault');
       resetTargetAppBtn.disabled = !state.hostSettings.targetAppPath && !state.targetAppPathDraft && !state.targetAppPathError;
       resetTargetAppBtn.addEventListener('click', async () => {
         state.targetAppPathDraft = '';
@@ -17620,7 +17592,7 @@
           state.manageToast = {
             tone: 'info',
             spinning: false,
-            text: tHost('已恢复默认自动探测官方客户端', 'Restored default auto-detection for official client')
+            text: t('host.appearance.targetAppReset')
           };
         }
         renderSettingsBody();
@@ -17649,8 +17621,8 @@
 
       // 2. 顶栏胶囊布局（胶囊顺序 + 顶栏显示胶囊上限）
       const layoutSection = createSectionBlock(
-        '顶栏胶囊',
-        '拖动左侧手柄调整顶栏插件胶囊顺序，管理固定状态与显示数量上限。'
+        t('host.appearance.topbarSectionTitle'),
+        t('host.appearance.topbarSectionDesc')
       );
       const layoutCard = doc.createElement('div');
       layoutCard.className = 'settings-card-box';
@@ -17662,10 +17634,10 @@
       maxInfo.className = 'ag-sv-row-info';
       const maxLbl = doc.createElement('span');
       maxLbl.className = 'ag-sv-row-title';
-      maxLbl.textContent = '顶栏显示胶囊上限';
+      maxLbl.textContent = t('host.appearance.maxVisibleTitle');
       const maxDesc = doc.createElement('span');
       maxDesc.className = 'ag-sv-row-desc';
-      maxDesc.textContent = '超出上限的顶栏胶囊将自动收进右侧溢出菜单';
+      maxDesc.textContent = t('host.appearance.maxVisibleDesc');
       maxInfo.appendChild(maxLbl);
       maxInfo.appendChild(maxDesc);
 
@@ -17675,7 +17647,7 @@
       maxInput.className = 'settings-input';
       maxInput.setAttribute('min', '1');
       maxInput.setAttribute('max', '20');
-      maxInput.setAttribute('aria-label', '顶栏显示胶囊上限');
+      maxInput.setAttribute('aria-label', t('host.appearance.maxVisibleTitle'));
       maxInput.value = String(state.hostSettings.maxVisibleUnits);
       maxInput.addEventListener('change', () => {
         const parsed = Math.max(1, Math.min(20, Math.floor(Number(maxInput.value) || DEFAULT_HOST_SETTINGS.maxVisibleUnits)));
@@ -17699,12 +17671,12 @@
       if (orderedUnits.length === 0) {
         const empty = doc.createElement('div');
         empty.className = 'ag-sv-empty';
-        empty.textContent = '当前暂无已注册的顶栏胶囊';
+        empty.textContent = t('host.appearance.noTopbarUnits');
         orderList.appendChild(empty);
       } else if (visibleUnits.length === 0) {
         const empty = doc.createElement('div');
         empty.className = 'ag-sv-empty';
-        empty.textContent = `未找到匹配「${state.settingsSearchQuery}」的顶栏胶囊`;
+        empty.textContent = t('host.appearance.noMatchingTopbarUnits', { query: state.settingsSearchQuery });
         orderList.appendChild(empty);
       } else {
         const topbarListKey = '__host__:topbarOrder';
@@ -17727,7 +17699,7 @@
           const stateChip = doc.createElement('span');
           stateChip.className = 'ag-chip';
           stateChip.setAttribute('data-tone', !pinned || u.inOverflow ? 'muted' : 'accent');
-          stateChip.textContent = !pinned ? '已取消固定' : (u.inOverflow ? '已溢出折叠' : '顶栏显示');
+          stateChip.textContent = !pinned ? t('host.appearance.unitUnpinned') : (u.inOverflow ? t('host.appearance.unitOverflow') : t('host.appearance.unitVisible'));
           titleLine.appendChild(lbl);
           titleLine.appendChild(stateChip);
           const pidSpan = doc.createElement('span');
@@ -17745,7 +17717,7 @@
           pinBtn.className = 'ag-pin-btn';
           pinBtn.setAttribute('data-order-pin', u.key);
           pinBtn.setAttribute('data-pinned', pinned ? 'true' : 'false');
-          const pinTip = pinned ? '已固定到顶栏（点击取消固定）' : '已取消固定（点击固定到顶栏）';
+          const pinTip = pinned ? t('host.appearance.unitUnpinTip') : t('host.appearance.unitPinTip');
           pinBtn.setAttribute('title', pinTip);
           pinBtn.setAttribute('aria-label', pinTip);
           pinBtn.setAttribute('aria-pressed', pinned ? 'true' : 'false');
@@ -17762,7 +17734,7 @@
             index: origIdx,
             itemCount: orderedUnits.length,
             disabled: isFiltered,
-            disabledReason: isFiltered ? '清空筛选后可拖动调整顺序' : '',
+            disabledReason: isFiltered ? t('host.appearance.clearFilterToReorder') : '',
             itemLabel: unitDisplayName,
             onReorder: reorderTopbarUnits
           });
@@ -17781,7 +17753,7 @@
       body.appendChild(layoutSection);
 
       // 2. 版本与宿主环境
-      const verSection = createSectionBlock('关于底座');
+      const verSection = createSectionBlock(t('host.appearance.aboutSectionTitle'));
       const verCard = doc.createElement('div');
       verCard.className = 'settings-card-box';
       verCard.id = 'agy-general-settings-card';
@@ -17792,12 +17764,12 @@
       verInfo.className = 'ag-sv-row-info';
       const vTitle = doc.createElement('span');
       vTitle.className = 'ag-sv-row-title';
-      vTitle.textContent = 'Agy-Daddy 插件底座';
+      vTitle.textContent = t('host.appearance.hostTitle');
       const vBody = doc.createElement('span');
       vBody.className = 'ag-sv-row-desc';
       vBody.textContent = state.updateInfo?.hasUpdate
-        ? `发现新版本 ${state.updateInfo.latestVersion}（当前 v${state.updateInfo.currentVersion} · Antigravity v${state.antigravityVersion}）`
-        : `当前版本 v${HOST_VERSION} · 宿主 Antigravity v${state.antigravityVersion}`;
+        ? t('host.appearance.versionUpdateAvailable', { latest: state.updateInfo.latestVersion, current: state.updateInfo.currentVersion, agVersion: state.antigravityVersion })
+        : t('host.appearance.versionCurrent', { current: HOST_VERSION, agVersion: state.antigravityVersion });
       verInfo.appendChild(vTitle);
       verInfo.appendChild(vBody);
 
@@ -17806,7 +17778,7 @@
       const verChip = doc.createElement('span');
       verChip.className = 'ag-chip';
       verChip.setAttribute('data-tone', state.updateInfo?.hasUpdate ? 'warn' : 'muted');
-      verChip.textContent = state.updateInfo?.hasUpdate ? `有更新 ${state.updateInfo.latestVersion}` : '已是最新';
+      verChip.textContent = state.updateInfo?.hasUpdate ? t('host.appearance.hasUpdateChip', { version: state.updateInfo.latestVersion }) : t('host.appearance.upToDateChip');
       verActions.appendChild(verChip);
 
       if (hasBridgeAvailable()) {
@@ -17814,7 +17786,7 @@
         goUpdBtn.type = 'button';
         goUpdBtn.id = 'agy-general-check-updates-btn';
         goUpdBtn.className = 'ag-btn';
-        goUpdBtn.textContent = '管理更新';
+        goUpdBtn.textContent = t('host.appearance.manageUpdates');
         goUpdBtn.addEventListener('click', () => {
           state.activeSettingsTab = 'plugins';
           state.selectedPluginId = null;
@@ -17867,8 +17839,8 @@
       }
 
       const diagSection = createSectionBlock(
-        '运行与诊断',
-        '汇总插件运行健康度、代码重新载入、页面锚点兼容性与脱敏诊断包导出。'
+        t('host.diag.sectionTitle'),
+        t('host.diag.sectionDesc')
       );
       const diagCard = doc.createElement('div');
       diagCard.className = 'settings-card-box';
@@ -17888,18 +17860,18 @@
       sInfo.className = 'ag-sv-row-info';
       const sTitle = doc.createElement('span');
       sTitle.className = 'ag-sv-row-title';
-      sTitle.textContent = '运行健康度与宿主锚点';
+      sTitle.textContent = t('host.diag.summaryTitle');
       const sDesc = doc.createElement('span');
       sDesc.id = 'agy-diagnostics-export-status';
       sDesc.className = 'ag-sv-row-desc';
       if (state.diagnosticsExportInfo?.path) {
-        sDesc.textContent = `已挂载 ${state.pluginInstances.size}/${knownIds.length} · 锚点 ${matchedCount}/${results.length} 命中 · 最近导出：${state.diagnosticsExportInfo.path}`;
+        sDesc.textContent = t('host.diag.summaryWithExport', { mounted: state.pluginInstances.size, total: knownIds.length, matched: matchedCount, anchors: results.length, path: state.diagnosticsExportInfo.path });
       } else {
         const extraStatus = [
-          inactiveEnabledCount > 0 ? `${inactiveEnabledCount} 个未激活` : '',
-          circuitOpenCount > 0 ? `${circuitOpenCount} 个已熔断` : ''
+          inactiveEnabledCount > 0 ? t('host.diag.inactiveCount', { count: inactiveEnabledCount }) : '',
+          circuitOpenCount > 0 ? t('host.diag.circuitOpenCount', { count: circuitOpenCount }) : ''
         ].filter(Boolean).join(' · ');
-        sDesc.textContent = `已挂载 ${state.pluginInstances.size}/${knownIds.length} · 锚点 ${matchedCount}/${results.length} 命中${extraStatus ? ` · ${extraStatus}` : ''}`;
+        sDesc.textContent = t('host.diag.summaryStatus', { mounted: state.pluginInstances.size, total: knownIds.length, matched: matchedCount, anchors: results.length, extra: extraStatus ? ` · ${extraStatus}` : '' });
       }
       sInfo.appendChild(sTitle);
       sInfo.appendChild(sDesc);
@@ -17912,7 +17884,7 @@
       toggleDetailBtn.id = 'agy-diagnostics-detail-toggle';
       toggleDetailBtn.className = 'ag-btn';
       toggleDetailBtn.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
-      toggleDetailBtn.textContent = isExpanded ? '收起明细' : '展开明细';
+      toggleDetailBtn.textContent = isExpanded ? t('host.diag.collapseDetails') : t('host.diag.expandDetails');
       toggleDetailBtn.addEventListener('click', () => {
         state.diagnosticsExpanded = !isExpanded;
         renderSettingsBody();
@@ -17931,14 +17903,14 @@
         expBtn.appendChild(createIconEl('download'));
       }
       const expLbl = doc.createElement('span');
-      expLbl.textContent = state.manageBusyId === '__diag_export__' ? '导出中...' : '导出诊断包';
+      expLbl.textContent = state.manageBusyId === '__diag_export__' ? t('host.diag.exporting') : t('host.diag.exportBundle');
       expBtn.appendChild(expLbl);
       expBtn.addEventListener('click', () => {
-        void runManageAction('__diag_export__', '正在生成脱敏诊断包...', async () => {
+        void runManageAction('__diag_export__', t('host.diag.exportingToast'), async () => {
           const res = await hostBridgePost('/host/diagnostics/export', {});
           const outPath = res?.path || 'agy-daddy-diagnostic-bundle.json';
           state.diagnosticsExportInfo = { path: outPath, timestamp: Date.now() };
-          state.manageToast = { tone: 'info', spinning: false, text: `已导出脱敏诊断包：${outPath}` };
+          state.manageToast = { tone: 'info', spinning: false, text: t('host.diag.exportedToast', { path: outPath }) };
         });
       });
 
@@ -17956,10 +17928,10 @@
       rInfo.className = 'ag-sv-row-info';
       const rTitle = doc.createElement('span');
       rTitle.className = 'ag-sv-row-title';
-      rTitle.textContent = '重新载入与后台服务';
+      rTitle.textContent = t('host.diag.reloadTitle');
       const rDesc = doc.createElement('span');
       rDesc.className = 'ag-sv-row-desc';
-      rDesc.textContent = '重新载入最新底座界面与插件代码；更新核心服务后可重启后台服务。';
+      rDesc.textContent = t('host.diag.reloadDesc');
       rInfo.appendChild(rTitle);
       rInfo.appendChild(rDesc);
 
@@ -17971,7 +17943,7 @@
       reloadAllBtn.id = 'agy-reload-all-btn';
       reloadAllBtn.className = 'ag-btn';
       reloadAllBtn.disabled = Boolean(state.manageBusyId) || !hasBridge;
-      reloadAllBtn.title = '重新构建并加载最新底座界面与所有已启用插件';
+      reloadAllBtn.title = t('host.diag.reloadAllTip');
       if (state.manageBusyId === '__diag_reload_all__') {
         const sp = doc.createElement('span');
         sp.className = 'ag-spinner';
@@ -17980,10 +17952,10 @@
         reloadAllBtn.appendChild(createIconEl('refresh'));
       }
       const reloadAllLbl = doc.createElement('span');
-      reloadAllLbl.textContent = state.manageBusyId === '__diag_reload_all__' ? '载入中...' : '重新载入';
+      reloadAllLbl.textContent = state.manageBusyId === '__diag_reload_all__' ? t('host.diag.reloading') : t('host.diag.reloadAllBtn');
       reloadAllBtn.appendChild(reloadAllLbl);
       reloadAllBtn.addEventListener('click', () => {
-        void runManageAction('__diag_reload_all__', '正在重新载入最新界面与插件代码...', async () => {
+        void runManageAction('__diag_reload_all__', t('host.diag.reloadingToast'), async () => {
           const res = await hostBridgePost('/host/reload-all', {
             rebuildRenderer: true,
             restoreView: {
@@ -18000,13 +17972,13 @@
             state.manageToast = {
               tone: 'warn',
               spinning: false,
-              text: `已重载 ${reloadedCount} 个插件，${errCount} 个加载失败`
+              text: t('host.diag.reloadedPartial', { reloaded: reloadedCount, errors: errCount })
             };
           } else {
             state.manageToast = {
               tone: 'info',
               spinning: false,
-              text: `已重新载入最新代码（${reloadedCount} 个插件${res?.rendererRebuilt ? ' · 渲染层已重建' : ''}）`
+              text: t('host.diag.reloadedOk', { reloaded: reloadedCount, rebuilt: res?.rendererRebuilt ? t('host.diag.rendererRebuiltTag') : '' })
             };
           }
         });
@@ -18017,7 +17989,7 @@
       restartDaemonBtn.id = 'agy-restart-daemon-btn';
       restartDaemonBtn.className = 'ag-btn';
       restartDaemonBtn.disabled = Boolean(state.manageBusyId) || !hasBridge;
-      restartDaemonBtn.title = '重启后台服务以加载最新核心代码（将短暂重连 1–2 秒）';
+      restartDaemonBtn.title = t('host.diag.restartDaemonTip');
       if (state.manageBusyId === '__diag_restart_daemon__') {
         const sp = doc.createElement('span');
         sp.className = 'ag-spinner';
@@ -18026,10 +17998,10 @@
         restartDaemonBtn.appendChild(createIconEl('refresh'));
       }
       const restartDaemonLbl = doc.createElement('span');
-      restartDaemonLbl.textContent = state.manageBusyId === '__diag_restart_daemon__' ? '重启中...' : '重启后台服务';
+      restartDaemonLbl.textContent = state.manageBusyId === '__diag_restart_daemon__' ? t('host.diag.restarting') : t('host.diag.restartDaemonBtn');
       restartDaemonBtn.appendChild(restartDaemonLbl);
       restartDaemonBtn.addEventListener('click', () => {
-        void runManageAction('__diag_restart_daemon__', '正在重启后台服务以加载最新核心代码...', async () => {
+        void runManageAction('__diag_restart_daemon__', t('host.diag.restartingToast'), async () => {
           const res = await hostBridgePost('/host/daemon/restart', {
             rebuildRenderer: true,
             reason: 'diagnostics-ui'
@@ -18039,13 +18011,13 @@
             state.manageToast = {
               tone: 'info',
               spinning: false,
-              text: '测试模式已跳过后台服务重启'
+              text: t('host.diag.restartDryRun')
             };
           } else {
             state.manageToast = {
               tone: 'info',
               spinning: true,
-              text: '后台服务正在重启，界面将在 1–2 秒内自动重新载入...'
+              text: t('host.diag.restartingWait')
             };
           }
         });
@@ -18065,7 +18037,7 @@
 
       const healthSub = doc.createElement('div');
       healthSub.className = 'ag-diag-subhead';
-      healthSub.textContent = `插件运行健康度（${state.pluginInstances.size}/${knownIds.length}）`;
+      healthSub.textContent = t('host.diag.healthSubhead', { mounted: state.pluginInstances.size, total: knownIds.length });
       detailBody.appendChild(healthSub);
 
       const healthWrap = doc.createElement('div');
@@ -18073,12 +18045,12 @@
       if (knownIds.length === 0) {
         const empty = doc.createElement('div');
         empty.className = 'ag-sv-empty';
-        empty.textContent = '暂无运行中的插件指标';
+        empty.textContent = t('host.diag.noPluginMetrics');
         healthWrap.appendChild(empty);
       } else if (visibleIds.length === 0) {
         const empty = doc.createElement('div');
         empty.className = 'ag-sv-empty';
-        empty.textContent = `未找到匹配「${state.settingsSearchQuery}」的插件指标`;
+        empty.textContent = t('host.diag.noMatchingMetrics', { query: state.settingsSearchQuery });
         healthWrap.appendChild(empty);
       } else {
         for (const id of visibleIds) {
@@ -18120,35 +18092,35 @@
             const missChip = doc.createElement('span');
             missChip.className = 'ag-chip';
             missChip.setAttribute('data-tone', 'danger');
-            missChip.textContent = meta?.installHealth?.status === 'broken_symlink' ? '路径失效' : '文件丢失';
+            missChip.textContent = meta?.installHealth?.status === 'broken_symlink' ? t('host.diag.brokenSymlink') : t('host.diag.fileMissing');
             right.appendChild(missChip);
           } else if (circuitOpen) {
             const chip = doc.createElement('span');
             chip.className = 'ag-chip';
             chip.setAttribute('data-tone', 'danger');
-            chip.textContent = '已熔断';
+            chip.textContent = t('host.diag.circuitOpenChip');
             right.appendChild(chip);
           } else if (isDisabled) {
             const offChip = doc.createElement('span');
             offChip.className = 'ag-chip';
-            offChip.textContent = '已停用';
+            offChip.textContent = t('host.diag.disabledChip');
             right.appendChild(offChip);
           } else if (isInactive) {
             const warnChip = doc.createElement('span');
             warnChip.className = 'ag-chip';
             warnChip.setAttribute('data-tone', errText ? 'danger' : 'warn');
-            warnChip.textContent = '未激活';
+            warnChip.textContent = t('host.diag.inactiveChip');
             right.appendChild(warnChip);
           } else if (localRenderErr || (meta?.health?.lastErrorStage === 'renderer' && errText)) {
             const renChip = doc.createElement('span');
             renChip.className = 'ag-chip';
             renChip.setAttribute('data-tone', 'warn');
-            renChip.textContent = '注入失败';
+            renChip.textContent = t('host.diag.injectFailedChip');
             right.appendChild(renChip);
           } else {
             const okChip = doc.createElement('span');
             okChip.className = 'ag-chip';
-            okChip.textContent = state.pluginInstances.has(id) ? '正常' : '未挂载';
+            okChip.textContent = state.pluginInstances.has(id) ? t('host.diag.healthyChip') : t('host.diag.unmountedChip');
             right.appendChild(okChip);
           }
           if (isMissingPath && bestRepair && hasBridge) {
@@ -18157,7 +18129,7 @@
             repBtn.className = 'ag-btn ag-btn-primary';
             repBtn.setAttribute('data-diag-row-repair', id);
             repBtn.disabled = Boolean(state.manageBusyId);
-            repBtn.textContent = '一键修复';
+            repBtn.textContent = t('host.diag.repairBtn');
             repBtn.addEventListener('click', () => {
               repairPluginFromUi(id, { mode: 'auto' });
             });
@@ -18168,7 +18140,7 @@
             actBtn.className = 'ag-btn ag-btn-primary';
             actBtn.setAttribute('data-diag-row-activate', id);
             actBtn.disabled = Boolean(state.manageBusyId);
-            actBtn.textContent = '激活';
+            actBtn.textContent = t('host.diag.activateBtn');
             actBtn.addEventListener('click', () => {
               activatePluginFromUi(id, { resetCircuit: true });
             });
@@ -18179,7 +18151,7 @@
             inspBtn.type = 'button';
             inspBtn.className = 'ag-btn';
             inspBtn.setAttribute('data-diag-row-inspect', id);
-            inspBtn.textContent = '诊断';
+            inspBtn.textContent = t('host.diag.inspectBtn');
             inspBtn.addEventListener('click', () => {
               state.activeSettingsTab = 'plugins';
               state.marketplaceOpen = false;
@@ -18197,24 +18169,24 @@
             resetBtn.className = 'ag-btn';
             resetBtn.setAttribute('data-reset-circuit', id);
             resetBtn.disabled = Boolean(state.manageBusyId);
-            resetBtn.textContent = '解除熔断';
+            resetBtn.textContent = t('host.diag.resetCircuitBtn');
             resetBtn.addEventListener('click', () => {
               api.reEnablePlugin(id);
               if (hasBridge) {
-                void runManageAction(id, `正在解除 ${id} 熔断并重连...`, async () => {
+                void runManageAction(id, t('host.diag.resettingCircuit', { id }), async () => {
                   const res = await hostBridgePost('/host/reload', { pluginId: id, resetCircuit: true });
                   applyManagePayload(res);
                   if (meta?.health) {
                     meta.health = { ...meta.health, crashesInWindow: 0, circuitOpen: false };
                   }
-                  state.manageToast = { tone: 'info', spinning: false, text: `已解除 ${id} 熔断并完成重连` };
+                  state.manageToast = { tone: 'info', spinning: false, text: t('host.diag.resetCircuitDone', { id }) };
                 });
                 return;
               }
               if (meta?.health) {
                 meta.health = { ...meta.health, crashesInWindow: 0, circuitOpen: false };
               }
-              state.manageToast = { tone: 'info', spinning: false, text: `已重置 ${id} 熔断计数` };
+              state.manageToast = { tone: 'info', spinning: false, text: t('host.diag.resetCircuitCountDone', { id }) };
               renderSettingsBody();
             });
             right.appendChild(resetBtn);
@@ -18227,7 +18199,7 @@
 
       const anchorSub = doc.createElement('div');
       anchorSub.className = 'ag-diag-subhead';
-      anchorSub.textContent = `宿主锚点状态（${matchedCount}/${results.length} 命中）`;
+      anchorSub.textContent = t('host.diag.anchorSubhead', { matched: matchedCount, total: results.length });
       detailBody.appendChild(anchorSub);
 
       const anchorWrap = doc.createElement('div');
@@ -18235,7 +18207,7 @@
       if (visibleAnchors.length === 0) {
         const empty = doc.createElement('div');
         empty.className = 'ag-sv-empty';
-        empty.textContent = `未找到匹配「${state.settingsSearchQuery}」的宿主锚点`;
+        empty.textContent = t('host.diag.noMatchingAnchors', { query: state.settingsSearchQuery });
         anchorWrap.appendChild(empty);
       } else {
         const grid = doc.createElement('div');
@@ -18251,7 +18223,7 @@
           const statusChip = doc.createElement('span');
           statusChip.className = 'ag-chip';
           statusChip.setAttribute('data-tone', r.hit ? 'accent' : 'warn');
-          statusChip.textContent = r.hit ? '命中' : '未命中';
+          statusChip.textContent = r.hit ? t('host.diag.anchorHit') : t('host.diag.anchorMiss');
           cell.appendChild(nameEl);
           cell.appendChild(statusChip);
           grid.appendChild(cell);
@@ -18367,7 +18339,7 @@
       refreshHealthBtn.disabled = Boolean(state.hostHealthLoading) || !hasBridge;
       refreshHealthBtn.appendChild(createIconEl('refresh'));
       const refreshLbl = doc.createElement('span');
-      refreshLbl.textContent = state.hostHealthLoading ? '刷新中...' : '刷新健康快照';
+      refreshLbl.textContent = state.hostHealthLoading ? t('host.safeMode.refreshing') : t('host.safeMode.refreshBtn');
       refreshHealthBtn.appendChild(refreshLbl);
       refreshHealthBtn.addEventListener('click', () => {
         void fetchHostHealth({ reportFirst: true });
@@ -18378,7 +18350,7 @@
       exitSafeViewBtn.type = 'button';
       exitSafeViewBtn.id = 'agy-safe-mode-manage-btn';
       exitSafeViewBtn.className = 'ag-btn';
-      exitSafeViewBtn.textContent = '插件管理';
+      exitSafeViewBtn.textContent = t('host.safeMode.managePluginsBtn');
       exitSafeViewBtn.addEventListener('click', () => {
         state.safeModeViewOpen = false;
         renderSettingsBody();
@@ -18386,8 +18358,8 @@
       summaryActions.appendChild(exitSafeViewBtn);
 
       const faultSection = createSectionBlock(
-        '异常摘要与升级记录',
-        '独立诊断视图：汇总后台服务健康状态与页面实时检测结果。',
+        t('host.safeMode.faultSectionTitle'),
+        t('host.safeMode.faultSectionDesc'),
         summaryActions
       );
       faultSection.id = 'agy-safe-mode-diagnostics-view';
@@ -18410,22 +18382,22 @@
       const bTitle = doc.createElement('span');
       bTitle.className = 'ag-sm-banner-title';
       bTitle.textContent = hasFault
-        ? `当前异常：${fault?.code || (safeStatus.topbarMissing ? 'topbar_missing' : (safeStatus.settingsInjectionFailed ? 'settings_injection_failed' : 'plugin_error'))}`
-        : '当前无活动故障';
+        ? t('host.safeMode.currentFault', { code: fault?.code || (safeStatus.topbarMissing ? 'topbar_missing' : (safeStatus.settingsInjectionFailed ? 'settings_injection_failed' : 'plugin_error')) })
+        : t('host.safeMode.noActiveFault');
       titleRow.appendChild(bTitle);
 
       if (fault?.exceeded5s) {
         const exChip = doc.createElement('span');
         exChip.className = 'ag-chip';
         exChip.setAttribute('data-tone', 'danger');
-        exChip.textContent = '>5s 告警';
+        exChip.textContent = t('host.safeMode.alertOver5s');
         titleRow.appendChild(exChip);
       }
       if (fault?.active) {
         const durChip = doc.createElement('span');
         durChip.className = 'ag-chip';
         durChip.setAttribute('data-tone', 'warn');
-        durChip.textContent = `持续 ${formatHealthDuration(fault.durationMs)}`;
+        durChip.textContent = t('host.safeMode.durationLabel', { duration: formatHealthDuration(fault.durationMs) });
         titleRow.appendChild(durChip);
       }
       bannerMain.appendChild(titleRow);
@@ -18433,11 +18405,11 @@
       const bDesc = doc.createElement('div');
       bDesc.className = 'ag-sm-banner-desc';
       const reasonParts = [];
-      if (fault?.reason) reasonParts.push(`后台服务：${fault.reason}`);
-      if (safeStatus.reasons.length > 0) reasonParts.push(`界面检测：${safeStatus.reasons.join('；')}`);
-      if (fault?.since) reasonParts.push(`开始于 ${fault.since}`);
-      if (state.hostHealthError) reasonParts.push(`状态获取失败：${state.hostHealthError}`);
-      bDesc.textContent = reasonParts.length > 0 ? reasonParts.join(' · ') : '所有核心锚点与插件均运行正常。';
+      if (fault?.reason) reasonParts.push(t('host.safeMode.daemonReason', { reason: fault.reason }));
+      if (safeStatus.reasons.length > 0) reasonParts.push(t('host.safeMode.uiReason', { reasons: safeStatus.reasons.join('; ') }));
+      if (fault?.since) reasonParts.push(t('host.safeMode.sinceLabel', { since: fault.since }));
+      if (state.hostHealthError) reasonParts.push(t('host.safeMode.statusFetchFailed', { error: state.hostHealthError }));
+      bDesc.textContent = reasonParts.length > 0 ? reasonParts.join(' · ') : t('host.safeMode.allHealthyDesc');
       bannerMain.appendChild(bDesc);
 
       banner.appendChild(bannerMain);
@@ -18446,7 +18418,7 @@
       const upgradeSub = doc.createElement('div');
       upgradeSub.className = 'ag-diag-subhead';
       const upgradeEvents = Array.isArray(health?.antigravity?.upgradeEvents) ? health.antigravity.upgradeEvents : [];
-      upgradeSub.textContent = `近期版本升级事件（${upgradeEvents.length}）`;
+      upgradeSub.textContent = t('host.safeMode.upgradeSubhead', { count: upgradeEvents.length });
       faultCard.appendChild(upgradeSub);
 
       const upgradeList = doc.createElement('div');
@@ -18455,7 +18427,7 @@
       if (upgradeEvents.length === 0) {
         const emptyUp = doc.createElement('div');
         emptyUp.className = 'ag-sv-empty';
-        emptyUp.textContent = '暂无近期版本升级事件';
+        emptyUp.textContent = t('host.safeMode.noUpgradeEvents');
         upgradeList.appendChild(emptyUp);
       } else {
         for (const ev of upgradeEvents) {
@@ -18488,11 +18460,11 @@
       const anchorRows = buildMergedAnchorRows(health, queryLower);
       const healthyAnchors = anchorRows.filter((r) => r.status === 'ok').length;
       const missingAnchorsCount = anchorRows.length - healthyAnchors;
-      const probeSourceLabel = health?.injection?.probeSource === 'static' ? '静态配置' : '实时检测';
+      const probeSourceLabel = health?.injection?.probeSource === 'static' ? t('host.safeMode.probeStatic') : t('host.safeMode.probeLive');
 
       const anchorSection = createSectionBlock(
-        `页面锚点检测（正常 ${healthyAnchors}/${anchorRows.length} · 缺失 ${missingAnchorsCount}）`,
-        `检测来源：${probeSourceLabel} · 逐项展示匹配规则与影响插件。`
+        t('host.safeMode.anchorSectionTitle', { healthy: healthyAnchors, total: anchorRows.length, missing: missingAnchorsCount }),
+        t('host.safeMode.anchorSectionDesc', { source: probeSourceLabel })
       );
       const anchorCard = doc.createElement('div');
       anchorCard.className = 'settings-card-box';
@@ -18506,7 +18478,7 @@
 
       const thead = doc.createElement('thead');
       const headRow = doc.createElement('tr');
-      for (const colTitle of ['锚点', '状态', '匹配规则', '影响插件']) {
+      for (const colTitle of [t('host.safeMode.colAnchor'), t('host.safeMode.colStatus'), t('host.safeMode.colSelector'), t('host.safeMode.colAffected')]) {
         const th = doc.createElement('th');
         th.textContent = colTitle;
         headRow.appendChild(th);
@@ -18518,7 +18490,7 @@
       if (anchorRows.length === 0) {
         const tr = doc.createElement('tr');
         const td = doc.createElement('td');
-        td.textContent = '暂无锚点检测数据';
+        td.textContent = t('host.safeMode.noAnchorData');
         tr.appendChild(td);
         tbody.appendChild(tr);
       } else {
@@ -18535,12 +18507,12 @@
           const sChip = doc.createElement('span');
           sChip.className = 'ag-chip';
           sChip.setAttribute('data-tone', row.status === 'ok' ? 'accent' : 'danger');
-          sChip.textContent = row.status === 'ok' ? '正常' : '缺失';
+          sChip.textContent = row.status === 'ok' ? t('host.safeMode.anchorOk') : t('host.safeMode.anchorMissing');
           tdStatus.appendChild(sChip);
 
           const tdSel = doc.createElement('td');
           tdSel.className = 'ag-sm-mono';
-          tdSel.textContent = row.matchedSelector || '未匹配';
+          tdSel.textContent = row.matchedSelector || t('host.safeMode.unmatched');
 
           const tdAffected = doc.createElement('td');
           tdAffected.textContent = row.affectedPlugins.length > 0 ? row.affectedPlugins.join(', ') : '—';
@@ -18561,8 +18533,8 @@
       // 3. 插件健康列表
       const pluginRows = buildMergedPluginHealthRows(health, queryLower);
       const pluginSection = createSectionBlock(
-        `插件健康列表（${pluginRows.length}）`,
-        '展示每个插件的后台服务状态、界面挂载状态、受缺失锚点影响情况与最近错误日志。'
+        t('host.safeMode.pluginSectionTitle', { count: pluginRows.length }),
+        t('host.safeMode.pluginSectionDesc')
       );
       const pluginCard = doc.createElement('div');
       pluginCard.className = 'settings-card-box';
@@ -18573,7 +18545,7 @@
       if (pluginRows.length === 0) {
         const emptyPl = doc.createElement('div');
         emptyPl.className = 'ag-sv-empty';
-        emptyPl.textContent = '暂无已安装或已挂载插件';
+        emptyPl.textContent = t('host.safeMode.noPlugins');
         pluginList.appendChild(emptyPl);
       } else {
         for (const p of pluginRows) {
@@ -18594,21 +18566,21 @@
           const chips = doc.createElement('div');
           chips.className = 'ag-plugin-actions';
           const nodeStateLabels = {
-            active: '运行中',
-            not_applicable: '仅界面',
-            inactive: '未启动',
-            error: '异常',
-            starting: '启动中',
-            stopped: '已停止'
+            active: t('host.safeMode.nodeActive'),
+            not_applicable: t('host.safeMode.nodeUiOnly'),
+            inactive: t('host.safeMode.nodeInactive'),
+            error: t('host.safeMode.nodeError'),
+            starting: t('host.safeMode.nodeStarting'),
+            stopped: t('host.safeMode.nodeStopped')
           };
           const nodeChip = doc.createElement('span');
           nodeChip.className = 'ag-chip';
           nodeChip.setAttribute('data-tone', p.nodeState === 'error' || p.nodeState === 'inactive' ? 'danger' : (p.nodeState === 'active' ? 'accent' : 'muted'));
-          nodeChip.textContent = `后台：${nodeStateLabels[p.nodeState] || p.nodeState}`;
+          nodeChip.textContent = t('host.safeMode.backendStatus', { status: nodeStateLabels[p.nodeState] || p.nodeState });
           const renChip = doc.createElement('span');
           renChip.className = 'ag-chip';
           renChip.setAttribute('data-tone', p.rendererMounted ? 'accent' : (p.enabled ? 'warn' : 'muted'));
-          renChip.textContent = `界面：${p.rendererMounted ? '已挂载' : '未挂载'}`;
+          renChip.textContent = t('host.safeMode.uiStatus', { status: p.rendererMounted ? t('host.safeMode.uiMounted') : t('host.safeMode.uiUnmounted') });
           chips.appendChild(nodeChip);
           chips.appendChild(renChip);
 
@@ -18619,14 +18591,14 @@
           if (p.affectedByMissingAnchors.length > 0) {
             const aff = doc.createElement('span');
             aff.className = 'ag-sv-row-desc';
-            aff.textContent = `缺失依赖锚点：${p.affectedByMissingAnchors.join(', ')}`;
+            aff.textContent = t('host.safeMode.missingAnchors', { anchors: p.affectedByMissingAnchors.join(', ') });
             item.appendChild(aff);
           }
 
           if (p.lastError) {
             const errLine = doc.createElement('span');
             errLine.className = 'ag-sv-row-desc ag-plugin-meta-danger';
-            errLine.textContent = `最近错误：${p.lastError}`;
+            errLine.textContent = t('host.safeMode.lastError', { error: p.lastError });
             item.appendChild(errLine);
           }
 
@@ -18646,8 +18618,8 @@
 
       // 4. 后台服务 / Antigravity / 调试连接摘要
       const sysSection = createSectionBlock(
-        '后台服务 / Antigravity / 调试连接摘要',
-        '展示环境变量隔离状态、客户端版本与调试端口开关、以及调试窗口连接明细。'
+        t('host.safeMode.sysSectionTitle'),
+        t('host.safeMode.sysSectionDesc')
       );
       const sysCard = doc.createElement('div');
       sysCard.className = 'settings-card-box';
@@ -18659,24 +18631,29 @@
       const dInfo = health?.daemon;
       const envIsolationText = dInfo
         ? (dInfo.hasSessionEnvPollution
-          ? `存在异常（${(dInfo.inheritedSessionVars || []).join(', ') || '未知'}）`
-          : `已隔离（继承变量：${(dInfo.inheritedSessionVars || []).length}）`)
-        : '未知（未连接后台服务）';
+          ? t('host.safeMode.envPolluted', { vars: (dInfo.inheritedSessionVars || []).join(', ') || t('host.common.unknownError') })
+          : t('host.safeMode.envIsolated', { count: (dInfo.inheritedSessionVars || []).length }))
+        : t('host.safeMode.envUnknown');
       appendKvCardItem(
         kvGrid,
-        '后台服务与环境隔离',
+        t('host.safeMode.daemonIsolationLabel'),
         dInfo
-          ? `进程 ${dInfo.pid ?? '—'} · 端口 ${dInfo.bridgePort ?? '—'} · ${envIsolationText}`
-          : `本地端口 ${state.bridgePort || '—'} · ${envIsolationText}`
+          ? t('host.safeMode.daemonIsolationVal', { pid: dInfo.pid ?? '—', port: dInfo.bridgePort ?? '—', env: envIsolationText })
+          : t('host.safeMode.localPortVal', { port: state.bridgePort || '—', env: envIsolationText })
       );
 
       const aInfo = health?.antigravity;
       appendKvCardItem(
         kvGrid,
-        'Antigravity 进程',
+        t('host.safeMode.agProcessLabel'),
         aInfo
-          ? `v${aInfo.version || state.antigravityVersion} · 进程 ${aInfo.pid ?? '—'} · 调试端口${aInfo.hasDebugSwitch ? '已开启' : '未开启'} · ${aInfo.running ? '运行中' : '未运行'}`
-          : `v${state.antigravityVersion} · 暂无进程快照`
+          ? t('host.safeMode.agProcessVal', {
+              version: aInfo.version || state.antigravityVersion,
+              pid: aInfo.pid ?? '—',
+              debugSwitch: aInfo.hasDebugSwitch ? t('host.safeMode.debugOn') : t('host.safeMode.debugOff'),
+              running: aInfo.running ? t('host.safeMode.running') : t('host.safeMode.notRunning')
+            })
+          : t('host.safeMode.agProcessNoSnap', { version: state.antigravityVersion })
       );
 
       const cInfo = health?.cdp;
@@ -18684,16 +18661,25 @@
       const filteredTargets = Array.isArray(cInfo?.targets?.filtered) ? cInfo.targets.filtered : [];
       appendKvCardItem(
         kvGrid,
-        '调试连接（CDP）与窗口',
+        t('host.safeMode.cdpLabel'),
         cInfo
-          ? `端口 ${cInfo.port ?? '—'} · ${cInfo.reachable ? '已连通' : '无法连接'} · 已接入 ${matchedTargets.length} / 已忽略 ${filteredTargets.length}`
-          : '暂无调试连接快照'
+          ? t('host.safeMode.cdpVal', {
+              port: cInfo.port ?? '—',
+              reach: cInfo.reachable ? t('host.safeMode.cdpReachable') : t('host.safeMode.cdpUnreachable'),
+              matched: matchedTargets.length,
+              filtered: filteredTargets.length
+            })
+          : t('host.safeMode.cdpNoSnap')
       );
 
       appendKvCardItem(
         kvGrid,
-        '界面注入与最近重启',
-        `已注入窗口 ${health?.injection?.injectedCount ?? 0} · 最近重启：${aInfo?.lastRelaunch?.status || '—'}${aInfo?.lastRelaunch?.reason ? `（${aInfo.lastRelaunch.reason}）` : ''}`
+        t('host.safeMode.injectionLabel'),
+        t('host.safeMode.injectionVal', {
+          count: health?.injection?.injectedCount ?? 0,
+          status: aInfo?.lastRelaunch?.status || '—',
+          reason: aInfo?.lastRelaunch?.reason ? (isEnLocale() ? ` (${aInfo.lastRelaunch.reason})` : `（${aInfo.lastRelaunch.reason}）`) : ''
+        })
       );
 
       sysCard.appendChild(kvGrid);
@@ -18701,14 +18687,14 @@
       if (matchedTargets.length > 0 || filteredTargets.length > 0) {
         const cdpSub = doc.createElement('div');
         cdpSub.className = 'ag-diag-subhead';
-        cdpSub.textContent = `调试窗口地址明细（已接入 ${matchedTargets.length} · 已忽略 ${filteredTargets.length}）`;
+        cdpSub.textContent = t('host.safeMode.cdpSubhead', { matched: matchedTargets.length, filtered: filteredTargets.length });
         sysCard.appendChild(cdpSub);
 
         const cdpList = doc.createElement('div');
         cdpList.id = 'agy-safe-mode-cdp-targets';
         cdpList.className = 'ag-sm-list';
 
-        for (const t of matchedTargets) {
+        for (const tTarget of matchedTargets) {
           const item = doc.createElement('div');
           item.className = 'ag-sm-list-item';
           item.setAttribute('data-cdp-target-kind', 'matched');
@@ -18716,11 +18702,11 @@
           head.className = 'ag-sm-list-head';
           const urlEl = doc.createElement('span');
           urlEl.className = 'ag-sm-mono';
-          urlEl.textContent = t.url || '(no url)';
+          urlEl.textContent = tTarget.url || '(no url)';
           const chip = doc.createElement('span');
           chip.className = 'ag-chip';
           chip.setAttribute('data-tone', 'accent');
-          chip.textContent = `已接入 (${t.type || 'page'})`;
+          chip.textContent = t('host.safeMode.cdpMatchedChip', { type: tTarget.type || 'page' });
           head.appendChild(urlEl);
           head.appendChild(chip);
           item.appendChild(head);
@@ -18739,7 +18725,7 @@
           const chip = doc.createElement('span');
           chip.className = 'ag-chip';
           chip.setAttribute('data-tone', 'warn');
-          chip.textContent = `已忽略：${f.filterReason}`;
+          chip.textContent = t('host.safeMode.cdpIgnoredChip', { reason: f.filterReason });
           head.appendChild(urlEl);
           head.appendChild(chip);
           item.appendChild(head);
@@ -19096,66 +19082,82 @@
       return count;
     }
 
+    function refreshAllHostLocaleViews() {
+      if (typeof win?.__AGYPluginPermissionsOnUpdate === 'function') {
+        try { win.__AGYPluginPermissionsOnUpdate(); } catch {}
+      }
+      if (settingsBtnEl) {
+        settingsBtnEl.setAttribute('title', state.updateInfo?.hasUpdate ? t('host.topbar.settingsUpdateAvailable') : t('host.topbar.settingsTitle'));
+        settingsBtnEl.setAttribute('aria-label', t('host.topbar.settingsTitle'));
+        const lbl = settingsBtnEl.querySelector?.('.ag-unit-label');
+        if (lbl) lbl.textContent = t('host.topbar.settingsTitle');
+      }
+      if (pluginAlertPopoverEl) {
+        const alTitle = pluginAlertPopoverEl.querySelector?.('#agy-plugin-alert-title');
+        if (alTitle) alTitle.textContent = t('host.alerts.title');
+        const alAct = pluginAlertPopoverEl.querySelector?.('#agy-alert-activate-all-btn');
+        if (alAct) alAct.textContent = t('host.alerts.retryAll');
+        const alDiag = pluginAlertPopoverEl.querySelector?.('#agy-alert-open-diag-btn');
+        if (alDiag) alDiag.textContent = t('host.alerts.runDiagnostics');
+      }
+      if (overflowMenuEl) {
+        const ovSet = overflowMenuEl.querySelector?.('[data-popover-settings="host"]');
+        if (ovSet) {
+          ovSet.setAttribute('title', t('host.common.settings'));
+          ovSet.setAttribute('aria-label', t('host.common.settings'));
+        }
+        const ovCls = overflowMenuEl.querySelector?.('[data-popover-close="__overflow__"]');
+        if (ovCls) {
+          ovCls.setAttribute('title', t('host.common.close'));
+          ovCls.setAttribute('aria-label', t('host.common.close'));
+        }
+      }
+      if (state.rightSidebarEntries.has('__host__:external-agents')) {
+        updateRightSidebarEntryImpl('__host__', 'external-agents', {
+          label: t('host.externalAgents.label'),
+          title: t('host.externalAgents.panelTitle'),
+          panelTitle: t('host.externalAgents.label')
+        });
+      }
+      renderUnits();
+      evaluateSafeMode();
+      if (state.settingsMode !== 'closed') {
+        renderSettingsView();
+      }
+      if (state.rightSidebarEntries.size > 0) {
+        renderRightSidebarEntries();
+      }
+      if (state.settingsPageInjections.size > 0) {
+        for (const spRec of state.settingsPageInjections.values()) {
+          if (spRec.mounted) spRec.dirty = true;
+        }
+        syncSettingsPageInjections();
+      }
+    }
+
     function setStickyStateImpl(key, val) {
       const prev = state.stickyState.get(key);
       const next = { value: val, version: prev ? prev.version + 1 : 1 };
       state.stickyState.set(key, next);
       if (key === 'state:host.locale@1' && val && typeof val === 'object') {
-        const nextLocale = String(val.bcp47 || val.locale || val.lang || '').trim();
+        const rawLocale = String(val.bcp47 || val.locale || val.lang || '').trim();
+        const nextLocale = _i18n?.normalizeLocale ? _i18n.normalizeLocale(rawLocale) : rawLocale;
         if (nextLocale && nextLocale !== state.locale) {
           state.locale = nextLocale;
+          _i18n?.setLocale?.(state.locale);
           if (win && typeof win === 'object') {
             win.__AGYHostLocale = state.locale;
           }
-          if (typeof win?.__AGYPluginPermissionsOnUpdate === 'function') {
-            try { win.__AGYPluginPermissionsOnUpdate(); } catch {}
+          if (_i18n && typeof _i18n.hasLocaleBundle === 'function' && !_i18n.hasLocaleBundle(nextLocale) && hasBridgeAvailable()) {
+            void _i18n.ensureLocaleLoaded(nextLocale, (loc) => hostBridgePost('/host/i18n/bundle', { locale: loc }))
+              .then((loaded) => {
+                if (loaded && !state.disposed && state.locale === nextLocale) {
+                  refreshAllHostLocaleViews();
+                }
+              })
+              .catch(() => {});
           }
-          if (settingsBtnEl) {
-            settingsBtnEl.setAttribute('title', state.updateInfo?.hasUpdate ? tHost('Agy-Daddy 设置（有新版本可用）', 'Agy-Daddy Settings (Update available)') : tHost('Agy-Daddy 设置', 'Agy-Daddy Settings'));
-            settingsBtnEl.setAttribute('aria-label', tHost('Agy-Daddy 设置', 'Agy-Daddy Settings'));
-            const lbl = settingsBtnEl.querySelector?.('.ag-unit-label');
-            if (lbl) lbl.textContent = tHost('Agy-Daddy 设置', 'Agy-Daddy Settings');
-          }
-          if (pluginAlertPopoverEl) {
-            const alTitle = pluginAlertPopoverEl.querySelector?.('#agy-plugin-alert-title');
-            if (alTitle) alTitle.textContent = tHost('插件异常通知', 'Plugin Alerts');
-            const alAct = pluginAlertPopoverEl.querySelector?.('#agy-alert-activate-all-btn');
-            if (alAct) alAct.textContent = tHost('全部重试激活', 'Retry All');
-            const alDiag = pluginAlertPopoverEl.querySelector?.('#agy-alert-open-diag-btn');
-            if (alDiag) alDiag.textContent = tHost('运行诊断', 'Run Diagnostics');
-          }
-          if (overflowMenuEl) {
-            const ovSet = overflowMenuEl.querySelector?.('[data-popover-settings="host"]');
-            if (ovSet) {
-              ovSet.setAttribute('title', tHost('设置', 'Settings'));
-              ovSet.setAttribute('aria-label', tHost('设置', 'Settings'));
-            }
-            const ovCls = overflowMenuEl.querySelector?.('[data-popover-close="__overflow__"]');
-            if (ovCls) {
-              ovCls.setAttribute('title', tHost('关闭', 'Close'));
-              ovCls.setAttribute('aria-label', tHost('关闭', 'Close'));
-            }
-          }
-          if (state.rightSidebarEntries.has('__host__:external-agents')) {
-            updateRightSidebarEntryImpl('__host__', 'external-agents', {
-              label: tHost('外部 Agent', 'External Agents'),
-              title: tHost('外部 Agent 面板', 'External Agents Panel'),
-              panelTitle: tHost('外部 Agent', 'External Agents')
-            });
-          }
-          renderUnits();
-          if (state.settingsMode !== 'closed') {
-            renderSettingsView();
-          }
-          if (state.rightSidebarEntries.size > 0) {
-            renderRightSidebarEntries();
-          }
-          if (state.settingsPageInjections.size > 0) {
-            for (const spRec of state.settingsPageInjections.values()) {
-              if (spRec.mounted) spRec.dirty = true;
-            }
-            syncSettingsPageInjections();
-          }
+          refreshAllHostLocaleViews();
         }
       } else if (key === 'state:host.updates@1' && isPlainObject(val)) {
         syncUpdateSummaryState(val, state.updatesStatus?.targets?.host || null);
@@ -20586,7 +20588,7 @@
           const activeInp = rootContainer?.querySelector?.('[data-shortcut-input][data-recording="true"]');
           if (activeInp) {
             activeInp.removeAttribute?.('data-recording');
-            activeInp.placeholder = '未设置（点击录入）';
+            activeInp.placeholder = t('host.shortcut.unsetPlaceholder');
             activeInp.blur?.();
           }
         }
@@ -20843,7 +20845,7 @@
         if (settingsBtnEl) {
           settingsBtnEl.setAttribute(
             'title',
-            state.updateInfo.hasUpdate ? 'Agy-Daddy 设置（有新版本可用）' : 'Agy-Daddy 设置'
+            state.updateInfo.hasUpdate ? t('host.topbar.settingsUpdateAvailable') : t('host.topbar.settingsTitle')
           );
         }
         if (state.auxSidebarExpanded) {

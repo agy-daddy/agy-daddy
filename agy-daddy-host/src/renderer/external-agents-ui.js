@@ -7,21 +7,27 @@
     return sp;
   }
 
-  function isEnLocale(locale) {
-    const s = String(locale || '').trim().toLowerCase();
-    return Boolean(s) && !s.startsWith('zh');
+  const _i18n = (typeof require === 'function' ? require('./host-i18n') : null) || root.__AGY_HOST_I18N__;
+
+  function resolveLoc(locale) {
+    const raw = locale !== undefined && locale !== null ? locale : (root?.__AGYHostLocale || 'zh-CN');
+    return _i18n ? _i18n.normalizeLocale(raw, 'zh-CN') : 'zh-CN';
+  }
+
+  function tAgent(key, vars, locale) {
+    return _i18n ? _i18n.t(key, vars, resolveLoc(locale)) : key;
   }
 
   function formatStatusLabel(status, locale = '') {
-    const en = isEnLocale(locale);
+    const loc = resolveLoc(locale);
     switch (status) {
-      case 'running': return en ? 'Running...' : '运行中...';
-      case 'completed': return en ? 'Completed' : '已完成';
-      case 'cancelled': return en ? 'Cancelled' : '已取消';
-      case 'timed_out': return en ? 'Timed out' : '已超时';
-      case 'stopped': return en ? 'Stopped' : '已停止';
-      case 'error': return en ? 'Error' : '出错';
-      default: return en ? 'Idle' : '空闲';
+      case 'running': return tAgent('agents.status.running', null, loc);
+      case 'completed': return tAgent('agents.status.completed', null, loc);
+      case 'cancelled': return tAgent('agents.status.cancelled', null, loc);
+      case 'timed_out': return tAgent('agents.status.timed_out', null, loc);
+      case 'stopped': return tAgent('agents.status.stopped', null, loc);
+      case 'error': return tAgent('agents.status.error', null, loc);
+      default: return tAgent('agents.status.idle', null, loc);
     }
   }
 
@@ -39,13 +45,7 @@
 
   function pickLabel(val, fallback = '', locale = '') {
     if (typeof val === 'string' && val.trim()) return val.trim();
-    if (val && typeof val === 'object') {
-      if (locale && val[locale]) return String(val[locale]);
-      if (isEnLocale(locale)) {
-        return String(val.en || val['en-US'] || val['zh-CN'] || Object.values(val)[0] || fallback);
-      }
-      return String(val['zh-CN'] || val.en || Object.values(val)[0] || fallback);
-    }
+    if (_i18n) return _i18n.pickLocaleText(val, fallback, resolveLoc(locale));
     return fallback;
   }
 
@@ -54,8 +54,11 @@
       return steps.map((s) => String(s || '').trim()).filter(Boolean);
     }
     if (steps && typeof steps === 'object') {
+      const norm = resolveLoc(locale);
+      const zh = norm === 'zh-CN' || norm === 'zh-TW';
       const candidate = (locale && Array.isArray(steps[locale]) ? steps[locale] : null)
-        || (isEnLocale(locale) ? (steps.en || steps['en-US'] || steps['zh-CN']) : (steps['zh-CN'] || steps.en))
+        || (Array.isArray(steps[norm]) ? steps[norm] : null)
+        || (zh ? (steps['zh-CN'] || steps.en) : (steps.en || steps['en-US'] || steps['zh-CN']))
         || Object.values(steps).find((v) => Array.isArray(v));
       if (Array.isArray(candidate)) {
         return candidate.map((s) => String(s || '').trim()).filter(Boolean);
@@ -101,7 +104,7 @@
 
   function collectContextItemsFromDoc(doc, locale = '') {
     if (!doc || typeof doc.querySelectorAll !== 'function') return [];
-    const en = isEnLocale(locale);
+    const loc = resolveLoc(locale);
     const items = [];
     const seen = new Set();
     const candidates = doc.querySelectorAll(
@@ -125,7 +128,7 @@
       items.push({
         id: `ctx-${idx}`,
         role,
-        label: role === 'user' ? (en ? `User message #${idx}` : `用户消息 #${idx}`) : (en ? `Assistant reply #${idx}` : `助手回复 #${idx}`),
+        label: role === 'user' ? tAgent('agents.snippet.user', { idx }, loc) : tAgent('agents.snippet.assistant', { idx }, loc),
         text: raw.slice(0, 4000)
       });
       if (items.length >= 20) break;
@@ -176,7 +179,7 @@
     wrap.className = 'ag-sv-stack';
     panelBodyEl.appendChild(wrap);
 
-    const L = (zh, en) => (isEnLocale(state.locale) ? en : zh);
+    const T = (key, vars) => tAgent(key, vars, state.locale);
     let unsubLocale = null;
     if (typeof ctx.subscribeLocale === 'function') {
       unsubLocale = ctx.subscribeLocale((nextVal) => {
@@ -332,12 +335,12 @@
       adapterHead.style.justifyContent = 'space-between';
       const adapterLbl = doc.createElement('span');
       adapterLbl.className = 'ag-sv-row-title';
-      adapterLbl.textContent = L('外部 Agent 运行时', 'External Agent Runtime');
+      adapterLbl.textContent = T('agents.runtimeLabel');
       const refreshBtn = doc.createElement('button');
       refreshBtn.type = 'button';
       refreshBtn.id = 'agy-ext-agent-refresh-btn';
       refreshBtn.className = 'ag-btn';
-      refreshBtn.textContent = state.loading ? L('刷新中...', 'Refreshing...') : L('刷新', 'Refresh');
+      refreshBtn.textContent = state.loading ? T('agents.refreshing') : T('agents.refresh');
       refreshBtn.disabled = state.loading;
       refreshBtn.addEventListener('click', () => { void refreshState(); });
       adapterHead.appendChild(adapterLbl);
@@ -348,16 +351,13 @@
         const emptyHint = doc.createElement('div');
         emptyHint.id = 'agy-ext-agent-empty';
         emptyHint.className = 'ag-sv-row-desc';
-        emptyHint.textContent = L(
-          '暂无可用的外部 Agent。请在「通用」设置中启用 pi-agent 等外部 Agent 插件。',
-          'No external agents available. Enable pi-agent or another external agent plugin in General settings.'
-        );
+        emptyHint.textContent = T('agents.emptyHint');
         adapterCard.appendChild(emptyHint);
       } else {
         const select = doc.createElement('select');
         select.id = 'agy-ext-agent-adapter';
         select.className = 'ag-select';
-        select.setAttribute('aria-label', L('选择外部 Agent 运行时', 'Select external agent runtime'));
+        select.setAttribute('aria-label', T('agents.selectRuntimeAria'));
         for (const a of state.adapters) {
           const opt = doc.createElement('option');
           const value = a.fullId || a.id;
@@ -399,15 +399,15 @@
           const res = await ctx.saveBinPath(selectedAdapter, normalized);
           if (state.disposed) return;
           if (res && res.ok === false) {
-            state.binPathError = (Array.isArray(res.errors) && res.errors[0]) || res.error || L('保存路径失败', 'Failed to save path');
+            state.binPathError = (Array.isArray(res.errors) && res.errors[0]) || res.error || T('agents.savePathFailed');
             state.binPathSaving = false;
             render();
             return;
           }
           state.binPathDraft = normalized;
           state.binPathNotice = normalized
-            ? L('已保存路径并重新检测', 'Saved path and rechecked')
-            : L('已恢复自动探测', 'Restored auto-detection');
+            ? T('agents.savePathOk')
+            : T('agents.resetAutoDetectOk');
           state.binPathSaving = false;
           await refreshState();
         } catch (err) {
@@ -428,7 +428,7 @@
         const lbl = doc.createElement('div');
         lbl.className = 'ag-sv-row-desc';
         lbl.style.marginBottom = '4px';
-        lbl.textContent = L('手动指定可执行文件路径（留空则自动探测）：', 'Custom executable path (leave empty to auto-detect):');
+        lbl.textContent = T('agents.customPathLabel');
         editorBox.appendChild(lbl);
 
         const inputRow = doc.createElement('div');
@@ -440,11 +440,8 @@
         pathInput.id = 'agy-ext-agent-binpath-input';
         pathInput.className = 'ag-input';
         pathInput.style.flex = '1';
-        pathInput.setAttribute('aria-label', L('外部 Agent 可执行文件路径', 'External agent executable path'));
-        pathInput.placeholder = L(
-          `输入 ${availability?.command || 'pi'} 绝对路径（如 /opt/homebrew/bin/pi）`,
-          `Enter ${availability?.command || 'pi'} absolute path (e.g. /opt/homebrew/bin/pi)`
-        );
+        pathInput.setAttribute('aria-label', T('agents.executablePathAria'));
+        pathInput.placeholder = T('agents.executablePathPlaceholder', { cmd: availability?.command || 'pi' });
         pathInput.value = state.binPathDraft;
         pathInput.disabled = state.binPathSaving || state.binPathBrowsing;
         pathInput.addEventListener('input', () => {
@@ -462,7 +459,7 @@
           browseBtn.type = 'button';
           browseBtn.id = 'agy-ext-agent-browse-btn';
           browseBtn.className = 'ag-btn';
-          browseBtn.textContent = state.binPathBrowsing ? L('选择中...', 'Selecting...') : L('浏览选择', 'Browse');
+          browseBtn.textContent = state.binPathBrowsing ? T('agents.browsing') : T('agents.browse');
           browseBtn.disabled = state.binPathSaving || state.binPathBrowsing;
           browseBtn.addEventListener('click', () => {
             void (async () => {
@@ -471,11 +468,11 @@
               render();
               try {
                 const res = await ctx.browseExecutable({
-                  prompt: L(`选择 ${availability?.command || 'CLI'} 可执行文件`, `Select ${availability?.command || 'CLI'} executable`)
+                  prompt: T('agents.browsePrompt', { cmd: availability?.command || 'CLI' })
                 });
                 if (state.disposed) return;
                 if (res && res.ok === false) {
-                  state.binPathError = res.error || L('选择路径失败', 'Failed to select path');
+                  state.binPathError = res.error || T('agents.browseFailed');
                   state.binPathBrowsing = false;
                   render();
                   return;
@@ -509,7 +506,7 @@
         saveBtn.type = 'button';
         saveBtn.id = 'agy-ext-agent-save-binpath-btn';
         saveBtn.className = 'ag-btn ag-btn-primary';
-        saveBtn.textContent = state.binPathSaving ? L('保存中...', 'Saving...') : L('保存并重新检测', 'Save & Recheck');
+        saveBtn.textContent = state.binPathSaving ? T('agents.saving') : T('agents.saveAndRecheck');
         saveBtn.disabled = state.binPathSaving || state.binPathBrowsing;
         saveBtn.addEventListener('click', () => {
           void saveAndRecheckBinPath(state.binPathDraft);
@@ -521,7 +518,7 @@
           clearBtn.type = 'button';
           clearBtn.id = 'agy-ext-agent-clear-binpath-btn';
           clearBtn.className = 'ag-btn';
-          clearBtn.textContent = L('清空恢复自动探测', 'Reset Auto-Detect');
+          clearBtn.textContent = T('agents.resetAutoDetect');
           clearBtn.disabled = state.binPathSaving || state.binPathBrowsing;
           clearBtn.addEventListener('click', () => {
             void saveAndRecheckBinPath('');
@@ -560,8 +557,8 @@
         availChip.className = 'ag-chip';
         availChip.setAttribute('data-tone', isUnavailable ? 'warn' : 'ok');
         availChip.textContent = isUnavailable
-          ? L(`未检测到 CLI（${availability.command || 'unknown'}）`, `CLI not found (${availability.command || 'unknown'})`)
-          : L(`已就绪${availability.command ? `（${availability.command}）` : ''}`, `Ready${availability.command ? ` (${availability.command})` : ''}`);
+          ? T('agents.cliNotFound', { cmd: availability.command || 'unknown' })
+          : (availability.command ? T('agents.readyWithCmd', { cmd: availability.command }) : T('agents.ready'));
         if (availability.resolvedPath) {
           availChip.title = availability.resolvedPath;
         }
@@ -572,7 +569,7 @@
           editPathBtn.type = 'button';
           editPathBtn.id = 'agy-ext-agent-edit-binpath-btn';
           editPathBtn.className = 'ag-btn';
-          editPathBtn.textContent = state.binPathExpanded ? L('收起路径', 'Hide Path') : L('修改路径', 'Edit Path');
+          editPathBtn.textContent = state.binPathExpanded ? T('agents.hidePath') : T('agents.editPath');
           editPathBtn.addEventListener('click', () => {
             state.binPathExpanded = !state.binPathExpanded;
             render();
@@ -587,7 +584,7 @@
           pathLine.className = 'ag-sv-row-desc';
           pathLine.style.marginTop = '4px';
           pathLine.style.wordBreak = 'break-all';
-          pathLine.textContent = L(`当前路径：${availability.resolvedPath}`, `Current path: ${availability.resolvedPath}`);
+          pathLine.textContent = T('agents.currentPath', { path: availability.resolvedPath });
           adapterCard.appendChild(pathLine);
         }
         if (!isUnavailable && state.binPathExpanded) {
@@ -615,7 +612,7 @@
         guideTitle.className = 'ag-sv-row-title';
         guideTitle.textContent = pickLabel(
           guide.title,
-          L(`未检测到 ${checkedCmd} CLI，请先安装`, `${checkedCmd} CLI not found. Please install it first.`),
+          T('agents.installTitle', { cmd: checkedCmd }),
           state.locale
         );
         guideHead.appendChild(guideTitle);
@@ -624,7 +621,7 @@
         recheckBtn.type = 'button';
         recheckBtn.id = 'agy-ext-agent-recheck-btn';
         recheckBtn.className = 'ag-btn';
-        recheckBtn.textContent = state.loading ? L('检测中...', 'Checking...') : L('重新检测', 'Recheck');
+        recheckBtn.textContent = state.loading ? T('agents.checking') : T('agents.recheck');
         recheckBtn.disabled = state.loading;
         recheckBtn.addEventListener('click', () => { void refreshState(); });
         guideHead.appendChild(recheckBtn);
@@ -636,10 +633,7 @@
         guideSummary.style.marginTop = '4px';
         guideSummary.textContent = pickLabel(
           guide.summary,
-          L(
-            `当前环境未找到可执行命令 ${checkedCmd}，请先按以下步骤在本机完成安装，然后点击「重新检测」。`,
-            `Executable command "${checkedCmd}" was not found. Follow the steps below to install it locally, then click "Recheck".`
-          ),
+          T('agents.installSummaryFallback', { cmd: checkedCmd }),
           state.locale
         );
         guideCard.appendChild(guideSummary);
@@ -662,13 +656,13 @@
           copyBtn.type = 'button';
           copyBtn.id = 'agy-ext-agent-copy-cmd-btn';
           copyBtn.className = 'ag-btn ag-btn-primary';
-          copyBtn.textContent = L('复制安装命令', 'Copy Install Command');
+          copyBtn.textContent = T('agents.copyInstallCmd');
           copyBtn.addEventListener('click', () => {
             void copyTextSafe(doc, installCmd, ctx.copyText).then((ok) => {
               if (state.disposed) return;
               state.installCopyNotice = ok
-                ? L('已复制安装命令，请打开终端粘贴并回车执行', 'Install command copied. Paste and run it in your terminal.')
-                : L('自动复制失败，请手动选中上方命令复制', 'Copy failed. Please select and copy the command above manually.');
+                ? T('agents.copyInstallOk')
+                : T('agents.copyInstallFailed');
               render();
             });
           });
@@ -707,7 +701,7 @@
         checkedLine.id = 'agy-ext-agent-install-checked';
         checkedLine.className = 'ag-sv-row-desc';
         checkedLine.style.marginTop = '6px';
-        checkedLine.textContent = L(`当前检测命令：${checkedCmd}`, `Checked command: ${checkedCmd}`);
+        checkedLine.textContent = T('agents.checkedCommand', { cmd: checkedCmd });
         guideCard.appendChild(checkedLine);
 
         renderBinPathEditor(guideCard);
@@ -723,17 +717,14 @@
       ctxHead.style.justifyContent = 'space-between';
       const ctxTitle = doc.createElement('span');
       ctxTitle.className = 'ag-sv-row-title';
-      ctxTitle.textContent = L(
-        `上下文交接（已选 ${state.selectedContextIds.size} 条，默认不含全部历史）`,
-        `Context handoff (${state.selectedContextIds.size} selected, full history excluded by default)`
-      );
+      ctxTitle.textContent = T('agents.contextTitle', { count: state.selectedContextIds.size });
       const ctxBtns = doc.createElement('div');
       ctxBtns.className = 'ag-channels-row';
       const readCtxBtn = doc.createElement('button');
       readCtxBtn.type = 'button';
       readCtxBtn.id = 'agy-ext-agent-read-ctx-btn';
       readCtxBtn.className = 'ag-btn';
-      readCtxBtn.textContent = L('读取当前会话片段', 'Load Current Thread Snippets');
+      readCtxBtn.textContent = T('agents.loadSnippets');
       readCtxBtn.addEventListener('click', () => {
         const items = typeof ctx.collectContext === 'function'
           ? ctx.collectContext()
@@ -748,7 +739,7 @@
         clearCtxBtn.type = 'button';
         clearCtxBtn.id = 'agy-ext-agent-clear-ctx-btn';
         clearCtxBtn.className = 'ag-btn';
-        clearCtxBtn.textContent = L('清空勾选', 'Clear Selection');
+        clearCtxBtn.textContent = T('agents.clearSelection');
         clearCtxBtn.addEventListener('click', () => {
           state.selectedContextIds.clear();
           render();
@@ -778,10 +769,7 @@
           cb.addEventListener('change', () => {
             if (cb.checked) state.selectedContextIds.add(item.id);
             else state.selectedContextIds.delete(item.id);
-            ctxTitle.textContent = L(
-              `上下文交接（已选 ${state.selectedContextIds.size} 条，默认不含全部历史）`,
-              `Context handoff (${state.selectedContextIds.size} selected, full history excluded by default)`
-            );
+            ctxTitle.textContent = T('agents.contextTitle', { count: state.selectedContextIds.size });
           });
           const txt = doc.createElement('span');
           txt.className = 'ag-sv-row-desc';
@@ -802,8 +790,8 @@
       textarea.id = 'agy-ext-agent-prompt';
       textarea.className = 'ag-input';
       textarea.rows = 3;
-      textarea.setAttribute('aria-label', L('输入要交给外部 Agent 的任务', 'Enter a task for the external agent'));
-      textarea.placeholder = L('输入要交给外部 Agent 的任务...', 'Enter a task for the external agent...');
+      textarea.setAttribute('aria-label', T('agents.taskInputAria'));
+      textarea.placeholder = T('agents.taskInputPlaceholder');
       textarea.value = state.prompt;
       textarea.addEventListener('input', () => {
         state.prompt = textarea.value;
@@ -819,7 +807,7 @@
       sendBtn.type = 'button';
       sendBtn.id = 'agy-ext-agent-send-btn';
       sendBtn.className = 'ag-btn ag-btn-primary';
-      sendBtn.textContent = isRunning ? L('执行中...', 'Running...') : L('发送任务', 'Send Task');
+      sendBtn.textContent = isRunning ? T('agents.sending') : T('agents.sendTask');
       sendBtn.disabled = !state.selectedAdapterId || isRunning;
       sendBtn.addEventListener('click', () => { void handleSend(); });
       actionRow.appendChild(sendBtn);
@@ -828,7 +816,7 @@
       cancelBtn.type = 'button';
       cancelBtn.id = 'agy-ext-agent-cancel-btn';
       cancelBtn.className = 'ag-btn';
-      cancelBtn.textContent = L('取消', 'Cancel');
+      cancelBtn.textContent = T('agents.cancel');
       cancelBtn.disabled = !state.session?.sessionId || !isRunning;
       cancelBtn.addEventListener('click', () => { void handleCancel(); });
       actionRow.appendChild(cancelBtn);
@@ -837,7 +825,7 @@
       stopBtn.type = 'button';
       stopBtn.id = 'agy-ext-agent-stop-btn';
       stopBtn.className = 'ag-btn';
-      stopBtn.textContent = L('停止会话', 'Stop Session');
+      stopBtn.textContent = T('agents.stopSession');
       stopBtn.disabled = !state.session?.sessionId;
       stopBtn.addEventListener('click', () => { void handleStop(); });
       actionRow.appendChild(stopBtn);
@@ -868,14 +856,14 @@
       backfillBtn.type = 'button';
       backfillBtn.id = 'agy-ext-agent-backfill-btn';
       backfillBtn.className = 'ag-btn';
-      backfillBtn.textContent = L('回填到输入框', 'Insert into Composer');
+      backfillBtn.textContent = T('agents.insertComposer');
       backfillBtn.disabled = !outputText.trim();
       backfillBtn.addEventListener('click', () => {
         if (!outputText.trim()) return;
         const ok = typeof ctx.onBackfillComposer === 'function' ? ctx.onBackfillComposer(outputText) : false;
         state.backfillNotice = ok
-          ? L('已回填到 Antigravity 输入框', 'Inserted into Antigravity composer')
-          : L('未找到 Antigravity 输入框，请先打开一个对话窗口', 'Antigravity composer not found. Please open a chat window first.');
+          ? T('agents.insertComposerOk')
+          : T('agents.insertComposerNotFound');
         render();
       });
       outHead.appendChild(backfillBtn);
@@ -906,7 +894,7 @@
       pre.style.wordBreak = 'break-word';
       pre.style.maxHeight = '260px';
       pre.style.overflowY = 'auto';
-      pre.textContent = outputText || L('（暂无输出）', '(No output yet)');
+      pre.textContent = outputText || T('agents.noOutputYet');
       outCard.appendChild(pre);
       wrap.appendChild(outCard);
     }

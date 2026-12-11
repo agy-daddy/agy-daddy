@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const http = require('http');
@@ -175,8 +176,9 @@ class DynamicBridgeServer {
     const normalized = raw.startsWith('/') ? raw : `/${raw}`;
     const handler = this.hostRoutes.get(normalized);
     if (!handler) {
-      const err = new Error(`HOST_CONTROL_ROUTE_BLOCKED: unknown host route ${normalized}`);
-      err.code = 'HOST_CONTROL_ROUTE_BLOCKED';
+      const err = Object.assign(new Error(`HOST_CONTROL_ROUTE_BLOCKED: unknown host route ${normalized}`), {
+        code: 'HOST_CONTROL_ROUTE_BLOCKED'
+      });
       throw err;
     }
     const result = await handler(body, { path: normalized, ...ctx });
@@ -226,8 +228,7 @@ class DynamicBridgeServer {
     const MAX_DRAIN_BYTES = MAX_BODY_BYTES * 4;
     const contentLen = Number(req.headers['content-length'] || 0);
     if (Number.isFinite(contentLen) && contentLen > MAX_BODY_BYTES) {
-      const err = new Error('Payload Too Large');
-      err.statusCode = 413;
+      const err = Object.assign(new Error('Payload Too Large'), { statusCode: 413 });
       if (contentLen > MAX_DRAIN_BYTES || req.readableEnded) {
         return Promise.reject(err);
       }
@@ -275,8 +276,7 @@ class DynamicBridgeServer {
           if (total > MAX_DRAIN_BYTES) {
             settled = true;
             try { req.destroy(); } catch {}
-            const err = new Error('Payload Too Large');
-            err.statusCode = 413;
+            const err = Object.assign(new Error('Payload Too Large'), { statusCode: 413 });
             reject(err);
           }
           return;
@@ -287,8 +287,7 @@ class DynamicBridgeServer {
         if (settled) return;
         settled = true;
         if (overflow) {
-          const err = new Error('Payload Too Large');
-          err.statusCode = 413;
+          const err = Object.assign(new Error('Payload Too Large'), { statusCode: 413 });
           reject(err);
           return;
         }
@@ -300,8 +299,7 @@ class DynamicBridgeServer {
         try {
           resolve(JSON.parse(raw));
         } catch {
-          const err = new Error('Invalid JSON payload');
-          err.statusCode = 400;
+          const err = Object.assign(new Error('Invalid JSON payload'), { statusCode: 400 });
           reject(err);
         }
       });
@@ -428,8 +426,9 @@ class DynamicBridgeServer {
       this.server.once('error', reject);
       this.server.listen(port, '127.0.0.1', () => {
         this.server.removeListener('error', reject);
-        this.port = this.server.address().port;
-        resolve();
+        const addr = this.server.address();
+        this.port = typeof addr === 'object' && addr ? addr.port : 0;
+        resolve(undefined);
       });
     });
     return { port: this.port, hostToken: this.hostToken };
@@ -442,10 +441,10 @@ class DynamicBridgeServer {
     this.port = 0;
     await new Promise((resolve) => {
       try {
-        srv.close(() => resolve());
+        srv.close(() => resolve(undefined));
         try { srv.closeAllConnections?.(); } catch {}
       } catch {
-        resolve();
+        resolve(undefined);
       }
     });
   }

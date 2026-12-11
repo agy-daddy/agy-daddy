@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('fs');
@@ -202,9 +203,9 @@ function createScopedHostControl(pluginId, permissions, invokeFn) {
       const raw = String(routePath || '').trim();
       const normalized = raw.startsWith('/') ? raw : `/${raw}`;
       if (!HOST_CONTROL_ROUTE_ALLOWLIST.includes(normalized)) {
-        const err = new Error(`HOST_CONTROL_ROUTE_BLOCKED: ${pluginId} cannot invoke ${normalized}`);
-        err.code = 'HOST_CONTROL_ROUTE_BLOCKED';
-        throw err;
+        throw Object.assign(new Error(`HOST_CONTROL_ROUTE_BLOCKED: ${pluginId} cannot invoke ${normalized}`), {
+          code: 'HOST_CONTROL_ROUTE_BLOCKED'
+        });
       }
       return await invokeFn(normalized, body);
     }
@@ -258,6 +259,7 @@ function tryRebuildHostRenderer(hostBundlePath) {
   return { attempted: true, rebuilt: true, outFile: res.outFile, bytes: res.bytes };
 }
 
+/** @param {Record<string, any>} [patch] @param {Record<string, any>} [base] */
 function normalizeHostSettings(patch = {}, base = DEFAULT_HOST_SETTINGS) {
   const srcBase = isPlainObj(base) ? base : DEFAULT_HOST_SETTINGS;
   const srcPatch = isPlainObj(patch) ? patch : {};
@@ -339,6 +341,7 @@ function normalizeHostSettings(patch = {}, base = DEFAULT_HOST_SETTINGS) {
   const rawSourcePref = srcPatch.updateSourcePreference !== undefined ? srcPatch.updateSourcePreference : srcBase.updateSourcePreference;
   const updateSourcePreference = VALID_SOURCE_PREFERENCES.has(rawSourcePref) ? rawSourcePref : DEFAULT_HOST_SETTINGS.updateSourcePreference;
 
+  /** @type {string} */
   let npmRegistryUrl = DEFAULT_HOST_SETTINGS.npmRegistryUrl;
   if (srcPatch.npmRegistryUrl !== undefined) {
     const rawUrl = String(srcPatch.npmRegistryUrl || '').trim();
@@ -500,10 +503,10 @@ function acquireDaemonLock(lockPath) {
       if (err?.code !== 'EEXIST') throw err;
       const existing = safeReadJsonSync(lockPath, null, { quarantineCorrupt: false }).data;
       if (existing?.pid && isPidAlive(Number(existing.pid))) {
-        const dupErr = new Error(`DAEMON_ALREADY_RUNNING: agy-daddyd is already running (PID ${existing.pid})`);
-        dupErr.code = 'DAEMON_ALREADY_RUNNING';
-        dupErr.existingPid = existing.pid;
-        throw dupErr;
+        throw Object.assign(new Error(`DAEMON_ALREADY_RUNNING: agy-daddyd is already running (PID ${existing.pid})`), {
+          code: 'DAEMON_ALREADY_RUNNING',
+          existingPid: existing.pid
+        });
       }
       try { fs.unlinkSync(lockPath); } catch {}
     }
@@ -878,6 +881,7 @@ class AgyDaddyDaemon extends EventEmitter {
     ].filter((v) => typeof v === 'string' && v.trim().length > 0);
   }
 
+  /** @param {string} pluginId @param {string} [trustLevel] @param {Record<string, any>} [entry] */
   recordCapabilityAudit(pluginId, trustLevel = 'T2', entry = {}) {
     if (!this.auditLogger || !entry || typeof entry !== 'object') return null;
     return this.auditLogger.record({
@@ -1117,9 +1121,9 @@ class AgyDaddyDaemon extends EventEmitter {
     const nextPatch = config && typeof config === 'object' && !Array.isArray(config) ? config : {};
     const res = this.saveHostSettings({ worktreeExposure: nextPatch });
     if (!res?.ok) {
-      const err = new Error(res?.error || 'Failed to save worktreeExposure settings');
-      err.code = 'HOST_SETTINGS_SAVE_FAILED';
-      throw err;
+      throw Object.assign(new Error(res?.error || 'Failed to save worktreeExposure settings'), {
+        code: 'HOST_SETTINGS_SAVE_FAILED'
+      });
     }
     const normalized = res.values?.worktreeExposure || this.worktreeSessionRegistry?.getExposureConfig?.() || {};
     if (this.worktreeSessionRegistry && typeof this.worktreeSessionRegistry.refreshNow === 'function') {
@@ -1443,10 +1447,10 @@ class AgyDaddyDaemon extends EventEmitter {
     let rec = opts.pluginId ? this.commands.get(`${opts.pluginId}:${cleanId}`) : null;
     if (!rec) rec = this.commands.get(cleanId);
     if (!rec) {
-      const err = new Error(`COMMAND_NOT_FOUND: ${cleanId}`);
-      err.code = 'COMMAND_NOT_FOUND';
-      err.statusCode = 404;
-      throw err;
+      throw Object.assign(new Error(`COMMAND_NOT_FOUND: ${cleanId}`), {
+        code: 'COMMAND_NOT_FOUND',
+        statusCode: 404
+      });
     }
     if (rec.pluginId === '__host__' || rec.commandId.startsWith('host.')) {
       if (opts.callerPluginId && opts.callerPluginId !== '__host__') {
@@ -1755,9 +1759,9 @@ class AgyDaddyDaemon extends EventEmitter {
         getWorktreeExposureConfig: () => daemon.worktreeSessionRegistry.getExposureConfig(),
         setWorktreeExposureConfig: async (config = {}) => {
           if (trustLevel !== 'T0') {
-            const err = new Error(`IPC_ACTION_DENIED: Trust level ${String(trustLevel)} cannot invoke workspace:setWorktreeExposureConfig`);
-            err.code = 'IPC_ACTION_DENIED';
-            throw err;
+            throw Object.assign(new Error(`IPC_ACTION_DENIED: Trust level ${String(trustLevel)} cannot invoke workspace:setWorktreeExposureConfig`), {
+              code: 'IPC_ACTION_DENIED'
+            });
           }
           return daemon.setWorktreeExposureConfig(config);
         }
@@ -1829,11 +1833,9 @@ class AgyDaddyDaemon extends EventEmitter {
       allowedFlags: this.options.allowedNodeEnvironmentFlags || process.allowedNodeEnvironmentFlags
     });
     if (!permResult.supported || !permResult.flag) {
-      const permErr = new Error(
+      throw Object.assign(new Error(
         `PERMISSION_MODEL_UNSUPPORTED: Node runtime ${process.version} does not support --permission/--experimental-permission; refusing to start non-T0 worker for ${pluginId}`
-      );
-      permErr.code = 'PERMISSION_MODEL_UNSUPPORTED';
-      throw permErr;
+      ), { code: 'PERMISSION_MODEL_UNSUPPORTED' });
     }
     const isolationMeta = {
       permissionModel: permResult.flag || 'unsupported',
@@ -1915,7 +1917,7 @@ class AgyDaddyDaemon extends EventEmitter {
       return cloned;
     };
 
-    worker.on('message', async (msg) => {
+    worker.on('message', async (/** @type {Record<string, any>} */ msg) => {
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'bridge-reply') {
         const p = pendingBridge.get(msg.reqId);
@@ -1977,7 +1979,7 @@ class AgyDaddyDaemon extends EventEmitter {
         pendingAgentInvoke.delete(msg.reqId);
         clearTimeout(p.timer);
         if (msg.error) {
-          const err = new Error(msg.error);
+          const err = /** @type {Error & Record<string, any>} */ (new Error(msg.error));
           if (msg.code) err.code = msg.code;
           p.reject(err);
         } else {
@@ -2592,7 +2594,7 @@ class AgyDaddyDaemon extends EventEmitter {
             clearTimeout(timer);
             worker.off('message', onMsg);
             worker.off('exit', onExitBeforeReady);
-            resolve();
+            resolve(undefined);
           } else if (m?.type === 'init-error') {
             clearTimeout(timer);
             worker.off('message', onMsg);
@@ -2623,13 +2625,13 @@ class AgyDaddyDaemon extends EventEmitter {
         });
       });
     } catch (err) {
-      worker._intentionalStop = true;
+      /** @type {any} */ (worker)._intentionalStop = true;
       try { worker.kill('SIGKILL'); } catch {}
       throw err;
     }
 
     if (!this.running) {
-      worker._intentionalStop = true;
+      /** @type {any} */ (worker)._intentionalStop = true;
       try { worker.kill('SIGKILL'); } catch {}
       throw new Error('DAEMON_STOPPED');
     }
@@ -2661,7 +2663,7 @@ class AgyDaddyDaemon extends EventEmitter {
       pendingAgentInvoke.clear();
       workerSpawnedProcesses.clear();
       workerHookDisposers.clear();
-      if (this.running && !worker._intentionalStop) {
+      if (this.running && !/** @type {any} */ (worker)._intentionalStop) {
         this.recordPluginFailure(pluginId, new Error(`Worker crashed (code=${code}, signal=${signal})`));
         this.bus.disposePlugin(pluginId);
         this.bridge.unregisterPluginRoutes(pluginId);
@@ -2749,8 +2751,9 @@ class AgyDaddyDaemon extends EventEmitter {
     const manifest = readManifestFromDir(record.installPath);
     const trustPolicy = evaluateTrustPolicy(manifest, record.trustLevel || 'T2', record.grantedPermissions || []);
     if (!trustPolicy.allowed) {
-      const permErr = new Error(`Permission denied for ${manifest.id}: ${trustPolicy.denied.join(', ')}`);
-      permErr.code = 'PERMISSION_DENIED';
+      const permErr = Object.assign(new Error(`Permission denied for ${manifest.id}: ${trustPolicy.denied.join(', ')}`), {
+        code: 'PERMISSION_DENIED'
+      });
       if (opts.skipFailureRecord === true) {
         this.recordPluginDiagnostic(manifest.id, permErr, 'activate');
       } else {
@@ -2761,8 +2764,9 @@ class AgyDaddyDaemon extends EventEmitter {
 
     const health = this.getPluginHealth(manifest.id);
     if (health.circuitOpen) {
-      const circErr = new Error(`CIRCUIT_OPEN: ${manifest.id} disabled after ${this.maxCrashes} crashes`);
-      circErr.code = 'CIRCUIT_OPEN';
+      const circErr = Object.assign(new Error(`CIRCUIT_OPEN: ${manifest.id} disabled after ${this.maxCrashes} crashes`), {
+        code: 'CIRCUIT_OPEN'
+      });
       this.recordPluginDiagnostic(manifest.id, circErr, 'activate');
       throw circErr;
     }
@@ -2839,22 +2843,22 @@ class AgyDaddyDaemon extends EventEmitter {
 
     if (entry.workerHandle?.worker) {
       const w = entry.workerHandle.worker;
-      w._intentionalStop = true;
+      /** @type {any} */ (w)._intentionalStop = true;
       await new Promise((resolve) => {
         const timer = setTimeout(() => {
           try { w.kill('SIGKILL'); } catch {}
-          resolve();
+          resolve(undefined);
         }, 1200);
         w.once('exit', () => {
           clearTimeout(timer);
-          resolve();
+          resolve(undefined);
         });
         try {
           if (w.connected) w.send({ type: 'deactivate' });
           else w.kill();
         } catch {
           clearTimeout(timer);
-          resolve();
+          resolve(undefined);
         }
       });
     } else if (typeof entry.modInstance?.deactivate === 'function') {
@@ -2911,8 +2915,7 @@ class AgyDaddyDaemon extends EventEmitter {
     const msg = installHealth.status === 'broken_symlink' && installHealth.symlinkTarget
       ? `INSTALL_PATH_MISSING: 软链目标已丢失 (${installHealth.symlinkTarget})`
       : `INSTALL_PATH_MISSING: ${record?.installPath || pid}`;
-    const missErr = new Error(msg);
-    missErr.code = 'INSTALL_PATH_MISSING';
+    const missErr = Object.assign(new Error(msg), { code: 'INSTALL_PATH_MISSING' });
     const diag = this.recordPluginDiagnostic(pid, missErr, 'load');
     return { pid, diag, installHealth };
   }
@@ -3546,6 +3549,7 @@ class AgyDaddyDaemon extends EventEmitter {
       const sourceId = body?.sourceId ? String(body.sourceId).trim() : '';
       if (!spec && !sourceId) throw new Error('spec is required');
       const hostSettings = this.getHostSettings();
+      /** @type {Record<string, any>} */
       const installOpts = {
         ...this.options,
         stateDir: this.stateDir,
@@ -3965,10 +3969,10 @@ class AgyDaddyDaemon extends EventEmitter {
     });
     this.bridge.registerHostRoute('/host/plugins/fs-write-grants', async (body, meta) => {
       if (meta?.via === 'host.control') {
-        const err = new Error('PERMISSION_DENIED: host.control cannot modify fs write grants');
-        err.code = 'PERMISSION_DENIED';
-        err.statusCode = 403;
-        throw err;
+        throw Object.assign(new Error('PERMISSION_DENIED: host.control cannot modify fs write grants'), {
+          code: 'PERMISSION_DENIED',
+          statusCode: 403
+        });
       }
       const pluginId = String(body?.pluginId || '').trim();
       if (!pluginId) throw new Error('pluginId is required');
@@ -4450,8 +4454,7 @@ class AgyDaddyDaemon extends EventEmitter {
           const manifest = readManifestFromDir(rec.installPath);
           loadable.push({ record: rec, manifest });
         } catch (err) {
-          const manErr = new Error(err?.message || String(err));
-          manErr.code = 'MANIFEST_INVALID';
+          const manErr = Object.assign(new Error(err?.message || String(err)), { code: 'MANIFEST_INVALID' });
           this.recordPluginDiagnostic(rec.id, manErr, 'load');
           preloadFailed.push({ id: rec.id, error: manErr.message, code: 'MANIFEST_INVALID' });
         }
@@ -4580,8 +4583,7 @@ class AgyDaddyDaemon extends EventEmitter {
         loadable.push({ record: rec, manifest });
       } catch (err) {
         const pid = rec.id || path.basename(rec.installPath);
-        const manErr = new Error(err?.message || String(err));
-        manErr.code = 'MANIFEST_INVALID';
+        const manErr = Object.assign(new Error(err?.message || String(err)), { code: 'MANIFEST_INVALID' });
         this.recordPluginDiagnostic(pid, manErr, 'load');
         activationErrors.push({ id: pid, error: manErr.message });
       }
@@ -4766,8 +4768,7 @@ class AgyDaddyDaemon extends EventEmitter {
           loadable.push({ record: rec, manifest });
         } catch (err) {
           const pid = rec.id || path.basename(rec.installPath);
-          const manErr = new Error(err?.message || String(err));
-          manErr.code = 'MANIFEST_INVALID';
+          const manErr = Object.assign(new Error(err?.message || String(err)), { code: 'MANIFEST_INVALID' });
           this.recordPluginDiagnostic(pid, manErr, 'load');
           preloadErrors.push({ id: pid, error: manErr.message });
         }

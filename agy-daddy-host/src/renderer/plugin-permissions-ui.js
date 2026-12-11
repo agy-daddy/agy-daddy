@@ -334,7 +334,7 @@
       root.fetch = async function wrappedPermissionsFetch(input, init) {
         const res = await origFetch(input, init);
         try {
-          const url = typeof input === 'string' ? input : (input?.url || '');
+          const url = typeof input === 'string' ? input : (input && 'url' in input ? input.url : '');
           if (url.includes('/host/plugins')) {
             res.clone().json().then((data) => {
               let updated = false;

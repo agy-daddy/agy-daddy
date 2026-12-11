@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const crypto = require('node:crypto');
@@ -21,7 +22,7 @@ function isPlainObject(val) {
 }
 
 function makeError(code, message, extra = {}) {
-  const err = new Error(message);
+  const err = /** @type {Error & Record<string, any>} */ (new Error(message));
   err.code = code;
   Object.assign(err, extra);
   return err;
@@ -515,7 +516,7 @@ class ApprovalQueue {
     this._waiters.clear();
   }
 
-  createScopedApi(pluginId, { permissions = [], auditFn = () => {}, trustLevel = 'T2' } = {}) {
+  createScopedApi(pluginId, { permissions = [], auditFn = /** @type {(entry: Record<string, any>) => void} */ (() => {}), trustLevel = 'T2' } = {}) {
     const perms = Array.isArray(permissions) ? permissions : [];
     const check = (requiredPerms, action, target, fn) => {
       const allowed = Array.isArray(requiredPerms)

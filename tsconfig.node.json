@@ -13,14 +13,16 @@
     "types": ["node"]
   },
   "include": [
+    "agy-daddy-host/bin/**/*.js",
     "agy-daddy-host/sdk/**/*.js",
-    "agy-daddy-host/src/contracts/**/*.js",
+    "agy-daddy-host/src/**/*.js",
     "scripts/**/*.js",
     "agy-daddy-registry/**/*.js"
   ],
   "exclude": [
     "**/node_modules/**",
     "**/test/**",
-    "scripts/test/**"
+    "scripts/test/**",
+    "agy-daddy-host/src/renderer/**"
   ]
 }

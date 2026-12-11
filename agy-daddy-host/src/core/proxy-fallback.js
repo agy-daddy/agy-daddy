@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const http = require('http');
@@ -260,7 +261,7 @@ class DirectProxyFallbackServer {
       this.stats.errorCount++;
       this.stats.lastError = err?.message || String(err);
       if (!socket || socket.destroyed) return;
-      if (err?.code === 'ECONNRESET' || !socket.writable) {
+      if (err && (/** @type {any} */ (err).code === 'ECONNRESET' || !socket.writable)) {
         socket.destroy();
         return;
       }
@@ -280,8 +281,9 @@ class DirectProxyFallbackServer {
       srv.listen(listenPort, this.host, () => {
         srv.removeListener('error', onError);
         this.server = srv;
-        this.port = srv.address().port;
-        resolve();
+        const addr = srv.address();
+        this.port = typeof addr === 'object' && addr ? addr.port : 0;
+        resolve(undefined);
       });
     });
 
@@ -311,10 +313,10 @@ class DirectProxyFallbackServer {
     if (!srv) return;
     await new Promise((resolve) => {
       try {
-        srv.close(() => resolve());
+        srv.close(() => resolve(undefined));
         try { srv.closeAllConnections?.(); } catch {}
       } catch {
-        resolve();
+        resolve(undefined);
       }
     });
   }

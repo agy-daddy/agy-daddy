@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const crypto = require('node:crypto');
@@ -62,7 +63,7 @@ const REPORT_HANDOFF_RESULT_TOOL_DEF = {
 };
 
 function makeAcpError(code, message) {
-  const err = new Error(`${code}: ${message}`);
+  const err = /** @type {Error & Record<string, any>} */ (new Error(`${code}: ${message}`));
   err.code = code;
   return err;
 }
@@ -185,18 +186,19 @@ function extractFileToolPaths(toolName, rawInput = {}) {
     if (typeof v === 'string' && v.trim()) candidates.push(v.trim());
   };
   if (rawInput && typeof rawInput === 'object') {
-    push(rawInput.file_path);
-    push(rawInput.filePath);
-    push(rawInput.target_file);
-    push(rawInput.targetFile);
-    push(rawInput.path);
-    push(rawInput.notebook_path);
-    push(rawInput.cwd);
-    if (Array.isArray(rawInput.paths)) {
-      for (const p of rawInput.paths) push(p);
+    const inputObj = /** @type {Record<string, any>} */ (rawInput);
+    push(inputObj.file_path);
+    push(inputObj.filePath);
+    push(inputObj.target_file);
+    push(inputObj.targetFile);
+    push(inputObj.path);
+    push(inputObj.notebook_path);
+    push(inputObj.cwd);
+    if (Array.isArray(inputObj.paths)) {
+      for (const p of inputObj.paths) push(p);
     }
-    if (Array.isArray(rawInput.files)) {
-      for (const f of rawInput.files) {
+    if (Array.isArray(inputObj.files)) {
+      for (const f of inputObj.files) {
         if (typeof f === 'string') push(f);
         else if (f && typeof f === 'object') push(f.path || f.file_path || f.filePath);
       }
@@ -522,8 +524,9 @@ function createHandoffMcpServer(options = {}) {
         server.once('error', reject);
         server.listen(0, '127.0.0.1', () => {
           const addr = server.address();
-          listenUrl = `http://127.0.0.1:${addr.port}/mcp`;
-          resolve();
+          const port = typeof addr === 'object' && addr ? addr.port : 0;
+          listenUrl = `http://127.0.0.1:${port}/mcp`;
+          resolve(undefined);
         });
       });
       return listenUrl;
@@ -554,7 +557,7 @@ function createHandoffMcpServer(options = {}) {
       server = null;
       await new Promise((resolve) => {
         try { s.closeAllConnections?.(); } catch {}
-        s.close(() => resolve());
+        s.close(() => resolve(undefined));
       });
     }
   };

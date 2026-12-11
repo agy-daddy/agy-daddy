@@ -1,3 +1,4 @@
+// @ts-check
 (function (root, factory) {
   'use strict';
   const api = factory();

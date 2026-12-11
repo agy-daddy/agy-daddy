@@ -1,3 +1,4 @@
+// @ts-check
 (function (root, factory) {
   'use strict';
   const api = factory();
@@ -885,6 +886,10 @@
       return Array.from(byId.values());
     }
 
+    /**
+     * @param {Record<string, any>} [callOptions]
+     * @returns {Record<string, any>}
+     */
     function mergeOpts(callOptions = {}) {
       return {
         ...baseDefaultOptions,

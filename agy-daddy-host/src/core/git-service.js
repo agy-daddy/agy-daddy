@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -122,7 +123,7 @@ function execGitWithStdin(cwd, args = [], stdinText = '', options = {}) {
 }
 
 function makeError(code, message, extra = {}) {
-  const err = new Error(message);
+  const err = /** @type {Error & Record<string, any>} */ (new Error(message));
   err.code = code;
   if (extra && typeof extra === 'object') {
     Object.assign(err, extra);
@@ -2487,7 +2488,7 @@ class HostGitService {
     };
   }
 
-  createScopedApi(pluginId, { permissions = [], auditFn = () => {} } = {}) {
+  createScopedApi(pluginId, { permissions = [], auditFn = /** @type {(entry: Record<string, any>) => void} */ (() => {}) } = {}) {
     const perms = Array.isArray(permissions) ? permissions : [];
     const check = async (capability, action, target, fn) => {
       if (!perms.includes(capability)) {

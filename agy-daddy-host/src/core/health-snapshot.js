@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('fs');
@@ -178,7 +179,7 @@ class HostHealth {
     }
   }
 
-  recordInjection({ targetId, error }) {
+  recordInjection({ targetId, error = null }) {
     if (error) this.injectionFailures.set(targetId, error);
     else this.injectionFailures.delete(targetId);
   }

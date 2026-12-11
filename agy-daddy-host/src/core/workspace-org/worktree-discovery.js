@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -585,6 +586,7 @@ function createWorktreeDiscoveryService({
     return promise;
   }
 
+  /** @param {{ root?: string, refresh?: boolean, collapsedWorktrees?: Record<string, any> | null, allowedRealRoots?: string[] | null }} [opts] */
   async function listWorktrees({ root, refresh = false, collapsedWorktrees = null, allowedRealRoots = null } = {}) {
     const res = await probeRepository(root, { refresh });
     if (!res.ok) return res;

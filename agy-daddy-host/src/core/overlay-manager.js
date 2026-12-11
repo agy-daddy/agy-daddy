@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const fs = require('node:fs');
@@ -287,6 +288,7 @@ function sanitizeSceneSpec(rawScene, opts = {}) {
 }
 
 function sanitizeRuntimeState(patch = {}, prevState = {}) {
+  /** @type {Record<string, any>} */
   const merged = {
     animState: 'idle',
     speedFactor: 1.0,

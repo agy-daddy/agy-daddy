@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "community.codex-agent",
   "publisher": "community",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "license": "MIT",
   "displayName": {
     "zh-CN": "Codex 外部智能体",

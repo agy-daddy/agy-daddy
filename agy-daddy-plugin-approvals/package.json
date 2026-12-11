@@ -1,6 +1,6 @@
 {
   "name": "@agy-daddy/plugin-approvals",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Agy-Daddy desktop high-risk operation approval center with differentiated cards, anti-misclick confirmation, diff drawer integration, and RecoveryPoint rollback",
   "license": "MIT",
   "repository": {

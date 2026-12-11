@@ -1,6 +1,6 @@
 {
   "name": "@agy-daddy/plugin-pi-agent",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Community T1 external agent adapter plugin for Agy-Daddy via pi coding agent CLI",
   "license": "MIT",
   "repository": {

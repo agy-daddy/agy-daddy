@@ -1925,13 +1925,14 @@ test('renderer 布局对齐: 增强页与原生 /customizations 宽屏/窄屏几
 });
 
 test('改名与元数据契约：原生插件增强视图命名、locales 一致性与内部 ID 保留', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'package.json'), 'utf8'));
   const manifest = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'agy-plugin.json'), 'utf8'));
   const schema = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'settings.schema.json'), 'utf8'));
   const zh = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'locales/zh-CN.json'), 'utf8'));
   const en = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'locales/en.json'), 'utf8'));
 
   assert.equal(manifest.id, 'agy-daddy.customizations');
-  assert.equal(manifest.version, '1.2.0');
+  assert.equal(manifest.version, pkg.version);
   assert.equal(manifest.displayName['zh-CN'], '原生插件增强视图');
   assert.equal(manifest.displayName.en, 'Native Plugins Enhanced View');
   assert.equal(manifest.contributes['settingsPage.injections'][0].title['zh-CN'], '原生插件增强视图');

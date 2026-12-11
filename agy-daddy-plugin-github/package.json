@@ -1,6 +1,6 @@
 {
   "name": "@agy-daddy/plugin-github",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Agy-Daddy official T0 GitHub auth and standardized github v1 service connector plugin",
   "license": "MIT",
   "repository": {

@@ -1,6 +1,6 @@
 {
   "name": "@agy-daddy/plugin-codex-agent",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Community T1 external agent adapter plugin for Agy-Daddy via OpenAI Codex CLI and @agentclientprotocol/codex-acp",
   "license": "MIT",
   "repository": {

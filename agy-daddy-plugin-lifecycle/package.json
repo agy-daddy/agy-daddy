@@ -1,6 +1,6 @@
 {
   "name": "@agy-daddy/plugin-lifecycle",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Agy-Daddy official T0 project lifecycle console plugin (engine, headless scheduler, watcher, and main MCP)",
   "license": "MIT",
   "repository": {

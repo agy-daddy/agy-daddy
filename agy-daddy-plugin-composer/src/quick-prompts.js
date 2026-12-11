@@ -872,6 +872,7 @@ function selectOptimizerCandidates(availableModels = [], quotaSnapshot = null) {
 }
 
 function getGhostSuggestions(lastAssistantText = '', opts = {}) {
+  const isEn = String(opts?.locale || '').toLowerCase().startsWith('en');
   const fullText = String(lastAssistantText || '').trim();
   const recent = fullText.slice(-700);
   const tail = fullText.slice(-180);
@@ -881,40 +882,40 @@ function getGhostSuggestions(lastAssistantText = '', opts = {}) {
   };
 
   if (!fullText) {
-    addCandidate('先帮我梳理下当前任务并给出方案');
+    addCandidate(isEn ? 'Outline the current task and propose a plan first' : '先帮我梳理下当前任务并给出方案');
     addCandidate('/plan');
-    addCandidate('重新读取 AGENTS');
+    addCandidate(isEn ? 'Re-read AGENTS.md' : '重新读取 AGENTS');
     return list;
   }
 
-  const asksConfirm = /(?:请确认|是否确认|是否合适|确认后|是否继续|你倾向于|请选择|方案\s*[A-Z1-9]|选项\s*[A-Z1-9])/i.test(recent);
-  const hasRecommend = /(?:推荐|方案\s*[A1](?!\d))/.test(recent);
+  const asksConfirm = /(?:请确认|是否确认|是否合适|确认后|是否继续|你倾向于|请选择|方案\s*[A-Z1-9]|选项\s*[A-Z1-9]|please confirm|would you like|which option|should i proceed)/i.test(recent);
+  const hasRecommend = /(?:推荐|方案\s*[A1](?!\d)|recommend)/i.test(recent);
   const asksQuestion = /[？?]\s*$/.test(tail);
   const hasError = hasUnnegatedError(recent, tail);
   const hasDoneOrPushed = /(?:已提交|已推送|origin\/main|commit\s+[0-9a-f]{6,}|验证通过|全部组件显示\s*✅|PASSED|0\s*failed)/i.test(recent);
   const mentionsCodeChange = /(?:已修改|已新增|已修复|文件修改|函数|补丁|\.(?:js|ts|tsx|py|sh|md|json)\b)/i.test(recent);
 
   if (asksConfirm) {
-    if (hasRecommend) addCandidate('确认，按推荐方案执行');
-    addCandidate('确认，直接按这个方案落地');
-    addCandidate('先微调一下方案细节：');
+    if (hasRecommend) addCandidate(isEn ? 'Confirmed, proceed with the recommended option' : '确认，按推荐方案执行');
+    addCandidate(isEn ? 'Confirmed, go ahead with this plan' : '确认，直接按这个方案落地');
+    addCandidate(isEn ? 'Let us adjust one detail first: ' : '先微调一下方案细节：');
   } else if (asksQuestion) {
-    addCandidate('好，就按你说的执行');
+    addCandidate(isEn ? 'Sounds good, proceed as suggested' : '好，就按你说的执行');
   }
 
   if (hasError) {
-    addCandidate('分析报错原因并直接修复');
-    addCandidate('贴一下关键报错原因并给出修复方案');
+    addCandidate(isEn ? 'Analyze the error cause and fix it directly' : '分析报错原因并直接修复');
+    addCandidate(isEn ? 'Summarize the root cause and propose a fix' : '贴一下关键报错原因并给出修复方案');
   }
 
   if (mentionsCodeChange && !hasDoneOrPushed) {
-    addCandidate('运行测试验证，通过后提交并推送');
-    addCandidate('先跑一遍实测看看效果');
+    addCandidate(isEn ? 'Run tests to verify, then commit and push' : '运行测试验证，通过后提交并推送');
+    addCandidate(isEn ? 'Run a quick smoke check first' : '先跑一遍实测看看效果');
   }
 
   if (hasDoneOrPushed) {
-    addCandidate('检查还有没有遗漏的边界情况');
-    addCandidate('继续处理下一个问题');
+    addCandidate(isEn ? 'Check for any remaining edge cases' : '检查还有没有遗漏的边界情况');
+    addCandidate(isEn ? 'Continue with the next task' : '继续处理下一个问题');
   }
 
   const snap = opts?.isNewChat || opts?.contextSnap?.hasSession === false

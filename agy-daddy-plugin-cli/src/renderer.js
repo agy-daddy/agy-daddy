@@ -1,6 +1,7 @@
 'use strict';
 
 const { CODE_BLOCK_RUNNER_CSS, createCodeBlockRunner } = require('./code-block-runner');
+const { extractLocaleFromState, resolveLocale, t } = require('./i18n');
 
 let disposers = [];
 
@@ -24,7 +25,7 @@ const CLI_POPOVER_CSS = [
   '@media (prefers-reduced-motion: reduce) { .ag-cli-launch-btn, .ag-cli-cmd-btn { transition: none; } }'
 ].join('\n');
 
-function parseQuickCommands(rawList) {
+function parseQuickCommands(rawList, locale = 'zh-CN') {
   if (!Array.isArray(rawList)) return [];
   const out = [];
   rawList.forEach((rawItem, idx) => {
@@ -54,19 +55,19 @@ function parseQuickCommands(rawList) {
       if (!command) command = rawStr;
     }
     if (!command) return;
-    if (!name) name = command.split(/\s+/)[0] || `命令 ${idx + 1}`;
+    if (!name) name = command.split(/\s+/)[0] || t(locale, 'popover.quickCommandFallback', { index: idx + 1 });
     out.push({ id, name, command, pinToTopbar });
   });
   return out;
 }
 
-function getPermissionLabel(mode) {
+function getPermissionLabel(mode, locale = 'zh-CN') {
   switch (mode) {
-    case 'plan': return '规划只读';
-    case 'accept-edits': return '自动接受编辑';
-    case 'auto': return '自动执行';
-    case 'skip-permissions': return '免审核';
-    default: return '默认权限';
+    case 'plan': return t(locale, 'perm.plan');
+    case 'accept-edits': return t(locale, 'perm.acceptEdits');
+    case 'auto': return t(locale, 'perm.auto');
+    case 'skip-permissions': return t(locale, 'perm.skipPermissions');
+    default: return t(locale, 'perm.default');
   }
 }
 
@@ -218,8 +219,12 @@ async function mount(ctx) {
   const quickUnits = new Map();
   const feedbackTimers = new Map();
   let contextCascadeId = '';
+  let cachedHostLocale = '';
   let popoverNode = null;
   let popover = null;
+  let disposedFlag = false;
+  const getLocale = () => resolveLocale(ctx, cachedHostLocale, globalThis.document);
+  const tr = (key, vars) => t(getLocale(), key, vars);
 
   const stopRunnerStyles = typeof ctx.styles?.inject === 'function'
     ? ctx.styles.inject(CODE_BLOCK_RUNNER_CSS, { scope: 'document', id: 'cli-code-block-runner-styles' })
@@ -275,9 +280,9 @@ async function mount(ctx) {
     try {
       const res = await ctx.bridge.post('/launch', body);
       if (!res || res.ok === false) {
-        const errMsg = res?.error || '启动终端失败';
+        const errMsg = res?.error || tr('launch.failedDefault');
         console.warn('[agy-daddy.cli] launch failed:', errMsg);
-        void ctx.topbar.updateUnit(targetUnitId, { tone: 'danger', title: `启动失败: ${errMsg}` }).catch?.(() => {});
+        void ctx.topbar.updateUnit(targetUnitId, { tone: 'danger', title: tr('launch.failedTitle', { error: errMsg }) }).catch?.(() => {});
         setUnitFeedbackTimer(targetUnitId, 4000);
         return;
       }
@@ -285,7 +290,7 @@ async function mount(ctx) {
     } catch (err) {
       const errMsg = err?.message || String(err);
       console.warn('[agy-daddy.cli] launch error:', errMsg);
-      void ctx.topbar.updateUnit(targetUnitId, { tone: 'danger', title: `启动失败: ${errMsg}` }).catch?.(() => {});
+      void ctx.topbar.updateUnit(targetUnitId, { tone: 'danger', title: tr('launch.failedTitle', { error: errMsg }) }).catch?.(() => {});
       setUnitFeedbackTimer(targetUnitId, 4000);
     }
   };
@@ -293,7 +298,8 @@ async function mount(ctx) {
   const renderPopover = () => {
     if (!popoverNode) return;
     const docRef = popoverNode.ownerDocument || globalThis.document;
-    const commands = parseQuickCommands(settings.quickCommands);
+    const locale = getLocale();
+    const commands = parseQuickCommands(settings.quickCommands, locale);
     const cliLabel = getCliLabel();
     const defaultCmd = getDefaultCommandPreview();
     if (!docRef?.createElement) {
@@ -313,36 +319,36 @@ async function mount(ctx) {
     titleSpan.textContent = cliLabel;
     const permChip = docRef.createElement('span');
     permChip.className = 'ag-chip';
-    permChip.textContent = getPermissionLabel(settings.cliPermissionMode);
+    permChip.textContent = getPermissionLabel(settings.cliPermissionMode, locale);
     metaRow.appendChild(titleSpan);
     metaRow.appendChild(permChip);
     defaultCard.appendChild(metaRow);
 
     const infoLine = docRef.createElement('div');
     infoLine.className = 'ag-muted ag-cli-meta';
-    const parts = [`终端: ${settings.terminalApp || 'auto'}`];
-    if (settings.cliDefaultModel) parts.push(`模型: ${settings.cliDefaultModel}`);
-    if (settings.cliMuxHost) parts.push(`SSH: ${settings.cliMuxHost}`);
-    parts.push(`命令: ${defaultCmd}`);
+    const parts = [t(locale, 'popover.terminal', { value: settings.terminalApp || 'auto' })];
+    if (settings.cliDefaultModel) parts.push(t(locale, 'popover.model', { value: settings.cliDefaultModel }));
+    if (settings.cliMuxHost) parts.push(t(locale, 'popover.ssh', { value: settings.cliMuxHost }));
+    parts.push(t(locale, 'popover.command', { value: defaultCmd }));
     infoLine.textContent = parts.join(' · ');
     defaultCard.appendChild(infoLine);
 
     const cwdLine = docRef.createElement('div');
     cwdLine.className = 'ag-muted ag-cli-cwd';
     cwdLine.setAttribute('data-cli-workspace-preview', 'true');
-    cwdLine.textContent = '工作区: 探测中...';
+    cwdLine.textContent = t(locale, 'popover.workspaceProbing');
     defaultCard.appendChild(cwdLine);
     if (typeof ctx.bridge?.post === 'function') {
       const clickCtx = collectClickWorkspaceContext(ctx, docRef, contextCascadeId);
       void ctx.bridge.post('/workspace', clickCtx).then((wsRes) => {
         if (wsRes?.ok && wsRes.cwd) {
-          cwdLine.textContent = `工作区: ${wsRes.cwd}`;
+          cwdLine.textContent = t(locale, 'popover.workspaceDetected', { cwd: wsRes.cwd });
           cwdLine.setAttribute?.('title', wsRes.cwd);
         } else {
-          cwdLine.textContent = '工作区: 将在点击时自动探测';
+          cwdLine.textContent = t(locale, 'popover.workspaceFallback');
         }
       }).catch(() => {
-        cwdLine.textContent = '工作区: 将在点击时自动探测';
+        cwdLine.textContent = t(locale, 'popover.workspaceFallback');
       });
     }
 
@@ -350,7 +356,7 @@ async function mount(ctx) {
     launchBtn.type = 'button';
     launchBtn.className = 'ag-btn ag-btn-primary ag-cli-launch-btn';
     launchBtn.setAttribute('data-cli-launch-default', 'true');
-    launchBtn.textContent = `启动 ${cliLabel}`;
+    launchBtn.textContent = t(locale, 'popover.launchBtn', { label: cliLabel });
     launchBtn.addEventListener('click', () => {
       popover?.toggle?.(false);
       void launchCli({ commandName: cliLabel }, 'cli');
@@ -364,7 +370,7 @@ async function mount(ctx) {
       const cmdHead = docRef.createElement('div');
       cmdHead.className = 'ag-card-title ag-cli-head';
       const cmdTitle = docRef.createElement('span');
-      cmdTitle.textContent = '自定义快捷命令';
+      cmdTitle.textContent = t(locale, 'popover.quickCommandsTitle');
       cmdHead.appendChild(cmdTitle);
       cmdCard.appendChild(cmdHead);
 
@@ -390,7 +396,7 @@ async function mount(ctx) {
   };
 
   const syncQuickUnits = () => {
-    const commands = parseQuickCommands(settings.quickCommands);
+    const commands = parseQuickCommands(settings.quickCommands, getLocale());
     const desired = new Map();
     commands.forEach((cmd, idx) => {
       if (cmd.pinToTopbar === false) return;
@@ -450,7 +456,7 @@ async function mount(ctx) {
     title: getDefaultCommandPreview(),
     iconSvg: TERMINAL_ICON_SVG,
     onClick() {
-      const commands = parseQuickCommands(settings.quickCommands);
+      const commands = parseQuickCommands(settings.quickCommands, getLocale());
       const hasMenuItems = commands.some((c) => c.pinToTopbar === false);
       if (hasMenuItems && popover) {
         popover.toggle();
@@ -464,7 +470,7 @@ async function mount(ctx) {
     popover = ctx.topbar.registerPopover({
       id: 'cli-launcher',
       anchorId: 'cli',
-      title: 'CLI 快速启动',
+      title: tr('popover.title'),
       render(bodyEl) {
         popoverNode = bodyEl;
         renderPopover();
@@ -497,9 +503,30 @@ async function mount(ctx) {
       collectWorkspaceContext: () => collectClickWorkspaceContext(ctx, docRef, contextCascadeId),
       subscribeDomMutation: useHostSharedDom ? (cb) => ctx.events.on('host:dom-mutated@1', cb) : null,
       subscribeRunOutput: typeof ctx?.events?.on === 'function' ? (cb) => ctx.events.on('cli:run-output@1', cb) : null,
-      copyText: copyRunnerText
+      copyText: copyRunnerText,
+      getLocale
     })
     : null;
+
+  const applyLocaleValue = (val) => {
+    if (disposedFlag) return;
+    const next = extractLocaleFromState(val);
+    if (!next || next === cachedHostLocale) return;
+    cachedHostLocale = next;
+    try {
+      popover?.setTitle?.(tr('popover.title'));
+    } catch {}
+    renderPopover();
+    codeBlockRunner?.refresh?.();
+  };
+  if (typeof ctx?.state?.get === 'function') {
+    try {
+      Promise.resolve(ctx.state.get('state:host.locale@1')).then(applyLocaleValue).catch(() => {});
+    } catch {}
+  }
+  const stopLocaleSub = typeof ctx?.state?.subscribe === 'function'
+    ? ctx.state.subscribe('state:host.locale@1', applyLocaleValue)
+    : () => {};
 
   const stopSettingsSub = ctx.settings.onChange((nextValues) => {
     if (nextValues && typeof nextValues === 'object') {
@@ -516,6 +543,7 @@ async function mount(ctx) {
 
   disposers.push(
     () => {
+      disposedFlag = true;
       try { codeBlockRunner?.dispose?.(); } catch {}
     },
     () => {
@@ -538,6 +566,7 @@ async function mount(ctx) {
     stopUnit,
     stopSettingsSub,
     stopContextSub,
+    stopLocaleSub,
     stopRunnerStyles,
     stopStyles
   );

@@ -253,3 +253,91 @@ test('runReleaseSuite 端到端：VM 不可用返回非零、GO 落盘报告并�
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('selectCdpTarget 与 probeAnchorsOverSshCdp：过滤启动页/非 HTTP target 并优先选择会话页', async () => {
+  const { anchors } = await loadSuiteModules();
+  const anchorsPath = path.join(ROOT_DIR, 'agy-daddy-host', 'data', 'anchors.json');
+
+  // 1) 仅启动页（data:text/html / about:blank / chrome://）-> null / CDP_NO_TARGET
+  assert.equal(
+    anchors.selectCdpTarget([
+      { type: 'page', url: 'data:text/html;charset=utf-8,<h1>Logo</h1>', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/1' },
+      { type: 'page', url: 'about:blank', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/2' },
+      { type: 'page', url: 'chrome://newtab/', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/3' },
+      { type: 'page', url: 'chrome-extension://abc/bg.html', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/4' }
+    ]),
+    null
+  );
+
+  // 2) 无 http 页（非 page 类型或空列表）-> null
+  assert.equal(anchors.selectCdpTarget([]), null);
+  assert.equal(
+    anchors.selectCdpTarget([
+      { type: 'service_worker', url: 'https://127.0.0.1:49169/sw.js', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/sw/1' }
+    ]),
+    null
+  );
+
+  // 3) 启动页 + 会话页 -> 跳过 data: 启动页，选中 127.0.0.1/localhost 会话页
+  const splashPlusSession = anchors.selectCdpTarget([
+    { type: 'page', url: 'data:text/html;charset=utf-8,splash', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/0' },
+    { type: 'page', url: 'https://127.0.0.1:49169/c/conv-123', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/1' }
+  ]);
+  assert.equal(splashPlusSession?.webSocketDebuggerUrl, 'ws://127.0.0.1:9222/devtools/page/1');
+
+  // 4) 多会话页 -> 优先选择含 /c/ 或 project= 的本机 target，否则回退首个本机 http(s) page
+  const multiSession = anchors.selectCdpTarget([
+    { type: 'page', url: 'https://example.com/docs', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/ext' },
+    { type: 'page', url: 'http://localhost:49169/home', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/home' },
+    { type: 'page', url: 'https://127.0.0.1:49169/?project=demo', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/proj' }
+  ]);
+  assert.equal(multiSession?.webSocketDebuggerUrl, 'ws://127.0.0.1:9222/devtools/page/proj');
+
+  const fallbackHttp = anchors.selectCdpTarget([
+    { type: 'page', url: 'about:blank', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/0' },
+    { type: 'page', url: 'https://example.com/fallback', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/1' }
+  ]);
+  assert.equal(fallbackHttp?.webSocketDebuggerUrl, 'ws://127.0.0.1:9222/devtools/page/1');
+
+  // 5) 端到端验证 probeAnchorsOverSshCdp：仅启动页时返回 CDP_NO_TARGET
+  let tunnelClosed = 0;
+  const noTargetRes = await anchors.probeAnchorsOverSshCdp({
+    vmUi: {
+      startSshTunnel: async () => ({
+        localPort: 19222,
+        close: async () => { tunnelClosed += 1; }
+      })
+    },
+    vm: 'default',
+    anchorsPath,
+    fetchJsonFn: async () => [
+      { type: 'page', url: 'data:text/html;charset=utf-8,splash', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/0' }
+    ]
+  });
+  assert.equal(noTargetRes.ok, false);
+  assert.equal(noTargetRes.code, 'CDP_NO_TARGET');
+  assert.equal(tunnelClosed, 1);
+
+  // 6) 端到端验证 probeAnchorsOverSshCdp：启动页 + 会话页时自动改写隧道端口并探测会话页
+  let probedWsUrl = null;
+  const sessionRes = await anchors.probeAnchorsOverSshCdp({
+    vmUi: {
+      startSshTunnel: async () => ({
+        localPort: 19223,
+        close: async () => {}
+      })
+    },
+    vm: 'default',
+    anchorsPath,
+    fetchJsonFn: async () => [
+      { type: 'page', url: 'data:text/html;charset=utf-8,splash', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/0' },
+      { type: 'page', title: 'Chat', url: 'https://127.0.0.1:49169/c/abc', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/1' }
+    ],
+    probeSessionFn: async (wsUrl) => {
+      probedWsUrl = wsUrl;
+      return { url: 'https://127.0.0.1:49169/c/abc', title: 'Chat', rawResults: {}, screenshotBuffer: null };
+    }
+  });
+  assert.equal(probedWsUrl, 'ws://127.0.0.1:19223/devtools/page/1');
+  assert.equal(sessionRes.targetUrl, 'https://127.0.0.1:49169/c/abc');
+});

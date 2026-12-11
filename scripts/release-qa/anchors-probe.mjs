@@ -303,6 +303,42 @@ export async function runCdpAnchorProbeSession(wsUrl, anchorDefs, opts = {}) {
   }
 }
 
+const LOCAL_SESSION_URL_RE = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i;
+
+function isHttpUrl(url) {
+  if (typeof url !== 'string' || !url.trim()) return false;
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 从 CDP /json/list 返回的 target 列表中选择最适合探测的 Antigravity 页面目标。
+ * 过滤 data:/about:/chrome:/chrome-extension: 等非 HTTP(S) target，
+ * 优先匹配本机 127.0.0.1 / localhost 会话页，其次匹配含 /c/ 或 project= 的候选。
+ */
+export function selectCdpTarget(targets) {
+  if (!Array.isArray(targets)) return null;
+  const httpPages = targets.filter(
+    (t) => t && t.webSocketDebuggerUrl && (!t.type || t.type === 'page') && isHttpUrl(t.url)
+  );
+  if (httpPages.length === 0) return null;
+
+  const localPages = httpPages.filter((t) => LOCAL_SESSION_URL_RE.test(String(t.url).trim()));
+  if (localPages.length > 0) {
+    const sessionPage = localPages.find((t) => {
+      const u = String(t.url);
+      return u.includes('/c/') || u.includes('project=');
+    });
+    return sessionPage || localPages[0];
+  }
+
+  return httpPages[0];
+}
+
 export async function probeAnchorsOverSshCdp({
   vmUi,
   vm,
@@ -331,15 +367,12 @@ export async function probeAnchorsOverSshCdp({
       };
     }
 
-    const pages = Array.isArray(targets)
-      ? targets.filter((t) => t && t.webSocketDebuggerUrl && (!t.type || t.type === 'page'))
-      : [];
-    const target = pages[0] || (Array.isArray(targets) ? targets.find((t) => t && t.webSocketDebuggerUrl) : null);
+    const target = selectCdpTarget(targets);
     if (!target) {
       return {
         ok: false,
         code: 'CDP_NO_TARGET',
-        reason: '未在 CDP /json/list 中找到可探测的 Antigravity 页面目标'
+        reason: '未在 CDP /json/list 中找到可探测的 Antigravity HTTP(S) 页面目标'
       };
     }
 

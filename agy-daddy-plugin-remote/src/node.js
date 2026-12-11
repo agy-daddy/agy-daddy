@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const crypto = require('node:crypto');
@@ -193,7 +194,7 @@ const SUPPORTED_LOCALES = Object.freeze([
   Object.freeze({ code: 'ru', bcp47: 'ru', nativeName: 'Русский', shortLabel: 'RU' }),
   Object.freeze({ code: 'it', bcp47: 'it', nativeName: 'Italiano', shortLabel: 'IT' })
 ]);
-const SUPPORTED_LOCALE_SET = new Set(SUPPORTED_LOCALES.map((l) => l.bcp47));
+const SUPPORTED_LOCALE_SET = /** @type {Set<string>} */ (new Set(SUPPORTED_LOCALES.map((l) => l.bcp47)));
 
 const SAFE_MOBILE_COMMANDS = Object.freeze([
   Object.freeze({ id: 'remote.status', minLevel: 'L0', title: { 'zh-CN': '查看远程通道状态', en: 'Check Remote Channel Status' } }),
@@ -201,7 +202,7 @@ const SAFE_MOBILE_COMMANDS = Object.freeze([
   Object.freeze({ id: 'context.rescan', minLevel: 'L1', title: { 'zh-CN': '重扫当前会话上下文', en: 'Rescan Context' } }),
   Object.freeze({ id: 'quota.refresh', minLevel: 'L1', title: { 'zh-CN': '刷新模型配额', en: 'Refresh Quota' } })
 ]);
-const SAFE_MOBILE_COMMAND_MAP = new Map(SAFE_MOBILE_COMMANDS.map((c) => [c.id, c]));
+const SAFE_MOBILE_COMMAND_MAP = /** @type {Map<string, any>} */ (new Map(SAFE_MOBILE_COMMANDS.map((c) => [c.id, c])));
 
 const CONTEXT_GROUP_LABELS = Object.freeze({
   user: 'User',
@@ -627,6 +628,7 @@ function isPlainObject(val) {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
 }
 
+/** @param {Record<string, any>} opts */
 function createSessionHandlers({
   workspaceOrg,
   getAllowedRoots = () => [],
@@ -676,11 +678,15 @@ function createSessionHandlers({
       }
       return target;
     },
+    /**
+     * @param {Record<string, any>} [body]
+     * @param {Record<string, any>} [opts]
+     */
     async createSession(body = {}, opts = {}) {
       const preResolved = opts && typeof opts === 'object' && opts.resolvedTarget && opts.resolvedTarget.ok
         ? opts.resolvedTarget
         : null;
-      const sanitizedBody = isPlainObject(body) ? { ...body } : {};
+      const sanitizedBody = /** @type {Record<string, any>} */ (isPlainObject(body) ? { ...body } : {});
       delete sanitizedBody._resolvedTarget;
       let target = preResolved;
       if (!preResolved || preResolved.needsDefaultDirCreate) {
@@ -698,6 +704,7 @@ function createSessionHandlers({
       if (!target.ok) {
         return { ok: false, statusCode: target.statusCode, error: target.error };
       }
+      /** @type {Record<string, any>} */
       const nextBody = {
         ...sanitizedBody,
         ...(target.workspaceUri ? { workspaceUri: target.workspaceUri } : {})
@@ -1534,6 +1541,7 @@ function createStandaloneRpcAdapter(rpc, options = {}) {
 
   function ensureRpc() {
     if (!rpc || typeof rpc.call !== 'function') {
+      /** @type {Error & { statusCode?: number, code?: string }} */
       const err = new Error('RPC_UNAVAILABLE');
       err.statusCode = 503;
       err.code = 'RPC_UNAVAILABLE';
@@ -1640,7 +1648,7 @@ function createStandaloneRpcAdapter(rpc, options = {}) {
             hasTitle: Boolean(resolvedTitle),
             summary: stateSummary || traj?.summary || resolvedTitle,
             status: nativeRunning ? 'CASCADE_RUN_STATUS_RUNNING' : (traj?.status || 'CASCADE_RUN_STATUS_IDLE'),
-            notFullyIdle: Boolean(traj?.notFullyIdle || nativeRunning),
+            notFullyIdle: Boolean(/** @type {any} */ (traj)?.notFullyIdle || nativeRunning),
             stepCount: Number.isFinite(Number(traj?.stepCount)) ? Number(traj.stepCount) : 0,
             createdTime: conv?.metadata?.createTime || traj?.createdTime || null,
             lastModifiedTime: traj?.lastModifiedTime || conv?.state?.updateTime || conv?.metadata?.createTime || null,
@@ -1676,6 +1684,10 @@ function createStandaloneRpcAdapter(rpc, options = {}) {
         events
       };
     },
+    /**
+     * @param {string} cascadeId
+     * @param {Record<string, any>} [opts]
+     */
     async getSessionDelta(cascadeId, { afterSeq } = {}) {
       ensureRpc();
       let cursor = getCursor(cascadeId);
@@ -1728,6 +1740,7 @@ function createStandaloneRpcAdapter(rpc, options = {}) {
         hasChanges: emitted.length > 0
       };
     },
+    /** @param {Record<string, any>} [opts] */
     async createSession({ title, workspaceUri } = {}) {
       ensureRpc();
       const cleanUri = typeof workspaceUri === 'string' && workspaceUri.trim() ? workspaceUri.trim() : '';
@@ -1744,6 +1757,10 @@ function createStandaloneRpcAdapter(rpc, options = {}) {
         ...(cleanUri ? { workspaceUri: cleanUri } : {})
       };
     },
+    /**
+     * @param {string} cascadeId
+     * @param {Record<string, any>} [opts]
+     */
     async sendMessage(cascadeId, { text, modelId, mode, images, attachments, dispatchMode } = {}) {
       ensureRpc();
       const items = [];
@@ -1830,6 +1847,7 @@ function createStandaloneRpcAdapter(rpc, options = {}) {
       ensureRpc();
       const cleanTitle = String(title || '').trim();
       if (!cleanTitle || cleanTitle.length > 200) {
+        /** @type {Error & { code?: string, statusCode?: number }} */
         const err = new Error('INVALID_SESSION_TITLE');
         err.code = 'INVALID_SESSION_TITLE';
         err.statusCode = 400;
@@ -1843,6 +1861,7 @@ function createStandaloneRpcAdapter(rpc, options = {}) {
         return { ok: true, cascadeId, title: cleanTitle };
       }
       if (convRes.notFound) {
+        /** @type {Error & { code?: string, statusCode?: number }} */
         const err = new Error('SESSION_NOT_FOUND');
         err.code = 'SESSION_NOT_FOUND';
         err.statusCode = 404;
@@ -1891,6 +1910,7 @@ function createStandaloneRpcAdapter(rpc, options = {}) {
       const reqInt = step?.requestedInteraction?.interaction || step?.requestedInteraction || payload?.requestedInteraction || {};
 
       let interactionType = 'permission';
+      /** @type {Record<string, any>} */
       let interactionBody = { allow, scope: payload?.scope || 'PERMISSION_SCOPE_ONCE' };
       const matchedConfirm = CONFIRM_INTERACTION_FIELDS.find((f) => reqInt[f] !== undefined);
       if (matchedConfirm) {
@@ -1939,9 +1959,9 @@ function createStandaloneRpcAdapter(rpc, options = {}) {
         || step?.requestedInteraction?.askQuestion?.questions
         || step?.askQuestion?.questions
         || [];
-      const ansArr = Array.isArray(answers) ? answers : (isPlainObject(answers) && Array.isArray(answers.responses) ? null : [answers]);
+      const ansArr = Array.isArray(answers) ? answers : (isPlainObject(answers) && Array.isArray(/** @type {any} */ (answers).responses) ? null : [answers]);
       const responses = ansArr === null
-        ? answers.responses
+        ? /** @type {any} */ (answers).responses
         : Array.from({ length: Math.max(stepQs.length, ansArr.length) }, (_, idx) => {
           const qRaw = stepQs[idx];
           const qObj = isPlainObject(qRaw) ? qRaw : {};
@@ -1966,7 +1986,7 @@ function createStandaloneRpcAdapter(rpc, options = {}) {
         interaction: {
           trajectoryId,
           stepIndex: resolvedStepIndex,
-          askQuestion: { responses, cancelled: Boolean(payload?.cancelled || answers?.cancelled) }
+          askQuestion: { responses, cancelled: Boolean(payload?.cancelled || /** @type {any} */ (answers)?.cancelled) }
         }
       });
       return { ok: true, supported: true, cascadeId, stepIndex: resolvedStepIndex, trajectoryId, responses };
@@ -2103,6 +2123,11 @@ function verifyPinSecret(pin, saltHex, expectedHashHex) {
   }
 }
 
+/**
+ * @param {Record<string, any>} config
+ * @param {Record<string, any>} [managed]
+ * @param {Record<string, any>} [opts]
+ */
 function applyManagedSettingsToConfig(config, managed = {}, opts = {}) {
   if (!managed || typeof managed !== 'object') return { tunnelConfigError: '', syncBackPatch: {}, pinChanged: false };
   const isInit = opts.isInit === true;
@@ -2511,6 +2536,7 @@ async function activate(host) {
     }
   });
 
+  /** @param {Record<string, any>} [opts] */
   function createProjectInOrg({ name, rootPath, groupId = null, createDir = false, source = 'local', remote = null, icon = undefined } = {}) {
     const iconCheck = sanitizeEntityIcon(icon);
     if (!iconCheck.ok) {
@@ -2675,6 +2701,10 @@ async function activate(host) {
     }
   });
 
+  /**
+   * @param {string} method
+   * @param {any[]} [args]
+   */
   async function callHarness(method, args = []) {
     if (typeof host?.services?.call === 'function') {
       try {
@@ -2685,6 +2715,7 @@ async function activate(host) {
         const errMsg = String(res?.error || '');
         const isMissing = res?.unavailable || errMsg.includes('SERVICE_NOT_FOUND') || errMsg.includes('SERVICE_METHOD_NOT_FOUND');
         if (res && !isMissing && res.error) {
+          /** @type {Error & { statusCode?: number }} */
           const err = new Error(res.error);
           err.statusCode = res.statusCode || 502;
           throw err;
@@ -2699,6 +2730,7 @@ async function activate(host) {
     if (typeof standaloneRpcAdapter[method] === 'function') {
       return await standaloneRpcAdapter[method](...args);
     }
+    /** @type {Error & { statusCode?: number }} */
     const err = new Error(`HARNESS_METHOD_UNSUPPORTED: ${method}`);
     err.statusCode = 501;
     throw err;
@@ -3659,7 +3691,7 @@ async function activate(host) {
         },
         workspaces: rootItems,
         sessions: Array.isArray(sessionsRes.sessions) ? sessionsRes.sessions : [],
-        totalVisibleSessions: Number(sessionsRes.totalVisibleSessions ?? (Array.isArray(sessionsRes.sessions) ? sessionsRes.sessions.length : 0)),
+        totalVisibleSessions: Number(/** @type {any} */ (sessionsRes).totalVisibleSessions ?? (Array.isArray(sessionsRes.sessions) ? sessionsRes.sessions.length : 0)),
         version: 2,
         revision: sessionsRes.revision ?? 0,
         groups: sessionsRes.groups || [],
@@ -4397,6 +4429,7 @@ async function activate(host) {
       }
       return await dispatchCompactForSession(cleanId);
     },
+    /** @param {Record<string, any>} [opts] */
     async listTasks({ permissionLevel, sessionId, project } = {}) {
       return await taskManager.listTasks(permissionLevel, { sessionId, project });
     },
@@ -4429,6 +4462,10 @@ async function activate(host) {
         supportedLocales: SUPPORTED_LOCALES.map((l) => ({ ...l }))
       };
     },
+    /**
+     * @param {Record<string, any>} [body]
+     * @param {Record<string, any>} [opts]
+     */
     async setLocale(body = {}, { permissionLevel } = {}) {
       const raw = body?.locale ?? body?.lang;
       const entry = normalizeLocaleWhitelist(raw);
@@ -4535,6 +4572,10 @@ async function activate(host) {
         }))
       };
     },
+    /**
+     * @param {Record<string, any>} [body]
+     * @param {Record<string, any>} [opts]
+     */
     async runCommand(body = {}, { permissionLevel } = {}) {
       const commandId = String(body?.commandId || body?.id || '').trim();
       const spec = SAFE_MOBILE_COMMAND_MAP.get(commandId);

@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 // 零依赖纯 JS Byte 模式 QR Code 矩阵与 SVG / ASCII 生成器（支持 Version 1~10, ECC Level L）
@@ -64,8 +65,8 @@ const VERSION_SPECS = [
 
 function selectVersion(byteLen) {
   for (const spec of VERSION_SPECS) {
-    const headerBits = 4 + (spec[0] >= 10 ? 16 : 8);
-    const availBits = spec[2] * 8;
+    const headerBits = 4 + (Number(spec[0]) >= 10 ? 16 : 8);
+    const availBits = Number(spec[2]) * 8;
     if (headerBits + byteLen * 8 <= availBits) return spec;
   }
   throw new Error(`QR payload too long (${byteLen} bytes > max 271 bytes)`);

@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 
 const crypto = require('node:crypto');
@@ -51,6 +52,7 @@ function generateVapidKeys() {
 
 /**
  * Creates RFC 8292 VAPID Authorization and Crypto-Key headers using ES256 JWT.
+ * @param {Record<string, any>} [opts]
  */
 function createVapidAuthHeader({ endpoint, subject, publicKey, privateKey, ttlSec } = {}) {
   if (typeof endpoint !== 'string' || !endpoint.trim()) {
@@ -108,6 +110,8 @@ function createVapidAuthHeader({ endpoint, subject, publicKey, privateKey, ttlSe
  * Encrypts a push message payload according to RFC 8291 (aes128gcm content encoding).
  * Returns { body, salt, localPublicKey } where `body` contains the 86-byte aes128gcm
  * header followed by AES-128-GCM ciphertext (with 0x02 record delimiter) and 16-byte tag.
+ * @param {any} plaintext
+ * @param {Record<string, any>} [sub]
  */
 function encryptWebPushPayload(plaintext, { p256dh, auth } = {}) {
   const plaintextBuf = Buffer.isBuffer(plaintext)

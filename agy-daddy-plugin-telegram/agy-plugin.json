@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "community.telegram-notifier",
   "publisher": "community",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "license": "MIT",
   "displayName": {
     "zh-CN": "Telegram Bot 双向通道",

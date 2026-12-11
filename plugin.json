@@ -1,7 +1,7 @@
 {
   "name": "agy-daddy",
   "displayName": "Agy-Daddy",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Zero-patch CDP plugin host and native sidecar control panel for Google Antigravity Desktop (插件管理 / Discover 市场 / 双模宿主控制).",
   "author": {
     "name": "Agy-Daddy Contributors",

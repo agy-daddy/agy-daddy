@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "community.claude-code-agent",
   "publisher": "community",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "license": "MIT",
   "displayName": {
     "zh-CN": "Claude Code 外部智能体",

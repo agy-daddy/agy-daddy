@@ -1,6 +1,6 @@
 {
   "name": "@agy-daddy/plugin-telegram",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Community T1 example notification channel plugin for Agy-Daddy via Telegram Bot API",
   "license": "MIT",
   "repository": {

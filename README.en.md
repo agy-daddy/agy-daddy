@@ -59,7 +59,7 @@ Download and launch—no Node.js or npm needed (automatically reuses Antigravity
 
 ### Option 2: One-Click Script Install (Zero Node.js Required)
 
-Automatically verifies SHA-512 integrity and installs `@agy-daddy/host` + all official `T0` plugins:
+Automatically verifies SHA-512 integrity and installs `@agy-daddy/host` + the 4 core official `T0` plugins by default (`zh-cn` / `quota` / `context` / `remote`; install remaining official plugins on demand in Discover, or pass `--all` / `-All` for all official `T0` plugins):
 
 ```sh
 # macOS / Linux
@@ -77,8 +77,11 @@ irm https://raw.githubusercontent.com/agy-daddy/agy-daddy/main/scripts/install.p
 # 1. Install host CLI globally
 npm install -g @agy-daddy/host
 
-# 2. Install all official T0 plugins
+# 2. Install the 4 core official T0 plugins by default (zh-cn / quota / context / remote)
 agy-daddy plugin install --official
+
+# Or install all 18 official T0 plugins at once:
+# agy-daddy plugin install --official --all
 
 # 3. Install optional T1 plugins (examples)
 agy-daddy plugin install community.pi-agent
@@ -98,7 +101,7 @@ agy-daddy launcher
 
 | Project | License | Integration | Positioning & Capabilities | Cross-Platform & Install Bar | Strengths & Best Fit |
 |---|---|---|---|---|---|
-| **[Agy-Daddy](https://github.com/agy-daddy/agy-daddy)** | MIT | Zero-patch CDP + sandboxed plugin host | Full-stack plugin platform (18 official `T0` plugins: 10-lang i18n, usage/quota, Git Diff review, approvals/lifecycle, Discover marketplace, PC Web, Mobile Remote PWA) | macOS / Windows / Linux; zero-Node launchers & one-click scripts (macOS currently unsigned—right-click Open or `xattr -cr`) | Best for users wanting an all-in-one extensible platform with sandboxing, marketplace, and mobile remote approvals; heavier default suite on first install |
+| **[Agy-Daddy](https://github.com/agy-daddy/agy-daddy)** | MIT | Zero-patch CDP + sandboxed plugin host | Full-stack plugin platform (18 official `T0` plugins: 10-lang i18n, usage/quota, Git Diff review, approvals/lifecycle, Discover marketplace, PC Web, Mobile Remote PWA) | macOS / Windows / Linux; zero-Node launchers & one-click scripts (macOS currently unsigned—right-click Open or `xattr -cr`) | Best for users wanting an all-in-one extensible platform with sandboxing, marketplace, and mobile remote approvals; defaults to 4 core plugins on first install (remaining plugins available on demand in Discover or via `--official --all`) |
 | **[agy-powertools](https://github.com/WhiteBr1ck/agy-powertools)** | MIT | Zero-patch CDP + read-only local DB | UI localization, Codex-style compact layout, phase reporting, context/cache monitor, session branching, usage panel | macOS / Windows / Linux; requires Node.js `>= 22.13` + platform install script | Mature high-star community suite with polished layout & local usage views; great for turnkey UX enhancement |
 | **[antigravity-context-viewer](https://github.com/elviscjn-cjn/antigravity-context-viewer)** | MIT | `plugin.json` + Sidecar + CDP injection | Context window/quota/TPS/heatmap/cost telemetry, auto model-switching, zero-patch i18n, unified CLI | Cross-platform; supports official plugin format & CLI integration | Focused on deep context & usage observability with official plugin distribution; lightweight with zero bloat |
 | **[antigravity-langpack](https://github.com/CHANPAJN/antigravity-langpack)** | MIT | Zero-patch CDP daemon | Dedicated 15-language UI localization (DOM-isolated from code blocks) + AI reply language sync | macOS / Windows / Linux; one-line `sudo`-free install | Ultra-lightweight, single-purpose localization without altering workflows or layout |
@@ -126,7 +129,9 @@ All screenshots below were captured on `terminal-mac` running Antigravity with `
 
 Verified against [`agy-daddy-registry/registry.json`](./agy-daddy-registry/registry.json) (**18 official `T0` plugins** + **5 reviewed `T1` plugins**).
 
-### Official `T0` Plugins (17 Default-Enabled + 1 Optional/Deprecated Observation, `v1.2.0`)
+### Official `T0` Plugins (4 Default-Enabled Core + 14 On-Demand Optional, `v1.2.1`)
+
+> Default 4 core plugins (`defaultEnabled: true`): `agy-daddy.zh-cn`, `agy-daddy.quota`, `agy-daddy.context`, `agy-daddy.remote`. The remaining 14 official plugins can be enabled on demand in Discover or installed together via `agy-daddy plugin install --official --all` (existing user upgrades keep installed plugins intact).
 
 | Layer | Plugin ID | Package | Core Features & Entry |
 |---|---|---|---|
@@ -154,16 +159,16 @@ Verified against [`agy-daddy-registry/registry.json`](./agy-daddy-registry/regis
 | Layer | Plugin ID | Version | Package / Repo | Core Features & Entry |
 |---|---|---|---|---|
 | Layer 4 | `agy-daddy.design` | `0.2.0` | [`agy-daddy/agy-plugin-design`](https://github.com/agy-daddy/agy-plugin-design.git) | Local-first Antigravity visual design workbench (slides, infinite canvas, design system, dashboard, motion) synced with `<workspace>/.design/` |
-| Layer 4 | `community.telegram-notifier` | `1.2.0` | [`@agy-daddy/plugin-telegram`](./agy-daddy-plugin-telegram/README.md) | Community `T1` notification channel via `host.notifications`: pushes turn-end, approval-wait, and error alerts via Telegram Bot API |
-| Layer 4 | `community.pi-agent` | `1.2.0` | [`@agy-daddy/plugin-pi-agent`](./agy-daddy-plugin-pi-agent/README.md) | Community `T1` external agent adapter via `host.agents`: connects local `pi` coding agent CLI to the Right Sidebar External Agent panel |
-| Layer 4 | `community.codex-agent` | `1.2.0` | [`@agy-daddy/plugin-codex-agent`](./agy-daddy-plugin-codex-agent/README.md) | Community `T1` external agent adapter: connects local or WSL OpenAI Codex CLI via `codex-acp` with Worktree isolation |
-| Layer 4 | `community.claude-code-agent` | `1.2.0` | [`@agy-daddy/plugin-claude-code-agent`](./agy-daddy-plugin-claude-code-agent/README.md) | Community `T1` external agent adapter: connects local or WSL Claude Code CLI via ACP bridge with redacted auth diagnostics |
+| Layer 4 | `community.telegram-notifier` | `1.2.1` | [`@agy-daddy/plugin-telegram`](./agy-daddy-plugin-telegram/README.md) | Community `T1` notification channel via `host.notifications`: pushes turn-end, approval-wait, and error alerts via Telegram Bot API |
+| Layer 4 | `community.pi-agent` | `1.2.1` | [`@agy-daddy/plugin-pi-agent`](./agy-daddy-plugin-pi-agent/README.md) | Community `T1` external agent adapter via `host.agents`: connects local `pi` coding agent CLI to the Right Sidebar External Agent panel |
+| Layer 4 | `community.codex-agent` | `1.2.1` | [`@agy-daddy/plugin-codex-agent`](./agy-daddy-plugin-codex-agent/README.md) | Community `T1` external agent adapter: connects local or WSL OpenAI Codex CLI via `codex-acp` with Worktree isolation |
+| Layer 4 | `community.claude-code-agent` | `1.2.1` | [`@agy-daddy/plugin-claude-code-agent`](./agy-daddy-plugin-claude-code-agent/README.md) | Community `T1` external agent adapter: connects local or WSL Claude Code CLI via ACP bridge with redacted auth diagnostics |
 
 ### Plugin Starter Template
 
 | Role | Plugin ID | Package | Description |
 |---|---|---|---|
-| Starter | `example.hello` | [`@agy-daddy/plugin-template`](./agy-daddy-plugin-template/README.md) | Minimal `isolated`-world plugin scaffold (`1.2.0`) for new contributors and third-party developers |
+| Starter | `example.hello` | [`@agy-daddy/plugin-template`](./agy-daddy-plugin-template/README.md) | Minimal `isolated`-world plugin scaffold (`1.2.1`) for new contributors and third-party developers |
 
 ---
 

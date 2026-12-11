@@ -33,12 +33,12 @@
       ],
       "trustLevel": "T0",
       "defaultEnabled": false,
-      "version": "1.2.0",
+      "version": "1.2.1",
       "npmPackage": "@agy-daddy/plugin-proxy",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-proxy",
       "localRepo": "agy-daddy-plugin-proxy",
-      "manifestSha512": "sha512-zlFsB51nqFQbM81zM3+bo1o1+vDmQ96+HxU6td3v8AQryIDgFwylDNT2JbxT3X3lH/VfqOoHdw8pESXbvzJGGw==",
+      "manifestSha512": "sha512-2e89tfCI9CU+KfaWLZabKcUW3jSv9huk7gShh3ICUTjz9IcGBJjcQ6zfhMtj3oAj68Lb1y5abWofuDGbamXfWg==",
       "displayName": {
         "zh-CN": "免重启网络代理网关",
         "en": "Hot-Switch Proxy Gateway"
@@ -77,12 +77,12 @@
       ],
       "trustLevel": "T0",
       "defaultEnabled": true,
-      "version": "1.2.0",
+      "version": "1.2.1",
       "npmPackage": "@agy-daddy/plugin-zh-cn",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-zh-cn",
       "localRepo": "agy-daddy-plugin-zh-cn",
-      "manifestSha512": "sha512-HXng6DUwhruUskOP/ro0nQSY7H6bdt/iuscZYxkhndvDR1ngS09REFgh8SVryrMrI1lt0PuTHzZDvtgiWnmEQw==",
+      "manifestSha512": "sha512-2yMQ9vexvs28UGQNrPdqpdRgEIlZ5YFSNOJuhzYbg6tm4eWC8RRxM0otmCED7cL09vN+hzneX+83t5q7YA+rKA==",
       "displayName": {
         "zh-CN": "客户端多语言",
         "zh-TW": "用戶端多語言",
@@ -121,12 +121,12 @@
       ],
       "trustLevel": "T0",
       "defaultEnabled": false,
-      "version": "1.2.0",
+      "version": "1.2.1",
       "npmPackage": "@agy-daddy/plugin-cli",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-cli",
       "localRepo": "agy-daddy-plugin-cli",
-      "manifestSha512": "sha512-Av/da1MIjZtRoxBgudRwbD9hIzgXZvRa8yZQLw2051BHSAKn8n0v3cJMKtOlk4rRHvR+Cgm+S9VJ4j7LHFPh5Q==",
+      "manifestSha512": "sha512-7aoK2ihAcOJz7fSxas6WgFgEp/F2Ut2EGP1lFdmBT5Mk8KEK9qcoGCyijsDoQqIXrz9/sAnGdhRlH8duNtkigQ==",
       "displayName": {
         "zh-CN": "CLI 终端启动器",
         "en": "CLI Terminal Launcher"
@@ -157,12 +157,12 @@
       ],
       "trustLevel": "T0",
       "defaultEnabled": true,
-      "version": "1.2.0",
+      "version": "1.2.1",
       "npmPackage": "@agy-daddy/plugin-context",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-context",
       "localRepo": "agy-daddy-plugin-context",
-      "manifestSha512": "sha512-bjLqYN8U4U9iNU+H/Fgr84a7Z4kkmr2cDU1adM+kFHBTBF9IRvBENYjIYTgBHkvT1q9CHyLIEoo73b7GEKp6AQ==",
+      "manifestSha512": "sha512-HgwPMctk973yRAHJnAXoeLg+iVMfzAq63WmJJogeGIRGgHtIYjc0DXrqrZJCw8DX8pxufqf0jA7zj77KwpaJWg==",
       "displayName": {
         "zh-CN": "上下文与实时速度",
         "en": "Context & Live Speed"
@@ -192,12 +192,12 @@
       ],
       "trustLevel": "T0",
       "defaultEnabled": false,
-      "version": "1.2.0",
+      "version": "1.2.1",
       "npmPackage": "@agy-daddy/plugin-usage",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-usage",
       "localRepo": "agy-daddy-plugin-usage",
-      "manifestSha512": "sha512-XBVetigOYZSQMKAsqwCkYgRjP48tKeNo5fD+cuNGfzU2Ql/DwD2n4Z54cHpAATUhUxOfilUyl42HIeuh1UpOIw==",
+      "manifestSha512": "sha512-otSHhKvB1DJ95MjL+APCMoichDKUPD7S6lCWModgzE+/zFKSW2gR0UGu5T5i1kaA1WKJIcf8swEUUUMwKc1O3g==",
       "displayName": {
         "zh-CN": "用量胶囊与面板",
         "en": "Usage Capsule & Panel"
@@ -231,12 +231,12 @@
       ],
       "trustLevel": "T0",
       "defaultEnabled": false,
-      "version": "1.2.0",
+      "version": "1.2.1",
       "npmPackage": "@agy-daddy/plugin-chat-nav",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-chat-nav",
       "localRepo": "agy-daddy-plugin-chat-nav",
-      "manifestSha512": "sha512-O1ZJ4x+HiSNwQv/cvJ9EXEWKyPiecvI/HPG1ygyVaFHqmeKWEeBdwElhlc42eW/iRJtDefXbIiDnPI6y+WBl7Q==",
+      "manifestSha512": "sha512-dxoXB+xL/UPlP82MWRclofcPN52ESw8OAJsZWxwU146ak38hX9xDUhzwaWyRDVTtgyRM4NrKEEXr807JcbP6NA==",
       "displayName": {
         "zh-CN": "对话栏增强",
         "en": "Chat Navigation & Editor"
@@ -267,12 +267,12 @@
       ],
       "trustLevel": "T0",
       "defaultEnabled": true,
-      "version": "1.2.0",
+      "version": "1.2.1",
       "npmPackage": "@agy-daddy/plugin-quota",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-quota",
       "localRepo": "agy-daddy-plugin-quota",
-      "manifestSha512": "sha512-fuYK4lEW7Cs+qy/5LOJ87Xk7Z/8IOZs+zqUfP1N201NjoCAmbkN6iA5N0j7mK4JuDlo69k3B76zwNcRBBNCUag==",
+      "manifestSha512": "sha512-ld058MJDckDlMaLECjVKaDzRILp84U8F1SxnWQ5j6rXyYO5aDM4IuAB8j7mTJyaNSmIwfWhPB71fef2cMgalZA==",
       "displayName": {
         "zh-CN": "额度监控",
         "en": "Quota Monitor"
@@ -308,12 +308,12 @@
       ],
       "trustLevel": "T0",
       "defaultEnabled": false,
-      "version": "1.2.0",
+      "version": "1.2.1",
       "npmPackage": "@agy-daddy/plugin-composer",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-composer",
       "localRepo": "agy-daddy-plugin-composer",
-      "manifestSha512": "sha512-D5muRqS4GhhL1c0/CU1mPDz+W/b2GRVfSfQTF6yxC/4klo6RcqcqCvbuPSSj82N5vhM3Zpr+uALk3fLuZFEgqw==",
+      "manifestSha512": "sha512-zgVmMO+gZmqj4nL1vqcMq7HJHXUiWMqexQN7D/rgyb+lax0PheRxVaimLM3iqhjNArsH8u0Pfdy4PolaQQDBQA==",
       "displayName": {
         "zh-CN": "输入框增强",
         "en": "Composer Quick Bar & Guard"
@@ -350,12 +350,12 @@
       ],
       "trustLevel": "T0",
       "defaultEnabled": true,
-      "version": "1.2.0",
+      "version": "1.2.1",
       "npmPackage": "@agy-daddy/plugin-remote",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-remote",
       "localRepo": "agy-daddy-plugin-remote",
-      "manifestSha512": "sha512-2Dhl+32Valxi7MF7jRwoFDJmz1ycnJkvNvPswpnoBOUDTmgTR48+86uxEPUwsyUQPeVckpann/mbA4vyQPgj0Q==",
+      "manifestSha512": "sha512-M3inpoCFfTiz6CzDkLA1D+LfSJT+H8yRrAB2qwctNenWqoEpWCMCZ6UOGHc0jet6NLTljVqMNM39kBFH0uwIzw==",
       "displayName": {
         "zh-CN": "远程访问",
         "en": "Remote Access"
@@ -390,12 +390,12 @@
       ],
       "trustLevel": "T0",
       "defaultEnabled": false,
-      "version": "1.2.0",
+      "version": "1.2.1",
       "npmPackage": "@agy-daddy/plugin-web",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-web",
       "localRepo": "agy-daddy-plugin-web",
-      "manifestSha512": "sha512-DjQ8ormigDJZ4Rkk6kW0meJuwLYq2e3sJb/+QvlOQ9POqokkVUdil7dj/gavtq25AG6nkEO9UyP2R7TLOt/HTg==",
+      "manifestSha512": "sha512-+yQQt/gWJ5A8JMiBEI/KzE9BsebvNKBuHu/AVLeW4VoIqydgqjkdsGjh/U8AsFnyQatQ7HgdgHpXl5deisn0EA==",
       "displayName": {
         "zh-CN": "PC Web 工作台",
         "en": "PC Web Harness"
@@ -422,12 +422,12 @@
       ],
       "trustLevel": "T0",
       "defaultEnabled": false,
-      "version": "1.2.0",
+      "version": "1.2.1",
       "npmPackage": "@agy-daddy/plugin-theme",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-theme",
       "localRepo": "agy-daddy-plugin-theme",
-      "manifestSha512": "sha512-hhJ9wi0Atl7t39Ic9novgWvE/qsY7F38ZNTF4FziuJhyYgqa11rFSUtGWmVI2snLyzRM4BuiwrVR1nAwHKUl7w==",
+      "manifestSha512": "sha512-LLqBduu9nikCXEiajZ5C5cBSlYpdebaeBkbPRr+DdQ5w5ZUJF3e779QqNpi9mmHODxLudrcw/Kbb+lxfr0zvTw==",
       "displayName": {
         "zh-CN": "视觉主题与光学定制",
         "en": "Visual Theme & Optics"
@@ -500,12 +500,12 @@
       ],
       "trustLevel": "T0",
       "defaultEnabled": false,
-      "version": "1.2.0",
+      "version": "1.2.1",
       "npmPackage": "@agy-daddy/plugin-pet",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-pet",
       "localRepo": "agy-daddy-plugin-pet",
-      "manifestSha512": "sha512-1Ucd0cdSV2E+BcSxW5hqaGo9nKA3xSqDTqArDQFxmMmfOzq4ioAWdcnzvqBFpWP4z6RQ3WKuw/dXoInRNM6S3w==",
+      "manifestSha512": "sha512-7vZ6fnv2IMRXQ5DVsnhrB3g7loA9DZ1GJvZ98dWd4Wy7IxMFm3vfQaXt/FmbOIM2a5qSl2Bp2Mw+awylNMFu+w==",
       "displayName": {
         "zh-CN": "桌面与网页伴侣宠",
         "en": "Companion Pet"
@@ -539,12 +539,12 @@
       ],
       "trustLevel": "T0",
       "defaultEnabled": false,
-      "version": "1.2.0",
+      "version": "1.2.1",
       "npmPackage": "@agy-daddy/plugin-sidebar",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-sidebar",
       "localRepo": "agy-daddy-plugin-sidebar",
-      "manifestSha512": "sha512-Bc6iC2r8zqLkjbF/FNJy94PEzgVXpljkHmHAxEIqpvBKuLAr5f7G0Q7H7Ksod2p5LPTDeqzPENTQAcrUicZdXA==",
+      "manifestSha512": "sha512-cyf+wvJ/ShsTvqjlzGODE6GH6pZmzcP7LJComuCmF+DwbFybxmbhFEue5+cAdEjGgu9lhhIXtPuaqBiWkvayNg==",
       "displayName": {
         "zh-CN": "侧边栏与多工作区增强",
         "en": "Sidebar & Worktree Organizer"
@@ -582,12 +582,12 @@
       ],
       "trustLevel": "T0",
       "defaultEnabled": false,
-      "version": "1.2.0",
+      "version": "1.2.1",
       "npmPackage": "@agy-daddy/plugin-viewer",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-viewer",
       "localRepo": "agy-daddy-plugin-viewer",
-      "manifestSha512": "sha512-eAAqCUiH6r43xm3rEwHiEGv+g4ZFrxgPC0hfZzF8yCwKQghEiMPeytlOVZXflyZXksFq6pM/BSNWRMXxwoX0jQ==",
+      "manifestSha512": "sha512-Dzaufp3HGy/q0sNEkKDtyQhBeN7yux92zVBRrhF5Py/Dr9JQdJ78HbciHhnUlYG+2ZAhWgIFvLQxERT3Pfzw6g==",
       "displayName": {
         "zh-CN": "全能文件检视台",
         "en": "Omni File Viewer & Diff"
@@ -621,12 +621,12 @@
       ],
       "trustLevel": "T0",
       "defaultEnabled": false,
-      "version": "1.2.0",
+      "version": "1.2.1",
       "npmPackage": "@agy-daddy/plugin-customizations",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-customizations",
       "localRepo": "agy-daddy-plugin-customizations",
-      "manifestSha512": "sha512-Y0D+PBhOi1Ox1QaHWWMwOjrgTJ07/tZKmtM2OUflesto0wUkqJ6AjRnYNgN77nnEgFPQKoaPGqcYsoErlsAGKA==",
+      "manifestSha512": "sha512-l2l2Bo2S/uykd7pHMR+TT0CmmIFs8mGKxyvrk5/TLlQ+R9yjY909pDpg+8Yj1q0M0VJ+EGe5e+ez2SC2auYFzA==",
       "displayName": {
         "zh-CN": "原生插件增强视图",
         "en": "Native Plugins Enhanced View"
@@ -658,12 +658,12 @@
       ],
       "trustLevel": "T0",
       "defaultEnabled": false,
-      "version": "1.2.0",
+      "version": "1.2.1",
       "npmPackage": "@agy-daddy/plugin-approvals",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-approvals",
       "localRepo": "agy-daddy-plugin-approvals",
-      "manifestSha512": "sha512-7JIIxQ4Npl/pZb2iIRKCbuqc+j3txE10vG1SWPrlbKwlC4Ik4rIJsajAokqy6obh3n2DcpYGsq+6NXyg8SbqeQ==",
+      "manifestSha512": "sha512-QxBpfrPIc1u9WQAFSZwMU4zSMjn2TfKMCucClxoQihIXtn5nfEGKaybwb8twhSiVJsnL4mgzfm9WLftOukY3rA==",
       "displayName": {
         "zh-CN": "高危操作审批中心",
         "en": "High-Risk Approvals Center"
@@ -688,7 +688,7 @@
       ],
       "trustLevel": "T1",
       "defaultEnabled": false,
-      "version": "1.2.0",
+      "version": "1.2.1",
       "npmPackage": "@agy-daddy/plugin-telegram",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-telegram",
@@ -705,7 +705,7 @@
         "fs:plugin-data",
         "fs:user-files"
       ],
-      "manifestSha512": "sha512-FnUwURyXd3iolyNfjUStYwjzseDN58PQkpQX/Gi+5u7FKGYHeRcFkFd8nCPQjAKrEeY6ZEwK2/Q/xdmUZgieHA==",
+      "manifestSha512": "sha512-dIF7+2YX3BfqwMuAadXa0Mw16ixnaXiWvXNk0xQBNMV5ZTcstfZx3qEO5r0qxY01UEsHkAfBFDcECZDtAaCkFg==",
       "displayName": {
         "zh-CN": "Telegram Bot 双向通道",
         "en": "Telegram Bot & Notifier"
@@ -730,7 +730,7 @@
       ],
       "trustLevel": "T1",
       "defaultEnabled": false,
-      "version": "1.2.0",
+      "version": "1.2.1",
       "npmPackage": "@agy-daddy/plugin-pi-agent",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-pi-agent",
@@ -741,7 +741,7 @@
       "permissions": [
         "agents:adapter"
       ],
-      "manifestSha512": "sha512-KU6LMCeqv29aeKFNv1+PmzCszTFYU5Kg4r0UuxI+OCYEmx0UmX1YDEMBHk7uMC9QRYzkbZ0zX8sWMBAvpzt4qw==",
+      "manifestSha512": "sha512-oklAzGOGKBNc68gmQyeByw8G8ZD/DwoQLX5DJTcdLXRPDiOCYlxMDhjJrSofI7mIYOu/LuEciM/5EMnaOsgXxA==",
       "displayName": {
         "zh-CN": "Pi Agent 外部智能体",
         "en": "Pi Agent Adapter"
@@ -777,12 +777,12 @@
       ],
       "trustLevel": "T0",
       "defaultEnabled": false,
-      "version": "1.2.0",
+      "version": "1.2.1",
       "npmPackage": "@agy-daddy/plugin-github",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-github",
       "localRepo": "agy-daddy-plugin-github",
-      "manifestSha512": "sha512-A1J9I1Wx0wsqkK3TtUraEhokbyGqPghHKu2oDL7V+M4TXbgGKWJhmBIUSQBbgHtZlzwYETfCh8h0CglN7NVJxQ==",
+      "manifestSha512": "sha512-yN9Y+E/uuGPHBqIw5NAQKYNTMhOm8BzMRWVPLbNfaZtcbBqBPy6z+AosvQ35DlNuWr6vQssXL/uYg9pMpb0G/w==",
       "displayName": {
         "zh-CN": "GitHub 认证与服务连接层",
         "en": "GitHub Auth & Service Connector"
@@ -821,12 +821,12 @@
       ],
       "trustLevel": "T0",
       "defaultEnabled": false,
-      "version": "1.2.0",
+      "version": "1.2.1",
       "npmPackage": "@agy-daddy/plugin-lifecycle",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-lifecycle",
       "localRepo": "agy-daddy-plugin-lifecycle",
-      "manifestSha512": "sha512-gD5D1n7OMd9G/ze1a+3ST7Qbn4pq6WTD1O8t/XbywhYYDehvNJOHxkK/azgLxA64uoQnpXtfYi7PgMqupAmGnQ==",
+      "manifestSha512": "sha512-R4FRN4XfVechTscjd0uN/fa61OhK/USdEDbCqJURxxY7pfqktNl7ZDwMFawKuyQQ9ioVr/5PWMsjTLOVLV0lWA==",
       "displayName": {
         "zh-CN": "项目全生命周期控制台",
         "en": "Project Lifecycle Console"
@@ -852,7 +852,7 @@
       ],
       "trustLevel": "T1",
       "defaultEnabled": false,
-      "version": "1.2.0",
+      "version": "1.2.1",
       "npmPackage": "@agy-daddy/plugin-codex-agent",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-codex-agent",
@@ -863,7 +863,7 @@
       "permissions": [
         "agents:adapter"
       ],
-      "manifestSha512": "sha512-mpEREGp4htZ9UqQpYQ3SJEui+ryRyzKkQoO2lCY2ViIbizxE2mxD0Ly6VR1a5ljU7Eo98qiRqOFIxJq4ybCZvg==",
+      "manifestSha512": "sha512-JJftIGLW+zCCsrbPGGYA9cAUFes+7q9d7xRnNvmHH5ffgJtl8clnYgyB1Bv3iV0KYKmpLKbQhfik0nGlmEjfOg==",
       "displayName": {
         "zh-CN": "Codex 外部智能体",
         "en": "Codex Agent Adapter"
@@ -889,7 +889,7 @@
       ],
       "trustLevel": "T1",
       "defaultEnabled": false,
-      "version": "1.2.0",
+      "version": "1.2.1",
       "npmPackage": "@agy-daddy/plugin-claude-code-agent",
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-claude-code-agent",
@@ -900,7 +900,7 @@
       "permissions": [
         "agents:adapter"
       ],
-      "manifestSha512": "sha512-lLrL1mS0MIgpYVoRetZBNDde+pdkGRVFY0Xr62+zaon7Qv+/GS5OLVbzEIdncdbSXWaz05uanFiyUT3kXmMwVw==",
+      "manifestSha512": "sha512-qdRTXxVTEcRAZPcEYz1nfZA5iK4No0dpx1oM6TLFV24YiGmeR433LU5bys3H5iV5yPi9qaWWLOl1Ga2z0m7h9A==",
       "displayName": {
         "zh-CN": "Claude Code 外部智能体",
         "en": "Claude Code Agent Adapter"

@@ -59,7 +59,7 @@
 
 ### 方式二：一键脚本安装（免装 Node.js）
 
-自动校验 SHA-512 完整性并安装 `@agy-daddy/host` 与全部官方 `T0` 插件：
+自动校验 SHA-512 完整性并默认安装 `@agy-daddy/host` 与核心 4 件套官方 `T0` 插件（`zh-cn` / `quota` / `context` / `remote`；其余官方插件可在 Discover 按需开启，或传 `--all` / `-All` 安装全部官方 `T0` 插件）：
 
 ```sh
 # macOS / Linux
@@ -77,8 +77,11 @@ irm https://raw.githubusercontent.com/agy-daddy/agy-daddy/main/scripts/install.p
 # 1. 全局安装底座 CLI
 npm install -g @agy-daddy/host
 
-# 2. 一键安装全部官方 T0 插件
+# 2. 默认安装核心 4 件套官方 T0 插件（zh-cn / quota / context / remote）
 agy-daddy plugin install --official
+
+# 如需一次性安装全部 18 个官方 T0 插件：
+# agy-daddy plugin install --official --all
 
 # 3. 按需安装可选 T1 插件（示例）
 agy-daddy plugin install community.pi-agent
@@ -98,7 +101,7 @@ agy-daddy launcher
 
 | 项目 | 开源协议 | 接入机制 | 核心定位与覆盖能力 | 跨平台 & 安装门槛 | 各自优势与适用场景 |
 |---|---|---|---|---|---|
-| **[Agy-Daddy](https://github.com/agy-daddy/agy-daddy)** | MIT | 零改包 CDP + 沙盒插件宿主 | 全栈插件平台（18 个官方 `T0` 插件：10 语汉化、用量/额度、Git Diff 审查、审批/生命周期、Discover 市场、PC Web、手机遥控 PWA） | macOS / Windows / Linux；提供免 Node 启动器与一键脚本（macOS 暂未签名，需右键打开或 `xattr -cr`） | 适合希望一站式扩展、需要插件隔离/市场或手机远程审批的用户；首次默认套件偏重 |
+| **[Agy-Daddy](https://github.com/agy-daddy/agy-daddy)** | MIT | 零改包 CDP + 沙盒插件宿主 | 全栈插件平台（18 个官方 `T0` 插件：10 语汉化、用量/额度、Git Diff 审查、审批/生命周期、Discover 市场、PC Web、手机遥控 PWA） | macOS / Windows / Linux；提供免 Node 启动器与一键脚本（macOS 暂未签名，需右键打开或 `xattr -cr`） | 适合希望一站式扩展、需要插件隔离/市场或手机远程审批的用户；首次默认仅装核心 4 件套（其余插件可在 Discover 按需开启，或 `--official --all` 全量安装） |
 | **[agy-powertools](https://github.com/WhiteBr1ck/agy-powertools)** | MIT | 零改包 CDP + 只读本地数据库 | 界面汉化、类 Codex 紧凑排版、阶段汇报、上下文/缓存监控、会话分支、用量面板 | macOS / Windows / Linux；需 Node.js `>= 22.13` + 平台安装脚本 | 社区高星成熟方案，排版与本地用量面板体验成熟，适合偏好开箱即用增强套件的用户 |
 | **[antigravity-context-viewer](https://github.com/elviscjn-cjn/antigravity-context-viewer)** | MIT | `plugin.json` + Sidecar + CDP 注入 | 上下文窗口/额度/TPS/热力图/费用监控、自动切模型、免改包 i18n、统一 CLI | 跨平台；支持官方插件格式与 CLI 集成 | 专注上下文与用量可观测性，指标细腻且支持官方插件分发格式，轻量无多余模块 |
 | **[antigravity-langpack](https://github.com/CHANPAJN/antigravity-langpack)** | MIT | 零改包 CDP 守护进程 | 专注 15 种语言界面本地化（DOM 隔离不污染代码块），支持 AI 回复语言同步 | macOS / Windows / Linux；一行命令免 `sudo` 安装 | 极度轻巧、只做汉化一件事，不改变原有工作流与布局 |
@@ -126,7 +129,9 @@ agy-daddy launcher
 
 以下清单已逐一核对 [`agy-daddy-registry/registry.json`](./agy-daddy-registry/registry.json)（当前共收录 **18 个官方 `T0` 插件**与 **5 个已审 `T1` 插件**）。
 
-### 官方 `T0` 插件（17 个默认启用 + 1 个可选/弃用观察，版本号 `1.2.0`）
+### 官方 `T0` 插件（4 个默认启用核心件套 + 14 个按需可选，版本号 `1.2.1`）
+
+> 默认核心 4 件套（`defaultEnabled: true`）：`agy-daddy.zh-cn`、`agy-daddy.quota`、`agy-daddy.context`、`agy-daddy.remote`；其余 14 个官方插件默认按需在 Discover 开启，或运行 `agy-daddy plugin install --official --all` 一键全装（老用户升级不受影响）。
 
 | 层级 | 插件 ID | npm 包名 | 核心功能与入口 |
 |---|---|---|---|
@@ -154,16 +159,16 @@ agy-daddy launcher
 | 层级 | 插件 ID | 版本 | 包名 / 仓库 | 核心功能与入口 |
 |---|---|---|---|---|
 | Layer 4 | `agy-daddy.design` | `0.2.0` | [`agy-daddy/agy-plugin-design`](https://github.com/agy-daddy/agy-plugin-design.git) | 本地优先的 Antigravity 可视化设计工作台（幻灯片、无限画布、设计系统、看板与动效），与 `<workspace>/.design/` 互通 |
-| Layer 4 | `community.telegram-notifier` | `1.2.0` | [`@agy-daddy/plugin-telegram`](./agy-daddy-plugin-telegram/README.md) | 社区 `T1` 通知通道（基于 `host.notifications`）：通过 Telegram Bot API 推送回合结束、审批等待与出错提醒 |
-| Layer 4 | `community.pi-agent` | `1.2.0` | [`@agy-daddy/plugin-pi-agent`](./agy-daddy-plugin-pi-agent/README.md) | 社区 `T1` 外部 Agent（基于 `host.agents`）：接入本地 `pi` coding agent CLI 至右侧栏「外部 Agent」面板 |
-| Layer 4 | `community.codex-agent` | `1.2.0` | [`@agy-daddy/plugin-codex-agent`](./agy-daddy-plugin-codex-agent/README.md) | 社区 `T1` 外部 Agent：接入本机或 WSL 中的 OpenAI Codex CLI，支持 Worktree 隔离与零落盘交接 |
-| Layer 4 | `community.claude-code-agent` | `1.2.0` | [`@agy-daddy/plugin-claude-code-agent`](./agy-daddy-plugin-claude-code-agent/README.md) | 社区 `T1` 外部 Agent：通过 ACP 桥接接入本机或 WSL 中的 Claude Code CLI 与脱敏认证探测 |
+| Layer 4 | `community.telegram-notifier` | `1.2.1` | [`@agy-daddy/plugin-telegram`](./agy-daddy-plugin-telegram/README.md) | 社区 `T1` 通知通道（基于 `host.notifications`）：通过 Telegram Bot API 推送回合结束、审批等待与出错提醒 |
+| Layer 4 | `community.pi-agent` | `1.2.1` | [`@agy-daddy/plugin-pi-agent`](./agy-daddy-plugin-pi-agent/README.md) | 社区 `T1` 外部 Agent（基于 `host.agents`）：接入本地 `pi` coding agent CLI 至右侧栏「外部 Agent」面板 |
+| Layer 4 | `community.codex-agent` | `1.2.1` | [`@agy-daddy/plugin-codex-agent`](./agy-daddy-plugin-codex-agent/README.md) | 社区 `T1` 外部 Agent：接入本机或 WSL 中的 OpenAI Codex CLI，支持 Worktree 隔离与零落盘交接 |
+| Layer 4 | `community.claude-code-agent` | `1.2.1` | [`@agy-daddy/plugin-claude-code-agent`](./agy-daddy-plugin-claude-code-agent/README.md) | 社区 `T1` 外部 Agent：通过 ACP 桥接接入本机或 WSL 中的 Claude Code CLI 与脱敏认证探测 |
 
 ### 插件脚手架模板
 
 | 角色 | 插件 ID | npm 包名 | 说明 |
 |---|---|---|---|
-| 脚手架 | `example.hello` | [`@agy-daddy/plugin-template`](./agy-daddy-plugin-template/README.md) | 面向新贡献者与第三方开发者的最小 `isolated` 隔离世界插件模板（`1.2.0`） |
+| 脚手架 | `example.hello` | [`@agy-daddy/plugin-template`](./agy-daddy-plugin-template/README.md) | 面向新贡献者与第三方开发者的最小 `isolated` 隔离世界插件模板（`1.2.1`） |
 
 ---
 

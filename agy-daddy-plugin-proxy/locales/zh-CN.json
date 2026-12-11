@@ -3,5 +3,13 @@
   "unit.upstream": "代理",
   "unit.stopped": "未启动",
   "unit.title": "点击切换代理或直连（无需重启 Antigravity；Antigravity v2.39+ 系统代理用户可停用）",
-  "migration.notice": "Antigravity v2.39+ 已原生支持 macOS/Windows 系统代理。建议系统代理/TUN 用户停用本插件并重启 Antigravity 释放 18766 端口；仅在无 TUN 单应用分流、SOCKS5 热切换或 Linux 场景保留启用。"
+  "migration.notice": "Antigravity v2.39+ 已原生支持 macOS/Windows 系统代理。建议系统代理/TUN 用户停用本插件并重启 Antigravity 释放 18766 端口；仅在无 TUN 单应用分流、SOCKS5 热切换或 Linux 场景保留启用。",
+  "cmd.switchedUpstream": "已切换至上游代理模式",
+  "cmd.switchedDirect": "已切换至直连模式",
+  "cmd.probeOk": "代理网关连通正常",
+  "cmd.probeFailed": "探测未通过，请检查上游代理地址与端口是否可用",
+  "err.urlEmpty": "代理地址不能为空（示例：http://127.0.0.1:7897）",
+  "err.urlProtocolHost": "代理地址格式错误，需包含有效协议(http/https/socks5)与主机名",
+  "err.urlProtocolPort": "代理地址格式错误，需包含有效协议(http/https/socks5)与端口(1-65535)",
+  "err.urlInvalid": "代理地址格式错误，请检查协议、主机与端口"
 }

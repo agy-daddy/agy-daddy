@@ -18,10 +18,11 @@ const {
   normalizeSecretGuardAction,
   scanDraftForSecrets
 } = require('./secret-guard');
-let LOCALE_ZH = null;
-let LOCALE_EN = null;
-try { LOCALE_ZH = require('../locales/zh-CN.json'); } catch {}
-try { LOCALE_EN = require('../locales/en.json'); } catch {}
+const {
+  extractLocaleFromState,
+  resolveLocale,
+  t
+} = require('./i18n');
 const {
   BUILTIN_QUICK_POOL,
   DEFAULT_QUICK_ITEMS,
@@ -184,6 +185,10 @@ async function mount(ctx, options = {}) {
   let secretGuardModalEl = null;
   let bypassSecretGuardOnce = false;
   let secretGuardRedacting = false;
+  let cachedHostLocale = '';
+
+  const getLocale = () => resolveLocale(ctx, cachedHostLocale, doc);
+  const tr = (key, vars) => t(getLocale(), key, vars);
 
   function tSecret(key, vars = {}) {
     let raw = '';
@@ -194,9 +199,7 @@ async function mount(ctx, options = {}) {
       }
     } catch {}
     if (!raw) {
-      const lang = String(ctx.i18n?.locale || doc?.documentElement?.lang || 'zh-CN').toLowerCase();
-      const dict = lang.startsWith('en') ? (LOCALE_EN || LOCALE_ZH) : (LOCALE_ZH || LOCALE_EN);
-      raw = (dict && typeof dict[key] === 'string') ? dict[key] : key;
+      return tr(key, vars);
     }
     return raw.replace(/\{(\w+)\}/g, (_, k) => (vars[k] !== undefined ? String(vars[k]) : ''));
   }
@@ -984,24 +987,24 @@ async function mount(ctx, options = {}) {
     const fromBridgeTransport = Boolean(meta?.fromBridgeTransport);
     let message = '';
     if (!raw) {
-      message = '提示词优化失败，请重试';
+      message = tr('opt.failedDefault');
     } else if (/Forbidden token|Forbidden origin/i.test(raw)) {
-      message = '后台连接已过期，请重新加载插件或刷新窗口';
+      message = tr('opt.bridgeExpired');
     } else if (/Route not found/i.test(raw)) {
-      message = '提示词优化服务未就绪，请重新加载插件';
+      message = tr('opt.svcNotReady');
     } else if (fromBridgeTransport && /Bridge unavailable|Failed to fetch|ECONNREFUSED|NetworkError/i.test(raw)) {
-      message = '后台服务未连接，请先启动 Agy-Daddy';
+      message = tr('opt.bridgeDisconnected');
     } else if (!fromBridgeTransport && /Unable to resolve LanguageServer RPC credentials|ECONNREFUSED|ECONNRESET|socket hang up/i.test(raw)) {
-      message = '无法连接 Antigravity 服务，请确认已登录并重试';
+      message = tr('opt.agyDisconnected');
     } else if (/HTTP 401|HTTP 403/i.test(raw)) {
-      message = 'Antigravity 登录态已失效，请重新登录后重试';
+      message = tr('opt.authExpired');
     } else if (/ROUTE_TIMEOUT|\bETIMEDOUT\b|timeout|HTTP 502|HTTP 504/i.test(raw)) {
       const attemptSuffix = (raw.match(/（已尝试\s*\d+\s*个模型）/) || [])[0] || '';
-      message = `提示词优化超时，请稍后重试${attemptSuffix}`;
+      message = tr('opt.timeout', { suffix: attemptSuffix });
     } else if (/(?:失败|超时|先输入|无需|未能|不可用|错误)/.test(raw)) {
       message = raw;
     } else {
-      message = `优化失败：${raw}`;
+      message = tr('opt.failedDetail', { error: raw });
     }
     const detail = String(res?.detail || '').trim();
     const title = detail && detail !== message ? `${message}\n${detail}` : message;
@@ -1174,8 +1177,8 @@ async function mount(ctx, options = {}) {
         optBtnEl.disabled = true;
         optBtnEl.removeAttribute?.('data-loading');
         optBtnEl.removeAttribute?.('aria-busy');
-        optBtnEl.setAttribute?.('title', `优化提示词${shortcutHint}`);
-        optBtnEl.setAttribute?.('aria-label', '优化提示词');
+        optBtnEl.setAttribute?.('title', tr('opt.title', { shortcut: shortcutHint }));
+        optBtnEl.setAttribute?.('aria-label', tr('opt.aria'));
       } else {
         setButtonVisible(optBtnEl, true);
         if (promptOptLoading) {
@@ -1186,8 +1189,8 @@ async function mount(ctx, options = {}) {
             optBtnEl.innerHTML = PROMPT_OPT_LOADING_SVG;
             optBtnEl.setAttribute?.('data-icon-state', 'loading');
           }
-          optBtnEl.setAttribute?.('title', '正在优化提示词，请稍候…');
-          optBtnEl.setAttribute?.('aria-label', '正在优化提示词');
+          optBtnEl.setAttribute?.('title', tr('opt.loadingTitle'));
+          optBtnEl.setAttribute?.('aria-label', tr('opt.loadingAria'));
         } else {
           optBtnEl.removeAttribute?.('data-loading');
           optBtnEl.removeAttribute?.('aria-busy');
@@ -1197,9 +1200,9 @@ async function mount(ctx, options = {}) {
             optBtnEl.setAttribute?.('data-icon-state', 'idle');
           }
           optBtnEl.setAttribute?.('title', hasText
-            ? `优化提示词${shortcutHint}`
-            : `先输入提示词草稿，再点击优化${shortcutHint}`);
-          optBtnEl.setAttribute?.('aria-label', '优化提示词');
+            ? tr('opt.title', { shortcut: shortcutHint })
+            : tr('opt.emptyTitle', { shortcut: shortcutHint }));
+          optBtnEl.setAttribute?.('aria-label', tr('opt.aria'));
         }
       }
     }
@@ -1212,8 +1215,8 @@ async function mount(ctx, options = {}) {
           undoBtnEl.innerHTML = PROMPT_OPT_UNDO_SVG;
           undoBtnEl.setAttribute?.('data-icon-state', 'undo');
         }
-        undoBtnEl.setAttribute?.('title', `撤回优化，恢复原始草稿${shortcutHint}`);
-        undoBtnEl.setAttribute?.('aria-label', '撤回优化');
+        undoBtnEl.setAttribute?.('title', tr('opt.undoTitle', { shortcut: shortcutHint }));
+        undoBtnEl.setAttribute?.('aria-label', tr('opt.undoAria'));
       } else {
         setButtonVisible(undoBtnEl, false);
         undoBtnEl.disabled = true;
@@ -1426,10 +1429,10 @@ async function mount(ctx, options = {}) {
         clearPromptOptUndoState();
         submitComposerIfPending(editor);
         if (!itemMeta?.silentToast) {
-          showQuickToast(`已触发 /${parsed.slash} 指令`);
+          showQuickToast(tr('slash.triggered', { slash: parsed.slash }));
         }
       } else if (!itemMeta?.silentToast) {
-        showQuickToast(`已激活 /${parsed.slash} 命令`);
+        showQuickToast(tr('slash.activated', { slash: parsed.slash }));
       }
       syncPromptOptimizerUI();
       return true;
@@ -1446,7 +1449,7 @@ async function mount(ctx, options = {}) {
     }
     if (autoSend) {
       clearPromptOptUndoState();
-      showQuickToast(`未匹配到原生 /${parsed.slash} 命令菜单，请手动点选后发送`, {
+      showQuickToast(tr('slash.unmatched', { slash: parsed.slash }), {
         tone: 'error',
         durationMs: 4500
       });
@@ -1454,7 +1457,7 @@ async function mount(ctx, options = {}) {
       return false;
     }
     if (!itemMeta?.silentToast) {
-      showQuickToast(`已填入 /${parsed.slash}，按回车或继续输入`);
+      showQuickToast(tr('slash.filled', { slash: parsed.slash }));
     }
     syncPromptOptimizerUI();
     return true;
@@ -1490,9 +1493,9 @@ async function mount(ctx, options = {}) {
         if (autoSend) {
           clearPromptOptUndoState();
           submitComposerIfPending(editor);
-          if (!itemMeta?.silentToast) showQuickToast(`已触发 /${parsed.slash} 指令`);
+          if (!itemMeta?.silentToast) showQuickToast(tr('slash.triggered', { slash: parsed.slash }));
         } else if (!itemMeta?.silentToast) {
-          showQuickToast(`已激活 /${parsed.slash} 命令`);
+          showQuickToast(tr('slash.activated', { slash: parsed.slash }));
         }
         syncPromptOptimizerUI();
         return Promise.resolve(true);
@@ -1573,16 +1576,20 @@ async function mount(ctx, options = {}) {
   }
 
   function buildDualLineTooltip(item, contextSnap = null) {
-    let tip = `${item.role || item.title || item.label}\n适用场景: ${item.scene || '日常高效交互'}`;
+    const roleKey = item.builtin && item.id ? `pool.${item.id}.role` : '';
+    const sceneKey = item.builtin && item.id ? `pool.${item.id}.scene` : '';
+    const roleVal = roleKey && tr(roleKey) !== roleKey ? tr(roleKey) : (item.role || item.title || item.label);
+    const sceneVal = sceneKey && tr(sceneKey) !== sceneKey ? tr(sceneKey) : (item.scene || tr('quickBar.tipDefaultScene'));
+    let tip = `${roleVal}\n${tr('quickBar.tipScene', { scene: sceneVal })}`;
     if (!item.builtin && item.text && item.text !== item.label) {
-      tip += `\n实际填充: ${item.text}`;
+      tip += `\n${tr('quickBar.tipFill', { text: item.text })}`;
     }
     if (item.contextReason) {
-      tip += `\n上下文推荐: ${item.contextReason}`;
+      tip += `\n${tr('quickBar.tipContext', { reason: item.contextReason })}`;
     }
     if (item.id === 'compact' && contextSnap?.used) {
       const k = Math.round(contextSnap.used / 1000);
-      tip += `\n当前上下文: ${k}K`;
+      tip += `\n${tr('quickBar.tipContextTokens', { k })}`;
     }
     return tip;
   }
@@ -1614,7 +1621,7 @@ async function mount(ctx, options = {}) {
         if (ghostCycleBtn.style) ghostCycleBtn.style.display = 'none';
       }
     }
-    const titleTip = `${fullText}（Tab / → 填入 · ↑ / ↓ 切换 · Esc 隐藏）`;
+    const titleTip = tr('ghost.tipHint', { text: fullText });
     ghostEl.setAttribute?.('title', titleTip);
     ghostEl.setAttribute?.('data-full-suggestion', fullText);
     ghostAcceptBtn?.setAttribute?.('title', titleTip);
@@ -1650,7 +1657,7 @@ async function mount(ctx, options = {}) {
     const editor = getComposerEditor();
     const raw = getComposerText(editor).trim();
     if (!raw) {
-      showQuickToast('先输入提示词草稿，再点击优化', {
+      showQuickToast(tr('opt.emptyToast'), {
         tone: 'error',
         durationMs: 3200,
         target: 'optimizer'
@@ -1688,7 +1695,7 @@ async function mount(ctx, options = {}) {
           || res?.error
           || (missingBridge
             ? 'Bridge unavailable'
-            : (!editor ? '未检测到对话输入框，请重试' : '提示词优化失败，请重试'));
+            : (!editor ? tr('opt.noEditor') : tr('opt.failedDefault')));
         const formatted = formatPromptOptError(rawErr, res, { fromBridgeTransport: missingBridge });
         promptOptLoading = false;
         syncPromptOptimizerUI();
@@ -1722,19 +1729,19 @@ async function mount(ctx, options = {}) {
       const actualFilled = getComposerText(editor);
       if (!applied && !doesEditorMatchTarget(editor, optimized)) {
         syncPromptOptimizerUI();
-        const errMsg = '优化结果写入输入框失败，请重试';
+        const errMsg = tr('opt.writeFailed');
         showQuickToast(errMsg, { tone: 'error', durationMs: 5000, target: 'optimizer' });
         return { ok: false, error: 'EDITOR_WRITE_FAILED', message: errMsg };
       }
       promptOptUndoState = { original: raw, optimized: actualFilled || optimized };
       syncPromptOptimizerUI();
-      showQuickToast('已优化，可点击撤回恢复原草稿', { target: 'optimizer' });
+      showQuickToast(tr('opt.successToast'), { target: 'optimizer' });
       return { ok: true, original: raw, optimized: actualFilled || optimized, model: res?.model || res?.candidate || '' };
     } catch (err) {
       if (isDisposed) return { ok: false, error: 'DISPOSED' };
       promptOptLoading = false;
       syncPromptOptimizerUI();
-      const formatted = formatPromptOptError(err?.message || '提示词优化失败', null, { fromBridgeTransport: true });
+      const formatted = formatPromptOptError(err?.message || tr('opt.failedDefault'), null, { fromBridgeTransport: true });
       showQuickToast(formatted.message, {
         tone: 'error',
         durationMs: 5000,
@@ -1752,13 +1759,13 @@ async function mount(ctx, options = {}) {
     const editor = getComposerEditor();
     if (!editor) {
       syncPromptOptimizerUI();
-      showQuickToast('已恢复原始草稿', { target: 'optimizer' });
+      showQuickToast(tr('opt.restoredToast'), { target: 'optimizer' });
       return true;
     }
     if (typeof doc?.execCommand !== 'function') {
       fillComposerText(editor, orig);
       syncPromptOptimizerUI();
-      showQuickToast('已恢复原始草稿', { target: 'optimizer' });
+      showQuickToast(tr('opt.restoredToast'), { target: 'optimizer' });
       return true;
     }
     promptOptLoading = true;
@@ -1767,7 +1774,7 @@ async function mount(ctx, options = {}) {
       if (isDisposed) return;
       promptOptLoading = false;
       syncPromptOptimizerUI();
-      showQuickToast('已恢复原始草稿', { target: 'optimizer' });
+      showQuickToast(tr('opt.restoredToast'), { target: 'optimizer' });
     });
   }
 
@@ -2039,7 +2046,7 @@ async function mount(ctx, options = {}) {
       ghostEl.className = 'agy-next-step-ghost';
       ghostEl.setAttribute?.('data-position', 'above-quick-bar');
       ghostEl.setAttribute?.('role', 'region');
-      ghostEl.setAttribute?.('aria-label', '感知提示');
+      ghostEl.setAttribute?.('aria-label', tr('ghost.aria'));
       ghostEl.addEventListener?.('mousedown', (e) => {
         e?.preventDefault?.();
       });
@@ -2071,7 +2078,7 @@ async function mount(ctx, options = {}) {
       ghostCycleBtn = doc.createElement('button');
       ghostCycleBtn.type = 'button';
       ghostCycleBtn.className = 'agy-ns-cycle';
-      ghostCycleBtn.setAttribute?.('title', '点击或按 ↑ / ↓ 切换下一条感知提示');
+      ghostCycleBtn.setAttribute?.('title', tr('ghost.cycleTitle'));
       ghostCycleBtn.addEventListener('mousedown', (e) => {
         e?.preventDefault?.();
         e?.stopPropagation?.();
@@ -2133,7 +2140,8 @@ async function mount(ctx, options = {}) {
 
     const nextCandidates = getGhostSuggestions(signals.lastAssistantText, {
       contextSnap: effectiveContextSnap,
-      isNewChat: signals.isNewChat
+      isNewChat: signals.isNewChat,
+      locale: getLocale()
     });
     const ghostSig = `${signals.isNewChat ? '1' : '0'}|${nextCandidates.join('|')}`;
     if (ghostSig !== lastGhostSig) {
@@ -2179,6 +2187,7 @@ async function mount(ctx, options = {}) {
     });
 
     const sig = JSON.stringify({
+      locale: getLocale(),
       items: finalItems.map((i) => `${i.id}:${formatQuickItemDisplayLabel(i.label, i)}:${i.risk || ''}:${i.contextSuggested ? 1 : 0}`),
       extra: Array.from(extraActions.keys()),
       ctxUsedK: effectiveContextSnap?.used ? Math.round(effectiveContextSnap.used / 1000) : 0
@@ -2197,7 +2206,13 @@ async function mount(ctx, options = {}) {
     clearOwnBarNodes();
 
     for (const item of finalItems) {
-      const displayLabel = formatQuickItemDisplayLabel(item.label, item) || String(item.label || item.id || '');
+      const poolLabelKey = item.builtin && item.id ? `pool.${item.id}.label` : '';
+      const builtinDef = item.builtin && item.id ? BUILTIN_QUICK_POOL.find((q) => q.id === item.id) : null;
+      const isDefaultLabel = Boolean(builtinDef && item.label === builtinDef.label);
+      const localizedItemLabel = (getLocale() !== 'zh-CN' && isDefaultLabel && poolLabelKey && tr(poolLabelKey) !== poolLabelKey)
+        ? tr(poolLabelKey)
+        : item.label;
+      const displayLabel = formatQuickItemDisplayLabel(localizedItemLabel, item) || String(localizedItemLabel || item.id || '');
       const iconSvg = resolveQuickItemIconSvg(item);
       const tooltip = buildDualLineTooltip({ ...item, label: displayLabel }, effectiveContextSnap);
       const btn = doc.createElement('button');
@@ -2288,7 +2303,7 @@ async function mount(ctx, options = {}) {
     }
 
     {
-      const extBtnLabel = '外部 Agent';
+      const extBtnLabel = tr('extAgent.btnLabel');
       const extBtn = doc.createElement('button');
       extBtn.type = 'button';
       extBtn.id = 'agy-ext-agent-btn';
@@ -2298,7 +2313,7 @@ async function mount(ctx, options = {}) {
       extBtn.setAttribute?.('aria-label', extBtnLabel);
       extBtn.setAttribute?.('aria-haspopup', 'listbox');
       extBtn.setAttribute?.('aria-expanded', extAgentMenuOpen ? 'true' : 'false');
-      extBtn.setAttribute?.('title', '单跳委派外部 CLI Agent (#pi / #claude / #codex)');
+      extBtn.setAttribute?.('title', tr('extAgent.btnTitle'));
       const iconSpan = doc.createElement('span');
       iconSpan.className = 'agy-qcap-icon';
       iconSpan.setAttribute?.('aria-hidden', 'true');
@@ -2427,7 +2442,7 @@ async function mount(ctx, options = {}) {
       moreMenuEl = doc.createElement('div');
       moreMenuEl.id = 'agy-qcap-more-menu';
       moreMenuEl.setAttribute?.('role', 'menu');
-      moreMenuEl.setAttribute?.('aria-label', '更多快捷指令');
+      moreMenuEl.setAttribute?.('aria-label', tr('quickBar.moreMenuAria'));
       moreMenuEl.hidden = true;
       moreMenuEl.setAttribute?.('hidden', 'true');
       if (moreMenuEl.style) moreMenuEl.style.display = 'none';
@@ -2468,7 +2483,7 @@ async function mount(ctx, options = {}) {
       if (entry.contextSuggested) {
         const badge = doc.createElement('span');
         badge.className = 'agy-qcap-menu-badge';
-        badge.textContent = '推荐';
+        badge.textContent = tr('quickBar.recommended');
         mi.appendChild(badge);
       }
 
@@ -2598,8 +2613,8 @@ async function mount(ctx, options = {}) {
         moreBtnEl.hidden = false;
         moreBtnEl.removeAttribute?.('hidden');
         if (moreBtnEl.style) moreBtnEl.style.display = '';
-        moreBtnEl.setAttribute?.('aria-label', `更多快捷指令（${count} 项）`);
-        moreBtnEl.setAttribute?.('title', `展开其余 ${count} 项快捷指令`);
+        moreBtnEl.setAttribute?.('aria-label', tr('quickBar.moreAria', { count }));
+        moreBtnEl.setAttribute?.('title', tr('quickBar.moreTitle', { count }));
         moreBtnEl.innerHTML = `<span class="agy-qcap-label">+${count}</span><span class="agy-qcap-icon" aria-hidden="true">${CHEVRON_DOWN_SVG}</span>`;
         if (moreMenuOpen) {
           populateMoreMenu(currentOverflowEntries);
@@ -2709,7 +2724,7 @@ async function mount(ctx, options = {}) {
       delegationBarEl = doc.createElement('div');
       delegationBarEl.id = 'agy-delegation-bar';
       delegationBarEl.setAttribute?.('role', 'region');
-      delegationBarEl.setAttribute?.('aria-label', '外部 Agent 委派确认条');
+      delegationBarEl.setAttribute?.('aria-label', tr('extAgent.barAria'));
     }
     delegationBarEl.innerHTML = '';
 
@@ -2720,7 +2735,9 @@ async function mount(ctx, options = {}) {
       pill.className = 'agy-del-agent-pill';
       pill.textContent = `@${activeDelegationRun.adapterId}`;
       const statusText = doc.createElement('span');
-      statusText.textContent = `运行中 · ${activeDelegationRun.branch || activeDelegationRun.worktreePath || '隔离 Worktree'}`;
+      statusText.textContent = tr('extAgent.runningStatus', {
+        target: activeDelegationRun.branch || activeDelegationRun.worktreePath || tr('extAgent.isolatedWt')
+      });
       left.appendChild(pill);
       left.appendChild(statusText);
       delegationBarEl.appendChild(left);
@@ -2728,7 +2745,7 @@ async function mount(ctx, options = {}) {
       const cancelBtn = doc.createElement('button');
       cancelBtn.type = 'button';
       cancelBtn.className = 'agy-del-btn';
-      cancelBtn.textContent = '取消委派';
+      cancelBtn.textContent = tr('extAgent.cancelDelegation');
       cancelBtn.addEventListener('click', () => {
         const sid = activeDelegationRun?.sessionId;
         if (sid && typeof ctx.bridge?.post === 'function') {
@@ -2744,29 +2761,29 @@ async function mount(ctx, options = {}) {
 
       const pill = doc.createElement('span');
       pill.className = 'agy-del-agent-pill';
-      const agentLabel = resolveAdapterLocalizedText(selectedExternalAgent.displayName) || selectedExternalAgent.id;
+      const agentLabel = resolveAdapterLocalizedText(selectedExternalAgent.displayName, getLocale()) || selectedExternalAgent.id;
       pill.textContent = `#${selectedExternalAgent.id} · ${agentLabel}`;
       left.appendChild(pill);
 
       const wtSelect = doc.createElement('select');
       wtSelect.className = 'agy-del-select';
-      wtSelect.setAttribute?.('aria-label', '选择目标 Worktree');
+      wtSelect.setAttribute?.('aria-label', tr('extAgent.selectWtAria'));
 
       const optNew = doc.createElement('option');
       optNew.value = 'new';
-      optNew.textContent = '新建隔离 Worktree（推荐）';
+      optNew.textContent = tr('extAgent.wtNew');
       wtSelect.appendChild(optNew);
 
       const optCur = doc.createElement('option');
       optCur.value = 'current';
-      optCur.textContent = '复用当前 Worktree';
+      optCur.textContent = tr('extAgent.wtCurrent');
       wtSelect.appendChild(optCur);
 
       for (const wt of cachedWorktrees) {
         if (!wt?.path) continue;
         const opt = doc.createElement('option');
         opt.value = `existing:${wt.path}`;
-        opt.textContent = `已有: ${wt.branch || wt.displayLabel || wt.path}`;
+        opt.textContent = tr('extAgent.wtExisting', { label: wt.branch || wt.displayLabel || wt.path });
         wtSelect.appendChild(opt);
       }
 
@@ -2790,7 +2807,7 @@ async function mount(ctx, options = {}) {
       if (worktreeMode !== 'new' && worktreeDirty) {
         const dirtyHint = doc.createElement('span');
         dirtyHint.className = 'agy-del-dirty-hint';
-        dirtyHint.textContent = '工作区有未提交改动（启动前将记录 RecoveryPoint）';
+        dirtyHint.textContent = tr('extAgent.dirtyHint');
         left.appendChild(dirtyHint);
       }
 
@@ -2799,7 +2816,7 @@ async function mount(ctx, options = {}) {
       const cancelBtn = doc.createElement('button');
       cancelBtn.type = 'button';
       cancelBtn.className = 'agy-del-btn';
-      cancelBtn.textContent = '切回主对话';
+      cancelBtn.textContent = tr('extAgent.backToMain');
       cancelBtn.addEventListener('click', () => {
         selectedExternalAgent = null;
         renderDelegationBar();
@@ -2862,7 +2879,7 @@ async function mount(ctx, options = {}) {
       extAgentMenuEl = doc.createElement('div');
       extAgentMenuEl.id = 'agy-ext-agent-menu';
       extAgentMenuEl.setAttribute?.('role', 'listbox');
-      extAgentMenuEl.setAttribute?.('aria-label', '外部 CLI Agent 列表');
+      extAgentMenuEl.setAttribute?.('aria-label', tr('extAgent.menuAria'));
       extAgentMenuEl.addEventListener?.('mousedown', (e) => {
         e?.preventDefault?.();
         e?.stopPropagation?.();
@@ -2873,9 +2890,9 @@ async function mount(ctx, options = {}) {
     const header = doc.createElement('div');
     header.className = 'agy-ext-menu-header';
     const titleSpan = doc.createElement('span');
-    titleSpan.textContent = '外部 CLI Agent（单跳委派）';
+    titleSpan.textContent = tr('extAgent.menuTitle');
     const hintSpan = doc.createElement('span');
-    hintSpan.textContent = '↑↓ 选择 · Enter 确认 · Esc 关闭';
+    hintSpan.textContent = tr('extAgent.menuHint');
     header.appendChild(titleSpan);
     header.appendChild(hintSpan);
     extAgentMenuEl.appendChild(header);
@@ -2884,7 +2901,7 @@ async function mount(ctx, options = {}) {
       const empty = doc.createElement('div');
       empty.className = 'agy-ext-menu-desc';
       empty.style.padding = '8px';
-      empty.textContent = '未检测到已注册的外部 Agent 适配器';
+      empty.textContent = tr('extAgent.menuEmpty');
       extAgentMenuEl.appendChild(empty);
     } else {
       if (extAgentActiveIndex >= items.length) extAgentActiveIndex = 0;
@@ -2905,7 +2922,7 @@ async function mount(ctx, options = {}) {
         const titleRow = doc.createElement('div');
         titleRow.className = 'agy-ext-menu-title';
         const nameEl = doc.createElement('span');
-        nameEl.textContent = resolveAdapterLocalizedText(adapter.displayName) || adapter.id;
+        nameEl.textContent = resolveAdapterLocalizedText(adapter.displayName, getLocale()) || adapter.id;
         const idEl = doc.createElement('span');
         idEl.className = 'agy-ext-menu-id';
         idEl.textContent = `#${adapter.id}`;
@@ -2915,8 +2932,8 @@ async function mount(ctx, options = {}) {
         const descEl = doc.createElement('div');
         descEl.className = 'agy-ext-menu-desc';
         descEl.textContent = available
-          ? (resolveAdapterLocalizedText(adapter.description) || '点击进入隔离 Worktree 委派确认')
-          : (adapter.availability?.reason || '未检测到可执行文件，点击查看安装指引');
+          ? (resolveAdapterLocalizedText(adapter.description, getLocale()) || tr('extAgent.descFallback'))
+          : (adapter.availability?.reason || tr('extAgent.unavailableFallback'));
 
         main.appendChild(titleRow);
         main.appendChild(descEl);
@@ -2924,7 +2941,7 @@ async function mount(ctx, options = {}) {
 
         const badge = doc.createElement('span');
         badge.className = 'agy-ext-menu-badge';
-        badge.textContent = available ? '可用' : '未安装';
+        badge.textContent = available ? tr('extAgent.badgeAvailable') : tr('extAgent.badgeUnavailable');
         btn.appendChild(badge);
 
         btn.addEventListener('click', (e) => {
@@ -2939,7 +2956,7 @@ async function mount(ctx, options = {}) {
           const guide = doc.createElement('div');
           guide.className = 'agy-ext-menu-guide';
           const gTitle = doc.createElement('div');
-          gTitle.textContent = resolveAdapterLocalizedText(adapter.installGuide.title) || '安装指引';
+          gTitle.textContent = resolveAdapterLocalizedText(adapter.installGuide.title, getLocale()) || tr('extAgent.installGuide');
           guide.appendChild(gTitle);
           if (adapter.installGuide.command) {
             const codeEl = doc.createElement('code');
@@ -2950,7 +2967,7 @@ async function mount(ctx, options = {}) {
           probeBtn.type = 'button';
           probeBtn.className = 'agy-del-btn';
           probeBtn.style.marginTop = '6px';
-          probeBtn.textContent = '重新检测';
+          probeBtn.textContent = tr('extAgent.reprobe');
           probeBtn.addEventListener('click', () => {
             void refreshExternalAdapters(true).then(() => renderExternalAgentMenu());
           });
@@ -2996,7 +3013,7 @@ async function mount(ctx, options = {}) {
       title: `${adapter.id}: ${text.slice(0, 48)}`
     });
     if (!res?.ok) {
-      showQuickToast(res?.error || '外部 Agent 委派启动失败', { tone: 'error', ms: 3200 });
+      showQuickToast(res?.error || tr('extAgent.launchFailed'), { tone: 'error', ms: 3200 });
       return false;
     }
     activeDelegationRun = {
@@ -3043,7 +3060,7 @@ async function mount(ctx, options = {}) {
     const titleWrap = doc.createElement('div');
     titleWrap.className = 'agy-handoff-card-title';
     const titleText = doc.createElement('span');
-    titleText.textContent = card.title || '外部 Agent Handoff 结果';
+    titleText.textContent = card.title || tr('handoff.defaultTitle');
     const agentBadge = doc.createElement('span');
     agentBadge.className = 'agy-handoff-badge';
     agentBadge.textContent = card.adapterId || 'agent';
@@ -3067,7 +3084,7 @@ async function mount(ctx, options = {}) {
     meta.className = 'agy-handoff-meta';
     const statsSpan = doc.createElement('span');
     const fileCount = card.diffStat?.filesChanged ?? card.changedFiles?.length ?? 0;
-    const diffText = card.diffStat?.summary || `${fileCount} 个变更文件`;
+    const diffText = card.diffStat?.summary || tr('handoff.filesChanged', { count: fileCount });
     statsSpan.textContent = `${diffText}${card.branch ? ` · ${card.branch}` : ''}`;
     meta.appendChild(statsSpan);
 
@@ -3100,10 +3117,10 @@ async function mount(ctx, options = {}) {
           fallback = doc.createElement('div');
           fallback.className = 'agy-handoff-fallback';
           const parts = [];
-          if (card.summary) parts.push(`摘要: ${card.summary}`);
-          if (card.changedFiles?.length) parts.push(`文件: ${card.changedFiles.join(', ')}`);
-          if (card.remainingRisks?.length) parts.push(`风险: ${card.remainingRisks.join('; ')}`);
-          parts.push('提示: 安装或启用 agy-daddy.viewer 可在右侧分屏阅读完整报告与 Git Diff');
+          if (card.summary) parts.push(tr('handoff.fallbackSummary', { summary: card.summary }));
+          if (card.changedFiles?.length) parts.push(tr('handoff.fallbackFiles', { files: card.changedFiles.join(', ') }));
+          if (card.remainingRisks?.length) parts.push(tr('handoff.fallbackRisks', { risks: card.remainingRisks.join('; ') }));
+          parts.push(tr('handoff.fallbackHint'));
           fallback.textContent = parts.join('\n');
           el.appendChild(fallback);
         }
@@ -3114,9 +3131,9 @@ async function mount(ctx, options = {}) {
     refBtn.type = 'button';
     refBtn.className = 'agy-handoff-btn';
     refBtn.setAttribute?.('data-handoff-action', 'reference');
-    refBtn.textContent = '引用精简摘要';
+    refBtn.textContent = tr('handoff.reference');
     refBtn.addEventListener('click', () => {
-      const brief = buildDelegationReferenceText(card);
+      const brief = buildDelegationReferenceText(card, getLocale());
       insertTextIntoComposer(brief, false);
     });
 
@@ -3960,6 +3977,26 @@ async function mount(ctx, options = {}) {
     renderQuickBar(resolveComposerRoot());
   });
 
+  const applyLocaleValue = (val) => {
+    if (isDisposed) return;
+    const next = extractLocaleFromState(val);
+    if (!next || next === cachedHostLocale) return;
+    cachedHostLocale = next;
+    lastGhostSig = '';
+    renderQuickBar(resolveComposerRoot(), true);
+    renderDelegationBar();
+    renderExternalAgentMenu();
+    syncHandoffCardsInDom();
+  };
+  if (typeof ctx?.state?.get === 'function') {
+    try {
+      Promise.resolve(ctx.state.get('state:host.locale@1')).then(applyLocaleValue).catch(() => {});
+    } catch {}
+  }
+  const stopLocaleSub = typeof ctx?.state?.subscribe === 'function'
+    ? ctx.state.subscribe('state:host.locale@1', applyLocaleValue)
+    : () => {};
+
   const stopComposerCmdSub = ctx.events?.on?.('composer:command@1', (payload) => {
     const cmdText = String(payload?.text || (payload?.command ? `/${payload.command}` : '')).trim();
     if (!cmdText) return;
@@ -4105,6 +4142,7 @@ async function mount(ctx, options = {}) {
     stopHandoffUpdatedSub,
     stopDomMutatedSub,
     stopContextSub,
+    stopLocaleSub,
     stopComposerCmdSub,
     () => {
       isDisposed = true;

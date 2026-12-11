@@ -749,6 +749,7 @@ function createGitDeliveryBar({
   return {
     element: rootEl,
     refresh,
+    render,
     getState: () => ({ ...state, activePanel, commitSubject, commitBody, prTitle }),
     dispose() {
       disposed = true;

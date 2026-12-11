@@ -23,6 +23,7 @@ const {
   createRpcBridge
 } = require('./rpc-bridge');
 const { createApprovalManager } = require('./approval-handler');
+const { t, normalizeLang } = require('./i18n');
 
 const STATE_FILE_NAME = 'telegram-bot-state.json';
 const ATTACH_TAG_RE = /\[\[telegram-attach:\s*([^\]]+?)\s*\]\]/gi;
@@ -89,7 +90,8 @@ function createBotRunner({
   const eventUnsubs = [];
   const mediaGroupBuffers = new Map(); // mediaGroupId -> { timer, messages }
 
-  const rpcBridge = createRpcBridge(host?.rpc);
+  const getLocale = () => normalizeLang(host);
+  const rpcBridge = createRpcBridge(host?.rpc, { getLocale });
 
   function log(level, msg) {
     if (typeof onLog === 'function') {
@@ -155,7 +157,8 @@ function createBotRunner({
   async function sendOutboundFile(chatId, rawPath, replyToMessageId) {
     const resolved = resolveSafeOutboxFile(rawPath, {
       allowedRoots: getAllowedOutboxRoots(),
-      maxBytes: DEFAULT_MAX_OUTBOX_BYTES
+      maxBytes: DEFAULT_MAX_OUTBOX_BYTES,
+      locale: getLocale()
     });
     if (!resolved.ok) {
       return { ok: false, error: resolved.error, errorCode: resolved.errorCode };
@@ -212,12 +215,12 @@ function createBotRunner({
       saveState({ boundSessionId: sessions[0].id });
       return sessions[0].id;
     }
-    const created = await rpcBridge.createSession('Telegram Bot 会话');
+    const created = await rpcBridge.createSession(t('bot.defaultSessionTitle', {}, getLocale()));
     if (created.cascadeId) {
       saveState({ boundSessionId: created.cascadeId });
       return created.cascadeId;
     }
-    throw new Error('NO_AVAILABLE_SESSION: 无法获取或创建 Antigravity 会话');
+    throw new Error(t('bot.noAvailableSession', {}, getLocale()));
   }
 
   function cleanupOldInboundFiles(inboundDir) {
@@ -282,14 +285,15 @@ function createBotRunner({
     }
 
     for (const item of candidates) {
+      const locale = getLocale();
       const fileMeta = await client.getFile({ fileId: item.fileId });
       if (!fileMeta.ok || !fileMeta.result?.file_path) {
-        notes.push(`[附件下载失败: ${fileMeta.error || 'getFile failed'}]`);
+        notes.push(t('bot.attachGetFileFailed', { err: fileMeta.error || 'getFile failed' }, locale));
         continue;
       }
       const dl = await client.downloadFile({ filePath: fileMeta.result.file_path, maxBytes });
       if (!dl.ok || !dl.buffer) {
-        notes.push(`[附件下载失败: ${dl.error || 'download failed'}]`);
+        notes.push(t('bot.attachDownloadFailed', { err: dl.error || 'download failed' }, locale));
         continue;
       }
 
@@ -306,12 +310,12 @@ function createBotRunner({
           inlineData: dl.buffer.toString('base64')
         });
         notes.push(savedPath
-          ? `[Telegram 图片附件: ${safeName}, 本地路径: ${savedPath}]`
-          : `[Telegram 图片附件: ${safeName}, ${dl.buffer.length} B]`);
+          ? t('bot.attachImageWithPath', { name: safeName, path: savedPath }, locale)
+          : t('bot.attachImageNoPath', { name: safeName, size: dl.buffer.length }, locale));
       } else {
         notes.push(savedPath
-          ? `[Telegram 文件附件: ${safeName}, 大小: ${dl.buffer.length} B, 本地路径: ${savedPath}]`
-          : `[Telegram 文件附件: ${safeName}, 大小: ${dl.buffer.length} B]`);
+          ? t('bot.attachFileWithPath', { name: safeName, size: dl.buffer.length, path: savedPath }, locale)
+          : t('bot.attachFileNoPath', { name: safeName, size: dl.buffer.length }, locale));
       }
     }
 
@@ -324,7 +328,7 @@ function createBotRunner({
     try {
       cascadeId = await resolveBoundSession();
     } catch (err) {
-      await sendSafeText(chatId, `❌ ${formatRpcError(err)}`, { replyToMessageId });
+      await sendSafeText(chatId, `❌ ${formatRpcError(err, getLocale())}`, { replyToMessageId });
       return;
     }
 
@@ -337,7 +341,7 @@ function createBotRunner({
     } catch {}
 
     const attachPromptHint = currentConfig?.outboundFileAttachEnabled !== false
-      ? '\n\n[提示: 如需向 Telegram 回传本地文件或图片，请在回复末尾另起一行输出 [[telegram-attach: <文件路径>]]]'
+      ? t('bot.attachHint', {}, getLocale())
       : '';
 
     const forwardText = `${text}${attachPromptHint}`.trim();
@@ -354,7 +358,7 @@ function createBotRunner({
       await rpcBridge.sendUserMessage(cascadeId, { text: forwardText, images });
     } catch (err) {
       activeTurn = null;
-      await sendSafeText(chatId, `❌ 发送失败: ${formatRpcError(err)}`, { replyToMessageId });
+      await sendSafeText(chatId, t('bot.sendFailed', { err: formatRpcError(err, getLocale()) }, getLocale()), { replyToMessageId });
       return;
     }
 
@@ -377,7 +381,7 @@ function createBotRunner({
           continue;
         }
 
-        const pendingApproval = findPendingApproval(state.steps, cascadeId);
+        const pendingApproval = findPendingApproval(state.steps, cascadeId, getLocale());
         await approvalManager.reconcileNativeApprovals(cascadeId, pendingApproval);
         if (pendingApproval) {
           await sendApprovalPrompt(chatId, pendingApproval);
@@ -442,7 +446,8 @@ function createBotRunner({
       }
 
       const { cleanedText, attachPaths } = parseAttachTags(finalText);
-      const outputText = cleanedText || (attachPaths.length > 0 ? '📎 已生成附件：' : '（回合已结束，无文本输出）');
+      const locale = getLocale();
+      const outputText = cleanedText || (attachPaths.length > 0 ? t('bot.attachmentsGenerated', {}, locale) : t('bot.turnEmpty', {}, locale));
       const chunks = splitTelegramMessage(outputText);
 
       if (previewMessageId && chunks.length === 1) {
@@ -461,7 +466,7 @@ function createBotRunner({
       for (const attachPath of attachPaths) {
         const fileRes = await sendOutboundFile(chatId, attachPath, replyToMessageId);
         if (!fileRes.ok) {
-          await sendSafeText(chatId, `⚠️ 无法回传附件 ${attachPath}: ${fileRes.error}`);
+          await sendSafeText(chatId, t('bot.attachSendFailed', { path: attachPath, err: fileRes.error }, locale));
         }
       }
     } finally {
@@ -487,37 +492,38 @@ function createBotRunner({
     const parts = trimmed.split(/\s+/);
     const cmd = parts[0].toLowerCase().split('@')[0];
     const arg = trimmed.slice(parts[0].length).trim();
+    const locale = getLocale();
 
     if (cmd === '/help') {
       const helpText = [
-        '🤖 Agy-Daddy Telegram Bot 命令帮助 / Commands:',
-        '/status - 查看 Bot、会话与队列状态',
-        '/sessions - 列出最近 Antigravity 会话',
-        '/use <编号|ID前缀> - 切换绑定会话',
-        '/new [标题] - 新建会话并绑定',
-        '/stop 或 stop - 中断当前运行并清空排队',
-        '/get <文件路径> - 回传工作区或数据目录中的文件',
-        '/help - 显示本帮助'
+        t('bot.helpHeader', {}, locale),
+        t('bot.helpStatus', {}, locale),
+        t('bot.helpSessions', {}, locale),
+        t('bot.helpUse', {}, locale),
+        t('bot.helpNew', {}, locale),
+        t('bot.helpStop', {}, locale),
+        t('bot.helpGet', {}, locale),
+        t('bot.helpHelp', {}, locale)
       ].join('\n');
       await sendSafeText(chatId, helpText, { replyToMessageId });
       return true;
     }
 
     if (cmd === '/status') {
-      let sessionInfo = '未绑定';
+      let sessionInfo = t('bot.unbound', {}, locale);
       if (memState.boundSessionId) {
         try {
           const st = await rpcBridge.getSessionState(memState.boundSessionId);
           sessionInfo = `${st.title} (${st.id.slice(0, 8)}, ${st.status})`;
         } catch {
-          sessionInfo = `${memState.boundSessionId.slice(0, 8)} (无法读取状态)`;
+          sessionInfo = `${memState.boundSessionId.slice(0, 8)} (${t('bot.statusUnavailable', {}, locale)})`;
         }
       }
       const statusText = [
-        '📡 Bot 状态: 运行中 (Long Polling)',
-        `🔗 当前绑定会话: ${sessionInfo}`,
-        `⏳ 排队消息数: ${followUpQueue.length}`,
-        `🔔 单向通知通道: ${currentConfig?.enabled !== false ? '已启用' : '未启用'}`
+        t('bot.statusLine1', {}, locale),
+        t('bot.statusLine2', { session: sessionInfo }, locale),
+        t('bot.statusLine3', { count: followUpQueue.length }, locale),
+        t('bot.statusLine4', { state: t(currentConfig?.enabled !== false ? 'bot.enabled' : 'bot.disabled', {}, locale) }, locale)
       ].join('\n');
       await sendSafeText(chatId, statusText, { replyToMessageId });
       return true;
@@ -527,24 +533,24 @@ function createBotRunner({
       try {
         const list = await rpcBridge.listSessions(10);
         if (list.length === 0) {
-          await sendSafeText(chatId, '暂无会话，可发送 /new 创建新会话。', { replyToMessageId });
+          await sendSafeText(chatId, t('bot.noSessions', {}, locale), { replyToMessageId });
           return true;
         }
         const lines = list.map((s, idx) => {
           const mark = s.id === memState.boundSessionId ? '👉 ' : '';
           return `${mark}${idx + 1}. [${s.status}] ${s.title} (${s.id.slice(0, 8)})`;
         });
-        lines.push('', '使用 /use <编号或ID前缀> 切换会话');
+        lines.push('', t('bot.sessionsHint', {}, locale));
         await sendSafeText(chatId, lines.join('\n'), { replyToMessageId });
       } catch (err) {
-        await sendSafeText(chatId, `❌ 获取会话失败: ${formatRpcError(err)}`, { replyToMessageId });
+        await sendSafeText(chatId, t('bot.listSessionsFailed', { err: formatRpcError(err, locale) }, locale), { replyToMessageId });
       }
       return true;
     }
 
     if (cmd === '/use') {
       if (!arg) {
-        await sendSafeText(chatId, '用法: /use <编号或sessionId前缀>', { replyToMessageId });
+        await sendSafeText(chatId, t('bot.useUsage', {}, locale), { replyToMessageId });
         return true;
       }
       try {
@@ -558,28 +564,28 @@ function createBotRunner({
           matched = list.find((s) => s.id === arg || s.id.startsWith(arg));
         }
         if (!matched) {
-          await sendSafeText(chatId, `未找到匹配会话: ${arg}`, { replyToMessageId });
+          await sendSafeText(chatId, t('bot.sessionNotFound', { arg }, locale), { replyToMessageId });
           return true;
         }
         saveState({ boundSessionId: matched.id });
-        await sendSafeText(chatId, `✅ 已切换到会话: ${matched.title} (${matched.id.slice(0, 8)})`, { replyToMessageId });
+        await sendSafeText(chatId, t('bot.sessionSwitched', { title: matched.title, id: matched.id.slice(0, 8) }, locale), { replyToMessageId });
       } catch (err) {
-        await sendSafeText(chatId, `❌ 切换会话失败: ${formatRpcError(err)}`, { replyToMessageId });
+        await sendSafeText(chatId, t('bot.switchFailed', { err: formatRpcError(err, locale) }, locale), { replyToMessageId });
       }
       return true;
     }
 
     if (cmd === '/new') {
       try {
-        const created = await rpcBridge.createSession(arg || 'Telegram Bot 会话');
+        const created = await rpcBridge.createSession(arg || t('bot.defaultSessionTitle', {}, locale));
         if (!created.cascadeId) {
-          await sendSafeText(chatId, '❌ 创建会话失败：未返回 cascadeId', { replyToMessageId });
+          await sendSafeText(chatId, t('bot.createNoId', {}, locale), { replyToMessageId });
           return true;
         }
         saveState({ boundSessionId: created.cascadeId });
-        await sendSafeText(chatId, `✅ 已新建并绑定会话: ${created.title} (${created.cascadeId.slice(0, 8)})`, { replyToMessageId });
+        await sendSafeText(chatId, t('bot.sessionCreated', { title: created.title, id: created.cascadeId.slice(0, 8) }, locale), { replyToMessageId });
       } catch (err) {
-        await sendSafeText(chatId, `❌ 新建会话失败: ${formatRpcError(err)}`, { replyToMessageId });
+        await sendSafeText(chatId, t('bot.createFailed', { err: formatRpcError(err, locale) }, locale), { replyToMessageId });
       }
       return true;
     }
@@ -591,26 +597,26 @@ function createBotRunner({
       }
       const targetId = activeTurn?.cascadeId || memState.boundSessionId;
       if (!targetId) {
-        await sendSafeText(chatId, '当前没有绑定会话。', { replyToMessageId });
+        await sendSafeText(chatId, t('bot.noBoundSession', {}, locale), { replyToMessageId });
         return true;
       }
       try {
         await rpcBridge.cancelSession(targetId);
-        await sendSafeText(chatId, `🛑 已中断会话 (${targetId.slice(0, 8)}) 并清空排队。`, { replyToMessageId });
+        await sendSafeText(chatId, t('bot.sessionStopped', { id: targetId.slice(0, 8) }, locale), { replyToMessageId });
       } catch (err) {
-        await sendSafeText(chatId, `❌ 中断失败: ${formatRpcError(err)}`, { replyToMessageId });
+        await sendSafeText(chatId, t('bot.stopFailed', { err: formatRpcError(err, locale) }, locale), { replyToMessageId });
       }
       return true;
     }
 
     if (cmd === '/get') {
       if (!arg) {
-        await sendSafeText(chatId, '用法: /get <文件路径>', { replyToMessageId });
+        await sendSafeText(chatId, t('bot.getUsage', {}, locale), { replyToMessageId });
         return true;
       }
       const res = await sendOutboundFile(chatId, arg, replyToMessageId);
       if (!res.ok) {
-        await sendSafeText(chatId, `❌ 无法读取文件: ${res.error}`, { replyToMessageId });
+        await sendSafeText(chatId, t('bot.readFileFailed', { err: res.error }, locale), { replyToMessageId });
       }
       return true;
     }
@@ -643,7 +649,7 @@ function createBotRunner({
         pairingState: memState
       });
       if (alreadyAuth) {
-        await sendSafeText(chatId, '✅ 已配对绑定。发送消息即可对话，输入 /help 查看命令。', { replyToMessageId });
+        await sendSafeText(chatId, t('bot.alreadyPaired', {}, getLocale()), { replyToMessageId });
         return;
       }
       const hasConfigAllow = Boolean(String(currentConfig?.allowedChatId || currentConfig?.chatId || '').trim())
@@ -654,7 +660,7 @@ function createBotRunner({
           pairedChatId: String(chatId),
           pairedUserId: userId !== undefined && userId !== null ? String(userId) : ''
         });
-        await sendSafeText(chatId, '✅ 配对成功！已绑定当前私聊账号。\n发送消息即可与 Antigravity 对话，输入 /help 查看命令。', { replyToMessageId });
+        await sendSafeText(chatId, t('bot.pairedSuccess', {}, getLocale()), { replyToMessageId });
       }
       return;
     }
@@ -681,9 +687,10 @@ function createBotRunner({
     const combinedText = [rawText, ...allNotes].filter(Boolean).join('\n').trim();
     if (!combinedText && allImages.length === 0) return;
 
+    const locale = getLocale();
     const turnItem = {
       chatId,
-      text: combinedText || '请查看附带的图片。',
+      text: combinedText || t('bot.imageFallbackPrompt', {}, locale),
       images: allImages,
       replyToMessageId
     };
@@ -700,7 +707,7 @@ function createBotRunner({
       followUpQueue.push(turnItem);
       await sendSafeText(
         chatId,
-        `⏳ 当前会话运行中，已加入排队（第 ${followUpQueue.length} 条）。发送 /stop 可中断。`,
+        t('bot.queuedNotice', { count: followUpQueue.length }, locale),
         { replyToMessageId }
       );
       if (!drainingQueue && !activeTurn) {
@@ -819,7 +826,8 @@ function createBotRunner({
     client = createTelegramClient({
       botToken: token,
       fetchImpl,
-      sleepImpl
+      sleepImpl,
+      locale: getLocale()
     });
     draftSupported = true;
     running = true;
@@ -903,7 +911,7 @@ function createBotRunner({
     if (!chatId || !event.sessionId) return false;
     try {
       const st = await rpcBridge.getSessionState(event.sessionId);
-      const pending = findPendingApproval(st.steps, event.sessionId);
+      const pending = findPendingApproval(st.steps, event.sessionId, getLocale());
       if (pending) {
         await sendApprovalPrompt(chatId, pending);
         return true;

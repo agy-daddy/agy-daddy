@@ -12,7 +12,10 @@
         "zh-CN": "运行时环境",
         "en": "Runtime Environment"
       },
-      "placeholder": "codex（留空自动探测，或填写绝对路径）",
+      "placeholder": {
+        "zh-CN": "codex（留空自动探测，或填写绝对路径）",
+        "en": "codex (leave blank to auto-detect, or enter absolute path)"
+      },
       "label": {
         "zh-CN": "codex 可执行文件路径",
         "en": "codex executable path"
@@ -88,7 +91,10 @@
         "zh-CN": "运行时环境",
         "en": "Runtime Environment"
       },
-      "placeholder": "留空使用默认 WSL 发行版（如 Ubuntu）",
+      "placeholder": {
+        "zh-CN": "留空使用默认 WSL 发行版（如 Ubuntu）",
+        "en": "Leave blank to use default WSL distro (e.g. Ubuntu)"
+      },
       "label": {
         "zh-CN": "WSL 发行版（可选）",
         "en": "WSL distribution (optional)"
@@ -106,7 +112,10 @@
         "zh-CN": "模型与参数",
         "en": "Model & Options"
       },
-      "placeholder": "留空继承 ~/.codex/config.toml（如 gpt-5.3-codex）",
+      "placeholder": {
+        "zh-CN": "留空继承 ~/.codex/config.toml（如 gpt-5.3-codex）",
+        "en": "Leave blank to inherit ~/.codex/config.toml (e.g. gpt-5.3-codex)"
+      },
       "label": {
         "zh-CN": "默认模型覆盖（可选）",
         "en": "Default model override (optional)"
@@ -179,7 +188,10 @@
         "zh-CN": "模型与参数",
         "en": "Model & Options"
       },
-      "placeholder": "留空继承 config.toml（如 work / fast）",
+      "placeholder": {
+        "zh-CN": "留空继承 config.toml（如 work / fast）",
+        "en": "Leave blank to inherit config.toml (e.g. work / fast)"
+      },
       "label": {
         "zh-CN": "默认 config.toml Profile（可选）",
         "en": "Default config.toml profile (optional)"
@@ -216,7 +228,10 @@
         "zh-CN": "模型与参数",
         "en": "Model & Options"
       },
-      "placeholder": "可选附加参数",
+      "placeholder": {
+        "zh-CN": "可选附加参数",
+        "en": "Optional extra flags"
+      },
       "label": {
         "zh-CN": "附加 bridge 参数（可选）",
         "en": "Extra bridge arguments (optional)"

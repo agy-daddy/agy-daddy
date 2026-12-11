@@ -1,4 +1,8 @@
 {
   "plugin.displayName": "Claude Code Agent Adapter",
-  "plugin.description": "Connect local or WSL Claude Code CLI via ACP bridge with full runtime/WSL probing, redacted auth diagnostics, Worktree permission guard, and zero-disk handoff"
+  "plugin.description": "Connect local or WSL Claude Code CLI via ACP bridge with full runtime/WSL probing, redacted auth diagnostics, Worktree permission guard, and zero-disk handoff",
+  "node.browseBinPrompt": "Select claude executable",
+  "node.browseBridgePrompt": "Select claude-agent-acp executable",
+  "node.cliNotFound": "claude CLI not detected. Install Claude Code CLI and click Re-check in plugin settings, or specify binPath.",
+  "node.bridgeNotFound": "ACP bridge (claude-agent-acp) not detected. Run npm install -g {pkg}, or enable npx on-demand fallback in plugin settings."
 }

@@ -591,6 +591,9 @@ function createArtifactResultController({ ctx, doc, t, onOpenFileDiff }) {
     listResults,
     closePanel,
     onArchivedEvent,
+    refreshLocale: () => {
+      if (!disposed && panelBodyRef) render();
+    },
     getCurrentEnvelope: () => currentEnvelope,
     getShadowRoot: () => shadowRootRef,
     dispose

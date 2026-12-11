@@ -30,11 +30,12 @@ function assertPositiveInt(raw, label = 'number') {
 }
 
 class GitHubRestClient {
-  constructor({ fetchFn, approvals, redactFn, auditFn }) {
+  constructor({ fetchFn, approvals, redactFn, auditFn, t = null }) {
     this.fetchFn = fetchFn;
     this.approvals = approvals;
     this.redactFn = typeof redactFn === 'function' ? redactFn : ((s) => String(s || ''));
     this.auditFn = typeof auditFn === 'function' ? auditFn : (() => {});
+    this.t = typeof t === 'function' ? t : null;
   }
 
   _requireRepo(repo) {
@@ -487,14 +488,23 @@ class GitHubRestClient {
     } catch {}
 
     const ciText = ciState.overallState === 'unknown'
-      ? 'unknown'
-      : `${ciState.overallState} (${ciState.summary.passed} passed, ${ciState.summary.failed} failed, ${ciState.summary.pending} pending)`;
+      ? (this.t ? this.t('node.mergePullCiUnknown') : 'unknown')
+      : (this.t
+        ? this.t('node.mergePullCiSummary', {
+            state: ciState.overallState,
+            passed: ciState.summary.passed,
+            failed: ciState.summary.failed,
+            pending: ciState.summary.pending
+          })
+        : `${ciState.overallState} (${ciState.summary.passed} passed, ${ciState.summary.failed} failed, ${ciState.summary.pending} pending)`);
 
     const approvalRecord = await this.approvals.requestAndWait({
       actionType: 'github.mergePull',
       riskLevel: 'high',
-      title: `Merge PR #${num}: ${prTitle}`,
-      summary: `${slug} PR #${num} "${prTitle}" -> ${baseBranch} | method: ${method} | CI: ${ciText}`,
+      title: this.t ? this.t('node.mergePullTitle', { number: num, title: prTitle }) : `Merge PR #${num}: ${prTitle}`,
+      summary: this.t
+        ? this.t('node.mergePullSummary', { repo: slug, number: num, title: prTitle, base: baseBranch, method, ci: ciText })
+        : `${slug} PR #${num} "${prTitle}" -> ${baseBranch} | method: ${method} | CI: ${ciText}`,
       payload: {
         repo: slug,
         repoPath: repoPath || null,

@@ -24,20 +24,22 @@ function startMockTg(t) {
     const method = url.pathname.split('/').pop();
     let json = null;
     try { json = JSON.parse(body); } catch {}
-    requests.push({ method, json });
 
     if (method === 'getUpdates') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, result: [] }));
+      requests.push({ method, json });
       return;
     }
     if (method === 'sendMessage') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, result: { message_id: ++msgSeq } }));
+      requests.push({ method, json });
       return;
     }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true, result: true }));
+    requests.push({ method, json });
   });
 
   return new Promise((resolve) => {

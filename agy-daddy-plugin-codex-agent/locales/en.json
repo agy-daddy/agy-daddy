@@ -1,4 +1,6 @@
 {
   "plugin.displayName": "Codex Agent Adapter",
-  "plugin.description": "Connect local or WSL OpenAI Codex CLI via bundled codex-acp with Host ACP permission guard, Worktree isolation, and zero-disk handoff"
+  "plugin.description": "Connect local or WSL OpenAI Codex CLI via bundled codex-acp with Host ACP permission guard, Worktree isolation, and zero-disk handoff",
+  "node.browseBinPrompt": "Select codex executable",
+  "node.ntfsWarning": "Worktree is on a Windows NTFS drive (/mnt/<drive>); cross-WSL I/O and line-ending conversion may be slow"
 }

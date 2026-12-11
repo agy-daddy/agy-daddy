@@ -15,6 +15,23 @@ const {
 } = require('./proxy-config');
 const { LocalProxyGateway } = require('./gateway');
 const { probeConnectivity } = require('./probe');
+const enDict = require('../locales/en.json');
+const zhDict = require('../locales/zh-CN.json');
+
+function getHostLocale(host) {
+  const raw = host?.state?.get?.('state:host.locale@1');
+  if (!raw) return 'zh-CN';
+  if (typeof raw === 'string') return raw.trim() || 'zh-CN';
+  const obj = raw && typeof raw.value === 'object' && raw.value !== null ? raw.value : raw;
+  const loc = String(obj?.bcp47 || obj?.locale || obj?.lang || '').trim();
+  return loc || 'zh-CN';
+}
+
+function tHost(host, key) {
+  const lang = getHostLocale(host).toLowerCase().startsWith('en') ? 'en' : 'zh-CN';
+  const dict = lang === 'en' ? enDict : zhDict;
+  return dict[key] || enDict[key] || key;
+}
 
 const MANAGED_SETTING_KEYS = [
   'gatewayEnabled',
@@ -186,10 +203,10 @@ async function activate(host) {
           : currentConfig.upstreamUrl
       };
       if (candidate.mode === 'upstream') {
-        const checked = parseAndValidateProxyUrl(candidate.upstreamUrl);
+        const checked = parseAndValidateProxyUrl(candidate.upstreamUrl, getHostLocale(host));
         if (!checked.ok) throw new Error(checked.error);
       } else if (candidate.upstreamUrl) {
-        const checked = parseAndValidateProxyUrl(candidate.upstreamUrl);
+        const checked = parseAndValidateProxyUrl(candidate.upstreamUrl, getHostLocale(host));
         if (!checked.ok) throw new Error(checked.error);
       }
 
@@ -293,7 +310,7 @@ async function activate(host) {
     const status = await serviceMethods.switchMode(mode);
     return {
       ...status,
-      message: status.mode === 'upstream' ? '已切换至上游代理模式' : '已切换至直连模式'
+      message: tHost(host, status.mode === 'upstream' ? 'cmd.switchedUpstream' : 'cmd.switchedDirect')
     };
   });
 
@@ -301,7 +318,7 @@ async function activate(host) {
     const res = await serviceMethods.probe(opts || {});
     return {
       ...res,
-      message: res.ok ? '代理网关连通正常' : (res.error || '探测未通过，请检查上游代理地址与端口是否可用')
+      message: res.ok ? tHost(host, 'cmd.probeOk') : (res.error || tHost(host, 'cmd.probeFailed'))
     };
   });
 

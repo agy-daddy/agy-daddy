@@ -180,7 +180,8 @@ function normalizeHandoffEnvelope(raw = {}) {
  * Builds a controlled 3–8 line reference brief for inserting into composer.editor
  * (never auto-sent).
  */
-function buildDelegationReferenceText(envelope = {}) {
+function buildDelegationReferenceText(envelope = {}, locale = 'zh-CN') {
+  const isEn = String(locale || '').toLowerCase().startsWith('en');
   const env = normalizeHandoffEnvelope(envelope) || {};
   const lines = [];
   const agentName = env.adapterId || 'external-agent';
@@ -192,27 +193,27 @@ function buildDelegationReferenceText(envelope = {}) {
     .replace(/\s+/g, ' ')
     .trim();
   if (summaryClean) {
-    lines.push(`摘要: ${summaryClean.length > 220 ? `${summaryClean.slice(0, 217)}...` : summaryClean}`);
+    lines.push(`${isEn ? 'Summary' : '摘要'}: ${summaryClean.length > 220 ? `${summaryClean.slice(0, 217)}...` : summaryClean}`);
   }
 
   const pointerParts = [];
   if (env.branch) pointerParts.push(`branch=${env.branch}`);
   if (env.worktreePath) pointerParts.push(`worktree=${env.worktreePath}`);
   if (pointerParts.length > 0) {
-    lines.push(`位置: ${pointerParts.join(' · ')}`);
+    lines.push(`${isEn ? 'Location' : '位置'}: ${pointerParts.join(' · ')}`);
   }
 
   const files = Array.isArray(env.changedFiles) ? env.changedFiles : [];
   if (files.length > 0) {
     const preview = files.slice(0, 3).join(', ');
-    const more = files.length > 3 ? ` 等 ${files.length} 个文件` : '';
-    lines.push(`变更: ${preview}${more}`);
+    const more = files.length > 3 ? (isEn ? ` (+${files.length - 3} more, ${files.length} files)` : ` 等 ${files.length} 个文件`) : '';
+    lines.push(`${isEn ? 'Changes' : '变更'}: ${preview}${more}`);
   } else if (env.diffStat?.summary) {
-    lines.push(`变更: ${env.diffStat.summary}`);
+    lines.push(`${isEn ? 'Changes' : '变更'}: ${env.diffStat.summary}`);
   }
 
   if (Array.isArray(env.remainingRisks) && env.remainingRisks.length > 0) {
-    lines.push(`遗留风险: ${env.remainingRisks[0]}`);
+    lines.push(`${isEn ? 'Remaining Risks' : '遗留风险'}: ${env.remainingRisks[0]}`);
   }
 
   return lines.slice(0, 8).join('\n');

@@ -760,7 +760,7 @@ class WorktreeSessionRegistry {
     };
   }
 
-  dispose() {
+  async dispose() {
     this._disposed = true;
     if (this._refreshTimer) {
       clearTimeout(this._refreshTimer);
@@ -776,6 +776,12 @@ class WorktreeSessionRegistry {
     this._recoveryPointsByWorktreeKey.clear();
     this._records = [];
     this._recordDigests.clear();
+    try {
+      await this.worktreeDiscovery?.dispose?.();
+    } catch {}
+    if (this._refreshInFlight) {
+      try { await this._refreshInFlight; } catch {}
+    }
   }
 }
 

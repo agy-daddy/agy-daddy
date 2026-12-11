@@ -83,7 +83,8 @@ class AuthResolver {
     keychainStore,
     redactor = null,
     env = process.env,
-    execGitFn = defaultExecGit
+    execGitFn = defaultExecGit,
+    t = null
   }) {
     this.storage = storage;
     this.getSettings = typeof getSettings === 'function' ? getSettings : (() => ({}));
@@ -91,6 +92,7 @@ class AuthResolver {
     this.redactor = redactor;
     this.env = env || process.env;
     this.execGitFn = execGitFn;
+    this.t = typeof t === 'function' ? t : null;
   }
 
   redactText(text, extraSecrets = []) {
@@ -292,7 +294,9 @@ class AuthResolver {
           'PAT_MISSING',
           `Environment variable ${varName} is not set or empty`,
           {
-            hint: `Ensure ${varName} is exported in Antigravity's process environment, or switch PAT source to System Keychain.`
+            hint: this.t
+              ? this.t('node.hintEnvPat', { varName })
+              : `Ensure ${varName} is exported in Antigravity's process environment, or switch PAT source to System Keychain.`
           }
         );
       }
@@ -311,7 +315,9 @@ class AuthResolver {
         'PAT_MISSING',
         `No PAT found in System Keychain for reference ${policy.keyRef}`,
         {
-          hint: 'Open Settings -> agy-daddy.github and save a PAT into System Keychain.'
+          hint: this.t
+            ? this.t('node.hintKeychainPat')
+            : 'Open Settings -> agy-daddy.github and save a PAT into System Keychain.'
         }
       );
     }

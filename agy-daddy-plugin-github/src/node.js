@@ -17,6 +17,29 @@ const {
   normalizeRelease,
   truncateAndRedactLogTail
 } = require('./normalizer');
+const enDict = require('../locales/en.json');
+const zhDict = require('../locales/zh-CN.json');
+
+function extractLocaleFromState(val) {
+  if (!val) return '';
+  if (typeof val === 'string') return val.trim();
+  const obj = val && typeof val.value === 'object' && val.value !== null ? val.value : val;
+  if (!obj || typeof obj !== 'object') return '';
+  return String(obj.bcp47 || obj.locale || obj.lang || '').trim();
+}
+
+function createNodeTranslator(host) {
+  return (key, params = {}) => {
+    const raw = extractLocaleFromState(host?.state?.get?.('state:host.locale@1')) || 'zh-CN';
+    const lang = raw.toLowerCase().startsWith('en') ? 'en' : 'zh-CN';
+    const dict = lang === 'en' ? enDict : zhDict;
+    let tpl = dict[key] || enDict[key] || key;
+    for (const [k, v] of Object.entries(params)) {
+      tpl = tpl.split(`{${k}}`).join(String(v ?? ''));
+    }
+    return tpl;
+  };
+}
 
 function defaultExecGhCli(args = [], options = {}) {
   return new Promise((resolve) => {
@@ -70,6 +93,7 @@ let disposers = [];
 
 async function activate(host, options = {}) {
   disposers = [];
+  const t = createNodeTranslator(host);
   const execGhFn = typeof options.execGhFn === 'function' ? options.execGhFn : defaultExecGhCli;
   const redactText = (text, extraSecrets = []) => {
     const raw = String(text || '');
@@ -97,7 +121,8 @@ async function activate(host, options = {}) {
     keychainStore,
     redactor: host.redactor,
     env: options.env || process.env,
-    execGitFn: options.execGitFn
+    execGitFn: options.execGitFn,
+    t
   });
 
   const auditLog = async (entry) => {
@@ -118,7 +143,8 @@ async function activate(host, options = {}) {
     fetchFn: options.fetchFn || ((url, init) => host.net.fetch(url, init)),
     approvals: host.approvals,
     redactFn: redactText,
-    auditFn: auditLog
+    auditFn: auditLog,
+    t
   });
 
   const publishStatusState = async (notify = false) => {
@@ -245,7 +271,7 @@ async function activate(host, options = {}) {
           login: null,
           scopes: [],
           errorCode: err?.code || 'PAT_MISSING',
-          hint: redactText(err?.hint || err?.message || 'Authentication not configured')
+          hint: redactText(err?.hint || err?.message || t('node.authNotConfigured'))
         };
       }
       if (auth.mode === 'gh') {
@@ -560,13 +586,17 @@ async function activate(host, options = {}) {
         return {
           ok: true,
           status,
-          message: `GitHub connected (${status.mode}/${status.source}): ${status.login || 'authenticated'}`
+          message: t('node.authConnected', {
+            mode: status.mode,
+            source: status.source,
+            login: status.login || t('node.authAuthenticated')
+          })
         };
       }
       return {
         ok: false,
         status,
-        error: `${status.errorCode || 'AUTH_FAILED'}: ${status.hint || 'Authentication failed'}`
+        error: `${status.errorCode || 'AUTH_FAILED'}: ${status.hint || t('node.authFailed')}`
       };
     }));
   }

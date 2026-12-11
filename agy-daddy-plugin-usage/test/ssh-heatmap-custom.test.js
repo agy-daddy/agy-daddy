@@ -335,9 +335,13 @@ test('前端交互：来源筛选栏、5 档调色抽屉、自定义取色器与
     );
 
     // 点击两端插值
+    const beforeInterpolate = String(harness.getPluginSettings('agy-daddy.usage').heatmapCustomLevels || '');
     panel.querySelector('[data-usage-heat-interpolate="true"]').click();
     assert.ok(
-      await waitUntil(() => String(harness.getPluginSettings('agy-daddy.usage').heatmapCustomLevels || '').split(',').length === 5),
+      await waitUntil(() => {
+        const val = String(harness.getPluginSettings('agy-daddy.usage').heatmapCustomLevels || '');
+        return val !== beforeInterpolate && !val.includes('#8b5cf6') && val.split(',').length === 5;
+      }),
       'Expected 5 interpolated colors in heatmapCustomLevels'
     );
 

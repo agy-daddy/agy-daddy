@@ -4,7 +4,7 @@ const { createEl, clearNode, renderStatusCard } = require('./dom-helpers');
 const { createUnifiedLineEl } = require('./git-diff-viewer');
 const { createGitDeliveryBar } = require('./git-delivery-bar');
 
-function mountGitReviewPanel({ ctx, doc, t, panelBodyEl, getRepoHint }) {
+function mountGitReviewPanel({ ctx, doc, t, panelBodyEl, getRepoHint, onLocaleRefreshReady }) {
   let disposed = false;
   let diffScope = 'unstaged'; // 'unstaged' | 'staged'
   let selectedFile = '';
@@ -356,7 +356,7 @@ function mountGitReviewPanel({ ctx, doc, t, panelBodyEl, getRepoHint }) {
                   repoPath: repoRoot,
                   recoveryId: rp.id
                 });
-                setNotice(r?.ok ? t('diff.restoredMsg') : (r?.message || 'Restore failed'), !r?.ok);
+                setNotice(r?.ok ? t('diff.restoredMsg') : (r?.message || t('review.actionFailed')), !r?.ok);
                 await Promise.all([render(), deliveryBar.refresh()]);
               }
             }
@@ -367,9 +367,20 @@ function mountGitReviewPanel({ ctx, doc, t, panelBodyEl, getRepoHint }) {
     container.appendChild(recWrap);
   }
 
+  if (typeof onLocaleRefreshReady === 'function') {
+    onLocaleRefreshReady(() => {
+      if (disposed) return;
+      deliveryBar.render();
+      void render();
+    });
+  }
+
   void render();
   return () => {
     disposed = true;
+    if (typeof onLocaleRefreshReady === 'function') {
+      onLocaleRefreshReady(null);
+    }
     deliveryBar.dispose();
     clearNode(panelBodyEl);
   };

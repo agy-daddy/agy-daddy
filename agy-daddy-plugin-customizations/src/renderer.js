@@ -338,7 +338,7 @@ function normalizeAssetItem(raw, budgetLimit = DEFAULT_TOKEN_BUDGET) {
     tokens,
     tokenShare,
     excluded,
-    excludedReason: String(raw.excludedReason || (excluded ? '超出 20,000 Token 上下文上限' : '')),
+    excludedReason: String(raw.excludedReason || ''),
     isSymlink: Boolean(raw.isSymlink),
     brokenSymlink: Boolean(raw.brokenSymlink),
     promotedToWorkspace: Boolean(raw.promotedToWorkspace),
@@ -994,7 +994,7 @@ async function mount(ctx) {
     } catch (err) {
       const errMsg = err?.message || String(err);
       state.scanError = errMsg;
-      state.toast = { tone: 'error', text: `扫描失败：${errMsg}` };
+      state.toast = { tone: 'error', text: t('toast.scanFailed', { error: errMsg }) };
     } finally {
       state.loading = false;
       const shouldFollowUp = !disposed && (
@@ -1021,7 +1021,7 @@ async function mount(ctx) {
       await fn();
     } catch (err) {
       if (disposed) return;
-      state.toast = { tone: 'error', spinning: false, text: `操作失败：${err?.message || String(err)}` };
+      state.toast = { tone: 'error', spinning: false, text: t('toast.actionFailed', { error: err?.message || String(err) }) };
     } finally {
       if (disposed) return;
       state.busyId = null;
@@ -1857,7 +1857,8 @@ async function mount(ctx) {
     return {
       onToggle(item, wantEnabled) {
         state.confirmUninstallId = null;
-        void runAction(item.id, `正在${wantEnabled ? '启用' : '禁用'} ${item.displayName || item.name}...`, async () => {
+        const name = item.displayName || item.name;
+        void runAction(item.id, t(wantEnabled ? 'toast.enablingItem' : 'toast.disablingItem', { name }), async () => {
           const res = await ctx.bridge.post('/toggle', {
             id: item.id,
             type: item.rawType,
@@ -1876,13 +1877,14 @@ async function mount(ctx) {
           } else {
             item.enabled = Boolean(wantEnabled);
           }
-          state.toast = { tone: 'info', text: `已${wantEnabled ? '启用' : '禁用'} ${item.displayName || item.name}` };
+          state.toast = { tone: 'info', text: t(wantEnabled ? 'toast.enabledItem' : 'toast.disabledItem', { name }) };
         });
       },
       onMigrate(item, direction = 'to-workspace') {
         state.confirmUninstallId = null;
-        const label = direction === 'to-global' ? '全局 ~/.gemini/config/' : '当前工作区 .agents/';
-        void runAction(item.id, `正在将 ${item.displayName || item.name} 迁移至 ${label}...`, async () => {
+        const name = item.displayName || item.name;
+        const label = direction === 'to-global' ? t('toast.targetGlobal') : t('toast.targetWorkspace');
+        void runAction(item.id, t('toast.migratingItem', { name, target: label }), async () => {
           const res = await ctx.bridge.post('/migrate', {
             id: item.id,
             type: item.rawType,
@@ -1900,7 +1902,7 @@ async function mount(ctx) {
           } else if (direction === 'to-workspace') {
             item.promotedToWorkspace = true;
           }
-          state.toast = { tone: 'info', text: `已将 ${item.displayName || item.name} 同步至 ${label}` };
+          state.toast = { tone: 'info', text: t('toast.migratedItem', { name, target: label }) };
         });
       },
       onToggleWorkspaceOverride(item, wantDisabled) {
@@ -1931,8 +1933,9 @@ async function mount(ctx) {
       onBatchToggle(targetItems, wantEnabled) {
         const list = (Array.isArray(targetItems) ? targetItems : []).filter((it) => it && it.canToggle);
         if (list.length === 0) return;
-        const actionLabel = wantEnabled ? (activeLocale === 'en' ? 'enabling' : '启用') : (activeLocale === 'en' ? 'disabling' : '禁用');
-        void runAction('__batch__', t('toast.batchToggling', { action: actionLabel, count: list.length }), async () => {
+        const pendingAction = wantEnabled ? (activeLocale === 'en' ? 'Enabling' : '启用') : (activeLocale === 'en' ? 'Disabling' : '禁用');
+        const doneAction = wantEnabled ? (activeLocale === 'en' ? 'Enabled' : '启用') : (activeLocale === 'en' ? 'Disabled' : '禁用');
+        void runAction('__batch__', t('toast.batchToggling', { action: pendingAction, count: list.length }), async () => {
           const res = await ctx.bridge.post('/batch-toggle', {
             enabled: Boolean(wantEnabled),
             items: list.map((item) => ({
@@ -1956,8 +1959,8 @@ async function mount(ctx) {
           state.toast = {
             tone: failed > 0 ? 'warn' : 'info',
             text: failed > 0
-              ? t('toast.batchToggledPartial', { action: actionLabel, succeeded, failed })
-              : t('toast.batchToggled', { action: actionLabel, succeeded })
+              ? t('toast.batchToggledPartial', { action: doneAction, succeeded, failed })
+              : t('toast.batchToggled', { action: doneAction, succeeded })
           };
         });
       },
@@ -2147,7 +2150,7 @@ async function mount(ctx) {
         const serverName = modal.serverName;
         const nextServerName = String(modal.nextServerName || serverName).trim() || serverName;
         const itemId = modal.item?.id || serverName;
-        void runAction(itemId, `正在保存 ${nextServerName}...`, async () => {
+        void runAction(itemId, t('toast.savingMcp', { name: nextServerName }), async () => {
           const res = await ctx.bridge.post('/mcp/save', {
             id: itemId,
             serverName,
@@ -2173,14 +2176,15 @@ async function mount(ctx) {
         });
       },
       onUninstall(item) {
+        const name = item.displayName || item.name;
         if (state.confirmUninstallId !== item.id) {
           state.confirmUninstallId = item.id;
-          state.toast = { tone: 'warn', text: `再次点击「确认卸载?」将移除 ${item.displayName || item.name}` };
+          state.toast = { tone: 'warn', text: t('toast.confirmUninstall', { name }) };
           renderAll();
           return;
         }
         state.confirmUninstallId = null;
-        void runAction(item.id, `正在卸载 ${item.displayName || item.name}...`, async () => {
+        void runAction(item.id, t('toast.uninstallingItem', { name }), async () => {
           const res = await ctx.bridge.post('/uninstall', {
             id: item.id,
             type: item.rawType,
@@ -2195,7 +2199,7 @@ async function mount(ctx) {
           } else {
             state.items = state.items.filter((x) => x.id !== item.id);
           }
-          state.toast = { tone: 'info', text: `已卸载 ${item.displayName || item.name}` };
+          state.toast = { tone: 'info', text: t('toast.uninstalledItem', { name }) };
         });
       },
       onSetMcpPolicy(item, policy) {
@@ -2236,7 +2240,8 @@ async function mount(ctx) {
         });
       },
       onRollbackMcp(item) {
-        void runAction(item.id, `正在回滚 ${item.displayName || item.name} 的 MCP 配置...`, async () => {
+        const name = item.displayName || item.name;
+        void runAction(item.id, t('toast.rollingBackMcp', { name }), async () => {
           const res = await ctx.bridge.post('/mcp/rollback', {
             id: item.id,
             serverName: item.mcp?.serverName || item.name,
@@ -2249,7 +2254,7 @@ async function mount(ctx) {
           if (res?.payload || Array.isArray(res?.items)) {
             applyPayload(res.payload || res);
           }
-          state.toast = { tone: 'info', text: `已回滚 ${item.displayName || item.name} 至上一份备份配置` };
+          state.toast = { tone: 'info', text: t('toast.rolledBackMcp', { name }) };
         });
       },
       onOpenInstallModal() {
@@ -2270,7 +2275,7 @@ async function mount(ctx) {
         if (!modal) return;
         const spec = String(modal.spec || '').trim();
         if (!spec) {
-          state.toast = { tone: 'warn', text: '请输入本地目录或规则文件路径' };
+          state.toast = { tone: 'warn', text: t('toast.enterLocalPath') };
           renderAll();
           return;
         }
@@ -2278,7 +2283,7 @@ async function mount(ctx) {
         const kind = modal.kind || 'auto';
         const copy = modal.copy !== false;
         state.installModal = null;
-        void runAction('__install__', `正在导入 ${spec}...`, async () => {
+        void runAction('__install__', t('toast.importingSpec', { spec }), async () => {
           const res = await ctx.bridge.post('/install', {
             sourcePath: spec,
             kind,
@@ -4924,6 +4929,7 @@ async function mount(ctx) {
       syncNativeToggleAnchor(nativeHostContainerEl);
     }
     if (state.standaloneOpen && standaloneShadow) {
+      standaloneShadow.querySelector?.('[role="dialog"]')?.setAttribute?.('aria-label', t('title'));
       renderCenterInto(standaloneShadow, '[data-role="standalone-mount"]', 'standalone-page');
     }
     renderPopover();

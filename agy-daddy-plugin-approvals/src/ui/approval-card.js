@@ -49,7 +49,7 @@ function renderPushCard(doc, t, record) {
   addKvRow(doc, grid, t('card.push.remoteBranch'), targetNodes);
 
   if (action === 'git.push.rollback') {
-    addKvRow(doc, grid, t('card.push.force'), renderBadge(doc, 'REMOTE ROLLBACK', 'critical'));
+    addKvRow(doc, grid, t('card.push.force'), renderBadge(doc, t('card.push.rollbackBadge'), 'critical'));
     const pushed = shortOid(p.pushedHeadOid || p.branchOid);
     const before = shortOid(p.remoteBeforeOid || p.remoteOid);
     addKvRow(doc, grid, t('card.push.commits'), createEl(doc, 'span', { className: 'agy-a-mono', text: `${pushed} → ${before}` }));
@@ -61,7 +61,9 @@ function renderPushCard(doc, t, record) {
     }
     const localSha = shortOid(p.branchOid || p.headOid);
     const remoteSha = shortOid(p.remoteOid);
-    const commitSuffix = Number.isFinite(Number(p.commitCount)) ? ` (${Number(p.commitCount)} commits)` : '';
+    const commitSuffix = Number.isFinite(Number(p.commitCount))
+      ? t('card.push.commitCount', { count: Number(p.commitCount) })
+      : '';
     addKvRow(doc, grid, t('card.push.commits'), createEl(doc, 'span', {
       className: 'agy-a-mono',
       text: `${remoteSha} → ${localSha}${commitSuffix}`
@@ -83,7 +85,9 @@ function renderMergeCard(doc, t, record) {
     text: `${p.sourceBranch || '—'} → ${p.targetBranch || '—'}`
   }));
 
-  const strategy = p.squash ? 'squash' : (p.noFf ? 'no-ff' : 'default');
+  const strategy = p.squash
+    ? t('card.merge.strategy.squash')
+    : (p.noFf ? t('card.merge.strategy.noFf') : t('card.merge.strategy.default'));
   addKvRow(doc, grid, t('card.merge.strategy'), renderBadge(doc, strategy, 'neutral'));
 
   addKvRow(doc, grid, t('card.merge.oids'), createEl(doc, 'span', {
@@ -95,7 +99,7 @@ function renderMergeCard(doc, t, record) {
     const count = Array.isArray(p.conflicts) ? ` (${p.conflicts.length})` : '';
     addKvRow(doc, grid, t('card.merge.conflict'), renderBadge(doc, `${t('card.merge.conflict')}${count}`, 'critical'));
   } else if (p.filesChanged !== undefined) {
-    addKvRow(doc, grid, t('modal.diff.fallback'), `${p.filesChanged} files`);
+    addKvRow(doc, grid, t('modal.diff.fallback'), t('card.merge.filesChanged', { count: p.filesChanged }));
   }
 
   return grid;
@@ -124,7 +128,7 @@ function renderRemoveWorktreeCard(doc, t, record) {
   if (unpushed > 0) dirtyNodes.push(renderBadge(doc, t('card.worktree.unpushed', { count: unpushed }), 'critical'));
   if (p.force) dirtyNodes.push(renderBadge(doc, '--force', 'critical'));
   if (dirtyNodes.length === 0) {
-    dirtyNodes.push(renderBadge(doc, p.dirty ? 'dirty' : t('card.worktree.clean'), p.dirty ? 'high' : 'neutral'));
+    dirtyNodes.push(renderBadge(doc, p.dirty ? t('card.worktree.dirtyBadge') : t('card.worktree.clean'), p.dirty ? 'high' : 'neutral'));
   }
   addKvRow(doc, grid, t('card.worktree.dirty'), dirtyNodes);
 
@@ -231,7 +235,7 @@ function renderInlineDiffSummary(doc, t, container, data) {
   }
   const lines = files.slice(0, 12).map((f) => `${f.status || 'M'} ${f.relPath} (+${f.additions || 0}/-${f.deletions || 0})`);
   if (files.length > 12) {
-    lines.push(`... +${files.length - 12} more`);
+    lines.push(t('modal.diff.moreFiles', { count: files.length - 12 }));
   }
   container.appendChild(createEl(doc, 'pre', {
     className: 'agy-a-payload-pre',

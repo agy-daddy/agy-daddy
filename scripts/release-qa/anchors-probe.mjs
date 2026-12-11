@@ -303,8 +303,6 @@ export async function runCdpAnchorProbeSession(wsUrl, anchorDefs, opts = {}) {
   }
 }
 
-const LOCAL_SESSION_URL_RE = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i;
-
 function isHttpUrl(url) {
   if (typeof url !== 'string' || !url.trim()) return false;
   try {
@@ -315,28 +313,56 @@ function isHttpUrl(url) {
   }
 }
 
-/**
- * 从 CDP /json/list 返回的 target 列表中选择最适合探测的 Antigravity 页面目标。
- * 过滤 data:/about:/chrome:/chrome-extension: 等非 HTTP(S) target，
- * 优先匹配本机 127.0.0.1 / localhost 会话页，其次匹配含 /c/ 或 project= 的候选。
- */
-export function selectCdpTarget(targets) {
-  if (!Array.isArray(targets)) return null;
-  const httpPages = targets.filter(
-    (t) => t && t.webSocketDebuggerUrl && (!t.type || t.type === 'page') && isHttpUrl(t.url)
-  );
-  if (httpPages.length === 0) return null;
-
-  const localPages = httpPages.filter((t) => LOCAL_SESSION_URL_RE.test(String(t.url).trim()));
-  if (localPages.length > 0) {
-    const sessionPage = localPages.find((t) => {
-      const u = String(t.url);
-      return u.includes('/c/') || u.includes('project=');
-    });
-    return sessionPage || localPages[0];
+function isLocalhostUrl(url) {
+  try {
+    const parsed = new URL(String(url || '').trim());
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+      && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost');
+  } catch {
+    return false;
   }
+}
 
-  return httpPages[0];
+function isSessionUrl(url) {
+  const raw = String(url || '');
+  return raw.includes('/c/') || raw.includes('project=');
+}
+
+/**
+ * 从 CDP /json/list 返回的 target 列表中选择最适合探测的 Antigravity Workbench/会话页面目标。
+ * 仅保留 HTTP(S) page target（过滤 data:/about:/chrome:/chrome-extension: 等非 HTTP(S) scheme），
+ * 优先选择 127.0.0.1 / localhost 页面；多候选时优先含 /c/ 或 project= 的会话页，其次标题含 Antigravity，
+ * 均不匹配时回退首个 HTTP(S) page；无可用候选返回 null。
+ */
+export function selectWorkbenchCdpTarget(targets) {
+  if (!Array.isArray(targets)) return null;
+  const candidates = targets.filter((t) => (
+    t
+    && t.webSocketDebuggerUrl
+    && (!t.type || t.type === 'page')
+    && isHttpUrl(t.url)
+  ));
+  if (candidates.length === 0) return null;
+
+  const scoreTarget = (t) => {
+    let score = 0;
+    if (isLocalhostUrl(t.url)) score += 4;
+    if (isSessionUrl(t.url)) score += 2;
+    if (/antigravity/i.test(String(t.title || ''))) score += 1;
+    return score;
+  };
+
+  let best = candidates[0];
+  let bestScore = scoreTarget(best);
+  for (let i = 1; i < candidates.length; i++) {
+    const candidate = candidates[i];
+    const score = scoreTarget(candidate);
+    if (score > bestScore) {
+      best = candidate;
+      bestScore = score;
+    }
+  }
+  return best;
 }
 
 export async function probeAnchorsOverSshCdp({
@@ -367,12 +393,12 @@ export async function probeAnchorsOverSshCdp({
       };
     }
 
-    const target = selectCdpTarget(targets);
+    const target = selectWorkbenchCdpTarget(targets);
     if (!target) {
       return {
         ok: false,
         code: 'CDP_NO_TARGET',
-        reason: '未在 CDP /json/list 中找到可探测的 Antigravity HTTP(S) 页面目标'
+        reason: '未在 CDP /json/list 中找到可探测的 Antigravity Workbench 页面目标（可能尚在启动闪屏）'
       };
     }
 

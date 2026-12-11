@@ -203,6 +203,9 @@ function createTopbarCapsuleController({ ctx, t, onToggleDrawer }) {
       lastSnapshot = snapshot || {};
       applyUpdate();
     },
+    refresh() {
+      applyUpdate();
+    },
     getState() {
       return {
         mode: currentMode,

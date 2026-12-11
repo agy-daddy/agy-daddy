@@ -478,3 +478,26 @@ test('ci.yml configures root typecheck job and dual tsconfig infrastructure exis
   assert.match(typecheckJob.body, /\bnpm ci\b/);
   assert.match(typecheckJob.body, /\bnpm run typecheck\b/);
 });
+
+test('package.json registers E2E & release:qa scripts and ci.yml wires e2e jobs without Tier 2 VM suite', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
+  for (const key of ['test:e2e:cdp', 'test:e2e:blackbox', 'test:e2e:web', 'test:e2e', 'release:qa']) {
+    assert.equal(typeof pkg.scripts[key], 'string', `Expected root script ${key}`);
+  }
+  assert.equal(fs.existsSync(path.join(ROOT_DIR, 'agy-daddy-host', 'test', 'e2e', 'cdp-host-injection.e2e.test.js')), true);
+  assert.equal(fs.existsSync(path.join(ROOT_DIR, 'scripts', 'test', 'e2e-blackbox', 'cli-daemon-tarball.test.js')), true);
+  assert.equal(fs.existsSync(path.join(ROOT_DIR, 'agy-daddy-plugin-web', 'web', 'scripts', 'verify-ui-geometry.mjs')), true);
+  assert.equal(fs.existsSync(path.join(ROOT_DIR, 'agy-daddy-plugin-remote', 'web', 'scripts', 'verify-remote-e2e.mjs')), true);
+  assert.equal(fs.existsSync(path.join(ROOT_DIR, 'scripts', 'release-qa', 'run-release-suite.mjs')), true);
+
+  const ciYaml = fs.readFileSync(path.join(ROOT_DIR, '.github', 'workflows', 'ci.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const ciJobs = parseWorkflowJobs(ciYaml);
+  const e2eFunc = ciJobs.find((j) => j.name === 'e2e-functional');
+  const e2eBlackbox = ciJobs.find((j) => j.name === 'e2e-blackbox');
+  assert.ok(e2eFunc, 'Expected e2e-functional job in ci.yml');
+  assert.ok(e2eBlackbox, 'Expected e2e-blackbox job in ci.yml');
+  assert.match(e2eFunc.body, /npm run test:e2e:cdp/);
+  assert.match(e2eFunc.body, /npm run test:e2e:web/);
+  assert.match(e2eBlackbox.body, /npm run test:e2e:blackbox/);
+  assert.doesNotMatch(ciYaml, /release:qa|run-release-suite\.mjs/, 'Tier 2 VM suite must not run in PR CI');
+});

@@ -1,7 +1,7 @@
 'use strict';
 
 const { LIFECYCLE_UI_STYLES } = require('./styles');
-const { createTranslator } = require('./i18n');
+const { createTranslator, extractLocaleFromState, normalizeLocale } = require('./i18n');
 const { createTopbarCapsuleController } = require('./ui/topbar-capsule');
 const { renderKanbanBoard } = require('./ui/kanban-board');
 const { renderTaskPipeline, resolvePipelineTask } = require('./ui/task-pipeline');
@@ -48,7 +48,17 @@ async function mount(ctx) {
 
   const doc = globalThis.document;
   const win = globalThis.window;
-  const t = createTranslator(doc);
+  let cachedHostLocale = '';
+  const initialLocaleVal = (() => {
+    try {
+      const raw = ctx?.state?.get?.('state:host.locale@1');
+      if (raw && typeof raw.then !== 'function') return extractLocaleFromState(raw);
+    } catch {}
+    return '';
+  })();
+  if (initialLocaleVal) cachedHostLocale = normalizeLocale(initialLocaleVal);
+
+  const t = createTranslator(doc, { getLocale: () => cachedHostLocale });
   let disposed = false;
   const disposers = [];
 
@@ -191,7 +201,7 @@ async function mount(ctx) {
         return;
       } catch {}
     }
-    setNotice('No active GUI session bound to this worktree yet.', true);
+    setNotice(t('pipeline.notice.noGuiSession'), true);
     renderPanel();
   }
 
@@ -231,7 +241,7 @@ async function mount(ctx) {
         await ctx.commands.execute('host.openSession', task.hostSession.cascadeId);
       } catch {}
     }
-    setNotice('CI failure summary prepared for session.', false);
+    setNotice(t('pipeline.notice.ciSummaryPrepared'), false);
     renderPanel();
   }
 
@@ -245,13 +255,13 @@ async function mount(ctx) {
         recoveryId
       });
       if (!res || !res.ok) {
-        setNotice(res?.message || 'Rollback failed', true);
+        setNotice(res?.message || t('pipeline.notice.rollbackFailed'), true);
       } else {
-        setNotice('Rolled back to RecoveryPoint.', false);
+        setNotice(t('pipeline.notice.rollbackSuccess'), false);
         await refreshSnapshot();
       }
     } catch (err) {
-      setNotice(err?.message || 'Rollback failed', true);
+      setNotice(err?.message || t('pipeline.notice.rollbackFailed'), true);
     } finally {
       busyAction = false;
       renderPanel();
@@ -372,7 +382,7 @@ async function mount(ctx) {
       const closeBanner = doc.createElement('button');
       closeBanner.type = 'button';
       closeBanner.className = 'agy-lc-btn agy-lc-btn-icon';
-      closeBanner.setAttribute('aria-label', 'Dismiss notice');
+      closeBanner.setAttribute('aria-label', t('drawer.dismissNotice'));
       closeBanner.textContent = '×';
       closeBanner.addEventListener('click', () => {
         setNotice('');
@@ -576,6 +586,26 @@ async function mount(ctx) {
     };
     win.addEventListener('resize', onResize);
     disposers.push(() => win.removeEventListener('resize', onResize));
+  }
+
+  if (ctx?.state?.subscribe) {
+    const applyLocaleValue = (val) => {
+      if (disposed) return;
+      const extracted = extractLocaleFromState(val);
+      if (!extracted) return;
+      const next = normalizeLocale(extracted);
+      if (next === cachedHostLocale) return;
+      cachedHostLocale = next;
+      capsule.refresh();
+      renderPanel();
+    };
+    if (typeof ctx?.state?.get === 'function') {
+      try {
+        Promise.resolve(ctx.state.get('state:host.locale@1')).then(applyLocaleValue).catch(() => {});
+      } catch {}
+    }
+    const unsubLocale = ctx.state.subscribe('state:host.locale@1', applyLocaleValue);
+    if (typeof unsubLocale === 'function') disposers.push(unsubLocale);
   }
 
   void refreshSnapshot();

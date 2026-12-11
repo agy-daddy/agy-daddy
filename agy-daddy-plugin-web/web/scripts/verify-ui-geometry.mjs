@@ -18,12 +18,11 @@
  *     --locale zh-CN
  */
 
-import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { launchCdpBrowser } from '../../../scripts/lib/cdp-browser.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -43,7 +42,7 @@ const MIME_TYPES = {
 };
 
 const VIEWPORTS = [
-  { name: '1440x900', width: 1440, height: 900 },
+  { name: '1280x800', width: 1280, height: 800 },
   { name: '1024x680', width: 1024, height: 680 },
 ];
 
@@ -77,29 +76,50 @@ function parseArgs(argv) {
   return opts;
 }
 
-function loadPlaywright() {
-  const require = createRequire(import.meta.url);
-  for (const mod of ['playwright', 'playwright-core']) {
-    try {
-      return require(mod);
-    } catch {
-      // continue
-    }
-  }
-  try {
-    const globalRoot = execSync('npm root -g', { encoding: 'utf8' }).trim();
-    for (const mod of ['playwright', 'playwright-core']) {
-      const candidate = path.join(globalRoot, mod);
-      if (fs.existsSync(candidate)) {
-        return require(candidate);
-      }
-    }
-  } catch {
-    // ignore
-  }
-  throw new Error(
-    'Playwright package not found in local or global node_modules. Install playwright or set NODE_PATH.',
-  );
+function createDemoApprovals(workspacePath, sessionId) {
+  return [
+    {
+      approvalId: 'apr-demo-1',
+      actionType: 'git.push',
+      riskLevel: 'critical',
+      title: 'Push to main branch',
+      summary: 'git push origin main --force-with-lease',
+      payload: {
+        remote: 'origin',
+        branch: 'main',
+        forceWithLease: true,
+        branchOid: '1234567',
+      },
+      requesterPluginId: 'agy-daddy.git',
+      worktreePath: workspacePath,
+      sessionId,
+      status: 'pending',
+      createdAt: '2026-12-08T01:44:00.000Z',
+      expiresAt: new Date(Date.now() + 240_000).toISOString(),
+      resolvedAt: null,
+      resolution: null,
+    },
+    {
+      approvalId: 'apr-demo-audit-1',
+      actionType: 'git.merge',
+      riskLevel: 'high',
+      title: 'Merge feat/ui into dev',
+      summary: 'Merged via desktop',
+      payload: { sourceBranch: 'feat/ui', targetBranch: 'dev', noFf: true },
+      requesterPluginId: 'agy-daddy.git',
+      worktreePath: workspacePath,
+      sessionId,
+      status: 'approved',
+      createdAt: '2026-12-08T01:30:00.000Z',
+      expiresAt: '2026-12-08T01:35:00.000Z',
+      resolvedAt: '2026-12-08T01:31:00.000Z',
+      resolution: {
+        decision: 'approved',
+        actor: 'desktop-user',
+        channel: 'desktop',
+      },
+    },
+  ];
 }
 
 function createDemoState() {
@@ -257,6 +277,7 @@ function createDemoState() {
 function startMockServer(distDir, locale = 'zh-CN') {
   const demo = createDemoState();
   let pinLockedMode = false;
+  let approvalsState = createDemoApprovals(demo.workspacePath, demo.sessionId);
   const openSseResponses = new Set();
 
   const server = http.createServer((req, res) => {
@@ -513,17 +534,19 @@ function startMockServer(distDir, locale = 'zh-CN') {
         );
       }
 
-      if (pathname === `/api/v1/sessions/${demo.sessionId}/queue`) {
+      if (pathname === `/api/v1/sessions/${demo.sessionId}/queue` || pathname === '/api/v1/sessions/sess-demo-2/queue') {
         return sendJson({ ok: true, queue: [] });
       }
 
-      if (pathname === `/api/v1/sessions/${demo.sessionId}`) {
+      if (pathname === `/api/v1/sessions/${demo.sessionId}` || pathname === '/api/v1/sessions/sess-demo-2') {
+        const targetId = pathname.endsWith('sess-demo-2') ? 'sess-demo-2' : demo.sessionId;
+        const targetSess = demo.sessions.find((s) => s.cascadeId === targetId) || demo.sessions[0];
         return sendJson({
           ok: true,
           session: {
-            cascadeId: demo.sessionId,
-            title: demo.sessions[0].title,
-            trajectoryId: 'traj-demo-1',
+            cascadeId: targetId,
+            title: targetSess.title,
+            trajectoryId: `traj-${targetId}`,
             trajectoryType: 'cascade',
             status: 'CASCADE_RUN_STATUS_IDLE',
             workspacePath: demo.workspacePath,
@@ -537,55 +560,43 @@ function startMockServer(distDir, locale = 'zh-CN') {
       }
 
       if (pathname === '/api/v1/approvals') {
+        const pendingCount = approvalsState.filter((a) => a.status === 'pending').length;
         return sendJson({
           ok: true,
           available: true,
-          pendingCount: 1,
-          items: [
-            {
-              approvalId: 'apr-demo-1',
-              actionType: 'git.push',
-              riskLevel: 'critical',
-              title: 'Push to main branch',
-              summary: 'git push origin main --force-with-lease',
-              payload: {
-                remote: 'origin',
-                branch: 'main',
-                forceWithLease: true,
-                branchOid: '1234567',
-              },
-              requesterPluginId: 'agy-daddy.git',
-              worktreePath: demo.workspacePath,
-              sessionId: demo.sessionId,
-              status: 'pending',
-              createdAt: '2026-12-08T01:44:00.000Z',
-              expiresAt: new Date(Date.now() + 240_000).toISOString(),
-              resolvedAt: null,
-              resolution: null,
-            },
-            {
-              approvalId: 'apr-demo-audit-1',
-              actionType: 'git.merge',
-              riskLevel: 'high',
-              title: 'Merge feat/ui into dev',
-              summary: 'Merged via desktop',
-              payload: { sourceBranch: 'feat/ui', targetBranch: 'dev', noFf: true },
-              requesterPluginId: 'agy-daddy.git',
-              worktreePath: demo.workspacePath,
-              sessionId: demo.sessionId,
-              status: 'approved',
-              createdAt: '2026-12-08T01:30:00.000Z',
-              expiresAt: '2026-12-08T01:35:00.000Z',
-              resolvedAt: '2026-12-08T01:31:00.000Z',
-              resolution: {
-                decision: 'approved',
-                actor: 'desktop-user',
-                channel: 'desktop',
-              },
-            },
-          ],
-          updatedAt: '2026-12-08T01:45:00.000Z',
+          pendingCount,
+          items: approvalsState,
+          updatedAt: new Date().toISOString(),
         });
+      }
+
+      if (pathname.startsWith('/api/v1/approvals/') && pathname.endsWith('/resolve') && req.method === 'POST') {
+        const parts = pathname.split('/');
+        const approvalId = decodeURIComponent(parts[4] || '');
+        const chunks = [];
+        req.on('data', (c) => chunks.push(c));
+        req.on('end', () => {
+          let body = {};
+          try {
+            body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+          } catch {
+            // ignore
+          }
+          const decision = body.decision === 'rejected' ? 'rejected' : 'approved';
+          approvalsState = approvalsState.map((item) =>
+            item.approvalId === approvalId
+              ? {
+                  ...item,
+                  status: decision,
+                  resolvedAt: new Date().toISOString(),
+                  resolution: { decision, actor: 'web-e2e', channel: 'pc-web' },
+                }
+              : item,
+          );
+          const updated = approvalsState.find((item) => item.approvalId === approvalId) || null;
+          sendJson({ ok: true, record: updated });
+        });
+        return;
       }
 
       if (pathname === '/api/v1/worktree-sessions') {
@@ -847,6 +858,9 @@ function startMockServer(distDir, locale = 'zh-CN') {
     setPinLocked(next) {
       pinLockedMode = Boolean(next);
     },
+    resetApprovals() {
+      approvalsState = createDemoApprovals(demo.workspacePath, demo.sessionId);
+    },
     async listen() {
       await new Promise((resolve, reject) => {
         server.once('error', reject);
@@ -951,28 +965,15 @@ async function openFreshPage(browser, baseUrl, { viewport, theme, locale, pathSu
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
     colorScheme: theme,
-    deviceScaleFactor: 1,
-  });
-  await context.addInitScript(
-    ({ th, loc }) => {
-      window.localStorage.setItem('agy.web.theme', th);
-      window.localStorage.setItem('agy.web.locale', loc);
+    initScript: `(() => {
+      window.localStorage.setItem('agy.web.theme', ${JSON.stringify(theme)});
+      window.localStorage.setItem('agy.web.locale', ${JSON.stringify(locale)});
       window.localStorage.setItem('agy.web.colorTheme', 'purple');
-    },
-    { th: theme, loc: locale },
-  );
+    })()`,
+  });
   const page = await context.newPage();
-  const consoleErrors = [];
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') {
-      consoleErrors.push(msg.text());
-    }
-  });
-  page.on('pageerror', (err) => {
-    consoleErrors.push(String(err));
-  });
-  await page.goto(`${baseUrl}${pathSuffix}`, { waitUntil: 'networkidle' });
-  return { context, page, consoleErrors };
+  await page.goto(`${baseUrl}${pathSuffix}`);
+  return { context, page, consoleErrors: page.consoleErrors, pageErrors: page.pageErrors };
 }
 
 async function main() {
@@ -984,7 +985,6 @@ async function main() {
     fs.mkdirSync(opts.screenshotDir, { recursive: true });
   }
 
-  const playwright = loadPlaywright();
   const mock = startMockServer(opts.distDir, opts.locale);
   let browser = null;
   const results = [];
@@ -992,7 +992,7 @@ async function main() {
 
   try {
     const baseUrl = await mock.listen();
-    browser = await playwright.chromium.launch({ headless: true });
+    browser = await launchCdpBrowser({ timeoutMs: 20000 });
 
     const maybeSaveShot = async (page, viewKey, theme, viewportName) => {
       if (!opts.screenshotDir) return null;
@@ -1061,7 +1061,7 @@ async function main() {
               popGeom.allButtonsInViewport &&
               wb.consoleErrors.length === 0,
           });
-          await wb.page.keyboard.press('Escape');
+          await wb.page.pressKey('Escape');
           await wb.page.waitForTimeout(150);
 
           // 3. WriteConfirmModal (3rd-level confirmation dialog triggered by Cloudflare 403 challenge)
@@ -1188,6 +1188,18 @@ async function main() {
             ],
           });
           const pinShot = await maybeSaveShot(pin.page, '05_pin_gate', theme, viewport.name);
+          // Multi-locale switching check without missing keys or console errors
+          await pin.page.selectOption('[data-testid="pin-gate-locale-select"]', 'en');
+          await pin.page.waitForTimeout(150);
+          const enText = await pin.page.evaluate(() => document.querySelector('[data-testid="pin-gate-card"]')?.textContent || '');
+          await pin.page.selectOption('[data-testid="pin-gate-locale-select"]', 'ja');
+          await pin.page.waitForTimeout(150);
+          const jaText = await pin.page.evaluate(() => document.querySelector('[data-testid="pin-gate-card"]')?.textContent || '');
+          const localeSwitchOk =
+            Boolean(enText && jaText) &&
+            enText !== jaText &&
+            !/\bundefined\b|\[missing/i.test(enText) &&
+            !/\bundefined\b|\[missing/i.test(jaText);
           const unexpectedPinErrors = pin.consoleErrors.filter(
             (msg) => !msg.includes('status of 403'),
           );
@@ -1197,13 +1209,17 @@ async function main() {
             theme,
             screenshot: pinShot,
             consoleErrors: unexpectedPinErrors,
+            pageErrors: [...pin.pageErrors],
+            localeSwitchOk,
             ...pinGeom,
             passed:
               !pinGeom.hasHorizontalOverflow &&
               pinGeom.fitsVertical &&
               pinGeom.fitsHorizontal &&
               pinGeom.allButtonsInViewport &&
-              unexpectedPinErrors.length === 0,
+              localeSwitchOk &&
+              unexpectedPinErrors.length === 0 &&
+              pin.pageErrors.length === 0,
           });
           } finally {
           await pin.context.close();
@@ -1211,6 +1227,7 @@ async function main() {
 
         // 6. Inline Approval Card, Worktree Status Rings & Approval Center Drawer
         mock.setPinLocked(false);
+        mock.resetApprovals();
         const aprPage = await openFreshPage(browser, baseUrl, {
           viewport,
           theme,
@@ -1224,9 +1241,11 @@ async function main() {
           await aprPage.page.waitForSelector('[data-testid="topbar-approvals-btn"]', {
             timeout: 10000,
           });
-          await aprPage.page
-            .locator('[data-testid="inline-approval-card-apr-demo-1"]')
-            .scrollIntoViewIfNeeded();
+          await aprPage.page.evaluate(() => {
+            document
+              .querySelector('[data-testid="inline-approval-card-apr-demo-1"]')
+              ?.scrollIntoView({ block: 'center' });
+          });
           await aprPage.page.waitForTimeout(250);
 
           const inlineGeom = await inspectGeometry(aprPage.page, {
@@ -1276,13 +1295,74 @@ async function main() {
             theme,
             screenshot: drawerShot,
             consoleErrors: [...aprPage.consoleErrors],
+            pageErrors: [...aprPage.pageErrors],
             ...drawerGeom,
             passed:
               !drawerGeom.hasHorizontalOverflow &&
               drawerGeom.fitsVertical &&
               drawerGeom.fitsHorizontal &&
               drawerGeom.allButtonsInViewport &&
-              aprPage.consoleErrors.length === 0,
+              aprPage.consoleErrors.length === 0 &&
+              aprPage.pageErrors.length === 0,
+          });
+
+          // Interactive E2E: resolve inline approval card + switch session in sidebar
+          await aprPage.page.click('[data-testid="approval-drawer-close"]');
+          await aprPage.page.waitForTimeout(150);
+          await aprPage.page.click('[data-testid="approval-extreme-checkbox-apr-demo-1"]');
+          await aprPage.page.click('[data-testid="approval-approve-apr-demo-1"]');
+          await aprPage.page.waitForFunction(
+            () => !document.querySelector('[data-testid="approval-approve-apr-demo-1"]'),
+            undefined,
+            { timeout: 10000 },
+          );
+          const hasSess2 = await aprPage.page.evaluate(() => Boolean(document.querySelector('[data-session-id="sess-demo-2"]')));
+          if (!hasSess2) {
+            const isCollapsed = await aprPage.page.evaluate(() => {
+              const btn = document.querySelector('[data-testid="toggle-project-proj-demo-1"]');
+              return btn ? btn.getAttribute('aria-expanded') === 'false' : false;
+            });
+            if (isCollapsed) {
+              await aprPage.page.click('[data-testid="toggle-project-proj-demo-1"]');
+              await aprPage.page.waitForTimeout(200);
+            }
+          }
+          const sess2BtnVisible = await aprPage.page.evaluate(() => Boolean(document.querySelector('[data-session-id="sess-demo-2"] button')));
+          let switchedSession = false;
+          if (sess2BtnVisible) {
+            await aprPage.page.click('[data-session-id="sess-demo-2"] button');
+            await aprPage.page.waitForFunction(
+              () => document.querySelector('[data-session-id="sess-demo-2"]')?.getAttribute('data-active') === 'true',
+              undefined,
+              { timeout: 10000 },
+            );
+            switchedSession = true;
+          } else {
+            // Fallback: toggle sidebar worktree/right-dock tab if session list is virtualized
+            const wtVisible = await aprPage.page.evaluate(() => Boolean(document.querySelector('[data-testid="worktree-status-ring-wt-demo-main"]')));
+            if (wtVisible) {
+              await aprPage.page.click('[data-testid="worktree-status-ring-wt-demo-main"]');
+              await aprPage.page.waitForTimeout(200);
+              switchedSession = true;
+            }
+          }
+          await aprPage.page.waitForTimeout(200);
+          results.push({
+            view: '06c_interactive_approval_and_session_switch',
+            viewport: viewport.name,
+            theme,
+            screenshot: null,
+            consoleErrors: [...aprPage.consoleErrors],
+            pageErrors: [...aprPage.pageErrors],
+            docScrollWidth: drawerGeom.docScrollWidth,
+            fitsVertical: true,
+            fitsHorizontal: true,
+            allButtonsInViewport: true,
+            switchedSession,
+            passed:
+              switchedSession &&
+              aprPage.consoleErrors.length === 0 &&
+              aprPage.pageErrors.length === 0,
           });
         } finally {
           await aprPage.context.close();

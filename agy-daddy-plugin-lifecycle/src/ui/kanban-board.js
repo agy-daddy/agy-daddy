@@ -72,7 +72,7 @@ function renderKanbanBoard({
   autoBtn.className = `agy-lc-btn ${watcherEnabled ? 'agy-lc-btn-primary' : ''}`;
   autoBtn.setAttribute('data-action', 'toggle-autocode');
   autoBtn.setAttribute('aria-pressed', watcherEnabled ? 'true' : 'false');
-  autoBtn.textContent = `${t('drawer.autoCode')}: ${watcherEnabled ? 'ON' : 'OFF'}`;
+  autoBtn.textContent = `${t('drawer.autoCode')}: ${watcherEnabled ? t('drawer.autoCode.on') : t('drawer.autoCode.off')}`;
   autoBtn.addEventListener('click', () => onToggleWatcher?.(!watcherEnabled));
   leftGroup.appendChild(autoBtn);
 
@@ -97,7 +97,7 @@ function renderKanbanBoard({
   const decBtn = doc.createElement('button');
   decBtn.type = 'button';
   decBtn.className = 'agy-lc-btn agy-lc-btn-icon';
-  decBtn.setAttribute('aria-label', 'Decrease max concurrency');
+  decBtn.setAttribute('aria-label', t('drawer.concurrency.decrease'));
   decBtn.textContent = '−';
   decBtn.disabled = maxConcurrency <= 1;
   decBtn.addEventListener('click', () => onChangeMaxConcurrency?.(Math.max(1, maxConcurrency - 1)));
@@ -106,7 +106,7 @@ function renderKanbanBoard({
   const incBtn = doc.createElement('button');
   incBtn.type = 'button';
   incBtn.className = 'agy-lc-btn agy-lc-btn-icon';
-  incBtn.setAttribute('aria-label', 'Increase max concurrency');
+  incBtn.setAttribute('aria-label', t('drawer.concurrency.increase'));
   incBtn.textContent = '+';
   incBtn.disabled = maxConcurrency >= 16;
   incBtn.addEventListener('click', () => onChangeMaxConcurrency?.(Math.min(16, maxConcurrency + 1)));

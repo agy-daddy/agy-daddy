@@ -1164,3 +1164,73 @@ test('isolated-runtime: 按需裁剪与静态压缩显著降低体积并保持�
   await sbA.__agyIsolatedDispose();
   await sbB2.__agyIsolatedDispose();
 });
+
+test('daemon stop 确认进程退出后清理残留 daemon.lock 与 .live-session.json（Windows TerminateProcess 场景）', async () => {
+  const { spawn } = require('child_process');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-stop-daemon-lock-'));
+  const lockPath = path.join(root, 'daemon.lock');
+  const livePath = path.join(root, '.live-session.json');
+  const cliPath = path.join(HOST_ROOT, 'src', 'cli.js');
+  let child = null;
+  try {
+    child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+      stdio: 'ignore'
+    });
+    fs.writeFileSync(lockPath, JSON.stringify({ pid: child.pid, startedAt: Date.now() }), 'utf8');
+    fs.writeFileSync(livePath, JSON.stringify({ pid: child.pid, port: 19999 }), 'utf8');
+
+    const stopRes = await new Promise((resolve, reject) => {
+      const proc = spawn(process.execPath, [cliPath, 'daemon', 'stop'], {
+        cwd: HOST_ROOT,
+        env: {
+          ...process.env,
+          AGY_DADDY_TEST_MODE: '1',
+          AGY_DADDY_STATE_DIR: root
+        },
+        stdio: ['ignore', 'pipe', 'pipe']
+      });
+      let stdout = '';
+      let stderr = '';
+      proc.stdout.on('data', (d) => { stdout += d.toString('utf8'); });
+      proc.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
+      proc.once('error', reject);
+      proc.once('close', (code) => resolve({ code, stdout, stderr }));
+    });
+
+    assert.equal(stopRes.code, 0, stopRes.stderr);
+    const json = JSON.parse(stopRes.stdout);
+    assert.equal(json.ok, true);
+    assert.equal(json.stopped, true);
+    assert.equal(json.exited, true);
+    assert.equal(json.pid, child.pid);
+    assert.equal(fs.existsSync(lockPath), false, 'daemon.lock must be removed after daemon exits');
+    assert.equal(fs.existsSync(livePath), false, '.live-session.json must be removed after daemon exits');
+  } finally {
+    if (child && !child.killed) {
+      try { child.kill('SIGKILL'); } catch {}
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('chrome-cdp-harness Linux 启动参数含 CI sandbox 兼容项且降噪 dbus 错误', () => {
+  const { buildChromeLaunchArgs, formatChromeStderr } = require('./e2e/helpers/chrome-cdp-harness');
+  const linuxArgs = buildChromeLaunchArgs('/tmp/test-profile', { platform: 'linux' });
+  assert.ok(linuxArgs.includes('--headless=new'));
+  assert.ok(linuxArgs.includes('--no-sandbox'));
+  assert.ok(linuxArgs.includes('--disable-setuid-sandbox'));
+  assert.ok(linuxArgs.includes('--disable-dev-shm-usage'));
+  assert.ok(linuxArgs.includes('--password-store=basic'));
+
+  const macArgs = buildChromeLaunchArgs('/tmp/test-profile', { platform: 'darwin' });
+  assert.equal(macArgs.includes('--no-sandbox'), false);
+
+  const formatted = formatChromeStderr([
+    '[2416:2448:ERROR:dbus/bus.cc:405] Failed to connect to the bus',
+    '[2416:2448:ERROR:dbus/bus.cc:405] Failed to connect to the bus',
+    '[2416:2448:ERROR:sandbox.cc:12] real error'
+  ].join('\n'));
+  assert.equal(formatted.includes('ERROR:dbus/bus.cc'), false);
+  assert.match(formatted, /real error/);
+  assert.match(formatted, /suppressed 2 dbus\/bus\.cc/);
+});

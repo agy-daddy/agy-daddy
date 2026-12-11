@@ -8,7 +8,8 @@
     "build": "vite build",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "verify:ui": "node scripts/verify-ui-geometry.mjs"
+    "verify:ui": "node scripts/verify-ui-geometry.mjs",
+    "test:e2e": "node scripts/verify-ui-geometry.mjs"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.6.3",

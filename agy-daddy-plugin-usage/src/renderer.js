@@ -516,11 +516,11 @@ function formatUnitText(summary, activePeriod = 'allTime', locale = 'zh-CN') {
   return `${periodLabel} G:${formatTokensCompact(geminiTok)} · ${otherLabel}:${formatTokensCompact(otherTok)}`;
 }
 
-function formatSourceScopeLabel(settings = {}, { sourceFilter = 'all', hasSshRecords = false } = {}) {
+function formatSourceScopeLabel(settings = {}, { sourceFilter = 'all', hasSshRecords = false, locale = 'zh-CN' } = {}) {
   const sf = normalizeSourceFilter(sourceFilter);
-  if (sf === 'desktop') return '仅桌面端';
-  if (sf === 'cli') return '仅 CLI';
-  if (sf === 'ssh') return '仅 SSH';
+  if (sf === 'desktop') return t(locale, 'source.desktopOnly', '仅桌面端');
+  if (sf === 'cli') return t(locale, 'source.cliOnly', '仅 CLI');
+  if (sf === 'ssh') return t(locale, 'source.sshOnly', '仅 SSH');
   const ide = settings.includeIdeUsage !== false;
   const cli = settings.includeCliUsage !== false;
   const ssh = settings.includeSshUsage !== false && hasSshRecords;
@@ -528,7 +528,7 @@ function formatSourceScopeLabel(settings = {}, { sourceFilter = 'all', hasSshRec
   if (ide) parts.push('IDE');
   if (cli) parts.push('CLI');
   if (ssh) parts.push('SSH');
-  return parts.length > 0 ? parts.join(' + ') : '未选来源';
+  return parts.length > 0 ? parts.join(' + ') : t(locale, 'source.none', '未选来源');
 }
 
 function buildUsageIconSvg() {
@@ -566,6 +566,8 @@ async function mount(ctx) {
   let colorPickerHexInput = '';
   let colorPickerHexError = '';
   let colorPickerCopied = false;
+  let heatmapPersistChain = Promise.resolve();
+  let heatmapPendingPersistCount = 0;
   let sharePreviewState = null;
   let shareRenderSeq = 0;
   let csvStatusState = { text: '', tone: '', busy: false };
@@ -1206,20 +1208,20 @@ async function mount(ctx) {
         accent: 'token'
       },
       {
-        label: '参考 API 费用',
+        label: t(activeLocale, 'kpi.refCost', '参考 API 费用'),
         value: formatCurrencyAmount(bucket?.totalUsd || 0, currency, rate, 2),
         sub: `${getPeriodFullLabel(activePeriod, activeLocale)} · ${currency}`,
         accent: 'cost'
       },
       {
-        label: '调用次数',
-        value: `${formatNumberWithCommas(Math.max(0, Math.round(Number(bucket?.callsCount) || 0)), { decimals: 0 })} 次`,
-        sub: formatSourceScopeLabel(settings)
+        label: t(activeLocale, 'kpi.calls', '调用次数'),
+        value: t(activeLocale, 'kpi.callsVal', '{count} 次').replace('{count}', formatNumberWithCommas(Math.max(0, Math.round(Number(bucket?.callsCount) || 0)), { decimals: 0 })),
+        sub: formatSourceScopeLabel(settings, { locale: activeLocale })
       },
       {
-        label: '缓存命中量',
+        label: t(activeLocale, 'kpi.cacheRead', '缓存命中量'),
         value: formatTokensCompact(cacheReadTok),
-        sub: totalTok > 0 ? `命中占比 ${cachePct}%` : ''
+        sub: totalTok > 0 ? t(activeLocale, 'kpi.cacheShare', '命中占比 {pct}%').replace('{pct}', String(cachePct)) : ''
       }
     ];
 
@@ -1278,9 +1280,9 @@ async function mount(ctx) {
       ]);
     }
     const models = topRows.map(([mName, mStat]) => {
-      const displayName = mName === 'unknown' ? '未标注模型' : mName;
+      const displayName = mName === 'unknown' ? t(activeLocale, 'panel.unknownModel', '未标注模型') : mName;
       const costText = mStat?.isPriced === false && !(Number(mStat?.costUSD) > 0)
-        ? '未定价'
+        ? t(activeLocale, 'panel.unpriced', '未定价')
         : formatCurrencyAmount(mStat?.costUSD || 0, currency, rate, 2);
       return {
         name: displayName,
@@ -1525,7 +1527,7 @@ async function mount(ctx) {
     return { start: startHex, end: endHex };
   }
 
-  async function persistHeatmapColors(nextLevels, nextRange) {
+  function persistHeatmapColors(nextLevels, nextRange) {
     const formattedLevels = formatHeatmapCustomLevels(nextLevels);
     const formattedRange = formatHeatmapCustomRange(nextRange);
     settings = {
@@ -1535,14 +1537,18 @@ async function mount(ctx) {
     };
     applyColorSchemeToPanel(panelNode, settings.colorScheme, settings.heatmapCustomLevels);
     renderPanel();
-    if (typeof ctx.settings?.update === 'function') {
-      try {
-        await ctx.settings.update({
-          heatmapCustomLevels: formattedLevels,
-          heatmapCustomRange: formattedRange
-        });
-      } catch {}
-    }
+    if (typeof ctx.settings?.update !== 'function') return Promise.resolve();
+    heatmapPendingPersistCount += 1;
+    heatmapPersistChain = heatmapPersistChain
+      .then(() => ctx.settings.update({
+        heatmapCustomLevels: formattedLevels,
+        heatmapCustomRange: formattedRange
+      }))
+      .catch(() => {})
+      .finally(() => {
+        heatmapPendingPersistCount = Math.max(0, heatmapPendingPersistCount - 1);
+      });
+    return heatmapPersistChain;
   }
 
   function openColorPickerFor(target, currentColor) {
@@ -1908,15 +1914,15 @@ async function mount(ctx) {
     const docRef = panelNode.ownerDocument || globalThis.document;
     if (!docRef?.createElement) {
       if (!latestSummary) {
-        panelNode.textContent = '暂无累计用量记录。';
+        panelNode.textContent = t(activeLocale, 'panel.noData', '暂无累计用量记录');
         return;
       }
       const periods = latestSummary.periods;
       const lines = [
         `套餐: ${resolveTierLabel()}`,
-        `范围: ${formatSourceScopeLabel(settings)} · ${getPeriodFullLabel(activePeriod, activeLocale)}`,
+        `${t(activeLocale, 'text.scope', '范围')}: ${formatSourceScopeLabel(settings, { locale: activeLocale })} · ${getPeriodFullLabel(activePeriod, activeLocale)}`,
         `累计 Tokens: ${formatTokensCompact(latestSummary.totalTokens)} (${formatNumberWithCommas(Math.max(0, Math.round(Number(latestSummary.callsCount) || 0)), { decimals: 0 })} 次调用)`,
-        `参考 API 费用: ${formatCurrencyAmount(latestSummary.totalUsd || 0, currency, rate, 4)}`
+        `${t(activeLocale, 'kpi.refCost', '参考 API 费用')}: ${formatCurrencyAmount(latestSummary.totalUsd || 0, currency, rate, 4)}`
       ];
       if (activePeriod === 'currentCycle') {
         const cw = latestSummary.cycleWindow || periods?.cycleWindow || null;
@@ -1931,11 +1937,11 @@ async function mount(ctx) {
         }
       }
       if (latestSummary.backfillStatus?.earliestDate) {
-        lines.push(`统计范围: ${latestSummary.backfillStatus.earliestDate} 起`);
+        lines.push(t(activeLocale, 'text.since', '统计范围: {date} 起').replace('{date}', latestSummary.backfillStatus.earliestDate));
       }
       if (periods) {
         lines.push(
-          `分期统计 · ${t(activeLocale, 'period.today', '今日')} ${formatTokensCompact(periods.today?.totalTokens)}`
+          `${t(activeLocale, 'period.summaryTitle', '分期统计')} · ${t(activeLocale, 'period.today', '今日')} ${formatTokensCompact(periods.today?.totalTokens)}`
           + ` · ${t(activeLocale, 'period.currentCycleShort', '本周期')} ${formatTokensCompact(periods.currentCycle?.totalTokens)}`
           + ` · ${t(activeLocale, 'period.week', '本周')} ${formatTokensCompact(periods.week?.totalTokens)}`
         );
@@ -1983,7 +1989,7 @@ async function mount(ctx) {
       docRef,
       'span',
       'ag-chip',
-      formatSourceScopeLabel(settings, { sourceFilter: activeSourceFilter, hasSshRecords })
+      formatSourceScopeLabel(settings, { sourceFilter: activeSourceFilter, hasSshRecords, locale: activeLocale })
     );
     scopeChip.setAttribute('data-tone', (!settings.includeIdeUsage && !settings.includeCliUsage && !settings.includeSshUsage) ? 'warn' : 'muted');
     chipsWrap.appendChild(scopeChip);
@@ -2003,15 +2009,15 @@ async function mount(ctx) {
     refreshIcon.setAttribute('aria-hidden', 'true');
     refreshIcon.innerHTML = '<svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
     refreshBtn.appendChild(refreshIcon);
-    refreshBtn.appendChild(buildEl(docRef, 'span', '', isManualRefreshing ? '刷新中...' : '刷新'));
+    refreshBtn.appendChild(buildEl(docRef, 'span', '', isManualRefreshing ? t(activeLocale, 'panel.refreshing', '刷新中...') : t(activeLocale, 'panel.refresh', '刷新')));
     refreshBtn.addEventListener('click', () => { void refresh({ includeHeatmap: true, manual: true }); });
     toolbar.appendChild(refreshBtn);
 
     if (!latestSummary) {
       panelNode.appendChild(toolbar);
       const empty = buildEl(docRef, 'div', 'settings-card-box');
-      empty.appendChild(buildEl(docRef, 'div', 'ag-card-title', '暂无累计用量记录'));
-      empty.appendChild(buildEl(docRef, 'div', 'ag-muted', '发起任意对话或点击右上角「刷新」后将自动汇总用量与参考费用。'));
+      empty.appendChild(buildEl(docRef, 'div', 'ag-card-title', t(activeLocale, 'panel.noData', '暂无累计用量记录')));
+      empty.appendChild(buildEl(docRef, 'div', 'ag-muted', t(activeLocale, 'panel.noDataHint', '发起任意对话或点击右上角「刷新」后将自动汇总用量与参考费用。')));
       panelNode.appendChild(empty);
       return;
     }
@@ -2022,7 +2028,7 @@ async function mount(ctx) {
     const topBar = buildEl(docRef, 'div', 'ag-usage-top-bar');
     const tabRow = buildEl(docRef, 'div', 'ag-segmented ag-usage-tabs');
     tabRow.setAttribute('role', 'tablist');
-    tabRow.setAttribute('aria-label', '统计周期');
+    tabRow.setAttribute('aria-label', t(activeLocale, 'panel.periodAria', '统计周期'));
     for (const pId of ['today', 'currentCycle', 'week', 'month', 'year', 'allTime']) {
       const btn = buildEl(
         docRef,
@@ -2062,9 +2068,9 @@ async function mount(ctx) {
     const kpiGrid = buildEl(docRef, 'div', 'ag-kpi-grid');
     for (const k of [
       { label: 'Tokens', value: formatTokensCompact(bucket.totalTokens) },
-      { label: '参考 API 费用', value: formatCurrencyAmount(bucket.totalUsd || 0, currency, rate, 2) },
-      { label: '调用次数', value: `${formatNumberWithCommas(Math.max(0, Math.round(Number(bucket.callsCount) || 0)), { decimals: 0 })} 次` },
-      { label: '缓存命中量', value: formatTokensCompact(bucket.cacheReadTokens || 0) }
+      { label: t(activeLocale, 'kpi.refCost', '参考 API 费用'), value: formatCurrencyAmount(bucket.totalUsd || 0, currency, rate, 2) },
+      { label: t(activeLocale, 'kpi.calls', '调用次数'), value: t(activeLocale, 'kpi.callsVal', '{count} 次').replace('{count}', formatNumberWithCommas(Math.max(0, Math.round(Number(bucket.callsCount) || 0)), { decimals: 0 })) },
+      { label: t(activeLocale, 'kpi.cacheRead', '缓存命中量'), value: formatTokensCompact(bucket.cacheReadTokens || 0) }
     ]) {
       const cell = buildEl(docRef, 'div', 'ag-kpi-cell');
       cell.appendChild(buildEl(docRef, 'span', 'ag-kpi-label', k.label));
@@ -2077,7 +2083,7 @@ async function mount(ctx) {
     if (periods.today || periods.currentCycle || periods.week || periods.month || periods.year || periods.roi) {
       const sumCard = buildEl(docRef, 'div', 'settings-card-box ag-usage-period-card');
       const periodHead = buildEl(docRef, 'div', 'ag-usage-period-head');
-      periodHead.appendChild(buildEl(docRef, 'div', 'ag-card-title', '分期统计'));
+      periodHead.appendChild(buildEl(docRef, 'div', 'ag-card-title', t(activeLocale, 'period.summaryTitle', '分期统计')));
       const roiParts = formatRoiParts(periods, currency, rate);
       if (roiParts) {
         const roiBox = buildEl(docRef, 'div', 'ag-chip ag-usage-roi-banner');
@@ -2186,13 +2192,13 @@ async function mount(ctx) {
     const byModelEntries = Object.entries(bucket.byModel || {}).sort((a, b) => (b[1]?.tokens || 0) - (a[1]?.tokens || 0));
     if (byModelEntries.length) {
       const modCard = buildEl(docRef, 'div', 'settings-card-box ag-usage-models-card');
-      modCard.appendChild(buildEl(docRef, 'div', 'ag-card-title', '分模型用量分布'));
+      modCard.appendChild(buildEl(docRef, 'div', 'ag-card-title', t(activeLocale, 'panel.modelsTitle', '分模型用量分布')));
       const modGrid = buildEl(docRef, 'div', 'ag-usage-models-grid');
       const totalTok = Number(bucket.totalTokens) || 1;
-      const formatModelDisplayName = (name) => (name === 'unknown' ? '未标注模型' : name);
+      const formatModelDisplayName = (name) => (name === 'unknown' ? t(activeLocale, 'panel.unknownModel', '未标注模型') : name);
       const formatModelCostText = (mStat) => (
         mStat?.isPriced === false && !(Number(mStat?.costUSD) > 0)
-          ? '未定价'
+          ? t(activeLocale, 'panel.unpriced', '未定价')
           : formatCurrencyAmount(mStat?.costUSD || 0, currency, rate, 2)
       );
       const topRows = byModelEntries.slice(0, 6);
@@ -2294,7 +2300,7 @@ async function mount(ctx) {
     const budgetSuffix = budget?.active
       ? ` · ${t(activeLocale, 'budget.title', '预算')}: ${formatNumberWithCommas(budget.percent || 0, { decimals: 1, trimTrailingZeros: true })}%`
       : '';
-    const title = `用量统计 (${getPeriodFullLabel(activePeriod, activeLocale)} · ${formatSourceScopeLabel(settings, { sourceFilter: activeSourceFilter, hasSshRecords: Boolean(latestSummary?.sshStatus?.hasRecords) })})${budgetSuffix}`;
+    const title = `${t(activeLocale, 'unit.title', '用量统计')} (${getPeriodFullLabel(activePeriod, activeLocale)} · ${formatSourceScopeLabel(settings, { sourceFilter: activeSourceFilter, hasSshRecords: Boolean(latestSummary?.sshStatus?.hasRecords), locale: activeLocale })})${budgetSuffix}`;
     if (typeof ctx.topbar?.updateUnit === 'function') {
       try {
         await ctx.topbar.updateUnit('tokens', { label: text, iconSvg, title, tone });
@@ -2384,6 +2390,9 @@ async function mount(ctx) {
     const next = String(val?.bcp47 || val?.locale || val?.lang || '').trim();
     if (next && next !== activeLocale) {
       activeLocale = next;
+      try {
+        popover?.setTitle?.(t(activeLocale, 'popover.title', '用量统计与计费'));
+      } catch {}
       void renderUnit();
       renderPanel();
     }
@@ -2411,6 +2420,12 @@ async function mount(ctx) {
         void refresh({ includeHeatmap: popoverOpen });
       })
     : () => {};
+
+  if (typeof ctx.state?.get === 'function') {
+    try {
+      Promise.resolve(ctx.state.get('state:host.locale@1')).then(updateLocaleFromState).catch(() => {});
+    } catch {}
+  }
 
   const stopHostLocaleSub = typeof ctx.state?.subscribe === 'function'
     ? ctx.state.subscribe('state:host.locale@1', updateLocaleFromState)
@@ -2480,7 +2495,12 @@ async function mount(ctx) {
     ? ctx.settings.onChange((nextValues, changedKeys) => {
         const prevPeriod = activePeriod;
         const prevScheme = settings.colorScheme;
-        settings = normalizeUsageSettings(nextValues);
+        const normalizedNext = normalizeUsageSettings(nextValues);
+        if (heatmapPendingPersistCount > 0) {
+          normalizedNext.heatmapCustomLevels = settings.heatmapCustomLevels;
+          normalizedNext.heatmapCustomRange = settings.heatmapCustomRange;
+        }
+        settings = normalizedNext;
         activePeriod = settings.activePeriod;
         const keys = Array.isArray(changedKeys) ? changedKeys : [];
         if (activePeriod !== prevPeriod && (keys.length === 0 || keys.includes('activePeriod'))) {

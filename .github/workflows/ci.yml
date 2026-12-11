@@ -109,3 +109,52 @@ jobs:
 
       - name: Run checkJs typecheck
         run: npm run typecheck
+
+  e2e-functional:
+    name: Browser & CDP Functional E2E (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+
+      - name: Ensure Chromium/Chrome binary is available
+        run: |
+          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends chromium-browser
+          fi
+
+      - name: Run real Headless Chromium CDP host injection E2E
+        run: npm run test:e2e:cdp
+
+      - name: Run plugin-web and plugin-remote real browser E2E
+        run: npm run test:e2e:web
+
+  e2e-blackbox:
+    name: CLI / Daemon / Tarball Blackbox E2E (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+          - windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+
+      - name: Run CLI, Daemon & npm pack tarball blackbox E2E
+        run: npm run test:e2e:blackbox

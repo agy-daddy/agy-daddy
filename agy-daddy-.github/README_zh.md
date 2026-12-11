@@ -1,4 +1,4 @@
-[English](../README.md) | 简体中文 | [Docs Site (EN)](https://agy-daddy.github.io/agy-daddy/) | [文档站 (中文)](https://agy-daddy.github.io/agy-daddy/zh/)
+[English](../README.en.md) | [简体中文 (主 README)](../README.md) | [Docs Site (EN)](https://agy-daddy.github.io/agy-daddy/) | [文档站 (中文)](https://agy-daddy.github.io/agy-daddy/zh/)
 
 # Agy-Daddy
 

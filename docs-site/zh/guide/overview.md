@@ -64,7 +64,7 @@ flowchart TD
 | 信任等级 | 来源 | 沙箱与更新策略 |
 |---|---|---|
 | **`T0`（官方内置）** | `agy-daddy-registry` 收录的官方单仓插件 | `world: "isolated"`，声明能力自动授权，支持官方版本更新。 |
-| **`T1`（已审社区）** | `agy-daddy-registry` 人工审核收录（`agy-daddy.design`、`community.telegram-notifier`、`community.pi-agent`） | 隔离 Node Worker（`--permission`），中风险能力展示告警，高风险能力需用户显式审批。 |
+| **`T1`（已审社区）** | `agy-daddy-registry` 人工审核收录（`agy-daddy.design`、`community.telegram-notifier`、`community.pi-agent`、`community.codex-agent`、`community.claude-code-agent`） | 隔离 Node Worker（`--permission`），中风险能力展示告警，高风险能力需用户显式审批。 |
 | **`T2`（未审 / 第三方）** | 绕过注册表直接从 `github:...`、`npm:...` 或 `local:...` 安装 | 所有敏感能力均需用户显式确认；**默认禁止静默自动更新**。 |
 
 ## 下一步

@@ -299,10 +299,17 @@ async function runCliApplyWithConfirm(request, cliOpts, flags) {
   }
 }
 
+function isEnCliLocale() {
+  const raw = process.env.AGY_DADDY_LOCALE || process.env.AGY_DADDY_LANG || '';
+  return /^en(?:-|_|$)/i.test(String(raw).trim());
+}
+
 function resolveCliAppPathFlag(flags) {
   if (flags['app-path'] === undefined) return undefined;
   if (flags['app-path'] === true || typeof flags['app-path'] !== 'string' || !flags['app-path'].trim()) {
-    throw new Error('--app-path 参数不能为空，请指定有效的 Antigravity 客户端路径');
+    throw new Error(isEnCliLocale()
+      ? '--app-path cannot be empty; please specify a valid Antigravity client path'
+      : '--app-path 参数不能为空，请指定有效的 Antigravity 客户端路径');
   }
   return flags['app-path'];
 }
@@ -354,7 +361,9 @@ async function main(argv = process.argv.slice(2)) {
     } else {
       console.log(`Agy-Daddy Host v${report.hostApiVersion}`);
       console.log(`- 运行时: ${report.runtime.ok ? `${report.runtime.runtime} (${report.runtime.source}, Node ${report.runtime.nodeVersion})` : '❌ 未找到可用运行时'}`);
-      console.log(`- 目标客户端: ${report.targetAppPath || '未探测到'} (来源: ${report.targetAppPathSource}${report.targetAppPathError ? `, 异常: ${report.targetAppPathError}` : ''})`);
+      console.log(isEnCliLocale()
+        ? `- Target client: ${report.targetAppPath || 'not detected'} (source: ${report.targetAppPathSource}${report.targetAppPathError ? `, error: ${report.targetAppPathError}` : ''})`
+        : `- 目标客户端: ${report.targetAppPath || '未探测到'} (来源: ${report.targetAppPathSource}${report.targetAppPathError ? `, 异常: ${report.targetAppPathError}` : ''})`);
       console.log(`- Daemon: PID ${daemon.pid ?? '—'}, Bridge ${daemon.bridgePort ?? '—'}, 已运行 ${daemon.uptimeMs} ms, 会话变量 ${daemon.inheritedSessionVars.join(', ') || '无'}, 污染 ${daemon.hasSessionEnvPollution ? '是' : '否'}`);
       console.log(`- Antigravity: ${antigravity.version ?? '未知版本'}, PID ${antigravity.pid ?? '—'}, 调试参数 ${antigravity.hasDebugSwitch ? '有' : '无'}, 上次注入 ${antigravity.lastInjectedVersion ?? '—'}`);
       if (antigravity.lastRelaunch.status) console.log(`  补参 ${antigravity.lastRelaunch.status} ${antigravity.lastRelaunch.reason || ''}`);

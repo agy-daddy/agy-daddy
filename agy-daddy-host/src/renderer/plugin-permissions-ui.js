@@ -1,10 +1,22 @@
 (function (root) {
   'use strict';
 
+  function isEnLocale(locale) {
+    const raw = locale !== undefined && locale !== null ? locale : (root?.__AGYHostLocale || '');
+    const s = String(raw || '').trim().toLowerCase();
+    return Boolean(s) && !s.startsWith('zh');
+  }
+
   const TRUST_BADGES = Object.freeze({
     T0: 'T0 官方',
     T1: 'T1 社区已审',
     T2: 'T2 未审核'
+  });
+
+  const TRUST_BADGES_EN = Object.freeze({
+    T0: 'T0 Official',
+    T1: 'T1 Verified',
+    T2: 'T2 Unverified'
   });
 
   const PERMISSION_LABELS = Object.freeze({
@@ -33,8 +45,42 @@
     'env:*': '读取环境变量'
   });
 
-  function formatPermissionLabel(perm) {
+  const PERMISSION_LABELS_EN = Object.freeze({
+    'dom:read': 'Read page content',
+    'dom:write': 'Modify page UI',
+    'page:main-world': 'Access main world',
+    'rpc:read': 'Read conversations & state',
+    'rpc:write': 'Modify conversations & settings',
+    'bridge:route': 'Register local bridge route',
+    'fs:plugin-data': 'Read/write plugin data dir',
+    'fs:brain-read': 'Read conversation history dir',
+    'fs:user-files': 'Read workspace files',
+    'net:listen': 'Listen on local network port',
+    'net:outbound:*': 'Access external network',
+    'process:spawn': 'Spawn external subprocess',
+    'host:launch-args': 'Configure launch arguments',
+    'host:control': 'Call host control API',
+    'native:install': 'Sync native extension config',
+    'ui:desktop-overlay': 'Show desktop overlay window',
+    'notifications:channel': 'Register notification channel',
+    'git:read': 'Read Git status',
+    'git:write': 'Execute Git write operations',
+    'github:read': 'Read GitHub info',
+    'github:write': 'Submit GitHub actions',
+    'agents:adapter': 'Integrate external agent',
+    'env:*': 'Read environment variables'
+  });
+
+  function formatPermissionLabel(perm, locale) {
     const p = String(perm || '');
+    const en = isEnLocale(locale);
+    if (en) {
+      if (PERMISSION_LABELS_EN[p]) return PERMISSION_LABELS_EN[p];
+      if (p.startsWith('net:outbound:')) return `Outbound network (${p.slice('net:outbound:'.length)})`;
+      if (p.startsWith('env:')) return `Read env var (${p.slice(4)})`;
+      if (p.startsWith('fs:path:')) return `Read directory (${p.slice(8)})`;
+      return p;
+    }
     if (PERMISSION_LABELS[p]) return PERMISSION_LABELS[p];
     if (p.startsWith('net:outbound:')) return `访问外网（${p.slice('net:outbound:'.length)}）`;
     if (p.startsWith('env:')) return `读取环境变量（${p.slice(4)}）`;
@@ -42,31 +88,36 @@
     return p;
   }
 
-  function formatIsolationLabel(report, plugin) {
+  function formatIsolationLabel(report, plugin, locale) {
+    const en = isEnLocale(locale);
     const isolation = report?.nodeIsolation || plugin?.nodeIsolation || 'worker';
     const permModel = report?.permissionModel;
-    if (isolation === 'in-process') return '底座内运行';
-    if (permModel === 'pending' || !permModel) return '独立隔离进程（未启动）';
-    if (permModel === 'unsupported') return '独立隔离进程（未启用权限隔离）';
-    return '独立隔离进程（权限隔离已启用）';
+    if (isolation === 'in-process') return en ? 'In-Process' : '底座内运行';
+    if (permModel === 'pending' || !permModel) return en ? 'Isolated Worker (Pending)' : '独立隔离进程（未启动）';
+    if (permModel === 'unsupported') return en ? 'Isolated Worker (No Permission Model)' : '独立隔离进程（未启用权限隔离）';
+    return en ? 'Isolated Worker (Enforced)' : '独立隔离进程（权限隔离已启用）';
   }
 
-  function resolveCapModeLabel(cap) {
+  function resolveCapModeLabel(cap, locale) {
+    const en = isEnLocale(locale);
     const raw = String(cap?.enforcementLabel || '');
-    if (raw && raw !== 'IPC 强制' && raw !== '主进程信任' && raw !== '仅 fetch 校验') {
+    if (!en && raw && raw !== 'IPC 强制' && raw !== '主进程信任' && raw !== '仅 fetch 校验') {
       return raw;
     }
-    if (cap?.enforcement === 'enforced') return '已隔离';
-    if (cap?.enforcement === 'pending') return '未启动';
-    if (cap?.enforcement === 'unsupported') return '未启用';
+    if (cap?.enforcement === 'enforced') return en ? 'Isolated' : '已隔离';
+    if (cap?.enforcement === 'pending') return en ? 'Pending' : '未启动';
+    if (cap?.enforcement === 'unsupported') return en ? 'Unsupported' : '未启用';
     if (cap?.enforcement === 'host-api-enforced') {
-      return String(cap.permission || '').startsWith('net:outbound:') ? '仅网络请求校验' : '底座校验';
+      return String(cap.permission || '').startsWith('net:outbound:')
+        ? (en ? 'Fetch Guard' : '仅网络请求校验')
+        : (en ? 'Host Guard' : '底座校验');
     }
-    if (cap?.enforcement === 'in-process-trusted') return '官方内置信任';
-    return '仅声明';
+    if (cap?.enforcement === 'in-process-trusted') return en ? 'Built-in Trusted' : '官方内置信任';
+    return en ? 'Declarative' : '仅声明';
   }
 
-  function computeReportSignature(plugin, report) {
+  function computeReportSignature(plugin, report, locale) {
+    const locKey = isEnLocale(locale) ? 'en' : 'zh-CN';
     const id = String(plugin?.id || '');
     const trustLevel = String(report?.trustLevel || plugin?.trustLevel || 'T2');
     const nodeIsolation = String(report?.nodeIsolation || plugin?.nodeIsolation || 'worker');
@@ -78,15 +129,19 @@
       : (Array.isArray(plugin?.permissions) ? plugin.permissions.join(',') : '');
     const envList = Array.isArray(report?.grantedEnv) ? report.grantedEnv.join(',') : '';
     const t2Warn = String(report?.t2Warning || '');
-    return [id, trustLevel, nodeIsolation, permModel, envActive, refusal, caps, envList, t2Warn].join('|');
+    return [locKey, id, trustLevel, nodeIsolation, permModel, envActive, refusal, caps, envList, t2Warn].join('|');
   }
 
-  function renderPluginPermissionsSection(doc, plugin = {}) {
+  function renderPluginPermissionsSection(doc, plugin = {}, opts = {}) {
+    const locale = opts?.locale;
+    const en = isEnLocale(locale);
+    const L = (zh, enText) => (en ? enText : zh);
     const report = plugin.isolationReport && typeof plugin.isolationReport === 'object'
       ? plugin.isolationReport
       : null;
     const trustLevel = report?.trustLevel || plugin.trustLevel || 'T2';
-    const trustLabel = TRUST_BADGES[trustLevel] || `${trustLevel} ${plugin.badge || ''}`.trim();
+    const trustMap = en ? TRUST_BADGES_EN : TRUST_BADGES;
+    const trustLabel = trustMap[trustLevel] || `${trustLevel} ${plugin.badge || ''}`.trim();
     const grantedCaps = Array.isArray(report?.grantedCapabilities) && report.grantedCapabilities.length > 0
       ? report.grantedCapabilities
       : (Array.isArray(plugin.permissions) ? plugin.permissions.map((perm) => ({
@@ -100,7 +155,7 @@
     wrap.className = 'settings-pref-row';
     wrap.setAttribute('data-agy-permissions-panel', '1');
     wrap.setAttribute('data-agy-has-report', report ? '1' : '0');
-    wrap.setAttribute('data-agy-report-sig', computeReportSignature(plugin, report));
+    wrap.setAttribute('data-agy-report-sig', computeReportSignature(plugin, report, locale));
     if (plugin.id) wrap.setAttribute('data-plugin-id', String(plugin.id));
 
     const info = doc.createElement('div');
@@ -108,7 +163,7 @@
 
     const title = doc.createElement('span');
     title.className = 'ag-sv-row-title';
-    title.textContent = '权限与运行隔离';
+    title.textContent = L('权限与运行隔离', 'Permissions & Runtime Isolation');
     info.appendChild(title);
 
     const metaRow = doc.createElement('div');
@@ -123,7 +178,7 @@
     const isoChip = doc.createElement('span');
     isoChip.className = 'ag-chip';
     isoChip.setAttribute('data-tone', 'muted');
-    isoChip.textContent = formatIsolationLabel(report, plugin);
+    isoChip.textContent = formatIsolationLabel(report, plugin, locale);
     metaRow.appendChild(isoChip);
 
     if (report?.nodeIsolation === 'worker' || trustLevel !== 'T0') {
@@ -131,13 +186,13 @@
       envChip.className = 'ag-chip';
       if (report?.envWhitelistActive === true) {
         envChip.setAttribute('data-tone', 'accent');
-        envChip.textContent = '环境变量白名单：已启用';
+        envChip.textContent = L('环境变量白名单：已启用', 'Env Whitelist: Active');
       } else if (report?.permissionModel === 'pending' || !report?.permissionModel) {
         envChip.setAttribute('data-tone', 'muted');
-        envChip.textContent = '环境变量白名单：未启动';
+        envChip.textContent = L('环境变量白名单：未启动', 'Env Whitelist: Pending');
       } else {
         envChip.setAttribute('data-tone', 'warn');
-        envChip.textContent = '环境变量白名单：未启用';
+        envChip.textContent = L('环境变量白名单：未启用', 'Env Whitelist: Inactive');
       }
       metaRow.appendChild(envChip);
     }
@@ -150,9 +205,9 @@
         const chip = doc.createElement('span');
         chip.className = 'ag-chip';
         chip.setAttribute('data-tone', cap.enforced ? 'accent' : 'muted');
-        const modeText = resolveCapModeLabel(cap);
-        chip.textContent = `${formatPermissionLabel(cap.permission)} · ${modeText}`;
-        chip.setAttribute('title', cap.note ? `${cap.permission}：${cap.note}` : String(cap.permission || ''));
+        const modeText = resolveCapModeLabel(cap, locale);
+        chip.textContent = `${formatPermissionLabel(cap.permission, locale)} · ${modeText}`;
+        chip.setAttribute('title', cap.note ? `${cap.permission}: ${cap.note}` : String(cap.permission || ''));
         capTags.appendChild(chip);
       }
       info.appendChild(capTags);
@@ -161,7 +216,7 @@
     if (grantedEnv.length > 0) {
       const envDesc = doc.createElement('span');
       envDesc.className = 'ag-sv-row-desc';
-      envDesc.textContent = `已放行环境变量：${grantedEnv.join(', ')}`;
+      envDesc.textContent = L(`已放行环境变量：${grantedEnv.join(', ')}`, `Allowed env vars: ${grantedEnv.join(', ')}`);
       info.appendChild(envDesc);
     }
 
@@ -169,7 +224,7 @@
       const refusalDesc = doc.createElement('span');
       refusalDesc.className = 'ag-sv-row-desc';
       refusalDesc.setAttribute('data-agy-refusal-reason', '1');
-      refusalDesc.textContent = `拒绝启动原因：${report.refusalReason}`;
+      refusalDesc.textContent = L(`拒绝启动原因：${report.refusalReason}`, `Launch refused: ${report.refusalReason}`);
       info.appendChild(refusalDesc);
     }
 
@@ -179,18 +234,21 @@
       warnBox.setAttribute('data-agy-t2-warning', '1');
       warnBox.setAttribute('role', 'note');
       const enforcedList = Array.isArray(report?.enforcedSummary) && report.enforcedSummary.length > 0
-        ? report.enforcedSummary.join('；')
-        : '宿主接口权限与白名单校验';
+        ? report.enforcedSummary.join(en ? '; ' : '；')
+        : L('宿主接口权限与白名单校验', 'Host API permissions & allowlist checks');
       const nonEnforcedList = Array.isArray(report?.declarativeSummary) && report.declarativeSummary.length > 0
-        ? report.declarativeSummary.join('；')
-        : '后台隔离状态待确认，网络访问与页面读写权限仅作声明登记';
-      const headline = report?.t2Warning || 'T2 未审核插件权限提示';
+        ? report.declarativeSummary.join(en ? '; ' : '；')
+        : L('后台隔离状态待确认，网络访问与页面读写权限仅作声明登记', 'Worker isolation pending; network & DOM permissions are declarative only');
+      const headline = report?.t2Warning || L('T2 未审核插件权限提示', 'T2 Unverified Plugin Permissions');
       const warnTitle = doc.createElement('div');
       warnTitle.className = 'ag-t2-warn-title';
       warnTitle.textContent = headline;
       const warnBody = doc.createElement('div');
       warnBody.className = 'ag-sv-row-desc';
-      warnBody.textContent = `已强制隔离：${enforcedList}。未强制隔离（仅声明/待启动）：${nonEnforcedList}。`;
+      warnBody.textContent = L(
+        `已强制隔离：${enforcedList}。未强制隔离（仅声明/待启动）：${nonEnforcedList}。`,
+        `Enforced: ${enforcedList}. Not enforced (declarative/pending): ${nonEnforcedList}.`
+      );
       warnBox.appendChild(warnTitle);
       warnBox.appendChild(warnBody);
       info.appendChild(warnBox);

@@ -14,8 +14,8 @@
         "en": "Antigravity v2.39+ natively supports macOS/Windows system proxy, so this plugin is disabled by default; keep for single-app routing without TUN, SOCKS5 hot-switching, or Linux."
       },
       "description": {
-        "zh-CN": "（已进入弃用观察期，默认关闭）本地网络代理网关，支持免重启热切上游代理、直连与绕过规则；Antigravity v2.39+ 系统代理用户建议停用，仅保留无 TUN 单应用分流 / SOCKS5 热切换 / Linux 场景",
-        "en": "(Deprecated observation, disabled by default) Local proxy gateway with hot-switch between upstream proxy, direct connection, and bypass rules; recommended for single-app routing without TUN, SOCKS5 hot-switching, or Linux"
+        "zh-CN": "（弃用观察期，默认关闭）本地代理网关；Antigravity v2.39+ 系统代理用户建议停用并重启释放 18766，仅保留无 TUN 单应用分流 / SOCKS5 热切换 / Linux",
+        "en": "(Deprecated observation, disabled by default) Local proxy gateway; Antigravity v2.39+ OS proxy users should disable & restart to free 18766—keep only for no-TUN routing, SOCKS5 hot-switch, or Linux"
       },
       "layer": 1,
       "category": "network",
@@ -112,6 +112,7 @@
         "tmux"
       ],
       "permissions": [
+        "dom:read",
         "dom:write",
         "bridge:route",
         "process:spawn",
@@ -125,7 +126,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-cli",
       "localRepo": "agy-daddy-plugin-cli",
-      "manifestSha512": "sha512-LKXPVqIoApf4iou6o8ZiRSaxRsEOG+EJmyDNpZYTEjixROXGIEm0j16CLA6b5+wHgUEOfQF0SlaBVARyIY1c/Q==",
+      "manifestSha512": "sha512-Av/da1MIjZtRoxBgudRwbD9hIzgXZvRa8yZQLw2051BHSAKn8n0v3cJMKtOlk4rRHvR+Cgm+S9VJ4j7LHFPh5Q==",
       "displayName": {
         "zh-CN": "CLI 终端启动器",
         "en": "CLI Terminal Launcher"
@@ -161,7 +162,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-context",
       "localRepo": "agy-daddy-plugin-context",
-      "manifestSha512": "sha512-3jAL85wQeKbK6Vp0C9jOsqdK0fqGE1i2DwGLs0cukwSxMnx6+tmF1o6eios14h+rYQj1R8kb1/8IrYilUOLLUw==",
+      "manifestSha512": "sha512-bjLqYN8U4U9iNU+H/Fgr84a7Z4kkmr2cDU1adM+kFHBTBF9IRvBENYjIYTgBHkvT1q9CHyLIEoo73b7GEKp6AQ==",
       "displayName": {
         "zh-CN": "上下文与实时速度",
         "en": "Context & Live Speed"
@@ -222,6 +223,7 @@
         "dom:read",
         "dom:write",
         "rpc:read",
+        "rpc:write",
         "bridge:route",
         "process:spawn",
         "fs:brain-read",
@@ -260,7 +262,8 @@
         "dom:write",
         "rpc:read",
         "bridge:route",
-        "native:install"
+        "native:install",
+        "process:spawn"
       ],
       "trustLevel": "T0",
       "defaultEnabled": true,
@@ -341,7 +344,9 @@
         "fs:user-files",
         "net:listen",
         "process:spawn",
-        "approvals:respond"
+        "approvals:respond",
+        "git:read",
+        "git:write"
       ],
       "trustLevel": "T0",
       "defaultEnabled": true,
@@ -350,7 +355,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-remote",
       "localRepo": "agy-daddy-plugin-remote",
-      "manifestSha512": "sha512-cGSSYkPwP1V/6zNdb5qDZ4RYQRzkPsQ5IkJxPUs0hk9p73WJHYp0pASL22W9ovMOgAoNKk6J9avuGfW2dBZFWA==",
+      "manifestSha512": "sha512-2Dhl+32Valxi7MF7jRwoFDJmz1ycnJkvNvPswpnoBOUDTmgTR48+86uxEPUwsyUQPeVckpann/mbA4vyQPgj0Q==",
       "displayName": {
         "zh-CN": "远程访问",
         "en": "Remote Access"
@@ -379,7 +384,9 @@
         "fs:brain-read",
         "process:spawn",
         "host:control",
-        "approvals:respond"
+        "approvals:respond",
+        "git:read",
+        "git:write"
       ],
       "trustLevel": "T0",
       "defaultEnabled": true,
@@ -388,7 +395,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-web",
       "localRepo": "agy-daddy-plugin-web",
-      "manifestSha512": "sha512-mZVNG9/p2AWv9GFMeClE5TBAXixplK1J0Jpi1eMho0vtxhbjSogzuU878mY4oCkdElSNsP7W18AVvI1emyFyBg==",
+      "manifestSha512": "sha512-DjQ8ormigDJZ4Rkk6kW0meJuwLYq2e3sJb/+QvlOQ9POqokkVUdil7dj/gavtq25AG6nkEO9UyP2R7TLOt/HTg==",
       "displayName": {
         "zh-CN": "PC Web 工作台",
         "en": "PC Web Harness"

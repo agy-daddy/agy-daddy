@@ -501,3 +501,19 @@ test('package.json registers E2E & release:qa scripts and ci.yml wires e2e jobs 
   assert.match(e2eBlackbox.body, /npm run test:e2e:blackbox/);
   assert.doesNotMatch(ciYaml, /release:qa|run-release-suite\.mjs/, 'Tier 2 VM suite must not run in PR CI');
 });
+
+test('ci.yml and release.yml preflight-verify both run npm run verify (including zero-dep Gate 13 i18n check)', () => {
+  const ciYaml = fs.readFileSync(path.join(ROOT_DIR, '.github', 'workflows', 'ci.yml'), 'utf8');
+  const releaseYaml = fs.readFileSync(path.join(ROOT_DIR, '.github', 'workflows', 'release.yml'), 'utf8');
+
+  const ciJobs = parseWorkflowJobs(ciYaml);
+  const ciVerify = ciJobs.find((j) => j.name === 'verify');
+  assert.ok(ciVerify, 'Expected verify job in ci.yml');
+  assert.match(ciVerify.body, /npm run verify/);
+
+  const releaseJobs = parseWorkflowJobs(releaseYaml);
+  const preflight = releaseJobs.find((j) => j.name === 'preflight-verify');
+  assert.ok(preflight, 'Expected preflight-verify job in release.yml');
+  assert.match(preflight.body, /npm run verify/);
+  assert.match(preflight.body, /node scripts\/release\.js plan/);
+});

@@ -3,6 +3,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const zlib = require('node:zlib');
 const { spawn, spawnSync, execFile } = require('node:child_process');
 
@@ -414,13 +415,18 @@ function runGates() {
   }
   console.log(`✔ Thin host renderer decoupling & theme gate passed across ${hostRendererFiles.length} host renderer files`);
 
-  // 6. Anchors.json byte-identical parity check
+  // 6. Anchors.json & registry.json byte-identical parity check
   const hostAnchors = fs.readFileSync(path.join(HOST_DIR, 'data', 'anchors.json'));
   const regAnchors = fs.readFileSync(path.join(REGISTRY_DIR, 'anchors.json'));
   if (Buffer.compare(hostAnchors, regAnchors) !== 0) {
     throw new Error('Drift detected: agy-daddy-host/data/anchors.json and agy-daddy-registry/anchors.json are not byte-identical');
   }
-  console.log('✔ anchors.json parity verified (host/data == registry)');
+  const hostRegistry = fs.readFileSync(path.join(HOST_DIR, 'data', 'registry.json'));
+  const regRegistry = fs.readFileSync(path.join(REGISTRY_DIR, 'registry.json'));
+  if (Buffer.compare(hostRegistry, regRegistry) !== 0) {
+    throw new Error('Drift detected: agy-daddy-host/data/registry.json and agy-daddy-registry/registry.json are not byte-identical');
+  }
+  console.log('✔ anchors.json & registry.json parity verified (host/data == registry)');
 
   // 7. Verify registry SHA-512 hashes & Antigravity fixture compatibility matrix
   const { verifyRegistryAndMatrix } = require(path.join(REGISTRY_DIR, 'scripts', 'verify-registry'));
@@ -530,6 +536,187 @@ function runGates() {
     }
   }
   console.log(`✔ Web UI prebuilt bundles & engines.node >=22.4.0 semver verified across ${packageDirs.length} packages`);
+
+  // 13. Repo-wide i18n static gate (plugin locales, bilingual settings.schema.json, plugin-web 10 locales, plugin-zh-cn 9 dicts)
+  const i18nSummary = validateMonorepoI18nGate(ROOT_DIR);
+  console.log(
+    `✔ Repo-wide i18n gate passed (${i18nSummary.localesChecked} plugin locales, ${i18nSummary.schemasChecked} schemas, ${i18nSummary.webLocalesCount} web locales, ${i18nSummary.zhCnDictsCount} zh-cn dicts)`
+  );
+}
+
+const WEB_I18N_LOCALES = ['en', 'zh-CN', 'zh-TW', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it'];
+const ZH_CN_DICT_LOCALES = ['zh-CN', 'zh-TW', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it'];
+
+function isNonEmptyBilingualObj(val) {
+  return Boolean(val) && typeof val === 'object' && !Array.isArray(val)
+    && typeof val['zh-CN'] === 'string' && val['zh-CN'].trim().length > 0
+    && typeof val.en === 'string' && val.en.trim().length > 0;
+}
+
+function validatePluginLocaleParity(pluginDir, relDir) {
+  const localesDir = path.join(pluginDir, 'locales');
+  if (!fs.existsSync(localesDir)) return false;
+  const enPath = path.join(localesDir, 'en.json');
+  const zhPath = path.join(localesDir, 'zh-CN.json');
+  if (!fs.existsSync(enPath) || !fs.existsSync(zhPath)) {
+    throw new Error(`i18n gate: ${relDir}/locales must contain both en.json and zh-CN.json`);
+  }
+  const enObj = JSON.parse(fs.readFileSync(enPath, 'utf8'));
+  const zhObj = JSON.parse(fs.readFileSync(zhPath, 'utf8'));
+  const enKeys = Object.keys(enObj);
+  const zhKeys = Object.keys(zhObj);
+  const missingInZh = enKeys.filter((k) => !Object.prototype.hasOwnProperty.call(zhObj, k));
+  if (missingInZh.length > 0) {
+    throw new Error(`i18n gate: ${relDir}/locales/zh-CN.json missing key(s): ${missingInZh.slice(0, 5).join(', ')}`);
+  }
+  const missingInEn = zhKeys.filter((k) => !Object.prototype.hasOwnProperty.call(enObj, k));
+  if (missingInEn.length > 0) {
+    throw new Error(`i18n gate: ${relDir}/locales/en.json missing key(s): ${missingInEn.slice(0, 5).join(', ')}`);
+  }
+  for (const k of enKeys) {
+    if (typeof enObj[k] !== 'string' || !enObj[k].trim()) {
+      throw new Error(`i18n gate: ${relDir}/locales/en.json has empty value for key "${k}"`);
+    }
+    if (typeof zhObj[k] !== 'string' || !zhObj[k].trim()) {
+      throw new Error(`i18n gate: ${relDir}/locales/zh-CN.json has empty value for key "${k}"`);
+    }
+  }
+  return true;
+}
+
+function validateSettingsSchemaBilingual(schemaObj, relDir) {
+  if (schemaObj.title !== undefined && !isNonEmptyBilingualObj(schemaObj.title)) {
+    throw new Error(`i18n gate: ${relDir}/settings.schema.json root title must define non-empty zh-CN and en`);
+  }
+  const rawFields = [];
+  if (Array.isArray(schemaObj?.fields)) {
+    for (const f of schemaObj.fields) {
+      if (f && typeof f === 'object') rawFields.push({ key: f.key || '(unknown)', field: f });
+    }
+  }
+  if (schemaObj?.properties && typeof schemaObj.properties === 'object' && !Array.isArray(schemaObj.properties)) {
+    for (const [k, prop] of Object.entries(schemaObj.properties)) {
+      if (prop && typeof prop === 'object') rawFields.push({ key: k, field: prop });
+    }
+  }
+  for (const { key, field } of rawFields) {
+    if (field.label !== undefined && !isNonEmptyBilingualObj(field.label)) {
+      throw new Error(`i18n gate: ${relDir}/settings.schema.json field "${key}.label" must define non-empty zh-CN and en`);
+    }
+    if (field.description !== undefined && !isNonEmptyBilingualObj(field.description)) {
+      throw new Error(`i18n gate: ${relDir}/settings.schema.json field "${key}.description" must define non-empty zh-CN and en`);
+    }
+  }
+}
+
+function loadWebLocaleTs(filePath) {
+  let src = fs.readFileSync(filePath, 'utf8');
+  src = src.replace(/^\s*import\s+type\s+[^;]+;\s*$/gm, '');
+  src = src.replace(/^\s*export\s+const\s+[A-Za-z0-9_]+\s*(?::\s*[A-Za-z0-9_<>\[\]]+\s*)?=\s*/m, 'module.exports = ');
+  const mod = { exports: {} };
+  vm.runInNewContext(src, { module: mod, exports: mod.exports });
+  if (!mod.exports || typeof mod.exports !== 'object' || Array.isArray(mod.exports)) {
+    throw new Error(`i18n gate: failed to parse locale object in ${filePath}`);
+  }
+  return mod.exports;
+}
+
+function validateWebPluginLocales(webLocalesDir, relDir = 'agy-daddy-plugin-web/web/src/i18n/locales') {
+  const enPath = path.join(webLocalesDir, 'en.ts');
+  if (!fs.existsSync(enPath)) {
+    throw new Error(`i18n gate: missing ${relDir}/en.ts`);
+  }
+  const enObj = loadWebLocaleTs(enPath);
+  const enKeys = Object.keys(enObj);
+  if (enKeys.length === 0) {
+    throw new Error(`i18n gate: ${relDir}/en.ts must not be empty`);
+  }
+  for (const loc of WEB_I18N_LOCALES) {
+    const locPath = path.join(webLocalesDir, `${loc}.ts`);
+    if (!fs.existsSync(locPath)) {
+      throw new Error(`i18n gate: missing ${relDir}/${loc}.ts`);
+    }
+    const locObj = loadWebLocaleTs(locPath);
+    const missing = enKeys.filter((k) => !Object.prototype.hasOwnProperty.call(locObj, k));
+    if (missing.length > 0) {
+      throw new Error(`i18n gate: ${relDir}/${loc}.ts missing key(s): ${missing.slice(0, 5).join(', ')}`);
+    }
+    const extra = Object.keys(locObj).filter((k) => !Object.prototype.hasOwnProperty.call(enObj, k));
+    if (extra.length > 0) {
+      throw new Error(`i18n gate: ${relDir}/${loc}.ts has extra key(s): ${extra.slice(0, 5).join(', ')}`);
+    }
+    for (const k of enKeys) {
+      if (typeof locObj[k] !== 'string' || !locObj[k].trim()) {
+        throw new Error(`i18n gate: ${relDir}/${loc}.ts has empty value for key "${k}"`);
+      }
+    }
+  }
+  return WEB_I18N_LOCALES.length;
+}
+
+function validateZhCnDictionaries(zhCnDataDir, relDir = 'agy-daddy-plugin-zh-cn/data') {
+  for (const loc of ZH_CN_DICT_LOCALES) {
+    const dictPath = path.join(zhCnDataDir, `${loc}.json`);
+    if (!fs.existsSync(dictPath)) {
+      throw new Error(`i18n gate: missing ${relDir}/${loc}.json`);
+    }
+    const dict = JSON.parse(fs.readFileSync(dictPath, 'utf8'));
+    if (!dict || typeof dict !== 'object' || !dict.exact || typeof dict.exact !== 'object' || Object.keys(dict.exact).length === 0) {
+      throw new Error(`i18n gate: ${relDir}/${loc}.json must contain a non-empty "exact" dictionary`);
+    }
+    if (dict.patterns !== undefined && !Array.isArray(dict.patterns)) {
+      throw new Error(`i18n gate: ${relDir}/${loc}.json "patterns" must be an array`);
+    }
+  }
+  return ZH_CN_DICT_LOCALES.length;
+}
+
+function validateMonorepoI18nGate(rootDir = ROOT_DIR) {
+  const dirs = fs.readdirSync(rootDir, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && d.name.startsWith('agy-daddy-plugin-'))
+    .map((d) => path.join(rootDir, d.name))
+    .sort();
+  const tplDir = path.join(rootDir, 'agy-daddy-host', 'templates', 'plugin-template');
+  if (fs.existsSync(tplDir)) dirs.push(tplDir);
+
+  let localesChecked = 0;
+  let schemasChecked = 0;
+  for (const dir of dirs) {
+    const relDir = path.relative(rootDir, dir);
+    if (validatePluginLocaleParity(dir, relDir)) {
+      localesChecked++;
+    }
+    const manPath = path.join(dir, 'agy-plugin.json');
+    const man = fs.existsSync(manPath) ? JSON.parse(fs.readFileSync(manPath, 'utf8')) : {};
+    const schemaRel = man.contributes?.settings?.schema;
+    const defaultSchemaPath = path.join(dir, 'settings.schema.json');
+    const schemaPath = schemaRel ? path.resolve(dir, schemaRel) : (fs.existsSync(defaultSchemaPath) ? defaultSchemaPath : null);
+    if (schemaPath && fs.existsSync(schemaPath)) {
+      const schemaObj = JSON.parse(fs.readFileSync(schemaPath, 'utf8'));
+      validateSettingsSchemaBilingual(schemaObj, relDir);
+      schemasChecked++;
+    }
+  }
+
+  let webLocalesCount = 0;
+  const webLocalesDir = path.join(rootDir, 'agy-daddy-plugin-web', 'web', 'src', 'i18n', 'locales');
+  if (fs.existsSync(webLocalesDir)) {
+    webLocalesCount = validateWebPluginLocales(webLocalesDir);
+  }
+
+  let zhCnDictsCount = 0;
+  const zhCnDataDir = path.join(rootDir, 'agy-daddy-plugin-zh-cn', 'data');
+  if (fs.existsSync(zhCnDataDir)) {
+    zhCnDictsCount = validateZhCnDictionaries(zhCnDataDir);
+  }
+
+  return {
+    ok: true,
+    localesChecked,
+    schemasChecked,
+    webLocalesCount,
+    zhCnDictsCount
+  };
 }
 
 function formatKb(bytes) {
@@ -1024,6 +1211,11 @@ module.exports = {
   extractSchemaFields,
   checkCredentialSchemaFields,
   satisfiesMinNodeEngine,
+  validatePluginLocaleParity,
+  validateSettingsSchemaBilingual,
+  validateWebPluginLocales,
+  validateZhCnDictionaries,
+  validateMonorepoI18nGate,
   resolveTestTimeoutMs,
   resolveFileTestTimeoutMs,
   resolveTestMaxOldSpaceMb,

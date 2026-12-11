@@ -741,22 +741,25 @@ function validateTargetAppPath(rawPath, options = {}) {
   const fsImpl = options.fs || options.fsImpl || fs;
   const homeDir = options.homeDir || os.homedir();
   const allowEmpty = Boolean(options.allowEmpty);
+  const envObj = options.env || process.env;
+  const rawLocale = options.locale || envObj.AGY_DADDY_LOCALE || envObj.AGY_DADDY_LANG || '';
+  const en = /^en(?:-|_|$)/i.test(String(rawLocale).trim());
 
   if (rawPath === undefined || rawPath === null) {
     if (allowEmpty) return { ok: true, empty: true, path: '', code: null, error: null };
-    return { ok: false, empty: false, path: '', code: 'INVALID_TYPE', error: '目标客户端路径必须为字符串' };
+    return { ok: false, empty: false, path: '', code: 'INVALID_TYPE', error: en ? 'Target client path must be a string' : '目标客户端路径必须为字符串' };
   }
   if (typeof rawPath !== 'string') {
-    return { ok: false, empty: false, path: '', code: 'INVALID_TYPE', error: '目标客户端路径必须为字符串' };
+    return { ok: false, empty: false, path: '', code: 'INVALID_TYPE', error: en ? 'Target client path must be a string' : '目标客户端路径必须为字符串' };
   }
   if (rawPath.includes('\0')) {
-    return { ok: false, empty: false, path: '', code: 'NULL_BYTE', error: '目标客户端路径不能包含空字节 (\\0)' };
+    return { ok: false, empty: false, path: '', code: 'NULL_BYTE', error: en ? 'Target client path cannot contain null bytes (\\0)' : '目标客户端路径不能包含空字节 (\\0)' };
   }
 
   const trimmed = rawPath.trim();
   if (!trimmed) {
     if (allowEmpty) return { ok: true, empty: true, path: '', code: null, error: null };
-    return { ok: false, empty: false, path: '', code: 'EMPTY_PATH', error: '目标客户端路径不能为空' };
+    return { ok: false, empty: false, path: '', code: 'EMPTY_PATH', error: en ? 'Target client path cannot be empty' : '目标客户端路径不能为空' };
   }
 
   const pathImpl = platform === 'win32' ? path.win32 : (platform === 'darwin' || platform === 'linux' ? path.posix : path);
@@ -777,17 +780,17 @@ function validateTargetAppPath(rawPath, options = {}) {
   let stat = null;
   try {
     if (!fsImpl.existsSync(resolved)) {
-      return { ok: false, empty: false, path: resolved, code: 'PATH_NOT_FOUND', error: `目标客户端路径不存在: ${resolved}` };
+      return { ok: false, empty: false, path: resolved, code: 'PATH_NOT_FOUND', error: en ? `Target client path does not exist: ${resolved}` : `目标客户端路径不存在: ${resolved}` };
     }
     stat = fsImpl.statSync(resolved);
   } catch {
-    return { ok: false, empty: false, path: resolved, code: 'PATH_NOT_FOUND', error: `无法访问目标客户端路径: ${resolved}` };
+    return { ok: false, empty: false, path: resolved, code: 'PATH_NOT_FOUND', error: en ? `Unable to access target client path: ${resolved}` : `无法访问目标客户端路径: ${resolved}` };
   }
 
   if (platform === 'darwin') {
     if (stat.isDirectory()) {
       if (!/\.app$/i.test(resolved)) {
-        return { ok: false, empty: false, path: resolved, code: 'INVALID_TARGET', error: `macOS 目标目录必须为 .app 应用包: ${resolved}` };
+        return { ok: false, empty: false, path: resolved, code: 'INVALID_TARGET', error: en ? `macOS target directory must be an .app bundle: ${resolved}` : `macOS 目标目录必须为 .app 应用包: ${resolved}` };
       }
       return { ok: true, empty: false, path: resolved, code: null, error: null };
     }
@@ -796,29 +799,29 @@ function validateTargetAppPath(rawPath, options = {}) {
         try {
           fsImpl.accessSync(resolved, fs.constants.X_OK);
         } catch {
-          return { ok: false, empty: false, path: resolved, code: 'NOT_EXECUTABLE', error: `目标文件不可执行: ${resolved}` };
+          return { ok: false, empty: false, path: resolved, code: 'NOT_EXECUTABLE', error: en ? `Target file is not executable: ${resolved}` : `目标文件不可执行: ${resolved}` };
         }
       }
       return { ok: true, empty: false, path: resolved, code: null, error: null };
     }
-    return { ok: false, empty: false, path: resolved, code: 'INVALID_TARGET', error: `不支持的 macOS 目标路径类型: ${resolved}` };
+    return { ok: false, empty: false, path: resolved, code: 'INVALID_TARGET', error: en ? `Unsupported macOS target path type: ${resolved}` : `不支持的 macOS 目标路径类型: ${resolved}` };
   }
 
   if (platform === 'win32') {
     if (!stat.isFile() || !/\.exe$/i.test(resolved)) {
-      return { ok: false, empty: false, path: resolved, code: 'INVALID_TARGET', error: `Windows 目标路径必须为存在的 .exe 可执行文件: ${resolved}` };
+      return { ok: false, empty: false, path: resolved, code: 'INVALID_TARGET', error: en ? `Windows target path must be an existing .exe executable: ${resolved}` : `Windows 目标路径必须为存在的 .exe 可执行文件: ${resolved}` };
     }
     return { ok: true, empty: false, path: resolved, code: null, error: null };
   }
 
   if (!stat.isFile()) {
-    return { ok: false, empty: false, path: resolved, code: 'INVALID_TARGET', error: `Linux 目标路径必须为可执行文件（不能是目录）: ${resolved}` };
+    return { ok: false, empty: false, path: resolved, code: 'INVALID_TARGET', error: en ? `Linux target path must be an executable file (not a directory): ${resolved}` : `Linux 目标路径必须为可执行文件（不能是目录）: ${resolved}` };
   }
   if (typeof fsImpl.accessSync === 'function') {
     try {
       fsImpl.accessSync(resolved, fs.constants.X_OK);
     } catch {
-      return { ok: false, empty: false, path: resolved, code: 'NOT_EXECUTABLE', error: `Linux 目标文件不可执行: ${resolved}` };
+      return { ok: false, empty: false, path: resolved, code: 'NOT_EXECUTABLE', error: en ? `Linux target file is not executable: ${resolved}` : `Linux 目标文件不可执行: ${resolved}` };
     }
   }
   return { ok: true, empty: false, path: resolved, code: null, error: null };

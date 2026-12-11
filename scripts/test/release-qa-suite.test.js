@@ -253,3 +253,146 @@ test('runReleaseSuite 端到端：VM 不可用返回非零、GO 落盘报告并�
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('selectWorkbenchCdpTarget 与 probeAnchorsOverSshCdp：跳过 data: 闪屏页并选中 Workbench，纯闪屏页返回 CDP_NO_TARGET', async () => {
+  const { anchors, runner } = await loadSuiteModules();
+  const anchorsPath = path.join(ROOT_DIR, 'agy-daddy-host', 'data', 'anchors.json');
+  const loaded = anchors.loadAnchorDefinitions(anchorsPath, '2.39.0');
+
+  const splashTarget = {
+    id: 'splash-1',
+    type: 'page',
+    title: 'data:text/html;charset=utf-8,<html>splash</html>',
+    url: 'data:text/html;charset=utf-8,%3Chtml%3E%3C/html%3E',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/splash-1'
+  };
+  const blankTarget = {
+    id: 'blank-1',
+    type: 'page',
+    title: 'about:blank',
+    url: 'about:blank',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/blank-1'
+  };
+  const chromeTarget = {
+    id: 'chrome-1',
+    type: 'page',
+    title: 'Chrome Settings',
+    url: 'chrome://settings',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/chrome-1'
+  };
+  const externalTarget = {
+    id: 'ext-1',
+    type: 'page',
+    title: 'Docs',
+    url: 'https://example.com/docs',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/ext-1'
+  };
+  const workbenchTarget = {
+    id: 'wb-1',
+    type: 'page',
+    title: 'workspace - Antigravity',
+    url: 'https://127.0.0.1:49169/workbench.html',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/wb-1'
+  };
+
+  // 1) 含 data: 闪屏页 + about:blank + 外部页 + Workbench 页 -> 选中 Workbench
+  const picked = anchors.selectWorkbenchCdpTarget([
+    splashTarget,
+    blankTarget,
+    chromeTarget,
+    externalTarget,
+    workbenchTarget
+  ]);
+  assert.equal(picked?.id, 'wb-1');
+
+  // 2) probeAnchorsOverSshCdp 端到端使用选中后的 Workbench wsUrl
+  const allMatchedRaw = {};
+  for (const def of loaded.definitions) {
+    allMatchedRaw[def.key] = def.selectors.map((sel, idx) => ({
+      selector: sel,
+      matchCount: idx === 0 ? 1 : 0,
+      visibleCount: idx === 0 ? 1 : 0
+    }));
+  }
+
+  let probedWsUrl = null;
+  let tunnelClosed = 0;
+  const fakeVmUi = {
+    startSshTunnel: async () => ({
+      localPort: 19222,
+      close: async () => { tunnelClosed += 1; }
+    })
+  };
+
+  const okProbe = await anchors.probeAnchorsOverSshCdp({
+    vmUi: fakeVmUi,
+    vm: 'default',
+    cdpPort: 9222,
+    anchorsPath,
+    antigravityVersion: '2.39.0',
+    fetchJsonFn: async () => [splashTarget, blankTarget, workbenchTarget],
+    probeSessionFn: async (wsUrl) => {
+      probedWsUrl = wsUrl;
+      return {
+        url: workbenchTarget.url,
+        title: workbenchTarget.title,
+        rawResults: allMatchedRaw,
+        screenshotBuffer: null
+      };
+    }
+  });
+  assert.equal(okProbe.ok, true);
+  assert.equal(okProbe.code, 'OK');
+  assert.equal(probedWsUrl, 'ws://127.0.0.1:19222/devtools/page/wb-1');
+  assert.equal(okProbe.targetTitle, workbenchTarget.title);
+  assert.equal(tunnelClosed, 1);
+
+  // 3) 仅含闪屏页 / 非 Workbench 页 -> 返回 CDP_NO_TARGET，不触发 ANCHOR_DRIFT_DETECTED
+  let sessionCalled = 0;
+  const noTargetProbe = await anchors.probeAnchorsOverSshCdp({
+    vmUi: fakeVmUi,
+    vm: 'default',
+    cdpPort: 9222,
+    anchorsPath,
+    antigravityVersion: '2.39.0',
+    fetchJsonFn: async () => [splashTarget, blankTarget, chromeTarget],
+    probeSessionFn: async () => {
+      sessionCalled += 1;
+      return { rawResults: {} };
+    }
+  });
+  assert.equal(noTargetProbe.ok, false);
+  assert.equal(noTargetProbe.code, 'CDP_NO_TARGET');
+  assert.equal(sessionCalled, 0);
+  assert.equal(tunnelClosed, 2);
+
+  // 4) runReleaseSuite 在仅含闪屏页时返回 BLOCKED -> exitCode 2 (NEEDS_DECISION)，不报 ANCHOR_DRIFT_DETECTED
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-qa-splash-only-'));
+  try {
+    const blockedVmUi = {
+      acquireLock: async () => ({ ok: true, vm: 'default' }),
+      runPreflight: () => ({ ok: true, code: 'OK' }),
+      sshCheck: () => ({ ok: true, code: 'OK' }),
+      sshExec: () => ({ ok: true, stdout: 'OS=15.3\nNODE=v22.14.0\nANTIGRAVITY=2.39.0\n' }),
+      prepareClean: async () => ({ ok: true }),
+      restoreClean: async () => ({ ok: true }),
+      releaseLock: () => ({ ok: true })
+    };
+    const res = await runner.runReleaseSuite(
+      ['--out', tmpDir, '--only', 'anchors', '--json'],
+      {
+        rootDir: ROOT_DIR,
+        vmUi: blockedVmUi,
+        registerSignals: false,
+        gitCommit: 'deadbeef',
+        probeAnchorsFn: async () => noTargetProbe
+      }
+    );
+    assert.equal(res.exitCode, 2);
+    assert.equal(res.report.verdict, 'NEEDS_DECISION');
+    const anchorStage = res.report.stages.find((s) => s.id === 'anchors');
+    assert.equal(anchorStage.status, 'BLOCKED');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

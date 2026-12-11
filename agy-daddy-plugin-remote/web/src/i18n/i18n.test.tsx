@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import * as ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LeftDrawer, type LeftDrawerProps } from '../drawers/LeftDrawer';
@@ -7,9 +7,20 @@ import { api } from '../store/api';
 import { RemoteStoreController } from '../store/useRemoteStore';
 import { ThemeProvider } from '../theme/ThemeProvider';
 import type { HostProject, SessionSummary, SupportedLocale } from '../types';
-import { createTranslator, I18nProvider, interpolate } from './index';
+import {
+  __resetLocaleCacheForTest,
+  createTranslator,
+  ensureLocaleLoaded,
+  I18nProvider,
+  interpolate,
+  isLocaleLoaded,
+  LOCALE_STORAGE_KEY,
+  useI18n
+} from './index';
 import { LOCALE_DICTS } from './locales';
-import LOCALES_RAW from './locales.ts?raw';
+import JA_RAW from './locales/ja.ts?raw';
+import KO_RAW from './locales/ko.ts?raw';
+import ZH_TW_RAW from './locales/zh-TW.ts?raw';
 import type { I18nKey } from './types';
 
 const RAW_SOURCE_FILES = import.meta.glob<string>(
@@ -115,11 +126,13 @@ function makeLeftDrawerProps(overrides: Partial<LeftDrawerProps> = {}): LeftDraw
 describe('PWA i18n completeness, placeholder parity & callsite interpolation', () => {
   beforeEach(() => {
     window.localStorage?.clear();
+    __resetLocaleCacheForTest();
   });
 
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    __resetLocaleCacheForTest();
   });
 
   it('keeps identical key sets and placeholder variable sets across all 10 locales', () => {
@@ -426,6 +439,7 @@ describe('PWA i18n completeness, placeholder parity & callsite interpolation', (
 
     // Also verify createTranslator / interpolate sanity on affected keys across all 10 locales
     for (const loc of ALL_LOCALES) {
+      await ensureLocaleLoaded(loc);
       const tr = createTranslator(loc);
       const samples = [
         tr('left.deleteModalFallbackDesc', { reason: 'OFFLINE', title: 'Demo' }),
@@ -445,15 +459,50 @@ describe('PWA i18n completeness, placeholder parity & callsite interpolation', (
     expect(interpolate('Hi {name}', { name: 'Agy' })).toBe('Hi Agy');
   });
 
-  it('keeps ZH_TW 100% explicitly overridden and translates all 1.2.1 incremental keys across all 10 locales', () => {
+  it('keeps ZH_TW, JA, and KO 100% explicitly overridden without English fallback and translates all 1.2.1 incremental keys', () => {
     const zhCnKeys = Object.keys(LOCALE_DICTS['zh-CN']) as I18nKey[];
-    const twMatch = LOCALES_RAW.match(/export const ZH_TW: I18nMessages = makeLocale\(\s*\{([\s\S]*?)\n  \},\n  ZH_CN\n\);/);
-    expect(twMatch).toBeTruthy();
-    const twExplicitKeys = new Set(
-      [...(twMatch?.[1] || '').matchAll(/^\s+'([^']+)':/gm)].map((m) => m[1])
-    );
-    const missingInTw = zhCnKeys.filter((k) => !twExplicitKeys.has(k));
-    expect(missingInTw).toEqual([]);
+    for (const [label, raw] of [
+      ['zh-TW', ZH_TW_RAW],
+      ['ja', JA_RAW],
+      ['ko', KO_RAW]
+    ] as const) {
+      expect(raw).not.toContain('makeLocale(');
+      const explicitKeys = new Set([...raw.matchAll(/^\s+'([^']+)':/gm)].map((m) => m[1]));
+      const missing = zhCnKeys.filter((k) => !explicitKeys.has(k));
+      expect(missing, `${label} missing explicit keys`).toEqual([]);
+    }
+
+    // Verify ja and ko have real translations (not left identical to English, except known technical terms)
+    const ALLOW_STAGE1_SAME_AS_EN = new Set<I18nKey>([
+      'app.title',
+      'right.tabDiff',
+      'right.tabGit',
+      'newProject.tabGithub',
+      'newProject.tabGdrive',
+      'newProject.gitBadge',
+      'newProject.ghNewRepoNamePlaceholder',
+      'wtSheet.branchPlaceholder',
+      'wtSheet.pathPlaceholder',
+      'diag.label.rpc',
+      'git.detached',
+      'git.push',
+      'git.stage',
+      'git.unstage',
+      'git.commit',
+      'left.wtBadgeCount',
+      'left.on',
+      'left.off',
+      'hostApproval.worktreeLabel',
+      'hostApproval.summaryPr',
+      'hostApproval.summaryCi'
+    ]);
+    for (const loc of ['ja', 'ko'] as const) {
+      const dict = LOCALE_DICTS[loc];
+      const sameAsEn = zhCnKeys.filter(
+        (k) => dict[k] === LOCALE_DICTS.en[k] && !ALLOW_STAGE1_SAME_AS_EN.has(k)
+      );
+      expect(sameAsEn, `${loc} untranslated keys identical to EN`).toEqual([]);
+    }
 
     const incremental121Keys = zhCnKeys.filter(
       (k) =>
@@ -495,5 +544,94 @@ describe('PWA i18n completeness, placeholder parity & callsite interpolation', (
       }
     }
     expect(untranslated).toEqual([]);
+  });
+
+  it('loads only zh-CN and en synchronously, deduplicates concurrent loads, and handles rapid/controlled switches', async () => {
+    expect(isLocaleLoaded('zh-CN')).toBe(true);
+    expect(isLocaleLoaded('en')).toBe(true);
+    expect(isLocaleLoaded('ja')).toBe(false);
+    expect(isLocaleLoaded('ko')).toBe(false);
+
+    const jaLoader = vi.fn(async () => ({ 'menu.title': '設定とツール-mock' }));
+    __resetLocaleCacheForTest({ ja: jaLoader });
+
+    const [d1, d2] = await Promise.all([ensureLocaleLoaded('ja'), ensureLocaleLoaded('ja')]);
+    expect(d1['menu.title']).toBe('設定とツール-mock');
+    expect(d2).toBe(d1);
+    expect(jaLoader).toHaveBeenCalledTimes(1);
+    expect(isLocaleLoaded('ja')).toBe(true);
+
+    // Rapid consecutive switches: latest choice wins & failed load keeps current locale
+    let resolveJa!: (d: Record<string, string>) => void;
+    let resolveKo!: (d: Record<string, string>) => void;
+    const jaPromise = new Promise<Record<string, string>>((r) => {
+      resolveJa = r;
+    });
+    const koPromise = new Promise<Record<string, string>>((r) => {
+      resolveKo = r;
+    });
+    const frFailLoader = vi.fn(async () => {
+      throw new Error('network error');
+    });
+    __resetLocaleCacheForTest({
+      ja: () => jaPromise,
+      ko: () => koPromise,
+      fr: frFailLoader
+    });
+
+    function Probe() {
+      const { locale, setLocale, t } = useI18n();
+      return (
+        <div>
+          <span data-testid="lazy-locale">{locale}</span>
+          <span data-testid="lazy-title">{t('menu.title')}</span>
+          <button type="button" onClick={() => setLocale('ja')} data-testid="btn-ja">
+            ja
+          </button>
+          <button type="button" onClick={() => setLocale('ko')} data-testid="btn-ko">
+            ko
+          </button>
+          <button type="button" onClick={() => setLocale('fr')} data-testid="btn-fr">
+            fr
+          </button>
+        </div>
+      );
+    }
+
+    const onLocaleChange = vi.fn();
+    render(
+      <I18nProvider onLocaleChange={onLocaleChange}>
+        <Probe />
+      </I18nProvider>
+    );
+
+    expect(screen.getByTestId('lazy-locale').textContent).toBe('zh-CN');
+    fireEvent.click(screen.getByTestId('btn-ja'));
+    fireEvent.click(screen.getByTestId('btn-ko'));
+
+    await act(async () => {
+      resolveKo({ 'menu.title': '설정 및 도구' });
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('lazy-locale').textContent).toBe('ko');
+      expect(screen.getByTestId('lazy-title').textContent).toBe('설정 및 도구');
+    });
+
+    await act(async () => {
+      resolveJa({ 'menu.title': '設定とツール' });
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('lazy-locale').textContent).toBe('ko');
+    expect(onLocaleChange).toHaveBeenCalledTimes(1);
+    expect(onLocaleChange).toHaveBeenCalledWith('ko');
+
+    // Failed load keeps current loaded locale ('ko')
+    fireEvent.click(screen.getByTestId('btn-fr'));
+    await waitFor(() => {
+      expect(frFailLoader).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByTestId('lazy-locale').textContent).toBe('ko');
+    expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('ko');
   });
 });

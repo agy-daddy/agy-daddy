@@ -4,6 +4,7 @@ import {
 } from '../hooks/useDrawerDragSort';
 import {
   createTranslator,
+  ensureLocaleLoaded,
   LOCALE_STORAGE_KEY,
   normalizeLocale,
   type I18nKey,
@@ -4305,6 +4306,7 @@ export class RemoteStoreController {
     if (typeof document !== 'undefined') {
       document.documentElement.lang = next;
     }
+    await ensureLocaleLoaded(next).catch(() => {});
     this.setState({ locale: next });
     if (this.state.token && this.state.online) {
       try {

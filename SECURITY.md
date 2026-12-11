@@ -45,9 +45,8 @@ Agy-Daddy 作为 Google Antigravity Desktop 的零改包（Zero-Patch）CDP 插�
 ### macOS
 
 ```bash
-# 1. 停止守护进程并移除自启动项（若已安装）
-agy-daddy stop || true
-agy-daddy uninstall-service || true
+# 1. 停止守护进程并移除自启动项（auto-off 内部已同时停止守护进程并移除 LaunchAgent）
+agy-daddy auto-off || true
 
 # 2. 卸载 Host 与 CLI shim
 # 若通过一键安装脚本安装：
@@ -55,10 +54,10 @@ curl -fsSL https://raw.githubusercontent.com/agy-daddy/agy-daddy/main/scripts/in
 # 若通过 npm 全局安装：
 npm uninstall -g @agy-daddy/host || true
 
-# 3. 删除桌面启动器与残余安装目录
+# 3. 删除桌面启动器与残余安装目录（LaunchAgent 兜底清理，auto-off 已覆盖）
 rm -rf "$HOME/Applications/Agy-Daddy Launcher.app" "/Applications/Agy-Daddy Launcher.app"
 rm -rf "$HOME/.local/share/agy-daddy/host" "$HOME/.local/bin/agy-daddy"
-rm -f "$HOME/Library/LaunchAgents"/com.agydaddy.*.plist
+rm -f "$HOME/Library/LaunchAgents"/com.*.agy-daddyd.plist
 
 # 4. 如需彻底清除全部插件、配置与日志（不可恢复）：
 rm -rf "$HOME/Library/Application Support/AgyDaddy" \
@@ -69,9 +68,9 @@ rm -rf "$HOME/Library/Application Support/AgyDaddy" \
 ### Linux
 
 ```bash
-# 1. 停止守护进程并移除 systemd 用户服务（若已安装）
-agy-daddy stop || true
-agy-daddy uninstall-service || true
+# 1. 停止守护进程并移除 systemd 用户服务（auto-off 内部已同时停止守护进程并移除 unit）
+agy-daddy auto-off || true
+# 兜底清理（auto-off 已覆盖；若 CLI 已不可用可手动执行）：
 systemctl --user disable --now agy-daddyd.service 2>/dev/null || true
 rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/agy-daddyd.service"
 
@@ -83,32 +82,35 @@ npm uninstall -g @agy-daddy/host || true
 # 3. 彻底清除插件、配置与桌面入口（不可恢复）：
 rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/agy-daddy" \
        "${XDG_DATA_HOME:-$HOME/.local/share}/agy-daddy" \
-       "$HOME/.local/share/applications/agy-daddy-launcher.desktop"
+       "$HOME/.local/share/applications/agy-daddy-launcher.desktop" \
+       "$HOME/.local/share/applications/agy-daddy-launcher.png"
 ```
 
 ### Windows (PowerShell)
 
 ```powershell
-# 1. 停止守护进程并移除启动项
-agy-daddy stop
-agy-daddy uninstall-service
+# 1. 停止守护进程并移除启动项（auto-off 内部已同时停止守护进程并移除启动脚本）
+agy-daddy auto-off
 
 # 2. 卸载 Host 与 CLI shim
-# 若通过一键脚本安装：
-irm https://raw.githubusercontent.com/agy-daddy/agy-daddy/main/scripts/install.ps1 | iex  # 或本地执行 install.ps1 -Uninstall
+# 若通过一键脚本安装（传递 -Uninstall 参数）：
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/agy-daddy/agy-daddy/main/scripts/install.ps1))) -Uninstall
+# 或手动清理 shim 与 host 目录：
 Remove-Item -Force -ErrorAction SilentlyContinue "$env:LOCALAPPDATA\AgyDaddy\bin\agy-daddy.cmd"
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:LOCALAPPDATA\AgyDaddy\host"
 # 若通过 npm 全局安装：
 npm uninstall -g @agy-daddy/host
 
-# 3. 清理开机启动脚本
+# 3. 清理开机启动脚本与桌面启动器（auto-off 已覆盖启动脚本清理，此处作为兜底）
 Remove-Item -Force -ErrorAction SilentlyContinue "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\agy-daddyd-start.bat"
+Remove-Item -Force -ErrorAction SilentlyContinue "$env:USERPROFILE\Desktop\Agy-Daddy Launcher.bat"
+Remove-Item -Force -ErrorAction SilentlyContinue "$env:USERPROFILE\Desktop\agy-daddy-launcher.ico"
 
 # 4. 如需彻底清除全部插件、配置与状态目录（不可恢复）：
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:LOCALAPPDATA\AgyDaddy"
 ```
 
-> 状态与插件目录路径定义见 `agy-daddy-host/src/core/paths.js:22-51`，一键卸载脚本见 `scripts/install.sh:76-93` 与 `scripts/install.ps1:48-60`。
+> 自启移除命令与各平台落盘路径见 `agy-daddy-host/src/cli.js:566-574`、`agy-daddy-host/src/core/lifecycle.js:102-104,343-401,540-611`；状态与插件目录路径定义见 `agy-daddy-host/src/core/paths.js:22-51`；一键卸载脚本见 `scripts/install.sh:76-93` 与 `scripts/install.ps1:48-60`。
 
 ---
 

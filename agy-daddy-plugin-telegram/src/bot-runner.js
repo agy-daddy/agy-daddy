@@ -346,11 +346,13 @@ function createBotRunner({
 
     const forwardText = `${text}${attachPromptHint}`.trim();
 
+    const turnController = new AbortController();
     activeTurn = {
       cascadeId,
       chatId,
       aborted: false,
-      startedAt: Date.now()
+      startedAt: Date.now(),
+      abort: () => turnController.abort()
     };
 
     try {
@@ -370,7 +372,10 @@ function createBotRunner({
 
     try {
       while (running && activeTurn && !activeTurn.aborted && Date.now() < deadline) {
-        await sleepWithSignal(streamThrottleMs, pollController?.signal);
+        const sleepSignal = pollController?.signal
+          ? AbortSignal.any([pollController.signal, turnController.signal])
+          : turnController.signal;
+        await sleepWithSignal(streamThrottleMs, sleepSignal);
         if (!running || !activeTurn || activeTurn.aborted) break;
 
         let state;
@@ -594,6 +599,7 @@ function createBotRunner({
       followUpQueue.length = 0;
       if (activeTurn) {
         activeTurn.aborted = true;
+        activeTurn.abort?.();
       }
       const targetId = activeTurn?.cascadeId || memState.boundSessionId;
       if (!targetId) {

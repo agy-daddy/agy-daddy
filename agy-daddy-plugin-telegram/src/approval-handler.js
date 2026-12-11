@@ -1,6 +1,7 @@
 'use strict';
 
 const { redactToken } = require('./telegram-api');
+const { t, normalizeLang } = require('./i18n');
 
 const DEFAULT_CONFIRM_WINDOW_MS = 30 * 1000;
 const DEFAULT_NATIVE_APPROVAL_TTL_MS = 10 * 60 * 1000;
@@ -14,17 +15,19 @@ function formatShortWorktreePath(worktreePath) {
   return parts.slice(-2).join('/');
 }
 
-function formatRemainingTtl(expiresAt, nowMs = Date.now()) {
+function formatRemainingTtl(expiresAt, nowMs = Date.now(), locale = 'zh-CN') {
   if (!expiresAt) return '';
   const expMs = Date.parse(expiresAt);
   if (!Number.isFinite(expMs)) return '';
   const diffMs = expMs - nowMs;
-  if (diffMs <= 0) return '已超时';
+  if (diffMs <= 0) return t('approval.expired', {}, locale);
   const totalSec = Math.ceil(diffMs / 1000);
-  if (totalSec < 60) return `${totalSec} 秒`;
+  if (totalSec < 60) return t('approval.sec', { n: totalSec }, locale);
   const mins = Math.floor(totalSec / 60);
   const secs = totalSec % 60;
-  return secs > 0 ? `${mins} 分 ${secs} 秒` : `${mins} 分钟`;
+  return secs > 0
+    ? t('approval.minSec', { m: mins, s: secs }, locale)
+    : t('approval.min', { m: mins }, locale);
 }
 
 function isCriticalApproval(record = {}) {
@@ -67,29 +70,29 @@ function isCriticalApproval(record = {}) {
   return riskLevel === 'critical';
 }
 
-function buildCriticalConfirmWarning(record = {}) {
+function buildCriticalConfirmWarning(record = {}, locale = 'zh-CN') {
   const actionType = String(record?.actionType || '').trim();
   const payload = (record?.payload && typeof record.payload === 'object') ? record.payload : {};
 
   if (actionType === 'git.push.rollback') {
-    return '⚠️ 即将执行远端推送回滚（可能改写远端历史），请再次确认';
+    return t('approval.warnRollback', {}, locale);
   }
   if (actionType === 'git.push') {
     if (payload.force === true || payload.forceWithLease === true) {
-      return '⚠️ 即将强制覆盖远端历史，请再次确认';
+      return t('approval.warnForcePush', {}, locale);
     }
     const branch = String(payload.branch || payload.targetBranch || '').trim();
     if (branch === 'main' || branch === 'master') {
-      return `⚠️ 即将直接推送到受保护分支 ${branch}，请再次确认`;
+      return t('approval.warnProtectedBranch', { branch }, locale);
     }
   }
   if (actionType === 'git.removeWorktree' || actionType === 'worktree.remove') {
-    return '⚠️ 该 Worktree 存在未提交/未推送改动或强制删除，数据可能丢失，请再次确认';
+    return t('approval.warnWorktree', {}, locale);
   }
   if (actionType === 'github.mergePull') {
-    return '⚠️ PR 检查尚未全绿，强制合并存在风险，请再次确认';
+    return t('approval.warnMergeNotGreen', {}, locale);
   }
-  return '⚠️ 该操作属于极高危动作，请再次确认后果后执行';
+  return t('approval.warnCriticalGeneric', {}, locale);
 }
 
 function renderApprovalCard({
@@ -103,79 +106,80 @@ function renderApprovalCard({
   critical = false,
   sessionId = '',
   botToken = '',
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  locale = 'zh-CN'
 } = {}) {
   const lines = [];
   if (kind === 'host') {
-    lines.push(critical ? '🚨 [Agy-Daddy] 极高危操作审批（需二次确认）' : '⚠️ [Agy-Daddy] 高危操作审批');
-    if (title) lines.push(`标题: ${title}`);
+    lines.push(t(critical ? 'approval.cardHostCritical' : 'approval.cardHostNormal', {}, locale));
+    if (title) lines.push(t('approval.cardTitle', { title }, locale));
     if (actionType) {
-      const riskLabel = critical ? 'critical (极高危)' : (riskLevel || 'high');
-      lines.push(`动作: ${actionType} [${riskLabel}]`);
+      const riskLabel = critical ? t('approval.riskCritical', {}, locale) : (riskLevel || 'high');
+      lines.push(t('approval.cardAction', { actionType, riskLabel }, locale));
     }
     if (summary && summary !== title) {
-      lines.push(`摘要: ${summary}`);
+      lines.push(t('approval.cardSummary', { summary }, locale));
     }
     const shortPath = formatShortWorktreePath(worktreePath);
     if (shortPath) {
-      lines.push(`工作区: ${shortPath}`);
+      lines.push(t('approval.cardWorkspace', { path: shortPath }, locale));
     }
-    const ttlText = formatRemainingTtl(expiresAt, nowMs);
+    const ttlText = formatRemainingTtl(expiresAt, nowMs, locale);
     if (ttlText) {
-      lines.push(`剩余有效期: ${ttlText}`);
+      lines.push(t('approval.cardTtl', { ttl: ttlText }, locale));
     }
   } else {
-    lines.push('⚠️ [Agy-Daddy] 工具审批请求');
+    lines.push(t('approval.cardNativeHeader', {}, locale));
     if (sessionId) {
-      lines.push(`会话: ${String(sessionId).slice(0, 8)}`);
+      lines.push(t('approval.cardNativeSession', { session: String(sessionId).slice(0, 8) }, locale));
     }
-    lines.push(`操作: ${summary || title || '需要确认'}`);
+    lines.push(t('approval.cardNativeOp', { op: summary || title || t('approval.needsConfirm', {}, locale) }, locale));
   }
   return redactToken(lines.join('\n'), botToken);
 }
 
-function formatResolvedResultLine(recordOrOutcome = {}) {
+function formatResolvedResultLine(recordOrOutcome = {}, locale = 'zh-CN') {
   const status = String(recordOrOutcome?.status || recordOrOutcome?.decision || '').trim().toLowerCase();
   const channel = String(recordOrOutcome?.resolution?.channel || recordOrOutcome?.channel || '').trim();
-  const channelSuffix = channel ? `（来源: ${channel}）` : '';
+  const suffix = channel ? t('approval.channelSuffix', { channel }, locale) : '';
 
   if (status === 'approved' || status === 'allow') {
-    return `✅ 已批准${channelSuffix}`;
+    return t('approval.resolvedApproved', { suffix }, locale);
   }
   if (status === 'rejected' || status === 'deny') {
-    return `❌ 已拒绝${channelSuffix}`;
+    return t('approval.resolvedRejected', { suffix }, locale);
   }
   if (status === 'expired') {
-    return '⏱ 已超时自动拒绝 (fail-closed)';
+    return t('approval.resolvedExpired', {}, locale);
   }
   if (status === 'cancelled') {
-    return '🚫 已取消';
+    return t('approval.resolvedCancelled', {}, locale);
   }
-  return 'ℹ️ 该审批已在其他端处理';
+  return t('approval.resolvedElsewhere', {}, locale);
 }
 
-function buildHostInitialKeyboard(entry) {
+function buildHostInitialKeyboard(entry, locale = 'zh-CN') {
   const id = entry.approvalId;
   return {
     inline_keyboard: [[
       {
-        text: entry.critical ? '⚠️ 批准（需二次确认）' : '✅ 批准 / Approve',
+        text: t(entry.critical ? 'approval.btnApproveConfirm' : 'approval.btnApprove', {}, locale),
         callback_data: `hq:a:${id}`
       },
       {
-        text: entry.critical ? '❌ 拒绝' : '❌ 拒绝 / Reject',
+        text: t(entry.critical ? 'approval.btnRejectConfirm' : 'approval.btnReject', {}, locale),
         callback_data: `hq:r:${id}`
       }
     ]]
   };
 }
 
-function buildHostConfirmKeyboard(entry) {
+function buildHostConfirmKeyboard(entry, locale = 'zh-CN') {
   const id = entry.approvalId;
   return {
     inline_keyboard: [[
-      { text: '🔴 确认执行', callback_data: `hq:c:${id}` },
-      { text: '↩️ 返回取消', callback_data: `hq:b:${id}` }
+      { text: t('approval.btnConfirmExec', {}, locale), callback_data: `hq:c:${id}` },
+      { text: t('approval.btnBackCancel', {}, locale), callback_data: `hq:b:${id}` }
     ]]
   };
 }
@@ -211,10 +215,14 @@ function createApprovalManager({
     return getConfig?.()?.botToken || '';
   }
 
+  function getLocale() {
+    return normalizeLang(host);
+  }
+
   async function dismissMessage(entry, resultLine) {
     const client = getClient?.();
     if (!client || !entry?.chatId || !entry?.messageId) return;
-    const text = redactToken(`${entry.baseText}\n\n审批结果: ${resultLine}`, getBotToken());
+    const text = redactToken(`${entry.baseText}\n\n${t('approval.resultPrefix', { line: resultLine }, getLocale())}`, getBotToken());
     try {
       await client.editMessageText({
         chatId: entry.chatId,
@@ -238,6 +246,7 @@ function createApprovalManager({
     if (!client || !chatId) return false;
 
     const critical = isCriticalApproval(record);
+    const locale = getLocale();
     const baseText = renderApprovalCard({
       kind: 'host',
       title: record.title,
@@ -248,7 +257,8 @@ function createApprovalManager({
       expiresAt: record.expiresAt,
       critical,
       botToken: getBotToken(),
-      nowMs: nowFn()
+      nowMs: nowFn(),
+      locale
     });
 
     const entry = {
@@ -271,7 +281,7 @@ function createApprovalManager({
       chatId,
       text: baseText,
       disableNotification: getConfig?.()?.disableNotification === true,
-      replyMarkup: buildHostInitialKeyboard(entry)
+      replyMarkup: buildHostInitialKeyboard(entry, locale)
     });
 
     if (!sent?.ok) {
@@ -282,7 +292,7 @@ function createApprovalManager({
     entry.messageId = sent.result?.message_id ?? null;
     if (entry.status !== 'pending' && !entry.dismissed && entry.messageId) {
       entry.dismissed = true;
-      await dismissMessage(entry, formatResolvedResultLine(entry.resolvedRecord || { status: entry.status }));
+      await dismissMessage(entry, formatResolvedResultLine(entry.resolvedRecord || { status: entry.status }, getLocale()));
     }
     return true;
   }
@@ -300,7 +310,7 @@ function createApprovalManager({
 
     if (entry.dismissed) return true;
     entry.dismissed = true;
-    await dismissMessage(entry, formatResolvedResultLine(record));
+    await dismissMessage(entry, formatResolvedResultLine(record, getLocale()));
     return true;
   }
 
@@ -323,7 +333,7 @@ function createApprovalManager({
     if (!host?.approvals || typeof host.approvals.resolve !== 'function') {
       await client.answerCallbackQuery({
         callbackQueryId: cq.id,
-        text: '宿主不支持审批接口',
+        text: t('approval.hostUnsupported', {}, getLocale()),
         showAlert: true
       });
       return;
@@ -341,12 +351,13 @@ function createApprovalManager({
       entry.resolvedAt = nowFn();
       entry.confirmPending = null;
 
-      const label = decision === 'approved' ? '✅ 已批准' : '❌ 已拒绝';
+      const locale = getLocale();
+      const label = t(decision === 'approved' ? 'approval.toastApproved' : 'approval.toastRejected', {}, locale);
       await client.answerCallbackQuery({ callbackQueryId: cq.id, text: label });
 
       if (!entry.dismissed) {
         entry.dismissed = true;
-        const resultLine = formatResolvedResultLine(resolved || { status: decision, resolution: { channel: 'telegram' } });
+        const resultLine = formatResolvedResultLine(resolved || { status: decision, resolution: { channel: 'telegram' } }, locale);
         await dismissMessage(entry, resultLine);
       }
     } catch (err) {
@@ -364,18 +375,20 @@ function createApprovalManager({
         entry.resolvedAt = nowFn();
         entry.confirmPending = null;
 
-        await client.answerCallbackQuery({ callbackQueryId: cq.id, text: 'ℹ️ 该审批已在其他端处理' });
+        const locale = getLocale();
+        await client.answerCallbackQuery({ callbackQueryId: cq.id, text: t('approval.resolvedElsewhere', {}, locale) });
         if (!entry.dismissed) {
           entry.dismissed = true;
-          const resultLine = latest ? formatResolvedResultLine(latest) : 'ℹ️ 该审批已在其他端处理';
+          const resultLine = latest ? formatResolvedResultLine(latest, locale) : t('approval.resolvedElsewhere', {}, locale);
           await dismissMessage(entry, resultLine);
         }
         return;
       }
 
-      await client.answerCallbackQuery({ callbackQueryId: cq.id, text: '审批提交失败', showAlert: true });
+      const locale = getLocale();
+      await client.answerCallbackQuery({ callbackQueryId: cq.id, text: t('approval.submitFailed', {}, locale), showAlert: true });
       if (typeof sendSafeText === 'function') {
-        await sendSafeText(chatId, redactToken(`❌ 审批提交失败: ${err?.message || err}`, getBotToken()));
+        await sendSafeText(chatId, redactToken(t('approval.submitFailedMsg', { err: err?.message || err }, locale), getBotToken()));
       }
     }
   }
@@ -383,10 +396,16 @@ function createApprovalManager({
   async function handleHostCallback(action, approvalId, cq, chatId, userId) {
     const client = getClient?.();
     if (!client) return;
+    const locale = getLocale();
     const entry = hostApprovals.get(approvalId);
     if (!entry || entry.status !== 'pending') {
-      await client.answerCallbackQuery({ callbackQueryId: cq.id, text: '该审批已处理或已失效' });
+      await client.answerCallbackQuery({ callbackQueryId: cq.id, text: t('approval.staleOrInvalid', {}, locale) });
       return;
+    }
+
+    const targetMessageId = entry.messageId ?? cq?.message?.message_id ?? null;
+    if (!entry.messageId && targetMessageId) {
+      entry.messageId = targetMessageId;
     }
 
     if (action === 'r') {
@@ -397,15 +416,15 @@ function createApprovalManager({
 
     if (action === 'b') {
       entry.confirmPending = null;
-      if (entry.messageId) {
+      if (targetMessageId) {
         await client.editMessageText({
           chatId: entry.chatId,
-          messageId: entry.messageId,
+          messageId: targetMessageId,
           text: entry.baseText,
-          replyMarkup: buildHostInitialKeyboard(entry)
+          replyMarkup: buildHostInitialKeyboard(entry, locale)
         });
       }
-      await client.answerCallbackQuery({ callbackQueryId: cq.id, text: '已返回首屏' });
+      await client.answerCallbackQuery({ callbackQueryId: cq.id, text: t('approval.returnedHome', {}, locale) });
       return;
     }
 
@@ -422,22 +441,22 @@ function createApprovalManager({
         : now + confirmWindowMs;
 
       if (confirmExpiresAt <= now) {
-        await client.answerCallbackQuery({ callbackQueryId: cq.id, text: '该审批已处理或已失效' });
+        await client.answerCallbackQuery({ callbackQueryId: cq.id, text: t('approval.staleOrInvalid', {}, locale) });
         return;
       }
 
       entry.confirmPending = { expiresAt: confirmExpiresAt };
-      const warning = buildCriticalConfirmWarning(entry.record);
+      const warning = buildCriticalConfirmWarning(entry.record, locale);
       const confirmText = redactToken(`${entry.baseText}\n\n${warning}`, getBotToken());
-      if (entry.messageId) {
+      if (targetMessageId) {
         await client.editMessageText({
           chatId: entry.chatId,
-          messageId: entry.messageId,
+          messageId: targetMessageId,
           text: confirmText,
-          replyMarkup: buildHostConfirmKeyboard(entry)
+          replyMarkup: buildHostConfirmKeyboard(entry, locale)
         });
       }
-      await client.answerCallbackQuery({ callbackQueryId: cq.id, text: '请再次确认极高危操作' });
+      await client.answerCallbackQuery({ callbackQueryId: cq.id, text: t('approval.confirmPrompt', {}, locale) });
       return;
     }
 
@@ -450,15 +469,15 @@ function createApprovalManager({
       const now = nowFn();
       if (!entry.confirmPending || now > entry.confirmPending.expiresAt) {
         entry.confirmPending = null;
-        if (entry.messageId) {
+        if (targetMessageId) {
           await client.editMessageText({
             chatId: entry.chatId,
-            messageId: entry.messageId,
+            messageId: targetMessageId,
             text: entry.baseText,
-            replyMarkup: buildHostInitialKeyboard(entry)
+            replyMarkup: buildHostInitialKeyboard(entry, locale)
           });
         }
-        await client.answerCallbackQuery({ callbackQueryId: cq.id, text: '二次确认已过期，请重新点击批准' });
+        await client.answerCallbackQuery({ callbackQueryId: cq.id, text: t('approval.confirmExpired', {}, locale) });
         return;
       }
 
@@ -474,13 +493,15 @@ function createApprovalManager({
     if (sentNativeKeys.has(dedupeKey)) return false;
     sentNativeKeys.add(dedupeKey);
 
+    const locale = getLocale();
     const nativeId = `nt_${++nativeSeq}`;
     const baseText = renderApprovalCard({
       kind: 'native',
       sessionId: approval.cascadeId,
       summary: approval.summary,
       botToken: getBotToken(),
-      nowMs: nowFn()
+      nowMs: nowFn(),
+      locale
     });
 
     const entry = {
@@ -491,7 +512,7 @@ function createApprovalManager({
       cascadeId: approval.cascadeId,
       trajectoryId: approval.trajectoryId || approval.cascadeId,
       stepIndex: approval.stepIndex,
-      summary: approval.summary || '工具操作需要审批',
+      summary: approval.summary || t('approval.nativeSummaryFallback', {}, locale),
       resolved: false,
       dismissed: false,
       createdAt: nowFn()
@@ -505,8 +526,8 @@ function createApprovalManager({
       disableNotification: getConfig?.()?.disableNotification === true,
       replyMarkup: {
         inline_keyboard: [[
-          { text: '✅ 批准 / Approve', callback_data: `nt:a:${nativeId}` },
-          { text: '❌ 拒绝 / Reject', callback_data: `nt:r:${nativeId}` }
+          { text: t('approval.btnApprove', {}, locale), callback_data: `nt:a:${nativeId}` },
+          { text: t('approval.btnReject', {}, locale), callback_data: `nt:r:${nativeId}` }
         ]]
       }
     });
@@ -518,22 +539,24 @@ function createApprovalManager({
   }
 
   async function reconcileNativeApprovals(cascadeId, currentPendingApproval = null) {
+    const locale = getLocale();
     for (const entry of nativeApprovals.values()) {
       if (entry.cascadeId !== cascadeId || entry.resolved || entry.dismissed) continue;
       if (currentPendingApproval && currentPendingApproval.stepIndex === entry.stepIndex) continue;
       entry.resolved = true;
       entry.dismissed = true;
-      await dismissMessage(entry, 'ℹ️ 该审批已在其他端处理');
+      await dismissMessage(entry, t('approval.resolvedElsewhere', {}, locale));
     }
   }
 
   async function handleNativeCallback(action, nativeId, cq, chatId, rpcBridge, formatRpcError) {
     const client = getClient?.();
     if (!client) return;
+    const locale = getLocale();
     const entry = nativeApprovals.get(nativeId);
     const expired = !entry || entry.resolved || (nowFn() - entry.createdAt > nativeTtlMs);
     if (expired) {
-      await client.answerCallbackQuery({ callbackQueryId: cq.id, text: '该审批已处理或已失效' });
+      await client.answerCallbackQuery({ callbackQueryId: cq.id, text: t('approval.staleOrInvalid', {}, locale) });
       return;
     }
 
@@ -544,8 +567,8 @@ function createApprovalManager({
         trajectoryId: entry.trajectoryId
       });
       const label = res.alreadyResolved
-        ? 'ℹ️ 该审批已在其他端处理'
-        : (decision === 'allow' ? '✅ 已批准' : '❌ 已拒绝');
+        ? t('approval.resolvedElsewhere', {}, locale)
+        : t(decision === 'allow' ? 'approval.toastApproved' : 'approval.toastRejected', {}, locale);
       await client.answerCallbackQuery({ callbackQueryId: cq.id, text: label });
       const msgId = cq.message?.message_id || entry.messageId;
       if (msgId && !entry.dismissed) {
@@ -555,9 +578,9 @@ function createApprovalManager({
       }
     } catch (err) {
       entry.resolved = false;
-      await client.answerCallbackQuery({ callbackQueryId: cq.id, text: '审批提交失败', showAlert: true });
+      await client.answerCallbackQuery({ callbackQueryId: cq.id, text: t('approval.submitFailed', {}, locale), showAlert: true });
       if (typeof sendSafeText === 'function') {
-        await sendSafeText(chatId, redactToken(`❌ 审批提交失败: ${formatRpcError(err)}`, getBotToken()));
+        await sendSafeText(chatId, redactToken(t('approval.submitFailedMsg', { err: formatRpcError(err, locale) }, locale), getBotToken()));
       }
     }
   }
@@ -581,7 +604,7 @@ function createApprovalManager({
       return;
     }
 
-    await client.answerCallbackQuery({ callbackQueryId: cq.id, text: '该审批已处理或已失效' });
+    await client.answerCallbackQuery({ callbackQueryId: cq.id, text: t('approval.staleOrInvalid', {}, getLocale()) });
   }
 
   function clearAll() {

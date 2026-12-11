@@ -33,11 +33,42 @@ function getLocaleDict(locale = 'zh-CN') {
   return LOCALE_EN;
 }
 
-function t(locale, key, fallback = '') {
+function t(locale, key, fallbackOrVars = '', varsArg = null) {
   const dict = getLocaleDict(locale);
-  if (Object.prototype.hasOwnProperty.call(dict, key)) return dict[key];
-  if (Object.prototype.hasOwnProperty.call(LOCALE_ZH_CN, key)) return LOCALE_ZH_CN[key];
-  return fallback;
+  let text = Object.prototype.hasOwnProperty.call(dict, key)
+    ? dict[key]
+    : (Object.prototype.hasOwnProperty.call(LOCALE_ZH_CN, key) ? LOCALE_ZH_CN[key] : null);
+  let vars = varsArg;
+  if (fallbackOrVars && typeof fallbackOrVars === 'object') {
+    vars = fallbackOrVars;
+  } else if (text === null) {
+    text = fallbackOrVars;
+  }
+  if (text === null || text === undefined) text = '';
+  if (vars && typeof vars === 'object') {
+    text = String(text).replace(/\{([a-zA-Z0-9_]+)\}/g, (_, k) => (
+      Object.prototype.hasOwnProperty.call(vars, k) && vars[k] != null ? String(vars[k]) : ''
+    ));
+  }
+  return text;
+}
+
+function normalizeQuotaLocale(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  if (s === 'en' || s.startsWith('en-') || s.startsWith('en_')) return 'en';
+  if (s.startsWith('zh')) return 'zh-CN';
+  return '';
+}
+
+function extractLocaleFromState(raw) {
+  if (!raw) return '';
+  if (typeof raw === 'string') return normalizeQuotaLocale(raw);
+  if (typeof raw === 'object') {
+    const target = raw.value && typeof raw.value === 'object' ? raw.value : raw;
+    return normalizeQuotaLocale(target.locale || target.bcp47 || target.lang || target.language || '');
+  }
+  return '';
 }
 
 const MIN_POLL_INTERVAL_MS = 30000;
@@ -142,13 +173,13 @@ function isOlderSnapshot(candidate, current) {
   return candTs < curTs;
 }
 
-function formatBackoffChipText(backoff, nowMs) {
+function formatBackoffChipText(backoff, nowMs, locale = 'zh-CN') {
   const statusCode = Number(backoff?.statusCode || 429);
   const untilMs = Number(backoff?.backoffUntilMs);
   const hasUntil = Number.isFinite(untilMs) && untilMs > 0;
   const rawRemainMs = hasUntil ? untilMs - nowMs : Number(backoff?.retryAfterMs || 0);
   const mins = Math.max(1, Math.ceil(Math.max(0, rawRemainMs) / 60000));
-  return `请求受限 (HTTP ${statusCode} · 约 ${mins} 分钟后重试)`;
+  return t(locale, 'panel.rateLimited', { code: statusCode, mins });
 }
 
 function detectRemoteSshEnvironment({ document: doc, window: win, hostDom, isRemoteSsh } = {}) {
@@ -213,7 +244,10 @@ function formatPoolStatText(bucket, displayMode = 'remaining') {
 }
 
 function formatQuotaBadgeText(snapshot, optionsOrShowCountdown = true) {
-  if (!snapshot) return '额度 --';
+  if (!snapshot) {
+    const loc = (optionsOrShowCountdown && typeof optionsOrShowCountdown === 'object' && optionsOrShowCountdown.locale) || 'zh-CN';
+    return t(loc, 'unit.loading', '额度 --');
+  }
   let countdownMode = 'both';
   let displayMode = 'remaining';
   if (typeof optionsOrShowCountdown === 'boolean') {
@@ -578,12 +612,16 @@ async function mount(ctx, options = {}) {
     disposers.push(stopQuotaStyles);
   }
 
+  let cachedHostLocale = '';
+
   function resolveActiveLocale() {
+    if (cachedHostLocale) return cachedHostLocale;
+    const fromState = extractLocaleFromState(ctx.state?.get?.('state:host.locale@1'));
+    if (fromState) return fromState;
     if (options.locale) return String(options.locale);
     if (ctx.locale) return String(ctx.locale);
     if (ctx.i18n?.locale) return String(ctx.i18n.locale);
     if (docRef?.documentElement?.lang) return String(docRef.documentElement.lang);
-    if (globalThis.navigator?.language) return String(globalThis.navigator?.language);
     return 'zh-CN';
   }
 
@@ -812,21 +850,21 @@ async function mount(ctx, options = {}) {
     return backoffUntilMs > nowMs;
   }
 
-  function formatSummaryChipText(remainingFrac, fallbackRemainText, fallbackUsedText) {
+  function formatSummaryChipText(remainingFrac, fallbackRemainText, fallbackUsedText, locale = resolveActiveLocale()) {
     const isUsed = settings.quotaDisplayMode === 'used';
     if (typeof remainingFrac === 'number' && Number.isFinite(remainingFrac)) {
       return isUsed
-        ? `已用最多 ${formatQuotaDisplayPercent(remainingFrac, 'used')}`
-        : `剩余最少 ${formatQuotaDisplayPercent(remainingFrac, 'remaining')}`;
+        ? t(locale, 'panel.summaryUsedMax', { pct: formatQuotaDisplayPercent(remainingFrac, 'used') })
+        : t(locale, 'panel.summaryRemainMin', { pct: formatQuotaDisplayPercent(remainingFrac, 'remaining') });
     }
     return isUsed ? (fallbackUsedText || '--') : (fallbackRemainText || '--');
   }
 
   function renderPanel() {
     if (!panelNode) return;
-    const isUsedMode = settings.quotaDisplayMode === 'used';
-    const modeLabel = isUsedMode ? '已用' : '剩余';
     const activeLocale = resolveActiveLocale();
+    const isUsedMode = settings.quotaDisplayMode === 'used';
+    const modeLabel = isUsedMode ? t(activeLocale, 'panel.used', '已用') : t(activeLocale, 'panel.remaining', '剩余');
     const consentPending = isCliConsentPending();
     const panelDoc = panelNode.ownerDocument || docRef || globalThis.document;
     if (!panelDoc?.createElement) {
@@ -835,23 +873,23 @@ async function mount(ctx, options = {}) {
         lines.push(`${t(activeLocale, 'cli.consent.title')}: ${t(activeLocale, 'cli.consent.body')}`);
       }
       if (!latestSnapshot || !latestSnapshot.pools?.length) {
-        if (latestSnapshot?.backoff?.active) lines.push(formatBackoffChipText(latestSnapshot.backoff, nowFn()));
+        if (latestSnapshot?.backoff?.active) lines.push(formatBackoffChipText(latestSnapshot.backoff, nowFn(), activeLocale));
         if (latestSnapshot?.cliStatus?.message) lines.push(latestSnapshot.cliStatus.message);
         if (!lines.length || (!latestSnapshot?.backoff?.active && !latestSnapshot?.cliStatus?.message)) {
-          lines.push('暂无配额数据。');
+          lines.push(t(activeLocale, 'panel.noData'));
         }
         panelNode.textContent = lines.join('\n');
         return;
       }
-      if (latestSnapshot.backoff?.active) lines.push(formatBackoffChipText(latestSnapshot.backoff, nowFn()));
+      if (latestSnapshot.backoff?.active) lines.push(formatBackoffChipText(latestSnapshot.backoff, nowFn(), activeLocale));
       if (latestSnapshot.source === 'cli') lines.push(t(activeLocale, 'cli.badge.source'));
-      if (latestSnapshot.ultraSubTier) lines.push(`订阅倍率: Ultra ${latestSnapshot.ultraSubTier} (${latestSnapshot.quotaMultiplier}x)`);
-      const ovText = formatSummaryChipText(latestSnapshot.tightestFraction, latestSnapshot.tightestPercentText, latestSnapshot.highestUsedPercentText);
-      if (ovText && ovText !== '--') lines.push(`最低可用: ${ovText}`);
+      if (latestSnapshot.ultraSubTier) lines.push(t(activeLocale, 'panel.subTier', { tier: latestSnapshot.ultraSubTier, mult: latestSnapshot.quotaMultiplier }));
+      const ovText = formatSummaryChipText(latestSnapshot.tightestFraction, latestSnapshot.tightestPercentText, latestSnapshot.highestUsedPercentText, activeLocale);
+      if (ovText && ovText !== '--') lines.push(t(activeLocale, 'panel.lowestAvail', { text: ovText }));
       for (const p of latestSnapshot.pools) {
         const fiveTxt = p.fiveHourBucket ? `5h ${modeLabel}:${formatPoolStatText(p.fiveHourBucket, settings.quotaDisplayMode)}` : '';
-        const wkTxt = p.weeklyBucket ? `每周 ${modeLabel}:${formatPoolStatText(p.weeklyBucket, settings.quotaDisplayMode)}` : '';
-        const poolSummary = formatSummaryChipText(p.tightestFraction, p.tightestPercentText, p.highestUsedPercentText);
+        const wkTxt = p.weeklyBucket ? `${t(activeLocale, 'panel.weeklyPrefix', { mode: modeLabel })}${formatPoolStatText(p.weeklyBucket, settings.quotaDisplayMode)}` : '';
+        const poolSummary = formatSummaryChipText(p.tightestFraction, p.tightestPercentText, p.highestUsedPercentText, activeLocale);
         lines.push(`${p.title} [${poolSummary}]: ${[fiveTxt, wkTxt].filter(Boolean).join(' | ')}`);
       }
       panelNode.textContent = lines.join('\n');
@@ -866,10 +904,11 @@ async function mount(ctx, options = {}) {
     const overviewChipText = formatSummaryChipText(
       latestSnapshot?.tightestFraction,
       latestSnapshot?.tightestPercentText,
-      latestSnapshot?.highestUsedPercentText
+      latestSnapshot?.highestUsedPercentText,
+      activeLocale
     );
     if (latestSnapshot && overviewChipText && overviewChipText !== '--') {
-      const chip = buildEl(panelDoc, 'span', 'ag-chip', `最低可用: ${overviewChipText}`);
+      const chip = buildEl(panelDoc, 'span', 'ag-chip', t(activeLocale, 'panel.lowestAvail', { text: overviewChipText }));
       const tone = fractionTone(latestSnapshot.tightestFraction);
       if (tone !== 'ok') chip.setAttribute('data-tone', tone);
       chipsWrap.appendChild(chip);
@@ -886,7 +925,7 @@ async function mount(ctx, options = {}) {
       chipsWrap.appendChild(tierChip);
     }
     if (latestSnapshot?.backoff?.active) {
-      const backoffChip = buildEl(panelDoc, 'span', 'ag-chip', formatBackoffChipText(latestSnapshot.backoff, nowFn()));
+      const backoffChip = buildEl(panelDoc, 'span', 'ag-chip', formatBackoffChipText(latestSnapshot.backoff, nowFn(), activeLocale));
       backoffChip.setAttribute('data-tone', 'warn');
       chipsWrap.appendChild(backoffChip);
     }
@@ -911,7 +950,7 @@ async function mount(ctx, options = {}) {
       const modelsBtn = buildEl(panelDoc, 'button', 'ag-btn');
       modelsBtn.type = 'button';
       modelsBtn.setAttribute('data-quota-open-models', 'true');
-      modelsBtn.textContent = '模型设置';
+      modelsBtn.textContent = t(activeLocale, 'panel.modelsBtn', '模型设置');
       modelsBtn.addEventListener('click', () => {
         lastActivityAt = nowFn();
         isIdle = false;
@@ -928,7 +967,7 @@ async function mount(ctx, options = {}) {
     refreshIcon.setAttribute('aria-hidden', 'true');
     refreshIcon.innerHTML = '<svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
     refreshBtn.appendChild(refreshIcon);
-    refreshBtn.appendChild(buildEl(panelDoc, 'span', '', isManualRefreshing ? '刷新中...' : '刷新'));
+    refreshBtn.appendChild(buildEl(panelDoc, 'span', '', isManualRefreshing ? t(activeLocale, 'panel.refreshing', '刷新中...') : t(activeLocale, 'panel.refresh', '刷新')));
     refreshBtn.addEventListener('click', () => {
       lastActivityAt = nowFn();
       isIdle = false;
@@ -1317,8 +1356,8 @@ async function mount(ctx, options = {}) {
       const errCard = buildEl(panelDoc, 'div', 'settings-card-box ag-quota-status-card');
       errCard.setAttribute('data-tone', 'danger');
       errCard.setAttribute('role', 'alert');
-      errCard.appendChild(buildEl(panelDoc, 'div', 'ag-quota-status-title', '配额刷新失败'));
-      errCard.appendChild(buildEl(panelDoc, 'div', 'ag-quota-status-desc', `${lastRefreshError}，请稍后点击右上角「刷新」重试。`));
+      errCard.appendChild(buildEl(panelDoc, 'div', 'ag-quota-status-title', t(activeLocale, 'panel.refreshFailed', '配额刷新失败')));
+      errCard.appendChild(buildEl(panelDoc, 'div', 'ag-quota-status-desc', t(activeLocale, 'panel.refreshFailedHint', { error: lastRefreshError })));
       panelNode.appendChild(errCard);
     }
 
@@ -1368,15 +1407,15 @@ async function mount(ctx, options = {}) {
       } else if (latestSnapshot.cliStatus.state === 'circuit-breaker') {
         statusText = t(activeLocale, 'cli.status.circuitBreaker', statusText);
       }
-      statusCard.appendChild(buildEl(panelDoc, 'div', 'ag-quota-status-title', isDangerStatus ? '配额源异常' : '配额源提示'));
+      statusCard.appendChild(buildEl(panelDoc, 'div', 'ag-quota-status-title', isDangerStatus ? t(activeLocale, 'panel.sourceError', '配额源异常') : t(activeLocale, 'panel.sourceWarn', '配额源提示')));
       statusCard.appendChild(buildEl(panelDoc, 'div', 'ag-quota-status-desc', statusText));
       panelNode.appendChild(statusCard);
     }
 
     if (!latestSnapshot || !latestSnapshot.pools?.length) {
       const empty = buildEl(panelDoc, 'div', 'settings-card-box ag-quota-empty');
-      empty.appendChild(buildEl(panelDoc, 'div', 'ag-card-title', '暂无配额数据'));
-      empty.appendChild(buildEl(panelDoc, 'div', 'ag-muted', '请确认 Antigravity 登录状态正常，或点击右上角「刷新」重新拉取。'));
+      empty.appendChild(buildEl(panelDoc, 'div', 'ag-card-title', t(activeLocale, 'panel.noData', '暂无配额数据')));
+      empty.appendChild(buildEl(panelDoc, 'div', 'ag-muted', t(activeLocale, 'panel.noDataHint')));
       panelNode.appendChild(empty);
       return;
     }
@@ -1394,7 +1433,7 @@ async function mount(ctx, options = {}) {
 
       const rows = [];
       if (p.fiveHourBucket) rows.push({ prefix: `5h ${modeLabel}:`, bucket: p.fiveHourBucket });
-      if (p.weeklyBucket) rows.push({ prefix: `每周 ${modeLabel}:`, bucket: p.weeklyBucket });
+      if (p.weeklyBucket) rows.push({ prefix: t(activeLocale, 'panel.weeklyPrefix', { mode: modeLabel }), bucket: p.weeklyBucket });
       if (!rows.length && Array.isArray(p.buckets)) {
         for (const b of p.buckets) rows.push({ prefix: `${b.windowShort || b.windowKey} ${modeLabel}:`, bucket: b });
       }
@@ -1410,7 +1449,7 @@ async function mount(ctx, options = {}) {
         const barRow = buildEl(panelDoc, 'div', 'ag-bar-row');
         const meta = buildEl(panelDoc, 'div', 'ag-bar-meta');
         meta.appendChild(buildEl(panelDoc, 'span', '', `${r.prefix} ${statText}`));
-        meta.appendChild(buildEl(panelDoc, 'span', 'ag-muted', b.countdownText ? `重置 ${b.countdownText}` : (b.resetTimeText || '')));
+        meta.appendChild(buildEl(panelDoc, 'span', 'ag-muted', b.countdownText ? t(activeLocale, 'panel.resetPrefix', { text: b.countdownText }) : (b.resetTimeText || '')));
         barRow.appendChild(meta);
 
         const track = buildEl(panelDoc, 'div', 'ag-progress-track');
@@ -1442,9 +1481,11 @@ async function mount(ctx, options = {}) {
         unitNode.style.removeProperty?.('display');
       }
     }
+    const activeLocale = resolveActiveLocale();
     const text = formatQuotaBadgeText(latestSnapshot, {
       topbarCountdownMode: settings.topbarCountdownMode,
-      quotaDisplayMode: settings.quotaDisplayMode
+      quotaDisplayMode: settings.quotaDisplayMode,
+      locale: activeLocale
     });
     const minFrac = [latestSnapshot?.gemini?.remainingFraction, latestSnapshot?.claude?.remainingFraction]
       .filter((v) => typeof v === 'number')
@@ -1453,13 +1494,15 @@ async function mount(ctx, options = {}) {
     const accentColor = ruleMatch.matched ? ruleMatch.color : '';
     const unitTone = ruleMatch.matched ? ruleMatch.tone : '';
     const iconSvg = buildQuotaDotSvg(minFrac, accentColor);
-    const baseTitle = settings.quotaDisplayMode === 'used' ? '额度监控 · 已使用' : '额度监控 · 剩余';
+    const baseTitle = settings.quotaDisplayMode === 'used'
+      ? t(activeLocale, 'unit.titleUsed', '额度监控 · 已使用')
+      : t(activeLocale, 'unit.titleRemaining', '额度监控 · 剩余');
     let title = ruleMatch.matched
-      ? `${baseTitle} · 命中规则: ${ruleMatch.rule.summary}`
+      ? `${baseTitle}${t(activeLocale, 'unit.ruleMatched', { summary: ruleMatch.rule.summary })}`
       : baseTitle;
     if (latestSnapshot?.backoff?.active) {
       const statusCode = Number(latestSnapshot.backoff.statusCode || 429);
-      title = `${title} · 请求受限 (HTTP ${statusCode})`;
+      title = `${title}${t(activeLocale, 'unit.backoff', { code: statusCode })}`;
     }
 
     if (typeof ctx.topbar?.updateUnit === 'function') {
@@ -1740,7 +1783,7 @@ async function mount(ctx, options = {}) {
   popover = ctx.topbar.registerPopover({
     id: 'quota-panel',
     anchorId: 'quota',
-    title: '额度监控',
+    title: t(resolveActiveLocale(), 'panel.title', '额度监控'),
     render(bodyNode) {
       bodyNode.id = 'agy-quota-panel';
       panelNode = bodyNode;
@@ -1881,6 +1924,27 @@ async function mount(ctx, options = {}) {
 
   if (settings.quotaUsageEnabled) {
     void syncCliConsentStatus();
+  }
+
+  const applyLocaleValue = (val) => {
+    if (isDisposed) return;
+    const next = extractLocaleFromState(val);
+    if (!next || next === cachedHostLocale) return;
+    cachedHostLocale = next;
+    try {
+      popover?.setTitle?.(t(resolveActiveLocale(), 'panel.title', '额度监控'));
+    } catch {}
+    renderPanel();
+    void renderUnit();
+  };
+  if (typeof ctx.state?.get === 'function') {
+    try {
+      Promise.resolve(ctx.state.get('state:host.locale@1')).then(applyLocaleValue).catch(() => {});
+    } catch {}
+  }
+  if (typeof ctx.state?.subscribe === 'function') {
+    const stopLocaleSub = ctx.state.subscribe('state:host.locale@1', applyLocaleValue);
+    if (typeof stopLocaleSub === 'function') disposers.push(stopLocaleSub);
   }
 
   syncPollSchedule();

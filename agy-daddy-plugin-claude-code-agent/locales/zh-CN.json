@@ -1,4 +1,8 @@
 {
   "plugin.displayName": "Claude Code 外部智能体",
-  "plugin.description": "通过 ACP 桥接接入本机或 WSL 中的 Claude Code CLI，支持全量运行时与脱敏认证探测、Worktree 权限边界与零落盘结果交接"
+  "plugin.description": "通过 ACP 桥接接入本机或 WSL 中的 Claude Code CLI，支持全量运行时与脱敏认证探测、Worktree 权限边界与零落盘结果交接",
+  "node.browseBinPrompt": "选择 claude 可执行文件",
+  "node.browseBridgePrompt": "选择 claude-agent-acp 可执行文件",
+  "node.cliNotFound": "未检测到 claude CLI。请先安装 Claude Code CLI 并在插件设置点击「重新检测」，或手动指定 binPath。",
+  "node.bridgeNotFound": "未检测到 ACP 桥接（claude-agent-acp）。请运行 npm install -g {pkg}，或在插件设置中开启「允许 npx 按需拉起」。"
 }

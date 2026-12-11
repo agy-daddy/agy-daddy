@@ -505,6 +505,7 @@ function createWorkspaceDiffDrawer({ ctx, doc, t, getSettings, onOpenFileInOmni 
   let abortCtrl = null;
   let deliveryBar = null;
   let activeRepoRoot = '';
+  let lastOpenOpts = {};
 
   function close() {
     openState = false;
@@ -740,13 +741,20 @@ function createWorkspaceDiffDrawer({ ctx, doc, t, getSettings, onOpenFileInOmni 
   }
 
   async function open(opts = {}) {
+    lastOpenOpts = opts || {};
     openState = true;
-    await renderDrawer(opts);
+    await renderDrawer(lastOpenOpts);
+  }
+
+  async function refreshLocale() {
+    if (!openState) return;
+    await renderDrawer(lastOpenOpts);
   }
 
   return {
     open,
     close,
+    refreshLocale,
     isOpen: () => openState,
     getHostElement: () => hostEl,
     dispose: close

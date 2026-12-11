@@ -1,5 +1,6 @@
 'use strict';
 
+const { t } = require('./i18n');
 const TELEGRAM_API_ORIGIN = 'https://api.telegram.org';
 const DEFAULT_TIMEOUT_MS = 4000;
 const DEFAULT_POLL_TIMEOUT_SEC = 25;
@@ -110,14 +111,15 @@ function createTelegramClient({
   sleepImpl = defaultSleep,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   maxRetries = DEFAULT_MAX_RETRIES,
-  retryDelayMs = DEFAULT_RETRY_DELAY_MS
+  retryDelayMs = DEFAULT_RETRY_DELAY_MS,
+  locale = 'zh-CN'
 } = {}) {
   const token = String(botToken || '').trim();
   if (!BOT_TOKEN_RE.test(token)) {
-    throw new Error('INVALID_CONFIG: Bot Token 格式无效');
+    throw new Error(t('err.invalidTokenShort', {}, locale));
   }
   if (typeof fetchImpl !== 'function') {
-    throw new Error('FETCH_UNAVAILABLE: 当前运行时缺少 fetch 实现');
+    throw new Error(t('err.fetchUnavailable', {}, locale));
   }
 
   async function requestRaw(endpoint, init, opts = {}) {

@@ -22,38 +22,41 @@ const {
 } = require('./pulse-capsule');
 const { CONTEXT_PANEL_CSS } = require('./panel-styles');
 const { createStreamSpeedTracker } = require('./stream-speed-tracker');
+const {
+  normalizeLocale,
+  extractLocaleFromState,
+  resolveLocale,
+  t,
+  translateAlertMessage,
+  translateCacheDiag
+} = require('./i18n');
 
 let disposers = [];
 
-const GROUP_LABELS = Object.freeze({
-  system: '系统',
-  user: '用户',
-  assistant: '回复',
-  tool: '工具',
-  thinking: '思考'
+const STATUS_BADGE_TONES = Object.freeze({
+  estimated: 'muted',
+  exceeded: 'danger',
+  network: 'danger',
+  quota_exhausted: 'danger',
+  rate_limited: 'warn',
+  auth_error: 'danger',
+  service_unavailable: 'warn',
+  canceled: 'muted',
+  failed: 'danger'
 });
 
-const STATUS_BADGE_MAP = Object.freeze({
-  estimated: { text: '估算', tone: 'muted' },
-  exceeded: { text: '窗口超限', tone: 'danger' },
-  network: { text: '网络异常', tone: 'danger' },
-  quota_exhausted: { text: '额度耗尽', tone: 'danger' },
-  rate_limited: { text: '请求限流', tone: 'warn' },
-  auth_error: { text: '认证异常', tone: 'danger' },
-  service_unavailable: { text: '服务过载', tone: 'warn' },
-  canceled: { text: '已取消', tone: 'muted' },
-  failed: { text: '请求失败', tone: 'danger' }
-});
-
-function formatStatusBadge(snap, liveSpeed = null) {
+function formatStatusBadge(snap, liveSpeed = null, locale = 'zh-CN') {
+  const norm = normalizeLocale(locale) || 'zh-CN';
   if (liveSpeed?.active) {
-    return { text: '流式生成中', tone: '' };
+    return { text: t(norm, 'status.streaming'), tone: '' };
   }
   const status = String(snap?.status || '').trim();
   if (!status || status === 'reported' || status === 'idle' || status === 'pending') {
     return null;
   }
-  return STATUS_BADGE_MAP[status] || null;
+  const tone = STATUS_BADGE_TONES[status];
+  if (tone === undefined) return null;
+  return { text: t(norm, `status.${status}`), tone };
 }
 
 const OFFICIAL_CONTEXT_INDICATOR_SELECTOR = '[data-testid="context-usage-indicator"]';
@@ -156,14 +159,15 @@ function resolveGroupTokens(groupVal) {
   return Number(groupVal.tokens ?? groupVal.high ?? groupVal.low ?? 0) || 0;
 }
 
-function buildSortedGroups(groupsObj) {
+function buildSortedGroups(groupsObj, locale = 'zh-CN') {
   if (!groupsObj || typeof groupsObj !== 'object') return [];
+  const norm = normalizeLocale(locale) || 'zh-CN';
   const defs = [
-    { key: 'system', label: GROUP_LABELS.system, val: resolveGroupTokens(groupsObj.system), present: groupsObj.system !== undefined },
-    { key: 'user', label: GROUP_LABELS.user, val: resolveGroupTokens(groupsObj.user), present: groupsObj.user !== undefined },
-    { key: 'assistant', label: GROUP_LABELS.assistant, val: resolveGroupTokens(groupsObj.assistant), present: groupsObj.assistant !== undefined },
-    { key: 'tool', label: GROUP_LABELS.tool, val: resolveGroupTokens(groupsObj.tool ?? groupsObj.tools), present: groupsObj.tool !== undefined || groupsObj.tools !== undefined },
-    { key: 'thinking', label: GROUP_LABELS.thinking, val: resolveGroupTokens(groupsObj.thinking ?? groupsObj.summaries), present: groupsObj.thinking !== undefined || groupsObj.summaries !== undefined }
+    { key: 'system', label: t(norm, 'group.system'), val: resolveGroupTokens(groupsObj.system), present: groupsObj.system !== undefined },
+    { key: 'user', label: t(norm, 'group.user'), val: resolveGroupTokens(groupsObj.user), present: groupsObj.user !== undefined },
+    { key: 'assistant', label: t(norm, 'group.assistant'), val: resolveGroupTokens(groupsObj.assistant), present: groupsObj.assistant !== undefined },
+    { key: 'tool', label: t(norm, 'group.tool'), val: resolveGroupTokens(groupsObj.tool ?? groupsObj.tools), present: groupsObj.tool !== undefined || groupsObj.tools !== undefined },
+    { key: 'thinking', label: t(norm, 'group.thinking'), val: resolveGroupTokens(groupsObj.thinking ?? groupsObj.summaries), present: groupsObj.thinking !== undefined || groupsObj.summaries !== undefined }
   ].filter((d) => d.present);
 
   const hasNonZero = defs.some((d) => d.val > 0);
@@ -172,48 +176,75 @@ function buildSortedGroups(groupsObj) {
     .sort((a, b) => b.val - a.val);
 }
 
-function formatAttachmentMeta(attachments) {
+function formatAttachmentMeta(attachments, locale = 'zh-CN') {
+  const norm = normalizeLocale(locale) || 'zh-CN';
   const count = Number(attachments?.totals?.count || 0);
   const high = Number(attachments?.totals?.high || 0);
-  if (count <= 0) return '无附件';
-  return high > 0 ? `附件 ${count} 项 · 约 ${formatTokensShort(high)}` : `附件 ${count} 项`;
+  if (count <= 0) return t(norm, 'att.none');
+  return high > 0
+    ? t(norm, 'att.countWithTokens', { count, tokens: formatTokensShort(high) })
+    : t(norm, 'att.countOnly', { count });
 }
 
 function renderPanelHtml(snapshot, onRescan, liveSpeed = null, opts = {}) {
+  const locale = normalizeLocale(opts?.locale) || 'zh-CN';
   if (!snapshot || !snapshot.hasSession) {
-    return '当前无活跃对话，点击刷新开始采样';
+    return t(locale, 'panel.noSessionText');
   }
   const su = snapshot.sessionUsage || {};
   const sessionTotal = su.totalTokens ?? snapshot.used ?? 0;
   const speedText = liveSpeed?.active
-    ? (liveSpeed.tps ? `~${formatSpeedCompact(liveSpeed.tps)} (流式估算)` : '生成中…')
+    ? (liveSpeed.tps ? t(locale, 'text.streamingEst', { speed: formatSpeedCompact(liveSpeed.tps) }) : t(locale, 'speed.generating'))
     : (snapshot.speed?.tps ? `${snapshot.speed.tps} tok/s` : '--');
-  const badge = formatStatusBadge(snapshot, liveSpeed);
+  const badge = formatStatusBadge(snapshot, liveSpeed, locale);
   const statusStr = badge ? ` (${badge.text})` : '';
   const lines = [
-    `模型: ${snapshot.model || 'Unknown'}${statusStr}`,
-    `上下文窗口: ${formatTokensShort(snapshot.used)} / ${formatTokensShort(snapshot.budget)} (${snapshot.percent ?? '--'}%) · 剩余 ${snapshot.remainPercent ?? '--'}%`,
-    `单轮缓存: 命中 ${snapshot.cacheHitRate ?? 0}% (${formatTokensShort(snapshot.cachedTokens)} / ${formatTokensShort(snapshot.inputTokens)})`,
-    `本对话累计: ${formatTokensShort(sessionTotal)} · 输出 ${formatTokensShort(su.outputTokens ?? snapshot.outputTokens)} · 缓存读 ${formatTokensShort(su.cachedTokens ?? snapshot.cachedTokens)} · ${su.callsCount || 0} 次`
+    t(locale, 'text.lineModel', { model: snapshot.model || 'Unknown', status: statusStr }),
+    t(locale, 'text.lineWindow', {
+      used: formatTokensShort(snapshot.used),
+      budget: formatTokensShort(snapshot.budget),
+      pct: snapshot.percent ?? '--',
+      remain: snapshot.remainPercent ?? '--'
+    }),
+    t(locale, 'text.lineCache', {
+      rate: snapshot.cacheHitRate ?? 0,
+      cached: formatTokensShort(snapshot.cachedTokens),
+      input: formatTokensShort(snapshot.inputTokens)
+    }),
+    t(locale, 'text.lineSession', {
+      total: formatTokensShort(sessionTotal),
+      out: formatTokensShort(su.outputTokens ?? snapshot.outputTokens),
+      cached: formatTokensShort(su.cachedTokens ?? snapshot.cachedTokens),
+      calls: su.callsCount || 0
+    })
   ];
   if (opts?.showCost !== false && snapshot.showCost !== false) {
     const costInfo = formatReferenceCost(snapshot.referenceCost);
     if (costInfo && costInfo.hasCost) {
-      lines.push(`参考费用: ${costInfo.displayText} (${costInfo.currency})`);
+      lines.push(t(locale, 'text.lineCost', { display: costInfo.displayText, currency: costInfo.currency }));
     } else if (costInfo && costInfo.unpriced) {
-      lines.push('参考费用: -- (当前模型暂无公开单价)');
+      lines.push(t(locale, 'text.lineCostUnpriced'));
     }
   }
   lines.push(
-    `生成速度: ${speedText} · 纯流式 ${snapshot.speed?.streamingTps ?? '--'} tok/s · TTFT ${liveSpeed?.active ? (liveSpeed.ttft ?? '--') : (snapshot.speed?.ttft ?? '--')}s`,
-    formatAttachmentMeta(snapshot.attachments)
+    t(locale, 'text.lineSpeed', {
+      speed: speedText,
+      stream: snapshot.speed?.streamingTps ?? '--',
+      ttft: liveSpeed?.active ? (liveSpeed.ttft ?? '--') : (snapshot.speed?.ttft ?? '--')
+    }),
+    formatAttachmentMeta(snapshot.attachments, locale)
   );
-  const groups = buildSortedGroups(snapshot.groups);
+  const groups = buildSortedGroups(snapshot.groups, locale);
   if (groups.length) {
-    lines.push(`上下文构成: ${groups.map((d) => `${d.label} ${formatTokensShort(d.val)}`).join(' · ')}`);
+    lines.push(t(locale, 'text.lineComp', {
+      items: groups.map((d) => `${d.label} ${formatTokensShort(d.val)}`).join(' · ')
+    }));
   }
   if (Array.isArray(snapshot.alerts) && snapshot.alerts.length) {
-    lines.push(`提示: ${snapshot.alerts.map((a) => a.message).join('；')}`);
+    const sep = locale === 'zh-CN' ? '；' : '; ';
+    lines.push(t(locale, 'text.lineAlerts', {
+      alerts: snapshot.alerts.map((a) => translateAlertMessage(locale, a)).join(sep)
+    }));
   }
   if (typeof onRescan === 'function' && snapshot.__triggerRescan) {
     onRescan();
@@ -250,27 +281,29 @@ function resolveSnapshotCacheDiag(snap) {
   });
 }
 
-function buildCacheHitUnitData(snap) {
+function buildCacheHitUnitData(snap, locale = 'zh-CN') {
+  const norm = normalizeLocale(locale) || 'zh-CN';
   const diag = resolveSnapshotCacheDiag(snap);
   if (!snap || !snap.hasSession || diag.state === 'idle') {
     return {
       label: '--',
       tone: '',
       segments: [{ kind: 'cache-hit', iconSvg: CACHE_HIT_ICON_SVG, text: '--' }],
-      title: 'Prompt Caching 命中率：待采样\n点击打开详情浮窗'
+      title: t(norm, 'cache.unit.idleTitle')
     };
   }
+  const translated = translateCacheDiag(norm, diag);
   const pctText = diag.state === 'cold_start'
-    ? '冷启'
+    ? t(norm, 'cache.unit.coldShort')
     : (diag.cacheHitRate !== null && diag.cacheHitRate !== undefined ? `${Math.round(diag.cacheHitRate)}%` : '--');
   const tone = diag.severity === 'danger' ? 'danger' : (diag.severity === 'warn' ? 'warn' : '');
   const lines = [
-    `Prompt Caching：${diag.label}`,
-    `本轮命中率：${diag.cacheHitRate != null ? `${diag.cacheHitRate}%` : '--'}`,
-    `缓存复用：${formatTokensShort(diag.cachedTokens)}`,
-    `未缓存新增：${formatTokensShort(diag.uncachedInput)}`,
-    `会话累计命中：${diag.sessionCacheHitRate != null ? `${diag.sessionCacheHitRate}%` : '--'}`,
-    diag.reason
+    t(norm, 'cache.unit.tipHeader', { label: translated.label }),
+    t(norm, 'cache.unit.tipTurnHit', { value: diag.cacheHitRate != null ? `${diag.cacheHitRate}%` : '--' }),
+    t(norm, 'cache.unit.tipReused', { value: formatTokensShort(diag.cachedTokens) }),
+    t(norm, 'cache.unit.tipUncached', { value: formatTokensShort(diag.uncachedInput) }),
+    t(norm, 'cache.unit.tipSessionHit', { value: diag.sessionCacheHitRate != null ? `${diag.sessionCacheHitRate}%` : '--' }),
+    translated.reason
   ].filter(Boolean);
   return {
     label: pctText,
@@ -280,17 +313,18 @@ function buildCacheHitUnitData(snap) {
   };
 }
 
-function buildTopbarCompactUnitData(snap, busy) {
+function buildTopbarCompactUnitData(snap, busy, locale = 'zh-CN') {
+  const norm = normalizeLocale(locale) || 'zh-CN';
   const hasSession = Boolean(snap?.hasSession);
   const compactable = Boolean(hasSession && ((snap?.used ?? 0) > 0 || (snap?.stepsCount ?? 0) > 0));
   const enabled = Boolean(compactable && !busy);
   const title = busy
-    ? '流式生成中，暂不可发送 /compact'
+    ? t(norm, 'compact.busyTitle')
     : (!hasSession
-      ? '当前无活跃会话，暂不可压缩'
+      ? t(norm, 'compact.noSessionTitle')
       : (!compactable
-        ? '当前会话暂无可压缩上下文'
-        : '发送 /compact 压缩当前对话上下文'));
+        ? t(norm, 'compact.emptyTitle')
+        : t(norm, 'compact.readyTitle')));
   return {
     enabled,
     title,
@@ -343,9 +377,13 @@ async function mount(ctx) {
   let popoverHandle = null;
   let stopPoll = null;
   let stopLiveTick = null;
+  let cachedHostLocale = '';
+  let disposedFlag = false;
   const trackedTimers = new Set();
 
   const docRefGlobal = globalThis.document;
+  const getLocale = () => resolveLocale(ctx, cachedHostLocale, docRefGlobal);
+  const tr = (key, vars) => t(getLocale(), key, vars);
   const speedTracker = createStreamSpeedTracker();
   let lastObservedCascadeId = null;
   let lastObservedIsNewEmptyChat = false;
@@ -698,45 +736,48 @@ async function mount(ctx) {
   }
 
   function renderCacheCardSection(docRef, snap) {
+    const locale = getLocale();
     const diag = resolveSnapshotCacheDiag(snap);
+    const translated = translateCacheDiag(locale, diag);
     const cacheSec = buildEl(docRef, 'section', 'ag-ctx-section');
     cacheSec.setAttribute('data-ctx-cache-card', '1');
     cacheSec.setAttribute('data-cache-state', diag.state);
 
     const cacheHead = buildEl(docRef, 'div', 'ag-ctx-sec-head');
-    cacheHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-title', 'Prompt Caching 速览'));
+    cacheHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-title', t(locale, 'cache.cardTitle')));
     const toneMap = { neutral: 'neutral', ok: 'ok', warn: 'warn', danger: 'danger', idle: 'muted' };
-    const statusChip = buildEl(docRef, 'span', 'ag-chip', diag.label);
+    const statusChip = buildEl(docRef, 'span', 'ag-chip', translated.label);
     statusChip.setAttribute('data-tone', toneMap[diag.severity] || 'muted');
     cacheHead.appendChild(statusChip);
     cacheSec.appendChild(cacheHead);
 
     cacheSec.appendChild(renderMetricRow(docRef, [
-      { label: '本轮命中率', value: diag.cacheHitRate != null ? `${diag.cacheHitRate}%` : '--' },
-      { label: '缓存复用', value: formatTokensShort(diag.cachedTokens) },
-      { label: '未缓存新增', value: formatTokensShort(diag.uncachedInput) },
-      { label: '会话累计命中', value: diag.sessionCacheHitRate != null ? `${diag.sessionCacheHitRate}%` : '--' }
+      { label: t(locale, 'cache.metric.turnHit'), value: diag.cacheHitRate != null ? `${diag.cacheHitRate}%` : '--' },
+      { label: t(locale, 'cache.metric.reused'), value: formatTokensShort(diag.cachedTokens) },
+      { label: t(locale, 'cache.metric.uncached'), value: formatTokensShort(diag.uncachedInput) },
+      { label: t(locale, 'cache.metric.sessionHit'), value: diag.sessionCacheHitRate != null ? `${diag.sessionCacheHitRate}%` : '--' }
     ]));
 
-    if (diag.reason) {
+    if (translated.reason) {
       const reasonSub = buildEl(docRef, 'div', 'ag-ctx-subline');
-      reasonSub.appendChild(buildEl(docRef, 'span', '', diag.reason));
+      reasonSub.appendChild(buildEl(docRef, 'span', '', translated.reason));
       cacheSec.appendChild(reasonSub);
     }
     return cacheSec;
   }
 
   function renderBenchmarkTabContent(docRef) {
+    const locale = getLocale();
     const ctrlSec = buildEl(docRef, 'section', 'ag-ctx-section');
     const ctrlRow = buildEl(docRef, 'div', 'ag-bench-controls');
 
     const rangeGroup = buildEl(docRef, 'div', 'ag-bench-seg-group');
     rangeGroup.setAttribute('role', 'group');
-    rangeGroup.setAttribute('aria-label', '时间范围');
+    rangeGroup.setAttribute('aria-label', t(locale, 'bench.rangeAria'));
     for (const r of [
-      { id: '7d', label: '近7天' },
-      { id: '30d', label: '近30天' },
-      { id: 'all', label: '全部' }
+      { id: '7d', label: t(locale, 'bench.range7d') },
+      { id: '30d', label: t(locale, 'bench.range30d') },
+      { id: 'all', label: t(locale, 'bench.rangeAll') }
     ]) {
       const btn = buildEl(docRef, 'button', 'ag-bench-seg-btn', r.label);
       btn.type = 'button';
@@ -752,11 +793,11 @@ async function mount(ctx) {
 
     const metricGroup = buildEl(docRef, 'div', 'ag-bench-seg-group');
     metricGroup.setAttribute('role', 'group');
-    metricGroup.setAttribute('aria-label', '对比指标');
+    metricGroup.setAttribute('aria-label', t(locale, 'bench.metricAria'));
     for (const m of [
       { id: 'tps', label: 'tok/s' },
       { id: 'ttft', label: 'TTFT' },
-      { id: 'duration', label: '耗时' }
+      { id: 'duration', label: t(locale, 'bench.metricDuration') }
     ]) {
       const btn = buildEl(docRef, 'button', 'ag-bench-seg-btn', m.label);
       btn.type = 'button';
@@ -779,8 +820,8 @@ async function mount(ctx) {
     if (groups.length === 0) {
       const emptyBox = buildEl(docRef, 'div', 'ag-bench-empty');
       emptyBox.textContent = benchmarkLoading
-        ? '正在加载历史速度样本...'
-        : '暂无速度对比样本，完成几次对话后将自动记录各模型 × Effort 档位的输出速度与 TTFT。';
+        ? t(locale, 'bench.loading')
+        : t(locale, 'bench.empty');
       panelNode.appendChild(emptyBox);
       return;
     }
@@ -788,19 +829,19 @@ async function mount(ctx) {
     // 1) 跨模型 × Effort 中位数柱状图
     const barSec = buildEl(docRef, 'section', 'ag-ctx-section');
     const barHead = buildEl(docRef, 'div', 'ag-ctx-sec-head');
-    barHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-title', '模型 × Effort 中位数对比'));
-    barHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-meta', `${benchmarkData?.totalSamples || 0} 条样本`));
+    barHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-title', t(locale, 'bench.barTitle')));
+    barHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-meta', t(locale, 'bench.sampleCount', { count: benchmarkData?.totalSamples || 0 })));
     barSec.appendChild(barHead);
 
     const barBox = buildEl(docRef, 'div', 'ag-bench-chart-box');
-    barBox.innerHTML = renderBenchmarkBarChartSvg(groups, benchmarkMetric);
+    barBox.innerHTML = renderBenchmarkBarChartSvg(groups, benchmarkMetric, { locale });
     barSec.appendChild(barBox);
     panelNode.appendChild(barSec);
 
     // 2) 单模型历史趋势折线图
     const trendSec = buildEl(docRef, 'section', 'ag-ctx-section');
     const trendHead = buildEl(docRef, 'div', 'ag-ctx-sec-head');
-    trendHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-title', '单模型历史趋势'));
+    trendHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-title', t(locale, 'bench.trendTitle')));
     trendSec.appendChild(trendHead);
 
     if (!benchmarkSelectedGroup || !benchmarkData?.seriesByGroup?.[benchmarkSelectedGroup]) {
@@ -808,11 +849,11 @@ async function mount(ctx) {
     }
 
     const selectEl = buildEl(docRef, 'select', 'ag-bench-select');
-    selectEl.setAttribute('aria-label', '选择模型与 Effort 档位');
+    selectEl.setAttribute('aria-label', t(locale, 'bench.selectAria'));
     for (const g of groups) {
       const opt = docRef.createElement('option');
       opt.value = g.key;
-      opt.textContent = `${g.key} (${g.count}条)`;
+      opt.textContent = t(locale, 'bench.optionCount', { key: g.key, count: g.count });
       if (g.key === benchmarkSelectedGroup) opt.selected = true;
       selectEl.appendChild(opt);
     }
@@ -824,11 +865,11 @@ async function mount(ctx) {
 
     const series = benchmarkData?.seriesByGroup?.[benchmarkSelectedGroup] || [];
     const trendBox = buildEl(docRef, 'div', 'ag-bench-chart-box');
-    const trendSvg = renderBenchmarkTrendSvg(series, benchmarkMetric);
+    const trendSvg = renderBenchmarkTrendSvg(series, benchmarkMetric, { locale });
     if (trendSvg) {
       trendBox.innerHTML = trendSvg;
     } else {
-      trendBox.appendChild(buildEl(docRef, 'div', 'ag-bench-empty', '该档位暂无可用趋势点'));
+      trendBox.appendChild(buildEl(docRef, 'div', 'ag-bench-empty', t(locale, 'bench.trendEmpty')));
     }
     trendSec.appendChild(trendBox);
     panelNode.appendChild(trendSec);
@@ -836,9 +877,10 @@ async function mount(ctx) {
 
   function updatePanelDom(snap, liveSpeed = latestLiveSpeed) {
     if (!panelNode) return;
+    const locale = getLocale();
     const docRef = panelNode.ownerDocument || globalThis.document;
     if (!docRef?.createElement) {
-      panelNode.textContent = renderPanelHtml(snap, null, liveSpeed, { showCost: settings.showCost });
+      panelNode.textContent = renderPanelHtml(snap, null, liveSpeed, { showCost: settings.showCost, locale });
       return;
     }
 
@@ -847,9 +889,9 @@ async function mount(ctx) {
     // 1. Header: 模型名 + 仅在异常/流式时出现的状态标签 + 安静幽灵刷新按钮
     const header = buildEl(docRef, 'div', 'ag-ctx-header');
     const modelWrap = buildEl(docRef, 'div', 'ag-ctx-model-wrap');
-    modelWrap.appendChild(buildEl(docRef, 'span', 'ag-ctx-model', snap?.hasSession ? (snap.model || 'Unknown') : '等待对话采样'));
+    modelWrap.appendChild(buildEl(docRef, 'span', 'ag-ctx-model', snap?.hasSession ? (snap.model || 'Unknown') : t(locale, 'panel.waitingSample')));
     if (snap?.hasSession) {
-      const badge = formatStatusBadge(snap, liveSpeed);
+      const badge = formatStatusBadge(snap, liveSpeed, locale);
       if (badge) {
         const chip = buildEl(docRef, 'span', 'ag-chip', badge.text);
         if (badge.tone) chip.setAttribute('data-tone', badge.tone);
@@ -862,13 +904,13 @@ async function mount(ctx) {
     rescanBtn.type = 'button';
     rescanBtn.disabled = isManualRefreshing;
     rescanBtn.setAttribute('aria-busy', isManualRefreshing ? 'true' : 'false');
-    rescanBtn.setAttribute('aria-label', '重新扫描');
-    rescanBtn.setAttribute('title', '重新扫描当前对话');
+    rescanBtn.setAttribute('aria-label', t(locale, 'panel.rescan'));
+    rescanBtn.setAttribute('title', t(locale, 'panel.rescanTitle'));
     const rescanIcon = buildEl(docRef, 'span', 'ag-svg-icon');
     rescanIcon.setAttribute('aria-hidden', 'true');
     rescanIcon.innerHTML = REFRESH_ICON_SVG;
     rescanBtn.appendChild(rescanIcon);
-    rescanBtn.appendChild(buildEl(docRef, 'span', '', isManualRefreshing ? '刷新中...' : '刷新'));
+    rescanBtn.appendChild(buildEl(docRef, 'span', '', isManualRefreshing ? t(locale, 'panel.refreshing') : t(locale, 'panel.refresh')));
     rescanBtn.addEventListener('click', () => { void refresh(true); });
     header.appendChild(rescanBtn);
     panelNode.appendChild(header);
@@ -876,19 +918,19 @@ async function mount(ctx) {
     // 1.5 Tabs: 当前会话 / 速度对比
     const tabsBar = buildEl(docRef, 'div', 'ag-ctx-tabs');
     tabsBar.setAttribute('role', 'tablist');
-    for (const t of [
-      { id: 'session', label: '当前会话' },
-      { id: 'benchmark', label: '速度对比' }
+    for (const tb of [
+      { id: 'session', label: t(locale, 'tab.session') },
+      { id: 'benchmark', label: t(locale, 'tab.benchmark') }
     ]) {
-      const tabBtn = buildEl(docRef, 'button', 'ag-ctx-tab', t.label);
+      const tabBtn = buildEl(docRef, 'button', 'ag-ctx-tab', tb.label);
       tabBtn.type = 'button';
       tabBtn.setAttribute('role', 'tab');
-      tabBtn.setAttribute('data-ctx-tab', t.id);
-      tabBtn.setAttribute('aria-selected', activePanelTab === t.id ? 'true' : 'false');
+      tabBtn.setAttribute('data-ctx-tab', tb.id);
+      tabBtn.setAttribute('aria-selected', activePanelTab === tb.id ? 'true' : 'false');
       tabBtn.addEventListener('click', () => {
-        if (activePanelTab === t.id) return;
-        activePanelTab = t.id;
-        if (t.id === 'benchmark' && !benchmarkData) {
+        if (activePanelTab === tb.id) return;
+        activePanelTab = tb.id;
+        if (tb.id === 'benchmark' && !benchmarkData) {
           void fetchBenchmarkData(benchmarkRange, benchmarkMetric);
         }
         updatePanelDom(latestSnapshot, latestLiveSpeed);
@@ -904,8 +946,8 @@ async function mount(ctx) {
 
     if (!snap || !snap.hasSession) {
       const emptyBox = buildEl(docRef, 'div', 'ag-ctx-empty');
-      emptyBox.appendChild(buildEl(docRef, 'div', 'ag-ctx-empty-title', '当前无活跃对话'));
-      emptyBox.appendChild(buildEl(docRef, 'div', 'ag-ctx-empty-hint', '发送一条消息或点击右上角「刷新」开始采样上下文占用与生成速度。'));
+      emptyBox.appendChild(buildEl(docRef, 'div', 'ag-ctx-empty-title', t(locale, 'panel.emptyTitle')));
+      emptyBox.appendChild(buildEl(docRef, 'div', 'ag-ctx-empty-hint', t(locale, 'panel.emptyHint')));
       panelNode.appendChild(emptyBox);
       return;
     }
@@ -919,8 +961,8 @@ async function mount(ctx) {
       : (snap.cacheCliffRisk === 'warn' ? 'warn' : '');
     const winSec = buildEl(docRef, 'section', 'ag-ctx-section');
     const winHead = buildEl(docRef, 'div', 'ag-ctx-sec-head');
-    winHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-title', '上下文窗口'));
-    winHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-meta', `预警 ${warnInfo.shortLabel} · 断崖 ${cliffInfo.shortLabel}`));
+    winHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-title', t(locale, 'win.title')));
+    winHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-meta', t(locale, 'win.thresholds', { warn: warnInfo.shortLabel, cliff: cliffInfo.shortLabel })));
     winSec.appendChild(winHead);
 
     const heroRow = buildEl(docRef, 'div', 'ag-ctx-hero-row');
@@ -936,7 +978,7 @@ async function mount(ctx) {
 
     const track = buildEl(docRef, 'div', 'ag-ctx-track');
     track.setAttribute('role', 'progressbar');
-    track.setAttribute('aria-label', '上下文窗口占用');
+    track.setAttribute('aria-label', t(locale, 'win.ariaLabel'));
     track.setAttribute('aria-valuemin', '0');
     track.setAttribute('aria-valuemax', '100');
     track.setAttribute('aria-valuenow', String(pct));
@@ -951,7 +993,7 @@ async function mount(ctx) {
       if (warnPct >= 5 && warnPct <= 95) {
         const tWarn = buildEl(docRef, 'span', 'ag-ctx-tick');
         tWarn.setAttribute('data-kind', 'warn');
-        tWarn.setAttribute('title', `预警阈值 ${warnInfo.shortLabel} (${formatTokensShort(warnInfo.tokens)})`);
+        tWarn.setAttribute('title', t(locale, 'win.warnTitle', { short: warnInfo.shortLabel, tokens: formatTokensShort(warnInfo.tokens) }));
         tWarn.style?.setProperty?.('left', `${warnPct.toFixed(1)}%`);
         track.appendChild(tWarn);
       }
@@ -959,7 +1001,7 @@ async function mount(ctx) {
       if (cliffPct >= 5 && cliffPct <= 95) {
         const tCliff = buildEl(docRef, 'span', 'ag-ctx-tick');
         tCliff.setAttribute('data-kind', 'cliff');
-        tCliff.setAttribute('title', `断崖阈值 ${cliffInfo.shortLabel} (${formatTokensShort(cliffInfo.tokens)})`);
+        tCliff.setAttribute('title', t(locale, 'win.cliffTitle', { short: cliffInfo.shortLabel, tokens: formatTokensShort(cliffInfo.tokens) }));
         tCliff.style?.setProperty?.('left', `${cliffPct.toFixed(1)}%`);
         track.appendChild(tCliff);
       }
@@ -967,23 +1009,27 @@ async function mount(ctx) {
     winSec.appendChild(track);
 
     const winSub = buildEl(docRef, 'div', 'ag-ctx-subline');
-    winSub.appendChild(buildEl(docRef, 'span', '', snap.remainPercent != null ? `剩余 ${snap.remainPercent}%` : '剩余 --'));
-    winSub.appendChild(buildEl(docRef, 'span', '', `缓存命中 ${snap.cacheHitRate ?? 0}% (${formatTokensShort(snap.cachedTokens)}/${formatTokensShort(snap.inputTokens)})`));
+    winSub.appendChild(buildEl(docRef, 'span', '', snap.remainPercent != null ? t(locale, 'win.remain', { pct: snap.remainPercent }) : t(locale, 'win.remainUnknown')));
+    winSub.appendChild(buildEl(docRef, 'span', '', t(locale, 'win.cacheHit', {
+      rate: snap.cacheHitRate ?? 0,
+      cached: formatTokensShort(snap.cachedTokens),
+      input: formatTokensShort(snap.inputTokens)
+    })));
     winSec.appendChild(winSub);
 
     const needCompactHint = Boolean(snap.cacheDropDetected || snap.cacheCliffRisk === 'warn' || snap.cacheCliffRisk === 'critical');
     if ((Array.isArray(snap.alerts) && snap.alerts.length) || needCompactHint) {
       const alertRow = buildEl(docRef, 'div', 'ag-ctx-alerts');
       for (const a of (snap.alerts || [])) {
-        const chip = buildEl(docRef, 'span', 'ag-chip', a.message);
+        const chip = buildEl(docRef, 'span', 'ag-chip', translateAlertMessage(locale, a));
         chip.setAttribute('data-tone', a.level === 'danger' ? 'danger' : (a.level === 'warn' ? 'warn' : 'muted'));
         alertRow.appendChild(chip);
       }
       if (needCompactHint) {
-        const compactBtn = buildEl(docRef, 'button', 'ag-ctx-refresh', '立即压缩');
+        const compactBtn = buildEl(docRef, 'button', 'ag-ctx-refresh', t(locale, 'compact.btnLabel'));
         compactBtn.type = 'button';
         compactBtn.setAttribute('data-panel-compact', '1');
-        compactBtn.setAttribute('title', '发送 /compact 压缩当前对话上下文');
+        compactBtn.setAttribute('title', t(locale, 'compact.readyTitle'));
         compactBtn.addEventListener('click', () => {
           sendCompactSafely({ preserveDraft: false, reason: 'manual' });
         });
@@ -1000,20 +1046,23 @@ async function mount(ctx) {
     const su = snap.sessionUsage || {};
     const sessSec = buildEl(docRef, 'section', 'ag-ctx-section');
     const sessHead = buildEl(docRef, 'div', 'ag-ctx-sec-head');
-    sessHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-title', '本对话累计'));
-    sessHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-meta', `${su.callsCount || 0} 次调用`));
+    sessHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-title', t(locale, 'sess.title')));
+    sessHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-meta', t(locale, 'sess.calls', { count: su.callsCount || 0 })));
     sessSec.appendChild(sessHead);
 
     sessSec.appendChild(renderMetricRow(docRef, [
-      { label: '总计', value: formatTokensShort(su.totalTokens ?? snap.used) },
-      { label: '输出', value: formatTokensShort(su.outputTokens ?? snap.outputTokens) },
-      { label: '缓存读', value: formatTokensShort(su.cachedTokens ?? snap.cachedTokens) },
-      { label: '新输入', value: formatTokensShort(su.inputTokens ?? snap.inputTokens) }
+      { label: t(locale, 'sess.total'), value: formatTokensShort(su.totalTokens ?? snap.used) },
+      { label: t(locale, 'sess.output'), value: formatTokensShort(su.outputTokens ?? snap.outputTokens) },
+      { label: t(locale, 'sess.cacheRead'), value: formatTokensShort(su.cachedTokens ?? snap.cachedTokens) },
+      { label: t(locale, 'sess.newInput'), value: formatTokensShort(su.inputTokens ?? snap.inputTokens) }
     ]));
 
     const sessSub = buildEl(docRef, 'div', 'ag-ctx-subline');
-    sessSub.appendChild(buildEl(docRef, 'span', '', `思考 ${formatTokensShort(su.thinkingTokens || 0)} · 回答 ${formatTokensShort(su.responseTokens ?? su.outputTokens ?? 0)}`));
-    sessSub.appendChild(buildEl(docRef, 'span', '', '仅统计本对话'));
+    sessSub.appendChild(buildEl(docRef, 'span', '', t(locale, 'sess.thinkingReply', {
+      thinking: formatTokensShort(su.thinkingTokens || 0),
+      reply: formatTokensShort(su.responseTokens ?? su.outputTokens ?? 0)
+    })));
+    sessSub.appendChild(buildEl(docRef, 'span', '', t(locale, 'sess.scopeHint')));
     sessSec.appendChild(sessSub);
 
     if (settings.showCost && snap.showCost !== false) {
@@ -1022,10 +1071,10 @@ async function mount(ctx) {
         const costRow = buildEl(docRef, 'div', 'ag-ctx-cost-row');
         costRow.setAttribute('data-ctx-cost', '1');
         const labelWrap = buildEl(docRef, 'span', 'ag-ctx-cost-label');
-        labelWrap.appendChild(buildEl(docRef, 'span', '', '参考费用'));
+        labelWrap.appendChild(buildEl(docRef, 'span', '', t(locale, 'cost.label')));
         const noteText = costInfo.partial
-          ? `API 折算 · 含 ${costInfo.unpricedCount} 次未知模型`
-          : `API 折算 · ${costInfo.currency}`;
+          ? t(locale, 'cost.notePartial', { count: costInfo.unpricedCount })
+          : t(locale, 'cost.noteCurrency', { currency: costInfo.currency });
         labelWrap.appendChild(buildEl(docRef, 'span', 'ag-ctx-cost-note', noteText));
         costRow.appendChild(labelWrap);
         costRow.appendChild(buildEl(docRef, 'span', 'ag-ctx-cost-val', costInfo.displayText));
@@ -1040,8 +1089,8 @@ async function mount(ctx) {
         const costRow = buildEl(docRef, 'div', 'ag-ctx-cost-row');
         costRow.setAttribute('data-ctx-cost', 'unpriced');
         const labelWrap = buildEl(docRef, 'span', 'ag-ctx-cost-label');
-        labelWrap.appendChild(buildEl(docRef, 'span', '', '参考费用'));
-        labelWrap.appendChild(buildEl(docRef, 'span', 'ag-ctx-cost-note', '当前模型暂无公开单价'));
+        labelWrap.appendChild(buildEl(docRef, 'span', '', t(locale, 'cost.label')));
+        labelWrap.appendChild(buildEl(docRef, 'span', 'ag-ctx-cost-note', t(locale, 'cost.unpriced')));
         costRow.appendChild(labelWrap);
         const valEl = buildEl(docRef, 'span', 'ag-ctx-cost-val', '--');
         valEl.setAttribute('data-muted', 'true');
@@ -1050,7 +1099,7 @@ async function mount(ctx) {
       } else if (snap.usageServiceAvailable === false) {
         const hintLine = buildEl(docRef, 'div', 'ag-ctx-subline');
         hintLine.setAttribute('data-ctx-cost', 'unavailable');
-        hintLine.appendChild(buildEl(docRef, 'span', '', '未启用「用量」插件，已隐藏参考费用'));
+        hintLine.appendChild(buildEl(docRef, 'span', '', t(locale, 'cost.unavailable')));
         sessSec.appendChild(hintLine);
       }
     }
@@ -1059,15 +1108,17 @@ async function mount(ctx) {
     // 4. 生成速度
     const speedSec = buildEl(docRef, 'section', 'ag-ctx-section');
     const speedHead = buildEl(docRef, 'div', 'ag-ctx-sec-head');
-    speedHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-title', '生成速度'));
-    const speedModeLabel = liveSpeed?.active ? '流式估算' : (snap.speed?.tps ? '实测' : '待采样');
+    speedHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-title', t(locale, 'speed.title')));
+    const speedModeLabel = liveSpeed?.active
+      ? t(locale, 'speed.modeStreaming')
+      : (snap.speed?.tps ? t(locale, 'speed.modeMeasured') : t(locale, 'speed.modePending'));
     const speedChip = buildEl(docRef, 'span', 'ag-chip', speedModeLabel);
     if (!liveSpeed?.active && !snap.speed?.tps) speedChip.setAttribute('data-tone', 'muted');
     speedHead.appendChild(speedChip);
     speedSec.appendChild(speedHead);
 
     const activeTpsVal = liveSpeed?.active
-      ? (liveSpeed.tps ? `~${formatSpeedCompact(liveSpeed.tps)}` : '生成中…')
+      ? (liveSpeed.tps ? `~${formatSpeedCompact(liveSpeed.tps)}` : t(locale, 'speed.generating'))
       : (snap.speed?.tps ? `${snap.speed.tps}/s` : '--');
     const pureStreamVal = snap.speed?.streamingTps ? `${snap.speed.streamingTps}/s` : '--';
     const ttftRaw = liveSpeed?.active ? liveSpeed.ttft : snap.speed?.ttft;
@@ -1075,10 +1126,10 @@ async function mount(ctx) {
     const avgVal = su.avgTps ? `${su.avgTps}/s` : '--';
 
     speedSec.appendChild(renderMetricRow(docRef, [
-      { label: '总速率', value: activeTpsVal },
-      { label: '纯流式', value: pureStreamVal },
-      { label: '首字', value: ttftVal },
-      { label: '均速', value: avgVal }
+      { label: t(locale, 'speed.totalRate'), value: activeTpsVal },
+      { label: t(locale, 'speed.pureStream'), value: pureStreamVal },
+      { label: t(locale, 'speed.ttft'), value: ttftVal },
+      { label: t(locale, 'speed.avgRate'), value: avgVal }
     ]));
 
     const stepOut = liveSpeed?.active
@@ -1086,20 +1137,20 @@ async function mount(ctx) {
       : formatTokensShort(snap.speed?.outputTokens ?? snap.outputTokens);
     const stepDur = liveSpeed?.active ? (liveSpeed.elapsedSec ?? 0) : (snap.speed?.duration ?? '--');
     const speedSub = buildEl(docRef, 'div', 'ag-ctx-subline');
-    speedSub.appendChild(buildEl(docRef, 'span', '', `本步 ${stepOut} · ${stepDur}s`));
+    speedSub.appendChild(buildEl(docRef, 'span', '', t(locale, 'speed.stepSub', { out: stepOut, dur: stepDur })));
     if (su.avgStreamingTps) {
-      speedSub.appendChild(buildEl(docRef, 'span', '', `纯流式均速 ${su.avgStreamingTps}/s`));
+      speedSub.appendChild(buildEl(docRef, 'span', '', t(locale, 'speed.avgStreamSub', { rate: su.avgStreamingTps })));
     }
     speedSec.appendChild(speedSub);
     panelNode.appendChild(speedSec);
 
-    // 5. 上下文构成（按占比降序、中文标签）
-    const groups = buildSortedGroups(snap.groups);
+    // 5. 上下文构成
+    const groups = buildSortedGroups(snap.groups, locale);
     if (groups.length) {
       const gSec = buildEl(docRef, 'section', 'ag-ctx-section');
       const gHead = buildEl(docRef, 'div', 'ag-ctx-sec-head');
-      gHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-title', '上下文构成'));
-      gHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-meta', formatAttachmentMeta(snap.attachments)));
+      gHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-title', t(locale, 'comp.title')));
+      gHead.appendChild(buildEl(docRef, 'span', 'ag-ctx-sec-meta', formatAttachmentMeta(snap.attachments, locale)));
       gSec.appendChild(gHead);
 
       const total = groups.reduce((acc, d) => acc + d.val, 0) || 1;
@@ -1130,7 +1181,7 @@ async function mount(ctx) {
         attDetails.addEventListener('toggle', () => {
           attachmentsExpanded = Boolean(attDetails.open);
         });
-        attDetails.appendChild(buildEl(docRef, 'summary', '', `附件明细 (${attItems.length})`));
+        attDetails.appendChild(buildEl(docRef, 'summary', '', t(locale, 'att.detailsSummary', { count: attItems.length })));
         const attList = buildEl(docRef, 'ul', 'ag-ctx-att-list');
         for (const item of attItems.slice(0, 8)) {
           const li = buildEl(docRef, 'li', 'ag-ctx-att-row');
@@ -1138,7 +1189,7 @@ async function mount(ctx) {
           nameEl.setAttribute('title', item.name || 'unknown');
           const metaText = item.status === 'measured'
             ? `~${formatTokensShort(item.high || 0)}`
-            : (item.status === 'oversized' ? '超限未计入' : '未测量');
+            : (item.status === 'oversized' ? t(locale, 'att.oversized') : t(locale, 'att.unmeasured'));
           li.appendChild(nameEl);
           li.appendChild(buildEl(docRef, 'span', 'ag-ctx-att-meta', metaText));
           attList.appendChild(li);
@@ -1149,19 +1200,19 @@ async function mount(ctx) {
       panelNode.appendChild(gSec);
     }
 
-    // 6. 渐进披露指标说明（默认折叠，不干扰扫读）
+    // 6. 渐进披露指标说明
     const helpDetails = buildEl(docRef, 'details', 'ag-ctx-help');
     helpDetails.open = helpExpanded;
     helpDetails.addEventListener('toggle', () => {
       helpExpanded = Boolean(helpDetails.open);
     });
-    helpDetails.appendChild(buildEl(docRef, 'summary', '', '指标说明'));
+    helpDetails.appendChild(buildEl(docRef, 'summary', '', t(locale, 'help.summary')));
     const helpList = buildEl(docRef, 'ul', 'ag-ctx-help-list');
     for (const tip of [
-      '上下文窗口：单次请求的记忆容量（外环=占用、内环=缓存命中），刻度线为预警/断崖阈值，建议超 240K 时执行 /compact。',
-      '本对话累计：仅汇总当前对话全轮次模型消耗，与顶栏「用量」的跨会话历史总账相互独立。',
-      '参考费用：联动「用量」插件按当前币种与模型 API 公开费率估算本对话花费（未启用用量插件或关闭开关时自动隐藏）。',
-      '生成速度：总速率含首字等待 (TTFT)，纯流式仅计流式输出阶段；生成中带 ~ 为实时估算，完成后切回实测值。'
+      t(locale, 'help.item1'),
+      t(locale, 'help.item2'),
+      t(locale, 'help.item3'),
+      t(locale, 'help.item4')
     ]) {
       helpList.appendChild(buildEl(docRef, 'li', '', tip));
     }
@@ -1171,7 +1222,7 @@ async function mount(ctx) {
 
   async function updateCacheHitUnitDom(snap) {
     if (settings.showCacheHitBadge === false || !stopCacheUnit) return;
-    const data = buildCacheHitUnitData(snap);
+    const data = buildCacheHitUnitData(snap, getLocale());
     if (typeof ctx.topbar?.updateUnit === 'function') {
       try {
         await ctx.topbar.updateUnit('cache-hit', {
@@ -1194,8 +1245,9 @@ async function mount(ctx) {
 
   async function updateCompactUnitDom(snap) {
     if (settings.showTopbarCompactButton === false || !stopCompactUnit) return;
+    const locale = getLocale();
     const busy = isSessionBusy();
-    const data = buildTopbarCompactUnitData(snap, busy);
+    const data = buildTopbarCompactUnitData(snap, busy, locale);
     if (typeof ctx.topbar?.updateUnit === 'function') {
       try {
         await ctx.topbar.updateUnit('compact', {
@@ -1210,13 +1262,14 @@ async function mount(ctx) {
     if (compactUnitNode) {
       compactUnitNode.disabled = !data.enabled;
       compactUnitNode.setAttribute?.('aria-disabled', data.enabled ? 'false' : 'true');
-      compactUnitNode.setAttribute?.('aria-label', '压缩上下文 (/compact)');
+      compactUnitNode.setAttribute?.('aria-label', t(locale, 'compact.ariaLabel'));
       compactUnitNode.setAttribute?.('title', data.title);
     }
   }
 
   async function updateUnitDom(snap, liveSpeed = latestLiveSpeed) {
     if (!settings.showContextDisplay || settings.displayLocation !== 'topbar' || !stopUnit) return;
+    const locale = getLocale();
 
     const color = getRingAccentToken(snap?.percent || 0, {
       isCacheDrop: Boolean(snap?.cacheDropDetected),
@@ -1230,7 +1283,7 @@ async function mount(ctx) {
       showCost: settings.showCost,
       liveSpeed
     });
-    const tooltip = buildCapsuleTooltip(snap, { showCost: settings.showCost, liveSpeed });
+    const tooltip = buildCapsuleTooltip(snap, { showCost: settings.showCost, liveSpeed, locale });
     const tone = (snap?.cacheCliffRisk === 'critical' || snap?.cacheDropDetected)
       ? 'danger'
       : (snap?.cacheCliffRisk === 'warn' ? 'warn' : '');
@@ -1286,7 +1339,7 @@ async function mount(ctx) {
   popoverHandle = ctx.topbar.registerPopover({
     id: 'context-panel',
     anchorId: 'ring',
-    title: '当前对话实时状态',
+    title: tr('panel.title'),
     render(bodyNode) {
       bodyNode.id = 'agy-context-panel';
       panelNode = bodyNode;
@@ -1307,6 +1360,7 @@ async function mount(ctx) {
     enabled: settings.showContextDisplay && settings.displayLocation === 'composer',
     showSpeed: settings.showSpeed,
     showCost: settings.showCost,
+    locale: getLocale(),
     onClick(btnEl) {
       if (!settings.showContextDisplay) return;
       const anchorRect = extractAnchorRect(btnEl);
@@ -1382,7 +1436,7 @@ async function mount(ctx) {
           label: '--',
           iconSvg: buildTopbarRingSvg(0),
           segments: buildCapsuleSegments(latestSnapshot, { showSpeed: settings.showSpeed, showCost: settings.showCost, liveSpeed: latestLiveSpeed }),
-          title: buildCapsuleTooltip(latestSnapshot, { showCost: settings.showCost, liveSpeed: latestLiveSpeed }),
+          title: buildCapsuleTooltip(latestSnapshot, { showCost: settings.showCost, liveSpeed: latestLiveSpeed, locale: getLocale() }),
           render(node) {
             unitNode = node;
           },
@@ -1404,14 +1458,15 @@ async function mount(ctx) {
         showSpeed: settings.showSpeed,
         showCost: settings.showCost,
         liveSpeed: latestLiveSpeed,
-        showQuickCompact
+        showQuickCompact,
+        locale: getLocale()
       });
     }
 
     if (showCache) {
       ctx.topbar?.setAvailable?.(true);
       if (!stopCacheUnit) {
-        const initCache = buildCacheHitUnitData(latestSnapshot);
+        const initCache = buildCacheHitUnitData(latestSnapshot, getLocale());
         stopCacheUnit = ctx.topbar.registerUnit({
           id: 'cache-hit',
           order: 11,
@@ -1441,7 +1496,7 @@ async function mount(ctx) {
     if (showCompact) {
       ctx.topbar?.setAvailable?.(true);
       if (!stopCompactUnit) {
-        const initCompact = buildTopbarCompactUnitData(latestSnapshot, isSessionBusy());
+        const initCompact = buildTopbarCompactUnitData(latestSnapshot, isSessionBusy(), getLocale());
         stopCompactUnit = ctx.topbar.registerUnit({
           id: 'compact',
           order: 12,
@@ -1453,7 +1508,7 @@ async function mount(ctx) {
             compactUnitNode = node;
             compactUnitNode.disabled = !initCompact.enabled;
             compactUnitNode.setAttribute?.('aria-disabled', initCompact.enabled ? 'false' : 'true');
-            compactUnitNode.setAttribute?.('aria-label', '压缩上下文 (/compact)');
+            compactUnitNode.setAttribute?.('aria-label', tr('compact.ariaLabel'));
           },
           onClick() {
             if (isSessionBusy() || !latestSnapshot?.hasSession) return;
@@ -1484,7 +1539,8 @@ async function mount(ctx) {
           showSpeed: settings.showSpeed,
           showCost: settings.showCost,
           liveSpeed: latestLiveSpeed,
-          showQuickCompact
+          showQuickCompact,
+          locale: getLocale()
         });
       }
     }
@@ -1688,7 +1744,7 @@ async function mount(ctx) {
     const prevQuick = showQuickCompact;
     evaluateCompactState(latestSnapshot, { allowAutoTrigger: false });
     if (prevQuick !== showQuickCompact && settings.showContextDisplay && settings.displayLocation === 'composer') {
-      pulseController.update(latestSnapshot, { showQuickCompact });
+      pulseController.update(latestSnapshot, { showQuickCompact, locale: getLocale() });
     }
   };
   docRefGlobal?.addEventListener?.('input', onDocInput, true);
@@ -1799,6 +1855,35 @@ async function mount(ctx) {
     sampleLiveStreaming: () => sampleLiveStreaming()
   });
 
+  const applyLocaleValue = (val) => {
+    if (disposedFlag) return;
+    const next = extractLocaleFromState(val);
+    if (!next || next === cachedHostLocale) return;
+    cachedHostLocale = next;
+    try {
+      popoverHandle?.setTitle?.(tr('panel.title'));
+    } catch {}
+    updatePanelDom(latestSnapshot, latestLiveSpeed);
+    void updateUnitDom(latestSnapshot, latestLiveSpeed);
+    void updateCacheHitUnitDom(latestSnapshot);
+    void updateCompactUnitDom(latestSnapshot);
+    pulseController.update(latestSnapshot, {
+      showSpeed: settings.showSpeed,
+      showCost: settings.showCost,
+      liveSpeed: latestLiveSpeed,
+      showQuickCompact,
+      locale: getLocale()
+    });
+  };
+  if (typeof ctx?.state?.get === 'function') {
+    try {
+      Promise.resolve(ctx.state.get('state:host.locale@1')).then(applyLocaleValue).catch(() => {});
+    } catch {}
+  }
+  const stopLocaleSub = typeof ctx?.state?.subscribe === 'function'
+    ? ctx.state.subscribe('state:host.locale@1', applyLocaleValue)
+    : () => {};
+
   const initDomCtx = readDomSessionContext();
   lastObservedCascadeId = initDomCtx.cascadeId;
   lastObservedIsNewEmptyChat = initDomCtx.isNewEmptyChat;
@@ -1812,6 +1897,7 @@ async function mount(ctx) {
   startLiveSpeedLoop();
 
   disposers.push(
+    () => { disposedFlag = true; },
     () => { if (typeof stopPoll === 'function') stopPoll(); stopPoll = null; },
     () => { if (typeof stopLiveTick === 'function') stopLiveTick(); stopLiveTick = null; },
     () => docRefGlobal?.removeEventListener?.('input', onDocInput, true),
@@ -1828,6 +1914,7 @@ async function mount(ctx) {
     },
     stopSettingsSub,
     stopUsageStateSub,
+    stopLocaleSub,
     stopUiSvc,
     () => { if (typeof stopUnit === 'function') stopUnit(); stopUnit = null; unitNode = null; },
     () => { if (typeof stopCacheUnit === 'function') stopCacheUnit(); stopCacheUnit = null; cacheUnitNode = null; },

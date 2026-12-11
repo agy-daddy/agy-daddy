@@ -1,6 +1,7 @@
 'use strict';
 
 const { isShadowOrImageModel, normalizeModelId } = require('./context-analyzer');
+const { t, normalizeLocale } = require('./i18n');
 
 const SPEED_BENCHMARK_STORAGE_KEY = 'speed-benchmark.json';
 const MAX_BENCHMARK_SAMPLES = 2000;
@@ -327,6 +328,7 @@ function renderBenchmarkBarChartSvg(groups = [], metric = 'tps', options = {}) {
     return '';
   }
 
+  const locale = normalizeLocale(options.locale) || 'zh-CN';
   const width = Number(options.width) || 336;
   const rowH = 34;
   const padTop = 6;
@@ -341,8 +343,13 @@ function renderBenchmarkBarChartSvg(groups = [], metric = 'tps', options = {}) {
     const ratio = Math.max(0.06, Math.min(1, val / maxVal));
     const barW = Number((ratio * barMaxW).toFixed(1));
     const valText = formatMetricValue(val, metric);
-    const lowTag = g.lowSample ? ' · 样本少' : '';
-    const titleText = `${g.key} | 样本数: ${g.count}${g.lowSample ? ' (样本少 <3)' : ''} | 中位值: ${valText}`;
+    const lowTag = g.lowSample ? t(locale, 'bench.lowSampleTag') : '';
+    const titleText = t(locale, 'bench.barTip', {
+      key: g.key,
+      count: g.count,
+      lowDetail: g.lowSample ? t(locale, 'bench.lowSampleDetail') : '',
+      val: valText
+    });
     const barFill = g.lowSample
       ? 'var(--ag-ring-warn, #f59e0b)'
       : 'var(--ag-text-primary, #18181b)';
@@ -357,7 +364,7 @@ function renderBenchmarkBarChartSvg(groups = [], metric = 'tps', options = {}) {
       + `</g>`;
   }).join('');
 
-  return `<svg class="ag-bench-svg" viewBox="0 0 ${width} ${height}" width="100%" height="${height}" role="img" aria-label="跨模型速度中位数对比柱状图">${rowsSvg}</svg>`;
+  return `<svg class="ag-bench-svg" viewBox="0 0 ${width} ${height}" width="100%" height="${height}" role="img" aria-label="${escapeHtml(t(locale, 'bench.barAria'))}">${rowsSvg}</svg>`;
 }
 
 function renderBenchmarkTrendSvg(points = [], metric = 'tps', options = {}) {
@@ -370,6 +377,7 @@ function renderBenchmarkTrendSvg(points = [], metric = 'tps', options = {}) {
     return '';
   }
 
+  const locale = normalizeLocale(options.locale) || 'zh-CN';
   const width = Number(options.width) || 336;
   const height = Number(options.height) || 110;
   const padL = 8;
@@ -406,11 +414,11 @@ function renderBenchmarkTrendSvg(points = [], metric = 'tps', options = {}) {
   const minLabel = formatMetricValue(minVal, metric);
   const maxLabel = formatMetricValue(maxVal, metric);
 
-  return `<svg class="ag-bench-trend-svg" viewBox="0 0 ${width} ${height}" width="100%" height="${height}" role="img" aria-label="单模型历史趋势折线图">`
+  return `<svg class="ag-bench-trend-svg" viewBox="0 0 ${width} ${height}" width="100%" height="${height}" role="img" aria-label="${escapeHtml(t(locale, 'bench.trendAria'))}">`
     + `<line x1="${padL}" y1="${padT}" x2="${width - padR}" y2="${padT}" stroke="var(--ag-border-subcard, rgba(113,113,122,0.16))" stroke-dasharray="2 2"/>`
     + `<line x1="${padL}" y1="${padT + plotH}" x2="${width - padR}" y2="${padT + plotH}" stroke="var(--ag-border-subcard, rgba(113,113,122,0.16))"/>`
-    + `<text x="${padL}" y="${padT - 3}" font-size="9.5" fill="var(--ag-text-muted, #71717a)">峰值 ${escapeHtml(maxLabel)}</text>`
-    + `<text x="${width - padR}" y="${height - 4}" text-anchor="end" font-size="9.5" fill="var(--ag-text-muted, #71717a)">低值 ${escapeHtml(minLabel)}</text>`
+    + `<text x="${padL}" y="${padT - 3}" font-size="9.5" fill="var(--ag-text-muted, #71717a)">${escapeHtml(t(locale, 'bench.peak', { val: maxLabel }))}</text>`
+    + `<text x="${width - padR}" y="${height - 4}" text-anchor="end" font-size="9.5" fill="var(--ag-text-muted, #71717a)">${escapeHtml(t(locale, 'bench.min', { val: minLabel }))}</text>`
     + (coords.length > 1 ? `<polyline fill="none" stroke="var(--ag-text-primary, #18181b)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="${polyPoints}"/>` : '')
     + dotsSvg
     + `</svg>`;

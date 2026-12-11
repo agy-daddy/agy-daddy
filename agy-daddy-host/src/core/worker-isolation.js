@@ -215,6 +215,10 @@ function resolveNodePermissionFlag(allowedFlags = process.allowedNodeEnvironment
   return null;
 }
 
+function supportsNodeAllowNetFlag(allowedFlags = process.allowedNodeEnvironmentFlags) {
+  return Boolean(allowedFlags && typeof allowedFlags.has === 'function' && allowedFlags.has('--allow-net'));
+}
+
 function expandUserPath(rawPath, homeDir = os.homedir()) {
   const val = String(rawPath || '').trim();
   if (!val) return '';
@@ -405,6 +409,8 @@ function buildWorkerPermissionArgs(options = {}) {
       }
     }
   }
+  const allowNet = perms.has('net:listen') || Array.from(perms).some((p) => typeof p === 'string' && p.startsWith('net:outbound:') && p.length > 'net:outbound:'.length);
+  const allowNetFlagSupported = supportsNodeAllowNetFlag(allowedFlags);
   const fsReadPaths = Array.from(fsReadSet);
   const fsWritePaths = Array.from(fsWriteSet);
 
@@ -420,6 +426,9 @@ function buildWorkerPermissionArgs(options = {}) {
     if (allowChildProcess) {
       execArgv.push('--allow-child-process');
     }
+    if (allowNet && allowNetFlagSupported) {
+      execArgv.push('--allow-net');
+    }
   }
 
   return {
@@ -428,7 +437,8 @@ function buildWorkerPermissionArgs(options = {}) {
     execArgv,
     fsReadPaths,
     fsWritePaths,
-    allowChildProcess
+    allowChildProcess,
+    allowNet
   };
 }
 
@@ -442,6 +452,7 @@ module.exports = {
   sanitizePathEnv,
   buildWorkerEnv,
   resolveNodePermissionFlag,
+  supportsNodeAllowNetFlag,
   expandUserPath,
   safeRealpath,
   isPathSafeForPermission,

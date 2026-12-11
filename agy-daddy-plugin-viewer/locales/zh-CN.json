@@ -134,7 +134,7 @@
   "review.scopeStaged": "已暂存 (Staged)",
   "review.actionFailed": "操作失败",
 
-  "delivery.stagedCount": "{count} staged",
+  "delivery.stagedCount": "{count} 已暂存",
   "delivery.aheadCount": "↑{count}",
   "delivery.noUpstream": "未设上游",
   "delivery.detachedHead": "游离 HEAD",

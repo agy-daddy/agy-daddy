@@ -1,5 +1,7 @@
 'use strict';
 
+const { t } = require('./i18n');
+
 const SHELL_LANGUAGES = new Set(['bash', 'sh', 'zsh', 'shell', 'console', 'terminal']);
 
 const CODE_CONTAINER_SELECTORS = [
@@ -367,8 +369,11 @@ function createCodeBlockRunner(deps = {}) {
     collectWorkspaceContext,
     subscribeDomMutation,
     subscribeRunOutput,
-    copyText
+    copyText,
+    getLocale
   } = deps;
+
+  const tr = (key, vars) => t(typeof getLocale === 'function' ? getLocale() : 'zh-CN', key, vars);
 
   const trackedBlocks = new Map(); // preEl -> record
   const runsById = new Map(); // runId -> record
@@ -424,15 +429,15 @@ function createCodeBlockRunner(deps = {}) {
 
   function getStatusLabel(rec) {
     switch (rec.status) {
-      case 'running': return '运行中';
-      case 'completed': return `成功 (退出码 ${rec.exitCode ?? 0})`;
-      case 'failed': return `失败 (退出码 ${rec.exitCode ?? 1})`;
-      case 'stopped': return '已停止';
-      case 'timed_out': return '已超时';
-      case 'error': return '执行异常';
-      case 'confirm': return '高危命令待确认';
-      case 'external': return '已转外部终端';
-      default: return '就绪';
+      case 'running': return tr('cb.status.running');
+      case 'completed': return tr('cb.status.completed', { code: rec.exitCode ?? 0 });
+      case 'failed': return tr('cb.status.failed', { code: rec.exitCode ?? 1 });
+      case 'stopped': return tr('cb.status.stopped');
+      case 'timed_out': return tr('cb.status.timedOut');
+      case 'error': return tr('cb.status.error');
+      case 'confirm': return tr('cb.status.confirm');
+      case 'external': return tr('cb.status.external');
+      default: return tr('cb.status.idle');
     }
   }
 
@@ -474,7 +479,7 @@ function createCodeBlockRunner(deps = {}) {
       else rec.rerunBtn.removeAttribute?.('hidden');
     }
     if (rec.toggleBtn) {
-      rec.toggleBtn.textContent = rec.collapsed ? '展开' : '收起';
+      rec.toggleBtn.textContent = rec.collapsed ? tr('cb.btn.expand') : tr('cb.btn.collapse');
       rec.toggleBtn.setAttribute?.('aria-expanded', rec.collapsed ? 'false' : 'true');
     }
     if (rec.confirmEl) {
@@ -482,7 +487,9 @@ function createCodeBlockRunner(deps = {}) {
       if (isConfirm) rec.confirmEl.removeAttribute?.('hidden');
       else rec.confirmEl.setAttribute?.('hidden', 'true');
       if (rec.confirmTextEl) {
-        rec.confirmTextEl.textContent = `⚠ ${rec.confirmReason || '检测到高危命令'}，确认继续在本机执行？`;
+        rec.confirmTextEl.textContent = tr('cb.confirm.prompt', {
+          reason: rec.confirmReason || tr('cb.confirm.defaultReason')
+        });
       }
     }
     if (rec.outputEl) {
@@ -496,7 +503,7 @@ function createCodeBlockRunner(deps = {}) {
       rec.truncatedEl.hidden = !showTrunc;
       if (showTrunc) {
         rec.truncatedEl.removeAttribute?.('hidden');
-        rec.truncatedEl.textContent = `输出超过 ${rec.maxOutputBytes} 字节上限，已安全截断`;
+        rec.truncatedEl.textContent = tr('cb.truncated', { bytes: rec.maxOutputBytes });
       } else {
         rec.truncatedEl.setAttribute?.('hidden', 'true');
       }
@@ -590,8 +597,8 @@ function createCodeBlockRunner(deps = {}) {
       rec.collapsed = false;
       if (rec.outputEl) rec.outputEl.textContent = '';
       rec.outputText = res?.ok === false
-        ? `启动外部终端失败: ${res?.error || '未知错误'}`
-        : `已在系统终端中运行命令${res?.cwd ? ` (${res.cwd})` : ''}`;
+        ? tr('cb.ext.launchFailed', { error: res?.error || tr('cb.ext.unknownError') })
+        : tr('cb.ext.launched', { cwdSuffix: res?.cwd ? ` (${res.cwd})` : '' });
       if (rec.outputEl) {
         const span = doc.createElement('span');
         span.className = 'ag-cli-cb-chunk';
@@ -633,7 +640,7 @@ function createCodeBlockRunner(deps = {}) {
         rec.status = res.ok === false ? 'error' : 'external';
         rec.cwd = res.cwd || rec.cwd;
         rec.endedAt = Date.now();
-        const msg = res.classification?.reason || '已自动切换至系统终端执行';
+        const msg = res.classification?.reason || tr('cb.inline.routedExternal');
         rec.outputText = msg;
         if (rec.outputEl) {
           const span = doc.createElement('span');
@@ -648,7 +655,7 @@ function createCodeBlockRunner(deps = {}) {
 
       if (res?.requiresConfirmation) {
         rec.status = 'confirm';
-        rec.confirmReason = res.classification?.reason || res.error || '检测到高危命令';
+        rec.confirmReason = res.classification?.reason || res.error || tr('cb.confirm.defaultReason');
         rec.endedAt = Date.now();
         updateDrawerUi(rec);
         return;
@@ -657,7 +664,7 @@ function createCodeBlockRunner(deps = {}) {
       if (!res || res.ok === false) {
         rec.status = 'error';
         rec.endedAt = Date.now();
-        const errMsg = res?.error || '执行失败';
+        const errMsg = res?.error || tr('cb.inline.execFailed');
         rec.outputText = errMsg;
         if (rec.outputEl) {
           const span = doc.createElement('span');
@@ -704,19 +711,26 @@ function createCodeBlockRunner(deps = {}) {
     const existing = trackedBlocks.get(preEl);
     if (existing) {
       if (existing.runBtn) {
+        existing.runBtn.textContent = tr('cb.btn.run');
         existing.runBtn.disabled = remoteFlag;
         existing.runBtn.setAttribute?.(
           'title',
-          remoteFlag
-            ? 'Remote SSH 窗口已禁用本机运行，避免在本机误执行远端命令'
-            : '运行命令 (Shift+点击 切换内嵌/外部终端)'
+          remoteFlag ? tr('cb.btn.runRemoteDisabledTitle') : tr('cb.btn.runTitle')
         );
         if (remoteFlag) existing.runBtn.setAttribute?.('data-agy-cli-remote-disabled', 'true');
         else existing.runBtn.removeAttribute?.('data-agy-cli-remote-disabled');
       }
       if (existing.extBtn) {
+        existing.extBtn.textContent = tr('cb.btn.ext');
+        existing.extBtn.setAttribute?.('title', tr('cb.btn.extTitle'));
         existing.extBtn.disabled = remoteFlag;
       }
+      if (existing.stopBtn) existing.stopBtn.textContent = tr('cb.btn.stop');
+      if (existing.rerunBtn) existing.rerunBtn.textContent = tr('cb.btn.rerun');
+      if (existing.copyBtn) existing.copyBtn.textContent = tr('cb.btn.copy');
+      if (existing.confirmRunBtn) existing.confirmRunBtn.textContent = tr('cb.btn.confirmRun');
+      if (existing.cancelRunBtn) existing.cancelRunBtn.textContent = tr('cb.btn.cancel');
+      updateDrawerUi(existing);
       return;
     }
 
@@ -735,13 +749,11 @@ function createCodeBlockRunner(deps = {}) {
     runBtn.type = 'button';
     runBtn.className = 'ag-cli-cb-run-btn';
     runBtn.setAttribute?.('data-agy-cli-run', 'true');
-    runBtn.textContent = '▶ 运行';
+    runBtn.textContent = tr('cb.btn.run');
     runBtn.disabled = remoteFlag;
     runBtn.setAttribute?.(
       'title',
-      remoteFlag
-        ? 'Remote SSH 窗口已禁用本机运行，避免在本机误执行远端命令'
-        : '运行命令 (Shift+点击 切换内嵌/外部终端)'
+      remoteFlag ? tr('cb.btn.runRemoteDisabledTitle') : tr('cb.btn.runTitle')
     );
     if (remoteFlag) runBtn.setAttribute?.('data-agy-cli-remote-disabled', 'true');
 
@@ -749,9 +761,9 @@ function createCodeBlockRunner(deps = {}) {
     extBtn.type = 'button';
     extBtn.className = 'ag-cli-cb-ext-btn';
     extBtn.setAttribute?.('data-agy-cli-run-external', 'true');
-    extBtn.textContent = '终端';
+    extBtn.textContent = tr('cb.btn.ext');
     extBtn.disabled = remoteFlag;
-    extBtn.setAttribute?.('title', '在系统终端中运行');
+    extBtn.setAttribute?.('title', tr('cb.btn.extTitle'));
 
     barEl.appendChild(runBtn);
     barEl.appendChild(extBtn);
@@ -795,25 +807,25 @@ function createCodeBlockRunner(deps = {}) {
     stopBtn.className = 'ag-cli-cb-btn';
     stopBtn.setAttribute?.('data-variant', 'danger');
     stopBtn.setAttribute?.('data-agy-cli-stop', 'true');
-    stopBtn.textContent = '停止';
+    stopBtn.textContent = tr('cb.btn.stop');
 
     const rerunBtn = doc.createElement('button');
     rerunBtn.type = 'button';
     rerunBtn.className = 'ag-cli-cb-btn';
     rerunBtn.setAttribute?.('data-agy-cli-rerun', 'true');
-    rerunBtn.textContent = '重跑';
+    rerunBtn.textContent = tr('cb.btn.rerun');
 
     const copyBtn = doc.createElement('button');
     copyBtn.type = 'button';
     copyBtn.className = 'ag-cli-cb-btn';
     copyBtn.setAttribute?.('data-agy-cli-copy', 'true');
-    copyBtn.textContent = '复制输出';
+    copyBtn.textContent = tr('cb.btn.copy');
 
     const toggleBtn = doc.createElement('button');
     toggleBtn.type = 'button';
     toggleBtn.className = 'ag-cli-cb-btn';
     toggleBtn.setAttribute?.('data-agy-cli-toggle', 'true');
-    toggleBtn.textContent = '收起';
+    toggleBtn.textContent = tr('cb.btn.collapse');
 
     controlsEl.appendChild(stopBtn);
     controlsEl.appendChild(rerunBtn);
@@ -841,13 +853,13 @@ function createCodeBlockRunner(deps = {}) {
     confirmRunBtn.className = 'ag-cli-cb-btn';
     confirmRunBtn.setAttribute?.('data-variant', 'danger');
     confirmRunBtn.setAttribute?.('data-agy-cli-confirm-run', 'true');
-    confirmRunBtn.textContent = '确认执行';
+    confirmRunBtn.textContent = tr('cb.btn.confirmRun');
 
     const cancelRunBtn = doc.createElement('button');
     cancelRunBtn.type = 'button';
     cancelRunBtn.className = 'ag-cli-cb-btn';
     cancelRunBtn.setAttribute?.('data-agy-cli-cancel-run', 'true');
-    cancelRunBtn.textContent = '取消';
+    cancelRunBtn.textContent = tr('cb.btn.cancel');
 
     confirmActions.appendChild(confirmRunBtn);
     confirmActions.appendChild(cancelRunBtn);
@@ -894,6 +906,11 @@ function createCodeBlockRunner(deps = {}) {
       confirmTextEl,
       outputEl,
       truncatedEl,
+      stopBtn,
+      rerunBtn,
+      copyBtn,
+      confirmRunBtn,
+      cancelRunBtn,
       status: 'idle',
       runId: null,
       cwd: '',
@@ -934,9 +951,9 @@ function createCodeBlockRunner(deps = {}) {
       const text = rec.outputText || '';
       if (typeof copyText === 'function') {
         void Promise.resolve(copyText(text)).then(() => {
-          copyBtn.textContent = '已复制';
+          copyBtn.textContent = tr('cb.btn.copied');
           setTimeout(() => {
-            if (!disposed) copyBtn.textContent = '复制输出';
+            if (!disposed) copyBtn.textContent = tr('cb.btn.copy');
           }, 1200);
         }).catch(() => {});
       }

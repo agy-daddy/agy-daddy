@@ -1,0 +1,29 @@
+{
+  "name": "agy-daddy",
+  "displayName": "Agy-Daddy",
+  "version": "1.2.0",
+  "description": "Zero-patch CDP plugin host and native sidecar control panel for Google Antigravity Desktop (插件管理 / Discover 市场 / 双模宿主控制).",
+  "author": {
+    "name": "Agy-Daddy Contributors",
+    "url": "https://github.com/agy-daddy/agy-daddy"
+  },
+  "homepage": "https://github.com/agy-daddy/agy-daddy",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/agy-daddy/agy-daddy.git"
+  },
+  "license": "MIT",
+  "keywords": [
+    "antigravity",
+    "agy-daddy",
+    "plugin-host",
+    "sidecar",
+    "cdp",
+    "discover"
+  ],
+  "suggestedPrompts": [
+    "打开 Agy-Daddy Sidecar 控制台查看宿主与插件状态",
+    "在 Agy-Daddy Discover 市场浏览并安装官方插件",
+    "检查 Agy-Daddy CDP 与 Daemon 运行状态"
+  ]
+}

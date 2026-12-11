@@ -80,6 +80,22 @@ All release-related environment variable templates are defined in the root [`.en
 
 Running `npm run build:wrappers` locally builds the native installer(s) for the current OS under `.release-artifacts/wrappers/` (pass `--checksums-only` after collecting all five installers to generate the unified `agy-daddy-wrappers-sha256sums.txt`). On macOS, run `bash scripts/wrappers/macos/prepare-tray.sh ".release-artifacts/macos-tray/Agy-Daddy Tray.app"` first and pass `-- --macos-tray ".release-artifacts/macos-tray/Agy-Daddy Tray.app"` to match the release pipeline's bundled tray helper layout; if the installed Host's Swift source hash differs from the bundled helper, the Host falls back to compiling the helper locally.
 
+#### macOS Code Signing & Apple Notarization (GitHub Secrets)
+
+When the signing and notarization Secrets below are configured in GitHub Repository Settings → Secrets and variables → Actions, `pack-snapshot` in `.github/workflows/release.yml` automatically imports the Developer ID Application certificate into an isolated temporary keychain, signs `Agy-Daddy Tray.app`, `Agy-Daddy Launcher.app` (Hardened Runtime), and `agy-daddy-launcher-macos.dmg`, and submits the `.dmg` for Apple notarization, stapling, and `spctl` Gatekeeper verification. When Secrets are absent (e.g., forks or unconfigured environments), the pipeline gracefully degrades to ad-hoc signing (`codesign --sign -`) and skips notarization without failing the release build.
+
+| GitHub Secret | Purpose | Required For |
+|---|---|---|
+| `MACOS_CERTIFICATE_BASE64` | Base64-encoded Developer ID Application `.p12` certificate | Formal code signing |
+| `MACOS_CERTIFICATE_PASSWORD` | Password protecting the `.p12` certificate | Formal code signing |
+| `MACOS_SIGN_IDENTITY` | Signing identity string (e.g. `Developer ID Application: <Name> (<TEAM_ID>)`) | Formal code signing |
+| `APPLE_API_KEY_P8` | App Store Connect API `.p8` private key content (raw PEM or base64-encoded; recommended) | Notarization (API Key) |
+| `APPLE_API_KEY_ID` | App Store Connect API Key ID | Notarization (API Key) |
+| `APPLE_API_ISSUER_ID` | App Store Connect Issuer ID | Notarization (API Key) |
+| `APPLE_ID` | Apple Developer account email (alternative to API Key) | Notarization (Apple ID) |
+| `APPLE_TEAM_ID` | 10-character Apple Developer Team ID | Notarization (Apple ID) |
+| `APPLE_APP_PASSWORD` | App-specific password generated at `appleid.apple.com` | Notarization (Apple ID) |
+
 ### 3.3 Initial Interactive 2FA Release & Trusted Publishing Binding
 
 1. **Initial 1.0.0 Local Interactive Release** (creating 13 packages):

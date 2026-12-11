@@ -69,6 +69,22 @@
   5. `publish-npm`：绑定单一 GitHub Environment `npm-release` 与 `id-token: write`，确保 `npm >= 11.5.1` 并剥离 `NODE_AUTH_TOKEN` / `NPM_TOKEN`，以纯 OIDC Trusted Publishing 幂等跳过已存在版本并执行 `npm publish --access public --tag <distTag>`（自动生成 Provenance）。
   6. `post-release-verify`：汇聚三平台原生安装包并生成校验 `agy-daddy-wrappers-sha256sums.txt`（`node scripts/build-wrappers.js --checksums-only`），执行本地与远端 npm 元数据健康检查；Tag 正式发布成功后自动创建 GitHub Release 并附带 `release-manifest.json`、5 个原生安装包与 `agy-daddy-wrappers-sha256sums.txt`。
 
+#### macOS 正式签名与 Apple 公证（GitHub Secrets 配置）
+
+当 GitHub Repository Settings → Secrets and variables → Actions 中配置了下述签名与公证 Secrets 时，`.github/workflows/release.yml` 的 `pack-snapshot` job 会自动创建临时独立 Keychain 并导入 Developer ID Application 证书，对 `Agy-Daddy Tray.app`、`Agy-Daddy Launcher.app`（启用 Hardened Runtime）与 `agy-daddy-launcher-macos.dmg` 执行正式签名，随后自动完成 Apple 公证（`notarytool submit --wait`）、票据装订（`stapler staple` / `validate`）及 `spctl` Gatekeeper 验签，并在 `if: always()` 中清理临时 Keychain 与密钥文件。若未配置 Secrets（如 fork 仓库或干跑演练），流水线自动优雅降级为 ad-hoc 签名并跳过公证，绝不阻断发版构建。
+
+| GitHub Secret 名称 | 用途说明 | 所属阶段 |
+|---|---|---|
+| `MACOS_CERTIFICATE_BASE64` | Base64 编码的 Developer ID Application `.p12` 证书 | 正式签名（必需） |
+| `MACOS_CERTIFICATE_PASSWORD` | `.p12` 证书导出密码 | 正式签名（必需） |
+| `MACOS_SIGN_IDENTITY` | 签名证书标识（如 `Developer ID Application: <Name> (<TEAM_ID>)`） | 正式签名（必需） |
+| `APPLE_API_KEY_P8` | App Store Connect API `.p8` 私钥内容（支持原始 PEM 或 Base64；推荐方式） | Apple 公证（API Key 方式） |
+| `APPLE_API_KEY_ID` | App Store Connect API Key ID | Apple 公证（API Key 方式） |
+| `APPLE_API_ISSUER_ID` | App Store Connect Issuer ID | Apple 公证（API Key 方式） |
+| `APPLE_ID` | Apple Developer 账号邮箱（API Key 方式的备选） | Apple 公证（Apple ID 方式） |
+| `APPLE_TEAM_ID` | 10 位 Apple Developer Team ID | Apple 公证（Apple ID 方式） |
+| `APPLE_APP_PASSWORD` | 在 `appleid.apple.com` 生成的 App 专用密码 | Apple 公证（Apple ID 方式） |
+
 ### 3.3 首版交互式 2FA 发布与 Trusted Publishing 绑定
 
 1. **首版 1.0.0 本机交互式发布**（创建 13 个包）：

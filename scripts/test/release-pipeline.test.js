@@ -448,6 +448,18 @@ test('release.yml supports Release PR 5-guard auto-tagging, single-package wrapp
   assert.match(notifyJob.body, /secrets\.GOTIFY_URL/);
   assert.match(notifyJob.body, /secrets\.GOTIFY_TOKEN/);
   assert.match(notifyJob.body, /secrets\.RELEASE_ALERT_WEBHOOK_URL/);
+
+  const packSnapshotJob = jobs.find((j) => j.name === 'pack-snapshot');
+  assert.ok(packSnapshotJob, 'Expected pack-snapshot job in release.yml');
+  assert.match(packSnapshotJob.body, /secrets\.MACOS_CERTIFICATE_BASE64/);
+  assert.match(packSnapshotJob.body, /secrets\.MACOS_CERTIFICATE_PASSWORD/);
+  assert.match(packSnapshotJob.body, /secrets\.MACOS_SIGN_IDENTITY/);
+  assert.match(packSnapshotJob.body, /security create-keychain/);
+  assert.match(packSnapshotJob.body, /security set-key-partition-list -S apple-tool:,apple:,codesign:/);
+  assert.match(packSnapshotJob.body, /secrets\.APPLE_API_KEY_P8/);
+  assert.match(packSnapshotJob.body, /secrets\.APPLE_APP_PASSWORD/);
+  assert.match(packSnapshotJob.body, /if:\s*always\(\)/);
+  assert.match(packSnapshotJob.body, /security delete-keychain/);
 });
 
 test('package.json registers screenshot:plugin script and target file exists', () => {

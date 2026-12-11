@@ -329,3 +329,184 @@ test('--checksums-only generates unified SHA-256 manifest for all 5 installers a
   assert.notEqual(failResult.status, 0);
   assert.match(failResult.stderr, /Missing wrapper artifacts/);
 });
+
+test('macOS signing & notarization config resolution and credential sanitization', () => {
+  const {
+    decodeApiKeyP8,
+    resolveMacosNotaryConfig,
+    resolveMacosSigningConfig,
+    sanitizeToolArgs
+  } = require('../build-wrappers');
+
+  assert.deepEqual(resolveMacosSigningConfig({}), { signIdentity: '', mode: 'ad-hoc' });
+  assert.deepEqual(resolveMacosSigningConfig({ MACOS_SIGN_IDENTITY: '  Developer ID Application: Test (TEAM123)  ' }), {
+    signIdentity: 'Developer ID Application: Test (TEAM123)',
+    mode: 'developer-id'
+  });
+
+  const noneCfg = resolveMacosNotaryConfig({});
+  assert.equal(noneCfg.enabled, false);
+  assert.equal(noneCfg.method, 'none');
+
+  const partialCfg = resolveMacosNotaryConfig({ APPLE_API_KEY_ID: 'KEY123' });
+  assert.equal(partialCfg.enabled, false);
+  assert.match(partialCfg.reason, /incomplete-api-key-config/);
+  assert.doesNotMatch(partialCfg.reason, /KEY123/);
+
+  const rawPem = '-----BEGIN PRIVATE KEY-----\nTESTKEYDATA\n-----END PRIVATE KEY-----';
+  const apiCfg = resolveMacosNotaryConfig({
+    APPLE_API_KEY_P8: Buffer.from(rawPem, 'utf8').toString('base64'),
+    APPLE_API_KEY_ID: 'KEY123',
+    APPLE_API_ISSUER_ID: 'ISSUER456'
+  });
+  assert.equal(apiCfg.enabled, true);
+  assert.equal(apiCfg.method, 'api-key');
+  assert.equal(decodeApiKeyP8(apiCfg.apiKeyP8).toString('utf8'), rawPem);
+  assert.equal(decodeApiKeyP8(rawPem).toString('utf8'), `${rawPem}\n`);
+
+  const appleIdCfg = resolveMacosNotaryConfig({
+    APPLE_ID: 'dev@example.com',
+    APPLE_TEAM_ID: 'TEAM123456',
+    APPLE_APP_PASSWORD: 'super-secret-app-password'
+  });
+  assert.equal(appleIdCfg.enabled, true);
+  assert.equal(appleIdCfg.method, 'apple-id');
+
+  const sanitized = sanitizeToolArgs([
+    'notarytool', 'submit', '/tmp/app.dmg',
+    '--apple-id', 'dev@example.com',
+    '--team-id', 'TEAM123456',
+    '--password', 'super-secret-app-password',
+    '--wait'
+  ]);
+  assert.ok(!sanitized.includes('super-secret-app-password'));
+  assert.equal(sanitized[sanitized.indexOf('--password') + 1], '***');
+});
+
+test('buildMacosDmg gracefully degrades to ad-hoc signing and constructs full Developer ID + notarization commands', (t) => {
+  const { buildMacosDmg } = require('../build-wrappers');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-macos-sign-test-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const trayFixture = path.join(tmp, 'tray-fixture', 'Agy-Daddy Tray.app');
+  fs.mkdirSync(path.join(trayFixture, 'Contents', 'MacOS'), { recursive: true });
+  fs.writeFileSync(path.join(trayFixture, 'Contents', 'MacOS', 'AgyDaddyTray'), 'binary');
+
+  // 1. Ad-hoc fallback when MACOS_SIGN_IDENTITY and notary vars are absent
+  {
+    const outDir = path.join(tmp, 'out-adhoc');
+    const workTmp = path.join(tmp, 'work-adhoc');
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.mkdirSync(workTmp, { recursive: true });
+    const calls = [];
+    const logs = [];
+    buildMacosDmg(outDir, { tag: 'latest', version: '1.2.1', macosTray: trayFixture }, workTmp, {
+      env: {},
+      logger: { log: (...args) => logs.push(args.join(' ')) },
+      execTool: (cmd, args) => {
+        calls.push({ cmd, args });
+        if (cmd === 'hdiutil') fs.writeFileSync(args[args.length - 1], 'dmg-bytes');
+        return '';
+      }
+    });
+    assert.deepEqual(calls.map((c) => `${c.cmd} ${c.args[0]}`), [
+      'codesign --force',
+      'codesign --verify',
+      'hdiutil create'
+    ]);
+    assert.ok(calls[0].args.includes('-'));
+    assert.ok(logs.some((line) => /ad-hoc/i.test(line) && /notarization skipped/i.test(line)));
+  }
+
+  // 2. Developer ID + App Store Connect API Key notarization
+  {
+    const outDir = path.join(tmp, 'out-apikey');
+    const workTmp = path.join(tmp, 'work-apikey');
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.mkdirSync(workTmp, { recursive: true });
+    const calls = [];
+    const logs = [];
+    const secretPem = '-----BEGIN PRIVATE KEY-----\nSECRET_PRIVATE_KEY_MATERIAL\n-----END PRIVATE KEY-----';
+    let capturedKeyContent = null;
+    let capturedKeyPath = null;
+
+    const dmgPath = buildMacosDmg(outDir, { tag: 'latest', version: '1.2.1', macosTray: trayFixture }, workTmp, {
+      env: {
+        MACOS_SIGN_IDENTITY: 'Developer ID Application: Agy-Daddy (TEAM999999)',
+        APPLE_API_KEY_P8: secretPem,
+        APPLE_API_KEY_ID: 'APIKEY01',
+        APPLE_API_ISSUER_ID: 'ISSUER-UUID-01'
+      },
+      logger: { log: (...args) => logs.push(args.join(' ')) },
+      execTool: (cmd, args) => {
+        calls.push({ cmd, args });
+        if (cmd === 'hdiutil') fs.writeFileSync(args[args.length - 1], 'dmg-bytes');
+        if (cmd === 'xcrun' && args[0] === 'notarytool') {
+          capturedKeyPath = args[args.indexOf('--key') + 1];
+          capturedKeyContent = fs.readFileSync(capturedKeyPath, 'utf8');
+        }
+        return '';
+      }
+    });
+
+    assert.equal(capturedKeyContent, `${secretPem}\n`);
+    assert.equal(fs.existsSync(capturedKeyPath), false, 'Temporary .p8 key file must be deleted after notarization');
+    assert.equal(calls.length, 9);
+    assert.equal(calls[0].cmd, 'codesign');
+    assert.ok(calls[0].args.includes('runtime'));
+    assert.ok(calls[0].args.includes('--timestamp'));
+    assert.match(calls[0].args[calls[0].args.length - 1], /Agy-Daddy Tray\.app$/);
+
+    assert.equal(calls[1].cmd, 'codesign');
+    assert.ok(calls[1].args.includes('--deep'));
+    assert.ok(calls[1].args.includes('runtime'));
+    assert.match(calls[1].args[calls[1].args.length - 1], /Agy-Daddy Launcher\.app$/);
+
+    assert.deepEqual(calls[2].args.slice(0, 3), ['--verify', '--deep', '--strict']);
+    assert.equal(calls[3].cmd, 'hdiutil');
+    assert.deepEqual(calls[4].args, ['--force', '--timestamp', '--sign', 'Developer ID Application: Agy-Daddy (TEAM999999)', dmgPath]);
+    assert.equal(calls[5].cmd, 'xcrun');
+    assert.equal(calls[5].args[0], 'notarytool');
+    assert.equal(calls[5].args[1], 'submit');
+    assert.equal(calls[5].args[2], dmgPath);
+    assert.ok(calls[5].args.includes('--wait'));
+    assert.deepEqual(calls[6].args, ['stapler', 'staple', dmgPath]);
+    assert.deepEqual(calls[7].args, ['stapler', 'validate', dmgPath]);
+    assert.deepEqual(calls[8].args, ['-a', '-t', 'open', '--context', 'context:primary-signature', '-v', dmgPath]);
+    assert.ok(!logs.join('\n').includes('SECRET_PRIVATE_KEY_MATERIAL'));
+  }
+
+  // 3. Developer ID + Apple ID notarization
+  {
+    const outDir = path.join(tmp, 'out-appleid');
+    const workTmp = path.join(tmp, 'work-appleid');
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.mkdirSync(workTmp, { recursive: true });
+    const calls = [];
+    const logs = [];
+    const appPassword = 'abcd-efgh-ijkl-mnop-secret';
+
+    buildMacosDmg(outDir, { tag: 'latest', version: '1.2.1' }, workTmp, {
+      env: {
+        MACOS_SIGN_IDENTITY: 'Developer ID Application: Agy-Daddy (TEAM999999)',
+        APPLE_ID: 'release@agy-daddy.dev',
+        APPLE_TEAM_ID: 'TEAM999999',
+        APPLE_APP_PASSWORD: appPassword
+      },
+      logger: { log: (...args) => logs.push(args.join(' ')) },
+      execTool: (cmd, args) => {
+        calls.push({ cmd, args });
+        if (cmd === 'hdiutil') fs.writeFileSync(args[args.length - 1], 'dmg-bytes');
+        return '';
+      }
+    });
+
+    const notaryCall = calls.find((c) => c.cmd === 'xcrun' && c.args[0] === 'notarytool');
+    assert.ok(notaryCall);
+    assert.ok(notaryCall.args.includes('--apple-id'));
+    assert.ok(notaryCall.args.includes('--team-id'));
+    assert.ok(notaryCall.args.includes('--password'));
+    assert.ok(notaryCall.args.includes('--wait'));
+    assert.ok(!logs.join('\n').includes(appPassword));
+  }
+});

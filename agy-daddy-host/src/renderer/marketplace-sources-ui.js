@@ -1,8 +1,21 @@
 (function (root) {
   'use strict';
 
+  function isEnLocale(locale) {
+    const raw = locale !== undefined && locale !== null ? locale : (root?.__AGYHostLocale || '');
+    const s = String(raw || '').trim().toLowerCase();
+    return Boolean(s) && !s.startsWith('zh');
+  }
+
   const SOURCE_TYPE_LABELS = Object.freeze({
     official: '官方',
+    github: 'GitHub',
+    npm: 'npm',
+    git: 'Git'
+  });
+
+  const SOURCE_TYPE_LABELS_EN = Object.freeze({
+    official: 'Official',
     github: 'GitHub',
     npm: 'npm',
     git: 'Git'
@@ -25,6 +38,25 @@
     SOURCE_NETWORK_ERROR: '网络连接异常，请检查网络或代理设置后重试',
     SOURCE_RESERVED_ID_CONFLICT: '来源包含官方保留插件 ID（agy-daddy.*），已按安全策略拦截',
     CROSS_SOURCE_REPLACE_CONFIRM: '插件已从其他来源安装，请确认是否覆盖安装并切换更新来源'
+  });
+
+  const SOURCE_ERROR_MESSAGES_EN = Object.freeze({
+    SOURCE_INVALID_CONFIG: 'Invalid configuration format. Please check the highlighted fields.',
+    SOURCE_UNSAFE_INPUT: 'Unsafe path or protocol parameter detected; save blocked.',
+    SOURCE_DUPLICATE_TARGET: 'A source with the same configuration already exists.',
+    SOURCE_NOT_FOUND: 'Plugin source not found.',
+    SOURCE_BUILTIN_IMMUTABLE: 'Built-in official source cannot be deleted or modified; only enable/disable is supported.',
+    SOURCE_PRIORITY_INVALID: 'Built-in official source always has top priority; custom sources can only be ordered at #1 or later.',
+    SOURCE_AUTH_FAILED: 'Authentication failed. Check that your token is valid and has read access.',
+    SOURCE_RATE_LIMITED: 'GitHub API rate limit reached. Configure a GitHub Token or mirror URL and retry.',
+    SOURCE_TARGET_NOT_FOUND: 'Target repository, ref, or npm package not found. Check the URL and name.',
+    SOURCE_INDEX_NOT_FOUND: 'No valid agy-plugin.json or registry.json found. Check the structure or subpath.',
+    SOURCE_NPM_SEARCH_UNSUPPORTED: 'This npm registry does not support /-/v1/search. Switch to Package List mode.',
+    SOURCE_GIT_EXEC_FAILED: 'Git or SSH failed. Ensure git is installed and SSH keys are available, or use HTTPS + Token.',
+    SOURCE_NETWORK_TIMEOUT: 'Connection timed out. Check your network, proxy, or mirror URL and retry.',
+    SOURCE_NETWORK_ERROR: 'Network error. Check your network or proxy settings and retry.',
+    SOURCE_RESERVED_ID_CONFLICT: 'Source contains reserved official plugin IDs (agy-daddy.*); blocked by security policy.',
+    CROSS_SOURCE_REPLACE_CONFIRM: 'Plugin is already installed from another source. Confirm overwrite and switch update source.'
   });
 
   const SOURCE_ICONS = Object.freeze({
@@ -56,19 +88,24 @@
     return sp;
   }
 
-  function getSourceTypeLabel(type) {
-    return SOURCE_TYPE_LABELS[type] || String(type || '自定义');
+  function getSourceTypeLabel(type, locale) {
+    const en = isEnLocale(locale);
+    const map = en ? SOURCE_TYPE_LABELS_EN : SOURCE_TYPE_LABELS;
+    return map[type] || String(type || (en ? 'Custom' : '自定义'));
   }
 
-  function formatMarketplaceSourceError(res, fallback = '操作失败') {
-    if (!res || typeof res !== 'object') return fallback;
+  function formatMarketplaceSourceError(res, fallback, locale) {
+    const en = isEnLocale(locale);
+    const defaultFallback = fallback || (en ? 'Operation failed' : '操作失败');
+    if (!res || typeof res !== 'object') return defaultFallback;
+    if (typeof res.errorCode === 'string') {
+      const msgMap = en ? SOURCE_ERROR_MESSAGES_EN : SOURCE_ERROR_MESSAGES;
+      if (msgMap[res.errorCode]) return msgMap[res.errorCode];
+    }
     if (typeof res.error === 'string' && res.error.trim()) return res.error.trim();
     if (typeof res.errorMessage === 'string' && res.errorMessage.trim()) return res.errorMessage.trim();
     if (typeof res.message === 'string' && res.message.trim()) return res.message.trim();
-    if (typeof res.errorCode === 'string' && SOURCE_ERROR_MESSAGES[res.errorCode]) {
-      return SOURCE_ERROR_MESSAGES[res.errorCode];
-    }
-    return fallback;
+    return defaultFallback;
   }
 
   function normalizePackagesInput(raw) {
@@ -85,61 +122,66 @@
     return out;
   }
 
-  function validateRefValue(raw) {
+  function validateRefValue(raw, locale) {
+    const en = isEnLocale(locale);
     const val = String(raw || '').trim();
     if (!val) return { ok: true, value: '' };
-    if (val.length > 128) return { ok: false, error: '分支或 Tag 长度不能超过 128 个字符' };
-    if (val.startsWith('-')) return { ok: false, error: '分支或 Tag 不能以 - 开头' };
+    if (val.length > 128) return { ok: false, error: en ? 'Branch or tag cannot exceed 128 characters' : '分支或 Tag 长度不能超过 128 个字符' };
+    if (val.startsWith('-')) return { ok: false, error: en ? 'Branch or tag cannot start with -' : '分支或 Tag 不能以 - 开头' };
     if (/[\s\x00-\x1f\x7f\\~^?*\[:]/.test(val) || val.includes('..') || val.includes('@{')) {
-      return { ok: false, error: '分支或 Tag 格式无效（禁止空白、..、:、\\ 或通配符）' };
+      return { ok: false, error: en ? 'Invalid branch or tag format (whitespace, .., :, \\, and wildcards are forbidden)' : '分支或 Tag 格式无效（禁止空白、..、:、\\ 或通配符）' };
     }
     return { ok: true, value: val };
   }
 
-  function validateSubpathValue(raw) {
+  function validateSubpathValue(raw, locale) {
+    const en = isEnLocale(locale);
     const val = String(raw || '').trim();
     if (!val) return { ok: true, value: '' };
     if (val.startsWith('/') || val.startsWith('\\') || val.includes('\\') || val.includes(':') || val.includes('\0')) {
-      return { ok: false, error: '子目录路径不合法（禁止包含 .. 或绝对路径）' };
+      return { ok: false, error: en ? 'Invalid subpath (.. and absolute paths are forbidden)' : '子目录路径不合法（禁止包含 .. 或绝对路径）' };
     }
     const segs = val.replace(/\/+$/, '').split('/');
     for (const seg of segs) {
       if (!seg || seg === '.' || seg === '..') {
-        return { ok: false, error: '子目录路径不合法（禁止包含 .. 或空路径段）' };
+        return { ok: false, error: en ? 'Invalid subpath (.. and empty segments are forbidden)' : '子目录路径不合法（禁止包含 .. 或空路径段）' };
       }
     }
     return { ok: true, value: segs.join('/') };
   }
 
-  function validateHttpUrlValue(raw, { required = false, label = 'URL' } = {}) {
+  function validateHttpUrlValue(raw, { required = false, label = 'URL', locale } = {}) {
+    const en = isEnLocale(locale);
     const val = String(raw || '').trim();
     if (!val) {
-      return required ? { ok: false, error: `请填写${label}` } : { ok: true, value: '' };
+      return required ? { ok: false, error: en ? `Please enter ${label}` : `请填写${label}` } : { ok: true, value: '' };
     }
     if (/[\s\x00-\x1f\x7f]/.test(val)) {
-      return { ok: false, error: `${label}不能包含空白或控制字符` };
+      return { ok: false, error: en ? `${label} cannot contain whitespace or control characters` : `${label}不能包含空白或控制字符` };
     }
     try {
       const parsed = new URL(val);
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return { ok: false, error: `${label}仅支持 http:// 或 https:// 协议` };
+        return { ok: false, error: en ? `${label} only supports http:// or https://` : `${label}仅支持 http:// 或 https:// 协议` };
       }
       if (parsed.username || parsed.password) {
-        return { ok: false, error: `请勿在 ${label} 中内嵌账号或密码，请使用 Token 字段` };
+        return { ok: false, error: en ? `Do not embed credentials in ${label}; use the Token field instead` : `请勿在 ${label} 中内嵌账号或密码，请使用 Token 字段` };
       }
       return { ok: true, value: val.replace(/\/+$/, '') };
     } catch {
-      return { ok: false, error: `${label}格式无效，请输入合法的 http:// 或 https:// 地址` };
+      return { ok: false, error: en ? `Invalid ${label} format; enter a valid http:// or https:// URL` : `${label}格式无效，请输入合法的 http:// 或 https:// 地址` };
     }
   }
 
-  function validateSourceDraftLocally(type, draft = {}, isEdit = false, hasToken = false) {
+  function validateSourceDraftLocally(type, draft = {}, isEdit = false, hasToken = false, locale) {
+    const en = isEnLocale(locale);
+    const L = (zh, enText) => (en ? enText : zh);
     const fieldErrors = {};
     const srcType = String(type || draft.type || 'github').trim().toLowerCase();
     const rawConfig = draft.config && typeof draft.config === 'object' ? draft.config : draft;
     const name = String(draft.name || '').trim();
     if (name.length > 64) {
-      fieldErrors.name = '来源名称最长 64 个字符';
+      fieldErrors.name = L('来源名称最长 64 个字符', 'Source name cannot exceed 64 characters');
     }
 
     const token = String(draft.token || '');
@@ -150,40 +192,40 @@
       const rawRepo = String(rawConfig.repo || '').trim();
       let normalizedRepo = '';
       if (!rawRepo) {
-        fieldErrors.repo = '请填写 GitHub 仓库（owner/repo 或完整 GitHub 地址）';
+        fieldErrors.repo = L('请填写 GitHub 仓库（owner/repo 或完整 GitHub 地址）', 'Please enter a GitHub repository (owner/repo or full GitHub URL)');
       } else if (/^https?:\/\//i.test(rawRepo)) {
         try {
           const parsed = new URL(rawRepo);
           const host = parsed.hostname.toLowerCase();
           if (host !== 'github.com' && host !== 'www.github.com') {
-            fieldErrors.repo = 'GitHub 来源仅支持 github.com；自建 Git 服务请切换「自定义 Git」';
+            fieldErrors.repo = L('GitHub 来源仅支持 github.com；自建 Git 服务请切换「自定义 Git」', 'GitHub source only supports github.com; use Custom Git for self-hosted servers');
           } else {
             const cleanedPath = parsed.pathname.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '');
             const parts = cleanedPath.split('/');
             if (parts.length !== 2 || !GITHUB_SEG_RE.test(parts[0]) || !GITHUB_SEG_RE.test(parts[1]) || parts[0] === '.' || parts[0] === '..' || parts[1] === '.' || parts[1] === '..') {
-              fieldErrors.repo = 'GitHub 仓库格式无效，请输入 owner/repo 或完整 https://github.com/owner/repo 地址';
+              fieldErrors.repo = L('GitHub 仓库格式无效，请输入 owner/repo 或完整 https://github.com/owner/repo 地址', 'Invalid GitHub repo format; enter owner/repo or https://github.com/owner/repo');
             } else {
               normalizedRepo = `${parts[0]}/${parts[1]}`;
             }
           }
         } catch {
-          fieldErrors.repo = 'GitHub 仓库格式无效，请输入 owner/repo 或完整 https://github.com/owner/repo 地址';
+          fieldErrors.repo = L('GitHub 仓库格式无效，请输入 owner/repo 或完整 https://github.com/owner/repo 地址', 'Invalid GitHub repo format; enter owner/repo or https://github.com/owner/repo');
         }
       } else {
         const cleaned = rawRepo.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '');
         const parts = cleaned.split('/');
         if (parts.length !== 2 || !GITHUB_SEG_RE.test(parts[0]) || !GITHUB_SEG_RE.test(parts[1]) || parts[0] === '.' || parts[0] === '..' || parts[1] === '.' || parts[1] === '..') {
-          fieldErrors.repo = 'GitHub 仓库格式无效，请输入 owner/repo 或完整 https://github.com/owner/repo 地址';
+          fieldErrors.repo = L('GitHub 仓库格式无效，请输入 owner/repo 或完整 https://github.com/owner/repo 地址', 'Invalid GitHub repo format; enter owner/repo or https://github.com/owner/repo');
         } else {
           normalizedRepo = `${parts[0]}/${parts[1]}`;
         }
       }
 
-      const refRes = validateRefValue(rawConfig.ref);
+      const refRes = validateRefValue(rawConfig.ref, locale);
       if (!refRes.ok) fieldErrors.ref = refRes.error;
-      const subRes = validateSubpathValue(rawConfig.subpath);
+      const subRes = validateSubpathValue(rawConfig.subpath, locale);
       if (!subRes.ok) fieldErrors.subpath = subRes.error;
-      const mirrorRes = validateHttpUrlValue(rawConfig.mirrorUrl, { required: false, label: '镜像地址' });
+      const mirrorRes = validateHttpUrlValue(rawConfig.mirrorUrl, { required: false, label: L('镜像地址', 'Mirror URL'), locale });
       if (!mirrorRes.ok) fieldErrors.mirrorUrl = mirrorRes.error;
 
       normalizedConfig.repo = normalizedRepo;
@@ -193,7 +235,8 @@
     } else if (srcType === 'npm') {
       const regRes = validateHttpUrlValue(rawConfig.registryUrl || 'https://registry.npmjs.org', {
         required: true,
-        label: 'Registry 地址'
+        label: L('Registry 地址', 'Registry URL'),
+        locale
       });
       if (!regRes.ok) fieldErrors.registryUrl = regRes.error;
 
@@ -205,13 +248,13 @@
       if (discoverMode === 'packages') {
         packages = normalizePackagesInput(rawConfig.packages);
         if (packages.length === 0) {
-          fieldErrors.packages = '请至少填写 1 个 npm 包名（多个包可用逗号或换行分隔）';
+          fieldErrors.packages = L('请至少填写 1 个 npm 包名（多个包可用逗号或换行分隔）', 'Enter at least 1 npm package name (separate multiple with commas or newlines)');
         } else if (packages.length > 50) {
-          fieldErrors.packages = '单来源最多支持 50 个指定包名';
+          fieldErrors.packages = L('单来源最多支持 50 个指定包名', 'At most 50 packages per source');
         } else {
           for (const pkg of packages) {
             if (pkg.length > 214 || pkg.includes('..') || !NPM_PACKAGE_RE.test(pkg)) {
-              fieldErrors.packages = `包名「${pkg}」不符合 npm 命名规范`;
+              fieldErrors.packages = L(`包名「${pkg}」不符合 npm 命名规范`, `Package "${pkg}" is not a valid npm package name`);
               break;
             }
           }
@@ -220,21 +263,21 @@
         scope = String(rawConfig.scope || '').trim();
         keyword = String(rawConfig.keyword || '').trim();
         if (!scope && !keyword) {
-          fieldErrors.scope = '按搜索发现时，Scope 与关键词至少填写一项';
-          fieldErrors.keyword = '按搜索发现时，Scope 与关键词至少填写一项';
+          fieldErrors.scope = L('按搜索发现时，Scope 与关键词至少填写一项', 'Enter at least Scope or Keyword for search mode');
+          fieldErrors.keyword = L('按搜索发现时，Scope 与关键词至少填写一项', 'Enter at least Scope or Keyword for search mode');
         } else {
           if (scope && !NPM_SCOPE_RE.test(scope)) {
-            fieldErrors.scope = 'Scope 须以 @ 开头，例如 @my-team';
+            fieldErrors.scope = L('Scope 须以 @ 开头，例如 @my-team', 'Scope must start with @, e.g. @my-team');
           }
           if (keyword && (keyword.length > 64 || /[\x00-\x1f\x7f]/.test(keyword))) {
-            fieldErrors.keyword = '关键词长度不能超过 64 个字符且不能包含控制字符';
+            fieldErrors.keyword = L('关键词长度不能超过 64 个字符且不能包含控制字符', 'Keyword cannot exceed 64 characters or contain control chars');
           }
         }
       }
 
       const distTag = String(rawConfig.distTag || 'latest').trim() || 'latest';
       if (!NPM_DIST_TAG_RE.test(distTag)) {
-        fieldErrors.distTag = 'dist-tag 仅允许字母、数字及 . _ -（最长 64 字符）';
+        fieldErrors.distTag = L('dist-tag 仅允许字母、数字及 . _ -（最长 64 字符）', 'dist-tag only allows letters, numbers, and . _ - (max 64 chars)');
       }
 
       normalizedConfig.registryUrl = regRes.ok ? regRes.value : '';
@@ -246,46 +289,46 @@
     } else if (srcType === 'git') {
       const repoUrl = String(rawConfig.repoUrl || '').trim();
       if (!repoUrl) {
-        fieldErrors.repoUrl = '请填写 Git 仓库地址';
+        fieldErrors.repoUrl = L('请填写 Git 仓库地址', 'Please enter a Git repository URL');
       } else if (repoUrl.length > 512) {
-        fieldErrors.repoUrl = '仓库地址最长 512 个字符';
+        fieldErrors.repoUrl = L('仓库地址最长 512 个字符', 'Repository URL cannot exceed 512 characters');
       } else if (repoUrl.startsWith('-') || /[\s\x00-\x1f\x7f]/.test(repoUrl) || /[a-z0-9_-]+::/i.test(repoUrl)) {
-        fieldErrors.repoUrl = '仓库地址包含不安全参数或协议（禁止前导 -、空白或 ext::）';
+        fieldErrors.repoUrl = L('仓库地址包含不安全参数或协议（禁止前导 -、空白或 ext::）', 'Repository URL contains unsafe parameters or protocol (leading -, whitespace, and ext:: are forbidden)');
       } else if (/^https?:\/\//i.test(repoUrl)) {
         try {
           const parsed = new URL(repoUrl);
           if (parsed.username || parsed.password) {
-            fieldErrors.repoUrl = '请勿在 URL 中内嵌账号密码，请改用下方 Token 认证填写';
+            fieldErrors.repoUrl = L('请勿在 URL 中内嵌账号密码，请改用下方 Token 认证填写', 'Do not embed credentials in URL; use Token authentication below');
           }
         } catch {
-          fieldErrors.repoUrl = 'HTTP(S) Git 仓库地址格式无效';
+          fieldErrors.repoUrl = L('HTTP(S) Git 仓库地址格式无效', 'Invalid HTTP(S) Git repository URL');
         }
       } else if (/^ssh:\/\//i.test(repoUrl)) {
         try {
           const parsed = new URL(repoUrl);
-          if (!parsed.hostname) fieldErrors.repoUrl = 'SSH 仓库地址缺少主机名';
+          if (!parsed.hostname) fieldErrors.repoUrl = L('SSH 仓库地址缺少主机名', 'SSH repository URL is missing hostname');
         } catch {
-          fieldErrors.repoUrl = 'SSH Git 仓库地址格式无效';
+          fieldErrors.repoUrl = L('SSH Git 仓库地址格式无效', 'Invalid SSH Git repository URL');
         }
       } else if (/^file:\/\//i.test(repoUrl)) {
         try {
           new URL(repoUrl);
         } catch {
-          fieldErrors.repoUrl = 'file:// 仓库地址格式无效';
+          fieldErrors.repoUrl = L('file:// 仓库地址格式无效', 'Invalid file:// repository URL');
         }
       } else if (GIT_SCP_RE.test(repoUrl)) {
         const afterColon = repoUrl.split(':')[1] || '';
         const segs = afterColon.split('/');
         if (afterColon.startsWith('-') || segs.some((s) => s === '..')) {
-          fieldErrors.repoUrl = 'SCP 风格 Git 仓库路径不安全（禁止前导 - 或 ..）';
+          fieldErrors.repoUrl = L('SCP 风格 Git 仓库路径不安全（禁止前导 - 或 ..）', 'Unsafe SCP-style Git repository path (leading - or .. forbidden)');
         }
       } else {
-        fieldErrors.repoUrl = '仓库地址协议不受支持，仅允许 https://、http://、ssh://、git@host:path 或 file://';
+        fieldErrors.repoUrl = L('仓库地址协议不受支持，仅允许 https://、http://、ssh://、git@host:path 或 file://', 'Unsupported repository protocol; only https://, http://, ssh://, git@host:path, or file:// are allowed');
       }
 
-      const refRes = validateRefValue(rawConfig.ref);
+      const refRes = validateRefValue(rawConfig.ref, locale);
       if (!refRes.ok) fieldErrors.ref = refRes.error;
-      const subRes = validateSubpathValue(rawConfig.subpath);
+      const subRes = validateSubpathValue(rawConfig.subpath, locale);
       if (!subRes.ok) fieldErrors.subpath = subRes.error;
 
       let authType = String(rawConfig.authType || '').trim();
@@ -295,20 +338,20 @@
         else authType = 'none';
       }
       if (authType !== 'none' && authType !== 'token' && authType !== 'ssh') {
-        fieldErrors.authType = '认证方式无效';
+        fieldErrors.authType = L('认证方式无效', 'Invalid authentication method');
       } else if (authType === 'token') {
         if (repoUrl && !/^https?:\/\//i.test(repoUrl)) {
-          fieldErrors.authType = 'Token 认证仅适用于 http:// 或 https:// 仓库地址';
+          fieldErrors.authType = L('Token 认证仅适用于 http:// 或 https:// 仓库地址', 'Token authentication only applies to http:// or https:// URLs');
         }
         const hasKeptToken = isEdit && hasToken && !clearToken;
         if (!token.trim() && !hasKeptToken) {
-          fieldErrors.token = '选择 Token 认证时必须填写访问凭据';
+          fieldErrors.token = L('选择 Token 认证时必须填写访问凭据', 'Access token is required when Token authentication is selected');
         }
       }
 
       const username = String(rawConfig.username || '').trim();
       if (username.length > 128 || /[:\x00-\x1f\x7f]/.test(username)) {
-        fieldErrors.username = '用户名长度不能超过 128 个字符且禁止包含冒号或控制字符';
+        fieldErrors.username = L('用户名长度不能超过 128 个字符且禁止包含冒号或控制字符', 'Username cannot exceed 128 characters or contain colons/control chars');
       }
 
       normalizedConfig.repoUrl = repoUrl;
@@ -317,7 +360,7 @@
       normalizedConfig.authType = authType;
       normalizedConfig.username = username;
     } else {
-      fieldErrors.type = `不支持的来源类型：${srcType}`;
+      fieldErrors.type = L(`不支持的来源类型：${srcType}`, `Unsupported source type: ${srcType}`);
     }
 
     return {
@@ -340,8 +383,11 @@
       confirmDeleteId = null,
       returnView = 'plugins',
       hasBridge = false,
+      locale,
       handlers = {}
     } = ctx;
+    const en = isEnLocale(locale);
+    const L = (zh, enText) => (en ? enText : zh);
 
     const view = doc.createElement('div');
     view.id = 'agy-marketplace-sources-view';
@@ -355,7 +401,7 @@
     backBtn.className = 'ag-btn ag-btn-ghost';
     backBtn.appendChild(createSvgIcon(doc, SOURCE_ICONS.chevronLeft));
     const backLbl = doc.createElement('span');
-    backLbl.textContent = returnView === 'marketplace' ? '返回插件市场' : '返回通用设置';
+    backLbl.textContent = returnView === 'marketplace' ? L('返回插件市场', 'Back to Marketplace') : L('返回通用设置', 'Back to General Settings');
     backBtn.appendChild(backLbl);
     backBtn.addEventListener('click', () => handlers.onBack?.());
     crumb.appendChild(backBtn);
@@ -374,10 +420,13 @@
     identity.className = 'ag-sv-detail-identity';
     const titleEl = doc.createElement('h1');
     titleEl.className = 'ag-sv-detail-title';
-    titleEl.textContent = '来源设置';
+    titleEl.textContent = L('来源设置', 'Source Settings');
     const descEl = doc.createElement('div');
     descEl.className = 'ag-plugin-meta';
-    descEl.textContent = '管理插件市场来源（内置官方源、GitHub、npm、自定义 Git），配置优先级排序与私有仓库凭据。';
+    descEl.textContent = L(
+      '管理插件市场来源（内置官方源、GitHub、npm、自定义 Git），配置优先级排序与私有仓库凭据。',
+      'Manage plugin marketplace sources (built-in official, GitHub, npm, custom Git), priority order, and private repo credentials.'
+    );
     identity.appendChild(titleEl);
     identity.appendChild(descEl);
     headRow.appendChild(identity);
@@ -396,7 +445,7 @@
       syncAllBtn.appendChild(createSvgIcon(doc, SOURCE_ICONS.refresh));
     }
     const syncLbl = doc.createElement('span');
-    syncLbl.textContent = syncingAll ? '同步中...' : '全部同步';
+    syncLbl.textContent = syncingAll ? L('同步中...', 'Syncing...') : L('全部同步', 'Sync All');
     syncAllBtn.appendChild(syncLbl);
     syncAllBtn.addEventListener('click', () => handlers.onSyncAll?.());
     toolbar.appendChild(syncAllBtn);
@@ -408,7 +457,7 @@
     addBtn.disabled = Boolean(syncingAll || !hasBridge);
     addBtn.appendChild(createSvgIcon(doc, SOURCE_ICONS.plus));
     const addLbl = doc.createElement('span');
-    addLbl.textContent = '添加来源';
+    addLbl.textContent = L('添加来源', 'Add Source');
     addBtn.appendChild(addLbl);
     addBtn.addEventListener('click', () => handlers.onOpenAddModal?.());
     toolbar.appendChild(addBtn);
@@ -427,7 +476,7 @@
       loadRow.className = 'ag-sources-loading-row';
       loadRow.appendChild(createSpinner(doc));
       const loadText = doc.createElement('span');
-      loadText.textContent = '正在加载来源配置...';
+      loadText.textContent = L('正在加载来源配置...', 'Loading sources...');
       loadRow.appendChild(loadText);
       card.appendChild(loadRow);
       view.appendChild(card);
@@ -438,7 +487,10 @@
     if (!Array.isArray(sources) || sources.length === 0) {
       const empty = doc.createElement('div');
       empty.className = 'ag-sv-empty';
-      empty.textContent = '暂无插件来源配置，点击右上角「添加来源」新增 GitHub、npm 或自定义 Git 源。';
+      empty.textContent = L(
+        '暂无插件来源配置，点击右上角「添加来源」新增 GitHub、npm 或自定义 Git 源。',
+        'No plugin sources configured. Click "Add Source" above to add GitHub, npm, or custom Git sources.'
+      );
       card.appendChild(empty);
       view.appendChild(card);
       body.appendChild(view);
@@ -468,7 +520,7 @@
       typeChip.className = 'ag-chip ag-market-source-chip';
       typeChip.setAttribute('data-source-type', src.type || 'official');
       if (src.builtIn) typeChip.setAttribute('data-tone', 'accent');
-      typeChip.textContent = getSourceTypeLabel(src.type);
+      typeChip.textContent = getSourceTypeLabel(src.type, locale);
       titleLine.appendChild(typeChip);
 
       const nameEl = doc.createElement('span');
@@ -486,7 +538,7 @@
         const tokChip = doc.createElement('span');
         tokChip.className = 'ag-chip';
         tokChip.setAttribute('data-tone', 'accent');
-        tokChip.textContent = '已配置凭据';
+        tokChip.textContent = L('已配置凭据', 'Token Configured');
         titleLine.appendChild(tokChip);
       }
 
@@ -495,19 +547,19 @@
       const syncState = src.syncState || {};
       if (src.enabled === false) {
         syncChip.setAttribute('data-tone', 'muted');
-        syncChip.textContent = '已停用';
+        syncChip.textContent = L('已停用', 'Disabled');
       } else if (syncState.status === 'error') {
         syncChip.setAttribute('data-tone', 'danger');
         syncChip.textContent = (syncState.usingBundledFallback || syncState.usingCachedFallback)
-          ? `离线兜底 · ${Number(syncState.pluginCount || 0)} 个插件`
-          : '同步异常';
+          ? L(`离线兜底 · ${Number(syncState.pluginCount || 0)} 个插件`, `Offline fallback · ${Number(syncState.pluginCount || 0)} plugins`)
+          : L('同步异常', 'Sync Error');
       } else if (syncState.status === 'ok') {
         syncChip.textContent = syncState.usingBundledFallback
-          ? `离线兜底 · ${Number(syncState.pluginCount || 0)} 个插件`
-          : `已同步 · ${Number(syncState.pluginCount || 0)} 个插件`;
+          ? L(`离线兜底 · ${Number(syncState.pluginCount || 0)} 个插件`, `Offline fallback · ${Number(syncState.pluginCount || 0)} plugins`)
+          : L(`已同步 · ${Number(syncState.pluginCount || 0)} 个插件`, `Synced · ${Number(syncState.pluginCount || 0)} plugins`);
       } else {
         syncChip.setAttribute('data-tone', 'muted');
-        syncChip.textContent = '待同步';
+        syncChip.textContent = L('待同步', 'Pending Sync');
       }
       titleLine.appendChild(syncChip);
 
@@ -515,7 +567,9 @@
 
       const targetDesc = doc.createElement('span');
       targetDesc.className = 'ag-sv-row-desc';
-      targetDesc.textContent = src.targetSummary || (src.builtIn ? 'agy-daddy/agy-daddy · 官方插件索引（离线时自动使用本地缓存）' : src.id);
+      targetDesc.textContent = src.targetSummary || (src.builtIn
+        ? L('agy-daddy/agy-daddy · 官方插件索引（离线时自动使用本地缓存）', 'agy-daddy/agy-daddy · Official plugin index (uses local cache offline)')
+        : src.id);
       info.appendChild(targetDesc);
 
       if (src.enabled !== false && syncState.status === 'error' && syncState.errorMessage) {
@@ -540,11 +594,11 @@
 
       const toggleLbl = doc.createElement('label');
       toggleLbl.className = 'ag-toggle-label';
-      toggleLbl.setAttribute('title', src.enabled !== false ? '点击停用来源' : '点击启用来源');
+      toggleLbl.setAttribute('title', src.enabled !== false ? L('点击停用来源', 'Click to disable source') : L('点击启用来源', 'Click to enable source'));
       const toggleInput = doc.createElement('input');
       toggleInput.type = 'checkbox';
       toggleInput.setAttribute('data-source-toggle', src.id);
-      toggleInput.setAttribute('aria-label', `${src.enabled !== false ? '停用' : '启用'} ${src.name || src.id}`);
+      toggleInput.setAttribute('aria-label', `${src.enabled !== false ? L('停用', 'Disable') : L('启用', 'Enable')} ${src.name || src.id}`);
       toggleInput.checked = src.enabled !== false;
       toggleInput.disabled = isControlDisabled;
       toggleInput.addEventListener('change', () => {
@@ -562,8 +616,8 @@
         upBtn.type = 'button';
         upBtn.className = 'ag-btn';
         upBtn.setAttribute('data-source-move-up', src.id);
-        upBtn.setAttribute('title', '上移优先级');
-        upBtn.setAttribute('aria-label', `上移 ${src.name || src.id} 优先级`);
+        upBtn.setAttribute('title', L('上移优先级', 'Move priority up'));
+        upBtn.setAttribute('aria-label', L(`上移 ${src.name || src.id} 优先级`, `Move ${src.name || src.id} up`));
         upBtn.disabled = isFirstCustom || isControlDisabled;
         upBtn.appendChild(createSvgIcon(doc, SOURCE_ICONS.arrowUp));
         upBtn.addEventListener('click', () => handlers.onReorder?.(src, 'up'));
@@ -573,8 +627,8 @@
         downBtn.type = 'button';
         downBtn.className = 'ag-btn';
         downBtn.setAttribute('data-source-move-down', src.id);
-        downBtn.setAttribute('title', '下移优先级');
-        downBtn.setAttribute('aria-label', `下移 ${src.name || src.id} 优先级`);
+        downBtn.setAttribute('title', L('下移优先级', 'Move priority down'));
+        downBtn.setAttribute('aria-label', L(`下移 ${src.name || src.id} 优先级`, `Move ${src.name || src.id} down`));
         downBtn.disabled = isLastCustom || isControlDisabled;
         downBtn.appendChild(createSvgIcon(doc, SOURCE_ICONS.arrowDown));
         downBtn.addEventListener('click', () => handlers.onReorder?.(src, 'down'));
@@ -589,7 +643,7 @@
           testBtn.appendChild(createSpinner(doc));
         }
         const testLbl = doc.createElement('span');
-        testLbl.textContent = rowBusy === 'test' ? '测试中...' : '测试连接';
+        testLbl.textContent = rowBusy === 'test' ? L('测试中...', 'Testing...') : L('测试连接', 'Test Connection');
         testBtn.appendChild(testLbl);
         testBtn.addEventListener('click', () => handlers.onTestSaved?.(src));
         actions.appendChild(testBtn);
@@ -599,7 +653,7 @@
         editBtn.className = 'ag-btn';
         editBtn.setAttribute('data-source-edit', src.id);
         editBtn.disabled = isControlDisabled;
-        editBtn.textContent = '编辑';
+        editBtn.textContent = L('编辑', 'Edit');
         editBtn.addEventListener('click', () => handlers.onOpenEditModal?.(src));
         actions.appendChild(editBtn);
 
@@ -609,7 +663,7 @@
         delBtn.className = 'ag-btn ag-btn-danger';
         delBtn.setAttribute('data-source-delete', src.id);
         delBtn.disabled = isControlDisabled;
-        delBtn.textContent = confirmingDelete ? '确认删除?' : '删除';
+        delBtn.textContent = confirmingDelete ? L('确认删除?', 'Confirm Delete?') : L('删除', 'Delete');
         delBtn.addEventListener('click', () => handlers.onDelete?.(src));
         actions.appendChild(delBtn);
       }
@@ -642,8 +696,11 @@
       container,
       modalState,
       hasBridge = false,
+      locale,
       handlers = {}
     } = ctx;
+    const en = isEnLocale(locale);
+    const L = (zh, enText) => (en ? enText : zh);
 
     if (!container) return null;
     const stale = container.querySelector?.('#agy-marketplace-source-modal-backdrop');
@@ -670,7 +727,7 @@
     dialog.className = 'ag-field-modal-dialog ag-source-modal-dialog';
     dialog.setAttribute('role', 'dialog');
     dialog.setAttribute('aria-modal', 'true');
-    dialog.setAttribute('aria-label', isEdit ? '编辑插件来源' : '添加插件来源');
+    dialog.setAttribute('aria-label', isEdit ? L('编辑插件来源', 'Edit Plugin Source') : L('添加插件来源', 'Add Plugin Source'));
 
     const header = doc.createElement('div');
     header.className = 'ag-field-modal-header';
@@ -678,10 +735,13 @@
     titleWrap.className = 'ag-field-modal-title-wrap';
     const titleEl = doc.createElement('h2');
     titleEl.className = 'ag-field-modal-title';
-    titleEl.textContent = isEdit ? '编辑插件来源' : '添加插件来源';
+    titleEl.textContent = isEdit ? L('编辑插件来源', 'Edit Plugin Source') : L('添加插件来源', 'Add Plugin Source');
     const descEl = doc.createElement('p');
     descEl.className = 'ag-field-modal-desc';
-    descEl.textContent = '配置 GitHub、npm 或自定义 Git 插件仓库；凭据仅保存在本机，不会上传。';
+    descEl.textContent = L(
+      '配置 GitHub、npm 或自定义 Git 插件仓库；凭据仅保存在本机，不会上传。',
+      'Configure a GitHub, npm, or custom Git plugin repository; credentials are stored locally only.'
+    );
     titleWrap.appendChild(titleEl);
     titleWrap.appendChild(descEl);
 
@@ -692,8 +752,8 @@
     closeBtn.id = 'agy-source-modal-close';
     closeBtn.className = 'ag-icon-btn';
     closeBtn.disabled = locked;
-    closeBtn.setAttribute('title', '关闭');
-    closeBtn.setAttribute('aria-label', '关闭来源配置弹窗');
+    closeBtn.setAttribute('title', L('关闭', 'Close'));
+    closeBtn.setAttribute('aria-label', L('关闭来源配置弹窗', 'Close source configuration modal'));
     closeBtn.appendChild(createSvgIcon(doc, SOURCE_ICONS.close));
     closeBtn.addEventListener('click', () => {
       if (!locked) handlers.onClose?.();
@@ -715,7 +775,7 @@
     for (const tab of [
       { id: 'github', label: 'GitHub' },
       { id: 'npm', label: 'npm' },
-      { id: 'git', label: '自定义 Git' }
+      { id: 'git', label: L('自定义 Git', 'Custom Git') }
     ]) {
       const btn = doc.createElement('button');
       btn.type = 'button';
@@ -771,17 +831,17 @@
     // 来源名称（通用）
     formCard.appendChild(makeTextRow({
       id: 'agy-source-field-name',
-      label: '显示名称（可选）',
+      label: L('显示名称（可选）', 'Display Name (Optional)'),
       value: modalState.name || '',
-      placeholder: '留空将根据仓库或 Registry 自动推导',
+      placeholder: L('留空将根据仓库或 Registry 自动推导', 'Leave empty to infer from repo or registry'),
       errorKey: 'name',
       onInput: (val) => { modalState.name = val; },
       onBlur: () => handlers.onValidateField?.('name')
     }));
 
     const tokenPlaceholder = isEdit && modalState.hasToken && !modalState.clearToken
-      ? '已配置凭据，留空保持不变'
-      : '输入访问令牌（仅保存在本机）';
+      ? L('已配置凭据，留空保持不变', 'Token saved; leave empty to keep')
+      : L('输入访问令牌（仅保存在本机）', 'Enter access token (stored locally only)');
 
     const buildClearTokenNode = () => {
       if (!isEdit || !modalState.hasToken) return null;
@@ -792,7 +852,7 @@
       clrBtn.id = 'agy-source-clear-token-btn';
       clrBtn.className = 'ag-btn';
       clrBtn.disabled = locked;
-      clrBtn.textContent = modalState.clearToken ? '已标记清除（点击撤销）' : '清除凭据';
+      clrBtn.textContent = modalState.clearToken ? L('已标记清除（点击撤销）', 'Marked to clear (click to undo)') : L('清除凭据', 'Clear Token');
       clrBtn.addEventListener('click', () => {
         handlers.onToggleClearToken?.();
       });
@@ -803,9 +863,9 @@
     if (modalState.type === 'github') {
       formCard.appendChild(makeTextRow({
         id: 'agy-source-field-repo',
-        label: 'GitHub 仓库 *',
+        label: L('GitHub 仓库 *', 'GitHub Repository *'),
         value: cfg.repo || '',
-        placeholder: 'owner/repo 或 https://github.com/owner/repo',
+        placeholder: L('owner/repo 或 https://github.com/owner/repo', 'owner/repo or https://github.com/owner/repo'),
         errorKey: 'repo',
         onInput: (val) => { cfg.repo = val; },
         onBlur: () => handlers.onValidateField?.('repo')
@@ -813,9 +873,9 @@
 
       formCard.appendChild(makeTextRow({
         id: 'agy-source-field-ref',
-        label: '分支 / Tag / Commit（可选）',
+        label: L('分支 / Tag / Commit（可选）', 'Branch / Tag / Commit (Optional)'),
         value: cfg.ref || '',
-        placeholder: '留空使用默认分支（如 main）',
+        placeholder: L('留空使用默认分支（如 main）', 'Leave empty for default branch (e.g. main)'),
         errorKey: 'ref',
         onInput: (val) => { cfg.ref = val; },
         onBlur: () => handlers.onValidateField?.('ref')
@@ -823,9 +883,9 @@
 
       formCard.appendChild(makeTextRow({
         id: 'agy-source-field-subpath',
-        label: '子目录路径（可选）',
+        label: L('子目录路径（可选）', 'Subpath (Optional)'),
         value: cfg.subpath || '',
-        placeholder: 'Monorepo 子目录，如 packages/my-plugin',
+        placeholder: L('Monorepo 子目录，如 packages/my-plugin', 'Monorepo subpath, e.g. packages/my-plugin'),
         errorKey: 'subpath',
         onInput: (val) => { cfg.subpath = val; },
         onBlur: () => handlers.onValidateField?.('subpath')
@@ -833,9 +893,9 @@
 
       formCard.appendChild(makeTextRow({
         id: 'agy-source-field-mirrorUrl',
-        label: 'GitHub 镜像 / 代理根地址（可选）',
+        label: L('GitHub 镜像 / 代理根地址（可选）', 'GitHub Mirror / Proxy Base URL (Optional)'),
         value: cfg.mirrorUrl || '',
-        placeholder: '留空直连官方；如 https://ghfast.top',
+        placeholder: L('留空直连官方；如 https://ghfast.top', 'Leave empty for direct GitHub; e.g. https://ghfast.top'),
         errorKey: 'mirrorUrl',
         onInput: (val) => { cfg.mirrorUrl = val; },
         onBlur: () => handlers.onValidateField?.('mirrorUrl')
@@ -843,7 +903,7 @@
 
       formCard.appendChild(makeTextRow({
         id: 'agy-source-field-token',
-        label: 'GitHub Token（可选）',
+        label: L('GitHub Token（可选）', 'GitHub Token (Optional)'),
         type: 'password',
         value: modalState.token || '',
         placeholder: tokenPlaceholder,
@@ -855,8 +915,8 @@
       const presetBar = doc.createElement('div');
       presetBar.className = 'ag-source-preset-row';
       for (const preset of [
-        { id: 'official', label: 'npm 官方源', url: 'https://registry.npmjs.org' },
-        { id: 'npmmirror', label: 'npmmirror 镜像', url: 'https://registry.npmmirror.com' }
+        { id: 'official', label: L('npm 官方源', 'npm Official'), url: 'https://registry.npmjs.org' },
+        { id: 'npmmirror', label: L('npmmirror 镜像', 'npmmirror'), url: 'https://registry.npmmirror.com' }
       ]) {
         const pBtn = doc.createElement('button');
         pBtn.type = 'button';
@@ -872,7 +932,7 @@
 
       formCard.appendChild(makeTextRow({
         id: 'agy-source-field-registryUrl',
-        label: 'Registry 地址 *',
+        label: L('Registry 地址 *', 'Registry URL *'),
         value: cfg.registryUrl ?? 'https://registry.npmjs.org',
         placeholder: 'https://registry.npmjs.org',
         errorKey: 'registryUrl',
@@ -885,13 +945,13 @@
       modeRow.className = 'ag-field-row ag-source-field-row';
       const modeLbl = doc.createElement('span');
       modeLbl.className = 'ag-field-label';
-      modeLbl.textContent = '插件发现方式';
+      modeLbl.textContent = L('插件发现方式', 'Discovery Mode');
       const modeSeg = doc.createElement('div');
       modeSeg.className = 'ag-segmented';
       const curMode = cfg.discoverMode === 'search' ? 'search' : 'packages';
       for (const dm of [
-        { id: 'packages', label: '指定包名' },
-        { id: 'search', label: '按 Scope / 关键词搜索' }
+        { id: 'packages', label: L('指定包名', 'Package List') },
+        { id: 'search', label: L('按 Scope / 关键词搜索', 'Search by Scope / Keyword') }
       ]) {
         const dmBtn = doc.createElement('button');
         dmBtn.type = 'button';
@@ -918,11 +978,11 @@
         const pkgLbl = doc.createElement('label');
         pkgLbl.className = 'ag-field-label';
         pkgLbl.setAttribute('for', 'agy-source-field-packages');
-        pkgLbl.textContent = 'npm 包名列表 *';
+        pkgLbl.textContent = L('npm 包名列表 *', 'npm Package List *');
         const pkgInput = doc.createElement('textarea');
         pkgInput.id = 'agy-source-field-packages';
         pkgInput.className = 'settings-input ag-source-textarea';
-        pkgInput.placeholder = '每行或用逗号分隔一个包名，例如 @my-team/plugin-a, agy-plugin-b';
+        pkgInput.placeholder = L('每行或用逗号分隔一个包名，例如 @my-team/plugin-a, agy-plugin-b', 'One package per line or comma-separated, e.g. @my-team/plugin-a, agy-plugin-b');
         pkgInput.value = Array.isArray(cfg.packages) ? cfg.packages.join('\n') : String(cfg.packages || '');
         pkgInput.disabled = locked;
         if (fieldErrors.packages) {
@@ -942,9 +1002,9 @@
       } else {
         formCard.appendChild(makeTextRow({
           id: 'agy-source-field-scope',
-          label: 'Scope（与关键词至少填一项）',
+          label: L('Scope（与关键词至少填一项）', 'Scope (Scope or Keyword required)'),
           value: cfg.scope || '',
-          placeholder: '以 @ 开头，例如 @my-team',
+          placeholder: L('以 @ 开头，例如 @my-team', 'Starts with @, e.g. @my-team'),
           errorKey: 'scope',
           onInput: (val) => { cfg.scope = val; },
           onBlur: () => handlers.onValidateField?.('scope')
@@ -952,9 +1012,9 @@
 
         formCard.appendChild(makeTextRow({
           id: 'agy-source-field-keyword',
-          label: '关键词（与 Scope 至少填一项）',
+          label: L('关键词（与 Scope 至少填一项）', 'Keyword (Scope or Keyword required)'),
           value: cfg.keyword || '',
-          placeholder: '例如 agy-plugin',
+          placeholder: L('例如 agy-plugin', 'e.g. agy-plugin'),
           errorKey: 'keyword',
           onInput: (val) => { cfg.keyword = val; },
           onBlur: () => handlers.onValidateField?.('keyword')
@@ -963,7 +1023,7 @@
 
       formCard.appendChild(makeTextRow({
         id: 'agy-source-field-distTag',
-        label: 'dist-tag（可选）',
+        label: L('dist-tag（可选）', 'dist-tag (Optional)'),
         value: cfg.distTag || 'latest',
         placeholder: 'latest',
         errorKey: 'distTag',
@@ -973,7 +1033,7 @@
 
       formCard.appendChild(makeTextRow({
         id: 'agy-source-field-token',
-        label: 'Bearer Token（可选）',
+        label: L('Bearer Token（可选）', 'Bearer Token (Optional)'),
         type: 'password',
         value: modalState.token || '',
         placeholder: tokenPlaceholder,
@@ -984,9 +1044,9 @@
     } else {
       formCard.appendChild(makeTextRow({
         id: 'agy-source-field-repoUrl',
-        label: 'Git 仓库地址 *',
+        label: L('Git 仓库地址 *', 'Git Repository URL *'),
         value: cfg.repoUrl || '',
-        placeholder: 'https://gitlab.com/org/repo.git、ssh://... 或 git@host:org/repo.git',
+        placeholder: L('https://gitlab.com/org/repo.git、ssh://... 或 git@host:org/repo.git', 'https://gitlab.com/org/repo.git, ssh://..., or git@host:org/repo.git'),
         errorKey: 'repoUrl',
         onInput: (val) => { cfg.repoUrl = val; },
         onBlur: () => handlers.onValidateField?.('repoUrl')
@@ -994,9 +1054,9 @@
 
       formCard.appendChild(makeTextRow({
         id: 'agy-source-field-ref',
-        label: '分支 / Tag / Commit（可选）',
+        label: L('分支 / Tag / Commit（可选）', 'Branch / Tag / Commit (Optional)'),
         value: cfg.ref || '',
-        placeholder: '留空使用远端默认分支',
+        placeholder: L('留空使用远端默认分支', 'Leave empty for remote default branch'),
         errorKey: 'ref',
         onInput: (val) => { cfg.ref = val; },
         onBlur: () => handlers.onValidateField?.('ref')
@@ -1004,9 +1064,9 @@
 
       formCard.appendChild(makeTextRow({
         id: 'agy-source-field-subpath',
-        label: '子目录路径（可选）',
+        label: L('子目录路径（可选）', 'Subpath (Optional)'),
         value: cfg.subpath || '',
-        placeholder: 'Monorepo 子目录，如 plugins/demo',
+        placeholder: L('Monorepo 子目录，如 plugins/demo', 'Monorepo subpath, e.g. plugins/demo'),
         errorKey: 'subpath',
         onInput: (val) => { cfg.subpath = val; },
         onBlur: () => handlers.onValidateField?.('subpath')
@@ -1017,15 +1077,15 @@
       const authLbl = doc.createElement('label');
       authLbl.className = 'ag-field-label';
       authLbl.setAttribute('for', 'agy-source-field-authType');
-      authLbl.textContent = '认证方式';
+      authLbl.textContent = L('认证方式', 'Authentication');
       const authSel = doc.createElement('select');
       authSel.id = 'agy-source-field-authType';
       authSel.className = 'settings-input ag-source-input';
       authSel.disabled = locked;
       for (const opt of [
-        { value: 'none', label: '无认证（公开仓库或本地 file://）' },
-        { value: 'token', label: 'HTTPS Token 认证' },
-        { value: 'ssh', label: 'SSH 密钥认证' }
+        { value: 'none', label: L('无认证（公开仓库或本地 file://）', 'None (public repo or local file://)') },
+        { value: 'token', label: L('HTTPS Token 认证', 'HTTPS Token') },
+        { value: 'ssh', label: L('SSH 密钥认证', 'SSH Key') }
       ]) {
         const o = doc.createElement('option');
         o.value = opt.value;
@@ -1045,9 +1105,9 @@
       if (curAuth === 'token') {
         formCard.appendChild(makeTextRow({
           id: 'agy-source-field-username',
-          label: '用户名（可选）',
+          label: L('用户名（可选）', 'Username (Optional)'),
           value: cfg.username || '',
-          placeholder: '留空默认 x-access-token / oauth2',
+          placeholder: L('留空默认 x-access-token / oauth2', 'Leave empty for x-access-token / oauth2'),
           errorKey: 'username',
           onInput: (val) => { cfg.username = val; },
           onBlur: () => handlers.onValidateField?.('username')
@@ -1055,12 +1115,12 @@
 
         formCard.appendChild(makeTextRow({
           id: 'agy-source-field-token',
-          label: '访问 Token *',
+          label: L('访问 Token *', 'Access Token *'),
           type: 'password',
           value: modalState.token || '',
           placeholder: isEdit && modalState.hasToken && !modalState.clearToken
-            ? '已配置凭据，留空保持不变'
-            : '输入个人访问令牌或密码',
+            ? L('已配置凭据，留空保持不变', 'Token saved; leave empty to keep')
+            : L('输入个人访问令牌或密码', 'Enter personal access token or password'),
           errorKey: 'token',
           onInput: (val) => { modalState.token = val; },
           onBlur: () => handlers.onValidateField?.('token'),
@@ -1069,7 +1129,7 @@
       } else if (curAuth === 'ssh') {
         const sshHint = doc.createElement('div');
         sshHint.className = 'ag-sv-row-desc';
-        sshHint.textContent = '将使用本机已配置的 SSH 密钥自动拉取（不弹出密码提示）。';
+        sshHint.textContent = L('将使用本机已配置的 SSH 密钥自动拉取（不弹出密码提示）。', 'Will pull automatically using local SSH keys (no password prompt).');
         formCard.appendChild(sshHint);
       }
     }
@@ -1081,10 +1141,10 @@
     enabledInfo.className = 'ag-sv-row-info';
     const enabledTitle = doc.createElement('span');
     enabledTitle.className = 'ag-sv-row-title';
-    enabledTitle.textContent = '启用此来源';
+    enabledTitle.textContent = L('启用此来源', 'Enable This Source');
     const enabledDesc = doc.createElement('span');
     enabledDesc.className = 'ag-sv-row-desc';
-    enabledDesc.textContent = '启用后将参与插件市场目录聚合与更新检查';
+    enabledDesc.textContent = L('启用后将参与插件市场目录聚合与更新检查', 'Participates in marketplace aggregation and update checks when enabled');
     enabledInfo.appendChild(enabledTitle);
     enabledInfo.appendChild(enabledDesc);
     const enabledLbl = doc.createElement('label');
@@ -1113,22 +1173,27 @@
         testBox.setAttribute('data-tone', 'info');
         testBox.appendChild(createSpinner(doc));
         const txt = doc.createElement('span');
-        txt.textContent = '正在测试连接并探测插件清单...';
+        txt.textContent = L('正在测试连接并探测插件清单...', 'Testing connection and probing plugin manifest...');
         testBox.appendChild(txt);
       } else if (modalState.testResult.ok) {
         testBox.setAttribute('data-tone', 'ok');
         const samples = Array.isArray(modalState.testResult.samplePlugins)
           ? modalState.testResult.samplePlugins.slice(0, 3).map((p) => p.displayName || p.id).filter(Boolean)
           : [];
-        const latency = modalState.testResult.latencyMs !== undefined ? `（${modalState.testResult.latencyMs}ms）` : '';
+        const latency = modalState.testResult.latencyMs !== undefined
+          ? (en ? ` (${modalState.testResult.latencyMs}ms)` : `（${modalState.testResult.latencyMs}ms）`)
+          : '';
         const count = Number(modalState.testResult.pluginCount || 0);
         const txt = doc.createElement('span');
-        txt.textContent = `连接成功${latency}：共发现 ${count} 个插件${samples.length > 0 ? `（含 ${samples.join('、')}）` : ''}`;
+        txt.textContent = L(
+          `连接成功${latency}：共发现 ${count} 个插件${samples.length > 0 ? `（含 ${samples.join('、')}）` : ''}`,
+          `Connected${latency}: found ${count} plugin(s)${samples.length > 0 ? ` (including ${samples.join(', ')})` : ''}`
+        );
         testBox.appendChild(txt);
       } else {
         testBox.setAttribute('data-tone', 'error');
         const txt = doc.createElement('span');
-        txt.textContent = formatMarketplaceSourceError(modalState.testResult, '连接测试失败');
+        txt.textContent = formatMarketplaceSourceError(modalState.testResult, L('连接测试失败', 'Connection test failed'), locale);
         testBox.appendChild(txt);
       }
       body.appendChild(testBox);
@@ -1160,7 +1225,7 @@
       testBtn.appendChild(createSpinner(doc));
     }
     const testBtnLbl = doc.createElement('span');
-    testBtnLbl.textContent = modalState.testing ? '测试连接中...' : '测试连接';
+    testBtnLbl.textContent = modalState.testing ? L('测试连接中...', 'Testing...') : L('测试连接', 'Test Connection');
     testBtn.appendChild(testBtnLbl);
     testBtn.addEventListener('click', () => handlers.onTestDraft?.());
     leftFooter.appendChild(testBtn);
@@ -1172,7 +1237,7 @@
     cancelBtn.id = 'agy-source-modal-cancel-btn';
     cancelBtn.className = 'ag-btn';
     cancelBtn.disabled = locked;
-    cancelBtn.textContent = '取消';
+    cancelBtn.textContent = L('取消', 'Cancel');
     cancelBtn.addEventListener('click', () => {
       if (!locked) handlers.onClose?.();
     });
@@ -1186,7 +1251,7 @@
       saveBtn.appendChild(createSpinner(doc));
     }
     const saveLbl = doc.createElement('span');
-    saveLbl.textContent = modalState.saving ? '保存并同步中...' : '保存';
+    saveLbl.textContent = modalState.saving ? L('保存并同步中...', 'Saving & Syncing...') : L('保存', 'Save');
     saveBtn.appendChild(saveLbl);
     saveBtn.addEventListener('click', () => handlers.onSave?.());
 
@@ -1208,10 +1273,13 @@
       containerEl,
       pending,
       busy = false,
+      locale,
       onConfirm,
       onCancel
     } = ctx;
     if (!pending || !containerEl) return null;
+    const en = isEnLocale(locale);
+    const L = (zh, enText) => (en ? enText : zh);
 
     const c = pending.conflict || {};
     const box = doc.createElement('div');
@@ -1221,18 +1289,21 @@
 
     const title = doc.createElement('div');
     title.className = 'ag-sv-row-title';
-    title.textContent = '跨源覆盖安装确认';
+    title.textContent = L('跨源覆盖安装确认', 'Confirm Cross-Source Overwrite');
     box.appendChild(title);
 
     const desc = doc.createElement('div');
     desc.className = 'ag-sv-row-desc';
-    const displayName = c.displayName || c.pluginId || '该插件';
+    const displayName = c.displayName || c.pluginId || L('该插件', 'this plugin');
     const pluginIdText = c.pluginId ? ` (${c.pluginId})` : '';
-    const fromName = c.fromSourceName || c.fromSourceId || '原来源';
+    const fromName = c.fromSourceName || c.fromSourceId || L('原来源', 'previous source');
     const fromVer = c.fromVersion ? ` (v${c.fromVersion})` : '';
-    const toName = c.toSourceName || c.toSourceId || pending.sourceId || '新来源';
+    const toName = c.toSourceName || c.toSourceId || pending.sourceId || L('新来源', 'new source');
     const toVer = c.toVersion ? ` (v${c.toVersion})` : '';
-    desc.textContent = `插件「${displayName}${pluginIdText}」已从「${fromName}」${fromVer} 安装，确认从「${toName}」${toVer} 覆盖安装并切换后续更新来源吗？`;
+    desc.textContent = L(
+      `插件「${displayName}${pluginIdText}」已从「${fromName}」${fromVer} 安装，确认从「${toName}」${toVer} 覆盖安装并切换后续更新来源吗？`,
+      `Plugin "${displayName}${pluginIdText}" is already installed from "${fromName}"${fromVer}. Overwrite from "${toName}"${toVer} and switch future updates to this source?`
+    );
     box.appendChild(desc);
 
     const actions = doc.createElement('div');
@@ -1242,7 +1313,7 @@
     confirmBtn.id = 'agy-cross-source-confirm-btn';
     confirmBtn.className = 'ag-btn ag-btn-primary';
     confirmBtn.disabled = Boolean(busy);
-    confirmBtn.textContent = '确认覆盖安装';
+    confirmBtn.textContent = L('确认覆盖安装', 'Confirm Overwrite');
     confirmBtn.addEventListener('click', () => onConfirm?.(pending));
 
     const cancelBtn = doc.createElement('button');
@@ -1250,7 +1321,7 @@
     cancelBtn.id = 'agy-cross-source-cancel-btn';
     cancelBtn.className = 'ag-btn';
     cancelBtn.disabled = Boolean(busy);
-    cancelBtn.textContent = '取消';
+    cancelBtn.textContent = L('取消', 'Cancel');
     cancelBtn.addEventListener('click', () => onCancel?.());
 
     actions.appendChild(confirmBtn);

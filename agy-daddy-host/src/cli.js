@@ -49,6 +49,7 @@ const { readAuditLogs, getAuditLogStats } = require('./core/audit-log');
 const { readHostLogs } = require('./core/host-logger');
 const { createRedactor } = require('./core/redactor');
 const { loadUserRedactionRules, addUserRedactionRule, removeUserRedactionRule } = require('./core/redactor-config');
+const { installSidecarShell, getSidecarShellStatus, uninstallSidecarShell } = require('./sidecar');
 
 const BOOLEAN_FLAGS = new Set([
   'json', 'dry-run', 'force', 'yes', 'y', 'help', 'copy', 'once', 'skip-inject', 'skip-cdp', 'reset-token', 'no-open', 'no-auto-relaunch', 'replace', 'rollback-rules', 'no-native', 'tray', 'launch-app', 'dock-icon', 'no-takeover', 'official', 'check', 'rollback', 'allow-major', 'all', 'off',
@@ -1417,6 +1418,39 @@ async function main(argv = process.argv.slice(2)) {
     return;
   }
 
+  if (cmd === 'sidecar') {
+    const sub = (positional[1] || 'status').toLowerCase();
+    const dir = typeof flags.dir === 'string' && flags.dir.trim() ? flags.dir.trim() : undefined;
+    if (sub === 'install') {
+      const res = installSidecarShell({ dir });
+      if (flags.json) {
+        console.log(JSON.stringify(res, null, 2));
+      } else {
+        console.log(`✅ 已安装 Agy-Daddy 官方 Sidecar 插件壳到: ${res.dir}`);
+      }
+      return;
+    }
+    if (sub === 'status') {
+      const res = getSidecarShellStatus({ dir });
+      if (flags.json) {
+        console.log(JSON.stringify(res, null, 2));
+      } else {
+        console.log(`Agy-Daddy Sidecar 状态: ${res.installed ? '已安装' : '未安装'} (${res.dir}) · mode=${res.mode}`);
+      }
+      return;
+    }
+    if (sub === 'uninstall') {
+      const res = uninstallSidecarShell({ dir });
+      if (flags.json) {
+        console.log(JSON.stringify(res, null, 2));
+      } else {
+        console.log(res.removed ? `✅ 已卸载 Agy-Daddy 官方 Sidecar 插件壳: ${res.dir}` : `ℹ️ 未发现已安装的 Sidecar 插件壳: ${res.dir}`);
+      }
+      return;
+    }
+    throw new Error(`Unknown sidecar subcommand: ${sub}`);
+  }
+
   if (cmd === 'daemon') {
     const sub = (positional[1] || 'status').toLowerCase();
     const lockPath = path.join(getStateDir(), 'daemon.lock');
@@ -1579,6 +1613,7 @@ async function main(argv = process.argv.slice(2)) {
   agy-daddy plugin install <specOrId> [--source <sourceId>] [--registry <url>] [--yes] [--json]
   agy-daddy marketplace source list|add|update|remove|enable|disable|priority|test [--json]
   agy-daddy marketplace list|refresh [--source <sourceId>] [--refresh] [--json]
+  agy-daddy sidecar install|status|uninstall [--dir <path>] [--json]  管理 Antigravity 官方 Sidecar 插件壳
   agy-daddy daemon start|stop|status                  管理 agy-daddyd 单实例守护进程
   agy-daddy dev test-all|link-all|clone-all|capture-fixture|smoke`);
 }

@@ -17,7 +17,8 @@
   },
   "exports": {
     ".": "./src/index.js",
-    "./sdk": "./sdk/index.js"
+    "./sdk": "./sdk/index.js",
+    "./sidecar": "./src/sidecar/index.js"
   },
   "files": [
     "bin/",

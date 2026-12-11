@@ -1,0 +1,28 @@
+{
+  "command": "node",
+  "args": [
+    "main.mjs"
+  ],
+  "restart_policy": "always",
+  "display_name": "Agy-Daddy Host",
+  "description": "Dual-mode Agy-Daddy plugin host, installed plugins manager, and Discover marketplace console.",
+  "has_web_ui": true,
+  "agent_permissions": {
+    "allows_user_interactions": false
+  },
+  "ui_config": {
+    "display_name": "Agy-Daddy Host",
+    "views": [
+      {
+        "title": "Agy-Daddy",
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE"
+      },
+      {
+        "title": "Agy-Daddy Console",
+        "path": "/full",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_SIDEBAR"
+      }
+    ]
+  }
+}

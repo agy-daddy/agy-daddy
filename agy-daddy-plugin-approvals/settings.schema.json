@@ -24,6 +24,40 @@
       "group": { "zh-CN": "通知与队列", "en": "Notifications & Queue" },
       "label": { "zh-CN": "跨端或本地处理后自动收起", "en": "Auto-collapse after resolution" },
       "description": { "zh-CN": "当审批在本地或其他端完成时，短暂展示结果条后自动收起或切至下一条待审批项", "en": "Briefly display the resolution banner and automatically collapse or advance to the next pending item" }
+    },
+    {
+      "key": "nativeAutoApproveEnabled",
+      "type": "boolean",
+      "default": false,
+      "group": { "zh-CN": "原生审批防循环护栏", "en": "Native Approval Guard" },
+      "label": { "zh-CN": "启用受控白名单自动放行（默认关闭）", "en": "Enable controlled allowlist auto-approve (default off)" },
+      "description": { "zh-CN": "仅对官方原生低风险审批生效，严格受白名单、不可绕过黑名单与连续重复熔断上限约束；绝不自动放行宿主高危操作", "en": "Applies only to native low-risk prompts with strict allowlist, unbypassable blacklist, and circuit breaker; never auto-approves host high-risk actions" }
+    },
+    {
+      "key": "nativeAllowInteractionTypes",
+      "type": "string",
+      "default": "approvalInteraction",
+      "group": { "zh-CN": "原生审批防循环护栏", "en": "Native Approval Guard" },
+      "label": { "zh-CN": "允许自动放行的交互类型白名单", "en": "Allowed native interaction types" },
+      "description": { "zh-CN": "逗号分隔的安全交互类型（如 approvalInteraction, readUrlContent）", "en": "Comma-separated safe interaction types (e.g. approvalInteraction, readUrlContent)" }
+    },
+    {
+      "key": "nativeAllowCommandPrefixes",
+      "type": "string",
+      "default": "",
+      "group": { "zh-CN": "原生审批防循环护栏", "en": "Native Approval Guard" },
+      "label": { "zh-CN": "允许自动放行的安全命令前缀白名单", "en": "Allowed safe command prefixes" },
+      "description": { "zh-CN": "逗号分隔的安全只读命令前缀（严格词法边界匹配，如 git status, ls），命中黑名单或复合命令链时始终拦截", "en": "Comma-separated safe command prefixes with strict word-boundary matching (e.g. git status, ls); compound chains and dangerous commands are always blocked" }
+    },
+    {
+      "key": "nativeCircuitBreakerLimit",
+      "type": "number",
+      "default": 3,
+      "min": 1,
+      "max": 20,
+      "group": { "zh-CN": "原生审批防循环护栏", "en": "Native Approval Guard" },
+      "label": { "zh-CN": "连续重复自动放行熔断阈值", "en": "Consecutive auto-approve circuit breaker limit" },
+      "description": { "zh-CN": "同一会话内同指纹连续自动放行达到该次数后立即触发熔断并交回人工确认（默认 3 次）", "en": "Trip circuit breaker and hand back to manual review after this many consecutive auto-approvals for the same fingerprint (default 3)" }
     }
   ]
 }

@@ -53,6 +53,17 @@ function pickSessionTitle(summary = {}, cascadeId = '') {
   return cascadeId ? `会话 ${cascadeId.slice(0, 8)}` : '未命名会话';
 }
 
+function buildApprovalFingerprint(interactionType, hintOrSummary = '') {
+  const normalized = String(hintOrSummary || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return crypto
+    .createHash('sha256')
+    .update(`${String(interactionType || '')}|${normalized}`)
+    .digest('hex')
+    .slice(0, 16);
+}
+
 function inspectStepsForSignals(steps = [], startOffset = 0) {
   const list = Array.isArray(steps) ? steps : [];
   const baseOffset = Number.isFinite(Number(startOffset)) && Number(startOffset) >= 0
@@ -75,13 +86,20 @@ function inspectStepsForSignals(steps = [], startOffset = 0) {
     if (pending && req && typeof req === 'object') {
       const matchedField = CONFIRM_INTERACTION_FIELDS.find((f) => req[f] !== undefined && req[f] !== null);
       if (matchedField) {
-        const hint = stripPlainText(
-          req.runCommand?.commandLine || req.approvalInteraction?.summary || '',
-          100
-        );
+        const rawTarget =
+          req.runCommand?.proposedCommandLine ||
+          req.runCommand?.commandLine ||
+          step.runCommand?.commandLine ||
+          req.filePermission?.absolutePathUri ||
+          req.openBrowserUrl?.url ||
+          req.approvalInteraction?.summary ||
+          '';
+        const hint = stripPlainText(rawTarget, 100);
+        const fingerprint = buildApprovalFingerprint(matchedField, rawTarget || matchedField);
         approval = {
           stepIndex: globalIndex,
           interactionType: matchedField,
+          fingerprint,
           summary: hint ? `等待审批: ${hint}` : `等待审批 (${matchedField})`
         };
       } else if (req.askQuestion || req.userInput) {
@@ -156,6 +174,13 @@ class TaskEventMonitor {
       ? Math.trunc(Number(options.stepFetchConcurrency))
       : 4;
     this.maxDedupeEntries = 500;
+    this.approvalLoopWindowMs = Number.isFinite(Number(options.approvalLoopWindowMs)) && Number(options.approvalLoopWindowMs) >= 0
+      ? Math.trunc(Number(options.approvalLoopWindowMs))
+      : 30_000;
+    this.approvalLoopThreshold = Number.isFinite(Number(options.approvalLoopThreshold)) && Number(options.approvalLoopThreshold) >= 2
+      ? Math.trunc(Number(options.approvalLoopThreshold))
+      : 2;
+    this.nowFn = typeof options.nowFn === 'function' ? options.nowFn : () => Date.now();
     this.seeded = false;
     this.running = false;
     this._timer = null;
@@ -163,6 +188,7 @@ class TaskEventMonitor {
     this._sessionStates = new Map(); // cascadeId -> { status, stepCount, lastModifiedTime, approvalKey, userReplyKey, errorKey, lastPlannerDoneIdx, unseededSteps, title, workspaceUris }
     this._emittedKeys = new Set();
     this._emittedOrder = [];
+    this._approvalLoopWindow = new Map(); // `${cascadeId}:${interactionType}:${fingerprint}` -> number[]
     this._sessionUpdateListeners = new Set();
     this.lastPollStatus = {
       ok: true,
@@ -265,7 +291,7 @@ class TaskEventMonitor {
         this.bus.emitEvent('__host__', 'host.task.event', event);
       } catch {}
     }
-    if (this.notificationManager && typeof this.notificationManager.dispatchEvent === 'function') {
+    if (this.notificationManager && typeof this.notificationManager.dispatchEvent === 'function' && !rawEvent.suppressNotification) {
       // 异步触发推送，不阻塞轮询与主流程
       void Promise.resolve()
         .then(() => this.notificationManager.dispatchEvent(event))
@@ -416,12 +442,34 @@ class TaskEventMonitor {
           if (nextApprovalKey && nextApprovalKey !== prev?.approvalKey && signals?.approval) {
             const key = `${cascadeId}:waiting_approval:${nextApprovalKey}`;
             if (this._markDedupe(key)) {
+              const fp = signals.approval.fingerprint || buildApprovalFingerprint(signals.approval.interactionType, signals.approval.summary);
+              const loopKey = `${cascadeId}:${signals.approval.interactionType}:${fp}`;
+              const nowMs = Number(this.nowFn()) || Date.now();
+              const prevHits = this._approvalLoopWindow.get(loopKey) || [];
+              const recentHits = this.approvalLoopWindowMs > 0
+                ? prevHits.filter((ts) => (nowMs - ts) < this.approvalLoopWindowMs)
+                : [];
+              recentHits.push(nowMs);
+              this._approvalLoopWindow.set(loopKey, recentHits);
+              if (this._approvalLoopWindow.size > this.maxDedupeEntries) {
+                const oldestLoopKey = this._approvalLoopWindow.keys().next().value;
+                if (oldestLoopKey) this._approvalLoopWindow.delete(oldestLoopKey);
+              }
+              const repeatCount = recentHits.length;
+              const loopDetected = repeatCount >= this.approvalLoopThreshold;
               emitted.push(this.emitEvent({
                 type: 'waiting_approval',
                 sessionId: cascadeId,
                 title,
                 summary: signals.approval.summary,
-                meta: { interactionType: signals.approval.interactionType }
+                suppressNotification: loopDetected,
+                meta: {
+                  interactionType: signals.approval.interactionType,
+                  stepIndex: signals.approval.stepIndex,
+                  fingerprint: fp,
+                  repeatCount,
+                  loopDetected
+                }
               }));
             }
           }

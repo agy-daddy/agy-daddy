@@ -652,6 +652,8 @@
         "dom:read",
         "dom:write",
         "bridge:route",
+        "rpc:read",
+        "rpc:write",
         "approvals:respond",
         "git:read",
         "git:write"
@@ -663,7 +665,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-approvals",
       "localRepo": "agy-daddy-plugin-approvals",
-      "manifestSha512": "sha512-QxBpfrPIc1u9WQAFSZwMU4zSMjn2TfKMCucClxoQihIXtn5nfEGKaybwb8twhSiVJsnL4mgzfm9WLftOukY3rA==",
+      "manifestSha512": "sha512-J709L7OS/AM4SB1jm7ynZvQPZwbCW1aL807dowhDtiUWUzJhbJ07ER2SieUQvzBcT/ArwMVEfb+uJVngDQhDyw==",
       "displayName": {
         "zh-CN": "高危操作审批中心",
         "en": "High-Risk Approvals Center"

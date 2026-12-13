@@ -240,6 +240,30 @@ async function mount(ctx) {
         return await ctx.bridge.post('/git/restore-recovery-point', params);
       }
       return { ok: false, errorCode: 'BRIDGE_UNAVAILABLE', message: 'Bridge unavailable' };
+    },
+    onFetchNativeGuardStatus: async () => {
+      if (typeof ctx?.bridge?.post === 'function') {
+        return await ctx.bridge.post('/approvals/native-guard-status', {});
+      }
+      return null;
+    },
+    onResetNativeGuard: async () => {
+      if (typeof ctx?.bridge?.post === 'function') {
+        return await ctx.bridge.post('/approvals/native-guard-reset', {});
+      }
+      return { ok: false };
+    },
+    onFetchPermissionDrift: async () => {
+      if (typeof ctx?.bridge?.post === 'function') {
+        return await ctx.bridge.post('/approvals/permission-drift', {});
+      }
+      return { supported: false, status: 'unavailable', drifted: false, items: [] };
+    },
+    onFixPermissionDrift: async () => {
+      if (typeof ctx?.bridge?.post === 'function') {
+        return await ctx.bridge.post('/approvals/permission-drift-fix', {});
+      }
+      return { ok: false, errorCode: 'BRIDGE_UNAVAILABLE', message: 'Bridge unavailable' };
     }
   });
   disposers.push(() => drawer.dispose());

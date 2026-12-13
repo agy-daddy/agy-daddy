@@ -16,7 +16,11 @@ const TOAST_DURATION_MS = 3_000;
 const DEFAULT_SETTINGS = Object.freeze({
   enabled: true,
   backgroundToastEnabled: true,
-  autoCollapseOnResolve: true
+  autoCollapseOnResolve: true,
+  nativeAutoApproveEnabled: false,
+  nativeAllowInteractionTypes: 'approvalInteraction',
+  nativeAllowCommandPrefixes: '',
+  nativeCircuitBreakerLimit: 3
 });
 
 const PROTECTED_BRANCHES = new Set(['main', 'master']);

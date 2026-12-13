@@ -4314,7 +4314,103 @@
     "This conversation has no non-user steps to fork from yet": "目前對話尚無非使用者訊息步驟，暫不支援分叉",
     "Cannot fork: conversation has no assistant steps yet": "無法分叉：對話尚無助手步驟",
     "Opened a new native conversation in this worktree": "已在此工作樹中開啟新的原生對話",
-    "Open Plugin": "開啟外掛"
+    "Open Plugin": "開啟外掛",
+    "Mute Tab": "靜音分頁",
+    "Unmute Tab": "取消靜音分頁",
+    "Mute tab": "靜音分頁",
+    "Unmute tab": "取消靜音分頁",
+    "Keep Open": "保持開啟",
+    "Close Other Tabs": "關閉其他分頁",
+    "Close Tabs to the Left": "關閉左側分頁",
+    "Close Tabs to the Right": "關閉右側分頁",
+    "Mute mic": "靜音麥克風",
+    "Unmute mic": "取消靜音麥克風",
+    "Mute Antigravity": "靜音 Antigravity",
+    "Unmute Antigravity": "取消靜音 Antigravity",
+    "Scroll to Top": "捲動到頂部",
+    "Show Plugins": "顯示外掛",
+    "Show Automations": "顯示自動化任務",
+    "Collapse Plugins": "折疊外掛",
+    "Expand Plugins": "展開外掛",
+    "Hide from Sidebar": "從側邊欄隱藏",
+    "Working Section": "執行中分組",
+    "Inbox Mode": "收件匣模式",
+    "Keep running conversations in a separate Working section instead of in the Inbox.": "將執行中的對話保留在獨立的「執行中」分組，而非收件匣中。",
+    "Auto-Resolve": "自動完成",
+    "Move idle Inbox conversations to Resolved automatically after the selected time.": "在選定時間後自動將閒置的收件匣對話移至「已完成」。",
+    "Choose which agents to show in your sidebar.": "選擇要在側邊欄顯示的代理程式。",
+    "Plugin panel is stopped.": "外掛面板已停止。",
+    "Could not load plugin panels": "無法載入外掛面板",
+    "Could not load plugin panels.": "無法載入外掛面板。",
+    "Could not load the plugin panel.": "無法載入該外掛面板。",
+    "UI view does not exist.": "UI 檢視不存在。",
+    "Your banked reset was applied. You can continue your conversation immediately.": "已套用已存配額重設，您可以立即繼續對話。",
+    "Gemini quota restored to 100%! Your banked reset was applied.": "Gemini 配額已恢復至 100%！已套用您的已存配額重設。",
+    "Gemini quota restored to 100%!": "Gemini 配額已恢復至 100%！",
+    "Banked resets vault": "已存配額重設庫",
+    "1 left": "剩餘 1 次",
+    "About thinking effort": "關於推理強度",
+    "Guided model selection": "引導式模型選擇",
+    "Use each model's recommended thinking level. Turn off to choose thinking levels manually.": "使用各模型的推薦推理強度。關閉後可手動選擇推理強度。",
+    "Disabled by your organization": "已被您的組織停用",
+    "Unable to verify organization policy": "無法驗證組織原則",
+    "Plugins are unavailable until your organization's policy loads.": "在您組織的原則載入完成前，外掛暫不可用。",
+    "Plugins are disabled by your organization. Built-in plugins remain active.": "外掛已被您的組織停用，內建外掛仍保持啟用。",
+    "The plugin marketplace is disabled by your organization.": "外掛市集已被您的組織停用。",
+    "Browser is disabled by administrator": "瀏覽器已被管理員停用",
+    "This page is blocked in the built-in browser by your organization's Context-Aware Access policy.": "您組織的環境感知存取原則已封鎖在內建瀏覽器中開啟此頁面。",
+    "No models are enabled by your organization policy. Contact your administrator to allow models.": "您的組織原則未啟用任何模型。請聯絡管理員以允許使用模型。",
+    "Hosted remote agents are disabled by your organization administrator.": "託管遠端代理程式已被您的組織管理員停用。",
+    "This service is disabled by your organization administrator.": "此服務已被您的組織管理員停用。",
+    "Hosted remote agents are temporarily unavailable because your organization policy could not be verified. Please try again.": "由於無法驗證您的組織原則，託管遠端代理程式暫時無法使用。請重試。",
+    "Organization prepaid AI credits are empty": "組織預付 AI 額度已用盡",
+    "Your organization is out of prepaid credits. Add credits or ask your admin to continue.": "您的組織已用完預付額度。請儲值額度或聯絡管理員以繼續使用。",
+    "Pay-as-you-go usage is not enabled for your organization. Turn on pay-as-you-go billing or ask your admin to continue.": "您的組織尚未啟用依量計費。請開啟依量計費或聯絡管理員以繼續使用。",
+    "Required by your organization": "由您的組織強制要求",
+    "Review plugin before installing": "安裝前審查外掛",
+    "Review skill before installing": "安裝前審查技能",
+    "Review bundle before adding": "新增前審查外掛套件",
+    "No longer available": "不再可用",
+    "Removed from the marketplace. Stays installed until you uninstall it.": "已從市集下架。在您解除安裝前仍會保持安裝狀態。",
+    "Installed separately": "已單獨安裝",
+    "Disabling or removing this bundle doesn't affect it.": "停用或移除此外掛套件不會影響它。",
+    "Allowed by you": "由您允許",
+    "Nothing is always allowed. You'll be asked before this plugin makes changes.": "目前沒有設為「一律允許」的權限。此外掛進行變更前會先詢問您。",
+    "Included with plugin": "隨外掛附帶",
+    "These come with the plugin and can't be revoked.": "這些權限隨外掛附帶，無法撤銷。",
+    "Revoke all": "全部撤銷",
+    "Revoke all Always": "撤銷全部「一律允許」",
+    "Manage hooks": "管理 Hooks",
+    "Untrusted sidecar": "未受信任的 Sidecar",
+    "Sidecar disabled": "Sidecar 已停用",
+    "Plugin disabled": "外掛已停用",
+    "This sidecar failed to start.": "此 Sidecar 啟動失敗。",
+    "Needs permission to continue.": "需要授權才能繼續。",
+    "Installed plugins sync across your desktop and remote sessions.": "已安裝的外掛會在桌面端與遠端工作階段之間同步。",
+    "Replacing removes the currently installed plugin and installs the new one in its place.": "取代將移除目前已安裝的外掛，並在原位置安裝新外掛。",
+    "Disabled. Open Details to finish setup or enable.": "已停用。請開啟「詳細資訊」完成設定或啟用。",
+    "Enable this plugin to manage its accounts.": "啟用此外掛以管理其帳戶。",
+    "Enable the plugin to sign in.": "啟用此外掛以登入。",
+    "Open Remote Control": "開啟遠端控制",
+    "Get started with Remote Control": "開始使用遠端控制",
+    "Device name": "裝置名稱",
+    "Open on phone": "在手機上開啟",
+    "Open on another device": "在其他裝置上開啟",
+    "Pick up this remote conversation on your phone or in any browser. Scan the QR code or open the link below.": "在手機或任意瀏覽器中繼續此遠端對話。掃描 QR Code 或開啟下方連結。",
+    "Loading Remote Control QR code…": "正在載入遠端控制 QR Code…",
+    "Best of N is not supported on Remote Control conversations.": "遠端控制對話不支援 Best of N。",
+    "Branch switching is not supported for Remote Control projects": "遠端控制專案不支援切換分支",
+    "Waiting for tool permission approval — click Open in full conversation (↗) to approve": "正在等待工具權限核准 — 點擊「在完整對話中開啟 (↗)」進行核准",
+    "Remote Control channel closed": "遠端控制通道已關閉",
+    "Connect to SSH Host…": "連接到 SSH 主機…",
+    "Stop SSH Server…": "停止 SSH 伺服器…",
+    "Switch to This Computer": "切換到此電腦",
+    "Stop SSH server": "停止 SSH 伺服器",
+    "Agents running on this host will stop and its window will close.": "此主機上執行的代理程式將停止，其視窗也將關閉。",
+    "Reconnect first, then stop its server.": "請先重新連線，再停止其伺服器。",
+    "Seasonal touches": "節日氛圍細節",
+    "Small holiday details through Jan 1": "截至 1 月 1 日的節日小裝飾",
+    "Hide Seasonal Touches": "隱藏節日裝飾"
   },
   "patterns": [
     {
@@ -5772,6 +5868,46 @@
     {
       "regex": "^No sites match [“\"](.+?)[”\"]\\.?$",
       "replacement": "沒有與「$1」相符的網站。"
+    },
+    {
+      "regex": "^Scroll to Bottom \\((\\d+) unread\\)$",
+      "replacement": "捲動到底部（$1 則未讀）"
+    },
+    {
+      "regex": "^(\\d+) left$",
+      "replacement": "剩餘 $1 次"
+    },
+    {
+      "regex": "^Redeemed (.+)! (.+) are back to 100%\\.$",
+      "replacement": "已兌換 $1！$2 已恢復至 100%。"
+    },
+    {
+      "regex": "^Redeemed (.+)! (.+) is back to 100%\\.$",
+      "replacement": "已兌換 $1！$2 已恢復至 100%。"
+    },
+    {
+      "regex": "^(.+) · Expires (.+) \\((.+) left\\)$",
+      "replacement": "$1 · $2 到期（剩餘 $3）"
+    },
+    {
+      "regex": "^Thinking effort for (.+)$",
+      "replacement": "$1 的推理強度"
+    },
+    {
+      "regex": "^Unmute mic \\(([^)]+)\\)$",
+      "replacement": "取消靜音麥克風 ($1)"
+    },
+    {
+      "regex": "^Mute mic \\(([^)]+)\\)$",
+      "replacement": "靜音麥克風 ($1)"
+    },
+    {
+      "regex": "^Unmute Antigravity \\(([^)]+)\\)$",
+      "replacement": "取消靜音 Antigravity ($1)"
+    },
+    {
+      "regex": "^Mute Antigravity \\(([^)]+)\\)$",
+      "replacement": "靜音 Antigravity ($1)"
     }
   ]
 }

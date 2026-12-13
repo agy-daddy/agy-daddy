@@ -4314,7 +4314,103 @@
     "This conversation has no non-user steps to fork from yet": "この会話にはフォーク可能なアシスタントステップがまだありません",
     "Cannot fork: conversation has no assistant steps yet": "フォークできません：会話にアシスタントステップがまだありません",
     "Opened a new native conversation in this worktree": "このワークツリーで新しいネイティブ会話を開きました",
-    "Open Plugin": "プラグインを開く"
+    "Open Plugin": "プラグインを開く",
+    "Mute Tab": "タブをミュート",
+    "Unmute Tab": "タブのミュートを解除",
+    "Mute tab": "タブをミュート",
+    "Unmute tab": "タブのミュートを解除",
+    "Keep Open": "開いたままにする",
+    "Close Other Tabs": "他のタブを閉じる",
+    "Close Tabs to the Left": "左側のタブを閉じる",
+    "Close Tabs to the Right": "右側のタブを閉じる",
+    "Mute mic": "マイクをミュート",
+    "Unmute mic": "マイクのミュートを解除",
+    "Mute Antigravity": "Antigravity をミュート",
+    "Unmute Antigravity": "Antigravity のミュートを解除",
+    "Scroll to Top": "一番上までスクロール",
+    "Show Plugins": "プラグインを表示",
+    "Show Automations": "オートメーションを表示",
+    "Collapse Plugins": "プラグインを折りたたむ",
+    "Expand Plugins": "プラグインを展開",
+    "Hide from Sidebar": "サイドバーから非表示にする",
+    "Working Section": "実行中セクション",
+    "Inbox Mode": "受信トレイモード",
+    "Keep running conversations in a separate Working section instead of in the Inbox.": "実行中の会話を受信トレイではなく別の「実行中」セクションに表示します。",
+    "Auto-Resolve": "自動解決",
+    "Move idle Inbox conversations to Resolved automatically after the selected time.": "選択した時間が経過すると、待機中の受信トレイの会話を自動的に解決済みに移動します。",
+    "Choose which agents to show in your sidebar.": "サイドバーに表示するエージェントを選択します。",
+    "Plugin panel is stopped.": "プラグインパネルは停止しています。",
+    "Could not load plugin panels": "プラグインパネルを読み込めませんでした",
+    "Could not load plugin panels.": "プラグインパネルを読み込めませんでした。",
+    "Could not load the plugin panel.": "プラグインパネルを読み込めませんでした。",
+    "UI view does not exist.": "UI ビューが存在しません。",
+    "Your banked reset was applied. You can continue your conversation immediately.": "保存済みリセットが適用されました。すぐに会話を続けられます。",
+    "Gemini quota restored to 100%! Your banked reset was applied.": "Gemini のクォータが 100% に回復しました！保存済みリセットが適用されました。",
+    "Gemini quota restored to 100%!": "Gemini のクォータが 100% に回復しました！",
+    "Banked resets vault": "保存済みリセット保管庫",
+    "1 left": "残り 1 回",
+    "About thinking effort": "思考レベルについて",
+    "Guided model selection": "ガイド付きモデル選択",
+    "Use each model's recommended thinking level. Turn off to choose thinking levels manually.": "各モデルの推奨思考レベルを使用します。オフにすると手動で思考レベルを選択できます。",
+    "Disabled by your organization": "組織によって無効化されています",
+    "Unable to verify organization policy": "組織ポリシーを確認できません",
+    "Plugins are unavailable until your organization's policy loads.": "組織のポリシーが読み込まれるまで、プラグインは利用できません。",
+    "Plugins are disabled by your organization. Built-in plugins remain active.": "プラグインは組織によって無効化されています。組み込みプラグインは引き続き有効です。",
+    "The plugin marketplace is disabled by your organization.": "プラグインマーケットプレイスは組織によって無効化されています。",
+    "Browser is disabled by administrator": "ブラウザは管理者によって無効化されています",
+    "This page is blocked in the built-in browser by your organization's Context-Aware Access policy.": "組織のコンテキストアウェア アクセス ポリシーにより、組み込みブラウザでのこのページの表示はブロックされています。",
+    "No models are enabled by your organization policy. Contact your administrator to allow models.": "組織ポリシーで有効になっているモデルがありません。モデルを許可するよう管理者に連絡してください。",
+    "Hosted remote agents are disabled by your organization administrator.": "ホスト型リモートエージェントは組織の管理者によって無効化されています。",
+    "This service is disabled by your organization administrator.": "このサービスは組織の管理者によって無効化されています。",
+    "Hosted remote agents are temporarily unavailable because your organization policy could not be verified. Please try again.": "組織ポリシーを確認できなかったため、ホスト型リモートエージェントは一時的に利用できません。もう一度お試しください。",
+    "Organization prepaid AI credits are empty": "組織のプリペイド AI クレジットが不足しています",
+    "Your organization is out of prepaid credits. Add credits or ask your admin to continue.": "組織のプリペイドクレジットがなくなりました。クレジットを追加するか、管理者に確認してください。",
+    "Pay-as-you-go usage is not enabled for your organization. Turn on pay-as-you-go billing or ask your admin to continue.": "組織で従量課金が有効になっていません。従量課金を有効にするか、管理者に確認してください。",
+    "Required by your organization": "組織により必須",
+    "Review plugin before installing": "インストール前にプラグインを確認",
+    "Review skill before installing": "インストール前にスキルを確認",
+    "Review bundle before adding": "追加前にバンドルを確認",
+    "No longer available": "利用できなくなりました",
+    "Removed from the marketplace. Stays installed until you uninstall it.": "マーケットプレイスから削除されました。アンインストールするまでインストール済みとして残ります。",
+    "Installed separately": "個別にインストール済み",
+    "Disabling or removing this bundle doesn't affect it.": "このバンドルを無効化または削除しても影響を受けません。",
+    "Allowed by you": "ユーザーが許可済み",
+    "Nothing is always allowed. You'll be asked before this plugin makes changes.": "常時許可されている項目はありません。このプラグインが変更を行う前に確認を求めます。",
+    "Included with plugin": "プラグインに同梱",
+    "These come with the plugin and can't be revoked.": "これらはプラグインに同梱されており、取り消すことはできません。",
+    "Revoke all": "すべて取り消す",
+    "Revoke all Always": "すべての「常に許可」を取り消す",
+    "Manage hooks": "フックを管理",
+    "Untrusted sidecar": "信頼されていない Sidecar",
+    "Sidecar disabled": "Sidecar は無効です",
+    "Plugin disabled": "プラグインは無効です",
+    "This sidecar failed to start.": "この Sidecar の起動に失敗しました。",
+    "Needs permission to continue.": "続行するには許可が必要です。",
+    "Installed plugins sync across your desktop and remote sessions.": "インストール済みプラグインはデスクトップとリモートセッション間で同期されます。",
+    "Replacing removes the currently installed plugin and installs the new one in its place.": "置き換えると現在インストールされているプラグインが削除され、代わりに新しいプラグインがインストールされます。",
+    "Disabled. Open Details to finish setup or enable.": "無効になっています。詳細を開いて設定を完了するか有効にしてください。",
+    "Enable this plugin to manage its accounts.": "アカウントを管理するにはこのプラグインを有効にしてください。",
+    "Enable the plugin to sign in.": "サインインするにはプラグインを有効にしてください。",
+    "Open Remote Control": "リモートコントロールを開く",
+    "Get started with Remote Control": "リモートコントロールを始める",
+    "Device name": "デバイス名",
+    "Open on phone": "スマートフォンで開く",
+    "Open on another device": "別のデバイスで開く",
+    "Pick up this remote conversation on your phone or in any browser. Scan the QR code or open the link below.": "スマートフォンや任意のブラウザでこのリモート会話を続けられます。QR コードをスキャンするか、以下のリンクを開いてください。",
+    "Loading Remote Control QR code…": "リモートコントロール用 QR コードを読み込み中…",
+    "Best of N is not supported on Remote Control conversations.": "リモートコントロールの会話では Best of N はサポートされていません。",
+    "Branch switching is not supported for Remote Control projects": "リモートコントロールプロジェクトではブランチの切り替えはサポートされていません",
+    "Waiting for tool permission approval — click Open in full conversation (↗) to approve": "ツール権限の承認待ち — 「完全な会話で開く (↗)」をクリックして承認してください",
+    "Remote Control channel closed": "リモートコントロールチャネルが閉じられました",
+    "Connect to SSH Host…": "SSH ホストに接続…",
+    "Stop SSH Server…": "SSH サーバーを停止…",
+    "Switch to This Computer": "このコンピューターに切り替え",
+    "Stop SSH server": "SSH サーバーを停止",
+    "Agents running on this host will stop and its window will close.": "このホストで実行中のエージェントは停止し、ウィンドウは閉じられます。",
+    "Reconnect first, then stop its server.": "先に再接続してからサーバーを停止してください。",
+    "Seasonal touches": "季節の演出",
+    "Small holiday details through Jan 1": "1 月 1 日までのささやかなホリデー演出",
+    "Hide Seasonal Touches": "季節の演出を非表示にする"
   },
   "patterns": [
     {
@@ -5772,6 +5868,46 @@
     {
       "regex": "^No sites match [“\"](.+?)[”\"]\\.?$",
       "replacement": "「$1」に一致するサイトはありません。"
+    },
+    {
+      "regex": "^Scroll to Bottom \\((\\d+) unread\\)$",
+      "replacement": "一番下までスクロール（未読 $1 件）"
+    },
+    {
+      "regex": "^(\\d+) left$",
+      "replacement": "残り $1 回"
+    },
+    {
+      "regex": "^Redeemed (.+)! (.+) are back to 100%\\.$",
+      "replacement": "$1 を引き換えました！$2 が 100% に回復しました。"
+    },
+    {
+      "regex": "^Redeemed (.+)! (.+) is back to 100%\\.$",
+      "replacement": "$1 を引き換えました！$2 が 100% に回復しました。"
+    },
+    {
+      "regex": "^(.+) · Expires (.+) \\((.+) left\\)$",
+      "replacement": "$1 · 有効期限: $2（残り $3）"
+    },
+    {
+      "regex": "^Thinking effort for (.+)$",
+      "replacement": "$1 の思考レベル"
+    },
+    {
+      "regex": "^Unmute mic \\(([^)]+)\\)$",
+      "replacement": "マイクのミュートを解除 ($1)"
+    },
+    {
+      "regex": "^Mute mic \\(([^)]+)\\)$",
+      "replacement": "マイクをミュート ($1)"
+    },
+    {
+      "regex": "^Unmute Antigravity \\(([^)]+)\\)$",
+      "replacement": "Antigravity のミュートを解除 ($1)"
+    },
+    {
+      "regex": "^Mute Antigravity \\(([^)]+)\\)$",
+      "replacement": "Antigravity をミュート ($1)"
     }
   ]
 }

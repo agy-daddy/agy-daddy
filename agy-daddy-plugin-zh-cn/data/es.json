@@ -4314,7 +4314,103 @@
     "This conversation has no non-user steps to fork from yet": "Esta conversación aún no tiene pasos del asistente para bifurcar",
     "Cannot fork: conversation has no assistant steps yet": "No se puede bifurcar: la conversación aún no tiene pasos del asistente",
     "Opened a new native conversation in this worktree": "Se abrió una nueva conversación nativa en este worktree",
-    "Open Plugin": "Abrir complemento"
+    "Open Plugin": "Abrir complemento",
+    "Mute Tab": "Silenciar pestaña",
+    "Unmute Tab": "Activar sonido de pestaña",
+    "Mute tab": "Silenciar pestaña",
+    "Unmute tab": "Activar sonido de pestaña",
+    "Keep Open": "Mantener abierta",
+    "Close Other Tabs": "Cerrar otras pestañas",
+    "Close Tabs to the Left": "Cerrar pestañas a la izquierda",
+    "Close Tabs to the Right": "Cerrar pestañas a la derecha",
+    "Mute mic": "Silenciar micrófono",
+    "Unmute mic": "Activar micrófono",
+    "Mute Antigravity": "Silenciar Antigravity",
+    "Unmute Antigravity": "Activar sonido de Antigravity",
+    "Scroll to Top": "Desplazarse al principio",
+    "Show Plugins": "Mostrar complementos",
+    "Show Automations": "Mostrar automatizaciones",
+    "Collapse Plugins": "Contraer complementos",
+    "Expand Plugins": "Expandir complementos",
+    "Hide from Sidebar": "Ocultar de la barra lateral",
+    "Working Section": "Sección En curso",
+    "Inbox Mode": "Modo Bandeja de entrada",
+    "Keep running conversations in a separate Working section instead of in the Inbox.": "Mantiene las conversaciones en ejecución en una sección En curso separada en lugar de en la bandeja de entrada.",
+    "Auto-Resolve": "Resolución automática",
+    "Move idle Inbox conversations to Resolved automatically after the selected time.": "Mueve automáticamente a Resueltas las conversaciones inactivas de la bandeja de entrada después del tiempo seleccionado.",
+    "Choose which agents to show in your sidebar.": "Elige qué agentes mostrar en la barra lateral.",
+    "Plugin panel is stopped.": "El panel del complemento está detenido.",
+    "Could not load plugin panels": "No se pudieron cargar los paneles de complementos",
+    "Could not load plugin panels.": "No se pudieron cargar los paneles de complementos.",
+    "Could not load the plugin panel.": "No se pudo cargar el panel del complemento.",
+    "UI view does not exist.": "La vista de interfaz de usuario no existe.",
+    "Your banked reset was applied. You can continue your conversation immediately.": "Se aplicó tu restablecimiento acumulado. Puedes continuar tu conversación de inmediato.",
+    "Gemini quota restored to 100%! Your banked reset was applied.": "¡Cuota de Gemini restaurada al 100%! Se aplicó tu restablecimiento acumulado.",
+    "Gemini quota restored to 100%!": "¡Cuota de Gemini restaurada al 100%!",
+    "Banked resets vault": "Bóveda de restablecimientos acumulados",
+    "1 left": "Queda 1",
+    "About thinking effort": "Acerca del esfuerzo de pensamiento",
+    "Guided model selection": "Selección guiada de modelos",
+    "Use each model's recommended thinking level. Turn off to choose thinking levels manually.": "Usa el nivel de pensamiento recomendado para cada modelo. Desactívalo para elegirlo manualmente.",
+    "Disabled by your organization": "Deshabilitado por tu organización",
+    "Unable to verify organization policy": "No se pudo verificar la política de la organización",
+    "Plugins are unavailable until your organization's policy loads.": "Los complementos no están disponibles hasta que se cargue la política de tu organización.",
+    "Plugins are disabled by your organization. Built-in plugins remain active.": "Tu organización deshabilitó los complementos. Los complementos integrados siguen activos.",
+    "The plugin marketplace is disabled by your organization.": "Tu organización deshabilitó el mercado de complementos.",
+    "Browser is disabled by administrator": "El administrador deshabilitó el navegador",
+    "This page is blocked in the built-in browser by your organization's Context-Aware Access policy.": "La política de acceso contextual de tu organización bloqueó esta página en el navegador integrado.",
+    "No models are enabled by your organization policy. Contact your administrator to allow models.": "No hay modelos habilitados por la política de tu organización. Contacta a tu administrador para permitir modelos.",
+    "Hosted remote agents are disabled by your organization administrator.": "El administrador de tu organización deshabilitó los agentes remotos alojados.",
+    "This service is disabled by your organization administrator.": "El administrador de tu organización deshabilitó este servicio.",
+    "Hosted remote agents are temporarily unavailable because your organization policy could not be verified. Please try again.": "Los agentes remotos alojados no están disponibles temporalmente porque no se pudo verificar la política de tu organización. Inténtalo de nuevo.",
+    "Organization prepaid AI credits are empty": "Se agotaron los créditos prepagos de IA de la organización",
+    "Your organization is out of prepaid credits. Add credits or ask your admin to continue.": "Tu organización se quedó sin créditos prepagos. Agrega créditos o pide ayuda a tu administrador para continuar.",
+    "Pay-as-you-go usage is not enabled for your organization. Turn on pay-as-you-go billing or ask your admin to continue.": "El uso de pago por consumo no está habilitado para tu organización. Activa la facturación por consumo o consulta a tu administrador.",
+    "Required by your organization": "Requerido por tu organización",
+    "Review plugin before installing": "Revisar complemento antes de instalar",
+    "Review skill before installing": "Revisar habilidad antes de instalar",
+    "Review bundle before adding": "Revisar paquete antes de agregar",
+    "No longer available": "Ya no está disponible",
+    "Removed from the marketplace. Stays installed until you uninstall it.": "Se eliminó del mercado. Seguirá instalado hasta que lo desinstales.",
+    "Installed separately": "Instalado por separado",
+    "Disabling or removing this bundle doesn't affect it.": "Deshabilitar o eliminar este paquete no lo afectará.",
+    "Allowed by you": "Permitido por ti",
+    "Nothing is always allowed. You'll be asked before this plugin makes changes.": "No hay nada permitido siempre. Se te preguntará antes de que este complemento realice cambios.",
+    "Included with plugin": "Incluido con el complemento",
+    "These come with the plugin and can't be revoked.": "Vienen con el complemento y no se pueden revocar.",
+    "Revoke all": "Revocar todo",
+    "Revoke all Always": "Revocar todos los permisos permanentes",
+    "Manage hooks": "Administrar hooks",
+    "Untrusted sidecar": "Sidecar no confiable",
+    "Sidecar disabled": "Sidecar deshabilitado",
+    "Plugin disabled": "Complemento deshabilitado",
+    "This sidecar failed to start.": "No se pudo iniciar este sidecar.",
+    "Needs permission to continue.": "Se necesita permiso para continuar.",
+    "Installed plugins sync across your desktop and remote sessions.": "Los complementos instalados se sincronizan entre tu escritorio y las sesiones remotas.",
+    "Replacing removes the currently installed plugin and installs the new one in its place.": "Al reemplazar se eliminará el complemento instalado actualmente y se instalará el nuevo en su lugar.",
+    "Disabled. Open Details to finish setup or enable.": "Deshabilitado. Abre Detalles para completar la configuración o habilitarlo.",
+    "Enable this plugin to manage its accounts.": "Habilita este complemento para administrar sus cuentas.",
+    "Enable the plugin to sign in.": "Habilita el complemento para iniciar sesión.",
+    "Open Remote Control": "Abrir control remoto",
+    "Get started with Remote Control": "Comenzar con el control remoto",
+    "Device name": "Nombre del dispositivo",
+    "Open on phone": "Abrir en el teléfono",
+    "Open on another device": "Abrir en otro dispositivo",
+    "Pick up this remote conversation on your phone or in any browser. Scan the QR code or open the link below.": "Continúa esta conversación remota en tu teléfono o en cualquier navegador. Escanea el código QR o abre el enlace de abajo.",
+    "Loading Remote Control QR code…": "Cargando código QR de control remoto…",
+    "Best of N is not supported on Remote Control conversations.": "Best of N no es compatible con las conversaciones de control remoto.",
+    "Branch switching is not supported for Remote Control projects": "El cambio de ramas no es compatible con proyectos de control remoto",
+    "Waiting for tool permission approval — click Open in full conversation (↗) to approve": "Esperando aprobación de permisos de herramienta: haz clic en Abrir en conversación completa (↗) para aprobar",
+    "Remote Control channel closed": "Se cerró el canal de control remoto",
+    "Connect to SSH Host…": "Conectar a host SSH…",
+    "Stop SSH Server…": "Detener servidor SSH…",
+    "Switch to This Computer": "Cambiar a este equipo",
+    "Stop SSH server": "Detener servidor SSH",
+    "Agents running on this host will stop and its window will close.": "Los agentes en ejecución en este host se detendrán y su ventana se cerrará.",
+    "Reconnect first, then stop its server.": "Vuelve a conectarte primero y luego detén su servidor.",
+    "Seasonal touches": "Detalles de temporada",
+    "Small holiday details through Jan 1": "Pequeños detalles festivos hasta el 1 de enero",
+    "Hide Seasonal Touches": "Ocultar detalles de temporada"
   },
   "patterns": [
     {
@@ -5772,6 +5868,46 @@
     {
       "regex": "^No sites match [“\"](.+?)[”\"]\\.?$",
       "replacement": "Ningún sitio coincide con «$1»."
+    },
+    {
+      "regex": "^Scroll to Bottom \\((\\d+) unread\\)$",
+      "replacement": "Desplazarse al final ($1 sin leer)"
+    },
+    {
+      "regex": "^(\\d+) left$",
+      "replacement": "Quedan $1"
+    },
+    {
+      "regex": "^Redeemed (.+)! (.+) are back to 100%\\.$",
+      "replacement": "¡Canjeado $1! $2 volvió al 100%."
+    },
+    {
+      "regex": "^Redeemed (.+)! (.+) is back to 100%\\.$",
+      "replacement": "¡Canjeado $1! $2 volvió al 100%."
+    },
+    {
+      "regex": "^(.+) · Expires (.+) \\((.+) left\\)$",
+      "replacement": "$1 · Caduca el $2 (queda $3)"
+    },
+    {
+      "regex": "^Thinking effort for (.+)$",
+      "replacement": "Esfuerzo de pensamiento para $1"
+    },
+    {
+      "regex": "^Unmute mic \\(([^)]+)\\)$",
+      "replacement": "Activar micrófono ($1)"
+    },
+    {
+      "regex": "^Mute mic \\(([^)]+)\\)$",
+      "replacement": "Silenciar micrófono ($1)"
+    },
+    {
+      "regex": "^Unmute Antigravity \\(([^)]+)\\)$",
+      "replacement": "Activar sonido de Antigravity ($1)"
+    },
+    {
+      "regex": "^Mute Antigravity \\(([^)]+)\\)$",
+      "replacement": "Silenciar Antigravity ($1)"
     }
   ]
 }

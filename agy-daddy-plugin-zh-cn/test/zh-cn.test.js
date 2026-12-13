@@ -1608,3 +1608,158 @@ test('AGYD-182 回归：Antigravity 2.39 Customize Sidebar / Side Question / For
     await harness.cleanup();
   }
 });
+
+test('AGYD-235 回归：Antigravity 2.40.0 浏览器静音/回到顶部/侧栏Plugins/Banked Resets/Thinking effort/企业策略/插件权限/远程控制全 9 语翻译、正则替换、打包内联与防误翻守卫', async () => {
+  const v240Keys = [
+    'Mute Tab',
+    'Unmute Tab',
+    'Mute tab',
+    'Unmute tab',
+    'Scroll to Top',
+    'Show Plugins',
+    'Collapse Plugins',
+    'Expand Plugins',
+    'Working Section',
+    'Inbox Mode',
+    'Auto-Resolve',
+    'Banked resets vault',
+    'Your banked reset was applied. You can continue your conversation immediately.',
+    'About thinking effort',
+    'Guided model selection',
+    'Disabled by your organization',
+    'Plugins are disabled by your organization. Built-in plugins remain active.',
+    'The plugin marketplace is disabled by your organization.',
+    'Browser is disabled by administrator',
+    'No models are enabled by your organization policy. Contact your administrator to allow models.',
+    'Review plugin before installing',
+    'Review skill before installing',
+    'Review bundle before adding',
+    'Allowed by you',
+    'Included with plugin',
+    'Revoke all',
+    'Manage hooks',
+    'Untrusted sidecar',
+    'Open Remote Control',
+    'Connect to SSH Host…',
+    'Stop SSH Server…',
+    'Seasonal touches'
+  ];
+
+  const nonEnLangs = ['zh', 'zh-TW', 'ja', 'ko', 'es', 'pt', 'fr', 'ru', 'it'];
+  for (const lang of nonEnLangs) {
+    for (const key of v240Keys) {
+      const tr = translateText(key, { lang });
+      assert.notEqual(tr, key, `${lang} must translate v2.40.0 key "${key}"`);
+    }
+    const scrollUnread = translateText('Scroll to Bottom (3 unread)', { lang });
+    assert.ok(scrollUnread.includes('3'), `${lang} Scroll to Bottom (3 unread) must preserve capture group: ${scrollUnread}`);
+    const leftCount = translateText('2 left', { lang });
+    assert.ok(leftCount.includes('2'), `${lang} 2 left must preserve capture group: ${leftCount}`);
+    const redeemedPlural = translateText('Redeemed 1 reset! Gemini limits are back to 100%.', { lang });
+    assert.ok(redeemedPlural.includes('1 reset') && redeemedPlural.includes('Gemini limits'), `${lang} Redeemed plural must preserve capture groups: ${redeemedPlural}`);
+    const redeemedSingular = translateText('Redeemed 1 reset! Gemini Pro is back to 100%.', { lang });
+    assert.ok(redeemedSingular.includes('1 reset') && redeemedSingular.includes('Gemini Pro'), `${lang} Redeemed singular must preserve capture groups: ${redeemedSingular}`);
+    const expiresLine = translateText('Gemini Pro · Expires Dec 31 (5 days left)', { lang });
+    assert.ok(expiresLine.includes('Gemini Pro') && expiresLine.includes('Dec 31') && expiresLine.includes('5'), `${lang} Expires line must preserve capture groups: ${expiresLine}`);
+    const effortFor = translateText('Thinking effort for Gemini 4 Neon (High)', { lang });
+    assert.ok(effortFor.includes('Gemini 4 Neon (High)'), `${lang} Thinking effort for must preserve capture group: ${effortFor}`);
+    const muteMic = translateText('Mute mic (⌘⇧M)', { lang });
+    assert.ok(muteMic.includes('⌘⇧M'), `${lang} Mute mic must preserve shortcut: ${muteMic}`);
+    const unmuteAgy = translateText('Unmute Antigravity (⌘⇧A)', { lang });
+    assert.ok(unmuteAgy.includes('⌘⇧A'), `${lang} Unmute Antigravity must preserve shortcut: ${unmuteAgy}`);
+  }
+
+  assert.equal(translateText('Scroll to Bottom (3 unread)', { lang: 'zh' }), '滚动到底部（3 条未读）');
+  assert.equal(translateText('Thinking effort for Gemini 4 Neon (High)', { lang: 'zh' }), 'Gemini 4 Neon (High) 的推理强度');
+
+  // 验证 agy-daddy-host/src/core/injector.js 打包内联 ./src/renderer.js 正常产出并支持按需词典包
+  const { bundlePluginRendererSource } = require(path.join(HOST_ROOT, 'src', 'core', 'injector'));
+  const bundled = bundlePluginRendererSource(path.join(PLUGIN_ROOT, 'src', 'renderer.js'), PLUGIN_ROOT);
+  assert.ok(bundled.includes('zh-cn.get-dictionary-pack'), 'Bundled renderer must include on-demand dictionary loader');
+
+  const harness = createMockHostHarness({
+    seedAnchors: [{ tag: 'div', attr: 'data-testid', val: 'conversation-row-sidebar' }]
+  });
+  try {
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port, hostToken: harness.bridge.hostToken });
+
+    const container = createMockElement('div', harness.mockDoc);
+    const muteBtn = createMockElement('button', harness.mockDoc);
+    muteBtn.textContent = 'Mute Tab';
+    const scrollTopBtn = createMockElement('button', harness.mockDoc);
+    scrollTopBtn.textContent = 'Scroll to Top';
+    const collapseBtn = createMockElement('button', harness.mockDoc);
+    collapseBtn.textContent = 'Collapse Plugins';
+    const effortBtn = createMockElement('button', harness.mockDoc);
+    effortBtn.textContent = 'About thinking effort';
+    const reviewTitle = createMockElement('span', harness.mockDoc);
+    reviewTitle.textContent = 'Review plugin before installing';
+    for (const el of [muteBtn, scrollTopBtn, collapseBtn, effortBtn, reviewTitle]) {
+      container.appendChild(el);
+    }
+    harness.mockDoc.body.appendChild(container);
+
+    // 受保护节点（#agy-daddy-host、pre/code、模型选项、权限预设、短标识符）不得被误翻
+    const hostRoot = createMockElement('div', harness.mockDoc);
+    hostRoot.setAttribute('id', 'agy-daddy-host');
+    const hostText = createMockElement('span', harness.mockDoc);
+    hostText.textContent = 'Mute Tab';
+    hostRoot.appendChild(hostText);
+    harness.mockDoc.body.appendChild(hostRoot);
+
+    const codeBlock = createMockElement('pre', harness.mockDoc);
+    const codeText = createMockElement('code', harness.mockDoc);
+    codeText.textContent = 'Scroll to Top';
+    codeBlock.appendChild(codeText);
+    harness.mockDoc.body.appendChild(codeBlock);
+
+    const modelOption = createMockElement('div', harness.mockDoc);
+    modelOption.setAttribute('role', 'option');
+    modelOption.textContent = 'Gemini 4 Neon (High)';
+    const permOption = createMockElement('div', harness.mockDoc);
+    permOption.setAttribute('role', 'option');
+    permOption.textContent = 'Always Proceed';
+    const shortKeyCode = createMockElement('span', harness.mockDoc);
+    shortKeyCode.textContent = 'key';
+    harness.mockDoc.body.appendChild(modelOption);
+    harness.mockDoc.body.appendChild(permOption);
+    harness.mockDoc.body.appendChild(shortKeyCode);
+
+    await harness.loadAndRunPlugin(PLUGIN_ROOT, { trustLevel: 'T0' });
+    await harness.updatePluginSettings('agy-daddy.zh-cn', { lang: 'zh', englishLabels: true });
+    assert.equal(await waitUntil(() => muteBtn.textContent === '静音标签页'), true);
+    assert.equal(scrollTopBtn.textContent, '滚动到顶部');
+    assert.equal(collapseBtn.textContent, '折叠插件');
+    assert.equal(effortBtn.textContent, '关于推理强度');
+    assert.equal(reviewTitle.textContent, '安装前审查插件');
+
+    assert.equal(hostText.textContent, 'Mute Tab');
+    assert.equal(codeText.textContent, 'Scroll to Top');
+    assert.equal(modelOption.textContent, 'Gemini 4 Neon (High)');
+    assert.equal(permOption.textContent, 'Always Proceed');
+    assert.equal(shortKeyCode.textContent, 'key');
+
+    await harness.updatePluginSettings('agy-daddy.zh-cn', { lang: 'zh-TW' });
+    assert.equal(await waitUntil(() => muteBtn.textContent === '靜音分頁'), true);
+    assert.equal(scrollTopBtn.textContent, '捲動到頂部');
+    assert.equal(collapseBtn.textContent, '折疊外掛');
+
+    await harness.updatePluginSettings('agy-daddy.zh-cn', { lang: 'ja' });
+    assert.equal(await waitUntil(() => muteBtn.textContent === 'タブをミュート'), true);
+    assert.equal(scrollTopBtn.textContent, '一番上までスクロール');
+    assert.equal(collapseBtn.textContent, 'プラグインを折りたたむ');
+
+    await harness.updatePluginSettings('agy-daddy.zh-cn', { lang: 'en' });
+    assert.equal(await waitUntil(() => muteBtn.textContent === 'Mute Tab'), true);
+    assert.equal(scrollTopBtn.textContent, 'Scroll to Top');
+    assert.equal(collapseBtn.textContent, 'Collapse Plugins');
+    assert.equal(effortBtn.textContent, 'About thinking effort');
+    assert.equal(reviewTitle.textContent, 'Review plugin before installing');
+
+    await harness.unloadPlugin('agy-daddy.zh-cn');
+    harness.assertCleanDispose('agy-daddy.zh-cn');
+  } finally {
+    await harness.cleanup();
+  }
+});

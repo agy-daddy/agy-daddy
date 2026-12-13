@@ -4314,7 +4314,103 @@
     "This conversation has no non-user steps to fork from yet": "이 대화에는 아직 포크할 수 있는 어시스턴트 단계가 없습니다",
     "Cannot fork: conversation has no assistant steps yet": "포크할 수 없음: 대화에 아직 어시스턴트 단계가 없습니다",
     "Opened a new native conversation in this worktree": "이 워크트리에서 새 기본 대화를 열었습니다",
-    "Open Plugin": "플러그인 열기"
+    "Open Plugin": "플러그인 열기",
+    "Mute Tab": "탭 음소거",
+    "Unmute Tab": "탭 음소거 해제",
+    "Mute tab": "탭 음소거",
+    "Unmute tab": "탭 음소거 해제",
+    "Keep Open": "열어 두기",
+    "Close Other Tabs": "다른 탭 닫기",
+    "Close Tabs to the Left": "왼쪽 탭 닫기",
+    "Close Tabs to the Right": "오른쪽 탭 닫기",
+    "Mute mic": "마이크 음소거",
+    "Unmute mic": "마이크 음소거 해제",
+    "Mute Antigravity": "Antigravity 음소거",
+    "Unmute Antigravity": "Antigravity 음소거 해제",
+    "Scroll to Top": "맨 위로 스크롤",
+    "Show Plugins": "플러그인 표시",
+    "Show Automations": "자동화 표시",
+    "Collapse Plugins": "플러그인 접기",
+    "Expand Plugins": "플러그인 펼치기",
+    "Hide from Sidebar": "사이드바에서 숨기기",
+    "Working Section": "작업 중 섹션",
+    "Inbox Mode": "받은 편지함 모드",
+    "Keep running conversations in a separate Working section instead of in the Inbox.": "실행 중인 대화를 받은 편지함 대신 별도의 작업 중 섹션에 유지합니다.",
+    "Auto-Resolve": "자동 해결",
+    "Move idle Inbox conversations to Resolved automatically after the selected time.": "선택한 시간이 지나면 유휴 상태의 받은 편지함 대화를 자동으로 해결됨으로 이동합니다.",
+    "Choose which agents to show in your sidebar.": "사이드바에 표시할 에이전트를 선택하세요.",
+    "Plugin panel is stopped.": "플러그인 패널이 중지되었습니다.",
+    "Could not load plugin panels": "플러그인 패널을 불러올 수 없습니다",
+    "Could not load plugin panels.": "플러그인 패널을 불러올 수 없습니다.",
+    "Could not load the plugin panel.": "플러그인 패널을 불러올 수 없습니다.",
+    "UI view does not exist.": "UI 보기가 존재하지 않습니다.",
+    "Your banked reset was applied. You can continue your conversation immediately.": "보유한 할당량 초기화가 적용되었습니다. 즉시 대화를 계속할 수 있습니다.",
+    "Gemini quota restored to 100%! Your banked reset was applied.": "Gemini 할당량이 100%로 복구되었습니다! 보유한 초기화가 적용되었습니다.",
+    "Gemini quota restored to 100%!": "Gemini 할당량이 100%로 복구되었습니다!",
+    "Banked resets vault": "보유한 할당량 초기화 보관함",
+    "1 left": "1회 남음",
+    "About thinking effort": "추론 강도 정보",
+    "Guided model selection": "가이드 모델 선택",
+    "Use each model's recommended thinking level. Turn off to choose thinking levels manually.": "각 모델의 권장 추론 수준을 사용합니다. 끄면 추론 수준을 수동으로 선택할 수 있습니다.",
+    "Disabled by your organization": "조직에 의해 비활성화됨",
+    "Unable to verify organization policy": "조직 정책을 확인할 수 없습니다",
+    "Plugins are unavailable until your organization's policy loads.": "조직 정책이 로드될 때까지 플러그인을 사용할 수 없습니다.",
+    "Plugins are disabled by your organization. Built-in plugins remain active.": "조직에 의해 플러그인이 비활성화되었습니다. 기본 제공 플러그인은 계속 활성화됩니다.",
+    "The plugin marketplace is disabled by your organization.": "조직에 의해 플러그인 마켓플레이스가 비활성화되었습니다.",
+    "Browser is disabled by administrator": "관리자에 의해 브라우저가 비활성화됨",
+    "This page is blocked in the built-in browser by your organization's Context-Aware Access policy.": "조직의 컨텍스트 인식 액세스 정책에 의해 내장 브라우저에서 이 페이지가 차단되었습니다.",
+    "No models are enabled by your organization policy. Contact your administrator to allow models.": "조직 정책에 의해 활성화된 모델이 없습니다. 모델을 허용하려면 관리자에게 문의하세요.",
+    "Hosted remote agents are disabled by your organization administrator.": "호스팅 원격 에이전트가 조직 관리자에 의해 비활성화되었습니다.",
+    "This service is disabled by your organization administrator.": "이 서비스는 조직 관리자에 의해 비활성화되었습니다.",
+    "Hosted remote agents are temporarily unavailable because your organization policy could not be verified. Please try again.": "조직 정책을 확인할 수 없어 호스팅 원격 에이전트를 일시적으로 사용할 수 없습니다. 다시 시도하세요.",
+    "Organization prepaid AI credits are empty": "조직의 선불 AI 크레딧이 소진되었습니다",
+    "Your organization is out of prepaid credits. Add credits or ask your admin to continue.": "조직의 선불 크레딧이 모두 소진되었습니다. 계속하려면 크레딧을 추가하거나 관리자에게 문의하세요.",
+    "Pay-as-you-go usage is not enabled for your organization. Turn on pay-as-you-go billing or ask your admin to continue.": "조직에 종량제 사용이 활성화되어 있지 않습니다. 계속하려면 종량제 결제를 켜거나 관리자에게 문의하세요.",
+    "Required by your organization": "조직에서 필수 지정",
+    "Review plugin before installing": "설치 전 플러그인 검토",
+    "Review skill before installing": "설치 전 스킬 검토",
+    "Review bundle before adding": "추가 전 번들 검토",
+    "No longer available": "더 이상 사용할 수 없음",
+    "Removed from the marketplace. Stays installed until you uninstall it.": "마켓플레이스에서 제거되었습니다. 제거할 때까지 설치된 상태로 유지됩니다.",
+    "Installed separately": "별도로 설치됨",
+    "Disabling or removing this bundle doesn't affect it.": "이 번들을 비활성화하거나 제거해도 영향을 받지 않습니다.",
+    "Allowed by you": "사용자가 허용함",
+    "Nothing is always allowed. You'll be asked before this plugin makes changes.": "항상 허용된 항목이 없습니다. 이 플러그인이 변경하기 전에 확인을 요청합니다.",
+    "Included with plugin": "플러그인에 포함됨",
+    "These come with the plugin and can't be revoked.": "플러그인에 기본 포함되어 있으며 취소할 수 없습니다.",
+    "Revoke all": "모두 취소",
+    "Revoke all Always": "모든 항상 허용 취소",
+    "Manage hooks": "훅 관리",
+    "Untrusted sidecar": "신뢰할 수 없는 Sidecar",
+    "Sidecar disabled": "Sidecar 비활성화됨",
+    "Plugin disabled": "플러그인 비활성화됨",
+    "This sidecar failed to start.": "이 Sidecar를 시작하지 못했습니다.",
+    "Needs permission to continue.": "계속하려면 권한이 필요합니다.",
+    "Installed plugins sync across your desktop and remote sessions.": "설치된 플러그인은 데스크톱 및 원격 세션 간에 동기화됩니다.",
+    "Replacing removes the currently installed plugin and installs the new one in its place.": "교체하면 현재 설치된 플러그인이 제거되고 새 플러그인이 설치됩니다.",
+    "Disabled. Open Details to finish setup or enable.": "비활성화되었습니다. 세부 정보를 열어 설정을 완료하거나 활성화하세요.",
+    "Enable this plugin to manage its accounts.": "계정을 관리하려면 이 플러그인을 활성화하세요.",
+    "Enable the plugin to sign in.": "로그인하려면 플러그인을 활성화하세요.",
+    "Open Remote Control": "원격 제어 열기",
+    "Get started with Remote Control": "원격 제어 시작하기",
+    "Device name": "기기 이름",
+    "Open on phone": "휴대폰에서 열기",
+    "Open on another device": "다른 기기에서 열기",
+    "Pick up this remote conversation on your phone or in any browser. Scan the QR code or open the link below.": "휴대폰이나 브라우저에서 이 원격 대화를 이어가세요. QR 코드를 스캔하거나 아래 링크를 여세요.",
+    "Loading Remote Control QR code…": "원격 제어 QR 코드 불러오는 중…",
+    "Best of N is not supported on Remote Control conversations.": "원격 제어 대화에서는 Best of N이 지원되지 않습니다.",
+    "Branch switching is not supported for Remote Control projects": "원격 제어 프로젝트에서는 브랜치 전환이 지원되지 않습니다",
+    "Waiting for tool permission approval — click Open in full conversation (↗) to approve": "도구 권한 승인 대기 중 — 승인하려면 전체 대화에서 열기(↗)를 클릭하세요",
+    "Remote Control channel closed": "원격 제어 채널이 닫혔습니다",
+    "Connect to SSH Host…": "SSH 호스트에 연결…",
+    "Stop SSH Server…": "SSH 서버 중지…",
+    "Switch to This Computer": "이 컴퓨터로 전환",
+    "Stop SSH server": "SSH 서버 중지",
+    "Agents running on this host will stop and its window will close.": "이 호스트에서 실행 중인 에이전트가 중지되고 창이 닫힙니다.",
+    "Reconnect first, then stop its server.": "먼저 다시 연결한 다음 서버를 중지하세요.",
+    "Seasonal touches": "시즌 테마 효과",
+    "Small holiday details through Jan 1": "1월 1일까지 제공되는 소소한 연말 장식",
+    "Hide Seasonal Touches": "시즌 테마 숨기기"
   },
   "patterns": [
     {
@@ -5772,6 +5868,46 @@
     {
       "regex": "^No sites match [“\"](.+?)[”\"]\\.?$",
       "replacement": "“$1”과(와) 일치하는 사이트가 없습니다."
+    },
+    {
+      "regex": "^Scroll to Bottom \\((\\d+) unread\\)$",
+      "replacement": "맨 아래로 스크롤(읽지 않음 $1개)"
+    },
+    {
+      "regex": "^(\\d+) left$",
+      "replacement": "$1회 남음"
+    },
+    {
+      "regex": "^Redeemed (.+)! (.+) are back to 100%\\.$",
+      "replacement": "$1 사용 완료! $2 할당량이 100%로 복구되었습니다."
+    },
+    {
+      "regex": "^Redeemed (.+)! (.+) is back to 100%\\.$",
+      "replacement": "$1 사용 완료! $2 할당량이 100%로 복구되었습니다."
+    },
+    {
+      "regex": "^(.+) · Expires (.+) \\((.+) left\\)$",
+      "replacement": "$1 · 만료: $2($3 남음)"
+    },
+    {
+      "regex": "^Thinking effort for (.+)$",
+      "replacement": "$1 추론 강도"
+    },
+    {
+      "regex": "^Unmute mic \\(([^)]+)\\)$",
+      "replacement": "마이크 음소거 해제 ($1)"
+    },
+    {
+      "regex": "^Mute mic \\(([^)]+)\\)$",
+      "replacement": "마이크 음소거 ($1)"
+    },
+    {
+      "regex": "^Unmute Antigravity \\(([^)]+)\\)$",
+      "replacement": "Antigravity 음소거 해제 ($1)"
+    },
+    {
+      "regex": "^Mute Antigravity \\(([^)]+)\\)$",
+      "replacement": "Antigravity 음소거 ($1)"
     }
   ]
 }

@@ -9,6 +9,8 @@ const APPROVAL_DECISIONS = Object.freeze(['approved', 'rejected']);
 const APPROVAL_RISK_LEVELS = Object.freeze(['low', 'medium', 'high', 'critical']);
 const DEFAULT_APPROVAL_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_MAX_HISTORY = 500;
+const DEFAULT_DEDUPE_WINDOW_MS = 8000;
+const DEFAULT_MAX_PENDING_PER_SESSION = 10;
 const HOST_BUS_SOURCE_ID = 'agy-daddy.host';
 
 const APPROVAL_BUS_TOPICS = Object.freeze({
@@ -36,6 +38,21 @@ function cloneJson(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
+function stableStringify(value) {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableStringify(item)).join(',')}]`;
+  }
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(value[k])}`).join(',')}}`;
+}
+
+function computePayloadFingerprint(payload) {
+  return crypto.createHash('sha256').update(stableStringify(payload || {})).digest('hex').slice(0, 16);
+}
+
 class ApprovalQueue {
   constructor(options = {}) {
     this.options = options;
@@ -50,8 +67,16 @@ class ApprovalQueue {
     this.maxHistory = Number.isInteger(options.maxHistory) && options.maxHistory > 0
       ? options.maxHistory
       : DEFAULT_MAX_HISTORY;
+    this.dedupeWindowMs = options.dedupeWindowMs !== undefined && Number.isFinite(Number(options.dedupeWindowMs)) && Number(options.dedupeWindowMs) >= 0
+      ? Math.floor(Number(options.dedupeWindowMs))
+      : DEFAULT_DEDUPE_WINDOW_MS;
+    this.maxPendingPerSession = options.maxPendingPerSession !== undefined && Number(options.maxPendingPerSession) > 0
+      ? (Number.isFinite(Number(options.maxPendingPerSession)) ? Math.floor(Number(options.maxPendingPerSession)) : Number.POSITIVE_INFINITY)
+      : DEFAULT_MAX_PENDING_PER_SESSION;
+    this.nowFn = typeof options.nowFn === 'function' ? options.nowFn : () => Date.now();
 
     this.records = new Map();
+    this._recordMeta = new Map();
     this._timers = new Map();
     this._waiters = new Map();
     this._disposed = false;
@@ -144,6 +169,7 @@ class ApprovalQueue {
       if (this.records.size <= this.maxHistory) break;
       if (rec.status !== 'pending') {
         this.records.delete(id);
+        this._recordMeta.delete(id);
       }
     }
   }
@@ -196,8 +222,75 @@ class ApprovalQueue {
     }
     const ttlMs = Math.floor(rawTtl);
 
-    const approvalId = `apr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-    const nowMs = Date.now();
+    const nowMs = Number(this.nowFn()) || Date.now();
+    const payloadFingerprint = computePayloadFingerprint(payload);
+
+    if (this.dedupeWindowMs > 0) {
+      for (const [existingId, existing] of this.records) {
+        if (existing.status !== 'pending') continue;
+        if ((existing.sessionId || '') !== (sessionId || '')) continue;
+        if (existing.actionType !== actionType || existing.title !== title) continue;
+        const meta = this._recordMeta.get(existingId);
+        if (!meta || meta.payloadFingerprint !== payloadFingerprint) continue;
+        if ((nowMs - meta.createdAtMs) < this.dedupeWindowMs) {
+          this._recordAudit({
+            pluginId: requesterPluginId,
+            trustLevel: context.trustLevel || 'T0',
+            capability: 'approvals:request',
+            category: 'approvals',
+            action: 'request',
+            target: existing.approvalId,
+            outcome: 'deduped',
+            detail: {
+              actionType,
+              riskLevel,
+              title,
+              worktreePath,
+              sessionId,
+              payloadFingerprint,
+              dedupeWindowMs: this.dedupeWindowMs
+            }
+          });
+          return cloneJson(existing);
+        }
+      }
+    }
+
+    if (sessionId && Number.isFinite(this.maxPendingPerSession)) {
+      let pendingForSession = 0;
+      for (const existing of this.records.values()) {
+        if (existing.status === 'pending' && existing.sessionId === sessionId) {
+          pendingForSession += 1;
+        }
+      }
+      if (pendingForSession >= this.maxPendingPerSession) {
+        this._recordAudit({
+          pluginId: requesterPluginId,
+          trustLevel: context.trustLevel || 'T0',
+          capability: 'approvals:request',
+          category: 'approvals',
+          action: 'request',
+          target: sessionId,
+          outcome: 'denied',
+          reason: 'APPROVAL_SESSION_PENDING_LIMIT',
+          detail: {
+            actionType,
+            riskLevel,
+            title,
+            sessionId,
+            pendingCount: pendingForSession,
+            limit: this.maxPendingPerSession
+          }
+        });
+        throw makeError(
+          'APPROVAL_SESSION_PENDING_LIMIT',
+          `Session pending approval limit reached (${this.maxPendingPerSession}) for session ${sessionId}`,
+          { sessionId, pendingCount: pendingForSession, limit: this.maxPendingPerSession }
+        );
+      }
+    }
+
+    const approvalId = `apr_${nowMs}_${crypto.randomBytes(4).toString('hex')}`;
     const record = {
       approvalId,
       actionType,
@@ -216,6 +309,7 @@ class ApprovalQueue {
     };
 
     this.records.set(approvalId, record);
+    this._recordMeta.set(approvalId, { payloadFingerprint, createdAtMs: nowMs });
     this._pruneHistoryIfNeeded();
 
     const timer = setTimeout(() => {

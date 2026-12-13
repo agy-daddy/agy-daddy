@@ -37,6 +37,8 @@
     "dom:read",
     "dom:write",
     "bridge:route",
+    "rpc:read",
+    "rpc:write",
     "approvals:respond",
     "git:read",
     "git:write"

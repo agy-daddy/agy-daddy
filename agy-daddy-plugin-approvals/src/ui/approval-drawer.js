@@ -21,7 +21,11 @@ function createApprovalDrawerController({
   onSelectPending,
   onRefreshHistory,
   onFetchRecoveryPoints,
-  onRestoreRecoveryPoint
+  onRestoreRecoveryPoint,
+  onFetchNativeGuardStatus,
+  onResetNativeGuard,
+  onFetchPermissionDrift,
+  onFixPermissionDrift
 }) {
   let host = null;
   let container = null;
@@ -31,6 +35,10 @@ function createApprovalDrawerController({
   let recoveryFeedback = null; // { tone: 'success' | 'error', text: string }
   let confirmingRecoveryId = null;
   let restoringRecoveryId = null;
+  let guardStatus = null;
+  let driftStatus = null;
+  let guardFeedback = null;
+  let fixingDrift = false;
 
   function removeHost() {
     if (host && host.parentNode) host.parentNode.removeChild(host);
@@ -112,7 +120,171 @@ function createApprovalDrawerController({
     return t('history.status.cancelled');
   }
 
+  function renderProtectionCards(body) {
+    if (!onFetchNativeGuardStatus && !onFetchPermissionDrift) return;
+
+    if (guardFeedback) {
+      body.appendChild(createEl(doc, 'div', {
+        className: guardFeedback.tone === 'error' ? 'agy-a-error-box' : 'agy-a-success-box',
+        text: guardFeedback.text,
+        attrs: {
+          role: guardFeedback.tone === 'error' ? 'alert' : 'status',
+          'data-testid': 'guard-feedback'
+        }
+      }));
+    }
+
+    if (onFetchNativeGuardStatus) {
+      const g = guardStatus?.guard || { circuitOpen: false, totalAutoApproved: 0, totalBlocked: 0, maxConsecutiveRepeats: 3 };
+      const s = guardStatus?.settings || { nativeAutoApproveEnabled: false, nativeAllowInteractionTypes: ['approvalInteraction'] };
+      const card = createEl(doc, 'div', {
+        className: 'agy-a-list-item',
+        attrs: { 'data-testid': 'native-guard-card' }
+      });
+      const top = createEl(doc, 'div', { className: 'agy-a-list-top' });
+      top.appendChild(createEl(doc, 'span', {
+        className: 'agy-a-list-title',
+        text: t('guard.title')
+      }));
+      const badgeTone = g.circuitOpen ? 'critical' : (s.nativeAutoApproveEnabled ? 'success' : 'neutral');
+      const badgeText = g.circuitOpen
+        ? t('guard.badge.tripped')
+        : (s.nativeAutoApproveEnabled ? t('guard.badge.active') : t('guard.badge.off'));
+      top.appendChild(createEl(doc, 'span', {
+        className: 'agy-a-badge',
+        text: badgeText,
+        attrs: { 'data-tone': badgeTone, 'data-testid': 'native-guard-badge' }
+      }));
+      card.appendChild(top);
+
+      const meta = createEl(doc, 'div', { className: 'agy-a-list-meta' });
+      meta.appendChild(createEl(doc, 'span', {
+        className: 'agy-a-tabular',
+        text: t('guard.meta.stats', {
+          approved: g.totalAutoApproved || 0,
+          blocked: g.totalBlocked || 0,
+          limit: g.maxConsecutiveRepeats || 3
+        })
+      }));
+      const typesList = Array.isArray(s.nativeAllowInteractionTypes) && s.nativeAllowInteractionTypes.length > 0
+        ? s.nativeAllowInteractionTypes.join(', ')
+        : '—';
+      meta.appendChild(createEl(doc, 'span', {
+        className: 'agy-a-mono',
+        text: t('guard.meta.allowlist', { types: typesList })
+      }));
+      card.appendChild(meta);
+
+      if (g.circuitOpen) {
+        card.appendChild(createEl(doc, 'div', {
+          className: 'agy-a-error-box',
+          text: t('guard.tripped.banner', { reason: g.trippedReason || 'LIMIT' }),
+          attrs: { role: 'alert', 'data-testid': 'native-guard-tripped-banner' }
+        }));
+        if (onResetNativeGuard) {
+          const actions = createEl(doc, 'div', { className: 'agy-a-inline-actions' });
+          actions.appendChild(createEl(doc, 'button', {
+            className: 'agy-a-btn-secondary',
+            type: 'button',
+            text: t('guard.reset.btn'),
+            attrs: { 'data-testid': 'native-guard-reset-btn' },
+            onClick: async () => {
+              const res = await onResetNativeGuard();
+              if (res?.ok) {
+                guardStatus = res;
+                guardFeedback = { tone: 'success', text: t('guard.reset.done') };
+                render();
+              }
+            }
+          }));
+          card.appendChild(actions);
+        }
+      }
+      body.appendChild(card);
+    }
+
+    if (onFetchPermissionDrift) {
+      const d = driftStatus || { supported: false, drifted: false, items: [] };
+      const card = createEl(doc, 'div', {
+        className: 'agy-a-list-item',
+        attrs: { 'data-testid': 'permission-drift-card' }
+      });
+      const top = createEl(doc, 'div', { className: 'agy-a-list-top' });
+      top.appendChild(createEl(doc, 'span', {
+        className: 'agy-a-list-title',
+        text: t('drift.title')
+      }));
+      const badgeTone = !d.supported ? 'neutral' : (d.drifted ? 'high' : 'success');
+      const badgeText = !d.supported
+        ? t('drift.badge.unavailable')
+        : (d.drifted ? t('drift.badge.drifted') : t('drift.badge.aligned'));
+      top.appendChild(createEl(doc, 'span', {
+        className: 'agy-a-badge',
+        text: badgeText,
+        attrs: { 'data-tone': badgeTone, 'data-testid': 'permission-drift-badge' }
+      }));
+      card.appendChild(top);
+
+      const meta = createEl(doc, 'div', { className: 'agy-a-list-meta' });
+      if (!d.supported) {
+        meta.appendChild(createEl(doc, 'span', { text: t('drift.meta.unavailable') }));
+      } else if (d.drifted && Array.isArray(d.items) && d.items.length > 0) {
+        const summary = d.items.map((it) => `${it.key}=${it.current}`).join(', ');
+        meta.appendChild(createEl(doc, 'span', {
+          className: 'agy-a-mono',
+          text: t('drift.meta.detail', { items: summary })
+        }));
+      } else {
+        meta.appendChild(createEl(doc, 'span', { text: t('drift.meta.aligned') }));
+      }
+      card.appendChild(meta);
+
+      const actions = createEl(doc, 'div', { className: 'agy-a-inline-actions' });
+      if (d.supported && d.drifted && onFixPermissionDrift) {
+        const fixBtn = createEl(doc, 'button', {
+          className: 'agy-a-btn-approve',
+          type: 'button',
+          text: t('drift.fix.btn'),
+          attrs: { 'data-testid': 'permission-drift-fix-btn' },
+          onClick: async () => {
+            if (fixingDrift) return;
+            fixingDrift = true;
+            guardFeedback = null;
+            render();
+            try {
+              const res = await onFixPermissionDrift();
+              if (res?.ok && res.after) {
+                driftStatus = res.after;
+                guardFeedback = { tone: 'success', text: t('drift.fix.done') };
+              } else {
+                guardFeedback = { tone: 'error', text: t('drift.fix.error', { message: res?.message || res?.errorCode || 'Unknown' }) };
+              }
+            } finally {
+              fixingDrift = false;
+              render();
+            }
+          }
+        });
+        fixBtn.disabled = fixingDrift;
+        actions.appendChild(fixBtn);
+      }
+      actions.appendChild(createEl(doc, 'button', {
+        className: 'agy-a-btn-secondary',
+        type: 'button',
+        text: t('drift.recheck.btn'),
+        attrs: { 'data-testid': 'permission-drift-recheck-btn' },
+        onClick: async () => {
+          driftStatus = await onFetchPermissionDrift();
+          render();
+        }
+      }));
+      card.appendChild(actions);
+      body.appendChild(card);
+    }
+  }
+
   function renderPendingTab(body) {
+    renderProtectionCards(body);
     const queue = getPendingQueue();
     if (queue.length === 0) {
       body.appendChild(createEl(doc, 'div', {
@@ -401,6 +573,16 @@ function createApprovalDrawerController({
 
   async function refreshAndRender() {
     await onRefreshHistory?.();
+    if (onFetchNativeGuardStatus) {
+      try {
+        guardStatus = await onFetchNativeGuardStatus();
+      } catch {}
+    }
+    if (onFetchPermissionDrift) {
+      try {
+        driftStatus = await onFetchPermissionDrift();
+      } catch {}
+    }
     if (activeTab === 'history') {
       await loadRecoveryData();
     }

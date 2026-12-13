@@ -204,6 +204,13 @@ function createApprovalManager({
   const hostApprovals = new Map(); // approvalId -> entry
   const nativeApprovals = new Map(); // nativeId -> entry
   const sentNativeKeys = new Set(); // `${cascadeId}:${stepIndex}`
+  const nativeLoopWindow = new Map(); // `${cascadeId}:${interactionType}:${fingerprint}` -> number[]
+  const nativeLoopWindowMs = Number.isFinite(Number(getConfig?.()?.nativeLoopWindowMs))
+    ? Math.max(0, Math.trunc(Number(getConfig?.()?.nativeLoopWindowMs)))
+    : 30_000;
+  const nativeLoopThreshold = Number.isFinite(Number(getConfig?.()?.nativeLoopThreshold))
+    ? Math.max(2, Math.trunc(Number(getConfig?.()?.nativeLoopThreshold)))
+    : 2;
   let nativeSeq = 0;
 
   function pruneMap(map, isTerminalFn) {
@@ -515,6 +522,22 @@ function createApprovalManager({
     const dedupeKey = `${approval.cascadeId}:${approval.stepIndex}`;
     if (sentNativeKeys.has(dedupeKey)) return false;
     sentNativeKeys.add(dedupeKey);
+
+    const nowMs = nowFn();
+    const interactionType = String(approval.interactionType || approval.meta?.interactionType || 'native');
+    const fingerprint = String(
+      approval.fingerprint ||
+      approval.meta?.fingerprint ||
+      `${interactionType}|${String(approval.summary || '').replace(/\s+/g, ' ').trim()}`
+    );
+    const loopKey = `${approval.cascadeId}:${interactionType}:${fingerprint}`;
+    const recent = (nativeLoopWindow.get(loopKey) || []).filter((ts) => (nowMs - ts) < nativeLoopWindowMs);
+    recent.push(nowMs);
+    nativeLoopWindow.set(loopKey, recent);
+    if (approval.meta?.loopDetected === true || (nativeLoopWindowMs > 0 && recent.length >= nativeLoopThreshold)) {
+      onLog('warn', `检测到原生审批循环，已抑制重复推送: ${approval.cascadeId} step=${approval.stepIndex} repeat=${recent.length}`);
+      return false;
+    }
 
     const locale = getLocale();
     const nativeId = `nt_${++nativeSeq}`;

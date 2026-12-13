@@ -1020,6 +1020,8 @@
     let hostEl = null;
     let shadow = null;
     let barEl = null;
+    let barTrackEl = null;
+    let sheetBackdropEl = null;
     let overflowBtnEl = null;
     let overflowMenuEl = null;
     let overflowTitleEl = null;
@@ -1232,6 +1234,37 @@
       barEl.className = 'ag-bar';
       shadow.appendChild(barEl);
 
+      barTrackEl = doc.createElement('div');
+      barTrackEl.id = 'agy-topbar-track';
+      barTrackEl.className = 'ag-bar-track';
+      barTrackEl.setAttribute('data-fade', 'none');
+      barTrackEl.addEventListener('scroll', () => {
+        updateBarTrackFade();
+      }, { passive: true });
+      barTrackEl.addEventListener('wheel', (ev) => {
+        if (!barTrackEl || ev?.ctrlKey) return;
+        const maxScroll = Math.max(0, Number(barTrackEl.scrollWidth || 0) - Number(barTrackEl.clientWidth || 0));
+        if (maxScroll <= 2) return;
+        const dx = Number(ev.deltaX || 0);
+        const dy = Number(ev.deltaY || 0);
+        if (Math.abs(dy) > Math.abs(dx) && dy !== 0) {
+          ev.preventDefault?.();
+          barTrackEl.scrollLeft = Number(barTrackEl.scrollLeft || 0) + dy;
+          updateBarTrackFade();
+        }
+      }, { passive: false });
+      setHidden(barTrackEl, true);
+      barEl.appendChild(barTrackEl);
+
+      sheetBackdropEl = doc.createElement('div');
+      sheetBackdropEl.id = 'agy-sheet-backdrop';
+      sheetBackdropEl.className = 'ag-sheet-backdrop';
+      setHidden(sheetBackdropEl, true);
+      sheetBackdropEl.addEventListener('click', () => {
+        closeAllPopovers(null);
+      });
+      shadow.appendChild(sheetBackdropEl);
+
       overflowBtnEl = doc.createElement('button');
       overflowBtnEl.id = 'agy-topbar-overflow-btn';
       overflowBtnEl.type = 'button';
@@ -1306,6 +1339,7 @@
       pluginAlertPopoverEl.id = 'agy-plugin-alert-popover';
       pluginAlertPopoverEl.className = 'ag-panel ag-plugin-alert-popover';
       setHidden(pluginAlertPopoverEl, true);
+      attachSheetChrome(pluginAlertPopoverEl, () => togglePluginAlertPopover(false));
       const alHead = doc.createElement('div');
       alHead.className = 'ag-panel-head';
       const alTitleWrap = doc.createElement('div');
@@ -1364,6 +1398,7 @@
       overflowMenuEl.id = 'agy-topbar-overflow-menu';
       overflowMenuEl.className = 'ag-panel ag-overflow-menu';
       setHidden(overflowMenuEl, true);
+      attachSheetChrome(overflowMenuEl, () => toggleOverflowMenu(false));
       const ovHead = doc.createElement('div');
       ovHead.className = 'ag-panel-head';
       const ovTitleWrap = doc.createElement('div');
@@ -2439,6 +2474,94 @@
       }
     }
 
+    function updateBarTrackFade() {
+      if (!barTrackEl) return;
+      const scrollW = Number(barTrackEl.scrollWidth || 0);
+      const clientW = Number(barTrackEl.clientWidth || 0);
+      const maxScroll = Math.max(0, scrollW - clientW);
+      if (maxScroll <= 4) {
+        barTrackEl.setAttribute('data-fade', 'none');
+        return;
+      }
+      const sl = Number(barTrackEl.scrollLeft || 0);
+      const leftClip = sl > 4;
+      const rightClip = sl < maxScroll - 4;
+      const next = (leftClip && rightClip) ? 'both' : (leftClip ? 'left' : (rightClip ? 'right' : 'none'));
+      barTrackEl.setAttribute('data-fade', next);
+    }
+
+    function syncSheetBackdrop() {
+      if (!sheetBackdropEl) return;
+      const compactViewport = getViewportContractState().compact;
+      const anySheetOpen = compactViewport && (
+        (overflowMenuEl && !overflowMenuEl.hidden)
+        || (pluginAlertPopoverEl && !pluginAlertPopoverEl.hidden)
+        || Array.from(state.popovers.values()).some((p) => p.node && !p.node.hidden)
+      );
+      setHidden(sheetBackdropEl, !anySheetOpen);
+      if (!anySheetOpen) {
+        sheetBackdropEl.style?.removeProperty?.('--ag-sheet-backdrop-progress');
+      }
+    }
+
+    function attachSheetChrome(panelNode, onClose) {
+      if (!panelNode || !doc?.createElement) return;
+      const handleWrap = doc.createElement('div');
+      handleWrap.className = 'ag-sheet-handle-wrap';
+      handleWrap.setAttribute('aria-hidden', 'true');
+      const handle = doc.createElement('div');
+      handle.className = 'ag-sheet-handle';
+      handleWrap.appendChild(handle);
+      panelNode.appendChild(handleWrap);
+
+      let dragStartY = 0;
+      let dragStartTime = 0;
+      let currentDy = 0;
+      let dragging = false;
+
+      handleWrap.addEventListener('pointerdown', (ev) => {
+        if (!getViewportContractState().compact) return;
+        if (ev?.button !== undefined && ev.button !== 0) return;
+        dragging = true;
+        dragStartY = Number(ev.clientY || 0);
+        dragStartTime = Date.now();
+        currentDy = 0;
+        panelNode.setAttribute('data-dragging', '1');
+        try { handleWrap.setPointerCapture?.(ev.pointerId); } catch {}
+      });
+
+      handleWrap.addEventListener('pointermove', (ev) => {
+        if (!dragging) return;
+        const dy = Math.max(0, Number(ev.clientY || 0) - dragStartY);
+        currentDy = dy;
+        panelNode.style?.setProperty?.('--ag-sheet-drag-y', `${Math.round(dy)}px`);
+        if (sheetBackdropEl) {
+          const progress = Math.max(0.15, Math.min(1, 1 - dy / 280));
+          sheetBackdropEl.style?.setProperty?.('--ag-sheet-backdrop-progress', String(progress));
+        }
+      });
+
+      const finishDrag = (ev) => {
+        if (!dragging) return;
+        dragging = false;
+        panelNode.removeAttribute('data-dragging');
+        const elapsed = Math.max(1, Date.now() - dragStartTime);
+        const velocity = currentDy / elapsed;
+        panelNode.style?.removeProperty?.('--ag-sheet-drag-y');
+        if (sheetBackdropEl) {
+          sheetBackdropEl.style?.removeProperty?.('--ag-sheet-backdrop-progress');
+        }
+        try { handleWrap.releasePointerCapture?.(ev?.pointerId); } catch {}
+        if (currentDy >= 72 || (velocity > 0.45 && currentDy >= 24)) {
+          onClose?.();
+        }
+        currentDy = 0;
+      };
+
+      handleWrap.addEventListener('pointerup', finishDrag);
+      handleWrap.addEventListener('pointercancel', finishDrag);
+    }
+
     function updateElevationAttr() {
       const anyOpen = state.settingsMode === 'modal'
         || (overflowMenuEl && !overflowMenuEl.hidden)
@@ -2446,6 +2569,7 @@
         || (rightSidebarPanelEl && !rightSidebarPanelEl.hidden)
         || Array.from(state.popovers.values()).some((p) => p.node && !p.node.hidden);
       hostEl?.setAttribute?.('data-elevated', anyOpen ? 'true' : 'false');
+      syncSheetBackdrop();
       syncBrowserOccluder(true);
     }
 
@@ -2938,9 +3062,9 @@
       if (!barEl) return;
       const unusableIssues = renderPluginAlertCapsule();
       const ordered = getOrderedUnits();
-      const auxCompact = Boolean(state.auxSidebarExpanded && ordered.length > 0);
       const viewportContract = syncViewportContract();
       const viewportCompact = Boolean(viewportContract.compact);
+      const auxCompact = Boolean(!viewportCompact && state.auxSidebarExpanded && ordered.length > 0);
       hostEl?.setAttribute?.('data-aux-collapsed', auxCompact ? 'true' : 'false');
       barEl?.setAttribute?.('data-compact', (auxCompact || viewportCompact) ? 'true' : 'false');
 
@@ -2956,21 +3080,24 @@
           else unpinned.push(u);
         }
         const rawMaxVis = Math.max(1, Number(state.hostSettings.maxVisibleUnits) || DEFAULT_HOST_SETTINGS.maxVisibleUnits);
-        const maxVis = viewportCompact
-          ? (viewportContract.vw <= 460 ? 0 : Math.min(rawMaxVis, 1))
-          : rawMaxVis;
+        const maxVis = viewportCompact ? pinned.length : rawMaxVis;
         visibleUnits = pinned.slice(0, maxVis);
         overflowUnits = [...pinned.slice(maxVis), ...unpinned];
       }
 
-      const anchorRef = overflowBtnEl || settingsBtnEl || pluginAlertBtnEl;
+      const useCompactTrack = Boolean(viewportCompact && !auxCompact && barTrackEl);
+      if (barTrackEl) {
+        setHidden(barTrackEl, !useCompactTrack);
+      }
+      const trackTarget = useCompactTrack ? barTrackEl : barEl;
+      const anchorRef = useCompactTrack ? null : (overflowBtnEl || settingsBtnEl || pluginAlertBtnEl);
       for (const u of visibleUnits) {
         u.inOverflow = false;
         if (!u.node) continue;
-        if (anchorRef && typeof barEl.insertBefore === 'function') {
-          barEl.insertBefore(u.node, anchorRef);
+        if (anchorRef && typeof trackTarget.insertBefore === 'function') {
+          trackTarget.insertBefore(u.node, anchorRef);
         } else {
-          barEl.appendChild?.(u.node);
+          trackTarget.appendChild?.(u.node);
         }
       }
 
@@ -3080,6 +3207,7 @@
 
       syncOverflowPopoverOpenAttr();
       syncAuxSidebarLayoutMetrics();
+      updateBarTrackFade();
       updateElevationAttr();
     }
 
@@ -3247,36 +3375,24 @@
       const openUpward = placement === 'top' || (placement === 'auto' && rect && vh > 0 && rect.top > vh / 2);
 
       if (compactViewport) {
-        panelNode.style.setProperty('left', '8px');
-        panelNode.style.setProperty('right', '8px');
-        panelNode.style.setProperty('width', 'auto');
-        panelNode.style.setProperty('max-width', 'calc(100vw - 16px)');
-        if (openUpward) {
-          panelNode.setAttribute?.('data-placement', 'top');
-          panelNode.style.setProperty('top', 'auto');
-          const bottomPx = rect && vh > 0
-            ? Math.max(SAFE_BOTTOM_PX + 8, Math.min(Math.max(SAFE_BOTTOM_PX + 8, vh - 80), Math.round(vh - rect.top + 8)))
-            : (SAFE_BOTTOM_PX + 12);
-          panelNode.style.setProperty('bottom', `${bottomPx}px`);
-          const maxH = vh > 0 ? Math.max(160, Math.round(vh - bottomPx - 12)) : 320;
-          panelNode.style.setProperty('max-height', `${maxH}px`);
-        } else {
-          panelNode.setAttribute?.('data-placement', 'bottom');
-          panelNode.style.removeProperty?.('bottom');
-          const maxTop = vh > 0 ? Math.max(36, vh - SAFE_BOTTOM_PX - 160) : 44;
-          const topPx = rect && rect.width > 0
-            ? Math.max(36, Math.min(maxTop, Math.round(rect.bottom + 8)))
-            : 40;
-          panelNode.style.setProperty('top', `${topPx}px`);
-          const maxH = vh > 0 ? Math.max(160, Math.round(vh - topPx - SAFE_BOTTOM_PX)) : 420;
-          panelNode.style.setProperty('max-height', `${maxH}px`);
-        }
+        panelNode.setAttribute?.('data-sheet', 'true');
+        panelNode.removeAttribute?.('data-placement');
+        panelNode.style.removeProperty?.('top');
+        panelNode.style.removeProperty?.('left');
+        panelNode.style.removeProperty?.('right');
+        panelNode.style.removeProperty?.('bottom');
+        panelNode.style.removeProperty?.('width');
+        panelNode.style.removeProperty?.('max-width');
+        panelNode.style.removeProperty?.('max-height');
+        panelNode.style.removeProperty?.('--ag-sheet-drag-y');
         if (!panelNode.hidden) {
           syncBrowserOccluder(true);
         }
         return;
       }
 
+      panelNode.removeAttribute?.('data-sheet');
+      panelNode.style.removeProperty?.('--ag-sheet-drag-y');
       panelNode.style.removeProperty?.('width');
       panelNode.style.removeProperty?.('max-width');
 
@@ -3412,6 +3528,7 @@
       panelNode.setAttribute('data-plugin-id', pluginId);
       panelNode.setAttribute('data-popover-id', def.id);
       setHidden(panelNode, true);
+      attachSheetChrome(panelNode, () => togglePopoverImpl(pluginId, def.id, false));
 
       const meta = state.pluginMeta.get(pluginId);
       const titleText = pickLocaleText(def.title, meta?.displayName || def.id || pluginId);

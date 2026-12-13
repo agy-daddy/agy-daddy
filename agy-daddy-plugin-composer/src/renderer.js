@@ -1979,10 +1979,26 @@ async function mount(ctx, options = {}) {
       quickBarEl.id = 'agy-quick-capsule-bar';
       quickBarEl.className = 'agy-quick-capsule-bar';
       quickBarEl.setAttribute?.('data-position', 'above-composer');
+      quickBarEl.setAttribute?.('data-fade', 'none');
       syncQuickBarToastVisible(false);
       quickBarEl.addEventListener?.('mousedown', (e) => {
         e?.preventDefault?.();
       });
+      quickBarEl.addEventListener?.('scroll', () => {
+        updateQuickBarFade();
+      }, { passive: true });
+      quickBarEl.addEventListener?.('wheel', (e) => {
+        if (!quickBarEl || e?.ctrlKey || !isCompactQuickBarViewport()) return;
+        const maxScroll = Math.max(0, Number(quickBarEl.scrollWidth || 0) - Number(quickBarEl.clientWidth || 0));
+        if (maxScroll <= 2) return;
+        const dx = Number(e.deltaX || 0);
+        const dy = Number(e.deltaY || 0);
+        if (Math.abs(dy) > Math.abs(dx) && dy !== 0) {
+          e.preventDefault?.();
+          quickBarEl.scrollLeft = Number(quickBarEl.scrollLeft || 0) + dy;
+          updateQuickBarFade();
+        }
+      }, { passive: false });
     }
 
     if (!quickBarResizeObserver && typeof globalThis.ResizeObserver === 'function' && quickBarEl) {
@@ -2552,6 +2568,29 @@ async function mount(ctx, options = {}) {
     return true;
   }
 
+  function isCompactQuickBarViewport() {
+    const winW = Number(globalThis.window?.innerWidth || doc?.documentElement?.clientWidth || 1280);
+    return (winW > 0 && winW <= 600) || doc?.documentElement?.getAttribute?.('data-agy-compact-viewport') === 'true';
+  }
+
+  function updateQuickBarFade() {
+    if (!quickBarEl) return;
+    if (!isCompactQuickBarViewport()) {
+      quickBarEl.setAttribute?.('data-fade', 'none');
+      return;
+    }
+    const maxScroll = Math.max(0, Number(quickBarEl.scrollWidth || 0) - Number(quickBarEl.clientWidth || 0));
+    if (maxScroll <= 4) {
+      quickBarEl.setAttribute?.('data-fade', 'none');
+      return;
+    }
+    const sl = Number(quickBarEl.scrollLeft || 0);
+    const leftClip = sl > 4;
+    const rightClip = sl < maxScroll - 4;
+    const fade = (leftClip && rightClip) ? 'both' : (leftClip ? 'left' : (rightClip ? 'right' : 'none'));
+    quickBarEl.setAttribute?.('data-fade', fade);
+  }
+
   function updateQuickBarOverflowLayout() {
     if (!quickBarEl || !renderedQuickEntries.length) {
       currentOverflowEntries = [];
@@ -2561,7 +2600,27 @@ async function mount(ctx, options = {}) {
         moreBtnEl.setAttribute?.('hidden', 'true');
         if (moreBtnEl.style) moreBtnEl.style.display = 'none';
       }
+      updateQuickBarFade();
       return { visibleCount: 0, overflowCount: 0 };
+    }
+
+    if (isCompactQuickBarViewport()) {
+      for (const entry of renderedQuickEntries) {
+        setEntryOverflowHidden(entry, false);
+      }
+      currentOverflowEntries = [];
+      closeMoreMenu();
+      if (moreBtnEl) {
+        if (moreBtnEl.parentElement) moreBtnEl.remove?.();
+        moreBtnEl.hidden = true;
+        moreBtnEl.setAttribute?.('hidden', 'true');
+        if (moreBtnEl.style) moreBtnEl.style.display = 'none';
+      }
+      updateQuickBarFade();
+      return {
+        visibleCount: renderedQuickEntries.length,
+        overflowCount: 0
+      };
     }
 
     const containerWidth = measureQuickBarContainerWidth();
@@ -2631,6 +2690,7 @@ async function mount(ctx, options = {}) {
       }
     }
 
+    updateQuickBarFade();
     return {
       visibleCount: layout.visibleIndices.length,
       overflowCount: currentOverflowEntries.length

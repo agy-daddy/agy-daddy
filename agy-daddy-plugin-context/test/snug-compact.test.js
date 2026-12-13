@@ -186,7 +186,12 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
           const refreshBtn = shadow.querySelector('.ag-ctx-refresh');
           const refreshRect = refreshBtn ? refreshBtn.getBoundingClientRect() : null;
           const capsuleBtn = document.querySelector('#agy-pulse-context-capsule');
+          const capsuleWrap = capsuleBtn ? capsuleBtn.parentElement : null;
           const capsuleRect = capsuleBtn ? capsuleBtn.getBoundingClientRect() : null;
+          const wrapCs = capsuleWrap ? getComputedStyle(capsuleWrap) : null;
+          const capCs = capsuleBtn ? getComputedStyle(capsuleBtn) : null;
+          const wrapFlexWrap = wrapCs ? wrapCs.flexWrap : '';
+          const capWhiteSpace = capCs ? capCs.whiteSpace : '';
 
           plugin.dispose();
           return {
@@ -200,16 +205,26 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
             panelBottom: panelRect.bottom,
             refreshHeight: refreshRect ? refreshRect.height : 0,
             capsuleHeight: capsuleRect ? capsuleRect.height : 0,
-            capsuleRight: capsuleRect ? capsuleRect.right : 0
+            capsuleRight: capsuleRect ? capsuleRect.right : 0,
+            wrapFlexWrap,
+            capWhiteSpace
           };
         }, { rendererSource: bundledRenderer, hostCssText: hostCss });
 
         assert.ok(metrics.panelScrollW <= metrics.panelClientW + 1, `${vp.width}x${vp.height}: panel overflow ${metrics.panelScrollW} > ${metrics.panelClientW}`);
         assert.ok(metrics.panelLeft >= 0 && metrics.panelRight <= vp.width + 1, `${vp.width}x${vp.height}: panel horizontal bounds [${metrics.panelLeft}, ${metrics.panelRight}]`);
-        assert.ok(metrics.panelTop >= 0 && metrics.panelBottom <= vp.height - vp.safeBottom + 1, `${vp.width}x${vp.height}: panel bottom ${metrics.panelBottom} exceeds ${vp.height - vp.safeBottom}`);
-        if (vp.compact || vp.short) {
+        if (vp.compact) {
+          assert.ok(metrics.panelTop >= 0 && metrics.panelBottom <= vp.height + 1, `${vp.width}x${vp.height}: panel bottomSheet ${metrics.panelBottom} exceeds ${vp.height}`);
           assert.ok(metrics.refreshHeight >= 32, `${vp.width}x${vp.height}: refresh button height ${metrics.refreshHeight} < 32`);
-          assert.ok(metrics.capsuleHeight >= 32, `${vp.width}x${vp.height}: pulse capsule height ${metrics.capsuleHeight} < 32`);
+          assert.ok(metrics.capsuleHeight >= 26 && metrics.capsuleHeight <= 30, `${vp.width}x${vp.height}: compact pulse capsule height ${metrics.capsuleHeight} should align ~28px`);
+          assert.equal(metrics.wrapFlexWrap, 'nowrap');
+          assert.equal(metrics.capWhiteSpace, 'nowrap');
+        } else {
+          assert.ok(metrics.panelTop >= 0 && metrics.panelBottom <= vp.height - vp.safeBottom + 1, `${vp.width}x${vp.height}: panel bottom ${metrics.panelBottom} exceeds ${vp.height - vp.safeBottom}`);
+          if (vp.short) {
+            assert.ok(metrics.refreshHeight >= 32, `${vp.width}x${vp.height}: refresh button height ${metrics.refreshHeight} < 32`);
+            assert.ok(metrics.capsuleHeight >= 32, `${vp.width}x${vp.height}: pulse capsule height ${metrics.capsuleHeight} < 32`);
+          }
         }
         assert.ok(metrics.capsuleRight <= vp.width + 1, `${vp.width}x${vp.height}: pulse capsule right ${metrics.capsuleRight} > ${vp.width}`);
       } finally {

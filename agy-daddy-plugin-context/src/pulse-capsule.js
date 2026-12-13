@@ -121,22 +121,42 @@ const PULSE_CAPSULE_CSS = `
 }
 
 :root[data-agy-compact-viewport="true"] #agy-pulse-context-wrap {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: flex-start;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+  gap: 6px;
+}
+
+:root[data-agy-compact-viewport="true"] #agy-pulse-context-wrap::-webkit-scrollbar {
+  display: none;
 }
 
 :root[data-agy-compact-viewport="true"] #agy-pulse-context-capsule,
-:root[data-agy-short-viewport="true"] #agy-pulse-context-capsule,
-:root[data-agy-compact-viewport="true"] #agy-pulse-compact-btn,
-:root[data-agy-short-viewport="true"] #agy-pulse-compact-btn {
-  min-height: 32px;
+:root[data-agy-compact-viewport="true"] #agy-pulse-compact-btn {
+  position: relative;
+  min-height: 28px;
+  height: 28px;
+  padding: 0 10px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-size: 11.5px;
 }
 
-:root[data-agy-compact-viewport="true"] #agy-pulse-context-capsule {
-  flex-wrap: wrap;
-  white-space: normal;
-  max-width: 100%;
-  padding: 4px 10px;
+:root[data-agy-compact-viewport="true"] #agy-pulse-context-capsule::after,
+:root[data-agy-compact-viewport="true"] #agy-pulse-compact-btn::after {
+  content: '';
+  position: absolute;
+  inset: -8px -2px;
+}
+
+:root[data-agy-short-viewport="true"] #agy-pulse-context-capsule,
+:root[data-agy-short-viewport="true"] #agy-pulse-compact-btn {
+  min-height: 32px;
 }
 
 @media (prefers-reduced-motion: reduce) {

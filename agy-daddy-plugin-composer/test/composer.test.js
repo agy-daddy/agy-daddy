@@ -2173,8 +2173,8 @@ test('跨插件状态广播与桌面端感知提示/Toast 互斥让位：state:c
     // 校验独立行轻量样式、防溢出省略规则、无横向滚动条与 data-toast-visible 状态切换
     const doc = harness.mockDoc;
     const styleEl = doc.head.querySelector('[data-agy-style="agy-daddy.composer"]');
-    assert.match(styleEl.textContent, /#agy-quick-capsule-bar\s*\{[\s\S]*?overflow:\s*visible;/);
-    assert.doesNotMatch(styleEl.textContent, /#agy-quick-capsule-bar\s*\{[\s\S]*?overflow-x:\s*auto/);
+    assert.match(styleEl.textContent, /#agy-quick-capsule-bar\s*\{[^}]*?overflow:\s*visible;/);
+    assert.doesNotMatch(styleEl.textContent, /#agy-quick-capsule-bar\s*\{[^}]*?overflow-x:\s*auto/);
     assert.match(styleEl.textContent, /#agy-next-step-ghost\s*\{[\s\S]*?display:\s*flex;[\s\S]*?width:\s*100%;[\s\S]*?margin:\s*0 0 3px 0;/);
     assert.match(styleEl.textContent, /\.agy-ns-accept\s*\{[\s\S]*?min-width:\s*0;[\s\S]*?overflow:\s*hidden;/);
     assert.match(styleEl.textContent, /\.agy-ns-text\s*\{[\s\S]*?min-width:\s*0;[\s\S]*?overflow:\s*hidden;[\s\S]*?text-overflow:\s*ellipsis;/);

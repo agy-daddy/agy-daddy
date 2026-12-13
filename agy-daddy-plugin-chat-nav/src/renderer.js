@@ -177,6 +177,23 @@ async function mount(ctx, options = {}) {
   const customButtonNodes = [];
   const mountedBadges = [];
   let dockEl = null;
+  let fabWrapEl = null;
+  let fabPrevBtn = null;
+  let fabNextBtn = null;
+  let fabTriggerBtn = null;
+  let fabCountEl = null;
+  let navSheetBackdropEl = null;
+  let navSheetEl = null;
+  let navSheetOpen = false;
+  let navSheetSearchInputEl = null;
+  let navSheetCaseBtn = null;
+  let navSheetRegexBtn = null;
+  let navSheetMatchBarEl = null;
+  let navSheetMatchCountEl = null;
+  let navSheetPrevMatchBtn = null;
+  let navSheetNextMatchBtn = null;
+  let navSheetThinkBtn = null;
+  let navSheetCustomSlot = null;
   let extraButtonsSlot = null;
   let searchSlot = null;
   let searchBoxEl = null;
@@ -1524,6 +1541,7 @@ async function mount(ctx, options = {}) {
     const disabled = searchMatches.length === 0;
     if (searchPrevBtn) searchPrevBtn.disabled = disabled;
     if (searchNextBtn) searchNextBtn.disabled = disabled;
+    syncCompactFabAndSheetSearchState();
   }
 
   function clearHighlights() {
@@ -1625,7 +1643,7 @@ async function mount(ctx, options = {}) {
         while ((textNode = walker.nextNode())) {
           const parentEl = textNode.parentElement;
           if (!parentEl) continue;
-          if (parentEl.closest?.('style, script, noscript, [data-find-ignore="true"], .sr-only, [hidden], #agy-chat-search-box, #agy-chat-nav-float')) {
+          if (parentEl.closest?.('style, script, noscript, [data-find-ignore="true"], .sr-only, [hidden], #agy-chat-search-box, #agy-chat-nav-float, #agy-chat-nav-fab, #agy-chat-nav-sheet')) {
             continue;
           }
           const val = textNode.nodeValue || '';
@@ -1660,7 +1678,7 @@ async function mount(ctx, options = {}) {
         const listEl = (ml && ml.children && ml.children.length > 0) ? ml : vp;
         const candidates = msgNodes.length > 0 ? msgNodes : (listEl?.children || []);
         for (const node of candidates) {
-          if (!node || node === searchBoxEl || node.id === 'agy-chat-search-box' || node.id === 'agy-chat-nav-float') continue;
+          if (!node || node === searchBoxEl || node.id === 'agy-chat-search-box' || node.id === 'agy-chat-nav-float' || node.id === 'agy-chat-nav-fab' || node.id === 'agy-chat-nav-sheet') continue;
           const txt = String(node.textContent || '');
           if (fn(txt)) {
             node.setAttribute?.('data-agy-search-hit', 'hit');
@@ -1816,8 +1834,28 @@ async function mount(ctx, options = {}) {
     closeDeleteConfirmDialog();
     if (batchPanelEl?.remove) batchPanelEl.remove();
     if (toastEl?.remove) toastEl.remove();
+    if (fabWrapEl?.remove) fabWrapEl.remove();
+    if (navSheetBackdropEl?.remove) navSheetBackdropEl.remove();
+    if (navSheetEl?.remove) navSheetEl.remove();
     if (dockEl?.remove) dockEl.remove();
     dockEl = null;
+    fabWrapEl = null;
+    fabPrevBtn = null;
+    fabNextBtn = null;
+    fabTriggerBtn = null;
+    fabCountEl = null;
+    navSheetBackdropEl = null;
+    navSheetEl = null;
+    navSheetOpen = false;
+    navSheetSearchInputEl = null;
+    navSheetCaseBtn = null;
+    navSheetRegexBtn = null;
+    navSheetMatchBarEl = null;
+    navSheetMatchCountEl = null;
+    navSheetPrevMatchBtn = null;
+    navSheetNextMatchBtn = null;
+    navSheetThinkBtn = null;
+    navSheetCustomSlot = null;
     extraButtonsSlot = null;
     searchSlot = null;
     searchBoxEl = null;
@@ -1980,6 +2018,8 @@ async function mount(ctx, options = {}) {
     const mountRoot = doc.body || doc.documentElement;
     mountRoot?.appendChild?.(dockEl);
 
+    ensureCompactFabAndSheet(mountRoot);
+
     // 必须先将宿主插槽挂载入文档树，再向底座注册 ctx.surfaces（供跨世界查询与订阅）
     if (ctx.surfaces && typeof ctx.surfaces.provide === 'function') {
       revokeNavButtonsSurface = ctx.surfaces.provide('chat.navButtons', extraButtonsSlot);
@@ -2000,9 +2040,380 @@ async function mount(ctx, options = {}) {
     return dockEl;
   }
 
+  function isInvalidSearchRegex(query, regexMode) {
+    const q = String(query || '').trim();
+    if (!q || !regexMode) return false;
+    try {
+      new RegExp(q);
+      return false;
+    } catch {
+      return true;
+    }
+  }
+
+  function syncCompactFabAndSheetSearchState() {
+    const hasMatches = searchMatches.length > 0;
+    const countText = hasMatches ? `${Math.max(0, searchActiveIdx) + 1}/${searchMatches.length}` : '';
+    if (fabPrevBtn) {
+      fabPrevBtn.hidden = !hasMatches;
+      if (hasMatches) fabPrevBtn.removeAttribute?.('hidden');
+      else fabPrevBtn.setAttribute?.('hidden', 'true');
+    }
+    if (fabNextBtn) {
+      fabNextBtn.hidden = !hasMatches;
+      if (hasMatches) fabNextBtn.removeAttribute?.('hidden');
+      else fabNextBtn.setAttribute?.('hidden', 'true');
+    }
+    if (fabCountEl) {
+      fabCountEl.hidden = !hasMatches;
+      fabCountEl.textContent = countText;
+    }
+    if (navSheetSearchInputEl && navSheetSearchInputEl.value !== lastSearchQuery) {
+      navSheetSearchInputEl.value = lastSearchQuery;
+    }
+    const invalidRegex = isInvalidSearchRegex(lastSearchQuery, settings.searchRegexMode);
+    if (navSheetSearchInputEl) {
+      navSheetSearchInputEl.setAttribute?.('data-invalid', invalidRegex ? 'true' : 'false');
+    }
+    if (navSheetCaseBtn) {
+      navSheetCaseBtn.setAttribute?.('aria-pressed', settings.searchCaseSensitive ? 'true' : 'false');
+      navSheetCaseBtn.setAttribute?.('data-active', settings.searchCaseSensitive ? 'true' : 'false');
+    }
+    if (navSheetRegexBtn) {
+      navSheetRegexBtn.setAttribute?.('aria-pressed', settings.searchRegexMode ? 'true' : 'false');
+      navSheetRegexBtn.setAttribute?.('data-active', settings.searchRegexMode ? 'true' : 'false');
+    }
+    const hasQuery = Boolean(String(lastSearchQuery || '').trim());
+    if (navSheetMatchBarEl) {
+      navSheetMatchBarEl.hidden = !hasQuery;
+      if (hasQuery) navSheetMatchBarEl.removeAttribute?.('hidden');
+      else navSheetMatchBarEl.setAttribute?.('hidden', 'true');
+    }
+    if (navSheetMatchCountEl) {
+      navSheetMatchCountEl.textContent = invalidRegex
+        ? 'Invalid Regex'
+        : (hasMatches ? `${Math.max(0, searchActiveIdx) + 1} / ${searchMatches.length}` : '0 / 0');
+    }
+    if (navSheetPrevMatchBtn) navSheetPrevMatchBtn.disabled = !hasMatches;
+    if (navSheetNextMatchBtn) navSheetNextMatchBtn.disabled = !hasMatches;
+  }
+
+  function syncNavSheetState() {
+    if (navSheetThinkBtn) {
+      const expanded = thinkBtn?.getAttribute?.('data-active') === 'true';
+      navSheetThinkBtn.setAttribute?.('data-active', expanded ? 'true' : 'false');
+      navSheetThinkBtn.textContent = expanded ? '收起思考' : '展开思考';
+    }
+    syncCompactFabAndSheetSearchState();
+  }
+
+  function setNavSheetOpen(open) {
+    const next = Boolean(open);
+    navSheetOpen = next;
+    if (navSheetBackdropEl) {
+      navSheetBackdropEl.hidden = !next;
+      if (next) navSheetBackdropEl.removeAttribute?.('hidden');
+      else navSheetBackdropEl.setAttribute?.('hidden', 'true');
+      navSheetBackdropEl.style?.removeProperty?.('--agy-sheet-backdrop-progress');
+    }
+    if (navSheetEl) {
+      navSheetEl.hidden = !next;
+      if (next) navSheetEl.removeAttribute?.('hidden');
+      else navSheetEl.setAttribute?.('hidden', 'true');
+      navSheetEl.style?.removeProperty?.('--agy-sheet-drag-y');
+    }
+    if (fabTriggerBtn) {
+      fabTriggerBtn.setAttribute?.('aria-expanded', next ? 'true' : 'false');
+    }
+    if (next) {
+      syncNavSheetState();
+    }
+    return next;
+  }
+
+  function ensureCompactFabAndSheet(mountRoot) {
+    if (!doc?.createElement || !mountRoot) return;
+    if (!fabWrapEl) {
+      fabWrapEl = doc.createElement('div');
+      fabWrapEl.id = 'agy-chat-nav-fab';
+      fabWrapEl.className = 'agy-chat-nav-fab';
+
+      fabPrevBtn = doc.createElement('button');
+      fabPrevBtn.type = 'button';
+      fabPrevBtn.id = 'agy-chat-nav-fab-prev';
+      fabPrevBtn.className = 'agy-chat-nav-fab-pill';
+      fabPrevBtn.setAttribute('aria-label', '上一条匹配');
+      fabPrevBtn.textContent = '↑';
+      fabPrevBtn.hidden = true;
+      fabPrevBtn.setAttribute('hidden', 'true');
+      fabPrevBtn.addEventListener('click', () => focusMatch(searchActiveIdx - 1));
+      fabWrapEl.appendChild(fabPrevBtn);
+
+      fabNextBtn = doc.createElement('button');
+      fabNextBtn.type = 'button';
+      fabNextBtn.id = 'agy-chat-nav-fab-next';
+      fabNextBtn.className = 'agy-chat-nav-fab-pill';
+      fabNextBtn.setAttribute('aria-label', '下一条匹配');
+      fabNextBtn.textContent = '↓';
+      fabNextBtn.hidden = true;
+      fabNextBtn.setAttribute('hidden', 'true');
+      fabNextBtn.addEventListener('click', () => focusMatch(searchActiveIdx + 1));
+      fabWrapEl.appendChild(fabNextBtn);
+
+      fabTriggerBtn = doc.createElement('button');
+      fabTriggerBtn.type = 'button';
+      fabTriggerBtn.id = 'agy-chat-nav-fab-trigger';
+      fabTriggerBtn.className = 'agy-chat-nav-fab-pill';
+      fabTriggerBtn.setAttribute('aria-label', '对话导航');
+      fabTriggerBtn.setAttribute('aria-expanded', 'false');
+      fabTriggerBtn.innerHTML = NAV_ICONS.search;
+      fabCountEl = doc.createElement('span');
+      fabCountEl.className = 'agy-chat-nav-fab-count';
+      fabCountEl.hidden = true;
+      fabTriggerBtn.appendChild(fabCountEl);
+      fabTriggerBtn.addEventListener('click', () => setNavSheetOpen(!navSheetOpen));
+      fabWrapEl.appendChild(fabTriggerBtn);
+
+      mountRoot.appendChild(fabWrapEl);
+    }
+
+    if (!navSheetBackdropEl) {
+      navSheetBackdropEl = doc.createElement('div');
+      navSheetBackdropEl.id = 'agy-chat-nav-sheet-backdrop';
+      navSheetBackdropEl.className = 'agy-chat-nav-sheet-backdrop';
+      navSheetBackdropEl.hidden = true;
+      navSheetBackdropEl.setAttribute('hidden', 'true');
+      navSheetBackdropEl.addEventListener('click', () => setNavSheetOpen(false));
+      mountRoot.appendChild(navSheetBackdropEl);
+    }
+
+    if (!navSheetEl) {
+      navSheetEl = doc.createElement('section');
+      navSheetEl.id = 'agy-chat-nav-sheet';
+      navSheetEl.className = 'agy-chat-nav-sheet';
+      navSheetEl.setAttribute('role', 'dialog');
+      navSheetEl.setAttribute('aria-label', '对话导航');
+      navSheetEl.hidden = true;
+      navSheetEl.setAttribute('hidden', 'true');
+
+      const handleWrap = doc.createElement('div');
+      handleWrap.className = 'agy-sheet-handle-wrap';
+      handleWrap.setAttribute('aria-hidden', 'true');
+      const handleBar = doc.createElement('div');
+      handleBar.className = 'agy-sheet-handle';
+      handleWrap.appendChild(handleBar);
+      navSheetEl.appendChild(handleWrap);
+
+      let dragStartY = 0;
+      let dragStartTime = 0;
+      let currentDy = 0;
+      let dragging = false;
+      handleWrap.addEventListener('pointerdown', (ev) => {
+        if (ev?.button !== undefined && ev.button !== 0) return;
+        dragging = true;
+        dragStartY = Number(ev.clientY || 0);
+        dragStartTime = Date.now();
+        currentDy = 0;
+        navSheetEl.setAttribute('data-dragging', '1');
+        try { handleWrap.setPointerCapture?.(ev.pointerId); } catch {}
+      });
+      handleWrap.addEventListener('pointermove', (ev) => {
+        if (!dragging) return;
+        const dy = Math.max(0, Number(ev.clientY || 0) - dragStartY);
+        currentDy = dy;
+        navSheetEl.style?.setProperty?.('--agy-sheet-drag-y', `${Math.round(dy)}px`);
+        if (navSheetBackdropEl) {
+          navSheetBackdropEl.style?.setProperty?.('--agy-sheet-backdrop-progress', String(Math.max(0.15, Math.min(1, 1 - dy / 280))));
+        }
+      });
+      const finishSheetDrag = (ev) => {
+        if (!dragging) return;
+        dragging = false;
+        navSheetEl.removeAttribute('data-dragging');
+        const elapsed = Math.max(1, Date.now() - dragStartTime);
+        const velocity = currentDy / elapsed;
+        navSheetEl.style?.removeProperty?.('--agy-sheet-drag-y');
+        navSheetBackdropEl?.style?.removeProperty?.('--agy-sheet-backdrop-progress');
+        try { handleWrap.releasePointerCapture?.(ev?.pointerId); } catch {}
+        if (currentDy >= 72 || (velocity > 0.45 && currentDy >= 24)) {
+          setNavSheetOpen(false);
+        }
+        currentDy = 0;
+      };
+      handleWrap.addEventListener('pointerup', finishSheetDrag);
+      handleWrap.addEventListener('pointercancel', finishSheetDrag);
+
+      const hdr = doc.createElement('div');
+      hdr.className = 'agy-sheet-header';
+      const titleEl = doc.createElement('span');
+      titleEl.className = 'agy-sheet-title';
+      titleEl.textContent = '对话导航';
+      const closeBtn = doc.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'agy-sheet-close-btn';
+      closeBtn.setAttribute('aria-label', '关闭');
+      closeBtn.textContent = '×';
+      closeBtn.addEventListener('click', () => setNavSheetOpen(false));
+      hdr.appendChild(titleEl);
+      hdr.appendChild(closeBtn);
+      navSheetEl.appendChild(hdr);
+
+      const body = doc.createElement('div');
+      body.className = 'agy-sheet-body';
+
+      const searchRow = doc.createElement('div');
+      searchRow.className = 'agy-sheet-search-row';
+      navSheetSearchInputEl = doc.createElement('input');
+      navSheetSearchInputEl.type = 'search';
+      navSheetSearchInputEl.id = 'agy-sheet-search-input';
+      navSheetSearchInputEl.className = 'agy-sheet-search-input';
+      navSheetSearchInputEl.placeholder = '搜索对话...';
+      navSheetSearchInputEl.value = lastSearchQuery || '';
+      navSheetSearchInputEl.addEventListener('input', () => {
+        if (searchInputEl) searchInputEl.value = navSheetSearchInputEl.value;
+        runSearch(navSheetSearchInputEl.value);
+      });
+      navSheetSearchInputEl.addEventListener('keydown', (e) => {
+        if (e?.key === 'Enter') {
+          e.preventDefault?.();
+          if (searchMatches.length > 0) focusMatch(e.shiftKey ? searchActiveIdx - 1 : searchActiveIdx + 1);
+          else if (navSheetSearchInputEl.value) runSearch(navSheetSearchInputEl.value);
+        }
+      });
+
+      navSheetCaseBtn = doc.createElement('button');
+      navSheetCaseBtn.type = 'button';
+      navSheetCaseBtn.id = 'agy-sheet-case-btn';
+      navSheetCaseBtn.className = 'agy-sheet-toggle-btn';
+      navSheetCaseBtn.textContent = 'Aa';
+      navSheetCaseBtn.setAttribute('aria-label', '区分大小写');
+      navSheetCaseBtn.addEventListener('click', () => {
+        settings.searchCaseSensitive = !settings.searchCaseSensitive;
+        runSearch(lastSearchQuery);
+        syncCompactFabAndSheetSearchState();
+      });
+
+      navSheetRegexBtn = doc.createElement('button');
+      navSheetRegexBtn.type = 'button';
+      navSheetRegexBtn.id = 'agy-sheet-regex-btn';
+      navSheetRegexBtn.className = 'agy-sheet-toggle-btn';
+      navSheetRegexBtn.textContent = '.*';
+      navSheetRegexBtn.setAttribute('aria-label', '正则表达式');
+      navSheetRegexBtn.addEventListener('click', () => {
+        settings.searchRegexMode = !settings.searchRegexMode;
+        runSearch(lastSearchQuery);
+        syncCompactFabAndSheetSearchState();
+      });
+
+      searchRow.appendChild(navSheetSearchInputEl);
+      searchRow.appendChild(navSheetCaseBtn);
+      searchRow.appendChild(navSheetRegexBtn);
+      body.appendChild(searchRow);
+
+      navSheetMatchBarEl = doc.createElement('div');
+      navSheetMatchBarEl.className = 'agy-sheet-match-bar';
+      navSheetMatchBarEl.hidden = true;
+      navSheetMatchCountEl = doc.createElement('span');
+      navSheetMatchCountEl.className = 'agy-sheet-match-count';
+      navSheetMatchCountEl.textContent = '0 / 0';
+      const matchActions = doc.createElement('div');
+      matchActions.className = 'agy-sheet-match-actions';
+      navSheetPrevMatchBtn = doc.createElement('button');
+      navSheetPrevMatchBtn.type = 'button';
+      navSheetPrevMatchBtn.className = 'agy-sheet-nav-btn';
+      navSheetPrevMatchBtn.textContent = '↑ 上条';
+      navSheetPrevMatchBtn.addEventListener('click', () => focusMatch(searchActiveIdx - 1));
+      navSheetNextMatchBtn = doc.createElement('button');
+      navSheetNextMatchBtn.type = 'button';
+      navSheetNextMatchBtn.className = 'agy-sheet-nav-btn';
+      navSheetNextMatchBtn.textContent = '↓ 下条';
+      navSheetNextMatchBtn.addEventListener('click', () => focusMatch(searchActiveIdx + 1));
+      matchActions.appendChild(navSheetPrevMatchBtn);
+      matchActions.appendChild(navSheetNextMatchBtn);
+      navSheetMatchBarEl.appendChild(navSheetMatchCountEl);
+      navSheetMatchBarEl.appendChild(matchActions);
+      body.appendChild(navSheetMatchBarEl);
+
+      const grid4 = doc.createElement('div');
+      grid4.className = 'agy-sheet-grid4';
+      const navItems = [
+        { id: 'top', text: '⤒ 顶', fn: () => { scrollTop(); setNavSheetOpen(false); } },
+        { id: 'prev', text: '↑ 上轮', fn: () => stepTurn(-1) },
+        { id: 'next', text: '↓ 下轮', fn: () => stepTurn(1) },
+        { id: 'bottom', text: '⤓ 底', fn: () => { scrollBottom(); setNavSheetOpen(false); } }
+      ];
+      for (const item of navItems) {
+        const b = doc.createElement('button');
+        b.type = 'button';
+        b.id = `agy-sheet-nav-${item.id}`;
+        b.className = 'agy-sheet-nav-btn';
+        b.textContent = item.text;
+        b.addEventListener('click', item.fn);
+        grid4.appendChild(b);
+      }
+      body.appendChild(grid4);
+
+      const grid2 = doc.createElement('div');
+      grid2.className = 'agy-sheet-grid2';
+
+      const outlineBtn = doc.createElement('button');
+      outlineBtn.type = 'button';
+      outlineBtn.id = 'agy-sheet-tool-outline';
+      outlineBtn.className = 'agy-sheet-nav-btn';
+      outlineBtn.textContent = '会话大纲';
+      outlineBtn.addEventListener('click', () => {
+        setNavSheetOpen(false);
+        outlineRail?.setPopoverOpen?.(true);
+      });
+      grid2.appendChild(outlineBtn);
+
+      navSheetThinkBtn = doc.createElement('button');
+      navSheetThinkBtn.type = 'button';
+      navSheetThinkBtn.id = 'agy-sheet-tool-think';
+      navSheetThinkBtn.className = 'agy-sheet-nav-btn';
+      navSheetThinkBtn.textContent = '展开/收起思考';
+      navSheetThinkBtn.addEventListener('click', () => {
+        toggleThinking();
+        syncNavSheetState();
+      });
+      grid2.appendChild(navSheetThinkBtn);
+
+      const toolItems = [
+        { id: 'copy-id', text: '复制 ID', fn: () => { void copyConversationId(); setNavSheetOpen(false); } },
+        { id: 'export-md', text: '导出 MD', fn: () => { setNavSheetOpen(false); handleExportButtonClick(); } },
+        { id: 'export-png', text: '导出 PNG', fn: () => { setNavSheetOpen(false); handleExportPngButtonClick(); } },
+        { id: 'batch-manage', text: '批量管理', fn: () => { setNavSheetOpen(false); handleBatchManageButtonClick(); } }
+      ];
+      for (const tool of toolItems) {
+        const b = doc.createElement('button');
+        b.type = 'button';
+        b.id = `agy-sheet-tool-${tool.id}`;
+        b.className = 'agy-sheet-nav-btn';
+        b.textContent = tool.text;
+        b.addEventListener('click', tool.fn);
+        grid2.appendChild(b);
+      }
+      body.appendChild(grid2);
+
+      navSheetCustomSlot = doc.createElement('div');
+      navSheetCustomSlot.id = 'agy-sheet-custom-slot';
+      navSheetCustomSlot.className = 'agy-sheet-grid2';
+      navSheetCustomSlot.hidden = true;
+      body.appendChild(navSheetCustomSlot);
+
+      navSheetEl.appendChild(body);
+      mountRoot.appendChild(navSheetEl);
+      syncCompactFabAndSheetSearchState();
+    }
+  }
+
   function renderCustomButtons() {
     if (!extraButtonsSlot || !doc?.createElement) return;
     clearNodes(customButtonNodes);
+    if (navSheetCustomSlot) {
+      navSheetCustomSlot.innerHTML = '';
+      navSheetCustomSlot.hidden = customButtons.size === 0;
+    }
     for (const [id, def] of customButtons.entries()) {
       const btn = doc.createElement('button');
       btn.type = 'button';
@@ -2011,6 +2422,18 @@ async function mount(ctx, options = {}) {
       if (typeof def.onClick === 'function') btn.addEventListener('click', def.onClick);
       extraButtonsSlot.appendChild(btn);
       customButtonNodes.push(btn);
+
+      if (navSheetCustomSlot) {
+        const sheetBtn = doc.createElement('button');
+        sheetBtn.type = 'button';
+        sheetBtn.className = 'agy-sheet-nav-btn';
+        sheetBtn.textContent = def.label || id;
+        sheetBtn.addEventListener('click', () => {
+          setNavSheetOpen(false);
+          if (typeof def.onClick === 'function') def.onClick();
+        });
+        navSheetCustomSlot.appendChild(sheetBtn);
+      }
     }
   }
 
@@ -2604,6 +3027,12 @@ async function mount(ctx, options = {}) {
     }
     if (e.key === 'Escape' && exportMenuOpen) {
       setExportMenuOpen(false);
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      return;
+    }
+    if (e.key === 'Escape' && navSheetOpen) {
+      setNavSheetOpen(false);
       e.preventDefault?.();
       e.stopPropagation?.();
       return;

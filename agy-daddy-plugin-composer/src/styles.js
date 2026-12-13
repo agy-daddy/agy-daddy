@@ -1251,12 +1251,52 @@ html[data-agy-theme="light"] .agy-handoff-summary {
   }
 }
 
-html[data-agy-compact-viewport="true"] #agy-quick-capsule-bar,
+html[data-agy-compact-viewport="true"] #agy-quick-capsule-bar[data-position] {
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  padding: 6px 2px 9px;
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+}
+html[data-agy-compact-viewport="true"] #agy-quick-capsule-bar[data-position]::-webkit-scrollbar {
+  display: none;
+}
+html[data-agy-compact-viewport="true"] #agy-quick-capsule-bar[data-fade="right"] {
+  mask-image: linear-gradient(to right, black 84%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, black 84%, transparent 100%);
+}
+html[data-agy-compact-viewport="true"] #agy-quick-capsule-bar[data-fade="left"] {
+  mask-image: linear-gradient(to left, black 84%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to left, black 84%, transparent 100%);
+}
+html[data-agy-compact-viewport="true"] #agy-quick-capsule-bar[data-fade="both"] {
+  mask-image: linear-gradient(to right, transparent 0%, black 12%, black 88%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, black 12%, black 88%, transparent 100%);
+}
 html[data-agy-short-viewport="true"] #agy-quick-capsule-bar {
   gap: 6px;
 }
 html[data-agy-compact-viewport="true"] #agy-quick-capsule-bar button.agy-qcap-btn,
-html[data-agy-compact-viewport="true"] #agy-quick-capsule-bar button.agy-ext-agent-trigger,
+html[data-agy-compact-viewport="true"] #agy-quick-capsule-bar button.agy-ext-agent-trigger {
+  position: relative;
+  min-width: 44px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  justify-content: center;
+  flex-shrink: 0;
+}
+html[data-agy-compact-viewport="true"] #agy-quick-capsule-bar button.agy-qcap-btn::after,
+html[data-agy-compact-viewport="true"] #agy-quick-capsule-bar button.agy-ext-agent-trigger::after {
+  content: '';
+  position: absolute;
+  inset: -10px -2px;
+}
 html[data-agy-short-viewport="true"] #agy-quick-capsule-bar button.agy-qcap-btn,
 html[data-agy-short-viewport="true"] #agy-quick-capsule-bar button.agy-ext-agent-trigger {
   min-height: 32px;

@@ -145,35 +145,34 @@ test('Snug 窄屏顶栏收折、Popover 全宽定位与安全模式浮标避让 
     const hostEl = doc.getElementById('agy-daddy-host');
     const shadow = hostEl.shadowRoot;
 
-    // 390px 下全部插件单元收折入溢出菜单，溢出按钮与设置按钮保持可见
+    // 390px 下 pinned 插件全部进入左侧可横滑轨道，不强制收折进溢出菜单；unpinned 仍进溢出菜单
+    const barTrack = shadow.querySelector('#agy-topbar-track');
     const overflowBtn = shadow.querySelector('#agy-topbar-overflow-btn');
     const settingsBtn = shadow.querySelector('#agy-btn-settings');
     const overflowList = shadow.querySelector('#agy-topbar-overflow-list');
-    assert.equal(overflowBtn.hidden, false);
+    const sheetBackdrop = shadow.querySelector('#agy-sheet-backdrop');
+    assert.ok(barTrack, 'barTrack should exist');
+    assert.equal(barTrack.children.length, 3);
+    assert.equal(overflowBtn.hidden, true);
     assert.equal(settingsBtn.hidden, false);
-    assert.equal(overflowBtn.getAttribute('data-overflow-count'), '3');
-    assert.equal(overflowList.children.length, 3);
+    assert.equal(overflowList.children.length, 0);
 
-    // 打开 Popover 断言窄屏全宽定位与 max-height <= 844 - top - 36
+    // 打开 Popover 断言窄屏切换为 BottomSheet（data-sheet="true" 且显示遮罩）
     popCtrl.toggle(true);
     const popEl = Array.from(shadow.querySelectorAll('.ag-panel')).find(
       (el) => el.id !== 'agy-topbar-overflow-menu' && el.id !== 'agy-plugin-alert-popover'
     );
     assert.ok(popEl, 'popover element should exist');
     assert.equal(popEl.hidden, false);
-    assert.equal(popEl.style.getPropertyValue('left'), '8px');
-    assert.equal(popEl.style.getPropertyValue('right'), '8px');
-    assert.equal(popEl.style.getPropertyValue('width'), 'auto');
-    assert.equal(popEl.style.getPropertyValue('max-width'), 'calc(100vw - 16px)');
-    const topPx = parseFloat(popEl.style.getPropertyValue('top'));
-    const maxH = parseFloat(popEl.style.getPropertyValue('max-height'));
-    assert.ok(topPx >= 36 && topPx + maxH <= 844 - 36, `top(${topPx}) + maxH(${maxH}) should <= ${844 - 36}`);
+    assert.equal(popEl.getAttribute('data-sheet'), 'true');
+    assert.equal(sheetBackdrop.hidden, false);
 
-    // 切回 1280x800 后，顶栏恢复展示，Popover 清除窄屏 inline width
+    // 切回 1280x800 后，顶栏恢复展示，Popover 清除 data-sheet 并隐藏遮罩
     win.resizeTo(1280, 800);
     assert.equal(overflowBtn.hidden, true);
+    assert.equal(popEl.getAttribute('data-sheet'), null);
+    assert.equal(sheetBackdrop.hidden, true);
     assert.equal(popEl.style.getPropertyValue('width'), '');
-    assert.notEqual(popEl.style.getPropertyValue('left'), '8px');
 
     // 安全模式浮标在 390x844 默认 bottom 为 36px，1280x800 为 16px
     runtime.configure({
@@ -271,6 +270,14 @@ test('Playwright 真实 Chromium 几何回归：覆盖 390x844 / 540x950 / 957x5
 
     for (const vp of viewports) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.waitForFunction(
+        (expectedCompact) => {
+          const el = document.getElementById('agy-daddy-host');
+          return Boolean(el) && (el.getAttribute('data-agy-compact-viewport') === 'true') === expectedCompact;
+        },
+        vp.compact,
+        { timeout: 3000 }
+      );
       await page.waitForTimeout(80);
 
       // 1. 检查契约属性 + 溢出菜单 + Popover + 右侧边栏面板
@@ -347,7 +354,11 @@ test('Playwright 真实 Chromium 几何回归：覆盖 390x844 / 540x950 / 957x5
       const safeBottom = (vp.compact || vp.short) ? 36 : 0;
       if (barCheck.menuRect) {
         assert.ok(barCheck.menuRect.left >= 0 && barCheck.menuRect.right <= vp.width, `menu horizontal overflow at ${vp.width}`);
-        assert.ok(barCheck.menuRect.top >= 0 && barCheck.menuRect.bottom <= vp.height - safeBottom + 1, `menu bottom overflow at ${vp.width}x${vp.height}`);
+        if (vp.compact) {
+          assert.ok(barCheck.menuRect.top >= 0 && barCheck.menuRect.bottom <= vp.height + 1, `menu bottom overflow at ${vp.width}x${vp.height}`);
+        } else {
+          assert.ok(barCheck.menuRect.top >= 0 && barCheck.menuRect.bottom <= vp.height - safeBottom + 1, `menu bottom overflow at ${vp.width}x${vp.height}`);
+        }
         assert.equal(barCheck.menuScrollOverflow, false);
         if (vp.compact) {
           assert.ok(barCheck.menuItemMinH >= 36, `overflow item height (${barCheck.menuItemMinH}) should >= 36px`);
@@ -355,7 +366,11 @@ test('Playwright 真实 Chromium 几何回归：覆盖 390x844 / 540x950 / 957x5
       }
 
       assert.ok(barCheck.popRect.left >= 0 && barCheck.popRect.right <= vp.width, `popover horizontal overflow at ${vp.width}`);
-      assert.ok(barCheck.popRect.top >= 0 && barCheck.popRect.bottom <= vp.height - safeBottom + 1, `popover bottom overflow at ${vp.width}x${vp.height}`);
+      if (vp.compact) {
+        assert.ok(barCheck.popRect.top >= 0 && barCheck.popRect.bottom <= vp.height + 1, `popover bottomSheet overflow at ${vp.width}x${vp.height}`);
+      } else {
+        assert.ok(barCheck.popRect.top >= 0 && barCheck.popRect.bottom <= vp.height - safeBottom + 1, `popover bottom overflow at ${vp.width}x${vp.height}`);
+      }
       assert.equal(barCheck.popOverflow, false);
       if (vp.compact && barCheck.popCloseRect) {
         assert.ok(barCheck.popCloseRect.width >= 32 && barCheck.popCloseRect.height >= 32, 'popover close btn >= 32px');
@@ -389,6 +404,61 @@ test('Playwright 真实 Chromium 几何回归：覆盖 390x844 / 540x950 / 957x5
       assert.ok(settingsCheck.rect.left >= 0 && settingsCheck.rect.right <= vp.width, `settings modal horizontal overflow at ${vp.width}`);
       assert.ok(settingsCheck.rect.top >= 0 && settingsCheck.rect.bottom <= vp.height - safeBottom + 1, `settings modal bottom overflow at ${vp.width}x${vp.height}`);
       assert.equal(settingsCheck.overflow, false, `settings scroll should have no horizontal overflow at ${vp.width}`);
+
+      if (vp.compact) {
+        const trackCheck = await page.evaluate(async () => {
+          await window.__TEST_RT__.mountPlugin('test.p2', {
+            mount(ctx) {
+              for (let i = 5; i <= 10; i += 1) {
+                ctx.topbar.registerUnit({
+                  id: `u${i}`,
+                  label: `高频胶囊${i}`,
+                  order: i
+                });
+              }
+            }
+          });
+          await new Promise((r) => setTimeout(r, 20));
+          const sr = document.getElementById('agy-daddy-host').shadowRoot;
+          const track = sr.getElementById('agy-topbar-track');
+          const initialScrollW = track.scrollWidth;
+          const initialClientW = track.clientWidth;
+          const initialFade = track.getAttribute('data-fade');
+          track.dispatchEvent(new WheelEvent('wheel', { deltaY: 60, bubbles: true, cancelable: true }));
+          track.dispatchEvent(new Event('scroll'));
+          await new Promise((r) => setTimeout(r, 20));
+          const afterScrollLeft = track.scrollLeft;
+          const afterFade = track.getAttribute('data-fade');
+
+          // 点击胶囊打开 BottomSheet，再点击遮罩关闭
+          const firstUnit = track.querySelector('.ag-unit');
+          firstUnit.click();
+          await new Promise((r) => setTimeout(r, 20));
+          const pop = Array.from(sr.querySelectorAll('.ag-panel')).find((el) => el.getAttribute('data-agy-popover'));
+          const backdrop = sr.getElementById('agy-sheet-backdrop');
+          const openedAsSheet = Boolean(pop && !pop.hidden && pop.getAttribute('data-sheet') === 'true' && backdrop && !backdrop.hidden);
+          backdrop.click();
+          await new Promise((r) => setTimeout(r, 20));
+          const closedAfterBackdrop = Boolean(pop && pop.hidden && backdrop && backdrop.hidden);
+          return {
+            unitCount: track.querySelectorAll('.ag-unit').length,
+            initialScrollW,
+            initialClientW,
+            initialFade,
+            afterScrollLeft,
+            afterFade,
+            openedAsSheet,
+            closedAfterBackdrop
+          };
+        });
+        assert.ok(trackCheck.unitCount >= 3, `compact topbar should show >=3 units, got ${trackCheck.unitCount}`);
+        assert.ok(trackCheck.initialScrollW > trackCheck.initialClientW, `topbar track should overflow horizontally (${trackCheck.initialScrollW} <= ${trackCheck.initialClientW})`);
+        assert.equal(trackCheck.initialFade, 'right');
+        assert.ok(trackCheck.afterScrollLeft > 0, `wheel should scroll barTrack horizontally, got ${trackCheck.afterScrollLeft}`);
+        assert.ok(['both', 'left'].includes(trackCheck.afterFade), `fade after scroll should be both/left, got ${trackCheck.afterFade}`);
+        assert.equal(trackCheck.openedAsSheet, true);
+        assert.equal(trackCheck.closedAfterBackdrop, true);
+      }
     }
   } finally {
     if (browser) await browser.close();

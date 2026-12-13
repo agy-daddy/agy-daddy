@@ -4314,7 +4314,103 @@
     "This conversation has no non-user steps to fork from yet": "В этом диалоге пока нет шагов ассистента для ответвления",
     "Cannot fork: conversation has no assistant steps yet": "Невозможно создать ответвление: в диалоге пока нет шагов ассистента",
     "Opened a new native conversation in this worktree": "Открыт новый нативный диалог в этом worktree",
-    "Open Plugin": "Открыть плагин"
+    "Open Plugin": "Открыть плагин",
+    "Mute Tab": "Отключить звук вкладки",
+    "Unmute Tab": "Включить звук вкладки",
+    "Mute tab": "Отключить звук вкладки",
+    "Unmute tab": "Включить звук вкладки",
+    "Keep Open": "Оставить открытой",
+    "Close Other Tabs": "Закрыть другие вкладки",
+    "Close Tabs to the Left": "Закрыть вкладки слева",
+    "Close Tabs to the Right": "Закрыть вкладки справа",
+    "Mute mic": "Отключить микрофон",
+    "Unmute mic": "Включить микрофон",
+    "Mute Antigravity": "Отключить звук Antigravity",
+    "Unmute Antigravity": "Включить звук Antigravity",
+    "Scroll to Top": "Прокрутить вверх",
+    "Show Plugins": "Показать плагины",
+    "Show Automations": "Показать автоматизации",
+    "Collapse Plugins": "Свернуть плагины",
+    "Expand Plugins": "Развернуть плагины",
+    "Hide from Sidebar": "Скрыть с боковой панели",
+    "Working Section": "Раздел «В работе»",
+    "Inbox Mode": "Режим «Входящие»",
+    "Keep running conversations in a separate Working section instead of in the Inbox.": "Отображает выполняемые диалоги в отдельном разделе «В работе» вместо «Входящих».",
+    "Auto-Resolve": "Автозавершение",
+    "Move idle Inbox conversations to Resolved automatically after the selected time.": "Автоматически перемещает неактивные диалоги из «Входящих» в «Завершённые» по истечении выбранного времени.",
+    "Choose which agents to show in your sidebar.": "Выберите агентов, отображаемых на боковой панели.",
+    "Plugin panel is stopped.": "Панель плагина остановлена.",
+    "Could not load plugin panels": "Не удалось загрузить панели плагинов",
+    "Could not load plugin panels.": "Не удалось загрузить панели плагинов.",
+    "Could not load the plugin panel.": "Не удалось загрузить панель плагина.",
+    "UI view does not exist.": "Представление интерфейса не существует.",
+    "Your banked reset was applied. You can continue your conversation immediately.": "Накопленный сброс применён. Вы можете сразу продолжить диалог.",
+    "Gemini quota restored to 100%! Your banked reset was applied.": "Квота Gemini восстановлена до 100%! Накопленный сброс применён.",
+    "Gemini quota restored to 100%!": "Квота Gemini восстановлена до 100%!",
+    "Banked resets vault": "Хранилище накопленных сбросов",
+    "1 left": "Остался 1",
+    "About thinking effort": "Об уровне размышления",
+    "Guided model selection": "Управляемый выбор модели",
+    "Use each model's recommended thinking level. Turn off to choose thinking levels manually.": "Использовать рекомендуемый уровень размышления для каждой модели. Отключите для ручного выбора.",
+    "Disabled by your organization": "Отключено вашей организацией",
+    "Unable to verify organization policy": "Не удалось проверить политику организации",
+    "Plugins are unavailable until your organization's policy loads.": "Плагины недоступны, пока не загрузится политика вашей организации.",
+    "Plugins are disabled by your organization. Built-in plugins remain active.": "Плагины отключены вашей организацией. Встроенные плагины остаются активными.",
+    "The plugin marketplace is disabled by your organization.": "Магазин плагинов отключён вашей организацией.",
+    "Browser is disabled by administrator": "Браузер отключён администратором",
+    "This page is blocked in the built-in browser by your organization's Context-Aware Access policy.": "Эта страница заблокирована во встроенном браузере политикой контекстно-зависимого доступа вашей организации.",
+    "No models are enabled by your organization policy. Contact your administrator to allow models.": "В политике вашей организации не разрешена ни одна модель. Обратитесь к администратору.",
+    "Hosted remote agents are disabled by your organization administrator.": "Размещённые удалённые агенты отключены администратором вашей организации.",
+    "This service is disabled by your organization administrator.": "Эта служба отключена администратором вашей организации.",
+    "Hosted remote agents are temporarily unavailable because your organization policy could not be verified. Please try again.": "Размещённые удалённые агенты временно недоступны, так как не удалось проверить политику организации. Повторите попытку.",
+    "Organization prepaid AI credits are empty": "Предоплаченные ИИ-кредиты организации закончились",
+    "Your organization is out of prepaid credits. Add credits or ask your admin to continue.": "У вашей организации закончились предоплаченные кредиты. Пополните баланс или обратитесь к администратору.",
+    "Pay-as-you-go usage is not enabled for your organization. Turn on pay-as-you-go billing or ask your admin to continue.": "Оплата по мере использования не включена для вашей организации. Включите её или обратитесь к администратору.",
+    "Required by your organization": "Требуется вашей организацией",
+    "Review plugin before installing": "Проверьте плагин перед установкой",
+    "Review skill before installing": "Проверьте навык перед установкой",
+    "Review bundle before adding": "Проверьте набор перед добавлением",
+    "No longer available": "Больше недоступно",
+    "Removed from the marketplace. Stays installed until you uninstall it.": "Удалено из магазина. Остаётся установленным, пока вы не удалите его.",
+    "Installed separately": "Установлено отдельно",
+    "Disabling or removing this bundle doesn't affect it.": "Отключение или удаление этого набора не повлияет на него.",
+    "Allowed by you": "Разрешено вами",
+    "Nothing is always allowed. You'll be asked before this plugin makes changes.": "Ничего не разрешено постоянно. Плагин будет запрашивать подтверждение перед изменениями.",
+    "Included with plugin": "Включено в плагин",
+    "These come with the plugin and can't be revoked.": "Эти права поставляются с плагином и не могут быть отозваны.",
+    "Revoke all": "Отозвать все",
+    "Revoke all Always": "Отозвать все постоянные разрешения",
+    "Manage hooks": "Управление хуками",
+    "Untrusted sidecar": "Недоверенный Sidecar",
+    "Sidecar disabled": "Sidecar отключён",
+    "Plugin disabled": "Плагин отключён",
+    "This sidecar failed to start.": "Не удалось запустить этот Sidecar.",
+    "Needs permission to continue.": "Для продолжения требуется разрешение.",
+    "Installed plugins sync across your desktop and remote sessions.": "Установленные плагины синхронизируются между компьютером и удалёнными сеансами.",
+    "Replacing removes the currently installed plugin and installs the new one in its place.": "Замена удалит текущий установленный плагин и установит новый вместо него.",
+    "Disabled. Open Details to finish setup or enable.": "Отключено. Откройте «Подробнее», чтобы завершить настройку или включить.",
+    "Enable this plugin to manage its accounts.": "Включите этот плагин для управления его учётными записями.",
+    "Enable the plugin to sign in.": "Включите плагин, чтобы войти.",
+    "Open Remote Control": "Открыть удалённое управление",
+    "Get started with Remote Control": "Начало работы с удалённым управлением",
+    "Device name": "Имя устройства",
+    "Open on phone": "Открыть на телефоне",
+    "Open on another device": "Открыть на другом устройстве",
+    "Pick up this remote conversation on your phone or in any browser. Scan the QR code or open the link below.": "Продолжите этот удалённый диалог на телефоне или в любом браузере. Отсканируйте QR-код или откройте ссылку ниже.",
+    "Loading Remote Control QR code…": "Загрузка QR-кода удалённого управления…",
+    "Best of N is not supported on Remote Control conversations.": "Режим Best of N не поддерживается в диалогах удалённого управления.",
+    "Branch switching is not supported for Remote Control projects": "Переключение веток не поддерживается для проектов удалённого управления",
+    "Waiting for tool permission approval — click Open in full conversation (↗) to approve": "Ожидание одобрения прав инструмента — нажмите «Открыть в полном диалоге (↗)» для подтверждения",
+    "Remote Control channel closed": "Канал удалённого управления закрыт",
+    "Connect to SSH Host…": "Подключиться к хосту SSH…",
+    "Stop SSH Server…": "Остановить SSH-сервер…",
+    "Switch to This Computer": "Переключиться на этот компьютер",
+    "Stop SSH server": "Остановить SSH-сервер",
+    "Agents running on this host will stop and its window will close.": "Агенты, работающие на этом хосте, будут остановлены, а его окно закроется.",
+    "Reconnect first, then stop its server.": "Сначала переподключитесь, затем остановите сервер.",
+    "Seasonal touches": "Сезонное оформление",
+    "Small holiday details through Jan 1": "Небольшие праздничные детали до 1 января",
+    "Hide Seasonal Touches": "Скрыть сезонное оформление"
   },
   "patterns": [
     {
@@ -5772,6 +5868,46 @@
     {
       "regex": "^No sites match [“\"](.+?)[”\"]\\.?$",
       "replacement": "Нет сайтов, соответствующих «$1»."
+    },
+    {
+      "regex": "^Scroll to Bottom \\((\\d+) unread\\)$",
+      "replacement": "Прокрутить вниз (непрочитанных: $1)"
+    },
+    {
+      "regex": "^(\\d+) left$",
+      "replacement": "Осталось: $1"
+    },
+    {
+      "regex": "^Redeemed (.+)! (.+) are back to 100%\\.$",
+      "replacement": "Использовано: $1! Квота $2 восстановлена до 100%."
+    },
+    {
+      "regex": "^Redeemed (.+)! (.+) is back to 100%\\.$",
+      "replacement": "Использовано: $1! Квота $2 восстановлена до 100%."
+    },
+    {
+      "regex": "^(.+) · Expires (.+) \\((.+) left\\)$",
+      "replacement": "$1 · Истекает $2 (осталось $3)"
+    },
+    {
+      "regex": "^Thinking effort for (.+)$",
+      "replacement": "Уровень размышления для $1"
+    },
+    {
+      "regex": "^Unmute mic \\(([^)]+)\\)$",
+      "replacement": "Включить микрофон ($1)"
+    },
+    {
+      "regex": "^Mute mic \\(([^)]+)\\)$",
+      "replacement": "Отключить микрофон ($1)"
+    },
+    {
+      "regex": "^Unmute Antigravity \\(([^)]+)\\)$",
+      "replacement": "Включить звук Antigravity ($1)"
+    },
+    {
+      "regex": "^Mute Antigravity \\(([^)]+)\\)$",
+      "replacement": "Отключить звук Antigravity ($1)"
     }
   ]
 }

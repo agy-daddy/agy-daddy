@@ -250,7 +250,7 @@ async function resolveActiveCdpTarget(options = {}) {
 function cdpTargetFilterReason(page) {
   if (!page || typeof page !== 'object') return 'invalid_target';
   if (page.type !== 'page') return 'unsupported_target_type';
-  if (!/^https:\/\/127\.0\.0\.1:\d+\//.test(String(page.url || ''))) return 'unexpected_url';
+  if (!/^https?:\/\/127\.0\.0\.1:\d+\//.test(String(page.url || ''))) return 'unexpected_url';
   return null;
 }
 

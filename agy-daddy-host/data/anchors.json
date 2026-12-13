@@ -59,7 +59,19 @@
       "description": "发送或中断生成按钮",
       "versions": [
         {
-          "range": ">=2.0.0",
+          "range": ">=2.40.0",
+          "selectors": [
+            ".surface-composer [data-testid=\"input-send-button\"]",
+            ".surface-composer [data-testid=\"send-button\"]",
+            ".agy-composer-footer [data-testid=\"input-send-button\"]",
+            ".agy-send-button",
+            "button[aria-label*=\"Send\"]",
+            "button[aria-label*=\"发送\"]",
+            ".surface-composer [data-testid=\"voice-start-button\"]"
+          ]
+        },
+        {
+          "range": ">=2.0.0 <2.40.0",
           "selectors": [
             ".surface-composer [data-testid=\"input-send-button\"]",
             ".surface-composer [data-testid=\"send-button\"]",
@@ -144,7 +156,20 @@
       "description": "左侧边栏根节点",
       "versions": [
         {
-          "range": ">=2.39.0",
+          "range": ">=2.40.0",
+          "selectors": [
+            "div.bg-sidebar:has([data-testid=\"conversation-list-sidebar\"])",
+            "div.bg-sidebar:has([data-testid=\"sidebar-navigation-items\"])",
+            "aside[data-testid=\"sidebar-panel\"].bg-sidebar",
+            "aside[data-testid=\"sidebar-panel\"]",
+            "aside:has([data-testid=\"conversation-list-sidebar\"])",
+            "aside:has([data-testid=\"sidebar-navigation-items\"])",
+            "div.bg-sidebar",
+            "aside.bg-sidebar"
+          ]
+        },
+        {
+          "range": ">=2.39.0 <2.40.0",
           "selectors": [
             "aside[data-testid=\"sidebar-panel\"].bg-sidebar",
             "aside[data-testid=\"sidebar-panel\"]",

@@ -127,6 +127,8 @@ const ERROR_CODE_KEYS = Object.freeze({
   APPROVAL_QUEUE_UNAVAILABLE: 'error.approvalQueueUnavailable',
   INVALID_WORKTREE_ACTION: 'error.invalidWorktreeAction',
   INVALID_WORKSPACE_PATH: 'error.invalidWorktreePath',
+  INVALID_WORKTREE_ID: 'error.archiveWorktreeFailed',
+  CANNOT_ARCHIVE_MAIN_WORKTREE: 'error.cannotArchiveMainWorktree',
   INVALID_ARCHIVE_FLAG: 'error.archiveProjectFailed',
   OPEN_WINDOW_FAILED: 'error.openWindowFailed',
   REVEAL_IN_FINDER_FAILED: 'error.revealInFinderFailed',
@@ -599,7 +601,6 @@ async function mount(ctx) {
   let nativeSubtreeObserver = null;
   let activeNavKey = null;
   let isWindowBlurred = Boolean(doc?.hidden);
-  const idleWorktreeExpandedProjects = new Set();
   const removingWorktrees = new Set();
   let dirtyWorktreeBanner = null; // { worktreeId, repoRoot, path, uncommittedCount, unpushedCount }
   let backgroundTranscriptBanner = null; // { agentSource, sessionId, worktreePath, adapterId, title, isRunning, messages, handoff }
@@ -674,6 +675,8 @@ async function mount(ctx) {
     worktreeTombstones: {},
     archivedProjects: {},
     archivedProjectCount: 0,
+    archivedWorktrees: {},
+    archivedWorktreeCount: 0,
     defaultSessionPath: '',
     defaultWorktreeRoot: '',
     pcWebUrl: null,
@@ -1406,12 +1409,15 @@ async function mount(ctx) {
       .map((s) => `${s.cascadeId || ''}:${s.status || ''}:${s.isRunning ? 1 : 0}:${s.notFullyIdle ? 1 : 0}:${resolveSessionDisplayTitle(s, '')}:${s.title || ''}:${s.summary || ''}:${s.lastModifiedTime || ''}:${s.lastCompletedTime || ''}:${s.lastCompletedAt || ''}:${s.createdTime || ''}:${s.unread ? 1 : 0}:${s.needsAttention ? 1 : 0}:${s.pinned ? 1 : 0}:${s.archived ? 1 : 0}:${s.isCli ? 1 : 0}`)
       .join('|');
     const groupSig = groups.map((g) => `${g.id || ''}:${g.name || ''}:${g.icon || ''}:${g.pinned ? 1 : 0}:${g.collapsed ? 1 : 0}`).join(',');
-    const projectSig = projects.map((p) => `${p.id || ''}:${p.name || ''}:${p.icon || ''}:${p.pinned ? 1 : 0}:${p.archived ? 1 : 0}:${p.collapsed ? 1 : 0}`).join(',');
+    const projectSig = projects.map((p) => {
+      const archWtCount = Array.isArray(p.worktrees) ? p.worktrees.filter((w) => w.archived).length : 0;
+      return `${p.id || ''}:${p.name || ''}:${p.icon || ''}:${p.pinned ? 1 : 0}:${p.archived ? 1 : 0}:${p.collapsed ? 1 : 0}:${archWtCount}`;
+    }).join(',');
     const sideQuestions = Array.isArray(data?.sideQuestions) ? data.sideQuestions : [];
     const sqSig = sideQuestions
       .map((sq) => `${sq.cascadeId || ''}:${sq.parentConversationId || ''}:${sq.status || ''}:${sq.isRunning ? 1 : 0}:${sq.stepCount || 0}:${sq.lastCompletedTime || ''}`)
       .join('|');
-    return `${rev}#${collapsedProjKeys}#${collapsedWtKeys}#${groupSig}#${projectSig}#${Number(data?.archivedCount || 0)}#${Number(data?.archivedProjectCount || 0)}#${data?.pcWebUrl || ''}#${data?.hostWindowWorkspace || ''}#${sessionSig}#${sqSig}`;
+    return `${rev}#${collapsedProjKeys}#${collapsedWtKeys}#${groupSig}#${projectSig}#${Number(data?.archivedCount || 0)}#${Number(data?.archivedProjectCount || 0)}#${Number(data?.archivedWorktreeCount || 0)}#${data?.pcWebUrl || ''}#${data?.hostWindowWorkspace || ''}#${sessionSig}#${sqSig}`;
   }
 
   function prunePendingTitleSessions(sessions = []) {
@@ -1537,7 +1543,9 @@ async function mount(ctx) {
           sessionOrder: data.sessionOrder || {},
           worktreeTombstones: data.worktreeTombstones || {},
           archivedProjects: data.archivedProjects || {},
-          archivedProjectCount: Number(data.archivedProjectCount || 0)
+          archivedProjectCount: Number(data.archivedProjectCount || 0),
+          archivedWorktrees: data.archivedWorktrees || {},
+          archivedWorktreeCount: Number(data.archivedWorktreeCount || 0)
         };
 
     overlayOptimisticArchives(nextOrgPayload);
@@ -2229,6 +2237,45 @@ async function mount(ctx) {
       };
     }
     lastBootstrapFingerprint = computeBootstrapFingerprint(orgState);
+  }
+
+  async function archiveWorktreeAction(proj, wt, nextArchived) {
+    const wtId = String(wt?.worktreeId || '').trim();
+    if (!wtId) return { ok: false, error: 'INVALID_WORKTREE_ID' };
+    const wantArchived = Boolean(nextArchived);
+    if (wantArchived && wt?.isMain) {
+      toastBanner = { tone: 'error', text: t('error.cannotArchiveMainWorktree') };
+      render();
+      return { ok: false, error: 'CANNOT_ARCHIVE_MAIN_WORKTREE' };
+    }
+    dismissOpenMenusInDom();
+    try {
+      const res = await (/** @type {any} */ (ctx.bridge)).post('/org/worktree/archive', {
+        worktreeId: wtId,
+        archived: wantArchived,
+        isMain: Boolean(wt?.isMain),
+        projectId: proj?.id || wt?.projectId || null,
+        projectName: proj?.name || wt?.projectName || proj?.rootPath || null,
+        repoRootPath: proj?.repoRootPath || proj?.rootPath || wt?.repoRootPath || null,
+        path: wt?.path || null,
+        branch: wt?.branch || '',
+        displayLabel: wt?.displayLabel || ''
+      });
+      if (!res || res.ok === false) {
+        toastBanner = { tone: 'error', text: translateError(res?.error, 'error.archiveWorktreeFailed') };
+        render();
+        return res || { ok: false, error: 'ARCHIVE_WORKTREE_FAILED' };
+      }
+      if (wantArchived) {
+        markArchiveVisualFeedback(`wt:${wtId}`, { pulseProjects: true });
+      }
+      await refreshBootstrap({ orgOnly: true });
+      return res;
+    } catch {
+      toastBanner = { tone: 'error', text: t('error.archiveWorktreeFailed') };
+      render();
+      return { ok: false, error: 'ARCHIVE_WORKTREE_FAILED' };
+    }
   }
 
   async function archiveProjectAction(proj, nextArchived) {
@@ -6585,6 +6632,20 @@ async function mount(ctx) {
       rowActions.appendChild(addBtn);
     }
 
+    if (!wt.isMain && !isBare) {
+      const archWtBtn = buildIconEl('button', 'agy-sb-icon-btn', ICON_ARCHIVE_SVG);
+      archWtBtn.type = 'button';
+      archWtBtn.setAttribute('data-action', 'archive-worktree');
+      archWtBtn.setAttribute('title', t('action.archiveWorktree'));
+      archWtBtn.setAttribute('aria-label', t('action.archiveWorktree'));
+      archWtBtn.addEventListener('click', (e) => {
+        e?.stopPropagation?.();
+        openMenuKey = null;
+        void archiveWorktreeAction(proj, wt, true);
+      });
+      rowActions.appendChild(archWtBtn);
+    }
+
     const menuBtn = buildIconEl('button', 'agy-sb-icon-btn', ICON_MORE_SVG);
     menuBtn.type = 'button';
     menuBtn.setAttribute('data-action', 'worktree-menu');
@@ -6726,6 +6787,16 @@ async function mount(ctx) {
           }
         }));
 
+        menu.appendChild(buildMenuItemEl({
+          label: t('action.archiveWorktree'),
+          iconSvg: ICON_ARCHIVE_SVG,
+          action: 'archive-worktree',
+          onClick: () => {
+            openMenuKey = null;
+            void archiveWorktreeAction(proj, wt, true);
+          }
+        }));
+
         const hasRunning = wtSessions.some((s) => s.isRunning);
         const isRemoving = removingWorktrees.has(wt.worktreeId);
         const removeDisabledTitle = wt.locked
@@ -6850,11 +6921,14 @@ async function mount(ctx) {
       pWrap.setAttribute('data-archive-entered', 'true');
     }
 
+    const visibleWorktrees = Array.isArray(proj.worktrees)
+      ? proj.worktrees.filter((w) => !w.archived)
+      : [];
     const hasDraftInProject = Boolean(
       draftSession && (
         draftSession.projectId === proj.id
         || (draftSession.worktreePath && proj.rootPath && isSameWorkspacePath(draftSession.worktreePath, proj.rootPath))
-        || (Array.isArray(proj.worktrees) && proj.worktrees.some((w) => doesDraftMatchWorktree(draftSession, proj, w)))
+        || (visibleWorktrees.some((w) => doesDraftMatchWorktree(draftSession, proj, w)))
       )
     );
     const isExpanded = searchQuery
@@ -6999,7 +7073,7 @@ async function mount(ctx) {
         metaIdle.appendChild(curBadge);
       }
       if (proj.isMultiWorktree && Array.isArray(proj.worktrees)) {
-        metaIdle.appendChild(buildEl('span', 'agy-sb-tag', t('wt.countBadge', { count: proj.worktrees.length })));
+        metaIdle.appendChild(buildEl('span', 'agy-sb-tag', t('wt.countBadge', { count: visibleWorktrees.length })));
       }
       metaIdle.appendChild(buildEl('span', 'agy-sb-count', String(projSessions.length)));
     }
@@ -7035,9 +7109,9 @@ async function mount(ctx) {
       addBtn.setAttribute('aria-label', t('action.newSession'));
       addBtn.addEventListener('click', (e) => {
         e?.stopPropagation?.();
-        const firstReadyWt = Array.isArray(proj.worktrees)
-          ? proj.worktrees.find((w) => w.isMain && !w.bare && w.status !== 'missing')
-            || proj.worktrees.find((w) => !w.bare && w.status !== 'missing')
+        const firstReadyWt = visibleWorktrees.length > 0
+          ? visibleWorktrees.find((w) => w.isMain && !w.bare && w.status !== 'missing')
+            || visibleWorktrees.find((w) => !w.bare && w.status !== 'missing')
           : null;
         startDraftSession({
           projectId: proj.id,
@@ -7281,9 +7355,9 @@ async function mount(ctx) {
 
     if (isExpanded) {
       const flatDraft = doesDraftMatchFlatProject(draftSession, proj) ? draftSession : null;
-      if (proj.isMultiWorktree && Array.isArray(proj.worktrees) && proj.worktrees.length > 0) {
+      if (proj.isMultiWorktree && visibleWorktrees.length > 0) {
         const wtSessionsMap = buildWorktreeSessionsMap();
-        let orderedWts = sortWorktreesForView(proj.worktrees, projSessions, {
+        let orderedWts = sortWorktreesForView(visibleWorktrees, projSessions, {
           hostWindowWorkspace: orgState.hostWindowWorkspace || '',
           worktreeSessionsMap: wtSessionsMap,
           pinnedWorktrees: orgState?.pins?.worktrees || null
@@ -7307,61 +7381,9 @@ async function mount(ctx) {
             return (wtOrderMap.get(a.worktreeId) || 0) - (wtOrderMap.get(b.worktreeId) || 0);
           });
         }
-        const primaryWts = [];
-        const idleZeroWts = [];
         for (const wt of orderedWts) {
           const wtSessions = projSessions.filter((s) => s.worktreeId === wt.worktreeId);
-          const wtRec = wt.path ? wtSessionsMap.get(normalizePathForCompare(wt.path)) : null;
-          const isCurWin = Boolean(wt.path && orgState.hostWindowWorkspace && isSameWorkspacePath(wt.path, orgState.hostWindowWorkspace));
-          const isPinnedWt = Boolean(wt.pinned || orgState?.pins?.worktrees?.[wt.worktreeId]);
-          const hasHostActive = Boolean(wtRec && wtRec.status && wtRec.status !== 'idle');
-          const hasBgSession = Boolean(wtRec && wtRec.agentSource && wtRec.agentSource !== 'none');
-          const hasDraftInWt = doesDraftMatchWorktree(draftSession, proj, wt);
-          const isIdleZero = !searchQuery
-            && !wt.isMain
-            && !isCurWin
-            && !isPinnedWt
-            && !hasHostActive
-            && !hasBgSession
-            && !hasDraftInWt
-            && wtSessions.length === 0
-            && wt.status !== 'missing'
-            && !wt.bare;
-          if (isIdleZero) {
-            idleZeroWts.push({ wt, wtSessions });
-          } else {
-            primaryWts.push({ wt, wtSessions });
-          }
-        }
-        const shouldCollapseIdle = !searchQuery && idleZeroWts.length > 3;
-        const idleExpanded = idleWorktreeExpandedProjects.has(proj.id);
-        for (const item of primaryWts) {
-          pWrap.appendChild(renderWorktreeSubgroup(proj, item.wt, item.wtSessions, shortcutCounter, d + 1, sortSessionsFn));
-        }
-        if (shouldCollapseIdle) {
-          const collapseBtn = buildEl('button', 'agy-sb-wt-idle-collapse');
-          collapseBtn.type = 'button';
-          collapseBtn.setAttribute('data-action', 'toggle-idle-worktrees');
-          collapseBtn.setAttribute('data-expanded', idleExpanded ? 'true' : 'false');
-          collapseBtn.setAttribute('title', t('wt.otherIdleTitle', { count: idleZeroWts.length }));
-          collapseBtn.appendChild(buildCaretEl(idleExpanded));
-          collapseBtn.appendChild(buildEl('span', '', t('wt.otherIdleCollapsed', { count: idleZeroWts.length })));
-          collapseBtn.addEventListener('click', (e) => {
-            e?.stopPropagation?.();
-            if (idleExpanded) idleWorktreeExpandedProjects.delete(proj.id);
-            else idleWorktreeExpandedProjects.add(proj.id);
-            render();
-          });
-          pWrap.appendChild(collapseBtn);
-          if (idleExpanded) {
-            for (const item of idleZeroWts) {
-              pWrap.appendChild(renderWorktreeSubgroup(proj, item.wt, item.wtSessions, shortcutCounter, d + 1, sortSessionsFn));
-            }
-          }
-        } else {
-          for (const item of idleZeroWts) {
-            pWrap.appendChild(renderWorktreeSubgroup(proj, item.wt, item.wtSessions, shortcutCounter, d + 1, sortSessionsFn));
-          }
+          pWrap.appendChild(renderWorktreeSubgroup(proj, wt, wtSessions, shortcutCounter, d + 1, sortSessionsFn));
         }
       } else if (projSessions.length > 0 || flatDraft) {
         // Single-repo or plain directory: strictly 2-level flat structure (zero redundant worktree subgroup)
@@ -9965,6 +9987,20 @@ async function mount(ctx) {
 
     const activeProjects = filteredProjects.filter((p) => !p.archived);
     const archivedProjectsList = filteredProjects.filter((p) => Boolean(p.archived));
+    const archivedWorktreesList = [];
+    for (const p of filteredProjects) {
+      if (p.archived || !Array.isArray(p.worktrees)) continue;
+      for (const wt of p.worktrees) {
+        if (!wt?.archived) continue;
+        if (q) {
+          const projMatch = `${p.name || ''} ${p.rootPath || ''}`.toLowerCase().includes(q);
+          const wtMatch = `${wt.branch || ''} ${wt.displayLabel || ''} ${wt.path || ''}`.toLowerCase().includes(q);
+          const wtSessMatch = (sessionsByProj.get(p.id) || []).some((s) => s.worktreeId === wt.worktreeId);
+          if (!projMatch && !wtMatch && !wtSessMatch) continue;
+        }
+        archivedWorktreesList.push({ proj: p, wt });
+      }
+    }
 
     const filteredProjByGroup = new Set(activeProjects.map((p) => p.groupId).filter(Boolean));
     const visibleGroups = q
@@ -10191,10 +10227,11 @@ async function mount(ctx) {
       ));
     }
 
-    // 2f. Fixed "已归档" project group at the bottom after ungrouped/standalone
+    // 2f. Fixed "已归档" project & worktree group at the bottom after ungrouped/standalone
     const archivedSec = buildEl('div', 'agy-sb-archived-section');
     archivedSec.setAttribute('data-section', 'archived-projects');
-    const archivedExpanded = q ? archivedProjectsList.length > 0 : archivedProjectsExpanded;
+    const totalArchivedItems = archivedProjectsList.length + archivedWorktreesList.length;
+    const archivedExpanded = q ? totalArchivedItems > 0 : archivedProjectsExpanded;
     const archHeaderRow = buildEl('div', `agy-sb-row agy-sb-archived-header ${indentClassForDepth(0)}`);
     archHeaderRow.setAttribute('data-node-type', 'archived-group');
     archHeaderRow.setAttribute('data-action', 'toggle-archived-projects');
@@ -10204,7 +10241,7 @@ async function mount(ctx) {
     archHeaderRow.appendChild(buildIconEl('span', 'agy-sb-node-icon', ICON_ARCHIVE_SVG));
     archHeaderRow.appendChild(buildEl('span', 'agy-sb-label', t('section.archived')));
     const archMeta = buildEl('span', 'agy-sb-meta');
-    const archProjCountEl = buildEl('span', 'agy-sb-count', String(archivedProjectsList.length));
+    const archProjCountEl = buildEl('span', 'agy-sb-count', String(totalArchivedItems));
     if (pulseArchivedProjectsCount) {
       archProjCountEl.setAttribute('data-archive-pulse', 'true');
     }
@@ -10279,8 +10316,8 @@ async function mount(ctx) {
     archivedSec.appendChild(archDropSlot);
 
     if (archivedExpanded) {
-      if (archivedProjectsList.length === 0) {
-        const emptyArchEl = buildEl('div', 'agy-sb-empty', t('empty.archivedProjects'));
+      if (totalArchivedItems === 0) {
+        const emptyArchEl = buildEl('div', 'agy-sb-empty', t('empty.archivedItems'));
         emptyArchEl.setAttribute('data-depth', '1');
         archivedSec.appendChild(emptyArchEl);
       } else {
@@ -10294,6 +10331,90 @@ async function mount(ctx) {
             { archivedSection: true }
           ));
         }
+        for (const item of archivedWorktreesList) {
+          const { proj: ownerProj, wt } = item;
+          const wtWrap = buildEl('div', 'agy-sb-worktree-wrap');
+          wtWrap.setAttribute('data-worktree-id', wt.worktreeId);
+          wtWrap.setAttribute('data-project-id', ownerProj.id);
+          const row = buildEl('div', `agy-sb-row agy-sb-archived-wt-row ${indentClassForDepth(1)}`);
+          row.setAttribute('data-node-type', 'archived-worktree');
+          row.setAttribute('data-worktree-id', wt.worktreeId);
+          row.setAttribute('data-project-id', ownerProj.id);
+          row.setAttribute('data-depth', '1');
+          row.setAttribute('data-menu-open', openMenuKey === `arch-wt:${wt.worktreeId}` ? 'true' : 'false');
+          row.appendChild(buildIconEl('span', 'agy-sb-node-icon', ICON_WORKTREE_SVG));
+          const wtDirName = normalizePathForCompare(wt.path).split('/').filter(Boolean).pop() || '';
+          const branchDisplay = wt.detached
+            ? t('wt.detachedHead', { commit: wt.headShort || (wt.head ? wt.head.slice(0, 7) : 'HEAD') })
+            : String(wt.branch || '').trim();
+          const wtPrimaryBranch = branchDisplay || wtDirName || wt.displayLabel || wt.path || wt.worktreeId;
+          const wtSubpathText = wt.displaySubpath && wt.displaySubpath !== 'Main'
+            ? wt.displaySubpath
+            : (wtDirName || wt.path || '');
+          const stack = buildEl('div', 'agy-sb-wt-stack');
+          const titleLine = buildEl('div', 'agy-sb-wt-title-line');
+          const branchEl = buildEl('span', 'agy-sb-wt-branch', wtPrimaryBranch);
+          branchEl.setAttribute('data-role', 'worktree-branch');
+          branchEl.setAttribute('title', wt.path || wtPrimaryBranch);
+          titleLine.appendChild(branchEl);
+          const projNameLabel = ownerProj.name || ownerProj.rootPath || ownerProj.id;
+          if (projNameLabel) {
+            const projBadge = buildEl('span', 'agy-sb-tag agy-sb-archived-wt-proj', projNameLabel);
+            projBadge.setAttribute('data-role', 'archived-worktree-project');
+            projBadge.setAttribute('title', projNameLabel);
+            titleLine.appendChild(projBadge);
+          }
+          stack.appendChild(titleLine);
+          if (settings.showWorktreePathHint && wtSubpathText) {
+            const subEl = buildEl('span', 'agy-sb-wt-subpath', wtSubpathText);
+            subEl.setAttribute('title', wt.path || wtSubpathText);
+            stack.appendChild(subEl);
+          }
+          row.appendChild(stack);
+          const wtMeta = buildEl('span', 'agy-sb-meta');
+          const wtActions = buildEl('span', 'agy-sb-row-actions');
+          const restoreBtn = buildIconEl('button', 'agy-sb-icon-btn', ICON_ARCHIVE_SVG);
+          restoreBtn.type = 'button';
+          restoreBtn.setAttribute('data-action', 'unarchive-worktree');
+          restoreBtn.setAttribute('title', t('action.unarchiveWorktree'));
+          restoreBtn.setAttribute('aria-label', t('action.unarchiveWorktree'));
+          restoreBtn.addEventListener('click', (e) => {
+            e?.stopPropagation?.();
+            openMenuKey = null;
+            void archiveWorktreeAction(ownerProj, wt, false);
+          });
+          wtActions.appendChild(restoreBtn);
+          const archWtMenuBtn = buildIconEl('button', 'agy-sb-icon-btn', ICON_MORE_SVG);
+          archWtMenuBtn.type = 'button';
+          archWtMenuBtn.setAttribute('data-action', 'archived-worktree-menu');
+          archWtMenuBtn.setAttribute('aria-label', t('aria.worktreeActions'));
+          archWtMenuBtn.setAttribute('title', t('aria.worktreeActions'));
+          archWtMenuBtn.addEventListener('click', (e) => {
+            e?.stopPropagation?.();
+            const mk = `arch-wt:${wt.worktreeId}`;
+            openMenuKey = openMenuKey === mk ? null : mk;
+            render();
+          });
+          wtActions.appendChild(archWtMenuBtn);
+          wtMeta.appendChild(wtActions);
+          row.appendChild(wtMeta);
+          wtWrap.appendChild(row);
+          if (openMenuKey === `arch-wt:${wt.worktreeId}`) {
+            const menu = buildEl('div', 'agy-sb-menu');
+            menu.setAttribute('data-depth', '1');
+            menu.appendChild(buildMenuItemEl({
+              label: t('action.unarchiveWorktree'),
+              iconSvg: ICON_ARCHIVE_SVG,
+              action: 'unarchive-worktree',
+              onClick: () => {
+                openMenuKey = null;
+                void archiveWorktreeAction(ownerProj, wt, false);
+              }
+            }));
+            wtWrap.appendChild(menu);
+          }
+          archivedSec.appendChild(wtWrap);
+        }
       }
     }
     body.appendChild(archivedSec);
@@ -10306,6 +10427,7 @@ async function mount(ctx) {
       && visibleGroups.length === 0
       && ungrouped.length === 0
       && archivedProjectsList.length === 0
+      && archivedWorktreesList.length === 0
       && standaloneSessions.length === 0
     ) {
       const noResultsEl = buildEl('div', 'agy-sb-empty', t('empty.searchResults'));
@@ -11035,6 +11157,7 @@ async function mount(ctx) {
         groups: orgState.groups,
         projects: orgState.projects,
         archivedProjects: orgState.archivedProjects,
+        archivedWorktrees: orgState.archivedWorktrees,
         worktreeBasePath: settings.worktreeBasePath,
         sessions: orgState.sessions,
         draftSession: draftSession ? { ...draftSession } : null,

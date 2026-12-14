@@ -7048,14 +7048,9 @@ test('AGYD-135: worktreeExposure sync, >3 idle collapse, 5-state Notification Ri
     const enhancedRoot = await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'));
     const sr = enhancedRoot.shadowRoot;
 
-    // Verify >3 idle worktrees collapse into single-line toggle
-    const idleToggle = await waitFor(() => sr.querySelector('[data-action="toggle-idle-worktrees"]'));
-    assert.ok(idleToggle, 'Should collapse >3 idle zero-session worktrees');
-    assert.equal(idleToggle.getAttribute('data-expanded'), 'false');
-
-    // Expand idle worktrees
-    idleToggle.click();
-    await waitFor(() => sr.querySelector('[data-action="toggle-idle-worktrees"][data-expanded="true"]'));
+    // Verify all 6 worktrees (1 main + 5 idle) render directly without idle-collapse button
+    await waitFor(() => sr.querySelectorAll('[data-node-type="worktree"]').length === 6);
+    assert.equal(sr.querySelector('[data-action="toggle-idle-worktrees"]'), null, 'Idle worktrees should not be collapsed');
 
     // Verify running ring exists on running session (or bubbled worktree when collapsed)
     const runningRing = sr.querySelector('.agy-sb-running-ring');
@@ -7535,6 +7530,138 @@ test('AGYD-166 v2.39 能力对齐：状态分组、Customize Sidebar、Fork、Mo
     else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
     if (harness) await harness.cleanup();
     fs.rmSync(tempRepos, { recursive: true, force: true });
+  }
+});
+
+test('AGYD-241: show all unarchived worktrees, keep badge count consistent, and support worktree archive/restore + search', async () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-agyd241-'));
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  let harness = null;
+
+  try {
+    const repoDir = path.join(tempRoot, 'demo-wt-repo');
+    fs.mkdirSync(repoDir, { recursive: true });
+    execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repoDir });
+    fs.writeFileSync(path.join(repoDir, 'README.md'), 'hello\n');
+    execFileSync('git', ['add', '.'], { cwd: repoDir });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir });
+
+    const wtPaths = [];
+    for (let i = 1; i <= 4; i += 1) {
+      const p = path.join(tempRoot, `demo-wt-feat-${i}`);
+      execFileSync('git', ['worktree', 'add', '-b', `feat/wt-${i}`, p], { cwd: repoDir });
+      wtPaths.push(fs.realpathSync(p));
+    }
+    const realRepo = fs.realpathSync(repoDir);
+
+    const { doc, aside } = seedSidebarDocument([
+      { cascadeId: 'sess-wt1-1', title: 'WT1 Session', workspaceUri: `file://${wtPaths[0]}`, isRunning: false }
+    ]);
+
+    harness = createMockHostHarness({
+      document: doc,
+      onRpc: (method) => {
+        if (method === 'GetAllCascadeTrajectories') {
+          return {
+            trajectorySummaries: {
+              'sess-wt1-1': {
+                summary: 'WT1 Session',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                workspaces: [{ workspaceFolderAbsoluteUri: `file://${wtPaths[0]}` }]
+              }
+            }
+          };
+        }
+        return {};
+      }
+    });
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const token = harness.bridge.getPluginToken('agy-daddy.sidebar');
+    const callBridge = async (subPath, payload = {}) => {
+      const resp = await fetch(`http://127.0.0.1:${port}/plugins/agy-daddy.sidebar${subPath}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-AGY-Plugin-Token': token, Connection: 'close' },
+        body: JSON.stringify(payload)
+      });
+      return resp.json();
+    };
+
+    const enhancedRoot = await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'));
+    const sr = enhancedRoot.shadowRoot;
+
+    // 1. All 5 worktrees (1 main + 4 non-main) render directly with zero collapse
+    await waitFor(() => sr.querySelectorAll('[data-node-type="worktree"]').length === 5);
+    assert.equal(sr.querySelector('[data-action="toggle-idle-worktrees"]'), null);
+
+    const getWtBadgeCount = () => {
+      const currentProjRow = sr.querySelector('[data-node-type="project"]');
+      if (!currentProjRow) return -1;
+      const tags = Array.from(currentProjRow.querySelectorAll('.agy-sb-tag'));
+      const wtTag = tags.find((el) => /\d+\s*(工作树|worktree)/i.test(el.textContent || ''));
+      return wtTag ? parseInt(wtTag.textContent, 10) : -1;
+    };
+    assert.equal(getWtBadgeCount(), 5);
+
+    // 2. Main worktree has NO archive button; non-main worktrees DO
+    const wtRows = Array.from(sr.querySelectorAll('[data-node-type="worktree"]'));
+    const mainRow = wtRows.find((r) => r.getAttribute('data-worktree-branch') === 'main');
+    const feat1Row = wtRows.find((r) => r.getAttribute('data-worktree-branch') === 'feat/wt-1');
+    assert.ok(mainRow);
+    assert.ok(feat1Row);
+    assert.equal(mainRow.querySelector('[data-action="archive-worktree"]'), null);
+    const archBtn = feat1Row.querySelector('[data-action="archive-worktree"]');
+    assert.ok(archBtn);
+
+    // Backend rejects main worktree archive
+    const mainWtId = mainRow.getAttribute('data-worktree-id');
+    const rejectMain = await callBridge('/org/worktree/archive', { worktreeId: mainWtId, archived: true });
+    assert.equal(rejectMain.ok, false);
+    assert.equal(rejectMain.error, 'CANNOT_ARCHIVE_MAIN_WORKTREE');
+
+    // 3. Archive feat/wt-1 -> disappears from active list, badge decrements to 4, appears in archived section
+    const feat1Id = feat1Row.getAttribute('data-worktree-id');
+    archBtn.click();
+    await waitFor(() => sr.querySelectorAll('[data-node-type="worktree"]').length === 4);
+    assert.equal(getWtBadgeCount(), 4);
+    assert.equal(fs.existsSync(wtPaths[0]), true, 'Local worktree directory must remain untouched');
+
+    const archHeader = sr.querySelector('[data-node-type="archived-group"]');
+    assert.ok(archHeader);
+    assert.equal(archHeader.querySelector('.agy-sb-count')?.textContent, '1');
+    archHeader.click();
+    const archWtRow = await waitFor(() => sr.querySelector(`[data-node-type="archived-worktree"][data-worktree-id="${feat1Id}"]`));
+    assert.ok(archWtRow);
+    assert.ok(archWtRow.querySelector('[data-role="archived-worktree-project"]'));
+
+    // 4. Search matches archived worktree and auto-expands archived section
+    sr.querySelector('[data-node-type="archived-group"]').click(); // collapse archived section
+    const searchInput = sr.querySelector('input.agy-sb-search');
+    assert.ok(searchInput);
+    searchInput.value = 'feat/wt-1';
+    searchInput.dispatchEvent({ type: 'input', target: searchInput });
+    await waitFor(() => sr.querySelector(`[data-node-type="archived-worktree"][data-worktree-id="${feat1Id}"]`));
+    searchInput.value = '';
+    searchInput.dispatchEvent({ type: 'input', target: searchInput });
+
+    // 5. Restore feat/wt-1 -> returns to active list, badge restores to 5, archived count becomes 0
+    sr.querySelector('[data-node-type="archived-group"]').click();
+    const restoreBtn = await waitFor(() => sr.querySelector(`[data-node-type="archived-worktree"][data-worktree-id="${feat1Id}"] [data-action="unarchive-worktree"]`));
+    restoreBtn.click();
+    await waitFor(() => sr.querySelectorAll('[data-node-type="worktree"]').length === 5);
+    assert.equal(getWtBadgeCount(), 5);
+    assert.equal(sr.querySelector('[data-node-type="archived-group"]')?.querySelector('.agy-sb-count')?.textContent, '0');
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });
 

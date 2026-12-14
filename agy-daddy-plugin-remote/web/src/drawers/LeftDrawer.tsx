@@ -1460,17 +1460,18 @@ export function LeftDrawer({
     const pinned = isProjectPinned(p);
     const zone: 'pinned' | 'normal' = pinned ? 'pinned' : 'normal';
     const collapsed = isNodeCollapsed('project', p.id);
-    const isMultiWt = Boolean(p.isMultiWorktree && Array.isArray(p.worktrees) && p.worktrees.length > 0);
+    const activeWorktrees = Array.isArray(p.worktrees) ? p.worktrees.filter((w) => !w.archived) : [];
+    const isMultiWt = Boolean(p.isMultiWorktree && activeWorktrees.length > 0);
     const projSessions = sessionsByProject.get(p.id) || [];
     const sessionZones = orderedSessionZones(projSessions, p.id);
     const listCount = isMultiWt ? projSessions.length : sessionZones.pinned.length + sessionZones.normal.length;
     const defaultWt = isMultiWt
-      ? p.worktrees!.find((w) => w.isMain && !w.bare && !isWorktreeMissing(w)) ||
-        p.worktrees!.find((w) => !w.bare && !isWorktreeMissing(w)) ||
+      ? activeWorktrees.find((w) => w.isMain && !w.bare && !isWorktreeMissing(w)) ||
+        activeWorktrees.find((w) => !w.bare && !isWorktreeMissing(w)) ||
         null
       : null;
     const visibleWorktrees = isMultiWt
-      ? p.worktrees!.filter((wt) => {
+      ? activeWorktrees.filter((wt) => {
           if (!normalizedSearch && statusFilter === 'all') return true;
           const wtSess = sessionsByWorktree.get(wt.worktreeId) || [];
           if (wtSess.length > 0) return true;
@@ -1551,7 +1552,7 @@ export function LeftDrawer({
                 {p.name}
                 {isMultiWt && (
                   <span className={styles.projWtBadge} data-testid={`project-wt-badge-${p.id}`}>
-                    {t('left.wtBadgeCount', { count: p.worktrees!.length })}
+                    {t('left.wtBadgeCount', { count: activeWorktrees.length })}
                   </span>
                 )}
               </span>
@@ -1589,7 +1590,7 @@ export function LeftDrawer({
         {!collapsed &&
           (isMultiWt ? (
             <div className={styles.wtList} data-testid={`project-wt-list-${p.id}`}>
-              {(visibleWorktrees.length > 0 ? visibleWorktrees : p.worktrees!).map((wt) =>
+              {(visibleWorktrees.length > 0 ? visibleWorktrees : activeWorktrees).map((wt) =>
                 renderWorktreeCard(p, wt)
               )}
             </div>

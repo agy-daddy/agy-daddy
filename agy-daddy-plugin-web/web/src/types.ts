@@ -57,6 +57,8 @@ export interface WorktreeDto {
   status: WorktreeStatus;
   origin?: 'native' | 'agy-daddy' | 'external';
   collapsed: boolean;
+  archived?: boolean;
+  archivedAt?: string;
   allowed: boolean;
   isCurrent?: boolean;
   sessionCount?: number;

@@ -1217,29 +1217,6 @@ const SHADOW_CSS = `
   }
 }
 
-.agy-sb-wt-idle-collapse {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-height: 26px;
-  padding: 2px 8px;
-  margin: 1px 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ag-text-muted);
-  font: inherit;
-  font-size: 0.9em;
-  text-align: left;
-  cursor: pointer;
-}
-
-.agy-sb-wt-idle-collapse:hover {
-  background: var(--ag-bg-hover);
-  color: var(--ag-text-primary);
-}
-
 .agy-sb-wt-dirty-banner {
   margin: 4px 8px 6px 24px;
   padding: 8px 10px;
@@ -1672,6 +1649,13 @@ const SHADOW_CSS = `
   color: var(--muted-foreground, var(--ag-text-muted, #8e8e98));
 }
 
+.agy-sb-archived-wt-proj {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .agy-sb-checkbox-row {
   display: inline-flex;
   align-items: center;
@@ -2007,7 +1991,6 @@ const SHADOW_CSS = `
   .agy-sb-btn,
   .agy-sb-nav-btn,
   .agy-sb-footer-btn,
-  .agy-sb-wt-idle-collapse,
   .agy-sb-menu-item {
     min-height: 32px;
   }
@@ -2072,22 +2055,18 @@ const SHADOW_CSS = `
 :host([data-agy-compact-viewport="true"]) .agy-sb-btn,
 :host([data-agy-compact-viewport="true"]) .agy-sb-nav-btn,
 :host([data-agy-compact-viewport="true"]) .agy-sb-footer-btn,
-:host([data-agy-compact-viewport="true"]) .agy-sb-wt-idle-collapse,
 :host([data-agy-compact-viewport="true"]) .agy-sb-menu-item,
 :host([data-agy-short-viewport="true"]) .agy-sb-btn,
 :host([data-agy-short-viewport="true"]) .agy-sb-nav-btn,
 :host([data-agy-short-viewport="true"]) .agy-sb-footer-btn,
-:host([data-agy-short-viewport="true"]) .agy-sb-wt-idle-collapse,
 :host([data-agy-short-viewport="true"]) .agy-sb-menu-item,
 :host-context(html[data-agy-compact-viewport="true"]) .agy-sb-btn,
 :host-context(html[data-agy-compact-viewport="true"]) .agy-sb-nav-btn,
 :host-context(html[data-agy-compact-viewport="true"]) .agy-sb-footer-btn,
-:host-context(html[data-agy-compact-viewport="true"]) .agy-sb-wt-idle-collapse,
 :host-context(html[data-agy-compact-viewport="true"]) .agy-sb-menu-item,
 :host-context(html[data-agy-short-viewport="true"]) .agy-sb-btn,
 :host-context(html[data-agy-short-viewport="true"]) .agy-sb-nav-btn,
 :host-context(html[data-agy-short-viewport="true"]) .agy-sb-footer-btn,
-:host-context(html[data-agy-short-viewport="true"]) .agy-sb-wt-idle-collapse,
 :host-context(html[data-agy-short-viewport="true"]) .agy-sb-menu-item {
   min-height: 32px;
 }

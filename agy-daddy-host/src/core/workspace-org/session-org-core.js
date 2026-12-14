@@ -235,6 +235,7 @@ function createEmptyPersistedOrg() {
     worktreeTombstones: {},
     archivedSessions: {},
     archivedProjects: {},
+    archivedWorktrees: {},
     restoredProjects: {},
     deletedSessions: {},
     deletedProjects: {},
@@ -443,6 +444,26 @@ function sanitizePersistedOrg(raw) {
       base.archivedProjects[cleanPid] = {
         archivedAt: typeof entry.archivedAt === 'string' && entry.archivedAt.trim() ? entry.archivedAt.trim() : nowIso,
         previousGroupId: prevGid
+      };
+    }
+  }
+
+  if (isPlainObject(raw.archivedWorktrees)) {
+    for (const [wtId, entry] of Object.entries(raw.archivedWorktrees)) {
+      const cleanWtId = String(wtId || '').trim();
+      if (!cleanWtId || !isPlainObject(entry)) continue;
+      base.archivedWorktrees[cleanWtId] = {
+        archivedAt: typeof entry.archivedAt === 'string' && entry.archivedAt.trim() ? entry.archivedAt.trim() : nowIso,
+        projectId: typeof entry.projectId === 'string' && entry.projectId.trim() ? entry.projectId.trim() : null,
+        projectName: typeof entry.projectName === 'string' && entry.projectName.trim() ? entry.projectName.trim() : null,
+        repoRootPath: typeof entry.repoRootPath === 'string' && entry.repoRootPath.trim()
+          ? (normalizeLocalPath(entry.repoRootPath) || entry.repoRootPath.trim())
+          : null,
+        path: typeof entry.path === 'string' && entry.path.trim()
+          ? (normalizeLocalPath(entry.path) || entry.path.trim())
+          : null,
+        branch: typeof entry.branch === 'string' ? entry.branch : '',
+        displayLabel: typeof entry.displayLabel === 'string' ? entry.displayLabel : ''
       };
     }
   }
@@ -982,6 +1003,7 @@ function aggregateWorktreeProjects({
   const collapsedProjects = org.collapsedNodes?.projects || {};
   const collapsedWorktrees = org.collapsedNodes?.worktrees || {};
   const tombstones = org.worktreeTombstones || {};
+  const archivedWorktreesMap = isPlainObject(org.archivedWorktrees) ? org.archivedWorktrees : {};
 
   // Pre-collect session raw paths to match worktrees and tombstones
   const allKnownWorktrees = [];
@@ -1196,9 +1218,13 @@ function aggregateWorktreeProjects({
     const enrichedWts = sortWorktreeSubgroups(combinedRawWts, wtRuntimeStats).map((wt) => {
       const st = wtRuntimeStats.get(wt.worktreeId) || { sessionCount: 0, runningCount: 0, needsAttentionCount: 0, latestModifiedTime: null };
       const wtNativeId = wtNativeIdByPathKey.get(wt.canonicalKey) || (wt.isMain ? nativeProjectId : null) || null;
+      const archWtEntry = !wt.isMain ? (archivedWorktreesMap[wt.worktreeId] || null) : null;
+      const wtArchived = Boolean(archWtEntry);
       return {
         ...wt,
         collapsed: Boolean(collapsedWorktrees[wt.worktreeId]),
+        archived: wtArchived,
+        ...(wtArchived ? { archivedAt: archWtEntry.archivedAt } : {}),
         sessionCount: st.sessionCount,
         runningCount: st.runningCount,
         needsAttentionCount: st.needsAttentionCount,
@@ -1871,6 +1897,8 @@ function createSessionOrgCore(options = {}) {
       archivedCount: Object.keys(org.archivedSessions || {}).length,
       archivedProjects: archivedProjectsMap,
       archivedProjectCount: Object.keys(archivedProjectsMap).length,
+      archivedWorktrees: isPlainObject(org.archivedWorktrees) ? org.archivedWorktrees : {},
+      archivedWorktreeCount: Object.keys(isPlainObject(org.archivedWorktrees) ? org.archivedWorktrees : {}).length,
       restoredProjects: restoredProjectsMap
     };
     if (includeArchived) {
@@ -3168,6 +3196,78 @@ function createSessionOrgCore(options = {}) {
     });
   }
 
+  /** @param {string} worktreeId @param {{ archived?: boolean, isMain?: boolean, projectId?: string | null, projectName?: string | null, repoRootPath?: string | null, path?: string | null, branch?: string, displayLabel?: string }} [opts] */
+  function archiveWorktree(worktreeId, {
+    archived,
+    isMain = false,
+    projectId = null,
+    projectName = null,
+    repoRootPath = null,
+    path: wtPath = null,
+    branch = '',
+    displayLabel = ''
+  } = {}) {
+    const cleanId = String(worktreeId || '').trim();
+    if (!cleanId) {
+      return { ok: false, statusCode: 400, error: 'INVALID_WORKTREE_ID' };
+    }
+    if (typeof archived !== 'boolean') {
+      return { ok: false, statusCode: 400, error: 'INVALID_ARCHIVE_FLAG' };
+    }
+    if (archived) {
+      if (isMain === true) {
+        return { ok: false, statusCode: 400, error: 'CANNOT_ARCHIVE_MAIN_WORKTREE' };
+      }
+      if (worktreeDiscovery && typeof worktreeDiscovery.getAllKnownWorktrees === 'function') {
+        const known = worktreeDiscovery.getAllKnownWorktrees();
+        const matched = known.find((w) => w && w.worktreeId === cleanId);
+        if (matched?.isMain) {
+          return { ok: false, statusCode: 400, error: 'CANNOT_ARCHIVE_MAIN_WORKTREE' };
+        }
+      }
+    }
+
+    return mutateOrgAtomically((org) => {
+      if (!isPlainObject(org.archivedWorktrees)) org.archivedWorktrees = {};
+      if (archived) {
+        const prevArch = org.archivedWorktrees[cleanId];
+        const normRepo = typeof repoRootPath === 'string' && repoRootPath.trim()
+          ? (normalizeLocalPath(repoRootPath) || repoRootPath.trim())
+          : (prevArch?.repoRootPath || null);
+        const normPath = typeof wtPath === 'string' && wtPath.trim()
+          ? (normalizeLocalPath(wtPath) || wtPath.trim())
+          : (prevArch?.path || null);
+        org.archivedWorktrees[cleanId] = {
+          archivedAt: prevArch?.archivedAt || new Date().toISOString(),
+          projectId: (typeof projectId === 'string' && projectId.trim() ? projectId.trim() : null) || prevArch?.projectId || null,
+          projectName: (typeof projectName === 'string' && projectName.trim() ? projectName.trim() : null) || prevArch?.projectName || null,
+          repoRootPath: normRepo,
+          path: normPath,
+          branch: typeof branch === 'string' && branch ? branch : (prevArch?.branch || ''),
+          displayLabel: typeof displayLabel === 'string' && displayLabel ? displayLabel : (prevArch?.displayLabel || '')
+        };
+      } else {
+        delete org.archivedWorktrees[cleanId];
+      }
+
+      return {
+        lastMutation: {
+          type: archived ? 'worktree.archived' : 'worktree.unarchived',
+          worktreeId: cleanId,
+          archived
+        },
+        buildResult: (saved) => ({
+          ok: true,
+          worktreeId: cleanId,
+          archived,
+          revision: saved.revision,
+          archivedWorktrees: saved.archivedWorktrees || {},
+          archivedWorktreeCount: Object.keys(saved.archivedWorktrees || {}).length
+        })
+      };
+    });
+  }
+
   function deleteSessionOrgRecord(cascadeId, { mode = 'host_deleted' } = {}) {
     const cleanId = String(cascadeId || '').trim();
     if (!cleanId) {
@@ -4064,6 +4164,8 @@ function createSessionOrgCore(options = {}) {
       archivedCount: archivedIdsUnion.size,
       archivedProjects: archivedProjectsMap,
       archivedProjectCount: Object.keys(archivedProjectsMap).length,
+      archivedWorktrees: isPlainObject(persisted.archivedWorktrees) ? persisted.archivedWorktrees : {},
+      archivedWorktreeCount: Object.keys(isPlainObject(persisted.archivedWorktrees) ? persisted.archivedWorktrees : {}).length,
       restoredProjects: isPlainObject(persisted.restoredProjects) ? persisted.restoredProjects : {},
       ...(includeArchived ? { archivedSessions: archivedMap } : {}),
       defaultSessionPath: persisted.defaultSessionPath || path.join(os.homedir(), 'antigravity-workspace')
@@ -4092,6 +4194,8 @@ function createSessionOrgCore(options = {}) {
         archivedCount: res.archivedCount,
         archivedProjects: res.archivedProjects || {},
         archivedProjectCount: res.archivedProjectCount || 0,
+        archivedWorktrees: res.archivedWorktrees || {},
+        archivedWorktreeCount: res.archivedWorktreeCount || 0,
         restoredProjects: res.restoredProjects || {},
         ...(opts?.includeArchived ? { archivedSessions: res.archivedSessions || {} } : {}),
         defaultSessionPath: res.defaultSessionPath
@@ -4168,6 +4272,7 @@ function createSessionOrgCore(options = {}) {
     syncWorktreeTopology,
     reorderOrg,
     archiveSession,
+    archiveWorktree,
     deleteSessionOrgRecord,
     reconcileSessionsLifecycle
   };

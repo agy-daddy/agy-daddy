@@ -275,6 +275,8 @@ export interface WorktreeDto {
   status?: 'ready' | 'detached' | 'locked' | 'bare' | 'missing';
   origin?: 'native' | 'agy-daddy' | 'external';
   collapsed?: boolean;
+  archived?: boolean;
+  archivedAt?: string;
   allowed?: boolean;
   isCurrent?: boolean;
   isTombstone?: boolean;

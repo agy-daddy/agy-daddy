@@ -959,3 +959,102 @@ test('unarchive persists restoredAt, clears multi-worktree sibling archive keys,
     cleanupDir(tmp);
   }
 });
+
+test('archiveWorktree persists metadata, rejects main worktree, keeps isMultiWorktree, and restores cleanly', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ws-org-wt-arch-'));
+  const runtime = createWorkspaceOrgRuntime();
+  try {
+    const repoDir = path.join(tmp, 'wt-arch-repo');
+    const wtFeat1 = path.join(tmp, 'wt-arch-feat-1');
+    fs.mkdirSync(repoDir, { recursive: true });
+    execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repoDir });
+    fs.writeFileSync(path.join(repoDir, 'README.md'), 'init\n');
+    execFileSync('git', ['add', '.'], { cwd: repoDir });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir });
+    execFileSync('git', ['worktree', 'add', '-b', 'feat/arch-1', wtFeat1], { cwd: repoDir });
+
+    const realRepo = fs.realpathSync(repoDir);
+    const realWt1 = fs.realpathSync(wtFeat1);
+    const orgPath = path.join(tmp, 'session-org.json');
+    const dbPath = path.join(tmp, 'missing-db.sqlite');
+
+    const core = runtime.createSessionOrgCore({
+      orgPath,
+      dbPath,
+      worktreeDiscovery: runtime.worktreeDiscovery
+    });
+    await runtime.worktreeDiscovery.warmRoots([realRepo, realWt1], { refresh: true, softTimeoutMs: 2000 });
+
+    const created = core.mutateProject({
+      action: 'create',
+      name: 'WT Archive Demo',
+      rootPath: realRepo,
+      workspaceUri: `file://${realRepo}`
+    });
+    assert.equal(created.ok, true);
+
+    const beforeSnap = core.enrichSessionsAndOrg({ rpcSessions: [], includeArchived: false });
+    const projBefore = beforeSnap.projects.find((p) => p.id === created.project.id);
+    assert.ok(projBefore);
+    assert.equal(projBefore.isMultiWorktree, true);
+    assert.equal(projBefore.worktrees.length, 2);
+
+    const mainWt = projBefore.worktrees.find((w) => w.isMain);
+    const featWt = projBefore.worktrees.find((w) => !w.isMain);
+    assert.ok(mainWt);
+    assert.ok(featWt);
+
+    // Guardrail: main worktree cannot be archived
+    const mainErr = core.archiveWorktree(mainWt.worktreeId, { archived: true });
+    assert.equal(mainErr.ok, false);
+    assert.equal(mainErr.error, 'CANNOT_ARCHIVE_MAIN_WORKTREE');
+
+    // Archive non-main worktree
+    const archRes = core.archiveWorktree(featWt.worktreeId, {
+      archived: true,
+      projectId: projBefore.id,
+      projectName: projBefore.name,
+      repoRootPath: realRepo,
+      path: realWt1,
+      branch: featWt.branch,
+      displayLabel: featWt.displayLabel
+    });
+    assert.equal(archRes.ok, true);
+    assert.equal(archRes.archived, true);
+    assert.equal(archRes.archivedWorktreeCount, 1);
+    assert.ok(archRes.archivedWorktrees[featWt.worktreeId]);
+    assert.equal(fs.existsSync(realWt1), true, 'Archiving must never delete local worktree directory');
+
+    // Reload core from disk and verify persistence & isMultiWorktree preserved
+    const coreReloaded = runtime.createSessionOrgCore({
+      orgPath,
+      dbPath,
+      worktreeDiscovery: runtime.worktreeDiscovery
+    });
+    const afterSnap = coreReloaded.enrichSessionsAndOrg({ rpcSessions: [], includeArchived: false });
+    assert.equal(afterSnap.archivedWorktreeCount, 1);
+    const projAfter = afterSnap.projects.find((p) => p.id === created.project.id);
+    assert.ok(projAfter);
+    assert.equal(projAfter.isMultiWorktree, true, 'isMultiWorktree must remain true even when only main worktree is unarchived');
+    const featWtAfter = projAfter.worktrees.find((w) => w.worktreeId === featWt.worktreeId);
+    assert.equal(featWtAfter?.archived, true);
+    assert.ok(featWtAfter?.archivedAt);
+    const mainWtAfter = projAfter.worktrees.find((w) => w.worktreeId === mainWt.worktreeId);
+    assert.equal(mainWtAfter?.archived, false);
+
+    // Unarchive restores cleanly
+    const unarchRes = coreReloaded.archiveWorktree(featWt.worktreeId, { archived: false });
+    assert.equal(unarchRes.ok, true);
+    assert.equal(unarchRes.archived, false);
+    assert.equal(unarchRes.archivedWorktreeCount, 0);
+
+    const restoredSnap = coreReloaded.enrichSessionsAndOrg({ rpcSessions: [], includeArchived: false });
+    const projRestored = restoredSnap.projects.find((p) => p.id === created.project.id);
+    const featWtRestored = projRestored?.worktrees.find((w) => w.worktreeId === featWt.worktreeId);
+    assert.equal(featWtRestored?.archived, false);
+  } finally {
+    cleanupDir(tmp);
+  }
+});

@@ -2068,6 +2068,8 @@ async function activate(host) {
       archivedCount: enriched.archivedCount,
       archivedProjects: enriched.archivedProjects || {},
       archivedProjectCount: enriched.archivedProjectCount || 0,
+      archivedWorktrees: enriched.archivedWorktrees || {},
+      archivedWorktreeCount: enriched.archivedWorktreeCount || 0,
       ...(includeArchived ? { archivedSessions: enriched.archivedSessions || {} } : {}),
       defaultSessionPath: enriched.defaultSessionPath,
       defaultWorktreeRoot: resolveDefaultWorktreeRoot(),
@@ -2643,6 +2645,35 @@ async function activate(host) {
     const orgRes = sessionOrgCore.archiveSession(cascadeId, { ...body, archived });
     if (!orgRes || orgRes.ok === false) return orgRes;
     return { ...orgRes, nativeSynced };
+  }
+
+  async function handleWorktreeArchive(body = {}) {
+    if (!isPlainObject(body)) {
+      return { ok: false, statusCode: 400, error: 'INVALID_WORKTREE_BODY' };
+    }
+    const worktreeId = String(body.worktreeId || body.id || '').trim();
+    if (!worktreeId) {
+      return { ok: false, statusCode: 400, error: 'INVALID_WORKTREE_ID' };
+    }
+    const archived = typeof body.archived === 'boolean' ? body.archived : null;
+    if (typeof archived !== 'boolean') {
+      return { ok: false, statusCode: 400, error: 'INVALID_ARCHIVE_FLAG' };
+    }
+    const known = worktreeDiscovery.getAllKnownWorktrees();
+    const matchedWt = known.find((w) => w && w.worktreeId === worktreeId) || null;
+    if (archived && (body.isMain === true || matchedWt?.isMain === true)) {
+      return { ok: false, statusCode: 400, error: 'CANNOT_ARCHIVE_MAIN_WORKTREE' };
+    }
+    return sessionOrgCore.archiveWorktree(worktreeId, {
+      archived,
+      isMain: Boolean(matchedWt?.isMain || body.isMain === true),
+      projectId: typeof body.projectId === 'string' ? body.projectId : null,
+      projectName: typeof body.projectName === 'string' ? body.projectName : null,
+      repoRootPath: (typeof body.repoRootPath === 'string' && body.repoRootPath) ? body.repoRootPath : (matchedWt?.repoRootPath || null),
+      path: (typeof body.path === 'string' && body.path) ? body.path : (matchedWt?.path || null),
+      branch: (typeof body.branch === 'string' && body.branch) ? body.branch : (matchedWt?.branch || ''),
+      displayLabel: (typeof body.displayLabel === 'string' && body.displayLabel) ? body.displayLabel : (matchedWt?.displayLabel || '')
+    });
   }
 
   async function handleTogglePin(body = {}) {
@@ -3729,6 +3760,7 @@ async function activate(host) {
       return sessionOrgCore.mutateGroup(body);
     }));
     disposers.push(bridgeAny.registerRoute('/org/project', (/** @type {any} */ body) => handleProjectMutate(body)));
+    disposers.push(bridgeAny.registerRoute('/org/worktree/archive', (/** @type {any} */ body) => handleWorktreeArchive(body)));
     disposers.push(bridgeAny.registerRoute('/org/auto-archive/run', (/** @type {any} */ body) => runAutoArchiveSweep(isPlainObject(body) ? body : {})));
     disposers.push(bridgeAny.registerRoute('/project/remote/preflight', (/** @type {any} */ body) => remoteProvisioner.preflight(body || {})));
     disposers.push(bridgeAny.registerRoute('/project/remote/github-repos', (/** @type {any} */ body) => remoteProvisioner.listGithubRepos(body || {})));

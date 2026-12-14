@@ -3114,7 +3114,8 @@ export const SessionSidebar = React.memo(function SessionSidebar({
   ) => {
     if (!shouldRenderProject(proj)) return null;
     const projSessions = regularByProject.get(proj.id) ?? [];
-    const baseWorktrees = proj.isMultiWorktree && Array.isArray(proj.worktrees) ? proj.worktrees : [];
+    const allProjectWorktrees = proj.isMultiWorktree && Array.isArray(proj.worktrees) ? proj.worktrees : [];
+    const baseWorktrees = allProjectWorktrees.filter((w) => !w.archived);
     const projRootKey = toClientCompareKey(proj.rootPath || '');
     const matchingExposureEntries = worktreeSessions.filter((entry) => {
       const entryRepoKey = toClientCompareKey(entry.repoRoot || '');
@@ -3136,7 +3137,7 @@ export const SessionSidebar = React.memo(function SessionSidebar({
         );
       }
     }
-    const existingWtKeys = new Set(baseWorktrees.map((w) => toClientCompareKey(w.path)));
+    const existingWtKeys = new Set(allProjectWorktrees.map((w) => toClientCompareKey(w.path)));
     const syntheticWorktrees: WorktreeDto[] = [];
     for (const entry of matchingExposureEntries) {
       const wtKey = toClientCompareKey(entry.worktreePath);

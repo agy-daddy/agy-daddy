@@ -111,6 +111,71 @@ function escapeXml(str) {
     .replace(/"/g, '&quot;');
 }
 
+const MAC_LAUNCHD_ENV_RE = /<key>\s*AGY_DADDY_LAUNCHD\s*<\/key>\s*<string>\s*1\s*<\/string>/;
+
+function inspectMacLaunchAgentPlist(options = {}) {
+  const platform = options.platform || process.platform;
+  if (platform !== 'darwin') {
+    return {
+      platform,
+      applicable: false,
+      exists: false,
+      hasLaunchdEnv: null,
+      needsUpdate: false,
+      warning: null,
+      recommendation: null
+    };
+  }
+  const home = options.homeDir || os.homedir();
+  const label = options.label || getLaunchAgentLabel(options.username);
+  const launchDir = path.resolve(options.launchAgentsDir || options.targetDir || path.join(home, 'Library', 'LaunchAgents'));
+  const plistPath = options.plistPath ? path.resolve(options.plistPath) : path.join(launchDir, `${label}.plist`);
+  const fsImpl = options.fs || fs;
+  if (!fsImpl.existsSync(plistPath)) {
+    return {
+      platform: 'darwin',
+      applicable: true,
+      exists: false,
+      label,
+      filePath: plistPath,
+      hasLaunchdEnv: null,
+      needsUpdate: false,
+      warning: null,
+      recommendation: null
+    };
+  }
+  let content = '';
+  try {
+    content = String(fsImpl.readFileSync(plistPath, 'utf8') || '');
+  } catch (err) {
+    return {
+      platform: 'darwin',
+      applicable: true,
+      exists: true,
+      label,
+      filePath: plistPath,
+      hasLaunchdEnv: false,
+      needsUpdate: true,
+      warning: `无法读取 LaunchAgent plist: ${err?.message || String(err)}`,
+      recommendation: 'agy-daddy auto-on'
+    };
+  }
+  const hasLaunchdEnv = MAC_LAUNCHD_ENV_RE.test(content);
+  return {
+    platform: 'darwin',
+    applicable: true,
+    exists: true,
+    label,
+    filePath: plistPath,
+    hasLaunchdEnv,
+    needsUpdate: !hasLaunchdEnv,
+    warning: hasLaunchdEnv
+      ? null
+      : '旧版 LaunchAgent plist 缺少 AGY_DADDY_LAUNCHD=1，守护进程重启时可能无法由 launchd 托管拉起',
+    recommendation: hasLaunchdEnv ? null : 'agy-daddy auto-on'
+  };
+}
+
 function generateMacLaunchAgentPlist(options = {}) {
   const home = options.homeDir || os.homedir();
   const label = options.label || getLaunchAgentLabel(options.username);
@@ -323,13 +388,20 @@ function installAutoStart(options = {}) {
 
   let loaded = false;
   let launchctlError = null;
-  if (!isTestMode() && !options.skipLaunchctl && process.platform === 'darwin') {
-    const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  const runLaunchctl = (!isTestMode() || options.forceLaunchctlForTest === true) && !options.skipLaunchctl && platform === 'darwin';
+  if (runLaunchctl) {
+    const runSpawnSync = typeof options.spawnSync === 'function' ? options.spawnSync : spawnSync;
+    const uid = Number.isInteger(options.uid) ? options.uid : (typeof process.getuid === 'function' ? process.getuid() : null);
     if (uid !== null) {
       try {
-        spawnSync('launchctl', ['bootout', `gui/${uid}/${label}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+        runSpawnSync('launchctl', ['bootout', `gui/${uid}/${label}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
       } catch {}
-      const boot = spawnSync('launchctl', ['bootstrap', `gui/${uid}`, plistPath], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+      if (typeof options.onBeforeBootstrap === 'function') {
+        try {
+          options.onBeforeBootstrap({ label, plistPath, uid });
+        } catch {}
+      }
+      const boot = runSpawnSync('launchctl', ['bootstrap', `gui/${uid}`, plistPath], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
       if (boot.status === 0) {
         loaded = true;
       } else {
@@ -1244,6 +1316,7 @@ module.exports = {
   LAUNCHER_ASSETS_DIR,
   getLauncherIconPaths,
   getLaunchAgentLabel,
+  inspectMacLaunchAgentPlist,
   generateMacLaunchAgentPlist,
   generateWindowsLauncherBat,
   generateLinuxSystemdUnit,

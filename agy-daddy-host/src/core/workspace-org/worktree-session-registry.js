@@ -104,8 +104,8 @@ function compileExposureFilterRules(raw, {
 }
 
 function matchesExposureFilterRules(rules, candidatePaths, {
-  caseInsensitive = (process.platform === 'darwin' || process.platform === 'win32'),
-  platform = process.platform,
+  caseInsensitive = undefined,
+  platform = undefined,
   fsImpl = null
 } = {}) {
   return matchesPathFilterRules(rules, candidatePaths, {

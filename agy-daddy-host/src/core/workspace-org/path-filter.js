@@ -130,27 +130,24 @@ function safeRealpathDirect(targetPath, fsImpl) {
   return '';
 }
 
-function safeRealpathWithFallback(targetPath, fsImpl) {
+function getPathModule(platform = process.platform) {
+  return platform === 'win32' ? path.win32 : path.posix;
+}
+
+function safeRealpathWithFallback(targetPath, fsImpl, pathMod = path) {
   if (!targetPath) return '';
   const direct = safeRealpathDirect(targetPath, fsImpl);
   if (direct) return direct;
 
   let current = targetPath;
   while (true) {
-    const parent = path.dirname(current);
+    const parent = pathMod.dirname(current);
     if (parent === current) break;
     current = parent;
-    try {
-      const lstat = typeof fsImpl.lstatSync === 'function' ? fsImpl.lstatSync(current, { throwIfNoEntry: false }) : null;
-      if (lstat && typeof lstat.isSymbolicLink === 'function' && lstat.isSymbolicLink()) {
-        const realAncestor = safeRealpathDirect(current, fsImpl);
-        if (realAncestor) {
-          const rel = path.relative(current, targetPath);
-          return rel ? path.join(realAncestor, rel) : realAncestor;
-        }
-      }
-    } catch {
-      // Ignore lstat errors and continue walking up
+    const realAncestor = safeRealpathDirect(current, fsImpl);
+    if (realAncestor) {
+      const rel = pathMod.relative(current, targetPath);
+      return rel ? pathMod.join(realAncestor, rel) : realAncestor;
     }
   }
   return targetPath;
@@ -161,7 +158,8 @@ function expandWildcardTargets({
   wildcardSegments,
   fsImpl,
   statCache,
-  caseInsensitive
+  caseInsensitive,
+  pathMod = path
 }) {
   if (!literalPrefix || !Array.isArray(wildcardSegments) || wildcardSegments.length === 0) return [];
   if (!fsImpl || typeof fsImpl.readdirSync !== 'function') return [];
@@ -213,7 +211,7 @@ function expandWildcardTargets({
       for (let i = 0; i < limit && results.length < MAX_GLOB_EXPAND_RESULTS; i += 1) {
         const name = typeof entries[i] === 'string' ? entries[i] : entries[i]?.name;
         if (!name || name === '.' || name === '..') continue;
-        const childPath = path.join(dir, name);
+        const childPath = pathMod.join(dir, name);
         const childId = getPathIdentity(childPath, fsImpl, statCache);
         if (childId?.isDirectory) {
           queue.push({ dir: childPath, segIdx, depth: depth + 1 });
@@ -228,7 +226,7 @@ function expandWildcardTargets({
     }
 
     if (!/[*?]/.test(seg)) {
-      const childPath = path.join(dir, seg);
+      const childPath = pathMod.join(dir, seg);
       const childId = getPathIdentity(childPath, fsImpl, statCache);
       if (!childId) continue;
       if (isLast) {
@@ -257,7 +255,7 @@ function expandWildcardTargets({
     for (let i = 0; i < limit && results.length < MAX_GLOB_EXPAND_RESULTS; i += 1) {
       const name = typeof entries[i] === 'string' ? entries[i] : entries[i]?.name;
       if (!name || name === '.' || name === '..' || !segRe.test(name)) continue;
-      const childPath = path.join(dir, name);
+      const childPath = pathMod.join(dir, name);
       if (isLast) {
         results.push(childPath);
       } else {
@@ -272,18 +270,30 @@ function expandWildcardTargets({
   return results;
 }
 
-function normalizeCandidateToNativePath(candidate, { homeDir = os.homedir(), platform = process.platform, workspaceOrg = null } = {}) {
+function normalizeCandidateToNativePath(candidate, { homeDir = os.homedir(), platform = process.platform } = {}) {
   if (typeof candidate !== 'string') return '';
   let s = candidate.trim();
   if (!s || s.includes('\0')) return '';
   if (/^file:\/\//i.test(s)) {
-    if (typeof workspaceOrg?.normalizeLocalPath === 'function') {
-      return workspaceOrg.normalizeLocalPath(s);
-    }
-    try {
-      s = url.fileURLToPath(s);
-    } catch {
-      return '';
+    if (platform === process.platform) {
+      try {
+        s = url.fileURLToPath(s);
+      } catch {
+        return '';
+      }
+    } else {
+      let stripped = s.replace(/^file:\/\//i, '');
+      if (/^localhost\//i.test(stripped)) {
+        stripped = stripped.slice('localhost'.length);
+      }
+      if (platform === 'win32' && /^\/[A-Za-z]:\//.test(stripped)) {
+        stripped = stripped.slice(1);
+      }
+      try {
+        s = decodeURIComponent(stripped);
+      } catch {
+        s = stripped;
+      }
     }
   }
   if (s === '~' || /^~[\\/]/.test(s)) {
@@ -297,15 +307,13 @@ function normalizeCandidateToNativePath(candidate, { homeDir = os.homedir(), pla
     ? (isWindowsDrive || isUncPath)
     : (isPosixAbsolute && !isWindowsDrive);
   if (!isNativeAbsolute) return '';
-  if (typeof workspaceOrg?.normalizeLocalPath === 'function') {
-    return workspaceOrg.normalizeLocalPath(s) || s;
-  }
-  return path.resolve(s);
+  const pathMod = getPathModule(platform);
+  return pathMod.resolve(s);
 }
 
 /**
  * @param {any} raw
- * @param {{ workspaceOrg?: any; homeDir?: string; caseInsensitive?: boolean; platform?: NodeJS.Platform; fsImpl?: typeof fs }} [opts]
+ * @param {{ workspaceOrg?: any; homeDir?: string; caseInsensitive?: boolean; platform?: NodeJS.Platform; fsImpl?: any }} [opts]
  */
 function compilePathFilterRules(raw, {
   workspaceOrg = null,
@@ -317,12 +325,13 @@ function compilePathFilterRules(raw, {
   const hasCustomFsImpl = Boolean(fsImpl);
   const effectiveFs = fsImpl || fs;
   const canTouchFs = hasCustomFsImpl || platform === process.platform;
+  const pathMod = getPathModule(platform);
   const normalizeFn = typeof workspaceOrg?.normalizeLocalPath === 'function'
     ? workspaceOrg.normalizeLocalPath
-    : (p) => path.resolve(String(p || '').trim());
+    : (p) => pathMod.resolve(String(p || '').trim());
   const canonicalizeFn = typeof workspaceOrg?.canonicalizePath === 'function'
     ? workspaceOrg.canonicalizePath
-    : (canTouchFs ? (p) => safeRealpathWithFallback(p, effectiveFs) : (p) => p);
+    : (canTouchFs ? (p) => safeRealpathWithFallback(p, effectiveFs, pathMod) : (p) => p);
   const resolvedHome = (typeof homeDir === 'string' && homeDir.trim()) ? homeDir.trim() : os.homedir();
 
   const rules = [];
@@ -407,7 +416,8 @@ function compilePathFilterRules(raw, {
                 wildcardSegments,
                 fsImpl: effectiveFs,
                 statCache: compileStatCache,
-                caseInsensitive
+                caseInsensitive,
+                pathMod
               });
               for (const target of expandedTargets) {
                 recordIdentity(target);
@@ -439,31 +449,35 @@ function compilePathFilterRules(raw, {
         caseInsensitive,
         platform,
         fsImpl: effectiveFs,
-        hasCustomFsImpl,
-        workspaceOrg
+        hasCustomFsImpl
       }
     });
   }
   return rules;
 }
 
+/**
+ * @param {any[]} rules
+ * @param {string[]} candidatePaths
+ * @param {{ workspaceOrg?: any; homeDir?: string; caseInsensitive?: boolean; platform?: NodeJS.Platform; fsImpl?: any }} [opts]
+ */
 function matchesPathFilterRules(rules, candidatePaths, {
-  workspaceOrg = null,
+  workspaceOrg: _workspaceOrg = null,
   homeDir = '',
-  caseInsensitive = IS_CASE_INSENSITIVE_FS,
-  platform = process.platform,
+  caseInsensitive = undefined,
+  platform = undefined,
   fsImpl = null
 } = {}) {
   if (!Array.isArray(rules) || rules.length === 0) return false;
   if (!Array.isArray(candidatePaths) || candidatePaths.length === 0) return false;
 
   const meta = rules[FILTER_META_SYM] || null;
-  const effectiveWorkspaceOrg = workspaceOrg || meta?.workspaceOrg || null;
   const effectivePlatform = platform || meta?.platform || process.platform;
   const effectiveCaseInsensitive = caseInsensitive ?? meta?.caseInsensitive ?? IS_CASE_INSENSITIVE_FS;
   const hasCustomFsImpl = Boolean(fsImpl || meta?.hasCustomFsImpl);
   const effectiveFs = fsImpl || meta?.fsImpl || fs;
   const canTouchFs = hasCustomFsImpl || effectivePlatform === process.platform;
+  const pathMod = getPathModule(effectivePlatform);
   const resolvedHome = (typeof homeDir === 'string' && homeDir.trim()) ? homeDir.trim() : os.homedir();
 
   const testKey = (key) => {
@@ -486,8 +500,7 @@ function matchesPathFilterRules(rules, candidatePaths, {
 
     const nativePath = normalizeCandidateToNativePath(candidate, {
       homeDir: resolvedHome,
-      platform: effectivePlatform,
-      workspaceOrg: effectiveWorkspaceOrg
+      platform: effectivePlatform
     });
     if (nativePath) {
       normalizedCandidates.push(nativePath);
@@ -495,15 +508,8 @@ function matchesPathFilterRules(rules, candidatePaths, {
       if (nativeKey && nativeKey !== rawKey && testKey(nativeKey)) {
         return true;
       }
-      if (canTouchFs || typeof effectiveWorkspaceOrg?.canonicalizePath === 'function') {
-        let canon = '';
-        try {
-          canon = typeof effectiveWorkspaceOrg?.canonicalizePath === 'function'
-            ? effectiveWorkspaceOrg.canonicalizePath(nativePath)
-            : safeRealpathWithFallback(nativePath, effectiveFs);
-        } catch {
-          canon = '';
-        }
+      if (canTouchFs) {
+        const canon = safeRealpathWithFallback(nativePath, effectiveFs, pathMod);
         if (canon && canon !== nativePath) {
           const canonKey = makePathFilterKey(canon, { caseInsensitive: effectiveCaseInsensitive });
           if (canonKey && testKey(canonKey)) return true;
@@ -521,7 +527,7 @@ function matchesPathFilterRules(rules, candidatePaths, {
         if (id && meta.identityKeys.has(id.key)) {
           return true;
         }
-        const parent = path.dirname(current);
+        const parent = pathMod.dirname(current);
         if (!parent || parent === current) break;
         current = parent;
       }

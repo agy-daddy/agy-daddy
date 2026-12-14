@@ -154,3 +154,55 @@ test('path-filter matches real file hardlinks via (dev, ino) and directory (dev,
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('matchesPathFilterRules does not invoke workspaceOrg.normalizeLocalPath or leak foreign-OS probes across platforms', () => {
+  const seenNormalize = [];
+  const seenCanonicalize = [];
+  const probeOrg = {
+    normalizeLocalPath: (p) => {
+      seenNormalize.push(p);
+      if (/^\//.test(p) && !/^\/\//.test(p)) return `D:${p.replace(/\//g, '\\')}`;
+      return p.replace(/\//g, '\\');
+    },
+    canonicalizePath: (p) => {
+      seenCanonicalize.push(p);
+      return p;
+    }
+  };
+
+  // Foreign POSIX rules compiled for win32 must not call probeOrg during compile OR match
+  const posixOnWin = compilePathFilterRules('/work/team; ~/Projects/demo', {
+    homeDir: '/home/tester',
+    caseInsensitive: false,
+    platform: 'win32',
+    workspaceOrg: probeOrg
+  });
+  assert.deepEqual(seenNormalize, []);
+  assert.deepEqual(seenCanonicalize, []);
+
+  // Even when matching native Windows candidates (both inheriting platform from meta and explicit platform/workspaceOrg)
+  assert.equal(matchesPathFilterRules(posixOnWin, ['d:/work/team'], { caseInsensitive: false }), false);
+  assert.equal(
+    matchesPathFilterRules(posixOnWin, ['d:/work/team', 'file:///D:/work/team'], {
+      caseInsensitive: false,
+      platform: 'win32',
+      workspaceOrg: probeOrg
+    }),
+    false
+  );
+  assert.deepEqual(seenNormalize, [], 'matchesPathFilterRules must never call workspaceOrg.normalizeLocalPath');
+  assert.deepEqual(seenCanonicalize, [], 'matchesPathFilterRules must never call workspaceOrg.canonicalizePath');
+
+  // Native win32 drive roots still resolve C:/ exactly once per rule during compile and match file:// & native paths
+  const driveRootRules = compilePathFilterRules('C:\\; C:\\repo-*', {
+    homeDir: 'C:\\Users\\tester',
+    caseInsensitive: true,
+    platform: 'win32',
+    workspaceOrg: probeOrg
+  });
+  assert.deepEqual(seenNormalize, ['C:/', 'C:/']);
+  assert.equal(matchesPathFilterRules(driveRootRules, ['C:\\anything\\here'], { caseInsensitive: true }), true);
+  assert.equal(matchesPathFilterRules(driveRootRules, ['file:///C:/repo-demo/sub'], { caseInsensitive: true }), true);
+  assert.equal(matchesPathFilterRules(driveRootRules, ['D:\\anything\\here'], { caseInsensitive: true }), false);
+  assert.deepEqual(seenNormalize, ['C:/', 'C:/'], 'matching must not append candidates to compile-time normalize probes');
+});

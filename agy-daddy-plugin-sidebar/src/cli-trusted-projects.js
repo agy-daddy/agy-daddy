@@ -95,11 +95,16 @@ function compilePathFilterRules(raw, {
   });
 }
 
+/**
+ * @param {any[]} rules
+ * @param {string[]} candidatePaths
+ * @param {{ workspaceOrg?: any; homeDir?: string; caseInsensitive?: boolean; platform?: NodeJS.Platform; fsImpl?: any }} [opts]
+ */
 function matchesPathFilterRules(rules, candidatePaths, {
   workspaceOrg = null,
   homeDir = '',
-  caseInsensitive = IS_CASE_INSENSITIVE_FS,
-  platform = process.platform,
+  caseInsensitive = undefined,
+  platform = undefined,
   fsImpl = null
 } = {}) {
   return resolvePathFilterMod(workspaceOrg).matchesPathFilterRules(rules, candidatePaths, {

@@ -9,7 +9,7 @@ const { getStateDir, getPluginsDir, getNotificationsConfigPath, getNotifications
 const { safeReadJsonSync, safeWriteJsonSync } = require('./storage');
 const { resolveRuntime } = require('./runtime-resolver');
 const { fetchHttpJsonLoopback, resolveActiveCdpTarget, inspectAntigravityHostProcess } = require('./cdp');
-const { resolveTargetAppPath } = require('./lifecycle');
+const { resolveTargetAppPath, inspectMacLaunchAgentPlist } = require('./lifecycle');
 const { loadAnchorsRegistry } = require('./anchors');
 const { listInstalledPlugins, readManifestFromDir } = require('./installer');
 const { HostHealth } = require('./health-snapshot');
@@ -215,6 +215,16 @@ async function runDoctor(options = {}) {
     ...(targetApp.error ? { targetAppPathError: targetApp.error } : {})
   };
 
+  const launchAgent = inspectMacLaunchAgentPlist({
+    platform: options.platform,
+    homeDir: options.homeDir,
+    username: options.username,
+    label: options.launchAgentLabel,
+    launchAgentsDir: options.launchAgentsDir,
+    plistPath: options.plistPath,
+    fs: options.fs
+  });
+
   return {
     ok: true,
     generatedAt: new Date().toISOString(),
@@ -230,6 +240,7 @@ async function runDoctor(options = {}) {
       pluginsDir
     },
     runtime,
+    launchAgent,
     hostHealth,
     antigravity: {
       hostProcess: hostProc,

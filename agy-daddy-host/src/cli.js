@@ -128,20 +128,39 @@ function parseBoolFlagValue(raw) {
   throw new Error(`Invalid boolean flag value: ${String(raw)}`);
 }
 
-function stopProcessByPid(pid, timeoutMs = 2500) {
+const DEFAULT_STOP_DAEMON_TIMEOUT_MS = 12000;
+const DEFAULT_FORCE_KILL_GRACE_MS = 2000;
+
+function stopProcessByPid(pid, timeoutMs = 2500, options = {}) {
   if (!pid || !isPidAlive(pid)) {
     return { ok: true, stopped: false, reason: 'not running' };
   }
+  const waitMs = Number.isFinite(Number(timeoutMs)) ? Math.max(50, Number(timeoutMs)) : 2500;
   try {
     process.kill(pid, 'SIGTERM');
   } catch {}
   const waitBuf = new Int32Array(new SharedArrayBuffer(4));
-  const deadline = Date.now() + timeoutMs;
+  const deadline = Date.now() + waitMs;
   while (isPidAlive(pid) && Date.now() < deadline) {
     Atomics.wait(waitBuf, 0, 0, 50);
   }
-  const exited = !isPidAlive(pid);
-  return { ok: true, stopped: true, pid, exited };
+  let exited = !isPidAlive(pid);
+  let forcedKill = false;
+  if (!exited && options.forceKillOnTimeout) {
+    forcedKill = true;
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {}
+    const killGraceMs = Number.isFinite(Number(options.forceKillGraceMs))
+      ? Math.max(50, Number(options.forceKillGraceMs))
+      : DEFAULT_FORCE_KILL_GRACE_MS;
+    const killDeadline = Date.now() + killGraceMs;
+    while (isPidAlive(pid) && Date.now() < killDeadline) {
+      Atomics.wait(waitBuf, 0, 0, 50);
+    }
+    exited = !isPidAlive(pid);
+  }
+  return { ok: true, stopped: true, pid, exited, forcedKill };
 }
 
 function cleanupDaemonRuntimeFiles(stateDir, pid) {
@@ -172,11 +191,18 @@ function cleanupDaemonRuntimeFiles(stateDir, pid) {
   }
 }
 
-function stopRunningDaemon(stateDir = getStateDir()) {
+function stopRunningDaemon(stateDir = getStateDir(), options = {}) {
   const lockPath = path.join(stateDir, 'daemon.lock');
   const lock = safeReadJsonSync(lockPath, null, { quarantineCorrupt: false }).data;
   const pid = Number(lock?.pid);
-  const res = stopProcessByPid(pid, 2000);
+  const timeoutMs = Number.isFinite(Number(options.timeoutMs))
+    ? Math.max(50, Number(options.timeoutMs))
+    : DEFAULT_STOP_DAEMON_TIMEOUT_MS;
+  const forceKillOnTimeout = options.forceKillOnTimeout !== false;
+  const forceKillGraceMs = Number.isFinite(Number(options.forceKillGraceMs))
+    ? Math.max(50, Number(options.forceKillGraceMs))
+    : DEFAULT_FORCE_KILL_GRACE_MS;
+  const res = stopProcessByPid(pid, timeoutMs, { forceKillOnTimeout, forceKillGraceMs });
   if (res.stopped && res.exited) {
     cleanupDaemonRuntimeFiles(stateDir, pid);
   }
@@ -386,6 +412,13 @@ async function main(argv = process.argv.slice(2)) {
         console.log(`  ${plugin.name} (${plugin.id}) ${plugin.nodeState}, 渲染 ${plugin.rendererMounted ? '已挂载' : '未挂载'}`);
         if (plugin.lastErrorStack || plugin.lastError) console.log(`  ${plugin.lastErrorStack || plugin.lastError}`);
       }
+      if (report.launchAgent?.applicable && report.launchAgent?.exists) {
+        if (report.launchAgent.needsUpdate) {
+          console.log(`⚠️ LaunchAgent: 检测到旧版 plist 缺少 AGY_DADDY_LAUNCHD=1 (${report.launchAgent.filePath})，请运行 ${report.launchAgent.recommendation || 'agy-daddy auto-on'} 更新`);
+        } else {
+          console.log(`- LaunchAgent: ${report.launchAgent.label} (AGY_DADDY_LAUNCHD=1 已配置)`);
+        }
+      }
       if (fault.active) console.log(`- 故障: ${fault.code} — ${fault.reason} (${fault.durationMs} ms)`);
     }
     return;
@@ -556,9 +589,11 @@ async function main(argv = process.argv.slice(2)) {
   }
 
   if (cmd === 'auto-on') {
+    const dryRun = Boolean(flags['dry-run']);
     const res = installAutoStart({
-      dryRun: Boolean(flags['dry-run']),
-      targetDir: typeof flags.dir === 'string' ? flags.dir : undefined
+      dryRun,
+      targetDir: typeof flags.dir === 'string' ? flags.dir : undefined,
+      onBeforeBootstrap: dryRun ? undefined : () => stopRunningDaemon()
     });
     console.log(JSON.stringify(res, null, 2));
     return;
@@ -610,7 +645,7 @@ async function main(argv = process.argv.slice(2)) {
           }
           return;
         }
-        const stopLauncherRes = stopProcessByPid(existingLauncher.pid, 2500);
+        const stopLauncherRes = stopProcessByPid(existingLauncher.pid, 5000, { forceKillOnTimeout: true });
         if (stopLauncherRes.stopped && !stopLauncherRes.exited) {
           throw new Error(`停止旧 Agy-Daddy Launcher (PID ${stopLauncherRes.pid}) 超时，请先退出后再试`);
         }
@@ -1314,18 +1349,30 @@ async function main(argv = process.argv.slice(2)) {
           ...(cliAppPath ? ['--app-path', cliAppPath] : []),
           ...(flags['no-auto-relaunch'] ? ['--no-auto-relaunch'] : [])
         ];
-        const child = spawn(process.execPath, args, {
-          detached: true,
-          stdio: 'ignore',
-          env: isolateResidentEnv({ ...process.env })
+        daemon.hostLogger?.info('daemon', 'Spawning replacement live daemon (--replace)', {
+          pid: process.pid,
+          launchdEnv: process.env.AGY_DADDY_LAUNCHD || null
         });
-        child.unref();
+        try {
+          const child = spawn(process.execPath, args, {
+            detached: true,
+            stdio: 'ignore',
+            env: isolateResidentEnv({ ...process.env })
+          });
+          child.unref();
+        } catch (err) {
+          daemon.hostLogger?.error('daemon', 'Failed to spawn replacement live daemon', {
+            error: err?.message || String(err)
+          });
+        }
       }
     });
     if (flags.replace) {
       const stopRes = stopRunningDaemon(daemon.stateDir);
       if (stopRes.stopped && !stopRes.exited) {
-        throw new Error(`停止旧守护进程 (PID ${stopRes.pid}) 超时，请先手动停止后再试`);
+        const msg = `停止旧守护进程 (PID ${stopRes.pid}) 超时，请先手动停止后再试`;
+        daemon.hostLogger?.error('daemon', msg, { pid: stopRes.pid, forcedKill: stopRes.forcedKill });
+        throw new Error(msg);
       }
     }
     let started;
@@ -1409,12 +1456,15 @@ async function main(argv = process.argv.slice(2)) {
         await watchdog.tick();
       }
     }
+    let shuttingDown = false;
     const shutdown = async () => {
+      if (shuttingDown) return;
+      shuttingDown = true;
       if (watchdog) {
         watchdog.stop();
         watchdog = null;
       }
-      await daemon.stop();
+      await daemon.stop().catch(() => {});
       process.exit(0);
     };
     process.on('SIGTERM', () => { void shutdown(); });
@@ -1629,4 +1679,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main, parseFlags, stopRunningDaemon };
+module.exports = { main, parseFlags, stopRunningDaemon, stopProcessByPid };

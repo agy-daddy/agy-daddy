@@ -525,6 +525,35 @@ function releaseDaemonLock(lockPath, pid = process.pid) {
 }
 
 const DEFAULT_PLUGIN_ACTIVATION_CONCURRENCY = 6;
+const DEFAULT_PLUGIN_DEACTIVATE_TIMEOUT_MS = 1000;
+const DEFAULT_PLUGIN_STOP_CONCURRENCY = 12;
+const DEFAULT_STOP_DEACTIVATE_BUDGET_MS = 3500;
+const DEFAULT_STOP_STAGE_TIMEOUT_MS = 1200;
+const SLOW_PLUGIN_DEACTIVATE_THRESHOLD_MS = 300;
+
+async function runWithTimeout(fnOrPromise, timeoutMs) {
+  const startedAt = Date.now();
+  let timer = null;
+  try {
+    const task = Promise.resolve()
+      .then(() => (typeof fnOrPromise === 'function' ? fnOrPromise() : fnOrPromise))
+      .catch(() => undefined);
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      await task;
+      return { timedOut: false, durationMs: Date.now() - startedAt };
+    }
+    const timedOut = await Promise.race([
+      task.then(() => false),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(true), timeoutMs);
+        if (typeof timer.unref === 'function') timer.unref();
+      })
+    ]);
+    return { timedOut, durationMs: Date.now() - startedAt };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 /**
  * 将插件条目按 provides/consumes 依赖关系分组为拓扑波次（同波次互不依赖，可并发激活）。
@@ -2838,17 +2867,26 @@ class AgyDaddyDaemon extends EventEmitter {
       this.pluginErrors.delete(pluginId);
     }
     const entry = this.activePlugins.get(pluginId);
-    if (!entry) return false;
+    if (!entry) return opts.returnMetrics ? { deactivated: false, pluginId, durationMs: 0, timedOut: false } : false;
     this.activePlugins.delete(pluginId);
+
+    const startedAt = Date.now();
+    const configuredTimeout = this.options?.pluginDeactivateTimeoutMs;
+    const timeoutMs = Number.isFinite(Number(opts.timeoutMs))
+      ? Math.max(50, Number(opts.timeoutMs))
+      : (Number.isFinite(Number(configuredTimeout)) ? Math.max(50, Number(configuredTimeout)) : DEFAULT_PLUGIN_DEACTIVATE_TIMEOUT_MS);
+    let timedOut = false;
 
     if (entry.workerHandle?.worker) {
       const w = entry.workerHandle.worker;
       /** @type {any} */ (w)._intentionalStop = true;
       await new Promise((resolve) => {
         const timer = setTimeout(() => {
+          timedOut = true;
           try { w.kill('SIGKILL'); } catch {}
           resolve(undefined);
-        }, 1200);
+        }, timeoutMs);
+        if (typeof timer.unref === 'function') timer.unref();
         w.once('exit', () => {
           clearTimeout(timer);
           resolve(undefined);
@@ -2862,13 +2900,29 @@ class AgyDaddyDaemon extends EventEmitter {
         }
       });
     } else if (typeof entry.modInstance?.deactivate === 'function') {
-      try {
-        await entry.modInstance.deactivate();
-      } catch {}
+      const res = await runWithTimeout(() => entry.modInstance.deactivate(), timeoutMs);
+      if (res.timedOut) timedOut = true;
     }
 
-    await this._cleanupPluginRegistrations(pluginId);
-    this.hostLogger?.info('daemon', `Plugin deactivated: ${pluginId}`);
+    await runWithTimeout(() => this._cleanupPluginRegistrations(pluginId), timeoutMs);
+    const durationMs = Date.now() - startedAt;
+    if (timedOut) {
+      this.hostLogger?.warn?.('daemon', `Plugin deactivate timed out (${timeoutMs}ms): ${pluginId}`, {
+        pluginId,
+        timeoutMs,
+        durationMs
+      });
+    } else if (durationMs >= SLOW_PLUGIN_DEACTIVATE_THRESHOLD_MS) {
+      this.hostLogger?.warn?.('daemon', `Plugin deactivated slowly (${durationMs}ms): ${pluginId}`, {
+        pluginId,
+        durationMs
+      });
+    } else {
+      this.hostLogger?.info('daemon', `Plugin deactivated: ${pluginId}`);
+    }
+    if (opts.returnMetrics) {
+      return { deactivated: true, pluginId, durationMs, timedOut };
+    }
     return true;
   }
 
@@ -4259,19 +4313,71 @@ class AgyDaddyDaemon extends EventEmitter {
     return Number.isFinite(parsed) && parsed >= 1 ? Math.floor(parsed) : DEFAULT_PLUGIN_ACTIVATION_CONCURRENCY;
   }
 
-  async _deactivateActivePluginsInReverseWaves(concurrency) {
+  async _deactivateActivePluginsInReverseWaves(concurrency, opts = {}) {
     const entries = Array.from(this.activePlugins.values());
-    if (entries.length === 0) return;
+    if (entries.length === 0) {
+      return { total: 0, timedOutPlugins: [], slowPlugins: [], durationMs: 0, budgetExceeded: false };
+    }
+    const startedAt = Date.now();
     const withManifest = entries.filter((entry) => entry?.manifest?.id);
     const withoutManifest = entries.filter((entry) => !entry?.manifest?.id);
     const waves = buildDependencyWaves(withManifest).reverse();
-    const limit = concurrency ?? this._getPluginActivationConcurrency();
-    for (const wave of waves) {
-      await runWithConcurrency(wave, limit, (entry) => this.deactivatePlugin(entry.id));
+    if (withoutManifest.length > 0) waves.push(withoutManifest);
+
+    const limit = concurrency ?? Math.max(this._getPluginActivationConcurrency(), DEFAULT_PLUGIN_STOP_CONCURRENCY);
+    const configuredBudget = this.options?.stopDeactivateBudgetMs;
+    const budgetMs = Number.isFinite(Number(opts.budgetMs))
+      ? Math.max(100, Number(opts.budgetMs))
+      : (Number.isFinite(Number(configuredBudget)) ? Math.max(100, Number(configuredBudget)) : DEFAULT_STOP_DEACTIVATE_BUDGET_MS);
+    const configuredPerPlugin = this.options?.pluginDeactivateTimeoutMs;
+    const basePerPluginMs = Number.isFinite(Number(opts.timeoutMs))
+      ? Math.max(50, Number(opts.timeoutMs))
+      : (Number.isFinite(Number(configuredPerPlugin)) ? Math.max(50, Number(configuredPerPlugin)) : DEFAULT_PLUGIN_DEACTIVATE_TIMEOUT_MS);
+
+    const timedOutPlugins = [];
+    const slowPlugins = [];
+    let budgetExceeded = false;
+
+    for (let i = 0; i < waves.length; i++) {
+      const wave = waves[i];
+      const remainingBudget = budgetMs - (Date.now() - startedAt);
+      if (remainingBudget <= 0) {
+        budgetExceeded = true;
+        for (let j = i; j < waves.length; j++) {
+          for (const entry of waves[j]) {
+            if (!this.activePlugins.has(entry.id)) continue;
+            this.activePlugins.delete(entry.id);
+            if (entry.workerHandle?.worker) {
+              /** @type {any} */ (entry.workerHandle.worker)._intentionalStop = true;
+              try { entry.workerHandle.worker.kill('SIGKILL'); } catch {}
+            }
+            timedOutPlugins.push({ id: entry.id, durationMs: 0, reason: 'budget_exceeded' });
+          }
+        }
+        break;
+      }
+      const waveTimeoutMs = Math.max(50, Math.min(basePerPluginMs, remainingBudget));
+      const settled = await runWithConcurrency(wave, limit, (entry) => (
+        this.deactivatePlugin(entry.id, { timeoutMs: waveTimeoutMs, returnMetrics: true })
+      ));
+      for (const item of settled) {
+        if (item.status !== 'fulfilled' || !item.value) continue;
+        const metric = item.value;
+        if (metric.timedOut) {
+          timedOutPlugins.push({ id: metric.pluginId, durationMs: metric.durationMs, reason: 'timeout' });
+        } else if (metric.durationMs >= SLOW_PLUGIN_DEACTIVATE_THRESHOLD_MS) {
+          slowPlugins.push({ id: metric.pluginId, durationMs: metric.durationMs });
+        }
+      }
     }
-    if (withoutManifest.length > 0) {
-      await runWithConcurrency(withoutManifest, limit, (entry) => this.deactivatePlugin(entry.id));
-    }
+
+    return {
+      total: entries.length,
+      timedOutPlugins,
+      slowPlugins,
+      durationMs: Date.now() - startedAt,
+      budgetExceeded
+    };
   }
 
   async _activateSortedLoadables(sorted, opts = {}) {
@@ -4874,6 +4980,21 @@ class AgyDaddyDaemon extends EventEmitter {
   }
 
   async stop() {
+    if (this._stoppingPromise) return this._stoppingPromise;
+    this._stoppingPromise = this._performStop().finally(() => {
+      this._stoppingPromise = null;
+    });
+    return this._stoppingPromise;
+  }
+
+  async _performStop() {
+    const stopStartMs = Date.now();
+    const configuredStageTimeout = this.options?.stopStageTimeoutMs;
+    const stageTimeoutMs = Number.isFinite(Number(configuredStageTimeout))
+      ? Math.max(100, Number(configuredStageTimeout))
+      : DEFAULT_STOP_STAGE_TIMEOUT_MS;
+    const stageTimings = {};
+
     this.hostLogger?.info('daemon', 'Daemon stopping', { pid: process.pid });
     this.running = false;
     this.taskEventMonitor?.stop?.();
@@ -4885,37 +5006,72 @@ class AgyDaddyDaemon extends EventEmitter {
       this._activeUpdateWatchdogs.clear();
     }
     this.health.reset();
+
+    let deactivateSummary = { total: 0, timedOutPlugins: [], slowPlugins: [], durationMs: 0, budgetExceeded: false };
     try {
-      await this.injector.disposeAll();
-    } catch {}
-    await this.stopSessionProxyFallback();
-    await this._deactivateActivePluginsInReverseWaves();
-    for (const pluginId of Array.from(this.pluginRedactorDisposers.keys())) {
-      await this._cleanupPluginRegistrations(pluginId);
-    }
-    try { await this.externalAgentManager.disposeAll(); } catch {}
-    try { await this.worktreeSessionRegistry?.dispose?.(); } catch {}
-    try { this.approvalQueue?.dispose?.(); } catch {}
-    try { await this.overlayManager.dispose(); } catch {}
-    await this.bridge.stop();
-    try { this.rpcTransport?.destroy?.(); } catch {}
-    try { destroyCdpAgents(); } catch {}
-    for (const w of Array.from(this._liveWorkers)) {
-      w._intentionalStop = true;
-      try { w.kill('SIGKILL'); } catch {}
-    }
-    this._liveWorkers.clear();
-    try {
-      const livePath = path.join(this.stateDir, '.live-session.json');
-      if (fs.existsSync(livePath)) {
-        const d = safeReadJsonSync(livePath, null, { quarantineCorrupt: false }).data;
-        if (d && Number(d.pid) === process.pid) fs.unlinkSync(livePath);
+      const [injRes, proxyRes] = await Promise.all([
+        runWithTimeout(() => this.injector.disposeAll(), stageTimeoutMs),
+        runWithTimeout(() => this.stopSessionProxyFallback(), stageTimeoutMs)
+      ]);
+      stageTimings.injectorDisposeMs = injRes.durationMs;
+      stageTimings.proxyFallbackMs = proxyRes.durationMs;
+
+      deactivateSummary = await this._deactivateActivePluginsInReverseWaves();
+      stageTimings.pluginsDeactivateMs = deactivateSummary.durationMs;
+
+      const remainingIds = Array.from(this.pluginRedactorDisposers.keys());
+      if (remainingIds.length > 0) {
+        const cleanupRes = await runWithTimeout(
+          () => Promise.allSettled(remainingIds.map((id) => this._cleanupPluginRegistrations(id))),
+          stageTimeoutMs
+        );
+        stageTimings.redactorCleanupMs = cleanupRes.durationMs;
       }
-    } catch {}
-    if (this.lockAcquired) {
-      releaseDaemonLock(this.lockPath);
-      this.lockAcquired = false;
+
+      try { this.approvalQueue?.dispose?.(); } catch {}
+      const [extRes, wtRes, ovRes] = await Promise.all([
+        runWithTimeout(() => this.externalAgentManager.disposeAll(), stageTimeoutMs),
+        runWithTimeout(() => this.worktreeSessionRegistry?.dispose?.(), stageTimeoutMs),
+        runWithTimeout(() => this.overlayManager.dispose(), stageTimeoutMs)
+      ]);
+      stageTimings.externalAgentsMs = extRes.durationMs;
+      stageTimings.worktreeRegistryMs = wtRes.durationMs;
+      stageTimings.overlayDisposeMs = ovRes.durationMs;
+
+      const bridgeRes = await runWithTimeout(() => this.bridge.stop(), stageTimeoutMs);
+      stageTimings.bridgeStopMs = bridgeRes.durationMs;
+      try { this.rpcTransport?.destroy?.(); } catch {}
+      try { destroyCdpAgents(); } catch {}
+    } finally {
+      for (const w of Array.from(this._liveWorkers)) {
+        w._intentionalStop = true;
+        try { w.kill('SIGKILL'); } catch {}
+      }
+      this._liveWorkers.clear();
+      try {
+        const livePath = path.join(this.stateDir, '.live-session.json');
+        if (fs.existsSync(livePath)) {
+          const d = safeReadJsonSync(livePath, null, { quarantineCorrupt: false }).data;
+          if (d && Number(d.pid) === process.pid) fs.unlinkSync(livePath);
+        }
+      } catch {}
+      if (this.lockAcquired) {
+        releaseDaemonLock(this.lockPath);
+        this.lockAcquired = false;
+      }
     }
+
+    const totalDurationMs = Date.now() - stopStartMs;
+    this.hostLogger?.info('daemon', 'Daemon stopped', {
+      pid: process.pid,
+      durationMs: totalDurationMs,
+      deactivatedCount: deactivateSummary.total,
+      timedOutPlugins: deactivateSummary.timedOutPlugins,
+      slowPlugins: deactivateSummary.slowPlugins,
+      budgetExceeded: deactivateSummary.budgetExceeded,
+      stageTimings
+    });
+    return { ok: true, durationMs: totalDurationMs, deactivateSummary, stageTimings };
   }
 }
 

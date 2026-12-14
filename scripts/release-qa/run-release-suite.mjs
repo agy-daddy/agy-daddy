@@ -19,6 +19,7 @@ import {
   writeReleaseReport
 } from './report.mjs';
 import {
+  classifyStageError,
   runHealthcheckStage,
   runPreflightStage,
   runAnchorsStage,
@@ -89,6 +90,8 @@ export async function runReleaseSuite(argv = process.argv.slice(2), deps = {}) {
     rootDir,
     lockAcquired: false,
     lockedVm: null,
+    vmFatalBlock: null,
+    guiBlockResult: null,
     preflightResult: null,
     sshCheckResult: null,
     sshReady: null,
@@ -119,6 +122,44 @@ export async function runReleaseSuite(argv = process.argv.slice(2), deps = {}) {
 
   let timedOut = false;
   let hardTimer = null;
+  const collectedStages = [];
+  let currentStageId = null;
+  let currentStageStartedAt = 0;
+
+  const persistAndEmitReport = (report, extra = {}) => {
+    let written = null;
+    let writeError = null;
+    try {
+      written = writeReleaseReport(opts.outDir, report);
+      report.evidenceFiles.push(
+        { kind: 'JSON 验收报告', path: written.jsonPath, requiresManualPiiReview: false },
+        { kind: 'Markdown 验收报告', path: written.mdPath, requiresManualPiiReview: false }
+      );
+      // Re-write once so report.json/REPORT.md index includes themselves cleanly
+      writeReleaseReport(opts.outDir, report);
+    } catch (wErr) {
+      writeError = wErr;
+      console.error(`[release-qa] 报告落盘失败 (${opts.outDir}): ${wErr?.stack || wErr}`);
+    }
+
+    if (opts.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      console.log(`Agy-Daddy Tier 2 Release QA Verdict: ${report.verdict} (exit=${report.exitCode})`);
+      if (written) {
+        console.log(`Report: ${written.mdPath}`);
+      }
+    }
+
+    return {
+      exitCode: report.exitCode,
+      report,
+      written,
+      ...extra,
+      ...(writeError ? { writeError: writeError.message } : {})
+    };
+  };
+
   const onSignal = async (sig) => {
     await cleanupVm();
     process.exit(sig === 'SIGINT' ? 130 : 143);
@@ -149,10 +190,10 @@ export async function runReleaseSuite(argv = process.argv.slice(2), deps = {}) {
     };
 
     const executeStages = async () => {
-      const stageResults = [];
       for (const stageId of ALL_STAGES) {
+        if (timedOut) break;
         if (!opts.only.includes(stageId)) {
-          stageResults.push({
+          collectedStages.push({
             ...STAGE_METADATA[stageId],
             selected: false,
             status: STAGE_STATUS.SKIPPED,
@@ -161,10 +202,33 @@ export async function runReleaseSuite(argv = process.argv.slice(2), deps = {}) {
           });
           continue;
         }
-        const res = await runners[stageId](ctx, opts, stageDeps);
-        stageResults.push(res);
+        currentStageId = stageId;
+        currentStageStartedAt = Date.now();
+        try {
+          const res = await runners[stageId](ctx, opts, stageDeps);
+          if (timedOut) break;
+          collectedStages.push(res);
+        } catch (stageErr) {
+          if (timedOut) break;
+          const classified = classifyStageError(stageErr);
+          collectedStages.push({
+            ...STAGE_METADATA[stageId],
+            selected: true,
+            status: classified.status,
+            durationMs: Date.now() - currentStageStartedAt,
+            summary: `${classified.code}: ${classified.message}`,
+            details: {
+              code: classified.code,
+              error: classified.message
+            }
+          });
+        } finally {
+          if (!timedOut) {
+            currentStageId = null;
+          }
+        }
       }
-      return stageResults;
+      return collectedStages;
     };
 
     const stages = await Promise.race([executeStages(), timeoutPromise]);
@@ -182,36 +246,103 @@ export async function runReleaseSuite(argv = process.argv.slice(2), deps = {}) {
       evidenceFiles: ctx.evidenceFiles
     });
 
-    const written = writeReleaseReport(opts.outDir, report);
-    report.evidenceFiles.push(
-      { kind: 'JSON 验收报告', path: written.jsonPath, requiresManualPiiReview: false },
-      { kind: 'Markdown 验收报告', path: written.mdPath, requiresManualPiiReview: false }
-    );
-    // Re-write once so report.json/REPORT.md index includes themselves cleanly
-    writeReleaseReport(opts.outDir, report);
-
-    if (opts.json) {
-      console.log(JSON.stringify(report, null, 2));
-    } else {
-      console.log(`Agy-Daddy Tier 2 Release QA Verdict: ${report.verdict} (exit=${report.exitCode})`);
-      console.log(`Report: ${written.mdPath}`);
-    }
-
-    return { exitCode: report.exitCode, report, written };
+    return persistAndEmitReport(report);
   } catch (err) {
     if (hardTimer) clearTimeout(hardTimer);
     const msg = err && err.message ? err.message : String(err);
-    const errReport = {
-      ok: false,
-      timedOut,
-      error: msg
-    };
-    if (opts.json) {
-      console.error(JSON.stringify(errReport, null, 2));
-    } else {
-      console.error(`[release-qa] 执行失败: ${msg}`);
+    const byId = new Map(collectedStages.map((s) => [s.id, s]));
+    const stages = [];
+    let errorRecorded = false;
+
+    for (const stageId of ALL_STAGES) {
+      if (byId.has(stageId)) {
+        stages.push(byId.get(stageId));
+        continue;
+      }
+      if (!opts.only.includes(stageId)) {
+        stages.push({
+          ...STAGE_METADATA[stageId],
+          selected: false,
+          status: STAGE_STATUS.SKIPPED,
+          durationMs: 0,
+          summary: '未选中（--only 过滤）'
+        });
+        continue;
+      }
+      if (stageId === currentStageId) {
+        errorRecorded = true;
+        if (timedOut) {
+          stages.push({
+            ...STAGE_METADATA[stageId],
+            selected: true,
+            status: STAGE_STATUS.BLOCKED,
+            durationMs: Math.max(0, Date.now() - currentStageStartedAt),
+            summary: msg,
+            details: {
+              code: 'RELEASE_QA_TIMEOUT',
+              timedOut: true,
+              error: msg
+            }
+          });
+        } else {
+          const classified = classifyStageError(err);
+          stages.push({
+            ...STAGE_METADATA[stageId],
+            selected: true,
+            status: classified.status,
+            durationMs: Math.max(0, Date.now() - currentStageStartedAt),
+            summary: `${classified.code}: ${classified.message}`,
+            details: {
+              code: classified.code,
+              error: classified.message
+            }
+          });
+        }
+        continue;
+      }
+      stages.push({
+        ...STAGE_METADATA[stageId],
+        selected: true,
+        status: STAGE_STATUS.SKIPPED,
+        durationMs: 0,
+        summary: timedOut ? '因套件硬超时跳过' : '因套件异常跳过'
+      });
     }
-    return { exitCode: 1, error: errReport };
+
+    if (!errorRecorded) {
+      const classified = timedOut
+        ? { status: STAGE_STATUS.BLOCKED, code: 'RELEASE_QA_TIMEOUT', message: msg }
+        : classifyStageError(err);
+      const firstSkipped = stages.find((s) => s.selected !== false && s.status === STAGE_STATUS.SKIPPED);
+      if (firstSkipped) {
+        firstSkipped.status = classified.status;
+        firstSkipped.summary = `${classified.code}: ${classified.message}`;
+        firstSkipped.details = {
+          code: classified.code,
+          ...(timedOut ? { timedOut: true } : {}),
+          error: classified.message
+        };
+      }
+    }
+
+    const gitCommit = deps.gitCommit !== undefined ? deps.gitCommit : getGitHeadShort(rootDir);
+    const report = buildReleaseReport({
+      target: opts.target,
+      gitCommit,
+      outDir: opts.outDir,
+      vm: ctx.lockedVm || opts.vm,
+      environment: ctx.environment,
+      stages,
+      anchorResult: ctx.anchorResult,
+      evidenceFiles: ctx.evidenceFiles,
+      timedOut,
+      suiteError: msg
+    });
+
+    if (!opts.json) {
+      console.error(`[release-qa] 执行${timedOut ? '超时' : '异常'}: ${msg}`);
+    }
+    return persistAndEmitReport(report, timedOut ? { timedOut: true } : { error: msg });
   } finally {
     if (hardTimer) clearTimeout(hardTimer);
     if (deps.registerSignals !== false) {

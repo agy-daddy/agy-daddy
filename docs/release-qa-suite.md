@@ -78,7 +78,9 @@ node scripts/release-qa/run-release-suite.mjs \
 |---|---|---|
 | **`GO`** | `0` | 全部选中阶段均为 `PASS`，且核心 DOM 锚点 100% 命中，可进入发版合并/放行。 |
 | **`NEEDS_DECISION`** | `2` | 无 `FAIL`，但存在 `BLOCKED` 或 `SKIPPED` 阶段（如 VM 锁被占用、TCC 未授权、CDP 端口未开启）。**绝不伪装为 `PASS`**，需人工排查或拍板。 |
-| **`NO-GO`** | `1` | 存在 `FAIL` 阶段（如核心 DOM 锚点 0 匹配漂移、本地健康检查失败、源码同步/冒烟失败），**禁止发版**。 |
+| **`NO-GO`** | `1` | 存在 `FAIL` 阶段（如核心 DOM 锚点 0 匹配漂移、本地健康检查失败、源码同步/冒烟失败、非通道致命异常），**禁止发版**。 |
+
+> **异常与硬超时落盘语义**：无论阶段内捕获到 VM/GUI/TCC/网络通道阻塞（归类为 `BLOCKED`）、非通道致命异常（归类为 `FAIL`），还是触发 `--timeout` 外层硬超时（当前执行阶段记为 `BLOCKED`、其余未执行选中阶段记为 `SKIPPED`；若此前无 `FAIL` 阶段则判定 `NEEDS_DECISION` / exit `2`，若已有 `FAIL` 阶段则保持 `NO-GO` / exit `1`），套件都会向 `--out` 目录强制落盘 `report.json` 与 `REPORT.md`，并在 `finally` 中恢复现场与释放 VM 锁。
 
 > **隐私确认要求**：若 `--out/evidence/cdp-anchors.png` 存在截图，附入发版记录前必须人工打开确认画面中**不含账号、Token、邮件或私人桌面内容**。
 

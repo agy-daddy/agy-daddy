@@ -3,6 +3,7 @@
 
 const fs = require('node:fs');
 const pathCanonicalizer = require('./path-canonicalizer');
+const pathFilterMod = require('./path-filter');
 const worktreeDiscoveryMod = require('./worktree-discovery');
 const sessionOrgCoreMod = require('./session-org-core');
 const worktreeSessionRegistryMod = require('./worktree-session-registry');
@@ -146,6 +147,7 @@ function createWorkspaceOrgRuntime(options = {}) {
   const worktreeDiscovery = worktreeDiscoveryMod.createWorktreeDiscoveryService(options.worktreeOptions);
   return {
     ...pathCanonicalizer,
+    ...pathFilterMod,
     ...worktreeDiscoveryMod,
     ...sessionOrgCoreMod,
     ...worktreeSessionRegistryMod,
@@ -156,6 +158,7 @@ function createWorkspaceOrgRuntime(options = {}) {
 
 module.exports = {
   ...pathCanonicalizer,
+  ...pathFilterMod,
   ...worktreeDiscoveryMod,
   ...sessionOrgCoreMod,
   ...worktreeSessionRegistryMod,

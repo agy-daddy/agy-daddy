@@ -392,3 +392,35 @@ test('readCliTrustedProjects applies allowlist/blocklist (blocklist wins, symlin
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('compilePathFilterRules and matchesPathFilterRules support wildcard-hitting-symlink, hardlinks, and cyclic symlinks', () => {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cli-links-'));
+  try {
+    const extRepo = path.join(tempRoot, 'ext', 'repo-1');
+    const wildcardLink = path.join(tempRoot, 'multica_repo1');
+    const hardSrc = path.join(tempRoot, 'marker-a.txt');
+    const hardDst = path.join(tempRoot, 'marker-b.txt');
+    const loopA = path.join(tempRoot, 'loop-a');
+    const loopB = path.join(tempRoot, 'loop-b');
+
+    fs.mkdirSync(extRepo, { recursive: true });
+    fs.symlinkSync(extRepo, wildcardLink);
+    fs.writeFileSync(hardSrc, 'ok', 'utf8');
+    fs.linkSync(hardSrc, hardDst);
+    fs.symlinkSync(loopB, loopA);
+    fs.symlinkSync(loopA, loopB);
+
+    const realExtRepo = workspaceOrg.canonicalizePath(extRepo);
+    const wildcardRules = compilePathFilterRules(`${tempRoot}/multica_*`, { workspaceOrg });
+    assert.equal(matchesPathFilterRules(wildcardRules, [realExtRepo], { workspaceOrg }), true);
+    assert.equal(matchesPathFilterRules(wildcardRules, [path.join(realExtRepo, 'sub')], { workspaceOrg }), true);
+
+    const hardRules = compilePathFilterRules(hardSrc, { workspaceOrg });
+    assert.equal(matchesPathFilterRules(hardRules, [hardDst], { workspaceOrg }), true);
+
+    const loopRules = compilePathFilterRules(loopA, { workspaceOrg });
+    assert.equal(matchesPathFilterRules(loopRules, [realExtRepo], { workspaceOrg }), false);
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});

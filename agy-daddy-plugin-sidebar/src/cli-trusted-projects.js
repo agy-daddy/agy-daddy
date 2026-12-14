@@ -6,7 +6,30 @@ const os = require('node:os');
 const path = require('node:path');
 
 const IS_CASE_INSENSITIVE_FS = process.platform === 'darwin' || process.platform === 'win32';
-const WINDOWS_DRIVE_PREFIX_RE = /^[A-Za-z]:\//;
+
+let cachedFallbackPathFilter = null;
+function resolvePathFilterMod(workspaceOrg = null) {
+  if (
+    workspaceOrg
+    && typeof workspaceOrg.compilePathFilterRules === 'function'
+    && typeof workspaceOrg.matchesPathFilterRules === 'function'
+    && typeof workspaceOrg.parsePathFilterList === 'function'
+    && typeof workspaceOrg.makePathFilterKey === 'function'
+  ) {
+    return workspaceOrg;
+  }
+  if (!cachedFallbackPathFilter) {
+    if (process.env.AGY_DADDY_HOST_DIR) {
+      try {
+        cachedFallbackPathFilter = require(path.join(process.env.AGY_DADDY_HOST_DIR, 'src', 'core', 'workspace-org', 'path-filter'));
+      } catch {}
+    }
+    if (!cachedFallbackPathFilter) {
+      cachedFallbackPathFilter = require(path.resolve(__dirname, '..', '..', 'agy-daddy-host', 'src', 'core', 'workspace-org', 'path-filter'));
+    }
+  }
+  return cachedFallbackPathFilter;
+}
 
 function resolveCliSettingsPath({ settingsPath = '', homeDir = '', env = process.env } = {}) {
   const explicit = typeof settingsPath === 'string' ? settingsPath.trim() : '';
@@ -19,18 +42,8 @@ function resolveCliSettingsPath({ settingsPath = '', homeDir = '', env = process
   return path.join(resolvedHome, '.gemini', 'antigravity-cli', 'settings.json');
 }
 
-function makeTrustedPathDedupKey(rawPath, { caseInsensitive = IS_CASE_INSENSITIVE_FS } = {}) {
-  const slashed = String(rawPath || '').trim().replace(/\\/g, '/').replace(/\/{2,}/g, '/');
-  if (!slashed) return '';
-  let trimmed = slashed;
-  if (trimmed.length > 1 && !/^[A-Za-z]:\/$/.test(trimmed)) {
-    trimmed = trimmed.replace(/\/+$/, '');
-  }
-  if (WINDOWS_DRIVE_PREFIX_RE.test(trimmed)) {
-    trimmed = trimmed[0].toLowerCase() + trimmed.slice(1);
-    return trimmed.toLowerCase();
-  }
-  return caseInsensitive ? trimmed.toLowerCase() : trimmed;
+function makeTrustedPathDedupKey(rawPath, { caseInsensitive = IS_CASE_INSENSITIVE_FS, workspaceOrg = null } = {}) {
+  return resolvePathFilterMod(workspaceOrg).makePathFilterKey(rawPath, { caseInsensitive });
 }
 
 function parseTrustedWorkspacesFromSettings(rawContent) {
@@ -59,118 +72,48 @@ function parseTrustedWorkspacesFromSettings(rawContent) {
 }
 
 function parsePathFilterList(raw) {
-  const items = Array.isArray(raw) ? raw : String(raw ?? '').split(/[;\r\n]+/);
-  const out = [];
-  const seen = new Set();
-  for (const item of items) {
-    if (typeof item !== 'string') continue;
-    const trimmed = item.trim();
-    if (!trimmed || trimmed.includes('\0') || seen.has(trimmed)) continue;
-    seen.add(trimmed);
-    out.push(trimmed);
-  }
-  return out;
-}
-
-function globKeyToRegExp(key) {
-  const body = key.length > 1 && key.endsWith('/') ? key.slice(0, -1) : (key === '/' ? '' : key);
-  let src = '';
-  for (let i = 0; i < body.length; i += 1) {
-    const ch = body[i];
-    if (ch === '*') {
-      if (body[i + 1] === '*') {
-        src += '.*';
-        i += 1;
-      } else {
-        src += '[^/]*';
-      }
-    } else if (ch === '?') {
-      src += '[^/]';
-    } else {
-      src += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-    }
-  }
-  return new RegExp(`^${src}(?:/.*)?$`);
+  return resolvePathFilterMod().parsePathFilterList(raw);
 }
 
 /**
  * @param {any} raw
- * @param {{ workspaceOrg?: any; homeDir?: string; caseInsensitive?: boolean; platform?: NodeJS.Platform }} [opts]
+ * @param {{ workspaceOrg?: any; homeDir?: string; caseInsensitive?: boolean; platform?: NodeJS.Platform; fsImpl?: typeof fs }} [opts]
  */
 function compilePathFilterRules(raw, {
   workspaceOrg = null,
   homeDir = '',
   caseInsensitive = IS_CASE_INSENSITIVE_FS,
-  platform = process.platform
+  platform = process.platform,
+  fsImpl = null
 } = {}) {
-  const normalizeFn = typeof workspaceOrg?.normalizeLocalPath === 'function'
-    ? workspaceOrg.normalizeLocalPath
-    : (p) => path.resolve(String(p || '').trim());
-  const canonicalizeFn = typeof workspaceOrg?.canonicalizePath === 'function'
-    ? workspaceOrg.canonicalizePath
-    : (p) => p;
-  const resolvedHome = (typeof homeDir === 'string' && homeDir.trim()) ? homeDir.trim() : os.homedir();
-  const rules = [];
-  const seenKeys = new Set();
-  const addKey = (key) => {
-    if (!key || seenKeys.has(key)) return;
-    seenKeys.add(key);
-    rules.push(globKeyToRegExp(key));
-  };
-  const resolveRealPath = (literal) => {
-    try {
-      const norm = normalizeFn(literal);
-      return norm ? (canonicalizeFn(norm) || norm) : '';
-    } catch {
-      return '';
-    }
-  };
-  for (const entry of parsePathFilterList(raw)) {
-    let expanded = entry;
-    if (expanded === '~' || /^~[\\/]/.test(expanded)) {
-      expanded = resolvedHome + expanded.slice(1);
-    }
-    const slashed = expanded.replace(/\\/g, '/');
-    const isWindowsDrive = WINDOWS_DRIVE_PREFIX_RE.test(slashed);
-    const isUncPath = /^\/\/[^/]+\/[^/]+/.test(slashed);
-    const isPosixAbsolute = slashed.startsWith('/');
-    const isAbsoluteLike = isPosixAbsolute || isWindowsDrive;
-    if (!isAbsoluteLike && !slashed.startsWith('*')) continue;
-    addKey(makeTrustedPathDedupKey(slashed, { caseInsensitive }));
-    if (!isAbsoluteLike) continue;
-    const isNativeAbsolute = platform === 'win32'
-      ? (isWindowsDrive || isUncPath)
-      : (isPosixAbsolute && !isWindowsDrive);
-    if (!isNativeAbsolute) continue;
-    const segments = slashed.split('/');
-    const wildcardIdx = segments.findIndex((seg) => /[*?]/.test(seg));
-    let literalPrefix = wildcardIdx < 0 ? slashed : segments.slice(0, wildcardIdx).join('/');
-    if (/^[A-Za-z]:$/.test(literalPrefix)) {
-      literalPrefix += '/';
-    }
-    if (!literalPrefix) continue;
-    const realPrefix = resolveRealPath(literalPrefix);
-    if (!realPrefix) continue;
-    const suffix = wildcardIdx < 0 ? '' : `/${segments.slice(wildcardIdx).join('/')}`;
-    const realSlashed = realPrefix.replace(/\\/g, '/');
-    const trimmedReal = (realSlashed.length > 1 && !/^[A-Za-z]:\/$/.test(realSlashed))
-      ? realSlashed.replace(/\/+$/, '')
-      : realSlashed;
-    const combined = suffix
-      ? (trimmedReal.endsWith('/') ? `${trimmedReal}${suffix.slice(1)}` : `${trimmedReal}${suffix}`)
-      : trimmedReal;
-    addKey(makeTrustedPathDedupKey(combined, { caseInsensitive }));
-  }
-  return rules;
+  return resolvePathFilterMod(workspaceOrg).compilePathFilterRules(raw, {
+    workspaceOrg,
+    homeDir,
+    caseInsensitive,
+    platform,
+    fsImpl
+  });
 }
 
-function matchesPathFilterRules(rules, candidatePaths, { caseInsensitive = IS_CASE_INSENSITIVE_FS } = {}) {
-  if (!Array.isArray(rules) || rules.length === 0) return false;
-  for (const candidate of candidatePaths) {
-    const key = makeTrustedPathDedupKey(candidate, { caseInsensitive });
-    if (key && rules.some((re) => re.test(key))) return true;
-  }
-  return false;
+/**
+ * @param {any[]} rules
+ * @param {string[]} candidatePaths
+ * @param {{ workspaceOrg?: any; homeDir?: string; caseInsensitive?: boolean; platform?: NodeJS.Platform; fsImpl?: any }} [opts]
+ */
+function matchesPathFilterRules(rules, candidatePaths, {
+  workspaceOrg = null,
+  homeDir = '',
+  caseInsensitive = undefined,
+  platform = undefined,
+  fsImpl = null
+} = {}) {
+  return resolvePathFilterMod(workspaceOrg).matchesPathFilterRules(rules, candidatePaths, {
+    workspaceOrg,
+    homeDir,
+    caseInsensitive,
+    platform,
+    fsImpl
+  });
 }
 
 function isAccessibleDirectory(targetPath, fsImpl = fs) {

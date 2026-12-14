@@ -333,3 +333,132 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: ${bgH
     await browser.close();
   }
 });
+
+test('AGYD-242: header 3-icon toolbar alignment, custom tooltip non-clipping, popover positioning, and Snug tap target', async (t) => {
+  const pw = loadPlaywright();
+  if (!pw) {
+    if (process.env.AGY_REQUIRE_PLAYWRIGHT === '1') {
+      assert.fail('Playwright is required when AGY_REQUIRE_PLAYWRIGHT=1');
+    }
+    t.skip('Playwright not installed in this environment');
+    return;
+  }
+
+  const browser = await pw.chromium.launch({ headless: true });
+  try {
+    const cases = [
+      { width: 1280, height: 800, theme: 'dark', compact: false },
+      { width: 1024, height: 680, theme: 'light', compact: false },
+      { width: 390, height: 844, theme: 'dark', compact: true }
+    ];
+
+    for (const c of cases) {
+      const context = await browser.newContext({ viewport: { width: c.width, height: c.height } });
+      const page = await context.newPage();
+      try {
+        await page.setContent(`<!doctype html>
+<html data-agy-theme="${c.theme}"${c.compact ? ' data-agy-compact-viewport="true"' : ''}>
+<head><meta charset="utf-8"><style>
+html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: ${c.theme === 'light' ? '#fff' : '#101010'}; }
+#sb-host { width: ${c.compact ? 260 : 280}px; height: 100%; display: block; }
+</style></head>
+<body><div id="sb-host"></div></body>
+</html>`);
+
+        await page.evaluate(({ shadowCss, compact }) => {
+          const host = document.getElementById('sb-host');
+          if (compact) host.setAttribute('data-agy-compact-viewport', 'true');
+          const shadow = host.attachShadow({ mode: 'open' });
+          const style = document.createElement('style');
+          style.textContent = shadowCss;
+          shadow.appendChild(style);
+          const shell = document.createElement('div');
+          shell.className = 'agy-sb-shell';
+          shell.innerHTML = `
+            <div class="agy-sb-header">
+              <div class="agy-sb-top-row">
+                <span class="agy-sb-title">工作区</span>
+                <div class="agy-sb-toolbar">
+                  <button type="button" class="agy-sb-btn agy-sb-btn-icon" data-action="new-group" data-tooltip-align="center" aria-label="新建分组">
+                    <svg width="13" height="13" viewBox="0 0 16 16"></svg>
+                    <span class="agy-sb-tooltip" role="tooltip">新建分组</span>
+                  </button>
+                  <button type="button" class="agy-sb-btn agy-sb-btn-icon" data-action="new-project" data-tooltip-align="center" aria-label="新建项目">
+                    <svg width="13" height="13" viewBox="0 0 16 16"></svg>
+                    <span class="agy-sb-tooltip" role="tooltip">新建项目</span>
+                  </button>
+                  <button type="button" class="agy-sb-btn agy-sb-btn-icon" data-action="customize-sidebar" data-tooltip-align="end" data-filter-active="true" aria-label="自定义侧边栏">
+                    <svg width="13" height="13" viewBox="0 0 16 16"></svg>
+                    <span class="agy-sb-tooltip" role="tooltip">自定义侧边栏</span>
+                  </button>
+                </div>
+              </div>
+              <input class="agy-sb-search" type="search" placeholder="Search...">
+              <div class="agy-sb-customize-popover" data-popover="customize-sidebar">
+                <div class="agy-sb-customize-header"><span>自定义侧边栏</span></div>
+                <div class="agy-sb-customize-actions">
+                  <button type="button" class="agy-sb-btn agy-sb-customize-action-btn" data-action="refresh-worktrees">刷新工作树</button>
+                </div>
+              </div>
+            </div>`;
+          shadow.appendChild(shell);
+        }, { shadowCss: SHADOW_CSS, compact: c.compact });
+
+        // Hover each header button and check geometry & tooltip bounds
+        const actions = ['new-group', 'new-project', 'customize-sidebar'];
+        const rects = [];
+        for (const act of actions) {
+          const box = await page.evaluate((action) => {
+            const sr = document.getElementById('sb-host').shadowRoot;
+            const btn = sr.querySelector(`button[data-action="${action}"]`);
+            const r = btn.getBoundingClientRect();
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height, top: r.top };
+          }, act);
+          rects.push(box);
+          if (c.compact) {
+            assert.ok(box.width >= 32 && box.height >= 32, `Compact tap target for ${act} must be >= 32x32, got ${box.width}x${box.height}`);
+          } else {
+            assert.equal(Math.round(box.width), 26);
+            assert.equal(Math.round(box.height), 26);
+          }
+
+          await page.mouse.move(box.x, box.y);
+          await page.waitForTimeout(250);
+          const tipCheck = await page.evaluate((action) => {
+            const sr = document.getElementById('sb-host').shadowRoot;
+            const shell = sr.querySelector('.agy-sb-shell').getBoundingClientRect();
+            const btn = sr.querySelector(`button[data-action="${action}"]`);
+            const tip = btn.querySelector('.agy-sb-tooltip');
+            const tipCs = getComputedStyle(tip);
+            const tipRect = tip.getBoundingClientRect();
+            const headerRect = sr.querySelector('.agy-sb-header').getBoundingClientRect();
+            const popRect = sr.querySelector('.agy-sb-customize-popover').getBoundingClientRect();
+            return {
+              opacity: Number(tipCs.opacity),
+              visibility: tipCs.visibility,
+              withinLeft: tipRect.left >= shell.left - 1,
+              withinRight: tipRect.right <= shell.right + 1,
+              withinTop: tipRect.top >= shell.top - 1,
+              popBelowHeader: popRect.top >= headerRect.bottom,
+              popInViewport: popRect.bottom <= window.innerHeight
+            };
+          }, act);
+          assert.ok(tipCheck.opacity >= 0.99, `Tooltip for ${act} must be visible on hover, got opacity ${tipCheck.opacity}`);
+          assert.equal(tipCheck.visibility, 'visible');
+          assert.equal(tipCheck.withinLeft, true, `Tooltip for ${act} clipped on left`);
+          assert.equal(tipCheck.withinRight, true, `Tooltip for ${act} clipped on right`);
+          assert.equal(tipCheck.withinTop, true, `Tooltip for ${act} clipped on top`);
+          assert.equal(tipCheck.popBelowHeader, true, 'Customize popover must open below header');
+          assert.equal(tipCheck.popInViewport, true, 'Customize popover must fit inside viewport');
+        }
+
+        // Single-row alignment check
+        assert.ok(Math.abs(rects[0].top - rects[1].top) <= 1 && Math.abs(rects[1].top - rects[2].top) <= 1, 'Toolbar buttons must align on a single row');
+      } finally {
+        await context.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});

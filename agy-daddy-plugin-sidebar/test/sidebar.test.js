@@ -49,6 +49,20 @@ async function waitFor(predicate, timeoutMs = 2500, intervalMs = 20) {
   return predicate();
 }
 
+function clickRefreshWorktrees(sr) {
+  const popover = sr.querySelector('[data-popover="customize-sidebar"]');
+  const wasClosed = !popover || popover.hidden;
+  if (wasClosed) {
+    sr.querySelector('button[data-action="customize-sidebar"]')?.click();
+  }
+  const btn = sr.querySelector('[data-popover="customize-sidebar"] button[data-action="refresh-worktrees"]');
+  assert.ok(btn, 'Refresh worktrees button must exist inside customize-sidebar popover');
+  btn.click();
+  if (wasClosed) {
+    sr.querySelector('button[data-action="customize-sidebar"]')?.click();
+  }
+}
+
 function initGitRepoWithWorktree(baseDir) {
   const mainRepo = path.join(baseDir, 'repo-main');
   const linkedWt = path.join(baseDir, 'repo-main-feat-alpha');
@@ -405,7 +419,7 @@ test('groups, non-empty delete confirm, collapse persistence, 600ms hover expand
     const bootWithWindow = await callBridge2('/bootstrap', { hostWindowWorkspace: mainRepo });
     assert.equal(bootWithWindow.hostWindowWorkspace, mainRepo);
     const prevWtSessionRow = sr2.querySelector('[data-node-type="session"][data-session-id="ses-wt-1"]');
-    sr2.querySelector('button[data-action="refresh-worktrees"]').click();
+    clickRefreshWorktrees(sr2);
     const freshWtSessionRow = await waitFor(() => {
       const cur = sr2.querySelector('[data-node-type="session"][data-session-id="ses-wt-1"]');
       return cur && cur !== prevWtSessionRow ? cur : null;
@@ -631,9 +645,15 @@ test('i18n: locale bundles have 1:1 key parity and live-switch via state:host.lo
     const sr = enhancedRoot.shadowRoot;
     const headerTitle = sr.querySelector('[data-role="header-title"]');
     const newGroupBtn = sr.querySelector('button[data-action="new-group"]');
+    const newProjectBtn = sr.querySelector('button[data-action="new-project"]');
+    const customizeBtn = sr.querySelector('button[data-action="customize-sidebar"]');
     const searchInput = sr.querySelector('input.agy-sb-search');
     assert.equal(headerTitle.textContent, zh['header.title']);
-    assert.equal(newGroupBtn.textContent, zh['action.newGroup']);
+    assert.equal(newGroupBtn.getAttribute('title'), null);
+    assert.equal(newGroupBtn.getAttribute('aria-label'), zh['action.newGroup']);
+    assert.equal(newGroupBtn.querySelector('.agy-sb-tooltip')?.textContent, zh['action.newGroup']);
+    assert.equal(newProjectBtn.getAttribute('aria-label'), zh['action.newProject']);
+    assert.equal(customizeBtn.getAttribute('aria-label'), zh['customize.title']);
     assert.equal(searchInput.placeholder, zh['search.placeholder']);
 
     // Switch host locale to English dynamically
@@ -643,7 +663,10 @@ test('i18n: locale bundles have 1:1 key parity and live-switch via state:host.lo
       }
     });
     await waitFor(() => headerTitle.textContent === en['header.title']);
-    assert.equal(newGroupBtn.textContent, en['action.newGroup']);
+    assert.equal(newGroupBtn.getAttribute('aria-label'), en['action.newGroup']);
+    assert.equal(newGroupBtn.querySelector('.agy-sb-tooltip')?.textContent, en['action.newGroup']);
+    assert.equal(newProjectBtn.getAttribute('aria-label'), en['action.newProject']);
+    assert.equal(customizeBtn.getAttribute('aria-label'), en['customize.title']);
     assert.equal(searchInput.placeholder, en['search.placeholder']);
     assert.equal(searchInput.getAttribute('aria-label'), en['aria.search']);
     // Persistent header preserves exact search input instance across locale re-render
@@ -660,7 +683,8 @@ test('i18n: locale bundles have 1:1 key parity and live-switch via state:host.lo
       }
     });
     await waitFor(() => headerTitle.textContent === zh['header.title']);
-    assert.equal(newGroupBtn.textContent, zh['action.newGroup']);
+    assert.equal(newGroupBtn.getAttribute('aria-label'), zh['action.newGroup']);
+    assert.equal(newGroupBtn.querySelector('.agy-sb-tooltip')?.textContent, zh['action.newGroup']);
     assert.equal(searchInput.placeholder, zh['search.placeholder']);
     await harness.rendererHost.disposePlugin('test.locale.emitter.zh');
   } finally {
@@ -940,7 +964,7 @@ test('styles & indentation: official tokens, zero view switcher CSS, zero forbid
     const singleP = boot.projects.find((p) => !p.isMultiWorktree);
     const grp = await callBridge('/org/group', { action: 'upsert', name: 'Indent Group' });
     await callBridge('/org/group', { action: 'assign', projectId: multiP.id, groupId: grp.group.id });
-    sr.querySelector('button[data-action="refresh-worktrees"]').click();
+    clickRefreshWorktrees(sr);
 
     const grpRow = await waitFor(() => sr.querySelector(`[data-node-type="group"][data-group-id="${grp.group.id}"]`));
     const groupedProjRow = sr.querySelector(`[data-node-type="project"][data-project-id="${multiP.id}"]`);
@@ -1209,7 +1233,7 @@ test('session time & blue unread dot: tracks running->idle completion time, rend
     currentStatus = 'CASCADE_RUN_STATUS_IDLE';
     currentSteps = 5;
     currentCompleted = new Date(Date.now() - 2 * 60 * 1000).toISOString();
-    sr.querySelector('button[data-action="refresh-worktrees"]').click();
+    clickRefreshWorktrees(sr);
 
     const unreadDot = await waitFor(() => sr.querySelector('[data-session-id="ses-unread-1"] [data-unread="true"].agy-sb-unread-dot'));
     const idleRow = sr.querySelector('[data-node-type="session"][data-session-id="ses-unread-1"]');
@@ -1225,7 +1249,7 @@ test('session time & blue unread dot: tracks running->idle completion time, rend
     sesRow.click();
     await waitFor(() => sr.querySelector('[data-session-id="ses-unread-1"] [data-unread="true"]') === null);
     await new Promise((r) => setTimeout(r, 40));
-    sr.querySelector('button[data-action="refresh-worktrees"]').click();
+    clickRefreshWorktrees(sr);
     await new Promise((r) => setTimeout(r, 60));
     assert.equal(sr.querySelector('[data-session-id="ses-unread-1"] [data-unread="true"]'), null, 'Unread dot must stay cleared after refresh');
   } finally {
@@ -1311,7 +1335,7 @@ test('autoSortByLatestReply: sorts groups, projects, and sessions descending by 
       orderedIds: ['ses-new-1', 'ses-new-2']
     });
 
-    sr.querySelector('button[data-action="refresh-worktrees"]').click();
+    clickRefreshWorktrees(sr);
     await waitFor(() => sr.querySelectorAll('[data-node-type="group"]').length === 2);
 
     // Manual order before enabling autoSortByLatestReply
@@ -1347,7 +1371,7 @@ test('autoSortByLatestReply: sorts groups, projects, and sessions descending by 
       lastModifiedTime: '2026-11-30T05:05:00Z',
       lastCompletedTime: '2026-11-30T05:05:00Z'
     };
-    sr.querySelector('button[data-action="refresh-worktrees"]').click();
+    clickRefreshWorktrees(sr);
     await waitFor(() => sr.querySelector('[data-node-type="session"][data-session-id="ses-old-1"]')?.getAttribute('data-running') === 'true');
     assert.deepEqual(
       Array.from(sr.querySelectorAll('[data-node-type="group"]')).map((el) => el.getAttribute('data-group-id')),
@@ -1368,7 +1392,7 @@ test('autoSortByLatestReply: sorts groups, projects, and sessions descending by 
       lastModifiedTime: '2026-11-30T05:10:00Z',
       lastCompletedTime: '2026-11-30T05:10:00Z'
     };
-    sr.querySelector('button[data-action="refresh-worktrees"]').click();
+    clickRefreshWorktrees(sr);
     await waitFor(() => {
       const ids = Array.from(sr.querySelectorAll('[data-node-type="group"]')).map((el) => el.getAttribute('data-group-id'));
       return ids[0] === gOld.id;
@@ -1546,7 +1570,7 @@ test('custom icons, project ... menu (copy, config, reveal in finder, delete), a
     const gRes = await callBridge('/org/group', { action: 'upsert', name: 'Design Systems' });
     assert.equal(gRes.ok, true);
     const grpId = gRes.group.id;
-    sr.querySelector('button[data-action="refresh-worktrees"]').click();
+    clickRefreshWorktrees(sr);
     const grpRow = await waitFor(() => sr.querySelector(`[data-node-type="group"][data-group-id="${grpId}"]`));
     assert.ok(grpRow.querySelector('.agy-sb-node-icon[data-entity-icon="default"]'));
 
@@ -2190,7 +2214,7 @@ test('Sidebar Item 9: fixed 已归档 group, archive/unarchive preserving previo
     const alphaId = rowAlpha.getAttribute('data-project-id');
     await callBridge('/org/group', { action: 'assign', projectId: alphaId, groupId: gid });
     await callBridge('/org/pin', { type: 'project', id: alphaId, pinned: true, rootPath: dirA, projectName: 'arch-alpha' });
-    sr.querySelector('button[data-action="refresh-worktrees"]').click();
+    clickRefreshWorktrees(sr);
     await waitFor(() => sr.querySelector('[data-section="pinned-projects"]')?.querySelector(`[data-node-type="project"][data-project-id="${alphaId}"]`));
 
     // 3. Archive arch-alpha via '...' menu -> disappears from pinned & Work Group, appears in 已归档
@@ -4105,8 +4129,11 @@ test('worktree i18n switching & fallback, side-channel ghost filtering, relative
     assert.equal(freshTimeEl.textContent, '2分钟前', 'refreshRelativeTimeLabels must advance 刚刚 -> 2分钟前');
 
     // D. Worktree i18n in zh-CN and runtime switch to en -> back to zh-CN
-    const refBtn = sr.querySelector('button[data-action="refresh-worktrees"]');
-    assert.equal(refBtn.getAttribute('title'), zhDict['action.refreshWorktrees']);
+    sr.querySelector('button[data-action="customize-sidebar"]').click();
+    const refBtn = await waitFor(() => sr.querySelector('[data-popover="customize-sidebar"] button[data-action="refresh-worktrees"]'));
+    assert.equal(refBtn.getAttribute('aria-label'), zhDict['action.refreshWorktrees']);
+    assert.equal(refBtn.textContent, zhDict['action.refreshWorktrees']);
+    sr.querySelector('button[data-action="customize-sidebar"]').click();
     const featWtRow = Array.from(sr.querySelectorAll('[data-node-type="worktree"]'))
       .find((r) => r.getAttribute('data-worktree-branch') === 'feat/alpha');
     assert.ok(featWtRow, 'Feature worktree row must exist');
@@ -4116,7 +4143,8 @@ test('worktree i18n switching & fallback, side-channel ghost filtering, relative
 
     // Switch host locale to English -> worktree toolbar & menu update dynamically
     sidebarApi.setLocale({ lang: 'en', bcp47: 'en-US', locale: 'en-US' });
-    await waitFor(() => sr.querySelector('button[data-action="refresh-worktrees"]')?.getAttribute('title') === enDict['action.refreshWorktrees']);
+    await waitFor(() => sr.querySelector('button[data-action="new-group"]')?.getAttribute('aria-label') === enDict['action.newGroup']);
+    assert.equal(sr.querySelector('button[data-action="new-group"]')?.querySelector('.agy-sb-tooltip')?.textContent, enDict['action.newGroup']);
     const wtMenuEn = sr.querySelector('.agy-sb-wt-wrap .agy-sb-menu');
     assert.equal(wtMenuEn.querySelector('button[data-action="remove-worktree"]')?.textContent, enDict['action.removeWorktree']);
     await sidebarApi.refreshRelativeTimeLabels(plus2Min);
@@ -4130,11 +4158,12 @@ test('worktree i18n switching & fallback, side-channel ghost filtering, relative
     // Switch to unsupported locale -> falls back to English
     sidebarApi.setLocale({ lang: 'de-DE', bcp47: 'de-DE', locale: 'de-DE' });
     await new Promise((r) => setTimeout(r, 20));
-    assert.equal(sr.querySelector('button[data-action="refresh-worktrees"]')?.getAttribute('title'), enDict['action.refreshWorktrees']);
+    assert.equal(sr.querySelector('button[data-action="new-group"]')?.getAttribute('aria-label'), enDict['action.newGroup']);
 
     // Switch back to zh-CN
     sidebarApi.setLocale({ lang: 'zh-CN', bcp47: 'zh-CN', locale: 'zh-CN' });
-    await waitFor(() => sr.querySelector('button[data-action="refresh-worktrees"]')?.getAttribute('title') === zhDict['action.refreshWorktrees']);
+    await waitFor(() => sr.querySelector('button[data-action="new-group"]')?.getAttribute('aria-label') === zhDict['action.newGroup']);
+    assert.equal(sr.querySelector('button[data-action="new-group"]')?.querySelector('.agy-sb-tooltip')?.textContent, zhDict['action.newGroup']);
     assert.equal(
       sr.querySelector('.agy-sb-wt-wrap .agy-sb-menu button[data-action="remove-worktree"]')?.textContent,
       zhDict['action.removeWorktree']
@@ -7468,22 +7497,47 @@ test('AGYD-166 v2.39 能力对齐：状态分组、Customize Sidebar、Fork、Mo
     assert.ok(sr.querySelector('[data-badge="wt-origin-native"]'), 'Official native worktree badge must render');
     assert.ok(sr.querySelector(`[data-session-id="${cidForkedChild}"] [data-badge="forked-from"]`), 'ForkedFrom lineage badge must render');
 
-    // 2. Customize Sidebar popover & Status-grouped view
+    // 2. Header 3-icon toolbar, Customize Sidebar popover & Status-grouped view + filter indicator
+    const toolbarEl = sr.querySelector('.agy-sb-toolbar');
+    const toolbarBtns = Array.from(toolbarEl?.children || []);
+    assert.deepEqual(
+      toolbarBtns.map((b) => b.getAttribute('data-action')),
+      ['new-group', 'new-project', 'customize-sidebar']
+    );
+    assert.equal(toolbarEl.querySelector('[data-action="toggle-organize-by"]'), null);
+    assert.equal(toolbarEl.querySelector('[data-action="refresh-worktrees"]'), null);
+    for (const btn of toolbarBtns) {
+      assert.equal(btn.getAttribute('title'), null, 'Header icon buttons must not use native title');
+      assert.ok(btn.getAttribute('aria-label')?.trim().length > 0, 'Header icon button must have aria-label');
+      assert.ok(btn.querySelector('.agy-sb-tooltip')?.textContent?.trim().length > 0, 'Header icon button must have custom tooltip');
+      assert.equal(btn.querySelector('.agy-sb-tooltip')?.textContent?.startsWith('+ '), false, 'Tooltip must not include + prefix');
+    }
+
     const customizeBtn = sr.querySelector('[data-action="customize-sidebar"]');
     assert.ok(customizeBtn, 'Customize Sidebar button must exist');
+    assert.equal(customizeBtn.getAttribute('data-filter-active'), 'false');
     customizeBtn.click();
     const popover = await waitFor(() => {
       const el = sr.querySelector('[data-popover="customize-sidebar"]');
       return el && !el.hidden ? el : null;
     });
+    assert.ok(popover.querySelector('button[data-action="refresh-worktrees"]'), 'Popover must include refresh-worktrees button');
     popover.querySelector('[data-organize-option="status"]').click();
     await waitFor(() => sr.querySelector('.agy-sb-body[data-organize-by="status"]'));
+    assert.equal(customizeBtn.getAttribute('data-filter-active'), 'true');
     assert.ok(sr.querySelector('[data-section="status-group-running"]'), 'Running status group must render');
     assert.ok(sr.querySelector('[data-section="status-group-idle"]'), 'Idle status group must render');
 
-    // Switch back to Projects view
-    sr.querySelector('[data-action="toggle-organize-by"]').click();
+    // Switch back to Projects view -> filter indicator resets to false
+    popover.querySelector('[data-organize-option="projects"]').click();
     await waitFor(() => sr.querySelector('.agy-sb-body[data-organize-by="projects"]'));
+    assert.equal(customizeBtn.getAttribute('data-filter-active'), 'false');
+    // Status filter non-all also activates filter indicator
+    popover.querySelector('[data-filter-option="unread"]').click();
+    await waitFor(() => customizeBtn.getAttribute('data-filter-active') === 'true');
+    popover.querySelector('[data-filter-option="all"]').click();
+    await waitFor(() => customizeBtn.getAttribute('data-filter-active') === 'false');
+    customizeBtn.click();
 
     // 3. ForkConversation & 0-step / user-only-step guard
     const forkOk = await callBridge('/session/fork', {
@@ -7512,7 +7566,7 @@ test('AGYD-166 v2.39 能力对齐：状态分组、Customize Sidebar、Fork、Mo
     // 5. Bidirectional annotations.pinned sync (native unpin -> enhanced unpin)
     assert.ok(sr.querySelector('[data-section="pinned-sessions"] [data-session-id="' + cidRunning + '"]'));
     nativePinnedState[cidRunning] = false;
-    sr.querySelector('[data-action="refresh-worktrees"]').click();
+    clickRefreshWorktrees(sr);
     await waitFor(() => !sr.querySelector('[data-section="pinned-sessions"] [data-session-id="' + cidRunning + '"]'));
 
     // 6. CreateWorktree RPC preference when no custom path is specified

@@ -138,14 +138,16 @@ test('sidebar renderer switches zh-CN <-> en dynamically on state:host.locale@1 
 
     const zhText = collectShadowText(sidebarRoot);
     assert.match(zhText, /工作区/);
-    assert.match(zhText, /\+ 新建分组/);
+    assert.match(zhText, /新建分组/);
+    assert.doesNotMatch(zhText, /\+ 新建分组/);
 
     emitLocale('en');
     await new Promise((r) => setTimeout(r, 30));
 
     const enText = collectShadowText(sidebarRoot);
     assert.match(enText, /Workspaces/);
-    assert.match(enText, /\+ New Group/);
+    assert.match(enText, /New Group/);
+    assert.doesNotMatch(enText, /\+ New Group/);
     assert.equal(/[\u4e00-\u9fff]/.test(enText), false, `Unexpected Chinese in en sidebar: ${enText}`);
 
     emitLocale('zh-CN');

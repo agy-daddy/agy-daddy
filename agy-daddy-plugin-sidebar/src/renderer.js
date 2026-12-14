@@ -30,6 +30,8 @@ const ICON_HOME_SVG = '<svg width="12" height="12" viewBox="0 0 16 16" fill="non
 const ICON_UNREAD_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 7.5v2.75a1.5 1.5 0 0 1-1.5 1.5H5.8l-2.8 2v-9.5A1.5 1.5 0 0 1 4.5 2.75h4.2"/><circle cx="12.25" cy="3.75" r="1.85" fill="currentColor" stroke="none"/></svg>';
 const ICON_SPLIT_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.25" y="2.75" width="4.5" height="10.5" rx="1"/><rect x="9.25" y="2.75" width="4.5" height="6.5" rx="1"/><path d="M11.5 11v3M10 12.5h3"/></svg>';
 const ICON_REFRESH_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.67"/><path d="M13.5 2.5v2.75h-2.75"/></svg>';
+const ICON_NEW_GROUP_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.75" width="5" height="4.5" rx="1"/><rect x="2" y="8.75" width="5" height="4.5" rx="1"/><path d="M9.5 5h4M12 8.75v4.5M9.75 11h4.5"/></svg>';
+const ICON_NEW_PROJECT_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.25A1.25 1.25 0 0 1 3.25 3h3l1.3 1.5h5.2A1.25 1.25 0 0 1 14 5.75v2"/><path d="M8.5 13H3.25A1.25 1.25 0 0 1 2 11.75v-7.5"/><path d="M12.25 9.25v4.5M10 11.5h4.5"/></svg>';
 const ICON_CLOSE_SVG = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
 const ICON_SETTINGS_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.75v1.3M8 12.95v1.3M3.58 3.58l.92.92M11.5 11.5l.92.92M1.75 8h1.3M12.95 8h1.3M3.58 12.42l.92-.92M11.5 4.5l.92-.92"/></svg>';
 const ICON_HOST_SETTINGS_SVG = '<svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -562,7 +564,6 @@ async function mount(ctx) {
   let headerTitleEl = null;
   let newGrpBtnEl = null;
   let newProjBtnEl = null;
-  let refBtnEl = null;
   let searchInputEl = null;
   let navEl = null;
   let customizationsNavBtnEl = null;
@@ -690,8 +691,9 @@ async function mount(ctx) {
   let openSubmenuKey = null;
   let customizePopoverOpen = false;
   let customizeBtnEl = null;
-  let organizeToggleBtnEl = null;
   let customizePopoverEl = null;
+  let worktreeRefreshInFlight = false;
+  let popoverRefreshBtnEl = null;
   let inlineDialog = null; // { kind, ... }
   let guidanceBanner = null; // { cascadeId, worktreePath, windowPath, pcWebUrl }
   let toastBanner = null; // { tone, text, localHideCascadeId? }
@@ -961,6 +963,59 @@ async function mount(ctx) {
     }
   }
 
+  function isCustomFilterActive() {
+    return settings.organizeBy !== 'projects' || settings.statusFilter !== 'all';
+  }
+
+  function syncCustomizeFilterIndicator() {
+    if (!customizeBtnEl) return;
+    customizeBtnEl.setAttribute('data-filter-active', isCustomFilterActive() ? 'true' : 'false');
+  }
+
+  function setHeaderIconButtonLabel(btn, label) {
+    if (!btn) return;
+    btn.setAttribute('aria-label', label);
+    btn.removeAttribute?.('title');
+    const tip = btn.querySelector?.('.agy-sb-tooltip');
+    if (tip) {
+      tip.textContent = label;
+    }
+  }
+
+  function clampTooltipPosition(btn) {
+    if (!btn || !shellEl) return;
+    const tip = btn.querySelector?.('.agy-sb-tooltip');
+    if (!tip?.style?.setProperty || !tip.getBoundingClientRect || !shellEl.getBoundingClientRect) return;
+    tip.style.setProperty('--agy-sb-tooltip-shift', '0px');
+    const shellRect = shellEl.getBoundingClientRect();
+    const tipRect = tip.getBoundingClientRect();
+    if (!shellRect || !tipRect || shellRect.width <= 0 || tipRect.width <= 0) return;
+    const pad = 6;
+    let shift = 0;
+    if (tipRect.left < shellRect.left + pad) {
+      shift = (shellRect.left + pad) - tipRect.left;
+    } else if (tipRect.right > shellRect.right - pad) {
+      shift = (shellRect.right - pad) - tipRect.right;
+    }
+    if (shift !== 0) {
+      tip.style.setProperty('--agy-sb-tooltip-shift', `${Math.round(shift)}px`);
+    }
+  }
+
+  function buildHeaderIconButton({ action, svg, label, tooltipAlign = 'center' }) {
+    const btn = buildIconEl('button', 'agy-sb-btn agy-sb-btn-icon', svg);
+    btn.type = 'button';
+    btn.setAttribute('data-action', action);
+    btn.setAttribute('data-tooltip-align', tooltipAlign);
+    const tip = buildEl('span', 'agy-sb-tooltip', label);
+    tip.setAttribute('role', 'tooltip');
+    btn.appendChild(tip);
+    setHeaderIconButtonLabel(btn, label);
+    btn.addEventListener('mouseenter', () => clampTooltipPosition(btn));
+    btn.addEventListener('focus', () => clampTooltipPosition(btn));
+    return btn;
+  }
+
   function syncHeaderLocale() {
     if (shellEl) {
       shellEl.setAttribute('aria-label', t('aria.sidebar'));
@@ -969,23 +1024,13 @@ async function mount(ctx) {
       headerTitleEl.textContent = t('header.title');
     }
     if (newGrpBtnEl) {
-      newGrpBtnEl.textContent = t('action.newGroup');
+      setHeaderIconButtonLabel(newGrpBtnEl, t('action.newGroup'));
     }
     if (newProjBtnEl) {
-      newProjBtnEl.textContent = t('action.newProject');
-    }
-    if (refBtnEl) {
-      refBtnEl.setAttribute('title', t('action.refreshWorktrees'));
-      refBtnEl.setAttribute('aria-label', t('action.refreshWorktrees'));
+      setHeaderIconButtonLabel(newProjBtnEl, t('action.newProject'));
     }
     if (customizeBtnEl) {
-      customizeBtnEl.setAttribute('title', t('customize.title'));
-      customizeBtnEl.setAttribute('aria-label', t('customize.title'));
-    }
-    if (organizeToggleBtnEl) {
-      const orgLabel = settings.organizeBy === 'status' ? t('customize.organizeStatus') : t('customize.organizeProjects');
-      organizeToggleBtnEl.setAttribute('title', `${t('customize.organizeBy')}: ${orgLabel}`);
-      organizeToggleBtnEl.setAttribute('aria-label', `${t('customize.organizeBy')}: ${orgLabel}`);
+      setHeaderIconButtonLabel(customizeBtnEl, t('customize.title'));
     }
     if (searchInputEl) {
       searchInputEl.placeholder = t('search.placeholder');
@@ -5374,52 +5419,36 @@ async function mount(ctx) {
     topRow.appendChild(headerTitleEl);
 
     const toolbar = buildEl('div', 'agy-sb-toolbar');
-    newGrpBtnEl = buildEl('button', 'agy-sb-btn', t('action.newGroup'));
-    newGrpBtnEl.type = 'button';
-    newGrpBtnEl.setAttribute('data-action', 'new-group');
+    newGrpBtnEl = buildHeaderIconButton({
+      action: 'new-group',
+      svg: ICON_NEW_GROUP_SVG,
+      label: t('action.newGroup'),
+      tooltipAlign: 'center'
+    });
     newGrpBtnEl.addEventListener('click', () => {
       openNewGroupModal();
     });
-
-    refBtnEl = buildIconEl('button', 'agy-sb-btn agy-sb-btn-icon', ICON_REFRESH_SVG);
-    refBtnEl.type = 'button';
-    refBtnEl.setAttribute('title', t('action.refreshWorktrees'));
-    refBtnEl.setAttribute('aria-label', t('action.refreshWorktrees'));
-    refBtnEl.setAttribute('data-action', 'refresh-worktrees');
-    refBtnEl.addEventListener('click', () => void refreshBootstrap({ refreshWorktrees: true }));
-
     toolbar.appendChild(newGrpBtnEl);
 
-    newProjBtnEl = buildEl('button', 'agy-sb-btn', t('action.newProject'));
-    newProjBtnEl.type = 'button';
-    newProjBtnEl.setAttribute('data-action', 'new-project');
+    newProjBtnEl = buildHeaderIconButton({
+      action: 'new-project',
+      svg: ICON_NEW_PROJECT_SVG,
+      label: t('action.newProject'),
+      tooltipAlign: 'center'
+    });
     newProjBtnEl.addEventListener('click', () => {
       openNewProjectModal();
     });
     toolbar.appendChild(newProjBtnEl);
 
-    organizeToggleBtnEl = buildIconEl('button', 'agy-sb-btn agy-sb-btn-icon', ICON_GROUP_SVG);
-    organizeToggleBtnEl.type = 'button';
-    organizeToggleBtnEl.setAttribute('data-action', 'toggle-organize-by');
-    organizeToggleBtnEl.setAttribute('aria-pressed', settings.organizeBy === 'status' ? 'true' : 'false');
-    const orgInitLabel = settings.organizeBy === 'status' ? t('customize.organizeStatus') : t('customize.organizeProjects');
-    organizeToggleBtnEl.setAttribute('title', `${t('customize.organizeBy')}: ${orgInitLabel}`);
-    organizeToggleBtnEl.setAttribute('aria-label', `${t('customize.organizeBy')}: ${orgInitLabel}`);
-    organizeToggleBtnEl.addEventListener('click', async () => {
-      const nextOrganize = settings.organizeBy === 'status' ? 'projects' : 'status';
-      settings.organizeBy = nextOrganize;
-      organizeToggleBtnEl?.setAttribute?.('aria-pressed', nextOrganize === 'status' ? 'true' : 'false');
-      await ctx?.settings?.update?.({ organizeBy: nextOrganize }).catch(() => null);
-      render();
+    customizeBtnEl = buildHeaderIconButton({
+      action: 'customize-sidebar',
+      svg: ICON_SLIDERS_SVG,
+      label: t('customize.title'),
+      tooltipAlign: 'end'
     });
-    toolbar.appendChild(organizeToggleBtnEl);
-
-    customizeBtnEl = buildIconEl('button', 'agy-sb-btn agy-sb-btn-icon', ICON_SLIDERS_SVG);
-    customizeBtnEl.type = 'button';
-    customizeBtnEl.setAttribute('data-action', 'customize-sidebar');
     customizeBtnEl.setAttribute('aria-expanded', customizePopoverOpen ? 'true' : 'false');
-    customizeBtnEl.setAttribute('title', t('customize.title'));
-    customizeBtnEl.setAttribute('aria-label', t('customize.title'));
+    syncCustomizeFilterIndicator();
     customizeBtnEl.addEventListener('click', (e) => {
       e?.stopPropagation?.();
       customizePopoverOpen = !customizePopoverOpen;
@@ -5427,8 +5456,6 @@ async function mount(ctx) {
       syncCustomizePopover();
     });
     toolbar.appendChild(customizeBtnEl);
-
-    toolbar.appendChild(refBtnEl);
     topRow.appendChild(toolbar);
     header.appendChild(topRow);
 
@@ -5449,14 +5476,23 @@ async function mount(ctx) {
     return header;
   }
 
+  function syncPopoverRefreshBtnState() {
+    if (!popoverRefreshBtnEl) return;
+    popoverRefreshBtnEl.disabled = worktreeRefreshInFlight;
+    popoverRefreshBtnEl.setAttribute('data-loading', worktreeRefreshInFlight ? 'true' : 'false');
+    popoverRefreshBtnEl.setAttribute('aria-busy', worktreeRefreshInFlight ? 'true' : 'false');
+  }
+
   function syncCustomizePopover() {
     if (!customizePopoverEl) return;
     customizePopoverEl.hidden = !customizePopoverOpen;
     if (!customizePopoverOpen) {
       customizePopoverEl.textContent = '';
+      popoverRefreshBtnEl = null;
       return;
     }
     customizePopoverEl.textContent = '';
+    popoverRefreshBtnEl = null;
 
     const head = buildEl('div', 'agy-sb-customize-header');
     head.appendChild(buildEl('span', '', t('customize.title')));
@@ -5503,7 +5539,7 @@ async function mount(ctx) {
       settings.organizeBy,
       async (val) => {
         settings.organizeBy = val;
-        organizeToggleBtnEl?.setAttribute?.('aria-pressed', val === 'status' ? 'true' : 'false');
+        syncCustomizeFilterIndicator();
         await ctx?.settings?.update?.({ organizeBy: val }).catch(() => null);
       }
     );
@@ -5536,6 +5572,7 @@ async function mount(ctx) {
       settings.statusFilter,
       async (val) => {
         settings.statusFilter = val;
+        syncCustomizeFilterIndicator();
         await ctx?.settings?.update?.({ statusFilter: val }).catch(() => null);
       }
     );
@@ -5600,6 +5637,25 @@ async function mount(ctx) {
         await refreshBootstrap();
       }
     );
+
+    const actionsWrap = buildEl('div', 'agy-sb-customize-actions');
+    popoverRefreshBtnEl = buildIconEl('button', 'agy-sb-btn agy-sb-customize-action-btn', ICON_REFRESH_SVG);
+    popoverRefreshBtnEl.type = 'button';
+    popoverRefreshBtnEl.setAttribute('data-action', 'refresh-worktrees');
+    popoverRefreshBtnEl.setAttribute('aria-label', t('action.refreshWorktrees'));
+    popoverRefreshBtnEl.appendChild(buildEl('span', '', t('action.refreshWorktrees')));
+    syncPopoverRefreshBtnState();
+    popoverRefreshBtnEl.addEventListener('click', () => {
+      if (worktreeRefreshInFlight) return;
+      worktreeRefreshInFlight = true;
+      syncPopoverRefreshBtnState();
+      void refreshBootstrap({ refreshWorktrees: true }).finally(() => {
+        worktreeRefreshInFlight = false;
+        syncPopoverRefreshBtnState();
+      });
+    });
+    actionsWrap.appendChild(popoverRefreshBtnEl);
+    customizePopoverEl.appendChild(actionsWrap);
   }
 
   function buildNavSection() {
@@ -10743,10 +10799,11 @@ async function mount(ctx) {
         }
         if (nextVals.organizeBy === 'projects' || nextVals.organizeBy === 'status') {
           settings.organizeBy = nextVals.organizeBy;
-          organizeToggleBtnEl?.setAttribute?.('aria-pressed', nextVals.organizeBy === 'status' ? 'true' : 'false');
+          syncCustomizeFilterIndicator();
         }
         if (['all', 'unread', 'running', 'waiting', 'idle'].includes(String(nextVals.statusFilter))) {
           settings.statusFilter = nextVals.statusFilter;
+          syncCustomizeFilterIndicator();
         }
         if (typeof nextVals.worktreeExposureEnabled === 'boolean') {
           settings.worktreeExposureEnabled = nextVals.worktreeExposureEnabled;
@@ -11264,10 +11321,10 @@ async function mount(ctx) {
       headerTitleEl = null;
       newGrpBtnEl = null;
       newProjBtnEl = null;
-      refBtnEl = null;
       customizeBtnEl = null;
-      organizeToggleBtnEl = null;
       customizePopoverEl = null;
+      popoverRefreshBtnEl = null;
+      worktreeRefreshInFlight = false;
       searchInputEl = null;
       navEl = null;
       customizationsNavBtnEl = null;

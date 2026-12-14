@@ -574,6 +574,7 @@ test('阶段抛出非通道致命异常时判定 NO-GO (exit 1) 并强制落盘�
 test('顶层 --timeout 硬超时：落盘含超时记录的报告、退出码与 verdict 一致并释放 VM 锁', async () => {
   const { runner } = await loadSuiteModules();
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-qa-timeout-'));
+  const pendingResolvers = [];
 
   try {
     // 1) 无 FAIL 阶段触发硬超时 -> NEEDS_DECISION (exitCode=2)
@@ -595,7 +596,7 @@ test('顶层 --timeout 硬超时：落盘含超时记录的报告、退出码与
         registerSignals: false,
         gitCommit: 'deadbeef',
         runLocalCommand: () => ({ status: 0, stdout: JSON.stringify({ ok: true, checks: [] }), stderr: '' }),
-        runNativeStage: () => new Promise(() => {})
+        runNativeStage: () => new Promise((resolve) => { pendingResolvers.push(resolve); })
       }
     );
 
@@ -623,14 +624,56 @@ test('顶层 --timeout 硬超时：落盘含超时记录的报告、退出码与
         registerSignals: false,
         gitCommit: 'deadbeef',
         runLocalCommand: () => ({ status: 1, stdout: '', stderr: 'healthcheck boom' }),
-        runNativeStage: () => new Promise(() => {})
+        runNativeStage: () => new Promise((resolve) => { pendingResolvers.push(resolve); })
       }
     );
     assert.equal(resFail.exitCode, 1);
     assert.equal(resFail.report.verdict, 'NO-GO');
     assert.ok(fs.existsSync(path.join(outTimeoutFail, 'report.json')));
     assert.ok(fs.existsSync(path.join(outTimeoutFail, 'REPORT.md')));
+
+    // 3) 独立子进程验证：无活跃 handle 的挂起阶段仍由硬超时定时器保活事件循环并落盘报告（避免 Node 22 事件循环提前排空）
+    const outSubproc = path.join(tmpDir, 'timeout-subprocess');
+    const runnerUrl = pathToFileURL(path.join(SUITE_DIR, 'run-release-suite.mjs')).href;
+    const subScript = [
+      'import(process.env.QA_RUNNER_URL).then(async ({ runReleaseSuite }) => {',
+      '  const res = await runReleaseSuite(',
+      "    ['--out', process.env.QA_OUT_DIR, '--only', 'native', '--timeout', '50', '--json'],",
+      '    {',
+      '      rootDir: process.env.QA_ROOT_DIR,',
+      '      vmUi: {',
+      "        acquireLock: async () => ({ ok: true, vm: 'default' }),",
+      '        restoreClean: async () => ({ ok: true }),',
+      '        releaseLock: () => ({ ok: true })',
+      '      },',
+      '      registerSignals: false,',
+      "      gitCommit: 'deadbeef',",
+      '      runNativeStage: () => new Promise(() => {})',
+      '    }',
+      '  );',
+      '  process.exitCode = res.exitCode;',
+      '});'
+    ].join('\n');
+    const subRes = spawnSync(process.execPath, ['-e', subScript], {
+      cwd: ROOT_DIR,
+      encoding: 'utf8',
+      timeout: 15_000,
+      env: {
+        ...process.env,
+        QA_RUNNER_URL: runnerUrl,
+        QA_OUT_DIR: outSubproc,
+        QA_ROOT_DIR: ROOT_DIR
+      }
+    });
+    assert.equal(subRes.status, 2, `独立子进程硬超时应以 exitCode=2 退出，stderr=${subRes.stderr}`);
+    assert.ok(fs.existsSync(path.join(outSubproc, 'report.json')), '子进程硬超时应落盘 report.json');
+    assert.ok(fs.existsSync(path.join(outSubproc, 'REPORT.md')), '子进程硬超时应落盘 REPORT.md');
+    const subReport = JSON.parse(fs.readFileSync(path.join(outSubproc, 'report.json'), 'utf8'));
+    assert.equal(subReport.verdict, 'NEEDS_DECISION');
+    assert.equal(subReport.exitCode, 2);
+    assert.equal(subReport.timedOut, true);
   } finally {
+    for (const resolve of pendingResolvers) resolve();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

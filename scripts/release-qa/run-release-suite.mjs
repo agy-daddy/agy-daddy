@@ -172,13 +172,12 @@ export async function runReleaseSuite(argv = process.argv.slice(2), deps = {}) {
 
   try {
     const timeoutPromise = new Promise((_, reject) => {
+      // Keep hardTimer ref'd while active so a stalled stage without active I/O handles
+      // cannot drain the Node event loop before the hard timeout fires; finally always clears it.
       hardTimer = setTimeout(() => {
         timedOut = true;
         reject(new Error(`Release QA 总耗时超过硬超时限制 (${opts.timeoutMs}ms)`));
       }, opts.timeoutMs);
-      if (typeof hardTimer.unref === 'function') {
-        hardTimer.unref();
-      }
     });
 
     const runners = {

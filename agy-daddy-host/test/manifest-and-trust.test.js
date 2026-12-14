@@ -189,6 +189,43 @@ test('声明式设置 schema（含可选 actions）与值校验', () => {
   assert.equal(badCondSchema.ok, false);
   assert.ok(badCondSchema.errors.length >= 3);
 
+  const anyOfCondSchema = validateSettingsSchema({
+    fields: [
+      { key: 'includeCliSessions', type: 'boolean', default: false },
+      { key: 'includeCliTrustedProjects', type: 'boolean', default: false },
+      {
+        key: 'cliAllow',
+        type: 'list',
+        default: [],
+        visibleWhen: {
+          anyOf: [
+            { key: 'includeCliSessions', equals: true },
+            { key: 'includeCliTrustedProjects', equals: true }
+          ]
+        }
+      },
+      {
+        key: 'cliBlock',
+        type: 'list',
+        default: [],
+        visibleWhen: [
+          { key: 'includeCliSessions', equals: true },
+          { key: 'includeCliTrustedProjects', equals: true }
+        ]
+      }
+    ]
+  });
+  assert.equal(anyOfCondSchema.ok, true);
+
+  const badAnyOfSchema = validateSettingsSchema({
+    fields: [
+      { key: 'bad1', type: 'string', visibleWhen: { anyOf: [] } },
+      { key: 'bad2', type: 'string', visibleWhen: { anyOf: [{ key: '' }] } }
+    ]
+  });
+  assert.equal(badAnyOfSchema.ok, false);
+  assert.equal(badAnyOfSchema.errors.length, 2);
+
   // multiline string 与 ordered-preset-list schema 校验
   const richSchema = validateSettingsSchema({
     fields: [

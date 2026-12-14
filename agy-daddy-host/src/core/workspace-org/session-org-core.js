@@ -32,6 +32,10 @@ const {
   makeStableProjectId,
   matchWorktreeByLongestPrefix
 } = require('./path-canonicalizer');
+const {
+  compilePathFilterRules,
+  matchesPathFilterRules
+} = require('./path-filter');
 const { sortWorktreeSubgroups, normalizeForkedFrom } = require('./worktree-discovery');
 
 const DEFAULT_SESSION_LIMIT = 50;
@@ -48,6 +52,50 @@ function isCliSessionSource(source, projectId = '') {
   if (src && CLI_SOURCE_RE.test(src)) return true;
   const pid = String(projectId || '').trim().toLowerCase();
   return pid === 'default-cli-project';
+}
+
+function createCliSessionPathMatcher({ cliAllowlist = [], cliBlocklist = [] } = {}) {
+  const filterOpts = {
+    workspaceOrg: { normalizeLocalPath, canonicalizePath }
+  };
+  const allowRules = compilePathFilterRules(cliAllowlist, filterOpts);
+  const blockRules = compilePathFilterRules(cliBlocklist, filterOpts);
+  const hasAllow = allowRules.length > 0;
+  const hasBlock = blockRules.length > 0;
+
+  return {
+    hasAllow,
+    hasBlock,
+    isAllowed(rawInputs = []) {
+      if (!hasAllow && !hasBlock) return true;
+      const candidates = [];
+      const seen = new Set();
+      for (const raw of (Array.isArray(rawInputs) ? rawInputs : [rawInputs])) {
+        if (typeof raw !== 'string' || !raw.trim() || raw.includes('\0')) continue;
+        const trimmed = raw.trim();
+        if (!seen.has(trimmed)) {
+          seen.add(trimmed);
+          candidates.push(trimmed);
+        }
+        const norm = normalizeUriToPath(trimmed);
+        if (norm && !seen.has(norm)) {
+          seen.add(norm);
+          candidates.push(norm);
+        }
+      }
+      if (candidates.length === 0) {
+        // No workspace path: only blocklist -> keep; non-empty allowlist -> filter out
+        return !hasAllow;
+      }
+      if (hasBlock && matchesPathFilterRules(blockRules, candidates, filterOpts)) {
+        return false;
+      }
+      if (hasAllow) {
+        return matchesPathFilterRules(allowRules, candidates, filterOpts);
+      }
+      return true;
+    }
+  };
 }
 const LOCK_STALE_MS = 2000;
 const LOCK_RETRY_WAIT_MS = 10;
@@ -3320,8 +3368,11 @@ function createSessionOrgCore(options = {}) {
     includeCliSessions = false,
     includeCliTrustedProjects = false,
     cliTrustedRoots = [],
+    cliAllowlist = [],
+    cliBlocklist = [],
     limit = DEFAULT_SESSION_LIMIT
   } = {}) {
+    const cliPathMatcher = createCliSessionPathMatcher({ cliAllowlist, cliBlocklist });
     const reconciled = reconcileSessionsLifecycle(rpcSessions);
     const persisted = reconciled.org || loadPersistedOrg();
     const dbRows = loadDbRows();
@@ -3588,6 +3639,9 @@ function createSessionOrgCore(options = {}) {
       const dbGroup = String(row?.group_id || '').trim();
       if (dbGroup) hostGroupIds.add(dbGroup);
       const uris = parseWorkspaceUrisField(row?.workspace_uris);
+      if (isDbCli && !cliPathMatcher.isAllowed(uris)) {
+        continue;
+      }
       const primaryUri = pickPrimaryWorkspaceUri(uris);
       if (primaryUri && !isTempBridgeWorkspace(primaryUri)) {
         registerProject({
@@ -3641,6 +3695,7 @@ function createSessionOrgCore(options = {}) {
         const dbDepth = Number(row?.nesting_depth) || 0;
         if (dbAgent || dbParent || dbDepth > 0) continue;
         const dbUris = parseWorkspaceUrisField(row?.workspace_uris);
+        if (!cliPathMatcher.isAllowed(dbUris)) continue;
         const primaryUri = pickPrimaryWorkspaceUri(dbUris);
         const dbTitle = String(row?.title || '').trim();
         const dbPreview = String(row?.preview || '').replace(/\s+/g, ' ').trim();
@@ -3712,7 +3767,9 @@ function createSessionOrgCore(options = {}) {
       const trajectoryType = String(s.trajectoryType || '').trim() || null;
       const sessionSource = String(s.source || dbRow?.source || '').trim() || null;
       const isCli = Boolean(s.isCli || isCliSessionSource(sessionSource, dbProjectId));
-      const isHiddenCli = Boolean(!includeCliSessions && isCli);
+      const cliCandidatePaths = isCli ? [s.workspaceUri, ...rpcUris, ...dbUris, binding?.workspaceUri, normWsPath].filter(Boolean) : [];
+      const isBlockedCli = Boolean(isCli && !cliPathMatcher.isAllowed(cliCandidatePaths));
+      const isHiddenCli = Boolean((!includeCliSessions && isCli) || isBlockedCli);
       const sessionTags = Array.isArray(s.tags)
         ? s.tags.map((tag) => String(tag || '').trim()).filter(Boolean)
         : [];
@@ -3826,6 +3883,7 @@ function createSessionOrgCore(options = {}) {
         trajectoryType,
         source: sessionSource,
         isCli,
+        ...(isBlockedCli ? { isBlockedCli: true } : {}),
         isSideQuestion,
         isInternalGhost,
         isSubagent
@@ -3892,7 +3950,7 @@ function createSessionOrgCore(options = {}) {
     const visibleSessions = enrichedAll.filter((s) => {
       if (s.isSideQuestion || s.isInternalGhost) return false;
       if (!includeSubagents && s.isSubagent) return false;
-      if (!includeCliSessions && s.isCli) return false;
+      if ((!includeCliSessions || s.isBlockedCli) && s.isCli) return false;
       if (!includeArchived && s.archived) return false;
       return true;
     });
@@ -4015,7 +4073,7 @@ function createSessionOrgCore(options = {}) {
     for (const es of enrichedAll) {
       if (es.isSideQuestion || es.isInternalGhost) continue;
       if (!includeSubagents && es.isSubagent) continue;
-      if (!includeCliSessions && es.isCli) continue;
+      if ((!includeCliSessions || es.isBlockedCli) && es.isCli) continue;
       if (es.archived) {
         archivedIdsUnion.add(es.cascadeId);
       } else if (es.fromConversationService === true) {
@@ -4101,7 +4159,8 @@ function createSessionOrgCore(options = {}) {
     return buildOrgSnapshot(org, opts);
   }
 
-  function getKnownDbWorkspaceRoots({ includeCliSessions = false } = {}) {
+  function getKnownDbWorkspaceRoots({ includeCliSessions = false, cliAllowlist = [], cliBlocklist = [] } = {}) {
+    const cliPathMatcher = createCliSessionPathMatcher({ cliAllowlist, cliBlocklist });
     const rows = loadDbRows();
     const out = [];
     const seen = new Set();
@@ -4111,6 +4170,7 @@ function createSessionOrgCore(options = {}) {
       const isDbCli = isCliSessionSource(dbSource, row?.project_id);
       if ((!includeCliSessions && isDbCli) || dbAgent) continue;
       const uris = parseWorkspaceUrisField(row?.workspace_uris);
+      if (isDbCli && !cliPathMatcher.isAllowed(uris)) continue;
       for (const uri of uris) {
         if (!uri || isTempBridgeWorkspace(uri)) continue;
         const norm = normalizeUriToPath(uri);

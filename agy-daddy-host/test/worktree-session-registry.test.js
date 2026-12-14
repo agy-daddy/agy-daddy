@@ -433,3 +433,40 @@ test('HostGitService createWorktree/removeWorktree and isolated worker plugin in
     fixture.cleanup();
   }
 });
+
+test('WorktreeSessionRegistry exposure filter supports symlinks, wildcard-hitting-symlink, and (dev, ino) aliases', () => {
+  const { isWorktreeExposed } = require('../src/core/workspace-org');
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-wt-exposure-links-'));
+  try {
+    const realWt = path.join(tempRoot, 'real-wt');
+    const linkWt = path.join(tempRoot, 'link-wt');
+    const wildcardHit = path.join(tempRoot, 'multica_wt');
+    fs.mkdirSync(realWt, { recursive: true });
+    fs.symlinkSync(realWt, linkWt);
+    fs.symlinkSync(realWt, wildcardHit);
+
+    const canonWt = fs.realpathSync.native(realWt);
+    assert.equal(isWorktreeExposed(canonWt, { enabled: true, mode: 'whitelist', includePaths: [linkWt] }), true);
+    assert.equal(isWorktreeExposed(linkWt, { enabled: true, mode: 'blacklist', excludePaths: [canonWt] }), false);
+    assert.equal(isWorktreeExposed(canonWt, { enabled: true, mode: 'whitelist', includePaths: [`${tempRoot}/multica_*`] }), true);
+    assert.equal(isWorktreeExposed(canonWt, { enabled: true, mode: 'blacklist', excludePaths: [`${tempRoot}/multica_*`] }), false);
+
+    // Same (dev, ino) alias via custom fsImpl
+    const { compileExposureFilterRules, matchesExposureFilterRules } = require('../src/core/workspace-org/worktree-session-registry');
+    const mockFs = {
+      statSync: (p) => {
+        if (String(p).includes('bind-wt') || String(p).includes('real-wt')) {
+          return { dev: 11n, ino: 222n, isDirectory: () => true };
+        }
+        return { dev: 12n, ino: 222n, isDirectory: () => true };
+      },
+      lstatSync: () => null,
+      realpathSync: Object.assign((p) => p, { native: (p) => p })
+    };
+    const rules = compileExposureFilterRules('/mnt/bind-wt', { fsImpl: mockFs, caseInsensitive: false, platform: 'darwin' });
+    assert.equal(matchesExposureFilterRules(rules, ['/data/real-wt/sub'], { fsImpl: mockFs, caseInsensitive: false, platform: 'darwin' }), true);
+    assert.equal(matchesExposureFilterRules(rules, ['/other/wt'], { fsImpl: mockFs, caseInsensitive: false, platform: 'darwin' }), false);
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});

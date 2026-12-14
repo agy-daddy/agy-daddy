@@ -10,6 +10,12 @@ const {
   canonicalKey,
   matchWorktreeByLongestPrefix
 } = require('./path-canonicalizer');
+const {
+  parsePathFilterList,
+  makePathFilterKey,
+  compilePathFilterRules,
+  matchesPathFilterRules
+} = require('./path-filter');
 const { normalizeForkedFrom } = require('./worktree-discovery');
 
 const WORKTREE_SESSION_BUS_TOPICS = Object.freeze({
@@ -49,19 +55,7 @@ function cloneJson(value) {
 }
 
 function normalizePathFilterList(raw) {
-  const items = Array.isArray(raw)
-    ? raw
-    : (typeof raw === 'string' ? raw.split(/[;\r\n]+/) : []);
-  const out = [];
-  const seen = new Set();
-  for (const item of items) {
-    if (typeof item !== 'string') continue;
-    const trimmed = item.trim();
-    if (!trimmed || trimmed.includes('\0') || seen.has(trimmed)) continue;
-    seen.add(trimmed);
-    out.push(trimmed);
-  }
-  return out;
+  return parsePathFilterList(raw);
 }
 
 function normalizeWorktreeExposureConfig(raw = {}, base = DEFAULT_WORKTREE_EXPOSURE_CONFIG) {
@@ -94,117 +88,32 @@ function normalizeWorktreeExposureConfig(raw = {}, base = DEFAULT_WORKTREE_EXPOS
   };
 }
 
-function makePathFilterKey(rawPath, { caseInsensitive = (process.platform === 'darwin' || process.platform === 'win32') } = {}) {
-  const slashed = String(rawPath || '').trim().replace(/\\/g, '/').replace(/\/{2,}/g, '/');
-  if (!slashed) return '';
-  let trimmed = slashed;
-  if (trimmed.length > 1 && !/^[A-Za-z]:\/$/.test(trimmed)) {
-    trimmed = trimmed.replace(/\/+$/, '');
-  }
-  if (WINDOWS_DRIVE_PREFIX_RE.test(trimmed)) {
-    trimmed = trimmed[0].toLowerCase() + trimmed.slice(1);
-    return trimmed.toLowerCase();
-  }
-  return caseInsensitive ? trimmed.toLowerCase() : trimmed;
-}
-
-function globKeyToRegExp(key) {
-  const body = key.length > 1 && key.endsWith('/') ? key.slice(0, -1) : (key === '/' ? '' : key);
-  let src = '';
-  for (let i = 0; i < body.length; i += 1) {
-    const ch = body[i];
-    if (ch === '*') {
-      if (body[i + 1] === '*') {
-        src += '.*';
-        i += 1;
-      } else {
-        src += '[^/]*';
-      }
-    } else if (ch === '?') {
-      src += '[^/]';
-    } else {
-      src += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-    }
-  }
-  return new RegExp(`^${src}(?:/.*)?$`);
-}
-
 function compileExposureFilterRules(raw, {
   homeDir = '',
   caseInsensitive = (process.platform === 'darwin' || process.platform === 'win32'),
-  platform = process.platform
+  platform = process.platform,
+  fsImpl = null
 } = {}) {
-  const resolvedHome = (typeof homeDir === 'string' && homeDir.trim()) ? homeDir.trim() : os.homedir();
-  const rules = [];
-  const seenKeys = new Set();
-
-  const addKey = (key) => {
-    if (!key || seenKeys.has(key)) return;
-    seenKeys.add(key);
-    rules.push(globKeyToRegExp(key));
-  };
-
-  for (const entry of normalizePathFilterList(raw)) {
-    let expanded = entry;
-    if (expanded === '~' || /^~[\\/]/.test(expanded)) {
-      expanded = resolvedHome + expanded.slice(1);
-    }
-    const slashed = expanded.replace(/\\/g, '/');
-    const isWindowsDrive = WINDOWS_DRIVE_PREFIX_RE.test(slashed);
-    const isUncPath = /^\/\/[^/]+\/[^/]+/.test(slashed);
-    const isPosixAbsolute = slashed.startsWith('/');
-    const isAbsoluteLike = isPosixAbsolute || isWindowsDrive || isUncPath;
-    if (!isAbsoluteLike && !slashed.startsWith('*')) continue;
-
-    addKey(makePathFilterKey(slashed, { caseInsensitive }));
-    if (!isAbsoluteLike) continue;
-
-    const isNativeAbsolute = platform === 'win32'
-      ? (isWindowsDrive || isUncPath)
-      : (isPosixAbsolute && !isWindowsDrive);
-    if (!isNativeAbsolute) continue;
-
-    const segments = slashed.split('/');
-    const wildcardIdx = segments.findIndex((seg) => /[*?]/.test(seg));
-    let literalPrefix = wildcardIdx < 0 ? slashed : segments.slice(0, wildcardIdx).join('/');
-    if (/^[A-Za-z]:$/.test(literalPrefix)) {
-      literalPrefix += '/';
-    }
-    if (!literalPrefix) continue;
-
-    const norm = normalizeLocalPath(literalPrefix);
-    const realPrefix = norm ? (canonicalizePath(norm) || norm) : '';
-    if (!realPrefix) continue;
-
-    const suffix = wildcardIdx < 0 ? '' : `/${segments.slice(wildcardIdx).join('/')}`;
-    const realSlashed = realPrefix.replace(/\\/g, '/');
-    const trimmedReal = (realSlashed.length > 1 && !/^[A-Za-z]:\/$/.test(realSlashed))
-      ? realSlashed.replace(/\/+$/, '')
-      : realSlashed;
-    const combined = suffix
-      ? (trimmedReal.endsWith('/') ? `${trimmedReal}${suffix.slice(1)}` : `${trimmedReal}${suffix}`)
-      : trimmedReal;
-    addKey(makePathFilterKey(combined, { caseInsensitive }));
-  }
-
-  return rules;
+  return compilePathFilterRules(raw, {
+    workspaceOrg: { normalizeLocalPath, canonicalizePath },
+    homeDir,
+    caseInsensitive,
+    platform,
+    fsImpl
+  });
 }
 
 function matchesExposureFilterRules(rules, candidatePaths, {
-  caseInsensitive = (process.platform === 'darwin' || process.platform === 'win32')
+  caseInsensitive = (process.platform === 'darwin' || process.platform === 'win32'),
+  platform = process.platform,
+  fsImpl = null
 } = {}) {
-  if (!Array.isArray(rules) || rules.length === 0) return false;
-  for (const candidate of candidatePaths) {
-    if (!candidate) continue;
-    const key = makePathFilterKey(candidate, { caseInsensitive });
-    if (key && rules.some((re) => re.test(key))) return true;
-    const canon = canonicalizePath(candidate);
-    if (canon && canon !== candidate) {
-      const canonKey = makePathFilterKey(canon, { caseInsensitive });
-      if (canonKey && rules.some((re) => re.test(canonKey))) return true;
-    }
-  }
-  return false;
+  return matchesPathFilterRules(rules, candidatePaths, {
+    workspaceOrg: { normalizeLocalPath, canonicalizePath },
+    caseInsensitive,
+    platform,
+    fsImpl
+  });
 }
 
 function isWorktreeExposed(worktreePath, exposureConfig, {

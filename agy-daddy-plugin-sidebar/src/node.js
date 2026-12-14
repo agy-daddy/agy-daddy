@@ -6,7 +6,12 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { createRemoteProjectProvisioner } = require('./remote-project');
-const { parsePathFilterList, readCliTrustedProjects } = require('./cli-trusted-projects');
+const {
+  parsePathFilterList,
+  compilePathFilterRules,
+  matchesPathFilterRules,
+  readCliTrustedProjects
+} = require('./cli-trusted-projects');
 const zhCNLocale = require('../locales/zh-CN.json');
 const enUSLocale = require('../locales/en.json');
 
@@ -1772,7 +1777,36 @@ async function activate(host) {
     }
   }
 
-  function collectAllowedRoots(persistedOrg, rpcSessions = [], { includeCliTrustedProjects = false } = {}) {
+  function isCliSessionAllowed(session, filterRules) {
+    if (!session?.isCli) return true;
+    const allowRules = filterRules?.allowRules || [];
+    const blockRules = filterRules?.blockRules || [];
+    if (allowRules.length === 0 && blockRules.length === 0) return true;
+    const candidates = [];
+    const pushCand = (raw) => {
+      if (typeof raw !== 'string' || !raw.trim() || raw.includes('\0')) return;
+      candidates.push(raw.trim());
+      const norm = workspaceOrg.normalizeUriToPath?.(raw) || workspaceOrg.normalizeLocalPath?.(raw);
+      if (norm) candidates.push(norm);
+    };
+    if (session.workspaceUri) pushCand(session.workspaceUri);
+    if (Array.isArray(session.workspaces)) {
+      for (const ws of session.workspaces) {
+        pushCand(ws?.workspaceFolderAbsoluteUri || ws?.workspaceUri);
+      }
+    }
+    if (candidates.length === 0) return allowRules.length === 0;
+    const matchOpts = { workspaceOrg };
+    if (blockRules.length > 0 && matchesPathFilterRules(blockRules, candidates, matchOpts)) {
+      return false;
+    }
+    if (allowRules.length > 0) {
+      return matchesPathFilterRules(allowRules, candidates, matchOpts);
+    }
+    return true;
+  }
+
+  function collectAllowedRoots(persistedOrg, rpcSessions = [], { includeCliTrustedProjects = false, cliFilterRules = null } = {}) {
     const seeds = [];
     const seen = new Set();
     const pushSeed = (raw) => {
@@ -1795,6 +1829,7 @@ async function activate(host) {
       }
     }
     for (const s of (Array.isArray(rpcSessions) ? rpcSessions : [])) {
+      if (cliFilterRules && !isCliSessionAllowed(s, cliFilterRules)) continue;
       if (s?.workspaceUri) pushSeed(s.workspaceUri);
       if (Array.isArray(s?.workspaces)) {
         for (const ws of s.workspaces) {
@@ -1859,6 +1894,10 @@ async function activate(host) {
         : settingsCliFilterLists.blocklist
     };
     const cliTrustedSignature = makeCliTrustedSignature(includeCliTrustedProjects, cliTrustedFilterLists);
+    const compiledCliFilterRules = {
+      allowRules: compilePathFilterRules(cliTrustedFilterLists.allowlist, { workspaceOrg }),
+      blockRules: compilePathFilterRules(cliTrustedFilterLists.blocklist, { workspaceOrg })
+    };
     const refreshWorktrees = Boolean(body.refreshWorktrees);
     const orgOnlyRequested = Boolean(body.orgOnly);
     const skipWorktrees = (Boolean(body.skipWorktrees) || (orgOnlyRequested && externalOrgDirty)) && !refreshWorktrees;
@@ -1893,6 +1932,7 @@ async function activate(host) {
         if (cliRoot) seedRoots.push(cliRoot);
       }
       for (const s of rpcRes.sessions) {
+        if (!isCliSessionAllowed(s, compiledCliFilterRules)) continue;
         if (s.workspaceUri) seedRoots.push(s.workspaceUri);
         if (Array.isArray(s.workspaces)) {
           for (const ws of s.workspaces) {
@@ -1902,7 +1942,11 @@ async function activate(host) {
         }
       }
       if (typeof sessionOrgCore.getKnownDbWorkspaceRoots === 'function') {
-        for (const dbRoot of sessionOrgCore.getKnownDbWorkspaceRoots({ includeCliSessions })) {
+        for (const dbRoot of sessionOrgCore.getKnownDbWorkspaceRoots({
+          includeCliSessions,
+          cliAllowlist: cliTrustedFilterLists.allowlist,
+          cliBlocklist: cliTrustedFilterLists.blocklist
+        })) {
           if (dbRoot) seedRoots.push(dbRoot);
         }
       }
@@ -1928,6 +1972,7 @@ async function activate(host) {
         unknownRoots.push(norm);
       };
       for (const s of rpcRes.sessions) {
+        if (!isCliSessionAllowed(s, compiledCliFilterRules)) continue;
         if (s.workspaceUri) maybeQueueUnknown(s.workspaceUri);
         if (Array.isArray(s.workspaces)) {
           for (const ws of s.workspaces) {
@@ -1944,7 +1989,9 @@ async function activate(host) {
       }
     }
 
-    const allowedRoots = collectAllowedRoots(persisted, rpcRes.sessions);
+    const allowedRoots = collectAllowedRoots(persisted, rpcRes.sessions, {
+      cliFilterRules: compiledCliFilterRules
+    });
     lastBootstrapCliTrustedSignature = cliTrustedSignature;
     let enriched = sessionOrgCore.enrichSessionsAndOrg({
       rpcSessions: rpcRes.sessions,
@@ -1953,6 +2000,8 @@ async function activate(host) {
       includeCliSessions,
       includeCliTrustedProjects,
       cliTrustedRoots,
+      cliAllowlist: cliTrustedFilterLists.allowlist,
+      cliBlocklist: cliTrustedFilterLists.blocklist,
       limit: 500
     });
 
@@ -1977,6 +2026,8 @@ async function activate(host) {
           includeCliSessions,
           includeCliTrustedProjects,
           cliTrustedRoots,
+          cliAllowlist: cliTrustedFilterLists.allowlist,
+          cliBlocklist: cliTrustedFilterLists.blocklist,
           limit: 500
         });
       }
@@ -2015,6 +2066,8 @@ async function activate(host) {
           includeCliSessions,
           includeCliTrustedProjects,
           cliTrustedRoots,
+          cliAllowlist: cliTrustedFilterLists.allowlist,
+          cliBlocklist: cliTrustedFilterLists.blocklist,
           limit: 500
         });
       }
@@ -3903,8 +3956,8 @@ async function activate(host) {
       const title = typeof payload?.title === 'string' && payload.title.trim()
         ? payload.title.trim()
         : (fieldKey === 'cliTrustedProjectsBlocklist'
-          ? (isEn ? 'Select CLI Project Blocklist Folder' : '选择 CLI 项目黑名单目录')
-          : (isEn ? 'Select CLI Project Allowlist Folder' : '选择 CLI 项目白名单目录'));
+          ? (isEn ? 'Select CLI Blocklist Folder' : '选择 CLI 黑名单目录')
+          : (isEn ? 'Select CLI Allowlist Folder' : '选择 CLI 白名单目录'));
       return remoteProvisioner.pickLocalDirectory({ defaultPath, title });
     }));
 

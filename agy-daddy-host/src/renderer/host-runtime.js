@@ -13659,14 +13659,24 @@
 
       const fields = Array.isArray(schema?.fields) ? schema.fields : [];
       const currentValues = getPluginSettings(p.id);
+      const evalVisibleCondition = (cond, values = {}) => {
+        if (!cond || !isPlainObject(cond) || typeof cond.key !== 'string') return true;
+        const actual = values[cond.key];
+        if (Array.isArray(cond.in)) return cond.in.includes(actual);
+        if (Object.prototype.hasOwnProperty.call(cond, 'equals')) return actual === cond.equals;
+        if (Object.prototype.hasOwnProperty.call(cond, 'notEquals')) return actual !== cond.notEquals;
+        return true;
+      };
       const isFieldVisible = (field, values = {}) => {
         const vw = field?.visibleWhen;
-        if (!vw || !isPlainObject(vw) || typeof vw.key !== 'string') return true;
-        const actual = values[vw.key];
-        if (Array.isArray(vw.in)) return vw.in.includes(actual);
-        if (Object.prototype.hasOwnProperty.call(vw, 'equals')) return actual === vw.equals;
-        if (Object.prototype.hasOwnProperty.call(vw, 'notEquals')) return actual !== vw.notEquals;
-        return true;
+        if (!vw) return true;
+        if (Array.isArray(vw)) {
+          return vw.length === 0 || vw.some((cond) => evalVisibleCondition(cond, values));
+        }
+        if (isPlainObject(vw) && Array.isArray(vw.anyOf)) {
+          return vw.anyOf.length === 0 || vw.anyOf.some((cond) => evalVisibleCondition(cond, values));
+        }
+        return evalVisibleCondition(vw, values);
       };
       const visibleFields = fields.filter((f) => isFieldVisible(f, currentValues));
       const invalidatePluginDynamicPresets = (targetPluginId) => {

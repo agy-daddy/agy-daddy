@@ -573,13 +573,22 @@ function validateSettingsSchema(schema) {
     }
     if (field.visibleWhen !== undefined) {
       const vw = field.visibleWhen;
-      const hasCondition = isPlainObject(vw) && (
-        Object.prototype.hasOwnProperty.call(vw, 'equals') ||
-        Object.prototype.hasOwnProperty.call(vw, 'notEquals') ||
-        (Array.isArray(vw.in) && vw.in.length > 0)
-      );
-      if (!isPlainObject(vw) || typeof vw.key !== 'string' || !vw.key.trim() || !hasCondition) {
-        errors.push(`visibleWhen for ${field.key} must be an object with key and equals/notEquals/in`);
+      const isSingleCondition = (cond) => isPlainObject(cond)
+        && typeof cond.key === 'string'
+        && Boolean(cond.key.trim())
+        && (
+          Object.prototype.hasOwnProperty.call(cond, 'equals')
+          || Object.prototype.hasOwnProperty.call(cond, 'notEquals')
+          || (Array.isArray(cond.in) && cond.in.length > 0)
+        );
+      const anyOfList = Array.isArray(vw)
+        ? vw
+        : (isPlainObject(vw) && Array.isArray(vw.anyOf) ? vw.anyOf : null);
+      const isValid = anyOfList
+        ? (anyOfList.length > 0 && anyOfList.every((cond) => isSingleCondition(cond)))
+        : isSingleCondition(vw);
+      if (!isValid) {
+        errors.push(`visibleWhen for ${field.key} must be an object with key and equals/notEquals/in, or anyOf array of conditions`);
       }
     }
   }

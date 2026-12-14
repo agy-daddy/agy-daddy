@@ -7537,3 +7537,240 @@ test('AGYD-166 v2.39 能力对齐：状态分组、Customize Sidebar、Fork、Mo
     fs.rmSync(tempRepos, { recursive: true, force: true });
   }
 });
+
+test('cliTrustedProjectsAllowlist/Blocklist filter includeCliSessions (RPC + DB) and includeCliTrustedProjects with symlinks without affecting desktop', async () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const tempRepos = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-sb-cli-session-filter-'));
+  const prevOrgPath = process.env.AGY_DADDY_SESSION_ORG_PATH;
+  const prevCliSettingsPath = process.env.AGY_DADDY_CLI_SETTINGS_PATH;
+  const prevDbPath = process.env.AGY_DADDY_CONVERSATION_DB_PATH;
+  let harness = null;
+
+  try {
+    const desktopDir = path.join(tempRepos, 'desktop-repo');
+    const cliAllowedDir = path.join(tempRepos, 'cli-allowed');
+    const cliBlockedRealDir = path.join(tempRepos, 'cli-blocked-real');
+    const cliBlockedLinkDir = path.join(tempRepos, 'cli-blocked-link');
+    const cliDbBlockedDir = path.join(tempRepos, 'cli-db-blocked');
+    const cliTrustedOnlyDir = path.join(tempRepos, 'cli-trusted-only');
+    for (const d of [desktopDir, cliAllowedDir, cliBlockedRealDir, cliDbBlockedDir, cliTrustedOnlyDir]) {
+      fs.mkdirSync(d, { recursive: true });
+    }
+    fs.symlinkSync(cliBlockedRealDir, cliBlockedLinkDir);
+
+    const desktopReal = realPath(desktopDir);
+    const cliAllowedReal = realPath(cliAllowedDir);
+    const cliBlockedReal = realPath(cliBlockedRealDir);
+    const cliDbBlockedReal = realPath(cliDbBlockedDir);
+    const cliTrustedOnlyReal = realPath(cliTrustedOnlyDir);
+
+    const cliSettingsFile = path.join(tempRepos, 'cli-settings.json');
+    const rawCliSettings = JSON.stringify({
+      trustedWorkspaces: [cliAllowedReal, cliBlockedReal, cliTrustedOnlyReal]
+    }, null, 2);
+    fs.writeFileSync(cliSettingsFile, rawCliSettings, 'utf8');
+    process.env.AGY_DADDY_CLI_SETTINGS_PATH = cliSettingsFile;
+
+    const dbPath = path.join(tempRepos, 'conversation_summaries.db');
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        preview TEXT NOT NULL DEFAULT '',
+        step_count INTEGER NOT NULL DEFAULT 0,
+        last_modified_time TEXT NOT NULL DEFAULT '',
+        workspace_uris TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL DEFAULT '',
+        project_id TEXT NOT NULL DEFAULT '',
+        agent_name TEXT NOT NULL DEFAULT '',
+        parent_conversation_id TEXT NOT NULL DEFAULT '',
+        nesting_depth INTEGER NOT NULL DEFAULT 0,
+        group_id TEXT NOT NULL DEFAULT ''
+      );
+    `);
+    const insertDb = db.prepare(`
+      INSERT INTO conversation_summaries (conversation_id, title, step_count, last_modified_time, workspace_uris, status, source, project_id, agent_name)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    insertDb.run(
+      'cid-cli-db-blocked',
+      'CLI DB Blocked Session',
+      3,
+      '2026-12-01T11:00:00Z',
+      JSON.stringify([url.pathToFileURL(cliDbBlockedReal).href]),
+      'CASCADE_RUN_STATUS_IDLE',
+      'CORTEX_TRAJECTORY_SOURCE_CLI',
+      'default-cli-project',
+      ''
+    );
+    insertDb.run(
+      'cid-cli-db-allowed',
+      'CLI DB Allowed Session',
+      3,
+      '2026-12-01T11:05:00Z',
+      JSON.stringify([url.pathToFileURL(cliAllowedReal).href]),
+      'CASCADE_RUN_STATUS_IDLE',
+      'CORTEX_TRAJECTORY_SOURCE_CLI',
+      'default-cli-project',
+      ''
+    );
+    db.close();
+    process.env.AGY_DADDY_CONVERSATION_DB_PATH = dbPath;
+
+    const { doc, aside } = seedSidebarDocument([
+      { cascadeId: 'cid-desktop-1', title: 'Desktop Session' }
+    ]);
+
+    harness = createMockHostHarness({
+      document: doc,
+      initialSettings: {
+        includeCliSessions: true,
+        includeCliTrustedProjects: false,
+        cliTrustedProjectsAllowlist: [],
+        cliTrustedProjectsBlocklist: [cliBlockedLinkDir, cliDbBlockedReal]
+      },
+      onRpc: (method) => {
+        if (method === 'GetAllCascadeTrajectories') {
+          return {
+            trajectorySummaries: {
+              'cid-desktop-1': {
+                summary: 'Desktop Session',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                source: 'CORTEX_TRAJECTORY_SOURCE_CASCADE_CLIENT',
+                stepCount: 2,
+                lastModifiedTime: '2026-12-01T12:00:00Z',
+                workspaces: [{ workspaceFolderAbsoluteUri: url.pathToFileURL(desktopReal).href }]
+              },
+              'cid-cli-rpc-allowed': {
+                summary: 'CLI RPC Allowed',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                source: 'CORTEX_TRAJECTORY_SOURCE_CLI',
+                stepCount: 2,
+                lastModifiedTime: '2026-12-01T12:01:00Z',
+                workspaces: [{ workspaceFolderAbsoluteUri: url.pathToFileURL(cliAllowedReal).href }]
+              },
+              'cid-cli-rpc-blocked': {
+                summary: 'CLI RPC Blocked',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                source: 'CORTEX_TRAJECTORY_SOURCE_CLI',
+                stepCount: 2,
+                lastModifiedTime: '2026-12-01T12:02:00Z',
+                workspaces: [{ workspaceFolderAbsoluteUri: url.pathToFileURL(cliBlockedReal).href }]
+              },
+              'cid-cli-rpc-nows': {
+                summary: 'CLI RPC No Workspace',
+                status: 'CASCADE_RUN_STATUS_IDLE',
+                source: 'CORTEX_TRAJECTORY_SOURCE_CLI',
+                stepCount: 2,
+                lastModifiedTime: '2026-12-01T12:03:00Z',
+                workspaces: []
+              }
+            }
+          };
+        }
+        if (method === 'product.v1.ConversationService/ListConversations') {
+          return {
+            conversations: [
+              {
+                id: 'cid-desktop-1',
+                title: 'Desktop Session',
+                workspaceUris: [url.pathToFileURL(desktopReal).href],
+                lastModifiedTime: '2026-12-01T12:00:00Z'
+              }
+            ]
+          };
+        }
+        return { ok: true };
+      }
+    });
+    process.env.AGY_DADDY_SESSION_ORG_PATH = path.join(harness.tempRoot, 'session-org.json');
+    const { port } = await harness.bridge.start(0);
+    harness.rendererHost.configure({ bridgePort: port });
+    await harness.loadAndRunPlugin(PLUGIN_DIR);
+
+    const token = harness.bridge.getPluginToken('agy-daddy.sidebar');
+    const callBridge = async (subPath, payload) => {
+      const resp = await fetch(`http://127.0.0.1:${harness.bridge.port}/plugins/agy-daddy.sidebar${subPath}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-AGY-Plugin-Token': token },
+        body: JSON.stringify(payload)
+      });
+      return resp.json();
+    };
+
+    const sr = (await waitFor(() => aside.querySelector('#agy-sidebar-enhanced-root'))).shadowRoot;
+    const hasSession = (id) => Boolean(sr.querySelector(`[data-session-id="${id}"]`));
+
+    const createManualRes = await callBridge('/org/project', {
+      action: 'create',
+      rootPath: desktopReal,
+      name: 'desktop-repo'
+    });
+    assert.equal(createManualRes.ok, true);
+
+    // Mode 1: only includeCliSessions=true, blocklist uses symlink & realpath
+    await waitFor(() => hasSession('cid-desktop-1') && hasSession('cid-cli-rpc-allowed') && hasSession('cid-cli-db-allowed'));
+    assert.equal(hasSession('cid-cli-rpc-blocked'), false, 'symlink blocklist must hide realpath CLI RPC session');
+    assert.equal(hasSession('cid-cli-db-blocked'), false, 'blocklist must hide CLI DB session');
+    const bootOnlyBlock = await callBridge('/bootstrap', {
+      includeCliSessions: true,
+      includeCliTrustedProjects: false,
+      cliTrustedProjectsAllowlist: [],
+      cliTrustedProjectsBlocklist: [cliBlockedLinkDir, cliDbBlockedReal]
+    });
+    assert.equal(
+      bootOnlyBlock.sessions.some((s) => s.cascadeId === 'cid-cli-rpc-nows'),
+      true,
+      'no-workspace CLI session must remain when only blocklist is set'
+    );
+    assert.equal(bootOnlyBlock.projects.some((p) => p.name === 'cli-blocked-real' || p.rootPath === cliBlockedReal), false, 'blocked CLI session must not create phantom project');
+    assert.equal(bootOnlyBlock.projects.some((p) => p.name === 'cli-db-blocked' || p.rootPath === cliDbBlockedReal), false, 'blocked CLI DB session must not create phantom project');
+    assert.equal(bootOnlyBlock.projects.some((p) => p.name === 'desktop-repo' || p.rootPath === desktopReal), true, 'desktop project must remain visible');
+
+    // Update settings dynamically: set non-empty allowlist (including cliBlockedReal to verify blocklist wins)
+    await harness.updatePluginSettings('agy-daddy.sidebar', {
+      cliTrustedProjectsAllowlist: [cliAllowedReal, cliBlockedReal],
+      cliTrustedProjectsBlocklist: [cliBlockedLinkDir, cliDbBlockedReal]
+    });
+    const bootAllowAndBlock = await callBridge('/bootstrap', {
+      includeCliSessions: true,
+      includeCliTrustedProjects: false,
+      cliTrustedProjectsAllowlist: [cliAllowedReal, cliBlockedReal],
+      cliTrustedProjectsBlocklist: [cliBlockedLinkDir, cliDbBlockedReal]
+    });
+    assert.equal(
+      bootAllowAndBlock.sessions.some((s) => s.cascadeId === 'cid-cli-rpc-nows'),
+      false,
+      'no-workspace CLI session must be filtered out when allowlist is non-empty'
+    );
+    assert.equal(bootAllowAndBlock.sessions.some((s) => s.cascadeId === 'cid-desktop-1'), true, 'desktop session unaffected by CLI allowlist');
+    assert.equal(bootAllowAndBlock.sessions.some((s) => s.cascadeId === 'cid-cli-rpc-allowed'), true);
+    assert.equal(bootAllowAndBlock.sessions.some((s) => s.cascadeId === 'cid-cli-db-allowed'), true);
+    assert.equal(bootAllowAndBlock.sessions.some((s) => s.cascadeId === 'cid-cli-rpc-blocked'), false, 'blocklist must win over allowlist');
+    assert.equal(bootAllowAndBlock.sessions.some((s) => s.cascadeId === 'cid-cli-db-blocked'), false, 'blocklist must hide CLI DB session');
+
+    // Mode 2: enable includeCliTrustedProjects too and verify cli-trusted-only is filtered out by allowlist
+    await harness.updatePluginSettings('agy-daddy.sidebar', { includeCliTrustedProjects: true });
+    const bootMode2 = await callBridge('/bootstrap', {
+      includeCliSessions: true,
+      includeCliTrustedProjects: true,
+      cliTrustedProjectsAllowlist: [cliAllowedReal, cliBlockedReal],
+      cliTrustedProjectsBlocklist: [cliBlockedLinkDir, cliDbBlockedReal]
+    });
+    assert.equal(bootMode2.projects.some((p) => p.rootPath === cliTrustedOnlyReal), false);
+    assert.equal(bootMode2.projects.some((p) => p.rootPath === cliAllowedReal), true);
+
+    assert.equal(fs.readFileSync(cliSettingsFile, 'utf8'), rawCliSettings, 'CLI settings.json must never be modified');
+  } finally {
+    if (prevOrgPath === undefined) delete process.env.AGY_DADDY_SESSION_ORG_PATH;
+    else process.env.AGY_DADDY_SESSION_ORG_PATH = prevOrgPath;
+    if (prevCliSettingsPath === undefined) delete process.env.AGY_DADDY_CLI_SETTINGS_PATH;
+    else process.env.AGY_DADDY_CLI_SETTINGS_PATH = prevCliSettingsPath;
+    if (prevDbPath === undefined) delete process.env.AGY_DADDY_CONVERSATION_DB_PATH;
+    else process.env.AGY_DADDY_CONVERSATION_DB_PATH = prevDbPath;
+    if (harness) await harness.cleanup();
+    fs.rmSync(tempRepos, { recursive: true, force: true });
+  }
+});

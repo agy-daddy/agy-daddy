@@ -1696,6 +1696,78 @@ test('插件设置详情页支持 visibleWhen 条件显隐与 writeOnly 仅写�
   }
 });
 
+test('插件设置详情页支持 visibleWhen.anyOf 多条件 OR 显隐并兼容单条件', async () => {
+  const doc = createMockDocument();
+  const host = createHostRuntime({
+    document: doc,
+    window: { location: { href: 'https://127.0.0.1:51410/' } },
+    anchorsRegistry: buildFullAnchorsRegistry(),
+    pluginMeta: {
+      'agy-daddy.or-vis': {
+        id: 'agy-daddy.or-vis',
+        displayName: 'OR Visibility Demo',
+        version: '1.0.0',
+        trustLevel: 'T0',
+        settingsValues: { flagA: false, flagB: false, singleTarget: '', anyOfTarget: '' },
+        settingsSchema: {
+          fields: [
+            { key: 'flagA', type: 'boolean', default: false, label: 'Flag A' },
+            { key: 'flagB', type: 'boolean', default: false, label: 'Flag B' },
+            {
+              key: 'singleTarget',
+              type: 'string',
+              default: '',
+              visibleWhen: { key: 'flagA', equals: true },
+              label: 'Single Target'
+            },
+            {
+              key: 'anyOfTarget',
+              type: 'string',
+              default: '',
+              visibleWhen: {
+                anyOf: [
+                  { key: 'flagA', equals: true },
+                  { key: 'flagB', equals: true }
+                ]
+              },
+              label: 'AnyOf Target'
+            }
+          ]
+        }
+      }
+    }
+  });
+
+  try {
+    await host.openSettings({ tab: 'plugins', pluginId: 'agy-daddy.or-vis' });
+    const shadow = doc.getElementById('agy-daddy-host').shadowRoot;
+    assert.equal(shadow.querySelector('[data-setting-key="singleTarget"]'), null);
+    assert.equal(shadow.querySelector('[data-setting-key="anyOfTarget"]'), null);
+
+    // 仅开启 flagB：singleTarget 仍隐藏，anyOfTarget 立即显示
+    const cbB = shadow.querySelector('[data-setting-key="flagB"]');
+    cbB.checked = true;
+    cbB.dispatchEvent({ type: 'change' });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(shadow.querySelector('[data-setting-key="singleTarget"]'), null);
+    assert.ok(shadow.querySelector('[data-setting-key="anyOfTarget"]'));
+
+    // 关闭 flagB 并开启 flagA：两者均显示
+    const cbB2 = shadow.querySelector('[data-setting-key="flagB"]');
+    cbB2.checked = false;
+    cbB2.dispatchEvent({ type: 'change' });
+    await new Promise((r) => setTimeout(r, 20));
+    const cbA = shadow.querySelector('[data-setting-key="flagA"]');
+    cbA.checked = true;
+    cbA.dispatchEvent({ type: 'change' });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(shadow.querySelector('[data-setting-key="singleTarget"]'));
+    assert.ok(shadow.querySelector('[data-setting-key="anyOfTarget"]'));
+  } finally {
+    await host.dispose();
+  }
+});
+
 test('插件设置详情页支持 threshold-color-rule 声明式可视化规则编辑器（新增、上下排序、删除与恢复默认）', async () => {
   const doc = createMockDocument();
   const host = createHostRuntime({

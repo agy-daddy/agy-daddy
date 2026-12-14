@@ -11,7 +11,7 @@ const { EventEmitter } = require('node:events');
 const HOST_ROOT = path.resolve(__dirname, '..');
 const CLI_JS = path.join(HOST_ROOT, 'src', 'cli.js');
 
-const { stopRunningDaemon, stopProcessByPid } = require('../src/cli');
+const { stopRunningDaemon, stopProcessByPid, createLiveShutdownHandler } = require('../src/cli');
 const { AgyDaddyDaemon, isPidAlive } = require('../src/core/daemon');
 const {
   generateMacLaunchAgentPlist,
@@ -30,10 +30,10 @@ function writeDaemonLock(stateDir, pid) {
   fs.writeFileSync(path.join(stateDir, '.live-session.json'), JSON.stringify({ pid, port: 0 }), 'utf8');
 }
 
-function spawnDetachedDelayedExitWorker(delayMs, ignoreTerm = false) {
+async function spawnDetachedDelayedExitWorker(readyFile, delayMs, ignoreTerm = false) {
   const workerScript = ignoreTerm
-    ? `process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);`
-    : `process.on('SIGTERM', () => { setTimeout(() => process.exit(0), ${delayMs}); }); setInterval(() => {}, 1000);`;
+    ? `const fs = require('fs'); process.on('SIGTERM', () => {}); fs.writeFileSync(${JSON.stringify(readyFile)}, 'ready'); setInterval(() => {}, 1000);`
+    : `const fs = require('fs'); process.on('SIGTERM', () => { setTimeout(() => process.exit(0), ${delayMs}); }); fs.writeFileSync(${JSON.stringify(readyFile)}, 'ready'); setInterval(() => {}, 1000);`;
   const launcherScript = `
     const { spawn } = require('child_process');
     const c = spawn(process.execPath, ['-e', ${JSON.stringify(workerScript)}], { detached: true, stdio: 'ignore' });
@@ -42,23 +42,22 @@ function spawnDetachedDelayedExitWorker(delayMs, ignoreTerm = false) {
   `;
   const res = require('node:child_process').spawnSync(process.execPath, ['-e', launcherScript], { encoding: 'utf8' });
   if (res.status !== 0) throw new Error(`Failed to spawn worker: ${res.stderr}`);
-  return Number(res.stdout.trim());
-}
-
-async function waitForPidExit(pid, timeoutMs = 5000) {
-  const deadline = Date.now() + timeoutMs;
-  while (isPidAlive(pid) && Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 30));
+  const pid = Number(res.stdout.trim());
+  const deadline = Date.now() + 8000;
+  while (!fs.existsSync(readyFile) && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 20));
   }
-  return !isPidAlive(pid);
+  if (!fs.existsSync(readyFile)) {
+    try { process.kill(pid, 'SIGKILL'); } catch {}
+    throw new Error(`Delayed exit worker (PID ${pid}) did not signal readiness in time`);
+  }
+  return pid;
 }
 
 test('stopRunningDaemon 等待慢退出旧进程（>2s）成功接管并清理锁文件', async () => {
   const stateDir = makeTempDir('agy-stop-slow-');
-  const pid = spawnDetachedDelayedExitWorker(2500, false);
+  const pid = await spawnDetachedDelayedExitWorker(path.join(stateDir, '.worker-ready'), 2500, false);
   try {
-    // 等待子进程注册 SIGTERM 处理器
-    await new Promise((r) => setTimeout(r, 120));
     writeDaemonLock(stateDir, pid);
 
     const res = stopRunningDaemon(stateDir);
@@ -75,11 +74,10 @@ test('stopRunningDaemon 等待慢退出旧进程（>2s）成功接管并清理�
   }
 });
 
-test('stopRunningDaemon 优雅等待超时后触发 SIGKILL 兜底并清理残留锁文件', async () => {
+test('stopRunningDaemon 优雅等待超时后触发 SIGKILL 兜底并清理残留锁文件', { skip: process.platform === 'win32' }, async () => {
   const stateDir = makeTempDir('agy-stop-kill-');
-  const pid = spawnDetachedDelayedExitWorker(0, true);
+  const pid = await spawnDetachedDelayedExitWorker(path.join(stateDir, '.worker-ready'), 0, true);
   try {
-    await new Promise((r) => setTimeout(r, 120));
     writeDaemonLock(stateDir, pid);
 
     const res = stopRunningDaemon(stateDir, { timeoutMs: 200, forceKillGraceMs: 1500 });
@@ -96,14 +94,72 @@ test('stopRunningDaemon 优雅等待超时后触发 SIGKILL 兜底并清理残�
   }
 });
 
+test('stopRunningDaemon 超时升级 SIGKILL 兜底与慢退优雅等待（跨平台桩件）', () => {
+  const stateDir = makeTempDir('agy-stop-mock-');
+  try {
+    // 1. 忽略 SIGTERM 直到超时升级 SIGKILL
+    const fakePid = 424242;
+    writeDaemonLock(stateDir, fakePid);
+    let alive = true;
+    const signals = [];
+    const killRes = stopRunningDaemon(stateDir, {
+      timeoutMs: 80,
+      forceKillGraceMs: 200,
+      isPidAlive: (p) => p === fakePid && alive,
+      killProcess: (p, sig) => {
+        signals.push({ pid: p, sig });
+        if (sig === 'SIGKILL') alive = false;
+      }
+    });
+    assert.equal(killRes.ok, true);
+    assert.equal(killRes.stopped, true);
+    assert.equal(killRes.exited, true);
+    assert.equal(killRes.forcedKill, true);
+    assert.deepEqual(signals, [
+      { pid: fakePid, sig: 'SIGTERM' },
+      { pid: fakePid, sig: 'SIGKILL' }
+    ]);
+    assert.equal(fs.existsSync(path.join(stateDir, 'daemon.lock')), false);
+    assert.equal(fs.existsSync(path.join(stateDir, '.live-session.json')), false);
+
+    // 2. 收到 SIGTERM 后经历多次轮询再退出，不触发 SIGKILL
+    const slowPid = 434343;
+    writeDaemonLock(stateDir, slowPid);
+    let checksAfterTerm = 0;
+    let termReceived = false;
+    const slowSignals = [];
+    const slowRes = stopRunningDaemon(stateDir, {
+      timeoutMs: 600,
+      isPidAlive: (p) => {
+        if (p !== slowPid) return false;
+        if (!termReceived) return true;
+        checksAfterTerm += 1;
+        return checksAfterTerm < 3;
+      },
+      killProcess: (p, sig) => {
+        slowSignals.push({ pid: p, sig });
+        if (sig === 'SIGTERM') termReceived = true;
+      }
+    });
+    assert.equal(slowRes.ok, true);
+    assert.equal(slowRes.stopped, true);
+    assert.equal(slowRes.exited, true);
+    assert.equal(slowRes.forcedKill, false);
+    assert.deepEqual(slowSignals, [{ pid: slowPid, sig: 'SIGTERM' }]);
+    assert.equal(fs.existsSync(path.join(stateDir, 'daemon.lock')), false);
+    assert.equal(fs.existsSync(path.join(stateDir, '.live-session.json')), false);
+  } finally {
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
 test('live --replace 面对慢退出旧进程（>2s）可等待接管并稳定启动', async () => {
   const stateDir = makeTempDir('agy-live-replace-');
   const pluginsDir = path.join(stateDir, 'plugins');
   fs.mkdirSync(pluginsDir, { recursive: true });
-  const oldPid = spawnDetachedDelayedExitWorker(2400, false);
+  const oldPid = await spawnDetachedDelayedExitWorker(path.join(stateDir, '.worker-ready'), 2400, false);
   let newChild = null;
   try {
-    await new Promise((r) => setTimeout(r, 120));
     writeDaemonLock(stateDir, oldPid);
 
     newChild = spawn(process.execPath, [CLI_JS, 'live', '--replace', '--once', '--skip-inject', '--skip-cdp', '--json'], {
@@ -223,7 +279,7 @@ test('daemon.stop() 面对 22 个插件（含挂死进程内插件与不响应 w
   }
 });
 
-test('cli.js live 模式重复 SIGTERM 防重入只停机一次并干净退出', async () => {
+test('cli.js live 模式重复 SIGTERM 防重入只停机一次并干净退出', { skip: process.platform === 'win32' }, async () => {
   const stateDir = makeTempDir('agy-sigterm-reentry-');
   const pluginsDir = path.join(stateDir, 'plugins');
   fs.mkdirSync(pluginsDir, { recursive: true });
@@ -269,6 +325,97 @@ test('cli.js live 模式重复 SIGTERM 防重入只停机一次并干净退出',
     assert.equal(stoppingMatches.length, 1, 'Daemon stopping should only be logged once');
   } finally {
     try { child.kill('SIGKILL'); } catch {}
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('createLiveShutdownHandler 重复触发防重入只停机一次并退出（跨平台）', async () => {
+  let wdStopCalls = 0;
+  let daemonStopCalls = 0;
+  const exitCodes = [];
+  let watchdog = { stop: () => { wdStopCalls += 1; } };
+  const daemon = {
+    stop: async () => {
+      daemonStopCalls += 1;
+      await new Promise((r) => setTimeout(r, 40));
+    }
+  };
+  const shutdown = createLiveShutdownHandler({
+    getWatchdog: () => watchdog,
+    clearWatchdog: () => { watchdog = null; },
+    daemon,
+    exit: (code) => exitCodes.push(code)
+  });
+
+  await Promise.all([shutdown(), shutdown(), shutdown()]);
+  assert.equal(wdStopCalls, 1);
+  assert.equal(daemonStopCalls, 1);
+  assert.equal(watchdog, null);
+  assert.deepEqual(exitCodes, [0]);
+});
+
+test('_deactivateActivePluginsInReverseWaves 预算耗尽时仍清理剩余插件注册项（避免 reloadAll 重复注册）', async () => {
+  const stateDir = makeTempDir('agy-budget-cleanup-');
+  const pluginsDir = path.join(stateDir, 'plugins');
+  fs.mkdirSync(pluginsDir, { recursive: true });
+  const daemon = new AgyDaddyDaemon({
+    stateDir,
+    pluginsDir,
+    pluginDeactivateTimeoutMs: 120,
+    stopDeactivateBudgetMs: 100
+  });
+  try {
+    await daemon.start();
+
+    let redactorDisposed = false;
+    let busCalled = 0;
+    let workerKilledWith = null;
+    const mockWorker = Object.assign(new EventEmitter(), {
+      connected: true,
+      send: () => {},
+      kill: (sig) => { workerKilledWith = sig; }
+    });
+
+    // base-plugin 被 consumer-plugin 依赖，反向波次中先卸载 consumer-plugin（挂死耗尽预算），
+    // 再进入 base-plugin 时触发 remainingBudget <= 0 分支
+    daemon.activePlugins.set('base-plugin', {
+      id: 'base-plugin',
+      manifest: { id: 'base-plugin', provides: { services: { 'cap.base': {} } } },
+      workerHandle: { worker: mockWorker }
+    });
+    daemon.activePlugins.set('consumer-plugin', {
+      id: 'consumer-plugin',
+      manifest: { id: 'consumer-plugin', consumes: { 'cap.base': {} } },
+      modInstance: { deactivate: () => new Promise(() => {}) }
+    });
+
+    daemon.bus.onEvent('base-plugin', 'test.topic', () => { busCalled += 1; });
+    daemon.bridge.registerPluginRoute('base-plugin', '/budget-check', () => ({ ok: true }));
+    daemon.registerCommand('base-plugin', 'base.cmd', () => 'ok');
+    daemon.settingsListeners.set('base-plugin', () => {});
+    daemon.pluginRedactorDisposers.set('base-plugin', new Set([() => { redactorDisposed = true; }]));
+
+    const summary = await daemon._deactivateActivePluginsInReverseWaves(2, {
+      budgetMs: 100,
+      timeoutMs: 120
+    });
+
+    assert.equal(summary.budgetExceeded, true);
+    assert.equal(daemon.activePlugins.size, 0);
+    assert.equal(workerKilledWith, 'SIGKILL');
+    assert.ok(
+      summary.timedOutPlugins.some((p) => p.id === 'base-plugin' && p.reason === 'budget_exceeded'),
+      `expected base-plugin budget_exceeded, got ${JSON.stringify(summary.timedOutPlugins)}`
+    );
+    assert.equal(redactorDisposed, true);
+    assert.equal(daemon.pluginRedactorDisposers.has('base-plugin'), false);
+    assert.equal(daemon.settingsListeners.has('base-plugin'), false);
+    assert.equal(daemon.commands.has('base.cmd'), false);
+    assert.equal(daemon.bridge.countPluginRoutes('base-plugin'), 0);
+    daemon.bus.emitEvent('__test__', 'test.topic', {});
+    assert.equal(busCalled, 0, 'bus subscription for budget-skipped plugin should be disposed');
+  } finally {
+    await daemon.stop().catch(() => {});
     fs.rmSync(stateDir, { recursive: true, force: true });
   }
 });

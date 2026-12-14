@@ -131,34 +131,48 @@ function parseBoolFlagValue(raw) {
 const DEFAULT_STOP_DAEMON_TIMEOUT_MS = 12000;
 const DEFAULT_FORCE_KILL_GRACE_MS = 2000;
 
+/**
+ * @param {number} pid
+ * @param {number} [timeoutMs]
+ * @param {{
+ *   forceKillOnTimeout?: boolean,
+ *   forceKillGraceMs?: number,
+ *   isPidAlive?: (pid: number) => boolean,
+ *   killProcess?: (pid: number, signal?: NodeJS.Signals | number) => void
+ * }} [options]
+ */
 function stopProcessByPid(pid, timeoutMs = 2500, options = {}) {
-  if (!pid || !isPidAlive(pid)) {
+  const checkAlive = typeof options.isPidAlive === 'function' ? options.isPidAlive : isPidAlive;
+  const killFn = typeof options.killProcess === 'function'
+    ? options.killProcess
+    : (targetPid, signal) => process.kill(targetPid, signal);
+  if (!pid || !checkAlive(pid)) {
     return { ok: true, stopped: false, reason: 'not running' };
   }
   const waitMs = Number.isFinite(Number(timeoutMs)) ? Math.max(50, Number(timeoutMs)) : 2500;
   try {
-    process.kill(pid, 'SIGTERM');
+    killFn(pid, 'SIGTERM');
   } catch {}
   const waitBuf = new Int32Array(new SharedArrayBuffer(4));
   const deadline = Date.now() + waitMs;
-  while (isPidAlive(pid) && Date.now() < deadline) {
+  while (checkAlive(pid) && Date.now() < deadline) {
     Atomics.wait(waitBuf, 0, 0, 50);
   }
-  let exited = !isPidAlive(pid);
+  let exited = !checkAlive(pid);
   let forcedKill = false;
   if (!exited && options.forceKillOnTimeout) {
     forcedKill = true;
     try {
-      process.kill(pid, 'SIGKILL');
+      killFn(pid, 'SIGKILL');
     } catch {}
     const killGraceMs = Number.isFinite(Number(options.forceKillGraceMs))
       ? Math.max(50, Number(options.forceKillGraceMs))
       : DEFAULT_FORCE_KILL_GRACE_MS;
     const killDeadline = Date.now() + killGraceMs;
-    while (isPidAlive(pid) && Date.now() < killDeadline) {
+    while (checkAlive(pid) && Date.now() < killDeadline) {
       Atomics.wait(waitBuf, 0, 0, 50);
     }
-    exited = !isPidAlive(pid);
+    exited = !checkAlive(pid);
   }
   return { ok: true, stopped: true, pid, exited, forcedKill };
 }
@@ -191,6 +205,16 @@ function cleanupDaemonRuntimeFiles(stateDir, pid) {
   }
 }
 
+/**
+ * @param {string} [stateDir]
+ * @param {{
+ *   timeoutMs?: number,
+ *   forceKillOnTimeout?: boolean,
+ *   forceKillGraceMs?: number,
+ *   isPidAlive?: (pid: number) => boolean,
+ *   killProcess?: (pid: number, signal?: NodeJS.Signals | number) => void
+ * }} [options]
+ */
 function stopRunningDaemon(stateDir = getStateDir(), options = {}) {
   const lockPath = path.join(stateDir, 'daemon.lock');
   const lock = safeReadJsonSync(lockPath, null, { quarantineCorrupt: false }).data;
@@ -202,11 +226,39 @@ function stopRunningDaemon(stateDir = getStateDir(), options = {}) {
   const forceKillGraceMs = Number.isFinite(Number(options.forceKillGraceMs))
     ? Math.max(50, Number(options.forceKillGraceMs))
     : DEFAULT_FORCE_KILL_GRACE_MS;
-  const res = stopProcessByPid(pid, timeoutMs, { forceKillOnTimeout, forceKillGraceMs });
+  const res = stopProcessByPid(pid, timeoutMs, {
+    forceKillOnTimeout,
+    forceKillGraceMs,
+    isPidAlive: options.isPidAlive,
+    killProcess: options.killProcess
+  });
   if (res.stopped && res.exited) {
     cleanupDaemonRuntimeFiles(stateDir, pid);
   }
   return res;
+}
+
+/**
+ * @param {{
+ *   getWatchdog?: () => ({ stop: () => void } | null),
+ *   clearWatchdog?: () => void,
+ *   daemon: { stop: () => Promise<any> },
+ *   exit?: (code: number) => any
+ * }} opts
+ */
+function createLiveShutdownHandler({ getWatchdog, clearWatchdog, daemon, exit = (code) => process.exit(code) }) {
+  let shuttingDown = false;
+  return async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const wd = typeof getWatchdog === 'function' ? getWatchdog() : null;
+    if (wd) {
+      wd.stop();
+      if (typeof clearWatchdog === 'function') clearWatchdog();
+    }
+    await daemon.stop().catch(() => {});
+    exit(0);
+  };
 }
 
 function readCliHostSettings() {
@@ -1456,17 +1508,11 @@ async function main(argv = process.argv.slice(2)) {
         await watchdog.tick();
       }
     }
-    let shuttingDown = false;
-    const shutdown = async () => {
-      if (shuttingDown) return;
-      shuttingDown = true;
-      if (watchdog) {
-        watchdog.stop();
-        watchdog = null;
-      }
-      await daemon.stop().catch(() => {});
-      process.exit(0);
-    };
+    const shutdown = createLiveShutdownHandler({
+      getWatchdog: () => watchdog,
+      clearWatchdog: () => { watchdog = null; },
+      daemon
+    });
     process.on('SIGTERM', () => { void shutdown(); });
     process.on('SIGINT', () => { void shutdown(); });
     return;
@@ -1679,4 +1725,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main, parseFlags, stopRunningDaemon, stopProcessByPid };
+module.exports = { main, parseFlags, stopRunningDaemon, stopProcessByPid, createLiveShutdownHandler };

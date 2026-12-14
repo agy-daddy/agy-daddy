@@ -2772,8 +2772,8 @@ class AgyDaddyDaemon extends EventEmitter {
     this.trayManager.unregisterPluginItems(pluginId);
     this.notificationManager.unregisterPluginChannels(pluginId);
     this.externalAgentManager.unregisterPluginAdapters(pluginId);
-    await this.overlayManager.disposePluginWindows(pluginId).catch(() => {});
     this.settingsListeners.delete(pluginId);
+    await this.overlayManager.disposePluginWindows(pluginId).catch(() => {});
   }
 
   async activatePlugin(record, opts = {}) {
@@ -4343,16 +4343,25 @@ class AgyDaddyDaemon extends EventEmitter {
       const remainingBudget = budgetMs - (Date.now() - startedAt);
       if (remainingBudget <= 0) {
         budgetExceeded = true;
+        const skippedIds = [];
         for (let j = i; j < waves.length; j++) {
           for (const entry of waves[j]) {
             if (!this.activePlugins.has(entry.id)) continue;
             this.activePlugins.delete(entry.id);
+            skippedIds.push(entry.id);
             if (entry.workerHandle?.worker) {
               /** @type {any} */ (entry.workerHandle.worker)._intentionalStop = true;
               try { entry.workerHandle.worker.kill('SIGKILL'); } catch {}
             }
             timedOutPlugins.push({ id: entry.id, durationMs: 0, reason: 'budget_exceeded' });
           }
+        }
+        if (skippedIds.length > 0) {
+          const cleanupTimeoutMs = Math.max(50, Math.min(basePerPluginMs, 500));
+          await runWithTimeout(
+            () => Promise.allSettled(skippedIds.map((id) => this._cleanupPluginRegistrations(id))),
+            cleanupTimeoutMs
+          );
         }
         break;
       }

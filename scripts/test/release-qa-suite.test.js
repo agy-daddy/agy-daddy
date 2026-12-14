@@ -477,3 +477,311 @@ test('selectWorkbenchCdpTarget：严格过滤非 HTTP(S) scheme，多候选时�
   assert.equal(probedWsUrl, 'ws://127.0.0.1:19223/devtools/page/1');
   assert.equal(sessionRes.targetUrl, 'https://127.0.0.1:49169/c/abc');
 });
+
+test('Stage E prepareClean/restoreClean 抛 GUI/TCC/超时异常时收敛为 BLOCKED 并落盘报告 (exit 2)', async () => {
+  const { runner } = await loadSuiteModules();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-qa-stage-e-blocked-'));
+
+  try {
+    const makeVmUi = (kind) => ({
+      acquireLock: async () => ({ ok: true, vm: 'default' }),
+      runPreflight: () => ({ ok: true, code: 'OK' }),
+      sshCheck: () => ({ ok: true, code: 'OK' }),
+      sshExec: () => ({ ok: true, stdout: 'SWIFTC=/usr/bin/swiftc\nPROCS=Antigravity,\n' }),
+      prepareClean: async () => {
+        if (kind === 'prepareClean') {
+          throw new Error('打开客户机聚焦搜索失败: terminal-mac action key cmd+space timed out');
+        }
+        return { ok: true };
+      },
+      restoreClean: async () => {
+        if (kind === 'restoreClean') {
+          const err = new Error('TCC 辅助功能弹窗超时');
+          err.code = 'ETIMEDOUT';
+          throw err;
+        }
+        return { ok: true };
+      },
+      releaseLock: () => ({ ok: true })
+    });
+
+    for (const kind of ['prepareClean', 'restoreClean']) {
+      const outDir = path.join(tmpDir, kind);
+      const res = await runner.runReleaseSuite(
+        ['--out', outDir, '--only', 'native', '--json'],
+        {
+          rootDir: ROOT_DIR,
+          vmUi: makeVmUi(kind),
+          registerSignals: false,
+          gitCommit: 'deadbeef'
+        }
+      );
+
+      assert.equal(res.exitCode, 2, `${kind} 抛 GUI/TCC 异常应返回 exitCode=2`);
+      assert.equal(res.report.verdict, 'NEEDS_DECISION');
+      const nativeStage = res.report.stages.find((s) => s.id === 'native');
+      assert.equal(nativeStage.status, 'BLOCKED');
+      assert.ok(nativeStage.details?.error, 'details.error 应保留错误信息');
+      assert.ok(fs.existsSync(path.join(outDir, 'report.json')), '应落盘 report.json');
+      assert.ok(fs.existsSync(path.join(outDir, 'REPORT.md')), '应落盘 REPORT.md');
+
+      const diskReport = JSON.parse(fs.readFileSync(path.join(outDir, 'report.json'), 'utf8'));
+      assert.equal(diskReport.verdict, 'NEEDS_DECISION');
+      assert.equal(diskReport.exitCode, 2);
+      assert.equal(diskReport.stages.find((s) => s.id === 'native').status, 'BLOCKED');
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('阶段抛出非通道致命异常时判定 NO-GO (exit 1) 并强制落盘报告', async () => {
+  const { runner } = await loadSuiteModules();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-qa-fatal-fail-'));
+
+  try {
+    const outDir = path.join(tmpDir, 'fatal');
+    const res = await runner.runReleaseSuite(
+      ['--out', outDir, '--only', 'healthcheck,native', '--json'],
+      {
+        rootDir: ROOT_DIR,
+        vmUi: {
+          acquireLock: async () => ({ ok: true, vm: 'default' }),
+          restoreClean: async () => ({ ok: true }),
+          releaseLock: () => ({ ok: true })
+        },
+        registerSignals: false,
+        gitCommit: 'deadbeef',
+        runLocalCommand: () => ({ status: 0, stdout: JSON.stringify({ ok: true, checks: [] }), stderr: '' }),
+        runNativeStage: async () => {
+          throw new TypeError('unexpected internal invariant violation');
+        }
+      }
+    );
+
+    assert.equal(res.exitCode, 1);
+    assert.equal(res.report.verdict, 'NO-GO');
+    const nativeStage = res.report.stages.find((s) => s.id === 'native');
+    assert.equal(nativeStage.status, 'FAIL');
+    assert.match(nativeStage.details?.error || '', /unexpected internal invariant violation/);
+    assert.ok(fs.existsSync(path.join(outDir, 'report.json')));
+    assert.ok(fs.existsSync(path.join(outDir, 'REPORT.md')));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('顶层 --timeout 硬超时：落盘含超时记录的报告、退出码与 verdict 一致并释放 VM 锁', async () => {
+  const { runner } = await loadSuiteModules();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-qa-timeout-'));
+  const pendingResolvers = [];
+
+  try {
+    // 1) 无 FAIL 阶段触发硬超时 -> NEEDS_DECISION (exitCode=2)
+    let restored = 0;
+    let released = 0;
+    const outTimeout = path.join(tmpDir, 'timeout-blocked');
+    const resBlocked = await runner.runReleaseSuite(
+      ['--out', outTimeout, '--only', 'healthcheck,preflight,native', '--timeout', '40', '--json'],
+      {
+        rootDir: ROOT_DIR,
+        vmUi: {
+          acquireLock: async () => ({ ok: true, vm: 'default' }),
+          runPreflight: () => ({ ok: true, code: 'OK' }),
+          sshCheck: () => ({ ok: true, code: 'OK' }),
+          sshExec: () => ({ ok: true, stdout: 'OS=15.3\nNODE=v22.14.0\nANTIGRAVITY=2.40.0\n' }),
+          restoreClean: async () => { restored += 1; return { ok: true }; },
+          releaseLock: () => { released += 1; return { ok: true }; }
+        },
+        registerSignals: false,
+        gitCommit: 'deadbeef',
+        runLocalCommand: () => ({ status: 0, stdout: JSON.stringify({ ok: true, checks: [] }), stderr: '' }),
+        runNativeStage: () => new Promise((resolve) => { pendingResolvers.push(resolve); })
+      }
+    );
+
+    assert.equal(resBlocked.exitCode, 2);
+    assert.equal(resBlocked.report.verdict, 'NEEDS_DECISION');
+    assert.equal(resBlocked.report.timedOut, true);
+    assert.equal(restored, 1, '硬超时后 finally 应调用 restoreClean');
+    assert.equal(released, 1, '硬超时后 finally 应调用 releaseLock');
+    assert.ok(fs.existsSync(path.join(outTimeout, 'report.json')));
+    assert.ok(fs.existsSync(path.join(outTimeout, 'REPORT.md')));
+    const diskMd = fs.readFileSync(path.join(outTimeout, 'REPORT.md'), 'utf8');
+    assert.match(diskMd, /硬超时/);
+
+    // 2) 已有 FAIL 阶段再触发硬超时 -> 保持 NO-GO (exitCode=1)
+    const outTimeoutFail = path.join(tmpDir, 'timeout-after-fail');
+    const resFail = await runner.runReleaseSuite(
+      ['--out', outTimeoutFail, '--only', 'healthcheck,native', '--timeout', '40', '--json'],
+      {
+        rootDir: ROOT_DIR,
+        vmUi: {
+          acquireLock: async () => ({ ok: true, vm: 'default' }),
+          restoreClean: async () => ({ ok: true }),
+          releaseLock: () => ({ ok: true })
+        },
+        registerSignals: false,
+        gitCommit: 'deadbeef',
+        runLocalCommand: () => ({ status: 1, stdout: '', stderr: 'healthcheck boom' }),
+        runNativeStage: () => new Promise((resolve) => { pendingResolvers.push(resolve); })
+      }
+    );
+    assert.equal(resFail.exitCode, 1);
+    assert.equal(resFail.report.verdict, 'NO-GO');
+    assert.ok(fs.existsSync(path.join(outTimeoutFail, 'report.json')));
+    assert.ok(fs.existsSync(path.join(outTimeoutFail, 'REPORT.md')));
+
+    // 3) 独立子进程验证：无活跃 handle 的挂起阶段仍由硬超时定时器保活事件循环并落盘报告（避免 Node 22 事件循环提前排空）
+    const outSubproc = path.join(tmpDir, 'timeout-subprocess');
+    const runnerUrl = pathToFileURL(path.join(SUITE_DIR, 'run-release-suite.mjs')).href;
+    const subScript = [
+      'import(process.env.QA_RUNNER_URL).then(async ({ runReleaseSuite }) => {',
+      '  const res = await runReleaseSuite(',
+      "    ['--out', process.env.QA_OUT_DIR, '--only', 'native', '--timeout', '50', '--json'],",
+      '    {',
+      '      rootDir: process.env.QA_ROOT_DIR,',
+      '      vmUi: {',
+      "        acquireLock: async () => ({ ok: true, vm: 'default' }),",
+      '        restoreClean: async () => ({ ok: true }),',
+      '        releaseLock: () => ({ ok: true })',
+      '      },',
+      '      registerSignals: false,',
+      "      gitCommit: 'deadbeef',",
+      '      runNativeStage: () => new Promise(() => {})',
+      '    }',
+      '  );',
+      '  process.exitCode = res.exitCode;',
+      '});'
+    ].join('\n');
+    const subRes = spawnSync(process.execPath, ['-e', subScript], {
+      cwd: ROOT_DIR,
+      encoding: 'utf8',
+      timeout: 15_000,
+      env: {
+        ...process.env,
+        QA_RUNNER_URL: runnerUrl,
+        QA_OUT_DIR: outSubproc,
+        QA_ROOT_DIR: ROOT_DIR
+      }
+    });
+    assert.equal(subRes.status, 2, `独立子进程硬超时应以 exitCode=2 退出，stderr=${subRes.stderr}`);
+    assert.ok(fs.existsSync(path.join(outSubproc, 'report.json')), '子进程硬超时应落盘 report.json');
+    assert.ok(fs.existsSync(path.join(outSubproc, 'REPORT.md')), '子进程硬超时应落盘 REPORT.md');
+    const subReport = JSON.parse(fs.readFileSync(path.join(outSubproc, 'report.json'), 'utf8'));
+    assert.equal(subReport.verdict, 'NEEDS_DECISION');
+    assert.equal(subReport.exitCode, 2);
+    assert.equal(subReport.timedOut, true);
+  } finally {
+    for (const resolve of pendingResolvers) resolve();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('ensureVmReady：GUI 阻塞但 SSH 正常时 Stage C/D 继续采集，VM 未启动/SSH 不可用时复用 BLOCKED 缓存', async () => {
+  const { runner } = await loadSuiteModules();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-qa-vm-cache-'));
+
+  try {
+    // 1) 仅 GUI helper / TCC 阻塞，但 SSH 正常 -> Stage B/E BLOCKED，Stage C/D 正常执行并 PASS
+    let probeCalls = 0;
+    let syncCalls = 0;
+    const guiBlockedVmUi = {
+      acquireLock: async () => ({ ok: true, vm: 'default' }),
+      runPreflight: () => ({
+        ok: false,
+        code: 'TCC_SCREEN_RECORDING_DENIED',
+        reason: 'TCC 屏幕录制未放行'
+      }),
+      sshCheck: () => ({ ok: true, code: 'OK' }),
+      sshSync: () => { syncCalls += 1; return { ok: true }; },
+      sshExec: () => ({ ok: true, stdout: 'INJECTION_SMOKE_OK\n' }),
+      prepareClean: async () => { throw new Error('should not run prepareClean when GUI preflight blocked'); },
+      restoreClean: async () => ({ ok: true }),
+      releaseLock: () => ({ ok: true })
+    };
+
+    const outGuiBlocked = path.join(tmpDir, 'gui-blocked-ssh-ok');
+    const guiRes = await runner.runReleaseSuite(
+      ['--out', outGuiBlocked, '--only', 'preflight,anchors,injection,native', '--json'],
+      {
+        rootDir: ROOT_DIR,
+        vmUi: guiBlockedVmUi,
+        registerSignals: false,
+        gitCommit: 'deadbeef',
+        probeAnchorsFn: async () => {
+          probeCalls += 1;
+          return {
+            ok: true,
+            code: 'OK',
+            evaluation: {
+              ok: true,
+              hitRate: 1,
+              coreMatchedCount: 9,
+              coreAnchors: 9,
+              matchedCount: 12,
+              totalAnchors: 15,
+              missingCoreCount: 0,
+              driftErrors: [],
+              driftWarnings: [],
+              contextualUnmatched: [],
+              items: []
+            }
+          };
+        }
+      }
+    );
+
+    assert.equal(guiRes.exitCode, 2);
+    assert.equal(guiRes.report.verdict, 'NEEDS_DECISION');
+    assert.equal(guiRes.report.stages.find((s) => s.id === 'preflight').status, 'BLOCKED');
+    assert.equal(guiRes.report.stages.find((s) => s.id === 'anchors').status, 'PASS');
+    assert.equal(guiRes.report.stages.find((s) => s.id === 'injection').status, 'PASS');
+    assert.equal(guiRes.report.stages.find((s) => s.id === 'native').status, 'BLOCKED');
+    assert.equal(probeCalls, 1);
+    assert.equal(syncCalls, 1);
+
+    // 2) VM 未启动 -> 后续所有 VM 阶段复用缓存 BLOCKED，不重复调 runPreflight / sshCheck / probeAnchorsFn
+    let preflightCalls = 0;
+    let sshCheckCalls = 0;
+    let vmDownProbeCalls = 0;
+    const vmDownUi = {
+      acquireLock: async () => ({ ok: true, vm: 'default' }),
+      runPreflight: () => {
+        preflightCalls += 1;
+        return { ok: false, code: 'VM_NOT_RUNNING', reason: 'VM 未启动' };
+      },
+      sshCheck: () => {
+        sshCheckCalls += 1;
+        return { ok: true, code: 'OK' };
+      },
+      restoreClean: async () => ({ ok: true }),
+      releaseLock: () => ({ ok: true })
+    };
+
+    const outVmDown = path.join(tmpDir, 'vm-not-running');
+    const vmDownRes = await runner.runReleaseSuite(
+      ['--out', outVmDown, '--only', 'preflight,anchors,injection,native', '--json'],
+      {
+        rootDir: ROOT_DIR,
+        vmUi: vmDownUi,
+        registerSignals: false,
+        gitCommit: 'deadbeef',
+        probeAnchorsFn: async () => {
+          vmDownProbeCalls += 1;
+          return { ok: true };
+        }
+      }
+    );
+
+    assert.equal(vmDownRes.exitCode, 2);
+    assert.equal(preflightCalls, 1, 'VM_NOT_RUNNING 应缓存，后续阶段不重复调 runPreflight');
+    assert.equal(sshCheckCalls, 0, 'VM_NOT_RUNNING 时不应继续调用 sshCheck');
+    assert.equal(vmDownProbeCalls, 0, 'VM_NOT_RUNNING 时不应调用 probeAnchorsFn');
+    for (const id of ['preflight', 'anchors', 'injection', 'native']) {
+      assert.equal(vmDownRes.report.stages.find((s) => s.id === id).status, 'BLOCKED');
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

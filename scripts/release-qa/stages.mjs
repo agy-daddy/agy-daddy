@@ -6,6 +6,59 @@ import { STAGE_METADATA } from './cli.mjs';
 import { STAGE_STATUS } from './report.mjs';
 import { probeAnchorsOverSshCdp } from './anchors-probe.mjs';
 
+const BLOCKED_ERROR_CODES = new Set([
+  'LOCK_BUSY',
+  'LOCK_FAILED',
+  'VM_NOT_RUNNING',
+  'GUEST_UNRESPONSIVE',
+  'TCC_SCREEN_RECORDING_DENIED',
+  'TCC_ACCESSIBILITY_DENIED',
+  'SCREENSHOT_PROBE_FAILED',
+  'SSH_UNAVAILABLE',
+  'CDP_UNAVAILABLE',
+  'CDP_NO_TARGET',
+  'CDP_PORT_CLOSED',
+  'VM_GUI_BLOCKED',
+  'TCC_BLOCKED',
+  'CHANNEL_TIMEOUT',
+  'CHANNEL_BLOCKED',
+  'RELEASE_QA_TIMEOUT',
+  'ETIMEDOUT',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'EPIPE',
+  'ERR_IPC_CHANNEL_CLOSED'
+]);
+
+export function classifyStageError(err, fallbackCode = 'STAGE_EXECUTION_ERROR') {
+  const message = err && err.message ? String(err.message) : String(err || 'unknown error');
+  const rawCode = err && typeof err.code === 'string' ? err.code.trim() : '';
+
+  const isTcc = /\bTCC\b|TCC_|screen\s*recording|accessibility|屏幕录制|辅助功能/i.test(message);
+  const isGuiHelper = /打开客户机聚焦搜索失败|输入\s*Terminal\s*失败|启动\s*Terminal\s*失败|向客户机终端输入命令失败|执行客户机终端命令失败|terminal-mac|GUEST_UNRESPONSIVE|VM_NOT_RUNNING|LOCK_BUSY|LOCK_FAILED/i.test(message);
+  const isTimeout = /ETIMEDOUT|timed?\s*out|超时/i.test(message);
+  const isChannel = /ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|SSH_UNAVAILABLE|CDP_UNAVAILABLE|CDP_NO_TARGET|CDP_PORT_CLOSED|WebSocket|tunnel|fetch failed|\bCDP\b|\bSSH\b/i.test(message);
+
+  if (BLOCKED_ERROR_CODES.has(rawCode) || isTcc || isGuiHelper || isTimeout || isChannel) {
+    let code = rawCode && BLOCKED_ERROR_CODES.has(rawCode) ? rawCode : '';
+    if (!code) {
+      if (isTcc) code = 'TCC_BLOCKED';
+      else if (isGuiHelper) code = 'VM_GUI_BLOCKED';
+      else if (isTimeout) code = 'CHANNEL_TIMEOUT';
+      else code = 'CHANNEL_BLOCKED';
+    }
+    return { status: STAGE_STATUS.BLOCKED, code, message };
+  }
+
+  return {
+    status: STAGE_STATUS.FAIL,
+    code: rawCode || fallbackCode,
+    message
+  };
+}
+
 export function defaultRunLocalCommand(cmd, args, cwd, timeoutMs = 120_000) {
   const res = spawnSync(cmd, args, {
     cwd,
@@ -21,64 +74,149 @@ export function defaultRunLocalCommand(cmd, args, cwd, timeoutMs = 120_000) {
   };
 }
 
-export async function ensureVmReady(ctx, opts, deps) {
+export async function ensureVmReady(ctx, opts, deps, { requireGui = true } = {}) {
   const { vmUi } = deps;
+  if (ctx.vmFatalBlock) {
+    return ctx.vmFatalBlock;
+  }
+
   if (!ctx.lockAcquired) {
-    const isAuto = opts.vm === 'auto';
-    const lockRes = await vmUi.acquireLock({
-      vm: isAuto ? 'auto' : opts.vm,
-      pool: isAuto ? ['default', 'scratch'] : undefined,
-      owner: opts.owner,
-      issue: opts.issue,
-      waitMs: 5_000
-    });
-    if (!lockRes || !lockRes.ok) {
-      return {
+    try {
+      const isAuto = opts.vm === 'auto';
+      const lockRes = await vmUi.acquireLock({
+        vm: isAuto ? 'auto' : opts.vm,
+        pool: isAuto ? ['default', 'scratch'] : undefined,
+        owner: opts.owner,
+        issue: opts.issue,
+        waitMs: 5_000
+      });
+      if (!lockRes || !lockRes.ok) {
+        ctx.vmFatalBlock = {
+          ok: false,
+          status: STAGE_STATUS.BLOCKED,
+          code: lockRes?.code || 'LOCK_FAILED',
+          reason: lockRes?.reason || '无法获取 terminal-mac VM 锁（严禁强行抢锁或切换宿主机）'
+        };
+        return ctx.vmFatalBlock;
+      }
+      ctx.lockAcquired = true;
+      ctx.lockedVm = lockRes.vm || (isAuto ? 'default' : opts.vm);
+    } catch (err) {
+      const classified = classifyStageError(err, 'LOCK_FAILED');
+      ctx.vmFatalBlock = {
         ok: false,
         status: STAGE_STATUS.BLOCKED,
-        code: lockRes?.code || 'LOCK_FAILED',
-        reason: lockRes?.reason || '无法获取 terminal-mac VM 锁（严禁强行抢锁或切换宿主机）'
+        code: classified.code === 'STAGE_EXECUTION_ERROR' ? 'LOCK_FAILED' : classified.code,
+        reason: classified.message,
+        error: classified.message
       };
+      return ctx.vmFatalBlock;
     }
-    ctx.lockAcquired = true;
-    ctx.lockedVm = lockRes.vm || (isAuto ? 'default' : opts.vm);
   }
 
   if (!ctx.preflightResult) {
-    const preflightRes = vmUi.runPreflight({ vm: ctx.lockedVm });
-    ctx.preflightResult = preflightRes;
-    if (!preflightRes || !preflightRes.ok) {
-      const code = preflightRes?.code || 'PREFLIGHT_FAILED';
-      const isBlocked = [
-        'VM_NOT_RUNNING',
+    try {
+      const preflightRes = await vmUi.runPreflight({ vm: ctx.lockedVm });
+      ctx.preflightResult = preflightRes || {
+        ok: false,
+        code: 'PREFLIGHT_FAILED',
+        reason: 'terminal-mac 预检返回空结果'
+      };
+    } catch (err) {
+      const classified = classifyStageError(err, 'PREFLIGHT_FAILED');
+      ctx.preflightResult = {
+        ok: false,
+        status: classified.status,
+        code: classified.code,
+        reason: classified.message,
+        error: classified.message
+      };
+    }
+
+    if (!ctx.preflightResult.ok) {
+      const code = ctx.preflightResult.code || 'PREFLIGHT_FAILED';
+      const reason = ctx.preflightResult.reason || 'terminal-mac 预检失败';
+      const error = ctx.preflightResult.error;
+      if (code === 'VM_NOT_RUNNING') {
+        ctx.vmFatalBlock = {
+          ok: false,
+          status: STAGE_STATUS.BLOCKED,
+          code,
+          reason,
+          ...(error ? { error } : {})
+        };
+        return ctx.vmFatalBlock;
+      }
+
+      const isGuiBlocked = [
         'GUEST_UNRESPONSIVE',
         'TCC_SCREEN_RECORDING_DENIED',
-        'TCC_ACCESSIBILITY_DENIED'
-      ].includes(code);
-      return {
-        ok: false,
-        status: isBlocked ? STAGE_STATUS.BLOCKED : STAGE_STATUS.FAIL,
-        code,
-        reason: preflightRes?.reason || 'terminal-mac 预检失败'
-      };
+        'TCC_ACCESSIBILITY_DENIED',
+        'SCREENSHOT_PROBE_FAILED',
+        'TCC_BLOCKED',
+        'VM_GUI_BLOCKED',
+        'CHANNEL_TIMEOUT',
+        'CHANNEL_BLOCKED'
+      ].includes(code) || ctx.preflightResult.status === STAGE_STATUS.BLOCKED;
+
+      if (isGuiBlocked) {
+        ctx.guiBlockResult = {
+          ok: false,
+          status: STAGE_STATUS.BLOCKED,
+          code,
+          reason,
+          ...(error ? { error } : {})
+        };
+      } else {
+        ctx.vmFatalBlock = {
+          ok: false,
+          status: STAGE_STATUS.FAIL,
+          code,
+          reason,
+          ...(error ? { error } : {})
+        };
+        return ctx.vmFatalBlock;
+      }
     }
   }
 
   if (ctx.sshReady === null) {
-    const sshRes = vmUi.sshCheck({ vm: ctx.lockedVm });
-    ctx.sshCheckResult = sshRes;
-    ctx.sshReady = Boolean(sshRes && sshRes.ok);
-    if (!ctx.sshReady) {
-      return {
+    try {
+      const sshRes = await vmUi.sshCheck({ vm: ctx.lockedVm });
+      ctx.sshCheckResult = sshRes;
+      ctx.sshReady = Boolean(sshRes && sshRes.ok);
+      if (!ctx.sshReady) {
+        ctx.vmFatalBlock = {
+          ok: false,
+          status: STAGE_STATUS.BLOCKED,
+          code: sshRes?.code || 'SSH_UNAVAILABLE',
+          reason: sshRes?.reason || '客户机 SSH 不可用，无法执行受管 SSH+CDP 检查'
+        };
+        return ctx.vmFatalBlock;
+      }
+    } catch (err) {
+      const classified = classifyStageError(err, 'SSH_UNAVAILABLE');
+      ctx.sshReady = false;
+      ctx.vmFatalBlock = {
         ok: false,
         status: STAGE_STATUS.BLOCKED,
-        code: sshRes?.code || 'SSH_UNAVAILABLE',
-        reason: sshRes?.reason || '客户机 SSH 不可用，无法执行受管 SSH+CDP 检查'
+        code: classified.code === 'STAGE_EXECUTION_ERROR' ? 'SSH_UNAVAILABLE' : classified.code,
+        reason: classified.message,
+        error: classified.message
       };
+      return ctx.vmFatalBlock;
     }
   }
 
-  return { ok: true, vm: ctx.lockedVm };
+  if (requireGui && ctx.guiBlockResult) {
+    return ctx.guiBlockResult;
+  }
+
+  return {
+    ok: true,
+    vm: ctx.lockedVm,
+    ...(ctx.guiBlockResult ? { guiBlocked: ctx.guiBlockResult } : {})
+  };
 }
 
 export async function runHealthcheckStage(ctx, opts, deps) {
@@ -164,11 +302,27 @@ export async function runPreflightStage(ctx, opts, deps) {
     'printf "ANTIGRAVITY=%s\\n" "${AGY_VER:-not-installed}"'
   ].join('; ');
 
-  const execRes = vmUi.sshExec({
-    vm: ctx.lockedVm,
-    cmdArgv: ['bash', '-lc', metaCmd],
-    timeoutMs: 15_000
-  });
+  let execRes;
+  try {
+    execRes = await vmUi.sshExec({
+      vm: ctx.lockedVm,
+      cmdArgv: ['bash', '-lc', metaCmd],
+      timeoutMs: 15_000
+    });
+  } catch (err) {
+    const classified = classifyStageError(err);
+    return {
+      ...meta,
+      selected: true,
+      status: classified.status,
+      durationMs: Date.now() - startedAt,
+      summary: `${classified.code}: ${classified.message}`,
+      details: {
+        code: classified.code,
+        error: classified.message
+      }
+    };
+  }
 
   if (execRes && execRes.ok && execRes.stdout) {
     for (const line of String(execRes.stdout).split(/\r?\n/)) {
@@ -197,7 +351,7 @@ export async function runPreflightStage(ctx, opts, deps) {
 export async function runAnchorsStage(ctx, opts, deps) {
   const startedAt = Date.now();
   const meta = STAGE_METADATA.anchors;
-  const ready = await ensureVmReady(ctx, opts, deps);
+  const ready = await ensureVmReady(ctx, opts, deps, { requireGui: false });
   if (!ready.ok) {
     return {
       ...meta,
@@ -261,15 +415,14 @@ export async function runAnchorsStage(ctx, opts, deps) {
       }
     };
   } catch (err) {
-    const msg = err && err.message ? err.message : String(err);
-    const isCdpBlocked = /ECONNREFUSED|CDP|WebSocket|tunnel|timeout|fetch failed/i.test(msg);
+    const classified = classifyStageError(err);
     return {
       ...meta,
       selected: true,
-      status: isCdpBlocked ? STAGE_STATUS.BLOCKED : STAGE_STATUS.FAIL,
+      status: classified.status,
       durationMs: Date.now() - startedAt,
-      summary: `锚点探测${isCdpBlocked ? '受阻' : '异常'}: ${msg}`,
-      details: { error: msg }
+      summary: `锚点探测${classified.status === STAGE_STATUS.BLOCKED ? '受阻' : '异常'}: ${classified.message}`,
+      details: { code: classified.code, error: classified.message }
     };
   }
 }
@@ -277,7 +430,7 @@ export async function runAnchorsStage(ctx, opts, deps) {
 export async function runInjectionStage(ctx, opts, deps) {
   const startedAt = Date.now();
   const meta = STAGE_METADATA.injection;
-  const ready = await ensureVmReady(ctx, opts, deps);
+  const ready = await ensureVmReady(ctx, opts, deps, { requireGui: false });
   if (!ready.ok) {
     return {
       ...meta,
@@ -291,20 +444,37 @@ export async function runInjectionStage(ctx, opts, deps) {
 
   const { vmUi } = deps;
   const remoteDir = '~/agy-daddy-release-qa';
-  const syncRes = vmUi.sshSync({
-    vm: ctx.lockedVm,
-    src: ctx.rootDir,
-    dest: remoteDir,
-    timeoutMs: 60_000
-  });
-  if (!syncRes || !syncRes.ok) {
+  let syncRes;
+  try {
+    syncRes = await vmUi.sshSync({
+      vm: ctx.lockedVm,
+      src: ctx.rootDir,
+      dest: remoteDir,
+      timeoutMs: 60_000
+    });
+  } catch (err) {
+    const classified = classifyStageError(err);
     return {
       ...meta,
       selected: true,
-      status: STAGE_STATUS.FAIL,
+      status: classified.status,
+      durationMs: Date.now() - startedAt,
+      summary: `源码增量同步至客户机${classified.status === STAGE_STATUS.BLOCKED ? '受阻' : '异常'}: ${classified.message}`,
+      details: { code: classified.code, error: classified.message }
+    };
+  }
+  if (!syncRes || !syncRes.ok) {
+    const classified = classifyStageError({
+      code: syncRes?.code,
+      message: syncRes?.reason || 'unknown'
+    });
+    return {
+      ...meta,
+      selected: true,
+      status: classified.status,
       durationMs: Date.now() - startedAt,
       summary: `源码增量同步至客户机失败: ${syncRes?.reason || 'unknown'}`,
-      details: syncRes
+      details: syncRes || { code: classified.code }
     };
   }
 
@@ -318,23 +488,41 @@ export async function runInjectionStage(ctx, opts, deps) {
     'echo "INJECTION_SMOKE_OK"'
   ].join('\n');
 
-  const execRes = vmUi.sshExec({
-    vm: ctx.lockedVm,
-    cmdArgv: ['bash', '-lc', smokeScript],
-    timeoutMs: 60_000
-  });
+  let execRes;
+  try {
+    execRes = await vmUi.sshExec({
+      vm: ctx.lockedVm,
+      cmdArgv: ['bash', '-lc', smokeScript],
+      timeoutMs: 60_000
+    });
+  } catch (err) {
+    const classified = classifyStageError(err);
+    return {
+      ...meta,
+      selected: true,
+      status: classified.status,
+      durationMs: Date.now() - startedAt,
+      summary: `客户机宿主冒烟${classified.status === STAGE_STATUS.BLOCKED ? '受阻' : '异常'}: ${classified.message}`,
+      details: { code: classified.code, error: classified.message }
+    };
+  }
 
   if (!execRes || !execRes.ok) {
     const out = `${execRes?.stdout || ''}\n${execRes?.stderr || ''}`;
     const cdpClosed = out.includes('CDP_PORT_CLOSED') || execRes?.exitCode === 24;
+    const classified = classifyStageError({
+      code: execRes?.code,
+      message: execRes?.reason || out.trim()
+    });
+    const isBlocked = cdpClosed || classified.status === STAGE_STATUS.BLOCKED;
     return {
       ...meta,
       selected: true,
-      status: cdpClosed ? STAGE_STATUS.BLOCKED : STAGE_STATUS.FAIL,
+      status: isBlocked ? STAGE_STATUS.BLOCKED : STAGE_STATUS.FAIL,
       durationMs: Date.now() - startedAt,
       summary: cdpClosed
         ? `客户机 Antigravity 未开启 CDP 端口 (${opts.cdpPort})，无法完成真实注入冒烟`
-        : `客户机宿主冒烟失败: ${execRes?.reason || out.trim()}`,
+        : `客户机宿主冒烟${isBlocked ? '受阻' : '失败'}: ${execRes?.reason || out.trim()}`,
       details: { exitCode: execRes?.exitCode ?? 1, stdout: execRes?.stdout || '', stderr: execRes?.stderr || '' }
     };
   }
@@ -365,57 +553,72 @@ export async function runNativeStage(ctx, opts, deps) {
   }
 
   const { vmUi } = deps;
-  const cleanRes = await vmUi.prepareClean({
-    vm: ctx.lockedVm,
-    plugins: ['agy-daddy.pet']
-  });
-  const restoreRes = await vmUi.restoreClean({
-    vm: ctx.lockedVm
-  });
+  try {
+    const cleanRes = await vmUi.prepareClean({
+      vm: ctx.lockedVm,
+      plugins: ['agy-daddy.pet']
+    });
+    const restoreRes = await vmUi.restoreClean({
+      vm: ctx.lockedVm
+    });
 
-  if (!cleanRes?.ok || !restoreRes?.ok) {
+    if (!cleanRes?.ok || !restoreRes?.ok) {
+      return {
+        ...meta,
+        selected: true,
+        status: STAGE_STATUS.BLOCKED,
+        durationMs: Date.now() - startedAt,
+        summary: 'agy-daddy-plugin-pet 清场/恢复未完整通过（可能缺少 GUI/TCC 权限）',
+        details: { code: 'VM_GUI_BLOCKED', cleanRes, restoreRes }
+      };
+    }
+
+    const nativeCheckCmd = [
+      'SWIFTC=$(xcrun --find swiftc 2>/dev/null || true)',
+      'printf "SWIFTC=%s\\n" "${SWIFTC:-missing}"',
+      'PROCS=$(ps -axo comm 2>/dev/null | grep -i -E "Antigravity|agy-daddy" | head -n 10 | tr "\\n" "," || true)',
+      'printf "PROCS=%s\\n" "$PROCS"'
+    ].join('; ');
+
+    const execRes = await vmUi.sshExec({
+      vm: ctx.lockedVm,
+      cmdArgv: ['bash', '-lc', nativeCheckCmd],
+      timeoutMs: 15_000
+    });
+
+    const stdout = execRes?.stdout || '';
+    const hasSwiftc = !stdout.includes('SWIFTC=missing') && stdout.includes('SWIFTC=/');
+    if (!hasSwiftc) {
+      return {
+        ...meta,
+        selected: true,
+        status: STAGE_STATUS.BLOCKED,
+        durationMs: Date.now() - startedAt,
+        summary: '客户机缺少 Xcode Command Line Tools (swiftc)，无法验证 Swift 浮窗编译能力',
+        details: { code: 'SWIFTC_MISSING', stdout: stdout.trim(), cleanRes, restoreRes }
+      };
+    }
+
     return {
       ...meta,
       selected: true,
-      status: STAGE_STATUS.BLOCKED,
+      status: STAGE_STATUS.PASS,
       durationMs: Date.now() - startedAt,
-      summary: 'agy-daddy-plugin-pet 清场/恢复未完整通过（可能缺少 GUI/TCC 权限）',
-      details: { cleanRes, restoreRes }
+      summary: 'agy-daddy-plugin-pet 清场/恢复与 swiftc 原生编译环境就绪',
+      details: { stdout: stdout.trim(), cleanOk: true, restoreOk: true }
     };
-  }
-
-  const nativeCheckCmd = [
-    'SWIFTC=$(xcrun --find swiftc 2>/dev/null || true)',
-    'printf "SWIFTC=%s\\n" "${SWIFTC:-missing}"',
-    'PROCS=$(ps -axo comm 2>/dev/null | grep -i -E "Antigravity|agy-daddy" | head -n 10 | tr "\\n" "," || true)',
-    'printf "PROCS=%s\\n" "$PROCS"'
-  ].join('; ');
-
-  const execRes = vmUi.sshExec({
-    vm: ctx.lockedVm,
-    cmdArgv: ['bash', '-lc', nativeCheckCmd],
-    timeoutMs: 15_000
-  });
-
-  const stdout = execRes?.stdout || '';
-  const hasSwiftc = !stdout.includes('SWIFTC=missing') && stdout.includes('SWIFTC=/');
-  if (!hasSwiftc) {
+  } catch (err) {
+    const classified = classifyStageError(err);
     return {
       ...meta,
       selected: true,
-      status: STAGE_STATUS.BLOCKED,
+      status: classified.status,
       durationMs: Date.now() - startedAt,
-      summary: '客户机缺少 Xcode Command Line Tools (swiftc)，无法验证 Swift 浮窗编译能力',
-      details: { stdout: stdout.trim(), cleanRes, restoreRes }
+      summary: `${classified.code}: ${classified.message}`,
+      details: {
+        code: classified.code,
+        error: classified.message
+      }
     };
   }
-
-  return {
-    ...meta,
-    selected: true,
-    status: STAGE_STATUS.PASS,
-    durationMs: Date.now() - startedAt,
-    summary: 'agy-daddy-plugin-pet 清场/恢复与 swiftc 原生编译环境就绪',
-    details: { stdout: stdout.trim(), cleanOk: true, restoreOk: true }
-  };
 }

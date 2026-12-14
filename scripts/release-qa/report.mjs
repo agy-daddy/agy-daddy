@@ -67,7 +67,9 @@ export function buildReleaseReport({
   environment = {},
   stages = [],
   anchorResult = null,
-  evidenceFiles = []
+  evidenceFiles = [],
+  timedOut = false,
+  suiteError = null
 }) {
   const decision = determineVerdict(stages);
   const counts = {
@@ -99,7 +101,9 @@ export function buildReleaseReport({
     },
     stages,
     anchors: anchorResult || null,
-    evidenceFiles
+    evidenceFiles,
+    ...(timedOut ? { timedOut: true } : {}),
+    ...(suiteError ? { suiteError } : {})
   };
 }
 
@@ -112,6 +116,12 @@ export function renderMarkdownReport(report) {
   lines.push(`- **测试对象 (Target)**: \`${report.target}\`${report.gitCommit ? ` (\`${report.gitCommit}\`)` : ''}`);
   lines.push(`- **虚拟机槽位 (VM)**: \`${report.vm}\``);
   lines.push(`- **生成时间 (Generated At)**: \`${report.generatedAt}\``);
+  if (report.timedOut) {
+    lines.push(`- **硬超时 (Timed Out)**: \`true\``);
+  }
+  if (report.suiteError) {
+    lines.push(`- **套件异常摘要 (Suite Error)**: ${String(report.suiteError).replace(/\n/g, ' ')}`);
+  }
   lines.push('');
 
   lines.push('## 环境元数据（只读，不含个人凭据）');

@@ -25,6 +25,7 @@ const BASE_HOST_VARS = `
   font-size: 13px;
   line-height: 1.45;
   color: var(--ag-text-primary, light-dark(#0f172a, #f4f4f5));
+  -webkit-app-region: no-drag;
   box-sizing: border-box;
 }
 *, *::before, *::after {
@@ -36,6 +37,13 @@ const BASE_HOST_VARS = `
 }
 .agy-a-tabular {
   font-variant-numeric: tabular-nums;
+}
+button,
+input,
+summary,
+[role="button"],
+[role="tab"] {
+  -webkit-app-region: no-drag;
 }
 button:focus-visible,
 input:focus-visible,
@@ -148,6 +156,7 @@ ${SHARED_CONTROLS_CSS}
   inset: 0;
   z-index: 2147483000;
   pointer-events: auto;
+  -webkit-app-region: no-drag;
 }
 .agy-a-backdrop {
   position: fixed;
@@ -158,6 +167,7 @@ ${SHARED_CONTROLS_CSS}
   padding: 16px;
   background: light-dark(rgba(15, 23, 42, 0.42), rgba(0, 0, 0, 0.62));
   backdrop-filter: blur(2px);
+  -webkit-app-region: no-drag;
 }
 .agy-a-dialog {
   width: min(540px, calc(100vw - 32px));
@@ -543,6 +553,7 @@ ${BASE_HOST_VARS}
   bottom: 20px;
   z-index: 2147483001;
   pointer-events: auto;
+  -webkit-app-region: no-drag;
 }
 .agy-a-minibar {
   display: flex;
@@ -554,6 +565,7 @@ ${BASE_HOST_VARS}
   border: 1px solid var(--ag-border-card, light-dark(rgba(15, 23, 42, 0.16), rgba(161, 161, 170, 0.26)));
   background: var(--ag-bg-panel, light-dark(#ffffff, #18181b));
   box-shadow: 0 12px 32px light-dark(rgba(15, 23, 42, 0.18), rgba(0, 0, 0, 0.55));
+  -webkit-app-region: no-drag;
 }
 .agy-a-minibar-info {
   display: flex;
@@ -653,6 +665,7 @@ ${SHARED_CONTROLS_CSS}
   inset: 0;
   z-index: 2147482900;
   pointer-events: auto;
+  -webkit-app-region: no-drag;
 }
 .agy-a-drawer-backdrop {
   position: fixed;
@@ -660,6 +673,7 @@ ${SHARED_CONTROLS_CSS}
   display: flex;
   justify-content: flex-end;
   background: light-dark(rgba(15, 23, 42, 0.24), rgba(0, 0, 0, 0.42));
+  -webkit-app-region: no-drag;
 }
 .agy-a-drawer {
   width: min(440px, 100vw);
@@ -670,6 +684,7 @@ ${SHARED_CONTROLS_CSS}
   border-left: 1px solid var(--ag-border-card, light-dark(rgba(15, 23, 42, 0.14), rgba(161, 161, 170, 0.24)));
   background: var(--ag-bg-panel, light-dark(#ffffff, #111114));
   box-shadow: -12px 0 36px light-dark(rgba(15, 23, 42, 0.14), rgba(0, 0, 0, 0.5));
+  -webkit-app-region: no-drag;
 }
 .agy-a-drawer-head {
   flex-shrink: 0;
@@ -680,6 +695,7 @@ ${SHARED_CONTROLS_CSS}
   padding: 12px 16px;
   border-bottom: 1px solid var(--ag-border-card, light-dark(rgba(15, 23, 42, 0.10), rgba(161, 161, 170, 0.16)));
   background: var(--ag-bg-card, light-dark(#f8fafc, #18181b));
+  -webkit-app-region: no-drag;
 }
 .agy-a-drawer-title {
   margin: 0;
@@ -879,9 +895,11 @@ ${BASE_HOST_VARS}
   flex-direction: column;
   gap: 8px;
   pointer-events: none;
+  -webkit-app-region: no-drag;
 }
 .agy-a-toast {
   pointer-events: auto;
+  -webkit-app-region: no-drag;
   min-width: 240px;
   max-width: 360px;
   padding: 10px 12px;

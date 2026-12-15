@@ -1,8 +1,4 @@
 {
-  "topbar.label.idle": "审批",
-  "topbar.label.pending": "待审批",
-  "topbar.title.idle": "高危操作审批中心（暂无待审批）",
-  "topbar.title.pending": "高危操作审批中心（{count} 条待审批）",
   "center.title": "高危操作审批中心",
   "center.tab.pending": "待审批",
   "center.tab.history": "历史记录",

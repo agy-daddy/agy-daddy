@@ -665,7 +665,7 @@
       "repo": "https://github.com/agy-daddy/agy-daddy.git",
       "subpath": "agy-daddy-plugin-approvals",
       "localRepo": "agy-daddy-plugin-approvals",
-      "manifestSha512": "sha512-J709L7OS/AM4SB1jm7ynZvQPZwbCW1aL807dowhDtiUWUzJhbJ07ER2SieUQvzBcT/ArwMVEfb+uJVngDQhDyw==",
+      "manifestSha512": "sha512-pHu5xZAvmsmSOejQct6hvxhTFN9mavySV5UvGHERM68uvepUzKpndzCMGCLDpJaqXxSSB9rBAz3O77ABti52Zg==",
       "displayName": {
         "zh-CN": "高危操作审批中心",
         "en": "High-Risk Approvals Center"

@@ -47,6 +47,7 @@ test('approvals UI styles enforce focus-visible, reduced-motion, overscroll cont
     assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
     assert.match(css, /color-scheme:\s*light dark/);
     assert.match(css, /font-variant-numeric:\s*tabular-nums/);
+    assert.match(css, /-webkit-app-region:\s*no-drag/);
   }
   assert.match(MODAL_STYLES, /overscroll-behavior:\s*contain/);
   assert.match(DRAWER_STYLES, /overscroll-behavior:\s*contain/);
@@ -114,27 +115,18 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
             const commands = new Map();
             let viewerAvailable = true;
             let viewerOpenedWith = null;
-            let topbarState = null;
+            let topbarCalls = 0;
+            let syncCalls = 0;
 
             const ctx = {
               settings: { get: () => ({ enabled: true, backgroundToastEnabled: true, autoCollapseOnResolve: true }), onChange: () => () => {} },
               topbar: {
-                registerUnit: (def) => {
-                  topbarState = { ...def };
-                  const btn = document.createElement('button');
-                  btn.id = 'topbar-approvals-btn';
-                  btn.textContent = def.label;
-                  btn.addEventListener('click', () => def.onClick());
-                  document.getElementById('topbar-slot').appendChild(btn);
-                  return () => btn.remove();
+                registerUnit: () => {
+                  topbarCalls += 1;
+                  return () => {};
                 },
-                updateUnit: (id, patch) => {
-                  topbarState = { ...topbarState, ...patch };
-                  const btn = document.getElementById('topbar-approvals-btn');
-                  if (btn) {
-                    btn.textContent = patch.label || '';
-                    btn.setAttribute('data-badge', patch.badge || '');
-                  }
+                updateUnit: () => {
+                  topbarCalls += 1;
                 }
               },
               commands: {
@@ -162,6 +154,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
               bridge: {
                 post: async (route, body) => {
                   if (route === '/approvals/sync') {
+                    syncCalls += 1;
                     return { ok: true, seq: 1, pendingCount: 0, records: Array.from(records.values()), events: [] };
                   }
                   if (route === '/approvals/resolve') {
@@ -199,6 +192,8 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
               },
               setViewerAvailable: (v) => { viewerAvailable = v; },
               getViewerOpenedWith: () => viewerOpenedWith,
+              getTopbarCalls: () => topbarCalls,
+              getSyncCalls: () => syncCalls,
               runCommand: (id) => commands.get(id)?.(),
               now
             };
@@ -251,7 +246,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
             });
           });
 
-          // Verify single modal, queue position 1 / 2, topbar badge 2, and geometry invariants
+          // Verify single modal, queue position 1 / 2, no topbar unit registered, and geometry invariants
           const modalMetrics = await page.evaluate(() => {
             const hosts = document.querySelectorAll('#agy-approvals-modal-host');
             const root = hosts[0].shadowRoot;
@@ -264,7 +259,8 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
             return {
               modalCount: hosts.length,
               queuePos: root.querySelector('[data-testid="approval-queue-pos"]').textContent,
-              badge: document.getElementById('topbar-approvals-btn').getAttribute('data-badge'),
+              topbarCalls: window.__testHarness.getTopbarCalls(),
+              hasTopbarBtn: Boolean(document.getElementById('topbar-approvals-btn')),
               top: rect.top,
               bottom: rect.bottom,
               vpHeight: window.innerHeight,
@@ -280,7 +276,8 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
 
           assert.equal(modalMetrics.modalCount, 1);
           assert.equal(modalMetrics.queuePos, '2 / 2');
-          assert.equal(modalMetrics.badge, '2');
+          assert.equal(modalMetrics.topbarCalls, 0);
+          assert.equal(modalMetrics.hasTopbarBtn, false);
           assert.ok(modalMetrics.top >= 0, `modal top ${modalMetrics.top} < 0`);
           assert.ok(modalMetrics.bottom <= modalMetrics.vpHeight, `modal bottom ${modalMetrics.bottom} > ${modalMetrics.vpHeight}`);
           assert.equal(modalMetrics.closeInView, true);
@@ -363,10 +360,58 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
           });
           assert.match(bannerText, /Telegram/);
 
-          // 5. Open Drawer -> History Tab -> RecoveryPoint restore conflict
+          // 5. Open Drawer via command -> verify no-drag, no DOM rebuild during idle sync, Escape/Close/Refresh buttons
           await page.evaluate(() => {
-            document.getElementById('topbar-approvals-btn').click();
+            window.__testHarness.runCommand('approvals.openCenter');
           });
+          await page.waitForTimeout(50);
+          const syncBefore = await page.evaluate(() => {
+            const host = document.querySelector('#agy-approvals-drawer-host');
+            const root = host.shadowRoot;
+            const head = root.querySelector('.agy-a-drawer-head');
+            const closeBtn = root.querySelector('[data-testid="drawer-close-btn"]');
+            closeBtn.__stableMarker = 'kept';
+            return {
+              syncCalls: window.__testHarness.getSyncCalls(),
+              hostAppRegion: getComputedStyle(host).webkitAppRegion,
+              headAppRegion: getComputedStyle(head).webkitAppRegion,
+              closeAppRegion: getComputedStyle(closeBtn).webkitAppRegion
+            };
+          });
+          assert.equal(syncBefore.hostAppRegion, 'no-drag');
+          assert.equal(syncBefore.headAppRegion, 'no-drag');
+          assert.equal(syncBefore.closeAppRegion, 'no-drag');
+
+          // Wait for background syncFromNode() poll with unchanged data (first timer after mount is 4000ms)
+          if (vp.width === 1280 && theme === 'light') {
+            await page.waitForFunction(
+              (prev) => window.__testHarness.getSyncCalls() > prev,
+              syncBefore.syncCalls,
+              { timeout: 5500 }
+            );
+          }
+          const syncAfter = await page.evaluate(() => {
+            const root = document.querySelector('#agy-approvals-drawer-host').shadowRoot;
+            const closeBtn = root.querySelector('[data-testid="drawer-close-btn"]');
+            return {
+              syncCalls: window.__testHarness.getSyncCalls(),
+              marker: closeBtn.__stableMarker || null
+            };
+          });
+          if (vp.width === 1280 && theme === 'light') {
+            assert.ok(syncAfter.syncCalls > syncBefore.syncCalls, 'background sync should have polled');
+          }
+          assert.equal(syncAfter.marker, 'kept', 'idle sync must not destroy/rebuild drawer DOM');
+
+          // Click Refresh button -> stays open and functional
+          await page.evaluate(() => {
+            const root = document.querySelector('#agy-approvals-drawer-host').shadowRoot;
+            root.querySelector('[data-testid="drawer-refresh-btn"]').click();
+          });
+          await page.waitForTimeout(40);
+          assert.equal(await page.evaluate(() => Boolean(document.querySelector('#agy-approvals-drawer-host'))), true);
+
+          // Switch to History Tab -> RecoveryPoint restore conflict
           await page.evaluate(() => {
             const root = document.querySelector('#agy-approvals-drawer-host').shadowRoot;
             root.querySelector('[data-testid="drawer-tab-history"]').click();
@@ -386,6 +431,22 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
             return root.querySelector('[data-testid="recovery-feedback"]')?.textContent || '';
           });
           assert.match(conflictText, /Remote branch moved/);
+
+          // Click Close button -> closes drawer
+          await page.evaluate(() => {
+            const root = document.querySelector('#agy-approvals-drawer-host').shadowRoot;
+            root.querySelector('[data-testid="drawer-close-btn"]').click();
+          });
+          assert.equal(await page.evaluate(() => Boolean(document.querySelector('#agy-approvals-drawer-host'))), false);
+
+          // Re-open and press Escape -> closes drawer
+          await page.evaluate(() => {
+            window.__testHarness.runCommand('approvals.openCenter');
+          });
+          await page.waitForTimeout(30);
+          assert.equal(await page.evaluate(() => Boolean(document.querySelector('#agy-approvals-drawer-host'))), true);
+          await page.keyboard.press('Escape');
+          assert.equal(await page.evaluate(() => Boolean(document.querySelector('#agy-approvals-drawer-host'))), false);
         } finally {
           await context.close();
         }

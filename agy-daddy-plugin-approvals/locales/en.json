@@ -1,8 +1,4 @@
 {
-  "topbar.label.idle": "Approvals",
-  "topbar.label.pending": "Pending",
-  "topbar.title.idle": "High-Risk Approvals Center (No pending requests)",
-  "topbar.title.pending": "High-Risk Approvals Center ({count} pending)",
   "center.title": "High-Risk Approvals Center",
   "center.tab.pending": "Pending",
   "center.tab.history": "History & Recovery",

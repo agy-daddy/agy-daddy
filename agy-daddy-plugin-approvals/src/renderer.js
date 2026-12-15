@@ -1,7 +1,6 @@
 'use strict';
 
 const {
-  TOPBAR_UNIT_ID,
   COMMAND_OPEN_CENTER,
   TOPIC_APPROVAL_REQUESTED,
   TOPIC_APPROVAL_RESOLVED,
@@ -11,7 +10,6 @@ const {
   shouldAutoPopup
 } = require('./constants');
 const { createTranslator, formatChannelLabel, extractLocaleFromState, normalizeLocale } = require('./i18n');
-const { buildTopbarBellSvg } = require('./ui/dom-helpers');
 const { createApprovalModalController } = require('./ui/approval-modal');
 const { createApprovalDrawerController } = require('./ui/approval-drawer');
 const { createToastManager } = require('./ui/toast-manager');
@@ -21,6 +19,12 @@ let activeInstance = null;
 function unwrapStateValue(raw) {
   if (!raw || typeof raw !== 'object') return null;
   return 'value' in raw ? raw.value : raw;
+}
+
+function isSameApprovalRecord(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 function getActiveWorktreePath(doc, ctx) {
@@ -79,24 +83,6 @@ async function mount(ctx) {
       .sort((a, b) => String(b.resolvedAt || b.createdAt || '').localeCompare(String(a.resolvedAt || a.createdAt || '')));
   }
 
-  function updateTopbarBadge() {
-    if (disposed || typeof ctx?.topbar?.updateUnit !== 'function') return;
-    const count = getSortedPending().length;
-    const label = count > 0 ? `${t('topbar.label.pending')} ${count}` : t('topbar.label.idle');
-    const title = count > 0
-      ? t('topbar.title.pending', { count })
-      : t('topbar.title.idle');
-    try {
-      void ctx.topbar.updateUnit(TOPBAR_UNIT_ID, {
-        label,
-        title,
-        iconSvg: buildTopbarBellSvg(count > 0),
-        badge: count > 0 ? String(count) : null,
-        tone: count > 0 ? 'danger' : ''
-      });
-    } catch {}
-  }
-
   function formatResolvedToastTitle(record) {
     const channelText = formatChannelLabel(t, record.resolution?.channel);
     if (record.status === 'approved') return t('resolved.approved', { channel: channelText });
@@ -135,7 +121,6 @@ async function mount(ctx) {
 
     if (res?.ok && res.record) {
       recordsById.set(res.record.approvalId, res.record);
-      updateTopbarBadge();
       drawer.refresh();
       modal.showResolvedBanner(res.record, {
         collision: false,
@@ -154,7 +139,6 @@ async function mount(ctx) {
       if (latest) {
         recordsById.set(latest.approvalId, latest);
       }
-      updateTopbarBadge();
       drawer.refresh();
       modal.showResolvedBanner(
         latest || { approvalId, status: 'approved', resolution: { channel: 'host' } },
@@ -203,9 +187,7 @@ async function mount(ctx) {
     onResolve: handleResolve,
     onOpenDiff: handleOpenDiff,
     onFetchInlineDiff: handleFetchInlineDiff,
-    onDismissed: () => {
-      updateTopbarBadge();
-    },
+    onDismissed: () => {},
     onNavigateQueue: (delta) => {
       const queue = getSortedPending();
       if (queue.length <= 1) return;
@@ -274,7 +256,6 @@ async function mount(ctx) {
     const isNew = !seenEventKeys.has(dedupKey);
     seenEventKeys.add(dedupKey);
     recordsById.set(record.approvalId, record);
-    updateTopbarBadge();
     drawer.refresh();
 
     if (!isNew || record.status !== 'pending') return;
@@ -307,7 +288,6 @@ async function mount(ctx) {
     const isNew = !seenEventKeys.has(dedupKey);
     seenEventKeys.add(dedupKey);
     recordsById.set(record.approvalId, record);
-    updateTopbarBadge();
     drawer.refresh();
 
     if (!isNew) return;
@@ -339,7 +319,6 @@ async function mount(ctx) {
         ingestResolved(r);
       }
     }
-    updateTopbarBadge();
     if (modal.isOpen()) {
       modal.updateQueue(getSortedPending());
     }
@@ -356,23 +335,34 @@ async function mount(ctx) {
         lastSyncSeq = Number(res.seq);
       }
       if (Array.isArray(res.records)) {
+        let changed = false;
         for (const r of res.records) {
-          if (r && r.approvalId && !recordsById.has(r.approvalId)) {
+          if (!r || !r.approvalId) continue;
+          const prev = recordsById.get(r.approvalId);
+          if (!isSameApprovalRecord(prev, r)) {
             recordsById.set(r.approvalId, r);
-          } else if (r && r.approvalId) {
-            recordsById.set(r.approvalId, r);
+            changed = true;
           }
         }
-      }
-      if (Array.isArray(res.events)) {
+        if (Array.isArray(res.events) && res.events.length > 0) {
+          for (const ev of res.events) {
+            if (ev.type === 'requested') ingestRequested(ev.record);
+            else if (ev.type === 'resolved') ingestResolved(ev.record);
+          }
+          changed = true;
+        }
+        if (changed) {
+          if (modal.isOpen()) modal.updateQueue(getSortedPending());
+          drawer.refresh();
+        }
+      } else if (Array.isArray(res.events) && res.events.length > 0) {
         for (const ev of res.events) {
           if (ev.type === 'requested') ingestRequested(ev.record);
           else if (ev.type === 'resolved') ingestResolved(ev.record);
         }
+        if (modal.isOpen()) modal.updateQueue(getSortedPending());
+        drawer.refresh();
       }
-      updateTopbarBadge();
-      if (modal.isOpen()) modal.updateQueue(getSortedPending());
-      drawer.refresh();
     } catch {}
   }
 
@@ -389,20 +379,6 @@ async function mount(ctx) {
     if (syncTimer) clearTimeout(syncTimer);
     syncTimer = null;
   });
-
-  if (ctx?.topbar?.registerUnit) {
-    const stopUnit = ctx.topbar.registerUnit({
-      id: TOPBAR_UNIT_ID,
-      order: 25,
-      label: t('topbar.label.idle'),
-      title: t('topbar.title.idle'),
-      iconSvg: buildTopbarBellSvg(false),
-      onClick() {
-        drawer.toggle();
-      }
-    });
-    if (typeof stopUnit === 'function') disposers.push(stopUnit);
-  }
 
   if (ctxAny?.commands?.register) {
     const stopCmd = ctxAny.commands.register(COMMAND_OPEN_CENTER, () => {
@@ -436,7 +412,6 @@ async function mount(ctx) {
       const next = normalizeLocale(extracted);
       if (next === cachedHostLocale) return;
       cachedHostLocale = next;
-      updateTopbarBadge();
       drawer.refresh();
       modal.refresh();
     };
@@ -457,12 +432,10 @@ async function mount(ctx) {
         modal.close();
         drawer.close();
       }
-      updateTopbarBadge();
     });
     if (typeof unsubSettings === 'function') disposers.push(unsubSettings);
   }
 
-  updateTopbarBadge();
   await syncFromNode();
   scheduleSync();
 

@@ -165,13 +165,11 @@ test('approvals UI dynamically switches between zh-CN and en via state:host.loca
       const inst = await window.__approvalsPlugin.mount(ctx);
       inst.openModalFor(pendingRecord);
       const zhModalText = document.getElementById('agy-approvals-modal-host')?.shadowRoot?.textContent || '';
-      const zhTopbarLabel = topbarCalls[topbarCalls.length - 1]?.label || '';
 
       currentLocaleState = { locale: 'en', bcp47: 'en' };
       for (const cb of localeListeners) cb(currentLocaleState);
 
       const enModalText = document.getElementById('agy-approvals-modal-host')?.shadowRoot?.textContent || '';
-      const enTopbarLabel = topbarCalls[topbarCalls.length - 1]?.label || '';
 
       inst.openCenter('pending');
       const enDrawerText = document.getElementById('agy-approvals-drawer-host')?.shadowRoot?.textContent || '';
@@ -181,15 +179,14 @@ test('approvals UI dynamically switches between zh-CN and en via state:host.loca
       const zhDrawerText = document.getElementById('agy-approvals-drawer-host')?.shadowRoot?.textContent || '';
 
       inst.dispose();
-      return { zhModalText, zhTopbarLabel, enModalText, enTopbarLabel, enDrawerText, zhDrawerText };
+      return { topbarCount: topbarCalls.length, zhModalText, enModalText, enDrawerText, zhDrawerText };
     });
 
-    assert.match(res.zhTopbarLabel, /待审批/);
+    assert.equal(res.topbarCount, 0, 'Desktop approvals plugin must not register a topbar unit');
     assert.match(res.zhModalText, /远端回滚/);
     assert.match(res.zhModalText, /确认批准执行/);
     assert.doesNotMatch(res.zhModalText, /\b(modal|card|center|history)\.[a-z]+/);
 
-    assert.match(res.enTopbarLabel, /Pending/);
     assert.match(res.enModalText, /REMOTE ROLLBACK/);
     assert.match(res.enModalText, /Confirm & Approve/);
     assert.doesNotMatch(res.enModalText, /[\u4e00-\u9fff]/);

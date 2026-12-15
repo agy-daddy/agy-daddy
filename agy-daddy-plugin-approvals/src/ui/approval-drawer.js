@@ -39,6 +39,25 @@ function createApprovalDrawerController({
   let driftStatus = null;
   let guardFeedback = null;
   let fixingDrift = false;
+  let keydownHandler = null;
+
+  function detachKeydown() {
+    if (keydownHandler && typeof doc?.removeEventListener === 'function') {
+      doc.removeEventListener('keydown', keydownHandler);
+    }
+    keydownHandler = null;
+  }
+
+  function attachKeydown() {
+    if (keydownHandler || typeof doc?.addEventListener !== 'function') return;
+    keydownHandler = (ev) => {
+      if (ev?.key === 'Escape' && openState) {
+        ev.preventDefault?.();
+        close();
+      }
+    };
+    doc.addEventListener('keydown', keydownHandler);
+  }
 
   function removeHost() {
     if (host && host.parentNode) host.parentNode.removeChild(host);
@@ -51,6 +70,7 @@ function createApprovalDrawerController({
     confirmingRecoveryId = null;
     restoringRecoveryId = null;
     recoveryFeedback = null;
+    detachKeydown();
     removeHost();
   }
 
@@ -512,6 +532,7 @@ function createApprovalDrawerController({
       className: 'agy-a-close-btn',
       type: 'button',
       text: t('center.refresh'),
+      attrs: { 'data-testid': 'drawer-refresh-btn' },
       onClick: () => void refreshAndRender()
     }));
     headBtns.appendChild(createEl(doc, 'button', {
@@ -592,6 +613,7 @@ function createApprovalDrawerController({
   function open(tab = 'pending') {
     openState = true;
     activeTab = tab === 'history' ? 'history' : 'pending';
+    attachKeydown();
     render();
     void refreshAndRender();
   }

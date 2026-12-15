@@ -22,11 +22,6 @@
   "activationEvents": [
     "onStartup"
   ],
-  "requires": {
-    "anchors": [
-      "topbar.rightCluster"
-    ]
-  },
   "consumes": {
     "viewer": {
       "version": "^1.0.0",
@@ -44,12 +39,6 @@
     "git:write"
   ],
   "contributes": {
-    "topbar.units": [
-      {
-        "id": "approvals",
-        "order": 25
-      }
-    ],
     "commands": [
       {
         "id": "approvals.openCenter",

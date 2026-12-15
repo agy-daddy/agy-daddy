@@ -550,6 +550,7 @@ export const it: I18nMessages = {
   'errors.pluginsFailed': 'Impossibile caricare i plugin',
   'errors.settingsFailed': 'Impossibile caricare impostazioni plugin',
   'errors.doctorFailed': 'Impossibile caricare report diagnostico',
+  'errors.badGateway': 'Errore del gateway (502), riprova più tardi',
   'webAccess.title': 'Canali di accesso',
   'webAccess.currentChannel': 'Canale attuale',
   'webAccess.permissionLevel': 'Permesso non loopback',

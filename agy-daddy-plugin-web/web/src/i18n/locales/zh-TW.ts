@@ -550,6 +550,7 @@ export const zhTW: I18nMessages = {
   'errors.pluginsFailed': '載入外掛列表失敗',
   'errors.settingsFailed': '載入外掛設定失敗',
   'errors.doctorFailed': '載入診斷報告失敗',
+  'errors.badGateway': '閘道連線異常 (502)，請稍後重試',
   'webAccess.title': '存取通道',
   'webAccess.currentChannel': '目前通道',
   'webAccess.permissionLevel': '非回環權限',

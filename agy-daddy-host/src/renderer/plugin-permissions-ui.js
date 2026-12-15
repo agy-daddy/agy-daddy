@@ -24,7 +24,8 @@
     'net:listen', 'net:outbound:*', 'process:spawn', 'host:launch-args',
     'host:control', 'native:install', 'ui:desktop-overlay',
     'notifications:channel', 'git:read', 'git:write', 'github:read',
-    'github:write', 'agents:adapter', 'env:*'
+    'github:write', 'agents:adapter', 'approvals:request', 'approvals:respond',
+    'env:*'
   ]);
 
   function formatPermissionLabel(perm, locale) {

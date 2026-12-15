@@ -575,6 +575,7 @@ export const zhCN: I18nMessages = {
   'errors.pluginsFailed': '加载插件列表失败',
   'errors.settingsFailed': '加载插件设置失败',
   'errors.doctorFailed': '加载诊断报告失败',
+  'errors.badGateway': '网关连接异常 (502)，请稍后重试',
   'webAccess.title': '访问通道',
   'webAccess.currentChannel': '当前通道',
   'webAccess.permissionLevel': '非回环权限',

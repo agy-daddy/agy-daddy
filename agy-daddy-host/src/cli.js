@@ -17,6 +17,7 @@ const {
   linkPlugin,
   enablePlugin,
   disablePlugin,
+  grantPluginPermissions,
   rollbackPlugin,
   updatePluginNativeConfig,
   rollbackPluginNativeRules,
@@ -1047,8 +1048,33 @@ async function main(argv = process.argv.slice(2)) {
       return;
     }
     if (sub === 'enable') {
-      if (!target) throw new Error('Usage: agy-daddy plugin enable <pluginId>');
-      console.log(JSON.stringify({ ok: true, plugin: enablePlugin(target) }, null, 2));
+      if (!target) throw new Error('Usage: agy-daddy plugin enable <pluginId> [--grant <perm1,perm2>]');
+      const grantedPermissions = typeof flags.grant === 'string'
+        ? flags.grant.split(',').map((s) => s.trim()).filter(Boolean)
+        : [];
+      let grantResult = null;
+      if (grantedPermissions.length > 0) {
+        try {
+          grantResult = grantPluginPermissions(target, grantedPermissions);
+        } catch (err) {
+          if (err?.code === 'PERMISSION_DENIED') {
+            console.log(JSON.stringify({
+              ok: false,
+              errorCode: err.code,
+              error: err.message,
+              ...(err.trustPolicy ? { trustPolicy: err.trustPolicy } : {})
+            }, null, 2));
+            process.exitCode = 1;
+            return;
+          }
+          throw err;
+        }
+      }
+      console.log(JSON.stringify({
+        ok: true,
+        plugin: enablePlugin(target),
+        ...(grantResult ? { trustPolicy: grantResult.trustPolicy } : {})
+      }, null, 2));
       return;
     }
     if (sub === 'disable') {
@@ -1709,6 +1735,7 @@ async function main(argv = process.argv.slice(2)) {
   agy-daddy upstreams [--json]                         追踪上游基线漂移
   agy-daddy run <commandId>                           执行已安装插件贡献命令
   agy-daddy plugin list|install|check|update|pin|link|enable|disable|rollback|native|uninstall|audit
+  agy-daddy plugin enable <pluginId> [--grant <perm1,perm2>]
   agy-daddy plugin install --official [--all] [--tag latest|next] [--registry <url>]
   agy-daddy plugin install <specOrId> [--source <sourceId>] [--registry <url>] [--yes] [--json]
   agy-daddy marketplace source list|add|update|remove|enable|disable|priority|test [--json]

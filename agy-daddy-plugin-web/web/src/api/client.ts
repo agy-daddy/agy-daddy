@@ -500,9 +500,11 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
 
   const text = await response.text();
   let parsed: unknown = null;
+  let isJson = false;
   if (text) {
     try {
       parsed = JSON.parse(text);
+      isJson = true;
     } catch {
       parsed = { ok: false, error: text };
     }
@@ -573,10 +575,20 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
   }
 
   if (!response.ok || dataObj?.ok === false) {
-    const code = typeof dataObj?.error === 'string'
-      ? dataObj.error
-      : (typeof dataObj?.errorCode === 'string' ? dataObj.errorCode : `HTTP_${response.status}`);
-    const msg = typeof dataObj?.message === 'string' ? dataObj.message : code;
+    const isHtmlError = !isJson && /^\s*(?:<!doctype\s+html|<html[\s>])/i.test(text);
+    const rawError =
+      typeof dataObj?.error === 'string' && dataObj.error.trim()
+        ? dataObj.error.trim()
+        : typeof dataObj?.errorCode === 'string' && dataObj.errorCode.trim()
+          ? dataObj.errorCode.trim()
+          : '';
+    const rawMessage =
+      typeof dataObj?.message === 'string' && dataObj.message.trim()
+        ? dataObj.message.trim()
+        : '';
+    const fallbackCode = response.status === 502 ? 'BAD_GATEWAY' : `HTTP_${response.status}`;
+    const code = isHtmlError ? fallbackCode : rawError || fallbackCode;
+    const msg = isHtmlError ? fallbackCode : rawMessage || code;
     throw new ApiError(msg, response.status, code, parsed);
   }
 
@@ -621,7 +633,7 @@ export function listSessions(
       includeInternal: opts.includeInternal === true ? 1 : undefined,
       includeArchived: opts.includeArchived === true ? 1 : undefined,
     })}`,
-    { signal },
+    { signal, timeoutMs: 30_000 },
   );
 }
 

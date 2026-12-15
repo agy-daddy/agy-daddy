@@ -550,6 +550,7 @@ export const ru: I18nMessages = {
   'errors.pluginsFailed': 'Не удалось загрузить плагины',
   'errors.settingsFailed': 'Не удалось загрузить настройки плагина',
   'errors.doctorFailed': 'Не удалось загрузить отчёт диагностики',
+  'errors.badGateway': 'Ошибка шлюза (502), повторите попытку позже',
   'webAccess.title': 'Каналы доступа',
   'webAccess.currentChannel': 'Текущий канал',
   'webAccess.permissionLevel': 'Права вне loopback',

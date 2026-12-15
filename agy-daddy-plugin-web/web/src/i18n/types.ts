@@ -585,6 +585,7 @@ export interface I18nMessages {
   'errors.pluginsFailed': string;
   'errors.settingsFailed': string;
   'errors.doctorFailed': string;
+  'errors.badGateway': string;
 
   'webAccess.title': string;
   'webAccess.currentChannel': string;

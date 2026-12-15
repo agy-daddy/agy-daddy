@@ -550,6 +550,7 @@ export const fr: I18nMessages = {
   'errors.pluginsFailed': 'Échec du chargement des extensions',
   'errors.settingsFailed': 'Échec du chargement des paramètres',
   'errors.doctorFailed': 'Échec du chargement du rapport de diagnostic',
+  'errors.badGateway': 'Erreur de passerelle (502), veuillez réessayer plus tard',
   'webAccess.title': 'Canaux d\'accès',
   'webAccess.currentChannel': 'Canal actuel',
   'webAccess.permissionLevel': 'Permission non-loopback',

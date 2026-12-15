@@ -550,6 +550,7 @@ export const ko: I18nMessages = {
   'errors.pluginsFailed': '플러그인 목록을 불러오지 못했습니다',
   'errors.settingsFailed': '플러그인 설정을 불러오지 못했습니다',
   'errors.doctorFailed': '진단 보고서를 불러오지 못했습니다',
+  'errors.badGateway': '게이트웨이 연결 오류 (502), 잠시 후 다시 시도해 주세요',
   'webAccess.title': '접속 채널',
   'webAccess.currentChannel': '현재 채널',
   'webAccess.permissionLevel': '비루프백 권한',

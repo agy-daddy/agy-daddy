@@ -3530,10 +3530,20 @@ class WebServer {
       const isHarnessRoute = pathname.startsWith('/api/v1/sessions') || pathname === '/api/v1/models';
       const defaultStatus = isHarnessRoute ? 502 : 500;
       const status = Number.isInteger(err?.statusCode) ? err.statusCode : defaultStatus;
+      const rawCode = typeof err?.code === 'string' && err.code.trim()
+        ? err.code.trim()
+        : (typeof err?.code === 'number' && Number.isFinite(err.code) ? `ERROR_${err.code}` : '');
+      const rawMessage = typeof err?.message === 'string' && err.message.trim()
+        ? err.message.trim()
+        : '';
+      let error = rawCode || rawMessage || 'INTERNAL_ERROR';
+      if (status === 502 && error === 'HTTP_502') {
+        error = 'UPSTREAM_BAD_GATEWAY';
+      }
       sendJson(res, status, {
         ok: false,
-        error: err?.code || err?.message || 'INTERNAL_ERROR',
-        ...(err?.code && err?.message && err.message !== err.code ? { message: err.message } : {})
+        error,
+        ...(rawMessage && rawMessage !== error ? { message: rawMessage } : {})
       });
     }
   }

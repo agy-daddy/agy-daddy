@@ -1528,4 +1528,143 @@ describe('App optimistic send flow', () => {
     });
     expect(window.localStorage.getItem('agy.web.locale')).toBe('zh-CN');
   });
+
+  it('AGYD-253: formats 502 empty-body/BAD_GATEWAY without raw HTTP_502 and clears bannerError when refresh succeeds', async () => {
+    mocks.listSessions
+      .mockRejectedValueOnce(new ApiError('BAD_GATEWAY', 502, 'BAD_GATEWAY'))
+      .mockResolvedValueOnce({
+        ok: true,
+        sessions: [
+          {
+            cascadeId: 'c-recovered',
+            shortId: 'c-recove',
+            hasTitle: true,
+            titleSource: 'title',
+            title: 'Recovered Session',
+            summary: 'Recovered Session',
+            status: 'CASCADE_RUN_STATUS_IDLE',
+            stepCount: 1,
+            lastModifiedTime: '2026-03-27T00:00:00.000Z',
+          },
+        ],
+      });
+
+    renderApp();
+
+    await waitFor(() => {
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent('Failed to load sessions: Bad gateway (502), please try again later');
+      expect(alert.textContent).not.toContain('HTTP_502');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+    expect(screen.getByTestId('topbar-session-title')).toHaveTextContent('Recovered Session');
+  });
+
+  it('AGYD-253: background refreshSessions success preserves non-session error banners and only clears session-load errors', async () => {
+    const runningSession = {
+      cascadeId: 'sess-running-1',
+      shortId: 'sess-run',
+      hasTitle: true,
+      titleSource: 'title',
+      title: 'Running Session',
+      summary: 'Running Session',
+      status: 'CASCADE_RUN_STATUS_RUNNING',
+      stepCount: 2,
+      lastModifiedTime: '2026-03-27T00:00:00.000Z',
+    };
+
+    mocks.listSessions.mockResolvedValue({
+      ok: true,
+      sessions: [runningSession],
+    });
+    mocks.getSessionDetail.mockResolvedValue({
+      ok: true,
+      session: runningSession,
+      events: [makeUserEvent(0, 'hello'), makeAssistantEvent(1, 'working')],
+      totalSteps: 2,
+    });
+    mocks.createSession.mockRejectedValueOnce(new ApiError('upstream refused', 500, 'UPSTREAM_ERROR'));
+    mocks.subscribeSessionStream.mockImplementation((_sid, cbs) => {
+      mockSseCallbacks.onDelta = cbs.onDelta;
+      mockSseCallbacks.onStatePatch = cbs.onStatePatch;
+      return () => {};
+    });
+
+    renderApp();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('topbar-session-title')).toHaveTextContent('Running Session');
+    });
+
+    // Trigger a non-sessions failure (createSession)
+    const newSessionBtns = screen.getAllByRole('button', { name: /New Standalone Session/i });
+    fireEvent.click(newSessionBtns[0]);
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Failed to create session: upstream refused');
+    });
+
+    // Trigger background refreshSessions() via SSE running -> idle delta
+    const listCallsBefore = mocks.listSessions.mock.calls.length;
+    act(() => {
+      mockSseCallbacks.onDelta?.({
+        cascadeId: 'sess-running-1',
+        status: 'CASCADE_RUN_STATUS_RUNNING',
+        totalSteps: 2,
+        events: [],
+      });
+    });
+    act(() => {
+      mockSseCallbacks.onDelta?.({
+        cascadeId: 'sess-running-1',
+        status: 'CASCADE_RUN_STATUS_IDLE',
+        totalSteps: 3,
+        events: [makeAssistantEvent(2, 'done')],
+      });
+    });
+
+    await waitFor(() => {
+      expect(mocks.listSessions.mock.calls.length).toBeGreaterThan(listCallsBefore);
+    });
+
+    // Non-sessions error banner MUST remain intact after background refreshSessions() succeeds
+    expect(screen.getByRole('alert')).toHaveTextContent('Failed to create session: upstream refused');
+
+    // Now simulate a refreshSessions() 502 failure followed by a successful refreshSessions() recovery
+    mocks.listSessions
+      .mockRejectedValueOnce(new ApiError('BAD_GATEWAY', 502, 'BAD_GATEWAY'))
+      .mockResolvedValueOnce({
+        ok: true,
+        sessions: [{ ...runningSession, status: 'CASCADE_RUN_STATUS_IDLE' }],
+      });
+
+    act(() => {
+      mockSseCallbacks.onStatePatch?.({
+        key: 'state:session.readState@1',
+        value: { completedSessionId: 'sess-other-2' },
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Failed to load sessions: Bad gateway (502), please try again later',
+      );
+    });
+
+    act(() => {
+      mockSseCallbacks.onStatePatch?.({
+        key: 'state:session.readState@1',
+        value: { completedSessionId: 'sess-other-3' },
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+  });
 });

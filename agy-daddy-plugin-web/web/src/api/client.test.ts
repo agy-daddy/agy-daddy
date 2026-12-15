@@ -440,4 +440,37 @@ describe('apiRequest Cloudflare write confirmation gate', () => {
     const thirdCallHeaders = (fetchMock.mock.calls[2]?.[1] as RequestInit)?.headers as Record<string, string>;
     expect(thirdCallHeaders['X-Agy-Confirm']).toBe('tok-session-browser');
   });
+
+  it('normalizes 502 empty-body and HTML gateway errors to BAD_GATEWAY without leaking raw HTML', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('', { status: 502 }));
+    await expect(apiRequest('/api/v1/sessions')).rejects.toMatchObject({
+      status: 502,
+      code: 'BAD_GATEWAY',
+      message: 'BAD_GATEWAY',
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      new Response('<!doctype html><html><body>502 Bad Gateway</body></html>', {
+        status: 502,
+        headers: { 'Content-Type': 'text/html' },
+      }),
+    );
+    await expect(apiRequest('/api/v1/sessions')).rejects.toMatchObject({
+      status: 502,
+      code: 'BAD_GATEWAY',
+      message: 'BAD_GATEWAY',
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ ok: false, error: 'UPSTREAM_BAD_GATEWAY', message: 'LanguageServer unavailable' }),
+        { status: 502, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    await expect(apiRequest('/api/v1/sessions')).rejects.toMatchObject({
+      status: 502,
+      code: 'UPSTREAM_BAD_GATEWAY',
+      message: 'LanguageServer unavailable',
+    });
+  });
 });

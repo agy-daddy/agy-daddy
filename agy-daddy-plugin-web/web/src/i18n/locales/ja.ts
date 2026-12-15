@@ -550,6 +550,7 @@ export const ja: I18nMessages = {
   'errors.pluginsFailed': 'プラグイン一覧の読み込みに失敗しました',
   'errors.settingsFailed': 'プラグイン設定の読み込みに失敗しました',
   'errors.doctorFailed': '診断レポートの読み込みに失敗しました',
+  'errors.badGateway': 'ゲートウェイ接続エラー (502)、しばらくしてから再試行してください',
   'webAccess.title': 'アクセスチャネル',
   'webAccess.currentChannel': '現在のチャネル',
   'webAccess.permissionLevel': '非ループバック権限',

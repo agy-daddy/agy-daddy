@@ -152,9 +152,17 @@ self.addEventListener('push', (event) => {
   }
   const sessionId = payload.sessionId || (payload.data && payload.data.sessionId) || '';
   const approvalId = payload.approvalId || (payload.data && payload.data.approvalId) || '';
+  const alertId = payload.alertId || (payload.data && payload.data.alertId) || '';
+  const rawExplicitUrl =
+    (typeof payload.url === 'string' && payload.url.trim()) ||
+    (payload.data && typeof payload.data.url === 'string' && payload.data.url.trim()) ||
+    '';
+  const safeExplicitUrl =
+    rawExplicitUrl.startsWith('/') && !rawExplicitUrl.startsWith('//') ? rawExplicitUrl : '';
   const isHostApproval = payload.type === 'host_approval' && Boolean(approvalId);
-  let targetUrl = sessionId ? `/?enter=1&session=${encodeURIComponent(sessionId)}` : '/?enter=1';
-  if (isHostApproval) {
+  let targetUrl = safeExplicitUrl
+    || (sessionId ? `/?enter=1&session=${encodeURIComponent(sessionId)}` : '/?enter=1');
+  if (isHostApproval && !safeExplicitUrl) {
     targetUrl = `/?enter=1&approvalId=${encodeURIComponent(approvalId)}${sessionId ? `&session=${encodeURIComponent(sessionId)}` : ''}`;
   }
   const badgeCount = resolveBadgeCountFromPayload(payload);
@@ -169,7 +177,7 @@ self.addEventListener('push', (event) => {
         badge: '/icon-192.png',
         tag: payload.tag || (isHostApproval ? `agy-approval-${approvalId}` : (sessionId ? `agy-session-${sessionId}` : 'agy-remote')),
         renotify: true,
-        data: { url: targetUrl, sessionId, approvalId, type: payload.type || '' }
+        data: { url: targetUrl, sessionId, approvalId, alertId, type: payload.type || '' }
       }),
       badgeTask
     ])
@@ -181,7 +189,9 @@ self.addEventListener('notificationclick', (event) => {
   const data = event.notification.data || {};
   const sessionId = data.sessionId || '';
   const approvalId = data.approvalId || '';
+  const alertId = data.alertId || '';
   const targetUrl = data.url || (approvalId ? `/?enter=1&approvalId=${encodeURIComponent(approvalId)}` : (sessionId ? `/?session=${encodeURIComponent(sessionId)}` : '/'));
+  const isQuotaAlert = data.type === 'quota_alert' || (typeof targetUrl === 'string' && targetUrl.includes('sheet=telemetry') && targetUrl.includes('tab=quota'));
 
   event.waitUntil(
     Promise.all([
@@ -192,6 +202,8 @@ self.addEventListener('notificationclick', (event) => {
             await client.focus();
             if (approvalId) {
               client.postMessage({ type: 'NAVIGATE_APPROVAL', approvalId, sessionId });
+            } else if (isQuotaAlert) {
+              client.postMessage({ type: 'NAVIGATE_QUOTA', url: targetUrl, alertId });
             } else if (sessionId) {
               client.postMessage({ type: 'NAVIGATE_SESSION', sessionId });
             }

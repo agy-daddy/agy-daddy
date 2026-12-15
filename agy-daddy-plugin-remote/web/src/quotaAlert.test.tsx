@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/preact';
 import { I18nProvider } from './i18n';
 import { TelemetrySheet } from './sheets/TelemetrySheet';
+import { api } from './store/api';
 import { remoteStore, type QuotaAlertItem } from './store/useRemoteStore';
 
 describe('PWA quota alerts', () => {
@@ -99,5 +100,34 @@ describe('PWA quota alerts', () => {
 
     fireEvent.click(screen.getByTestId('quota-alert-dismiss-alert-1'));
     expect(onDismiss).toHaveBeenCalledWith('alert-1');
+  });
+
+  it('dismissQuotaAlert removes alert locally and posts to /api/v1/quota/alerts/dismiss via api client', () => {
+    const store = remoteStore;
+    const dismissSpy = vi.spyOn(api, 'dismissQuotaAlert').mockResolvedValue({ ok: true, dismissed: true });
+    (store as unknown as { setState: (p: Record<string, unknown>) => void }).setState({
+      token: 'test-token',
+      quotaAlerts: [
+        {
+          id: 'alert-dismiss-1',
+          kind: 'quota_low',
+          severity: 'warning',
+          accountId: 'default',
+          accountLabel: '',
+          poolId: 'gemini',
+          poolTitle: 'Gemini',
+          windowKey: '5h',
+          remainingPercent: 18,
+          usedPercent: 82,
+          threshold: 20,
+          channels: { pwa: true, web: true, pet: true }
+        }
+      ]
+    });
+
+    store.dismissQuotaAlert('alert-dismiss-1');
+    expect(store.getState().quotaAlerts).toHaveLength(0);
+    expect(dismissSpy).toHaveBeenCalledWith('alert-dismiss-1');
+    dismissSpy.mockRestore();
   });
 });

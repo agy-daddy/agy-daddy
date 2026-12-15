@@ -3659,6 +3659,10 @@ async function activate(host) {
       const composerBootDispatch = composerSnapForBoot?.settings?.dispatchMode === 'queue' || composerSnapForBoot?.settings?.dispatchMode === 'steer'
         ? composerSnapForBoot.settings.dispatchMode
         : null;
+      const quotaAlertsSnapForBoot = unwrapStateEntry(host.state?.get?.('state:quota.alerts@1'));
+      const quotaAlertsForBoot = Array.isArray(quotaAlertsSnapForBoot?.alerts)
+        ? quotaAlertsSnapForBoot.alerts.filter((item) => item && item.id && item.channels?.pwa !== false)
+        : [];
       return {
         ok: true,
         channel,
@@ -3713,6 +3717,7 @@ async function activate(host) {
         },
         voiceSupported: false,
         runningTasksCount: snap.runningTasksCount ?? 0,
+        quotaAlerts: quotaAlertsForBoot,
         telemetry: { panels: snap.panels, runningTasksCount: snap.runningTasksCount ?? 0, channel }
       };
     },
@@ -4618,6 +4623,17 @@ async function activate(host) {
         return { ok: true, commandId, result: res?.ok ? res.value : { ok: false, error: res?.error || 'QUOTA_UNAVAILABLE' } };
       }
       return { ok: false, statusCode: 403, error: 'COMMAND_FORBIDDEN_ON_MOBILE', commandId };
+    },
+    async dismissQuotaAlert({ alertId }) {
+      const cleanId = String(alertId || '').trim();
+      if (!cleanId) {
+        return { ok: false, statusCode: 400, error: 'ALERT_ID_REQUIRED' };
+      }
+      const res = await callServiceWithTimeout(host, 'quota', 'dismissAlert', [{ id: cleanId }], 3000);
+      if (res?.ok && res.value && typeof res.value === 'object') {
+        return { ok: true, ...res.value };
+      }
+      return { ok: false, statusCode: 503, error: res?.error || 'QUOTA_SERVICE_UNAVAILABLE' };
     }
   };
 
@@ -5388,7 +5404,7 @@ async function activate(host) {
         kind: payload.kind,
         poolId: payload.poolId,
         windowKey: payload.windowKey,
-        url: '/?sheet=telemetry&tab=quota',
+        url: '/?enter=1&sheet=telemetry&tab=quota',
         title,
         body,
         tag: `agy-quota-alert-${payload.id}`,

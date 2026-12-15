@@ -1,9 +1,10 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { TopbarCapsules } from './host-admin/TopbarCapsules';
 import { I18nProvider } from './i18n';
 import { createNotificationManager } from './notifications/notificationManager';
 import { WebPetOverlay } from './pet/WebPetOverlay';
-import type { PetStateResponse } from './types';
+import type { PetStateResponse, QuotaAlertItem } from './types';
 
 vi.mock('./api/client', () => ({
   apiClient: {
@@ -55,7 +56,9 @@ describe('PC Web quota alerts & WebPetOverlay quota-alert bubble', () => {
     expect(ctorMock.mock.calls[0][0]).toBe('Quota Critical · Claude (5h)');
   });
 
-  it('WebPetOverlay renders quota-alert bubble with important tag and supports dismiss', () => {
+  it('WebPetOverlay renders quota-alert bubble with localized 10-locale text, important tag, onOpenQuota, and supports dismiss', () => {
+    const onSelectSession = vi.fn();
+    const onOpenQuota = vi.fn();
     const petData: PetStateResponse = {
       ok: true,
       available: true,
@@ -84,10 +87,18 @@ describe('PC Web quota alerts & WebPetOverlay quota-alert bubble', () => {
             {
               id: 'quota-alert:default|claude|5h|quota_low|critical|1',
               kind: 'quota-alert',
+              alertKind: 'quota_low',
               severity: 'critical',
               priority: 'high',
               requiresAction: true,
               badge: '额度告急',
+              poolId: 'claude',
+              poolTitle: 'Claude',
+              windowKey: '5h',
+              remainingPercent: 8,
+              usedPercent: 92,
+              threshold: 10,
+              countdownText: '1h 20m',
               cascadeId: 'quota:default:claude',
               sessionTitle: 'Claude (5h)',
               summary: '剩余 8% (≤10%) · 1h 20m',
@@ -97,10 +108,18 @@ describe('PC Web quota alerts & WebPetOverlay quota-alert bubble', () => {
           activeBubble: {
             id: 'quota-alert:default|claude|5h|quota_low|critical|1',
             kind: 'quota-alert',
+            alertKind: 'quota_low',
             severity: 'critical',
             priority: 'high',
             requiresAction: true,
             badge: '额度告急',
+            poolId: 'claude',
+            poolTitle: 'Claude',
+            windowKey: '5h',
+            remainingPercent: 8,
+            usedPercent: 92,
+            threshold: 10,
+            countdownText: '1h 20m',
             cascadeId: 'quota:default:claude',
             sessionTitle: 'Claude (5h)',
             summary: '剩余 8% (≤10%) · 1h 20m',
@@ -112,23 +131,96 @@ describe('PC Web quota alerts & WebPetOverlay quota-alert bubble', () => {
       },
     };
 
-    render(
-      <I18nProvider>
+    const { unmount } = render(
+      <I18nProvider defaultLocale="en">
         <WebPetOverlay
           petData={petData}
-          onSelectSession={() => {}}
+          onSelectSession={onSelectSession}
+          onOpenQuota={onOpenQuota}
           onOpenSettings={() => {}}
           onRefreshPet={() => {}}
         />
       </I18nProvider>
     );
 
-    expect(screen.getByTestId('web-pet-bubble')).toBeInTheDocument();
+    const bubble = screen.getByTestId('web-pet-bubble');
+    expect(bubble).toBeInTheDocument();
     expect(screen.getByTestId('web-pet-bubble-important')).toBeInTheDocument();
-    expect(screen.getByTestId('web-pet-bubble').textContent).toContain('额度告急');
-    expect(screen.getByTestId('web-pet-bubble').textContent).toContain('Claude (5h)');
+    // Frontend 10-locale translation must take precedence over any hardcoded Chinese badge/summary
+    expect(bubble.textContent).toContain('Quota Critical');
+    expect(bubble.textContent).not.toContain('额度告急');
+    expect(bubble.textContent).toContain('8% remaining (≤ 10%)');
+    expect(bubble.textContent).toContain('Claude (5h)');
 
+    fireEvent.click(bubble);
+    expect(onOpenQuota).toHaveBeenCalledTimes(1);
+    expect(onSelectSession).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('web-pet-bubble')).toBeNull();
+    unmount();
+
+    // Fresh render to verify explicit dismiss button interaction
+    render(
+      <I18nProvider defaultLocale="en">
+        <WebPetOverlay
+          petData={petData}
+          onSelectSession={onSelectSession}
+          onOpenQuota={onOpenQuota}
+          onOpenSettings={() => {}}
+          onRefreshPet={() => {}}
+        />
+      </I18nProvider>
+    );
     fireEvent.click(screen.getByTestId('web-pet-bubble-dismiss'));
     expect(screen.queryByTestId('web-pet-bubble')).toBeNull();
+  });
+
+  it('TopbarCapsules opens quota popover via openPopoverRequest and renders/dismisses synced quotaAlerts', () => {
+    const onDismiss = vi.fn();
+    const alerts: QuotaAlertItem[] = [
+      {
+        id: 'alert-sync-1',
+        kind: 'quota_low',
+        severity: 'warning',
+        accountId: 'acc-1',
+        accountLabel: 'al***@example.com',
+        poolId: 'gemini',
+        poolTitle: 'Gemini',
+        windowKey: '5h',
+        remainingPercent: 18,
+        usedPercent: 82,
+        threshold: 20,
+        countdownText: '2h 10m',
+        channels: { pwa: true, web: true, pet: true },
+      },
+    ];
+
+    render(
+      <I18nProvider defaultLocale="en">
+        <TopbarCapsules
+          panels={{
+            context: { available: false },
+            usage: { available: false },
+            quota: {
+              available: true,
+              data: {
+                gemini: { remainingFraction: 0.18, percentText: '18%' },
+              },
+            },
+          }}
+          openPopoverRequest={{ key: 'quota', nonce: 1 }}
+          quotaAlerts={alerts}
+          onDismissQuotaAlert={onDismiss}
+        />
+      </I18nProvider>
+    );
+
+    expect(screen.getByTestId('topbar-popover-quota')).toBeInTheDocument();
+    const alertSection = screen.getByTestId('popover-quota-alerts');
+    expect(alertSection).toBeInTheDocument();
+    expect(alertSection.textContent).toContain('al***@example.com');
+    expect(alertSection.textContent).toContain('18% remaining (≤ 20%)');
+
+    fireEvent.click(screen.getByTestId('popover-quota-alert-dismiss-alert-sync-1'));
+    expect(onDismiss).toHaveBeenCalledWith('alert-sync-1');
   });
 });

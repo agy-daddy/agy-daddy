@@ -1183,6 +1183,23 @@ async function activate(host, options = {}) {
         source: latestSnapshot?.source || (isCliActive() ? 'cli' : 'rpc'),
         cliStatus: latestSnapshot?.cliStatus || null
       };
+    },
+    async getAlerts() {
+      return {
+        ok: true,
+        alerts: alertEngine.getActiveAlerts()
+      };
+    },
+    async dismissAlert(idOrBody) {
+      const id = typeof idOrBody === 'string'
+        ? idOrBody.trim()
+        : String(idOrBody?.id || idOrBody?.alertId || '').trim();
+      const res = alertEngine.dismissAlert(id);
+      if (res.dismissed) {
+        publishAlertsState(res.activeAlerts, nowFn());
+        await writeAlertsState();
+      }
+      return { ok: true, ...res };
     }
   };
 
@@ -1578,15 +1595,9 @@ async function activate(host, options = {}) {
     ok: true,
     alerts: alertEngine.getActiveAlerts()
   }));
-  const stopAlertsDismissRoute = await host.bridge.registerRoute('/alerts/dismiss', async (/** @type {any} */ body) => {
-    const id = String(body?.id || '').trim();
-    const res = alertEngine.dismissAlert(id);
-    if (res.dismissed) {
-      publishAlertsState(res.activeAlerts, nowFn());
-      await writeAlertsState();
-    }
-    return { ok: true, ...res };
-  });
+  const stopAlertsDismissRoute = await host.bridge.registerRoute('/alerts/dismiss', async (/** @type {any} */ body) => (
+    await serviceMethods.dismissAlert(body)
+  ));
 
   syncLowFreqRefreshTimer();
 

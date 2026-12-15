@@ -799,6 +799,7 @@ export interface BootstrapResponse {
   };
   telemetry?: { panels?: TelemetryPanels; runningTasksCount?: number; channel?: string } | null;
   panels?: TelemetryPanels;
+  quotaAlerts?: Array<Record<string, unknown>>;
 }
 
 export interface SessionSummary {

@@ -6,5 +6,12 @@
   "panel.status": "当前状态",
   "panel.approvals": "待审核项",
   "panel.replies": "新回复项",
-  "panel.noAttention": "暂无待处理审核或未读回复"
+  "panel.noAttention": "暂无待处理审核或未读回复",
+  "quotaAlert.warnBadge": "额度预警",
+  "quotaAlert.criticalBadge": "额度告急",
+  "quotaAlert.remainingSummary": "剩余 {percent}% (≤{threshold}%)",
+  "quotaAlert.localShareSummary": "本机占比 {percent}% (≥{threshold}%)",
+  "quotaAlert.defaultTitle": "配额预警",
+  "quotaAlert.window5h": "5h",
+  "quotaAlert.windowWeekly": "每周"
 }

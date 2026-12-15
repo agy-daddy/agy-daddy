@@ -780,13 +780,30 @@ export class RemoteStoreController {
   constructor() {
     const urlInit = extractTokenAndScrubUrl();
     this.pendingSwitchTicket = urlInit.switchTicket;
+    let initialDeepLinkSheet: ActiveSheetId = null;
+    let initialDeepLinkTelemetryTab: 'context' | 'usage' | 'quota' = 'context';
     if (typeof window !== 'undefined') {
       try {
         const curParams = new URLSearchParams(window.location.search);
+        let dirtyUrl = false;
         const deepApprovalId = String(curParams.get('approvalId') || '').trim();
         if (deepApprovalId) {
           this.pendingDeepLinkApprovalId = deepApprovalId;
           curParams.delete('approvalId');
+          dirtyUrl = true;
+        }
+        const deepSheet = String(curParams.get('sheet') || '').trim();
+        const deepTab = String(curParams.get('tab') || '').trim();
+        if (deepSheet === 'telemetry') {
+          initialDeepLinkSheet = 'telemetry';
+          if (deepTab === 'quota' || deepTab === 'usage' || deepTab === 'context') {
+            initialDeepLinkTelemetryTab = deepTab;
+          }
+          curParams.delete('sheet');
+          if (deepTab) curParams.delete('tab');
+          dirtyUrl = true;
+        }
+        if (dirtyUrl) {
           const nextQs = curParams.toString();
           const nextUrl = `${window.location.pathname}${nextQs ? `?${nextQs}` : ''}${window.location.hash || ''}`;
           window.history.replaceState({}, '', nextUrl);
@@ -813,7 +830,7 @@ export class RemoteStoreController {
     const pinHint = readBoolPref(PIN_ENABLED_HINT_KEY, false);
     this.state = {
       token: urlInit.token,
-      enteredFromLanding: urlInit.enteredFromLanding,
+      enteredFromLanding: urlInit.enteredFromLanding || Boolean(initialDeepLinkSheet),
       ready: false,
       bootStatus: urlInit.token ? 'loading' : 'idle',
       bootError: '',
@@ -884,8 +901,8 @@ export class RemoteStoreController {
       rightTab: 'diff',
       sideChatDispatchReq: null,
       contextExpanded: false,
-      activeSheet: null,
-      telemetryTab: 'context',
+      activeSheet: initialDeepLinkSheet,
+      telemetryTab: initialDeepLinkTelemetryTab,
       hideSystemEvents: false,
       thinkingExpandVersion: 0,
       thinkingExpandTarget: null,
@@ -1128,6 +1145,13 @@ export class RemoteStoreController {
               this.openHostApproval(aid);
               void this.refreshHostApprovals();
             }
+          } else if (data?.type === 'NAVIGATE_QUOTA') {
+            void clearAppBadgeSafe();
+            this.setState({
+              activeSheet: 'telemetry',
+              telemetryTab: 'quota',
+              enteredFromLanding: true
+            });
           }
         });
       }
@@ -1598,6 +1622,13 @@ export class RemoteStoreController {
           ? { dispatchMode: bootDefaultDispatch }
           : {}),
         telemetry: initialTelemetry,
+        ...(Array.isArray(boot.quotaAlerts)
+          ? {
+              quotaAlerts: (boot.quotaAlerts as unknown as QuotaAlertItem[]).filter(
+                (item) => item && typeof item.id === 'string' && item.id && item.channels?.pwa !== false
+              )
+            }
+          : {}),
         groups: bootGroups,
         projects: bootProjects,
         collapsedNodes: bootCollapsedNodes,
@@ -4648,16 +4679,8 @@ export class RemoteStoreController {
     this.setState({
       quotaAlerts: this.state.quotaAlerts.filter((a) => a.id !== clean)
     });
-    const token = this.state.token;
-    if (typeof fetch === 'function' && token) {
-      void fetch('/api/plugins/quota/alerts/dismiss', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
-        body: JSON.stringify({ id: clean })
-      }).catch(() => {});
+    if (this.state.token && typeof api.dismissQuotaAlert === 'function') {
+      void api.dismissQuotaAlert(clean).catch(() => {});
     }
   }
 

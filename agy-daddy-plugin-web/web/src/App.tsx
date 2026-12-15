@@ -717,7 +717,20 @@ export function App() {
   const recentSessionNotifyRef = useRef<Map<string, number>>(new Map());
   const notifiedApprovalKeysRef = useRef<Set<string>>(new Set());
 
-  const [bannerError, setBannerError] = useState<string | null>(null);
+  const [bannerErrorState, setBannerErrorState] = useState<{
+    message: string;
+    source: 'sessions' | 'other';
+  } | null>(null);
+  const bannerError = bannerErrorState?.message ?? null;
+  const setBannerError = useCallback(
+    (message: string | null, source: 'sessions' | 'other' = 'other') => {
+      setBannerErrorState(message ? { message, source } : null);
+    },
+    [],
+  );
+  const clearBannerErrorIfSource = useCallback((source: 'sessions' | 'other') => {
+    setBannerErrorState((prev) => (prev?.source === source ? null : prev));
+  }, []);
   const [confirmQueue, setConfirmQueue] = useState<
     Array<{ challenge: WriteConfirmChallenge; resolve: (confirmed: boolean) => void }>
   >([]);
@@ -1015,7 +1028,7 @@ export function App() {
           includeInternal: effectiveIncludeInternal,
         });
         setBootstrapError(null);
-        setBannerError(null);
+        clearBannerErrorIfSource('sessions');
         const merged = mergeRecentCreatedSessions(res.sessions);
         setSessions(merged);
         setHiddenInternalCount(res.hiddenInternalCount ?? 0);
@@ -1047,13 +1060,13 @@ export function App() {
         if (isUnauthorizedError(err)) {
           setAuthLocked(true);
         }
-        setBannerError(formatErrorMessage(err, t('errors.sessionsFailed'), t));
+        setBannerError(formatErrorMessage(err, t('errors.sessionsFailed'), t), 'sessions');
         return null;
       } finally {
         setSessionsLoading(false);
       }
     },
-    [mergeRecentCreatedSessions, t],
+    [clearBannerErrorIfSource, mergeRecentCreatedSessions, setBannerError, t],
   );
 
   const refreshArchivedSessions = useCallback(async () => {
@@ -1189,6 +1202,7 @@ export function App() {
       .then((sessionsVal) => {
         if (cancelled) return;
         setBootstrapError(null);
+        clearBannerErrorIfSource('sessions');
         const list = mergeRecentCreatedSessions(sessionsVal.sessions);
         setSessions(list);
         setHiddenInternalCount(sessionsVal.hiddenInternalCount ?? 0);
@@ -1220,7 +1234,7 @@ export function App() {
             ? translate('errors.sessionDetailTimeout')
             : formatErrorMessage(err, translate('errors.sessionsFailed'), translate);
           setBootstrapError(msg);
-          setBannerError(msg);
+          setBannerError(msg, 'sessions');
         }
         if (initialUrlSessionId) {
           setActiveSessionId((prev) => prev || initialUrlSessionId);
@@ -1456,7 +1470,14 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [applyWebPluginSettings, bootstrapNonce, mergeRecentCreatedSessions, syncHostLocale]);
+  }, [
+    applyWebPluginSettings,
+    bootstrapNonce,
+    clearBannerErrorIfSource,
+    mergeRecentCreatedSessions,
+    setBannerError,
+    syncHostLocale,
+  ]);
 
   // Load detail whenever activeSessionId changes
   useEffect(() => {
